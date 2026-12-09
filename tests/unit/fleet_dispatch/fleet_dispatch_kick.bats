@@ -427,6 +427,46 @@ exec claude-acct-room "$@"'
   assert_output $'0\n1\n2'
 }
 
+# ar-8458: a round waited for its slowest launch before cmd_kick saw .wake move, so a close that landed during the
+# launches waited the rest of the round and the next round's reads, p50 91 s. Launch 1 holds in wt new until go.1;
+# the wake lands while it holds, and launch 4 runs (in.4) before go.1 is written, beside it, not after it.
+@test "a wake that lands during a round's launches is read and started beside them, within the room (ar-8458)" {
+  five_items
+  export ACCT_FLEET_CAP=4   # room 4: round one launches 3 (the fail-run cap), so one more fits beside them
+  rm -f "$FLEET_DISPATCH_DIR/.wake"   # the adds are wakes of their own
+  local pid k
+  for k in 1 4; do mkfifo "$SANDBOX/in.$k"; done
+  mkfifo "$SANDBOX/go.1"
+  wt_counted "if [ \$k = 1 ]; then echo in > '$SANDBOX/in.1'; cat '$SANDBOX/go.1' >/dev/null; fi
+[ \$k != 4 ] || timeout 10 sh -c \"echo in > '$SANDBOX/in.4'\" || true   # bounded: a reader that gave up never holds the launch
+echo \"game-agent-\$k\""
+  release() { timeout 10 bash -c ': > "$1"' _ "$SANDBOX/go.1" || true; }
+  "$REPO_ROOT/.local/bin/fleet-dispatch" kick > "$SANDBOX/kick.out" 2>&1 &
+  pid=$!
+  timeout 30 cat "$SANDBOX/in.1" >/dev/null || { release; wait "$pid"; fail "launch 1 never started: $(cat "$SANDBOX/kick.out")"; }
+  echo "$(date +%s) item-moved closed-mid-launch" > "$FLEET_DISPATCH_DIR/.wake"
+  timeout 30 cat "$SANDBOX/in.4" >/dev/null || { release; wait "$pid"; fail "the wake waited for the round's held launch: $(cat "$SANDBOX/kick.out")"; }
+  release
+  wait "$pid" || fail "the kick failed: $(cat "$SANDBOX/kick.out")"
+  run cat "$SANDBOX/kick.out"
+  assert_output --regexp "a wake landed during the round's launches, [0-9]+ still launching: reading it beside them \[wake [0-9]+ item-moved closed-mid-launch\]"
+  # The room holds: the held launch and the finished ones are counted, so the serve starts one, not two.
+  assert_equal "$(grep -c 'started queue item' <<<"$output")" 4
+  assert_equal "$(running_n)" 4
+  assert_equal "$(queued_n)" 1
+  # The serve noted its read, so the unit's stop starts no kick for it (dispatch_rewake).
+  [ "$(cut -d' ' -f2- "$FLEET_DISPATCH_DIR/.wake-read")" = "$(stat -c %y "$FLEET_DISPATCH_DIR/.wake")" ] || fail "the serve left its wake unread"
+  # Negative control: with no wake during the launches, nothing is read beside them.
+  for k in 6 7; do agent-queue add --project game --slug "n$k" "next $k" >/dev/null; done
+  rm -f "$FLEET_DISPATCH_DIR/.wake"
+  wt_counted 'echo "game-agent-$k"'
+  export ACCT_FLEET_CAP=7
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  assert_success
+  refute_output --partial "during the round's launches"
+  assert_equal "$(running_n)" 7
+}
+
 # wake_left_unread: .wake moved after the read .wake-read notes, as an exit line leaves it (ar-7894).
 wake_left_unread() {
   [ "$(cut -d' ' -f2- "$FLEET_DISPATCH_DIR/.wake-read")" != "$(stat -c %y "$FLEET_DISPATCH_DIR/.wake")" ] || fail "the exit line noted the wake it left as read"

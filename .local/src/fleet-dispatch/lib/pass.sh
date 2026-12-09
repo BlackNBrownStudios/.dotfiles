@@ -166,6 +166,9 @@ pass_room() {
   room=$UNITS_FREE; [ "$room" -ge 0 ] || room=0
   room=$(( room + remote ))
   [ "$room" -le "$gap" ] || room=$gap
+  # A kick's serve beside its round's launches (kick_serve): a launch still running is in no read yet, or in some of
+  # them, so it comes off the room whole; one already counted live is taken twice, which only starts fewer.
+  room=$(( room - ${LAUNCHING_N:-0} )); [ "$room" -ge 0 ] || room=0   # mechanism: no serve is none launching
   room_record "${ACTIVE_SNAP:-}" "$room"
   # Read once, here: floors and the queue take starts off room before a later start_items, so its own room says nothing about the cap.
   PASS_AT_CAP=0; [ "$PER_PASS" -gt 0 ] && [ "$room" -ge "$PER_PASS" ] && PASS_AT_CAP=1
@@ -380,6 +383,58 @@ kick_start() {
   # silent run as STALLED; a summary line after a start or a stop was a second outcome for one round (ar-6548).
   [ "$rc" -ne 0 ] || [ -n "$SETTLED" ] || settle NOOP "kick: started nothing"
   return "$rc"
+}
+
+# kick_serves -- rc 0 when round_wait reads a wake beside a round's launches (kick_serve): in a kick that is no dry
+# run, not inside a serve (whose own launches are waited plainly; a wake during them is the round's next serve),
+# not in a floor's round (FLOOR_QUIET: it starts past the gates on units of its own), with inotifywait on PATH
+# (inotify-tools, as inbox-triage's watch on the lease holder).
+kick_serves() {
+  [ "${KICK:-0}" = 1 ] || return 1   # mechanism: KICK is cmd_kick's own mark, never a setting
+  [ "$DRY" != 1 ] && [ -z "${KICK_SERVING:-}" ] || return 1
+  [ "${FLOOR_QUIET:-0}" != 1 ] || return 1   # mechanism: a floor's own mark (start_items), never a setting
+  command -v inotifywait >/dev/null 2>&1 && return 0
+  [ -n "${KICK_UNWATCHED:-}" ] || say "kick: no inotifywait (inotify-tools): a wake during a round's launches waits for the round"
+  KICK_UNWATCHED=1   # mechanism: said once a kick
+  return 1
+}
+
+# kick_serve -- round_wait's read of a wake that landed while its round's launches run: the same reads as a kick
+# round (kick_start: the dispatch hold, PR waits, pace target, room) and the starts that fit, beside the launches
+# rather than after the slowest of them (ar-8458). Each launch still running (round_wait's left, the round's r_*)
+# is counted as a pick of this serve's own round: off the room (LAUNCHING_N, pass_room), its units taken again
+# from the fresh read, on its account (LAUNCHING_ACCT), the floors and the load gate (start_round_pick,
+# pending_load). The round's own items are left out of the queue it picks from, as a failed launch is still queued.
+# It notes the read (dispatch_wake_note) and names the wake on its first line, as a round does. A serve's launches
+# are waited plainly (KICK_SERVING). rc 1 when this round serves no more: a pass waits on the lock (it ends the
+# kick's rounds, which leave the wake unread for the pass or the unit's rewake) or the dispatch hold stands.
+kick_serve() {
+  local live room gap items i slugs='' KICK_SERVING=1 LAUNCHING='' LAUNCHING_ACCT='' LAUNCHING_N=${#left[@]}
+  local KICK_ROUND="beside the round's launches: "
+  # The round's own per-pass state (pass_reset) is its, not the serve's: a floor the serve reaches sets it.
+  local HUMAN_PASS=0 SPRINT_PASS=0 PLAN_PASS=0 RED_PASS=0 CHAIN_PASS=0 RUN_GATED=0 FLOOR_GATE='' QUEUE_HELD='' SHARE_HELD='' NO_ROOM=''
+  local -a NO_ROUTE=()
+  ! pass_waiting || return 1
+  ! stage_held dispatch >/dev/null || return 1
+  kick_wake; dispatch_wake_note "$DIR" "$KICK_SEEN"
+  say "kick: a wake landed during the round's launches, $LAUNCHING_N still launching: reading it beside them${KICK_WAKE:+ [wake $KICK_WAKE]}"
+  for i in "${left[@]}"; do
+    LAUNCHING+="${r_it[i]}"$'\n' LAUNCHING_ACCT+="${r_harness[i]}"$'\t'"${r_acct[i]}"$'\n'
+  done
+  for i in "${!r_slug[@]}"; do slugs+=" ${r_slug[i]}"; done
+  unpark_pr_waits; pass_mark "${KICK_ROUND}pr waits"
+  pace_target
+  [ -n "$TOTAL_LIVE" ] || { say "kick: live sessions unreadable, the round's end reads them"; return 0; }
+  fresh_starts
+  pass_room
+  for i in "${left[@]}"; do start_units "${r_it[i]}" "${r_host[i]}" -1; done
+  pass_mark "${KICK_ROUND}room"
+  [ "$room" -gt 0 ] || { say "kick: no room beside the $LAUNCHING_N launching ($TOTAL_LIVE of $TARGET live)"; return 0; }
+  items=$(next_items --points | jq -c --arg s "$slugs" 'select(.slug as $x | ($s | split(" ") | index($x)) == null)')
+  [ -n "$items" ] || { say "kick: nothing more queued to start beside the round's launches"; return 0; }
+  run_queue "$items" "$room"
+  pass_mark "${KICK_ROUND}starts"
+  return 0
 }
 
 # run_args [flag...] -- the pass's flags, read before the lease, the lock or any start: sets DRY. rc 0 runs the pass,
