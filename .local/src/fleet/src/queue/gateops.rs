@@ -48,7 +48,7 @@ fn out(s: &str) {
 fn op_gate(c: &Call) -> Result<i32, String> {
     let usage = "usage: agent-queue gate [--json] (--all | <tag>...)";
     let all = c.flag("--all").is_some();
-    if c.words.is_empty() && !all {
+    if (c.words.is_empty() && !all) || c.words.iter().any(|t| t.starts_with('-')) {
         return Err(usage.into());
     }
     let w = hold_world(c)?;

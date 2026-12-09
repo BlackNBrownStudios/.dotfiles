@@ -500,7 +500,7 @@ impl<'a> Engine<'a> {
         };
         let options = |id: &str| cli::options_of(&self.w.asks, id);
         for t in held {
-            let names: Vec<(&str, String)> = b
+            let mut names: Vec<(&str, String)> = b
                 .rows
                 .iter()
                 .filter(|r| r.open() && r.tags.contains(t))
@@ -516,6 +516,8 @@ impl<'a> Engine<'a> {
                     Some((id, hold::grant_names(id, &text, "")))
                 })
                 .collect();
+            let mut seen = BTreeSet::new();
+            names.retain(|(id, _)| seen.insert(*id));
             let all: Vec<&str> = names
                 .iter()
                 .flat_map(|(_, n)| n.split_whitespace())

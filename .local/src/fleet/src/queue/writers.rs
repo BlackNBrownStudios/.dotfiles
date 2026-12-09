@@ -228,7 +228,8 @@ pub fn add_gates(
 ) -> Result<AddGates, String> {
     let (mut items, mut rows) = (Vec::new(), Vec::new());
     for s in after.split_whitespace() {
-        let known = find_item(&w.dir, s)?.is_some() || store::done_status(&w.dir, s).is_some();
+        let known = find_item(&w.dir, s)?.is_some()
+            || store::done_status(&w.dir, s).is_some_and(|d| !d.is_empty());
         if !row_shaped(s) || known {
             items.push(s);
         } else if has_word(rows_filed, s) {
@@ -281,7 +282,7 @@ pub fn check_after(dir: &Path, slugs: &str, own: &str) -> Result<(), String> {
         if s == own {
             return Err(format!("--after {s}: an item cannot wait on itself"));
         }
-        if find_item(dir, s)?.is_none() && store::done_status(dir, s).is_none() {
+        if find_item(dir, s)?.is_none() && store::done_status(dir, s).is_none_or(|d| d.is_empty()) {
             return Err(format!("--after {s}: no item has that slug"));
         }
     }
@@ -616,6 +617,12 @@ mod tests {
             "--after zz: no item has that slug"
         );
         assert!(check_after(&w.dir, "", "").is_ok());
+        done(&w, "blank", "", "");
+        assert_eq!(
+            check_after(&w.dir, "blank", "x").unwrap_err(),
+            "--after blank: no item has that slug",
+            "a done file with no status is no item"
+        );
     }
 
     #[test]
