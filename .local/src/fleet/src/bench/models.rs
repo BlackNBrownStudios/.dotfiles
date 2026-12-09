@@ -1030,50 +1030,57 @@ pub fn table(j: &Value, by: &str) -> Result<String, String> {
         },
     )?;
     for r in rows {
-        out += "| ";
-        for dim in ["class", "role", "lane"] {
-            if bys.contains(&dim) {
-                out += &format!("{} | ", r.at(dim).text());
-            }
-        }
-        let usd = |k: &str| match r.at(k) {
-            Value::Null => "-".to_string(),
-            v => format!("${}", v.text()),
-        };
-        let redo = if bys.contains(&"class") {
-            String::new()
-        } else {
-            format!("{} | ", r.at("redo").text())
-        };
-        let ci_red = match r.at("ci_red_per_pr") {
-            Value::Null => "-".to_string(),
-            v => format!("{} (n {})", v.text(), r.at("ci_prs").text()),
-        };
-        out += &format!(
-            "{} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {}{} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
-            r.at("model").text(),
-            r.at("run_type").text(),
-            r.at("done").text(),
-            r.at("canary").text(),
-            r.at("returned").text(),
-            r.at("landed").text(),
-            r.at("no_pr").text(),
-            r.at("unrated").text(),
-            ci_cell(r.at("landed_rate"), r.at("landed_ci"), r.at("landed_n")),
-            r.at("failed").text(),
-            redo,
-            ci_cell(r.at("first_attempt_rate"), r.at("first_attempt_ci"), r.at("first_attempt_n")),
-            ci_cell(r.at("escaped_rate"), r.at("escaped_ci"), r.at("escaped_n")),
-            usd("cost_usd"),
-            usd("cost_per_pr"),
-            r.at("source").text(),
-            ci_red,
-            ci_cell(r.at("first_pass_share"), r.at("first_pass_ci"), r.at("first_pass_n")),
-            dash(r.at("points")),
-            dash(r.at("points_per_pr")),
-        );
+        out += &table_row(r, &bys);
     }
     Ok(out)
+}
+
+/// One model's line of the table.
+fn table_row(r: &Value, bys: &[&str]) -> String {
+    let mut out = String::new();
+    out += "| ";
+    for dim in ["class", "role", "lane"] {
+        if bys.contains(&dim) {
+            out += &format!("{} | ", r.at(dim).text());
+        }
+    }
+    let usd = |k: &str| match r.at(k) {
+        Value::Null => "-".to_string(),
+        v => format!("${}", v.text()),
+    };
+    let redo = if bys.contains(&"class") {
+        String::new()
+    } else {
+        format!("{} | ", r.at("redo").text())
+    };
+    let ci_red = match r.at("ci_red_per_pr") {
+        Value::Null => "-".to_string(),
+        v => format!("{} (n {})", v.text(), r.at("ci_prs").text()),
+    };
+    out += &format!(
+        "{} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {}{} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+        r.at("model").text(),
+        r.at("run_type").text(),
+        r.at("done").text(),
+        r.at("canary").text(),
+        r.at("returned").text(),
+        r.at("landed").text(),
+        r.at("no_pr").text(),
+        r.at("unrated").text(),
+        ci_cell(r.at("landed_rate"), r.at("landed_ci"), r.at("landed_n")),
+        r.at("failed").text(),
+        redo,
+        ci_cell(r.at("first_attempt_rate"), r.at("first_attempt_ci"), r.at("first_attempt_n")),
+        ci_cell(r.at("escaped_rate"), r.at("escaped_ci"), r.at("escaped_n")),
+        usd("cost_usd"),
+        usd("cost_per_pr"),
+        r.at("source").text(),
+        ci_red,
+        ci_cell(r.at("first_pass_share"), r.at("first_pass_ci"), r.at("first_pass_n")),
+        dash(r.at("points")),
+        dash(r.at("points_per_pr")),
+    );
+    out
 }
 
 /// trainee_section's pool and floor lines, from `fleet-dispatch trainee-pool`; none when it has no floor.
