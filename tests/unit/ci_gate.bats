@@ -200,10 +200,11 @@ hosted_faults() {
   # the slow pick and no step follows the notice (run 48355239007, 2026-12-09: 29 waited up to 293 s).
   awk '/tests\/pick\.sh unit \$base/ && !p { p = NR }
     /busy=\$\(tests\/hosted-busy\.sh/ && !c { c = NR }
-    /::notice title=hosted shards::/ { n = NR }
-    n && NR > n && /^      - (name|uses):/ && !s { s = NR }
+    /::notice title=hosted shards::/ { k++; if (!n) n = NR }
+    n && NR > n && /^      - / && !s { s = NR }
     n && NR > n && /^  [A-Za-z0-9_-]+:$/ && !e { e = NR }
     END {
+      if (k != 1) print "weights: not one hosted shards notice"
       if (!(p && c && p < c)) print "weights: the hosted-free count is read before the pick"
       if (s && (!e || s < e)) print "weights: a step follows the hosted shards notice"
     }' "$1"
@@ -232,9 +233,12 @@ hosted_faults() {
   sed '/tests\/pick\.sh unit \$base/{h;d}; /::notice title=hosted shards::/G' "$WF" >"$BATS_TEST_TMPDIR/early.yml"
   run hosted_faults "$BATS_TEST_TMPDIR/early.yml"
   assert_output --partial "weights: the hosted-free count is read before the pick"
-  sed '/EOF_PICKED; } >>"\$GITHUB_OUTPUT"/a\      - name: late' "$WF" >"$BATS_TEST_TMPDIR/late.yml"
+  sed '/EOF_PICKED; } >>"\$GITHUB_OUTPUT"/a\      - run: echo late' "$WF" >"$BATS_TEST_TMPDIR/late.yml"
   run hosted_faults "$BATS_TEST_TMPDIR/late.yml"
   assert_output --partial "weights: a step follows the hosted shards notice"
+  sed '/::notice title=hosted shards::/p' "$WF" >"$BATS_TEST_TMPDIR/twice.yml"
+  run hosted_faults "$BATS_TEST_TMPDIR/twice.yml"
+  assert_output --partial "weights: not one hosted shards notice"
 }
 
 # route_faults <wf>: a same-repo PR job that a label can send to GitHub-hosted, or a label event that re-runs the

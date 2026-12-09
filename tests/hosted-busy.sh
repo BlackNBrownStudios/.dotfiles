@@ -37,13 +37,14 @@
 # 48220353156, 48220302840: curl's --retry 2 spans about 10 s, so each count failed, tests.yml sent
 # every shard to the pool, and 25 waited up to 523 s). Every retry shares one deadline,
 # DEADLINE_S seconds from the script's start (inside the weights job's 3 minutes, whose checkout,
-# table and pick steps run first); a retry that would pass it is not started, and an attempt past it
+# table, rust/notes/ui pick and file pick steps run first); a retry that would pass it is not started, and an attempt past it
 # gets 5 s, so a slow API cannot stretch the count either. Any other status (401, 403,
 # 404, 422), or a curl exit that is not a network failure, fails at once, and a call that is still failing at the end fails the script.
 # Limits: it reads 100 runs and 100 jobs per run (a tests.yml run has about 45), and a run is
 # unseen from its count until its weights job ends (tests.yml counts after the pick, in the job's
-# last step, so that is seconds), so two runs counting in that window read the same count and a
-# burst can overfill hosted by one run's share; those jobs queue on hosted until a slot frees. A run on a
+# last step, so that is this count's own time, about 10 s and DEADLINE_S at worst, plus a few
+# seconds), so two runs counting in that window read the same count and a burst can overfill
+# hosted by one run's share; those jobs queue on hosted until a slot frees. A run on a
 # workflow from before the notice plans unseen, as before it. Each attempt is capped at 20 s and the
 # whole count at DEADLINE_S, so a down API fails the count inside the weights job's 3 minutes;
 # tests.yml then runs that pick wholly on the pool with a warning.
