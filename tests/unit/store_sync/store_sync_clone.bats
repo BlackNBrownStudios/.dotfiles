@@ -748,6 +748,54 @@ EOF
   assert [ -f "$SANDBOX/b/queue/done/2026-12-03/20261203-103536-x-2.md" ]
 }
 
+@test "fresh with no slug: origin in HEAD costs a fetch, origin ahead merges it with the backup push left out, origin gone fails (ar-8263)" {
+  peer a
+  peer b
+  on a >/dev/null; on b >/dev/null
+  # Negative control: backup refuses every push, as GitHub did the 160 MB bundles (2026-12-08).
+  printf '#!/bin/sh\necho try >> "%s"\nexit 1\n' "$R/backup-tries" > "$BACKUP/hooks/pre-receive"
+  chmod +x "$BACKUP/hooks/pre-receive"
+  mkdir -p "$SANDBOX/a/queue/queued"
+  printf 'slug: x\n---\ntask\n' > "$SANDBOX/a/queue/queued/20261208-100000-x.md"
+  on a >/dev/null
+  assert [ -f "$R/backup-tries" ]
+  local tries n; tries=$(wc -l < "$R/backup-tries")
+  # b is behind origin: the sync merges it, and never pushes to backup.
+  n=$(grep -c COMPLETE "$SANDBOX/b/.sync/sync.log")
+  run on b fresh
+  assert_success
+  assert [ -f "$SANDBOX/b/queue/queued/20261208-100000-x.md" ]
+  assert_equal "$(wc -l < "$R/backup-tries")" "$tries"
+  assert_equal "$(grep -c COMPLETE "$SANDBOX/b/.sync/sync.log")" $((n + 1))
+  run grep 'COMPLETE.*backup left to the timer' "$SANDBOX/b/.sync/sync.log"
+  assert_success
+  assert [ ! -e "$SANDBOX/b/.sync/backup-failures" ]
+  # b now holds origin: the next one costs the fetch alone, no sync.
+  run on b fresh
+  assert_success
+  assert_equal "$(grep -c COMPLETE "$SANDBOX/b/.sync/sync.log")" $((n + 1))
+  assert_equal "$(git -C "$SANDBOX/b" for-each-ref refs/store-sync | wc -l)" 0
+  # Origin gone: nothing says this clone is current.
+  mv "$ORIGIN" "$R/origin.down"
+  run on b fresh
+  assert_failure
+  mv "$R/origin.down" "$ORIGIN"
+}
+
+@test "fresh with no slug fails on a clone that never joined, and on the notes store pulls what origin holds (ar-8263)" {
+  git clone -q "$ORIGIN" "$SANDBOX/lone"
+  run on lone fresh
+  assert_failure
+  notes_clone n; notes_clone m
+  echo 'from m' > "$SANDBOX/m/today.md"
+  notes_on m >/dev/null
+  run notes_on n fresh
+  assert_success
+  assert_equal "$(cat "$SANDBOX/n/today.md")" "from m"
+  run notes_on n fresh slug
+  assert_failure
+}
+
 @test "agent-queue reads origin before a transition of the store's own items, never before a read it can answer (ar-3439)" {
   mkdir -p "$SANDBOX/bin"
   printf '#!/bin/sh\necho "$*" >> "%s"\n' "$SANDBOX/hook.log" > "$SANDBOX/bin/store-sync"

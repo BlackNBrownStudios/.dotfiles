@@ -651,6 +651,7 @@ fleet-dispatch	item_size	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	item_kind	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	item_pinned	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	runnable	.local/src/fleet-dispatch/lib/core.sh
+fleet-dispatch	stores_fresh	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	main	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	row_tier_set	.local/src/fleet-dispatch/lib/row-facts.sh
 fleet-dispatch	row_kinds_load	.local/src/fleet-dispatch/lib/row-facts.sh
@@ -936,7 +937,6 @@ fleet-dispatch	settle_sessionless	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	settle_landed	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	replay_mark	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	reap_replays	.local/src/fleet-dispatch/lib/settle.sh
-fleet-dispatch	store_fresh	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	cmd_reap	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	reap_settle_after	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	reap_once	.local/src/fleet-dispatch/lib/settle.sh
@@ -1125,7 +1125,6 @@ fleet-dispatch	plan_fix_row	.local/src/fleet-dispatch/lib/reconcile.sh
 fleet-dispatch	epic_verify_task	.local/src/fleet-dispatch/lib/reconcile.sh
 fleet-dispatch	candidates_drop	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	picks	.local/src/fleet-dispatch/lib/fill.sh
-fleet-dispatch	board_fresh	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	unjudged_rows	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	fill_now	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	judge_once	.local/src/fleet-dispatch/lib/fill.sh
