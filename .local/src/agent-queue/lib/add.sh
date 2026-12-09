@@ -1028,16 +1028,16 @@ backfill_matches() {
 
 # backfill_unfiled <slug> <file_story's first field>: backfill-briefs filed no row for <slug>. One that went to the
 # outbox (file_story's `intake`) is intake's to decide, as for an add (add_story), so the item records intake:; else
-# the filing failed. Counts in cmd_backfill_briefs' intake and failed (bash scope is dynamic).
+# the filing failed. Counts in cmd_backfill_briefs' stamped and failed (bash scope is dynamic).
 backfill_unfiled() {
   if [ "$2" != intake ]; then failed=$((failed + 1)); echo "agent-queue: $1: no story row filed" >&2
-  elif "$0" set "$1" intake="$(now_utc)" </dev/null >/dev/null; then intake=$((intake + 1))
+  elif "$0" set "$1" intake="$(now_utc)" </dev/null >/dev/null; then stamped=$((stamped + 1))
   else failed=$((failed + 1)); echo "agent-queue: $1: its row went to the outbox but intake: was not set; agent-queue set $1 intake=<now>" >&2; fi
 }
 
 cmd_backfill_briefs() {
   local dry="" check="" tmp kind key prof proj text slug stamp brief prio f title lab code srow
-  local n=0 filed=0 failed=0 bare=0 none=0 nob=0 intake=0
+  local n=0 filed=0 failed=0 bare=0 none=0 nob=0 intake=0 stamped=0
   case "${1:-}" in
     --dry-run) dry=1 ;;
     --check) dry=1 check=1 ;;
@@ -1101,6 +1101,6 @@ cmd_backfill_briefs() {
   else
     printf 'filled %s rows with a brief, filed %s rows for items with none; %s not written (why is above);' "$n" "$filed" "$failed"
   fi
-  echo " $bare linked only to items that repeat the row; $none never worked by an item; $nob row-less items on a project with no board; $intake whose row intake decides (intake:)"
+  echo " $bare linked only to items that repeat the row; $none never worked by an item; $nob row-less items on a project with no board; $intake whose row intake decides (intake:)$([ "$stamped" = 0 ] || echo ", $stamped more sent to intake now")"
   [ "$failed" -eq 0 ]
 }

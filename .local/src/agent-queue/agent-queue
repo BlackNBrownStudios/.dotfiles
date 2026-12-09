@@ -698,7 +698,7 @@ BRIEF_JQ='def norm: gsub("<!--.*?-->"; "") | gsub("<!--.*$"; "") | gsub("(^|\\s)
     ($items[] | select(.state != "done" and (.row | not)
         and ((.from // "") | startswith("board:") or startswith("ask:") or IN("auto:epics", "canary", "trainee") | not)
         and ((.tags // "") | test("(^| )canary( |$)") | not))
-      | if .intake then {kind: "intake", key: .slug}
+      | if (.intake // "") != "" then {kind: "intake", key: .slug}
         else {kind: "new", key: .slug, proj: .project, slug: .slug, stamp: stamp, brief: (body | join("\n")), prio: .priority} end)
   | out'
 
