@@ -407,10 +407,29 @@ impl<'a> Eval<'a> {
                 return s.to_string();
             }
         }
+        // The glue answers OPEN with the repo's open-PR list file on a second line when the PR is
+        // in that list (one `gh pr list` per repo a TTL, not a `pr view` per PR: 723 calls/h on
+        // 2026-12-08). That answer is as old as the list, so its entry takes the list's mtime and a
+        // merge shows within one TTL, not two.
         let (rc, out) = run(&self.w.glue, &["glue", "pr-state", r], &[]);
-        let state = if rc == 0 { out } else { String::new() };
+        let mut lines = out.lines();
+        let state = if rc == 0 {
+            lines.next().unwrap_or("").to_string()
+        } else {
+            String::new()
+        };
+        let listed = lines
+            .next()
+            .filter(|_| rc == 0)
+            .and_then(|l| fs::metadata(l).ok()?.modified().ok());
         let _ = fs::create_dir_all(&self.w.pr_cache);
         let _ = fs::write(&f, format!("{state}\n"));
+        if let Some(t) = listed {
+            let _ = fs::File::options()
+                .write(true)
+                .open(&f)
+                .and_then(|h| h.set_modified(t));
+        }
         state
     }
 
@@ -447,15 +466,15 @@ impl<'a> Eval<'a> {
     }
 
     /// stack_dependent: the waiting item may stack on its after: item's open PR: a plan phase that
-    /// is no check (it builds on its dependency's code), or a validate item. No item: the add under
-    /// way. Any other after: means "once it lands" (ar-4537, ar-8044).
+    /// is no check (it builds on its dependency's code). No item: the add under way. Any other
+    /// after: means "once it lands" (ar-4537, ar-8044). A validate item never does: it stacks only
+    /// on the PR it reviews (review_stack); stacked on its author's other open PR it was cut in that
+    /// PR's repo, and 14 reviews went to the wrong checkout (2026-12-08).
     fn stack_dependent(&self, dep: &str) -> bool {
         if dep.is_empty() {
             return self.w.add_stacks;
         }
-        let p = Path::new(dep);
-        (head(dep, "type") != "check" && plan_phase_item(p))
-            || has_word(&head(dep, "tags"), "validate")
+        head(dep, "type") != "check" && plan_phase_item(Path::new(dep))
     }
 
     /// stack_same_checkout: false when the PR lives in a repo whose checkout is not the project's
@@ -699,7 +718,7 @@ impl<'a> Eval<'a> {
             match self.after_status(s).as_str() {
                 "ok" => {}
                 "" => {
-                    let stk = self.after_stack(s, tags, dep);
+                    let stk = self.after_stack(s, dep);
                     if stk.is_empty() {
                         live.push(s.to_string());
                     } else {
@@ -735,21 +754,19 @@ impl<'a> Eval<'a> {
 
     /// The open PR the item `dep` stacks on for its live after: slug `s`, empty when it waits:
     /// the slug has none, the item does not stack (stack_dependent), or the PR's repo is not the
-    /// item's checkout (same_checkout; a validate item's worktree is cut in the PR's repo).
-    fn after_stack(&mut self, s: &str, tags: &str, dep: &str) -> String {
+    /// item's checkout (same_checkout).
+    fn after_stack(&mut self, s: &str, dep: &str) -> String {
         let stk = self.stack_pr(s);
         if stk.is_empty() || !self.stack_dependent(dep) {
             return String::new();
         }
-        if !has_word(tags, "validate") {
-            let project = if dep.is_empty() {
-                self.w.add_project.clone()
-            } else {
-                head(dep, "project")
-            };
-            if !self.same_checkout(&stk, &project) {
-                return String::new();
-            }
+        let project = if dep.is_empty() {
+            self.w.add_project.clone()
+        } else {
+            head(dep, "project")
+        };
+        if !self.same_checkout(&stk, &project) {
+            return String::new();
         }
         stk
     }

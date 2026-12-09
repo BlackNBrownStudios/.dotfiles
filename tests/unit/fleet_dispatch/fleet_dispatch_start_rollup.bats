@@ -105,6 +105,25 @@ lane_event() {
   assert_output 0
 }
 
+# 2026-12-08: an item the lease holder started recorded no host:, so the next holder read it as its own run, failed
+# razer-laptop's live plesa-wlak-me-through-expressive-p16 and found no transcript to name its end by.
+@test "start --item here records this machine as host: when the roster lists it, so the next lease holder reads the run as this peer's; off the roster, none" {
+  project game beta "$SANDBOX/repos/game"
+  stub wt 'echo "game-agent-1"'
+  sandbox_fleet --self
+  agent-queue add --project game --slug here "work here" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item here
+  assert_success
+  assert_equal "$(qfield "$(qitem running here)" host)" state
+  # NEGATIVE CONTROL: a machine the roster does not list records none, since reap reads an unlisted host as gone.
+  sandbox_fleet
+  stub wt 'echo "game-agent-2"'
+  agent-queue add --project game --slug offroster "work here too" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item offroster
+  assert_success
+  assert_equal "$(qfield "$(qitem running offroster)" host)" ''
+}
+
 # ar-2940: validate-ask-du3ev0 (agent-runtime) stacked on home-config#1666 was cut in its project's repo, where the
 # head is no commit, and failed every pass; since ar-5124 a phase on such a PR holds instead.
 @test "start --item of a validate item stacked on another repo's open PR cuts its worktree in that PR's repo (ar-2940)" {
@@ -115,7 +134,8 @@ lane_event() {
   git init -q "$SANDBOX/repos/game"; git init -q "$SANDBOX/repos/tools"
   git -C "$SANDBOX/repos/tools" remote add origin git@github.com:Org/tools.git
   agent-queue set base open_pr=Org/tools#7
-  legacy validate-base "after: base\ntags: validate" --project game "check(validate): base, Org/tools#7"
+  # A validate item stacks only on the PR it reviews (review_pr:), never on its author's open PR (ar-7583).
+  legacy validate-base "after: base\ntags: validate\nreview_pr: Org/tools#7" --project game "check(validate): base, Org/tools#7"
   stub wt 'printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; echo "tools-agent-1"'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item validate-base
   assert_success
