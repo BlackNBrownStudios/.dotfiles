@@ -444,8 +444,8 @@ route_physical() {
   err="$(mktemp)"
   row="$(notes ptask ${profile:+--profile "$profile"} "$board" add "run($project): $q (agent-ask $id; when done: agent-hold release $hold) #high" 2>"$err")" || rc=$?
   twin="$(cat "$err" 2>/dev/null)"; rm -f "$err"
-  # 3: an open row of the sheet already names the action (notes' own twin check), so the ask joins it.
-  if [ "$rc" = 3 ] && join_open_row "$f" "$when" "$hold" "$board" "$q" "$twin"; then
+  # 3: an open row of the sheet already names the action (notes' own twin check), so the ask joins it; one with a resume or blocker never does.
+  if [ "$rc" = 3 ] && [ "${#carry[@]}" -eq 0 ] && join_open_row "$f" "$when" "$hold" "$board" "$q" "$twin"; then
     return 0
   fi
   # 4: the sheet row waits in the outbox for inbox-triage; the hold stands and the ask is routed all the same.
@@ -469,25 +469,16 @@ route_physical() {
   echo "agent-ask $when: no ask filed: this is an action for the human to do, not a decision. Filed sheet row ${rid:-on $board} and hold $hold; work that needs it waits on 'agent-hold check $hold', released when the human has done it.$then" >&2
 }
 
-# join_open_row <file> <when> <new hold> <board> <question> <twin>: `notes ptask add` refused the row
-# route_physical was filing (exit 3) because an open row on the sheet already names the action, and
-# <twin> is what it said on stderr: that row, whose `agent-hold release human-<old id>` names its
-# hold, and whose text carries this ask's own words (a near twin of other words is no
-# join). The new hold is taken back, the old one is set again when it no longer stands (the row is open,
-# so the human has not done the action), and the ask is cancelled naming it: no second row, and no
-# pending ask left beside the row. Fails, leaving the ask for the caller's own failure path, when the
-# twin names no hold (a row the human or triage wrote), the hold cannot be set, or the ask cannot be closed.
-# Why: a twin refused the row and the ask then stayed pending beside it, a second Needs you item for
-# one action (ar-8393).
+# join_open_row <file> <when> <new hold> <board> <question> <twin>: notes refused route_physical's row
+# (exit 3) as an open twin, <twin> being its stderr. When one twin line is this ask's own row (`<question>
+# (agent-ask <id>; when done: agent-hold release <hold>)`), the new hold is released and the ask cancelled
+# naming that row's hold, which is left as it stands: a free one may be the human's release. Fails, leaving
+# the ask to the caller, when no line is such a row. Why: the ask stayed pending beside its row (ar-8393).
 join_open_row() {
-  local f="$1" when="$2" new="$3" board="$4" q="$5" twin="$6" old
-  old="$(sed -n '/agent-hold release human-/{s/.*agent-hold release \(human-[A-Za-z0-9_-]*\)).*/\1/p;q;}' <<<"$twin")"
-  [ -n "$old" ] && [ "$old" != "$new" ] && [[ "$twin" == *"$q"* ]] || return 1
-  if ! hold_stands "$old"; then
-    # shellcheck disable=SC2086 # a word list
-    $AGENT_ASK_HOLD_CMD set "$old" --kind resource --by agent-ask \
-      "the human must: $q (agent-ask ${old#human-}, a row on the $board sheet); release when done" >/dev/null 2>&1 || return 1
-  fi
+  local f="$1" when="$2" new="$3" board="$4" q="$5" twin="$6" old line
+  line="$(grep -F -m1 -- "$q (agent-ask " <<<"$twin")" || return 1
+  old="$(sed -n 's/.*agent-hold release \(human-[A-Za-z0-9_-]*\)).*/\1/p' <<<"$line")"
+  [ -n "$old" ] && [ "$old" != "$new" ] || return 1
   # shellcheck disable=SC2086 # a word list
   $AGENT_ASK_HOLD_CMD release "$new" >/dev/null 2>&1 || true
   if ! fm_set "$f" routed_hold "$old" ||

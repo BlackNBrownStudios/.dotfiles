@@ -374,7 +374,7 @@ load 'common'
   fake_judge "$(SCORE_TYPE=human_physical_action score knowledge)"
   local ctx=$'the P4 test needs both keyboards\ncapability: physical'
   local q='Can you be at one wall panel with a Bluetooth and a USB-C keyboard for the P4 keyboard test once it is paired?'
-  # notes refuses the row (exit 3, an open twin) and names it: its hold has been released
+  # notes refuses the row (exit 3, an open twin) and names it, whose hold is free
   echo 3 > "$NOTES_FIXTURE/ptask.add.rc"
   printf '%s\n' "already open on /x/README.md: - [ ] run(demo): $q (agent-ask old1; when done: agent-hold release human-old1) #high <!-- id:hc-1 -->" > "$NOTES_FIXTURE/ptask.add.err"
   run --separate-stderr "$AGENT_ASK" post --project demo --context "$ctx" "$q"
@@ -385,9 +385,15 @@ load 'common'
   assert_line 'status: cancelled'
   assert_line 'routed_hold: human-old1'
   assert_line --partial 'joined row and hold human-old1'
-  # the standing hold is the old row's: set again, the new one taken back
-  grep -q "^set human-old1 .*agent-ask old1, a row on the demo sheet" "$BATS_TEST_TMPDIR/hold.calls"
+  # the old row's hold is left as it is, and the new one taken back
+  refute grep -q '^set human-old1' "$BATS_TEST_TMPDIR/hold.calls"
   grep -q '^release human-' "$BATS_TEST_TMPDIR/hold.calls"
+  # negative control: a resume needs the hold that answers its own ask, so it never joins
+  rm -rf "$HOME/.agent/asks/demo" "$BATS_TEST_TMPDIR/hold.calls"
+  run "$AGENT_ASK" post --project demo --context "$ctx" --resume 'echo go' "$q"
+  assert_success
+  run cat "$(the_ask)"
+  assert_line 'status: pending'
   # negative control: a twin that names no hold of ours leaves the ask with the human
   rm -rf "$HOME/.agent/asks/demo" "$BATS_TEST_TMPDIR/hold.calls"
   printf '%s\n' "already open on /x/README.md: - [ ] run(demo): be at a wall panel #high <!-- id:hc-2 -->" > "$NOTES_FIXTURE/ptask.add.err"
