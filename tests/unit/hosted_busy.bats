@@ -90,24 +90,31 @@ fixture_notice() {
 @test "a run whose weights job planned its shards but whose fast jobs do not exist yet counts its hosted shards notice" {
   # Run 48212092763 (2026-12-09) counted 16 free while 48212213827's 33 hosted shards waited behind
   # queue-bin, unlisted, and 9 of its own waited over two minutes.
-  fixture_runs 1 2 3 4
+  fixture_runs 1 2 3 4 5 6
   fixture_named 1 "shard weights:completed:success:11" "fleet front binaries:queued::12"
   fixture_notice 11 33
   # Run 2's fast jobs exist: its shards are counted by their labels, never its notice too.
   fixture_jobs 2 queued:ubuntu-24.04 in_progress:ubuntu-24.04
   jq '.jobs += [{name: "shard weights", status: "completed", conclusion: "success", id: 21, labels: ["self-hosted"]}, {name: "fast tier (unit 1/2)", status: "queued", labels: ["self-hosted"]}]' \
     "$API/actions_runs_2_jobs_filter_latest_per_page_100" >"$BATS_TEST_TMPDIR/j" && mv "$BATS_TEST_TMPDIR/j" "$API/actions_runs_2_jobs_filter_latest_per_page_100"
-  # Run 3's weights still runs (nothing planned yet), and run 4's fast was skipped (its template name).
+  # Run 3's weights still runs with its notice out, run 6's before its notice (0), and run 4's fast
+  # was skipped (its template name).
   fixture_named 3 "shard weights:in_progress::31"
+  fixture_notice 31 5
+  fixture_named 6 "shard weights:in_progress::61"
+  jq -cn '[]' >"$API/check-runs_61_annotations_per_page_100"
   fixture_named 4 "shard weights:completed:success:41" 'fast tier (${{ matrix.tier }} ${{ matrix.shard }}):completed:skipped:42'
+  # Run 5's list is cut at 100 jobs, so its fast jobs are past the page: its notice is not read.
+  fixture_named 5 "shard weights:completed:success:51"
+  jq '.total_count = 101' "$API/actions_runs_5_jobs_filter_latest_per_page_100" >"$BATS_TEST_TMPDIR/j" && mv "$BATS_TEST_TMPDIR/j" "$API/actions_runs_5_jobs_filter_latest_per_page_100"
   run --separate-stderr "$SUBJECT"
   assert_success
-  assert_output 35
+  assert_output 40
   # Negative control: before the notice (a workflow from before it), the run plans unseen.
   jq -cn '[]' >"$API/check-runs_11_annotations_per_page_100"
   run --separate-stderr "$SUBJECT"
   assert_success
-  assert_output 2
+  assert_output 7
   # A failed annotations read fails the count, as any call does.
   rm "$API/check-runs_11_annotations_per_page_100"
   run --separate-stderr "$SUBJECT"

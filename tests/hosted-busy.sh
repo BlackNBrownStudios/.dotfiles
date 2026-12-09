@@ -61,10 +61,12 @@ count_run() {
   local r=$1 n ids j a
   gh_get "actions/runs/$r/jobs?filter=latest&per_page=100" >"$tmp/$r"
   n=$(jq -e '[.jobs[] | select(.status != "completed" and any(.labels[]; test("^(ubuntu|windows|macos)-")))] | length' "$tmp/$r")
-  # Planned, not created: weights done and no fast job listed yet, not even fast's skipped one.
-  # The job name is tests.yml's (tests/unit/hosted_busy.bats pins both names).
-  ids=$(jq -r 'if any(.jobs[]; (.name // "") | startswith("fast tier (")) then empty
-    else .jobs[] | select(.name == "shard weights" and .conclusion == "success") | .id end' "$tmp/$r")
+  # Planned, not created: weights done or still finishing (its notice can be out before the job
+  # ends; none yet reads 0) and no fast job listed, not even fast's skipped one. A list cut at 100
+  # jobs holds fast's, unseen: nothing but fast takes a run that far. The job names are tests.yml's
+  # (tests/unit/hosted_busy.bats pins both names).
+  ids=$(jq -r 'if .total_count > (.jobs | length) or any(.jobs[]; (.name // "") | startswith("fast tier (")) then empty
+    else .jobs[] | select(.name == "shard weights" and (.conclusion == "success" or .status != "completed")) | .id end' "$tmp/$r")
   for j in $ids; do
     gh_get "check-runs/$j/annotations?per_page=100" >"$tmp/a$j"
     a=$(jq -e '[.[] | select(.title == "hosted shards") | .message | tonumber] | last // 0' "$tmp/a$j")
