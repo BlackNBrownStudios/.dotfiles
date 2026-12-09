@@ -280,7 +280,7 @@ JQ_EVAL="$JQ_EPOCH"'
    ($ev | map(select((.action | IN("edited", "dropped", "rehomed", "tagged")) and (pass_only | not))) | bykey(.id)) as $touch
    # A row a runner wrote is right when nothing edits, drops, moves or re-tags it for the settle
    # window, writes by the planner aside; untouched($src) makes the verdict for the lane scored by $src.
-   # Each settle-window verdict here (and the priority and defer ones) stays pending until its window
+   # Each settle-window verdict here (and the defer ones) stays pending until its window
    # ends, wrong or right: a miss known early would fill a young window (a fix watermark) with misses
    # alone, since a right answer needs the whole window (runner-score at 21% on an 87% lane, 2026-11-22).
    # A session line (`#agent ... #from/<writer>`) is filed on the lane its writer tagged, whatever the model says, so a
