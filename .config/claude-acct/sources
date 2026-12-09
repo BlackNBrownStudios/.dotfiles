@@ -1,5 +1,5 @@
 # Model sources that are not Claude accounts (claude-acct). One per line:
-#   name kind ref [reserve=N] [max_live=N] [rpm=N run_rpm=N] [run_usd=N] [rpd=N] [parent=name] [alert=off] [priority=must|low] [host=a,b]
+#   name kind ref [reserve=N] [max_live=N] [rpm=N run_rpm=N] [run_usd=N] [rpd=N] [parent=name] [priority=must|low] [host=a,b]
 # Kinds: codex (ref: the Codex sessions dir), agy (ref: the bucket stem of one AI Pro quota group in
 # `agy -p /usage`), litellm-key (ref: the key file; its budget from the
 # gateway), litellm-team (ref: a member key file; the team's budget). reserve is the last percent of
@@ -10,19 +10,19 @@
 # run costs: a route with a deployment budget (home-config apps/litellm) takes that budget over run_usd
 # starts a window (claude-acct route_paced). rpd is a route's request cap a UTC day: room --source --model refuses a
 # start once the gateway took that many requests on the model since 00:00 UTC (claude-acct route_rpd). parent names the pool a key spends inside: it has room only when the pool does.
-# alert=off: `check pace` (the source-pace watch) never calls the source over pace, though an unread one
-# still trips; dispatch keeps to its room either way. priority is the consumer class the source serves,
+# The sources `check pace` (the source-pace watch) calls over pace are the one setting source.ALERT (all, none or a
+# list of names; its default is its registry row): one it leaves out never trips over pace, though an unread one
+# still does; dispatch keeps to its room either way. priority is the consumer class the source serves,
 # for a source the gateway does not label (a gateway team or key carries its own metadata.priority): the
 # Costs tab's Consumers calls a priority-must consumer on a priority=low source a MISMATCH.
 # Priority split (2026-11-10): `codex` (dispatch sessions) keeps 15% of the Codex plan back (so a filled week can pass 80% used; ask zxI9fj), and
 # `codex-core` reads the same rollouts with reserve=5, so priority-must headless work (agentctl-run
-# SOURCE=codex-core) runs on to 95%, the last 10 points past where dispatch stops. Of the two Codex rows only codex-core alerts: codex inside its 15%
-# is priority-must work spending as intended, not a red. `core` is the gateway team lazer-core (priority
+# SOURCE=codex-core) runs on to 95%, the last 10 points past where dispatch stops. Both Codex rows alert: codex
+# inside its 15% says dispatch stopped there, codex-core that priority-must work is near the end. `core` is the gateway team lazer-core (priority
 # must: home services, comms, knowledge-engine, lazer-eval) and alerts too: a capped team 429s every key
 # in it, the classifier and knowledge-engine keys among them, so `check pace` warns once it is inside its
-# reserve, before the gateway's hard stop. Its `eval` key stays muted (the team row warns first, but a
-# key budget spent alone is not warned); `lazer` is lazer-pool (priority low: cl --lazer and the rest,
-# the test pool, muted); it reads the team through the claude-lazer key, a lazer-pool member the fleet hosts hold; the opencode-paid file is a hand-use key, absent on the workstation and razer. Gateway teams and key priorities: home-config apps/litellm/README.md.
+# reserve, before the gateway's hard stop. Its `eval` key alerts on its own budget, which never resets: the key can spend out while the team has room, so `core` would not warn, and the alert stays until the budget is raised; `lazer` is lazer-pool (priority low: cl --lazer and the rest,
+# the test pool); it reads the team through the claude-lazer key, a lazer-pool member the fleet hosts hold; the opencode-paid file is a hand-use key, absent on the workstation and razer. Gateway teams and key priorities: home-config apps/litellm/README.md.
 # `go` is the gateway key fleet-go on the OpenCode Go flat plan (no team, its own 5h and week budgets; each
 # model route its own 5h deployment budget, $2.85 for glm, kimi and haiku). run_usd=0.55: the mean gateway spend of a
 # go run, 2026-11-13 to 11-20 ($12.20 over 23 glm runs, $1.68 over 3 kimi runs; Prometheus litellm_spend_metric_total),
@@ -46,20 +46,22 @@
 # group (Claude Opus and Sonnet), buckets 3p-weekly and 3p-5h, the source of the agy-claude harness (ar-3990): a
 # run of a Claude model through agy spends that group, so it is gated on its own week, never on gemini's. The
 # gemini-argon-wtu group (Argon, weekly only) is not read until a lane runs a model in it. The human uses agy
-# by hand too, so each keeps 30% back like codex; max_live=2 and alert=off while they are a trial (provisional, low
-# confidence, revisit when the first agy canaries show a run's window use). Logged in on the workstation only, so host= names it.
+# by hand too, so each keeps 30% back like codex; max_live=2 while they are a trial (provisional, low
+# confidence, revisit when the first agy canaries show a run's window use). Both are left out of source.ALERT: dispatch rides them
+# at their pace line and one run moves a week by up to 20 points, so over pace flips with each run, which pages and asks
+# nothing (the counts: ar-8287); unread still trips. Logged in on the workstation only, so host= names it.
 # The Claude accounts are in `accounts`; each source is in exactly one of the two. harnesses.json
-# ties a harness to its source with `source`. Each cap token (reserve, max_live, rpm, rpd, run_usd, alert, priority) is
+# ties a harness to its source with `source`. Each cap token (reserve, max_live, rpm, rpd, run_usd, priority) is
 # the setting source.<name>.<opt>: the token here is its default, a `settings set` override wins over it
 # (claude-acct lays it over the line), and a new token needs its registry row (settings_coverage.bats).
-codex      codex         ~/.codex/sessions                        reserve=15 max_live=6 alert=off priority=low host=cachyos-x8664-main
+codex      codex         ~/.codex/sessions                        reserve=15 max_live=6 priority=low host=cachyos-x8664-main
 codex-core codex         ~/.codex/sessions                        reserve=5 priority=must host=cachyos-x8664-main
 core       litellm-team  ~/.local/state/agentctl/lazer-eval.key   reserve=10
-lazer      litellm-team  ~/.local/state/claude-lazer/key        reserve=20 alert=off
-reserve    litellm-key   ~/.local/state/claude-lazer/key          max_live=2 parent=lazer reserve=15 alert=off
-eval       litellm-key   ~/.local/state/agentctl/lazer-eval.key   parent=core reserve=15 alert=off
+lazer      litellm-team  ~/.local/state/claude-lazer/key        reserve=20
+reserve    litellm-key   ~/.local/state/claude-lazer/key          max_live=2 parent=lazer reserve=15
+eval       litellm-key   ~/.local/state/agentctl/lazer-eval.key   parent=core reserve=15
 go         litellm-key   ~/.local/state/agentctl/fleet-go.key     max_live=2 run_usd=0.55 priority=low
 nim        litellm-key   ~/.local/state/agentctl/fleet-nim.key    max_live=2 rpm=40 run_rpm=13 priority=low
 ocfree     litellm-key   ~/.local/state/agentctl/fleet-ocfree.key max_live=2 rpd=1800 priority=low
-agy        agy           gemini                                   reserve=30 max_live=2 alert=off priority=low host=cachyos-x8664-main
-agy-3p     agy           3p                                       reserve=30 max_live=2 alert=off priority=low host=cachyos-x8664-main
+agy        agy           gemini                                   reserve=30 max_live=2 priority=low host=cachyos-x8664-main
+agy-3p     agy           3p                                       reserve=30 max_live=2 priority=low host=cachyos-x8664-main
