@@ -113,11 +113,10 @@ agent-queue	row_brief	.local/src/agent-queue/lib/add.sh
 agent-queue	story_owed	.local/src/agent-queue/lib/add.sh
 agent-queue	file_story	.local/src/agent-queue/lib/add.sh
 agent-queue	live_owner	.local/src/agent-queue/lib/add.sh
+agent-queue	owner_check	.local/src/agent-queue/lib/add.sh
 agent-queue	area_held	.local/src/agent-queue/lib/add.sh
 agent-queue	cause_owner	.local/src/agent-queue/lib/add.sh
-agent-queue	pr_twin	.local/src/agent-queue/lib/add.sh
 agent-queue	plan_phase_owner	.local/src/agent-queue/lib/add.sh
-agent-queue	task_plan_phase	.local/src/agent-queue/lib/add.sh
 agent-queue	plan_flags_ok	.local/src/agent-queue/lib/add.sh
 agent-queue	add_owners	.local/src/agent-queue/lib/add.sh
 agent-queue	link_row	.local/src/agent-queue/lib/add.sh

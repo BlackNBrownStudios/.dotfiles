@@ -67,7 +67,7 @@ pub(crate) fn run(prog: &str, args: &[&str], env: &[(&str, String)]) -> (i32, St
     for (k, v) in env {
         cmd.env(k, v);
     }
-    match cmd.output() {
+    match crate::output(&mut cmd) {
         Ok(o) => (
             o.status
                 .code()
@@ -246,7 +246,7 @@ fn pr_tag(tag: &str) -> Option<&str> {
 }
 
 /// `^[^/]+/([^/#]+)#[0-9]+$`: a whole PR ref.
-fn whole_ref(r: &str) -> bool {
+pub(super) fn whole_ref(r: &str) -> bool {
     let Some((owner, rest)) = r.split_once('/') else {
         return false;
     };

@@ -424,6 +424,24 @@ test("a closed row with an id reopens by its id and why, and nothing else", asyn
   assert.doesNotMatch(read().rows, /data-reopen=/, "negative control: no reopen when hub-core gives none");
 });
 
+// nc-160: an open human row goes to the AI lane by its id, not started; the row reads agent at once.
+test("a human row with an id goes to the AI lane by its id, and an agent row has no such button", async () => {
+  await drawn(list(), "bnb/demo");
+  ctx.input = { human: { ...rows[0], lane: "human", owner: "human", id: "dm-4", actions: ["start", "done", "promote", "demote", "move", "edit", "prio", "tag", "lane", "drop"] } };
+  vm.runInContext(`bst.feed = { ...bst.feed, rows: [input.human] }; bst.sel = null; bst.form = null; bst.msg = ""; bst.render();`, ctx);
+  click("b-root", {}, "0");
+  assert.match(read().rows, /data-lane="0" title="onto the agent board, not started"[^>]*>To AI lane<\/button>/);
+  ctx.sent = [];
+  click("b-root", { lane: "0" });
+  await settle(); await settle();
+  assert.deepEqual(lastWrite(), { verb: "lane", id: "dm-4", profile: "bnb", project: "demo", lane: "human", raw: rows[0].raw });
+  assert.equal(vm.runInContext("bst.feed.rows[0].lane", ctx), "agent", "the patched row reads the agent lane");
+  assert.match(vm.runInContext("bst.msg", ctx), /dm-4 is on the AI lane, not started/);
+  vm.runInContext(`bst.feed = { ...bst.feed, rows: [${JSON.stringify(rows[0])}] }; bst.sel = null; bst.render();`, ctx);
+  click("b-root", {}, "0");
+  assert.doesNotMatch(read().rows, /data-lane=/, "NEGATIVE CONTROL: no lane action from hub-core, no button");
+});
+
 test("an edit sends new text or words to add, and a detail line alone when the text is unchanged", async () => {
   await drawn(list(), "bnb/demo");
   vm.runInContext(`bst.sel = null; bst.form = null; bst.render();`, ctx);
