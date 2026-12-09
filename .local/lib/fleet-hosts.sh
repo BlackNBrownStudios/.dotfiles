@@ -222,6 +222,18 @@ fleet_cap_hosts() {
   FLEET_HOSTS_GROUP=all _fh_parse "$inv" | jq -c 'select(.agent_cpus != "")'
 }
 
+# fleet_ci_only_hosts -> the name of each inventory host in FLEET_CI_HOSTS_GROUP (home-config's
+# ci_hosts: CI books every thread but its OS cores) that sets no agent_cpus and is no fleet worker,
+# one a line: a host that runs CI and no agent work. Nothing when the inventory does not read.
+: "${FLEET_CI_HOSTS_GROUP:=ci_hosts}"
+fleet_ci_only_hosts() {
+  local inv workers
+  inv=$(fleet_inventory_text) || return 0
+  workers=$(_fh_parse "$inv" | jq -sc 'map(.name)') || return 0
+  FLEET_HOSTS_GROUP=$FLEET_CI_HOSTS_GROUP _fh_parse "$inv" \
+    | jq -r --slurpfile w <(printf '%s\n' "$workers") 'select(.agent_cpus == "" and (.name | IN($w[0][]) | not)) | .name'
+}
+
 # fleet_tools_host -> the machine that holds the tools lease: nothing for this machine, else the other
 # machine's name; rc 1 when no holder is known. Only a machine `fleet-node tools` passes (rbw, the admin
 # cluster contexts, the mounts) takes that lease, so it is where the cluster login and the vault are;

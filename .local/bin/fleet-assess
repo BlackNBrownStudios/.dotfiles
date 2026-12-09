@@ -45,8 +45,9 @@ set -uo pipefail
 : "${GH_CALLERS_WINDOW_S:=600}"  # gh_callers counts the call log over this many seconds
 : "${FLEET_GH_PROBE_TTL_S:=300}" # the actions/workflows reading is reused this long: fleet-dispatch asks every pass and each ask spent one of that bucket's calls (172 REST an hour, 2026-11-13)
 : "${FLEET_HOST_BUSY_MAX:=90}"  # a host whose CPU busy share (cc:host_cpu_busy_ratio) is at or over this % reads OVER:
-                                 # agent work is capped at 87.5% of each agent host and CI at less (home-config
-                                 # agent-host-budget, the human 2026-11-18), so a host past it has work outside its cap.
+                                 # agent work is capped at 87.5% of each agent host (home-config agent-host-budget,
+                                 # the human 2026-11-18), so a host past it has work outside its cap. A CI-only
+                                 # host is never judged by it (busy_line, ar-8355).
                                  # Provisional: revisit if a capped host reads OVER with every unit inside its cap.
 : "${FLEET_RUN_UNITS_FRESH_MIN:=45}" # a headroom.json (the last dispatch pass's) older than this is no reading; fleet-dispatch's own freshness check on it is HEADROOM's -mmin
 PSI_MEM="${FLEET_PSI_MEM:-/proc/pressure/memory}"
@@ -456,18 +457,26 @@ busy_rows() {
   prom_q 'max by (host) (cc:host_cpu_busy_ratio)' | jq -r '.data.result[] | "\(.metric.host) \(.value[1])"'
 }
 
-# busy_line < busy_rows -> one line: every host at or over FLEET_HOST_BUSY_MAX, else the three
-# busiest; rc 1 when one is over. Over, the hosts come first and the numbers in parentheses, so
-# the line up to " (" stays the same while the same hosts stay over (fleet-shepherd's due line).
+# busy_line [<ci-only host>...] < busy_rows -> one line: every host at or over FLEET_HOST_BUSY_MAX,
+# else the three busiest; rc 1 when one is over. Over, the hosts come first and the numbers in
+# parentheses, so the line up to " (" stays the same while the same hosts stay over
+# (fleet-shepherd's due line). A CI-only host (fleet_ci_only_hosts) is counted but never judged:
+# CI books every thread but its OS cores, so a queued pool fills it by design, and a CI host is
+# judged on CPU pressure (home-config inventory, ci_hosts), not busy share (ar-8355).
 busy_line() {
-  sort -k2 -gr | awk -v max="$FLEET_HOST_BUSY_MAX" '
-    { p = $2 * 100; n++
-      if (n <= 3) top = top (n > 1 ? ", " : "") sprintf("%s %d%%", $1, p)
+  sort -k2 -gr | awk -v max="$FLEET_HOST_BUSY_MAX" -v ci="$*" '
+    BEGIN { split(ci, cs, " "); for (i in cs) skip[cs[i]] = 1 }
+    { n++
+      if ($1 in skip) { left++; next }
+      p = $2 * 100; m++
+      if (m <= 3) top = top (m > 1 ? ", " : "") sprintf("%s %d%%", $1, p)
       if (p >= max) { hosts = hosts (hosts ? ", " : "") $1; nums = nums (nums ? ", " : "") sprintf("%s %d%%", $1, p) } }
     END {
       if (!n) { print "fleet: busy share unreadable (Prometheus did not answer)"; exit 0 }
-      if (hosts) { printf "fleet: OVER %s%% busy: %s (%s; of %d hosts)\n", max, hosts, nums, n; exit 1 }
-      printf "fleet: no host over %s%% busy (%d hosts; busiest %s)\n", max, n, top }'
+      note = left ? sprintf(", %d CI-only left out", left) : ""
+      if (hosts) { printf "fleet: OVER %s%% busy: %s (%s; of %d hosts%s)\n", max, hosts, nums, n, note; exit 1 }
+      if (!m) { printf "fleet: no host over %s%% busy (%d hosts, all CI-only, none judged)\n", max, n; exit 0 }
+      printf "fleet: no host over %s%% busy (%d hosts%s; busiest %s)\n", max, n, note, top }'
 }
 
 # The units the agent-host-budget role pins, as "<unit> <EffectiveCPUs>" lines: run here or on a
@@ -534,8 +543,10 @@ cap_line() {
 # nothing: a laptop with its lid shut runs no agent work. ssh bounds a silent host (ConnectTimeout
 # and ServerAlive, FLEET_SSH_TIMEOUT).
 fleet_lines() {
-  local rc=0 h name cpus units
-  { busy_rows 2>/dev/null || true; } | busy_line || rc=1
+  local rc=0 h name cpus units ci
+  ci=$(fleet_ci_only_hosts 2>/dev/null | paste -sd' ')
+  # shellcheck disable=SC2086 # one argument per host name
+  { busy_rows 2>/dev/null || true; } | busy_line $ci || rc=1
   while IFS= read -r h; do
     IFS=$'\t' read -r name cpus < <(jq -r '[.name, .agent_cpus] | @tsv' <<<"$h")
     if ! units="$(cap_units "$h" 2>/dev/null)"; then

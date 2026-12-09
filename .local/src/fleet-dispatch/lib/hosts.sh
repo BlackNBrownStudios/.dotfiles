@@ -721,7 +721,8 @@ lease_tenure() {
 # slots or note (ar-7611). Its size and free slots are the pass's headroom (units_max, its live units plus the ones its
 # memory and the pace target leave, and slots_free, as fleet-assess run_units reads the holder's size), why is the gate that held the pass
 # (headroom `held`), and when that held nothing, the hold this machine's own pace puts on local starts ('starts here
-# held: <machine_why>', with '; workers take them' while a worker is open, remote_open), boot this machine's btime,
+# held: <machine_why>', with '; workers take them' while a worker is open, remote_open; and when that is empty too and
+# no run unit is free, 'memory room full: <live> run units of <units_max> (this machine's memory: <room_why>)', ar-8387), boot this machine's btime,
 # probed when that why was read (headroom's mtime for its held, which a kick does not rewrite; now for machine_why);
 # each null or empty when unread. Nothing on a machine that does not hold the lease. machine_why is read once per
 # hosts_write, only when headroom held is empty, so an empty machine_why leaves why as it was: headroom held, or empty.
@@ -735,6 +736,19 @@ holder_row() {
   if [ -z "$why" ]; then
     mw=$(machine_why)
     [ -z "$mw" ] || { why="starts here held: $mw$(remote_open && echo '; workers take them')"; at=$EPOCHSECONDS; }
+  fi
+  # Full with nothing held: a worker is open, so the pass's gate named no hold, yet this machine takes no start of its own.
+  if [ -z "$why" ]; then
+    why=$(jq -r 'def n: .live_runs? | if type == "number" then . else null end;
+      if (.slots_free? | type) == "number" and .slots_free <= 0 and (.units_max? | type) == "number" then
+        ((.max_live? | type) == "number" and .units_max < .max_live) as $mem
+        | (if $mem then "memory room full" else "run units full" end) as $lead
+        | (if n == null then "\($lead): the \(.units_max) run units are used"
+           elif n >= .units_max then "\($lead): \(n) run units of \(.units_max)"
+           else "\($lead): \(n) run units and the sessions waiting on the human of \(.units_max)" end)
+          + (if $mem and (.room_why // "") != "" then " (this machine'"'"'s memory: \(.room_why))" else "" end)
+      else "" end' <<<"$hr")
+    [ -z "$why" ] || ! remote_open || why+='; workers take them'
   fi
   # bounded: hr is one headroom record, fl one fails count per fleet machine
   jq -cn --arg name "$FLEET_HOST" --argjson hr "$hr" --arg b "$boot" --arg w "$why" --arg at "$at" --arg al "$(host_alerts "$FLEET_HOST")" --argjson fl "$1" '

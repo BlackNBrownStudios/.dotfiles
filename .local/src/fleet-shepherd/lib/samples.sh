@@ -99,8 +99,8 @@ pr_park_mark() {
 # (own_parked_pr, takeover_branch); the shepherd starts nothing. Only a pane at an empty idle prompt is
 # closed, so a draft is left. A row it cannot hand over, a close that fails, or a branch already taken over
 # FLEET_SHEPHERD_TAKEOVER_TRIES times pages once per fact: since a STALLED row no longer escalates, that
-# page is the only one it gets. The tries are counted on the branch in $TAKEOVERS, since a taker is a
-# new session. A fleet worker's row is read and closed on its machine over the one ssh path (pane_run),
+# page is the only one it gets until the session works again (takeover_unpage). The tries are counted on
+# the branch in $TAKEOVERS, since a taker is a new session. A fleet worker's row is read and closed on its machine over the one ssh path (pane_run),
 # by its own stowed wind-down.sh as close_sample does; a worker that does not answer (ssh's 255) is
 # neither closed nor paged, and the next check tries again.
 # A canary eval's row (its item's `canary` in the state doc: a canary item still running for the session, in a lane
@@ -126,11 +126,38 @@ takeover_blocker() {
   [ "$n" -lt "$FLEET_SHEPHERD_TAKEOVER_TRIES" ] || echo "branch $branch was taken over $n times and stalled again"
 }
 
+# takeover_unpage: drop each page line whose session worked again since its page (ar-8341): the state
+# document shows it on another fact, or active after the page (generated_epoch minus idle_min later than the
+# line's epoch). Without it a session back on the same STALLED fact was never paged again, and its
+# takeover_paged kept freeing its pace slot (ar-8000). A session the document does not show, a blind row,
+# a row with no idle_min, and a line with no epoch (written before ar-8341) are kept: no fact read is no move.
+takeover_unpage() {
+  local keep
+  grep -q '^page' "$TAKEOVERS" 2>/dev/null || return 0
+  # The fact goes through the same @tsv the loop below reads it from, so a backslash in it matches the line.
+  keep="$(jq -r --rawfile ledger "$TAKEOVERS" '
+    (.generated_epoch // null) as $gen
+    | (reduce (.sessions // [])[] as $r ({};
+        if ($r.session_id | type) == "string" and (($r.blind // false) | not) then .[$r.session_id] = $r else . end)) as $rows
+    | $ledger | split("\n")[] | select(length > 0) | . as $line | split("\t") as $f
+    | if $f[0] != "page" or $rows[$f[1] // ""] == null then $line
+      else $rows[$f[1]] as $r
+      | if ([($r.fact // "-") | tostring | gsub("[\t\n]"; " ") | if . == "" then "-" else . end] | @tsv) != $f[2] then empty
+        elif $gen != null and ($r.idle_min | type) == "number" and (($f[3] // "") | test("^[0-9]+$"))
+             and $gen - ($r.idle_min * 60) > ($f[3] | tonumber) then empty
+        else $line end
+      end' "$STATE_FILE")" || { echo "fleet-shepherd: takeover_unpage could not read $STATE_FILE or $TAKEOVERS: no page line expires this check" >&2; return 0; }
+  [ "$keep" != "$(cat "$TAKEOVERS")" ] || return 0
+  { { [ -z "$keep" ] || printf '%s\n' "$keep"; } > "$TAKEOVERS.tmp" && mv "$TAKEOVERS.tmp" "$TAKEOVERS"; } ||
+    { rm -f "$TAKEOVERS.tmp"; echo "fleet-shepherd: takeover_unpage could not rewrite $TAKEOVERS" >&2; }
+}
+
 takeover_sample() {
   local sid target pane fact idle branch cwd dirty item canary at when now why rc n srv host wdc acted=""
   local wd="${FLEET_WIND_DOWN:-$SHEPHERD_BIN/../src/tmux/wind-down.sh}"
   now="$(date +%s)"
   touch "$TAKEOVERS" 2>/dev/null || return 0
+  takeover_unpage
   while IFS=$'\t' read -r sid target pane fact idle branch cwd dirty item canary; do
     case "$sid" in ''|*/*|.|..) continue ;; esac
     srv="$(pane_server "$target")"; [ -n "$srv" ] && [[ "$pane" == %* ]] || continue
@@ -164,7 +191,7 @@ takeover_sample() {
     # A page agent-notify refused is not recorded, so the next check tries it again.
     agent-notify -p high -k decision -t "$target: stalled and not taken over" -r "tmux:$target" \
       "$target has sat STALLED ${idle}m past its nudge and no fresh agent can take it over: $why. Finish or close it by hand." >/dev/null 2>&1 || continue
-    printf 'page\t%s\t%s\n' "$sid" "$fact" >> "$TAKEOVERS"
+    printf 'page\t%s\t%s\t%s\n' "$sid" "$fact" "$EPOCHSECONDS" >> "$TAKEOVERS"
     cmd_log "takeover-failed: $target: paged, $why" >/dev/null
   done < <(jq -r "$FIN_JQ$CLOSE_NUDGE_JQ$CLOSE_REFUSED_JQ$TAKEOVER_JQ"'(.sessions // [])[] | select(takeover_row)
     | select(all(.session_id, .target, .pane; type == "string" and . != "" and (test("[\t\n]") | not)))
