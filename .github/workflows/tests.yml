@@ -70,7 +70,8 @@ on:
 # run on main cannot replace a pending schedule run, which would drop one of main's full suites.
 # The firing cron is in it too, so a late three-hourly run cannot make the next one replace the
 # pending 04:17 drift sweep. A merge queue run is never cancelled either: each queue entry has its
-# own ref, and the queue itself drops a run whose entry it removed.
+# own ref, so no later run shares its group. A run whose group the queue rebuilt (an entry ahead was
+# removed) is not cancelled by GitHub either and runs to its end on the pool: P5 measures that cost.
 concurrency:
   group: shell-tests-${{ github.ref }}-${{ github.event_name }}${{ github.event.schedule }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.event_name != 'merge_group' }}
@@ -140,7 +141,7 @@ jobs:
           # Three tries, 5 then 10 s apart: a red guard dequeues an innocent PR, so a transient API
           # fault is read again, and one that persists says so, never reads as a fork.
           for try in 1 2 3; do
-            q=$(gh api graphql -F o="${GITHUB_REPOSITORY%/*}" -F r="${GITHUB_REPOSITORY#*/}" -f b="$b" -f query='query($o: String!, $r: String!, $b: String!) {
+            q=$(gh api graphql -f o="${GITHUB_REPOSITORY%/*}" -f r="${GITHUB_REPOSITORY#*/}" -f b="$b" -f query='query($o: String!, $r: String!, $b: String!) {
               repository(owner: $o, name: $r) { mergeQueue(branch: $b) { entries(first: 100) { nodes { position pullRequest { number isCrossRepository } } } } } }') && break
             [ "$try" -lt 3 ] || { echo "::error::the merge queue API read failed 3 times, not a fork: re-run this job"; exit 1; }
             sleep $((try * 5))
@@ -149,7 +150,9 @@ jobs:
             | ([$e[] | select(.pullRequest.number == $n)][0].position // null) as $mine
             | if $mine == null then "#\($n) is not in the merge queue"
               else ([$e[] | select(.position <= $mine and .pullRequest.isCrossRepository) | "#\(.pullRequest.number)"] | if length > 0 then "fork head in the group: \(join(", "))" else empty end) end' <<<"$q" >"$RUNNER_TEMP/why"
-          [ ! -s "$RUNNER_TEMP/why" ] || { echo "::error::$(<"$RUNNER_TEMP/why"); a fork's code never runs on the home pool"; exit 1; }
+          # The gate reads only "weights: skipped" after a refusal, so the reason goes on the run's Summary page too.
+          [ ! -s "$RUNNER_TEMP/why" ] || { echo "merge queue fork guard: $(<"$RUNNER_TEMP/why")" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
+            echo "::error::$(<"$RUNNER_TEMP/why"); a fork's code never runs on the home pool"; exit 1; }
           echo "merge queue: #$n and the entries ahead of it are this repo's branches"
 
   # The PR budget is a p90 of 9.5 minutes of gate work (~/.local/src/docs/ci.md), re-set from 5 on
