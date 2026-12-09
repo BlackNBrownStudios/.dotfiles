@@ -29,6 +29,42 @@ load 'common'
   [ "$(field "$(item running e)" end_reason)" = limit ]
 }
 
+# ar-8502: a slug reaches only its active or newest finished item, so an older failed run of a reused slug
+# never took its end_reason (fleet-dispatch backfill-end skipped 15 on 2026-12-08). --file names that run.
+@test "set --file writes an older failed run of a reused slug and leaves the later runs alone" {
+  "$AQ" add --project game --running --slug re "re" >/dev/null
+  "$AQ" move re done --status failed >/dev/null
+  "$AQ" add --project game --running --slug re "re again" >/dev/null
+  "$AQ" move re done --status ok >/dev/null
+  "$AQ" add --project game --running --slug re "re a third time" >/dev/null
+  old="$("$AQ" list --json --state done | jq -r 'select(.slug == "re" and .status == "failed") | .file')"
+  ok="$("$AQ" list --json --state done | jq -r 'select(.slug == "re" and .status == "ok") | .file')"
+  [ -f "$old" ] && [ -f "$ok" ] && [ "$old" != "$ok" ]
+  run "$AQ" set re --file "$old" end_reason=limit
+  assert_success
+  [ "$(field "$old" end_reason)" = limit ]
+  [ "$("$AQ" list --json --state done | jq -r --arg f "$old" 'select(.file == $f) | .end_reason')" = limit ]
+  [ -z "$(field "$ok" end_reason)" ]
+  [ -z "$(field "$(item running re)" end_reason)" ]
+  # NEGATIVE CONTROL: without --file the slug reaches the active run, not the older one.
+  "$AQ" set re end_reason=cut >/dev/null
+  [ "$(field "$(item running re)" end_reason)" = cut ]
+  [ "$(field "$old" end_reason)" = limit ]
+  # --file names a finished item of that slug, nothing else.
+  "$AQ" add --project game --running --slug other "other" >/dev/null
+  "$AQ" move other done --status failed >/dev/null
+  run "$AQ" set re --file "$(done_item other)" end_reason=limit
+  assert_failure
+  assert_output --partial 'is not an item of re'
+  run "$AQ" set re --file "$(item running re)" end_reason=limit
+  assert_failure
+  assert_output --partial 'is no finished item'
+  run "$AQ" set re --file "$AGENT_QUEUE_DIR/done/nope/x-re.md" end_reason=limit
+  assert_failure
+  assert_output --partial 'no such item file'
+  [ -z "$(field "$(done_item other)" end_reason)" ]
+}
+
 # ar-4215: fleet-triage triage reads proves_at with fromdateiso8601, so a time it cannot parse would hold nothing.
 @test "set proves_at takes a UTC time and refuses any other shape" {
   "$AQ" add --project game --running --slug p "p" >/dev/null

@@ -94,9 +94,12 @@ check_set_enum() {
 }
 
 cmd_set() {
-  local slug="${1:?usage: agent-queue set <slug> <key=value>...}" f kv k takes_set="" old_takes=""
+  local slug="${1:?usage: agent-queue set <slug> [--file <done item file>] <key=value>...}" f kv k takes_set="" old_takes="" file=""
   shift
-  [ $# -gt 0 ] || die "usage: agent-queue set <slug> <key=value>..."
+  # --file: one finished item of the slug, by its file. A slug reaches only its active item or its newest
+  # finished one, so an older run of a reused slug could never take its own end_reason (ar-8502).
+  if [ "${1:-}" = --file ]; then file="${2:?usage: agent-queue set <slug> --file <done item file> <key=value>...}"; shift 2; fi
+  [ $# -gt 0 ] || die "usage: agent-queue set <slug> [--file <done item file>] <key=value>..."
   for kv in "$@"; do
     k="${kv%%=*}"
     [ "$k" != "$kv" ] || die "not key=value: $kv"
@@ -123,7 +126,11 @@ cmd_set() {
     fi
   done
   lock
-  f="$(find_item "$slug" any)"; [ -n "$f" ] || die "no item: $slug"
+  if [ -n "$file" ]; then
+    f="$(set_file "$slug" "$file")" || exit 1
+  else
+    f="$(find_item "$slug" any)"; [ -n "$f" ] || die "no item: $slug"
+  fi
   [[ "$f" == "$AQ_DIR"/done/* ]] || set_owners "$slug" "$f" "$@"
   # The row it works before the set, with the profile and lane that row is on (item_row).
   local left_row="" left_prof="" left_lane="" set_kv=()
@@ -168,7 +175,7 @@ cmd_set() {
   item_event item-set "$f" --why "${set_kv[*]}"
   # The item is written: the row writes below are notes', which waits on its ptask.lock with no bound (cmd_move, ar-3025). Unlocked, the item may move on, so they read it where it is now.
   local cur
-  if [ -z "${AQ_LOCKED-}" ]; then unlock; cur="$(find_item "$slug" any)" && f="$cur"; fi
+  if [ -z "${AQ_LOCKED-}" ]; then unlock; [ -n "$file" ] || { cur="$(find_item "$slug" any)" && f="$cur"; }; fi
   echo "$slug: $*"
   # priority= goes on the row too, as bump writes it: the order reads the row (row_prios).
   for kv in "$@"; do
@@ -484,6 +491,15 @@ cmd_credit_of() {
 
 # END_REASONS and UNRATED_ENDS: lib/end-reasons.sh.
 check_end() { case " $END_REASONS " in *" $1 "*) ;; *) die "end_reason is one of: $END_REASONS, not $1" ;; esac; }
+
+# set_file <slug> <file> -> the file, when it is a finished item of that slug: under done/, holding slug: <slug>.
+# An active item is its slug's one, which the slug itself names.
+set_file() {
+  [[ "$2" == "$AQ_DIR"/done/*.md && "$2" != */../* ]] || die "--file $2 is no finished item: it names a file under $AQ_DIR/done/ (agent-queue list --json --state done gives .file)"
+  [ -f "$2" ] || die "--file $2: no such item file"
+  [ "$(fm_get "$2" slug)" = "$1" ] || die "--file $2 is not an item of $1 (its slug: is $(fm_get "$2" slug))"
+  printf '%s\n' "$2"
+}
 
 # client_set_guard <set args...> -- `set <slug> project=<p>` moves an item into a project: refused for a
 # client's project as an add is (client_guard).
