@@ -324,11 +324,12 @@ cmd_route() {
 # exits_pass -- the run pass's moves: the pass records each row's owner (row_state_write), which starved reads, and
 # route_rows takes each row's move from that record unless promote is held, then inbox_plan_items queues each size L
 # or #plan Inbox line its shaping item (route_rows' rc is the pass's). main runs it after the starts, under the pass's lock: no start reads what it moves, and run before them, 38 asks held every start of the 13:31 pass for 17
-# minutes (2026-12-06).
+# minutes (2026-12-06). stage_held is rc 0 while held: `|| return` read it inverted, so route ran only under a promote
+# hold and board_unowned_rows climbed from 0 to 171 in a day (2026-12-07, ar-8441).
 exits_pass() {
   pass_mark exits
   row_state_write || return 0
-  stage_held promote >/dev/null || return 0
+  ! stage_held promote >/dev/null || return 0
   local rc=0
   route_rows "$ROW_STATE" || rc=$?
   inbox_plan_items
@@ -344,7 +345,8 @@ exits_pass() {
 # `rec` says: the human sheet with the capability the judge named kept on its line, leave for a kind off or a
 # human-merge row with no key, ar-7830), `gate` tags it with the gate its waits skip named, `ungate` takes off
 # each #after/ on a row dropped or never filed, so the judge reads the row again, or, where the dropped row's work moved
-# to open rows, gates it on those instead, as reap's follow_moved_gates does (moved_copy; plan mighty-dawn P13, ar-7842),
+# to open rows, gates it on those instead, as reap's follow_moved_gates does (moved_copy; plan mighty-dawn P13, ar-7842), and each dead
+# #outbox/<slug>, gating it on the open rows filed #from/<slug> (outbox_copy, ar-8441),
 # `link` links an open item's story row to that item (agent-queue link, ar-7563), and `project` puts every row of a
 # project dispatch does not list on one line of its board's sheet (project_join, plan mighty-dawn P14). It posts no
 # ask of its own per row: a start-or-drop ask per row held every start of a pass and let the judge of asks drop rows (2026-12-06). A row the board no longer has open on the agent lane is left. At most
@@ -377,11 +379,11 @@ route_rows() {
       gate)
         np "$prof" ptask "$p" --agent tag --add "$gate" "$id" </dev/null >/dev/null 2>&1 || { say "route: could not gate $p $id #$gate"; continue; } ;;
       ungate)
-        untag=() copy_of=() dead_json='' copy_json=''
-        read -ra dead_ids <<<"${gate//after\//}"
-        moved_copies_load "${dead_ids[@]}" || { say "route: could not read where the rows $p $id waits on went"; continue; }
+        untag=() copy_of=() dead_json='' copy_json='' dead_ids=()
+        for g in $gate; do [[ $g != after/* ]] || dead_ids+=("${g#after/}"); done
+        [ ${#dead_ids[@]} = 0 ] || moved_copies_load "${dead_ids[@]}" || { say "route: could not read where the rows $p $id waits on went"; continue; }
         for g in $gate; do
-          moved_copy "${g#after/}" "$id"
+          if [[ $g == outbox/* ]]; then outbox_copy "${g#outbox/}" "$id" "$prof"; else moved_copy "${g#after/}" "$id"; fi
           untag+=(--remove "$g")
           for c in $to; do untag+=(--add "after/$c"); done
         done
@@ -417,6 +419,18 @@ route_records() {
        (.rec // "-"), (.item // "-"), (if $gated[.key] then "1" else "-" end),
        (if .move == "link" and (.why // "") == "" then "the story row of open item \(.item), which has no row" else .why // "" end | gsub("[\t\n\u001f]"; " ")),
        $row.raw] | join("\u001f")' "$2"
+}
+
+# outbox_copy <slug> <gated row id> <profile> -> sets to (route_rows' local, read from its board): the open rows of the
+# gated row's profile, other than it and any row already gated #after/ on it (no cycle), whose text carries
+# #from/<slug>: the rows triage filed from that item's outbox lines (the filed row keeps the line's #from/), which a
+# dead #outbox/<slug> gate waits on in its place, as agent-queue outbox-filed rewrites it over one profile's board
+# (ar-8441); empty when it filed none.
+outbox_copy() {
+  to=$(jq -r --arg f "#from/$(tr '[:upper:]' '[:lower:]' <<<"$1")" --arg self "$2" --arg prof "$3" '[.rows[]?
+    | select(.id != null and .id != $self and (.state | IN("open", "doing")) and (.profile // "") == $prof
+        and ((.tags_cased // .tags // []) | index(["after/\($self)"]) | not)
+        and any((.raw // "") | ascii_downcase | splits("\\s+"); . == $f)) | .id] | unique | join(" ")' <<<"$board")
 }
 
 # exit_capped <move> <ids of its project on this run's line> <moves so far> -- rc 0 when DISPATCH_EXIT_MAX stops this

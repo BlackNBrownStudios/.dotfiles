@@ -192,7 +192,7 @@ fn projects(page: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
         .fit(w, p.head()),
     );
     out.push(Line::raw(""));
-    out.extend(hint("Set the cap, the window and a project's intake and inbox in agent-web's Flow, intake, or with `settings` and `notes projects`. Today's admitted and refused rows are the intake link's lines above.", p, w));
+    out.extend(hint("Set the admission window and a project's intake and inbox in agent-web's Flow, intake, or with `settings` and `notes projects`. Today's admitted and refused rows are the intake link's lines above.", p, w));
     out
 }
 
@@ -358,7 +358,7 @@ mod tests {
     }
 
     #[test]
-    fn the_panel_shows_the_hours_then_the_caps_and_each_paused_or_off_board() {
+    fn the_panel_shows_the_hours_then_the_window_and_each_paused_or_off_board() {
         let s = text(&lines(
             "intake",
             Some(&gates(page())),

@@ -800,7 +800,6 @@ test("a refused write shows the server's words under its section, and a section 
 const intakePage = (o = {}) => page([item()], {
   groups: [
     { id: "pace", inner: "fleet", title: { role: "title", text: "Pace" }, items: [item()] },
-    { id: "intake", inner: "intake", title: { role: "title", text: "Intake" }, items: [item({ key: "intake.daily_cap", label: "Daily intake cap", kind: "int", value_text: "10", source: "default", source_text: "default", overridden: false })] },
     { id: "queue", inner: "intake", title: { role: "title", text: "Queue" }, items: [item({ key: "queue.AQ_HELD_DAYS", label: "Admission window", kind: "int", value_text: "7", source: "default", source_text: "default", overridden: false })] },
   ],
   projects: { error: null, focus_hours: [], rows: [{ profile: "personal", name: "demo", stage: "prod", intake: "open", inbox: "on", dispatch: "on", share: null, prio: "normal", focus_until: "" }, { profile: "personal", name: "calm", stage: "prod", intake: "paused", inbox: "off", dispatch: "on", share: null, prio: "normal", focus_until: "" }] },
@@ -819,14 +818,13 @@ const showGates = (p, hours = hoursRead([])) => {
   return gates.innerHTML;
 };
 
-test("Flow's intake panel draws the daily cap, the admission window, and each project's intake and inbox, and leaves today's counts to the intake link's lines", () => {
+test("Flow's intake panel draws the admission window and each project's intake and inbox, and leaves today's counts to the intake link's lines", () => {
   const h = showGates(intakePage());
   assert.match(h, /<h3 class="sec">Gates <span class="n">2 boards<\/span><\/h3><div class="panel kb-scroll setrows">/, "the gates are setting rows");
   assert.doesNotMatch(h, /data-intake=|Fleet intake/, "no settings switch for intake: the hold is the one switch");
   assert.doesNotMatch(h, /pace\.PACE_SLACK_PCT/, "a group outside intake stays on Settings' Fleet");
-  assert.doesNotMatch(show(intakePage()), /id="sec-settings-queue"|data-key="queue\.AQ_HELD_DAYS"|data-key="intake\.daily_cap"/, "Settings draws no intake group");
-  assert.match(h, /<tr class="setrow" data-key="queue\.AQ_HELD_DAYS">/);
-  assert.match(h, /<tr class="setrow" data-key="intake\.daily_cap">.*?<b>10<\/b> <span class="cchip state">Default<\/span>/s);
+  assert.doesNotMatch(show(intakePage()), /id="sec-settings-queue"|data-key="queue\.AQ_HELD_DAYS"/, "Settings draws no intake group");
+  assert.match(h, /<tr class="setrow" data-key="queue\.AQ_HELD_DAYS">.*?<b>7<\/b> <span class="cchip state">Default<\/span>/s);
   assert.match(h, /<tr class="setrow" data-key="p:personal\/demo">.*?data-pf="intake" data-pv="paused"[^>]*>open<\/button>/s);
   assert.match(h, /<tr class="setrow" data-key="p:personal\/calm">.*?data-pf="intake" data-pv="open" title="intake paused: click for open"[^>]*><span class="warn">paused<\/span>.*?data-pf="inbox" data-pv="on"[^>]*><span class="warn">off<\/span>/s);
   assert.doesNotMatch(h, /admitted<\/th><th title="new agent rows its cap|today \d+ admitted/, "today's counts are the intake link's lines, not a second copy here");
@@ -846,7 +844,7 @@ test("a failed hours read says so and still draws the gates", () => {
   assert.match(h, /Reading the intake record/);
   run("st.tab = 'flow'"); run("fin.err = 'notes log: boom'"); run("intakePaint()"); run("st.tab = 'settings'");
   assert.match(gates.innerHTML, /notes log: boom/);
-  assert.match(gates.innerHTML, /data-key="intake\.daily_cap"/);
+  assert.match(gates.innerHTML, /data-key="queue\.AQ_HELD_DAYS"/);
   run("fin.err = null");
 });
 

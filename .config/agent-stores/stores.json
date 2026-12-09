@@ -1,6 +1,6 @@
 {
   "_doc": "The ~/.agent stores: each top-level entry, the file that writes it, and what it holds. One line per store; a store with more than one writer lists them under writers, which is debt: extra_writers_pinned counts the writers past each store's first and no_writer_pinned the stores with none, and like paths_pinned each only falls. agent-store-check checks this file; ARCHITECTURE.md, Stores, says how to add one.",
-  "extra_writers_pinned": 58,
+  "extra_writers_pinned": 57,
   "no_writer_pinned": 8,
   "paths_pinned": 0,
   "stores": {
@@ -38,7 +38,7 @@
     "outbound": {"writer": ".local/bin/mkt", "holds": "marketing post ledgers, one JSONL a month"},
     "outcomes": {"writer": ".local/bin/agentctl-session-outcomes", "holds": "measured session outcomes per project and month"},
     "pager": {"writer": ".local/src/hub-core/src/pager.rs", "holds": "the ids the NEEDS YOU pager already paged (hub needs --page, on the fleet lease holder)"},
-    "parked": {"writers": [".local/src/claude-acct/lib/park.sh", ".local/src/claude-acct/park-ci.sh"], "holds": "parked-session ledgers"},
+    "parked": {"writer": ".local/src/agent-core/src/parked.rs", "holds": "parked-session ledgers"},
     "plans": {"writers": [".claude/hooks/stop-post.d/85-sync-plans.sh", ".claude/hooks/plan-approved.sh", ".local/src/fleet/src/acct/link.rs", ".config/shared-hooks/archive-stale-plans.sh", ".local/lib/plan-phases.sh", ".local/bin/plan-epic-answer", ".local/bin/credit-backfill", ".local/src/fleet-dispatch/lib/reconcile.sh"], "holds": "live plans and each project's plans"},
     "presence": {"writer": ".local/bin/fleet-presence", "holds": "each host's last-input record"},
     "proposals": {"writer": ".local/bin/agent-propose", "holds": "pending agent proposals"},

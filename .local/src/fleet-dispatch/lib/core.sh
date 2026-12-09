@@ -328,11 +328,22 @@ session_live() {
 # holds no lock. Under systemd it also starts in a scope of its own: a tmux server left in the unit's cgroup dies
 # with every session on it when that unit stops (razer-laptop 2026-12-07: a kick's `wt new` started the lab server
 # in agentctl@fleet-dispatch-kick.service, and each kick's end killed every session on razer), and makes every human
-# shell in it a machine caller (agent-panel caller). <command> is an executable on PATH, never a function: the
-# subshell execs it.
+# shell in it a machine caller (agent-panel caller). Nor does it keep a TMPDIR inside the unit's RuntimeDirectory,
+# which systemd removes when that unit stops: fleet-state.service sets TMPDIR=%t/fleet-state, and the autopull pass
+# its record started failed every rustc with "couldn't create a temp dir" (2026-12-08, ar-8416). <command> is an
+# executable on PATH, never a function: the subshell execs it.
 no_inherit() {
   (
     for f in /dev/fd/*; do f=${f##*/}; [[ "$f" =~ ^[0-9]+$ ]] && [ "$f" -gt 2 ] && eval "exec $f>&-"; done
+    if [ -n "${RUNTIME_DIRECTORY:-}" ]; then
+      local -a rt
+      IFS=: read -ra rt <<<"$RUNTIME_DIRECTORY"
+      for f in "${rt[@]}"; do
+        [ -n "$f" ] || continue
+        case "${TMPDIR:-}" in "$f" | "$f"/*) unset TMPDIR ;; esac
+      done
+      unset RUNTIME_DIRECTORY
+    fi
     [ -z "${INVOCATION_ID:-}" ] || set -- systemd-run --user --scope --quiet --collect "$@"
     exec "$@"
   )

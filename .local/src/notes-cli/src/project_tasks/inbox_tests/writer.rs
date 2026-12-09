@@ -50,7 +50,7 @@ fn every_runner_but_the_ingest_units_sends_its_row_to_the_outbox() {
     for name in ["inbox-triage", "inbox-plan"] {
         let unit = format!("agentctl@{name}.service");
         let w = derived(&caller(Kind::Machine, "", "", &unit), Some(name));
-        assert!(w.ingest && !w.inboxes() && w.capped(), "{name}");
+        assert!(w.ingest && !w.inboxes() && w.held_by_pause(), "{name}");
     }
 }
 
@@ -110,7 +110,7 @@ fn a_dispatched_or_headless_claude_with_no_item_is_a_runner_and_inboxes() {
     assert!(own.inboxes() && !own.person);
     assert!(own.triage(Triage::Off).held_to_grammar());
     let person = derived(&caller(Kind::Human, "", "", ""), Some("fleet-bench"));
-    assert!(person.person && !person.inboxes() && !person.capped());
+    assert!(person.person && !person.inboxes() && !person.held_by_pause());
 }
 
 #[test]
@@ -120,14 +120,14 @@ fn a_plan_phase_takes_one_path_from_any_session_and_passes_the_gate_by_its_origi
     let plan =
         |item: Option<String>| Writer::of(item, s("c1"), None, Some(ORIGIN_PLAN), &parent, true);
     // The human's session and a queue item's file a phase the same way: the outbox while triage
-    // reads it, and at once while it is off, past the gate and the cap by the `plan` origin
-    // (`notes-gate-hand-tool`, `notes-cap-plan`), so `agent-queue add --plan` never gets exit 6.
+    // reads it, and at once while it is off, past the gate and the pause by the `plan` origin
+    // (`notes-gate-hand-tool`, `notes-pause-plan`), so `agent-queue add --plan` never gets exit 6.
     for item in [None, s("q1")] {
         let w = plan(item.clone());
-        assert!(w.inboxes() && !w.capped(), "{item:?}");
+        assert!(w.inboxes() && !w.held_by_pause(), "{item:?}");
         let off = plan(item.clone()).triage(Triage::Off);
         assert!(
-            off.self_files() && !off.gated() && !off.capped(),
+            off.self_files() && !off.gated() && !off.held_by_pause(),
             "{item:?}"
         );
         assert!(!off.held_to_grammar(), "{item:?}");
@@ -138,14 +138,16 @@ fn a_plan_phase_takes_one_path_from_any_session_and_passes_the_gate_by_its_origi
         Writer::of(None, s("c1"), None, Some(name), &parent, false).triage(Triage::Off)
     };
     let story = script(crate::ingest::ORIGIN_STORY);
-    assert!(story.self_files() && !story.gated() && !story.capped());
-    // NEGATIVE CONTROL: the same session's other script is gated and capped.
+    assert!(story.self_files() && !story.gated() && !story.held_by_pause());
+    // NEGATIVE CONTROL: the same session's other script is gated and paused.
     let other = script("research-pick");
-    assert!(other.name.as_deref() == Some("research-pick") && other.gated() && other.capped());
+    assert!(
+        other.name.as_deref() == Some("research-pick") && other.gated() && other.held_by_pause()
+    );
 }
 
 #[test]
-fn a_watch_red_from_fleet_benchs_own_shell_waits_in_the_outbox_and_is_capped_like_any_row() {
+fn a_watch_red_from_fleet_benchs_own_shell_waits_in_the_outbox_and_is_paused_like_any_row() {
     // The ingest bypass went in ar-8168: the red that says intake is stuck has no door of its own.
     let s = |v: &str| Some(v.to_string());
     for key in [
@@ -154,7 +156,7 @@ fn a_watch_red_from_fleet_benchs_own_shell_waits_in_the_outbox_and_is_capped_lik
         "check(watch): fleet-liveness tripped since",
     ] {
         let red = Writer::of(None, None, s("fleet-bench"), None, &[], false).keyed(s(key));
-        assert!(red.inboxes() && red.capped(), "{key}");
+        assert!(red.inboxes() && red.held_by_pause(), "{key}");
         assert!(red.added_why().is_none(), "{key}");
     }
 }
