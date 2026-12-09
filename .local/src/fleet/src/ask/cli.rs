@@ -25,6 +25,9 @@
 //! - `quote-picks FILE OPTION QUOTE`: exit 0 when the human's words pick OPTION of the ask in FILE;
 //!   else why, and 1 when they name another option, 2 when they name none and miss its note. An
 //!   unreadable FILE is a store error, never 1 or 2.
+//! - the judge, the due pass and the park verbs (ops.rs, which lists them): `judge`, `precedents`,
+//!   `standing`, `batch`, `sweep`, `assume-due`, `expire`, `park`, `unpark`, `recommend`, `line`, and
+//!   the steps post, answer and deliver call (`answer-live`, `judge-record`, `add-reopen`, ...).
 //!
 //! A call the op does not know exits EX_USAGE; a verb's usage error exits 2, as the bash did.
 
@@ -267,7 +270,7 @@ fn said(r: state::Said) -> i32 {
 
 /// `id TAB option` for each row of `id TAB options TAB answer` whose answer names exactly one of
 /// the options (an answer typed in a session has its `in session: ` stamp dropped first).
-fn picks(rows: &str) -> String {
+pub(super) fn picks(rows: &str) -> String {
     let mut out = String::new();
     for row in rows.lines() {
         let mut cells = row.splitn(3, '\t');
@@ -426,7 +429,7 @@ fn delivery_op(c: &Call) -> Result<Out, String> {
     }
 }
 
-/// The ops that read a reply (`reply.rs`), and the error for an op no table knows.
+/// The ops that read a reply (`reply.rs`); the last table (`ops.rs`) owns the error for an op none knows.
 fn reply_op(c: &Call) -> Result<Out, String> {
     match c.op.as_str() {
         "not-an-answer" => Ok((
@@ -449,7 +452,7 @@ fn reply_op(c: &Call) -> Result<Out, String> {
                 },
             )
         }
-        op => Err(format!("no op {op}")),
+        _ => super::ops::table(c),
     }
 }
 

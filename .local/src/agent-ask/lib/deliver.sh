@@ -331,7 +331,7 @@ cmd_reopen_on_answer() {
   grep -qxF "claude_session: $sid" "$f" || sid="${ASK[claude_session]}"
   (
     command -v flock >/dev/null 2>&1 && flock 9
-    add_reopen "$f" "$sid"
+    ask_store add-reopen -- "$f" "$sid"
   ) 9>"$(dirname "$f")/.lock"
   [ "$r" = "$REOPEN_RESUME" ] && [ "$sid" = "${ASK[claude_session]}" ] && return 0
   echo "$id reopens its session on the answer" >&2

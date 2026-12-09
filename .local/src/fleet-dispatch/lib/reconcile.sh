@@ -336,7 +336,7 @@ settle_other_answer() {
   fi
   # The answer goes into a drop or sheet why: one line of plain ASCII, no # (a tag) or <> (a marker end).
   ans=$(tr -cd ' -~' <<<"$ans" | tr -d '#<>' | cut -c1-160)
-  # Unset is the human, as the judge reads it (agent-ask judge.sh).
+  # Unset is the human, as the judge reads it (agent-ask ask/judge.rs).
   by=$(sed -n '/^answered_by: */{s///p;q;}' <<<"$ask"); case "$by" in ''|human) who="the human" by=human ;; *) who="the $by" ;; esac
   why="$who answered \"$ans\" to ask $aid, and #$g waited on another answer"
   if [ -n "$skip" ] && [ "$by" = human ]; then

@@ -317,7 +317,7 @@ cmd_released() {
   f="$(ask_file "$id")"
   [ -n "$f" ] || { echo "agent-ask: no ask '$id'" >&2; return 1; }
   [ "$(field "$f" routed_hold)" = "$hold" ] || { echo "agent-ask: $id was not routed to hold $hold" >&2; return 1; }
-  hold_free "$hold" || { echo "agent-ask: hold $hold still stands (or could not be read); agent-hold release $hold answers $id" >&2; return 1; }
+  ask_store hold-free -- "$hold" || { echo "agent-ask: hold $hold still stands (or could not be read); agent-hold release $hold answers $id" >&2; return 1; }
   record_answer "$f" hold done answer_note "hold $hold released: the action is done" \
       delivery queued delivery_at "$(now_iso)" ||
     { echo "agent-ask: $id is $(field "$f" status), not a routed ask waiting on its hold" >&2; return 1; }
@@ -460,7 +460,7 @@ review_judge_answer() {
     fm_set "$f" judge_override "$pick" judge_override_note "$where: $text" judge_override_at "$(now_iso)"
     queue_changed
     # A standing order's answer is the human's own rule, not a judge cell: nothing to demote.
-    [ -n "${ASK[standing_order]:-}" ] || judge_demote_check "$f"
+    [ -n "${ASK[standing_order]:-}" ] || ask_store judge-demote-check -- "$f"
   elif [ -n "$pick" ]; then
     fm_set "$f" judge_override kept judge_override_note "$where: $text" judge_override_at "$(now_iso)"
     queue_changed

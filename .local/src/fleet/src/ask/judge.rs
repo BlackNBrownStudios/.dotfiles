@@ -1,0 +1,474 @@
+//! The judge verb: score one pending ask by the policy, and record the verdict on it. Shadow
+//! only; what answers on the verdict is `due`'s.
+
+use super::reply::oneline;
+use super::sys::{self, fm_drop, fm_set, Env, Opt};
+use super::learn;
+use crate::json;
+use agent_core::asks::Ask;
+use std::path::{Path, PathBuf};
+
+/// The exit of a judge that did not run: its budget, or switched off (`agentctl-run`'s own).
+fn ex_budget(env: &Env) -> i32 {
+    env.ctx.n("EX_BUDGET", 75) as i32
+}
+
+fn list(env: &Env, key: &str) -> Vec<String> {
+    env.ctx.s(key).split_whitespace().map(str::to_string).collect()
+}
+
+fn strs(v: &[String]) -> Vec<&str> {
+    v.iter().map(String::as_str).collect()
+}
+
+/// An ask is open when it holds the line `status: pending`, wherever it is in the file
+/// (`ask_open`).
+pub fn open(a: &Ask) -> bool {
+    a.all("status").contains(&"pending")
+}
+
+/// The ask's words the judge reads, on one line, for the policy's floors.
+pub fn ask_text(a: &Ask) -> String {
+    ["task", "question", "context", "options", "option_notes", "recommend_why"]
+        .iter()
+        .map(|k| format!("{} ", a.get(k)))
+        .collect()
+}
+
+/// The ask can take another session's question: pending, not parked, a question or gate (an
+/// approval and an audit are the human's own review), and no resume command of its own.
+pub fn joinable(env: &Env, a: &Ask) -> bool {
+    let resume = a.get("resume");
+    a.get("status") == "pending"
+        && a.get("kind") != "approval"
+        && a.get("audit_of").is_empty()
+        && (resume.is_empty() || resume == env.ctx.s("REOPEN_RESUME"))
+        && !a.parked(env.now().max(0) as u64)
+}
+
+/// The pending asks posted before this one that another can join, `- <id> (<project>): <question>`,
+/// newest first, at most 30.
+pub fn older_asks(env: &Env, ask: &Ask) -> Vec<String> {
+    const CAP: usize = 30; // mechanism: the prompt carries a few dozen lines, not a queue
+    let mut rows: Vec<String> = learn::all(env)
+        .iter()
+        .filter(|g| open(g) && g.get("id") != ask.get("id") && g.get("created") < ask.get("created") && joinable(env, g))
+        .map(|g| {
+            format!(
+                "{}\t- {} ({}): {}",
+                g.get("created"),
+                g.get("id"),
+                g.get("project"),
+                g.get("question")
+            )
+        })
+        .collect();
+    rows.sort();
+    rows.reverse();
+    rows.into_iter()
+        .take(CAP)
+        .map(|r| r.split_once('\t').map_or(r.clone(), |(_, t)| t.to_string()))
+        .collect()
+}
+
+/// The verdict on the ask, with any more of the verdict's pairs ahead of it, in one write. A judge
+/// the guard ends between writes would leave `judge` set with no `judge_rule`, which the guard reads
+/// as a verdict and nothing answers.
+pub fn record(
+    env: &Env,
+    file: &Path,
+    judge: &str,
+    rule: &str,
+    reason: &str,
+    call: &str,
+    more: &[(&str, &str)],
+) {
+    let reason = oneline(reason);
+    let at = env.now_iso();
+    let mut kv: Vec<(&str, &str)> = more.to_vec();
+    kv.push(("judge", judge));
+    if !rule.is_empty() {
+        kv.push(("judge_rule", rule));
+    }
+    kv.push(("judge_reason", &reason));
+    if !call.is_empty() {
+        kv.push(("judge_call", call));
+    }
+    kv.push(("judged_at", &at));
+    fm_set(file, &kv);
+    env.changed();
+}
+
+/// The verdict's keys, saved to `<file>.first` before a second judge pass replaces them.
+pub fn verdict_save(env: &Env, file: &Path) {
+    let a = env.ask(file);
+    let text: String = list(env, "VERDICT_KEYS")
+        .iter()
+        .filter(|k| !a.get(k).is_empty())
+        .map(|k| format!("{k}\t{}\n", a.get(k)))
+        .collect();
+    let _ = std::fs::write(first_of(file), text);
+}
+
+/// Put the saved verdict back.
+pub fn verdict_restore(env: &Env, file: &Path) {
+    let saved = std::fs::read_to_string(first_of(file)).unwrap_or_default();
+    let kv: Vec<(&str, &str)> = saved.lines().filter_map(|l| l.split_once('\t')).collect();
+    let keys = list(env, "VERDICT_KEYS");
+    fm_drop(file, &strs(&keys));
+    if !kv.is_empty() {
+        fm_set(file, &kv);
+    }
+    env.changed();
+}
+
+pub fn first_of(file: &Path) -> PathBuf {
+    let mut p = file.as_os_str().to_owned();
+    p.push(".first");
+    PathBuf::from(p)
+}
+
+/// The reason an ask's judge call timed out; `again` for the second try.
+pub fn timed_out_reason(env: &Env, again: bool) -> String {
+    format!(
+        "{}{}s{}",
+        env.ctx.s("TIMED_OUT"),
+        env.ctx.s("AGENT_ASK_JUDGE_TIMEOUT"),
+        if again { env.ctx.s("AGAIN") } else { "" }
+    )
+}
+
+/// What mem0 and the ask's project lessons already hold on its question, one `- <source>: <text>`
+/// line each, at most 8, 300 characters each; empty when neither has a hit or can be read.
+pub fn human_said(env: &Env, ask: &Ask) -> String {
+    let q = format!("{} {}", ask.get("question"), ask.get("context"));
+    let mut lines: Vec<String> = Vec::new();
+    let mem0 = env.ctx.s("AGENT_ASK_MEM0_CMD");
+    let hits = if mem0.is_empty() {
+        sys::bash(
+            "mem0_load >/dev/null 2>&1 && MEM0_TRIES=1 MEM0_TIMEOUT=5 mem0_search \"$1\" 3",
+            &[&q],
+            &Opt::quiet(),
+        )
+    } else {
+        sys::run(&sys::with(mem0, &[&q]), &Opt::quiet())
+    };
+    lines.extend(
+        hits.out
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(|l| format!("- mem0: {l}")),
+    );
+    let lf = format!(
+        "{}/{}.md",
+        env.ctx.s("AGENT_ASK_LESSONS_DIR"),
+        ask.get("project")
+    );
+    if std::fs::File::open(&lf).is_ok() {
+        let r = sys::run(
+            &sys::with(
+                env.ctx.s("AGENT_ASK_LESSONS_CMD"),
+                &["pick", "-n", "3", "--matched", &lf, &q],
+            ),
+            &Opt::quiet(),
+        );
+        lines.extend(r.out.lines().filter_map(|l| {
+            let rest = l.strip_prefix("- ")?.trim_start_matches(' ');
+            (!rest.is_empty()).then(|| format!("- lesson: {rest}"))
+        }));
+    }
+    const LINES: usize = 8; // mechanism: the prompt carries a few hits, not a corpus
+    const WIDTH: usize = 300; // mechanism: the prompt carries a hit's first words, not its whole text
+    lines
+        .iter()
+        .take(LINES)
+        .map(|l| l.chars().take(WIDTH).collect::<String>())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The first `n` bytes of `s`, cut at a character.
+fn head(s: &str, n: usize) -> &str {
+    let mut end = n.min(s.len());
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
+/// A verdict string as `jq -r` prints it.
+fn field(v: &json::Value, key: &str) -> String {
+    v.get(key).map(json::Value::text).unwrap_or_default()
+}
+
+/// The floor name an ask names that sends it to the human with no model call, if any: a human
+/// floor (money, secrets, a send), or words that set one.
+fn floor(text: &str, file: &Path) -> Option<String> {
+    let f = file.to_string_lossy();
+    sys::ok("human_floor \"$1\" \"$2\"", &[text, &f])
+        .or_else(|| sys::ok("ask_sets_words \"$1\"", &[&f]))
+}
+
+/// `agent-ask judge <id>`: what the answer judge would do with this ask, recorded on it. Runs
+/// once per pending ask; an approval is the human's without a model call. `said` is what the
+/// human already said, when a caller has it (the second pass of a human fact).
+pub fn judge(env: &Env, id: &str, said: Option<String>) -> i32 {
+    if id.is_empty() {
+        eprintln!("usage: agent-ask judge <id>");
+        return 2;
+    }
+    let Some(f) = env.find(id) else {
+        eprintln!("agent-ask: no ask '{id}'");
+        return 1;
+    };
+    let ask = env.ask(&f);
+    // A pending ask is scored every time: a verdict made under an older policy must not pin it. An
+    // answered one keeps the verdict judge-eval scores it on.
+    if ask.get("status") != "pending" {
+        eprintln!(
+            "agent-ask: {id} is {}; only a pending ask is judged",
+            ask.get("status")
+        );
+        return 1;
+    }
+    let verdict_fields = list(env, "VERDICT_FIELDS");
+    if ask.get("kind") == "approval" {
+        fm_drop(&f, &strs(&verdict_fields));
+        record(env, &f, "human", "gate", "an approval is the human's by rule; not sent to the judge", "", &[]);
+        return 0;
+    }
+    let policy = env.ctx.conf("PROMPT", "");
+    // A question or gate posted before a human_floor rule, judged again, is held to it all the same,
+    // and one that carries set: is the human's too.
+    if let Some(floor) = floor(&ask_text(&ask), &f) {
+        fm_drop(&f, &strs(&verdict_fields));
+        record(env, &f, "human", "gate", &format!("the ask {floor}; not sent to the judge"), "", &[]);
+        return 0;
+    }
+    // A switched-off judge makes no call: the verdict the ask already has stands, and nothing is
+    // dropped. The two rules above need no call and apply either way.
+    if env.runner_off("ask-judge") {
+        eprintln!("agent-ask: judge is off for {id} (runner.ask-judge.ENABLED is not yes); its verdict stands (agentctl enable ask-judge)");
+        return ex_budget(env);
+    }
+    fm_drop(&f, &strs(&verdict_fields));
+    let mut said_in = said.unwrap_or_default();
+    // An ask once judged with what the human already said is judged with it on every pass, in one call.
+    if said_in.is_empty() && !ask.get("judge_human_said").is_empty() {
+        said_in = human_said(env, &ask);
+    }
+    let cap = sys::ok("settings_require runner.ask-judge.PRECEDENTS", &[])
+        .and_then(|c| c.trim().parse::<usize>().ok());
+    let created = ask.get("created");
+    let Some(cap) = cap.filter(|_| !created.is_empty()) else {
+        record(env, &f, "error", "", "the precedents could not be read (runner.ask-judge.PRECEDENTS)", "", &[]);
+        return 1;
+    };
+    let precedents = learn::precedents(env, created, cap).join("\n");
+    // What can settle the ask with no human (policy, Settled already): the older asks still waiting,
+    // one of which may be this same question.
+    let older = older_asks(env, &ask).join("\n");
+    let mut prompt = format!(
+        "## The ask\n\nproject: {}\nagent: {}\ntask: {}\nquestion: {}\ncontext: {}\noptions: {}\noption_notes: {}\nrecommend: {}\nrecommend_why: {}\n",
+        ask.get("project"),
+        ask.get("agent"),
+        ask.get("task"),
+        ask.get("question"),
+        ask.get("context"),
+        ask.get("options"),
+        ask.get("option_notes"),
+        ask.get("recommend"),
+        ask.get("recommend_why"),
+    );
+    for (title, body) in [
+        ("Past disagreements", &precedents),
+        ("Older pending asks", &older),
+        ("What the human already said", &said_in),
+    ] {
+        if !body.is_empty() {
+            prompt.push_str(&format!("\n## {title}\n\n{body}\n"));
+        }
+    }
+    prompt.push_str("\n## Answer\n\nReturn the verdict in the structured output.");
+    // An empty directory: from inside a repo, that repo's Stop hook would answer instead.
+    let wd = std::env::temp_dir().join(format!(
+        "agent-ask-judge-{}-{}",
+        std::process::id(),
+        env.now()
+    ));
+    let _ = std::fs::create_dir_all(&wd);
+    let cid = sys::ok("judge_call_id", &[]).unwrap_or_default();
+    let r = sys::run(
+        &sys::with(env.ctx.s("AGENT_ASK_JUDGE_CMD"), &["-p", &prompt]),
+        &Opt {
+            cwd: Some(&wd),
+            capture_err: true,
+            env: &[("AGENTCTL_CALL_ID", &cid)],
+            ..Opt::default()
+        },
+    );
+    let _ = std::fs::remove_dir_all(&wd);
+    // A budget stop is no verdict: the ask reads not judged, stays the human's, and the next sweep asks
+    // again; it is no error for judge_errors to count.
+    if r.code == ex_budget(env) {
+        fm_drop(&f, &["judge", "judge_reason", "judged_at"]);
+        env.changed();
+        eprintln!("agent-ask: judge stopped at its budget for {id}");
+        return r.code;
+    }
+    if r.code != 0 {
+        record(env, &f, "error", "", &format!("call failed (exit {}): {}", r.code, head(&r.err, 200)), &cid, &[]);
+        eprintln!("agent-ask: judge call failed for {id}");
+        return 1;
+    }
+    // The reply is the schema's one object (SCHEMA in the agent's conf); anything else is an error.
+    let out = r.out.trim_end_matches('\n');
+    let derived = sys::bash(
+        "judge_derive",
+        &[],
+        &Opt {
+            stdin: Some(&format!("{out}\n")),
+            quiet: true,
+            ..Opt::default()
+        },
+    );
+    let verdict = json::parse(derived.out.trim());
+    let Some(verdict) = verdict.filter(|v| v.get("rule").is_some()) else {
+        record(env, &f, "error", "", &format!("the reply had no verdict: {}", head(out, 200)), &cid, &[]);
+        eprintln!("agent-ask: no judge verdict for {id}");
+        return 1;
+    };
+    let v = |k: &str| field(&verdict, k);
+    let (mut rule, answer) = (v("rule"), v("answer"));
+    let mut call = "human".to_string();
+    if v("answerable") == "true" {
+        if !answer.is_empty() {
+            call = format!("answer:{}", oneline(&answer));
+        } else if !ask.get("recommend").is_empty() {
+            call = "take-recommend".into();
+        } else {
+            rule = "grounded".into(); // nothing to take: no recommendation and no answer of its own
+        }
+    }
+    let kind_of = v("type");
+    let mut kv: Vec<(&str, String)> = vec![
+        ("judge_type", oneline(&kind_of)),
+        ("judge_met", oneline(&v("met"))),
+        ("judge_evidence", oneline(&v("evidence"))),
+    ];
+    // The level: the judge's widest rating, raised to fleet by a policy floor name.
+    // judge_level_raised says a floor raised it, which judge-eval counts per cell. judge_human_only
+    // is the human-stop flag beside it (external, or not reversible), never a level.
+    let (mut level, mut lev_ev, mut raised) = (v("level"), v("level_evidence"), false);
+    if level == "self" || level == "repo" {
+        if let Some(floor) = sys::ok(
+            "judge_floor_hit \"$1\" \"$2\" \"Fleet floor\"",
+            &[&policy, &ask_text(&ask)],
+        ) {
+            level = "fleet".into();
+            lev_ev = format!("the ask names {floor}");
+            raised = true;
+        }
+    }
+    kv.push(("judge_level", level));
+    kv.push(("judge_level_evidence", oneline(&lev_ev)));
+    kv.push(("judge_level_raised", raised.to_string()));
+    if v("human_only") == "true" {
+        kv.push(("judge_human_only", "true".into()));
+        kv.push(("judge_human_only_evidence", oneline(&v("human_only_evidence"))));
+    }
+    let settled = v("settled_by");
+    if !settled.is_empty() {
+        kv.push(("judge_settled_by", oneline(&settled)));
+    }
+    if !said_in.is_empty() || !ask.get("judge_human_said").is_empty() {
+        let n = said_in.lines().filter(|l| l.starts_with("- ")).count();
+        kv.push((
+            "judge_human_said",
+            if said_in.is_empty() { String::new() } else { format!("{n} lines") },
+        ));
+    }
+    let more: Vec<(&str, &str)> = kv.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    record(env, &f, &call, &rule, &v("reason"), &cid, &more);
+    // A human fact the human may already have told: judged once more with what mem0 and the
+    // project's lessons hold on it. The second verdict replaces the first; a second call that fails,
+    // or that the guard ends, leaves the first as it was (`<file>.first`).
+    if said_in.is_empty() && call == "human" && kind_of == "human_fact" {
+        let said = human_said(env, &env.ask(&f));
+        if said.is_empty() {
+            return 0;
+        }
+        verdict_save(env, &f);
+        if judge(env, id, Some(said)) != 0 && env.ask(&f).get("status") == "pending" {
+            verdict_restore(env, &f);
+        }
+        let _ = std::fs::remove_file(first_of(&f));
+    }
+    0
+}
+
+/// Judge the ask behind AGENT_ASK_JUDGE_TIMEOUT, as `timeout` runs it, and put the first verdict
+/// back when the guard ends the second pass; a guard that ends the only pass records the timeout
+/// as an error verdict. The exit of the call.
+pub fn guarded(env: &Env, file: &Path, reason: &str) -> i32 {
+    let first = first_of(file);
+    let _ = std::fs::remove_file(&first);
+    // A switched-off judge keeps its verdict (judge returns before it drops anything); otherwise the
+    // old verdict goes first, since judge keeps `judge` until it writes the next one.
+    if !env.runner_off("ask-judge") {
+        fm_drop(file, &["judge", "judge_reason", "judged_at"]);
+    }
+    let id = env.ask(file).get("id").to_string();
+    let exe = std::env::current_exe()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| "agent-ask".into());
+    let guard = env.ctx.s("AGENT_ASK_JUDGE_TIMEOUT");
+    let r = sys::run(
+        &[
+            "timeout", "--kill-after=5", guard, &exe, "store", "judge", "--", &id,
+        ],
+        &Opt {
+            quiet: true,
+            mute: true,
+            ..Opt::default()
+        },
+    );
+    if matches!(r.code, 124 | 137) {
+        let ask = env.ask(file);
+        if first.exists() && ask.get("status") == "pending" {
+            verdict_restore(env, file);
+        } else if ask.get("judge").is_empty() {
+            record(env, file, "error", "", reason, "", &[]);
+        }
+    }
+    let _ = std::fs::remove_file(&first);
+    r.code
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_ask_text_is_its_judged_fields_each_followed_by_a_space() {
+        let a = Ask::parse("task: t\nquestion: q\nrecommend_why: w\nother: x\n");
+        assert_eq!(ask_text(&a), "t q    w ");
+    }
+
+    #[test]
+    fn open_reads_a_pending_line_anywhere() {
+        assert!(open(&Ask::parse("id: a\nstatus: pending\n")));
+        assert!(!open(&Ask::parse("id: a\nstatus: answered\n")));
+    }
+
+    #[test]
+    fn a_head_stops_at_a_character() {
+        assert_eq!(head("aé", 2), "a");
+        assert_eq!(head("abc", 9), "abc");
+    }
+
+    #[test]
+    fn the_saved_verdict_file_sits_beside_the_ask() {
+        assert_eq!(first_of(Path::new("/a/b/x.md")), PathBuf::from("/a/b/x.md.first"));
+    }
+}

@@ -58,6 +58,8 @@ The same list gates landing, apart from anything you score: a PR with a changed 
 - `DELAY_RULES`
 - `JUDGE_HARD_STOPS`
 - `judge.sh`
+- `judge.rs`
+- `delay.rs`
 - `capabilities.sh`
 
 ### Fleet floor

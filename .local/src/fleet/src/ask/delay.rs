@@ -1,0 +1,297 @@
+//! The judge's live answers: which cells (`<type>@<level>`) it answers, how long each waits, and
+//! the answer it gives at post. The one reader of DELAY_RULES.
+
+use super::state;
+use super::sys::{fm_set, Env};
+use std::collections::HashMap;
+use std::path::Path;
+use super::sys;
+use agent_core::asks::Ask;
+
+/// One live cell: the judge answers `rule` at `level` after `wait` minutes.
+#[derive(Debug, PartialEq)]
+pub struct Cell {
+    pub rule: String,
+    pub level: String,
+    pub wait: i64,
+}
+
+/// One DELAY_RULES row as `(type, level, minutes)`, or what is wrong with it. A hard stop is the
+/// human's and is checked first, on the text before the first `@` or `=`.
+fn parse_row<'a>(row: &'a str, hard_stops: &[&str]) -> Result<(&'a str, &'a str, i64), String> {
+    let kind = row.split(['@', '=']).next().unwrap_or("");
+    if hard_stops.contains(&kind) {
+        return Err(format!("DELAY_RULES refuses {kind}: a hard stop is the human's"));
+    }
+    let bad = || format!("DELAY_RULES refuses '{row}': a row is <type>@<level>=<minutes>");
+    let (kind, rest) = row.split_once('@').ok_or_else(bad)?;
+    let (level, minutes) = rest.split_once('=').ok_or_else(bad)?;
+    let whole = |s: &str, ok: fn(char) -> bool| !s.is_empty() && s.chars().all(ok);
+    if kind.is_empty()
+        || kind.contains('=')
+        || !whole(level, |c| c.is_ascii_lowercase())
+        || !whole(minutes, |c| c.is_ascii_digit())
+    {
+        return Err(bad());
+    }
+    Ok((kind, level, minutes.parse().unwrap_or(i64::MAX)))
+}
+
+/// The live cells of `rules` (DELAY_RULES, comma or space separated), one per level band a row
+/// covers, lowest first; `demoted` is the set of `<type>@<level>` taken out; `say` takes each
+/// refusal. A type may carry one row per level band: `t@repo=0 t@fleet=240` answers self and repo
+/// at post and waits 240 minutes at fleet, so a wider reach waits longer.
+pub fn cells(
+    rules: &str,
+    levels: &[&str],
+    hard_stops: &[&str],
+    demoted: &[String],
+    say: &mut dyn FnMut(String),
+) -> Vec<Cell> {
+    let mut ceil: HashMap<&str, usize> = HashMap::new();
+    let mut out = Vec::new();
+    for row in rules.split([',', ' ', '\t', '\n']).filter(|r| !r.is_empty()) {
+        let (kind, level, wait) = match parse_row(row, hard_stops) {
+            Ok(r) => r,
+            Err(e) => {
+                say(e);
+                continue;
+            }
+        };
+        let Some(rank) = levels.iter().position(|l| *l == level).map(|i| i + 1) else {
+            say(format!(
+                "DELAY_RULES refuses '{row}': the judge answers at {}, never {level}",
+                levels.join(" ")
+            ));
+            continue;
+        };
+        let top = ceil.get(kind).copied().unwrap_or(0);
+        if rank <= top {
+            say(format!("DELAY_RULES refuses '{row}': {kind} has a row at {level} or above already (rows for one type go up the levels)"));
+            continue;
+        }
+        ceil.insert(kind, rank);
+        for l in levels.iter().take(rank).skip(top) {
+            if !demoted.contains(&format!("{kind}@{l}")) {
+                out.push(Cell {
+                    rule: kind.to_string(),
+                    level: l.to_string(),
+                    wait,
+                });
+            }
+        }
+    }
+    out
+}
+
+/// The cells the judge answers now, read from the entry's settings; each refusal on stderr.
+pub fn live(env: &Env) -> Vec<Cell> {
+    let words = |k: &str| env.ctx.s(k).split_whitespace().map(str::to_string).collect::<Vec<_>>();
+    let (levels, stops) = (words("JUDGE_LEVELS"), words("JUDGE_HARD_STOPS"));
+    let demoted: Vec<String> = std::fs::read_to_string(env.ctx.s("AGENT_ASK_DEMOTED"))
+        .unwrap_or_default()
+        .lines()
+        .map(|l| l.split('\t').next().unwrap_or("").to_string())
+        .collect();
+    cells(
+        &env.ctx.conf("DELAY_RULES", ""),
+        &levels.iter().map(String::as_str).collect::<Vec<_>>(),
+        &stops.iter().map(String::as_str).collect::<Vec<_>>(),
+        &demoted,
+        &mut |e| eprintln!("agent-ask: {e}"),
+    )
+}
+
+/// The minutes `rule` waits at `level`; None when the judge does not answer it there.
+pub fn delay_of(cells: &[Cell], rule: &str, level: &str) -> Option<i64> {
+    cells
+        .iter()
+        .find(|c| c.rule == rule && c.level == level)
+        .map(|c| c.wait)
+}
+
+/// The answer the judge gives this ask when its rule is live. None on anything else: an
+/// approval, a human-only ask, a human or error call, a shadow rule. The one place that decides.
+pub fn live_answer(cells: &[Cell], ask: &Ask) -> Option<String> {
+    if ask.get("kind") == "approval" || ask.get("judge_human_only") == "true" {
+        return None;
+    }
+    let judge = ask.get("judge");
+    let ans = match judge {
+        "take-recommend" => ask.get("recommend"),
+        _ => judge.strip_prefix("answer:")?,
+    };
+    let rule = ask.get("judge_rule");
+    if ans.is_empty() || rule.is_empty() {
+        return None;
+    }
+    delay_of(cells, rule, ask.get("judge_level"))?;
+    Some(ans.to_string())
+}
+
+/// Whether a live answer goes out now. A wait of 0 does. Any other wait arms the ask and says no:
+/// `assume_answer`, then `assume_at`, the deadline. The same answer keeps its clock, a different
+/// one starts a full window. `assume_at` stays on a fired ask as its record.
+pub fn due(env: &Env, cells: &[Cell], file: &Path, ask: &Ask, ans: &str) -> bool {
+    let wait = delay_of(cells, ask.get("judge_rule"), ask.get("judge_level")).unwrap_or(0);
+    if wait <= 0 {
+        return true;
+    }
+    if !ask.get("assume_at").is_empty() && ask.get("assume_answer") == ans {
+        return false;
+    }
+    let at = crate::clock::local_iso(env.now() + wait * 60);
+    fm_set(file, &[("assume_answer", ans), ("assume_at", &at)]);
+    env.changed();
+    false
+}
+
+/// The line that tells a session the judge answered and why.
+pub fn said(ask: &Ask, ans: &str) -> String {
+    let reason = ask.get("judge_reason");
+    format!(
+        "Answered by the judge ({}): {ans} - {}. Proceed; the human can override in this session.",
+        ask.get("judge_rule"),
+        reason.strip_suffix('.').unwrap_or(reason)
+    )
+}
+
+/// At post, answer the ask as its judge said when its rule is live and its wait is 0. The asker
+/// reads the answer on its stderr, not typed into its pane or filed.
+pub fn answer_live(env: &Env, file: &Path) -> bool {
+    let cells = live(env);
+    let ask = env.ask(file);
+    let Some(ans) = live_answer(&cells, &ask) else {
+        return false;
+    };
+    if !due(env, &cells, file, &ask, &ans) {
+        return false;
+    }
+    if !matches!(
+        state::record_answer(&env.root, file, "judge", &ans, &[], env.now()),
+        Ok(true)
+    ) {
+        return false;
+    }
+    told_at_post(env, file, &said(&env.ask(file), &ans));
+    true
+}
+
+/// An ask answered live at its own post: the asker reads `line` on stderr, and the answer goes to
+/// any other session waiting on it, then to its resume.
+pub fn told_at_post(env: &Env, file: &Path, line: &str) {
+    eprintln!("{line}");
+    let ask = env.ask(file);
+    // A session that joined the blocker ask during the judge's call reads the answer from no
+    // stderr: it goes out through delivery, past the asker, who has it here.
+    if env.sessions(&ask).len() > 1 {
+        fm_set(
+            file,
+            &[
+                ("delivery", "queued"),
+                ("delivery_at", &env.now_iso()),
+                ("delivery_skip", ask.get("claude_session")),
+            ],
+        );
+        state::delivery_changed(&env.root);
+    }
+    // An asker with a session is reading this line now, so it carries on; a script with none has
+    // its resume.
+    let who = if ask.get("claude_session").is_empty() {
+        ""
+    } else {
+        "the asking session"
+    };
+    sys::bash(
+        "start_resume \"$1\" \"$2\"",
+        &[ask.get("id"), who],
+        &sys::Opt {
+            mute: true,
+            ..sys::Opt::default()
+        },
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LEVELS: &[&str] = &["self", "repo", "fleet", "critical"];
+
+    fn read(rules: &str, demoted: &[&str]) -> (Vec<(String, String, i64)>, Vec<String>) {
+        let mut said = Vec::new();
+        let d: Vec<String> = demoted.iter().map(|s| s.to_string()).collect();
+        let c = cells(rules, LEVELS, &["external"], &d, &mut |e| said.push(e));
+        (c.into_iter().map(|c| (c.rule, c.level, c.wait)).collect(), said)
+    }
+
+    fn t(a: &str, b: &str, n: i64) -> (String, String, i64) {
+        (a.into(), b.into(), n)
+    }
+
+    #[test]
+    fn a_row_covers_each_level_band_above_the_last_one_of_its_type() {
+        let (c, said) = read("t@repo=0,t@fleet=240", &[]);
+        assert!(said.is_empty());
+        assert_eq!(c, [t("t", "self", 0), t("t", "repo", 0), t("t", "fleet", 240)]);
+    }
+
+    #[test]
+    fn a_demoted_cell_is_left_out() {
+        let (c, _) = read("t@repo=5", &["t@self"]);
+        assert_eq!(c, [t("t", "repo", 5)]);
+    }
+
+    #[test]
+    fn a_bad_row_is_refused_with_its_reason_and_the_rest_read() {
+        let (c, said) = read("external@repo=0 x@repo t@nope=1 u@fleet=1 u@repo=2 ok@self=3", &[]);
+        assert_eq!(c.len(), 4, "u's three bands and ok: {c:?}");
+        assert_eq!(
+            said,
+            [
+                "DELAY_RULES refuses external: a hard stop is the human's",
+                "DELAY_RULES refuses 'x@repo': a row is <type>@<level>=<minutes>",
+                "DELAY_RULES refuses 't@nope=1': the judge answers at self repo fleet critical, never nope",
+                "DELAY_RULES refuses 'u@repo=2': u has a row at repo or above already (rows for one type go up the levels)",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_live_answer_is_the_recommendation_or_the_judges_text_in_a_live_cell() {
+        let (c, _) = read("t@repo=0", &[]);
+        let cells: Vec<Cell> = c
+            .into_iter()
+            .map(|(rule, level, wait)| Cell { rule, level, wait })
+            .collect();
+        let ask = |s: &str| Ask::parse(s);
+        let live = |s: &str| live_answer(&cells, &ask(s));
+        assert_eq!(
+            live("judge: take-recommend\njudge_rule: t\njudge_level: repo\nrecommend: a\n"),
+            Some("a".into())
+        );
+        assert_eq!(
+            live("judge: answer:go on\njudge_rule: t\njudge_level: self\n"),
+            Some("go on".into())
+        );
+        assert_eq!(live("judge: answer:x\njudge_rule: t\njudge_level: fleet\n"), None);
+        assert_eq!(live("judge: human\njudge_rule: t\njudge_level: repo\n"), None);
+        assert_eq!(
+            live("judge: take-recommend\njudge_rule: t\njudge_level: repo\nrecommend: a\nkind: approval\n"),
+            None
+        );
+        assert_eq!(
+            live("judge: take-recommend\njudge_rule: t\njudge_level: repo\nrecommend: a\njudge_human_only: true\n"),
+            None
+        );
+    }
+
+    #[test]
+    fn the_judge_said_line_drops_one_trailing_period() {
+        let a = Ask::parse("judge_rule: t\njudge_reason: it is so.\n");
+        assert_eq!(
+            said(&a, "a"),
+            "Answered by the judge (t): a - it is so. Proceed; the human can override in this session."
+        );
+    }
+}
