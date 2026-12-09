@@ -491,7 +491,7 @@ EOF
 }
 
 @test "every fetch reads the superproject only: fetch.recurseSubmodules is off in the env (ar-8499)" {
-  . "$REPO_ROOT/.local/src/agent-land/lib/core.sh"
+  . "$REPO_ROOT/.local/lib/origin-repo.sh"
   export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=a.b GIT_CONFIG_VALUE_0=c
   fetch_no_recurse
   assert_equal "$GIT_CONFIG_COUNT" 2
