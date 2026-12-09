@@ -1059,10 +1059,10 @@ exec %q "$@"
 }
 
 @test "close --self reads its open job from live processes, not the asking call its transcript still holds open (ar-8415)" {
-  # 2026-12-09 unity-core-playground-agent-24 ran `gh pr view ...; fleet-sessions close --self` in one call: the transcript
+  # 2026-12-08 unity-core-playground-agent-24 ran `gh pr view ...; fleet-sessions close --self` in one call: the transcript
   # read that open call as a gate, handed_off refused the base-red owner that lands the PR, and the verdict read keep "land it".
   local since=$(( $(date +%s) - 3600 ))
-  row() { printf '{"target":"lab/s1:%s","pane":"lab/%%%s","status":"busy","plan_mode":false,"session_id":"sid-%s","cwd":"%s","idle_since":%s,"context_tokens":5,"plan_file":"","open_job":"gate"}' "$1" "$2" "$1" "$SANDBOX" "$since"; }
+  row() { printf '{"target":"lab/s1:%s","pane":"lab/%%%s","status":"busy","plan_mode":false,"session_id":"sid-%s","cwd":"%s","idle_since":%s,"context_tokens":5,"plan_file":"","open_job":"%s"}' "$1" "$2" "$1" "$SANDBOX" "$since" "${3:-gate}"; }
   printf '#!/usr/bin/env bash\necho %q\n' "$(row 2 8)" > "$SANDBOX/bin/agent-panel"
   chmod +x "$SANDBOX/bin/agent-panel"
   gh_script 'echo "[]"'
@@ -1070,10 +1070,14 @@ exec %q "$@"
   CLOSE_SELF=sid-2 run collect
   assert_success
   assert_equal "$(cut -f57 <<<"$output")" none
-  # Negative control: any other pass keeps the transcript's class.
+  # Negative controls: any other pass keeps the transcript's class, and a subagent (no Bash call, so never the asking one) stays.
   run collect
   assert_success
   assert_equal "$(cut -f57 <<<"$output")" gate
+  printf '#!/usr/bin/env bash\necho %q\n' "$(row 2 8 agent)" > "$SANDBOX/bin/agent-panel"
+  CLOSE_SELF=sid-2 run collect
+  assert_success
+  assert_equal "$(cut -f57 <<<"$output")" agent
   rm -rf "$CACHE"
 }
 
