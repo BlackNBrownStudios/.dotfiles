@@ -224,7 +224,7 @@ fn write_lock(prof: &Prof, sub: &Option<PtaskCmd>) -> Result<Option<crate::md::F
             | PtaskCmd::Redate { dry_run: true, .. }
             | PtaskCmd::OneSheet { apply: false },
         ) => None,
-        Some(_) => Some(project_tasks::lock(prof)?),
+        Some(_) => Some(prof.lock(project_tasks::LOCK)?),
     })
 }
 
@@ -389,7 +389,7 @@ fn cmd_ptask_file(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
     };
     let q = query.join(" ");
     let pick = if ctx.exact {
-        Pick::Exact(q.trim_end().to_string())
+        Pick::Exact(q.trim().to_string())
     } else {
         Pick::new(&q, false)?
     };

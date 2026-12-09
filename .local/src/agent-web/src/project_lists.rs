@@ -14,23 +14,19 @@ use axum::{Json, Router};
 use hub_core::departments::Dept;
 use hub_core::page::Page;
 use hub_core::project_lists::{self, DocRow};
-use hub_core::table::{self, Keys, Row};
+use hub_core::table::{Keys, Row};
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use crate::{bad, ApiResult};
 
 /// The rows of `rows` the view keeps, paged by the list's own size (`layout::PAGE_ROWS`, else
 /// `FOLD_ROWS`), with the controls that drew them.
 fn shown<R: Row + Serialize>(rows: &[R], k: Keys, kind: &str) -> Value {
-    let (mut kept, mut t) = k.view::<R>().summary(rows);
-    table::page(
-        &mut kept,
-        &mut t,
-        k.page(),
+    k.page_json(
+        rows,
         hub_core::layout::page_rows(&format!("projects/{kind}")),
-    );
-    json!({ "rows": kept, "table": t })
+    )
 }
 
 fn docs<'a, T>(items: impl IntoIterator<Item = &'a T>) -> Vec<DocRow>
@@ -195,13 +191,13 @@ mod tests {
         let d = Dept {
             checks: vec![
                 Check {
-                    item: "icon",
-                    state: "ok",
+                    item: "icon".into(),
+                    state: "ok".into(),
                     ..Default::default()
                 },
                 Check {
-                    item: "privacy",
-                    state: "gap",
+                    item: "privacy".into(),
+                    state: "gap".into(),
                     ..Default::default()
                 },
             ],

@@ -136,7 +136,9 @@ fn a_failed_runner_and_a_six_day_red_read_workers_bad_and_a_stale_count() {
     let w = area(&b, "Workers overnight");
     assert_eq!(w.level, Level::Bad);
     assert!(
-        w.line.starts_with("3 of 4 ok, $0.00. Failed: wave-roll "),
+        w.line
+            .text()
+            .starts_with("3 of 4 ok, $0.00. Failed: wave-roll "),
         "{}",
         w.line
     );
@@ -183,7 +185,7 @@ fn since_last_night_shows_what_is_not_ok_and_a_bad_area_carries_its_fix() {
     assert!(
         fix.task
             .starts_with("Fix what the briefing's Workers overnight area reads bad since ")
-            && fix.task.contains(&w.area.line)
+            && fix.task.contains(w.area.line.text())
             && fix.task.contains("#sessions/runners?rs=failed"),
         "{}",
         fix.task
@@ -235,6 +237,50 @@ fn since_last_night_shows_what_is_not_ok_and_a_bad_area_carries_its_fix() {
     );
 }
 
+/// Home's Since last night sends each area's line and details as cut notes, and a pile of
+/// failed items as `DETAILS_MAX` of them and a count, never one run-on (ar-8330).
+#[test]
+fn a_night_row_cuts_its_line_and_details_and_counts_the_rest() {
+    let mut i = green();
+    let failed = |n: usize| {
+        let mut it = item(&format!("fail-{n}"), "orbit:orb-1", "normal");
+        it.project = "orbit".into();
+        it.title = crate::display::Shown::name(&format!("fix(orb): {}", "long words ".repeat(40)));
+        it.status = Some("failed".into());
+        it
+    };
+    i.done = Some((0..5).map(failed).collect());
+    let n = night(&i);
+    let d = &n
+        .rows
+        .iter()
+        .find(|r| r.area.name == "Delivery")
+        .unwrap()
+        .area;
+    assert_eq!(d.details.len(), DETAILS_MAX + 1);
+    assert_eq!(d.details[DETAILS_MAX], "and 2 more");
+    let v = serde_json::to_value(&n).unwrap();
+    let row = v["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "Delivery")
+        .unwrap();
+    for t in row["details"].as_array().unwrap() {
+        assert_eq!(t["role"], "note");
+        assert!(t["text"].as_str().unwrap().chars().count() <= 200, "{t}");
+    }
+    assert_eq!(row["line"]["role"], "note");
+    // Negative control: the briefing's own area, and the fix task, keep every failed item.
+    let whole = build(&i)
+        .areas
+        .into_iter()
+        .find(|a| a.name == "Delivery")
+        .unwrap();
+    assert_eq!(whole.details.len(), 5);
+    assert!(fix_task(&whole, i.since).contains("fail-4"));
+}
+
 #[test]
 fn last_night_is_six_in_the_evening_before_today() {
     let t = last_night(NOW);
@@ -272,7 +318,7 @@ fn a_trip_in_the_window_is_named_and_a_loud_one_is_bad() {
     let inf = area(&build(&i), "Infra").clone();
     assert_eq!(inf.level, Level::Bad);
     assert_eq!(inf.details.len(), 1);
-    assert!(inf.details[0].starts_with("source-pace tripped at "));
+    assert!(inf.details[0].text().starts_with("source-pace tripped at "));
 }
 
 fn need(kind: Kind, id: &str, text: &str) -> Need {
@@ -435,12 +481,12 @@ fn a_stalled_session_detail_leads_with_the_idle_time() {
     let s = area(&b, "Sessions");
     assert_eq!(s.level, Level::Warn);
     assert!(
-        s.details.iter().all(|d| d.starts_with("Idle ")),
+        s.details.iter().all(|d| d.text().starts_with("Idle ")),
         "{:?}",
         s.details
     );
     assert!(
-        s.details[0].ends_with(": dotfiles-agent-14"),
+        s.details[0].text().ends_with(": dotfiles-agent-14"),
         "{:?}",
         s.details
     );
@@ -448,7 +494,7 @@ fn a_stalled_session_detail_leads_with_the_idle_time() {
     let found = grader::grade(&["--channel", "briefing-agents"], &md);
     assert!(!found.iter().any(|c| c == "item-id"), "{found:?}\n{md}");
     // Negative control: the old order fails the same lint.
-    let old = md.replace(&s.details[0], "dotfiles-agent-14 idle 3d");
+    let old = md.replace(s.details[0].text(), "dotfiles-agent-14 idle 3d");
     assert_ne!(old, md);
     let found = grader::grade(&["--channel", "briefing-agents"], &old);
     assert!(found.iter().any(|c| c == "item-id"), "{found:?}\n{old}");
@@ -649,7 +695,7 @@ fn spend_over_the_average_warns_then_goes_bad() {
 #[test]
 fn a_dollar_source_near_its_cap_warns_and_a_windowed_one_is_not_listed() {
     let i = green();
-    let line = area(&build(&i), "Costs").line.clone();
+    let line = area(&build(&i), "Costs").line.text().to_string();
     assert!(line.ends_with(", lazer $46.00 of $250"), "{line}");
     assert!(!line.contains("main"), "{line}");
     let mut i = green();
@@ -657,9 +703,15 @@ fn a_dollar_source_near_its_cap_warns_and_a_windowed_one_is_not_listed() {
     assert_eq!(area(&build(&i), "Costs").level, Level::Warn);
     // negative control: an unread pool is named, not dropped
     i.sources.as_mut().unwrap()[1].usd_used = None;
-    assert!(area(&build(&i), "Costs").line.ends_with(", lazer unknown"));
+    assert!(area(&build(&i), "Costs")
+        .line
+        .text()
+        .ends_with(", lazer unknown"));
     i.sources = None;
-    assert!(area(&build(&i), "Costs").line.ends_with("sources unknown"));
+    assert!(area(&build(&i), "Costs")
+        .line
+        .text()
+        .ends_with("sources unknown"));
 }
 
 #[test]
@@ -773,7 +825,7 @@ fn money_says_one_line_per_store_and_an_unread_one_is_not_zero() {
             }]),
             sales: 2,
             titles: vec!["Shape City".into()],
-            error: None,
+            ..Default::default()
         },
         Source {
             name: "Google Play".into(),

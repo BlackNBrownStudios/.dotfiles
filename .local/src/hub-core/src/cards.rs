@@ -12,10 +12,15 @@ use crate::links::Link;
 use crate::reading::NO_DATA;
 
 mod cap;
+mod ci_unread;
+mod flow_card;
 mod health;
 mod need_card;
+mod trader_card;
+pub use flow_card::flow;
 pub use health::health;
 pub use need_card::needs;
+pub use trader_card::trader;
 
 /// How many "where to look first" rows a card shows; the rest are on its tab.
 pub const SHOWN_FIRST: usize = 3;
@@ -213,6 +218,8 @@ fn opens(id: &str) -> &str {
         "red" => "ci",
         "done" | "queue" => "flow",
         "health" => "infra",
+        // The paper accounts have no tab of their own: the widget's tap opens the Agents root.
+        "trader" => "agents",
         tab => tab,
     }
 }
@@ -795,7 +802,8 @@ pub fn ci(i: &crate::infra::Infra) -> Card {
     const COUNTED: &str = "CI running is the jobs on a runner now, Queued the jobs waiting and \
          Runners up the runners up of the roster, all from the CI glance; No runner is the \
          queued jobs no online runner can take and Stuck the runs Alerts lists; only a runner \
-         down, a job with no runner or a stuck run turns the card red";
+         down, a job with no runner or a stuck run turns the card red, and a failed GitHub read shows \
+         NOT READ in amber in place of the counts";
     if !i.ok {
         return Card::failed(
             "ci",
@@ -826,8 +834,7 @@ pub fn ci(i: &crate::infra::Infra) -> Card {
     if down.len() + runs.len() + i.ci.red.len() > 0 {
         c.level = Level::Red;
     }
-    c.big = g.busy.to_string();
-    c.unit = "CI running".into();
+    c = ci_unread::headline(c, g);
     let red =
         i.ci.red
             .iter()
@@ -848,7 +855,7 @@ pub fn ci(i: &crate::infra::Infra) -> Card {
             None,
         )
     });
-    let oldest = g.next.first().map(|q| {
+    let oldest = g.next.first().filter(|_| g.unread.is_none()).map(|q| {
         row(
             format!("{} {}", q.repo, q.job).trim().to_string(),
             format!("oldest queued, {} x{}", agent_core::fmt::age(q.wait), q.n),
@@ -1263,6 +1270,12 @@ pub struct Reads<'a> {
     pub releases: Got<'a, crate::releases::Releases>,
     pub schedules: Got<'a, crate::schedules::Schedules>,
     pub projects: Got<'a, crate::projects::Projects>,
+    /// The Flow rail (`flow::Rail`), the Flow card's parts; None until it is built.
+    pub rail: Option<&'a crate::flow::Rail>,
+    /// Home's Needs you count (`Home::waiting`), the Flow card's big number; None when Home was not read.
+    pub needs: Option<usize>,
+    /// The trader's accounts since local midnight (`money::trader_today`).
+    pub trader: Got<'a, Vec<crate::money::Source>>,
 }
 
 /// Main red: the repos whose nightly on main is red.
@@ -1291,12 +1304,14 @@ pub fn main_red(home: &crate::home::Home) -> Card {
 
 /// The card order on every surface. Needs you and Main red lead the widgets; Home draws only its
 /// site's cards of it (`home`): Needs you, Board and Projects on the web, Board and Projects in
-/// the TUI, whose Needs you is its list. After Needs you and Health the cards follow the work
-/// chain, board to done (`chain.rs`, the Home head's order).
+/// the TUI, whose Needs you is its list. After Needs you and Health, Flow sums the work chain on
+/// one card and the cards follow it, board to done (`chain.rs`, the Home head's order); Trader
+/// sits beside Costs, money in beside money out.
 pub const ORDER: &[&str] = &[
     "needs",
     "red",
     "health",
+    "flow",
     "board",
     "queue",
     "sessions",
@@ -1304,6 +1319,7 @@ pub const ORDER: &[&str] = &[
     "done",
     "alerts",
     "costs",
+    "trader",
     "releases",
     "schedules",
     "projects",
@@ -1312,11 +1328,12 @@ pub const ORDER: &[&str] = &[
 /// The Overview section each card sits in, a site id from `layout::SITES` (the Overview shows each
 /// site's headline cards as that site's section, linking down to it). One row per `ORDER` card,
 /// so a section is a filter of the one order and never a second list; the hostnames stay in
-/// home-config `config/sites.yaml`.
+/// home-config `config/sites.yaml`. A `WIDGET_ONLY` card has no row.
 pub const SECTION: &[(&str, &str)] = &[
     ("needs", "work"),
     ("red", "ops"),
     ("health", "ops"),
+    ("flow", "agents"),
     ("board", "work"),
     ("queue", "agents"),
     ("sessions", "agents"),
@@ -1328,6 +1345,11 @@ pub const SECTION: &[(&str, &str)] = &[
     ("schedules", "ops"),
     ("projects", "work"),
 ];
+
+/// The `ORDER` cards only the phone widget draws (`?cards=`), on no site page and not on the
+/// Overview: the trader's paper P&L is a trading fact with no site of its own, and ar-7320 P4
+/// took the sales and P&L figure off the Overview.
+pub const WIDGET_ONLY: &[&str] = &["trader"];
 
 /// The Overview section `card` sits in, or none for an id no card has.
 pub fn section(card: &str) -> Option<&'static str> {
@@ -1442,6 +1464,10 @@ pub fn grid(r: &Reads) -> Vec<Card> {
     };
     vec![
         one(r.infra, "health", "Health", health),
+        match r.rail {
+            None => Card::reading("flow", "Flow"),
+            Some(rail) => flow(rail, r.needs),
+        },
         one(r.board, "board", "Board", board),
         one(r.queue, "queue", "Queue", |q| queue(q, r.pipeline, r.now)),
         one(r.sessions, "sessions", "Sessions", |s| {
@@ -1452,6 +1478,7 @@ pub fn grid(r: &Reads) -> Vec<Card> {
         done_today,
         one(r.alerts, "alerts", "Alerts", alerts),
         one(r.costs, "costs", "Costs", costs),
+        one(r.trader, "trader", "Trader", |t| trader(t)),
         one(r.releases, "releases", "Releases", releases),
         one(r.schedules, "schedules", "Schedules", schedules),
         one(r.projects, "projects", "Projects", projects),

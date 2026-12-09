@@ -145,7 +145,7 @@ fn a_paused_board_takes_no_new_agent_row_and_reopens_in_one_flip() {
     ok(&h.run(&["projects", "--intake", "demo", "--set", "paused"], &[]));
     assert_eq!(h.intake(), "paused");
     assert!(h.sheet().contains("#intake/paused"), "{}", h.sheet());
-    // The daily cap is nowhere near: the pause alone holds the row, names itself, writes nothing.
+    // The pause holds the row, names itself, writes nothing.
     let o = h.add(&MACHINE, &[], ROW);
     let err = String::from_utf8_lossy(&o.stderr);
     assert_eq!(o.status.code(), Some(6), "{err}");
@@ -160,7 +160,7 @@ fn a_paused_board_takes_no_new_agent_row_and_reopens_in_one_flip() {
         &["--want", "human"],
         "feat(w1): a json flag the person asked for #high #size/s",
     ));
-    // NEGATIVE CONTROL: reopened, the same row from the same writer goes in under the cap.
+    // NEGATIVE CONTROL: reopened, the same row from the same writer goes in.
     ok(&h.run(&["projects", "--intake", "demo", "--set", "open"], &[]));
     assert_eq!(h.intake(), "open");
     assert!(!h.sheet().contains("#intake/paused"), "{}", h.sheet());
@@ -373,15 +373,22 @@ fn on_a_paused_board_a_fault_happening_now_files_and_a_high_reason_still_waits()
         "fix(a1): the board is down #urgent #why/outage #size/s",
     ));
     assert!(h.board().contains("the board is down"), "{}", h.board());
-    // NEGATIVE CONTROLS: a runtime fault at high, and a session's plain improvement, still wait.
-    for held in [
-        "fix(a2): a reaped item restarts #high #why/runtime-fault #size/s",
-        "chore(a3): tidy the chip colours #low #size/s",
+    // NEGATIVE CONTROLS: a runtime fault at high still waits; a session's plain improvement is
+    // refused by the evidence gate, which every board runs before the pause (gate.rs).
+    for (held, why) in [
+        (
+            "fix(a2): a reaped item restarts #high #why/runtime-fault #size/s",
+            "paused for intake",
+        ),
+        (
+            "chore(a3): tidy the chip colours #low #size/s",
+            "only as an evidenced fault",
+        ),
     ] {
         let o = h.add(&SESSION, &[], held);
         let err = String::from_utf8_lossy(&o.stderr);
         assert_eq!(o.status.code(), Some(6), "{held}: {err}");
-        assert!(err.contains("paused for intake"), "{err}");
+        assert!(err.contains(why), "{err}");
     }
     let board = h.board();
     assert!(
@@ -435,13 +442,8 @@ fn on_a_paused_board_a_split_files_its_children_and_closes_the_parent_in_one_wri
         board.contains("goal: the menu opens after resume"),
         "{board}"
     );
-    // Each child the pause would have refused is on the record as a pass, and the split as one event.
+    // The split is on the record as one event.
     let record = fs::read_to_string(h.0.join(".local/state/notes/ingest.jsonl")).unwrap();
-    let passed = record
-        .lines()
-        .filter(|l| l.contains(r#""action":"passed""#))
-        .count();
-    assert_eq!(passed, 2, "{record}");
     assert!(record.contains(r#""action":"split""#), "{record}");
 }
 
@@ -484,7 +486,7 @@ fn a_split_with_its_admission_row_off_waits_on_the_pause_like_any_new_row() {
     let mut table = table;
     let rows = table["exemptions"].as_array_mut().expect("admission rows");
     for r in rows.iter_mut() {
-        if r["id"] == "notes-cap-split" {
+        if r["id"] == "notes-pause-split" {
             r["active"] = serde_json::Value::Bool(false);
         }
     }
@@ -505,4 +507,20 @@ fn a_split_with_its_admission_row_off_waits_on_the_pause_like_any_new_row() {
         "{}",
         h.board()
     );
+}
+
+#[test]
+fn dispatch_core_replaces_off_and_reads_back_through_both_reads() {
+    let h = Home::new();
+    ok(&h.run(&["projects", "--dispatch", "demo", "--set", "off"], &[]));
+    ok(&h.run(&["projects", "--dispatch", "demo", "--set", "core"], &[]));
+    let sheet = h.sheet();
+    assert!(
+        sheet.contains("#dispatch/core") && !sheet.contains("#dispatch/off"),
+        "{sheet}"
+    );
+    let o = h.run(&["projects", "--dispatch", "demo"], &[]);
+    assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), "core");
+    let o = h.run(&["projects", "--switches"], &[]);
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "demo\tdispatch\tcore\n");
 }

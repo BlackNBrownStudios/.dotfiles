@@ -1,0 +1,458 @@
+//! Starting a session on an account: `pick`, `run` and `scope`, and the launch verbs the binary
+//! serves before the bash front (`link`, `plans-store`, `token`, `token push`, `token-prefix`,
+//! `setup-token`, `check tokens`) and the park verbs (`park`, `unpark`, `move`, `cancel-ci`,
+//! `trust`, in `park`). Usage is the bash tool's: pick reads its rows from the entry's
+//! `accounts-json` verb.
+
+use super::accounts::{env_set, stdout_of, which, Ctx};
+use super::{link, park, setup, token};
+use crate::json::{self, Value};
+use std::ffi::OsString;
+use std::os::unix::process::CommandExt;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+
+/// The launch verb `args` names, run here; `None` for any other call (the front's).
+pub fn main(args: &[OsString]) -> Option<i32> {
+    let words: Vec<String> = args
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    let (verb, rest) = words.split_first()?;
+    let first = rest.first().map_or("", String::as_str);
+    let ctx = || -> Option<(Ctx, PathBuf)> {
+        let exe = std::env::current_exe()
+            .and_then(|p| p.canonicalize())
+            .ok()?;
+        let c = Ctx::new(&crate::front::bash_dir(&exe, "claude-acct").ok()?);
+        Some((c, exe))
+    };
+    Some(match (verb.as_str(), first) {
+        ("scope", _) => scope(rest),
+        ("pick", _) => match pick(&ctx()?.0, first) {
+            Ok(dir) => {
+                println!("{dir}");
+                0
+            }
+            Err(code) => code,
+        },
+        ("run", _) => {
+            let (c, exe) = ctx()?;
+            run(&c, &exe, rest)
+        }
+        ("link", _) => {
+            link::link(&ctx()?.0);
+            0
+        }
+        ("plans-store", _) => link::plans_store(&ctx()?.0, first == "--init"),
+        ("token", "push") => token::push(&ctx()?.0, &rest[1..]),
+        ("token", _) => token::token(&ctx()?.0, first),
+        ("token-prefix", _) => token::token_prefix(&ctx()?.0, first),
+        ("setup-token", _) => setup::setup_token(&ctx()?.0, rest),
+        ("check", "tokens") => token::check_tokens(&ctx()?.0),
+        ("move" | "park" | "unpark" | "cancel-ci" | "trust", _) => {
+            park::main(&ctx()?.0, verb, rest)
+        }
+        _ => return None,
+    })
+}
+
+/// The usage rows of every account, one JSON object a line, from the bash entry (`accounts-json`,
+/// its `usage_json nospend`). A line that is not JSON is skipped; a feed that fails gives the rows it
+/// printed first, as the bash pipeline read them.
+pub(crate) fn accounts_json(c: &Ctx) -> Vec<Value> {
+    let out = Command::new(&c.entry)
+        .arg("accounts-json")
+        .stdin(Stdio::null())
+        .stderr(Stdio::inherit())
+        .output();
+    let Ok(out) = out else { return Vec::new() };
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(json::parse)
+        .collect()
+}
+
+/// The row whose week is cheapest to spend from: the lowest `rank` among the rows read, the first
+/// in file order on a tie (so main wins it). A rank that is not a number sorts first, as `sort -g`
+/// put one.
+pub(crate) fn best(rows: &[Value]) -> Option<&Value> {
+    let rank = |r: &Value| match r.get("rank") {
+        Some(Value::Num(n)) => *n,
+        _ => f64::NEG_INFINITY,
+    };
+    rows.iter()
+        .filter(|r| r.get("state").and_then(Value::as_str) != Some("unread"))
+        .fold(None, |b: Option<&Value>, r| match b {
+            Some(b) if rank(b) <= rank(r) => Some(b),
+            _ => Some(r),
+        })
+}
+
+/// `5h <p>, 7d <p>`: each window's percent rounded down, `-` when unread.
+pub(crate) fn note(r: &Value) -> String {
+    let p = |k: &str| match r.get(k) {
+        Some(Value::Null) | None => "-".into(),
+        Some(v) => v
+            .as_f64()
+            .map_or_else(|| v.text(), |n| format!("{}%", json::num(n.floor()))),
+    };
+    format!("5h {}, 7d {}", p("five_hour"), p("week_used"))
+}
+
+fn truthy(v: Option<&Value>) -> bool {
+    !matches!(v, None | Some(Value::Null) | Some(Value::Bool(false)))
+}
+
+/// `pick [name]`: the CLAUDE_CONFIG_DIR to use (empty: main), after `link`. Told, never refused: a
+/// human start goes ahead whatever the pace, and never moves to the paid Lazer reserve on its own;
+/// the hint names it, `cl --lazer` is the human's choice. The one automatic path onto Lazer is a
+/// dispatch run pass routing an item there (fleet-dispatch start_item). `Err` is the exit code.
+pub fn pick(c: &Ctx, name: &str) -> Result<String, i32> {
+    link::link(c);
+    if !name.is_empty() {
+        return c.dir_of(name).map_err(|e| {
+            eprintln!("{e}");
+            1
+        });
+    }
+    let rows = accounts_json(c);
+    let Some(b) = best(&rows) else {
+        eprintln!("claude-acct: no usage data, using the default account");
+        return Ok(String::new());
+    };
+    let name = b.get("name").map(Value::text).unwrap_or_default();
+    eprintln!("claude-acct: {name} ({})", note(b));
+    let room = b.get("room");
+    if room.and_then(|r| r.get("ok")) == Some(&Value::Bool(false)) {
+        let why = room
+            .and_then(|r| r.get("why"))
+            .map(Value::text)
+            .unwrap_or_else(|| "null".into());
+        eprintln!(
+            "claude-acct: {name} would be refused an automatic start, {why}; this start goes ahead"
+        );
+    }
+    if !rows.is_empty()
+        && rows
+            .iter()
+            .all(|r| truthy(r.get("room").and_then(|m| m.get("capped"))))
+    {
+        eprintln!(
+            "claude-acct: every account is spent; cl --lazer runs Sonnet on the Lazer reserve, where dispatch passes already route Sonnet-lane items"
+        );
+    }
+    Ok(b.get("dir").map(Value::text).unwrap_or_default())
+}
+
+/// The telemetry label goes on per launch, as claude-telemetry.sh asks; that lib is bash, so the
+/// launch passes through one shell, which execs the scope verb with the same pid.
+const TELEMETRY_EXEC: &str = "set +u; . \"$HOME/.config/shared-hooks/claude-telemetry.sh\" 2>/dev/null; if declare -F claude_telemetry_launch >/dev/null; then OTEL_RESOURCE_ATTRIBUTES=\"$(claude_telemetry_launch)\"; export OTEL_RESOURCE_ATTRIBUTES; fi; exec \"$@\"";
+
+/// `run [--acct <name>] [claude args]`: exec claude on the account pick chooses. Main is the unset
+/// dir, so an alt account inherited from a parent session is dropped, not passed on. Unattended
+/// runs pick through agentctl-run instead; runner_contract.bats fails on a claude started any other
+/// way.
+fn run(c: &Ctx, exe: &std::path::Path, args: &[String]) -> i32 {
+    let (dir, args) = if args.first().is_some_and(|a| a == "--acct") {
+        let Some(name) = args.get(1).filter(|n| !n.is_empty()) else {
+            eprintln!("claude-acct run: --acct needs an account name");
+            return 1;
+        };
+        match pick(c, name) {
+            Ok(d) => (d, &args[2..]),
+            Err(_) => return 1,
+        }
+    } else {
+        (pick(c, "").unwrap_or_default(), args)
+    };
+    let mut cmd = Command::new("bash");
+    if dir.is_empty() {
+        cmd.env_remove("CLAUDE_CONFIG_DIR");
+    } else {
+        cmd.env("CLAUDE_CONFIG_DIR", &dir);
+    }
+    // The account's own token, or none: one inherited from a parent session is another account's.
+    cmd.env_remove("CLAUDE_CODE_OAUTH_TOKEN");
+    let word = if dir.is_empty() { "-" } else { &dir };
+    if let Some(t) = token::token_of(c, word).filter(|t| !t.is_empty()) {
+        cmd.env("CLAUDE_CODE_OAUTH_TOKEN", t);
+    }
+    // An account session's harness is claude, which the Stop hook records when none is set: a
+    // gateway parent's AGENT_HARNESS (claude-lazer) must not label it.
+    cmd.env_remove("AGENT_HARNESS");
+    cmd.args(["-c", TELEMETRY_EXEC, "claude-acct"])
+        .arg(exe)
+        .args(["scope", "claude"])
+        .args(args);
+    exec_or_die("run", &mut cmd)
+}
+
+/// exec `cmd`; on failure the shell's codes, 127 for a command not found and 126 for any other.
+fn exec_or_die(verb: &str, cmd: &mut Command) -> i32 {
+    let err = cmd.exec();
+    eprintln!(
+        "claude-acct {verb}: {}: {err}",
+        cmd.get_program().to_string_lossy()
+    );
+    if err.kind() == std::io::ErrorKind::NotFound {
+        127
+    } else {
+        126
+    }
+}
+
+/// A process's parent pid, from `/proc/<pid>/status`.
+fn ppid(pid: u32) -> Option<u32> {
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+    status
+        .lines()
+        .find_map(|l| l.strip_prefix("PPid:"))
+        .and_then(|v| v.trim().parse().ok())
+}
+
+/// The tmux server's pid, the second field of `TMUX` (`<socket>,<server pid>,<session>`).
+fn tmux_server(tmux: &str) -> Option<String> {
+    tmux.split(',').nth(1).map(str::to_string)
+}
+
+/// `systemd-escape -- <s>`, one unit-name part, so a literal `-` only separates the parts.
+fn unit_part(s: &str) -> String {
+    if s.is_empty() {
+        return String::new();
+    }
+    stdout_of(
+        Command::new("systemd-escape")
+            .args(["--", s])
+            .stderr(Stdio::null()),
+    )
+    .unwrap_or_default()
+}
+
+/// The project the working dir belongs to, by the shared hooks' own resolver; empty when none.
+fn project_name() -> String {
+    let lib = env_set("PROJECT_NAME_LIB").unwrap_or_else(|| {
+        format!(
+            "{}/.config/shared-hooks/project-name.sh",
+            env_set("HOME").unwrap_or_default()
+        )
+    });
+    stdout_of(
+        Command::new("bash")
+            .args(["-c", ". \"$1\" && resolve_project_name \"$2\"", "_", &lib])
+            .arg(logical_cwd())
+            .stderr(Stdio::null()),
+    )
+    .unwrap_or_default()
+}
+
+/// The working dir as bash's `$PWD` spells it: the inherited `PWD` when it is absolute and names
+/// this dir (a path through a symlink stays as typed), else the physical one.
+pub(crate) fn logical_cwd() -> std::ffi::OsString {
+    use std::os::unix::fs::MetadataExt;
+    let id = |p: &std::path::Path| std::fs::metadata(p).ok().map(|m| (m.dev(), m.ino()));
+    std::env::var_os("PWD")
+        .filter(|p| p.as_encoded_bytes().first() == Some(&b'/'))
+        .filter(|p| id(p.as_ref()).is_some_and(|i| id(".".as_ref()) == Some(i)))
+        .or_else(|| std::env::current_dir().ok().map(|p| p.into_os_string()))
+        .unwrap_or_default()
+}
+
+/// The user manager's private socket, which `busctl --user` talks to.
+fn user_manager() -> bool {
+    use std::os::unix::fs::FileTypeExt;
+    let rt = env_set("XDG_RUNTIME_DIR").unwrap_or_else(|| "/nonexistent".into());
+    which("busctl").is_some()
+        && std::fs::metadata(format!("{rt}/systemd/private"))
+            .is_ok_and(|m| m.file_type().is_socket())
+}
+
+/// `scope <command...>`: move this process into its own systemd user scope, named
+/// `agent-<project>-<item>-<pid>.scope` (the item empty for a hand start), then exec the command,
+/// so its pid (a dispatch pane's pid) stays the same. node-inventory-metrics (home-config) reports
+/// each scope's CPU and memory with its project and queue item, and agent-host-budget's agent-.scope
+/// drop-in holds it to the agent CPUs. In a tmux pane the description reads as tmux's own, "tmux
+/// child pane <pid> ... launched by process <server pid>", so `wt orphans` ends what the session
+/// left once the pane closes (worktree.sh wt_closed_pane_scopes reads both pids by word position:
+/// keep the shape). A hand start outside tmux is the human's own terminal session: it stays in that
+/// terminal's scope, which agent-hold never lowers and the agent CPU cap never holds. With no user
+/// manager, or when the manager refuses the scope, the command runs unscoped, and says so.
+fn scope(args: &[String]) -> i32 {
+    let Some((prog, rest)) = args.split_first() else {
+        eprintln!("claude-acct scope: name a command");
+        return 2;
+    };
+    let mut cmd = Command::new(prog);
+    cmd.args(rest);
+    if !cfg!(target_os = "linux") {
+        return exec_or_die("scope", &mut cmd);
+    }
+    let pid = std::process::id();
+    let item = env_set("AGENT_QUEUE_ITEM").unwrap_or_default();
+    let spid = env_set("TMUX")
+        .and_then(|t| tmux_server(&t))
+        .unwrap_or_default();
+    let pane = pane_of(pid, &spid);
+    if item.is_empty() && pane.is_none() {
+        return exec_or_die("scope", &mut cmd);
+    }
+    if !user_manager() {
+        eprintln!(
+            "claude-acct scope: no systemd user manager here, so this session runs in no agent scope"
+        );
+        return exec_or_die("scope", &mut cmd);
+    }
+    let p = project_name();
+    let unit = format!("agent-{}-{}-{pid}.scope", unit_part(&p), unit_part(&item));
+    if !start_scope(&unit, pid, &description(&p, &item, pane, &spid)) {
+        eprintln!(
+            "claude-acct scope: the user manager did not start {unit}, so this session runs in no agent scope"
+        );
+    }
+    exec_or_die("scope", &mut cmd)
+}
+
+/// The pane's pid, the ancestor of `pid` the tmux server `spid` started; `None` outside a pane.
+fn pane_of(pid: u32, spid: &str) -> Option<u32> {
+    if spid.is_empty() {
+        return None;
+    }
+    let mut pane = pid;
+    while let Some(pp) = ppid(pane) {
+        if pp.to_string() == spid {
+            return Some(pane);
+        }
+        if pp <= 1 {
+            return None;
+        }
+        pane = pp;
+    }
+    None
+}
+
+/// The scope's description; in a pane, tmux's own shape (`wt orphans` reads it by word position).
+fn description(p: &str, item: &str, pane: Option<u32>, spid: &str) -> String {
+    let mut d = format!(
+        "agent session for {}",
+        if p.is_empty() { "no project" } else { p }
+    );
+    if !item.is_empty() {
+        d.push_str(&format!(" item {item}"));
+    }
+    match pane {
+        Some(pane) => format!("tmux child pane {pane} runs {d} launched by process {spid}"),
+        None => d,
+    }
+}
+
+/// Ask the user manager for the scope holding `pid`. systemd-run --scope would exec the command
+/// itself, and a scope it fails to start (a name a leftover scope still holds, a manager that
+/// refuses it) would then start no session at all.
+fn start_scope(unit: &str, pid: u32, d: &str) -> bool {
+    Command::new("busctl")
+        .args([
+            "--user",
+            "call",
+            "org.freedesktop.systemd1",
+            "/org/freedesktop/systemd1",
+            "org.freedesktop.systemd1.Manager",
+            "StartTransientUnit",
+            "ssa(sv)a(sa(sv))",
+            unit,
+            "fail",
+            "3",
+            "PIDs",
+            "au",
+            "1",
+            &pid.to_string(),
+            "Description",
+            "s",
+            d,
+            "CollectMode",
+            "s",
+            "inactive-or-failed",
+            "0",
+        ])
+        .stdout(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rows(lines: &[&str]) -> Vec<Value> {
+        lines.iter().map(|l| json::parse(l).unwrap()).collect()
+    }
+
+    #[test]
+    fn best_is_the_lowest_rank_read_and_the_first_on_a_tie() {
+        let r = rows(&[
+            r#"{"name":"main","rank":2,"state":"ok"}"#,
+            r#"{"name":"alt","rank":1,"state":"ok"}"#,
+            r#"{"name":"b","rank":1,"state":"ok"}"#,
+            r#"{"name":"gone","rank":0,"state":"unread"}"#,
+        ]);
+        assert_eq!(
+            best(&r)
+                .and_then(|b| b.get("name"))
+                .map(Value::text)
+                .as_deref(),
+            Some("alt")
+        );
+        let r = rows(&[
+            r#"{"name":"main","rank":1}"#,
+            r#"{"name":"alt","rank":null}"#,
+        ]);
+        assert_eq!(
+            best(&r)
+                .and_then(|b| b.get("name"))
+                .map(Value::text)
+                .as_deref(),
+            Some("alt"),
+            "a rank that is not a number sorts first"
+        );
+        assert!(best(&rows(&[r#"{"name":"m","rank":1,"state":"unread"}"#])).is_none());
+    }
+
+    #[test]
+    fn note_floors_each_window_and_dashes_an_unread_one() {
+        let r = json::parse(r#"{"five_hour":12.9,"week_used":null}"#).unwrap();
+        assert_eq!(note(&r), "5h 12%, 7d -");
+        let r = json::parse(r#"{"five_hour":0,"week_used":99.99}"#).unwrap();
+        assert_eq!(note(&r), "5h 0%, 7d 99%");
+    }
+
+    #[test]
+    fn the_tmux_server_is_the_second_field() {
+        assert_eq!(
+            tmux_server("/tmp/tmux-1000/default,4242,3").as_deref(),
+            Some("4242")
+        );
+        assert_eq!(tmux_server("nocomma"), None);
+    }
+
+    #[test]
+    fn ppid_reads_this_process_parent() {
+        let me = std::process::id();
+        let parent = std::os::unix::process::parent_id();
+        if cfg!(target_os = "linux") {
+            assert_eq!(ppid(me), Some(parent));
+        }
+    }
+
+    #[test]
+    fn verbs_the_front_keeps_are_not_taken_here() {
+        for args in [&["status"][..], &["check", "usage"], &[]] {
+            let os: Vec<OsString> = args.iter().map(OsString::from).collect();
+            assert_eq!(main(&os), None, "{args:?}");
+        }
+    }
+
+    #[test]
+    fn note_floors_a_literal_written_with_a_fraction() {
+        let r = json::parse(r#"{"five_hour":null,"week_used":32.0}"#).unwrap();
+        assert_eq!(note(&r), "5h -, 7d 32%");
+    }
+}

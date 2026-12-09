@@ -552,45 +552,101 @@ rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merg
   grep -q 'this machine has not synced the store in 30 minutes either' "$FLEET_DISPATCH_JOURNAL" || fail 'no log line for the missing witness'
 }
 
-@test "a dotfiles PR a worker landed is pulled into the stowed checkout here, once, though the read repeats the line for two hours (ar-2453)" {
-  local pub="$SANDBOX/dot" priv="$SANDBOX/dot-private" seen="$SANDBOX/razer.pulled" d
+@test "a dotfiles PR landed on any host is pulled on every roster host, the lease holder and each peer, once, and a peer that does not answer is tried until it does (ar-2453, ar-8165)" {
+  local pub="$SANDBOX/dot" priv="$SANDBOX/dot-private" dir="$SANDBOX/cursors" d
   for d in "$pub" "$priv"; do git init -q "$d"; done
   git -C "$pub" remote add origin git@github.com:Me/.dotfiles.git
   git -C "$priv" remote add origin https://github.com/Me/.dotfiles-private
+  mkdir -p "$dir"
+  # This machine is `state`; hp answers over ssh (its calls log under $SANDBOX/hp); idle-worker does not (255).
+  sandbox_fleet --self hp
   stub autopull 'echo "autopull $*" >> "$NOTES_FIXTURE/calls.log"; [ ! -e "$NOTES_FIXTURE/down" ]'
+  stub dotfiles-autopull 'echo "dotfiles-autopull $*" >> "$NOTES_FIXTURE/calls.log"'
   # fleet-dispatch resolved PUB and PRIV from the lib when the harness sourced it, before this test ran.
-  PUB=$pub PRIV=$priv
+  PUB=$pub PRIV=$priv NOTES_INGEST="$SANDBOX/ingest.jsonl"
   export DOTFILES_AUTOPULL="$SANDBOX/bin/autopull"
   unset INVOCATION_ID
-  local done_priv='{"ts":"2026-11-23T21:03:17-08:00","action":"done","pr":"me/.dotfiles-private#1312"}'
-  local set_pub='{"ts":"2026-11-23T21:04:00-08:00","action":"item-set","pr":"Me/.dotfiles#4"}'
-  local other='{"ts":"2026-11-23T21:05:00-08:00","action":"done","pr":"Me/home-config#9 1080"}'
-  # A failed start is said and leaves the refs unrecorded, so the next read tries again.
-  touch "$NOTES_FIXTURE/down"
-  run worker_pull_live razer "$done_priv"$'\n'"$set_pub"$'\n'"$other" "$seen"
+  echo '{"ts":"2026-11-23T20:00:00-08:00","action":"done","pr":"Me/.dotfiles#3"}' > "$NOTES_INGEST"
+  # The first read starts at the end of the record: what landed before it pulls nothing.
+  run pull_live "$dir"
   assert_success
-  assert_output --partial "record: razer: dotfiles-autopull --now $priv failed to start"
-  rm "$NOTES_FIXTURE/down"; : > "$NOTES_FIXTURE/calls.log"
-  run worker_pull_live razer "$done_priv"$'\n'"$set_pub"$'\n'"$other" "$seen"
+  assert_not_called "autopull --now $SANDBOX/dot"
+  # A landing this machine merged (razer-laptop holding the lease) or one imported from a worker: the
+  # record holds both, and the read pulls the checkout here and on every peer.
+  printf '%s\n' '{"ts":"2026-11-23T21:03:17-08:00","action":"done","pr":"me/.dotfiles-private#1312"}' \
+    '{"ts":"2026-11-23T21:04:00-08:00","action":"item-set","pr":"Me/.dotfiles#4"}' \
+    '{"ts":"2026-11-23T21:05:00-08:00","action":"done","pr":"Me/home-config#9 1080"}' >> "$NOTES_INGEST"
+  run pull_live "$dir"
   assert_success
+  refute_output --partial 'failed to start'
   assert_called "autopull --now $priv --bg"
+  NOTES_FIXTURE="$SANDBOX/hp" assert_called "dotfiles-autopull --now $HOME/.dotfiles-private --bg"
   # An item-set naming a PR pulls nothing, nor does a repo with no stowed checkout.
   assert_not_called "autopull --now $pub --bg"
-  # The next read carries the same lines (the import cursor sits two hours back): no second pull,
-  # while a new public landing pulls the public checkout alone.
-  : > "$NOTES_FIXTURE/calls.log"
-  run worker_pull_live razer "$done_priv"$'\n'"$other" "$seen"
-  assert_not_called 'autopull'
-  run worker_pull_live razer "$done_priv"$'\n''{"ts":"2026-11-23T22:00:00-08:00","action":"done","pr":"Me/.dotfiles#5"}' "$seen"
+  NOTES_FIXTURE="$SANDBOX/hp" assert_not_called "--now $HOME/.dotfiles "
+  assert_equal "$(cat "$dir/pull.pending")" 'idle-worker priv'
+  # The next read with nothing new pulls nothing that started, and asks idle-worker again.
+  : > "$NOTES_FIXTURE/calls.log"; : > "$SANDBOX/hp/calls.log"
+  run pull_live "$dir"
+  assert_not_called "autopull --now $SANDBOX/dot"
+  assert_called 'idle-worker'
+  NOTES_FIXTURE="$SANDBOX/hp" assert_not_called 'dotfiles-autopull'
+  # A failed start here is said and stays pending; a host gone from the roster is dropped.
+  sandbox_fleet --self hp
+  sed -i '/idle-worker/,/fleet_place/d' "$FLEET_INVENTORY"
+  touch "$NOTES_FIXTURE/down"
+  echo '{"ts":"2026-11-23T22:00:00-08:00","action":"done","pr":"Me/.dotfiles#5"}' >> "$NOTES_INGEST"
+  run pull_live "$dir"
+  assert_output --partial "record: dotfiles-autopull of pub on state failed to start (rc 1); the next read tries again"
+  NOTES_FIXTURE="$SANDBOX/hp" assert_called "dotfiles-autopull --now $HOME/.dotfiles --bg"
+  assert_equal "$(cat "$dir/pull.pending")" 'state pub 1'
+  # A new landing for a pair already pending keeps its count; one that keeps failing is said and dropped.
+  echo '{"ts":"2026-11-23T22:01:00-08:00","action":"done","pr":"Me/.dotfiles#55"}' >> "$NOTES_INGEST"
+  run pull_live "$dir"
+  assert_equal "$(cat "$dir/pull.pending")" 'state pub 2'
+  run pull_live "$dir"
+  assert_output --partial "record: dotfiles-autopull of pub on state failed to start 3 times (rc 1); dropped; run there: dotfiles-autopull --now ~/.dotfiles"
+  [ ! -s "$dir/pull.pending" ] || fail "a pair past its tries stayed pending: $(cat "$dir/pull.pending")"
+  echo 'state pub 1' > "$dir/pull.pending"
+  rm "$NOTES_FIXTURE/down"; : > "$NOTES_FIXTURE/calls.log"
+  run pull_live "$dir"
   assert_called "autopull --now $pub --bg"
-  assert_not_called "autopull --now $priv --bg"
-  # Under a unit the pull starts in a scope that unloads if a stop kills systemd-run before the
-  # manager attaches it, so a lost start leaves no failed run-p*.scope for triage (ar-6516).
-  stub systemd-run 'echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"'
+  [ ! -s "$dir/pull.pending" ] || fail "a started pull stayed pending: $(cat "$dir/pull.pending")"
+  # A line still being appended is read once it is whole.
   : > "$NOTES_FIXTURE/calls.log"
-  INVOCATION_ID=abc run worker_pull_live razer '{"ts":"2026-11-23T22:30:00-08:00","action":"done","pr":"Me/.dotfiles#6"}' "$seen"
+  printf '%s' '{"ts":"2026-11-23T22:20:00-08:00","action":"done","pr":"Me/.dot' >> "$NOTES_INGEST"
+  run pull_live "$dir"
+  assert_not_called "autopull --now $SANDBOX/dot"
+  # A line jq cannot read drops no done line after it.
+  printf '%s\n' 'files-private#7"}' 'not json {' '{"ts":"2026-11-23T22:21:00-08:00","action":"done","pr":"Me/.dotfiles#8"}' >> "$NOTES_INGEST"
+  run pull_live "$dir"
+  assert_called "autopull --now $priv --bg"
+  assert_called "autopull --now $pub --bg"
+  # Under a unit the pull here starts in a scope that unloads if a stop kills systemd-run before the
+  # manager attaches it, so a lost start leaves no failed run-p*.scope for triage (ar-6516).
+  # The scope outlives the unit, so it keeps no TMPDIR inside the unit's RuntimeDirectory, which systemd
+  # removes on the stop (fleet-state's TMPDIR=%t/fleet-state failed every rustc of the pass, ar-8416).
+  stub systemd-run 'echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"; echo "scope TMPDIR=${TMPDIR-unset} RUNTIME_DIRECTORY=${RUNTIME_DIRECTORY-unset}" >> "$NOTES_FIXTURE/calls.log"'
+  # Exported as globals, as systemd hands them over: unset on a prefix assignment drops only that
+  # layer and shows the sandbox's TMPDIR beneath it.
+  mkdir -p "$SANDBOX/run/other" "$SANDBOX/run/fleet-state" "$SANDBOX/tmp/own"
+  local sandbox_tmp=$TMPDIR
+  export RUNTIME_DIRECTORY="$SANDBOX/run/other:$SANDBOX/run/fleet-state" TMPDIR="$SANDBOX/run/fleet-state"
+  : > "$NOTES_FIXTURE/calls.log"
+  echo '{"ts":"2026-11-23T22:30:00-08:00","action":"done","pr":"Me/.dotfiles#6"}' >> "$NOTES_INGEST"
+  INVOCATION_ID=abc run pull_live "$dir"
   assert_success
   assert_called "systemd-run --user --scope --quiet --collect $SANDBOX/bin/autopull --now $pub --bg"
+  assert_called "scope TMPDIR=unset RUNTIME_DIRECTORY=unset"
+  # A TMPDIR of the unit's own choosing outside its runtime dir stays.
+  export RUNTIME_DIRECTORY="$SANDBOX/run/fleet-state" TMPDIR="$SANDBOX/tmp/own"
+  : > "$NOTES_FIXTURE/calls.log"
+  echo '{"ts":"2026-11-23T22:31:00-08:00","action":"done","pr":"Me/.dotfiles#9"}' >> "$NOTES_INGEST"
+  INVOCATION_ID=abc run pull_live "$dir"
+  assert_success
+  assert_called "scope TMPDIR=$SANDBOX/tmp/own RUNTIME_DIRECTORY=unset"
+  unset RUNTIME_DIRECTORY
+  export TMPDIR=$sandbox_tmp
 }
 
 # A headless gateway run's pane opens its transcript after its tail (gateway_launch); reap closes it
@@ -653,8 +709,10 @@ rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merg
   : > "$NOTES_FIXTURE/origin-close"
   run cmd_reap
   assert_success
-  # A full sync: a clean `--now` fetches nothing (ar-6542).
-  grep -qxE 'store-sync *' "$NOTES_FIXTURE/calls.log" || fail "reap did not run a full sync in the foreground before settling"
+  # An origin read (`fresh`): a clean `--now` fetches nothing (ar-6542), and a full sync waits on the backup push (ar-8263).
+  grep -qx 'store-sync fresh' "$NOTES_FIXTURE/calls.log" || fail "reap did not read origin in the foreground before settling"
+  # The agent store alone: reap reads the queue, so a notes remote that is down holds no item.
+  ! grep -q -- '--store notes' "$NOTES_FIXTURE/calls.log" || fail "reap read the notes store"
   refute_output --partial 'failed queue item fix-crash'
   f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)
   assert_equal "$(qfield "$f" status)" ok
@@ -673,9 +731,9 @@ rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merg
   [ -z "$(qitem running fix-crash)" ] || fail "kept an item whose remote session is gone once origin answered"
 }
 
-@test "reap counts a store whose sync reached no origin as not fresh, whatever store-sync exits" {
+@test "reap counts a store that could not be read at origin as not fresh, so it settles no peer host's item" {
   gone_remote_item
-  stub store-sync-age 'exit 1'
+  stub store-sync 'exit 1'
   run cmd_reap
   [ -n "$(qitem running fix-crash)" ] || fail "settled a peer host's item with no COMPLETE sync"
 }

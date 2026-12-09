@@ -1,8 +1,8 @@
 #!/usr/bin/env bats
 # fleet-dispatch, a `run` pass on the trainee floor: its gates, the gateway, its ladder slots, batch reviews and trainee landers.
-# One of four files (fleet_dispatch_run_trainee.bats, _part2, _part3, _part4), split so CI shards can spread them: the first
-# alone weighed 422 s against ci.md's 220 s per-file ceiling (ar-8050, ar-5740). The setup and fixtures all four use are in
-# fleet_dispatch_run_trainee.bash beside them.
+# One of five files (fleet_dispatch_run_trainee.bats, _part2 to _part5), split so CI shards can spread them, each under ci.md's
+# 220 s per-file ceiling (ar-8050, ar-5740; _part2 weighed 381 s until it was split into _part2 and _part5). The setup and
+# fixtures all five use are in fleet_dispatch_run_trainee.bash beside them.
 # shard-seconds: 140 (measured, PR run 47779928209 scaled to the 422 s main table; main's table replaces it once it lists this file)
 
 load 'fleet_dispatch_run_trainee'
@@ -11,7 +11,7 @@ load 'fleet_dispatch_run_trainee'
 @test "fleet_first: a trainee floor start goes to a worker that lists trainee and runs its harness, while this machine has room" {
   trainee_ready
   srcs go:ok:0.1 codex:reserve:5
-  export DISPATCH_TARGET_AWAY=6 DISPATCH_RED_FLOOR=0
+  export ACCT_FLEET_CAP=6 DISPATCH_RED_FLOOR=0
   fleet_state 8
   agent-queue add --project game --slug t-one --priority low --tags tier1 "Fix the menu title #pts/1" >/dev/null
   # Negative control: the worker lists trainee but does not run gotrain, so the run starts here.
@@ -34,7 +34,7 @@ load 'fleet_dispatch_run_trainee'
 # razer-laptop at load 4 (ar-3507); an unreadable Claude usage shut it too, though a trainee spends none.
 @test "trainee floor: with no Claude usage readable and this machine over its pace it starts on a free worker; an agent-hold still shuts it" {
   trainee_ready
-  export DISPATCH_TARGET_AWAY=6 DISPATCH_RED_FLOOR=0
+  export ACCT_FLEET_CAP=6 DISPATCH_RED_FLOOR=0
   fleet_state 8
   acct main:unread
   over_pace_here
@@ -82,7 +82,7 @@ load 'fleet_dispatch_run_trainee'
 # 2026-11-19: the floor read only judged day_picks rows, about 9 a day, while 653 open rows were #pts/1-3 (ar-3727).
 @test "trainee floor: it draws from every open agent row, unjudged ones too; a row a failed or skip verdict holds, or a human row, stays out; a tier-3 row keeps the tier-3 gate" {
   trainee_ready
-  export DISPATCH_TARGET_AWAY=6 DISPATCH_RED_FLOOR=0 DISPATCH_LOW_WATER=0
+  export ACCT_FLEET_CAP=6 DISPATCH_RED_FLOOR=0 DISPATCH_LOW_WATER=0
   fleet_state 8
   r="$SANDBOX/repos/game"
   mkdir -p "$r/scripts"
@@ -144,21 +144,18 @@ load 'fleet_dispatch_run_trainee'
 @test "trainee floor: a harness's ladder slots are its source's room: refused with the source's why, open with room; no source, refused" {
   trainee_ready
   local conf='{"candidates":[{"harness":"gotrain","model":"glm"}],"max_waiting":5}'
-  src_shut go 'go: its 2 live sessions are all it takes (max_live 2)'
+  src_shut go 'go: its 3 live sessions are all it takes (40 rpm over 13 a run)'
   TRAINEE_CONF=$conf run ladder_open_why gotrain
-  assert_failure; assert_output 'gotrain: go: its 2 live sessions are all it takes (max_live 2)'
+  assert_failure; assert_output 'gotrain: go: its 3 live sessions are all it takes (40 rpm over 13 a run)'
   assert_called 'claude-acct room --source go'
   # Negative control: the same harness once go has room is open.
   rm "$NOTES_FIXTURE/src.go"
   TRAINEE_CONF=$conf run ladder_open_why gotrain
   assert_success
-  # A source with no cap in the sources file takes one trainee item at a time: open with none live, shut at one.
-  echo '{"max_live":null,"live":0}' > "$NOTES_FIXTURE/live.go"
+  # A source with no rpm cap is bounded by its pace and budget alone, no hand-set count (ar-8419): open with items live.
+  echo '{"max_live":null,"live":4}' > "$NOTES_FIXTURE/live.go"
   TRAINEE_CONF=$conf run ladder_open_why gotrain
   assert_success
-  echo '{"max_live":null,"live":1}' > "$NOTES_FIXTURE/live.go"
-  TRAINEE_CONF=$conf run ladder_open_why gotrain
-  assert_failure; assert_output 'gotrain: go: its 1 live item and no cap in the sources file (max_live, or rpm and run_rpm) take its one slot'
   harness_set '.harnesses.gotrain.source = null'
   TRAINEE_CONF=$conf run ladder_open_why gotrain
   assert_failure; assert_output "gotrain has no source in $DISPATCH_HARNESSES"

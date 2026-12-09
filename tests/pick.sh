@@ -7,7 +7,7 @@
 #   pick.sh ui [<base rev>]            the ui tier's files it picks; none: tests.yml skips the ui job,
 #                                      any: the job runs the whole tier
 #
-# With no base (the schedule, a manual run) it is every file of the tier: the daily schedule is
+# With no base (the schedule, a manual run) it is every file of the tier: the three-hourly schedule is
 # main's full suite. With a base (a pull request's first parent, in tests.yml's weights job) it is the files .local/lib/test-pick.sh says
 # the change from base to HEAD can affect, plus the tier's lines of tests/broad.txt. It falls back
 # to the whole tier when the diff fails or is empty, or when the change touches what runs the
@@ -112,7 +112,7 @@ fi
 if [ "$tier" = rust ]; then
   # The rust gate's own files, not the bats harness: a helper change cannot reach a crate. The
   # cargo cache's action is one: only a full run restores and saves through all of it.
-  harness='^(tests/(Makefile|pick\.sh|rust\.sh|rust-crates\.sh|rust-inputs\.txt|rust-toolchain)$|\.github/workflows/tests\.yml$|\.github/actions/cargo-cache/)'
+  harness='^(tests/(Makefile|pick\.sh|rust\.sh|rust-crates\.sh|rust-inputs\.txt|rust-toolchain)$|\.github/workflows/tests\.yml$|\.github/actions/(cargo-cache|notes-bin)/)'
   grep -qE "$harness" <<<"$changed" && full "the change touches the rust gate"
   # A crate's inputs: its own directory, plus its lines of rust-inputs.txt (files outside it that
   # its build or tests read; unit/pick.bats checks the list against the sources).
