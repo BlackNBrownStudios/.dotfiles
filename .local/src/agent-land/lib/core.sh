@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# agent-land lib/core.sh: Shared plumbing: usage, die and fail with the land_failed record, aq_retry, land_item_json, the clone it works from outside a checkout (land_clone, land_clone_reap), the superproject-only fetch (fetch_no_recurse), and the network-error retry (net_error, net_retry); the forge calls are in lib/forge.sh.
+# agent-land lib/core.sh: Shared plumbing: usage, die and fail with the land_failed record, aq_retry, land_item_json, the clone it works from outside a checkout (land_clone, land_clone_reap), and the network-error retry (net_error, net_retry); the forge calls are in lib/forge.sh.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 usage() {
@@ -68,16 +68,6 @@ net_retry() {
   ((++net <= CHECKS_NET_TRIES)) || fail checks "lost the connection to the API $net times: $(lastline "$1")"
   echo "checks: lost the connection to the API ($net of $CHECKS_NET_TRIES retries), reading again"
   sleep "$CHECKS_POLL"
-}
-
-# fetch_no_recurse: every git fetch below reads the superproject only. A clone that registers a submodule it never
-# populated (a sparse or blobless one) made `git fetch` die with "Could not access submodule" (ar-7889, hp-victus,
-# unity-core-playground); the one place agent-land reads a submodule, pin_gate, fetches inside it itself. Appends to
-# GIT_CONFIG_COUNT, as github_over_https does, so it is set once for every fetch instead of a flag on each.
-fetch_no_recurse() {
-  local n=${GIT_CONFIG_COUNT:-0} # mechanism: git's env-config index, appended to
-  export "GIT_CONFIG_KEY_$n=fetch.recurseSubmodules" "GIT_CONFIG_VALUE_$n=false"
-  export GIT_CONFIG_COUNT=$((n + 1))
 }
 
 # land_clone REPO PR WHY: run outside a checkout, agent-land works from its own clone of REPO, which a worker with
