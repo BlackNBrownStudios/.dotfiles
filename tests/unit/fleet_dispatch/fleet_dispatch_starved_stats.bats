@@ -475,6 +475,59 @@ load 'main'
   assert_success
 }
 
+# 2026-12-08: 33 passes in a row held their fill on a board behind origin while the queue's own items still started,
+# so the low water branch never tripped and the queue drained to 5 (plan why-th-fuck-is-polymorphic-llama P2).
+@test "starved: a fill held on every pass over the limit with a row to pick trips it, run starts or not; a shorter or old run of held passes, or nothing to pick, does not" {
+  local now lim n first last
+  now=$(date +%s) lim=$(( DISPATCH_STARVED_MIN * 60 ))
+  game_ready
+  stub fleet-presence 'echo "here 0 tmux"'
+  # A run start in the window clears the item and low water branches, so only the fill can trip.
+  dispatch_started '-5 min' x run
+  run cmd_starved
+  assert_success
+  # Each held pass adds one and keeps the run's first time; a fresh pass ends the run.
+  FRESH_BOARD=no fill_held_record; FRESH_BOARD=no fill_held_record
+  read -r n first last < "$FILL_HELD_REC"
+  assert_equal "$n" 2
+  [ "$first" -le "$last" ] || fail "the run's first pass is after its last: $first $last"
+  # Held only since inside the limit: not yet.
+  run cmd_starved
+  assert_success
+  # Held since before the limit, the last pass now: it trips, run start or not.
+  echo "5 $(( now - lim - 60 )) $now" > "$FILL_HELD_REC"
+  run starved_run
+  assert_failure
+  assert_line --index 0 "reason: the fill held on every pass over $DISPATCH_STARVED_MIN min on a board behind origin, with rows to pick"
+  assert_output --partial 'the fill held on 5 passes in a row since'
+  assert_output --partial '1 board row(s) a pass would pick wait unpromoted'
+  assert_equal "$(jq -c '[.starve_fill, .starve_low, .starve_item]' "$STARVED_REC")" '[1,0,0]'
+  # A held pass carries that run on.
+  FRESH_BOARD=no fill_held_record
+  read -r n first last < "$FILL_HELD_REC"
+  assert_equal "$n $first" "6 $(( now - lim - 60 ))"
+  # A pass that read no board (a promote hold) leaves the run as it is; one whose board was fresh ends it.
+  FRESH_BOARD='' fill_held_record
+  assert_equal "$(cut -d' ' -f1-2 "$FILL_HELD_REC")" "6 $(( now - lim - 60 ))"
+  FRESH_BOARD=yes fill_held_record
+  assert_equal "$(cut -d' ' -f1 "$FILL_HELD_REC")" 0
+  run cmd_starved
+  assert_success
+  # A run whose last pass is over the limit old neither trips nor carries on: the next held pass is the first.
+  echo "9 $(( now - 3 * lim )) $(( now - lim - 60 ))" > "$FILL_HELD_REC"
+  run cmd_starved
+  assert_success
+  FRESH_BOARD=no fill_held_record
+  assert_equal "$(cut -d' ' -f1 "$FILL_HELD_REC")" 1
+  # NEGATIVE CONTROL: held long enough, but nothing to pick (the row was judged a skip).
+  echo "5 $(( now - lim - 60 )) $now" > "$FILL_HELD_REC"
+  run cmd_starved
+  assert_failure
+  verdict game human 'fix crash on load' skip
+  run cmd_starved
+  assert_success
+}
+
 @test "stats: the low water and whether runnable is under it" {
   local new
   new=$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)
