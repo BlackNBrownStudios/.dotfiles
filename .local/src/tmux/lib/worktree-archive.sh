@@ -31,7 +31,8 @@ bundle_fits() {
 # dropped nothing: the tree's HEAD shares no commit with any remote, a foreign history. On
 # 2026-12-08 two dotfiles-private trees carried the public .dotfiles history (160 MB each), which
 # the agent store's backup refused. A repo with no remote ref may bundle its whole history. The
-# header is read, not `git bundle verify`'s message, so a locale does not change the answer.
+# header (v2 or v3: prerequisites are `-<oid>` lines before the first blank line) is read, not
+# `git bundle verify`'s message, so a locale does not change the answer. It runs after verify.
 bundle_rooted() {
   [ -n "$(git -C "$3" for-each-ref --count=1 refs/remotes/ 2>/dev/null)" ] || return 0
   [ -n "$(LC_ALL=C sed -n '/^$/q; /^-/{p;q}' "$1")" ] && return 0

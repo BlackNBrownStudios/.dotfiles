@@ -207,7 +207,9 @@ archived_bundle() { # <branch> -> archives repo-agent-1 holding one local commit
 
 @test "archive of a repo with no remote ref bundles its whole history" {
   make_repo
-  git -C "$MAIN" for-each-ref --format='delete %(refname)' refs/remotes/ | git -C "$MAIN" update-ref --stdin
+  # No remote at all, so wt's fetch cannot put a remote ref back before the guard looks.
+  git -C "$MAIN" remote remove origin
+  [ -z "$(git -C "$MAIN" for-each-ref refs/remotes/)" ]
   export WT_ARCHIVE_DIR="$SANDBOX/archive"
   printf '{"paths":{"%s":"repo"}}\n' "$MAIN" > "$WT_PROJECT_MAP"
   local wt="$WT_ROOT/repo-agent-1"
