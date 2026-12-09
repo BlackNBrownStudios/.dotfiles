@@ -95,26 +95,23 @@ load 'common'
   printf 'dotfiles-agent-9\n' > "$NOTES_FIXTURE/tmux.session"
   export FLEET_HOST=razer-laptop TMUX="$SANDBOX/tmp/tmux-1000/lab,123,0"
   export FLEET_HOSTS_JSON='{"name":"razer-laptop","dest":"u@razer","port":22}'
-  FLEET_LEASE_STUB_RC=1 run "$AQ" add --project game --running --slug worker "on a worker"
+  run "$AQ" add --project game --running --slug worker "on a worker"
   assert_success
   [ "$(field "$(item running worker)" session)" = lab:dotfiles-agent-9 ]
   [ "$(field "$(item running worker)" host)" = razer-laptop ]
-  # the holder records itself too: the lease moves, and a run its holder started with no host: read as the next
-  # holder's own (2026-12-08: the workstation failed razer-laptop's live plesa-wlak-me-through-expressive-p16)
-  run "$AQ" add --project game --running --slug holder "on the holder"
-  [ "$(field "$(item running holder)" host)" = razer-laptop ]
-  FLEET_LEASE_STUB_RC=2 run "$AQ" add --project game --running --slug unknown "no holder known"
-  [ "$(field "$(item running unknown)" host)" = razer-laptop ]
-  # negative controls: a machine off the roster, and a session given by name
-  # a non-holder the roster does not list records none: reap reads an unlisted host as gone
-  FLEET_HOSTS_JSON='{"name":"other-laptop","dest":"u@o","port":22}' FLEET_LEASE_STUB_RC=1 run "$AQ" add --project game --running --slug unlisted "not in the roster"
+  # (the fleet-lease stub says this machine holds the lease: no lease is asked, since the lease moves, and a run its
+  # holder started with no host: read as the next holder's own; 2026-12-08: the workstation failed razer-laptop's
+  # live plesa-wlak-me-through-expressive-p16)
+  # negative controls: a machine the roster does not list records none (reap reads an unlisted host as gone),
+  # and neither does a session given by name
+  FLEET_HOSTS_JSON='{"name":"other-laptop","dest":"u@o","port":22}' run "$AQ" add --project game --running --slug unlisted "not in the roster"
   [ -z "$(field "$(item running unlisted)" host)" ]
-  FLEET_LEASE_STUB_RC=1 run "$AQ" add --project game --running --session given --slug given "given"
+  run "$AQ" add --project game --running --session given --slug given "given"
   [ -z "$(field "$(item running given)" host)" ]
   # a hand session in a hub window or a main checkout records no tmux session, so host: is all that tells the
   # holder's reap where its Claude runs (2026-12-07: razer-laptop settled four live workstation sessions, ar-4935 P3)
   printf 'tools\n' > "$NOTES_FIXTURE/tmux.session"
-  FLEET_LEASE_STUB_RC=1 run "$AQ" add --project game --running --slug nosess "a checkout session"
+  run "$AQ" add --project game --running --slug nosess "a checkout session"
   [ -z "$(field "$(item running nosess)" session)" ]
   [ "$(field "$(item running nosess)" host)" = razer-laptop ]
 }
@@ -284,13 +281,13 @@ load 'common'
   printf 'dotfiles-agent-9\n' > "$NOTES_FIXTURE/tmux.session"
   export FLEET_HOSTS_JSON='{"name":"razer-laptop","dest":"u@razer","port":22}
 {"name":"workstation","dest":"u@ws","port":22}'
-  FLEET_HOST=razer-laptop FLEET_LEASE_STUB_RC=1 TMUX="$SANDBOX/tmp/tmux-1000/lab,123,0" CLAUDE_CODE_SESSION_ID=sid-w run "$AQ" claim onworker
+  FLEET_HOST=razer-laptop TMUX="$SANDBOX/tmp/tmux-1000/lab,123,0" CLAUDE_CODE_SESSION_ID=sid-w run "$AQ" claim onworker
   assert_success
   [ "$(field "$(item running onworker)" host)" = razer-laptop ]
   # a claim from a hub window, with no worktree session, records host: too (ar-4935 P3)
   "$AQ" add --project game --slug inhub "queued for a hub session"
   printf 'tools\n' > "$NOTES_FIXTURE/tmux.session"
-  FLEET_HOST=razer-laptop FLEET_LEASE_STUB_RC=1 TMUX="$SANDBOX/tmp/tmux-1000/hub,123,0" CLAUDE_CODE_SESSION_ID=sid-hub run "$AQ" claim inhub
+  FLEET_HOST=razer-laptop TMUX="$SANDBOX/tmp/tmux-1000/hub,123,0" CLAUDE_CODE_SESSION_ID=sid-hub run "$AQ" claim inhub
   assert_success
   [ "$(field "$(item running inhub)" host)" = razer-laptop ]
   # its work resumed on the holder by a second own claim: host: follows, so reap reads that machine's Claude

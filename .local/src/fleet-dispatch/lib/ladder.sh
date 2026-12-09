@@ -272,7 +272,8 @@ cmd_run_log() {
 # cmd_backfill_end [days] -- the items that closed failed in the last <days> (30) with no end_reason, each given the
 # one item_end reads from its harness's record, where a record is still there: the same classifier reap runs, so
 # an item closed before a harness had one (Claude's before ar-5427) holds the cause its run left. A record that
-# is gone, or that says nothing, leaves the item as it is. An item of a run type fleet-bench judges is left out: its
+# is gone (a Claude transcript on another machine, for an item that recorded no host:), or that says nothing,
+# leaves the item as it is. An item of a run type fleet-bench judges is left out: its
 # failure is the oracle's verdict. Prints one line per item it wrote and the count.
 cmd_backfill_end() {
   local days=${1:-30} it slug why mode n=0
