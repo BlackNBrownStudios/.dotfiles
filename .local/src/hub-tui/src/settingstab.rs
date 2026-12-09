@@ -397,6 +397,15 @@ mod tests {
         }
     }
 
+    fn group(id: &str, title: &str, inner: &'static str, items: Vec<Item>) -> Group {
+        Group {
+            id: id.into(),
+            title: Shown::name(title),
+            inner: inner.into(),
+            items,
+        }
+    }
+
     fn page() -> Page {
         Page {
             error: None,
@@ -407,11 +416,12 @@ mod tests {
                 stale: 1,
                 ..Tally::default()
             },
-            groups: vec![Group {
-                id: "pace".into(),
-                title: Shown::name("Pace"),
-                inner: "fleet".into(),
-                items: vec![
+            groups: vec![
+                group(
+                    "pace",
+                    "Pace",
+                    "fleet",
+                    vec![
                     item(
                         "pace.BURN_OVER_PCT",
                         "400",
@@ -420,18 +430,11 @@ mod tests {
                         "warn",
                     ),
                     item("pace.RESERVE_PCT", "10", false, "", "ok"),
-                ],
-            }, Group {
-                id: "dispatch".into(),
-                title: Shown::name("Dispatch"),
-                inner: "dispatch".into(),
-                items: vec![item("dispatch.FILL_MAX", "4", false, "", "ok")],
-            }, Group {
-                id: "kpi".into(),
-                title: Shown::name("KPI bars"),
-                inner: "bars".into(),
-                items: vec![item("kpi.judge_precision_min", "90", false, "", "ok")],
-            }],
+                    ],
+                ),
+                group("dispatch", "Dispatch", "dispatch", vec![item("dispatch.FILL_MAX", "4", false, "", "ok")]),
+                group("kpi", "KPI bars", "bars", vec![item("kpi.judge_precision_min", "90", false, "", "ok")]),
+            ],
             projects: ProjectsGroup {
                 error: None,
                 rows: vec![

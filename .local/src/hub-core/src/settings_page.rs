@@ -387,18 +387,9 @@ fn item(s: &Settings, k: &Setting) -> Item {
     }
 }
 
-/// The page from one read of `settings --json`. A failed read is the page's error, never an empty
-/// all-clear.
-pub fn page(s: Result<Settings, String>) -> Page {
-    let s = match s {
-        Ok(s) => s,
-        Err(error) => {
-            return Page {
-                error: Some(error),
-                ..Page::default()
-            }
-        }
-    };
+/// Each registry row in its section ([`SECTIONS`]), the sections in their order, each holding its
+/// groups' rows in its order and the registry's order within a group.
+fn sections_of(s: &Settings) -> Vec<Group> {
     // (section's place, rank of the row's group in it, the row), sorted stably so a section's rows
     // keep the registry's order within each of its groups
     let mut rows: Vec<(usize, usize, String, String, Item)> = vec![];
@@ -411,7 +402,7 @@ pub fn page(s: Result<Settings, String>) -> Page {
         };
         let (id, title, at) = section(group);
         let rank = rank_in(&id, group);
-        rows.push((at, rank, id, title, item(&s, k)));
+        rows.push((at, rank, id, title, item(s, k)));
     }
     rows.sort_by_key(|r| (r.0, r.1));
     let mut groups: Vec<Group> = vec![];
@@ -426,6 +417,22 @@ pub fn page(s: Result<Settings, String>) -> Page {
             }),
         }
     }
+    groups
+}
+
+/// The page from one read of `settings --json`. A failed read is the page's error, never an empty
+/// all-clear.
+pub fn page(s: Result<Settings, String>) -> Page {
+    let s = match s {
+        Ok(s) => s,
+        Err(error) => {
+            return Page {
+                error: Some(error),
+                ..Page::default()
+            }
+        }
+    };
+    let groups = sections_of(&s);
     let items = || groups.iter().flat_map(|g| g.items.iter());
     let next_end = items()
         .filter(|i| i.source == "window")
