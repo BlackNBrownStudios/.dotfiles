@@ -45,6 +45,21 @@
 //! - `reds-counts --fix EPOCH --partial RC` and `reds-table --days N`: those rows, read on stdin,
 //!   as the reds KPI lines (`?` for reds_unfixed when RC is not 0) and as cmd_reds' text.
 //!
+//! The triage ops (reds.sh's helpers fleet-triage calls, src/bench/triage.rs):
+//!
+//! - `triage-log-rows --recur N` and `triage-log-recent --recur N`: of log_lines' lines on stdin,
+//!   triage_log_rows' rows (each signature in N or more runs, one of them among its runner's newest
+//!   N) and log_recent's keys (`runner <name>` and each signature its newest N runs logged).
+//! - `triage-unit-rows --gone FILE`: of failed_units' lines on stdin, triage_rows' unit rows, less
+//!   the units FILE lists, one a line; `triage-unit-gone`: `<unit> TAB <Result> TAB <why>` for each
+//!   unit with nothing left to fix but its failed state.
+//! - `triage-red-rows --watch-state DIR --conf-dir DIR`: of the cc:red_now items on stdin, one a
+//!   line, a row for each with no watch state in the one DIR and no runner conf in the other.
+//! - `reds-spent --file FILE --stale-min M`: the reds_spent KPI line; `reds-items`: the queue
+//!   items on stdin, one a line, as one compact array.
+//! - `watch-since --watch-state DIR --watch W`: the epoch W's `.since` holds when its first line
+//!   is all digits, else nothing; exits 1 when the file cannot be read.
+//!
 //! The hold ops (hold_reds and hold_streak's math; every merge is `{slug, repo, n, sha, at}`):
 //!
 //! - `hold-merges`: the merged cleanups' PRs of the queue items' array on stdin, one a line.
@@ -65,7 +80,7 @@
 //! - `asks-line --top K --max N`: the one plain line, the first K asks that fit in N codepoints.
 //! - `asks-counts --stale-days D`: the ledger's asks_pending and asks_stale lines.
 
-use super::{board, flow, holds, kpi, ledger, outcomes, reds};
+use super::{board, flow, holds, kpi, ledger, outcomes, reds, triage};
 use crate::call::Call;
 use crate::json;
 use std::io::{Read, Write};
@@ -108,11 +123,7 @@ fn whole<T: std::str::FromStr>(c: &Call, flag: &str) -> Result<T, String> {
 
 /// stdin's text, a bad byte read as U+FFFD, as jq reads it.
 fn stdin_text() -> Result<String, Fail> {
-    let mut b = Vec::new();
-    std::io::stdin()
-        .read_to_end(&mut b)
-        .map_err(|e| Fail::Read(format!("stdin: {e}")))?;
-    Ok(String::from_utf8_lossy(&b).into_owned())
+    Ok(String::from_utf8_lossy(&stdin_bytes()?).into_owned())
 }
 
 /// The one JSON value on stdin (a board report).
@@ -133,10 +144,23 @@ fn stdin_values() -> Result<Vec<json::Value>, Fail> {
 }
 
 fn print(text: &str) -> Result<(), Fail> {
+    print_bytes(text.as_bytes())
+}
+
+fn print_bytes(bytes: &[u8]) -> Result<(), Fail> {
     let mut out = std::io::stdout().lock();
-    out.write_all(text.as_bytes())
+    out.write_all(bytes)
         .and_then(|()| out.flush())
         .map_err(|e| Fail::Read(format!("stdout: {e}")))
+}
+
+/// stdin's bytes, as awk and sed read a log that need not be UTF-8.
+fn stdin_bytes() -> Result<Vec<u8>, Fail> {
+    let mut b = Vec::new();
+    std::io::stdin()
+        .read_to_end(&mut b)
+        .map_err(|e| Fail::Read(format!("stdin: {e}")))?;
+    Ok(b)
 }
 
 fn dispatch(c: &Call) -> Result<(), Fail> {
@@ -189,6 +213,7 @@ fn dispatch(c: &Call) -> Result<(), Fail> {
         op if op.starts_with("reds-") => reds_op(c)?,
         op if op.starts_with("asks-") => asks_op(c)?,
         op if op.starts_with("hold-") => hold_op(c)?,
+        op if op.starts_with("triage-") || op == "watch-since" => triage_op(c)?,
         op => return Err(Fail::Usage(format!("no op {op}"))),
     }
     Ok(())
@@ -403,6 +428,19 @@ fn reds_op(c: &Call) -> Result<(), Fail> {
             flags_only(c, &[])?;
             reds::titles(&stdin_value()?).map(|ts| ts.iter().map(|t| t.clone() + "\n").collect())
         }
+        "reds-spent" => {
+            flags_only(c, &["--file", "--stale-min"])?;
+            let (file, m) = (need(c, "--file")?, whole::<u64>(c, "--stale-min")?);
+            Ok(triage::reds_spent(
+                Path::new(file),
+                m,
+                std::time::SystemTime::now(),
+            ))
+        }
+        "reds-items" => {
+            flags_only(c, &[])?;
+            Ok(json::Value::Arr(stdin_values()?).to_json() + "\n")
+        }
         "reds-counts" => {
             flags_only(c, &["--fix", "--partial"])?;
             let (fix, rc) = (whole::<i64>(c, "--fix")?, whole::<i32>(c, "--partial")?);
@@ -481,6 +519,53 @@ fn hold_op(c: &Call) -> Result<(), Fail> {
         op => return Err(Fail::Usage(format!("no op {op}"))),
     };
     print(&text.map_err(Fail::Read)?)
+}
+
+fn triage_op(c: &Call) -> Result<(), Fail> {
+    let text = match c.op.as_str() {
+        op @ ("triage-log-rows" | "triage-log-recent") => {
+            flags_only(c, &["--recur"])?;
+            let recur = whole::<usize>(c, "--recur")?;
+            let logs = triage::logs(&stdin_bytes()?, recur);
+            let lines = if op == "triage-log-rows" {
+                logs.rows(recur)
+            } else {
+                logs.recent(recur)
+            };
+            let out: Vec<u8> = lines
+                .into_iter()
+                .flat_map(|mut l| {
+                    l.push(b'\n');
+                    l
+                })
+                .collect();
+            return print_bytes(&out);
+        }
+        "triage-unit-rows" => {
+            flags_only(c, &["--gone"])?;
+            let f = need(c, "--gone")?;
+            let gone = std::fs::read(f).map_err(|e| Fail::Read(format!("{f}: {e}")))?;
+            let gone = String::from_utf8_lossy(&gone);
+            triage::unit_rows(&stdin_text()?, &gone.lines().collect())
+        }
+        "triage-unit-gone" => {
+            flags_only(c, &[])?;
+            triage::units_gone(&stdin_text()?)
+        }
+        "triage-red-rows" => {
+            flags_only(c, &["--watch-state", "--conf-dir"])?;
+            let (state, confs) = (need(c, "--watch-state")?, need(c, "--conf-dir")?);
+            triage::red_rows(&stdin_text()?, Path::new(state), Path::new(confs))
+        }
+        "watch-since" => {
+            flags_only(c, &["--watch-state", "--watch"])?;
+            let (state, w) = (need(c, "--watch-state")?, need(c, "--watch")?);
+            let since = triage::watch_since(Path::new(state), w).map_err(Fail::Read)?;
+            since.map_or(String::new(), |s| s + "\n")
+        }
+        op => return Err(Fail::Usage(format!("no op {op}"))),
+    };
+    print(&text)
 }
 
 pub fn run(args: &[String]) -> i32 {
