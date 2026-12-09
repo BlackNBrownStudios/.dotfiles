@@ -53,6 +53,15 @@ kept_level() {
   prio="$2" want="${closest:+$2}" why="$closest"
 }
 
+# priority_columns <batch json>: the columns priority_batch reads, into its arrays ids, raws, cur, curwhy and st.
+priority_columns() {
+  jq_into ids lines -r '.[] | .id // "line \(.line) (\(.text | .[0:40]))"' <<<"$1" \
+    && jq_into raws nul -j '.[] | (if .id == null then .raw else "" end), "\u0000"' <<<"$1" \
+    && jq_into cur lines -r '.[] | if .untriaged then "" else .priority end' <<<"$1" \
+    && jq_into curwhy lines -r '.[] | .prio_why // ""' <<<"$1" \
+    && jq_into st lines -r '.[] | .state' <<<"$1"
+}
+
 # priority_batch <project> <lane> <batch json> [again]: one call gives each row a priority and its
 # reason, and one `ptask tag --why` writes both (a new priority and reason replace the old). A row
 # with no id is written by its raw line (`ptask --exact`): a hand row the person wrote has none, and
@@ -67,12 +76,7 @@ kept_level() {
 priority_batch() {
   local p="$1" lane="$2" batch="$3" again="${4:-}" listing n prio why want levels label
   local -a ids raws cur curwhy st redo=()
-  jq_into ids lines -r '.[] | .id // "line \(.line) (\(.text | .[0:40]))"' <<<"$batch" \
-    && jq_into raws nul -j '.[] | (if .id == null then .raw else "" end), "\u0000"' <<<"$batch" \
-    && jq_into cur lines -r '.[] | if .untriaged then "" else .priority end' <<<"$batch" \
-    && jq_into curwhy lines -r '.[] | .prio_why // ""' <<<"$batch" \
-    && jq_into st lines -r '.[] | .state' <<<"$batch" \
-    || { feed_failed "$p ($lane) priority batch"; return "$JQ_RC"; }
+  priority_columns "$batch" || { feed_failed "$p ($lane) priority batch"; return "$JQ_RC"; }
   levels="$(reason_levels)"
   # A row whose priority --reasons keeps says so, with that priority's reasons, ahead of its text,
   # which carries no tags, and so does an untagged started row, which ranks as normal and is never
