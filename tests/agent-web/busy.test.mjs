@@ -60,7 +60,7 @@ async function midWrite(c) {
 }
 
 const PROP = `({ id: "a1", stream: "s", project: "p", title: "t", created: "", evidence: "", why: "", does: "", expires: "" })`;
-const NIGHT = `hst.night = { rows: [{ name: "W", fix: { project: "p", task: "t" }, details: [], link: "#", level: "bad", line: "" }] }`;
+const NIGHT = `hst.night = { rows: [{ name: "W", fix: { project: "p", task: "t" }, details: [], link: "#", level: "bad", line: { role: "note", text: "" } }] }`;
 const DEMO = `({ profile: "personal", name: "demo", dispatch: "on", intake: "open", inbox: "on", prio: "normal" })`;
 
 test("Home: a proposal's Accept spins and locks Reject; a hold's Release, a sheet row's Close and a night area's Queue a fix spin", async () => {
