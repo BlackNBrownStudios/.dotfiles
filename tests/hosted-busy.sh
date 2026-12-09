@@ -61,7 +61,7 @@ echo "hosted-busy.sh: ${left:-unknown} calls left this hour on the run's token" 
 QUEUED_FRESH_S=3600
 gh_get "actions/workflows/tests.yml/runs?status=queued&per_page=100" >"$tmp/queued"
 runs=$( { jq -r '.workflow_runs[].id' "$tmp/runs"
-  jq -r --argjson fresh "$QUEUED_FRESH_S" '.workflow_runs[] | select(.updated_at == null or (now - (.updated_at | fromdate)) < $fresh) | .id' "$tmp/queued"
+  jq -r --argjson fresh "$QUEUED_FRESH_S" '.workflow_runs[] | select(.updated_at == null or (now - (.updated_at | fromdate)) < $fresh) | .id' "$tmp/queued" # bounded: a constant number of seconds
 } | awk -v skip="$skip" '$0 != skip && !seen[$0]++')
 
 # count_run <run id>: the hosted slots one run holds, its listed jobs plus, when it planned shards
