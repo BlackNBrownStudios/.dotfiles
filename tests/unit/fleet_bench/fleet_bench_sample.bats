@@ -39,13 +39,21 @@ load 'common'
   assert_output BLOCKED
   run tail -n 1 "$AGENTCTL_STATE_DIR/fleet-bench/activity.log"
   assert_output --partial "outcome=BLOCKED why: the session rows are unreadable: the state document is 6m old: check fleet-state.timer"
-  # a read that fails silently is still BLOCKED, and says it was given no reason
-  printf '#!/usr/bin/env bash\nexit 3\n' > "$SANDBOX/bin/sessions-stub"
+  # a reader that says stale (status 1) with no stderr is still BLOCKED, and says it was given no reason
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$SANDBOX/bin/sessions-stub"
   run sample_at 60
   assert_success
   assert_output --partial "the session rows are unreadable (no reason given)"
   run outcome
   assert_output BLOCKED
+  # any other reader status (a crash, a fresh document jq could not parse) is no stale document: FAILED, exit 1
+  printf '#!/usr/bin/env bash\necho "jq: error: truncated" >&2\nexit 5\n' > "$SANDBOX/bin/sessions-stub"
+  run sample_at 120
+  assert_failure
+  run outcome
+  assert_output FAILED
+  run tail -n 1 "$AGENTCTL_STATE_DIR/fleet-bench/activity.log"
+  assert_output --partial "outcome=FAILED why: the session rows step failed: jq: error: truncated"
 }
 
 @test "session rows the sampler's own step cannot parse publish FAILED with exit 1, not BLOCKED" {

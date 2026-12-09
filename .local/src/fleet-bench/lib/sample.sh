@@ -7,13 +7,15 @@
 # window_stats counts its STALLED minutes as HELD, not as the fleet's stall (ar-5151: the 11-23 Stalled
 # row named dotfiles-agent-14, labelled manual by the human, at 23.7h). A row a failed source fed
 # (fleet-sessions `blind`) is sampled blind: true and counted BLIND, not STALLED (ar-5878).
-# Status 2 when the session read itself fails (a stale or missing state document, fleet-state's to fix),
-# 1 when a step of this sampler fails.
+# Status 2 when the reader says the state document is stale or missing (its status 1, fleet_state_rows'
+# contract: fleet-state's red to fix), 1 for any other failure: a reader that crashed or could not parse a
+# fresh document, or a step of this sampler. jq's own statuses (2 parse, 5 runtime) are folded into 1.
 sample_rows() {
-  local t="$1" kept doc
+  local t="$1" kept doc rc=0
   kept="$(grep -v '^#' "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/kept.jq")" || return 1
-  doc=$($BENCH_SESSIONS_CMD "$STATE_FILE" "$t") || return 2
-  # bounded: t is an epoch; the rows come on stdin
+  doc=$($BENCH_SESSIONS_CMD "$STATE_FILE" "$t") || rc=$?
+  case $rc in 0) ;; 1) return 2 ;; *) return 1 ;; esac
+  # bounded: t is an epoch, the argjson lint asks; the rows come on stdin
   jq -c --argjson t "$t" "$JQ_LIB$kept"'
     select(type == "object" and (.session_id // "") != "" and (.bucket | IN("NIGHTLY", "CHECKOUT", "SHARED") | not))
     | {epoch: $t, at: ($t | iso), session_id, target, project, bucket,
