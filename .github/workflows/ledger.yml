@@ -30,9 +30,10 @@ jobs:
           persist-credentials: false
       # fleet-bench and the launch scan come from the public repo at main: the counts must
       # see what has landed there, and this repo calls the workflow from main.
+      # The public dotfiles repo: kblack0610-lab/.dotfiles on GitHub; its Forgejo mirror, where the private overlay calls this workflow, keeps the old name.
       - uses: actions/checkout@v4
         with:
-          repository: Kblack0610/.dotfiles
+          repository: ${{ github.server_url == 'https://github.com' && 'kblack0610-lab/.dotfiles' || 'Kblack0610/.dotfiles' }}
           ref: main
           path: public
           persist-credentials: false

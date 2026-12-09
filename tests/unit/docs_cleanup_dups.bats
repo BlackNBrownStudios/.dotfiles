@@ -175,6 +175,7 @@ case "$1" in --json) echo "{\"findings\":[{\"type\":\"DEADPATH\"}]}" ;; --docs) 
   KNOWLEDGE_JSON='{"total":2}' DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
   assert_success
   [ ! -e "$HOME/.agent/bench/docs-cleanup.jsonl" ]
+  [ ! -e "$HOME/.agent/bench/stock.last" ]
   run "$BIN/agentctl-docs-cleanup" --history
   assert_failure 1
   assert_output --partial 'no nightly counts'
@@ -253,4 +254,22 @@ stock_remote() {
   run cat "$AGENTCTL_INBOX"/*/stock.err
   assert_output --partial 'names no repo'
   [ ! -e "$HOME/stock.args" ]
+}
+
+@test "the copy stock is published whole to the bench store as stock.last, which a scan that cannot run removes" {
+  gate_queue
+  stock_remote alpha
+  mkdir -p "$HOME/.config/agentctl"
+  printf 'alpha file://%s/remotes/alpha.git\n' "$BATS_TEST_TMPDIR" > "$HOME/.config/agentctl/copy-stock-repos"
+  STOCK_OUT=$'alpha_sites=345\nover alpha_sites 345 (baseline 300)' STOCK_RC=1 DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup"
+  assert_success
+  assert [ -s "$HOME/.agent/bench/stock.last" ]
+  run grep -c '^over ' "$HOME/.agent/bench/stock.last"
+  assert_output 1
+  run head -1 "$HOME/.agent/bench/stock.last"
+  assert_output --regexp "^# scanned [0-9]+ night [0-9]{8} on $(uname -n)\$"
+  # a scan that cannot run leaves no stale count behind: the KPI reads ?
+  STOCK_RC=2 DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup"
+  assert_success
+  [ ! -e "$HOME/.agent/bench/stock.last" ]
 }

@@ -147,7 +147,7 @@ impl Checkout {
 }
 
 /// What a name no registry entry knows reads as: its last path segment, one leading dot stripped,
-/// case kept (`Kblack0610/.dotfiles` -> `dotfiles`).
+/// case kept (`Kblack0610-lab/.dotfiles` -> `dotfiles`).
 fn fallback(name: &str) -> String {
     let last = name.rsplit('/').find(|s| !s.is_empty()).unwrap_or("");
     last.strip_prefix('.').unwrap_or(last).to_string()
@@ -778,7 +778,7 @@ mod tests {
     fn a_repo_declares_the_workflows_its_test_results_come_from() {
         let r = fixture();
         assert_eq!(
-            r.test_workflows("kblack0610/.dotfiles"),
+            r.test_workflows("kblack0610-lab/.dotfiles"),
             [".github/workflows/tests.yml"]
         );
         // negative control: a repo the registry knows that declares none, and one it does not know.
@@ -879,7 +879,7 @@ mod tests {
     #[test]
     fn a_project_has_its_own_slugs_or_its_monorepos() {
         let r = fixture();
-        assert_eq!(r.repos("dotfiles"), ["Kblack0610/.dotfiles"]);
+        assert_eq!(r.repos("dotfiles"), ["Kblack0610-lab/.dotfiles"]);
         assert_eq!(
             r.repos("monorepo"),
             ["Studio/platform", "kblack0610/platform"]
@@ -1013,7 +1013,7 @@ mod tests {
 
     #[test]
     fn a_stranger_keeps_its_last_segment() {
-        assert_eq!(fallback("Kblack0610/.dotfiles"), "dotfiles");
+        assert_eq!(fallback("Kblack0610-lab/.dotfiles"), "dotfiles");
         assert_eq!(fallback("Other"), "Other");
         assert_eq!(fallback("owner/repo/"), "repo");
     }
