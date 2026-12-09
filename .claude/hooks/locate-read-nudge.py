@@ -5,8 +5,9 @@ A grep -n that prints a hit, then a Read or `sed -n a,bp` of the lines around it
 where `rg -n -C 20 <pattern> <file>` is one. The rule saying so loads at session start and did not
 move the count: locate_read_share (kind:hand) went 0.141 to 0.187 after it (ar-8074). So this hook
 says it when the pair happens, with the same test the KPI counts: claude-recall's
-`tool_calls.locate_pair`, which reads the transcript's tail. The read itself is never held up: once
-the pair exists the read is still needed, and a deny would cost one more response.
+`tool_calls.locate_pair`, which reads the tail of the transcript that holds the call (a subagent's
+own: `transcript`). The read itself is never held up: once the pair exists the read is still
+needed, and a deny would cost one more response.
 
 hook.locate-read-nudge.MODE: deny (the default) prints the nudge, report logs it, off skips the
 hook. Fail-open: any error prints nothing.
@@ -28,12 +29,14 @@ def transcript(data):
 
     A subagent's payload carries agent_id, and its transcript_path names the main session's file,
     which holds none of the subagent's calls, so the pair was never found there. Subagents made
-    41 to 47% of the fleet's locate pairs on 2026-12-07 and 08 (claude-recall tool-calls).
+    41 to 47% of the fleet's locate pairs on 2026-12-07 and 08 (claude-recall tool-calls). Claude
+    Code keeps every subagent's transcript flat beside the session's, `<session>/subagents/agent-<id>.jsonl`
+    (seen on disk 2026-12-08, a subagent's own subagents at spawnDepth 3 included); a missing one reads as no pair.
     """
     main, agent = data.get("transcript_path") or "", data.get("agent_id")
     if not agent or not main.endswith(".jsonl"):
         return main
-    own = data.get("agent_transcript_path") or os.path.join(main[:-6], "subagents", f"agent-{agent}.jsonl")
+    own = os.path.join(main[:-6], "subagents", f"agent-{agent}.jsonl")
     return own if os.path.isfile(own) else ""
 
 
