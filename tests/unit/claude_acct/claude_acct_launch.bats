@@ -66,8 +66,6 @@ load 'common'
 @test "a null five_hour window still scores on the weekly one" {
   printf '{"five_hour":null,"seven_day":{"utilization":65.0}}\n' > "$XDG_CACHE_HOME/claude-acct/main.json"
   printf '{"five_hour":null,"seven_day":{"utilization":32.0}}\n' > "$XDG_CACHE_HOME/claude-acct/alt.json"
-  { B="$BATS_TEST_DIRNAME/../../../.local/bin/claude-acct"; J=$(cat "$XDG_CACHE_HOME/claude-acct/main.json"); A=(store usage-row --name main --kind claude --dir '' --email '' --state ok --parent '' --max-live '' --alert '' --basis '' --run-usd '' --rpd '' --read-at '' --live 0 --working 0 --cost 0 --spend null --now 1796835862 --reserve 10 --rate 0.25 --slack 5 --room-reserve 10 --week 604800)
-    echo "DEBUGP76 full: $("$B" "${A[@]}" < "$XDG_CACHE_HOME/claude-acct/main.json" 2>&1 | cut -c600-2200)" >&3; "$B" --version >&3 2>&1; ls -l "$B" >&3; cat "$XDG_CACHE_HOME/claude-acct/main.json" | od -c | head -4 >&3; } || true
   run "$ACCT" pick
   assert_success
   assert_line "$ALT"
