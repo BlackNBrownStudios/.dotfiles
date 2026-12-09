@@ -428,7 +428,6 @@ agent-ask	delivery_changed	.local/src/agent-ask/lib/deliver.sh
 agent-ask	delivery_due	.local/src/agent-ask/lib/deliver.sh
 agent-ask	cmd_deliver	.local/src/agent-ask/lib/deliver.sh
 agent-ask	deliver_one	.local/src/agent-ask/lib/deliver.sh
-agent-ask	cmd_delivery_seen	.local/src/agent-ask/lib/deliver.sh
 agent-ask	cmd_wait_delivered	.local/src/agent-ask/lib/deliver.sh
 agent-ask	cmd_target	.local/src/agent-ask/lib/deliver.sh
 agent-ask	reopen_session	.local/src/agent-ask/lib/deliver.sh
@@ -440,7 +439,6 @@ agent-ask	deliver_to_session	.local/src/agent-ask/lib/deliver.sh
 agent-ask	board_text	.local/src/agent-ask/lib/deliver.sh
 agent-ask	file_board_row	.local/src/agent-ask/lib/deliver.sh
 agent-ask	cmd_resumable	.local/src/agent-ask/lib/deliver.sh
-agent-ask	cmd_mark_resumed	.local/src/agent-ask/lib/deliver.sh
 agent-ask	delay_rows	.local/src/agent-ask/lib/due.sh
 agent-ask	live_rules	.local/src/agent-ask/lib/due.sh
 agent-ask	delay_of	.local/src/agent-ask/lib/due.sh
