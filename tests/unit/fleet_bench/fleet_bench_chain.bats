@@ -107,7 +107,7 @@ bats_require_minimum_version 1.5.0
   # with every chain KPI bounded and none past, it names each one the count could not read (this
   # fixture has no source for several), and only those
   cp "$KPI_THRESHOLDS" "$SANDBOX/thresholds"
-  sed -n 's/^KPI_CHAIN="\(.*\)"$/\1/p' "$SUBJECT" | tr ' ' '\n' > "$SANDBOX/chain.keys"
+  sed -n 's/^KPI_CHAIN="\(.*\)"$/\1/p' "$SUBJECT_SRC" | tr ' ' '\n' > "$SANDBOX/chain.keys"
   sed 's/$/_max=1000000/' "$SANDBOX/chain.keys" > "$KPI_THRESHOLDS"
   printf '%s\n' ledger_coverage_min=0 epic_linked_share_min=0 >> "$KPI_THRESHOLDS"
   run "$SUBJECT" chain --check
@@ -350,7 +350,7 @@ LIB
   assert_success
   assert_line 'prio_default 4'
   # the gauge names the filer, so the front page can say whose default it is
-  source "$SUBJECT"
+  source "$SUBJECT_SRC"
   run bench_prom "$T0" '{"steps": []}'
   assert_line 'agent_bench_kpi_subject{kpi="prio_default",subject="agent-queue"} 1'
   # a row with no event is no filer, so a board that only has those names no subject
@@ -387,16 +387,18 @@ LIB
     jq -cn '{ts: "2026-11-28T09:00:00Z", action: "added", id: "d-7", by: "s1", origin: "agent-queue"}, ({ts: "2026-11-30T05:00:00Z", id: "d-7"}, {ts: "2026-11-29T12:00:00Z", id: "d-8"} | . + {action: "rehomed", from: "other", to: "game", by: "s2"})'
     jq -cn '{ts: "2026-11-28T09:00:00Z", action: "added", id: "d-9", by: "s1", origin: "agent-queue"}'
     jq -cn '({ts: "2026-11-30T23:49:02.390554535-08:00", id: "d-9"}, {ts: "2026-11-29T12:00:00Z", id: "d-9"}, {ts: "2026-11-29T12:00:00Z", id: "d-10"}) | . + {action: "reopened", by: "ask-u0flgw"}'
-    jq -cn '{ts: "2026-11-29T20:36:29.434861200-08:00", action: "tagged", id: "g-1", by: "inbox-priority", why: "+#why/fault +#normal"}'
+    jq -cn '{ts: "2026-11-29T20:36:29.434861200-08:00", action: "tagged", id: "g-1", by: "inbox-triage", why: "+#why/fault +#normal"}'
     jq -cn '{ts: "2026-11-29T20:30:00.123456789-08:00", action: "tagged", id: "g-4", by: "inbox-priority", why: "+#why/fault +#normal"}'
-    jq -cn '{ts: "2026-11-29T04:30:00Z", action: "tagged", id: "g-2", by: "inbox-priority", why: "+#why/fault +#normal"}'
+    jq -cn '{ts: "2026-11-29T04:30:00Z", action: "tagged", id: "g-2", by: "inbox-triage", why: "+#why/fault +#normal"}'
     jq -cn '{ts: "2026-11-30T11:00:00Z", action: "tagged", id: "g-3", by: "inbox-size", why: "+#pts/3"}'
+    # control: a later inbox-triage tag that sets no priority is no pass, so the pass start stays the one above
+    jq -cn '{ts: "2026-11-30T12:00:00Z", action: "tagged", id: "g-5", by: "inbox-triage", why: "+#why/fault"}'
   } > "$BENCH_INGEST"
   TZ=UTC run "$SUBJECT" prio-defaults
   assert_success
   assert_output "$(printf '%s\n' 'prio_default 5' '  unrecorded 4  d-4 d-6 d-8' '  agent-queue 1  d-2')"
   # negative control: with no pass in the record every row counts, as before
-  sed -i '/inbox-priority/d' "$BENCH_INGEST"
+  sed -i '/inbox-priority\|inbox-triage/d' "$BENCH_INGEST"
   TZ=UTC run "$SUBJECT" prio-defaults
   assert_success
   assert_output "$(printf '%s\n' 'prio_default 9' '  unrecorded 5  d-4 d-5 d-6' '  agent-queue 4  d-2 d-3 d-7')"

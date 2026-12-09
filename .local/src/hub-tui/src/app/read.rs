@@ -94,6 +94,7 @@ impl App {
     /// The tabs no file feeds read on entering and on `r`, and on the tick only once their refresh
     /// has passed.
     pub fn read_polled(&mut self, tab: Tab, tick: bool) {
+        self.read_trader_due(tab);
         match tab {
             Tab::Stack if !tick || self.polls.stack.due(STACK_REFRESH) => self.read_stack(),
             Tab::Settings if !tick || self.polls.settings.due(SETTINGS_REFRESH) => {

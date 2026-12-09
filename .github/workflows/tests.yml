@@ -4,13 +4,13 @@ name: shell tests
 #
 #   fast   the tmux-free tiers (unit + integ), in shards, in the test image with tmux and fzf off
 #          PATH (tests/Dockerfile). On a pull request only the files the change can
-#          affect plus tests/broad.txt (tests/pick.sh, the picker the Stop hook uses); the daily
-#          schedule and a manual run, every file.
+#          affect plus tests/broad.txt (tests/pick.sh, the picker the Stop hook uses); the
+#          three-hourly schedule and a manual run, every file.
 #   ui     the tmux ui tier, inside the SAME container a developer uses locally
 #          (tests/docker.sh). Dev/CI parity is the point: if the image or the entry script
 #          breaks, this job goes red rather than only the developer's laptop.
 #          On a pull request only when tests/pick.sh ui (run by the weights job) picks a file.
-#          The daily schedule and a manual run sweep five tmux versions (the drift sweep).
+#          The 04:17 UTC schedule run and a manual run sweep five tmux versions (the drift sweep).
 #   rust   the tracked crates (tests/rust-crates.sh), in the test image, which pins the toolchain
 #          (tests/rust-toolchain). On a pull request only the crates the change can
 #          affect (tests/pick.sh rust). Testing and linting all six took 212-248 s cold, the critical
@@ -46,28 +46,26 @@ name: shell tests
 #          a manual run on main it saves the shard weights table the weights job reads.
 on:
   # No `push` trigger. A pull request run tests the merge commit against the main tip of that
-  # moment, and main's full suite is the daily schedule (~/.local/src/docs/ci.md: every push to
-  # main, or a nightly on main, runs the full suite). A push run per merge was 12% of dotfiles'
+  # moment, and main's full suite is the schedule, every three hours (~/.local/src/docs/ci.md: the
+  # full suite runs on main at least every three hours). A push run per merge was 12% of dotfiles'
   # runner-hours (138 of 1,154 in the 24 hours to 2026-12-01 05:30 UTC; plan ar-7175, P2). A red
-  # on main shows first in the schedule run, which also saves the caches and the shard weights
+  # on main shows first in the schedule run, which also saves the caches and the shard weights artifact
   # table (a fix pull request's fail-before job sees it sooner, for its own tests only). A change
   # to a cache key runs cold until that run: dispatch this workflow on main to warm it.
-  # `labeled` is here for one label: agent-queue puts `ci-front` on an urgent item's PR, and the
-  # run that starts is the PR's own run again, now on GitHub-hosted runners (the concurrency group
-  # below cancels the pool run it replaces). Any other label gets a run of its own that cancels
-  # nothing. Why a full run and not a skip: a run whose gate job was skipped would report green
-  # on a head whose real gate run is red.
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
+    types: [opened, synchronize, reopened]
   schedule:
-    - cron: '17 4 * * *'     # daily 04:17 UTC
+    - cron: '17 4 * * *'                    # 04:17 UTC: the full suite plus the drift sweep (SWEEP below)
+    - cron: '17 1,7,10,13,16,19,22 * * *'   # the full suite at the other three-hour marks
   workflow_dispatch:
 
 # On main a run is never cancelled in progress: the schedule's full suite, or a manual one. GitHub
 # keeps one running and at most one pending run per group; the event is in the group so a manual
-# run on main cannot replace a pending schedule run, which would drop main's one full suite of the day.
+# run on main cannot replace a pending schedule run, which would drop one of main's full suites.
+# The firing cron is in it too, so a late three-hourly run cannot make the next one replace the
+# pending 04:17 drift sweep.
 concurrency:
-  group: shell-tests-${{ github.ref }}-${{ github.event_name }}${{ github.event.action == 'labeled' && github.event.label.name != 'ci-front' && '-label' || '' }}
+  group: shell-tests-${{ github.ref }}-${{ github.event_name }}${{ github.event.schedule }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 # The shell a run step with no `shell:` gets on the pool's own runner. A container job (the
@@ -92,10 +90,9 @@ env:
 # Where every job runs: `&pool` on the first job, `*pool` on the rest. The repo variable
 # LINUX_RUNNER_LIGHT is the switch (set: the home pool; deleted: GitHub-hosted, free on this public
 # repo; the shell-test-harness skill, section 5). A fork's pull request always runs hosted, so a stranger's code
-# never runs on the home LAN. So does a PR labeled `ci-front`: agent-queue puts that label on the
-# PR of an urgent queue item (front_sync, the only writer), so urgent work starts at once on GitHub's
-# runners and never waits behind the pool's backlog (ci.md, Runners), and its shards all go hosted
-# (SHARD_FORK, the fork's switch). fleet-agent.yml's image job copies the &pool choice (ci_gate.bats pins it).
+# never runs on the home LAN, and its shards all go hosted (SHARD_FORK). No label routes a run:
+# every other job of a same-repo PR takes &pool (ci.md, Runners). fleet-agent.yml's image job
+# copies the &pool choice (ci_gate.bats pins it).
 # tests/unit/ci_gate.bats fails on a job with any other runs-on. The one exception is the fast
 # shards: the weights job counts the GitHub-hosted slots free right now (the repo variable
 # CI_HOSTED_CAP less what tests/hosted-busy.sh finds in flight, since the cap is the account's,
@@ -113,7 +110,7 @@ jobs:
   # so no one cut reaches 5, and a run beside 4 or more others on the pool reads p90 9.0 against 7.5.
   # Each job's timeout-minutes is its hang guard, above that job's own p99, never a lever. tests/pick.sh lists the files, and
   # tests/shard.sh splits them across runners, balanced by the seconds in the table main's gate job saves
-  # to the Actions cache from its JUnit. A shard is bounded below by its heaviest file, so no file may weigh much past a shard's
+  # as the shard-weights artifact from its JUnit. A shard is bounded below by its heaviest file, so no file may weigh much past a shard's
   # share of a picked run: unit/fleet_dispatch/*.bats, 40% of unit, is ten files for that. With
   # eight shards a run picking the family still read p90 6.4 min over 54 runs, its slowest shard
   # one file of 450-750 s (run_floors, run_harness, reap: about 300 s of wall each), so those
@@ -153,15 +150,15 @@ jobs:
   #
   # The table and the pick are computed once, here, because two shards splitting by two tables
   # or two picks can each leave a file out. The table is the newest one a main run saved to the
-  # Actions cache (the gate job's table steps): each main run whose fast shards ran lays its JUnit
+  # artifact `shard-weights` (the gate job's table steps): each main run whose fast shards ran lays its JUnit
   # times over the one before (shard.sh --merge), and a green full run (the schedule, a manual run)
-  # starts it over, so a deleted file leaves it; a red one may lack a shard's files, so it merges. A pull request reads main's caches, so the table
-  # is one restore and always the newest main run with JUnit. Why: listing main's runs and
+  # starts it over, so a deleted file leaves it; a red one may lack a shard's files, so it merges. Any run
+  # reads the artifact by the API (tests/weights-run.sh), so the table is one download and always the newest main run with JUnit. Why: listing main's runs and
   # downloading their JUnit here took 9-22 s on the critical path, where the image job ends first,
   # and the newest full run it read was 7 days old on 2026-11-30, the day's schedule run cancelled
   # (plan ar-7120 P5); a file added since a table's run weighs the tier p90 (ar-8051); at the median, the 6-day-old
   # table of PR #3972's first run left 37 files of one shard underweighed, and it ran into its timeout.
-  # No table (a cold cache: run the workflow on main by hand to fill it) means every shard weighs
+  # No table (never saved: run the workflow on main by hand to fill it) means every shard weighs
   # its files by @test count, said on the Summary page: that costs balance, never coverage. The pick also sizes the matrix: a tier gets one
   # shard per SHARD_SECONDS of predicted bats time, at most its FAST_SHARDS count (all of them
   # with no table), so a small pick no longer holds 16 runners (ar-3036, tests/shard.sh --matrix).
@@ -169,11 +166,12 @@ jobs:
   # A pick that fails fails this job, and fast, which needs it, skips, so the gate reads red.
   weights:
     name: shard weights
-    runs-on: &pool ${{ fromJSON(!contains(github.event.pull_request.labels.*.name, 'ci-front') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || '"ubuntu-24.04"') }}
+    runs-on: &pool ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || '"ubuntu-24.04"') }}
     timeout-minutes: 3
     permissions:
       contents: read
       actions: read
+      checks: read        # tests/hosted-busy.sh reads other runs' "hosted shards" notices
       pull-requests: read
     env:
       # unit 24 -> 32 (2026-12-02): a 159-file pick, 17333 s predicted, put pool shards at the 10-minute cap on
@@ -186,7 +184,7 @@ jobs:
       # N, the ceiling on a run's pool pods whatever hosted has free (the arc-repo-room quota,
       # ar-6373): empty = no ceiling.
       SHARD_POOL_MAX: ${{ vars.CI_POOL_SHARDS }}
-      SHARD_FORK: ${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || contains(github.event.pull_request.labels.*.name, 'ci-front')) && '1' || '' }}
+      SHARD_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && '1' || '' }}
       SHARD_SECONDS: 180
     outputs:
       table: ${{ steps.table.outputs.table }}
@@ -221,9 +219,31 @@ jobs:
             !*.webp
             !*.wav
             !*.pb
-      # The key is never saved by a weights job, so the restore takes the newest table by prefix.
-      - name: Restore main's shard weights table
-        id: restore
+      # The table is the `shard-weights` artifact the newest main gate job uploaded, read through the
+      # API from any runner kind. It was an Actions cache entry, whose version hashes the compression
+      # method: a pool pod (gzip) and a hosted runner (zstd) never saw each other's entry, and a hosted
+      # weights job split by @test count (run 46734186680, ar-8047). A failed lookup or download
+      # fails this job; only a repo that never saved a table, or past its retention, has none.
+      - name: Find the run that saved main's shard weights table
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=$(tests/weights-run.sh)
+          echo "run=$run" >>"$GITHUB_OUTPUT"
+      - name: Download main's shard weights table
+        if: ${{ steps.find.outputs.run != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: shard-weights
+          run-id: ${{ steps.find.outputs.run }}
+          github-token: ${{ github.token }}
+      # Transition only (ar-8047): until a main run has uploaded the artifact, a pool pod reads the
+      # table the old gate saved to the cache, so the runs that land this change are not cold. A hosted
+      # runner misses it, as before. Removed by the cleanup item queued with this change.
+      - name: Download main's shard weights table from the cache (transition)
+        id: bridge
+        if: ${{ steps.find.outputs.run == '' }}
         uses: actions/cache/restore@v4
         with:
           path: .shard-weights.tsv
@@ -232,16 +252,16 @@ jobs:
       - name: Shard weights
         id: table
         env:
-          SAVED: ${{ steps.restore.outputs.cache-matched-key }}
+          SAVED: ${{ steps.find.outputs.run || steps.bridge.outputs.cache-matched-key }}
         run: |
           mb=$(du -sm .git/objects | cut -f1)
           [ "$mb" -le 20 ] || echo "::warning::the text-only checkout fetched $mb MB of objects (budget 20): a binary type is missing from its sparse list"
           table=
           if [ -s .shard-weights.tsv ]; then
             table=$(<.shard-weights.tsv)
-            echo "Shard weights: $(grep -vc '^#' <<<"$table") files from the table main saved as $SAVED" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "Shard weights: $(grep -vc '^#' <<<"$table") files from the table saved as $SAVED" | tee -a "$GITHUB_STEP_SUMMARY"
           else
-            echo "::warning::no shard weights table in the Actions cache; every shard weighs its files by @test count"
+            echo "::warning::no shard-weights artifact (run the workflow on main by hand to save one); every shard weighs its files by @test count"
             echo "Shard weights: none, so every shard weighs its files by @test count" >>"$GITHUB_STEP_SUMMARY"
           fi
           { echo 'table<<EOF_TABLE'; [ -z "$table" ] || printf '%s\n' "$table"; echo EOF_TABLE; } >>"$GITHUB_OUTPUT"
@@ -249,7 +269,7 @@ jobs:
       # The pick line ("picked N of M" or "full: <why>") and each tier's shard count go on the
       # run's Summary page. The base is a pull request's first parent. No base (the schedule, a
       # manual run) runs the full tier. A file the picker misses stays untested on main until the
-      # daily schedule runs every file: that run is the net.
+      # three-hourly schedule runs every file: that run is the net.
       # The hosted slots free: the cap less every other run's hosted jobs, queued ones too. A count
       # that fails (rate limit, stall) never turns the gate red: it puts this run wholly on the pool
       # with a warning in the run's annotations.
@@ -279,6 +299,9 @@ jobs:
             matrix=$(tests/shard.sh --matrix "$RUNNER_TEMP/picked" $FAST_SHARDS 2>>"$RUNNER_TEMP/why") ||
             { cat "$RUNNER_TEMP/why"; exit 1; }
           tee -a "$GITHUB_STEP_SUMMARY" <"$RUNNER_TEMP/why"
+          # Other runs' tests/hosted-busy.sh count these until this run's fast jobs exist.
+          hosted=$(jq '[.[] | select(.runner == "hosted")] | length' <<<"$matrix")
+          echo "::notice title=hosted shards::$hosted"
           echo "matrix=$matrix" >>"$GITHUB_OUTPUT"
           { echo 'picked<<EOF_PICKED'; cat "$RUNNER_TEMP/picked"; echo EOF_PICKED; } >>"$GITHUB_OUTPUT"
       # The rust, notes, ui and fail-before jobs take a pod only when they have work (ar-7070). At the
@@ -364,6 +387,11 @@ jobs:
       editors-image: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.editors.outputs.ref || '' }}
       rust-image: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.rust.outputs.ref || '' }}
       job-pod: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.lean.outputs.ref != '' && vars.LINUX_RUNNER_JOB_POD || '' }}
+      sweep: ${{ env.SWEEP }}
+    # The one place that decides a drift sweep: the 04:17 schedule run and a manual run. The seed
+    # steps below and the ui matrix read it; the other three-hourly runs load tmux 3.8 only.
+    env:
+      SWEEP: ${{ github.event.schedule == '17 4 * * *' || github.event_name == 'workflow_dispatch' }}
     steps:
       - uses: actions/checkout@v4
       # Smallest stage first: the later stages build on its layers in this pod's docker.
@@ -405,7 +433,7 @@ jobs:
 
       # The drift sweep's other tmux versions (the ui matrix below; unit/ci_gate.bats keeps the lists equal).
       - name: Seed the full stage, tmux 3.4
-        if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+        if: ${{ env.SWEEP == 'true' }}
         uses: ./.github/actions/test-image
         env:
           TEST_IMAGE_KIND: full
@@ -415,7 +443,7 @@ jobs:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - name: Seed the full stage, tmux 3.5a
-        if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+        if: ${{ env.SWEEP == 'true' }}
         uses: ./.github/actions/test-image
         env:
           TEST_IMAGE_KIND: full
@@ -425,7 +453,7 @@ jobs:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - name: Seed the full stage, tmux 3.6a
-        if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+        if: ${{ env.SWEEP == 'true' }}
         uses: ./.github/actions/test-image
         env:
           TEST_IMAGE_KIND: full
@@ -435,7 +463,7 @@ jobs:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - name: Seed the full stage, tmux 3.7b
-        if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+        if: ${{ env.SWEEP == 'true' }}
         uses: ./.github/actions/test-image
         env:
           TEST_IMAGE_KIND: full
@@ -457,7 +485,7 @@ jobs:
     needs: [weights, image, queue-bin]
     if: ${{ !cancelled() && needs.weights.result == 'success' && needs.image.result == 'success' && needs.queue-bin.result == 'success' }}
     # lint shares this anchor and has no matrix: there matrix.runner is null, never 'hosted', so it keeps the pool route.
-    runs-on: &job-pod ${{ fromJSON(matrix.runner == 'hosted' && '"ubuntu-24.04"' || (needs.image.outputs.job-pod != '' && needs.image.outputs.job-pod || (!contains(github.event.pull_request.labels.*.name, 'ci-front') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || '"ubuntu-24.04"'))) }}
+    runs-on: &job-pod ${{ fromJSON(matrix.runner == 'hosted' && '"ubuntu-24.04"' || (needs.image.outputs.job-pod != '' && needs.image.outputs.job-pod || ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || '"ubuntu-24.04"'))) }}
     # An empty image runs the job on the runner itself; a hosted shard cannot reach the registry.
     container: &job-image
       image: ${{ matrix.runner != 'hosted' && (matrix.kind == 'editors' && needs.image.outputs.editors-image || needs.image.outputs.job-image) || '' }}
@@ -572,13 +600,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # A pull request runs only the version the author runs. The daily schedule and a manual
-        # run are the drift sweep: the environment moving underneath the repo (a new tmux, fzf
+        # A pull request, and a three-hourly schedule run other than 04:17, runs only the version the
+        # author runs. The 04:17 schedule run and a manual run are the drift sweep (the image job's SWEEP): the environment moving underneath the repo (a new tmux, fzf
         # or distro) surfaces when nothing in the repo changed. Only this tier starts tmux, so
         # it is the only one swept. 3.4 is ubuntu-24.04's apt, 3.5a Debian trixie's, 3.6a the
         # mac-mini's (Homebrew), 3.7b the first with floating panes, 3.8 (patched) the author's;
         # the image builds each from source.
-        tmux: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["3.4", "3.5a", "3.6a", "3.7b", "3.8"]' || '["3.8"]') }}
+        tmux: ${{ fromJSON(needs.image.outputs.sweep == 'true' && '["3.4", "3.5a", "3.6a", "3.7b", "3.8"]' || '["3.8"]') }}
     steps:
       - uses: actions/checkout@v4
       # tests/ui/muxpoon_pins.bats loads the plugin at the commit this repo pins; checkout fetches
@@ -645,13 +673,13 @@ jobs:
   # hang guard.
   # On main (not a pull request, not another branch's dispatch) whose fast shards ran, green, red or
   # cancelled (a main shard stops at its deadline before the timeout and uploads its finished files'
-  # times and its cut ones' floors; the other shards' times count too, so a cold cache is seeded
+  # times and its cut ones' floors; the other shards' times count too, so a missing artifact is seeded
   # from the first main run),
   # the table steps save the shard weights the weights job reads: this run's JUnit times laid over
   # the newest saved table, or alone from a green full run (the schedule, a manual run). They run
   # before the naming step, which rewrites the suite names shard.sh --junit reads, and a failure in
-  # them warns and leaves the gate to the tiers. Two main runs that overlap restore the same table
-  # and the later save wins, losing the other's times: a weight is only a balance hint, and the next
+  # them warns and leaves the gate to the tiers. Two main runs that overlap read the same table
+  # and the newer upload wins, losing the other's times: a weight is only a balance hint, and the next
   # main run that picks those files puts them back, so a lock on the gate is not worth its wait.
   gate:
     name: gate
@@ -661,6 +689,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+      actions: read
     # Each draw step has its own 1-minute guard, so a hung API call fails that step, which
     # continue-on-error absorbs, and the check still runs inside the job's guard. The draw steps
     # run only when a tier ran.
@@ -682,22 +711,45 @@ jobs:
         with:
           pattern: junit-*
           path: junit
-      - uses: actions/cache/restore@v4
-        id: saved
-        if: ${{ env.TABLE == 'true' && env.FULL != 'true' }}
+      - name: Find the run that saved the shard weights table
+        id: find
+        if: ${{ env.TABLE == 'true' && env.FULL != 'true' && steps.checkout.outcome == 'success' }}
         timeout-minutes: 1
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=$(tests/weights-run.sh)
+          echo "run=$run" >>"$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        id: previous
+        if: ${{ steps.find.outputs.run != '' }}
+        timeout-minutes: 1
+        continue-on-error: true
+        with:
+          name: shard-weights
+          run-id: ${{ steps.find.outputs.run }}
+          github-token: ${{ github.token }}
+      # Transition only (ar-8047), with the weights job's bridge: until an artifact exists, lay this run's
+      # times over the cache table, or the first main run would save its few files as the whole table.
+      - name: Read the old cache table while no artifact exists (transition)
+        id: bridge
+        if: ${{ env.TABLE == 'true' && env.FULL != 'true' && steps.find.outcome == 'success' && steps.find.outputs.run == '' }}
+        continue-on-error: true
+        uses: actions/cache/restore@v4
         with:
           path: .shard-weights.tsv
           key: shard-weights-${{ github.run_id }}
           restore-keys: shard-weights-
       - name: Lay this run's shard times over main's table
         id: table
-        if: ${{ env.TABLE == 'true' && steps.checkout.outcome == 'success' && steps.junit.outcome == 'success' }}
+        # Without the previous table (a failed lookup or download) this run's few files would replace
+        # the whole table, so a non-full run lays nothing then; a full run starts the table over anyway.
+        if: ${{ env.TABLE == 'true' && steps.checkout.outcome == 'success' && steps.junit.outcome == 'success' && (env.FULL == 'true' || (steps.find.outcome == 'success' && (steps.find.outputs.run == '' || steps.previous.outcome == 'success'))) }}
         timeout-minutes: 1
         continue-on-error: true
         env:
-          SAVED: ${{ steps.saved.outputs.cache-matched-key }}
+          SAVED: ${{ steps.find.outputs.run || steps.bridge.outputs.cache-matched-key }}
         run: |
           for t in unit integ editors; do
             ! compgen -G "junit/junit-$t-*" >/dev/null || tests/shard.sh --junit "$t" junit/junit-$t-*
@@ -709,18 +761,23 @@ jobs:
           mv "$RUNNER_TEMP/table.tsv" .shard-weights.tsv
           cut=$(awk -F'\t' '$3 == "cut"' "$RUNNER_TEMP/run.tsv" | wc -l)
           echo "Shard weights saved: $(grep -vc '^#' .shard-weights.tsv) files, $(grep -vc '^#' "$RUNNER_TEMP/run.tsv") timed in this run${old:+, laid over $SAVED}$( ((cut == 0)) || echo ", $cut of them cut at a shard deadline and taken as a floor")" | tee -a "$GITHUB_STEP_SUMMARY"
-      - uses: actions/cache/save@v4
+      # A rerun of this run replaces its own artifact; the weights job reads the newest by date.
+      - uses: actions/upload-artifact@v4
         id: save
         if: ${{ steps.table.outcome == 'success' }}
         timeout-minutes: 1
         continue-on-error: true
         with:
+          name: shard-weights
           path: .shard-weights.tsv
-          key: shard-weights-${{ github.run_id }}-${{ github.run_attempt }}
+          include-hidden-files: true
+          overwrite: true
+          retention-days: 30
+          if-no-files-found: error
       - name: Say when the table was not saved
         if: ${{ env.TABLE == 'true' && (steps.checkout.outcome != 'success' || steps.junit.outcome != 'success' || steps.table.outcome != 'success' || steps.save.outcome != 'success') }}
         run: |
-          msg="shard weights table not saved: checkout ${{ steps.checkout.outcome }}, download ${{ steps.junit.outcome }}, table ${{ steps.table.outcome }}, save ${{ steps.save.outcome }}"
+          msg="shard weights table not saved: checkout ${{ steps.checkout.outcome }}, download ${{ steps.junit.outcome }}, previous table lookup ${{ steps.find.outcome }} and download ${{ steps.previous.outcome }}, table ${{ steps.table.outcome }}, save ${{ steps.save.outcome }}"
           echo "::warning::$msg"
           echo "$msg" >>"$GITHUB_STEP_SUMMARY"
       # bats names a suite by its file's basename, and a basename can exist in two tiers
@@ -860,7 +917,7 @@ jobs:
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
 
   # The fleet tools' fronts (.local/src/fleet, the Rust port's crate): .local/bin/agent-queue,
-  # .local/bin/claude-acct and .local/bin/agent-ask link to its built binaries, which a fresh checkout lacks, and the lean and
+  # .local/bin/claude-acct, .local/bin/agent-ask and .local/bin/fleet-bench link to its built binaries, which a fresh checkout lacks, and the lean and
   # editors images have no toolchain. This job builds them once in the rust stage, or restores them
   # from a cache keyed on the crate and the bash whose hashes they embed, and hands them to every bats
   # job as an artifact (.github/actions/queue-bin). It runs beside weights, both after image, so a bats
@@ -890,7 +947,8 @@ jobs:
             .local/src/fleet/target/release/agent-queue
             .local/src/fleet/target/release/claude-acct
             .local/src/fleet/target/release/agent-ask
-          key: queue-bin-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/Dockerfile') }}-${{ hashFiles('.local/src/agent-core/**', '.local/src/project-map/**', '.local/src/fleet/**', '.local/src/agent-queue/**', '.local/src/claude-acct/**', '.local/src/agent-ask/**', '.config/agent-stores/stores.json', '!.local/src/*/target/**') }}
+            .local/src/fleet/target/release/fleet-bench
+          key: queue-bin-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/Dockerfile') }}-${{ hashFiles('.local/src/agent-core/**', '.local/src/project-map/**', '.local/src/fleet/**', '.local/src/agent-queue/**', '.local/src/claude-acct/**', '.local/src/agent-ask/**', '.local/src/fleet-bench/**', '.config/agent-stores/stores.json', '!.local/src/*/target/**') }}
       - if: needs.image.outputs.rust-image == ''
         uses: ./.github/actions/test-image
         with:
@@ -920,6 +978,7 @@ jobs:
             .local/src/fleet/target/release/agent-queue
             .local/src/fleet/target/release/claude-acct
             .local/src/fleet/target/release/agent-ask
+            .local/src/fleet/target/release/fleet-bench
           key: ${{ steps.bin.outputs.cache-primary-key }}
       # Exit 3 when a binary was built against other bash than this checkout's: the bats jobs
       # would test a front that a node refuses.
@@ -928,6 +987,7 @@ jobs:
           tests/docker.sh --run .local/src/fleet/target/release/agent-queue --version
           tests/docker.sh --run .local/src/fleet/target/release/claude-acct --version
           tests/docker.sh --run .local/src/fleet/target/release/agent-ask --version
+          tests/docker.sh --run .local/src/fleet/target/release/fleet-bench --version
       - uses: actions/upload-artifact@v4
         with:
           name: fleet-bin
@@ -935,6 +995,7 @@ jobs:
             .local/src/fleet/target/release/agent-queue
             .local/src/fleet/target/release/claude-acct
             .local/src/fleet/target/release/agent-ask
+            .local/src/fleet/target/release/fleet-bench
           if-no-files-found: error
           retention-days: 1
 
@@ -950,8 +1011,8 @@ jobs:
   # pod, ar-7074; the gate reads the skip as passed because weights names it idle), and the built
   # binary has a cache of its own keyed on the sources it is built from: a run whose notes-cli,
   # agent-core and project-map match main's restores that one file and skips the shared restore and the build.
-  # Since only a run that is not a pull request saves (with no push trigger, ar-7177: the daily schedule
-  # or a manual run) and those crates change several times a day,
+  # Since only a run that is not a pull request saves (with no push trigger, ar-7177: the three-hourly
+  # schedule or a manual run) and those crates change several times a day,
   # it hit 5 of 135 jobs (2026-12-02); the misses pay Restore cargo (p50 26 s) and Build notes (p50 19 s).
   # The shared key stays the rust job's (ci_gate.bats).
   # It runs in the rust stage as its job container on the job-pod pool, as fast and lint do in theirs,
@@ -968,7 +1029,7 @@ jobs:
   # each with its own setup and guard: `plan` the inbox session and planner files and the board join,
   # `triage` the inbox sweep and outbox files and the rest. Each step's FILES stays literal, because
   # pick.sh reads them from this job, and ci_gate.bats checks each test step runs on one part.
-  # With no rust-image (hosted, a fork, ci-front) it runs on the runner and docker.sh starts
+  # With no rust-image (hosted, a fork) it runs on the runner and docker.sh starts
   # a container per step as before. NOTES_BIN is repo-relative: /work exists only in a docker run,
   # and tests/Makefile resolves it against the checkout.
   notes:
@@ -1059,7 +1120,7 @@ jobs:
     name: skill lint (frontmatter + house rules)
     uses: ./.github/workflows/skill-lint.yml
     with:
-      runs-on: ${{ !contains(github.event.pull_request.labels.*.name, 'ci-front') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || 'ubuntu-24.04' }}
+      runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || 'ubuntu-24.04' }}
 
   lint:
     name: shellcheck + house rules

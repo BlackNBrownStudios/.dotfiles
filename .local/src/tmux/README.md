@@ -105,6 +105,7 @@ Each world owns a socket, so one `tmux kill-server` takes out exactly one world.
 | `tmx ensure hub` | build/repair the set without attaching |
 | `tmx goto <world> <session>` | land on ONE named session in another world (what `Prefix+f` uses to route) |
 | `tmx goto <host>@<server>/<session>[:<window>]` | attach to a fleet session on another machine: a `fleet-sessions` or agent-panel row target, over the one ssh path in `.local/lib/fleet-hosts.sh`. Inside tmux this client detaches and the ssh attach takes its terminal, so the worker's tmux never nests in a pane. A host not in the fleet roster is refused before anything dials |
+| `tmx ssh <host>` | **a login shell on a fleet machine**, over the one ssh path in `.local/lib/fleet-hosts.sh`. Prefix+P lists each fleet host as `<host>  (fleet ssh)`; Enter opens a session named after the host on the current world (hub outside tmux), in `$HOME`, whose one window is this login. The session ends with the login; a failed ssh shows its exit code and waits for Enter. A session of that name that is not a fleet ssh (no `@tmx_ssh`) is left alone, with a message |
 | `tmx client` | `<server> <client>` of the terminal you typed in last, for `display-popup -c` from outside tmux |
 | `tmx popup <cmd>` | run `<cmd>` in a popup on that terminal and focus it (what the Super+A agents keys use) |
 

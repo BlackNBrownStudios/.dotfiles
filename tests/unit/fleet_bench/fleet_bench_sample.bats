@@ -506,7 +506,7 @@ past_scores() {
   rowj 'bucket: "NEEDS"' > "$SNAP"; sample_at 600        # 10 min working
   rowj 'bucket: "STALLED"' > "$SNAP"; sample_at 1200     # 10 min waiting on you
   rowj 'bucket: "WORKING"' > "$SNAP"; sample_at 12000    # 3h gap: a sampler outage, counts 20 min
-  run bash -c 'source "$1"; BENCH_NOW=$2 window_stats $2 | jq -r "[.working_min, .waiting_min, .stalled_min] | @tsv"' _ "$SUBJECT" $((T0 + 12000))
+  run bash -c 'source "$1"; BENCH_NOW=$2 window_stats $2 | jq -r "[.working_min, .waiting_min, .stalled_min] | @tsv"' _ "$SUBJECT_SRC" $((T0 + 12000))
   assert_output "$(printf '10\t10\t20')"
 }
 
@@ -518,7 +518,7 @@ past_scores() {
   rowj 'bucket: "WORKING"' > "$SNAP"; sample_at 2400
   run jq -c '.held' "$FLEET_BENCH_DIR/progress.jsonl"
   assert_output "$(printf 'true\ntrue\ntrue\nfalse\nfalse')"
-  run bash -c 'source "$1"; BENCH_NOW=$2 window_stats $2 | jq -r "[.working_min, .stalled_min, .minutes.HELD] | @tsv"' _ "$SUBJECT" $((T0 + 2400))
+  run bash -c 'source "$1"; BENCH_NOW=$2 window_stats $2 | jq -r "[.working_min, .stalled_min, .minutes.HELD] | @tsv"' _ "$SUBJECT_SRC" $((T0 + 2400))
   assert_output "$(printf '10\t10\t20')"
 }
 

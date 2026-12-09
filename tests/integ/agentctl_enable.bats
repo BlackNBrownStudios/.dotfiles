@@ -87,6 +87,21 @@ setup() {
   assert_success
 }
 
+# list --json is what the Intake panel and Costs' Consumers read (hub-core intake_review.rs,
+# gateway.rs): its enabled is the live switch, so a runner switched on over a conf's ENABLED=no
+# reads on, and one switched off reads off (ar-7987).
+@test "list --json says enabled as the live override has it, not the conf's line" {
+  echo 'ENABLED=no' >> "$AGENTCTL_CONF_DIR/alpha.conf"
+  run "$AGENTCTL_BIN" list --json
+  assert_success
+  assert_equal "$(jq -c '[.[] | [.name, .enabled]]' <<< "$output")" '[["alpha",false],["beta",true]]'
+  "$AGENTCTL_BIN" enable alpha
+  "$AGENTCTL_BIN" disable beta
+  run "$AGENTCTL_BIN" list --json
+  assert_success
+  assert_equal "$(jq -c '[.[] | [.name, .enabled]]' <<< "$output")" '[["alpha",true],["beta",false]]'
+}
+
 # The stage switch (ar-7723): a oneshot whose conf names a flow stage (STAGE=) is skipped while that
 # stage's hold stands; a persistent one reads the hold itself, so the unit never skips it.
 @test "stage-free: 1 naming the hold while the conf's stage is held; free, no STAGE or persistent is 0 (negative controls)" {

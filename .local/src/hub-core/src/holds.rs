@@ -137,13 +137,27 @@ pub const CHORE_SETTER: &str = "agent-ask";
 /// same test for the `hold-age` watch.
 pub fn chore_open(notes: &Path, resource: &str) -> bool {
     let needle = format!("agent-hold release {resource})");
+    // A row is `- [c]` then a space or the line's end. Its indented `was:` line carries the open
+    // mark of the row above: inbox-triage retitles a row and keeps the original, hold and all, there.
+    // A blank, whitespace-only or unindented line ends the row; other detail lines keep it.
     let open_row = |text: &str| {
+        let mut open = false;
         text.lines().any(|l| {
             let t = l.trim_start();
-            t.contains(&needle)
-                && t.strip_prefix("- [")
-                    .and_then(|r| r.chars().next().zip(r.chars().nth(1)))
-                    .is_some_and(|(c, close)| close == ']' && !matches!(c, 'x' | 'X'))
+            let mark = t.strip_prefix("- [").and_then(|r| {
+                let mut c = r.chars();
+                let m = c.next()?;
+                (c.next()? == ']' && matches!(c.next(), None | Some(' '))).then_some(m)
+            });
+            if let Some(m) = mark {
+                open = !matches!(m, 'x' | 'X');
+                return open && t.contains(&needle);
+            }
+            if t.is_empty() || t.len() == l.len() {
+                open = false;
+                return false;
+            }
+            open && t.starts_with("was: ") && t.contains(&needle)
         })
     };
     let read = |p: &Path| std::fs::read_to_string(p).is_ok_and(|t| open_row(&t));
@@ -288,6 +302,32 @@ mod tests {
         // A row still in the outbox is open.
         std::fs::write(n.join("outbox.md"), row(" ")).unwrap();
         assert!(chore_open(&n, "human-Ab12"));
+        std::fs::remove_file(n.join("outbox.md")).unwrap();
+        // A row inbox-triage retitled carries the hold only on its `was:` line, under the row's
+        // own open mark; ticked, or after a blank line that ends the row, it is no open row.
+        let retitled = |mark: &str, gap: &str| {
+            format!("- [{mark}] run(demo): plug in the drive <!-- id:dm-1 -->\n{gap}  was: chore(demo): plug in the drive? (agent-ask Ab12; when done: agent-hold release human-Ab12) #high\n")
+        };
+        std::fs::write(sheet.join("README.md"), retitled(" ", "")).unwrap();
+        assert!(chore_open(&n, "human-Ab12"));
+        std::fs::write(sheet.join("README.md"), retitled("x", "")).unwrap();
+        assert!(!chore_open(&n, "human-Ab12"));
+        std::fs::write(sheet.join("README.md"), retitled(" ", "\n")).unwrap();
+        assert!(!chore_open(&n, "human-Ab12"));
+        std::fs::write(sheet.join("README.md"), retitled(" ", "  \n")).unwrap();
+        assert!(!chore_open(&n, "human-Ab12"));
+        // An indented line that is no `was:` line is no record; a bare `- [ ]` is a row, `- [ ]x` not.
+        let under = |row: &str, detail: &str| {
+            format!(
+                "{row}\n  {detail} (agent-ask Ab12; when done: agent-hold release human-Ab12)\n"
+            )
+        };
+        std::fs::write(sheet.join("README.md"), under("- [ ] other row", "note:")).unwrap();
+        assert!(!chore_open(&n, "human-Ab12"));
+        std::fs::write(sheet.join("README.md"), under("- [ ]", "was:")).unwrap();
+        assert!(chore_open(&n, "human-Ab12"));
+        std::fs::write(sheet.join("README.md"), under("- [ ]x", "was:")).unwrap();
+        assert!(!chore_open(&n, "human-Ab12"));
         std::fs::remove_dir_all(&n).unwrap();
         let chore = Hold {
             chore_open: true,

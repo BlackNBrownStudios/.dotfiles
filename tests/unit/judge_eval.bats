@@ -21,7 +21,6 @@ setup() {
   echo 'SCORE=sweep-untouched' > "$AGENTCTL_CONF_DIR/ask-sweep.conf"
   echo 'SCORE=triage-untouched' > "$AGENTCTL_CONF_DIR/inbox-triage.conf"
   echo 'SCORE=plan-dispatched' > "$AGENTCTL_CONF_DIR/inbox-plan.conf"
-  echo 'SCORE=priority-kept' > "$AGENTCTL_CONF_DIR/inbox-priority.conf"
   echo 'EFFECT=acts' > "$AGENTCTL_CONF_DIR/shepherd.conf"
   NOW_ISO="$(date +%Y-%m-%dT%H:%M:%S%z)"
   local ask_sha dispatch_sha
@@ -253,7 +252,7 @@ ask_fixture() {
 {"ask_answered_pct":{"28d":30.8,"7d":30.8},"ask_human_only_pct":{"28d":0,"7d":0},"ask_unclear_pct":{"28d":7.7,"7d":7.7},
  "dispatch_false_defer_pct":{"28d":null,"7d":null},"judge_errors":{"28d":3,"7d":2},"judge_human_only_live_pct":{"28d":null,"7d":null},
  "judge_precision":{"28d":null,"7d":null},"review_precision":{"28d":null,"7d":null},"review_recall":{"28d":null,"7d":null},"runner_score_ask_sweep":{"28d":null,"7d":null},"runner_score_inbox_plan":{"28d":null,"7d":null},
- "runner_score_inbox_priority":{"28d":null,"7d":null},"runner_score_inbox_triage":{"28d":null,"7d":null}}
+ "runner_score_inbox_triage":{"28d":null,"7d":null}}
 EOF
 )"
   assert_equal "$(wc -l < "$HOME/queue.runs")" 1
@@ -473,7 +472,7 @@ cell() {
   run "$JUDGE_EVAL" --json
   assert_success
   assert_equal "$(jq -c '[.agents[] | [.agent, .score]]' <<<"$output")" \
-    '[["ask-judge","ask-answers"],["ask-sweep","sweep-untouched"],["dispatch-judge","dispatch-queue"],["inbox-plan","plan-dispatched"],["inbox-priority","priority-kept"],["inbox-triage","triage-untouched"]]'
+    '[["ask-judge","ask-answers"],["ask-sweep","sweep-untouched"],["dispatch-judge","dispatch-queue"],["inbox-plan","plan-dispatched"],["inbox-triage","triage-untouched"]]'
   echo 'SCORE=no-such-source' > "$AGENTCTL_CONF_DIR/shepherd.conf"
   run "$JUDGE_EVAL" shepherd
   assert_success
@@ -501,7 +500,7 @@ cell() {
     ev filed t-resized "$(ago '-3 days')"; ev tagged t-resized "$(ago '-3 days +1 hour')" by=human 'why=-#size/s +#size/l'
     ev filed t-mixed "$(ago '-3 days')"; ev tagged t-mixed "$(ago '-3 days +1 hour')" by=inbox-size 'why=+#pts/3 +#of/ar-9'
     # the priority pass fills a why label with the priority (live shape, hc-1088): no correction; a human's why re-tag is
-    ev filed t-whyed "$(ago '-3 days')"; ev tagged t-whyed "$(ago '-3 days +1 hour')" by=inbox-priority 'why=+#why/fault +#normal'
+    ev filed t-whyed "$(ago '-3 days')"; ev tagged t-whyed "$(ago '-3 days +1 hour')" by=inbox-triage 'why=+#why/fault +#normal'
     ev filed t-whyed-human "$(ago '-3 days')"; ev tagged t-whyed-human "$(ago '-3 days +1 hour')" by=human 'why=+#why/upkeep'
     ev filed t-whyswap "$(ago '-3 days')"; ev tagged t-whyswap "$(ago '-3 days +1 hour')" by=ab12cd34 'why=-#why/fault +#why/upkeep'
     # control for the unchanged `edited` path: the backlog pass rewriting a filed row's words is a correction of it
@@ -528,33 +527,16 @@ cell() {
   assert_line '[["t-edited","edited by ab12cd34"],["t-mixed","tagged by inbox-size"],["t-moved","rehomed"],["t-resized","tagged by human"],["t-retitled","edited by inbox-triage"],["t-skip-person","dropped by fleet-dispatch"],["t-whyed-human","tagged by human"],["t-whyswap","tagged by ab12cd34"]]'
 }
 
-@test "inbox-priority: a priority the pass set is right when nobody else changes it for 48h; a later pass supersedes; triage ignores it" {
+@test "inbox-triage: a priority the pass sets on a row it filed is no correction of the filing" {
   {
-    ev tagged p-kept "$(ago '-3 days')" by=inbox-priority 'why=+#low'
-    ev tagged p-moved "$(ago '-3 days')" by=inbox-priority 'why=+#low'; ev tagged p-moved "$(ago '-3 days +2 hours')" by=human 'why=+#urgent'
-    ev tagged p-size "$(ago '-3 days')" by=inbox-priority 'why=+#high'; ev tagged p-size "$(ago '-3 days +1 hour')" by=human 'why=+#size/s'
-    ev tagged p-legacy "$(ago '-4 days')" by=inbox-triage 'why=+#high'
-    ev tagged p-retag "$(ago '-5 days')" by=inbox-priority 'why=+#high'; ev tagged p-retag "$(ago '-5 days +1 hour')" by=inbox-priority 'why=+#low'
-    ev tagged p-young "$(ago '-1 hour')" by=inbox-priority 'why=+#urgent'
-    ev tagged p-young-moved "$(ago '-1 hour')" by=inbox-priority 'why=+#low'; ev tagged p-young-moved "$(ago '-30 min')" by=human 'why=+#urgent'
-    # a human change before the next pass still counts against the first; the same priority again is no change
-    ev tagged p-over "$(ago '-3 days')" by=inbox-priority 'why=+#low'; ev tagged p-over "$(ago '-3 days +1 hour')" by=human 'why=+#urgent'
-    ev tagged p-over "$(ago '-3 days +2 hours')" by=inbox-priority 'why=+#low'
-    ev tagged p-same "$(ago '-3 days')" by=inbox-priority 'why=+#high'; ev tagged p-same "$(ago '-3 days +1 hour')" by=ab12cd34 'why=+#high +#size/m'
-    ev tagged p-other "$(ago '-3 days')" by=inbox-triage 'why=+#size/m'
-    # a triaged row the pass then prioritised stays untouched for the triager
-    ev filed t-prio "$(ago '-3 days')"; ev tagged t-prio "$(ago '-3 days +3 hours')" by=inbox-priority 'why=+#low'
+    ev filed t-prio "$(ago '-3 days')"; ev tagged t-prio "$(ago '-3 days +3 hours')" by=inbox-triage 'why=+#low'
+    ev filed t-prio-why "$(ago '-3 days')"; ev tagged t-prio-why "$(ago '-3 days +3 hours')" by=inbox-triage 'why=+#low +#why/fault'
+    # control: a human changing the priority is a correction
+    ev filed t-human "$(ago '-3 days')"; ev tagged t-human "$(ago '-3 days +3 hours')" by=human 'why=+#urgent +#why/fault'
   } > "$INGEST"
-  run "$JUDGE_EVAL" inbox-priority --json
-  assert_success
-  # tp: p-kept, p-size, p-legacy, p-retag (its second tag), t-prio, p-over (its second), p-same; fp: p-moved, p-over (its first)
-  # pending: p-young, p-young-moved (its window is still open); p-other is no priority
-  run jq -c '.agents[0] | [.total | .verdicts, .tp, .fp, .pending], (.misses | map([.id, .answer]) | sort), (.rules | map([.rule, .tp, .fp]) | sort)' <<<"$output"
-  assert_line '[11,7,2,2]'
-  assert_line '[["p-moved","+#urgent by human"],["p-over","+#urgent by human"]]'
-  assert_line '[["high",3,0],["low",4,2],["urgent",0,0]]'
   run "$JUDGE_EVAL" inbox-triage --json
-  assert_equal "$(jq -c '.agents[0].total | [.tp, .fp]' <<<"$output")" '[1,0]'
+  assert_success
+  assert_equal "$(jq -c '.agents[0].total | [.tp, .fp]' <<<"$output")" '[2,1]'
 }
 
 @test "ask-sweep: a row its model filed is right when nothing touches it for 48h, through the outbox too; plan rows and rows from before its prompt are not counted" {
@@ -719,47 +701,24 @@ cell() {
   assert_equal "$(jq -c '.runner_score_inbox_triage' <<<"$output")" '{"7d":66.7,"28d":66.7}'
 }
 
-@test "SENTINEL_SINCE: a priority a later pass superseded stays pending for its window (runner-score, ar-2553)" {
-  local i
-  # 30 priorities set after a fix a day ago, each changed by a session, then set again by the pass
-  for i in $(seq 1 30); do
-    ev tagged "p-$i" "$(ago '-20 hours')" by=inbox-priority 'why=+#low'
-    ev tagged "p-$i" "$(ago '-6 hours')" by=ab12cd34 'why=+#high'
-    ev tagged "p-$i" "$(ago '-3 hours')" by=inbox-priority 'why=+#normal'
-  done > "$INGEST"
-  SENTINEL_SINCE="$(date -d '-1 day' +%s)" run "$JUDGE_EVAL" kpi --json
-  assert_success
-  assert_equal "$(jq -c '.runner_score_inbox_priority' <<<"$output")" '{"7d":null,"28d":null}'
-  SENTINEL_SINCE="$(date -d '-1 day' +%s)" run "$JUDGE_EVAL" inbox-priority --json
-  assert_equal "$(jq -c '.agents[0].total | [.tp, .fp, .pending]' <<<"$output")" '[0,0,60]'
-  # negative control: the same rows once settled score each first tag wrong, each second right
-  for i in $(seq 1 30); do
-    ev tagged "p-$i" "$(ago '-4 days')" by=inbox-priority 'why=+#low'
-    ev tagged "p-$i" "$(ago '-4 days +6 hours')" by=ab12cd34 'why=+#high'
-    ev tagged "p-$i" "$(ago '-4 days +9 hours')" by=inbox-priority 'why=+#normal'
-  done > "$INGEST"
-  run "$JUDGE_EVAL" kpi --json
-  assert_equal "$(jq -c '.runner_score_inbox_priority' <<<"$output")" '{"7d":50,"28d":50}'
-}
-
 @test "a lane with two PROMPT files counts calls under either as current, and an included rule changed resets both" {
   mkdir -p "$HOME/tpl/rules"
   echo 'priority rule v1' > "$HOME/tpl/rules/prio.md"
   printf 'Priority pass.\n{{> rules/prio.md}}\n' > "$HOME/tpl/priority.md"
   printf 'Area pass.\n' > "$HOME/tpl/area.md"
-  printf 'PROMPT="%s:%s"\nSCORE=priority-kept\n' "$HOME/tpl/priority.md" "$HOME/tpl/area.md" > "$AGENTCTL_CONF_DIR/inbox-priority.conf"
+  printf 'PROMPT="%s:%s"\nSCORE=triage-untouched\n' "$HOME/tpl/priority.md" "$HOME/tpl/area.md" > "$AGENTCTL_CONF_DIR/inbox-triage.conf"
   . "$REPO_ROOT/.local/lib/prompt-render.sh"
   local p a
   p="$(prompt_sha "$HOME/tpl/priority.md")"; a="$(prompt_sha "$HOME/tpl/area.md")"
-  { call p1 inbox-priority "$p" 100 0.01; call a1 inbox-priority "$a" 100 0.01; call o1 inbox-priority older 100 0.01; } > "$AGENTCTL_CALLS"
-  run "$JUDGE_EVAL" inbox-priority --json
+  { call p1 inbox-triage "$p" 100 0.01; call a1 inbox-triage "$a" 100 0.01; call o1 inbox-triage older 100 0.01; } > "$AGENTCTL_CALLS"
+  run "$JUDGE_EVAL" inbox-triage --json
   assert_success
   assert_equal "$(jq -r '.agents[0].calls.n' <<<"$output")" 2
   assert_equal "$(jq -r '.agents[0].prompt_sha' <<<"$output")" "$p $a"
-  run "$JUDGE_EVAL" inbox-priority
-  assert_line --regexp "^inbox-priority  prompt ${p:0:7},${a:0:7}  "
+  run "$JUDGE_EVAL" inbox-triage
+  assert_line --regexp "^inbox-triage  prompt ${p:0:7},${a:0:7}  "
   echo 'priority rule v2' > "$HOME/tpl/rules/prio.md"
-  run "$JUDGE_EVAL" inbox-priority --json
+  run "$JUDGE_EVAL" inbox-triage --json
   assert_equal "$(jq -r '.agents[0].calls.n' <<<"$output")" 1
 }
 
