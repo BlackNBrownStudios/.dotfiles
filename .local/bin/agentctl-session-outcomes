@@ -87,7 +87,7 @@ AGY_DIR="${SO_AGY_RUNS:-$(store_dir agy)/runs}" || exit 2   # the logs agent-agy
 HARNESSES="${SO_HARNESSES:-$HOME/.config/agentctl/harnesses.json}"
 WORKERS="${SO_WORKERS:-fleet_peers}"   # prints the fleet workers whose headless rows `run` reads, one a line
 WORKER_RUN="${SO_WORKER_RUN:-fleet_host_run}"   # given <worker> <command...>: runs it there (fleet-hosts.sh)
-WORKER_SECS="${SO_WORKER_SECS:-300}"   # one worker's headless-rows read; past it, its rows wait for the next run
+WORKER_SECS="${SO_WORKER_SECS:-300}"   # one worker's headless-rows read, and one host's transcript-reads; past it, what is unread waits for the next run
 PROJECT_MAP="${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}"   # a PR's repo -> its clone and its apps
 TR_ROOTS="${SO_TRANSCRIPT_ROOTS:-}"   # colon-separated; unset: every ~/.claude*/projects, for the links local transcripts recorded
 # Money as `worst` and `card` print it.
@@ -379,7 +379,7 @@ canon_metrics() {
 cmd_run_metrics() {
   local work="$1" row sid tr host n=0 sigs
   sigs=$(so_lesson_sigs | jq -c 'map({sig, since})') || sigs='[]'
-  : > "$work/links.jsonl"; : > "$work/sid.held"; : > "$work/host.notes"
+  : > "$work/links.jsonl"; : > "$work/sid.held"; : > "$work/host.notes"; : > "$work/hosts.unread"
   mkdir -p "$work/hosts"
   while IFS= read -r row; do
     sid="$(jq -r .session_id <<<"$row")"
@@ -399,48 +399,61 @@ cmd_run_metrics() {
     fi
     n=$((n + 1))
   done < "$work/due.jsonl"
-  remote_reads "$work"
+  remote_reads "$work" "$sigs"
   echo "$n"
 }
 
-# remote_reads WORK - the transcripts of WORK/hosts/<host>.in, read on that host (`transcript-reads` there, every
-# host at once, WORKER_SECS each) into WORK's m, t and links files. A host the roster does not list keeps null
-# metrics, as before; one that does not answer, or an older one without the verb, holds its sessions
-# (WORK/sid.held, dropped by cmd_run_hold) so the next run that reaches it writes them, and is named in
-# WORK/host.notes. A session the host printed no line for keeps null metrics.
+# remote_reads WORK SIGS - the transcripts of WORK/hosts/<host>.in, read on that host (`transcript-reads` there,
+# every host at once, WORKER_SECS each, SIGS sent as the first line) into WORK's m, t and links files. Each line a
+# host printed is kept, whatever its rc, so a backlog past WORKER_SECS drains over runs; a session it printed no
+# line for, on a host that failed or timed out, or with the roster unread, is held (WORK/sid.held, dropped by
+# cmd_run_hold) for the next run that reaches the host. A host a roster that did read does not list keeps
+# null metrics, as before. Each such host is named in WORK/host.notes and WORK/hosts.unread.
 remote_reads() {
-  local work="$1" f h rc line sid pids=()
+  local work="$1" sigs="$2" f h rc line sid roster rrc pids=()
+  compgen -G "$work/hosts/*.in" > /dev/null || return 0
+  roster=$($WORKERS 2> "$work/hosts/roster.err"); rrc=$?
   for f in "$work"/hosts/*.in; do
-    [ -f "$f" ] || continue
     h=$(basename "$f" .in)
-    { FLEET_SSH_STDIN=1 $WORKER_RUN "$h" timeout "$WORKER_SECS" agentctl-session-outcomes transcript-reads \
-        < "$f" > "$work/hosts/$h.out" 2> "$work/hosts/$h.err"; echo $? > "$work/hosts/$h.rc"; } &
+    if [ "$rrc" -ne 0 ] || [ -z "$roster" ]; then
+      jq -r .session_id "$f" >> "$work/sid.held"; echo "$h" >> "$work/hosts.unread"
+      printf '%s\n' "fleet roster unread ($(head -c 80 "$work/hosts/roster.err" | tr '\n' ' ')), $(wc -l < "$f") session(s) on $h held for the next run" >> "$work/host.notes"
+      continue
+    fi
+    if ! grep -qxF -- "$h" <<<"$roster"; then
+      echo "$h" >> "$work/hosts.unread"
+      printf '%s\n' "$(wc -l < "$f") transcript(s) on $h, a host the roster does not list, unread" >> "$work/host.notes"
+      continue
+    fi
+    { { jq -c '{sigs: .}' <<<"$sigs"; cat "$f"; } |
+        FLEET_SSH_STDIN=1 $WORKER_RUN "$h" timeout "$WORKER_SECS" agentctl-session-outcomes transcript-reads \
+        > "$work/hosts/$h.out" 2> "$work/hosts/$h.err"; echo $? > "$work/hosts/$h.rc"; } &
     pids+=("$!")
   done
   [ "${#pids[@]}" -eq 0 ] || wait "${pids[@]}"
-  for f in "$work"/hosts/*.in; do
+  for f in "$work"/hosts/*.rc; do
     [ -f "$f" ] || continue
-    h=$(basename "$f" .in); rc=$(cat "$work/hosts/$h.rc")
-    if [ "$rc" = 0 ]; then
-      while IFS= read -r line; do
-        sid=$(jq -r '.session_id // ""' <<<"$line")
-        grep -qF "\"$sid\"" "$f" || continue
-        jq -c '.m' <<<"$line" > "$work/raw.$sid.json"
-        jq -c '.t' <<<"$line" > "$work/t.$sid.json"
-        jq -c '{(.session_id): (.links // [])}' <<<"$line" > "$work/l.$sid.json"
-        canon_metrics "$work" "$sid"
-      done < "$work/hosts/$h.out"
-    elif grep -q "is not in" "$work/hosts/$h.err"; then
-      printf '%s\n' "$(wc -l < "$f") transcript(s) on $h, a host the roster does not list, unread" >> "$work/host.notes"
-    else
-      jq -r .session_id "$f" >> "$work/sid.held"
-      printf '%s\n' "$h transcripts unread (rc $rc): $(head -c 120 "$work/hosts/$h.err" | tr '\n' ' '), $(wc -l < "$f") session(s) held for the next run" >> "$work/host.notes"
-    fi
+    h=$(basename "$f" .rc); rc=$(cat "$f")
+    : > "$work/hosts/$h.done"
+    while IFS= read -r line; do
+      sid=$(jq -r '.session_id // ""' <<<"$line" 2>/dev/null) || continue   # a line cut off by the timeout
+      [ -n "$sid" ] && grep -qF "\"$sid\"" "$work/hosts/$h.in" || continue
+      jq -c '.m' <<<"$line" > "$work/raw.$sid.json"
+      jq -c '.t' <<<"$line" > "$work/t.$sid.json"
+      jq -c '{(.session_id): (.links // [])}' <<<"$line" > "$work/l.$sid.json"
+      canon_metrics "$work" "$sid"
+      echo "$sid" >> "$work/hosts/$h.done"
+    done < "$work/hosts/$h.out"
+    [ "$rc" != 0 ] || continue
+    jq -r .session_id "$work/hosts/$h.in" | grep -vxFf "$work/hosts/$h.done" >> "$work/hosts/$h.held"
+    cat "$work/hosts/$h.held" >> "$work/sid.held"; echo "$h" >> "$work/hosts.unread"
+    printf '%s\n' "$h transcripts unread (rc $rc): $(head -c 120 "$work/hosts/$h.err" | tr '\n' ' '), $(wc -l < "$work/hosts/$h.done") read, $(wc -l < "$work/hosts/$h.held") session(s) held for the next run" >> "$work/host.notes"
   done
 }
 
-# transcript-reads: stdin {session_id, transcript} lines; stdout one {session_id, m, t, links} line each, this
-# machine's transcript_read of it (m raw: the lease holder canonises it). A transcript gone here is m and t null.
+# transcript-reads: stdin {session_id, transcript} lines, after an optional {sigs} line (the lease holder's lesson
+# sigs, so a host with a stale lessons store counts the same hits); stdout one {session_id, m, t, links} line each,
+# this machine's transcript_read of it (m raw: the lease holder canonises it). A transcript gone here is m and t null.
 cmd_transcript_reads() {
   local work row sid tr sigs
   work="$(mktemp -d)" || return 1
@@ -449,6 +462,7 @@ cmd_transcript_reads() {
   sigs=$(so_lesson_sigs | jq -c 'map({sig, since})') || sigs='[]'
   cat > "$work/in.jsonl" || return 1
   while IFS= read -r row; do
+    if jq -e 'has("sigs")' <<<"$row" > /dev/null 2>&1; then sigs=$(jq -c .sigs <<<"$row"); continue; fi
     sid="$(jq -r '.session_id // ""' <<<"$row")"; tr="$(jq -r '.transcript // ""' <<<"$row")"
     [ -n "$sid" ] || continue
     if [ -n "$tr" ] && [ -f "$tr" ]; then transcript_read "$work" "$sid" "$tr" "$sigs"
@@ -530,6 +544,8 @@ cmd_run_links() {
   jq -cs 'add // {}' "$work/links.jsonl" 2>/dev/null > "$work/links.json" || printf '{}' > "$work/links.json"
   if [ "${#roots[@]}" -eq 0 ]; then
     cloud_note="; no transcript root, cloud sessions unread"
+  elif [ -s "$work/hosts.unread" ]; then
+    cloud_note="; transcripts on $(sort -u "$work/hosts.unread" | paste -sd,) unread, cloud sessions unread"   # a link they hold would read as a cloud one
   elif so_session_links "${roots[@]}" > "$work/local.txt"; then
     { cat "$work/local.txt"; jq -r '.[][]' "$work/links.json"; } | jq -Rcs 'split("\n") | map(select(. != ""))' > "$work/local.json" ||
       die_stalled "could not read the local session links"
@@ -1395,5 +1411,5 @@ case "${1:-run}" in
   headless-rows) shift; cmd_headless_rows "$@" ;;
   transcript-reads) shift; cmd_transcript_reads "$@" ;;
   -h|--help) sed -n '2,40p' "$0" ;;
-  *) echo "usage: $NAME [run [--all]] | worst [--by hook|skill] [--project P] [--days N] [-n N] [--json] | card <sid> [--json] | ran [--days N] [-n N] | ended [--days N] | langfuse [--all] | backfill-harness YYYY-MM | rework DIR [--days N] [--until T] [--sample N] | lessons [--days N] [--json] [--cached] | headless-rows" >&2; exit 2 ;;
+  *) echo "usage: $NAME [run [--all]] | worst [--by hook|skill] [--project P] [--days N] [-n N] [--json] | card <sid> [--json] | ran [--days N] [-n N] | ended [--days N] | langfuse [--all] | backfill-harness YYYY-MM | rework DIR [--days N] [--until T] [--sample N] | lessons [--days N] [--json] [--cached] | headless-rows | transcript-reads" >&2; exit 2 ;;
 esac
