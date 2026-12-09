@@ -270,7 +270,8 @@ function runnerExtras(x) {
     case "ingest": {
       const kinds = Object.keys(x.counts_7d).sort();
       const tiles = kinds.map((k) => tile(k, x.counts_7d[k], "var(--c1)", `in 7d${x.partial ? "+" : ""}`)).join("");
-      const steps = runnerList(rst.data, "steps", `<div class="panel kb-scroll"><div class="empty">No intake step in 7 days.</div></div>`);
+      const n = rst.data.tables.steps.table.total;
+      const steps = n ? cfold("steps", `Intake steps in 7 days (${n})`, runnerList(rst.data, "steps"), rst.folds) : `<div class="panel kb-scroll"><div class="empty">No intake step in 7 days.</div></div>`;
       return secHead("", "Intake") +
         (tiles ? `<div class="kb-tiles">${tiles}</div>` : "") + steps +
         (rst.data.tables.steps.table.total > rst.data.shown ? onLog(withQuery(hrefTo("section", "log/actions"), "q=source:ingest&hours=168")) : "");
