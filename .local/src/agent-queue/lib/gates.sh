@@ -82,8 +82,6 @@ stack_pr() {
 # after hc-955's PR in .dotfiles). The project is the item's, or the add under way's (AQ_ADD_PROJECT); a
 # board-row gate (cmd_gate after/<row>) knows none, and the item it promotes is held by this check. Unresolved
 # on either side counts as the same: the old behaviour.
-# hold_for skips it for a validate item: its author closes only when it lands that PR, so a hold never releases,
-# and fleet-dispatch's stack_base cuts its worktree in the PR's repo instead (ar-2940: validate-ask-du3ev0).
 stack_same_checkout() {
   local repo proj pdir odir
   [[ "$1" =~ ^[^/]+/([^/#]+)#[0-9]+$ ]] && [ -n "${2-}" ] || return 0
@@ -94,9 +92,9 @@ stack_same_checkout() {
 }
 
 # stack_dependent [<item file>] -- the item waiting may stack on its after: item's open PR (hold_for,
-# cmd_gate): a plan phase, which builds on its dependency's code (ar-3852), or a `validate` item, which
-# reviews its author's open PR before it lands (fleet-dispatch validate, ar-1689). An item file: its
-# `plan:` line, its `validate` tag, else its brief (plan_phase_task: a phase promoted from its row). No
+# cmd_gate): a plan phase, which builds on its dependency's code (ar-3852). A `validate` item never does:
+# it stacks only on the PR it reviews (review_stack). An item file: its
+# `plan:` line, else its brief (plan_phase_task: a phase promoted from its row). No
 # file: the add under way (AQ_ADD_STACKS, which add_admit sets). Any other after: means "once it lands"
 # and holds until that item closed ok. Why: 2026-11-21 a hand `add --after ucp-2567`, running with open
 # PR #3076, started its dependent at once on #3076's head, three hours before #3076 merged (ar-4537).
@@ -104,23 +102,24 @@ stack_same_checkout() {
 # mighty-dawn P7 (ar-7757) started on #4799's head and had nothing live to measure (ar-8044).
 stack_dependent() {
   if [ -n "${1-}" ]; then
-    { [ "$(fm_get "$1" type)" != check ] && plan_phase_item "$1"; } || [[ " $(fm_get "$1" tags) " == *" validate "* ]]
+    [ "$(fm_get "$1" type)" != check ] && plan_phase_item "$1"
   else [ -n "${AQ_ADD_STACKS-}" ]; fi
 }
 
 # add_stacks <text> <tags> <type> -- prints 1 when the add under way may stack on its after: item's open PR
-# (stack_dependent's no-file case): a validate item, or a --plan phase (AQ_ITEM_PLAN) or phase brief whose
-# row type is no check.
+# (stack_dependent's no-file case): a --plan phase (AQ_ITEM_PLAN) or phase brief whose row type is no check.
 add_stacks() {
-  if [[ " $2 " == *" validate "* ]] || { [ "$3" != check ] && { [ -n "${AQ_ITEM_PLAN:-}" ] || plan_phase_task "$1"; }; }; then echo 1; fi
+  if [ "$3" != check ] && { [ -n "${AQ_ITEM_PLAN:-}" ] || plan_phase_task "$1"; }; then echo 1; fi
 }
 
 # review_stack <item file> <tags> <after> -> sets HOLD_STACK to "<author>=<PR>" when the item is a validate item whose review_pr:
 # (cmd_validate's add --pr) is open and whose one after: slug, its author, is live or closed ok; else leaves it.
 # It sets rather than prints: hold_for asks it of every item a listing holds, and a fork each cost 1-2 ms (ar-7868).
-# hold_for stacks it there, not on the author's own PRs (stack_pr), which miss it once the author closed on
-# another PR, or name another repo's open PR first. Why: validate-ar-7557-ff81bbf1, on unity-core-playground#3750
-# after ar-7557 closed on home-config#2045, was cut in dotfiles, its project's repo (ar-7583).
+# hold_for stacks it there and never on the author's own PRs (stack_pr), which miss it once the author closed on
+# another PR, or name another repo's open PR first; with that PR unread or no longer open it waits on its author.
+# Why: validate-ar-7557-ff81bbf1, on unity-core-playground#3750 after ar-7557 closed on home-config#2045, was cut
+# in dotfiles, its project's repo (ar-7583); a fallback to stack_pr left by that fix cut 14 reviews of .dotfiles
+# and .dotfiles-private PRs in the other repo, and two of those trees became 160 MB archive bundles (2026-12-08).
 review_stack() {
   local ref MEMO_V AST
   local -a a
@@ -137,7 +136,7 @@ review_stack() {
 # hold_for <after> <tags> [<file>] [<item file>] -> sets HOLD to hold_reason's answer for these
 # header values, HOLD_DEAD to 1 when that hold can never release (cmd_gate reads it), and
 # HOLD_STACK to "<slug>=<PR>" for each after: slug that is live with an open PR, when the item waiting
-# is a plan phase or validate item (stacked: no hold, stack_dependent). <file> is that item, which also names the human's
+# is a plan phase (stacked: no hold, stack_dependent); a validate item stacks only by review_stack. <file> is that item, which also names the human's
 # work in a dead hold; <item file> names it for the stack check alone.
 # gate: aq-hold-for
 hold_for() {
@@ -153,7 +152,7 @@ hold_for() {
       ok) ;;
       "") stack_pr "$s"
         [ -z "$STK" ] || stack_dependent "$dep" || STK=""
-        [ -z "$STK" ] || [[ " $tags " == *" validate "* ]] || stack_same_checkout "$STK" "$([ -z "$dep" ] && echo "${AQ_ADD_PROJECT-}" || fm_get "$dep" project)" || STK=""
+        [ -z "$STK" ] || stack_same_checkout "$STK" "$([ -z "$dep" ] && echo "${AQ_ADD_PROJECT-}" || fm_get "$dep" project)" || STK=""
         if [ -n "$STK" ]; then HOLD_STACK="$HOLD_STACK${HOLD_STACK:+ }$s=$STK"; else live="$live${live:+ }$s"; fi ;;
       # Any other close releases only if that slug is queued again and closes ok: say so, so the
       # list and the hub show a dead hold apart from a live one.
@@ -697,13 +696,14 @@ nightly_pending() {
   printf '%s\n' "${out:-schedules state unreadable}"
 }
 
-# pr_state <owner/repo#N> -> the PR's state (MERGED, OPEN, CLOSED) from its forge (so_pr_view: a
-# Forgejo-canonical repo, home-config, from Forgejo's API, else gh), or nothing when it cannot say,
-# which holds the item. MERGED never changes, so it is cached for good; any other answer, a failed
-# read included, for AQ_PR_TTL seconds, so a list or a dispatch pass costs one call per PR. Why: a
-# Forgejo PR read through gh failed on every pass, uncached: 5,241 REST calls on 2026-11-14.
+# pr_state <owner/repo#N> -> the PR's state (MERGED, OPEN, CLOSED) from its forge, or nothing when it
+# cannot say, which holds the item. A PR in its GitHub repo's open list (pr_listed_open) is OPEN; any
+# other is read alone (so_pr_view: a Forgejo-canonical repo, home-config, from Forgejo's API, else gh).
+# MERGED never changes, so it is cached for good; any other answer, a failed read included, for
+# AQ_PR_TTL seconds. Why: a Forgejo PR read through gh failed on every pass, uncached: 5,241 REST
+# calls on 2026-11-14.
 pr_state() {
-  local ref="$1" f state
+  local ref="$1" f state dir list=""
   f="$AQ_PR_CACHE/$(printf '%s' "$ref" | tr '/#' '__')"
   if [ -f "$f" ]; then
     state="$(cat "$f")"
@@ -711,9 +711,36 @@ pr_state() {
       echo "$state"; return
     fi
   fi
-  state="$(so_pr_view "$ref" "$(so_pr_dir "$ref")" state .state)" || state=""
+  dir="$(so_pr_dir "$ref")"
+  if list="$(pr_listed_open "$ref" "$dir")"; then state=OPEN
+  else state="$(so_pr_view "$ref" "$dir" state .state)" || state=""
+  fi
   mkdir -p "$AQ_PR_CACHE" && printf '%s\n' "$state" > "$f"
+  # An answer from the list is as old as the list, so a merge shows within one TTL, not two.
+  [ -z "$list" ] || touch -r "$list" "$f"
   echo "$state"
+}
+
+# pr_listed_open <owner/repo#N> <checkout> -> the list file, when the PR is in its repo's open-PR list,
+# which gh reads once per repo per AQ_PR_TTL into $AQ_PR_CACHE/_open_<owner>_<repo>. Only a ref so_ref_forgejo reads on gh
+# (rc 1) is listed; a Forgejo one is read alone as before. A failed read caches "unread", which names no
+# PR, so every PR falls to its own read and nothing is answered wrong. Why: one `pr view` per held PR
+# per TTL was 723 calls/h on the App (2026-12-08), which ran its 5,000 out and spilled onto the
+# human's token.
+pr_listed_open() {
+  local ref="$1" repo l tmp rc=0
+  [[ "$ref" =~ ^[^/]+/[^/#]+#[0-9]+$ ]] || return 1
+  so_ref_forgejo "$ref" "$2" >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || return 1
+  repo="${ref%#*}"
+  l="$AQ_PR_CACHE/_open_${repo//\//_}"
+  if [ ! -f "$l" ] || [ $(( $(date +%s) - $(stat -c %Y "$l") )) -ge "$AQ_PR_TTL" ]; then
+    mkdir -p "$AQ_PR_CACHE" && tmp="$(mktemp "$l.XXXXXX")" || return 1
+    gh pr list -R "$repo" --state open --limit 1000 --json number -q '.[].number' > "$tmp" 2>/dev/null \
+      || echo unread > "$tmp"
+    mv -f "$tmp" "$l"
+  fi
+  grep -qx "${ref##*#}" "$l" && printf '%s\n' "$l"
 }
 
 # gate_row <row> <profile> <lane> <tag>... -- add those gate tags to the board row through notes

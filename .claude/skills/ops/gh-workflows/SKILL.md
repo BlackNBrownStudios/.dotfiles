@@ -89,14 +89,14 @@ gh run list --workflow=ci.yml --branch=main
 gh run view <run-id>
 gh run view <run-id> --log-failed
 gh-run-wait <run-id> [label]          # wait on the run (foreground with timeout: 600000 under 10 min, else in the background); exit code is its result (gh run watch is denied: this skill's metadata.replaces)
-gh pr checks <number> --watch --fail-fast
+gh pr checks <number>                 # one read; to wait on a PR's checks, gh-run-wait its run, or agent-land when landing (a --watch is never routed to the App: it spends the human's budget)
 gh run cancel <run-id>  # own: #<N> superseded   (only your own PR's run, or `# stuck: <live step>`; another PR's run never)
 
 gh workflow list
 gh workflow run <workflow.yml> -f key=value
 ```
 
-Wait on a run with `--watch` / `--exit-status`, never a sleep loop. A red check is diagnosed, not rerun: diff `--log-failed` against the last green run of the same workflow. `gh run rerun <run-id> --failed` (or `gh api .../rerun`) is only for an infra fault the log names (runner lost, registry 5xx, rate limit), once per PR tip, and the command carries `# infra: <fault>` or the hook denies it; a test failure is never rerun. Fixing reds: `fix-ci`; red patterns across many runs: `ci-cleanup`. Landing a gated PR and recording it: `agent-land`.
+Wait on a run with `gh-run-wait`, never a `--watch` and never a sleep loop. A red check is diagnosed, not rerun: diff `--log-failed` against the last green run of the same workflow. `gh run rerun <run-id> --failed` (or `gh api .../rerun`) is only for an infra fault the log names (runner lost, registry 5xx, rate limit), once per PR tip, and the command carries `# infra: <fault>` or the hook denies it; a test failure is never rerun. Fixing reds: `fix-ci`; red patterns across many runs: `ci-cleanup`. Landing a gated PR and recording it: `agent-land`.
 
 ## Search
 

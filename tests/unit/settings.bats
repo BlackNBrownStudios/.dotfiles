@@ -372,6 +372,68 @@ pace.SESSION_RATE|0.09|$SETTINGS_NOW||hand"
   assert_success
 }
 
+@test "an override of a key the registry no longer has is listed by stale and ended by end; an unknown key with no override is still refused" {
+  D=86400
+  printf '%s\n' "queue.gone|100|$((SETTINGS_NOW - 20 * D))||hand" "queue.gone|5|$((SETTINGS_NOW - H))|$((SETTINGS_NOW + H))|hand" \
+    "$K|300|$((SETTINGS_NOW - 20 * D))||hand" > "$SETTINGS_OVERRIDES"
+  run "$ST" stale
+  assert_failure 1
+  assert_output --partial "$K 300: standing since"
+  # an orphan is listed once, with end as its one way out: promote has no default to fold it into
+  assert_output --partial "queue.gone 100: standing since $(date -d "@$((SETTINGS_NOW - 20 * D))" '+%a %d %H:%M'), but queue.gone is not in $SETTINGS_REGISTRY, so nothing reads it; settings end queue.gone drops it"
+  assert_output --partial "queue.gone 5: a window from"
+  assert_output --partial "settings end queue.gone @$((SETTINGS_NOW - H)) drops it"
+  refute_output --partial "settings promote queue.gone"
+  run "$ST" end queue.gone
+  assert_success
+  assert_output "queue.gone: ended; the registry has no such key, so nothing read it"
+  run "$ST" end queue.gone "@$((SETTINGS_NOW - H))"
+  assert_success
+  run cat "$SETTINGS_OVERRIDES"
+  assert_output "$K|300|$((SETTINGS_NOW - 20 * D))||hand"
+  # each end is in the history, as an end of a registry key is
+  run --separate-stderr "$ST" history --json
+  assert_equal "$(jq -c '[.[] | select(.key == "queue.gone") | [.op, .from, .by]]' <<<"$output")" "[[\"end\",null,\"hand\"],[\"end\",$((SETTINGS_NOW - H)),\"hand\"]]"
+  # with no row of it left, it is refused as any key the registry lacks
+  run "$ST" end queue.gone
+  assert_failure 1
+  assert_output --partial "'queue.gone' is not a setting"
+  # with no registry the stale override still prints, and the exit says no orphan could be told
+  SETTINGS_REGISTRY="$SANDBOX/no-registry.json" run "$ST" stale
+  assert_failure 2
+  assert_output --partial "$K 300: standing since"
+  assert_output --partial "cannot read the settings registry $SANDBOX/no-registry.json"
+  # negative control: with the stale one ended too, nothing trips
+  run "$ST" end $K
+  run "$ST" stale
+  assert_success
+  assert_output ''
+}
+
+@test "settings why prints the comment block right above a key's conf line, says where it looked when there is none, and --json carries it" {
+  export CLAUDE_ACCT_PACE_CONF="$SANDBOX/pace.conf"
+  awk '/^BURN_OVER_PCT=/ { print "# an older note, cut off by the line under it"; print "UNRELATED=1"; print "# The human, 2026-12-07 (ask abc): 400 -> 500."; print "#"; print "#   Revisit in a week." } {print}' \
+    "$CONF" > "$CLAUDE_ACCT_PACE_CONF"
+  WHY=$'The human, 2026-12-07 (ask abc): 400 -> 500.\n\n  Revisit in a week.'
+  run "$ST" why $K
+  assert_success
+  assert_output "$WHY"
+  # RESERVE_PCT's line follows another key's, so it has no block of its own; a json conf holds no comment
+  run "$ST" why pace.RESERVE_PCT
+  assert_success
+  assert_output "pace.RESERVE_PCT: no reason recorded in $CLAUDE_ACCT_PACE_CONF"
+  run "$ST" why kinds.fix.enabled
+  assert_success
+  assert_output --regexp '^kinds\.fix\.enabled: no reason recorded in .*kinds\.json$'
+  run "$ST" why pace.NO_SUCH_KEY
+  assert_failure 1
+  assert_output --partial "'pace.NO_SUCH_KEY' is not a setting"
+  run --separate-stderr "$ST" --json
+  assert_success
+  assert_equal "$(jq -r ".settings[] | select(.key == \"$K\") | .why" <<<"$output")" "$WHY"
+  assert_equal "$(jq -c '.settings[] | select(.key == "pace.RESERVE_PCT") | .why' <<<"$output")" null
+}
+
 # git_repo DIR NAME -> DIR, its files already there, as a checkout on main whose origin is the bare
 # $SANDBOX/NAME.git, pushed
 git_repo() {
@@ -670,7 +732,7 @@ ROWS
   git -C "$PR" add -A && git -C "$PR" commit -qm json && git -C "$PR" push -q origin main
   export DISPATCH_CLASSES="$PR/.config/fleet-dispatch/classes.json" DISPATCH_WORKERS="$PR/.config/fleet-dispatch/workers.json"
   local k exp
-  for k in "classes.unity.share 44 (.classes[] | select(.name == \"unity\") | .share) = 44" "workers.board.max_tier 3 .board.max_tier = 3"; do
+  for k in "classes.unity.share 44 (.classes[] | select(.name == \"unity\") | .share) = 44" "workers.board.max_tier 1 .board.max_tier = 1"; do
     set -- $k; exp=${k#* * }
     run "$ST" set "$1" "$2"
     assert_success

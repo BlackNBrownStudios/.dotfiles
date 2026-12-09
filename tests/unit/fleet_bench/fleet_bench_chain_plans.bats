@@ -272,6 +272,32 @@ loose_fixture() {
   assert_success
 }
 
+@test "chain: plan_rows_loose counts no row of the epic of a one-change plan with Results, and counts it before (plan_open)" {
+  loose_fixture
+  printf '# Plan\n\nepic: ar-9\n\nOne change.\n' > "$SANDBOX/done.md"
+  run "$SUBJECT" chain --check --kpi plan_rows_loose
+  # NEGATIVE CONTROL: no checklist and no Results yet is live work, so its epic's rows are loose
+  assert_failure 1
+  printf '\n## Results\n\nLanded.\n' >> "$SANDBOX/done.md"
+  rm -f "$FLEET_BENCH_DIR"/chain.*.counts
+  run "$SUBJECT" chain --check --kpi plan_rows_loose
+  assert_success
+}
+
+@test "chain: plan_rows_loose counts no row of a standing epic a plan names, only the rows its items filed" {
+  loose_fixture
+  jq -c '.rows += [{project: "game", lane: "human", state: "open", id: "ar-9", type: "epic", parent: null, text: "epic(x): X to standard #c1109", details: []}]' \
+    "$BOARD.feed" > "$BOARD.feed.new" && mv "$BOARD.feed.new" "$BOARD.feed"
+  run "$SUBJECT" chain --check --kpi plan_rows_loose
+  assert_success
+  # NEGATIVE CONTROL: a feature epic of the same id makes its row loose again
+  sed -i 's/X to standard/every X is fast/' "$BOARD.feed"
+  rm -f "$FLEET_BENCH_DIR"/chain.*.counts
+  run "$SUBJECT" chain --check --kpi plan_rows_loose
+  assert_failure 1
+  assert_output 'plan_rows_loose 1 (max 0)'
+}
+
 # loose_from_item_fixture: every phase landed, and the one loose row is a row an item of the plan filed (an epic's row
 # is the epic's own work once the plan is finished, ar-6541); the item is gone from the active queue, so the plan is orphaned for it alone
 loose_from_item_fixture() {

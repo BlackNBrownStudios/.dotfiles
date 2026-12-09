@@ -14,7 +14,7 @@ fn every_tab_is_on_one_site_and_each_site_is_one_run_of_the_tabs() {
     assert_eq!(seen, SITES.iter().map(|s| s.id).collect::<Vec<_>>());
     assert_eq!(
         site_tabs("ops").map(|t| t.id).collect::<Vec<_>>(),
-        ["ops", "alerts", "infra", "releases", "schedules"]
+        ["infra", "alerts", "ops", "releases", "schedules"]
     );
 }
 
@@ -255,12 +255,11 @@ fn every_old_hash_opens_its_new_home() {
 }
 
 #[test]
-fn alerts_sits_just_before_infra_and_leads_with_what_is_firing() {
+fn infra_leads_ops_then_alerts_leads_with_what_is_firing() {
     let at = |id: &str| TABS.iter().position(|t| t.id == id).unwrap();
-    assert_eq!(at("alerts") + 1, at("infra"));
-    // Alerts follows the ops root and leads ops' grouped tabs.
-    assert_eq!(TABS[at("alerts") - 1].id, "ops");
-    assert_eq!(TABS[at("alerts") - 2].site, "agents");
+    assert_eq!(at("infra") + 1, at("alerts"));
+    assert_eq!(at("alerts") + 1, at("ops"));
+    assert_eq!(TABS[at("infra") - 1].site, "agents");
     let alerts = resolve("alerts").unwrap();
     assert_eq!(
         alerts.sections,
@@ -298,7 +297,7 @@ fn the_sites_are_overview_work_agents_ops_one_subject_each() {
             "kblab: kblab",
             "work: home daily reports projects tasks",
             "agents: agents flow sessions log costs stack settings",
-            "ops: ops alerts infra releases schedules",
+            "ops: infra alerts ops releases schedules",
         ]
     );
     // The number row: Overview 1, Home 2, Reports 3, Projects 4, Flow 5, Sessions 6, Log 7,

@@ -405,7 +405,7 @@ pub fn move_line(
     // The project sheet is a ptask sheet, so its write holds the ptask lock too, taken before the
     // outbox's as every ptask verb takes them (`ptask --agent add` appends here under its ptask
     // lock). Taken the other way round, a triage move and an agent add deadlock.
-    let _sheet = project_tasks::lock(p)?;
+    let _sheet = p.lock(project_tasks::LOCK)?;
     let _lock = lock(p)?;
     let content = read(p)?;
     let Some((rest, line)) = sheet::take_in(&content, HEADING, |l| l.raw == raw) else {
@@ -585,7 +585,7 @@ pub(crate) fn file_lines(p: &Profile, log: &Logger, dry: bool, queue: Option<&st
             continue;
         }
         // The ptask lock first, then the outbox's (drop_line), the order every ptask verb takes them in.
-        let _sheet = project_tasks::lock(p)?;
+        let _sheet = p.lock(project_tasks::LOCK)?;
         let writer = project_tasks::Writer::outbox_line(w.origin, w.from.as_deref()).asking(queue);
         let rc = project_tasks::intake::file(
             p,

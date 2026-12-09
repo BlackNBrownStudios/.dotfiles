@@ -311,6 +311,63 @@ load 'common'
   assert_output --partial "a row on the agent-runtime sheet"
 }
 
+@test "post: a repost of an action already routed joins its standing hold, filing no second row or hold; a resume, another sheet or another question files anew" {
+  # 2026-12-08: one keyboard test reposted by its waiting work left 40 holds and 20 sheet rows.
+  sandbox_runner_on ask-judge
+  printf '%s\n' '- [ ] run(demo): plug in the drive <!-- id:sh-9 -->' > "$NOTES_FIXTURE/ptask.added"
+  hold_stub
+  fake_judge "$(SCORE_TYPE=human_physical_action score knowledge)"
+  local ctx=$'the backup drive is in the drawer\ncapability: physical'
+  run --separate-stderr "$AGENT_ASK" post --project demo --context "$ctx" 'plug in the drive?'
+  assert_failure 2
+  local first; first="$(basename "$(the_ask)" .md)"
+  # agent-hold list as it reads the first post's hold, the oldest of two for this question, plus
+  # an older one for the same question on another sheet and one for another question
+  local held=$'\t2026-12-08T09:00:00-0800\tagent-ask\tthe human must: '
+  printf '%s\n' \
+    "human-other${held}plug in the drive? (agent-ask other, a row on the elsewhere sheet); release when done" \
+    "human-diff${held}plug in the drive now? (agent-ask diff, a row on the demo sheet); release when done" \
+    "human-$first${held/09:00/10:00}plug in the drive? (agent-ask $first, a row on the demo sheet); release when done" \
+    "human-later${held/09:00/11:00}plug in the drive? (agent-ask later, a row on the demo sheet); release when done" \
+    > "$BATS_TEST_TMPDIR/hold.list"
+  rm -rf "$HOME/.agent/asks/demo" "$BATS_TEST_TMPDIR/hold.calls"
+  : > "$NOTES_FIXTURE/calls.log"
+  run --separate-stderr "$AGENT_ASK" post --project demo --context "$ctx" 'plug in the drive?'
+  assert_failure 2
+  assert_output ''
+  # fleet-dispatch repose_ask gates its row on the hold this phrase names (ar-5747)
+  [[ "$stderr" == *"already on the demo sheet"*"'agent-hold check human-$first'"* ]]
+  refute grep -q 'ptask demo add' "$NOTES_FIXTURE/calls.log"
+  assert [ ! -e "$BATS_TEST_TMPDIR/hold.calls" ]
+  run cat "$(the_ask)"
+  assert_line 'status: cancelled'
+  assert_line "routed_hold: human-$first"
+  assert_line "closed_reason: routed at post: an action, not a decision, already on the demo sheet: joined hold human-$first"
+  rm -rf "$HOME/.agent/asks/demo"
+  # negative control: a resume needs a hold that answers its own ask, so it files its own
+  run --separate-stderr "$AGENT_ASK" post --project demo --context "$ctx" --resume 'echo go' 'plug in the drive?'
+  assert_failure 2
+  local id; id="$(basename "$(the_ask)" .md)"
+  grep -q "^set human-$id .*--ask $id " "$BATS_TEST_TMPDIR/hold.calls"
+  rm -rf "$HOME/.agent/asks/demo" "$BATS_TEST_TMPDIR/hold.calls"
+  # negative control: with only the other sheet's and the other question's holds standing, it files anew
+  sed -i '3,4d' "$BATS_TEST_TMPDIR/hold.list"
+  : > "$NOTES_FIXTURE/calls.log"
+  run --separate-stderr "$AGENT_ASK" post --project demo --context "$ctx" 'plug in the drive?'
+  assert_failure 2
+  id="$(basename "$(the_ask)" .md)"
+  assert_called "run(demo): plug in the drive? (agent-ask $id; when done: agent-hold release human-$id) #high"
+  grep -q "^set human-$id " "$BATS_TEST_TMPDIR/hold.calls"
+  rm -rf "$HOME/.agent/asks/demo" "$BATS_TEST_TMPDIR/hold.calls"
+  # a backslash and a double space join the reason agent-hold stored squeezed, granted or not
+  printf '%s\n' "human-bs${held}copy C:\\new  to the drive? (agent-ask bs, a row on the demo sheet); release when done (granted: hc-1)" \
+    | sed 's/  to/ to/' > "$BATS_TEST_TMPDIR/hold.list"
+  run --separate-stderr "$AGENT_ASK" post --project demo --context "$ctx" 'copy C:\new  to the drive?'
+  assert_failure 2
+  [[ "$stderr" == *"'agent-hold check human-bs'"* ]]
+  assert [ ! -e "$BATS_TEST_TMPDIR/hold.calls" ]
+}
+
 @test "sweep: a pending action ask post left with the human becomes a run row at #high, one with a resume too; a queue hold, no key, a held or unreadable credential or a live asker stays" {
   sandbox_runner_on ask-judge
   queue_stub
