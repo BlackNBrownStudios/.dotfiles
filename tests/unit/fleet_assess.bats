@@ -387,24 +387,37 @@ all:
   children:
     fleet_workers:
       hosts:
-        razer-laptop:
-          fleet_max_live: 5
+        razer-laptop: {}
 EOF
   fleet-lease() { return 1; }   # this machine's real lease record must not decide a test
 }
 
-@test "run units: a worker's units are its session count and its size its fleet_max_live" {
+@test "run units: a worker's units are its session count and its size the one the holder's last pass measured; none read is no size series" {
   run_units_fixture
   FLEET_HOST=razer-laptop
+  echo '{"live_runs": 7, "max_live": 23, "hosts": {"razer-laptop": 5}}' > "$FLEET_DISPATCH_DIR/headroom.json"
   write_textfile "$OUT"
   run cat "$OUT/fleet_local.prom"
   assert_line 'fleet_run_units 14'
   assert_line 'fleet_run_units_max 5'
+  # NEGATIVE CONTROL: a pass that measured no size for it, or a stale one, publishes its units and no size, never 0.
+  echo '{"live_runs": 7, "max_live": 23, "hosts": {}}' > "$FLEET_DISPATCH_DIR/headroom.json"
+  write_textfile "$OUT"
+  run cat "$OUT/fleet_local.prom"
+  assert_line 'fleet_run_units 14'
+  refute_line --partial 'fleet_run_units_max'
+  echo '{"live_runs": 7, "max_live": 23, "hosts": {"razer-laptop": 5}}' > "$FLEET_DISPATCH_DIR/headroom.json"
+  touch -d '2 hours ago' "$FLEET_DISPATCH_DIR/headroom.json"
+  write_textfile "$OUT"
+  run cat "$OUT/fleet_local.prom"
+  assert_line 'fleet_run_units 14'
+  refute_line --partial 'fleet_run_units_max'
 }
 
 @test "run units: no live session on a worker is 0 units of 5, not an absent series" {
   run_units_fixture
   FLEET_HOST=razer-laptop
+  echo '{"live_runs": 7, "max_live": 23, "hosts": {"razer-laptop": 5}}' > "$FLEET_DISPATCH_DIR/headroom.json"
   agent_count() { echo 0; }
   write_textfile "$OUT"
   run cat "$OUT/fleet_local.prom"
@@ -425,7 +438,7 @@ EOF
 @test "run units: the lease holder in the roster (every lease peer is) publishes its pass; a worker with the holder's synced pass reads its row" {
   run_units_fixture
   FLEET_HOST=razer-laptop
-  echo '{"live_runs": 7, "max_live": 23}' > "$FLEET_DISPATCH_DIR/headroom.json"
+  echo '{"live_runs": 7, "max_live": 23, "hosts": {"razer-laptop": 5}}' > "$FLEET_DISPATCH_DIR/headroom.json"
   fleet-lease() { [ "$1" = held ]; }
   write_textfile "$OUT"
   run cat "$OUT/fleet_local.prom"

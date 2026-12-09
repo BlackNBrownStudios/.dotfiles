@@ -149,17 +149,16 @@ want_channel() { if [ "$1" = outbox ]; then echo outbox; else echo human; fi; }
 # file_line <project> <raw> <text> <args...>: one `ptask file`, counted, FILED_ID set to the id of
 # the first row it wrote (the CLI prints the rows on stdout). A refusal is recorded with the CLI's reason,
 # except the intake gate's (exit GATE_RC: a session's row a gated board takes only as an evidenced
-# fault, or any board's row past its daily cap, QUEUE.md "Admission"), which records nothing and
-# returns GATE_RC with FILE_GATE_WHY set to notes' words, for the caller to hold the line (the cap) or
+# fault, or the board's own refusal such as a pause, QUEUE.md "Admission"), which records nothing and
+# returns GATE_RC with FILE_GATE_WHY set to notes' words, for the caller to leave the line (the board's) or
 # keep it as an improvement (the gate),
 # and the board's door's (DOOR_RC: a row not ready, QUEUE.md "Board contract"), which records
 # nothing, sets DOOR_WHY and returns DOOR_RC for the caller to leave the line for the planner.
 file_line() {
   local p="$1" raw="$2" text="$3" out err errf rc; shift 3
-  FILED_ID="" FILED_ROWS=0 DOOR_WHY="" FILE_GATE_WHY=""
+  FILED_ID="" DOOR_WHY="" FILE_GATE_WHY=""
   if [ "$DRY" = 1 ]; then
-    printf 'would file [%s] %s:' "$p" "$raw"; printf ' %q' "$@"; echo; FILED=$((FILED + 1))
-    FILED_ROWS="$(printf '%s\n' "$@" | grep -cx -- --as)"; [ "$FILED_ROWS" -gt 0 ] || FILED_ROWS=1; return 0
+    printf 'would file [%s] %s:' "$p" "$raw"; printf ' %q' "$@"; echo; FILED=$((FILED + 1)); return 0
   fi
   errf="$(mktemp)"
   if out="$(notes ptask "$p" --exact file "$@" -- "$raw" 2>"$errf")"; then
@@ -169,7 +168,6 @@ file_line() {
     FILED_ID="$(sed -n '/^  - \[ \] .*<!-- id:\([a-z][a-z0-9]*-[0-9][0-9]*\).*/{s//\1/p;q;}' <<<"$out")"
     # A row that twinned an open one was joined to it, not written: the open row's id stands for it.
     [ -n "$FILED_ID" ] || FILED_ID="$(sed -n 's/^  twin of open row \([a-z][a-z0-9]*-[0-9][0-9]*\)$/\1/p' <<<"$out")"
-    FILED_ROWS="$(grep -c '^  - \[ \] .*<!-- id:' <<<"$out")"   # the rows written; a twin writes none
     FILED=$((FILED + 1))
     link_item "$p" "$out"
     regate_outbox "$p" "$raw" "$FILED_ID"
