@@ -3,7 +3,7 @@
 # epoch), JQ_EPOCH, BENCH_INGEST, BENCH_BOARD_CMD and PRIO_SAMPLE.
 
 # prio_origins -> {ids: {<row id>: {o: its filer, t: epoch of that event or null, r: epoch of its last
-# rehome or reopen}}, pass: epoch or null}. ids: the first added or filed event of each id in the chain event log: its
+# rehome or reopen}}, pass: epoch or null}. ids: the first added, filed or split event of each id in the chain event log: its
 # origin, else its writer ("human" for a hand write, "session" for a session id). A row a sweep runner filed
 # (inbox-triage, inbox-plan) names the runner, which carried the line in: the capture before it is not
 # recorded. r: a row moved to another project lands there after the pass read that board, so it was not
@@ -11,10 +11,9 @@
 # reopened after the pass started: it was closed when the pass read the board, so it was not asked (nc-133 and
 # nc-32, moved back to the agent lane by an ask answer at 23:49 on 2026-11-30, ar-6525). The latest such event
 # wins, whatever the record's order. A `ptask split` child has no added event of its own: the parent's split
-# event names it in its why ("split -> <id>, <id>") and is its filing, by the splitter, while the child keeps
-# the parent's since day (ar-8619 and ar-8620, split from a 2026-12-07 row at 09:44 on 2026-12-09, ar-6525).
-# pass: the start of
-# the last priority pass (the nightly one in practice; any --priority run writes as inbox-triage, and as inbox-priority
+# event names it in its why ("split -> <id>, <id>") and is its filing, by the splitter, who wrote it with no
+# priority, while the child keeps the parent's since day (ar-8619 and ar-8620, split from a 2026-12-07 row at
+# 09:44 on 2026-12-09, ar-6525); an inbox-list split has no id and names none. pass: the start of the last priority pass (the nightly one in practice; any --priority run writes as inbox-triage, and as inbox-priority
 # before 2026-12-08), its first tag: a pass reads the board once and tags over minutes, so a row filed after its
 # first tag was never asked. Tags under gap seconds apart (PRIO_PASS_GAP, default an hour; passes run a day apart) are
 # one pass. null when no pass wrote a tag. rc 1 when the record cannot be read.
@@ -28,7 +27,7 @@ prio_origins() {
       elif ($e.id // "") == "" then .
       elif $e.action | IN("rehomed", "reopened") then .ids[$e.id].r = ([.ids[$e.id].r, ($e.ts | epoch)] | max)
       elif $e.action == "split" then
-        reduce (($e.why // "") | ltrimstr("split -> ") | splits(", *") | select(test("^[a-z]+-[0-9]+$"))) as $c (.;
+        reduce (($e.why // "") | scan("\\b[a-z]+-[0-9]+\\b")) as $c (.;
           if .ids[$c].o == null then .ids[$c] += {o: row_source($e | del(.origin, .text); null; 0; $c), t: ($e.ts | epoch)} else . end)
       elif ($e.action | IN("added", "filed")) and .ids[$e.id].o == null then
         .ids[$e.id] += {o: row_source($e; null; 0; $e.id), t: ($e.ts | epoch)}
@@ -41,7 +40,7 @@ prio_origins() {
 # priority tag or no #why/<reason> (the board feed's untriaged and prio_why) and were filed before the
 # last priority pass started (prio_origins), so each is one the pass missed: a row filed since then waits
 # for its reason by design (the human, 2026-11-30, ask u9CnJZ, ar-6525). A row's filing time is its first
-# added or filed event or its last rehome or reopen, the later, else the end of its since day (local time), so a hand row counts from the pass
+# added, filed or split event or its last rehome or reopen, the later, else the end of its since day (local time), so a hand row counts from the pass
 # after the day it was written: a miss can show a day late, never be hidden. A row with neither time
 # counts (null sorts before any epoch), and with no pass in the record every row counts. Grouped by that event's origin, else its writer, "human" for a hand write, "unrecorded"
 # with no event, most first, ids sampled (PRIO_SAMPLE).
