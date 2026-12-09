@@ -54,14 +54,11 @@ pub fn table(c: &crate::call::Call) -> Result<Out, String> {
             Ok(due::sweep(&env()?, scope))
         }
         "assume-due" => Ok(due::assume_due(&env()?)),
-        "expire" => match c.words.first().map(String::as_str) {
-            None => Ok(due::expire(&env()?, false)),
-            Some("--dry-run") => Ok(due::expire(&env()?, true)),
-            Some(a) => {
-                eprintln!("usage: agent-ask expire [--dry-run] (not '{a}')");
-                Ok((String::new(), 2))
-            }
-        },
+        // The shell reads `$1` alone: any other argument runs a live pass.
+        "expire" => Ok(due::expire(
+            &env()?,
+            c.words.first().map(String::as_str) == Some("--dry-run"),
+        )),
         "park" => Ok(due::park(&env()?, &rest(c))),
         "unpark" => Ok(due::unpark(&env()?, &rest(c))),
         "recommend" => Ok(due::recommend(&env()?, &rest(c))),

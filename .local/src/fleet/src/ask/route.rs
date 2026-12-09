@@ -315,6 +315,18 @@ pub fn board_of(ask: &Ask) -> String {
 /// <board> sheet); release when done` exactly, with a ` (granted: ...)` tail allowed. None when none
 /// stands or `agent-hold list` fails. Why: reposts of one action left 40 holds and 20 rows for one
 /// keyboard test (2026-12-08).
+/// awk's `sub(/ \(granted: [^)]*\)$/, "")`: the leftmost marker whose tail holds no `)` before the
+/// last character is cut off.
+fn strip_granted(rest: &str) -> &str {
+    const MARK: &str = " (granted: ";
+    if !rest.ends_with(')') {
+        return rest;
+    }
+    rest.match_indices(MARK)
+        .find(|(g, _)| !rest[g + MARK.len()..rest.len() - 1].contains(')'))
+        .map_or(rest, |(g, _)| &rest[..g])
+}
+
 fn open_action_hold(env: &Env, q: &str, board: &str) -> Option<String> {
     let mut w = sys::words(env.ctx.s("AGENT_ASK_HOLD_CMD"));
     w.extend(["list", "--kind", "resource"]);
@@ -334,11 +346,7 @@ fn open_action_hold(env: &Env, q: &str, board: &str) -> Option<String> {
                 return None;
             }
             let mut rest = why.strip_prefix(pre.as_str())?;
-            if let Some(g) = rest.rfind(" (granted: ") {
-                if rest[g..].ends_with(')') && !rest[g + 11..rest.len() - 1].contains(')') {
-                    rest = &rest[..g];
-                }
-            }
+            rest = strip_granted(rest);
             let n = rest.find(post.as_str())?;
             let id = &rest[..n];
             let tail_is_post = rest[n..] == post;
@@ -451,8 +459,11 @@ pub fn reroute_action(env: &Env, file: &Path) -> bool {
     }
     // A live asker may be waiting on this ask (post --wait), and a sweep cannot hand it the hold name.
     for sid in env.sessions(&ask) {
-        if sys::ok("live_row \"$1\"", &[&sid]).is_some_and(|r| !r.is_empty()) {
-            return false;
+        match sys::probe("live_row \"$1\"", &[&sid]) {
+            sys::Probe::Yes(r) if !r.is_empty() => return false,
+            // A dead bridge cannot say the asker is gone: the ask stays.
+            sys::Probe::Failed => return false,
+            _ => {}
         }
     }
     let q = env.queue();
@@ -512,8 +523,13 @@ pub fn standing_order_for(env: &Env, ask: &Ask, file: &Path) -> Option<(String, 
         return None;
     }
     let f = file.to_string_lossy();
-    if sys::ok("human_floor \"$1\"", &[&ask_text(ask)]).is_some()
-        || sys::ok("ask_sets_words \"$1\"", &[&f]).is_some()
+    // A floor that is named, or that could not be read, leaves the ask with the human.
+    if [
+        sys::probe("human_floor \"$1\"", &[&ask_text(ask)]),
+        sys::probe("ask_sets_words \"$1\"", &[&f]),
+    ]
+    .iter()
+    .any(|p| !matches!(p, sys::Probe::No))
     {
         return None;
     }
@@ -538,7 +554,10 @@ pub fn standing_order_for(env: &Env, ask: &Ask, file: &Path) -> Option<(String, 
             .to_string()
     };
     // An answer that could take the human's work off the queue is theirs, however often they gave it.
-    if sys::ok("human_cancel \"$1\" \"$2\"", &[&f, &ans]).is_some() {
+    if !matches!(
+        sys::probe("human_cancel \"$1\" \"$2\"", &[&f, &ans]),
+        sys::Probe::No
+    ) {
         return None;
     }
     Some((key, ans))
@@ -712,6 +731,18 @@ pub fn settle_by_verdict(env: &Env, file: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_granted_tail_is_cut_at_its_leftmost_marker() {
+        assert_eq!(strip_granted("a, row (granted: x,y)"), "a, row");
+        assert_eq!(strip_granted("a (granted: x (granted: y)"), "a");
+        assert_eq!(
+            strip_granted("a (granted: x) b (granted: y)"),
+            "a (granted: x) b"
+        );
+        assert_eq!(strip_granted("a (granted: x) b"), "a (granted: x) b");
+        assert_eq!(strip_granted("plain"), "plain");
+    }
 
     #[test]
     fn a_word_match_is_whole_and_blind_to_case() {

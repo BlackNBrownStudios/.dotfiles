@@ -270,9 +270,13 @@ pub fn assume_due(env: &Env) -> Out {
         // An arm whose answer could take the human's work off the queue is theirs: the next judge
         // pass holds it for them, so it never fires in between.
         let path = f.to_string_lossy();
-        if let Some(floor) =
-            sys::ok("human_cancel \"$1\" \"$2\"", &[&path, &ans]).filter(|s| !s.is_empty())
-        {
+        let floor = match sys::probe("human_cancel \"$1\" \"$2\"", &[&path, &ans]) {
+            // A dead bridge cannot say the answer is safe: the arm waits for the next pass.
+            sys::Probe::Failed => continue,
+            sys::Probe::Yes(f) if !f.is_empty() => Some(f),
+            _ => None,
+        };
+        if let Some(floor) = floor {
             drop_arm(&f, &[]);
             env.changed();
             eprintln!("agent-ask: {id} not assumed: it could take {floor} off the queue, work the human asked for, so it stays with the human");
@@ -787,9 +791,11 @@ pub fn expire(env: &Env, dry: bool) -> Out {
 }
 
 fn any_session(env: &Env, a: &Ask) -> bool {
-    env.sessions(a)
-        .iter()
-        .any(|s| sys::bash("session_alive \"$1\"", &[s], &Opt::quiet()).ok())
+    env.sessions(a).iter().any(|s| {
+        let r = sys::bash("session_alive \"$1\"", &[s], &Opt::quiet());
+        // A dead bridge cannot say no session is alive: read it as one that is.
+        r.ok() || r.failed()
+    })
 }
 
 /// What makes a pending ask moot: a board row the human answered since (`row`, ask id, said), an
@@ -1054,10 +1060,13 @@ pub fn line(env: &Env, words: &[String]) -> Out {
 
 /// The ids in the batch file's second column.
 fn batch_ids(batch: &str) -> Vec<String> {
-    std::fs::read_to_string(batch)
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|l| l.split('\t').nth(1))
+    ids_of(&std::fs::read_to_string(batch).unwrap_or_default())
+}
+
+/// `cut -f2` of the batch text: a line with no tab prints whole.
+fn ids_of(text: &str) -> Vec<String> {
+    text.lines()
+        .map(|l| l.split('\t').nth(1).unwrap_or(l))
         .filter(|id| !id.is_empty())
         .map(str::to_string)
         .collect()
@@ -1065,10 +1074,13 @@ fn batch_ids(batch: &str) -> Vec<String> {
 
 /// `cut -f2-` of the batch file.
 fn batch_rows(batch: &str) -> String {
-    std::fs::read_to_string(batch)
-        .unwrap_or_default()
-        .lines()
-        .map(|l| format!("{}\n", l.split_once('\t').map_or("", |(_, rest)| rest)))
+    rows_of(&std::fs::read_to_string(batch).unwrap_or_default())
+}
+
+/// `cut -f2-` of the batch text: a line with no tab prints whole.
+fn rows_of(text: &str) -> String {
+    text.lines()
+        .map(|l| format!("{}\n", l.split_once('\t').map_or(l, |(_, rest)| rest)))
         .collect()
 }
 
@@ -1081,11 +1093,11 @@ pub fn batch(env: &Env, words: &[String]) -> Out {
     let today = clock::local_day(env.now());
     match words.first().map(String::as_str) {
         Some("--take") => return (batch_take(env, file), 0),
+        Some("") | None => {}
         Some(_) => {
             eprintln!("usage: agent-ask batch [--take]");
             return (String::new(), 2);
         }
-        None => {}
     }
     let first_day = std::fs::read_to_string(file).ok().and_then(|t| {
         t.lines()
@@ -1100,6 +1112,11 @@ pub fn batch(env: &Env, words: &[String]) -> Out {
         if std::fs::create_dir_all(dir).is_err() {
             return (String::new(), 1);
         }
+    }
+    // An ask store that cannot be read lists nothing; that must not replace the batch with an empty one.
+    if std::fs::read_dir(&env.root).is_err() && Path::new(file).exists() {
+        eprintln!("agent-ask batch: cannot read the asks; the last batch stands");
+        return (String::new(), 1);
     }
     let text = batch_cut(env, &today);
     let tmp = format!("{file}.{}.tmp", std::process::id());
@@ -1215,6 +1232,13 @@ mod tests {
         assert_eq!(named("ar-5x"), None);
         assert_eq!(named("ar-5-b"), None);
         assert_eq!(named("ar-5x ar-6"), Some("ar-6".into()));
+    }
+
+    #[test]
+    fn a_batch_line_with_no_tab_prints_whole_as_cut_does() {
+        let text = "2026-12-09\tab1\tp\trec\tq\ntabless\n2026-12-09\t\tp\n";
+        assert_eq!(ids_of(text), vec!["ab1", "tabless"]);
+        assert_eq!(rows_of(text), "ab1\tp\trec\tq\ntabless\n\tp\n");
     }
 
     #[test]

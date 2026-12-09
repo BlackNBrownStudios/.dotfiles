@@ -13,6 +13,8 @@ use std::process::{Command, Stdio};
 
 /// The exit a child that could not start gives, as a shell does.
 pub const EX_NO_RUN: i32 = 127; // mechanism: sh's command-not-found exit
+/// The lowest exit that says the bridge failed, not that a bridged function answered no.
+const EX_BRIDGE: i32 = 126; // mechanism: sh's found-but-not-executable exit
 
 /// What a child printed on stdout, and how it ended.
 pub struct Ran {
@@ -25,6 +27,13 @@ pub struct Ran {
 impl Ran {
     pub fn ok(&self) -> bool {
         self.code == 0
+    }
+
+    /// The bridge itself failed, not the function it called: the shell could not start (127), the
+    /// entry would not load so the function was not found (127), the script was not runnable
+    /// (126), or a signal ended it (128 and up). A bridged function answers 0 or 1.
+    pub fn failed(&self) -> bool {
+        self.code >= EX_BRIDGE
     }
 
     /// The stdout as lines, none empty.
@@ -163,6 +172,27 @@ pub fn bash_fn(script: &str, args: &[&str]) -> Ran {
 pub fn ok(script: &str, args: &[&str]) -> Option<String> {
     let r = bash(script, args, &Opt::default());
     r.ok().then(|| r.out.trim_end_matches('\n').to_string())
+}
+
+/// What a bridged check said: it printed (`Yes`), it answered no (`No`), or the bridge failed
+/// (`Failed`), which says nothing about the check. A caller that guards the human's work holds on
+/// `Failed`, so a dead bridge never reads as "no floor" or "no live session".
+pub enum Probe {
+    Yes(String),
+    No,
+    Failed,
+}
+
+/// `ok`, with the three outcomes kept apart.
+pub fn probe(script: &str, args: &[&str]) -> Probe {
+    let r = bash(script, args, &Opt::default());
+    if r.ok() {
+        Probe::Yes(r.out.trim_end_matches('\n').to_string())
+    } else if r.failed() {
+        Probe::Failed
+    } else {
+        Probe::No
+    }
 }
 
 /// `t` as the UTC stamp an ask keeps for a date to come (`now_utc`): `2026-12-07T21:00:05Z`.
@@ -372,6 +402,14 @@ impl Env {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bridge_that_could_not_run_is_not_a_no() {
+        assert!(Ran::none(EX_NO_RUN).failed());
+        assert!(Ran::none(128 + 9).failed());
+        assert!(!Ran::none(1).failed());
+        assert!(!Ran::none(0).failed());
+    }
 
     #[test]
     fn a_child_answers_on_stdout_and_reports_its_exit() {
