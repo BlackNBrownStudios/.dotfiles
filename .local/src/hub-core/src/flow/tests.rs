@@ -282,6 +282,21 @@ fn fresh() -> Rail {
     )
 }
 
+#[test]
+fn the_rail_says_how_old_the_snapshot_is() {
+    let now = 1_794_010_893;
+    let age = |secs: Option<i64>| {
+        let mut p = pipe(0.5);
+        p.as_of = secs.map(|s| now - s);
+        Rail::build(None, Some(&Ok(Some(p))), &stages(), now).age
+    };
+    assert_eq!(age(Some(10)).as_deref(), Some("under 1m"));
+    assert_eq!(age(Some(600)).as_deref(), Some("10m"));
+    assert_eq!(age(Some(3 * 3600)).as_deref(), Some("3h"));
+    assert_eq!(age(None), None, "a snapshot with no time has no age");
+    assert_eq!(Rail::build(None, None, &stages(), now).age, None);
+}
+
 /// A fact as the old rail wrote it: the count again, the 24h in and out, or the drain.
 fn old_style(f: &str) -> bool {
     f.contains(" items") || f.contains("/-") || f.contains("drain") || f.contains("switch:")

@@ -169,7 +169,7 @@ function railPill(e, isLink) {
 // facts as a name/value grid (a link's path, owner and what passes while held first), its moves
 // and its problems. A view on the Flow tab itself is the table under the panel, so only another
 // page's gets an `open` link.
-function railPanel(e, isLink, open, acts = "") {
+function railPanel(e, isLink, open, acts = "", snap = "") {
   const off = e.table && !(e.table.tab === "flow" && e.table.section);
   const until = isLink && e.switch === "hold"
     ? `<button class="btn sm" data-switch="${esc(e.key)}" data-until="${RAIL_UNTIL}"${railPend(e.key, ":until")}>Hold until released</button>` : "";
@@ -180,8 +180,20 @@ function railPanel(e, isLink, open, acts = "") {
     (bar.length ? `<div class="ract">${bar.join("")}</div>` : "") + `</div>`;
   const where = isLink ? [["Path", e.path], ["Owner", e.owner], ["While held, gets through", e.passes]] : [];
   const grid = facts([...where, ...e.facts.map((f) => [f.label, f.value])]);
-  return `<div id="sec-state" class="spanel kb-card">${head}${railStop(e, isLink)}` + (grid ? `<div class="rfacts">${grid}</div>` : "") +
+  return `<div id="sec-state" class="spanel kb-card">${head}${snap}${railStop(e, isLink)}` + (grid ? `<div class="rfacts">${grid}</div>` : "") +
     (isLink ? "" : railMoves(e.moves)) + railProblems(e, open) + `</div>`;
+}
+
+// The panel's note on where its lines come from: every fact, strip line, move and problem, and a
+// stop the snapshot called, is read from fleet-bench's snapshot, so the panel says how old it is
+// (red past `STALE_SECS`, or when it names no time). A live hold's stop is not the snapshot's, but
+// the note sits over the whole panel and says only what the lines below were last read at.
+function railSnap(r) {
+  if (!r || r.reading || r.absent || r.error) return "";
+  if (!r.age) return r.stale ? `<div class="rstop rsnap">Lines below are from a snapshot of unknown age</div>` : "";
+  const at = r.as_of ? `, as of ${esc(r.as_of)}` : "";
+  return r.stale ? `<div class="rstop rsnap">Lines below are from the snapshot, ${esc(r.age)} old (stale${at})</div>`
+    : `<div class="muted fnote rsnap">Lines below are from the snapshot, ${esc(r.age)} old${at}</div>`;
 }
 
 // The entry `key` names, with whether it is a link; null when the rail has none.

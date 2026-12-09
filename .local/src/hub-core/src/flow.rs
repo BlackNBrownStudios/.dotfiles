@@ -108,6 +108,15 @@ fn stop_text(s: &Step) -> String {
 /// How old the snapshot may be before the line says so: three missed 10-minute ticks.
 const STALE_SECS: i64 = 30 * 60;
 
+/// The snapshot's age in words: minutes, then hours, then days; a fresh one is `under 1m`.
+fn snapshot_age(secs: i64) -> String {
+    if secs < 60 {
+        "under 1m".to_string()
+    } else {
+        agent_core::fmt::age(secs)
+    }
+}
+
 /// One thing that went wrong at a step, worded once for both surfaces.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Trouble {
@@ -359,6 +368,8 @@ pub struct Rail {
     /// problems, else the first.
     pub open: String,
     pub as_of: Option<String>,
+    /// How old the snapshot is, `under 1m` / `10m` / `3h`: every panel line drawn from it says so.
+    pub age: Option<String>,
     /// The snapshot is past `STALE_SECS` old, or says nothing of its age.
     pub stale: bool,
     /// The snapshot has not been read yet.
@@ -1393,6 +1404,7 @@ impl Rail {
             head,
             open,
             as_of: p.and_then(|p| p.as_of_label()),
+            age: p.and_then(|p| p.as_of).map(|t| snapshot_age(now - t)),
             stale: p.is_some_and(|p| p.as_of.is_none_or(|t| now - t > STALE_SECS)),
             reading: read.is_none(),
             error: read.and_then(|r| r.as_ref().err()).cloned(),
