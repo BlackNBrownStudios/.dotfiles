@@ -6,12 +6,16 @@ use super::{add_as, add_from, ids, ok, Home, CHECK, GOAL, HAND, TRIAGE_OFF};
 use std::fs;
 
 impl Home {
-    /// Gate `demo`'s intake, as `intake_gated` gates agent-runtime's (a top-level key, so it goes
-    /// before the profile table).
+    /// Gate `demo`'s intake, in place of the fixture's agent-runtime-only list.
     fn gate(&self) {
         let path = self.0.join("config.toml");
         let cfg = fs::read_to_string(&path).unwrap();
-        fs::write(&path, format!("intake_gated = [\"demo\"]\n{cfg}")).unwrap();
+        let gated = cfg.replace(
+            "intake_gated = [\"agent-runtime\"]",
+            "intake_gated = [\"demo\"]",
+        );
+        assert_ne!(gated, cfg, "the fixture config names its gate list");
+        fs::write(&path, gated).unwrap();
     }
 
     /// The record holds `verify-dm-1-1`, the verify item fleet-dispatch queued for epic dm-1

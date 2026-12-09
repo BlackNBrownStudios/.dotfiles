@@ -6,6 +6,7 @@ use crate::queue_verdict::{Line, Verdict};
 use crate::settings_live::Holds;
 
 mod promote;
+pub(crate) mod rail;
 
 /// The fixture registry with nothing held.
 pub(crate) fn stages() -> Stages {
@@ -118,7 +119,7 @@ fn stuck() -> Pipeline {
     p
 }
 
-fn build(q: Option<&Queue>, p: Option<Pipeline>, st: &Stages) -> Rail {
+pub(crate) fn build(q: Option<&Queue>, p: Option<Pipeline>, st: &Stages) -> Rail {
     Rail::build(q, p.map(|p| Ok(Some(p))).as_ref(), st, 0)
 }
 

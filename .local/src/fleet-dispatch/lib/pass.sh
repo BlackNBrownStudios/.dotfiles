@@ -23,7 +23,6 @@ pass_gate() {
   case "$1" in
     *"pace target is"*) echo "at the pace target"; return ;;
     *"held (agent-hold"*) echo "held by agent-hold"; return ;;
-    *"human is not away"*) echo "the human is here"; return ;;
   esac
   g=$(held_short "$1")
   sed -E 's/^queue item [^ ]+ waits: //; s/^(cluster|project share full) for [^:]*:/\1:/; s/;.*//; s/:.*//; s/[0-9]+/N/g' <<<"$g" | cut -c1-60
@@ -431,7 +430,7 @@ cmd_run() {
   pace_target
   [ -z "$TOTAL_LIVE" ] || fresh_starts; pass_mark pace
   [ -n "$TOTAL_LIVE" ] || { settle BLOCKED "live sessions unreadable: the fleet state document ($FLEET_STATE_FILE) is missing or older than $(state_stale_secs) s, or $DISPATCH_RUN_TYPES fails its check, so the pace target cannot be read"; head_skip state; return 0; }
-  say "pace target: $TOTAL_LIVE of $TARGET live sessions (the human is $TARGET_WHEN: the live ones plus the Opus sessions the Claude spend has spare at pace, at most present $DISPATCH_TARGET_PRESENT, away $DISPATCH_TARGET_AWAY)$NEEDS_NOTE"
+  say "pace target: $TOTAL_LIVE of $TARGET live sessions (the live ones plus the Opus sessions the Claude spend has spare at pace)$NEEDS_NOTE"
   unpark_preempted; unpark_pr_waits
   pass_room; pass_mark room
   # Fresh asks still on the board are queued first, so the preempt and the floors below see them (ar-3471).
@@ -463,7 +462,7 @@ cmd_run() {
   done; pass_mark floors
   if [ "$room" -le 0 ]; then
     local full="$live of $(holder_units) run units${HOLDER_FREE:+ (the holder cap also counts the sessions waiting on the human)}${HOST_FREE[*]:+, every fleet worker full}"
-    [ "$gap" -gt 0 ] || full="$TOTAL_LIVE live sessions, the $TARGET_WHEN pace target is $TARGET$NEEDS_NOTE"
+    [ "$gap" -gt 0 ] || full="$TOTAL_LIVE live sessions, the pace target is $TARGET$NEEDS_NOTE"
     # The red floor goes past a full fleet as it goes past load and the weekly pace: from 11-12 11:40
     # a fleet over its target started no red for 21h while 20 watch reds waited (ar-1531 wants an
     # owner on each the hour it trips). Its own bound, DISPATCH_RED_FLOOR plus one per tripped watch

@@ -17,10 +17,12 @@ const box = (id) => (boxes[id] ||= Object.assign(el(), { innerHTML: "", scrollTo
 const doc = { getElementById: box, addEventListener() {}, createElement: el, body: el(), querySelector: el, querySelectorAll: () => [] };
 // The split pane's media query (sessions.js SPLIT): narrow unless a test widens it.
 const mq = { matches: false, addEventListener() {} };
+// The phone width (ui.js PHONE_WIDTH) is its own query: narrow unless a test shrinks it.
+const mqPhone = { matches: false, addEventListener() {} };
 const store = new Map();
 const ctx = vm.createContext({
   console,
-  matchMedia: () => mq,
+  matchMedia: (q) => (/max-width/.test(q) ? mqPhone : mq),
   URLSearchParams,
   document: doc,
   window: { addEventListener() {} },
@@ -435,6 +437,49 @@ test("a session opened off the side list's page reads the page holding it; a pag
   assert.equal(run("__asked.join()"), "/api/sessions/table?pg=3");
   mq.matches = false;
   run(`load = __load; st.sel = null; st.views = {}`);
+});
+
+test("under 900px an open session opens the list as a drawer, read only while open, and a row tap switches and closes it", async () => {
+  setup();
+  await new Promise(setImmediate);
+  run(`__load = load; load = () => {}; __asked = []; api = async (u) => { __asked.push(u); return { rows: [], table: TABLE }; }`);
+  run(`st.tab = "sessions"; st.arg = "sessions"; st.page = "sessions/k0"; st.sel = { target: "hub/b:1", session: "hub/b:1-id" }; sst.data = __d`, { rows: ROWS, errors: [], table: TABLE });
+  run("renderSide()");
+  assert.equal(boxes.side.innerHTML, "", "closed: nothing drawn");
+  run(`sessQ.onEvent({ kind: "queue" })`);
+  await new Promise(setImmediate);
+  assert.doesNotMatch(run("__asked.join()"), /sessions\/table/, "closed: the table is not read");
+  run("__asked.length = 0");
+  run("sideDrawer(true)");
+  assert.equal(run("side.drawer"), true);
+  assert.equal((boxes.side.innerHTML.match(/class="srow/g) || []).length, 3, "open: the table's rows, compact");
+  await new Promise(setImmediate);
+  assert.match(run("__asked.join()"), /^\/api\/sessions\/table\?sel=hub%2Fb%3A1-id/, "opening reads the page holding the open session, so the rows are live");
+  run("__asked.length = 0");
+  run(`sessQ.onEvent({ kind: "queue" })`);
+  await new Promise(setImmediate);
+  assert.match(run("__asked.join()"), /sessions\/table/, "open: an event reads the table again");
+  run(`sideDrawer(false)`);
+  assert.equal(run("side.drawer"), false);
+  assert.equal(boxes.side.innerHTML, "", "closed again: nothing drawn");
+  run(`sideDrawer(true); st.sel = null; renderSide()`);
+  assert.equal(run("side.drawer"), false, "leaving the session closes it");
+  mq.matches = true;
+  run(`st.sel = { target: "k0" }; sideDrawer(true)`);
+  assert.equal(run("side.drawer"), false, "from 900px the split pane stands and no drawer opens");
+  mq.matches = false;
+  run(`load = __load; api = __api; st.sel = null; st.tab = ""; st.arg = ""; st.page = ""`);
+});
+
+test("on a phone the Sessions tab draws the compact rows in place of the table, 900px and up the table", () => {
+  setup();
+  const body = () => run("sessionsBody(sst.data)");
+  assert.match(body(), /<tr class="click"/, "wide: the table");
+  mqPhone.matches = true;
+  const h = body();
+  assert.equal((h.match(/class="srow/g) || []).length, 3, "phone: one compact row each");
+  assert.doesNotMatch(h, /<table|<tr/, "phone: no wide table");
+  mqPhone.matches = false;
 });
 
 const VOCAB = ["NEEDS", "STALLED", "DONE", "LANDED", "CHAT", "WORKING", "PARKED"];

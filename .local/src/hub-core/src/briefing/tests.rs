@@ -773,7 +773,7 @@ fn money_says_one_line_per_store_and_an_unread_one_is_not_zero() {
             }]),
             sales: 2,
             titles: vec!["Shape City".into()],
-            error: None,
+            ..Default::default()
         },
         Source {
             name: "Google Play".into(),
@@ -869,7 +869,7 @@ fn a_red_product_nightly_is_named_and_the_fleets_repos_are_left_out() {
     let at = i.days.len() - 1;
     i.days[at].1["ci"] = json!({"repos": {
         "Acme/unity-core-playground": {"cost": {"nightly": {"Tests": {"green": 0, "runs": 1}, "Multi": {"green": 1, "runs": 1}}}},
-        "Kblack0610/.dotfiles": {"cost": {"nightly": {"Tests": {"green": 0, "runs": 1}}}},
+        "Kblack0610-lab/.dotfiles": {"cost": {"nightly": {"Tests": {"green": 0, "runs": 1}}}},
     }});
     i.releases = Some(vec![]);
     let b = build(&i);

@@ -44,7 +44,7 @@ const ctx = vm.createContext({
   confirm: (q) => { prompts.push(q); return yes; },
   location: { pathname: "/", hash: "" },
   history: { url: "", replaceState(a, b, u) { this.url = u; } },
-  fetch: async (url, o) => { asked.push(url); if (o && o.body) posted.push(`${url} ${o.body}`); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (url.startsWith("/api/flow") ? { line: rail(), grafana: null } : url.startsWith("/api/queue/projects") ? [] : url === "/api/settings" ? { groups: [] } : url === "/api/settings/projects" ? { intake: noRows(), dispatch: noRows() } : url === "/api/dispatch/now" ? noPass : typeof reply === "function" ? reply(url) : reply) }; },
+  fetch: async (url, o) => { asked.push(url); if (o && o.body) posted.push(`${url} ${o.body}`); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (url.startsWith("/api/flow/lanes") ? { ...noRows(), cols: [], unrecorded: 0, error: null } : url.startsWith("/api/flow") ? { line: rail(), grafana: null } : url.startsWith("/api/queue/projects") ? [] : url === "/api/settings" ? { groups: [] } : url === "/api/settings/projects" ? { intake: noRows(), dispatch: noRows() } : url === "/api/dispatch/now" ? noPass : typeof reply === "function" ? reply(url) : reply) }; },
 });
 for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "log.js", "infra.js", "ci.js", "actions.js", "flow.js", "jobs.js", "waiting.js", "triage.js", "settings-live.js", "settings.js", "flow-intake.js", "flow-dispatch.js", "queue.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
@@ -206,6 +206,30 @@ test("a stage a session claimed reads held with no switch, and its panel names w
   assert.deepEqual([posted, prompts], [[], []]);
 });
 
+test("a state draws its strip lines under its sublines, and a state with none draws no extra line", () => {
+  const html = drawStrip(rail({ nodes: { review: { strip: ["24h in 40, out 31", "wait p50 6h, p90 19h", "600h of work, 96%", "land failed, checks: gate 31"] } } }));
+  assert.match(html, /data-rail="review"[^]*?<span class="rsub">24h in 40, out 31<\/span><span class="rsub">wait p50 6h, p90 19h<\/span><span class="rsub">600h of work, 96%<\/span><span class="rsub">land failed, checks: gate 31<\/span><\/button>/);
+  assert.doesNotMatch(drawStrip(rail()), /24h in/);
+});
+
+test("the lanes fold lists each live item's time per stage on the shared table, a row opening its item, and says when unread", () => {
+  const cols = ["title", "project", "step", "here", "queued", "running", "review", "waiting"].map((key) => ({ key }));
+  const lanes = { cols: ["up next", "running", "on a PR", "waiting"], as_of: null, unrecorded: 1, newer: 2, error: null,
+    rows: [{ slug: "b", title: { role: "title", text: "Fix <b>" }, project: "agent-runtime", step: "review", label: "on a PR", here_min: 240, min: [0, 0, 60, 0] }],
+    table: { ...noRows().table, total: 1, shown: 1, columns: cols } };
+  run(`lnt.data = ${JSON.stringify(lanes)}; lnt.err = null; qst.open = { lanes: true }`);
+  const html = drawStrip(rail());
+  assert.match(html, /Items by time in stage, 1/);
+  assert.match(html, /<tr><td><a href="#flow\/b" title="Fix &lt;b&gt;">Fix &lt;b&gt;<\/a><\/td><td>agent-runtime<\/td><td>on a PR<\/td><td class="n">4h00m<\/td><td class="n"><\/td><td class="n"><\/td><td class="n">1h00m<\/td><td class="n"><\/td><\/tr>/);
+  assert.match(html, /2 live items queued since then, 1 live item missing from the record\./);
+  // NEGATIVE CONTROL: an unread record says why, never an empty table.
+  run(`lnt.data = ${JSON.stringify({ ...lanes, rows: [], error: "snapshot cannot be read" })}`);
+  const bad = drawStrip(rail());
+  assert.match(bad, /Lanes not read: snapshot cannot be read/);
+  assert.doesNotMatch(bad, /4h00m/);
+  run(`lnt.data = null; qst.open = {}`);
+});
+
 test("amber is a state past its bound, red one nothing can leave, and a problem alone is neither", () => {
   const html = drawStrip(rail({ nodes: { review: { stopped: true } } }));
   assert.match(html, /class="rnode hot" data-rail="queued"/);
@@ -236,6 +260,18 @@ test("negative control: no snapshot draws inbox -, never 0, and says so", () => 
   assert.match(html, /<span class="rcount">-<\/span><span class="rlabel">inbox/);
   assert.match(html, /inbox: no snapshot/);
   assert.doesNotMatch(html, /href="https:/);
+});
+
+test("a panel says how old the snapshot its lines come from is, red when it is stale or ageless", () => {
+  const note = (o) => drawStrip(rail(o), null, null).match(/<div class="(?:muted fnote|rstop) rsnap">[^<]*<\/div>/)?.[0];
+  assert.equal(note({ age: "10m" }), `<div class="muted fnote rsnap">Snapshot figures below are 10m old, as of 10:20</div>`, "a 10-minute-old snapshot shows its age over the panel");
+  const open = drawStrip(rail({ age: "10m" }), null, null);
+  assert.ok(open.indexOf('id="sec-state"') < open.indexOf("rsnap") && open.indexOf("rsnap") < open.indexOf('class="rstop">Held'), "the note is inside the panel, under its head and over its stop and facts");
+  assert.doesNotMatch(drawStrip(rail(), null, null), /rsnap/, "a rail with no age draws no note");
+  assert.equal(note({ age: "47m", stale: true }), `<div class="rstop rsnap">Snapshot figures below are 47m old (stale, as of 10:20)</div>`);
+  assert.equal(note({ age: null, stale: true, as_of: null }), `<div class="rstop rsnap">Snapshot figures below are of unknown age</div>`);
+  assert.equal(note({ age: null, as_of: null, absent: true }), undefined, "no snapshot, no note");
+  assert.equal(note({ age: null, as_of: null, error: "snapshot cannot be read" }), undefined, "a failed read is said under the rail");
 });
 
 test("a stale or ageless snapshot is red, a failed read says why, and no data yet says reading", () => {
@@ -356,7 +392,7 @@ test("the page is one table, the picked state's, under its panel: no section per
   assert.ok(h.indexOf('id="sec-state"') < h.indexOf('id="qt-q"'), "the panel, then the table");
   assert.doesNotMatch(h, /data-qonly|data-ts=|class="kb-tile/, "up next has no stuck filter and the table no chips");
   assert.deepEqual(heads(h), ["title", "priority", "project", "#", "waited"]);
-  assert.match(h, /<tr class="qr" data-slug="q2">.*?<td class="n">2<\/td><td class="n">1h05<\/td><\/tr>/);
+  assert.match(h, /<tr class="qr" data-slug="q2" draggable="true" data-drag="q2">.*?<td class="n">2<\/td><td class="n">1h05<\/td><\/tr>/);
 });
 
 test("each state draws only its columns: running its run, PR and CI, on a PR what it waits on and its age", () => {
@@ -823,7 +859,8 @@ test("the rail is the tab's header: a phone reads it as a desktop does, there is
     run("refreshFlow()");
     await settle();
     assert.equal(asked.filter((u) => u.startsWith("/api/flow")).length, 1, "a phone reads the flow with no fold open");
-    assert.doesNotMatch(drawStrip(rail()), /<details|data-pf=/, "the rail is not a fold");
+    // The lanes table under it is its own fold (flow.js `lanesFold`), not the rail.
+    assert.doesNotMatch(drawStrip(rail()).split('<div id="flow-lanes">')[0], /<details|data-pf=/, "the rail is not a fold");
   } finally {
     delete ctx.matchMedia;
     reply = {};
@@ -1147,7 +1184,7 @@ test("an opened item links its session, project, row, PR and the PR's CI runs; t
 test("an up-next row carries its start place and priority, urgent amber; one with no start place has no number", () => {
   load(answer([item("q1", { priority: "urgent", start: 1, timing: { in_state: 10 } }), item("h", { hold: "after r" })]));
   const h = draw();
-  assert.match(h, /<tr class="qr" data-slug="q1"><td class="btitle"><div class="c12" title="title q1"><span class="bt">title q1<\/span><\/div><\/td><td class="warn">urgent<\/td><td>[^]*?<\/td><td class="n">1<\/td><td class="n">10m<\/td><\/tr>/);
+  assert.match(h, /<tr class="qr" data-slug="q1" draggable="true" data-drag="q1"><td class="btitle"><div class="c12" title="title q1"><span class="bt">title q1<\/span><\/div><\/td><td class="warn">urgent<\/td><td>[^]*?<\/td><td class="n">1<\/td><td class="n">10m<\/td><\/tr>/);
   assert.match(h, /<tr class="qr" data-slug="h">.*?<td class="n"><\/td><td class="n">-<\/td><\/tr>/, "negative control: no start place, no number");
   assert.doesNotMatch(h.slice(h.indexOf('id="qt-q"')), /held|after r|Legend|<td>ready<\/td>/, "no chip, so no legend and no state cell");
   assert.doesNotMatch(h, /qverdict/, "the verdict lines are the rail's, not the table head's");
@@ -1271,7 +1308,7 @@ test("a page opened on #flow/inbox is marked drawn only after the waiting lines 
     location: { pathname: "/", hash: "#flow/inbox" },
     history: { url: "", replaceState(a, b, u) { this.url = u; } },
     // Each read answers when the test says; /api/flow and the inbox's are the two it holds.
-    fetch: (url) => { urls.push(url); return new Promise((done) => waits.set(url, () => done(reply(url.startsWith("/api/flow") ? { line: rail(), grafana: null } : url.startsWith("/api/tasks/inbox") ? { rows: [], table: tab(0), projects: [], inboxes: [], errors: [], live: [] } : url.startsWith("/api/tasks/") ? answer([]) : [])))); },
+    fetch: (url) => { urls.push(url); return new Promise((done) => waits.set(url, () => done(reply(url.startsWith("/api/flow/lanes") ? { ...noRows(), cols: [], unrecorded: 0, error: null } : url.startsWith("/api/flow") ? { line: rail(), grafana: null } : url.startsWith("/api/tasks/inbox") ? { rows: [], table: tab(0), projects: [], inboxes: [], errors: [], live: [] } : url.startsWith("/api/tasks/") ? answer([]) : [])))); },
   });
   const page = readFileSync(new URL("../src/index.html", dir), "utf8");
   for (const [, f] of page.matchAll(/<script src="\/static\/([\w-]+\.js)/g)) vm.runInContext(readFileSync(new URL(f === "kb-ui.js" ? "../../web-kit/kb-ui.js" : f, dir), "utf8"), c, { filename: f });
@@ -1286,4 +1323,32 @@ test("a page opened on #flow/inbox is marked drawn only after the waiting lines 
   for (let i = 0; i < 20 && waits.size; i++) await answerAll();
   await flush();
   assert.equal(main.dataset.drawn, "flow", `reads: ${urls.join(" ")}; tab ${vm.runInContext("st.tab", c)}`);
+});
+
+// Row drag (ar-8246): the up-next table in its own order draws its rows draggable, and a drop
+// between two writes the item's place through the shared action route.
+test("the ready table's rows drag only in its own order on its first page, and a drop posts item-place", async () => {
+  const two = [item("q1", { start: 1 }), item("q2", { start: 2 }), item("q3", { start: 3 }), item("h1", { start: null })];
+  const drawn = (d, over) => { load(d); if (over) run(`Object.assign(qst, ${JSON.stringify(over)})`); return draw(); };
+  const dragged = (h) => [...h.matchAll(/data-drag="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(dragged(drawn(answer(two))), ["q1", "q2", "q3"], "a queued row with a place to start from drags");
+  assert.match(drawn(answer(two)), /<tr class="qr"[^>]* draggable="true" data-drag="q1"/);
+  assert.deepEqual(dragged(drawn(answer(two, "ready", { table: { sort: "priority", dir: "desc" } }))), [], "NEGATIVE CONTROL: a sorted table is not the queue's order");
+  assert.deepEqual(dragged(drawn(answer(two, "ready", { table: { q: "project:dotfiles" } }))), [], "NEGATIVE CONTROL: a search shows other neighbours");
+  assert.deepEqual(dragged(drawn(answer(two, "ready", { table: { pager: { page: 2, pages: 3, per: 3 } } }))), [], "NEGATIVE CONTROL: page 2's top is not the queue's first");
+  assert.deepEqual(dragged(drawn(answer([item("r1", { state: "running" })], "running"))), [], "NEGATIVE CONTROL: running rows do not drag");
+  load(answer(two));
+  posted = []; reply = {};
+  const trs = Object.fromEntries(["q1", "q2", "q3"].map((id) => [id, { dataset: { drag: id }, classList: { add() {}, remove() {} }, getBoundingClientRect: () => ({ top: 0, height: 10 }), closest: (sel) => (sel === "table" ? { querySelectorAll: () => Object.values(trs) } : trs[id]) }]));
+  const dropEv = (id, y) => ({ target: trs[id], clientY: y, preventDefault() {}, dataTransfer: { setData() {} } });
+  fire("dragstart", dropEv("q3", 0));
+  fire("drop", dropEv("q1", 2));
+  await settle();
+  assert.deepEqual(posted, [`/api/action/item-place ${JSON.stringify({ target: "q3", first: "1" })}`], "q3 dropped over q1 is placed first");
+  assert.equal(run("qst.msg"), "Placed q3 first.");
+  posted = [];
+  fire("dragstart", dropEv("q1", 0));
+  fire("drop", dropEv("q2", 9));
+  await settle();
+  assert.deepEqual(posted, [`/api/action/item-place ${JSON.stringify({ target: "q1", after: "q2" })}`], "q1 dropped under q2 follows q2");
 });

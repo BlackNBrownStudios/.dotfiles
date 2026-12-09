@@ -88,6 +88,9 @@ Media/Music
 # Path-scoped rules for sessions in this repo (AGENTS.md "Path-scoped rules"): text moved out of the
 # public CLAUDE.md, so as public as it.
 !.claude/rules/
+# The work machine's core Claude rules and settings (docs/operations/work-machine.md): generic, no
+# fleet and nothing private, so public.
+!.claude/core/
 # .mcp.json (personal MCP endpoints) lives in the private overlay.
 # Skills: an ALLOWLIST. Everything under .claude/skills is ignored, then the generic
 # skills are named back in one at a time; anything client- or infra-specific lives in
