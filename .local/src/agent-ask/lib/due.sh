@@ -121,7 +121,7 @@ judge_guarded() {
   rm -f -- "$1.first"
   ask_runner_off ask-judge || drop_field "$1" judge judge_reason judged_at
   local rc=0
-  timeout --kill-after=5 "$AGENT_ASK_JUDGE_TIMEOUT" "$ASK_SELF" judge "$(field "$1" id)" >/dev/null 2>&1 < /dev/null || rc=$?
+  timeout --kill-after="$JUDGE_KILL_WAIT" "$AGENT_ASK_JUDGE_TIMEOUT" "$ASK_SELF" judge "$(field "$1" id)" >/dev/null 2>&1 < /dev/null || rc=$?
   case $rc in
     124|137)
       # A guard that ends the second human_fact call (cmd_judge) puts the first verdict back.
@@ -177,23 +177,29 @@ rejudge() {
 # sweep, so it stayed the human's: 12 timed-out asks from 2026-11-05 to 11-23 (ar-2553), and 2cNU0i and
 # YGMLab read "not judged" for 18h (2026-12-07). One ask a pass: each call can take the guard plus its
 # kill wait, inside agent-ask-due.service's TimeoutStartSec, and fleet-state.service starts it every minute.
+# The ask least recently written goes first, and one its call leaves unjudged is touched to the back, so
+# one never holds the rest. One written inside the guard plus its kill wait is skipped: its post's own
+# judge call may still run, and two calls on one ask race.
 rejudge_missed() {
-  local f why
+  local f m why ripe
   # A switched-off judge keeps the verdict it has, so the first such ask would be picked every pass.
   ! ask_runner_off ask-judge || return 0
-  while IFS= read -r f; do
+  ripe=$(($(date +%s) - AGENT_ASK_JUDGE_TIMEOUT - JUDGE_KILL_WAIT))
+  while IFS=' ' read -r m f; do
+    ((m < ripe)) || continue
     is_parked "$f" && continue
     why="$(field "$f" judge_reason)"
     if [ -z "$(field "$f" judge)" ]; then why="$(timed_out_reason)"
     elif [[ "$why" == "$TIMED_OUT"* && "$why" != *"$AGAIN" ]]; then why="$(timed_out_reason again)"
     else continue; fi
     rejudge "$f" "$why" >/dev/null
-    # Still no verdict (a budget stop, a judge that wrote none): the next ask, so one never holds the rest.
-    [ -z "$(field "$f" judge)" ] || return 0
+    # Still no verdict (a budget stop, a judge that wrote none): the back of the line next pass.
+    [ -n "$(field "$f" judge)" ] || touch -- "$f"
+    return 0
   done < <(ask_files --all | ask_open_files | xargs -r -d '\n' awk '
     FNR == 1 { if (p != "" && !s) print p; p = FILENAME; s = 0 }
     /^judge: / && $0 != "judge: error" { s = 1; nextfile }
-    END { if (p != "" && !s) print p }')
+    END { if (p != "" && !s) print p }' | xargs -r -d '\n' stat -c '%Y %n' | sort -n)
 }
 
 # cmd_sweep [project|--all]: judge every pending ask again and answer or arm the live ones (rejudge).

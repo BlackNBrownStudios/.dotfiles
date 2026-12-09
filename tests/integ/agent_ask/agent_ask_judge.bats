@@ -88,11 +88,21 @@ human_hold() {
   # An ask posted into a budget stop is judged by assume-due's rejudge_missed, one a pass: 2cNU0i and
   # YGMLab read not judged for 18h (2026-12-07). A judged one is not picked again.
   printf '#!/usr/bin/env bash\nexit 75\n' > "$BATS_TEST_TMPDIR/judge"
-  local m; m="$("$AGENT_ASK" post --project demo --options 'yes=do it|no=leave it' --recommend yes 'merge the PR?' 2>/dev/null)"
+  local m n; m="$("$AGENT_ASK" post --project demo --options 'yes=do it|no=leave it' --recommend yes 'merge the PR?' 2>/dev/null)"
+  n="$("$AGENT_ASK" post --project demo --options 'yes=do it|no=leave it' --recommend yes 'tag the release?' 2>/dev/null)"
   run "$AGENT_ASK" show "$m"; refute_line --regexp '^judge: '
   fake_judge "$(score ship_deploy "" "landing is standing authorization")"
+  # Inside the guard plus its kill wait the post's own call may still run: neither is judged yet.
+  rm -f "$BATS_TEST_TMPDIR/judge.calls"
+  "$AGENT_ASK" assume-due 2>/dev/null
+  assert [ ! -e "$BATS_TEST_TMPDIR/judge.calls" ]
+  # Past it, one a pass, the least recently written first (validate-fix-agent-ask-t-70589c-eec25cb4).
+  touch -d '-2 min' "$HOME/.agent/asks/demo/$m.md"; touch -d '-1 min' "$HOME/.agent/asks/demo/$n.md"
   "$AGENT_ASK" assume-due 2>/dev/null
   run "$AGENT_ASK" show "$m"; assert_line --regexp '^judged_at: '; refute_line 'judge: error'
+  run "$AGENT_ASK" show "$n"; refute_line --regexp '^judge: '
+  "$AGENT_ASK" assume-due 2>/dev/null
+  run "$AGENT_ASK" show "$n"; assert_line --regexp '^judged_at: '
   rm -f "$BATS_TEST_TMPDIR/judge.calls"
   "$AGENT_ASK" assume-due 2>/dev/null
   assert [ ! -e "$BATS_TEST_TMPDIR/judge.calls" ]

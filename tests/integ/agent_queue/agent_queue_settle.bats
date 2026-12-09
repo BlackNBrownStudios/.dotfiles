@@ -645,6 +645,13 @@ EOF
   hwa o1 keep ''
   hwa o1 drop asked
   hwa o1 'cancel it' asked
+  hwa o1 'Keep.' ''
+  # An answer that is no non-cancel option word for word is held: cancel_guard reads a worded one through
+  # answer-names, so "dropping it" or an option's note may cancel (validate-fix-agent-ask-t-70589c-eec25cb4).
+  hwa o1 'dropping it' asked
+  hwa o1 'keep, then drop it' asked
+  hwa o1 'remove the row' asked
+  hwa o1 '' asked
   hwa r1 keep mine
   run "$AQ" human-work nope
   assert_failure; assert_output --partial "no such ask"
