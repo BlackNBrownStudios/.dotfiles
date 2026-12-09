@@ -104,8 +104,8 @@ run_type_get() {
 }
 
 # run_type_of_harness <harness> -> the run type of the harness a queue item's .agent names (the default
-# profile for an empty name; the default's own `claude` is listed in its harnesses though the map has no entry
-# for it). Unknown harness: rc 1 with a message.
+# profile for an empty name; the default's own `claude` is listed in its harnesses, though its map entry states
+# only a ready and capabilities). Unknown harness: rc 1 with a message.
 run_type_of_harness() {
   local h="${1:-}"
   run_types_ok || return 1
@@ -179,8 +179,8 @@ run_type_ready_probe() {
   run_type_get "$t" ready_probe | jq -c 'select(. != null)'
 }
 
-# run_type_end_classifier <harness> -> which reader classifies why a run on that harness ended, for a harness the
-# harness map has no entry for (claude): the `end_classifier` of its run type. Unknown harness: nothing, rc 1.
+# run_type_end_classifier <harness> -> which reader classifies why a run on that harness ended, for a harness whose
+# map entry states none (claude): the `end_classifier` of its run type. Unknown harness: nothing, rc 1.
 run_type_end_classifier() {
   local t
   t=$(run_type_of_harness "$1" 2>/dev/null) && [ -n "$t" ] || return 1

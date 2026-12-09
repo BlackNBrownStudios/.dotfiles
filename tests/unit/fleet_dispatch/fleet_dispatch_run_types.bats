@@ -184,15 +184,16 @@ fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_
   assert_output branchy
 }
 
-@test "profiles: the real harness map's end_classifier of each harness is its run type's (skipped where the private overlay is absent)" {
+@test "profiles: the real harness map's end_classifier of each harness that states one is its run type's (skipped where the private overlay is absent)" {
+  # a map entry that states none (claude's, ar-6693) takes its profile's (harness_end_classifier)
   local map="${HARNESS_CONTRACT_MAP:-${ACCOUNT_HOME:-/nonexistent}/.dotfiles-private/.config/agentctl/harnesses.json}"
   [ -r "$map" ] || skip "no harness map at $map"
   real_file
   run jq -nr --slurpfile m "$map" --slurpfile p "$DISPATCH_RUN_TYPES" '
     $p[0].run_types | to_entries[] | .key as $t | .value as $v | $v.harnesses[]
-    | . as $h | select($m[0].harnesses[$h] != null)
-    | select(($m[0].harnesses[$h].end_classifier // "none") != $v.end_classifier)
-    | "\($h): the map says \($m[0].harnesses[$h].end_classifier // "none"), profile \($t) says \($v.end_classifier)"'
+    | . as $h | select($m[0].harnesses[$h].end_classifier != null)
+    | select($m[0].harnesses[$h].end_classifier != $v.end_classifier)
+    | "\($h): the map says \($m[0].harnesses[$h].end_classifier), profile \($t) says \($v.end_classifier)"'
   assert_success
   assert_output ""
 }
