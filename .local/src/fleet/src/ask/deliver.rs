@@ -49,11 +49,15 @@ impl Live {
 }
 
 /// The agent-panel row of session `sid` while it lives, here or on a worker (session.sh `live_row`).
-pub(crate) fn live_row(sid: &str) -> Option<Live> {
-    let raw = sys::ok("live_row \"$1\"", &[sid])?;
-    let raw = raw.lines().next().unwrap_or("").to_string();
-    let row = json::parse(&raw)?;
-    Some(Live { raw, row })
+/// Err with the exit code when the session is unseen, not gone: agent-panel list could not be read
+/// (live_row status 2) or the bridge failed. A caller that acts on "gone" waits for a read that works.
+pub(crate) fn live_row(sid: &str) -> Result<Option<Live>, i32> {
+    let r = sys::bash_fn("live_row \"$1\"", &[sid]);
+    if !r.ok() {
+        return Err(r.code);
+    }
+    let raw = r.out.lines().next().unwrap_or("").to_string();
+    Ok(json::parse(&raw).map(|row| Live { raw, row }))
 }
 
 /// The answer as the asking session is told it; a judge's names its rule and that the human can
@@ -273,8 +277,10 @@ fn has_ask_tag(tags: &str, tag: &str) -> bool {
 /// item (agent-queue ask_pending). Why (ar-6242): VZtnyM's answer went to its resume, `reopen`
 /// deferred to the board row held on it, and ar-5519 sat waiting 11h unstarted. An ask with options
 /// tags `ask:<id>=<every option>`: agent-queue refuses a bare `ask:<id>` on one, so every such answer
-/// left its item waiting (ar-6520, ask KchbZD).
-fn requeue_waiting(env: &Env, file: &Path, ask: &Ask) -> Vec<String> {
+/// left its item waiting (ar-6520, ask KchbZD). Err, moving none, when the panel could not show an
+/// item's session (live_row): the caller waits for a read that works, or the item would be stranded
+/// with its answer spent. None moves before every one is read, so a retry finds the same items.
+fn requeue_waiting(env: &Env, file: &Path, ask: &Ask) -> Result<Vec<String>, ()> {
     let r = sys::run(
         &sys::with(
             env.ctx.s("AGENT_ASK_QUEUE_CMD"),
@@ -283,7 +289,7 @@ fn requeue_waiting(env: &Env, file: &Path, ask: &Ask) -> Vec<String> {
         &Opt::quiet(),
     );
     if !r.ok() || r.out.trim().is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let sids = env.sessions(ask);
     let named: Vec<Value> = json::stream(&r.out)
@@ -297,21 +303,46 @@ fn requeue_waiting(env: &Env, file: &Path, ask: &Ask) -> Vec<String> {
     } else {
         others_pending(env, file)
     };
-    let mut moved = Vec::new();
+    let (mut go, mut unseen) = (Vec::new(), false);
     for item in named {
         let s = |k: &str| item.at(k).as_str().unwrap_or("").to_string();
-        let (slug, tags) = (s("slug"), s("tags"));
-        let busy = s("sessions")
-            .split_whitespace()
-            .any(|x| others.contains(x) || live_row(x).is_some());
-        if slug.is_empty() || others.contains(&slug) || busy {
+        let slug = s("slug");
+        if slug.is_empty() || others.contains(&slug) {
             continue;
         }
-        if requeue_one(env, ask, &slug, &tags) {
-            moved.push(slug);
+        match item_free(&others, &s("sessions")) {
+            Ok(true) => go.push((slug, s("tags"))),
+            Ok(false) => {}
+            Err(sid) => {
+                eprintln!("agent-ask: {} names waiting item {slug}, whose session {sid} is unseen (agent-panel list failed); it stays waiting", ask.get("id"));
+                unseen = true;
+            }
         }
     }
-    moved
+    if unseen {
+        return Err(());
+    }
+    Ok(go
+        .into_iter()
+        .filter(|(slug, tags)| requeue_one(env, ask, slug, tags))
+        .map(|(slug, _)| slug)
+        .collect())
+}
+
+/// Whether a waiting item with these `sessions` is free to requeue: none is another pending ask's or
+/// live. Err names the first one the panel could not show, read in order, as the bash did.
+fn item_free(others: &HashSet<String>, sessions: &str) -> Result<bool, String> {
+    for x in sessions.split_whitespace() {
+        if others.contains(x) {
+            return Ok(false);
+        }
+        match live_row(x) {
+            Ok(None) => {}
+            Ok(Some(_)) => return Ok(false),
+            Err(_) => return Err(x.to_string()),
+        }
+    }
+    Ok(true)
 }
 
 /// Tag the waiting `slug` with the ask and move it back to the queue; whether it moved. One that left
@@ -505,18 +536,31 @@ impl Run<'_> {
     }
 }
 
+/// What `deliver_one` did with an ask's delivery.
+#[derive(PartialEq, Eq)]
+pub enum Delivery {
+    /// There was none to claim.
+    Nothing,
+    /// It ran.
+    Ran,
+    /// A session it would act on is unseen, so the claim went back to wait (`defer`).
+    Deferred,
+}
+
 /// Claim the ask's delivery in `file` and run it: typed into its live sessions, else a board row
-/// when no resume or queue item takes it, then its resume and the held items' start. False, doing
+/// when no resume or queue item takes it, then its resume and the held items' start. Nothing, doing
 /// nothing, when there is no delivery to claim (a queued one, or a claim older than
 /// AGENT_ASK_DELIVERY_STALE, a dead run's).
-pub fn deliver_one(env: &Env, file: &Path) -> bool {
+pub fn deliver_one(env: &Env, file: &Path) -> Delivery {
     let Some(stamp) = claim(env, file) else {
-        return false;
+        return Delivery::Nothing;
     };
     let mut run = Run::new(env, env.ask(file));
     let id = run.ask.get("id").to_string();
     let skip = run.skip();
-    let rows = run.live(&skip);
+    let Ok(rows) = run.live(&skip) else {
+        return defer(env, file, &stamp, "a session waiting on it");
+    };
     // An answer that releases queue items held on the ask is their restart (start_held), so it files
     // no row: the row was a second copy of work the queue already holds. A waiting item it names whose
     // session ended goes back to the queue the same way, before the resume runs, so `reopen` reads it
@@ -525,10 +569,10 @@ pub fn deliver_one(env: &Env, file: &Path) -> bool {
     let (requeued, resume) = if run.beside {
         (Vec::new(), String::new())
     } else {
-        (
-            requeue_waiting(env, file, &run.ask),
-            run.ask.get("resume").to_string(),
-        )
+        let Ok(requeued) = requeue_waiting(env, file, &run.ask) else {
+            return defer(env, file, &stamp, "a waiting queue item's session");
+        };
+        (requeued, run.ask.get("resume").to_string())
     };
     let (unsent, live_asker, typed) = run.type_into(&rows);
     let took = if !skip.is_empty() || typed {
@@ -553,7 +597,25 @@ pub fn deliver_one(env: &Env, file: &Path) -> bool {
     run.resume(&resume, runs, took);
     run.released(&held, &requeued);
     finish(file, &stamp, &run);
-    true
+    Delivery::Ran
+}
+
+/// `who`, a session the delivery acts on, is unseen, so the claim `stamp` made goes back to the queue
+/// for the next pass (fleet-state drains it), trace saying why (`delivery_wait`). One waiting
+/// AGENT_ASK_UNSEEN_MAX seconds ends failed instead, so a board shows it "not sent" (state.rs).
+fn defer(env: &Env, file: &Path, stamp: &str, who: &str) -> Delivery {
+    let why = format!("agent-panel list failed, so {who} is unseen");
+    match state::defer_delivery(&env.root, file, stamp, &why, env.now(), state::unseen_max()) {
+        Ok(state::Deferred::Failed(note)) => {
+            eprintln!(
+                "agent-ask: {} not delivered: {note}",
+                env.ask(file).get("id")
+            );
+        }
+        Ok(_) => {}
+        Err(e) => eprintln!("agent-ask: store: delivery-defer: {e}"),
+    }
+    Delivery::Deferred
 }
 
 /// Claim the ask's delivery in `file`: the claim's stamp, or None when there is none to claim.
@@ -599,14 +661,22 @@ impl<'a> Run<'a> {
     }
 
     /// Every live session waiting on the ask but `skip`: the asker, and each one a shared blocker
-    /// attached.
-    fn live(&self, skip: &str) -> Vec<Live> {
-        self.env
-            .sessions(&self.ask)
-            .iter()
-            .filter(|s| s.as_str() != skip)
-            .filter_map(|s| live_row(s))
-            .collect()
+    /// attached. Err, said on stderr, when the panel could not show one (live_row).
+    fn live(&self, skip: &str) -> Result<Vec<Live>, ()> {
+        let mut rows = Vec::new();
+        for sid in self.env.sessions(&self.ask) {
+            if sid == skip {
+                continue;
+            }
+            match live_row(&sid) {
+                Ok(row) => rows.extend(row),
+                Err(_) => {
+                    eprintln!("agent-ask: {}: session {sid} is unseen (agent-panel list failed); delivery waits for a read that works", self.ask.get("id"));
+                    return Err(());
+                }
+            }
+        }
+        Ok(rows)
     }
 }
 
@@ -643,14 +713,27 @@ pub fn deliver(env: &Env, words: &[String]) -> i32 {
             2
         }
         Some("--all") => {
-            // Every due delivery runs in a pass (no short circuit); another pass follows one that ran any.
-            while delivery_due(env)
-                .iter()
-                .filter(|f| deliver_one(env, f))
-                .count()
-                > 0
-            {}
-            0
+            // Every due delivery runs in a pass; another pass follows one that ran any. An ask that
+            // deferred waits for the next run, not this run's next pass.
+            let mut deferred = HashSet::new();
+            loop {
+                let mut ran = false;
+                for f in delivery_due(env) {
+                    if deferred.contains(&f) {
+                        continue;
+                    }
+                    match deliver_one(env, &f) {
+                        Delivery::Ran => ran = true,
+                        Delivery::Deferred => {
+                            deferred.insert(f);
+                        }
+                        Delivery::Nothing => {}
+                    }
+                }
+                if !ran {
+                    return 0;
+                }
+            }
         }
         Some(id) => deliver_id(env, id),
     }
@@ -662,8 +745,13 @@ pub fn deliver_id(env: &Env, id: &str) -> i32 {
         eprintln!("agent-ask: no ask '{id}'");
         return 1;
     };
-    if !deliver_one(env, &f) {
-        eprintln!("agent-ask: {id} has no delivery waiting");
+    match deliver_one(env, &f) {
+        Delivery::Nothing => eprintln!("agent-ask: {id} has no delivery waiting"),
+        Delivery::Deferred => eprintln!(
+            "agent-ask: {id}'s delivery waits: {}",
+            env.ask(&f).get("delivery_wait")
+        ),
+        Delivery::Ran => {}
     }
     0
 }

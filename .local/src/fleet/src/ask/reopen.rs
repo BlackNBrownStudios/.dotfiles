@@ -53,7 +53,13 @@ pub fn target(env: &Env, words: &[String]) -> (String, i32) {
         eprintln!("no session is waiting on this ask; answer it here");
         return (String::new(), EX_MISSING);
     }
-    let Some(row) = live_row(sid) else {
+    let Ok(row) = live_row(sid) else {
+        eprintln!(
+            "agent-panel could not be read, so session {sid} is unseen, not ended; try again"
+        );
+        return (String::new(), EX_MISSING);
+    };
+    let Some(row) = row else {
         if !session_is("session_resumable", sid) {
             eprintln!("no Claude conversation {sid} to reopen; answer it here");
             return (String::new(), EX_MISSING);
@@ -411,7 +417,7 @@ pub fn reopen(env: &Env, words: &[String]) -> (String, i32) {
         eprintln!("{id}: a queue item holds it; the queue restarts that");
         return (String::new(), 0);
     };
-    let (mut out, mut failed) = (String::new(), Vec::new());
+    let (mut out, mut failed, mut unseen) = (String::new(), Vec::new(), Vec::new());
     for sid in reopen_sessions(&ask) {
         if covered.contains(&sid) {
             eprintln!("{id}: session {sid}'s queue item holds it; the queue restarts that");
@@ -420,43 +426,67 @@ pub fn reopen(env: &Env, words: &[String]) -> (String, i32) {
         match reopen_one(env, &ask, &sid) {
             Ok(Some(to)) => out.push_str(&format!("{to}\n")),
             Ok(None) => {}
-            Err(()) => failed.push(sid),
+            Err(Missed::Ended) => failed.push(sid),
+            Err(Missed::Unseen) => unseen.push(sid),
         }
     }
-    if failed.is_empty() {
+    if failed.is_empty() && unseen.is_empty() {
         return (out, 0);
     }
-    let word = match failed.len() {
-        1 => "its session ended".to_string(),
-        n => format!("{n} of its sessions ended"),
-    };
-    let resumes: Vec<String> = failed
-        .iter()
-        .map(|s| format!("claude --resume {s}"))
-        .collect();
-    let note = format!("{word} and did not reopen: {}", resumes.join(", "));
+    // The resume that ran this is spent, so an unseen session's answer is carried by the row too.
+    let mut why = Vec::new();
+    if !failed.is_empty() {
+        let word = match failed.len() {
+            1 => "its session ended".to_string(),
+            n => format!("{n} of its sessions ended"),
+        };
+        let resumes: Vec<String> = failed
+            .iter()
+            .map(|s| format!("claude --resume {s}"))
+            .collect();
+        why.push(format!("{word} and did not reopen: {}", resumes.join(", ")));
+    }
+    if !unseen.is_empty() {
+        why.push(format!("agent-panel list failed, so {} went unseen and did not reopen: agent-ask reopen {id} once it reads", unseen.join(" ")));
+    }
+    let note = why.join("; ");
     if let Err(why) = answer_row(&ask, ask.get("answer"), ask.get("answered_by"), &note) {
         eprintln!("{why}");
     }
     (out, EX_MISSING)
 }
 
+/// Why `reopen_one` left a session to the answer's board row.
+enum Missed {
+    /// It ended and is left to resume by hand.
+    Ended,
+    /// The panel could not show it (live_row), so it is not reopened as a second copy.
+    Unseen,
+}
+
 /// Reopen session `sid` on the answer: its target when it started, None when nothing was left to
-/// start (live, or the queue has it), Err when it is left to resume by hand.
-fn reopen_one(env: &Env, ask: &Ask, sid: &str) -> Result<Option<String>, ()> {
+/// start (live, or the queue has it), Err when it is left to the board row.
+fn reopen_one(env: &Env, ask: &Ask, sid: &str) -> Result<Option<String>, Missed> {
     let id = ask.get("id");
-    if live_row(sid).is_some() {
-        eprintln!("{id}: session {sid} is live; the answer went to it");
-        return Ok(None);
+    match live_row(sid) {
+        Err(_) => {
+            eprintln!("{id}: session {sid} is unseen (agent-panel list failed), so not reopened as a second copy");
+            return Err(Missed::Unseen);
+        }
+        Ok(Some(_)) => {
+            eprintln!("{id}: session {sid} is live; the answer went to it");
+            return Ok(None);
+        }
+        Ok(None) => {}
     }
     if !session_is("session_resumable", sid) {
-        return Err(());
+        return Err(Missed::Ended);
     }
     // A process still holding it outside tmux cannot be reopened, and an item queued for it would
     // start a second worker.
     if session_is("session_alive", sid) {
         eprintln!("{id}: session {sid} still runs outside tmux; nothing to go to");
-        return Err(());
+        return Err(Missed::Ended);
     }
     let item = match answer_item(env, ask, sid) {
         Item::Queued(item) => {
@@ -465,7 +495,7 @@ fn reopen_one(env: &Env, ask: &Ask, sid: &str) -> Result<Option<String>, ()> {
         }
         Item::Failed => {
             eprintln!("{id}: agent-queue filed no item for session {sid}'s answer");
-            return Err(());
+            return Err(Missed::Ended);
         }
         Item::Active(item) => item.unwrap_or_default(),
     };
@@ -479,7 +509,7 @@ fn reopen_one(env: &Env, ask: &Ask, sid: &str) -> Result<Option<String>, ()> {
         Err(why) => eprintln!("{why}"),
     }
     if item.is_empty() {
-        return Err(());
+        return Err(Missed::Ended);
     }
     let q = env.ctx.s("AGENT_ASK_QUEUE_CMD");
     let o = Opt {
@@ -491,7 +521,7 @@ fn reopen_one(env: &Env, ask: &Ask, sid: &str) -> Result<Option<String>, ()> {
         return Ok(None);
     }
     eprintln!("{id}: session {sid} did not reopen, and its queue item {item} could not be queued: agent-queue move {item} queued");
-    Err(())
+    Err(Missed::Ended)
 }
 
 #[cfg(test)]

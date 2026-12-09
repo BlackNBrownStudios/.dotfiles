@@ -395,8 +395,6 @@ agent-ask	live_rules	.local/src/agent-ask/lib/store.sh
 agent-ask	answer_picks	.local/src/agent-ask/lib/store.sh
 agent-ask	post_settle	.local/src/agent-ask/lib/post.sh
 claude-acct	usage_probe	.local/src/claude-acct/lib/usage.sh
-claude-acct	source_host	.local/src/claude-acct/lib/usage.sh
-claude-acct	read_remote	.local/src/claude-acct/lib/usage.sh
 claude-acct	sources	.local/src/claude-acct/lib/usage.sh
 claude-acct	cap_of	.local/src/claude-acct/lib/usage.sh
 claude-acct	runs_in	.local/src/claude-acct/lib/usage.sh
@@ -407,15 +405,6 @@ claude-acct	ratelimit_usage	.local/src/claude-acct/lib/usage.sh
 claude-acct	codex_refusal	.local/src/claude-acct/lib/usage.sh
 claude-acct	read_codex	.local/src/claude-acct/lib/usage.sh
 claude-acct	read_agy	.local/src/claude-acct/lib/usage.sh
-claude-acct	gateway_curl	.local/src/claude-acct/lib/usage.sh
-claude-acct	gateway_get	.local/src/claude-acct/lib/usage.sh
-claude-acct	gateway_refused	.local/src/claude-acct/lib/usage.sh
-claude-acct	route_refused	.local/src/claude-acct/lib/usage.sh
-claude-acct	route_entry	.local/src/claude-acct/lib/usage.sh
-claude-acct	route_info	.local/src/claude-acct/lib/usage.sh
-claude-acct	route_shed	.local/src/claude-acct/lib/usage.sh
-claude-acct	route_rpd	.local/src/claude-acct/lib/usage.sh
-claude-acct	route_paced	.local/src/claude-acct/lib/usage.sh
 claude-acct	budget_usage	.local/src/claude-acct/lib/usage.sh
 claude-acct	codex_refused_since	.local/src/claude-acct/lib/usage.sh
 claude-acct	fetch_source	.local/src/claude-acct/lib/usage.sh

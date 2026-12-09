@@ -1,7 +1,7 @@
 //! `claude-acct store <op> ...`: the core the bash libs call (the entry's `acct_store`) until the
 //! verbs that call it are ported. Not a user verb. Every op prints and exits 0, as the bash
-//! function it replaced did when it found nothing; the one nonzero exit is EX_USAGE, a call the op
-//! does not know.
+//! function it replaced did when it found nothing, but `read-remote` and `gateway-get`, which exit
+//! 1 when they read nothing, as theirs did; EX_USAGE is a call the op does not know.
 //!
 //! The entry's `acct_store` passes `--proc` (the proc dir) and `--home` to every op, whichever it
 //! reads of them; the main account's dir is `--home`'s `.claude`:
@@ -16,8 +16,15 @@
 //!   stdin and the strings and settings bash owns as flags, and prints the row; `fold` takes rows
 //!   (a stream or an array) and prints them with the parent pool folded in; `fleet --now N` prints
 //!   the Claude fleet sum of rows.
+//! - The gateway and route probes (route.rs), each told where to read and write by the entry's
+//!   `acct_route` flags (`ROUTE_FLAGS`): `source-host NAME` (the host that reads a source, none
+//!   for this one), `read-remote HOST NAME` (that host's usage JSON), `gateway-get KEYFILE PATH`,
+//!   `gateway-refused KEYFILE MODEL KIND` (the spend a budget refuses at), `route-refused KEYFILE
+//!   MODEL`, `route-paced KEYFILE MODEL SOURCE RUN_USD` (why a route takes no start, empty while it
+//!   does) and `route-rpd MODEL RPD` (today's requests on it).
 
 use super::core;
+use super::route::{self, Probe};
 use super::usage::{self, Inputs};
 use crate::call::Call;
 use crate::json::{self, Value};
@@ -164,13 +171,98 @@ fn row_inputs(c: &Call) -> Result<Inputs, String> {
     })
 }
 
+/// The flags the route ops read, any of them on any op: the verdict cache dir, its TTL,
+/// harnesses.json, the bash lib dir, the sources file, this host's name, and the clock.
+const ROUTE_FLAGS: [&str; 7] = [
+    "--cache",
+    "--harnesses",
+    "--lib",
+    "--me",
+    "--now",
+    "--sources",
+    "--ttl",
+];
+
+impl Call {
+    /// The op's words, exactly as many as `what` names.
+    fn words_of(&self, what: &[&str]) -> Result<Vec<&str>, String> {
+        self.words_at_most(what.len())?;
+        what.iter()
+            .enumerate()
+            .map(|(i, w)| self.word(i, w))
+            .collect()
+    }
+
+    fn probe(&self) -> Result<Probe, String> {
+        Ok(Probe {
+            cache: self.need("--cache")?.into(),
+            ttl: self.number("--ttl")? as i64,
+            harnesses: self.need("--harnesses")?.into(),
+            lib: self.need("--lib")?.into(),
+            now: self.number("--now")? as i64,
+        })
+    }
+}
+
+/// A route op: its exit code, 1 when `read-remote` or `gateway-get` read nothing.
+fn route_op(c: &Call) -> Result<i32, String> {
+    c.flags_in(&ROUTE_FLAGS)?;
+    let out = |s: &str| print!("{s}");
+    match c.op.as_str() {
+        "source-host" => {
+            let w = c.words_of(&["a source name"])?;
+            let conf = std::fs::read(c.need("--sources")?).unwrap_or_default();
+            let conf = String::from_utf8_lossy(&conf);
+            if let Some(h) = route::source_host(&conf, c.need("--me")?, w[0]) {
+                emit(h.as_bytes());
+            }
+        }
+        "read-remote" => {
+            let w = c.words_of(&["a host", "a source name"])?;
+            let (p, sources) = (c.probe()?, c.need("--sources")?);
+            match p.read_remote(w[0], w[1], sources) {
+                Some(json) => emit(json.as_bytes()),
+                None => return Ok(1),
+            }
+        }
+        "gateway-get" => {
+            let w = c.words_of(&["a key file", "a path"])?;
+            match c.probe()?.gateway_get(w[0], w[1]) {
+                Some(body) => out(&body),
+                None => return Ok(1),
+            }
+        }
+        "gateway-refused" => {
+            let w = c.words_of(&["a key file", "a model", "a budget kind"])?;
+            out(&c.probe()?.gateway_refused(w[0], w[1], w[2]));
+        }
+        "route-refused" => {
+            let w = c.words_of(&["a key file", "a model"])?;
+            out(&c.probe()?.route_refused(w[0], w[1]));
+        }
+        "route-paced" => {
+            let w = c.words_of(&["a key file", "a model", "a source", "a run's dollars"])?;
+            out(&c
+                .probe()?
+                .route_paced(w[0], w[1], w[2], w[3])
+                .unwrap_or_default());
+        }
+        "route-rpd" => {
+            let w = c.words_of(&["a model", "an rpd"])?;
+            out(&c.probe()?.route_rpd(w[0], w[1]));
+        }
+        op => return Err(format!("no op {op}")),
+    }
+    Ok(0)
+}
+
 fn emit(bytes: &[u8]) {
     let mut out = std::io::stdout().lock();
     let _ = out.write_all(bytes);
     let _ = out.write_all(b"\n");
 }
 
-fn dispatch(c: &Call) -> Result<(), String> {
+fn dispatch(c: &Call) -> Result<i32, String> {
     match c.op.as_str() {
         "live" => {
             c.words_at_most(0)?;
@@ -223,9 +315,9 @@ fn dispatch(c: &Call) -> Result<(), String> {
         "usage-row" => usage_row(c)?,
         "fold" => fold(c)?,
         "fleet" => fleet(c)?,
-        op => return Err(format!("no op {op}")),
+        _ => return route_op(c),
     }
-    Ok(())
+    Ok(0)
 }
 
 fn usage_row(c: &Call) -> Result<(), String> {
@@ -255,7 +347,7 @@ fn fleet(c: &Call) -> Result<(), String> {
 
 pub fn run(args: &[String]) -> i32 {
     match Call::parse(args, &[]).and_then(|c| dispatch(&c)) {
-        Ok(()) => 0,
+        Ok(rc) => rc,
         Err(e) => {
             eprintln!("claude-acct: store: {e}");
             EX_USAGE
@@ -298,6 +390,64 @@ mod tests {
         assert_eq!(run_args(&["accounts"]), EX_USAGE, "needs --home");
         assert_eq!(run_args(&["accounts", "x", "--home", "/h"]), EX_USAGE);
         assert_eq!(run_args(&["accounts-file", "x"]), EX_USAGE);
+        assert_eq!(
+            run_args(&["route-rpd", "m", "--now", "1"]),
+            EX_USAGE,
+            "needs its rpd"
+        );
+        assert_eq!(
+            run_args(&["route-rpd", "m", "9", "x", "--now", "1"]),
+            EX_USAGE
+        );
+        assert_eq!(
+            run_args(&[
+                "source-host",
+                "go",
+                "--sources",
+                "/s",
+                "--me",
+                "h",
+                "--x",
+                "1"
+            ]),
+            EX_USAGE
+        );
+        assert_eq!(
+            run_args(&["source-host", "go", "--sources", "/s"]),
+            EX_USAGE,
+            "needs --me"
+        );
+    }
+
+    #[test]
+    fn a_route_op_that_reads_nothing_exits_one_only_where_bash_did() {
+        let probe = [
+            "--cache",
+            "/no/such/cache",
+            "--ttl",
+            "300",
+            "--harnesses",
+            "/no/such/h.json",
+            "--lib",
+            "/no/such/lib",
+            "--sources",
+            "/no/such/sources",
+            "--me",
+            "h",
+            "--now",
+            "1",
+        ];
+        let call = |words: &[&str]| {
+            let mut a = words.to_vec();
+            a.extend(probe);
+            run_args(&a)
+        };
+        assert_eq!(call(&["source-host", "go"]), 0);
+        assert_eq!(call(&["gateway-get", "/no/key", "/key/info"]), 1);
+        assert_eq!(call(&["read-remote", "far", "agy"]), 1);
+        assert_eq!(call(&["gateway-refused", "/no/key", "", "team"]), 0);
+        assert_eq!(call(&["route-rpd", "a\"b", "100"]), 0);
+        assert_eq!(call(&["route-paced", "/no/key", "go", "go", "1"]), 0);
     }
 
     #[test]
