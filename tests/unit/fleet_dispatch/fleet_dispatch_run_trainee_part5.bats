@@ -10,7 +10,7 @@ load 'fleet_dispatch_run_trainee'
 @test "trainee floor: a diff waiting past DISPATCH_TRAINEE_REVIEW_HOURS files the batch short of review_batch; one under it, or 0, does not" {
   trainee_ready
   acct "main:ok"
-  export ACCT_FLEET_CAP=6 DISPATCH_RED_FLOOR=0 DISPATCH_TRAINEE_REVIEW_HOURS=6
+  export ACCT_FLEET_CAP=6 DISPATCH_TRAINEE_REVIEW_HOURS=6
   fleet_state 8
   d="$HOME/.local/state/agentctl/dispatch/trainee"; mkdir -p "$d"
   local s lane='{"candidates":[{"harness":"gotrain","model":"glm"}],"points":1,"max_waiting":5,"review_batch":5,"reviewer":"opus","reviewer_model":"opus"}'
@@ -40,7 +40,7 @@ load 'fleet_dispatch_run_trainee'
 @test "trainee floor: a trainee PR's queued lander starts past the pace target, one trainee review live at a time" {
   trainee_ready
   acct "main:ok"
-  export ACCT_FLEET_CAP=6 DISPATCH_RED_FLOOR=0
+  export ACCT_FLEET_CAP=6
   fleet_state 8
   d="$HOME/.local/state/agentctl/dispatch/trainee"; mkdir -p "$d"
   local s lane='{"candidates":[{"harness":"gotrain","model":"glm"}],"points":1,"max_waiting":5,"review_batch":1,"reviewer":"opus","reviewer_model":"opus"}'
@@ -88,7 +88,7 @@ load 'fleet_dispatch_run_trainee'
 
 @test "trainee floor: a harness with a slot and no row it takes marks the pool dry, starved names it past DISPATCH_STARVED_MIN without tripping, and a start clears it (ar-4739, ar-5747)" {
   trainee_ready
-  export ACCT_FLEET_CAP=6 DISPATCH_RED_FLOOR=0 DISPATCH_LOW_WATER=0
+  export ACCT_FLEET_CAP=6 DISPATCH_LOW_WATER=0
   fleet_state 8
   r="$SANDBOX/repos/game"
   mkdir -p "$r/scripts"
@@ -132,7 +132,7 @@ load 'fleet_dispatch_run_trainee'
 
 @test "trainee-pool: a harness the floor passes over takes no row in the readout, so the next harness shows it (ar-7624)" {
   trainee_ready
-  export ACCT_FLEET_CAP=6 DISPATCH_RED_FLOOR=0 DISPATCH_LOW_WATER=0 DISPATCH_LANE_RUNS="$SANDBOX/runs.jsonl"
+  export ACCT_FLEET_CAP=6 DISPATCH_LOW_WATER=0 DISPATCH_LANE_RUNS="$SANDBOX/runs.jsonl"
   fleet_state 8
   harness_set '.harnesses.atrain = (.harnesses.gotrain + {source: "nim"})'
   srcs go:ok:0.1 nim:ok:0.2 codex:ok:5
@@ -156,7 +156,7 @@ load 'fleet_dispatch_run_trainee'
 
 @test "trainee floor: a harness one of whose trainee routes the upstream refuses is shut, and trainee-pool shows its source shut with that why (ar-7867)" {
   trainee_ready
-  export ACCT_FLEET_CAP=6 DISPATCH_RED_FLOOR=0 DISPATCH_LOW_WATER=0 DISPATCH_LANE_RUNS="$SANDBOX/runs.jsonl"
+  export ACCT_FLEET_CAP=6 DISPATCH_LOW_WATER=0 DISPATCH_LANE_RUNS="$SANDBOX/runs.jsonl"
   fleet_state 8
   : > "$DISPATCH_LANE_RUNS"
   row game agent tr-go "- [ ] fix(menu): the pause menu title is wrong #pts/1 #high $T <!-- id:tr-go -->"

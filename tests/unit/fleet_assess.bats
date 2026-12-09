@@ -52,7 +52,7 @@ v() { fleet_verdict "$1" 24 "$2" "$3" "$4" | cut -d' ' -f1; }
   assert_output --partial 'HOLD memory 8%'
 }
 
-# fleet-dispatch's plan load floor (assess_why 2) reads the verdict with load's mark out of reach.
+# The verdict with load's mark out of reach still names memory and temperature, each a hold on fleet-dispatch's starts.
 @test "load names the verdict first; with FLEET_HOLD_LOAD_X out of reach, memory and temperature beside it still HOLD" {
   run fleet_verdict 72 24 60 8 0
   assert_output --partial 'HOLD load 3.0x'

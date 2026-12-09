@@ -210,21 +210,6 @@ load 'common'
   assert_equal "$(outcome)" WORKED
 }
 
-# ar-1041: a start the sprint floor made earlier in the pass takes room off the queue's, so the queue's own room was under DISPATCH_PER_PASS and the message named the pace target.
-@test "a pass whose sprint floor took part of DISPATCH_PER_PASS still names DISPATCH_PER_PASS as the limit" {
-  two_items
-  agent-queue add --project app --slug fix-app-2 "fix the app again"
-  jq -nc '[{project: "game", queued: false, tasks: [{id: "sp-urg", state: "open"}]}]' > "$NOTES_FIXTURE/board.sprints"
-  agent-queue add --project game --slug sp-urg --priority urgent --tags sprint --from board:game:sp-urg "sprint, urgent" >/dev/null
-  export DISPATCH_PER_PASS=2 DISPATCH_SPRINT_FLOOR=1
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_output --partial 'started queue item sp-urg on the sprint floor'
-  assert_output --partial 'under-used: started 1, DISPATCH_PER_PASS is the limit while 2 runnable wait'
-  refute_output --partial 'under-used: started 1, the '
-  grep -q 'under-used: started 1, DISPATCH_PER_PASS is the limit, 2 runnable left' "$FLEET_DISPATCH_JOURNAL" || fail "the log records it"
-}
-
 @test "a pass's own earlier start counts against the load room too" {
   two_items
   export DISPATCH_START_LOAD="$(nproc)" DISPATCH_PER_PASS=2
@@ -355,14 +340,14 @@ load 'common'
   : > "$d/activity.log"
   # ten starts that waited 10, 20, ... 100 s, a kick that started nothing 500 s after its wake, a start older than the window, a line with no wake
   for i in 1 2 3 4 5 6 7 8 9 10; do
-    printf '[%s] outcome=WORKED kick: started queue item q%s on the red floor [wake %s item-added q%s]\n' \
+    printf '[%s] outcome=WORKED kick: started queue item q%s [wake %s item-added q%s]\n' \
       "$(date -d "@$(( now - 3600 + i * 10 ))" --iso-8601=seconds)" "$i" "$(( now - 3600 ))" "$i" >> "$d/activity.log"
   done
   printf '[%s] outcome=NOOP kick: at the pace target (5 of 3 live), starting nothing [wake %s item-added x]\n' \
     "$(date -d "@$(( now - 3000 ))" --iso-8601=seconds)" "$(( now - 3500 ))" >> "$d/activity.log"
   printf '[%s] outcome=WORKED kick: started queue item old [wake %s item-added old]\n' \
     "$(date -d "@$(( now - 9 * 86400 ))" --iso-8601=seconds)" "$(( now - 9 * 86400 - 400 ))" >> "$d/activity.log"
-  printf '[%s] outcome=WORKED started queue item nowake on the red floor\n' "$(date -d "@$(( now - 100 ))" --iso-8601=seconds)" >> "$d/activity.log"
+  printf '[%s] outcome=WORKED started queue item nowake\n' "$(date -d "@$(( now - 100 ))" --iso-8601=seconds)" >> "$d/activity.log"
   run dispatch_stats --kick 7
   assert_success
   # wakes counts distinct wake epochs in the window; coverage is the whole log's span, so its 9-day-old wake fills 7 days and not 30
@@ -394,7 +379,7 @@ load 'common'
 # a canary is a cleanup-class item (classes.json) and starts in queue order like any other.
 @test "canary: a fleet past its pace target starts no canary; with room it starts in queue order, on no floor" {
   project game beta "$SANDBOX/repos/game"
-  export ACCT_FLEET_CAP=6 DISPATCH_RED_FLOOR=0 DISPATCH_PER_PASS=3
+  export ACCT_FLEET_CAP=6 DISPATCH_PER_PASS=3
   fleet_state 8
   agent-queue add --project game --slug ca1 --priority high --from canary --tags canary "check(canary): a 2026w47" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
@@ -413,7 +398,7 @@ load 'common'
 # 2026-11-18: the weekly retro filed 149 canaries at once, and the queue counts every one of them (ar-3029).
 @test "canary top-up: a pass queues the canaries DISPATCH_CANARY_KEEP lacks as dispatch's pull; a met keep, a held dispatch and a dry run ask for none" {
   project game beta "$SANDBOX/repos/game"
-  export ACCT_FLEET_CAP=6 DISPATCH_RED_FLOOR=0 DISPATCH_PER_PASS=3 DISPATCH_CANARY_KEEP=3
+  export ACCT_FLEET_CAP=6 DISPATCH_PER_PASS=3 DISPATCH_CANARY_KEEP=3
   fleet_state 8
   stub fleet-triage "[ \"\$1\" = canary ] || exit 0; echo \"\$*\" >> '$SANDBOX/bench.calls'; echo 'canary: 2 queued for 2026w47'"
   agent-queue add --project game --slug ca1 --priority high --from canary --tags canary "check(canary): a 2026w47" >/dev/null
@@ -444,7 +429,7 @@ load 'common'
 # 2026-12-04: every pass asked for canaries no lane could queue (no source, a spent quota, the week queued), about 20s a pass for nothing (ar-7459).
 @test "canary top-up: a top-up that queued nothing is not asked again in its week for DISPATCH_CANARY_IDLE_MIN; a new week or the time passing asks again" {
   project game beta "$SANDBOX/repos/game"
-  export ACCT_FLEET_CAP=6 DISPATCH_RED_FLOOR=0 DISPATCH_PER_PASS=3 DISPATCH_CANARY_KEEP=3 DISPATCH_CANARY_IDLE_MIN=60
+  export ACCT_FLEET_CAP=6 DISPATCH_PER_PASS=3 DISPATCH_CANARY_KEEP=3 DISPATCH_CANARY_IDLE_MIN=60
   fleet_state 8
   stub fleet-triage "[ \"\$1\" = canary ] || exit 0; echo \"\$*\" >> '$SANDBOX/bench.calls'; echo 'canary: codex/sol not queued, no source'"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
