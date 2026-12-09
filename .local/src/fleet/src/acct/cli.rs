@@ -309,6 +309,18 @@ fn report_op(c: &Call) -> Result<i32, String> {
             let fleet = usage::fleet(&rows, now, usage::over_factor()?);
             print!("{}", report::textfile(&rows, &fleet));
         }
+        "room" | "room-source" => return room_op(c),
+        "check-usage" | "check-pace" | "check-underuse" => return check_op(c),
+        "cost" | "model-ids" | "gateway-snapshot" => return read_op(c),
+        _ => return route_op(c),
+    }
+    Ok(0)
+}
+
+/// The room ops: where an automatic start may go, and one source row's room.
+fn room_op(c: &Call) -> Result<i32, String> {
+    let line = |s: &str| emit(s.as_bytes());
+    match c.op.as_str() {
         "room" => {
             c.words_at_most(0)?;
             c.flags_in(&["--now", "--json"])?;
@@ -342,6 +354,14 @@ fn report_op(c: &Call) -> Result<i32, String> {
             }
             return Ok(report::room_exit(&row));
         }
+        _ => route_op(c),
+    }
+}
+
+/// The check ops: one verdict and its exit code over the usage rows.
+fn check_op(c: &Call) -> Result<i32, String> {
+    let line = |s: &str| emit(s.as_bytes());
+    match c.op.as_str() {
         "check-usage" => {
             c.words_at_most(0)?;
             c.flags_in(&[])?;
@@ -365,6 +385,14 @@ fn report_op(c: &Call) -> Result<i32, String> {
             line(&msg);
             return Ok(rc);
         }
+        _ => route_op(c),
+    }
+}
+
+/// The ops that read what a bash verb fetched: Prometheus, model ids, the gateway's lists.
+fn read_op(c: &Call) -> Result<i32, String> {
+    let line = |s: &str| emit(s.as_bytes());
+    match c.op.as_str() {
         "cost" => {
             c.words_at_most(0)?;
             c.flags_in(&[])?;

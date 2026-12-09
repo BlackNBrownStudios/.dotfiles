@@ -112,13 +112,6 @@ fn earliest(rows: &[Value], key: &str) -> Option<(Value, f64)> {
 /// account is back on pace, at this burn and with every session stopped.
 pub fn fleet_line(fleet: &Value, now: i64, allow: &str) -> String {
     let rows = fleet.at("rows").items();
-    let zero = Value::Num(0.0);
-    let burn = fleet.or("burn", &zero).f();
-    let keeps = fleet.or("keeps", &zero).f();
-    let (live, working) = (fleet.at("live"), fleet.at("working"));
-    let cost = fleet.at("working_cost").f();
-    let rate = fleet.at("rate");
-    let spare = fleet.at("spare");
     let at = |(name, t): (Value, f64)| {
         if t <= now as f64 {
             format!("{} now", name.text())
@@ -126,6 +119,33 @@ pub fn fleet_line(fleet: &Value, now: i64, allow: &str) -> String {
             format!("{} {}", name.text(), clock::local_hm(t as i64))
         }
     };
+    let mut s = fleet_burn(fleet, allow);
+    s += &match fleet.at("runs_out") {
+        Value::Null => ", lasts to the resets".to_string(),
+        t => format!(
+            ", into the reserve {} before the resets",
+            clock::local_hm(t.f() as i64)
+        ),
+    };
+    s += ", back on pace: ";
+    s += &earliest(rows, "on_pace_burn").map_or("not at this burn".into(), at);
+    if let Some(idle) = earliest(rows, "on_pace_idle") {
+        s += &format!("; if idle {}", at(idle));
+    }
+    for u in fleet.at("unread").items() {
+        s += &unread_tail(u, now);
+    }
+    s
+}
+
+/// The head of the fleet line: sessions, the burn against what the windows keep, and the allowance.
+fn fleet_burn(fleet: &Value, allow: &str) -> String {
+    let zero = Value::Num(0.0);
+    let burn = fleet.or("burn", &zero).f();
+    let keeps = fleet.or("keeps", &zero).f();
+    let (live, working) = (fleet.at("live"), fleet.at("working"));
+    let cost = fleet.at("working_cost").f();
+    let rate = fleet.at("rate");
     let mut s = format!("fleet: {} live ({} working", live.text(), working.text());
     if (cost * 10.0).round() != working.f() * 10.0 {
         s += &format!(", {} at Opus cost", num(round_to(cost, 10.0)));
@@ -143,40 +163,30 @@ pub fn fleet_line(fleet: &Value, now: i64, allow: &str) -> String {
         parts.push(format!("carries ~{} Opus", num((keeps / rate.f()).floor())));
     }
     parts.push(format!("allowance {allow}"));
-    match spare {
+    match fleet.at("spare") {
         Value::Null => {}
         v if v.f() > 0.0 => parts.push(format!("room for ~{} more", v.text())),
         _ => parts.push("no room".into()),
     }
-    s += &format!(" ({})", parts.join(", "));
-    s += &match fleet.at("runs_out") {
-        Value::Null => ", lasts to the resets".to_string(),
-        t => format!(
-            ", into the reserve {} before the resets",
-            clock::local_hm(t.f() as i64)
-        ),
-    };
-    s += ", back on pace: ";
-    s += &earliest(rows, "on_pace_burn").map_or("not at this burn".into(), at);
-    if let Some(idle) = earliest(rows, "on_pace_idle") {
-        s += &format!("; if idle {}", at(idle));
+    s + &format!(" ({})", parts.join(", "))
+}
+
+/// One unread account on the fleet line, with how long ago and its working sessions left out of the burn.
+fn unread_tail(u: &Value, now: i64) -> String {
+    let mut s = format!("; {} unread", u.at("name").text());
+    if !is_null(u.at("since")) {
+        let t = u.at("since").f();
+        let hm = clock::local_hm(t as i64);
+        let shown = if (now as f64) - t < 72000.0 { &hm[4..] } else { &hm };
+        s += &format!(" since {shown}");
     }
-    for u in fleet.at("unread").items() {
-        s += &format!("; {} unread", u.at("name").text());
-        if !is_null(u.at("since")) {
-            let t = u.at("since").f();
-            let hm = clock::local_hm(t as i64);
-            let shown = if (now as f64) - t < 72000.0 { &hm[4..] } else { &hm };
-            s += &format!(" since {shown}");
-        }
-        let w = u.at("working");
-        if w.f() > 0.0 {
-            s += &format!(
-                ", its {} working session{} not in the burn",
-                w.text(),
-                if w.f() == 1.0 { "" } else { "s" }
-            );
-        }
+    let w = u.at("working");
+    if w.f() > 0.0 {
+        s += &format!(
+            ", its {} working session{} not in the burn",
+            w.text(),
+            if w.f() == 1.0 { "" } else { "s" }
+        );
     }
     s
 }
@@ -287,38 +297,103 @@ fn labels(r: &Value) -> String {
     s
 }
 
+/// One line per account that has a value for `metric`: `metric{labels} value`.
+fn series(out: &mut String, rows: &[Value], metric: &str, f: &dyn Fn(&Value) -> Value) {
+    for r in rows {
+        let v = f(r);
+        if !is_null(&v) {
+            *out += &format!("{metric}{{{}}} {}\n", labels(r), v.text());
+        }
+    }
+}
+
+/// `metric{labels} value` for one key of each row that has it.
+fn key_series(out: &mut String, rows: &[Value], metric: &str, key: &str) {
+    series(out, rows, metric, &|r| r.at(key).clone());
+}
+
+/// The fleet sums: a line per key that is set; no burn or sustain line when no Claude account was summed.
+fn fleet_sums(out: &mut String, fleet: &Value, keys: &[(&str, &str)]) {
+    for (metric, key) in keys {
+        let v = fleet.at(key);
+        if v.truthy() {
+            *out += &format!("{metric} {}\n", v.text());
+        }
+    }
+}
+
 /// The Prometheus text of `textfile`: a series per account and metric, then the fleet sum.
 pub fn textfile(rows: &[Value], fleet: &Value) -> String {
     let mut out = String::new();
-    let mut series = |metric: &str, f: &dyn Fn(&Value) -> Value| {
-        for r in rows {
-            let v = f(r);
-            if !is_null(&v) {
-                out += &format!("{metric}{{{}}} {}\n", labels(r), v.text());
-            }
+    account_room_series(&mut out, rows);
+    for (metric, key) in [
+        ("claude_account_five_hour_percent", "five_hour"),
+        ("claude_account_five_hour_resets_timestamp_seconds", "five_hour_resets"),
+        ("claude_account_resets_timestamp_seconds", "resets"),
+        ("claude_account_run_out_timestamp_seconds", "run_out"),
+        ("claude_account_live_sessions", "live"),
+        ("claude_account_working_cost", "working_cost"),
+    ] {
+        key_series(&mut out, rows, metric, key);
+    }
+    series(&mut out, rows, "claude_account_burn_points_per_hour", &|r| {
+        if is_null(r.at("week_used")) {
+            Value::Null
+        } else {
+            r.at("burn").clone()
         }
-    };
+    });
+    for (metric, key) in [
+        ("claude_account_sustain_points_per_hour", "sustain"),
+        ("claude_account_on_pace_idle_timestamp_seconds", "on_pace_idle"),
+        ("claude_account_on_pace_burn_timestamp_seconds", "on_pace_burn"),
+    ] {
+        key_series(&mut out, rows, metric, key);
+    }
+    fleet_sums(&mut out, fleet, &[("claude_fleet_session_rate_points_per_hour", "rate")]);
+    out += &format!("claude_fleet_live_sessions {}\n", fleet.at("live").text());
+    // the allowance in force times what the pool sustains, and the sessions more it carries
+    // (spare, the pace target of dispatch), so a surface shows them without a second formula
+    fleet_sums(
+        &mut out,
+        fleet,
+        &[
+            ("claude_fleet_burn_points_per_hour", "burn"),
+            ("claude_fleet_sustain_points_per_hour", "keeps"),
+            ("claude_fleet_allowed_points_per_hour", "allowed"),
+            ("claude_fleet_spare_sessions", "spare"),
+            ("claude_fleet_run_out_timestamp_seconds", "runs_out"),
+        ],
+    );
+    key_series(&mut out, rows, "claude_account_cost_24h_usd", "usd_24h");
+    key_series(&mut out, rows, "claude_account_usd_used", "usd_used");
+    key_series(&mut out, rows, "claude_account_usd_budget", "usd_max");
+    out
+}
+
+/// The first textfile series: whether each account was read, its week, its room and each refusal.
+fn account_room_series(out: &mut String, rows: &[Value]) {
     let flag = |b: bool| Value::Num(if b { 1.0 } else { 0.0 });
-    series("claude_account_read_ok", &|r| flag(!unread(r)));
-    series("claude_account_week_used_percent", &|r| r.at("week_used").clone());
-    series("claude_account_week_gone_percent", &|r| r.at("week_gone").clone());
-    series("claude_account_room", &|r| {
+    series(out, rows, "claude_account_read_ok", &|r| flag(!unread(r)));
+    key_series(out, rows, "claude_account_week_used_percent", "week_used");
+    key_series(out, rows, "claude_account_week_gone_percent", "week_gone");
+    series(out, rows, "claude_account_room", &|r| {
         if unread(r) {
             Value::Null
         } else {
             flag(room_ok(r))
         }
     });
-    series("claude_account_room_headroom_points", &|r| {
+    series(out, rows, "claude_account_room_headroom_points", &|r| {
         r.at("room").at("headroom_points").clone()
     });
-    series("claude_account_reserve_percent", &|r| r.at("room").at("reserve").clone());
+    series(out, rows, "claude_account_reserve_percent", &|r| r.at("room").at("reserve").clone());
     // 0 for a dollar budget, which has no pace line: its burn, keeps and back-on-pace are not read
-    series("claude_account_paced", &|r| {
+    series(out, rows, "claude_account_paced", &|r| {
         flag(*r.at("paced") != Value::Bool(false))
     });
     for r in rows.iter().filter(|r| !is_null(r.at("parent"))) {
-        out += &format!(
+        *out += &format!(
             "claude_account_parent{{{},parent=\"{}\"}} 1\n",
             labels(r),
             r.at("parent").text()
@@ -331,77 +406,12 @@ pub fn textfile(rows: &[Value], fleet: &Value) -> String {
             list.push("ok".into());
         }
         for why in list {
-            out += &format!(
+            *out += &format!(
                 "claude_account_room_reason{{{},reason=\"{why}\"}} 1\n",
                 labels(r)
             );
         }
     }
-    let mut series = |metric: &str, f: &dyn Fn(&Value) -> Value| {
-        for r in rows {
-            let v = f(r);
-            if !is_null(&v) {
-                out += &format!("{metric}{{{}}} {}\n", labels(r), v.text());
-            }
-        }
-    };
-    for (metric, key) in [
-        ("claude_account_five_hour_percent", "five_hour"),
-        ("claude_account_five_hour_resets_timestamp_seconds", "five_hour_resets"),
-        ("claude_account_resets_timestamp_seconds", "resets"),
-        ("claude_account_run_out_timestamp_seconds", "run_out"),
-        ("claude_account_live_sessions", "live"),
-        ("claude_account_working_cost", "working_cost"),
-    ] {
-        series(metric, &|r| r.at(key).clone());
-    }
-    series("claude_account_burn_points_per_hour", &|r| {
-        if is_null(r.at("week_used")) {
-            Value::Null
-        } else {
-            r.at("burn").clone()
-        }
-    });
-    for (metric, key) in [
-        ("claude_account_sustain_points_per_hour", "sustain"),
-        ("claude_account_on_pace_idle_timestamp_seconds", "on_pace_idle"),
-        ("claude_account_on_pace_burn_timestamp_seconds", "on_pace_burn"),
-    ] {
-        series(metric, &|r| r.at(key).clone());
-    }
-    // the fleet sum; no burn or sustain line when no Claude account was summed
-    let mut fleet_series = |metric: &str, key: &str| {
-        let v = fleet.at(key);
-        if v.truthy() {
-            out += &format!("{metric} {}\n", v.text());
-        }
-    };
-    fleet_series("claude_fleet_session_rate_points_per_hour", "rate");
-    out += &format!("claude_fleet_live_sessions {}\n", fleet.at("live").text());
-    let mut fleet_series = |metric: &str, key: &str| {
-        let v = fleet.at(key);
-        if v.truthy() {
-            out += &format!("{metric} {}\n", v.text());
-        }
-    };
-    fleet_series("claude_fleet_burn_points_per_hour", "burn");
-    fleet_series("claude_fleet_sustain_points_per_hour", "keeps");
-    // the allowance in force times what the pool sustains, and the sessions more it carries
-    // (spare, the pace target of dispatch), so a surface shows them without a second formula
-    fleet_series("claude_fleet_allowed_points_per_hour", "allowed");
-    fleet_series("claude_fleet_spare_sessions", "spare");
-    fleet_series("claude_fleet_run_out_timestamp_seconds", "runs_out");
-    let mut series = |metric: &str, key: &str| {
-        for r in rows {
-            if !is_null(r.at(key)) {
-                out += &format!("{metric}{{{}}} {}\n", labels(r), r.at(key).text());
-            }
-        }
-    };
-    series("claude_account_cost_24h_usd", "usd_24h");
-    series("claude_account_usd_used", "usd_used");
-    series("claude_account_usd_budget", "usd_max");
-    out
 }
 
 /// The answer of `room`: where an automatic start may go.
@@ -448,19 +458,14 @@ fn why_of(r: &Value) -> String {
 /// refused while within its weekly pace (its live sessions, 5h window or max_live alone): a
 /// committed account ranks behind every paced one, so naming the closest alone hid why a mostly
 /// unused week was refused.
-pub fn pick(all: &[Value], now: i64) -> Pick {
-    let claude: Vec<Value> = all.iter().filter(|r| is_claude(r)).cloned().collect();
-    let by_rank = |rows: Vec<Value>| json::sort_by(rows, |r| r.at("rank").clone());
-    let best = by_rank(claude.iter().filter(|r| room_ok(r)).cloned().collect());
-    let known = by_rank(claude.iter().filter(|r| !unread(r)).cloned().collect());
-    let (p, c) = (best.first(), known.first());
-    let has_unread = claude.iter().any(unread);
-    let within: String = by_rank(
+/// The accounts inside their weekly pace that only a working-session or five-hour limit refuses, one clause each.
+fn within_text(claude: &[Value], closest: Option<&Value>, now: i64) -> String {
+    json::sort_by(
         claude
             .iter()
             .filter(|r| {
                 !unread(r)
-                    && Some(r.at("name")) != c.map(|c| c.at("name"))
+                    && Some(r.at("name")) != closest.map(|c| c.at("name"))
                     && !room_ok(r)
                     && reasons(r)
                         .iter()
@@ -468,6 +473,7 @@ pub fn pick(all: &[Value], now: i64) -> Pick {
             })
             .cloned()
             .collect(),
+        |r| r.at("rank").clone(),
     )
     .iter()
     .map(|r| {
@@ -482,7 +488,17 @@ pub fn pick(all: &[Value], now: i64) -> Pick {
             why_of(r)
         )
     })
-    .collect();
+    .collect()
+}
+
+pub fn pick(all: &[Value], now: i64) -> Pick {
+    let claude: Vec<Value> = all.iter().filter(|r| is_claude(r)).cloned().collect();
+    let by_rank = |rows: Vec<Value>| json::sort_by(rows, |r| r.at("rank").clone());
+    let best = by_rank(claude.iter().filter(|r| room_ok(r)).cloned().collect());
+    let known = by_rank(claude.iter().filter(|r| !unread(r)).cloned().collect());
+    let (p, c) = (best.first(), known.first());
+    let has_unread = claude.iter().any(unread);
+    let within = within_text(&claude, c, now);
     let (name, dir, line) = match p {
         Some(p) => (
             p.at("name").text(),
@@ -547,41 +563,35 @@ pub fn room_json(all: &[Value], pick: &Pick, now: i64, over: f64) -> Value {
     } else {
         Value::Null
     };
+    let rows_of = |claude: bool, keys: &[&str]| {
+        Value::Arr(
+            all.iter()
+                .filter(|r| is_claude(r) == claude)
+                .map(|r| pick_of(r, keys))
+                .collect(),
+        )
+    };
     Value::obj(vec![
         ("pick", text(&pick.name)),
         ("why", text(&pick.why)),
         (
             "accounts",
-            Value::Arr(
-                all.iter()
-                    .filter(|r| is_claude(r))
-                    .map(|r| {
-                        pick_of(
-                            r,
-                            &[
-                                "name", "dir", "state", "rank", "live", "week_used", "week_gone",
-                                "five_hour", "room",
-                            ],
-                        )
-                    })
-                    .collect(),
+            rows_of(
+                true,
+                &[
+                    "name", "dir", "state", "rank", "live", "week_used", "week_gone", "five_hour",
+                    "room",
+                ],
             ),
         ),
         (
             "sources",
-            Value::Arr(
-                all.iter()
-                    .filter(|r| !is_claude(r))
-                    .map(|r| {
-                        pick_of(
-                            r,
-                            &[
-                                "name", "kind", "state", "rank", "live", "max_live",
-                                "max_live_basis", "alert", "week_used", "week_gone", "room",
-                            ],
-                        )
-                    })
-                    .collect(),
+            rows_of(
+                false,
+                &[
+                    "name", "kind", "state", "rank", "live", "max_live", "max_live_basis", "alert",
+                    "week_used", "week_gone", "room",
+                ],
             ),
         ),
         (
@@ -865,6 +875,42 @@ fn merged(head: Vec<(&str, Value)>, rest: Vec<(&str, Value)>) -> Value {
     o
 }
 
+/// One team of the gateway snapshot: its alias, id, budget and the metadata the fleet keeps on it.
+fn team_row(t: &Value) -> Value {
+    let rest = [
+        budget(t),
+        vec![
+            ("priority", t.at("metadata").at("priority").clone()),
+            ("note", t.at("metadata").at("note").clone()),
+        ],
+    ]
+    .concat();
+    merged(
+        vec![("alias", t.at("team_alias").clone()), ("id", t.at("team_id").clone())],
+        rest,
+    )
+}
+
+/// One key of the gateway snapshot: its alias, its team's alias, budget, models and metadata.
+fn key_row(k: &Value, alias: &Value) -> Value {
+    let team = match k.or("team_id", &Value::Str(String::new())) {
+        Value::Str(s) => alias.at(s).clone(),
+        _ => Value::Null,
+    };
+    let models = k.or("models", &Value::Arr(Vec::new())).clone();
+    let rest = [
+        budget(k),
+        vec![
+            ("models", models),
+            ("consumer", k.at("metadata").at("consumer").clone()),
+            ("priority", k.at("metadata").at("priority").clone()),
+            ("note", k.at("metadata").at("note").clone()),
+        ],
+    ]
+    .concat();
+    merged(vec![("alias", k.at("key_alias").clone()), ("team", team)], rest)
+}
+
 /// `gateway`: who spends on the gateway, as one JSON snapshot. Only named fields are copied, so a
 /// key's secret and token hash never reach it. One page of 100 keys covers the gateway many times
 /// over; a second page is refused rather than show a Consumers table with keys missing.
@@ -894,48 +940,13 @@ pub fn gateway_snapshot(
         let id = t.at("team_id").as_str().ok_or(Refused::NotJson)?;
         alias.put(id, t.at("team_alias").clone());
     }
-    let team_rows = list
-        .iter()
-        .map(|t| {
-            let rest = [
-                budget(t),
-                vec![
-                    ("priority", t.at("metadata").at("priority").clone()),
-                    ("note", t.at("metadata").at("note").clone()),
-                ],
-            ]
-            .concat();
-            merged(
-                vec![("alias", t.at("team_alias").clone()), ("id", t.at("team_id").clone())],
-                rest,
-            )
-        })
-        .collect();
+    let team_rows = list.iter().map(team_row).collect();
     let key_rows = keys
         .at("keys")
         .items()
         .iter()
         .filter(|k| matches!(k, Value::Obj(_)))
-        .map(|k| {
-            let team = match k.or("team_id", &Value::Str(String::new())) {
-                Value::Str(s) => alias.at(s).clone(),
-                _ => Value::Null,
-            };
-            let models = match k.or("models", &Value::Arr(Vec::new())) {
-                v => v.clone(),
-            };
-            let rest = [
-                budget(k),
-                vec![
-                    ("models", models),
-                    ("consumer", k.at("metadata").at("consumer").clone()),
-                    ("priority", k.at("metadata").at("priority").clone()),
-                    ("note", k.at("metadata").at("note").clone()),
-                ],
-            ]
-            .concat();
-            merged(vec![("alias", k.at("key_alias").clone()), ("team", team)], rest)
-        })
+        .map(|k| key_row(k, &alias))
         .collect();
     Ok(Value::obj(vec![
         ("at", Value::Num(at)),
