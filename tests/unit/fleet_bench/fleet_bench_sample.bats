@@ -39,7 +39,7 @@ load 'common'
   assert_output --partial FAILED
 }
 
-@test "sample reads the session rows from the state document, and a stale or missing one fails naming fleet-state.timer" {
+@test "sample reads the session rows from the state document; a stale or missing one is a NOOP naming fleet-state.timer, a conf fault FAILED" {
   unset BENCH_SESSIONS_CMD
   export FLEET_STATE_FILE="$SANDBOX/state.json" FLEET_STATE_CONF="$SANDBOX/state.conf"
   echo FLEET_STATE_STALE_SECS=300 > "$FLEET_STATE_CONF"
@@ -47,22 +47,33 @@ load 'common'
   run sample_at 300
   assert_success
   assert_equal "$(jq -r '[.session_id, .held, .epoch] | @tsv' "$FLEET_BENCH_DIR/progress.jsonl")" "$(printf 'a	true	%s' $((T0 + 300)))"
-  # one second past the bound: no rows are written, and the stale age and the timer are named
+  # one second past the bound: no rows are written, the stale age and the timer are named, and the
+  # run is NOOP, not FAILED: the stale document is fleet-state-fresh's red, not fleet-bench's (ar-8348)
   run sample_at 301
-  assert_failure
+  assert_success
   assert_output --partial "the state document is 5m old: check fleet-state.timer"
+  assert_output --partial "no progress line this sample: the state document is stale, which fleet-state-fresh watches"
+  refute_output --partial "unreadable"
   assert_equal "$(wc -l < "$FLEET_BENCH_DIR/progress.jsonl")" 1
   run outcome
-  assert_output --partial FAILED
-  # a conf without the number reads every document stale and names the conf
+  assert_output --partial NOOP
+  refute_output --partial FAILED
+  # a missing document is the writer's fault too
+  mv "$FLEET_STATE_FILE" "$FLEET_STATE_FILE.kept"
+  run sample_at 0
+  assert_success
+  assert_output --partial "no state document at $FLEET_STATE_FILE"
+  run outcome
+  assert_output --partial NOOP
+  mv "$FLEET_STATE_FILE.kept" "$FLEET_STATE_FILE"
+  # a conf without the number is the reader's own fault: it names the conf and fails
   echo '# no number' > "$FLEET_STATE_CONF"
   run sample_at 300
   assert_failure
   assert_output --partial "FLEET_STATE_STALE_SECS is not set to a number in $FLEET_STATE_CONF"
-  rm "$FLEET_STATE_FILE"
-  run sample_at 0
-  assert_failure
-  assert_output --partial "no state document at $FLEET_STATE_FILE"
+  assert_output --partial "the session rows are unreadable"
+  run outcome
+  assert_output --partial FAILED
 }
 
 @test "no live session is NOOP" {

@@ -7,10 +7,13 @@
 # window_stats counts its STALLED minutes as HELD, not as the fleet's stall (ar-5151: the 11-23 Stalled
 # row named dotfiles-agent-14, labelled manual by the human, at 23.7h). A row a failed source fed
 # (fleet-sessions `blind`) is sampled blind: true and counted BLIND, not STALLED (ar-5878).
+# Exit 2 passes on fleet_state_rows' "the document is stale or missing"; any other failure is 1.
 sample_rows() {
-  local t="$1" kept
+  local t="$1" kept doc
   kept="$(grep -v '^#' "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/kept.jq")" || return 1
-  $BENCH_SESSIONS_CMD "$STATE_FILE" "$t" | jq -c --argjson t "$t" "$JQ_LIB$kept"'
+  doc="$($BENCH_SESSIONS_CMD "$STATE_FILE" "$t")" || { [ $? = 2 ] && return 2; return 1; }
+  # bounded: t is one epoch; the rows go on stdin
+  printf '%s\n' "$doc" | jq -c --argjson t "$t" "$JQ_LIB$kept"'
     select(type == "object" and (.session_id // "") != "" and (.bucket | IN("NIGHTLY", "CHECKOUT", "SHARED") | not))
     | {epoch: $t, at: ($t | iso), session_id, target, project, bucket,
        phases_done, phases_total, next_phase, finished: (.finished // false), idle_min, active_min,
@@ -80,21 +83,32 @@ new_scores() {
 }
 
 cmd_sample() {
-  local t rows est sc rows_ok=1
+  local t rows est sc rows_rc=0
   mkdir -p "$DIR"
   exec 9>"$DIR/.lock"
   flock -n 9 || { say "another sample is running"; return 0; }
   t=$(now)
-  # Unreadable rows (a stale state document) write no progress line; the steps that need none still run.
-  rows=$(sample_rows "$t") || { rows_ok=0; rows=""; say "the session rows are unreadable; no progress line written"; }
+  # No rows write no progress line; the steps that need none still run. A stale or missing state document
+  # (rc 2) is the writer's fault, which the fleet-state-fresh watch owns, so this sample is skipped as NOOP
+  # (a gap past BENCH_GAP_CAP_MIN counts as an outage); a row read that fails otherwise is ours, FAILED.
+  # Why: razer's ticks timing out at 5m filed #high fleet-bench reds for fleet-state's fault (ar-8348).
+  rows=$(sample_rows "$t") || { rows_rc=$?; rows=""; }
+  case $rows_rc in
+    0) ;;
+    2) say "no progress line this sample: the state document is stale, which fleet-state-fresh watches" ;;
+    *) say "the session rows are unreadable; no progress line written" ;;
+  esac
   if [ -z "$rows" ]; then
-    [ "$rows_ok" = 0 ] || say "no live session"
+    [ "$rows_rc" != 0 ] || say "no live session"
     publish_window "$t"
     findings_run "$t"
     epics_step "$t"
     fleet_cost_step
-    [ "$rows_ok" = 1 ] || { report_outcome FAILED "the session rows are unreadable"; return 1; }
-    report_outcome NOOP "no live session"
+    case $rows_rc in
+      0) report_outcome NOOP "no live session" ;;
+      2) report_outcome NOOP "the state document is stale (fleet-state-fresh)" ;;
+      *) report_outcome FAILED "the session rows are unreadable"; return 1 ;;
+    esac
     return 0
   fi
   progress_append "$rows"
