@@ -549,7 +549,7 @@ scorecard_with_data() {
   } > "$BENCH_LANE_LOG"
   printf '#!/usr/bin/env bash\necho %s\n' "'{\"rows\":9,\"eligible\":0,\"floor\":{\"state\":\"shut\",\"why\":\"k3s nodes red, and the gateway is not ready\"},\"refused\":[{\"count\":4,\"why\":\"it carries no #pts/N\"}]}'" > "$SANDBOX/bin/pool-stub"
   chmod +x "$SANDBOX/bin/pool-stub"
-  export BENCH_TRAINEE_CMD=pool-stub
+  export BENCH_TRAINEE_CMD=pool-stub BENCH_PROMOTE_CMD=true   # model-lane score --dry gives no trainee line
   rowj 'phases_done: 1' > "$SNAP"; sample_at 0
   BENCH_NOW=$T0 "$SUBJECT" scorecard
   run sed -n '/^## Trainee/,/^## Sources/p' "$BENCH_SCORECARD_DIR/latest.md"
@@ -558,9 +558,56 @@ scorecard_with_data() {
   assert_output --partial '| opencode:glm | 2 | 1 | 1 | 1 | 0 | 1 |'
   assert_output --partial '| ocfree:beam | 1 | 0 | 0 | 0 | 0 | 0 |'
   refute_output --partial 'opus'
+  assert_output --partial '- Nearest to promotion: no trainee pair waits on a promotion bar'
   # a pool the dispatcher cannot read says so, and the pair table still prints
   BENCH_TRAINEE_CMD=false BENCH_NOW=$T0 "$SUBJECT" scorecard
   run sed -n '/^## Trainee/,/^## Sources/p' "$BENCH_SCORECARD_DIR/latest.md"
   assert_output --partial '- Pool and floor: ? (fleet-dispatch trainee-pool unreadable)'
   assert_output --partial '| opencode:glm | 2 | 1 | 1 | 1 | 0 | 1 |'
+}
+
+@test "scorecard: the Trainee section names the bars that hold the pair nearest to promotion" {
+  kpi_setup; kpi_fixture
+  export BENCH_SCORECARD_DIR="$HOME/lab/bench"
+  cat > "$SANDBOX/bin/promote-stub" <<'STUB'
+#!/usr/bin/env bash
+cat <<'OUT'
+opus feat/- claude:sonnet: stays: landed 1 < 5
+trainee nim:nemotron: 63 runs, 14 approved, 22 rejected, 3 failed, 24 unrated; latest rejects: a / b
+trainee chore/s nim:nemotron: stays: landed 0 < 5; rated 2 < 10; CI runs on its PRs 0 < 10
+trainee fix/s nim:nemotron: stays: bad rate 0.462 > claude 0.074; CI runs on its PRs 6 < 10
+trainee feat/s agy:hydrogen: stays: landed 1 < 5; landed rate 1 (low end 0.21) < claude 0.81 (low end 0.60) - 0.05; rated 2 < 10
+trainee fix/m nim:nemotron: promoted 2026-12-01T00:00:00+00:00
+trainee opencode-go:glm: stays: no classed trainee work yet
+OUT
+STUB
+  chmod +x "$SANDBOX/bin/promote-stub"
+  export BENCH_PROMOTE_CMD=promote-stub
+  rowj 'phases_done: 1' > "$SNAP"; sample_at 0
+  BENCH_NOW=$T0 "$SUBJECT" scorecard
+  run sed -n '/^## Trainee/,/^## Sources/p' "$BENCH_SCORECARD_DIR/latest.md"
+  assert_output --partial '- Nearest to promotion: nim:nemotron fix/s, held by: bad rate 0.462 > claude 0.074; CI runs on its PRs 6 < 10'
+  # a pair that clears every bar is the nearest, and the line says the next score promotes it
+  printf '#!/usr/bin/env bash\necho "trainee fix/s nim:nemotron: would promote (all bars clear)"\necho "trainee feat/s agy:hydrogen: stays: landed 1 < 5"\n' > "$SANDBOX/bin/promote-stub"
+  BENCH_NOW=$T0 "$SUBJECT" scorecard
+  run sed -n '/^## Trainee/,/^## Sources/p' "$BENCH_SCORECARD_DIR/latest.md"
+  assert_output --partial '- Nearest to promotion: nim:nemotron fix/s clears every bar, so the next `model-lane score` promotes it'
+  # a harness refusal is no bar: a pair failing two bars is nearer than a refused pair
+  printf '#!/usr/bin/env bash\necho "trainee fix/s ocfree:x: stays: ocfree reports no end_reason (harnesses.json), so its ends cannot be told"\necho "trainee feat/s agy:hydrogen: stays: landed 1 < 5; rated 2 < 10"\n' > "$SANDBOX/bin/promote-stub"
+  BENCH_NOW=$T0 "$SUBJECT" scorecard
+  run sed -n '/^## Trainee/,/^## Sources/p' "$BENCH_SCORECARD_DIR/latest.md"
+  assert_output --partial '- Nearest to promotion: agy:hydrogen feat/s, held by: landed 1 < 5; rated 2 < 10'
+  printf '#!/usr/bin/env bash\necho "trainee fix/s ocfree:x: stays: ocfree reports no end_reason (harnesses.json), so its ends cannot be told"\n' > "$SANDBOX/bin/promote-stub"
+  BENCH_NOW=$T0 "$SUBJECT" scorecard
+  run sed -n '/^## Trainee/,/^## Sources/p' "$BENCH_SCORECARD_DIR/latest.md"
+  assert_output --partial '- Nearest to promotion: none; every pair with classed work is refused (ocfree:x: ocfree reports no end_reason'
+  # verdict lines in a shape the parser does not know read ?, never "no pair"
+  printf '#!/usr/bin/env bash\necho "trainee fix agy:hydrogen: stays: landed 1 < 5"\necho "trainee agy:hydrogen: stays: no classed trainee work yet"\n' > "$SANDBOX/bin/promote-stub"
+  BENCH_NOW=$T0 "$SUBJECT" scorecard
+  run sed -n '/^## Trainee/,/^## Sources/p' "$BENCH_SCORECARD_DIR/latest.md"
+  assert_output --partial '- Nearest to promotion: ? (model-lane score --dry trainee lines unreadable)'
+  # a verdict model-lane cannot give says so
+  BENCH_PROMOTE_CMD=false BENCH_NOW=$T0 "$SUBJECT" scorecard
+  run sed -n '/^## Trainee/,/^## Sources/p' "$BENCH_SCORECARD_DIR/latest.md"
+  assert_output --partial '- Nearest to promotion: ? (model-lane score --dry unreadable)'
 }

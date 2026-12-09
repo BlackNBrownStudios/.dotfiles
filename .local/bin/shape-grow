@@ -7,7 +7,7 @@ Usage: shape-grow [-C <dir>] [--body <file>] [--conf <file>] <base> <head>
        shape-grow --coupling [-C <dir>] [<ref>]
 
 Grow: for each Python, shell or Rust file the change touches, measures every function at <base> and
-at <head> and prints `path:line name base->head` for each one that is over its cap at <head> and
+at <head> (a shell function's `# bounded: <why>` marker lines, the argjson lint's, are not counted) and prints `path:line name base->head` for each one that is over its cap at <head> and
 longer than at <base> (a new function counts from 0, one moved from another file from its old
 length). The cap is LIMIT, unless the repo's SIZE_CONF at <base> gives the path one. That conf also
 caps whole files: a code file (those three languages, TypeScript, JavaScript or C#, or a .bats file, length only) over its
@@ -120,6 +120,9 @@ CONST = {
     'rs': re.compile(r'^(?:pub(?:\([^)]*\))?\s+)?(?:const|static)\s+([A-Z][A-Z0-9_]{2,})\s*:[^=]+=\s*(.+?);?$'),
 }
 SPLIT_BLOCK = '# >>> fleet-split'
+# A `# bounded: <why>` line is the argjson lint's marker (tests/lint-argjson.py): it is no code, so it
+# does not make a shell function longer.
+BOUNDED_MARK = re.compile(r'\s*#\s*bounded:\s*\S')
 TRIVIAL_VALUES = {'""', "''", 'true', 'false', 'True', 'False', 'None', '()', '[]', '{}'}
 
 # Lines a block copy does not count: comments, imports, and lines with no content of their own.
@@ -248,7 +251,10 @@ def indent_funcs(text, pattern, lang):
         close = re.compile('^' + re.escape(indent) + r'\}')
         for k in range(i + 1, len(lines)):
             if close.match(lines[k]):
-                out.append((name, i + 1, k - i + 1, top))
+                length = k - i + 1
+                if lang == 'sh':
+                    length -= sum(1 for row in lines[i:k] if BOUNDED_MARK.match(row))
+                out.append((name, i + 1, length, top))
                 break
             nxt = pattern.match(lines[k])
             if nxt and len(nxt.group(1)) <= len(indent):

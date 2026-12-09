@@ -682,11 +682,33 @@ stale_pin() { git merge -q --no-edit main && git add sub && git commit -q -m 'st
   assert_output --partial "which does not contain origin/main's ${C2:0:8}"
 }
 
-@test "pin: a moved pin with no submodule checkout to compare it in is refused, naming the init" {
+@test "pin: a moved pin with no submodule checkout to compare it in is refused, naming the init, and the checkout is left as it was" {
   sub_fixture
   stale_pin
   git submodule deinit -q -f sub
   run pins_back
+  assert_failure 1
+  assert_output --partial "its checkout cannot compare them (git submodule update --init -- sub)"
+  [ ! -e sub/.git ]
+}
+
+@test "pin: in agent-land's own clone an uninitialised submodule is initialised, then compared (ar-8499)" {
+  sub_fixture
+  stale_pin
+  git submodule deinit -q -f sub
+  clone_dir=$SANDBOX/clone run pins_back
+  assert_failure 1
+  assert_output --partial "pin failed: sub pins ${C1:0:8}, an ancestor of origin/main's ${C2:0:8}"
+  [ -e sub/.git ]
+}
+
+@test "pin: in agent-land's own clone a submodule that cannot be initialised is refused, naming the init" {
+  sub_fixture
+  stale_pin
+  git submodule deinit -q -f sub
+  rm -rf .git/modules/sub
+  sed -i "s#url = .*#url = $SANDBOX/missing.git#" .gitmodules
+  clone_dir=$SANDBOX/clone run pins_back
   assert_failure 1
   assert_output --partial "its checkout cannot compare them (git submodule update --init -- sub)"
 }
@@ -837,4 +859,37 @@ hand_plan_fixture() {
   "$SANDBOX/bin/agent-queue" set hand "plan=$PLAN" >/dev/null
   run "$LAND" 42 --item hand --dry-run
   refute_output --partial 'approved plan for'
+}
+
+@test "a plan or taken row notes refuses for open children is un-started, not left started or failed (ar-8343)" {
+  printf '%s\n' '# plan' 'rows: ar-9' '' '## Phases' '' '- [ ] 1. only' >"$PLAN"
+  jq -n '{rows: [{profile: "personal", project: "agent-runtime", lane: "agent", id: "ar-9", state: "doing"}]}' >"$NOTES_FIXTURE/board.json"
+  mv "$SANDBOX/bin/notes" "$SANDBOX/notes.ok"
+  printf '#!/usr/bin/env bash\ncase "$*" in *" done ar-9 "*) printf "notes %%s\\n" "$*" >>"$NOTES_FIXTURE/calls.log"; echo "ar-9 has 2 open child row(s) (ar-10 ar-11); a parent is not closed over open children" >&2; exit 1 ;; esac\nexec bash "$REPO_ROOT/tests/helpers/stubs/notes" "$@"\n' >"$SANDBOX/bin/notes"
+  chmod +x "$SANDBOX/bin/notes"
+  run "$LAND" 42 --item ship --plan "$PLAN" --phase "1. only"
+  mv "$SANDBOX/notes.ok" "$SANDBOX/bin/notes"
+  assert_success
+  assert_line 'ship: board row ar-9 un-started, it closes with its open children (ar-10 ar-11)'
+  refute_output --partial 'rows: ar-9 not closed'
+  assert_line --index -1 'landed #42'
+  run grep -E ' (done|unstart) ar-9' "$LOG"
+  assert_output - <<'EOF2'
+notes --profile personal ptask agent-runtime --agent done ar-9 --proof pr:o/r#42 commit:fedcba987654
+notes --profile personal ptask agent-runtime --agent unstart ar-9
+EOF2
+}
+
+@test "a close notes refuses for another reason is still a line with the command, never an un-start (ar-8343)" {
+  printf '%s\n' '# plan' 'rows: ar-9' '' '## Phases' '' '- [ ] 1. only' >"$PLAN"
+  jq -n '{rows: [{profile: "personal", project: "agent-runtime", lane: "agent", id: "ar-9", state: "doing"}]}' >"$NOTES_FIXTURE/board.json"
+  mv "$SANDBOX/bin/notes" "$SANDBOX/notes.ok"
+  printf '#!/usr/bin/env bash\ncase "$*" in *" done ar-9 "*) echo "board locked" >&2; exit 1 ;; esac\nexec bash "$REPO_ROOT/tests/helpers/stubs/notes" "$@"\n' >"$SANDBOX/bin/notes"
+  chmod +x "$SANDBOX/bin/notes"
+  run "$LAND" 42 --item ship --plan "$PLAN" --phase "1. only"
+  mv "$SANDBOX/notes.ok" "$SANDBOX/bin/notes"
+  assert_success
+  assert_line 'rows: ar-9 not closed (board locked): notes --profile personal ptask agent-runtime --agent done ar-9 --proof pr:o/r#42'
+  run grep -c ' unstart ' "$LOG"
+  assert_output 0
 }

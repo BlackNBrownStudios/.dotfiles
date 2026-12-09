@@ -73,8 +73,8 @@ pub enum Record {
     Daily,
     /// One open task row of today's `## Focus`.
     Focus,
-    /// The intake: the outbox, the project inboxes, the daily cap and the inbox-* runners. One per
-    /// fleet, so no target.
+    /// The intake: the outbox, the project inboxes, the admission queue and the inbox-* runners.
+    /// One per fleet, so no target.
     Intake,
 }
 

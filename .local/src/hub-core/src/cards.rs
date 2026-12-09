@@ -12,6 +12,7 @@ use crate::links::Link;
 use crate::reading::NO_DATA;
 
 mod cap;
+mod ci_unread;
 mod flow_card;
 mod health;
 mod need_card;
@@ -217,7 +218,7 @@ fn opens(id: &str) -> &str {
         "red" => "ci",
         "done" | "queue" => "flow",
         "health" => "infra",
-        // The paper accounts have no tab of their own: the Agents site's root.
+        // The paper accounts have no tab of their own: the widget's tap opens the Agents root.
         "trader" => "agents",
         tab => tab,
     }
@@ -801,7 +802,8 @@ pub fn ci(i: &crate::infra::Infra) -> Card {
     const COUNTED: &str = "CI running is the jobs on a runner now, Queued the jobs waiting and \
          Runners up the runners up of the roster, all from the CI glance; No runner is the \
          queued jobs no online runner can take and Stuck the runs Alerts lists; only a runner \
-         down, a job with no runner or a stuck run turns the card red";
+         down, a job with no runner or a stuck run turns the card red, and a failed GitHub read shows \
+         NOT READ in amber in place of the counts";
     if !i.ok {
         return Card::failed(
             "ci",
@@ -832,8 +834,7 @@ pub fn ci(i: &crate::infra::Infra) -> Card {
     if down.len() + runs.len() + i.ci.red.len() > 0 {
         c.level = Level::Red;
     }
-    c.big = g.busy.to_string();
-    c.unit = "CI running".into();
+    c = ci_unread::headline(c, g);
     let red =
         i.ci.red
             .iter()
@@ -854,7 +855,7 @@ pub fn ci(i: &crate::infra::Infra) -> Card {
             None,
         )
     });
-    let oldest = g.next.first().map(|q| {
+    let oldest = g.next.first().filter(|_| g.unread.is_none()).map(|q| {
         row(
             format!("{} {}", q.repo, q.job).trim().to_string(),
             format!("oldest queued, {} x{}", agent_core::fmt::age(q.wait), q.n),
@@ -1327,7 +1328,7 @@ pub const ORDER: &[&str] = &[
 /// The Overview section each card sits in, a site id from `layout::SITES` (the Overview shows each
 /// site's headline cards as that site's section, linking down to it). One row per `ORDER` card,
 /// so a section is a filter of the one order and never a second list; the hostnames stay in
-/// home-config `config/sites.yaml`.
+/// home-config `config/sites.yaml`. A `WIDGET_ONLY` card has no row.
 pub const SECTION: &[(&str, &str)] = &[
     ("needs", "work"),
     ("red", "ops"),
@@ -1340,11 +1341,15 @@ pub const SECTION: &[(&str, &str)] = &[
     ("done", "agents"),
     ("alerts", "ops"),
     ("costs", "agents"),
-    ("trader", "agents"),
     ("releases", "ops"),
     ("schedules", "ops"),
     ("projects", "work"),
 ];
+
+/// The `ORDER` cards only the phone widget draws (`?cards=`), on no site page and not on the
+/// Overview: the trader's paper P&L is a trading fact with no site of its own, and ar-7320 P4
+/// took the sales and P&L figure off the Overview.
+pub const WIDGET_ONLY: &[&str] = &["trader"];
 
 /// The Overview section `card` sits in, or none for an id no card has.
 pub fn section(card: &str) -> Option<&'static str> {
