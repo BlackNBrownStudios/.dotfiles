@@ -373,6 +373,28 @@ mod tests {
     }
 
     #[test]
+    fn local_hm_names_the_weekday_and_the_minute() {
+        // seven noons in a row name the seven weekdays in order, in any zone
+        let days: Vec<String> = (0..7)
+            .map(|d| local_hm(1_796_731_200 + d * 86_400))
+            .collect();
+        let names: Vec<&str> = days.iter().map(|s| &s[..3]).collect();
+        let at = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+            .iter()
+            .position(|d| *d == names[0])
+            .unwrap();
+        for (k, n) in names.iter().enumerate() {
+            assert_eq!(
+                *n,
+                ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][(at + k) % 7]
+            );
+        }
+        assert!(days
+            .iter()
+            .all(|s| s.len() == 9 && &s[3..4] == " " && &s[6..7] == ":"));
+    }
+
+    #[test]
     fn days_count_as_timegm_does() {
         assert_eq!(day_num("1970-01-01"), Some(0));
         assert_eq!(day_num("2000-03-01"), Some(11_017));
