@@ -227,8 +227,7 @@ file_story() {
     4) if [ -n "$keep" ]; then printf 'inbox\n'
        elif [ -n "${5:-}" ]; then echo "agent-queue: no story row filed on $project: a session's want goes to the outbox for triage, so the item has no row" >&2
        else echo "agent-queue: no story row filed on $project: new work from a session or runner goes to the outbox for triage, so the item has no row" >&2; fi
-       [ -n "$keep" ] || printf 'intake\n'
-       return 0 ;;
+       [ -n "$keep" ] || printf 'intake\n'; return 0 ;;
     0) [ -n "$id" ] || { echo "agent-queue: story row on $project has no id, not linked: ${out##*$'\n'}" >&2; return 0; }
        [ -n "$keep" ] || notes --profile "$lab" ptask "$project" --agent start "$id" >/dev/null 2>&1 ||
          echo "agent-queue: story row $id on $project could not be started" >&2 ;;
@@ -1027,6 +1026,15 @@ backfill_matches() {
     jq -j -n --slurpfile i "$1/items" --slurpfile b "$1/board" '$i[0] as $items | $b[0] as $board | '"$BRIEF_JQ" >"$1/matches"
 }
 
+# backfill_unfiled <slug> <file_story's first field>: backfill-briefs filed no row for <slug>. One that went to the
+# outbox (file_story's `intake`) is intake's to decide, as for an add (add_story), so the item records intake:; else
+# the filing failed. Counts in cmd_backfill_briefs' intake and failed (bash scope is dynamic).
+backfill_unfiled() {
+  if [ "$2" != intake ]; then failed=$((failed + 1)); echo "agent-queue: $1: no story row filed" >&2
+  elif "$0" set "$1" intake="$(now_utc)" </dev/null >/dev/null; then intake=$((intake + 1))
+  else failed=$((failed + 1)); echo "agent-queue: $1: its row went to the outbox but intake: was not set; agent-queue set $1 intake=<now>" >&2; fi
+}
+
 cmd_backfill_briefs() {
   local dry="" check="" tmp kind key prof proj text slug stamp brief prio f title lab code srow
   local n=0 filed=0 failed=0 bare=0 none=0 nob=0 intake=0
@@ -1075,13 +1083,7 @@ cmd_backfill_briefs() {
       if [ -n "$dry" ]; then echo "$slug: no row; would file one on the $proj board with its brief"; filed=$((filed + 1)); continue; fi
       # file_story writes the brief with the row, less a first line that is the title.
       IFS=$'\t' read -r proj prof srow < <(AQ_STORY_OWED=1 file_story "$proj" "$title" "$prio" "" "" "$brief" "" "" "" "$slug" </dev/null)
-      # The row went to the outbox: intake decides it, as for an add (add_story's intake:).
-      if [ "$proj" = intake ] && [ -z "$srow" ]; then
-        if "$0" set "$slug" intake="$(now_utc)" </dev/null >/dev/null; then intake=$((intake + 1))
-        else failed=$((failed + 1)); echo "agent-queue: $slug: its row went to the outbox but intake: was not set; agent-queue set $slug intake=$(now_utc)" >&2; fi
-        continue
-      fi
-      [ -n "$srow" ] || { failed=$((failed + 1)); echo "agent-queue: $slug: no story row filed" >&2; continue; }
+      [ -n "$srow" ] || { backfill_unfiled "$slug" "$proj"; continue; }
       if "$0" set "$slug" row="$proj:$srow" lane=agent profile="$prof" </dev/null >/dev/null; then filed=$((filed + 1))
       else failed=$((failed + 1)); echo "agent-queue: $slug: row $proj:$srow filed but not linked; link it with agent-queue set $slug row=$proj:$srow" >&2; fi ;;
     esac
