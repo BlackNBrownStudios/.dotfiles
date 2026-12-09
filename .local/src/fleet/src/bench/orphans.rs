@@ -38,7 +38,7 @@ pub fn row_last(ingest: &Path, actions: &[&str]) -> String {
         let k = format!("{}:{}", from.text(), id.text());
         match last.iter_mut().find(|(x, _)| *x == k) {
             Some(slot) => slot.1 = slot.1.max(t),
-            None => last.push((k, t)),
+            None => last.push((k, t.max(0))),
         }
     }
     Value::Obj(
@@ -196,6 +196,17 @@ mod tests {
             row_last(&f, &["added", "reopened"]),
             r#"{"p:a-1":50,"p:a-2":60,"q:7":120}"#,
         );
+    }
+
+    #[test]
+    fn row_last_floors_an_epoch_before_1970_at_zero() {
+        let s = Scratch::new("row-last-floor");
+        let f = s.0.join("ingest.jsonl");
+        write(
+            &f,
+            "{\"action\":\"reopened\",\"from\":\"p\",\"id\":\"old\",\"ts\":\"1969-12-31T23:59:00Z\"}\n",
+        );
+        assert_eq!(row_last(&f, &["reopened"]), r#"{"p:old":0}"#);
     }
 
     #[test]

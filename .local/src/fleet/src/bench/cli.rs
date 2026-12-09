@@ -385,6 +385,9 @@ fn orphan_cmd(c: &Call) -> Result<(), Fail> {
     )?;
     let rows = json::parse(need(c, "--rows")?)
         .ok_or_else(|| "orphan-held: --rows is a JSON array".to_string())?;
+    if !matches!(rows, json::Value::Arr(_)) {
+        return Err("orphan-held: --rows is a JSON array".to_string().into());
+    }
     let rows: Option<Vec<String>> = rows
         .items()
         .iter()

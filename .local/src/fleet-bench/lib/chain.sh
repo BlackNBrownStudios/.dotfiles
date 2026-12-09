@@ -82,7 +82,7 @@ oldest_requested() {
 # chain_notes <now> <chain json>: the lines under the chain table that say which rows sit behind
 # its numbers, the lead time's raw value while its trust KPIs hold it at ? among them
 chain_notes() {
-  local t=$1 d held orphans behind projects args=()
+  local t=$1 d held orphans behind projects rc args=()
   d=$(mktemp -d "${BENCH_READ_CACHE:-${TMPDIR:-/tmp}}/notes.XXXXXX") || return 1
   bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -rs "$JQ_LIB"'
     map(ownerless | .slug) | select(. != []) | "ownerless_running: \(join(", "))"' 2>/dev/null
@@ -103,7 +103,9 @@ chain_notes() {
   lead_time_json "$t" >"$d/lead" 2>/dev/null && args+=(--lead "$d/lead")
   wants_stats "$t" >"$d/stats" 2>/dev/null && [ -s "$d/stats" ] && args+=(--stats "$d/stats")
   bench_store chain-notes --days "$CHAIN_DAYS" --lead-days "$BENCH_LEAD_DAYS" --ingest-path "$BENCH_INGEST" --held "$held" "${args[@]}"
+  rc=$?
   rm -rf -- "$d"
+  return $rc
 }
 
 # release_kpis <now> <projects json> -> {overdue: [{project, version, due_on, by}], drift: [{project, sheet,
