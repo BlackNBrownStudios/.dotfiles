@@ -123,11 +123,7 @@ pub fn read(notes: &str, profile: &str, ids: &[String]) -> Option<Board> {
     for id in ids {
         cmd.args(["--id", id]);
     }
-    let out = cmd
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
+    let out = crate::output(cmd.stdin(Stdio::null()).stderr(Stdio::null())).ok()?;
     if !out.status.success() || out.stdout.is_empty() {
         return None;
     }

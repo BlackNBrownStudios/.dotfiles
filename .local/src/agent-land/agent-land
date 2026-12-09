@@ -24,7 +24,7 @@
 # live: dotfiles-autopull --now --bg fast-forwards the stowed checkout (~/.dotfiles or ~/.dotfiles-private), links what was added, rebuilds the Rust tools, and restarts agent-web and a persistent agentctl runner on a new binary or script; its result goes to autopull.log, never a landing failure.
 # item: the queue item gets pr:, merged:, this session and landed_by, the project credited by the changed files, and moves to done (ok unless --partial); a red watch item resolves its watch first (watch_gate, lib/watch-item.sh). A done ok item with no PR in this PR's repo adds it to its lists; an open item's earlier PR with no merge recorded takes it from its forge, and one not merged refuses before the merge (settle_prior).
 # board: the item's row closes with proof "pr:<owner>/<repo>#<pr> commit:<sha>" on the final landing; a row with open children is un-started instead. A row another open item names stays open (row_worker).
-# plan: --plan ticks "- [ ] <phase>" to "- [x] <phase> (#<pr>)"; with no open phase left, each row on the plan's `rows:` line closes with the same proof.
+# plan: an item and call that name no plan tick the one approved plan its board row has when it has one open phase (hand_plan). --plan ticks "- [ ] <phase>" to "- [x] <phase> (#<pr>)"; with no open phase left, each row on the plan's `rows:` line closes with the same proof.
 # after: one "body:" line scores the PR body (comms-lint --channel pr-body), never failing; a ~/.cache *.md or *.txt holding the merged body is deleted. Each "After deploy: <step>" line (a leading at:<time> holds it) is its own item (deploy_steps), as is each step of the repo's .agent-land/after-merge (after_merge_steps; a {role} step adds one item per role the merge changed via role_targets, and a queued item that never started carries a merge only when its Roles cover them; tagged needs:cluster because only this machine holds the keys to apply live state).
 #
 # --partial records a merged PR with partial: yes and leaves the item and row open for a final landing without it; on an item another session owns it records the PR without claiming the item. One PR per repo per item unless --partial; the next run after a session ends makes the final landing (fleet-dispatch settle_partial).
@@ -344,6 +344,7 @@ row_board='' row_lane='' row_prof='' row_key='' row_moved=''
 # `row` is agent-queue's one definition), read once per landing; rc 1 when the queue cannot be read.
 queue_items='' queue_read=''
 
+hand_plan
 if [ -n "$plan$phase" ]; then
   [ -n "$plan" ] && [ -n "$phase" ] || die "--plan and --phase go together"
   [ -f "$plan" ] || die "no plan file: $plan"

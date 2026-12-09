@@ -2,22 +2,6 @@
 # agent-ask lib/answer.sh: Taking an answer in: answer, said, return, cancel and settle-session, with the relay proof, the audit and the judge review of an answer.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# word_in <word> <text> [var]: true when <word> occurs in <text> as a whole word, as `grep -wF`
-# reads it: at some occurrence, the character on each side is not a letter, digit or underscore.
-# With <var>, the caller's variable of that name gets the offset of the first such occurrence
-# (picked_option reads the words before it).
-word_in() {
-  local w="$1" h="$2" v="${3:-}" off=0 rest pre i
-  [ -n "$w" ] || return 1
-  while rest="${h:off}"; [[ "$rest" == *"$w"* ]]; do
-    pre="${rest%%"$w"*}"; i=$((off + ${#pre}))
-    { [ "$i" -eq 0 ] || [[ "${h:i-1:1}" != [[:alnum:]_] ]]; } &&
-      [[ "${h:i+${#w}:1}" != [[:alnum:]_] ]] && { [ -z "$v" ] || printf -v "$v" '%s' "$i"; return 0; }
-    off=$((i + 1))
-  done
-  return 1
-}
-
 # close_ask <status> <id> [reason...]: cancel, from the CLI or the questions panel's drop.
 close_ask() {
   local to="$1" id="${2:-}"; shift 2 2>/dev/null || shift $#
@@ -54,28 +38,6 @@ human_words() {
   printf '%s\n' "$hits"
 }
 
-# quote_picks <ask file> <options> <option> <quote>: true when the human's words pick <option>: they
-# name it, or they and its `option_notes` meaning hold one another (either may be the longer, a
-# fragment of 8+ characters), and they name no other option. Prints why on failure: rc 1 when they
-# name another option, rc 2 when they name none and leave the pick to the session's reading.
-quote_picks() {
-  local f="$1" opts="$2" opt="$3" q="$4" names i note ql
-  names="$(named_options "$opts" "$q")"
-  if [ -n "$names" ]; then
-    [ "$names" = "$opt" ] && return 0
-    echo "they name $(paste -sd, <<<"$names" | sed 's/,/ and /g'), not $opt"; return 1
-  fi
-  local os=() ns=()
-  IFS='|' read -r -a os <<< "$opts"; IFS='|' read -r -a ns <<< "$(field "$f" option_notes)"
-  ql="$(oneline "${q,,}")"
-  for i in "${!os[@]}"; do
-    [ "${os[i]}" = "$opt" ] || continue
-    note="$(oneline "${ns[i]:-}")"; note="${note,,}"
-    [ -n "$note" ] && { [[ "$ql" == *"$note"* ]] || { [ "${#ql}" -ge 8 ] && [[ "$note" == *"$ql"* ]]; }; } && return 0
-  done
-  echo "they name no option and do not match $opt's note"; return 2
-}
-
 # relay_proof <id> <quote> <answer>: why an attended session may record the human's answer to <id>, or
 # what is missing (stderr, rc 1). The quote passes human_words since the ask was posted, so a go typed
 # before the ask was shown counts; only an ask at the human floor also needs its id in that entry's
@@ -99,17 +61,18 @@ relay_proof() {
   if [ -n "$opts" ]; then
     picked="$(named_option "$opts" "$answer")"
     [ -n "$picked" ] || { echo "the answer '$answer' names none (or more than one) of ask $id's options: $opts" >&2; return 1; }
-    why="$(quote_picks "$f" "$opts" "$picked" "$quote")"; rc=$?
+    why="$(quote_picks "$f" "$picked" "$quote")"; rc=$?
     case "$rc" in
       0) ;; 2) reading=1 ;;
-      *) echo "the quote '$quote' does not pick '$picked': $why" >&2; return 1 ;;
+      1) echo "the quote '$quote' does not pick '$picked': $why" >&2; return 1 ;;
+      *) return 1 ;;   # the store said why on stderr
     esac
   fi
   hits="$(human_words "$quote" "$made")" || return 1
   if [ -n "$opts" ]; then
     local t
     while IFS= read -r t; do
-      why="$(quote_picks "$f" "$opts" "$picked" "$t")"; rc=$?
+      why="$(quote_picks "$f" "$picked" "$t")"; rc=$?
       [ "$rc" = 0 ] && reading=""
       [ "$rc" = 1 ] || continue
       echo "the human's whole message does not pick '$picked': $why" >&2; return 1
@@ -399,127 +362,6 @@ audit_answer() {
   review_judge_answer "$g" "$answer" audit
   after="$(field "$g" judge_override)"
   case "$after" in "$before"|kept|none) ;; *) cmd_answer "$of" "$after" ;; esac
-}
-
-# not_an_answer <message>: true when a message to the session cannot answer a free-text ask: a
-# slash command (/name, not a path), a message ending in ?, or one opening with a question word.
-# A hedged answer ending in ? is cancelled too: the session asks again, which costs less than
-# a question recorded as an answer. Words alone cannot tell a reply from a new topic.
-not_an_answer() {
-  local m="${1,,}"
-  local lead='^(why|what|whats|what.s|how many|how much|were you|are you|did you|do you|can you|could you|is it|is there)([[:space:]]|$)'
-  local cmd='^/[a-z][a-z0-9:_-]*([[:space:]]|$)'
-  m="${m#"${m%%[![:space:]]*}"}"
-  [[ "$m" =~ $cmd || "$m" == *"?" || "$m" =~ $lead ]]
-}
-
-bare_yes() {
-  [[ "$1" != *"?"* ]] && words_only "$1" "$AGENT_ASK_YES_WORDS" "$AGENT_ASK_YES_FILLER"
-}
-
-# words_only <text> <must> <may>: true when every word of <text> is one of <must> or <may>, and,
-# when <must> is not empty, one is of <must>. Case, apostrophes and punctuation are ignored. A word
-# of 4+ letters also matches a listed word of 3+ with its first letter and the same letters or one
-# letter more or fewer (bare_yes: "suer thansk"). An empty text with an empty <must> is true.
-words_only() {
-  WORDS_ONLY_MSG="$1" awk -v must="$2" -v may="$3" '
-    function srt(s,   n, i, j, c, t) {
-      n = length(s); for (i = 1; i <= n; i++) c[i] = substr(s, i, 1)
-      for (i = 2; i <= n; i++) { t = c[i]; for (j = i - 1; j >= 1 && c[j] > t; j--) c[j + 1] = c[j]; c[j + 1] = t }
-      t = ""; for (i = 1; i <= n; i++) t = t c[i]; return t
-    }
-    # one letter more: the sorted shorter is the sorted longer with one letter left out
-    function plus1(l, s,   i) {
-      for (i = 1; i <= length(l); i++) if (substr(l, 1, i - 1) substr(l, i + 1) == s) return 1
-      return 0
-    }
-    function near(t, w,   a, b) {
-      if (t == w) return 1
-      if (length(t) < 4 || length(w) < 3 || substr(t, 1, 1) != substr(w, 1, 1)) return 0
-      a = srt(t); b = srt(w)
-      return a == b || (length(a) == length(b) + 1 && plus1(a, b)) || (length(b) == length(a) + 1 && plus1(b, a))
-    }
-    function inlist(t, list,   n, w, i) {
-      n = split(list, w, " "); for (i = 1; i <= n; i++) if (near(t, w[i])) return 1
-      return 0
-    }
-    BEGIN {
-      m = tolower(ENVIRON["WORDS_ONLY_MSG"]); gsub(/\047/, "", m); gsub(/[[:space:][:punct:]]+/, " ", m)
-      n = split(m, tok, " "); hit = (must == "")
-      for (i = 1; i <= n; i++) {
-        if (inlist(tok[i], must)) hit = 1
-        else if (!inlist(tok[i], may)) exit 1
-      }
-      exit !hit
-    }'
-}
-
-# agrees <message>: true when a reply agrees with a recommendation: the whole message is a bare yes
-# (bare_yes), or it ends in a yes phrase: from some clause on to the end, two or more words that
-# are a bare yes ("why ask me, do it", "already landed. go ahead, thanks"). A clause starts after
-# . , ; : ! or a line break. A reply holding a "?" or a veto word (AGENT_ASK_YES_VETO) never
-# agrees: a question may be a real one ("what does the drain delete? go ahead"), and "do it, but
-# only after the PR merges" is not a yes. One word alone is not a phrase, so "ok, added the
-# login" and "yes, i have two ryzen 9s" agree with nothing. The veto reads the whole reply, so
-# "no problem, go ahead" cancels as it did before: it errs toward recording nothing. 2026-11-30:
-# "why ask me, do it" missed the bare yes, its ask closed unanswered, and the session asked the
-# same drop again (ar-7267).
-agrees() {
-  bare_yes "$1" && return 0
-  [[ "$1" != *"?"* ]] || return 1
-  local m="${1,,}" w rest words=() clause=$'[.,;:!\n](.*)$'
-  m="${m//\'/}"
-  for w in $AGENT_ASK_YES_VETO; do
-    [[ " ${m//[^[:alnum:]]/ } " == *" $w "* ]] && return 1
-  done
-  rest="$m"
-  while [[ "$rest" =~ $clause ]]; do
-    rest="${BASH_REMATCH[1]}"
-    read -ra words <<<"${rest//[^[:alnum:]]/ }"
-    [ "${#words[@]}" -ge 2 ] && bare_yes "$rest" && return 0
-  done
-  return 1
-}
-
-# picked_option <options> <message>: the one option a message to the session picks; nothing when it
-# picks none. A pick is a reply, not a mention. A message holding a "?" or reading as a question or
-# a slash command (not_an_answer) picks nothing. Inside a clause (split at a ( or ), at . , ; : !
-# before a space, or at a line break, so an option such as 0.5.3 stays whole) an option picks only
-# when it leads the clause: every word before it is an approval, filler or pick word (words_only;
-# AGENT_ASK_PICK_WORDS), so "ok b", "i think b" and "no, wait for the row" pick, and "still many
-# rows" only names rows. When the message names no option, a clause that is a card number with only
-# such words around it ("2", "option 2") picks that option, 1 the first. Clauses that pick two
-# different options pick none. 2026-12-06: "ok waht happenenig? still many rows.. seesm liike queu
-# eis low?" was recorded as option `rows` of the decision sheet ZxtnXD (ar-7791).
-picked_option() {
-  local m="${2,,}" t clause pick n at c rest opts=() picks=() any nl=$'\n'
-  local lead="$AGENT_ASK_YES_WORDS $AGENT_ASK_YES_FILLER $AGENT_ASK_PICK_WORDS"
-  [[ "$m" != *"?"* ]] && ! not_an_answer "$m" || return 0
-  IFS='|' read -ra opts <<< "$1"
-  t="${m#"${m%%[![:space:]]*}"}"; t="${t%"${t##*[![:space:]]}"}"
-  while [[ "$t" == *[.!] ]]; do t="${t%[.!]}"; done
-  for pick in "${opts[@]}"; do
-    [ -n "$pick" ] && [ "${pick,,}" = "$t" ] && { printf '%s' "$pick"; return 0; }
-  done
-  named_options_into "$1" "$m"; any="${#NAMED_OPTIONS[@]}"
-  t="${m//[()]/$nl}"; t="${t//$'\t'/ }"
-  for c in . , ';' : '!'; do t="${t//"$c "/$nl}"; done
-  while IFS= read -r clause; do
-    named_options_into "$1" "$clause"
-    if [ "${#NAMED_OPTIONS[@]}" -eq 1 ]; then
-      pick="${NAMED_OPTIONS[0]}"
-      word_in "${pick,,}" "$clause" at && words_only "${clause:0:at}" "" "$lead" && picks+=("$pick")
-    elif [ "$any" -eq 0 ] && [ "${#NAMED_OPTIONS[@]}" -eq 0 ] &&
-         [[ "$clause" =~ (^|[^[:alnum:]])([0-9]{1,2})([^[:alnum:].]|$) ]]; then
-      # The words around the matched number, cut at its own position.
-      rest="${clause%%"${BASH_REMATCH[0]}"*}${BASH_REMATCH[1]} ${BASH_REMATCH[3]}${clause#*"${BASH_REMATCH[0]}"}"
-      n=$((10#${BASH_REMATCH[2]}))
-      [ "$n" -ge 1 ] && [ "$n" -le "${#opts[@]}" ] && words_only "$rest" "" "$lead" && picks+=("${opts[n-1]}")
-    fi
-  done <<< "$t"
-  [ "${#picks[@]}" -gt 0 ] || return 0
-  for pick in "${picks[@]}"; do [ "$pick" = "${picks[0]}" ] || return 0; done
-  printf '%s' "${picks[0]}"
 }
 
 # settle-session <claude_session> answered [text...]: the human typed into the session (the
