@@ -1,7 +1,8 @@
 //! fleet-bench inflow (lib/kpi.sh): every open agent-lane row of a project attributed to the
 //! source that filed it, and each source's arrivals per day, how its arrivals ended and the age
 //! of its open rows, over the events `events::read` returns and the board feed's rows. Prints
-//! what the jq it replaced printed, byte for byte.
+//! what the jq it replaced printed, byte for byte, except the total row of a project with no rows
+//! and no arrivals: zeros, where the jq's sum of nothing was null and its round2 failed.
 //!
 //! An arrival is a row's first added or filed event, counted once on its day. How it ended is the
 //! last closing event after its last reopen: a settled event closes only with a PR (closed on
@@ -145,34 +146,24 @@ fn age(since: &Value, now: i64) -> Result<Option<f64>, String> {
     Ok(Some(((now - noon(s)?) as f64 / DAY).floor()))
 }
 
-/// The census as the JSON `fleet-bench inflow --json` prints.
-pub fn census(i: &Input) -> Result<Value, String> {
-    let (days, now) = (i.days, i.now);
-    let mine: Vec<&Value> = (i.rows.iter())
-        .filter(|r| {
-            r.at("project").as_str() == Some(i.project) && r.at("lane").as_str() == Some("agent")
-        })
-        .collect();
-    let open: Vec<&Value> = (mine.iter().copied())
-        .filter(|r| matches!(r.at("state").as_str(), Some("open" | "doing")))
-        .collect();
-    let is_open: HashSet<String> = open.iter().map(|r| r.at("id").text()).collect();
-    let mut by: BTreeMap<String, Vec<&Value>> = BTreeMap::new();
-    for e in i.events {
-        by.entry(e.at("id").text()).or_default().push(e);
-    }
-    let added = i
-        .events
-        .iter()
-        .filter(|e| e.at("action").as_str() == Some("added"));
-    // a filed event can re-file an old id
-    let logged = (added
-        .clone()
-        .filter_map(|e| id_num(e.at("id").as_str().unwrap_or(""))))
-    .fold(None, |m: Option<f64>, n| Some(m.map_or(n, |m| m.min(n))))
-    .unwrap_or(0.0);
+/// The lowest id number among the `added` events: the first id the record minted (a filed event
+/// can re-file an old id, so only `added` counts); 0 with none.
+fn first_logged(events: &[Value]) -> f64 {
+    (events.iter())
+        .filter(|e| e.at("action").as_str() == Some("added"))
+        .filter_map(|e| id_num(e.at("id").as_str().unwrap_or("")))
+        .fold(None, |m: Option<f64>, n| Some(m.map_or(n, |m| m.min(n))))
+        .unwrap_or(0.0)
+}
+
+/// How many of the last `days` days the record covers: from its earliest `added` day to today, at
+/// most `days`; 1 with no `added` event, and a day that is not a date reads as no record start.
+fn covered_days(events: &[Value], days: i64, now: i64) -> Result<f64, String> {
     let mut began: Option<Option<String>> = None;
-    for e in added {
+    for e in events
+        .iter()
+        .filter(|e| e.at("action").as_str() == Some("added"))
+    {
         let d = day(e).map_err(|()| "inflow: an event's ts is not a string".to_string())?;
         began = Some(match (began, d) {
             (None, d) => d,
@@ -180,39 +171,29 @@ pub fn census(i: &Input) -> Result<Value, String> {
             (Some(Some(a)), Some(b)) => Some(a.min(b)),
         });
     }
-    let covered = match began.flatten() {
+    Ok(match began.flatten() {
         None => 1.0,
         Some(d) => (days as f64).min(((now - noon(&d)?) as f64 / DAY).floor() + 1.0),
-    };
-    if covered == 0.0 {
-        return Err("inflow: the record starts after today".into());
-    }
+    })
+}
 
-    let censused = (open.iter())
-        .map(|r| {
-            let first = by.get(&r.at("id").text()).and_then(|v| first_ev(v));
-            Ok(Open {
-                id: r.at("id").clone(),
-                source: row_source(first, r.at("raw"), logged, r.at("id")),
-                age: age(r.at("since"), now)?,
-            })
-        })
-        .collect::<Result<Vec<Open>, String>>()?;
-
-    let from = clock::local_day(now - days * 86400);
-    let dates: Vec<String> = (0..days)
-        .map(|k| clock::local_day(now - k * 86400))
-        .rev()
-        .collect();
+/// The arrivals of the last `days` days: each row's first added or filed event, newer than `from`,
+/// with how its row ended (`open` while the board still has it).
+fn arrivals_of(
+    by: &BTreeMap<String, Vec<&Value>>,
+    from: &str,
+    is_open: &HashSet<String>,
+    logged: f64,
+) -> Result<Vec<Arrival>, String> {
     let mut arr = Vec::new();
-    for (id, evs) in &by {
+    for (id, evs) in by {
         let Some(first) = first_ev(evs) else { continue };
         let Some(d) =
             day(first).map_err(|()| "inflow: an event's ts is not a string".to_string())?
         else {
             continue;
         };
-        if d.as_str() <= from.as_str() {
+        if d.as_str() <= from {
             continue;
         }
         arr.push(Arrival {
@@ -225,9 +206,20 @@ pub fn census(i: &Input) -> Result<Value, String> {
             day: d,
         });
     }
+    Ok(arr)
+}
 
-    let mut cens = group_by(censused.iter().collect::<Vec<&Open>>(), |o| &o.source);
-    let mut arrivals = group_by(arr, |a| &a.source);
+/// One row per source named by an open row or an arrival: its open ids and their ages, its
+/// arrivals per day of the window, and `per_day` over `covered` days (an arrival over none is a
+/// division jq refuses).
+fn sources_of(
+    open: Vec<Open>,
+    arrivals: Vec<Arrival>,
+    dates: &[String],
+    covered: f64,
+) -> Result<Vec<Source>, String> {
+    let mut cens = group_by(open.iter().collect::<Vec<&Open>>(), |o| &o.source);
+    let mut arrivals = group_by(arrivals, |a| &a.source);
     let mut names: Vec<Value> = (cens.iter().map(|g| g[0].source.clone()))
         .chain(arrivals.iter().map(|g| g[0].source.clone()))
         .collect();
@@ -235,21 +227,15 @@ pub fn census(i: &Input) -> Result<Value, String> {
     names.dedup();
     let mut sources: Vec<Source> = Vec::new();
     for n in names {
-        let c = cens
-            .iter()
-            .position(|g| g[0].source == n)
-            .map(|p| cens.remove(p));
-        let a = arrivals
-            .iter()
-            .position(|g| g[0].source == n)
-            .map(|p| arrivals.remove(p));
+        let c = (cens.iter().position(|g| g[0].source == n)).map(|p| cens.remove(p));
+        let a = (arrivals.iter().position(|g| g[0].source == n))
+            .map(|p| arrivals.remove(p))
+            .unwrap_or_default();
+        if covered == 0.0 && !a.is_empty() {
+            return Err("inflow: the record starts after today".into());
+        }
         let ages: Vec<Value> = (c.iter().flatten())
             .filter_map(|o| o.age.map(Value::Num))
-            .collect();
-        let a = a.unwrap_or_default();
-        let daily = dates
-            .iter()
-            .map(|d| a.iter().filter(|x| &x.day == d).count() as f64)
             .collect();
         sources.push(Source {
             age_max: (ages.iter().filter_map(Value::as_f64))
@@ -258,9 +244,11 @@ pub fn census(i: &Input) -> Result<Value, String> {
             age_p50: median(ages.iter().collect()),
             open: c.iter().flatten().map(|o| o.id.clone()).collect(),
             per_day: round_to(a.len() as f64 / covered, 2),
+            daily: (dates.iter())
+                .map(|d| a.iter().filter(|x| &x.day == d).count() as f64)
+                .collect(),
             name: n,
             arrived: a,
-            daily,
         });
     }
     sources.sort_by(|a, b| {
@@ -268,31 +256,67 @@ pub fn census(i: &Input) -> Result<Value, String> {
         let (x, y) = (key(a), key(b));
         y.0.cmp(&x.0).then(y.1.cmp(&x.1))
     });
+    Ok(sources)
+}
 
-    let ends = |s: &Source, e: &str| num(s.arrived.iter().filter(|x| x.end == e).count());
-    let rows: Vec<Value> = (sources.iter())
-        .map(|s| {
-            obj(vec![
-                ("source", s.name.clone()),
-                ("open", num(s.open.len())),
-                ("open_ids", Value::Arr(s.open.clone())),
-                ("open_age_p50_d", s.age_p50.clone()),
-                ("open_age_max_d", s.age_max.clone()),
-                ("arrived", num(s.arrived.len())),
-                ("arrived_per_day", s.per_day.clone()),
-                (
-                    "daily",
-                    Value::Arr(s.daily.iter().map(|n| Value::Num(*n)).collect()),
-                ),
-                ("closed_by_pr", ends(s, "closed by PR")),
-                ("done_no_pr", ends(s, "done, no PR")),
-                ("dropped", ends(s, "dropped")),
-                ("dup", ends(s, "dup")),
-                ("still_open", ends(s, "open")),
-                ("gone", ends(s, "gone")),
-            ])
+/// A source's row of the census as JSON.
+fn source_json(s: &Source) -> Value {
+    let ends = |e: &str| num(s.arrived.iter().filter(|x| x.end == e).count());
+    obj(vec![
+        ("source", s.name.clone()),
+        ("open", num(s.open.len())),
+        ("open_ids", Value::Arr(s.open.clone())),
+        ("open_age_p50_d", s.age_p50.clone()),
+        ("open_age_max_d", s.age_max.clone()),
+        ("arrived", num(s.arrived.len())),
+        ("arrived_per_day", s.per_day.clone()),
+        (
+            "daily",
+            Value::Arr(s.daily.iter().map(|n| Value::Num(*n)).collect()),
+        ),
+        ("closed_by_pr", ends("closed by PR")),
+        ("done_no_pr", ends("done, no PR")),
+        ("dropped", ends("dropped")),
+        ("dup", ends("dup")),
+        ("still_open", ends("open")),
+        ("gone", ends("gone")),
+    ])
+}
+
+/// The census as the JSON `fleet-bench inflow --json` prints.
+pub fn census(i: &Input) -> Result<Value, String> {
+    let (days, now) = (i.days, i.now);
+    let open: Vec<&Value> = (i.rows.iter())
+        .filter(|r| {
+            r.at("project").as_str() == Some(i.project)
+                && r.at("lane").as_str() == Some("agent")
+                && matches!(r.at("state").as_str(), Some("open" | "doing"))
         })
         .collect();
+    let is_open: HashSet<String> = open.iter().map(|r| r.at("id").text()).collect();
+    let mut by: BTreeMap<String, Vec<&Value>> = BTreeMap::new();
+    for e in i.events {
+        by.entry(e.at("id").text()).or_default().push(e);
+    }
+    let logged = first_logged(i.events);
+    let covered = covered_days(i.events, days, now)?;
+    let censused = (open.iter())
+        .map(|r| {
+            let first = by.get(&r.at("id").text()).and_then(|v| first_ev(v));
+            Ok(Open {
+                id: r.at("id").clone(),
+                source: row_source(first, r.at("raw"), logged, r.at("id")),
+                age: age(r.at("since"), now)?,
+            })
+        })
+        .collect::<Result<Vec<Open>, String>>()?;
+    let dates: Vec<String> = (0..days)
+        .map(|k| clock::local_day(now - k * 86400))
+        .rev()
+        .collect();
+    let arrivals = arrivals_of(&by, &clock::local_day(now - days * 86400), &is_open, logged)?;
+    let attributed = censused.len();
+    let sources = sources_of(censused, arrivals, &dates, covered)?;
     Ok(obj(vec![
         ("project", Value::Str(i.project.into())),
         ("days", Value::Num(days as f64)),
@@ -302,20 +326,16 @@ pub fn census(i: &Input) -> Result<Value, String> {
             Value::Arr(dates.into_iter().map(Value::Str).collect()),
         ),
         ("open_rows", num(open.len())),
-        ("attributed", num(censused.len())),
-        ("sources", Value::Arr(rows)),
+        ("attributed", num(attributed)),
+        (
+            "sources",
+            Value::Arr(sources.iter().map(source_json).collect()),
+        ),
     ]))
 }
 
-/// The census as the table `fleet-bench inflow` prints.
-pub fn table(c: &Value) -> String {
-    let d = |v: &Value| {
-        if matches!(v, Value::Null) {
-            "-".to_string()
-        } else {
-            v.text()
-        }
-    };
+/// The census table's heading and column names.
+fn table_head(c: &Value) -> String {
     let (covered, days) = (c.at("covered_days"), c.at("days"));
     let mut out = format!(
         "inflow {}: {} open agent rows, {} attributed to a source; arrivals over the last {} days",
@@ -332,6 +352,19 @@ pub fn table(c: &Value) -> String {
         );
     }
     out.push_str("\n| source | open now | open age p50 d | open age max d | arrived | per day | closed by PR | done, no PR | dropped | dup | other | arrivals still open |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n");
+    out
+}
+
+/// The census as the table `fleet-bench inflow` prints.
+pub fn table(c: &Value) -> String {
+    let d = |v: &Value| {
+        if matches!(v, Value::Null) {
+            "-".to_string()
+        } else {
+            v.text()
+        }
+    };
+    let mut out = table_head(c);
     for s in c.at("sources").items() {
         let t = |k: &str| s.at(k).text();
         let _ = writeln!(
