@@ -27,16 +27,13 @@ case "$1 $2" in
   case "$*" in
   # labels.json: the PR's labels, as gh pr view --json labels prints them (none when absent)
   *'--json labels '*) { cat "$NOTES_FIXTURE/labels.json" 2>/dev/null || echo '{"labels":[]}'; } | jq -r "${@: -1}" || exit 1 ;;
-  # ref.url: the URL gh answers for a PR read by its url alone (a moved repo's old name answers with the new one); else the repo -R names
-  *'--json url '*) if [ -f "$NOTES_FIXTURE/ref.url" ]; then cat "$NOTES_FIXTURE/ref.url"; else
-      r='' prev=''; for a in "$@"; do [ "$prev" != -R ] || r=$a; prev=$a; done; echo "https://github.com/$r/pull/$3"; fi ;;
   # pr41.state: the state of #41, an earlier PR an item records as open (OPEN by default)
   'pr view 41 --json state '*) cat "$NOTES_FIXTURE/pr41.state" 2>/dev/null || echo OPEN ;;
   # head.oid / head.ref / head.cross: the PR's head commit, branch and fork-ness (this checkout's HEAD, branch pr-42, same repo, by default)
   # The caller's real -q runs through jq on the JSON gh would return, so a query gh rejects fails here too.
   # prior.json: an earlier PR the item records, asked for its state and merge commit (open by default)
   *state,mergeCommit*) { cat "$NOTES_FIXTURE/prior.json" 2>/dev/null || echo '{"state":"OPEN","mergeCommit":null}'; } | jq -r "${@: -1}" || exit 1 ;;
-  # url: the PR's URL (o/r #42 by default)
+  # url: the PR's URL (o/r #42 by default); ref.url: a read of the url alone, as a moved repo's old name answers it (else the state, no URL)
   *baseRefName*) printf '{"state":"%s","baseRefName":"main","url":"%s","headRefOid":"%s","isCrossRepository":%s,"headRefName":"%s"}' "$(cat "$NOTES_FIXTURE/state")" \
     "$(cat "$NOTES_FIXTURE/url" 2>/dev/null || echo https://github.com/o/r/pull/42)" \
     "$(cat "$NOTES_FIXTURE/head.oid" 2>/dev/null || echo 0123456789abcdef)" "$(cat "$NOTES_FIXTURE/head.cross" 2>/dev/null || echo false)" "$(cat "$NOTES_FIXTURE/head.ref" 2>/dev/null || echo pr-42)" |
@@ -62,7 +59,7 @@ case "$1 $2" in
   *mergeCommit*) cat "$NOTES_FIXTURE/merge.oid" 2>/dev/null || echo fedcba9876543210fedcba9876543210fedcba98 ;;
   # checks.rollup: statusCheckRollup JSON for conclusion-based check evaluation after watch timeout
   *statusCheckRollup*) cat "$NOTES_FIXTURE/checks.rollup" 2>/dev/null || echo '{"statusCheckRollup":[]}' ;;
-  *) cat "$NOTES_FIXTURE/state" ;;
+  *) if [[ "$*" == *'--json url '* && -f "$NOTES_FIXTURE/ref.url" ]]; then cat "$NOTES_FIXTURE/ref.url"; else cat "$NOTES_FIXTURE/state"; fi ;;
   esac ;;
 # rules.json: the base's rulesets ([] when absent); rules.fail: the call fails
 'api repos/o/r/rules/branches/'*) [ ! -f "$NOTES_FIXTURE/rules.fail" ] || { echo 'gh: Server Error (HTTP 502)' >&2; exit 1; }
