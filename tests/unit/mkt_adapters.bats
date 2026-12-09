@@ -2,13 +2,15 @@
 # mkt post through the adapters: post_bluesky, post_mastodon and post_discord in mkt, each over the
 # provider's one client (bluesky-post, mastodon-post, discord-post). curl and rbw are stubs, so
 # nothing reaches a network or a vault; the curl stub logs each request and answers like the
-# provider. The negative control: a channel in mode "draft" is never sent.
+# provider (helpers/mkt_providers.bash). The negative control: a channel in mode "draft" is never
+# sent, and a release on a channel in mode "auto" goes out with no ask only while it stays "auto".
 
 setup() {
   bats_require_minimum_version 1.5.0
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
+  load '../helpers/mkt_providers'
   sandbox_init basic
   BIN="$REPO_ROOT/.local/bin"
   MKT="$BIN/mkt"
@@ -21,40 +23,7 @@ setup() {
   printf 'Devlog four is out: https://example.com/dodge?x=1. Come play.\n' > "$SANDBOX/work/devlog.md"
   printf 'png' > "$SANDBOX/work/shot.png"
 
-  mkdir -p "$RBW_FIXTURE/marketing" "$RBW_FIXTURE/discord"
-  printf 'bnb.bsky.social' > "$RBW_FIXTURE/marketing/bluesky.username"
-  printf 'app-pass-1234' > "$RBW_FIXTURE/marketing/bluesky"
-  printf 'masto-token' > "$RBW_FIXTURE/marketing/mastodon"
-  printf 'https://gamedev.place/\n' > "$RBW_FIXTURE/marketing/mastodon.uris"
-  printf 'https://discord.com/api/webhooks/1/tok' > "$RBW_FIXTURE/discord/webhook_dodge"
-
-  # curl: the -K config (url, headers) and the body go to the log; the answer follows the URL.
-  export CURL_LOG="$SANDBOX/curl.log"
-  cat > "$SANDBOX/bin/curl" <<'STUB'
-#!/usr/bin/env bash
-out='' hdr='' data='' cfg='' w=''
-while [ $# -gt 0 ]; do
-  case "$1" in
-    -o) out="$2"; shift 2 ;; -D) hdr="$2"; shift 2 ;; -K) cfg="$2"; shift 2 ;; -w) w="$2"; shift 2 ;;
-    --data-binary) data="${2#@}"; shift 2 ;; -X|-H|--max-time) shift 2 ;; *) shift ;;
-  esac
-done
-conf="$(cat "$cfg")"; url="$(sed -n 's/^url = "\(.*\)"$/\1/p' <<<"$conf")"
-{ echo "== $url"; grep '^header' <<<"$conf"; [ -z "$data" ] || { cat "$data"; echo; }; } >> "$CURL_LOG"
-code=200
-case "$url" in
-  *createSession) body='{"accessJwt":"jwt-1","did":"did:plc:abc","handle":"bnb.bsky.social"}' ;;
-  *createRecord) body='{"uri":"at://did:plc:abc/app.bsky.feed.post/3kpost","cid":"c"}' ;;
-  */api/v1/statuses) code="${MASTO_CODE:-200}"; body='{"url":"https://gamedev.place/@bnb/111"}' ;;
-  *webhooks/1/tok\?wait=true) body='{"id":"m9","channel_id":"c7"}' ;;
-  *webhooks/1/tok) body='{"guild_id":"g5","channel_id":"c7"}' ;;
-  *) code=404 body='{}' ;;
-esac
-[ -z "$hdr" ] || : > "$hdr"
-if [ -n "$out" ]; then printf '%s' "$body" > "$out"; else printf '%s' "$body"; fi
-[ -z "$w" ] || printf '%s' "$code"
-STUB
-  chmod +x "$SANDBOX/bin/curl"
+  mkt_providers
 }
 
 channels() { # <mode>: every channel of dodge in that mode
@@ -173,4 +142,59 @@ sent_url() { "$MKT" show "$1" | jq -r '[.state, .url, .by] | join(" ")'; }
   assert_failure
   assert_output --partial 'not retried without --key'
   assert_equal "$(grep -c '^== ' "$CURL_LOG")" 1
+}
+
+@test "auto: a release is sent by mkt with no approval ask, and a week, an image or --no-ask still asks or waits" {
+  channels auto
+  run --separate-stderr "$MKT" draft --project dodge --channel bluesky --kind post --trigger release:dodge-v1.2.0 "$SANDBOX/work/devlog.md"
+  assert_success
+  local id="$output"
+  [[ "$stderr" == *'https://bsky.app/profile/bnb.bsky.social/post/3kpost'* ]]
+  run sent_url "$id"
+  assert_output 'sent https://bsky.app/profile/bnb.bsky.social/post/3kpost mkt'
+  [ "$("$MKT" show "$id" | jq -r '[.verdict, .reviewed_by, (has("ask") | tostring)] | join(" ")')" = 'post mkt false' ]
+  run "$AGENT_ASK" list dodge --pending
+  [[ "$output" != *'hand|skip'* ]]
+  [ "$(grep -c createRecord "$CURL_LOG")" = 1 ]
+  # a week on the same channel is asked, and offers post; a release with an image is asked too
+  "$MKT" draft --project dodge --channel bluesky --kind post --trigger week:2026-W47 "$SANDBOX/work/devlog.md" >/dev/null
+  local img; img="$("$MKT" draft --project dodge --channel bluesky --kind post --trigger release:dodge-v1.2.1 --attach "$SANDBOX/work/shot.png" "$SANDBOX/work/devlog.md")"
+  local quiet; quiet="$("$MKT" draft --project dodge --channel bluesky --kind post --trigger release:dodge-v1.2.2 --no-ask "$SANDBOX/work/devlog.md")"
+  run "$AGENT_ASK" list dodge --pending
+  [ "$(grep -c 'post|hand|skip' <<<"$output")" = 2 ]
+  [ "$("$MKT" show "$img" | jq -r .state)" = review ]
+  [ "$("$MKT" show "$quiet" | jq -r .state)" = draft ]
+  [ "$(grep -c createRecord "$CURL_LOG")" = 1 ]
+}
+
+@test "auto: an item mkt approved dry-runs with no refusal, and sends only while its channel stays auto" {
+  channels auto
+  local id; id="$("$MKT" draft --project dodge --channel discord --kind post --trigger release:dodge-v1.2.0 --no-ask "$SANDBOX/work/devlog.md")"
+  printf '{"ts":"2026-11-17T00:00:00Z","id":"%s","event":"verdict","verdict":"post","reviewed_by":"mkt"}\n' "$id" >> "$(ls "$MKT_LEDGER_DIR"/dodge/*.jsonl)"
+  run --separate-stderr "$MKT" post "$id" --dry-run
+  assert_success
+  [ "$(jq -r .content <<<"$output")" = 'Devlog four is out: https://example.com/dodge?x=1. Come play.' ]
+  [[ "$stderr" != *refuse* ]]
+  # back to approve: mkt's own verdict is no review, so it is not sent
+  channels approve
+  run --separate-stderr "$MKT" post "$id" --dry-run
+  [[ "$stderr" == *"a real send would refuse: $id was approved by mkt for an auto send"* ]]
+  run "$MKT" post "$id"
+  assert_failure
+  assert_output --partial 'now in mode "approve"'
+  channels off
+  run "$MKT" post "$id"
+  assert_failure
+  assert_output --partial 'mode "off"'
+  [ ! -e "$CURL_LOG" ]
+  # a release drafted under approve is asked, not sent
+  channels approve
+  local a; a="$("$MKT" draft --project dodge --channel discord --kind post --trigger release:dodge-v1.3.0 "$SANDBOX/work/devlog.md")"
+  [ "$("$MKT" show "$a" | jq -r .state)" = review ]
+  [ ! -e "$CURL_LOG" ]
+  # positive control: the same item sends once its channel is auto again
+  channels auto
+  run "$MKT" post "$id"
+  assert_success
+  assert_output 'https://discord.com/channels/g5/c7/m9'
 }
