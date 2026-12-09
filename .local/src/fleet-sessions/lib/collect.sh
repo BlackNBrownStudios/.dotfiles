@@ -140,6 +140,10 @@ collect_waits() {
   # A gate or test running in the worktree is a wait whatever the transcript's open job says. A worker's row reads the
   # processes its worker listed (wwait); watched_gate and self_wait read a transcript and a process tree only this machine has.
   live=""
+  # close --self runs inside the session's own tool call, still open in its transcript, so the transcript's open job can be
+  # that call, classed by its command: a `gh pr view` beside it read gate, handed_off refused the PR's lander, and
+  # unity-core-playground-agent-24 read keep "land it" (ar-8415). Its live processes are the fact (live_wait skips this pass's ancestors).
+  if [ "$host" = - ] && [ "$sid" = "${CLOSE_SELF:-}" ]; then live="$(live_wait "$cwd" "$cpid")"; ojob="${live:-none}"; fi
   if { [ "$host" = - ] || [ -n "$wwait" ]; } && [ "$status" = shell ] && { [ "$ojob" = jobs ] || [ "$ojob" = none ] || [ "$ojob" = gate ]; }; then
     live="$(live_wait "$cwd" "$cpid" "$wwait")"; [ -n "$live" ] || [ "$ojob" = gate ] || [ "$host" != - ] || live="$(watched_gate "$transcript" "$cwd")"
     # watched_gate: a pgrep loop on a gate outside the claude's tree is its wait (ar-2121); a transcript job that already reads gate keeps its class: the probes only add the queue case
