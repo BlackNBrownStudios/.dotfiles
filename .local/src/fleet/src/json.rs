@@ -186,10 +186,7 @@ impl Value {
     /// The number a value holds; anything else reads 0 (jq's arithmetic on the fields read here,
     /// which are always numbers when present).
     pub fn f(&self) -> f64 {
-        match self {
-            Value::Num(n) => *n,
-            _ => 0.0,
-        }
+        self.as_f64().unwrap_or(0.0)
     }
 }
 

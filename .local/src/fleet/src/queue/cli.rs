@@ -61,14 +61,7 @@ pub(crate) fn only_world(c: &Call, own: &[&str]) -> Result<(), String> {
 impl Call {
     /// Refuse a flag that is neither common nor one of `own`.
     pub(crate) fn only(&self, own: &[&str]) -> Result<(), String> {
-        match self
-            .flags
-            .iter()
-            .find(|(k, _)| !COMMON.contains(&k.as_str()) && !own.contains(&k.as_str()))
-        {
-            Some((k, _)) => Err(format!("{}: no flag {k}", self.op)),
-            None => Ok(()),
-        }
+        self.refuse_unless(|k| COMMON.contains(&k) || own.contains(&k))
     }
 
     pub(crate) fn need(&self, name: &str) -> Result<&str, String> {
