@@ -4,6 +4,7 @@
 pub mod board;
 pub mod cli;
 pub mod findings;
+pub mod kpi;
 pub mod outcomes;
 pub mod prom;
 pub mod review;
