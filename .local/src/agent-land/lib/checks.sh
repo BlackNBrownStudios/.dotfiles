@@ -567,7 +567,7 @@ own_head() {
 checks_policy() {
   [ -z "$strict" ] || return 0
   local repo="${pr_ref%#*}"
-  strict=yes required=no
+  strict=yes required=no queue=no
   [ "$repo" != "$pr_ref" ] || return 0
   pr_branch_policy "$repo" "$base"
 }
@@ -576,16 +576,32 @@ strict_checks() { checks_policy && [ "$strict" = yes ]; }
 
 required_checks() { checks_policy && [ "$required" = yes ]; }
 
-# moved_misses_pick: what <base> gained since the head last had it (HEAD...<base>) can affect nothing
-# the head's own run ran, so a green run of the head stands for the merge. The predicate and its rules
-# are .local/lib/moved-misses-pick.sh, which tests/gated.sh applies to the squash this lands behind.
-moved_misses_pick() {
-  local top mb moved own
-  top=$(git rev-parse --show-toplevel 2>/dev/null) || return 1
-  mb=$(git merge-base HEAD "$remote/$base" 2>/dev/null) || return 1
-  moved=$(git diff --name-only --no-renames "HEAD...$remote/$base" 2>/dev/null) || return 1
-  own=$(git diff --name-only --no-renames "$mb" HEAD 2>/dev/null) || return 1
-  moved_misses_pick_files "$top" "$mb" "$moved" "$own" "$remote/$base"
+# queue_base: the merge goes through <base>'s merge queue (pr_merge): a GitHub base whose ruleset has a
+# merge_queue rule, landed without --admin. The queue's merge_group run tests the head merged with the
+# base and the PRs ahead of it, so no merge-up is pushed before or after the checks (catch_up), and
+# landers take no turns (landing_turn): the queue orders them (~/.local/src/docs/ci.md, Gate correctness).
+queue_base() { [ -z "$fj" ] && [ "${#admin[@]}" -eq 0 ] && checks_policy && [ "$queue" = yes ]; }
+
+# queue_conflict: on a queue base, a head whose merge with <base> conflicts exits 3, nothing merged or
+# pushed: GitHub builds no pull_request run for it and the queue cannot take it. Called before the checks
+# and again after them, since the base can move into a conflict while they run. The session resolves
+# that merge (one-shot step 5), the one merge of the base a queue base asks for. Only merge-tree's
+# status 1 is a conflict; any other failure (an old git, a missing merge base) fails the fetch step.
+queue_conflict() {
+  local out behind rc=0
+  out=$(git fetch -q "$remote" 2>&1) || fail fetch "$(lastline "$out")"
+  behind=$(git rev-list --count "HEAD..$remote/$base" 2>&1) || fail fetch "$(lastline "$behind")"
+  [ "$behind" -ne 0 ] || return 0
+  out=$(git merge-tree --write-tree --quiet HEAD "$remote/$base" 2>&1) || rc=$?
+  case $rc in
+  0) echo "fetch: $remote/$base moved on by $behind; $base's merge queue tests the head merged with it, so no merge-up"
+    return 0 ;;
+  1) ;;
+  *) fail fetch "git merge-tree HEAD $remote/$base: $(lastline "$out")" ;;
+  esac
+  printf 'agent-land: behind %s/%s by %s and merging it conflicts: resolve the merge and re-run\n' "$remote" "$base" "$behind" >&2
+  land_failed conflict "behind $remote/$base by $behind and merging it conflicts"
+  exit 3
 }
 
 # hunks_near <mb> <file>: a hunk of <file> in the base's move and one in the head's own changes lie
@@ -702,15 +718,6 @@ pr_await_mergeable() {
   done
 }
 
-# head_checks_red: the head has a failed or cancelled check (a gh read a network error lost counts as red,
-# the side that merges up as before).
-head_checks_red() {
-  local red
-  pr_checks_read red --json bucket -q 'any(.[]; .bucket == "cancel" or .bucket == "fail")' || true  # gh exits 8 while a check is pending
-  [ "$red" = false ] && return 1
-  return 0
-}
-
 # head_checks_live: the head is behind <base>, merges with it cleanly, and already has checks, each
 # pending, passed or skipped (a gh read that a network error lost counts as pending), or its run is
 # still to come: none listed but a run open on the head, or each failed or cancelled check replaced
@@ -778,8 +785,6 @@ catch_up() {
   if [ "${1:-}" = after ]; then
     if [ -z "$fj" ] && [ "${2:-0}" -ge "$CATCHUP_WAITS" ]; then
       why='during the checks on the merged-up head'
-    elif moved_misses_pick; then
-      why="and none of it can affect a test the head's own run picked"
     elif [ -z "$fj" ]; then
       why='during the checks'
     elif [ "${2:-0}" -ge "$FJ_CATCHUP_MAX" ]; then
@@ -788,21 +793,12 @@ catch_up() {
       land_failed fetch "$remote/$base moved on during $2 merged-up check runs"
       exit 3
     fi
-  elif [ -z "$fj" ] && ! strict_checks && ! base_touches_head >/dev/null && moved_misses_pick && ! { [ -n "$MISS_BROAD" ] && head_checks_red; }; then
-    # Before the checks: a GitHub base that asks no up-to-date head gets no catch-up push for a move that changes no file the head changes and can affect no test the head's run picks; each push is a full run at the back of the pool (ar-6492).
-    # A red head too, since such a move cannot carry its fix (ar-7175), unless it picks a broad test (MISS_BROAD), which every head runs: the red may be main's and the move its fix.
-    # The cheap file test goes first, the picker next, the gh read last.
-    why="and none of it can affect a test the head's own run picks"
   fi
   if [ -n "$why" ] && ! strict_checks &&
     git merge-tree --write-tree --quiet HEAD "$remote/$base" >/dev/null 2>&1; then
     local shared
     if ! shared=$(base_touches_head); then
-      if [ "${1:-}" = before ]; then
-        echo "fetch: $remote/$base moved on by $behind $why; pushing no catch-up head (no strict checks on $base)"
-      else
-        echo "fetch: $remote/$base moved on by $behind $why; landing that green head behind it (no strict checks on $base)"
-      fi
+      echo "fetch: $remote/$base moved on by $behind $why; landing that green head behind it (no strict checks on $base)"
       return 0
     fi
     if [ "${2:-0}" -ge "$CATCHUP_OVERLAP_WAITS" ]; then
