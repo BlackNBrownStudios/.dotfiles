@@ -611,6 +611,12 @@ main() {
     kick) lease_guard "$1" || return $(($? == 2)) ;;   # the kick unit and the pass share the lease, and its rcs
     reap | start | fill | promote | pull-after | route | adopt-prs) lease_guard "$1" || return 1 ;; stats | starved | headroom | hosts) reads_here || { holder_hop "$@"; return; } ;;
   esac
+  # The verbs that start, brief and settle steer by forge answers (so_forge_remote, so_ref_forgejo: a brief's
+  # checkout line, a merge's proof remote), so an unbuilt fleet-forge stops them here, its message on stderr,
+  # rather than reading every Forgejo repo as GitHub.
+  case "${1:-}" in
+    run | kick | reap | start | fill | promote | pull-after | route | adopt-prs) forge_ready || return 1 ;;
+  esac
   case "${1:-}" in
     run)
       PASS_TIMES='' PASS_MARK=$SECONDS

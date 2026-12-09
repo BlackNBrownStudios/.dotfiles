@@ -253,7 +253,8 @@ cmd_forges() {
   # shellcheck source=../lib/session-outcomes.sh
   . "$lib/session-outcomes.sh"
   # Read the Forgejo host list once, not once per row (so_forgejo_hosts sources a conf).
-  local hosts; hosts="$(so_forgejo_hosts)"
+  # It also proves fleet-forge answers, so no row below reads an unbuilt client as "not Forgejo".
+  local hosts; hosts="$(so_forgejo_hosts)" || die "forges: the Forgejo client did not answer (see above)"
   local SO_FORGEJO_HOSTS="$hosts"
   {
     printf 'PROJECT\tFORGE\tREPO\tMIRROR\tREMOTES\n'
@@ -267,14 +268,15 @@ cmd_forges() {
       rc=0 r="$(so_forge_remote "$dir")" || rc=$?
       case $rc in
         0) forge=forgejo repo=${r#* } ;;
-        2) forge=broken repo="mirror marker but no remote on $(so_forgejo_hosts)" ;;
-        *) if repo="$(origin_repo "$dir")"; then
+        2) forge=broken repo="mirror marker but no remote on $hosts" ;;
+        1) if repo="$(origin_repo "$dir")"; then
              forge="$(origin_host "$dir")"
              forge=${forge:-local} repo="$forge/$repo"
              [ "$forge" != github.com ] || forge=github
            else
              forge=none repo=-
            fi ;;
+        *) forge=error repo="so_forge_remote rc $rc" ;;
       esac
       top="$(git -C "$dir" rev-parse --show-toplevel)"
       if forge_canonical "$top"; then mirror=github

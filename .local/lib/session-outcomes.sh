@@ -109,7 +109,9 @@ SO_PR_JQ="$SO_PR_JQ
 so_canon_init() {
   SO_CANON_STORE=""
   [ ! -e "$1" ] || SO_CANON_STORE="$(jq -r '.forges.forgejo // ""' "$1")" || return 1
-  SO_CANON_ALIASES="$(printf '%s\n' "$(so_forgejo_hosts)" | jq -Rc 'ascii_downcase | [splits("\\s+")] | map(select(. != ""))')" || return 1
+  local hosts
+  hosts=$(so_forgejo_hosts) || return 1
+  SO_CANON_ALIASES="$(printf '%s\n' "$hosts" | jq -Rc 'ascii_downcase | [splits("\\s+")] | map(select(. != ""))')" || return 1
   export SO_CANON_STORE SO_CANON_ALIASES
 }
 # so_canon_claims MAP - stdin: JSON values with a `prs` list of {repo, number} (a transcript's metrics, a
@@ -588,7 +590,7 @@ so_forgejo_statuses() { fleet_forge statuses "$1" "$2"; }
 so_pr_view() {
   local n=${1##*#} repo pr ci rc=0
   repo=$(so_ref_forgejo "$1" "$2") || rc=$?
-  if [ "$rc" -eq 2 ]; then return 1
+  if [ "$rc" -ne 0 ] && [ "$rc" -ne 1 ]; then return 1
   elif [ "$rc" -eq 0 ]; then
     # Authed in this shell, so the token is read once and both reads below carry it (each $(...) is a subshell).
     so_forgejo_auth "$repo" && pr=$(so_forgejo_pr "$repo" "$n" 2>/dev/null) || return 1
@@ -600,7 +602,8 @@ so_pr_view() {
   fi
 }
 
-# so_ref_forgejo <ref> <checkout> -> HOST/OWNER/REPO to read <ref> on, with so_forgejo_repo's rc (1: gh).
+# so_ref_forgejo <ref> <checkout> -> HOST/OWNER/REPO to read <ref> on, with so_forgejo_repo's rc (1: gh); any
+# code past 2 (3, 127: an unbuilt fleet-forge) is a forge it could not read, never gh.
 # A ref is the owner/repo of its PR's URL, case and all, so a remote of <checkout> whose URL names exactly
 # that repo names the ref's forge, whichever forge the checkout lands on now: .dotfiles-private flipped to
 # Forgejo and its GitHub-era ref Kblack0610/.dotfiles-private#1488 was read as Forgejo PR 1488, so reap
@@ -616,7 +619,7 @@ so_pr_view() {
 so_ref_forgejo() {
   local url host hosts fj='' gh=''
   if [[ "$1" == */*#* ]] && [ -n "$2" ]; then
-    hosts=" $(so_forgejo_hosts) "
+    hosts=" $(so_forgejo_hosts) " || return 3
     while read -r _ url; do
       [ "$(url_repo "$url")" = "${1%#*}" ] || continue
       host=$(url_host "$url")
@@ -624,7 +627,7 @@ so_ref_forgejo() {
       elif [ -n "$host" ] && host_is_github "$host"; then gh=1; fi
     done < <(git -C "$2" config --get-regexp '^remote\..*\.url$' 2>/dev/null)
     if [ -n "$fj" ] && [ -z "$gh" ]; then printf '%s\n' "$fj"; return 0; fi
-    if [ -z "$fj" ] && [ -n "$gh" ]; then so_forgejo_repo "$2" >/dev/null || [ $? -ne 2 ] || return 2; return 1; fi
+    if [ -z "$fj" ] && [ -n "$gh" ]; then so_forgejo_repo "$2" >/dev/null || { local rc=$?; [ "$rc" = 1 ] || return "$(( rc == 2 ? 2 : 3 ))"; }; return 1; fi
   fi
   if [[ "$1" == */*#* ]] && [ -z "$2" ]; then so_map_forgejo "${1%#*}"; return; fi
   so_forgejo_repo "$2"
@@ -635,11 +638,12 @@ so_ref_forgejo() {
 # host and that host is on so_forgejo_hosts; rc 1 otherwise (gh). Exact, and listed hosts only, as
 # so_ref_forgejo matches remotes: case is the forge's mark.
 so_map_forgejo() {
-  local map out
+  local map out hosts
   declare -F project_map_file >/dev/null && map=$(project_map_file) && [ -f "$map" ] || return 1
   out=$(jq -er --arg r "$1" '(.forges.forgejo // "") as $h | select($h != "")
     | first((.trackers // {})[] | objects | select(.forgejo == $r)) | "\($h)/\($r)"' "$map" 2>/dev/null) || return 1
-  [[ " $(so_forgejo_hosts) " == *" ${out%%/*} "* ]] || return 1
+  hosts=$(so_forgejo_hosts) || return 3
+  [[ " $hosts " == *" ${out%%/*} "* ]] || return 1
   printf '%s\n' "$out"
 }
 
@@ -655,7 +659,7 @@ SO_BRANCH_PR_PAGES=10
 so_branch_prs() {
   local repo prs all rc=0
   repo=$(so_forgejo_repo "$1") || rc=$?
-  if [ "$rc" -eq 2 ]; then return 1
+  if [ "$rc" -ne 0 ] && [ "$rc" -ne 1 ]; then return 1
   elif [ "$rc" -eq 0 ]; then
     all=$(fleet_forge pages "$repo" "pulls?state=all" "$SO_BRANCH_PR_PAGES" 2>/dev/null) || return 1
     jq -ce --arg b "$2" --arg sha "${3:-}" '[.[]

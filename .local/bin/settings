@@ -617,7 +617,8 @@ promote_forges() {
             0) REMOTE[$top]=${r%% *} FJ[$top]=${r#* }
                [[ "$1" == 1 ]] || so_forgejo_auth "${FJ[$top]}" || die "$SO_FORGEJO_ERR" ;;
             1) REMOTE[$top]=origin FJ[$top]="" ;;
-            *) die "$top is Forgejo-canonical, but none of its remotes is on a host SO_FORGEJO_HOSTS lists" ;;
+            2) die "$top is Forgejo-canonical, but none of its remotes is on a host SO_FORGEJO_HOSTS lists" ;;
+            *) die "which forge $top lands on could not be read (so_forge_remote rc $rc)" ;;
         esac
         BASE[$top]=$(MERGE_PROOF_REMOTE=${REMOTE[$top]} merge_proof_ref "$top") || die "cannot tell $top's default branch"
         [[ ! -e "$(promote_wt "$top")" ]] || die "$(promote_wt "$top") is already there: an earlier promote of $key is open (merge or reap it)"

@@ -113,13 +113,20 @@ origin_store_name() {
 # them as plain variables: SO_FORGEJO_HOSTS, AGENTCTL_CONF_DIR, FORGE_STATE_DIR, SO_CURL, SO_RBW,
 # SO_FORGEJO_ENTRY and SO_FORGEJO_GATE_WAIT. A token so_forgejo_auth already read (SO_FORGEJO_TOKEN)
 # goes on its stdin, never into an environment. A link dotfiles-autopull has not built yet exits 127,
-# and says so (fleet-node ready names it too).
+# and says so (fleet-node ready names it too). A caller that branches on a rule's exit code treats a code
+# the rule does not name (127 unbuilt, 64 usage) as a failure, never as its "no": read as "not Forgejo",
+# an unbuilt client sent home-config's work to its GitHub mirror (wt_trunk_remote, ar-3218).
 fleet_forge() (
   bin="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../bin/fleet-forge"
   [ -x "$bin" ] || { echo "fleet-forge is not built at $bin: cargo build --release --manifest-path ${bin%/bin/fleet-forge}/src/fleet/Cargo.toml (dotfiles-autopull builds it)" >&2; exit 127; }
   export SO_FORGEJO_HOSTS AGENTCTL_CONF_DIR FORGE_STATE_DIR SO_CURL SO_RBW SO_FORGEJO_ENTRY SO_FORGEJO_GATE_WAIT
   exec "$bin" "$@" <<<"${SO_FORGEJO_TOKEN-}"
 )
+
+# forge_ready -- exit 0 when fleet-forge answers; else its own message on stderr and its code (127:
+# unbuilt). A tool that steers by many forge answers checks it once first (fleet-dispatch, the canary
+# matrix), so an unbuilt client stops the tool rather than reading as "not Forgejo".
+forge_ready() { fleet_forge hosts >/dev/null; }
 
 # forge_marked <checkout> -- exit 0 when the checkout commits the mirror workflow, the marker that
 # says Forgejo is the repo's canonical forge (home-config), whether or not failover is on: in its
@@ -202,12 +209,13 @@ host_creds() { (! gh_has_token || github_over_https; so_forgejo_git_env; "$@"); 
 # token whatever the username.
 so_forgejo_git_env() {
   [ -s "${FORGEJO_TOKEN_FILE:-$HOME/.config/forgejo/token}" ] || return 0
-  local n=${GIT_CONFIG_COUNT:-0} host helper bin # mechanism: git's env-config index, appended to
+  local n=${GIT_CONFIG_COUNT:-0} host hosts helper bin # mechanism: git's env-config index, appended to
+  hosts=$(so_forgejo_hosts) || return
   bin="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../bin/forgejo-token"
   bin="'${bin//\'/\'\\\'\'}'"   # git runs the helper under sh: single quotes, never bash's $'..'
   helper="!f() { [ \"\$1\" = get ] || return 0; t=\$(FORGEJO_TOKEN_RBW=false $bin) || return 1;"
   helper+=" printf 'username=token\\npassword=%s\\n' \"\$t\"; }; f"
-  for host in $(so_forgejo_hosts); do
+  for host in $hosts; do
     export "GIT_CONFIG_KEY_$n=credential.https://$host.helper" "GIT_CONFIG_VALUE_$n="
     n=$((n + 1))
     export "GIT_CONFIG_KEY_$n=credential.https://$host.helper" "GIT_CONFIG_VALUE_$n=$helper"

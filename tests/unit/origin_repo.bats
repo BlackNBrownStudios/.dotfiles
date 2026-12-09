@@ -311,3 +311,21 @@ checkout_fixture() {
   run fleet_forge pr git.example.test/o/r 1
   assert_equal "$status" 1
 }
+
+@test "fleet_forge: an unbuilt fleet-forge fails the forge readers and the token env, never a quiet GitHub" {
+  local lib="$BATS_TEST_TMPDIR/unbuilt/.local/lib"
+  mkdir -p "${lib%/lib}"; cp -r "$REPO_ROOT/.local/lib" "$lib"
+  git -C "$CLONE" remote add origin https://github.com/o/r.git
+  printf 'tok\n' > "$BATS_TEST_TMPDIR/token"
+  # A GitHub PR ref on a GitHub clone, then a token file, as autopull's fetch of the private repo has.
+  local ref_rc='. "$1/session-outcomes.sh"; rc=0; so_ref_forgejo o/r#5 "$2" >/dev/null || rc=$?; echo "ref rc=$rc"'
+  local env_rc='. "$1/origin-repo.sh"; rc=0; FORGEJO_TOKEN_FILE=$3 so_forgejo_git_env || rc=$?; echo "env rc=$rc keys=${GIT_CONFIG_COUNT:-none}"'
+  # NEGATIVE CONTROL: the built lib reads the ref as gh (rc 1) and lists the host's helper keys
+  SO_FORGEJO_HOSTS=git.example.test run bash -c "$ref_rc; $env_rc" _ "$REPO_ROOT/.local/lib" "$CLONE" "$BATS_TEST_TMPDIR/token"
+  assert_line 'ref rc=1'; assert_line 'env rc=0 keys=2'
+  # Unbuilt: the ref is unread (past 2, so no caller reads it as gh), the env fails and names the build
+  SO_FORGEJO_HOSTS=git.example.test run bash -c "$ref_rc; $env_rc" _ "$lib" "$CLONE" "$BATS_TEST_TMPDIR/token"
+  assert_line 'ref rc=3'; assert_line 'env rc=127 keys=none'
+  assert_output --partial 'fleet-forge is not built at'
+  run -127 bash -c '. "$1/origin-repo.sh"; forge_ready' _ "$lib"
+}

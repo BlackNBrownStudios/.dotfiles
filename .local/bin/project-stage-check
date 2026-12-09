@@ -689,12 +689,13 @@ DOC_SUB="$sub" docs="$(project_field "$NAME" docs)"
 if [ -n "$docs" ]; then docs="${docs#./}"; docs="${docs%/}"; [ "$docs" != . ] || docs=""; DOC_SUB="$docs"; fi
 DOC_REF="" DOC_REMOTE=origin
 if [ -z "$LIST" ] && [ -n "$REPO" ] && [ -d "$REPO" ]; then
-  DOC_REMOTE="$(so_forge_remote "$REPO" 2>/dev/null)"
+  DOC_REMOTE="$(so_forge_remote "$REPO")"
   case "$?" in
     0) DOC_REMOTE="${DOC_REMOTE%% *}" ;;
     2) DOC_REMOTE=origin
        echo "project-stage-check: $REPO lands on Forgejo, but none of its remotes is on a host SO_FORGEJO_HOSTS lists ($(so_forgejo_hosts)), so docs are read from origin, which can lag it" >&2 ;;
-    *) DOC_REMOTE=origin ;;
+    1) DOC_REMOTE=origin ;;
+    *) echo "project-stage-check: $REPO: which remote it lands on could not be read (so_forge_remote, above), so no doc is judged" >&2; exit 2 ;;
   esac
 fi
 if [ -z "$LIST" ] && [ -n "$REPO" ] && [ -d "$REPO" ] && git -C "$REPO" remote get-url "$DOC_REMOTE" >/dev/null 2>&1; then

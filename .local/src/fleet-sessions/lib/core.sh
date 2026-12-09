@@ -36,14 +36,16 @@ pass_fill() {
 # canonical_remote <dir> -> the git remote a checkout's default branch lives on: the Forgejo remote of a
 # Forgejo-canonical repo (home-config: `forgejo`; its `origin` is the GitHub mirror, which trails a merge until
 # the mirror runs), else origin. so_forge_remote is the rule agent-land shares.
-canonical_remote() { local r; r="$(forge_of "$1")"; printf '%s\n' "${r%% *}"; }
+canonical_remote() { local r; r="$(forge_of "$1")" || return; printf '%s\n' "${r%% *}"; }
 
 # forge_of <dir> -> so_forge_remote's "<remote> HOST/OWNER/REPO" for a checkout that lands on Forgejo, else
-# "origin". One answer per directory per pass, for canonical_remote.
+# "origin". One answer per directory per pass, for canonical_remote. A forge that cannot be read (an
+# unbuilt fleet-forge) fails it, uncached, never reads as origin.
 forge_of() {
-  local r f="${CACHE:+$CACHE/canon_${1//\//%}}"
+  local r rc=0 f="${CACHE:+$CACHE/canon_${1//\//%}}"
   if [ -n "$f" ] && [ -s "$f" ]; then cat "$f"; return; fi
-  r="$(so_forge_remote "$1" 2>/dev/null)" || r=origin
+  r="$(so_forge_remote "$1")" || rc=$?
+  case $rc in 0) ;; 1 | 2) r=origin ;; *) return "$rc" ;; esac
   [ -z "$f" ] || { printf '%s\n' "$r" > "$f.$BASHPID" && mv -f "$f.$BASHPID" "$f"; }
   printf '%s\n' "$r"
 }

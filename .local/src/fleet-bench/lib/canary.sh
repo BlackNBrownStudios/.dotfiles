@@ -422,6 +422,8 @@ canary_matrix() {
   fi
   items=$(bench_read $BENCH_DONE_ITEMS_CMD --since "$since" 2>/dev/null | jq -c 'if type == "array" then .[] else . end') ||
     { say "canary matrix: the done items could not be read"; return 1; }
+  # forge_canonical's no is rc 1, and so is a read that failed inside the loop: an unbuilt fleet-forge stops it here.
+  forge_ready || { say "canary matrix: the Forgejo client did not answer (fleet-forge, above)"; return 1; }
   forgejo=$(jq -r --slurpfile is <(printf '%s\n' "$items") '($is | map(.project) | unique) as $ps
               | .paths // {} | to_entries[] | select(.value as $p | $ps | index($p)) | "\(.key)\t\(.value)"' "$BENCH_PROJECT_MAP" 2>/dev/null |
             while IFS=$'\t' read -r dir p; do forge_canonical "$dir" && printf '%s\n' "$p"; done | jq -Rsc 'split("\n") | map(select(. != "")) | unique')
