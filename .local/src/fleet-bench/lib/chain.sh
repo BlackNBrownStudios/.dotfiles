@@ -6,6 +6,7 @@
 # CHAIN_DAYS of the notes ingest record; nothing and a failure when the record cannot be read.
 wants_stats() {
   [ -r "$BENCH_INGEST" ] || return 1
+  # bounded: a numeric setting
   jq -Rnc --arg since "$(date -d "@$(( $1 - CHAIN_DAYS * 86400 ))" +%F)" --argjson fix "$FIX_SINCE" "$JQ_LIB"'
     [inputs | fromjson? | ((.want // "") != "") as $want | select((.ts // "")[0:10] >= $since and ($fix == 0 or (((.ts | epoch) // $fix) >= $fix)) and .lane == "agent" and (.action | IN("added", "filed")) and (human_writer or $want))
          | {from: (.from // "?"), stamped: ($want or ((.text // "") | test("#requested")))}] as $w
@@ -34,19 +35,20 @@ lead_time_json() {
   rel=$(jq -ce 'if (.rows | length) == 0 and (.errors | length) > 0 then error("unread") else [.rows[].project] | unique end' <<<"$graph") || return 1
   # {project: {tag: the first deploy's epoch, null when none is recorded}}
   deployed=$(jq -c '[.apps[]? | {key: .project, value: ([.history[]? | {key: .tag, value: ([.reached[]?.at | values] | min)}] | from_entries)}] | from_entries' <<<"$graph") || return 1
-  for p in $(jq -r --argjson r "$rel" '[.[].project | select(IN($r[]))] | unique[]' <<<"$items"); do
+  for p in $(jq -r --slurpfile r <(printf '%s\n' "$rel") '[.[].project | select(IN($r[0][]))] | unique[]' <<<"$items"); do
     mapfile -t shas < <(jq -r --arg p "$p" '.[] | select(.project == $p) | .merged | splits(" +") | select(. != "")' <<<"$items")
     released+=("$($BENCH_RELEASED_CMD "$p" "${shas[@]}" 2>/dev/null | jq -sc .)")
   done
-  jq -c --argjson t "$t" --argjson days "$CHAIN_DAYS" --argjson r "$rel" --argjson d "$deployed" \
+  # bounded: a number, flag or timestamp; a numeric setting
+  jq -c --argjson t "$t" --argjson days "$CHAIN_DAYS" --slurpfile r <(printf '%s\n' "$rel") --slurpfile d <(printf '%s\n' "$deployed") \
      --slurpfile x <(printf '%s\n' "${released[@]}" '[]') "$JQ_LIB"'
     . as $a | ($x | add | map(select(.sha)) | INDEX(.sha)) as $tag
     | [$a[] | [.merged | splits(" +") | select(. != "")] as $s | .project as $p
        | (.queued | ep) as $q
-       | if (.project | IN($r[])) | not then {kind: "at_merge", at: (.finished | ep)}
+       | if (.project | IN($r[0][])) | not then {kind: "at_merge", at: (.finished | ep)}
          elif any($s[]; $tag[.] == null or $tag[.].error != null) then {kind: "unknown"}
          elif any($s[]; $tag[.].at == null) then {kind: "unreleased"}
-         else {kind: "in_release", at: ([$s[] | $tag[.] | $d[$p][.tag] // .at] | max)} end
+         else {kind: "in_release", at: ([$s[] | $tag[.] | $d[0][$p][.tag] // .at] | max)} end
        | . + {q: $q}] as $rows
     | ($rows | map(select(.at != null and .q != null and .at > $t - $days * 86400 and .at <= $t))) as $live
     | ($live | map((.at - .q) / 3600 | round1)) as $h
@@ -76,6 +78,7 @@ lead_untrusted() {
 # oldest_requested <now> -> the oldest open #requested agent row as {project, id, since, h}, the row
 # behind requested_unstarted_h; nothing when there is none or the board does not read
 oldest_requested() {
+  # bounded: a number, flag or timestamp
   bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -c --argjson t "$1" "$JQ_LIB"'.rows // [] | oldest_request($t)' 2>/dev/null
 }
 
@@ -97,7 +100,7 @@ chain_notes() {
     (.blocked // [] | select(. != []) | sort_by(.at) | "next_up_blocked: skipped for a split over 24h ago, oldest first: " + (map("\(.project):\(.id) (\(.rule) \(.at[0:10]))") | few)),
     (.urgent // empty | "stale_urgent_d: oldest is \(.project):\(.id), filed \(.since) (\(.days)d)"),
     (.urgent_boards // [] | select(. != []) | "urgent_per_board: " + (map("\(.project) \(.n)") | few))' 2>/dev/null
-  plans_held_note
+  plans_old_note
   plans_loose 2>/dev/null | jq -rs 'select(length > 0) | "plan_rows_loose: no phase takes " + (map("\(.project):\(.row) (\(.plan | split("/") | last))") | .[0:8] | join(", "))
     + (if length > 8 then ", \(length - 8) more" else "" end)' 2>/dev/null
   prio_defaults | jq -r 'select(.total > 0) | "prio_default: \(.total) open rows with no priority or no #why that the last priority pass missed, by filer: " + ([.origins[] | "\(.origin) \(.n)"] | .[0:8] | join(", "))'
@@ -107,6 +110,7 @@ chain_notes() {
     (.drift | select(. != []) | "version_tag_drift: " + (map("\(.project) sheet \(.sheet), tag \(.tag)") | join(", ")))' 2>/dev/null
   held=$(lead_untrusted "$(jq -r 'to_entries[] | "\(.key)=\(.value["7d"] // "?")"' <<<"$2")" | paste -sd, - | sed 's/,/, /g')
   if lead=$(lead_time_json "$t"); then
+    # bounded: a numeric setting
     jq -r --argjson d "$CHAIN_DAYS" --argjson lead "$BENCH_LEAD_DAYS" --arg held "$held" '"request_to_live_h: p50 \(.p50 // "-")h over \(.hours | length) live in \($d)d"
       + " (\(.at_merge) on merge, \(.in_release) in a tag); of those merged in \($lead)d, \(.unreleased) in no tag yet, \(.unknown) unknown"
       + (if $held == "" then "" else "; reads ? until \($held)" end)' <<<"$lead"
@@ -114,6 +118,7 @@ chain_notes() {
     echo "request_to_live_h: the done items or the release graph (hub releases --json) unreadable"
   fi
   if stats=$(wants_stats "$t") && [ -n "$stats" ]; then
+    # bounded: a numeric setting
     jq -r --argjson d "$CHAIN_DAYS" '"wants_unstamped: \(.unstamped) of \(.total) human-channel agent rows added in \($d)d carry no #requested, by project"
       + (if .total == 0 then "" else " (" + ([.by_project | to_entries | sort_by(-.value.unstamped)[] | "\(.key) \(.value.unstamped)/\(.value.total)"] | join(", ")) + ")" end)' <<<"$stats"
   else
@@ -217,11 +222,12 @@ ORPHAN_STARTED_JQ='
 # wrote it, then one "<row>\t<epoch>" a line. A file written CHAIN_ORPHAN_GAP_S or more before <now> holds none, since
 # the counts between say nothing of whether a row stayed an orphan.
 orphan_firsts() {
-  { cat "$DIR/chain.orphans.tsv" 2>/dev/null || :; } | jq -Rn --argjson t "$1" --argjson gap "$CHAIN_ORPHAN_GAP_S" --argjson rows "$2" '
+  # bounded: a number, flag or timestamp; a numeric setting
+  { cat "$DIR/chain.orphans.tsv" 2>/dev/null || :; } | jq -Rn --argjson t "$1" --argjson gap "$CHAIN_ORPHAN_GAP_S" --slurpfile rows <(printf '%s\n' "$2") '
     [inputs] as $l | ($l[0] // "" | tonumber? // 0) as $at
     | (if $t - $at >= $gap then {} else reduce ($l[1:][] | split("\t") | select(length == 2 and (.[1] | test("^[0-9]+$"))))
         as [$r, $f] ({}; .[$r] = ($f | tonumber)) end) as $seen
-    | reduce $rows[] as $r ({}; .[$r] = ([$seen[$r] // $t, $t] | min))'
+    | reduce $rows[0][] as $r ({}; .[$r] = ([$seen[$r] // $t, $t] | min))'
 }
 
 # orphan_sight <now> <rows json array> -> orphan_firsts, with $DIR/chain.orphans.tsv rewritten to hold just these rows,
@@ -250,6 +256,7 @@ orphans_held() {
   links=$(cat)
   rows=$(sed -n 's/^board_orphan_started=\(\[.*\]\)$/\1/p' <<<"$links")
   if [ -n "$rows" ]; then
+    # bounded: a number, flag or timestamp
     firsts=$(orphan_sight "$t" "$rows") \
       && n=$(jq --argjson t "$t" --argjson g "$(reap_grace)" '[.[] | select(. <= $t - $g)] | length' <<<"$firsts") || n='?'
     links=$(sed "s/^board_orphan_started=.*/board_orphan_started=$n/" <<<"$links")
@@ -294,6 +301,7 @@ orphan_started_rows() {
   items=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -sc .) || return 1
   rows=$(jq -c --slurpfile a <(printf '%s' "$items") --slurpfile g <(plan_gated_rows "$board") "$JQ_LIB$ROW_OWNED_JQ$ORPHAN_STARTED_JQ"'
      .rows | orphan_started($a[0]; $g) | map("\(.project):\(.id)")' <<<"$board") || return 1
+  # bounded: a number, flag or timestamp
   orphan_firsts "$t" "$rows" | jq -r --argjson t "$t" --argjson g "$(reap_grace)" 'to_entries[] | select(.value <= $t - $g) | .key'
 }
 
@@ -306,10 +314,12 @@ chain_links() {
   board=$(bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce 'select(.rows | arrays)') || board=null   # the feed: .rows and open_of
   projects=$(bench_read $BENCH_PROJECTS_CMD 2>/dev/null | jq -ce 'arrays') || projects=null
   reopens=$(row_last reopened) || reopens='{}'
+  # bounded: a number, flag or timestamp; a numeric setting
   ci=null; [ -r "$CI" ] && ci=$(ci_claimed | jq -sc --argjson t "$t" --argjson d "$CHAIN_DAYS" --argjson fix "$FIX_SINCE" \
     'map(select(.merged_epoch > ([$t - $d * 86400, $fix] | max) and .merged_epoch <= $t))')
+  # bounded: a number, flag or timestamp; a numeric setting
   links=$(jq -rn --argjson t "$t" --argjson days "$CHAIN_DAYS" --slurpfile a <(printf '%s' "$active") --slurpfile d <(printf '%s' "$done") \
-     --slurpfile b <(printf '%s' "$board") --slurpfile p <(printf '%s' "$projects") \
+     --slurpfile b <(printf '%s' "$board") --slurpfile p <(printf '%s' "$projects") --slurpfile map <(jq -c . "$BENCH_PROJECT_MAP" 2>/dev/null || echo '{}') \
      --slurpfile c <(printf '%s' "$ci") --slurpfile r <(printf '%s' "$reopens") --argjson fix "$FIX_SINCE" --argjson grace "$(reap_grace)" --slurpfile g <(plan_gated_rows "$board") "$JQ_LIB$ROW_OWNED_JQ$ORPHAN_STARTED_JQ$rt"'
     # ? is a source it could not read; - is a share over nothing (an empty window), read but empty
     def n($v): if $v == null then "?" else $v end;
@@ -348,7 +358,7 @@ chain_links() {
       "epic_linked_share=\(n(if $b == null or $p == null then null
         else share($linkable | map(select(.tags | any(startswith("of/")))) | length; $linkable | length) end))",
       "landed_unverified=\(n(if $p == null or $b == null then null
-        else [$p[] | .name as $n | (.epics // [])[] | select(epic_landed($kidsof; $n))] | length end))",
+        else [$p | landed_epics($kidsof; $map[0] | epic_homes)] | length end))",
       "uncaused_close_share=\(n(if $d == null then null
         else [$d[] | select((.finished // "" | fromdateiso8601? // 0) > $t - $days * 86400)] as $w
           | share($w | map(select(.status == "failed" and ((.end_reason // "") == "") and (run_mode_is("canary") | not))) | length; $w | length) end))",
@@ -387,19 +397,21 @@ chain_prio() {
 
 # chain_local <now> -> doctor_fail, estimated_token_share, copy_stock_over and fn_over_cap, read from local files, and dup_pairs, counted now
 chain_local() {
-  local t=$1 dups night
+  local t=$1 dups at
   # a stage-gate FAIL (project-map-doctor 6c, ending `; see: project-stage-check <name>`) is a project short of its declared
   # stage, and the gap rows the nightly project-index files own it; counted, it would hide a new doctor break (ar-6518)
   if [ -r "$BENCH_DOCTOR_LAST" ]; then echo "doctor_fail=$(grep '^FAIL' "$BENCH_DOCTOR_LAST" | grep -vcE '; see: project-stage-check [^ ]+$')"; else echo "doctor_fail=?"; fi
   # older than four tries is an estimator that stopped, not today's share
+  # bounded: arithmetic, one number
   echo "estimated_token_share=$(jq -r --argjson oldest "$((t - BENCH_FLEET_COST_EVERY_MIN * 240))" 'if (.as_of_epoch // 0) < $oldest then "?" else .coverage.estimated_token_share // "?" end' "$BENCH_FLEET_COST_FILE" 2>/dev/null || echo '?')"
   if dups=$($BENCH_DUPS_CMD 2>/dev/null | jq -er '.pairs | numbers' 2>/dev/null); then echo "dup_pairs=$dups"; else echo "dup_pairs=?"; fi
-  # the newest night only: a runner that stopped must read ?, never an older night's count as now
-  night=$(ls -d "$BENCH_DOCS_CLEANUP_DIR"/*/ 2>/dev/null | tail -1)
-  if [ -z "$night" ] || [ ! -r "${night}stock.txt" ]; then printf 'copy_stock_over=?\nfn_over_cap=?\n'; return 0; fi
-  echo "copy_stock_over=$(grep -c '^over ' "${night}stock.txt")"
+  # the last night's scan, whichever host held the lease: a scan that could not run removed it, and one older than
+  # BENCH_STOCK_MAX_AGE_H (a runner that stopped, or a night that failed before its scan) reads ?, never as now
+  at=$(sed -n '1s/^# scanned \([0-9][0-9]*\) .*/\1/p' "$BENCH_STOCK_LAST" 2>/dev/null)
+  if [ -z "$at" ] || [ $((t - at)) -gt $((BENCH_STOCK_MAX_AGE_H * 3600)) ]; then printf 'copy_stock_over=?\nfn_over_cap=?\n'; return 0; fi
+  echo "copy_stock_over=$(grep -c '^over ' "$BENCH_STOCK_LAST")"
   # a night from before shape-grow printed the count has no line, so it reads ?, never 0
-  awk -F= '/^[^ =]+_fn_over_cap=[0-9]+$/ { n += $2; seen = 1 } END { print "fn_over_cap=" (seen ? n : "?") }' "${night}stock.txt"
+  awk -F= '/^[^ =]+_fn_over_cap=[0-9]+$/ { n += $2; seen = 1 } END { print "fn_over_cap=" (seen ? n : "?") }' "$BENCH_STOCK_LAST"
 }
 
 # chain_routes -> routes_unresolved
@@ -477,16 +489,13 @@ pipeline_record() {
 # exits: {<id>: n} over 24h, every registry id, null while the record is unreadable, never 0 for a count it could not make); each stage
 # also carries moves_24h, its arrow's forward moves. Why each stage reads its record: plan can-we-update-our-gleaming-axolotl.
 #
-# The snapshot's stages carry three more counts, each read from the store that owns it. The dispatch stage gets `gates`, the work dispatch passed over, by gate. A row's or item's wait at a gate
+# The snapshot's stages carry two more counts, each read from the store that owns it. The dispatch stage gets `gates`, the work dispatch passed over, by gate. A row's or item's wait at a gate
 # runs from its dispatch `skipped` event (`--why "gate=<id>..."`, written when the gate changes) to its next
 # `skipped` at another gate or its next move, any action in pipeline/ingest.rs GATE_ENDS. An item's events
 # join its row's through the event that names both (item-added, promoted). Each gate gets
 # {gate, held, oldest_min, ended_24h, wait_p50_min, wait_p90_min}: held counts the waits still open, oldest_min is
 # the longest of those, and the percentiles cover the waits that ended in the last 24h. The list is sorted by held,
-# then ended_24h. It is [] when nothing was skipped and null when the chain event log cannot be read. The intake
-# stage gets `cap_today`, today's local counts from `notes ingest cap` (BENCH_INTAKE_CMD, the reader the cap KPIs
-# use): {date, admitted, refused, rows: [{project, admitted, refused}]}, most refused first; null when unreadable.
-# Why: plan i-want-the-cleaneast-flickering-wave P4, which moves the cap counts from Settings to the Flow tab.
+# then ended_24h. It is [] when nothing was skipped and null when the chain event log cannot be read.
 # The promote stage gets `promote_24h`, from its own events over the last 24h: {promoted (events), held, refused
 # (distinct rows: a held row is written again on every pass while the hold is on), last_min, by_board: [{project, n}]
 # (top 4), why_top: [{action, why, n}] (the top 3 held and refused reasons, n in distinct rows), low_water
@@ -507,7 +516,6 @@ pipeline_json() {
   pipeline_src --feed bench_read $BENCH_BOARD_CMD
   pipeline_src --record pipeline_record
   pipeline_src --verdicts bench_read $BENCH_VERDICTS_CMD
-  pipeline_src --cap $BENCH_INTAKE_CMD
   [ -r "$BENCH_PASSES" ] && pipeline_src --passes tail -n "$BENCH_RECORD_TAIL" "$BENCH_PASSES"
   [ -r "$BENCH_INGEST" ] && args+=(--ingest "$BENCH_INGEST")
   # A headroom.json older than a pass's 45 minutes is no answer (hub_core::capacity::headroom).
@@ -549,6 +557,7 @@ pipeline_check() {
     owner) out=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) && out=$(jq -sr "$JQ_LIB"'[.[] | ownerless | "\(.slug) (\(.state))"]
            | if length == 0 then "" else "\(length) running, review or waiting with no session: \(.[:5] | join(", "))" end' <<<"$out") ;;
     chain-lag) local lim='{}'; [ -r "$KPI_THRESHOLDS" ] && lim=$(kpi_lines | kv_json)
+      # bounded: one threshold per KPI
       out=$($BENCH_QUEUE_STATS_CMD --since "$(date -d "@$(($(now) - 86400))" +%F)" 2>/dev/null | jq -er --argjson lim "$lim" '
         select(.chain.h24 | objects) | (($lim.chain_handoff_p90_max | numbers) // 60) as $b
         | [.chain.h24 | to_entries[] | select(.key == "urgent" or .key == "high") | select(.value.p90 > $b)
@@ -572,7 +581,7 @@ cmd_pipeline() {
   esac
   json=$(pipeline_json "$(now)") || return 1
   mix=$($BENCH_MIX_CMD 2>/dev/null | jq -ce 'objects') || mix=null
-  json=$(jq -c --argjson m "$mix" '. + {mix: $m}' <<<"$json")
+  json=$(jq -c --slurpfile m <(printf '%s\n' "$mix") '. + {mix: $m[0]}' <<<"$json")
   [ "${1:-}" = --json ] && { printf '%s\n' "$json"; return 0; }
   jq -r 'def m: if . == null then "-" elif . >= 1440 then "\(. / 144 | round / 10)d" elif . >= 60 then "\(. / 6 | round / 10)h" else "\(.)m" end;
     def c: if . == null then "-" else tostring end;
@@ -611,24 +620,28 @@ chain_json() {
   kpi_json "$1" "$2" '{}' | jq -c --arg k "${3:-$KPI_CHAIN}" '($k | split(" ")) as $ks | with_entries(select(.key | IN($ks[])))'
 }
 
-# chain_snapshot <now> [<key>...] -> chain_counts, reused from $DIR/chain.<since>.counts when that was counted under
-# CHAIN_SNAPSHOT_MAX_S before <now>, at or after a Sentinel recheck's start (RECHECK_AT, SENTINEL_RECHECK_AT, 0 on a
-# daemon pass), and read a number for each <key>, else counted now and written there. Each chain KPI has its own watch probing
-# one key, and one count takes minutes, so under the lock the first probe of a pass or recheck counts and the rest read
-# it (ar-3966); a recheck reads none from before it, since one counted before a fix went live held its red 55 min (ar-6517).
-# The caller grades the counts (kpi_json), so a thresholds edit holds at once. When a <key> is in CHAIN_FIX_KEYS it reads a
-# file per fix watermark (FIX_SINCE, from SENTINEL_SINCE), since its count honors it; any other keys read the one counted
-# without, since a watermark does not change it (a count per resolved watch held the Sentinel pass lock an hour, ar-7458).
-# `kpi --check` passes every chain key its ERE names (ar-7464). A key it could not read (`<key>=?`) is counted again, never
-# read as clear.
-chain_snapshot() {
-  local t=$1 since=$FIX_SINCE k at counts f fresh
-  shift
-  # a local, so chain_counts below (dynamic scope) counts with the watermark its keys read, and the caller keeps its own
-  local FIX_SINCE=0
-  for k in "$@"; do [[ " $CHAIN_FIX_KEYS " != *" $k "* ]] || FIX_SINCE=$since; done
-  f="$DIR/chain.$FIX_SINCE.counts"
-  command -v flock >/dev/null && mkdir -p "$DIR" || { chain_counts "$t"; return; }
+# chain_fix_counts <now> -> the chain_counts lines that read FIX_SINCE: the links (chain_links), wants_unstamped and
+# reds_unfixed. Their sources are a few reads and a filter, none of the minutes chain_counts spends on lead_time_json,
+# so a watch with its own fix watermark counts only these (chain_snapshot).
+chain_fix_counts() {
+  [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads chain_fix_counts "$@"; return; }
+  local t=$1 PAR PAR_PIDS
+  par_open || return 1
+  par_go links chain_links "$t"
+  par_go queue chain_queue "$t"
+  par_go reds reds_counts "$t"
+  par_wait
+  cat "$PAR/links" "$PAR/queue" "$PAR/reds"
+}
+
+# chain_cached <now> <file> <counter> [<key>...] -> <counter>'s lines, reused from <file> when that was counted under
+# CHAIN_SNAPSHOT_MAX_S before <now>, at or after a Sentinel recheck's start (RECHECK_AT), and read a number for each
+# <key>, else counted now and written there; chain.lock is held across the count, so the first probe counts and the
+# rest read it. A key it could not read (`<key>=?`) is counted again, never read as clear.
+chain_cached() {
+  local t=$1 f=$2 counter=$3 k at counts fresh
+  shift 3
+  command -v flock >/dev/null && mkdir -p "$DIR" || { "$counter" "$t"; return; }
   {
     flock -w "$CHAIN_LOCK_WAIT_S" 8 || return 1
     fresh=0
@@ -638,11 +651,36 @@ chain_snapshot() {
     fi
     if [ "$fresh" = 1 ]; then tail -n +2 "$f"; return 0; fi
     # the count's own sections must not hold the lock: a killed probe would leave them holding it
-    counts=$(chain_counts "$t" 8>&-) || return 1
+    counts=$("$counter" "$t" 8>&-) || return 1
     printf '%s\n%s\n' "$t" "$counts" > "$f.tmp" && mv -f "$f.tmp" "$f"
     find "$DIR" -maxdepth 1 -name 'chain.*.counts' -mmin +120 -delete 2>/dev/null
     printf '%s\n' "$counts"
   } 8>"$DIR/chain.lock"
+}
+
+# chain_snapshot <now> [<key>...] -> chain_counts for those keys. Each chain KPI has its own watch probing one key, and
+# the full count takes minutes, so the first probe of a pass or recheck counts and the rest read it from
+# $DIR/chain.0.counts (ar-3966); a recheck reads none from before it, since one counted before a fix went live held its
+# red 55 min (ar-6517). The caller grades the counts (kpi_json), so a thresholds edit holds at once. The CHAIN_FIX_KEYS
+# keys honor a watch's fix watermark (FIX_SINCE, from SENTINEL_SINCE) and are the only ones that differ by it, so a probe
+# with a watermark reads those from $DIR/chain.<since>.counts, counted by chain_fix_counts alone, and any other key from
+# the one full count: a full count per resolved watch held the Sentinel pass lock an hour (ar-7458, ar-8221).
+# `kpi --check` passes every chain key its ERE names (ar-7464).
+chain_snapshot() {
+  local t=$1 since=$FIX_SINCE k fix=() rest=() over base
+  shift
+  for k in "$@"; do if [[ " $CHAIN_FIX_KEYS " == *" $k "* ]]; then fix+=("$k"); else rest+=("$k"); fi; done
+  # a local, so the counters below (dynamic scope) count with the watermark their keys read, and the caller keeps its own
+  local FIX_SINCE=0
+  if [ "$since" = 0 ] || [ "${#fix[@]}" = 0 ]; then chain_cached "$t" "$DIR/chain.0.counts" chain_counts "$@"; return; fi
+  FIX_SINCE=$since
+  over=$(chain_cached "$t" "$DIR/chain.$since.counts" chain_fix_counts "${fix[@]}") || return 1
+  if [ "${#rest[@]}" = 0 ]; then printf '%s\n' "$over"; return 0; fi
+  FIX_SINCE=0
+  base=$(chain_cached "$t" "$DIR/chain.0.counts" chain_counts "${rest[@]}") || return 1
+  # the watermarked lines of the fix keys win over the full count's; a line of any other key comes from the full count
+  awk -F= -v keys="$CHAIN_FIX_KEYS" 'BEGIN { n = split(keys, a, " "); for (i = 1; i <= n; i++) fix[a[i]] }
+    NR == FNR { if ($1 in fix) { seen[$1]; print }; next } !($1 in seen)' <(printf '%s\n' "$over") <(printf '%s\n' "$base")
 }
 
 # chain [--json|--check] [--kpi <key>] -- the KPI_CHAIN rows of the KPI table, counted now. --check

@@ -1,8 +1,6 @@
-//! The counts three stages carry: the dispatch stage's `gates`, the intake stage's `cap_today` and
-//! the promote stage's `promote_24h`.
+//! The counts two stages carry: the dispatch stage's `gates` and the promote stage's `promote_24h`.
 
 use super::{counted, max_of, mins, num, obj, pct_index, st};
-use crate::clock;
 use crate::json::{self, Value};
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -119,33 +117,6 @@ pub(super) fn gates(ev: &[Event], t: i64) -> Value {
     let mut ev: Vec<&Event> = ev.iter().collect();
     ev.sort_by_key(|(e, _)| *e);
     gate_rows(spans(&by_unit(&ev)), t)
-}
-
-/// Today's local counts from `notes ingest cap`, most refused first.
-pub(super) fn cap_today(rows: &[Value], t: i64) -> Value {
-    let day = Value::Str(clock::local_day(t));
-    let mut rows: Vec<Value> = rows
-        .iter()
-        .filter(|x| matches!(x, Value::Obj(_)) && x.at("date") == &day)
-        .map(|x| {
-            obj(vec![
-                ("project", x.at("project").clone()),
-                ("admitted", x.at("admitted").clone()),
-                ("refused", x.at("refused").clone()),
-            ])
-        })
-        .collect();
-    let neg = |x: &Value| x.at("refused").as_f64().map_or(Value::Null, |n| num(-n));
-    rows.sort_by(|a, b| {
-        json::cmp(&neg(a), &neg(b)).then_with(|| json::cmp(a.at("project"), b.at("project")))
-    });
-    let sum = |k: &str| num(rows.iter().filter_map(|x| x.at(k).as_f64()).sum());
-    obj(vec![
-        ("date", day.clone()),
-        ("admitted", sum("admitted")),
-        ("refused", sum("refused")),
-        ("rows", Value::Arr(rows.clone())),
-    ])
 }
 
 /// jq's `map(.id) | unique | length`.

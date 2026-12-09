@@ -30,7 +30,7 @@ all:
         fleet_place: false
       hosts:
         razer-laptop:
-          fleet_max_live: 2
+          fleet_max_live: 2   # retired: an inventory that still sets it reads as one that does not
           fleet_repos:
             - dest: ~/.dotfiles
               repo: https://github.com/x/dotfiles.git
@@ -55,8 +55,8 @@ stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "
 @test "the roster is the inventory group, with group, host and all.vars merged and ansible_host from another group" {
   run fleet_hosts
   assert_success
-  assert_line --index 0 "{\"name\": \"razer-laptop\", \"dest\": \"kb@192.0.2.26\", \"port\": 22, \"max_live\": 2, \"place\": false, \"repos\": [\"$HOME/.dotfiles\", \"/abs/game\", \"$HOME/big\"], \"first\": [], \"harnesses\": [], \"agent_cpus\": \"\", \"local\": false}"
-  assert_equal "$(fleet_host hp-victus | jq -r '"\(.dest) \(.port) \(.max_live) \(.place)"')" 'kb@192.0.2.30 2222 1 true'
+  assert_line --index 0 "{\"name\": \"razer-laptop\", \"dest\": \"kb@192.0.2.26\", \"port\": 22, \"place\": false, \"repos\": [\"$HOME/.dotfiles\", \"/abs/game\", \"$HOME/big\"], \"first\": [], \"harnesses\": [], \"agent_cpus\": \"\", \"local\": false}"
+  assert_equal "$(fleet_host hp-victus | jq -r '"\(.dest) \(.port) \(.place)"')" 'kb@192.0.2.30 2222 true'
   run fleet_host laptop
   assert_failure
 }
@@ -69,14 +69,14 @@ stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "
 
 @test "a worker's fleet_first is the item classes it takes ahead of the dispatcher; a single class is a one-item list" {
   sed -i 's/^          fleet_place: true$/&\n          fleet_first: [canary]/' "$FLEET_INVENTORY"
-  sed -i 's/^          fleet_max_live: 2$/&\n          fleet_first: canary/' "$FLEET_INVENTORY"
+  sed -i 's/^          fleet_max_live: 2 .*$/&\n          fleet_first: canary/' "$FLEET_INVENTORY"
   assert_equal "$(fleet_host hp-victus | jq -c .first)" '["canary"]'
   assert_equal "$(fleet_host razer-laptop | jq -c .first)" '["canary"]'
 }
 
 @test "a worker's fleet_harnesses is the headless harnesses it runs besides claude; a single one is a one-item list" {
   sed -i 's/^          fleet_place: true$/&\n          fleet_harnesses: [nim, ocfree]/' "$FLEET_INVENTORY"
-  sed -i 's/^          fleet_max_live: 2$/&\n          fleet_harnesses: nim/' "$FLEET_INVENTORY"
+  sed -i 's/^          fleet_max_live: 2 .*$/&\n          fleet_harnesses: nim/' "$FLEET_INVENTORY"
   assert_equal "$(fleet_host hp-victus | jq -c .harnesses)" '["nim","ocfree"]'
   assert_equal "$(fleet_host razer-laptop | jq -c .harnesses)" '["nim"]'
 }
@@ -233,12 +233,12 @@ stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "
   cat >> "$FLEET_INVENTORY" <<'EOF'
     later:
       vars:
-        fleet_max_live: 9
-        ansible_port: 2200
+        fleet_place: false
+        agent_cpus: 0-3
       hosts:
-        razer-laptop:
+        hp-victus:
 EOF
-  assert_equal "$(fleet_host razer-laptop | jq -r '"\(.max_live) \(.port)"')" '2 2200'
+  assert_equal "$(fleet_host hp-victus | jq -r '"\(.place) \(.agent_cpus)"')" 'true 0-3'
 }
 
 @test "a container worker is dialed at fleet_ssh_user and fleet_ssh_port, not the box Ansible manages" {
@@ -495,6 +495,39 @@ exit \"\$(cat \"\$NOTES_FIXTURE/panel.rc\" 2>/dev/null || echo 0)\""
   assert_output ''
 }
 
+# ar-8353 (why: WP_ROW_SHARDS). Rows s1 and s2 meet on a fifo as their git is read: each open blocks until the
+# other side's, so they meet only when two rows are built at once (no sleep; timeout bounds the serial case).
+@test "wp_main builds its rows in WP_ROW_SHARDS shards at once, in the panel's order (ar-8353)" {
+  # shellcheck source=/dev/null
+  source "$REPO_ROOT/.local/lib/origin-repo.sh"
+  # shellcheck source=/dev/null
+  source "$REPO_ROOT/.local/lib/agent-merge-proof.sh"
+  # shellcheck source=/dev/null
+  source "$REPO_ROOT/.local/lib/fleet-worker-panel.sh"
+  local i
+  for i in 1 2 3 4 5 6; do printf '{"target":"lab/s%s:1","cwd":"%s/s%s"}\n' "$i" "$SANDBOX" "$i"; done > "$SANDBOX/panel.jsonl"
+  stub agent-panel "cat '$SANDBOX/panel.jsonl'"
+  mkfifo "$SANDBOX/meet"; : > "$SANDBOX/met"
+  wp_git() {
+    case "$1" in
+      */s1) timeout "$MEET_SECS" bash -c 'read -r _ < "$1"' _ "$SANDBOX/meet" && echo met >> "$SANDBOX/met" ;;
+      */s2) timeout "$MEET_SECS" bash -c 'echo go > "$1"' _ "$SANDBOX/meet" && echo met >> "$SANDBOX/met" ;;
+    esac
+    echo '{"in":"gone"}'
+  }
+  MEET_SECS=20 WP_ROW_SHARDS=3 run wp_main
+  assert_success
+  assert_equal "$(jq -r .target <<<"$output" | paste -sd' ')" "lab/s1:1 lab/s2:1 lab/s3:1 lab/s4:1 lab/s5:1 lab/s6:1"
+  assert_equal "$(jq -c .git <<<"$output" | sort -u)" '{"in":"gone"}'
+  assert_equal "$(wc -l < "$SANDBOX/met")" 2
+  # The negative control: one shard builds s1 alone, so it never meets s2.
+  : > "$SANDBOX/met"
+  MEET_SECS=2 WP_ROW_SHARDS=1 run wp_main
+  assert_success
+  assert_equal "$(jq -r .target <<<"$output" | paste -sd' ')" "lab/s1:1 lab/s2:1 lab/s3:1 lab/s4:1 lab/s5:1 lab/s6:1"
+  assert_equal "$(wc -l < "$SANDBOX/met")" 0
+}
+
 @test "wp_wait reads a row's live processes where the session runs: its checkout's and its claude's, alone or shared, and the newest gate log (ar-7461)" {
   # 2026-11-29 razer unity-core-playground-agent-10 read STALLED 1.7h while its gate-and-land.sh ran: no process check read a worker.
   # shellcheck source=/dev/null
@@ -665,6 +698,24 @@ YAML
 
 @test "fleet_cap_hosts: an inventory with no agent_cpus lists nothing" {
   run fleet_cap_hosts
+  assert_success
+  assert_output ''
+}
+
+@test "fleet_ci_only_hosts: each ci_hosts member that sets no agent_cpus and is no fleet worker, and nothing when the inventory does not read" {
+  cat >> "$FLEET_INVENTORY" <<'YAML'
+    ci_hosts:
+      hosts:
+        ms-a2:
+          book_cpus: 2-15,18-31
+        state:
+          agent_cpus: 2-11,18-27
+        razer-laptop: {}
+YAML
+  run fleet_ci_only_hosts
+  assert_success
+  assert_output ms-a2
+  FLEET_INVENTORY=/nonexistent run fleet_ci_only_hosts
   assert_success
   assert_output ''
 }

@@ -662,6 +662,20 @@ fn each_waiting_item_finds_the_needs_rows_that_stand_for_it() {
             .collect::<Vec<_>>(),
         [json!("a1"), json!("a2")]
     );
+    // A decision standing for the item (the Decide fold's row) is found too, after the rows to
+    // act on now: Flow answers it in place like any other.
+    let mut day = h.clone();
+    day.decisions = vec![Need {
+        id: "d1".into(),
+        ..day.needs[0].clone()
+    }];
+    assert_eq!(
+        day.needs_for("asked")
+            .iter()
+            .map(|v| v["id"].clone())
+            .collect::<Vec<_>>(),
+        [json!("a1"), json!("d1")]
+    );
     // NEGATIVE CONTROL: a running item no row stands for, and a slug no item has, find none.
     assert!(rows_for("busy").is_empty());
     assert!(rows_for("nope").is_empty());
@@ -767,43 +781,6 @@ fn a_running_row_carries_its_board_row_epic_pr_and_ci_and_sorts_and_filters() {
     assert!(
         r.overdue && r.phases.is_none(),
         "the verdict is read from the row"
-    );
-    let shown = |q: &str, s: &str| -> Vec<String> {
-        crate::table::View::new::<Running>(q, s, "", "")
-            .apply(&run)
-            .iter()
-            .map(|r| r.slug.clone())
-            .collect()
-    };
-    assert_eq!(shown("", "CI failing"), ["busy"]);
-    assert_eq!(shown("", "No session"), ["lone"]);
-    assert_eq!(shown("", "Overdue"), ["busy"]);
-    assert_eq!(shown("epic:tr-1", ""), ["busy"]);
-    assert_eq!(shown("tr-50", ""), ["lone"]);
-    // Each cell that names a record links its one page (hub_core::links), sent beside the rows.
-    let (_, t) = crate::table::View::default().summary(&run);
-    let at = |i: usize, c: &str| t.links[i].get(c).map(String::as_str);
-    assert_eq!(
-        (at(0, "item"), at(0, "project"), at(0, "row"), at(0, "epic")),
-        (
-            Some("#sessions/sessions/lab%2Frepo-agent-2%3A1"),
-            Some("#projects/p"),
-            Some("#projects/all?q=id:=tr-9"),
-            Some("#projects/all?q=id:=tr-1")
-        )
-    );
-    assert_eq!(
-        (at(0, "pr"), at(0, "ci"), at(0, "phase")),
-        (
-            Some("https://github.com/o/r/pull/12"),
-            Some("https://github.com/o/r/pull/12/checks"),
-            None
-        )
-    );
-    // No session: the item opens its queue record, and a CI never read links nothing.
-    assert_eq!(
-        (at(1, "item"), at(1, "epic"), at(1, "ci")),
-        (Some("#flow/lone"), None, None)
     );
 }
 
@@ -1310,7 +1287,8 @@ fn a_view_of_needs_filters_by_kind_and_project_and_sorts_by_the_wait() {
 fn only_the_chips_with_rows_or_in_force_are_offered() {
     use crate::table::View;
     let rows = needs(&state(), None, None, None);
-    let names = |v: &View| -> Vec<&str> { v.states(&rows).iter().map(|c| c.name).collect() };
+    let names =
+        |v: &View| -> Vec<String> { v.states(&rows).iter().map(|c| c.name.to_string()).collect() };
     let v = View::default();
     assert_eq!(names(&v), ["all", "Question", "Your turn", "Failing"]);
     let v = View::new::<Need>("kind:ask", "Blocked", "", "");

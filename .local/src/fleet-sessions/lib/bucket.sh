@@ -18,7 +18,8 @@
 #                 own:<slug>[,<slug>...] while one runs here, moved:<slug> (<where>) once it is done,
 #                 requeued or running in another session, here:<slug> waiting here,
 #                 review:<slug> pr <n|-> parked here in review (<n>, the item's PR, is handed off),
-#                 handed:<slug> pr <n> when another open item names the open PR in its pr: (handed_item), or ->
+#                 handed:<slug> pr <n> when another open item names the open PR in its pr: (handed_item), handed:row:<id> pr <n>
+#                 when the item was returned to its gated board row and the row names the PR (handed back), or ->
 #                [<landing wait: "train #T", the open landing train the OPEN PR rides (train_of), "the landing queue" (queued_in),
 #                 "slot holder #H", the PR whose slot refused it (slot_refuser), "lapsed train #T" when nothing lands
 #                 that train (train_landing), the item's validate wait or "failed <validate slug>" (validate_hold), or ->]
@@ -275,11 +276,16 @@ watched_gate() {
 # of an argv (time_use_lines_json). Built once a pass into PROC_SNAP's cache dir: live_wait runs once a session. A conf with no
 # line is said on stderr once, and reads as `[]`.
 time_use_argv_lines() {
-  local f="${PROC_SNAP:+$PROC_SNAP.tu}" out
-  if [ -n "$f" ] && [ -s "$f" ]; then cat "$f"; return 0; fi
+  [ -n "${PROC_SNAP:-}" ] || { time_use_argv_read; return 0; }
+  pass_fill "$PROC_SNAP.tu" time_use_argv_read
+  cat "$PROC_SNAP.tu"
+}
+
+# time_use_argv_read: time_use_argv_lines' read, `[]` when the conf has no line.
+time_use_argv_read() {
+  local out
   out="$(time_use_lines_json "$FLEET_TIME_USE_CONF" "$SO_TU_ARGV_START" 2>/dev/null)" && [ "$out" != '[]' ] \
     || { echo "fleet-sessions: no gate, test or build line readable in $FLEET_TIME_USE_CONF; live_wait reads none" >&2; out='[]'; }
-  [ -z "$f" ] || printf '%s\n' "$out" > "$f"
   printf '%s\n' "$out"
 }
 
@@ -310,9 +316,9 @@ live_wait() {
   if [ -r "$conf" ]; then
     # Each line's text must start the process's argv, past the wrappers (time_use_argv_lines, the rule the other readers
     # share), so `vim x.bats` and `grep make test` are not a test run. gate beats test beats build whatever the line order.
-    want="$(printf '%s\n' "${cmds[@]}" | jq -nRr --argjson lines "$(time_use_argv_lines)" '
+    want="$(printf '%s\n' "${cmds[@]}" | jq -nRr --slurpfile lines <(printf '%s\n' "$(time_use_argv_lines)") '
       [inputs] as $cmds
-      | first(("gate", "test", "build") as $k | $lines[] | select(.kind == $k and (.re as $re | any($cmds[]; test($re)))) | $k) // empty')" \
+      | first(("gate", "test", "build") as $k | $lines[0][] | select(.kind == $k and (.re as $re | any($cmds[]; test($re)))) | $k) // empty')" \
       || { echo "fleet-sessions: live_wait could not match $conf; it reads no wait" >&2; want=""; }
     [ -z "$want" ] || { echo "$want"; return 0; }
   fi
@@ -544,6 +550,7 @@ stopped_bucket() {
 pending_wakes() {
   [ -s "${1:-}" ] || return 0
   local since="${2:--}"; [[ "$since" =~ ^[0-9]+$ ]] || since=9999999999
+  # bounded: a number, flag or timestamp
   { grep -a -E 'Scheduled recurring job|Scheduled one-shot task|Cancelled job|scheduled_task_fire|Monitor started \(task|Successfully stopped task|<task-id>|"name":"ScheduleWakeup","input"' "$1" 2>/dev/null || :; } \
     | { grep -a -v '^{"type":"api-request' || :; } | jq -Rrn --argjson since "$since" --argjson now "$3" '
     def text: if type == "array" then map(.text? // "") | join(" ") else tostring end;
@@ -639,7 +646,7 @@ bucket_facts() {
     OPEN)
       if handed_off "$item" "$pr" "$dirty" "$inpr" "${17:--}"; then
         local slug="${item#*:}"; slug="${slug%% *}"; local why="PR #$pr parked for review, its item $slug owns it"
-        [[ "$item" != handed:* ]] || why="PR #$pr handed to item $slug, which owns it"
+        case "$item" in handed:row:*) why="PR #$pr handed back to board row ${slug#row:}, which owns it" ;; handed:*) why="PR #$pr handed to item $slug, which owns it" ;; esac
         case "$phases" in
           -|none) echo "DONE $why" ;;
           missing) echo "STALLED $why, its plan file is missing" ;;
@@ -737,7 +744,7 @@ pr_left() {
 # running in the background. The PR is its parked item's (item_of's "review:<slug> pr <n>", the item's own pr:),
 # which fleet-dispatch's reap owns once the session ends (own_parked_pr gives a red one a fix-ci session and a
 # green one a lander), or an open item's that names it in its pr: (pr_owner, collect's "handed:<slug> pr <n>"),
-# such as a re-gate item it was handed to. Either way it is no longer the session's to finish: agent-60 handed
+# such as a re-gate item it was handed to, or the gated board row its item was returned to (handed_item's row:<id>). Either way it is no longer the session's to finish: agent-60 handed
 # red #3320 to ucp-3413 and read STALLED CI red, close --self keep, so it could never wind down (ar-5184).
 handed_off() {
   [[ "$1" == review:*" pr "* || "$1" == handed:*" pr "* ]] && [ "${1##* pr }" = "${2##*#}" ] && [ "$3" = 0 ] && [ "$4" = 1 ] \
@@ -745,27 +752,36 @@ handed_off() {
 }
 
 # handed_item <item_of's answer> <its relation> <pr state> <queue lines: q_row> <clone|-> <sibling repo|-> <pr> <dirty>
-# <in_pr> <job> <session id> <server:tmux session> -> the item the bucket reads: handed:<slug> pr <n> when the PR is
-# open, the answer is - or moved:, pr_owner names an open item whose pr: lists it (a re-gate item it was handed to),
-# and handed_off passes on it, so the row reads the PR as that item's (ar-5184); else the answer, so a moved: one keeps
-# its relation everywhere the PR is still this session's (validate_failed_bucket, work_blockers).
+# <in_pr> <job> <session id> <server:tmux session> [<the item's board row, project:id|->] -> the item the bucket reads:
+# handed:<slug> pr <n> when the PR is open, the answer is - or moved:, pr_owner names an open item whose pr: lists it (a
+# re-gate item it was handed to), and handed_off passes on it, so the row reads the PR as that item's (ar-5184);
+# handed:row:<id> pr <n> when no item does, the answer is moved: and the item's own board row is gated and names the PR
+# (gated_row_owner: the item was returned to its row with the PR, ar-8167); else the answer, so a moved: one keeps its
+# relation everywhere the PR is still this session's (validate_failed_bucket, work_blockers).
 handed_item() {
-  local h=""
+  local h="" repo
   if [ "$3" = OPEN ] && { [ "$2" = - ] || [ "$2" = moved ]; }; then h="$(pr_owner "$4" "$5" "$6" "$7" "${11}" "${12}")"; fi
+  if [ -z "$h" ] && [ "$3" = OPEN ] && [ "$2" = moved ] && [ "${13:--}" != - ] && repo="$(pr_repo "$5" "$6")"; then h="$(gated_row_owner "${13}" "$repo" "$7")"; fi
   if [ -n "$h" ] && handed_off "handed:$h pr $7" "$7" "$8" "$9" "${10}"; then echo "handed:$h pr $7"; else echo "$1"; fi
 }
 
 # pr_owner <queue lines: q_row> <clone|-> <sibling repo|-> <pr> [<session id> <server:tmux session>] -> the slug of the first
-# open item (queued, running, waiting or review) whose pr: lists <repo>#<pr>, else nothing. <repo> is the sibling repo of a
-# PR sibling_pr found, else the clone's origin, compared case-insensitively; a bare pr: number names no repo and so no PR
-# here. An item running, waiting or parked in this session (item_of's here rule: its session:, or its sessions: with no
-# session:) is this session's own even when item_of could not join it, so it owns nothing here.
+# open item (queued, running, waiting or review) whose pr: lists <repo>#<pr> (<repo>: pr_repo), else nothing. A bare pr:
+# number names no repo and so no PR here. An item running, waiting or parked in this session (item_of's here rule: its
+# session:, or its sessions: with no session:) is this session's own even when item_of could not join it, so it owns nothing here.
 # A fleet worker's item records the bare <server>:<session> of its <host>@ row: with its sessions: id it is the row's own (ar-5878).
 pr_owner() {
-  local repo="${3:--}"
-  [[ "${4:-}" =~ ^[0-9]+$ ]] || return 0
-  if [ "$repo" = - ]; then [ "${2:--}" != - ] && repo="$(origin_repo "$2")" || return 0; fi
-  open_pr_owner "${repo,,}#$4" '^(queued|running|waiting|review)$' pr - "${5:-}" "${6:-}" "$1"
+  local repo
+  [[ "${4:-}" =~ ^[0-9]+$ ]] && repo="$(pr_repo "$2" "$3")" || return 0
+  open_pr_owner "$repo#$4" '^(queued|running|waiting|review)$' pr - "${5:-}" "${6:-}" "$1"
+}
+
+# pr_repo <clone|-> <sibling repo|-> -> the PR's <owner>/<repo>, lowercased: the sibling repo of a PR sibling_pr found, else
+# the clone's origin; exit 1 with neither.
+pr_repo() {
+  local r="${2:--}"
+  if [ "$r" = - ]; then [ "${1:--}" != - ] && r="$(origin_repo "$1")" || return 1; fi
+  printf '%s\n' "${r,,}"
 }
 
 # salvaged_here <queue lines: q_row> <slug> <dir> -> exit 0 when the item that moved on from this session carries this
@@ -1000,6 +1016,14 @@ plan_bucket() {
   esac
 }
 
+# plan_keys_read -> "<phase key> TAB <plan file>" for each plan a queue item of this pass names, for plan_copy_of.
+plan_keys_read() {
+  local f
+  jq -r '.plan // empty' "$CACHE/qall" 2>/dev/null | sort -u | while IFS= read -r f; do
+    printf '%s\t%s\n' "$(plan_phase_key "$f" | tr '\n' '\037')" "$f"   # a keyless plan still names its file for the check below
+  done
+}
+
 # plan_copy_of <plan file> -> the one plan a queue item of this pass names ($CACHE/qall) that this plan is a
 # copy of under another file name, its phase names the same (plan_phase_key), or nothing. Plan mode
 # names a plan at random, and a planner chat that queues its phases often writes them to a named plan
@@ -1007,13 +1031,8 @@ plan_bucket() {
 # phase while every phase was a queue item of the named plan, and were told to queue them again. A plan
 # an item names itself (by file name), or one whose phases match two named plans, is its own.
 plan_copy_of() {
-  local keys="$CACHE/plan_keys" own key f b="${1##*/}"
-  if [ ! -f "$keys" ]; then
-    jq -r '.plan // empty' "$CACHE/qall" 2>/dev/null | sort -u | while IFS= read -r f; do
-      key="$(plan_phase_key "$f" | tr '\n' '\037')"
-      printf '%s\t%s\n' "$key" "$f"   # a keyless plan still names its file for the check below
-    done > "$keys"
-  fi
+  local keys="$CACHE/plan_keys" own b="${1##*/}"
+  pass_fill "$keys" plan_keys_read
   awk -F'\t' -v b="$b" '{ n = split($2, p, "/"); if (p[n] == b) { found = 1; exit } } END { exit !found }' "$keys" && return 0
   own="$(plan_phase_key "$1" | tr '\n' '\037')"
   [ -n "$own" ] || return 0

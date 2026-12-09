@@ -278,6 +278,24 @@ EOS
   assert_equal "$(jq -r .candidate <<<"$output")" false
 }
 
+@test "renew on a no-lease peer records the live holder, so holder there names it (ar-8503)" {
+  on a fleet-dispatch 2>/dev/null
+  : > "$SANDBOX/b/.sync/no-lease"
+  run -2 on b holder
+  systemctl_stub
+  run on b renew
+  assert_success
+  run on b holder
+  assert_success
+  assert_output a
+  # Still never a holder: its own record does not make it one.
+  run -1 on b held
+  assert_equal "$(holder "$ORIGIN")" a
+  # Negative control: once that lease lapses, the record names no holder.
+  export FLEET_LEASE_NOW=$((T0 + 301))
+  run -2 on b holder
+}
+
 @test "renew on a machine that is not a peer stops the holder's units it still runs" {
   rm "$SANDBOX/b/.sync/peer"
   systemctl_stub
@@ -354,6 +372,24 @@ EOS
   [ -e "$s/b/ci.state" ]
 }
 
+@test "renew removes the pool failure ledger on a machine another holds the fleet lease from; the holder's and the local gate's stay" {
+  # The workstation kept pool-failures.tsv 44 h stale from its last tenure (ar-7982).
+  systemctl_stub
+  local u="$SANDBOX/pool"
+  mkdir -p "$u/a" "$u/b"
+  for m in a b; do echo x > "$u/$m/pool-failures.tsv"; echo x > "$u/$m/pool-runs.seen"; echo x > "$u/$m/test-failures.tsv"; done
+  UNITY_POOL_FAILURES="$u/a/pool-failures.tsv" run on a renew
+  assert_success
+  refute_output --partial pool-
+  [ -e "$u/a/pool-failures.tsv" ] && [ -e "$u/a/pool-runs.seen" ]
+  UNITY_POOL_FAILURES="$u/b/pool-failures.tsv" run on b renew
+  assert_success
+  assert_line "fleet-lease: removed pool-failures.tsv: b does not hold the fleet lease"
+  assert_line "fleet-lease: removed pool-runs.seen: b does not hold the fleet lease"
+  [ ! -e "$u/b/pool-failures.tsv" ] && [ ! -e "$u/b/pool-runs.seen" ]
+  [ -e "$u/b/test-failures.tsv" ]
+}
+
 @test "every textfile a tool here publishes is a singleton's, which renew removes off the holder" {
   # A new writer left out of both would leave a frozen copy behind on each lease handover.
   local singletons f
@@ -377,7 +413,7 @@ EOS
 
 @test "each singleton unit outside agentctl is gated on the lease under its own lane name" {
   local u f
-  for u in fleet-state agent-ask-deliver; do
+  for u in fleet-state agent-ask-deliver agent-ask-due hub-needs-page; do
     grep -qx "ExecCondition=%h/.local/bin/fleet-lease $u" "$REPO_ROOT/.config/systemd/user/$u.service" ||
       fail "$u.service has no fleet-lease ExecCondition"
   done

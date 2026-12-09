@@ -24,7 +24,6 @@ pub(super) struct Reads {
     /// the dispatch passes of the 24h before t, each with its epoch
     pub(super) passes: Option<Vec<(i64, Value)>>,
     pub(super) profile: String,
-    pub(super) cap: Option<Vec<Value>>,
     pub(super) low_water: Value,
     pub(super) holder: String,
 }

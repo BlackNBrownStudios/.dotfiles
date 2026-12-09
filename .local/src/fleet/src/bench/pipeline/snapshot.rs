@@ -1,7 +1,7 @@
 //! The snapshot hub-core and the sampler read, as `jq -c` printed it: a row per step and stage
 //! scored against its bound, the record's drift, the bottleneck and the headline.
 
-use super::gates::{cap_today, gates, promote};
+use super::gates::{gates, promote};
 use super::ingest::{flow, Reg};
 use super::steps::{steps_now, Reads, Step};
 use super::{max_of, mdur, mins, num, obj, or_null, pct_rank, put, st};
@@ -105,6 +105,19 @@ fn when(on: bool, v: &Value) -> Value {
     }
 }
 
+/// The work-minutes a step held over 24h: the record's minutes of what left it, plus each age
+/// still in it cut to a day; null with either unread (the intake step and a step whose source did
+/// not read carry no ages).
+fn work_min(c: &Ctx, id: &str, f: &Value) -> Value {
+    let (Some(left), Some(w)) = (f.at("left_work_min_24h").as_f64(), c.now.get(id)) else {
+        return Value::Null;
+    };
+    if id == "intake" {
+        return Value::Null;
+    }
+    num(left + w.ages.iter().map(|a| a.min(1440.0)).sum::<f64>())
+}
+
 /// One step's or stage's row: its WIP and ages, the record's flow, and its score against its bound.
 fn row(c: &Ctx, s: &Value, kind: &str) -> Value {
     let (r, id) = (c.r, s.as_str().unwrap_or(""));
@@ -132,6 +145,7 @@ fn row(c: &Ctx, s: &Value, kind: &str) -> Value {
     ];
     kv.extend(FLOW_KEYS.map(|k| (k, f.at(k).clone())));
     kv.extend([
+        ("work_min_24h", work_min(c, id, f)),
         ("bound", or_null(bound)),
         ("ratio", rat),
         ("measure", m),
@@ -306,15 +320,14 @@ fn headline_of(w: &Value) -> Value {
     ])
 }
 
-/// The stages with their extra counts: the dispatch stage's gates, the intake stage's cap and the
-/// promote stage's 24h with the queued step's wip.
+/// The stages with their extra counts: the dispatch stage's gates and the promote stage's 24h with
+/// the queued step's wip.
 fn with_counts(stages: Vec<Value>, r: &Reads, rows: &[Value]) -> Vec<Value> {
     let q = (rows.iter())
         .find(|x| x.at("step").as_str() == Some("queued"))
         .map_or(Value::Null, |x| x.at("wip").clone());
     let ing = r.ingest.as_ref();
     let gates = ing.map_or(Value::Null, |i| gates(&i.gates, r.t));
-    let cap = r.cap.as_ref().map_or(Value::Null, |c| cap_today(c, r.t));
     let promo = ing.map_or(Value::Null, |i| {
         let mut p = promote(&i.promote, r.t, &r.low_water, &r.holder);
         put(&mut p, "queued", q);
@@ -323,7 +336,6 @@ fn with_counts(stages: Vec<Value>, r: &Reads, rows: &[Value]) -> Vec<Value> {
     let add = |mut s: Value| {
         match s.at("stage").as_str() {
             Some("dispatch") => put(&mut s, "gates", gates.clone()),
-            Some("intake") => put(&mut s, "cap_today", cap.clone()),
             Some("promote") => put(&mut s, "promote_24h", promo.clone()),
             _ => {}
         }
@@ -356,5 +368,6 @@ pub(super) fn snapshot(reg: &Reg, r: &Reads) -> Value {
         ("headline", headline),
         ("steps", Value::Arr(rows)),
         ("stages", Value::Arr(stages)),
+        ("lanes", rec.or("lanes", &Value::Null).clone()),
     ])
 }

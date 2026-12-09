@@ -5,10 +5,11 @@
 //! `agent-queue list`, PRs from day-log's records: `merged[]` of every day and `open[]` of the
 //! newest only, an older record's open PR being stale. This module stores nothing.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, NaiveDate, TimeZone};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::boards;
@@ -16,15 +17,16 @@ use crate::queue::{self, Item, State};
 use crate::session_actions::Runner;
 use crate::table::{Row, Val};
 
-#[derive(Serialize, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Work {
     /// `failed`, `open` (a PR no item claims), `done` or `cancelled`.
-    pub state: &'static str,
+    pub state: Cow<'static, str>,
     /// Local `YYYY-MM-DDTHH:MM`: when it finished, or when it reached the state it is in.
     pub when: Option<String>,
     pub project: String,
     /// The title, [`crate::text::clean`]: what the plan, the CI state and the type were
     /// prefixed with stand in their own columns.
+    #[serde(deserialize_with = "crate::display::read::name")]
     pub what: crate::display::Shown,
     /// `<plan name> P5` of a plan item (`queue::Item::plan_label`).
     pub plan: Option<String>,
@@ -43,12 +45,12 @@ pub struct Work {
 
 impl Work {
     fn finished(&self) -> bool {
-        matches!(self.state, "done" | "failed" | "cancelled")
+        matches!(&*self.state, "done" | "failed" | "cancelled")
     }
 
     /// The default order: what needs attention first, the cancelled last.
     fn attention(&self) -> u8 {
-        match self.state {
+        match &*self.state {
             "failed" => 0,
             "open" => 1,
             "done" => 2,
@@ -88,7 +90,7 @@ impl Row for Work {
 }
 
 /// What a read found, and how far back each source goes.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
 pub struct Gathered {
     pub rows: Vec<Work>,
     pub errors: Vec<String>,
@@ -229,7 +231,7 @@ where
         .or_else(|| link.as_ref().map(|(label, _)| label.clone()));
     let more = words.iter().collect::<HashSet<_>>().len().saturating_sub(1);
     Some(Work {
-        state,
+        state: state.into(),
         when,
         project: i.project.trim().to_string(),
         what: crate::display::Shown::name(&i.title()),
@@ -256,7 +258,7 @@ fn pr_row(p: &Pr) -> Work {
     let kind = title.kind.clone();
     let what = title.shown();
     Work {
-        state: if p.open { "open" } else { "done" },
+        state: if p.open { "open" } else { "done" }.into(),
         when: p.at.clone(),
         project: p.project.clone(),
         what: crate::display::Shown::name(if what.is_empty() {
@@ -398,12 +400,17 @@ impl Window {
     }
 
     pub fn keeps(&self, r: &Work) -> bool {
-        let when = r.when.as_deref();
+        self.keeps_at(r.finished(), r.when.as_deref())
+    }
+
+    /// The window over any row's finished flag and `YYYY-MM-DD[THH:MM]` stamp (a task row's
+    /// [`crate::tasks::Row::done_at`]).
+    pub fn keeps_at(&self, finished: bool, when: Option<&str>) -> bool {
         match self {
             Window::All => true,
-            Window::Day(d) => r.finished() && when.is_some_and(|w| w.starts_with(d.as_str())),
+            Window::Day(d) => finished && when.is_some_and(|w| w.starts_with(d.as_str())),
             // A row with no time cannot be placed outside a window, so it is not hidden by one.
-            Window::Since(d) => !r.finished() || when.is_none_or(|w| w >= d.as_str()),
+            Window::Since(d) => !finished || when.is_none_or(|w| w >= d.as_str()),
         }
     }
 }
@@ -433,7 +440,10 @@ mod tests {
     fn work(items: &[Item], days: Vec<(&str, Value)>) -> Vec<Work> {
         let days: Vec<(String, Value)> =
             days.into_iter().map(|(d, r)| (d.to_string(), r)).collect();
-        gather(items, &days, &Utc).rows
+        let g = gather(items, &days, &Utc);
+        // Every read a test makes reads back whole: agent-web keeps it across a restart.
+        crate::assert_reads_back(&g);
+        g.rows
     }
 
     const AT: &str = "2026-11-08T09:30:00Z";
@@ -461,7 +471,7 @@ mod tests {
         );
         let lone = rows.iter().find(|r| r.slug.is_none()).unwrap();
         assert_eq!(lone.pr.as_deref(), Some(".dotfiles#8"));
-        assert_eq!((lone.state, lone.kind.as_deref()), ("done", Some("fix")));
+        assert_eq!((&*lone.state, lone.kind.as_deref()), ("done", Some("fix")));
         assert_eq!(lone.when.as_deref(), Some("2026-11-08T09:30"));
     }
 
@@ -564,7 +574,7 @@ mod tests {
         );
         let states: Vec<(&str, &str)> = rows
             .iter()
-            .map(|r| (r.pr.as_deref().unwrap(), r.state))
+            .map(|r| (r.pr.as_deref().unwrap(), &*r.state))
             .collect();
         assert_eq!(states, [("r#4", "open"), ("r#3", "done")]);
     }
@@ -614,7 +624,7 @@ mod tests {
             json!({"status": "ok", "outcome": "no-pr", "finished": AT}),
         );
         let rows = work(&[i], vec![]);
-        assert_eq!((rows[0].state, rows[0].unproven), ("done", true));
+        assert_eq!((&*rows[0].state, rows[0].unproven), ("done", true));
     }
 
     #[test]
@@ -698,7 +708,7 @@ mod tests {
     fn the_window_narrows_finished_rows_and_a_past_day_is_only_that_day() {
         let today = NaiveDate::from_ymd_opt(2026, 11, 9).unwrap();
         let row = |state, when: &str| Work {
-            state,
+            state: Cow::Borrowed(state),
             when: Some(when.into()),
             project: "p".into(),
             what: crate::display::Shown::name("w"),
@@ -751,6 +761,7 @@ mod tests {
             }
         }
         let g = read(&Down);
+        crate::assert_reads_back(&g);
         assert!(g.rows.is_empty());
         assert_eq!(g.errors.len(), 1);
         assert!(g.errors[0].contains("queue down"), "{:?}", g.errors);

@@ -42,10 +42,13 @@ load 'main'
   . "$HOME/.local/lib/agent-proof.sh"; mkdir -p "$(proof_state_dir)/fleet-dispatch"
   [[ "$(proof_state_dir)" == "$HOME"/* || "$(proof_state_dir)" == "$SANDBOX"/* ]]   # never the live state dir
   echo '[t] outcome=NOOP load 30 on 24 cores is over the 0.7 pace' > "$(proof_state_dir)/fleet-dispatch/activity.log"
-  run cmd_starved
+  run starved_run
   assert_failure
+  assert_line --index 0 --regexp '^reason: urgent or high items sat ready over 60 min with no start'
   assert_output --partial 'stuck (high'
   assert_output --partial 'last pass: [t] outcome=NOOP load 30'
+  # The run records its branch for stats, the hub's starve line.
+  jq -e '.starve_item == 1 and .starve_hold == 0 and .starve_rows == 0' "$STARVED_REC"
   refute_output --partial 'fresh'
   refute_output --partial 'low-old'
   refute_output --partial 'tagged-old'
@@ -53,20 +56,20 @@ load 'main'
   # A queue the passes are moving is not starved: a run start in the window clears it; a
   # redispatch or a hand start does not, since neither proves the run pass works.
   mkdir -p "$FLEET_DISPATCH_DIR"
-  printf -- '- %s started game-agent-1 on lab (redispatch) for game: queue item x, resume 1\n' "$(date '+%Y-%m-%d %H:%M')" > "$FLEET_DISPATCH_DIR/log.md"
+  dispatch_started now x resume
   run cmd_starved
   assert_failure
-  printf -- '- %s started game-agent-1 on lab (run) for game: queue item other\n' "$ago2h" >> "$FLEET_DISPATCH_DIR/log.md"
+  dispatch_started "$ago2h" other run
   run cmd_starved
   assert_failure
   assert_output --partial "last run start: $ago2h"
-  printf -- '- %s started game-agent-2 on lab (hand) for game: queue item other2\n' "$(date -d '-10 minutes' '+%Y-%m-%d %H:%M')" >> "$FLEET_DISPATCH_DIR/log.md"
+  dispatch_started '-10 minutes' other2 hand
   run cmd_starved
   assert_failure
-  printf -- '- %s started game-agent-3 on lab (run) for game: queue item other3\n' "$(date -d '-10 minutes' '+%Y-%m-%d %H:%M')" >> "$FLEET_DISPATCH_DIR/log.md"
+  dispatch_started '-10 minutes' other3 run
   run cmd_starved
   assert_success
-  rm "$FLEET_DISPATCH_DIR/log.md"
+  sed -i '/"stage":"dispatch"/d' "$NOTES_FIXTURE/log.jsonl"
   # The load gates are fleet-thermal's alarm, so they hold rather than starve; any other gate trips.
   run cmd_starved
   assert_failure
@@ -98,12 +101,12 @@ load 'main'
   assert_output --partial 'dispatch is held'
 }
 
-# 2026-11-10: four human urgent items sat 2h behind an account over its weekly pace while run-floor
+# 2026-11-10: four human urgent items sat 2h behind an account over its weekly pace while floor
 # starts kept `starved` silent: a run start in the window cleared everything.
 @test "starved: an urgent item no pass started is named even when a run pass started another item in the window" {
   local old; old=$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)
   mkdir -p "$FLEET_DISPATCH_DIR"
-  printf -- '- %s started game-agent-3 on lab (run) for game: queue item other\n' "$(date -d '-10 minutes' '+%Y-%m-%d %H:%M')" > "$FLEET_DISPATCH_DIR/log.md"
+  dispatch_started '-10 minutes' other run
   # Negative control: a high item the same fresh run start covers is not starved.
   queued_item moving high "$old"
   run cmd_starved
@@ -195,7 +198,7 @@ load 'main'
   assert_failure
   assert_output --partial 'stuck-urgent (urgent'
   # A pass started another item in the window: the cap holds it on purpose.
-  printf -- '- %s started app-agent-1 on lab (run) for app: queue item other\n' "$(date -d '-10 minutes' '+%Y-%m-%d %H:%M')" > "$FLEET_DISPATCH_DIR/log.md"
+  dispatch_started '-10 minutes' other run
   run cmd_starved
   assert_success
   assert_output --partial 'held by the project share cap, a deliberate hold, not starved: stuck-urgent (game)'
@@ -218,11 +221,11 @@ load 'main'
   local old; old=$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)
   queued_item stuck high "$old"
   acct main:pace
-  export DISPATCH_TARGET_PRESENT=3 DISPATCH_TARGET_AWAY=3
+  export ACCT_FLEET_CAP=3
   fleet_state 3
   run cmd_starved
   assert_success
-  assert_output --partial 'held by a full fleet (3 live sessions, the away pace target is 3)'
+  assert_output --partial 'held by a full fleet (3 live sessions, the pace target is 3)'
   # Negative control: one under the target the account gate binds, and the item starves.
   fleet_state 2
   run cmd_starved
@@ -233,7 +236,7 @@ load 'main'
   run cmd_starved
   assert_failure
   assert_output --partial 'stuck (high'
-  # A red item behind a full fleet starves: the red floor goes past the pace target.
+  # A red item behind a full fleet starves: no floor starts it there, so its wait pages.
   queued_item stuck-red high "$old" 'red cause:ab'
   run cmd_starved
   assert_failure
@@ -274,10 +277,12 @@ load 'main'
   assert_output ''
   hold_for 125 'no account has room; main is the closest, 5 points over its weekly pace, queue item fresh waits'
   mkdir -p "$FLEET_DISPATCH_DIR"
-  printf -- '- %s started game-agent-3 on lab (run) for game: queue item other3\n' "$(date -d '-10 minutes' '+%Y-%m-%d %H:%M')" > "$FLEET_DISPATCH_DIR/log.md"
-  run cmd_starved
+  dispatch_started '-10 minutes' other3 run
+  run starved_run
   assert_failure
-  assert_line --index 0 'Dispatch stopped 2h05m: no account has room; main is the closest, 5 points over its weekly pace. Clears when an account is back under its pace.'
+  # The reason line leads, naming the branch, so the page says what tripped; the Stopped line follows.
+  assert_line --index 0 --regexp '^reason: dispatch stopped over 60 min'
+  assert_line --index 1 'Dispatch stopped 2h05m: no account has room; main is the closest, 5 points over its weekly pace. Clears when an account is back under its pace.'
   # A hold by load alone is fleet-thermal's alarm, as before.
   acct main:ok
   echo '30.00 30.00 30.00 1/1 1' > "$DISPATCH_LOADAVG"
@@ -368,6 +373,31 @@ load 'main'
   assert_output --partial 'held by load (fleet-assess says HOLD)'
 }
 
+@test "stats: starve_<branch> is what the last starved run tripped on, left out with no record" {
+  queued_item one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
+  rm -f "$STARVED_REC"
+  run dispatch_stats
+  assert_equal "$(jq -c '[.starve_hold, .starve_item, .starve_rows, .starve_unjudged, .starve_low]' <<<"$output")" '[null,null,null,null,null]'
+  mkdir -p "${STARVED_REC%/*}"
+  local rec='"starve_hold":0,"starve_item":0,"starve_rows":13,"starve_unjudged":0,"starve_low":1}'
+  echo "{\"ts\":$(date +%s),$rec" > "$STARVED_REC"
+  run dispatch_stats
+  assert_equal "$(jq -c '[.starve_hold, .starve_item, .starve_rows, .starve_unjudged, .starve_low]' <<<"$output")" '[0,0,13,0,1]'
+  jq -e 'has("ts") | not' <<<"$output"
+  # A record older than twice DISPATCH_STARVED_MIN (another host's, or a watch that stopped) is left out, and so is a
+  # broken one, while the rest of stats stands.
+  echo "{\"ts\":$(( $(date +%s) - DISPATCH_STARVED_MIN * 121 )),$rec" > "$STARVED_REC"
+  run dispatch_stats
+  assert_equal "$(jq -c '[.starve_rows, .low_water != null]' <<<"$output")" '[null,true]'
+  echo '{"ts":' > "$STARVED_REC"
+  run dispatch_stats
+  assert_equal "$(jq -c '[.starve_rows, .low_water != null]' <<<"$output")" '[null,true]'
+  # NEGATIVE CONTROL: a run that passes records every branch 0.
+  run starved_run
+  assert_success
+  assert_equal "$(jq -c '[.starve_hold, .starve_item, .starve_rows, .starve_unjudged, .starve_low]' "$STARVED_REC")" '[0,0,0,0,0]'
+}
+
 @test "stats: held_s is how long the hold has stood, 0 with none" {
   queued_item one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
   run dispatch_stats
@@ -389,7 +419,7 @@ load 'main'
   done
   # A fleet at its pace target never reaches the fill, so the rows wait on sessions finishing.
   acct main:pace
-  export DISPATCH_TARGET_PRESENT=3 DISPATCH_TARGET_AWAY=3
+  export ACCT_FLEET_CAP=3
   fleet_state 3
   run cmd_starved
   assert_success
@@ -435,11 +465,64 @@ load 'main'
   assert_success
   # A run start 90 minutes ago: past the item limit but inside twice it, so the top-up is turning.
   mkdir -p "$FLEET_DISPATCH_DIR"
-  printf -- '- %s started game-agent-1 on lab (run) for game: queue item x\n' "$(date -d '-90 min' '+%Y-%m-%d %H:%M')" > "$FLEET_DISPATCH_DIR/log.md"
+  dispatch_started '-90 min' x run
   run cmd_starved
   assert_success
-  rm "$FLEET_DISPATCH_DIR/log.md"
+  sed -i '/"stage":"dispatch"/d' "$NOTES_FIXTURE/log.jsonl"
   # Nothing a pass would pick: the row was judged a skip.
+  verdict game human 'fix crash on load' skip
+  run cmd_starved
+  assert_success
+}
+
+# 2026-12-08: 33 passes in a row held their fill on a board behind origin while the queue's own items still started,
+# so the low water branch never tripped and the queue drained to 5 (plan why-th-fuck-is-polymorphic-llama P2).
+@test "starved: a fill held on every pass over the limit with a row to pick trips it, run starts or not; a shorter or old run of held passes, or nothing to pick, does not" {
+  local now lim n first last
+  now=$(date +%s) lim=$(( DISPATCH_STARVED_MIN * 60 ))
+  game_ready
+  stub fleet-presence 'echo "here 0 tmux"'
+  # A run start in the window clears the item and low water branches, so only the fill can trip.
+  dispatch_started '-5 min' x run
+  run cmd_starved
+  assert_success
+  # Each held pass adds one and keeps the run's first time; a fresh pass ends the run.
+  FRESH_BOARD=no fill_held_record; FRESH_BOARD=no fill_held_record
+  read -r n first last < "$FILL_HELD_REC"
+  assert_equal "$n" 2
+  [ "$first" -le "$last" ] || fail "the run's first pass is after its last: $first $last"
+  # Held only since inside the limit: not yet.
+  run cmd_starved
+  assert_success
+  # Held since before the limit, the last pass now: it trips, run start or not.
+  echo "5 $(( now - lim - 60 )) $now" > "$FILL_HELD_REC"
+  run starved_run
+  assert_failure
+  assert_line --index 0 "reason: the fill held on every pass over $DISPATCH_STARVED_MIN min on a board behind origin, with rows to pick"
+  assert_output --partial 'the fill held on 5 passes in a row since'
+  assert_output --partial '1 board row(s) a pass would pick wait unpromoted'
+  assert_equal "$(jq -c '[.starve_fill, .starve_low, .starve_item]' "$STARVED_REC")" '[1,0,0]'
+  # A held pass carries that run on.
+  FRESH_BOARD=no fill_held_record
+  read -r n first last < "$FILL_HELD_REC"
+  assert_equal "$n $first" "6 $(( now - lim - 60 ))"
+  # A pass that read no board (a promote hold) leaves the run as it is; one whose board was fresh ends it.
+  FRESH_BOARD='' fill_held_record
+  assert_equal "$(cut -d' ' -f1-2 "$FILL_HELD_REC")" "6 $(( now - lim - 60 ))"
+  FRESH_BOARD=yes fill_held_record
+  assert_equal "$(cut -d' ' -f1 "$FILL_HELD_REC")" 0
+  run cmd_starved
+  assert_success
+  # A run whose last pass is over the limit old neither trips nor carries on: the next held pass is the first.
+  echo "9 $(( now - 3 * lim )) $(( now - lim - 60 ))" > "$FILL_HELD_REC"
+  run cmd_starved
+  assert_success
+  FRESH_BOARD=no fill_held_record
+  assert_equal "$(cut -d' ' -f1 "$FILL_HELD_REC")" 1
+  # NEGATIVE CONTROL: held long enough, but nothing to pick (the row was judged a skip).
+  echo "5 $(( now - lim - 60 )) $now" > "$FILL_HELD_REC"
+  run cmd_starved
+  assert_failure
   verdict game human 'fix crash on load' skip
   run cmd_starved
   assert_success
@@ -449,7 +532,7 @@ load 'main'
   local new
   new=$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)
   queued_item one high "$new"
-  mkdir -p "$FLEET_DISPATCH_DIR"; : > "$FLEET_DISPATCH_DIR/log.md"
+  mkdir -p "$FLEET_DISPATCH_DIR"
   run dispatch_stats
   assert_success
   assert_equal "$(jq -c '{low_water, under_low_water}' <<<"$output")" '{"low_water":3,"under_low_water":1}'
@@ -462,49 +545,43 @@ load 'main'
 
 @test "stats: moves that follow a session, a start or the session's own park are not a flap; reap making one move twice is" {
   mkdir -p "$FLEET_DISPATCH_DIR"
-  t() { date -d "-$1 minutes" '+%Y-%m-%d %H:%M'; }
-  {
-    # 11-10: a hand session asked, was answered, asked again, was answered: reap followed it each time.
-    printf -- '- %s reaped game-agent-3: queue item asked running -> waiting\n' "$(t 50)"
-    printf -- '- %s reaped game-agent-3: queue item asked waiting -> running\n' "$(t 40)"
-    printf -- '- %s reaped game-agent-3: queue item asked running -> waiting\n' "$(t 30)"
-    printf -- '- %s reaped game-agent-3: queue item asked waiting -> running\n' "$(t 20)"
-    # Something put it back in running between reap's two moves to waiting.
-    printf -- '- %s reaped game-agent-5: queue item undone running -> waiting\n' "$(t 45)"
-    printf -- '- %s reaped game-agent-5: queue item undone running -> waiting\n' "$(t 35)"
-    printf -- '- %s reaped game-agent-5: queue item undone waiting -> running\n' "$(t 25)"
-    # A redispatch start sets running, and the session parking itself in review is its own move.
-    printf -- '- %s reaped game-agent-6: queue item restarted running -> waiting\n' "$(t 48)"
-    printf -- '- %s started game-agent-7 on lab (redispatch) for game: queue item restarted, resume 1\n' "$(t 44)"
-    printf -- '- %s reaped game-agent-7: queue item restarted running -> waiting\n' "$(t 38)"
-    printf -- '- %s reaped game-agent-7: queue item restarted waiting -> running\n' "$(t 33)"
-    printf -- '- %s reaped game-agent-8: queue item parked waiting -> running\n' "$(t 42)"
-    printf -- '- %s reaped game-agent-8: queue item parked review -> waiting\n' "$(t 32)"
-    printf -- '- %s reaped game-agent-8: queue item parked waiting -> review\n' "$(t 22)"
-  } > "$FLEET_DISPATCH_DIR/log.md"
+  # 11-10: a hand session asked, was answered, asked again, was answered: reap followed it each time.
+  queue_moved "-50 min" asked running waiting
+  queue_moved "-40 min" asked waiting running
+  queue_moved "-30 min" asked running waiting
+  queue_moved "-20 min" asked waiting running
+  # Something put it back in running between reap's two moves to waiting.
+  queue_moved "-45 min" undone running waiting
+  queue_moved "-35 min" undone running waiting
+  queue_moved "-25 min" undone waiting running
+  # A redispatch start sets running, and the session parking itself in review is its own move.
+  queue_moved "-48 min" restarted running waiting
+  dispatch_started "-44 min" restarted resume
+  queue_moved "-38 min" restarted running waiting
+  queue_moved "-33 min" restarted waiting running
+  queue_moved "-42 min" parked waiting running
+  queue_moved "-32 min" parked review waiting
+  queue_moved "-22 min" parked waiting review
   run dispatch_stats
   assert_success
   assert_equal "$(jq -c '[.reaped_1h, .flapping_items, .flapping]' <<<"$output")" '[13,1,["undone"]]'
 }
 
 @test "stats: runnable work and its age, reap moves in the last hour, flapping items" {
-  local old new t
+  local old new
   old=$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ); new=$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)
   queued_item stuck urgent "$old"
   queued_item low-new low "$new"
   queued_item after-old urgent "$old" '' never-done   # held by its after:, so not runnable
   mkdir -p "$FLEET_DISPATCH_DIR"
-  t() { date -d "-$1 minutes" '+%Y-%m-%d %H:%M'; }
-  {
-    printf -- '- %s started game-agent-1 on lab (run) for game: queue item old\n' "$(t 120)"
-    printf -- '- %s reaped game-agent-1: queue item old running -> waiting\n' "$(t 110)"
-    printf -- '- %s started game-agent-2 on lab (run) for game: queue item a\n' "$(t 40)"
-    printf -- '- %s started game-agent-3 on lab (hand) for game: queue item b\n' "$(t 30)"
-    printf -- '- %s started game-agent-4 on lab (redispatch) for game: queue item c, resume 1\n' "$(t 20)"
-    for m in 45 30 15; do printf -- '- %s reaped game-agent-3: queue item b running -> waiting\n' "$(t $m)"; done
-    printf -- '- %s reaped game-agent-2: queue item a waiting -> running\n' "$(t 10)"
-    printf -- '- %s reaped game-agent-9: session gone, queue item z done with PR 7\n' "$(t 5)"
-  } > "$FLEET_DISPATCH_DIR/log.md"
+  dispatch_started "-120 min" old run
+  queue_moved "-110 min" old running waiting
+  dispatch_started "-40 min" a run
+  dispatch_started "-30 min" b hand
+  dispatch_started "-20 min" c resume
+  for m in 45 30 15; do queue_moved "-$m min" b running waiting; done
+  queue_moved "-10 min" a waiting running
+  queue_moved "-5 min" z running done
   run dispatch_stats
   assert_success
   assert_equal "$(jq -c '[.runnable, .runnable_urgent]' <<<"$output")" '[2,1]'
@@ -523,7 +600,7 @@ load 'main'
 # ar-5886: the flow by the hour is the chain record's (notes log --steps), not agent-queue's own replay.
 @test "stats: added, started and done by the hour and failed_24h come from notes log --steps; an unreadable record leaves them out, never 0" {
   queued_item one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
-  mkdir -p "$FLEET_DISPATCH_DIR"; : > "$FLEET_DISPATCH_DIR/log.md"
+  mkdir -p "$FLEET_DISPATCH_DIR"
   notes() {
     [ "$*" = "log --steps --json" ] || { command notes "$@"; return; }
     jq -nc '{steps: [{step: "queued", in_1h: 1, in_6h: 2, in_24h: 3}, {step: "running", in_1h: 4, in_6h: 5, in_24h: 6},
@@ -546,7 +623,7 @@ load 'main'
   new=$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)
   body=$(head -c 2000 /dev/zero | tr '\0' x)
   for i in $(seq 1 80); do queued_item "big-$i" low "$new"; printf '%s\n' "$body" >> "$AGENT_QUEUE_DIR/queued/20261103-100000-big-$i.md"; done
-  mkdir -p "$FLEET_DISPATCH_DIR"; : > "$FLEET_DISPATCH_DIR/log.md"
+  mkdir -p "$FLEET_DISPATCH_DIR"
   [ "$(agent-queue list --json --state queued | wc -c)" -gt 131072 ] || skip "agent-queue list --json no longer carries the body"
   run dispatch_stats
   assert_success
@@ -563,7 +640,7 @@ load 'main'
   queued_item urgent-gateway urgent "$old"
   sed -i 's/^agent: claude$/agent: opencode/' "$AGENT_QUEUE_DIR"/queued/*-urgent-gateway.md
   export DISPATCH_STARVED_MIN=100000
-  mkdir -p "$FLEET_DISPATCH_DIR"; : > "$FLEET_DISPATCH_DIR/log.md"
+  mkdir -p "$FLEET_DISPATCH_DIR"
   run dispatch_stats
   assert_success
   assert_equal "$(jq -c '[.runnable_urgent, .runnable_high]' <<<"$output")" '[2,2]'
@@ -594,7 +671,7 @@ load 'main'
 
 @test "stats: Board is the agent board from notes board totals, whatever else the totals carry; an unreadable or older board leaves them out, never 0" {
   queued_item one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
-  mkdir -p "$FLEET_DISPATCH_DIR"; : > "$FLEET_DISPATCH_DIR/log.md"
+  mkdir -p "$FLEET_DISPATCH_DIR"
   notes() { echo '{"rows":[{"lane":"agent","state":"open"}],"totals":{"open":4,"doing":1,"human":1,"agent":2,"playtest":1,"backlog":3,"sprint":{"open":5,"committed":9}}}'; }
   run dispatch_stats
   assert_success
@@ -613,7 +690,7 @@ load 'main'
 
 @test "stats: board_projects is each project's open agent rows, filed and shipped today and days left; the keys sum to board_agent, no shipped row leaves days_left null, no today leaves the key out" {
   queued_item one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
-  mkdir -p "$FLEET_DISPATCH_DIR"; : > "$FLEET_DISPATCH_DIR/log.md"
+  mkdir -p "$FLEET_DISPATCH_DIR"
   notes() {
     echo '{"today":"2026-11-30","totals":{"open":5,"agent":4},
       "rows":[{"lane":"agent","project":"ops","state":"open","filed":"2026-11-30","since":null},
@@ -644,7 +721,7 @@ load 'main'
 
 @test "stats: sprints is one object per open sprint, with size, rows in and out and days left; a queued one is not listed, no due day or slots is null, an unreadable board leaves it out, never []" {
   queued_item one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
-  mkdir -p "$FLEET_DISPATCH_DIR"; : > "$FLEET_DISPATCH_DIR/log.md"
+  mkdir -p "$FLEET_DISPATCH_DIR"
   notes() {
     echo '{"today":"2026-11-27","totals":{"open":4,"agent":2},"sprints":[
       {"project":"game","version":"v1","committed":5,"done":2,"due":"2026-11-30","opened":"2026-11-25","queued":false,"slots":3,"uncommitted":["gm-9"],"tasks":[]},
@@ -675,4 +752,62 @@ load 'main'
   run dispatch_stats
   assert_failure
   assert_output '{"error":"agent-queue unreadable"}'
+}
+
+@test "stats, starved, headroom and hosts off the fleet lease holder answer from the holder in one hop; a holder named for this machine says no holder is known; the hop, the holder and no holder known answer here" {
+  sandbox_fleet razer-laptop 3
+  local verb
+  for verb in 'stats --room' starved 'headroom --json' 'hosts --live'; do
+    # shellcheck disable=SC2086 # the verb and its flag are two words
+    FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" $verb
+    assert_failure 3
+    assert_output 'did its own'
+  done
+  run cat "$NOTES_FIXTURE/calls.log"
+  assert_line --index 0 --partial "'env' 'FLEET_DISPATCH_HOP=1' 'fleet-dispatch' 'stats' '--room'"
+  assert_line --index 1 --partial "'env' 'FLEET_DISPATCH_HOP=1' 'fleet-dispatch' 'starved'"
+  assert_line --index 2 --partial "'env' 'FLEET_DISPATCH_HOP=1' 'fleet-dispatch' 'headroom' '--json'"
+  assert_line --index 3 --partial "'env' 'FLEET_DISPATCH_HOP=1' 'fleet-dispatch' 'hosts' '--live'"
+  FLEET_HOST=box FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=box run "$REPO_ROOT/.local/bin/fleet-dispatch" starved
+  assert_failure 2
+  assert_output --partial 'starved: no fleet lease holder known'
+  # No holder known answers here, like the hop itself and the holder.
+  FLEET_LEASE_STUB_RC=2 run "$REPO_ROOT/.local/bin/fleet-dispatch" stats --room
+  assert_success
+  # The negative controls: the hop itself, and the holder, read their own numbers and call no one.
+  FLEET_DISPATCH_HOP=1 FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" stats --room
+  assert_success
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" stats --room
+  assert_success
+  [ "$(wc -l < "$NOTES_FIXTURE/calls.log")" = 4 ] || fail "an answer here called a peer: $(cat "$NOTES_FIXTURE/calls.log")"
+}
+
+# validate-ar-8107-225b6ad6 sat in two queued files for 4h on 2026-12-08: agent-queue refused every op on it, so no
+# pass could start it, and starved read the queue as moving since passes started other items (fix-queue-twin-item-write).
+@test "starved: a slug in two active queue files trips, names both files and records starve_twin, under a dispatch hold too" {
+  queued_item ok-one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
+  run starved_run
+  assert_success
+  jq -e '.starve_twin == 0' "$STARVED_REC"
+  queued_item twin high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
+  mkdir -p "$AGENT_QUEUE_DIR/running"
+  cp "$AGENT_QUEUE_DIR/queued/20261103-100000-twin.md" "$AGENT_QUEUE_DIR/running/20261103-100040-twin.md"
+  run starved_run
+  assert_failure
+  assert_line --index 0 --regexp '^reason: .*a queue item in two active files, which no pass can start'
+  assert_output --partial "twin is one item in 2 active files: $AGENT_QUEUE_DIR/queued/20261103-100000-twin.md $AGENT_QUEUE_DIR/running/20261103-100040-twin.md"
+  refute_output --partial 'ok-one is one item'
+  jq -e '.starve_twin == 1 and .starve_item == 0' "$STARVED_REC"
+  # A dispatch hold clears no twin: no pass starts it once the hold lifts either.
+  stub agent-hold 'exit 1'
+  run starved_run
+  assert_failure
+  # The probe alone said nothing starved, so the twin replaces that body and is the last line triage files under.
+  refute_output --partial 'so nothing is starved'
+  [[ "${lines[-1]}" == 'twin is one item in 2 active files'* ]]
+  # Negative control: one copy gone, nothing trips.
+  rm "$AGENT_QUEUE_DIR/running/20261103-100040-twin.md"
+  run starved_run
+  assert_success
+  jq -e '.starve_twin == 0' "$STARVED_REC"
 }
