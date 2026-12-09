@@ -110,6 +110,20 @@ planned_id() { record | jq -r 'select(.action == "planned") | .id' | tail -n 1; 
   assert_output --regexp 'fix\(ui\): the menu lags .*#pts/3'
 }
 
+@test "a session's critical line keeps its #why/ on the row the model wrote without it, so the gate files it (negative control: the row's own reason stays)" {
+  sheet '' '- #agent #from/abcdef01 the menu crashes on resume #why/runtime-fault #high\n- #agent #from/abcdef01 the menu flickers #why/runtime-fault #high\n'
+  leave 'menu crashes' agent
+  leave 'menu flickers' agent
+  answers '{"row": "fix(ui): the menu survives resume #high", "goal": "no crash", "approach": ["guard"], "checks": ["resume 20 times"], "size": "s", "split": []}' \
+    '{"row": "fix(ui): the menu draws once #high #why/red-main", "goal": "no flicker", "approach": ["one draw"], "checks": ["60 fps"], "size": "s", "split": []}'
+  run "$PLAN"
+  assert_success
+  assert_output --partial 'planned 2'
+  run notes ptask scratch --agent list
+  assert_output --partial 'fix(ui): the menu survives resume #why/runtime-fault #size/s #owner/agent'
+  assert_output --partial 'fix(ui): the menu draws once #why/red-main #size/s #owner/agent'
+}
+
 @test "a planned line whose row twins an open row joins it and is not filed twice" {
   sheet '- [ ] fix(ui): the menu flickers <!-- id:sc-2 -->\n' '- the menu flickers again\n'
   leave 'menu flickers'
