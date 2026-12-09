@@ -683,9 +683,10 @@ ROOT="${REPO:+$REPO${sub:+/$sub}}"
 # reads its working tree.
 # `trackers.<name>.docs` names the folder the docs live in when it is not the project's code folder
 # (`.` is the repo root): a game inside unity-core-playground has its code under Assets/Games/<Game>
-# and its docs at the repo root and in docs/games/. Unset, the docs sit in `path`.
+# and its docs at the repo root and in docs/games/. Unset, the docs sit in `path`. A repo-root docs
+# folder is shared by every game in the repo, so a doc row judges the repo, not one game.
 DOC_SUB="$sub" docs="$(project_field "$NAME" docs)"
-if [ -n "$docs" ]; then docs="${docs#./}"; [ "$docs" != . ] || docs=""; DOC_SUB="$docs"; fi
+if [ -n "$docs" ]; then docs="${docs#./}"; docs="${docs%/}"; [ "$docs" != . ] || docs=""; DOC_SUB="$docs"; fi
 DOC_REF="" DOC_REMOTE=origin
 DOC_DIR="${REPO:+$REPO${DOC_SUB:+/$DOC_SUB}}"
 if [ -z "$LIST" ] && [ -n "$REPO" ] && [ -d "$REPO" ]; then
@@ -720,7 +721,8 @@ applies() {
 EMPTY="$(mktemp -d)"; trap 'rmdir "$EMPTY"' EXIT
 CHECK_DIR="$ROOT"; [ -d "$CHECK_DIR" ] || CHECK_DIR="$EMPTY"
 
-# The doc helpers a predicate calls (stages.md, "Requirements"), each relative to ROOT.
+# The doc helpers a predicate calls (stages.md, "Requirements"), each relative to the docs folder
+# (`trackers.<name>.docs`, else ROOT).
 doc_path() { printf '%s%s' "${DOC_SUB:+$DOC_SUB/}" "$1"; }
 doc() {
   local p
