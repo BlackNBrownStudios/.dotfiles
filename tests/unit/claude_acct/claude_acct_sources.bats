@@ -328,12 +328,16 @@ load 'common'
   [[ "$stderr" == *"res: unknown option 'alert=off'"* ]] || fail "$stderr"
 }
 
-@test "check pace: the shipped source.ALERT alerts on the lazer-core team and mutes the lazer-pool test pool" {
-  # A capped lazer-core team 429s every key in it (the classifier, knowledge-engine), so it must trip.
+@test "check pace: the shipped source.ALERT names every source but the two agy rows, which flip over pace with each run" {
+  # A capped lazer-core team 429s every key in it (the classifier, knowledge-engine), so it must trip; agy and
+  # agy-3p ride their pace line, so they stay out (the sources file says why).
   run env SETTINGS_OVERRIDES=/dev/null "$REPO_ROOT/.local/bin/settings" get source.ALERT
   assert_success
-  [[ ",$output," == *",core,"* ]] || fail "$output"
-  [[ ",$output," != *",lazer,"* && ",$output," != *",all,"* ]] || fail "$output"
+  local want got
+  want=$(awk '!/^[ \t]*#/ && NF >= 3 && $1 != "agy" && $1 != "agy-3p" { print $1 }' "$REPO_ROOT/.config/claude-acct/sources" | sort | paste -sd,)
+  got=$(tr , '\n' <<< "$output" | sort | paste -sd,)
+  [[ "$got" == "$want" ]] || fail "source.ALERT $got, want $want"
+  [[ ",$got," == *",core,"* && ",$got," != *",agy,"* && ",$got," != *",agy-3p,"* ]] || fail "$got"
 }
 
 @test "check pace: with no source.ALERT readable the watch reads unknown (2) and names why; room still reads" {
