@@ -129,9 +129,7 @@ case "$1 $2" in
     echo "$r" ;;
   # checks.seq: one plain read's result per call (green, pending: gh's exit 8, or the output of a failed read), popped as read; then checks.out
   *) q="$NOTES_FIXTURE/checks.seq"
-    if [ -s "$q" ]; then r=$(head -1 "$q"); sed -i 1d "$q"
-      case "$r" in green) exit 0 ;; pending) printf 'Checks\tpending\t0\n'; exit 8 ;; *) echo "$r"; exit 1 ;; esac
-    fi
+    if [ -s "$q" ]; then r=$(head -1 "$q"); sed -i 1d "$q"; case "$r" in green) exit 0 ;; pending) printf 'Checks\tpending\t0\n'; exit 8 ;; *) echo "$r"; exit 1 ;; esac; fi
     [ ! -f "$NOTES_FIXTURE/checks.out" ] || { cat "$NOTES_FIXTURE/checks.out"; exit 1; } ;;
   esac ;;
 esac
