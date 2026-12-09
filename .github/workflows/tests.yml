@@ -4,13 +4,13 @@ name: shell tests
 #
 #   fast   the tmux-free tiers (unit + integ), in shards, in the test image with tmux and fzf off
 #          PATH (tests/Dockerfile). On a pull request only the files the change can
-#          affect plus tests/broad.txt (tests/pick.sh, the picker the Stop hook uses); the daily
-#          schedule and a manual run, every file.
+#          affect plus tests/broad.txt (tests/pick.sh, the picker the Stop hook uses); the
+#          three-hourly schedule and a manual run, every file.
 #   ui     the tmux ui tier, inside the SAME container a developer uses locally
 #          (tests/docker.sh). Dev/CI parity is the point: if the image or the entry script
 #          breaks, this job goes red rather than only the developer's laptop.
 #          On a pull request only when tests/pick.sh ui (run by the weights job) picks a file.
-#          The daily schedule and a manual run sweep five tmux versions (the drift sweep).
+#          The 04:17 UTC schedule run and a manual run sweep five tmux versions (the drift sweep).
 #   rust   the tracked crates (tests/rust-crates.sh), in the test image, which pins the toolchain
 #          (tests/rust-toolchain). On a pull request only the crates the change can
 #          affect (tests/pick.sh rust). Testing and linting all six took 212-248 s cold, the critical
@@ -46,8 +46,8 @@ name: shell tests
 #          a manual run on main it saves the shard weights table the weights job reads.
 on:
   # No `push` trigger. A pull request run tests the merge commit against the main tip of that
-  # moment, and main's full suite is the daily schedule (~/.local/src/docs/ci.md: every push to
-  # main, or a nightly on main, runs the full suite). A push run per merge was 12% of dotfiles'
+  # moment, and main's full suite is the schedule, every three hours (~/.local/src/docs/ci.md: the
+  # full suite runs on main at least every three hours). A push run per merge was 12% of dotfiles'
   # runner-hours (138 of 1,154 in the 24 hours to 2026-12-01 05:30 UTC; plan ar-7175, P2). A red
   # on main shows first in the schedule run, which also saves the caches and the shard weights artifact
   # table (a fix pull request's fail-before job sees it sooner, for its own tests only). A change
@@ -55,14 +55,17 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
   schedule:
-    - cron: '17 4 * * *'     # daily 04:17 UTC
+    - cron: '17 4 * * *'                    # 04:17 UTC: the full suite plus the drift sweep (SWEEP below)
+    - cron: '17 1,7,10,13,16,19,22 * * *'   # the full suite at the other three-hour marks
   workflow_dispatch:
 
 # On main a run is never cancelled in progress: the schedule's full suite, or a manual one. GitHub
 # keeps one running and at most one pending run per group; the event is in the group so a manual
-# run on main cannot replace a pending schedule run, which would drop main's one full suite of the day.
+# run on main cannot replace a pending schedule run, which would drop one of main's full suites.
+# The firing cron is in it too, so a late three-hourly run cannot make the next one replace the
+# pending 04:17 drift sweep.
 concurrency:
-  group: shell-tests-${{ github.ref }}-${{ github.event_name }}
+  group: shell-tests-${{ github.ref }}-${{ github.event_name }}${{ github.event.schedule }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 # The shell a run step with no `shell:` gets on the pool's own runner. A container job (the
@@ -266,7 +269,7 @@ jobs:
       # The pick line ("picked N of M" or "full: <why>") and each tier's shard count go on the
       # run's Summary page. The base is a pull request's first parent. No base (the schedule, a
       # manual run) runs the full tier. A file the picker misses stays untested on main until the
-      # daily schedule runs every file: that run is the net.
+      # three-hourly schedule runs every file: that run is the net.
       # The hosted slots free: the cap less every other run's hosted jobs, queued ones too. A count
       # that fails (rate limit, stall) never turns the gate red: it puts this run wholly on the pool
       # with a warning in the run's annotations.
@@ -384,6 +387,11 @@ jobs:
       editors-image: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.editors.outputs.ref || '' }}
       rust-image: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.rust.outputs.ref || '' }}
       job-pod: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.lean.outputs.ref != '' && vars.LINUX_RUNNER_JOB_POD || '' }}
+      sweep: ${{ env.SWEEP }}
+    # The one place that decides a drift sweep: the 04:17 schedule run and a manual run. The seed
+    # steps below and the ui matrix read it; the other three-hourly runs load tmux 3.8 only.
+    env:
+      SWEEP: ${{ github.event.schedule == '17 4 * * *' || github.event_name == 'workflow_dispatch' }}
     steps:
       - uses: actions/checkout@v4
       # Smallest stage first: the later stages build on its layers in this pod's docker.
@@ -425,7 +433,7 @@ jobs:
 
       # The drift sweep's other tmux versions (the ui matrix below; unit/ci_gate.bats keeps the lists equal).
       - name: Seed the full stage, tmux 3.4
-        if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+        if: ${{ env.SWEEP == 'true' }}
         uses: ./.github/actions/test-image
         env:
           TEST_IMAGE_KIND: full
@@ -435,7 +443,7 @@ jobs:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - name: Seed the full stage, tmux 3.5a
-        if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+        if: ${{ env.SWEEP == 'true' }}
         uses: ./.github/actions/test-image
         env:
           TEST_IMAGE_KIND: full
@@ -445,7 +453,7 @@ jobs:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - name: Seed the full stage, tmux 3.6a
-        if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+        if: ${{ env.SWEEP == 'true' }}
         uses: ./.github/actions/test-image
         env:
           TEST_IMAGE_KIND: full
@@ -455,7 +463,7 @@ jobs:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - name: Seed the full stage, tmux 3.7b
-        if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+        if: ${{ env.SWEEP == 'true' }}
         uses: ./.github/actions/test-image
         env:
           TEST_IMAGE_KIND: full
@@ -592,13 +600,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # A pull request runs only the version the author runs. The daily schedule and a manual
-        # run are the drift sweep: the environment moving underneath the repo (a new tmux, fzf
+        # A pull request, and a three-hourly schedule run other than 04:17, runs only the version the
+        # author runs. The 04:17 schedule run and a manual run are the drift sweep (the image job's SWEEP): the environment moving underneath the repo (a new tmux, fzf
         # or distro) surfaces when nothing in the repo changed. Only this tier starts tmux, so
         # it is the only one swept. 3.4 is ubuntu-24.04's apt, 3.5a Debian trixie's, 3.6a the
         # mac-mini's (Homebrew), 3.7b the first with floating panes, 3.8 (patched) the author's;
         # the image builds each from source.
-        tmux: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["3.4", "3.5a", "3.6a", "3.7b", "3.8"]' || '["3.8"]') }}
+        tmux: ${{ fromJSON(needs.image.outputs.sweep == 'true' && '["3.4", "3.5a", "3.6a", "3.7b", "3.8"]' || '["3.8"]') }}
     steps:
       - uses: actions/checkout@v4
       # tests/ui/muxpoon_pins.bats loads the plugin at the commit this repo pins; checkout fetches
@@ -1003,8 +1011,8 @@ jobs:
   # pod, ar-7074; the gate reads the skip as passed because weights names it idle), and the built
   # binary has a cache of its own keyed on the sources it is built from: a run whose notes-cli,
   # agent-core and project-map match main's restores that one file and skips the shared restore and the build.
-  # Since only a run that is not a pull request saves (with no push trigger, ar-7177: the daily schedule
-  # or a manual run) and those crates change several times a day,
+  # Since only a run that is not a pull request saves (with no push trigger, ar-7177: the three-hourly
+  # schedule or a manual run) and those crates change several times a day,
   # it hit 5 of 135 jobs (2026-12-02); the misses pay Restore cargo (p50 26 s) and Build notes (p50 19 s).
   # The shared key stays the rust job's (ci_gate.bats).
   # It runs in the rust stage as its job container on the job-pod pool, as fast and lint do in theirs,

@@ -499,6 +499,9 @@ printf "{\"slug\":\"last\",\"task\":\"carry on with %s/named.md\"}\n" "'"$SANDBO
   assert_output --partial 'Verify epic gm-5 on game: "ranked matches".'
   assert_output --partial 'notes --profile bnb ptask game done gm-5 --proof "<evidence>"'
   assert_output --partial 'post one agent-ask'
+  # each gap row the verify files carries both brief lines, or the board's ready check keeps it in the Inbox (ar-8313)
+  assert_output --partial 'ptask game --agent add --detail "goal: <the outcome that gap must reach>" --detail "check: <a command or observable state that proves it>" -- "fix(<area>): <gap>'
+  assert_output --partial 'Every gap row carries both the goal: and the check: line'
   # once: the next pass, and one after the item was cancelled, add nothing
   reconcile_epics
   agent-queue cancel verify-gm-5-3 >/dev/null

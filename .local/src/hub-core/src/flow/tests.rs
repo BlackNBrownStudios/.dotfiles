@@ -188,30 +188,6 @@ fn six_states_and_four_links_in_flow_order_each_with_its_count() {
 }
 
 #[test]
-fn each_state_carries_the_registrys_row_actions() {
-    let r = fresh();
-    let at = |k: &str| r.actions.get(k).map(Vec::as_slice).unwrap_or_default();
-    assert_eq!(at("review"), ["item-requeue", "hold-repo", "item-cancel"]);
-    assert_eq!(at("done"), ["item-reopen"]);
-    assert_eq!(
-        at("queued"),
-        ["dispatch-start", "item-return", "item-cancel"]
-    );
-    // Waiting is running's part, not a node, and still carries its own (P6, ar-7774): every state
-    // `agent-queue cancel` takes (the `cancelled` exit) is cancelled from its opened row.
-    assert!(r.node("waiting").is_none());
-    assert_eq!(at("waiting"), ["item-cancel"]);
-    let reg = agent_core::stages::fixture();
-    let exit = reg.exits.iter().find(|e| e.id == "cancelled").unwrap();
-    for st in &exit.from {
-        assert!(
-            at(st).iter().any(|a| a == "item-cancel"),
-            "{st} has no Cancel"
-        );
-    }
-}
-
-#[test]
 fn each_state_opens_its_table_and_each_link_joins_two_states() {
     let r = fresh();
     let tables: Vec<_> = r
@@ -270,7 +246,7 @@ fn each_state_opens_its_table_and_each_link_joins_two_states() {
 }
 
 /// The rail on the fixture: a fresh snapshot (312 agent rows in its backlog) and one item shipped today.
-fn fresh() -> Rail {
+pub(super) fn fresh() -> Rail {
     let now = 1_794_010_893;
     let mut p = pipe(0.5);
     p.as_of = Some(now - 60);
