@@ -687,7 +687,7 @@ last_pass() { tail -n 1 "$HOME/.local/state/agentctl/fleet-dispatch/passes.jsonl
   local f="$HOME/.local/state/agentctl/fleet-dispatch/room.jsonl"
   six_of_six_units
   # the pace has room for more, but this machine's own 6 run units are all held
-  export DISPATCH_TARGET_AWAY=10 FLEET_HOST=holder-a DISPATCH_HOLDER_MAX_LIVE="holder-a:6"
+  export ACCT_FLEET_CAP=10 FLEET_HOST=holder-a DISPATCH_HOLDER_MAX_LIVE="holder-a:6"
   WORKER_MAX_LIVE=2 worker '2.0 16 1 50' true
   agent-queue add --project game --slug stays-here --priority high --tags cloud-ok "stays here" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
@@ -703,7 +703,7 @@ last_pass() { tail -n 1 "$HOME/.local/state/agentctl/fleet-dispatch/passes.jsonl
   local f="$HOME/.local/state/agentctl/fleet-dispatch/room.jsonl"
   six_of_six_units
   # one of this machine's 7 run units is free, and the worker has 2: free units alone read room 3
-  export DISPATCH_TARGET_AWAY=10 FLEET_HOST=holder-a DISPATCH_HOLDER_MAX_LIVE="holder-a:7"
+  export ACCT_FLEET_CAP=10 FLEET_HOST=holder-a DISPATCH_HOLDER_MAX_LIVE="holder-a:7"
   WORKER_MAX_LIVE=2 worker '2.0 16 1 50' true
   agent-queue add --project game --slug stays-a --priority high --tags cloud-ok "stays a" >/dev/null
   agent-queue add --project game --slug stays-b --priority high --tags cloud-ok "stays b" >/dev/null
