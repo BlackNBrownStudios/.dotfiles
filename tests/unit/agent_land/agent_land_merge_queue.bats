@@ -146,3 +146,16 @@ REMOVED='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timelin
   run grep -c '^git merge -q\|^git push -q\|pr checks 42$\|^gh pr merge' "$LOG"
   assert_output 0
 }
+
+@test "a queue base whose merge with main turns into a conflict during the checks: exit 3 after them, never enqueued (toasty-spindle P5)" {
+  queue_base
+  printf '0\n1\n' >"$NOTES_FIXTURE/behind.seq"
+  : >"$NOTES_FIXTURE/tree.conflicts"
+  run "$LAND" 42 --item ship
+  assert_failure 3
+  assert_output --partial 'agent-land: behind origin/main by 1 and merging it conflicts: resolve the merge and re-run'
+  run grep -c 'pr checks 42$' "$LOG"
+  refute_output 0
+  run grep -c '^git merge -q\|^git push -q\|^gh pr merge' "$LOG"
+  assert_output 0
+}

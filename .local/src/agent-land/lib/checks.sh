@@ -582,18 +582,23 @@ required_checks() { checks_policy && [ "$required" = yes ]; }
 # landers take no turns (landing_turn): the queue orders them (~/.local/src/docs/ci.md, Gate correctness).
 queue_base() { [ -z "$fj" ] && [ "${#admin[@]}" -eq 0 ] && checks_policy && [ "$queue" = yes ]; }
 
-# queue_conflict: on a queue base, a head whose merge with <base> conflicts exits 3 before the checks,
-# nothing merged or pushed: GitHub builds no pull_request run for it and the queue cannot take it. The
-# session resolves that merge (one-shot step 5), the one merge of the base a queue base asks for.
+# queue_conflict: on a queue base, a head whose merge with <base> conflicts exits 3, nothing merged or
+# pushed: GitHub builds no pull_request run for it and the queue cannot take it. Called before the checks
+# and again after them, since the base can move into a conflict while they run. The session resolves
+# that merge (one-shot step 5), the one merge of the base a queue base asks for. Only merge-tree's
+# status 1 is a conflict; any other failure (an old git, a missing merge base) fails the fetch step.
 queue_conflict() {
-  local out behind
+  local out behind rc=0
   out=$(git fetch -q "$remote" 2>&1) || fail fetch "$(lastline "$out")"
   behind=$(git rev-list --count "HEAD..$remote/$base" 2>&1) || fail fetch "$(lastline "$behind")"
   [ "$behind" -ne 0 ] || return 0
-  if git merge-tree --write-tree --quiet HEAD "$remote/$base" >/dev/null 2>&1; then
-    echo "fetch: $remote/$base moved on by $behind; $base's merge queue tests the head merged with it, so no merge-up"
-    return 0
-  fi
+  out=$(git merge-tree --write-tree --quiet HEAD "$remote/$base" 2>&1) || rc=$?
+  case $rc in
+  0) echo "fetch: $remote/$base moved on by $behind; $base's merge queue tests the head merged with it, so no merge-up"
+    return 0 ;;
+  1) ;;
+  *) fail fetch "git merge-tree HEAD $remote/$base: $(lastline "$out")" ;;
+  esac
   printf 'agent-land: behind %s/%s by %s and merging it conflicts: resolve the merge and re-run\n' "$remote" "$base" "$behind" >&2
   land_failed conflict "behind $remote/$base by $behind and merging it conflicts"
   exit 3
