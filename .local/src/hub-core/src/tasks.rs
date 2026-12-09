@@ -1041,6 +1041,22 @@ pub fn set_priority(raw: &str, level: &str) -> Option<Verb> {
     })
 }
 
+/// The row a tag write left, as `notes board` lists it (`raw`), or None for another write or an
+/// answer without it. `ptask tag` prints the rewritten line trimmed (`tagged <row>`, `unchanged
+/// <row>`) and keeps its indent, so the sent row's indent goes back on. A row's raw carries its
+/// tags, its priority's too: a page that acts on the row again before its re-read lands needs this.
+pub fn tagged_row(w: &Write, out: &str) -> Option<String> {
+    let Verb::Tag { raw, .. } = &w.verb else {
+        return None;
+    };
+    let row = out.lines().find_map(|l| {
+        l.strip_prefix("tagged ")
+            .or_else(|| l.strip_prefix("unchanged "))
+    })?;
+    let indent = &raw[..raw.len() - raw.trim_start().len()];
+    Some(format!("{indent}{}", row.trim()))
+}
+
 /// What a refused `set_priority` says.
 pub const NOT_A_PRIORITY: &str = "priority is urgent, high, normal or low";
 

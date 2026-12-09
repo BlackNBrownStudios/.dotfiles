@@ -1152,6 +1152,28 @@ fn priority_is_a_tag_add_of_one_level_and_refuses_any_other_word() {
 }
 
 #[test]
+fn a_tag_write_answers_the_row_it_left_with_its_indent_and_no_other_write_does() {
+    let child = "  - [ ] ship it #urgent <!-- pr:3 -->";
+    let tagged = w("agent", set_priority(child, "high").unwrap());
+    assert_eq!(
+        tagged_row(&tagged, "tagged - [ ] ship it #high <!-- pr:3 -->\n").as_deref(),
+        Some("  - [ ] ship it #high <!-- pr:3 -->"),
+        "the indent `--exact` matches on goes back on"
+    );
+    let top = w("agent", set_priority(RAW, "urgent").unwrap());
+    assert_eq!(
+        tagged_row(&top, &format!("unchanged {RAW}")).as_deref(),
+        Some(RAW)
+    );
+    assert_eq!(tagged_row(&top, "no open task matches"), None);
+    // Negative control: another verb's answer names no row, whatever it prints.
+    assert_eq!(
+        tagged_row(&w("agent", drop(None, None)), &format!("tagged {RAW}")),
+        None
+    );
+}
+
+#[test]
 fn tag_passes_each_tag_as_a_glued_flag_and_refuses_what_is_not_one() {
     let tag = |add: &[&str], remove: &[&str]| Verb::Tag {
         raw: RAW.into(),
