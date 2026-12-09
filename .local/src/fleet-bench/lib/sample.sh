@@ -17,7 +17,8 @@ sample_rows() {
     select(type == "object" and (.session_id // "") != "" and (.bucket | IN("NIGHTLY", "CHECKOUT", "SHARED") | not))
     | {epoch: $t, at: ($t | iso), session_id, target, project, bucket,
        phases_done, phases_total, next_phase, finished: (.finished // false), idle_min, active_min,
-       context_tokens, nudged, escalated, pr, plan_file, held: kept} + (if .blind == true then {blind: true} else {} end)'
+       context_tokens, nudged, escalated, pr, plan_file, held: kept} + (if .blind == true then {blind: true} else {} end)' ||
+    return 1   # jq's own exit 2 (a usage or system error) is our fault, never "stale"
 }
 
 # new_estimates <now> -> an estimate for every live, unfinished session with a phase count

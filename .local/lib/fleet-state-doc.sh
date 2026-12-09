@@ -17,8 +17,9 @@ state_stale_secs() {
 
 # fleet_state_rows <file> <now epoch>: the document's session rows, one a line. A document older than
 # state_stale_secs, or none, prints why to stderr, names fleet-state.timer and exits 2, printing no row:
-# that is the writer's fault, which the fleet-state-fresh watch reports. A conf without the number or a
-# document whose sessions jq cannot read exits 1, the reader's own fault.
+# that is the writer's fault, which the fleet-state-fresh watch reports (a document jq cannot parse has no
+# generated_epoch, so it reads as none). A conf without the number, or a sessions read that fails on a
+# document that parsed, exits 1, the reader's own fault.
 fleet_state_rows() {
   local f=$1 epoch age max
   max="$(state_stale_secs)"
@@ -27,7 +28,7 @@ fleet_state_rows() {
   [[ "$epoch" =~ ^[0-9]+$ ]] || { echo "no state document at $f: check fleet-state.timer" >&2; return 2; }
   age=$(( $2 - epoch ))
   [ "$age" -le "$max" ] || { echo "the state document is $((age / 60))m old: check fleet-state.timer" >&2; return 2; }
-  jq -c '.sessions[]?' "$f"
+  jq -c '.sessions[]?' "$f" || return 1
 }
 
 # state_refresh <file> [since epoch]: have the one writer refresh the document, then check it. It starts
