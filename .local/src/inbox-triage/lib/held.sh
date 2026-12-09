@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # held.sh - what a sweep holds and what a later sweep skips: the board's daily quota
-# (intake.daily_cap), which holds a line in its inbox and never demotes it (ar-6777), and the
+# (intake.daily_cap), which holds a line the evidence gate admitted in its inbox (ar-6777), and the
 # chain event log's seen map. Sourced by agentctl-inbox-triage, whose note, say and RECORD it uses,
 # and agentctl-inbox-plan (cap_blocked); both set REASONS_TSV.
 
@@ -96,11 +96,10 @@ reason_priority() { awk -F'\t' -v s="$1" '$1 == s && $1 !~ /^#/ { print $2; exit
 
 # urgent_rows <text> [<row>...]: whether every new row of a filing (its <row>s, or <text> when it
 # names none) carries a `#why/` reason at level urgent, while the admission row notes-cap-urgent is
-# active: a fault happening now passes the daily cap (QUEUE.md "Admission"), so triage's file_routed
-# sends it to notes and the planner's cap_blocked plans it. quick-fault is urgent in the list but
-# only a verify pass gives it, so it passes nothing (RANKED in notes-cli gate.rs urgent_in, which
-# decides; a row notes still refuses exits 6 and file_routed's second cap check holds it). The rows
-# still count toward the day (CAP_TAKEN), as notes counts them.
+# active: a fault happening now passes the daily cap (QUEUE.md "Admission"), so the planner's
+# cap_blocked plans it. quick-fault is urgent in the list but only a verify pass gives it, so it
+# passes nothing (RANKED in notes-cli gate.rs urgent_in, which decides). Triage asks notes itself
+# (file_routed), whose gate runs before its cap.
 urgent_rows() {
   local text="$1" r slug; shift
   [ "$#" -gt 0 ] || set -- "$text"
@@ -117,7 +116,9 @@ urgent_rows() {
 # is asked once more, so a better router reaches what an older one passed over; a refusal is the
 # CLI's, so it holds until the words change; a line the daily cap held (`held: cap <board>:`)
 # waits while that board has no room (read by cap_load before this) and is asked again once it has,
-# whenever the script changed. A line left for the planner (`plan: `, leave_for_plan) is the
+# whenever the script changed. Only a hold that names the gate (`past the gate`, route.sh) counts:
+# a line held before 2026-12-08, when the cap was asked first, has never met the gate, so it is asked
+# again. A line left for the planner (`plan: `, leave_for_plan) is the
 # planner's until it plans the line (a later `planned` record of the same words), so no sweep asks
 # it again; the same words typed again after that are new. held: the seen lines whose newest record
 # is a cap hold the board still has no room for. near: for an outbox line asked
@@ -130,7 +131,7 @@ record_seen() {
   # shellcheck disable=SC2016 # jq source, not shell
   jq -cn --argjson since "$since" --argjson rooms "${CAP_ROOMS:-null}" "$JQ_EPOCH"'
     def full: (.why // "") as $w
-      | ($w | capture("^held: cap (?<p>[^:]+): no room today for (?<n>[0-9]+) ")?) as $h
+      | ($w | capture("^held: cap (?<p>[^:]+): no room today for (?<n>[0-9]+) new agent rows past the gate")?) as $h
       | $h != null and $rooms != null and (($rooms.room[$h.p] // $rooms.cap // 1) < ($h.n | tonumber));
     [inputs | select((.action == "refused" or .action == "left" or .action == "planned") and (.text | type) == "string")] as $r
     | {seen: ([$r[] | if .action == "planned" then {key: ((.from // "") + "\t" + .text), value: false}

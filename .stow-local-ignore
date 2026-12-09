@@ -7,6 +7,10 @@
 ^/README\.md$
 ^/CHANGELOG\.md$
 ^/\.local/src/installation_scripts$
+# The work-machine kit: work-deploy reads it from the checkout (docs/operations/work-machine.md).
+^/work-machine$
+# The work machine's Claude config: work-deploy links it to ~/.claude, stow never does.
+^/\.claude/core$
 
 # Nothing untracked belongs in $HOME. stow cannot read .gitignore, so every ignored
 # thing that physically lands in this working tree has to be named here or the

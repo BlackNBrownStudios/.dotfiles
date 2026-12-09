@@ -48,6 +48,15 @@ set -uo pipefail
 # link a CONFLICT (ar-6970). Exported, so every step this pass runs reads them too.
 export DOTFILES="$PUB_STOWED" DOTFILES_PRIVATE="$PRIV_STOWED"
 REPOS=("$DOTFILES" "$DOTFILES_PRIVATE")
+# shellcheck source=../lib/machine-role.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/machine-role.sh"
+# A work machine pulls only the public checkout and attaches through work-deploy alone: no private
+# overlay, no skill-deploy, no fleet builds, runners or timers (docs/operations/work-machine.md).
+WORK=''
+if is_work_machine; then
+  WORK=1
+  REPOS=("$DOTFILES")
+fi
 THROTTLE_SECS="${DOTFILES_AUTOPULL_INTERVAL:-21600}" # 6h
 CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/dotfiles-autopull"
 STAMP="$CACHE_DIR/last-pull"
@@ -340,11 +349,25 @@ attach_timers() {
 
 # attach_all: what every pass runs once, moved or not
 attach_all() {
+  if [ -n "$WORK" ]; then
+    attach_work
+    return
+  fi
   attach_rust
   attach_missing
   attach_skills
   attach_runners
   attach_timers
+}
+
+# attach_work -> what work-deploy --apply --quiet printed: nothing unless it changed a link, met a
+# conflict or failed. A failure's report goes to the log.
+attach_work() {
+  local out rc
+  out=$(capped "$DEPLOY_SECS" "${REPOS[0]}/.local/bin/work-deploy" --apply --quiet 2>&1)
+  rc=$?
+  [ "$rc" -eq 0 ] || log_report 'work-deploy --apply --quiet' "$rc" "$out"
+  [ -z "$out" ] || announce "~: $(printf '%s\n' "$out" | tail -n 1)"
 }
 
 # run_locked <flock wait flag...> -- <args...>: run this script again with <args> under the pass lock,

@@ -51,7 +51,7 @@
 #                        # the host that reads the source when its host= names others than this one, else nothing
 #   claude-acct check tokens # a line per token that is missing, expired or inside TOKEN_WARN_DAYS (pace.conf; token-expiry reads them), exit 1, 2 when rbw cannot be read
 #   claude-acct check usage  # one line, exit 1 when an account cannot be read live, cache or not (the Sentinel watch probes)
-#   claude-acct check pace   # one line, exit 1 when a source is past its pace line or in its reserve (one marked alert=off only when unread)
+#   claude-acct check pace   # one line, exit 1 when a source is past its pace line or in its reserve (one source.ALERT leaves out only when unread)
 #   claude-acct check underuse [source...]
 #                        # one line, exit 1 when a paced source resets within UNDERUSE_HOURS with
 #                        # its use UNDERUSE_GAP_PCT points or more under its week gone (pace.conf)
@@ -93,7 +93,7 @@
 #                        # (its mode footer), answering the folder trust prompt on the way
 #
 # Accounts: ~/.config/claude-acct/accounts, one `name dir` per line (`-` = default).
-# Sources: ~/.config/claude-acct/sources, one `name kind ref [reserve=N] [max_live=N] [rpm=N run_rpm=N] [run_usd=N] [rpd=N] [parent=name] [alert=off] [priority=must|low] [host=a,b]`
+# Sources: ~/.config/claude-acct/sources, one `name kind ref [reserve=N] [max_live=N] [rpm=N run_rpm=N] [run_usd=N] [rpd=N] [parent=name] [priority=must|low] [host=a,b]`
 # per line (host: the hosts that read the row, by hostname, CLAUDE_ACCT_HOST overriding it; any other host asks the first of them, read_remote), for every source that is not a Claude account (read by this script only; cl and
 # agent-panel read accounts). Kinds: codex (ref: the Codex sessions dir; the plan's rate limits come
 # from the newest rollout), agy (ref: an AI Pro quota group's bucket stem; its windows from
@@ -183,7 +183,7 @@ WEEK=604800
 # or exit 1 naming the registry. trust never reads them, so it skips this; the verbs a host without
 # the private registry needs (link, plans-store, token, like the fleet-agent image at build) are the
 # binary's own and never reach this entry.
-SOURCE_OVERRIDES=''
+SOURCE_OVERRIDES='' SOURCE_ALERT=''
 case "${1:-}" in
 trust|-h|--help) ;;
 *)
@@ -201,6 +201,9 @@ trust|-h|--help) ;;
     [[ -n "$PACE_SLACK_PCT" && -n "$RESERVE_PCT" && -n "$SESSION_RATE" && -n "$CLAUDE_SESSION_RATE" && -n "$MODEL_WEIGHT_SONNET" && -n "$MODEL_WEIGHT_HAIKU" && -n "$ACTIVE_MIN" && -n "$CLAUDE_ACCT_BURN_OVER_PCT" ]] || exit 1
     SOURCE_OVERRIDES="$(settings_overrides source)" || exit 1
     SOURCE_OVERRIDES="${SOURCE_OVERRIDES//$'\t'/=}"   # key=value words, as sources() reads them
+    # The sources `check pace` calls over pace; unreadable (settings_get names why on stderr), none does, and
+    # room and dispatch never read it.
+    SOURCE_ALERT="$(settings_get source.ALERT)"
     ;;
 esac
 # shellcheck source=../lib/fmt.sh
