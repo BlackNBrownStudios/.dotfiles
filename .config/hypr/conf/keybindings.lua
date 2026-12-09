@@ -88,7 +88,8 @@ end
 -- get_monitors() leaves out disabled outputs; a mirror (display-mode.sh) is skipped too.
 local function to_next_screen(ws)
     return function()
-        local w = ws and hl.get_workspace(ws) or hl.get_active_workspace()
+        local w
+        if ws then w = hl.get_workspace(ws) else w = hl.get_active_workspace() end
         if not (w and w.monitor) then return end
         local mons = {}
         for _, m in ipairs(hl.get_monitors()) do
