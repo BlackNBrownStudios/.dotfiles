@@ -540,6 +540,15 @@ pub fn pick(all: &[Value], now: i64) -> Pick {
     }
 }
 
+/// A string value, or null for the empty string.
+fn null_if_empty(s: &str) -> Value {
+    if s.is_empty() {
+        Value::Null
+    } else {
+        Value::Str(s.to_string())
+    }
+}
+
 /// How many Opus sessions the pool carries: what it keeps per hour over one session's rate; null with no rate.
 fn carries(fleet: &Value) -> Value {
     let rate = fleet.or("rate", &Value::Num(0.0)).f();
@@ -552,13 +561,7 @@ fn carries(fleet: &Value) -> Value {
 
 /// `room --json`: the pick and why, every account's and source's room, and the fleet sum.
 pub fn room_json(all: &[Value], pick: &Pick, now: i64, over: f64) -> Value {
-    let text = |s: &str| {
-        if s.is_empty() {
-            Value::Null
-        } else {
-            Value::Str(s.to_string())
-        }
-    };
+    let text = null_if_empty;
     let pick_of = |r: &Value, keys: &[&str]| {
         Value::Obj(
             keys.iter()
