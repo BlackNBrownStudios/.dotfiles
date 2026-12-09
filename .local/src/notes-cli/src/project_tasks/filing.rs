@@ -610,8 +610,8 @@ pub(super) fn carry_tags(old: &str, new: &str) -> String {
         })
 }
 
-/// The board gate kinds: the tags `agent-queue gate` reads on a row (its `gate_queue_tag` arms,
-/// plus `after/` and `outbox/`, which `cmd_gate` reads itself), and `desk/`, the class `requeue --hold` puts
+/// The board gate kinds: the tags `agent-queue gate` reads on a row (the fleet crate's `queue_tag` arms,
+/// plus `after/` and `outbox/`, which the gate verb reads itself (src/queue/gate.rs)), and `desk/`, the class `requeue --hold` puts
 /// beside a hold. Each is dispatch state, not words. A kind added there is added here.
 pub(super) const GATE_KINDS: [&str; 9] = [
     "at/", "after/", "ask/", "hold/", "rbw/", "pr/", "nightly/", "outbox/", "desk/",
@@ -1419,12 +1419,11 @@ pub(super) fn note_ids(proj_dir: &Path, lines: &[String]) -> Result<()> {
 }
 
 /// The write lock every `notes ptask` writer holds from its read to its write, and around id
-/// minting: `<state_dir>/ptask.lock`. Without it two writers (a dispatch pass and a session)
-/// read the same sheet, and the second write loses the first one's row, or both mint one id.
+/// minting: `<state_dir>/ptask.lock`, taken by [`Profile::lock`]. Without it two writers (a
+/// dispatch pass and a session) read the same sheet, and the second write loses the first one's
+/// row, or both mint one id.
 /// A writer that also takes the outbox lock takes this one first (`outbox::move_line`).
-pub(crate) fn lock(p: &Profile) -> Result<md::FileLock> {
-    md::lock_file(&p.state_dir.join("ptask.lock"))
-}
+pub(crate) const LOCK: &str = "ptask";
 
 /// The number half of [`next_id`].
 pub(super) fn next_id_n(proj_dir: &Path, code: &str) -> u64 {

@@ -3,6 +3,7 @@
 //! front runs a ported verb natively and execs the bash entry for every other.
 
 pub mod acct;
+pub mod ask;
 pub mod bench;
 pub mod call;
 pub mod clock;
@@ -21,6 +22,7 @@ pub mod front {
         match tool {
             "agent-queue" => Some(env!("FLEET_BASH_HASH_AGENT_QUEUE")),
             "claude-acct" => Some(env!("FLEET_BASH_HASH_CLAUDE_ACCT")),
+            "agent-ask" => Some(env!("FLEET_BASH_HASH_AGENT_ASK")),
             "fleet-bench" => Some(env!("FLEET_BASH_HASH_FLEET_BENCH")),
             _ => None,
         }
@@ -84,20 +86,32 @@ pub mod front {
         std::process::exit(code)
     }
 
-    /// A tool's `main`: `store ...` goes to `native` (what the bash wrappers call, so it never
-    /// checks skew: a stale build fails its `--version`, which fleet-node ready and CI read, not
-    /// every call); `--version` prints the version line and exits 3 on skew; every other call execs
-    /// the bash entry with the same arguments, so the bash tool runs exactly as it did when the
-    /// link pointed at it.
-    pub fn main(tool: &str, native: fn(&[String]) -> i32) -> ! {
+    /// A native verb: its arguments after the verb's name, and its exit code.
+    pub type Verb = fn(&[String]) -> i32;
+
+    /// A tool's `main` with no native verb but `store`: see [`main_with`].
+    pub fn main(tool: &str, store: fn(&[String]) -> i32) -> ! {
+        main_with(tool, store, &[])
+    }
+
+    /// A tool's `main`: `store ...` goes to `store` (what the bash wrappers call, so it never checks
+    /// skew: a stale build fails its `--version`, which fleet-node ready and CI read, not every
+    /// call); `--version` prints the version line and exits 3 on skew; a verb in `verbs` runs
+    /// natively, after the skew check (its port matches the bash it was built beside and no other,
+    /// so a stale binary refuses with exit 3 and the rebuild command, never answers from old logic);
+    /// every other call execs the bash entry with the same arguments, so the bash tool runs exactly
+    /// as it did when the link pointed at it.
+    pub fn main_with(tool: &str, store: fn(&[String]) -> i32, verbs: &[(&str, Verb)]) -> ! {
         use std::os::unix::process::CommandExt;
         let args: Vec<_> = std::env::args_os().skip(1).collect();
-        if args.first().is_some_and(|a| a == "store") {
-            let rest: Vec<String> = args[1..]
+        let text = |from: usize| -> Vec<String> {
+            args[from..]
                 .iter()
                 .map(|a| a.to_string_lossy().into_owned())
-                .collect();
-            std::process::exit(native(&rest));
+                .collect()
+        };
+        if args.first().is_some_and(|a| a == "store") {
+            std::process::exit(store(&text(1)));
         }
 
         let exe = std::env::current_exe()
@@ -110,20 +124,34 @@ pub mod front {
                 )
             });
         let dir = bash_dir(&exe, tool).unwrap_or_else(|e| die(tool, EX_CONFIG, &e));
+        let stale = |now: String| -> ! {
+            die(
+                tool,
+                EX_STALE,
+                &format!(
+                    "built against bash {}, the checkout's is {now}: {}",
+                    bash_hash(tool).unwrap_or("none"),
+                    rebuild_hint(&dir)
+                ),
+            )
+        };
 
         if args.len() == 1 && args[0] == "--version" {
             println!("{}", version_line(tool));
             match skew(&dir) {
                 Ok(None) => std::process::exit(0),
-                Ok(Some(now)) => die(
-                    tool,
-                    EX_STALE,
-                    &format!(
-                        "built against bash {}, the checkout's is {now}: {}",
-                        bash_hash(tool).unwrap_or("none"),
-                        rebuild_hint(&dir)
-                    ),
-                ),
+                Ok(Some(now)) => stale(now),
+                Err(e) => die(tool, EX_CONFIG, &e),
+            }
+        }
+
+        if let Some((_, verb)) = args
+            .first()
+            .and_then(|a| verbs.iter().find(|(name, _)| a == name))
+        {
+            match skew(&dir) {
+                Ok(None) => std::process::exit(verb(&text(1))),
+                Ok(Some(now)) => stale(now),
                 Err(e) => die(tool, EX_CONFIG, &e),
             }
         }
@@ -279,16 +307,20 @@ mod tests {
     }
 
     #[test]
-    fn skew_is_none_for_each_tool_it_was_built_against_and_refuses_a_stranger() {
-        for tool in ["claude-acct", "fleet-bench"] {
-            let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(tool);
-            assert_eq!(front::skew(&here).unwrap(), None, "{tool}");
-        }
+    fn skew_is_none_for_the_claude_acct_it_was_built_against_and_refuses_a_stranger() {
+        let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../claude-acct");
+        assert_eq!(front::skew(&here).unwrap(), None);
         let s = Scratch::new("stranger");
         let dir = s.0.join("agent-land");
         write(&dir.join("agent-land"), "");
         write(&dir.join("lib/a.sh"), "");
         assert!(front::skew(&dir).unwrap_err().contains("not a fleet tool"));
+    }
+
+    #[test]
+    fn skew_is_none_for_the_agent_ask_it_was_built_against() {
+        let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../agent-ask");
+        assert_eq!(front::skew(&here).unwrap(), None);
     }
 
     #[test]
@@ -300,7 +332,7 @@ mod tests {
         assert!(v.ends_with(&format!(" bash {bash}")), "{v}");
         assert_eq!(front::SRC_HASH.len(), 16);
         assert_eq!(bash.len(), 16);
-        for other in ["claude-acct", "fleet-bench"] {
+        for other in ["claude-acct", "agent-ask", "fleet-bench"] {
             assert_ne!(Some(bash), front::bash_hash(other), "one hash a tool");
         }
         assert_eq!(front::bash_hash("agent-land"), None);

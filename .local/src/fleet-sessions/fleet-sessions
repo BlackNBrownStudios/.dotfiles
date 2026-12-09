@@ -335,7 +335,7 @@ declare -A PARK_PANES=()
 # nudges a DONE or LANDED row on; only-item names a park in review, not a close, for an item watch_wait_text
 # reads as waiting on its watch, since agent-land and move done refuse it while the watch trips.
 # Open plan phases hold nothing: once the window is gone,
-# fleet-dispatch reap files them (reconcile_plans), the one filer of a plan. A manual row always
+# plan-approved.sh filed them at approval, and fleet-dispatch reap (reconcile_plans) files what it missed. A manual row always
 # keeps, `--self` too: the human set it and only the human ends it (asked 2026-11-20, ar-4124). A stay
 # row asked by `--self` reads quiet 0 mid-turn and keeps, so past the timer the shepherd's typed close
 # is declined and its window is closed by close_sample an hour later, never by the session itself.

@@ -642,7 +642,7 @@ slept() { paste -sd' ' "$BATS_TEST_TMPDIR/slept" 2>/dev/null; }
   run -75 as_caller fleet-bench api repos/other/x/pulls
 }
 
-@test "rate: a write is never run again, and a routed read the App's budget refuses reruns on the user at once" {
+@test "rate: a write is never run again, and a routed read the App's budget refuses reruns on the user at once for a reserve caller" {
   rate_setup
   RATE=99 run as_caller agent-land pr merge 5 -R other/x --squash
   assert_equal "$(calls)" 1
@@ -653,6 +653,79 @@ slept() { paste -sd' ' "$BATS_TEST_TMPDIR/slept" 2>/dev/null; }
   assert_equal "$(token)" none
   assert_equal "$(bucket)" user:app-denied
   assert_equal "$(slept)" ""
+}
+
+# 2026-12-08 PST: the kblack0610-lab installation spent its 5000 and every routed read reran on the human's
+# token, which then ran out too. The App's budget is never the human's overflow.
+@test "app budget: a read the App's rate limit refuses exits 75 for a non-reserve caller, never reaching the user's token" {
+  rate_setup
+  reset=$(( $(date +%s) + 1800 ))
+  echo "0 $reset" > "$BATS_TEST_TMPDIR/rate" # the App token's rate_limit probe: core spent
+  RATE=99 RATE_ERR='HTTP 403: API rate limit exceeded for installation ID 1.' run -75 --separate-stderr as_caller fleet-bench run view 5 -R acme/x --json status
+  assert_equal "$(grep -c '^none|' "$BATS_TEST_TMPDIR/real.log")" 0
+  assert_equal "$(grep -c '^tok-acme|run view 5' "$BATS_TEST_TMPDIR/real.log")" 1
+  grep -q '^tok-acme|api rate_limit --jq .resources.core' "$BATS_TEST_TMPDIR/real.log"
+  assert_equal "$(cat "$GH_CALLS_DIR/app-spent-acme-core")" "$reset"
+  assert_equal "$(bucket)" deferred:app
+  [[ "$stderr" == *"GitHub App's budget for acme is spent until $(date -d "@$reset" +%H:%M)"* ]]
+  assert_equal "$(slept)" ""
+}
+
+@test "app budget: while app-spent-<owner> is live the App is not tried; a non-reserve read exits 75, a reserve or terminal read uses the user" {
+  mkdir -p "$GH_CALLS_DIR"
+  echo $(( $(date +%s) + 1800 )) > "$GH_CALLS_DIR/app-spent-acme-core"
+  run -75 as_caller fleet-bench run view 5 -R acme/x --json status
+  [ ! -e "$BATS_TEST_TMPDIR/real.log" ]
+  assert_equal "$(bucket)" deferred:app
+  REAL_OUT=ok run as_caller agent-land run view 5 -R acme/x --json status
+  assert_success
+  assert_output ok
+  assert_equal "$(grep -c '^tok-acme|' "$BATS_TEST_TMPDIR/real.log")" 0
+  assert_equal "$(token)" none
+  assert_equal "$(bucket)" user:app-denied
+  assert_equal "$(granted)" agent-land
+  REAL_OUT=ok run script -qec "$WRAP run view 6 -R acme/x --json status" /dev/null
+  assert_success
+  assert_equal "$(token)" none
+  # NEGATIVE CONTROLS: another owner's App is untouched, and a reset already past tries the App again
+  "$WRAP" run view 7 -R other/x --json status
+  assert_equal "$(bucket)" user
+  echo $(( $(date +%s) - 5 )) > "$GH_CALLS_DIR/app-spent-acme-core"
+  run as_caller fleet-bench run view 8 -R acme/x --json status
+  assert_success
+  assert_equal "$(token)" tok-acme
+  assert_equal "$(bucket)" app:acme
+}
+
+@test "app budget: a GraphQL limit on the App marks its graphql bucket only, so a REST read for the owner still goes to the App" {
+  rate_setup
+  reset=$(( $(date +%s) + 900 ))
+  echo "4000 $reset" > "$BATS_TEST_TMPDIR/rate" # core
+  echo "0 $reset" > "$BATS_TEST_TMPDIR/spent"   # the graphql probe
+  RATE=1 run -75 as_caller fleet-bench pr view 5 -R acme/x --json state
+  grep -q '^tok-acme|api rate_limit --jq .resources.graphql' "$BATS_TEST_TMPDIR/real.log"
+  assert_equal "$(cat "$GH_CALLS_DIR/app-spent-acme-graphql")" "$reset"
+  [ ! -e "$GH_CALLS_DIR/app-spent-acme-core" ]
+  : > "$BATS_TEST_TMPDIR/real.log"
+  run -75 as_caller fleet-bench pr list -R acme/x --json number
+  [ ! -s "$BATS_TEST_TMPDIR/real.log" ]
+  REAL_OUT=ok run as_caller fleet-bench run list -R acme/x --json status
+  assert_success
+  assert_equal "$(token)" tok-acme
+}
+
+@test "app budget: a secondary limit on the App writes no app-spent file, and a permission refusal still reruns on the user" {
+  rate_setup
+  echo "4000 $(( $(date +%s) + 1800 ))" > "$BATS_TEST_TMPDIR/rate"
+  RATE=99 RATE_ERR='HTTP 403: You have exceeded a secondary rate limit.' run -75 --separate-stderr as_caller fleet-bench run view 5 -R acme/x --json status
+  [ -z "$(ls "$GH_CALLS_DIR"/app-spent-* 2>/dev/null)" ]
+  assert_equal "$(grep -c '^none|run view' "$BATS_TEST_TMPDIR/real.log")" 0
+  [[ "$stderr" == *"GitHub App's budget for acme is rate limited"* ]]
+  : > "$BATS_TEST_TMPDIR/real.log"
+  DENY='Resource not accessible by integration' run as_caller fleet-bench run view 5 -R acme/x --json status
+  assert_success
+  assert_equal "$(token)" none
+  assert_equal "$(bucket)" user:app-denied
 }
 
 # gh trusts any run-log zip in XDG_CACHE_HOME/gh and writes it non-atomically, so one interrupted

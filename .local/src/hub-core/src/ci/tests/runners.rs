@@ -187,7 +187,7 @@ fn a_pool_with_no_pod_holds_its_labels_for_its_forge_and_scope() {
             series(vec![
                 (json!({"name": "arc-org-light", "forge": "github", "scope": "org",
                     "labels": "self-hosted,linux,x64,light,arc-org-light"}), "15"),
-                (json!({"name": "arc-repo-dotfiles", "forge": "github", "scope": "Kblack0610/.dotfiles",
+                (json!({"name": "arc-repo-dotfiles", "forge": "github", "scope": "Kblack0610-lab/.dotfiles",
                     "labels": "self-hosted,linux,x64,light,arc-repo-dotfiles"}), "20"),
                 (json!({"name": "forgejo-runner", "forge": "forgejo", "scope": "org",
                     "labels": "docker,linux-amd64,self-hosted,linux,x64,light"}), "7"),
