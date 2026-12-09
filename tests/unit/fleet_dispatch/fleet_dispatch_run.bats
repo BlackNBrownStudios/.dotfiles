@@ -348,6 +348,25 @@ load 'run'
   assert_equal "$(outcome)" WORKED
 }
 
+# ar-8533: an item back in the queue while a Claude conversation of its own still runs is not started a second time,
+# and the refusal is no failed launch: the pass goes on to the next item. Urgent, as p7 was, so it heads the queue.
+@test "a pass skips an item still live in a Claude conversation of its own, not FAILED, and starts the next (ar-8533)" {
+  two_items
+  agent-queue bump fix-game urgent >/dev/null
+  export DISPATCH_PER_PASS=2
+  agent-queue claim fix-game --sid conv-idle >/dev/null
+  mkdir -p "$HOME/.claude/sessions"
+  printf '{"pid":%s,"sessionId":"conv-idle"}' "$$" > "$HOME/.claude/sessions/$$.json"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'start: fix-game is still live in Claude conversation conv-idle'
+  assert_output --partial 'started queue item fix-app'
+  refute_output --partial 'could not start'
+  assert_equal "$(grep -c 'start: fix-game is still live' <<<"$output")" 1
+  assert_equal "$(outcome)" WORKED
+  [ -n "$(qitem queued fix-game)" ] || fail "the live item left the queue"
+}
+
 # 2026-11-29 (ar-4554): from 00:46 to 03:28 every pass ended on one red item tmux would not take ("command
 # too long") and started nothing, with 21 of 26 runnable, and the queued age p90 read 667m (watch queue-age).
 @test "every failed launch drops its item and the pass starts the next; a pass where every launch fails ends FAILED" {
