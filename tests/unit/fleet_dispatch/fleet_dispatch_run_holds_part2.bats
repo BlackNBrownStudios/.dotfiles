@@ -10,16 +10,19 @@ load 'fleet_dispatch_run_holds'
   red_held_machine
   worker '2.0 16 1 50'
   agent-queue add --project game --slug red-vault --priority urgent --tags 'red watch cause:ab12' "check(watch): vault tripped" >/dev/null
-  # Held here with no red floor, the red waits for this machine with a worker open.
-  DISPATCH_RED_FLOOR=0 run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  # Held here, the red waits for this machine with a worker open: no floor starts it past the hold.
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --partial 'red-vault (fleet-assess says HOLD'
   assert_output --partial 'and no fleet worker takes it)'
   assert_not_called 'wt new'
-  # The red floor open, the red starts here, past the hold, and still not on the worker.
+  # The machine clear and the account under its pace, the red starts here, still not on the worker.
+  echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
+  stub fleet-assess '[ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
+  acct alt:ok:/home/u/.claude-personal
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_output --partial 'started queue item red-vault on the red floor'
+  assert_output --partial 'started queue item red-vault'
   assert_called "wt new --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=red-vault"
   assert_not_called 'wt new --host'
 }

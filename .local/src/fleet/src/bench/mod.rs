@@ -15,4 +15,5 @@ pub mod requests;
 pub mod review;
 pub mod routes;
 pub mod sample;
+pub mod scorecard;
 pub mod startup;

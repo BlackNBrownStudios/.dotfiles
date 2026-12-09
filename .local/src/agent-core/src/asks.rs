@@ -95,7 +95,7 @@ impl Ask {
     }
 
     /// Routed to the human's sheet (agent-ask `route_physical`, the bash `is_routed`): cancelled,
-    /// with the hold it stands for named. A hold's release answers it (cmd_released).
+    /// with the hold it stands for named. A hold's release answers it (ask::answer::released in the fleet crate).
     pub fn routed(&self) -> bool {
         self.get("status") == "cancelled" && !self.get("routed_hold").is_empty()
     }

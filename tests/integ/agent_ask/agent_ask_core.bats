@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# agent-ask lib/store.sh, queue.sh, session.sh and the helpers view.sh, answer.sh and due.sh hold: the ask-store helpers the verbs share: option naming, field drops, load_ask, ages and wrapping, the queue holds, the human-cancel floor, parking and session lookups.
+# agent-ask lib/store.sh, queue.sh, session.sh and the helpers view.sh holds: the ask-store helpers the verbs share: option naming, field drops, load_ask, ages and wrapping, the queue holds, the human-cancel floor, parking and session lookups.
 # Each case sources the lib (and the .local/lib files it reads) into the test; HOME is sandboxed. The setup and helpers are in common.bash beside it.
 # shard-seconds: 6 (an estimate, never measured)
 
@@ -13,7 +13,7 @@ core() {
   # The store helpers call the Rust front by $ASK_BIN, as the entry sets it: the sandbox's bin.
   ASK_BIN="$SANDBOX/bin"
   local lib
-  for lib in store queue session view answer due; do
+  for lib in store queue session view; do
     # shellcheck source=/dev/null
     . "$REPO_ROOT/.local/src/agent-ask/lib/$lib.sh"
   done
@@ -61,23 +61,16 @@ STUB
   # An option that is a glob is read literally, never matched against the cwd.
   run named_options '*|keep' '*'
   assert_output '*'
-  # named_option: the one named option, else nothing and a failure.
-  run named_option 'a|b|c' 'go with b'
-  assert_success; assert_output 'b'
-  run named_option 'a|b|c' 'a or b'
-  assert_failure; assert_output ''
-  run named_option 'a|b|c' 'none of these'
-  assert_failure; assert_output ''
 }
 
-@test "core drop_field: drops those keys' lines in place, keeps every other line and leaves no temp file; drop_arm drops the arm and any extra key" {
+@test "core drop_field: drops those keys' lines in place, keeps every other line and leaves no temp file; dropping the arm is dropping its two keys and any extra" {
   core
   f="$ASKS_ROOT/demo/A1.md"
   printf '%s\n' 'id: A1' 'status: pending' 'assume_at: 2026-12-05T10:00:00Z' 'assume_answer: yes' \
     'verdict: hold' 'note: keeps assume_at: inside a value' 'assume_at:no-space' > "$f"
   drop_field "$f" verdict
   assert_equal "$(cat "$f")" "$(printf '%s\n' 'id: A1' 'status: pending' 'assume_at: 2026-12-05T10:00:00Z' 'assume_answer: yes' 'note: keeps assume_at: inside a value' 'assume_at:no-space')"
-  drop_arm "$f" status
+  drop_field "$f" assume_at assume_answer status
   assert_equal "$(cat "$f")" "$(printf '%s\n' 'id: A1' 'note: keeps assume_at: inside a value' 'assume_at:no-space')"
   run compgen -G "$f.*"
   assert_failure

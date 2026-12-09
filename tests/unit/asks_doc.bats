@@ -28,7 +28,7 @@ lifecycle_states() {
     grep -oE 'fm_set "\$[a-z]+" status [a-z]+' "$code" | sed 's/.* //'
     grep -oE 'close_ask [a-z]+ ' "$code" | sed 's/close_ask //; s/ $//'
     for rs in "$PUB"/.local/src/fleet/src/ask/*.rs; do sed '/#\[cfg(test)\]/q' "$rs"; done |
-      grep -oE 'pair\("status", "[a-z]+"\)' | sed -E 's/.*"([a-z]+)"\)/\1/'
+      grep -oE 'pair\("status", "[a-z]+"\)|closed\("[a-z]+"|close\(env, "[a-z]+"' | sed -E 's/.*"([a-z]+)"\)?$/\1/'
   } | sort -u)
   [ -n "$written" ]
   run diff <(lifecycle_states) <(echo "$written")

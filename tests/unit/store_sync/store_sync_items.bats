@@ -686,6 +686,55 @@ EOF
   assert_output --partial 'y.md'
 }
 
+@test "an item the holder moved to running while its worker moved it to review settles to the review copy whole, beside a close in the same merge, from either side (ar-3439)" {
+  for pair in "a b" "b a"; do
+    set -- $pair
+    peer "h$1$2"
+    ITEM="v$1$2"; queue_item "h$1$2"
+    ITEM="c$1$2"; queue_item "h$1$2"
+    peer "w$1$2"
+    # The holder's dispatch moves both items to running; the worker's sessions hand one to review and close the other.
+    ITEM="v$1$2"; move_item "h$1$2" running 'host: w'
+    ITEM="c$1$2"; move_item "h$1$2" running 'host: w'
+    ITEM="v$1$2"; move_item "w$1$2" review 'pr: o#5'
+    mkdir -p "$SANDBOX/w$1$2/queue/done/2026-12-09"
+    printf -- '---\nslug: c%s\nstatus: ok\nfinished: 2026-12-09T17:06:56Z\n---\ntask\n' "$1$2" > "$SANDBOX/w$1$2/queue/done/2026-12-09/c$1$2.md"
+    rm "$SANDBOX/w$1$2/queue/queued/c$1$2.md"
+    if [ "$1" = a ]; then on "h$1$2" --now >/dev/null; run on "w$1$2" --now; else on "w$1$2" --now >/dev/null; run on "h$1$2" --now; fi
+    assert_success
+    run git -C "$ORIGIN" ls-tree -r --name-only master -- queue
+    assert_line "queue/review/v$1$2.md"
+    refute_line "queue/running/v$1$2.md"
+    refute_line "queue/queued/v$1$2.md"
+    assert_line "queue/done/2026-12-09/c$1$2.md"
+    refute_line "queue/running/c$1$2.md"
+    run show "$ORIGIN" "queue/review/v$1$2.md"
+    assert_line 'pr: o#5'
+  done
+  # Review against a close from a queued base: the close wins whole.
+  ITEM=t
+  peer e; queue_item e; peer f
+  move_item e review 'pr: o#6'
+  mkdir -p "$SANDBOX/f/queue/done/2026-12-09"
+  printf -- '---\nslug: t\nstatus: ok\n---\ntask\n' > "$SANDBOX/f/queue/done/2026-12-09/t.md"
+  rm "$SANDBOX/f/queue/queued/t.md"
+  on e --now >/dev/null
+  run on f --now
+  assert_success
+  run git -C "$ORIGIN" ls-tree -r --name-only master -- queue
+  assert_line "queue/done/2026-12-09/t.md"
+  refute_line "queue/review/t.md"
+  # Negative control: a waiting copy against a running one has no order, and still conflicts.
+  ITEM=u
+  peer p; queue_item p; peer q
+  move_item p running 'host: q'
+  move_item q waiting 'ask: a1'
+  on p --now >/dev/null
+  run on q --now
+  assert_failure
+  assert_output --partial 'u.md'
+}
+
 @test "the plan driver pairs a phase by its P<n> token or a word-bounded prefix, keeps a replaced phase gone and an added paragraph's blank line, and refuses a binary side (ar-7188)" {
   cd "$SANDBOX"
   plan() { printf -- "$1" > b; printf -- "$2" > o; printf -- "$3" > t; run "$BIN" merge-plan b o t plans/x.md; assert_success; run cat o; }
@@ -1153,4 +1202,62 @@ hold() {
   run on h --now
   assert_failure
   assert_output --partial 'conflicts in queue/queued/m4.md'
+}
+
+# add_copy <machine> <state> <stamp> <slug>: a queue item as agent-queue add names and writes it, <stamp>-<slug>.md.
+add_copy() {
+  mkdir -p "$SANDBOX/$1/queue/$2"
+  printf 'slug: %s\nproject: p\nmode: oneshot\npriority: high\nfrom: auto:validate\nqueued: %s\n---\ncheck(validate): a review of one PR head\n' \
+    "$4" "$3" > "$SANDBOX/$1/queue/$2/$3-$4.md"
+}
+
+# active_copies <repo> <slug>: the active queue paths at master that hold <slug>'s name.
+active_copies() { git -C "$1" ls-tree -r --name-only master -- queue/queued queue/running queue/waiting queue/review | grep -- "-$2\.md$" || :; }
+
+# validate-ar-8107-225b6ad6 was added on razer-laptop at 07:55:29 and on the workstation at 07:56:09, each under
+# its own host's lock before either synced; the merge kept both files and agent-queue refused every op on it for 4h.
+@test "one slug added on two hosts inside one sync gap merges to one active file: the oldest queued copy, or the one past queued (fix-queue-twin-item-write)" {
+  peer a; peer b
+  add_copy a queued 20261208-075529 v
+  add_copy b queued 20261208-075609 v
+  on a --now >/dev/null
+  run on b --now
+  assert_success
+  run active_copies "$ORIGIN" v
+  assert_output 'queue/queued/20261208-075529-v.md'
+  [ ! -e "$SANDBOX/b/queue/queued/20261208-075609-v.md" ]
+  [ -e "$SANDBOX/b/queue/queued/20261208-075529-v.md" ]
+  grep -q 'merge: v was added on both hosts; keeping queue/queued/20261208-075529-v.md' "$SANDBOX/b/.sync/sync.log"
+  on a --now >/dev/null
+  run ls "$SANDBOX/a/queue/queued"
+  assert_output --partial '20261208-075529-v.md'
+  refute_output --partial '20261208-075609-v.md'
+  # A copy one host already started wins over the other's queued one, whichever host merges.
+  add_copy b running 20261208-080000 w
+  add_copy a queued 20261208-075900 w
+  on b --now >/dev/null
+  run on a --now
+  assert_success
+  run active_copies "$ORIGIN" w
+  assert_output 'queue/running/20261208-080000-w.md'
+  [ ! -e "$SANDBOX/a/queue/queued/20261208-075900-w.md" ]
+  # Negative control: two copies past queued are two runs, left for a person (fleet-dispatch starved names them).
+  add_copy a running 20261208-081000 r
+  add_copy b running 20261208-081010 r
+  on a --now >/dev/null
+  run on b --now
+  assert_success
+  run active_copies "$ORIGIN" r
+  assert_line 'queue/running/20261208-081000-r.md'
+  assert_line 'queue/running/20261208-081010-r.md'
+  # Negative control: two items whose names differ only in the stamp but whose headers name other slugs stay.
+  add_copy a queued 20261208-082000 s
+  add_copy b queued 20261208-082010 s
+  sed -i 's/^slug: s$/slug: other/' "$SANDBOX/b/queue/queued/20261208-082010-s.md"
+  on a --now >/dev/null
+  run on b --now
+  assert_success
+  run active_copies "$ORIGIN" s
+  assert_line 'queue/queued/20261208-082000-s.md'
+  assert_line 'queue/queued/20261208-082010-s.md'
 }
