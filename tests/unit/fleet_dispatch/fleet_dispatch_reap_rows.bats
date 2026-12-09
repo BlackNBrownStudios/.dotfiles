@@ -444,28 +444,35 @@ STUB
   grep -qF 'agent-ask post --kind question --project game ' "$NOTES_FIXTURE/calls.log"
 }
 
-@test "reap: an ask cancelled in the human's words is not posed again; its row is dropped in their words" {
+@test "reap: an ask cancelled in the human's words is not posed again; its row is dropped only when they say to close it" {
   settle_fixture
   local d="$HOME/.agent/asks/game"
   printf 'id: hum1\nstatus: cancelled\nproject: game\nkind: question\nquestion: Push the v1.14.0 tag?\nclosed_reason: human 2026-12-07: releases are not human rows\n' > "$d/hum1.md"
   printf 'id: hum3\nstatus: cancelled\nproject: game\nkind: question\nquestion: Is the gate needed?\nclosed_reason: human gate not needed, superseded\n' > "$d/hum3.md"
-  printf 'id: hum2\nstatus: cancelled\nproject: game\nkind: question\nquestion: Wake the laptop?\nclosed_reason: the human: same as ask hold1\n' > "$d/hum2.md"
+  printf 'id: hum2\nstatus: cancelled\nproject: game\nkind: question\nquestion: Wake the laptop?\nclosed_reason: the human: close it, same as ask hold1\n' > "$d/hum2.md"
+  printf 'id: hum4\nstatus: cancelled\nproject: game\nkind: question\nquestion: Does a clone join?\nclosed_reason: human 2026-12-07: close device checks, raised again at next play\n' > "$d/hum4.md"
+  printf 'id: live1\nstatus: pending\nproject: game\nkind: question\nquestion: Still open?\n' > "$d/live1.md"
   row game agent gm-31 "- [ ] feat(game): ship the tag $T #ask/hum1/a <!-- id:gm-31 -->"
   row game agent gm-32 "- [ ] feat(game): wake it $T #ask/hum2 <!-- id:gm-32 -->"
   row game agent gm-33 "- [ ] feat(game): superseded $T #ask/gone1 <!-- id:gm-33 -->"
   row game agent gm-34 "- [ ] feat(game): not the human $T #ask/hum3 <!-- id:gm-34 -->"
+  row game agent gm-35 "- [ ] check(game): device check $T #ask/hum4/yes/no <!-- id:gm-35 -->"
+  row game agent gm-36 "- [ ] check(game): two gates $T #ask/hum4 #ask/live1 <!-- id:gm-36 -->"
   run settle_answered_gates
   assert_success
   local rows; rows=$(cut -f2 "$NOTES_FIXTURE/rows.game.agent")
-  # NEGATIVE CONTROL: before this both were posed again (5gadqT came back as YykHNN, 2026-12-07); only
-  # the agents' cancels are: gone1's "superseded" and hum3's "human gate ..." (no colon: not the human's words)
+  # NEGATIVE CONTROL: before ar-8367 gm-35 stayed open on its dead gate and kept starved red (db-724, uK4PEW)
+  grep -q '^- \[x\] check(game): device check .*dropped: ask hum4 was cancelled, and its gate ask/hum4/yes/no waited on it: human 2026-12-07: close device checks' <<<"$rows" || fail "$rows"
+  # only the agents' cancels are posed again: gone1's "superseded" and hum3's "human gate ..." (no colon)
   [ -f "$NOTES_FIXTURE/calls.log" ] || fail "no calls.log"
   assert_equal "$(grep -c '^agent-ask post ' "$NOTES_FIXTURE/calls.log")" 2
   grep -qF 'ask\ hum3\ was\ cancelled' "$NOTES_FIXTURE/calls.log" || fail "$(cat "$NOTES_FIXTURE/calls.log")"
-  [ ! -e "$REPOSED/hum1" ] && [ ! -e "$REPOSED/hum2" ] || fail "a human cancel was recorded as re-posted"
-  # NEGATIVE CONTROL: before ar-8367 both rows stayed open on the dead gate and kept starved red (db-724, uK4PEW)
-  grep -q '^- \[x\] feat(game): ship the tag .*dropped: ask hum1 was cancelled, and #ask/hum1/a waited on it: human 2026-12-07: releases are not human rows' <<<"$rows" || fail "$rows"
-  grep -q '^- \[x\] feat(game): wake it .*dropped: ask hum2 was cancelled, and #ask/hum2 waited on it: the human: same as ask hold1' <<<"$rows" || fail "$rows"
+  [ ! -e "$REPOSED/hum1" ] && [ ! -e "$REPOSED/hum2" ] && [ ! -e "$REPOSED/hum4" ] || fail "a human cancel was recorded as re-posted"
+  # words that do not say to close the work, and an agent's "the human:", leave the row on its dead gate
+  grep -q '^- \[ \] feat(game): ship the tag .*#ask/hum1/a <!-- id:gm-31 -->' <<<"$rows" || fail "$rows"
+  grep -q '^- \[ \] feat(game): wake it .*#ask/hum2 <!-- id:gm-32 -->' <<<"$rows" || fail "$rows"
+  # a second gate still pending keeps the row
+  grep -q '^- \[ \] check(game): two gates .*#ask/live1 <!-- id:gm-36 -->' <<<"$rows" || fail "$rows"
   # an agent's cancel in the same pass (gone1, "superseded by later") is still posed again
   grep -q '^- \[ \] feat(game): superseded .*#ask/rep1 <!-- id:gm-33 -->' <<<"$rows" || fail "$rows"
 }

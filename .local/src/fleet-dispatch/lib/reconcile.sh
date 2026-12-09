@@ -392,9 +392,9 @@ settle_answered_gates() {
         [ "$rc" != 3 ] || { say "settle_answered_gates: could not read the done queue items"; return 0; }
         [ "$rc" = 1 ] || continue 2
         if cancelled_by_human "$rsn"; then
-          # The human decided: the row is dropped in their words, not left on a dead gate for starved (ar-8367).
-          # A cancelled decision sheet's rows are left, as before.
-          [ -n "$sheet" ] || drop_cancelled_row "$prof" "$p" "$id" "$g" "$aid" "$rsn"
+          # Their words close the row only when they say so, dated, and no other gate still holds it; a row
+          # left on the dead gate stays for starved, as does one on a cancelled decision sheet (ar-8367).
+          [ -n "$sheet" ] || ! cancel_closes_row "$rsn" "$t" "$g" || drop_cancelled_row "$prof" "$p" "$id" "$g" "$aid" "$rsn"
           continue 2
         fi
         # A cancelled decision sheet is not posed again whole: each of its rows joins the board's next one.
@@ -543,15 +543,28 @@ follow_moved_gates() {
 # cancelled_by_human <closed reason> -- true when the cancel gives the human's words, "human <date>: <words>"
 # (fleet-asks, "Stuck asks"): the human deciding, not nobody, so neither the ask nor a sheet's rows are posed
 # again. Posed again, it asked what they had dismissed (8 of 25 re-posts by 2026-12-08, 5gadqT came back as
-# YykHNN). Its row is dropped in their words (drop_cancelled_row); a row left on the dead gate kept starved
-# (stuck_rows) red, as db-724 did on uK4PEW (ar-5747).
+# YykHNN). Its row stays on the dead gate for starved (stuck_rows), unless cancel_closes_row says their words close it
+# (db-724 on uK4PEW kept starved red, ar-5747).
 cancelled_by_human() { [[ $1 =~ ^(the\ )?human(\ [0-9]{4}-[0-9]{2}-[0-9]{2}[^:]*)?: ]]; }
 
+# cancel_closes_row <closed reason> <row tags> <dead gate> -- true when the cancel is the human's dated words
+# ("human <date>: ...", an agent can write "the human:") and they say to close or skip the work, and no other gate
+# of the row is still pending. "releases are not human rows" says the question was wrong, not that the work is.
+cancel_closes_row() {
+  local rsn=$1 t=$2 dead=$3 g
+  [[ $rsn =~ ^human\ [0-9]{4}-[0-9]{2}-[0-9]{2}[^:]*: ]] || return 1
+  grep -Eiq "$SETTLE_SKIP_RE|\b(close|closed)\b" <<<"${rsn#*:}" || return 1
+  for g in $t; do
+    [ "$g" != "$dead" ] && [ -n "${GATE_ST[$g]+x}" ] && [ "${GATE_ST[$g]}" != dead ] && return 1
+  done
+  return 0
+}
+
 # drop_cancelled_row <profile> <project> <row id> <gate> <ask id> <closed reason> -- the human's cancel closes the
-# row it gated, as their skip does (settle_other_answer); the reason is the why, as the sanitized closed_reason.
+# row it gated, as their skip does (settle_other_answer). The gate is written without its #, which reads as a tag.
 drop_cancelled_row() {
   local prof=$1 p=$2 id=$3 g=$4 aid=$5 rsn=$6 why
-  why="ask $aid was cancelled, and #$g waited on it: $rsn"
+  why="ask $aid was cancelled, and its gate $g waited on it: $rsn"
   if np "$prof" ptask "$p" --agent drop "$id" --why "$why" </dev/null >/dev/null 2>&1; then
     logline "dropped $p row $id: $why"
   else
