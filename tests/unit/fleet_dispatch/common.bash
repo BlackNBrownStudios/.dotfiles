@@ -580,14 +580,14 @@ room_on_floor() {
   acct alt:pace:/home/u/.claude-personal
 }
 
-# 2026-11-06: reds sat queued behind a machine held by Unity CI (load 1.4x, 96.5 C), which the run
-# floor does not lift. The human chose a floor of red starts of its own.
+# 2026-11-06: reds sat queued behind a machine held by Unity CI (load 1.4x, 96.5 C), which no floor then
+# lifted. The human chose a floor of red starts of its own.
 red_held_machine() {
   project game beta "$SANDBOX/repos/game"
   room_on_floor
   stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; [ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
-  export DISPATCH_RUN_FLOOR=0 DISPATCH_PER_PASS=3 DISPATCH_RED_FLOOR=2
+  export DISPATCH_PER_PASS=3 DISPATCH_RED_FLOOR=2
 }
 
 # finding <rule> <scope> [repos json] [bind] -- one finding row fleet-bench reports as firing now

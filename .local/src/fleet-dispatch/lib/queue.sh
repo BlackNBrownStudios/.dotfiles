@@ -697,8 +697,6 @@ prep_floor() {
       [ -z "$plan_past" ] || floor="$floor$plan_past"
     elif short_floor_open && [ "$ACCT_PAST_PACE" = 1 ]; then
       floor=" on the class floor, past the weekly pace: its class is under its classes.json min_live"
-    elif floor_open; then
-      floor=" on the run floor (DISPATCH_RUN_FLOOR=$DISPATCH_RUN_FLOOR)"
     fi
   else
     if item_pinned "$it"; then floor=" on $harness ($ROUTE_MODEL), the harness it is pinned to"

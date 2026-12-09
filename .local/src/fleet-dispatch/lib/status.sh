@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# fleet-dispatch lib/status.sh: The read-only watch and report verbs on pace and starvation (headroom, idle-cap, starved, sprint-stalled, requested-stalled, row-state, stopped, stats).
+# fleet-dispatch lib/status.sh: The read-only watch and report verbs on pace and starvation (headroom, starved, sprint-stalled, requested-stalled, row-state, stopped, stats).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # held_state -> "<held_since epoch> <held_why>" from the runner state agent-proof.sh keeps (the first
@@ -134,7 +134,7 @@ cmd_starved() {
   # A run start in the window proves the passes move the queue, which clears the high items they work
   # through in order. It does not clear an urgent item they passed over: that one sits first in the
   # order, so a pass that started others and not it is held by something specific to it (2026-11-10:
-  # four human urgent items sat 2h behind a weekly pace while run-floor starts kept this healthy; a fresh ask too, ar-3468).
+  # four human urgent items sat 2h behind a weekly pace while other starts kept this healthy; a fresh ask too, ar-3468).
   if [ -z "$stopped" ] && [ -n "$started" ] && [ "$started" -ge "$cut" ] &&
     ! jq -e --argjson cut "$cut" --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ"'select(runs_now($now; $h) and .t != null and .t < $cut)' <<<"$queue" >/dev/null 2>&1; then
     starved_side "$dead" "$kpi" "$fill"; return
@@ -850,45 +850,19 @@ row_state_facts() {
   [ -z "$rbw" ] || open_asks > "$1/asks.txt" || { echo "unreadable: agent-ask list --all --open failed"; return 2; }
 }
 
-# idle-cap -- rc 1 when the fleet's live Claude sessions are at the pace target (pace_target, so the
-# same sessions it counts) and under DISPATCH_IDLE_CAP_PCT of them are busy: sessions that cannot move
-# hold the target, no pass starts, and cmd_starved reads that full fleet as working, so nothing else
-# trips (plan ar-3741-takeover P6). The trip names each idle one, then the verdict as its last line
-# (the line triage carries, and the one Sentinel's output tail always keeps). A target the accounts'
-# spare set (any TARGET_BY but floor: live plus spare) is not a trip: closing an idle session lowers it as
-# much, so it frees no start. Under the target, or with enough busy, it is rc 0. A missing or stale
-# fleet state document, or a DISPATCH_IDLE_CAP_PCT that is not a whole number, is rc 2 with an
-# `unreadable:` line, which Sentinel reads as UNKNOWN, never a trip. The watch fleet-cap-mostly-idle runs it.
-cmd_idle_cap() {
-  local ACCT_ROWS='' TARGET TARGET_BY TOTAL_LIVE NEEDS_LIVE NEEDS_NOTE WORKING_LIVE IDLE_LIVE
-  [[ "$DISPATCH_IDLE_CAP_PCT" =~ ^[0-9]+$ ]] || { echo "unreadable: DISPATCH_IDLE_CAP_PCT=$DISPATCH_IDLE_CAP_PCT is not a whole percent"; return 2; }
-  pace_target
-  [[ "$TOTAL_LIVE" =~ ^[0-9]+$ && "$WORKING_LIVE" =~ ^[0-9]+$ ]] || {
-    echo "unreadable: the fleet state document ($FLEET_STATE_FILE) is missing or older than $(state_stale_secs) s"; return 2; }
-  local at="$TOTAL_LIVE live Claude sessions, the pace target is $TARGET$NEEDS_NOTE"
-  if [ "$TOTAL_LIVE" -lt "$TARGET" ]; then echo "under the target: $at"; return 0; fi
-  if [ "$TARGET_BY" != floor ]; then echo "at a target the Claude accounts' spare set (or unread), which an idle session's close lowers as much: $at"; return 0; fi
-  if [ $(( WORKING_LIVE * 100 )) -ge $(( TOTAL_LIVE * DISPATCH_IDLE_CAP_PCT )) ]; then
-    echo "at the target and busy: $WORKING_LIVE of $at are working (DISPATCH_IDLE_CAP_PCT=$DISPATCH_IDLE_CAP_PCT)"; return 0
-  fi
-  [ -z "$IDLE_LIVE" ] || sed 's/^/  /' <<<"$IDLE_LIVE"
-  echo "at the target and mostly idle: $WORKING_LIVE of $at are working, under DISPATCH_IDLE_CAP_PCT=$DISPATCH_IDLE_CAP_PCT%, so no pass starts until the idle ones above move (fleet-shepherd due, fleet-sessions)"
-  return 1
-}
-
 # headroom [--json] -- the window over the limits: how many more queue items a start could take now
 # (free run units, this machine's plus the workers' as pass_room counts them, while every gate is
 # open, else 0 and the gate that holds), and the margin under
 # the load cap. The human reads it before raising DISPATCH_PER_PASS or a pace target; nothing
 # here raises a limit.
 cmd_headroom() {
-  local runs live hand units_max slots remote load load1 busy cores runnable why could=0 floor_live red_live red_watch starts pend UNITS_FREE HOLDER_FREE
+  local runs live hand units_max slots remote load load1 busy cores runnable why could=0 red_live red_watch starts pend UNITS_FREE HOLDER_FREE
   # One room read for the pace target and the gate: headroom starts nothing, so it cannot go stale.
   local ACCT_ROWS; ACCT_ROWS=$(claude-acct room --json 2>/dev/null)
   pace_target
-  # One read of the live runs (each asks every session's tmux, about 6s, ar-7459) for the units, the floor and
+  # One read of the live runs (each asks every session's tmux, about 6s, ar-7459) for the units and
   # the workers: the gate's machine pace lifts while a worker is open, so read them as a pass does (after a pass, its own reading stands).
-  runs=$(live_runs); live=$(units_on '' <<<"$runs"); floor_live=$(grep -c . <<<"$runs" || true)
+  runs=$(live_runs); live=$(units_on '' <<<"$runs")
   [ ${#HOST_PROBE[@]} -gt 0 ] || probe_hosts "$runs"
   red_live=$(live_reds | grep -c . || true) red_watch=$(watch_reds)
   hand=$(live_hand | grep -c . || true)
@@ -906,11 +880,10 @@ cmd_headroom() {
   local focus_runnable=0; load_focus; share_state
   [ -z "$FOCUS_PROJECTS" ] || focus_runnable=$(jq -s <<<"$items" --arg f " $FOCUS_PROJECTS " '[.[] | select(.project as $p | $f | contains(" \($p) "))] | length')
   # bounded: every --argjson here is one count, flag or number
-  jq -cn --argjson runnable "$runnable" --argjson live "$live" --argjson hand "$hand" --argjson max_live "$TARGET" --argjson units_max "$units_max" --argjson workers_free "$remote" --argjson own_free "$UNITS_FREE" \
+  jq -cn --argjson red_floor "${DISPATCH_RED_FLOOR:-0}" --argjson red_live "$red_live" --argjson red_watch "${red_watch:-0}" --argjson runnable "$runnable" --argjson live "$live" --argjson hand "$hand" --argjson max_live "$TARGET" --argjson units_max "$units_max" --argjson workers_free "$remote" --argjson own_free "$UNITS_FREE" \
     --arg total_live "${TOTAL_LIVE:-}" --arg needs "${NEEDS_LIVE:-}" --arg working "${WORKING_LIVE:-}" \
     --argjson per_pass "$PER_PASS" --arg level "$LEVEL" --argjson could "$could" --argjson cores "$cores" \
     --arg load "${load:-}" --arg load1 "${load1#-}" --arg busy "${busy#-}" --argjson starts "$starts" --argjson pend "$pend" --arg max_load "$MAX_LOAD" --arg held "$why" \
-    --argjson floor "${DISPATCH_RUN_FLOOR:-0}" --argjson floor_live "$floor_live" --argjson red_floor "${DISPATCH_RED_FLOOR:-0}" --argjson red_live "$red_live" --argjson red_watch "${red_watch:-0}" \
     --arg focus "$FOCUS_PROJECTS" --argjson focus_runnable "${focus_runnable:-0}" --argjson share "$SHARE_STATE" --argjson share_h "$DISPATCH_PROJECT_SHARE_H" \
     --argjson starved_min "$DISPATCH_STARVED_MIN" '
     def num: if . == "" then null else tonumber end;
@@ -919,7 +892,7 @@ cmd_headroom() {
      target: $max_live, total_live: ($total_live | num), needs: ($needs | num), working: ($working | num),
      load: ($load | num), load1: ($load1 | num), cpu_busy: ($busy | num), starting: $starts, load_pending: $pend, load_cap: (($max_load | tonumber) * $cores * 100 | round / 100),
      load_room: (if $load == "" then null else ((($max_load | tonumber) * $cores) - ($load | tonumber) - $pend) * 100 | round / 100 end),
-     run_floor: $floor, floor_live: $floor_live, red_floor: $red_floor, red_watch: $red_watch, red_live: $red_live,
+     red_floor: $red_floor, red_watch: $red_watch, red_live: $red_live,
      focus: ($focus | split(" ") | map(select(. != ""))), focus_runnable: $focus_runnable,
      project_share: ($share | .hours = $share_h | .total as $t
        | .projects |= map_values(.pct = (if $t > 0 then .n * 100 / $t | round else null end))),
@@ -945,7 +918,6 @@ cmd_headroom() {
         "  pace:      \(.total_live // "?") of \(.target) live Claude sessions (\(.needs // "?") more wait on the human, not counted), the pace target (the live ones plus the Opus sessions the Claude spend has spare at pace); hand starts count toward it and are never refused",
         "  run units: \(.live_runs)/\(.units_max) used\(if .units_max < .max_live then " (this machine'"'"'s holder cap, DISPATCH_HOLDER_MAX_LIVE)" else "" end), \(.slots_free) free\(if .slots_free < .units_max - .live_runs then " (the holder cap also counts the sessions waiting on the human or their landing turn)" else "" end) (heavy 2, light 1), \(.workers_free) more free on the workers, \(.live_hand) more started by hand",
         "  load:      \(.load // "?")\(if .cpu_busy != null then " (1-min load \(.load1), \(.cpu_busy) cores busy; the pace reads the lower)" else "" end)\(if .starting > 0 then " plus \(.load_pending) for \(.starting) started in the last '"$WAKE_SETTLE_MIN"' min" else "" end) of a \(.load_cap) cap, \(.load_room // "?") room",
-        "  run floor: \(.floor_live) of \(.run_floor) run sessions live; under it the weekly pace of an account refused for its pace alone does not hold a start (committed burn, the reserve and the 5h window still do)",
         "  red floor: \(.red_live) of \(if .red_floor > 0 then .red_floor + .red_watch else 0 end) red sessions live (\(.red_floor), plus \(.red_watch) for tripped watches); under it the pace target, weekly pace, load and fleet-assess do not hold a red",
         (def line: to_entries | map("\(.key) \(.value)") | join(", ") | if . == "" then "none" else . end;
           .project_share as $s | $s.projects | to_entries[] | (.value.doors // {}) as $d
@@ -1109,7 +1081,7 @@ dispatch_stats() {
       + (if $hr == null then {} else
           {room_live_runs: $hr.live_runs, room_max_live: $hr.max_live, room_live_hand: ($hr.live_hand // null),
            room_load: $hr.load, room_load_cap: $hr.load_cap, room_load_at_hold: ($hr.load_at_hold // null), room_load1: ($hr.load1 // null), room_cpu_busy: ($hr.cpu_busy // null),
-           room_run_floor: ($hr.run_floor // null), room_floor_live: ($hr.floor_live // null), room_total_live: ($hr.total_live // null)}
+           room_total_live: ($hr.total_live // null)}
           + (["slots", "load", "account", "assess", "other"]
              | map({key: "room_held_\(.)", value: (if $hr.held_kind == . then 1 else 0 end)}) | from_entries) end)'
 }

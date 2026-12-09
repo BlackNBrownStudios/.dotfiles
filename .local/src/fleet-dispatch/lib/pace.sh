@@ -111,8 +111,8 @@ holder_takes() {
 # pace_target -- TARGET is the live Claude sessions the fleet fills to now: the live count plus what
 # the Claude accounts' spend has spare at their weekly pace (claude-acct's fleet.spare, from ACCT_ROWS
 # when the caller already read it: the working Opus sessions more that keeps holds on top of the
-# measured burn), and never under DISPATCH_RUN_FLOOR (the floor wins over the spare). There is no fixed
-# cap: load, run units, account room, the reserve and 5h window, project share and the GitHub budget
+# measured burn). There is no fixed cap and no floor (the human, 2026-12-08: "shouldn't we just be
+# dispatching till we hit our burn rate"): load, run units, account room, the reserve and 5h window, project share and the GitHub budget
 # bound a start (the human, 2026-12-08: "it should be on high at all times and other caps should be
 # there"). It reads spend, not a session count: the session carry (fleet.carries, 19) held against every
 # live session, idle and waiting ones too, read full while the accounts spent 0.7/h of 1.6/h, and a
@@ -132,8 +132,7 @@ holder_takes() {
 # waiting on the human is not counted either, so sessions that cannot move never fill the target
 # (NEEDS_LIVE is how many: headroom `needs`); one carrying on past its own ask is busy and still
 # counts (ar-3811, human 2026-11-20). WORKING_LIVE is how many of TOTAL_LIVE are busy (WORKING, or
-# NEEDS carrying on: headroom `working`), IDLE_LIVE one "<target> <bucket>: <reason>" line for each of
-# the rest (cmd_idle_cap). TARGET_BY says what set TARGET: spare, floor, or unread. It is empty when
+# NEEDS carrying on: headroom `working`). TARGET_BY says what set TARGET: spare or unread. It is empty when
 # the document is missing or older than state_stale_secs, and an unknown count holds every start.
 pace_target() {
   local spare live
@@ -145,7 +144,6 @@ pace_target() {
   TOTAL_LIVE=$(run_types_ok && jq -r '.live // empty' <<<"$live" 2>/dev/null)
   NEEDS_LIVE=$(jq -r '.needs // empty' <<<"$live" 2>/dev/null)
   WORKING_LIVE=$(jq -r '.working // empty' <<<"$live" 2>/dev/null)
-  IDLE_LIVE=$(jq -r '.idle[]? // empty' <<<"$live" 2>/dev/null)
   NEEDS_NOTE=; [ "${NEEDS_LIVE:-0}" -gt 0 ] && NEEDS_NOTE=", not counting $NEEDS_LIVE waiting on the human"
   if [[ "$spare" =~ ^-?[0-9]+$ && "$TOTAL_LIVE" =~ ^[0-9]+$ ]]; then
     TARGET=$(( TOTAL_LIVE + spare )); [ "$TARGET" -ge 0 ] || TARGET=0; TARGET_BY=spare
@@ -153,8 +151,6 @@ pace_target() {
     TARGET=0 TARGET_BY=unread; [[ "$TOTAL_LIVE" =~ ^[0-9]+$ ]] && TARGET=$TOTAL_LIVE
     [ -z "$TOTAL_LIVE" ] || NEEDS_NOTE="$NEEDS_NOTE, held: account usage unreadable, so no spare"
   fi
-  # A floor at or over the target holds it: a session's close cannot lower it (TARGET_BY floor).
-  if [ "${DISPATCH_RUN_FLOOR:-0}" -gt 0 ] && [ "$TARGET" -le "$DISPATCH_RUN_FLOOR" ]; then TARGET=$DISPATCH_RUN_FLOOR TARGET_BY=floor; fi
 }
 
 # share_state -- SHARE_STATE, read once a process: {full, total, projects: {<project>: {cap, n, doors, full}}},
@@ -274,17 +270,6 @@ outside_mark() {
   return 0
 }
 
-# floor_open -- the live run sessions, plus what this pass started or its round picked (START_PENDING), are under DISPATCH_RUN_FLOOR: the
-# weekly pace does not hold this start. Load, fleet-assess, the reserve and holds still do.
-# FLOOR_LIVE is the count cmd_run read before its first start, so a start the session list has not
-# caught up with still counts once.
-floor_open() {
-  [ "${DISPATCH_RUN_FLOOR:-0}" -gt 0 ] 2>/dev/null || return 1
-  local live=${FLOOR_LIVE:-$(live_runs | grep -c . || true)}
-  local pend=${START_PENDING:-0}   # mechanism: no pick pending (start_round_pick) is none
-  [ $(( live + ${STARTED:-0} + pend )) -lt "$DISPATCH_RUN_FLOOR" ]
-}
-
 # live_tagged <tag> -> the sessions of the items tagged <tag> the runner started that are live, one a
 # line: the red floor's count (live_reds); the canaries canary_top_up keeps are live_canaries (CANARY_JQ), never a tag. live_plans -> those of
 # the approved plan phases (human_plan_phases' items): the plan load floor's count.
@@ -361,7 +346,7 @@ watch_reds() {
 # and the live red sessions plus the reds this pass started are under DISPATCH_RED_FLOOR plus one for
 # each tripped watch's red item. The pace target, load, fleet-assess and the weekly pace do not hold it;
 # agent-hold, the reserve and the github budget still do, and a red cluster still holds cluster work. RED_LIVE and RED_WATCH are
-# cmd_run's counts before its first start, as FLOOR_LIVE.
+# cmd_run's counts before its first start (pass_room).
 red_floor_open() {
   [ "${RED_PASS:-0}" = 1 ] || return 1
   [ "$(red_floor_slots)" -gt 0 ]
@@ -634,7 +619,7 @@ acct_room() {
   if ! jq -e '.accounts | type == "array"' <<<"$ACCT_ROWS" >/dev/null 2>&1; then
     ACCT_ROWS='' ACCT_WHY="claude-acct room --json gave no answer"; return 2
   fi
-  if floor_open || red_floor_open || human_floor_open || short_floor_open || chain_floor_open; then lift=true; fi
+  if red_floor_open || human_floor_open || short_floor_open || chain_floor_open; then lift=true; fi
   pick=$(jq -r --argjson lift "$lift" '[(.pick as $p | .accounts[] | select(.name == $p) | "0 \(.dir)"),
       (select($lift) | .accounts | sort_by(.rank)[] | select(.room.reasons == ["pace"]) | "1 \(.dir)")]
     | first // empty' <<<"$ACCT_ROWS")
@@ -644,7 +629,7 @@ acct_room() {
     [any(.accounts[]; .state == "unread"),
        (.why // "claude-acct gave no reason")
        + (if $lift and any(.accounts[].room.reasons[]?; . == "pace")
-          then "; the run floor lifts an account refused for its pace alone, and every one past its pace has another refusal" else "" end)]
+          then "; the floor this start is on lifts an account refused for its pace alone, and every one past its pace has another refusal" else "" end)]
     | map(tostring) | join("\u001f")' <<<"$ACCT_ROWS")
   [ "$unread" = true ] && return 2
   return 1

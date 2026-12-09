@@ -1002,7 +1002,6 @@ fleet-dispatch	share_floor	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	share_why	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	share_door_of	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	held_return	.local/src/fleet-dispatch/lib/pace.sh
-fleet-dispatch	floor_open	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	live_tagged	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	live_plans	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	live_where	.local/src/fleet-dispatch/lib/pace.sh
@@ -1065,7 +1064,6 @@ fleet-dispatch	board_starved	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	cmd_sprint_stalled	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	plan_wait	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	cmd_requested_stalled	.local/src/fleet-dispatch/lib/status.sh
-fleet-dispatch	cmd_idle_cap	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	cmd_headroom	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	queue_depth	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	last_run_start	.local/src/fleet-dispatch/lib/status.sh
