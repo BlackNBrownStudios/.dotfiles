@@ -2,11 +2,10 @@
 // The intake link's panel on Flow (`#flow/gates`, queue.js draws it under the rail when intake is
 // picked): every gate on new agent rows and what went through them. First the last hours of the
 // intake record (/api/log/intake/hours, hub_core::intake_trace::hours): per hour what came in, what
-// the gate admitted and turned away, and what was started and finished. Then the daily cap and the
-// admission window (the registry rows of /api/settings, edited as on Settings), and each board's
-// intake and inbox switch. Today's cap counts are the intake link's own lines above (flow.rs
-// `cap_lines`). Each board's own switch is the only intake switch; none is fleet-wide.
-// The cap and window are setrow.js rows, and so is each board with its two switches; the writes are settings.js's (`settingsSend`, `settingsProjectSet`, ...); its render repaints this
+// the gate admitted and turned away, and what was started and finished. Then the intake and queue
+// registry rows of /api/settings (edited as on Settings), and each board's intake and inbox switch.
+// Each board's own switch is the only intake switch; none is fleet-wide.
+// The registry rows are setrow.js rows, and so is each board with its two switches; the writes are settings.js's (`settingsSend`, `settingsProjectSet`, ...); its render repaints this
 // panel while Flow shows. Both reads happen only while the panel is picked (dashboards rule 10).
 
 // An event that moves a line waits until the record goes quiet, then the hours are read once.
@@ -26,7 +25,7 @@ function intakeHours() {
   const n = fin.hours.hours.length;
   return stalePanel(fin.err) + secHead("", `Last ${n} hours`, `${sum.came_in} in, ${sum.done} done`, sum.refused ? "warn" : "", "h3") +
     tblPanel(`<tr><th data-role="lead">hour</th><th title="new lines: captured in the outbox or filed as a row">came in</th>` +
-    `<th title="new agent rows the gate let onto a board">admitted</th><th title="turned away by a board's daily cap or its pause">refused</th>` +
+    `<th title="new agent rows the gate let onto a board">admitted</th><th title="turned away by the gate or a board's pause">refused</th>` +
     `<th title="dispatch started a session on it">started</th><th title="its row done or its PR merged">done</th></tr>`, rows, "", {
       lead: errPanels(fin.hours.errors),
       tail: `<div class="muted fold">Each line counts once per column, in the hour it first did that. Every line: <a href="${hrefTo("section", "log/intake")}">Log, Intake</a>.</div>`,
@@ -56,10 +55,10 @@ function intakeProjects() {
   if (!g) return readPanel(sset.projectsErr, "Reading the projects...");
   if (g.error) return errPanel(g.error, { card: true });
   return errPanel(sset.msg["p:intake"], { id: "set-msg-intake-projects" }) + gatesT.html() +
-    `<div class="muted fold">Intake and inbox are tags on the project's page (<code>#intake/paused</code>, <code>#inbox/off</code>); <code>notes projects --switches</code> lists them; the intake link's lines above count today's rows (<code>notes ingest cap</code>).</div>`;
+    `<div class="muted fold">Intake and inbox are tags on the project's page (<code>#intake/paused</code>, <code>#inbox/off</code>); <code>notes projects --switches</code> lists them.</div>`;
 }
 
-// The cap and window rows, then the boards.
+// The intake and queue registry rows, then the boards.
 function intakeGates(d) {
   const items = d.groups.filter((g) => g.inner === "intake").flatMap((g) => g.items);
   const g = sset.projects;

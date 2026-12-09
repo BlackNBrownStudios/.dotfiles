@@ -192,7 +192,7 @@ fn origin_of(f: &Filing, keep: bool) -> Option<&'static str> {
 }
 
 /// file_story: the row the item closes on merge, as `<board>\t<profile>\t<id>` in `out`, else nothing
-/// (a failed write never stops the add), or `gated` (the intake gate or daily cap refused the row), or
+/// (a failed write never stops the add), or `gated` (the board's intake refused the row), or
 /// `intake` / `inbox` (the row went to the outbox: notes' one intake path, exit 4). With
 /// `overlap_out`, `overlaps\t<slug>` comes first when notes names a live item the row is like.
 pub fn file_story(
@@ -384,7 +384,7 @@ fn added(t: &Target, rc: i32, out: &str, id: &str, brief: &str, said: &mut Said)
         )),
         3 => return open_twin(t, out.contains(": - [ ] "), id, brief, said),
         6 => {
-            // The intake gate or the daily cap (notes EXIT_GATED): nothing was written.
+            // The board's intake refused it (notes EXIT_GATED): nothing was written.
             t.no_row(said, last_line(out));
             said.out.push("gated".into());
         }

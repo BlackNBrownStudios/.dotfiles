@@ -65,8 +65,8 @@ project_credit() {
 row_brief() { aq_store row-brief --words "$1" --body "$2" || store_rc $?; }
 
 # file_story <project> <title> <priority> <epic> <want> <body> [<keep>] [<gates>] [<tags>] [<item>] -> "<board><TAB><profile><TAB><id>" of the story row
-# the item closes on merge, or nothing, or `gated` when the board's intake gate or daily cap (the setting intake.daily_cap, QUEUE.md "Admission")
-# refused the row: a plan's phase or a follow-up past the cap files no row, and its caller files no item either. An item not promoted from the board is still a story on its
+# the item closes on merge, or nothing, or `gated` when the board's intake (notes exit 6, QUEUE.md "Admission")
+# refused the row: a refused row is not written, and its caller files no item either. An item not promoted from the board is still a story on its
 # project's agent board, so a task shows under its feature the moment it is added: one `[/]` row
 # through `notes ptask` (the rows' one writer), `#of/<epic>` when the item names an epic (--epic, or
 # its plan's `epic:` line, on this board's sheet, epic_tag), else the standing epic of its area's system, which
@@ -83,9 +83,9 @@ row_brief() { aq_store row-brief --words "$1" --body "$2" || store_rc $?; }
 # tags with no #, go on the row it files, and onto an open twin it links (gate_row). <tags>, the item's,
 # add `interrupt` to those when they hold it (interrupt_tag), so an open twin joins too.
 # Who files it, for `notes ptask add --origin`: a plan's phases (AQ_ITEM_PLAN) and the row of work already
-# on the ledger (<keep> empty and AQ_STORY_OWED, see story_owed) name their origin, which passes the
-# daily cap, since neither is new work. Any other row names no origin, and the daily cap holds it like
-# any agent row (the human, 2026-11-29: reconcile_epics filed 7 queued verify rows past cap 0). Either
+# on the ledger (<keep> empty and AQ_STORY_OWED, see story_owed) name their origin, which notes reads as
+# work already on the board, never new work. Any other row names no origin, and the gate meets it like
+# any agent row. Either
 # way notes files it at once only from the human or an intake runner (its unit): every other writer, a
 # session the human opened included, takes notes' one intake path (ar-7422), so its row goes to the outbox
 # (exit 4) while inbox-triage reads it and the item is queued with no row, and is filed gated and capped
@@ -94,10 +94,10 @@ row_brief() { aq_store row-brief --words "$1" --body "$2" || store_rc $?; }
 # ORIGIN_STORY (ingest.rs): the chain event log marks the row a story, which `notes log --steps` leaves
 # out of backlog intake; a want or a plan phase is intake, so its row keeps its own origin.
 # story_owed <running> <from>: prints 1 when an add continues work already on the ledger, so its story
-# row names agent-queue (file_story) and the daily cap passes it: a --running record, agent-land's
+# row names agent-queue (file_story) and notes takes it as work already on the board: a --running record, agent-land's
 # merge-owed steps (kind land: deploy, after-merge), dispatch's validate or adopt of a PR
 # already open, a queue item's landing of an open PR (under_way, land_step). Nothing else:
-# new work waits for the cap like any row (an add the board holds, a release promotion or a shepherd red, files a kept row, which names no origin either way).
+# new work meets the gate like any row (an add the board holds, a release promotion or a shepherd red, files a kept row, which names no origin either way).
 story_owed() {
   [ -n "$1" ] || [ -n "${under_way:-}" ] || caller_land || case "$2" in auto:validate | auto:adopt) ;; *) return 0 ;; esac
   echo 1

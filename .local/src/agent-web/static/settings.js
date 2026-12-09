@@ -9,7 +9,7 @@
 // back on a refusal. A standing override older than the page's stale days is flagged, and Promote
 // (the action table's `promote`) opens the PR that makes it the default. Recent changes at the foot
 // is every key's history, read when asked.
-// Intake's gates (the daily cap, the admission window, each project's intake and inbox) are drawn on
+// Intake's gates (the intake and queue settings, each project's intake and inbox) are drawn on
 // Flow's intake link (flow-intake.js), and dispatch's settings with each project's dispatch, share
 // and focus on Flow's dispatch link (flow-dispatch.js), both from this page's read, with these
 // editors; each panel's projects are a shared table with its own view keys, which this read
