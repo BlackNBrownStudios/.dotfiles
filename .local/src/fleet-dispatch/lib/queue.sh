@@ -218,8 +218,7 @@ start_round_run() {
     return 1
   fi
   for i in "${!r_it[@]}"; do [ -z "${r_host[i]}" ] || pre+=("${r_slug[i]}"); done
-  [ "$DRY" = 1 ] || [ "${#pre[@]}" -eq 0 ] || round_push "before their panes" "${pre[*]}" ||
-    say "start: this store's sync before the panes of ${pre[*]} did not confirm (exit or timeout), so origin may not hold them yet; each session reads its item once a sync carries it"
+  [ "$DRY" = 1 ] || [ "${#pre[@]}" -eq 0 ] || round_push "before their panes" "${pre[*]}" "each session reads its item once a sync carries it"
   for i in "${!r_it[@]}"; do
     start_item_launch "$i" "$d" &
     pids[i]=$!
@@ -232,19 +231,20 @@ start_round_run() {
   done
   rm -rf "$d"
   pids=()
-  [ "${#pull[@]}" -eq 0 ] || round_push "after their starts" "${post# }" || :   # worker_pull's check is the verdict
+  [ "${#pull[@]}" -eq 0 ] || round_push "after their starts" "${post# }" "its worker's pull below reads each one"
   for h in "${!pull[@]}"; do round_pull "$h" "${pull[$h]}" & pids+=("$!"); done
   [ "${#pids[@]}" -eq 0 ] || wait "${pids[@]}"
   [ "$stop" = 0 ]
 }
 
-# round_push <when> <slugs> -- the one store_push of a round's worker starts on its side <when> of their launches,
-# saying its seconds; rc store_push's.
+# round_push <when> <slugs> <then> -- the one store_push of a round's worker starts on its side <when> of their
+# launches, saying its seconds, and when it did not confirm, that origin may not hold them and <then>. Each sync
+# waits up to WORKER_PULL_SECS on the lock, so a round with worker starts waits two at most, where one a start
+# waited one a start.
 round_push() {
-  local t=$SECONDS rc=0
-  store_push || rc=$?
-  say "start: store push for $2 $1: $(( SECONDS - t ))s"
-  return "$rc"
+  local t=$SECONDS
+  if store_push; then say "start: store push for $2 $1: $(( SECONDS - t ))s"
+  else say "start: store push for $2 $1 did not confirm (exit or timeout) in $(( SECONDS - t ))s, so origin may not hold them yet; $3"; fi
 }
 
 # round_pull <host> <slugs> -- worker_pull for a round's starts on <host>, saying its seconds: the start step

@@ -608,7 +608,7 @@ chain_phase() {
   assert_output --regexp 'start: store push for fix-menu before their panes: [0-9]+s'
   prepush=$(awk -v l="$link" -v w="$wtnew" 'NR > l && NR < w && /^store-sync *$/ { print NR; exit }' "$NOTES_FIXTURE/calls.log")
   [ -z "$prepush" ] || fail "the launch ran its own sync between its account link and wt new; the round pushes for it (link=$link wt=$wtnew)"
-  [ -n "$(awk -v l="$link" 'NR < l && /^store-sync *$/' "$NOTES_FIXTURE/calls.log")" ] || fail "no full sync before the launch"
+  assert_equal "$(awk -v l="$link" 'NR < l && /^store-sync *$/' "$NOTES_FIXTURE/calls.log" | wc -l)" 1   # the round's push: this pass fills after its starts
   # The first bare sync after wt new is the round's push of its starts.
   assert_output --regexp 'start: store push for fix-menu after their starts: [0-9]+s'
   push=$(awk -v w="$wtnew" 'NR > w && /^store-sync *$/ { print NR; exit }' "$NOTES_FIXTURE/calls.log")
