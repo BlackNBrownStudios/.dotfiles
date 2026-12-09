@@ -333,7 +333,7 @@ test("Recent changes at the foot is every key's history, read when asked, newest
   const h = box.innerHTML;
   assert.match(h, /Recent changes <span class="n">2<\/span>/);
   assert.match(h, /<div data-tbl="ch">/, "the changes are the shared table under the ch view keys");
-  assert.match(h, /data-tbl-q="ch"|placeholder="search, or by:agent-web"/, "with its search bar");
+  assert.match(h, /id="set-recent-q"/, "with its search bar");
   assert.match(h, /<td class="n">Tue 10:00<\/td><td>pace\.PACE_SLACK_PCT<\/td><td class="muted">agent-web<\/td><td class="wrap">set 12<\/td>/);
   assert.ok(h.indexOf("set 12") < h.indexOf("ended the standing override"));
   asked = [];

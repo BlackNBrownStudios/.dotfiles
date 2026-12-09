@@ -99,7 +99,7 @@ function settingsRecent() {
   const r = sset.recent, t = recentT;
   const body = !r ? `<div class="panel"><button type="button" class="btn sm" data-recent="">Read recent changes</button></div>`
     : r === "loading" ? `<div class="muted">Reading the changes...</div>`
-    : !t.data ? errPanel(t.err || "The changes were not read.")
+    : !t.data ? errPanel(t.err || "The changes were not read.") + `<div class="panel"><button type="button" class="btn sm" data-recent="">Read recent changes</button></div>`
     : t.html();
   return cfold("settings-recent", secHead("", "Recent changes", t.data ? t.data.table.total : null, "", "span"), body, sset.open, true);
 }

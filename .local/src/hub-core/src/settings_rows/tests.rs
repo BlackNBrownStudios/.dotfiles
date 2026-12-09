@@ -238,12 +238,18 @@ fn a_recent_change_chip_is_its_op_and_a_setting_term_finds_its_key() {
     assert_eq!(names(&v, &events(), key).len(), 2);
     let (_, t) = View::new::<Event>("", "", "", "").summary(&events());
     assert_eq!(t.total, 3);
-    assert!(t.states.iter().all(|c| c.n > 0), "an op with no row is hidden");
+    assert!(
+        t.states.iter().all(|c| c.n > 0),
+        "an op with no row is hidden"
+    );
 }
 
 #[test]
 fn recent_changes_sort_by_the_second_not_the_weekday_they_show() {
     let at = |e: &Event| e.at.clone();
     let v = View::new::<Event>("", "", "when", "asc");
-    assert_eq!(names(&v, &events(), at), ["Tue 10:00", "Wed 11:00", "Fri 09:00"]);
+    assert_eq!(
+        names(&v, &events(), at),
+        ["Tue 10:00", "Wed 11:00", "Fri 09:00"]
+    );
 }
