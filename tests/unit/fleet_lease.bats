@@ -291,6 +291,9 @@ EOS
   # Still never a holder: its own record does not make it one.
   run -1 on b held
   assert_equal "$(holder "$ORIGIN")" a
+  # Negative control: once that lease lapses, the record names no holder.
+  export FLEET_LEASE_NOW=$((T0 + 301))
+  run -2 on b holder
 }
 
 @test "renew on a machine that is not a peer stops the holder's units it still runs" {

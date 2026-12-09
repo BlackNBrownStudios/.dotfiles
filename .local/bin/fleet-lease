@@ -433,8 +433,7 @@ renew_one() {
 # cmd_renew: every lease, one lock, so the timer and a gate never race each other.
 cmd_renew() {
   local l
-  # A no-lease peer locks too: its observe fetches into the lease repo, as status does.
-  if [ -f "$PEER" ]; then lock || exit 0; fi
+  if [ -f "$PEER" ] && [ ! -f "$NOLEASE" ]; then lock || exit 0; fi
   for l in $LEASES; do
     use_lease "$l"
     renew_one
