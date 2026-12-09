@@ -11,7 +11,7 @@
     "anchors": {"writer": ".claude/skills/memory/project-index/regen-anchor.sh", "holds": "each project's front-door anchor page"},
     "archive": {"writers": [".local/src/tmux/lib/worktree-archive.sh", "private:.local/bin/agentctl-worktree-gc"], "holds": "git bundles of reaped worktrees"},
     "ask-sweep": {"writer": ".local/bin/ask-sweep", "holds": "the ask sweep's per-board since cursors"},
-    "asks": {"writers": [".local/src/agent-ask/lib/post.sh", ".local/src/agent-ask/lib/answer.sh", ".local/src/agent-ask/lib/core.sh", ".local/src/agent-ask/lib/due.sh", ".local/src/agent-ask/lib/judge.sh", ".local/src/agent-ask/lib/deliver.sh"], "holds": "agent asks, one markdown file each, per project"},
+    "asks": {"writers": [".local/src/agent-ask/lib/post.sh", ".local/src/agent-ask/lib/answer.sh", ".local/src/fleet/src/ask/drop.rs", ".local/src/agent-ask/lib/due.sh", ".local/src/agent-ask/lib/judge.sh", ".local/src/agent-ask/lib/deliver.sh"], "holds": "agent asks, one markdown file each, per project"},
     "audit": {"writers": [".local/lib/audit.sh", ".local/src/hub-core/src/audit.rs"], "holds": "the operator action audit log"},
     "backfill": {"writer": ".local/bin/credit-backfill", "holds": "per-project credit backfill TSVs"},
     "backups": {"writers": [], "holds": "one skills-migration backup made by hand"},

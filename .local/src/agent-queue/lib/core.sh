@@ -226,12 +226,11 @@ slugify() {
 }
 
 # memo <key> <cmd...> -> sets MEMO_V to the command's output, cached in LIST_MEMO when the caller
-# (items_json) set LIST_MEMO_ON: a cache that lives for one listing, so a listing asks each hold
-# and each project's weight once. Without one it just runs the command, so a check after a
-# move never reads a stale answer. Sets a variable, not stdout, so the cache survives the call.
-# 8>&-: a check runs gh, rbw, agent-ask or agent-hold under the queue lock, and a daemon one of them
-# starts (rbw-agent) would inherit the lock's fd and hold the lock for its whole life, so every
-# writer timed out (2026-11-16, the first rbw call after a boot).
+# (items_json) set LIST_MEMO_ON: a cache that lives for one listing, so a listing asks each project's
+# weight once (weight_of; the holds have their own, src/queue/hold.rs). Without one it just runs the
+# command. Sets a variable, not stdout, so the cache survives the call. 8>&-: a command run under the
+# queue lock must not hold the lock's fd, or a daemon it starts holds the lock for its whole life
+# (2026-11-16, rbw-agent after a boot).
 memo() {
   local k="$1"; shift
   if [ -z "${LIST_MEMO_ON-}" ]; then MEMO_V="$("$@" 8>&-)"; return; fi
@@ -388,8 +387,8 @@ word_list() {
 }
 
 # pr_list <value> -> word_list with each forge PR URL (https://<host>/<owner>/<repo>/pull/<n>, or Forgejo's
-# /pulls/<n>) written <owner>/<repo>#<n>, the one form `pr:` and `open_pr:` store: front_sync, agent-land
-# and reap read only that, and a URL stored as given left #4530 without ci-front (2026-12-02, ar-7472).
+# /pulls/<n>) written <owner>/<repo>#<n>, the one form `pr:` and `open_pr:` store: agent-land
+# and reap read only that (2026-12-02, ar-7472).
 pr_list() {
   word_list "$(printf '%s' "$1" | tr ',' ' ' | sed -E 's|https?://[^/ ]+/([^/ ]+/[^/ ]+)/pulls?/([0-9]+)[^ ]*|\1#\2|g')"
 }

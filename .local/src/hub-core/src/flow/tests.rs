@@ -6,6 +6,7 @@ use crate::queue_verdict::{Line, Verdict};
 use crate::settings_live::Holds;
 
 mod promote;
+pub(crate) mod rail;
 
 /// The fixture registry with nothing held.
 pub(crate) fn stages() -> Stages {

@@ -424,7 +424,7 @@ wait_answer() {
     if [ "$st" = cancelled ]; then
       # A sweep that joined it to an older ask on the same question: that one's answer is this one's.
       local why to; why="$(field "$1" closed_reason)"
-      if [[ "$why" == "joined "* ]] && to="$(find_ask "$(sed -E 's/^joined ([^:]+):.*/\1/' <<<"$why")")" && [ -n "$to" ]; then
+      if [[ "$why" == "joined "* ]] && to="$(ask_file "$(sed -E 's/^joined ([^:]+):.*/\1/' <<<"$why")")" && [ -n "$to" ]; then
         set -- "$to"; continue
       fi
       echo "agent-ask: $(field "$1" id) cancelled" >&2; return 1
@@ -614,7 +614,7 @@ cmd_check() {
   [ "$#" -eq 2 ] && [ -n "$1" ] && [ -n "$2" ] && [[ "$2" != *$'\n'* ]] ||
     { echo "usage: agent-ask check <id> '<command>' (one quoted line, run with bash -c)" >&2; return 2; }
   local id="$1" cmd="$2"
-  local f; f="$(find_ask "$id")"
+  local f; f="$(ask_file "$id")"
   [ -n "$f" ] || { echo "agent-ask: no ask '$id'" >&2; return 1; }
   [ "$(field "$f" status)" = pending ] || { echo "agent-ask check: $id is $(field "$f" status); only a pending ask takes a check" >&2; return 1; }
   if [ "$(field "$f" kind)" = approval ] || [ -n "$(field "$f" audit_of)" ]; then

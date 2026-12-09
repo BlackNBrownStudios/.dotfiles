@@ -5,7 +5,7 @@
 //! written); EX_DATAERR one item in two active files; EX_USAGE a call the op does not know;
 //! EX_IOERR a write that failed. A wrapper reads any exit but 1 and EX_TEMPFAIL as fatal.
 
-use super::{admission, asks, lock, miss, owners, store, tags};
+use super::{admission, asks, hold, lock, miss, owners, store, tags};
 use crate::call::Call;
 use crate::clock;
 use std::fs::File;
@@ -19,7 +19,7 @@ pub const EX_DATAERR: i32 = 65; // mechanism: sysexits
 pub const EX_IOERR: i32 = 74; // mechanism: sysexits
 pub const EX_TEMPFAIL: i32 = 75; // mechanism: sysexits, LOCK_BUSY in the bash entry
 
-const SWITCHES: [&str; 3] = ["--shared", "--held", "--board-gate"];
+const SWITCHES: [&str; 4] = ["--shared", "--held", "--board-gate", "--add-stacks"];
 /// The flags every wrapper passes, whatever the op reads of them.
 const COMMON: [&str; 6] = [
     "--dir",
@@ -441,6 +441,115 @@ fn op_overlaps(c: &Call) -> Result<i32, String> {
     Ok(0)
 }
 
+/// The world a hold op reads (hold::World), every flag of it passed by the bash `hold_store`.
+const HOLD_WORLD: [&str; 13] = [
+    "--asks",
+    "--ask-bin",
+    "--hold-bin",
+    "--presence",
+    "--schedules",
+    "--pr-cache",
+    "--pr-ttl",
+    "--desk-start-min",
+    "--prio-words",
+    "--glue",
+    "--now",
+    "--add-stacks",
+    "--add-project",
+];
+
+fn hold_world(c: &Call) -> Result<hold::World, String> {
+    let num = |name: &str| -> Result<i64, String> {
+        whole(c.need(name)?)
+            .map(|n| n as i64)
+            .ok_or(format!("{name} is a whole number"))
+    };
+    Ok(hold::World {
+        dir: c.need("--dir")?.into(),
+        asks: asks_root(c)?,
+        ask_bin: c.need("--ask-bin")?.into(),
+        hold_bin: c.need("--hold-bin")?.into(),
+        presence: c.need("--presence")?.into(),
+        schedules: c.need("--schedules")?.into(),
+        pr_cache: c.need("--pr-cache")?.into(),
+        pr_ttl: num("--pr-ttl")?,
+        desk_start_min: num("--desk-start-min")?,
+        prio_words: c
+            .need("--prio-words")?
+            .split_whitespace()
+            .map(String::from)
+            .collect(),
+        now: c.flag("--now").map(String::from),
+        add_stacks: c.flag("--add-stacks").is_some(),
+        add_project: c.flag("--add-project").unwrap_or("").into(),
+        glue: c.need("--glue")?.into(),
+    })
+}
+
+/// `hold-for`: one record a line on stdin, `<after>\x1f<tags>\x1f<file>\x1f<item file>`, each
+/// answered `<hold>\x1f<1 when dead>\x1f<stacks>\x1e` in order (a hold may span lines). One
+/// evaluation answers them all, so a listing reads each probe once.
+fn op_hold_for(c: &Call) -> Result<i32, String> {
+    let w = hold_world(c)?;
+    let mut e = hold::Eval::new(&w);
+    let mut out = std::io::stdout().lock();
+    for line in std::io::stdin().lock().lines() {
+        let line = line.map_err(|e| format!("hold-for: stdin: {e}"))?;
+        let mut f = line.split('\x1f');
+        let mut next = || f.next().unwrap_or("");
+        let (after, tags, file, dep) = (next(), next(), next(), next());
+        let h = e.hold(after, tags, file, dep, false);
+        let dead = if h.dead { "1" } else { "" };
+        let _ = write!(out, "{}\x1f{dead}\x1f{}\x1e", h.why, h.stack);
+    }
+    Ok(0)
+}
+
+/// `pr-state <ref>`: the PR's state (pr_state), empty when its forge cannot say.
+fn op_pr_state(c: &Call) -> Result<i32, String> {
+    let w = hold_world(c)?;
+    println!("{}", hold::Eval::new(&w).pr_state(c.word(0, "a PR ref")?));
+    Ok(0)
+}
+
+/// `hold-pending <resource> [<names>]`: who holds that agent-hold resource and why, nothing once
+/// it is free or grants one of `<names>`.
+fn op_hold_pending(c: &Call) -> Result<i32, String> {
+    let w = hold_world(c)?;
+    let names = c.words.get(1).map_or("", String::as_str);
+    let why = hold::Eval::new(&w).hold_pending(c.word(0, "a resource")?, names);
+    if !why.is_empty() {
+        println!("{why}");
+    }
+    Ok(0)
+}
+
+/// `grant-names <item file>`: the names an agent-hold grant can give that item. With no file, one
+/// board row a line on stdin, `<id>\x1f<its text>`, each answered `<id>\x1f<names>` (gate_grants).
+fn op_grant_names(c: &Call) -> Result<i32, String> {
+    if let Some(f) = c.words.first() {
+        println!("{}", hold::item_grant_names(f));
+        return Ok(0);
+    }
+    let mut out = std::io::stdout().lock();
+    for line in std::io::stdin().lock().lines() {
+        let line = line.map_err(|e| format!("grant-names: stdin: {e}"))?;
+        let (id, text) = line.split_once('\x1f').unwrap_or((&line, ""));
+        let _ = writeln!(out, "{id}\x1f{}", hold::grant_names(id, text, ""));
+    }
+    Ok(0)
+}
+
+/// `stack-pr <slug>`: the open PR the live item `<slug>` would stack a dependent on (stack_pr).
+fn op_stack_pr(c: &Call) -> Result<i32, String> {
+    let w = hold_world(c)?;
+    let r = hold::Eval::new(&w).stack_pr(c.word(0, "a slug")?);
+    if !r.is_empty() {
+        println!("{r}");
+    }
+    Ok(0)
+}
+
 /// The flags beyond the common ones that an op reads.
 fn own_flags(op: &str) -> &'static [&'static str] {
     match op {
@@ -461,6 +570,7 @@ fn own_flags(op: &str) -> &'static [&'static str] {
         "owners" => &["--kind", "--value", "--self", "--own-plan", "--held"],
         "overlaps" => &["--self", "--own-plan", "--held"],
         "plan-phase" => &["--line"],
+        "hold-for" | "pr-state" | "hold-pending" | "stack-pr" => &HOLD_WORLD,
         "row-last-done" => &["--row"],
         _ => &[],
     }
@@ -516,6 +626,11 @@ fn queue_op(c: &Call) -> Result<i32, String> {
 fn gate_op(c: &Call) -> Option<Result<i32, String>> {
     Some(match c.op.as_str() {
         "ask-pending" => op_ask_pending(c),
+        "hold-for" => op_hold_for(c),
+        "pr-state" => op_pr_state(c),
+        "hold-pending" => op_hold_pending(c),
+        "grant-names" => op_grant_names(c),
+        "stack-pr" => op_stack_pr(c),
         "ask-options" => op_ask_options(c),
         "ask-dead" => c.word(0, "an answer").map(|w| i32::from(!asks::dead(w))),
         "gate-queue-tag" => op_gate_queue_tag(c),
