@@ -66,7 +66,7 @@ load 'common'
 @test "a null five_hour window still scores on the weekly one" {
   printf '{"five_hour":null,"seven_day":{"utilization":65.0}}\n' > "$XDG_CACHE_HOME/claude-acct/main.json"
   printf '{"five_hour":null,"seven_day":{"utilization":32.0}}\n' > "$XDG_CACHE_HOME/claude-acct/alt.json"
-  { env SHELLOPTS=xtrace "$ACCT" accounts-json 2>&1 >/dev/null | rg -a '[+] json=|[+] rc=|store usage-row|[+] state=' | cut -c1-330 | sed 's/^/DEBUGP76 /' >&3; "$ACCT" --version >&3 2>&1; type -a bash >&3; bash --version | head -1 >&3; jq --version >&3; } || true
+  { env SHELLOPTS=xtrace "$ACCT" accounts-json 2>&1 >/dev/null | grep -aE '[+] json=|[+] rc=|store usage-row|[+] state=' | cut -c1-330 | sed 's/^/DEBUGP76 /' >&3; "$ACCT" --version >&3 2>&1; type -a bash >&3; bash --version | head -1 >&3; jq --version >&3; } || true
   run "$ACCT" pick
   assert_success
   assert_line "$ALT"
