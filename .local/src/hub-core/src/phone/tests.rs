@@ -23,6 +23,13 @@ fn infra(extra: Vec<(&'static str, Vec<Value>)>) -> Infra {
         "cc",
         series(vec![metric("cc:overall_status", json!({}), "0")]),
     );
+    // GitHub's reads answered (`Infra::github_gap`), so no CI figure is unread unless a test says so.
+    for k in ["exporter_up", "api"] {
+        inf.instant
+            .insert(k, series(vec![metric("x", json!({}), "1")]));
+    }
+    inf.instant
+        .insert("rate_left", series(vec![metric("x", json!({}), "4000")]));
     for (k, rows) in extra {
         inf.instant.insert(k, series(rows));
     }
