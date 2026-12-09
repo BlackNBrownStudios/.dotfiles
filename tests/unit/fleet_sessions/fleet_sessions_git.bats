@@ -1205,4 +1205,26 @@ SS
   assert_failure
   run cat "$SANDBOX/git_calls"
   assert_output 'lazy=1 -C /some/clone cat-file -e abc123^{commit}'
+  run is_ancestor /some/clone abc def
+  assert_failure
+  run tail -n 1 "$SANDBOX/git_calls"
+  assert_output 'lazy=1 -C /some/clone merge-base --is-ancestor abc def'
+}
+
+@test "has_commit and is_ancestor read a real repo: a held commit passes, an absent one fails" {
+  rm -f "$SANDBOX/bin/git"
+  local r="$SANDBOX/real" a b
+  git init -q "$r"
+  git -C "$r" -c user.name=t -c user.email=t@t commit -q --allow-empty -m one
+  a="$(git -C "$r" rev-parse HEAD)"
+  git -C "$r" -c user.name=t -c user.email=t@t commit -q --allow-empty -m two
+  b="$(git -C "$r" rev-parse HEAD)"
+  has_commit "$r" "$a"
+  run has_commit "$r" 0123456789012345678901234567890123456789
+  assert_failure
+  is_ancestor "$r" "$a" "$b"
+  run is_ancestor "$r" "$b" "$a"
+  assert_failure
+  run is_ancestor "$r" 0123456789012345678901234567890123456789 "$b"
+  assert_failure
 }

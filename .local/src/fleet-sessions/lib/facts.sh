@@ -4,8 +4,10 @@
 
 # has_commit <repo> <sha> -> 0 when the repo already holds that commit. GIT_NO_LAZY_FETCH=1: in a blob:none
 # clone a missing commit reads absent instead of lazy-fetching a pack, which timed the tick out at 120 s
-# (2026-12-07, razer-laptop, a 56802-object pack). Same as fleet-worker-panel.sh:197.
+# (2026-12-07, razer-laptop, a 56802-object pack). Same as .local/lib/fleet-worker-panel.sh:197.
 has_commit() { GIT_NO_LAZY_FETCH=1 git -C "$1" cat-file -e "$2^{commit}" 2>/dev/null; }
+# is_ancestor <repo> <sha> <sha> -> 0 when the first is an ancestor of the second; a commit the clone lacks fails, never fetches.
+is_ancestor() { GIT_NO_LAZY_FETCH=1 git -C "$1" merge-base --is-ancestor "$2" "$3" 2>/dev/null; }
 
 # --- facts ------------------------------------------------------------------------------
 # asks_for <claude session id> -> the ids of its pending asks, one per line. Only the
@@ -184,7 +186,7 @@ main_health_fill() {
     elif ! has_commit "$dir" "$red" \
          || ! has_commit "$dir" "$green"; then range="range not in clone"
     else
-      range="$(git -C "$dir" log --format=%s "$green..$red" | grep -oE '\(#[0-9]+\)$' | tr -dc '0-9\n' | sort -un | tr '\n' ' ')"
+      range="$(GIT_NO_LAZY_FETCH=1 git -C "$dir" log --format=%s "$green..$red" 2>/dev/null | grep -oE '\(#[0-9]+\)$' | tr -dc '0-9\n' | sort -un | tr '\n' ' ')"
       range="${range% }"
       if [ -z "$range" ]; then range="no PR in range"
       elif [ "$(wc -w <<<"$range")" -le "$FLEET_SUSPECTS_MAX" ]; then named="$range"; range="#${range// / #}"
@@ -343,11 +345,11 @@ pr_of_head() {
   [ -n "$named" ] || return 0
   while IFS= read -r row; do
     IFS=$'\t' read -r _ _ s _ o _ <<<"$row"
-    [ "$s" = OPEN ] && git -C "$d" merge-base --is-ancestor "$head" "$o" 2>/dev/null && { printf '%s\n' "$row"; return; }
+    [ "$s" = OPEN ] && is_ancestor "$d" "$head" "$o" && { printf '%s\n' "$row"; return; }
   done <<<"$named"
   while IFS= read -r row; do
     IFS=$'\t' read -r _ _ s _ o _ <<<"$row"
-    if [ "$s" = CLOSED ] && ! git -C "$d" merge-base --is-ancestor "$head" "$o" 2>/dev/null; then continue; fi
+    if [ "$s" = CLOSED ] && ! is_ancestor "$d" "$head" "$o"; then continue; fi
     printf '%s\n' "$row"; return
   done <<<"$named"
 }
@@ -364,7 +366,7 @@ pr_for_head() {
   IFS=$'\t' read -r _ _ s _ o _ <<<"$row"
   [ "$ahead" -gt 0 ] && has_commit "$d" "$head" || { [ -z "$row" ] || printf '%s\n' "$row"; return 0; }
   if [ -z "$row" ] || { [ "$s" != OPEN ] && has_commit "$d" "$o" \
-       && ! git -C "$d" merge-base --is-ancestor "$head" "$o" 2>/dev/null; }; then
+       && ! is_ancestor "$d" "$head" "$o"; }; then
     held="$(pr_holding_head "$d" "$head")"
     [ -z "$held" ] || row="$held"
   fi
@@ -381,7 +383,7 @@ pr_holding_head() {
   [ -n "$head" ] || head="$(git -C "$d" rev-parse HEAD 2>/dev/null)" || return 0
   while IFS= read -r row; do
     IFS=$'\t' read -r _ _ _ _ o _ <<<"$row"
-    git -C "$d" merge-base --is-ancestor "$head" "$o" 2>/dev/null && hit="$row"
+    is_ancestor "$d" "$head" "$o" && hit="$row"
   done < <(prs_for "$d" | awk -F'\t' '$3 == "OPEN"')   # newest first, so the last hit is the oldest
   [ -z "$hit" ] || printf '%s\n' "$hit"
 }
@@ -422,8 +424,8 @@ git_facts() {
     # in the base is landed too: a reused slot branch keeps its name, so its newest PR by
     # name is an old one whose head this HEAD has moved past.
     if [ "$head" != "$oid" ] && has_commit "$d" "$oid" \
-       && ! git -C "$d" merge-base --is-ancestor HEAD "$oid" 2>/dev/null \
-       && ! git -C "$d" merge-base --is-ancestor HEAD "$base" 2>/dev/null; then inpr=0; fi
+       && ! is_ancestor "$d" HEAD "$oid" \
+       && ! is_ancestor "$d" HEAD "$base"; then inpr=0; fi
   fi
   [ "$inpr" = 0 ] && inpr="$(merged_inpr "${state:-}" "$ahead" "$(git -C "$d" merge-base HEAD "$base" >/dev/null 2>&1 && echo 1)")"
   echo "1 $dirty $ahead ${pr:--} ${state:--} ${ci:--} $inpr ${branch:--} $(sync_facts "$d" "$base") ${oid:--} $(dirty_names "$paths")"
@@ -471,8 +473,8 @@ worker_git_facts() {
   if [ "${oid:--}" != - ] && [ "$head" != "$oid" ]; then
     if has_commit "$d" "$head"; then
       has_commit "$d" "$oid" \
-        && ! git -C "$d" merge-base --is-ancestor "$head" "$oid" 2>/dev/null \
-        && ! git -C "$d" merge-base --is-ancestor "$head" "$(default_base "$d")" 2>/dev/null && inpr=0
+        && ! is_ancestor "$d" "$head" "$oid" \
+        && ! is_ancestor "$d" "$head" "$(default_base "$d")" && inpr=0
     elif [ "$unpushed" -gt 0 ]; then inpr=0; fi
   fi
   [ "$inpr" = 0 ] && inpr="$(merged_inpr "${state:-}" "$ahead" "$based")"
