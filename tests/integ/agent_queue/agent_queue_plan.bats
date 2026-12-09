@@ -491,7 +491,7 @@ EOF
   assert_line --partial "would queue my-plan-p4	phases 4 5	after by-hand"
   # A phase promoted from its board row runs under the row's id, its add_plan brief on line 3 under the row
   # title (ar-8087): it holds phases 4 and 5, so only phase 6 is queued, after it.
-  "$AQ" add --project game --slug gm-77 "$(printf 'feat(x): fourth thing (P4)\nwas: #agent P4\nPhases 4 and 5 of the plan %s: Fourth thing.' "$SANDBOX/my-plan.md")" >/dev/null
+  "$AQ" add --project game --slug gm-77 "$(printf 'feat(x): fourth thing (P4)\nwas: #agent P4\nPhases 4 and 5 of the plan %s: Fourth thing.' "/home/x/.agent/plans/game/my-plan.md")" >/dev/null
   run "$AQ" add --plan "$SANDBOX/my-plan.md" --project game
   assert_success
   assert_output --partial "kept gm-77, which holds phases 4 and 5 of"
@@ -510,8 +510,9 @@ EOF
   assert_success
   assert_line --partial "would queue my-plan-p2	phases 2	after -"
   refute_output --partial "kept canary-replay"
-  # negative control: the same task queued by hand holds phase 2
-  "$AQ" add --project game --slug by-hand "Phase 2 of $SANDBOX/my-plan.md" >/dev/null
+  # negative control: the same task queued by hand holds phase 2 (a brief's path is read up to the first space, so the plan's copy
+  # in another directory, as a promoted row or a hand add carries it, not the spaced sandbox)
+  "$AQ" add --project game --slug by-hand "Phase 2 of /home/x/.agent/plans/game/my-plan.md" >/dev/null
   run "$AQ" add --plan "$SANDBOX/my-plan.md" --project game --dry-run
   assert_success
   assert_output --partial "kept by-hand, which holds phase 2"
