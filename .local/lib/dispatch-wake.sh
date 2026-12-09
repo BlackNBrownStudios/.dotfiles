@@ -25,9 +25,8 @@
 # resumes, unpark_pr_waits). The 15-minute `fleet-dispatch run` stays the resync for a start the gates held.
 #
 # Never fails and never waits: a wake that is not written is read by the next timed pass.
-_dw_lib="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 # shellcheck source=agent-store.sh
-. "$_dw_lib/agent-store.sh"
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
 dispatch_wake() {
   local d
   d="${FLEET_DISPATCH_DIR:-$(store_dir dispatch --write 2>/dev/null)}" || return 0
@@ -84,7 +83,8 @@ dispatch_worker_dir() { printf '%s' "${WORKER_RECORD_DIR:-${XDG_STATE_HOME:-$HOM
 # at <epoch ns> (the worker's clock) unless one at or after it was woken for already: <worker>.woke in
 # dispatch_worker_dir keeps the newest. The worker's own call at its close (dispatch_wake_holder) marks it at
 # once, so the minute record import (worker_wake), which sees the close again, wakes only for one that call
-# did not bring here. A mark from the worker covers the events before it too: the kick it woke read them.
+# did not bring here. A mark covers the worker's earlier events too, an add among them: the holder's kick
+# finds an add only once its store pulls it, and that pull wakes on its own (store-sync's wake_on_pull).
 dispatch_wake_worker() {
   local d seen
   [[ "$1" =~ ^[A-Za-z0-9._-]+$ && "$2" =~ ^[0-9]+$ ]] || return 0
@@ -106,11 +106,12 @@ dispatch_wake_holder() {
   local rc h me at
   fleet-lease held >/dev/null 2>&1; rc=$?
   [ "$rc" = 1 ] || return 0   # 0: this machine's .wake is the holder's; 2: no holder known
-  me=${FLEET_HOST:-${HOSTNAME%%.*}}
+  me=${FLEET_HOST:-${HOSTNAME%%.*}}   # the roster's name for this machine, by fleet-hosts.sh's own rule
   h=$(fleet-lease holder 2>/dev/null) && [ -n "$h" ] && [ "$h" != "$me" ] || return 0
   at=$(date +%s%N 2>/dev/null); [[ "$at" =~ ^[0-9]+$ ]] || return 0
   # shellcheck disable=SC2016 # the holder's shell expands these
-  systemd-run --user --quiet --collect --no-block -p RuntimeMaxSec=60 \
-    "$_dw_lib/../bin/fleet-host-run" "$h" bash -c '. "$HOME/.local/lib/dispatch-wake.sh" && dispatch_wake_worker "$@"' \
+  # Bounded: a user bus that does not answer would hold the caller's queue lock.
+  timeout 5 systemd-run --user --quiet --collect --no-block -p RuntimeMaxSec=60 \
+    "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../bin/fleet-host-run" "$h" bash -c '. "$HOME/.local/lib/dispatch-wake.sh" && dispatch_wake_worker "$@"' \
     dispatch-wake "$me" "$at" "$me: $*" </dev/null >/dev/null 2>&1 || true
 }
