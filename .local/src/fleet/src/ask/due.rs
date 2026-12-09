@@ -292,13 +292,14 @@ pub fn assume_due(env: &Env) -> Out {
             eprintln!("agent-ask: {id} not assumed: it could take {floor} off the queue, work the human asked for, so it stays with the human");
             continue;
         }
-        let in_dialog = sys::bash(
-            "in_dialog \"$(live_row \"$1\")\"",
-            &[ask.get("claude_session")],
-            &Opt::quiet(),
-        )
-        .ok();
-        if in_dialog {
+        // A dead bridge cannot say the session is out of a dialog: hold the arm, never type into it.
+        if !matches!(
+            sys::probe(
+                "in_dialog \"$(live_row \"$1\")\"",
+                &[ask.get("claude_session")],
+            ),
+            sys::Probe::No
+        ) {
             continue;
         }
         out += &answer_as_judge(&id, &ans, true).out;

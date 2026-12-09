@@ -641,10 +641,11 @@ pub fn guarded(env: &Env, file: &Path, reason: &str) -> i32 {
     let exe = crate::front::own_exe()
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|_| "agent-ask".into());
-    let guard = env.ctx.s("AGENT_ASK_JUDGE_TIMEOUT");
+    // The entry's `:=30` reads an empty value as unset; an empty one here would make `timeout` exit 125.
+    let guard = env.ctx.n("AGENT_ASK_JUDGE_TIMEOUT", 30).to_string();
     let kill = format!("--kill-after={}", env.ctx.n("JUDGE_KILL_WAIT", 5));
     let r = sys::run(
-        &["timeout", &kill, guard, &exe, "store", "judge", "--", &id],
+        &["timeout", &kill, &guard, &exe, "store", "judge", "--", &id],
         &Opt {
             quiet: true,
             mute: true,
