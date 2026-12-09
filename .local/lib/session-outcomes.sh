@@ -167,7 +167,9 @@ so_mapped_repos() {
 # A PR counts when a PR call's own result printed it (SO_PR_JQ), so a PR merely
 # viewed or pasted is not claimed, or when Claude Code wrote a pr-link record for it: that
 # record is how a PR made in a subagent, or whose output was persisted to a file, reaches
-# this transcript, since neither prints its URL in a tool result here. Claude Code also writes
+# this transcript, since neither prints its URL in a tool result here. A subagent's PR the parent
+# then viewed loses its pr-link to the looked-at filter below, so so_session_metrics also reads
+# the subagents' own transcripts (so_subagent_prs). Claude Code also writes
 # a pr-link for a PR URL it only saw printed (a test's fixture o/r#99, session 5642f5f8), so `run`
 # drops a claim in a repo gh cannot resolve.
 # Claude Code also rewrites the record every turn after a `gh pr view` or `gh pr comment` of a
@@ -959,6 +961,34 @@ so_session_links() {
   grep -rhoE --include='*.jsonl' '\{"type":"remote_session_change","url":"https://claude\.ai/code/session_[A-Za-z0-9]+' "${paths[@]}" 2>/dev/null |
     sed 's|.*/code/||' | sort -u
   [ "${PIPESTATUS[0]}" -le 1 ]
+}
+
+# so_session_metrics TRANSCRIPT [SIGS] - so_transcript_metrics of a session's transcript, with its prs joined by
+# the PRs its subagents made (so_subagent_prs over TRANSCRIPT's <sid>/subagents/). Every reader of a session's
+# PRs calls this one: the nightly outcomes run and the fleet-sessions board. Fails when either read fails.
+so_session_metrics() {
+  local m sub
+  sub=$(so_subagent_prs "${1%.jsonl}/subagents") || return 1
+  m=$(so_transcript_metrics "$1" "${2:-}") || return 1
+  jq -c --slurpfile sub <(printf '%s\n' "$sub") '.prs = ((.prs + $sub[0]) | unique)' <<<"$m"
+}
+
+# so_subagent_prs DIR - the PRs the subagent transcripts under DIR made, as one JSON array of {repo, number},
+# by so_transcript_metrics' rule. A coordinator's subagent opens and merges the PR and the coordinator then
+# views it, which drops the parent's pr-link (2c053b1c, 2026-12-08). SO_PR_HINT is only a necessary
+# condition of a claim (a pr_cmd's words, or a pr-link record), so a read-only subagent's file skips the
+# full pass, which the board pays on every live session each pass (ce7a85bc's 50 files: 3.0 s -> 2.2 s).
+# A missing DIR is []; a file that cannot be read fails it, named on stderr.
+SO_PR_HINT='gh(\s|\\[nt])+pr(\s|\\[nt])+(create|merge)|/pulls|"type":"pr-link"'
+so_subagent_prs() {
+  local f hits out rc
+  [ -d "$1" ] || { echo '[]'; return 0; }
+  hits=$(grep -rlE --include='*.jsonl' "$SO_PR_HINT" "$1"); rc=$?
+  [ "$rc" -le 1 ] || { echo "so_subagent_prs: $1: unreadable" >&2; return 1; }
+  out=$(while IFS= read -r f; do
+          [ -z "$f" ] || so_transcript_metrics "$f" || { echo "so_subagent_prs: $f: unreadable" >&2; exit 1; }
+        done <<<"$hits") || return 1
+  jq -cs 'map(.prs // []) | add // [] | unique' <<<"$out"
 }
 
 # so_newest - stdin: outcome rows. stdout: the newest observation of each session, one JSON line
