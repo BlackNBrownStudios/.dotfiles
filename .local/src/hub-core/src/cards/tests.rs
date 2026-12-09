@@ -1,6 +1,7 @@
 use super::*;
 use crate::session_table::{SessionRow, Source};
 
+mod ci_unread;
 mod flow_trader;
 mod need_you;
 
