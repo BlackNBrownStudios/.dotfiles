@@ -1016,3 +1016,50 @@ fn a_skipped_inbox_line_leaves_and_is_recorded_dropped_with_its_why() {
         1
     );
 }
+
+#[test]
+fn an_exact_skip_takes_the_line_by_its_raw_line_or_its_whole_words() {
+    // the two answered asks of ar-8539, as `ptask inbox` printed them: words, no `- [ ] `
+    let asked = "chore(ask): Click Merge on PR 3718 (agents cannot merge a workflow permissions change); done? -> answered: merged; its session ended and did not reopen: claude --resume 436630df (ask Oa4OaW) #size/s #agent";
+    let sheet = "chore(ask): Decision sheet: file, drop or leave each older Inbox line below (213 lines, P3)? -> answered: recs (ask Av8bzF) #size/s #agent";
+    let v = vault(
+        "exact-skip",
+        &format!("- [ ] {sheet}\n- [ ] {asked}\n- [ ] fix(look): measure the cost #agent\n"),
+        "- [ ] fix(ui): menu <!-- id:sc-4 -->\n",
+    );
+    let skip = Filing {
+        project: None,
+        lane: Lane::Human,
+        want: None,
+        why: Some("answered".into()),
+        how: How::Skip,
+    };
+    let by_words = Pick::Exact(sheet.into());
+    let by_raw = Pick::Exact(format!("- [ ] {asked}"));
+    for pick in [&by_words, &by_raw] {
+        assert_eq!(
+            file(&v.p, &v.log, "scratch", pick, &skip, Lane::Human).unwrap(),
+            0,
+            "{pick}"
+        );
+    }
+    let s = v.read();
+    assert!(!s.contains("chore(ask)"), "both asks leave:\n{s}");
+    assert!(
+        s.contains("- [ ] fix(look): measure the cost #agent"),
+        "{s}"
+    );
+    // a line edited since it was read, or only part of one, matches nothing (negative control)
+    for stale in [
+        "fix(look): measure the cost",
+        "- [ ] fix(look): measure the cost #agent #low",
+    ] {
+        let pick = Pick::Exact(stale.into());
+        assert_eq!(
+            file(&v.p, &v.log, "scratch", &pick, &skip, Lane::Human).unwrap(),
+            1,
+            "{stale}"
+        );
+    }
+    assert!(v.read().contains("fix(look): measure the cost #agent"));
+}

@@ -823,11 +823,13 @@ pub(crate) enum How {
     Skip,
 }
 
-/// The inbox line `pick` names: by words in its text, or byte for byte with `--exact`.
+/// The inbox line `pick` names: by words in its text, or byte for byte with `--exact`, as the
+/// whole line (`raw`) or its whole words (`text`, field 3 of `ptask inbox`). An edited line still
+/// matches neither (ar-8539: the words from `ptask inbox` matched nothing, so nothing dropped).
 pub(super) fn inbox_hit(pick: &Pick, l: &sheet::InboxLine) -> bool {
     match pick {
         Pick::Words(q) | Pick::Id(q) => l.text.to_lowercase().contains(q.as_str()),
-        Pick::Exact(raw) => l.raw == *raw,
+        Pick::Exact(whole) => l.raw == *whole || l.text == *whole,
     }
 }
 
