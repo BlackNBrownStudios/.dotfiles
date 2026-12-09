@@ -11,7 +11,8 @@ ClassRules, and the pass exits 2 before it writes a row.
 A job takes a runner `kind` from the first `[[kind]]` rule whose keys match: `forge`, `label` (any
 label of the job) and `runner` (the runner's name), globs as above; none matching is `unknown`. Its
 `billed_min` is the minutes GitHub bills (start to end, each job rounded up to a whole minute; 0 for a
-job no runner took, none known for a job with no end time), and `cost_usd` is `billed_min` times the
+job no runner took, none known for a job with no end time; on GitHub, a skipped or cancelled job whose record
+names no runner and holds an empty step list, since the jobs API stamps `started_at` on a queued job), and `cost_usd` is `billed_min` times the
 kind's `[rate]` (USD a minute, list price: an upper bound, as a public repo's hosted minutes are free
 and a larger runner has its own rate), none when the minutes are unknown. A kind and its rate must be
 declared together, or the pass exits 2. A rate is
@@ -126,7 +127,7 @@ def seconds(job, forge=None):
     skipped or cancelled job with no runner and no step never ran: its span is queue wait, which was
     403 of 626 "cancelled" shell-test hours on 2026-12-09 (ar-8357). A Forgejo record names no runner."""
     stop = job.get("conclusion") in ("skipped", "cancelled")
-    if stop and forge == "github" and not job.get("runner_name") and not job.get("steps"):
+    if stop and forge == "github" and not job.get("runner_name") and job.get("steps") == []:
         return 0
     if not job.get("started_at"):
         return 0 if stop else None
