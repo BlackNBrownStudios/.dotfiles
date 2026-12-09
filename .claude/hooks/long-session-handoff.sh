@@ -44,6 +44,9 @@ n=$(cat "$mark.calls" 2>/dev/null); [[ "$n" =~ ^[0-9]+$ ]] || n=0
 n=$((n + 1))
 echo "$n" >"$mark.calls"
 [ $((n % every)) -eq 0 ] || exit 0
+# hook.long-session-handoff.MODE off stops the telling: read on a counting call only, before the transcript count, so an
+# off hook never pays for that count and the calls between counts pay nothing for the mode
+[ "$(hook_mode long-session-handoff)" != off ] || exit 0
 
 # The repo, not the project: a pilot repo's games resolve to projects of their own, and every worktree
 # of it shares one common dir.
@@ -61,8 +64,6 @@ read -r turns compactions < <(jq -nrR 'reduce (inputs | fromjson? | select(.isSi
     else . end) | "\(.ids | length) \(.c)"' "$transcript" 2>/dev/null) || exit 0
 [[ "$turns" =~ ^[0-9]+$ && "$compactions" =~ ^[0-9]+$ ]] || exit 0
 [ "$turns" -ge "$turns_max" ] || [ "$compactions" -ge 1 ] || exit 0
-# hook.long-session-handoff.MODE off stops the telling; read only here, past the count, so a call that would tell nobody pays nothing for it
-[ "$(hook_mode long-session-handoff)" != off ] || exit 0
 
 show=$("${AGENT_QUEUE_BIN:-agent-queue}" show "$item" --json 2>/dev/null) || exit 0
 max="${AGENT_HANDOFF_MAX:-}"; [[ "$max" =~ ^[0-9]+$ ]] || max=$(settings_get hook.long-session-handoff.MAX); [[ "$max" =~ ^[0-9]+$ ]] || exit 0
