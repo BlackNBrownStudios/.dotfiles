@@ -8,13 +8,13 @@ load 'run'
 # Plan ar-3741-takeover P5: a session waiting on the human holds no slot; one carrying on past its ask is busy.
 @test "NEEDS sessions waiting on the human do not count toward the pace target, a STALLED or carrying-on one does" {
   two_items
-  export DISPATCH_PER_PASS=0 DISPATCH_TARGET_AWAY=6
+  export DISPATCH_PER_PASS=0 ACCT_FLEET_CAP=6
   fleet_state 4
   jq -c '.sessions += [{target: "lab/n1", bucket: "NEEDS", reason: "1 pending ask(s)"}, {target: "lab/n2", bucket: "NEEDS", reason: "plan awaiting approval"},
     {target: "lab/n3", bucket: "NEEDS", reason: "1 pending ask(s), carrying on"}, {target: "lab/s1", bucket: "STALLED"}]' \
     "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -r '[.total_live, .needs, .could_start, .held] | @tsv' <<<"$output")" $'6\t2\t0\tpace target: 6 live sessions, the away target is 6'
+  assert_equal "$(jq -r '[.total_live, .needs, .could_start, .held] | @tsv' <<<"$output")" $'6\t2\t0\tpace target: 6 live sessions, the pace target is 6'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom
   assert_output --partial 'pace:      6 of 6 live Claude sessions (2 more wait on the human, not counted)'
   # Answering one of the two returns it to the count; with none waiting, the count is what it was.
@@ -26,7 +26,7 @@ load 'run'
 # ar-4662: a CHAT session idle in plan mode waits on the human, as a NEEDS one does, and holds no pace slot.
 @test "a CHAT session idle in plan mode past the idle line holds no pace slot; one under it, one not in plan mode, or no line still counts" {
   two_items
-  export DISPATCH_PER_PASS=0 DISPATCH_TARGET_AWAY=9
+  export DISPATCH_PER_PASS=0 ACCT_FLEET_CAP=9
   fleet_state 4
   jq -c '.vocab.idle_min = 20 | .sessions += [{target: "lab/pm", bucket: "CHAT", in_plan_mode: true, idle_min: 2655},
     {target: "lab/pm-new", bucket: "CHAT", in_plan_mode: true, idle_min: 5}, {target: "lab/chat", bucket: "CHAT", in_plan_mode: false, idle_min: 900}]' \
@@ -43,7 +43,7 @@ load 'run'
 # until it acts, as a NEEDS one does, and holds no pace slot; nothing closes it, so it would hold one for hours.
 @test "a STALLED session paged after a failed takeover holds no pace slot; one not paged, or a stale mark off STALLED, still counts (ar-8000)" {
   two_items
-  export DISPATCH_PER_PASS=0 DISPATCH_TARGET_AWAY=9
+  export DISPATCH_PER_PASS=0 ACCT_FLEET_CAP=9
   . "$REPO_ROOT/.local/lib/fleet-live.sh"
   fleet_state 4
   jq -c '.sessions += [{target: "lab/paged", bucket: "STALLED", takeover_paged: true}, {target: "lab/stalled", bucket: "STALLED", takeover_paged: false}]' \
@@ -102,13 +102,13 @@ load 'run'
 
 # Plan ar-3741-takeover P6: a fleet held at its target by sessions that cannot move is a red (watch fleet-cap-mostly-idle).
 @test "idle-cap: at the target with under half its counted sessions busy trips and names the idle ones; under the target or half busy passes" {
-  export DISPATCH_TARGET_AWAY=6
+  export ACCT_FLEET_CAP=6
   fleet_state 3
   # A waiting NEEDS and the parked, finished, shepherd, codex and opencode rows fleet_state adds are not counted.
   add_sessions '[{target: "lab/s1", bucket: "STALLED", reason: "PR #9 open, CI FAIL"}, {target: "lab/c1", bucket: "CHAT"}, {target: "lab/n1", bucket: "NEEDS", reason: "1 pending ask(s)"}]'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" idle-cap
   assert_success
-  assert_output 'under the target: 5 live Claude sessions, the away pace target is 6, not counting 1 waiting on the human'
+  assert_output 'under the target: 5 live Claude sessions, the pace target is 6, not counting 1 waiting on the human'
   # At the target with exactly half busy is not a trip.
   add_sessions '[{target: "lab/s2", bucket: "STALLED"}]'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" idle-cap
@@ -121,7 +121,7 @@ load 'run'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" idle-cap
   assert_failure 1
   # The verdict is the last line: triage carries it, and Sentinel's output tail always keeps it.
-  assert_line --index 4 --partial 'at the target and mostly idle: 3 of 7 live Claude sessions, the away pace target is 6'
+  assert_line --index 4 --partial 'at the target and mostly idle: 3 of 7 live Claude sessions, the pace target is 6'
   assert_line '  lab/s1 STALLED: PR #9 open, CI FAIL'
   assert_line '  lab/c1 CHAT'
   assert_line '  lab/s4 STALLED'
@@ -136,7 +136,7 @@ load 'run'
 }
 
 @test "idle-cap: a target the accounts' spare set is not a trip, one the run floor or cap set is; a bad share is unreadable" {
-  export DISPATCH_TARGET_AWAY=10
+  export ACCT_FLEET_CAP=10
   fleet_state 2
   add_sessions '[range(4) | {target: "lab/s\(.)", bucket: "STALLED"}]'
   # 6 live, 2 busy, no spare: the target is the live count, and closing an idle one lowers it as much.
@@ -147,14 +147,14 @@ load 'run'
   # The run floor lifts it back to 6: the floor is fixed, so the idle ones hold it, and it trips.
   DISPATCH_RUN_FLOOR=6 run "$REPO_ROOT/.local/bin/fleet-dispatch" idle-cap
   assert_failure 1
-  assert_output --partial 'at the target and mostly idle: 2 of 6 live Claude sessions, the away pace target is 6'
+  assert_output --partial 'at the target and mostly idle: 2 of 6 live Claude sessions, the pace target is 6'
   DISPATCH_IDLE_CAP_PCT=50% run "$REPO_ROOT/.local/bin/fleet-dispatch" idle-cap
   assert_failure 2
   assert_output 'unreadable: DISPATCH_IDLE_CAP_PCT=50% is not a whole percent'
 }
 
 @test "idle-cap: a missing or stale fleet state document is unreadable, rc 2, never a trip" {
-  export DISPATCH_TARGET_AWAY=6
+  export ACCT_FLEET_CAP=6
   rm -f "$FLEET_STATE_FILE"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" idle-cap
   assert_failure 2
@@ -169,7 +169,7 @@ load 'run'
 
 @test "a heavy item waits at 5 of 6 run units while a light one behind it starts" {
   project game beta "$SANDBOX/repos/game"
-  export DISPATCH_TARGET_AWAY=6
+  export ACCT_FLEET_CAP=6
   # Two heavy and one light live session: 2 + 2 + 1 = 5 units.
   local s
   for s in h1 h2 l1; do started_item "$s" "lab:game-agent-$s" run "area-$s"; done
@@ -197,7 +197,7 @@ load 'run'
 
 @test "a heavy item alone at 5 of 6 run units is a full fleet: NOOP, not BLOCKED" {
   project game beta "$SANDBOX/repos/game"
-  export DISPATCH_TARGET_AWAY=6
+  export ACCT_FLEET_CAP=6
   local s
   for s in h1 h2 l1; do started_item "$s" "lab:game-agent-$s" run "area-$s"; done
   sed -i '/^mode:/a weight: heavy' "$AGENT_QUEUE_DIR"/running/*-h1.md "$AGENT_QUEUE_DIR"/running/*-h2.md

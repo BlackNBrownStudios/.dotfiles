@@ -15,7 +15,7 @@ plan_queued() {
 # urgent items preempt, so a high item waits for room, as the 8 playground phases did from 11-13 (ar-2832).
 full_fleet() {
   project game beta "$SANDBOX/repos/game"
-  export DISPATCH_TARGET_AWAY=6 DISPATCH_RED_FLOOR=0 DISPATCH_PER_PASS=3
+  export ACCT_FLEET_CAP=6 DISPATCH_RED_FLOOR=0 DISPATCH_PER_PASS=3
   fleet_state 8
 }
 
@@ -23,7 +23,7 @@ full_fleet() {
 # no run floor lifts it: only the human floor starts.
 pace_shut() {
   project game beta "$SANDBOX/repos/game"
-  export DISPATCH_TARGET_AWAY=6 DISPATCH_RED_FLOOR=0 DISPATCH_PER_PASS=3 DISPATCH_RUN_FLOOR=0
+  export ACCT_FLEET_CAP=6 DISPATCH_RED_FLOOR=0 DISPATCH_PER_PASS=3 DISPATCH_RUN_FLOOR=0
   fleet_state 0
   acct alt:pace:/home/u/.claude-personal
 }

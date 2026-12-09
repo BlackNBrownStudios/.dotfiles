@@ -223,11 +223,7 @@ fn fixed_limits(h: &Value) -> Vec<Limit> {
             "pace",
             "Pace",
             format!("{} live", num(&h["total_live"])),
-            format!(
-                "{} ({} target)",
-                num(&h["target"]),
-                h["target_when"].as_str().unwrap_or("?")
-            ),
+            num(&h["target"]),
             None,
             "live Claude sessions against the target",
         ),
@@ -408,7 +404,7 @@ mod tests {
     use serde_json::json;
 
     fn headroom(held: Value, kind: Value) -> Value {
-        json!({"total_live":28,"target":50,"target_when":"away","live_runs":6,"units_max":6,"slots_free":0,
+        json!({"total_live":28,"target":50,"live_runs":6,"units_max":6,"slots_free":0,
             "load":12.0,"load_cap":12.6,"load_room":0.6,"floor_live":45,"run_floor":50,"red_live":0,"red_floor":2,
             "red_watch":0,"per_pass":0,"could_start":0,"per_pass_limited":false,
             "project_share":{"total":738,"hours":24,"projects":{"home-config":{"cap":30,"n":91,"full":false}}},
@@ -441,7 +437,7 @@ mod tests {
     #[test]
     fn the_pace_target_and_the_load_bind_apart() {
         let pace = limits(&headroom(
-            json!("pace target: 50 live sessions, the away target is 50"),
+            json!("pace target: 50 live sessions, the pace target is 50"),
             json!("slots"),
         ));
         assert_eq!(

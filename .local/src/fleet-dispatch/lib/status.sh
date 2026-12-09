@@ -137,10 +137,10 @@ cmd_starved() {
     ! jq -e --argjson cut "$cut" --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ"'select(runs_now($now; $h) and .t != null and .t < $cut)' <<<"$queue" >/dev/null 2>&1; then
     starved_side "$dead" "$kpi"; return
   fi
-  # Away, the target's carry and gate share one room read (ACCT_ROWS); here, a full fleet reads none.
+  # The target's spare and the gate share one room read (ACCT_ROWS).
   local ACCT_ROWS='' ACCT_DIR ACCT_WHY ACCT_PAST_PACE room=0
-  human_here || ACCT_ROWS=$(claude-acct room --json 2>/dev/null)
-  local TARGET TARGET_WHEN TOTAL_LIVE NEEDS_LIVE NEEDS_NOTE
+  ACCT_ROWS=$(claude-acct room --json 2>/dev/null)
+  local TARGET TOTAL_LIVE NEEDS_LIVE NEEDS_NOTE
   pace_target
   [ "$qrc" = 0 ] || { starved_side "$dead" "$kpi" || :; echo "agent-queue unreadable"; return 1; }
   starved_items "$cut" "$queue" "$started" || { starved_side "$dead" "$kpi" || :; echo "agent-queue unreadable"; return 1; }
@@ -156,7 +156,7 @@ cmd_starved() {
   # fleet is under its target, a waiting item trips it at once.
   if [ -n "$TOTAL_LIVE" ] && [ "$TOTAL_LIVE" -ge "$TARGET" ] && [ -z "$stopped$low" ] &&
     ! grep -qE '\(urgent, |, (red|ask), ' <<<"$items"; then
-    echo "held by a full fleet ($TOTAL_LIVE live sessions, the $TARGET_WHEN pace target is $TARGET$NEEDS_NOTE), so nothing is starved"
+    echo "held by a full fleet ($TOTAL_LIVE live sessions, the pace target is $TARGET$NEEDS_NOTE), so nothing is starved"
     starved_side "$dead" "$kpi"; return
   fi
   # Held by load only when every closed gate is a load gate; an account with no room still starves,
@@ -837,19 +837,19 @@ row_state_facts() {
 # hold the target, no pass starts, and cmd_starved reads that full fleet as working, so nothing else
 # trips (plan ar-3741-takeover P6). The trip names each idle one, then the verdict as its last line
 # (the line triage carries, and the one Sentinel's output tail always keeps). A target the accounts'
-# spare set (TARGET_BY spare: live plus spare) is not a trip: closing an idle session lowers it as
+# spare set (any TARGET_BY but floor: live plus spare) is not a trip: closing an idle session lowers it as
 # much, so it frees no start. Under the target, or with enough busy, it is rc 0. A missing or stale
 # fleet state document, or a DISPATCH_IDLE_CAP_PCT that is not a whole number, is rc 2 with an
 # `unreadable:` line, which Sentinel reads as UNKNOWN, never a trip. The watch fleet-cap-mostly-idle runs it.
 cmd_idle_cap() {
-  local ACCT_ROWS='' TARGET TARGET_WHEN TARGET_BY TOTAL_LIVE NEEDS_LIVE NEEDS_NOTE WORKING_LIVE IDLE_LIVE
+  local ACCT_ROWS='' TARGET TARGET_BY TOTAL_LIVE NEEDS_LIVE NEEDS_NOTE WORKING_LIVE IDLE_LIVE
   [[ "$DISPATCH_IDLE_CAP_PCT" =~ ^[0-9]+$ ]] || { echo "unreadable: DISPATCH_IDLE_CAP_PCT=$DISPATCH_IDLE_CAP_PCT is not a whole percent"; return 2; }
   pace_target
   [[ "$TOTAL_LIVE" =~ ^[0-9]+$ && "$WORKING_LIVE" =~ ^[0-9]+$ ]] || {
     echo "unreadable: the fleet state document ($FLEET_STATE_FILE) is missing or older than $(state_stale_secs) s"; return 2; }
-  local at="$TOTAL_LIVE live Claude sessions, the $TARGET_WHEN pace target is $TARGET$NEEDS_NOTE"
+  local at="$TOTAL_LIVE live Claude sessions, the pace target is $TARGET$NEEDS_NOTE"
   if [ "$TOTAL_LIVE" -lt "$TARGET" ]; then echo "under the target: $at"; return 0; fi
-  if [ "$TARGET_BY" = spare ]; then echo "at a target the Claude accounts' spare set, which an idle session's close lowers as much: $at"; return 0; fi
+  if [ "$TARGET_BY" != floor ]; then echo "at a target the Claude accounts' spare set (or unread), which an idle session's close lowers as much: $at"; return 0; fi
   if [ $(( WORKING_LIVE * 100 )) -ge $(( TOTAL_LIVE * DISPATCH_IDLE_CAP_PCT )) ]; then
     echo "at the target and busy: $WORKING_LIVE of $at are working (DISPATCH_IDLE_CAP_PCT=$DISPATCH_IDLE_CAP_PCT)"; return 0
   fi
@@ -865,7 +865,7 @@ cmd_idle_cap() {
 # here raises a limit.
 cmd_headroom() {
   local runs live hand units_max slots remote load load1 busy cores runnable why could=0 floor_live red_live red_watch starts pend UNITS_FREE HOLDER_FREE
-  # One room read for the away target and the gate: headroom starts nothing, so it cannot go stale.
+  # One room read for the pace target and the gate: headroom starts nothing, so it cannot go stale.
   local ACCT_ROWS; ACCT_ROWS=$(claude-acct room --json 2>/dev/null)
   pace_target
   # One read of the live runs (each asks every session's tmux, about 6s, ar-7459) for the units, the floor and
@@ -889,7 +889,7 @@ cmd_headroom() {
   [ -z "$FOCUS_PROJECTS" ] || focus_runnable=$(jq -s <<<"$items" --arg f " $FOCUS_PROJECTS " '[.[] | select(.project as $p | $f | contains(" \($p) "))] | length')
   # bounded: every --argjson here is one count, flag or number
   jq -cn --argjson runnable "$runnable" --argjson live "$live" --argjson hand "$hand" --argjson max_live "$TARGET" --argjson units_max "$units_max" --argjson workers_free "$remote" --argjson own_free "$UNITS_FREE" \
-    --arg target_when "$TARGET_WHEN" --arg total_live "${TOTAL_LIVE:-}" --arg needs "${NEEDS_LIVE:-}" --arg working "${WORKING_LIVE:-}" --argjson target_present "$DISPATCH_TARGET_PRESENT" --argjson target_away "$DISPATCH_TARGET_AWAY" \
+    --arg total_live "${TOTAL_LIVE:-}" --arg needs "${NEEDS_LIVE:-}" --arg working "${WORKING_LIVE:-}" \
     --argjson per_pass "$PER_PASS" --arg level "$LEVEL" --argjson could "$could" --argjson cores "$cores" \
     --arg load "${load:-}" --arg load1 "${load1#-}" --arg busy "${busy#-}" --argjson starts "$starts" --argjson pend "$pend" --arg max_load "$MAX_LOAD" --arg held "$why" \
     --argjson floor "${DISPATCH_RUN_FLOOR:-0}" --argjson floor_live "$floor_live" --argjson red_floor "${DISPATCH_RED_FLOOR:-0}" --argjson red_live "$red_live" --argjson red_watch "${red_watch:-0}" \
@@ -898,7 +898,7 @@ cmd_headroom() {
     def num: if . == "" then null else tonumber end;
     {could_start: $could, per_pass: $per_pass, level: $level, per_pass_limited: ($per_pass > 0 and $could > $per_pass),
      runnable: $runnable, live_runs: $live, live_hand: $hand, max_live: $max_live, units_max: $units_max, slots_free: $own_free, workers_free: $workers_free,
-     target: $max_live, target_when: $target_when, target_present: $target_present, target_away: $target_away, total_live: ($total_live | num), needs: ($needs | num), working: ($working | num),
+     target: $max_live, total_live: ($total_live | num), needs: ($needs | num), working: ($working | num),
      load: ($load | num), load1: ($load1 | num), cpu_busy: ($busy | num), starting: $starts, load_pending: $pend, load_cap: (($max_load | tonumber) * $cores * 100 | round / 100),
      load_room: (if $load == "" then null else ((($max_load | tonumber) * $cores) - ($load | tonumber) - $pend) * 100 | round / 100 end),
      run_floor: $floor, floor_live: $floor_live, red_floor: $red_floor, red_watch: $red_watch, red_live: $red_live,
@@ -910,7 +910,7 @@ cmd_headroom() {
      starved_min: $starved_min,
      held: (if $held != "" then $held
             elif $total_live == "" then "live sessions unreadable: the fleet state document is missing or stale"
-            elif ($total_live | tonumber) >= $max_live then "pace target: \($total_live) live sessions, the \($target_when) target is \($max_live)"
+            elif ($total_live | tonumber) >= $max_live then "pace target: \($total_live) live sessions, the pace target is \($max_live)"
             elif $live >= $units_max and $workers_free <= 0 then "run units: every one of the \($units_max) is used, and no worker has one free"
             elif $runnable == 0 then "nothing runnable" else null end)}
     # The held reason as one word, so the feed (numbers only) can carry it as a 0/1 per kind.
@@ -924,7 +924,7 @@ cmd_headroom() {
     if [ "${1:-}" = --json ]; then cat; else
       jq -r '"could start now: \(.could_start) of \(.runnable) runnable (a pass starts \(if .per_pass > 0 then "up to \(.per_pass)" else "what the gates allow" end), level \(.level))" +
         (if .held then ", held: \(.held)" else "" end),
-        "  pace:      \(.total_live // "?") of \(.target) live Claude sessions (\(.needs // "?") more wait on the human, not counted), the \(.target_when) target (the live ones plus the Opus sessions the Claude spend has spare at pace, at most present \(.target_present), away \(.target_away)); hand starts count toward it and are never refused",
+        "  pace:      \(.total_live // "?") of \(.target) live Claude sessions (\(.needs // "?") more wait on the human, not counted), the pace target (the live ones plus the Opus sessions the Claude spend has spare at pace); hand starts count toward it and are never refused",
         "  run units: \(.live_runs)/\(.units_max) used\(if .units_max < .max_live then " (this machine'"'"'s holder cap, DISPATCH_HOLDER_MAX_LIVE)" else "" end), \(.slots_free) free\(if .slots_free < .units_max - .live_runs then " (the holder cap also counts the sessions waiting on the human or their landing turn)" else "" end) (heavy 2, light 1), \(.workers_free) more free on the workers, \(.live_hand) more started by hand",
         "  load:      \(.load // "?")\(if .cpu_busy != null then " (1-min load \(.load1), \(.cpu_busy) cores busy; the pace reads the lower)" else "" end)\(if .starting > 0 then " plus \(.load_pending) for \(.starting) started in the last '"$WAKE_SETTLE_MIN"' min" else "" end) of a \(.load_cap) cap, \(.load_room // "?") room",
         "  run floor: \(.floor_live) of \(.run_floor) run sessions live; under it the weekly pace of an account refused for its pace alone does not hold a start (committed burn, the reserve and the 5h window still do)",

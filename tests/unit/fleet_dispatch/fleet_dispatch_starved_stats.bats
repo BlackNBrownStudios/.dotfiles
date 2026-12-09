@@ -221,11 +221,11 @@ load 'main'
   local old; old=$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)
   queued_item stuck high "$old"
   acct main:pace
-  export DISPATCH_TARGET_PRESENT=3 DISPATCH_TARGET_AWAY=3
+  export ACCT_FLEET_CAP=3
   fleet_state 3
   run cmd_starved
   assert_success
-  assert_output --partial 'held by a full fleet (3 live sessions, the away pace target is 3)'
+  assert_output --partial 'held by a full fleet (3 live sessions, the pace target is 3)'
   # Negative control: one under the target the account gate binds, and the item starves.
   fleet_state 2
   run cmd_starved
@@ -419,7 +419,7 @@ load 'main'
   done
   # A fleet at its pace target never reaches the fill, so the rows wait on sessions finishing.
   acct main:pace
-  export DISPATCH_TARGET_PRESENT=3 DISPATCH_TARGET_AWAY=3
+  export ACCT_FLEET_CAP=3
   fleet_state 3
   run cmd_starved
   assert_success

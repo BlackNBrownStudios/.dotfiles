@@ -485,7 +485,7 @@ load 'run'
 
 @test "run starts nothing once the live cap is reached" {
   game_ready
-  export DISPATCH_TARGET_AWAY=1
+  export ACCT_FLEET_CAP=1
   project other beta "$SANDBOX/repos/other"
   row other human 'other work' '- [/] other work'
   started_item other-work lab:other-agent-1 run '' 'board:other:other work' running other
@@ -498,12 +498,12 @@ load 'run'
 # Pace targets (plan session-close-verdict P4): every live session counts, hand starts too.
 @test "run starts nothing while the fleet is at its pace target, hand-started sessions counted" {
   game_ready
-  export DISPATCH_TARGET_AWAY=6
+  export ACCT_FLEET_CAP=6
   fleet_state 6
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_output --partial 'pace target: 6 of 6 live sessions (the human is away'
-  assert_output --partial 'at 6 live sessions, the away pace target is 6, starting nothing'
+  assert_output --partial 'pace target: 6 of 6 live sessions (the live ones plus'
+  assert_output --partial 'at 6 live sessions, the pace target is 6, starting nothing'
   assert_not_called 'wt new'
   assert_equal "$(outcome)" NOOP
   # One under it, the same pass starts the item: the parked session never counted.
@@ -512,14 +512,14 @@ load 'run'
   assert_output --partial 'started game-agent-1'
 }
 
-# 2026-11-14: 22 playground sessions waiting their landing turn held the present target of 30; 618 items waited.
+# 2026-11-14: 22 playground sessions waiting their landing turn held the pace target of 30; 618 items waited.
 # 2026-11-21: six of them met a per-project cap and held every playground start while 1 of 16 runners was busy;
 # landing waiters cost no tokens or CPU, so the pace target alone decides (ar-4449).
 @test "a landing waiter holds no pace slot, and six waiters of one project hold none of its items" {
   project game beta "$SANDBOX/repos/game"
   project app beta "$SANDBOX/repos/app"
   stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "agent-1"'
-  export DISPATCH_TARGET_AWAY=6 DISPATCH_PER_PASS=1
+  export ACCT_FLEET_CAP=6 DISPATCH_PER_PASS=1
   line_state 5 6 app
   agent-queue add --project app --slug a1 "app work" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
@@ -532,58 +532,42 @@ load 'run'
   if grep 'started queue item a1' "$log" | grep -q 'passed'; then fail "$(cat "$log")"; fi
 }
 
-@test "the pace target is the present one while the human is here and the away one while away" {
-  export DISPATCH_TARGET_PRESENT=3 DISPATCH_TARGET_AWAY=10
-  fleet_state 3
-  stub fleet-presence 'echo "here 0 tmux"'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
-  assert_output --partial 'pace target: 3 of 3 live sessions (the human is present: the live ones plus the Opus sessions the Claude spend has spare at pace, at most present 3, away 10)'
-  assert_output --partial 'the present pace target is 3, starting nothing'
-  stub fleet-presence 'echo "away 45 tmux"'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
-  assert_output --partial 'pace target: 3 of 10 live sessions (the human is away: the live ones plus the Opus sessions the Claude spend has spare at pace, at most present 3, away 10)'
-  refute_output --partial 'pace target is'
-}
-
-@test "the pace target is the live sessions plus what the Claude accounts' spend has spare, at most its cap and never under the run floor" {
-  export DISPATCH_TARGET_PRESENT=30 DISPATCH_TARGET_AWAY=10
+@test "the pace target is the live sessions plus what the Claude accounts' spend has spare, never under the run floor, whether the human is here or away" {
+  unset ACCT_FLEET_CAP
   fleet_state 3
   stub fleet-presence 'echo "away 45 tmux"'
   # 3 live and one more Opus session's spend spare: the target is 4.
   jq '.fleet = {keeps: 1, rate: 0.25, burn: 0.75, spare: 1, carries: 4}' "$NOTES_FIXTURE/acct.json" > "$NOTES_FIXTURE/acct.tmp" && mv "$NOTES_FIXTURE/acct.tmp" "$NOTES_FIXTURE/acct.json"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
-  assert_output --partial 'pace target: 3 of 4 live sessions (the human is away'
-  # A spare over the away target is held to it; the run floor is the least it drops to, and a burn
-  # past keeps (a spare below 0) puts the target under the live count, never under 0.
+  assert_output --partial 'pace target: 3 of 4 live sessions (the live ones plus'
+  # No fixed cap: a large spare is the target as it stands. The run floor is the least it drops to,
+  # and a burn past keeps (a spare below 0) puts the target under the live count, never under 0.
   jq '.fleet.spare = 40' "$NOTES_FIXTURE/acct.json" > "$NOTES_FIXTURE/acct.tmp" && mv "$NOTES_FIXTURE/acct.tmp" "$NOTES_FIXTURE/acct.json"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
-  assert_output --partial 'pace target: 3 of 10 live sessions (the human is away'
+  assert_output --partial 'pace target: 3 of 43 live sessions (the live ones plus'
   jq '.fleet.spare = 0' "$NOTES_FIXTURE/acct.json" > "$NOTES_FIXTURE/acct.tmp" && mv "$NOTES_FIXTURE/acct.tmp" "$NOTES_FIXTURE/acct.json"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
-  assert_output --partial 'pace target: 3 of 3 live sessions (the human is away'
+  assert_output --partial 'pace target: 3 of 3 live sessions (the live ones plus'
   jq '.fleet.spare = -9' "$NOTES_FIXTURE/acct.json" > "$NOTES_FIXTURE/acct.tmp" && mv "$NOTES_FIXTURE/acct.tmp" "$NOTES_FIXTURE/acct.json"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
-  assert_output --partial 'pace target: 3 of 0 live sessions (the human is away'
+  assert_output --partial 'pace target: 3 of 0 live sessions (the live ones plus'
   DISPATCH_RUN_FLOOR=5 run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
-  assert_output --partial 'pace target: 3 of 5 live sessions (the human is away'
-  # Here, the present target follows the spare the same way, held to the present cap and the run floor.
+  assert_output --partial 'pace target: 3 of 5 live sessions (the live ones plus'
+  # The human here changes nothing: the target never read presence.
   stub fleet-presence 'echo "here 0 tmux"'
   DISPATCH_RUN_FLOOR=5 run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
-  assert_output --partial 'pace target: 3 of 5 live sessions (the human is present'
+  assert_output --partial 'pace target: 3 of 5 live sessions (the live ones plus'
   # 2026-11-18 (ar-3230): 37 live, 19 working, burn 0.7/h of 1.6/h at 0.084 a session carried 19,
   # which the session count read as full; the spend has 10 Opus sessions spare.
   fleet_state 37
   jq '.fleet = {keeps: 1.6, rate: 0.084, burn: 0.7, spare: 10, carries: 19}' "$NOTES_FIXTURE/acct.json" > "$NOTES_FIXTURE/acct.tmp" && mv "$NOTES_FIXTURE/acct.tmp" "$NOTES_FIXTURE/acct.json"
-  DISPATCH_TARGET_PRESENT=50 run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
-  assert_output --partial 'pace target: 37 of 47 live sessions (the human is present'
-  fleet_state 3
-  jq '.fleet.spare = 40' "$NOTES_FIXTURE/acct.json" > "$NOTES_FIXTURE/acct.tmp" && mv "$NOTES_FIXTURE/acct.tmp" "$NOTES_FIXTURE/acct.json"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
-  assert_output --partial 'pace target: 3 of 30 live sessions (the human is present'
-  # Unread, the cap stands.
+  assert_output --partial 'pace target: 37 of 47 live sessions (the live ones plus'
+  # Unread, no spare is known: the target is the live count, so nothing starts on a guess.
+  fleet_state 3
   jq 'del(.fleet)' "$NOTES_FIXTURE/acct.json" > "$NOTES_FIXTURE/acct.tmp" && mv "$NOTES_FIXTURE/acct.tmp" "$NOTES_FIXTURE/acct.json"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
-  assert_output --partial 'pace target: 3 of 30 live sessions (the human is present'
+  assert_output --partial 'pace target: 3 of 3 live sessions (the live ones plus'
 }
 
 @test "a missing or stale fleet state document holds every start: the live count is unknown" {
@@ -597,13 +581,13 @@ load 'run'
 
 @test "headroom bounds what could start by the room under the pace target" {
   two_items
-  export DISPATCH_PER_PASS=0 DISPATCH_TARGET_AWAY=6
+  export DISPATCH_PER_PASS=0 ACCT_FLEET_CAP=6
   fleet_state 5
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -r '[.could_start, .total_live, .target, .target_when, .held] | @tsv' <<<"$output")" $'1\t5\t6\taway\t'
+  assert_equal "$(jq -r '[.could_start, .total_live, .target, .held] | @tsv' <<<"$output")" $'1\t5\t6\t'
   fleet_state 6
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -r '[.could_start, .held_kind, .held] | @tsv' <<<"$output")" $'0\tslots\tpace target: 6 live sessions, the away target is 6'
+  assert_equal "$(jq -r '[.could_start, .held_kind, .held] | @tsv' <<<"$output")" $'0\tslots\tpace target: 6 live sessions, the pace target is 6'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom
-  assert_output --partial 'pace:      6 of 6 live Claude sessions (0 more wait on the human, not counted), the away target (the live ones plus the Opus sessions the Claude spend has spare at pace, at most present 50, away 6); hand starts count toward it and are never refused'
+  assert_output --partial 'pace:      6 of 6 live Claude sessions (0 more wait on the human, not counted), the pace target (the live ones plus the Opus sessions the Claude spend has spare at pace); hand starts count toward it and are never refused'
 }

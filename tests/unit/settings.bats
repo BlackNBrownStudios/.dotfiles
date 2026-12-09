@@ -692,10 +692,10 @@ ROWS
 }
 
 @test "a prefixed conf outside the repo names its line by prefix" {
-  assert_equal "$(settings_conf_name dispatch.TARGET_PRESENT)" DISPATCH_TARGET_PRESENT
+  assert_equal "$(settings_conf_name dispatch.RUN_FLOOR)" DISPATCH_RUN_FLOOR
   assert_equal "$(settings_conf_name kinds.feat.enabled)" feat.enabled
-  assert_equal "$(settings_default dispatch.TARGET_PRESENT)" "$(sed -n 's/^DISPATCH_TARGET_PRESENT=//p' "$DISPATCH_CONF")"
-  assert_equal "$(env -u DISPATCH_CONF bash -c ". '$REPO_ROOT/.local/lib/settings.sh'; settings_conf_file dispatch.TARGET_PRESENT")" "$HOME/.config/agentctl/agents/fleet-dispatch.conf"
+  assert_equal "$(settings_default dispatch.RUN_FLOOR)" "$(sed -n 's/^DISPATCH_RUN_FLOOR=//p' "$DISPATCH_CONF")"
+  assert_equal "$(env -u DISPATCH_CONF bash -c ". '$REPO_ROOT/.local/lib/settings.sh'; settings_conf_file dispatch.RUN_FLOOR")" "$HOME/.config/agentctl/agents/fleet-dispatch.conf"
 }
 
 @test "settings promote of a json conf changes its one line, and refuses a layout with no one line to change" {
@@ -825,7 +825,7 @@ ROWS
   # the private repo's shape: its origin is on a listed Forgejo host, reached here through an ssh stub
   local fj="$SANDBOX/fj.git" d="$SANDBOX/fjrepo"
   mkdir -p "$d" "$SANDBOX/stubbin"
-  sed 's/^DISPATCH_TARGET_PRESENT=.*/DISPATCH_TARGET_PRESENT="0"  # why/' "$REPO_ROOT/tests/fixtures/fleet-dispatch.conf" > "$d/fleet-dispatch.conf"
+  sed 's/^DISPATCH_RUN_FLOOR=.*/DISPATCH_RUN_FLOOR="0"  # why/' "$REPO_ROOT/tests/fixtures/fleet-dispatch.conf" > "$d/fleet-dispatch.conf"
   printf '#!/usr/bin/env bash\nc=${!#}; c=${c%%%% *}; exec git "${c#git-}" "%s"\n' "$fj" > "$SANDBOX/stubbin/fj-ssh"
   printf '#!/bin/sh\ncat > /dev/null\nprintf "%%s\\n" "$@" > "%s/curl.args"\necho "{\\"html_url\\": \\"https://forge.test/o/fjrepo/pulls/7\\"}"\n' "$SANDBOX" > "$SANDBOX/stubbin/fj-curl"
   chmod +x "$SANDBOX/stubbin/fj-ssh" "$SANDBOX/stubbin/fj-curl"
@@ -835,19 +835,19 @@ ROWS
   git -C "$d" remote add origin ssh://git@forge.test/o/fjrepo.git
   export GIT_SSH="$SANDBOX/stubbin/fj-ssh" GIT_SSH_VARIANT=simple SO_FORGEJO_HOSTS=forge.test FORGEJO_TOKEN=t SO_CURL="$SANDBOX/stubbin/fj-curl" DISPATCH_CONF="$d/fleet-dispatch.conf"
   git -C "$d" push -q origin main
-  run "$ST" set dispatch.TARGET_PRESENT 9
+  run "$ST" set dispatch.RUN_FLOOR 9
   assert_success
-  run "$ST" promote dispatch.TARGET_PRESENT
+  run "$ST" promote dispatch.RUN_FLOOR
   assert_success
   assert_output --partial "in 1 PR(s), https://forge.test/o/fjrepo/pulls/7;"
-  wt="$SANDBOX/wts/fjrepo-promote-dispatch-target-present"
-  grep -qx 'DISPATCH_TARGET_PRESENT="9"  # why' "$wt/fleet-dispatch.conf"
-  git -C "$fj" rev-parse --verify -q settings-promote-dispatch-target-present
+  wt="$SANDBOX/wts/fjrepo-promote-dispatch-run-floor"
+  grep -qx 'DISPATCH_RUN_FLOOR="9"  # why' "$wt/fleet-dispatch.conf"
+  git -C "$fj" rev-parse --verify -q settings-promote-dispatch-run-floor
   # the PR went to the Forgejo pulls API of that repo, with the branch, base and After deploy line
   grep -qx "https://forge.test/api/v1/repos/o/fjrepo/pulls" "$SANDBOX/curl.args"
   body=$(grep -A1 -x -- --data-binary "$SANDBOX/curl.args" | tail -1)
-  assert_equal "$(jq -r '[.head, .base] | join(" ")' <<<"$body")" "settings-promote-dispatch-target-present main"
-  [[ "$(jq -r .body <<<"$body")" == *"After deploy: settings end dispatch.TARGET_PRESENT" ]]
+  assert_equal "$(jq -r '[.head, .base] | join(" ")' <<<"$body")" "settings-promote-dispatch-run-floor main"
+  [[ "$(jq -r .body <<<"$body")" == *"After deploy: settings end dispatch.RUN_FLOOR" ]]
   [ ! -e "$SANDBOX/gh/1" ]
 }
 

@@ -607,7 +607,7 @@ load 'fleet_dispatch_run_holds'
   fresh=$(agent-queue list --json --state queued 2>/dev/null | jq -r 'select(.title | test("save")) | .slug')
   [ -n "$old" ] && [ -n "$fresh" ] || fail "the fill queued no item for each row"
   sed -i 's/^queued: .*/queued: 2026-01-01T00:00:00Z/' "$(qitem queued "$old")"
-  export DISPATCH_STARVED_MIN=60 DISPATCH_TARGET_AWAY=0
+  export DISPATCH_STARVED_MIN=60 ACCT_FLEET_CAP=0
   share_history 1 0
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   refute_output --partial 'to its board row'
