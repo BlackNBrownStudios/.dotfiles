@@ -186,7 +186,7 @@ cmd_gateway() {
     reader=$(jq -er '.gateway.reader_key_file' "$HARNESSES" 2>/dev/null) ||
         { echo "claude-acct: gateway: $HARNESSES names no gateway.reader_key_file" >&2; return 1; }
     reader=${reader/#\~/$HOME}
-    teams=$(gateway_get "$reader" /team/list) && keys=$(gateway_get "$reader" "/key/list?return_full_object=true&size=100") ||
+    teams=$(acct_route gateway-get "$reader" /team/list) && keys=$(acct_route gateway-get "$reader" "/key/list?return_full_object=true&size=100") ||
         { echo "claude-acct: gateway: the team or key list could not be read; $out is unchanged" >&2; return 1; }
     # One page of 100 keys covers the gateway many times over; a second page fails loudly rather
     # than show a Consumers table with keys missing.
@@ -214,7 +214,7 @@ print(json.dumps({"aliases": r.get("model_group_alias") or {}, "fallbacks": fb})
     # /key/info on that key, so the Consumers row of the key can show the source's room.
     srcs=$(sources | while IFS=$'\037' read -r name kind ref reserve _ parent _ priority _; do
         alias=''
-        [[ "$kind" == litellm-key ]] && alias=$(gateway_get "$ref" /key/info | jq -r '.info.key_alias // empty' 2>/dev/null)
+        [[ "$kind" == litellm-key ]] && alias=$(acct_route gateway-get "$ref" /key/info | jq -r '.info.key_alias // empty' 2>/dev/null)
         jq -nc --arg name "$name" --arg kind "$kind" --arg reserve "$reserve" --arg parent "$parent" \
             --arg priority "$priority" --arg key "$alias" 'def n: if . == "" then null else . end;
             {name: $name, kind: $kind, reserve: ($reserve | tonumber? // null), parent: ($parent | n),
@@ -263,21 +263,21 @@ room_source() {
     fi
     # The model's own route: a spent deployment window refuses a start the key's budget admits.
     if [[ -n "$model" && "$kind" == litellm-* ]] && jq -e .room.ok <<< "$row" >/dev/null &&
-        why=$(route_refused "$ref" "$model") && [[ -n "$why" ]]; then
+        why=$(acct_route route-refused "$ref" "$model") && [[ -n "$why" ]]; then
         row=$(jq -c --arg w "$why" '.room += {ok: false, reason: "route", reasons: ((.room.reasons // []) + ["route"]), why: $w}' <<< "$row")
     fi
-    # The route's pace: a window budget carries so many runs at the source's run_usd (route_paced).
+    # The route's pace: a window budget carries so many runs at the source's run_usd (store route-paced).
     local run_usd
     run_usd=$(jq -r '.run_usd // empty' <<< "$row")
     if [[ -n "$model" && -n "$run_usd" && "$kind" == litellm-* ]] && jq -e .room.ok <<< "$row" >/dev/null &&
-        why=$(route_paced "$ref" "$model" "$name" "$run_usd") && [[ -n "$why" ]]; then
+        why=$(acct_route route-paced "$ref" "$model" "$name" "$run_usd") && [[ -n "$why" ]]; then
         row=$(jq -c --arg w "$why" '.room += {ok: false, reason: "route_pace", reasons: ((.room.reasons // []) + ["route_pace"]), why: $w}' <<< "$row")
     fi
-    # The route's daily request cap: rpd requests since 00:00 UTC (route_rpd); the count rides on the row.
+    # The route's daily request cap: rpd requests since 00:00 UTC (store route-rpd); the count rides on the row.
     local rpd n
     rpd=$(jq -r '.rpd // empty' <<< "$row")
     if [[ -n "$model" && -n "$rpd" && "$kind" == litellm-* ]] && jq -e .room.ok <<< "$row" >/dev/null &&
-        n=$(route_rpd "$model" "$rpd") && [[ -n "$n" ]]; then
+        n=$(acct_route route-rpd "$model" "$rpd") && [[ -n "$n" ]]; then
         # bounded: a number, flag or timestamp
         row=$(jq -c --argjson n "$n" --arg m "$model" '.rpd_used = $n | if $n >= .rpd then .room += {ok: false, reason: "route_rpd",
             reasons: ((.room.reasons // []) + ["route_rpd"]),
@@ -369,14 +369,14 @@ cmd_models() {
         echo "claude-acct: no litellm-key source '$name' in $SRC_CONF" >&2
         return 3
     fi
-    out=$(gateway_get "$ref" /v1/models | jq -r '.data | map(.id) | .[]') || {
+    out=$(acct_route gateway-get "$ref" /v1/models | jq -r '.data | map(.id) | .[]') || {
         echo "claude-acct: could not read $name's models from the gateway" >&2
         return 1
     }
     [[ -z "$out" ]] || printf '%s\n' "$out"
 }
 
-# usage-source <name>: the usage JSON of one row of the sources file (fetch_source), for read_remote: another host's
+# usage-source <name>: the usage JSON of one row of the sources file (fetch_source), for store read-remote: another host's
 # claude-acct asks the host its row names (host=) this, with CLAUDE_ACCT_HOST set to that host so it reads the row itself.
 cmd_usage_source() {
     local name='' kind='' ref=''
@@ -385,9 +385,9 @@ cmd_usage_source() {
     fetch_source "$name" "$kind" "$ref"
 }
 
-# source-host <name>: the host that reads the source when its host= names others than this one (source_host), nothing
+# source-host <name>: the host that reads the source when its host= names others than this one (store source-host), nothing
 # when this host reads it: fleet-dispatch places a harness on that source there, never here (here_harness_why).
-cmd_source_host() { source_host "${1:?usage: claude-acct source-host <name>}"; }
+cmd_source_host() { acct_route source-host "${1:?usage: claude-acct source-host <name>}"; }
 
 # check pace's input: {pool, rows}, the Claude pool's runs_out step (`store fleet`) and each row's
 # unread and over-pace reasons. Non-zero when the rows or the pool sum cannot be read, never a quiet null.
