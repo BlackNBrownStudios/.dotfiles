@@ -393,7 +393,7 @@ settle_answered_gates() {
         [ "$rc" = 1 ] || continue 2
         # A cancelled decision sheet is not posed again whole: each of its rows joins the board's next one.
         if [ -n "$sheet" ]; then sheet_rejoin "$prof" "$p" "$id" "$g" "$aid" "$ask" "sheet $aid was cancelled (${rsn:-no reason given})" "$board"
-        else repose_ask "$prof" "$p" "$id" "$g" "$aid" "$ask" "$rsn"; fi
+        elif ! cancelled_by_human "$rsn"; then repose_ask "$prof" "$p" "$id" "$g" "$aid" "$ask" "$rsn"; fi
         continue 2
       else
         [ "$st" = answered ] || continue
@@ -534,6 +534,13 @@ follow_moved_gates() {
   return 0
 }
 
+# cancelled_by_human <closed reason> -- true when the cancel gives the human's words (fleet-asks' "human <date>: <words>"):
+# the human deciding, not nobody, so the ask is not posed again (repose_ask). Posed again, it asked what they had
+# dismissed (8 of 25 re-posts by 2026-12-08: 5gadqT "releases are not human rows" came back as YykHNN, 7hnD46
+# "close out the duplicates" as hold human-gzPXc1). The row keeps its dead gate, so starved (stuck_rows) lists
+# it, as for a re-post cancelled again.
+cancelled_by_human() { [[ $1 =~ ^(the\ )?human[\ :] ]]; }
+
 repose_ask() {
   local prof=$1 p=$2 id=$3 g=$4 aid=$5 ask=$6 rsn=$7 f q kind ap opts='' n ctx new gate err rc
   local -A A=()
@@ -547,11 +554,6 @@ repose_ask() {
   if [[ $new =~ ^hold/human-[A-Za-z0-9_-]+$ ]]; then gate=$new
   elif [[ $new =~ ^[A-Za-z0-9_-]+$ ]] && ask_show "$new" >/dev/null; then gate="ask/$new${g#ask/$aid}"
   else
-    # A cancel in the human's words (fleet-asks' "human <date>: <words>") is the human deciding, not nobody:
-    # posed again, it asked what they had dismissed (8 of 25 re-posts by 2026-12-08: 5gadqT "releases are not
-    # human rows" came back as YykHNN, 7hnD46 "close out the duplicates" as hold human-gzPXc1). The row keeps
-    # its dead gate, so starved (stuck_rows) lists it, as for a re-post cancelled again.
-    [[ ! $rsn =~ ^(the\ )?human[\ :] ]] || return 0
     # An ask filed with no project sits in _unscoped, which post refuses as no canonical project, so the
     # row's project asks it (ar-5747: IFvaqg on ar-3131 failed on every pass of 2026-12-07).
     q=${A[question]} kind=${A[kind]:-question} ap=${A[project]:-$p}
