@@ -250,7 +250,11 @@ add_plan_load() {
   [ -n "$prefix" ] || die "could not derive a slug prefix; pass --slug"
   rows="$(plan_item_rows "$prefix" "$planf" <<<"$groups")"
   ranked="$(plan_takes_rank "$rows" "$priority" "$planf")" || exit 1
-  [ -z "${keep:-}" ] || cut -f3 <<<"$rows" | grep -qxF "$keep" || die "--keep $keep: $planf has no open phase $keep of its own (nothing was added)"
+  # --keep names the first phase item to write (a joined group `P1 + P2` is kept by either number): a later one would run
+  # ahead of the phases it waits on, and one held to a time cannot run now.
+  [ -z "${keep:-}" ] || IFS=$'\t' read -r _ _ kph _ _ _ kat < <(head -n1 <<<"$rows")
+  [ -z "${keep:-}" ] || [[ " $kph " == *" $keep "* ]] || die "--keep $keep: it is not the first open phase of $planf, so it waits on an earlier one (nothing was added)"
+  [ -z "${keep:-}" ] || [ -z "$kat" ] || die "--keep $keep: that phase is held to a time (nothing was added)"
 }
 
 # add_plan's second step: the phases an earlier add left on a board row or in the queue, checked against the chain.
@@ -353,6 +357,7 @@ add_plan_queue() {
     fi
     if [ -n "${carried[$s]:-}" ]; then
       echo "agent-queue: kept ${carried[$s]} as $s: it already carries phase $ph of $planf" >&2
+      [ ${#pend[@]} = 0 ] || echo "agent-queue: ${carried[$s]} is an item, not a row, so it is not gated on ${pend[*]}: set its after: by hand if it must wait" >&2
       pend=(); n=$((n + 1)) prev="${carried[$s]}"; continue
     fi
     if [[ " $taken " == *" $s "* ]] || [ "$s" = "$own" ]; then
@@ -369,10 +374,10 @@ add_plan_queue() {
       rc=0
       ttl="$(plan_phase_title "$planf" "$ph" "$ttl")"
       out="$(AQ_ITEM_PLAN="$planf" AQ_ITEM_PHASES="$ph" AQ_ITEM_PHASE_KEYS="$(phase_keys_of "$planf" "$ph")" AQ_ROWS_FILED="${key[*]}" AQ_ITEM_TAKES="$(takes_field "$ranked" "$s" 2)" \
-        cmd_add_one ${project:+--project "$project"} ${keep:+$([ "$ph" = "$keep" ] && echo --running)} --priority "$pprio" ${ptags:+--tags "$ptags"} ${weight:+--weight "$weight"} \
+        cmd_add_one ${project:+--project "$project"} ${keep:+$([[ " $ph " == *" $keep "* ]] && echo --running)} --priority "$pprio" ${ptags:+--tags "$ptags"} ${weight:+--weight "$weight"} \
           --from "$from" --agent "$agent" --slug "$s" --title "$ttl" ${wait:+--after "$wait"} ${repeat:+--repeat} -- "$text")" || rc=$?
       [ -z "$out" ] || printf '%s\n' "$out"
-      if [ "$rc" = 0 ]; then [ "$ph" = "${keep:-}" ] || added+=("$s"); pend+=("$s")   # the kept phase runs already: start_at_add never starts it
+      if [ "$rc" = 0 ]; then [[ " $ph " == *" ${keep:-x} "* ]] || added+=("$s"); pend+=("$s")   # the kept phase runs already: start_at_add never starts it
       elif [ "$rc" = "$AQ_EX_HELD" ] && [[ "$out" =~ (^|$'\n')"held $s -> "[^:]+:([a-z0-9]+-[0-9]+) ]]; then
         key[$s]="${BASH_REMATCH[2]}" held=$((held + 1)) pend+=("$s")
       elif [ "$rc" = "$AQ_EX_HELD" ] && [[ "$out" =~ (^|$'\n')"inboxed $s -> " ]]; then plan_inboxed_short "$n" "$total" "$planf" "$s"
@@ -402,7 +407,7 @@ add_plan() {
   local groups taken subs prefix rows ranked board mid mid_id mid_task re plain s d dep ph text prev wait left fresh own ln lsl s0 ph0 open
   local n total why by skipped added out rc held pend at ptags pprio f
   local -A rowof rowph landed key landed_as carried
-  local t
+  local t kph kat
   add_plan_load
   add_plan_scan
   add_plan_landed

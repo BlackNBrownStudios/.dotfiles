@@ -47,7 +47,8 @@ trap '[ "${#said[@]}" -eq 0 ] || jq -nc --arg c "plan-approved: ${said[*]}" '"'"
 # item keeps the first open phase: it is filed running under that session (add --plan --keep), so dispatch never
 # starts it and no second item is filed for it. A dispatched or item-carrying session keeps none: its item is
 # its record, and every phase goes to a fresh session. A plan with one open phase files nothing: that work is
-# this session's own. Re-approving a filed plan files nothing new (add --plan refuses a plan already queued).
+# this session's own. A plan whose `epic: new` is still proposed files whole after the verdict (reconcile_plans),
+# keeping none: its session should not start phase 1 on its own. Re-approving a filed plan files nothing new (add --plan refuses a plan already queued).
 file_chain() {
   declare -F plan_phase_list >/dev/null || return 0
   local open count first keep='' out rc=0
@@ -60,7 +61,7 @@ file_chain() {
     0:*) tell "the chain of $(basename "$plan") is in the queue${keep:+, phase $keep running under this session}." ;;
     5:*) ;;                                     # held: its epic proposal waits for a verdict, the next add files it
     *"already queued or filed"*) ;;             # approved again: nothing new
-    *) tell "the chain of $(basename "$plan") was not queued (agent-queue exit $rc): $(tail -n 3 <<<"$out" | tr '\n' ' ' | cut -c1-400)File it with agent-queue add --plan $plan." ;;
+    *) tell "the chain of $(basename "$plan") was not queued (agent-queue exit $rc): $(tail -n 3 <<<"$out" | tr '\n' ' ' | cut -c1-400). File it with agent-queue add --plan $plan." ;;
   esac
 }
 

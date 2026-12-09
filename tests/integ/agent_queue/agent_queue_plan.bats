@@ -91,7 +91,10 @@ load 'common'
   plan_fixture
   run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --keep 3
   assert_failure
-  assert_output --partial "--keep 3: $SANDBOX/my-plan.md has no open phase 3"
+  assert_output --partial "--keep 3: it is not the first open phase"
+  run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --keep 4
+  assert_failure
+  assert_output --partial "--keep 4: it is not the first open phase"
   [ "$(ls "$AGENT_QUEUE_DIR/queued" "$AGENT_QUEUE_DIR/running" 2>/dev/null | grep -c md)" -eq 0 ]
   run "$AQ" add --project level --keep 2 "one task"
   assert_failure
@@ -111,6 +114,15 @@ load 'common'
   assert_failure
   assert_output --partial "already queued or filed"
   [ "$(ls "$AGENT_QUEUE_DIR"/*/*my-plan-p2.md | wc -l)" -eq 1 ]
+}
+
+@test "add --plan --keep takes a joined first group by either number (ar-8289)" {
+  story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
+  printf '# J\n\nepic: lv-1\n\n## Phases\n\n- [ ] P1 first\n- [ ] P2 second (with 1)\n- [ ] P3 third\n' > "$SANDBOX/j.md"
+  run "$AQ" add --plan "$SANDBOX/j.md" --project level --keep 1
+  assert_success
+  [ "$(field "$(item running j-p1)" phases)" = "1 2" ]
+  assert_equal "$("$AQ" show j-p3 --json | jq -r .hold)" "after j-p1"
 }
 
 @test "add --plan leaves out a phase an active item of the plan already carries under another slug (ar-8289)" {
