@@ -476,10 +476,11 @@ pub fn link_row(
     id: &str,
     project: &str,
 ) -> Result<String, String> {
-    let (project, lab, code) = project_board(reg, project);
+    let given = project;
+    let (project, lab, code) = project_board(reg, given);
     if lab.is_empty() || code.is_empty() {
         return Err(format!(
-            "--row {id}: {project} has no agent board (no lab or code in {map}, nor a board key naming one)"
+            "--row {id}: {given} has no agent board (no lab or code in {map}, nor a board key naming one)"
         ));
     }
     match owner(&format!("{project}:{id}")) {
