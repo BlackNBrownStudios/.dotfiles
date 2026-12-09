@@ -118,13 +118,14 @@ DISPATCH_CODEX_SESSIONS='$SANDBOX/worker/codex/sessions' DISPATCH_HARNESSES='$HA
 }
 
 # claude_end_item <session> <transcript line>... -- a plain claude item on a gone session with no PR, its transcript where
-# fleet-dispatch reads it (CLAUDE_PROJECTS), and a model-lane run for it. claude is the baseline, so the map names no classifier for it.
+# fleet-dispatch reads it (CLAUDE_PROJECTS), and a model-lane run for it. Its map's claude entry states only a ready, as the real
+# one does (ar-6693), so the classifier comes from claude's profile.
 claude_end_item() {
   local d="$HOME/.claude-x/projects/-game"
   mkdir -p "$d"
   CLAUDE_PROJECTS="$HOME/.claude*/projects"
   printf '%s\n' "${@:2}" > "$d/$1.jsonl"
-  jq -n '{harnesses: {}}' > "$SANDBOX/harnesses.json"
+  jq -n '{harnesses: {claude: {ready: {signal: "pane-text", text: {bypassPermissions: "bypass permissions on"}}}}}' > "$SANDBOX/harnesses.json"
   HARNESSES="$SANDBOX/harnesses.json"
   stub model-lane 'echo "model-lane $*" >> "$NOTES_FIXTURE/calls.log"'
   project game beta "$SANDBOX/repos/game"
