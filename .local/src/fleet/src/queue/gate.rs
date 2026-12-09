@@ -226,12 +226,12 @@ fn after_id(t: &str) -> Option<&str> {
 fn granted(w: &World, res: &str, names: &[&str]) -> BTreeSet<String> {
     let mut args = vec!["check", res, "--no-caller", "--for"];
     args.extend(names);
-    let Ok(out) = Command::new(&w.hold_bin)
-        .args(&args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .output()
-    else {
+    let Ok(out) = crate::output(
+        Command::new(&w.hold_bin)
+            .args(&args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null()),
+    ) else {
         return BTreeSet::new();
     };
     String::from_utf8_lossy(&out.stderr)

@@ -11,6 +11,25 @@ pub mod hash;
 pub mod json;
 pub mod queue;
 
+/// How many times `output` re-spawns a program whose exec failed with ETXTBSY.
+const BUSY_TRIES: u32 = 100; // mechanism: the window is one fork-to-exec of another thread
+
+/// `cmd.output()`, re-spawned while the exec fails with ETXTBSY: a thread that forked while the
+/// program was open for writing (a test's stub, a tool being reinstalled) holds it busy until its
+/// child execs, an event no API reports (the race notes-cli's tests retry the same way).
+pub(crate) fn output(cmd: &mut std::process::Command) -> std::io::Result<std::process::Output> {
+    let mut n = 1;
+    loop {
+        match cmd.output() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && n < BUSY_TRIES => {
+                n += 1;
+                std::thread::yield_now();
+            }
+            r => return r,
+        }
+    }
+}
+
 pub mod front {
     use std::path::{Path, PathBuf};
 
