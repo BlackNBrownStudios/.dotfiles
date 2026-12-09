@@ -436,12 +436,12 @@ WORKTREE_GC_LOG="${WORKTREE_GC_LOG:-$(store_dir telemetry)/worktree-gc.jsonl}" |
 : "${WORKTREE_GC_STALE_H:=48}"                                   # a last row older than this reads ?, a dead runner is not a flat count
 CLAUDE_STARTUP_LOG="${CLAUDE_STARTUP_LOG:-$(store_dir telemetry)/claude-startup.jsonl}" || exit 2   # one row per SessionStart (startup-telemetry.sh)
 : "${BENCH_CALLS:=${AGENTCTL_CALLS:-${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/calls.jsonl}}"   # one row per agent call (agent-run lib/calls.sh)
-: "${BENCH_CLASSES:=${DISPATCH_CLASSES:-$HOME/.config/fleet-dispatch/classes.json}}"   # the file fleet-dispatch reads; its idle_pool.pools: the pools pool_busy_share reads (pool_kpi)
+: "${BENCH_CLASSES:=${DISPATCH_CLASSES:-$HOME/.config/fleet-dispatch/classes.json}}"   # the file fleet-dispatch reads; its idle_pool.pools: the pools pool_busy_share reads (pool_reads)
 BENCH_TOKENS_DIR="${BENCH_TOKENS_DIR:-$(store_dir token-usage)}" || exit 2  # the nightly token-usage snapshots: the token KPIs' days
 : "${BENCH_WEEK_CMD:=day-log week --line}"         # the newest stored week: what moved, against the week before
 : "${BENCH_COMMS_CMD:=comms-lint}"                 # the newest nightly comms snapshot: `line` and `kpi --json`
 : "${BENCH_JUDGE_CMD:=judge-eval}"                 # the judge lanes scored against their ground truth: `kpi --json`
-: "${BENCH_OWNERS_CMD:=fact-owners}"               # the Owners table's counts: `count --json` is {owner_debt, unowned}, the one place they are worked out (owners_kpi)
+: "${BENCH_OWNERS_CMD:=fact-owners}"               # the Owners table's counts: `count --json` is {owner_debt, unowned}, the one place they are worked out (kpi_live)
 : "${WAKE_CALLS_TARGET:=2}"          # calls a passing background-task wake should take: read the verdict, nothing else
 : "${BENCH_PROJECT_MAP:=$(project_map_file)}"
 : "${BENCH_FORECAST_HORIZON_H:=48}"   # a baseline still open this long is scored as a lower bound
@@ -1072,105 +1072,6 @@ KPI_OWNERS="owner_debt unowned"
 KPI_CHURN="churn_merges_per_day churn_filed_per_closed churn_reopens_per_day churn_followups_per_pr"
 # Each scored runner's runner_score_<name> is judge-eval's too, listed from its output and the
 # thresholds rather than here: the runner confs' SCORE= is the one list of lanes.
-
-STARTUP_JQ='def starts: map(select(.source == "startup" and (.ready_ms | numbers)));'
-
-# Items in, with $sessions (the state document's rows), $etas (a cell per target) and $since:
-# the requests. An item finds its live session row by the Claude session ids its `sessions:`
-# lists (the ledger join), never by window name: the newest such row when it has several.
-# A request is an urgent item from the human or the shepherd; `<prefix>-pN` items
-# linked by after: are one request, and n of m reads their phase numbers, so a plan queued from
-# phase 3 says 3 of 6. The shepherd's own intake leads, each group in queue order: sorted by source
-# alone a morning of human-queued items would bury the ask, and newest first would let the next ask
-# bury it (ci-cleanup fell to third within the hour).
-REQUESTS_JQ='
-def prefix: sub("-p[0-9]+$"; "");
-def pnum: (capture("-p(?<n>[0-9]+)$").n | tonumber) // null;
-def asked: .priority == "urgent" and (.from == "human" or .from == "shepherd");
-def live: .state != "done";
-def open: any(.[]; live and asked);
-def afters: .after // "" | split(" ") | map(select(. != ""));
-def keyed: . as $all | map(. as $i | ($i.slug | prefix) as $p
-  | . + {key: (if any($all[]; . as $o | (($i | afters | index([$o.slug])) != null or ($o | afters | index([$i.slug])) != null)
-                 and ($o.slug | prefix) == $p)
-               then $p else $i.slug end)});
-def session_row($c): ($c.sessions // "" | split(" ") | map(select(. != ""))) as $ids
-  | [$sessions[0][] | select(.session_id as $s | $ids | index($s))] | last;
-def active_row: sort_by(.slug | pnum // 0) as $c
-  | ($c | map(select(live)) | sort_by(.state == "queued") | first) as $cur
-  | session_row($cur) as $s
-  | ([$c[].slug | pnum] + [$c[] | (.phases // "") | split(" ")[] | tonumber?] | max) as $m
-  | {request: $c[0].key, slugs: ($c | map(.slug)), project: $cur.project, from: $cur.from,
-     queued: $cur.queued, slug: $cur.slug, n: ($cur.slug | pnum), m: $m, state: $cur.state,
-     session: $cur.session, bucket: $s.bucket,
-     pr: (if $s.pr_state == "OPEN" then $s.pr else null end), ci: (if $s.pr_state == "OPEN" then $s.ci else null end),
-     eta: (if $s == null then null else $etas[0][$s.target] end),
-     waits: (if $cur.state == "queued" then $cur.hold // "a dispatch slot"
-             elif $s != null and $s.bucket != "WORKING" then $s.reason | sub("^waiting on "; "") else null end),
-     report: ([$c[].report // empty] | last)};
-def finished_row: sort_by(.finished) as $c
-  | {request: $c[0].key, slugs: ($c | map(.slug)), project: $c[0].project, from: $c[0].from,
-     finished: $c[-1].finished,
-     outcome: (($c | map(.status // "unknown" | select(. != "ok")) | first) // "ok"),
-     prs: ($c | map(.pr // empty)), report: ([$c[].report // empty] | last)};
-group_by(.slug) | map(sort_by(live, .finished) | last) | keyed | group_by(.key)
-| {since: $since,
-   active: (map(select(open) | active_row)
-            | sort_by(.from != "shepherd", .queued)),
-   finished: (map(select(open | not) | map(select(.state == "done" and asked
-                and (.finished // "1970-01-01T00:00:00Z" | fromdateiso8601) >= $since))
-                | select(length > 0) | finished_row) | sort_by(.finished) | reverse)}
-'
-
-# The rows as the block that heads a summary. Every fact it cannot read stays out of its row.
-REQUESTS_TEXT_JQ='
-def cell($label; $v): if $v == null then empty else "\($label)\($v)" end;
-"## Your requests", "",
-(if (.active | length) == 0 then "No urgent request is active."
- else .active[] | "- " + ([.request,
-     (if .n == null then empty else "\(.n) of \(.m)" end),
-     (.state + (if .bucket == null then "" else "/\(.bucket)" end)),
-     cell(""; .session),
-     (if .pr == null then "no open PR" else "PR #\(.pr) CI \(.ci // "not read")" end),
-     (if .eta == null then "no ETA" else "ETA \(.eta)" end),
-     cell("waits on: "; .waits), cell("report: "; .report)] | join(", ")) end),
-"", "Finished since \(.since | hm):",
-(if (.finished | length) == 0 then "- nothing"
- else .finished[] | "- " + ([.request, .outcome,
-     (if (.prs | length) == 0 then "no PR" else (.prs | map("#\(.)") | join(" ")) end),
-     (.finished | fromdateiso8601 | hm), cell("report: "; .report)] | join(", ")) end)
-'
-
-# CHURN_JQ: the runtime churn KPIs as jq, one bucket a local day. churn_rows builds {began, merges_known, days: {<date>: {merges, filed,
-# closed, dropped, reopened, followups}}} from the ingest events (inflow_events) and the merge dates; churn_kpis reads the $d complete days
-# before the day of $at (a rate is never read from a part day), clipped to the record's first day.
-# filed: a row's first added or filed event, counted once; followups: those no runner or hand wrote, a session's own (its 8-hex id is the writer
-# and no origin); closed: done, or settled with a PR; dropped: dropped or dup, kept apart so one board cut never reads as work closed.
-CHURN_JQ='
-def churn_rows($merges):
-  . as $ev
-  | ([$ev[] | select(.action == "added" or .action == "filed")] | group_by(.id) | map(min_by(.ts))) as $arr
-  | ([($arr[] | {d: .ts[0:10], k: "filed"}),
-      ($arr[] | select((.origin == null or .origin == "") and ((.by // "") | test("^[0-9a-f]{8}$"))) | {d: .ts[0:10], k: "followups"}),
-      ($ev[] | select(.action == "done" or (.action == "settled" and (.pr // "") != "")) | {d: .ts[0:10], k: "closed"}),
-      ($ev[] | select(.action == "dropped" or .action == "dup") | {d: .ts[0:10], k: "dropped"}),
-      ($ev[] | select(.action == "reopened") | {d: .ts[0:10], k: "reopened"}),
-      (($merges // [])[] | {d: ., k: "merges"})]
-     | group_by(.d) | map({key: .[0].d, value: (group_by(.k) | map({key: .[0].k, value: length}) | from_entries)}) | from_entries) as $days
-  | {began: ([$ev[].ts[0:10]] | min // ""), merges_known: ($merges != null), days: $days};
-def churn_dates($at; $d):
-  ($at | strflocaltime("%Y-%m-%d") + "T12:00:00Z" | fromdateiso8601) as $noon
-  | [range(1; $d + 1) | ($noon - . * 86400) | strftime("%Y-%m-%d")];
-def churn_kpis($ch; $at; $d):
-  if $ch == null then {churn_merges_per_day: null, churn_filed_per_closed: null, churn_reopens_per_day: null, churn_followups_per_pr: null}
-  else (churn_dates($at; $d) | map(select(. >= $ch.began))) as $ds
-    | ($ds | length) as $n
-    | def sum($k): [$ds[] | ($ch.days[.] // {})[$k] // 0] | add // 0;
-      {churn_merges_per_day: (if $ch.merges_known and $n > 0 then (sum("merges") / $n * 1000 | round / 1000) else null end),
-       churn_filed_per_closed: ratio(sum("filed"); sum("closed")),
-       churn_reopens_per_day: (if $n > 0 then (sum("reopened") / $n * 1000 | round / 1000) else null end),
-       churn_followups_per_pr: (if $ch.merges_known then ratio(sum("followups"); sum("merges")) else null end)}
-  end;'
 
 # --- improve: one KPI past its threshold at a time, each with a check written before the work ---
 # effect.jsonl holds two kinds of line. A claim, {type: "claim", at, kpi, subject, from, bound,

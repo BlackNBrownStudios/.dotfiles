@@ -124,8 +124,9 @@ pub fn local_epoch(stamp: &str) -> Option<i64> {
     (t != -1).then_some(t)
 }
 
-/// Days from 1970-01-01 to the civil date (Howard Hinnant's days_from_civil).
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+/// Days from 1970-01-01 to the civil date (Howard Hinnant's days_from_civil); a day past its month's
+/// end carries into the next, as timegm does.
+pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let era = y.div_euclid(400);
     let yoe = y - era * 400;
@@ -297,6 +298,20 @@ pub fn local_iso_week(t: i64) -> String {
     format!("{y}w{w:02}")
 }
 
+/// jq's `ep` on a string (fleet-bench's JQ_LIB, a queue or gh time): the first `.digits` cut, then
+/// `fromdateiso8601`. `None` where that fails, and for the two seconds before the epoch.
+pub fn jq_epoch(s: &str) -> Option<i64> {
+    let mut b = s.as_bytes().to_vec();
+    let dot = (0..b.len()).find(|&i| b[i] == b'.' && b.get(i + 1).is_some_and(u8::is_ascii_digit));
+    if let Some(i) = dot {
+        let end = (i + 1..b.len())
+            .find(|&j| !b[j].is_ascii_digit())
+            .unwrap_or(b.len());
+        b.drain(i..end);
+    }
+    from_utc_iso(&String::from_utf8_lossy(&b)).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -373,6 +388,28 @@ mod tests {
     }
 
     #[test]
+    fn local_hm_names_the_weekday_and_the_minute() {
+        // seven noons in a row name the seven weekdays in order, in any zone
+        let days: Vec<String> = (0..7)
+            .map(|d| local_hm(1_796_731_200 + d * 86_400))
+            .collect();
+        let names: Vec<&str> = days.iter().map(|s| &s[..3]).collect();
+        let at = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+            .iter()
+            .position(|d| *d == names[0])
+            .unwrap();
+        for (k, n) in names.iter().enumerate() {
+            assert_eq!(
+                *n,
+                ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][(at + k) % 7]
+            );
+        }
+        assert!(days
+            .iter()
+            .all(|s| s.len() == 9 && &s[3..4] == " " && &s[6..7] == ":"));
+    }
+
+    #[test]
     fn days_count_as_timegm_does() {
         assert_eq!(day_num("1970-01-01"), Some(0));
         assert_eq!(day_num("2000-03-01"), Some(11_017));
@@ -424,6 +461,32 @@ mod tests {
             "soon",
         ] {
             assert_eq!(stamp_epoch(s), None, "{s}");
+        }
+    }
+
+    #[test]
+    fn jq_epoch_reads_what_jq_ep_reads() {
+        for (s, want) in [
+            ("1970-01-01T00:00:00Z", Some(0)),
+            ("2026-12-08T14:52:07Z", Some(1_796_741_527)),
+            ("2026-12-08T14:52:07.123Z", Some(1_796_741_527)),
+            ("2026-1-8T1:2:3Z", Some(1_767_834_123)),
+            (" 2026-12-08T14:52:07Z x", Some(1_796_741_527)),
+            ("2026-02-31T00:00:00Z", Some(1_772_496_000)),
+            ("2026-04-4T00:00:00Z", Some(1_775_260_800)),
+            ("2026-04-40T00:00:00Z", None),
+            ("1969-12-31T23:59:59Z", None),
+            ("1969-12-31T23:59:58Z", None),
+            ("+2026-12-08T14:52:07Z", None),
+            ("20260-12-08T14:52:07Z", None),
+            ("2026-12-08T14:52:07z", None),
+            ("2026-12-08T14:52:07+00:00", None),
+            ("2026-12-08T14:52:07 Z", None),
+            ("2026-12-08T14:52:07Zx", None),
+            ("2026-12-08T14:52:07.5.5Z", None),
+            ("", None),
+        ] {
+            assert_eq!(jq_epoch(s), want, "{s:?}");
         }
     }
 }
