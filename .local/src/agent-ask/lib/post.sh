@@ -11,6 +11,7 @@
 human_work_options() {
   local floor opts
   floor="$(human_cancel "$1")" || return 0
+  drop_evidence_refusal "$1" "$floor" || return 2
   opts="$(field "$1" options)"
   grep -qiE '(^|\|)(cancel|drop)(\||$)' <<<"$opts" && return 0
   case "$opts" in
@@ -23,6 +24,29 @@ human_work_options() {
       echo "agent-ask post: the ask could take $floor off the queue, work the human asked for, and agent-queue cancels or drops it only on a drop or cancel answer: post it again with --options 'drop=<what dropping does>|keep=<what keeping does>'" >&2
       return 2 ;;
   esac
+}
+
+# drop_evidence_refusal <file> <hits>: an approval to drop a duplicate or already-done item of the human's is no question: agent-queue
+# drop --dup-of <live twin> | --done-by <merged PR> checks that evidence and closes it (ar-8459: 14 of 43 approvals in 7 days). Refuses
+# the post (rc 1, the ask file removed) when the QUESTION says duplicate or done and `agent-queue drop-evidence` finds a live twin or
+# merged PR in the ask's words for a hit; an ask whose question has no such wording, or that has no evidence, posts as before.
+drop_evidence_refusal() {
+  local text h ev k
+  grep -qiE "$AGENT_ASK_DROP_EVIDENCE_WORDS" <<<"$(field "$1" question)" || return 0
+  text="$(for k in question context option_notes recommend_why; do field "$1" "$k"; done)"
+  while IFS= read -r h; do
+    [[ "$h" =~ ^[A-Za-z0-9._+-]+$ ]] || continue
+    ev="$($AGENT_ASK_QUEUE_CMD drop-evidence "$h" --text "$text" 2>/dev/null | awk 'NR == 1')" || true
+    [ -n "$ev" ] || continue
+    rm -f -- "$1"
+    case "$ev" in
+      dup-of\ *) ev="--dup-of ${ev#dup-of }" ;;
+      *) ev="--done-by ${ev#done-by }" ;;
+    esac
+    echo "agent-ask post: $h has evidence it needs no run, so there is nothing to approve: agent-queue drop $h $ev --why \"<what is the same>\" closes it, and its board row with it. If it is not that work, say so in the question" >&2
+    return 1
+  done < <(tr ',' '\n' <<<"$2" | sed 's/^ *//')
+  return 0
 }
 
 # undefined_terms <context> <text...>: the session-jargon terms in the text that the context never

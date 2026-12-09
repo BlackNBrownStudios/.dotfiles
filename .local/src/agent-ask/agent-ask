@@ -257,6 +257,8 @@ ASK_SELF=${BASH_SOURCE[0]}   # this script's own path, to run it again (judge); 
 # jq: a dollar amount to the cent ("$0.08"), for the card's telemetry line and trace's call line.
 JQ_MONEY='def money: (. * 100 | round) as $c | "$\($c / 100 | floor).\($c % 100 | tostring | if length < 2 then "0" + . else . end)";'
 : "${AGENT_ASK_QUESTION_MAX:=150}"
+# The words that make an approval a question about a duplicate or already-done item (drop_evidence_refusal, post).
+: "${AGENT_ASK_DROP_EVIDENCE_WORDS:=duplicate|dup of|already (done|landed|merged|shipped|built)|done by|landed by}"
 : "${AGENT_ASK_JUDGE_CMD:=agentctl-run --agent ask-judge}"
 # The guard on post's foreground judge call (seconds); past it the ask stays with the human.
 : "${AGENT_ASK_JUDGE_TIMEOUT:=30}"
