@@ -21,7 +21,6 @@ agent-queue	header_del	.local/src/agent-queue/lib/core.sh
 agent-queue	project_resolve	.local/src/agent-queue/lib/core.sh
 agent-queue	project_of_cwd	.local/src/agent-queue/lib/core.sh
 agent-queue	aq_project_board	.local/src/agent-queue/lib/core.sh
-agent-queue	bare_words	.local/src/agent-queue/lib/core.sh
 agent-queue	mark_row	.local/src/agent-queue/lib/core.sh
 agent-queue	word_list	.local/src/agent-queue/lib/core.sh
 agent-queue	store_hook	.local/src/agent-queue/lib/core.sh
@@ -105,7 +104,6 @@ agent-queue	rbw_listing	.local/src/agent-queue/lib/glue.sh
 agent-queue	finished_ok	.local/src/agent-queue/lib/add.sh
 agent-queue	row_last_done	.local/src/agent-queue/lib/add.sh
 agent-queue	row_reopened	.local/src/agent-queue/lib/add.sh
-agent-queue	interrupt_tag	.local/src/agent-queue/lib/add.sh
 agent-queue	row_prios	.local/src/agent-queue/lib/add.sh
 agent-queue	row_prio_write	.local/src/agent-queue/lib/add.sh
 agent-queue	project_credit	.local/src/agent-queue/lib/add.sh
