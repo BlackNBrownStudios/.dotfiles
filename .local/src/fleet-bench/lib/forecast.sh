@@ -80,7 +80,7 @@ queue_slots() {
 
 # progress_pace -> the progress rows that moved a session's (phases_done, phases_total), in file order:
 # the first row of each session and plan, then each row whose pair differs from the one before it. The
-# pace medians (forecast.rs, sample::phase_minutes) and the phases a plan has (ppp) read only those moves, so they read the
+# pace medians (`fleet-bench store forecast` and `eta`: sample.rs phase_minutes) and the phases a plan has (ppp) read only those moves, so they read the
 # 13k rows that carry them, not all 170k (grouping those was 4s of the forecast, ar-1737). awk reads
 # the sampler's own compact jq -c rows by index(), no regex (0.3s; four match() calls were 2.5s), and
 # the plan key is the rest of the row from "plan_file" on, so a row it cannot split is kept whole and
@@ -280,7 +280,7 @@ def unlinked_plans($plans; $PB): map(select((.plan // "") != "") | . as $i
 # every Prefix+p preview move (ar-1140).
 epics_json() {
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads epics_json "$@"; return; }
-  local t="$1" PAR PAR_PIDS pj items plans fc map=/dev/null
+  local t="$1" PAR PAR_PIDS pj items plans fc ac map=/dev/null
   par_open || return 1
   par_go pj epics_read_projects "${2:-}"
   par_go plans epic_plans
@@ -305,12 +305,12 @@ epics_json() {
   plans=$(jq -cs . "$PAR/plans")
   fc=$(<"$PAR/fc")
   [ -r "$BENCH_PROJECT_MAP" ] && map=$BENCH_PROJECT_MAP
+  ac=$(bench_store accuracy --scores <(epic_scores) "${CAL_FLAGS[@]}") || return 1
   # the big inputs go in as files: the projects alone are past the length of one argument
   # bounded: a number, flag or timestamp
   jq -cn --argjson t "$t" --slurpfile pj <(printf '%s\n' "$pj") --slurpfile items <(printf '%s\n' "$items") \
-     --slurpfile plans <(printf '%s\n' "$plans") \
      --slurpfile fc <(printf '%s\n' "${fc:-null}") --slurpfile map "$map" --slurpfile base <(cat "$EPIC_BASELINES" 2>/dev/null) \
-     --slurpfile sc <(epic_scores) --slurpfile ac <(bench_store accuracy --scores <(epic_scores) "${CAL_FLAGS[@]}") \
+     --slurpfile plans <(printf '%s\n' "$plans") --slurpfile sc <(epic_scores) --slurpfile ac <(printf '%s\n' "$ac") \
      "$JQ_LIB$PLAN_ITEMS_JQ$EPICS_JQ"'
     ($map[0] // {}) as $map | $pj[0] as $pj | $items[0] as $items | $plans[0] as $plans | $fc[0] as $fc
     | ($base | group_by([.project, .epic]) | map({key: "\(.[0].project)/\(.[0].epic)",

@@ -1166,6 +1166,7 @@ mod tests {
             "needs --items"
         );
     }
+
     #[test]
     fn a_missing_store_reads_empty_and_a_missing_input_exits_1() {
         let none = ["--progress", "/dev/null", "--estimates", "/no/such"];

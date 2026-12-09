@@ -179,6 +179,8 @@ mod tests {
         assert_eq!(run_args(&f), 0);
         f.splice(9..10, ["--items", np]);
         assert_eq!(run_args(&f), 0, "no queued items");
+        f[14] = "";
+        assert_eq!(run_args(&f), 0, "no slots known reads as one slot");
         f[14] = "x";
         assert_eq!(run_args(&f), 1, "the items block needs a number of slots");
     }

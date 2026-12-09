@@ -301,7 +301,7 @@ fn paces(i: &Input, slow: f64) -> Result<(Value, Value), String> {
         |r| Value::Arr(vec![r.at("session_id").clone(), r.at("plan_file").clone()]),
     );
     let every: Vec<f64> = byp.iter().flat_map(|(_, v)| v.iter().copied()).collect();
-    let acc = sample::accuracy(i.scores, i.cal)?;
+    let acc = sample::factors(i.scores, i.cal)?;
     let idx = sample::accuracy_index(&acc);
     let (minb, def) = (i.pace.basis_min, i.pace.default_min);
     let mut prp = Value::Obj(Vec::new());

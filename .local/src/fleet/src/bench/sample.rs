@@ -143,8 +143,18 @@ pub struct Cal {
 /// The JQ_LIB `accuracy`: scores in, one object per basis kind in kind order: how far its raw
 /// ETAs ran, and the calibration factor a new estimate of that kind gets (null below `min_n`
 /// scores with a ratio). Scores are raw, so the factor is made from raw ratios only. A score
-/// whose error_min is no number fails, where jq would sort it into the median.
+/// whose error_min is no number fails, as jq's fabs did.
 pub fn accuracy(scores: &[Value], cal: &Cal) -> Result<Vec<Value>, String> {
+    accuracy_rows(scores, cal, true)
+}
+
+/// The accuracy rows with their error medians null: all an estimate's factor reads, so a score
+/// with no error_min does not stop the sampler or the forecast.
+pub(crate) fn factors(scores: &[Value], cal: &Cal) -> Result<Vec<Value>, String> {
+    accuracy_rows(scores, cal, false)
+}
+
+fn accuracy_rows(scores: &[Value], cal: &Cal, errors: bool) -> Result<Vec<Value>, String> {
     let mut keyed = Vec::with_capacity(scores.len());
     for s in scores {
         keyed.push((Value::Str(kind(s.at("basis"))?), s));
@@ -164,6 +174,7 @@ pub fn accuracy(scores: &[Value], cal: &Cal) -> Result<Vec<Value>, String> {
                 (n as f64 >= cal.min_n).then(|| mr.map_or(cal.lo, |m| m.max(cal.lo)).min(cal.hi));
             let errs = g
                 .iter()
+                .filter(|_| errors)
                 .map(|(_, s)| {
                     s.at("error_min").as_f64().ok_or_else(|| {
                         format!("error_min {} is no number", s.at("error_min").to_json())
@@ -299,7 +310,7 @@ pub fn estimates(
     e: &[Value],
     s: &[Value],
 ) -> Result<Vec<Value>, String> {
-    let rows = accuracy(s, cal)?;
+    let rows = factors(s, cal)?;
     let acc = accuracy_index(&rows);
     for r in p {
         key(r.at("session_id"))?;
