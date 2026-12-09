@@ -93,7 +93,6 @@ agent-queue	land_step	.local/src/agent-queue/lib/holds.sh
 agent-queue	overflow_row	.local/src/agent-queue/lib/holds.sh
 agent-queue	add_board_hold	.local/src/agent-queue/lib/holds.sh
 agent-queue	story_refused	.local/src/agent-queue/lib/holds.sh
-agent-queue	job_conf_dir	.local/src/agent-queue/lib/holds.sh
 agent-queue	job_check	.local/src/agent-queue/lib/holds.sh
 agent-queue	job_admit	.local/src/agent-queue/lib/holds.sh
 agent-queue	job_keep_gates	.local/src/agent-queue/lib/holds.sh
@@ -172,11 +171,11 @@ agent-queue	cmd_human_work	.local/src/agent-queue/lib/list.sh
 agent-queue	cmd_stats	.local/src/agent-queue/lib/list.sh
 agent-queue	cmd_admission	.local/src/agent-queue/lib/list.sh
 agent-queue	move_to	.local/src/agent-queue/lib/core.sh
-agent-queue	add_writes_work	.local/src/agent-queue/lib/core.sh
-agent-queue	work_machine_guard	.local/src/agent-queue/lib/core.sh
-agent-queue	client_guard	.local/src/agent-queue/lib/core.sh
-agent-queue	client_refuse	.local/src/agent-queue/lib/core.sh
-agent-queue	client_set_guard	.local/src/agent-queue/lib/core.sh
+agent-queue	add_writes_work	.local/src/agent-queue/lib/add.sh
+agent-queue	work_machine_guard	.local/src/agent-queue/lib/add.sh
+agent-queue	client_guard	.local/src/agent-queue/lib/add.sh
+agent-queue	client_refuse	.local/src/agent-queue/lib/add.sh
+agent-queue	client_set_guard	.local/src/agent-queue/lib/set.sh
 agent-queue	cmd_claim	.local/src/agent-queue/lib/move.sh
 agent-queue	set_hand_host	.local/src/agent-queue/lib/move.sh
 agent-queue	watch_close_check	.local/src/agent-queue/lib/move.sh

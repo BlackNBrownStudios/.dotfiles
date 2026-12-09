@@ -221,12 +221,14 @@ dispatch_held() { gate_store dispatch-held "$1"; }
 
 # --- Intake admission (src/queue/admit.rs, its ops admitops.rs) ---------------------------------------
 
-# admit_run <op> <arg>... -- an admission op with the hold world. Exit 0 is done and 1 the op's own no, each
-# returned; AQ_EX_HELD and AQ_EX_GATED end the add with that exit; any other exit is a refusal the op printed
-# (`agent-queue: <why>`), which stops the whole command as `die` did.
+# admit_run [hold_run] <op> <arg>... -- an admission op; one that reads the hold world (land-step) is named after hold_run.
+# Exit 0 is done and 1 the op's own no, each returned; AQ_EX_HELD and AQ_EX_GATED end the add with that exit; any
+# other exit is a refusal the op printed (`agent-queue: <why>`), which stops the whole command as `die` did. Each
+# wrapper below returns in bash first when its op has nothing to decide, so a plain add starts no op.
 admit_run() {
-  local rc=0
-  hold_run "$@" || rc=$?
+  local rc=0 run=aq_store
+  [ "$1" != hold_run ] || { run=hold_run; shift; }
+  "$run" "$@" || rc=$?
   case "$rc" in
     0 | 1) return "$rc" ;;
     "$AQ_EX_HELD" | "$AQ_EX_GATED") exit "$rc" ;;
@@ -245,6 +247,15 @@ admission_log() {
     --from "$1" --project "$2" --slug "$3" --title "$4" --why "$5"
 }
 
+# running_from -> the `from` of a --running record that names no --from or --want: a session's record of its own
+# work is the session's, item:<slug> in a queue item's session, and `from: human` stays for what the human typed
+# (a terminal add, --want, the hub's Add) (ar-4154).
+running_from() {
+  if [ -n "$(caller_item)" ]; then echo "item:$(caller_item)"
+  elif [ -n "$(caller_session)" ]; then echo session
+  else echo human; fi
+}
+
 # Only the board fills the queue (the human, 2026-11-18, after three filers' 225 `night` items took the
 # runnable count from 205 to 362 when the night window opened): dispatch's pull (kind dispatch: fleet-dispatch's
 # promote, trainee and epic-verify adds), agent-land's merge-owed steps (kind land, ar-5865), a session's own
@@ -256,15 +267,6 @@ admission_log() {
 # agent's or a filer's, is filed on the board instead and exits AQ_EX_HELD (add_board_hold).
 # Provisional (rules.jsonl, anchor "Only the board fills the queue"): hand sessions add straight in;
 # the human, 2026-11-19, made their want start at add there (start_at_add).
-# running_from -> the `from` of a --running record that names no --from or --want: a session's record of its own
-# work is the session's, item:<slug> in a queue item's session, and `from: human` stays for what the human typed
-# (a terminal add, --want, the hub's Add) (ar-4154).
-running_from() {
-  if [ -n "$(caller_item)" ]; then echo "item:$(caller_item)"
-  elif [ -n "$(caller_session)" ]; then echo session
-  else echo human; fi
-}
-
 # pull_ok <running> <from> <from_given> -> true when this add may go into the queue at all: one of the
 # signals below holds, and its row of admission.json is active (src/queue/admission.rs pull_ok). The signals
 # are caller identity, which is bash (lib/caller.sh).
@@ -286,7 +288,10 @@ pull_ok() {
 # files the landing of PRs that are still open (admit.rs land_step). cmd_add reads it once into under_way, which
 # pull_ok and story_owed pass: with intake closed, 20 such steps went to the board and notes refused each
 # (2026-12-05, ar-7743). An unread PR state (gh down) is not OPEN, so the add fails closed to the board.
-land_step() { admit_run land-step --item "$(caller_item)" --title "$1" --line "$2" --pr "$3"; }
+land_step() {
+  [ -n "$(caller_item)" ] && [[ "$1" =~ ^[Ll]and([^A-Za-z]|$) ]] || return 1
+  admit_run hold_run land-step --item "$(caller_item)" --title "$1" --line "$2" --pr "$3"
+}
 
 # overflow_row <project> <title> <priority> <epic> <want> <task> <gates> <name> [<tags>] -- an add the queue does
 # not take leaves its board row un-started, ranked as filed (`#requested` first) with the whole task under
@@ -314,22 +319,20 @@ add_board_hold() {
   exit "$AQ_EX_HELD"
 }
 
-# story_refused <story> <slug> <project>: an add whose own story row was refused queues nothing and exits
+# story_refused <story> <slug>: an add whose own story row was refused queues nothing and exits
 # AQ_EX_GATED for the daily cap or a gate (file_story's `gated`).
-story_refused() { admit_run story-refused --story "$1" --slug "$2"; }
-
-# job_conf_dir -> where the agentctl runner confs a --mode job command names live.
-job_conf_dir() { printf '%s' "${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}"; }
+story_refused() { [ "$1" != gated ] || admit_run story-refused --story "$1" --slug "$2"; }
 
 # job_check <run> <running> -- a --mode job add's command is one agentctl runner and its arguments; dies on one
-# a job item cannot run (admit.rs job_check). add and `set run=` check.
-job_check() { admit_run job-check --run "$1" --running "$2" --conf-dir "$(job_conf_dir)"; }
+# a job item cannot run (admit.rs job_check, the runner confs in AGENTCTL_CONF_DIR). add and `set run=` check.
+job_check() { admit_run job-check --run "$1" --running "$2"; }
 
 # job_admit <mode> <run> <running> -- the --mode and --run of an add must agree (die). A job item's own words are its
 # command, so it needs no task beside it: sets the caller's `text` when it has none.
 job_admit() {
   local t
-  t="$(admit_run job-admit --mode "$1" --run "$2" --running "$3" --text "${text:-}" --conf-dir "$(job_conf_dir)")" || exit 1
+  case "$1" in oneshot | plan) [ -n "$2" ] || return 0 ;; esac   # the usual add: nothing to agree
+  t="$(admit_run job-admit --mode "$1" --run "$2" --running "$3" --text "${text:-}")" || exit 1
   [ -z "$t" ] || text="$t"
 }
 
@@ -337,7 +340,8 @@ job_admit() {
 # --run. It goes in only from a caller pull_ok takes, and waits on queue items, not a board row (admit.rs).
 job_keep_gates() {
   local pulled=0
-  [ "$1" != job ] || ! pull_ok "$2" "$3" "$4" || pulled=1
+  [ "$1" = job ] || return 0
+  ! pull_ok "$2" "$3" "$4" || pulled=1
   admit_run job-keep-gates --mode "$1" --pulled "$pulled" --after-rows "${AFTER_ROWS:-}"
 }
 
@@ -347,13 +351,12 @@ job_keep_gates() {
 # row's code names, else <project>'s, with that board's notes profile (ar-7240, one door from board to queue).
 row_door() {
   local p board='' prof=''
-  if [ -n "$1" ] && [ -z "$2" ]; then   # a --running link names no promote: nothing to look up
-    p="$(project_of_code "${1%-*}")"
-    IFS=$'\t' read -r board prof _ < <(aq_project_board "${p:-$3}")
-  fi
+  [ -n "$1" ] && [ -z "$2" ] || return 0   # no row, or a --running link: no promote to name
+  p="$(project_of_code "${1%-*}")"
+  IFS=$'\t' read -r board prof _ < <(aq_project_board "${p:-$3}")
   admit_run row-door --row "$1" --running "$2" --board "${board:-$3}" --profile "$prof"
 }
 
 # row_guard <row> <epic and want> <from> -- --row links a row already filed, so it shapes no new story and is no
 # board pull (admit.rs row_guard).
-row_guard() { admit_run row-guard --row "$1" --shaped "$2" --from "$3"; }
+row_guard() { [ -z "$1" ] || admit_run row-guard --row "$1" --shaped "$2" --from "$3"; }

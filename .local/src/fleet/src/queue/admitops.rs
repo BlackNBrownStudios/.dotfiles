@@ -1,21 +1,22 @@
 //! The store ops of intake admission (admit.rs): what the bash wrappers in lib/holds.sh call. Each
-//! takes its values as flags (a title or a command may start with `-`), beside the hold world the
-//! wrapper passes (`cli::HOLD_WORLD`).
+//! takes its values as flags (a title or a command may start with `-`); land-step also reads the hold
+//! world its wrapper passes (`cli::HOLD_WORLD`).
 //!
 //! Exit: 0 done (the answer on stdout); 1 the op's own no; admit::EX_HELD and admit::EX_GATED an add
 //! the queue does not take; 64 a call or a refusal the op prints as `agent-queue: <why>`.
 
-use super::admit::{self, BoardHold, Said};
-use super::cli::{hold_world, EX_NO, HOLD_WORLD};
+use super::admit::{self, Said};
+use super::cli::{hold_world, only_world, EX_NO};
 use super::{hold, writers};
 use crate::call::Call;
 use crate::clock;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-/// The admission ops, each with the flags it reads beyond the hold world.
-const OPS: [(&str, &[&str]); 11] = [
+/// The admission ops: each with whether it reads the hold world, and its own flags.
+const OPS: [(&str, bool, &[&str]); 11] = [
     (
         "admission-log",
+        false,
         &[
             "--days",
             "--log",
@@ -26,23 +27,38 @@ const OPS: [(&str, &[&str]); 11] = [
             "--why",
         ],
     ),
-    ("admission", &["--days", "--log", "--runnable", "--json"]),
-    ("land-step", &["--item", "--title", "--line", "--pr"]),
-    ("job-check", &["--run", "--running", "--conf-dir"]),
+    (
+        "admission",
+        false,
+        &["--days", "--log", "--runnable", "--json"],
+    ),
+    ("land-step", true, &["--item", "--title", "--line", "--pr"]),
+    ("job-check", false, &["--run", "--running"]),
     (
         "job-admit",
-        &["--mode", "--run", "--running", "--text", "--conf-dir"],
+        false,
+        &["--mode", "--run", "--running", "--text"],
     ),
-    ("job-keep-gates", &["--mode", "--pulled", "--after-rows"]),
-    ("row-guard", &["--row", "--shaped", "--from"]),
-    ("row-door", &["--row", "--running", "--board", "--profile"]),
-    ("story-refused", &["--story", "--slug"]),
+    (
+        "job-keep-gates",
+        false,
+        &["--mode", "--pulled", "--after-rows"],
+    ),
+    ("row-guard", false, &["--row", "--shaped", "--from"]),
+    (
+        "row-door",
+        false,
+        &["--row", "--running", "--board", "--profile"],
+    ),
+    ("story-refused", false, &["--story", "--slug"]),
     (
         "overflow-say",
+        false,
         &["--kept", "--project", "--name", "--gates"],
     ),
     (
         "board-hold",
+        false,
         &["--row", "--from", "--slug", "--gates", "--board", "--lab"],
     ),
 ];
@@ -132,18 +148,22 @@ fn op_land_step(c: &Call) -> Result<i32, String> {
     Ok(i32::from(!step))
 }
 
-fn op_job_admit(c: &Call) -> Result<i32, String> {
-    let dir = Path::new(c.need("--conf-dir")?);
-    if c.op == "job-check" {
-        admit::job_check(v(c, "--run"), v(c, "--running"), dir)?;
-        return Ok(0);
+/// Where the agentctl runner confs live: AGENTCTL_CONF_DIR, else the stowed ones.
+fn conf_dir() -> PathBuf {
+    match std::env::var_os("AGENTCTL_CONF_DIR") {
+        Some(d) if !d.is_empty() => d.into(),
+        _ => PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+            .join(".config/agentctl/agents"),
     }
+}
+
+fn op_job_admit(c: &Call) -> Result<i32, String> {
     let text = admit::job_admit(
         v(c, "--mode"),
         v(c, "--run"),
         v(c, "--running"),
         v(c, "--text"),
-        dir,
+        &conf_dir(),
     )?;
     if let Some(t) = text {
         println!("{t}");
@@ -166,15 +186,7 @@ fn op_board_hold(c: &Call) -> Result<i32, String> {
             Err(hint)
         }
     };
-    match admit::board_hold(row, v(c, "--from"), v(c, "--slug"), v(c, "--gates"), gate) {
-        BoardHold::Held(s) => Ok(say(&s)),
-        BoardHold::File(err) => Ok(say(&Said {
-            err,
-            out: None,
-            rc: 0,
-        })),
-        BoardHold::Refused(why) => Err(why),
-    }
+    admit::board_hold(row, v(c, "--from"), v(c, "--slug"), v(c, "--gates"), gate).map(|s| say(&s))
 }
 
 /// A refusal message with its exit, or 0 when there is none.
@@ -185,24 +197,23 @@ fn refuse(msg: Option<String>, rc: i32) -> i32 {
     })
 }
 
-/// Whether `op` is one of these.
-pub fn handles(op: &str) -> bool {
-    OPS.iter().any(|(o, _)| *o == op)
-}
-
 /// The op `c` names, none when it is not an admission op.
 pub fn op(c: &Call) -> Option<Result<i32, String>> {
-    let (_, own) = OPS.iter().find(|(o, _)| *o == c.op)?;
-    let mut all: Vec<&str> = HOLD_WORLD.to_vec();
-    all.extend(*own);
-    if let Err(e) = c.only(&all) {
+    let (_, world, own) = OPS.iter().find(|(o, _, _)| *o == c.op)?;
+    let flags = if *world {
+        only_world(c, own)
+    } else {
+        c.only(own)
+    };
+    if let Err(e) = flags {
         return Some(Err(e));
     }
     Some(match c.op.as_str() {
         "admission-log" => op_admission_log(c),
         "admission" => op_admission(c),
         "land-step" => op_land_step(c),
-        "job-check" | "job-admit" => op_job_admit(c),
+        "job-check" => admit::job_check(v(c, "--run"), v(c, "--running"), &conf_dir()).map(|()| 0),
+        "job-admit" => op_job_admit(c),
         "job-keep-gates" => admit::job_keep_gates(
             v(c, "--mode"),
             v(c, "--pulled") == "1",

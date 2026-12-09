@@ -18,14 +18,11 @@ pub const BOARD_ONLY: &str = "agent-queue: only the board fills the queue: an ag
 /// The held-days window from its setting (AGENT_QUEUE_HELD_DAYS, else queue.AQ_HELD_DAYS): a whole
 /// number above 0. Err carries why, empty when the setting is unset.
 pub fn held_days(raw: &str) -> Result<i64, String> {
-    let ok = raw
-        .bytes()
-        .next()
-        .is_some_and(|b| (b'1'..=b'9').contains(&b))
-        && raw.bytes().all(|b| b.is_ascii_digit());
-    match raw.parse::<i64>() {
-        Ok(d) if ok => Ok(d),
-        _ if raw.is_empty() => Err(String::new()),
+    if raw.is_empty() {
+        return Err(String::new());
+    }
+    match super::cli::whole(raw).and_then(|d| i64::try_from(d).ok()) {
+        Some(d) if !raw.starts_with('0') => Ok(d),
         _ => Err(format!("agent-queue: the held-days window '{raw}' is not a whole number above 0 (AGENT_QUEUE_HELD_DAYS, else settings get queue.AQ_HELD_DAYS)")),
     }
 }
@@ -232,7 +229,6 @@ fn conf_value(conf: &str, key: &str) -> String {
 /// retry has no args), and `--running`, since dispatch starts a job item and nothing works it.
 pub fn job_check(run: &str, running: &str, conf_dir: &Path) -> Result<(), String> {
     let name = run.split(' ').next().unwrap_or("");
-    let conf = conf_dir.join(format!("{name}.conf"));
     if run.is_empty() {
         return Err("--mode job needs --run \"<runner> [args]\": the agentctl runner a dispatch pass starts with no model".into());
     }
@@ -251,14 +247,12 @@ pub fn job_check(run: &str, running: &str, conf_dir: &Path) -> Result<(), String
             "--run starts with a runner name (agentctl list), not {name}"
         ));
     }
-    let text = match (conf.is_file(), std::fs::read_to_string(&conf)) {
-        (true, Ok(t)) => t,
-        _ => {
-            return Err(format!(
-                "--run names no agentctl runner: {name} has no {}",
-                conf.display()
-            ))
-        }
+    let conf = conf_dir.join(format!("{name}.conf"));
+    let Ok(text) = std::fs::read_to_string(&conf) else {
+        return Err(format!(
+            "--run names no agentctl runner: {name} has no {}",
+            conf.display()
+        ));
     };
     let (eff, kind) = (conf_value(&text, "EFFECT"), conf_value(&text, "KIND"));
     if kind == "call" {
@@ -326,15 +320,7 @@ pub fn row_guard(row: &str, epic_want: &str, from: &str) -> Result<(), String> {
     if row.is_empty() {
         return Ok(());
     }
-    let id = row.split_once('-').is_some_and(|(code, n)| {
-        !code.is_empty()
-            && code
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
-            && !n.is_empty()
-            && n.bytes().all(|b| b.is_ascii_digit())
-    });
-    if !id {
+    if !super::writers::row_shaped(row) {
         return Err(format!("--row is a row id, <code>-<N>, not {row}"));
     }
     if !epic_want.is_empty() {
@@ -440,34 +426,25 @@ pub fn overflow_said(kept: &str, project: &str, name: &str, gates: &str) -> Said
     }
 }
 
-/// Where an add the queue does not take goes (add_board_hold), after its log line.
-#[derive(Debug, PartialEq)]
-pub enum BoardHold {
-    /// Its board row is left where it is, or was gated: said, exit EX_HELD.
-    Held(Said),
-    /// A new board row is filed for it (overflow_row, with the add's gates): the caller files it.
-    File(Vec<String>),
-    /// The gates did not go on the row: the refusal.
-    Refused(String),
-}
-
 /// add_board_hold's route for an add with board row `row` (empty when none), `from`, `slug` and its
 /// board gate tags `gates`. A row given and gated is gated on its board through `gate_row(<board>:<row>)`,
-/// which answers the command to run by hand when notes did not take the tags.
+/// which answers the command to run by hand when notes did not take the tags. Ok: what to say; exit
+/// EX_HELD when the row is left where it is or was gated, 0 when the caller files a new board row for it
+/// (overflow_row, with the add's gates). Err: the refusal, when the gates did not go on the row.
 pub fn board_hold(
     row: &str,
     from: &str,
     slug: &str,
     gates: &str,
     mut gate_row: impl FnMut() -> Result<String, String>,
-) -> BoardHold {
+) -> Result<Said, String> {
     let g = hashed(gates);
     let mut err = Vec::new();
     if gates.is_empty() {
         err.push(BOARD_ONLY.to_string());
     }
     let held = |err: Vec<String>, out: Option<String>| {
-        BoardHold::Held(Said {
+        Ok(Said {
             err,
             out,
             rc: EX_HELD,
@@ -476,7 +453,7 @@ pub fn board_hold(
     if row.is_empty() {
         if let Some(id) = from.strip_prefix("board:") {
             if !gates.is_empty() {
-                return BoardHold::Refused(format!(
+                return Err(format!(
                     "{slug} waits on {g}, so row {id} stays on the board until that clears"
                 ));
             }
@@ -486,11 +463,15 @@ pub fn board_hold(
             return held(err, None);
         }
         if (from == "canary" || from == "trainee") && !gates.is_empty() {
-            return BoardHold::Refused(format!(
+            return Err(format!(
                 "a {from} item waits on no gate: add it once {g} clears"
             ));
         }
-        return BoardHold::File(err);
+        return Ok(Said {
+            err,
+            out: None,
+            rc: 0,
+        });
     }
     if gates.is_empty() {
         err.push(format!(
@@ -505,7 +486,7 @@ pub fn board_hold(
             ));
             held(err, Some(format!("held {slug} -> {at} ({g})")))
         }
-        Err(hint) => BoardHold::Refused(format!(
+        Err(hint) => Err(format!(
             "row {row} did not take its gates, so nothing was held: {hint}"
         )),
     }
@@ -745,37 +726,41 @@ mod tests {
     #[test]
     fn a_board_hold_routes_by_row_and_from() {
         let never = || -> Result<String, String> { panic!("no row to gate") };
-        let BoardHold::Held(s) = board_hold("", "board:p:p-1", "x", "", never) else {
+        let Ok(s) = board_hold("", "board:p:p-1", "x", "", never) else {
             panic!()
         };
         assert_eq!((s.err[0].as_str(), s.rc), (BOARD_ONLY, EX_HELD));
         assert!(
-            matches!(board_hold("", "board:p:p-1", "x", "night", never), BoardHold::Refused(m) if m.contains("row p:p-1 stays"))
+            matches!(board_hold("", "board:p:p-1", "x", "night", never), Err(m) if m.contains("row p:p-1 stays"))
         );
-        assert!(matches!(
-            board_hold("", "canary", "x", "night", never),
-            BoardHold::Refused(_)
-        ));
+        assert!(board_hold("", "canary", "x", "night", never).is_err());
         assert_eq!(
             board_hold("", "canary", "x", "", never),
-            BoardHold::File(vec![BOARD_ONLY.into()])
+            Ok(Said {
+                err: vec![BOARD_ONLY.into()],
+                out: None,
+                rc: 0
+            })
         );
         assert_eq!(
             board_hold("", "item:y", "x", "night", never),
-            BoardHold::File(vec![]),
+            Ok(Said {
+                err: vec![],
+                out: None,
+                rc: 0
+            }),
             "a gated add says no board-only line"
         );
-        let BoardHold::Held(s) = board_hold("ar-1", "human", "x", "", never) else {
+        let Ok(s) = board_hold("ar-1", "human", "x", "", never) else {
             panic!()
         };
         assert!(s.err[1].contains("row ar-1 is left"));
-        let BoardHold::Held(s) = board_hold("ar-1", "human", "x", "night", || Ok("ar:ar-1".into()))
-        else {
+        let Ok(s) = board_hold("ar-1", "human", "x", "night", || Ok("ar:ar-1".into())) else {
             panic!()
         };
         assert_eq!(s.out.as_deref(), Some("held x -> ar:ar-1 (#night)"));
         assert!(
-            matches!(board_hold("ar-1", "human", "x", "night", || Err("notes ptask ...".into())), BoardHold::Refused(m) if m.ends_with("notes ptask ..."))
+            matches!(board_hold("ar-1", "human", "x", "night", || Err("notes ptask ...".into())), Err(m) if m.ends_with("notes ptask ..."))
         );
     }
 }
