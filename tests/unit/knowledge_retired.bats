@@ -54,7 +54,7 @@ setup() {
   git -C "$HC" update-ref -d refs/remotes/origin/main
   run "$SCRIPT"
   assert_failure
-  assert_output --partial 'has no main or master tracking a remote'
+  assert_output --partial 'has no default branch on the remote it lands on'
 }
 
 @test "a hardware alias is retired with its host, and an alias of a host still in the inventory is not" {

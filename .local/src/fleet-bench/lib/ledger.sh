@@ -444,7 +444,7 @@ rules_states() {
     src="${src/#\~/$HOME}"
     # Keyed with a leading @, so a row with no source is a key too.
     if [ -z "${texts[@$src]+x}" ]; then
-      rules_source "$src" "$srcs" || { echo "fleet-bench rules: cannot copy $src from its origin tip" >&2; exit 1; }
+      rules_source "$src" "$srcs" || { echo "fleet-bench rules: cannot copy $src from its default branch tip" >&2; exit 1; }
       texts[@$src]=$REPLY
     fi
     text=${texts[@$src]}

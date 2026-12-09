@@ -128,7 +128,8 @@ merge_proof_ref() {
 merge_proof_landing_ref() {
   local remote
   declare -F so_forge_remote >/dev/null \
-    || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/origin-repo.sh" || return 1
+    || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/origin-repo.sh" \
+    || { echo "merge_proof_landing_ref: origin-repo.sh (so_forge_remote) could not be sourced" >&2; return 1; }
   remote=$(so_forge_remote "${1:?merge_proof_landing_ref: checkout required}" 2>/dev/null) \
     && remote=${remote%% *} || remote=origin
   MERGE_PROOF_REMOTE=$remote MERGE_PROOF_BRANCH='' merge_proof_ref "$1"
