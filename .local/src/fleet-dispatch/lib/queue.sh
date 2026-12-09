@@ -257,7 +257,7 @@ start_round_run() {
 # once (served: the .wake mtime it served). A watch that cannot arm (no inotifywait, no inotify room) ends the
 # watching for the round, said once.
 round_wait() {
-  local p w='' rc fin serve=1 started served now SERVE_STARTED=''
+  local p w='' rc fin serve=1 started served now serve_started=''
   if ! kick_serves; then
     for p in "${!left[@]}"; do wait "$p"; rcs[${left[$p]}]=$?; done
     return 0
@@ -275,7 +275,7 @@ round_wait() {
       started=${STARTED:-0}   # mechanism: no start counted yet is none
       kick_serve || { serve=0; round_unwatch; }
       # The serve's starts and failures leave the queue the round picks from next (start_items' items).
-      [ -z "$SERVE_STARTED${START_FAILED:-}" ] || items=$(jq -c --arg s "$SERVE_STARTED ${START_FAILED:-}" 'select(.slug as $x | ($s | split(" ") | index($x)) == null)' <<<"$items")
+      [ -z "$serve_started${START_FAILED:-}" ] || items=$(jq -c --arg s "$serve_started ${START_FAILED:-}" 'select(.slug as $x | ($s | split(" ") | index($x)) == null)' <<<"$items")
       room=$(( room - ${STARTED:-0} + started ))   # mechanism: no start counted yet is none
     fi
     fin=''
@@ -359,7 +359,7 @@ start_round_one() {
     [ "$fails" -lt "$fail_run" ]; return
   fi
   fails=0 STARTED=$(( ${STARTED:-0} + 1 )) n=$((n + 1))
-  [ -z "${KICK_SERVING:-}" ] || SERVE_STARTED+=" ${r_slug[i]}"   # round_wait's: the round it serves beside skips these
+  [ -z "${KICK_SERVING:-}" ] || serve_started+=" ${r_slug[i]}"   # round_wait's: the round it serves beside skips these
   start_tally "$PICKED" STARTED
   if [ "${HUMAN_PASS:-0}" = 1 ]; then
     local plan; plan=$(jq -r '.plan // ""' <<<"$PICKED")

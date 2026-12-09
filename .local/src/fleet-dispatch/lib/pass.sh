@@ -444,7 +444,7 @@ kick_serve() {
   # then, so the serve takes them again from the fresh read (round_wait's rcs).
   local slugs='' KICK_SERVING=1 LAUNCHING='' LAUNCHING_ACCT='' LAUNCHING_N=${#left[@]} ended_ok=0 p
   local -A going=()
-  local KICK_ROUND="beside the round's launches: " PASS_AT_CAP=${PASS_AT_CAP:-0}   # pass_room's, the round keeps its own
+  local KICK_ROUND="beside the round's launches: " PASS_AT_CAP=${PASS_AT_CAP:-0}   # mechanism: pass_room's own flag, the round keeps its own
   # The round's own per-pass state (pass_reset) is its, not the serve's: a floor the serve reaches sets it.
   local HUMAN_PASS=0 SPRINT_PASS=0 PLAN_PASS=0 RED_PASS=0 CHAIN_PASS=0 RUN_GATED=0 FLOOR_GATE='' QUEUE_HELD='' SHARE_HELD='' NO_ROOM=''
   local -a NO_ROUTE=()
