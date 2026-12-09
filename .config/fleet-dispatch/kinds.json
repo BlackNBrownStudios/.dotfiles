@@ -12,8 +12,8 @@
   "release": {"rank": 1, "core": true, "trainee": false, "entry": "/release", "rung": "build", "exit": "proof", "enabled": true},
   "research": {"rank": 1, "core": false, "entry": "/deep-research-code", "rung": "propose", "exit": "doc+ask", "enabled": true},
   "design": {"rank": 1, "core": false, "entry": "/one-pager", "rung": "propose", "exit": "doc+ask", "enabled": false},
-  "legal": {"rank": 1, "entry": "/compliance", "rung": "propose", "exit": "doc+ask", "enabled": false},
-  "market": {"rank": 1, "entry": "", "rung": "propose", "exit": "doc+ask", "enabled": false},
-  "decide": {"rank": 1, "entry": "", "rung": "human", "exit": "ask", "human_only": true, "enabled": false},
-  "epic": {"rank": 1, "entry": "", "rung": "human", "exit": "none", "enabled": false}
+  "legal": {"rank": 1, "core": false, "entry": "/compliance", "rung": "propose", "exit": "doc+ask", "enabled": false},
+  "market": {"rank": 1, "core": false, "entry": "", "rung": "propose", "exit": "doc+ask", "enabled": false},
+  "decide": {"rank": 1, "core": false, "entry": "", "rung": "human", "exit": "ask", "human_only": true, "enabled": false},
+  "epic": {"rank": 1, "core": false, "entry": "", "rung": "human", "exit": "none", "enabled": false}
 }
