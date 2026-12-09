@@ -757,15 +757,15 @@ notes ptask game --agent done gm-20 --proof item:p2'
   assert_output 0
 }
 
-# ar-6158: a row the board's intake gate or daily cap refuses (notes exit 6) is no row, and an item with no row would run past the cap.
-@test "a story row the board's cap refuses queues no item; any other failed write still does (the next test)" {
+# ar-6158: a row the board's intake refuses (notes exit 6: the gate or a pause) is no row, and an item with no row would run past the board.
+@test "a story row the board's intake refuses queues no item; any other failed write still does (the next test)" {
   story_notes
   echo 6 > "$NOTES_FIXTURE/story.rc"
-  echo 'level has taken its 10 new agent rows for today (10 so far, the setting intake.daily_cap), so nothing was added' > "$NOTES_FIXTURE/story.out"
+  echo 'level is paused for intake (#intake/paused on its project page), so nothing was added' > "$NOTES_FIXTURE/story.out"
   run "$AQ" add --project level --slug capped "x"
   assert_failure 6
-  assert_output --partial "no story row filed on level: level has taken its 10 new agent rows for today"
-  assert_output --partial "capped is not queued: its board row was refused"
+  assert_output --partial "no story row filed on level: level is paused for intake"
+  assert_output --partial "capped is not queued: its board row was refused by the board's intake"
   [ -z "$(item queued capped)" ]
 }
 

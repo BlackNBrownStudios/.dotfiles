@@ -1083,17 +1083,12 @@ cmd_inflow() {
 # churn_rows -> churn_rows of CHURN_JQ over the agent-runtime ingest events and the dotfiles merge dates; a failure when the ingest
 # record cannot be read. A merge log that cannot be read or lists no merge leaves the merge-based KPIs null (merges_known false), never 0.
 churn_rows() {
-  local m merges=null c cap=null
+  local m merges=null
   [ -r "$BENCH_INGEST" ] || return 1
-  # The cap's day counts are notes' (one reader of the predicate); a notes that cannot give them leaves the two KPIs null, never 0.
-  if c=$($BENCH_INTAKE_CMD 2>/dev/null); then
-    cap=$(jq -sc 'map(select(type == "object" and .project == "agent-runtime")) | if length == 0 then null else (map({key: .date, value: {admitted, refused}}) | from_entries) end' <<<"$c" 2>/dev/null) || cap=null
-    [ -n "$cap" ] || cap=null
-  fi
   if m=$($BENCH_CHURN_MERGES_CMD 2>/dev/null); then
     merges=$(jq -Rsc 'split("\n") | map(select(test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$"))) | if length == 0 then null else . end' <<<"$m") || merges=null
   fi
-  inflow_events agent-runtime | jq -sc --argjson m "$merges" --argjson cap "$cap" "$JQ_LIB$CHURN_JQ"'churn_rows($m; $cap)'
+  inflow_events agent-runtime | jq -sc --slurpfile m <(printf '%s\n' "$merges") "$JQ_LIB$CHURN_JQ"'churn_rows($m[0])'
 }
 
 # churn_kpi <now> -> the churn KPI object, the same shape as comms_kpi; {} when the chain event log cannot be read
@@ -1125,8 +1120,7 @@ cmd_churn() {
     | [range($n; -1; -1) | ($t | strflocaltime("%Y-%m-%d") + "T12:00:00Z" | fromdateiso8601) - . * 86400 | strftime("%Y-%m-%d")]
     | map(. as $d | ($ch.days[$d] // {}) as $r
         | {date: $d, complete: ($d != $today), merges: (if $ch.merges_known then ($r.merges // 0) else null end),
-           filed: ($r.filed // 0), closed: ($r.closed // 0), dropped: ($r.dropped // 0), reopened: ($r.reopened // 0), followups: ($r.followups // 0),
-           admitted: (if $ch.cap_known then ($r.admitted // 0) else null end), refused: (if $ch.cap_known then ($r.refused // 0) else null end)})') || return 1
+           filed: ($r.filed // 0), closed: ($r.closed // 0), dropped: ($r.dropped // 0), reopened: ($r.reopened // 0), followups: ($r.followups // 0)})') || return 1
   if [ "$check" = 1 ]; then
     # nothing when it holds, the days that tripped it when it does; fewer complete days than CHURN_RUN_DAYS is no trip
     jq -e --argjson k "$CHURN_RUN_DAYS" '[.[] | select(.complete)] | .[-$k:] | (length < $k or any(.filed <= .closed))' <<<"$rows" >/dev/null && return 0
@@ -1135,8 +1129,8 @@ cmd_churn() {
     return 1
   fi
   if [ "$json" = 1 ]; then jq -c '.[]' <<<"$rows"; return 0; fi
-  jq -r '"| date | merges | filed | closed | dropped | reopened | followups | admitted | refused |", "|---|---|---|---|---|---|---|---|---|",
-    (.[] | "| \(.date)\(if .complete then "" else " (so far)" end) | \(.merges // "-") | \(.filed) | \(.closed) | \(.dropped) | \(.reopened) | \(.followups) | \(.admitted // "-") | \(.refused // "-") |")' <<<"$rows"
+  jq -r '"| date | merges | filed | closed | dropped | reopened | followups |", "|---|---|---|---|---|---|---|",
+    (.[] | "| \(.date)\(if .complete then "" else " (so far)" end) | \(.merges // "-") | \(.filed) | \(.closed) | \(.dropped) | \(.reopened) | \(.followups) |")' <<<"$rows"
 }
 
 # startup [--json|--check] -- Claude Code start times over the last startup_rolling_n (20) starts:
@@ -1194,7 +1188,7 @@ cmd_startup() {
 # each side lag days later (KPI_DEFS), so it is pending that much longer. Many changes land in any
 # window, so even net is a lead to look at, never proof one change did it.
 cmd_effect() {
-  local ref='' days="$BENCH_EFFECT_DAYS" json=0 t info compare='' c
+  local ref='' days="$BENCH_EFFECT_DAYS" json=0 t info compare=''
   local use="usage: fleet-bench effect <T | owner/repo#N> [--days N] [--compare C] [--json]"
   while [ $# -gt 0 ]; do
     case "$1" in

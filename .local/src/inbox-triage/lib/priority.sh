@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # priority.sh - the --priority pass: priority_pass, priority_batch and the answer parser they share.
 # Sourced by agentctl-inbox-triage, whose board reads, ask, answered, budget seams and flags it uses,
-# and reason_priority (held.sh).
+# and reason_priority (seen.sh).
 
 # One --priority answer line -> n, priority, why (the reason slug), split by US.
 # shellcheck disable=SC2016 # jq source, not shell

@@ -20,7 +20,6 @@
 //! stops it (`held`, red) or a gate paused it with no hold (`paused`, amber). Each loop and exit is
 //! seated on the state it leaves. The head names the one worst thing, red over amber.
 
-use chrono::{Local, TimeZone};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -670,7 +669,7 @@ fn clears(s: &Step) -> Option<Fact> {
 
 /// A link's panel lines: what binds it against its bound, why its passes went as they did, and
 /// what clears it. A line that says zero says nothing.
-fn link_facts(key: &str, s: Option<&Step>, review: Option<&Step>, now: i64) -> Vec<Fact> {
+fn link_facts(key: &str, s: Option<&Step>, review: Option<&Step>) -> Vec<Fact> {
     let mut facts = vec![];
     let dur = agent_core::fmt::age_min;
     if let Some(s) = s {
@@ -687,7 +686,6 @@ fn link_facts(key: &str, s: Option<&Step>, review: Option<&Step>, now: i64) -> V
         facts.extend(why_line(key, s));
         match key {
             "dispatch" => facts.extend(gate_lines(s)),
-            "intake" => facts.extend(cap_lines(s, &local_day(now))),
             "promote" => facts.extend(promote_lines(s)),
             _ => {}
         }
@@ -737,35 +735,6 @@ fn gate_lines(s: &Step) -> Vec<Fact> {
         out.push(fact("Gate waits, 24h", ended.join(", ")));
     }
     out
-}
-
-/// The intake cap today, from the snapshot's `cap_today`: `Cap today` / `14 admitted, 84 refused`,
-/// then each board it touched as admitted/refused, the most refused first. A day with no row says
-/// nothing, an unread count says so, and a snapshot from before `today` (local) names its day.
-fn cap_lines(s: &Step, today: &str) -> Vec<Fact> {
-    let Some(c) = s.cap_today.as_ref() else {
-        return vec![fact("Cap today", format!("{NOT_READ} (notes ingest cap)"))];
-    };
-    if c.rows.is_empty() {
-        return vec![];
-    }
-    let day = if c.date == today {
-        "today".to_string()
-    } else {
-        format!("on {}", c.date)
-    };
-    let boards: Vec<String> = c
-        .rows
-        .iter()
-        .map(|r| format!("{} {}/{}", r.project, r.admitted, r.refused))
-        .collect();
-    vec![
-        fact(
-            format!("Cap {day}"),
-            format!("{} admitted, {} refused", c.admitted, c.refused),
-        ),
-        fact("By board, admitted/refused", boards.join(", ")),
-    ]
 }
 
 /// The promote stage over 24h, from the snapshot's `promote_24h`: what it promoted, the rows it held
@@ -826,14 +795,6 @@ fn promote_lines(s: &Step) -> Vec<Fact> {
         fact(format!("{a} {}", w.n), w.why.as_str())
     }));
     facts
-}
-
-/// The local day of `now`, `YYYY-MM-DD`, as `notes ingest cap` dates its lines.
-fn local_day(now: i64) -> String {
-    Local
-        .timestamp_opt(now, 0)
-        .single()
-        .map_or_else(String::new, |d| d.format("%F").to_string())
 }
 
 fn problems(s: Option<&Step>) -> (usize, Vec<Trouble>) {
@@ -1281,7 +1242,7 @@ impl Ctx<'_> {
             held: r.held.clone(),
             hot: s.is_some_and(past_bound),
             question: r.question.clone(),
-            facts: link_facts(&r.stage, s, self.step("review"), self.now),
+            facts: link_facts(&r.stage, s, self.step("review")),
             problems_n,
             problems,
             said: vec![],
