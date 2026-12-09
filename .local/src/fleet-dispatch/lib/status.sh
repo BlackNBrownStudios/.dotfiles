@@ -349,12 +349,12 @@ low_starved() {
 # the queue's own items still start while no row reaches it, so low_starved never saw the 2026-12-08 drain.
 fill_held_streak() {
   local n first last rows
-  read -r n first last <"$FILL_HELD_REC" 2>/dev/null || return 0
+  read -r n first last 2>/dev/null <"$FILL_HELD_REC" || return 0
   [[ "${n:-}" =~ ^[1-9][0-9]*$ && "${first:-}" =~ ^[0-9]+$ && "${last:-}" =~ ^[0-9]+$ ]] || return 0
   [ "$first" -lt "$1" ] && [ "$last" -ge "$1" ] || return 0
   rows=$(picks "$(all_open)" 999 | grep -c . || true)
   [ "$rows" -gt 0 ] || return 0
-  echo "the fill held on $n passes in a row since $(date -d "@$first" +%H:%M): this store could not be brought up to origin, so $rows board row(s) a pass would pick wait unpromoted (the fill held lines: agentctl logs fleet-dispatch; the sync's: ~/.agent/.sync/sync.log)"
+  echo "the fill held on $n passes in a row since $(date -d "@$first" +%H:%M): this store could not be brought up to origin, so $rows board row(s) a pass would pick wait unpromoted (the fill held lines: agentctl logs fleet-dispatch; the sync's: $(store_root)/.sync/sync.log)"
 }
 
 # board_starved <cut epoch> -> a line naming the unjudged rows when the board has some and no verdict

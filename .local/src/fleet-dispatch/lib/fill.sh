@@ -89,7 +89,7 @@ fill_held_record() {
   [ -n "${BOARD_FRESH:-}" ] || return 0
   now=$(date +%s) first=$now
   if [ "${BOARD_FRESH:-}" = no ]; then
-    read -r was first last <"$FILL_HELD_REC" 2>/dev/null || :
+    read -r was first last 2>/dev/null <"$FILL_HELD_REC" || :
     if [[ "${was:-}" =~ ^[1-9][0-9]*$ && "${first:-}" =~ ^[0-9]+$ && "${last:-}" =~ ^[0-9]+$ ]] &&
       [ "$last" -ge $(( now - DISPATCH_STARVED_MIN * 60 )) ]; then n=$was; else first=$now; fi
     n=$(( n + 1 ))
