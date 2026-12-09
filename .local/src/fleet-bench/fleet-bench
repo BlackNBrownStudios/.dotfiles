@@ -1031,8 +1031,8 @@ PRS_LINE='def why: [(if .checks | IN("FAILURE", "ERROR") then "checks red" elif 
 # Stack read and it read fine minutes later (ar-3274). Any other tool's failure, a local service
 # down or a measure's own syntax error, stays dead.
 # `anchored` is the rule's text still being in its source; null when the source is not on this
-# machine. A source tracked in a git checkout is read from that repo's origin/HEAD, as of its last
-# fetch (nothing here fetches), never its working tree: a main checkout sits weeks behind (the bnb
+# machine. A source tracked in a git checkout is read at that repo's tip (rules_src_tip: origin/HEAD, or
+# the HEAD of its one remote), as of its last fetch (nothing here fetches), never its working tree: a main checkout sits weeks behind (the bnb
 # platform one was detached 57 commits back, so the anchors #1644 dropped read as present, ar-6241);
 # rules_source says which file stands in for it. `state` is the one verdict, first of stale, absent
 # (source not here, or limited), dead, restates, moved, layer, else ok: --check fails all but absent and ok, and Stack shows it as is. A row's optional `scenario` is the hard
