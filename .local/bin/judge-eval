@@ -243,12 +243,19 @@ JQ_EVAL="$JQ_EPOCH"'
    | ($verdicts | map(select(.verdict == "failed"))
       | map({key: "\(.project)\u0000\(.key)", verdict, e: (.at | epoch)}) | group_by(.key)
       | map(last | {(.key): .e}) | add // {}) as $failed
+   # A row can have two items: a shaping item (tag `shaping`, cancelled `shaped in place` when the row was
+   # kept) and the work item queued after it. The verdict is labelled by the first non-shaping item queued
+   # at or after it (item_for); with none, the newest item stands, as before.
    | ($queue | map(select((.from // "") | startswith("board:")))
-      | map({key: (.from | ltrimstr("board:")),
+      | map({key: (.from | ltrimstr("board:")), q: ((.queued // "") | epoch),
+             shaping: ((.tags // "") | split(" ") | index("shaping") != null),
              value: (.state + "/" + (if .status != "ok" and ((.end_reason // "") | IN($unrated[])) then "unrated" else .status // "" end))})
-      | from_entries) as $item
+      | bykey(.key)) as $items
+   | def item_for($row; $at):
+       ($items[$row] // []) as $l
+       | ([$l[] | select(.shaping | not) | select(.q != null and .q >= $at)] | sort_by(.q) | first // ($l | last)).value // "";
    # Every start of a queue item, keyed by its board row, with who started it (`by`, agent-queue ORIGIN_BY).
-   | ($queue | map(select(.started != null) | {key: (.row // (.from | ltrimstr("board:"))), e: (.started | epoch), by})) as $starts
+   ($queue | map(select(.started != null) | {key: (.row // (.from | ltrimstr("board:"))), e: (.started | epoch), by})) as $starts
    | ($starts | bykey(.key)) as $startsby | ($starts | bykey(.key | split(":") | last)) as $startsbyid
    # The chain event log, each event with its epoch. The planner writes in the minute up to its
    # `planned` record on the row, and those writes touch nothing.
@@ -324,7 +331,7 @@ JQ_EVAL="$JQ_EPOCH"'
           # A skip is a false defer when the row is started by hand after its run of skips began.
           ($verdicts | map(select(.verdict == "dispatch" or .verdict == "skip"))
            | group_by([.project, .key]) | map(sort_by(.at | epoch // 0))[]
-           | . as $r | last as $v | "\($v.project):\($v.key)" as $row | ($item[$row] // "") as $st
+           | . as $r | last as $v | "\($v.project):\($v.key)" as $row | item_for($row; $v.at | epoch // 0) as $st
            | (($failed["\($v.project)\u0000\($v.key)"] // -1) >= ($v.at | epoch // 0)) as $fail
            | ((([$r | to_entries[] | select(.value.verdict != "skip") | .key] | max) // -1) + 1) as $i
            | ($r[$i].at | epoch // 0) as $skip0
