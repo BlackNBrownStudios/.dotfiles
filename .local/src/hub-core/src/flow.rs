@@ -12,8 +12,9 @@
 //! fleet-bench's snapshot (`pipeline`), which folds in the board feed's `inbox.total` and
 //! `totals.backlog` (notes-cli, one count each); a link's count is the snapshot's 24h moves of
 //! its stage. A number its source did not give reads `-`, never 0. agent-web's Flow tab hands its
-//! own counts instead (`Rail::build_counted`): each state's is its table's total, the stage's preset
-//! over the task list (`tasks::stage_counts`).
+//! own counts instead (`Rail::build_counted`): each state's but done's is its table's total, the
+//! stage's preset over the task list (`tasks::stage_counts`); done stays the shipped count every
+//! surface reads, its table listing every close.
 //!
 //! A state shows its stock: one count and the sublines that need action (`past bound`, `N ready`,
 //! `N stuck`, `N waiting`). A link shows its flow: its 24h moves and whether it runs (`on`), a hold
@@ -1076,12 +1077,14 @@ struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
-    /// A state's count and links ([`sourced`]), its count from `counts` when the rail has them.
+    /// A state's count and links ([`sourced`]), its count from `counts` when the rail has them,
+    /// but done's: it is the items shipped today, the bar's, Home's, the hub's and tmux's one
+    /// figure, while its table lists every close (failed, checks, closed rows) (ar-8396).
     fn sourced(&self, id: &str) -> (Option<String>, Option<Target>, Option<Target>) {
         let (count, to, table) = sourced(id, self.queue, self.p, self.now);
         let count = match self.counts {
-            Some(c) => c.get(id).map(u64::to_string),
-            None => count,
+            Some(c) if id != "done" => c.get(id).map(u64::to_string),
+            _ => count,
         };
         (count, to, table)
     }
@@ -1357,7 +1360,7 @@ impl Rail {
         Rail::build_counted(queue, read, stages, now, None)
     }
 
-    /// [`Rail::build`] with each state's count taken from `counts` (agent-web passes
+    /// [`Rail::build`] with each state's count but done's taken from `counts` (agent-web passes
     /// `tasks::stage_counts` over the list its Flow tables read); a state `counts` lacks has none.
     pub fn build_counted(
         queue: Option<&Queue>,
