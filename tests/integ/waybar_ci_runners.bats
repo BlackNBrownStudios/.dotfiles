@@ -192,11 +192,11 @@ plain() { jq -r .tooltip <<< "$output" | sed -E 's/<[^>]+>//g'; }
 }
 
 @test "a failed GitHub read (the glance's unread) shows its words in amber and warns, never r:0 q:0" {
-  glance '{"busy": 0, "queued": 0, "unread": "GitHub rate-limited until 16:35", "feed": "GitHub rate limit spent until 16:35: runner jobs and history unread until it resets"}'
+  glance '{"busy": 0, "queued": 0, "unread": "GitHub rate-limited until 16:35", "feed": "GitHub rate limit spent: runner jobs and history unread until it resets"}'
   run "$MODULE"
   assert_equal "$(bar)" "<span color='#7f7f7f'>CI: </span><span color='#ffcc2f'>GitHub rate-limited until 16:35</span>"
   assert_equal "$(jq -r .class <<< "$output")" warning
-  [[ "$(tip | sed -n 3p)" == *"GitHub rate limit spent until 16:35"* ]]
+  [[ "$(tip | sed -n 3p)" == *"GitHub rate limit spent: runner jobs"* ]]
 }
 
 @test "jobs by kind: running, waiting, oldest, done, usual and pass, no FREE and no WEIGHT; none read is a dash" {

@@ -694,7 +694,8 @@ pub struct Glance {
 }
 
 impl Glance {
-    /// The status and the two feed lines, before `glance` fills the counts.
+    /// The ci level, `feed` (the pods and GitHub line) and `unread` (the bar's words), before
+    /// `glance` fills the counts.
     fn begin(infra: &Infra, v: &HashMap<String, f64>) -> Glance {
         Glance {
             level: Level::of(v.get("cc:domain_status/ci").copied()),

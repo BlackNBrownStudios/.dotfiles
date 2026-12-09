@@ -1,7 +1,5 @@
 use super::*;
 
-/// ar-3326: the glance every surface renders counts each slot once and names what the slots
-/// are doing.
 /// The JSON keys of `hub ci --json`'s glance, in order: readers read them by name.
 const GLANCE_KEYS: &[&str] = &[
     "alert",
@@ -39,6 +37,8 @@ const GLANCE_KEYS: &[&str] = &[
     "waiting_more",
 ];
 
+/// ar-3326: the glance every surface renders counts each slot once and names what the slots
+/// are doing.
 #[test]
 fn the_glance_counts_each_slot_once() {
     let mut i = crate::machines::tests::fleet();
@@ -241,6 +241,7 @@ fn a_failed_pod_read_says_so_and_names_no_arc_host_a_machine() {
     let mut ok = clustered();
     ok.derive();
     assert_eq!(ok.ci.glance.feed, i.feed());
+    assert_eq!(ok.ci.glance.unread, i.unread());
     assert!(ok.ci.glance.units.is_some());
 }
 

@@ -569,10 +569,13 @@ impl Infra {
         }
     }
 
-    /// ` until 16:35`, local time, from the exporter's reset stamp; empty with none.
+    /// ` until 16:35` in the reader's local time, from the exporter's reset stamp; empty with
+    /// none or one already past. Only `unread` says it: the bar runs on the human's machine, and
+    /// a feed line that changed with the stamp would read as a new alert.
     fn until(&self) -> String {
         let t = self.get("rate_reset").first().and_then(|s| s.value);
-        t.and_then(|t| chrono::DateTime::from_timestamp(t as i64, 0))
+        t.filter(|t| *t > chrono::Utc::now().timestamp() as f64)
+            .and_then(|t| chrono::DateTime::from_timestamp(t as i64, 0))
             .map(|d| format!(" until {}", d.with_timezone(&chrono::Local).format("%H:%M")))
             .unwrap_or_default()
     }
@@ -583,10 +586,9 @@ impl Infra {
             Gap::Scrape => {
                 "runner exporter missed its last scrape: runner rows may be missing".into()
             }
-            Gap::Rate => format!(
-                "GitHub rate limit spent{}: runner jobs and history unread until it resets",
-                self.until()
-            ),
+            Gap::Rate => {
+                "GitHub rate limit spent: runner jobs and history unread until it resets".into()
+            }
             Gap::Api => "GitHub not answering the exporter: runner rows may be missing".into(),
         })
     }
@@ -831,16 +833,17 @@ mod tests {
         i.instant.insert("rate_left", one("rate", 0.0));
         assert!(i.feed().unwrap().starts_with("GitHub rate limit spent: "));
         assert_eq!(i.unread().as_deref(), Some("GitHub rate-limited"));
+        // A reset already past says no time; one ahead says when.
         i.instant
             .insert("rate_reset", one("reset", 1_765_240_539.0));
-        assert!(i
-            .feed()
-            .unwrap()
-            .starts_with("GitHub rate limit spent until "));
+        assert_eq!(i.unread().as_deref(), Some("GitHub rate-limited"));
+        let soon = chrono::Utc::now().timestamp() as f64 + 600.0;
+        i.instant.insert("rate_reset", one("reset", soon));
         assert!(i
             .unread()
             .unwrap()
             .starts_with("GitHub rate-limited until "));
+        assert!(i.feed().unwrap().starts_with("GitHub rate limit spent: "));
         i.instant.insert("rate_left", one("rate", 40.0));
         i.instant.insert("api", one("api", 1.0));
         assert_eq!(i.feed(), None);
