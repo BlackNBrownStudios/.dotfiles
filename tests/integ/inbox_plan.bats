@@ -139,7 +139,7 @@ planned_id() { record | jq -r 'select(.action == "planned") | .id' | tail -n 1; 
 # gated <stderr>: a notes whose `file` exits 6 (the board held it) saying <stderr>.
 gated() {
   rm -f "$SANDBOX/bin/notes"
-  printf '#!/usr/bin/env bash\ncase " $* " in *" file "*) echo "%s" >&2; exit 6 ;; esac\nexec "%s" "$@"\n' "$1" "$NOTES_BIN" >"$SANDBOX/bin/notes"
+  printf '#!/usr/bin/env bash\ncase " $* " in *" file --as "*) echo "%s" >&2; exit 6 ;; esac\nexec "%s" "$@"\n' "$1" "$NOTES_BIN" >"$SANDBOX/bin/notes"
   chmod +x "$SANDBOX/bin/notes"
 }
 
@@ -157,21 +157,26 @@ gated() {
   inbox | grep -q 'brand kit' || fail "the line left the Inbox"
 }
 
-@test "a line the intake gate's own rule refuses is refused, BLOCKED, and not planned again" {
-  sheet '' '- the menu lags #from/ar-1\n'
-  leave 'menu lags' agent
-  answer '{"row": "fix(ui): the menu lags", "goal": "no lag", "approach": ["profile"], "checks": ["60 fps"], "size": "s", "split": []}'
+@test "a line the intake gate's own rule refuses is kept as an improvement and leaves the Inbox, as triage keeps it (negative control: board work improve refuses is refused, BLOCKED)" {
+  sheet '' '- the menu lags #from/ar-1\n- the menu fails 3 of 20 opens #from/ar-1\n'
+  leave 'the menu' agent
+  answers '{"row": "fix(ui): the menu lags", "goal": "no lag", "approach": ["profile"], "checks": ["60 fps"], "size": "s", "split": []}' \
+    '{"row": "fix(ui): the menu opens", "goal": "it opens", "approach": ["trace"], "checks": ["20 of 20"], "size": "s", "split": []}'
   gated "scratch takes a session's row only as an evidenced fault at urgent or high (critical work), a plan phase or the person's ask"
   run "$PLAN"
   assert_success
+  assert_output --partial 'kept as an improvement of scratch'
   assert_output --partial 'refused 1'
   grep -q BLOCKED "$HOME/.local/state/agentctl/inbox-plan/last-outcome"
+  grep -q 'the menu lags' "$PROJ/scratch/improvements.md" || fail "the line was not kept as an improvement"
+  run inbox
+  refute_output --partial 'menu lags'
+  assert_output --partial 'fails 3 of 20'
   run record
   assert_output --regexp '"action":"refused".*intake gate: scratch takes a session'
   run "$PLAN"
   assert_success
-  assert_equal "$(wc -l <"$NOTES_FIXTURE/model.log")" 1
-  inbox | grep -q 'menu lags' || fail "the line left the Inbox"
+  assert_equal "$(wc -l <"$NOTES_FIXTURE/model.log")" 2
 }
 
 # agent_sheet <task lines>: scratch's agent board, the lane the daily cap counts.
