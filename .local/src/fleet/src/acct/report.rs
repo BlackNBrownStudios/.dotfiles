@@ -177,7 +177,11 @@ fn unread_tail(u: &Value, now: i64) -> String {
     if !is_null(u.at("since")) {
         let t = u.at("since").f();
         let hm = clock::local_hm(t as i64);
-        let shown = if (now as f64) - t < 72000.0 { &hm[4..] } else { &hm };
+        let shown = if (now as f64) - t < 72000.0 {
+            &hm[4..]
+        } else {
+            &hm
+        };
         s += &format!(" since {shown}");
     }
     let w = u.at("working");
@@ -328,7 +332,10 @@ pub fn textfile(rows: &[Value], fleet: &Value) -> String {
     account_room_series(&mut out, rows);
     for (metric, key) in [
         ("claude_account_five_hour_percent", "five_hour"),
-        ("claude_account_five_hour_resets_timestamp_seconds", "five_hour_resets"),
+        (
+            "claude_account_five_hour_resets_timestamp_seconds",
+            "five_hour_resets",
+        ),
         ("claude_account_resets_timestamp_seconds", "resets"),
         ("claude_account_run_out_timestamp_seconds", "run_out"),
         ("claude_account_live_sessions", "live"),
@@ -336,21 +343,36 @@ pub fn textfile(rows: &[Value], fleet: &Value) -> String {
     ] {
         key_series(&mut out, rows, metric, key);
     }
-    series(&mut out, rows, "claude_account_burn_points_per_hour", &|r| {
-        if is_null(r.at("week_used")) {
-            Value::Null
-        } else {
-            r.at("burn").clone()
-        }
-    });
+    series(
+        &mut out,
+        rows,
+        "claude_account_burn_points_per_hour",
+        &|r| {
+            if is_null(r.at("week_used")) {
+                Value::Null
+            } else {
+                r.at("burn").clone()
+            }
+        },
+    );
     for (metric, key) in [
         ("claude_account_sustain_points_per_hour", "sustain"),
-        ("claude_account_on_pace_idle_timestamp_seconds", "on_pace_idle"),
-        ("claude_account_on_pace_burn_timestamp_seconds", "on_pace_burn"),
+        (
+            "claude_account_on_pace_idle_timestamp_seconds",
+            "on_pace_idle",
+        ),
+        (
+            "claude_account_on_pace_burn_timestamp_seconds",
+            "on_pace_burn",
+        ),
     ] {
         key_series(&mut out, rows, metric, key);
     }
-    fleet_sums(&mut out, fleet, &[("claude_fleet_session_rate_points_per_hour", "rate")]);
+    fleet_sums(
+        &mut out,
+        fleet,
+        &[("claude_fleet_session_rate_points_per_hour", "rate")],
+    );
     out += &format!("claude_fleet_live_sessions {}\n", fleet.at("live").text());
     // the allowance in force times what the pool sustains, and the sessions more it carries
     // (spare, the pace target of dispatch), so a surface shows them without a second formula
@@ -387,7 +409,9 @@ fn account_room_series(out: &mut String, rows: &[Value]) {
     series(out, rows, "claude_account_room_headroom_points", &|r| {
         r.at("room").at("headroom_points").clone()
     });
-    series(out, rows, "claude_account_reserve_percent", &|r| r.at("room").at("reserve").clone());
+    series(out, rows, "claude_account_reserve_percent", &|r| {
+        r.at("room").at("reserve").clone()
+    });
     // 0 for a dollar budget, which has no pace line: its burn, keeps and back-on-pace are not read
     series(out, rows, "claude_account_paced", &|r| {
         flag(*r.at("paced") != Value::Bool(false))
@@ -587,7 +611,14 @@ pub fn room_json(all: &[Value], pick: &Pick, now: i64, over: f64) -> Value {
             rows_of(
                 true,
                 &[
-                    "name", "dir", "state", "rank", "live", "week_used", "week_gone", "five_hour",
+                    "name",
+                    "dir",
+                    "state",
+                    "rank",
+                    "live",
+                    "week_used",
+                    "week_gone",
+                    "five_hour",
                     "room",
                 ],
             ),
@@ -597,8 +628,17 @@ pub fn room_json(all: &[Value], pick: &Pick, now: i64, over: f64) -> Value {
             rows_of(
                 false,
                 &[
-                    "name", "kind", "state", "rank", "live", "max_live", "max_live_basis", "alert",
-                    "week_used", "week_gone", "room",
+                    "name",
+                    "kind",
+                    "state",
+                    "rank",
+                    "live",
+                    "max_live",
+                    "max_live_basis",
+                    "alert",
+                    "week_used",
+                    "week_gone",
+                    "room",
                 ],
             ),
         ),
@@ -773,7 +813,13 @@ pub fn check_pace(rows: &[Value], now: i64, over: f64) -> (String, i32) {
 /// with its use `gap` points or more under the week gone loses that use at the reset. `want` names
 /// the sources to judge (default every paced source); an unread one is `check pace`'s, and a name
 /// not in the sources is nothing read, never a quiet green.
-pub fn check_underuse(rows: &[Value], now: i64, hours: f64, gap: f64, want: &[String]) -> (String, i32) {
+pub fn check_underuse(
+    rows: &[Value],
+    now: i64,
+    hours: f64,
+    gap: f64,
+    want: &[String],
+) -> (String, i32) {
     let judged: Vec<&Value> = rows
         .iter()
         .filter(|r| {
@@ -813,10 +859,16 @@ pub fn check_underuse(rows: &[Value], now: i64, hours: f64, gap: f64, want: &[St
     } else if judged.is_empty() {
         ("no sources read".into(), 1)
     } else if !under.is_empty() {
-        (format!("under-used near its reset: {}", under.join("; ")), 1)
+        (
+            format!("under-used near its reset: {}", under.join("; ")),
+            1,
+        )
     } else {
         (
-            format!("no source under-used near its reset ({} sources)", judged.len()),
+            format!(
+                "no source under-used near its reset ({} sources)",
+                judged.len()
+            ),
             0,
         )
     }
@@ -883,6 +935,19 @@ fn merged(head: Vec<(&str, Value)>, rest: Vec<(&str, Value)>) -> Value {
     o
 }
 
+/// The teams of the `/team/list` answer: a bare array, or the array under `teams` or `data`.
+fn team_list(teams: &Value) -> &[Value] {
+    let under = |k: &str| match teams.at(k) {
+        Value::Arr(a) => Some(a.as_slice()),
+        _ => None,
+    };
+    match teams {
+        Value::Arr(a) => a,
+        t if t.at("teams").truthy() => under("teams").unwrap_or(&[]),
+        _ => under("data").unwrap_or(&[]),
+    }
+}
+
 /// One team of the gateway snapshot: its alias, id, budget and the metadata the fleet keeps on it.
 fn team_row(t: &Value) -> Value {
     let rest = [
@@ -894,7 +959,10 @@ fn team_row(t: &Value) -> Value {
     ]
     .concat();
     merged(
-        vec![("alias", t.at("team_alias").clone()), ("id", t.at("team_id").clone())],
+        vec![
+            ("alias", t.at("team_alias").clone()),
+            ("id", t.at("team_id").clone()),
+        ],
         rest,
     )
 }
@@ -916,7 +984,10 @@ fn key_row(k: &Value, alias: &Value) -> Value {
         ],
     ]
     .concat();
-    merged(vec![("alias", k.at("key_alias").clone()), ("team", team)], rest)
+    merged(
+        vec![("alias", k.at("key_alias").clone()), ("team", team)],
+        rest,
+    )
 }
 
 /// `gateway`: who spends on the gateway, as one JSON snapshot. Only named fields are copied, so a
@@ -936,13 +1007,7 @@ pub fn gateway_snapshot(
     if pages > 1.0 || keys.or("total_count", &Value::Num(0.0)).f() > listed {
         return Err(Refused::MoreKeys);
     }
-    let list: &[Value] = match teams {
-        Value::Arr(a) => a,
-        t => match t.at("teams").truthy().then(|| t.at("teams")).unwrap_or_else(|| t.or("data", &Value::Null)) {
-            Value::Arr(a) => a,
-            _ => &[],
-        },
-    };
+    let list = team_list(teams);
     let mut alias = Value::Obj(Vec::new());
     for t in list {
         let id = t.at("team_id").as_str().ok_or(Refused::NotJson)?;
@@ -1012,11 +1077,20 @@ mod tests {
     #[test]
     fn day_time_is_a_dash_a_weekday_or_a_date_past_six_days() {
         assert_eq!(day_time(&Value::Null, NOW), "-");
-        assert_eq!(day_time(&Value::Num(NOW as f64 + 3600.0), NOW), clock::local_hm(NOW + 3600));
+        assert_eq!(
+            day_time(&Value::Num(NOW as f64 + 3600.0), NOW),
+            clock::local_hm(NOW + 3600)
+        );
         let far = NOW + 7 * 86400;
-        assert_eq!(day_time(&Value::Num(far as f64), NOW), clock::local_md_hm(far));
+        assert_eq!(
+            day_time(&Value::Num(far as f64), NOW),
+            clock::local_md_hm(far)
+        );
         let edge = NOW + 6 * 86400;
-        assert_eq!(day_time(&Value::Num(edge as f64), NOW), clock::local_hm(edge));
+        assert_eq!(
+            day_time(&Value::Num(edge as f64), NOW),
+            clock::local_hm(edge)
+        );
     }
 
     #[test]
@@ -1045,7 +1119,10 @@ mod tests {
         let r = rows(&format!("[{}]", ok_row("a", 1, "")));
         let fleet = usage::fleet(&r, NOW, 4.0);
         let line = fleet_line(&fleet, NOW, "400% (default)");
-        assert!(line.starts_with("fleet: 2 live (1 working), burn 1.2/h vs "), "{line}");
+        assert!(
+            line.starts_with("fleet: 2 live (1 working), burn 1.2/h vs "),
+            "{line}"
+        );
         assert!(line.contains("allowance 400% (default)"), "{line}");
         assert!(line.contains("back on pace: not at this burn"), "{line}");
     }
@@ -1058,13 +1135,18 @@ mod tests {
         let mut fleet = usage::fleet(&[a], NOW, 4.0);
         fleet.put(
             "unread",
-            v(&format!(r#"[{{"name":"u","working":2,"since":{}}}]"#, NOW - 100)),
+            v(&format!(
+                r#"[{{"name":"u","working":2,"since":{}}}]"#,
+                NOW - 100
+            )),
         );
         let line = fleet_line(&fleet, NOW, "x");
         assert!(line.contains(", back on pace: a now; if idle a "), "{line}");
         let hm = &clock::local_hm(NOW - 100)[4..];
         assert!(
-            line.ends_with(&format!("; u unread since {hm}, its 2 working sessions not in the burn")),
+            line.ends_with(&format!(
+                "; u unread since {hm}, its 2 working sessions not in the burn"
+            )),
             "{line}"
         );
     }
@@ -1080,8 +1162,18 @@ mod tests {
             lines[0],
             "SOURCE   5H   WEEK  GONE  RUNS-OUT    RESETS      LIVE  24H-$   BURN/H KEEPS/H ON-PACE     ROOM       KIND          DETAIL"
         );
-        assert!(lines[1].starts_with("a        10%  40%   50%   -           "), "{}", lines[1]);
-        assert!(lines[1].ends_with(" 2     $3      1.23   2.5     after-reset ok         claude        a@x"), "{}", lines[1]);
+        assert!(
+            lines[1].starts_with("a        10%  40%   50%   -           "),
+            "{}",
+            lines[1]
+        );
+        assert!(
+            lines[1].ends_with(
+                " 2     $3      1.23   2.5     after-reset ok         claude        a@x"
+            ),
+            "{}",
+            lines[1]
+        );
         assert_eq!(lines[2], "b        fetch failed (2 live)");
         assert!(lines[3].starts_with("fleet: "));
     }
@@ -1093,7 +1185,13 @@ mod tests {
         r.put("usd_used", Value::Num(1.2345));
         r.put("usd_max", Value::Num(5.5));
         let t = status_table(&[r], NOW, 4.0, "x");
-        assert!(t.lines().nth(1).unwrap().ends_with("litellm-key   $1.23 of $5"), "{t}");
+        assert!(
+            t.lines()
+                .nth(1)
+                .unwrap()
+                .ends_with("litellm-key   $1.23 of $5"),
+            "{t}"
+        );
     }
 
     #[test]
@@ -1118,8 +1216,14 @@ mod tests {
         ] {
             assert!(t.contains(&want), "{want} missing from\n{t}");
         }
-        assert!(!t.contains("run_out_timestamp_seconds{"), "a null series is skipped");
-        assert!(!t.contains("claude_account_usd_budget"), "a null series is skipped");
+        assert!(
+            !t.contains("run_out_timestamp_seconds{"),
+            "a null series is skipped"
+        );
+        assert!(
+            !t.contains("claude_account_usd_budget"),
+            "a null series is skipped"
+        );
     }
 
     #[test]
@@ -1127,10 +1231,15 @@ mod tests {
         let mut a = v(&ok_row("a", 1, ""));
         a.put("state", Value::Str("unread".into()));
         let t = textfile(&[a], &usage::fleet(&[], NOW, 4.0));
-        assert!(t.contains("claude_account_read_ok{account=\"a\",kind=\"claude\",email=\"a@x\"} 0\n"));
+        assert!(
+            t.contains("claude_account_read_ok{account=\"a\",kind=\"claude\",email=\"a@x\"} 0\n")
+        );
         assert!(!t.contains("claude_account_room{"));
         assert!(!t.contains("room_reason"));
-        assert!(!t.contains("claude_fleet_burn"), "no burn line with no Claude account summed");
+        assert!(
+            !t.contains("claude_fleet_burn"),
+            "no burn line with no Claude account summed"
+        );
     }
 
     fn refused(name: &str, rank: u32, reasons: &str, reason: &str, why: &str) -> String {
@@ -1154,9 +1263,27 @@ mod tests {
     #[test]
     fn with_no_room_the_why_names_the_closest_account_and_the_others_within_pace() {
         let r = vec![
-            v(&refused("a", 1, r#"["committed"]"#, "committed", "committed to its week")),
-            v(&refused("b", 2, r#"["max_live"]"#, "max_live", "at its sessions")),
-            v(&refused("c", 3, r#"["pace","committed"]"#, "pace", "over pace")),
+            v(&refused(
+                "a",
+                1,
+                r#"["committed"]"#,
+                "committed",
+                "committed to its week",
+            )),
+            v(&refused(
+                "b",
+                2,
+                r#"["max_live"]"#,
+                "max_live",
+                "at its sessions",
+            )),
+            v(&refused(
+                "c",
+                3,
+                r#"["pace","committed"]"#,
+                "pace",
+                "over pace",
+            )),
         ];
         let p = pick(&r, NOW);
         assert_eq!(p.name, "");
@@ -1172,7 +1299,13 @@ mod tests {
 
     #[test]
     fn an_unread_account_and_no_account_are_each_their_own_why() {
-        let mut u = v(&refused("a", 1, r#"["unread"]"#, "unread", "cannot be read"));
+        let mut u = v(&refused(
+            "a",
+            1,
+            r#"["unread"]"#,
+            "unread",
+            "cannot be read",
+        ));
         u.put("state", Value::Str("unread".into()));
         let p = pick(std::slice::from_ref(&u), NOW);
         assert!(p.unread);
@@ -1194,7 +1327,10 @@ mod tests {
         assert!(is_null(j.at("why")));
         assert_eq!(j.at("accounts").items().len(), 1);
         assert_eq!(j.at("sources").items()[0].at("name").as_str(), Some("k"));
-        assert_eq!(j.at("sources").items()[0].at("kind").as_str(), Some("litellm-key"));
+        assert_eq!(
+            j.at("sources").items()[0].at("kind").as_str(),
+            Some("litellm-key")
+        );
         assert!(j.at("fleet").at("carries").f() >= 0.0);
         let keys: Vec<&str> = match &j {
             Value::Obj(kv) => kv.iter().map(|(k, _)| k.as_str()).collect(),
@@ -1229,7 +1365,13 @@ mod tests {
             room_sentence(&r),
             "k: room, 40% of its window used ($1.23 of $5), 7 of its rpd 100 requests today"
         );
-        let n = v(&refused("k", 1, r#"["unread"]"#, "unread", "cannot be read"));
+        let n = v(&refused(
+            "k",
+            1,
+            r#"["unread"]"#,
+            "unread",
+            "cannot be read",
+        ));
         assert_eq!(room_sentence(&n), "k: cannot be read");
         assert_eq!(room_exit(&n), 2);
         let p = v(&refused("k", 1, r#"["pace"]"#, "pace", "over"));
@@ -1285,7 +1427,11 @@ mod tests {
         let want = |w: &[&str]| w.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(
             check_underuse(std::slice::from_ref(&r), NOW, 12.0, 30.0, &[]),
-            ("under-used near its reset: codex 20% used, 80% of its week gone, resets in 5h".into(), 1)
+            (
+                "under-used near its reset: codex 20% used, 80% of its week gone, resets in 5h"
+                    .into(),
+                1
+            )
         );
         assert_eq!(
             check_underuse(std::slice::from_ref(&r), NOW, 4.0, 30.0, &[]),
@@ -1295,7 +1441,10 @@ mod tests {
             check_underuse(std::slice::from_ref(&r), NOW, 12.0, 30.0, &want(&["nope"])),
             ("not a paced source: nope".into(), 1)
         );
-        assert_eq!(check_underuse(&[], NOW, 12.0, 30.0, &[]), ("no sources read".into(), 1));
+        assert_eq!(
+            check_underuse(&[], NOW, 12.0, 30.0, &[]),
+            ("no sources read".into(), 1)
+        );
     }
 
     #[test]
@@ -1321,10 +1470,14 @@ mod tests {
 
     #[test]
     fn the_gateway_snapshot_copies_named_fields_only() {
-        let teams = v(r#"{"teams":[{"team_id":"t1","team_alias":"ops","spend":1,"max_budget":9,
-            "metadata":{"priority":"high","note":"n"},"secret":"x"}]}"#);
-        let keys = v(r#"{"keys":[{"key_alias":"k","team_id":"t1","spend":2,"models":null,"token":"sk-x",
-            "blocked":null,"metadata":{"consumer":"hub"}},"junk"]}"#);
+        let teams = v(
+            r#"{"teams":[{"team_id":"t1","team_alias":"ops","spend":1,"max_budget":9,
+            "metadata":{"priority":"high","note":"n"},"secret":"x"}]}"#,
+        );
+        let keys = v(
+            r#"{"keys":[{"key_alias":"k","team_id":"t1","spend":2,"models":null,"token":"sk-x",
+            "blocked":null,"metadata":{"consumer":"hub"}},"junk"]}"#,
+        );
         let routing = v(r#"{"aliases":{"a":"b"},"fallbacks":{"b":["c"]}}"#);
         let s = gateway_snapshot(&teams, &keys, &v("[]"), &routing, "http://g", "", 5.0).unwrap();
         assert_eq!(

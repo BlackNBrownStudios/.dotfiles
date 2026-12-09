@@ -275,7 +275,10 @@ fn rows_at(c: &Call) -> Result<(Vec<Value>, i64), String> {
 fn stdin_docs() -> Result<Vec<Value>, String> {
     let text = stdin_text();
     json::stream(&text)
-        .map(|v| v.map(|(v, _)| v).map_err(|at| format!("stdin is not JSON at byte {at}")))
+        .map(|v| {
+            v.map(|(v, _)| v)
+                .map_err(|at| format!("stdin is not JSON at byte {at}"))
+        })
         .collect()
 }
 
@@ -335,24 +338,36 @@ fn room_op(c: &Call) -> Result<i32, String> {
                 eprintln!("claude-acct: room on {}", pick.line);
                 line(&pick.dir);
             }
-            return Ok(match (pick.name.is_empty(), pick.unread) {
+            Ok(match (pick.name.is_empty(), pick.unread) {
                 (false, _) => 0,
                 (true, true) => 2,
                 (true, false) => 1,
-            });
+            })
         }
         "room-source" => {
             let w = c.words_of(&["a source name"])?;
             let own = ["--kind", "--key", "--model", "--json"];
-            c.refuse_unless(|k| COMMON.contains(&k) || ROUTE_FLAGS.contains(&k) || own.contains(&k))?;
-            let mut row = stdin_rows()?.into_iter().next().ok_or("room-source: no row on stdin")?;
-            report::room_source(&mut row, &c.probe()?, w[0], &c.text("--kind"), &c.text("--key"), &c.text("--model"));
+            c.refuse_unless(|k| {
+                COMMON.contains(&k) || ROUTE_FLAGS.contains(&k) || own.contains(&k)
+            })?;
+            let mut row = stdin_rows()?
+                .into_iter()
+                .next()
+                .ok_or("room-source: no row on stdin")?;
+            report::room_source(
+                &mut row,
+                &c.probe()?,
+                w[0],
+                &c.text("--kind"),
+                &c.text("--key"),
+                &c.text("--model"),
+            );
             if c.flag("--json").is_some() {
                 line(&row.to_json());
             } else {
                 line(&report::room_sentence(&row));
             }
-            return Ok(report::room_exit(&row));
+            Ok(report::room_exit(&row))
         }
         _ => route_op(c),
     }
@@ -367,7 +382,7 @@ fn check_op(c: &Call) -> Result<i32, String> {
             c.flags_in(&[])?;
             let (msg, rc) = report::check_usage(&stdin_rows()?);
             line(&msg);
-            return Ok(rc);
+            Ok(rc)
         }
         "check-pace" => {
             c.words_at_most(0)?;
@@ -375,7 +390,7 @@ fn check_op(c: &Call) -> Result<i32, String> {
             let (rows, now) = rows_at(c)?;
             let (msg, rc) = report::check_pace(&rows, now, usage::over_factor()?);
             line(&msg);
-            return Ok(rc);
+            Ok(rc)
         }
         "check-underuse" => {
             c.flags_in(&["--now", "--hours", "--gap"])?;
@@ -383,7 +398,7 @@ fn check_op(c: &Call) -> Result<i32, String> {
             let (hours, gap) = (c.number("--hours")?, c.number("--gap")?);
             let (msg, rc) = report::check_underuse(&rows, now, hours, gap, &c.words);
             line(&msg);
-            return Ok(rc);
+            Ok(rc)
         }
         _ => route_op(c),
     }
@@ -417,10 +432,21 @@ fn read_op(c: &Call) -> Result<i32, String> {
             c.flags_in(&["--url", "--conf", "--at"])?;
             let docs = stdin_docs()?;
             let [teams, keys, sources, routing] = docs.as_slice() else {
-                return Err("gateway-snapshot: stdin is teams, keys, sources and routing, four documents".into());
+                return Err(
+                    "gateway-snapshot: stdin is teams, keys, sources and routing, four documents"
+                        .into(),
+                );
             };
             let at = c.number("--at")?;
-            match report::gateway_snapshot(teams, keys, sources, routing, &c.text("--url"), &c.text("--conf"), at) {
+            match report::gateway_snapshot(
+                teams,
+                keys,
+                sources,
+                routing,
+                &c.text("--url"),
+                &c.text("--conf"),
+                at,
+            ) {
                 Ok(snapshot) => line(&snapshot.to_pretty()),
                 Err(Refused::MoreKeys) => return Ok(3),
                 Err(Refused::NotJson) => return Ok(1),
