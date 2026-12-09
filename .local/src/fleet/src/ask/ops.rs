@@ -60,6 +60,28 @@ pub fn table(c: &crate::call::Call) -> Result<Out, String> {
     }
 }
 
+/// A step that names what it settled on stdout, or exits 1 when it settled nothing.
+fn said(r: Option<String>) -> Out {
+    match r {
+        Some(s) => (format!("{s}\n"), 0),
+        None => (String::new(), 1),
+    }
+}
+
+/// `judge-record FILE JUDGE RULE REASON CALL [KEY VALUE...]`.
+fn judge_record(c: &crate::call::Call) -> Result<Out, String> {
+    let file = Path::new(c.word(0, "a file")?);
+    let (rule, reason) = (c.word(2, "a rule")?, c.word(3, "a reason")?);
+    let (judge_v, call) = (c.word(1, "a judge")?, c.word(4, "a call")?);
+    let more: Vec<(&str, &str)> = c.words[5.min(c.words.len())..]
+        .chunks(2)
+        .filter(|p| p.len() == 2)
+        .map(|p| (p[0].as_str(), p[1].as_str()))
+        .collect();
+    judge::record(&env()?, file, judge_v, rule, reason, call, &more);
+    Ok((String::new(), 0))
+}
+
 /// The steps the bash `post.sh`, `answer.sh` and `deliver.sh` call.
 fn steps(c: &crate::call::Call) -> Result<Out, String> {
     let file = || c.word(0, "a file").map(Path::new);
@@ -73,10 +95,7 @@ fn steps(c: &crate::call::Call) -> Result<Out, String> {
             let again = c.words.first().is_some_and(|w| w == "again");
             Ok((judge::timed_out_reason(&env()?, again), 0))
         }
-        "settle-by-verdict" => Ok(match route::settle_by_verdict(&env()?, file()?) {
-            Some(s) => (format!("{s}\n"), 0),
-            None => (String::new(), 1),
-        }),
+        "settle-by-verdict" => Ok(said(route::settle_by_verdict(&env()?, file()?))),
         "route-knowledge" => {
             let (kind, extra) = (c.word(1, "a kind")?, c.words.get(2).map_or("", String::as_str));
             Ok((String::new(), route::route_knowledge(&env()?, file()?, kind, extra)))
@@ -84,10 +103,7 @@ fn steps(c: &crate::call::Call) -> Result<Out, String> {
         "standing-settle" => {
             let extra = c.words.get(1).map_or("", String::as_str);
             let wait = c.words.get(2).is_some_and(|w| w == "1");
-            Ok(match route::standing_settle(&env()?, file()?, extra, wait) {
-                Some(s) => (format!("{s}\n"), 0),
-                None => (String::new(), 1),
-            })
+            Ok(said(route::standing_settle(&env()?, file()?, extra, wait)))
         }
         "is-routed" => yes(env()?.ask(file()?).routed()),
         "routed-hold-stands" => {
@@ -95,17 +111,7 @@ fn steps(c: &crate::call::Call) -> Result<Out, String> {
             yes(route::routed_hold_stands(&env, &env.ask(file()?)))
         }
         "hold-free" => yes(route::hold_free(&env()?, c.word(0, "a hold")?)),
-        "judge-record" => {
-            let (rule, reason) = (c.word(2, "a rule")?, c.word(3, "a reason")?);
-            let (judge_v, call) = (c.word(1, "a judge")?, c.word(4, "a call")?);
-            let more: Vec<(&str, &str)> = c.words[5.min(c.words.len())..]
-                .chunks(2)
-                .filter(|p| p.len() == 2)
-                .map(|p| (p[0].as_str(), p[1].as_str()))
-                .collect();
-            judge::record(&env()?, file()?, judge_v, rule, reason, call, &more);
-            Ok((String::new(), 0))
-        }
+        "judge-record" => judge_record(c),
         "judge-demote-check" => {
             due::demote_check(&env()?, file()?);
             Ok((String::new(), 0))

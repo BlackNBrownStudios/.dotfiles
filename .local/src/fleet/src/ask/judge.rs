@@ -256,17 +256,7 @@ pub fn judge(env: &Env, id: &str, said: Option<String>) -> i32 {
         Ok(out) => out,
         Err(rc) => return rc,
     };
-    // The reply is the schema's one object (SCHEMA in the agent's conf); anything else is an error.
-    let derived = sys::bash(
-        "judge_derive",
-        &[],
-        &Opt {
-            stdin: Some(&format!("{out}\n")),
-            quiet: true,
-            ..Opt::default()
-        },
-    );
-    let Some(verdict) = json::parse(derived.out.trim()).filter(|v| v.get("rule").is_some()) else {
+    let Some(verdict) = derive(&out) else {
         record(env, &f, "error", "", &format!("the reply had no verdict: {}", head(&out, 200)), &cid, &[]);
         eprintln!("agent-ask: no judge verdict for {id}");
         return 1;
@@ -278,6 +268,20 @@ pub fn judge(env: &Env, id: &str, said: Option<String>) -> i32 {
         second_look(env, &f, id);
     }
     0
+}
+
+/// The reply is the schema's one object (SCHEMA in the agent's conf); anything else is no verdict.
+fn derive(out: &str) -> Option<json::Value> {
+    let derived = sys::bash(
+        "judge_derive",
+        &[],
+        &Opt {
+            stdin: Some(&format!("{out}\n")),
+            quiet: true,
+            ..Opt::default()
+        },
+    );
+    json::parse(derived.out.trim()).filter(|v| v.get("rule").is_some())
 }
 
 /// The asks the judge needs no model call for: an approval, a floor name, or a switched-off judge.
