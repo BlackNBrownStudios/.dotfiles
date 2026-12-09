@@ -472,6 +472,52 @@ fn a_health_line_filed_as_one_row_passes_the_gate_though_its_row_dropped_the_num
     );
 }
 
+/// A health line the model splits is judged on the line too: each row judged on its own refused the
+/// polish row, `notes improve` refused the line as health work, and the line waited in the inbox.
+#[test]
+fn a_health_line_split_into_rows_files_every_row_judged_on_the_line() {
+    let h = Home::new("gate-health-split");
+    h.gate();
+    let readme = h.0.join("notes/projects/current/demo/README.md");
+    fs::write(
+        &readme,
+        "# demo\nVersion: v0.1.0\n\n## Inbox\n\
+         - #agent #from/abcdef01 the menu fails 3 of 20 resumes, and it could fade in\n\
+         - #agent #from/abcdef01 the menu could fade in and slide\n\n## Tasks\n",
+    )
+    .unwrap();
+    let file = |pick: &str, a: &str, b: &str| {
+        h.run(&[
+            "ptask", "demo", "file", pick, "--lane", "agent", "--as", a, "--as", b, "--detail",
+            GOAL, "--detail", CHECK,
+        ])
+    };
+    ok(&file(
+        "fails 3 of 20",
+        "fix(ui): the menu resumes every time #normal #why/feature #size/s",
+        "feat(ui): the menu fades in #normal #why/feature #size/s",
+    ));
+    // Negative control: a polish line split the same way is refused as before.
+    let o = file(
+        "fade in and slide",
+        "feat(ui): the menu slides #normal #why/feature #size/s",
+        "feat(ui): the menu fades and slides #normal #why/feature #size/s",
+    );
+    assert_eq!(
+        o.status.code(),
+        Some(6),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let board = h.board();
+    assert!(
+        board.contains("resumes every time")
+            && board.contains("the menu fades in")
+            && !board.contains("slides"),
+        "{board}"
+    );
+}
+
 #[test]
 fn a_verify_pass_gap_under_its_epic_is_held_by_the_daily_cap_like_any_follow_up() {
     let h = Home::new("gate-cap-verify");
