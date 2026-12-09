@@ -151,7 +151,7 @@ run_host() {
 # start_record <item> <server> <session> <host> <field=value>... -- mark the item a start just launched as
 # running on its session, or close that session and return 1. The move to running is what keeps the next pass
 # off the item, so a launch it cannot record does not stay up: on 11-17 a queue lock miss left ar-2743 queued
-# under a live session, and the red floor started it a second time 15 min later (ar-2753). The two writes share
+# under a live session, and a red floor pass started it a second time 15 min later (ar-2753). The two writes share
 # one wait on the queue lock of DISPATCH_START_WAIT, so a start of the same item never waits on its item's start
 # lock longer than this one holds it. A queue write waits up to twice its AGENT_QUEUE_LOCK_WAIT (the gate, then
 # .lock, agent-queue take_lock), so each gets half of what is left.

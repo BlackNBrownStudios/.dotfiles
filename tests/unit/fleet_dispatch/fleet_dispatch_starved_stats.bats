@@ -236,7 +236,7 @@ load 'main'
   run cmd_starved
   assert_failure
   assert_output --partial 'stuck (high'
-  # A red item behind a full fleet starves: the red floor goes past the pace target.
+  # A red item behind a full fleet starves: no floor starts it there, so its wait pages.
   queued_item stuck-red high "$old" 'red cause:ab'
   run cmd_starved
   assert_failure

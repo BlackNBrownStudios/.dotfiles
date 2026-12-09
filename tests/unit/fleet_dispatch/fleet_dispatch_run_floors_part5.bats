@@ -5,48 +5,10 @@
 load 'fleet_dispatch_run_floors'
 
 
-@test "red floor: agent-hold and an account in its reserve still hold a red" {
-  red_held_machine
-  agent-queue add --project game --slug r --tags 'red cause:ab12' "fix r" >/dev/null
-  stub agent-hold '[ "$2" = dispatch ] && exit 1; exit 0'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_not_called 'wt new'
-  stub agent-hold 'exit 0'
-  acct main:reserve
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'inside the last 15% kept for the human'
-  assert_not_called 'wt new'
-}
-
-
-# A red-floor start went past the machine gates, and it is still a start: the hold ends, so the Stopped
-# line never counts a fleet that is starting work (ar-4387; it once kept the hold, 2026-11-06).
-@test "red floor: a red start past the machine gates ends the hold" {
-  local d="$HOME/.local/state/agentctl/fleet-dispatch"
-  red_held_machine
-  acct alt:ok:/home/u/.claude-personal
-  agent-queue add --project game --slug r --tags 'red cause:ab12' "fix r" >/dev/null
-  mkdir -p "$d"; echo "$(( $(date +%s) - 3 * 3600 - 30 ))" > "$d/held_since"; printf 'fleet-assess says HOLD' > "$d/held_why"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
-  assert_failure
-  assert_output --partial 'Dispatch stopped 3h00m: fleet-assess says HOLD'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'started queue item r on the red floor'
-  assert_equal "$(outcome)" WORKED
-  [ ! -e "$d/held_since" ] || fail "a red-floor start left the hold standing"
-  [ ! -e "$d/held_why" ] || fail "a red-floor start left held_why"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
-  assert_success
-  assert_output ''
-}
-
-
-# 2026-11-18: 34 Claude sessions past a target of 30 held every item while codex, go and ocfree sat
-# idle with room: the target is Claude's budget, so another source's item waits on its own room only.
 @test "other sources: past a full Claude pace target, an item routed to another source with room starts; a Claude-only one waits" {
   route_ready
   acct main:ok
-  export ACCT_FLEET_CAP=6 DISPATCH_RED_FLOOR=0 DISPATCH_PER_PASS=3
+  export ACCT_FLEET_CAP=6 DISPATCH_PER_PASS=3
   fleet_state 8
   # Negative control: no other source has room, so the full target starts nothing and asks model-lane nothing.
   srcs codex:reserve:5
@@ -77,7 +39,7 @@ load 'fleet_dispatch_run_floors'
 @test "other sources: past a full Claude pace target, a canary pinned to another source with room starts there" {
   route_ready
   acct main:ok
-  export ACCT_FLEET_CAP=6 DISPATCH_RED_FLOOR=0 DISPATCH_PER_PASS=3
+  export ACCT_FLEET_CAP=6 DISPATCH_PER_PASS=3
   fleet_state 8
   agent-queue move fix-menu done --status ok >/dev/null   # route_ready's claude item would only wait
   agent-queue add --project game --slug ca-cx --agent codex --priority high --from canary --tags canary "check(canary): a 2026w47" >/dev/null
