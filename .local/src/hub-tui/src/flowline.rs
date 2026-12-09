@@ -347,6 +347,7 @@ fn link_detail(l: &Link, v: &LineView, p: Palette, w: usize, out: &mut Vec<Line<
         Toggle::Hold => Some("  H holds it"),
         Toggle::Release => Some("  H releases it"),
         Toggle::Locked => Some("  a session's claim: its holder releases it"),
+        Toggle::HumanInLoop => Some("  human in loop: the human sets human.in_loop off"),
         Toggle::None => None,
     };
     if let Some(s) = switch {
