@@ -1355,6 +1355,7 @@ exec %q "$@"
 {\"slug\":\"train\",\"state\":\"running\",\"sessions\":\"sidA\",\"pr\":\"o/r#5233 o/r#5100\"}
 {\"slug\":\"open\",\"state\":\"running\",\"sessions\":\"sidA\",\"open_pr\":\"o/r#5300\"}
 {\"slug\":\"nopr\",\"state\":\"running\",\"sessions\":\"sidA\"}
+{\"slug\":\"fresh\",\"state\":\"running\",\"sessions\":\"sidA\",\"pr\":\"o/r#5233\",\"open_pr\":\"o/r#5400\"}
 {\"slug\":\"gone\",\"state\":\"done\",\"sessions\":\"sidA\",\"pr\":\"o/r#5233\"}"
   held() { printf 'its item %s is still open with every phase done or queued' "$1"; }
   run item_closed_pr "$q" "$s"
@@ -1371,8 +1372,9 @@ exec %q "$@"
   run jq -nc --argjson idle_close 60 --argjson chat_close_h 24 '{bucket: "STALLED", idle_min: 90, age_min: 300, finished: false,
     blockers: ["its item s is still open with every phase done or queued"]} | '"$CLOSE_JQ"' | .close.items // []'
   assert_output '["s"]'
-  # Negative controls: replaced by a merged PR (a train), an open PR, no PR, a done item, and a store that cannot answer.
-  for x in train open nopr gone; do
+  # Negative controls: replaced by a merged PR (a train), an open PR, no PR, a recorded PR the store does not list yet,
+  # a done item, and a store that cannot answer.
+  for x in train open nopr fresh gone; do
     run item_failed_text "own:$x" "$q" "$(held "$x")"
     assert_output "$(held "$x")"
   done

@@ -407,8 +407,8 @@ collect_bucket() {
 }
 
 # item_closed_pr <queue lines: q_row> <slug> -> the comma list of the running item's recorded PRs (`open_pr:` or `pr:`,
-# "<repo>#<n>") when every one the PR store lists is CLOSED, none open or merged; else nothing. A store that cannot
-# answer, or a PR replaced by a merged one the item also records (a landing train's), names none.
+# "<repo>#<n>") when the PR store lists every one and each is CLOSED; else nothing. A store that cannot answer or
+# does not list a recorded PR yet, or a PR replaced by a merged one the item also records (a landing train's), names none.
 item_closed_pr() {
   local refs repo rows=""
   refs="$(jq -r --arg s "$2" 'select(.state == "running" and (.slug // "") == $s)
@@ -418,7 +418,7 @@ item_closed_pr() {
     rows+="$(repo_prs "$repo" | jq -c --arg r "$repo" '.[] | {ref: "\($r)#\(.number)", state}' 2>/dev/null)"$'\n'
   done < <(sed 's/#[0-9]*$//' <<<"$refs" | sort -u)
   jq -rn --arg refs "$refs" '($refs | split("\n")) as $want | [inputs | select(.ref as $x | $want | index($x))]
-    | if length > 0 and all(.state == "CLOSED") then map(.ref) | unique | join(",") else empty end' <<<"$rows" 2>/dev/null
+    | if (map(.ref) | unique | length) == ($want | length) and all(.state == "CLOSED") then map(.ref) | unique | join(",") else empty end' <<<"$rows" 2>/dev/null
 }
 
 # item_failed_text <item_of answer> <queue lines: q_row> <reason text> -> the text with each own item held open with
