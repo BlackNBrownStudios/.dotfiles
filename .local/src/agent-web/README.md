@@ -6,6 +6,12 @@ It reuses agent-panel's library (the pane x `~/.claude/sessions` join, the tmux 
 
 A new tab or section follows `../docs/dashboards.md` (the dashboard standards; the tab layout is `hub_core::layout`).
 
+## Compose a wave
+
+Open a project's Sprint tab, open its current version, and choose Compose wave. The Board opens for that project and version; New row's Release field is filled in. Add typed tasks such as `feat(ui): add the menu` and `test(ui): check the menu` so they reach the Board directly. Plain requests go through intake first. Select the tasks' checkboxes, then Dispatch to AI. Each task uses the same Start action as its Board row, through `fleet-dispatch promote`; tasks reach the AI lane and the queue keeps their dispatch records.
+
+Selections survive pagination within the version. A refused task stops dispatch, keeps that task and the remaining selection, and shows the reason. Tasks already queued leave the selection. Clear selection lets you discard stale selections after another session moves or edits a task. Compose wave is offered for the open sprint; queued versions become available when they open.
+
 ## How it works
 
 | Piece | Source |
@@ -219,6 +225,7 @@ To see it, `agent-web-shot --base http://127.0.0.1:8799 --out <dir> releases rel
 | Sign-in fails at Forgejo with a redirect-URI error | The front's `https://<front host>/oauth/callback` is not on the Forgejo OAuth app (every other host signs in through the front), or no list is read yet and the `AGENT_WEB_BASE_URL` host is signing in by itself | Add the front's callback (Settings -> Applications); for the second, fix the list read (`could not read the site list` in the journal) |
 | A host shows `This browser did not keep this site's sign-in cookie` | The browser refused or dropped the host's `__Host-` cookies (cookies blocked for the site, or an `http://` base: `__Host-` needs https) | Allow cookies for the host and serve it over https |
 | A host shows `That sign-in link was used or has expired` | Its handoff code was spent (a reload of the handoff URL), over 60 seconds old, minted for another host, or agent-web restarted between the two redirects | Open the host again: the front, still signed in, mints a new code |
+| Wave dispatch stops on a changed task | The exact line selected no longer matches the task, or dispatch refused it | Read the error, refresh the Board, clear the selection and select the remaining open tasks again; tasks already queued were removed from the selection |
 | Sign-in lands on Home, not the page you came from | `next` was missing (the page linked to `/` or `/login` with no `?next=`), or `auth::next_path` refused it (off-site, a `:` or a backslash, over 512 bytes), or the 10-minute next cookie expired before Forgejo returned | Link signed-out visits to `/?next=<path>`; a refused path is the guard working |
 | The sign-in page has no key form | `login.key` is missing, empty or under 32 characters | Mint it as in the Auth table; no restart |
 | A tab says `agent-web did not answer /api/...` | No answer came back: agent-web was restarting or down, or the connection broke | `journalctl --user -u agent-web -n 200 \| grep 'agent-web: '`: a `dropped before it answered` line with the browser's `ua` says the request was cut, a `failed` line carries the handler's error, a `slow` line the time; no line at all means the request never reached agent-web (check the ingress logs in home-config `apps/agents`) |
