@@ -1,6 +1,8 @@
 use super::*;
 use crate::session_table::{SessionRow, Source};
 
+mod ci_unread;
+mod flow_trader;
 mod need_you;
 
 /// The Queue card's Flow rows: its last list.
@@ -179,16 +181,16 @@ fn the_grid_is_a_card_per_tab_reading_until_answered_and_no_data_on_error() {
     assert_eq!(g.iter().map(|c| c.tab).collect::<Vec<_>>(), ORDER[2..]);
     // Done answers once the queue is read: the shipped count is its headline, and with no day-log
     // record the PRs merged are a dash, never 0.
-    assert_eq!((g[5].tab, g[5].big.as_str()), ("done", "0"));
-    assert_eq!(g[5].level, Level::Warn);
+    assert_eq!((g[6].tab, g[6].big.as_str()), ("done", "0"));
+    assert_eq!(g[6].level, Level::Warn);
     assert_eq!(
-        g[5].parts.last().map(|p| p.value.as_str()),
+        g[6].parts.last().map(|p| p.value.as_str()),
         Some(crate::reading::NOT_READ)
     );
     assert_eq!((g[0].big.as_str(), g[0].unit.as_str()), ("-", "reading"));
     assert_eq!(g[0].level, Level::Nodata);
     assert_eq!(
-        (g[7].tab, g[7].big.as_str(), g[7].error.as_deref()),
+        (g[8].tab, g[8].big.as_str(), g[8].error.as_deref()),
         ("costs", "NO DATA", Some("prometheus: timeout"))
     );
     // Every card opens its tab: Done the Queue, Health the Infra tab.
@@ -196,7 +198,7 @@ fn the_grid_is_a_card_per_tab_reading_until_answered_and_no_data_on_error() {
         .iter()
         .all(|c| c.link.href() == format!("#{}", opens(c.tab))));
     assert_eq!(
-        (g[5].link.href(), g[0].link.href()),
+        (g[6].link.href(), g[0].link.href()),
         ("#flow".to_string(), "#infra".to_string())
     );
 }
@@ -1058,7 +1060,7 @@ fn a_release_row_names_the_channel_that_was_not_read() {
 #[test]
 fn costs_amber_when_the_budget_needs_a_look_even_with_burn_ok() {
     let mut k = crate::costs::Costs::default();
-    k.burn.level = "ok";
+    k.burn.level = "ok".into();
     k.fleet_cost.usd = "$573".into();
     k.budget.needs = vec!["projected over cap".into()];
     let c = costs(&k);
@@ -1129,7 +1131,13 @@ fn needs_counts_home_and_links_to_it_without_a_copy() {
     // Sessions counts the sessions the rows stand for: these rows name none.
     assert_eq!(
         parts,
-        [("Your turn", "4"), ("Only you", "4"), ("Sessions", "0")]
+        [
+            ("Your turn", "4"),
+            ("Only you", "4"),
+            ("Sessions", "0"),
+            ("Decide", "0"),
+            ("Parked", "0")
+        ]
     );
     // Home's Needs you is the one list of asks: the card is a count linking to it, no copy.
     assert!(c.lists.is_empty());
@@ -1195,7 +1203,7 @@ fn costs_names_the_top_session_of_the_live_24h() {
         ..Default::default()
     };
     let mut k = crate::costs::Costs::default();
-    k.burn.level = "ok";
+    k.burn.level = "ok".into();
     // A nightly day is not the last 24h: its dearer session is no line.
     k.spend_days = vec![Day {
         sessions: std::sync::Arc::new(vec![sess("big-but-old", 90.0)]),
@@ -1390,7 +1398,10 @@ fn the_overview_is_work_agents_then_ops_red_first() {
         "{:?}",
         ids(0)
     );
-    assert_eq!(ids(1), ["queue", "sessions", "done", "costs"]);
+    assert_eq!(
+        ids(1),
+        ["flow", "queue", "sessions", "done", "costs", "trader"]
+    );
     assert_eq!(ids(2)[0], "ci", "the red card leads its section");
     assert!(
         !ids(2).contains(&"red"),

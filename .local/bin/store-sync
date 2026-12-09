@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # store-sync - keep this machine's clone of a store and the shared remote one in step.
 #
-#   store-sync [--store agent|notes] [--now] [--bg]  commit, merge the remote, push origin, then backup
+#   store-sync [--store agent|notes] [--now] [--bg] [--no-backup]  commit, merge the remote, push origin, then backup (not with --no-backup)
 #   store-sync join [--keep-dirty]                   make this agent-store clone a peer (once per machine)
-#   store-sync fresh <slug>                          sync first when origin changed queue item <slug> (agent-queue, before a transition)
+#   store-sync fresh <slug>                          sync first when origin changed queue item <slug> (agent-queue, before a transition and on a show that finds no item)
+#   store-sync [--store notes] fresh                 exit 0 once this clone holds origin as of now, merging with backup left out when it does not (fleet-dispatch fill and reap)
 #   store-sync merge-derived <base> <ours> <theirs> <path>   git's `derived` merge driver (below)
 #   store-sync merge-item <base> <ours> <theirs> <path>      git's `item` merge driver for queue items (below)
 #   store-sync merge-note <base> <ours> <theirs> <path>      git's `note` merge driver for a day's wind-down note (below)
@@ -58,7 +59,7 @@ case "$STORE_NAME" in
     CONF="${STORE_SYNC_CONF:-$HOME/.config/agentctl/store.env}"
     SSH_KEY="${STORE_SYNC_SSH_KEY:-$HOME/.ssh/id_agent_sync}"
     SYNC_DIR="$STORE/.sync"
-    # What a write hook (--now) commits: the coordination state (intake: the daily cap's per-host ledger; quarantine: Sentinel's, taken on any machine), never the bulk logs.
+    # What a write hook (--now) commits: the coordination state (intake: the per-host ledger `notes log` reads; quarantine: Sentinel's, taken on any machine), never the bulk logs.
     NOW_PATHS=(queue asks presence lease-ready intake quarantine)
     # A clone pushes only once `store-sync join` made it a peer of the shared store.
     NEEDS_JOIN=1 ;;
@@ -84,11 +85,13 @@ BRANCH=master
 # shellcheck source=../lib/frontmatter.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/frontmatter.sh"
 # shellcheck source=../lib/chain-event.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/chain-event.sh"; . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/store-sync/feed-pulled.sh"
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/chain-event.sh"; for f in feed-pulled backup-pace; do . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/store-sync/$f.sh"; done
 TRIES=3
 # A sync waits this long for another one on this machine to finish; past it the write stays
 # committed or on disk, and the next sync pushes it.
 LOCK_WAIT_S=300
+# 1 for a sync that leaves backup to the timer's bulk pass (`--no-backup`, the whole-store fresh).
+SYNC_NO_BACKUP=0 # mechanism: a flag a caller sets for one sync, not an operator choice
 # How long backup may go without taking HEAD while origin answers, before the page: an hour of a
 # dead backup rather than one bad Wi-Fi moment. Time, not a run count: write hooks run many syncs.
 BACKUP_ALERT_AFTER_S=3600
@@ -148,11 +151,11 @@ track_backup() {
   read -r first paged 2>/dev/null < "$BACKUP_FAILS"
   if [ "$1" = 0 ]; then
     [ -z "$paged" ] || notify normal "The $STORE_NAME store's backup took HEAD again on $HOST_TAG."
-    rm -f "$BACKUP_FAILS"
+    rm -f "$BACKUP_FAILS" "$SYNC_DIR/backup-tried"
     return 0
   fi
   now=$(date +%s)
-  case "$first" in '' | *[!0-9]*) echo "$now" > "$BACKUP_FAILS"; return 0 ;; esac
+  case "$first" in '' | *[!0-9]*) echo "$now" > "$BACKUP_FAILS"; touch "$SYNC_DIR/backup-tried"; return 0 ;; esac
   [ -z "$paged" ] && [ $((now - first)) -ge "$BACKUP_ALERT_AFTER_S" ] || return 0
   notify high "The $STORE_NAME store's backup has not taken a write on $HOST_TAG for $(( (now - first) / 60 )) minutes, so the off-site copy is going stale. See $LOG"
   echo "$first paged" > "$BACKUP_FAILS"
@@ -195,14 +198,14 @@ apply_merge_drivers() {
   fi
   # Fleet-home singleton state merge=lease (ar-3625): only the fleet lease holder's lanes write it, but a handover makes
   # two holders in a row, and both copies met in a text merge (razer-laptop, 2026-11-19 10:15). bench/chain.* are caches
-  # any host writes, so the holder's copy serves (ar-7590, ar-7663). A Sentinel quarantine (ar-7628): the holder's pass ends
+  # any host writes, so the holder's copy serves (ar-7590, ar-7663). pager/ is the NEEDS YOU pager's paged ids, which only the holder writes (ar-7982). A Sentinel quarantine (ar-7628): the holder's pass ends
   # it by emptying it, as an edit against a delete still conflicts. prs/sync.json (ar-5591): the holder's pass rewrites every
   # entry, a worker's `sync-prs` one, which that pass redoes; its rows, prs/*.jsonl, stay union. This file outranks the
   # tracked one and the last match wins, so the shepherd logs go back to union after `shepherd/*`, its orders to a text merge.
   local agent_attrs=()
   [ "$STORE_NAME" = agent ] && agent_attrs=('shepherd/* merge=lease' 'shepherd/.* merge=lease'
     'dispatch/headroom.json merge=lease' 'dispatch/idle merge=lease' 'bench/*.last merge=lease' 'quarantine/* merge=lease'
-    'bench/chain.*.counts merge=lease' 'bench/chain.orphans.tsv merge=lease' 'releases/state.json merge=lease' 'prs/sync.json merge=lease'
+    'bench/chain.*.counts merge=lease' 'bench/chain.orphans.tsv merge=lease' 'releases/state.json merge=lease' 'prs/sync.json merge=lease' 'pager/* merge=lease'
     'shepherd/*.jsonl merge=union' 'shepherd/*.log merge=union' 'shepherd/log.md merge=union' 'shepherd/orders.md !merge')
   # A day's wind-down note merge=note (ar-4023), set the same way: this file outranks the tracked
   # `merge=union` line, which folded two machines' wrap-ups into one. A peer whose dotfiles predate
@@ -231,7 +234,7 @@ apply_merge_drivers() {
   # files for 1,143 runs in ten days, and the fleet home's for 02:09-06:48 on 2026-11-30, each time on one
   # of these. A profile's tree (`lab/bnb/projects/...`) holds sheets and `.ids` as the personal one does;
   # a version sheet holds closed rows, merged as `board` with no renumbering, as its ids came from the
-  # sheet; `summary.md` keeps its regenerated AUTO block; the board feeds and a refs `_index.md` are
+  # sheet; `summary.md` keeps its regenerated AUTO block; the board feeds, the status pages (razer-laptop's sync stopped on status/inbox.md, 2026-12-08) and a refs `_index.md` are
   # `generated: true` (kept whole by `derived`); the continuous log gets one `### <day>` block a day; `improvements.md` takes bullets as a lesson file does. A job
   # profile (`employment/jobs/<job>/`) keeps its projects, refs and continuous log under its own root.
   local root
@@ -241,7 +244,7 @@ apply_merge_drivers() {
     [ "$root" = lab ] || agent_attrs+=("$root/projects/*/*/README.md merge=board"
       "$root/projects/*/*/agent/README.md merge=board" "$root/projects/*/*/.ids merge=ids")
   done
-  [ "$STORE_NAME" = notes ] && agent_attrs+=('lab/projects/board.md merge=derived' 'lab/projects/agent-board.md merge=derived'
+  [ "$STORE_NAME" = notes ] && agent_attrs+=('lab/projects/board.md merge=derived' 'lab/projects/agent-board.md merge=derived' 'status/*.md merge=derived'
     'journal/refs/*/_index.md merge=derived' 'journal/summaries/continuous/*.md merge=note'
     'employment/jobs/*/refs/*/_index.md merge=derived' 'employment/jobs/*/summaries/continuous/*.md merge=note')
   for a in 'queue/*/*.md merge=item' 'queue/done/*/*.md merge=item' "${agent_attrs[@]}"; do
@@ -279,10 +282,9 @@ apply_merge_drivers() {
 # requeue ends the run the other side's header edit was about (the fleet home set `routed:` on a
 # running ar-3010 while razer-laptop's requeue cleared it, 2026-11-23, ar-3439). With no requeue, a
 # side whose `status:` this merge changed closed the item and wins the same way (ar-4219, ar-3439).
-# When both sides moved `status:` to one value (two closes), a `finished:` set two ways takes the
-# earlier stamp, the item's real finish; now_utc writes it fixed-width UTC, so the strings sort by time.
-# Why: agent-land on razer-laptop closed hc-1128 ok at 01:54:41Z and the fleet home closed it ok 43
-# seconds later; only `finished:` differed, and the lost copy took landed_by: with it (2026-11-26, ar-3439).
+# When neither side requeued and both moved `status:` to one value (two closes), every key set two ways takes the value of
+# the side with the earlier `finished:`, the item's real close (now_utc writes it fixed-width UTC, so the strings sort by time); the later close re-recorded a landing that had happened. Why: hc-1128 closed ok
+# 43s apart on two hosts (2026-11-26), then ucp-4472 6 minutes apart with its own landed_by (2026-12-08, ar-3439). Equal `finished:` stamps conflict.
 # Any other key set two ways still conflicts. That conflict, a repeated key, a line that is not `key: value`, or a side with no `---`
 # (an empty base, both sides adding the item, is fine) keeps this side whole and the other as a lost
 # file (keep_ours). `requeued:` is written only by agent-queue's move back to queued after a run.
@@ -318,15 +320,16 @@ cmd_merge_item() {
                 ro = (2, "requeued") in v && v[2, "requeued"] != rb
                 rt = (3, "requeued") in v && v[3, "requeued"] != rb
                 sb = (1, "status") in v ? v[1, "status"] : SUBSEP
+                both = (2, "status") in v && (3, "status") in v && v[2, "status"] == v[3, "status"] && v[2, "status"] != sb
+                if (both && !ro && !rt && (2, "finished") in v && (3, "finished") in v) e = v[2, "finished"] < v[3, "finished"] ? 2 : v[2, "finished"] > v[3, "finished"] ? 3 : 0
                 if (!ro && !rt) {
                   ro = (2, "status") in v && v[2, "status"] != sb
                   rt = (3, "status") in v && v[3, "status"] != sb }
-                both = (2, "status") in v && v[2, "status"] == v[3, "status"] && v[2, "status"] != sb
                 for (j = 1; j <= n; j++) {
                   k = order[j]; b = (1, k) in v ? v[1, k] : SUBSEP
                   o = (2, k) in v ? v[2, k] : SUBSEP; t = (3, k) in v ? v[3, k] : SUBSEP
                   if (o == t || t == b) r = o; else if (o == b) r = t
-                  else if (both && k == "finished" && o != SUBSEP && t != SUBSEP) r = o < t ? o : t
+                  else if (e) r = e == 2 ? o : t
                   else if (ro && !rt) r = o; else if (rt && !ro) r = t; else exit 1
                   if (r != SUBSEP) print r } }' "$1" "$2" "$3" > "$tmp/out" &&
      git merge-file -q -p "$tmp/rest2" "$tmp/rest1" "$tmp/rest3" >> "$tmp/out"; then
@@ -536,20 +539,25 @@ cmd_merge_lesson() {
 # plain union keeps both ticked copies of the phase line (ar-7188).
 cmd_merge_plan() {
   [ $# -eq 4 ] || die "merge-plan needs <base> <ours> <theirs> <path>"
-  local tmp rc=0
+  local tmp rc
   tmp=$(mktemp) || return 1
-  git merge-file -q -p "$2" "$1" "$3" > "$tmp" || rc=$?
-  if [ "$rc" != 0 ]; then
-    # A count of conflicts is 1..127; an error (a binary side) is 255 and settles nothing.
-    [ "$rc" -lt 128 ] || { rm -f "$tmp"; return 1; }
-    rc=0; git merge-file -q -p --diff3 --marker-size=40 "$2" "$1" "$3" > "$tmp.d3" || rc=$?
-    [ "$rc" -lt 128 ] || { rm -f "$tmp" "$tmp.d3"; return 1; }
-    awk -f "$(dirname "$(realpath "$0")")/../src/store-sync/merge-plan.awk" "$tmp.d3" > "$tmp" || { rm -f "$tmp" "$tmp.d3"; return 1; }
-    rm -f "$tmp.d3"
-  fi
-  cat "$tmp" > "$2"
+  settle_merge "$1" "$2" "$3" "$tmp" && cat "$tmp" > "$2"
   rc=$?
   rm -f "$tmp"
+  return "$rc"
+}
+
+# settle_merge <base> <ours> <theirs> <out> [awk -v args]: the text merge into <out>; each conflicted hunk settles by
+# merge-plan.awk (cmd_merge_plan, cmd_merge_board). A count of conflicts is 1..127; an error (a binary side) is 255.
+settle_merge() {
+  local rc=0
+  git merge-file -q -p "$2" "$1" "$3" > "$4" || rc=$?
+  [ "$rc" != 0 ] || return 0
+  [ "$rc" -lt 128 ] || return 1
+  rc=0; git merge-file -q -p --diff3 --marker-size=40 "$2" "$1" "$3" > "$4.d3" || rc=$?
+  [ "$rc" -lt 128 ] && awk "${@:5}" -f "$(dirname "$(realpath "$0")")/../src/store-sync/merge-plan.awk" "$4.d3" > "$4"
+  rc=$?
+  rm -f "$4.d3"
   return "$rc"
 }
 
@@ -609,7 +617,8 @@ proj_hi() {
 #     project at HEAD and each remote tip (the other host's row is already published), and every other
 #     mention of the old id on a line this side added (`#after/`, `#of/`, `#from/`) follows it. A clash across
 #     two files of a project is cross_renumber's: git runs this driver only on a file both sides changed.
-#  2. The text merge; a conflict in it falls back to the union of both sides' lines.
+#  2. The text merge, each conflicted hunk settled by merge-plan.awk's `board` rule (settle_merge). The union it
+#     replaced put back outbox lines one host consumed beside the other's append: filed twice (ar-8531).
 #  3. An id that then stands twice (both sides edited one row) keeps the copy that differs from the base's;
 #     when both do, the one whose checkbox moved off the base's, and of two moves the close (ar-6521: a
 #     host's start beat the other host's merged close, and the row stood open with its work landed), else
@@ -659,11 +668,7 @@ cmd_merge_board() {
   if [ -s "$tmp/pairs" ]; then
     rename_ids "$tmp/pairs" "$1" "$2" > "$tmp/ours" && cat "$tmp/ours" > "$2" || { rm -rf "$tmp"; return 1; }
   fi
-  git merge-file -q -p "$2" "$1" "$3" > "$tmp/out"
-  if [ $? -ne 0 ]; then
-    git merge-file -q -p --union "$2" "$1" "$3" > "$tmp/out"
-    [ $? -lt 128 ] || { rm -rf "$tmp"; return 1; }
-  fi
+  settle_merge "$1" "$2" "$3" "$tmp/out" -v board=1 || { rm -rf "$tmp"; return 1; }
   awk -v re="$rowid" -F'\t' '
     # box <line>: its checkbox character, "x" for a closed row
     function box(s) { return match(s, /^[ \t]*- \[.\]/) ? tolower(substr(s, RSTART + RLENGTH - 2, 1)) : "" }
@@ -690,7 +695,7 @@ cmd_merge_board() {
         if (id == "" || !(id in keep)) { print L[i]; continue }
         if (ord[i] != keep[id]) { if (isrow[i] && !(id in said)) { said[id] = 1; print id > "/dev/stderr" } continue }
         print L[i]
-        # A union of two edits of one row puts its note after the last copy, which may be the dropped one.
+        # A settled hunk of two edits of one row puts its note after the last copy, which may be the dropped one.
         if (isrow[i] && !((id, keep[id]) in hascont))
           for (j = 1; j <= k[id]; j++) if (j != keep[id] && ((id, j) in hascont)) {
             for (m = 1; m <= n; m++) if (who[m] == id && ord[m] == j && !isrow[m]) print L[m]
@@ -856,7 +861,7 @@ cmd_merge_lease() {
   cat -- "$3" > "$2"
 }
 
-remotes() { local r; for r in origin backup; do g remote get-url "$r" >/dev/null 2>&1 && echo "$r"; done; }
+remotes() { local r; for r in origin backup; do [ "$r$SYNC_NO_BACKUP" = backup1 ] || ! g remote get-url "$r" >/dev/null 2>&1 || echo "$r"; done; }
 
 # settle_closes <ref> <merge-tree output> <message>: a merge of HEAD and <ref> whose every conflict is
 # either:
@@ -1305,6 +1310,7 @@ cmd_sync() {
     case "$a" in
       --now) mode=now; paths=("${NOW_PATHS[@]}"); fwd+=("$a") ;;
       --bg) bg=1 QUIET=1 ;;
+      --no-backup) SYNC_NO_BACKUP=1; fwd+=("$a") ;;
       *) die "unknown flag $a (try --help)" ;;
     esac
   done
@@ -1394,7 +1400,7 @@ cmd_sync() {
       if [ "$r" = backup ] && has_remote origin && [ -z "${down[origin]:-}" ] && ! at_head origin && [ "$round" -lt "$TRIES" ]; then
         again=1; continue
       fi
-      sync_one "$r"; rc=$?
+      sync_paced "$r"; rc=$?
       case "$rc" in
         1) down[$r]=1 why[$r]="$FETCH_ERR" ;;
         2) conflict="merging $r conflicts in ${CONFLICT_FILES:-the same files as last time}"
@@ -1408,22 +1414,14 @@ cmd_sync() {
     [ "$again" = 1 ] || break
   done
 
-  local head bk="backup none"
+  local head bk
   head=$(g rev-parse --short HEAD)
-  if has_remote backup; then
-    if at_head backup; then
-      bk="backup at $head"; track_backup 0
-    else
-      bk="backup failed: ${why[backup]:-behind}"
-      # With origin down too this machine is offline, which says nothing about backup.
-      [ -n "${down[origin]:-}" ] || track_backup 1
-    fi
-  fi
+  bk=$(backup_verdict "$head")
   if has_remote origin && at_head origin; then
     log "COMPLETE: origin at $head, $bk"
   elif [ -n "${down[origin]:-}" ] && [ "$bk" = "backup at $head" ]; then
     log "BACKUP: origin unreachable (${why[origin]}); the write is on backup at $head"
-  elif [ -n "${down[origin]:-}" ] && [ -z "$conflict" ] && { ! has_remote backup || [ -n "${down[backup]:-}" ]; }; then
+  elif [ -n "${down[origin]:-}" ] && [ -z "$conflict" ] && { ! uses_backup || [ -n "${down[backup]:-}" ]; }; then
     log "SKIP: no remote reachable (${why[origin]}); $(g rev-list --count "refs/remotes/origin/$BRANCH..HEAD" 2>/dev/null || echo some) commit(s) kept for the next sync"
   else
     log "ERROR: origin did not take $head after $TRIES rounds: ${why[origin]:-unknown}; $bk"

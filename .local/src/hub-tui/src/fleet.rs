@@ -10,15 +10,12 @@ use ratatui::text::{Line, Span};
 use serde_json::Value;
 
 use crate::fit::{cell, clip_line, Cell};
-use crate::fmt::{dash, older, Palette};
+use crate::fmt::{dash, older, str_at, Palette};
 use agent_core::fmt::{dur_min, dur_secs, hours_min};
 
 /// Changes listed under the table; watch.log keeps them all.
 use hub_core::layout::FOLD_ROWS;
 
-fn s<'a>(v: &'a Value, k: &str) -> &'a str {
-    v[k].as_str().unwrap_or("")
-}
 /// The SESSION column's width; a longer name keeps its tail.
 pub const NAME_MAX: usize = 30;
 
@@ -79,7 +76,7 @@ pub const HEAD: [&str; 17] = [
 
 /// Every cell fleet-sessions keeps for a session, from its state-document object.
 pub fn row(x: &Value, p: Palette) -> Vec<Cell> {
-    let git = s(x, "branch") != "-" && !s(x, "branch").is_empty();
+    let git = str_at(x, "branch") != "-" && !str_at(x, "branch").is_empty();
     let n = |k: &str| x[k].as_i64();
     let sync = match (git, n("behind")) {
         (true, Some(0)) => "current".into(),
@@ -97,9 +94,9 @@ pub fn row(x: &Value, p: Palette) -> Vec<Cell> {
         (_, _, Some(a)) if a > 0 => format!("{a} ahead"),
         _ => "clean".into(),
     };
-    let pr = match s(x, "pr") {
+    let pr = match str_at(x, "pr") {
         "" | "-" => "-".into(),
-        num => format!("#{num} {}", s(x, "pr_state").to_lowercase())
+        num => format!("#{num} {}", str_at(x, "pr_state").to_lowercase())
             .trim_end()
             .to_string(),
     };
@@ -108,7 +105,7 @@ pub fn row(x: &Value, p: Palette) -> Vec<Cell> {
         let unknown = a.iter().any(|r| r["state"].is_null());
         format!("{merged}/{}{}", a.len(), if unknown { "?" } else { "" })
     });
-    let ci = s(x, "ci").to_lowercase();
+    let ci = str_at(x, "ci").to_lowercase();
     let plan = match (n("phases_done"), n("phases_total")) {
         (Some(d), Some(t)) => format!("{d}/{t}"),
         _ => "-".into(),
@@ -129,20 +126,20 @@ pub fn row(x: &Value, p: Palette) -> Vec<Cell> {
         _ => best,
     })
     .map_or("-".into(), |(k, v)| format!("{k} {}", hours_min(v)));
-    let bucket = s(x, "bucket");
-    let doing = s(x, "doing");
+    let bucket = str_at(x, "bucket");
+    let doing = str_at(x, "doing");
     let why = if bucket == "WORKING" && !doing.is_empty() {
         doing.strip_prefix("Bash: ").unwrap_or(doing).to_string()
     } else {
-        s(x, "reason").to_string()
+        str_at(x, "reason").to_string()
     };
     let labels: Vec<&str> = x["labels"]
         .as_array()
         .map(|a| a.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default();
     vec![
-        short(s(x, "target")).into(),
-        dash(s(x, "topic")).into(),
+        short(str_at(x, "target")).into(),
+        dash(str_at(x, "topic")).into(),
         cell(bucket, stage_style(p, bucket)),
         sync.into(),
         conflicts,
@@ -151,7 +148,7 @@ pub fn row(x: &Value, p: Palette) -> Vec<Cell> {
         prs.unwrap_or_else(|| "-".into()).into(),
         cell(dash(&ci), ci_style(p, &ci)),
         plan.into(),
-        dash(s(x, "eta")).into(),
+        dash(str_at(x, "eta")).into(),
         hours_min(tm("work_min")).into(),
         wait.into(),
         dur_min(n("idle_min")).into(),

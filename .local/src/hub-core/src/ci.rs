@@ -204,6 +204,10 @@ pub struct Day {
     pub failed_main: u32,
     pub failed_branch: u32,
     pub cancelled: u32,
+    /// `cancelled` of `runs` (here `runs` counts the cancels), to four places like `hub ci pass`,
+    /// shown beside `pass`, which leaves a cancel out: None with no run. The hourly series has no
+    /// startup failure, so a day's `bad` is `failure` and `timed_out` only.
+    pub cancelled_share: Option<f64>,
     pub local: u32,
     pub local_pass: Option<f64>,
     /// Whether either hourly series answered; false reads "No hourly data yet".
@@ -248,6 +252,8 @@ pub fn day(infra: &Infra, midnight: i64) -> Day {
         failed_main: bad_of(Some("main")),
         failed_branch: bad_of(Some("branch")),
         cancelled,
+        cancelled_share: (ok + bad + cancelled > 0)
+            .then(|| (f64::from(cancelled) / f64::from(ok + bad + cancelled) * 1e4).round() / 1e4),
         local: lok + lbad,
         local_pass: share(lok, lbad),
         read: !infra.get("hourly").is_empty() || !infra.get("local_hourly").is_empty(),
@@ -634,6 +640,9 @@ pub struct Glance {
     pub parts: Vec<Part>,
     /// `Infra::feed`: why runner rows may be missing.
     pub feed: Option<String>,
+    /// `Infra::unread`: a GitHub read failed, so `busy` and `queued` are not counts; a one-line
+    /// surface (the waybar) prints this in their place.
+    pub unread: Option<String>,
     /// Jobs running now: the Job kinds rows' `running` summed, so the head and the table agree.
     pub busy: u32,
     /// The first waiting groups (`Ci::queue`, oldest first), with where and about when each
@@ -685,6 +694,17 @@ pub struct Glance {
 }
 
 impl Glance {
+    /// The ci level, `feed` (the pods and GitHub line) and `unread` (the bar's words), before
+    /// `glance` fills the counts.
+    fn begin(infra: &Infra, v: &HashMap<String, f64>) -> Glance {
+        Glance {
+            level: Level::of(v.get("cc:domain_status/ci").copied()),
+            feed: infra.ci_feed(),
+            unread: infra.unread(),
+            ..Default::default()
+        }
+    }
+
     /// `waiting for a tree: arc-unity-test (10/10 trees taken); waiting for room: arc-org-light x3
     /// (1.69 cpu 1.2G each)`, each clause only when a pod waits that way; None when every pod
     /// has a node.
@@ -866,11 +886,7 @@ fn machine_busy(infra: &Infra) -> u32 {
 
 pub fn glance(infra: &Infra) -> Glance {
     let v = infra.cc_values();
-    let mut g = Glance {
-        level: Level::of(v.get("cc:domain_status/ci").copied()),
-        feed: infra.ci_feed(),
-        ..Default::default()
-    };
+    let mut g = Glance::begin(infra, &v);
     for s in infra.get("cc") {
         if s.label("__name__") == "cc:component_status" && s.label("domain") == "ci" {
             g.parts.push(Part {

@@ -120,7 +120,7 @@ test("Local Unity is a count linking to the Jobs view of its failures, and an un
 
 const slot = (o) => ({ host: "razer", slot: "1", state: "busy", pool: "unity", job: "PlayMode", repo: "unity", pr: "412", branch: "feat", ran: 7000, usual: 600, late: true, note: "", ...o });
 const queued = (o) => ({ job: "HD tests", pool: "unity", repo: "unity", pr: "", branch: "main", n: 1, wait: 900, needs: ["unity-full", "hd-library"], can: [], missing: ["hd-library"], stuck: true, ...o });
-const ci = { hosts: 2, slots: 3, busy: 1, queued: 1, oldest: 900, local: LOCAL_OK, rows: [slot({}), slot({ slot: "2", job: "Tests", late: false, ran: 60 }), slot({ host: "mini", late: false, ran: 30, usual: null })], queue: [queued({})], red: ["HD tests (unity) needs [unity-full, hd-library]: no online runner holds hd-library"], day: { runs: 12, pass: 0.75, failed_main: 1, failed_branch: 2, cancelled: 1, local: 4, local_pass: 0.5, read: true } };
+const ci = { hosts: 2, slots: 3, busy: 1, queued: 1, oldest: 900, local: LOCAL_OK, rows: [slot({}), slot({ slot: "2", job: "Tests", late: false, ran: 60 }), slot({ host: "mini", late: false, ran: 30, usual: null })], queue: [queued({})], red: ["HD tests (unity) needs [unity-full, hd-library]: no online runner holds hd-library"], day: { runs: 12, pass: 0.75, failed_main: 1, failed_branch: 2, cancelled: 1, cancelled_share: 1 / 12, local: 4, local_pass: 0.5, read: true } };
 
 test("CI runners: a job nobody can take is a red line naming the missing label, and a late run is marked", () => {
   Object.assign(ist, { open: {} });
@@ -190,6 +190,7 @@ test("Infra's strip leads the page with nothing pinned above it; each section jo
   for (const [id, inner] of [["ci-runs", "runs"], ["ci-pipelines", "pipelines"], ["ci-tests", "tests"]]) assert.equal(els[id].dataset.in, inner, id);
   run(`st.arg = "runners"; renderInfra()`);
   assert.match(els["infra-main"].innerHTML, /data-k="ci-more" open><summary><h3 class="sec">CI runs finished today<\/h3><\/summary>/, "the fold's summary is its head alone");
+  assert.match(els["infra-main"].innerHTML, /75% pass, 8% cancelled/, "the pass rate leaves a cancel out, so the card shows the cancelled share beside it");
   ist.open["ci-more"] = false;
   run(`renderInfra()`);
   assert.match(els["infra-main"].innerHTML, /data-k="ci-more"><summary/);
@@ -360,9 +361,9 @@ test("each machine page list is a shared table under its own view keys, read wit
   assert.match(h, /Pods <span class="n">1 of 3<\/span>/, "a view hiding rows says N of M");
   const fetch0 = ctx.fetch, asked = [];
   try {
-    run(`st.views.infra = "mq=up&hrq=pool%3Aunity&hppg=2&omq=x"; Object.assign(pgst, { page: "machines/ws", data: null, err: null }); st.page = "machines/ws"`);
+    run(`st.tab = "infra"; st.views.infra = "mq=up&hrq=pool%3Aunity&hppg=2&omq=x"; Object.assign(pgst, { page: "machines/ws", data: null, err: null }); st.page = "machines/ws"`);
     ctx.fetch = async (path) => { asked.push(path); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => machinePage() }; };
-    await run("refreshPage()");
+    await run("TABS.infra.read()");
     assert.deepEqual(asked, ["/api/infra/machine?host=ws&hrq=pool%3Aunity&hppg=2"], "the page's own list keys ride along, not the tab's or the pool page's");
   } finally {
     ctx.fetch = fetch0;
@@ -490,15 +491,21 @@ test("each page reads its own API, a read that lands after another page opened i
   const fetch0 = ctx.fetch, asked = [];
   const answer = (body) => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => body });
   try {
-    run(`st.tab = "infra"; st.page = "machines/a"; Object.assign(pgst, { page: "machines/a", data: null, err: null })`);
-    ctx.fetch = async (path) => { asked.push(path); run(`st.page = "pools/b"; pgst.page = "pools/b"`); return answer(machinePage({ host: "a" })); };
-    await run("refreshPage()");
-    assert.equal(run("pgst.data"), null, "machine a's read does not land on pool b's page");
-    ctx.fetch = async (path) => { asked.push(path); return answer(poolPage({ pool: "b" })); };
-    await run("refreshPage()");
-    assert.equal(run("pgst.data.pool"), "b");
+    run(`st.tab = "infra"; st.views.infra = ""; st.page = "machines/a"; Object.assign(pgst, { page: "machines/a", data: null, err: null })`);
+    // Machine a's answer comes back once pool b's page is open: pool b reads its own and shows it.
+    ctx.fetch = async (path) => {
+      asked.push(path);
+      if (!path.startsWith("/api/infra/machine")) return answer(poolPage({ pool: "b" }));
+      run(`st.page = "pools/b"; pgst.page = "pools/b"`);
+      return answer(machinePage({ host: "a" }));
+    };
+    await run("TABS.infra.read()");
+    // The read in flight is machine a's, which the open page no longer asks for: let it land.
+    for (let i = 0; i < 4; i++) await new Promise((r) => setImmediate(r));
+    await run("TABS.infra.settle()");
+    assert.equal(run("pgst.data.pool"), "b", "machine a's read does not land on pool b's page");
     ctx.fetch = async () => ({ ok: false, status: 502, statusText: "Bad Gateway", text: async () => "" });
-    await run("refreshPage()");
+    await run("TABS.infra.refresh()");
     assert.equal(run("pgst.data.pool"), "b", "the last read stays up");
     assert.match(run("pgst.err"), /HTTP 502/);
     assert.deepEqual(asked, ["/api/infra/machine?host=a", "/api/infra/pool?name=b"]);
@@ -594,8 +601,11 @@ test("the Runners head and the waiting line are hub_core's glance words, drawn a
 // under tables.space.
 const SPACE_KEYS = ["machine", "cores", "free", "runaway", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "other", "mem", "disk"];
 const space = {
-  head: "cores 54 of 236 busy, mem 310 of 640G, disk 3.1 of 9.8T free, 17 of 19 machines read", no_split_note: "no split: mac-mini (no node inventory there)",
-  other_line: "other 12% of busy", other_warn: true, notes: "agents: run units 6 of 16",
+  stats: [{ name: "CORES", value: "54 of 236", sub: "busy", warn: false }, { name: "MEM", value: "310 of 640G", sub: "", warn: false },
+    { name: "DISK", value: "3.1 of 9.8T", sub: "free", warn: false }, { name: "READ", value: "17 of 19", sub: "machines", warn: false },
+    { name: "OTHER", value: "12%", sub: "of busy", warn: true }],
+  no_split_note: "no split: mac-mini (no node inventory there)",
+  notes: "agents: run units 6 of 16",
   done: 759, done_link: "#infra",
   labels: { machine: "machine", cores: "cores", free: "free", c1: "ci", c2: "trader", other: "other", mem: "mem free", disk: "disk free", runaway: "runaway" },
   columns: [{ key: "c1", class: "ci", note: "" }, { key: "c2", class: "trader", note: "" }, { key: "other", class: "other", note: "also holds docker" }],
@@ -620,7 +630,12 @@ const spaceOf = (sp, rows) => {
 test("Space is one shared table, a row per machine, its class columns the served labels", () => {
   const h = spaceOf(space, spaceRows);
   assert.match(h, /^<h3 class="sec">Space <span class="n">2<\/span><\/h3>/);
-  assert.match(h, /disk 3\.1 of 9\.8T free, 17 of 19 machines read, <span class="warn">other 12% of busy<\/span> <span class="muted">done <\/span><a class="tl" href="#infra">24h 759<\/a>/);
+  assert.match(h, /<div class="kb-tiles roomy stats"><div class="kb-tile" style="--c:var\(--b-working\)"><span class="tl">CORES<\/span><span class="tv">54 of 236<\/span><span class="ts1">busy<\/span><\/div>/);
+  assert.match(h, /<span class="tl">DISK<\/span><span class="tv">3\.1 of 9\.8T<\/span><span class="ts1">free<\/span>/);
+  assert.match(h, /<span class="tl">READ<\/span><span class="tv">17 of 19<\/span><span class="ts1">machines<\/span>/);
+  assert.match(h, /--c:var\(--b-stalled\)"><span class="tl">OTHER<\/span><span class="tv">12%<\/span>/, "other's share is amber past its bound");
+  assert.doesNotMatch(h, /disk 3\.1 of 9\.8T free, 17/, "no run-on head line");
+  assert.match(h, /<div class="muted">done <a class="tl" href="#infra">24h 759<\/a><\/div>/);
   // The headers come from the read: the classes it names, in its order; an empty slot is not drawn.
   const heads = [...h.matchAll(/data-label="([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(heads, ["machine", "cores", "free", "runaway", "ci", "trader", "other", "mem free", "disk free"]);
@@ -639,11 +654,14 @@ test("Space is one shared table, a row per machine, its class columns the served
   assert.match(h, /agents: run units 6 of 16<\/div><div class="muted">no split: mac-mini \(no node inventory there\)<\/div>$/);
 });
 
-test("Space's other share is muted under the bar and says no data before the first read", () => {
-  assert.match(spaceOf({ ...space, other_warn: false }, spaceRows), /<span class="muted">other 12% of busy<\/span>/);
+test("Space's other share is a plain tile under its bound and says no data before the first read", () => {
+  const calm = { ...space, stats: space.stats.map((x) => ({ ...x, warn: false })) };
+  assert.match(spaceOf(calm, spaceRows), /--c:var\(--b-working\)"><span class="tl">OTHER<\/span>/);
   assert.match(run("spaceSection(null)"), /Space <span class="n">no data<\/span>[\s\S]*<div class="empty">no data<\/div>/);
-  const bare = spaceOf({ ...space, labels: {}, columns: [], other_line: "", notes: "", head: "cores no data, mem no data, disk no data, 0 of 0 machines read", done: 0 }, []);
-  assert.match(bare, /cores no data, mem no data, disk no data, 0 of 0 machines read<\/div>/);
+  const unread = (name) => ({ name, value: "no data", sub: "", warn: false });
+  const bare = spaceOf({ ...space, labels: {}, columns: [], notes: "", stats: [unread("CORES"), unread("MEM"), unread("DISK"), { name: "READ", value: "0 of 0", sub: "machines", warn: false }], done: 0 }, []);
+  assert.match(bare, /<span class="tl">CORES<\/span><span class="tv">no data<\/span>/);
+  assert.match(bare, /<span class="tv">0 of 0<\/span><span class="ts1">machines<\/span>/);
   assert.match(bare, /No machine reports its cores\./);
   assert.doesNotMatch(bare, /<table/);
   assert.doesNotMatch(bare, /24h|of busy/, "no jobs done, no badge; no share read, no other");

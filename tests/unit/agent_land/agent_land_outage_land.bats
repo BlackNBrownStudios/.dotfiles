@@ -93,7 +93,7 @@ refused() {
   run grep -c 'pr merge 42 --squash --admin --match-head-commit 0123456789abcdef' "$LOG"
   assert_output 1
   # no checks wait, and no catch-up push before the run
-  run grep -c 'pr checks 42 --watch\|^git push' "$LOG"
+  run grep -c 'pr checks 42$\|^git push' "$LOG"
   assert_output 0
   # the ruleset was read, and shape-grow ran here though a workflow names it: CI will not run it
   run grep -c '^gh api repos/o/r/rulesets/7 --jq .current_user_can_bypass$' "$LOG"

@@ -64,7 +64,7 @@ fn number(v: &Value) -> Result<f64, String> {
 /// `fromdateiso8601`.
 fn date(v: &Value) -> Result<i64, String> {
     v.as_str()
-        .and_then(clock::from_iso8601)
+        .and_then(|s| clock::from_utc_iso(s).ok())
         .ok_or_else(|| format!("{} is no %Y-%m-%dT%H:%M:%SZ date", v.to_json()))
 }
 

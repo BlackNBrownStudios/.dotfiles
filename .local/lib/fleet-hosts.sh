@@ -129,7 +129,7 @@ fleet_roster_fresh() {
 }
 
 # fleet_hosts -> one JSON object a line per host of the group, in file order:
-#   {name, dest: user@host, port, max_live, place, repos: [dir], first: [class], harnesses: [name]}
+#   {name, dest: user@host, port, place, repos: [dir], first: [class], harnesses: [name]}
 # host is fleet_ssh_host when set, else ansible_host: a cloud worker's ansible_host is an instance
 # id that Ansible reaches through SSM, and fleet_ssh_host its tailnet name. user and port are
 # fleet_ssh_user and fleet_ssh_port over ansible_user and ansible_port the same way: a worker on
@@ -203,7 +203,6 @@ for h in members.get(group, []):
         "name": h,
         "dest": f"{user}@{host}" if user else str(host),
         "port": int(v.get("fleet_ssh_port") or v.get("ansible_port", 22)),
-        "max_live": int(v.get("fleet_max_live", 1)),
         "place": bool(v.get("fleet_place", True)),
         "repos": repos,
         "first": aslist(v.get("fleet_first")),
@@ -221,6 +220,18 @@ fleet_cap_hosts() {
   local inv
   inv=$(fleet_inventory_text) && grep -qs '^[[:space:]]*agent_cpus:' <<<"$inv" || return 0
   FLEET_HOSTS_GROUP=all _fh_parse "$inv" | jq -c 'select(.agent_cpus != "")'
+}
+
+# fleet_ci_only_hosts -> the name of each inventory host in FLEET_CI_HOSTS_GROUP (home-config's
+# ci_hosts: CI books every thread but its OS cores) that sets no agent_cpus and is no fleet worker,
+# one a line: a host that runs CI and no agent work. Nothing when the inventory does not read.
+: "${FLEET_CI_HOSTS_GROUP:=ci_hosts}"
+fleet_ci_only_hosts() {
+  local inv workers
+  inv=$(fleet_inventory_text) || return 0
+  workers=$(_fh_parse "$inv" | jq -sc 'map(.name)') || return 0
+  FLEET_HOSTS_GROUP=$FLEET_CI_HOSTS_GROUP _fh_parse "$inv" \
+    | jq -r --slurpfile w <(printf '%s\n' "$workers") 'select(.agent_cpus == "" and (.name | IN($w[0][]) | not)) | .name'
 }
 
 # fleet_tools_host -> the machine that holds the tools lease: nothing for this machine, else the other
@@ -312,6 +323,7 @@ fleet_panel_publish() {
   local f ttl="$1"; f=$(fleet_panel_file)
   shift
   mkdir -p "${f%/*}" || return 1
+  # bounded: a number, flag or timestamp
   jq -cs --argjson ttl "$ttl" '{at: (now | floor), ttl: $ttl, rows: map(if type == "object" then del(.wait) else . end), silent: $ARGS.positional}' --args "$@" > "$f.tmp.$$" &&
     mv -f "$f.tmp.$$" "$f" || { rm -f "$f.tmp.$$"; return 1; }
 }

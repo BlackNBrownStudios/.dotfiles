@@ -88,7 +88,7 @@ case "$1" in log) echo run-9 ;; classify)
   assert_not_called 'fleet-bench canary release c-fresh'
   assert_not_called 'fleet-bench canary release c-claude'
   assert_not_called 'fleet-bench canary release pin-board'
-  grep -q 'returned canary c-held to its lane: held by its source' "$FLEET_DISPATCH_DIR/log.md" || fail "the release left no log line"
+  grep -q 'returned canary c-held to its lane: held by its source' "$FLEET_DISPATCH_JOURNAL" || fail "the release left no log line"
   # Negative control: a source with room holds nothing, so the held canary starts and none goes back.
   : > "$NOTES_FIXTURE/calls.log"
   srcs ocfree:ok:0.1
@@ -147,10 +147,6 @@ case "$1" in log) echo run-9 ;; classify)
   ls "$SANDBOX"/oc-ocfree/run/srt-ses_*.json >/dev/null || fail 'harness-prep wrote no srt settings'
   assert_called 'srt --settings'
   assert_not_called 'claude-acct link'
-  # The run holds the worker's one session (fleet_max_live 1), though it holds no unit of the Claude target.
-  printf 'game-agent-1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
-  assert_output --partial 'razer-laptop is at its fleet_max_live'
 }
 
 # ar-3020: a worker was placed only when claude was on it, and every item counted claude as there.
@@ -166,7 +162,7 @@ case "$1" in log) echo run-9 ;; classify)
   worker '2.0 16 1 50' true '[]' '[codex]' 'codex'
   printf 'harnesses\ncodex\n' >> "$NOTES_FIXTURE/ssh.probe"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
-  assert_output --partial 'open; has codex; runs codex'
+  assert_output --partial '47 sessions of 1024 MiB; has codex; runs codex'
   # Negative control: route_ready's claude item, fix-menu, is not placed on a worker with no claude.
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   refute_output --partial 'started queue item fix-menu'
@@ -377,10 +373,10 @@ case "$1" in log) echo run-9 ;; classify)
   assert_called '--lane trainee --by rule'
   # t-one takes go's last slot (claude-acct counts every item live on the source), so the next one-point
   # row takes the verdict's fit.
-  src_shut go 'go: its 1 live sessions are all it takes (max_live 1)'
+  src_shut go 'go: its 1 live sessions are all it takes (13 rpm over 13 a run)'
   agent-queue add --project game --slug t-one-b --priority urgent --tags tier1 "Fix the menu footer #pts/1" >/dev/null
   run trainee_why "$(agent-queue show t-one-b --json)" gotrain
-  assert_failure; assert_output 'gotrain: go: its 1 live sessions are all it takes (max_live 1)'
+  assert_failure; assert_output 'gotrain: go: its 1 live sessions are all it takes (13 rpm over 13 a run)'
   # A rejected row is redone on claude, so it is no item on go, though its trainee: stays.
   "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-reject t-one --why 'redo on claude' >/dev/null
   agent-queue move t-one running >/dev/null

@@ -24,8 +24,14 @@
 //! `flake_read::FLAKE_STALE_SECS` or one that does not parse shows its line above the table; no file
 //! draws nothing. The file is 16 MB, so it is parsed once per change (`flake_read::read`), and its
 //! change wakes the section as the ledger's does (`Paths::is_ledger_file`).
+//!
+//! The drawn body is kept for the reads it was drawn from (`SHOWN`): the ledger read, the flake
+//! file and the registry, each by identity, and the view keys. The ledger's runs are interned (`interned`): a read that derives the same runs is the same `Arc`, so a key built from any other `Arc<FromBuilds>` never hits. A reload, a second tab or the poll
+//! on the same view inside one ledger read answers it without drawing again (one slot: two views
+//! asked in turn draw each time); a lane that failed to load or a flake
+//! file that did not read is shown and drawn again on the next request.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use axum::http::StatusCode;
 use hub_core::builds::{Builds, STALE_SECS};
@@ -43,10 +49,10 @@ use hub_core::table::{self, Summary, View};
 use serde::{Deserialize, Serialize};
 
 use crate::builds;
-use crate::cache::{failed, off, ReadCache};
+use crate::cache::{failed, off, ReadCache, Same, ViewCache, KEPT_VIEW_SECS};
 
 /// The table view, under the section's own key prefix, and the run to show (a run id).
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, Clone, PartialEq)]
 #[serde(default)]
 pub struct Query {
     pub tq: String,
@@ -85,7 +91,9 @@ pub struct CasesQuery {
 
 #[derive(Serialize)]
 struct Shown<'a> {
-    at: i64,
+    /// The ledger's age; a kept view has none, and each request adds its read's (`with_at`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    at: Option<i64>,
     stale_after: i64,
     /// The repos with runs to pick from, the one with the newest run first.
     repos: Vec<&'a str>,
@@ -230,6 +238,8 @@ struct LaneRead<'a> {
 /// What a read of the ledger and each lane's run produced.
 struct Read<'a> {
     builds: &'a Builds,
+    /// `Shown::at`: none in a kept view.
+    at: Option<i64>,
     flake: &'a Reading,
     runs: &'a [PickRun],
     repo: Option<&'a str>,
@@ -283,7 +293,7 @@ fn render(r: &Read, q: &Query) -> String {
     let (_, table) = view.summary(&union);
     let entries = quarantine::entries(&r.builds.quarantine);
     let out = Shown {
-        at: r.builds.at,
+        at: r.at,
         stale_after: STALE_SECS,
         repos: junit::repos(r.runs),
         repo: r.repo,
@@ -407,8 +417,11 @@ pub async fn keep_newest(items: (Vec<Item>, Option<String>)) {
     let Ok(b) = builds::current(items).await else {
         return;
     };
-    let runs = junit::pickable(&b, project_map::cached().as_deref());
-    let (repo, _) = choose_repo(&runs, "", &[]);
+    let Ok(from) = from_builds(&FROM, &b, project_map::cached()).await else {
+        return;
+    };
+    let runs = &from.runs;
+    let (repo, _) = choose_repo(runs, "", &[]);
     let in_repo: Vec<PickRun> = runs
         .iter()
         .filter(|r| Some(r.repo.as_str()) == repo)
@@ -424,6 +437,108 @@ pub async fn keep_newest(items: (Vec<Item>, Option<String>)) {
     }
 }
 
+/// The view drawn from the ledger, flake and registry reads (`ViewCache`). A refresh of a kept key
+/// draws the same body but for the flake table's ages. A cold key holds the slot while it draws, a
+/// first look at a picked run's `gh` download included.
+type ShownKey = (
+    Same<FromBuilds>,
+    Option<Same<flake_read::File>>,
+    Option<Same<project_map::Registry>>,
+    Query,
+);
+
+/// What the view reads of the ledger: its pickable runs and its quarantine, by value. The ledger
+/// is written on each collector pass, a new read with a new `at` and mostly the same runs, and
+/// keyed on the read's identity the tab redrew on every `builds` event (agent-web P7d: 479 ms
+/// warm, 3.3 s on a second pass). `at` rides each answer instead (`with_at`). Derived once per
+/// ledger read (`FROM`): `junit::pickable` walks the whole ledger. A run's `store` (a clone on disk)
+/// is read then too, so a clone made or removed shows on the next ledger read, not the next request.
+#[derive(PartialEq)]
+struct FromBuilds {
+    runs: Vec<PickRun>,
+    quarantine: Vec<quarantine::Lane>,
+    quarantine_error: Option<String>,
+}
+
+impl FromBuilds {
+    fn of(b: &Builds, registry: Option<&project_map::Registry>) -> FromBuilds {
+        FromBuilds {
+            runs: junit::pickable(b, registry),
+            quarantine: b.quarantine.clone(),
+            quarantine_error: b.quarantine_error.clone(),
+        }
+    }
+}
+
+type FromKey = (Same<Builds>, Option<Same<project_map::Registry>>);
+
+/// The runs of each ledger read, and the last of them: a read that derives equal to it answers
+/// that `Arc`, so the view key (`Same`) is one pointer compare per request, not a walk of every run.
+struct FromCache {
+    reads: ViewCache<Arc<FromBuilds>, KEPT_VIEW_SECS, FromKey>,
+    last: OnceLock<Arc<Mutex<Option<Arc<FromBuilds>>>>>,
+}
+
+impl FromCache {
+    const fn new(name: &'static str) -> Self {
+        Self {
+            reads: ViewCache::new(name),
+            last: OnceLock::new(),
+        }
+    }
+}
+
+/// `new`, or the `Arc` of `last` when it holds the same runs and quarantine; `new` becomes `last`.
+/// Only the read just before is compared: a ledger that returns to earlier runs draws once more.
+fn interned(last: &Mutex<Option<Arc<FromBuilds>>>, new: FromBuilds) -> Arc<FromBuilds> {
+    let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
+    match last.as_ref() {
+        Some(same) if **same == new => same.clone(),
+        _ => {
+            let new = Arc::new(new);
+            *last = Some(new.clone());
+            new
+        }
+    }
+}
+
+static FROM: FromCache = FromCache::new("tests-runs");
+
+/// `FromBuilds::of` the ledger read `b`, kept in `cache` while `b` and the registry are the same
+/// reads, and the same `Arc` as the read before when nothing the view reads changed.
+async fn from_builds(
+    cache: &FromCache,
+    b: &Arc<Builds>,
+    registry: Option<Arc<project_map::Registry>>,
+) -> Result<Arc<FromBuilds>, String> {
+    let key = (Same::of(b), registry.as_ref().map(Same::of));
+    let b = b.clone();
+    let last = cache.last.get_or_init(Default::default).clone();
+    let from = cache
+        .reads
+        .get(key, move || {
+            interned(&last, FromBuilds::of(&b, registry.as_deref()))
+        })
+        .await?;
+    Ok(Arc::clone(&from))
+}
+
+/// `body`, a JSON object drawn with no `at`, with `at` first.
+fn with_at(at: i64, body: &str) -> String {
+    match body.strip_prefix('{') {
+        Some(rest) if rest.starts_with('}') => format!("{{\"at\":{at}{rest}"),
+        Some(rest) => format!("{{\"at\":{at},{rest}"),
+        None => body.to_string(),
+    }
+}
+static SHOWN: ViewCache<Drawn, KEPT_VIEW_SECS, ShownKey> = ViewCache::new("tests-view");
+
+/// A drawn body, and whether every read under it landed (kept only then).
+struct Drawn {
+    body: String,
+    settled: bool,
+}
+
 /// The view `q` asks for.
 pub async fn get(q: Query, items: (Vec<Item>, Option<String>)) -> String {
     let b = match builds::current(items).await {
@@ -437,9 +552,62 @@ pub async fn get(q: Query, items: (Vec<Item>, Option<String>)) -> String {
             ..Default::default()
         });
     let registry = project_map::cached();
-    let runs = junit::pickable(&b, registry.as_deref());
+    let from = match from_builds(&FROM, &b, registry.clone()).await {
+        Ok(f) => f,
+        Err(e) => return failed(&["lanes", "repos"], e),
+    };
+    let sources = Sources {
+        builds: b,
+        from,
+        flake,
+        registry,
+    };
+    shown(&SHOWN, sources, q, draw).await
+}
+
+/// What a view is drawn from, each a kept read.
+struct Sources {
+    builds: Arc<Builds>,
+    /// What the view reads of `builds` (`from_builds`).
+    from: Arc<FromBuilds>,
+    flake: Reading,
+    registry: Option<Arc<project_map::Registry>>,
+}
+
+/// `draw` of `src` for `q`, kept in `cache` while each read under it is the same one.
+async fn shown<F>(
+    cache: &ViewCache<Drawn, KEPT_VIEW_SECS, ShownKey>,
+    src: Sources,
+    q: Query,
+    draw: impl FnOnce(Sources, Query) -> F + Send + 'static,
+) -> String
+where
+    F: std::future::Future<Output = Drawn> + Send + 'static,
+{
+    let key = (
+        Same::of(&src.from),
+        src.flake.file.as_ref().map(Same::of),
+        src.registry.as_ref().map(Same::of),
+        q.clone(),
+    );
+    let at = src.builds.at;
+    match cache.get_if(key, draw(src, q), |d| d.settled).await {
+        Ok(d) => with_at(at, &d.body),
+        Err(e) => failed(&["lanes", "repos"], e),
+    }
+}
+
+/// The view `q` asks for, drawn from `src`.
+async fn draw(src: Sources, q: Query) -> Drawn {
+    let Sources {
+        builds: b,
+        from,
+        flake,
+        registry,
+    } = src;
+    let runs = &from.runs;
     let ids = run_ids(&q.trun);
-    let (repo, why) = choose_repo(&runs, &q.trepo, &ids);
+    let (repo, why) = choose_repo(runs, &q.trepo, &ids);
     let in_repo: Vec<PickRun> = runs
         .iter()
         .filter(|r| Some(r.repo.as_str()) == repo)
@@ -471,17 +639,20 @@ pub async fn get(q: Query, items: (Vec<Item>, Option<String>)) -> String {
             errors,
         });
     }
-    render(
+    let settled = flake.error.is_none() && read.iter().all(|l| l.errors.is_empty());
+    let body = render(
         &Read {
             builds: &b,
+            at: None,
             flake: &flake,
-            runs: &runs,
+            runs,
             repo,
             lanes: read,
             errors: why.into_iter().chain(lost).collect(),
         },
         &q,
-    )
+    );
+    Drawn { body, settled }
 }
 
 #[derive(Serialize)]
@@ -501,7 +672,10 @@ pub async fn cases(
     let bad = |e: String| (StatusCode::BAD_GATEWAY, e);
     let none = |e: &str| (StatusCode::NOT_FOUND, e.to_string());
     let b = builds::current(items).await.map_err(bad)?;
-    let runs = junit::pickable(&b, project_map::cached().as_deref());
+    let from = from_builds(&FROM, &b, project_map::cached())
+        .await
+        .map_err(bad)?;
+    let runs = &from.runs;
     let run = runs.iter().find(|r| r.id == q.run).ok_or_else(|| {
         none("that run is not among the finished runs of a declared test workflow")
     })?;
@@ -524,690 +698,4 @@ pub async fn cases(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use hub_core::quarantine::Lane;
-
-    fn suite(tier: &str, name: &str, results: &[&str]) -> Suite {
-        let cases = results
-            .iter()
-            .enumerate()
-            .map(|(i, r)| Case {
-                name: format!("test {i}"),
-                result: r.to_string(),
-                ..Default::default()
-            })
-            .collect();
-        Suite::new(tier, name, cases)
-    }
-
-    fn pick(id: u64) -> PickRun {
-        PickRun {
-            repo: "Org/app".into(),
-            id,
-            attempt: 1,
-            branch: "main".into(),
-            sha: "abc1234".into(),
-            title: Default::default(),
-            state: "green".into(),
-            level: Default::default(),
-            started: 0,
-            prs: vec![],
-            url: String::new(),
-            path: String::new(),
-            event: String::new(),
-            rank: 0,
-            artifacts: vec![],
-            store: None,
-        }
-    }
-
-    /// `get` without the reads: the page for `runs`, the repo and runs asked for, and the
-    /// workflows the registry declares, each lane's results from `load`.
-    fn page(
-        b: &Builds,
-        runs: &[PickRun],
-        repo_q_trun: (&str, &str),
-        declared: &[&str],
-        load: impl Fn(&PickRun) -> Option<Loaded>,
-        q: &Query,
-    ) -> serde_json::Value {
-        page_with(b, runs, repo_q_trun, declared, load, q, &Reading::default())
-    }
-
-    fn page_with(
-        b: &Builds,
-        runs: &[PickRun],
-        (repo_q, trun): (&str, &str),
-        declared: &[&str],
-        load: impl Fn(&PickRun) -> Option<Loaded>,
-        q: &Query,
-        flake: &Reading,
-    ) -> serde_json::Value {
-        let ids = run_ids(trun);
-        let (repo, why) = choose_repo(runs, repo_q, &ids);
-        let in_repo: Vec<PickRun> = runs
-            .iter()
-            .filter(|r| Some(r.repo.as_str()) == repo)
-            .cloned()
-            .collect();
-        let lanes = junit::lanes(&in_repo);
-        let declared: Vec<String> = declared.iter().map(|d| d.to_string()).collect();
-        let (chosen, lost) = choose_lanes(&lanes, &declared, &ids);
-        let read = chosen
-            .into_iter()
-            .map(|(workflow, lane)| {
-                let run = lane.map(|l| shown_run(l, &ids));
-                LaneRead {
-                    workflow,
-                    runs: lane.map_or(&[], |l| l.runs.as_slice()),
-                    run,
-                    pinned: run.is_some_and(|r| ids.contains(&r.id)),
-                    loaded: run.and_then(&load).map(Arc::new),
-                    errors: vec![],
-                }
-            })
-            .collect();
-        let r = Read {
-            builds: b,
-            flake,
-            runs,
-            repo,
-            lanes: read,
-            errors: why.into_iter().chain(lost).collect(),
-        };
-        serde_json::from_str(&render(&r, q)).unwrap()
-    }
-
-    fn body(l: Option<&Loaded>, q: Query) -> serde_json::Value {
-        let b = Builds {
-            at: 300,
-            ..Default::default()
-        };
-        page(&b, &[pick(7), pick(6)], ("", ""), &[], |_| l.cloned(), &q)
-    }
-
-    /// The first lane of a page: the one most tests read.
-    fn lane(v: &serde_json::Value) -> &serde_json::Value {
-        &v["lanes"][0]
-    }
-
-    fn red() -> Loaded {
-        Loaded {
-            suites: vec![
-                suite("unit", "a.bats", &["passed", "failed"]),
-                suite("unit", "b.bats", &["passed"]),
-                suite("ui", "c.bats", &["passed", "skipped"]),
-            ],
-            ..Default::default()
-        }
-    }
-
-    #[test]
-    fn the_plain_view_lists_every_suite_and_says_what_the_run_found() {
-        let v = body(Some(&red()), Query::default());
-        assert_eq!(lane(&v)["rows"].as_array().unwrap().len(), 3);
-        assert_eq!(lane(&v)["fold"], serde_json::Value::Null);
-        assert_eq!(lane(&v)["totals"]["failed_suites"], 1);
-        assert_eq!(v["totals"]["failed_suites"], 1);
-        assert_eq!(lane(&v)["runs"].as_array().unwrap().len(), 2);
-        assert_eq!(v["stale_after"], STALE_SECS);
-    }
-
-    #[test]
-    fn a_chip_and_the_tier_filter_keep_the_totals_of_the_whole_run() {
-        let v = body(
-            Some(&red()),
-            Query {
-                ts: "failed".into(),
-                ..Default::default()
-            },
-        );
-        assert_eq!(lane(&v)["rows"].as_array().unwrap().len(), 1);
-        assert_eq!(lane(&v)["rows"][0]["suite"], "a.bats");
-        assert_eq!(lane(&v)["table"]["total"], 3);
-        let v = body(
-            Some(&red()),
-            Query {
-                tq: "tier:ui".into(),
-                ..Default::default()
-            },
-        );
-        assert_eq!(lane(&v)["rows"][0]["suite"], "c.bats");
-        assert_eq!(v["table"]["facets"][0]["key"], "tier");
-        assert!(
-            lane(&v)["table"]["facets"].as_array().unwrap().is_empty(),
-            "the bar draws the facets once"
-        );
-        assert_eq!(
-            v["table"]["facets"][0]["values"].as_array().unwrap().len(),
-            2
-        );
-    }
-
-    #[test]
-    fn a_green_run_folds_to_one_line_until_a_chip_asks_for_the_rows() {
-        let green = Loaded {
-            suites: vec![suite("unit", "a.bats", &["passed"])],
-            ..Default::default()
-        };
-        let v = body(Some(&green), Query::default());
-        assert!(lane(&v)["rows"].as_array().unwrap().is_empty());
-        assert_eq!(
-            lane(&v)["fold"],
-            "All green: 1 test in 1 suite: 0 failed, 0 skipped, 1 passed"
-        );
-        let v = body(
-            Some(&green),
-            Query {
-                ts: "passed".into(),
-                ..Default::default()
-            },
-        );
-        assert_eq!(lane(&v)["rows"].as_array().unwrap().len(), 1);
-        assert_eq!(lane(&v)["fold"], serde_json::Value::Null);
-    }
-
-    #[test]
-    fn a_long_run_pages_at_the_tests_size_and_tpg_picks_the_page() {
-        let per = layout::page_rows("tests");
-        let l = Loaded {
-            suites: (0..per + 5)
-                .map(|i| suite("unit", &format!("s{i}.bats"), &["failed"]))
-                .collect(),
-            ..Default::default()
-        };
-        let v = body(Some(&l), Query::default());
-        assert_eq!(lane(&v)["rows"].as_array().unwrap().len(), per);
-        assert_eq!(lane(&v)["table"]["pager"]["pages"], 2);
-        assert_eq!(
-            lane(&v)["table"]["shown"],
-            per + 5,
-            "the summary counts every page"
-        );
-        let v = body(
-            Some(&l),
-            Query {
-                tpg: "2".into(),
-                ..Default::default()
-            },
-        );
-        assert_eq!(lane(&v)["rows"].as_array().unwrap().len(), 5);
-        assert_eq!(lane(&v)["table"]["pager"]["page"], 2);
-        assert!(v.get("more").is_none());
-        // negative control: a run that fits on one page sends no pager.
-        let v = body(Some(&red()), Query::default());
-        assert!(lane(&v)["table"].get("pager").is_none());
-    }
-
-    #[test]
-    fn a_run_without_results_says_why_and_no_run_says_so() {
-        let none = Loaded {
-            note: Some("no artifacts".into()),
-            ..Default::default()
-        };
-        let v = body(Some(&none), Query::default());
-        assert_eq!(lane(&v)["note"], "no artifacts");
-        let b = Builds::default();
-        let v = page(&b, &[], ("", ""), &[], |_| None, &Query::default());
-        assert!(v["lanes"].as_array().unwrap().is_empty());
-        assert_eq!(v["table"]["total"], 0);
-    }
-
-    fn in_lane(id: u64, workflow: &str, rank: usize, event: &str) -> PickRun {
-        PickRun {
-            path: workflow.into(),
-            rank,
-            event: event.into(),
-            started: 1000 + id as i64,
-            ..pick(id)
-        }
-    }
-
-    /// A project with two declared lanes, the second with a nightly behind two newer runs.
-    fn two_lanes() -> Vec<PickRun> {
-        vec![
-            in_lane(9, "unit.yml", 0, "pull_request"),
-            in_lane(8, "unit.yml", 0, "schedule"),
-            in_lane(7, "play.yml", 1, "pull_request"),
-            in_lane(6, "play.yml", 1, "pull_request"),
-            in_lane(5, "play.yml", 1, "schedule"),
-        ]
-    }
-
-    fn ran(id: u64) -> Loaded {
-        Loaded {
-            suites: vec![suite(
-                "unit",
-                &format!("run{id}.bats"),
-                &["passed", "failed"],
-            )],
-            ..Default::default()
-        }
-    }
-
-    #[test]
-    fn a_project_with_two_lanes_draws_two_lanes_each_on_its_latest_nightly() {
-        let b = Builds::default();
-        let v = page(
-            &b,
-            &two_lanes(),
-            ("", ""),
-            &["unit.yml", "play.yml"],
-            |r| Some(ran(r.id)),
-            &Query::default(),
-        );
-        let lanes = v["lanes"].as_array().unwrap();
-        assert_eq!(lanes.len(), 2);
-        assert_eq!(lanes[0]["workflow"], "unit.yml");
-        assert_eq!(
-            lanes[0]["run"]["id"], 8,
-            "the nightly, not the newest pull request run"
-        );
-        assert_eq!(lanes[1]["workflow"], "play.yml");
-        assert_eq!(lanes[1]["run"]["id"], 5);
-        assert_eq!(
-            lanes[1]["runs"].as_array().unwrap().len(),
-            3,
-            "each lane lists its own runs"
-        );
-        assert_eq!(lanes[1]["rows"][0]["suite"], "run5.bats");
-        assert_eq!(v["totals"]["suites"], 2, "the totals add the lanes up");
-        assert_eq!(v["totals"]["failed"], 2);
-        assert_eq!(v["table"]["total"], 2, "the bar counts every lane's suites");
-    }
-
-    #[test]
-    fn a_run_asked_for_moves_only_its_own_lane() {
-        let b = Builds::default();
-        let v = page(
-            &b,
-            &two_lanes(),
-            ("", "6"),
-            &["unit.yml", "play.yml"],
-            |r| Some(ran(r.id)),
-            &Query::default(),
-        );
-        assert_eq!(v["lanes"][0]["run"]["id"], 8);
-        assert_eq!(v["lanes"][1]["run"]["id"], 6);
-        assert_eq!(
-            (
-                v["lanes"][0]["pinned"].as_bool(),
-                v["lanes"][1]["pinned"].as_bool()
-            ),
-            (Some(false), Some(true)),
-            "only the lane the human picked in is pinned"
-        );
-        let v = page(
-            &b,
-            &two_lanes(),
-            ("", "9,6"),
-            &["unit.yml", "play.yml"],
-            |r| Some(ran(r.id)),
-            &Query::default(),
-        );
-        assert_eq!(
-            (
-                v["lanes"][0]["run"]["id"].as_u64(),
-                v["lanes"][1]["run"]["id"].as_u64()
-            ),
-            (Some(9), Some(6)),
-            "one id a lane"
-        );
-        // a run that aged out falls back to every default, with a word
-        let v = page(
-            &b,
-            &two_lanes(),
-            ("", "99"),
-            &["unit.yml", "play.yml"],
-            |r| Some(ran(r.id)),
-            &Query::default(),
-        );
-        assert_eq!(v["lanes"][1]["run"]["id"], 5);
-        assert!(v["errors"][0].as_str().unwrap().contains("run 99"));
-    }
-
-    #[test]
-    fn a_declared_lane_with_no_finished_run_keeps_its_name_and_a_note_not_an_error() {
-        let b = Builds::default();
-        let runs = vec![in_lane(9, "unit.yml", 0, "schedule")];
-        let v = page(
-            &b,
-            &runs,
-            ("", ""),
-            &["unit.yml", "play.yml"],
-            |r| Some(ran(r.id)),
-            &Query::default(),
-        );
-        let lanes = v["lanes"].as_array().unwrap();
-        assert_eq!(lanes.len(), 2);
-        assert_eq!(lanes[1]["workflow"], "play.yml");
-        assert_eq!(lanes[1]["run"], serde_json::Value::Null);
-        assert!(lanes[1]["note"]
-            .as_str()
-            .unwrap()
-            .contains("play.yml: no finished run"));
-        assert!(lanes[1]["errors"].as_array().unwrap().is_empty());
-        assert!(v["errors"].as_array().unwrap().is_empty());
-        assert_eq!(
-            lanes[0]["note"],
-            serde_json::Value::Null,
-            "the lane with a run has no note"
-        );
-    }
-
-    #[test]
-    fn the_repo_asked_for_scopes_the_lanes_else_the_newest_runs_repo() {
-        let mut quiet = pick(3);
-        quiet.repo = "Org/quiet".into();
-        let runs = [pick(7), pick(6), quiet];
-        assert_eq!(choose_repo(&runs, "org/QUIET", &[]).0, Some("Org/quiet"));
-        assert_eq!(
-            choose_repo(&runs, "", &[3]).0,
-            Some("Org/quiet"),
-            "a run names its repo"
-        );
-        assert_eq!(
-            choose_repo(&runs, "Org/app", &[3]).0,
-            Some("Org/app"),
-            "the repo asked for wins"
-        );
-        let (r, why) = choose_repo(&runs, "Org/gone", &[]);
-        assert_eq!(r, Some("Org/app"));
-        assert!(why.unwrap().contains("Org/gone has no finished test runs"));
-        assert!(choose_repo(&[], "Org/gone", &[5]).0.is_none());
-        // the body offers every repo and only the chosen repo's lanes
-        let b = Builds::default();
-        let v = page(
-            &b,
-            &runs,
-            ("Org/quiet", ""),
-            &[],
-            |_| None,
-            &Query::default(),
-        );
-        assert_eq!(v["repos"], serde_json::json!(["Org/app", "Org/quiet"]));
-        assert_eq!(v["repo"], "Org/quiet");
-        assert_eq!(v["lanes"][0]["runs"].as_array().unwrap().len(), 1);
-    }
-
-    fn quarantined_builds() -> Builds {
-        use hub_core::quarantine::{Held, Nightly, OwnerRow, Report};
-        let held = |test: &str, row: &str, days_left: i64| Held {
-            test: test.into(),
-            ends: "2026-11-20".into(),
-            row: row.into(),
-            owner: format!("{row} fix: it"),
-            days_left,
-        };
-        Builds {
-            at: 300,
-            quarantine: vec![Lane {
-                repo: "org/APP".into(),
-                report: Some(Report {
-                    entries: 3,
-                    rows: vec![OwnerRow {
-                        row: "ucp-2".into(),
-                        entries: 1,
-                        ends: "2026-11-11".into(),
-                        days_left: -1,
-                    }],
-                    tests: vec![
-                        held("A.t1", "ucp-1", 8),
-                        held("A.gone", "ucp-2", -1),
-                        held("B.t0", "", 2),
-                    ],
-                }),
-                nightly: Some(Nightly {
-                    url: Some("https://github.com/org/APP/actions/runs/9".into()),
-                    known: 2,
-                    now_passing: Some(1),
-                    now_passing_tests: vec!["B.t0".into()],
-                    ..Default::default()
-                }),
-                ..Default::default()
-            }],
-            ..Default::default()
-        }
-    }
-
-    fn held_body(l: &Loaded, q: Query) -> serde_json::Value {
-        let b = quarantined_builds();
-        page(&b, &[pick(7)], ("", ""), &[], |_| Some(l.clone()), &q)
-    }
-
-    #[test]
-    fn a_failure_the_runs_repo_holds_in_quarantine_is_amber_not_red() {
-        let mut a = suite("playmode", "A", &["passed", "failed"]);
-        a.cases[1].fullname = "A.t1".into();
-        let mut gone = suite("playmode", "G", &["failed"]);
-        gone.cases[0].fullname = "A.gone".into();
-        let l = Loaded {
-            suites: vec![
-                Suite::new("playmode", "A", a.cases),
-                Suite::new("playmode", "G", gone.cases),
-            ],
-            ..Default::default()
-        };
-        let v = held_body(&l, Query::default());
-        let row = |name: &str| {
-            lane(&v)["rows"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|r| r["suite"] == name)
-                .cloned()
-                .unwrap()
-        };
-        assert_eq!(row("A")["state"], "quarantined");
-        assert_eq!(row("A")["level"], "warn");
-        assert_eq!(row("A")["quarantined"], 1);
-        assert_eq!(
-            row("G")["state"],
-            "failed",
-            "a test past its end is red again"
-        );
-        assert_eq!(v["totals"]["failed"], 1);
-        assert_eq!(v["totals"]["quarantined"], 1);
-        assert_eq!(v["totals"]["failed_suites"], 1);
-        let chip = v["table"]["states"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|c| c["name"] == "quarantined")
-            .cloned()
-            .unwrap();
-        assert_eq!(chip["n"], 1);
-        // negative control: the same results with no quarantine are both red
-        let v = body(Some(&l), Query::default());
-        assert_eq!(v["totals"]["failed"], 2);
-        assert_eq!(v["totals"]["quarantined"], 0);
-    }
-
-    #[test]
-    fn the_quarantine_table_lists_each_held_test_with_its_lane_line() {
-        let v = held_body(&Loaded::default(), Query::default());
-        let q = &v["quarantine"];
-        assert_eq!(
-            q["lanes"][0]["url"],
-            "https://github.com/org/APP/actions/runs/9"
-        );
-        assert_eq!(q["lanes"][0]["level"], "bad");
-        assert!(q["lanes"][0]["says"]
-            .as_str()
-            .unwrap()
-            .contains("2 known red"));
-        let tests: Vec<&str> = q["rows"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|r| r["test"].as_str().unwrap())
-            .collect();
-        assert_eq!(tests, ["A.gone", "B.t0", "A.t1"], "the soonest end first");
-        assert_eq!(q["rows"][1]["nightly"], "now passing");
-        assert_eq!(q["rows"][0]["left"], "ended");
-        assert_eq!(q["table"]["total"], 3);
-        assert_eq!(q["table"]["links"][0]["row"], "#projects/all?q=id:=ucp-2");
-        let v = held_body(
-            &Loaded::default(),
-            Query {
-                qs: "ended".into(),
-                ..Default::default()
-            },
-        );
-        assert_eq!(v["quarantine"]["rows"].as_array().unwrap().len(), 1);
-        let v = held_body(
-            &Loaded::default(),
-            Query {
-                qq: "nightly:failing".into(),
-                ..Default::default()
-            },
-        );
-        assert_eq!(v["quarantine"]["rows"].as_array().unwrap().len(), 2);
-        // the suites' view keys leave the Quarantine table alone
-        let v = held_body(
-            &Loaded::default(),
-            Query {
-                ts: "failed".into(),
-                ..Default::default()
-            },
-        );
-        assert_eq!(v["quarantine"]["rows"].as_array().unwrap().len(), 3);
-        // no file: no lanes, no rows, no error
-        let v = body(None, Query::default());
-        assert!(v["quarantine"]["lanes"].as_array().unwrap().is_empty());
-        assert_eq!(v["quarantine"]["error"], serde_json::Value::Null);
-    }
-
-    /// A `flake.json` of the picked repo (`pick`s `Org/app`): three flagged cases and a stable one,
-    /// scored `age` seconds ago, over a gate window past its budget.
-    fn scored(age: i64) -> Reading {
-        let at = jobs::now() - age;
-        let case = |n: &str, f: u32, flips: u32, o: u32, up: f64, v: &str| {
-            format!(
-                r#""{n}":{{"fullname":"{n}","class":"C","cause":"clock","patterns":["wait"],"pooled":{{"n":100,"f":{f},"flips":{flips},"order_flips":{o},"upper":{up},"verdict":"{v}"}}}}"#
-            )
-        };
-        let cases = [
-            case("A.Locks", 100, 0, 0, 1.0, "broken"),
-            case("A.Opens", 9, 3, 1, 0.14, "flaky"),
-            case("A.Shuts", 4, 2, 0, 0.08, "flaky"),
-            case("A.Holds", 0, 0, 0, 0.03, "stable"),
-        ]
-        .join(",");
-        let text = format!(
-            r#"{{"generated_at":{at},"repos":{{"Org/App":{{"generated_at":{at},"false_red_window":{{"days":7,"budget":0.005,"runs":1015,"false_red":22,"rate":0.0217,"over":true}},"cases":{{{cases}}}}}}}}}"#
-        );
-        Reading {
-            file: Some(Arc::new(flake_read::parse(&text).unwrap())),
-            ..Default::default()
-        }
-    }
-
-    fn flake_body(r: &Reading, q: Query) -> serde_json::Value {
-        let b = Builds {
-            at: 300,
-            ..Default::default()
-        };
-        page_with(&b, &[pick(7)], ("", ""), &[], |_| None, &q, r)["flake"].clone()
-    }
-
-    #[test]
-    fn the_flake_table_lists_the_flagged_cases_worst_first_under_the_gate_line() {
-        let v = flake_body(&scored(60), Query::default());
-        let rows = v["rows"].as_array().unwrap();
-        let cases: Vec<&str> = rows.iter().map(|r| r["case"].as_str().unwrap()).collect();
-        assert_eq!(
-            cases,
-            ["A.Locks", "A.Opens", "A.Shuts"],
-            "the stable case is not flagged"
-        );
-        assert_eq!(rows[1]["verdict"], "flaky");
-        assert_eq!(rows[1]["fails"], "9/100");
-        assert_eq!(rows[1]["bound"], "14.0%");
-        assert_eq!(rows[1]["flips"], "3o");
-        assert_eq!(rows[1]["cause"], "clock");
-        assert_eq!(v["repo"], "Org/App");
-        assert_eq!(v["cases"], 4);
-        assert_eq!(
-            v["gate"]["says"],
-            "gate false-red, 7 days: 22 of 1,015 (2.2%)  budget 0.5%"
-        );
-        assert_eq!(v["gate"]["level"], "bad");
-        assert_eq!(v["stale"], serde_json::Value::Null);
-        assert_eq!(v["error"], serde_json::Value::Null);
-        let columns: Vec<&str> = v["table"]["columns"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|c| c["key"].as_str().unwrap())
-            .collect();
-        assert_eq!(
-            columns,
-            ["case", "verdict", "fails", "bound", "flips", "cause", "patterns"]
-        );
-    }
-
-    #[test]
-    fn the_flake_keys_filter_and_leave_the_other_tables_alone() {
-        let all = flake_body(
-            &scored(60),
-            Query {
-                fs: "all".into(),
-                ..Default::default()
-            },
-        );
-        assert_eq!(all["rows"].as_array().unwrap().len(), 4);
-        let one = flake_body(
-            &scored(60),
-            Query {
-                fq: "verdict:broken".into(),
-                ..Default::default()
-            },
-        );
-        assert_eq!(one["rows"].as_array().unwrap().len(), 1);
-        // the suites' and quarantine's keys do not touch it
-        let other = flake_body(
-            &scored(60),
-            Query {
-                tq: "x".into(),
-                qs: "ended".into(),
-                ..Default::default()
-            },
-        );
-        assert_eq!(other["rows"].as_array().unwrap().len(), 3);
-    }
-
-    #[test]
-    fn a_stale_score_shows_the_stale_line_and_still_lists_its_rows() {
-        let v = flake_body(&scored(40 * 3600), Query::default());
-        assert!(
-            v["stale"]
-                .as_str()
-                .unwrap()
-                .starts_with("flake.json is 40 h old (over 36 h)"),
-            "{}",
-            v["stale"]
-        );
-        assert_eq!(v["rows"].as_array().unwrap().len(), 3);
-    }
-
-    #[test]
-    fn a_malformed_file_shows_the_parse_error_and_a_missing_one_draws_nothing() {
-        let dir = std::env::temp_dir().join(format!("suites-flake-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let p = dir.join("flake.json");
-        std::fs::write(&p, "{\"repos\": [").unwrap();
-        let v = flake_body(&flake_read::read(&p), Query::default());
-        assert!(
-            v["error"].as_str().unwrap().starts_with("flake.json: "),
-            "{v}"
-        );
-        assert!(v["rows"].as_array().unwrap().is_empty());
-        std::fs::remove_dir_all(&dir).unwrap();
-        let v = flake_body(&Reading::default(), Query::default());
-        assert_eq!(v["error"], serde_json::Value::Null);
-        assert_eq!(v["repo"], serde_json::Value::Null);
-        assert!(v["rows"].as_array().unwrap().is_empty());
-    }
-}
+mod tests;

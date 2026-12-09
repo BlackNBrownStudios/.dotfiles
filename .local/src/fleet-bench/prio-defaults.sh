@@ -11,15 +11,16 @@
 # reopened after the pass started: it was closed when the pass read the board, so it was not asked (nc-133 and
 # nc-32, moved back to the agent lane by an ask answer at 23:49 on 2026-11-30, ar-6525). The latest such event
 # wins, whatever the record's order. pass: the start of
-# the last priority pass (the nightly one in practice; any --priority run writes as inbox-priority), its
-# first tag: a pass reads the board once and tags over minutes, so a row filed after its first tag was
-# never asked. Tags under gap seconds apart (PRIO_PASS_GAP, default an hour; passes run a day apart) are
+# the last priority pass (the nightly one in practice; any --priority run writes as inbox-triage, and as inbox-priority
+# before 2026-12-08), its first tag: a pass reads the board once and tags over minutes, so a row filed after its
+# first tag was never asked. Tags under gap seconds apart (PRIO_PASS_GAP, default an hour; passes run a day apart) are
 # one pass. null when no pass wrote a tag. rc 1 when the record cannot be read.
 prio_origins() {
   [ -r "$BENCH_INGEST" ] || return 1
-  { grep -hE '"action":"(added|filed|rehomed|reopened)"|"by":"inbox-priority"' "$BENCH_INGEST" || :; } | jq -Rnc --argjson gap "${PRIO_PASS_GAP:-3600}" "$JQ_LIB"'
+  # bounded: the --argjson below is PRIO_PASS_GAP, a number of seconds
+  { grep -hE '"action":"(added|filed|rehomed|reopened)"|"by":"inbox-(priority|triage)"' "$BENCH_INGEST" || :; } | jq -Rnc --argjson gap "${PRIO_PASS_GAP:-3600}" "$JQ_LIB"'
     reduce (inputs | fromjson? | objects) as $e ({ids: {}, tags: []};
-      if $e.action == "tagged" and $e.by == "inbox-priority" then
+      if $e.action == "tagged" and ($e.by == "inbox-priority" or ($e.by == "inbox-triage" and (($e.why // "") | test("(^| )[+]#(urgent|high|normal|low)( |$)")))) then
         ($e.ts | epoch) as $t | if $t != null then .tags += [$t] else . end
       elif ($e.id // "") == "" then .
       elif $e.action | IN("rehomed", "reopened") then .ids[$e.id].r = ([.ids[$e.id].r, ($e.ts | epoch)] | max)
@@ -45,6 +46,7 @@ prio_origins() {
 prio_defaults() {
   local origins
   origins=$(bench_read prio_origins) || origins=null
+  # bounded: a numeric setting
   bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce --slurpfile o <(printf '%s' "${origins:-null}") --argjson k "$PRIO_SAMPLE" --arg tz "$(date +%z)" "$JQ_EPOCH"'
     $o[0] as $o | ($o.pass // null) as $pass
     | select(.rows | arrays) | [.rows[] | select(.lane | IN("agent", "human")) | select(.state | IN("open", "doing"))

@@ -7,6 +7,8 @@
 //! (every key, its schedule and history) is `settings_page`. Spare and allowed points come from
 //! claude-acct's textfile through `burn::Fleet`, so no formula is repeated here.
 
+use std::borrow::Cow;
+
 use chrono::{Local, NaiveDateTime, TimeZone};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -48,6 +50,8 @@ pub struct Setting {
     pub scope: Option<String>,
     pub reader: Option<String>,
     pub description: Option<String>,
+    /// Why its default is what it is: the comment block above its line in its conf (`settings why`).
+    pub why: Option<String>,
     /// Who may set it: `human` (the CLI refuses an agent session) or `any`; none on a locked row.
     pub who: Option<String>,
     /// The `rules.jsonl` id that says why it has its `who`, or why it is locked.
@@ -92,7 +96,15 @@ pub struct Settings {
 /// Read every setting. `settings` exits 1 when a value cannot be read yet still prints the list, so
 /// that list is parsed; a start failure or any other exit is the error.
 pub fn read(runner: &dyn Runner) -> Result<Settings, String> {
-    let argv = argv_of(&[CLI, "--json"]);
+    read_argv(runner, argv_of(&[CLI, "--json"]))
+}
+
+/// [`read`] for one registry group: the CLI reads that group's conf and overrides only.
+pub fn read_group(runner: &dyn Runner, group: &str) -> Result<Settings, String> {
+    read_argv(runner, argv_of(&[CLI, "--json", "--group", group]))
+}
+
+fn read_argv(runner: &dyn Runner, argv: Vec<String>) -> Result<Settings, String> {
     let (code, out) = runner.output(&argv)?;
     if !matches!(code, 0 | 1) {
         return Err(format!("{CLI} exited {code}"));
@@ -301,9 +313,9 @@ pub fn end(runner: &dyn Runner, e: &End) -> Result<String, String> {
 }
 
 /// The burn allowance in force, what it lets through and when it changes.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Allowance {
-    pub key: &'static str,
+    pub key: Cow<'static, str>,
     /// `300%`, or `-` when unreadable.
     pub in_force: String,
     /// `default`, `override` or `window to Tue 22:00`.
@@ -312,7 +324,7 @@ pub struct Allowance {
     pub default: Option<String>,
     /// `ok`, `warn` (burning over the sustainable rate, within the allowance) or `bad` (over the
     /// allowance): the one verdict both surfaces draw for the burn figure beside it.
-    pub level: &'static str,
+    pub level: Cow<'static, str>,
     /// claude-acct's figures predate the value in force (`burn::Allowance::lagging`).
     pub lagging: bool,
     pub allowed: Option<f64>,
@@ -321,11 +333,11 @@ pub struct Allowance {
     pub spare: Option<u32>,
     /// When claude-acct wrote the spare and allowed figures: they lag a change by its timer.
     pub as_of: Option<i64>,
-    pub note: &'static str,
+    pub note: Cow<'static, str>,
 }
 
 /// What a surface draws; `error` says so when `settings` could not be read.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct View {
     pub error: Option<String>,
     pub allowance: Option<Allowance>,
@@ -373,18 +385,18 @@ pub fn view(s: Result<Settings, String>, burn: &Burn) -> View {
     };
     let f = &burn.fleet;
     let allowance = s.key(ALLOWANCE_KEY).map(|k| Allowance {
-        key: ALLOWANCE_KEY,
+        key: ALLOWANCE_KEY.into(),
         in_force: pct_text(&k.value),
         source: source_text(k),
         default: (k.source != "default").then(|| pct_text(&k.default)),
-        level: level(f.allowed, f.sustain, burn.stale.is_none().then_some(f.burn)),
+        level: level(f.allowed, f.sustain, burn.stale.is_none().then_some(f.burn)).into(),
         lagging: burn.allowance.as_ref().is_some_and(|a| a.lagging),
         allowed: f.allowed,
         sustain: (f.sustain > 0.0).then_some(f.sustain),
         burn: burn.stale.is_none().then_some(f.burn),
         spare: f.spare,
         as_of: f.as_of,
-        note: NOTE,
+        note: NOTE.into(),
     });
     View {
         error: None,
@@ -651,13 +663,14 @@ mod tests {
         burn.fleet.allowed = Some(6.3);
         burn.fleet.spare = Some(3);
         let v = view(Ok(conf()), &burn);
+        crate::assert_reads_back(&v);
         let a = v.allowance.unwrap();
         assert_eq!(
             (a.in_force.as_str(), a.default.as_deref()),
             ("300%", Some("400%"))
         );
         assert_eq!(a.source, format!("window to {}", at(1795586400)));
-        assert_eq!((a.level, a.lagging), ("warn", false));
+        assert_eq!((&*a.level, a.lagging), ("warn", false));
         assert_eq!((a.allowed, a.spare), (Some(6.3), Some(3)));
     }
 

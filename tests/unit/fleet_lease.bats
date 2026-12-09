@@ -354,6 +354,24 @@ EOS
   [ -e "$s/b/ci.state" ]
 }
 
+@test "renew removes the pool failure ledger on a machine another holds the fleet lease from; the holder's and the local gate's stay" {
+  # The workstation kept pool-failures.tsv 44 h stale from its last tenure (ar-7982).
+  systemctl_stub
+  local u="$SANDBOX/pool"
+  mkdir -p "$u/a" "$u/b"
+  for m in a b; do echo x > "$u/$m/pool-failures.tsv"; echo x > "$u/$m/pool-runs.seen"; echo x > "$u/$m/test-failures.tsv"; done
+  UNITY_POOL_FAILURES="$u/a/pool-failures.tsv" run on a renew
+  assert_success
+  refute_output --partial pool-
+  [ -e "$u/a/pool-failures.tsv" ] && [ -e "$u/a/pool-runs.seen" ]
+  UNITY_POOL_FAILURES="$u/b/pool-failures.tsv" run on b renew
+  assert_success
+  assert_line "fleet-lease: removed pool-failures.tsv: b does not hold the fleet lease"
+  assert_line "fleet-lease: removed pool-runs.seen: b does not hold the fleet lease"
+  [ ! -e "$u/b/pool-failures.tsv" ] && [ ! -e "$u/b/pool-runs.seen" ]
+  [ -e "$u/b/test-failures.tsv" ]
+}
+
 @test "every textfile a tool here publishes is a singleton's, which renew removes off the holder" {
   # A new writer left out of both would leave a frozen copy behind on each lease handover.
   local singletons f
@@ -377,7 +395,7 @@ EOS
 
 @test "each singleton unit outside agentctl is gated on the lease under its own lane name" {
   local u f
-  for u in fleet-state agent-ask-deliver; do
+  for u in fleet-state agent-ask-deliver agent-ask-due hub-needs-page; do
     grep -qx "ExecCondition=%h/.local/bin/fleet-lease $u" "$REPO_ROOT/.config/systemd/user/$u.service" ||
       fail "$u.service has no fleet-lease ExecCondition"
   done

@@ -138,18 +138,18 @@ knob_default() { grep -oE "^: \"\\\$\\{$1:=[0-9]+" "$REPO_ROOT/.local/src/fleet-
   def=$(knob_default PLANNED_REBOOT_WINDOW_S)
   [ -n "$def" ]
   mkdir -p "$HOME/.config/agentctl/agents"
-  printf 'DISPATCH_TARGET_PRESENT=30\n' > "$HOME/.config/agentctl/agents/fleet-dispatch.conf"
+  printf 'DISPATCH_CHAIN_FLOOR=30\n' > "$HOME/.config/agentctl/agents/fleet-dispatch.conf"
   printf '%s\n' \
-    'Fill to `DISPATCH_TARGET_PRESENT` (50) while here.' \
+    'Fill to `DISPATCH_CHAIN_FLOOR` (50) while here.' \
     'A lost server waits `PLANNED_REBOOT_WINDOW_S` ('"$def"').' \
     'A lost server waits PLANNED_REBOOT_WINDOW_S (default '"$((def + 1))"').' \
-    'Present fill is DISPATCH_TARGET_PRESENT is 30.' \
-    'At night `DISPATCH_TARGET_PRESENT` is 40.' > "$HOME/doc.md"
+    'Present fill is DISPATCH_CHAIN_FLOOR is 30.' \
+    'At night `DISPATCH_CHAIN_FLOOR` is 40.' > "$HOME/doc.md"
   DRIFT_DOCS="$HOME/doc.md" run "$DRIFT" --docs --json
   run jq -r '[.findings[] | select(.type == "KNOB") | "\(.item) \(.detail)"] | join("\n")' <<< "$output"
   # a conf-only knob reads the conf (fleet-dispatch holds no default for its tuning), a default-only knob
   # uses its default, and a number that ends the sentence is still read
-  assert_output "$(printf 'DISPATCH_TARGET_PRESENT states 50, the effective value is 30 (default none) (line 1)\nPLANNED_REBOOT_WINDOW_S states %s, the effective value is %s (default %s) (line 3)\nDISPATCH_TARGET_PRESENT states 40, the effective value is 30 (default none) (line 5)' "$((def + 1))" "$def" "$def")"
+  assert_output "$(printf 'DISPATCH_CHAIN_FLOOR states 50, the effective value is 30 (default none) (line 1)\nPLANNED_REBOOT_WINDOW_S states %s, the effective value is %s (default %s) (line 3)\nDISPATCH_CHAIN_FLOOR states 40, the effective value is 30 (default none) (line 5)' "$((def + 1))" "$def" "$def")"
 }
 
 @test "KNOB: a bare name, a unit, a per-lane knob and a claim naming the conf pass" {

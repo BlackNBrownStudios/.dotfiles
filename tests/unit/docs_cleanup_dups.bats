@@ -115,6 +115,59 @@ STUB
   assert_output "$(printf 'host\tmac-studio\tleft the inventory')"
 }
 
+# gate_queue: an agent-queue whose board's intake gate refuses a runner's row, which is no critical work (QUEUE.md "Admission");
+# ADD_ARGS records the add's arguments.
+gate_queue() {
+  cat > "$BIN/agent-queue" <<'STUB'
+#!/usr/bin/env bash
+[ "$1" = add ] || { echo "{}"; exit 0; }
+printf '%s\n' "$*" >> "$ADD_ARGS"
+echo "agent-queue: dotfiles takes a session's row only as an evidenced fault at urgent or high (critical work), a plan phase or the person's ask" >&2
+exit 6
+STUB
+  chmod +x "$BIN/agent-queue"
+  export ADD_ARGS="$BATS_TEST_TMPDIR/add.args"
+}
+
+# The human, 2026-12-08: only critical work reaches a board. A knowledge pass carried #why/sot, which
+# the gate admitted at any level; now no pass carries a reason, so the gate keeps it as an improvement.
+@test "a knowledge pass carries no #why/sot, meets the intake gate and says so" {
+  gate_queue
+  KNOWLEDGE_JSON='{"total":2}' DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup"
+  assert_success
+  assert_output --partial 'docs-cleanup-pass-knowledge refused by the board'"'"'s intake gate, not filed'
+  run cat "$ADD_ARGS"
+  assert_output --partial '--slug docs-cleanup-pass-knowledge '
+  refute_output --partial '--why'
+}
+
+@test "each night's counts are published to the bench store, and --history reads the last nights of every host" {
+  gate_queue
+  KNOWLEDGE_JSON='{"total":5}' DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup"
+  assert_success
+  run jq -r '[.night, .host, .knowledge] | @tsv' "$HOME/.agent/bench/docs-cleanup.jsonl"
+  assert_output "$(date +%F)	$(uname -n)	5"
+  printf '%s\n' '{"night":"2026-12-05","host":"razer-laptop","knowledge":7,"summary":"s5"}' \
+    '{"night":"2026-12-06","host":"razer-laptop","knowledge":9,"summary":"old"}' \
+    '{"night":"2026-12-06","host":"razer-laptop","knowledge":8,"summary":"s6"}' >> "$HOME/.agent/bench/docs-cleanup.jsonl"
+  run "$BIN/agentctl-docs-cleanup" --history 2
+  assert_success
+  assert_line --index 0 --partial '2026-12-06'
+  assert_line --index 0 --partial 'knowledge 8'
+  refute_output --partial 'knowledge 9'
+  refute_output --partial '2026-12-05'
+}
+
+@test "a dry run publishes no count, and --history says so when none exist" {
+  KNOWLEDGE_JSON='{"total":2}' DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
+  assert_success
+  [ ! -e "$HOME/.agent/bench/docs-cleanup.jsonl" ]
+  [ ! -e "$HOME/.agent/bench/stock.last" ]
+  run "$BIN/agentctl-docs-cleanup" --history
+  assert_failure 1
+  assert_output --partial 'no nightly counts'
+}
+
 @test "negative control: zero knowledge drift is no drift" {
   DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
   assert_success
@@ -188,4 +241,22 @@ stock_remote() {
   run cat "$AGENTCTL_INBOX"/*/stock.err
   assert_output --partial 'names no repo'
   [ ! -e "$HOME/stock.args" ]
+}
+
+@test "the copy stock is published whole to the bench store as stock.last, which a scan that cannot run removes" {
+  gate_queue
+  stock_remote alpha
+  mkdir -p "$HOME/.config/agentctl"
+  printf 'alpha file://%s/remotes/alpha.git\n' "$BATS_TEST_TMPDIR" > "$HOME/.config/agentctl/copy-stock-repos"
+  STOCK_OUT=$'alpha_sites=345\nover alpha_sites 345 (baseline 300)' STOCK_RC=1 DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup"
+  assert_success
+  assert [ -s "$HOME/.agent/bench/stock.last" ]
+  run grep -c '^over ' "$HOME/.agent/bench/stock.last"
+  assert_output 1
+  run head -1 "$HOME/.agent/bench/stock.last"
+  assert_output --regexp "^# scanned [0-9]+ night [0-9]{8} on $(uname -n)\$"
+  # a scan that cannot run leaves no stale count behind: the KPI reads ?
+  STOCK_RC=2 DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup"
+  assert_success
+  [ ! -e "$HOME/.agent/bench/stock.last" ]
 }
