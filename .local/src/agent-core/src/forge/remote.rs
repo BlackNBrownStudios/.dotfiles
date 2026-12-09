@@ -5,7 +5,8 @@
 //! them in loops and on a worker from text; the cases here are origin_repo.bats's, so the two agree.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use crate::cmd::stdout_of;
+use std::process::Command;
 
 /// The files whose presence says Forgejo is the repo's canonical forge (home-config's mirror
 /// workflow). forge-guard.py's canonical() reads the same two.
@@ -99,20 +100,6 @@ pub fn conf_value(conf: &str, key: &str) -> Option<String> {
 /// its stdout without the trailing newline, or None when it fails.
 fn git(dir: &str, args: &[&str]) -> Option<String> {
     stdout_of(Command::new("git").arg("-C").arg(dir).args(args))
-}
-
-/// A command's stdout without the trailing newline, or None when it fails (stdin and stderr shut).
-fn stdout_of(cmd: &mut Command) -> Option<String> {
-    let out = cmd
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    out.status.success().then(|| {
-        String::from_utf8_lossy(&out.stdout)
-            .trim_end_matches('\n')
-            .to_string()
-    })
 }
 
 fn remotes(dir: &str) -> Vec<String> {
