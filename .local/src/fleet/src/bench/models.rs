@@ -210,7 +210,8 @@ fn prkeys(v: &Value) -> Vec<String> {
 /// non-overlapping. A name cannot hold a `/` or `#`, so each name is its whole run.
 fn scan(t: &str) -> Vec<String> {
     let b = t.as_bytes();
-    let class = |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'_' | b'.' | b'-');
+    let class =
+        |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'_' | b'.' | b'-');
     let run = |mut i: usize, f: &dyn Fn(u8) -> bool| {
         while i < b.len() && f(b[i]) {
             i += 1;
@@ -404,7 +405,11 @@ impl<'a> Ctx<'a> {
 
     /// `cls`: the class a session outcome row carries, else the one model-lane logged for the run.
     fn cls(&self, v: &Value, ids: &[&str]) -> String {
-        match ids.iter().map(|s| self.orow(s).at("class")).find(|c| c.truthy()) {
+        match ids
+            .iter()
+            .map(|s| self.orow(s).at("class"))
+            .find(|c| c.truthy())
+        {
             Some(c) => format!(
                 "{}/{}",
                 c.or("kind", &text("untyped")).text(),
@@ -412,7 +417,11 @@ impl<'a> Ctx<'a> {
             ),
             None => {
                 let c = self.lane_run(v).at("class");
-                if c.truthy() { c.text() } else { "unclassed".into() }
+                if c.truthy() {
+                    c.text()
+                } else {
+                    "unclassed".into()
+                }
             }
         }
     }
@@ -423,7 +432,11 @@ impl<'a> Ctx<'a> {
             .iter()
             .filter_map(|s| self.orow(s).at("system").as_str())
             .find(|s| !s.is_empty());
-        let logged = self.lane_run(v).at("role").as_str().filter(|s| !s.is_empty());
+        let logged = self
+            .lane_run(v)
+            .at("role")
+            .as_str()
+            .filter(|s| !s.is_empty());
         sys.or(logged).unwrap_or("_unscoped").to_string()
     }
 
@@ -443,7 +456,11 @@ impl<'a> Ctx<'a> {
             self.rl.then(|| self.role(v, &ids)),
             self.ln.then(|| {
                 let l = self.lane_run(v).at("lane");
-                if l.truthy() { l.text() } else { "unrouted".into() }
+                if l.truthy() {
+                    l.text()
+                } else {
+                    "unrouted".into()
+                }
             }),
         );
         It { v, sids: ids, key }
@@ -517,38 +534,117 @@ fn id_key(v: &Value) -> String {
     v.at("id").text()
 }
 
-pub fn models_json(i: &Inputs) -> Result<Value, String> {
-    let bys: Vec<&str> = i.by.split(',').collect();
-    let (cl, ln, rl) = (
-        bys.contains(&"class"),
-        bys.contains(&"lane"),
-        bys.contains(&"role"),
-    );
-    let since = i.now - (i.days.as_f64().unwrap_or(0.0) as i64) * 86400;
-    let runs = lane_runs(i.lane_log);
-    let rix: HashMap<String, &Value> = runs.iter().map(|r| (id_key(r), r)).collect();
-    let vix: HashSet<String> = i
-        .voids
+fn voided(voids: &str) -> HashSet<String> {
+    voids
         .lines()
         .filter_map(json::parse)
         .filter(|v| matches!(v, Value::Obj(_)) && v.at("id").truthy())
         .map(|v| id_key(&v))
-        .collect();
-    let cix: HashMap<String, &Value> = i
-        .ci
-        .iter()
+        .collect()
+}
+
+fn ci_index(ci: &[Value]) -> HashMap<String, &Value> {
+    ci.iter()
         .filter(|c| matches!(c, Value::Obj(_)) && c.at("repo").truthy() && c.at("number").truthy())
         .map(|c| (itemkey(c), c))
-        .collect();
+        .collect()
+}
+
+/// The model-lane runs in the window and not voided, each with its harness, alias, lane and role.
+fn run_rows<'a>(
+    i: &Inputs,
+    runs: &'a [Value],
+    vix: &HashSet<String>,
+    irole: &HashMap<String, &str>,
+    since: i64,
+) -> Vec<Run<'a>> {
+    let unrouted = text("unrouted");
+    runs.iter()
+        .filter(|r| {
+            !vix.contains(&id_key(r))
+                && r.at("ts")
+                    .as_str()
+                    .and_then(epoch)
+                    .is_some_and(|e| e >= since)
+        })
+        .map(|r| {
+            let item = r.or("item", &text("")).text();
+            let role = irole
+                .get(&item)
+                .map(|s| s.to_string())
+                .or_else(|| r.at("role").truthy().then(|| r.at("role").text()))
+                .unwrap_or_else(|| "_unscoped".into());
+            Run {
+                v: r,
+                h: i.rt.row(r).to_string(),
+                ran: r.at("ran").truthy().then(|| alias(&r.at("ran").text())),
+                lane: r.or("lane", &unrouted).text(),
+                r: role,
+            }
+        })
+        .collect()
+}
+
+/// `$firsts`: the first rated run of each item on any pair (eval lane left out), so an item a
+/// trainee had rejected is a miss for the trainee pair and no first success for the run that landed it.
+fn first_rated<'b, 'a>(rs: &'b [Run<'a>]) -> Vec<&'b Run<'a>> {
+    let mut by_item: HashMap<String, usize> = HashMap::new();
+    let mut firsts: Vec<&Run> = Vec::new();
+    for x in rs
+        .iter()
+        .filter(|x| x.v.at("outcome").truthy() && x.lane != "eval")
+    {
+        let k = x.v.or("item", x.v.at("id"));
+        let k = match k.as_f64() {
+            Some(n) => format!("n{}", json::num(n)),
+            None => k.to_json(),
+        };
+        match by_item.get(&k) {
+            Some(&at) => {
+                if json::cmp(x.v.at("ts"), firsts[at].v.at("ts")).is_lt() {
+                    firsts[at] = x;
+                }
+            }
+            None => {
+                by_item.insert(k, firsts.len());
+                firsts.push(x);
+            }
+        }
+    }
+    firsts
+}
+
+/// Every pair that has an item, and with no class split every pair that has a run.
+fn pair_set(ctx: &Ctx, items: &[&It], rs: &[Run]) -> BTreeSet<Pair> {
+    let mut pairs: BTreeSet<Pair> = items.iter().map(|x| x.key.clone()).collect();
+    if !ctx.cl {
+        pairs.extend(rs.iter().map(|x| {
+            (
+                x.ran.clone(),
+                x.h.clone(),
+                None,
+                ctx.rl.then(|| x.r.clone()),
+                ctx.ln.then(|| x.lane.clone()),
+            )
+        }));
+    }
+    pairs
+}
+
+pub fn models_json(i: &Inputs) -> Result<Value, String> {
+    let bys: Vec<&str> = i.by.split(',').collect();
+    let since = i.now - (i.days.as_f64().unwrap_or(0.0) as i64) * 86400;
+    let runs = lane_runs(i.lane_log);
+    let rix: HashMap<String, &Value> = runs.iter().map(|r| (id_key(r), r)).collect();
     let ctx = Ctx {
         rt: i.rt,
         o: entries(i.outcomes),
         rix,
-        cix,
+        cix: ci_index(i.ci),
         sp: entries(i.sessions),
-        cl,
-        ln,
-        rl,
+        cl: bys.contains(&"class"),
+        ln: bys.contains(&"lane"),
+        rl: bys.contains(&"role"),
     };
     let every: Vec<It> = i.items.iter().map(|v| ctx.annotate(v)).collect();
     let all: Vec<&It> = every
@@ -571,66 +667,19 @@ pub fn models_json(i: &Inputs) -> Result<Value, String> {
         .filter(|x| x.v.at("slug").truthy())
         .filter_map(|x| Some((x.v.at("slug").text(), x.key.3.as_deref()?)))
         .collect();
-    let unrouted = text("unrouted");
-    let rs: Vec<Run> = runs
-        .iter()
-        .filter(|r| {
-            !vix.contains(&id_key(r))
-                && r.at("ts").as_str().and_then(epoch).is_some_and(|e| e >= since)
-        })
-        .map(|r| {
-            let item = r.or("item", &text("")).text();
-            let role = irole
-                .get(&item)
-                .map(|s| s.to_string())
-                .or_else(|| r.at("role").truthy().then(|| r.at("role").text()))
-                .unwrap_or_else(|| "_unscoped".into());
-            Run {
-                v: r,
-                h: i.rt.row(r).to_string(),
-                ran: r.at("ran").truthy().then(|| alias(&r.at("ran").text())),
-                lane: r.or("lane", &unrouted).text(),
-                r: role,
-            }
-        })
-        .collect();
-    // $firsts: the first rated run of each item on any pair (eval lane left out), so an item a
-    // trainee had rejected is a miss for the trainee pair and no first success for the run that landed it
-    let mut by_item: HashMap<String, usize> = HashMap::new();
-    let mut firsts: Vec<&Run> = Vec::new();
-    for x in rs.iter().filter(|x| x.v.at("outcome").truthy() && x.lane != "eval") {
-        let k = x.v.or("item", x.v.at("id"));
-        let k = match k.as_f64() {
-            Some(n) => format!("n{}", json::num(n)),
-            None => k.to_json(),
-        };
-        match by_item.get(&k) {
-            Some(&at) => {
-                if json::cmp(x.v.at("ts"), firsts[at].v.at("ts")).is_lt() {
-                    firsts[at] = x;
-                }
-            }
-            None => {
-                by_item.insert(k, firsts.len());
-                firsts.push(x);
-            }
-        }
-    }
-    let mut pairs: BTreeSet<Pair> = done.iter().chain(&ret).map(|x| x.key.clone()).collect();
-    if !cl {
-        pairs.extend(rs.iter().map(|x| {
-            (
-                x.ran.clone(),
-                x.h.clone(),
-                None,
-                rl.then(|| x.r.clone()),
-                ln.then(|| x.lane.clone()),
-            )
-        }));
-    }
+    let rs = run_rows(i, &runs, &voided(i.voids), &irole, since);
+    let firsts = first_rated(&rs);
+    let both: Vec<&It> = done.iter().chain(&ret).copied().collect();
+    let cells = Cells {
+        done: &done,
+        ret: &ret,
+        elanded: &elanded,
+        rs: &rs,
+        firsts: &firsts,
+    };
     let mut models = Vec::new();
-    for p in &pairs {
-        models.push(row(&ctx, i, p, &Cells { done: &done, ret: &ret, elanded: &elanded, rs: &rs, firsts: &firsts })?);
+    for p in &pair_set(&ctx, &both, &rs) {
+        models.push(row(&ctx, p, &cells)?);
     }
     Ok(Value::Obj(vec![
         ("days".into(), i.days.clone()),
@@ -647,18 +696,109 @@ struct Cells<'a, 'b> {
     firsts: &'b [&'b Run<'a>],
 }
 
+fn nf(x: usize) -> f64 {
+    x as f64
+}
+
 /// One pair's row of the models table.
-fn row(ctx: &Ctx, i: &Inputs, p: &Pair, c: &Cells) -> Result<Value, String> {
-    let (m, h) = (&p.0, p.1.as_str());
-    let (cl, ln, rl) = (ctx.cl, ctx.ln, ctx.rl);
-    let same = |x: &&&It| x.key == *p;
-    let ia: Vec<&It> = c.done.iter().filter(same).copied().collect();
+fn row(ctx: &Ctx, p: &Pair, c: &Cells) -> Result<Value, String> {
+    let h = p.1.as_str();
+    let ia: Vec<&It> = c.done.iter().filter(|x| x.key == *p).copied().collect();
     let it: Vec<&It> = ia.iter().filter(|x| !canary(x.v)).copied().collect();
-    let canaries = ia.len() - it.len();
     let li: Vec<&It> = it.iter().filter(|x| is_landed(x.v)).copied().collect();
+    let mut o = item_fields(ctx, p, c, &ia, &it, &li);
+    o.extend(run_fields(ctx, p, c));
+    o.extend(cost_fields(ctx, h, &ia, &it)?);
+    o.extend(ci_fields(ctx, &li));
+    o.extend(points_fields(ctx, h, &li));
+    escape_fields(&mut o, ctx, p, c);
+    shape_fields(&mut o, ctx, p);
+    Ok(Value::Obj(o))
+}
+
+/// The pair's items and the outcomes they ended on, up to `fix_small`.
+fn item_fields(ctx: &Ctx, p: &Pair, c: &Cells, ia: &[&It], it: &[&It], li: &[&It]) -> Obj {
     let landed = li.len();
-    let with = |o: &str| it.iter().filter(|x| x.v.at("outcome").as_str() == Some(o)).count();
+    let with = |o: &str| {
+        it.iter()
+            .filter(|x| x.v.at("outcome").as_str() == Some(o))
+            .count()
+    };
     let (no_pr, failed, unrated) = (with("no-pr"), with("failed"), with("unrated"));
+    let returned = c.ret.iter().filter(|x| x.key == *p && !canary(x.v)).count();
+    let ln_n = landed + no_pr + failed;
+    let fix = |k: &str| {
+        li.iter()
+            .filter(|x| x.v.at("review_fix").as_str() == Some(k))
+            .count()
+    };
+    vec![
+        ("model".into(), opt(&p.0)),
+        ("run_type".into(), text(&p.1)),
+        ("harnesses".into(), ctx.rt.harnesses(&p.1)),
+        ("done".into(), count(it.len())),
+        ("canary".into(), count(ia.len() - it.len())),
+        ("returned".into(), count(returned)),
+        ("landed".into(), count(landed)),
+        ("no_pr".into(), count(no_pr)),
+        ("landed_rate".into(), ratio(nf(landed), nf(ln_n))),
+        ("landed_n".into(), count(ln_n)),
+        ("landed_ci".into(), wilson(nf(landed), nf(ln_n))),
+        ("failed".into(), count(failed)),
+        ("unrated".into(), count(unrated)),
+        ("fix_none".into(), count(fix("none"))),
+        ("fix_small".into(), count(fix("small"))),
+    ]
+}
+
+/// The pair's model-lane runs, `runs` to `first_attempt_ci`.
+fn run_fields(ctx: &Ctx, p: &Pair, c: &Cells) -> Obj {
+    let mine = |x: &&Run| {
+        !ctx.cl
+            && x.ran == p.0
+            && x.h == p.1
+            && (!ctx.rl || p.3.as_deref() == Some(x.r.as_str()))
+            && (!ctx.ln || p.4.as_deref() == Some(x.lane.as_str()))
+    };
+    let r: Vec<&Run> = c.rs.iter().filter(mine).collect();
+    let rated = r.iter().filter(|x| x.v.at("outcome").truthy()).count();
+    let redo = r
+        .iter()
+        .filter(|x| x.v.at("outcome").as_str() == Some("redo"))
+        .count();
+    let first: Vec<&Run> = c.firsts.iter().copied().filter(mine).collect();
+    let first_ok = first
+        .iter()
+        .filter(|x| x.v.at("outcome").as_str() == Some("ok"))
+        .count();
+    vec![
+        ("runs".into(), count(r.len())),
+        (
+            "approved".into(),
+            count(
+                r.iter()
+                    .filter(|x| x.v.at("outcome").as_str() == Some("ok"))
+                    .count(),
+            ),
+        ),
+        ("rated".into(), count(rated)),
+        ("redo".into(), count(redo)),
+        ("redo_rate".into(), ratio(nf(redo), nf(rated))),
+        ("first_attempt_ok".into(), count(first_ok)),
+        ("first_attempt_n".into(), count(first.len())),
+        (
+            "first_attempt_rate".into(),
+            ratio(nf(first_ok), nf(first.len())),
+        ),
+        (
+            "first_attempt_ci".into(),
+            wilson(nf(first_ok), nf(first.len())),
+        ),
+    ]
+}
+
+/// Cost, how many landed items it prices and where the prices come from.
+fn cost_fields(ctx: &Ctx, h: &str, ia: &[&It], it: &[&It]) -> Result<Obj, String> {
     let priced_items: Vec<(bool, bool, Option<&str>)> = ia
         .iter()
         .map(|x| {
@@ -676,32 +816,74 @@ fn row(ctx: &Ctx, i: &Inputs, p: &Pair, c: &Cells) -> Result<Value, String> {
             (is_landed(x.v), canary(x.v), source)
         })
         .collect();
-    let mine = |x: &&Run| {
-        !cl && x.ran == *m
-            && x.h == h
-            && (!rl || p.3.as_deref() == Some(x.r.as_str()))
-            && (!ln || p.4.as_deref() == Some(x.lane.as_str()))
-    };
-    let r: Vec<&Run> = c.rs.iter().filter(mine).collect();
-    let rated = r.iter().filter(|x| x.v.at("outcome").truthy()).count();
-    let redo = r.iter().filter(|x| x.v.at("outcome").as_str() == Some("redo")).count();
-    let first: Vec<&Run> = c.firsts.iter().copied().filter(mine).collect();
-    let first_ok = first.iter().filter(|x| x.v.at("outcome").as_str() == Some("ok")).count();
-    let cost = ctx.cost_of(&ia, h)?;
+    let cost = ctx.cost_of(ia, h)?;
     let src: BTreeSet<&str> = priced_items.iter().filter_map(|x| x.2).collect();
-    let priced = priced_items.iter().filter(|x| x.0 && x.2.is_some() && !x.1).count();
-    let esc: Vec<(bool, bool)> = c
-        .elanded
+    let priced = priced_items
         .iter()
-        .filter(|x| x.key == *p)
-        .map(|x| ctx.escape(x))
-        .filter(|e| e.0)
-        .map(|e| (e.1, e.2))
-        .collect();
+        .filter(|x| x.0 && x.2.is_some() && !x.1)
+        .count();
+    let defaulted = h != ctx.rt.default;
+    Ok(vec![
+        (
+            "cost_usd".into(),
+            if defaulted && src.is_empty() {
+                Value::Null
+            } else {
+                cut(cost, 2)
+            },
+        ),
+        ("priced".into(), count(priced)),
+        (
+            "cost_per_pr".into(),
+            if priced > 0 {
+                cut(ctx.cost_of(it, h)? / nf(priced), 2)
+            } else {
+                Value::Null
+            },
+        ),
+        (
+            "source".into(),
+            text(if src.len() > 1 {
+                "mixed"
+            } else {
+                src.iter().next().copied().unwrap_or("-")
+            }),
+        ),
+    ])
+}
+
+/// The CI rows of the PRs the pair landed.
+fn ci_fields(ctx: &Ctx, li: &[&It]) -> Obj {
     let mut keys: Vec<String> = li.iter().flat_map(|x| prkeys(x.v)).collect();
     keys.sort_unstable();
     keys.dedup();
-    let cr: Vec<&Value> = keys.iter().filter_map(|k| ctx.cix.get(k).copied()).collect();
+    let cr: Vec<&Value> = keys
+        .iter()
+        .filter_map(|k| ctx.cix.get(k).copied())
+        .collect();
+    let ran: Vec<&&Value> = cr
+        .iter()
+        .filter(|x| json::cmp(x.or("gate_runs", &Value::Num(0.0)), &Value::Num(0.0)).is_gt())
+        .collect();
+    let fp = ran
+        .iter()
+        .filter(|x| x.at("gate_red") == &Value::Num(0.0))
+        .count();
+    let ci_red: f64 = cr
+        .iter()
+        .map(|x| x.or("ci_red", &Value::Num(0.0)).as_f64().unwrap_or(0.0))
+        .fold(0.0, |a, b| a + b);
+    vec![
+        ("ci_prs".into(), count(cr.len())),
+        ("ci_red_per_pr".into(), ratio(ci_red, nf(cr.len()))),
+        ("first_pass_share".into(), ratio(nf(fp), nf(ran.len()))),
+        ("first_pass_n".into(), count(ran.len())),
+        ("first_pass_ci".into(), wilson(nf(fp), nf(ran.len()))),
+    ]
+}
+
+/// The points the pair's own sessions earned on its landed items.
+fn points_fields(ctx: &Ctx, h: &str, li: &[&It]) -> Obj {
     let mut own_ids: Vec<&str> = li.iter().flat_map(|x| ctx.own(h, &x.sids)).collect();
     own_ids.sort_unstable();
     own_ids.dedup();
@@ -714,105 +896,73 @@ fn row(ctx: &Ctx, i: &Inputs, p: &Pair, c: &Cells) -> Result<Value, String> {
         .fold(0.0, |a, b| a + b);
     let pointed = li
         .iter()
-        .filter(|x| ctx.own(h, &x.sids).iter().any(|s| !matches!(points(s), Value::Null)))
+        .filter(|x| {
+            ctx.own(h, &x.sids)
+                .iter()
+                .any(|s| !matches!(points(s), Value::Null))
+        })
         .count();
-    let returned = c
-        .ret
-        .iter()
-        .filter(|x| x.key == *p && !canary(x.v))
-        .count();
-    let ln_n = landed + no_pr + failed;
-    let ran: Vec<&&Value> = cr
-        .iter()
-        .filter(|x| json::cmp(x.or("gate_runs", &Value::Num(0.0)), &Value::Num(0.0)).is_gt())
-        .collect();
-    let fp = ran.iter().filter(|x| x.at("gate_red") == &Value::Num(0.0)).count();
-    let nf = |x: usize| x as f64;
-    let ci_red: f64 = cr
-        .iter()
-        .map(|x| x.or("ci_red", &Value::Num(0.0)).as_f64().unwrap_or(0.0))
-        .fold(0.0, |a, b| a + b);
-    let fix = |k: &str| li.iter().filter(|x| x.v.at("review_fix").as_str() == Some(k)).count();
-    let defaulted = h != ctx.rt.default;
-    let mut o: Obj = vec![
-        ("model".into(), opt(m)),
-        ("run_type".into(), text(h)),
-        ("harnesses".into(), ctx.rt.harnesses(h)),
-        ("done".into(), count(it.len())),
-        ("canary".into(), count(canaries)),
-        ("returned".into(), count(returned)),
-        ("landed".into(), count(landed)),
-        ("no_pr".into(), count(no_pr)),
-        ("landed_rate".into(), ratio(nf(landed), nf(ln_n))),
-        ("landed_n".into(), count(ln_n)),
-        ("landed_ci".into(), wilson(nf(landed), nf(ln_n))),
-        ("failed".into(), count(failed)),
-        ("unrated".into(), count(unrated)),
-        ("fix_none".into(), count(fix("none"))),
-        ("fix_small".into(), count(fix("small"))),
-        ("runs".into(), count(r.len())),
-        ("approved".into(), count(r.iter().filter(|x| x.v.at("outcome").as_str() == Some("ok")).count())),
-        ("rated".into(), count(rated)),
-        ("redo".into(), count(redo)),
-        ("redo_rate".into(), ratio(nf(redo), nf(rated))),
-        ("first_attempt_ok".into(), count(first_ok)),
-        ("first_attempt_n".into(), count(first.len())),
-        ("first_attempt_rate".into(), ratio(nf(first_ok), nf(first.len()))),
-        ("first_attempt_ci".into(), wilson(nf(first_ok), nf(first.len()))),
+    vec![
         (
-            "cost_usd".into(),
-            if defaulted && src.is_empty() { Value::Null } else { cut(cost, 2) },
+            "points".into(),
+            if pointed > 0 { cut(pt, 2) } else { Value::Null },
         ),
-        ("priced".into(), count(priced)),
         (
-            "cost_per_pr".into(),
-            if priced > 0 {
-                cut(ctx.cost_of(&it, h)? / nf(priced), 2)
+            "points_per_pr".into(),
+            if pointed > 0 {
+                cut(pt / nf(pointed), 2)
             } else {
                 Value::Null
             },
         ),
-        (
-            "source".into(),
-            text(if src.len() > 1 { "mixed" } else { src.iter().next().copied().unwrap_or("-") }),
-        ),
-        ("ci_prs".into(), count(cr.len())),
-        ("ci_red_per_pr".into(), ratio(ci_red, nf(cr.len()))),
-        ("first_pass_share".into(), ratio(nf(fp), nf(ran.len()))),
-        ("first_pass_n".into(), count(ran.len())),
-        ("first_pass_ci".into(), wilson(nf(fp), nf(ran.len()))),
-        ("points".into(), if pointed > 0 { cut(pt, 2) } else { Value::Null }),
-        (
-            "points_per_pr".into(),
-            if pointed > 0 { cut(pt / nf(pointed), 2) } else { Value::Null },
-        ),
-    ];
+    ]
+}
+
+/// The escape cells: landed items of the pair that were reverted or named-fixed.
+fn escape_fields(o: &mut Obj, ctx: &Ctx, p: &Pair, c: &Cells) {
+    let esc: Vec<(bool, bool)> = c
+        .elanded
+        .iter()
+        .filter(|x| x.key == *p)
+        .map(|x| ctx.escape(x))
+        .filter(|e| e.0)
+        .map(|e| (e.1, e.2))
+        .collect();
     let escaped = esc.iter().filter(|e| e.0 || e.1).count();
     let en = esc.len();
     for (k, v) in [
         ("escaped", count(escaped)),
         ("escaped_n", count(en)),
-        ("escaped_rate", if en > 0 { cut(nf(escaped) / nf(en), 2) } else { Value::Null }),
+        (
+            "escaped_rate",
+            if en > 0 {
+                cut(nf(escaped) / nf(en), 2)
+            } else {
+                Value::Null
+            },
+        ),
         ("escaped_ci", wilson(nf(escaped), nf(en))),
         ("reverts", count(esc.iter().filter(|e| e.0).count())),
         ("fixed", count(esc.iter().filter(|e| e.1).count())),
     ] {
-        put(&mut o, k, v);
+        put(o, k, v);
     }
-    if cl {
-        put(&mut o, "class", opt(&p.2));
+}
+
+/// The class, role and lane keys of a split row, and the run cells a class split has none of.
+fn shape_fields(o: &mut Obj, ctx: &Ctx, p: &Pair) {
+    if ctx.cl {
+        put(o, "class", opt(&p.2));
         for k in ["runs", "approved", "rated", "redo", "redo_rate"] {
-            put(&mut o, k, Value::Null);
+            put(o, k, Value::Null);
         }
     }
-    if rl {
-        put(&mut o, "role", opt(&p.3));
+    if ctx.rl {
+        put(o, "role", opt(&p.3));
     }
-    if ln {
-        put(&mut o, "lane", opt(&p.4));
+    if ctx.ln {
+        put(o, "lane", opt(&p.4));
     }
-    let _ = i;
-    Ok(Value::Obj(o))
 }
 
 /// `ci_cell`: a rate, its interval and its n for a table cell, as `0.4 (0.12-0.77, n 5)`.
@@ -822,14 +972,23 @@ fn ci_cell(r: &Value, ci: &Value, n: &Value) -> String {
     }
     let mut s = r.text();
     if ci.truthy() {
-        s += &format!(" ({}-{}, n {})", ci.at("lo").text(), ci.at("hi").text(), n.text());
+        s += &format!(
+            " ({}-{}, n {})",
+            ci.at("lo").text(),
+            ci.at("hi").text(),
+            n.text()
+        );
     }
     s
 }
 
 /// The table's `d`: `-` for null.
 fn dash(v: &Value) -> String {
-    if matches!(v, Value::Null) { "-".into() } else { v.text() }
+    if matches!(v, Value::Null) {
+        "-".into()
+    } else {
+        v.text()
+    }
 }
 
 /// `-.k`, as jq negates a number; none for anything else.
@@ -840,11 +999,11 @@ fn neg(v: &Value) -> Result<Value, String> {
 }
 
 /// `.models | sort_by(keys)`, stable, over the rows `pick` keeps.
-fn sorted<'a>(
-    j: &'a Value,
+fn sorted(
+    j: &Value,
     pick: impl Fn(&Value) -> bool,
     keys: impl Fn(&Value) -> Result<Vec<Value>, String>,
-) -> Result<Vec<&'a Value>, String> {
+) -> Result<Vec<&Value>, String> {
     let mut rows = Vec::new();
     for r in j.at("models").items().iter().filter(|r| pick(r)) {
         rows.push((Value::Arr(keys(r)?), r));
@@ -858,14 +1017,18 @@ fn sorted<'a>(
 pub fn table(j: &Value, by: &str) -> Result<String, String> {
     let bys: Vec<&str> = by.split(',').collect();
     let mut out = String::new();
-    let rows = sorted(j, |_| true, |r| {
-        Ok(vec![
-            r.at("class").clone(),
-            r.at("role").clone(),
-            r.at("lane").clone(),
-            neg(r.at("done"))?,
-        ])
-    })?;
+    let rows = sorted(
+        j,
+        |_| true,
+        |r| {
+            Ok(vec![
+                r.at("class").clone(),
+                r.at("role").clone(),
+                r.at("lane").clone(),
+                neg(r.at("done"))?,
+            ])
+        },
+    )?;
     for r in rows {
         out += "| ";
         for dim in ["class", "role", "lane"] {
@@ -877,7 +1040,11 @@ pub fn table(j: &Value, by: &str) -> Result<String, String> {
             Value::Null => "-".to_string(),
             v => format!("${}", v.text()),
         };
-        let redo = if bys.contains(&"class") { String::new() } else { format!("{} | ", r.at("redo").text()) };
+        let redo = if bys.contains(&"class") {
+            String::new()
+        } else {
+            format!("{} | ", r.at("redo").text())
+        };
         let ci_red = match r.at("ci_red_per_pr") {
             Value::Null => "-".to_string(),
             v => format!("{} (n {})", v.text(), r.at("ci_prs").text()),
@@ -915,10 +1082,18 @@ pub fn trainee_pool(p: &Value) -> Option<String> {
     if !floor.truthy() {
         return None;
     }
-    let mut s = format!("- Pool: {} of {} open agent-board rows", p.at("eligible").text(), p.at("rows").text());
+    let mut s = format!(
+        "- Pool: {} of {} open agent-board rows",
+        p.at("eligible").text(),
+        p.at("rows").text()
+    );
     if p.at("refused").len() > 0.0 {
         let top = &p.at("refused").items()[0];
-        s += &format!(", most turned away: {} ({})", top.at("why").text(), top.at("count").text());
+        s += &format!(
+            ", most turned away: {} ({})",
+            top.at("why").text(),
+            top.at("count").text()
+        );
     }
     s += &format!("\n- Floor now: {}", floor.at("state").text());
     if floor.at("why") != &text("") {
@@ -932,7 +1107,13 @@ pub fn trainee_pairs(j: &Value) -> Result<Option<String>, String> {
     let rows = sorted(
         j,
         |r| r.at("lane").as_str() == Some("trainee"),
-        |r| Ok(vec![neg(r.at("runs"))?, r.at("run_type").clone(), r.at("model").clone()]),
+        |r| {
+            Ok(vec![
+                neg(r.at("runs"))?,
+                r.at("run_type").clone(),
+                r.at("model").clone(),
+            ])
+        },
     )?;
     if rows.is_empty() {
         return Ok(None);
@@ -962,11 +1143,17 @@ pub fn trainee_pairs(j: &Value) -> Result<Option<String>, String> {
 pub fn parity(j: &Value, min: f64, rt: &RunTypes) -> Value {
     let models = j.at("models").items();
     let num = |r: &Value, k: &str| r.at(k).as_f64().unwrap_or(0.0);
-    let base: Vec<&Value> = models.iter().filter(|r| r.at("run_type").as_str() == Some(&rt.default)).collect();
+    let base: Vec<&Value> = models
+        .iter()
+        .filter(|r| r.at("run_type").as_str() == Some(&rt.default))
+        .collect();
     let done: f64 = base.iter().map(|r| num(r, "done")).sum();
     let cr = (done != 0.0).then(|| 1.0 - base.iter().map(|r| num(r, "landed")).sum::<f64>() / done);
     let mut o: Obj = Vec::new();
-    for r in models.iter().filter(|r| r.at("run_type").as_str() != Some(&rt.default) && num(r, "done") > 0.0) {
+    for r in models
+        .iter()
+        .filter(|r| r.at("run_type").as_str() != Some(&rt.default) && num(r, "done") > 0.0)
+    {
         let mut key = String::from("parity_bad_gap_");
         let mut gap = false;
         for c in format!("{}_{}", r.at("run_type").text(), r.at("model").text()).chars() {
@@ -1019,7 +1206,10 @@ mod tests {
 
     #[test]
     fn a_pr_key_is_the_last_two_repo_parts_lowercased() {
-        assert_eq!(itemkey(&v(r#"{"repo":"Host/Own/Re","number":5}"#)), "own/re#5");
+        assert_eq!(
+            itemkey(&v(r#"{"repo":"Host/Own/Re","number":5}"#)),
+            "own/re#5"
+        );
         assert_eq!(itemkey(&v(r#"{"repo":"re","number":"5"}"#)), "re#5");
         assert_eq!(itemkey(&v(r#"{"number":5}"#)), "#5");
         let it = v(r#"{"pr":"o/r#1","prs":"https://x/O/R/pull/2 junk","slug":"s"}"#);
@@ -1090,7 +1280,15 @@ mod tests {
         assert_eq!(rt.harnesses("canary").to_json(), "[]");
     }
 
-    fn inputs<'a>(rt: &'a RunTypes, items: &'a [Value], o: &'a Value, by: &'a str, log: &'a str, days: &'a Value, sa: &'a Value) -> Inputs<'a> {
+    fn inputs<'a>(
+        rt: &'a RunTypes,
+        items: &'a [Value],
+        o: &'a Value,
+        by: &'a str,
+        log: &'a str,
+        days: &'a Value,
+        sa: &'a Value,
+    ) -> Inputs<'a> {
         Inputs {
             rt,
             items,
@@ -1121,7 +1319,9 @@ mod tests {
         .iter()
         .map(|s| v(s))
         .collect();
-        let o = v(r#"{"s1":{"cost_usd":1.25,"harness":"claude"},"s2":{"cost_usd":0.5,"harness":"claude"},"s4":{"cost_usd":2,"harness":"claude"}}"#);
+        let o = v(
+            r#"{"s1":{"cost_usd":1.25,"harness":"claude"},"s2":{"cost_usd":0.5,"harness":"claude"},"s4":{"cost_usd":2,"harness":"claude"}}"#,
+        );
         let log = r#"{"id":"r1","ts":"2026-12-01T00:00:00Z","ran":"claude-opus-4-1","outcome":"ok","lane":"trial","item":"a"}"#;
         let days = v("28");
         let sa = v(r#"{"s1":{"points":4.5}}"#);

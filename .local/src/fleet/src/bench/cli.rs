@@ -382,7 +382,11 @@ fn text_or_empty(c: &Call, flag: &str) -> Result<String, Fail> {
 /// The first value of a file, `{}` when it holds none or a false one (`$x[0] // {}`).
 fn first_or_empty(c: &Call, flag: &str) -> Result<json::Value, Fail> {
     let v = json_flag(c, flag)?;
-    Ok(if v.truthy() { v } else { json::Value::Obj(vec![]) })
+    Ok(if v.truthy() {
+        v
+    } else {
+        json::Value::Obj(vec![])
+    })
 }
 
 /// The whole of stdin (nothing when it is empty).
@@ -394,74 +398,107 @@ fn stdin_text() -> Result<String, Fail> {
     Ok(s)
 }
 
+/// `store models-json`: the models report's JSON from the files `models_json` gathers.
+fn models_json_op(c: &Call) -> Result<(), Fail> {
+    flags_only(
+        c,
+        &[
+            "--now",
+            "--days",
+            "--escape-days",
+            "--qday",
+            "--eday",
+            "--by",
+            "--run-types",
+            "--items",
+            "--outcomes",
+            "--lane-log",
+            "--voids",
+            "--ci",
+            "--sessions",
+        ],
+    )?;
+    let rt = models::RunTypes::load(Path::new(need(c, "--run-types")?)).map_err(Fail::Read)?;
+    let num = |flag: &str| {
+        json::parse(need(c, flag)?)
+            .filter(|v| v.as_f64().is_some())
+            .ok_or_else(|| format!("{}: {flag} is a number", c.op))
+    };
+    let (days, escape_days) = (num("--days")?, num("--escape-days")?);
+    let items = board::values(Path::new(need(c, "--items")?)).map_err(Fail::Read)?;
+    let (outcomes, sessions) = (
+        first_or_empty(c, "--outcomes")?,
+        first_or_empty(c, "--sessions")?,
+    );
+    let (lane_log, voids) = (
+        text_or_empty(c, "--lane-log")?,
+        text_or_empty(c, "--voids")?,
+    );
+    let ci = live::prefix(Path::new(need(c, "--ci")?));
+    let i = models::Inputs {
+        rt: &rt,
+        items: &items,
+        outcomes: &outcomes,
+        lane_log: &lane_log,
+        voids: &voids,
+        ci: &ci,
+        sessions: &sessions,
+        by: c.flag("--by").unwrap_or(""),
+        now: whole(c, "--now")?,
+        days: &days,
+        escape_days: &escape_days,
+        qday: whole(c, "--qday")?,
+        eday: whole(c, "--eday")?,
+    };
+    print(&(models::models_json(&i).map_err(Fail::Read)?.to_json() + "\n"))
+}
+
+/// `store parity-kpi`: the parity object of a models report on stdin, nothing for an empty stdin.
+fn parity_op(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--min", "--run-types"])?;
+    let min = json::parse(need(c, "--min")?)
+        .and_then(|v| v.as_f64())
+        .ok_or_else(|| "parity-kpi: --min is a number".to_string())?;
+    let rt = models::RunTypes::load(Path::new(need(c, "--run-types")?)).map_err(Fail::Read)?;
+    let text = stdin_text()?;
+    match json::stream(&text)
+        .next()
+        .and_then(Result::ok)
+        .map(|(v, _)| v)
+    {
+        Some(j) => print(&(models::parity(&j, min, &rt).to_json() + "\n")),
+        None => Ok(()),
+    }
+}
+
+/// A trainee op's text, or exit 1 and nothing when it has none.
+fn text_exit(t: Option<String>) -> Result<i32, Fail> {
+    match t {
+        Some(t) => print(&t).map(|()| 0),
+        None => Ok(1),
+    }
+}
+
 /// The models ops: the table and trainee ops read stdin, as the jq they replaced did.
 fn models_op(c: &Call) -> Result<i32, Fail> {
     match c.op.as_str() {
-        "models-json" => {
-            flags_only(
-                c,
-                &[
-                    "--now", "--days", "--escape-days", "--qday", "--eday", "--by", "--run-types",
-                    "--items", "--outcomes", "--lane-log", "--voids", "--ci", "--sessions",
-                ],
-            )?;
-            let rt = models::RunTypes::load(Path::new(need(c, "--run-types")?)).map_err(Fail::Read)?;
-            let num = |flag: &str| {
-                json::parse(need(c, flag)?)
-                    .filter(|v| v.as_f64().is_some())
-                    .ok_or_else(|| format!("{}: {flag} is a number", c.op))
-            };
-            let (days, escape_days) = (num("--days")?, num("--escape-days")?);
-            let items = board::values(Path::new(need(c, "--items")?)).map_err(Fail::Read)?;
-            let (outcomes, sessions) = (first_or_empty(c, "--outcomes")?, first_or_empty(c, "--sessions")?);
-            let (lane_log, voids) = (text_or_empty(c, "--lane-log")?, text_or_empty(c, "--voids")?);
-            let ci = live::prefix(Path::new(need(c, "--ci")?));
-            let i = models::Inputs {
-                rt: &rt,
-                items: &items,
-                outcomes: &outcomes,
-                lane_log: &lane_log,
-                voids: &voids,
-                ci: &ci,
-                sessions: &sessions,
-                by: c.flag("--by").unwrap_or(""),
-                now: whole(c, "--now")?,
-                days: &days,
-                escape_days: &escape_days,
-                qday: whole(c, "--qday")?,
-                eday: whole(c, "--eday")?,
-            };
-            print(&(models::models_json(&i).map_err(Fail::Read)?.to_json() + "\n"))?;
-        }
+        "models-json" => models_json_op(c)?,
         "models-table" => {
             flags_only(c, &["--by"])?;
-            print(&models::table(&stdin_value()?, c.flag("--by").unwrap_or("")).map_err(Fail::Read)?)?;
+            print(
+                &models::table(&stdin_value()?, c.flag("--by").unwrap_or(""))
+                    .map_err(Fail::Read)?,
+            )?;
         }
         "trainee-pool" => {
             flags_only(c, &[])?;
-            return match models::trainee_pool(&stdin_value()?) {
-                Some(t) => print(&t).map(|()| 0),
-                None => Ok(1),
-            };
+            return text_exit(models::trainee_pool(&stdin_value()?));
         }
         "trainee-pairs" => {
             flags_only(c, &[])?;
-            return match models::trainee_pairs(&stdin_value()?).map_err(Fail::Read)? {
-                Some(t) => print(&t).map(|()| 0),
-                None => Ok(1),
-            };
+            return text_exit(models::trainee_pairs(&stdin_value()?).map_err(Fail::Read)?);
         }
-        "parity-kpi" => {
-            flags_only(c, &["--min", "--run-types"])?;
-            let min = json::parse(need(c, "--min")?)
-                .and_then(|v| v.as_f64())
-                .ok_or_else(|| "parity-kpi: --min is a number".to_string())?;
-            let rt = models::RunTypes::load(Path::new(need(c, "--run-types")?)).map_err(Fail::Read)?;
-            let text = stdin_text()?;
-            if let Some(j) = json::stream(&text).next().and_then(Result::ok).map(|(v, _)| v) {
-                print(&(models::parity(&j, min, &rt).to_json() + "\n"))?;
-            }
-        }
+        "parity-kpi" => parity_op(c)?,
         op => return Err(Fail::Usage(format!("no op {op}"))),
     }
     Ok(0)
