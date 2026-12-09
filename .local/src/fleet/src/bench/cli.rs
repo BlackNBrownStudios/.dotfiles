@@ -583,31 +583,6 @@ mod tests {
             "needs --now"
         );
         assert_eq!(run_args(&["board-vs"]), EX_USAGE);
-        assert_eq!(run_args(&["review-nope"]), EX_USAGE);
-        assert_eq!(
-            run_args(&["review-merged", "--since", "1", "o/s"]),
-            EX_USAGE,
-            "a REPO with no FILE"
-        );
-        assert_eq!(run_args(&["review-merged", "--keep", "1"]), EX_USAGE);
-        assert_eq!(
-            run_args(&["review-merged", "--since", "x", "--cfg", "{}"]),
-            EX_USAGE
-        );
-        assert_eq!(run_args(&["review-row", "--repo", "o/s"]), EX_USAGE);
-        assert_eq!(
-            run_args(&["review-sections-table"]),
-            EX_USAGE,
-            "needs --top"
-        );
-        assert_eq!(
-            run_args(&["review-keep-newest", "x", "--ci", "/f"]),
-            EX_USAGE
-        );
-        assert_eq!(
-            run_args(&["review-prs", "--now", "1", "--lim", "{"]),
-            EX_USAGE
-        );
         assert_eq!(run_args(&["new-scores", "--progress", "/p"]), EX_USAGE);
         assert_eq!(
             run_args(&[
@@ -654,6 +629,35 @@ mod tests {
             "/no/such",
         ];
         assert_eq!(run_args(&[&["bench-prom"][..], &f, &rows].concat()), 1);
+    }
+
+    #[test]
+    fn a_review_op_without_its_flags_is_a_usage_error() {
+        assert_eq!(run_args(&["review-nope"]), EX_USAGE);
+        assert_eq!(
+            run_args(&["review-merged", "--since", "1", "o/s"]),
+            EX_USAGE,
+            "a REPO with no FILE"
+        );
+        assert_eq!(run_args(&["review-merged", "--keep", "1"]), EX_USAGE);
+        assert_eq!(
+            run_args(&["review-merged", "--since", "x", "--cfg", "{}"]),
+            EX_USAGE
+        );
+        assert_eq!(run_args(&["review-row", "--repo", "o/s"]), EX_USAGE);
+        assert_eq!(
+            run_args(&["review-sections-table"]),
+            EX_USAGE,
+            "needs --top"
+        );
+        assert_eq!(
+            run_args(&["review-keep-newest", "x", "--ci", "/f"]),
+            EX_USAGE
+        );
+        assert_eq!(
+            run_args(&["review-prs", "--now", "1", "--lim", "{"]),
+            EX_USAGE
+        );
     }
 
     #[test]
