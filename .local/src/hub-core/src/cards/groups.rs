@@ -21,12 +21,16 @@ pub struct Group {
 }
 
 /// The headings of site `id` over `cards` (`site`'s output): each `GROUPS` heading in its order
-/// with the cards `cards` has under it, a heading with none left out. Empty for a site with no
-/// `GROUPS` row.
+/// with the cards `cards` has under it, a heading with none left out, and a card no row lists
+/// last under "Other" so a new card never drops off the page. Empty for a site with no `GROUPS`
+/// row.
 pub fn groups(cards: &[Card], id: &str) -> Vec<Group> {
-    GROUPS
+    let rows: Vec<_> = GROUPS.iter().filter(|(s, _, _)| *s == id).collect();
+    if rows.is_empty() {
+        return vec![];
+    }
+    let mut out: Vec<Group> = rows
         .iter()
-        .filter(|(s, _, _)| *s == id)
         .map(|(_, title, ids)| Group {
             title,
             cards: cards
@@ -35,8 +39,17 @@ pub fn groups(cards: &[Card], id: &str) -> Vec<Group> {
                 .map(|c| c.tab)
                 .collect(),
         })
-        .filter(|g| !g.cards.is_empty())
-        .collect()
+        .collect();
+    out.push(Group {
+        title: "Other",
+        cards: cards
+            .iter()
+            .filter(|c| !rows.iter().any(|(_, _, ids)| ids.contains(&c.tab)))
+            .map(|c| c.tab)
+            .collect(),
+    });
+    out.retain(|g| !g.cards.is_empty());
+    out
 }
 
 #[cfg(test)]
@@ -46,7 +59,9 @@ mod tests {
     #[test]
     fn every_grouped_card_is_in_one_group() {
         // A site with a GROUPS row draws every one of its cards under a heading, none twice.
-        for site in ["ops"] {
+        let mut sites: Vec<&str> = GROUPS.iter().map(|(s, _, _)| *s).collect();
+        sites.dedup();
+        for site in sites {
             let mut seen: Vec<&str> = vec![];
             for (s, _, ids) in GROUPS.iter().filter(|(s, _, _)| *s == site) {
                 for c in *ids {

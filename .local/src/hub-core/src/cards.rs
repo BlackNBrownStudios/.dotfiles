@@ -1403,8 +1403,9 @@ pub fn overview(all: Vec<Card>) -> Vec<Section> {
 /// The headline cards of the site `id` from `all` (every card, any order): its Overview section's
 /// cards (`SECTION`), red first, then amber and no data, then green (dashboards rule 4), `ORDER`
 /// within a level. A site's root page draws these (Home, the Agents and Ops roots) and the
-/// Overview draws each as that site's section, so the two never disagree. A card `all` lacks is
-/// left out, never drawn empty.
+/// Overview draws each as that site's section, so the two hold the same cards in the same order;
+/// a root may add category headings over them (`groups`). A card `all` lacks is left out, never
+/// drawn empty.
 pub fn site(all: &[Card], id: &str) -> Vec<Card> {
     let rank = |l: &Level| match l {
         Level::Red => 0,

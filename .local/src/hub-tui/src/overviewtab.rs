@@ -23,9 +23,9 @@ pub fn page(infra: Option<&Infra>, cards: Vec<Card>, p: Palette, w: usize) -> Ve
 }
 
 /// A site root's page (the Agents and Ops tabs): the site's headline cards (`hub_core::cards::site`),
-/// red first under the site's category headings when it has them (`hub_core::cards::groups`: Ops
-/// reads Infra, then Alerts, then Delivery), and on Agents the vitals or why there are none above them, where the vitals line
-/// starts. A site with no card says so.
+/// red first, under the site's category headings when it has them (`hub_core::cards::groups`: Ops
+/// reads Infra, then Alerts, then Delivery). On Agents the vitals, or why there are none, lead,
+/// where the vitals line starts. A site with no card says so.
 pub fn site_page(
     site: &str,
     infra: Option<&Infra>,
@@ -251,10 +251,16 @@ mod tests {
         let (lines, _) = site_page("ops", None, cards, Palette { no_color: true }, 100);
         let text = lines.iter().map(plain).collect::<Vec<_>>().join("\n");
         let at = |h: &str| text.lines().position(|l| l == h);
-        let (infra, alerts) = (at("INFRA"), at("ALERTS"));
-        assert!(infra.is_some() && alerts.is_some(), "{text}");
-        assert!(infra < alerts, "Infra above Alerts: {text}");
-        assert!(alerts < at("DELIVERY"), "{text}");
+        let (infra, alerts, delivery) = (at("INFRA"), at("ALERTS"), at("DELIVERY"));
+        let (infra, alerts, delivery) = (
+            infra.expect(&text),
+            alerts.expect(&text),
+            delivery.expect(&text),
+        );
+        assert!(
+            infra < alerts && alerts < delivery,
+            "Infra, Alerts, Delivery: {text}"
+        );
     }
 
     fn dir_text(dir: &Result<Directory, String>) -> String {
