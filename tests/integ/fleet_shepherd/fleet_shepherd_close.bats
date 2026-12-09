@@ -592,6 +592,39 @@ nudge_ago() { printf 'fact: STALLED f-%s\nat: %s\n' "$2" "$(date -Iseconds -d "$
   grep -q 'its commits are not pushed' "$HOME/pages"
 }
 
+@test "a session stalling twice on the same fact is paged both times: its page line goes once it works again (ar-8341)" {
+  # check's refresh stamps the document generated now, so idle_min alone says when the session was last active.
+  takeover_checkout "$HOME/wt"; nudge_ago 120 1
+  doc "[$(trow 1 '{"dirty":2}')]"
+  STUB_PANE="$IDLE" "$SH" check >/dev/null || true
+  STUB_PANE="$IDLE" "$SH" check >/dev/null || true
+  # Quiet on the paged fact the whole time: paged once, its line kept with the page's epoch.
+  [ "$(grep -c 'stalled and not taken over' "$HOME/pages")" = 1 ]
+  grep -qP '^page\t1\tSTALLED f-1\t[0-9]+$' "$FLEET_SHEPHERD_DIR/.takeover"
+  # It works again (another fact): the line goes, and nothing is paged while it works.
+  doc "[$(crow 1 WORKING keep '{"idle_min":0}')]"
+  STUB_PANE="$IDLE" "$SH" check >/dev/null || true
+  run grep -c '^page' "$FLEET_SHEPHERD_DIR/.takeover"; assert_output 0
+  # Back on the same STALLED fact and quiet past the takeover wait: paged a second time.
+  doc "[$(trow 1 '{"dirty":2}')]"
+  STUB_PANE="$IDLE" "$SH" check >/dev/null || true
+  [ "$(grep -c 'stalled and not taken over' "$HOME/pages")" = 2 ]
+  # Active after the page with no check seeing another fact (same fact, quiet 0m): the line goes too,
+  # and quiet past the wait again it is paged a third time.
+  doc "[$(trow 1 '{"dirty":2,"idle_min":0}')]"
+  STUB_PANE="$IDLE" "$SH" check >/dev/null || true
+  [ "$(grep -c 'stalled and not taken over' "$HOME/pages")" = 2 ]
+  run grep -c '^page' "$FLEET_SHEPHERD_DIR/.takeover"; assert_output 0
+  doc "[$(trow 1 '{"dirty":2}')]"
+  STUB_PANE="$IDLE" "$SH" check >/dev/null || true
+  [ "$(grep -c 'stalled and not taken over' "$HOME/pages")" = 3 ]
+  # Kept: a line written before ar-8341 (no epoch), and one for a session the document does not show.
+  printf 'page\t1\tSTALLED f-1\npage\tgone\tSTALLED f-gone\t1\n' > "$FLEET_SHEPHERD_DIR/.takeover"
+  doc "[$(trow 1 '{"dirty":2,"idle_min":0}')]"
+  STUB_PANE="$IDLE" "$SH" check >/dev/null || true
+  run grep -c '^page' "$FLEET_SHEPHERD_DIR/.takeover"; assert_output 2
+}
+
 @test "takeover closes a canary eval's window with no branch of its own and dirty, and pages nobody (ar-5878)" {
   # A canary runs on a detached HEAD with a throwaway diff by design: "it holds no branch of its own" paged 6 of 7
   # times for one, and hp-victus agent-1 sat STALLED 7h on that page (2026-12-07).
