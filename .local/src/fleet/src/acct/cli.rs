@@ -12,10 +12,16 @@
 //! - `accounts`: `name US dir` a line per account in the accounts file (agent-core's account.rs, the
 //!   one reader), dir empty for the main one and `~` made `--home`.
 //! - `accounts-file`: that file's path.
+//! - `usage-row`, `fold`, `fleet`: the usage row model (usage.rs). `usage-row` takes one reading on
+//!   stdin and the strings and settings bash owns as flags, and prints the row; `fold` takes rows
+//!   (a stream or an array) and prints them with the parent pool folded in; `fleet --now N` prints
+//!   the Claude fleet sum of rows.
 
 use super::core;
+use super::usage::{self, Inputs};
 use crate::call::Call;
-use std::io::Write;
+use crate::json::{self, Value};
+use std::io::{Read, Write};
 use std::path::Path;
 
 pub use crate::call::EX_USAGE;
@@ -52,6 +58,110 @@ fn pid_word(c: &Call) -> Result<&str, String> {
     }
     c.words_at_most(1)?;
     Ok(p)
+}
+
+/// The flags `usage-row` reads, each a string bash built (the sources-file fields, the lives awk's
+/// counts, the settings it owns); absent reads empty.
+const ROW_FLAGS: [&str; 22] = [
+    "--name",
+    "--kind",
+    "--dir",
+    "--email",
+    "--state",
+    "--parent",
+    "--max-live",
+    "--alert",
+    "--basis",
+    "--run-usd",
+    "--rpd",
+    "--read-at",
+    "--live",
+    "--working",
+    "--cost",
+    "--spend",
+    "--now",
+    "--reserve",
+    "--rate",
+    "--slack",
+    "--room-reserve",
+    "--week",
+];
+
+impl Call {
+    /// Flags beyond `COMMON` this op reads; any other is a refused call.
+    fn flags_in(&self, own: &[&str]) -> Result<(), String> {
+        self.refuse_unless(|k| COMMON.contains(&k) || own.contains(&k))
+    }
+
+    fn text(&self, name: &str) -> String {
+        self.flag(name).unwrap_or("").to_string()
+    }
+
+    fn number(&self, name: &str) -> Result<f64, String> {
+        let v = self.flag(name).ok_or(format!("{} needs {name}", self.op))?;
+        v.trim()
+            .parse()
+            .map_err(|_| format!("{}: {name} is not a number: {v}", self.op))
+    }
+}
+
+fn stdin_text() -> String {
+    let mut s = String::new();
+    let _ = std::io::stdin().read_to_string(&mut s);
+    s
+}
+
+/// The rows on stdin: a stream of objects, or arrays of them (`jq -s .` output) flattened.
+fn stdin_rows() -> Result<Vec<Value>, String> {
+    let text = stdin_text();
+    let mut rows = Vec::new();
+    for v in json::stream(&text) {
+        match v.map_err(|at| format!("stdin is not JSON at byte {at}"))?.0 {
+            Value::Arr(a) => rows.extend(a),
+            other => rows.push(other),
+        }
+    }
+    Ok(rows)
+}
+
+fn row_inputs(c: &Call) -> Result<Inputs, String> {
+    c.flags_in(&ROW_FLAGS)?;
+    let text = stdin_text();
+    let usage = match json::parse(&text) {
+        Some(v @ Value::Obj(_)) => Some(v),
+        _ if text.trim().is_empty() => None,
+        _ => return Err("usage-row: stdin is not a JSON object".into()),
+    };
+    let spend = match c.flag("--spend") {
+        None | Some("") => Value::Null,
+        Some(s) => json::parse(s).ok_or("usage-row: --spend is not JSON")?,
+    };
+    Ok(Inputs {
+        name: c.text("--name"),
+        kind: c.text("--kind"),
+        dir: c.text("--dir"),
+        email: c.text("--email"),
+        state: c.text("--state"),
+        parent: c.text("--parent"),
+        max_live: c.text("--max-live"),
+        alert: c.text("--alert"),
+        basis: c.text("--basis"),
+        run_usd: c.text("--run-usd"),
+        rpd: c.text("--rpd"),
+        read_at: c.text("--read-at"),
+        live: c.number("--live")?,
+        working: c.number("--working")?,
+        cost: c.number("--cost")?,
+        spend,
+        now: c.number("--now")? as i64,
+        reserve: c.number("--reserve")?,
+        rate: c.number("--rate")?,
+        slack: c.number("--slack")?,
+        room_reserve: c.number("--room-reserve")?,
+        week: c.number("--week")? as i64,
+        over: usage::over_factor()?,
+        usage: usage.unwrap_or(Value::Obj(Vec::new())),
+    })
 }
 
 fn emit(bytes: &[u8]) {
@@ -110,8 +220,36 @@ fn dispatch(c: &Call) -> Result<(), String> {
                     .as_encoded_bytes(),
             );
         }
+        "usage-row" => usage_row(c)?,
+        "fold" => fold(c)?,
+        "fleet" => fleet(c)?,
         op => return Err(format!("no op {op}")),
     }
+    Ok(())
+}
+
+fn usage_row(c: &Call) -> Result<(), String> {
+    c.words_at_most(0)?;
+    emit(usage::row(&row_inputs(c)?).to_json().as_bytes());
+    Ok(())
+}
+
+fn fold(c: &Call) -> Result<(), String> {
+    c.words_at_most(0)?;
+    c.flags_in(&[])?;
+    let mut out = std::io::stdout().lock();
+    for r in usage::fold(stdin_rows()?) {
+        let _ = writeln!(out, "{}", r.to_json());
+    }
+    Ok(())
+}
+
+fn fleet(c: &Call) -> Result<(), String> {
+    c.words_at_most(0)?;
+    c.flags_in(&["--now"])?;
+    let now = c.number("--now")? as i64;
+    let pool = usage::fleet(&stdin_rows()?, now, usage::over_factor()?);
+    emit(pool.to_json().as_bytes());
     Ok(())
 }
 

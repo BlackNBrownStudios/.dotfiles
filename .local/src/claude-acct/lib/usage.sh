@@ -672,11 +672,13 @@ session_rate() {
 }
 
 # usage_json [nospend] -> one JSON object per Claude account; with USAGE_SOURCES=1 (all_json) also
-# one per source, in the same shape. state: ok or unread.
+# one per source, in the same shape. state: ok or unread. The row is the Rust core's (`store usage-row`,
+# acct/usage.rs: sustain, on_pace, run_out, rank, room and its why, the week gone, the reset times);
+# this reads each source and hands it the numbers the settings and the lives give.
 # nospend skips Prometheus, so a `cl` off the LAN does not wait out its timeout.
 usage_json() {
-    local name kind dir json rc state now resets start gone used over live spend lives rate slack reserve
-    local own_reserve max_live parent win paced srclive row_reserve email working cost read_at run_usd basis rpd
+    local name kind dir json rc state now live spend lives rate slack reserve
+    local own_reserve max_live parent srclive row_reserve email working cost read_at run_usd basis rpd alert
     srclive='{}'; [[ "${USAGE_SOURCES:-0}" == 1 ]] && srclive=$(source_live)
     # The room verdict is for automatic starts, so the machine-mode level scales its slack and reserve;
     # pick's rank, which `cl` uses, keeps the conf's own reserve.
@@ -696,16 +698,6 @@ usage_json() {
             # the cache file outlives its TTL, so its age is when the account was last read
             [[ "$kind" == claude ]] && read_at=$(stat -c %Y "$CACHE/$name.json" 2>/dev/null)
         fi
-        used=$(jq -r '.seven_day.utilization // empty' <<< "$json")
-        resets=$(jq -r '.seven_day.resets_at // empty' <<< "$json")
-        resets=$([[ -n "$resets" ]] && date -d "$resets" +%s 2>/dev/null)
-        gone=""
-        win=$(jq -r '.window // empty' <<< "$json"); win=${win:-$WEEK}
-        paced=$(jq -r 'if .paced == false then false else true end' <<< "$json")
-        if [[ -n "$resets" && -n "$used" && "$paced" == true ]]; then
-            start=$((resets - win))
-            gone=$(awk -v n="$now" -v s="$start" -v w="$win" 'BEGIN { g = (n - s) * 100 / w; print (g < 0 ? 0 : g > 100 ? 100 : g) }')
-        fi
         if [[ "$kind" == claude ]]; then
             read -r live working cost < <(LC_ALL=C awk -F'\t' -v w="@$dir" -v i="~@$dir" '
                 $1 == w { n++; c += $2 } $1 == i { l++ } END { printf "%d %d %s\n", n + l, n, c + 0 }' <<< "$lives")
@@ -714,128 +706,19 @@ usage_json() {
         # A source's own reserve is scaled by the machine-mode level like the default one.
         row_reserve=$reserve
         [[ -z "$own_reserve" ]] || read -r _ row_reserve < <(level_scale CLAUDE_ACCT_PACE_SLACK_PCT "$PACE_SLACK_PCT" CLAUDE_ACCT_RESERVE_PCT "$own_reserve")
-        # bounded: a number, flag or timestamp; a number or flag with a null or zero default
-        jq -cn --arg name "$name" --arg dir "$dir" --arg email "$email" --arg state "$state" \
-            --arg kind "$kind" --argjson window "$win" --slurpfile paced <(printf '%s\n' "$paced") --arg parent "$parent" --arg max_live "$max_live" --arg alert "$alert" --arg basis "$basis" --arg run_usd "$run_usd" --arg rpd "$rpd" \
-            --slurpfile usage <(printf '%s\n' "$json") --arg used "$used" --arg gone "$gone" \
-            --arg resets "$resets" --arg read_at "$read_at" --argjson live "${live:-0}" --argjson working "${working:-0}" --argjson cost "${cost:-0}" --argjson spend "$spend" \
-            --argjson now "$now" --argjson reserve "${own_reserve:-$RESERVE_PCT}" --argjson rate "$rate" \
-            --argjson room_slack "$slack" --argjson room_reserve "$row_reserve" "$OVER_JQ$JQ_EPOCH"'
-            def num: if . == "" then null else tonumber end;
-            # What is left of the week, as points an hour to the reset, less what the live sessions
-            # there already burn: lower is better. One hour per spare point, so the account whose
-            # remainder would otherwise be lost at its reset gets the work. An account its sessions
-            # already empty before the reset ranks behind every one with room, and among those the
-            # one its sessions empty last goes first. A 5h window near full goes last.
-            # Points an hour the rest of the week can carry to the reset, landing at 100% on it.
-            def sustain: (100 - (.week_used // 0)) / (if .resets == null then $window / 3600 else ([(.resets - $now) / 3600, 0.1] | max) end);
-            # When used falls back to the week gone plus the slack, the moment room drops `pace`:
-            # with no spend the clock catches up at 100 points a week; at this burn, only when burn
-            # is under that line. null when it is after the reset (the reset puts it on pace anyway).
-            def on_pace($b):
-                if .week_used == null or .week_gone == null then null
-                elif .week_used <= .week_gone + $room_slack then $now
-                else ((100 * 3600 / $window) - $b) as $g
-                    | if $g <= 0 then null
-                      else ($now + (.week_used - .week_gone - $room_slack) / $g * 3600 | floor) as $t
-                        | if .resets != null and $t >= .resets then null else $t end
-                      end
-                end;
-            # When the working sessions empty the window at their burn now (working x rate, the estimator
-            # room judges committed by); null with no burn, or when it lasts to the reset. Past the
-            # limit it is a time already gone, as capped says.
-            def run_out:
-                if .week_used == null or .resets == null or (.paced | not) or .burn <= 0 then null
-                else ($now + (100 - .week_used) / .burn * 3600 | floor) as $t
-                    | if $t >= .resets then null else $t end
-                end;
-            def rank:
-                (.week_used // 0) as $u
-                | sustain as $carry
-                | (if $u >= 100 then 1e9
-                   elif $carry > .burn then ([1 / ($carry - .burn), 999] | min)
-                   else 1e3 + .burn / (100 - $u) end)
-                  + (if (.five_hour // 0) >= 100 - $reserve then 1e6 else 0 end);
-            # The verdict on an automatic start, the one place the rule is written. reasons lists every
-            # refusal, in this order: unread, capped (window empty, or the plan says its limit is
-            # reached), reserve (inside the last of the window), pace (past the line after slack),
-            # five_hour (its window inside the reserve), committed (its working sessions already use the
-            # rest of the window, past BURN_OVER_PCT), max_live (as many running items as the provider request limit carries); reason is
-            # the first, or ok. A source whose parent pool is spent also gets `parent`, after reserve
-            # (all_json). A dollar budget (paced false) has no pace line and no committed burn. A
-            # dispatch floor may lift pace only, so it reads reasons == ["pace"]. over_points is the points past the
-            # line after slack; headroom_points the same, signed (for a budget: points left before the
-            # reserve) and null with no window.
-            def room($slack; $reserve):
-                .week_used as $u | (.week_gone // 0) as $g | (.five_hour // 0) as $f
-                | (if .state == "unread" then ["unread"] else
-                     [if ($u != null and $u >= 100) or .reached then "capped" else empty end,
-                      if $u != null and $u >= 100 - $reserve and $u < 100 then "reserve" else empty end,
-                      if .paced and $u != null and $u > $g + $slack then "pace" else empty end,
-                      if $f >= 100 - $reserve then "five_hour" else empty end,
-                      if .paced and sustain * over <= .burn then "committed" else empty end,
-                      if .max_live != null and .live >= .max_live then "max_live" else empty end]
-                   end) as $no
-                | {ok: ($no == []), reason: ($no[0] // "ok"), reasons: $no,
-                   over_points: (if $u == null or (.paced | not) then 0 else ([$u - $g - $slack, 0] | max) end),
-                   headroom_points: (if $u == null then null elif .paced then $g + $slack - $u else 100 - $reserve - $u end),
-                   capped: (($u // 0) >= 100 or $f >= 100 or .reached), slack: $slack, reserve: $reserve};
-            # why: the first refusal in a sentence, for every reader that says it (room, pick,
-            # dispatch); "it has room" when there is none.
-            def room_why:
-                def pts: ceil | "\(.) point\(if . == 1 then "" else "s" end)";
-                .room as $r
-                | if $r.reason == "unread" then "its usage cannot be read"
-                  elif $r.reason == "capped" then "out of its week"
-                  elif $r.reason == "reserve" then "\(.week_used | floor)% of its week used, inside the last \($r.reserve)% kept for the human"
-                  elif $r.reason == "pace" then
-                    "\($r.over_points | pts) over its weekly pace (\(.week_used | floor)% used, \((.week_gone // 0) | floor)% of its week gone, \($r.slack | pts) of slack)"
-                  elif $r.reason == "five_hour" then (if (.five_hour // 0) >= 100 then "its 5h window is spent" else "its 5h window at \(.five_hour | floor)%" end)
-                  elif $r.reason == "committed" then "its \(.working) working sessions use the rest of its week before the reset"
-                  elif $r.reason == "max_live" then "its \(.live) live sessions are all it takes (\($basis))"
-                  else "it has room" end;
-            {name: $name, kind: $kind, dir: $dir, email: $email, state: $state,
-             paced: $paced[0], window: $window, reserve: $room_reserve, plan: ($usage[0].plan // null), reached: ($usage[0].reached // false),
-             parent: (if $parent == "" then null else $parent end), alert: ($alert != "off"), max_live: (if $max_live == "" then null else ($max_live | tonumber) end),
-             max_live_basis: (if $basis == "" then null else $basis end), run_usd: (if $run_usd == "" then null else ($run_usd | tonumber) end),
-             rpd: (if $rpd == "" then null else ($rpd | tonumber) end),
-             usd_used: ($usage[0].usd_used // null), usd_max: ($usage[0].usd_max // null),
-             five_hour: ($usage[0].five_hour.utilization // null),
-             five_hour_resets: ($usage[0].five_hour.resets_at | epoch),
-             week_used: ($used | num), week_gone: ($gone | num),
-             resets: ($resets | num), read_at: ($read_at | num), live: $live, working: $working, working_cost: $cost,
-             # points an hour its working sessions burn: their Opus-equivalents (working_cost) times
-             # the fleet rate per Opus session (an idle or waiting session spends nothing, ar-1682; a
-             # Sonnet one less than an Opus one, ar-3230)
-             burn: ($cost * $rate), rate: $rate,
-             usd_24h: (if $email == "" or $spend == null then null else ($spend[$email] // 0) end)}
-            | .sustain = (if .week_used == null or (.paced | not) then null else sustain end)
-            | .run_out = run_out
-            | .on_pace_idle = on_pace(0) | .on_pace_burn = on_pace(.burn)
-            | .rank = rank
-            | .room = room($room_slack; $room_reserve)
-            | .room.why = room_why'
+        acct_store usage-row --name "$name" --kind "$kind" --dir "$dir" --email "$email" --state "$state" \
+            --parent "$parent" --max-live "$max_live" --alert "$alert" --basis "$basis" --run-usd "$run_usd" --rpd "$rpd" \
+            --read-at "$read_at" --live "${live:-0}" --working "${working:-0}" --cost "${cost:-0}" --spend "$spend" \
+            --now "$now" --reserve "${own_reserve:-$RESERVE_PCT}" --rate "$rate" --slack "$slack" --room-reserve "$row_reserve" \
+            --week "$WEEK" <<< "$json"
     done < <(rows_in)
 }
 
 # all_json [nospend] -> usage_json over the Claude accounts and the sources, a source whose parent
 # pool is spent, unread or inside its reserve refused for `parent`: one key of a pool has room only
-# when the pool does.
+# when the pool does (`store fold`).
 all_json() {
-    USAGE_SOURCES=1 usage_json "$@" | jq -c -s '
-        (INDEX(.[]; .name)) as $by
-        | .[]
-        | ($by[.parent // ""].room.reasons // []) as $p
-        | if (.parent // "") != "" and ($by[.parent] == null) then
-            .room.reasons = ["parent"] + [.room.reasons[] | select(. != "parent")]
-            | .room.ok = false | .room.reason = "parent"
-            | .room.why = "its parent \(.parent) is not a source in the sources file"
-          elif ($p | any(. == "unread" or . == "capped" or . == "reserve")) then
-            def first_group: . == "unread" or . == "capped" or . == "reserve";
-            .room.reasons |= ([.[] | select(first_group)] + ["parent"] + [.[] | select(first_group | not) | select(. != "parent")])
-            | .room.ok = false | .room.reason = .room.reasons[0]
-            | if .room.reason == "parent" then .room.why = "its pool \(.parent) is spent or inside its reserve" else . end
-          else . end'
+    USAGE_SOURCES=1 usage_json "$@" | acct_store fold
 }
 
 # day_time <epoch> -> "Thu 19:00", "11-30 16:00" when it is more than 6 days out (a weekday would

@@ -2,8 +2,8 @@
 # fleet-dispatch, a `run` pass: the queue, the board top-up, the pace target and the model-lane and source routing of a start.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them;
 # the fixtures and setup they share are in common.bash beside it.
-# One of two files, split so CI shards can spread them (the other is fleet_dispatch_run_part2.bats): as one file it was
-# a shard by itself (ar-5740). The setup and fixtures both use are in run.bash beside it.
+# One of three files (fleet_dispatch_run.bats, _part2 and _part3), split so CI shards can spread them: as one file it was
+# a shard by itself (ar-5740). The setup and fixtures all use are in run.bash beside it.
 
 load 'run'
 

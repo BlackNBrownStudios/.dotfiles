@@ -40,13 +40,18 @@ cmd_stopped() {
 
 # stage_stopped -- one line per held stage (stage_held, stage-hold.sh): "Promote held since <time> by <who>:
 # <reason>. Clears with agent-hold release promote." A registry that names no stage reads as one held line, and a
-# switch that cannot be read (no `since`) clears once it can, since there is no hold to release.
+# switch that cannot be read (no `since`) clears once it can, since there is no hold to release. While human.in_loop
+# is on every stage says "<Stage> held: human in loop. Clears when the human sets human.in_loop off.", the setting's
+# words, not a hold's.
 stage_stopped() {
   local ids s out res since why clears
   ids=$(stage_ids); [ -n "$ids" ] || ids=registry
   while IFS= read -r s; do
     out=$(stage_held "$s") || continue
     read -r _ res _ since why <<<"$out"
+    if [ "$why" = "by human.in_loop: human in loop" ]; then
+      echo "${s^} held: human in loop. Clears when the human sets human.in_loop off."; continue
+    fi
     clears="Clears with agent-hold release $res."; [ "$since" != - ] || clears="Clears once its switch can be read."
     echo "${s^} held since $since ${why:-by nobody named}. $clears"
   done <<<"$ids"
@@ -666,7 +671,7 @@ def row_state:
     elif $skip != null and bench_keyed then st("skipped"; "fleet-triage triage, its route"; true; $skip.why) + {judge_rule: $skip.rule, judge_call: $skip.judge_call}
     elif $skip != null then st("skipped"; "none"; false; "\($skip.why), and no route moves an epic") + {judge_rule: $skip.rule, judge_call: $skip.judge_call}
     elif ($r.held_area // "") != "" then
-      st("waits"; "the queue item on its area"; true; "an active queue item holds area \(.project | ascii_downcase)/\($r.held_area), and fill starts one row an area")
+      st("waits"; "the queue item on its area"; true; "a queue item at work holds area \(.project | ascii_downcase)/\($r.held_area), and fill starts one row an area")
     elif ($r.ahead // "") != "" then
       st("waits"; "the row ahead in its area"; true; "\($r.ahead) ranks ahead of it in area \(.project | ascii_downcase)/\($r.ahead_area), and fill starts one row an area")
       + {ahead: $r.ahead}
