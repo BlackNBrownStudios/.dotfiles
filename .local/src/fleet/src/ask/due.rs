@@ -234,8 +234,77 @@ fn cancel_floor(id: &str, path: &str, ans: &str) -> Result<Option<String>, ()> {
     }
 }
 
+/// What firing a live answer did.
+enum Fire {
+    Answered,
+    /// It could take this human work off the queue, so it stays with the human.
+    Floor(String),
+    /// A bridge failed, the session sits in a dialog, or the answer did not record: the next pass
+    /// tries again.
+    Held,
+}
+
+/// Answer `ask` with the judge's live answer `ans` unless the answer could take the human's work off
+/// the queue, or the asker's session sits in a dialog (or the bridge cannot say).
+fn fire(env: &Env, f: &Path, ask: &Ask, ans: &str) -> Fire {
+    let id = ask.get("id");
+    let Ok(floor) = cancel_floor(id, &f.to_string_lossy(), ans) else {
+        return Fire::Held;
+    };
+    if let Some(floor) = floor {
+        return Fire::Floor(floor);
+    }
+    // A dead bridge cannot say the session is out of a dialog: hold it, never type into it.
+    if in_dialog_or_unknown(id, ask.get("claude_session")) {
+        return Fire::Held;
+    }
+    if answer_as_judge(env, id, ans, true) {
+        Fire::Answered
+    } else {
+        Fire::Held
+    }
+}
+
+/// Answer each pending ask whose kept verdict is live with a wait of 0 but which no one answered:
+/// its post's apply failed, and with a verdict on file neither rejudge_missed nor an arm picks it
+/// up. No judge call: the verdict is the judge's. One judged inside the guard plus its kill wait is
+/// left to its post, which may still be settling it. A switched-off judge answers nothing.
+fn answer_left_live(env: &Env) {
+    if env.runner_off("ask-judge") {
+        return;
+    }
+    let cells = delay::live(env);
+    let ripe =
+        env.now() - env.ctx.n("AGENT_ASK_JUDGE_TIMEOUT", 30) - env.ctx.n("JUDGE_KILL_WAIT", 5);
+    let now = env.now() as u64;
+    for (f, _) in open_files(env) {
+        let ask = env.ask(&f);
+        if ask.get("status") != "pending" || ask.parked(now) || !first(&ask, "assume_at").is_empty()
+        {
+            continue;
+        }
+        let Some(ans) = delay::live_answer(&cells, &ask) else {
+            continue;
+        };
+        if delay::delay_of(&cells, ask.get("judge_rule"), ask.get("judge_level")) != Some(0)
+            || sys::epoch_of(ask.get("judged_at")).is_none_or(|t| t > ripe)
+        {
+            continue;
+        }
+        let id = ask.get("id");
+        match fire(env, &f, &ask, &ans) {
+            Fire::Answered => {
+                eprintln!("agent-ask: {id} answered {ans}: its live verdict was left pending")
+            }
+            Fire::Floor(floor) => eprintln!("agent-ask: {id} not answered: its live answer could take {floor} off the queue, work the human asked for, so it stays with the human"),
+            Fire::Held => {}
+        }
+    }
+}
+
 /// Fire every armed ask whose wait has passed. The verdict is read again first, and anything that
 /// moved it inside the window drops the arm; a session in a dialog stays armed for the next pass.
+/// Then answer a live wait-0 verdict its post left pending (answer_left_live).
 pub fn assume_due(env: &Env) -> Out {
     let mut out = String::new();
     let now = env.now();
@@ -265,22 +334,13 @@ pub fn assume_due(env: &Env) -> Out {
         let ans = ans.unwrap_or_default();
         // An arm whose answer could take the human's work off the queue is theirs: the next judge
         // pass holds it for them, so it never fires in between.
-        let path = f.to_string_lossy();
-        let Ok(floor) = cancel_floor(&id, &path, &ans) else {
-            continue;
-        };
-        if let Some(floor) = floor {
+        if let Fire::Floor(floor) = fire(env, &f, &ask, &ans) {
             drop_arm(&f, &[]);
             env.changed();
             eprintln!("agent-ask: {id} not assumed: it could take {floor} off the queue, work the human asked for, so it stays with the human");
-            continue;
         }
-        // A dead bridge cannot say the session is out of a dialog: hold the arm, never type into it.
-        if in_dialog_or_unknown(&id, ask.get("claude_session")) {
-            continue;
-        }
-        answer_as_judge(env, &id, &ans, true);
     }
+    answer_left_live(env);
     settle_released(env);
     out += &expire(env, false).0;
     learn::standing_pass(env);

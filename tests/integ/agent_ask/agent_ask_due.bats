@@ -408,6 +408,28 @@ SH
   assert_called "agent-panel send --pane %9 Answer to ask $id: fix (the judge, ship_deploy"
 }
 
+@test "delay: assume-due answers a live wait-0 verdict its post left pending, once the post's own call is past (ar-8709)" {
+  delay_setup
+  # Posted while its cell was not live, it keeps a take-recommend verdict with no answer and no arm.
+  local id; id="$(AGENT_ASK_DELAY_RULES=other@repo=0 armed sid-1 'fix the flake?')"
+  local f; f="$(ask_file "$id")"
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: pending'; assert_line 'judge: take-recommend'; refute_line --partial 'assume_at:'
+  # Judged just now, its post may still be settling it, so the pass leaves it.
+  AGENT_ASK_DELAY_RULES=ship_deploy@repo=0 "$AGENT_ASK" assume-due 2>/dev/null
+  grep -qx 'status: pending' "$f"
+  sed -i 's/^judged_at: .*/judged_at: 2026-01-01T00:00:00+0000/' "$f"
+  # A waiting cell is the arm's, never answered here.
+  AGENT_ASK_DELAY_RULES=ship_deploy@repo=30 "$AGENT_ASK" assume-due 2>/dev/null
+  grep -qx 'status: pending' "$f"
+  run --separate-stderr env AGENT_ASK_DELAY_RULES=ship_deploy@repo=0 "$AGENT_ASK" assume-due
+  assert_success
+  assert_equal "$(grep -c "agent-ask: $id answered fix: its live verdict was left pending" <<<"$stderr")" 1
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: answered'; assert_line 'answer: fix'; assert_line 'answered_by: judge'
+  refute_line --partial 'assume_at:'
+}
+
 @test "delay: recommend drops the arm, and sweep arms again keeping the clock on the same answer" {
   sandbox_runner_on ask-judge
   export AGENT_ASK_DELAY_RULES=ship_deploy@repo=30
