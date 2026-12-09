@@ -526,12 +526,3 @@ usage_json() {
 all_json() {
     USAGE_SOURCES=1 usage_json "$@" | acct_store fold
 }
-
-# day_time <epoch> -> "Thu 19:00", "11-30 16:00" when it is more than 6 days out (a weekday would
-# read as this coming one), or - when there is none
-day_time() {
-    local now="${CLAUDE_ACCT_NOW:-$(date +%s)}"
-    if [[ -z "$1" || "$1" == null ]]; then printf -- -
-    elif (( $1 - now > 6 * 86400 )); then date -d "@$1" '+%m-%d %H:%M'
-    else date -d "@$1" '+%a %H:%M'; fi
-}
