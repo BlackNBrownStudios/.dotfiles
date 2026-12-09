@@ -7,6 +7,9 @@ use super::*;
 /// its key every pass would burn a judgement each time.
 pub(super) const DROPPED_DAYS: i64 = 7;
 
+// The ledger keeps a verdict a day past the window, so another host's drop is there for all of it.
+const _: () = assert!(crate::intake_ledger::KEEP_DAYS > DROPPED_DAYS);
+
 /// Whether `text` holds `key` as whole words: `check(watch): x` is not `check(watch): x-extra`,
 /// but is `check(watch): x: cause` (punctuation ends the key as a space does).
 pub(super) fn names_key(text: &str, key: &str) -> bool {
@@ -45,7 +48,7 @@ pub(super) fn proposed_earlier(p: &Profile, name: &str, key: &str) -> Result<boo
     // Another host's triage keeps its verdicts in the synced intake ledger, not in this record.
     let today = chrono::Local::now().date_naive();
     let from = cut.date_naive();
-    Ok(crate::intake_ledger::elsewhere(p, from, today)
+    Ok(crate::intake_ledger::verdicts_elsewhere(p, from, today)
         .iter()
-        .any(|(_, e)| held(e)))
+        .any(held))
 }
