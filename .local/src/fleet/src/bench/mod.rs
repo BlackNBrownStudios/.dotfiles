@@ -9,6 +9,7 @@ pub mod flow;
 pub mod kpi;
 pub mod live;
 pub mod outcomes;
+pub mod pipeline;
 pub mod prom;
 pub mod queue;
 pub mod requests;
