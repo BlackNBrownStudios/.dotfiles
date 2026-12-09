@@ -389,6 +389,18 @@ cmd_usage_source() {
 # when this host reads it: fleet-dispatch places a harness on that source there, never here (here_harness_why).
 cmd_source_host() { source_host "${1:?usage: claude-acct source-host <name>}"; }
 
+# check pace's input: {pool, rows}, the Claude pool's runs_out step (`store fleet`) and each row's
+# unread and over-pace reasons. Non-zero when the rows or the pool sum cannot be read, never a quiet null.
+pace_rows() {
+    local now="${CLAUDE_ACCT_NOW:-$(date +%s)}" all fleet pool
+    all=$(all_json nospend) || return 1
+    fleet=$(acct_store fleet --now "$now" <<< "$all") || return 1
+    pool=$(jq -c .runs_out <<< "$fleet") || return 1
+    # bounded: the runs_out step, a few scalars or null
+    jq -sc --argjson out "$pool" '{pool: $out, rows: [.[] | {name, unread: (.state == "unread" and .kind != "claude"),
+            over: (if .alert and .kind != "claude" then [(.room.reasons // [])[] | select(. == "pace" or . == "reserve" or . == "capped")] else [] end)}]}' <<< "$all"
+}
+
 # check usage: can every account be read? A failed read sends every start to the default account
 # without a word, which is how the 2026-10-30 API change went two days unseen. `check tokens` is the
 # binary's own (the fleet crate's src/acct/token.rs) and never reaches here.
@@ -413,15 +425,7 @@ cmd_check() {
             # whose pace line dispatch rides) is never over pace here, though an unread one still trips: dispatch keeps to its
             # room either way.
             alert_ready || return 2
-            local now="${CLAUDE_ACCT_NOW:-$(date +%s)}"
-            # bounded: a number, flag or timestamp
-            local all fleet pool
-            all=$(all_json nospend) || return 2
-            fleet=$(acct_store fleet --now "$now" <<< "$all") || return 2
-            pool=$(jq -c .runs_out <<< "$fleet") || return 2
-            # bounded: the runs_out step, a few scalars or null
-            rows=$(jq -sc --argjson out "$pool" '{pool: $out, rows: [.[] | {name, unread: (.state == "unread" and .kind != "claude"),
-                    over: (if .alert and .kind != "claude" then [(.room.reasons // [])[] | select(. == "pace" or . == "reserve" or . == "capped")] else [] end)}]}' <<< "$all")
+            rows=$(pace_rows) || return 2
             jq -r '.pool as $out | .rows | (map(select(.unread) | .name)) as $u | (map(select(.over != [])) | map("\(.name) \(.over | join("+"))")) as $o
                 | if length == 0 then "no sources read"
                   elif $u == [] and $o == [] and $out == null then "every source on pace (\(length) sources)"
