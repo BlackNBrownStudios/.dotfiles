@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
-# projects.sh: the waybar projects chip. The bar is the icon, A: the agent board's rows and H: the human
-# sheets' rows; the hover is a Sprint block when one runs, one row per project in flight (or with a
+# projects.sh: the waybar projects chip. The bar is the icon, A: the Board count (hub's `board_backlog`, the
+# chain's Board node) and H: the human sheets' rows; the hover is a Sprint block when one runs, one row per project in flight (or with a
 # window) with its running work by category under it, one line naming the rest, and the Board block:
 # agent and human rows per org, the agent split, the 7d flow and each project's rows. What these pin:
 # the chip prints hub's numbers and computes none; it reads the retained agents/+/summary/projects (the
@@ -59,7 +59,7 @@ feed() {
   printf '%s\n' "$@" | jq -s --argjson e "$errors" '{cards: ., unlinked: [], errors: $e,
       board_open: ([.[].agent_tiers.board // 0] | add // 0), board_human: 0, board_profiles: [],
       board_running: 0, board_queued: 0, board_epics: 0}
-    | .board_waiting = .board_open
+    | .board_waiting = .board_open | .board_backlog = .board_open
     | .figures = (if $e == [] then {projects_in_flight: ([.cards[] | select(.in_flight)] | length),
         projects_headline: (.cards | length), projects_sprints: ([.cards[] | select(.sprint_says != null)] | length)}
       else {} end)' > "$FX/projects.json"
@@ -211,7 +211,7 @@ Not running: done, base</tt>
   refute_output --partial "Sprint"
 }
 
-# The board figures are hub's: A: is `board_open`, H: `board_human`, the org table `board_profiles`,
+# The board figures are hub's: A: is `board_backlog` (the chain's Board node, never `board_open`), H: `board_human`, the org table `board_profiles`,
 # and each project row a card's `agent_tiers.board` with its `net7d_cell`, amber when hub says it
 # grew; the flow is hub's `board_7d` in points. Negative control for a chip that recounts: a total
 # that differs from the rows and orgs prints as sent.
@@ -219,19 +219,19 @@ Not running: done, base</tt>
   rows() { jq -c --argjson b "$1" --arg n "$2" --argjson g "$3" '.agent_tiers = {board: $b} | .net7d_cell = $n | .growing = $g'; }
   feed '[]' "$(card web alpha - 5 1 0 | rows 12 -30 false)" "$(card a\&b dev - 2 0 0 | rows 140 +7 true)" \
     "$(card idle dev - 0 0 0 | rows 0 - false)"
-  jq '.board_open = 160 | .board_human = 90 | .board_running = 20 | .board_queued = 30 | .board_waiting = 110 | .board_epics = 12
+  jq '.board_open = 616 | .board_backlog = 160 | .board_human = 90 | .board_running = 20 | .board_queued = 30 | .board_waiting = 110 | .board_epics = 12
     | .board_profiles = [{profile: "bnb", agent: 100, human: 40}, {profile: "personal", agent: 60, human: 50}]
     | .board_7d = {in: 40, done: 50, dropped: 10, net: -20}' "$FX/projects.json" > "$FX/f" && mv "$FX/f" "$FX/projects.json"
   run "$MODULE"
   assert_equal "$(text)" "$ICON $(counts 160 90)"
   run bash -c 'jq -r .tooltip <<< "$1"' _ "$output"
   assert_line "<b>Board</b>  160 agent, 90 human"
-  assert_line "<tt>  ORG       AGENT  HUMAN"
+  assert_line "<tt>  ORG        OPEN  HUMAN"
   assert_line "  bnb         100     40"
   assert_line "  personal     60     50</tt>"
-  assert_line "  agent: running 20, queued 30, waiting 110; epics 12"
+  assert_line "  open 616: running 20, queued 30, waiting 110; epics 12"
   assert_line "  7d: net -20 pts (40 in, 50 done, 10 dropped)"
-  assert_line "<tt>  PROJECT  AGENT  7D NET"
+  assert_line "<tt>  PROJECT   OPEN  7D NET"
   # The name is padded as shown and escaped after, so an escaped name keeps its row aligned.
   assert_line "  a&amp;b        140      <span color=\"$Y\">+7</span>"
   assert_line "  web         12     -30</tt>"
@@ -242,11 +242,11 @@ Not running: done, base</tt>
   run "$MODULE"
   assert_equal "$(text)" "$ICON $(counts "<span color='$Y'>160</span>" 90)"
   # An unread board feed: A:? H:? in amber, ? in the hover, no org table and no flow.
-  jq 'del(.board_open, .board_human, .board_profiles, .board_waiting, .board_running, .board_queued, .board_epics, .board_7d)' "$FX/projects.json" > "$FX/f" && mv "$FX/f" "$FX/projects.json"
+  jq 'del(.board_open, .board_backlog, .board_human, .board_profiles, .board_waiting, .board_running, .board_queued, .board_epics, .board_7d)' "$FX/projects.json" > "$FX/f" && mv "$FX/f" "$FX/projects.json"
   run "$MODULE"
   assert_equal "$(text)" "$ICON $(counts "<span color='$Y'>?</span>" "<span color='$Y'>?</span>")"
   run bash -c 'jq -r .tooltip <<< "$1"' _ "$output"
   assert_line "<b>Board</b>  ? agent, ? human"
-  assert_line "  agent: running ?, queued ?, waiting ?; epics ?"
+  assert_line "  open ?: running ?, queued ?, waiting ?; epics ?"
   refute_output --partial "ORG"
 }

@@ -578,9 +578,7 @@ fn sourced(
         // Agent rows no item has picked up yet (the board feed's `totals.backlog`, in the
         // snapshot): a slice of Board on its `agents` chip.
         "backlog" => (
-            p.and_then(|p| p.step(id))
-                .and_then(|s| s.wip)
-                .map(|n| n.to_string()),
+            backlog_count(p).map(|n| n.to_string()),
             target("projects/all", "agents", ""),
             target(QUEUE, "", "candidates"),
         ),
@@ -609,6 +607,14 @@ fn sourced(
         ),
         _ => (None, None, None),
     }
+}
+
+/// The Board count: the agent rows no item has picked up, the snapshot's `backlog` step. The chain's
+/// Board node, Home, tmux, the phone and the bar's Projects chip all draw this one figure
+/// (`projects::Projects::board_backlog`), so no surface recounts the board. None when the snapshot
+/// is unread or has no count, which every surface draws as `-` or `?`, never 0.
+pub fn backlog_count(p: Option<&Pipeline>) -> Option<u64> {
+    p.and_then(|p| p.step("backlog")).and_then(|s| s.wip)
 }
 
 /// A state's own panel lines past its ages: the inbox's arrivals by source, the backlog's reasons,

@@ -703,6 +703,10 @@ pub struct Projects {
     /// The agent board's rows, `notes board --json` `totals.agent`, so the Projects strip shows
     /// the Board its tiers line names without reading the rows. `None` when the feed failed.
     pub board_open: Option<usize>,
+    /// The Board count every surface draws: the chain's Board node (`flow::backlog_count`), the agent
+    /// rows no item has picked up. The bar's Projects chip reads this, never `board_open`, which
+    /// also holds the rows a session runs and the ones queued. None when the snapshot is unread.
+    pub board_backlog: Option<usize>,
     /// `board_open` split into what a session runs now (`board_running`, `run:` in the row's
     /// marker), what holds a queue item no session has started (`board_queued`) and the open
     /// rows still waiting (`board_waiting`), so the three add up to `board_open`; and
@@ -722,6 +726,12 @@ pub struct Projects {
 }
 
 impl Projects {
+    /// The Board count from fleet-bench's snapshot, the one `flow::backlog_count` the chain's Board
+    /// node draws. None when the snapshot is unread.
+    pub fn set_backlog(&mut self, p: Option<&crate::pipeline::Pipeline>) {
+        self.board_backlog = crate::flow::backlog_count(p).and_then(|n| usize::try_from(n).ok());
+    }
+
     /// The agent board's figures from the feed's `totals`: `board_open` is `agent`, split into
     /// the rows a session runs, the doing rows no session has started and the open rows still
     /// waiting, which add up to it; `board_epics` is every project's open feature epics, which
@@ -1200,6 +1210,7 @@ pub fn build(
     });
     out.cards = cards;
     out.set_board(feed.and_then(|f| f.totals.clone()));
+    out.set_backlog(crate::pipeline::read().ok().flatten().as_ref());
     out
 }
 
