@@ -197,7 +197,8 @@ enum Cmd {
         /// The query is one whole open task line, byte for byte (the `raw` field of
         /// `notes board --json`), not words from it. For a UI: a row edited since it was
         /// read matches nothing, so nothing is written and the exit is 1. Pass the line
-        /// after `--`, since it starts with `-`
+        /// after `--`, since it starts with `-`. `file` also takes an inbox line's whole
+        /// words, as `ptask inbox` prints them (its `text`)
         #[arg(long)]
         exact: bool,
         #[command(subcommand)]
