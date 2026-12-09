@@ -34,8 +34,10 @@
 //! them on whichever host, and 0 takes none. The count reads every host's intake ledger
 //! (`~/.agent/intake/<host>/<day>.jsonl`, [`ledger_note`]), which the agent store syncs: the chain
 //! event log is this machine's own, and a count of it let each host admit a full cap a board a day
-//! (ar-7571). A project paused for intake (`#intake/paused`, set on the Projects tab or by `notes
-//! projects --intake`) is that cap at 0 for its one board. No fleet-wide hold closes every board
+//! (ar-7571). The ledger also keeps each dropped epic proposal, the verdict a plan's `epic: new`
+//! line waits on, so `notes log --trace` reads it on every machine (ar-8474). A project paused for
+//! intake (`#intake/paused`, set on the Projects tab or by `notes projects --intake`) is that cap
+//! at 0 for its one board. No fleet-wide hold closes every board
 //! (the human, 2026-12-07: "there should be no intake hold"); stopping intake everywhere is the inbox
 //! runners' `ENABLED`. The count leaves out an epic and a `--dup`. An urgent row or a split the pause or
 //! cap would have refused is logged as a [`PASSED`] event, so the count of passes is read from the record.
@@ -303,10 +305,12 @@ fn ledger_dir(p: &Profile) -> Option<std::path::PathBuf> {
 /// added or filed on a board: the cap reads every host's ledger ([`ledger_events`]) and applies its
 /// rules there ([`counts_toward_cap`]), so a board's count is the fleet's, not this machine's. The
 /// chain event log is per machine, and with each host counting only its own rows every host admitted
-/// a full cap a board a day (ar-7571). The first write of a day deletes this host's files past
-/// [`LEDGER_KEEP_DAYS`]. Best effort, like [`ingest::record`], which calls it.
+/// a full cap a board a day (ar-7571). A dropped epic proposal is kept too ([`dropped_epic`]). The
+/// first write of a day deletes this host's files past [`LEDGER_KEEP_DAYS`]. Best effort, like
+/// [`ingest::record`], which calls it.
 pub(crate) fn ledger_note(p: &Profile, e: &Event) {
-    if e.lane != "agent" || e.action == CAPPED || board_of(e).is_empty() {
+    let row = e.lane == "agent" && e.action != CAPPED && !board_of(e).is_empty();
+    if !row && !dropped_epic(e) {
         return;
     }
     let Some(dir) = ledger_dir(p) else {
@@ -326,6 +330,15 @@ pub(crate) fn ledger_note(p: &Profile, e: &Event) {
             }
         }
     }
+}
+
+/// Whether `e` is an epic proposal intake dropped: triage's skip or improvement of an `epic(...)`
+/// line (`notes outbox drop`, `ptask --exact file --skip`). It is the only record of that verdict,
+/// and a plan waiting on its `epic: new` proposal reads it from `notes log --trace` on whichever
+/// machine the plan is queued from, so it goes where every machine reads it (ar-8474). The cap
+/// never counts it ([`counts_toward_cap`] takes only rows put on a board).
+fn dropped_epic(e: &Event) -> bool {
+    e.action == "dropped" && crate::epics::is_epic(&e.text)
 }
 
 /// The `<day>.jsonl` files of one host's ledger dir, with their day.
@@ -360,10 +373,11 @@ fn ledger_events(p: &Profile, from: chrono::NaiveDate, to: chrono::NaiveDate) ->
 }
 
 /// The other hosts' ledger events whose local day is in `from..=to`: the agent rows another machine
-/// added or filed, which this machine's chain event log never holds (it is per machine). `notes
-/// log` adds them, so the intake record (Flow's intake hours, Log's Intake) counts the fleet's
-/// rows as the cap does; this host's own are in its log already. Another host's `capped` refusals
-/// are not in the ledger, so they stay per machine.
+/// added or filed, and the epic proposals it dropped, which this machine's chain event log never
+/// holds (it is per machine). `notes log` and its `--trace` add them, so the intake record (Flow's
+/// intake hours, Log's Intake) counts the fleet's rows as the cap does and a plan reads its
+/// proposal's verdict anywhere; this host's own are in its log already. Another host's `capped`
+/// refusals are not in the ledger, so they stay per machine.
 ///
 /// Each comes with its ledger line, so the caller can drop one this record already holds: a
 /// worker's ledger line is the same line the lease holder's `notes ingest import` copies into this
@@ -1087,6 +1101,53 @@ mod tests {
         let day = ingest::fleet_day(&p, &today.to_string());
         assert!(day.iter().any(|e| e.text.contains("theirs")));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_epic_proposal_dropped_on_one_host_reads_dropped_on_another_not_pending() {
+        // ar-8474: a plan approved here proposed its epic (the outbox line, in this record); the
+        // triage host dropped it, and only its own record held the drop, so here it read pending.
+        let base = std::env::temp_dir().join(format!("gate-ledger-drop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let here = crate::config::test_profile(base.join("here").to_str().unwrap());
+        let triager = crate::config::test_profile(base.join("triager").to_str().unwrap());
+        let tag = "#plan/my-plan";
+        let proposal = format!("#from/ab12 epic(ui): a lobby {tag}");
+        ingest::record(&here, &Event::new("added", "outbox", "", &proposal));
+        let mut dropped = Event::new("dropped", "outbox", "", &proposal);
+        dropped.why = Some("not one outcome".into());
+        ingest::record(&triager, &dropped);
+        // A dropped line that is no epic stays in the triager's record alone.
+        ingest::record(
+            &triager,
+            &Event::new("dropped", "outbox", "", "fix(x): y #plan/my-plan"),
+        );
+        // The agent store's sync: the triager's ledger dir lands beside this host's.
+        let theirs = ledger_dir(&triager).unwrap();
+        std::fs::create_dir_all(&here.intake_ledger).unwrap();
+        std::fs::rename(&theirs, here.intake_ledger.join("triage-host")).unwrap();
+        // NEGATIVE CONTROL: this machine's record alone holds only the proposal (the bug: pending).
+        let local: Vec<_> = ingest::all(&here)
+            .into_iter()
+            .filter(|e| e.text.contains(tag))
+            .map(|e| e.action)
+            .collect();
+        assert_eq!(local, ["added"]);
+        let traced = ingest::trace_events(&here, tag);
+        let seen: Vec<(&str, &str)> = traced
+            .iter()
+            .map(|e| (e.action.as_str(), e.text.as_str()))
+            .collect();
+        assert_eq!(
+            seen,
+            [("added", proposal.as_str()), ("dropped", proposal.as_str())],
+            "{traced:?}"
+        );
+        assert_eq!(traced[1].why.as_deref(), Some("not one outcome"));
+        // The cap never counts a drop.
+        let today = chrono::Local::now().date_naive();
+        assert_eq!(admitted(&ledger_events(&here, today, today), "outbox"), 0);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

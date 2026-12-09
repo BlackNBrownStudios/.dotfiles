@@ -710,7 +710,8 @@ pub struct Profile {
     pub state_dir: PathBuf,
     pub log_file: PathBuf,
     /// The daily cap's per-host intake ledger (`gate::ledger_note`): `~/.agent/intake`, in the agent
-    /// store (`$AGENT_STORE_DIR`), which store-sync carries to every host so each counts the fleet's rows.
+    /// store (`$AGENT_STORE_DIR`), which store-sync carries to every host so each counts the fleet's rows
+    /// and reads the epic proposals another host dropped.
     pub intake_ledger: PathBuf,
 }
 
