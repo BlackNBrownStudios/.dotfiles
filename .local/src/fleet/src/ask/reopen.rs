@@ -10,6 +10,7 @@ use super::set;
 use super::sys::{self, Env, Opt};
 use super::{EX_BAD_CALL, EX_MISSING};
 use agent_core::asks::Ask;
+use agent_core::tmux;
 use std::path::Path;
 
 /// A session reader from session.sh, by its exit.
@@ -61,6 +62,11 @@ pub fn target(env: &Env, words: &[String]) -> (String, i32) {
             eprintln!("session ended; target --reopen starts it again (claude --resume {sid})");
             return (String::new(), EX_MISSING);
         }
+        // A running process outside tmux has no pane to go to, and a second resume would fork it.
+        if session_is("session_alive", sid) {
+            eprintln!("session {sid} still runs outside tmux; nothing to go to");
+            return (String::new(), EX_MISSING);
+        }
         return match reopen_session(&ask, sid, "", "") {
             Ok(to) => (format!("{to}\n"), 0),
             Err(why) => {
@@ -82,12 +88,6 @@ pub fn target(env: &Env, words: &[String]) -> (String, i32) {
 /// (its git dir is not the common dir): that puts the first back and refuses the second when wt new
 /// re-cut the slot for another session (it is on another branch than the conversation last ran on).
 fn session_dir(sid: &str) -> Result<String, String> {
-    // A running process outside tmux has no pane to go to, and a second resume would fork it.
-    if session_is("session_alive", sid) {
-        return Err(format!(
-            "session {sid} still runs outside tmux; nothing to go to"
-        ));
-    }
     let cwd = session_read("session_cwd", sid);
     if cwd.is_empty() {
         return Err(format!(
@@ -118,12 +118,10 @@ fn world_of(cwd: &str) -> Option<(String, String)> {
     let r = sys::run(&["tmux-world", "route", cwd], &Opt::default());
     let line = r.out.lines().next().unwrap_or("");
     let (world, sess) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
-    let mut world = world.to_string();
-    if world == "here" {
-        let tmux = std::env::var("TMUX").unwrap_or_default();
-        let sock = tmux.split(',').next().unwrap_or("");
-        world = sock.rsplit('/').next().unwrap_or("").to_string();
-    }
+    let world = match world {
+        "here" => tmux::current_server().unwrap_or_default(),
+        w => w.to_string(),
+    };
     let sess = sess.trim().to_string();
     (!world.is_empty() && !sess.is_empty()).then_some((world, sess))
 }
@@ -158,7 +156,7 @@ pub(crate) fn reopen_session(
     }
     let at = ["--server", &world, "--session", &sess, "--window", &win];
     start(ask, &at, &cwd, sid, prompt, item)?;
-    Ok(format!("{world}/{sess}:{win}"))
+    Ok(tmux::qualify(&world, &sess, &win))
 }
 
 /// `ask-<id>`, the window a reopened session gets and the slug of its item. A session a shared
@@ -241,7 +239,7 @@ pub fn reopen_on_answer(env: &Env, words: &[String]) -> i32 {
     }
     // The closing session is the caller; one not on the ask (a hand run) means the asker.
     let me = std::env::var("CLAUDE_CODE_SESSION_ID").unwrap_or_default();
-    let sid = if !me.is_empty() && ask.all("claude_session").contains(&me.as_str()) {
+    let sid = if env.sessions(&ask).contains(&me) {
         me.as_str()
     } else {
         asker
@@ -267,12 +265,12 @@ enum Item {
     Failed,
 }
 
-/// The state of queue item `slug`, empty when it has none.
-fn item_state(env: &Env, slug: &str) -> String {
+/// Field `key` of queue item `slug` (`show --json`), empty when it has none.
+fn item_field(env: &Env, slug: &str, key: &str) -> String {
     let q = env.ctx.s("AGENT_ASK_QUEUE_CMD");
     let r = sys::run(&sys::with(q, &["show", slug, "--json"]), &Opt::quiet());
     crate::json::parse(&r.out)
-        .and_then(|v| v.at("state").as_str().map(str::to_string))
+        .and_then(|v| v.at(key).as_str().map(str::to_string))
         .unwrap_or_default()
 }
 
@@ -287,7 +285,7 @@ fn item_state(env: &Env, slug: &str) -> String {
 fn answer_item(env: &Env, ask: &Ask, sid: &str) -> Item {
     let id = ask.get("id");
     let slug = slot(ask, sid);
-    match item_state(env, &slug).as_str() {
+    match item_field(env, &slug, "state").as_str() {
         "queued" => return Item::Queued(slug),
         "running" | "waiting" | "review" => return Item::Active(Some(slug)),
         _ => {}
@@ -375,13 +373,9 @@ fn claim_item(env: &Env, id: &str, slug: &str, sid: &str) {
 /// next phase), the asker's continuation, which the queue restarts. One that records sessions (a
 /// waiting item the answer requeued, requeue_waiting) covers only those.
 fn covered(env: &Env, id: &str) -> Result<Vec<String>, ()> {
-    let q = env.ctx.s("AGENT_ASK_QUEUE_CMD");
     let mut covered = Vec::new();
     for (slug, _, _) in env.queue().holds.iter().filter(|(_, a, _)| a == id) {
-        let r = sys::run(&sys::with(q, &["show", slug, "--json"]), &Opt::quiet());
-        let hs = crate::json::parse(&r.out)
-            .and_then(|v| v.at("sessions").as_str().map(str::to_string))
-            .unwrap_or_default();
+        let hs = item_field(env, slug, "sessions");
         if hs.is_empty() {
             return Err(());
         }
@@ -439,7 +433,7 @@ pub fn reopen(env: &Env, words: &[String]) -> (String, i32) {
         .map(|s| format!("claude --resume {s}"))
         .collect();
     let note = format!("{word} and did not reopen: {}", resumes.join(", "));
-    if let Err(why) = answer_row(env, &ask, ask.get("answer"), ask.get("answered_by"), &note) {
+    if let Err(why) = answer_row(&ask, ask.get("answer"), ask.get("answered_by"), &note) {
         eprintln!("{why}");
     }
     (out, EX_MISSING)

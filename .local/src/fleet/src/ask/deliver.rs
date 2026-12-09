@@ -81,13 +81,7 @@ pub(crate) fn answer_said(ask: &Ask, answer: &str, by: &str) -> String {
 /// The board row for an answer no session or queue item takes, `note` appended. Boards list pending
 /// asks only, so a row for a judge answer says how to disagree with it. Only the human's answer
 /// files on the ask channel (`--want ask`, as ask-sweep's rows do). Err: why no row was filed.
-pub(crate) fn answer_row(
-    env: &Env,
-    ask: &Ask,
-    answer: &str,
-    by: &str,
-    note: &str,
-) -> Result<(), String> {
+pub(crate) fn answer_row(ask: &Ask, answer: &str, by: &str, note: &str) -> Result<(), String> {
     let over = format!("to override: agent-ask answer {} <option>)", ask.get("id"));
     let (how, want) = match by {
         "judge" => (format!(" (the judge; {over}"), ""),
@@ -108,7 +102,7 @@ pub(crate) fn answer_row(
         format!("; {note}")
     };
     let text = format!("{} -> answered: {answer}{how}{note}", ask.get("question"));
-    file_board_row(env, ask, &text, want)
+    file_board_row(ask, &text, want)
 }
 
 /// Text for a board row. Boards are plain ASCII, and a # would read as a tag.
@@ -127,7 +121,7 @@ pub(crate) fn board_text(s: &str) -> String {
 /// refuses a want, and without one it refused the human's answers once alert rows had used the day's
 /// 10 (2026-11-27, ask gbLMPs). `ask` is a machine channel (notes MACHINE_WANTS), so dispatch still
 /// counts the row as an ask's, not the human's typed want.
-fn file_board_row(_env: &Env, ask: &Ask, text: &str, want: &str) -> Result<(), String> {
+fn file_board_row(ask: &Ask, text: &str, want: &str) -> Result<(), String> {
     if ask.get("project").is_empty() {
         return Err("it names no project, so no board row carries it".into());
     }
@@ -292,13 +286,19 @@ fn requeue_waiting(env: &Env, file: &Path, ask: &Ask) -> Vec<String> {
         return Vec::new();
     }
     let sids = env.sessions(ask);
-    let others = others_pending(env, file);
-    let mut moved = Vec::new();
-    for item in json::stream(&r.out)
+    let named: Vec<Value> = json::stream(&r.out)
         .map_while(Result::ok)
         .map(|(v, _)| v)
         .filter(|i| names_item(ask, &sids, i))
-    {
+        .collect();
+    // Every ask file is read for this, so only once an item is named.
+    let others = if named.is_empty() {
+        HashSet::new()
+    } else {
+        others_pending(env, file)
+    };
+    let mut moved = Vec::new();
+    for item in named {
         let s = |k: &str| item.at(k).as_str().unwrap_or("").to_string();
         let (slug, tags) = (s("slug"), s("tags"));
         let busy = s("sessions")
@@ -397,7 +397,7 @@ struct Run<'a> {
 
 impl Run<'_> {
     fn answer_row(&self, note: &str) -> Result<(), String> {
-        answer_row(self.env, &self.ask, &self.answer, &self.by, note)
+        answer_row(&self.ask, &self.answer, &self.by, note)
     }
 
     /// Type the answer into each live session waiting on the ask (the asker, and each one a shared
@@ -551,7 +551,7 @@ pub fn deliver_one(env: &Env, file: &Path) -> bool {
     run.rows_or_row(&rows, unsent, nothing_takes);
     run.resume(&resume, runs, took);
     run.released(&held, &requeued);
-    finish(env, file, &id, &stamp, &run);
+    finish(file, &stamp, &run);
     true
 }
 
@@ -611,7 +611,8 @@ impl<'a> Run<'a> {
 
 /// End the claim `stamp` made, and only it: an answer given meanwhile queued a new delivery, and that
 /// one stays. A beside answer's text is spent once it went: a later delivery reads the answer of its own.
-fn finish(env: &Env, file: &Path, id: &str, stamp: &str, run: &Run) {
+fn finish(file: &Path, stamp: &str, run: &Run) {
+    let (env, id) = (run.env, run.ask.get("id"));
     let (end, note) = if run.note.is_empty() {
         ("done", run.went.join("; "))
     } else {
@@ -641,9 +642,12 @@ pub fn deliver(env: &Env, words: &[String]) -> i32 {
             2
         }
         Some("--all") => {
+            // Every due delivery runs in a pass (no short circuit); another pass follows one that ran any.
             while delivery_due(env)
                 .iter()
-                .fold(false, |any, f| deliver_one(env, f) || any)
+                .filter(|f| deliver_one(env, f))
+                .count()
+                > 0
             {}
             0
         }
@@ -676,13 +680,12 @@ pub fn wait_delivered(env: &Env, words: &[String]) -> (String, i32) {
     };
     let left = env.ctx.n("AGENT_ASK_WAIT_TIMEOUT", 0).max(0) as u64;
     let end = std::time::Instant::now() + Duration::from_secs(left);
-    let watch = Watch::start(f.parent().unwrap_or(Path::new(".")), end);
+    let watch = Watch::start(&f, end);
     let d = loop {
         let d = env.ask(&f).get("delivery").to_string();
-        if !matches!(d.as_str(), "queued" | "delivering") {
-            break d;
-        }
-        if !watch.as_ref().is_some_and(|w| w.next(end)) {
+        if !matches!(d.as_str(), "queued" | "delivering")
+            || !watch.as_ref().is_some_and(Watch::next)
+        {
             break d;
         }
     };
@@ -690,18 +693,22 @@ pub fn wait_delivered(env: &Env, words: &[String]) -> (String, i32) {
     (format!("{d}\n"), 0)
 }
 
-/// An `inotifywait -m` on a directory (close_write, moved_to), listening before `start` returns. Its
-/// lines come through a channel, so a wait on them has a deadline. Dropped, it kills the watch; a
-/// wait killed before that leaves it to die on its next write to the closed pipe.
+/// An `inotifywait -m` on a file's directory (close_write, moved_to), listening before `start`
+/// returns, until `end`. Its lines come through a channel, so a wait on them has a deadline. Dropped,
+/// it kills the watch; a wait killed before that leaves it to die on its next write to the closed pipe.
 struct Watch {
     child: std::process::Child,
     lines: mpsc::Receiver<String>,
+    name: String,
+    end: std::time::Instant,
 }
 
 impl Watch {
     /// None when inotifywait cannot start, or never says it listens before `end`: the caller reads
     /// once and stops.
-    fn start(dir: &Path, end: std::time::Instant) -> Option<Watch> {
+    fn start(file: &Path, end: std::time::Instant) -> Option<Watch> {
+        let dir = file.parent().unwrap_or(Path::new("."));
+        let name = file.file_name()?.to_string_lossy().into_owned();
         let mut child = Command::new("inotifywait")
             .args(["-m", "-e", "close_write,moved_to", "--format", "%f"])
             .arg(dir)
@@ -713,24 +720,31 @@ impl Watch {
         let (tx, lines) = mpsc::channel();
         forward(child.stdout.take(), tx.clone());
         forward(child.stderr.take(), tx);
-        let w = Watch { child, lines };
+        let w = Watch {
+            child,
+            lines,
+            name,
+            end,
+        };
         // inotifywait says "Watches established." on stderr once it is listening.
-        loop {
-            match w.recv(end)? {
-                l if l == "Watches established." => return Some(w),
-                _ => {}
-            }
-        }
+        while w.recv()? != "Watches established." {}
+        Some(w)
     }
 
-    fn recv(&self, end: std::time::Instant) -> Option<String> {
-        let left = end.checked_duration_since(std::time::Instant::now())?;
+    fn recv(&self) -> Option<String> {
+        let left = self.end.checked_duration_since(std::time::Instant::now())?;
         self.lines.recv_timeout(left).ok()
     }
 
-    /// Wait for the next change in the directory; false once `end` passed or the watch ended.
-    fn next(&self, end: std::time::Instant) -> bool {
-        self.recv(end).is_some()
+    /// Wait for the next write of the file (a field write renames a new one in); false once `end`
+    /// passed or the watch ended. Writes of the other files in the directory do not wake it.
+    fn next(&self) -> bool {
+        while let Some(l) = self.recv() {
+            if l == self.name {
+                return true;
+            }
+        }
+        false
     }
 }
 
