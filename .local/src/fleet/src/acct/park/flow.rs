@@ -48,6 +48,12 @@ struct Checked {
     dest: Dest,
 }
 
+impl Checked {
+    fn in_shell(&self) -> bool {
+        self.status == "shell"
+    }
+}
+
 /// How the resume is typed, and the queue item a pane claude's launch line carried.
 struct Plan {
     direct: bool,
@@ -330,7 +336,7 @@ fn announce(c: &Ctx, env: &Env, r: &Run, f: &Found, ck: &Checked) -> Plan {
     } else {
         println!("  claude runs under the pane's shell: exit it and type the resume there");
     }
-    if ck.status == "shell" {
+    if ck.in_shell() {
         println!("  --stop-shells: answer /exit's dialog with 'Exit and stop tasks', stopping:");
         for l in sys::shell_lines(&ck.shells, "    ") {
             println!("{l}");
@@ -366,7 +372,11 @@ fn ledger_of(r: &Run, f: &Found, ck: &Checked, pl: &Plan) -> Parked {
         session: r.key.clone(),
         tmux_session: r.session.clone(),
         server: r.server.clone(),
-        target: format!("{}/{}:{}", r.server, r.session, f.window),
+        target: if f.window.is_empty() {
+            format!("{}/{}", r.server, r.session)
+        } else {
+            format!("{}/{}:{}", r.server, r.session, f.window)
+        },
         pane: f.pane.clone(),
         direct: pl.direct,
         pid: f.pid.clone(),

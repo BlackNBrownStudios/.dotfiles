@@ -188,8 +188,8 @@ settings_conf_path() {
 }
 
 # settings_conf_name KEY -> the name KEY's default has in its conf: the key after its group (after its
-# id, for a conf with a dir), behind the conf's `prefix` (dispatch.TARGET_PRESENT is the
-# DISPATCH_TARGET_PRESENT line); for an `opts` conf, <name>.<opt> (source.codex.reserve is the reserve=
+# id, for a conf with a dir), behind the conf's `prefix` (dispatch.RED_FLOOR is the
+# DISPATCH_RED_FLOOR line); for an `opts` conf, <name>.<opt> (source.codex.reserve is the reserve=
 # token on the line whose first word is codex, in claude-acct's sources); for a `json` or `yaml` conf, a dot path into the file (kinds.feat.enabled is
 # .feat.enabled), or the row's own `path` when it has one (classes.bug.share is the path classes.bug.share:
 # an array's element is named by its `name`, SETTINGS_JQ_PATH). Empty for a key whose default is its registry row.
@@ -419,6 +419,40 @@ settings_stale() {
         NF && $4 == "" && $3 ~ /^[0-9]+$/ && now - $3 > max * 86400 {
             printf "%s|%s|%s|%d\n", $1, $2, $3, (now - $3) / 86400
         }' "$SETTINGS_OVERRIDES"
+}
+
+# settings_orphans [NOW] -> one key|value|from|until line for each override row not ended by NOW whose key
+# the registry no longer has: nothing reads it, so it is listed by `settings stale` until `settings end`
+# drops it. Nothing when none, or when the file is not there; exit 1 when the registry cannot be read.
+settings_orphans() {
+    local k v f u by
+    settings_paths || return 2
+    _settings_ready || return 1
+    [[ -r "$SETTINGS_OVERRIDES" ]] || return 0
+    while IFS='|' read -r k v f u by; do
+        [[ -n "$k" ]] && ! settings_has "$k" && printf '%s|%s|%s|%s\n' "$k" "$v" "$f" "$u"
+    done < <(settings_live_rows "${1:-$(settings_now)}" < "$SETTINGS_OVERRIDES")
+    return 0
+}
+
+# settings_why KEY -> the reason KEY's default is what it is: the contiguous comment block directly above
+# its line in its conf, each line's leading `# ` dropped (an opts conf's line is the one whose first word
+# is the source). Exit 1, printing nothing, when there is none: no comment above the line, or a default
+# with no comment to hold it (a registry row's own, a json or yaml conf).
+settings_why() {
+    local file name opts=""
+    settings_has "$1" || return 1
+    file=$(settings_conf_file "$1"); name=$(settings_conf_name "$1")
+    [[ -n "$file" && -r "$file" ]] || return 1
+    case "${_SC_FORM[${_ST_CONF[$1]}]:-}" in
+        json|yaml) return 1 ;;
+        opts) opts=1 name=${name%.*} ;;
+    esac
+    awk -v n="$name" -v opts="$opts" '
+        /^[ \t]*#/ { sub(/^[ \t]*# ?/, ""); b = b $0 "\n"; next }
+        (opts ? $1 == n : index($0, n "=") == 1) { printf "%s", b; f = (b != ""); exit }
+        { b = "" }
+        END { exit !f }' "$file"
 }
 
 # settings_override KEY -> the value of the override or window in force for KEY, nothing when it runs

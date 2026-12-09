@@ -29,11 +29,10 @@ setup() {
   export KPI_THRESHOLDS="$SANDBOX/kpi-thresholds"
   # nor the real boards, epics or doctor: the chain KPIs read ? unless a test serves them
   export BENCH_VERDICTS_CMD=false   # nor the real dispatch judge
-  export BENCH_PROFILE=personal BENCH_LESSONS_CMD=false BENCH_DONE_ITEMS_CMD=false BENCH_BOARD_CMD=false BENCH_BOARD_IDS_CMD=false BENCH_PROJECTS_CMD=false BENCH_HUB_PROJECTS_CMD=false BENCH_DOCTOR_LAST="$SANDBOX/doctor.last" BENCH_DOCS_CLEANUP_DIR="$SANDBOX/docs-cleanup" BENCH_INGEST="$SANDBOX/ingest.jsonl"
+  export BENCH_PROFILE=personal BENCH_LESSONS_CMD=false BENCH_DONE_ITEMS_CMD=false BENCH_BOARD_CMD=false BENCH_BOARD_IDS_CMD=false BENCH_PROJECTS_CMD=false BENCH_HUB_PROJECTS_CMD=false BENCH_DOCTOR_LAST="$SANDBOX/doctor.last" BENCH_STOCK_LAST="$SANDBOX/stock.last" BENCH_INGEST="$SANDBOX/ingest.jsonl"
   export BENCH_STEPS_CMD=false BENCH_MIX_CMD=false   # nor the real chain event log or class mix
   export BENCH_CHURN_MERGES_CMD=false   # nor the real merge log: the churn KPIs read no merges unless a test serves them
   export BENCH_SETTINGS_CMD=false   # nor the real settings: the promote block reads no low water unless a test serves one
-  export BENCH_INTAKE_CMD=false   # nor the real notes ingest record: the cap KPIs read null unless a test serves its day counts
   export BENCH_STOPPED_CMD=false PIPELINE_SNAPSHOT="$SANDBOX/pipeline/pipeline.json" FLEET_LEASE=false   # nor the real dispatch, snapshot or lease (no tick pushes to a peer)
   export BENCH_HEADROOM="$SANDBOX/headroom.json" BENCH_PASSES="$SANDBOX/passes.jsonl" BENCH_INTAKE_DIR="$SANDBOX/inbox-triage"   # nor the real dispatch pass, its record or the intake runner's state
   export BENCH_FLEET_COST_CMD=false BENCH_FLEET_COST_FILE="$SANDBOX/fleet-cost.json" BENCH_HUB_FIGURE_CMD=false   # nor the real estimator or hub
@@ -44,6 +43,8 @@ setup() {
   printf '#!/usr/bin/env bash\ncat "%s"\n' "$SNAP" > "$SANDBOX/bin/sessions-stub"
   chmod +x "$SANDBOX/bin/sessions-stub"
   SUBJECT="$REPO_ROOT/.local/bin/fleet-bench"
+  # What a test sources: $SUBJECT is the Rust front, which a shell cannot source.
+  SUBJECT_SRC="$REPO_ROOT/.local/src/fleet-bench/fleet-bench"
   SUBJECT_TRIAGE="$REPO_ROOT/.local/bin/fleet-triage"
   T0=1793160000
   # agent-usage wakes, canned: serves $WAKES when it exists, else fails like a missing transcript tree

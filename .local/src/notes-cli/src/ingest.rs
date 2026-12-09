@@ -17,7 +17,7 @@ pub struct Event {
     pub ts: String,
     /// Intake: `split` (a list became one line per ask, `why` its size), `moved` (outbox or Focus -> an inbox), `filed`, `dup`, `planned`, `left` (waits
     /// for the human) or `refused` (a write the CLI turned down). A verb's write to a row:
-    /// `capped` (a new agent row the daily intake cap turned away, `gate.rs`), `added`, `edited`, `detailed`, `tagged`, `started`, `unstarted`, `toggled` (a Focus row), `done`, `dropped`, `reopened` (its `why` is the reason the close was false), `placed` (another
+    /// `added`, `edited`, `detailed`, `tagged`, `started`, `unstarted`, `toggled` (a Focus row), `done`, `dropped`, `reopened` (its `why` is the reason the close was false), `placed` (another
     /// version on the same sheet), `rehomed` (another project), `removed` (left Focus undone),
     /// `swept` or `archived`.
     pub action: String,
@@ -34,7 +34,9 @@ pub struct Event {
     /// The join key of an intake or row-write event ([`Event::is_intake`]): the line's words folded
     /// ([`agent_core::lines::fold_line`]), stamped once on write ([`append`]), so a capture, its
     /// move and its filing join by one field before the line has a row id. Chain steps join by row
-    /// id or item and carry none. [`Event::line_key`] reads it.
+    /// id or item and carry none. [`Event::line_key`] reads it. An event that closes an outbox
+    /// line (`dropped`, `answered`) sets it from that line's words even where it shows others
+    /// (`outbox::closes`); a `dup` row write is keyed by its twin row and closes no line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
     /// The row id it was filed as, or the open row it joined.
@@ -270,8 +272,8 @@ pub fn record(p: &Profile, ev: &Event) {
         }
         Ok(())
     })();
-    // The daily cap counts the fleet's new agent rows from every host's ledger, not this record.
-    crate::gate::ledger_note(p, ev);
+    // `notes log` on another host reads this host's agent rows from its ledger, not this record.
+    crate::intake_ledger::note(p, ev);
     if let Err(e) = res {
         eprintln!("ingest record not written ({}): {e}", path.display());
     }
@@ -404,7 +406,8 @@ fn stamp(l: &str) -> Option<chrono::DateTime<chrono::FixedOffset>> {
 
 /// Every event on `day` (`YYYY-MM-DD`), oldest first. A line that does not parse is skipped.
 /// `ts` is serialized first, so a line from another day is passed over without parsing it:
-/// `notes today` reads this on every shell start.
+/// `notes today` reads this on every shell start. Only tests read it whole.
+#[cfg(test)]
 pub fn on_day(p: &Profile, day: &str) -> Vec<Event> {
     read_day(p, day).0
 }
@@ -423,11 +426,6 @@ pub fn all(p: &Profile) -> Vec<Event> {
 /// one kind of event.
 pub fn matching(p: &Profile, keep: impl Fn(&str) -> bool) -> Vec<Event> {
     read(p, keep).0
-}
-
-/// The events of the last `days` local days (today included), oldest first.
-pub fn recent(p: &Profile, days: i64) -> Vec<Event> {
-    read_since(p, days).0
 }
 
 fn read_since(p: &Profile, days: i64) -> (Vec<Event>, Vec<Reject>) {
@@ -551,7 +549,7 @@ pub fn log_line(e: &Event) -> String {
 }
 
 /// The events `notes log` prints: this machine's record of `day` or the last `days`, plus the
-/// agent rows other hosts added or filed then ([`crate::gate::ledger_elsewhere`]), oldest first.
+/// agent rows other hosts added or filed then ([`crate::intake_ledger::elsewhere`]), oldest first.
 pub(crate) fn log_events(
     p: &Profile,
     day: Option<&str>,
@@ -573,7 +571,7 @@ pub(crate) fn log_events(
         }
     };
     if let Some((from, to)) = span {
-        let more = crate::gate::ledger_elsewhere(p, from, to);
+        let more = crate::intake_ledger::elsewhere(p, from, to);
         if !more.is_empty() {
             // `import` copies a worker's record into this one word for word, and its ledger line
             // is that same line, so a row import already delivered is held and not added again.

@@ -59,12 +59,17 @@ pub fn slug_files(slug: &str, dirs: &[PathBuf]) -> Vec<PathBuf> {
                 continue;
             };
             let f = d.join(&n);
-            if stem.contains(slug) && header(&f, "slug").as_deref() == Some(slug) {
+            if stem.contains(slug) && is_slug(&f, slug) {
                 out.push(f);
             }
         }
     }
     out
+}
+
+/// Whether item file `f`'s `slug:` header is exactly `slug`.
+pub fn is_slug(f: &Path, slug: &str) -> bool {
+    header(f, "slug").as_deref() == Some(slug)
 }
 
 /// Of `files`, the one finished last: by `finished:`, then mtime (`finished` is whole seconds),

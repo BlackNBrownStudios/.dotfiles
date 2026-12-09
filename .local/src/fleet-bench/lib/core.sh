@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# fleet-bench lib/core.sh: Shared helpers every concern and fleet-triage call: now, the parallel-read and bench_read wrappers, outcome and CI window readers, kv_json, effect_lines, kpi_now, canary_tasks, the Prometheus snapshot readers, usage and main (the subcommand dispatch).
+# fleet-bench lib/core.sh: Shared helpers every concern and fleet-triage call: now, the parallel-read and bench_read wrappers, bench_store (the binary's readers), outcome and CI window readers, kv_json, effect_lines, kpi_now, canary_tasks, the Prometheus snapshot readers, usage and main (the subcommand dispatch).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # agent-proof.sh owns the agentctl state dir and the last-outcome contract.
@@ -57,36 +57,23 @@ par_go() { local n=$1; shift; "$@" >"$PAR/$n" & PAR_PIDS+=("$!"); }
 
 par_wait() { wait "${PAR_PIDS[@]}"; }
 
-# outcomes_newest [<rows file>] [<keep>] -> the newest session-outcomes line per session_id (its own reader rule),
-# in session_id order; with a file, only the sessions its rows' session_id names, picked as the lines stream past;
-# with <keep> (a jq filter), each kept line is cut to what it gives, so only that part is held. canary_lanes joins
-# a few hundred canary runs, and slurping all 40k lines first peaked at 943 MB on every model-lane classify, so on
-# every dispatch start (ar-5068). The newest line is folded as the lines stream past, never slurped: slurping
-# all 66k lines (97 MB) held 1 GB, and agent-web's Costs read ran it every two minutes (agent-web-bug-bash-1207).
+# bench_store <op> ... -> the fleet-bench binary's native reader (.local/src/fleet/src/bench/cli.rs lists the ops).
+bench_store() { "$SPLIT_BIN/fleet-bench" store "$@"; }
+
+# outcomes_newest [<rows file>] [<keep>] -> the newest session-outcomes line per string session_id (its own reader
+# rule: the last line that names it, files in C glob order), in session_id order; with a file, only the sessions
+# its rows' session_id names; with <keep> (a jq filter), each newest line cut to what it gives. The binary folds
+# the store (66k lines, 97 MB) in one pass and holds only the newest line per session; the jq reduce it replaced
+# took 1.3 s and peaked at 1 GB when it slurped (ar-5068, agent-web-bug-bash-1207). A store the binary cannot read
+# fails the call, as the jq did; pipefail in the subshell keeps that failure past the jq after it.
 outcomes_newest() {
-  outcomes_lines "${1:-}" | jq -cn "$(outcomes_fold "${2:-.}")"' | to_entries | sort_by(.key) | .[].value'
+  (set -o pipefail; bench_store outcomes-newest --dir "$BENCH_OUTCOMES_DIR" ${1:+--rows "$1"} | jq -c "${2:-.}")
 }
 
-# outcomes_by_session <keep> -> {session_id: the newest outcome line cut to <keep>}, folded as outcomes_newest is.
+# outcomes_by_session <keep> -> {session_id: the newest outcome line cut to <keep>}, picked as outcomes_newest picks.
 outcomes_by_session() {
-  outcomes_lines "" | jq -cn "$(outcomes_fold "$1")"' | to_entries | sort_by(.key) | from_entries'
-}
-
-# outcomes_lines [<rows file>] -> every session-outcomes line, or only those of the sessions the file's rows name
-outcomes_lines() {
-  compgen -G "$BENCH_OUTCOMES_DIR/*/*.jsonl" >/dev/null || return 0
-  if [ -n "$1" ]; then
-    cat "$BENCH_OUTCOMES_DIR"/*/*.jsonl | jq -cn --slurpfile k "$1" \
-      '([$k[].session_id | strings | {key: ., value: true}] | from_entries) as $ids | inputs | select((.session_id | type) == "string" and $ids[.session_id])'
-  else cat "$BENCH_OUTCOMES_DIR"/*/*.jsonl; fi
-}
-
-# outcomes_fold <keep> -> the jq that keeps the last line per session_id, cut to <keep>, in one object. The cut is
-# made in the stream, not in the reduce body: there the accumulator is held while it runs, so each set copied the
-# whole object (13 s against 1.3 s on 66k lines). Only a string session_id is a session, as outcomes_lines keeps:
-# a number would otherwise share its key with the same id as a string.
-outcomes_fold() {
-  printf 'reduce (inputs | select((.session_id | type) == "string") | [.session_id, (%s)]) as [$k, $v] ({}; .[$k] = $v)' "$1"
+  # shellcheck disable=SC2016 # $k and $v are jq variables
+  (set -o pipefail; bench_store outcomes-newest --dir "$BENCH_OUTCOMES_DIR" | jq -cn 'reduce (inputs | [.session_id, ('"$1"')]) as [$k, $v] ({}; .[$k] = $v)')
 }
 
 # outcomes_latest -> {session_id: the newest outcome row, slimmed}. prs keeps each PR's escape facts as
@@ -284,10 +271,10 @@ main() {
     review) shift; cmd_review "$@" ;;
     sections) shift; cmd_sections "$@" ;;
     asks) shift; cmd_asks "$@" ;;
-    ledger) shift; cmd_ledger "$@" ;;
-    rules) shift; cmd_rules "$@" ;;
+    ledger) shift; kept ledger "$@" ;;
+    rules) shift; kept rules "$@" ;;
     gates) shift; cmd_gates "$@" ;;
-    kpi) shift; cmd_kpi "$@" ;;
+    kpi) shift; kept kpi "$@" ;;
     chain) shift; cmd_chain "$@" ;;
     prio-defaults) shift; cmd_prio_defaults "$@" ;;
     inflow) shift; cmd_inflow "$@" ;;

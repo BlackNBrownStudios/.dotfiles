@@ -81,7 +81,7 @@ bats_require_minimum_version 1.5.0
 
 @test "a kick during a pass's reap and triage starts beside it, and the pass counts that start against its own room (ar-6547)" {
   two_items
-  export DISPATCH_TARGET_AWAY=1 REPO_ROOT
+  export ACCT_FLEET_CAP=1 REPO_ROOT
   # The pass's triage runs a kick, as a wake during its reap and triage would.
   stub fleet-triage '[ "${1:-}" = triage ] || exit 0
 [ -e "$FLEET_DISPATCH_DIR/.beside-open" ] && echo open > "$NOTES_FIXTURE/triage-mark"
@@ -137,7 +137,7 @@ tail --pid="$(cat "$FLEET_DISPATCH_DIR/.beside-open")" -f /dev/null >/dev/null 2
 # (the fleet state drops it) and, unless NO_WAKE is set, a wake lands, as that close's would.
 close_during_starts() {
   two_items
-  export DISPATCH_TARGET_AWAY=2 DISPATCH_PER_PASS=2
+  export ACCT_FLEET_CAP=2 DISPATCH_PER_PASS=2
   fleet_state 0; cp "$FLEET_STATE_FILE" "$NOTES_FIXTURE/state-closed"
   fleet_state 1 1
   stub wt 'echo "wt $*" >> "$NOTES_FIXTURE/calls.log"
@@ -181,7 +181,7 @@ case "$*" in *repos/app*) echo app-agent-1 ;; *) echo game-agent-1 ;; esac'
 @test "kick at the pace target starts nothing" {
   game_ready
   agent-queue add --project game --slug mine "mine"
-  export DISPATCH_TARGET_AWAY=6
+  export ACCT_FLEET_CAP=6
   fleet_state 6
   run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
   assert_success
@@ -199,15 +199,16 @@ case "$*" in *repos/app*) echo app-agent-1 ;; *) echo game-agent-1 ;; esac'
   sed -i '/^started:/a weight: heavy' "$AGENT_QUEUE_DIR"/running/*-big-*.md
   [ "$(grep -l '^weight: heavy' "$AGENT_QUEUE_DIR"/running/*-big-*.md | wc -l)" = 2 ] || fail "the fixture items are not heavy"
   printf 'lab-big-1\nlab-big-2\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
-  export DISPATCH_TARGET_AWAY=4
+  export ACCT_FLEET_CAP=4
   fleet_state 2
   run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
   assert_success
-  assert_output --partial 'kick: run units full (4 of 4 held by this runner'\''s sessions; 2 of 4 sessions live), starting nothing'
+  assert_output --partial 'kick: run units full (4 of 4 held by this runner'\''s sessions, this machine'\''s memory room '
+  assert_output --partial '; 2 of 4 sessions live), starting nothing'
   refute_output --partial 'at the pace target'
   assert_not_called 'wt new'
   # Negative control: one unit free and the item starts.
-  export DISPATCH_TARGET_AWAY=5
+  export ACCT_FLEET_CAP=5
   run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
   assert_success
   refute_output --partial 'run units full'
@@ -249,7 +250,7 @@ case "$*" in *repos/app*) echo app-agent-1 ;; *) echo game-agent-1 ;; esac'
 
 @test "a burst of kicks counts the sessions the last one started, so the stale fleet state does not let them past the pace target" {
   two_items
-  export DISPATCH_TARGET_AWAY=6
+  export ACCT_FLEET_CAP=6
   fleet_state 5 1   # five live sessions, written a minute ago: a gap of one, whatever starts after
   run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
   assert_success
@@ -340,7 +341,7 @@ five_items() {
   project game beta "$SANDBOX/repos/game"
   project app beta "$SANDBOX/repos/app"
   export DISPATCH_PER_PASS=0   # no pass cap: the room is the five units the pace target leaves
-  export DISPATCH_TARGET_AWAY=5
+  export ACCT_FLEET_CAP=5
   wt_counted 'echo "game-agent-$k"'
   local i
   for i in 1 2 3; do agent-queue add --project game --slug "g$i" "game $i" >/dev/null; done
@@ -382,7 +383,7 @@ $1"
 
 @test "a launch that fails leaves the round's other starts started and gives its units to the next pick (ar-4935)" {
   five_items
-  export DISPATCH_TARGET_AWAY=3
+  export ACCT_FLEET_CAP=3
   wt_counted 'if [ "$k" = 2 ]; then echo "command too long" >&2; exit 1; fi; echo "game-agent-$k"'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
   assert_success

@@ -138,7 +138,13 @@ pub fn shell_quote(s: &str) -> String {
     if s.is_empty() {
         return "''".into();
     }
-    let safe = |c: char| c.is_ascii_alphanumeric() || "_./-,:=+@%".contains(c) || !c.is_ascii();
+    // `#` and `~` are special only as a word's first byte, as bash's %q has them.
+    let safe = |i: usize, c: char| {
+        c.is_ascii_alphanumeric()
+            || "_./-,:=+@%".contains(c)
+            || !c.is_ascii()
+            || (i > 0 && (c == '#' || c == '~'))
+    };
     if s.chars().any(|c| c.is_control()) {
         let mut out = String::from("$'");
         for c in s.chars() {
@@ -155,8 +161,8 @@ pub fn shell_quote(s: &str) -> String {
         return out;
     }
     let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        if !safe(c) {
+    for (i, c) in s.chars().enumerate() {
+        if !safe(i, c) {
             out.push('\\');
         }
         out.push(c);
@@ -220,6 +226,9 @@ mod tests {
         assert_eq!(shell_quote(""), "''");
         assert_eq!(shell_quote("a b'c"), "a\\ b\\'c");
         assert_eq!(shell_quote("~x"), "\\~x");
+        assert_eq!(shell_quote("o/r#1"), "o/r#1");
+        assert_eq!(shell_quote("#x"), "\\#x");
+        assert_eq!(shell_quote("a~b"), "a~b");
         assert_eq!(shell_quote("a\nb"), "$'a\\012b'");
     }
 }

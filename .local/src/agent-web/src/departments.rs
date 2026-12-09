@@ -17,7 +17,9 @@ use crate::cache::{off, ReadCache};
 /// One read probes every product's privacy, support and terms URLs; five minutes keeps a page
 /// of clicks from re-probing them, and the TUI reads on its own.
 const CACHE_SECS: u64 = 300;
-static READ: ReadCache<Coverage, CACHE_SECS> = ReadCache::new("departments");
+/// Kept across a restart and warmed at start (`warm::kept`, `warm::rest`): cold, Coverage waited
+/// 5.4 s on its URL probes after each landing (ar-8373).
+pub(crate) static READ: ReadCache<Coverage, CACHE_SECS> = ReadCache::new("departments");
 
 #[derive(Deserialize, Default)]
 #[serde(default)]

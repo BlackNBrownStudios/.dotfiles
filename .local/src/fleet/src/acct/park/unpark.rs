@@ -7,6 +7,7 @@ use super::sys::{self, Env, Lock};
 use super::text::{resume_cmd, resume_prompt, split_target, Dest, Resume, GATEWAY_FROM};
 use crate::acct::accounts::{stdout_of, Ctx};
 use crate::acct::{link, token};
+use crate::json::{self, Value};
 use agent_core::parked::{self, Parked};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -26,11 +27,46 @@ fn ledger_session(file: &Path, text: &str) -> String {
     }
 }
 
+/// The ledger an unpark or move is working on, for the drops below.
+struct Ledger<'a> {
+    env: &'a Env,
+    verb: &'a str,
+    what: &'a str,
+    file: &'a Path,
+    p: &'a Parked,
+}
+
+/// Delete a ledger nothing can resume, saying why with its resume command, and page and audit it
+/// (`record`). 0 for unpark, 1 for move, whose session went nowhere.
+fn drop_ledger(l: &Ledger, lock: &mut Lock, why: &str, note: &str) -> i32 {
+    parked::remove(l.file);
+    lock.release();
+    eprintln!(
+        "claude-acct: {} {}: {why}; dropped {} (it was: {})",
+        l.verb,
+        l.what,
+        l.file.display(),
+        l.p.resume
+    );
+    sys::record(l.env, l.what, &format!("dropped: {note}"), None, "");
+    i32::from(l.verb == "move")
+}
+
+/// A ledger whose worktree or tmux session is gone is dropped or refused; its exit code, or none
+/// while there is something to resume into.
+fn gone(l: &Ledger, lock: &mut Lock) -> Option<i32> {
+    if !Path::new(&l.p.cwd).is_dir() {
+        return Some(drop_gone(l, lock));
+    }
+    (!sys::has_session(&l.p.server, &l.p.tmux_session)).then(|| session_gone(l, lock))
+}
+
 /// The ledger of a worktree that is gone is dropped: claude finds a session by its folder, so
 /// nothing can resume it, and the ledger would only fail every later unpark. Checked before tmux,
 /// since the worktree and its tmux session usually go together (wt done). The message carries the
 /// session id and resume command, so an unmounted folder is not a loss.
-fn drop_gone(env: &Env, verb: &str, what: &str, file: &Path, lock: &mut Lock, p: &Parked) -> i32 {
+fn drop_gone(l: &Ledger, lock: &mut Lock) -> i32 {
+    let p = l.p;
     let (srv, pane) = (p.server.as_str(), p.pane.as_str());
     if p.direct
         && sys::has_session(srv, &p.tmux_session)
@@ -39,38 +75,62 @@ fn drop_gone(env: &Env, verb: &str, what: &str, file: &Path, lock: &mut Lock, p:
     {
         sys::tmux_do(srv, &["kill-pane", "-t", pane]);
     }
-    parked::remove(file);
-    lock.release();
-    eprintln!(
-        "claude-acct: {verb} {what}: its worktree {} is gone, so session {} cannot resume; dropped {} (it was: {})",
-        p.cwd,
-        p.session_id,
-        file.display(),
-        p.resume
+    let why = format!(
+        "its worktree {} is gone, so session {} cannot resume",
+        p.cwd, p.session_id
     );
-    sys::record(
-        env,
-        what,
-        &format!(
-            "dropped: worktree {} is gone; session {}, {}",
-            p.cwd, p.session_id, p.resume
-        ),
-        None,
-        "",
+    let note = format!(
+        "worktree {} is gone; session {}, {}",
+        p.cwd, p.session_id, p.resume
     );
-    i32::from(verb == "move")
+    drop_ledger(l, lock, &why, &note)
+}
+
+/// Its tmux session is gone. One that ended while parked whose item has left running (reap settled
+/// it, a later start took it, or its PR or ask owns it) has nothing left that resumes it: kept, its
+/// ledger failed every dispatch pass's unpark (ar-8403), so it is dropped, its page and audit line
+/// carrying the resume command. An item still running, none, or one agent-queue cannot read keeps
+/// the ledger and refuses.
+fn session_gone(l: &Ledger, lock: &mut Lock) -> i32 {
+    let p = l.p;
+    let state = if p.item.is_empty() {
+        String::new()
+    } else {
+        stdout_of(
+            Command::new("agent-queue")
+                .args(["show", &p.item, "--json"])
+                .stderr(Stdio::null()),
+        )
+        .and_then(|t| json::parse(&t))
+        .and_then(|v| v.get("state").and_then(Value::as_str).map(str::to_string))
+        .unwrap_or_default()
+    };
+    if state.is_empty() || state == "running" {
+        let by_hand = format!("resume it by hand in {} with {}", p.cwd, p.resume);
+        return refuse(
+            l.verb,
+            l.what,
+            &format!(
+                "its tmux session is gone from server {}; {by_hand}",
+                p.server
+            ),
+        );
+    }
+    let why = format!(
+        "its tmux session is gone from server {} and its item {} is {state}, so nothing resumes session {}",
+        p.server, p.item, p.session_id
+    );
+    let note = format!(
+        "tmux session gone, item {} {state}; session {}, {}",
+        p.item, p.session_id, p.resume
+    );
+    drop_ledger(l, lock, &why, &note)
 }
 
 /// A server restart: pane ids restart with it, and resuming into a stale id would reach a live
 /// window (ar-2679; fleet-sessions park_pane_gone is the same test). The refusal, or none.
 fn pane_gone(p: &Parked) -> Option<String> {
     let by_hand = format!("resume it by hand in {} with {}", p.cwd, p.resume);
-    if !sys::has_session(&p.server, &p.tmux_session) {
-        return Some(format!(
-            "its tmux session is gone from server {}; {by_hand}",
-            p.server
-        ));
-    }
     let created = sys::tmux_read(
         &p.server,
         &["display-message", "-p", "-t", &p.pane, "#{session_created}"],
@@ -168,8 +228,15 @@ pub fn unpark_ledger(
         Ok(p) => p,
         Err(code) => return code,
     };
-    if !Path::new(&p.cwd).is_dir() {
-        return drop_gone(env, verb, &what, file, lock, &p);
+    let l = Ledger {
+        env,
+        verb,
+        what: &what,
+        file,
+        p: &p,
+    };
+    if let Some(code) = gone(&l, lock) {
+        return code;
     }
     let d = given
         .cloned()

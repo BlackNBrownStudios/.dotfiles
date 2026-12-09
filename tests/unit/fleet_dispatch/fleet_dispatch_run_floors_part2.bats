@@ -56,7 +56,6 @@ load 'fleet_dispatch_run_floors'
 
 @test "starved: an approved plan's ready phase behind a full fleet is held like a plain high one, not starved" {
   full_fleet
-  export DISPATCH_TARGET_PRESENT=6
   local old; old=$(date -u -d '-3 hours' +%Y-%m-%dT%H:%M:%SZ)
   queued_item p high "$old"
   run cmd_starved
@@ -75,12 +74,12 @@ load 'fleet_dispatch_run_floors'
 }
 
 @test "a floor start takes an account with room before a better-ranked one past its pace" {
-  game_ready
-  export DISPATCH_RUN_FLOOR=2
+  project game beta "$SANDBOX/repos/game"
+  agent-queue add --project game --slug hu --priority urgent "human urgent" >/dev/null
   acct alt:pace:/home/u/.claude-personal bnb:ok:/home/u/.claude-bnb
   stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'on the run floor'
+  assert_output --partial 'started queue item hu'
   assert_called 'CLAUDE_CONFIG_DIR=/home/u/.claude-bnb claude --model'
   assert_not_called 'CLAUDE_CONFIG_DIR=/home/u/.claude-personal claude'
 }
@@ -117,7 +116,7 @@ load 'fleet_dispatch_run_floors'
 @test "red floor: a fleet past its pace target still starts a red, a tripped watch's first, up to the floor; a plain item waits" {
   # 2026-11-12: 58 live sessions against a target of 30 returned NOOP before the red floor, and no red started for 21h.
   project game beta "$SANDBOX/repos/game"
-  export DISPATCH_TARGET_AWAY=6 DISPATCH_RED_FLOOR=1 DISPATCH_PER_PASS=3
+  export ACCT_FLEET_CAP=6 DISPATCH_RED_FLOOR=1 DISPATCH_PER_PASS=3
   fleet_state 8
   agent-queue add --project game --slug p --priority high "plain p" >/dev/null
   agent-queue add --project game --slug r1 --tags 'red cause:a' "fix r1" >/dev/null
@@ -125,11 +124,11 @@ load 'fleet_dispatch_run_floors'
   agent-queue add --project game --slug w1 --tags 'red watch cause:c' "check(watch): w1 tripped" >/dev/null
   # Negative control first: no red floor, the full fleet starts nothing.
   DISPATCH_RED_FLOOR=0 run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'at 8 live sessions, the away pace target is 6, starting nothing'
+  assert_output --partial 'at 8 live sessions, the pace target is 6, starting nothing'
   assert_not_called 'wt new'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_output --partial 'pace target: 8 live sessions, the away pace target is 6; red items start on the red floor (DISPATCH_RED_FLOOR=1, plus 1 for tripped watches)'
+  assert_output --partial 'pace target: 8 live sessions, the pace target is 6; red items start on the red floor (DISPATCH_RED_FLOOR=1, plus 1 for tripped watches)'
   assert_equal "$(grep -o 'started queue item [a-z0-9]*' <<<"$output" | head -n 1)" 'started queue item w1'
   assert_output --partial 'started queue item r1 on the red floor'
   refute_output --partial 'started queue item r2'
@@ -141,7 +140,7 @@ load 'fleet_dispatch_run_floors'
   # 2026-11-13: three heavy urgent items waited on run units every pass, and the pass returned there,
   # before the red floor, so 13 watch reds stayed queued all day.
   project game beta "$SANDBOX/repos/game"
-  export DISPATCH_TARGET_AWAY=6 DISPATCH_RED_FLOOR=1 DISPATCH_PER_PASS=3
+  export ACCT_FLEET_CAP=6 DISPATCH_RED_FLOOR=1 DISPATCH_PER_PASS=3
   fleet_state 8
   agent-queue add --project game --slug big --priority urgent --weight heavy "big urgent" >/dev/null
   agent-queue add --project game --slug r1 --tags 'red cause:a' "fix r1" >/dev/null
@@ -159,7 +158,7 @@ load 'fleet_dispatch_run_floors'
 
 @test "red floor: a fleet past its pace target with its live reds at the floor starts nothing" {
   project game beta "$SANDBOX/repos/game"
-  export DISPATCH_TARGET_AWAY=6 DISPATCH_RED_FLOOR=2 DISPATCH_PER_PASS=3
+  export ACCT_FLEET_CAP=6 DISPATCH_RED_FLOOR=2 DISPATCH_PER_PASS=3
   fleet_state 8
   local s
   for s in l1 l2; do
@@ -169,7 +168,7 @@ load 'fleet_dispatch_run_floors'
   printf 'game-agent-l1\ngame-agent-l2\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
   agent-queue add --project game --slug r1 --tags 'red cause:a' "fix r1" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'at 8 live sessions, the away pace target is 6, starting nothing'
+  assert_output --partial 'at 8 live sessions, the pace target is 6, starting nothing'
   assert_not_called 'wt new'
   # Negative control: one live red fewer opens a slot, and r1 starts on it.
   printf 'game-agent-l1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
@@ -289,12 +288,12 @@ load 'fleet_dispatch_run_floors'
 @test "other sources: past a full Claude pace target, an item routed to another source with room starts; a Claude-only one waits" {
   route_ready
   acct main:ok
-  export DISPATCH_TARGET_AWAY=6 DISPATCH_RED_FLOOR=0 DISPATCH_PER_PASS=3
+  export ACCT_FLEET_CAP=6 DISPATCH_RED_FLOOR=0 DISPATCH_PER_PASS=3
   fleet_state 8
   # Negative control: no other source has room, so the full target starts nothing and asks model-lane nothing.
   srcs codex:reserve:5
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'at 8 live sessions, the away pace target is 6, starting nothing'
+  assert_output --partial 'at 8 live sessions, the pace target is 6, starting nothing'
   assert_not_called 'agent-codex'
   assert_not_called 'model-lane classify'
   # A Claude-only verdict: claude is refused at the full target, the item stays queued, the pass is NOOP.
@@ -302,7 +301,7 @@ load 'fleet_dispatch_run_floors'
   LANE=haiku run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial '1 slot(s) free on other sources'
   assert_output --partial 'claude: the Claude pace target is full'
-  assert_output --partial 'at 8 live sessions, the away pace target is 6, starting nothing'
+  assert_output --partial 'at 8 live sessions, the pace target is 6, starting nothing'
   assert_not_called 'agent-codex'
   [ -n "$(qitem queued fix-menu)" ] || fail "a Claude-only item left the queue past a full Claude target"
   assert_equal "$(outcome)" NOOP
@@ -319,7 +318,7 @@ load 'fleet_dispatch_run_floors'
 @test "other sources: past a full Claude pace target, a canary pinned to another source with room starts there" {
   route_ready
   acct main:ok
-  export DISPATCH_TARGET_AWAY=6 DISPATCH_RED_FLOOR=0 DISPATCH_PER_PASS=3
+  export ACCT_FLEET_CAP=6 DISPATCH_RED_FLOOR=0 DISPATCH_PER_PASS=3
   fleet_state 8
   agent-queue move fix-menu done --status ok >/dev/null   # route_ready's claude item would only wait
   agent-queue add --project game --slug ca-cx --agent codex --priority high --from canary --tags canary "check(canary): a 2026w47" >/dev/null
@@ -327,7 +326,7 @@ load 'fleet_dispatch_run_floors'
   # Negative control: codex has no room, so the canary waits like any item.
   srcs codex:reserve:5
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'at 8 live sessions, the away pace target is 6, starting nothing'
+  assert_output --partial 'at 8 live sessions, the pace target is 6, starting nothing'
   assert_not_called 'agent-codex'
   [ -n "$(qitem queued ca-cx)" ] || fail "the canary left the queue with no source room"
   srcs codex:ok:5

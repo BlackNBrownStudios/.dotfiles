@@ -17,9 +17,6 @@ use serde_json::{json, Value};
 use crate::config::{self, Profile};
 use crate::projects;
 
-/// The most entries any one list carries: a page, not a dump.
-const CAP: usize = 60;
-
 /// How many lines of the CHANGELOG the page carries.
 const CHANGELOG_LINES: usize = 24;
 
@@ -48,6 +45,19 @@ fn day_of(path: &Path) -> String {
         .and_then(|d| chrono::DateTime::from_timestamp(i64::try_from(d.as_secs()).ok()?, 0))
         .map(|t| t.with_timezone(&chrono::Local).date_naive().to_string())
         .unwrap_or_default()
+}
+
+/// How much of a file a heading search reads: a list is every file, so none is read whole.
+const HEAD_BYTES: u64 = 8192; // mechanism: a read bound for a heading search, no operator choice
+
+/// The first `HEAD_BYTES` of a file as text, empty when it cannot be read.
+fn head_text(path: &Path) -> String {
+    use std::io::Read;
+    let mut buf = Vec::new();
+    if let Ok(f) = fs::File::open(path) {
+        let _ = f.take(HEAD_BYTES).read_to_end(&mut buf);
+    }
+    String::from_utf8_lossy(&buf).into_owned()
 }
 
 /// A markdown file's first `# ` heading, else its stem.
@@ -96,9 +106,8 @@ fn docs(root: &Path, base: &Path, newest: bool) -> Vec<Doc> {
     }
     files
         .into_iter()
-        .take(CAP)
         .map(|f| {
-            let text = fs::read_to_string(&f).unwrap_or_default();
+            let text = head_text(&f);
             Doc {
                 path: f.strip_prefix(base).unwrap_or(&f).display().to_string(),
                 title: heading(&f, &text),
@@ -175,7 +184,6 @@ pub(crate) fn knowledge_naming(p: &Profile, name: &str) -> Vec<Note> {
         found.extend(notes_naming(&other, name));
     }
     by_reason(&mut found);
-    found.truncate(CAP);
     found
 }
 
@@ -246,10 +254,9 @@ fn agent_part(name: &str) -> Value {
         }
         files
             .into_iter()
-            .take(CAP)
             .map(|f| {
                 let text = if f.extension().and_then(|x| x.to_str()) == Some("md") {
-                    fs::read_to_string(&f).unwrap_or_default()
+                    head_text(&f)
                 } else {
                     String::new()
                 };
@@ -323,7 +330,7 @@ fn lab_part(dir: &Path) -> Value {
         .map(|f| dir.join(f))
         .filter(|f| f.is_file())
         .map(|f| {
-            let text = fs::read_to_string(&f).unwrap_or_default();
+            let text = head_text(&f);
             Doc {
                 path: f.strip_prefix(dir).unwrap_or(&f).display().to_string(),
                 title: heading(&f, &text),
@@ -432,6 +439,25 @@ mod tests {
             .map(|d| (d.path.as_str(), d.title.as_str()))
             .collect();
         assert_eq!(seen, [("docs/a.md", "Alpha doc"), ("docs/b.md", "b")]);
+    }
+
+    #[test]
+    fn docs_past_sixty_files_are_all_listed() {
+        let t = scratch("many");
+        fs::create_dir_all(t.join("docs")).unwrap();
+        for i in 0..70 {
+            fs::write(t.join(format!("docs/a{i:02}.md")), format!("# Doc {i}")).unwrap();
+        }
+        fs::write(
+            t.join("docs/usage-cleanup-p8-allowance.md"),
+            "# Late report",
+        )
+        .unwrap();
+        let got = docs(&t.join("docs"), &t, false);
+        assert_eq!(got.len(), 71);
+        assert!(got
+            .iter()
+            .any(|d| d.path == "docs/usage-cleanup-p8-allowance.md" && d.title == "Late report"));
     }
 
     #[test]

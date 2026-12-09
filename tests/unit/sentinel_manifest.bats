@@ -388,7 +388,7 @@ what: >-
   dotfiles-drift reports nothing: no repo behind origin/main, no mirror adrift.
 why: >-
   A merged file goes live only when the tree is on that commit AND stow has run.
-where: ~/.dotfiles and the ~/.dotfiles-private overlay, on this workstation
+where: ~/.dotfiles and the ~/.dotfiles-private overlay, on the machine that runs the check
 action: >-
   Run `dotfiles-drift` for the itemised report; it prints the remedy per finding.
 system: [deploy, tests]
@@ -956,4 +956,31 @@ watch_cmd() {
   run "$SM" runs-here "$BATS_TEST_TMPDIR/none"
   assert_failure 3
   assert_output --partial 'unreadable'
+}
+
+# -- --strict: `where:` names no machine the check runs on (ar-7985) ----------------
+# 23 live watches said "this workstation" or "razer-laptop" while the lease ran them elsewhere, so the text
+# named a machine that did not hold the state it described.
+
+@test "--strict refuses a where that names a machine the check can run on, and plain validate does not" {
+  local text
+  for text in 'this workstation' 'on the Workstation' 'razer-laptop now' 'razer' 'cachyos-x8664-main' 'localhost (the box)' 'the 7900X'; do
+    legible; without where
+    printf 'where: %s\n' "$text" >> "$M"
+    run "$SM" validate --strict "$M"
+    assert_failure
+    assert_output --partial "a machine the check can run on"
+    run "$SM" validate "$M"
+    assert_success
+  done
+}
+
+@test "--strict allows a where that names a machine as the thing watched or only contains a host word" {
+  local text
+  for text in 'mac-mini over ssh, launchctl' 'asus-laptop forgejo-restore-drill.timer' 'the machine that runs the check' 'the tools lease holder (lease: tools)' 'workstations-inc.example.invalid' 'razer-blade.example.invalid'; do
+    legible; without where
+    printf 'where: "%s"\n' "$text" >> "$M"
+    run "$SM" validate --strict "$M"
+    assert_success
+  done
 }

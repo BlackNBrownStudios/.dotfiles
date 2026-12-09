@@ -1,5 +1,6 @@
 //! The JSON the queue's logs hold, read and written without a dependency (CI builds offline).
-//! `parse` takes one value, as jq's `fromjson` does; `quote` writes a string as `jq -c` would.
+//! `parse` takes one value, as jq's `fromjson` does; `stream` reads every value in a text, as
+//! jq's `inputs` does; `quote` writes a string as `jq -c` would.
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
@@ -64,9 +65,134 @@ impl Value {
     }
 }
 
-/// A number as jq prints it: whole numbers without a fraction.
+impl Value {
+    /// jq's truth: everything but `null` and `false`.
+    pub fn truthy(&self) -> bool {
+        !matches!(self, Value::Null | Value::Bool(false))
+    }
+
+    /// `.key` as jq reads it on an object: the last value a repeated key has, `null` for a
+    /// missing key or a non-object.
+    pub fn at(&self, key: &str) -> &Value {
+        match self {
+            Value::Obj(kv) => kv
+                .iter()
+                .rev()
+                .find(|(k, _)| k == key)
+                .map_or(&Value::Null, |(_, v)| v),
+            _ => &Value::Null,
+        }
+    }
+
+    /// `a // b` for a key: its value unless that is `null` or `false`.
+    pub fn or<'a>(&'a self, key: &str, alt: &'a Value) -> &'a Value {
+        Some(self.at(key)).filter(|v| v.truthy()).unwrap_or(alt)
+    }
+
+    /// jq's `length`: of an array or object its entries, of a string its codepoints, of a number
+    /// its absolute value, of null 0 (a boolean has none; read as 0).
+    pub fn len(&self) -> f64 {
+        match self {
+            Value::Arr(a) => a.len() as f64,
+            Value::Obj(kv) => kv.len() as f64,
+            Value::Str(s) => s.chars().count() as f64,
+            Value::Num(n) => n.abs(),
+            Value::Null | Value::Bool(_) => 0.0,
+        }
+    }
+
+    /// What `jq` (no `-c`) prints: two-space indent, `"key": value`, an empty array or object
+    /// on one line.
+    pub fn to_pretty(&self) -> String {
+        let mut out = String::new();
+        self.pretty_into(&mut out, 0);
+        out
+    }
+
+    fn pretty_into(&self, out: &mut String, depth: usize) {
+        let pad = |out: &mut String, d: usize| out.extend(std::iter::repeat_n("  ", d));
+        match self {
+            Value::Arr(a) if !a.is_empty() => {
+                out.push_str("[\n");
+                for (i, v) in a.iter().enumerate() {
+                    pad(out, depth + 1);
+                    v.pretty_into(out, depth + 1);
+                    out.push_str(if i + 1 < a.len() { ",\n" } else { "\n" });
+                }
+                pad(out, depth);
+                out.push(']');
+            }
+            Value::Obj(kv) if !kv.is_empty() => {
+                out.push_str("{\n");
+                for (i, (k, v)) in kv.iter().enumerate() {
+                    pad(out, depth + 1);
+                    out.push_str(&quote(k));
+                    out.push_str(": ");
+                    v.pretty_into(out, depth + 1);
+                    out.push_str(if i + 1 < kv.len() { ",\n" } else { "\n" });
+                }
+                pad(out, depth);
+                out.push('}');
+            }
+            v => out.push_str(&v.to_json()),
+        }
+    }
+}
+
+/// jq's order of values: null, false, true, numbers, strings (by bytes), arrays (element by
+/// element), objects (by their sorted keys, then those keys' values).
+pub fn cmp(a: &Value, b: &Value) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let rank = |v: &Value| match v {
+        Value::Null => 0,
+        Value::Bool(false) => 1,
+        Value::Bool(true) => 2,
+        Value::Num(_) => 3,
+        Value::Str(_) => 4,
+        Value::Arr(_) => 5,
+        Value::Obj(_) => 6,
+    };
+    match (a, b) {
+        (Value::Num(x), Value::Num(y)) => x.partial_cmp(y).unwrap_or(Ordering::Equal),
+        (Value::Str(x), Value::Str(y)) => x.as_bytes().cmp(y.as_bytes()),
+        (Value::Arr(x), Value::Arr(y)) => x
+            .iter()
+            .zip(y)
+            .map(|(p, q)| cmp(p, q))
+            .find(|o| o.is_ne())
+            .unwrap_or(x.len().cmp(&y.len())),
+        (Value::Obj(x), Value::Obj(y)) => {
+            fn keys(kv: &[(String, Value)]) -> Vec<&str> {
+                let mut k: Vec<&str> = kv.iter().map(|(k, _)| k.as_str()).collect();
+                k.sort_unstable();
+                k.dedup();
+                k
+            }
+            let (kx, ky) = (keys(x), keys(y));
+            kx.cmp(&ky).then_with(|| {
+                kx.iter()
+                    .map(|k| cmp(a.at(k), b.at(k)))
+                    .find(|o| o.is_ne())
+                    .unwrap_or(Ordering::Equal)
+            })
+        }
+        _ => rank(a).cmp(&rank(b)),
+    }
+}
+
+/// A number as jq prints it: whole numbers without a fraction, an infinity as the largest
+/// double, NaN as null.
 pub fn num(n: f64) -> String {
-    if n.fract() == 0.0 && n.abs() < 1e17 {
+    if n.is_nan() {
+        "null".into()
+    } else if n.is_infinite() {
+        let max = "1.7976931348623157e+308";
+        if n < 0.0 {
+            format!("-{max}")
+        } else {
+            max.into()
+        }
+    } else if n.fract() == 0.0 && n.abs() < 1e17 {
         format!("{}", n as i64)
     } else {
         format!("{n}")
@@ -84,6 +210,8 @@ pub fn quote(s: &str) -> String {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
+            '\u{8}' => out.push_str("\\b"),
+            '\u{c}' => out.push_str("\\f"),
             c if (c as u32) < 0x20 || c == '\u{7f}' => {
                 out.push_str(&format!("\\u{:04x}", c as u32))
             }
@@ -152,6 +280,48 @@ pub fn set_top_key(text: &str, key: &str, raw: &str) -> Option<String> {
         }
     }
     Some(out)
+}
+
+/// Every JSON value in `s`, one after another as jq's `inputs` reads them (any whitespace or none
+/// between), each with the byte range of its text. The first text that is not a value yields
+/// `Err(offset)` and ends the stream.
+pub fn stream(s: &str) -> Stream<'_> {
+    Stream {
+        p: Parser {
+            b: s.as_bytes(),
+            i: 0,
+            depth: 0,
+        },
+        done: false,
+    }
+}
+
+pub struct Stream<'a> {
+    p: Parser<'a>,
+    done: bool,
+}
+
+impl Iterator for Stream<'_> {
+    type Item = Result<(Value, std::ops::Range<usize>), usize>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.done {
+            return None;
+        }
+        self.p.ws();
+        if self.p.i == self.p.b.len() {
+            self.done = true;
+            return None;
+        }
+        let start = self.p.i;
+        Some(match self.p.value() {
+            Some(v) => Ok((v, start..self.p.i)),
+            None => {
+                self.done = true;
+                Err(start)
+            }
+        })
+    }
 }
 
 /// Arrays and objects nested deeper than this are no value: a corrupt line cannot recurse the stack away.
@@ -342,6 +512,14 @@ mod tests {
     }
 
     #[test]
+    fn writes_control_characters_as_jq_does() {
+        assert_eq!(
+            quote("a\u{8}b\u{c}c\u{1}\u{7f}"),
+            r#""a\bb\fc\u0001\u007f""#
+        );
+    }
+
+    #[test]
     fn reads_escapes_and_surrogate_pairs() {
         assert_eq!(
             parse("\"\u{1f600} \\n\""),
@@ -351,6 +529,13 @@ mod tests {
         assert_eq!(quote("a\"\\\n\u{1}"), r#""a\"\\\n\u0001""#);
         assert_eq!(num(4242.0), "4242");
         assert_eq!(num(2.5), "2.5");
+        assert_eq!(
+            num(f64::INFINITY),
+            "1.7976931348623157e+308",
+            "jq prints infinite so"
+        );
+        assert_eq!(num(f64::NEG_INFINITY), "-1.7976931348623157e+308");
+        assert_eq!(num(f64::NAN), "null");
     }
 
     #[test]
@@ -372,6 +557,30 @@ mod tests {
         for bad in ["[1]", "not json", "", "{\"a\":}"] {
             assert_eq!(set_top_key(bad, "k", "true"), None, "{bad:?}");
         }
+    }
+
+    #[test]
+    fn stream_reads_values_as_jq_inputs_does_with_their_text() {
+        let s = "{\"a\":1}\n\n [2, 3]{}\"x\" 4\n";
+        let got: Vec<_> = stream(s).map(|r| r.map(|(_, r)| &s[r])).collect();
+        assert_eq!(
+            got,
+            [
+                Ok("{\"a\":1}"),
+                Ok("[2, 3]"),
+                Ok("{}"),
+                Ok("\"x\""),
+                Ok("4")
+            ]
+        );
+        assert_eq!(stream(" \n").count(), 0);
+        let bad: Vec<_> = stream("1\n{\"a\"\n2").collect();
+        assert_eq!(
+            bad.len(),
+            2,
+            "the stream ends at the first text that is no value"
+        );
+        assert_eq!(bad[1], Err(2));
     }
 
     #[test]

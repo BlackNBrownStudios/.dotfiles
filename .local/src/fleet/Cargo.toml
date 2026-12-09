@@ -9,8 +9,9 @@ build = "build.rs"
 path = "src/lib.rs"
 
 [dependencies]
-# The one parked-session type and account reader (agent-core parked.rs, account.rs).
+# The one Ask type (agent-core asks.rs) and the one project lookup every fleet reader shares.
 agent-core = { path = "../agent-core" }
+project-map = { path = "../project-map" }
 
 [[bin]]
 name = "agent-queue"
@@ -19,3 +20,11 @@ path = "src/bin/agent-queue.rs"
 [[bin]]
 name = "claude-acct"
 path = "src/bin/claude-acct.rs"
+
+[[bin]]
+name = "agent-ask"
+path = "src/bin/agent-ask.rs"
+
+[[bin]]
+name = "fleet-bench"
+path = "src/bin/fleet-bench.rs"

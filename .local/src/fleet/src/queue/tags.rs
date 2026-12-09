@@ -1,5 +1,5 @@
 //! The hold tags of a queue item and the gates of a board row, as pure functions: the board gate a
-//! queue tag becomes and back (`gate_queue_tag`, `gate_board_tag`), and the refusal of a tag the
+//! queue tag becomes and back (`queue_tag`, `gate_board_tag`), and the refusal of a tag the
 //! queue could not read (`check_tags`), so a gate is never silently open or shut. What the ask tags
 //! read of the world comes in through `Asks`, so each rule is tested on strings.
 

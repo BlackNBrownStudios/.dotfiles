@@ -97,7 +97,7 @@ chain_notes() {
     (.blocked // [] | select(. != []) | sort_by(.at) | "next_up_blocked: skipped for a split over 24h ago, oldest first: " + (map("\(.project):\(.id) (\(.rule) \(.at[0:10]))") | few)),
     (.urgent // empty | "stale_urgent_d: oldest is \(.project):\(.id), filed \(.since) (\(.days)d)"),
     (.urgent_boards // [] | select(. != []) | "urgent_per_board: " + (map("\(.project) \(.n)") | few))' 2>/dev/null
-  plans_held_note
+  plans_old_note
   plans_loose 2>/dev/null | jq -rs 'select(length > 0) | "plan_rows_loose: no phase takes " + (map("\(.project):\(.row) (\(.plan | split("/") | last))") | .[0:8] | join(", "))
     + (if length > 8 then ", \(length - 8) more" else "" end)' 2>/dev/null
   prio_defaults | jq -r 'select(.total > 0) | "prio_default: \(.total) open rows with no priority or no #why that the last priority pass missed, by filer: " + ([.origins[] | "\(.origin) \(.n)"] | .[0:8] | join(", "))'
@@ -387,19 +387,20 @@ chain_prio() {
 
 # chain_local <now> -> doctor_fail, estimated_token_share, copy_stock_over and fn_over_cap, read from local files, and dup_pairs, counted now
 chain_local() {
-  local t=$1 dups night
+  local t=$1 dups at
   # a stage-gate FAIL (project-map-doctor 6c, ending `; see: project-stage-check <name>`) is a project short of its declared
   # stage, and the gap rows the nightly project-index files own it; counted, it would hide a new doctor break (ar-6518)
   if [ -r "$BENCH_DOCTOR_LAST" ]; then echo "doctor_fail=$(grep '^FAIL' "$BENCH_DOCTOR_LAST" | grep -vcE '; see: project-stage-check [^ ]+$')"; else echo "doctor_fail=?"; fi
   # older than four tries is an estimator that stopped, not today's share
   echo "estimated_token_share=$(jq -r --argjson oldest "$((t - BENCH_FLEET_COST_EVERY_MIN * 240))" 'if (.as_of_epoch // 0) < $oldest then "?" else .coverage.estimated_token_share // "?" end' "$BENCH_FLEET_COST_FILE" 2>/dev/null || echo '?')"
   if dups=$($BENCH_DUPS_CMD 2>/dev/null | jq -er '.pairs | numbers' 2>/dev/null); then echo "dup_pairs=$dups"; else echo "dup_pairs=?"; fi
-  # the newest night only: a runner that stopped must read ?, never an older night's count as now
-  night=$(ls -d "$BENCH_DOCS_CLEANUP_DIR"/*/ 2>/dev/null | tail -1)
-  if [ -z "$night" ] || [ ! -r "${night}stock.txt" ]; then printf 'copy_stock_over=?\nfn_over_cap=?\n'; return 0; fi
-  echo "copy_stock_over=$(grep -c '^over ' "${night}stock.txt")"
+  # the last night's scan, whichever host held the lease: a scan that could not run removed it, and one older than
+  # BENCH_STOCK_MAX_AGE_H (a runner that stopped, or a night that failed before its scan) reads ?, never as now
+  at=$(sed -n '1s/^# scanned \([0-9][0-9]*\) .*/\1/p' "$BENCH_STOCK_LAST" 2>/dev/null)
+  if [ -z "$at" ] || [ $((t - at)) -gt $((BENCH_STOCK_MAX_AGE_H * 3600)) ]; then printf 'copy_stock_over=?\nfn_over_cap=?\n'; return 0; fi
+  echo "copy_stock_over=$(grep -c '^over ' "$BENCH_STOCK_LAST")"
   # a night from before shape-grow printed the count has no line, so it reads ?, never 0
-  awk -F= '/^[^ =]+_fn_over_cap=[0-9]+$/ { n += $2; seen = 1 } END { print "fn_over_cap=" (seen ? n : "?") }' "${night}stock.txt"
+  awk -F= '/^[^ =]+_fn_over_cap=[0-9]+$/ { n += $2; seen = 1 } END { print "fn_over_cap=" (seen ? n : "?") }' "$BENCH_STOCK_LAST"
 }
 
 # chain_routes -> routes_unresolved
@@ -647,7 +648,7 @@ pipeline_json() {
        | (if $mb.m == null or $mb.b == null or $mb.b <= 0 then null else $mb.m / $mb.b * 100 | round / 100 end) as $score
        | {($kind): $s, wip: $w.n, age_p50_min: ($w.ages // [] | pct(50)), age_p90_min: $p90, oldest_min: ($w.ages // [] | max),
           in_1h: $f.in_1h, out_1h: $f.out_1h, in_24h: $f.in_24h, out_24h: $f.out_24h,
-          dwell_p50_min: $f.dwell_p50_min, dwell_p90_min: $f.dwell_p90_min, bound: $bound,
+          dwell_p50_min: $f.dwell_p50_min, dwell_p90_min: $f.dwell_p90_min, work_min_24h: (if $f.left_work_min_24h == null or $w.ages == null then null else $f.left_work_min_24h + ($w.ages | map([., 1440] | min) | add // 0) end), bound: $bound,
           ratio: (if $bound == null or $bound <= 0 or $p90 == null then null else $p90 / $bound * 100 | round / 100 end),
           measure: $mb.m, measure_bound: $mb.b, score: $score,
           verdict: (if ($s == "dispatch" and $stop != null) or ($s == "intake" and $in.held != null) then "stopped" elif $score == null then "-"
@@ -677,7 +678,7 @@ pipeline_json() {
             else "age p90 \(.measure | mdur)\($of)" end) as $m
          | (.held // (.why | map(select(.reason != "runnable")) | first | if . then "\(.reason) (\(.n))" else null end)) as $y
          | {step: .id, verdict, score, text: "\(.id), \($m)\(if $y then ": \($y)" else "" end).\(if .clears then " \(.clears)." else "" end)"} end),
-       steps: $rows, stages: $stages}' | pipeline_gates "$t"
+       steps: $rows, stages: $stages, lanes: ($r.lanes // null)}' | pipeline_gates "$t"
 }
 
 # pipeline_gates <now> < snapshot -> the snapshot with two counts on its stages, both read from the store that owns
@@ -687,10 +688,7 @@ pipeline_json() {
 # join its row's through the event that names both (item-added, promoted). Each gate gets
 # {gate, held, oldest_min, ended_24h, wait_p50_min, wait_p90_min}: held counts the waits still open, oldest_min is
 # the longest of those, and the percentiles cover the waits that ended in the last 24h. The list is sorted by held,
-# then ended_24h. It is [] when nothing was skipped and null when the chain event log cannot be read. The intake
-# stage gets `cap_today`, today's local counts from `notes ingest cap` (BENCH_INTAKE_CMD, the reader the cap KPIs
-# use): {date, admitted, refused, rows: [{project, admitted, refused}]}, most refused first; null when unreadable.
-# Why: plan i-want-the-cleaneast-flickering-wave P4, which moves the cap counts from Settings to the Flow tab.
+# then ended_24h. It is [] when nothing was skipped and null when the chain event log cannot be read.
 # The promote stage gets `promote_24h`, from its own events over the last 24h: {promoted (events), held, refused
 # (distinct rows: a held row is written again on every pass while the hold is on), last_min, by_board: [{project, n}]
 # (top 4), why_top: [{action, why, n}] (the top 3 held and refused reasons, n in distinct rows), low_water
@@ -700,9 +698,8 @@ pipeline_json() {
 # A note on the row (item-set, tagged, edited) is not a move, so it leaves the wait open.
 PIPELINE_GATE_ENDS="skipped|started|running|item-added|item-claimed|promoted|item-moved|item-cancelled|requeued|unstarted|dropped|done|dup|merged|reaped|settled|rehomed"
 pipeline_gates() {
-  local t=$1 snap gates=null cap=null day promo=null lw holder
+  local t=$1 snap gates=null promo=null lw holder
   snap=$(cat) || return 1
-  day=$(date -d "@$t" +%F)
   [ -r "$BENCH_INGEST" ] && gates=$({ grep -hE "\"action\":\"($PIPELINE_GATE_ENDS)\"" "$BENCH_INGEST" || :; } \
     | jq -nRc --argjson t "$t" "$JQ_LIB"'
       [inputs | fromjson? | objects] | map(select((.id or .item) and (.action != "skipped" or .stage == "dispatch")) | . + {e: (.ts | epoch)} | select(.e != null and .e <= $t)) | sort_by(.e) as $ev
@@ -718,8 +715,6 @@ pipeline_gates() {
         | {gate: $g, held: ($open | length), oldest_min: ($open | max), ended_24h: ($w | length),
            wait_p50_min: ($w | pct(0.5)), wait_p90_min: ($w | pct(0.9))})
       | map(select(.held > 0 or .ended_24h > 0)) | sort_by(-.held, -.ended_24h, .gate)') || gates=null
-  cap=$($BENCH_INTAKE_CMD 2>/dev/null | jq -sce --arg d "$day" '[.[] | objects | select(.date == $d) | {project, admitted, refused}]
-    | sort_by(-.refused, .project) | {date: $d, admitted: (map(.admitted) | add // 0), refused: (map(.refused) | add // 0), rows: .}') || cap=null
   lw=$($BENCH_SETTINGS_CMD get dispatch.LOW_WATER 2>/dev/null | grep -xE '0|[1-9][0-9]*') || lw=null
   holder=$("${FLEET_LEASE:-fleet-lease}" holder 2>/dev/null) || holder=''
   # bounded: $t is an epoch and $lw a count or null
@@ -736,9 +731,9 @@ pipeline_gates() {
            | group_by([.action, .why]) | map({action: .[0].action, why: .[0].why, n: (map(.id) | unique | length)}) | sort_by(-.n, .action, .why) | .[:3]),
          low_water: $lw, holder: (if $h == "" then null else $h end)}') || promo=null
   # bounded: one row per gate, one per project, and the promote block keeps its top 4 boards and top 3 reasons cut to 80 chars
-  jq -c --argjson g "$gates" --argjson c "$cap" --argjson p "$promo" \
+  jq -c --argjson g "$gates" --argjson p "$promo" \
     '([.steps[]? | select(.step == "queued") | .wip][0]) as $q
-     | .stages |= map(if .stage == "dispatch" then . + {gates: $g} elif .stage == "intake" then . + {cap_today: $c}
+     | .stages |= map(if .stage == "dispatch" then . + {gates: $g}
          elif .stage == "promote" then . + {promote_24h: (if $p == null then null else $p + {queued: $q} end)} else . end)' <<<"$snap"
 }
 
@@ -825,24 +820,28 @@ chain_json() {
   kpi_json "$1" "$2" '{}' | jq -c --arg k "${3:-$KPI_CHAIN}" '($k | split(" ")) as $ks | with_entries(select(.key | IN($ks[])))'
 }
 
-# chain_snapshot <now> [<key>...] -> chain_counts, reused from $DIR/chain.<since>.counts when that was counted under
-# CHAIN_SNAPSHOT_MAX_S before <now>, at or after a Sentinel recheck's start (RECHECK_AT, SENTINEL_RECHECK_AT, 0 on a
-# daemon pass), and read a number for each <key>, else counted now and written there. Each chain KPI has its own watch probing
-# one key, and one count takes minutes, so under the lock the first probe of a pass or recheck counts and the rest read
-# it (ar-3966); a recheck reads none from before it, since one counted before a fix went live held its red 55 min (ar-6517).
-# The caller grades the counts (kpi_json), so a thresholds edit holds at once. When a <key> is in CHAIN_FIX_KEYS it reads a
-# file per fix watermark (FIX_SINCE, from SENTINEL_SINCE), since its count honors it; any other keys read the one counted
-# without, since a watermark does not change it (a count per resolved watch held the Sentinel pass lock an hour, ar-7458).
-# `kpi --check` passes every chain key its ERE names (ar-7464). A key it could not read (`<key>=?`) is counted again, never
-# read as clear.
-chain_snapshot() {
-  local t=$1 since=$FIX_SINCE k at counts f fresh
-  shift
-  # a local, so chain_counts below (dynamic scope) counts with the watermark its keys read, and the caller keeps its own
-  local FIX_SINCE=0
-  for k in "$@"; do [[ " $CHAIN_FIX_KEYS " != *" $k "* ]] || FIX_SINCE=$since; done
-  f="$DIR/chain.$FIX_SINCE.counts"
-  command -v flock >/dev/null && mkdir -p "$DIR" || { chain_counts "$t"; return; }
+# chain_fix_counts <now> -> the chain_counts lines that read FIX_SINCE: the links (chain_links), wants_unstamped and
+# reds_unfixed. Their sources are a few reads and a filter, none of the minutes chain_counts spends on lead_time_json,
+# so a watch with its own fix watermark counts only these (chain_snapshot).
+chain_fix_counts() {
+  [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads chain_fix_counts "$@"; return; }
+  local t=$1 PAR PAR_PIDS
+  par_open || return 1
+  par_go links chain_links "$t"
+  par_go queue chain_queue "$t"
+  par_go reds reds_counts "$t"
+  par_wait
+  cat "$PAR/links" "$PAR/queue" "$PAR/reds"
+}
+
+# chain_cached <now> <file> <counter> [<key>...] -> <counter>'s lines, reused from <file> when that was counted under
+# CHAIN_SNAPSHOT_MAX_S before <now>, at or after a Sentinel recheck's start (RECHECK_AT), and read a number for each
+# <key>, else counted now and written there; chain.lock is held across the count, so the first probe counts and the
+# rest read it. A key it could not read (`<key>=?`) is counted again, never read as clear.
+chain_cached() {
+  local t=$1 f=$2 counter=$3 k at counts fresh
+  shift 3
+  command -v flock >/dev/null && mkdir -p "$DIR" || { "$counter" "$t"; return; }
   {
     flock -w "$CHAIN_LOCK_WAIT_S" 8 || return 1
     fresh=0
@@ -852,11 +851,36 @@ chain_snapshot() {
     fi
     if [ "$fresh" = 1 ]; then tail -n +2 "$f"; return 0; fi
     # the count's own sections must not hold the lock: a killed probe would leave them holding it
-    counts=$(chain_counts "$t" 8>&-) || return 1
+    counts=$("$counter" "$t" 8>&-) || return 1
     printf '%s\n%s\n' "$t" "$counts" > "$f.tmp" && mv -f "$f.tmp" "$f"
     find "$DIR" -maxdepth 1 -name 'chain.*.counts' -mmin +120 -delete 2>/dev/null
     printf '%s\n' "$counts"
   } 8>"$DIR/chain.lock"
+}
+
+# chain_snapshot <now> [<key>...] -> chain_counts for those keys. Each chain KPI has its own watch probing one key, and
+# the full count takes minutes, so the first probe of a pass or recheck counts and the rest read it from
+# $DIR/chain.0.counts (ar-3966); a recheck reads none from before it, since one counted before a fix went live held its
+# red 55 min (ar-6517). The caller grades the counts (kpi_json), so a thresholds edit holds at once. The CHAIN_FIX_KEYS
+# keys honor a watch's fix watermark (FIX_SINCE, from SENTINEL_SINCE) and are the only ones that differ by it, so a probe
+# with a watermark reads those from $DIR/chain.<since>.counts, counted by chain_fix_counts alone, and any other key from
+# the one full count: a full count per resolved watch held the Sentinel pass lock an hour (ar-7458, ar-8221).
+# `kpi --check` passes every chain key its ERE names (ar-7464).
+chain_snapshot() {
+  local t=$1 since=$FIX_SINCE k fix=() rest=() over base
+  shift
+  for k in "$@"; do if [[ " $CHAIN_FIX_KEYS " == *" $k "* ]]; then fix+=("$k"); else rest+=("$k"); fi; done
+  # a local, so the counters below (dynamic scope) count with the watermark their keys read, and the caller keeps its own
+  local FIX_SINCE=0
+  if [ "$since" = 0 ] || [ "${#fix[@]}" = 0 ]; then chain_cached "$t" "$DIR/chain.0.counts" chain_counts "$@"; return; fi
+  FIX_SINCE=$since
+  over=$(chain_cached "$t" "$DIR/chain.$since.counts" chain_fix_counts "${fix[@]}") || return 1
+  if [ "${#rest[@]}" = 0 ]; then printf '%s\n' "$over"; return 0; fi
+  FIX_SINCE=0
+  base=$(chain_cached "$t" "$DIR/chain.0.counts" chain_counts "${rest[@]}") || return 1
+  # the watermarked lines of the fix keys win over the full count's; a line of any other key comes from the full count
+  awk -F= -v keys="$CHAIN_FIX_KEYS" 'BEGIN { n = split(keys, a, " "); for (i = 1; i <= n; i++) fix[a[i]] }
+    NR == FNR { if ($1 in fix) { seen[$1]; print }; next } !($1 in seen)' <(printf '%s\n' "$over") <(printf '%s\n' "$base")
 }
 
 # chain [--json|--check] [--kpi <key>] -- the KPI_CHAIN rows of the KPI table, counted now. --check

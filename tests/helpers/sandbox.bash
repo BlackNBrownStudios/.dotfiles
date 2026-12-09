@@ -124,6 +124,9 @@ sandbox_tool_files() {
   # publish there as a side effect, and on the workstation it exists. A test that wants the
   # files makes this directory itself.
   export PROM_TEXTFILE_DIR="$SANDBOX/textfile"
+  # fleet-bench answers kpi, rules and ledger from its last run (kept.sh), while a test changes the fixtures between two
+  # reads: every read runs now, and a test of a kept read turns it on for its own case.
+  export BENCH_KEPT_MAX_S=0
   # fleet-dispatch reads its tuning from DISPATCH_CONF and exits 78 on a missing key, holding no
   # default of its own: every suite runs on the fixture conf, and a test changes a key with dispatch_conf.
   export DISPATCH_CONF="$SANDBOX/fleet-dispatch.conf"
@@ -179,7 +182,7 @@ sandbox_real_tools() {
   export REAL_TMUX REAL_FZF
 }
 
-# sandbox_split_tool <tool> -> the real tool of a split folder (.local/src/<tool>/) in $SANDBOX: the folder copied to
+# sandbox_split_tool <tool> [shared] -> the real tool of a split folder (.local/src/<tool>/) in $SANDBOX: the folder copied to
 # $SANDBOX/src/<tool> and $SANDBOX/bin/<tool> linking to its entry, the layout the repo has, so the entry finds its
 # libs and its sibling tools in $SANDBOX/bin. A copy, never a link into the repo: a test that restubs it must not write through.
 # A tool whose tracked .local/bin link points at a Rust front (.local/src/fleet/target/release/<tool>) gets that layout instead:
@@ -192,8 +195,27 @@ sandbox_split_tool() {
   cp -r "$REPO_ROOT/.local/src/$1" "$SANDBOX/src/$1"
   if [ "$(readlink "$REPO_ROOT/.local/bin/$1" 2>/dev/null)" = "../src/$front" ]; then
     mkdir -p "$SANDBOX/src/${front%/*}"
-    cp "$REPO_ROOT/.local/src/$front" "$SANDBOX/src/$front"
-    ln -sfn "../src/$front" "$SANDBOX/bin/$1"
+    if [ "${2:-}" = shared ] && [ ! -x "$REPO_ROOT/.local/src/$front" ]; then
+      # No built front (a run that is not CI's: the overlay gate and queue-doc.yml run registry suites that never call
+      # the tool). Setup must not need the build, a call of it must: the launcher fails loud, never falls back to the bash.
+      rm -f "$SANDBOX/bin/$1"
+      printf '#!/bin/sh\necho "%s: the Rust front is not built (cargo build --release -p fleet, in .local/src/fleet)" >&2\nexit 127\n' "$1" > "$SANDBOX/bin/$1"
+      chmod +x "$SANDBOX/bin/$1"
+    elif [ "${2:-}" = shared ]; then
+      # Every sandboxed test runs this (sandbox_stubs) and a binary is about 1 MB, in a /tmp that is memory and
+      # keeps each test's directory until the run ends (integ 3/6 ran it out at test 542): one copy a run, hard
+      # linked into each sandbox. A hard link shares its inode, so $SANDBOX/bin/<tool> is a launcher of it, not a
+      # link to it: a test that restubs the tool (`cat > $SANDBOX/bin/<tool>`) rewrites the launcher, never the binary.
+      local master="${BATS_RUN_TMPDIR:-$SANDBOX}/front-$1"
+      [ -x "$master" ] || { cp "$REPO_ROOT/.local/src/$front" "$master.$$" && mv -f "$master.$$" "$master"; }   # atomic: parallel jobs share the run dir
+      ln -f "$master" "$SANDBOX/src/$front" 2>/dev/null || cp "$master" "$SANDBOX/src/$front"
+      rm -f "$SANDBOX/bin/$1"
+      printf '#!/bin/sh\nexec "%s/src/%s" "$@"\n' "$SANDBOX" "$front" > "$SANDBOX/bin/$1"
+      chmod +x "$SANDBOX/bin/$1"
+    else
+      cp "$REPO_ROOT/.local/src/$front" "$SANDBOX/src/$front"
+      ln -sfn "../src/$front" "$SANDBOX/bin/$1"
+    fi
   else
     ln -sfn "../src/$1/$1" "$SANDBOX/bin/$1"
   fi
@@ -308,7 +330,7 @@ sandbox_stubs() {
   # The REPO's own bins, on PATH. Not stubs -- the real scripts, which is the point:
   # subjects shell out to `agent-ask` by name, and its whole state lives under $HOME
   # (`ASKS_ROOT="$HOME/.agent/asks"`), which is already sandboxed. There is nothing to fake.
-  # `settings` too: the real notes binary reads `settings get intake.daily_cap` by name, on the fixture
+  # `settings` too: the real notes binary runs `settings get` by name (doctor's urgent bars), on the fixture
   # registry (SETTINGS_REGISTRY above) and the sandbox HOME's overrides.
   #
   # Without this a developer's own `~/.local/bin` supplies `agent-ask` on a laptop and
@@ -324,10 +346,8 @@ sandbox_stubs() {
     cp "$REPO_ROOT/.local/bin/$b" "$SANDBOX/bin/$b"
     chmod +x "$SANDBOX/bin/$b"
   done
-  # agent-ask is a split tool: its libs sit in its folder, so the file here is a one-line launcher of the
-  # real entry (still its own file, so an override written over it cannot reach the repo).
-  printf '#!/bin/sh\nexec "%s/.local/src/agent-ask/agent-ask" "$@"\n' "$REPO_ROOT" > "$SANDBOX/bin/agent-ask"
-  chmod +x "$SANDBOX/bin/agent-ask"
+  # agent-ask is a split tool behind a Rust front: the folder and the built front, as the repo has them.
+  sandbox_split_tool agent-ask shared
 
   # The copies source ../lib/*.sh and the registry resolver relative to themselves, which
   # in a copy is $SANDBOX/lib. Point both at the repo's own.

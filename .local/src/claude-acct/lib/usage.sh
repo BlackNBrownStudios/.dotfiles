@@ -42,13 +42,15 @@ read_remote() {
 }
 
 # sources -> "name US kind US ref US reserve US max_live US parent US alert US priority US run_usd US basis US rpd" per line of the
-# sources file, max_live the computed cap (cap_of) and basis how it was reached. Each cap is the setting
+# sources file, max_live the cap a provider's request limit sets (cap_of, empty when none) and basis how it was reached. Each cap is the setting
 # source.<name>.<opt>: a live override of one (SOURCE_OVERRIDES, `source.<name>.<opt>=<value>` words read
-# once at start) is laid after the line's own tokens, so it wins. A line that cannot be read says so on stderr and is skipped, so a typo
+# once at start) is laid after the line's own tokens, so it wins. alert is on for a source the one setting
+# source.ALERT names (SOURCE_ALERT, read once at start: all, none or a list of names), else off; a name in it
+# that is no source is named on stderr. A line that cannot be read says so on stderr and is skipped, so a typo
 # never becomes a silent row.
 sources() {
     [[ -f "$SRC_CONF" ]] || return 0
-    local name kind ref opts opt reserve max_live parent alert priority rpm run_rpm run_usd rpd basis seen=''
+    local name kind ref opts opt reserve max_live parent alert priority rpm run_rpm run_usd rpd basis seen='' alerts=${SOURCE_ALERT// /}
     while read -r name kind ref opts; do
         [[ -z "$name" || "$name" == \#* ]] && continue
         if [[ ! "$name" =~ ^[A-Za-z0-9_-]+$ || -z "$kind" || -z "$ref" ]]; then
@@ -61,50 +63,57 @@ sources() {
             echo "claude-acct: $SRC_CONF: $name is listed twice; the later line is skipped" >&2; continue
         fi
         seen+=" $name"
-        reserve='' max_live='' parent='' alert='' priority='' rpm='' run_rpm='' run_usd='' rpd=''
+        reserve='' parent='' alert=off priority='' rpm='' run_rpm='' run_usd='' rpd=''
         for opt in ${SOURCE_OVERRIDES:-}; do [[ "$opt" != "source.$name."* ]] || opts+=" ${opt#"source.$name."}"; done
         for opt in $opts; do
             case "$opt" in
                 host=*) ;;   # where the row is read (source_host), not a cap
                 reserve=*) reserve=${opt#reserve=} ;;
-                max_live=*) max_live=${opt#max_live=} ;;
                 rpm=*) rpm=${opt#rpm=} ;;
                 run_rpm=*) run_rpm=${opt#run_rpm=} ;;
                 run_usd=*) run_usd=${opt#run_usd=} ;;
                 rpd=*) rpd=${opt#rpd=} ;;
                 parent=*) parent=${opt#parent=} ;;
-                alert=on|alert=off) alert=${opt#alert=} ;;
                 priority=must|priority=low) priority=${opt#priority=} ;;
                 *) echo "claude-acct: $SRC_CONF: $name: unknown option '$opt'" >&2 ;;
             esac
         done
         [[ -z "$reserve" || "$reserve" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "claude-acct: $SRC_CONF: $name: reserve is not a number" >&2; reserve=''; }
-        [[ -z "$max_live" || "$max_live" =~ ^[0-9]+$ ]] || { echo "claude-acct: $SRC_CONF: $name: max_live is not a whole number" >&2; max_live=''; }
         [[ -z "$rpd" || "$rpd" =~ ^[1-9][0-9]*$ ]] || { echo "claude-acct: $SRC_CONF: $name: rpd is not a whole number over 0" >&2; rpd=''; }
         [[ -z "$rpd" || "$kind" == litellm-* ]] || { echo "claude-acct: $SRC_CONF: $name: rpd caps a gateway route, so a $kind source has none" >&2; rpd=''; }
         [[ -z "$run_usd" || "$run_usd" =~ $NUM_RE && ! "$run_usd" =~ ^0*\.?0*$ ]] || { echo "claude-acct: $SRC_CONF: $name: run_usd is not a number over 0" >&2; run_usd=''; }
-        IFS=$'\t' read -r max_live basis < <(cap_of "$name" "$max_live" "$rpm" "$run_rpm")
+        [[ ",$alerts," != *",all,"* && ",$alerts," != *",$name,"* ]] || alert=on
+        IFS=$'\t' read -r max_live basis < <(cap_of "$name" "$rpm" "$run_rpm")
         printf '%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\n' "$name" "$kind" "${ref/#\~/$HOME}" "$reserve" "$max_live" "$parent" "$alert" "$priority" "$run_usd" "$basis" "$rpd"
     done < "$SRC_CONF"
 }
 
-# cap_of <name> <max_live> <rpm> <run_rpm> -> "max_live TAB basis": the source's live cap, the lower of max_live
-# and rpm / run_rpm rounded down (1 at least: a run that alone draws past the limit still runs, the provider
-# slows it), and the words saying which bound set it; both empty with neither. An rpm without its run_rpm, or
-# one that is not a number over 0, is named on stderr and left out.
+# alert_ready: exit 0 when source.ALERT was read, naming on stderr each name in it that is no source (a
+# typo); exit 1 naming why when unread, so check pace reads unknown instead of a quiet green.
+alert_ready() {
+    [[ -n "$SOURCE_ALERT" ]] || { echo "claude-acct: check pace: source.ALERT is unreadable, so no source can be told over pace" >&2; return 1; }
+    local names name want
+    names=" $(sources | cut -d $'\037' -f1 | tr '\n' ' ')"
+    IFS=, read -ra want <<< "${SOURCE_ALERT// /}"
+    for name in "${want[@]}"; do
+        [[ "$name" == all || "$name" == none || "$names" == *" $name "* ]] || echo "claude-acct: source.ALERT names $name, which is no source in $SRC_CONF" >&2
+    done
+    return 0
+}
+
+# cap_of <name> <rpm> <run_rpm> -> "max_live TAB basis": the live cap a provider's request limit sets, rpm /
+# run_rpm rounded down (1 at least: a run that alone draws past the limit still runs, the provider slows it),
+# and the words saying so; both empty with neither. No hand-set count caps a source: its pace, budget and
+# provider limits do (the human, 2026-12-08, ar-8419). An rpm without its run_rpm, or one that is not a
+# number over 0, is named on stderr and left out.
 cap_of() {
-    local by_rpm=''
-    if [[ -n "$3$4" ]]; then
-        if [[ "$3" =~ $NUM_RE && "$4" =~ $NUM_RE ]] && awk -v a="$3" -v b="$4" 'BEGIN { exit !(a > 0 && b > 0) }'; then
-            by_rpm=$(runs_in "$3" "$4")
-        else
-            echo "claude-acct: $SRC_CONF: $1: rpm and run_rpm are both numbers over 0, or neither is set; the rpm cap is left out" >&2
-        fi
+    [[ -n "$2$3" ]] || { printf '\t\n'; return; }
+    if [[ "$2" =~ $NUM_RE && "$3" =~ $NUM_RE ]] && awk -v a="$2" -v b="$3" 'BEGIN { exit !(a > 0 && b > 0) }'; then
+        printf '%s\t%s rpm over %s a run\n' "$(runs_in "$2" "$3")" "$2" "$3"
+    else
+        echo "claude-acct: $SRC_CONF: $1: rpm and run_rpm are both numbers over 0, or neither is set; the rpm cap is left out" >&2
+        printf '\t\n'
     fi
-    if [[ -n "$by_rpm" ]] && { [[ -z "$2" ]] || (( by_rpm < $2 )); }; then
-        printf '%s\t%s rpm over %s a run\n' "$by_rpm" "$3" "$4"
-    elif [[ -n "$2" ]]; then printf '%s\tmax_live\n' "$2"
-    else printf '\t\n'; fi
 }
 
 # runs_in <total> <per run> -> the whole runs the total carries, 1 at least: the rpm cap (cap_of) and a
@@ -747,7 +756,7 @@ usage_json() {
             # refusal, in this order: unread, capped (window empty, or the plan says its limit is
             # reached), reserve (inside the last of the window), pace (past the line after slack),
             # five_hour (its window inside the reserve), committed (its working sessions already use the
-            # rest of the window, past BURN_OVER_PCT), max_live (as many running items as the source allows); reason is
+            # rest of the window, past BURN_OVER_PCT), max_live (as many running items as the provider request limit carries); reason is
             # the first, or ok. A source whose parent pool is spent also gets `parent`, after reserve
             # (all_json). A dollar budget (paced false) has no pace line and no committed burn. A
             # dispatch floor may lift pace only, so it reads reasons == ["pace"]. over_points is the points past the
@@ -779,7 +788,7 @@ usage_json() {
                     "\($r.over_points | pts) over its weekly pace (\(.week_used | floor)% used, \((.week_gone // 0) | floor)% of its week gone, \($r.slack | pts) of slack)"
                   elif $r.reason == "five_hour" then (if (.five_hour // 0) >= 100 then "its 5h window is spent" else "its 5h window at \(.five_hour | floor)%" end)
                   elif $r.reason == "committed" then "its \(.working) working sessions use the rest of its week before the reset"
-                  elif $r.reason == "max_live" then "its \(.live) live sessions are all it takes (\(if $basis == "" or $basis == "max_live" then "max_live \(.max_live)" else $basis end))"
+                  elif $r.reason == "max_live" then "its \(.live) live sessions are all it takes (\($basis))"
                   else "it has room" end;
             {name: $name, kind: $kind, dir: $dir, email: $email, state: $state,
              paced: $paced, window: $window, reserve: $room_reserve, plan: ($usage.plan // null), reached: ($usage.reached // false),

@@ -162,7 +162,7 @@ stub_pools() {
 @test "negative control: without the cap the outage would count as 180 stalled minutes" {
   rowj 'bucket: "STALLED"' > "$SNAP"; sample_at 0
   rowj 'bucket: "WORKING"' > "$SNAP"; sample_at 10800
-  run bash -c 'source "$1"; BENCH_GAP_CAP_MIN=999 window_stats $2 | jq .stalled_min' _ "$SUBJECT" $((T0 + 10800))
+  run bash -c 'source "$1"; BENCH_GAP_CAP_MIN=999 window_stats $2 | jq .stalled_min' _ "$SUBJECT_SRC" $((T0 + 10800))
   assert_output 180
 }
 
@@ -172,7 +172,7 @@ stub_pools() {
   rowj 'nudged: true' > "$SNAP"; sample_at 1200
   rowj 'nudged: false' > "$SNAP"; sample_at 1800
   rowj 'nudged: true' > "$SNAP"; sample_at 2400
-  run bash -c 'source "$1"; window_stats $2 | jq .nudges' _ "$SUBJECT" $((T0 + 2400))
+  run bash -c 'source "$1"; window_stats $2 | jq .nudges' _ "$SUBJECT_SRC" $((T0 + 2400))
   assert_output 2
 }
 
