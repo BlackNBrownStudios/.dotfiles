@@ -552,3 +552,43 @@ STUB
   assert_success
   ! grep -q gateway_cost_usd "$SANDBOX/sets.log" || fail "a tag with no requests wrote \$0"
 }
+
+@test "a transcript another fleet host wrote is read on that host; one asleep holds its session for the next run; one off the roster stays unread (P2 ar-5419)" {
+  # NEGATIVE CONTROL: before this a workstation session observed on the lease holder had no local copy
+  # of its transcript, so its line read transcript:false with no PRs (1,080 of about 3,960 rows in 48h).
+  mkdir -p "$SANDBOX/w1" "$SANDBOX/w2"
+  cp "$TR/b.jsonl" "$SANDBOX/w1/r.jsonl"; cp "$TR/a.jsonl" "$SANDBOX/w2/s.jsonl"
+  for s in r:w1 s:w2 t:w9; do
+    jq -cn --arg s "${s%:*}" --arg h "${s#*:}" --argjson u "$STOP" \
+      '{session_id: ("sess-" + $s), project: "proj", transcript: ("/on-" + $h + "/" + $s + ".jsonl"), host: $h,
+        title: ("title " + $s), updated: $u, edits: 1, cost_usd: 1, tokens: {total: 100}}'
+  done >> "$SO_SESSIONS/proj/sessions.jsonl"
+  # The host stub runs transcript-reads here, each /on-<host>/ path read from $SANDBOX/<host>/; w2 is asleep
+  # (ssh 255) until $SANDBOX/w2.awake exists; w9 is off the roster, as fleet_host_run says it.
+  cat > "$SANDBOX/bin/host-stub" <<STUB
+#!/usr/bin/env bash
+echo "\$* \${FLEET_SSH_STDIN:-}" >> "$SANDBOX/host.calls"
+[ "\$1" != w9 ] || { echo "fleet-hosts: w9 is not in fleet_workers" >&2; exit 255; }
+[ "\$1" = w1 ] || [ -e "$SANDBOX/\$1.awake" ] || { echo "ssh: connect to host \$1: No route to host" >&2; exit 255; }
+[ "\$2 \$4 \$5" = "timeout agentctl-session-outcomes transcript-reads" ] || exit 9
+sed "s|/on-\$1/|$SANDBOX/\$1/|" | "$SUBJECT" transcript-reads
+STUB
+  chmod +x "$SANDBOX/bin/host-stub"
+  export SO_WORKER_RUN=host-stub
+  run "$SUBJECT" run
+  assert_success
+  grep -qx "w1 timeout 300 agentctl-session-outcomes transcript-reads 1" "$SANDBOX/host.calls"
+  assert_equal "$(field r '[.transcript, ([.prs[].number] | join(","))] | join(" ")')" 'true 11'
+  assert_equal "$(field s .session_id)" null
+  assert_equal "$(field t '[.transcript, (.prs | length)] | join(" ")')" 'false 0'
+  assert_output --partial "w2 transcripts unread (rc 255): ssh: connect to host w2"
+  assert_output --partial "1 session(s) held for the next run"
+  assert_output --partial "1 transcript(s) on w9, a host the roster does not list, unread"
+  assert_equal "$(field a '[.transcript, ([.prs[].number] | join(","))] | join(" ")')" 'true 10'
+  # w2 wakes: its held session is written on the next run, read there.
+  touch "$SANDBOX/w2.awake"
+  run "$SUBJECT" run
+  assert_success
+  assert_equal "$(field s '[.transcript, ([.prs[].number] | join(","))] | join(" ")')" 'true 10'
+  refute_output --partial "transcripts unread"
+}
