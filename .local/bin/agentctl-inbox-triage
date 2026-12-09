@@ -151,6 +151,13 @@ ID_LINE_RE='^(?<id>[a-z][a-z0-9]*-[0-9]+):\s'
 # it is never typed-and-filed with no model, never #requested, and a skip drops it.
 # One pattern for bash (is_session) and jq (`test`): POSIX classes work in both.
 SESSION_RE='(^|[[:space:]])#from/[^[:space:]]'
+# shellcheck source=../lib/board-keys.sh
+. "$LIB/board-keys.sh"   # BOARD_KEY_ERE
+# KEYED_JQ (jq, needs $key = BOARD_KEY_ERE): the line's title, its leading #tags aside, is a key
+# fleet-bench files a red row by. Such a line is no session's follow-up: triage_retire closes the
+# row by that title once its red clears, so it is filed as written, never retitled by the model
+# (ar-8344: check(alert) became check(security) and stayed open after its alert cleared).
+KEYED_JQ='sub("^(#[^[:space:]]+[[:space:]]+)+"; "") | test($key)'
 
 # INBOX_SIMILAR_TOP: how many of the closest open rows an inbox line is shown (`notes ptask similar`).
 : "${INBOX_SIMILAR_TOP:=10}"
@@ -223,7 +230,7 @@ pass() {
   split_waiting || rc=1
   ob="$(notes outbox list --json 2>/dev/null)" || { say "notes outbox list failed"; proof_why "notes outbox list failed"; return 1; }
   # What the record says was left, held or refused, and the neighbours of a left outbox line (held.sh).
-  cap_load; local rec; rec="$(record_seen "${BASH_SOURCE[0]}" "$TRIAGE_LIB"/{ask,route,backlog,sizelink,intake}.sh)"
+  cap_load; local rec; rec="$(record_seen "${BASH_SOURCE[0]}" "$LIB/board-keys.sh" "$TRIAGE_LIB"/{ask,route,backlog,sizelink,intake}.sh)"
   seen="$(jq -ce .seen <<<"$rec")" && near="$(jq -ce .near <<<"$rec")" || { say "the record's seen map did not read"; proof_why "the record's seen map did not read"; return 1; }
   local fresh='select($seen[.from + "\t" + .text] | not)'
   # An outbox line the human was asked about waits for the answer while `asked` is its newest
@@ -274,7 +281,7 @@ pass() {
     joined="$(json_join "$all" "$lines")" && all=$joined || { say "$p: cannot add its inbox to the sweep"; proof_why "$p: cannot add its inbox to the sweep"; rc=1; }
   done < <(jq -r --arg off "$off" '.projects[] | select(.inbox > 0 and (.project as $p | $off | split("\n") | index($p) | not)) | .project' <<<"$board" | sort -u)
   held_waiting "$all" "$rec" || return 1   # counts the cap-held lines the fresh filter drops next (held.sh)
-  all="$(jq -c --slurpfile seen <(printf '%s' "$seen") --arg re "$SESSION_RE" "\$seen[0] as \$seen | [.[] | $fresh | .session = (.text | test(\$re)) | .plan = (.text | test(\"(^|\\\\s)#plan(\\\\s|$)\"; \"i\"))]" <<<"$all")" || { say "cannot mark the sweep's lines"; proof_why "cannot mark the sweep's lines"; return 1; }
+  all="$(jq -c --slurpfile seen <(printf '%s' "$seen") --arg re "$SESSION_RE" --arg key "$BOARD_KEY_ERE" "\$seen[0] as \$seen | [.[] | $fresh | .session = ((.text | test(\$re)) and (.text | $KEYED_JQ | not)) | .plan = (.text | test(\"(^|\\\\s)#plan(\\\\s|$)\"; \"i\"))]" <<<"$all")" || { say "cannot mark the sweep's lines"; proof_why "cannot mark the sweep's lines"; return 1; }
   leave_row_refs "$all" || return 1; all="$ROWREF_REST"   # a line naming a row on a board (lib/rowref.sh)
   # Typed already (the CLI reads the row grammar, so this script holds no copy of it): `file` with no
   # --as files it as written. The model takes a session's follow-up instead (the typed path skips the
