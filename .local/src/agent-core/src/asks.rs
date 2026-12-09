@@ -130,7 +130,9 @@ impl Ask {
     }
 }
 
-fn pipe_fields(s: &str) -> Vec<&str> {
+/// The fields of a `|` list, as bash `IFS='|' read -ra` splits it: none for an empty one, a trailing
+/// `|` adds no empty field, and an empty field inside stays (an option's note keeps its place).
+pub fn pipe_fields(s: &str) -> Vec<&str> {
     if s.is_empty() {
         return Vec::new();
     }
@@ -229,11 +231,16 @@ pub fn named_options(options: &str, text: &str) -> Vec<String> {
 /// `word` occurs in `hay` as a whole word, as `grep -wF` reads it: at some occurrence the
 /// character on each side is not a letter, digit or underscore.
 pub fn word_in(word: &[char], hay: &[char]) -> bool {
+    word_at(word, hay).is_some()
+}
+
+/// The offset in `hay` of the first whole-word occurrence of `word` ([`word_in`]).
+pub fn word_at(word: &[char], hay: &[char]) -> Option<usize> {
     if word.is_empty() || hay.len() < word.len() {
-        return false;
+        return None;
     }
     let word_char = |c: char| c.is_alphanumeric() || c == '_';
-    (0..=hay.len() - word.len()).any(|i| {
+    (0..=hay.len() - word.len()).find(|&i| {
         hay[i..i + word.len()] == *word
             && (i == 0 || !word_char(hay[i - 1]))
             && hay.get(i + word.len()).is_none_or(|c| !word_char(*c))
@@ -445,6 +452,14 @@ mod tests {
         assert!(!w("go", "go_on"));
         assert!(!w("go", "goal 2go"));
         assert!(!w("", "anything"));
+        let at = |w: &str, h: &str| {
+            word_at(
+                &w.chars().collect::<Vec<_>>(),
+                &h.chars().collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(at("go", "ago, then go"), Some(10));
+        assert_eq!(at("go", "ago"), None);
     }
 
     #[test]

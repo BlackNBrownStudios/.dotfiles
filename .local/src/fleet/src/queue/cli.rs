@@ -5,7 +5,7 @@
 //! written); EX_DATAERR one item in two active files; EX_USAGE a call the op does not know;
 //! EX_IOERR a write that failed. A wrapper reads any exit but 1 and EX_TEMPFAIL as fatal.
 
-use super::{admission, admitops, asks, gateops, hold, lock, miss, owners, store, tags};
+use super::{addops, admission, admitops, asks, gateops, hold, lock, miss, owners, store, tags};
 use crate::call::Call;
 use crate::clock;
 use std::fs::File;
@@ -140,7 +140,7 @@ fn busy_named(t: &lock::Taker) -> i32 {
 /// `read` under the shared queue lock, taken and let go here, unless the caller holds one
 /// (`--held`) or there is no queue yet (lock_read's rule). `Err` is the exit for a lock that stayed
 /// busy, its miss written.
-fn read_shared<T>(
+pub(crate) fn read_shared<T>(
     c: &Call,
     dir: &Path,
     read: impl FnOnce() -> T,
@@ -535,7 +535,6 @@ fn own_flags(op: &str) -> &'static [&'static str] {
         "pull-ok" => &["--signals"],
         "owners" => &["--kind", "--value", "--self", "--own-plan", "--held"],
         "overlaps" => &["--self", "--own-plan", "--held"],
-        "plan-phase" => &["--line"],
         "hold-for" | "pr-state" | "hold-pending" | "stack-pr" => &HOLD_WORLD,
         "row-last-done" => &["--row"],
         _ => &[],
@@ -577,12 +576,6 @@ fn queue_op(c: &Call) -> Result<i32, String> {
         "lock-miss" => op_lock_miss(c),
         "owners" => op_owners(c),
         "overlaps" => op_overlaps(c),
-        "plan-phase" => Ok(
-            owners::task_plan_phase(c.need("--line")?).map_or(EX_NO, |(f, n)| {
-                println!("{f}\t{n}");
-                0
-            }),
-        ),
         "row-last-done" => Ok(paths(owners::row_last_done(&dir()?, c.need("--row")?))),
         op => Err(format!("store: no op {op}")),
     }
@@ -618,7 +611,10 @@ pub fn run(args: &[String]) -> i32 {
     };
     let res = Call::parse(args, &SWITCHES).and_then(|c| {
         // An op module checks its own flags.
-        if let Some(r) = gateops::op(&c).or_else(|| admitops::op(&c)) {
+        if let Some(r) = gateops::op(&c)
+            .or_else(|| admitops::op(&c))
+            .or_else(|| addops::op(&c))
+        {
             return r;
         }
         // lock-miss is a user's verb: it says its own usage.
@@ -676,8 +672,6 @@ mod tests {
         );
         assert_eq!(exit(d, &["overlaps", "--held", "ar-1"]), 0);
         assert_eq!(exit(d, &["overlaps", "--held"]), EX_USAGE);
-        assert_eq!(exit(d, &["plan-phase", "--line", "P6 of /p/x.md"]), 0);
-        assert_eq!(exit(d, &["plan-phase", "--line", "fix it"]), EX_NO);
         assert_eq!(exit(d, &["row-last-done", "--row", "ar:ar-1"]), EX_NO);
     }
 
