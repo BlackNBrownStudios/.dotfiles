@@ -966,11 +966,14 @@ STUB
   assert_failure 3
 }
 
-@test "no second copy: the pace numbers and the room rule are written once, in pace.conf and usage_json" {
+@test "no second copy: the pace numbers and the room rule are written once, in pace.conf and the Rust row (usage.rs)" {
   # a literal default beside the conf, or a second pace comparison in the verbs, is a second source
   run grep -nE 'SLACK_PCT:-[0-9]|RESERVE_PCT:-[0-9]|SESSION_RATE:-[0-9]' "$(tool_file claude-acct)"
   assert_failure
-  [[ "$(grep -cE '\$u > \$g \+ \$slack' "$(tool_file claude-acct)")" == 1 ]]
+  # the pace comparison lives once, in the Rust row; no bash file carries it
+  run grep -rnE '\$u > \$g \+ \$slack' "$(dirname "$(tool_file claude-acct)")"
+  assert_failure
+  [[ "$(grep -cE 'used <= gone \+ slack' "$REPO_ROOT/.local/src/fleet/src/acct/usage.rs")" == 1 ]]
   # the plain used-past-gone flag is gone: it called an account over that dispatch still starts on
   run grep -n 'over_pace' "$(tool_file claude-acct)"
   assert_failure

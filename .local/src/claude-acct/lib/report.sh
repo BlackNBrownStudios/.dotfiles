@@ -68,16 +68,16 @@ allowance_text() {
     esac
 }
 
-# fleet_line <usage rows> -> the Claude accounts in one line (FLEET_JQ): live sessions, burn against
+# fleet_line <usage rows> -> the Claude accounts in one line (`store fleet`): live sessions, burn against
 # what the windows can carry, how many sessions that is at the allowance in force, and when the
 # first one is back on pace, at this burn and with every session stopped.
 fleet_line() {
     local j now="${CLAUDE_ACCT_NOW:-$(date +%s)}"
+    j=$(acct_store fleet --now "$now" <<< "$1") || return 0
     # bounded: a number, flag or timestamp
-    j=$(jq -sc --argjson now "$now" "$FLEET_JQ"' fleet($now)
-        | {live, working, working_cost, rate, burn: (.burn // 0), keeps: (.keeps // 0), spare, runs_out, unread,
+    j=$(jq -c '{live, working, working_cost, rate, burn: (.burn // 0), keeps: (.keeps // 0), spare, runs_out, unread,
            burn_at: ([.rows[] | select(.on_pace_burn != null) | {name, t: .on_pace_burn}] | min_by(.t)),
-           idle_at: ([.rows[] | select(.on_pace_idle != null) | {name, t: .on_pace_idle}] | min_by(.t))}' <<< "$1") || return 0
+           idle_at: ([.rows[] | select(.on_pace_idle != null) | {name, t: .on_pace_idle}] | min_by(.t))}' <<< "$j") || return 0
     # bounded: a number, flag or timestamp
     jq -r --argjson now "$now" --arg allow "$(allowance_text)" '
         def at: if .t <= $now then "\(.name) now" else "\(.name) \(.t | strflocaltime("%a %H:%M"))" end;
@@ -107,7 +107,7 @@ fleet_line() {
 # other singletons' textfiles (a fleet worker, with setup tokens only, read every source unread
 # and blanked every Burn row, 2026-11-18), and one that cannot tell leaves it.
 cmd_textfile() {
-    local dir tmp lease=0
+    local dir tmp lease=0 rows fleet
     dir=$(prom_textfile_target "${1:-}") || return 0
     if [[ -z "${1:-}" ]]; then
         # the units' own path (ExecCondition=%h/.local/bin/fleet-lease): a fleet worker's systemd
@@ -117,8 +117,9 @@ cmd_textfile() {
         (( lease == 0 )) || { echo "claude-acct: textfile skipped, fleet-lease cannot tell who holds the lease (exit $lease)" >&2; return 0; }
     fi
     tmp=$(mktemp "$dir/.claude_acct.prom.XXXXXX") || return 1
-    # bounded: a number, flag or timestamp
-    if all_json | jq -rs --argjson now "${CLAUDE_ACCT_NOW:-$(date +%s)}" "$FLEET_JQ"'
+    if rows=$(all_json) && fleet=$(acct_store fleet --now "${CLAUDE_ACCT_NOW:-$(date +%s)}" <<< "$rows") &&
+        # bounded: the fleet pool object, a dozen scalars and the runs_out step
+        jq -rs --argjson fleet "$fleet" '
         # the Anthropic account rides every series as email, so usage history follows the account and
         # not the folder name; a row with no known email (non-Claude kinds, a logged-out dir) has none
         def lbls: "account=\"\(.name)\",kind=\"\(.kind)\"" + (if (.email // "") != "" then ",email=\"\(.email | gsub("\\\\"; "\\\\") | gsub("\""; "\\\"") | gsub("\n"; "\\n"))\"" else "" end);
@@ -146,8 +147,8 @@ cmd_textfile() {
         (rows("claude_account_sustain_points_per_hour"; .sustain)),
         (rows("claude_account_on_pace_idle_timestamp_seconds"; .on_pace_idle)),
         (rows("claude_account_on_pace_burn_timestamp_seconds"; .on_pace_burn)),
-        # the fleet sum (FLEET_JQ); no burn or sustain line when no Claude account was summed
-        (fleet($now) | (.rate // empty | "claude_fleet_session_rate_points_per_hour \(.)"),
+        # the fleet sum (`store fleet`); no burn or sustain line when no Claude account was summed
+        ($fleet | (.rate // empty | "claude_fleet_session_rate_points_per_hour \(.)"),
             "claude_fleet_live_sessions \(.live)",
             (.burn // empty | "claude_fleet_burn_points_per_hour \(.)"),
             (.keeps // empty | "claude_fleet_sustain_points_per_hour \(.)"),
@@ -158,7 +159,7 @@ cmd_textfile() {
             (.runs_out // empty | "claude_fleet_run_out_timestamp_seconds \(.)")),
         (rows("claude_account_cost_24h_usd"; .usd_24h)),
         (rows("claude_account_usd_used"; .usd_used)),
-        (rows("claude_account_usd_budget"; .usd_max))' >> "$tmp" &&
+        (rows("claude_account_usd_budget"; .usd_max))' <<< "$rows" >> "$tmp" &&
         chmod 0644 "$tmp" && mv -f "$tmp" "$dir/claude_acct.prom"; then
         return 0
     fi
@@ -299,7 +300,7 @@ room_source() {
 # prints the same answer for readers: {pick (that account's name, or null), why (the refusal
 # sentence, or null), accounts (every account's name, dir, state, rank, live and room), sources (every
 # row of the sources file, the same fields with its kind: fleet-dispatch routes over them), fleet
-# (FLEET_JQ's keeps, rate, burn, working_cost and spare, and carries: the working Opus sessions the
+# (the fleet sum's keeps, rate, burn, working_cost and spare, and carries: the working Opus sessions the
 # accounts sustain at pace, null unread; spare is fleet-dispatch's pace target)}.
 cmd_room() {
     local all rows json=0 pick pdir pline unread closest cwhy within why=''
@@ -345,10 +346,10 @@ cmd_room() {
     fi
     if (( json )); then
         # bounded: a number, flag or timestamp
-        jq --arg p "$pick" --arg w "$why" --argjson now "${CLAUDE_ACCT_NOW:-$(date +%s)}" "$FLEET_JQ"'{pick: (if $p == "" then null else $p end), why: (if $w == "" then null else $w end),
+        jq --arg p "$pick" --arg w "$why" --argjson fleet "$(acct_store fleet --now "${CLAUDE_ACCT_NOW:-$(date +%s)}" <<< "$all")" '{pick: (if $p == "" then null else $p end), why: (if $w == "" then null else $w end),
             accounts: [.[] | select(.kind == "claude") | {name, dir, state, rank, live, week_used, week_gone, five_hour, room}],
             sources: [.[] | select(.kind != "claude") | {name, kind, state, rank, live, max_live, max_live_basis, alert, week_used, week_gone, room}],
-            fleet: (fleet($now) | {keeps, rate, burn, working_cost, spare, carries: (if .keeps != null and (.rate // 0) > 0 then (.keeps / .rate | floor) else null end)})}' <<< "$all"
+            fleet: ($fleet | {keeps, rate, burn, working_cost, spare, carries: (if .keeps != null and (.rate // 0) > 0 then (.keeps / .rate | floor) else null end)})}' <<< "$all"
     elif [[ -n "$pick" ]]; then
         echo "claude-acct: room on $pline" >&2
         printf '%s\n' "$pdir"
@@ -404,7 +405,7 @@ cmd_check() {
             [[ "$(jq 'any(.state == "unread")' <<< "$rows")" == false ]] ;;
         pace)
             # A source past its line is the room verdict's own words (pace, reserve, capped), never a
-            # second formula. The Claude accounts are one pool (FLEET_JQ): one account past its own
+            # second formula. The Claude accounts are one pool (`store fleet`): one account past its own
             # line trips nothing while the pool lasts to the resets, since a session moves and each
             # reset refills it; the pool running into the reserve before then trips. An unread source
             # cannot be told on pace, so it trips too; a Claude account's unread is check usage's (the
@@ -414,9 +415,12 @@ cmd_check() {
             alert_ready || return 2
             local now="${CLAUDE_ACCT_NOW:-$(date +%s)}"
             # bounded: a number, flag or timestamp
-            rows=$(all_json nospend | jq -sc --argjson now "$now" "$FLEET_JQ"' (fleet($now) | .runs_out) as $out
-                | {pool: $out, rows: [.[] | {name, unread: (.state == "unread" and .kind != "claude"),
-                    over: (if .alert and .kind != "claude" then [(.room.reasons // [])[] | select(. == "pace" or . == "reserve" or . == "capped")] else [] end)}]}')
+            local all pool
+            all=$(all_json nospend)
+            pool=$(acct_store fleet --now "$now" <<< "$all" | jq -c .runs_out)
+            # bounded: the runs_out step, a few scalars or null
+            rows=$(jq -sc --argjson out "${pool:-null}" '{pool: $out, rows: [.[] | {name, unread: (.state == "unread" and .kind != "claude"),
+                    over: (if .alert and .kind != "claude" then [(.room.reasons // [])[] | select(. == "pace" or . == "reserve" or . == "capped")] else [] end)}]}' <<< "$all")
             jq -r '.pool as $out | .rows | (map(select(.unread) | .name)) as $u | (map(select(.over != [])) | map("\(.name) \(.over | join("+"))")) as $o
                 | if length == 0 then "no sources read"
                   elif $u == [] and $o == [] and $out == null then "every source on pace (\(length) sources)"
