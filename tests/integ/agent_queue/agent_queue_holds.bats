@@ -1039,10 +1039,10 @@ nrun() {
   run env CLAUDE_CODE_ENTRYPOINT= "$AQ" add --project level --after base --slug phase "Phase 2 of the plan $SANDBOX/p.md: b"
   assert_success
   assert_equal "$("$AQ" show phase --json | jq -r '"\(.hold // "")|\(.stacked_on)"')" "|base=Org/game#7"
-  # So does fleet-dispatch validate's item, which reviews base's open PR before it lands (ar-1689).
+  # A validate item names no PR to review here (no --pr), so it never stacks on base's: it waits (ar-7583).
   run env AGENT_CALLER_FAKE='{"kind":"dispatch"}' AGENT_QUEUE_START=0 CLAUDE_CODE_ENTRYPOINT= "$AQ" add --project level --slug validate-base --after base --tags validate --from auto:validate "review PR 7"
   assert_success
-  assert_equal "$("$AQ" show validate-base --json | jq -r '"\(.hold // "")|\(.stacked_on)"')" "|base=Org/game#7"
+  assert_equal "$("$AQ" show validate-base --json | jq -r '"\(.hold // "")|\(.stacked_on // "")"')" "after base|"
   # The phase's landing follow-up waits on base too: a landing is no plan phase.
   "$AQ" set phase pr=Org/game#8 >/dev/null
   run env AGENT_QUEUE_ITEM=phase CLAUDE_CODE_ENTRYPOINT= "$AQ" add --project level --priority low --slug l1 "land PR 8"
@@ -1073,4 +1073,25 @@ nrun() {
   # NEGATIVE CONTROL: once the review PR is no longer open, nothing stacks it.
   echo MERGED > "$SANDBOX/pr-7"; rm -rf "$AGENT_QUEUE_PR_CACHE"
   assert_equal "$("$AQ" show validate-base --json | jq -r '"\(.hold // "")|\(.stacked_on // "")"')" "|"
+}
+
+# ar-7583 left a fallback: a validate item whose review PR did not read OPEN stacked on its author's other open PR
+# (stack_pr). ar-6675 had .dotfiles#4130 under review and .dotfiles-private#33 open, so its review was cut in
+# .dotfiles-private; 14 reviews went to the other repo, and two of those trees became 160 MB bundles (2026-12-08).
+@test "a validate item whose review PR is unread or merged waits on its live author, never on the author's other open PR" {
+  story_notes; stack_gh
+  echo OPEN > "$SANDBOX/pr-8"
+  "$AQ" add --project level --slug base --running "a" >/dev/null
+  "$AQ" set base pr=Org/tools#8 >/dev/null
+  # The review PR cannot be read (the gh stub has no state for it): wait, never stack on Org/tools#8.
+  rm -f "$SANDBOX/pr-7"
+  run env AGENT_CALLER_FAKE='{"kind":"dispatch"}' AGENT_QUEUE_START=0 CLAUDE_CODE_ENTRYPOINT= "$AQ" add --project level --slug validate-base --after base --pr Org/game#7 --tags validate --from auto:validate "review PR 7"
+  assert_success
+  assert_equal "$("$AQ" show validate-base --json | jq -r '"\(.hold // "")|\(.stacked_on // "")"')" "after base|"
+  # Merged while its author is still live: the same wait.
+  echo MERGED > "$SANDBOX/pr-7"; rm -rf "$AGENT_QUEUE_PR_CACHE"
+  assert_equal "$("$AQ" show validate-base --json | jq -r '"\(.hold // "")|\(.stacked_on // "")"')" "after base|"
+  # NEGATIVE CONTROL: the review PR open stacks the item on it, not on the author's own.
+  echo OPEN > "$SANDBOX/pr-7"; rm -rf "$AGENT_QUEUE_PR_CACHE"
+  assert_equal "$("$AQ" show validate-base --json | jq -r '"\(.hold // "")|\(.stacked_on // "")"')" "|base=Org/game#7"
 }

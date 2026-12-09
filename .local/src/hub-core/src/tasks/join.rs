@@ -523,7 +523,7 @@ mod tests {
         i.status = Some("failed".into());
         i.plan_label = Some("a-plan P2".into());
         i.cost_usd = Some(1.5);
-        i.pr = Some("Kblack0610/.dotfiles#12, #13".into());
+        i.pr = Some("Kblack0610-lab/.dotfiles#12, #13".into());
         let all_done = all(&Sources {
             feed: &f,
             items: &[i],
@@ -543,7 +543,7 @@ mod tests {
         assert_eq!(r.pr_label.as_deref(), Some(".dotfiles#12 +1"));
         assert_eq!(
             r.pr_url.as_deref(),
-            Some("https://github.com/Kblack0610/.dotfiles/pull/12")
+            Some("https://github.com/Kblack0610-lab/.dotfiles/pull/12")
         );
         let day = r.done_at().expect("a finished item says when");
         assert_eq!(day.len(), "2026-12-03T08:30".len());

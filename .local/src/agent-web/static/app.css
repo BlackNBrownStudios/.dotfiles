@@ -525,6 +525,7 @@ span.warn { color: var(--b-stalled); }
 /* Schedules and Stack (a table given the class by tblPanel): an open row reads at the box's width, however far the table is scrolled. */
 .sched { container-type: inline-size; }
 .sdet { position: sticky; left: 10px; max-width: calc(100cqw - 20px); overflow-wrap: anywhere; }
+.sdet .why { white-space: pre-line; }
 /* An opened Stack flow (stack.js flowHead): its identity and facts as a head, the doc under it at a reading width. */
 .fhead { margin: 2px 0 10px; }
 .ftitle { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
