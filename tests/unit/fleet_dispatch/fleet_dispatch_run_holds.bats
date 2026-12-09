@@ -604,19 +604,22 @@ chain_phase() {
   local push pull check prepush
   ! grep -qx 'store-sync --now' "$NOTES_FIXTURE/calls.log" || fail "the start pushed with a --now sync, which can return before origin has the move"
   # The item reaches origin before the pane opens, so the worker's session reads it from its first command
-  # (ar-8035): a full sync between the start's account link and its wt new (a pass's fill syncs earlier).
+  # (ar-8035): the round's one full sync before its launches, none inside the launch (ar-8363).
+  assert_output --regexp 'start: store push for fix-menu before their panes: [0-9]+s'
   prepush=$(awk -v l="$link" -v w="$wtnew" 'NR > l && NR < w && /^store-sync *$/ { print NR; exit }' "$NOTES_FIXTURE/calls.log")
-  [ -n "$prepush" ] || fail "the start did not push before its pane opened on the worker (link=$link wt=$wtnew)"
-  # The first bare sync after wt new is the start's own push.
+  [ -z "$prepush" ] || fail "the launch ran its own sync between its account link and wt new; the round pushes for it (link=$link wt=$wtnew)"
+  [ -n "$(awk -v l="$link" 'NR < l && /^store-sync *$/' "$NOTES_FIXTURE/calls.log")" ] || fail "no full sync before the launch"
+  # The first bare sync after wt new is the round's push of its starts.
+  assert_output --regexp 'start: store push for fix-menu after their starts: [0-9]+s'
   push=$(awk -v w="$wtnew" 'NR > w && /^store-sync *$/ { print NR; exit }' "$NOTES_FIXTURE/calls.log")
   pull=$(grep -n '^systemd-run --user --wait --quiet --collect store-sync$' "$NOTES_FIXTURE/calls.log" | head -1 | cut -d: -f1)
   check=$(grep -nF "exec env 'agent-queue' 'show' 'fix-menu'" "$NOTES_FIXTURE/calls.log" | head -1 | cut -d: -f1)
   [ -n "$push" ] && [ -n "$pull" ] && [ -n "$check" ] && [ "$wtnew" -lt "$push" ] && [ "$push" -lt "$pull" ] && [ "$pull" -lt "$check" ] ||
     fail "the start was not pushed, pulled on the worker and read back there in that order (wt=$wtnew push=$push pull=$pull check=$check)"
   refute_output --partial 'a close there before its next sync conflicts'
-  # The start says each step's seconds, so a slow start names its slow step; the round's one pull is not one (ar-8066).
-  assert_output --regexp 'start steps for fix-menu: lock [0-9]+s, load [0-9]+s, checks [0-9]+s, brief [0-9]+s, link [0-9]+s, sync [0-9]+s, wt [0-9]+s, record [0-9]+s, events [0-9]+s'
-  refute_output --regexp 'start steps for fix-menu: [a-z0-9, ]*pull'
+  # The start says each step's seconds, so a slow start names its slow step; the round's push and pull are not its steps (ar-8066).
+  assert_output --regexp 'start steps for fix-menu: lock [0-9]+s, load [0-9]+s, checks [0-9]+s, brief [0-9]+s, link [0-9]+s, wt [0-9]+s, record [0-9]+s, events [0-9]+s'
+  refute_output --regexp 'start steps for fix-menu: [a-z0-9, ]*(sync|pull)'
   assert_output --regexp 'start: store pull on razer-laptop for fix-menu: [0-9]+s'
 }
 
