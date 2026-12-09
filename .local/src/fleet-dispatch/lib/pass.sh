@@ -172,8 +172,8 @@ pass_reset() {
 }
 
 # pass_room -- how many sessions a pass may start now. Sets the caller's locals live (this machine's
-# run units), gap (the pace target less every live session) and room (the starts that fit, per-pass cap
-# included); also UNITS_FREE, HOLDER_FREE (own_room). Read after pace_target. Every count in it shares one queue read
+# run units), gap (the pace target less every live session) and room (the starts that fit);
+# also UNITS_FREE, HOLDER_FREE (own_room). Read after pace_target. Every count in it shares one queue read
 # (ACTIVE_SNAP, active_items) and one answer per worker session (SESSION_SNAP, room_sessions): each count read its
 # own, 6 or 7 queue reads of about 0.85 s and an ssh per worker session per count, 10 to 19 s of every kick round
 # (ar-7539). Both are its locals, so no start reads them; a failed queue read leaves each count to read its own.
