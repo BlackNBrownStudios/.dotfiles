@@ -640,6 +640,9 @@ pub struct Glance {
     pub parts: Vec<Part>,
     /// `Infra::feed`: why runner rows may be missing.
     pub feed: Option<String>,
+    /// `Infra::unread`: a GitHub read failed, so `busy` and `queued` are not counts; a one-line
+    /// surface (the waybar) prints this in their place.
+    pub unread: Option<String>,
     /// Jobs running now: the Job kinds rows' `running` summed, so the head and the table agree.
     pub busy: u32,
     /// The first waiting groups (`Ci::queue`, oldest first), with where and about when each
@@ -875,6 +878,7 @@ pub fn glance(infra: &Infra) -> Glance {
     let mut g = Glance {
         level: Level::of(v.get("cc:domain_status/ci").copied()),
         feed: infra.ci_feed(),
+        unread: infra.unread(),
         ..Default::default()
     };
     for s in infra.get("cc") {

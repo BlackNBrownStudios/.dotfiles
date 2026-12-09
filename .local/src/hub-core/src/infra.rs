@@ -58,6 +58,8 @@ pub fn instant_queries() -> Vec<(&'static str, String)> {
         // budget is per user, shared with every gh session, so 0 is the usual reason GitHub
         // stops answering (2026-11-03: repos at 0 from 21:25Z, every job unattributed).
         ("rate_left", "min(github_runner_exporter_rate_remaining)".into()),
+        // When the spent bucket resets (epoch seconds), present only while the exporter backs off.
+        ("rate_reset", "max(github_runner_exporter_rate_reset_timestamp)".into()),
         ("gates", "cc:host_local_gate".into()),
         // Each core's busy share, keyed by host and cpu, so it stays out of `cc` (keyed by host).
         ("cores", "cc:host_core_busy_ratio".into()),
@@ -95,6 +97,7 @@ pub const OPTIONAL: &[&str] = &[
     "bench",
     "exporter_up",
     "rate_left",
+    "rate_reset",
     "cores",
     "job_kind",
     "pools",
@@ -278,6 +281,13 @@ pub fn judge(out: &mut Infra, mut errors: Vec<String>) {
     }
     out.ok = errors.is_empty();
     out.error = (!errors.is_empty()).then(|| errors.join("; "));
+}
+
+/// A GitHub read the CI rows rest on that failed (`Infra::github_gap`).
+enum Gap {
+    Scrape,
+    Rate,
+    Api,
 }
 
 impl Infra {
@@ -531,19 +541,51 @@ impl Infra {
         (named.len() + unnamed) as u32
     }
 
-    /// Why the runner rows may be short, worst first: a missed exporter scrape, GitHub's rate
-    /// limit spent, or GitHub not answering the exporter. Every CI surface says this one line.
-    pub fn feed(&self) -> Option<&'static str> {
+    /// Why GitHub's runner reads are short, worst first: a missed exporter scrape, GitHub's rate
+    /// limit spent, or GitHub not answering the exporter.
+    fn github_gap(&self) -> Option<Gap> {
         let one = |q: &str| self.get(q).first().and_then(|s| s.value);
         if one("exporter_up") != Some(1.0) {
-            Some("runner exporter missed its last scrape: runner rows may be missing")
+            Some(Gap::Scrape)
         } else if one("rate_left") == Some(0.0) {
-            Some("GitHub rate limit spent: runner jobs and history unread until it resets")
+            Some(Gap::Rate)
         } else if one("api") != Some(1.0) {
-            Some("GitHub not answering the exporter: runner rows may be missing")
+            Some(Gap::Api)
         } else {
             None
         }
+    }
+
+    /// ` until 16:35`, local time, from the exporter's reset stamp; empty with none.
+    fn until(&self) -> String {
+        let t = self.get("rate_reset").first().and_then(|s| s.value);
+        t.and_then(|t| chrono::DateTime::from_timestamp(t as i64, 0))
+            .map(|d| format!(" until {}", d.with_timezone(&chrono::Local).format("%H:%M")))
+            .unwrap_or_default()
+    }
+
+    /// Why the runner rows may be short (`github_gap`). Every CI surface says this one line.
+    pub fn feed(&self) -> Option<String> {
+        Some(match self.github_gap()? {
+            Gap::Scrape => {
+                "runner exporter missed its last scrape: runner rows may be missing".into()
+            }
+            Gap::Rate => format!(
+                "GitHub rate limit spent{}: runner jobs and history unread until it resets",
+                self.until()
+            ),
+            Gap::Api => "GitHub not answering the exporter: runner rows may be missing".into(),
+        })
+    }
+
+    /// `github_gap` in the few words a one-line surface (the waybar) prints in place of its job
+    /// counts, which rest on GitHub's reads: never a 0 for a read that failed (2026-12-09).
+    pub fn unread(&self) -> Option<String> {
+        Some(match self.github_gap()? {
+            Gap::Scrape => "feed stale".into(),
+            Gap::Rate => format!("GitHub rate-limited{}", self.until()),
+            Gap::Api => "GitHub down".into(),
+        })
     }
 
     /// Why the CI job pods are unread, when `job_pods` or `job_requests` failed: every machine
@@ -560,7 +602,7 @@ impl Infra {
     /// The CI surfaces' one feed line: a failed pod read first, since it makes every machine row
     /// wrong, then `feed`, both when both hold.
     pub fn ci_feed(&self) -> Option<String> {
-        let why: Vec<String> = [self.pods_unread(), self.feed().map(String::from)]
+        let why: Vec<String> = [self.pods_unread(), self.feed()]
             .into_iter()
             .flatten()
             .collect();
@@ -768,15 +810,28 @@ mod tests {
         let mut i = Infra::default();
         let one = |n: &str, v: f64| vec![cc(n, ("job", "x"), v)];
         assert_eq!(
-            i.feed(),
+            i.feed().as_deref(),
             Some("runner exporter missed its last scrape: runner rows may be missing")
         );
+        assert_eq!(i.unread().as_deref(), Some("feed stale"));
         i.instant.insert("exporter_up", one("up", 1.0));
         i.instant.insert("rate_left", one("rate", 0.0));
-        assert!(i.feed().unwrap().starts_with("GitHub rate limit spent"));
+        assert!(i.feed().unwrap().starts_with("GitHub rate limit spent: "));
+        assert_eq!(i.unread().as_deref(), Some("GitHub rate-limited"));
+        i.instant
+            .insert("rate_reset", one("reset", 1_765_240_539.0));
+        assert!(i
+            .feed()
+            .unwrap()
+            .starts_with("GitHub rate limit spent until "));
+        assert!(i
+            .unread()
+            .unwrap()
+            .starts_with("GitHub rate-limited until "));
         i.instant.insert("rate_left", one("rate", 40.0));
         i.instant.insert("api", one("api", 1.0));
         assert_eq!(i.feed(), None);
+        assert_eq!(i.unread(), None);
     }
 
     #[test]
@@ -799,6 +854,7 @@ mod tests {
                 "bench",
                 "exporter_up",
                 "rate_left",
+                "rate_reset",
                 "cores",
                 "job_kind",
                 "pools",
