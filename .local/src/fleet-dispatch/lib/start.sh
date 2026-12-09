@@ -45,12 +45,12 @@ worker_pull() {
 # session read it over ssh (other-bugs-literaly-worst-fuzzy-p1..p3, 2026-12-06, ar-8338). The start's push sync
 # has put the plan on origin by now, so a plan missing there is pulled by the worker's store sync, the same call
 # worker_store_pull makes, and one still missing after it refuses the start: the item stays queued and the next pass
-# tries again. Only a plan under this machine's ~/.agent/plans that exists here is checked, by its $HOME-relative path
+# tries again. Only a plan under this machine's plans store (store_dir plans) that exists here is checked, by its $HOME-relative path
 # (the worker's user and home differ): the store carries nothing else, so a plan elsewhere could never arrive. A worker ssh cannot reach (255) is no verdict: wt new says so next.
 worker_plan_ready() {
   local host=$1 plan rel rc prc=0 how='after its store sync'
   plan=$(jq -r '.plan // empty' <<<"$2")
-  [ -n "$plan" ] && [ -f "$plan" ] && [[ "$plan" == "$HOME"/.agent/plans/* ]] || return 0
+  [ -n "$plan" ] && [ -f "$plan" ] && [[ "$plan" == "$(store_dir plans)"/* && "$plan" == "$HOME"/* ]] || return 0
   rel=${plan#"$HOME"/}
   fleet_host_run "$host" bash -c 'test -f "$HOME/$1"' bash "$rel"; rc=$?
   [ "$rc" -ne 1 ] || {
