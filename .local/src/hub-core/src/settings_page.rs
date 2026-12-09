@@ -44,7 +44,7 @@ pub const SECTIONS: &[(&str, &str, &[&str])] = &[
     ("locked", "Locked", &["locked"]),
 ];
 
-/// The registry groups Flow's intake link draws (the daily cap and the admission window). agent-web
+/// The registry groups Flow's intake link draws (the intake and queue settings). agent-web
 /// and hub-tui both read it from `Group::inner`.
 pub const INTAKE_GROUPS: &[&str] = &["intake", "queue"];
 
@@ -639,8 +639,7 @@ pub fn end_item(runner: &dyn Runner, e: &crate::settings::End) -> Result<Item, S
     fresh_item(runner, &group, &e.key)
 }
 
-/// Read the registry and the projects, and word the page. Today's intake cap counts are on Flow's
-/// intake link (`pipeline::CapToday`), not here: Settings keeps the controls.
+/// Read the registry and the projects, and word the page.
 pub fn read(runner: &dyn Runner) -> Page {
     let mut p = page(crate::settings::read(runner));
     p.projects = projects_group(crate::projects::stats(runner));
