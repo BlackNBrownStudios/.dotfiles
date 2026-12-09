@@ -84,7 +84,7 @@ trainee_kind_ok() {
 # a shell or bats file outside any cargo or npm tree; a directory, every file under it. A bare word the repo
 # does not track (a jq .field, a runtime state.json) is no file the row names, so it is skipped, and so is
 # one slash with no dot (and/or, /wind-down, ar-60/#3320); an untracked path with a dot or a second slash
-# (scripts/gone.sh, ~/.agent/dispatch/log.md) is refused (ar-5747).
+# (scripts/gone.sh, ~/.agent/dispatch/verdicts.jsonl) is refused (ar-5747).
 # A row that names no file passes: the lane sandbox (sandbox/gateway.json,
 # agy.json) denies every read outside the worktree, so the work stays in the repo whatever the row
 # says, and cmd_trainee_review checks the files the diff touched (trainee_diff_why). Until 2026-11-23
@@ -295,7 +295,7 @@ trainee_waiting() {
 trainee_fetch() {
   local host slug tmp
   IFS=$'\t' read -r host slug < <(jq -r '[.host // "", .slug] | @tsv' <<<"$1")
-  [ -n "$host" ] || return 1
+  [ -n "$host" ] && [ "$host" != "${FLEET_HOST:-}" ] || return 1
   mkdir -p "$TRAINEE_DIR" || return 1
   tmp="$TRAINEE_DIR/$slug.fetch.$$"
   fleet_host_run "$host" fleet-dispatch trainee-patch "$slug" >"$tmp" 2>/dev/null && [ -s "$tmp" ] &&
@@ -614,7 +614,7 @@ trainee_rows() {
     --slurpfile v <(latest_verdicts) --slurpfile b "$d/board" "$RANK_JQ$ROW_JQ"'
     ($v | map({key: ([.project, .lane, .key] | tostring), value: .}) | from_entries) as $by
     | ($b[0].rows // [] | map(select(.id != null) | {key: ([.project, .lane, .id] | tostring), value: ((.details // []) | join("\n"))}) | from_entries) as $briefs
-    | map(select(.lane == "agent" and (triage_queued | not)) | . as $c | $by[[.project, .lane, .key] | tostring] as $d
+    | map(select((.owner // .lane) == "agent" and (triage_queued | not)) | . as $c | $by[[.project, .lane, .key] | tostring] as $d
       | select($d == null or ($d.verdict != "failed" and ($c.gated == true or $d.verdict != "skip"
           or (($d | usable($prules)) and ($d | holds($c))) == false)))
       | . + {area: row_area($d; $games), brief: ($briefs[[.project, .lane, .key] | tostring] // "")}

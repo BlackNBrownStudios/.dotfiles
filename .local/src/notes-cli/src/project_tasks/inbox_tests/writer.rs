@@ -1,4 +1,4 @@
-//! Who files directly (the person, the intake runners, an ingest-bypass red) and who waits in the
+//! Who files directly (the person, the intake runners) and who waits in the
 //! outbox (every other automated writer, the human's own claude session included), and the keyed
 //! outbox dedupe.
 
@@ -145,39 +145,17 @@ fn a_plan_phase_takes_one_path_from_any_session_and_passes_the_gate_by_its_origi
 }
 
 #[test]
-fn a_watch_red_from_fleet_benchs_own_shell_bypasses_ingest_and_nothing_else_does() {
+fn a_watch_red_from_fleet_benchs_own_shell_waits_in_the_outbox_and_is_capped_like_any_row() {
+    // The ingest bypass went in ar-8168: the red that says intake is stuck has no door of its own.
     let s = |v: &str| Some(v.to_string());
-    let from = |runner: &str, item, session, key: &str| {
-        Writer::of(item, session, s(runner), None, &[], false).keyed(s(key))
-    };
-    let keyed = |item, session, key: &str| from("fleet-bench", item, session, key);
-    for (key, watch) in [
-        ("check(watch): intake-stuck tripped since", "intake-stuck"),
-        (
-            "check(watch): chain-chain_inbox_drift",
-            "chain-chain_inbox_drift",
-        ),
+    for key in [
+        "check(watch): intake-stuck tripped since",
+        "check(watch): chain-chain_inbox_drift",
+        "check(watch): fleet-liveness tripped since",
     ] {
-        let red = keyed(None, None, key);
-        assert_eq!(red.bypass().as_deref(), Some(watch));
-        // Uncapped: a full or paused board must not hold the red that says intake is broken.
-        assert!(!red.inboxes() && !red.capped(), "{key}");
-        assert_eq!(red.added_why(), Some(format!("ingest-bypass:{watch}")));
-    }
-    // NEGATIVE CONTROLS: the key from another runner, a queue item or a session that inherited
-    // the runner name, a watch off the list, a longer watch name, and no key at all all wait in
-    // the outbox.
-    let red = "check(watch): intake-stuck tripped since";
-    for w in [
-        from("research-pick", None, None, red),
-        keyed(s("q1"), None, red),
-        keyed(None, s("c1"), red),
-        keyed(None, None, "check(watch): fleet-liveness tripped since"),
-        keyed(None, None, "check(watch): intake-stuck-extra tripped since"),
-        Writer::of(None, None, s("fleet-bench"), None, &[], false),
-    ] {
-        assert!(w.bypass().is_none() && w.inboxes(), "{:?}", w.key);
-        assert!(w.added_why().is_none());
+        let red = Writer::of(None, None, s("fleet-bench"), None, &[], false).keyed(s(key));
+        assert!(red.inboxes() && red.capped(), "{key}");
+        assert!(red.added_why().is_none(), "{key}");
     }
 }
 
@@ -191,10 +169,10 @@ fn a_claude_with_no_session_id_under_a_runner_never_takes_the_runners_name() {
     };
     let w = derived(&headless, Some("fleet-bench")).keyed(red.clone());
     assert_eq!(w.name.as_deref(), Some("agentctl@fleet-triage.service"));
-    assert!(w.bypass().is_none() && w.inboxes());
-    // NEGATIVE CONTROL: the runner's own shell is fleet-bench and its red bypasses.
+    assert!(w.inboxes());
+    // NEGATIVE CONTROL: the runner's own shell takes the runner's name.
     let w = derived(&shell, Some("fleet-bench")).keyed(red);
-    assert!(w.bypass().is_some() && !w.inboxes());
+    assert_eq!(w.name.as_deref(), Some("fleet-bench"));
 }
 
 #[test]
@@ -275,6 +253,29 @@ fn a_key_dropped_more_than_a_week_ago_is_proposed_again() {
     assert!(proposed_earlier(&v.p, "scratch", key).unwrap());
     // NEGATIVE CONTROL: a key the dropped one only starts with is another watch's.
     assert!(!proposed_earlier(&v.p, "scratch", "check(watch): bench").unwrap());
+}
+
+/// A page edit's `dropped` is no triage verdict, so it does not hold a key; a line a sweep left
+/// waiting in the project's Inbox (`moved`) does, as its old `dropped` did.
+#[test]
+fn a_page_edit_holds_no_key_and_an_inboxed_line_does() {
+    let v = vault("keyed-put-inboxed", "", "");
+    let key = "check(watch): bench-stale tripped since";
+    let line = format!("#from/x {key} 2026-12-01");
+    let mut edited = crate::ingest::Event::new("dropped", "outbox", "", &line);
+    edited.why = Some(crate::outbox::PUT_WHY.into());
+    crate::ingest::record(&v.p, &edited);
+    assert!(!proposed_earlier(&v.p, "scratch", key).unwrap());
+    let mut moved = crate::ingest::Event::new("moved", "outbox", "scratch", &line);
+    moved.why = Some(crate::outbox::INBOXED_WHY.into());
+    crate::ingest::record(&v.p, &moved);
+    assert!(proposed_earlier(&v.p, "scratch", key).unwrap());
+    // NEGATIVE CONTROL: a triage move of the line (`#p: tag`) is not a turn-away.
+    let v = vault("keyed-put-moved", "", "");
+    let mut plain = moved.clone();
+    plain.why = Some("#p: tag".into());
+    crate::ingest::record(&v.p, &plain);
+    assert!(!proposed_earlier(&v.p, "scratch", key).unwrap());
 }
 
 #[test]

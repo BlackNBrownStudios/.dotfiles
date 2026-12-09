@@ -226,7 +226,7 @@ STUB
 }
 
 @test "an intake gate refusal (exit 6 that is not the cap) is a NOOP night naming the gate, no held streak (ar-5131)" {
-  GATE_REFUSAL="agent-runtime takes a session's row only as an evidenced fault, source-of-truth work, a plan phase or the person's ask" ADD_RC=6 run "$BIN/agentctl-docs-cleanup"
+  GATE_REFUSAL="agent-runtime takes a session's row only as an evidenced fault at urgent or high (critical work), a plan phase or the person's ask" ADD_RC=6 run "$BIN/agentctl-docs-cleanup"
   assert_success
   assert_output --partial "docs-cleanup-pass-docs refused by the board's intake gate, not filed"
   run tail -n 1 "$BATS_TEST_TMPDIR/verdicts"

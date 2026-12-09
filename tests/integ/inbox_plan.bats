@@ -13,7 +13,7 @@ setup() {
   agent_conf_seed
   [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"
   ln -sf "$NOTES_BIN" "$SANDBOX/bin/notes"
-  ln -sf "$REPO_ROOT/.local/bin/agent-hold" "$SANDBOX/bin/agent-hold"   # the real notes runs `agent-hold check intake` by name, on the sandbox HOME
+  ln -sf "$REPO_ROOT/.local/bin/agent-hold" "$SANDBOX/bin/agent-hold"   # the tools this drives ask `agent-hold` by name (stage and runners holds), on the sandbox HOME; notes reads none
   PLAN="$REPO_ROOT/.local/bin/agentctl-inbox-plan"
   PROJ="$HOME/.notes/lab/projects/current"
   SHEET="$PROJ/scratch/README.md"
@@ -110,6 +110,20 @@ planned_id() { record | jq -r 'select(.action == "planned") | .id' | tail -n 1; 
   assert_output --regexp 'fix\(ui\): the menu lags .*#pts/3'
 }
 
+@test "a session's critical line keeps its #why/ on the row the model wrote without it, so the gate files it (negative control: the row's own reason stays)" {
+  sheet '' '- #agent #from/abcdef01 the menu crashes on resume #why/runtime-fault #high\n- #agent #from/abcdef01 the menu flickers #why/runtime-fault #high\n'
+  leave 'menu crashes' agent
+  leave 'menu flickers' agent
+  answers '{"row": "fix(ui): the menu survives resume #high", "goal": "no crash", "approach": ["guard"], "checks": ["resume 20 times"], "size": "s", "split": []}' \
+    '{"row": "fix(ui): the menu draws once #high #why/red-main", "goal": "no flicker", "approach": ["one draw"], "checks": ["60 fps"], "size": "s", "split": []}'
+  run "$PLAN"
+  assert_success
+  assert_output --partial 'planned 2'
+  run notes ptask scratch --agent list
+  assert_output --partial 'fix(ui): the menu survives resume #why/runtime-fault #size/s #owner/agent'
+  assert_output --partial 'fix(ui): the menu draws once #why/red-main #size/s #owner/agent'
+}
+
 @test "a planned line whose row twins an open row joins it and is not filed twice" {
   sheet '- [ ] fix(ui): the menu flickers <!-- id:sc-2 -->\n' '- the menu flickers again\n'
   leave 'menu flickers'
@@ -125,7 +139,7 @@ planned_id() { record | jq -r 'select(.action == "planned") | .id' | tail -n 1; 
 # gated <stderr>: a notes whose `file` exits 6 (the board held it) saying <stderr>.
 gated() {
   rm -f "$SANDBOX/bin/notes"
-  printf '#!/usr/bin/env bash\ncase " $* " in *" file "*) echo "%s" >&2; exit 6 ;; esac\nexec "%s" "$@"\n' "$1" "$NOTES_BIN" >"$SANDBOX/bin/notes"
+  printf '#!/usr/bin/env bash\ncase " $* " in *" file --as "*) echo "%s" >&2; exit 6 ;; esac\nexec "%s" "$@"\n' "$1" "$NOTES_BIN" >"$SANDBOX/bin/notes"
   chmod +x "$SANDBOX/bin/notes"
 }
 
@@ -143,21 +157,26 @@ gated() {
   inbox | grep -q 'brand kit' || fail "the line left the Inbox"
 }
 
-@test "a line the intake gate's own rule refuses is refused, BLOCKED, and not planned again" {
-  sheet '' '- the menu lags #from/ar-1\n'
-  leave 'menu lags' agent
-  answer '{"row": "fix(ui): the menu lags", "goal": "no lag", "approach": ["profile"], "checks": ["60 fps"], "size": "s", "split": []}'
-  gated "scratch takes a session's row only as an evidenced fault, source-of-truth work, a plan phase or the person's ask"
+@test "a line the intake gate's own rule refuses is kept as an improvement and leaves the Inbox, as triage keeps it (negative control: board work improve refuses is refused, BLOCKED)" {
+  sheet '' '- the menu lags #from/ar-1\n- the menu fails 3 of 20 opens #from/ar-1\n'
+  leave 'the menu' agent
+  answers '{"row": "fix(ui): the menu lags", "goal": "no lag", "approach": ["profile"], "checks": ["60 fps"], "size": "s", "split": []}' \
+    '{"row": "fix(ui): the menu opens", "goal": "it opens", "approach": ["trace"], "checks": ["20 of 20"], "size": "s", "split": []}'
+  gated "scratch takes a session's row only as an evidenced fault at urgent or high (critical work), a plan phase or the person's ask"
   run "$PLAN"
   assert_success
+  assert_output --partial 'kept as an improvement of scratch'
   assert_output --partial 'refused 1'
   grep -q BLOCKED "$HOME/.local/state/agentctl/inbox-plan/last-outcome"
+  grep -q 'the menu lags' "$PROJ/scratch/improvements.md" || fail "the line was not kept as an improvement"
+  run inbox
+  refute_output --partial 'menu lags'
+  assert_output --partial 'fails 3 of 20'
   run record
   assert_output --regexp '"action":"refused".*intake gate: scratch takes a session'
   run "$PLAN"
   assert_success
-  assert_equal "$(wc -l <"$NOTES_FIXTURE/model.log")" 1
-  inbox | grep -q 'menu lags' || fail "the line left the Inbox"
+  assert_equal "$(wc -l <"$NOTES_FIXTURE/model.log")" 2
 }
 
 # agent_sheet <task lines>: scratch's agent board, the lane the daily cap counts.
@@ -167,10 +186,10 @@ agent_sheet() { mkdir -p "$PROJ/scratch/agent"; printf '# scratch agent board\n\
   export AGENT_CALLER_FAKE='{"kind":"machine","unit":"agentctl@inbox-plan.service"}' # the runner's own rows, not a person's
   settings set intake.daily_cap 2 >/dev/null
   agent_sheet ''
-  sheet '' '- a brand kit for the studio #from/ar-1\n- the menu lags #from/ar-1\n'
+  sheet '' '- a brand kit for the studio #high #why/blocks-work #from/ar-1\n- the menu lags #from/ar-1\n'
   leave 'brand kit' agent
   # An agent board's door takes a split row only with its brief, and the planned row sized S or M.
-  answer '{"row": "feat(brand): a brand kit", "goal": "one kit", "approach": ["collect the assets"], "checks": ["the guide renders"], "size": "m", "split": [{"row": "docs(brand): the brand guide #size/m", "goal": "the guide is written", "check": "the guide renders"}, {"row": "feat(brand): the logo set #size/s", "goal": "the logos exist", "check": "the logo page shows them"}]}'
+  answer '{"row": "feat(brand): a brand kit #high #why/blocks-work", "goal": "one kit", "approach": ["collect the assets"], "checks": ["the guide renders"], "size": "m", "split": [{"row": "docs(brand): the brand guide #size/m #high #why/blocks-work", "goal": "the guide is written", "check": "the guide renders"}, {"row": "feat(brand): the logo set #size/s #high #why/blocks-work", "goal": "the logos exist", "check": "the logo page shows them"}]}'
   AGENTCTL_NAME=inbox-plan run "$PLAN"
   assert_success
   assert_output --partial "split row held by the board's daily cap: feat(brand): the logo set #size/s"

@@ -89,6 +89,37 @@ rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merg
   [ -z "$(qitem running fix-crash)" ] || fail "kept an item whose remote session is gone"
 }
 
+# 2026-12-07: razer-laptop held the lease and settled four live workstation hand sessions, whose items record
+# Claude ids and no tmux session, by reading its own processes (ar-4935 P3).
+@test "reap judges a worker's item with Claude ids and no tmux session by that worker's Claude: live keeps it, no answer leaves it, two misses in a row settle it" {
+  project game beta "$SANDBOX/repos/game"
+  worker '2.0 16 1 50'
+  remote_item fix-crash
+  sed -i 's/^session: .*/sessions: sid-x/' "$(qitem running fix-crash)"
+  # the ssh stub runs the worker's command here, so this registry file is the worker's live Claude
+  mkdir -p "$HOME/.claude/sessions"
+  printf '{"pid":%s,"sessionId":"sid-x"}' "$$" > "$HOME/.claude/sessions/$$.json"
+  stub agent-ask 'exit 0'
+  export DISPATCH_REAP_CONFIRM=0   # a miss settles on the second reap
+  run cmd_reap
+  assert_success
+  run cmd_reap
+  [ -n "$(qitem running fix-crash)" ] || fail "settled an item whose Claude runs on its worker"
+  grep -q 'host-claude-live' "$NOTES_FIXTURE/calls.log" || fail "the worker was not asked for its Claude"
+  # miss, no answer, miss: a read that cannot tell clears the first miss, so only two in a row settle
+  rm "$HOME/.claude/sessions/$$.json"
+  run cmd_reap
+  echo 255 > "$NOTES_FIXTURE/ssh.rc"
+  run cmd_reap
+  [ -n "$(qitem running fix-crash)" ] || fail "settled an item whose worker did not answer"
+  rm "$NOTES_FIXTURE/ssh.rc"
+  run cmd_reap
+  [ -n "$(qitem running fix-crash)" ] || fail "settled on a miss that followed a read that could not tell"
+  run cmd_reap
+  assert_success
+  [ -z "$(qitem running fix-crash)" ] || fail "kept an item whose Claude is gone on its worker"
+}
+
 # ucp-162 merged its unity-core half on 2026-11-08, its session ended, and it sat in review for good.
 @test "reap: a partial merge whose session is gone goes back to the queue for its final landing, keeping its row and after items open" {
   pr_item MERGED
@@ -123,7 +154,7 @@ rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merg
   run cmd_reap
   run cmd_reap
   refute_output --partial 'fix-crash'
-  assert_equal "$(grep -c 'its requeued run ended without it' "$FLEET_DISPATCH_DIR/log.md")" 1
+  assert_equal "$(grep -c 'its requeued run ended without it' "$FLEET_DISPATCH_JOURNAL")" 1
   assert_equal "$(grep -c 'ptask game --agent add chore(land)' "$NOTES_FIXTURE/calls.log")" 1
 }
 
@@ -176,7 +207,7 @@ rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merg
   run cmd_reap
   refute_output --partial 'agent row for queue item fix-crash'
   assert_not_called 'ptask game --agent add chore(land)'
-  assert_equal "$(grep -c 'validate-fix-crash-11111111 lands its final landing' "$FLEET_DISPATCH_DIR/log.md")" 1
+  assert_equal "$(grep -c 'validate-fix-crash-11111111 lands its final landing' "$FLEET_DISPATCH_JOURNAL")" 1
   # NEGATIVE CONTROL: with no live validate item, an ended run goes back for its final landing as before.
   agent-queue cancel validate-fix-crash-11111111 --why test >/dev/null
   agent-queue move fix-crash running >/dev/null
@@ -199,7 +230,7 @@ rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merg
   run cmd_reap
   refute_output --partial 'agent row for queue item fix-crash'
   assert_not_called 'ptask game --agent add chore(land)'
-  assert_equal "$(grep -c "its final landing waits on ask $id" "$FLEET_DISPATCH_DIR/log.md")" 1
+  assert_equal "$(grep -c "its final landing waits on ask $id" "$FLEET_DISPATCH_JOURNAL")" 1
   ( SETTINGS_OVERRIDES=/dev/null; agent-ask answer "$id" a && agent-ask deliver --all ) >/dev/null 2>&1
   it=$(agent-queue show fix-crash --json)
   assert_equal "$(jq -r '[.state, .partial, .merged, .tags] | join(" ")' <<<"$it")" "queued yes $OID ask:$id=a+b"
@@ -295,7 +326,7 @@ rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merg
   run cmd_reap
   refute_output --partial 'agent row'
   run cmd_reap
-  assert_equal "$(grep -c 'could not read PR o/game#12' "$FLEET_DISPATCH_DIR/log.md")" 1
+  assert_equal "$(grep -c 'could not read PR o/game#12' "$FLEET_DISPATCH_JOURNAL")" 1
   assert_equal "$(grep -c 'session game-agent-1 gone' "$NOTES_FIXTURE/calls.log")" 0
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" running
   # it has stood DISPATCH_ORPHAN_HOURS: one #red agent row, no page, then nothing more
@@ -317,7 +348,7 @@ rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merg
   pr_item MERGED -
   run cmd_reap
   run cmd_reap
-  assert_equal "$(grep -c 'merged with no merge commit its forge could read' "$FLEET_DISPATCH_DIR/log.md")" 1
+  assert_equal "$(grep -c 'merged with no merge commit its forge could read' "$FLEET_DISPATCH_JOURNAL")" 1
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" running
   printf 'MERGED %s\n' "$OID" > "$NOTES_FIXTURE/pr.state"
   run cmd_reap
@@ -334,7 +365,7 @@ rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merg
   run cmd_reap
   run cmd_reap
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
-  assert_equal "$(grep -c 'in review: PR o/game#12 merged, its watch still trips' "$FLEET_DISPATCH_DIR/log.md")" 1
+  assert_equal "$(grep -c 'in review: PR o/game#12 merged, its watch still trips' "$FLEET_DISPATCH_JOURNAL")" 1
   assert_equal "$(grep -c -- '--action reaped' "$NOTES_FIXTURE/calls.log")" 1
   [ -e "$FLEET_DISPATCH_DIR/stuck/fix-crash" ] || fail "the merge ended the watch's wait"
   # Once the watch reads OK, the next pass closes it ok and ends the wait.
@@ -352,7 +383,7 @@ rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merg
   run cmd_reap
   assert_equal "$(cat "$NOTES_FIXTURE/watch.waits")" 'wait=30'
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" running
-  assert_equal "$(grep -c 'queue item fix-crash left in running for the next pass: its close found a lock busy' "$FLEET_DISPATCH_DIR/log.md")" 1
+  assert_equal "$(grep -c 'queue item fix-crash left in running for the next pass: its close found a lock busy' "$FLEET_DISPATCH_JOURNAL")" 1
   [ ! -e "$FLEET_DISPATCH_DIR/stuck/fix-crash" ] || fail "a busy lock read as a watch that still trips"
   # NEGATIVE CONTROL: the lock free, the next pass's close is the recheck, and it closes ok.
   echo 0 > "$NOTES_FIXTURE/watch.rc"
@@ -388,7 +419,7 @@ rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merg
   run cmd_reap
   assert_success
   assert_output --partial 'closed game: fix crash (queue item fix-crash, PR o/game#12 merged)'
-  grep -q 'evidence commit .* is an ancestor of forgejo/main' "$FLEET_DISPATCH_DIR/log.md" || fail "not proven on forgejo/main"
+  grep -q 'evidence commit .* is an ancestor of forgejo/main' "$FLEET_DISPATCH_JOURNAL" || fail "not proven on forgejo/main"
 }
 
 # ar-2897: fix-ci-ghw's merged: held its PR ref, so merge proof refused it on every pass.
@@ -421,7 +452,7 @@ rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merg
   it=$(agent-queue show fix-crash --json)
   assert_equal "$(jq -r '[.state, .salvage, .lost] | join("|")' <<<"$it")" 'queued|feat/fix@abc123|razer-laptop sid-a'
   [[ "$(jq -r .note <<<"$it")" == "session game-agent-1 lost with its host razer-laptop, unanswered for 600s; requeued from feat/fix@abc123; was: patched the parser, tests next" ]] || fail "note: $(jq -r .note <<<"$it")"
-  grep -q 'host razer-laptop lost, queue item fix-crash requeued from feat/fix@abc123' "$FLEET_DISPATCH_DIR/log.md" || fail 'no log line for the lost host'
+  grep -q 'host razer-laptop lost, queue item fix-crash requeued from feat/fix@abc123' "$FLEET_DISPATCH_JOURNAL" || fail 'no log line for the lost host'
   run item_brief "$it"
   assert_output --partial 'left its unfinished work on branch feat/fix at abc123 on origin'
   assert_output --partial 'An earlier run of this item on razer-laptop was lost when that machine stopped answering: anything it had not pushed is gone with it. Its last note: patched the parser, tests next'
@@ -518,46 +549,85 @@ rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merg
   assert_success
   refute_output --partial 'requeued queue item fix-crash'
   [ -n "$(qitem running fix-crash)" ] || fail "a dispatcher cut off re-queued a worker's item"
-  grep -q 'this machine has not synced the store in 30 minutes either' "$FLEET_DISPATCH_DIR/log.md" || fail 'no log line for the missing witness'
+  grep -q 'this machine has not synced the store in 30 minutes either' "$FLEET_DISPATCH_JOURNAL" || fail 'no log line for the missing witness'
 }
 
-@test "a dotfiles PR a worker landed is pulled into the stowed checkout here, once, though the read repeats the line for two hours (ar-2453)" {
-  local pub="$SANDBOX/dot" priv="$SANDBOX/dot-private" seen="$SANDBOX/razer.pulled" d
+@test "a dotfiles PR landed on any host is pulled on every roster host, the lease holder and each peer, once, and a peer that does not answer is tried until it does (ar-2453, ar-8165)" {
+  local pub="$SANDBOX/dot" priv="$SANDBOX/dot-private" dir="$SANDBOX/cursors" d
   for d in "$pub" "$priv"; do git init -q "$d"; done
   git -C "$pub" remote add origin git@github.com:Me/.dotfiles.git
   git -C "$priv" remote add origin https://github.com/Me/.dotfiles-private
+  mkdir -p "$dir"
+  # This machine is `state`; hp answers over ssh (its calls log under $SANDBOX/hp); idle-worker does not (255).
+  sandbox_fleet --self hp
   stub autopull 'echo "autopull $*" >> "$NOTES_FIXTURE/calls.log"; [ ! -e "$NOTES_FIXTURE/down" ]'
+  stub dotfiles-autopull 'echo "dotfiles-autopull $*" >> "$NOTES_FIXTURE/calls.log"'
   # fleet-dispatch resolved PUB and PRIV from the lib when the harness sourced it, before this test ran.
-  PUB=$pub PRIV=$priv
+  PUB=$pub PRIV=$priv NOTES_INGEST="$SANDBOX/ingest.jsonl"
   export DOTFILES_AUTOPULL="$SANDBOX/bin/autopull"
   unset INVOCATION_ID
-  local done_priv='{"ts":"2026-11-23T21:03:17-08:00","action":"done","pr":"me/.dotfiles-private#1312"}'
-  local set_pub='{"ts":"2026-11-23T21:04:00-08:00","action":"item-set","pr":"Me/.dotfiles#4"}'
-  local other='{"ts":"2026-11-23T21:05:00-08:00","action":"done","pr":"Me/home-config#9 1080"}'
-  # A failed start is said and leaves the refs unrecorded, so the next read tries again.
-  touch "$NOTES_FIXTURE/down"
-  run worker_pull_live razer "$done_priv"$'\n'"$set_pub"$'\n'"$other" "$seen"
+  echo '{"ts":"2026-11-23T20:00:00-08:00","action":"done","pr":"Me/.dotfiles#3"}' > "$NOTES_INGEST"
+  # The first read starts at the end of the record: what landed before it pulls nothing.
+  run pull_live "$dir"
   assert_success
-  assert_output --partial "record: razer: dotfiles-autopull --now $priv failed to start"
-  rm "$NOTES_FIXTURE/down"; : > "$NOTES_FIXTURE/calls.log"
-  run worker_pull_live razer "$done_priv"$'\n'"$set_pub"$'\n'"$other" "$seen"
+  assert_not_called "autopull --now $SANDBOX/dot"
+  # A landing this machine merged (razer-laptop holding the lease) or one imported from a worker: the
+  # record holds both, and the read pulls the checkout here and on every peer.
+  printf '%s\n' '{"ts":"2026-11-23T21:03:17-08:00","action":"done","pr":"me/.dotfiles-private#1312"}' \
+    '{"ts":"2026-11-23T21:04:00-08:00","action":"item-set","pr":"Me/.dotfiles#4"}' \
+    '{"ts":"2026-11-23T21:05:00-08:00","action":"done","pr":"Me/home-config#9 1080"}' >> "$NOTES_INGEST"
+  run pull_live "$dir"
   assert_success
+  refute_output --partial 'failed to start'
   assert_called "autopull --now $priv --bg"
+  NOTES_FIXTURE="$SANDBOX/hp" assert_called "dotfiles-autopull --now $HOME/.dotfiles-private --bg"
   # An item-set naming a PR pulls nothing, nor does a repo with no stowed checkout.
   assert_not_called "autopull --now $pub --bg"
-  # The next read carries the same lines (the import cursor sits two hours back): no second pull,
-  # while a new public landing pulls the public checkout alone.
-  : > "$NOTES_FIXTURE/calls.log"
-  run worker_pull_live razer "$done_priv"$'\n'"$other" "$seen"
-  assert_not_called 'autopull'
-  run worker_pull_live razer "$done_priv"$'\n''{"ts":"2026-11-23T22:00:00-08:00","action":"done","pr":"Me/.dotfiles#5"}' "$seen"
+  NOTES_FIXTURE="$SANDBOX/hp" assert_not_called "--now $HOME/.dotfiles "
+  assert_equal "$(cat "$dir/pull.pending")" 'idle-worker priv'
+  # The next read with nothing new pulls nothing that started, and asks idle-worker again.
+  : > "$NOTES_FIXTURE/calls.log"; : > "$SANDBOX/hp/calls.log"
+  run pull_live "$dir"
+  assert_not_called "autopull --now $SANDBOX/dot"
+  assert_called 'idle-worker'
+  NOTES_FIXTURE="$SANDBOX/hp" assert_not_called 'dotfiles-autopull'
+  # A failed start here is said and stays pending; a host gone from the roster is dropped.
+  sandbox_fleet --self hp
+  sed -i '/idle-worker/,/fleet_place/d' "$FLEET_INVENTORY"
+  touch "$NOTES_FIXTURE/down"
+  echo '{"ts":"2026-11-23T22:00:00-08:00","action":"done","pr":"Me/.dotfiles#5"}' >> "$NOTES_INGEST"
+  run pull_live "$dir"
+  assert_output --partial "record: dotfiles-autopull of pub on state failed to start (rc 1); the next read tries again"
+  NOTES_FIXTURE="$SANDBOX/hp" assert_called "dotfiles-autopull --now $HOME/.dotfiles --bg"
+  assert_equal "$(cat "$dir/pull.pending")" 'state pub 1'
+  # A new landing for a pair already pending keeps its count; one that keeps failing is said and dropped.
+  echo '{"ts":"2026-11-23T22:01:00-08:00","action":"done","pr":"Me/.dotfiles#55"}' >> "$NOTES_INGEST"
+  run pull_live "$dir"
+  assert_equal "$(cat "$dir/pull.pending")" 'state pub 2'
+  run pull_live "$dir"
+  assert_output --partial "record: dotfiles-autopull of pub on state failed to start 3 times (rc 1); dropped; run there: dotfiles-autopull --now ~/.dotfiles"
+  [ ! -s "$dir/pull.pending" ] || fail "a pair past its tries stayed pending: $(cat "$dir/pull.pending")"
+  echo 'state pub 1' > "$dir/pull.pending"
+  rm "$NOTES_FIXTURE/down"; : > "$NOTES_FIXTURE/calls.log"
+  run pull_live "$dir"
   assert_called "autopull --now $pub --bg"
-  assert_not_called "autopull --now $priv --bg"
-  # Under a unit the pull starts in a scope that unloads if a stop kills systemd-run before the
+  [ ! -s "$dir/pull.pending" ] || fail "a started pull stayed pending: $(cat "$dir/pull.pending")"
+  # A line still being appended is read once it is whole.
+  : > "$NOTES_FIXTURE/calls.log"
+  printf '%s' '{"ts":"2026-11-23T22:20:00-08:00","action":"done","pr":"Me/.dot' >> "$NOTES_INGEST"
+  run pull_live "$dir"
+  assert_not_called "autopull --now $SANDBOX/dot"
+  # A line jq cannot read drops no done line after it.
+  printf '%s\n' 'files-private#7"}' 'not json {' '{"ts":"2026-11-23T22:21:00-08:00","action":"done","pr":"Me/.dotfiles#8"}' >> "$NOTES_INGEST"
+  run pull_live "$dir"
+  assert_called "autopull --now $priv --bg"
+  assert_called "autopull --now $pub --bg"
+  # Under a unit the pull here starts in a scope that unloads if a stop kills systemd-run before the
   # manager attaches it, so a lost start leaves no failed run-p*.scope for triage (ar-6516).
   stub systemd-run 'echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"'
   : > "$NOTES_FIXTURE/calls.log"
-  INVOCATION_ID=abc run worker_pull_live razer '{"ts":"2026-11-23T22:30:00-08:00","action":"done","pr":"Me/.dotfiles#6"}' "$seen"
+  echo '{"ts":"2026-11-23T22:30:00-08:00","action":"done","pr":"Me/.dotfiles#6"}' >> "$NOTES_INGEST"
+  INVOCATION_ID=abc run pull_live "$dir"
   assert_success
   assert_called "systemd-run --user --scope --quiet --collect $SANDBOX/bin/autopull --now $pub --bg"
 }
@@ -596,7 +666,7 @@ rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merg
     [ ! -e "$(rec "$s")" ] || fail "the record of $s outlived its close"
   done
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-opened.md)" status)" failed
-  grep -q 'closed game-agent-landed: the headless run of queue item landed left its run (done)' "$FLEET_DISPATCH_DIR/log.md"
+  grep -q 'closed game-agent-landed: the headless run of queue item landed left its run (done)' "$FLEET_DISPATCH_JOURNAL"
   # NEGATIVE CONTROL: a close by the record alone would kill a session another run now holds.
   for s in parked taken ended; do assert_not_called "tmux-close -L lab session game-agent-$s"; done
   [ -n "$(qitem review parked)" ] || fail "a replay in review moved its item"
@@ -622,8 +692,10 @@ rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merg
   : > "$NOTES_FIXTURE/origin-close"
   run cmd_reap
   assert_success
-  # A full sync: a clean `--now` fetches nothing (ar-6542).
-  grep -qxE 'store-sync *' "$NOTES_FIXTURE/calls.log" || fail "reap did not run a full sync in the foreground before settling"
+  # An origin read (`fresh`): a clean `--now` fetches nothing (ar-6542), and a full sync waits on the backup push (ar-8263).
+  grep -qx 'store-sync fresh' "$NOTES_FIXTURE/calls.log" || fail "reap did not read origin in the foreground before settling"
+  # The agent store alone: reap reads the queue, so a notes remote that is down holds no item.
+  ! grep -q -- '--store notes' "$NOTES_FIXTURE/calls.log" || fail "reap read the notes store"
   refute_output --partial 'failed queue item fix-crash'
   f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)
   assert_equal "$(qfield "$f" status)" ok
@@ -636,15 +708,15 @@ rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merg
   run cmd_reap
   assert_success
   [ -n "$(qitem running fix-crash)" ] || fail "settled a peer host's item from a store that could not read origin"
-  grep -q 'queue item fix-crash left for the next pass' "$FLEET_DISPATCH_DIR/log.md" || fail 'no log line for the skipped item'
+  grep -q 'queue item fix-crash left for the next pass' "$FLEET_DISPATCH_JOURNAL" || fail 'no log line for the skipped item'
   rm "$NOTES_FIXTURE/origin-down"
   run cmd_reap
   [ -z "$(qitem running fix-crash)" ] || fail "kept an item whose remote session is gone once origin answered"
 }
 
-@test "reap counts a store whose sync reached no origin as not fresh, whatever store-sync exits" {
+@test "reap counts a store that could not be read at origin as not fresh, so it settles no peer host's item" {
   gone_remote_item
-  stub store-sync-age 'exit 1'
+  stub store-sync 'exit 1'
   run cmd_reap
   [ -n "$(qitem running fix-crash)" ] || fail "settled a peer host's item with no COMPLETE sync"
 }
@@ -670,14 +742,14 @@ rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merg
   assert_not_called 'start --item fix-crash'
 }
 
-@test "reap: a requeued item of the human's keeps add's guards: a low one waits and says so in the dispatch log" {
+@test "reap: a requeued item of the human's keeps add's guards: a low one waits and says so" {
   stub fleet-dispatch 'echo "fleet-dispatch $*" >> "$NOTES_FIXTURE/calls.log"'
   pr_item MERGED
   agent-queue set fix-crash "merged=$OID" partial=yes from=human priority=low >/dev/null
   run cmd_reap
   assert_success
   assert_not_called 'start --item fix-crash'
-  grep -qF 'start now: fix-crash is low priority' "$FLEET_DISPATCH_DIR"/log.md || fail "wait not logged"
+  assert_output --partial 'fix-crash is low priority, so a dispatch pass starts it in its turn'
 }
 
 @test "reap: a human item requeued after a usage limit is not hand-started into the same limit (negative control)" {

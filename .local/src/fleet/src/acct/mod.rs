@@ -1,6 +1,12 @@
-//! claude-acct's core: which account a process runs under, the claudes that are live, an account's
-//! email. The bash libs reach it through `claude-acct store <op>` (cli) until the verbs that call
-//! it are ported.
+//! claude-acct in Rust. The core (which account a process runs under, the claudes that are live, an
+//! account's email) the bash libs reach through `claude-acct store <op>` (cli); the launch verbs
+//! (pick, run, scope, link, plans-store, the token verbs, setup-token, check tokens) the binary
+//! serves before the bash front (launch).
 
+pub mod accounts;
 pub mod cli;
 pub mod core;
+pub mod launch;
+pub mod link;
+pub mod setup;
+pub mod token;

@@ -104,11 +104,12 @@ setup() {
 
 # The store registry: every ~/.agent store name the code spells has a line in
 # .config/agent-stores/stores.json naming its writer, every write-mode store_dir call is in that
-# writer, and the files that still spell a store path by hand number exactly its paths_pinned,
-# which only falls (agent-store-check; its negative controls are unit/agent_store.bats). The live
-# store is not here, so --dirs is not run.
-@test "agent-store-check passes on the real tree: the registry, the store names, the writers and the pin" {
-  run "$REPO_ROOT/.local/bin/agent-store-check" check --registry --names --writes --paths
+# writer, the writers past each store's first and the stores with none number exactly
+# extra_writers_pinned and no_writer_pinned, and the files that still spell a store path by hand
+# number exactly its paths_pinned; each pin only falls (agent-store-check; its negative controls
+# are unit/agent_store.bats). The live store is not here, so --dirs is not run.
+@test "agent-store-check passes on the real tree: the registry, the store names, the writers and the pins" {
+  run "$REPO_ROOT/.local/bin/agent-store-check" check --registry --names --writes --writers --paths
   assert_success
 }
 

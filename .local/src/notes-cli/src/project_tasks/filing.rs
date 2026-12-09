@@ -93,10 +93,6 @@ pub(crate) fn without_tags(text: &str, prefix: &str) -> String {
         .fold(text.to_string(), |l, t| md::drop_tag(&l, &format!("#{t}")))
 }
 
-/// The runner fleet-triage files a watch's red as (`AGENTCTL_NAME=fleet-bench`, `--origin
-/// fleet-bench`): the one writer whose keyed red may bypass ingest ([`Writer::bypass`]).
-const RED_FILER: &str = "fleet-bench";
-
 /// The runner whose pass queues a landed epic's verify (`AGENTCTL_NAME=fleet-dispatch`,
 /// reconcile_epics): the one writer whose verify row the gate admits ([`Writer::verifies_epic`]).
 const EPIC_VERIFIER: &str = "fleet-dispatch";
@@ -115,9 +111,6 @@ const INBOX_PLAN: &str = "inbox-plan";
 /// - a person (a human caller with no claude ancestor) writes the row now;
 /// - the two intake runners, inbox-triage and inbox-plan, write the row now: they are the intake,
 ///   told by their systemd unit, which a process cannot rewrite;
-/// - fleet-bench's own shell (no session or item), the runner watch reds are filed as, writes a
-///   row keyed `check(watch): <w>` for a watch on `ingest_bypass` now, uncapped: that red says
-///   ingest itself is broken;
 /// - every other writer (any claude session, the human's own included, a queue item, any other
 ///   runner) leaves its row, on either lane, in the outbox, while inbox-triage reads it. With
 ///   inbox-triage off (`agentctl enabled inbox-triage` exits 1, [`crate::stages::triage_off`])
@@ -301,27 +294,9 @@ impl Writer {
         self.person
     }
 
-    /// The watch on `ingest_bypass` this runner's row is the red of, when it is one: only
-    /// fleet-bench's own shell ([`RED_FILER`], the runner fleet-triage files reds as), keyed
-    /// `check(watch): <w>` as it keys a red (`watch_key`), so neither a session, another runner
-    /// nor the row's title can claim it.
-    pub(super) fn bypass(&self) -> Option<String> {
-        let key = self
-            .key
-            .as_deref()
-            .filter(|_| self.runner && self.name.as_deref() == Some(RED_FILER))?;
-        let watch = key.strip_prefix("check(watch): ")?.split(' ').next()?;
-        if !admission::exempt(admission::INBOX_BYPASS) {
-            return None;
-        }
-        crate::config::ingest_bypass()
-            .into_iter()
-            .find(|w| w == watch)
-    }
-
     /// Whether `row` is fleet-dispatch's verify of a landed epic ([`crate::gate::verify_check`]),
     /// which the evidence gate admits: only from that runner's own shell ([`EPIC_VERIFIER`]), so
-    /// neither a session, another runner nor the row's title can claim it, as [`Writer::bypass`].
+    /// neither a session, another runner nor the row's title can claim it.
     pub(super) fn verifies_epic(&self, row: &str) -> bool {
         self.runner
             && self.name.as_deref() == Some(EPIC_VERIFIER)
@@ -329,13 +304,9 @@ impl Writer {
             && crate::gate::verify_check(row)
     }
 
-    /// The `why` of this writer's `added` event: a row filed while triage was off, or the watch an
-    /// ingest-bypass red names (a runner's red never self-files: it bypasses).
+    /// The `why` of this writer's `added` event: a row filed while triage was off.
     pub(super) fn added_why(&self) -> Option<String> {
-        if self.self_files() {
-            return Some(TRIAGE_OFF.into());
-        }
-        self.bypass().map(|w| format!("ingest-bypass:{w}"))
+        self.self_files().then(|| TRIAGE_OFF.into())
     }
 
     /// The writers the evidence gate holds: a writer filing its own row while triage is off, as
@@ -357,16 +328,13 @@ impl Writer {
     /// writer of new work. Work already on the board passes, each by its row of admission.json: the
     /// person at a terminal (`notes-cap-person`), agent-queue's story row of an item already started
     /// (`notes-cap-story`, `ingest::ORIGIN_STORY`) and a plan's phase (`notes-cap-plan`,
-    /// [`ORIGIN_PLAN`]), whose plan came in through a row the cap already counted. An ingest-bypass
-    /// red passes by its own row (`notes-inbox-bypass`, [`Writer::bypass`]): it says intake is
-    /// broken, so a full or paused board must not hold it, and its key keeps it to one row.
+    /// [`ORIGIN_PLAN`]), whose plan came in through a row the cap already counted.
     pub(super) fn capped(&self) -> bool {
         let name = self.name.as_deref();
         let skipped = (self.person && admission::exempt(admission::CAP_PERSON))
             || (name == Some(crate::ingest::ORIGIN_STORY)
                 && admission::exempt(admission::CAP_STORY))
-            || (name == Some(ORIGIN_PLAN) && admission::exempt(admission::CAP_PLAN))
-            || self.bypass().is_some();
+            || (name == Some(ORIGIN_PLAN) && admission::exempt(admission::CAP_PLAN));
         !skipped
     }
 
@@ -518,19 +486,32 @@ pub(super) fn followup_refusal(
         None => false,
     };
     let canon = dest.file_name().unwrap_or_default().to_string_lossy();
-    let rows = block.iter().filter(|l| md::is_open_task(l));
-    for (i, row) in rows.enumerate() {
+    let rows: Vec<&String> = block.iter().filter(|l| md::is_open_task(l)).collect();
+    // A line filed as one row is judged as `notes improve` judges the line triage hands it
+    // (improve.rs board_work): health work there passes, so a row that lost the line's number is
+    // not refused by both. A split's rows are each judged on their own.
+    let health = rows.len() == 1
+        && admission::exempt(admission::GATE_HEALTH)
+        && crate::improve::health_of(&line.text).is_some();
+    // Every row meets the gate before any meets the cap: triage keeps a gate refusal as an
+    // improvement and holds a cap refusal in the inbox (route.sh `file_routed`), so a split with one
+    // unevidenced row is refused by the gate even when an earlier row would meet a full cap.
+    for row in &rows {
         // A plan phase's pass and a verify pass's gap under its epic pass the gate
         // (gate::pass_admits); the cap holds both.
-        if let Some(why) = crate::gate::refusal(&canon, row, how.want)?.filter(|_| !ungated) {
+        if let Some(why) =
+            crate::gate::refusal(&canon, row, how.want)?.filter(|_| !ungated && !health)
+        {
             if !crate::gate::pass_admits(p, origin_item(&line.text).as_deref(), row) {
                 return Ok(Some(why));
             }
         }
+    }
+    if uncapped {
+        return Ok(None);
+    }
+    for (i, row) in rows.iter().enumerate() {
         // The rows this filing already wrote count against the day too.
-        if uncapped {
-            continue;
-        }
         if let Some(why) = crate::gate::cap_refusal(p, &canon, row, how.want, i)? {
             return Ok(Some(why));
         }
@@ -642,8 +623,8 @@ pub(super) fn carry_tags(old: &str, new: &str) -> String {
         })
 }
 
-/// The board gate kinds: the tags `agent-queue gate` reads on a row (its `gate_queue_tag` arms,
-/// plus `after/` and `outbox/`, which `cmd_gate` reads itself), and `desk/`, the class `requeue --hold` puts
+/// The board gate kinds: the tags `agent-queue gate` reads on a row (the fleet crate's `queue_tag` arms,
+/// plus `after/` and `outbox/`, which the gate verb reads itself (src/queue/gate.rs)), and `desk/`, the class `requeue --hold` puts
 /// beside a hold. Each is dispatch state, not words. A kind added there is added here.
 pub(super) const GATE_KINDS: [&str; 9] = [
     "at/", "after/", "ask/", "hold/", "rbw/", "pr/", "nightly/", "outbox/", "desk/",
@@ -1173,6 +1154,7 @@ fn rows_block(
         details,
     )?;
     let block = stamp_wants(block, want, dest.lane);
+    let block = crate::agent_sheet::stamp_lane(block, dest.lane, &dest.proj);
     if let Some(why) = projects::row_findings(&block.join("\n"), false).first() {
         bail!("{why}, so nothing was filed");
     }
@@ -1450,12 +1432,11 @@ pub(super) fn note_ids(proj_dir: &Path, lines: &[String]) -> Result<()> {
 }
 
 /// The write lock every `notes ptask` writer holds from its read to its write, and around id
-/// minting: `<state_dir>/ptask.lock`. Without it two writers (a dispatch pass and a session)
-/// read the same sheet, and the second write loses the first one's row, or both mint one id.
+/// minting: `<state_dir>/ptask.lock`, taken by [`Profile::lock`]. Without it two writers (a
+/// dispatch pass and a session) read the same sheet, and the second write loses the first one's
+/// row, or both mint one id.
 /// A writer that also takes the outbox lock takes this one first (`outbox::move_line`).
-pub(crate) fn lock(p: &Profile) -> Result<md::FileLock> {
-    md::lock_file(&p.state_dir.join("ptask.lock"))
-}
+pub(crate) const LOCK: &str = "ptask";
 
 /// The number half of [`next_id`].
 pub(super) fn next_id_n(proj_dir: &Path, code: &str) -> u64 {

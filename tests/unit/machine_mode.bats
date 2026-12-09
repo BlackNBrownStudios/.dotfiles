@@ -53,11 +53,11 @@ state() { sed -n "s/^$1=//p" "$STATE"; }
   assert_output "-RTMIN+10 -x waybar"
 }
 
-@test "full is the high level, the state file holds no level copy, and one click from it is reserved" {
+@test "full runs mid as open does, the state file holds no level copy, and one click from it is reserved" {
   run "$MM" full
   assert_success
   assert_line "mode: full"
-  assert_line "level: high"
+  assert_line "level: mid"
   # The level is the mode row's, never a second copy in the state file.
   run grep -cE 'LEVEL|RUNNERS|UNITY' "$STATE"
   assert_output 0

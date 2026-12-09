@@ -122,11 +122,15 @@ fn project(
         profile: "personal".into(),
         name: name.into(),
         stage: "beta".into(),
-        intake,
-        inbox,
-        dispatch,
+        intake: intake.into(),
+        inbox: inbox.into(),
+        dispatch: dispatch.into(),
         share,
-        prio: if name == "game" { "focus" } else { "normal" },
+        prio: if name == "game" {
+            "focus".into()
+        } else {
+            "normal".into()
+        },
         ..ProjectRow::default()
     }
 }
@@ -136,6 +140,7 @@ fn projects() -> Vec<ProjectRow> {
         project("dotfiles", "open", "on", "on", None),
         project("game", "paused", "on", "on", Some(40)),
         project("notes", "open", "off", "off", None),
+        project("unity", "open", "on", "backfill", None),
     ]
 }
 
@@ -148,7 +153,7 @@ fn the_intake_chips_keep_a_paused_board_and_an_inbox_off() {
     let v = View::new::<IntakeSwitches>("", "inbox off", "", "");
     assert_eq!(names(&v, &rows, name), ["notes"]);
     let v = View::new::<IntakeSwitches>("inbox:on", "", "", "");
-    assert_eq!(names(&v, &rows, name), ["dotfiles", "game"]);
+    assert_eq!(names(&v, &rows, name), ["dotfiles", "game", "unity"]);
     let v = View::new::<IntakeSwitches>("note", "", "", "");
     assert_eq!(
         names(&v, &rows, name),
@@ -163,6 +168,8 @@ fn the_dispatch_chips_keep_an_off_a_capped_and_a_focused_project() {
     let name = |r: &DispatchSwitches| r.0.name.clone();
     let v = View::new::<DispatchSwitches>("", "off", "", "");
     assert_eq!(names(&v, &rows, name), ["notes"]);
+    let v = View::new::<DispatchSwitches>("", "backfill", "", "");
+    assert_eq!(names(&v, &rows, name), ["unity"]);
     let v = View::new::<DispatchSwitches>("", "capped", "", "");
     assert_eq!(names(&v, &rows, name), ["game"]);
     let v = View::new::<DispatchSwitches>("focus:focus", "", "", "");

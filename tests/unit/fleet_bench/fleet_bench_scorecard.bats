@@ -35,6 +35,33 @@ stalled_fixture() {
   assert_output ''
 }
 
+# blind_fixture <blind true|false>: t/a and t/f STALLED through five samples 10 minutes apart, t/f fed by
+# a failed source (fleet-sessions `blind`) when $1 is true
+blind_fixture() {
+  local i
+  for i in 0 1 2 3 4; do
+    { rowj 'session_id: "a", target: "t/a", bucket: "STALLED"'
+      rowj "session_id: \"f\", target: \"t/f\", blind: $1, bucket: \"STALLED\""
+    } > "$SNAP"
+    sample_at $((i * 600))
+  done
+}
+
+@test "bottleneck --check stalled: a STALLED row a failed source fed (blind) is in none of the hours (ar-5878)" {
+  blind_fixture true
+  printf '%s\n' stalled_session_hours_max=0.5 > "$KPI_THRESHOLDS"
+  BENCH_NOW=$((T0 + 2400 + 60)) run "$SUBJECT" bottleneck --check stalled
+  assert_failure 1
+  assert_output '0.67 session-hours stalled over the last 24h, past 0.5: t/a 0.7h'
+  # NEGATIVE CONTROL: the same row read (blind: false) stalls like any other
+  rm -rf "$FLEET_BENCH_DIR"/progress.jsonl "$FLEET_BENCH_DIR"/progress.d
+  blind_fixture false
+  BENCH_NOW=$((T0 + 2400 + 60)) run "$SUBJECT" bottleneck --check stalled
+  assert_failure 1
+  assert_output --partial '1.33 session-hours stalled over the last 24h, past 0.5: '
+  assert_output --partial 't/f 0.7h'
+}
+
 @test "bottleneck --check stalled counts from the watch's fix watermark; the pool check keeps its whole window (ar-5157)" {
   stalled_fixture
   stub_pools "unity 30.5"

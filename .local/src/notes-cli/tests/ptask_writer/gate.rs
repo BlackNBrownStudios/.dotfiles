@@ -6,12 +6,16 @@ use super::{add_as, add_from, ids, ok, Home, CHECK, GOAL, HAND, TRIAGE_OFF};
 use std::fs;
 
 impl Home {
-    /// Gate `demo`'s intake, as `intake_gated` gates agent-runtime's (a top-level key, so it goes
-    /// before the profile table).
+    /// Gate `demo`'s intake, in place of the fixture's agent-runtime-only list.
     fn gate(&self) {
         let path = self.0.join("config.toml");
         let cfg = fs::read_to_string(&path).unwrap();
-        fs::write(&path, format!("intake_gated = [\"demo\"]\n{cfg}")).unwrap();
+        let gated = cfg.replace(
+            "intake_gated = [\"agent-runtime\"]",
+            "intake_gated = [\"demo\"]",
+        );
+        assert_ne!(gated, cfg, "the fixture config names its gate list");
+        fs::write(&path, gated).unwrap();
     }
 
     /// The record holds `verify-dm-1-1`, the verify item fleet-dispatch queued for epic dm-1
@@ -421,6 +425,49 @@ fn a_gated_board_files_a_sessions_follow_up_only_as_a_fault_and_the_persons_line
     assert!(!board.contains("fades in"), "{board}");
     assert!(
         board.contains("drops input on resume") && board.contains("a pause chip"),
+        "{board}"
+    );
+}
+
+/// The gate judges health work on the session's line, as `notes improve` judges the line triage
+/// hands it: a row the model rewrote without the line's number was refused by both, and the line
+/// waited in the inbox for good (56 lines on 2026-12-08).
+#[test]
+fn a_health_line_filed_as_one_row_passes_the_gate_though_its_row_dropped_the_number() {
+    let h = Home::new("gate-health-line");
+    h.gate();
+    let readme = h.0.join("notes/projects/current/demo/README.md");
+    fs::write(
+        &readme,
+        "# demo\nVersion: v0.1.0\n\n## Inbox\n\
+         - #agent #from/abcdef01 the menu fails 3 of 20 resumes\n\
+         - #agent #from/abcdef01 the menu could fade in\n\n## Tasks\n",
+    )
+    .unwrap();
+    let file = |pick: &str, row: &str| {
+        h.run(&[
+            "ptask", "demo", "file", pick, "--lane", "agent", "--as", row, "--detail", GOAL,
+            "--detail", CHECK,
+        ])
+    };
+    ok(&file(
+        "fails 3 of 20",
+        "fix(ui): the menu resumes every time #normal #why/feature #size/s",
+    ));
+    // Negative control: a polish line's row is refused as before.
+    let o = file(
+        "could fade",
+        "feat(ui): the menu fades in #normal #why/feature #size/s",
+    );
+    assert_eq!(
+        o.status.code(),
+        Some(6),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let board = h.board();
+    assert!(
+        board.contains("resumes every time") && !board.contains("fades in"),
         "{board}"
     );
 }
