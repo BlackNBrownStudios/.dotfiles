@@ -181,6 +181,14 @@ cut_inputs_changed() {
     || log "cannot compare $repo $head...$BRANCH, so no re-send of the failed cut" >&2
 }
 
+# cut_runs REPO WF: "<runs in flight> <the first one's id or 0> <newest head> <newest conclusion>" of WF's
+# last 20 runs (the conclusion last: it is empty for a run in flight); gh's exit when it cannot list
+# them (75: deferred), which is also how a workflow not on the branch yet answers.
+cut_runs() {
+  gh run list -R "$1" --workflow "$2" -L 20 --json databaseId,status,conclusion,headSha \
+    --jq '"\([.[] | select(.status != "completed")] | length) \((first(.[] | select(.status != "completed")) | .databaseId) // 0) \(.[0].headSha // "-") \(.[0].conclusion // "")"'
+}
+
 # cut_release NAME VER REPO CFG WHY: dispatch the cut workflow for VER, at most once per green SHA,
 # and wait on its run.
 cut_release() {
@@ -188,8 +196,7 @@ cut_release() {
   # 0.0.0-test is the cut workflow's own proof version, never a release.
   [[ "${ver#v}" != 0.0.0* ]] || { fail "$name $ver: 0.0.0 is the cut workflow's proof version, not cut"; return 1; }
   wf="$(jq -r '.cut_workflow' <<<"$cfg")" tt="$(jq -r '.tests.title // .tests.workflow' <<<"$cfg")"
-  tag_on_origin "$repo" "$PREFIX$ver"
-  rc=$?
+  tag_on_origin "$repo" "$PREFIX$ver"; rc=$?
   case $rc in
     0) say "$name $ver: tag already on origin, nothing to cut ($why)"; return 0 ;;
     2 | 75) fail_rc "$rc" "$name $ver: cannot ask GitHub whether tag $PREFIX$ver exists"; return 1 ;;
@@ -200,12 +207,8 @@ cut_release() {
     return 1
   }
   mark="$STATE/cuts/$name@$ver"
-  # A failed run list is also how a workflow not on the branch yet answers.
-  runs="$(gh run list -R "$repo" --workflow "$wf" -L 20 --json databaseId,status,conclusion,headSha \
-    --jq '"\([.[] | select(.status != "completed")] | length) \((first(.[] | select(.status != "completed")) | .databaseId) // 0) \(.[0].headSha // "-") \(.[0].conclusion // "")"')"
-  rc=$?
+  runs="$(cut_runs "$repo" "$wf")"; rc=$?
   if [ "$rc" = 0 ]; then
-    # headSha before the conclusion, which is empty for a run in flight and so goes last.
     read -r inflight live lasthead last <<<"$runs"
     if [ "${inflight:-0}" -gt 0 ]; then
       # Waited on only once this lane has dispatched VER (its mark); another run in flight (another
@@ -216,12 +219,10 @@ cut_release() {
       await_cut "$name" "$ver" "$repo" "$wf" "$live" "$why"
       return
     fi
-  elif [ "$rc" = 75 ]; then
-    fail_rc 75 "$name $ver: cannot list $wf runs on $repo yet ($why)"; return 1
-  elif [ "$DRY" = 1 ]; then
+  elif [ "$DRY" = 1 ] && [ "$rc" != 75 ]; then
     note="; cannot list $wf runs on $repo (not on $BRANCH yet?)"
   else
-    fail "$name $ver: cannot list $wf runs on $repo (is it on $BRANCH?) ($why)"
+    fail_rc "$rc" "$name $ver: cannot list $wf runs on $repo (is it on $BRANCH?) ($why)" &&
     notify "nowf-$name@$ver" "release cut blocked: $name $ver" "$name $ver is due to cut ($why), but $wf runs on $repo cannot be listed."
     return 1
   fi
