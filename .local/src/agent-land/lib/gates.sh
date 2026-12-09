@@ -262,13 +262,13 @@ covers() {
 # pin_gate: a PR whose submodule pin does not contain its base's pin stops before the checks, since merged
 # it would take back the submodule commits the base landed (submodule_pins_back, which says why: #4432).
 # gate-guard skips gitlinks and submodule_follow reads pins only after a merge, so nothing else reads
-# this. A pin the checkout cannot compare, or a diff it cannot read, stops too, so an unread pin never passes.
+# this. In agent-land's own clone (clone_dir) the submodule a moved pin names is initialised first; a checkout of someone's own is never changed. A pin the checkout cannot compare, or a diff it cannot read, stops too, so an unread pin never passes.
 # It runs before the checks and again on the head that merges, since a catch-up can move it. To undo submodule
 # work on purpose, revert it inside the submodule and pin that commit, a forward move.
 # gate: al-pin-gate
 pin_gate() {
   local out verdict h b path why=''
-  out=$(submodule_pins_back "$remote/$base" HEAD 2>&1) || fail pin "$(lastline "$out"). Nothing merged: git fetch $remote, then re-run"
+  out=$(submodule_pins_back "$remote/$base" HEAD "${clone_dir:+init}" 2>&1) || fail pin "$(lastline "$out"). Nothing merged: git fetch $remote, then re-run"
   [ -n "$out" ] || return 0
   while read -r verdict h b path; do
     case $verdict in

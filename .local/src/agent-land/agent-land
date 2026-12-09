@@ -3,7 +3,7 @@
 #
 #   agent-land <pr> [--repo <owner>/<repo>] [--item <slug>] [--supersedes <n>] [--plan <file> --phase "<text>"] [--partial] [--merge-commit] [--admin] [--outage] [--ran-checks] [--verdict pass|fail --note "<text>"] [--dry-run]
 #
-# Repo: --repo, else the item's own pr:<owner>/<repo>#<pr>, else gh's default for this checkout. The PR must be in this checkout's origin repo (git, the merge proof and autopull read it); outside any checkout, with the repo known, agent-land clones it (GitHub only: land_clone, blobless and sparse, one per PR under AGENT_LAND_CLONES, removed once landed) and enters the PR's branch; a MERGED PR, which skips head, must be the item's: "Item: <slug>" in its body, its head commit in this HEAD, or recorded on the item.
+# Repo: --repo, else the item's own pr:<owner>/<repo>#<pr>, else gh's default for this checkout. The PR must be in this checkout's origin repo (git, the merge proof and autopull read it); outside any checkout, with the repo known, agent-land clones it (GitHub only: land_clone, blobless and sparse to the AGENT_LAND_CONE dirs, one per PR under AGENT_LAND_CLONES, default ~/.cache/agent-land/clones; removed once landed, and any older than 7 days swept; the pin gate fills a submodule there on demand, since a fetch reads the superproject only) and enters the PR's branch; a MERGED PR, which skips head, must be the item's: "Item: <slug>" in its body, its head commit in this HEAD, or recorded on the item.
 # --supersedes <n>: #<n>, same repo, is the item's own PR, closed unmerged because the merged <pr> another session made replaced it (supersedes_mine); the item drops #<n> and records <pr>.
 # Item: --item, else $AGENT_QUEUE_ITEM, else the one this session added or claimed (`agent-queue mine`). No item, no landing: `agent-queue add --running` first. A session-taken item takes only a PR in its project's repo that it records or names on an "Item: <slug>" line (own_item).
 # --dry-run prints the commands and runs none. No reap: wind-down releases the worktree.
@@ -301,6 +301,8 @@ if [ "$dry" -eq 0 ]; then
   git_err=$(git rev-parse --show-toplevel 2>&1 >/dev/null) || {
     why="$PWD is not a usable git checkout ($(lastline "$git_err")): agent-land reads the checkout for the head, the forge remote and the merge proof"
     [ -n "$repo" ] || die "$why, and --repo only picks the repo gh reads. Run it from a checkout of the PR repo"
+    # A relative --plan is read from here: make it absolute before land_clone enters its clone.
+    [ -z "$plan" ] || plan=$(realpath -m -- "$plan")
     land_clone "$repo" "$pr" "$why"
   }
 fi

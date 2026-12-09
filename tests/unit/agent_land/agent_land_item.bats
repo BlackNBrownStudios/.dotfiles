@@ -473,9 +473,34 @@ EOF
   assert_line 'landed #42'
   run grep -E '^git (clone|checkout|-C .* sparse-checkout)' "$LOG"
   assert_line --index 0 "git clone -q --filter=blob:none --sparse https://github.com/o/r.git $AGENT_LAND_CLONES/o--r-42"
-  assert_line --index 1 "git -C $AGENT_LAND_CLONES/o--r-42 sparse-checkout set .github .agent-land config docs scripts"
+  assert_line --index 1 "git -C $AGENT_LAND_CLONES/o--r-42 sparse-checkout set .github .agent-land config docs scripts tests"
   assert_line --index 2 'git checkout -q -B pr-42 --track origin/pr-42'
   [ ! -e "$AGENT_LAND_CLONES/o--r-42" ]
+}
+
+@test "a re-run reuses the PR's clone, and a fork PR stays on the default branch, saying so (ar-8499)" {
+  touch "$NOTES_FIXTURE/no.checkout"
+  export AGENT_LAND_CLONES="$BATS_TEST_TMPDIR/clones"
+  mkdir -p "$AGENT_LAND_CLONES/o--r-42/.git"
+  printf 'true\n' >"$NOTES_FIXTURE/head.cross"
+  run "$LAND" 42 --repo o/r --item ship --dry-run
+  assert_success
+  run "$LAND" 42 --repo o/r --item ship
+  assert_output --partial "working from $AGENT_LAND_CLONES/o--r-42 on its default branch (the PR has no same-repo branch to enter)"
+  run grep -c '^git clone' "$LOG"
+  assert_output 0
+}
+
+@test "a repo the project map puts on Forgejo is not cloned from GitHub (ar-8499)" {
+  touch "$NOTES_FIXTURE/no.checkout"
+  export AGENT_LAND_CLONES="$BATS_TEST_TMPDIR/clones"
+  export SO_FORGEJO_HOSTS=forgejo.example PROJECT_MAP_FILE="$SANDBOX/map.json"
+  printf '{"forges":{"forgejo":"forgejo.example"},"trackers":{"x":{"forgejo":"o/r"}}}\n' >"$PROJECT_MAP_FILE"
+  run "$LAND" 42 --repo o/r --item ship
+  assert_failure 2
+  assert_output --partial 'o/r lands on Forgejo, which agent-land does not clone'
+  run grep -c '^git clone' "$LOG"
+  assert_output 0
 }
 
 @test "a clone that fails refuses the landing, saying why, and leaves no clone dir (ar-8499)" {

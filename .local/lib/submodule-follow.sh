@@ -40,19 +40,19 @@ submodule_follow() {
   return 0
 }
 
-# submodule_pins_back <base-rev> [<head-rev>]    <head-rev> defaults to HEAD
+# submodule_pins_back <base-rev> [<head-rev> [init]]    <head-rev> defaults to HEAD; with init, an unpopulated submodule is initialised to be read
 #
 # Each submodule pin <head-rev> changes in its own diff (from its merge base with <base-rev>, so a
 # branch merely behind <base-rev> changes none) whose commit does not contain <base-rev>'s pin at that
 # path: merged, it would take back the submodule commits the base landed. Why: #4432, a stale branch,
 # put .local/src/muxpoon back from b335dfa to 40c0d50 and undid #4381 unseen (ar-8166). One line each,
 # "<verdict> <head pin> <base pin> <path>": back (an ancestor of the base's pin), apart (neither
-# contains the other) or unread (no checkout of the submodule that `git submodule update --init` could make, or a pin missing from it after a fetch).
+# contains the other) or unread (no checkout of the submodule, or none that init could make, or a pin missing from it after a fetch).
 # A pin equal to the base's, or descended from it, prints nothing; so does a path the base pins no
 # submodule at. Returns 1, with the reason on stderr, when the head's own diff cannot be read (no merge
 # base, an unknown rev), so a caller never reads an unread diff as no pin moved; else 0, the caller decides.
 submodule_pins_back() {
-  local base=$1 head=${2:-HEAD} top='' meta path nmode nsha bsha sub verdict
+  local base=$1 head=${2:-HEAD} init=${3:-} top='' meta path nmode nsha bsha sub verdict
   git merge-base "$base" "$head" >/dev/null 2>&1 || {
     echo "no merge base of $base and $head, so the pins $head moves cannot be read" >&2
     return 1
@@ -67,9 +67,11 @@ submodule_pins_back() {
     [ -n "$bsha" ] && [ "$bsha" != "$nsha" ] || continue
     [ -n "$top" ] || top=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "no toplevel to find $path in" >&2; return 1; }
     sub="$top/$path"
-    # A fresh or sparse clone registers the submodule without populating it: init it (blobless), so the pins
-    # compare (ar-8499). A failed init, a head pin the submodule's remote lacks included, is the unread verdict it always was.
-    [ -e "$sub/.git" ] || GIT_TERMINAL_PROMPT=0 git -C "$top" submodule update --init --filter=blob:none -q -- "$path" >/dev/null 2>&1 || true
+    # With init (agent-land's own clone, which registers each submodule without populating it): init it, blobless, so
+    # the pins compare (ar-8499). A failed or timed-out init, a head pin the submodule's remote lacks included, is the
+    # unread verdict it always was. A caller's own checkout is read, never changed.
+    [ -n "$init" ] && [ ! -e "$sub/.git" ] &&
+      GIT_TERMINAL_PROMPT=0 timeout 600 git -C "$top" submodule update --init --filter=blob:none -q -- "$path" >/dev/null 2>&1 || true
     if [ ! -e "$sub/.git" ]; then
       verdict=unread
     else
