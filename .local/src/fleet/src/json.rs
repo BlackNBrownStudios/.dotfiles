@@ -225,7 +225,7 @@ pub fn num(n: f64) -> String {
 
 /// `-?(0|[1-9][0-9]*)(\.[0-9]+)?`: a literal jq prints as written. One with an exponent jq
 /// rewrites in decNumber's form (`1e2` as `1E+2`), which `num` does not copy; it reads as its value.
-fn plain_decimal(t: &str) -> bool {
+pub(crate) fn plain_decimal(t: &str) -> bool {
     let t = t.strip_prefix('-').unwrap_or(t);
     let (int, frac) = t.split_once('.').unwrap_or((t, "1"));
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());

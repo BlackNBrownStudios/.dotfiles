@@ -212,6 +212,7 @@ fn agent_rows(feed: &Value) -> Vec<&Value> {
         .collect()
 }
 
+/// A row whose `tags` is missing or null has none, so it carries no `of/` tag (jq's `.tags[]?`).
 fn has_of_tag(row: &Value) -> bool {
     row.at("tags")
         .items()
@@ -221,7 +222,7 @@ fn has_of_tag(row: &Value) -> bool {
 }
 
 /// epic_linked_share: of the agent rows dispatch can link (automation on, no epic), the share
-/// that carry an `of/` tag.
+/// that carry an `of/` tag. A row with null or missing `tags` counts as linkable and unlinked.
 fn epic_linked(l: &Links) -> Option<String> {
     let (feed, _) = l.feed.as_ref().zip(l.projects.as_ref())?;
     let linkable: Vec<&Value> = agent_rows(feed)
@@ -438,11 +439,12 @@ fn requested_h(l: &Links) -> Result<Option<String>, String> {
     Ok(Some(json::num(((l.t - e) as f64 / 3600.0).floor())))
 }
 
-/// A cost field as jq's `tonumber?` reads it.
+/// A cost field as jq's `tonumber?` reads it: a number, or a string in the plain decimal form a
+/// cost is written in (Rust's own `parse` would also take `inf`, `nan`, `+1` and `.5`).
 fn cost(v: &Value) -> Option<f64> {
     match v {
         Value::Num(n) | Value::Lit(n, _) => Some(*n),
-        Value::Str(s) => s.parse::<f64>().ok().filter(|n| n.is_finite()),
+        Value::Str(s) if json::plain_decimal(s) => s.parse::<f64>().ok(),
         _ => None,
     }
 }
@@ -698,6 +700,22 @@ mod tests {
         assert_eq!(at(&l, "uncaused_close_share"), "0.25");
         l.done = Some(v("[]"));
         assert_eq!(at(&l, "uncaused_close_share"), "-");
+    }
+
+    #[test]
+    fn a_cost_string_reads_only_as_a_plain_decimal() {
+        for (t, want) in [
+            ("0.25", Some(0.25)),
+            ("3", Some(3.0)),
+            ("inf", None),
+            ("nan", None),
+            ("+1", None),
+            (".5", None),
+            ("1e2", None),
+            ("x", None),
+        ] {
+            assert_eq!(cost(&Value::Str(t.to_string())), want, "{t}");
+        }
     }
 
     #[test]

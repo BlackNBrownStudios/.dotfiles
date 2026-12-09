@@ -285,17 +285,13 @@ orphans_unless_behind() {
   printf '%s\n' "$links"
 }
 
-# orphan_started_json <items json array> <board feed json> -> the rows board_orphan_started counts before its grace, as a
-# JSON array of "<project>:<id>": the started agent rows no active item or gated row owns. The rule is row_owned (its one
-# home, plan-phases.sh), so jq asks it; the binary gets the answer (chain-links --orphans).
+# orphan_started_json <items json array> <board feed json> -> the rows board_orphan_started counts before its grace, as a JSON array of "<project>:<id>": the started agent rows no active item or gated row owns. The rule is row_owned (its one home, plan-phases.sh), so jq asks it; the binary gets the answer (chain-links --orphans).
 orphan_started_json() {
   jq -c --slurpfile a <(printf '%s' "$1") --slurpfile g <(plan_gated_rows "$2") "$JQ_LIB$ROW_OWNED_JQ$ORPHAN_STARTED_JQ"'
      .rows | orphan_started($a[0]; $g) | map("\(.project):\(.id)")' <<<"$2"
 }
 
-# orphan_started_rows <now> -> "<project>:<id>" of each row board_orphan_started counts, one a line: orphaned now and
-# first seen orphaned reap_grace or more before <now> ($DIR/chain.orphans.tsv, read only); rc 1 when the board or the
-# queue cannot be read
+# orphan_started_rows <now> -> "<project>:<id>" of each row board_orphan_started counts, one a line: orphaned now and first seen orphaned reap_grace or more before <now> ($DIR/chain.orphans.tsv, read only); rc 1 when the board or the queue cannot be read
 orphan_started_rows() {
   local t=$1 board items rows
   board=$(links_feed) || return 1
@@ -307,8 +303,7 @@ orphan_started_rows() {
 # projects_rollup -> the projects rollup (an array), nothing when it is not one
 projects_rollup() { bench_read $BENCH_PROJECTS_CMD 2>/dev/null | jq -ce 'arrays'; }
 
-# links_src <flag> <cmd...> -> adds <flag> <file> to chain_links' args (its d and args), the file holding the command's
-# output, only when the command answered with something: a flag left out is a source the KPIs read as ?
+# links_src <flag> <cmd...> -> adds <flag> <file> to chain_links' args (its d and args), the file holding the command's output, only when the command answered with something: a flag left out is a source the KPIs read as ?
 links_src() {
   local f=$1; shift
   "$@" > "$d/${f#--}" 2>/dev/null && [ -s "$d/${f#--}" ] && args+=("$f" "$d/${f#--}")
@@ -323,10 +318,7 @@ links_ci() { ci_claimed | jq -sc .; }
 # links_feed -> the board feed (.rows, open_of, done), nothing when it has no rows
 links_feed() { bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce 'select(.rows | arrays)'; }
 
-# links_rules <run type jq defs> -> adds the answers of the three row rules to chain_links' args: which started rows no owner
-# holds (row_owned), which epics have landed (epic_landed) and which done items are canaries (run_mode_is; only a failed close with no end_reason asks, the one the op reads). Each stays in
-# its jq home (plan-phases.sh, epic-landed.jq, run-types.sh), which fleet-dispatch reads too, so the binary holds no copy;
-# a rule whose sources were read and that cannot answer fails the call, never a KPI counted without it.
+# links_rules <run type jq defs> -> adds the answers of the three row rules to chain_links' args: which started rows no owner holds (row_owned), which epics have landed (epic_landed) and which done items are canaries (run_mode_is; only a failed close with no end_reason, finished in the window, asks: the ones the op reads). Each stays in its jq home (plan-phases.sh, epic-landed.jq, run-types.sh), which fleet-dispatch reads too, so the binary holds no copy; a rule whose sources were read and that cannot answer fails the call, never a KPI counted without it.
 links_rules() {
   local rt=$1
   if [ -s "$d/items" ] && [ -s "$d/feed" ]; then
@@ -338,13 +330,12 @@ links_rules() {
       && args+=(--epics "$d/epics") || return 1
   fi
   if [ -s "$d/done" ]; then
-    jq -c "$JQ_LIB$rt"'[to_entries[] | select(.value.status == "failed" and ((.value.end_reason // "") == "") and (.value | run_mode_is("canary"))) | .key]' "$d/done" > "$d/canary" || return 1
+    jq -c --argjson t "$t" --argjson days "$CHAIN_DAYS" "$JQ_LIB$rt"'[to_entries[] | select((.value.finished // "" | fromdateiso8601? // 0) > $t - $days * 86400 and .value.status == "failed" and ((.value.end_reason // "") == "") and (.value | run_mode_is("canary"))) | .key]' "$d/done" > "$d/canary" || return 1 # bounded: a day count and an epoch
     args+=(--canary "$d/canary")
   fi
 }
 
-# chain_links <now> -> the link KPIs read from the queue, the board, the projects and the CI rows: each source into a file
-# of one read cache, and the binary counts them (bench_store chain-links, src/bench/chain.rs)
+# chain_links <now> -> the link KPIs read from the queue, the board, the projects and the CI rows: each source into a file of one read cache, and the binary counts them (bench_store chain-links, src/bench/chain.rs)
 chain_links() {
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads chain_links "$@"; return; }
   local t=$1 since d args=() links rt; rt=$(run_type_jq) || { printf '%s=?\n' ledger_coverage untracked_merged_prs board_orphan_started merged_open_rows ownerless_running epic_linked_share landed_unverified uncaused_close_share requested_unstarted_h cost_per_merged_item; return 0; }
