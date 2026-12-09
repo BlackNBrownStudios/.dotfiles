@@ -171,68 +171,20 @@ fn action_routable(env: &Env, ask: &Ask) -> bool {
 pub fn route_physical(env: &Env, file: &Path, when: &str) -> bool {
     let ask = env.ask(file);
     let (id, project) = (ask.get("id"), ask.get("project"));
-    let board = sys::ok(
-        "project_lab_names \"$1\" 2>/dev/null | awk 'NR==1'",
-        &[project],
-    )
-    .unwrap_or_default();
     let q = sys::ok("board_text \"$1\"", &[ask.get("question")]).unwrap_or_default();
     let hold = format!("human-{id}");
     let carried = !ask.get("resume").is_empty() || !ask.get("blocker").is_empty();
-    let then = if carried {
-        format!(" Its release answers ask {id} done, which runs its resume and tells each session on it.")
-    } else {
-        String::new()
-    };
-    let hold_cmd = env.ctx.s("AGENT_ASK_HOLD_CMD");
-    let said = format!("the human must: {q} (agent-ask {id}, a row on the {project} sheet); release when done");
-    let mut set_hold = sys::words(hold_cmd);
-    set_hold.extend(["set", &hold, "--kind", "resource", "--by", "agent-ask"]);
-    if carried {
-        set_hold.extend(["--ask", id]);
-    }
-    set_hold.push(&said);
-    let quiet = Opt {
-        quiet: true,
-        mute: true,
-        ..Opt::default()
-    };
     // The hold first: work waits on it, and a row the human could not tie to a hold would be a
     // second copy of the ask. A row that fails takes the hold back.
-    if !sys::run(&set_hold, &quiet).ok() {
+    if !set_hold(env, &ask, &hold, &q, carried) {
         eprintln!("agent-ask {when}: an action, but hold {hold} could not be set; the ask stays with the human");
         return false;
     }
-    let release = || {
-        let mut w = sys::words(hold_cmd);
-        w.extend(["release", &hold]);
-        sys::run(&w, &quiet);
-    };
-    let row_text = format!("run({project}): {q} (agent-ask {id}; when done: agent-hold release {hold}) #high");
-    let mut ptask = vec!["notes", "ptask"];
-    if !ask.get("profile").is_empty() {
-        ptask.extend(["--profile", ask.get("profile")]);
-    }
-    ptask.extend([if board.is_empty() { project } else { board.as_str() }, "add", &row_text]);
-    let row = sys::run(&ptask, &Opt::quiet());
-    // 4: the sheet row waits in the outbox for inbox-triage; the hold stands and the ask is routed all the same.
-    if row.code != 0 && row.code != 4 {
-        release();
+    let Some(rid) = add_sheet_row(&ask, &hold, &q) else {
+        release_hold(env, &hold);
         eprintln!("agent-ask {when}: an action, but no row could be added to the {project} sheet; the ask stays with the human");
         return false;
-    }
-    let mut rid = row
-        .out
-        .lines()
-        .find_map(|l| {
-            let rest = l.split_once("<!-- id:")?.1;
-            Some(rest.split_once(" -->")?.0.split(' ').next()?.to_string())
-        })
-        .unwrap_or_default();
-    if row.code == 4 {
-        rid = format!("(in the outbox for the {project} sheet)");
-    }
-    let rid = if rid.is_empty() { format!("on {project}") } else { rid };
+    };
     // routed_hold first: it is inert on a pending ask, and an ask cancelled without it would be one
     // no release answers.
     if !fm_set(file, &[("routed_hold", &hold)])
@@ -242,12 +194,78 @@ pub fn route_physical(env: &Env, file: &Path, when: &str) -> bool {
             &format!("routed at {when}: an action, not a decision: sheet row {rid}, hold {hold}"),
         )
     {
-        release();
+        release_hold(env, &hold);
         eprintln!("agent-ask {when}: sheet row {rid} filed, but the ask could not be closed; it stays with the human");
         return false;
     }
+    let then = if carried {
+        format!(" Its release answers ask {id} done, which runs its resume and tells each session on it.")
+    } else {
+        String::new()
+    };
     eprintln!("agent-ask {when}: no ask filed: this is an action for the human to do, not a decision. Filed sheet row {rid} and hold {hold}; work that needs it waits on 'agent-hold check {hold}', released when the human has done it.{then}");
     true
+}
+
+fn quiet() -> Opt<'static> {
+    Opt {
+        quiet: true,
+        mute: true,
+        ..Opt::default()
+    }
+}
+
+/// Set the resource hold the waiting work checks; `carried`: the hold carries the ask's resume.
+fn set_hold(env: &Env, ask: &Ask, hold: &str, q: &str, carried: bool) -> bool {
+    let (id, project) = (ask.get("id"), ask.get("project"));
+    let said = format!("the human must: {q} (agent-ask {id}, a row on the {project} sheet); release when done");
+    let mut words = sys::words(env.ctx.s("AGENT_ASK_HOLD_CMD"));
+    words.extend(["set", hold, "--kind", "resource", "--by", "agent-ask"]);
+    if carried {
+        words.extend(["--ask", id]);
+    }
+    words.push(&said);
+    sys::run(&words, &quiet()).ok()
+}
+
+fn release_hold(env: &Env, hold: &str) {
+    let mut w = sys::words(env.ctx.s("AGENT_ASK_HOLD_CMD"));
+    w.extend(["release", hold]);
+    sys::run(&w, &quiet());
+}
+
+/// The `run(` row on the project's human sheet, at `#high`: what to name it, or None when it could
+/// not be added. Exit 4 is a row waiting in the outbox for inbox-triage: the hold stands and the ask
+/// is routed all the same.
+fn add_sheet_row(ask: &Ask, hold: &str, q: &str) -> Option<String> {
+    let (id, project) = (ask.get("id"), ask.get("project"));
+    let board = sys::ok(
+        "project_lab_names \"$1\" 2>/dev/null | awk 'NR==1'",
+        &[project],
+    )
+    .unwrap_or_default();
+    let row_text = format!("run({project}): {q} (agent-ask {id}; when done: agent-hold release {hold}) #high");
+    let mut ptask = vec!["notes", "ptask"];
+    if !ask.get("profile").is_empty() {
+        ptask.extend(["--profile", ask.get("profile")]);
+    }
+    ptask.extend([if board.is_empty() { project } else { board.as_str() }, "add", &row_text]);
+    let row = sys::run(&ptask, &Opt::quiet());
+    if row.code != 0 && row.code != 4 {
+        return None;
+    }
+    if row.code == 4 {
+        return Some(format!("(in the outbox for the {project} sheet)"));
+    }
+    let rid = row
+        .out
+        .lines()
+        .find_map(|l| {
+            let rest = l.split_once("<!-- id:")?.1;
+            Some(rest.split_once(" -->")?.0.split(' ').next()?.to_string())
+        })
+        .unwrap_or_default();
+    Some(if rid.is_empty() { format!("on {project}") } else { rid })
 }
 
 /// Route a judged knowledge ask away from the human. 2 (the ask cancelled, what was filed or

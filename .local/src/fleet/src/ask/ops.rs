@@ -24,9 +24,8 @@ fn rest(c: &crate::call::Call) -> Vec<String> {
     c.words.clone()
 }
 
-/// The ops of this module, and the error for an op no table knows.
+/// The verbs the entry hands over whole, then the steps (`steps`); the last table owns the error.
 pub fn table(c: &crate::call::Call) -> Result<Out, String> {
-    let file = || c.word(0, "a file").map(Path::new);
     match c.op.as_str() {
         "judge" => {
             let id = c.word(0, "an id")?;
@@ -57,6 +56,14 @@ pub fn table(c: &crate::call::Call) -> Result<Out, String> {
         "unpark" => Ok(due::unpark(&env()?, &rest(c))),
         "recommend" => Ok(due::recommend(&env()?, &rest(c))),
         "line" => Ok(due::line(&env()?, &rest(c))),
+        _ => steps(c),
+    }
+}
+
+/// The steps the bash `post.sh`, `answer.sh` and `deliver.sh` call.
+fn steps(c: &crate::call::Call) -> Result<Out, String> {
+    let file = || c.word(0, "a file").map(Path::new);
+    match c.op.as_str() {
         "answer-live" => yes(delay::answer_live(&env()?, file()?)),
         "judge-guarded" => {
             let reason = c.word(1, "a reason")?;
