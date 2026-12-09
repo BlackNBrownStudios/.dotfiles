@@ -58,8 +58,9 @@ const OPS: [(&str, &[&str]); 9] = [
     ("add-item", &ITEM),
 ];
 
-/// `add-item`'s flags: where the item goes, one per header value, and its text.
-const ITEM: [&str; 32] = [
+/// `add-item`'s flags: where the item goes and one per header value. The task text comes on stdin,
+/// which has no argv size limit (a pasted log can pass 128 KiB, one argument's cap).
+const ITEM: [&str; 31] = [
     "--state",
     "--slug",
     "--project",
@@ -90,7 +91,6 @@ const ITEM: [&str; 32] = [
     "--profile",
     "--takes",
     "--shape-sig",
-    "--text",
     "--account",
 ];
 
@@ -146,10 +146,18 @@ fn op_add_priority(c: &Call) -> i32 {
     }
 }
 
-/// `add-item`: write the item the flags describe into `<dir>/<state>` and print its path. The
-/// caller holds the queue lock. An item with a session id names its account here, from
+/// `add-item`: write the item the flags describe, its task text read from stdin, into
+/// `<dir>/<state>` and print its path. The caller holds the queue lock. An item with a session id names its account here, from
 /// CLAUDE_CONFIG_DIR (claude_account), unless `--account` gives one.
 fn op_add_item(c: &Call) -> Result<i32, String> {
+    let mut text = String::new();
+    std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)
+        .map_err(|e| format!("add-item: the task text on stdin: {e}"))?;
+    add_item(c, &text)
+}
+
+/// `add-item` with its task text in hand.
+fn add_item(c: &Call, text: &str) -> Result<i32, String> {
     let dir = Path::new(c.need("--dir")?);
     let (state, slug) = (c.need("--state")?, c.need("--slug")?);
     let sid = v(c, "--sid");
@@ -192,7 +200,7 @@ fn op_add_item(c: &Call) -> Result<i32, String> {
         profile,
         takes: v(c, "--takes"),
         shape_sig: v(c, "--shape-sig"),
-        text: v(c, "--text"),
+        text,
     };
     let stamp = clock::local_stamp(clock::now());
     Ok(
@@ -386,6 +394,86 @@ x
         assert!(
             std::fs::read_to_string(d.join("miss.jsonl")).is_ok(),
             "the miss is logged"
+        );
+    }
+
+    /// Every flag lib/add.sh's add_write passes to add-item is one the op takes, so a rename on
+    /// either side fails here and not as an exit 64 after the story row is filed.
+    #[test]
+    fn add_write_passes_only_flags_add_item_takes() {
+        let sh = include_str!("../../../agent-queue/lib/add.sh");
+        let call = sh
+            .split("aq_store add-item ")
+            .nth(1)
+            .and_then(|r| r.split(")\" || exit 1").next())
+            .expect("add_write calls add-item");
+        let passed: Vec<&str> = call
+            .split_whitespace()
+            .filter(|w| w.starts_with("--"))
+            .collect();
+        assert!(passed.len() >= 25, "{passed:?}");
+        for f in passed {
+            assert!(
+                super::ITEM.contains(&f),
+                "add_write passes {f}, add-item does not take it"
+            );
+        }
+    }
+
+    #[test]
+    fn add_item_writes_a_0600_item_and_the_ops_keep_their_exits() {
+        let s = Scratch::new("addops-item");
+        let args: Vec<String> = [
+            "add-item",
+            "--dir",
+            s.0.to_str().unwrap(),
+            "--state",
+            "queued",
+            "--slug",
+            "s",
+            "--sid",
+            "id",
+            "--account",
+            "acct",
+            "--row",
+            "ar:ar-1",
+            "--profile",
+            "p",
+        ]
+        .iter()
+        .map(|a| a.to_string())
+        .collect();
+        let c = crate::call::Call::parse(&args, &[]).unwrap();
+        assert_eq!(super::add_item(&c, "-- a task").unwrap(), 0);
+        let f = std::fs::read_dir(s.0.join("queued"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let t = std::fs::read_to_string(&f).unwrap();
+        assert!(t.contains("\nsessions: id\naccount: acct\nrow: ar:ar-1\nlane: agent\nprofile: p\n---\n-- a task\n"), "{t}");
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&f).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        // Exit codes through run: a priority a session did not name is the op's own no (1), an
+        // unknown flag a bad call (64).
+        let ask = |extra: &[&str]| {
+            let mut a = vec!["add-priority", "--priority", "high", "--in-session", "1"];
+            a.extend(extra);
+            exit(&s.0, &a)
+        };
+        assert_eq!(ask(&[]), 1);
+        assert_eq!(ask(&["--named", "1"]), 0);
+        assert_eq!(ask(&["--text", "x"]), crate::call::EX_USAGE);
+        assert_eq!(
+            exit(
+                &s.0,
+                &["add-guard", "--map", "/nonexistent", "--", "--running"]
+            ),
+            0
         );
     }
 

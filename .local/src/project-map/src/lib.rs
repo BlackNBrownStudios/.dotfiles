@@ -566,9 +566,10 @@ impl Registry {
     /// tracker has a `client` only where that client's profile is the machine's, and a client
     /// `clients` does not name nowhere, so a typo hides work instead of leaking it.
     pub fn project_visible(&self, name: &str, machine: &str) -> bool {
-        // A client that is not a string, or names no profile, hides the project everywhere.
+        // A client that is not a string, or names no profile, hides the project everywhere; a
+        // false one is no client (the shell's `.client // null`).
         match self.tracker(name).and_then(|t| t.get("client")) {
-            None | Some(Value::Null) => true,
+            None | Some(Value::Null | Value::Bool(false)) => true,
             Some(c) => {
                 c.as_str()
                     .and_then(|c| self.raw.get("clients")?.get(c)?.get("profile")?.as_str())

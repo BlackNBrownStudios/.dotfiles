@@ -5,6 +5,7 @@
 
 use project_map::Registry;
 use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 /// A program's stdout, its trailing newlines cut, and its exit: `hold::run`'s shape.
@@ -293,6 +294,7 @@ impl Item<'_> {
 
 /// Write `text` as a new item of `slug` in `<dir>/<state>`, named by `stamp` (the local
 /// `%Y%m%d-%H%M%S`): through a temp file renamed into place, so no reader sees half an item. The
+/// file is 0600, as mktemp made it: an item holds its task and session ids. The
 /// caller holds the queue lock. Err names what could not be written.
 pub fn write(
     dir: &Path,
@@ -311,6 +313,7 @@ pub fn write(
             std::fs::File::options()
                 .write(true)
                 .create_new(true)
+                .mode(0o600)
                 .open(&t)
                 .ok()
                 .map(|h| (t, h))

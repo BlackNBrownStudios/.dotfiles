@@ -560,12 +560,13 @@ add_write() {
   [ -z "$(find_item "$slug")" ] || die "already in the queue: $slug (added while its row was written${story:+; row $srow on $sboard stays open})"
   add_owners "$slug" "$tags" "$pr" "$text" "$from" --story-board "$sboard" --story-row "$srow" --running "${running:-}"
   local f
-  f="$(aq_store add-item --state "$state" --slug "$slug" --project "$project" --mode "$mode" --priority "$priority" \
+  # The task text goes on stdin: an argument is capped at 128 KiB, a pasted log is not.
+  f="$(printf '%s' "$text" | aq_store add-item --state "$state" --slug "$slug" --project "$project" --mode "$mode" --priority "$priority" \
     --weight "$weight" --run "$job_run" --title "$title" --type "$ctype" --area "$carea" --tags "$tags" --after "$after" \
     --overlaps "${overlap-}" --intake "${intake-}" --pr "$pr" --plan "${AQ_ITEM_PLAN:-}" --phases "${AQ_ITEM_PHASES-}" \
     --phase-keys "${AQ_ITEM_PHASE_KEYS-}" --from "$from" --agent "$agent" --now "$now" --running "$running" \
     --session "$session" --window "$window" --host "$host" --sid "$sid" --row "${story:+$sboard:$srow}" \
-    --profile "$sprof" --takes "$takes" --shape-sig "$shape_sig" --text "$text")" || exit 1
+    --profile "$sprof" --takes "$takes" --shape-sig "$shape_sig")" || exit 1
   item_event item-added "$f" --to "$state"
   [ -z "$under_way" ] || admission_log "$from" "$project" "$slug" "$hold_title" under-way
   # Under the lock, like item_event: every chain event log line is written by the lock's holder (agent_queue_lock.bats, ar-5532).
