@@ -529,20 +529,8 @@ impl Probe {
     /// least, and that many runs on the route (`paced_count`) started inside the last
     /// budget_duration, any state, since a run that ended still spent the window. The 11-19 go
     /// canary lane started 8 runs into one $2.85 window, each refused at its first message
-    /// (ar-3902).
+    /// (ar-3902). `None` is room, as is a route it cannot read.
     pub fn route_paced(
-        &self,
-        key: &str,
-        model: &str,
-        source: &str,
-        run_usd: &str,
-        now: i64,
-    ) -> String {
-        self.paced(key, model, source, run_usd, now)
-            .unwrap_or_default()
-    }
-
-    fn paced(
         &self,
         key: &str,
         model: &str,
@@ -901,6 +889,6 @@ mod tests {
         assert_eq!(p.gateway_refused("/k/key", "", "team"), "");
         assert_eq!(p.gateway_get("/k/key", "/key/info"), None);
         assert_eq!(p.route_rpd("a\"b", "100", 0), "");
-        assert_eq!(p.route_paced("/k/key", "go", "go", "1", 0), "");
+        assert_eq!(p.route_paced("/k/key", "go", "go", "1", 0), None);
     }
 }
