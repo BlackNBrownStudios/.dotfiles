@@ -248,6 +248,42 @@ lpt() {
         load[best] += $1; printf "%d\t%s\t%s\n", best, $1, $2 }'
 }
 
+# pool_seats <full> <run> -> "<hosted room> <pool seats>": the hosted room is $SHARD_HOSTED_FREE (the
+# live count) when set, else what a full pick of <full> shards leaves hosted past $SHARD_POOL_MAX
+# (N), else 0; the pool seats are this pick's <run> shards past that room, at most N. A fork has
+# no pool seat. Reads only those variables, so a case in tests/unit/shard.bats pins each branch.
+pool_seats() {
+  local full=$1 run=$2 fits=0 seats
+  if [ -n "${SHARD_FORK-}" ]; then
+    echo "0 0"
+    return
+  fi
+  if [ -n "${SHARD_HOSTED_FREE-}" ]; then
+    fits=$((10#$SHARD_HOSTED_FREE))
+  elif [ -n "${SHARD_POOL_MAX-}" ]; then
+    fits=$((full - 10#$SHARD_POOL_MAX))
+    ((fits >= 0)) || fits=0
+  fi
+  ((fits <= run)) || fits=$run
+  seats=$((run - fits))
+  [ -z "${SHARD_POOL_MAX-}" ] || ((seats <= 10#$SHARD_POOL_MAX)) || seats=$((10#$SHARD_POOL_MAX))
+  echo "$fits $seats"
+}
+
+# pool_ceiling <full> -> the most pool shards a run may hold after the pool budget's growth, or -1
+# for none: N capped at a full pick, or with a live hosted count and no N a full pick itself, since
+# hosted full puts every shard on the pool and growth past that broke the pod quota (ar-6373).
+pool_ceiling() {
+  if [ -n "${SHARD_POOL_MAX-}" ]; then
+    echo $((10#$SHARD_POOL_MAX < $1 ? 10#$SHARD_POOL_MAX : $1))
+  elif [ -n "${SHARD_HOSTED_FREE-}" ]; then
+    echo "$1"
+  else
+    echo -1
+  fi
+}
+
+
 # The matrix: one shard per SHARD_SECONDS of a tier's pick. Why: every PR run started all 16
 # shards, and of the 47 PR runs after #3053 (2026-11-21), 22 picked under 100 s of unit time yet
 # took 16 runners, each paying setup for a near-empty shard. At about 40 runs an hour that queued
@@ -302,19 +338,7 @@ matrix() {
   # puts N on the pool and queues the rest for hosted. Each seat goes to the tier with the most
   # hosted shards left, so no tier is all pool while another has hosted shards to spare; the split
   # then loads a tier's pool shards less.
-  if [ -n "${SHARD_FORK-}" ]; then
-    seats=0
-  else
-    if [ -n "${SHARD_HOSTED_FREE-}" ]; then
-      fits=$((10#$SHARD_HOSTED_FREE))
-    elif [ -n "${SHARD_POOL_MAX-}" ]; then
-      fits=$((full - 10#$SHARD_POOL_MAX))
-      ((fits >= 0)) || fits=0
-    fi
-    ((fits <= run)) || fits=$run
-    seats=$((run - fits))
-    [ -z "${SHARD_POOL_MAX-}" ] || ((seats <= 10#$SHARD_POOL_MAX)) || seats=$((10#$SHARD_POOL_MAX))
-  fi
+  read -r fits seats < <(pool_seats "$full" "$run")
   while ((seats > 0)); do
     best=0
     for t in "${!tiers[@]}"; do ((ns[t] - ks[t] > ns[best] - ks[best])) && best=$t; done
@@ -355,16 +379,8 @@ matrix() {
     if ! [[ $speed =~ ^[0-9]+(\.[0-9]+)?$ ]] || ! awk -v v="$speed" 'BEGIN { exit !(v > 0) }'; then
       die "SHARD_HOSTED_SPEED '$speed' is not a number above 0"
     fi
-    # With a live hosted count and no N, the ceiling is a full pick: hosted full puts every shard
-    # on the pool, and growth must not take it past the pod quota (ar-6373).
-    if [ -n "${SHARD_POOL_MAX-}" ]; then
-      left=$((10#$SHARD_POOL_MAX < full ? 10#$SHARD_POOL_MAX : full))
-    elif [ -n "${SHARD_HOSTED_FREE-}" ]; then
-      left=$full
-    fi
-    if ((left >= 0)); then
-      for t in "${!tiers[@]}"; do left=$((left - ks[t])); done
-    fi
+    left=$(pool_ceiling "$full")
+    ((left < 0)) || for t in "${!tiers[@]}"; do left=$((left - ks[t])); done
     for t in "${!tiers[@]}"; do
       ((ks[t] > 0 && totals[t] > 0)) || continue
       want=$(awk -v T="${totals[t]}" -v B="$SHARD_POOL_SECONDS" -v h="$((ns[t] - ks[t]))" -v s="$speed" \
