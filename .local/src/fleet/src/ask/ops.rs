@@ -124,6 +124,14 @@ fn steps(c: &crate::call::Call) -> Result<Out, String> {
             let wait = c.words.get(2).is_some_and(|w| w == "1");
             Ok(said(route::standing_settle(&env()?, file()?, extra, wait)))
         }
+        op => steps_state(c, op),
+    }
+}
+
+/// The steps that read or move an ask's state: routed, holds, reopen, the judge record.
+fn steps_state(c: &crate::call::Call, op: &str) -> Result<Out, String> {
+    let file = || c.word(0, "a file").map(Path::new);
+    match op {
         "is-routed" => yes(env()?.ask(file()?).routed()),
         "routed-hold-stands" => {
             let env = env()?;

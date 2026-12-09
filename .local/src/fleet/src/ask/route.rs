@@ -393,23 +393,9 @@ pub fn route_knowledge(env: &Env, file: &Path, kind: &str, extra: &str) -> i32 {
             return 2;
         }
     }
-    if matches!(ty, "credential_or_account" | "human_physical_action") {
-        let keys = keys_of(env);
-        let list: Vec<&str> = keys.lines().collect();
-        if let Some(held) = capability_unkeyed(env, &ask, &list, true) {
-            if env.closed(
-                "cancelled",
-                ask.get("id"),
-                &format!("refused at post: {held}"),
-            ) {
-                eprintln!(
-                    "agent-ask post: no ask filed: {held}. Any action outside the human-only table of {} is yours: do it by the tool its agent table names. One inside it is asked with a line of its own in --context, after the plain-words first line: capability: <key>, one of: {}.",
-                    env.ctx.s("AGENT_ASK_CAPABILITIES_DOC"),
-                    list.join(" ")
-                );
-                return 2;
-            }
-        }
+    if matches!(ty, "credential_or_account" | "human_physical_action") && refused_unkeyed(env, &ask)
+    {
+        return 2;
     }
     let routed = match ty {
         "human_physical_action" => route_physical(env, file, "post"),
@@ -422,6 +408,26 @@ pub fn route_knowledge(env: &Env, file: &Path, kind: &str, extra: &str) -> i32 {
     } else {
         1
     }
+}
+
+/// Refuse at post an ask for a capability the human-only table does not hold: the ask is closed
+/// and the asker told which key to name. Whether it was refused.
+fn refused_unkeyed(env: &Env, ask: &Ask) -> bool {
+    let keys = keys_of(env);
+    let list: Vec<&str> = keys.lines().collect();
+    let Some(held) = capability_unkeyed(env, ask, &list, true) else {
+        return false;
+    };
+    let why = format!("refused at post: {held}");
+    if !env.closed("cancelled", ask.get("id"), &why) {
+        return false;
+    }
+    eprintln!(
+        "agent-ask post: no ask filed: {held}. Any action outside the human-only table of {} is yours: do it by the tool its agent table names. One inside it is asked with a line of its own in --context, after the plain-words first line: capability: <key>, one of: {}.",
+        env.ctx.s("AGENT_ASK_CAPABILITIES_DOC"),
+        list.join(" ")
+    );
+    true
 }
 
 /// The same route for a pending action ask that post left with the human (the hold or the row

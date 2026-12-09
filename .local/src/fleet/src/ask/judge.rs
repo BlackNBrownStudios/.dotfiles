@@ -263,22 +263,10 @@ pub fn judge(env: &Env, id: &str, said: Option<String>) -> i32 {
     if said_in.is_empty() && !ask.get("judge_human_said").is_empty() {
         said_in = human_said(env, &ask);
     }
-    let cap = sys::ok("settings_require runner.ask-judge.PRECEDENTS", &[])
-        .and_then(|c| c.trim().parse::<usize>().ok());
-    let created = ask.get("created");
-    let Some(cap) = cap.filter(|_| !created.is_empty()) else {
-        record(
-            env,
-            &f,
-            "error",
-            "",
-            "the precedents could not be read (runner.ask-judge.PRECEDENTS)",
-            "",
-            &[],
-        );
-        return 1;
+    let precedents = match precedents_for(env, &f, &ask) {
+        Ok(p) => p,
+        Err(rc) => return rc,
     };
-    let precedents = learn::precedents(env, created, cap).join("\n");
     // What can settle the ask with no human (policy, Settled already): the older asks still waiting,
     // one of which may be this same question.
     let older = older_asks(env, &ask).join("\n");
@@ -289,15 +277,8 @@ pub fn judge(env: &Env, id: &str, said: Option<String>) -> i32 {
         Err(rc) => return rc,
     };
     let Some(verdict) = derive(&out) else {
-        record(
-            env,
-            &f,
-            "error",
-            "",
-            &format!("the reply had no verdict: {}", head(&out, 200)),
-            &cid,
-            &[],
-        );
+        let why = format!("the reply had no verdict: {}", head(&out, 200));
+        record(env, &f, "error", "", &why, &cid, &[]);
         eprintln!("agent-ask: no judge verdict for {id}");
         return 1;
     };
@@ -312,6 +293,20 @@ pub fn judge(env: &Env, id: &str, said: Option<String>) -> i32 {
         second_look(env, &f, id);
     }
     0
+}
+
+/// The precedents the prompt carries, up to runner.ask-judge.PRECEDENTS; a cap that cannot be
+/// read records an error verdict and ends the call with its exit.
+fn precedents_for(env: &Env, f: &Path, ask: &Ask) -> Result<String, i32> {
+    let cap = sys::ok("settings_require runner.ask-judge.PRECEDENTS", &[])
+        .and_then(|c| c.trim().parse::<usize>().ok());
+    let created = ask.get("created");
+    let Some(cap) = cap.filter(|_| !created.is_empty()) else {
+        let why = "the precedents could not be read (runner.ask-judge.PRECEDENTS)";
+        record(env, f, "error", "", why, "", &[]);
+        return Err(1);
+    };
+    Ok(learn::precedents(env, created, cap).join("\n"))
 }
 
 /// The reply is the schema's one object (SCHEMA in the agent's conf); anything else is no verdict.
@@ -482,24 +477,61 @@ struct Decided {
     kv: Vec<(&'static str, String)>,
 }
 
-fn decide(env: &Env, f: &Path, ask: &Ask, verdict: &json::Value, said_in: &str) -> Decided {
-    let v = |k: &str| field(verdict, k);
-    let (mut rule, answer) = (v("rule"), v("answer"));
-    let mut call = "human".to_string();
-    let approval = ask.get("kind") == "approval";
-    let mut reason = v("reason");
-    // An approval is never answered: only its level is kept, under the gate rule judge-eval leaves out.
-    if approval {
-        rule = "gate".into();
-    } else if v("answerable") == "true" {
-        if !answer.is_empty() {
-            call = format!("answer:{}", oneline(&answer));
-        } else if !ask.get("recommend").is_empty() {
-            call = "take-recommend".into();
-        } else {
-            rule = "grounded".into(); // nothing to take: no recommendation and no answer of its own
+/// The call and the rule the verdict gives before the floor looks at it: an approval is never
+/// answered, only scored, under the gate rule judge-eval leaves out.
+fn first_call(ask: &Ask, v: &dyn Fn(&str) -> String) -> (String, String) {
+    if ask.get("kind") == "approval" {
+        return ("human".into(), "gate".into());
+    }
+    let (rule, answer) = (v("rule"), v("answer"));
+    if v("answerable") != "true" {
+        return ("human".into(), rule);
+    }
+    if !answer.is_empty() {
+        (format!("answer:{}", oneline(&answer)), rule)
+    } else if !ask.get("recommend").is_empty() {
+        ("take-recommend".into(), rule)
+    } else {
+        // nothing to take: no recommendation and no answer of its own
+        ("human".into(), "grounded".into())
+    }
+}
+
+/// The level: the judge's widest rating, raised to fleet by a policy floor name. The third
+/// field says a floor raised it, which judge-eval counts per cell.
+fn level_of(env: &Env, ask: &Ask, v: &dyn Fn(&str) -> String) -> (String, String, bool) {
+    let (level, lev_ev) = (v("level"), v("level_evidence"));
+    if level == "self" || level == "repo" {
+        let policy = env.ctx.conf("PROMPT", "");
+        if let Some(floor) = sys::ok(
+            "judge_floor_hit \"$1\" \"$2\" \"Fleet floor\"",
+            &[&policy, &ask_text(ask)],
+        ) {
+            return ("fleet".into(), format!("the ask names {floor}"), true);
         }
     }
+    (level, lev_ev, false)
+}
+
+/// The human-stop flag beside the level (external, or not reversible), never a level.
+fn human_only_kv(v: &dyn Fn(&str) -> String) -> Vec<(&'static str, String)> {
+    if v("human_only") != "true" {
+        return Vec::new();
+    }
+    vec![
+        ("judge_human_only", "true".into()),
+        (
+            "judge_human_only_evidence",
+            oneline(&v("human_only_evidence")),
+        ),
+    ]
+}
+
+fn decide(env: &Env, f: &Path, ask: &Ask, verdict: &json::Value, said_in: &str) -> Decided {
+    let v = |k: &str| field(verdict, k);
+    let approval = ask.get("kind") == "approval";
+    let (mut call, mut rule) = first_call(ask, &v);
+    let mut reason = v("reason");
     // The answer the call would give, held for the human when it takes their work off the queue.
     // judge_held_answer names it, so an agent may still give an answer that drops nothing.
     let given = match call.as_str() {
@@ -522,31 +554,11 @@ fn decide(env: &Env, f: &Path, ask: &Ask, verdict: &json::Value, said_in: &str) 
         ("judge_met", oneline(&v("met"))),
         ("judge_evidence", oneline(&v("evidence"))),
     ]);
-    // The level: the judge's widest rating, raised to fleet by a policy floor name.
-    // judge_level_raised says a floor raised it, which judge-eval counts per cell. judge_human_only
-    // is the human-stop flag beside it (external, or not reversible), never a level.
-    let (mut level, mut lev_ev, mut raised) = (v("level"), v("level_evidence"), false);
-    if level == "self" || level == "repo" {
-        let policy = env.ctx.conf("PROMPT", "");
-        if let Some(floor) = sys::ok(
-            "judge_floor_hit \"$1\" \"$2\" \"Fleet floor\"",
-            &[&policy, &ask_text(ask)],
-        ) {
-            level = "fleet".into();
-            lev_ev = format!("the ask names {floor}");
-            raised = true;
-        }
-    }
+    let (level, lev_ev, raised) = level_of(env, ask, &v);
     kv.push(("judge_level", level));
     kv.push(("judge_level_evidence", oneline(&lev_ev)));
     kv.push(("judge_level_raised", raised.to_string()));
-    if v("human_only") == "true" {
-        kv.push(("judge_human_only", "true".into()));
-        kv.push((
-            "judge_human_only_evidence",
-            oneline(&v("human_only_evidence")),
-        ));
-    }
+    kv.extend(human_only_kv(&v));
     let settled = if approval {
         String::new()
     } else {
@@ -557,14 +569,12 @@ fn decide(env: &Env, f: &Path, ask: &Ask, verdict: &json::Value, said_in: &str) 
     }
     if !said_in.is_empty() || !ask.get("judge_human_said").is_empty() {
         let n = said_in.lines().filter(|l| l.starts_with("- ")).count();
-        kv.push((
-            "judge_human_said",
-            if said_in.is_empty() {
-                String::new()
-            } else {
-                format!("{n} lines")
-            },
-        ));
+        let said = if said_in.is_empty() {
+            String::new()
+        } else {
+            format!("{n} lines")
+        };
+        kv.push(("judge_human_said", said));
     }
     if approval {
         reason = format!("an approval is the human's by rule; scored for its level only: {reason}");

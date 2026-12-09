@@ -117,6 +117,43 @@ fn noted(ask: &Ask, option: &str) -> String {
     }
 }
 
+/// What the human disagreed on in one answered ask: (the recommendation or live answer they
+/// overrode, what they chose, when). None for an ask they agreed with or the judge answered.
+fn disagreement<'a>(
+    a: &'a Ask,
+    picks: &'a HashMap<String, String>,
+) -> Option<(String, String, &'a str)> {
+    let over = a.get("judge_override");
+    if !over.is_empty() && over != "none" && over != "kept" {
+        let said = match a.get("assume_answer") {
+            "" => a.get("answer"),
+            s => s,
+        };
+        return Some((
+            said.to_string(),
+            over.to_string(),
+            a.get("judge_override_at"),
+        ));
+    }
+    if a.get("answered_by") == "judge"
+        || !a.all("answered_by").first().is_none_or(|b| *b == "human")
+    {
+        return None;
+    }
+    let h = picks
+        .get(a.get("id"))
+        .map_or(a.get("answer"), String::as_str);
+    let named = a.options().contains(&h);
+    if !named || h.to_lowercase() == a.get("recommend").to_lowercase() {
+        return None;
+    }
+    Some((
+        a.get("recommend").to_string(),
+        h.to_string(),
+        a.get("answered_at"),
+    ))
+}
+
 /// The human's disagreements decided before `before` (an ISO time), newest first, at most `cap`,
 /// one line each: an ask they answered with another option than the recommendation, or a live
 /// answer they overrode. Only earlier ones count, so a re-judged ask never reads its own answer.
@@ -136,33 +173,7 @@ pub fn precedents(env: &Env, before: &str, cap: usize) -> Vec<String> {
     let picks = answer_picks(&asks.iter().collect::<Vec<_>>());
     let mut rows: Vec<(i64, String)> = Vec::new();
     for a in &asks {
-        let over = a.get("judge_override");
-        let (said, chose, at) = if !over.is_empty() && over != "none" && over != "kept" {
-            let said = match a.get("assume_answer") {
-                "" => a.get("answer"),
-                s => s,
-            };
-            (
-                said.to_string(),
-                over.to_string(),
-                a.get("judge_override_at"),
-            )
-        } else if a.get("answered_by") == "judge" {
-            continue;
-        } else if a.all("answered_by").first().is_none_or(|b| *b == "human") {
-            let h = picks
-                .get(a.get("id"))
-                .map_or(a.get("answer"), String::as_str);
-            let named = a.options().contains(&h);
-            if !named || h.to_lowercase() == a.get("recommend").to_lowercase() {
-                continue;
-            }
-            (
-                a.get("recommend").to_string(),
-                h.to_string(),
-                a.get("answered_at"),
-            )
-        } else {
+        let Some((said, chose, at)) = disagreement(a, &picks) else {
             continue;
         };
         let Some(t) = epoch(at).filter(|t| *t < before) else {

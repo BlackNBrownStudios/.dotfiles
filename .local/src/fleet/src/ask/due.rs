@@ -917,31 +917,8 @@ impl Expiry {
         free: bool,
     ) -> Option<(&'static str, String)> {
         let age = now - born;
-        if let Some((r, aid, said)) = moot.row {
-            return Some((
-                "cancel",
-                format!("duplicate of {aid}: the human answered \"{said}\" on row {r} after this was asked"),
-            ));
-        }
-        if let Some((r, pr)) = moot.landed {
-            let pr = if pr.is_empty() {
-                String::new()
-            } else {
-                format!(" ({pr})")
-            };
-            return Some((
-                "cancel",
-                format!("moot: row {r} landed{pr} after this was asked"),
-            ));
-        }
-        if let Some(word) = moot.dated {
-            return Some((
-                "cancel",
-                format!(
-                    "expired: it asked about {word} on {}, which has passed",
-                    clock::local_day(born)
-                ),
-            ));
+        if let Some(why) = moot_reason(moot, born) {
+            return Some(("cancel", why));
         }
         if !ask.get("audit_of").is_empty() {
             return (age >= self.audit_h * 3600).then(|| {
@@ -977,6 +954,29 @@ impl Expiry {
             )
         })
     }
+}
+
+/// Why an ask is moot, when the sheet row or the landed work it asked about already settled it.
+fn moot_reason(moot: Moot, born: i64) -> Option<String> {
+    if let Some((r, aid, said)) = moot.row {
+        return Some(format!(
+            "duplicate of {aid}: the human answered \"{said}\" on row {r} after this was asked"
+        ));
+    }
+    if let Some((r, pr)) = moot.landed {
+        let pr = if pr.is_empty() {
+            String::new()
+        } else {
+            format!(" ({pr})")
+        };
+        return Some(format!("moot: row {r} landed{pr} after this was asked"));
+    }
+    moot.dated.map(|word| {
+        format!(
+            "expired: it asked about {word} on {}, which has passed",
+            clock::local_day(born)
+        )
+    })
 }
 
 /// Set the option an ask's asker recommends, and why.
