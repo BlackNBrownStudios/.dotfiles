@@ -58,10 +58,11 @@ cmd_judge() {
   local approval=false
   [ "$(field "$f" kind)" != approval ] || approval=true
   ! $approval || ! approval_unscored "$f" || return 0
-  # A question or gate posted before a human_floor rule, judged again, is held to it all the same, and
-  # one that carries set: is the human's too (ask_sets_words).
+  # An ask naming the judge's own authority is the human's, judged again too, and so is one that
+  # carries set: (ask_sets_words). One that could take the human's work off the queue is judged: only
+  # an answer that would is held for them, below.
   local policy floor; policy="$(judge_conf PROMPT "")"
-  if floor="$(human_floor "$(ask_text "$f")" "$f")" || floor="$(ask_sets_words "$f")"; then
+  if floor="$(human_floor "$(ask_text "$f")")" || floor="$(ask_sets_words "$f")"; then
     # shellcheck disable=SC2086 # a word list
     drop_field "$f" $VERDICT_FIELDS
     judge_record "$f" human gate "the ask $floor; not sent to the judge" ""
@@ -118,8 +119,8 @@ Return the verdict in the structured output."
   # shellcheck disable=SC2086 # the command is a word list by design (overridable in tests)
   out=$(cd "$wd" && AGENTCTL_CALL_ID="$cid" $AGENT_ASK_JUDGE_CMD -p "$prompt" 2>"$wd/err")
   rc=$?
-  # A budget stop is no verdict: the ask reads not judged, stays the human's, and the next sweep asks
-  # again, and is not an error for judge_errors to count.
+  # A budget stop is no verdict: the ask reads not judged, stays the human's until assume-due's
+  # rejudge_missed asks again, and is not an error for judge_errors to count.
   if [ "$rc" = "$EX_BUDGET" ]; then
     rm -rf -- "$wd"
     drop_field "$f" judge judge_reason judged_at
@@ -148,7 +149,15 @@ Return the verdict in the structured output."
     else rule=grounded   # nothing to take: no recommendation and no answer of its own
     fi
   fi
-  local fields=(judge_type "$(oneline "$(jq -r .type <<<"$verdict")")" judge_met "$(oneline "$(jq -r .met <<<"$verdict")")"
+  # The answer the call would give, held for the human when it takes their work off the queue (ar-5962).
+  # judge_held_answer names it, so an agent may still give an answer that drops nothing (agent_refused).
+  local given="${call#answer:}" held=()
+  [ "$call" != take-recommend ] || given="$(field "$f" recommend)"
+  if [ "$call" != human ] && floor="$(human_cancel "$f" "$given")"; then
+    call=human rule=gate held=(judge_held_answer "$(oneline "$given")")
+    verdict="$(jq -c --arg r "its answer $given could take $floor off the queue, work the human asked for" '.reason = $r' <<<"$verdict")"
+  fi
+  local fields=("${held[@]}" judge_type "$(oneline "$(jq -r .type <<<"$verdict")")" judge_met "$(oneline "$(jq -r .met <<<"$verdict")")"
     judge_evidence "$(oneline "$(jq -r .evidence <<<"$verdict")")")
   # The level: the judge's widest rating, raised to fleet by a policy floor name.
   # judge_level_raised says a floor raised it, which judge-eval counts per cell. judge_human_only
@@ -511,7 +520,7 @@ standing_order_for() {
   [ -z "$(field "$f" audit_of)" ] && [ -z "$(field "$f" resume)" ] || return 1
   [ "$(field "$f" judge_level)" != critical ] && [ "$(field "$f" judge_human_only)" != true ] || return 1
   case "$(field "$f" judge_rule)" in external|knowledge) return 1 ;; esac
-  ! human_floor "$(ask_text "$f")" "$f" >/dev/null && ! ask_sets_words "$f" >/dev/null || return 1
+  ! human_floor "$(ask_text "$f")" >/dev/null && ! ask_sets_words "$f" >/dev/null || return 1
   key="$(field "$f" project)/$kind/$(ask_shape "$(field "$f" question)")"
   while IFS= read -r row; do
     [ "${row%=*}" = "$key" ] || continue
@@ -521,6 +530,7 @@ standing_order_for() {
       opt="$(tr '|' '\n' <<<"$(field "$f" options)" | grep -ixF -m1 -- "$ans")" || return 1
       ans="$opt"
     fi
+    ! human_cancel "$f" "$ans" >/dev/null || return 1
     printf '%s\t%s\n' "$key" "$ans"
     return 0
   done <<<"$orders"

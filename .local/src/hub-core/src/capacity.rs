@@ -76,7 +76,7 @@ fn live_part(sessions: &[Value], h: Option<&Value>) -> (Part, usize, usize) {
         .filter(|s| !is_machine(s) && s["by"].as_str() == Some("dispatch"))
         .count();
     let hand = live.len() - other - run;
-    // The machine's own run units stop at its holder cap (`units_max`) when one is set; an older pass wrote only `max_live`.
+    // The machine's own run units stop at what its measured memory holds (`units_max`); an older pass wrote only `max_live`.
     let units = h.and_then(|h| {
         Some((
             h["live_runs"].as_i64()?,
@@ -286,7 +286,7 @@ mod tests {
             "4 live: 2 hand, 1 dispatched (2/40 run units, 3 per pass), 1 other"
         );
         assert!(c.parts.iter().all(|p| !p.warn && p.action.is_none()));
-        // A holder cap under the pace target is the size the header names.
+        // A memory room under the pace target is the size the header names.
         let c = build(
             &sessions(),
             Sources {

@@ -260,6 +260,8 @@ JQ_MONEY='def money: (. * 100 | round) as $c | "$\($c / 100 | floor).\($c % 100 
 : "${AGENT_ASK_JUDGE_CMD:=agentctl-run --agent ask-judge}"
 # The guard on post's foreground judge call (seconds); past it the ask stays with the human.
 : "${AGENT_ASK_JUDGE_TIMEOUT:=30}"
+# The guard's kill wait past that timeout (judge_guarded), which rejudge_missed also waits out.
+JUDGE_KILL_WAIT=5
 # The scored rows a judge lane's 7-day score and runner KPI need before they show a percent
 # (judge-eval), and the window of live answers a demote counts. A cell goes live on the human's
 # call (ask-judge.conf), weighed by judge-eval promote against the setting
@@ -334,7 +336,7 @@ AGENT_ASK_LESSONS_DIR="${AGENT_ASK_LESSONS_DIR:-$(store_dir lessons)}" || exit 2
 
 # --- helpers ---------------------------------------------------------------
 
-# list, count, show, decision and answer-names are native: .local/bin/agent-ask is the Rust front
+# list, count, show, decision, answer-names and resumable are native: .local/bin/agent-ask is the Rust front
 # (.local/src/fleet), which serves them and execs this entry for every other verb (store.sh: ask_store).
 
 # load_ask <file> (store.sh): every `key: value` of one ask into the global ASK, read once with no fork
@@ -414,7 +416,7 @@ declare -gA CHECK_RAN=()
 
 # VERDICT_FIELDS: the judge_* fields one verdict writes beside `judge`, dropped before the next
 # verdict (cmd_judge, check_settle) so none outlives the verdict that wrote it.
-VERDICT_FIELDS='judge_rule judge_type judge_met judge_evidence judge_call judge_level judge_level_evidence judge_level_raised judge_human_only judge_human_only_evidence judge_settled_by judge_settled_answer'
+VERDICT_FIELDS='judge_rule judge_type judge_met judge_evidence judge_call judge_level judge_level_evidence judge_level_raised judge_human_only judge_human_only_evidence judge_settled_by judge_settled_answer judge_held_answer'
 
 # verdict_save <file> / verdict_restore <file>: the ask's verdict keys to and from `<file>.first`,
 # one `key<TAB>value` a line. The restore writes only those keys (fm_set locks), never the whole
@@ -422,32 +424,13 @@ VERDICT_FIELDS='judge_rule judge_type judge_met judge_evidence judge_call judge_
 VERDICT_KEYS="$VERDICT_FIELDS judge judge_reason judged_at judge_human_said"
 
 # timed_out_reason [again]: the judge_reason of a call the guard ended, at post or (again) on the
-# pass that judged it once more (rejudge_timed_out), which tries only the first, matched up to the
+# pass that judged it once more (rejudge_missed), which tries only the first, matched up to the
 # guard's seconds so a changed AGENT_ASK_JUDGE_TIMEOUT still finds it.
 TIMED_OUT='the judge call timed out after '
 AGAIN=', at post and again on the next pass'
 
 # REOPEN_RESUME: the `resume` reopen-on-answer sets; ask-resume runs it as `agent-ask reopen <id>`.
 REOPEN_RESUME='run: agent-ask reopen'
-
-# bare_yes <message>: true when a message is a bare approval: no "?", every word an approval or a
-# filler word below, and at least one approval. A word of 4+ letters also matches a listed word
-# of 3+ with its first letter and the same letters or one letter more or fewer, so the human's
-# "suer thansk, go off your ruec" counts and "user", "kill" or "wall" do not. Any other word
-# makes it not bare: "yes i have two ryzen 9s" answered a which-box ask about the other box, and
-# "ok added the login, please try" took the option they did not. "continue" and "proceed" alone
-# are nudges, so they are filler. 2026-11-18 about 40 asks with a recommend were cancelled by
-# replies like these.
-AGENT_ASK_YES_WORDS='yes y yep yeah yup ya sure ok okay k kk approve approved agree agreed lgtm go do rec recs recommend recommended recommendation'
-AGENT_ASK_YES_FILLER='it this that thats thanks thank thx ty you please pls plz lets let us we will ill i off with your youre yours the for ahead sounds good great sweet cool nice perfect fine then here all take makes sense s continue proceed ship'
-# AGENT_ASK_PICK_WORDS: words that may lead an option in a reply that picks it, besides the yes and
-# filler words above ("i'd pick rows", "option 2", "i think b", "use rows"; picked_option).
-AGENT_ASK_PICK_WORDS='option options opt pick choose chose choice want id prefer rather number one use just think guess definitely probably'
-# AGENT_ASK_YES_VETO: a word that keeps a longer reply from agreeing (agrees), however it ends: a
-# no, a hold, or a word that makes the yes conditional or later ("do it, keep it", "fix the tests,
-# then do it", "go ahead unless CI is red"). `don` is "don't" typed with a curly apostrophe, which
-# splits the word. A whole bare yes is read before the veto, so "ok then" still agrees.
-AGENT_ASK_YES_VETO='no not dont don nope nah never wait keep hold stop skip cancel later but then first after before until unless instead except only once when if'
 
 # --- dispatch --------------------------------------------------------------
 
@@ -482,7 +465,7 @@ JQ_SHAPE='def shape: ascii_downcase | gsub("\"[^\"]*\"|`[^`]*`"; "Q") | gsub("[0
 # about 1800 lists and 187 store-sync commits an hour). A verb not in the list syncs, as in
 # agent-queue's AQ_READ_VERBS. A read sees the store as of the last sync (a write's hook or
 # store-sync.timer), the same trade agent-queue made in ar-7705.
-ASK_READ_VERBS="card capability-keys live-sessions titles trace resumable precedents -h --help help"
+ASK_READ_VERBS="card capability-keys live-sessions titles trace precedents -h --help help"
 [ $# -gt 0 ] || exec "$ASK_BIN/agent-ask" list   # a bare call lists, natively
 sub="$1"; shift
 [[ " $ASK_READ_VERBS " == *" $sub "* ]] || [[ "$ASKS_ROOT/" != "$(store_root)/"* ]] ||
@@ -505,7 +488,6 @@ case "$sub" in
   recommend)    cmd_recommend "$@" ;;
   line)         cmd_line "$@" ;;
   check)        cmd_check "$@" ;;
-  resumable)    cmd_resumable "$@" ;;
   mark-resumed) cmd_mark_resumed "$@" ;;
   released) cmd_released "$@" ;;
   settle-session) cmd_settle_session "$@" ;;

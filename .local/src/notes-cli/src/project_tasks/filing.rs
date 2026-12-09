@@ -491,13 +491,21 @@ pub(super) fn followup_refusal(
     let unpaused = carried_unpaused(carried);
     let canon = dest.file_name().unwrap_or_default().to_string_lossy();
     let rows: Vec<&String> = block.iter().filter(|l| md::is_open_task(l)).collect();
+    // A line filed as one row is judged as `notes improve` judges the line triage hands it
+    // (improve.rs board_work): health work there passes, so a row that lost the line's number is
+    // not refused by both. A split's rows are each judged on their own.
+    let health = rows.len() == 1
+        && admission::exempt(admission::GATE_HEALTH)
+        && crate::improve::health_of(&line.text).is_some();
     // Every row meets the gate before any meets the pause: triage keeps a gate refusal as an
     // improvement and leaves a paused board's line in the inbox (route.sh `file_routed`), so a split
     // with one unevidenced row is refused by the gate even on a paused board.
     for row in &rows {
         // A plan phase's pass and a verify pass's gap under its epic pass the gate
         // (gate::pass_admits); a paused board holds both.
-        if let Some(why) = crate::gate::refusal(&canon, row, how.want)?.filter(|_| !ungated) {
+        if let Some(why) =
+            crate::gate::refusal(&canon, row, how.want)?.filter(|_| !ungated && !health)
+        {
             if !crate::gate::pass_admits(p, origin_item(&line.text).as_deref(), row) {
                 return Ok(Some(why));
             }

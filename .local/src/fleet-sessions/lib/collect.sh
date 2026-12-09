@@ -140,8 +140,14 @@ collect_waits() {
   # A gate or test running in the worktree is a wait whatever the transcript's open job says. A worker's row reads the
   # processes its worker listed (wwait); watched_gate and self_wait read a transcript and a process tree only this machine has.
   live=""
+  # close --self runs inside the session's own Bash call, still open in its transcript, so a gate or test open job can be
+  # that call, classed by its command: a `gh pr view` beside it read gate, handed_off refused the PR's lander, and
+  # unity-core-playground-agent-24 read keep "land it" (ar-8415). Its live processes are the fact (live_wait skips this
+  # pass's ancestors), and no transcript probe (watched_gate) reads it; an agent or human job is no Bash call and stays.
+  local self=""; [ "$host" = - ] && [ "$sid" = "${CLOSE_SELF:-}" ] && self=1
+  if [ -n "$self" ] && { [ "$ojob" = gate ] || [ "$ojob" = test ]; }; then live="$(live_wait "$cwd" "$cpid")"; ojob="${live:-none}"; fi
   if { [ "$host" = - ] || [ -n "$wwait" ]; } && [ "$status" = shell ] && { [ "$ojob" = jobs ] || [ "$ojob" = none ] || [ "$ojob" = gate ]; }; then
-    live="$(live_wait "$cwd" "$cpid" "$wwait")"; [ -n "$live" ] || [ "$ojob" = gate ] || [ "$host" != - ] || live="$(watched_gate "$transcript" "$cwd")"
+    live="$(live_wait "$cwd" "$cpid" "$wwait")"; [ -n "$live" ] || [ "$ojob" = gate ] || [ "$host" != - ] || [ -n "$self" ] || live="$(watched_gate "$transcript" "$cwd")"
     # watched_gate: a pgrep loop on a gate outside the claude's tree is its wait (ar-2121); a transcript job that already reads gate keeps its class: the probes only add the queue case
     [ "$ojob" != gate ] || [ "$live" = queue ] || live=""
     ojob="${live:-$ojob}"
@@ -401,8 +407,41 @@ collect_bucket() {
     esac
   fi
   if [[ "$blk$bucket" == *"is still open with every phase done or queued"* ]]; then
-    blk="$(watch_wait_text "$bitem" "$blk"$'\x1f'"$bucket")"; bucket="${blk#*$'\x1f'}"; blk="${blk%%$'\x1f'*}"
+    blk="$(item_failed_text "$bitem" "$qrow" "$blk"$'\x1f'"$bucket")"
+    blk="$(watch_wait_text "$bitem" "$blk")"; bucket="${blk#*$'\x1f'}"; blk="${blk%%$'\x1f'*}"
   fi
+}
+
+# item_closed_pr <queue lines: q_row> <slug> -> the comma list of the running item's recorded PRs (`open_pr:` or `pr:`,
+# "<repo>#<n>") when the PR store lists every one and each is CLOSED; else nothing. A store that cannot answer or
+# does not list a recorded PR yet, or a PR replaced by a merged one the item also records (a landing train's), names none.
+item_closed_pr() {
+  local refs repo rows=""
+  refs="$(jq -r --arg s "$2" 'select(.state == "running" and (.slug // "") == $s)
+      | ((.open_pr // "") + " " + (.pr // "" | tostring)) | split(" ")[] | select(test("^[^#]+#[0-9]+$"))' <<<"$1" 2>/dev/null | sort -u)"
+  [ -n "$refs" ] || return 0
+  while IFS= read -r repo; do
+    rows+="$(repo_prs "$repo" | jq -c --arg r "$repo" '.[] | {ref: "\($r)#\(.number)", state}' 2>/dev/null)"$'\n'
+  done < <(sed 's/#[0-9]*$//' <<<"$refs" | sort -u)
+  jq -rn --arg refs "$refs" '($refs | split("\n")) as $want | [inputs | select(.ref as $x | $want | index($x))]
+    | if (map(.ref) | unique | length) == ($want | length) and all(.state == "CLOSED") then map(.ref) | unique | join(",") else empty end' <<<"$rows" 2>/dev/null
+}
+
+# item_failed_text <item_of answer> <queue lines: q_row> <reason text> -> the text with each own item held open with
+# every phase done or queued whose recorded PR closed unmerged (item_closed_pr) named as failed: its land never
+# happened, so the close verdict (CLOSE_JQ only-item) must not hand it to close_items_sample to move done ok, and the
+# row reads STALLED on the fail (ar-8417: dotfiles-agent-49's ask-ktwlyo-2026-12-08-answered-take-all, PR #5233).
+item_failed_text() {
+  local s pr held own="${1#own:}" text="$3"
+  [[ "$1" == own:* ]] || own=
+  for s in ${own//,/ }; do
+    held="its item $s is still open with every phase done or queued"
+    [[ "$text" == *"$held"* ]] || continue
+    pr="$(item_closed_pr "$2" "$s")"
+    [ -n "$pr" ] || continue
+    text="${text//"$held"/"its item $s failed: its PR $pr closed without merging"}"
+  done
+  printf '%s' "$text"
 }
 
 # watch_wait_text <item_of answer> <reason text> -> the text with each own item held open with every phase done or

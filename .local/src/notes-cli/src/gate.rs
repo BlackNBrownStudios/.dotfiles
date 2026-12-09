@@ -274,7 +274,7 @@ mod tests {
 
     #[test]
     fn every_refusal_carries_the_mark_the_shell_reads() {
-        let t = Table::fixture();
+        let t = admission::fixture();
         for row in [
             "- [ ] chore(ui): a nicer empty state #normal",
             "- [ ] feat(ui): a lobby filter #normal #why/feature",
@@ -286,7 +286,7 @@ mod tests {
 
     #[test]
     fn source_of_truth_work_below_high_is_an_improvement() {
-        let t = Table::fixture();
+        let t = admission::fixture();
         let r = |row: &str| refusal_in(&t, &list(), "agent-runtime", row, None);
         // source-of-truth work below high is no critical work: an improvement (the human, 2026-12-08)
         for sot in [
@@ -300,9 +300,41 @@ mod tests {
         }
     }
 
+    /// ar-8365: a `chore(plan): finish` row with no reason and no human want is refused. Its `chore`
+    /// type keeps it out of health work, so the first assert fails if that list starts to admit it.
+    #[test]
+    fn a_finish_plan_row_with_no_reason_and_no_want_is_refused() {
+        let t = admission::fixture();
+        let finish = "- [ ] chore(plan): finish 1-pr-4936-is-nifty-hippo: 1 phase left, next: \
+            replace the agent-hold outbox row with the two real gaps (no push on set, no re-check \
+            mid-sweep) #size/s #low";
+        let r = |row: &str, want: Option<&str>| refusal_in(&t, &list(), "agent-runtime", row, want);
+        assert!(
+            crate::improve::health_of(finish).is_none(),
+            "health work passes the gate"
+        );
+        let why = r(finish, None).expect("a finish row with no reason is admitted");
+        assert!(
+            why.contains(GATE_MARK) && why.contains("it names no reason"),
+            "{why}"
+        );
+        // the fleet's own channels are no ask, and a reason below high is no evidence
+        for (row, want) in [
+            (finish.to_string(), Some("outbox")),
+            (finish.to_string(), Some("ask")),
+            (format!("{finish} #why/upkeep"), None),
+        ] {
+            assert!(r(&row, want).is_some(), "admitted: {row} {want:?}");
+        }
+        // NEGATIVE CONTROLS: the same row passes with the person's want or a critical reason
+        assert_eq!(r(finish, Some("human")), None, "the person's want");
+        let evidenced = format!("{finish} #why/runtime-fault #high");
+        assert_eq!(r(&evidenced, None), None, "an evidenced fault");
+    }
+
     #[test]
     fn an_evidenced_fault_a_requested_row_and_an_epic_pass_and_polish_is_refused() {
-        let t = Table::fixture();
+        let t = admission::fixture();
         let r = |row: &str| refusal_in(&t, &list(), "agent-runtime", row, None);
         for pass in [
             "- [ ] fix(dispatch): a reaped item restarts #high #why/runtime-fault",
@@ -414,7 +446,7 @@ mod tests {
     #[test]
     fn a_project_off_the_list_is_never_gated() {
         let row = "- [ ] chore(ui): tidy #low #why/upkeep";
-        assert!(refusal_in(&Table::fixture(), &list(), "agent-runtime", row, None).is_some());
+        assert!(refusal_in(&admission::fixture(), &list(), "agent-runtime", row, None).is_some());
         // refusal reads the configured list; with no config it is the default, every board.
         assert!(refusal("unity-core-playground", row, None)
             .unwrap()
@@ -486,7 +518,7 @@ mod tests {
 
     #[test]
     fn a_machine_want_is_gated_and_paused_and_a_human_channel_passes() {
-        let t = Table::fixture();
+        let t = admission::fixture();
         let polish = "- [ ] chore(views): tidy the chip colours #low #why/upkeep";
         let r = |want: Option<&str>| refusal_in(&t, &list(), "agent-runtime", polish, want);
         assert!(r(None).is_some());
@@ -505,7 +537,7 @@ mod tests {
 
     #[test]
     fn a_row_that_is_off_removes_its_skip_and_the_rest_stay() {
-        let on = Table::fixture();
+        let on = admission::fixture();
         let row = "- [ ] fix(views): a chip is wrong #size/s";
         let epic = "- [ ] epic(views): every tab reads hub-core";
         let health = "- [ ] test(probe): add a regression test for the probe #normal #why/upkeep";

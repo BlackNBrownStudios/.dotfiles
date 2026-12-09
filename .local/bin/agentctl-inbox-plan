@@ -68,7 +68,7 @@ PLAN_PROMPT="$HERE/../../.config/inbox-plan/prompt.md"
 # shellcheck source=../../.config/shared-hooks/project-name.sh
 . "$HERE/../../.config/shared-hooks/project-name.sh"
 
-DRY=0; ONLY=""; KICK=0; BACKFILL=0; MAX=""; PLANNED=0; SPLIT=0; FAILED=0; HELD=0; KEPT=0; GATED=0; DECLINED=0; RECORD=""; FEED=""; ROWS=""
+DRY=0; ONLY=""; KICK=0; BACKFILL=0; MAX=""; PLANNED=0; SPLIT=0; FAILED=0; HELD=0; KEPT=0; IMPROVED=0; GATED=0; DECLINED=0; RECORD=""; FEED=""; ROWS=""
 SAY_PREFIX='inbox-plan'
 GATE_RC=6       # `ptask file` and `add`: the board's intake (QUEUE.md "Admission") did not take the row
 INBOXED_RC=4    # `ptask file` and `ptask add`: the row stays in the Inbox, mostly the door's "not ready for the agent board" (e.g. #size/l)
@@ -386,7 +386,7 @@ file_planned() {
   out="$(notes ptask "$from" --exact file "${args[@]}" -- "$raw" 2>"$errf")"; rc=$?
   err="$(<"$errf")"; rm -f -- "$errf"
   [ "$rc" != "$INBOXED_RC" ] || { door_refused "$from" "$text" "$err"; return; }
-  [ "$rc" != "$GATE_RC" ] || { gate_kept "$from" "$text" "$err"; return; }
+  [ "$rc" != "$GATE_RC" ] || { gate_kept "$from" "$text" "$err" "$raw" "$p"; return; }
   [ "$rc" = 0 ] || { refused "$from" "$(tail -n 1 <<<"${err:-not filed}" | clean 160)" "$text"; return 1; }
   # A written row's marker, or the open row a twin joined: then the work is already on the board.
   id="$(sed -n '/^  - \[ \] .*<!-- id:\([a-z][a-z0-9]*-[0-9][0-9]*\).*/{s//\1/p;q;}' <<<"$out")"
@@ -425,12 +425,25 @@ door_refused() {
   DECLINED=$((DECLINED + 1)); return 3
 }
 
-# gate_kept <from> <text> <stderr>: a filing the board held (exit GATE_RC). The gate's own rule (a
-# session's row with no evidence, notes gate.rs `refusal`) holds these words for good, so they are
-# refused and no later pass plans them again; any other refusal clears (a paused board reopens),
-# so the line waits in the Inbox. No verdict on the plan either way: returns 3.
+# gate_kept <from> <text> <stderr> <raw> <project>: a filing the board held (exit GATE_RC). The
+# gate's own rule (a session's row with no evidence, notes gate.rs `refusal`) holds these words for
+# good, so the line is kept as an improvement of <project> and leaves the Inbox, as triage keeps a
+# gate refusal (route.sh file_routed; the human, 2026-12-08: a non-critical line never waits in the
+# inbox). A line `notes improve` refuses too (board work, exit 3) is refused, and no later pass plans
+# it again. Any other failure, of the write or of the skip after it, records nothing, so the next pass
+# tries again (the write first, as triage's improve_line: a kept line is found kept). A paused board
+# clears, so the line waits in the Inbox. Returns 3, or 1 on a failure.
 gate_kept() {
   if [[ "$3" == *"takes a session's row only as"* ]]; then
+    local rc=0
+    notes improve "$5" --why "intake gate: no evidenced fault, plan phase or ask" -- "$2" >/dev/null 2>&1 || rc=$?
+    if [ "$rc" = 0 ] && notes ptask "$1" --exact file --skip --why "improvement: kept in $5 improvements.md" -- "$4" >/dev/null; then
+      say "$1: kept as an improvement of $5, the intake gate refused its row: $2"
+      IMPROVED=$((IMPROVED + 1)); return 3
+    elif [ "$rc" != 3 ]; then
+      say "$1: not kept as an improvement of $5 (notes improve exit $rc, or the skip failed); the next pass tries again: $2"
+      FAILED=$((FAILED + 1)); return 1
+    fi
     refused "$1" "intake gate: $(tail -n 1 <<<"$3" | clean 160)" "$2"
     DECLINED=$((DECLINED + 1)); return 3
   fi
@@ -633,7 +646,7 @@ main() {
   # A hand backfill leaves the runner's outcome as it was.
   [ "$DRY$BACKFILL" = 00 ] || return "$rc"
   verdict=NOOP
-  [ "$PLANNED" -gt 0 ] || [ "$HELD" -gt 0 ] && verdict=WORKED
+  [ "$PLANNED" -gt 0 ] || [ "$HELD" -gt 0 ] || [ "$IMPROVED" -gt 0 ] && verdict=WORKED
   # A refusal is work the pass could not do, not an error: BLOCKED, with the refusal as its why
   # (only a BLOCKED line carries one), even when another row was planned or held.
   [ "$DECLINED" -gt 0 ] && verdict=BLOCKED

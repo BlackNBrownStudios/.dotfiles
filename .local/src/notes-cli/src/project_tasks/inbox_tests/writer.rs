@@ -257,6 +257,29 @@ fn a_key_dropped_more_than_a_week_ago_is_proposed_again() {
     assert!(!proposed_earlier(&v.p, "scratch", "check(watch): bench").unwrap());
 }
 
+/// A page edit's `dropped` is no triage verdict, so it does not hold a key; a line a sweep left
+/// waiting in the project's Inbox (`moved`) does, as its old `dropped` did.
+#[test]
+fn a_page_edit_holds_no_key_and_an_inboxed_line_does() {
+    let v = vault("keyed-put-inboxed", "", "");
+    let key = "check(watch): bench-stale tripped since";
+    let line = format!("#from/x {key} 2026-12-01");
+    let mut edited = crate::ingest::Event::new("dropped", "outbox", "", &line);
+    edited.why = Some(crate::outbox::PUT_WHY.into());
+    crate::ingest::record(&v.p, &edited);
+    assert!(!proposed_earlier(&v.p, "scratch", key).unwrap());
+    let mut moved = crate::ingest::Event::new("moved", "outbox", "scratch", &line);
+    moved.why = Some(crate::outbox::INBOXED_WHY.into());
+    crate::ingest::record(&v.p, &moved);
+    assert!(proposed_earlier(&v.p, "scratch", key).unwrap());
+    // NEGATIVE CONTROL: a triage move of the line (`#p: tag`) is not a turn-away.
+    let v = vault("keyed-put-moved", "", "");
+    let mut plain = moved.clone();
+    plain.why = Some("#p: tag".into());
+    crate::ingest::record(&v.p, &plain);
+    assert!(!proposed_earlier(&v.p, "scratch", key).unwrap());
+}
+
 #[test]
 fn a_key_ends_at_punctuation_as_at_a_space_but_not_inside_a_longer_name() {
     let key = "check(watch): x";

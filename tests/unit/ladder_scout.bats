@@ -19,7 +19,7 @@ setup() {
   cat > "$LADDER_SCOUT_SOURCES" <<'E'
 # name kind ref
 nim   litellm-key  /x/nim.key  rpm=40 priority=low
-reserve litellm-key /x/reserve.key max_live=2
+reserve litellm-key /x/reserve.key parent=lazer
 agy   agy          gemini
 codex codex        /x/codex
 E
