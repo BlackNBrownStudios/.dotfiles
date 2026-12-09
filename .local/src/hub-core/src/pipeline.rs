@@ -120,6 +120,8 @@ pub struct Step {
     #[serde(alias = "stage")]
     pub step: String,
     pub wip: Option<u64>,
+    /// The median age of what it holds now, in minutes (the strip's wait).
+    pub age_p50_min: Option<f64>,
     pub age_p90_min: Option<f64>,
     pub oldest_min: Option<f64>,
     pub in_24h: Option<u64>,
@@ -177,6 +179,21 @@ pub struct Pipeline {
     pub loops: Option<BTreeMap<String, u64>>,
     /// Each registry exit's moves over 24h by its id; None as `loops`.
     pub exits: Option<BTreeMap<String, u64>>,
+    /// Each item the record holds open, with its minutes per step in 24h (notes-cli `steps`
+    /// `lanes`); None when the record could not be read.
+    pub lanes: Option<Vec<Lane>>,
+}
+
+/// One item the record holds open, and where its time in the last 24h went.
+#[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
+pub struct Lane {
+    pub item: String,
+    /// The step it is in now.
+    pub step: String,
+    /// Minutes in that step so far, the whole stay.
+    pub here_min: i64,
+    /// Minutes in each step inside the last 24h, its current stay included.
+    pub min: BTreeMap<String, i64>,
 }
 
 /// The summary from the snapshot's text. None when it has no steps: fleet-bench could not build
@@ -192,6 +209,7 @@ pub fn parse(text: &str) -> Result<Option<Pipeline>, String> {
         headline: Option<Headline>,
         loops: Option<BTreeMap<String, u64>>,
         exits: Option<BTreeMap<String, u64>>,
+        lanes: Option<Vec<Lane>>,
     }
     let raw: Raw =
         serde_json::from_str(text).map_err(|e| format!("snapshot cannot be read: {e}"))?;
@@ -205,6 +223,7 @@ pub fn parse(text: &str) -> Result<Option<Pipeline>, String> {
         as_of: raw.as_of,
         loops: raw.loops,
         exits: raw.exits,
+        lanes: raw.lanes,
     }))
 }
 

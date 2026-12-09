@@ -1,9 +1,10 @@
 //! The Settings tab: every operator-tunable value the fleet reads at run time
 //! (`hub_core::settings_page`, the one read agent-web draws too) and the live switches
-//! (`hub_core::settings_live`), under the same three inner tabs as agent-web's Settings
+//! (`hub_core::settings_live`), under the same four inner tabs as agent-web's Settings
 //! (`hub_core::layout`), one shown at a time and stepped with Left and Right. Fleet: the tally and
-//! the registry groups but intake's and dispatch's, which the Flow tab's link panels draw
-//! (`flowgates`, with each project's switches).
+//! the registry's sections (`settings_page::SECTIONS`, one per system) but the KPI bars, which
+//! Bars draws, and intake's and dispatch's, which the Flow tab's link panels draw (`flowgates`,
+//! with each project's switches).
 //! Switches: the machine mode and the holds (the `runners` hold stops the runners); each stage's switch is on the Flow tab, which this names. Watches: the Sentinel watches.
 //! Read-only here: a value is set, ended and its history read in agent-web's Settings or with the
 //! `settings` CLI (the one writer); a switch is changed in agent-web or by its own CLI.
@@ -113,6 +114,7 @@ pub fn lines(read: Option<&Read>, on: &str, p: Palette, w: usize) -> Vec<Line<'s
     out.extend(match on {
         "switches" => switches(&read.live, p, w),
         "watches" => watches(&read.live, p, w),
+        "bars" => bars(&read.page, p, w),
         _ => registry(&read.page, p, w),
     });
     out
@@ -127,6 +129,20 @@ fn registry(page: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
     out.extend(groups(page, "fleet", p, w));
     out.extend(hint(
         "Set or end a value in agent-web's Settings, or with `settings set` and `settings end`.",
+        p,
+        w,
+    ));
+    out
+}
+
+/// Bars: the scorecard's bars, the registry's KPI section, set as Fleet's rows are.
+fn bars(page: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
+    if let Some(why) = &page.error {
+        return vec![failed(why, p, w)];
+    }
+    let mut out = groups(page, "bars", p, w);
+    out.extend(hint(
+        "Only the human moves a bar: in agent-web's Settings, or with `settings set`.",
         p,
         w,
     ));
@@ -381,6 +397,15 @@ mod tests {
         }
     }
 
+    fn group(id: &str, title: &str, inner: &'static str, items: Vec<Item>) -> Group {
+        Group {
+            id: id.into(),
+            title: Shown::name(title),
+            inner: inner.into(),
+            items,
+        }
+    }
+
     fn page() -> Page {
         Page {
             error: None,
@@ -391,11 +416,12 @@ mod tests {
                 stale: 1,
                 ..Tally::default()
             },
-            groups: vec![Group {
-                id: "pace".into(),
-                title: Shown::name("Pace"),
-                inner: "fleet".into(),
-                items: vec![
+            groups: vec![
+                group(
+                    "pace",
+                    "Pace",
+                    "fleet",
+                    vec![
                     item(
                         "pace.BURN_OVER_PCT",
                         "400",
@@ -404,13 +430,11 @@ mod tests {
                         "warn",
                     ),
                     item("pace.RESERVE_PCT", "10", false, "", "ok"),
-                ],
-            }, Group {
-                id: "dispatch".into(),
-                title: Shown::name("Dispatch"),
-                inner: "dispatch".into(),
-                items: vec![item("dispatch.FILL_MAX", "4", false, "", "ok")],
-            }],
+                    ],
+                ),
+                group("dispatch", "Dispatch", "dispatch", vec![item("dispatch.FILL_MAX", "4", false, "", "ok")]),
+                group("kpi", "KPI bars", "bars", vec![item("kpi.judge_precision_min", "90", false, "", "ok")]),
+            ],
             projects: ProjectsGroup {
                 error: None,
                 rows: vec![
@@ -594,8 +618,31 @@ mod tests {
     }
 
     #[test]
+    fn bars_draws_the_kpi_bars_and_fleet_does_not() {
+        let fleet = text(&lines(Some(&read_of(page())), "", Palette::default(), 100));
+        assert!(!fleet.contains("kpi.judge_precision_min"), "{fleet}");
+        let bars = text(&lines(
+            Some(&read_of(page())),
+            "bars",
+            Palette::default(),
+            100,
+        ));
+        assert!(bars.lines().next().unwrap().contains("[Bars]"), "{bars}");
+        assert!(
+            bars.contains("KPI BARS") || bars.contains("KPI bars"),
+            "{bars}"
+        );
+        assert!(bars.contains("kpi.judge_precision_min"), "{bars}");
+        assert!(
+            !bars.contains("pace.RESERVE_PCT"),
+            "Bars draws only the bars: {bars}"
+        );
+    }
+
+    #[test]
     fn a_word_names_its_inner_tab_and_anything_else_is_fleet() {
         assert_eq!(shown("watches"), "watches");
+        assert_eq!(shown("bars"), "bars");
         assert_eq!(shown("set-apps"), "fleet", "Apps is Releases' Flags now");
         assert_eq!(shown("apps"), "fleet");
         assert_eq!(
