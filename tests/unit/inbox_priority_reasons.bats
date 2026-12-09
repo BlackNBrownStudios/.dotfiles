@@ -88,7 +88,7 @@ setup() {
   # One redo and no third ask in the same pass.
   assert_equal "$(wc -l < "$LOG/calls")" '2'
   assert_equal "$(cat "$LOG/pt")" 'scratch agent tag --why blocks-work sc-7'
-  grep -qF 'sc-7 would go #high -> #high (#why/no-such-reason): --reasons keeps a row'\''s own priority, written #high #why/blocks-work' "$LOG/say"
+  grep -qF 'sc-7 answered #why/no-such-reason, which is not on the reasons list: --reasons keeps a row'\''s own priority, written #high #why/blocks-work' "$LOG/say"
 }
 
 @test "priority_batch --reasons writes the second ask's own-level reason when the first named an unknown slug" {
@@ -106,4 +106,21 @@ setup() {
   assert_success
   assert_equal "$(cat "$LOG/pt")" 'scratch agent tag --why requested sc-8'
   [ ! -e "$LOG/say" ]
+}
+
+@test "priority_batch --reasons treats an answer with no why like an unknown slug, and maps an underscored slug to its kind" {
+  local calls=0
+  ask() {
+    calls=$((calls + 1))
+    printf '%s\n' "$calls" >>"$LOG/calls"
+    OUT=$'INBOX-TRIAGE-START\n{"n": 1, "priority": "high"}\n{"n": 2, "priority": "high", "why": "runtime_fault"}\nINBOX-TRIAGE-END'
+  }
+  local batch='[
+    {"id":"sc-9","line":1,"text":"a","raw":"- [ ] a #high <!-- id:sc-9 -->","priority":"high","untriaged":false,"prio_why":"","state":"open"},
+    {"id":"sc-10","line":2,"text":"b","raw":"- [ ] b #high <!-- id:sc-10 -->","priority":"high","untriaged":false,"prio_why":"","state":"open"}
+  ]'
+  run priority_batch scratch human "$batch"
+  assert_success
+  assert_equal "$(wc -l < "$LOG/calls")" '2'
+  assert_equal "$(cat "$LOG/pt")" "$(printf '%s\n' 'scratch human tag --why blocks-work sc-9' 'scratch human tag --why runtime-fault sc-10')"
 }
