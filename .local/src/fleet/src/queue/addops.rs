@@ -1,20 +1,23 @@
-//! The store ops of an add's queue checks (addcheck.rs): what the bash wrappers in lib/add.sh call.
+//! The store ops of an add's queue checks (addcheck.rs) and of its self-contained steps (additem.rs:
+//! the guards, the cwd project, the priority, the item write): what the entry and lib/add.sh call.
 //! Each takes its values as flags (a title may start with `-`).
 //!
 //! Exit: 0 done (an answer on stdout, a warning on stderr); 1 the op's own no, or a refusal as die
-//! said it; addcheck::EX_OWNED a row another item works; row-reopened answers 0, 1 or 2 as the bash
-//! function did; 64 a bad call.
+//! said it (`agent-queue: <why>` on stderr); addcheck::EX_OWNED a row another item works;
+//! row-reopened answers 0, 1 or 2 as the bash function did; 64 a bad call.
 
 use super::addcheck::{self, Checks};
+use super::additem::{self, Ask, Item, Machine};
 use super::admitops::v;
 use super::cli::{read_shared, EX_NO};
 use super::{hold, owners};
 use crate::call::Call;
 use crate::clock;
+use project_map::Registry;
 use std::path::Path;
 
 /// The add check ops and their own flags.
-const OPS: [(&str, &[&str]); 4] = [
+const OPS: [(&str, &[&str]); 9] = [
     (
         "owner-check",
         &[
@@ -38,7 +41,170 @@ const OPS: [(&str, &[&str]); 4] = [
     ("finished-ok", &["--slug", "--text", "--from"]),
     ("row-reopened", &["--row", "--since", "--profile"]),
     ("named-row", &["--title"]),
+    ("cwd-project", &["--map"]),
+    ("add-guard", &["--map"]),
+    ("client-refuse", &["--map", "--project"]),
+    (
+        "add-priority",
+        &[
+            "--priority",
+            "--named",
+            "--plan",
+            "--tags",
+            "--from",
+            "--in-session",
+        ],
+    ),
+    ("add-item", &ITEM),
 ];
+
+/// `add-item`'s flags: where the item goes, one per header value, and its text.
+const ITEM: [&str; 32] = [
+    "--state",
+    "--slug",
+    "--project",
+    "--mode",
+    "--priority",
+    "--weight",
+    "--run",
+    "--title",
+    "--type",
+    "--area",
+    "--tags",
+    "--after",
+    "--overlaps",
+    "--intake",
+    "--pr",
+    "--plan",
+    "--phases",
+    "--phase-keys",
+    "--from",
+    "--agent",
+    "--now",
+    "--running",
+    "--session",
+    "--window",
+    "--host",
+    "--sid",
+    "--row",
+    "--profile",
+    "--takes",
+    "--shape-sig",
+    "--text",
+    "--account",
+];
+
+/// The project map `--map` names (the entry's AQ_MAP), else the one every reader finds.
+fn map(c: &Call) -> Option<Registry> {
+    match v(c, "--map") {
+        "" => Registry::from_path(&project_map::map_path()),
+        m => Registry::from_path(Path::new(m)),
+    }
+}
+
+/// A program's exit and its trimmed stdout, stdin and stderr shut.
+fn sh(prog: &str, args: &[&str]) -> (i32, String) {
+    hold::run(prog, args, &[])
+}
+
+/// This machine, its profile from PROJECT_MACHINE_PROFILE or notes.
+fn machine() -> Machine<'static> {
+    Machine::new(std::env::var("PROJECT_MACHINE_PROFILE").ok(), &sh)
+}
+
+/// A refusal as die said it: on stderr, exit 1.
+fn refuse(r: Result<(), String>) -> i32 {
+    r.map_or_else(
+        |why| {
+            eprintln!("agent-queue: {why}");
+            EX_NO
+        },
+        |()| 0,
+    )
+}
+
+/// `add-priority`: the priority to file at on stdout, a cap's warning on stderr; a session that
+/// named none is refused.
+fn op_add_priority(c: &Call) -> i32 {
+    let ask = Ask {
+        given: v(c, "--priority"),
+        named: !v(c, "--named").is_empty(),
+        plan: !v(c, "--plan").is_empty(),
+        tags: v(c, "--tags"),
+        from: v(c, "--from"),
+        in_session: !v(c, "--in-session").is_empty(),
+    };
+    match additem::priority(&ask) {
+        Ok((p, warn)) => {
+            if let Some(w) = warn {
+                eprintln!("agent-queue: {w}");
+            }
+            println!("{p}");
+            0
+        }
+        Err(why) => refuse(Err(why)),
+    }
+}
+
+/// `add-item`: write the item the flags describe into `<dir>/<state>` and print its path. The
+/// caller holds the queue lock. An item with a session id names its account here, from
+/// CLAUDE_CONFIG_DIR (claude_account), unless `--account` gives one.
+fn op_add_item(c: &Call) -> Result<i32, String> {
+    let dir = Path::new(c.need("--dir")?);
+    let (state, slug) = (c.need("--state")?, c.need("--slug")?);
+    let sid = v(c, "--sid");
+    let account = match v(c, "--account") {
+        "" if !sid.is_empty() => agent_core::account::name_of(
+            &std::env::var("CLAUDE_CONFIG_DIR").unwrap_or_default(),
+            &agent_core::account::load(),
+        ),
+        a => a.to_string(),
+    };
+    let (row, profile) = (v(c, "--row"), v(c, "--profile"));
+    let item = Item {
+        slug,
+        project: v(c, "--project"),
+        mode: v(c, "--mode"),
+        priority: v(c, "--priority"),
+        weight: v(c, "--weight"),
+        run: v(c, "--run"),
+        title: v(c, "--title"),
+        ctype: v(c, "--type"),
+        area: v(c, "--area"),
+        tags: v(c, "--tags"),
+        after: v(c, "--after"),
+        overlaps: v(c, "--overlaps"),
+        intake: v(c, "--intake"),
+        pr: v(c, "--pr"),
+        plan: v(c, "--plan"),
+        phases: v(c, "--phases"),
+        phase_keys: v(c, "--phase-keys"),
+        from: v(c, "--from"),
+        agent: v(c, "--agent"),
+        now: v(c, "--now"),
+        running: v(c, "--running"),
+        session: v(c, "--session"),
+        window: v(c, "--window"),
+        host: v(c, "--host"),
+        sid,
+        account: &account,
+        row,
+        profile,
+        takes: v(c, "--takes"),
+        shape_sig: v(c, "--shape-sig"),
+        text: v(c, "--text"),
+    };
+    let stamp = clock::local_stamp(clock::now());
+    Ok(
+        match additem::write(dir, state, slug, &stamp, &item.text()) {
+            Ok(f) => {
+                println!("{}", f.display());
+                0
+            }
+            Err(why) => refuse(Err(why)),
+        },
+    )
+}
 
 /// row_reopened over the real notes log.
 fn reopened(row: &str, finished: &str, profile: &str) -> i32 {
@@ -86,6 +252,34 @@ pub fn op(c: &Call) -> Option<Result<i32, String>> {
         return Some(Err(e));
     }
     Some(match c.op.as_str() {
+        "cwd-project" => {
+            let p = additem::cwd_project(map(c).as_ref(), &sh);
+            if !p.is_empty() {
+                println!("{p}");
+            }
+            Ok(0)
+        }
+        "add-guard" => {
+            let reg = map(c);
+            let cwd = || additem::cwd_project(reg.as_ref(), &sh);
+            Ok(refuse(additem::add_guard(
+                reg.as_ref(),
+                &c.words,
+                &mut machine(),
+                cwd,
+            )))
+        }
+        "client-refuse" => {
+            let reg = map(c);
+            let key = additem::key_of(reg.as_ref(), v(c, "--project"));
+            Ok(refuse(additem::client_refuse(
+                reg.as_ref(),
+                &key,
+                &mut machine(),
+            )))
+        }
+        "add-priority" => Ok(op_add_priority(c)),
+        "add-item" => op_add_item(c),
         "owner-check" => op_owner_check(c),
         "finished-ok" => c.need("--dir").map(|d| {
             if let Some(why) = addcheck::finished(

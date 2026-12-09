@@ -96,6 +96,20 @@ pub fn local_minute(t: i64) -> String {
     )
 }
 
+/// `date +%Y%m%d-%H%M%S` for `t`, in the local zone: the stamp an item's file name opens with.
+pub fn local_stamp(t: i64) -> String {
+    let tm = broken_down(t, true);
+    format!(
+        "{:04}{:02}{:02}-{:02}{:02}{:02}",
+        tm.year + 1900,
+        tm.mon + 1,
+        tm.mday,
+        tm.hour,
+        tm.min,
+        tm.sec
+    )
+}
+
 /// The numbers of `s` in order, split on any other character: `2026-12-08T17:05` is 2026 12 8 17 5.
 fn numbers(s: &str) -> Vec<i64> {
     s.split(|c: char| !c.is_ascii_digit())

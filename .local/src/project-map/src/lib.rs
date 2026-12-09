@@ -545,7 +545,7 @@ impl Registry {
     }
 
     /// The profile of every `clients` entry: the work profiles.
-    fn work_profiles(&self) -> impl Iterator<Item = &str> {
+    pub fn work_profiles(&self) -> impl Iterator<Item = &str> {
         self.raw
             .get("clients")
             .and_then(Value::as_object)
@@ -578,7 +578,7 @@ impl Registry {
     }
 
     /// `paths.<p>`: the key a checkout path is registered under.
-    fn path_key(&self, p: &str) -> Option<&str> {
+    pub fn path_key(&self, p: &str) -> Option<&str> {
         self.raw.get("paths")?.get(p)?.as_str()
     }
 
