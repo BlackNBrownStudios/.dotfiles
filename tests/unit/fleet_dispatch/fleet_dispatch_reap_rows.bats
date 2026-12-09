@@ -444,6 +444,31 @@ STUB
   grep -qF 'agent-ask post --kind question --project game ' "$NOTES_FIXTURE/calls.log"
 }
 
+@test "reap: an ask cancelled in the human's words is not posed again; its row keeps the dead gate for starved" {
+  settle_fixture
+  local d="$HOME/.agent/asks/game"
+  printf 'id: hum1\nstatus: cancelled\nproject: game\nkind: question\nquestion: Push the v1.14.0 tag?\nclosed_reason: human 2026-12-07: releases are not human rows\n' > "$d/hum1.md"
+  printf 'id: hum3\nstatus: cancelled\nproject: game\nkind: question\nquestion: Is the gate needed?\nclosed_reason: human gate not needed, superseded\n' > "$d/hum3.md"
+  printf 'id: hum2\nstatus: cancelled\nproject: game\nkind: question\nquestion: Wake the laptop?\nclosed_reason: the human: same as ask hold1\n' > "$d/hum2.md"
+  row game agent gm-31 "- [ ] feat(game): ship the tag $T #ask/hum1/a <!-- id:gm-31 -->"
+  row game agent gm-32 "- [ ] feat(game): wake it $T #ask/hum2 <!-- id:gm-32 -->"
+  row game agent gm-33 "- [ ] feat(game): superseded $T #ask/gone1 <!-- id:gm-33 -->"
+  row game agent gm-34 "- [ ] feat(game): not the human $T #ask/hum3 <!-- id:gm-34 -->"
+  run settle_answered_gates
+  assert_success
+  local rows; rows=$(cut -f2 "$NOTES_FIXTURE/rows.game.agent")
+  # NEGATIVE CONTROL: before this both were posed again (5gadqT came back as YykHNN, 2026-12-07); only
+  # the agents' cancels are: gone1's "superseded" and hum3's "human gate ..." (no colon: not the human's words)
+  [ -f "$NOTES_FIXTURE/calls.log" ] || fail "no calls.log"
+  assert_equal "$(grep -c '^agent-ask post ' "$NOTES_FIXTURE/calls.log")" 2
+  grep -qF 'ask\ hum3\ was\ cancelled' "$NOTES_FIXTURE/calls.log" || fail "$(cat "$NOTES_FIXTURE/calls.log")"
+  [ ! -e "$REPOSED/hum1" ] && [ ! -e "$REPOSED/hum2" ] || fail "a human cancel was recorded as re-posted"
+  grep -q '^- \[ \] feat(game): ship the tag .*#ask/hum1/a <!-- id:gm-31 -->' <<<"$rows" || fail "$rows"
+  grep -q '^- \[ \] feat(game): wake it .*#ask/hum2 <!-- id:gm-32 -->' <<<"$rows" || fail "$rows"
+  # an agent's cancel in the same pass (gone1, "superseded by later") is still posed again
+  grep -q '^- \[ \] feat(game): superseded .*#ask/rep1 <!-- id:gm-33 -->' <<<"$rows" || fail "$rows"
+}
+
 @test "reap settles an answered decision sheet line by line: start, sheet, leave, a row's own word, and the rest on the next sheet (plan naur P4)" {
   settle_fixture
   local d="$HOME/.agent/asks/game" k
@@ -843,6 +868,50 @@ STUB
   assert_success
   assert_output ''
   grep -qF -- '- [/] fix crash' "$NOTES_FIXTURE/rows.game.agent" || fail "un-started the row a newer item works"
+  assert_equal "$(grep -c '"verdict":"failed"' "$VERDICTS")" 1
+}
+
+# ended_on_row <slug> <finished> <status> [field: value]... -- a second ended item on pr_item's row, written into done/
+# with its end fields: a cancel through agent-queue closes the item's session, whose helper the sandbox lacks.
+ended_on_row() {
+  local slug=$1 fin=$2 st=$3 f; shift 3
+  started_item "$slug" lab:game-agent-2 run '' 'board:game:fix crash' done/2026-11-03
+  f="$AGENT_QUEUE_DIR/done/2026-11-03/20261103-100000-$slug.md"
+  sed -i "s/^lane: human/lane: agent/; /^---$/i status: $st\nfinished: $fin" "$f"
+  local kv; for kv in "$@"; do sed -i "/^---$/i $kv" "$f"; done
+}
+
+@test "reap: an older returned item leaves the row to a newer one cancelled as done, which drops it (ar-7930)" {
+  # 2026-12-07: the returned item settled first and un-started ar-7930, so its rerun's cancel --as done never dropped it.
+  pr_item OPEN
+  mkdir -p "$FLEET_DISPATCH_DIR"
+  agent-queue move fix-crash done --status cancelled >/dev/null
+  local f; f=$(grep -rl '^slug: fix-crash' "$AGENT_QUEUE_DIR/done" | head -1)
+  sed -i 's/^finished: .*/finished: 2026-11-03T11:00:00Z/; 0,/^status: /s//end_reason: returned\n&/' "$f"
+  ended_on_row fix-crash-2 2026-11-03T12:00:00Z cancelled 'cancel_why: already fixed by #12' 'cancel_as: done'
+  run settle_row fix-crash
+  assert_success
+  assert_output ''
+  grep -qF -- '- [/] fix crash' "$NOTES_FIXTURE/rows.game.agent" || fail "the older item un-started the row"
+  run settle_row fix-crash-2
+  assert_success
+  assert_output --partial 'dropped game: fix crash (queue item fix-crash-2 cancelled: already fixed by #12)'
+  ! grep -q ' unstart ' "$NOTES_FIXTURE/calls.log" || fail "row un-started"
+  ! grep -qs '"verdict":"failed"' "$VERDICTS" || fail "a returned item or a cancel as done was recorded failed"
+}
+
+@test "reap: an older failed item still un-starts and counts when the newer item on its row only returned (ar-7930 control)" {
+  # NEGATIVE CONTROL: only a newer cancel that drops the row takes it over; a newer return records no failure of its own,
+  # so the older failure would be lost if the older item deferred to it.
+  pr_item OPEN
+  mkdir -p "$FLEET_DISPATCH_DIR"
+  agent-queue move fix-crash done --status failed >/dev/null
+  local f; f=$(grep -rl '^slug: fix-crash' "$AGENT_QUEUE_DIR/done" | head -1)
+  sed -i 's/^finished: .*/finished: 2026-11-03T11:00:00Z/' "$f"
+  ended_on_row fix-crash-2 2026-11-03T12:00:00Z cancelled 'cancel_why: parked on a gate' 'end_reason: returned'
+  run settle_row fix-crash
+  assert_success
+  assert_output --partial 'un-started game: fix crash (queue item fix-crash ended failed)'
   assert_equal "$(grep -c '"verdict":"failed"' "$VERDICTS")" 1
 }
 

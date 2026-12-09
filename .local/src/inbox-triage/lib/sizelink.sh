@@ -66,7 +66,7 @@ link_batch() {
   listing="$(jq -r 'to_entries[] | "\(.key + 1). [\(.value.id)] \(.value.text)"' <<<"$batch" | cut -c1-300)"
   project_systems="$(systems_of "$p")"
   feature_epics="$(epics_of "$p" "$epics" | grep -viE ' to standard$')"
-  ask "$LINK_PROMPT" "${#raws[@]}" "$p ($lane) link" "$INBOX_PRIORITY_CMD" sized || return
+  ask "$LINK_PROMPT" "${#raws[@]}" "$p ($lane) link" "$INBOX_TRIAGE_CMD" sized || return
   answered "$p ($lane) link" || return 1
   cache="$(link_cache "$p")"
   local -a seen=()

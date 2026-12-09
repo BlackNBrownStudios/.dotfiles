@@ -110,13 +110,24 @@ async function refusal(path, r, verb) {
   return new Error(`Could not ${verb} ${what} (HTTP ${r.status})${said ? ": " + said : ""}. Retry, or check the agent-web log.`);
 }
 
+// An action row's required params the write leaves blank, from the table's own rows (actbar.js
+// abRow, the one copy of them): the words the server would answer with, said before any request
+// goes, so no page needs its own list of what a row requires. "" when none is missing, or the
+// rows are not read yet (the server still refuses then).
+function missingParams(name, params) {
+  const row = typeof abRow === "function" ? abRow(name) : null;
+  const blank = row ? (row.params ?? []).filter((p) => p.required && String(params?.[p.name] ?? "") === "").map((p) => p.name) : [];
+  return blank.length ? `${row.label} needs ${blank.join(" and ")}.` : "";
+}
+
 // A row's `confirm` (hub-core's action table, read by actbar.js abLoad) as the number of asks.
 const ACTION_ASKS = { no: 0, once: 1, twice: 2 };
 // The one write layer, TanStack Query's useMutation in plain JS: every POST, PUT and DELETE in
 // static/ goes through mutate (text.test.mjs refuses one anywhere else). o:
 //   action       an action-table row (POST /api/action/<name>, hub_core::action_table), or
 //   route        a write route ("/api/board"), sent as o.method (POST unless named)
-//   params       the body, or an async fn giving it for a write that reads first (Home's sheet
+//   params       the body (an action row's required params left blank are refused here, with no
+//                request: missingParams), or an async fn giving it for a write that reads first (Home's sheet
 //                close reads its row): the control is pending through that read, and a throw in
 //                it is the write's failure; such a write is told apart from another only by pending,
 //                so one with no pending is refused
@@ -158,6 +169,9 @@ async function mutate(o) {
     if (o.throws) throw new Error("The same write is still running; try again when it answers.");
     return null;
   }
+  // A plain body is checked before any confirm is asked: no one confirms a write that cannot go.
+  const lacks = o.action && typeof o.params !== "function" && missingParams(o.action, o.params);
+  if (lacks) { if (o.throws) throw new Error(lacks); (o.say || mutateToast)(lacks); return null; }
   const asks = o.ask == null || o.ask === true ? [] : [].concat(o.ask);
   for (const q of asks) if (!confirm(q)) return null;
   if (one) MUTATING.add(one);
@@ -168,6 +182,8 @@ async function mutate(o) {
   try {
     mutatePatch(o.patch, pins);
     const params = typeof o.params === "function" ? await o.params() : o.params;
+    const need = o.action && typeof o.params === "function" && missingParams(o.action, params);
+    if (need) throw new Error(need);
     const body = o.action && (asks.length || o.ask === true) ? { ...params, confirm: true } : params;
     const r = await reach(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });
     if (r.status === 401) signedOut();

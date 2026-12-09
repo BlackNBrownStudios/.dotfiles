@@ -676,6 +676,24 @@ fn due_reads_the_shepherd_ledger_and_an_empty_dir_reads_as_nothing() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// An approval is batched like any ask the judge levelled below critical; critical and unlevelled
+/// ones still page (ar-8001).
+#[test]
+fn a_levelled_approval_is_batchable_and_a_critical_or_unlevelled_one_is_not() {
+    let ask = |lv: &str, audit_of: &str| Ask {
+        kind: "approval".into(),
+        judge_level: lv.into(),
+        audit_of: audit_of.into(),
+        ..Ask::default()
+    };
+    for lv in ["self", "repo", "fleet"] {
+        assert!(ask(lv, "").batchable(), "{lv}");
+        assert!(!ask(lv, "d1").batchable(), "an audit of {lv}");
+    }
+    assert!(!ask("critical", "").batchable());
+    assert!(!ask("", "").batchable());
+}
+
 #[test]
 fn parses_ask_rows() {
     let tsv = "Y3g\tbnb\t\tpending\tgate\tShip it?\tapprove|hold\t\t\t\tapprove\nshort\trow\n";
@@ -757,7 +775,7 @@ fn parses_ask_rows() {
     assert!(levelled("self", "gate").batchable());
     assert!(!levelled("critical", "question").batchable());
     assert!(!levelled("", "question").batchable());
-    assert!(!levelled("fleet", "approval").batchable());
+    assert!(levelled("fleet", "approval").batchable());
     // state() writes the asks to JSON and home::ask_need reads them back: the round trip keeps
     // the title and the level, so a levelled question stays a decision (2026-11-30).
     let a = levelled("fleet", "question");

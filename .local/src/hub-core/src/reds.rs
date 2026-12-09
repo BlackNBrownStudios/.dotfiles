@@ -457,7 +457,7 @@ mod tests {
 
     // One of each outcome, in no useful order, with the field types fleet-bench prints.
     const OUT: &str = concat!(
-        r#"{"slug":"ar-1","red":"watch a","cause":null,"state":"done","queued":"2026-11-05T10:00:00Z","finished":"2026-11-05T10:34:00Z","pr":"Kblack0610/.dotfiles#1185","merged":"0a982c08","fix_min":34,"outcome":"fixed"}"#,
+        r#"{"slug":"ar-1","red":"watch a","cause":null,"state":"done","queued":"2026-11-05T10:00:00Z","finished":"2026-11-05T10:34:00Z","pr":"Kblack0610-lab/.dotfiles#1185","merged":"0a982c08","fix_min":34,"outcome":"fixed"}"#,
         "\n",
         r#"{"slug":"ar-2","red":"watch playground-nightly","cause":"4be3eead","state":"queued","queued":"2026-11-06T17:31:45Z","finished":null,"pr":null,"merged":null,"fix_min":null,"outcome":"queued"}"#,
         "\n",
@@ -571,7 +571,7 @@ mod tests {
         assert_eq!(by("ar-5").pr_url, None, "a bare number names no repo");
         assert_eq!(
             by("ar-1").pr_url.as_deref(),
-            Some("https://github.com/Kblack0610/.dotfiles/pull/1185")
+            Some("https://github.com/Kblack0610-lab/.dotfiles/pull/1185")
         );
         assert_eq!(
             by("ar-3").pr_url.as_deref(),
@@ -586,7 +586,7 @@ mod tests {
 
     #[test]
     fn a_fix_links_its_ticket_run_session_and_pr_in_that_order() {
-        let line = r#"{"slug":"red-fleet-liveness-1124","row":"ar-5133","red":"watch fleet-liveness","state":"done","session":"lab:dotfiles-agent-1","queued":"2026-11-24T15:13:08Z","pr":"Kblack0610/.dotfiles#3409","merged":"d231ad22","outcome":"fixed"}"#;
+        let line = r#"{"slug":"red-fleet-liveness-1124","row":"ar-5133","red":"watch fleet-liveness","state":"done","session":"lab:dotfiles-agent-1","queued":"2026-11-24T15:13:08Z","pr":"Kblack0610-lab/.dotfiles#3409","merged":"d231ad22","outcome":"fixed"}"#;
         let r = split(vec![serde_json::from_str(line).unwrap()]);
         let f = &r.settled[0];
         assert_eq!(f.row.as_deref(), Some("ar-5133"));
@@ -616,12 +616,12 @@ mod tests {
                 (
                     "pr",
                     ".dotfiles#3409".into(),
-                    "https://github.com/Kblack0610/.dotfiles/pull/3409".into()
+                    "https://github.com/Kblack0610-lab/.dotfiles/pull/3409".into()
                 ),
                 (
                     "ci",
-                    "CI runs of kblack0610/.dotfiles#3409".into(),
-                    Link::to(Kind::PrRuns, "kblack0610/.dotfiles#3409").href()
+                    "CI runs of kblack0610-lab/.dotfiles#3409".into(),
+                    Link::to(Kind::PrRuns, "kblack0610-lab/.dotfiles#3409").href()
                 ),
             ]
         );

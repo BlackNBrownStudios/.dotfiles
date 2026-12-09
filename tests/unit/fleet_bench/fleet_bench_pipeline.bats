@@ -586,8 +586,8 @@ pipeline_flow_fixture() {
 @test "pipeline: a standing hold reads dispatch stopped, from the live hold even with no dispatch record (ar-4985, ar-4387)" {
   pipeline_fixture
   lt() { date -u -d "@$((T0 - $1))" +%Y-%m-%dT%H:%M:%S%:z; }
-  stop_stub "$((T0 - 3840))" 'pace target: 41 live sessions, the present target is 40' 'Clears when a live session ends'
-  jq -cn '{runnable: 50, held: "pace target: 41 live sessions, the present target is 40", held_kind: "slots", starved_min: 60}' > "$BENCH_HEADROOM"
+  stop_stub "$((T0 - 3840))" 'pace target: 41 live sessions, the pace target is 40' 'Clears when a live session ends'
+  jq -cn '{runnable: 50, held: "pace target: 41 live sessions, the pace target is 40", held_kind: "slots", starved_min: 60}' > "$BENCH_HEADROOM"
   {
     echo "{\"ts\":\"$(lt 5000)\",\"outcome\":\"WORKED\",\"gate\":\"\",\"started\":1,\"floor\":true}"
     for a in 3000 2400 1800; do echo "{\"ts\":\"$(lt $a)\",\"outcome\":\"BLOCKED\",\"gate\":\"pace target\",\"started\":0,\"floor\":false}"; done
@@ -598,7 +598,7 @@ pipeline_flow_fixture() {
   assert_output '[50,64,60,1.07,"stopped","slots","Clears when a live session ends",[{"reason":"pace target","n":3}],false]'
   run "$SUBJECT" pipeline --json
   run jq -r '.headline.text' <<<"$output"
-  assert_output 'dispatch, stopped 1h04m (107% of 1h00m): pace target: 41 live sessions, the present target is 40. Clears when a live session ends.'
+  assert_output 'dispatch, stopped 1h04m (107% of 1h00m): pace target: 41 live sessions, the pace target is 40. Clears when a live session ends.'
   # The hold is read live from fleet-dispatch, so an unreadable dispatch record still reads stopped
   rm "$BENCH_PASSES"
   run "$SUBJECT" pipeline --json
@@ -752,7 +752,7 @@ pipeline_flow_fixture() {
   echo '{"states": [{"id": "queued"}], "arrows": [{"from": "queued", "to": "done"}]}' > "$SANDBOX/flow.json"
   run "$SUBJECT" pipeline --json
   assert_failure 1
-  source "$SUBJECT"
+  source "$SUBJECT_SRC"
   run chain_pipeline "$T0"
   assert_output --partial 'cannot be read'
   run --separate-stderr chain_pipeline "$T0"
@@ -761,7 +761,7 @@ pipeline_flow_fixture() {
 
 @test "pipeline: a tick writes the snapshot before the gauges, even with no session progress" {
   pipeline_fixture
-  source "$SUBJECT"
+  source "$SUBJECT_SRC"
   [ ! -s "$PROGRESS" ]
   publish_window "$T0"
   run jq -c '[.as_of, (.steps | length)]' "$PIPELINE_SNAPSHOT"
@@ -770,7 +770,7 @@ pipeline_flow_fixture() {
 
 @test "pipeline: no problems and no stop leave a clean snapshot, and a failed write keeps the last one" {
   pipeline_fixture
-  source "$SUBJECT"
+  source "$SUBJECT_SRC"
   publish_window "$T0"
   run jq -c '[.steps[] | select((.problems | length) > 0 or .blocked)] | length' "$PIPELINE_SNAPSHOT"
   assert_output 0
@@ -784,7 +784,7 @@ pipeline_flow_fixture() {
 
 @test "pipeline: the lease holder pushes its snapshot to every peer, so a peer reads the holder's (ar-7718)" {
   pipeline_fixture
-  source "$SUBJECT"
+  source "$SUBJECT_SRC"
   export FLEET_HOST=holder FLEET_INVENTORY="$SANDBOX/inventory.yml" XDG_STATE_HOME="$SANDBOX/holder-state" FLEET_LEASE=lease-stub
   printf 'all:\n  children:\n    fleet_workers:\n      hosts:\n        holder:\n          ansible_host: 192.0.2.1\n        peer:\n          ansible_host: 192.0.2.2\n' > "$FLEET_INVENTORY"
   printf '#!/usr/bin/env bash\n[ -e "%s/lease-held" ]\n' "$SANDBOX" > "$SANDBOX/bin/lease-stub"
@@ -834,7 +834,7 @@ SH
 
 @test "pipeline: a rollup that fails leaves the last snapshot, as_of and all" {
   pipeline_fixture
-  source "$SUBJECT"
+  source "$SUBJECT_SRC"
   publish_window "$T0"
   before=$(cat "$PIPELINE_SNAPSHOT")
   pipeline_json() { return 1; }
@@ -847,7 +847,7 @@ SH
 @test "pipeline: the gauges carry WIP, the age ratio, moves and drift per step, and WIP and score per stage that counts one" {
   pipeline_fixture
   jq -cn '{runnable: 5, held: null, held_kind: null, starved_min: 60}' > "$BENCH_HEADROOM"
-  source "$SUBJECT"
+  source "$SUBJECT_SRC"
   run bench_prom "$T0" "$(pipeline_json "$T0")"
   assert_success
   assert_line 'agent_chain_wip{step="backlog"} 2'

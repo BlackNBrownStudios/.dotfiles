@@ -69,7 +69,7 @@ cmd_throughput() {
 
 # queue_slots -> how many sessions fleet-dispatch keeps live: BENCH_QUEUE_SLOTS, else the pace target its
 # last pass published (stats room_max_live, the `target` of `headroom --json`: what the Claude accounts
-# carry, at most DISPATCH_TARGET_PRESENT or _AWAY). Unreadable or stale (stats drops it after 45 min)
+# carry: the live count plus their spare). Unreadable or stale (stats drops it after 45 min)
 # fails. One source, read, never restated.
 queue_slots() {
   local n="${BENCH_QUEUE_SLOTS:-}"

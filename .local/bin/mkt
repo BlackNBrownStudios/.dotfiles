@@ -3,13 +3,15 @@
 # review to sent. The ledger, states and verbs in full: docs/operations/mkt.md.
 #
 #   mkt draft --project P --channel C --kind K [--title T] [--attach F]... [--trigger KEY] [--no-ask] <draft-file>
-#                                open an item and post its review ask, images as previews
+#                                open an item and post its review ask, images as previews; a
+#                                release:* trigger on a channel in mode "auto" is sent with no ask
 #   mkt answer <id> <ask-id>     the review ask's resume: the verdict; a URL in it logs the send
 #   mkt log <id> <url> [--by who]                 the human posted it by hand
 #   mkt log --project P --channel C --kind K --title T [--by who] [--reviewed-by who] <url>
 #                                a new item sent outside `mkt draft` (store-console, a store push)
 #   mkt post <id> [--dry-run]    send an item its reviewer answered `post` on, through its adapter
-#                                (bluesky, mastodon, discord; mode "approve" in channels.yaml only)
+#                                (bluesky, mastodon, discord; mode "approve" or "auto" in channels.yaml only)
+#   mkt adapters                 the channels with an adapter, one per line
 #   mkt skip <id> [--by who]     close an item that will not go out (a revise redrafted, a stale draft)
 #   mkt list [--project P] [--state S] [--json]   the items, newest first
 #   mkt show <id>                one item as JSON
@@ -17,6 +19,8 @@
 #   mkt metrics <id> <json>      how a sent item did: {metrics: {name: n}, window: {from, to, final}}
 #                                (the same numbers again write nothing)
 #   mkt costs <costs.csv> [--max-age-days N] [--age-only]   the rows older than N days (183) or not verified (--age-only: by date only); exit 1 when any
+#   mkt doctor [<docs-dir>]      check the marketing lab layout (docs/operations/mkt.md): each product's files,
+#                                pitch and forms citing live claims, the strategy and metrics registries; exit 1 on a problem
 set -uo pipefail
 
 SELF_DIR="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
@@ -41,6 +45,8 @@ DRAFT_CTX_MAX=1500
 ID_RE='^[0-9]{6}-[0-9a-f]{6}$'
 # An answer with a URL and at most this many other words ("posted:", "done, here") is a hand send.
 HAND_WORDS_MAX=2
+# The marketing lab docs: one home per fact, laid out as docs/operations/mkt.md says.
+DOCS="${MKT_DOCS_DIR:-$(dirname "$CHANNELS")}"
 # A costs.csv row is due a re-check once its last_checked is older than this (6 months).
 COSTS_MAX_AGE_DAYS=183
 
@@ -68,7 +74,7 @@ post_mastodon() { local t; t="$(adapter_text "$1")" || return 1; printf '%s' "$t
 post_discord() { local t; t="$(adapter_text "$1")" || return 1; printf '%s' "$t" | "$SELF_DIR/discord-post" --channel "$(jq -r .project <<<"$1")" --link "${@:2}"; }
 
 # channel_mode <project> <channel>: the posting mode in channels.yaml, "off" when the file, the
-# product or the channel is missing. Only "approve" lets mkt send.
+# product or the channel is missing. Only "approve" and "auto" let mkt send.
 channel_mode() {
   [ -r "$CHANNELS" ] || { echo off; return; }
   python3 -I -c 'import sys, yaml
@@ -77,8 +83,11 @@ m = ((c.get("products") or {}).get(sys.argv[2]) or {}).get("channels") or {}
 print(m.get(sys.argv[3]) or "off")' "$CHANNELS" "$1" "$2" 2>/dev/null || echo off
 }
 
+# sends_mode <mode>: a mode in which mkt sends through an adapter.
+sends_mode() { [ "$1" = approve ] || [ "$1" = auto ]; }
+
 # can_post <project> <channel>: mkt may send it, so the review ask offers `post`.
-can_post() { has_adapter "$2" && [ "$(channel_mode "$1" "$2")" = approve ]; }
+can_post() { has_adapter "$2" && sends_mode "$(channel_mode "$1" "$2")"; }
 
 # append <project> <event-json>: one line on the month file. A line this short is one write(2)
 # under O_APPEND, so two writers never interleave.
@@ -165,6 +174,27 @@ ask_review() {
   printf '%s\n' "$ask"
 }
 
+# auto_sends <project> <channel> <trigger> <has-images 0|1>: the item goes out with no review. A
+# release on a channel in mode "auto" with an adapter does; every other trigger, an item with images
+# (the adapters post text only) and every other mode keep the review ask.
+auto_sends() {
+  [[ "$3" == release:* ]] && [ "$4" = 0 ] && has_adapter "$2" && [ "$(channel_mode "$1" "$2")" = auto ]
+}
+
+# send_auto <item-json>: send it through its adapter, then record mkt's own post verdict and the
+# send. A refused send records nothing and returns 1, so the caller asks for a review instead and
+# no item is left approved with nobody asked.
+send_auto() {
+  local id project channel trigger url
+  IFS=$'\t' read -r id project channel trigger < <(jq -r '[.id, .project, .channel, .trigger] | @tsv' <<<"$1")
+  url="$("post_${channel//-/_}" "$1")" && [[ "$url" =~ ^https?:// ]] ||
+    { echo "mkt: the auto send of $id on $channel was refused; it goes to review instead" >&2; return 1; }
+  append "$project" "$(event verdict "$id" '{verdict: "post", reviewed_by: "mkt", note: $n}' \
+    --arg n "auto: $trigger on $channel, mode \"auto\" in channels.yaml")"
+  append "$project" "$(event sent "$id" '{url: $u, by: "mkt"}' --arg u "$url")"
+  echo "mkt: sent $id on $channel: $url" >&2
+}
+
 cmd_draft() {
   local project="" channel="" kind="" title="" by="${MKT_BY:-agent}" ask=1 file="" attach=() trigger=""
   while [ $# -gt 0 ]; do
@@ -185,11 +215,12 @@ cmd_draft() {
   [ -f "$file" ] || die "no draft file $file"
   project="$(canon_project "$project")" || exit 1; check_kind "$kind"; check_channel "$channel"
   # Every file is copied flat into the item's dir, so two with one name would overwrite each other.
-  local a names=" $(basename "$file") "
+  local a names=" $(basename "$file") " images=0
   for a in "${attach[@]}"; do
     [ -f "$a" ] || die "no attachment $a"
     [[ "$names" != *" $(basename "$a") "* ]] || die "two files are named $(basename "$a"); rename one"
     names+="$(basename "$a") "
+    [[ ! "${a,,}" =~ $IMAGE_RE ]] || images=1
   done
   [ -n "$title" ] || title="$(grep -m1 -v '^[[:space:]]*$' "$file" | sed -E 's/^#+[[:space:]]*//')"
   title="$(tr -d '\t\n' <<<"$title" | cut -c1-"$TITLE_MAX")"
@@ -211,7 +242,7 @@ cmd_draft() {
   append "$project" "$ev"
   if [ "$ask" = 1 ]; then
     local it; it="$(item "$id")" || exit 1
-    ask_review "$it" >/dev/null || exit 1
+    { auto_sends "$project" "$channel" "$trigger" "$images" && send_auto "$it"; } || ask_review "$it" >/dev/null || exit 1
   fi
   printf '%s\n' "$id"
 }
@@ -288,16 +319,17 @@ cmd_post() {
   [ -n "$id" ] || usage
   local it state channel verdict project mode
   it="$(item "$id")" || exit 1
-  IFS=$'\t' read -r state channel verdict project < <(jq -r '[.state, .channel, (.verdict // ""), .project] | @tsv' <<<"$it")
-  # Only the reviewer's `post` on a channel with an adapter in mode "approve" sends: a draft, a hand
-  # verdict, a skip or a channel still in "draft" never goes out from here.
+  # The fields that may be empty come last: read collapses empty tab-separated fields.
+  IFS=$'\t' read -r state channel project verdict < <(jq -r '[.state, .channel, .project, (.verdict // "")] | @tsv' <<<"$it")
+  # Only a `post` verdict on a channel with an adapter in mode "approve" or "auto" sends: a draft, a
+  # hand verdict, a skip or a channel still in "draft" never goes out from here.
   local block="" noad="no adapter posts to $channel; post it by hand, then: mkt log $id <url>"
   mode="$(channel_mode "$project" "$channel")"
   if [ "$state" != approved ] || [ "$verdict" != post ]; then
     block="$id is $state${verdict:+ ($verdict)}; only an item its reviewer answered post on is sent"
   elif ! has_adapter "$channel"; then
     block="$noad"
-  elif [ "$mode" != approve ]; then
+  elif ! sends_mode "$mode"; then
     block="$channel is in mode \"$mode\" for $project in $CHANNELS, so it is posted by hand: mkt log $id <url>"
   fi
   # A dry run shows the payload whatever the verdict and mode, and names what would stop a send.
@@ -341,6 +373,8 @@ cmd_skip() {
 }
 
 cmd_show() { [ -n "${1:-}" ] || usage; item "$1" | jq .; }
+
+cmd_adapters() { declare -F | sed -n 's/^declare -f post_//p' | tr _ -; }
 
 # How a sent item did in the days after its send (docs/operations/mkt.md, "Ledger"). The latest event wins in the fold, so a window that grows
 # day by day is one event per change, and the same numbers again write nothing.
@@ -439,6 +473,13 @@ cmd_costs() {
       exit (due > 0) }' "$file"
 }
 
+# The layout rules of docs/operations/mkt.md, "Marketing lab layout", one problem per line.
+cmd_doctor() {
+  local dir="${1:-$DOCS}"
+  [ -d "$dir" ] || { echo "unreadable: marketing docs dir $dir"; exit 2; }
+  python3 -I "$SELF_DIR/../src/mkt/doctor.py" "$dir"
+}
+
 command -v jq >/dev/null || die "jq is required"
 cmd="${1:-}"; shift || true
 case "$cmd" in
@@ -449,9 +490,11 @@ case "$cmd" in
   skip) cmd_skip "$@" ;;
   list) cmd_list "$@" ;;
   show) cmd_show "$@" ;;
+  adapters) cmd_adapters ;;
   metrics) cmd_metrics "$@" ;;
   scorecard) cmd_scorecard "$@" ;;
   costs) cmd_costs "$@" ;;
+  doctor) cmd_doctor "$@" ;;
   -h|--help|help) usage 0 ;;
   *) usage ;;
 esac

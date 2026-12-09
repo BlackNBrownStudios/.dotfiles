@@ -68,6 +68,27 @@ SAY_PREFIX='fleet-dispatch'; . "$SPLIT_BIN/../lib/say.sh"   # say
 # reader is a chain event (dispatch_event, skip_event), never a logline.
 logline() { logger -t fleet-dispatch -- "$*" 2>/dev/null || :; }
 
+# stores_fresh board|queue [<line>] -- the stores a caller reads hold origin as of now, once a process (FRESH_BOARD, FRESH_QUEUE).
+# `board` is fill's: the board in ~/.notes and the queue in ~/.agent, since a clone behind origin promotes a row another host just
+# gated (#at/) or started (ar-5954). `queue` is reap's, the agent store alone: an item a peer host's session closed ok reads
+# closed here, not running, where a reap that fails the stale running copy makes a second close of it, a merge conflict that
+# stops the peer's sync (ar-4091), and a notes remote that is down is no reason to leave it. Each store runs `store-sync fresh`,
+# side by side, each bounded by WORKER_PULL_SECS: the exit is the verdict (the fetched origin tip is in HEAD), read from the
+# clone, never from the age of a sync.log line. Origin already in HEAD costs a fetch; otherwise it merges with the backup push
+# skipped, which a full sync waited on for minutes while GitHub refused two 160 MB bundles, so fill held 33 passes and its queue
+# drained (2026-12-08, ar-8263). <line> is logged once when the answer is no.
+stores_fresh() {
+  local var="FRESH_${1^^}" pa pn ok=1
+  if [ -z "${!var:-}" ]; then
+    timeout "$WORKER_PULL_SECS" store-sync fresh </dev/null >/dev/null 2>&1 & pa=$!
+    if [ "$1" = board ]; then timeout "$WORKER_PULL_SECS" store-sync --store notes fresh </dev/null >/dev/null 2>&1 & pn=$!; fi
+    wait "$pa" || ok=0
+    [ -z "${pn:-}" ] || wait "$pn" || ok=0
+    if [ "$ok" = 1 ]; then printf -v "$var" yes; else printf -v "$var" no; [ -z "${2:-}" ] || logline "$2"; fi
+  fi
+  [ "${!var}" = yes ]
+}
+
 stage_of() {
   [ -n "$LAB_STAGES" ] || { say "notes projects --stages printed nothing: no project stage can be read"; return 1; }
   local page
@@ -298,10 +319,10 @@ np() {
 # says so, or its fleet worker left the roster, so nothing could ever answer for it (reap then reads
 # its PR). A worker that does not answer, or fails some other way, cannot tell, and cannot-tell is
 # live: every reader counts its units and reap leaves it be. A worker session pass_room already asked is
-# answered from its SESSION_SNAP, so the counts of one room ask it once.
+# answered from its SESSION_SNAP, so the counts of one room ask it once. A host naming this machine is asked here.
 declare -gA SESSION_SNAP=()
 session_live() {
-  [ -n "${3:-}" ] || { tmux -L "$2" has-session -t "=$1" 2>/dev/null; return; }
+  [ -n "${3:-}" ] && [ "$3" != "${FLEET_HOST:-}" ] || { tmux -L "$2" has-session -t "=$1" 2>/dev/null; return; }
   [ -z "${SESSION_SNAP["$3|$2|$1"]+x}" ] || return "${SESSION_SNAP["$3|$2|$1"]}"
   fleet_hosts >/dev/null
   fleet_host "$3" >/dev/null || return 1
@@ -612,9 +633,9 @@ main() {
       pass_mark judge
       # After the pass, so it counts what the pass left: stats reads this, never the gates itself.
       [ "$DRY" = 1 ] || { cmd_headroom --json > "$HEADROOM.$$" 2>/dev/null && mv -f "$HEADROOM.$$" "$HEADROOM" || rm -f "$HEADROOM.$$"; }
-      # The candidates and hosts snapshots too, but only from the pass that holds the lock: a skipped pass would
-      # read every board a second time beside the one running.
-      if [ "$DRY" != 1 ] && flock -n 9 2>/dev/null; then candidates_write || true; hosts_write || true; fi
+      # The candidates and hosts snapshots too, and whether its fill held (fill_held_record), only from the pass that holds
+      # the lock: a skipped pass would read every board a second time beside the one running, and filled nothing.
+      if [ "$DRY" != 1 ] && flock -n 9 2>/dev/null; then candidates_write || true; hosts_write || true; fill_held_record; fi
       pass_mark "headroom, candidates and hosts"
       [ -z "$past" ] || rm -f "$DIR/.beside-open"
       [ -z "$ran" ] || say "pass steps: $PASS_TIMES; ${SECONDS}s in all"
@@ -631,7 +652,7 @@ main() {
     verdicts) cmd_verdicts ;;
     route) shift; cmd_route "$@" ;;
     reap) cmd_reap ;;
-    starved) cmd_starved ;;
+    starved) starved_run ;;
     sprint-stalled) cmd_sprint_stalled ;;
     requested-stalled) cmd_requested_stalled ;; row-state) shift; cmd_row_state "$@" ;;   # one line: main() is at its shape-grow limit
     stats) shift; dispatch_stats "$@" ;;

@@ -5,7 +5,7 @@
 //! written); EX_DATAERR one item in two active files; EX_USAGE a call the op does not know;
 //! EX_IOERR a write that failed. A wrapper reads any exit but 1 and EX_TEMPFAIL as fatal.
 
-use super::{admission, asks, lock, miss, store, tags};
+use super::{admission, admitops, asks, gateops, hold, lock, miss, owners, store, tags};
 use crate::call::Call;
 use crate::clock;
 use std::fs::File;
@@ -19,7 +19,14 @@ pub const EX_DATAERR: i32 = 65; // mechanism: sysexits
 pub const EX_IOERR: i32 = 74; // mechanism: sysexits
 pub const EX_TEMPFAIL: i32 = 75; // mechanism: sysexits, LOCK_BUSY in the bash entry
 
-const SWITCHES: [&str; 3] = ["--shared", "--held", "--board-gate"];
+const SWITCHES: [&str; 6] = [
+    "--shared",
+    "--held",
+    "--board-gate",
+    "--add-stacks",
+    "--json",
+    "--all",
+];
 /// The flags every wrapper passes, whatever the op reads of them.
 const COMMON: [&str; 6] = [
     "--dir",
@@ -31,15 +38,22 @@ const COMMON: [&str; 6] = [
 ];
 
 /// A whole number written as digits alone, as `^[0-9]+$` reads one.
-fn whole(s: &str) -> Option<u64> {
+pub(crate) fn whole(s: &str) -> Option<u64> {
     (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
         .then(|| s.parse().ok())
         .flatten()
 }
 
+/// Refuse a flag the op does not read: the common ones, the hold world and its own.
+pub(crate) fn only_world(c: &Call, own: &[&str]) -> Result<(), String> {
+    let mut all: Vec<&str> = HOLD_WORLD.to_vec();
+    all.extend(own);
+    c.only(&all)
+}
+
 impl Call {
     /// Refuse a flag that is neither common nor one of `own`.
-    fn only(&self, own: &[&str]) -> Result<(), String> {
+    pub(crate) fn only(&self, own: &[&str]) -> Result<(), String> {
         match self
             .flags
             .iter()
@@ -50,7 +64,7 @@ impl Call {
         }
     }
 
-    fn need(&self, name: &str) -> Result<&str, String> {
+    pub(crate) fn need(&self, name: &str) -> Result<&str, String> {
         self.flag(name).ok_or(format!("{} needs {name}", self.op))
     }
 
@@ -123,6 +137,32 @@ fn busy_named(t: &lock::Taker) -> i32 {
     EX_TEMPFAIL
 }
 
+/// `read` under the shared queue lock, taken and let go here, unless the caller holds one
+/// (`--held`) or there is no queue yet (lock_read's rule). `Err` is the exit for a lock that stayed
+/// busy, its miss written.
+fn read_shared<T>(
+    c: &Call,
+    dir: &Path,
+    read: impl FnOnce() -> T,
+) -> Result<Result<T, i32>, String> {
+    if c.flag("--held").is_some() || !dir.is_dir() {
+        return Ok(Ok(read()));
+    }
+    let t = c.taker()?;
+    let f = File::create(dir.join(".lock"))
+        .map_err(|e| format!("cannot open the queue lock in {}: {e}", dir.display()))?;
+    Ok(
+        match lock::take(&t, f, lock::Mode::Shared).map_err(|e| e.to_string())? {
+            lock::Took::Held(held) => {
+                let v = read();
+                drop(held);
+                Ok(v)
+            }
+            lock::Took::Busy => Err(busy_named(&t)),
+        },
+    )
+}
+
 /// `find <slug> [any] [--held]`: the active item, or with `any` the latest done one. Two active
 /// copies seen with no lock held may be one move caught mid-rename, so it looks again under the
 /// shared lock before it calls them twins.
@@ -130,16 +170,10 @@ fn op_find(c: &Call) -> Result<i32, String> {
     let dir: PathBuf = c.need("--dir")?.into();
     let slug = c.word(0, "a slug")?;
     let mut copies = store::active_copies(&dir, slug);
-    if copies.len() > 1 && c.flag("--held").is_none() {
-        let t = c.taker()?;
-        let f = File::create(dir.join(".lock"))
-            .map_err(|e| format!("cannot open the queue lock in {}: {e}", dir.display()))?;
-        match lock::take(&t, f, lock::Mode::Shared).map_err(|e| e.to_string())? {
-            lock::Took::Held(held) => {
-                copies = store::active_copies(&dir, slug);
-                drop(held);
-            }
-            lock::Took::Busy => return Ok(busy_named(&t)),
+    if copies.len() > 1 {
+        match read_shared(c, &dir, || store::active_copies(&dir, slug))? {
+            Ok(again) => copies = again,
+            Err(busy) => return Ok(busy),
         }
     }
     if copies.len() > 1 {
@@ -245,7 +279,7 @@ fn op_ask_options(c: &Call) -> Result<i32, String> {
 }
 
 /// An ask's options for the tag ops: none for an id with no ask.
-fn options_of(root: &Path, id: &str) -> Vec<String> {
+pub(crate) fn options_of(root: &Path, id: &str) -> Vec<String> {
     asks::read(root, id)
         .map(|t| asks::options(&t))
         .unwrap_or_default()
@@ -275,46 +309,6 @@ fn op_gate_board_tag(c: &Call) -> Result<i32, String> {
             None => EX_NO,
         },
     )
-}
-
-/// `check-tags <tags> [--slug S --own-prs P] [--desk-classes C] [--board-gate]`: exit 1 with the
-/// refusal on stderr for a hold tag the queue could not read.
-fn op_check_tags(c: &Call) -> Result<i32, String> {
-    let (root, bin) = ask_world(c)?;
-    let names = |id: &str| asks::answer_names(&bin, &root, id);
-    let pending = |spec: &str| asks::pending(Some(&root), spec, &names);
-    let options = |id: &str| options_of(&root, id);
-    let ctx = tags::Ctx {
-        slug: c.flag("--slug").map(String::from),
-        own_prs: c
-            .flag("--own-prs")
-            .unwrap_or("")
-            .split(|ch: char| ch.is_whitespace() || ch == ',')
-            .filter(|r| !r.is_empty())
-            .map(String::from)
-            .collect(),
-        desk_classes: c
-            .flag("--desk-classes")
-            .unwrap_or("")
-            .lines()
-            .map(String::from)
-            .collect(),
-        board_gate: c.flag("--board-gate").is_some(),
-    };
-    match tags::check(
-        c.word(0, "tags")?,
-        &ctx,
-        &tags::Asks {
-            pending: &pending,
-            options: &options,
-        },
-    ) {
-        Ok(()) => Ok(0),
-        Err(m) => {
-            eprintln!("agent-queue: {m}");
-            Ok(EX_NO)
-        }
-    }
 }
 
 /// `pull-ok --signals a,b`: exit 0 when one of those signals names an active exemption.
@@ -370,6 +364,166 @@ fn op_admission_rows(_: &Call) -> Result<i32, String> {
     }
 }
 
+/// `owners --kind <k> --value <v> [--self <slug>] [--own-plan <file>]`: live_owner, one
+/// `<slug>\t<state>\t<session>` per active item that owns the value; none is exit 0 with no line.
+/// It reads under the shared lock unless `--held`.
+fn op_owners(c: &Call) -> Result<i32, String> {
+    let dir = Path::new(c.need("--dir")?);
+    let items = match read_shared(c, dir, || owners::active_items(dir))? {
+        Ok(items) => items,
+        Err(busy) => return Ok(busy),
+    };
+    let q = owners::Ask {
+        kind: c.need("--kind")?,
+        value: c.need("--value")?,
+        me: c.flag("--self").unwrap_or(""),
+        own_plan: c.flag("--own-plan").unwrap_or(""),
+    };
+    let found = owners::owners(&items, &q)?;
+    lines(
+        &found
+            .iter()
+            .map(|it| format!("{}\t{}\t{}", it.slug, it.state, it.session))
+            .collect::<Vec<_>>(),
+    );
+    Ok(0)
+}
+
+/// `overlaps [--self "<slug> ..."] [--own-plan <file>] <row id>...`: cmd_overlaps' listing.
+fn op_overlaps(c: &Call) -> Result<i32, String> {
+    if c.words.is_empty() {
+        return Err("overlaps needs a row id".into());
+    }
+    let dir = Path::new(c.need("--dir")?);
+    let items = match read_shared(c, dir, || owners::active_items(dir))? {
+        Ok(items) => items,
+        Err(busy) => return Ok(busy),
+    };
+    let me: Vec<&str> = c
+        .flag("--self")
+        .unwrap_or("")
+        .split(' ')
+        .filter(|s| !s.is_empty())
+        .collect();
+    let ids: Vec<&str> = c.words.iter().map(String::as_str).collect();
+    lines(&owners::overlaps(
+        &items,
+        &me,
+        c.flag("--own-plan").unwrap_or(""),
+        &ids,
+    ));
+    Ok(0)
+}
+
+/// The world a hold op reads (hold::World), every flag of it passed by the bash `hold_store`.
+pub(crate) const HOLD_WORLD: [&str; 13] = [
+    "--asks",
+    "--ask-bin",
+    "--hold-bin",
+    "--presence",
+    "--schedules",
+    "--pr-cache",
+    "--pr-ttl",
+    "--desk-start-min",
+    "--prio-words",
+    "--glue",
+    "--now",
+    "--add-stacks",
+    "--add-project",
+];
+
+pub(crate) fn hold_world(c: &Call) -> Result<hold::World, String> {
+    let num = |name: &str| -> Result<i64, String> {
+        whole(c.need(name)?)
+            .map(|n| n as i64)
+            .ok_or(format!("{name} is a whole number"))
+    };
+    Ok(hold::World {
+        dir: c.need("--dir")?.into(),
+        asks: asks_root(c)?,
+        ask_bin: c.need("--ask-bin")?.into(),
+        hold_bin: c.need("--hold-bin")?.into(),
+        presence: c.need("--presence")?.into(),
+        schedules: c.need("--schedules")?.into(),
+        pr_cache: c.need("--pr-cache")?.into(),
+        pr_ttl: num("--pr-ttl")?,
+        desk_start_min: num("--desk-start-min")?,
+        prio_words: c
+            .need("--prio-words")?
+            .split_whitespace()
+            .map(String::from)
+            .collect(),
+        now: c.flag("--now").map(String::from),
+        add_stacks: c.flag("--add-stacks").is_some(),
+        add_project: c.flag("--add-project").unwrap_or("").into(),
+        glue: c.need("--glue")?.into(),
+    })
+}
+
+/// `hold-for`: one record a line on stdin, `<after>\x1f<tags>\x1f<file>\x1f<item file>`, each
+/// answered `<hold>\x1f<1 when dead>\x1f<stacks>\x1e` in order (a hold may span lines). One
+/// evaluation answers them all, so a listing reads each probe once.
+fn op_hold_for(c: &Call) -> Result<i32, String> {
+    let w = hold_world(c)?;
+    let mut e = hold::Eval::new(&w);
+    let mut out = std::io::stdout().lock();
+    for line in std::io::stdin().lock().lines() {
+        let line = line.map_err(|e| format!("hold-for: stdin: {e}"))?;
+        let mut f = line.split('\x1f');
+        let mut next = || f.next().unwrap_or("");
+        let (after, tags, file, dep) = (next(), next(), next(), next());
+        let h = e.hold(after, tags, file, dep, false);
+        let dead = if h.dead { "1" } else { "" };
+        let _ = write!(out, "{}\x1f{dead}\x1f{}\x1e", h.why, h.stack);
+    }
+    Ok(0)
+}
+
+/// `pr-state <ref>`: the PR's state (pr_state), empty when its forge cannot say.
+fn op_pr_state(c: &Call) -> Result<i32, String> {
+    let w = hold_world(c)?;
+    println!("{}", hold::Eval::new(&w).pr_state(c.word(0, "a PR ref")?));
+    Ok(0)
+}
+
+/// `hold-pending <resource> [<names>]`: who holds that agent-hold resource and why, nothing once
+/// it is free or grants one of `<names>`.
+fn op_hold_pending(c: &Call) -> Result<i32, String> {
+    let w = hold_world(c)?;
+    let names = c.words.get(1).map_or("", String::as_str);
+    let why = hold::Eval::new(&w).hold_pending(c.word(0, "a resource")?, names);
+    if !why.is_empty() {
+        println!("{why}");
+    }
+    Ok(0)
+}
+
+/// `grant-names <item file>`: the names an agent-hold grant can give that item. With no file, one
+/// board row a line on stdin, `<id>\x1f<its text>`, each answered `<id>\x1f<names>` (gate_grants).
+fn op_grant_names(c: &Call) -> Result<i32, String> {
+    if let Some(f) = c.words.first() {
+        println!("{}", hold::item_grant_names(f));
+        return Ok(0);
+    }
+    let mut out = std::io::stdout().lock();
+    for line in std::io::stdin().lock().lines() {
+        let line = line.map_err(|e| format!("grant-names: stdin: {e}"))?;
+        let (id, text) = line.split_once('\x1f').unwrap_or((&line, ""));
+        let _ = writeln!(out, "{id}\x1f{}", hold::grant_names(id, text, ""));
+    }
+    Ok(0)
+}
+
+/// `stack-pr <slug>`: the open PR the live item `<slug>` would stack a dependent on (stack_pr).
+fn op_stack_pr(c: &Call) -> Result<i32, String> {
+    let w = hold_world(c)?;
+    let r = hold::Eval::new(&w).stack_pr(c.word(0, "a slug")?);
+    if !r.is_empty() {
+        println!("{r}");
+    }
+    Ok(0)
+}
+
 /// The flags beyond the common ones that an op reads.
 fn own_flags(op: &str) -> &'static [&'static str] {
     match op {
@@ -378,15 +532,12 @@ fn own_flags(op: &str) -> &'static [&'static str] {
         "ask-pending" => &["--asks", "--ask-bin"],
         "ask-options" | "gate-queue-tag" => &["--asks"],
         "gate-board-tag" => &["--day"],
-        "check-tags" => &[
-            "--asks",
-            "--ask-bin",
-            "--slug",
-            "--own-prs",
-            "--desk-classes",
-            "--board-gate",
-        ],
         "pull-ok" => &["--signals"],
+        "owners" => &["--kind", "--value", "--self", "--own-plan", "--held"],
+        "overlaps" => &["--self", "--own-plan", "--held"],
+        "plan-phase" => &["--line"],
+        "hold-for" | "pr-state" | "hold-pending" | "stack-pr" => &HOLD_WORLD,
+        "row-last-done" => &["--row"],
         _ => &[],
     }
 }
@@ -424,6 +575,15 @@ fn queue_op(c: &Call) -> Result<i32, String> {
         }
         "move" => op_move(c),
         "lock-miss" => op_lock_miss(c),
+        "owners" => op_owners(c),
+        "overlaps" => op_overlaps(c),
+        "plan-phase" => Ok(
+            owners::task_plan_phase(c.need("--line")?).map_or(EX_NO, |(f, n)| {
+                println!("{f}\t{n}");
+                0
+            }),
+        ),
+        "row-last-done" => Ok(paths(owners::row_last_done(&dir()?, c.need("--row")?))),
         op => Err(format!("store: no op {op}")),
     }
 }
@@ -432,11 +592,15 @@ fn queue_op(c: &Call) -> Result<i32, String> {
 fn gate_op(c: &Call) -> Option<Result<i32, String>> {
     Some(match c.op.as_str() {
         "ask-pending" => op_ask_pending(c),
+        "hold-for" => op_hold_for(c),
+        "pr-state" => op_pr_state(c),
+        "hold-pending" => op_hold_pending(c),
+        "grant-names" => op_grant_names(c),
+        "stack-pr" => op_stack_pr(c),
         "ask-options" => op_ask_options(c),
         "ask-dead" => c.word(0, "an answer").map(|w| i32::from(!asks::dead(w))),
         "gate-queue-tag" => op_gate_queue_tag(c),
         "gate-board-tag" => op_gate_board_tag(c),
-        "check-tags" => op_check_tags(c),
         "pull-ok" => op_pull_ok(c),
         "admission-exempt" => op_admission_exempt(c),
         "admission-rows" => op_admission_rows(c),
@@ -453,6 +617,10 @@ pub fn run(args: &[String]) -> i32 {
         EX_USAGE
     };
     let res = Call::parse(args, &SWITCHES).and_then(|c| {
+        // An op module checks its own flags.
+        if let Some(r) = gateops::op(&c).or_else(|| admitops::op(&c)) {
+            return r;
+        }
         // lock-miss is a user's verb: it says its own usage.
         if c.op != "lock-miss" {
             c.only(own_flags(&c.op))?;
@@ -475,6 +643,42 @@ mod tests {
             &SWITCHES,
         )
         .unwrap()
+    }
+
+    /// The exit of `agent-queue store <args>` over the queue in `dir`, as a wrapper calls it.
+    fn exit(dir: &Path, args: &[&str]) -> i32 {
+        let mut v: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+        v.extend(["--dir".into(), dir.display().to_string()]);
+        run(&v)
+    }
+
+    #[test]
+    fn the_owner_ops_keep_the_exit_contract_store_rc_reads() {
+        let s = crate::test_util::Scratch::new("cli-owners");
+        let d = &s.0;
+        crate::test_util::write(&d.join("queued/1-a.md"), "slug: a\nrow: ar:ar-1\n---\nt\n");
+        let empty = ["--self", "", "--own-plan", "", "--held"];
+        let owners = |kind: &str, value: &str| {
+            let mut a = vec!["owners", "--kind", kind, "--value", value];
+            a.extend(empty);
+            exit(d, &a)
+        };
+        assert_eq!(
+            owners("row", "ar:ar-1"),
+            0,
+            "empty --self and --own-plan are values"
+        );
+        assert_eq!(owners("row", "--odd"), 0, "a value is never read as a flag");
+        assert_eq!(
+            owners("nope", "x"),
+            EX_USAGE,
+            "an unknown kind is fatal, never a quiet no"
+        );
+        assert_eq!(exit(d, &["overlaps", "--held", "ar-1"]), 0);
+        assert_eq!(exit(d, &["overlaps", "--held"]), EX_USAGE);
+        assert_eq!(exit(d, &["plan-phase", "--line", "P6 of /p/x.md"]), 0);
+        assert_eq!(exit(d, &["plan-phase", "--line", "fix it"]), EX_NO);
+        assert_eq!(exit(d, &["row-last-done", "--row", "ar:ar-1"]), EX_NO);
     }
 
     #[test]

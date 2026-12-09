@@ -238,9 +238,23 @@ pr_rollup_read() {
 # pr_runs_workflows: whether this forge runs .github/workflows (GitHub does, Forgejo does not).
 pr_runs_workflows() { [ -z "$fj" ]; }
 
-# pr_checks_watch SECONDS: gh's own watch of the PR's checks, cut off after SECONDS; its output and status come back.
+# pr_checks_watch SECONDS: wait up to SECONDS on the PR's checks, as `gh pr checks --watch --fail-fast` did:
+# the last read's output and status come back, 0 all green, 1 a failed check or a failed read, 124 at
+# SECONDS. GitHub sends no event the CLI can await, so this is the one sampling loop, at one cadence:
+# a plain `gh pr checks` (8 while one is pending) every CHECKS_PENDING_POLL s, which the gh wrapper
+# routes to the App. The wrapper never routes a --watch, so each watcher spent 4 GraphQL calls per
+# 30 s of the human's own budget. The clock is land_waited, so a test moves it without sleeping.
 pr_checks_watch() {
-  timeout "$1" gh pr checks "$pr" "${R[@]}" --watch --fail-fast -i "$CHECKS_WATCH_INTERVAL" 2>&1
+  local t0 left out rc
+  t0=$(land_waited) || return 1
+  while :; do
+    left=$(($1 - $(land_waited) + t0))
+    [ "$left" -gt 0 ] || return 124
+    rc=0
+    out=$(timeout "$left" gh pr checks "$pr" "${R[@]}" 2>&1) || rc=$?
+    [ "$rc" -eq 8 ] || { printf '%s\n' "$out"; return "$rc"; }
+    sleep "$((left < CHECKS_PENDING_POLL ? left : CHECKS_PENDING_POLL))"
+  done
 }
 
 # pr_head_checks SHA: Forgejo's statuses on SHA in gh's check shape, for pr-ci.sh's ci.
