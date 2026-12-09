@@ -733,15 +733,8 @@ cmd_triage() {
       shift
       # An unreadable table is a failed read, not a table with no route for any key.
       [ -r "$TRIAGE_ROUTES" ] || { say "triage --route: cannot read $TRIAGE_ROUTES"; return 2; }
-      for key in "$@"; do
-        triage_shape "${key%% *}" "${key#* }"
-        if triage_line "$text"; then
-          printf '%s\t%s\t%s\t%s\n' "$key" "$route" "$skill" "$tags"
-        else
-          printf '%s\t-\t-\t\n' "$key"
-        fi
-      done
-      return 0
+      routes_store triage-lookup "$@"
+      return
       ;;
     --backs)
       # A cause item's earlier fixes, read from the queue at its start (fleet-dispatch item_brief): the

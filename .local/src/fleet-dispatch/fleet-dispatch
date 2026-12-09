@@ -149,7 +149,7 @@ DISPATCH_CONF_KEYS=(
   DISPATCH_CLEANUP_PROJECTS
   DISPATCH_ASK_FRESH_H DISPATCH_PREEMPT_REST
   DISPATCH_EPIC_VERIFY DISPATCH_LANE_FLOOR DISPATCH_CANARY_KEEP
-  DISPATCH_REGATE_HOURS
+  DISPATCH_REGATE_HOURS DISPATCH_COMPACT_WINDOW
 )
 # EX_CONFIG and EX_TEMPFAIL: dispatch_conf_load below exits with the first, so this loads before it.
 # shellcheck source=../lib/exit-codes.sh
@@ -251,7 +251,7 @@ PARKED_DIR="${PARKED_DIR:-${CLAUDE_ACCT_PARKED_DIR:-$(store_dir parked)}}" || ex
 # shellcheck source=../lib/fleet-live.sh
 . "$HERE/../lib/fleet-live.sh"   # WAITS_JQ, LIVE_JQ: what pace_target counts as live
 # shellcheck source=../lib/dispatch-wake.sh
-. "$HERE/../lib/dispatch-wake.sh"   # dispatch_wake: record wakes a kick for a worker's close (worker_wake)
+. "$HERE/../lib/dispatch-wake.sh"   # dispatch_wake, and dispatch_wake_worker: record wakes a kick for a worker's event (worker_wake)
 # The settle window is the start-load window too (pending_load): settings_get names a bad value and prints
 # nothing, which would count every start in the log, so a window that is not whole minutes stops here. A
 # worker verb reads no load, and a node without the private registry (the fleet-agent image) still answers it.

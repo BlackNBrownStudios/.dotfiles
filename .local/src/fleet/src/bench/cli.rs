@@ -9,6 +9,11 @@
 //!   in DIR, as `jq` prints it.
 //! - `board-table --oldest N` and `board-vs --before FILE`: that report, read on stdin, as text.
 //! - `board-tree --feed FILE --items FILE --now EPOCH`: every open row of both lanes as epic trees.
+//! - The red routes (routes.rs), each taking the settings routes.sh passes (`--routes --watches
+//!   --state --skills --system-skills --alert-watch --notes --key-ere --reserved-ere`):
+//!   `watch-row W`, `watch-fault W`, `watch-title W SINCE`,
+//!   `triage-route` (rows on stdin), `triage-lookup KEY...`, `triage-coverage --agents DIR`; and
+//!   with none of them, `watch-key TITLE` and `triage-owned-closed --pairs LINES` (the feed on stdin).
 //! - `finding-limits --defaults JSON --overrides JSON`: the defaults with each override that is a number over them.
 //! - `finding-facts --now EPOCH --every S --prom FILE --merges FILE --progress FILE`: the facts the
 //!   rules read, from the three snapshots, merge_rows' text and the progress samples.
@@ -36,9 +41,20 @@
 //! - `review-pr-repos`: the repo names of the PRs on stdin; `review-prs --now EPOCH --prs FILE
 //!   --items FILE --branches FILE --lim JSON --off FILE` classes them and the idle branches.
 //!
+//! The kpi ops read the rows kpi_json slurped: `--outcomes`, `--ci`, `--canary` and `--tokens`, each a
+//! file of JSON values.
+//!
+//! - `kpi-json <rows> --at EPOCH --counts FILE --limits FILE --live FILE --live-keys LIST
+//!   --owner-keys LIST --counted-keys LIST`: kpi_json's object, as `jq` prints it, from the ledger
+//!   counts, the thresholds and the live KPIs, each a JSON object in its file.
+//! - `kpi-table --days N`: that object, read on stdin, as kpi's table.
+//! - `kpi-trend <rows> --at EPOCH --days N`: one compact row a day, each ending in `at`.
+//! - `kpi-effect <rows> --at EPOCH --compare EPOCH --days N --now EPOCH --flat X --ref TEXT
+//!   [--text]`: effect's JSON, compact, or with `--text` its table.
+//!
 //! The finding ops print one compact JSON value a line, as `jq -c`.
 
-use super::{board, findings, outcomes, prom, review, sample};
+use super::{board, findings, kpi, outcomes, prom, review, routes, sample};
 use crate::call::Call;
 use crate::json;
 use std::io::{Read, Write};
@@ -145,6 +161,56 @@ fn newest_outcomes(c: &Call) -> Result<Vec<json::Value>, Fail> {
         .collect()
 }
 
+/// The settings every routes op but watch-key and triage-owned-closed reads.
+const ROUTE_FLAGS: [&str; 9] = [
+    "--routes",
+    "--watches",
+    "--state",
+    "--skills",
+    "--system-skills",
+    "--alert-watch",
+    "--notes",
+    "--key-ere",
+    "--reserved-ere",
+];
+
+/// A routes op's settings and its words, exactly `n` of them (any number for `None`); `extra` are
+/// the op's own flags.
+fn routes_ctx<'a>(
+    c: &'a Call,
+    n: Option<usize>,
+    extra: &[&str],
+) -> Result<(routes::Ctx, &'a [String]), String> {
+    let known: Vec<&str> = ROUTE_FLAGS.iter().chain(extra).copied().collect();
+    if let Some((k, _)) = c.flags.iter().find(|(k, _)| !known.contains(&k.as_str())) {
+        return Err(format!("{}: no flag {k}", c.op));
+    }
+    if let Some(n) = n.filter(|&n| n != c.words.len()) {
+        return Err(format!("{} takes {n} words", c.op));
+    }
+    let ctx = routes::Ctx::new(
+        need(c, "--routes")?,
+        need(c, "--watches")?,
+        need(c, "--state")?,
+        need(c, "--skills")?,
+        whole(c, "--system-skills")?,
+        need(c, "--alert-watch")?,
+        need(c, "--notes")?,
+        need(c, "--key-ere")?,
+        need(c, "--reserved-ere")?,
+    );
+    Ok((ctx, &c.words))
+}
+
+/// A line of text, or nothing for none.
+fn line(text: &str) -> String {
+    if text.is_empty() {
+        String::new()
+    } else {
+        format!("{text}\n")
+    }
+}
+
 fn print(text: &str) -> Result<(), Fail> {
     let mut out = std::io::stdout().lock();
     out.write_all(text.as_bytes())
@@ -204,6 +270,52 @@ fn dispatch(c: &Call) -> Result<(), Fail> {
         _ if sample_op(c)? => {}
         _ if prom_op(c)? => {}
         op if op.starts_with("review-") => return review_op(c),
+        op if op.starts_with("kpi-") => kpi_op(c)?,
+        _ => return routes_op(c),
+    }
+    Ok(())
+}
+
+/// The red routes ops (routes.rs). stdin is read as text_of reads it, a bad byte as U+FFFD (as
+/// the route table and jq read one), so one bad row does not fail the batch.
+fn routes_op(c: &Call) -> Result<(), Fail> {
+    match c.op.as_str() {
+        "watch-row" => {
+            let (ctx, w) = routes_ctx(c, Some(1), &[])?;
+            print(&line(&ctx.watch_row(&w[0])))?;
+        }
+        "watch-fault" => {
+            let (ctx, w) = routes_ctx(c, Some(1), &[])?;
+            print(&ctx.watch_fault(&w[0]))?;
+        }
+        "watch-title" => {
+            let (ctx, w) = routes_ctx(c, Some(2), &[])?;
+            print(&line(&ctx.watch_title(&w[0], &w[1])))?;
+        }
+        "watch-key" => {
+            if c.words.len() != 1 || !c.flags.is_empty() {
+                return Err(Fail::Usage("watch-key takes one title".into()));
+            }
+            print(&format!("{}\n", routes::watch_key(&c.words[0])))?;
+        }
+        "triage-route" => {
+            let (mut ctx, _) = routes_ctx(c, Some(0), &[])?;
+            let rows = text_of(None)?;
+            print(&ctx.triage_route(&rows))?;
+        }
+        "triage-lookup" => {
+            let (mut ctx, keys) = routes_ctx(c, None, &[])?;
+            print(&ctx.triage_lookup(keys))?;
+        }
+        "triage-coverage" => {
+            let (mut ctx, _) = routes_ctx(c, Some(0), &["--agents"])?;
+            print(&ctx.triage_coverage(need(c, "--agents")?))?;
+        }
+        "triage-owned-closed" => {
+            flags_only(c, &["--pairs"])?;
+            let pairs = need(c, "--pairs")?;
+            print(&routes::owned_closed(pairs, &text_of(None)?))?;
+        }
         op => return Err(Fail::Usage(format!("no op {op}"))),
     }
     Ok(())
@@ -531,8 +643,87 @@ fn review_op(c: &Call) -> Result<(), Fail> {
     print(&text)
 }
 
+const ROWS: [&str; 4] = ["--outcomes", "--ci", "--canary", "--tokens"];
+
+/// The kpi ops' rows, after refusing any flag but those and `known`.
+fn kpi_rows(c: &Call, known: &[&str]) -> Result<kpi::Rows, Fail> {
+    flags_only(c, &[&ROWS[..], known].concat())?;
+    let [o, ci, k, tk] = ROWS.map(|f| need(c, f).map(Path::new));
+    kpi::Rows::load(o?, ci?, k?, tk?).map_err(Fail::Read)
+}
+
+/// kpi-json: the windows graded against the live object, the thresholds and the counted-now keys.
+fn kpi_json(c: &Call) -> Result<(), Fail> {
+    let keys = ["--live-keys", "--owner-keys", "--counted-keys"];
+    let files = ["--counts", "--limits", "--live"];
+    flags_only(c, &[&ROWS[..], &files, &keys, &["--at"]].concat())?;
+    let t = whole(c, "--at")?;
+    let [live_keys, owner_keys, counted_keys] = keys.map(|k| need(c, k).map(String::from));
+    let (live_keys, owner_keys, counted_keys) = (live_keys?, owner_keys?, counted_keys?);
+    let [counts, limits, live] = files.map(|f| first_at(c, f));
+    let g = kpi::Grade {
+        live: live?,
+        limits: limits?,
+        counts: counts?,
+        live_keys,
+        owner_keys,
+        counted_keys,
+    };
+    let rows = kpi_rows(c, &[&files[..], &keys, &["--at"]].concat())?;
+    print(&(kpi::report(&rows, t, &g).to_pretty() + "\n"))
+}
+
+/// kpi-effect: one KPI before and after a reference time, as JSON or, with `--text`, a line.
+fn kpi_effect(c: &Call) -> Result<(), Fail> {
+    let known = [
+        "--at",
+        "--compare",
+        "--days",
+        "--now",
+        "--flat",
+        "--ref",
+        "--text",
+    ];
+    let rows = kpi_rows(c, &known)?;
+    let e = kpi::Effect {
+        reference: need(c, "--ref")?.into(),
+        at: whole(c, "--at")?,
+        compare: whole(c, "--compare")?,
+        days: whole(c, "--days")?,
+        now: whole(c, "--now")?,
+        flat: real(c, "--flat")?,
+    };
+    let r = e.report(&rows);
+    let text = match c.flag("--text") {
+        Some(_) => kpi::effect_text(&r),
+        None => r.to_json() + "\n",
+    };
+    print(&text)
+}
+
+fn kpi_op(c: &Call) -> Result<(), Fail> {
+    match c.op.as_str() {
+        "kpi-json" => kpi_json(c),
+        "kpi-table" => {
+            flags_only(c, &["--days"])?;
+            let days = whole::<i64>(c, "--days")?;
+            print(&kpi::table(&stdin_value()?, days))
+        }
+        "kpi-trend" => {
+            let rows = kpi_rows(c, &["--at", "--days"])?;
+            let (t, days) = (whole(c, "--at")?, whole(c, "--days")?);
+            let out: String = (kpi::trend(&rows, t, days).iter())
+                .map(|r| r.to_json() + "\n")
+                .collect();
+            print(&out)
+        }
+        "kpi-effect" => kpi_effect(c),
+        op => Err(Fail::Usage(format!("no op {op}"))),
+    }
+}
+
 pub fn run(args: &[String]) -> i32 {
-    match Call::parse(args, &["--phases"])
+    match Call::parse(args, &["--phases", "--text"])
         .map_err(Fail::Usage)
         .and_then(|c| dispatch(&c))
     {
@@ -555,6 +746,31 @@ mod tests {
 
     fn run_args(a: &[&str]) -> i32 {
         run(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn a_routes_op_without_its_settings_or_words_is_a_usage_error() {
+        assert_eq!(run_args(&["watch-key"]), EX_USAGE, "needs a title");
+        assert_eq!(run_args(&["watch-key", "a", "--x", "1"]), EX_USAGE);
+        assert_eq!(
+            run_args(&["watch-row", "w"]),
+            EX_USAGE,
+            "needs the settings"
+        );
+        assert_eq!(
+            run_args(&["triage-owned-closed"]),
+            EX_USAGE,
+            "needs --pairs"
+        );
+        let mut all: Vec<&str> = vec!["watch-row"];
+        for f in ROUTE_FLAGS {
+            all.extend([f, "1"]);
+        }
+        assert_eq!(run_args(&all), EX_USAGE, "watch-row takes one word");
+        all.push("w");
+        assert_eq!(run_args(&all), 0, "a watch with no manifest has no row");
+        all.extend(["--agents", "/d"]);
+        assert_eq!(run_args(&all), EX_USAGE, "watch-row has no --agents");
     }
 
     #[test]
@@ -598,6 +814,13 @@ mod tests {
         );
         assert_eq!(run_args(&["vitals"]), EX_USAGE);
         assert_eq!(run_args(&["after-merge-prom", "--since", "1.5"]), EX_USAGE);
+        assert_eq!(run_args(&["kpi-nope"]), EX_USAGE);
+        assert_eq!(
+            run_args(&["kpi-trend", "--at", "1", "--days", "2"]),
+            EX_USAGE,
+            "needs the rows"
+        );
+        assert_eq!(run_args(&["kpi-table"]), EX_USAGE, "needs --days");
     }
 
     #[test]
@@ -657,6 +880,77 @@ mod tests {
         assert_eq!(
             run_args(&["review-prs", "--now", "1", "--lim", "{"]),
             EX_USAGE
+        );
+    }
+
+    /// A scratch dir with an empty file and a file that is not JSON, and their paths.
+    fn kpi_scratch(name: &str) -> (Scratch, String, String) {
+        let s = Scratch::new(name);
+        write(&s.0.join("empty"), "");
+        write(&s.0.join("bad"), "{");
+        let path = |f: &str| s.0.join(f).display().to_string();
+        let (e, b) = (path("empty"), path("bad"));
+        (s, e, b)
+    }
+
+    /// A kpi op over `outcomes` and empty CI, canary and token rows, plus `more`.
+    fn kpi_call(op: &str, outcomes: &str, empty: &str, more: &[&str]) -> i32 {
+        let rows = ["--ci", empty, "--canary", empty, "--tokens", empty];
+        let mut a = vec![op, "--outcomes", outcomes];
+        a.extend_from_slice(&rows);
+        a.extend_from_slice(more);
+        run_args(&a)
+    }
+
+    #[test]
+    fn kpi_trend_and_effect_read_their_rows_and_refuse_a_flag_they_do_not_know() {
+        let (_s, e, b) = kpi_scratch("bench-cli-kpi-trend");
+        let call = |op: &str, o: &str, more: &[&str]| kpi_call(op, o, &e, more);
+        let window = ["--at", "1765000000", "--days", "2"];
+        assert_eq!(call("kpi-trend", &e, &window), 0);
+        assert_eq!(call("kpi-trend", &b, &window), 1, "not JSON");
+        let extra = ["--at", "1", "--days", "2", "--live", "{}"];
+        assert_eq!(call("kpi-trend", &e, &extra), EX_USAGE);
+        let mut more = vec!["--at", "1765000000", "--compare", "1763790400"];
+        more.extend(["--days", "14", "--now", "1765000000", "--flat", "0.1"]);
+        more.extend(["--ref", "x", "--text"]);
+        assert_eq!(call("kpi-effect", &e, &more), 0);
+        more[9] = "lots";
+        assert_eq!(
+            call("kpi-effect", &e, &more),
+            EX_USAGE,
+            "--flat is a number"
+        );
+    }
+
+    #[test]
+    fn kpi_json_needs_its_key_lists_and_reads_its_inputs_as_json_files() {
+        let (s, e, b) = kpi_scratch("bench-cli-kpi-json");
+        write(&s.0.join("obj"), "{\"a_max\":1}\n");
+        let obj = s.0.join("obj").display().to_string();
+        let keys = [
+            "--live-keys",
+            "a",
+            "--owner-keys",
+            "b",
+            "--counted-keys",
+            "c",
+        ];
+        let mut grade = vec!["--at", "1765000000", "--counts", &e];
+        grade.extend(["--limits", &obj, "--live", &e]);
+        let full = [&grade[..], &keys].concat();
+        assert_eq!(kpi_call("kpi-json", &e, &e, &full), 0);
+        assert_eq!(
+            kpi_call("kpi-json", &e, &e, &grade),
+            EX_USAGE,
+            "needs the key lists"
+        );
+        grade[5] = &b;
+        let full = [&grade[..], &keys].concat();
+        assert_eq!(
+            kpi_call("kpi-json", &e, &e, &full),
+            1,
+            "--limits is not JSON"
         );
     }
 
