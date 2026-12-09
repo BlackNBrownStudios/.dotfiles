@@ -296,7 +296,7 @@ fi
 # Every real step reads this checkout (head, forge remote, merge proof); --repo only redirects gh, so a real step outside a checkout fails at proof.
 # Outside one, with the repo known, land_clone makes the checkout (a worker with no clone of the PR's repo); with none known it refuses.
 # A dry run reads no PR and stays the way to preview from anywhere.
-LAND_CLONE=''
+clone_dir=''
 if [ "$dry" -eq 0 ]; then
   git_err=$(git rev-parse --show-toplevel 2>&1 >/dev/null) || {
     why="$PWD is not a usable git checkout ($(lastline "$git_err")): agent-land reads the checkout for the head, the forge remote and the merge proof"

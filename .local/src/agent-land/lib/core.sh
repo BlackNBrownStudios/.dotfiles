@@ -92,28 +92,28 @@ land_clone() {
   local repo=$1 pr=$2 why=$3 out ref cone
   # shellcheck source=../../../lib/origin-repo.sh
   . "$LAND_BIN/../lib/origin-repo.sh"
-  LAND_CLONE=${AGENT_LAND_CLONES:-${XDG_CACHE_HOME:-$HOME/.cache}/agent-land/clones}/${repo//\//--}-$pr
+  clone_dir=${AGENT_LAND_CLONES:-${XDG_CACHE_HOME:-$HOME/.cache}/agent-land/clones}/${repo//\//--}-$pr
   cone=${AGENT_LAND_CONE:-.github .agent-land config docs scripts}
-  if [ ! -e "$LAND_CLONE/.git" ]; then
-    mkdir -p "${LAND_CLONE%/*}" || die "$why; and the clone dir ${LAND_CLONE%/*} cannot be made"
-    out=$(host_creds git clone -q --filter=blob:none --sparse "https://github.com/$repo.git" "$LAND_CLONE" 2>&1) || {
-      rm -rf "$LAND_CLONE"
+  if [ ! -e "$clone_dir/.git" ]; then
+    mkdir -p "${clone_dir%/*}" || die "$why; and the clone dir ${clone_dir%/*} cannot be made"
+    out=$(host_creds git clone -q --filter=blob:none --sparse "https://github.com/$repo.git" "$clone_dir" 2>&1) || {
+      rm -rf "$clone_dir"
       die "$why; and cloning $repo for it failed: $(lastline "$out")"
     }
     # shellcheck disable=SC2086  # one dir a word
-    out=$(git -C "$LAND_CLONE" sparse-checkout set $cone 2>&1) || die "$why; and sparse-checkout in the clone failed: $(lastline "$out")"
+    out=$(git -C "$clone_dir" sparse-checkout set $cone 2>&1) || die "$why; and sparse-checkout in the clone failed: $(lastline "$out")"
   fi
-  cd "$LAND_CLONE" || die "$why; and $LAND_CLONE cannot be entered"
-  ref=$(gh pr view "$pr" -R "$repo" --json headRefName,isCrossRepository -q 'select(.isCrossRepository | not) | .headRefName' 2>/dev/null) || ref=''
+  cd "$clone_dir" || die "$why; and $clone_dir cannot be entered"
+  ref=$(gh pr view "$pr" -R "$repo" --json baseRefName,headRefName,isCrossRepository -q 'select(.isCrossRepository | not) | .headRefName' 2>/dev/null) || ref=''
   [ -n "$ref" ] || return 0
   if host_creds git fetch -q origin "+refs/heads/$ref:refs/remotes/origin/$ref" 2>/dev/null; then
     out=$(git checkout -q -B "$ref" --track "origin/$ref" 2>&1) || die "$why; and entering $ref in the clone failed: $(lastline "$out")"
   fi
-  echo "clone: no checkout of $repo here; working from $LAND_CLONE on ${ref}"
+  echo "clone: no checkout of $repo here; working from $clone_dir on ${ref}"
 }
 
 # land_clone_reap: remove the clone land_clone made, once the PR is landed and recorded.
 land_clone_reap() {
-  [ -n "${LAND_CLONE:-}" ] || return 0
-  cd "$HOME" && rm -rf "$LAND_CLONE"
+  [ -n "${clone_dir:-}" ] || return 0
+  cd "$HOME" && rm -rf "$clone_dir"
 }

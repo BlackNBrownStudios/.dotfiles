@@ -33,8 +33,6 @@ case "$1 $2" in
   # The caller's real -q runs through jq on the JSON gh would return, so a query gh rejects fails here too.
   # prior.json: an earlier PR the item records, asked for its state and merge commit (open by default)
   *state,mergeCommit*) { cat "$NOTES_FIXTURE/prior.json" 2>/dev/null || echo '{"state":"OPEN","mergeCommit":null}'; } | jq -r "${@: -1}" || exit 1 ;;
-  # the branch land_clone enters: head.ref, or nothing for a fork
-  *headRefName,isCrossRepository*) printf '{"headRefName":"%s","isCrossRepository":%s}' "$(cat "$NOTES_FIXTURE/head.ref" 2>/dev/null || echo pr-42)" "$(cat "$NOTES_FIXTURE/head.cross" 2>/dev/null || echo false)" | jq -r "${@: -1}" || exit 1 ;;
   # url: the PR's URL (o/r #42 by default)
   *baseRefName*) printf '{"state":"%s","baseRefName":"main","url":"%s","headRefOid":"%s","isCrossRepository":%s,"headRefName":"%s"}' "$(cat "$NOTES_FIXTURE/state")" \
     "$(cat "$NOTES_FIXTURE/url" 2>/dev/null || echo https://github.com/o/r/pull/42)" \
