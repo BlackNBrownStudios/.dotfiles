@@ -40,7 +40,7 @@
 //!
 //! - `reds-titles`: each red title of the queue items' array on stdin, a newline read as a space,
 //!   unique and sorted, one a line: what red_titles hands `notes row parse` and routed_titles
-//!   hands triage_line.
+//!   hands `triage-routed`.
 //! - `reds-json --live FILE --watch-state DIR --holds FILE --parsed FILE --routed FILE
 //!   --quarantined FILE --now EPOCH --hold-s SECONDS --samples N`: reds_json's rows, one compact
 //!   row a line, from the queue items' array on stdin. `--live` is a file of keys, one a line;
@@ -129,6 +129,11 @@ fn flags_only(c: &Call, known: &[&str]) -> Result<(), String> {
     if let Some(w) = c.words.first() {
         return Err(format!("{}: no word {w}", c.op));
     }
+    no_flag(c, known)
+}
+
+/// Refuses a flag outside `known`.
+fn no_flag(c: &Call, known: &[&str]) -> Result<(), String> {
     match c.flags.iter().find(|(k, _)| !known.contains(&k.as_str())) {
         Some((k, _)) => Err(format!("{}: no flag {k}", c.op)),
         None => Ok(()),
@@ -187,10 +192,10 @@ fn routes_ctx<'a>(
     n: Option<usize>,
     extra: &[&str],
 ) -> Result<(routes::Ctx, &'a [String]), String> {
-    let known: Vec<&str> = ROUTE_FLAGS.iter().chain(extra).copied().collect();
-    if let Some((k, _)) = c.flags.iter().find(|(k, _)| !known.contains(&k.as_str())) {
-        return Err(format!("{}: no flag {k}", c.op));
-    }
+    no_flag(
+        c,
+        &ROUTE_FLAGS.iter().chain(extra).copied().collect::<Vec<_>>(),
+    )?;
     if let Some(n) = n.filter(|&n| n != c.words.len()) {
         return Err(format!("{} takes {n} words", c.op));
     }
@@ -210,9 +215,7 @@ fn routes_ctx<'a>(
 
 /// The op's words, `min` to `max` of them, after refusing a flag outside `known`.
 fn words<'a>(c: &'a Call, min: usize, max: usize, known: &[&str]) -> Result<&'a [String], String> {
-    if let Some((k, _)) = c.flags.iter().find(|(k, _)| !known.contains(&k.as_str())) {
-        return Err(format!("{}: no flag {k}", c.op));
-    }
+    no_flag(c, known)?;
     if c.words.len() < min || c.words.len() > max {
         return Err(format!("{} takes {min} to {max} words", c.op));
     }

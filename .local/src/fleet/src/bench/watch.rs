@@ -52,11 +52,7 @@ fn bash_num(s: &str) -> Option<i64> {
 
 /// watch_interval_secs: the poll interval in seconds, `<n>[smhd]` with n above 0, else 300.
 pub fn interval_secs(manifest: &str) -> i64 {
-    let d: String = manifest_value(manifest, "interval")
-        .unwrap_or_default()
-        .chars()
-        .filter(|c| !matches!(c, '"' | '\'' | ' '))
-        .collect();
+    let d = unquote(&manifest_value(manifest, "interval").unwrap_or_default());
     let (n, unit) = match d.char_indices().last() {
         Some((i, u @ ('s' | 'm' | 'h' | 'd'))) => (&d[..i], u),
         _ => (d.as_str(), 's'),
@@ -75,12 +71,14 @@ pub fn interval_secs(manifest: &str) -> i64 {
 /// watch_field: a top-level scalar's value, a trailing `# comment`, quotes and spaces dropped, as
 /// the YAML parser watch-companion-loop loads manifests with drops them; `None` when missing.
 pub fn field(manifest: &str, key: &str) -> Option<String> {
-    manifest_value(manifest, key).map(|v| {
-        cut_comment(&v)
-            .chars()
-            .filter(|c| !matches!(c, '"' | '\'' | ' '))
-            .collect()
-    })
+    manifest_value(manifest, key).map(|v| unquote(cut_comment(&v)))
+}
+
+/// A value with its quotes and spaces dropped.
+fn unquote(v: &str) -> String {
+    v.chars()
+        .filter(|c| !matches!(c, '"' | '\'' | ' '))
+        .collect()
 }
 
 /// watch_severity: low, normal, high or urgent; missing, or a word `sentinel-manifest validate`
@@ -242,8 +240,7 @@ pub fn quarantine_open(quarantine: &str, name: &str, now: i64) -> bool {
     read_fields(&format!("{quarantine}/{name}.quarantine"))
         .first()
         .filter(|u| u.bytes().all(|b| b.is_ascii_digit()))
-        .and_then(|u| u.parse::<u128>().ok())
-        .is_some_and(|u| i128::try_from(u).is_ok_and(|u| u > i128::from(now)))
+        .is_some_and(|u| u.parse::<i128>().is_ok_and(|u| u > i128::from(now)))
 }
 
 /// watch_quarantined: a quarantine holds, open and covering every red line the watch names now

@@ -7,7 +7,7 @@
 //! sentinel-watch.sh. The log lines are bytes, as the awk and sed read them: a stderr log need
 //! not be UTF-8, and its sample is cut at a byte, as `cut -c` cuts.
 
-use super::routes::{is_space, listed, watch_key, Ctx};
+use super::routes::{is_space, lines_of, listed, tab_read, watch_key, Ctx};
 use super::watch::{self, Sed};
 use crate::clock::c_space;
 use crate::ere::Ere;
@@ -514,20 +514,17 @@ impl WatchReds {
         if watch::is_stale(&self.manifest(n), &lastrun, now) || self.off(n) {
             return None;
         }
-        let since = self.state_file(n, "since")?;
-        let t: i64 = since
-            .parse()
-            .ok()
-            .filter(|_| since.bytes().all(|b| b.is_ascii_digit()))?;
+        let since = watch_since(Path::new(&self.ctx.state), n).ok().flatten()?;
+        let t: i64 = since.parse().ok()?;
         (now - t >= self.patience(&watch::severity(&self.manifest(n)))).then_some(since)
     }
 
+    /// The aggregate watch's firing alerts, `<name> TAB <id>` a line.
     fn alert_lines(&self) -> Vec<Vec<String>> {
         self.alerts
-            .trim_end_matches('\n')
-            .split('\n')
-            .filter(|_| !self.alerts.trim_end_matches('\n').is_empty())
-            .map(|l| super::routes::tab_read(l, 2))
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(|l| tab_read(l, 2))
             .collect()
     }
 
@@ -547,11 +544,15 @@ impl WatchReds {
                 continue;
             };
             let pri = self.pri(&watch::trip_level(&self.manifest(&n), &self.ctx.state));
-            let alerts = self.alert_lines();
-            if n == self.ctx.alert_watch && !alerts.is_empty() {
-                out.push_str(&self.alert_rows(&alerts, &since, &pri));
+            let alerts = if n == self.ctx.alert_watch {
+                self.alert_lines()
             } else {
+                Vec::new()
+            };
+            if alerts.is_empty() {
                 out.push_str(&self.watch_row(&n, &since, unc, &pri, &norm));
+            } else {
+                out.push_str(&self.alert_rows(&alerts, &since, &pri));
             }
         }
         out
@@ -653,7 +654,7 @@ impl WatchReds {
 /// 100 bytes; empty for none.
 fn what(manifest: &str) -> String {
     let mut parts: Vec<&str> = Vec::new();
-    let lines = super::routes::lines_of(manifest);
+    let lines = lines_of(manifest);
     let mut on = false;
     for l in &lines {
         if let Some(rest) = l.strip_prefix("what:") {
