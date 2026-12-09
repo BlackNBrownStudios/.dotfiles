@@ -124,7 +124,7 @@ fn day_num(s: &str) -> Option<i64> {
 }
 
 /// A row's age in whole calendar days, from its `since` to `today`; none without a dated since.
-fn age(row: &Value, today: i64) -> Result<Option<i64>, String> {
+fn age_days(row: &Value, today: i64) -> Result<Option<i64>, String> {
     // jq's `$` also matches before a final newline, and strptime reads past it
     let since = row
         .at("since")
@@ -199,7 +199,7 @@ fn counts(
     };
     let mut ages = Vec::with_capacity(rows.len());
     for (_, r) in rows {
-        ages.push(age(r, today)?.unwrap_or(0));
+        ages.push(age_days(r, today)?.unwrap_or(0));
     }
     let over = |days: i64| n(ages.iter().filter(|&&a| a > days).count());
     Ok(vec![
@@ -329,7 +329,7 @@ fn biggest_first<T>(groups: BTreeMap<String, Vec<T>>) -> Vec<(String, Vec<T>)> {
 fn oldest_rows(set: &[(usize, &Value)], today: i64, oldest: usize) -> Result<Value, String> {
     let mut dated = Vec::new();
     for &(_, x) in set {
-        if let Some(a) = age(x, today)? {
+        if let Some(a) = age_days(x, today)? {
             dated.push((x, a));
         }
     }
@@ -852,7 +852,7 @@ mod tests {
     #[test]
     fn a_since_reads_as_jq_test_and_strptime_read_it() {
         let today = day_num("2026-11-11").unwrap();
-        let at = |s: &str| age(&v(&format!(r#"{{"since":{}}}"#, json::quote(s))), today);
+        let at = |s: &str| age_days(&v(&format!(r#"{{"since":{}}}"#, json::quote(s))), today);
         assert_eq!(at("2026-11-01"), Ok(Some(10)));
         assert_eq!(
             at("2026-11-01\n"),
