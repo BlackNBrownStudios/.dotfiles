@@ -10,7 +10,10 @@
 # asked there (ucp-3079, ucp-3080 and ucp-3081, 2026-11-30, ar-6525; a rehome keeps the row's id). Likewise a row
 # reopened after the pass started: it was closed when the pass read the board, so it was not asked (nc-133 and
 # nc-32, moved back to the agent lane by an ask answer at 23:49 on 2026-11-30, ar-6525). The latest such event
-# wins, whatever the record's order. pass: the start of
+# wins, whatever the record's order. A `ptask split` child has no added event of its own: the parent's split
+# event names it in its why ("split -> <id>, <id>") and is its filing, by the splitter, while the child keeps
+# the parent's since day (ar-8619 and ar-8620, split from a 2026-12-07 row at 09:44 on 2026-12-09, ar-6525).
+# pass: the start of
 # the last priority pass (the nightly one in practice; any --priority run writes as inbox-triage, and as inbox-priority
 # before 2026-12-08), its first tag: a pass reads the board once and tags over minutes, so a row filed after its
 # first tag was never asked. Tags under gap seconds apart (PRIO_PASS_GAP, default an hour; passes run a day apart) are
@@ -18,12 +21,15 @@
 prio_origins() {
   [ -r "$BENCH_INGEST" ] || return 1
   # bounded: the --argjson below is PRIO_PASS_GAP, a number of seconds
-  { grep -hE '"action":"(added|filed|rehomed|reopened)"|"by":"inbox-(priority|triage)"' "$BENCH_INGEST" || :; } | jq -Rnc --argjson gap "${PRIO_PASS_GAP:-3600}" "$JQ_LIB"'
+  { grep -hE '"action":"(added|filed|rehomed|reopened|split)"|"by":"inbox-(priority|triage)"' "$BENCH_INGEST" || :; } | jq -Rnc --argjson gap "${PRIO_PASS_GAP:-3600}" "$JQ_LIB"'
     reduce (inputs | fromjson? | objects) as $e ({ids: {}, tags: []};
       if $e.action == "tagged" and ($e.by == "inbox-priority" or ($e.by == "inbox-triage" and (($e.why // "") | test("(^| )[+]#(urgent|high|normal|low)( |$)")))) then
         ($e.ts | epoch) as $t | if $t != null then .tags += [$t] else . end
       elif ($e.id // "") == "" then .
       elif $e.action | IN("rehomed", "reopened") then .ids[$e.id].r = ([.ids[$e.id].r, ($e.ts | epoch)] | max)
+      elif $e.action == "split" then
+        reduce (($e.why // "") | ltrimstr("split -> ") | splits(", *") | select(test("^[a-z]+-[0-9]+$"))) as $c (.;
+          if .ids[$c].o == null then .ids[$c] += {o: row_source($e | del(.origin, .text); null; 0; $c), t: ($e.ts | epoch)} else . end)
       elif ($e.action | IN("added", "filed")) and .ids[$e.id].o == null then
         .ids[$e.id] += {o: row_source($e; null; 0; $e.id), t: ($e.ts | epoch)}
       else . end)
