@@ -10,7 +10,7 @@
 #
 # Steps, stopping at the first failure (incident history: git log -S and blame on the step's code):
 # head: HEAD is the PR's head commit, checked before the body is touched; a HEAD at origin's tip of the PR branch is a fresh push, waited on until the PR reads it.
-# fetch: a head behind origin/<base> is merged up and pushed (catch_up), before the checks and again after them if the base moved; skipped when the head's checks are pending or green or its run is still to come (head_checks_live); a clean submodule checkout on its old pin follows the merge (submodule_follow). A head pushed after the checks waits on its own checks first; the local gate script re-runs on a merge of <base> only when the repo's CI doc says it needs one. A GitHub base without strict checks (ar-6934), or a Forgejo one when the move can affect no test the head's run ran (moved_misses_pick), lands the green head behind the move unless the base's new commits change a file the head changes within HUNK_NEAR lines of its own hunks (base_touches_head).
+# fetch: a GitHub base with a merge queue (queue_base) gets no merge-up at all, the queue tests the merged tree; a head whose merge with it conflicts exits 3 before the checks (queue_conflict). Any other base: a head behind origin/<base> is merged up and pushed (catch_up), before the checks and again after them if the base moved; skipped when the head's checks are pending or green or its run is still to come (head_checks_live); a clean submodule checkout on its old pin follows the merge (submodule_follow). A head pushed after the checks waits on its own checks first; the local gate script re-runs on a merge of <base> only when the repo's CI doc says it needs one. A GitHub base without strict checks (ar-6934) lands the green head behind the move unless the base's new commits change a file the head changes within HUNK_NEAR lines of its own hunks (base_touches_head).
 # item-line: the PR body gets "Item: <slug>" unless it has it; a stale line is rewritten, except on a merged PR where another item's line stays.
 # review: a tier-3 item's body has a "Review:" line (review_gate).
 # loose: a plan phase's item files no open agent row its plan does not take (loose_gate).
@@ -85,8 +85,6 @@ plan_store_ready || exit 2
 . "$LAND_BIN/../lib/agent-store.sh"   # store_dir: the handoff note's store (wait_handoff)
 # shellcheck source=../lib/ask-store.sh
 . "$LAND_BIN/../lib/ask-store.sh"
-# shellcheck source=../lib/moved-misses-pick.sh
-. "$LAND_BIN/../lib/moved-misses-pick.sh"
 # shellcheck source=../lib/pr-slug.sh
 . "$LAND_BIN/../lib/pr-slug.sh"   # validate_item_slug: the validate item validate_gate files and tells its session by
 # Once its PR is merged (pr_landed, set past the refusals), a failure left only the record, and a
@@ -177,12 +175,11 @@ strict='' required='' required_names='[]' queue=no
 HUNK_NEAR=${AGENT_LAND_HUNK_NEAR:-5}
 case $HUNK_NEAR in '' | *[!0-9]*) HUNK_NEAR=5 ;; esac
 
-# catch_up: a base the head is behind is merged in and pushed, before the gate and again after it if the base moved on during the checks. Returns 0 when the head is current, 1 after a push: the caller waits on the PR checks for that head, then calls it again (a pushed head is a new tree; a merge-up never keeps checks green).
+# catch_up: never on a queue base (queue_base), whose merge queue tests the merged tree. Elsewhere a base the head is behind is merged in and pushed, before the gate and again after it if the base moved on during the checks. Returns 0 when the head is current, 1 after a push: the caller waits on the PR checks for that head, then calls it again (a pushed head is a new tree; a merge-up never keeps checks green).
 # - After the gate (catch_up after <waits so far>), a green head on a GitHub base with no strict checks (strict_checks) lands behind a base that moved on, unless merging the base would conflict (then the merge runs and exits 3). A head that is itself a merge-up (CATCHUP_WAITS) says so in its line.
-# - Before the checks, the same no-push answer holds for a GitHub base without strict checks (a Forgejo head never takes it): a move that changes no file the head changes and can affect no test the head's run picks (moved_misses_pick) returns 0 with nothing pushed. A red head gets the same answer unless the move picks a broad test (MISS_BROAD).
 # - No head lands behind a base whose new commits change a file the head changes near its own hunks (base_touches_head): that base is merged up and re-checked like a strict one. A clean merge is no proof, so the test is by file; a hunk more than HUNK_NEAR lines from every hunk of the head's is code the head's run saw as it will be.
 # - That loop is bounded: past CATCHUP_OVERLAP_WAITS checks runs, a base that still changes the head's files exits 3. A strict base has no bound, since it refuses a head that is behind. A conflict is aborted and exits 3.
-# - A Forgejo base has no strict checks, so a Forgejo head never lands behind on that bound: unless moved_misses_pick clears it (a repo with no tests/pick.sh never is) it is merged up and re-checked until a run proves the merged tree, FJ_CATCHUP_MAX runs at most (AGENT_LAND_FJ_CATCHUP_MAX); a base still moving after them exits 3 with nothing merged, and a re-run starts the count again.
+# - A Forgejo base has no strict checks, so a Forgejo head never lands behind on that bound: it is merged up and re-checked until a run proves the merged tree, FJ_CATCHUP_MAX runs at most (AGENT_LAND_FJ_CATCHUP_MAX); a base still moving after them exits 3 with nothing merged, and a re-run starts the count again.
 # - On GitHub, landers on one base take turns (landing_turn): on a strict base no merge-up is pushed while another PR up to date with it has checks pending; on any other, a merge-up after green checks for a base that changed lines near the head's own carries LANDING_TRAILER, and no other lander lands or merges up while such a head that shares a file with it is in its checks. Auto-merge cannot stand in: GitHub never updates a branch a strict base outran, and the strict base allows none.
 CATCHUP_WAITS=1 CATCHUP_OVERLAP_WAITS=3 before_waits=0 FJ_CATCHUP_MAX=${AGENT_LAND_FJ_CATCHUP_MAX:-3}
 LANDING_TRAILER='Landing: agent-land'
@@ -365,8 +362,8 @@ if [ "$dry" -eq 1 ]; then
   echo "shape: shape-grow --body - \$(git merge-base HEAD origin/<base>) HEAD, unless a workflow at HEAD runs it  (no function or file over its cap grows and no copy is added; each \"Dup: <row id> <name>...\" line (a copy only) names an open or started row that names each one)"
   echo "checks: gh pr checks $pr${repo:+ -R $repo}, every ${CHECKS_PENDING_POLL}s while one is pending  (must pass, or report none on a tier 1 or 2 item; a land that would refuse none, on a head with workflow files, first waits up to $CHECKS_FIRST_RUN_TRIES x ${CHECKS_QUEUED_POLL}s for its first run, and as long for a check the base requires to register once the others are green, AGENT_LAND_CHECKS_FIRST_RUN_TRIES; still none on such a land while provider-status --json GitHub names an incident on Actions or Webhooks: waits up to ${OUTAGE_WAIT}s, a read per ${CHECKS_QUEUED_POLL}s, then on recovery merges up and pushes or runs gh pr close $pr and gh pr reopen $pr, AGENT_LAND_OUTAGE_WAIT)"
   [ "$outage" -eq 0 ] || echo "outage: instead of checks: provider-status --json GitHub (an open incident on $(jq -r 'join(" or ")' <<<"$OUTAGE_COMPONENTS")), gh api repos/<owner>/<repo>/rulesets/<id> --jq .current_user_can_bypass (always or pull_requests_only), no check or run on a head on the remote ${OUTAGE_QUIET}s or more (git reflog), tests/pick.sh unit|integ|rust|notes|ui (no whole tier, nothing past integ); then on the first of ${AGENT_LAND_OUTAGE_WORKERS:-the roster peers but the workstation} whose docker answers and that has a checkout (outage-run --probe): fleet_host_run <worker> timeout $OUTAGE_RUN_TIMEOUT bash -c \"\$(outage_script)\" outage-run <owner>/<repo> $pr <head> <base sha> \"<picked files>\" <its checkouts>  (the merge commit, tests/docker.sh lint and secret-scan, test-files), then git fetch: a moved base refuses; before the merge the body gets \"Outage-land: GitHub: <incident>, <worker>, <n> tests\", and after it agent-queue add --slug outage-ci-$pr-<repo> --tags at:<+${OUTAGE_RECHECK}s> runs tests.yml on <base> once Actions is back"
-  echo "fetch: git fetch origin && git rev-list --count HEAD..origin/<base of #$pr>  (0 before the checks; after them a GitHub base without strict checks lands the green head behind it unless the move changes lines near the head's own or conflicts, else git merge origin/<base> && git push, then the checks again on that head; first, while another PR's landing is in flight on that base (gh pr list --base <base> --json number,isDraft,headRefOid,statusCheckRollup), it waits for that one: on a strict base before a merge-up, on any other before landing or merging up beside a merged-up head carrying $LANDING_TRAILER that shares a file)"
-  [ -z "$fj" ] || echo "fetch: on Forgejo a base that moved on during the checks is merged up and re-checked every time, landed behind only when moved_misses_pick clears it; still moving after $FJ_CATCHUP_MAX merged-up runs exits 3, nothing merged"
+  echo "fetch: git fetch origin && git rev-list --count HEAD..origin/<base of #$pr>  (a GitHub base with a merge_queue rule and no --admin: no merge-up, only git merge-tree, and a conflict exits 3 before the checks; else 0 before the checks; after them a GitHub base without strict checks lands the green head behind it unless the move changes lines near the head's own or conflicts, else git merge origin/<base> && git push, then the checks again on that head; first, while another PR's landing is in flight on that base (gh pr list --base <base> --json number,isDraft,headRefOid,statusCheckRollup), it waits for that one: on a strict base before a merge-up, on any other before landing or merging up beside a merged-up head carrying $LANDING_TRAILER that shares a file)"
+  [ -z "$fj" ] || echo "fetch: on Forgejo a base that moved on during the checks is merged up and re-checked every time; still moving after $FJ_CATCHUP_MAX merged-up runs exits 3, nothing merged"
   echo "overlay: on a $OVERLAY_REPO PR, the suites $OVERLAY_WORKFLOW names, run with the head against private main ($OVERLAY_PRIVATE, fetched); a case red there and green with <base> refuses, naming the open .dotfiles-private PR for $item, which lands first (both ways checked: back to back)"
   echo "validate: gh api repos/<owner>/<repo>/pulls/$pr/files | judge_work_level, gh pr view $pr --json labels, the tier-3 sample  (critical, gate-change or one tier-3 item in $REVIEW_SHARE: merges only on a success $REVIEW_CONTEXT status from the item's validate item on this head, else fleet-dispatch validate $item and exit $VALIDATE_WAIT)"
   echo "merge: gh pr merge $pr${repo:+ -R $repo} $method${admin[*]:+ ${admin[*]}} --match-head-commit \$(git rev-parse HEAD) && gh pr view $pr${repo:+ -R $repo} --json state  (must be MERGED; a squash becomes --merge when foreign_merge finds a merge on the head of a history from outside <base>; on a GitHub base with a merge_queue rule and no --admin, --auto enqueues it (never a fork head or a --merge, which the queue would squash) and the land waits, one read per ${QUEUE_POLL}s, for MERGED, or for its removal, which fails naming the queue's reason and the merge_group run's failed jobs)"
@@ -441,7 +438,8 @@ else
   # Not a head whose own checks are already pending or green, or whose run is still to come (head_checks_live): catch_up after them
   # covers the moved base, and a merge here would drop that run for a new one.
   # --outage: no catch-up push, so the head the worker tests is the one merged and its quiet time stands.
-  if [ "$outage" -eq 1 ]; then outage_gate; else head_checks_live || catch_up before || true; fi
+  # A queue base merges nothing up: the merge queue tests the head merged with the base (queue_base).
+  if [ "$outage" -eq 1 ]; then outage_gate; elif queue_base; then queue_conflict; else head_checks_live || catch_up before || true; fi
   # After the catch-up, so a lander sent to a conflicting PR merges its base in before the human's merge.
   workflow_gate
   pin_gate
@@ -449,12 +447,16 @@ else
   if [ "$outage" -eq 1 ]; then
     outage_run
   else
+    # The PR's own checks still pass first: GitHub enqueues only a head whose required checks passed,
+    # and a red one is the session's to fix (pr_wait_checks reports it), not an hour in auto-merge.
     pr_wait_checks
-    waits=$before_waits
-    while ! catch_up after "$waits"; do
-      pr_wait_checks
-      waits=$((waits + 1))
-    done
+    if ! queue_base; then
+      waits=$before_waits
+      while ! catch_up after "$waits"; do
+        pr_wait_checks
+        waits=$((waits + 1))
+      done
+    fi
   fi
 
   head=$(git rev-parse HEAD)

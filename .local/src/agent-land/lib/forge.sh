@@ -76,7 +76,7 @@ pr_edit_body() {
 # head is never enqueued, nor a --merge (foreign_merge's, or a train's): the queue squashes by its
 # rule and would flatten the parent that --merge keeps.
 pr_merge() {
-  if [ -z "$fj" ] && [ "${#admin[@]}" -eq 0 ] && checks_policy && [ "$queue" = yes ]; then
+  if queue_base; then
     # A queue run carries no head repo for tests.yml's routing, so a fork's code would run on the
     # home pool; tests.yml's queue-guard refuses it there too.
     [ "$cross" != true ] || { echo "#$pr's head is on a fork, and the merge queue would run its code on the home pool: a fork PR merges only by the human's --admin landing" >&2; return 1; }

@@ -2,7 +2,7 @@
 # agent-land: a GitHub base with a merge queue (a ruleset's merge_queue rule): the merge enqueues the PR
 # and waits for the queue to merge it or remove it (pr_merge, pr_queue_wait; plan toasty-spindle P4).
 # The setup and fixtures are in common.bash beside it.
-# shard-seconds: 4 (an estimate, never measured)
+# shard-seconds: 6 (an estimate, never measured)
 
 load 'common'
 
@@ -111,5 +111,38 @@ REMOVED='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timelin
   assert_failure
   assert_output --partial "#42's head is on a fork, and the merge queue would run its code on the home pool"
   run grep -c '^gh pr merge' "$LOG"
+  assert_output 0
+}
+
+@test "a queue base, behind main before the checks: no merge-up and no push, the queue tests the merged tree; the PR's own checks still pass first, then it is enqueued (toasty-spindle P5)" {
+  queue_base
+  printf '2\n0\n' >"$NOTES_FIXTURE/behind.seq"
+  fake_sleep
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "fetch: origin/main moved on by 2; main's merge queue tests the head merged with it, so no merge-up"
+  assert_line 'landed #42'
+  run grep -c '^git merge -q\|^git push -q origin HEAD:refs/heads/pr-42$' "$LOG"
+  assert_output 0
+  [ "$(grep -n 'pr checks 42$' "$LOG" | head -1 | cut -d: -f1)" -lt "$(grep -n '^gh pr merge' "$LOG" | cut -d: -f1)" ]
+}
+
+@test "negative control: the same behind head on a base with no merge_queue rule is merged up and pushed before the checks" {
+  queue_base "$GATE_RULE"
+  printf '2\n0\n' >"$NOTES_FIXTURE/behind.seq"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'fetch: merged origin/main (2 behind) into the head and pushed it'
+  refute_output --partial 'merge queue tests the head'
+}
+
+@test "a queue base, behind main and merging it conflicts: exit 3 before the checks, nothing merged, pushed or enqueued (toasty-spindle P5)" {
+  queue_base
+  printf '2\n' >"$NOTES_FIXTURE/behind.seq"
+  : >"$NOTES_FIXTURE/tree.conflicts"
+  run "$LAND" 42 --item ship
+  assert_failure 3
+  assert_output --partial 'agent-land: behind origin/main by 2 and merging it conflicts: resolve the merge and re-run'
+  run grep -c '^git merge -q\|^git push -q\|pr checks 42$\|^gh pr merge' "$LOG"
   assert_output 0
 }
