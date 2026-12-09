@@ -132,7 +132,7 @@ rerun_item() {
 
 # NEGATIVE CONTROL: before ar-1260 the sweep read the agent lane only, so this human-sheet row, started by
 # its item (run:) and left with none, sat in Next up for good (5 were un-started by hand on 2026-11-09).
-@test "reap: a human-sheet row the fleet started is un-started once it stays orphaned DISPATCH_ORPHAN_HOURS (ar-1260)" {
+@test "reap: a human-sheet row the fleet started is un-started once it stays orphaned DISPATCH_ORPHAN_ROW_HOURS (ar-1260)" {
   project game beta "$SANDBOX/repos/game"
   row game human gm-7 '- [/] fix y <!-- id:gm-7 run:1109 -->'
   run unstart_orphans
@@ -144,13 +144,13 @@ rerun_item() {
   run unstart_orphans
   refute_output --partial 'un-started'
   grep -qP '^bnb\tgame\tgm-7\t[0-9]+\thuman$' "$FLEET_DISPATCH_DIR/orphans.tsv" || fail "human sighting lost"
-  printf 'bnb\tgame\tgm-7\t%s\thuman\n' "$(( $(date +%s) - 73 * 3600 ))" > "$FLEET_DISPATCH_DIR/orphans.tsv"
+  printf 'bnb\tgame\tgm-7\t%s\thuman\n' "$(( $(date +%s) - 25 * 3600 ))" > "$FLEET_DISPATCH_DIR/orphans.tsv"
   run unstart_orphans
   assert_success
   assert_output --partial 'un-started game: gm-7'
   grep -qF -- '- [ ] fix y' "$NOTES_FIXTURE/rows.game.human" || fail "row still started"
   grep -qxF 'notes --profile bnb ptask game unstart gm-7' "$NOTES_FIXTURE/calls.log" || fail "not un-started on the human sheet: $(cat "$NOTES_FIXTURE/calls.log")"
-  assert_equal "$(jq -r 'select(.key == "gm-7") | .lane + " " + .verdict + ": " + .reason' "$FLEET_DISPATCH_DIR/verdicts.jsonl")" 'human failed: started 72h with no queue item'
+  assert_equal "$(jq -r 'select(.key == "gm-7") | .lane + " " + .verdict + ": " + .reason' "$FLEET_DISPATCH_DIR/verdicts.jsonl")" 'human failed: started 24h with no queue item'
   [ ! -s "$FLEET_DISPATCH_DIR/orphans.tsv" ] || fail "un-started row still tracked: $(cat "$FLEET_DISPATCH_DIR/orphans.tsv")"
 }
 

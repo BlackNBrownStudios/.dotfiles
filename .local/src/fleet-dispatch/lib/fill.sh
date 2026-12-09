@@ -399,7 +399,8 @@ promote_refused() {
   promote_event refused "$project" "${title:-$key}" --id "$id" --why "${out#agent-queue: }"
   # The row's own item already finished ok, so its work landed and the row escaped closing. An agent
   # row stays started: the orphan pass closes it on that item's merge proof (land_orphan), on the ok
-  # item itself when it has no PR (agent-queue reclose), or hands it back after DISPATCH_ORPHAN_HOURS.
+  # item itself when it has no PR (agent-queue reclose), or hands it back after DISPATCH_ORPHAN_ROW_HOURS (a PR still
+  # open holds it first, for DISPATCH_ORPHAN_HOURS plus a day).
   # A human row goes back now with a failed verdict naming why, marked `hold` since a retry cannot
   # change it (in_force), so neither is queued again every pass. The human's own Start (cmd_promote)
   # passes --repeat instead.
