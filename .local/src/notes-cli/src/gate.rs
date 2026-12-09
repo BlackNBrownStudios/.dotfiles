@@ -62,6 +62,11 @@ const ASKED: &str = "requested";
 /// ar-6307). It is no red or outage: a new row carrying it is refused, and it passes no cap.
 const RANKED: &str = "quick-fault";
 
+/// The words every gate refusal carries. The shell tells a gate refusal from a cap refusal (both
+/// exit 6) by them: inbox-triage `route.sh` `file_routed`, `scout-row.sh`, `agentctl-docs-cleanup`
+/// and `agentctl-inbox-plan`. Change them only with those readers.
+pub(crate) const GATE_MARK: &str = "takes a session's row only as an evidenced fault";
+
 /// Why `row` may not enter `project`'s board, or None when it may. `project` is the canonical
 /// name (the project's directory); `want` is the `--want` channel on this write, the only form the
 /// person's ask takes, since a `#requested` a session typed into its own row is no ask.
@@ -114,7 +119,7 @@ fn refusal_in(
         None => "it names no reason".into(),
     };
     Some(format!(
-        "{project} takes a session's row only as an evidenced fault at urgent or high (critical work), a plan phase or the person's ask (QUEUE.md \"Admission\"), and {why}: give the reason that names its evidence (--why {}), file a phase with `agent-queue add --plan`, pass the person's ask with --want, or keep it with `notes improve {project} -- \"<text>\"`, so nothing was added",
+        "{project} {GATE_MARK} at urgent or high (critical work), a plan phase or the person's ask (QUEUE.md \"Admission\"), and {why}: give the reason that names its evidence (--why {}), file a phase with `agent-queue add --plan`, pass the person's ask with --want, or keep it with `notes improve {project} -- \"<text>\"`, so nothing was added",
         admitting.join("|")
     ))
 }
@@ -594,6 +599,18 @@ mod tests {
             "../../../../.config/inbox-triage/rules/priority-reasons.tsv"
         ))
         .unwrap()
+    }
+
+    #[test]
+    fn every_refusal_carries_the_mark_the_shell_reads() {
+        let t = Table::fixture();
+        for row in [
+            "- [ ] chore(ui): a nicer empty state #normal",
+            "- [ ] feat(ui): a lobby filter #normal #why/feature",
+        ] {
+            let why = refusal_in(&t, &list(), "scratch", row, None).expect(row);
+            assert!(why.contains(GATE_MARK), "{why}");
+        }
     }
 
     #[test]
