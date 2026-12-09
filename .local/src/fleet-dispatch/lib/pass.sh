@@ -394,8 +394,8 @@ kick_serves() {
   [ "$DRY" != 1 ] && [ -z "${KICK_SERVING:-}" ] || return 1
   [ "${FLOOR_QUIET:-0}" != 1 ] || return 1   # mechanism: a floor's own mark (start_items), never a setting
   command -v inotifywait >/dev/null 2>&1 && return 0
-  [ -n "${KICK_UNWATCHED:-}" ] || say "kick: no inotifywait (inotify-tools): a wake during a round's launches waits for the round"
-  KICK_UNWATCHED=1   # mechanism: said once a kick
+  # inotify-tools is provisioned (installation_scripts/packages.conf), so a host without it is said each round.
+  say "kick: no inotifywait (inotify-tools): a wake during a round's launches waits for the round"
   return 1
 }
 
@@ -409,7 +409,8 @@ kick_serves() {
 # are waited plainly (KICK_SERVING). rc 1 when this round serves no more: a pass waits on the lock (it ends the
 # kick's rounds, which leave the wake unread for the pass or the unit's rewake) or the dispatch hold stands.
 kick_serve() {
-  local live room gap items i slugs='' KICK_SERVING=1 LAUNCHING='' LAUNCHING_ACCT='' LAUNCHING_N=${#left[@]}
+  local live room gap items i
+  local slugs='' KICK_SERVING=1 LAUNCHING='' LAUNCHING_ACCT='' LAUNCHING_N=${#left[@]}
   local KICK_ROUND="beside the round's launches: "
   # The round's own per-pass state (pass_reset) is its, not the serve's: a floor the serve reaches sets it.
   local HUMAN_PASS=0 SPRINT_PASS=0 PLAN_PASS=0 RED_PASS=0 CHAIN_PASS=0 RUN_GATED=0 FLOOR_GATE='' QUEUE_HELD='' SHARE_HELD='' NO_ROOM=''
