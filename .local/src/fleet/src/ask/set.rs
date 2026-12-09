@@ -143,6 +143,18 @@ pub fn write(file: &Path, pairs: &[Pair]) -> io::Result<()> {
     rewrite(file, |text| with_fields(text, pairs))
 }
 
+/// Write `pairs` and remove `drop`'s lines in one rename, with the lock already held: no reader
+/// sees the fields without the drop (`return`'s pending ask that still has its answer).
+pub fn write_dropping(file: &Path, pairs: &[Pair], drop: &[String]) -> io::Result<()> {
+    if let Some(why) = refused(pairs) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, why));
+    }
+    rewrite(file, |text| {
+        let kept = super::drop::without_keys(&String::from_utf8_lossy(text), drop);
+        with_fields(kept.as_bytes(), pairs)
+    })
+}
+
 /// [`write`] under the project's lock; `held`: the caller holds it already.
 pub fn set_fields(file: &Path, pairs: &[Pair], held: bool) -> io::Result<()> {
     locked(file, held, || write(file, pairs))

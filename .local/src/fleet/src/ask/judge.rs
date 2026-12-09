@@ -203,7 +203,7 @@ fn field(v: &json::Value, key: &str) -> String {
 
 /// The floor name an ask names that sends it to the human with no model call, if any: a human
 /// floor (money, secrets, a send), or words that set one.
-fn floor(text: &str, file: &Path) -> Option<String> {
+pub(crate) fn floor(text: &str, file: &Path) -> Option<String> {
     let f = file.to_string_lossy();
     sys::ok("human_floor \"$1\" \"$2\"", &[text, &f])
         .or_else(|| sys::ok("ask_sets_words \"$1\"", &[&f]))

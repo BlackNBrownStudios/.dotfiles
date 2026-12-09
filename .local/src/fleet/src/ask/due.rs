@@ -4,7 +4,7 @@
 
 use super::reply::oneline;
 use super::sys::{self, fm_drop, fm_set, Env, Opt};
-use super::{delay, judge, learn, list, route, set};
+use super::{answer, delay, judge, learn, list, relay, route, set};
 use crate::{clock, json};
 use agent_core::asks::{files, Ask, Scope};
 use std::collections::HashMap;
@@ -70,16 +70,9 @@ fn check_settle(file: &Path, ask: &Ask, keep_err: bool) -> bool {
     .ok()
 }
 
-/// Answer `id` as the judge, through the bash answer (delivery, the board row, the resume).
-fn answer_as_judge(id: &str, ans: &str, keep_err: bool) -> sys::Ran {
-    sys::bash(
-        "cmd_answer --by judge \"$1\" \"$2\"",
-        &[id, ans],
-        &Opt {
-            quiet: !keep_err,
-            ..Opt::default()
-        },
-    )
+/// Answer `id` as the judge (delivery, the board row, the resume); whether it took.
+fn answer_as_judge(env: &Env, id: &str, ans: &str, keep_err: bool) -> bool {
+    answer::answer(env, "judge", id, &[ans.to_string()], !keep_err) == 0
 }
 
 /// Judge the pending ask in `file` again (behind the guard when a reason is given) and act on the
@@ -119,8 +112,7 @@ pub fn rejudge(env: &Env, file: &Path, guard: Option<&str>) -> String {
         if !delay::due(env, &cells, file, &ask, &ans) {
             return format!("armed {ans}");
         }
-        let r = answer_as_judge(&id, &ans, false);
-        if r.ok() {
+        if answer_as_judge(env, &id, &ans, false) {
             return format!("answered {ans}");
         }
     }
@@ -192,16 +184,7 @@ pub fn settle_released(env: &Env) {
             continue;
         }
         let (id, hold) = (a.get("id"), a.get("routed_hold"));
-        let r = sys::bash(
-            "cmd_released \"$1\" \"$2\"",
-            &[id, hold],
-            &Opt {
-                quiet: true,
-                mute: true,
-                ..Opt::default()
-            },
-        );
-        if r.ok() {
+        if answer::released(env, id, hold).is_ok() {
             eprintln!("agent-ask: {id} answered done: its hold {hold} is gone");
         }
     }
@@ -254,7 +237,7 @@ pub fn assume_due(env: &Env) -> Out {
         if in_dialog {
             continue;
         }
-        out += &answer_as_judge(&id, &ans, true).out;
+        answer_as_judge(env, &id, &ans, true);
     }
     settle_released(env);
     out += &expire(env, false).0;
@@ -982,7 +965,10 @@ pub fn batch(env: &Env, words: &[String]) -> Out {
     let file = env.ctx.s("AGENT_ASK_BATCH");
     let today = clock::local_day(env.now());
     match words.first().map(String::as_str) {
-        Some("--take") => return (batch_take(env, file), 0),
+        Some("--take") => {
+            batch_take(env, file);
+            return (String::new(), 0);
+        }
         Some(_) => {
             eprintln!("usage: agent-ask batch [--take]");
             return (String::new(), 2);
@@ -1011,9 +997,9 @@ pub fn batch(env: &Env, words: &[String]) -> Out {
     (batch_rows(file), 0)
 }
 
-/// Answer each pending pick of the batch with its recommendation; what the answers print.
-fn batch_take(env: &Env, file: &str) -> String {
-    let mut out = String::new();
+/// Answer each pending pick of the batch with its recommendation, as the caller (the `answer`
+/// verb's own guards): the human's take answers as the human, a session's as an agent.
+fn batch_take(env: &Env, file: &str) {
     for id in batch_ids(file) {
         let Some(f) = env.find(&id) else { continue };
         let a = env.ask(&f);
@@ -1025,10 +1011,9 @@ fn batch_take(env: &Env, file: &str) -> String {
             eprintln!("agent-ask batch: {id} has no recommendation; left for its card");
             continue;
         }
-        out += &sys::bash("cmd_answer_cli \"$1\" \"$2\"", &[&id, rec], &Opt::default()).out;
+        relay::cli(env, &[id.clone(), rec.to_string()]);
     }
     eprintln!("agent-ask batch: took the recommendation on each pending pick");
-    out
 }
 
 /// Park each ask the last batch left open, once: back from its batch park, an ask stays in each
