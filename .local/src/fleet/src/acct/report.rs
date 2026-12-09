@@ -190,7 +190,7 @@ fn unread_tail(u: &Value, now: i64) -> String {
         s += &format!(
             ", its {} working session{} not in the burn",
             w.text(),
-            if w.f() == 1.0 { "" } else { "s" }
+            agent_core::fmt::noun(w.f() as usize, "", "s")
         );
     }
     s
