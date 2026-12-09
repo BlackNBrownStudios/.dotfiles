@@ -168,6 +168,35 @@ test("a true/false switch flips the draft, marks a value off its default, and Se
   assert.deepEqual(asked[0], ["/api/settings/set", JSON.stringify({ key: B, value: "false", from: "", until: "" })]);
 });
 
+test("Runners draws one row per runner: its switch posts at once, its budget shows, and its name opens every key of it", async () => {
+  const on = (id, value, o = {}) => item({ key: `runner.${id}.ENABLED`, label: `${id} on`, kind: "enum", values: ["yes", "no"], value, value_text: value, default: "yes", default_text: "yes",
+    source: value === "yes" ? "default" : "override", overridden: value !== "yes", ...o });
+  const budget = item({ key: "runner.ask-judge.BUDGET_CALL_USD", label: "ask-judge call budget", kind: "float", value: 0.5, value_text: "0.5", default: 0.5, default_text: "0.5", source: "default", overridden: false });
+  const items = [on("ask-judge", "yes"), on("shepherd", "no"), budget];
+  const runners = [{ id: "ask-judge", on: "runner.ask-judge.ENABLED", budget: budget.key, keys: ["runner.ask-judge.ENABLED", budget.key] },
+    { id: "shepherd", on: "runner.shepherd.ENABLED", budget: null, keys: ["runner.shepherd.ENABLED"] }];
+  const h = show(page([], { groups: [{ id: "runners", inner: "fleet", title: { role: "title", text: "Runners" }, items, runners }] }));
+  assert.match(h, /id="sec-settings-runners">Runners <span class="n">2<\/span>/, "the section counts runners, not keys");
+  assert.equal((h.match(/<tr class="setrow" data-key="runner:/g) || []).length, 2, "one row per runner");
+  assert.doesNotMatch(h, /data-key="runner\.ask-judge\.BUDGET_CALL_USD"/, "a runner's keys stay folded until its row opens");
+  assert.match(h, /data-key="runner:ask-judge">.*?data-qk="runner\.ask-judge\.ENABLED" data-qv="no"[^>]*>yes<\/button><\/td><td>0\.5<\/td><td><span class="muted">default<\/span>/s);
+  assert.match(h, /data-key="runner:shepherd">.*?data-end="runner\.shepherd\.ENABLED"[^>]*><span class="warn">no<\/span><\/button><\/td><td><span class="muted">-<\/span><\/td><td>1 changed<\/td>/s, "back to the default ends the override");
+  const o = opened("runner:ask-judge");
+  assert.match(o, /<tr class="setrow" data-key="runner\.ask-judge\.BUDGET_CALL_USD">/, "the opened row holds the runner's setting rows");
+  assert.doesNotMatch(o, /data-key="runner\.shepherd\.ENABLED"/);
+  answer = () => done;
+  asked = [];
+  click({ qk: "runner.ask-judge.ENABLED", qv: "no" });
+  await tick(); await tick(); await tick();
+  assert.deepEqual(asked[0], ["/api/settings/set", JSON.stringify({ key: "runner.ask-judge.ENABLED", value: "no", from: "", until: "" })]);
+  // a key of the section no runner names keeps its own row; a switch with no default draws none
+  const loose = item({ key: "runner.GLOBAL_CAP", label: "Global cap" });
+  const h2 = show(page([], { groups: [{ id: "runners", inner: "fleet", title: { role: "title", text: "Runners" }, items: [on("x", "yes", { default: null }), loose],
+    runners: [{ id: "x", on: "runner.x.ENABLED", budget: null, keys: ["runner.x.ENABLED"] }] }] }));
+  assert.match(h2, /<tr class="setrow" data-key="runner\.GLOBAL_CAP">/);
+  assert.match(h2, /data-key="runner:x"><td>.*?<\/td><td><span class="muted">-<\/span><\/td>/s);
+});
+
 test("a locked row draws the same cells with a locked pill and no input, and opens to its reason, file and rule; a who: human row says who sets it", () => {
   const lock = item({ key: "hook.release-guard.MODE", label: "Release guard", kind: "locked", value: null, value_text: "-", source: "locked", source_text: "locked",
     range: "PR to .claude/hooks/release-guard.py", who: "", rule: "hook-release-guard", file: ".claude/hooks/release-guard.py", reason: "A pushed tag cannot be taken back.", schedule: [] });

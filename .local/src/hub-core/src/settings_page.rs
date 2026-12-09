@@ -137,6 +137,57 @@ pub struct Group {
     /// Where it is drawn: `intake` (`INTAKE_GROUPS`) or `dispatch` (`DISPATCH_GROUPS`), each a Flow
     /// link's panel, `bars` (`BARS_GROUPS`), Settings' Bars, or `fleet`, Settings' Fleet.
     pub inner: Cow<'static, str>,
+    /// The Runners section's runners ([`runners_of`]), one row each; empty on every other section.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runners: Vec<RunnerRow>,
+}
+
+/// One runner on Settings' Runners section: a surface draws it as one row, its switch and call
+/// budget inline and every key when the row opens. It names keys of the section's `items`, so each
+/// value has one copy.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct RunnerRow {
+    pub id: String,
+    /// `runner.<id>.ENABLED`, when the registry has it.
+    pub on: Option<String>,
+    /// `runner.<id>.BUDGET_CALL_USD`, when the registry has it.
+    pub budget: Option<String>,
+    /// Every key of the runner in the registry's order, the two above included.
+    pub keys: Vec<String>,
+}
+
+/// The section whose rows [`runners_of`] folds, one row per runner.
+pub const RUNNERS_SECTION: &str = "runners";
+
+/// One row per runner of `runner.<id>.<NAME>` items, in the order each runner first comes; an item
+/// with no runner id is left out.
+pub fn runners_of(items: &[Item]) -> Vec<RunnerRow> {
+    let mut rows: Vec<RunnerRow> = vec![];
+    for it in items {
+        let mut parts = it.key.splitn(3, '.');
+        let (Some("runner"), Some(id), Some(name)) = (parts.next(), parts.next(), parts.next())
+        else {
+            continue;
+        };
+        let at = match rows.iter().position(|r| r.id == id) {
+            Some(at) => at,
+            None => {
+                rows.push(RunnerRow {
+                    id: id.to_string(),
+                    ..RunnerRow::default()
+                });
+                rows.len() - 1
+            }
+        };
+        let r = &mut rows[at];
+        match name {
+            "ENABLED" => r.on = Some(it.key.clone()),
+            "BUDGET_CALL_USD" => r.budget = Some(it.key.clone()),
+            _ => {}
+        }
+        r.keys.push(it.key.clone());
+    }
+    rows
 }
 
 /// The counts above the table.
@@ -414,6 +465,7 @@ fn sections_of(s: &Settings) -> Vec<Group> {
                 title: Shown::name(&title),
                 id,
                 items: vec![it],
+                runners: vec![],
             }),
         }
     }
@@ -432,7 +484,10 @@ pub fn page(s: Result<Settings, String>) -> Page {
             }
         }
     };
-    let groups = sections_of(&s);
+    let mut groups = sections_of(&s);
+    if let Some(g) = groups.iter_mut().find(|g| g.id == RUNNERS_SECTION) {
+        g.runners = runners_of(&g.items);
+    }
     let items = || groups.iter().flat_map(|g| g.items.iter());
     let next_end = items()
         .filter(|i| i.source == "window")
@@ -807,6 +862,90 @@ mod tests {
             ]
         );
         assert_eq!(&*p.groups[2].inner, "fleet");
+    }
+
+    #[test]
+    fn the_runners_section_folds_its_keys_into_one_row_per_runner() {
+        let s: Settings = serde_json::from_str(
+            r#"{"now":1795516600,"settings":[
+              {"key":"runner.ask-judge.ENABLED","group":"runner","type":"enum","values":["yes","no"],"value":"yes","default":"yes","source":"default"},
+              {"key":"runner.shepherd.ENABLED","group":"runner","type":"enum","values":["yes","no"],"value":"no","default":"yes","source":"override"},
+              {"key":"runner.ask-judge.BUDGET_CALL_USD","group":"runner","type":"float","value":0.5,"default":0.5,"source":"default"},
+              {"key":"runner.ask-judge.PRECEDENTS","group":"runner","type":"int","value":5,"default":5,"source":"default"},
+              {"key":"pace.RESERVE_PCT","group":"pace","type":"int","value":10,"default":10,"source":"default"}],
+              "schedule":[]}"#,
+        )
+        .unwrap();
+        let p = page(Ok(s));
+        let runners = &p.groups.iter().find(|g| g.id == RUNNERS_SECTION).unwrap();
+        assert_eq!(
+            runners.items.len(),
+            4,
+            "the items stay whole for a surface that draws them"
+        );
+        assert_eq!(
+            runners.runners,
+            [
+                RunnerRow {
+                    id: "ask-judge".into(),
+                    on: Some("runner.ask-judge.ENABLED".into()),
+                    budget: Some("runner.ask-judge.BUDGET_CALL_USD".into()),
+                    keys: vec![
+                        "runner.ask-judge.ENABLED".into(),
+                        "runner.ask-judge.BUDGET_CALL_USD".into(),
+                        "runner.ask-judge.PRECEDENTS".into(),
+                    ],
+                },
+                RunnerRow {
+                    id: "shepherd".into(),
+                    on: Some("runner.shepherd.ENABLED".into()),
+                    budget: None,
+                    keys: vec!["runner.shepherd.ENABLED".into()],
+                },
+            ]
+        );
+        let capacity = p.groups.iter().find(|g| g.id == "capacity").unwrap();
+        assert!(capacity.runners.is_empty(), "only Runners folds");
+        assert_eq!(
+            items(&p).len(),
+            5,
+            "every key is still an item, and the page reads back"
+        );
+    }
+
+    #[test]
+    fn every_registry_runner_key_lands_on_exactly_one_runner_row() {
+        // the public fixture is the registry: every runner.<id>.<NAME> key is one runner's, and the
+        // page has one row per runner id, not one per key
+        let reg: Value = serde_json::from_str(include_str!(
+            "../../../../tests/fixtures/settings/settings.json"
+        ))
+        .unwrap();
+        let mut ids: Vec<&str> = vec![];
+        let mut keys = 0;
+        for k in reg["settings"].as_array().unwrap() {
+            let key = k["key"].as_str().unwrap();
+            if let Some(rest) = key.strip_prefix("runner.") {
+                let id = rest.split('.').next().unwrap();
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+                keys += 1;
+            }
+        }
+        let items: Vec<Item> = reg["settings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|k| Item {
+                key: k["key"].as_str().unwrap().into(),
+                ..Item::default()
+            })
+            .collect();
+        let rows = runners_of(&items);
+        assert_eq!(rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ids);
+        assert_eq!(rows.iter().map(|r| r.keys.len()).sum::<usize>(), keys);
+        assert!(rows.len() < keys, "{} rows for {keys} keys", rows.len());
     }
 
     #[test]

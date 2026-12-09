@@ -403,6 +403,7 @@ mod tests {
             title: Shown::name(title),
             inner: inner.into(),
             items,
+            runners: vec![],
         }
     }
 
