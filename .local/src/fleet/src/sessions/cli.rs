@@ -24,7 +24,7 @@ use std::path::Path;
 pub use crate::call::EX_USAGE;
 
 /// The op found nothing to say: the bash function it replaced returned 1.
-const NO_ANSWER: i32 = 1;
+const NO_ANSWER: i32 = 1; // mechanism: the exit code the replaced bash functions returned for "no answer"
 
 /// The flags the op was given, refused when one is outside `allowed`.
 fn only(c: &Call, allowed: &[&str]) -> Result<(), String> {
