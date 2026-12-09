@@ -257,9 +257,13 @@ ASK_SELF=${BASH_SOURCE[0]}   # this script's own path, to run it again (judge); 
 # jq: a dollar amount to the cent ("$0.08"), for the card's telemetry line and trace's call line.
 JQ_MONEY='def money: (. * 100 | round) as $c | "$\($c / 100 | floor).\($c % 100 | tostring | if length < 2 then "0" + . else . end)";'
 : "${AGENT_ASK_QUESTION_MAX:=150}"
+# The words that make an approval a question about a duplicate or already-done item (drop_evidence_refusal, post).
+: "${AGENT_ASK_DROP_EVIDENCE_WORDS:=duplicate|dup of|already (done|landed|merged|shipped|built)|done by|landed by}"
 : "${AGENT_ASK_JUDGE_CMD:=agentctl-run --agent ask-judge}"
 # The guard on post's foreground judge call (seconds); past it the ask stays with the human.
 : "${AGENT_ASK_JUDGE_TIMEOUT:=30}"
+# The guard's kill wait past that timeout (judge_guarded), which rejudge_missed also waits out.
+JUDGE_KILL_WAIT=5
 # The scored rows a judge lane's 7-day score and runner KPI need before they show a percent
 # (judge-eval), and the window of live answers a demote counts. A cell goes live on the human's
 # call (ask-judge.conf), weighed by judge-eval promote against the setting
@@ -343,9 +347,10 @@ AGENT_ASK_LESSONS_DIR="${AGENT_ASK_LESSONS_DIR:-$(store_dir lessons)}" || exit 2
 declare -gA ASK=()
 
 FM_FLAT=1   # an ask is flat: no line of it is a body
-# Writing an ask's fields is fm_set (frontmatter.sh), which takes the per-project lock (`.lock` beside the
-# ask) itself: the judge writes an ask in the background while the human may be answering it, and two
-# unlocked rewrites lose whichever finished first. A caller already inside that lock (a `flock 9` block
+# Writing an ask's fields is fm_set (frontmatter.sh), or a store op whose Rust writer keeps its rules
+# (fleet src/ask/set.rs); each takes the per-project lock (`.lock` beside the ask) itself: the judge
+# writes an ask in the background while the human may be answering it, and two unlocked rewrites
+# lose whichever finished first. A caller already inside that lock (a `flock 9` block
 # on the same file, post's own write) says so with FM_LOCKED=1, since a second flock on it would wait on
 # the caller itself.
 
@@ -414,7 +419,7 @@ declare -gA CHECK_RAN=()
 
 # VERDICT_FIELDS: the judge_* fields one verdict writes beside `judge`, dropped before the next
 # verdict (cmd_judge, check_settle) so none outlives the verdict that wrote it.
-VERDICT_FIELDS='judge_rule judge_type judge_met judge_evidence judge_call judge_level judge_level_evidence judge_level_raised judge_human_only judge_human_only_evidence judge_settled_by judge_settled_answer'
+VERDICT_FIELDS='judge_rule judge_type judge_met judge_evidence judge_call judge_level judge_level_evidence judge_level_raised judge_human_only judge_human_only_evidence judge_settled_by judge_settled_answer judge_held_answer'
 
 # verdict_save <file> / verdict_restore <file>: the ask's verdict keys to and from `<file>.first`,
 # one `key<TAB>value` a line. The restore writes only those keys (fm_set locks), never the whole
@@ -422,7 +427,7 @@ VERDICT_FIELDS='judge_rule judge_type judge_met judge_evidence judge_call judge_
 VERDICT_KEYS="$VERDICT_FIELDS judge judge_reason judged_at judge_human_said"
 
 # timed_out_reason [again]: the judge_reason of a call the guard ended, at post or (again) on the
-# pass that judged it once more (rejudge_timed_out), which tries only the first, matched up to the
+# pass that judged it once more (rejudge_missed), which tries only the first, matched up to the
 # guard's seconds so a changed AGENT_ASK_JUDGE_TIMEOUT still finds it.
 TIMED_OUT='the judge call timed out after '
 AGAIN=', at post and again on the next pass'
@@ -486,7 +491,6 @@ case "$sub" in
   recommend)    cmd_recommend "$@" ;;
   line)         cmd_line "$@" ;;
   check)        cmd_check "$@" ;;
-  mark-resumed) cmd_mark_resumed "$@" ;;
   released) cmd_released "$@" ;;
   settle-session) cmd_settle_session "$@" ;;
   judge)        cmd_judge "$@" ;;
@@ -497,7 +501,7 @@ case "$sub" in
   assume-due)   cmd_assume_due ;;
   expire)       cmd_expire "$@" ;;
   deliver)      cmd_deliver "$@" ;;
-  delivery-seen) cmd_delivery_seen "$@" ;;
+  delivery-seen|mark-resumed) ask_store "$sub" -- "$@" ;;   # ask/state.rs
   wait-delivered) cmd_wait_delivered "$@" ;;
   trace)        cmd_trace "$@" ;;
   -h|--help|help) usage ;;

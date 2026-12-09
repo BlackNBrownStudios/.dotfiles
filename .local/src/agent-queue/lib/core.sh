@@ -115,11 +115,9 @@ own_session() {
 claude_sid() { [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && printf '%s\n' "$CLAUDE_CODE_SESSION_ID"; }
 
 # The caller's Claude account as fleet-dispatch start records it: its name in the accounts file
-# (name_of, .local/lib/accounts.sh). fleet-bench sources puts a landed item on a source by its `account:`, and a hand
+# (`store account-name`, agent-core's account.rs). fleet-bench sources puts a landed item on a source by its `account:`, and a hand
 # session's outcome row, the other way to one, lands only when the session ends.
-# shellcheck source=../../../lib/accounts.sh
-. "$SPLIT_BIN/../lib/accounts.sh"
-claude_account() { name_of "${CLAUDE_CONFIG_DIR:-}"; }
+claude_account() { aq_store account-name "${CLAUDE_CONFIG_DIR:-}" || store_rc $?; }
 
 # The caller's worktree session (`<repo>-agent-N`) on any world, else nothing, so a hand start on
 # hub or work records itself as it does on lab. An item's session is what cancel and the reap act
@@ -293,14 +291,8 @@ project_of_cwd() {
 # aq_project_board <project> -> "<board><TAB><profile><TAB><row code>" of the lab sheet the project's rows
 # go on: the project its `owner` names (dotfiles: its work counts on agent-runtime), else its `board`
 # (dotfiles-private -> agent-runtime), else its own, the order project_board in project-name.sh uses (named apart: the same name would let that file replace this one).
-# Profile and code are empty when that board has no sheet.
-aq_project_board() {
-  jq -r --arg p "$1" '((.trackers[$p] | objects | (.owner // .board)) // $p) as $b
-    | (.trackers[$b] | objects) // {} | [$b, .lab // "", .code // ""] | @tsv' "$AQ_MAP" 2>/dev/null
-}
-
-# bare_words < text -> each line without markers or #tags: a row's words, as the board compares them.
-bare_words() { sed -E 's/<!--[^>]*-->//g; s/(^| )#[A-Za-z][A-Za-z0-9_/:.-]*//g; s/ +/ /g; s/^ //; s/ $//'; }
+# Profile and code are empty when that board has no sheet. The store op project-board is the one reader (fleet src/queue/story.rs).
+aq_project_board() { aq_store project-board --project "$1" --map "$AQ_MAP" || store_rc $?; }
 
 # notes runs with 8>&- wherever it is called, since much of it runs under a queue lock (item_event, mark_row,
 # the row edits): a board write spawns a detached lab-refresh (notes-cli lab_refresh::kick) that would hold .lock

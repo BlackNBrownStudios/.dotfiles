@@ -385,6 +385,58 @@ notes ptask game --agent run gm-7"
   assert_failure; assert_output --partial "no finished item"
 }
 
+# ar-8222: reap returns the item of a session that ended on an ask to its row behind that ask (ask_home), and
+# the ask's resume lands under it with agent-land --item, which reopens it; a plain cancel stays refused.
+@test "reopen puts back an item returned behind an answered ask, its cancel stamps off; a closed row, a gate still waiting, no ask or another live item on the row is refused" {
+  cat > "$SANDBOX/bin/notes" <<'STUB'
+#!/usr/bin/env bash
+echo "notes $*" >> "$NOTES_FIXTURE/calls.log"
+case " $* " in *" board --json "*) cat "$NOTES_FIXTURE/board.json" ;; esac
+STUB
+  chmod +x "$SANDBOX/bin/notes"
+  row() { printf '{"rows":[{"project":"game","id":"gm-8","state":"open","tags_cased":[%s]}]}' "$1" > "$NOTES_FIXTURE/board.json"; }
+  export AGENT_ASK_ROOT="$SANDBOX/asks"; mkdir -p "$AGENT_ASK_ROOT/game"
+  printf 'id: OtPvmy\nstatus: pending\n' > "$AGENT_ASK_ROOT/game/OtPvmy.md"
+  row '"ask/OtPvmy"'
+  "$AQ" add --project game --running --slug park "approve the look" >/dev/null
+  "$AQ" set park "session=lab:game-agent-2" "row=game:gm-8" >/dev/null
+  "$AQ" claim park --sid c7cdc5f5 >/dev/null
+  CLAUDE_CODE_SESSION_ID=reap-1 "$AQ" return park --why "session lab:game-agent-2 ended on ask OtPvmy: its board row waits on that ask" >/dev/null
+  [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-park.md)" end_reason)" = returned ] || fail "the return did not close it returned"
+  # The ask is still pending: the row waits on the human, not on a reopen.
+  run "$AQ" reopen park
+  assert_failure; assert_output --partial "behind gates that still wait: agent-queue gate ask/OtPvmy"
+  printf 'id: OtPvmy\nstatus: answered\nanswer: yes\nanswered_by: human\n' > "$AGENT_ASK_ROOT/game/OtPvmy.md"
+  # NEGATIVE CONTROL: a return behind no ask (settle-after's after/, a hand return) is left to its row's gates.
+  row '"after/gm-1"'
+  run "$AQ" reopen park
+  assert_failure; assert_output --partial "behind no ask (gates: after/gm-1)"
+  # The row was closed meanwhile: nothing to reopen, and the item stays done.
+  echo '{"rows":[]}' > "$NOTES_FIXTURE/board.json"
+  run "$AQ" reopen park
+  assert_failure; assert_output --partial "which is no longer open (closed or dropped)"
+  [ -n "$(ls "$AGENT_QUEUE_DIR"/done/*/*-park.md)" ] || fail "a refused reopen moved the item"
+  # Another live item works the row now (a promote after the answer): land under that one.
+  row '"ask/OtPvmy"'
+  "$AQ" add --project game --running --slug promoted "approve the look again" >/dev/null
+  "$AQ" set promoted row=game:gm-8 >/dev/null
+  run "$AQ" reopen park
+  assert_failure; assert_output --partial "promoted works that row now: land under it (agent-land <N> --item promoted)"
+  # The caller's own item on the row (an ask-resume run's item shares it) is no other worker.
+  : > "$NOTES_FIXTURE/calls.log"
+  AGENT_QUEUE_ITEM=promoted run "$AQ" reopen park --why "agent-land #3361 lands it"
+  assert_success; assert_output --partial "park: done -> running (reopened, was returned)"
+  f="$(item running park)"
+  for k in status finished end_reason cancelled_by cancel_why; do
+    [ -z "$(field "$f" "$k")" ] || fail "$k: survived the reopen"
+  done
+  [ "$(field "$f" sessions)" = c7cdc5f5 ] || fail "sessions: was lost"
+  [[ "$(field "$f" note)" == "reopened from done (returned"*"): agent-land #3361 lands it" ]] || fail "note: $(field "$f" note)"
+  run grep ' ptask ' "$NOTES_FIXTURE/calls.log"
+  assert_output "notes ptask game --agent start gm-8
+notes ptask game --agent run gm-8"
+}
+
 # ar-1031: agent-land closed shape-city-steam-console and its row on dotfiles-private#652, a side PR.
 @test "reopen --unland takes a false ok close's PR off the item and reopens its row; a PR it does not record is refused" {
   printf '#!/usr/bin/env bash\necho "notes $*" >> "$NOTES_FIXTURE/calls.log"\n' > "$SANDBOX/bin/notes"

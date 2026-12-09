@@ -9,7 +9,9 @@
 //! them with the watches, holds and the pages ledger (`alerts::read`, file reads and the join, most
 //! of a request) is kept while the reds read and the infra answer under it are the same ones, until
 //! a watch changes state or a ledger it reads moves (`READ_KINDS`), and until this server writes a
-//! hold or runs a watch control (`written`). The body each view asks for is kept on that read
+//! hold or runs a watch control (`written`). The Overview's Alerts card waits a quarter second on
+//! that read and draws the newest one that landed (`latest`) while a newer key reads, so it never
+//! says reading at a refresh. The body each view asks for is kept on that read
 //! (`cache::ViewCache`). `agent-notify pending`, the pages ntfy has not taken, which History lists
 //! beside its Resend button (`action_table`'s `flush`), is kept until agent-notify writes its
 //! ledger (the `actions` event) or the Resend runs (`pending_written`).
@@ -37,7 +39,7 @@ use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::broadcast;
 
 use crate::cache::{failed, EventCache, Keep, Same, ViewCache, KEPT_VIEW_SECS};
@@ -215,7 +217,22 @@ pub struct Cache {
     writes: AtomicU64,
     pending: EventCache<PendingRead, PENDING_SECS>,
     shown: ViewCache<String, KEPT_VIEW_SECS, ShownKey>,
+    /// The newest joined read that landed, whatever key it was read for: a bounded reader (the
+    /// Overview's Alerts card) draws it while a read for a newer key runs (`latest`).
+    latest: std::sync::Mutex<Option<Latest>>,
 }
+
+/// A landed joined read, with when its read started and when it landed.
+struct Latest {
+    started: Instant,
+    landed: Instant,
+    read: Arc<Alerts>,
+}
+
+/// How old `latest` may be and still be drawn: several missed reds refreshes (`REDS_EVERY`), past
+/// which the card says reading again, never a long-dead read as current.
+// mechanism: a bound on a stand-in for a read that is overdue, no operator choice
+const LATEST_MAX: Duration = Duration::from_secs(300);
 
 impl Cache {
     pub fn new(events: broadcast::Receiver<String>) -> Self {
@@ -227,11 +244,43 @@ impl Cache {
             writes: AtomicU64::new(0),
             pending,
             shown: ViewCache::new("alerts-view"),
+            latest: std::sync::Mutex::new(None),
+        }
+    }
+
+    /// The newest joined read that landed within `LATEST_MAX`, or None. Every refresh of the reds
+    /// read or the infra answer is a new key and a cold `read` (the file reads and the join, a
+    /// second or more under load), so a reader that waits only a quarter second would say
+    /// reading at each one; this is the answer a kept read gives meanwhile, and the page reads
+    /// again when the new one lands (`cache::ready`). A write this server makes drops it
+    /// (`written`): the card then says reading, never the state from before the write.
+    pub(crate) fn latest(&self) -> Option<Arc<Alerts>> {
+        self.latest_at(Instant::now())
+    }
+
+    fn latest_at(&self, now: Instant) -> Option<Arc<Alerts>> {
+        let l = self.latest.lock().unwrap_or_else(|e| e.into_inner());
+        l.as_ref()
+            .filter(|l| now.saturating_duration_since(l.landed) < LATEST_MAX)
+            .map(|l| l.read.clone())
+    }
+
+    /// A read that started at `started` landed: it is the newest unless one that started later
+    /// already is (two readers overlap, and the older may land last).
+    fn landed(&self, started: Instant, read: &Arc<Alerts>) {
+        let mut l = self.latest.lock().unwrap_or_else(|e| e.into_inner());
+        if l.as_ref().is_none_or(|l| l.started <= started) {
+            *l = Some(Latest {
+                started,
+                landed: Instant::now(),
+                read: read.clone(),
+            });
         }
     }
 
     /// The joined read, or why it panicked. A failed fixes read is shown and not kept.
     pub(crate) async fn read(&self, infra: &infra::Cache) -> Result<Arc<Alerts>, String> {
+        let started = Instant::now();
         let (rows, answer) = tokio::join!(self.rows(), infra.answer());
         let key = (
             Same::of_read(&rows),
@@ -242,7 +291,9 @@ impl Cache {
             let fixes = rows.and_then(|r| (*r).clone()).map(reds::split);
             alerts::read(&answer.0, fixes, chrono::Utc::now().timestamp())
         };
-        self.joined.get(key, read).await
+        let a = self.joined.get(key, read).await?;
+        self.landed(started, &a);
+        Ok(a)
     }
 
     /// `fleet-bench reds`, as its cache keeps it.
@@ -298,6 +349,7 @@ impl Cache {
     /// This server set or released a hold, or ran a watch's control: the next read is a new one.
     pub fn written(&self) {
         self.writes.fetch_add(1, Ordering::SeqCst);
+        *self.latest.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
     /// What fires now, one alert a place, for a machine page's alerts.
@@ -436,6 +488,28 @@ mod tests {
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect()
+    }
+
+    #[test]
+    fn the_last_landed_read_stands_in_only_while_young_newest_and_unwritten() {
+        let (_tx, rx) = broadcast::channel(16);
+        let c = Cache::new(rx);
+        assert!(c.latest().is_none(), "before a read lands there is none");
+        let (t0, new, old) = (
+            Instant::now(),
+            Arc::new(Alerts::default()),
+            Arc::new(Alerts::default()),
+        );
+        c.landed(t0 + Duration::from_secs(2), &new);
+        c.landed(t0, &old);
+        assert!(
+            Arc::ptr_eq(&c.latest().unwrap(), &new),
+            "a read that started earlier and landed later does not replace it"
+        );
+        let late = Instant::now() + LATEST_MAX + Duration::from_secs(1);
+        assert!(c.latest_at(late).is_none(), "an overdue read is not drawn");
+        c.written();
+        assert!(c.latest().is_none(), "a write drops it");
     }
 
     #[tokio::test]

@@ -1196,3 +1196,22 @@ SS
   # outside a submodule there is no pin and the base is the base
   run submodule_pin "$SANDBOX/wt" pass_base; assert_output ''
 }
+
+@test "the tick's commit probes run with GIT_NO_LAZY_FETCH=1, so a commit missing from a blob:none clone reads absent, not a lazy pack fetch (ar-8487)" {
+  # 2026-12-07 razer-laptop: the tick's cat-file -e fetched a 56802-object pack and fleet-state.service timed out.
+  git init -q "$SANDBOX/c"; git -C "$SANDBOX/c" remote add origin 'git@github.com:o/c.git'
+  local g=(git -C "$SANDBOX/c" -c user.name=t -c user.email=t@t) head top side unk real
+  "${g[@]}" commit -q --allow-empty -m one; head="$("${g[@]}" rev-parse HEAD)"
+  "${g[@]}" commit -q --allow-empty -m two; top="$("${g[@]}" rev-parse HEAD)"; "${g[@]}" reset -q --hard "$head"
+  side="$("${g[@]}" commit-tree "$head^{tree}" -m side)"; unk="$(printf '%040d' 7)"
+  CACHE="$SANDBOX/pass$RANDOM"; mkdir -p "$CACHE"
+  printf 'agent-69\t9\tMERGED\tPASS\t%s\t-\nfeat/y\t3\tOPEN\tPASS\t%s\t-\n' "$side" "$top" > "$LEDGER_DIR/prs_o_c.tsv"
+  real="$(command -v git)"
+  printf '#!/usr/bin/env bash\ncase " $* " in *" cat-file "* | *" merge-base "*) echo "lazy=${GIT_NO_LAZY_FETCH:-unset} $*" >> "%s" ;; esac\nexec "%s" "$@"\n' "$SANDBOX/git_calls" "$real" > "$SANDBOX/bin/git"
+  chmod +x "$SANDBOX/bin/git"; hash -r # the setup already ran git: its path is cached
+  run pr_for_head "$SANDBOX/c" agent-69 1
+  run cat "$SANDBOX/git_calls"
+  assert_output --partial 'cat-file'
+  assert_output --partial 'merge-base --is-ancestor'
+  refute_output --partial 'lazy=unset'
+}

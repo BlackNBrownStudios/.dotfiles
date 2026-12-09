@@ -229,6 +229,7 @@ story_words() {
   said="$(cat)"
   n="$(jq -r '.said | if type == "array" then length else 0 end' <<<"$said" 2>/dev/null)" || return 0
   for (( i = n - 1; i >= 0; i-- )); do
+    # bounded: a number, flag or timestamp
     words="$(jq -r --argjson i "$i" '.said[$i]' <<<"$said" | agent-panel plain --width 0 | awk -v q="$q" '
       function norm(s) { gsub(/[*_`#>]/, "", s); gsub(/^[ \t]+|[ \t]+$/, "", s); return tolower(s) }
       BEGIN { nq = norm(q) }
@@ -287,6 +288,7 @@ cmd_trace() {
   sid="$(jq -r '.session_id // ""' <<<"$call")"
   [ -n "$sid" ] && lf="$(langfuse_sessions)" && [ -n "$lf" ] && lf+="$sid"
   local doc
+  # bounded: a number, flag or timestamp
   doc="$(jq -cRn --argjson call "$call" --arg lf "$lf" --arg judge "$(judge_line)" '
     [inputs | capture("^(?<k>[a-z_]+): (?<v>.*)$")? | {(.k): .v}] | reverse | add // {} | . as $a
     | def ev($at; $event; $detail): if ($at // "") == "" then empty else {at: $at, event: $event, detail: $detail} end;

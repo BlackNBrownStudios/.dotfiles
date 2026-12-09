@@ -43,6 +43,8 @@ pub struct Stages {
     /// The loops back up the line and the exits out of it, in registry order.
     pub loops: Vec<agent_core::stages::MoveDef>,
     pub exits: Vec<agent_core::stages::MoveDef>,
+    /// `human.in_loop` is `on`; read by `Stages::read`, never by `of` (a stage's holds alone).
+    pub human_in_loop: bool,
 }
 
 impl Stages {
@@ -79,12 +81,15 @@ impl Stages {
             rows,
             loops: reg.loops,
             exits: reg.exits,
+            ..Stages::default()
         }
     }
 
     /// The registry and the holds in force now.
     pub fn read() -> Stages {
-        Stages::of(registry(), &crate::settings_live::holds_now())
+        let mut s = Stages::of(registry(), &crate::settings_live::holds_now());
+        s.human_in_loop = crate::settings::human_in_loop(&crate::session_actions::System);
+        s
     }
 
     /// Why stage `id` is stopped: its hold, or that its switch cannot be read. None while it runs, and
