@@ -14,9 +14,9 @@ row_last_done() { aq_store row-last-done --row "$1" || store_rc $? || return 0; 
 
 # row_reopened <board>:<key> <finished> [<profile>] -> 0 when the notes log shows the row reopened at or
 # after <finished> (an item's ISO time): new work since that item. 1 when it shows none, 2 when the log
-# cannot be read, or <finished> is empty. A `done` event is no proof of a close (ar-6517); a row flipped
+# cannot be read, the op fails, or <finished> is empty. A `done` event is no proof of a close (ar-6517); a row flipped
 # open by hand in nvim writes no event, so it reads 1 (src/queue/addcheck.rs reopened).
-row_reopened() { aq_store row-reopened --row "$1" --since "$2" --profile "${3-}"; }
+row_reopened() { aq_store row-reopened --row "$1" --since "$2" --profile "${3-}" || { local rc=$?; [ "$rc" -le 2 ] || rc=2; return "$rc"; }; }
 
 # interrupt_tag <tags> -> whether the item's story row goes through a locked sprint's interrupt lane.
 interrupt_tag() { [[ " $1 " == *" interrupt "* || " $1 " == *" #interrupt "* ]]; }

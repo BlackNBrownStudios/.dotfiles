@@ -146,5 +146,54 @@ mod tests {
         );
     }
 
+    /// A queue lock that stays busy: the check could not run, so the call stops as the bash `|| die
+    /// "could not check ..."` did after live_owner's subshell exited LOCK_BUSY; the area check, a
+    /// warning only, goes on.
+    #[test]
+    fn a_busy_queue_stops_the_check_and_lets_the_area_warning_go_on() {
+        let s = Scratch::new("addops-busy");
+        let d = &s.0;
+        write(
+            &d.join("running/1-a.md"),
+            "slug: a
+---
+x
+",
+        );
+        let held = std::fs::File::create(d.join(".lock")).unwrap();
+        held.lock().unwrap();
+        let (cmd, caller) = (
+            std::process::id().to_string(),
+            std::os::unix::process::parent_id().to_string(),
+        );
+        let (miss, procs) = (d.join("miss.jsonl"), d.join("no-table"));
+        let (miss, procs) = (miss.to_str().unwrap(), procs.to_str().unwrap());
+        let busy = |extra: &[&str]| {
+            let mut a = vec![
+                "owner-check",
+                "--self",
+                "new",
+                "--wait",
+                "1",
+                "--miss-log",
+                miss,
+                "--proc-locks",
+                procs,
+                "--cmd-pid",
+                &cmd,
+                "--caller-pid",
+                &caller,
+            ];
+            a.extend(extra);
+            exit(d, &a)
+        };
+        assert_eq!(busy(&["--tags", "cause:ci-1"]), 1);
+        assert_eq!(busy(&["--project", "p", "--area", "ui"]), 0);
+        assert!(
+            std::fs::read_to_string(d.join("miss.jsonl")).is_ok(),
+            "the miss is logged"
+        );
+    }
+
     use super::addcheck;
 }
