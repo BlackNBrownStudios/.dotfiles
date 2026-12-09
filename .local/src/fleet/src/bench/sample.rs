@@ -397,20 +397,12 @@ pub fn basis_label(est: &Value) -> Value {
     Value::Str(s)
 }
 
-/// The JQ_LIB `dur`: seconds as hours to one place from an hour up, else whole minutes.
-pub fn dur(s: f64) -> String {
-    match s >= 3600.0 {
-        true => format!("{}h", json::num((s / 3600.0 * 10.0).round() / 10.0)),
-        false => format!("{}m", json::num((s / 60.0).round())),
-    }
-}
-
 /// The JQ_LIB `eta_cell`, the ETA column of a live row: the time, or how late it is once that
 /// time has passed.
 pub fn eta_cell(r: &Value) -> String {
     match r.at("late_min") {
         Value::Null => flow::hm(&shown_eta(r.at("eta"))),
-        late => format!("late {}", dur(late.f() * 60.0)),
+        late => format!("late {}", agent_core::fmt::tenth_hours(late.f() * 60.0)),
     }
 }
 
