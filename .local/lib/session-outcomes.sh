@@ -166,8 +166,9 @@ so_mapped_repos() {
 # so_transcript_metrics FILE - one pass over a transcript, one JSON object out.
 # A PR counts when a PR call's own result printed it (SO_PR_JQ), so a PR merely
 # viewed or pasted is not claimed, or when Claude Code wrote a pr-link record for it: that
-# record is how a PR made in a subagent, or whose output was persisted to a file, reaches
-# this transcript, since neither prints its URL in a tool result here. Claude Code also writes
+# record is how a PR whose output was persisted to a file reaches this transcript, since it
+# prints no URL in a tool result here. A PR a subagent opened is read from the subagent's own
+# transcript (so_subagent_prs), since a parent that then views it drops its pr-link. Claude Code also writes
 # a pr-link for a PR URL it only saw printed (a test's fixture o/r#99, session 5642f5f8), so `run`
 # drops a claim in a repo gh cannot resolve.
 # Claude Code also rewrites the record every turn after a `gh pr view` or `gh pr comment` of a
@@ -959,6 +960,19 @@ so_session_links() {
   grep -rhoE --include='*.jsonl' '\{"type":"remote_session_change","url":"https://claude\.ai/code/session_[A-Za-z0-9]+' "${paths[@]}" 2>/dev/null |
     sed 's|.*/code/||' | sort -u
   [ "${PIPESTATUS[0]}" -le 1 ]
+}
+
+# so_subagent_prs DIR - the PRs the subagent transcripts in DIR (a session's subagents/) made, as one
+# JSON array of {repo, number}, by the same rule as so_transcript_metrics. A coordinator's subagent
+# opens and merges the PR and the coordinator then views it, which drops the parent's pr-link
+# (2c053b1c read 0 PRs for 11 merged). A missing DIR is []; a transcript that cannot be read fails it.
+so_subagent_prs() {
+  local f
+  [ -d "$1" ] || { echo '[]'; return 0; }
+  for f in "$1"/agent-*.jsonl; do
+    [ -f "$f" ] || continue
+    so_transcript_metrics "$f" || return 1
+  done | jq -cs 'map(.prs // []) | add // [] | unique'
 }
 
 # so_newest - stdin: outcome rows. stdout: the newest observation of each session, one JSON line

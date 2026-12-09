@@ -348,19 +348,22 @@ cmd_run_join() {
 }
 
 # cmd_run_metrics WORK - the transcript metrics and time use of each due session into WORK/m.SID.json and t.SID.json. Prints the count of due rows read.
+# A session's PRs include the ones its subagents made (so_subagent_prs); nothing else of theirs is folded in.
 # Transcript metrics, one file per due session. A pruned transcript yields null
 # metrics rather than a skipped session: the registry row (cost, edits) still counts.
 # Lessons that carry a sig, read once: each transcript counts its hits (lesson_hits), and
 # fleet-triage retro turns a lesson recurring in two sessions into a guard row.
 cmd_run_metrics() {
-  local work="$1" row sid tr n=0 sigs
+  local work="$1" row sid tr sub n=0 sigs
   sigs=$(so_lesson_sigs | jq -c 'map({sig, since})') || sigs='[]'
   : > "$work/links.jsonl"
   while IFS= read -r row; do
     sid="$(jq -r .session_id <<<"$row")"
     tr="$(jq -r '.transcript // ""' <<<"$row")"
     if [ -n "$tr" ] && [ -f "$tr" ]; then
-      so_transcript_metrics "$tr" "$sigs" | so_canon_claims "$PROJECT_MAP" > "$work/m.$sid.json" || printf 'null\n' > "$work/m.$sid.json"
+      sub=$(so_subagent_prs "${tr%.jsonl}/subagents") || sub='[]'
+      so_transcript_metrics "$tr" "$sigs" | jq -c --slurpfile sub <(printf '%s\n' "$sub") '.prs = ((.prs + $sub[0]) | unique)' |
+        so_canon_claims "$PROJECT_MAP" > "$work/m.$sid.json" || printf 'null\n' > "$work/m.$sid.json"
       "${AGENT_PANEL:-agent-panel}" time-use "$tr" > "$work/t.$sid.json" 2>/dev/null || printf 'null\n' > "$work/t.$sid.json"
       so_session_links "$tr" "${tr%.jsonl}/subagents" | jq -Rcn --arg s "$sid" '{($s): [inputs]}' >> "$work/links.jsonl"
     elif jq -e '(.harness == "codex" or .harness == "agy") and .metrics' <<<"$row" >/dev/null 2>&1; then

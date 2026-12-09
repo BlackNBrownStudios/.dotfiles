@@ -115,6 +115,38 @@ EOF2
   assert_equal "$(field a '[.prs[].number] | join(",")')" 10
 }
 
+@test "a PR a subagent opened is the session's even when the parent then viewed it; a session with no subagents is unchanged (P1 ar-5419)" {
+  # NEGATIVE CONTROL: before this a coordinator whose subagent opened a PR, and which then ran
+  # `gh pr view` on it, dropped the PR (the view filter ate its pr-link).
+  cat > "$TR/f.jsonl" <<'EOF2'
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"f1","name":"Agent","input":{"subagent_type":"general-purpose","prompt":"ship phase 1"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"f1","content":[{"type":"text","text":"Merged #40."}]}]}}
+{"type":"pr-link","sessionId":"sess-f","prNumber":40,"prUrl":"https://github.com/o/r/pull/40","prRepository":"o/r"}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"f2","name":"Bash","input":{"command":"gh pr view 40 -R o/r --json state"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"f2","content":"{\"state\":\"MERGED\"}"}]}}
+EOF2
+  mkdir -p "$TR/f/subagents"
+  cat > "$TR/f/subagents/agent-1.jsonl" <<'EOF2'
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"g1","name":"Bash","input":{"command":"gh pr create --title 'feat: f' --body x"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"g1","content":"https://github.com/o/r/pull/40\n"}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"g2","name":"Bash","input":{"command":"gh pr view 99 -R o/r"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"g2","content":"url: https://github.com/o/r/pull/99"}]}}
+EOF2
+  jq -cn --arg t "$TR/f.jsonl" --argjson u "$STOP" \
+    '{session_id: "sess-f", project: "proj", transcript: $t, title: "title f", updated: $u, edits: 1, cost_usd: 1, tokens: {total: 100}}' \
+    >> "$SO_SESSIONS/proj/sessions.jsonl"
+  cat > "$GH_FIXTURE/prs.o-r" <<'EOF2'
+[{"number":10,"state":"MERGED","title":"feat: a","mergedAt":"2026-10-19T01:00:00Z"},
+ {"number":11,"state":"MERGED","title":"feat: b","mergedAt":"2026-10-19T02:00:00Z"},
+ {"number":40,"state":"MERGED","title":"feat: f","mergedAt":"2026-10-19T03:00:00Z"},
+ {"number":99,"state":"OPEN","title":"someone else","mergedAt":null}]
+EOF2
+  "$SUBJECT" run
+  assert_equal "$(field f '[.prs[].number] | join(",")')" 40
+  assert_equal "$(field f .prs_merged)" 1
+  assert_equal "$(field b '[.prs[].number] | join(",")')" 11
+}
+
 @test "pr-link records: a PR the session only viewed or commented on is not claimed, one gh printed or one never named still is" {
   cat > "$TR/v.jsonl" <<'EOF2'
 {"type":"assistant","message":{"content":[{"type":"tool_use","id":"v1","name":"Bash","input":{"command":"gh pr view 30 -R o/r --json state,title | head -c 500"}}]}}
