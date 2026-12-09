@@ -1437,6 +1437,8 @@ mod lane_tests;
 #[cfg(test)]
 mod parked_tests;
 #[cfg(test)]
+mod tagged_tests;
+#[cfg(test)]
 mod tests;
 mod tree;
 pub mod waiting;
