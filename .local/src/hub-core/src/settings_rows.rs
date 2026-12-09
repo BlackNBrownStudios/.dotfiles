@@ -174,8 +174,11 @@ impl Row for DispatchSwitches {
     const FACETS: &'static [&'static str] = &["stage", "dispatch", "focus"];
     const LEAD: &'static str = "project";
     const GLANCE: &'static [&'static str] = &["stage"];
-    const TONES: &'static [(&'static str, Level)] =
-        &[("off", Level::Warn), ("core", Level::Warn), ("backfill", Level::Warn)];
+    const TONES: &'static [(&'static str, Level)] = &[
+        ("off", Level::Warn),
+        ("core", Level::Warn),
+        ("backfill", Level::Warn),
+    ];
 
     fn val(&self, col: &str) -> Val {
         let r = &self.0;

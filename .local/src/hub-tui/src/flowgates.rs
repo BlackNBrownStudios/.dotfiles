@@ -209,9 +209,7 @@ fn dispatch_projects(g: &ProjectsGroup, p: Palette, w: usize) -> Vec<Line<'stati
     if let Some(why) = &g.error {
         return vec![failed(&format!("Projects: {why}"), p, w)];
     }
-    let set = |r: &&ProjectRow| {
-        &*r.dispatch != "on" || r.share.is_some() || r.prio == "focus"
-    };
+    let set = |r: &&ProjectRow| &*r.dispatch != "on" || r.share.is_some() || r.prio == "focus";
     let rows: Vec<_> = g.rows.iter().filter(set).collect();
     let mut out = vec![heading(
         format!(
