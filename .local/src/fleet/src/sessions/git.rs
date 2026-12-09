@@ -9,23 +9,6 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// `git -C dir args`: stdout without the trailing newlines, None when it fails (stderr shut).
-fn git_out(dir: &str, args: &[&str]) -> Option<String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    out.status.success().then(|| {
-        String::from_utf8_lossy(&out.stdout)
-            .trim_end_matches('\n')
-            .to_string()
-    })
-}
-
 fn git_ok(dir: &str, args: &[&str]) -> bool {
     Command::new("git")
         .arg("-C")
@@ -96,7 +79,7 @@ pub fn repo_slug(dir: &str, cache: &str) -> Option<String> {
         let s = std::fs::read_to_string(f).unwrap_or_default();
         return Some(s.lines().next().unwrap_or_default().to_string());
     }
-    let url = git_out(dir, &["remote", "get-url", "origin"])?;
+    let url = agent_core::forge::remote::git(dir, &["remote", "get-url", "origin"])?;
     let slug: String = url
         .bytes()
         .map(|b| {

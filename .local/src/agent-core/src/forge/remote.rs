@@ -97,7 +97,7 @@ pub fn conf_value(conf: &str, key: &str) -> Option<String> {
 
 /// One git call in `dir` (`git -C dir`, so an empty `dir` is the current directory, as in bash):
 /// its stdout without the trailing newline, or None when it fails.
-fn git(dir: &str, args: &[&str]) -> Option<String> {
+pub fn git(dir: &str, args: &[&str]) -> Option<String> {
     stdout_of(Command::new("git").arg("-C").arg(dir).args(args))
 }
 

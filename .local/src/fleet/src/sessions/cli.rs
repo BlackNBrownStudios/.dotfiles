@@ -68,7 +68,15 @@ fn now() -> i64 {
 
 /// The op's exit code, or why the call is refused.
 fn dispatch(c: &Call) -> Result<i32, String> {
-    let cache = c.flag("--cache").unwrap_or_default();
+    match c.op.as_str() {
+        "browsers-reap" => browsers_op(c),
+        "repo-slug" | "forge-of" | "canonical-remote" | "default-base" | "fetch-once" => git_op(c),
+        "train-of" | "queued-in" | "queue-depth" | "queue-place" | "re-quote" => prs_op(c),
+        op => Err(format!("no op {op}")),
+    }
+}
+
+fn browsers_op(c: &Call) -> Result<i32, String> {
     match c.op.as_str() {
         "browsers-reap" => {
             only(
@@ -88,6 +96,14 @@ fn dispatch(c: &Call) -> Result<i32, String> {
                 now(),
             );
         }
+        _ => return Err(format!("no op {}", c.op)),
+    }
+    Ok(0)
+}
+
+fn git_op(c: &Call) -> Result<i32, String> {
+    let cache = c.flag("--cache").unwrap_or_default();
+    match c.op.as_str() {
         "repo-slug" => {
             only(c, &["--cache"])?;
             exactly(c, 1)?;
@@ -122,6 +138,13 @@ fn dispatch(c: &Call) -> Result<i32, String> {
             exactly(c, 1)?;
             git::fetch_once(&c.words[0], cache);
         }
+        _ => return Err(format!("no op {}", c.op)),
+    }
+    Ok(0)
+}
+
+fn prs_op(c: &Call) -> Result<i32, String> {
+    match c.op.as_str() {
         "train-of" => {
             only(c, &["--key", "--dir"])?;
             exactly(c, 2)?;
@@ -158,7 +181,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
             exactly(c, 1)?;
             emit(&prs::re_quote(&c.words[0]));
         }
-        op => return Err(format!("no op {op}")),
+        _ => return Err(format!("no op {}", c.op)),
     }
     Ok(0)
 }
