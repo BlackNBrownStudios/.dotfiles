@@ -205,12 +205,13 @@ cmd_kick() {
   # during one capped kick and no kick read them for minutes (ar-6548). A pass waiting on the lock ends the rounds, so it waits one
   # round at most. A wake the rounds leave unread (that pass, the last round, a write after the last check) is
   # the unit's ExecStopPost's: dispatch_rewake starts the next kick once this one stops (ar-7894).
-  local rc=0 round rounds=$(( KICK_ROUNDS > 0 ? KICK_ROUNDS : 1 ))
+  local rc=0 round rounds=$(( KICK_ROUNDS > 0 ? KICK_ROUNDS : 1 )) kick_yielded=''
   PASS_TIMES='' PASS_MARK=$SECONDS GATES_LOADED=''
   for ((round = 0; round < rounds; round++)); do
     KICK_ROUND=""; [ "$round" = 0 ] || { KICK_ROUND="round $((round + 1)): "; kick_wake; }
     dispatch_wake_note "$DIR" "$KICK_SEEN"   # this round's queue read serves it; the unit's stop rewakes for a later one
     kick_start; start_failed_end $?; rc=$?
+    [ -z "$kick_yielded" ] || break
     kick_wake_moved || break
     if pass_waiting; then
       kick_wake; settle "${SETTLED:-NOOP}" "kick: a wake landed during the round and a pass waits on the lock: the pass or the next kick reads it"
@@ -264,6 +265,25 @@ pass_waiting() {
   start=$(awk -v t="$(getconf CLK_TCK)" -v b="$(awk '/^btime/ {print $2}' /proc/stat)" \
     '{ sub(/.*\) /, ""); print int(b + $20 / t) }' "/proc/$pid/stat" 2>/dev/null) || return 1
   [ -n "$start" ] && [ "$(stat -c %Y "$DIR/.pass-wait" 2>/dev/null || echo 0)" -ge "$start" ]
+}
+
+# kick_yields -- rc 0 in a kick (KICK) while a timed pass waits on its lock or .beside (pass_waiting): the kick
+# picks no more, launches what its round picked and ends its starts, so the pass gets the lock within one
+# round's launches. Why: start_items runs rounds until the room is used, and a kick's starts ran 798 s; the
+# pass gave up after KICK_WAIT_S, and 17 timed passes on 2026-12-07 and 12-08 NOOPed on a kick (ar-8430).
+# The file test first: a kick reads this before every pick, and pass_waiting forks six times.
+kick_yields() { [ "${KICK:-0}" = 1 ] && [ -e "$DIR/.pass-wait" ] && pass_waiting; }   # mechanism: KICK is cmd_kick's own mark, never a setting
+
+# kick_yield_end -- start_items' end for a kick that yielded: settle it when the kick started nothing and settled
+# nothing, else say it, so a kick that started one keeps that start as its outcome. It leaves the wake unread, so
+# its stop starts the next kick (dispatch_rewake), which starts the rest beside the pass's reap once that pass
+# holds the lock (beside_open), not after it. It sets cmd_kick's kick_yielded, which ends the rounds with no second outcome line.
+kick_yield_end() {
+  local started=${STARTED:-0}   # mechanism: no start counted yet is none
+  if [ "$started" -eq 0 ] && [ -z "${SETTLED:-}" ]; then settle NOOP "kick: a pass waits on the lock, it starts the queue"
+  else say "kick: a pass waits on the lock, the kick stops after $started started and the pass starts the rest"; fi
+  dispatch_wake_note "$DIR" yielded
+  kick_yielded=1
 }
 
 # beside_open -- rc 0 when the pass holding the lock is outside its start phase: $DIR/.beside-open names its

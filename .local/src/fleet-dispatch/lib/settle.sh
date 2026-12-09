@@ -1292,12 +1292,30 @@ cmd_reap() {
   local fd rc=0
   mkdir -p "$DIR" && exec {fd}>"$DIR/.reap" || { say "reap: cannot open $DIR/.reap, so no reap ran"; pass_mark "reap wait"; return 1; }
   flock -w "$REAP_WAIT_S" "$fd" || {
-    exec {fd}>&-; say "reap: another reap held $DIR/.reap past REAP_WAIT_S (${REAP_WAIT_S}s), so this one stood down"; pass_mark "reap wait"; return 0
+    # Closed first: the holder scan's own processes would inherit it and name themselves.
+    local held; exec {fd}>&-; held=$(file_holders "$DIR/.reap")
+    say "reap: another reap held $DIR/.reap past REAP_WAIT_S (${REAP_WAIT_S}s), so this one stood down (held by: ${held:-no process found})"; pass_mark "reap wait"; return 0
   }
   pass_mark "reap wait"
   reap_once || rc=$?
   exec {fd}>&-
   return "$rc"
+}
+
+# file_holders <path> -> "<pid> <comm> (parent <ppid> <comm>)" of each process with <path> open, "; "-joined; the
+# caller closes its own fd on it first. Names, never command lines, which may carry a token into the log. A flock
+# is held by its open file, so a child that inherited the fd holds it after its reap ended: .reap was held past
+# REAP_WAIT_S 10 times by 2026-12-08 with no holder named (ar-8430).
+file_holders() {
+  local pid comm ppid out=''
+  while read -r pid; do
+    # The scan's own subshell and pipeline inherit any fd the caller's parents left open on <path>: skip them.
+    [ "$pid" != "$BASHPID" ] || continue
+    { read -r comm < "/proc/$pid/comm"; } 2>/dev/null || continue   # gone since the scan
+    ppid=$(awk '/^PPid:/ { print $2 }' "/proc/$pid/status" 2>/dev/null)
+    out+="${out:+; }$pid $comm (parent ${ppid:-?} $(cat "/proc/$ppid/comm" 2>/dev/null))"
+  done < <(find -L /proc/[0-9]*/fd -mindepth 1 -maxdepth 1 -samefile "$1" 2>/dev/null | cut -d/ -f3 | sort -un)
+  printf '%s' "$out"
 }
 
 # reap_settle_after -- the guard for queued items a failed close left waiting on it for good (ar-6144): agent-queue
@@ -1314,15 +1332,28 @@ reap_settle_after() {
 }
 
 # reap_done_rows -- the row of a board item cancelled or failed with no session of its own (cancelled
-# while queued, say), today's and yesterday's (settle_row).
+# while queued, say), today's and yesterday's (settle_row). Each board is read once and settle_row runs only for
+# an item whose row is started, the one row it acts on: one settle_row per done item, each a queue read and a
+# whole-board read, took reap rows from 5 s to 101 s as 146 done items piled up on 2026-12-08 (ar-8430).
+# settle_row reads the row again, so a row this read saw started and another item un-started is left alone. A
+# board that reads empty is logged: its items wait for the next reap, where one settle_row each failed alone.
 reap_done_rows() {
-  local s d
-  for d in "$(date +%F)" "$(date -d yesterday +%F 2>/dev/null)"; do
-    [ -n "$d" ] || continue
-    agent-queue list --json --state "done" --date "$d" 2>/dev/null |
-      jq -r 'select((.row // "") != "" and .status != "ok") | .slug' 2>/dev/null |
-      while IFS= read -r s; do settle_row "$s"; done
-  done
+  local d slug row key prof project lane rest board
+  local -A started=()
+  while IFS=$'\t' read -r slug row; do
+    [ -n "$row" ] || continue
+    key=${row##*$'\x1f'}
+    if [ -z "${started[${row%$'\x1f'*}]+x}" ]; then
+      IFS=$'\x1f' read -r prof project lane rest <<<"$row"
+      board=$(rows "$prof" "$project" "$lane" all </dev/null)
+      [ -n "$board" ] || logline "reap rows: the $project $lane board read empty, so its done items wait for the next reap"
+      started[${row%$'\x1f'*}]=$(awk -F'\t' 'substr($0, length($1) + 2) ~ /^- \[\/\]/ { print $1 }' <<<"$board")
+    fi
+    ! grep -qxF -- "$key" <<<"${started[${row%$'\x1f'*}]}" || settle_row "$slug" </dev/null
+  done < <(for d in "$(date +%F)" "$(date -d yesterday +%F 2>/dev/null)"; do
+      [ -n "$d" ] || continue
+      agent-queue list --json --state "done" --date "$d" 2>/dev/null
+    done | jq -r "select((.row // \"\") != \"\" and .status != \"ok\") | [.slug, ($BOARD_ROW_JQ)] | join(\"\t\")" 2>/dev/null)
 }
 
 reap_once() {

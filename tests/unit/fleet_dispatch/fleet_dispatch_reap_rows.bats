@@ -309,6 +309,7 @@ rerun_item() {
   REAP_WAIT_S=0 run flock "$FLEET_DISPATCH_DIR/.reap" "$REPO_ROOT/.local/bin/fleet-dispatch" reap
   assert_success
   assert_output --partial 'so this one stood down'
+  assert_output --regexp 'held by: [0-9]+ flock \(parent [0-9]+ '   # the holder is named (ar-8430)
   ! grep -qs '^agent-ask post ' "$NOTES_FIXTURE/calls.log" || fail "a reap beside a running one posed the ask"
   # NEGATIVE CONTROL: with no reap running, it reaps, and that reap poses the cancelled ask
   run "$REPO_ROOT/.local/bin/fleet-dispatch" reap
@@ -929,6 +930,30 @@ ended_on_row() {
   f="$AGENT_QUEUE_DIR/done/2026-11-03/20261103-100000-$slug.md"
   sed -i "s/^lane: human/lane: agent/; /^---$/i status: $st\nfinished: $fin" "$f"
   local kv; for kv in "$@"; do sed -i "/^---$/i $kv" "$f"; done
+}
+
+@test "reap rows reads each board once and settles only the done items whose row is started (ar-8430)" {
+  # 2026-12-08: a settle_row for every done item, each a queue read and a whole-board read, took reap rows from
+  # 5 s to 101 s as 146 done items piled up, and timed passes ran past their 15 min timer.
+  project game beta "$SANDBOX/repos/game"
+  mkdir -p "$FLEET_DISPATCH_DIR"
+  local k d f; d=$(date +%F)
+  for k in a b c d e f; do
+    case $k in a | b) row game agent "fix $k" "- [/] fix $k" ;; *) row game agent "fix $k" "- [ ] fix $k" ;; esac
+    started_item "fix-$k" lab:game-agent-1 run '' "board:game:fix $k" "done/$d"
+    f="$AGENT_QUEUE_DIR/done/$d/20261103-100000-fix-$k.md"
+    sed -i "s/^lane: human/lane: agent/; /^---$/i status: failed\nfinished: ${d}T10:00:00Z" "$f"
+  done
+  : > "$NOTES_FIXTURE/calls.log"
+  run reap_done_rows
+  assert_success
+  assert_output --partial 'un-started game: fix a (queue item fix-a ended failed)'
+  assert_output --partial 'un-started game: fix b (queue item fix-b ended failed)'
+  assert_equal "$(grep -c 'un-started' <<<"$output")" 2
+  # NEGATIVE CONTROL: the one read of the board, then settle_row's own for each started row; one settle_row per
+  # done item read it six times.
+  assert_equal "$(grep -c 'ptask game --agent list' "$NOTES_FIXTURE/calls.log")" 3
+  grep -qF -- '- [ ] fix a' "$NOTES_FIXTURE/rows.game.agent" || fail "fix a not un-started"
 }
 
 @test "reap: an older returned item leaves the row to a newer one cancelled as done, which drops it (ar-7930)" {
