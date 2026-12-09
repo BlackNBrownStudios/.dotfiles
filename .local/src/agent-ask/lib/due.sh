@@ -247,7 +247,7 @@ cmd_assume_due() {
     fi
     # A session the panel could not show may sit in a dialog: the assumption waits for a read that works.
     rc=0; row="$(live_row "${ASK[claude_session]:-}")" || rc=$?
-    [ "$rc" -ne 2 ] || continue
+    [ "$rc" -ne 2 ] || { echo "agent-ask: ${ASK[id]} not assumed yet: agent-panel list failed, so its session is unseen and may sit in a dialog" >&2; continue; }
     in_dialog "$row" && continue
     cmd_answer --by judge "${ASK[id]}" "$ans"
   done < <(ask_files --all | xargs -r -d '\n' grep -l '^assume_at: .' 2>/dev/null |

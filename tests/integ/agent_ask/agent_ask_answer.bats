@@ -618,10 +618,16 @@ relay_fixture() { # <kind> <text> <shown>
   id="$("$AGENT_ASK" post --project demo --task tasked 'which way?')"
   f="$(ask_file "$id")"
   ! grep -q '^claude_session: .' "$f" || fail "the task ask recorded a session"
+  # An item with no session, named by its ask: field, would go back on its own: it waits with the unseen one,
+  # so a retry finds both and the delivery never forgets one it already requeued.
+  "$AQ" add --project demo --slug sessionless "work sessionless" >/dev/null
+  "$AQ" move sessionless running >/dev/null; "$AQ" move sessionless waiting >/dev/null
+  "$AQ" set sessionless ask="$id" >/dev/null
   : >"$NOTES_FIXTURE/unread"
   "$AGENT_ASK" answer "$id" left 2>/dev/null
   "$AGENT_ASK" deliver --all 2>/dev/null
   assert_equal "$("$AQ" show tasked --json | jq -r .state)" waiting
+  assert_equal "$("$AQ" show sessionless --json | jq -r .state)" waiting
   grep -qx 'delivery: queued' "$f" || fail "the delivery did not wait on the unseen item's session: $(grep '^delivery' "$f")"
   grep -q '^delivery_wait: agent-panel list failed' "$f"
   run "$AGENT_ASK" deliver "$id"
@@ -634,7 +640,9 @@ relay_fixture() { # <kind> <text> <shown>
   rm "$NOTES_FIXTURE/unread"
   "$AGENT_ASK" deliver --all 2>/dev/null
   assert_equal "$("$AQ" show tasked --json | jq -r .state)" queued
+  assert_equal "$("$AQ" show sessionless --json | jq -r .state)" queued
   grep -qx 'delivery: done' "$f"
+  grep -q '^delivery_note: .*tasked, sessionless back in the queue' "$f" || fail "the note lost a requeued item: $(grep '^delivery_note' "$f")"
   ! grep -q '^delivery_wait_since: .' "$f" || fail "a delivery that went kept its wait"
   # A panel unread past AGENT_ASK_UNSEEN_MAX ends the delivery failed, so a board shows it with the reason.
   capped="$("$AGENT_ASK" post --project demo --task capped-item 'and the docs?')"
@@ -646,6 +654,16 @@ relay_fixture() { # <kind> <text> <shown>
   grep -qx 'delivery: failed' "$(ask_file "$capped")"
   grep -q '^delivery_note: agent-panel list failed.*reached no session' "$(ask_file "$capped")"
   assert_equal "$("$AQ" show capped-item --json | jq -r .state)" waiting
+  # A human answer beside a judge answer whose delivery waits is refused: queued over it, the judge's
+  # delivery would turn beside and its resume never run.
+  local judged; judged="$(CLAUDE_CODE_SESSION_ID=sid-7 post demo 'judged?')"
+  "$AGENT_ASK" answer --by judge "$judged" go 2>/dev/null
+  "$AGENT_ASK" deliver --all 2>/dev/null
+  grep -qx 'delivery: queued' "$(ask_file "$judged")"
+  run "$AGENT_ASK" answer "$judged" stop
+  assert_failure
+  assert_output --partial 'still waits to be delivered'
+  ! grep -q '^delivery_answer: .' "$(ask_file "$judged")" || fail "the human answer was queued over the judge's"
 }
 
 @test "decision: the human's answer with its meaning, and nothing before that or from the judge" {

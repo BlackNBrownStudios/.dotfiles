@@ -253,6 +253,10 @@ cmd_answer() {
   # is the one that resumes the session, and a beside answer resumes nothing.
   if [ -n "$beside" ]; then
     [ "$(field "$f" delivery)" != queued ] || cmd_deliver "$id"
+    # Still queued, it waits on an unseen session (defer_delivery): this answer queued over it would turn
+    # it beside, and the judge's resume would never run. It goes, or fails past its cap, and then this one can.
+    [ "$(field "$f" delivery)" != queued ] ||
+      { echo "agent-ask: $id: the earlier answer still waits to be delivered ($(field "$f" delivery_wait)); answer again once it went" >&2; return 1; }
     fm_set "$f" delivery queued delivery_at "$(now_iso)" delivery_answer "$answer"
     queue_changed
   else

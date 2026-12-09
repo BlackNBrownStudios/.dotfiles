@@ -70,10 +70,11 @@ released_by() {
 # `reopen` deferred to the board row held on it, and ar-5519 sat waiting 11h unstarted.
 # An ask with options tags `ask:<id>=<every option>`: agent-queue refuses a bare `ask:<id>` on one,
 # so every such answer left its item waiting (ar-6520, ask KchbZD).
-# Status 2 when it left an item waiting because the panel could not show its session (live_row): the
-# caller waits for a read that works, or the item would be stranded with its answer spent.
+# Status 2, moving none, when the panel could not show an item's session (live_row): the caller waits
+# for a read that works, or the item would be stranded with its answer spent. None moves before every
+# one is read, so a retry finds the same items and a deferral never loses one it requeued.
 requeue_waiting() {
-  local f="$1" id task sids items others o slug tags want isids s opts row rc unseen=""
+  local f="$1" id task sids items others o slug tags want isids s opts row rc unseen="" go=() c
   id="$(field "$f" id)" task="$(field "$f" task)" opts="$(field "$f" options)"
   sids=" $(ask_sessions "$f" | tr '\n' ' ')"
   items="$($AGENT_ASK_QUEUE_CMD list --json --state waiting 2>/dev/null)" || return 0
@@ -93,6 +94,15 @@ requeue_waiting() {
       [ "$rc" -ne 2 ] || { echo "agent-ask: $id names waiting item $slug, whose session $s is unseen (agent-panel list failed); it stays waiting" >&2; unseen=1; continue 2; }
       [ -z "$row" ] || continue 2
     done
+    go+=("$slug"$'\x1f'"$tags")
+  done < <(jq -r --arg t "$task" --arg s "$sids" --arg a "$(field "$f" claude_session)" --arg id "$id" '
+    ([(.sessions // "") | splits(" +") | select(. != "")] | last) as $x
+    | select(($t != "" and .slug == $t) or ($x != null and ($s | contains(" " + $x + " ")) and ($t == "" or $x != $a))
+      or (.ask // "") == $id or any((.tags // "") | splits(" +"); . == "ask:" + $id or startswith("ask:" + $id + "=")))
+    | [.slug, (.tags // ""), (.sessions // "")] | join("\u001f")' <<<"$items")
+  [ -z "$unseen" ] || return 2
+  for c in "${go[@]}"; do
+    IFS=$'\x1f' read -r slug tags <<<"$c"
     want="$tags"
     case " $tags " in *" ask:$id "* | *" ask:$id="*) ;; *) want="${tags:+$tags }ask:$id${opts:+=${opts//|/+}}" ;; esac
     if $AGENT_ASK_QUEUE_CMD set "$slug" "tags=$want" >/dev/null 2>&1 &&
@@ -105,12 +115,7 @@ requeue_waiting() {
     [ "$want" = "$tags" ] || $AGENT_ASK_QUEUE_CMD set "$slug" "tags=$tags" >/dev/null 2>&1 ||
       echo "agent-ask: $slug keeps a stray ask:$id tag: agent-queue set $slug tags=$tags" >&2
     echo "agent-ask: $id names waiting item $slug, which did not go back to the queue: agent-queue move $slug queued" >&2
-  done < <(jq -r --arg t "$task" --arg s "$sids" --arg a "$(field "$f" claude_session)" --arg id "$id" '
-    ([(.sessions // "") | splits(" +") | select(. != "")] | last) as $x
-    | select(($t != "" and .slug == $t) or ($x != null and ($s | contains(" " + $x + " ")) and ($t == "" or $x != $a))
-      or (.ask // "") == $id or any((.tags // "") | splits(" +"); . == "ask:" + $id or startswith("ask:" + $id + "=")))
-    | [.slug, (.tags // ""), (.sessions // "")] | join("\u001f")' <<<"$items")
-  [ -z "$unseen" ] || return 2
+  done
 }
 
 # start_held: the answer released the queue items held on its ask, and a fleet-dispatch kick starts them
@@ -134,10 +139,17 @@ cmd_deliver() {
   case "${1:-}" in
     "") echo "usage: agent-ask deliver <id> | --all" >&2; return 2 ;;
     --all)
+      # An ask that deferred (deliver_one status 2) waits for the next run, not this run's next pass.
+      local rc deferred=" "
       any=1
       while [ -n "$any" ]; do
         any=""
-        while IFS= read -r f; do deliver_one "$f" && any=1; done < <(delivery_due)
+        while IFS= read -r f; do
+          [[ "$deferred" != *" $f "* ]] || continue
+          rc=0; deliver_one "$f" || rc=$?
+          [ "$rc" != 0 ] || any=1
+          [ "$rc" != 2 ] || deferred+="$f "
+        done < <(delivery_due)
       done
       return 0 ;;
   esac
@@ -159,7 +171,7 @@ defer_delivery() {
   (
     command -v flock >/dev/null 2>&1 && flock 9
     [ "$(field "$f" delivery)" = delivering ] && [ "$(field "$f" delivery_at)" = "$stamp" ] || exit 0
-    local first at; first="$(field "$f" delivery_wait_since)"; [ -n "$first" ] || first="$(now_iso)"
+    local first at touched=1; first="$(field "$f" delivery_wait_since)"; [ -n "$first" ] || first="$(now_iso)"
     at="$(date -d "$first" +%s 2>/dev/null)" || at="$(date +%s)"
     # mechanism: a guard on a panel that never reads, not a choice: past it the failed note shows the human.
     if [ $(( $(date +%s) - at )) -ge "${AGENT_ASK_UNSEEN_MAX:-1800}" ]; then
@@ -167,10 +179,12 @@ defer_delivery() {
       FM_LOCKED=1 fm_set "$f" delivery failed delivery_at "$(now_iso)" delivery_wait "" delivery_wait_since "" \
         delivery_note "$why since $first, so the answer reached no session"
     else
+      # The same wait as the last pass changes nothing a board shows, so it is no board change.
+      [ "$(field "$f" delivery_wait)" != "$why" ] || touched=""
       FM_LOCKED=1 fm_set "$f" delivery queued delivery_at "$(now_iso)" delivery_wait "$why" delivery_wait_since "$first"
     fi
+    [ -z "$touched" ] || queue_changed
   ) 9>"$(dirname "$f")/.lock"
-  queue_changed
   return 2
 }
 
@@ -227,7 +241,7 @@ deliver_one() {
   # A waiting item it names whose session ended goes back to the queue the same way (requeue_waiting),
   # before the resume runs, so `reopen` reads it as a holder and does not start that session as well.
   rc=0; [ -n "$beside" ] || requeued="$(requeue_waiting "$f")" || rc=$?
-  [ "$rc" != 2 ] || { [ -z "$held$requeued" ] || start_held; defer_delivery "$f" "$stamp" "a waiting queue item's session"; return; }
+  [ "$rc" != 2 ] || { defer_delivery "$f" "$stamp" "a waiting queue item's session"; return; }
   # A live asker carries its own work on, so a prompt resume does not run beside it (start_resume); a
   # `run:` one is a script's step and does. took: the asker has the answer (read at post, or typed in),
   # so the resume is spent. A live asker the answer did not reach leaves it unspent, and a row carries it.
