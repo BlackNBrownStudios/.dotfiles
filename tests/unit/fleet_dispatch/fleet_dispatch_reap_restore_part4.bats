@@ -25,18 +25,21 @@ load 'common'
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" running
 }
 
-@test "reap: an agent row started with no queue item is un-started only once it stays orphaned DISPATCH_ORPHAN_HOURS" {
+@test "reap: an agent row started with no queue item is un-started only once it stays orphaned DISPATCH_ORPHAN_ROW_HOURS" {
   project game beta "$SANDBOX/repos/game"
   row game agent gm-1 '- [/] fix x <!-- id:gm-1 -->'
   run cmd_reap
   assert_success
   grep -qF -- '- [/] fix x' "$NOTES_FIXTURE/rows.game.agent" || fail "un-started on first sight"
   grep -qP '^bnb\tgame\tgm-1\t[0-9]+$' "$FLEET_DISPATCH_DIR/orphans.tsv" || fail "first sighting not recorded"
-  : > "$FLEET_DISPATCH_DIR/orphans.tsv"; orphan_seen game gm-1 73
+  : > "$FLEET_DISPATCH_DIR/orphans.tsv"; orphan_seen game gm-1 23
+  run cmd_reap
+  grep -qF -- '- [/] fix x' "$NOTES_FIXTURE/rows.game.agent" || fail "un-started before DISPATCH_ORPHAN_ROW_HOURS"
+  : > "$FLEET_DISPATCH_DIR/orphans.tsv"; orphan_seen game gm-1 25
   run cmd_reap
   assert_output --partial 'un-started game: gm-1'
   grep -qF -- '- [ ] fix x' "$NOTES_FIXTURE/rows.game.agent" || fail "row still started"
-  assert_equal "$(jq -r 'select(.key == "gm-1") | .verdict + ": " + .reason' "$FLEET_DISPATCH_DIR/verdicts.jsonl")" 'failed: started 72h with no queue item'
+  assert_equal "$(jq -r 'select(.key == "gm-1") | .verdict + ": " + .reason' "$FLEET_DISPATCH_DIR/verdicts.jsonl")" 'failed: started 24h with no queue item'
   ! grep -q gm-1 "$FLEET_DISPATCH_DIR/orphans.tsv" || fail "un-started row still tracked"
 }
 
