@@ -45,6 +45,17 @@ file_routed() {
   return 1
 }
 
+# file_instead <dup_filed's 9 args> <how> <from>: the dest, lane, rows and how of a verdict that is
+# filed as written instead: a dup of a line this sweep filed (dup_filed), or an improvement verdict
+# on board work, since `notes improve` refuses what the gate admits (improve.rs board_work reads the
+# same admission rows) and a line left on that refusal is skipped by every later sweep.
+file_instead() {
+  local rw
+  if rw="$(dup_filed "${@:1:9}")"; then printf '%s\x1f%s\n' "$rw" "${10}"; return 0; fi
+  [ "$2" = improvement ] && is_session "$5" && board_work_line "${7:-${11}}" "$5" || return 1
+  printf '%s\x1f%s\x1f%s\x1f%s\n' "$7" agent "$5" "board work, not an improvement; ${10}"
+}
+
 # board_work_line <project> <text>: `notes improve` refuses <text> as board work (exit 3: what the
 # gate admits, improve.rs board_work), so an improvement verdict on it files it instead.
 board_work_line() {
@@ -253,13 +264,8 @@ route() {
       apply_proposal "$action" "$id" "$dest" "$rows" "$why" "$how" "$epics" "$board" && line_dest[$n]="$PROPOSAL_DEST"
       continue
     fi
-    if rw="$(dup_filed "$n" "$action" "$of" "$id" "$text" "$board" "$dest" "$lane" "$rows")"; then
-      IFS=$'\x1f' read -r dest lane rows <<<"$rw"; action=file id='' of=''
-    fi
-    # An improvement verdict on board work: `notes improve` refuses what the gate admits (improve.rs
-    # board_work reads the same admission rows), so the line is filed as written, not left unfiled.
-    if [ "$action" = improvement ] && is_session "$text" && board_work_line "${dest:-$from}" "$text"; then
-      action=file lane=agent rows="$text" how="board work, not an improvement; $how"
+    if rw="$(file_instead "$n" "$action" "$of" "$id" "$text" "$board" "$dest" "$lane" "$rows" "$how" "$from")"; then
+      IFS=$'\x1f' read -r dest lane rows how <<<"$rw"; action=file id='' of=''
     fi
     case "$action" in
       file|dup)
