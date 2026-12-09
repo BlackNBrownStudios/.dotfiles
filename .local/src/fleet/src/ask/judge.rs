@@ -615,12 +615,8 @@ pub fn guarded(env: &Env, file: &Path, reason: &str) -> i32 {
         fm_drop(file, &["judge", "judge_reason", "judged_at"]);
     }
     let id = env.ask(file).get("id").to_string();
-    let exe = std::env::current_exe()
-        .map(|p| {
-            p.to_string_lossy()
-                .trim_end_matches(" (deleted)")
-                .to_string()
-        })
+    let exe = crate::front::own_exe()
+        .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|_| "agent-ask".into());
     let guard = env.ctx.s("AGENT_ASK_JUDGE_TIMEOUT");
     let kill = format!("--kill-after={}", env.ctx.n("JUDGE_KILL_WAIT", 5));

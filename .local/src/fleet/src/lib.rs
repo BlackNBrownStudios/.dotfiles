@@ -91,6 +91,14 @@ pub mod front {
         )
     }
 
+    /// This binary's own path, canonical. `/proc/self/exe` reads `<path> (deleted)` once a rebuild
+    /// replaces the file under a running process, so the suffix goes and the path names the new build.
+    pub fn own_exe() -> std::io::Result<PathBuf> {
+        let exe = std::env::current_exe()?;
+        let text = exe.to_string_lossy();
+        PathBuf::from(text.strip_suffix(" (deleted)").unwrap_or(&text)).canonicalize()
+    }
+
     /// The bash tool's folder for a binary at `<root>/.local/src/fleet/target/release/<bin>`:
     /// `<root>/.local/src/<tool>`. Resolved from the binary itself, never from a path baked in at
     /// build time, so a CI artifact built in one checkout runs in another. `exe` is canonical.
@@ -161,15 +169,13 @@ pub mod front {
             std::process::exit(store(&text(1)));
         }
 
-        let exe = std::env::current_exe()
-            .and_then(|p| p.canonicalize())
-            .unwrap_or_else(|e| {
-                die(
-                    tool,
-                    EX_CONFIG,
-                    &format!("cannot resolve its own path: {e}"),
-                )
-            });
+        let exe = own_exe().unwrap_or_else(|e| {
+            die(
+                tool,
+                EX_CONFIG,
+                &format!("cannot resolve its own path: {e}"),
+            )
+        });
         let dir = bash_dir(&exe, tool).unwrap_or_else(|e| die(tool, EX_CONFIG, &e));
         let stale = |now: String| -> ! {
             die(

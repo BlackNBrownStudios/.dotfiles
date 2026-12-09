@@ -89,7 +89,7 @@ pub fn rejudge(env: &Env, file: &Path, guard: Option<&str>) -> String {
     let rc = match guard {
         Some(reason) => judge::guarded(env, file, reason),
         None => {
-            let exe = std::env::current_exe()
+            let exe = crate::front::own_exe()
                 .map(|p| p.to_string_lossy().into_owned())
                 .unwrap_or_else(|_| "agent-ask".into());
             sys::run(

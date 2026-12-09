@@ -132,9 +132,7 @@ pub fn plain(words: &[&str]) -> Ran {
 /// The bash entry this binary sits beside (`<checkout>/.local/src/agent-ask/agent-ask`), resolved
 /// from the binary itself as the front resolves it.
 fn entry() -> Result<PathBuf, String> {
-    let exe = std::env::current_exe()
-        .and_then(|p| p.canonicalize())
-        .map_err(|e| format!("cannot resolve its own path: {e}"))?;
+    let exe = crate::front::own_exe().map_err(|e| format!("cannot resolve its own path: {e}"))?;
     crate::front::bash_dir(&exe, "agent-ask").map(|d| d.join("agent-ask"))
 }
 

@@ -21,9 +21,7 @@ pub fn main(args: &[OsString]) -> Option<i32> {
     let (verb, rest) = words.split_first()?;
     let first = rest.first().map_or("", String::as_str);
     let ctx = || -> Option<(Ctx, PathBuf)> {
-        let exe = std::env::current_exe()
-            .and_then(|p| p.canonicalize())
-            .ok()?;
+        let exe = crate::front::own_exe().ok()?;
         let c = Ctx::new(&crate::front::bash_dir(&exe, "claude-acct").ok()?);
         Some((c, exe))
     };
