@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-dispatch, a `run` pass against its floors: the human, sprint and red floors, and the other-source pass.
+# fleet-dispatch, a `run` pass against its floors: the human and trainee floors, the other-source pass, and the gates every start obeys.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them;
 # the fixtures and setup they share are in common.bash beside it.
 # One of seven files (fleet_dispatch_run_floors.bats, then _part2 to _part7), split so CI shards can spread them: as one file it was

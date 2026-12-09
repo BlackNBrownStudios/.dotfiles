@@ -9,6 +9,19 @@
 # cargo build --release --locked --manifest-path .local/src/fleet/Cargo.toml).
 ask_store() { local op="$1"; shift; "$ASK_BIN/agent-ask" store "$op" "$@"; }
 
+# answer_picks <ask json lines>: {ask id: option} for each answer to an ask with options that names
+# exactly one of them: the option itself, one with a note ("a (human: ...)", "b: go with the recs")
+# or free text typed in a session (its "in session: " stamp dropped). The rest carry no label, and a
+# reader treats such an ask as unscorable rather than comparing its text. judge-eval reads it.
+answer_picks() {
+  ask_store picks < <(jq -r 'select((.answer // "") != "" and (.options // "") != "")
+                  | [.id, .options, (.answer | gsub("[\t\n]"; " "))] | @tsv' <<<"$1") |
+    jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {(.[0]): .[1]}) | add // {}'
+}
+
+# live_rules: the cells the judge answers now, `<type>@<level>`, one per line. judge-eval reads it.
+live_rules() { ask_store live-rules; }
+
 load_ask() {
   ASK=()
   local line k

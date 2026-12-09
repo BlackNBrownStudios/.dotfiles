@@ -384,7 +384,7 @@ load 'common'
   run cat "$(the_ask)"
   assert_line 'status: cancelled'
   assert_line 'routed_hold: human-old1'
-  assert_line --partial 'joined row and hold human-old1'
+  assert_line --partial 'joined hold human-old1'
   # the old row's hold is left as it is, and the new one taken back
   refute grep -q '^set human-old1' "$BATS_TEST_TMPDIR/hold.calls"
   grep -q '^release human-' "$BATS_TEST_TMPDIR/hold.calls"

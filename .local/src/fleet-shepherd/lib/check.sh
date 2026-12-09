@@ -497,7 +497,7 @@ cmd_infra() {
 # shepherd heard urgent only, so queue-starved (high) never reached it. Every other trip is owned by
 # its fleet-triage triage red item, or by the human sheet on a human route, so it raises no line here.
 # A watch whose `red` item is running or queued unheld has an owner, so it raises no line either; a
-# held one does not, as fleet-dispatch watch_reds gives it no slot. A watch with an unexpired
+# held one does not, as no dispatch pass starts a held item. A watch with an unexpired
 # quarantine (`watch-companion-loop quarantined`, in force only) is owned by the ask or row it names,
 # so it raises none either until the quarantine ends (an `alert:` silence row names no watch, so it
 # owns none; the call is bounded, as it asks Alertmanager too); then it is a due line like any red (ar-4585).

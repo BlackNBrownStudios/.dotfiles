@@ -68,7 +68,6 @@ human|{"slug":"g","project":"game","priority":"urgent","from":"human"}
 let-go|{"slug":"g2","project":"game","priority":"urgent","from":"session"}
 let-go|{"slug":"h","project":"game","priority":"high","from":"board:ar-1"}
 ITEMS
-  [ "$(SPRINT_PASS=1 HUMAN_PASS=1 share_door_of '{"slug":"h","project":"game"}')" = sprint ] || fail "a sprint floor start is not sprint"
   [ "$(HUMAN_PASS=1 share_door_of '{"slug":"h","project":"game"}')" = "human floor" ] || fail "a human floor start is not human floor"
   [ "$(TRAINEE_PASS=1 share_door_of '{"slug":"h","project":"game"}')" = trainee ] || fail "a trainee floor start is not trainee"
   SHARE_STATE='{"full":false,"total":2,"projects":{"game":{"cap":90,"n":1,"full":false}}}'

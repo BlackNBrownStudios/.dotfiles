@@ -702,7 +702,7 @@ floor_pass() { [ -n "${CLEANUP_ONLY:-}${REQUESTED_ONLY:-}${GATED_ONLY:-}${SPRINT
 
 # floor_project <project> -> 0 for a project a floor pass may find a row in: any under the requested or
 # gated floor, one of DISPATCH_CLEANUP_PROJECTS under the cleanup floor, one of FLOOR_PROJECTS under its
-# project floor, one with an unstarted open sprint row (SPRINT_PROJECT) under the sprint floor.
+# project floor, one with an unstarted open sprint row (SPRINT_PROJECT) under the sprint top-up.
 floor_project() {
   [ -n "${REQUESTED_ONLY:-}${GATED_ONLY:-}${ASK_ONLY:-}" ] && return 0
   [ -n "${CLEANUP_ONLY:-}" ] && [[ " $DISPATCH_CLEANUP_PROJECTS " == *" $1 "* ]] && return 0

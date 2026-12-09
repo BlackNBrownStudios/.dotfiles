@@ -171,7 +171,7 @@ load 'run'
   refute_output --partial 'game: two'
   [ -n "$(qitem running gm-9)" ] || fail "the sprint row did not start: $(ls "$AGENT_QUEUE_DIR"/*/)"
   [[ " $(qfield "$(qitem running gm-9)" tags) " == *" sprint "* ]] || fail "the item has no sprint tag"
-  [ -z "$(qitem queued gm-5)" ] || fail "the sprint floor queued a row off the sprint"
+  [ -z "$(qitem queued gm-5)" ] || fail "the sprint top-up queued a row off the sprint"
 }
 
 
