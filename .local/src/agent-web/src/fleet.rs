@@ -1,7 +1,7 @@
 //! Sessions' Runners inner tab: hub-core's `fleet`, shared with the TUI. The files are read on
 //! every request, so a file event shows at once; judge-eval's answer, the one slow part (seconds),
 //! is kept (`Cache`) and handed in, waited on cold at most `COLD_WAIT`. A runner's page
-//! (`/api/fleet/runner?name=`) is read only when it is opened, from the same kept judge-eval. The accounts, tokens and Langfuse are the Costs tab's (costs.rs).
+//! (`/api/fleet/runner?name=`) is read only when it is opened, from the same judge-eval read. The accounts, tokens and Langfuse are the Costs tab's (costs.rs).
 //! The answer judge's verdicts are a table of their own under the `v` key prefix (`vq`, `vs`,
 //! `vsort`, `vdir`), on Log's Judges section and on the ask-judge runner page alike.
 
@@ -123,16 +123,40 @@ const COLD_WAIT: Duration = Duration::from_secs(2); // mechanism: a page answers
 const STILL_READING: &str =
     "still reading judge-eval (the server just started); the judges draw when it lands";
 
-/// A runners read: the files afresh, judge-eval's answer from the kept one. A cold judge-eval is
-/// waited on at most `COLD_WAIT`; when it lands, its `ready` has the open page read again.
-pub async fn get(s: Shared, q: FleetQuery) -> String {
+/// The last cold judge-eval that failed after its request gave up. The next request that gives
+/// up shows it, never "still reading" forever, and no `ready` is sent for a failure, so a judge-eval
+/// that fails slowly is not re-asked by the page in a loop (review of ar-8373).
+static LATE_FAIL: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// judge-eval's answer from the kept one, waited on cold at most `COLD_WAIT`; a cold read that
+/// lands after that and succeeds sends `ready`, so the open page (list or runner) reads again.
+async fn judge_eval(s: &Shared) -> Result<String, String> {
+    let s = s.clone();
     let read = async move { s.fleet.judge_eval().await };
-    let late = |_: &Result<String, String>| cache::ready("judge-eval");
-    let judge_eval = match within(COLD_WAIT, read, late).await {
-        Some(Ok(r)) => r,
-        Some(Err(panicked)) => Err(panicked),
-        None => Err(STILL_READING.to_string()),
+    let late = |r: &Result<String, String>| {
+        let mut last = LATE_FAIL.lock().unwrap_or_else(|p| p.into_inner());
+        match r {
+            Ok(_) => {
+                *last = None;
+                cache::ready("judge-eval");
+            }
+            Err(e) => *last = Some(e.clone()),
+        }
     };
+    match within(COLD_WAIT, read, late).await {
+        Some(r) => r.and_then(|r| r),
+        None => Err(
+            match LATE_FAIL.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
+                Some(e) => format!("judge-eval failed: {e}; reading it again"),
+                None => STILL_READING.to_string(),
+            },
+        ),
+    }
+}
+
+/// A runners read: the files afresh, judge-eval's answer from `judge_eval`.
+pub async fn get(s: Shared, q: FleetQuery) -> String {
+    let judge_eval = judge_eval(&s).await;
     let f = off(move || fleet::files_with(&Paths::from_env(), judge_eval))
         .await
         .unwrap_or_else(|e| Fleet {
@@ -187,12 +211,12 @@ pub const RUNNER_TABLES: [(&str, &str); 5] = [
 ];
 
 /// One runner's page, read only when `#sessions/runners/<name>` opens, its lists under their own
-/// views. An unknown name is the caller's 404. A judge's page takes judge-eval from the kept one,
+/// views. An unknown name is the caller's 404. A judge's page takes judge-eval from `judge_eval`,
 /// asked from the blocking read only when the page is a judge's.
 pub async fn runner(s: Shared, q: RunnerQuery) -> Result<String, String> {
     let name = q.name.clone();
     let rt = tokio::runtime::Handle::current();
-    let judge_eval = move || rt.block_on(s.fleet.judge_eval());
+    let judge_eval = move || rt.block_on(judge_eval(&s));
     let mut r =
         off(move || fleet::runner::read_with(&Paths::from_env(), &name, &judge_eval)).await??;
     match &mut r.extras {

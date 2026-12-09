@@ -131,10 +131,11 @@ pub(crate) async fn rest(s: Shared) {
     step!(s, "suites", async {
         suites::keep_newest(s.queue.items().await).await
     });
-    step!(s, "departments", departments::current());
     step!(s, "providers", infra::providers());
     step!(s, "stack", s.stack.read());
     step!(s, "board", board::joined(s.queue.reads().await));
+    // After the slow reads it would hold up: a cold Coverage probes each URL up to 5 s.
+    step!(s, "departments", departments::current());
 }
 
 #[cfg(test)]
