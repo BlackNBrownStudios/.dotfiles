@@ -45,6 +45,15 @@ file_routed() {
   return 1
 }
 
+# board_work_line <project> <text>: `notes improve` refuses <text> as board work (exit 3: what the
+# gate admits, improve.rs board_work), so an improvement verdict on it files it instead.
+board_work_line() {
+  [ "$1" != outbox ] || return 1
+  local rc=0
+  notes improve "$1" --check -- "$2" >/dev/null 2>&1 || rc=$?
+  [ "$rc" = 3 ]
+}
+
 # has_plan_word <words>: they carry the word #plan (never a #plan/<slug> tag).
 has_plan_word() { [[ " ${1,,} " =~ [[:space:]]#plan[[:space:]] ]]; }
 
@@ -246,6 +255,11 @@ route() {
     fi
     if rw="$(dup_filed "$n" "$action" "$of" "$id" "$text" "$board" "$dest" "$lane" "$rows")"; then
       IFS=$'\x1f' read -r dest lane rows <<<"$rw"; action=file id='' of=''
+    fi
+    # An improvement verdict on board work: `notes improve` refuses what the gate admits (improve.rs
+    # board_work reads the same admission rows), so the line is filed as written, not left unfiled.
+    if [ "$action" = improvement ] && is_session "$text" && board_work_line "${dest:-$from}" "$text"; then
+      action=file lane=agent rows="$text" how="board work, not an improvement; $how"
     fi
     case "$action" in
       file|dup)

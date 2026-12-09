@@ -382,7 +382,8 @@ improve_line() {
   local from="$1" raw="$2" text="$3" dest="$4" why="$5"
   # Health work (a stage criterion, a missing test, a CI/perf/alert fault with a number, a security
   # fault or broken behaviour; the list is `notes improve`'s, improve.rs health) is no
-  # nice-to-have: `notes improve` refuses it with exit 3 and the line stays for a row to be filed.
+  # nice-to-have: `notes improve` refuses it with exit 3. route files a verdict's such line first
+  # (board_work_line), so a refusal here leaves a line the gate and improve both refused.
   local rc=0
   if [ "$DRY" = 1 ]; then
     notes improve "$dest" --check -- "$text" >/dev/null 2>&1 || rc=$?
