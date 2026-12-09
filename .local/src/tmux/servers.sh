@@ -908,20 +908,25 @@ _host_rows() {
 # session ends with the login and a later pick dials again; a failed one waits for Enter, so its
 # error is read before the window closes.
 _open_ssh() {
-  local host="$1" srv="${TMX_SSH_SERVER:-hub}" loc why=""
+  local host="$1" srv="${TMX_SSH_SERVER:-hub}" loc why="" mark sid
   if loc="$(_current_loc)"; then
     srv="${loc%%$'\t'*}"
   fi
-  if ! tmux -L "$srv" has-session -t "=$host" 2>/dev/null; then
-    tmux -L "$srv" new-session -d -s "$host" -c "$HOME" \
-      "$(printf '%q ssh %q' "$SELF" "$host") || { printf '\\nssh to %s ended (%s); Enter closes\\n' $(printf '%q' "$host") \$?; read -r _; }"
-    tmux -L "$srv" set-option -t "=$host" @tmx_ssh "$host"
-  elif [ "$(tmux -L "$srv" show-options -qv -t "=$host" @tmx_ssh 2>/dev/null)" != "$host" ]; then
-    why="a session named $host on $srv is not its fleet ssh"
-    [ -n "${TMUX:-}" ] || die "$why"
-    tmux display-message "tmx: $why"
-    return 0
-  fi
+  # One list and the new id, no =<name> target: set-option and show-options read -t as a pane,
+  # and the marker read back empty under =<name> (tmux 3.8, the ui tier).
+  mark="$(tmux -L "$srv" list-sessions -F '#{session_name}'$'\t''#{@tmx_ssh}' 2>/dev/null |
+    awk -F'\t' -v h="$host" '$1 == h { print ($2 == h ? "ssh" : "other"); exit }')"
+  case "$mark" in
+    '')
+      sid="$(tmux -L "$srv" new-session -d -P -F '#{session_id}' -s "$host" -c "$HOME" \
+        "$(printf '%q ssh %q' "$SELF" "$host") || { printf '\\nssh to %s ended (%s); Enter closes\\n' $(printf '%q' "$host") \$?; read -r _; }")" &&
+        tmux -L "$srv" set-option -t "$sid" @tmx_ssh "$host" ;;
+    other)
+      why="a session named $host on $srv is not its fleet ssh"
+      [ -n "${TMUX:-}" ] || die "$why"
+      tmux display-message "tmx: $why"
+      return 0 ;;
+  esac
   _enter "$srv" "$host"
 }
 

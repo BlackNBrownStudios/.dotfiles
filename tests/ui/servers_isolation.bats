@@ -623,8 +623,8 @@ fleet_state() {
 
   run "$TMX" pick   # attach fails (no tty); the session was made before it
   "${REAL_TMUX}" -L "$SRV_A" has-session -t '=razer'
-  run "${REAL_TMUX}" -L "$SRV_A" show-options -qv -t '=razer' @tmx_ssh
-  assert_output razer
+  run "${REAL_TMUX}" -L "$SRV_A" list-sessions -F '#{session_name} #{@tmx_ssh}'
+  assert_line 'razer razer'
   run bash -c "'${REAL_TMUX}' -L '$SRV_A' display-message -p -t 'razer:' '#{pane_current_path}'"
   assert_output "$HOME"
 

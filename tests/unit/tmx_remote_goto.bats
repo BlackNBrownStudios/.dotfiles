@@ -397,18 +397,18 @@ hop_ssh() {
   in_tmux
   _all_rows() { printf '%s\n' $'ssh:razer\t\t\trazer  (fleet ssh)'; }
   tmux() {
-    if [ "$1" = -L ] && [ "$3" = has-session ] && [ "$5" = =razer ] && [ ! -e "$SANDBOX/razer-up" ]; then
-      touch "$SANDBOX/razer-up"
-      return 1
-    fi
+    case "${3:-}" in
+      list-sessions) [[ "$*" != *@tmx_ssh* ]] || return 0 ;;
+      new-session) command tmux "$@"; echo '$9'; return 0 ;;
+    esac
     command tmux "$@"
   }
   printf '#!/bin/sh\ncat >/dev/null\nprintf "ssh:razer\\t\\t\\t  razer  (fleet ssh)\\t\\n"\n' > "$SANDBOX/bin/fzf"
   chmod +x "$SANDBOX/bin/fzf"
   run cmd_pick
   assert_success
-  assert_called "-L hub new-session -d -s razer -c $HOME $(printf '%q' "$SELF") ssh razer || {"
-  assert_called "-L hub set-option -t =razer @tmx_ssh razer"
+  assert_called "-L hub new-session -d -P -F #{session_id} -s razer -c $HOME $(printf '%q' "$SELF") ssh razer || {"
+  assert_called "-L hub set-option -t \$9 @tmx_ssh razer"
   assert_not_called "send-keys"
   assert_called "-L hub switch-client -t =razer"
 }
@@ -417,10 +417,9 @@ hop_ssh() {
   in_tmux
   _all_rows() { printf '%s\n' $'ssh:razer\t\t\trazer  (fleet ssh)'; }
   tmux() {
-    case "${3:-}" in
-      has-session) return 0 ;;
-      show-options) return 0 ;;
-    esac
+    if [ "${3:-}" = list-sessions ] && [[ "$*" == *@tmx_ssh* ]]; then
+      printf 'razer\t\n'; return 0
+    fi
     command tmux "$@"
   }
   printf '#!/bin/sh\ncat >/dev/null\nprintf "ssh:razer\\t\\t\\t  razer  (fleet ssh)\\t\\n"\n' > "$SANDBOX/bin/fzf"
