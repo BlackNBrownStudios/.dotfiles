@@ -278,13 +278,14 @@ pools() { jq -r 'map(.pool_shards) | join(" ")' <<<"$1"; }
   SHARD_POOL_MAX=6 SHARD_POOL_SECONDS=50 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
   assert_equal "$(runners "$output")" "hosted hosted pool pool pool pool pool"
   [[ $stderr == *"unit: 4 pool shards to keep each at most 50s of 400s predicted, 2 hosted at 2x"* ]] || fail "stderr: $stderr"
-  # Every file heavier than the budget: the tier runs all hosted and grows no pool shard.
+  # Every unit file heavier than the budget: unit runs all hosted and grows no pool shard, and the
+  # pool seat it cannot take goes to integ (x, 10 s, is not over it).
   SHARD_SECONDS=10 SHARD_POOL_SECONDS=10 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=1
-  assert_equal "$(runners "$output")" "hosted hosted hosted hosted"
+  assert_equal "$(runners "$output")" "hosted hosted hosted pool"
   [[ $stderr == *"unit: keeps 3 of its 3 shards hosted"* ]] || fail "stderr: $stderr"
   # More such files than shards: they share the hosted shards, and the log says so.
   SHARD_SECONDS=10 SHARD_POOL_SECONDS=10 run --separate-stderr "$SUBJECT" --matrix "$list" unit=2 integ=1
-  assert_equal "$(runners "$output")" "hosted hosted hosted"
+  assert_equal "$(runners "$output")" "hosted hosted pool"
   [[ $stderr == *"unit: keeps 2 of its 2 shards hosted, one per picked file heavier than the pool budget of 10s; its 3 such files share them"* ]] || fail "stderr: $stderr"
   # With no N (every shard pool, the hosted keep off) at 10 s it would take 40; three times the
   # max (9) is the ceiling.
@@ -300,6 +301,35 @@ pools() { jq -r 'map(.pool_shards) | join(" ")' <<<"$1"; }
     SHARD_POOL_SECONDS=$bad run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
     assert_failure 2
   done
+}
+
+@test "--matrix with a live hosted count: a pool seat a tier's heavy files hold back goes to the next tier, so it does not stay hosted with hosted full" {
+  # Runs 48212213827 and 48212092763 (2026-12-09) each read 15 hosted slots free and sent 33 shards
+  # hosted: unit's 26 heavy files took back the pool seats unit was given, and integ and editors,
+  # which had none, stayed hosted.
+  export SHARD_SECONDS=100 SHARD_HOSTED_SPEED=2 SHARD_POOL_SECONDS=100
+  for f in a b c; do fixture "unit/$f.bats" "t$f"; done
+  fixture integ/x.bats tx
+  printf '250\tunit/a.bats\n120\tunit/b.bats\n30\tunit/c.bats\n10\tinteg/x.bats\n' > "$SHARD_WEIGHTS"
+  local list="$BATS_TEST_TMPDIR/list"
+  printf 'unit/a.bats\nunit/b.bats\nunit/c.bats\ninteg/x.bats\n' > "$list"
+  # 1 slot free, 4 shards, so 3 pool seats: unit can give one (a and b keep two hosted), integ
+  # takes the next, and the third has no shard to take; 2 hosted, 1 past the free slots.
+  SHARD_HOSTED_FREE=1 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+  assert_success
+  assert_equal "$(runners "$output")" "hosted hosted pool pool"
+  assert_equal "$(pools "$output")" "1 1 1 1"
+  [[ $stderr == *"unit: keeps 2 of its 3 shards hosted, one per picked file heavier than the pool budget of 100s"* ]] || fail "stderr: $stderr"
+  [[ $stderr == *"hosted has 1 slots free; this pick has 4 shards, 2 hosted (1 past the free slots) and 2 on the pool"* ]] || fail "stderr: $stderr"
+  # Negative control: with 2 free the pool seats are 2, unit gives one and integ the other, and
+  # nothing is past the free slots.
+  SHARD_HOSTED_FREE=2 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+  assert_equal "$(runners "$output")" "hosted hosted pool pool"
+  [[ $stderr == *"this pick has 4 shards, 2 hosted and 2 on the pool"* ]] || fail "stderr: $stderr"
+  # Room for all: no seat is wanted, so no tier says it keeps a shard.
+  SHARD_HOSTED_FREE=9 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+  assert_equal "$(runners "$output")" "hosted hosted hosted hosted"
+  [[ $stderr != *"keeps"* ]] || fail "stderr: $stderr"
 }
 
 @test "a pool shard over SHARD_POOL_SECONDS names its heaviest file; a hosted one or one under it says nothing more" {

@@ -28,7 +28,7 @@ acct() {
   done
   jq -c '([.[] | select(.room.ok)] | first | .name) as $p
     | ([.[] | select(.state != "unread")] | first) as $c
-    | {pick: $p, accounts: .,
+    | {fleet: {spare: 100}, pick: $p, accounts: .,
        why: (if $p then null elif any(.[]; .state == "unread") then "no account has room and one cannot be read"
              elif $c == null then "no account has room under its weekly pace and after its live sessions"
              else "no account has room; \($c.name) is the closest, \($c.room.why)" end)}' <<<"$rows" > "$NOTES_FIXTURE/acct.json"
@@ -52,7 +52,8 @@ fi
 [ "$1 ${2:-}" = "room --json" ] || exit 0
 n=$(cat "$NOTES_FIXTURE/room.n" 2>/dev/null || echo 0); echo $((n + 1)) > "$NOTES_FIXTURE/room.n"
 f="$NOTES_FIXTURE/acct.json"; [ ! -e "$NOTES_FIXTURE/acct.$n.json" ] || f="$NOTES_FIXTURE/acct.$n.json"
-jq -c --slurpfile s <(cat "$NOTES_FIXTURE/sources.json" 2>/dev/null || echo "[]") ".sources = \$s[0]" "$f"
+jq -c --slurpfile s <(cat "$NOTES_FIXTURE/sources.json" 2>/dev/null || echo "[]") ".sources = \$s[0]" "$f" |
+  if [ -n "${ACCT_FLEET_CAP:-}" ]; then . "$REPO_ROOT/.local/lib/fleet-live.sh"; l=$(fleet_live_count "$FLEET_STATE_FILE"); [ -z "$l" ] || jq -c --argjson c "$ACCT_FLEET_CAP" --argjson l "$l" ".fleet.spare = (\$c - \$l)"; else cat; fi  # bounded: a cap and a session count
 # room.rc: the exit the real one gives with its answer whole (1: no account to pick).
 [ ! -e "$NOTES_FIXTURE/room.rc" ] || exit "$(cat "$NOTES_FIXTURE/room.rc")"'
 }
@@ -97,7 +98,7 @@ setup() {
   export DISPATCH_PROFILES=bnb
   # The tuning these cases are written against: the code defaults of the keys the agentctl conf sets
   # hold every start ("a key the conf sets gets a neutral default"), and the sandbox has no conf.
-  export DISPATCH_TARGET_PRESENT=50 DISPATCH_TARGET_AWAY=25 DISPATCH_MAX_LOAD=0.7 DISPATCH_LOW_WATER=3
+  export ACCT_FLEET_CAP=25 DISPATCH_MAX_LOAD=0.7 DISPATCH_LOW_WATER=3
   export DISPATCH_PROJECT_MAP="$SANDBOX/map.json"
   export DISPATCH_POLICY="$SANDBOX/policy.md"
   export DISPATCH_WORKERS="$SANDBOX/workers.json"
@@ -646,7 +647,7 @@ outcome() { cat "$HOME/.local/state/agentctl/fleet-dispatch/last-outcome" 2>/dev
 # 5 of 6 run units held by two heavy and one light live session, as the tests around it do.
 five_of_six_units() {
   project game beta "$SANDBOX/repos/game"
-  export DISPATCH_TARGET_AWAY=6
+  export ACCT_FLEET_CAP=6
   local s
   for s in h1 h2 l1; do started_item "$s" "lab:game-agent-$s" run "area-$s"; done
   sed -i '/^mode:/a weight: heavy' "$AGENT_QUEUE_DIR"/running/*-h1.md "$AGENT_QUEUE_DIR"/running/*-h2.md

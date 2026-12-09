@@ -5,7 +5,7 @@
 //! written); EX_DATAERR one item in two active files; EX_USAGE a call the op does not know;
 //! EX_IOERR a write that failed. A wrapper reads any exit but 1 and EX_TEMPFAIL as fatal.
 
-use super::{admission, asks, gateops, hold, lock, miss, owners, store, tags};
+use super::{admission, admitops, asks, gateops, hold, lock, miss, owners, store, tags};
 use crate::call::Call;
 use crate::clock;
 use std::fs::File;
@@ -38,10 +38,17 @@ const COMMON: [&str; 6] = [
 ];
 
 /// A whole number written as digits alone, as `^[0-9]+$` reads one.
-fn whole(s: &str) -> Option<u64> {
+pub(crate) fn whole(s: &str) -> Option<u64> {
     (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
         .then(|| s.parse().ok())
         .flatten()
+}
+
+/// Refuse a flag the op does not read: the common ones, the hold world and its own.
+pub(crate) fn only_world(c: &Call, own: &[&str]) -> Result<(), String> {
+    let mut all: Vec<&str> = HOLD_WORLD.to_vec();
+    all.extend(own);
+    c.only(&all)
 }
 
 impl Call {
@@ -610,13 +617,15 @@ pub fn run(args: &[String]) -> i32 {
         EX_USAGE
     };
     let res = Call::parse(args, &SWITCHES).and_then(|c| {
+        // An op module checks its own flags.
+        if let Some(r) = gateops::op(&c).or_else(|| admitops::op(&c)) {
+            return r;
+        }
         // lock-miss is a user's verb: it says its own usage.
-        if c.op != "lock-miss" && !gateops::handles(&c.op) {
+        if c.op != "lock-miss" {
             c.only(own_flags(&c.op))?;
         }
-        gate_op(&c)
-            .or_else(|| gateops::op(&c))
-            .unwrap_or_else(|| queue_op(&c))
+        gate_op(&c).unwrap_or_else(|| queue_op(&c))
     });
     res.unwrap_or_else(|e| {
         eprintln!("agent-queue: {e}");

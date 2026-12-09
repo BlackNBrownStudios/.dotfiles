@@ -108,18 +108,19 @@ holder_takes() {
   [ -z "${HOLDER_FREE:-}" ] || [ "$2" -le "$HOLDER_FREE" ] || [ -z "$(host_agent "$1")" ]
 }
 
-# pace_target -- TARGET is the live Claude sessions the fleet fills to now, TARGET_WHEN which cap:
-# the live count plus what the Claude accounts' spend has spare at their weekly pace (claude-acct's
-# fleet.spare, from ACCT_ROWS when the caller already read it: the working Opus sessions more that
-# keeps holds on top of the measured burn), at most DISPATCH_TARGET_PRESENT while the human is here
-# and DISPATCH_TARGET_AWAY while away, and never under DISPATCH_RUN_FLOOR (the floor wins over the
-# cap). It reads spend, not a session count: the session carry (fleet.carries, 19) held against every
+# pace_target -- TARGET is the live Claude sessions the fleet fills to now: the live count plus what
+# the Claude accounts' spend has spare at their weekly pace (claude-acct's fleet.spare, from ACCT_ROWS
+# when the caller already read it: the working Opus sessions more that keeps holds on top of the
+# measured burn), and never under DISPATCH_RUN_FLOOR (the floor wins over the spare). There is no fixed
+# cap: load, run units, account room, the reserve and 5h window, project share and the GitHub budget
+# bound a start (the human, 2026-12-08: "it should be on high at all times and other caps should be
+# there"). It reads spend, not a session count: the session carry (fleet.carries, 19) held against every
 # live session, idle and waiting ones too, read full while the accounts spent 0.7/h of 1.6/h, and a
 # Sonnet or Haiku session burns less, so it leaves more spare (2026-11-18, ar-3230). Each start is
-# counted as one more Opus session, so the cheap guess never overspends. Present and away share the
-# spare: a fixed present 30 ran 34 Claude sessions while the accounts carried 19 and codex, go and
-# ocfree sat idle (2026-11-18). A pass reads its own (each start reads room again, so it shares
-# none). An unread spare is the cap: room still refuses an account past its line. The target is
+# counted as one more Opus session, so the cheap guess never overspends. A fixed 30 ran 34 Claude
+# sessions while the accounts carried 19 and codex, go and ocfree sat idle (2026-11-18). A pass reads
+# its own (each start reads room again, so it shares none). An unread spare holds the live count:
+# starts wait, as room refuses every account it cannot read. The target is
 # Claude's budget only: an item routed to another source is held by that
 # source's room, not by it (other_source_start). TOTAL_LIVE is every
 # Claude session in the fleet state document (a codex or opencode run is not one: its row's account
@@ -127,16 +128,14 @@ holder_takes() {
 # and are never refused), but parked ones, finished ones (its vocab.finished, which the close
 # verdict winds down), the shepherd pass, which its own .counts leaves out too, and ones waiting their
 # landing turn (open_job queue): they spend no tokens and no CPU while a train ahead of them gates, and
-# on 2026-11-14 22 of them held the present target of 30 while 618 items waited. A NEEDS session
+# on 2026-11-14 22 of them held the pace target of 30 while 618 items waited. A NEEDS session
 # waiting on the human is not counted either, so sessions that cannot move never fill the target
 # (NEEDS_LIVE is how many: headroom `needs`); one carrying on past its own ask is busy and still
 # counts (ar-3811, human 2026-11-20). WORKING_LIVE is how many of TOTAL_LIVE are busy (WORKING, or
 # NEEDS carrying on: headroom `working`), IDLE_LIVE one "<target> <bucket>: <reason>" line for each of
-# the rest (cmd_idle_cap). TARGET_BY says what set TARGET: cap (present or away), spare or floor. It is empty when
+# the rest (cmd_idle_cap). TARGET_BY says what set TARGET: spare, floor, or unread. It is empty when
 # the document is missing or older than state_stale_secs, and an unknown count holds every start.
 pace_target() {
-  if human_here; then TARGET=$DISPATCH_TARGET_PRESENT TARGET_WHEN=present
-  else TARGET=$DISPATCH_TARGET_AWAY TARGET_WHEN=away; fi
   local spare live
   spare=$(jq -r '.fleet.spare // empty' <<<"$(acct_rows)" 2>/dev/null)
   live=$(jq -c --argjson now "$(date +%s)" --argjson fresh "$(state_stale_secs)" \
@@ -148,10 +147,11 @@ pace_target() {
   WORKING_LIVE=$(jq -r '.working // empty' <<<"$live" 2>/dev/null)
   IDLE_LIVE=$(jq -r '.idle[]? // empty' <<<"$live" 2>/dev/null)
   NEEDS_NOTE=; [ "${NEEDS_LIVE:-0}" -gt 0 ] && NEEDS_NOTE=", not counting $NEEDS_LIVE waiting on the human"
-  TARGET_BY=cap
   if [[ "$spare" =~ ^-?[0-9]+$ && "$TOTAL_LIVE" =~ ^[0-9]+$ ]]; then
-    spare=$(( TOTAL_LIVE + spare )); [ "$spare" -ge 0 ] || spare=0
-    [ "$spare" -ge "$TARGET" ] || TARGET=$spare TARGET_BY=spare
+    TARGET=$(( TOTAL_LIVE + spare )); [ "$TARGET" -ge 0 ] || TARGET=0; TARGET_BY=spare
+  else
+    TARGET=0 TARGET_BY=unread; [[ "$TOTAL_LIVE" =~ ^[0-9]+$ ]] && TARGET=$TOTAL_LIVE
+    [ -z "$TOTAL_LIVE" ] || NEEDS_NOTE="$NEEDS_NOTE, held: account usage unreadable, so no spare"
   fi
   # A floor at or over the target holds it: a session's close cannot lower it (TARGET_BY floor).
   if [ "${DISPATCH_RUN_FLOOR:-0}" -gt 0 ] && [ "$TARGET" -le "$DISPATCH_RUN_FLOOR" ]; then TARGET=$DISPATCH_RUN_FLOOR TARGET_BY=floor; fi

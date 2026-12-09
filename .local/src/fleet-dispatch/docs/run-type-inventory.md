@@ -163,8 +163,8 @@ These files read a run type too. Their rows are checked for existence only, so a
 | `.local/src/agent-queue/lib/add.sh` | `add_check_args` | name | --from names canary and trainee as origins | item_match | keep |
 | `.local/src/agent-queue/lib/add.sh` | `add_story` | name | a canary or trainee item needs no story | item_match | keep |
 | `.local/src/agent-queue/lib/add.sh` | `cmd_add` | default | an item's agent defaults to claude | default | keep |
-| `.local/src/agent-queue/lib/admission.sh` | `add_board_hold` | branch | a canary or trainee item waits on no gate | item_match | keep |
-| `.local/src/agent-queue/lib/admission.sh` | `row_guard` | branch | --row refuses a canary or trainee origin | item_match | keep |
+| `.local/src/agent-queue/lib/holds.sh` | `add_board_hold` | branch | a canary or trainee item waits on no gate (the branch is `src/queue/admit.rs` board_hold) | item_match | keep |
+| `.local/src/agent-queue/lib/holds.sh` | `row_guard` | branch | --row refuses a canary or trainee origin (the branch is `src/queue/admit.rs` row_guard) | item_match | keep |
 | `.local/src/agent-queue/lib/move.sh` | `cmd_claim` | branch | a claim by a claude item records its account, another harness's does not | default | keep |
 | `.local/src/agent-queue/lib/move.sh` | `lane_outcome` | branch | a failed canary with no end is unrated: canary-close gives its verdict | judged_by | ar-3981 |
 | `.local/src/agent-run/agentctl-run` | `(top)` | branch | a call context outside claude needs a role | - | keep |
