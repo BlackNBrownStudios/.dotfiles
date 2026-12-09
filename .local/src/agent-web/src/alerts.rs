@@ -9,7 +9,9 @@
 //! them with the watches, holds and the pages ledger (`alerts::read`, file reads and the join, most
 //! of a request) is kept while the reds read and the infra answer under it are the same ones, until
 //! a watch changes state or a ledger it reads moves (`READ_KINDS`), and until this server writes a
-//! hold or runs a watch control (`written`). The body each view asks for is kept on that read
+//! hold or runs a watch control (`written`). The Overview's Alerts card waits a quarter second on
+//! that read and draws the newest one that landed (`latest`) while a newer key reads, so it never
+//! says reading at a refresh. The body each view asks for is kept on that read
 //! (`cache::ViewCache`). `agent-notify pending`, the pages ntfy has not taken, which History lists
 //! beside its Resend button (`action_table`'s `flush`), is kept until agent-notify writes its
 //! ledger (the `actions` event) or the Resend runs (`pending_written`).
@@ -215,6 +217,9 @@ pub struct Cache {
     writes: AtomicU64,
     pending: EventCache<PendingRead, PENDING_SECS>,
     shown: ViewCache<String, KEPT_VIEW_SECS, ShownKey>,
+    /// The newest joined read that landed, whatever key it was read for: a bounded reader (the
+    /// Overview's Alerts card) draws it while a read for a newer key runs (`latest`).
+    latest: std::sync::Mutex<Option<Arc<Alerts>>>,
 }
 
 impl Cache {
@@ -227,7 +232,17 @@ impl Cache {
             writes: AtomicU64::new(0),
             pending,
             shown: ViewCache::new("alerts-view"),
+            latest: std::sync::Mutex::new(None),
         }
+    }
+
+    /// The newest joined read that landed, or None before the first. Every refresh of the reds
+    /// read or the infra answer is a new key and a cold `read` (the file reads and the join, a
+    /// second or more under load), so a reader that waits only a quarter second would say
+    /// reading at each one; this is the answer a kept read gives meanwhile, and the page reads
+    /// again when the new one lands (`cache::ready`).
+    pub(crate) fn latest(&self) -> Option<Arc<Alerts>> {
+        self.latest.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// The joined read, or why it panicked. A failed fixes read is shown and not kept.
@@ -242,7 +257,9 @@ impl Cache {
             let fixes = rows.and_then(|r| (*r).clone()).map(reds::split);
             alerts::read(&answer.0, fixes, chrono::Utc::now().timestamp())
         };
-        self.joined.get(key, read).await
+        let a = self.joined.get(key, read).await?;
+        *self.latest.lock().unwrap_or_else(|e| e.into_inner()) = Some(a.clone());
+        Ok(a)
     }
 
     /// `fleet-bench reds`, as its cache keeps it.

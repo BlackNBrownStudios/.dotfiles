@@ -182,6 +182,12 @@ fn flat<T>(r: Option<Result<Result<T, String>, String>>) -> Option<Result<T, Str
     r.map(|r| r.and_then(|v| v))
 }
 
+/// A source that did not answer within the wait, answered by the last read that landed, if any.
+/// A source that answered, an error included, is its own.
+fn or_last<T>(src: Src<Result<T, String>>, last: Option<T>) -> Src<Result<T, String>> {
+    src.or_else(|| last.map(|v| Ok(Ok(v))))
+}
+
 /// A source as the grid takes it: None before it lands.
 fn held<T>(r: &Option<Result<T, String>>) -> cards::Got<'_, T> {
     r.as_ref().map(|r| r.as_ref().map_err(String::as_str))
@@ -430,6 +436,8 @@ async fn sources(s: &Shared, wait: Option<Duration>) -> Sources {
         flow_and_trader(at(s), wait),
     );
     let (feed, parts) = (flat(feed), flat(parts));
+    // The alerts join goes cold at every refresh of what it joins: the last one answers meanwhile.
+    let alerts = or_last(alerts, s.alerts.latest());
     // The day-log read keeps its last parse until the record changes (`phone::merged_today`).
     let items = queue.as_ref().and_then(|q| q.as_ref().ok()).cloned();
     let stamps = off(|| {
@@ -659,6 +667,26 @@ mod tests {
         };
         assert_eq!(source(None, "costs", slow).await, Some(Ok(7)));
         assert!(home_cards(None).iter().all(|c| c.unit == "reading"));
+    }
+
+    #[test]
+    fn a_cold_alerts_join_draws_the_last_read_and_only_a_cold_one() {
+        type A = Arc<hub_core::alerts::Alerts>;
+        let last = || Some(A::default());
+        let unit = |src: Src<Result<A, String>>| {
+            let src = flat(src);
+            let all = cards::grid(&cards::Reads {
+                alerts: kept(&src),
+                ..Default::default()
+            });
+            all.into_iter().find(|c| c.tab == "alerts").unwrap().unit
+        };
+        assert_eq!(unit(or_last(None, None)), "reading", "no read yet says so");
+        assert_ne!(unit(or_last(None, last())), "reading", "the last read draws");
+        // Negative control: a read that answered is drawn as it is, the last one never covers a failure.
+        let failed = || Some(Ok(Err("fleet-bench reds: timed out".to_string())));
+        let got = or_last(failed(), last());
+        assert!(matches!(got, Some(Ok(Err(_)))), "a failed read stays failed");
     }
 
     #[test]
