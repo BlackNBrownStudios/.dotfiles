@@ -62,6 +62,10 @@ load 'common'
   run "$AQ" set re --file "$AGENT_QUEUE_DIR/done/nope/x-re.md" end_reason=limit
   assert_failure
   assert_output --partial 'no such item file'
+  run "$AQ" set re --file "$old" pr=o/r#1   # its claim check reads the slug's own item, not this run
+  assert_failure
+  assert_output --partial 'reads the slug'"'"'s own item'
+  [ -z "$(field "$old" pr)" ]
   [ -z "$(field "$(done_item other)" end_reason)" ]
 }
 

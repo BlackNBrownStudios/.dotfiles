@@ -274,10 +274,10 @@ cmd_run_log() {
 # is gone (a Claude transcript on another machine, for an item that recorded no host:), or that says nothing,
 # leaves the item as it is. An item of a run type fleet-bench judges is left out: its
 # failure is the oracle's verdict. Each end is written to the item's own file (`agent-queue set --file`), so an
-# older run of a reused slug takes its own end, never the later run's (ar-8502). Prints one line per item it wrote
-# and the count.
+# older run of a reused slug takes its own end, never the later run's (ar-8502). Prints one line per item it wrote,
+# the count, and how many the queue refused to write.
 cmd_backfill_end() {
-  local days=${1:-30} it slug why mode file n=0
+  local days=${1:-30} it slug why mode file n=0 refused=0
   [[ "$days" =~ ^[0-9]+$ ]] || { say "backfill-end: days is a number, not $days"; return 2; }
   run_types_ok || return 1   # once here, so the readers in the loop's subshells inherit the check
   while IFS= read -r it; do
@@ -287,10 +287,11 @@ cmd_backfill_end() {
     why=$(item_end "$it") || true
     [ -n "$why" ] || continue
     file=$(jq -r '.file // ""' <<<"$it")
-    agent-queue set "$slug" --file "$file" "end_reason=$why" >/dev/null || continue
+    agent-queue set "$slug" --file "$file" "end_reason=$why" >/dev/null || { refused=$((refused + 1)); continue; }
     echo "$slug end_reason=$why"; n=$((n + 1))
   done < <(agent-queue list --json --state done --since "${days}d" | jq -c 'select(.status == "failed" and ((.end_reason // "") == ""))')
   echo "backfill-end: $n item(s) of the last ${days}d given an end_reason"
+  [ "$refused" -eq 0 ] || echo "backfill-end: $refused item(s) left as they are: agent-queue set --file refused them (its error is above)"
 }
 
 # rollup_causes <since> <stamps json> -> the trainee rejects in LANE_RUNS since <since>. A reject is a lane
