@@ -961,7 +961,7 @@ move_winner() {
   if [ "$hp" = "$bp" ]; then echo "merge $ref $rp HEAD $hp $bp"
   elif [ "$rp" = "$bp" ]; then echo "merge HEAD $hp $ref $rp $bp"
   else
-    # Both moves go forward from the base; a requeue (back from running, waiting or review) is a decision.
+    # Both moves go forward from the base (queued < running < review < done); a move back, or any waiting copy, is a decision.
     rh=$(state_rank "$hp") && rr=$(state_rank "$rp") && rb=$(state_rank "$bp") || return 1
     [ "$rh" != "$rr" ] && [ "$rb" -lt "$rh" ] && [ "$rb" -lt "$rr" ] || return 1
     if [ "$rh" -gt "$rr" ]; then echo "whole HEAD $hp $ref $rp $bp"; else echo "whole $ref $rp HEAD $hp $bp"; fi

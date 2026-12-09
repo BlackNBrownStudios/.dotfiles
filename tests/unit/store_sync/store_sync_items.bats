@@ -711,6 +711,19 @@ EOF
     run show "$ORIGIN" "queue/review/v$1$2.md"
     assert_line 'pr: o#5'
   done
+  # Review against a close from a queued base: the close wins whole.
+  ITEM=t
+  peer e; queue_item e; peer f
+  move_item e review 'pr: o#6'
+  mkdir -p "$SANDBOX/f/queue/done/2026-12-09"
+  printf -- '---\nslug: t\nstatus: ok\n---\ntask\n' > "$SANDBOX/f/queue/done/2026-12-09/t.md"
+  rm "$SANDBOX/f/queue/queued/t.md"
+  on e --now >/dev/null
+  run on f --now
+  assert_success
+  run git -C "$ORIGIN" ls-tree -r --name-only master -- queue
+  assert_line "queue/done/2026-12-09/t.md"
+  refute_line "queue/review/t.md"
   # Negative control: a waiting copy against a running one has no order, and still conflicts.
   ITEM=u
   peer p; queue_item p; peer q
