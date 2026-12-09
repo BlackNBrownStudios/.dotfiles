@@ -626,6 +626,7 @@ stage_row_real() {
 @test "a project's docs key moves the doc helpers off its code folder: repo root, on origin and in the working tree" {
   origin_repo
   # The docs sit at the repo root, the game folder holds none: the shape of a playground game.
+  git -C "$REPO" rm -rq Assets/Games/Shooter/docs
   mkdir -p "$REPO/docs"
   printf '# x\n## Rollback\n' > "$REPO/docs/x.md"
   git -C "$REPO" add docs && git -C "$REPO" -c user.name=t -c user.email=t@t commit -qm rootdocs
