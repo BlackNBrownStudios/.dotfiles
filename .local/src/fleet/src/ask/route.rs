@@ -318,7 +318,7 @@ pub fn board_of(ask: &Ask) -> String {
 fn open_action_hold(env: &Env, q: &str, board: &str) -> Option<String> {
     let mut w = sys::words(env.ctx.s("AGENT_ASK_HOLD_CMD"));
     w.extend(["list", "--kind", "resource"]);
-    let r = sys::run(&w, &quiet());
+    let r = sys::run(&w, &Opt::quiet());
     if !r.ok() {
         return None;
     }
