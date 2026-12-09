@@ -185,16 +185,12 @@ case "$1" in log) echo run-9 ;; classify)
   route_ready
   srcs codex:ok:5
   worker '0.5 16 1 50' true '[]' '[]' 'claude srt'
-  # The first pass has no verdict to place by: the worker takes it, route refuses codex there, and the verdict is cached.
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'codex: placed on razer-laptop, which does not run it'
-  refute_output --partial 'started queue item fix-menu'
-  [ -n "$(qitem queued fix-menu)" ] || fail "the item left the queue: $output"
-  # The next pass places it by that verdict's route, codex, which runs here and not on the worker.
+  # The first pick has no verdict to place by: the worker takes it, route refuses codex there and caches the verdict.
+  # The pass's next pick places it by that verdict's route, codex, which runs here and not on the worker.
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
+  assert_output --partial 'codex: placed on razer-laptop, which does not run it'
   assert_output --partial 'started queue item fix-menu on codex (sol), routed by model-lane while no account has room'
-  refute_output --partial 'placed on razer-laptop'
   assert_not_called 'wt new --host'
   assert_called 'agent-codex run -m gpt-6.1-sol'
 }
