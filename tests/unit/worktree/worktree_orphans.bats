@@ -190,6 +190,35 @@ archived_bundle() { # <branch> -> archives repo-agent-1 holding one local commit
   [ -z "$(ls "$SANDBOX"/archive/repo/ 2>/dev/null)" ]
 }
 
+@test "archive keeps a tree whose history shares no commit with any remote" {
+  make_repo
+  export WT_ARCHIVE_DIR="$SANDBOX/archive"
+  printf '{"paths":{"%s":"repo"}}\n' "$MAIN" > "$WT_PROJECT_MAP"
+  local wt="$WT_ROOT/repo-agent-1"
+  git -C "$MAIN" worktree add --quiet --no-track "$wt" -b foreign origin/main
+  git -C "$wt" checkout --quiet --orphan rooted
+  git -C "$wt" commit --quiet -m "another repo's root"
+  run cmd_archive "$wt"
+  assert_failure 1
+  assert_output --partial "shares no history with any remote"
+  [ -d "$wt" ]
+  [ -z "$(ls "$SANDBOX"/archive/repo/ 2>/dev/null)" ]
+}
+
+@test "archive of a repo with no remote ref bundles its whole history" {
+  make_repo
+  git -C "$MAIN" for-each-ref --format='delete %(refname)' refs/remotes/ | git -C "$MAIN" update-ref --stdin
+  export WT_ARCHIVE_DIR="$SANDBOX/archive"
+  printf '{"paths":{"%s":"repo"}}\n' "$MAIN" > "$WT_PROJECT_MAP"
+  local wt="$WT_ROOT/repo-agent-1"
+  git -C "$MAIN" worktree add --quiet --no-track "$wt" -b local main
+  printf 'work\n' > "$wt/file.txt"
+  git -C "$wt" commit --quiet -am work
+  run cmd_archive "$wt"
+  assert_success
+  [ -n "$(ls "$SANDBOX"/archive/repo/repo-agent-1@*.bundle)" ]
+}
+
 @test "gc ends an orphan daemon and reaps the tree it pinned" {
   orphan_tree
   run cmd_gc
