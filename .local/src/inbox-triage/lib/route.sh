@@ -37,7 +37,7 @@ file_routed() {
   # `GATE_MARK`, pinned by its test; the gate runs first): the gate's refusal is kept as an
   # improvement, the cap's holds a critical line. No cap check runs before notes, so a line on a full
   # board still meets the gate (the human, 2026-12-08: a non-critical line never waits in the inbox).
-  if [ "$new" -gt 0 ] && [[ "$FILE_GATE_WHY" != *"takes a session's row only as an evidenced fault"* ]]; then
+  if [ "$new" -gt 0 ] && [[ "${FILE_GATE_WHY:-}" != *"takes a session's row only as an evidenced fault"* ]]; then
     say "$p: held, the board's daily cap is reached (intake.daily_cap): $raw"
     hold "$src" "$text" "cap $p: no room today for $new new agent rows past the gate (intake.daily_cap)"; return 2
   fi
