@@ -10,9 +10,9 @@
 # as the lines below do (the other side's tick of it is lost). The other lines merge as
 # merge-lesson's do: a line the other side removed goes, a line it added follows this side's with the
 # blank line before it, and a line both sides added alike prints once. Exits 1 on an unclosed hunk; a
-# CRLF file's lines pair and close a hunk with their CR, which the output keeps. `-v nophase=1` pairs no
-# phase lines: the `board` driver (cmd_merge_board) settles its hunks by the line rule alone, so a line one
-# host consumed from the outbox stays gone (ar-8531).
+# CRLF file's lines pair and close a hunk with their CR, which the output keeps. `-v board=1`, the `board`
+# driver's (cmd_merge_board): no phase pairing, and a row's indented lines go with a row line one side
+# removed, so an outbox line one host consumed stays gone and an archived row leaves no note behind (ar-8531).
 function live(l) { return l ~ /[^[:space:]]/ }
 function box(l) { return match(l, /^[[:space:]]*[-*+] \[[ xX-]\]/) ? substr(l, RLENGTH - 1, 1) : "" }
 function rank(l, b) { b = box(l); return b == " " ? 0 : b == "-" ? 1 : 2 }
@@ -25,6 +25,13 @@ function same(a, b,   t) {
   return a != "" && index(b, a) == 1 && substr(b, length(a) + 1, 1) !~ /[A-Za-z0-9]/
 }
 function out(l) { print l; prev = l }
+# orphan <line> <removed>: in board mode, whether the line is an indented line of a row line this hunk removed.
+function orphan(l, removed) {
+  if (!board) return 0
+  if (l ~ /^[ \t]/ && live(l)) return dead
+  dead = live(l) && removed
+  return 0
+}
 function head(l) { return match(l, /^[[:space:]]*[-*+] \[[ xX-]\][[:space:]]*/) ? substr(l, 1, RLENGTH) : "" }
 function better(a, b, c,   w, l) {
   if (rank(a) == rank(b)) {
@@ -40,7 +47,7 @@ function settle(   i, j, k, m, nop, nbp, ntp, op, bp, tp, pair, pb, used, cb, co
   for (i = 1; i <= no; i++) if (box(o[i]) != "") op[++nop] = i
   for (i = 1; i <= nb; i++) if (box(b[i]) != "") bp[++nbp] = i
   for (i = 1; i <= nt; i++) if (box(t[i]) != "") tp[++ntp] = i
-  for (k = 1; !nophase && k <= nbp; k++) {
+  for (k = 1; !board && k <= nbp; k++) {
     i = j = 0
     for (m = 1; m <= nop && !i; m++) if (!(op[m] in pair) && same(b[bp[k]], o[op[m]])) i = op[m]
     for (m = 1; m <= ntp && !j; m++) if (!(tp[m] in used) && same(b[bp[k]], t[tp[m]])) j = tp[m]
@@ -51,13 +58,16 @@ function settle(   i, j, k, m, nop, nbp, ntp, op, bp, tp, pair, pb, used, cb, co
   for (i = 1; i <= nt; i++) if (live(t[i]) && !(i in used)) ct[t[i]]++
   for (k in cb) { m = cb[k] - ct[k]; if (m > co[k]) m = co[k]; if (m > 0) del[k] = m }
   for (k in ct) { m = cb[k] > co[k] ? cb[k] : co[k]; if (ct[k] > m) add[k] = ct[k] - m }
+  dead = 0
   for (i = 1; i <= no; i++) {
     if (i in pair) { out(better(o[i], t[pair[i]], b[pb[i]])); continue }
-    if (live(o[i]) && del[o[i]] > 0) { del[o[i]]--; continue }
+    m = live(o[i]) && del[o[i]] > 0
+    if (orphan(o[i], m) || m) { if (m) del[o[i]]--; continue }
     out(o[i])
   }
+  dead = 0
   for (i = 1; i <= nt; i++)
-    if (!(i in used) && live(t[i]) && add[t[i]] > 0) {
+    if (!orphan(t[i], cb[t[i]] > co[t[i]]) && !(i in used) && live(t[i]) && add[t[i]] > 0) {
       add[t[i]]--
       if (live(prev) && (t[i] ~ /^#/ || (i > 1 && !live(t[i - 1])))) out("")
       out(t[i])

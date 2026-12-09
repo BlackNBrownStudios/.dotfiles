@@ -192,6 +192,26 @@ consume_vs_append() {
   assert_line --partial "<!-- id:ar-6818 -->"
 }
 
+@test "a row one host archived takes its note along when the other host edited the note, either way round (ar-8531)" {
+  local m o
+  for m in a b; do
+    [ "$m" = a ] && o=b || o=a
+    sed -i '/<!-- id:ar-6818 -->/,/^  its note/d' "$SANDBOX/$m/$BOARD"
+    sed -i 's/^  its note$/  its note, edited/' "$SANDBOX/$o/$BOARD"
+    sync_on "$m" >/dev/null
+    run sync_on "$o"
+    assert_success
+    run origin_file "$BOARD"
+    refute_line --partial "id:ar-6818"
+    refute_line --partial "its note"
+    assert_line --partial "<!-- id:ar-6700 -->"
+    # Put the row back for the second round, the other host archiving it.
+    sync_on "$m" >/dev/null
+    printf -- '- [ ] base row #c1 <!-- id:ar-6818 -->\n  its note\n' >> "$SANDBOX/$m/$BOARD"
+    sync_on "$m" >/dev/null && sync_on "$o" >/dev/null
+  done
+}
+
 @test "two hosts appending to a project's improvements.md keep both bullets, in the personal, an org and a job tree" {
   local f t
   for t in "$P" lab/bnb/projects/current/unity-core-playground employment/jobs/acme/projects/current/site; do
