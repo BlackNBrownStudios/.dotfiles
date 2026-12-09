@@ -11,6 +11,7 @@ Notable changes to the dotfiles and the agent runtime built on them, newest firs
 
 ### Changed
 
+- `schedules-sync`, `hub`, `agent-web`: a GitHub job cancelled or skipped before a runner took it (no runner, no step) prices at 0 minutes, so its queue wait no longer reads as runner-hours; dotfiles' cancelled shell-test hours on 2026-12-09 drop from 682 of 1,473 to 264 of 1,055 (ar-8357).
 - `agent-queue`: `add --plan <plan> --phase P<N>[,P<M>]` queues only the named phases, each after the phase above it, so a phase a running session splits off is an item in the same command instead of a line parked in the outbox; every `add --plan` keeps each open phase a live item holds under any slug (a promoted row, a re-queue, a hand add) and queues the rest, and the store's phase owner reads a promoted row's brief on any line of its task (ar-8003).
 - `schedules-sync`: `jobs <repo> --run ID` reads a moved GitHub repo's record archived under its old slug, once the run ledger lists the run under the new one (ar-8237).
 - `agent-web`, `hub`: a Tasks tab (work site, group Plan, `#tasks`) lists every task at every stage as one table from `GET /api/tasks`, filtered by the shared query (`stage:running project:dotfiles`), each opened row showing the actions `flow.json` allows at its stage; `hub tab tasks` opens Projects' Board (ar-8178).
