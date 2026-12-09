@@ -46,7 +46,9 @@
 #                                   with $SHARD_POOL_SECONDS (B) set, a tier with pool shards gets
 #                                   more of them until each carries at most B of its load at
 #                                   speed 1, up to three times its <max> and never past the pool
-#                                   shards a full pick holds (N, or the <max>es summed if fewer);
+#                                   shards a full pick holds (N, or the <max>es summed if fewer),
+#                                   and with the split on, a tier the pool cannot grow to B gets
+#                                   hosted shards for the rest (one per $SHARD_HOSTED_SPEED x B of load);
 #                                   with B and the split on (H or N set), a tier keeps one hosted
 #                                   shard for each of its picked files that weighs more than B, a
 #                                   pool seat it cannot take going to the next tier, and the split
@@ -376,10 +378,10 @@ matrix() {
   # hour after, against 8% before (ar-7879). A tier the table cannot size (total 0) keeps its count.
   # The growth stays inside N: N is the ceiling on a run's pool pods, and #4896's first runs put 80
   # pool shards on the 88-pod arc-repo-room quota and fired CiSmallJobQueuedTooLong (ar-6373), so a
-  # pick never holds more pool shards than a full one would (min of N and the <max>es summed): a
-  # full pick gets no more, and its over-budget shards say so below.
+  # pick never holds more pool shards than a full one would (min of N and the <max>es summed): the
+  # load that growth cannot place goes to more hosted shards (below), not onto an over-budget pool shard.
   if [ -n "${SHARD_POOL_SECONDS-}" ] && [ -z "${SHARD_FORK-}" ]; then
-    local speed=${SHARD_HOSTED_SPEED:-1} want need cap left=-1
+    local speed=${SHARD_HOSTED_SPEED:-1} want need cap extra left=-1
     if ! [[ $speed =~ ^[0-9]+(\.[0-9]+)?$ ]] || ! awk -v v="$speed" 'BEGIN { exit !(v > 0) }'; then
       die "SHARD_HOSTED_SPEED '$speed' is not a number above 0"
     fi
@@ -398,7 +400,19 @@ matrix() {
       if ((need == want)); then
         echo "shard.sh: ${tiers[t]}: $need pool shards to keep each at most ${SHARD_POOL_SECONDS}s of ${totals[t]}s predicted, $((ns[t] - ks[t])) hosted at ${speed}x" >&2
       else
-        echo "shard.sh: ${tiers[t]}: $need pool shards, where $want would keep each at most ${SHARD_POOL_SECONDS}s of ${totals[t]}s predicted, $((ns[t] - ks[t])) hosted at ${speed}x; a full pick's pool seats or three times the max hold it there" >&2
+        # The pool cannot grow to the budget: hosted shards take the load it cannot carry, however
+        # many that takes, only with the runner split on (as the floor above). Why: a main run
+        # with hosted full gave integ its 7 pool shards at 452 s predicted each, 13 wanted, and
+        # three were cut at 576-581 s (run 48252293052, 2026-12-09); a pool shard ran 1.1 times
+        # its predicted seconds there (tail 2.5), a hosted one 0.3, and a hosted shard queued past
+        # the free slots waits outside the guard.
+        extra=0
+        if [ -z "${SHARD_FORK-}" ] && [ -n "${SHARD_HOSTED_FREE-}${SHARD_POOL_MAX-}" ]; then
+          extra=$(awk -v T="${totals[t]}" -v B="$SHARD_POOL_SECONDS" -v k="$need" -v h="$((ns[t] - ks[t]))" -v s="$speed" \
+            'BEGIN { p = (T / B - k) / s; n = int(p); if (n < p) n++; print (n > h ? n - h : 0) }')
+          run=$((run + extra)) ns[t]=$((ns[t] + extra))
+        fi
+        echo "shard.sh: ${tiers[t]}: $need pool shards, where $want would keep each at most ${SHARD_POOL_SECONDS}s of ${totals[t]}s predicted, $((ns[t] - ks[t])) hosted at ${speed}x; a full pick's pool seats or three times the max hold it there$( ((extra == 0)) || echo "; $extra more hosted shards take the rest")" >&2
       fi
     done
   fi
