@@ -712,8 +712,24 @@ fn a_keyed_red_at_normal_passes_the_gate_and_the_cap_still_holds_it() {
     }
     // The triage door: a line notes stamped #origin/red files.
     h.inbox_reds();
-    ok(&h.file_red("ci tripped"));
+    ok(&h.file_red("ci tripped", RED_ROW));
     assert!(h.board().contains("ci tripped"), "{}", h.board());
+}
+
+/// NEGATIVE CONTROL: the stamp is the line's, so a row triage files from a red line as something
+/// else (`--as`, here a low fault) meets the gate like any row.
+#[test]
+fn a_red_lines_row_filed_as_a_low_fault_meets_the_gate() {
+    let h = Home::new("gate-red-as");
+    h.gate();
+    h.inbox_reds();
+    let o = h.file_red(
+        "ci tripped",
+        "check(watch): ci tripped since 2026-12-08 #low #why/minor-fault #size/s",
+    );
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_ne!(o.status.code(), Some(0), "{err}");
+    assert!(!h.board().contains("ci tripped"), "{}", h.board());
 }
 
 #[test]
@@ -722,12 +738,15 @@ fn the_daily_cap_holds_a_red_like_any_row() {
     h.gate();
     fill_the_day(&h);
     h.inbox_reds();
-    let o = h.file_red("ci tripped");
+    let o = h.file_red("ci tripped", RED_ROW);
     let err = String::from_utf8_lossy(&o.stderr);
     assert_eq!(o.status.code(), Some(6), "{err}");
     assert!(err.contains("10 new agent rows"), "{err}");
     assert!(!h.board().contains("ci tripped"), "{}", h.board());
 }
+
+/// A red row as inbox-triage files it from fleet-bench's stamped line.
+const RED_ROW: &str = "check(watch): ci tripped since 2026-12-08 #normal #why/fault #size/s";
 
 impl Home {
     /// fleet-bench's red as its outbox line reaches demo's inbox, `#origin/red` stamped by notes.
@@ -739,9 +758,8 @@ impl Home {
         fs::write(self.0.join("notes/projects/current/demo/README.md"), sheet).unwrap();
     }
 
-    /// inbox-triage files demo's inbox line `pick` as a red row, as its sweep does.
-    fn file_red(&self, pick: &str) -> std::process::Output {
-        let row = "check(watch): ci tripped since 2026-12-08 #normal #why/fault #size/s";
+    /// inbox-triage files demo's inbox line `pick` as `row` ([`RED_ROW`]), as its sweep does.
+    fn file_red(&self, pick: &str, row: &str) -> std::process::Output {
         let mut c = self.cmd(&[
             "ptask", "demo", "file", pick, "--lane", "agent", "--as", row, "--detail", GOAL,
             "--detail", CHECK,

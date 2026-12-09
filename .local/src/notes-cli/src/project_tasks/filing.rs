@@ -72,11 +72,12 @@ pub(crate) fn carried_origin(text: &str) -> Option<&'static str> {
 }
 
 /// Refuse a caller's `#origin/plan`, `#origin/verify` or the like: only [`inbox_followup`] writes
-/// the tag, for a writer it vouched, so no line a caller types (`ptask add`, `outbox add`) can forge
-/// the gate and cap skip a carried line gets when triage files it ([`followup_refusal`]).
+/// the tag, for a writer it vouched or a row the board owes ([`Writer::owed`]), so no line a caller
+/// types (`ptask add`, `outbox add`) can forge the gate and cap skip a carried line gets when
+/// triage files it ([`followup_refusal`]).
 pub(crate) fn refuse_carried_origin(text: &str) -> Result<()> {
     if carried_origin(text).is_some() {
-        bail!("#origin/ is the tag notes writes for a vouched writer's row, never a caller's, so nothing was added");
+        bail!("#origin/ is the tag notes writes for a vouched writer's row or a row the board owes (a verify, a red), never a caller's, so nothing was added");
     }
     Ok(())
 }

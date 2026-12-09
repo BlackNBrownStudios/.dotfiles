@@ -35,22 +35,21 @@ impl Writer {
     /// The origin the board owes `row` by ([`OWED_ORIGINS`]), else None: [`ORIGIN_VERIFY`] for
     /// fleet-dispatch's verify row of a landed epic and for a gap its verify item files under that
     /// epic, [`ORIGIN_RED`] for fleet-bench's keyed red at a reason of normal or above. A writer
-    /// `notes outbox file` rebuilt from a line's `#origin/` carries it as its name. Only an agent
-    /// row is owed, so a row on `lane` Human reads nothing.
+    /// `notes outbox file` rebuilt from a line's `#origin/` carries it as its name, and keeps it
+    /// only for a row that is what it claims ([`owes`]). Only an agent row is owed, so a row on
+    /// `lane` Human reads nothing.
     pub(super) fn owed(&self, p: &Profile, lane: Lane, row: &str) -> Option<&'static str> {
         if lane != Lane::Agent {
             return None;
         }
+        let from = self.from.as_deref();
         if let Some(o) = OWED_ORIGINS
             .into_iter()
             .find(|o| self.name.as_deref() == Some(*o))
         {
-            return Some(o);
+            return owes(p, o, from, row).then_some(o);
         }
-        let gap = self
-            .from
-            .as_deref()
-            .is_some_and(|f| crate::gate::verify_tie(p, f, row));
+        let gap = from.is_some_and(|f| crate::gate::verify_tie(p, f, row));
         if self.verify_row(row) || gap {
             Some(ORIGIN_VERIFY)
         } else if self.runner
@@ -66,15 +65,32 @@ impl Writer {
 }
 
 /// The origin of `row`, filed from the outbox line `line`: the one notes stamped on it
-/// ([`super::carried_origin`]), else [`ORIGIN_VERIFY`] for a gap its `#from/` verify item files
-/// under its epic, as notes stamps it now (a line written before the stamp, or one typed into an
-/// inbox).
+/// ([`super::carried_origin`]), an owed one only while `row` is what it claims ([`owes`]: triage
+/// may file the line as other rows, `--as`), else [`ORIGIN_VERIFY`] for a gap its `#from/` verify
+/// item files under its epic (a line written before the stamp, or one typed into an inbox).
 pub(crate) fn line_origin(p: &Profile, line: &str, row: &str) -> Option<&'static str> {
-    carried_origin(line).or_else(|| {
-        origin_item(line)
+    let from = origin_item(line);
+    match carried_origin(line) {
+        Some(o) if OWED_ORIGINS.contains(&o) => owes(p, o, from.as_deref(), row).then_some(o),
+        Some(o) => Some(o),
+        None => from
             .is_some_and(|f| crate::gate::verify_tie(p, &f, row))
-            .then_some(ORIGIN_VERIFY)
-    })
+            .then_some(ORIGIN_VERIFY),
+    }
+}
+
+/// Whether `row`, from item `from`, is what owed origin `o` claims, whoever stamped it: a verify
+/// row of the epic it sits under or a gap tied to `from`'s epic ([`ORIGIN_VERIFY`]), a row whose
+/// own `#why/` is a red's ([`ORIGIN_RED`]). The gate and the cap read the stamp only through it.
+fn owes(p: &Profile, o: &str, from: Option<&str>, row: &str) -> bool {
+    match o {
+        ORIGIN_VERIFY => {
+            crate::gate::verify_check(row)
+                || from.is_some_and(|f| crate::gate::verify_tie(p, f, row))
+        }
+        ORIGIN_RED => crate::gate::red_reason(row),
+        _ => false,
+    }
 }
 
 /// Whether the evidence gate admits `row` by its owed origin, on either door: fleet-dispatch's
