@@ -302,9 +302,7 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "startup" => return startup_op(c),
         "churn" => return churn_op(c),
-        op if op.starts_with("queue-") => queue_op(c)?,
-        "requests-first" => requests_first(c)?,
-        "requests" => requests_op(c)?,
+        _ if queue_requests_op(c)? => {}
         _ => return routes_op(c).map(|()| 0),
     }
     Ok(0)
@@ -899,6 +897,17 @@ fn queue_op(c: &Call) -> Result<(), Fail> {
         op => return Err(Fail::Usage(format!("no op {op}"))),
     };
     print(&text.map_err(Fail::Read)?)
+}
+
+/// The queue and requests ops; false for an op that is neither.
+fn queue_requests_op(c: &Call) -> Result<bool, Fail> {
+    match c.op.as_str() {
+        "queue-stats" | "queue-line" | "queue-section" => queue_op(c)?,
+        "requests-first" => requests_first(c)?,
+        "requests" => requests_op(c)?,
+        _ => return Ok(false),
+    }
+    Ok(true)
 }
 
 /// requests-first: T, or the oldest queued time of an urgent item that waits on another.
