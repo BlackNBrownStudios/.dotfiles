@@ -686,6 +686,42 @@ EOF
   assert_output --partial 'y.md'
 }
 
+@test "an item the holder moved to running while its worker moved it to review settles to the review copy whole, beside a close in the same merge, from either side (ar-3439)" {
+  for pair in "a b" "b a"; do
+    set -- $pair
+    peer "h$1$2"
+    ITEM="v$1$2"; queue_item "h$1$2"
+    ITEM="c$1$2"; queue_item "h$1$2"
+    peer "w$1$2"
+    # The holder's dispatch moves both items to running; the worker's sessions hand one to review and close the other.
+    ITEM="v$1$2"; move_item "h$1$2" running 'host: w'
+    ITEM="c$1$2"; move_item "h$1$2" running 'host: w'
+    ITEM="v$1$2"; move_item "w$1$2" review 'pr: o#5'
+    mkdir -p "$SANDBOX/w$1$2/queue/done/2026-12-09"
+    printf -- '---\nslug: c%s\nstatus: ok\nfinished: 2026-12-09T17:06:56Z\n---\ntask\n' "$1$2" > "$SANDBOX/w$1$2/queue/done/2026-12-09/c$1$2.md"
+    rm "$SANDBOX/w$1$2/queue/queued/c$1$2.md"
+    if [ "$1" = a ]; then on "h$1$2" --now >/dev/null; run on "w$1$2" --now; else on "w$1$2" --now >/dev/null; run on "h$1$2" --now; fi
+    assert_success
+    run git -C "$ORIGIN" ls-tree -r --name-only master -- queue
+    assert_line "queue/review/v$1$2.md"
+    refute_line "queue/running/v$1$2.md"
+    refute_line "queue/queued/v$1$2.md"
+    assert_line "queue/done/2026-12-09/c$1$2.md"
+    refute_line "queue/running/c$1$2.md"
+    run show "$ORIGIN" "queue/review/v$1$2.md"
+    assert_line 'pr: o#5'
+  done
+  # Negative control: a waiting copy against a running one has no order, and still conflicts.
+  ITEM=u
+  peer p; queue_item p; peer q
+  move_item p running 'host: q'
+  move_item q waiting 'ask: a1'
+  on p --now >/dev/null
+  run on q --now
+  assert_failure
+  assert_output --partial 'u.md'
+}
+
 @test "the plan driver pairs a phase by its P<n> token or a word-bounded prefix, keeps a replaced phase gone and an added paragraph's blank line, and refuses a binary side (ar-7188)" {
   cd "$SANDBOX"
   plan() { printf -- "$1" > b; printf -- "$2" > o; printf -- "$3" > t; run "$BIN" merge-plan b o t plans/x.md; assert_success; run cat o; }
