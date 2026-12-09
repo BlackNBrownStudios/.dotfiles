@@ -91,9 +91,8 @@ fetch_once() {
 fetch_quiet() { git -C "$1" fetch -q "$2" 2>/dev/null; }
 
 # prof <step> <command...>: run the command; with FLEET_SESSIONS_PROFILE=<file>, append "<step>\t<wall ms>\t<cpu ms>"
-# to that file, cpu being this shell's and its reaped children's user plus sys (the times builtin, so no fork
-# measures it). Off, it costs one test. A whole pass sums per step with:
-#   awk -F'\t' '{n[$1]++; w[$1]+=$2; c[$1]+=$3} END {for (s in n) printf "%-12s %4d %8.1f %8.1f\n", s, n[s], w[s]/1000, c[s]/1000}' <file> | sort -k4nr
+# to that file, cpu being this shell's and its reaped children's user plus sys (prof_cpu, so no fork
+# measures it). Off, it costs one test. fleet-state.service turns it on, and tick prints the sums (prof_summary).
 # Why: the pass cost 66.7 s of CPU a minute (ar-6797) and nothing said which step spent it (ar-7540).
 prof() {
   local __pstep=$1 __pw0 __pc0 __pc1 __prc=0
@@ -107,19 +106,31 @@ prof() {
   return "$__prc"
 }
 
-# prof_cpu <var>: set <var> to this shell's user and sys plus its reaped children's, in ms. A builtin and a
-# file, never a $(...): a forked shell's `times` reads that fork's own, near zero.
+# prof_cpu <var>: set <var> to this shell's user and sys plus its reaped children's, in ms: utime, stime, cutime
+# and cstime of /proc/$BASHPID/stat, read by a builtin. Never a $(...): a forked shell reads that fork's own, near
+# zero. No file and no fork, since every tick profiles each step of each row (ar-8456).
 prof_cpu() {
   local -n __pms=$1
-  local f="${CACHE:-${TMPDIR:-/tmp}}/.prof_times.$BASHPID" x m s a b c d
-  times > "$f"
-  { read -r a b; read -r c d; } < "$f"
-  rm -f "$f"
+  local __st
+  local -a __f
+  [ -n "${_PROF_TICK_MS:-}" ] || _PROF_TICK_MS=$(( 1000 / $(getconf CLK_TCK 2>/dev/null || echo 100) ))
   __pms=0
-  for x in "$a" "$b" "$c" "$d"; do
-    m=${x%%m*} s=${x#*m}; s=${s%s}
-    __pms=$(( __pms + 10#$m * 60000 + 10#${s//[!0-9]/} ))
-  done
+  read -r __st < "/proc/$BASHPID/stat" || return 0
+  read -ra __f <<<"${__st##*) }"   # fields 3 on; the comm before ") " may hold a space
+  __pms=$(( (__f[11] + __f[12] + __f[13] + __f[14]) * _PROF_TICK_MS ))
+}
+
+# prof_summary <profile file> <byte offset> <wall ms> <cpu ms> <verb> -> one line: the tick's wall and CPU time, then each
+# step the profile recorded past <offset>, in the order it first ended, as <step> <wall>/<cpu> seconds summed over its
+# runs, with xN for a step that ran N times (a per-row step, once per row). tick prints it to the journal.
+prof_summary() {
+  tail -c +"$(( $2 + 1 ))" "$1" 2>/dev/null | awk -F'\t' -v w="$3" -v c="$4" -v verb="$5" '
+    NF == 3 { if (!($1 in n)) o[++k] = $1; n[$1]++; sw[$1] += $2; sc[$1] += $3 }
+    END {
+      printf "fleet-sessions: tick %s %.1fs wall %.1fs cpu; per step, wall/cpu s:", verb, w / 1000, c / 1000
+      for (i = 1; i <= k; i++) { s = o[i]; printf " %s%s %.1f/%.1f", s, (n[s] > 1 ? "x" n[s] : ""), sw[s] / 1000, sc[s] / 1000 }
+      print ""
+    }'
 }
 
 # holds: the sibling fleet-shepherd's lease check, by path, so a test runs this checkout's.

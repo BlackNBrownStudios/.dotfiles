@@ -169,6 +169,32 @@ SH
   assert_equal "$(jq -r '.silent[0].why' "$SANDBOX/state.json")" 'ran agent-panel, which exited 127'
 }
 
+@test "end to end: the workers' panels are read at once, each read timed, their rows in roster order (ar-8456)" {
+  landed_fixture
+  worker_ssh
+  printf '        hp-victus:\n          ansible_host: 192.0.2.27\n' >> "$FLEET_INVENTORY"
+  mkfifo "$SANDBOX/meet"
+  # Each worker's read waits for the other's at a fifo: read one after another, the first waits out its 5 s and both read silent.
+  cat > "$SANDBOX/bin/ssh" <<SH
+#!/usr/bin/env bash
+while [ \$# -gt 0 ]; do case "\$1" in -o|-p) shift 2 ;; -*) shift ;; *) break ;; esac; done
+case "\$1" in
+  *.26) timeout 5 sh -c 'echo hi > "\$0"' "$SANDBOX/meet" || exit 255 ;;
+  *) timeout 5 sh -c 'read -r l < "\$0"' "$SANDBOX/meet" || exit 255 ;;
+esac
+shift
+PATH="$SANDBOX/remote-bin:\$PATH" exec bash -c "\$*"
+SH
+  export FLEET_SESSIONS_PROFILE="$BATS_TEST_TMPDIR/prof.tsv"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  assert_equal "$(jq -r 'select(.host != null) | .target' <<<"$output" | paste -sd' ')" 'razer-laptop@lab/s1:1 hp-victus@lab/s1:1'
+  run cut -f1 "$FLEET_SESSIONS_PROFILE"
+  assert_line remote@razer-laptop
+  assert_line remote@hp-victus
+  assert_line rows
+}
+
 @test "end to end: carrying on is in the reason, never the fact, so a busy/idle flip pages once" {
   landed_fixture
   PANEL_STATUS=busy panel "$SANDBOX/wt" "$SANDBOX/plan.md"

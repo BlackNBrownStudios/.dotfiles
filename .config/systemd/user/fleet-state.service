@@ -44,3 +44,7 @@ Environment=TMPDIR=%t/fleet-state
 # start timed out for two hours (2026-12-10, ar-646).
 Environment=FLEET_SSH_DEADLINE=50
 Environment=FLEET_SSH_WEDGED_DIR=%t/fleet-state/ssh-wedged
+# Every step of the tick is timed into this run's own file, and the tick ends on one journal line with
+# its wall and CPU time and each stage's (sources, parked, remote@<host>, rows, main_rows, ...), so a
+# timeout's grown stage is read, not guessed (ar-8456; fleet-failover.md, Troubleshooting).
+Environment=FLEET_SESSIONS_PROFILE=%t/fleet-state/prof.tsv

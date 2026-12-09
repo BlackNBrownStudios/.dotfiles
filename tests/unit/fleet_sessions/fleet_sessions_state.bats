@@ -514,6 +514,25 @@ load 'common'
   [ "$(wc -l < "$FLEET_SHEPHERD_DIR/watch.log")" -eq 1 ]
 }
 
+@test "tick with FLEET_SESSIONS_PROFILE ends on one journal line with its wall and CPU time and each stage's (ar-8456)" {
+  landed_fixture
+  export FLEET_SESSIONS_PROFILE="$BATS_TEST_TMPDIR/prof.tsv"
+  run --separate-stderr "$REPO_ROOT/.local/bin/fleet-sessions" tick
+  assert_success
+  assert_output ''
+  [ "$(grep -c . <<<"$stderr")" -eq 1 ]
+  local s
+  for s in sources parked remote rows main_rows checkout_rows shared_rows collect eta write_state; do
+    [[ "$stderr" =~ " $s "[0-9.]+/[0-9.]+ ]] || fail "no $s step in: $stderr"
+  done
+  [[ "$stderr" =~ ^"fleet-sessions: tick took "[0-9.]+"s wall "[0-9.]+"s cpu; " ]] || fail "$stderr"
+  # Off, a tick prints nothing.
+  unset FLEET_SESSIONS_PROFILE
+  run "$REPO_ROOT/.local/bin/fleet-sessions" tick
+  assert_success
+  assert_output ''
+}
+
 # The state document counts a session as live until a write drops it, so the wake an item's close writes can reach
 # a kick that still sees it (ar-5046). seed_live <n>: the previous tick's document, n sessions live in it.
 seed_live() {
