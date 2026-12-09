@@ -50,7 +50,7 @@ fn every_runner_but_the_ingest_units_sends_its_row_to_the_outbox() {
     for name in ["inbox-triage", "inbox-plan"] {
         let unit = format!("agentctl@{name}.service");
         let w = derived(&caller(Kind::Machine, "", "", &unit), Some(name));
-        assert!(w.ingest && !w.inboxes() && w.capped(), "{name}");
+        assert!(w.ingest && !w.inboxes() && w.held_by_pause(), "{name}");
     }
 }
 
@@ -110,7 +110,7 @@ fn a_dispatched_or_headless_claude_with_no_item_is_a_runner_and_inboxes() {
     assert!(own.inboxes() && !own.person);
     assert!(own.triage(Triage::Off).held_to_grammar());
     let person = derived(&caller(Kind::Human, "", "", ""), Some("fleet-bench"));
-    assert!(person.person && !person.inboxes() && !person.capped());
+    assert!(person.person && !person.inboxes() && !person.held_by_pause());
 }
 
 #[test]
@@ -120,14 +120,14 @@ fn a_plan_phase_takes_one_path_from_any_session_and_passes_the_gate_by_its_origi
     let plan =
         |item: Option<String>| Writer::of(item, s("c1"), None, Some(ORIGIN_PLAN), &parent, true);
     // The human's session and a queue item's file a phase the same way: the outbox while triage
-    // reads it, and at once while it is off, past the gate and the cap by the `plan` origin
-    // (`notes-gate-hand-tool`, `notes-cap-plan`), so `agent-queue add --plan` never gets exit 6.
+    // reads it, and at once while it is off, past the gate and the pause by the `plan` origin
+    // (`notes-gate-hand-tool`, `notes-pause-plan`), so `agent-queue add --plan` never gets exit 6.
     for item in [None, s("q1")] {
         let w = plan(item.clone());
-        assert!(w.inboxes() && !w.capped(), "{item:?}");
+        assert!(w.inboxes() && !w.held_by_pause(), "{item:?}");
         let off = plan(item.clone()).triage(Triage::Off);
         assert!(
-            off.self_files() && !off.gated() && !off.capped(),
+            off.self_files() && !off.gated() && !off.held_by_pause(),
             "{item:?}"
         );
         assert!(!off.held_to_grammar(), "{item:?}");
@@ -138,14 +138,16 @@ fn a_plan_phase_takes_one_path_from_any_session_and_passes_the_gate_by_its_origi
         Writer::of(None, s("c1"), None, Some(name), &parent, false).triage(Triage::Off)
     };
     let story = script(crate::ingest::ORIGIN_STORY);
-    assert!(story.self_files() && !story.gated() && !story.capped());
-    // NEGATIVE CONTROL: the same session's other script is gated and capped.
+    assert!(story.self_files() && !story.gated() && !story.held_by_pause());
+    // NEGATIVE CONTROL: the same session's other script is gated and paused.
     let other = script("research-pick");
-    assert!(other.name.as_deref() == Some("research-pick") && other.gated() && other.capped());
+    assert!(
+        other.name.as_deref() == Some("research-pick") && other.gated() && other.held_by_pause()
+    );
 }
 
 #[test]
-fn a_watch_red_from_fleet_benchs_own_shell_waits_in_the_outbox_and_is_capped_like_any_row() {
+fn a_watch_red_from_fleet_benchs_own_shell_waits_in_the_outbox_and_is_paused_like_any_row() {
     // The ingest bypass went in ar-8168: the red that says intake is stuck has no door of its own.
     let s = |v: &str| Some(v.to_string());
     for key in [
@@ -154,7 +156,7 @@ fn a_watch_red_from_fleet_benchs_own_shell_waits_in_the_outbox_and_is_capped_lik
         "check(watch): fleet-liveness tripped since",
     ] {
         let red = Writer::of(None, None, s("fleet-bench"), None, &[], false).keyed(s(key));
-        assert!(red.inboxes() && red.capped(), "{key}");
+        assert!(red.inboxes() && red.held_by_pause(), "{key}");
         assert!(red.added_why().is_none(), "{key}");
     }
 }
@@ -253,6 +255,53 @@ fn a_key_dropped_more_than_a_week_ago_is_proposed_again() {
     assert!(proposed_earlier(&v.p, "scratch", key).unwrap());
     // NEGATIVE CONTROL: a key the dropped one only starts with is another watch's.
     assert!(!proposed_earlier(&v.p, "scratch", "check(watch): bench").unwrap());
+}
+
+/// ar-8529: triage on another host drops the line, and only that host's record held the drop, so
+/// this host proposed the key again. The drop reaches the synced intake ledger.
+#[test]
+fn a_key_another_hosts_triage_dropped_is_proposed_earlier_here() {
+    let v = vault("keyed-other-host", "", "");
+    let key = "check(watch): bench-stale tripped since";
+    let line = format!("#from/x {key} 2026-12-08");
+    let ledger = |host: &str, ev: &crate::ingest::Event| {
+        let dir = v.p.intake_ledger.join(host);
+        std::fs::create_dir_all(&dir).unwrap();
+        let day = chrono::Local::now().date_naive();
+        let mut text = serde_json::to_string(ev).unwrap();
+        text.push('\n');
+        std::fs::write(dir.join(format!("{day}.jsonl")), text).unwrap();
+    };
+    let dropped = |text: &str| crate::ingest::Event::new("dropped", "outbox", "", text);
+    // NEGATIVE CONTROL: this host's record alone holds nothing (the bug).
+    assert!(!proposed_earlier(&v.p, "scratch", key).unwrap());
+    // A drop older than the window, a page edit's, another key's and a line this host's own
+    // record never held are no hold.
+    let mut old = dropped(&line);
+    old.ts = (chrono::Local::now() - chrono::Duration::days(DROPPED_DAYS + 1)).to_rfc3339();
+    ledger("old-host", &old);
+    let mut edited = dropped(&line);
+    edited.why = Some(crate::outbox::PUT_WHY.into());
+    ledger("edit-host", &edited);
+    ledger(
+        "key-host",
+        &dropped("#from/x check(watch): bench-stale-extra tripped since"),
+    );
+    assert!(!proposed_earlier(&v.p, "scratch", key).unwrap());
+    ledger("triage-host", &dropped(&line));
+    assert!(proposed_earlier(&v.p, "scratch", key).unwrap());
+    // NEGATIVE CONTROL: a key the dropped one only starts with is another watch's.
+    assert!(!proposed_earlier(&v.p, "scratch", "check(watch): bench").unwrap());
+    // A line another host's sweep left in a project's Inbox holds the key too.
+    let v = vault("keyed-other-host-inboxed", "", "");
+    let mut moved = crate::ingest::Event::new("moved", "outbox", "scratch", &line);
+    moved.why = Some(crate::outbox::INBOXED_WHY.into());
+    let dir = v.p.intake_ledger.join("sweep-host");
+    std::fs::create_dir_all(&dir).unwrap();
+    let day = chrono::Local::now().date_naive();
+    let text = serde_json::to_string(&moved).unwrap() + "\n";
+    std::fs::write(dir.join(format!("{day}.jsonl")), text).unwrap();
+    assert!(proposed_earlier(&v.p, "scratch", key).unwrap());
 }
 
 /// A page edit's `dropped` is no triage verdict, so it does not hold a key; a line a sweep left

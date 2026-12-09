@@ -1,7 +1,7 @@
-//! The accounts file as `.local/lib/accounts.sh` reads it, and the paths a launch verb works from:
+//! The accounts file as agent-core's account.rs reads it, and the paths a launch verb works from:
 //! the environment the bash entry read, resolved once.
 
-use super::core::norm_dir;
+use agent_core::account::{self, norm_dir};
 use std::path::{Path, PathBuf};
 
 /// A variable as bash's `${NAME:-}` reads it: empty is unset.
@@ -32,9 +32,7 @@ impl Ctx {
             .unwrap_or_else(|| home.join(".config"));
         Ctx {
             main_dir: home.join(".claude"),
-            accounts_file: env_set("CLAUDE_ACCT_CONFIG")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| config.join("claude-acct/accounts")),
+            accounts_file: account::accounts_file(),
             token_dir: env_set("CLAUDE_ACCT_TOKEN_DIR")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| config.join("claude-acct/tokens")),
@@ -44,15 +42,13 @@ impl Ctx {
         }
     }
 
-    fn main_str(&self) -> String {
-        self.main_dir.to_string_lossy().into_owned()
-    }
-
-    /// `(name, dir)` per account line: dir empty for the main one, a leading `~` made `$HOME`.
+    /// `(name, dir)` per account line (account.rs's `parse`): dir empty for the main one.
     pub fn accounts(&self) -> Vec<(String, String)> {
         let text = std::fs::read(&self.accounts_file).unwrap_or_default();
-        let home = self.home.to_string_lossy();
-        parse_accounts(&String::from_utf8_lossy(&text), &home)
+        account::parse(&String::from_utf8_lossy(&text), &self.home)
+            .into_iter()
+            .map(|a| (a.name, a.dir))
+            .collect()
     }
 
     /// That account's dir (empty for main), or the line `dir_of` prints for a name the file lacks.
@@ -77,43 +73,29 @@ impl Ctx {
             Some(rest) => format!("{}{rest}", self.home.display()),
             None => want.to_string(),
         };
-        let main = self.main_str();
-        let want = norm_dir(&main, want.as_bytes());
+        let want = norm_dir(&want, &self.home);
         self.accounts()
             .into_iter()
-            .find(|(n, d)| n == arg || norm_dir(&main, d.as_bytes()) == want)
+            .find(|(n, d)| n == arg || norm_dir(d, &self.home) == want)
             .map(|(n, _)| n)
+    }
+
+    /// The account named for a dir as `accounts` spells it: the file's own name for that dir, else
+    /// the dir itself, else `default`.
+    pub fn name_of(&self, dir: &str) -> String {
+        match self.accounts().into_iter().find(|(_, d)| d == dir) {
+            Some((n, _)) => n,
+            None if dir.is_empty() => "default".into(),
+            None => dir.into(),
+        }
     }
 }
 
-/// `accounts`: `read -r name dir` per line (the dir is the rest of the line, trimmed), a blank or
-/// `#` name skipped, `-` the main account. A last line with no newline is not read, as `read`
-/// does not read it, so the bash readers and this one list the same accounts.
-pub fn parse_accounts(text: &str, home: &str) -> Vec<(String, String)> {
-    let whole = text.rfind('\n').map_or("", |i| &text[..i]);
-    whole
-        .split('\n')
-        .filter_map(|line| {
-            let line = line.trim_matches(|c| c == ' ' || c == '\t');
-            let (name, dir) = match line.find([' ', '\t']) {
-                Some(i) => (
-                    &line[..i],
-                    line[i..].trim_matches(|c| c == ' ' || c == '\t'),
-                ),
-                None => (line, ""),
-            };
-            if name.is_empty() || name.starts_with('#') {
-                return None;
-            }
-            let dir = match dir {
-                "-" => String::new(),
-                d => match d.strip_prefix('~') {
-                    Some(rest) => format!("{home}{rest}"),
-                    None => d.to_string(),
-                },
-            };
-            Some((name.to_string(), dir))
-        })
+/// `name US dir` a line per account, what the stores' `accounts` op prints for the bash readers
+/// (`IFS=$'\037' read -r name dir`): dir empty for the main one.
+pub fn accounts_lines(list: &[account::Account]) -> String {
+    list.iter()
+        .map(|a| format!("{}\x1f{}\n", a.name, a.dir))
         .collect()
 }
 
@@ -156,7 +138,13 @@ pub fn shell_quote(s: &str) -> String {
     if s.is_empty() {
         return "''".into();
     }
-    let safe = |c: char| c.is_ascii_alphanumeric() || "_./-,:=+@%".contains(c) || !c.is_ascii();
+    // `#` and `~` are special only as a word's first byte, as bash's %q has them.
+    let safe = |i: usize, c: char| {
+        c.is_ascii_alphanumeric()
+            || "_./-,:=+@%".contains(c)
+            || !c.is_ascii()
+            || (i > 0 && (c == '#' || c == '~'))
+    };
     if s.chars().any(|c| c.is_control()) {
         let mut out = String::from("$'");
         for c in s.chars() {
@@ -173,8 +161,8 @@ pub fn shell_quote(s: &str) -> String {
         return out;
     }
     let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        if !safe(c) {
+    for (i, c) in s.chars().enumerate() {
+        if !safe(i, c) {
             out.push('\\');
         }
         out.push(c);
@@ -199,20 +187,10 @@ mod tests {
     }
 
     #[test]
-    fn accounts_reads_the_file_as_the_bash_reader_did() {
-        let got = parse_accounts(
-            "# name dir\nmain -\n\n  alt   ~/.claude-alt  \nbare\n#x /y\nb /d/b/\nunended /u",
-            "/h",
-        );
-        assert_eq!(
-            got,
-            [
-                ("main".into(), "".into()),
-                ("alt".into(), "/h/.claude-alt".into()),
-                ("bare".into(), "".into()),
-                ("b".into(), "/d/b/".into()),
-            ]
-        );
+    fn accounts_lines_are_name_us_dir_with_main_empty() {
+        let list = account::parse("main -\nalt ~/.claude-alt\n", Path::new("/h"));
+        assert_eq!(accounts_lines(&list), "main\x1f\nalt\x1f/h/.claude-alt\n");
+        assert_eq!(accounts_lines(&[]), "");
     }
 
     #[test]
@@ -248,6 +226,9 @@ mod tests {
         assert_eq!(shell_quote(""), "''");
         assert_eq!(shell_quote("a b'c"), "a\\ b\\'c");
         assert_eq!(shell_quote("~x"), "\\~x");
+        assert_eq!(shell_quote("o/r#1"), "o/r#1");
+        assert_eq!(shell_quote("#x"), "\\#x");
+        assert_eq!(shell_quote("a~b"), "a~b");
         assert_eq!(shell_quote("a\nb"), "$'a\\012b'");
     }
 }

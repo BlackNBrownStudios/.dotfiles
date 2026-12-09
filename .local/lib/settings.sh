@@ -551,6 +551,7 @@ settings_write() {
 settings_log() {
     settings_paths || return 2
     mkdir -p "$(dirname "$SETTINGS_HISTORY")" || return 1
+    # bounded: a number, flag or timestamp
     jq -cn --argjson at "$(settings_now)" --arg op "$1" --arg key "$2" --arg value "$3" \
         --arg from "$4" --arg until "$5" --arg by "$6" '
         def n: if . == "" then null else tonumber end;
@@ -576,6 +577,7 @@ hook_mode() {
 # mode, kept under the hook's name (a deny is counted from the transcript, which a report never reaches)
 hook_report() {
     settings_paths 2>/dev/null && mkdir -p "$(dirname "$SETTINGS_HOOK_REPORT")" 2>/dev/null || return 0
+    # bounded: a number, flag or timestamp
     jq -cn --argjson at "$(settings_now)" --arg hook "$1" --arg text "${2:0:500}" \
         --arg sid "${CLAUDE_CODE_SESSION_ID:-}" '{at: $at, hook: $hook, mode: "report", session: $sid, text: $text}' \
         >> "$SETTINGS_HOOK_REPORT" 2>/dev/null || true

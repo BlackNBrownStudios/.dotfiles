@@ -1,12 +1,14 @@
 //! claude-acct in Rust. The core (which account a process runs under, the claudes that are live, an
 //! account's email) the bash libs reach through `claude-acct store <op>` (cli); the launch verbs
-//! (pick, run, scope, link, plans-store, the token verbs, setup-token, check tokens) the binary
-//! serves before the bash front (launch).
+//! (pick, run, scope, link, plans-store, the token verbs, setup-token, check tokens) and the park
+//! verbs (park, unpark, move, cancel-ci, trust) the binary serves before the bash front (launch).
 
 pub mod accounts;
 pub mod cli;
 pub mod core;
 pub mod launch;
 pub mod link;
+pub mod park;
 pub mod setup;
 pub mod token;
+pub mod usage;

@@ -1194,7 +1194,7 @@ async fn home_chain(State(s): State<Shared>) -> ApiResult<Json<hub_core::chain::
 async fn fleet_board(State(s): State<Shared>, Query(q): Query<fleet::FleetQuery>) -> Response {
     (
         [(header::CONTENT_TYPE, "application/json")],
-        fleet::get(&s.fleet, q).await,
+        fleet::get(s, q).await,
     )
         .into_response()
 }
