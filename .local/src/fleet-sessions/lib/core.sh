@@ -107,17 +107,17 @@ prof() {
 }
 
 # prof_cpu <var>: set <var> to this shell's user and sys plus its reaped children's, in ms: utime, stime, cutime
-# and cstime of /proc/$BASHPID/stat, read by a builtin. Never a $(...): a forked shell reads that fork's own, near
-# zero. No file and no fork, since every tick profiles each step of each row (ar-8456).
+# and cstime of /proc/$BASHPID/stat, read by a builtin, in clock ticks of 10 ms (USER_HZ, 100 on Linux). Never a
+# $(...): a forked shell reads that fork's own, near zero. No file and no fork, since every tick profiles each step
+# of each row (ar-8456).
 prof_cpu() {
   local -n __pms=$1
   local __st
   local -a __f
-  [ -n "${_PROF_TICK_MS:-}" ] || _PROF_TICK_MS=$(( 1000 / $(getconf CLK_TCK 2>/dev/null || echo 100) ))
   __pms=0
   read -r __st < "/proc/$BASHPID/stat" || return 0
   read -ra __f <<<"${__st##*) }"   # fields 3 on; the comm before ") " may hold a space
-  __pms=$(( (__f[11] + __f[12] + __f[13] + __f[14]) * _PROF_TICK_MS ))
+  __pms=$(( (__f[11] + __f[12] + __f[13] + __f[14]) * 10 ))
 }
 
 # prof_summary <profile file> <byte offset> <wall ms> <cpu ms> <verb> -> one line: the tick's wall and CPU time, then each

@@ -391,11 +391,11 @@ end_pass() {
 # time and each step's (prof_summary): which stage grew is read there, not guessed (ar-8456).
 tick() {
   export FLEET_FETCH=1
-  local rows cur new now t0 rc=0 brc=0
+  local rows cur new now t0 rc=0 brc=0 tick_pw0= tick_poff=0
   t0="$(date +%s)"
   if [ -n "${FLEET_SESSIONS_PROFILE:-}" ]; then
-    TICK_PW0=${EPOCHREALTIME//[!0-9]/}
-    TICK_POFF="$(stat -c %s "$FLEET_SESSIONS_PROFILE" 2>/dev/null || echo 0)"
+    tick_pw0=${EPOCHREALTIME//[!0-9]/}
+    tick_poff="$(stat -c %s "$FLEET_SESSIONS_PROFILE" 2>/dev/null || echo 0)"
   fi
   pass; rows="$PASS_ROWS"
   prof eta eta_cells "$CACHE/eta.json" > "$CACHE/eta"
@@ -426,15 +426,16 @@ tick() {
   return "$brc"
 }
 
-# tick_summary <verb>: this tick's prof_summary line on stderr, once, when the tick profiles (TICK_PW0 set). tick prints
-# it as "took" when it ends; end_pass prints it as "was stopped after" when the unit's timeout or a signal ends the
-# tick first, naming the steps that finished: the run that times out is the one whose stages matter.
+# tick_summary <verb>: this tick's prof_summary line on stderr, once, when the tick profiles (tick_pw0, tick's local read
+# by dynamic scope, is set). tick prints it as "took" when it ends; end_pass, the EXIT trap, prints it as "was stopped
+# after" when the unit's timeout or a signal ends the tick first (the trap still sees tick's locals), naming the steps
+# that finished: the run that times out is the one whose stages matter.
 tick_summary() {
   local pc
-  [ -n "${TICK_PW0:-}" ] || return 0
+  [ -n "${tick_pw0:-}" ] || return 0
   prof_cpu pc
-  prof_summary "$FLEET_SESSIONS_PROFILE" "$TICK_POFF" $(( (${EPOCHREALTIME//[!0-9]/} - TICK_PW0) / 1000 )) "$pc" "$1" >&2
-  TICK_PW0=
+  prof_summary "$FLEET_SESSIONS_PROFILE" "$tick_poff" $(( (${EPOCHREALTIME//[!0-9]/} - tick_pw0) / 1000 )) "$pc" "$1" >&2
+  tick_pw0=
 }
 
 # explain <who>: one session as the last pass saw it, from the state document. It runs no pass,
