@@ -315,7 +315,6 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         "findings-open" => op_open(c)?,
         "loop-episodes" => op_loop(c)?,
         "health-rows" => op_health(c)?,
-        "pipeline-json" => pipeline_cmd(c)?,
         _ if sample_op(c)? => {}
         _ if prom_op(c)? => {}
         op if op.starts_with("review-") => review_op(c)?,
@@ -991,12 +990,13 @@ fn render(c: &Call, v: &json::Value, text: fn(&json::Value) -> String) -> Result
     })
 }
 
-/// The flow ops (flow.rs); false for an op that is none of them.
+/// The flow ops (flow.rs) and pipeline-json (pipeline/); false for an op that is none of them.
 fn flow_op(c: &Call) -> Result<bool, Fail> {
     match c.op.as_str() {
         "flow" => flow_cmd(c)?,
         "vs" => vs_cmd(c)?,
         "forecast-scores" => scores_cmd(c)?,
+        "pipeline-json" => pipeline_cmd(c)?,
         _ => return Ok(false),
     }
     Ok(true)
