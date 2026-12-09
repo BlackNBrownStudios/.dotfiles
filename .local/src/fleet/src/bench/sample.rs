@@ -16,7 +16,7 @@ pub fn rows(f: &Path) -> Result<Vec<Value>, String> {
     match std::fs::read(f) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(e) => Err(format!("{}: {e}", f.display())),
-        Ok(b) => board::parse(&b, &f.display().to_string()),
+        Ok(b) => board::values_in(&String::from_utf8_lossy(&b), &f.display().to_string()),
     }
 }
 

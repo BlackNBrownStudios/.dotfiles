@@ -2,6 +2,13 @@
 # fleet-sessions lib/facts.sh: Per-session facts collect reads that are not PRs: asks, panes, git checkout state, main health, queue item and plan, parked lines and remote panels.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
+# has_commit <repo> <sha> -> 0 when the repo already holds that commit. GIT_NO_LAZY_FETCH=1: in a blob:none
+# clone a missing commit reads absent instead of lazy-fetching a pack, which timed the tick out at 120 s
+# (2026-12-07, razer-laptop, a 56802-object pack). Same as .local/lib/fleet-worker-panel.sh:197.
+has_commit() { GIT_NO_LAZY_FETCH=1 git -C "$1" cat-file -e "$2^{commit}" 2>/dev/null; }
+# is_ancestor <repo> <sha> <sha> -> 0 when the first is an ancestor of the second; a commit the clone lacks fails, never fetches.
+is_ancestor() { GIT_NO_LAZY_FETCH=1 git -C "$1" merge-base --is-ancestor "$2" "$3" 2>/dev/null; }
+
 # --- facts ------------------------------------------------------------------------------
 # asks_for <claude session id> -> the ids of its pending asks, one per line. Only the
 # asking session owns an ask. The tmux session name is not a fallback: every window in it
@@ -121,7 +128,7 @@ quiet_before() {
 # decided run failed: "workflow \t first_red_sha \t last_green_sha|- \t open_epoch|-". The red sha is the
 # FIRST failure after the last green (the oldest in the window when there is none), so the
 # fact holds still while a red streak runs on, and the suspect range ends where it broke.
-# Cancelled, skipped, running and FLEET_PARTIAL_RUNS runs decide nothing, so they are passed over,
+# Cancelled, skipped, running, setup-only (MAIN_STREAKS) and FLEET_PARTIAL_RUNS runs decide nothing, so they are passed over,
 # and so is a workflow MAIN_LIVE drops (no run in MAIN_STALE_HOURS before the branch's newest run).
 # open_epoch is when the newest run after a one-run red started, while the ledger holds it open:
 # it may already be green on GitHub, which the ledger shows up to ~20 minutes later (main_health's
@@ -132,7 +139,7 @@ main_state() {
     'map(select(.workflowName // "" | test($partial) | not))
      | '"$MAIN_LIVE"' | . as $runs | '"$MAIN_STREAKS"' | .red as $red
      | [$runs[] | select(.workflowPath == $red.workflowPath and (.createdAt // "") > ($red.createdAt // "~"))] as $after
-     | (if any($after[]; .status == "completed" and (.conclusion // "" | test("^(failure|timed_out|startup_failure)$"))) then null
+     | (if any($after[]; .status == "completed" and (.setupOnly | not) and (.conclusion // "" | test("^(failure|timed_out|startup_failure)$"))) then null
         else [$after[] | select(.status != "completed") | .createdAt // empty | fromdateiso8601] | max end) as $open
      | [.workflow, $red.headSha, (.green.headSha // "-"), ($open // "-" | tostring)] | @tsv'
 }
@@ -148,53 +155,51 @@ main_state() {
 # its suspects only when there are FLEET_SUSPECTS_MAX or fewer, kept per workflow for main_blame.
 # No green in the window, a range the clone lacks, or a FLEET_DEPLOY_PROBES workflow names nobody.
 main_health() {
-  local dir="$1" url key blame base b runs st wf red green open settle=0 wfs="" sha="" range one named p rc=0
+  local dir="$1" url key h
   url="$(git -C "$dir" remote get-url origin 2>/dev/null)" || { echo OK; return; }
   key="$CACHE/main_$(repo_slug "$dir")"
-  blame="$CACHE/blame_$(repo_slug "$dir")"
-  if [ ! -f "$key" ]; then
-    : > "$blame"
-    base="$(default_base "$dir")"
-    b="${base#*/}"
-    # Could not look is not green: say so, so the shepherd never reads a dead gh, or runs main_state
-    # cannot read, as healthy.
-    runs="$(branch_runs "$dir" "$b")" || rc=$?
-    if [ "$rc" -eq 4 ]; then
-      printf 'UNKNOWN\t-\t-\t%s\tledger\n' "$(basename "$url" .git)" > "$key"
-      cut -f1-3 "$key"; return
+  pass_fill "$key" main_health_fill "$dir" "$url" "$CACHE/blame_$(repo_slug "$dir")"
+  h="$(cut -f1-3 "$key")"
+  [ "${h%%$'\t'*}" != UNKNOWN ] || blind_row   # this row read a failed ledger, or a row of the repo before it did
+  printf '%s\n' "$h"
+}
+
+# main_health_fill <dir> <origin url> <blame>: main_health's line, under pass_fill, its suspects in <blame>.
+main_health_fill() {
+  local dir="$1" url="$2" blame="$3" base b runs st wf red green open settle=0 wfs="" sha="" range one named p rc=0
+  : > "$blame"
+  base="$(default_base "$dir")"
+  b="${base#*/}"
+  # Could not look is not green: say so, so the shepherd never reads a dead gh, or runs main_state
+  # cannot read, as healthy.
+  runs="$(branch_runs "$dir" "$b")" || rc=$?
+  if [ "$rc" -eq 4 ]; then printf 'UNKNOWN\t-\t-\t%s\tledger\n' "$(basename "$url" .git)"; return 0; fi
+  if [ "$rc" -ne 0 ] || ! st="$(main_state <<<"$runs")"; then printf 'UNKNOWN\t-\t-\t%s\n' "$(basename "$url" .git)"; return 0; fi
+  while IFS=$'\t' read -r wf red green open; do
+    [ -n "$wf" ] || continue
+    [ -n "$sha" ] || sha="$red"
+    if [ "$open" = - ] || [ "$settle" = - ]; then settle=-
+    elif (( open + FLEET_NIGHTLY_SETTLE_MIN * 60 > settle )); then settle=$(( open + FLEET_NIGHTLY_SETTLE_MIN * 60 )); fi
+    named=""
+    if [ -n "$FLEET_DEPLOY_PROBES" ] && [[ $wf =~ $FLEET_DEPLOY_PROBES ]]; then range="probes a deployment"
+    elif [ "$green" = - ]; then range="no green in window"
+    elif ! has_commit "$dir" "$red" \
+         || ! has_commit "$dir" "$green"; then range="range not in clone"
+    else
+      range="$(GIT_NO_LAZY_FETCH=1 git -C "$dir" log --format=%s "$green..$red" 2>/dev/null | grep -oE '\(#[0-9]+\)$' | tr -dc '0-9\n' | sort -un | tr '\n' ' ')"
+      range="${range% }"
+      if [ -z "$range" ]; then range="no PR in range"
+      elif [ "$(wc -w <<<"$range")" -le "$FLEET_SUSPECTS_MAX" ]; then named="$range"; range="#${range// / #}"
+      else range="$(wc -w <<<"$range") PRs since green"; fi
     fi
-    if [ "$rc" -ne 0 ] || ! st="$(main_state <<<"$runs")"; then
-      printf 'UNKNOWN\t-\t-\t%s\n' "$(basename "$url" .git)" > "$key"
-      cut -f1-3 "$key"; return
-    fi
-    while IFS=$'\t' read -r wf red green open; do
-      [ -n "$wf" ] || continue
-      [ -n "$sha" ] || sha="$red"
-      if [ "$open" = - ] || [ "$settle" = - ]; then settle=-
-      elif (( open + FLEET_NIGHTLY_SETTLE_MIN * 60 > settle )); then settle=$(( open + FLEET_NIGHTLY_SETTLE_MIN * 60 )); fi
-      named=""
-      if [ -n "$FLEET_DEPLOY_PROBES" ] && [[ $wf =~ $FLEET_DEPLOY_PROBES ]]; then range="probes a deployment"
-      elif [ "$green" = - ]; then range="no green in window"
-      elif ! git -C "$dir" cat-file -e "$red^{commit}" 2>/dev/null \
-           || ! git -C "$dir" cat-file -e "$green^{commit}" 2>/dev/null; then range="range not in clone"
-      else
-        range="$(git -C "$dir" log --format=%s "$green..$red" | grep -oE '\(#[0-9]+\)$' | tr -dc '0-9\n' | sort -un | tr '\n' ' ')"
-        range="${range% }"
-        if [ -z "$range" ]; then range="no PR in range"
-        elif [ "$(wc -w <<<"$range")" -le "$FLEET_SUSPECTS_MAX" ]; then named="$range"; range="#${range// / #}"
-        else range="$(wc -w <<<"$range") PRs since green"; fi
-      fi
-      # No green: the oldest red in view slides as runs age out, so that fact names no sha.
-      if [ "$green" = - ]; then one="$wf ($range)"; else one="$wf @${red:0:8} ($range)"; fi
-      wfs="${wfs:+$wfs, }$one"
-      for p in $named; do printf '%s\t%s\n' "$p" "$one" >> "$blame"; done
-    done <<<"$st"
-    # Every field non-empty: read with a tab IFS folds an empty field into the next.
-    if [ -n "$wfs" ]; then printf 'RED\t%s\t%s\t%s\t%s\n' "$wfs" "${sha:0:8}" "$(basename "$url" .git)" "$settle" > "$key"
-    else echo OK > "$key"; fi
-  fi
-  [ "$(cut -f1 "$key")" != UNKNOWN ] || blind_row   # a later row of the repo read the same failed ledger
-  cut -f1-3 "$key"
+    # No green: the oldest red in view slides as runs age out, so that fact names no sha.
+    if [ "$green" = - ]; then one="$wf ($range)"; else one="$wf @${red:0:8} ($range)"; fi
+    wfs="${wfs:+$wfs, }$one"
+    for p in $named; do printf '%s\t%s\n' "$p" "$one" >> "$blame"; done
+  done <<<"$st"
+  # Every field non-empty: read with a tab IFS folds an empty field into the next.
+  if [ -n "$wfs" ]; then printf 'RED\t%s\t%s\t%s\t%s\n' "$wfs" "${sha:0:8}" "$(basename "$url" .git)" "$settle"
+  else echo OK; fi
 }
 
 # main_blame <dir> <PR> -> the red workflows of <dir>'s main whose suspects name <PR>, comma-joined;
@@ -340,11 +345,11 @@ pr_of_head() {
   [ -n "$named" ] || return 0
   while IFS= read -r row; do
     IFS=$'\t' read -r _ _ s _ o _ <<<"$row"
-    [ "$s" = OPEN ] && git -C "$d" merge-base --is-ancestor "$head" "$o" 2>/dev/null && { printf '%s\n' "$row"; return; }
+    [ "$s" = OPEN ] && is_ancestor "$d" "$head" "$o" && { printf '%s\n' "$row"; return; }
   done <<<"$named"
   while IFS= read -r row; do
     IFS=$'\t' read -r _ _ s _ o _ <<<"$row"
-    if [ "$s" = CLOSED ] && ! git -C "$d" merge-base --is-ancestor "$head" "$o" 2>/dev/null; then continue; fi
+    if [ "$s" = CLOSED ] && ! is_ancestor "$d" "$head" "$o"; then continue; fi
     printf '%s\n' "$row"; return
   done <<<"$named"
 }
@@ -359,9 +364,9 @@ pr_for_head() {
   local d="$1" branch="$2" ahead="$3" head="${4:-HEAD}" up="${5:-}" row s o held
   row="$(pr_of_head "$d" "$branch" "${4:-}" "$up")"
   IFS=$'\t' read -r _ _ s _ o _ <<<"$row"
-  [ "$ahead" -gt 0 ] && git -C "$d" cat-file -e "$head^{commit}" 2>/dev/null || { [ -z "$row" ] || printf '%s\n' "$row"; return 0; }
-  if [ -z "$row" ] || { [ "$s" != OPEN ] && git -C "$d" cat-file -e "$o^{commit}" 2>/dev/null \
-       && ! git -C "$d" merge-base --is-ancestor "$head" "$o" 2>/dev/null; }; then
+  [ "$ahead" -gt 0 ] && has_commit "$d" "$head" || { [ -z "$row" ] || printf '%s\n' "$row"; return 0; }
+  if [ -z "$row" ] || { [ "$s" != OPEN ] && has_commit "$d" "$o" \
+       && ! is_ancestor "$d" "$head" "$o"; }; then
     held="$(pr_holding_head "$d" "$head")"
     [ -z "$held" ] || row="$held"
   fi
@@ -378,7 +383,7 @@ pr_holding_head() {
   [ -n "$head" ] || head="$(git -C "$d" rev-parse HEAD 2>/dev/null)" || return 0
   while IFS= read -r row; do
     IFS=$'\t' read -r _ _ _ _ o _ <<<"$row"
-    git -C "$d" merge-base --is-ancestor "$head" "$o" 2>/dev/null && hit="$row"
+    is_ancestor "$d" "$head" "$o" && hit="$row"
   done < <(prs_for "$d" | awk -F'\t' '$3 == "OPEN"')   # newest first, so the last hit is the oldest
   [ -z "$hit" ] || printf '%s\n' "$hit"
 }
@@ -418,9 +423,9 @@ git_facts() {
     # remote holds commits this clone lacks, which is also "nothing new here". HEAD already
     # in the base is landed too: a reused slot branch keeps its name, so its newest PR by
     # name is an old one whose head this HEAD has moved past.
-    if [ "$head" != "$oid" ] && git -C "$d" cat-file -e "$oid^{commit}" 2>/dev/null \
-       && ! git -C "$d" merge-base --is-ancestor HEAD "$oid" 2>/dev/null \
-       && ! git -C "$d" merge-base --is-ancestor HEAD "$base" 2>/dev/null; then inpr=0; fi
+    if [ "$head" != "$oid" ] && has_commit "$d" "$oid" \
+       && ! is_ancestor "$d" HEAD "$oid" \
+       && ! is_ancestor "$d" HEAD "$base"; then inpr=0; fi
   fi
   [ "$inpr" = 0 ] && inpr="$(merged_inpr "${state:-}" "$ahead" "$(git -C "$d" merge-base HEAD "$base" >/dev/null 2>&1 && echo 1)")"
   echo "1 $dirty $ahead ${pr:--} ${state:--} ${ci:--} $inpr ${branch:--} $(sync_facts "$d" "$base") ${oid:--} $(dirty_names "$paths")"
@@ -466,10 +471,10 @@ worker_git_facts() {
     [ "${state:-}" = OPEN ] && ci="$(open_pr_ci "$d" "$prb" "$pr" "$oid" "$ci" "$red" "$shell" "$chain")"
   fi
   if [ "${oid:--}" != - ] && [ "$head" != "$oid" ]; then
-    if git -C "$d" cat-file -e "$head^{commit}" 2>/dev/null; then
-      git -C "$d" cat-file -e "$oid^{commit}" 2>/dev/null \
-        && ! git -C "$d" merge-base --is-ancestor "$head" "$oid" 2>/dev/null \
-        && ! git -C "$d" merge-base --is-ancestor "$head" "$(default_base "$d")" 2>/dev/null && inpr=0
+    if has_commit "$d" "$head"; then
+      has_commit "$d" "$oid" \
+        && ! is_ancestor "$d" "$head" "$oid" \
+        && ! is_ancestor "$d" "$head" "$(default_base "$d")" && inpr=0
     elif [ "$unpushed" -gt 0 ]; then inpr=0; fi
   fi
   [ "$inpr" = 0 ] && inpr="$(merged_inpr "${state:-}" "$ahead" "$based")"

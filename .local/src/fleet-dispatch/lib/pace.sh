@@ -20,20 +20,15 @@ freed_item() {
 # itself, with the fleet worker it runs on. A hand launch or a restore is tagged and tracked like any
 # other, but holds none of the runner's units: a dozen restored sessions must not stop dispatch for the day.
 # A parked session holds none either: its claude has exited and costs nothing until it is unparked.
-# With --gateway, only the other runs (codex, a gateway harness) on a fleet worker: none holds a unit
-# of the Claude target, but each holds one of its worker's fleet_max_live (probe_hosts).
 live_runs() {
-  local slug server sess by project area state weight _agent _started _sids host gw="${1:-}"
-  while IFS=$'\x1f' read -r slug server sess by project area state weight _agent _started _sids host; do
+  local slug server sess by project area weight _agent _started _sids host
+  while IFS=$'\x1f' read -r slug server sess by project area _ weight _agent _started _sids host; do
     [ -n "$sess" ] || continue
     [ "$by" = dispatch ] || continue
-    # A gateway run in review is its replay (gateway_launch), which holds no run unit.
-    if [ "$gw" = --gateway ]; then { [ -n "$host" ] && ! panel_lists "$_agent" && [ "$state" != review ]; } || continue
-    else panel_lists "$_agent" || continue   # the target is Claude's (pace_target): a codex or gateway run holds its own source's room, not a unit of it
-    fi
+    panel_lists "$_agent" || continue   # the target is Claude's (pace_target): a codex or gateway run holds its own source's room, not a unit of it
     [ -n "$host" ] || ! parked "$sess" "$_sids" || continue
     # A session here waiting on the human or its landing turn holds no unit, as pace_target counts it no live session (a worker's row is a pass behind: it keeps its unit).
-    [ -n "$host" ] || [ "$gw" = --gateway ] || ! freed_item "$slug" || continue
+    [ -n "$host" ] || ! freed_item "$slug" || continue
     session_live "$sess" "$server" "$host" && printf '%s/%s %s%s\n' "$project" "$area" "$weight" "${host:+ $host}"
   done < <(item_sessions)
   return 0
@@ -50,56 +45,68 @@ units_on() {
   echo "$u"
 }
 
-# live_units -> the run units the runner's live sessions hold on this machine, out of holder_units.
+# live_units -> the run units the runner's live sessions hold on this machine, out of the pace target.
 live_units() { live_runs | units_on ''; }
 
-# holder_cap -> the run units DISPATCH_HOLDER_MAX_LIVE (<host>:<units> words) gives this machine, or nothing when it
-# names no FLEET_HOST. The lease holder also runs agent-web and the fleet singletons, so a small home caps its own
-# sessions and the rest place on the workers. Why: razer-laptop held the lease with 15 session units on 30 GB and
-# no swap, and agent-web was OOM-killed 20 times in a day (2026-12-07, ar-7433).
-holder_cap() {
-  local t
-  for t in $DISPATCH_HOLDER_MAX_LIVE; do
-    [ "${t%%:*}" != "$FLEET_HOST" ] || { echo "${t#*:}"; return 0; }
-  done
+# holder_room -> "<slots> <why>": the light sessions this machine's own memory holds now (mem_room over its cmd_mem,
+# less what its own k3s pods book but do not use). While it holds the fleet lease, cmd_mem keeps room for agent-web and the
+# fleet singletons to double: razer-laptop held the lease with 15 session units on 30 GB and no swap, and agent-web was
+# OOM-killed 20 times in a day (2026-12-07, ar-7433). Measured, so a session waiting on the human, a hand start and a
+# freed one hold what they hold, which a count of units (DISPATCH_HOLDER_MAX_LIVE, ar-7433 P6) had to guess.
+holder_room() {
+  local bk; read -r _ bk <<<"$(host_booking "$FLEET_HOST")"
+  mem_room "$(cmd_mem)" "$bk" | cut -d' ' -f1,4-
 }
 
-# holder_units -> the run units this machine's own sessions may hold: the pace target, or the holder cap
-# (holder_cap) where that is lower. Read after pace_target.
-holder_units() {
-  local cap; cap=$(holder_cap)
-  echo $(( ${cap:-$TARGET} < TARGET ? ${cap:-$TARGET} : TARGET ))
+# own_room <live units> [<gap>] [<holder room>] -- UNITS_FREE, the run units this machine's own starts may take: the pace target less
+# <live units>, at most HOLDER_FREE, what its measured memory holds (holder_room, or <holder room> when the caller read it for its why), and none when
+# <gap>, the pace target's room for any session, is 0; with no <gap> (preempt_pick, unpark_preempted, headroom) the pace
+# target does not clamp it. A floor passes the pace target with its own UNITS_FREE, never HOLDER_FREE, which each start
+# here takes from (start_units, pick_item).
+own_room() {
+  local free=$(( TARGET - $1 ))
+  read -r HOLDER_FREE _ <<<"${3:-$(holder_room)}"
+  [ "$free" -le "$HOLDER_FREE" ] || free=$HOLDER_FREE
+  [ "${2:-1}" -gt 0 ] || free=0
+  UNITS_FREE=$free
 }
 
-# pace_target -- TARGET is the live Claude sessions the fleet fills to now, TARGET_WHEN which cap:
-# the live count plus what the Claude accounts' spend has spare at their weekly pace (claude-acct's
-# fleet.spare, from ACCT_ROWS when the caller already read it: the working Opus sessions more that
-# keeps holds on top of the measured burn), at most DISPATCH_TARGET_PRESENT while the human is here
-# and DISPATCH_TARGET_AWAY while away, and never under DISPATCH_RUN_FLOOR (the floor wins over the
-# cap). It reads spend, not a session count: the session carry (fleet.carries, 19) held against every
-# live session, idle and waiting ones too, read full while the accounts spent 0.7/h of 1.6/h, and a
-# Sonnet or Haiku session burns less, so it leaves more spare (2026-11-18, ar-3230). Each start is
-# counted as one more Opus session, so the cheap guess never overspends. Present and away share the
-# spare: a fixed present 30 ran 34 Claude sessions while the accounts carried 19 and codex, go and
-# ocfree sat idle (2026-11-18). A pass reads its own (each start reads room again, so it shares
-# none). An unread spare is the cap: room still refuses an account past its line. The target is
-# Claude's budget only: an item routed to another source is held by that
-# source's room, not by it (other_source_start). TOTAL_LIVE is every
-# Claude session in the fleet state document (a codex or opencode run is not one: its row's account
-# is the harness name, agent-core HARNESSES), hand starts included (they count toward the target
-# and are never refused), but parked ones, finished ones (its vocab.finished, which the close
-# verdict winds down), the shepherd pass, which its own .counts leaves out too, and ones waiting their
-# landing turn (open_job queue): they spend no tokens and no CPU while a train ahead of them gates, and
-# on 2026-11-14 22 of them held the present target of 30 while 618 items waited. A NEEDS session
-# waiting on the human is not counted either, so sessions that cannot move never fill the target
-# (NEEDS_LIVE is how many: headroom `needs`); one carrying on past its own ask is busy and still
-# counts (ar-3811, human 2026-11-20). WORKING_LIVE is how many of TOTAL_LIVE are busy (WORKING, or
-# NEEDS carrying on: headroom `working`), IDLE_LIVE one "<target> <bucket>: <reason>" line for each of
-# the rest (cmd_idle_cap). TARGET_BY says what set TARGET: cap (present or away), spare or floor. It is empty when
-# the document is missing or older than state_stale_secs, and an unknown count holds every start.
+# holder_takes <item json> <units> -- this machine's memory holds a start of <units> here (HOLDER_FREE, read now when no
+# own_room did), whatever the item: a red or a stack that no worker may run waits for room as any other. Why: the floors
+# passed the old holder cap, and razer-laptop held 7 to 10 units against its 6 for 245 of 1283 minutes on 2026-12-07
+# and 08 (ar-7433 P6).
+holder_takes() {
+  local free=${HOLDER_FREE:-}
+  [ -n "$free" ] || read -r free _ <<<"$(holder_room)"
+  [ "$2" -le "$free" ]
+}
+
+# pace_target -- TARGET is the live Claude sessions the fleet fills to now: the live count plus what the
+# Claude accounts' spend has spare at their weekly pace (claude-acct's fleet.spare, from ACCT_ROWS when
+# the caller already read it: the working Opus sessions more that keeps holds on top of the measured
+# burn). There is no fixed cap and no floor: load, run units, account room, the reserve and 5h window,
+# project share and the GitHub budget bound a start (the human, 2026-12-08: "shouldn't we just be
+# dispatching till we hit our burn rate", "other caps should be there"). It reads spend, not a session
+# count: the session carry (fleet.carries, 19) held against every live session, idle and waiting ones
+# too, read full while the accounts spent 0.7/h of 1.6/h, and a Sonnet or Haiku session burns less, so
+# it leaves more spare (2026-11-18, ar-3230). Each start is counted as one more Opus session, so the
+# cheap guess never overspends. A fixed 30 ran 34 Claude sessions while the accounts carried 19 and
+# codex, go and ocfree sat idle (2026-11-18). A pass reads its own (each start reads room again, so it
+# shares none). An unread spare holds the live count: starts wait, as room refuses every account it
+# cannot read. The target is Claude's budget only: an item routed to another source is held by that
+# source's room, not by it (other_source_start). TOTAL_LIVE is every Claude session in the fleet state
+# document (a codex or opencode run is not one: its row's account is the harness name, agent-core
+# HARNESSES), hand starts included (they count toward the target and are never refused), but parked
+# ones, finished ones (its vocab.finished, which the close verdict winds down), the shepherd pass, which
+# its own .counts leaves out too, and ones waiting their landing turn (open_job queue): they spend no
+# tokens and no CPU while a train ahead of them gates, and on 2026-11-14 22 of them held the pace target
+# of 30 while 618 items waited. A NEEDS session waiting on the human is not counted either, so sessions
+# that cannot move never fill the target (NEEDS_LIVE is how many: headroom `needs`); one carrying on
+# past its own ask is busy and still counts (ar-3811, human 2026-11-20). WORKING_LIVE is how many of
+# TOTAL_LIVE are busy (WORKING, or NEEDS carrying on: headroom `working`). TARGET_BY says what set
+# TARGET: spare or unread. It is empty when the document is missing or older than state_stale_secs, and
+# an unknown count holds every start.
 pace_target() {
-  if human_here; then TARGET=$DISPATCH_TARGET_PRESENT TARGET_WHEN=present
-  else TARGET=$DISPATCH_TARGET_AWAY TARGET_WHEN=away; fi
   local spare live
   spare=$(jq -r '.fleet.spare // empty' <<<"$(acct_rows)" 2>/dev/null)
   live=$(jq -c --argjson now "$(date +%s)" --argjson fresh "$(state_stale_secs)" \
@@ -109,15 +116,13 @@ pace_target() {
   TOTAL_LIVE=$(run_types_ok && jq -r '.live // empty' <<<"$live" 2>/dev/null)
   NEEDS_LIVE=$(jq -r '.needs // empty' <<<"$live" 2>/dev/null)
   WORKING_LIVE=$(jq -r '.working // empty' <<<"$live" 2>/dev/null)
-  IDLE_LIVE=$(jq -r '.idle[]? // empty' <<<"$live" 2>/dev/null)
   NEEDS_NOTE=; [ "${NEEDS_LIVE:-0}" -gt 0 ] && NEEDS_NOTE=", not counting $NEEDS_LIVE waiting on the human"
-  TARGET_BY=cap
   if [[ "$spare" =~ ^-?[0-9]+$ && "$TOTAL_LIVE" =~ ^[0-9]+$ ]]; then
-    spare=$(( TOTAL_LIVE + spare )); [ "$spare" -ge 0 ] || spare=0
-    [ "$spare" -ge "$TARGET" ] || TARGET=$spare TARGET_BY=spare
+    TARGET=$(( TOTAL_LIVE + spare )); [ "$TARGET" -ge 0 ] || TARGET=0; TARGET_BY=spare
+  else
+    TARGET=0 TARGET_BY=unread; [[ "$TOTAL_LIVE" =~ ^[0-9]+$ ]] && TARGET=$TOTAL_LIVE
+    [ -z "$TOTAL_LIVE" ] || NEEDS_NOTE="$NEEDS_NOTE, held: account usage unreadable, so no spare"
   fi
-  # A floor at or over the target holds it: a session's close cannot lower it (TARGET_BY floor).
-  if [ "${DISPATCH_RUN_FLOOR:-0}" -gt 0 ] && [ "$TARGET" -le "$DISPATCH_RUN_FLOOR" ]; then TARGET=$DISPATCH_RUN_FLOOR TARGET_BY=floor; fi
 }
 
 # share_state -- SHARE_STATE, read once a process: {full, total, projects: {<project>: {cap, n, doors, full}}},
@@ -237,17 +242,6 @@ outside_mark() {
   return 0
 }
 
-# floor_open -- the live run sessions, plus what this pass started or its round picked (START_PENDING), are under DISPATCH_RUN_FLOOR: the
-# weekly pace does not hold this start. Load, fleet-assess, the reserve and holds still do.
-# FLOOR_LIVE is the count cmd_run read before its first start, so a start the session list has not
-# caught up with still counts once.
-floor_open() {
-  [ "${DISPATCH_RUN_FLOOR:-0}" -gt 0 ] 2>/dev/null || return 1
-  local live=${FLOOR_LIVE:-$(live_runs | grep -c . || true)}
-  local pend=${START_PENDING:-0}   # mechanism: no pick pending (start_round_pick) is none
-  [ $(( live + ${STARTED:-0} + pend )) -lt "$DISPATCH_RUN_FLOOR" ]
-}
-
 # live_tagged <tag> -> the sessions of the items tagged <tag> the runner started that are live, one a
 # line: the red floor's count (live_reds); the canaries canary_top_up keeps are live_canaries (CANARY_JQ), never a tag. live_plans -> those of
 # the approved plan phases (human_plan_phases' items): the plan load floor's count.
@@ -263,14 +257,38 @@ active_items() {
 }
 
 # room_sessions <active items> -> "<host>|<server>|<session> <rc>" for each worker session the items name, rc
-# session_live's answer, one ssh each. pass_room keeps them in SESSION_SNAP for every count of one room (ar-7539).
+# session_live's answer. pass_room keeps them in SESSION_SNAP for every count of one room (ar-7539). One ssh a
+# worker asks tmux about each of its sessions (host_sessions): one ssh a session was 12.4 s of every kick round
+# with 79 worker sessions (2026-12-07, ar-8066). A name that is not one word of [A-Za-z0-9._-] is left out, so
+# session_live asks about it on its own ssh.
 room_sessions() {
-  local host server sess
+  local host t i r
+  local -a row=() rc=()
+  local -A targets=()
   fleet_hosts >/dev/null
-  while read -r host server sess; do
-    session_live "$sess" "$server" "$host"; echo "$host|$server|$sess $?"
-  done < <(jq -rs --arg me "${FLEET_HOST:-}" '[.[] | select(.state != "queued" and (.mode // "") != "job" and (.host // "") != "" and .host != $me)
-    | .host as $h | (.session // "") | select(contains(":")) | index(":") as $i | "\($h) \(.[:$i]) \(.[$i + 1:])"] | unique[]' <<<"$1" 2>/dev/null)
+  mapfile -t row < <(jq -rs --arg me "${FLEET_HOST:-}" '[.[] | select(.state != "queued" and (.mode // "") != "job" and (.host // "") != "" and .host != $me)
+    | .host as $h | (.session // "") | select(test("^[A-Za-z0-9._-]+:[A-Za-z0-9._-]+$")) | "\($h)|\(.)"] | unique[]' <<<"$1" 2>/dev/null)
+  for t in "${row[@]}"; do targets[${t%%|*}]+=" ${t#*|}"; done
+  for host in "${!targets[@]}"; do
+    mapfile -t rc < <(host_sessions "$host" "${targets[$host]}")
+    i=0
+    for t in ${targets[$host]}; do
+      r=0; [ "${rc[i]:-}" != 1 ] || r=1
+      echo "$host|${t%%:*}|${t#*:} $r"; i=$((i + 1))
+    done
+  done
+}
+
+# host_sessions <host> <server:session ...> -> tmux has-session's rc for each, one a line in the order given, from one
+# ssh; 1 for each when the worker left the roster; nothing when the ssh failed or its answer fell short, which
+# room_sessions reads as live (cannot-tell is live, as session_live).
+host_sessions() {
+  local out t n=0
+  for t in $2; do n=$((n + 1)); done
+  if ! fleet_host "$1" >/dev/null; then for t in $2; do echo 1; done; return 0; fi
+  # shellcheck disable=SC2016 # the worker's shell expands these
+  out=$(fleet_host_run "$1" env FLEET_ROOM_SESSIONS="$2" sh -c 'for t in $FLEET_ROOM_SESSIONS; do tmux -L "${t%%:*}" has-session -t "=${t#*:}" 2>/dev/null; echo $?; done' 2>/dev/null)
+  [ "$(grep -c . <<<"$out")" != "$n" ] || printf '%s\n' "$out"
 }
 
 live_where() {
@@ -300,7 +318,7 @@ watch_reds() {
 # and the live red sessions plus the reds this pass started are under DISPATCH_RED_FLOOR plus one for
 # each tripped watch's red item. The pace target, load, fleet-assess and the weekly pace do not hold it;
 # agent-hold, the reserve and the github budget still do, and a red cluster still holds cluster work. RED_LIVE and RED_WATCH are
-# cmd_run's counts before its first start, as FLOOR_LIVE.
+# cmd_run's counts before its first start (pass_room).
 red_floor_open() {
   [ "${RED_PASS:-0}" = 1 ] || return 1
   [ "$(red_floor_slots)" -gt 0 ]
@@ -567,23 +585,26 @@ acct_rows() { printf '%s\n' "${ACCT_ROWS:-$(claude-acct room --json 2>/dev/null)
 # the start goes past an account's pace. rc 1 when none may, 2 when none may and an account cannot
 # be read, or claude-acct gave no answer.
 acct_room() {
-  local lift=false pick unread
+  local lift=false floor='' pick unread
   ACCT_DIR='' ACCT_WHY='' ACCT_PAST_PACE=0
   ACCT_ROWS=$(acct_rows)
   if ! jq -e '.accounts | type == "array"' <<<"$ACCT_ROWS" >/dev/null 2>&1; then
     ACCT_ROWS='' ACCT_WHY="claude-acct room --json gave no answer"; return 2
   fi
-  if floor_open || red_floor_open || human_floor_open || short_floor_open || chain_floor_open; then lift=true; fi
+  if red_floor_open; then floor=red; elif human_floor_open; then floor=human
+  elif short_floor_open; then floor=class; elif chain_floor_open; then floor=chain; fi
+  [ -z "$floor" ] || lift=true
   pick=$(jq -r --argjson lift "$lift" '[(.pick as $p | .accounts[] | select(.name == $p) | "0 \(.dir)"),
       (select($lift) | .accounts | sort_by(.rank)[] | select(.room.reasons == ["pace"]) | "1 \(.dir)")]
     | first // empty' <<<"$ACCT_ROWS")
   if [ -n "$pick" ]; then ACCT_PAST_PACE=${pick%% *} ACCT_DIR=${pick#* }; return 0; fi
   # With a floor open and an account past its pace, say why the floor did not lift it.
-  IFS=$'\x1f' read -r unread ACCT_WHY < <(jq -r --argjson lift "$lift" '
+  # bounded: lift is true or false, floor one of four names
+  IFS=$'\x1f' read -r unread ACCT_WHY < <(jq -r --argjson lift "$lift" --arg floor "$floor" '
     [any(.accounts[]; .state == "unread"),
        (.why // "claude-acct gave no reason")
        + (if $lift and any(.accounts[].room.reasons[]?; . == "pace")
-          then "; the run floor lifts an account refused for its pace alone, and every one past its pace has another refusal" else "" end)]
+          then "; the \($floor) floor lifts an account refused for its pace alone, and every one past its pace has another refusal" else "" end)]
     | map(tostring) | join("\u001f")' <<<"$ACCT_ROWS")
   [ "$unread" = true ] && return 2
   return 1
@@ -599,8 +620,7 @@ other_room() {
 
 # live_hand -> "<project>/<area> <weight>[ <host>]", as live_runs, per live queue item a run slot does not hold: any `by`
 # but dispatch (a hand start, a resume, a --running record with no origin). They add load, which the gate reads, but no
-# run slot. One on a fleet worker holds its units of that worker's fleet_max_live, as a dispatched one does (probe_hosts):
-# razer read 2 of 3 free with two hand sessions on it (2026-11-18, ar-3217). A parked one adds no load.
+# run slot; on a fleet worker their memory and load are in its probe like any session's (host_free). A parked one adds no load.
 live_hand() {
   local slug server sess by project area state weight _agent _started _sids host
   while IFS=$'\x1f' read -r slug server sess by project area state weight _agent _started _sids host; do
@@ -675,11 +695,11 @@ chain_floor_start() {
 
 # other_source_start <item json lines> <why> -- past a full Claude pace target, start the items that route
 # to a non-Claude source with room: the target is Claude's budget (pace_target), so codex, go, ocfree and
-# the gateway teams wait on their own room (max_live, reserve and budget, in claude-acct room --json), never on it.
+# the gateway teams wait on their own room (pace, reserve, budget and rpm cap, in claude-acct room --json), never on it.
 # CLAUDE_FULL=1 makes route refuse claude, so an item starts only on another candidate. Tried: an item pinned
 # to a harness whose source has room (a non-Claude lane's canary among them), one whose cached verdict (lane_cached) names such a harness, and at
 # most one unclassified item a slot (its verdict is cached when it routes nowhere, so a pass asks
-# model-lane little). Bound: the free slots of the sources with room (their cap less live: room --json max_live is max_live or rpm over run_rpm; 1 a pass for one
+# model-lane little). Bound: the free slots of the sources with room (their cap less live: room --json max_live is rpm over run_rpm; 1 a pass for one
 # with no cap), at most DISPATCH_PER_PASS when set; start_items reads the gate again each start.
 # Rc FLOOR_SHUT when nothing is due.
 other_source_start() {
@@ -727,29 +747,30 @@ short_floor_start() {
 # (the `started` lines the log already holds) and the load they have
 # not yet put on the pace's reading. A start's load arrives minutes late on the 1-min average, so a loop of starts that
 # each read the load sees the same low number; counting the starts closes that. Hand starts and a
-# pass's own earlier starts are in the log the moment cmd_start returns. A resume counts too: a
-# restored session boots and loads like a new one. A dry run writes no log line, so its own would-starts
-# count instead, and it stops where the real pass would; so do the picks of a start_items round not yet launched
-# (START_PENDING). An unreadable window refuses, like every gate.
+# pass's own earlier starts are dispatch `started` events on the chain record the moment cmd_start returns. A resume
+# counts too (its event's why opens origin=resume): a restored session boots and loads like a new one. A dry run
+# writes no event, so its own would-starts count instead, and it stops where the real pass would; so do the
+# picks of a start_items round not yet launched (START_PENDING).
 # When the cores busy now are the lower reading (pace_load), a start counts only until that reading
 # shows it: the busy reading averages the CPU over its last <span> seconds, so a start <age> seconds
 # old is in it for age/span of its load, and counts the rest (1 - age/span), nothing once older than
 # the span. Counted whole for the window on top of the busy reading it was counted twice, and the
-# double count capped starts at 28 of 35 on an idle machine (2026-12-01, ar-7228). The log keeps a start
-# to its minute, so its age is taken as the least it can be (the minute's end), counting a start in the
-# last minute whole rather than short. A start whose time cannot be parsed counts whole too.
+# double count capped starts at 28 of 35 on an idle machine (2026-12-01, ar-7228). A start whose time cannot be
+# parsed counts whole.
 pending_load() {
-  local cores=${1:-$(pace_cores)} lines eps unparsed busy span load1 decay=0
+  local cores=${1:-$(pace_cores)} now eps busy span load1 decay=0
   [ "$DISPATCH_START_LOAD" != 0 ] || { echo "0 0.0"; return; }
-  lines=$(awk -v c="$(date -d "-$WAKE_SETTLE_MIN min" '+%Y-%m-%d %H:%M')" '$4 == "started" && ($2 " " $3) >= c { print $2 " " $3 }' "$LOG" 2>/dev/null)
-  eps=$(date -f - +%s 2>/dev/null <<<"$lines" || true)
-  unparsed=$(( $(grep -c . <<<"$lines" || true) - $(grep -c . <<<"$eps" || true) ))
+  now=$(date +%s)
+  eps=$(notes log --days 2 --json 2>/dev/null |
+    # bounded: two epoch seconds
+    jq -r --argjson now "$now" --argjson c "$(( now - WAKE_SETTLE_MIN * 60 ))" "$JQ_EPOCH"'
+      select(.stage == "dispatch" and .action == "started") | ((try (.ts | epoch) catch null) // $now) | select(. >= $c)' 2>/dev/null)
   read -r busy span < <(cpu_busy "$cores") || true
   load1=$(cut -d' ' -f1 "$DISPATCH_LOADAVG" 2>/dev/null)
   if [ -n "${busy:-}" ] && awk -v b="$busy" -v l="${load1:-0}" 'BEGIN { exit !(b < l) }'; then decay=1; fi
   local pend=${START_PENDING:-0}   # mechanism: the picks of a start_items round not yet launched, a count
-  LC_ALL=C awk -v now="$(date +%s)" -v l="$DISPATCH_START_LOAD" -v decay="$decay" -v span="${span:-0}" -v dry="$(( $([ "${DRY:-0}" != 1 ] || echo "${STARTED:-0}") + pend + unparsed ))" '
-    NF { age = now - $1 - 59; if (age < 0) age = 0
+  LC_ALL=C awk -v now="$now" -v l="$DISPATCH_START_LOAD" -v decay="$decay" -v span="${span:-0}" -v dry="$(( $([ "${DRY:-0}" != 1 ] || echo "${STARTED:-0}") + pend ))" '
+    NF { age = now - $1; if (age < 0) age = 0
          w = (decay && span > 0) ? 1 - age / span : 1
          if (w > 0) { n++; s += w } }
     END { n += dry; s += dry; printf "%d %.1f\n", n, s * l }' <<<"$eps"

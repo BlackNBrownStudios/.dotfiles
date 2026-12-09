@@ -3,8 +3,8 @@
 //! function it replaced did when it found nothing; the one nonzero exit is EX_USAGE, a call the op
 //! does not know.
 //!
-//! The entry's `acct_store` passes `--proc` (the proc dir), `--main` (the main account's dir) and
-//! `--home` to every op, whichever it reads of them:
+//! The entry's `acct_store` passes `--proc` (the proc dir) and `--home` to every op, whichever it
+//! reads of them; the main account's dir is `--home`'s `.claude`:
 //! - `live`: a `pid TAB config-dir` line per claude that spends an account.
 //! - `config-dir PID`, `gateway PID`: one process's value, empty for none.
 //! - `norm-dir DIR`: DIR as `accounts` spells it.
@@ -18,7 +18,7 @@ use std::path::Path;
 pub use crate::call::EX_USAGE;
 
 /// The flags every call carries, whatever the op reads of them.
-const COMMON: [&str; 3] = ["--proc", "--main", "--home"];
+const COMMON: [&str; 2] = ["--proc", "--home"];
 
 impl Call {
     /// The value of a flag this op reads; a flag outside `COMMON` is a refused call.
@@ -61,29 +61,25 @@ fn dispatch(c: &Call) -> Result<(), String> {
     match c.op.as_str() {
         "live" => {
             c.words_at_most(0)?;
-            let (proc, main) = (c.take("--proc")?, c.take("--main")?);
+            let (proc, home) = (c.take("--proc")?, c.take("--home")?);
             let mut out = std::io::stdout().lock();
-            for (pid, dir) in core::live(Path::new(proc), main) {
-                let _ = write!(out, "{pid}\t");
-                let _ = out.write_all(&dir);
-                let _ = out.write_all(b"\n");
+            for (pid, dir) in core::live(Path::new(proc), Path::new(home)) {
+                let _ = writeln!(out, "{pid}\t{dir}");
             }
         }
         "config-dir" => {
-            let (proc, main) = (c.take("--proc")?, c.take("--main")?);
-            emit(&core::config_dir_of(Path::new(proc), main, pid_word(c)?));
+            let (proc, home) = (c.take("--proc")?, c.take("--home")?);
+            emit(core::config_dir_of(Path::new(proc), Path::new(home), pid_word(c)?).as_bytes());
         }
         "gateway" => {
             let proc = c.take("--proc")?;
-            emit(&core::gateway_of(Path::new(proc), pid_word(c)?));
+            emit(core::gateway_of(Path::new(proc), pid_word(c)?).as_bytes());
         }
         "norm-dir" => {
-            let main = c.take("--main")?;
+            let home = c.take("--home")?;
             c.words_at_most(1)?;
-            emit(&core::norm_dir(
-                main,
-                c.words.first().map_or("", |d| d.as_str()).as_bytes(),
-            ));
+            let dir = c.words.first().map_or("", |d| d.as_str());
+            emit(agent_core::account::norm_dir(dir, Path::new(home)).as_bytes());
         }
         "email" => {
             let home = c.take("--home")?;
@@ -139,22 +135,22 @@ mod tests {
             "a flag without its value"
         );
         assert_eq!(
-            run_args(&["live", "1", "--proc", "/p", "--main", "/m"]),
+            run_args(&["live", "1", "--proc", "/p", "--home", "/h"]),
             EX_USAGE
         );
-        assert_eq!(run_args(&["norm-dir", "a", "b", "--main", "/m"]), EX_USAGE);
+        assert_eq!(run_args(&["norm-dir", "a", "b", "--home", "/h"]), EX_USAGE);
     }
 
     #[test]
     fn a_known_call_exits_zero_even_when_it_finds_nothing() {
         assert_eq!(run_args(&["gateway", "12", "--proc", "/no/such/proc"]), 0);
         assert_eq!(
-            run_args(&["config-dir", "12", "--proc", "/no/such", "--main", "/m"]),
+            run_args(&["config-dir", "12", "--proc", "/no/such", "--home", "/h"]),
             0
         );
-        assert_eq!(run_args(&["live", "--proc", "/no/such", "--main", "/m"]), 0);
-        assert_eq!(run_args(&["norm-dir", "/m/", "--main", "/m"]), 0);
-        assert_eq!(run_args(&["norm-dir", "", "--main", "/m"]), 0);
+        assert_eq!(run_args(&["live", "--proc", "/no/such", "--home", "/h"]), 0);
+        assert_eq!(run_args(&["norm-dir", "/h/.claude/", "--home", "/h"]), 0);
+        assert_eq!(run_args(&["norm-dir", "", "--home", "/h"]), 0);
         assert_eq!(run_args(&["email", "--home", "/no/such"]), 0);
         assert_eq!(
             run_args(&["email", "/no/such/dir", "--home", "/no/such"]),

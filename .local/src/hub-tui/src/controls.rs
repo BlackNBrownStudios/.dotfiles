@@ -882,11 +882,13 @@ pub mod tests {
                     warn: stopped,
                     action: stopped.then_some("runners-reload"),
                     confirm: if stopped { "Reload the runners?" } else { "" }.into(),
+                    ..Part::default()
                 },
             ],
             live: 2,
             unlinked: 2,
             errors: vec![],
+            ..Capacity::default()
         }
     }
 

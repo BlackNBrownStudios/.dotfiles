@@ -1,32 +1,28 @@
 # shellcheck shell=bash
-# agent-ask lib/post.sh: The post verb: form and term checks, human work approval, blockers that join one ask, an ask's check and its settle (`check`), and waiting for the answer.
+# agent-ask lib/post.sh: The post verb: form and term checks, the options an ask on the human's work offers, blockers that join one ask, an ask's check and its settle (`check`), and waiting for the answer.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# human_work_approval <file>: make a filed ask that could take the human's work off the queue an
-# approval. Its options must hold drop or cancel, the only answers cancel_guard takes: none, or the
-# approve|hold an approval or gate gets by default, become drop|keep (its recommend and notes kept in
-# place); other options refuse the post, since no answer of the human's could then be acted on. The
-# queue reads the ask by its id, so post runs this on the file, before any reader is told of it.
-human_work_approval() {
+# human_work_options <file>: a filed ask that could take the human's work off the queue must offer
+# drop or cancel, the only answers cancel_guard takes: none, or the approve|hold a gate gets by
+# default, become drop|keep (its recommend and notes kept in place); other options refuse the post,
+# since no answer of the human's could then be acted on. The ask keeps its kind: the judge may give
+# an answer that drops nothing, and a drop or cancel stays the human's (human_floor with the answer).
+# The queue reads the ask by its id, so post runs this on the file, before any reader is told of it.
+human_work_options() {
   local floor opts
   floor="$(human_cancel "$1")" || return 0
   opts="$(field "$1" options)"
-  if ! grep -qiE '(^|\|)(cancel|drop)(\||$)' <<<"$opts"; then
-    case "$opts" in
-      '' | 'approve|hold')
-        FM_LOCKED=1 fm_set "$1" options "drop|keep"
-        case "$(field "$1" recommend)" in approve) FM_LOCKED=1 fm_set "$1" recommend drop ;; hold) FM_LOCKED=1 fm_set "$1" recommend keep ;; esac ;;
-      *)
-        rm -f -- "$1"
-        # gate: aa-human-work
-        echo "agent-ask post: the ask could take $floor off the queue, work the human asked for, and agent-queue cancels or drops it only on a drop or cancel answer: post it again with --options 'drop=<what dropping does>|keep=<what keeping does>'" >&2
-        return 2 ;;
-    esac
-  fi
-  [ "$(field "$1" kind)" != approval ] || return 0
-  FM_LOCKED=1 fm_set "$1" kind approval
-  # gate: aa-human-work
-  echo "agent-ask post: the ask could take $floor off the queue, work the human asked for, so it is an approval for the human" >&2
+  grep -qiE '(^|\|)(cancel|drop)(\||$)' <<<"$opts" && return 0
+  case "$opts" in
+    '' | 'approve|hold')
+      FM_LOCKED=1 fm_set "$1" options "drop|keep"
+      case "$(field "$1" recommend)" in approve) FM_LOCKED=1 fm_set "$1" recommend drop ;; hold) FM_LOCKED=1 fm_set "$1" recommend keep ;; esac ;;
+    *)
+      rm -f -- "$1"
+      # gate: aa-human-work
+      echo "agent-ask post: the ask could take $floor off the queue, work the human asked for, and agent-queue cancels or drops it only on a drop or cancel answer: post it again with --options 'drop=<what dropping does>|keep=<what keeping does>'" >&2
+      return 2 ;;
+  esac
 }
 
 # undefined_terms <context> <text...>: the session-jargon terms in the text that the context never
@@ -69,7 +65,7 @@ resume_form_ok() {
   return 1
 }
 
-# post_args_parse <args>: cmd_post's flag loop. It sets cmd_post's own locals (project profile session agent task kind options recommend why resume wait question context audit_of previews blocker check) by dynamic scope, so they stay declared there. Returns 2 on a bad flag.
+# post_args_parse <args>: cmd_post's flag loop. It sets cmd_post's own locals (project profile session agent task kind options recommend why resume wait question context audit_of previews blocker check sets) by dynamic scope, so they stay declared there. Returns 2 on a bad flag.
 post_args_parse() {
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -86,6 +82,7 @@ post_args_parse() {
       --context) context="$2"; shift 2 ;;
       --audit-of) audit_of="$2"; shift 2 ;;
       --check)   check="${2:-}"; shift 2 ;;
+      --set)     sets="${2:-}"; shift 2 ;;
       --blocker) blocker="$(blocker_key "${2:-}")"; shift 2
                  [[ "$blocker" == ?*/?*:?* ]] || { echo "agent-ask post: --blocker is <owner/repo>:<cause>, e.g. kblack0610/.dotfiles-private:billing" >&2; return 2; } ;;
       --preview) [ $# -ge 2 ] && [ -f "$2" ] && [[ "$2" != *[$'|\t\n']* ]] || { echo "agent-ask post: no preview file ${2:-} (or its path has a |, tab or newline)" >&2; return 2; }
@@ -221,6 +218,43 @@ post_check() {
   return 0
 }
 
+# post_sets_check: settles cmd_post's locals sets and option_notes (dynamic scope). --set is one
+# `key=value` per option, pipe-aligned with --options (an empty entry sets nothing): a registry key
+# that is not locked, with a value of its type and bounds. Each option that sets one gets ", sets
+# <key> to <value>" on its meaning, so the card says what that answer does. Then a --check that reads
+# `settings get <key>` of a who: human key needs a --set entry for that key: only the human moves it,
+# and an answer that applied nothing could only be asked again (ar-8181). Returns 2 on a refusal.
+post_sets_check() {
+  local os=() ss=() ns=() i e k v why re rest
+  [ -n "${sets//|/}" ] || sets=""
+  if [ -n "$sets" ]; then
+    [ -n "$options" ] || { echo "agent-ask post: --set needs --options: one key=value per option, in the same order, '|' between" >&2; return 2; }
+    IFS='|' read -r -a os <<< "$options"; IFS='|' read -r -a ss <<< "$sets"; IFS='|' read -r -a ns <<< "$option_notes"
+    [ "${#ss[@]}" -le "${#os[@]}" ] || { echo "agent-ask post: --set has ${#ss[@]} entries and --options ${#os[@]} options; one entry per option, empty for an option that sets nothing (a value holds no '|')" >&2; return 2; }
+    for i in "${!ss[@]}"; do
+      e="${ss[i]}"; [ -n "$e" ] || continue
+      k="${e%%=*}"; v="${e#*=}"
+      [ -n "$k" ] && [ "$k" != "$e" ] || { echo "agent-ask post: --set entry '$e' is not key=value" >&2; return 2; }
+      if settings_locked "$k"; then echo "agent-ask post: --set: $(settings_locked_words "$k")" >&2; return 2; fi
+      why="$(settings_check "$k" "$v")" || { echo "agent-ask post: --set: $why" >&2; return 2; }
+      ns[i]="${ns[i]}, sets $k to $v"
+    done
+    # post_options_split gave every option its meaning, so ns has one note per option.
+    option_notes="$(printf '%s|' "${ns[@]}")"; option_notes="${option_notes%|}"
+  fi
+  # Every `settings get <key>` the check reads, the key bare or quoted.
+  re='(^|[^[:alnum:]_.-])settings[[:space:]]+get[[:space:]]+["'"'"']?([^][:space:]'"'"'"|;&)]+)'
+  rest="$check"
+  while [[ "$rest" =~ $re ]]; do
+    k="${BASH_REMATCH[2]}"; rest="${rest#*"${BASH_REMATCH[0]}"}"
+    settings_who_human "$k" || continue
+    [[ "|$sets|" == *"|$k="* ]] && continue
+    echo "agent-ask post: its --check reads $k, a who: human setting that only the human moves, and no --set names it: add --set '$k=<value>|' (one entry per option, in --options order) so their answer on agent-web applies it; without it the answer applies nothing and the ask could only be asked again" >&2
+    return 2
+  done
+  return 0
+}
+
 # post_blocker_lock: takes the blocker lock on cmd_post's local fd variable blk; dynamic scope, because the fd must outlive this call
 post_blocker_lock() {
   mkdir -p "$ASKS_ROOT" 2>/dev/null
@@ -237,7 +271,7 @@ post_new_file() {
   printf '%s\n' "$file"
 }
 
-# post_write_ask <file> <id>: writes the ask's front matter from cmd_post's locals (dynamic scope: project profile session owner agent task kind question options option_notes context recommend why resume audit_of previews blocker check)
+# post_write_ask <file> <id>: writes the ask's front matter from cmd_post's locals (dynamic scope: project profile session owner agent task kind question options option_notes context recommend why resume audit_of previews blocker check sets)
 post_write_ask() {
   {
     printf 'id: %s\n'         "$2"
@@ -271,6 +305,7 @@ post_write_ask() {
     [ -z "$previews" ] || printf 'previews: %s\n' "$(oneline "$previews")"
     [ -z "$blocker" ] || printf 'blocker: %s\n' "$blocker"
     [ -z "$check" ] || printf 'check: %s\nhost: %s\n' "$check" "$FLEET_HOST"
+    [ -z "$sets" ] || printf 'set: %s\n' "$sets"
   } > "$1"
 }
 
@@ -318,7 +353,7 @@ post_deliver() {
 # floor check reads only the poster's own words, never that default.
 cmd_post() {
   local project="" profile="" session="" agent="" task="" kind="question" \
-        options="" recommend="" why="" resume="" wait=0 question="" context="" audit_of="" previews="" blocker="" check=""
+        options="" recommend="" why="" resume="" wait=0 question="" context="" audit_of="" previews="" blocker="" check="" sets=""
   post_args_parse "$@" || return
   [ -n "$question" ] || { echo "agent-ask post: no question given" >&2; return 2; }
   question="$(oneline "$question")"
@@ -345,6 +380,7 @@ cmd_post() {
   post_check_recommend "$options" "$recommend" "$why" || return
   local blk="" shared=""
   post_check "$kind" "$audit_of" "$question" "$blocker" "$options" "$recommend" || return
+  post_sets_check || return
 
   # One blocker, one ask: a pending ask on the same blocker takes this session as another
   # `claude_session:` line and post prints its id, so the answer reaches every session waiting on
@@ -367,7 +403,7 @@ cmd_post() {
 
   post_write_ask "$file" "$id"
   [ -z "$blk" ] || exec {blk}>&-
-  human_work_approval "$file" || return; queue_changed
+  human_work_options "$file" || return; queue_changed
 
   local rc=0
   post_judge_step "$file" "$id" "$kind" "$blocker$audit_of$resume" "$wait" || rc=$?
@@ -384,7 +420,7 @@ wait_answer() {
     if [ "$st" = cancelled ]; then
       # A sweep that joined it to an older ask on the same question: that one's answer is this one's.
       local why to; why="$(field "$1" closed_reason)"
-      if [[ "$why" == "joined "* ]] && to="$(find_ask "$(sed -E 's/^joined ([^:]+):.*/\1/' <<<"$why")")" && [ -n "$to" ]; then
+      if [[ "$why" == "joined "* ]] && to="$(ask_file "$(sed -E 's/^joined ([^:]+):.*/\1/' <<<"$why")")" && [ -n "$to" ]; then
         set -- "$to"; continue
       fi
       echo "agent-ask: $(field "$1" id) cancelled" >&2; return 1
@@ -417,12 +453,13 @@ derive_blocker() {
 }
 
 # blocker_ask <key>: the oldest pending ask on that blocker that can take another session: one with
-# no resume of its own command.
+# no resume of its own command. One routed to the human's sheet whose hold still stands counts as
+# pending (routed_hold_stands): a second post would file a second row for the same act.
 blocker_ask() {
   local f
   while IFS= read -r f; do
     load_ask "$f"
-    [ "${ASK[status]:-}" = pending ] || continue
+    [ "${ASK[status]:-}" = pending ] || routed_hold_stands "$f" || continue
     [ -z "${ASK[resume]:-}" ] || [ "${ASK[resume]}" = "$REOPEN_RESUME" ] || continue
     printf '%s\t%s\n' "${ASK[created]:-}" "$f"
   done < <(grep -lxF "blocker: $1" "$ASKS_ROOT"/*/*.md 2>/dev/null) | sort | awk -F'\t' 'NR == 1 { print $2 }'
@@ -432,11 +469,12 @@ blocker_ask() {
 ask_sessions() { sed -n 's/^claude_session: \(..*\)$/\1/p' "$1" 2>/dev/null; }
 
 # attach_session <file> <sid>: one more session waits on the ask, once. Fails, writing nothing, when
-# the ask was answered or cancelled since it was found.
+# the ask was answered or cancelled since it was found; a routed one stays open while its hold stands
+# (routed_hold_stands).
 attach_session() {
   (
     command -v flock >/dev/null 2>&1 && flock 9
-    [ "$(field "$1" status)" = pending ] || exit 1
+    [ "$(field "$1" status)" = pending ] || routed_hold_stands "$1" || exit 1
     grep -qxF "claude_session: $2" "$1" || printf 'claude_session: %s\n' "$2" >> "$1"
   ) 9>"$(dirname "$1")/.lock" || return 1
   queue_changed
@@ -444,9 +482,14 @@ attach_session() {
 
 # joined_reply <ask file> <attended subject> <headless subject> <wait>: a post that joined an
 # existing ask (a shared blocker, or the same question) says so, then prints that ask's id or,
-# with --wait, its answer.
+# with --wait, its answer. One routed to the human's sheet (`routed_hold:`) has no answer to wait
+# for: the session waits on that hold, told on its release, and post exits 2 as a routed post does.
 joined_reply() {
   local id; id="$(basename "$1" .md)"
+  if is_routed "$1"; then
+    echo "agent-ask post: no ask filed: $3 is already an action on the human's sheet (ask $id); work that needs it waits on 'agent-hold check $(field "$1" routed_hold)', and its release tells this session." >&2
+    return 2
+  fi
   if [ "${CLAUDE_CODE_SESSION_ATTENDED:-0}" = 1 ]; then
     { render_ask "$1"
       echo "$2 is already ask $id; this session waits on it too, and its answer comes here. End your turn on this question and its numbered options as written above."
@@ -541,7 +584,7 @@ check_answer() {
 # check_settle <file>: answer a pending ask as the judge (rule `check`) when its check passes on its
 # host, a parked one too, since what it waits on is done. The answer delivers to every waiting
 # session and releases the queue items held on the ask. Left to the human: an approval, an audit,
-# one the judge marked human-only, one whose answer could take the human's work off the queue
+# one the judge marked human-only, one whose check answer could take the human's work off the queue
 # (human_cancel), and one check_answer finds no answer for. The verdict replaces the judge's whole
 # cell, so an override of this answer counts against no type.
 check_settle() {
@@ -551,7 +594,7 @@ check_settle() {
   [ -n "$cmd" ] && [ -n "$host" ] || return 1
   [ "$(field "$f" kind)" != approval ] && [ -z "$(field "$f" audit_of)" ] && [ "$(field "$f" judge_human_only)" != true ] || return 1
   ans="$(check_answer "$f")" && check_passes "$host" "$cmd" || return 1
-  ! human_floor "$(field "$f" question) $(field "$f" options)" "$f" >/dev/null || return 1
+  ! human_floor "$(field "$f" question) $(field "$f" options)" "$f" "$ans" >/dev/null || return 1
   # shellcheck disable=SC2086 # a word list
   drop_field "$f" $VERDICT_FIELDS
   judge_record "$f" "answer:$ans" check "its check passed on $host at $(date +%H:%M): $cmd" ""
@@ -567,14 +610,14 @@ cmd_check() {
   [ "$#" -eq 2 ] && [ -n "$1" ] && [ -n "$2" ] && [[ "$2" != *$'\n'* ]] ||
     { echo "usage: agent-ask check <id> '<command>' (one quoted line, run with bash -c)" >&2; return 2; }
   local id="$1" cmd="$2"
-  local f; f="$(find_ask "$id")"
+  local f; f="$(ask_file "$id")"
   [ -n "$f" ] || { echo "agent-ask: no ask '$id'" >&2; return 1; }
   [ "$(field "$f" status)" = pending ] || { echo "agent-ask check: $id is $(field "$f" status); only a pending ask takes a check" >&2; return 1; }
   if [ "$(field "$f" kind)" = approval ] || [ -n "$(field "$f" audit_of)" ]; then
     echo "agent-ask check: $id is an approval or an audit, the human's own review; a check settles a question or gate" >&2; return 2
   fi
   local floor
-  if floor="$(human_floor "$(field "$f" question) $(field "$f" options)" "$f")"; then
+  if floor="$(human_floor "$(field "$f" question) $(field "$f" options)")"; then
     echo "agent-ask check: $id ${floor%$'\n'}, so only the human answers it" >&2; return 2
   fi
   fm_set "$f" check "$cmd" host "$FLEET_HOST"

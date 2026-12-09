@@ -131,7 +131,7 @@ lost_runner_note() {
   "${LOST_RUNNER_BIN:-$LAND_BIN/ci-lost-runner}" "$repo" "$ids" 2>/dev/null | sed 's/^/; /' | tr -d '\n'
 }
 
-# checks_by_conclusion: after `gh pr checks --watch` times out (rc 124), e.g. on a check run left
+# checks_by_conclusion: after pr_checks_watch times out (rc 124), e.g. on a check run left
 # IN_PROGRESS with a conclusion set (unity-core-playground#3115), judge the PR's statusCheckRollup by
 # each check's conclusion through pr-ci.sh's ci. Returns 0 when green (sets had_checks=yes), 1 to
 # watch again (still pending, a pass held by a re-run not started yet or an unlisted required check,
@@ -484,7 +484,7 @@ head_has_workflows() {
 }
 
 # fj_wait_checks: Forgejo has no watch, and no event a script can await, so the head's statuses are
-# read once per CHECKS_WATCH_INTERVAL while a status is pending, and CHECKS_POLL apart while none is
+# read once per CHECKS_PENDING_POLL while a status is pending, and CHECKS_POLL apart while none is
 # reported yet, through so_forgejo_checks and pr-ci.sh's ci (warning passes, each context by its newest run).
 fj_wait_checks() {
   local try st head deadline=$((SECONDS + CHECKS_WAIT_TIMEOUT))
@@ -508,7 +508,7 @@ fj_wait_checks() {
     FAIL) fail checks "$(jq -r "$CI_JQ"' {statusCheckRollup: .} | [checks[] | select((.conclusion // .state // "") | test(red_re)) | .name] | join(", ")' <<<"$st")" ;;
     PENDING)
       try=0
-      sleep "$CHECKS_WATCH_INTERVAL"
+      sleep "$CHECKS_PENDING_POLL"
       ;;
     *)
       [ "$try" -lt "$CHECKS_TRIES" ] || { first_run_wait "$try" || { no_checks; return 0; }; continue; }
@@ -743,9 +743,8 @@ head_checks_live() {
 # head_run_replaces <none|stale>: prints why a head whose checks read none, or failed or cancelled,
 # still has its run coming: an open run on the head when none is listed, or for each failed or
 # cancelled check a newer run of its workflow open on the head (newer_runs, as wait_checks waits on
-# it). Under a full runner pool that state lasts as long as the queue: a ci-front label cancels the
-# pool run for a hosted one, a re-run drops a failed job's check, and a merge-up here would cancel the
-# queued run for one at the back of the pool. Status 1, the merge-up side as before, when nothing
+# it). Under a full runner pool that state lasts as long as the queue: a re-run drops a failed
+# job's check, and a merge-up here would cancel the queued run for one at the back of the pool. Status 1, the merge-up side as before, when nothing
 # replaces them or a read fails.
 head_run_replaces() {
   local n bad c
@@ -789,11 +788,10 @@ catch_up() {
       land_failed fetch "$remote/$base moved on during $2 merged-up check runs"
       exit 3
     fi
-  elif [ -z "$fj" ] && ! strict_checks && ! base_touches_head >/dev/null && moved_misses_pick && ! head_checks_red; then
-    # Before the checks: a GitHub base that asks no up-to-date head gets no catch-up push for a move
-    # that changes no file the head changes and can affect no test the head's run picks, unless the
-    # head's checks are red (the move may carry the fix); each push is a full run at the back of the
-    # runner pool (ar-6492). The cheap file test goes first, the picker next, the gh read last.
+  elif [ -z "$fj" ] && ! strict_checks && ! base_touches_head >/dev/null && moved_misses_pick && ! { [ -n "$MISS_BROAD" ] && head_checks_red; }; then
+    # Before the checks: a GitHub base that asks no up-to-date head gets no catch-up push for a move that changes no file the head changes and can affect no test the head's run picks; each push is a full run at the back of the pool (ar-6492).
+    # A red head too, since such a move cannot carry its fix (ar-7175), unless it picks a broad test (MISS_BROAD), which every head runs: the red may be main's and the move its fix.
+    # The cheap file test goes first, the picker next, the gh read last.
     why="and none of it can affect a test the head's own run picks"
   fi
   if [ -n "$why" ] && ! strict_checks &&

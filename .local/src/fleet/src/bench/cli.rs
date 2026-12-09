@@ -9,6 +9,15 @@
 //!   in DIR, as `jq` prints it.
 //! - `board-table --oldest N` and `board-vs --before FILE`: that report, read on stdin, as text.
 //! - `board-tree --feed FILE --items FILE --now EPOCH`: every open row of both lanes as epic trees.
+//! - `finding-limits --defaults JSON --overrides JSON`: the defaults with each override that is a number over them.
+//! - `finding-facts --now EPOCH --every S --prom FILE --merges FILE --progress FILE`: the facts the
+//!   rules read, from the three snapshots, merge_rows' text and the progress samples.
+//! - `finding-rows --limits JSON --required JSON`: the rows firing over the facts on stdin.
+//! - `finding-stamp --now EPOCH --limits JSON --prior FILE`: the rows on stdin with their episodes.
+//! - `finding-blind --scope S --source S --conclusion S`: one unstamped blind row.
+//! - `findings-open --now EPOCH --limits JSON --store FILE --pass FILE`: the open findings.
+//! - `loop-episodes --now EPOCH --since EPOCH --limits JSON --findings FILE --responses FILE`.
+//! - `health-rows --parts FILE --tags FILE`: each part joined to the watches that probe it.
 //! - sample.sh's readers, each over the progress, estimates and scores files (a missing estimates
 //!   or scores file reads as empty, a missing progress one fails), one JSON line a value: `new-estimates --now EPOCH --default-min M --basis-min N
 //!   --cal-min-n N --cal-lo X --cal-hi X --progress F --estimates F --scores F`, `new-scores
@@ -18,7 +27,10 @@
 //!   --requested F --prio F`, `projects-prom` (hub's projects JSON on stdin) and `after-merge-prom
 //!   --since EPOCH` (queue items on stdin); `vitals --spec SPEC` prints BENCH_VITALS as JSON.
 
-use super::{board, outcomes, prom, sample};
+//!
+//! The finding ops print one compact JSON value a line, as `jq -c`.
+
+use super::{board, findings, outcomes, prom, sample};
 use crate::call::Call;
 use crate::json;
 use std::io::{Read, Write};
@@ -59,17 +71,9 @@ fn whole<T: std::str::FromStr>(c: &Call, flag: &str) -> Result<T, String> {
         .map_err(|_| format!("{}: {flag} is a whole number", c.op))
 }
 
-fn stdin_bytes() -> Result<Vec<u8>, Fail> {
-    let mut b = Vec::new();
-    std::io::stdin()
-        .read_to_end(&mut b)
-        .map_err(|e| Fail::Read(format!("stdin: {e}")))?;
-    Ok(b)
-}
-
 /// The one JSON value on stdin (a board report).
 fn stdin_value() -> Result<json::Value, Fail> {
-    json::stream(&String::from_utf8_lossy(&stdin_bytes()?))
+    json::stream(&text_of(None)?)
         .next()
         .and_then(Result::ok)
         .map(|(v, _)| v)
@@ -78,7 +82,7 @@ fn stdin_value() -> Result<json::Value, Fail> {
 
 /// Every JSON value on stdin, failing on one that does not parse.
 fn stdin_values() -> Result<Vec<json::Value>, Fail> {
-    board::parse(&stdin_bytes()?, "stdin").map_err(Fail::Read)
+    board::values_in(&text_of(None)?, "stdin").map_err(Fail::Read)
 }
 
 fn real(c: &Call, flag: &str) -> Result<f64, String> {
@@ -92,22 +96,8 @@ fn rows_at(c: &Call, flag: &str) -> Result<Vec<json::Value>, Fail> {
     sample::rows(Path::new(need(c, flag)?)).map_err(Fail::Read)
 }
 
-/// The JSON values of the file a flag names, failing when it does not exist.
-fn values_at(c: &Call, flag: &str) -> Result<Vec<json::Value>, Fail> {
-    board::values(Path::new(need(c, flag)?)).map_err(Fail::Read)
-}
-
 fn first_at(c: &Call, flag: &str) -> Result<json::Value, Fail> {
     board::first(Path::new(need(c, flag)?)).map_err(Fail::Read)
-}
-
-fn lines(values: &[json::Value]) -> Result<(), Fail> {
-    print(
-        &values
-            .iter()
-            .map(|v| v.to_json() + "\n")
-            .collect::<String>(),
-    )
 }
 
 fn print(text: &str) -> Result<(), Fail> {
@@ -162,11 +152,126 @@ fn dispatch(c: &Call) -> Result<(), Fail> {
                 t,
             ))?;
         }
+        "finding-limits" => op_limits(c)?,
+        "finding-facts" => op_facts(c)?,
+        "finding-rows" => op_rows(c)?,
+        "finding-stamp" => op_stamp(c)?,
+        "finding-blind" => op_blind(c)?,
+        "findings-open" => op_open(c)?,
+        "loop-episodes" => op_loop(c)?,
+        "health-rows" => op_health(c)?,
         _ if sample_op(c)? => {}
         _ if prom_op(c)? => {}
         op => return Err(Fail::Usage(format!("no op {op}"))),
     }
     Ok(())
+}
+
+/// The whole text of stdin, or of the file a flag names.
+/// A bad byte reads as U+FFFD, as jq reads it.
+fn text_of(path: Option<&str>) -> Result<String, Fail> {
+    match path {
+        Some(p) => outcomes::read(Path::new(p)).map_err(Fail::Read),
+        None => {
+            let mut b = Vec::new();
+            std::io::stdin()
+                .read_to_end(&mut b)
+                .map_err(|e| Fail::Read(format!("stdin: {e}")))?;
+            Ok(String::from_utf8_lossy(&b).into_owned())
+        }
+    }
+}
+
+/// Every JSON value in the file a flag names.
+fn values_of(c: &Call, flag: &str) -> Result<Vec<json::Value>, Fail> {
+    board::values(Path::new(need(c, flag)?)).map_err(Fail::Read)
+}
+
+fn limits_of(c: &Call) -> Result<findings::Limits, Fail> {
+    findings::Limits::parse(need(c, "--limits")?).map_err(Fail::Read)
+}
+
+/// One compact value a line.
+fn print_lines(vs: &[json::Value]) -> Result<(), Fail> {
+    print(&vs.iter().map(|v| v.to_json() + "\n").collect::<String>())
+}
+
+/// finding-limits: the defaults with each override that is a number over them.
+fn op_limits(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--defaults", "--overrides"])?;
+    let json_of = |flag: &str| -> Result<json::Value, Fail> {
+        let text = need(c, flag)?;
+        json::parse(text).ok_or_else(|| Fail::Read(format!("finding-limits: {flag} is not JSON")))
+    };
+    let (d, o) = (json_of("--defaults")?, json_of("--overrides")?);
+    print_lines(&[findings::limits(&d, &o).map_err(Fail::Read)?])
+}
+
+fn op_facts(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--now", "--every", "--prom", "--merges", "--progress"])?;
+    let (t, every) = (whole::<i64>(c, "--now")?, whole::<i64>(c, "--every")?);
+    let merges = text_of(Some(need(c, "--merges")?))?;
+    let (prom, progress) = (
+        values_of(c, "--prom")?,
+        text_of(Some(need(c, "--progress")?))?,
+    );
+    // parsed row by row and dropped unless live: a day of samples is tens of thousands of rows
+    let rows = json::stream(&progress).map(|r| {
+        r.map(|(v, _)| v)
+            .map_err(|_| "--progress: not JSON".to_string())
+    });
+    let f = findings::facts(t, every as f64, prom, &merges, rows).map_err(Fail::Read)?;
+    print_lines(&[f])
+}
+
+fn op_rows(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--limits", "--required"])?;
+    let req = json::parse(need(c, "--required")?)
+        .ok_or("finding-rows: --required is not JSON".to_string())?;
+    let l = limits_of(c)?;
+    print_lines(&findings::rows(&stdin_value()?, &l, &req))
+}
+
+fn op_stamp(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--now", "--limits", "--prior"])?;
+    let (t, l) = (whole::<i64>(c, "--now")?, limits_of(c)?);
+    let prior = values_of(c, "--prior")?;
+    let rows = stdin_values()?;
+    print_lines(&findings::stamp(rows, &prior, t, &l))
+}
+
+fn op_blind(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--scope", "--source", "--conclusion"])?;
+    let (scope, source) = (need(c, "--scope")?, need(c, "--source")?);
+    print_lines(&[findings::blind(scope, source, need(c, "--conclusion")?)])
+}
+
+fn op_open(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--now", "--limits", "--store", "--pass"])?;
+    let t = whole::<i64>(c, "--now")?;
+    // findings.last as `$((t - ${last:-0}))` read it: missing or no number is never
+    let last = std::fs::read_to_string(need(c, "--pass")?).ok();
+    let last = last.and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+    let store = values_of(c, "--store")?;
+    print_lines(&findings::open(&store, t, last, &limits_of(c)?))
+}
+
+fn op_loop(c: &Call) -> Result<(), Fail> {
+    flags_only(
+        c,
+        &["--now", "--since", "--limits", "--findings", "--responses"],
+    )?;
+    let (t, since) = (whole::<i64>(c, "--now")?, whole::<i64>(c, "--since")?);
+    let (f, r) = (values_of(c, "--findings")?, values_of(c, "--responses")?);
+    let eps = findings::loop_episodes(&f, &r, t, since, &limits_of(c)?).map_err(Fail::Read)?;
+    print_lines(&eps)
+}
+
+fn op_health(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--parts", "--tags"])?;
+    let (parts, tags) = (need(c, "--parts")?, need(c, "--tags")?);
+    let (parts, tags) = (text_of(Some(parts))?, text_of(Some(tags))?);
+    print(&findings::health_rows(&parts, &tags))
 }
 
 /// sample.sh's readers; false for an op that is not one.
@@ -199,26 +304,28 @@ fn sample_op(c: &Call) -> Result<bool, Fail> {
             let t = whole::<i64>(c, "--now")?;
             // a missing flag is a usage error before a missing progress file is a read error
             let (e, s) = (rows_at(c, "--estimates")?, rows_at(c, "--scores")?);
-            let p = values_at(c, "--progress")?;
-            lines(&sample::estimates(t, &pace, &cal, &p, &e, &s).map_err(Fail::Read)?)?;
+            let p = values_of(c, "--progress")?;
+            print_lines(&sample::estimates(t, &pace, &cal, &p, &e, &s).map_err(Fail::Read)?)?;
         }
         "new-scores" => {
             flags_only(c, &["--progress", "--estimates", "--scores"])?;
             // a missing flag is a usage error before a missing progress file is a read error
             let (e, s) = (rows_at(c, "--estimates")?, rows_at(c, "--scores")?);
-            let p = values_at(c, "--progress")?;
-            lines(&sample::scores(&p, &e, &s).map_err(Fail::Read)?)?;
+            let p = values_of(c, "--progress")?;
+            print_lines(&sample::scores(&p, &e, &s).map_err(Fail::Read)?)?;
         }
         "window-stats" => {
             flags_only(c, &["--since", "--cap", "--progress"])?;
             let (since, cap) = (real(c, "--since")?, real(c, "--cap")?);
-            lines(&sample::window(since, cap, &values_at(c, "--progress")?).map_err(Fail::Read)?)?;
+            print_lines(
+                &sample::window(since, cap, &values_of(c, "--progress")?).map_err(Fail::Read)?,
+            )?;
         }
         "live" => {
             flags_only(c, &["--progress", "--estimates", "--phases"])?;
             let e = rows_at(c, "--estimates")?;
-            let p = values_at(c, "--progress")?;
-            lines(&sample::live(&p, &e, c.flag("--phases").is_some()).map_err(Fail::Read)?)?;
+            let p = values_of(c, "--progress")?;
+            print_lines(&sample::live(&p, &e, c.flag("--phases").is_some()).map_err(Fail::Read)?)?;
         }
         _ => return Ok(false),
     }
@@ -241,9 +348,9 @@ fn prom_op(c: &Call) -> Result<bool, Fail> {
             flags_only(c, &f)?;
             let (pipeline, kpis) = (first_at(c, "--pipeline")?, first_at(c, "--kpis")?);
             let (windows, requested, prio) = (
-                values_at(c, "--windows")?,
-                values_at(c, "--requested")?,
-                values_at(c, "--prio")?,
+                values_of(c, "--windows")?,
+                values_of(c, "--requested")?,
+                values_of(c, "--prio")?,
             );
             let b = prom::Bench {
                 window_h: need(c, "--window-h")?,
@@ -395,6 +502,55 @@ mod tests {
         write(&s.0.join("rows"), "");
         assert_eq!(
             run_args(&["outcomes-newest", "--dir", &d, "--rows", &rows]),
+            0
+        );
+    }
+
+    #[test]
+    fn a_finding_op_without_its_flags_is_a_usage_error_and_a_bad_file_exits_1() {
+        assert_eq!(run_args(&["finding-blind", "--scope", "s"]), EX_USAGE);
+        assert_eq!(run_args(&["finding-rows", "--required", "[]"]), EX_USAGE);
+        assert_eq!(run_args(&["finding-stamp", "--now", "x"]), EX_USAGE);
+        assert_eq!(
+            run_args(&["findings-open", "--now", "1", "--extra", "1"]),
+            EX_USAGE
+        );
+        assert_eq!(run_args(&["loop-episodes", "--now", "1"]), EX_USAGE);
+        assert_eq!(run_args(&["health-rows", "--parts", "/p"]), EX_USAGE);
+        let s = Scratch::new("bench-cli-findings");
+        write(&s.0.join("bad.jsonl"), "{\"epoch\":\n");
+        let bad = s.0.join("bad.jsonl").display().to_string();
+        let lim = r#"{"finding_clear_min":60}"#;
+        assert_eq!(
+            run_args(&[
+                "findings-open",
+                "--now",
+                "1",
+                "--limits",
+                lim,
+                "--store",
+                &bad,
+                "--pass",
+                &bad
+            ]),
+            1,
+            "a limits object short of a bar"
+        );
+        let missing = s.0.join("none").display().to_string();
+        assert_eq!(
+            run_args(&["health-rows", "--parts", &missing, "--tags", &missing]),
+            1
+        );
+        assert_eq!(
+            run_args(&[
+                "finding-blind",
+                "--scope",
+                "s",
+                "--source",
+                "x",
+                "--conclusion",
+                "c"
+            ]),
             0
         );
     }

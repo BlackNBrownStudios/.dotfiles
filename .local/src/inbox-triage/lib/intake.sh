@@ -79,13 +79,17 @@ intake_keep() {
 }
 
 # file_typed <source> <raw> <text>: a typed line filed as written, `typed` its why; a dry run keeps
-# that as its answer. One the intake gate or its daily cap refuses waits in its inbox; one the agent
-# board's door refuses (no brief, size L, #plan) is left there for the planner.
+# that as its answer. One the board's intake refuses waits in its inbox; one the agent
+# board's door refuses (no brief, size L, #plan) is left there for the planner. A writer's line
+# reaches here only as a fleet-bench keyed red (KEYED_JQ): its row lives on the agent board, where
+# triage reads it by key, and is no one's want, so it carries no channel, as route's does.
 file_typed() {
+  local to
   [ "$DRY" = 0 ] || printf '%s\x1f%s\x1f%s\x1f%s\0' "$1" "$2" "$3" '{"action":"typed"}' | intake_put
-  file_line "$1" "$2" "$3" --want "$(want_channel "$1")" --why typed
+  if is_session "$3"; then to=(--lane agent); else to=(--want "$(want_channel "$1")"); fi
+  file_line "$1" "$2" "$3" "${to[@]}" --why typed
   case $? in
-    "$GATE_RC") say "$1: left in place, the intake gate or its daily cap refused it: $2" ;;
+    "$GATE_RC") say "$1: left in place, the board's intake refused it: $2" ;;
     "$DOOR_RC") leave_for_plan "$1" "$2" "$3" "$1" agent "the door: $DOOR_WHY; typed" || true ;;
   esac
 }
@@ -178,7 +182,6 @@ intake_apply_pass() {
   local live h rc=0 left off
   for h in $ONLY_HASHES; do intake_find "$h" >/dev/null || { say "no kept answer $h; --report lists them"; rc=1; }; done
   read_board || return 1
-  cap_load
   off="$(inbox_off)" || return 1
   live="$(intake_live)" || return 1
   live="$(jq -c --arg off "$off" '[.[] | select(.from as $f | $off | split("\n") | index($f) | not)]' <<<"$live")"

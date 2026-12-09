@@ -47,8 +47,8 @@ no_checks_then() {
   c=$(grep -n '^gh pr close 42' "$LOG" | cut -d: -f1)
   o=$(grep -n '^gh pr reopen 42' "$LOG" | cut -d: -f1)
   m=$(grep -n 'gh pr merge 42' "$LOG" | cut -d: -f1)
-  [ -n "$c" ] && [ "$c" -lt "$o" ] && [ "$o" -lt "$(grep -n 'pr checks 42 --watch' "$LOG" | tail -1 | cut -d: -f1)" ] && [ "$o" -lt "$m" ]
-  run grep -c 'pr checks 42 --watch' "$LOG"
+  [ -n "$c" ] && [ "$c" -lt "$o" ] && [ "$o" -lt "$(grep -n 'pr checks 42$' "$LOG" | tail -1 | cut -d: -f1)" ] && [ "$o" -lt "$m" ]
+  run grep -c 'pr checks 42$' "$LOG"
   assert_output 6
   # each read during the incident waits the queued cadence
   run grep -c '^sleep 7$' "$LOG"
