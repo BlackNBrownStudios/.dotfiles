@@ -209,7 +209,7 @@ pub struct Move {
 }
 
 /// One main state.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Node {
     /// The registry's state id.
     pub key: String,
@@ -239,6 +239,8 @@ pub struct Node {
     pub moves: Vec<Move>,
     /// The flow verdict's lines about this state (`queue_verdict`), each with its Do.
     pub said: Vec<Said>,
+    /// The rail's lines under it ([`strip::strip`]): 24h in and out, wait, work held, reasons.
+    pub strip: Vec<String>,
 }
 
 /// One stage between two main states, drawn before the state it feeds.
@@ -932,10 +934,6 @@ fn node_rank(n: &Node, p: Option<&Pipeline>, score: f64) -> Option<Ranked> {
     Some((1, score, head(text, Level::Warn, &n.key)))
 }
 
-/// The steps past the board that the head weighs by the work they held: the queue's states, so
-/// a board or inbox that is a store by design never heads the rail for its size alone.
-const IN_FLIGHT: [&str; 4] = ["queued", "running", "review", "waiting"];
-
 /// The entry a step opens: waiting is a part of running (flow.json gives it no chip).
 fn entry_of(step: &str) -> &str {
     if step == "waiting" {
@@ -951,15 +949,8 @@ fn entry_of(step: &str) -> &str {
 /// None when the snapshot carries no work minutes, so an older snapshot keeps the bound's head.
 /// `Bottleneck: on a PR, 60 items, 412h of work in 24h (41%): land failed, checks: gate (31).`
 fn work_rank(p: Option<&Pipeline>) -> Option<Ranked> {
-    let p = p?;
-    let held: Vec<(&str, &Step, f64)> = IN_FLIGHT
-        .iter()
-        .filter_map(|k| {
-            let s = p.step(k)?;
-            Some((*k, s, s.work_min_24h?))
-        })
-        .collect();
-    let whole = held.len() == IN_FLIGHT.len();
+    let held = strip::held_work(p?);
+    let whole = held.len() == strip::IN_FLIGHT.len();
     let total: f64 = held.iter().map(|h| h.2).sum();
     let (key, s, min) =
         held.into_iter()
@@ -1129,6 +1120,7 @@ impl Ctx<'_> {
             problems,
             moves: vec![],
             said: vec![],
+            strip: strip::strip(self.p, &st.id),
         }
     }
 
@@ -1417,6 +1409,7 @@ impl Rail {
     }
 }
 
+mod strip;
 #[cfg(test)]
 pub(crate) mod tests;
 #[cfg(test)]

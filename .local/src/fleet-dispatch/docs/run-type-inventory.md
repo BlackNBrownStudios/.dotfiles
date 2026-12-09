@@ -53,7 +53,7 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `cmd_run_log` | branch | reads the opencode log of a gateway run | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `cmd_run_result` | branch | a run's result is the trainee patch when one was left | judged_by | keep |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `direct_why` | name | calls trainee_load for the ladder config of a direct run | item_match | keep |
-| `.local/src/fleet-dispatch/lib/ladder.sh` | `harness_end_classifier` | branch | the map's end_classifier, else the profile's for a harness the map lacks (claude) | end_classifier | done |
+| `.local/src/fleet-dispatch/lib/ladder.sh` | `harness_end_classifier` | branch | the map's end_classifier, else the profile's (claude, whose map entry states none) | end_classifier | done |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `item_agy_end` | owner | reads an agy run's log for why it ended | end_classifier | ar-3981 |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `item_end` | branch | the case over the classifier (opencode, agy, claude, codex): each reads its own record; no case on a harness name | end_classifier | done |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `item_rollout` | branch | finds a Codex rollout, only for a codex launcher | end_classifier | ar-3981 |

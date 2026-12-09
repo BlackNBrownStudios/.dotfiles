@@ -1,8 +1,8 @@
 #!/usr/bin/env bats
 # fleet-dispatch, a `run` pass on the trainee floor: its gates, the gateway, its ladder slots, batch reviews and trainee landers.
-# One of four files (fleet_dispatch_run_trainee.bats, _part2, _part3, _part4), split so CI shards can spread them: the first
-# alone weighed 422 s against ci.md's 220 s per-file ceiling (ar-8050, ar-5740). The setup and fixtures all four use are in
-# fleet_dispatch_run_trainee.bash beside them.
+# One of five files (fleet_dispatch_run_trainee.bats, _part2 to _part5), split so CI shards can spread them, each under ci.md's
+# 220 s per-file ceiling (ar-8050, ar-5740; _part2 weighed 381 s until it was split into _part2 and _part5). The setup and
+# fixtures all five use are in fleet_dispatch_run_trainee.bash beside them.
 # shard-seconds: 140 (measured, PR run 47779928209 scaled to the 422 s main table; main's table replaces it once it lists this file)
 
 load 'fleet_dispatch_run_trainee'
