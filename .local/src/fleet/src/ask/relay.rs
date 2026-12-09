@@ -148,42 +148,14 @@ fn relay_proof(env: &Env, c: &Caller, id: &str, quote: &str, said: &str) -> Resu
         (st, _) => return Err(format!("ask {id} is {st}, not waiting on the human")),
     }
     let (opts, notes) = (ask.get("options"), ask.get("option_notes"));
-    let mut picked = String::new();
-    let mut reading = false;
-    if !opts.is_empty() {
-        picked = named_option(opts, said).ok_or(format!(
-            "the answer '{said}' names none (or more than one) of ask {id}'s options: {opts}"
-        ))?;
-        match quote_picks(opts, notes, &picked, quote) {
-            Ok(()) => {}
-            Err((2, _)) => reading = true,
-            Err((_, why)) => {
-                return Err(format!(
-                    "the quote '{quote}' does not pick '{picked}': {why}"
-                ))
-            }
-        }
-    }
+    let (picked, mut reading) = if opts.is_empty() {
+        (String::new(), false)
+    } else {
+        quote_reading(opts, notes, id, said, quote)?
+    };
     let hits = human_words(c, quote, &made)?;
-    if !opts.is_empty() {
-        for h in &hits {
-            let (mine, whole) = id_lines(&h.text, id);
-            // Lines naming the id that name no option ("<id>:" then "keep" below it) are read as
-            // the whole entry.
-            let mut r = quote_picks(opts, notes, &picked, &mine);
-            if matches!(r, Err((2, _))) && mine != whole {
-                r = quote_picks(opts, notes, &picked, &whole);
-            }
-            match r {
-                Ok(()) => reading = false,
-                Err((1, why)) => {
-                    return Err(format!(
-                        "the human's whole message does not pick '{picked}': {why}"
-                    ))
-                }
-                Err(_) => {}
-            }
-        }
+    if !opts.is_empty() && entries_pick(opts, notes, &picked, id, &hits)? {
+        reading = false;
     }
     // Only an ask at the human floor needs its id in what the human was shown or typed: an "okay,
     // do it" given before the session showed it is no yes to a decision the human reserved.
@@ -203,6 +175,57 @@ fn relay_proof(env: &Env, c: &Caller, id: &str, quote: &str, said: &str) -> Resu
     } else {
         String::new()
     })
+}
+
+/// The option the answer `said` names and whether the session reads it (true when the quote names
+/// no option and misses its note), or why the quote refuses it.
+fn quote_reading(
+    opts: &str,
+    notes: &str,
+    id: &str,
+    said: &str,
+    quote: &str,
+) -> Result<(String, bool), String> {
+    let picked = named_option(opts, said).ok_or(format!(
+        "the answer '{said}' names none (or more than one) of ask {id}'s options: {opts}"
+    ))?;
+    match quote_picks(opts, notes, &picked, quote) {
+        Ok(()) => Ok((picked, false)),
+        Err((2, _)) => Ok((picked, true)),
+        Err((_, why)) => Err(format!(
+            "the quote '{quote}' does not pick '{picked}': {why}"
+        )),
+    }
+}
+
+/// Whether one of the human's entries picks `picked` in its own words, or why one names another
+/// option. Lines naming the id that name no option ("<id>:" then "keep" below it) are read as the
+/// whole entry.
+fn entries_pick(
+    opts: &str,
+    notes: &str,
+    picked: &str,
+    id: &str,
+    hits: &[Hit],
+) -> Result<bool, String> {
+    let mut picks = false;
+    for h in hits {
+        let (mine, whole) = id_lines(&h.text, id);
+        let mut r = quote_picks(opts, notes, picked, &mine);
+        if matches!(r, Err((2, _))) && mine != whole {
+            r = quote_picks(opts, notes, picked, &whole);
+        }
+        match r {
+            Ok(()) => picks = true,
+            Err((1, why)) => {
+                return Err(format!(
+                    "the human's whole message does not pick '{picked}': {why}"
+                ))
+            }
+            Err(_) => {}
+        }
+    }
+    Ok(picks)
 }
 
 /// An entry's words as `relay_proof` reads them, blanks squeezed: the lines naming ask `id` (an entry

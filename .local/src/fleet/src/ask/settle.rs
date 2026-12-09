@@ -132,10 +132,25 @@ fn settle_one(
         record(env, f, "human", &said, &[pair("answer_note", &note)]);
         return None;
     }
-    let id = ask.get("id");
-    if env.queue().waits(id) {
+    if env.queue().waits(ask.get("id")) {
         return None;
     }
+    unsettled(env, f, &ask, owner, &full, text, sessions)
+}
+
+/// A reply that settles nothing in this pending ask: a shared ask lets only this session go, one
+/// that names an option stays for the session to settle in chat, and any other is cancelled. The
+/// line it tells the session.
+fn unsettled(
+    env: &Env,
+    f: &Path,
+    ask: &Ask,
+    owner: &str,
+    full: &str,
+    text: &str,
+    sessions: usize,
+) -> Option<String> {
+    let (id, opts) = (ask.get("id"), ask.get("options"));
     let q = first(ask.get("question"), 120);
     if sessions > 1 {
         // A shared blocker ask: other sessions still wait on it, so the reply only takes this one off.
@@ -146,7 +161,7 @@ fn settle_one(
     }
     if let Some(pick) = Some(opts)
         .filter(|o| !o.is_empty())
-        .and_then(|o| named_option(o, &full))
+        .and_then(|o| named_option(o, full))
     {
         // A mention is no pick, and no cancel either: the message is about the ask, so it stays for
         // the session to settle with the human in chat.

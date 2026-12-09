@@ -137,6 +137,38 @@ fn deliver_now(id: &str) {
     sys::bash("cmd_deliver \"$1\"", &[id], &o);
 }
 
+/// Why an agent may not answer this ask, said whole, or None when it may: only a pending ask, and
+/// only one `agent_refused` lets through.
+fn agent_may_not(ask: &Ask, f: &Path, id: &str, said: &str) -> Option<String> {
+    let st = ask.get("status");
+    if st != "pending" {
+        return Some(format!(
+            "agent-ask: {id} is {st}; an agent answer does not replace one"
+        ));
+    }
+    let mine = agent_refused(ask, f, said)?;
+    Some(format!("agent-ask: {id} needs the human ({mine}); it stays pending for them (agent-ask recommend {id} <option> sets your pick; if what it asks for is done already, agent-ask check {id} '<command that exits 0 once it is>' answers it on that proof)"))
+}
+
+/// Queue a human answer beside the judge's or a hold's. One while the judge's own delivery still
+/// waits sends that one first: it is the one that resumes the session, and a beside answer resumes
+/// nothing.
+fn queue_beside(env: &Env, f: &Path, id: &str, said: &str) {
+    if env.ask(f).get("delivery") == "queued" {
+        deliver_now(id);
+    }
+    let now = env.now_iso();
+    sys::fm_set(
+        f,
+        &[
+            ("delivery", "queued"),
+            ("delivery_at", &now),
+            ("delivery_answer", said),
+        ],
+    );
+    env.changed();
+}
+
 /// Answer ask `id` as `by` with `words` (cmd_answer): the exit the verb gives. The answer is
 /// recorded now and delivered in the background, so a board returns at once. A human answer is the
 /// review of any judge answer, and one given after the judge's or a hold's stands beside it: that
@@ -162,16 +194,8 @@ pub fn answer(env: &Env, by: &str, id: &str, words: &[String], quiet: bool) -> i
         return audit(env, &f, of, &said, by);
     }
     if by == "agent" {
-        if ask.get("status") != "pending" {
-            let st = ask.get("status");
-            say(
-                quiet,
-                &format!("agent-ask: {id} is {st}; an agent answer does not replace one"),
-            );
-            return EX_MISSING;
-        }
-        if let Some(mine) = agent_refused(&ask, &f, &said) {
-            say(quiet, &format!("agent-ask: {id} needs the human ({mine}); it stays pending for them (agent-ask recommend {id} <option> sets your pick; if what it asks for is done already, agent-ask check {id} '<command that exits 0 once it is>' answers it on that proof)"));
+        if let Some(why) = agent_may_not(&ask, &f, id, &said) {
+            say(quiet, &why);
             return EX_MISSING;
         }
     }
@@ -185,21 +209,7 @@ pub fn answer(env: &Env, by: &str, id: &str, words: &[String], quiet: bool) -> i
         pair("delivery_at", &env.now_iso()),
     ];
     if beside {
-        // A beside answer while the judge's own delivery still waits sends that one first: it is
-        // the one that resumes the session, and a beside answer resumes nothing.
-        if env.ask(&f).get("delivery") == "queued" {
-            deliver_now(id);
-        }
-        let now = env.now_iso();
-        sys::fm_set(
-            &f,
-            &[
-                ("delivery", "queued"),
-                ("delivery_at", &now),
-                ("delivery_answer", &said),
-            ],
-        );
-        env.changed();
+        queue_beside(env, &f, id, &said);
     } else if !record(env, &f, by, &said, &claim) {
         return EX_MISSING;
     }
