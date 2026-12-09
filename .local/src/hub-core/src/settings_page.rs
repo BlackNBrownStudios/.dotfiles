@@ -945,6 +945,19 @@ mod tests {
     }
 
     #[test]
+    fn every_id_inner_of_routes_is_a_section_id() {
+        // inner_of matches section ids, so a renamed section would fall back to Fleet unseen
+        let ids: Vec<&str> = SECTIONS.iter().map(|(id, _, _)| *id).collect();
+        for id in INTAKE_GROUPS
+            .iter()
+            .chain(DISPATCH_GROUPS)
+            .chain(BARS_GROUPS)
+        {
+            assert!(ids.contains(id), "{id} is no SECTIONS id");
+        }
+    }
+
+    #[test]
     fn every_registry_group_has_a_section() {
         // the public fixture is byte-identical to the private registry (settings_registry.bats), so
         // a new key prefix fails here until SECTIONS places it in a system
