@@ -61,7 +61,7 @@ run_queue() {
     # Its start goes past those gates without proving them open, so the hold stands (start_item).
     # Else the human's urgent items go past the weekly pace alone. Then, with the room left, a class
     # under its min_live fills its gap past the weekly pace alone; the rest of the queue stays held.
-    local reds='' frc before=${STARTED:-0} sf; sf=$(start_drops); is_red "$head" && reds=$(red_items "$items")
+    local reds='' frc before=${STARTED:-0} sf=${START_FAILED:-}; is_red "$head" && reds=$(red_items "$items")
     if red_floor_due "$reds"; then
       # A floor that started nothing has settled its own verdict (a full fleet is NOOP), so it ends the pass,
       # unless all it did was fail one launch (launch_failed_only).
@@ -92,7 +92,7 @@ run_queue() {
 # taken at the pick and given back for a launch that did not start. A pass's main start loop (wake_loop) that
 # has used its room reads it again when a wake landed since it last did (pass_wake_room). Only a stop before
 # anything started is settled; a later one is said, so a pass that started a session still publishes WORKED.
-# A failed launch (any rc but 0, 3, 4, 5) is that item's own: its slug joins START_FAILED, it is dropped for the
+# A failed launch (any rc but 0, 3, 4, 5; cmd_start's rc 6, still live in a run of its own, reads as 4) is that item's own: its slug joins START_FAILED, it is dropped for the
 # rest of the process and the pass goes on as if it were not queued, however many fail, rc 0; start_failed_end
 # makes FAILED the outcome again when nothing started; DISPATCH_LAUNCH_FAIL_RUN (3) failures in a row with
 # none started between end the pass after its round, rc 1, so a fault every start hits stops at one round, not
@@ -103,7 +103,7 @@ run_queue() {
 start_items() {
   local items="$1" room="$2" n=0 taken=0 why fails=0 gated usage yielded cap fail_run=${DISPATCH_LAUNCH_FAIL_RUN:-3}
   local -a r_it r_host r_note r_slug r_harness r_floor r_verdict r_acct r_model r_door
-  [ -z "${START_FAILED:-}${START_LIVE:-}" ] || items=$(jq -c --arg s "${START_FAILED:-} ${START_LIVE:-}" 'select(.slug as $x | ($s | split(" ") | index($x)) == null)' <<<"$items")
+  [ -z "${START_FAILED:-}" ] || items=$(jq -c --arg s "$START_FAILED" 'select(.slug as $x | ($s | split(" ") | index($x)) == null)' <<<"$items")
   while [ -n "$items" ] && { [ "$n" -lt "$room" ] || pass_wake_room "$n"; }; do
     gated='' usage=0 yielded='' cap=$room
     # Until a launch has worked this pass, or while launches fail, a round launches no more than the failures
@@ -271,8 +271,6 @@ start_round_one() {
   if [ "$rc" -ne 0 ]; then
     start_units "$PICKED" "$PLACE_HOST" 1; share_count "$PICKED" -1
     [ "$rc" -ne 4 ] || { taken=$((taken + 1)); return 0; }
-    # Still live in a run of its own (item_live_why): no launch failed, and no later round of this pass picks it again.
-    [ "$rc" -ne 6 ] || { START_LIVE="${START_LIVE:+$START_LIVE }${r_slug[i]}"; return 0; }
     START_FAILED="${START_FAILED:+$START_FAILED }${r_slug[i]}"; fails=$((fails + 1))
     # Something started earlier in this process: the pass is WORKED, the failure said.
     [ "${STARTED:-0}" -eq 0 ] || settle WORKED "started ${STARTED} queue item(s), then one launch failed: $START_FAILED_WHY"
@@ -296,13 +294,9 @@ start_tally() {
   ! jq -e "$HUMAN_ASK_JQ"' human_plan_item' <<<"$1" >/dev/null 2>&1 || { v=PLAN_$2; printf -v "$v" '%s' $(( ${!v:-0} + 1 )); }
 }
 
-# start_drops -> the items this process dropped from its picks so far: the launches that failed (START_FAILED) and
-# the items still live in a run of their own (START_LIVE). A caller keeps it before a start_items call.
-start_drops() { printf '%s|%s\n' "${START_FAILED:-}" "${START_LIVE:-}"; }
-
-# launch_failed_only <STARTED before> <start_drops before> -- a start_items call that returned 0 did nothing
-# but fail one or more launches, or meet items still live (ar-8533): its caller goes on as if it had found nothing to start.
-launch_failed_only() { [ "${STARTED:-0}" -eq "$1" ] && [ "$(start_drops)" != "$2" ]; }
+# launch_failed_only <STARTED before> <START_FAILED before> -- a start_items call that returned 0 did nothing
+# but fail one or more launches: its caller goes on as if it had found nothing to start.
+launch_failed_only() { [ "${STARTED:-0}" -eq "$1" ] && [ "${START_FAILED:-}" != "$2" ]; }
 
 # start_failed_end <rc> -- the rc a pass or kick ends with: one that went on past failed launches
 # (start_items) and started nothing publishes that FAILED again, unless it is still the outcome, and ends 1.
@@ -762,7 +756,8 @@ start_item_launch() {
 
 # start_item_done <i> <rc> -- publish what round item <i>'s launch did (start_round_one sets PICKED, PLACE_HOST
 # and PICK_NOTE to its own, and START_CAUSE to its launch's). rc 0 when it started (a dry run's would-start too). rc 4 when another start
-# (a hand start, say) took the item first: that is not a failed launch, and the pass goes on. rc 1 when the
+# (a hand start, say) took the item first, or a run of its own went live after the pick (cmd_start's rc 6): that is
+# not a failed launch, and the pass goes on. rc 1 when the
 # launch failed.
 start_item_done() {
   local i=$1 rc=$2 slug=${r_slug[$1]} harness=${r_harness[$1]} floor=${r_floor[$1]}
@@ -778,8 +773,9 @@ start_item_done() {
   elif [ "$(item_state "$slug")" != queued ]; then
     say "queue item $slug was started by another start"; return 4
   elif [ "$rc" -eq 6 ]; then
-    # cmd_start refused it: a run of its own is still live (item_live_why). It waits for that run to end, no launch failed.
-    item_skip "$PICKED" live "$slug"; return 6
+    # cmd_start refused it: a run of its own went live after the pick (item_live_why; runnable leaves out one live
+    # before it). Another session holds it, as another start would: no launch failed.
+    item_skip "$PICKED" live "$slug"; return 4
   else
     PASS_GATE="a start failed"
     START_FAILED_WHY="could not start queue item $slug (exit $rc): ${START_CAUSE:-cmd_start said nothing on stderr}"

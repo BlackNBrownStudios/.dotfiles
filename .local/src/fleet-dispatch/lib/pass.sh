@@ -463,7 +463,7 @@ cmd_run() {
   # the red floor: returning there held every red for a day behind three heavy urgent items (11-13).
   # A start, a park, a hold or an error ends the pass here as before.
   if [ -n "$urgent" ] && [ -z "$(gate)" ]; then
-    local before=${STARTED:-0} sf urc; sf=$(start_drops); PREEMPT_PARKED=0; start_items "$urgent" 1; urc=$?
+    local before=${STARTED:-0} sf=${START_FAILED:-} urc; PREEMPT_PARKED=0; start_items "$urgent" 1; urc=$?
     [ "$urc" = 0 ] && [ "${STARTED:-0}" -eq "$before" ] && { [ "${PICK_FULL:-0}" = 1 ] && [ "$PREEMPT_PARKED" = 0 ] || launch_failed_only "$before" "$sf"; } || return "$urc"
   fi; pass_mark preempt
   sprint_top_up "$room" || JUDGE_RC=$SPRINT_JUDGE_RC JUDGE_WHY=$SPRINT_JUDGE_WHY
@@ -492,7 +492,7 @@ cmd_run() {
     [ "$PER_PASS" -gt 0 ] && [ "$slots" -gt "$PER_PASS" ] && slots=$PER_PASS
     if [ "$slots" -gt 0 ]; then queued=${NEXT_QUEUED-$(next_items --points)}; reds=$(red_items "$queued"); fi
     if [ "$slots" -gt 0 ] && red_floor_due "$reds"; then
-      local rbefore=${STARTED:-0} rsf rrc; rsf=$(start_drops)
+      local rbefore=${STARTED:-0} rsf=${START_FAILED:-} rrc
       UNITS_FREE=$(( slots * 2 )) red_floor_start "$reds" "$slots" "pace target: $full"; rrc=$?
       [ "$rrc" = 0 ] && launch_failed_only "$rbefore" "$rsf" || return "$rrc"
     fi
