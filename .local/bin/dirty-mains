@@ -63,11 +63,11 @@ old_entries() {
   return 0
 }
 
-# linked_packages <top> - how many entries in <top>/Packages are symlinks git ignores.
+# linked_packages <top> - how many entries in <top>/Packages are live symlinks git ignores.
 linked_packages() {
   local l n=0
   for l in "$1"/Packages/*; do
-    [ -L "$l" ] && git -C "$1" check-ignore -q -- "Packages/${l##*/}" && n=$((n + 1))
+    [ -L "$l" ] && [ -e "$l" ] && git -C "$1" check-ignore -q -- "Packages/${l##*/}" && n=$((n + 1))
   done
   printf '%s' "$n"
 }
@@ -93,7 +93,7 @@ while IFS= read -r repo; do
   tracked="$( { git -C "$repo" diff -z --name-only HEAD -- 2>/dev/null || git -C "$repo" diff -z --name-only --cached -- 2>/dev/null; } | old_entries "$repo")"
   if grep -qxF Packages/packages-lock.json <<< "$tracked" && links="$(linked_packages "$top")" && [ "$links" -gt 0 ]; then
     tracked="$(grep -vxF Packages/packages-lock.json <<< "$tracked")"
-    info+=("info: Unity records the $links git-ignored package link(s) in Packages/ there, not counted: Packages/packages-lock.json")
+    info+=("info: Packages/ holds $links git-ignored package link(s) that Unity records in the lock, not counted: Packages/packages-lock.json")
   fi
   [ -n "$tracked" ] && tree+=("tracked changes older than ${AGE_MIN}m: $(sample "$tracked")")
   untracked="$(git -C "$repo" ls-files -z --others --exclude-standard --directory --no-empty-directory 2>/dev/null | old_entries "$repo")"
