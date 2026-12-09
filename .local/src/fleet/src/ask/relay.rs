@@ -154,7 +154,9 @@ fn relay_proof(env: &Env, c: &Caller, id: &str, quote: &str, said: &str) -> Resu
     // do it" given before the session showed it is no yes to a decision the human reserved.
     let path = f.to_string_lossy();
     let text = format!("{} {opts}", ask.get("question"));
-    if sys::ok("human_floor \"$1\" \"$2\" \"$3\"", &[&text, &path, said]).is_some() {
+    let floor = sys::reads("human_floor \"$1\" \"$2\" \"$3\"", &[&text, &path, said])
+        .map_err(|rc| format!("ask {id} could not be checked against the human floor (exit {rc}), so it takes no relay"))?;
+    if floor.is_some() {
         let n = norm(id);
         if !hits
             .iter()
@@ -295,8 +297,8 @@ fn parse<'a>(args: &'a [String], by: &str) -> Args<'a> {
 /// ancestor or a queue item) the answer is the agent's: `agent` is the default, and `human` is
 /// accepted only as a relay with proof: `--by human --quote` from an attended session passes
 /// relay_proof, and the ask records the human, `relayed_by` the session and their words in
-/// `answer_note`. `judge` and `shepherd` are never allowed here (the judge and the sweeps answer
-/// through `answer-by`), and a dispatched session never relays. 2026-11-20 ask 5ZRfWB read
+/// `answer_note`. A session may not answer as `judge` or `shepherd` (the judge and the sweeps
+/// answer through `answer-by`), and a dispatched session never relays. 2026-11-20 ask 5ZRfWB read
 /// answered_by human with no human answer; a bare `--by human` is still refused, so an agent's own
 /// claim proves nothing.
 pub fn cli(env: &Env, args: &[String]) -> i32 {

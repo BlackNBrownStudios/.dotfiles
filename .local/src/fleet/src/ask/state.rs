@@ -37,9 +37,9 @@ fn read(file: &Path) -> io::Result<Ask> {
     fs::read(file).map(|b| Ask::parse(&String::from_utf8_lossy(&b)))
 }
 
-/// Record `by`'s `answer` and any `extra` fields (cmd_answer's delivery claim) in one locked
+/// Record `by`'s `answer` and any `extra` fields (`answer`'s delivery claim) in one locked
 /// rewrite, then tell the boards. The judge and an agent answer a pending ask only, and a hold only
-/// the routed ask it stands for (cmd_released), once: false, writing nothing, when the human or a
+/// the routed ask it stands for (`answer::released`), once: false, writing nothing, when the human or a
 /// cancel got there first.
 pub fn record_answer(
     root: &Path,

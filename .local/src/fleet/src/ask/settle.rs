@@ -301,6 +301,19 @@ fn returnable(a: &Ask) -> bool {
         && !matches!(a.get("delivery"), "queued" | "delivering")
 }
 
+/// The fields `return` drops: the answer and its delivery, so the human's answer is recorded,
+/// delivered and resumed as a fresh one.
+const RETURN_DROPS: [&str; 8] = [
+    "answer",
+    "answered_at",
+    "answered_by",
+    "resumed_at",
+    "delivery",
+    "delivery_at",
+    "delivery_note",
+    "delivery_answer",
+];
+
 /// One ask of `return`: its row, or None when `--refused` passes it by, or the error.
 fn return_one(env: &Env, f: &Path, all: bool, dry: bool) -> Result<Option<String>, String> {
     let a = env.ask(f);
@@ -312,7 +325,9 @@ fn return_one(env: &Env, f: &Path, all: bool, dry: bool) -> Result<Option<String
             "agent-ask: {id} is not an agent's answer ({st}, by {by})"
         ));
     }
-    let Some(why) = agent_refused(&a, f, a.get("answer")) else {
+    let refused = agent_refused(&a, f, a.get("answer"))
+        .map_err(|e| format!("agent-ask: {id} stays answered: {e}"))?;
+    let Some(why) = refused else {
         return quiet(format!(
             "agent-ask: {id} takes an agent's answer, so it stays answered"
         ));
@@ -339,19 +354,7 @@ fn return_one(env: &Env, f: &Path, all: bool, dry: bool) -> Result<Option<String
             pair("agent_answered_at", now.get("answered_at")),
             pair("returned_at", &env.now_iso()),
         ];
-        let drop: Vec<String> = [
-            "answer",
-            "answered_at",
-            "answered_by",
-            "resumed_at",
-            "delivery",
-            "delivery_at",
-            "delivery_note",
-            "delivery_answer",
-        ]
-        .iter()
-        .map(|k| k.to_string())
-        .collect();
+        let drop: Vec<String> = RETURN_DROPS.iter().map(|k| k.to_string()).collect();
         set::write_dropping(f, &pairs, &drop).map(|()| true)
     });
     match done {
