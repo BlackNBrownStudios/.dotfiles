@@ -732,7 +732,7 @@ ROWS
   git -C "$PR" add -A && git -C "$PR" commit -qm json && git -C "$PR" push -q origin main
   export DISPATCH_CLASSES="$PR/.config/fleet-dispatch/classes.json" DISPATCH_WORKERS="$PR/.config/fleet-dispatch/workers.json"
   local k exp
-  for k in "classes.unity.share 44 (.classes[] | select(.name == \"unity\") | .share) = 44" "workers.board.max_tier 3 .board.max_tier = 3"; do
+  for k in "classes.unity.share 44 (.classes[] | select(.name == \"unity\") | .share) = 44" "workers.board.max_tier 1 .board.max_tier = 1"; do
     set -- $k; exp=${k#* * }
     run "$ST" set "$1" "$2"
     assert_success

@@ -544,16 +544,15 @@ direct_back() {
 }
 
 # harness_end_classifier <harness> -> which classifier reads why its runs ended: its `end_classifier` in the map
-# (codex, opencode, agy or claude); for a harness the map has no entry for (claude is the baseline every bar
-# compares against, so it is not in the map: model-lane no_end_reason) the `end_classifier` of its run type
-# (run-types.json). Nothing when the map names none, or when no run type takes the harness. harness_contract.bats
-# holds the map's key and `reports.end_reason` to each other, fleet_dispatch_run_types.bats the map and the profiles.
+# (codex, opencode, agy or claude), else the `end_classifier` of its run type (run-types.json). The map's claude entry
+# states only its ready and capabilities (ar-6693), so claude's classifier is its profile's; reading the map alone gave
+# every Claude reap and backfill no end_reason from 2026-11-30 to 2026-12-08. Nothing when neither names one.
+# harness_contract.bats holds the map's key and `reports.end_reason` to each other, fleet_dispatch_run_types.bats the
+# map and the profiles.
 harness_end_classifier() {
-  if jq -e --arg h "$1" '.harnesses | has($h)' "$HARNESSES" >/dev/null 2>&1; then
-    jq -r --arg h "$1" '.harnesses[$h].end_classifier // empty' "$HARNESSES" 2>/dev/null || true
-  else
-    run_type_end_classifier "$1" 2>/dev/null | grep -vx none || true
-  fi
+  local c
+  c=$(jq -r --arg h "$1" '.harnesses[$h].end_classifier // empty' "$HARNESSES" 2>/dev/null) || c=''
+  if [ -n "$c" ]; then echo "$c"; else run_type_end_classifier "$1" 2>/dev/null | grep -vx none || true; fi
 }
 
 # item_end <item json> -> why an item's run ended (end_reason), from its harness's own record, by the
