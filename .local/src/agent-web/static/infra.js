@@ -43,7 +43,6 @@ const pendingLine = (g) => (g && g.pending_line ? `<div class="cline warn">${esc
 // The tiles are hub_core::infra::Infra::kpis: the value, the lines and the hue, judged once for the
 // hub too. A tile's colour is its tone; a count with no verdict (SESSIONS) has none and is blue, and
 // SPEND, a link to Costs, is fixed.
-const KPI_TONE = { ok: "var(--b-done)", warn: "var(--b-stalled)", bad: "var(--b-needs)", neutral: "var(--c-other)" };
 function kpis(list = []) {
   const tiles = list.map((k) => tile(esc(k.name), esc(k.value), k.tone ? KPI_TONE[k.tone] : "var(--b-working)", esc(k.sub), k.href));
   tiles.splice(Math.max(0, list.findIndex((k) => k.name === "SESSIONS")), 0, tile(TILE_WORD.spend, "on Costs", "var(--c2)", "the LAZER pool, Claude 24h and every cut", hrefTo("tab", "costs")));
@@ -55,11 +54,10 @@ function kpis(list = []) {
 // Rust's, so this only lays them out. `sp` is null before the first read, said as no data.
 function spaceSection(sp) {
   if (!sp) return `${secHead("", "Space", NO_DATA, "", "h3")}<div class="empty">${NO_DATA}</div>`;
-  const done = sp.done > 0 ? ` <span class="muted">done </span>${tblLink(sp.done_link, `24h ${sp.done}`)}` : "";
-  // Other's share of the busy cores, amber at hub_core::workload::OTHER_HIGH (other_warn).
-  const other = sp.other_line ? `, <span class="${sp.other_warn ? "warn" : "muted"}">${esc(sp.other_line)}</span>` : "";
+  const done = sp.done > 0 ? `<div class="muted">done ${tblLink(sp.done_link, `24h ${sp.done}`)}</div>` : "";
   const line = (t) => (t ? `<div class="muted">${esc(t)}</div>` : "");
-  return `${secHead("", "Space", infraN("space"), "", "h3")}<div class="muted">${esc(sp.head)}${other}${done}</div>` +
+  // The head is hub_core::workload::Space::stats: other's share is amber at OTHER_HIGH (its `warn`).
+  return `${secHead("", "Space", infraN("space"), "", "h3")}<div class="kb-tiles roomy stats">${sp.stats.map((s) => statTile(s)).join("")}</div>${done}` +
     INFRA_T.space.html() + line(sp.notes) + line(sp.no_split_note);
 }
 
