@@ -254,6 +254,9 @@ audit_of() {
   export AGENT_ASK_DELAY_RULES=ship_deploy@repo=0 AGENT_ASK_JUDGE_TIMEOUT=1
   mkfifo "$BATS_TEST_TMPDIR/never"
   stuck_judge() {
+    # A 1s guard on a loaded runner can end the stub before its first line logs: the file exists
+    # for the count either way (run 48376257955).
+    : >> "$BATS_TEST_TMPDIR/stuck.calls"
     printf '#!/usr/bin/env bash\necho call >> "%s"\nread -r _ < "%s"\n' \
       "$BATS_TEST_TMPDIR/stuck.calls" "$BATS_TEST_TMPDIR/never" > "$BATS_TEST_TMPDIR/judge"
     chmod +x "$BATS_TEST_TMPDIR/judge"; export AGENT_ASK_JUDGE_CMD="$BATS_TEST_TMPDIR/judge"

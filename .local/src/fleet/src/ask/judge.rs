@@ -222,15 +222,33 @@ fn field(v: &json::Value, key: &str) -> String {
 /// judged: only an answer that would is held for them (`decide`).
 fn floor(text: &str, file: &Path) -> Option<String> {
     let f = file.to_string_lossy();
-    sys::ok("human_floor \"$1\"", &[text]).or_else(|| sys::ok("ask_sets_words \"$1\"", &[&f]))
+    for p in [
+        sys::probe("human_floor \"$1\"", &[text]),
+        sys::probe("ask_sets_words \"$1\"", &[&f]),
+    ] {
+        match p {
+            sys::Probe::Yes(name) => return Some(name),
+            // A floor that cannot be read is the human's, never "no floor".
+            sys::Probe::Failed => return Some(BRIDGE_DOWN.into()),
+            sys::Probe::No => {}
+        }
+    }
+    None
 }
+
+/// What a guard names when its bash bridge failed: the ask stays with the human.
+const BRIDGE_DOWN: &str = "a check that could not run (the bash bridge failed)";
 
 /// The queue items of the human's an answer could take off the queue, if any (`human_cancel`).
 fn cancels(file: &Path, answer: &str) -> Option<String> {
-    sys::ok(
+    match sys::probe(
         "human_cancel \"$1\" \"$2\"",
         &[&file.to_string_lossy(), answer],
-    )
+    ) {
+        sys::Probe::Yes(items) => Some(items),
+        sys::Probe::Failed => Some(BRIDGE_DOWN.into()),
+        sys::Probe::No => None,
+    }
 }
 
 /// `agent-ask judge <id>`: what the answer judge would do with this ask, recorded on it. Runs
@@ -320,7 +338,7 @@ fn derive(out: &str) -> Option<json::Value> {
             ..Opt::default()
         },
     );
-    json::parse(derived.out.trim()).filter(|v| v.get("rule").is_some())
+    json::parse(derived.out.trim()).filter(|v| matches!(v, json::Value::Obj(_)))
 }
 
 /// The asks the judge needs no model call for: an approval, a floor name, or a switched-off judge.
@@ -503,11 +521,16 @@ fn level_of(env: &Env, ask: &Ask, v: &dyn Fn(&str) -> String) -> (String, String
     let (level, lev_ev) = (v("level"), v("level_evidence"));
     if level == "self" || level == "repo" {
         let policy = env.ctx.conf("PROMPT", "");
-        if let Some(floor) = sys::ok(
+        match sys::probe(
             "judge_floor_hit \"$1\" \"$2\" \"Fleet floor\"",
             &[&policy, &ask_text(ask)],
         ) {
-            return ("fleet".into(), format!("the ask names {floor}"), true);
+            sys::Probe::Yes(floor) => {
+                return ("fleet".into(), format!("the ask names {floor}"), true)
+            }
+            // A floor that cannot be read raises the level, never lowers it.
+            sys::Probe::Failed => return ("fleet".into(), BRIDGE_DOWN.into(), true),
+            sys::Probe::No => {}
         }
     }
     (level, lev_ev, false)
@@ -615,12 +638,8 @@ pub fn guarded(env: &Env, file: &Path, reason: &str) -> i32 {
         fm_drop(file, &["judge", "judge_reason", "judged_at"]);
     }
     let id = env.ask(file).get("id").to_string();
-    let exe = std::env::current_exe()
-        .map(|p| {
-            p.to_string_lossy()
-                .trim_end_matches(" (deleted)")
-                .to_string()
-        })
+    let exe = crate::front::own_exe()
+        .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|_| "agent-ask".into());
     let guard = env.ctx.s("AGENT_ASK_JUDGE_TIMEOUT");
     let kill = format!("--kill-after={}", env.ctx.n("JUDGE_KILL_WAIT", 5));

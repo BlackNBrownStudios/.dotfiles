@@ -13,6 +13,8 @@ use std::process::{Command, Stdio};
 
 /// The exit a child that could not start gives, as a shell does.
 pub const EX_NO_RUN: i32 = 127; // mechanism: sh's command-not-found exit
+/// The lowest exit that says the bridge failed, not that a bridged function answered no.
+const EX_BRIDGE: i32 = 126; // mechanism: sh's found-but-not-executable exit
 
 /// What a child printed on stdout, and how it ended.
 pub struct Ran {
@@ -25,6 +27,13 @@ pub struct Ran {
 impl Ran {
     pub fn ok(&self) -> bool {
         self.code == 0
+    }
+
+    /// The bridge itself failed, not the function it called: the shell could not start (127), the
+    /// entry would not load so the function was not found (127), the script was not runnable
+    /// (126), or a signal ended it (128 and up). A bridged function answers 0 or 1.
+    pub fn failed(&self) -> bool {
+        self.code >= EX_BRIDGE
     }
 
     /// The stdout as lines, none empty.
@@ -141,9 +150,7 @@ pub fn plain(words: &[&str]) -> Ran {
 /// The bash entry this binary sits beside (`<checkout>/.local/src/agent-ask/agent-ask`), resolved
 /// from the binary itself as the front resolves it.
 fn entry() -> Result<PathBuf, String> {
-    let exe = std::env::current_exe()
-        .and_then(|p| p.canonicalize())
-        .map_err(|e| format!("cannot resolve its own path: {e}"))?;
+    let exe = crate::front::own_exe().map_err(|e| format!("cannot resolve its own path: {e}"))?;
     crate::front::bash_dir(&exe, "agent-ask").map(|d| d.join("agent-ask"))
 }
 
@@ -176,8 +183,30 @@ pub fn ok(script: &str, args: &[&str]) -> Option<String> {
     r.ok().then(|| r.out.trim_end_matches('\n').to_string())
 }
 
+/// What a bridged check said: it printed (`Yes`), it answered no (`No`), or the bridge failed
+/// (`Failed`), which says nothing about the check. A caller that guards the human's work holds on
+/// `Failed`, so a dead bridge never reads as "no floor" or "no live session".
+pub enum Probe {
+    Yes(String),
+    No,
+    Failed,
+}
+
+/// `ok`, with the three outcomes kept apart.
+pub fn probe(script: &str, args: &[&str]) -> Probe {
+    let r = bash(script, args, &Opt::default());
+    if r.ok() {
+        Probe::Yes(r.out.trim_end_matches('\n').to_string())
+    } else if r.failed() {
+        Probe::Failed
+    } else {
+        Probe::No
+    }
+}
+
 /// A bash yes-or-no reader (exit 0 with its words, 1 for no): Ok(Some(words)), Ok(None), or the
-/// exit code when it could not answer, which a guard must read as a refusal, never as a no.
+/// exit code when it could not answer, which a guard must read as a refusal, never as a no. Stricter
+/// than `probe`, which reads any exit under the bridge's as a no: the human-floor guards need this one.
 pub fn reads(script: &str, args: &[&str]) -> Result<Option<String>, i32> {
     let r = bash(script, args, &Opt::default());
     match r.code {
@@ -399,6 +428,14 @@ impl Env {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bridge_that_could_not_run_is_not_a_no() {
+        assert!(Ran::none(EX_NO_RUN).failed());
+        assert!(Ran::none(128 + 9).failed());
+        assert!(!Ran::none(1).failed());
+        assert!(!Ran::none(0).failed());
+    }
 
     #[test]
     fn a_child_answers_on_stdout_and_reports_its_exit() {
