@@ -267,7 +267,7 @@ outbox_direct() {
 
 # One sweep's pass: lists split, the outbox, then every inbox.
 pass() {
-  local ob board all seen near rc=0 p lines joined from raw text size r off feed
+  local ob board all seen near rc=0 p lines joined from raw text size r off feed st
   split_waiting || rc=1
   ob="$(notes outbox list --json 2>/dev/null)" || { say "notes outbox list failed"; proof_why "notes outbox list failed"; return 1; }
   # What the record says was left, held or refused, and the neighbours of a left outbox line (held.sh).
@@ -283,8 +283,8 @@ pass() {
     | map(select(last.action == "asked") | {key: .[0].text, value: true}) | from_entries' "$RECORD" 2>/dev/null || echo '{}')"
   asked="$(jq -c --slurpfile d <(printf '%s' "$DEFERRED") '. + ($d[0] | map({key: ., value: true}) | from_entries)' <<<"$asked")" || { say "the asked map did not read"; proof_why "the asked map did not read"; return 1; }
   local missed='[]'
-  outbox_direct; case $? in 0) ;; 1) rc=1 ;; *) return 1 ;; esac
-  asks_out "$seen" "$missed" "$asked" "$fresh"; case $? in 0) ;; 1) rc=1 ;; *) return 1 ;; esac   # a line naming asks of one project (lib/ask.sh)
+  st=0; outbox_direct || st=$?; case $st in 0) ;; 1) rc=1 ;; *) return 1 ;; esac
+  st=0; asks_out "$seen" "$missed" "$asked" "$fresh" || st=$?; case $st in 0) ;; 1) rc=1 ;; *) return 1 ;; esac   # a line naming asks of one project (lib/ask.sh)
   read_board || return 1
   board="$(managed_board <<<"$BOARD")"
   off="$(inbox_off)" || return 1
