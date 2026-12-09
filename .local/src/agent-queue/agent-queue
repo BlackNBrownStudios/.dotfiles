@@ -6,7 +6,7 @@
 #       [--row <code>-<N>] [--takes <id>[,...]] [--pr <owner>/<repo>#<N>] [--epic <code>-<N>] [--want <channel>] [--why <reason>] [--running [--session s]] [--repeat] [task...]    the task from args, or stdin when there are none
 #       --running with no --from or --want is from item:<$AGENT_QUEUE_ITEM> in a queue item's session, from session in any
 #       other Claude session, and from human only at a terminal; a hand session records the human's own want with --want human.
-#       A --running add (or a session's own claim) on a machine that is not the fleet lease holder records `host:` too, with or without a worktree session, so the holder's reap checks that worker's tmux or Claude processes, not its own (hand_host).
+#       A --running add (or a session's own claim) on a fleet worker records `host:` too, the lease holder included, with or without a worktree session, so whichever machine holds the lease at reap checks that machine's tmux or Claude processes, not its own (hand_host).
 #       A headless Claude run (`claude -p`) is never the human: its add goes to the board and never starts at add, and its
 #       --want is refused (caller_headless, lib/caller.sh: the kind is `agent-panel caller`'s, never an env var's).
 #       --want names the channel a human's want came in by (`notes ptask add --want`): its story row gets #requested from
