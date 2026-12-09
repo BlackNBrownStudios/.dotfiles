@@ -215,7 +215,7 @@ ask_fixture() {
     # the list order is the queue's, not the time order: the shaping item is last, as in the live queue
     q 'row one' 'tier2 requested' "$after" ok; q 'row one' 'shaping requested' "$before" cancelled
     q 'row two' 'tier2 requested' "$after" cancelled; q 'row two' 'shaping requested' "$before" cancelled
-    # only a shaping item: it stands as the newest item, as before
+    # only a shaping item, queued before the verdict: nothing ran the work yet, so the verdict is pending
     q 'row three' 'shaping requested' "$before" cancelled
     # a work item queued before the verdict and a shaping item last: the work item labels it, not the shaping one
     q 'row four' 'tier2 requested' "$before" ok; q 'row four' 'shaping requested' "$after" cancelled
@@ -223,8 +223,8 @@ ask_fixture() {
   run "$JUDGE_EVAL" dispatch-judge --json
   assert_success
   run jq -c '.agents[0] | [.total | .tp, .fp], (.misses | map([.id, .answer]) | sort)' <<<"$output"
-  assert_line '[2,2]'
-  assert_line '[["row three","done/cancelled"],["row two","done/cancelled"]]'
+  assert_line '[2,1]'
+  assert_line '[["row two","done/cancelled"]]'
 }
 
 @test "dispatch-judge: an unrated end is not wrong; a failed line is, though a later cleared restarted its count" {
