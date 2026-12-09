@@ -373,6 +373,44 @@ load 'common'
   grep -q 'a lobby filter and a nicer empty state' "$PROJ/scratch/improvements.md" || fail "the line was not kept as an improvement"
 }
 
+# The gate judged the model's row and notes improve the line, so a health line whose row lost its
+# number was refused by both and waited in the inbox: 56 did on 2026-12-08.
+@test "a health-work line whose filed row drops its number passes the gate as improve judges it (negative control: a polish line is kept)" {
+  sheet '- [ ] fix(ci): the smoke job fails 3 of 23 runs on a transient 502 #agent #from/ab12cd34\n- [ ] chore(ui): a nicer empty state #agent #from/ab12cd34\n' ''
+  answer '{"n": 1, "action": "file", "rows": ["fix(ci): the smoke job survives a transient 5xx #size/s #normal"], "lane": "agent"}' \
+    '{"n": 2, "action": "file", "rows": ["chore(ui): a nicer empty state #size/s #normal"], "lane": "agent"}'
+  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
+  assert_success
+  assert_output --partial 'improvements 1'
+  run cat "$PROJ/scratch/agent/README.md"
+  assert_output --partial 'survives a transient 5xx'
+  refute_output --partial 'empty state'
+  grep -q 'a nicer empty state' "$PROJ/scratch/improvements.md" || fail "the polish line was not kept as an improvement"
+  ! grep -q 'transient 502' "$PROJ/scratch/improvements.md" || fail "the health line was also kept as an improvement"
+  run inbox
+  refute_output --partial 'transient 502'
+  refute_output --partial 'empty state'
+}
+
+@test "a health-work line the model splits files every row, judged on the line as improve judges it (negative control: a polish line split the same way is kept as an improvement)" {
+  sheet '- [ ] fix(ci): the smoke job fails 3 of 23 runs on a transient 502, and a nicer empty state #agent #from/ab12cd34\n- [ ] chore(ui): a nicer empty state and a lobby filter #agent #from/ab12cd34\n' ''
+  answer '{"n": 1, "action": "file", "rows": ["fix(ci): the smoke job survives a transient 5xx #size/s #normal", "chore(ui): a nicer empty state #size/s #normal"], "lane": "agent"}' \
+    '{"n": 2, "action": "file", "rows": ["chore(ui): a nicer empty state #size/s #normal", "feat(ui): a lobby filter #size/s #normal"], "lane": "agent"}'
+  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
+  assert_success
+  assert_output --partial 'filed 1'
+  assert_output --partial 'improvements 1'
+  assert_output --partial 'left 0'
+  run cat "$PROJ/scratch/agent/README.md"
+  assert_output --partial 'survives a transient 5xx'
+  refute_output --partial 'lobby filter'
+  grep -q 'a nicer empty state and a lobby filter' "$PROJ/scratch/improvements.md" || fail "the polish line was not kept as an improvement"
+  ! grep -q 'transient 502' "$PROJ/scratch/improvements.md" || fail "the health line was also kept as an improvement"
+  run inbox
+  refute_output --partial 'transient 502'
+  refute_output --partial 'lobby filter'
+}
+
 @test "daily cap: a line split into more rows than the board's room is held, and not asked again while the room is short of them (ar-6777)" {
   settings set intake.daily_cap 1 >/dev/null
   sheet '- [ ] fix(ui): the empty state and the lobby list crash #agent #from/ab12cd34\n' ''
