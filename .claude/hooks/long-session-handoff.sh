@@ -11,7 +11,7 @@
 # ($AGENT_QUEUE_ITEM, its item running and naming this session) in a checkout of a pilot repo
 # (AGENT_HANDOFF_REPOS, default unity-core-playground), once the transcript holds hook.long-session-handoff.TURNS (150)
 # main-thread responses or a compaction, while the item has handed off fewer than hook.long-session-handoff.MAX (2)
-# times (registry rows; the AGENT_HANDOFF_* variables win for one run). It tells the session once (a marker per session) how to hand off at its next clean point through
+# times (registry rows; the AGENT_HANDOFF_* variables win for one run), unless hook.long-session-handoff.MODE is off. It tells the session once (a marker per session) how to hand off at its next clean point through
 # `agent-queue handoff`; it never stops the session itself. A hand session has no $AGENT_QUEUE_ITEM and is
 # never told: the human's own work is not cut (repo CLAUDE.md, "Hard limits on budgets").
 #
@@ -61,6 +61,8 @@ read -r turns compactions < <(jq -nrR 'reduce (inputs | fromjson? | select(.isSi
     else . end) | "\(.ids | length) \(.c)"' "$transcript" 2>/dev/null) || exit 0
 [[ "$turns" =~ ^[0-9]+$ && "$compactions" =~ ^[0-9]+$ ]] || exit 0
 [ "$turns" -ge "$turns_max" ] || [ "$compactions" -ge 1 ] || exit 0
+# hook.long-session-handoff.MODE off stops the telling; read only here, past the count, so a call that would tell nobody pays nothing for it
+[ "$(hook_mode long-session-handoff)" != off ] || exit 0
 
 show=$("${AGENT_QUEUE_BIN:-agent-queue}" show "$item" --json 2>/dev/null) || exit 0
 max="${AGENT_HANDOFF_MAX:-}"; [[ "$max" =~ ^[0-9]+$ ]] || max=$(settings_get hook.long-session-handoff.MAX); [[ "$max" =~ ^[0-9]+$ ]] || exit 0
