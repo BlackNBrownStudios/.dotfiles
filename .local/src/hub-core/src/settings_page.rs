@@ -217,8 +217,9 @@ pub struct ProjectRow {
     pub intake: Cow<'static, str>,
     /// `on` or `off`: inbox-triage leaves an off project's inbox lines waiting.
     pub inbox: Cow<'static, str>,
-    /// `on`, `backfill` or `off`: dispatch starts none of an off project's rows, and a backfill
-    /// project's only once no other board has a row that qualifies.
+    /// One of `projects::dispatch_words`: dispatch starts none of an off project's rows, only the
+    /// core rows of a core project, and a backfill project's only once no other board has a row
+    /// that qualifies.
     pub dispatch: Cow<'static, str>,
     /// The most of the starts dispatch gives it, in percent; none with no cap.
     pub share: Option<u32>,
@@ -553,12 +554,12 @@ pub fn projects_group(stats: Result<Vec<Stats>, String>) -> ProjectsGroup {
                 } else {
                     "on".into()
                 },
-                dispatch: match s.dispatch.as_str() {
-                    "off" => "off",
-                    "backfill" => "backfill",
-                    _ => "on",
-                }
-                .into(),
+                dispatch: crate::projects::dispatch_words()
+                    .iter()
+                    .find(|w| **w == s.dispatch)
+                    .copied()
+                    .unwrap_or("on")
+                    .into(),
                 share: s.share,
                 prio: if s.prio == "focus" {
                     "focus".into()
@@ -1284,6 +1285,20 @@ mod tests {
             ("focus", "12-01 14:30")
         );
         assert_eq!(g.focus_hours, crate::projects::FOCUS_HOURS);
+        // Each dispatch word notes sends is shown as it is, and a word it does not know reads `on`.
+        let stats: Vec<Stats> = serde_json::from_str(
+            r#"[{"profile":"bnb","name":"a","dispatch":"core"},
+                {"profile":"bnb","name":"b","dispatch":"backfill"},
+                {"profile":"bnb","name":"c","dispatch":"off"},
+                {"profile":"bnb","name":"d","dispatch":"paused"}]"#,
+        )
+        .unwrap();
+        let words: Vec<_> = projects_group(Ok(stats))
+            .rows
+            .iter()
+            .map(|r| r.dispatch.to_string())
+            .collect();
+        assert_eq!(words, ["core", "backfill", "off", "on"]);
         let bad = projects_group(Err("notes: boom".into()));
         assert!(bad.rows.is_empty() && bad.error.as_deref() == Some("notes: boom"));
     }

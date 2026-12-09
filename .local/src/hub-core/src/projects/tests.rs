@@ -423,6 +423,7 @@ fn the_other_switches_take_their_own_words_and_a_share_a_percent() {
         ("inbox", "off"),
         ("dispatch", "on"),
         ("dispatch", "backfill"),
+        ("dispatch", "core"),
         ("share", "30"),
         ("share", "none"),
     ] {

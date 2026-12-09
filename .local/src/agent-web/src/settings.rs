@@ -125,6 +125,7 @@ fn projects_shown(g: &ProjectsGroup, q: &HashMap<String, String>) -> Value {
     json!({
         "error": g.error,
         "focus_hours": g.focus_hours,
+        "dispatch_words": projects::dispatch_words(),
         "intake": cut(&intake, q, INTAKE_PRE, "flow/gates"),
         "dispatch": cut(&dispatch, q, DISPATCH_PRE, "flow/controls"),
     })
