@@ -223,7 +223,7 @@ alert_named() {
   run outbox_named "$DOC" "$PRIV"
   assert_success
   grep -qF 'inboxed <slug> -> inbox' <<<"$(subsection 'Outbox to board')" || { echo "Outbox to board no longer quotes the inboxed line"; return 1; }
-  grep -rqF 'echo "inboxed $8 -> inbox"' "$PUB/.local/src/agent-queue/lib" || { echo "agent-queue no longer prints 'inboxed <slug> -> inbox'"; return 1; }
+  grep -qF 'format!("inboxed {name} -> inbox")' "$PUB/.local/src/fleet/src/queue/admit.rs" || { echo "agent-queue (fleet src/queue/admit.rs overflow_said) no longer prints 'inboxed <slug> -> inbox'"; return 1; }
 }
 
 @test "Red triage: the routes file is tracked and lib/triage-routes.sh's default, --coverage is a triage flag, routes_unresolved a KPI" {

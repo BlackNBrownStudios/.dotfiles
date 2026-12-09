@@ -1,7 +1,23 @@
 //! agent-queue's store core: the lock and its miss report, finding an item, its state, moving it.
-//! The bash verbs reach it through `agent-queue store <op>` (cli) until they are ported.
+//! The bash verbs reach it through `agent-queue store <op>` (cli) until they are ported. Beside
+//! it, the pure decisions the gates and intake make: an ask's state (asks), the hold tags and their
+//! board gates (tags, glob), whether a queued item may start (hold), who may add (admission) and the rest of intake admission (admit, its ops admitops), and who already holds a piece of work (owners), with the checks an add makes of it (addcheck, its ops addops). The gate verb and the writers that put a hold on a row or an item (board, gate, writers) reach bash through gateops.
 
+pub mod addcheck;
+pub mod addops;
+pub mod admission;
+pub mod admit;
+pub mod admitops;
+pub mod asks;
+pub mod board;
 pub mod cli;
+pub mod gate;
+pub mod gateops;
+pub mod glob;
+pub mod hold;
 pub mod lock;
 pub mod miss;
+pub mod owners;
 pub mod store;
+pub mod tags;
+pub mod writers;

@@ -18,7 +18,7 @@ reason_levels() {
 # (ask 90S7AX: keep the row's own level, give it the closest reason). Falls back to the first
 # listed reason of <target_priority> in REASONS_TSV.
 closest_reason() {
-  local why="$1" target="$2" kind cand=""
+  local why="${1//_/-}" target="$2" kind cand=""   # a model's runtime_fault is the slug runtime-fault
   case "$why" in
     outage|quick-fault|red-main|runtime-fault|firing-alert|fault|minor-fault) kind=fault ;;
     live-exposure|access-hole) kind=sec ;;
@@ -46,8 +46,10 @@ closest_reason() {
 # caller's prio and why) still names another level. It says so and sets prio, why and want so the
 # caller writes <level> with that level's closest reason, or nothing when the level lists none.
 kept_level() {
-  local closest; closest="$(closest_reason "$why" "$2")"
-  say "$1 would go #$2 -> #$prio (#why/$why): --reasons keeps a row's own priority${closest:+, written #$2 #why/$closest}"
+  local closest what; closest="$(closest_reason "$why" "$2")"
+  what="would go #$2 -> #$prio (#why/$why)"
+  [ -n "$(reason_priority "$why")" ] || what="answered #why/${why:-none}, which is not on the reasons list"
+  say "$1 $what: --reasons keeps a row's own priority${closest:+, written #$2 #why/$closest}"
   prio="$2" want="${closest:+$2}" why="$closest"
 }
 
@@ -55,10 +57,10 @@ kept_level() {
 # reason, and one `ptask tag --why` writes both (a new priority and reason replace the old). A row
 # with no id is written by its raw line (`ptask --exact`): a hand row the person wrote has none, and
 # it ranks by default like any other (ar-6525). An answer whose priority is not its reason's, or
-# whose reason is not on the list, writes nothing. A started row is only ever raised (ar-4436).
+# whose reason is not on the list, writes nothing, except under --reasons (below). A started row is only ever raised (ar-4436).
 # --reasons keeps a priority a row has unless --retag names it: the listing names that priority's
 # reasons, an answer with one of them is written at the row's priority whatever priority it says,
-# and the rows answered with another level's reason are asked once more on their own (`again`),
+# and the rows answered with another level's reason or an unknown one are asked once more on their own (`again`),
 # whose wrong answers are said and written with that level's closest reason (ask 90S7AX: keep the
 # level, give it the closest reason). Even under --retag the human lane's lowering is said, never
 # written.
@@ -80,7 +82,7 @@ priority_batch() {
         elif .value.state == "doing" and $cur == "" then "(started, never below #normal) " else "" end)
       + .value.text' <<<"$batch" | cut -c1-300)"
   label="$p ($lane) priority${again:+, asked again}"
-  ask "$PRIORITY_PROMPT" "${#ids[@]}" "$label" "$INBOX_PRIORITY_CMD" "${again:-sized}" || return
+  ask "$PRIORITY_PROMPT" "${#ids[@]}" "$label" "$INBOX_TRIAGE_CMD" "${again:-sized}" || return
   answered "$label" || return 1
   local -a seen=()
   while IFS=$'\x1f' read -r n prio why; do
@@ -89,9 +91,9 @@ priority_batch() {
     seen[n]=1
     want="$(reason_priority "$why")"
     # --reasons adds a reason and keeps the priority a row has, whoever set it, unless --retag
-    # names that priority: a reason of that priority is written at it, any other is asked again.
-    if [ "$REASONS" = 1 ] && [ -n "$want" ] && [ -n "${cur[n - 1]}" ] && [ "${cur[n - 1]}" != "$RETAG" ]; then
-      if [ "$want" = "${cur[n - 1]}" ]; then
+    # names that priority: its reason is written at it, any other (an unknown slug too) is asked again.
+    if [ "$REASONS" = 1 ] && [ -n "${cur[n - 1]}" ] && [ "${cur[n - 1]}" != "$RETAG" ]; then
+      if [ -n "$want" ] && [ "$want" = "${cur[n - 1]}" ]; then
         prio="$want"
       elif [ -z "$again" ]; then
         redo+=("$((n - 1))"); continue
@@ -106,12 +108,12 @@ priority_batch() {
     fi
     # An untagged started row ranks as normal, so a low answer would lower it too.
     [ "${st[n - 1]}" = open ] || [ "$(prio_sort_rank "$prio")" -le "$(prio_sort_rank "${cur[n - 1]:-normal}")" ] || continue
-    # The chain event log names the writer inbox-priority: judge-eval scores these tags as that lane's
-    # verdicts (SCORE=priority-kept), so the triager's own score must not count them. The pass runs as a
-    # machine (agent-panel caller), so the record carries the runner, not a session or queue item.
+    # The pass runs as a machine (agent-panel caller), so the chain event log names the runner, not a
+    # session or queue item: judge-eval reads a tag by inbox-triage that sets a priority as the pass's, not a
+    # correction of a filed row (pass_only), and fleet-bench's prio_default finds the last pass by it.
     local -a sel=(tag --why "$why" "${ids[n - 1]}")
     [ -z "${raws[n - 1]}" ] || sel=(--exact tag --why "$why" -- "${raws[n - 1]}")
-    AGENTCTL_NAME=inbox-priority \
+    AGENTCTL_NAME=inbox-triage \
       pt "$p" "$lane" "${sel[@]}" && TAGGED=$((TAGGED + 1))
   done < <(sed -n '/^INBOX-TRIAGE-START$/,/^INBOX-TRIAGE-END$/p' <<<"$OUT" | sed '1d;$d' | jq -rR "$PRIORITY_JQ")
   for ((n = 1; n <= ${#ids[@]}; n++)); do [ -n "${seen[n]:-}" ] || KEPT=$((KEPT + 1)); done

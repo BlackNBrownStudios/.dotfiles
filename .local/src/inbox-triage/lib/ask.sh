@@ -150,12 +150,13 @@ want_channel() { if [ "$1" = outbox ]; then echo outbox; else echo human; fi; }
 # the first row it wrote (the CLI prints the rows on stdout). A refusal is recorded with the CLI's reason,
 # except the intake gate's (exit GATE_RC: a session's row a gated board takes only as an evidenced
 # fault, or any board's row past its daily cap, QUEUE.md "Admission"), which records nothing and
-# returns GATE_RC for the caller to hold the line (the cap) or keep it as an improvement (the gate),
+# returns GATE_RC with FILE_GATE_WHY set to notes' words, for the caller to hold the line (the cap) or
+# keep it as an improvement (the gate),
 # and the board's door's (DOOR_RC: a row not ready, QUEUE.md "Board contract"), which records
 # nothing, sets DOOR_WHY and returns DOOR_RC for the caller to leave the line for the planner.
 file_line() {
   local p="$1" raw="$2" text="$3" out err errf rc; shift 3
-  FILED_ID="" FILED_ROWS=0 DOOR_WHY=""
+  FILED_ID="" FILED_ROWS=0 DOOR_WHY="" FILE_GATE_WHY=""
   if [ "$DRY" = 1 ]; then
     printf 'would file [%s] %s:' "$p" "$raw"; printf ' %q' "$@"; echo; FILED=$((FILED + 1))
     FILED_ROWS="$(printf '%s\n' "$@" | grep -cx -- --as)"; [ "$FILED_ROWS" -gt 0 ] || FILED_ROWS=1; return 0
@@ -175,7 +176,7 @@ file_line() {
   else
     rc=$?; err="$(<"$errf")"; rm -f -- "$errf"
     [ -n "$out" ] && printf '%s\n' "$out"
-    [ "$rc" = "$GATE_RC" ] && return "$GATE_RC"
+    if [ "$rc" = "$GATE_RC" ]; then FILE_GATE_WHY="$err"; return "$GATE_RC"; fi
     if [ "$rc" = "$DOOR_RC" ]; then DOOR_WHY="$(tail -n 1 <<<"$err" | clean 160)"; return "$DOOR_RC"; fi
     say "$p: not filed, left in the inbox: $raw${err:+ ($err)}"
     note refused "$p" "$(tail -n 1 <<<"${err:-refused}" | clean 160)" "$text"
@@ -381,7 +382,8 @@ improve_line() {
   local from="$1" raw="$2" text="$3" dest="$4" why="$5"
   # Health work (a stage criterion, a missing test, a CI/perf/alert fault with a number, a security
   # fault or broken behaviour; the list is `notes improve`'s, improve.rs health) is no
-  # nice-to-have: `notes improve` refuses it with exit 3 and the line stays for a row to be filed.
+  # nice-to-have: `notes improve` refuses it with exit 3. route files a verdict's such line first
+  # (board_work_line), so a refusal here leaves a line the gate and improve both refused.
   local rc=0
   if [ "$DRY" = 1 ]; then
     notes improve "$dest" --check -- "$text" >/dev/null 2>&1 || rc=$?

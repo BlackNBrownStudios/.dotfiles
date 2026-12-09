@@ -392,14 +392,14 @@ load 'fleet_dispatch_run_harness'
 @test "trainee floor: past the pace target a trainee with a free slot starts a queued row it takes, then stops when its source has no room; candidates [] is off" {
   trainee_ready
   srcs go:ok:0.1 codex:reserve:5   # codex without room: an item routed to it would start past the target (other_source_start)
-  export DISPATCH_TARGET_AWAY=6 DISPATCH_RED_FLOOR=0
+  export ACCT_FLEET_CAP=6 DISPATCH_RED_FLOOR=0
   fleet_state 8
   agent-queue add --project game --slug p --priority high "plain p" >/dev/null
   agent-queue add --project game --slug t-one --priority low --tags tier1 "Fix the menu title #pts/1" >/dev/null
   # Negative control first: no candidates, the floor says it is shut, and the full fleet starts nothing.
   TRAINEE_LANE='{"candidates":[],"points":1}' run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'trainee floor: shut, lanes.yaml has no trainee: lane'
-  assert_output --partial 'at 8 live sessions, the away pace target is 6, starting nothing'
+  assert_output --partial 'at 8 live sessions, the pace target is 6, starting nothing'
   assert_not_called 'opencode run'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
@@ -423,7 +423,7 @@ load 'fleet_dispatch_run_harness'
 @test "trainee floor: a red k3s cluster does not shut it while the gateway answers; a down gateway does; a plain start goes on, cluster work waits" {
   trainee_ready
   srcs go:ok:0.1 codex:reserve:5
-  export DISPATCH_TARGET_AWAY=6 DISPATCH_RED_FLOOR=0
+  export ACCT_FLEET_CAP=6 DISPATCH_RED_FLOOR=0
   fleet_state 8
   stub fleet-shepherd 'echo "infra: k3s nodes red"'
   agent-queue add --project game --slug t-one --priority low --tags tier1 "Fix the menu title #pts/1" >/dev/null
@@ -473,6 +473,35 @@ load 'fleet_dispatch_run_harness'
   # stuck_on is one ssh per worker and the bar reads no stuck, so the snapshot leaves it null.
   jq -e '.[0].stuck == null' "$snap" >/dev/null || fail "the snapshot counted stuck items: $(cat "$snap")"
   [ -z "$(ls "${snap%/*}" | grep '^hosts\.json\.')" ] || fail "a temp file was left behind: $(ls "${snap%/*}")"
+}
+
+# ar-7915: a pass wrote hosts.json only at its end, so a cleared store conflict stayed on the bar for a 23-minute pass.
+@test "a kick that probed the workers rewrites the hosts snapshot, each row with a numeric probed epoch; a kick beside a pass leaves it" {
+  route_ready
+  acct main:ok
+  # The probe's ninth field is the worker's clock when it answered (`date +%s` after btime).
+  worker '2.0 16 1 50 0 1 - 1764640000 1764650000'
+  fleet_state 0
+  export FLEET_HOST=state
+  snap="$HOME/.local/state/agentctl/dispatch/hosts.json"
+  # A pass first, for the headroom and failure rates the kick's rows reuse; then a snapshot no probe wrote.
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  [ -e "$snap" ] || fail "a real pass wrote no hosts snapshot: $output"
+  echo '[]' > "$snap"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  assert_success
+  assert_equal "$(jq -c '[.[] | .name]' "$snap")" '["razer-laptop","state"]'
+  assert_equal "$(jq -c '.[0].probed' "$snap")" 1764650000
+  jq -e 'all(.[]; .probed | type == "number")' "$snap" >/dev/null || fail "a row has no numeric probed: $(cat "$snap")"
+  # The kick read no queue for the rates: they are the last snapshot's, here the [] it replaced.
+  assert_equal "$(jq -c 'map(.fails)' "$snap")" '[null,null]'
+  # Negative control: a kick beside a pass outside its start phase (the mark names the kick itself, exec'd under the
+  # held lock) probes and may start, but leaves the snapshot to the pass's own write.
+  mkdir -p "$FLEET_DISPATCH_DIR"
+  echo '[]' > "$snap"
+  run flock "$FLEET_DISPATCH_DIR/.lock" bash -c 'echo $$ > "$1/.beside-open"; exec "$2" kick' _ "$FLEET_DISPATCH_DIR" "$REPO_ROOT/.local/bin/fleet-dispatch"
+  refute_output --partial 'a pass is in its start phase'
+  assert_equal "$(cat "$snap")" '[]'
 }
 
 # ar-7337: the bar's line under each worker (firing alerts, 7-day failure rate, last boot, why) reads this snapshot, never ssh.

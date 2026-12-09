@@ -28,6 +28,7 @@ use departments::get_project as project_departments;
 mod epics;
 mod feed;
 mod fleet;
+mod flow_lanes;
 mod focus;
 mod heap;
 mod hosts;
@@ -129,7 +130,7 @@ struct AppState {
     machines: infra::Pages<hub_core::machine_page::MachinePage>,
     pools: infra::Pages<hub_core::pool_page::PoolPage>,
     /// `#releases/apps/<app>`'s read (`hub_core::app_status`).
-    apps: infra::Pages,
+    apps: infra::Pages<hub_core::app_status::AppStatus>,
     alerts: alerts::Cache,
     jobs: jobs::Cache,
     actions: feed::Cache,
@@ -361,7 +362,7 @@ fn router(state: Shared) -> Router {
         .route("/api/infra/pool", get(infra_pool))
         .route("/api/fleet", get(fleet_board))
         .route("/api/fleet/runner", get(fleet_runner))
-        .route("/api/flow", get(tasks::rail))
+        .merge(flow_lanes::routes())
         .route("/api/jobs", get(jobs_list))
         .route("/api/jobs/log", get(job_log))
         .route("/api/schedules", get(schedules_list))
@@ -690,6 +691,9 @@ async fn session_options() -> Json<actions::Options> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SendBody {
+    /// The session to type into. Defaulted so a body with none reaches `send`, which says what is
+    /// missing, in place of serde's "missing field" 422.
+    #[serde(default)]
     t: String,
     #[serde(default)]
     text: String,
@@ -699,6 +703,12 @@ struct SendBody {
 }
 
 async fn send(Json(b): Json<SendBody>) -> ApiResult<StatusCode> {
+    if b.t.trim().is_empty() {
+        return Err(bad(
+            StatusCode::BAD_REQUEST,
+            "send needs t, the session to type into",
+        ));
+    }
     if let Some(k) = b.key.as_deref() {
         if !KEYS.contains(&k) {
             return Err(bad(
@@ -1130,14 +1140,17 @@ async fn infra_machine(
     Ok(([(header::CONTENT_TYPE, "application/json")], json).into_response())
 }
 
-#[derive(Deserialize)]
-struct AppQuery {
-    app: String,
-}
-
-/// One app's status page, read only when `#releases/apps/<app>` opens. An unknown name is a 404.
-async fn releases_app(State(s): State<Shared>, Query(q): Query<AppQuery>) -> ApiResult<Response> {
-    let json = s.apps.app(q.app).await?;
+/// One app's status page, read only when `#releases/apps/<app>` opens, its incidents under the
+/// view the page's `ri` keys ask for. An unknown name is a 404.
+async fn releases_app(
+    State(s): State<Shared>,
+    Query(q): Query<infra::ViewQuery>,
+) -> ApiResult<Response> {
+    let app = q.get("app").cloned().unwrap_or_default();
+    if app.is_empty() {
+        return Err(bad(StatusCode::BAD_REQUEST, "an app is required"));
+    }
+    let json = s.apps.app(app, q).await?;
     Ok(([(header::CONTENT_TYPE, "application/json")], json).into_response())
 }
 
@@ -1204,19 +1217,16 @@ async fn jobs_list(State(s): State<Shared>, Query(q): Query<jobs::JobsQuery>) ->
         .into_response()
 }
 
-async fn releases_list(State(s): State<Shared>, Query(q): Query<releases::Query>) -> Response {
+async fn releases_list(State(s): State<Shared>, Query(q): Query<infra::ViewQuery>) -> Response {
     (
         [(header::CONTENT_TYPE, "application/json")],
-        releases::get(q, s.queue.items().await).await,
+        releases::get(q.into(), s.queue.items().await).await,
     )
         .into_response()
 }
 
 /// One release's page (`hub_core::release_page`), read when `#releases/apps/<app>/<version>` opens.
-async fn releases_release(
-    State(s): State<Shared>,
-    Query(q): Query<releases::ReleaseQuery>,
-) -> Response {
+async fn releases_release(State(s): State<Shared>, Query(q): Query<infra::ViewQuery>) -> Response {
     match releases::release(q, s.queue.items().await).await {
         Ok(body) => ([(header::CONTENT_TYPE, "application/json")], body).into_response(),
         Err(e) => e.into_response(),
@@ -1224,10 +1234,7 @@ async fn releases_release(
 }
 
 /// One version's page (`hub_core::version_page`), read when `#releases/versions/<project>/<version>` opens.
-async fn releases_version(
-    State(s): State<Shared>,
-    Query(q): Query<releases::VersionQuery>,
-) -> Response {
+async fn releases_version(State(s): State<Shared>, Query(q): Query<infra::ViewQuery>) -> Response {
     match releases::version(q, s.queue.items().await).await {
         Ok(body) => ([(header::CONTENT_TYPE, "application/json")], body).into_response(),
         Err(e) => e.into_response(),

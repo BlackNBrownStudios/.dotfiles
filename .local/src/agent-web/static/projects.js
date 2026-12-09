@@ -65,7 +65,7 @@ function pFocusDialog(f) {
 }
 // The keys a project write moves: the list (every card under an opened project) and Settings'
 // project table, which shows the prio.
-const P_WRITES = ["/api/projects", "/api/settings"];
+const P_WRITES = ["/api/projects", "/api/settings/projects"];
 // Focus from the dialog: a refusal stays in it, a success closes it and the list reads again
 // (mutate's invalidates, as every write here).
 async function pFocusGo() {

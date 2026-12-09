@@ -149,11 +149,11 @@ cmd_move() {
         fm_set "$f" requeued "$(now_utc)"
         [ -n "$(fm_get "$f" first_started)" ] || fm_set "$f" first_started "$st"
       fi
-      header_del "$f" session window started waiting review origin lane_run host desk_start share_door ;;
+      header_del "$f" session window started waiting review origin lane_run host desk_start share_door pos ;;
     running) [ -n "$(fm_get "$f" started)" ] || fm_set "$f" started "$(now_utc)"
       phases_resolve "$f" keep-after
-      # A new run has not ended yet: the last run's reason goes.
-      header_del "$f" end_reason
+      # A new run has not ended yet: the last run's reason goes, and a place (ar-8246) ends with the start.
+      header_del "$f" end_reason pos
       # A hold: tag gates one start: once running, the item's own session may claim that resource,
       # and a tag left on would hold the item behind its own claim if it is ever requeued.
       tags="$(fm_get "$f" tags)"
@@ -184,7 +184,6 @@ cmd_move() {
   if [ -z "${AQ_LOCKED-}" ]; then unlock; cur="$(find_item "$slug" any)" && dest="$cur"; fi
   echo "$slug: $from -> $to"
   lane_outcome "$run" "$from" "$to" "$status" "$end" "$cause" "$(fm_get "$dest" note)" "$(fm_get "$dest" from)"
-  [ "$to" != done ] || [ -n "${AQ_LOCKED-}" ] || front_sync "$slug"
   # The row's section follows the item: Now while it runs or waits on someone, Next up once back in
   # the queue. waiting and review keep the mark: the item started.
   case "$to" in running) mark=run ;; queued) mark=start ;; esac
@@ -339,7 +338,7 @@ cmd_requeue() {
 
 # handoff <slug> --note <file> [--dir <checkout>] -- a running item's session passes the item to a fresh
 # session, so the work goes on without the context the long run carries (lever 2 of plan
-# lets-do-a-thoruoghou-abundant-teapot, P4; the long-session-handoff hook says when). The work must be on
+# lets-do-a-thoruoghou-abundant-teapot, P4). The work must be on
 # origin first: a checkout with uncommitted changes, or a head with work the trunk lacks that origin does not
 # have, is refused, so nothing is lost with the old window. That head becomes `salvage:` (salvage_line in the
 # next brief), unless the item has a PR, which the next brief continues (pr_line). The note becomes `handoff:`,

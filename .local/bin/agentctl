@@ -630,7 +630,7 @@ cmd_skill() {
 }
 
 # list --json: one object per runner with what it runs on, for the Costs tab's Consumers (hub-core
-# gateway.rs): name, enabled, role, priority, harness, model, the route it resolves (route.sh
+# gateway.rs): name, enabled (live: resolve_enabled), role, priority, harness, model, the route it resolves (route.sh
 # route_resolve) with that route's transport, model, key source and payer, and the claude-acct source
 # it spends from (SOURCE, else its harness's `source` in harnesses.json, else codex for the codex
 # harness). A conf that does not load is {name, invalid: true}. The role's pins (ROLE_MODEL,
@@ -650,6 +650,10 @@ cmd_list_json() {
             unset ROLE ROUTE MODEL HARNESS SOURCE PRIORITY ENABLED DESCRIPTION ROLE_MODEL ROLE_ROUTE
             # shellcheck disable=SC1090
             source "$CONFIG_DIR/$name.conf"
+            # enabled is the live switch, the one the unit starts on, not the conf's default line
+            # (the Intake panel read a runner as off while settings had it on). load_agent above
+            # already resolved it, so this cannot fail here.
+            resolve_enabled "$name"
             harness=${HARNESS:-claude}
             SELF_DIR="$lib/.."
             # shellcheck source=../src/agent-run/lib/route.sh

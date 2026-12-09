@@ -124,14 +124,15 @@ fn pending_count(root: &Path, key: &str, now: u64) -> usize {
 
 /// Home's Question count, the one every surface shows, `?` when it cannot be read (ar-4395).
 fn fleet_figure() -> String {
-    std::process::Command::new("hub-figure")
-        .arg("needs_question")
-        .stderr(std::process::Stdio::null())
-        .output()
-        .ok()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .filter(|n| !n.is_empty())
-        .unwrap_or_else(|| "?".into())
+    crate::output(
+        std::process::Command::new("hub-figure")
+            .arg("needs_question")
+            .stderr(std::process::Stdio::null()),
+    )
+    .ok()
+    .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+    .filter(|n| !n.is_empty())
+    .unwrap_or_else(|| "?".into())
 }
 
 fn count_verb(args: &[String]) -> i32 {

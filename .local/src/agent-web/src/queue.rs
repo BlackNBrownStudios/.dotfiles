@@ -252,7 +252,7 @@ pub fn routes() -> Router<Shared> {
 
 /// A table row: its item (`item_view`) plus `start` (its place in the start order, ready items
 /// only), why a stuck row is (`state_word`, `stuck`, `state_why`: the title's second line) and the cells the row's own columns hold (`Row::val`, what a filter on them matches):
-/// `waits_for`, `source`, `row_id`, `ci` (its own session's PR CI state) and `ci_tone` (its hue,
+/// `waits_for`, `source`, `row_id`, `ci` (a review row's PR as the PR store has it, else its own session's PR CI state) and `ci_tone` (its hue,
 /// `vocab::tone`).
 pub(crate) fn row_view(r: &QueueRow, now: chrono::DateTime<chrono::Utc>) -> serde_json::Value {
     use hub_core::table::Row;
@@ -387,13 +387,19 @@ pub async fn need(
 pub async fn act(
     f: impl FnOnce(&dyn Runner) -> Result<String, String> + Send + 'static,
 ) -> ApiResult<StatusCode> {
+    act_as(f).await.map(|_| StatusCode::NO_CONTENT)
+}
+
+/// [`act`] for an action that answers with a value (a write that returns the row it changed).
+pub async fn act_as<T: Send + 'static>(
+    f: impl FnOnce(&dyn Runner) -> Result<T, String> + Send + 'static,
+) -> ApiResult<T> {
     tokio::task::spawn_blocking(move || {
         let watched = Watched::new(&System);
         f(&watched).map_err(|e| watched.failure(e))
     })
     .await
     .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-    .map(|_| StatusCode::NO_CONTENT)
     .map_err(failed)
 }
 

@@ -9,7 +9,7 @@
 use super::reply::oneline;
 use super::set::{self, locked, Pair};
 use super::{exit_of, EX_BAD_CALL, EX_MISSING};
-use crate::clock::{local_iso, stamp_epoch};
+use crate::clock::{iso_epoch, local_iso};
 use agent_core::asks::{find, Ask};
 use std::fs;
 use std::io;
@@ -166,7 +166,7 @@ pub fn claim_delivery(file: &Path, now: i64, stale: i64) -> io::Result<Option<St
         };
         let free = match ask.get("delivery") {
             "queued" => true,
-            "delivering" => now - stamp_epoch(ask.get("delivery_at")).unwrap_or(0) >= stale,
+            "delivering" => now - iso_epoch(ask.get("delivery_at")).unwrap_or(0) >= stale,
             _ => false,
         };
         if !free {

@@ -216,8 +216,9 @@
 # the conf's DELAY_RULES, at or under that row's impact level, is answered live (`answered_by:
 # judge`, see "live answers" below), at once or after its wait, and the human's messages review
 # those answers; every other rule is shadow, and the human answers. An approval
-# is never sent to the model, and an ask flagged `judge_human_only` is never answered live; both
-# are the human's by rule. With runner.ask-judge.ENABLED no (agentctl disable ask-judge) post skips the
+# is sent to the model for its level only (a levelled one joins the daily Decisions batch), one at
+# the human floor is not sent at all, and an approval or an ask flagged `judge_human_only` is never
+# answered live; all are the human's by rule. With runner.ask-judge.ENABLED no (agentctl disable ask-judge) post skips the
 # call (the test sandbox switches it off), AGENT_ASK_JUDGE_CMD replaces it, and AGENT_ASK_DELAY_RULES
 # replaces the conf's table (tests).
 
