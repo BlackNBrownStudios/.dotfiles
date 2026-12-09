@@ -6,7 +6,7 @@
 # shellcheck source=agent-store.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
 # plan_store_ready -> PLAN_STORE and _PP_DISPATCH set, or 2, naming why. Tried quietly at load (once a load,
-# not per plan: plan_carried and plan_held_today run once each plan in a reconcile pass) and loudly by each
+# not per plan: plan_carried runs once each plan in a reconcile pass) and loudly by each
 # reader: fleet-dispatch's worker verbs load this on an ssh PATH with no jq (the fleet-agent image smoke).
 plan_store_ready() {
   local d
@@ -741,6 +741,11 @@ plan_phase_list() {
 # (plan-approved.sh). A session that lasts past PLAN_LEDGER_DAYS is not looked at again.
 PLAN_LEDGER_DAYS=30
 PLAN_QUIET_MIN=60   # a session restored after a reboot is back well inside this
+# Plans approved before this moment (2026-12-08 18:00 PST) are never filed by reconcile_plans: plan-approved.sh files a
+# chain at approval from then on, and the 62 orphans approved earlier that nothing carried were listed in one inbox
+# report for the human to file by hand or drop (merry-wondering-gizmo P9). fleet-bench's plans_unqueued still counts them. Once every such approval is
+# past PLAN_LEDGER_DAYS (2027-01-07) no orphan predates it and the constant can go.
+: "${PLAN_CUTOVER_EPOCH:=1796781600}"   # mechanism: the moment approvals began filing their chains, a fact, not a tuning
 
 # plans_orphaned -> one ledger line for each approved plan (by file name: every ~/.claude*/plans/ copy links
 # one file, and a live session of any of its approvals holds it), its newest approval, that still has an
@@ -818,18 +823,4 @@ plan_carried() {
       { split("", r); k = split($2, t, ","); for (i = 1; i <= k; i++) r[t[i]] = 1
         ok = 1; m = split(o, c, ","); for (i = 1; i <= m; i++) if (!(c[i] in r)) ok = 0; if (ok) f = 1 }
       END { exit !f }' "$filed"
-}
-
-# plan_held_today <plan> -> `day` or `big` when the last reconcile_plans pass left the plan for another day
-# (PLANS_HELD, plan_held_mark; big: more open phases than a whole DISPATCH_PLAN_RECONCILE_DAY, filed only by hand),
-# rc 1 when it did not. A record from yesterday still holds until the new day's first pass rewrites it, so the plans
-# it held do not count between midnight and that pass; an older one holds nothing. Keyed by file name, as plan_carried is. fleet-bench's plans_unqueued leaves such a plan out: a
-# hold reconcile keeps on purpose, not a link that broke (ar-6523, ask 1cH4iv).
-plan_held_today() {
-  local held
-  plan_store_ready || return 2
-  held="${PLANS_HELD:-${FLEET_DISPATCH_DIR:-$_PP_DISPATCH}/plans-held}"
-  [ -s "$held" ] || return 1
-  awk -F'\t' -v b="${1##*/}" -v d="$(date +%F)" -v y="$(date -d yesterday +%F)" '{ n = $1; sub(/.*\//, "", n) }
-    n == b && ($2 == d || $2 == y) { w = ($3 == "" ? "day" : $3) } END { if (w == "") exit 1; print w }' "$held"
 }

@@ -92,6 +92,7 @@ setup() {
   sandbox_init basic
   agent_conf_seed
   export FLEET_DISPATCH_DIR="$HOME/.agent/dispatch"
+  export PLAN_CUTOVER_EPOCH=0   # every approval is after the cutover unless a test is about it, so no test reads the wall clock against the shipped moment (merry-wondering-gizmo P9)
   sandbox_worlds
   export DISPATCH_PROFILES=bnb
   # The tuning these cases are written against: the code defaults of the keys the agentctl conf sets
