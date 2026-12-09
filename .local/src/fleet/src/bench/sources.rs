@@ -251,43 +251,18 @@ fn round2(x: f64) -> f64 {
     round_to(x, 2).as_f64().unwrap_or(x)
 }
 
-/// source_attr's object over what the bash read; `Err` where its jq failed.
-pub fn report(i: &Inputs) -> R<Value> {
-    let none: Vec<Value> = Vec::new();
-    let rows = i.rows.as_ref().unwrap_or(&none);
-    if rows.iter().any(|r| !matches!(r, Value::Obj(_))) {
-        return Err("a source that is not an object".into());
-    }
-    let mut acct = HashMap::new();
-    for r in rows.iter().filter(|r| r.at("kind") == &string("claude")) {
-        let name = r.at("name").as_str().ok_or("a source with no name")?;
-        acct.insert(dirkey(r)?, name.to_string());
-        acct.insert(name.to_string(), name.to_string());
-    }
-    let who = Who {
-        acct,
-        harnesses: &i.harnesses,
-    };
-    let (t, days) = (i.now, i.days);
-    let since = t - days * 86400;
+/// A session of the window, with the source it ran on.
+struct Ws {
+    sid: String,
+    src: String,
+    w: f64,
+    usd: Option<f64>,
+}
 
-    let mut os: BTreeMap<&str, Value> = BTreeMap::new();
-    for (sid, text) in &i.outcomes {
-        os.insert(
-            sid,
-            json::parse(text).ok_or("an outcome row that is not JSON")?,
-        );
-    }
-
-    // the sessions of the window, each with the source it ran on
-    struct Ws {
-        sid: String,
-        src: String,
-        w: f64,
-        usd: Option<f64>,
-    }
+/// The sessions updated in the window that have a source.
+fn window_sessions(who: &Who, os: &BTreeMap<&str, Value>, since: i64, t: i64) -> R<Vec<Ws>> {
     let mut ws = Vec::new();
-    for (sid, row) in &os {
+    for (sid, row) in os {
         if !in_win(row.at("updated_epoch"), since, t) {
             continue;
         }
@@ -307,18 +282,19 @@ pub fn report(i: &Inputs) -> R<Value> {
             usd,
         });
     }
-    let (mut wsum, mut priced) = (HashMap::new(), HashMap::new());
-    for s in &ws {
+    Ok(ws)
+}
+
+/// Each session's source and its share of that source's points, by the tokens it used.
+fn session_points(ws: &[Ws], pts: &Option<Value>) -> R<Obj> {
+    let mut wsum = HashMap::new();
+    for s in ws {
         add_to(&mut wsum, &s.src, s.w);
-        if let Some(u) = s.usd {
-            add_to(&mut priced, &s.src, u);
-        }
     }
     let mut sessions: Obj = Vec::new();
-    for s in &ws {
-        let pts = lookup(&i.pts, &s.src)?;
+    for s in ws {
         let total = wsum.get(&s.src).copied().unwrap_or(0.0);
-        let points = match pts {
+        let points = match lookup(pts, &s.src)? {
             Some(p) if total != 0.0 => num(p * s.w / total),
             _ => Value::Null,
         };
@@ -328,112 +304,170 @@ pub fn report(i: &Inputs) -> R<Value> {
             None => sessions.push((s.sid.clone(), entry)),
         }
     }
+    Ok(sessions)
+}
 
-    // the landed items, each with its source or the reason it has none
-    let mut landed: Vec<Option<String>> = Vec::new();
-    let mut why: BTreeMap<&str, f64> = BTreeMap::new();
-    for item in &i.items {
+/// The list dollars of each source's priced sessions.
+fn priced_sums(ws: &[Ws]) -> HashMap<String, f64> {
+    let mut priced = HashMap::new();
+    for s in ws {
+        if let Some(u) = s.usd {
+            add_to(&mut priced, &s.src, u);
+        }
+    }
+    priced
+}
+
+/// The landed items' sources (none for one on no source), and how many had each reason for none.
+type Landed = (Vec<Option<String>>, BTreeMap<&'static str, f64>);
+
+fn landed_items(who: &Who, items: &[Value], os: &BTreeMap<&str, Value>) -> R<Landed> {
+    let mut landed = Vec::new();
+    let mut why = BTreeMap::new();
+    for item in items {
         if !matches!(item, Value::Obj(_) | Value::Null) {
             return Err("a queue item that is not an object".into());
         }
         if item.at("outcome") != &string("landed") {
             continue;
         }
-        let (src, reason) = item_source(&who, item, &os)?;
+        let (src, reason) = item_source(who, item, os)?;
         landed.push(src);
         if let Some(r) = reason {
             *why.entry(r).or_insert(0.0) += 1.0;
         }
     }
+    Ok((landed, why))
+}
+
+/// What a source spent, in dollars: its points of its budget, Claude Code's list cost by login
+/// email, or its priced sessions' sum; none for any other kind or a part not read.
+fn source_usd(i: &Inputs, r: &Value, p: Option<f64>, priced: Option<&f64>) -> R<Option<f64>> {
+    let max = r.at("usd_max");
+    let kind = r.at("kind").as_str();
+    Ok(if *max != Value::Null {
+        p.map(|p| number(max, "usd_max").map(|m| p * m / 100.0))
+            .transpose()?
+    } else if kind == Some("claude") {
+        match (&i.usd, r.or("email", &string("")).as_str()) {
+            (Some(usd), Some(e)) if !e.is_empty() => Some(usd.at(e).as_f64().unwrap_or(0.0)),
+            _ => None,
+        }
+    } else if matches!(kind, Some("codex" | "agy")) {
+        priced.copied()
+    } else {
+        None
+    })
+}
+
+/// One source's row: its points, dollars, landed count and what a point of it buys.
+fn source_row(
+    i: &Inputs,
+    r: &Value,
+    landed: &[Option<String>],
+    priced: &HashMap<String, f64>,
+    parent: &HashMap<&str, &Value>,
+) -> R<Value> {
+    let n = r.at("name").as_str().ok_or("a source with no name")?;
+    let p = lookup(&i.pts, n)?.map(round2);
+    let max = r.at("usd_max");
+    let kind = r.at("kind").as_str();
+    let d = source_usd(i, r, p, priced.get(n))?;
+    let l = landed
+        .iter()
+        .filter(|s| match s {
+            Some(s) => s == n || parent.get(s.as_str()).is_some_and(|p| **p == string(n)),
+            None => false,
+        })
+        .count() as f64;
+    let days = i.days as f64;
+    let span = lookup(&i.first, n)?.map(|f| ((i.now as f64 - f) / 86400.0).min(days));
+    let short = span.is_some_and(|s| s < days - i.step as f64 / 1440.0);
+    let positive = p.unwrap_or(0.0) > 0.0;
+    let hold = i.holds.as_ref().map(|h| h.at(n)).filter(|h| h.truthy());
+    let usd_src = if *max != Value::Null {
+        string("gateway")
+    } else if matches!(kind, Some("claude" | "codex" | "agy")) {
+        string("list")
+    } else {
+        Value::Null
+    };
+    Ok(obj(vec![
+        ("name", string(n)),
+        ("kind", r.at("kind").clone()),
+        ("parent", r.at("parent").clone()),
+        ("used", r.at("week_used").clone()),
+        ("hold", hold.cloned().unwrap_or(Value::Null)),
+        ("points", p.map_or(Value::Null, num)),
+        ("points_days", span.map_or(Value::Null, |s| num(round2(s)))),
+        ("points_short", Value::Bool(short)),
+        ("usd", d.map_or(Value::Null, |d| num(round2(d)))),
+        ("usd_src", usd_src),
+        ("landed", num(l)),
+        (
+            "usd_per_point",
+            match (d, p) {
+                (Some(d), Some(p)) if positive => num(round2(d / p)),
+                _ => Value::Null,
+            },
+        ),
+        (
+            "prs_per_point",
+            match p {
+                Some(p) if positive => ratio(l, p),
+                _ => Value::Null,
+            },
+        ),
+        (
+            "points_per_pr",
+            match p {
+                Some(p) if l != 0.0 => num(round2(p / l)),
+                _ => Value::Null,
+            },
+        ),
+    ]))
+}
+
+/// The claude rows' config dirs and names, each to its name.
+fn who<'a>(rows: &[Value], harnesses: &'a HashMap<String, Value>) -> R<Who<'a>> {
+    let mut acct = HashMap::new();
+    for r in rows.iter().filter(|r| r.at("kind") == &string("claude")) {
+        let name = r.at("name").as_str().ok_or("a source with no name")?;
+        acct.insert(dirkey(r)?, name.to_string());
+        acct.insert(name.to_string(), name.to_string());
+    }
+    Ok(Who { acct, harnesses })
+}
+
+/// source_attr's object over what the bash read; `Err` where its jq failed.
+pub fn report(i: &Inputs) -> R<Value> {
+    let none: Vec<Value> = Vec::new();
+    let rows = i.rows.as_ref().unwrap_or(&none);
+    if rows.iter().any(|r| !matches!(r, Value::Obj(_))) {
+        return Err("a source that is not an object".into());
+    }
+    let who = who(rows, &i.harnesses)?;
+    let mut os: BTreeMap<&str, Value> = BTreeMap::new();
+    for (sid, text) in &i.outcomes {
+        os.insert(
+            sid,
+            json::parse(text).ok_or("an outcome row that is not JSON")?,
+        );
+    }
+    let ws = window_sessions(&who, &os, i.now - i.days * 86400, i.now)?;
+    let sessions = session_points(&ws, &i.pts)?;
+    let priced = priced_sums(&ws);
+    let (landed, why) = landed_items(&who, &i.items, &os)?;
     let parent: HashMap<&str, &Value> = rows
         .iter()
         .filter_map(|r| Some((r.at("name").as_str()?, r.at("parent"))))
         .collect();
-
-    let mut sources = Vec::new();
-    for r in rows {
-        let n = r.at("name").as_str().ok_or("a source with no name")?;
-        let p = lookup(&i.pts, n)?.map(round2);
-        let max = r.at("usd_max");
-        let kind = r.at("kind").as_str();
-        let d = if *max != Value::Null {
-            p.map(|p| number(max, "usd_max").map(|m| p * m / 100.0))
-                .transpose()?
-        } else if kind == Some("claude") {
-            match (&i.usd, r.or("email", &string("")).as_str()) {
-                (Some(usd), Some(e)) if !e.is_empty() => Some(usd.at(e).as_f64().unwrap_or(0.0)),
-                _ => None,
-            }
-        } else if matches!(kind, Some("codex" | "agy")) {
-            priced.get(n).copied()
-        } else {
-            None
-        };
-        let l = landed
-            .iter()
-            .filter(|s| match s {
-                Some(s) => s == n || parent.get(s.as_str()).is_some_and(|p| **p == string(n)),
-                None => false,
-            })
-            .count() as f64;
-        let span = lookup(&i.first, n)?.map(|f| ((t as f64 - f) / 86400.0).min(days as f64));
-        let short = span.is_some_and(|s| s < days as f64 - i.step as f64 / 1440.0);
-        let positive = p.unwrap_or(0.0) > 0.0;
-        sources.push(obj(vec![
-            ("name", string(n)),
-            ("kind", r.at("kind").clone()),
-            ("parent", r.at("parent").clone()),
-            ("used", r.at("week_used").clone()),
-            (
-                "hold",
-                i.holds
-                    .as_ref()
-                    .map(|h| h.at(n))
-                    .filter(|h| h.truthy())
-                    .cloned()
-                    .unwrap_or(Value::Null),
-            ),
-            ("points", p.map_or(Value::Null, num)),
-            ("points_days", span.map_or(Value::Null, |s| num(round2(s)))),
-            ("points_short", Value::Bool(short)),
-            ("usd", d.map_or(Value::Null, |d| num(round2(d)))),
-            (
-                "usd_src",
-                if *max != Value::Null {
-                    string("gateway")
-                } else if matches!(kind, Some("claude" | "codex" | "agy")) {
-                    string("list")
-                } else {
-                    Value::Null
-                },
-            ),
-            ("landed", num(l)),
-            (
-                "usd_per_point",
-                match (d, p) {
-                    (Some(d), Some(p)) if positive => num(round2(d / p)),
-                    _ => Value::Null,
-                },
-            ),
-            (
-                "prs_per_point",
-                match p {
-                    Some(p) if positive => ratio(l, p),
-                    _ => Value::Null,
-                },
-            ),
-            (
-                "points_per_pr",
-                match p {
-                    Some(p) if l != 0.0 => num(round2(p / l)),
-                    _ => Value::Null,
-                },
-            ),
-        ]));
-    }
+    let sources = (rows.iter())
+        .map(|r| source_row(i, r, &landed, &priced, &parent))
+        .collect::<R<Vec<_>>>()?;
     let read = |v: bool| Value::Bool(v);
     Ok(obj(vec![
-        ("days", num(days as f64)),
+        ("days", num(i.days as f64)),
         (
             "read",
             obj(vec![
@@ -481,99 +515,111 @@ fn d(v: &Value) -> String {
     }
 }
 
+/// The lines that say a read failed, each with a blank line after it.
+fn unread_notes(read: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut note = |text: &str| {
+        out.push(text.to_string());
+        out.push(String::new());
+    };
+    if !read.at("points").truthy() {
+        note("- points: ? (VictoriaMetrics unreadable)");
+    }
+    if read.at("points").truthy() && !read.at("points_start").truthy() {
+        note("- points window: ? (first-sample read failed, so a short series is not marked)");
+    }
+    if !read.at("holds").truthy() {
+        note(
+            "- holds: ? (fleet-dispatch provider-holds unreadable, so a held source reads as free)",
+        );
+    }
+    out
+}
+
+/// One source's line of the table; `days` is the window, which a short series is marked against.
+fn table_row(s: &Value, days: &str) -> R<String> {
+    // pd: a value, marked with the days its series covers when that is short of the window
+    let pd = |v: String| {
+        if v == "-" || !s.at("points_short").truthy() {
+            v
+        } else {
+            format!("{v} ({}d of {days})", s.at("points_days").text())
+        }
+    };
+    let used = match s.at("used") {
+        Value::Null => "-".to_string(),
+        v => format!("{}%", json::num(number(v, "used")?.floor())),
+    };
+    let hold = s.or("hold", &string("-")).text();
+    let usd = match s.at("usd") {
+        Value::Null => "-".to_string(),
+        u => {
+            let text = format!("${} {}", u.text(), s.at("usd_src").text());
+            if s.at("usd_src") == &string("gateway") {
+                pd(text)
+            } else {
+                text
+            }
+        }
+    };
+    let per_point = match s.at("usd_per_point") {
+        Value::Null => "-".to_string(),
+        v => pd(format!("${}", v.text())),
+    };
+    Ok(format!(
+        "| {} | {} | {used} | {hold} | {} | {usd} | {} | {per_point} | {} | {} | {} |",
+        s.at("name").text(),
+        s.at("kind").text(),
+        pd(d(s.at("points"))),
+        s.at("landed").text(),
+        pd(d(s.at("prs_per_point"))),
+        pd(d(s.at("points_per_pr"))),
+        s.or("parent", &string("-")).text(),
+    ))
+}
+
+/// The line that says how many landed items were on no source, and why.
+fn unattributed_line(j: &Value) -> R<String> {
+    let reasons: Vec<String> = match j.or("unattributed_why", &Value::Obj(Vec::new())) {
+        Value::Obj(kv) => kv
+            .iter()
+            .map(|(k, v)| {
+                let why = match k.as_str() {
+                    "no_session" => "name no session",
+                    "no_outcome" => {
+                        "whose sessions have no outcome row yet (a hand session's lands when it ends)"
+                    }
+                    "no_account" => "whose sessions' outcome rows name no account",
+                    "unknown_account" => "whose account is no source's",
+                    other => other,
+                };
+                format!("{} {why}", v.text())
+            })
+            .collect(),
+        _ => return Err("unattributed_why is not an object".into()),
+    };
+    Ok(format!(
+        "- landed on no source: {} ({})",
+        j.at("unattributed").text(),
+        reasons.join(", ")
+    ))
+}
+
 /// The table `sources` prints and the scorecard carries; `Err` where its jq failed.
 pub fn table(j: &Value) -> R<String> {
     let days = j.at("days").text();
-    let read = j.at("read");
-    let mut out = Vec::new();
-    if !read.at("points").truthy() {
-        out.push("- points: ? (VictoriaMetrics unreadable)".to_string());
-        out.push(String::new());
-    }
-    if read.at("points").truthy() && !read.at("points_start").truthy() {
-        out.push(
-            "- points window: ? (first-sample read failed, so a short series is not marked)".into(),
-        );
-        out.push(String::new());
-    }
-    if !read.at("holds").truthy() {
-        out.push(
-            "- holds: ? (fleet-dispatch provider-holds unreadable, so a held source reads as free)"
-                .into(),
-        );
-        out.push(String::new());
-    }
+    let mut out = unread_notes(j.at("read"));
     out.push(
         "| Source | Kind | Used now | Hold | Points | Dollars | Landed | $ per point | PRs per point | Points per PR | Parent |"
             .into(),
     );
     out.push("|---|---|---|---|---|---|---|---|---|---|---|".into());
     for s in j.at("sources").items() {
-        // pd: a value, marked with the days its series covers when that is short of the window
-        let pd = |v: String| {
-            if v == "-" || !s.at("points_short").truthy() {
-                v
-            } else {
-                format!("{v} ({}d of {days})", s.at("points_days").text())
-            }
-        };
-        let used = match s.at("used") {
-            Value::Null => "-".to_string(),
-            v => format!("{}%", json::num(number(v, "used")?.floor())),
-        };
-        let hold = s.or("hold", &string("-")).text();
-        let usd = match s.at("usd") {
-            Value::Null => "-".to_string(),
-            u => {
-                let text = format!("${} {}", u.text(), s.at("usd_src").text());
-                if s.at("usd_src") == &string("gateway") {
-                    pd(text)
-                } else {
-                    text
-                }
-            }
-        };
-        let per_point = match s.at("usd_per_point") {
-            Value::Null => "-".to_string(),
-            v => pd(format!("${}", v.text())),
-        };
-        out.push(format!(
-            "| {} | {} | {used} | {hold} | {} | {usd} | {} | {per_point} | {} | {} | {} |",
-            s.at("name").text(),
-            s.at("kind").text(),
-            pd(d(s.at("points"))),
-            s.at("landed").text(),
-            pd(d(s.at("prs_per_point"))),
-            pd(d(s.at("points_per_pr"))),
-            s.or("parent", &string("-")).text(),
-        ));
+        out.push(table_row(s, &days)?);
     }
-    let n = j.at("unattributed");
-    if json::cmp(n, &num(0.0)) == std::cmp::Ordering::Greater {
+    if json::cmp(j.at("unattributed"), &num(0.0)) == std::cmp::Ordering::Greater {
         out.push(String::new());
-        let reasons: Vec<String> = match j.or("unattributed_why", &Value::Obj(Vec::new())) {
-            Value::Obj(kv) => kv
-                .iter()
-                .map(|(k, v)| {
-                    let why = match k.as_str() {
-                        "no_session" => "name no session",
-                        "no_outcome" => {
-                            "whose sessions have no outcome row yet (a hand session's lands when it ends)"
-                        }
-                        "no_account" => "whose sessions' outcome rows name no account",
-                        "unknown_account" => "whose account is no source's",
-                        other => other,
-                    };
-                    format!("{} {why}", v.text())
-                })
-                .collect(),
-            _ => return Err("unattributed_why is not an object".into()),
-        };
-        out.push(format!(
-            "- landed on no source: {} ({})",
-            n.text(),
-            reasons.join(", ")
-        ));
+        out.push(unattributed_line(j)?);
     }
     Ok(out.iter().map(|l| l.clone() + "\n").collect())
 }

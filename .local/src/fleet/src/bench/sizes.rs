@@ -223,22 +223,13 @@ struct Sz {
     p75: Value,
 }
 
-/// The sizes object, `Err` where its jq failed.
 /// The work of each row that has one.
 fn work_of<'a>(g: &[&'a Row]) -> Vec<&'a Value> {
     g.iter().filter_map(|r| r.work.as_ref()).collect()
 }
 
-pub fn report(i: &Inputs) -> R<Value> {
-    let (since, bsince) = (
-        (i.now - i.days * 86400) as f64,
-        (i.now - i.bdays * 86400) as f64,
-    );
-    let min = i.min as f64;
-    let read = read(i)?;
-    let all: Vec<&Row> = read.iter().filter(|r| r.fin >= since).collect();
-    let timed: Vec<&Row> = all.iter().copied().filter(|r| r.work.is_some()).collect();
-
+/// Each size with its items, ordered by weight then name.
+fn size_groups(timed: &[&Row], min: f64) -> Vec<Sz> {
     let sized: Vec<&Row> = timed
         .iter()
         .copied()
@@ -255,43 +246,30 @@ pub fn report(i: &Inputs) -> R<Value> {
             p75: pct(work_of(g), 0.75),
         })
         .collect();
-    // the calibrated weight-1 size with the most items, the first of them on a tie
+    sz.sort_by(|a, c| json::cmp(&a.weight, &c.weight).then_with(|| json::cmp(&a.size, &c.size)));
+    sz
+}
+
+/// The calibrated weight-1 size with the most items, the first of them on a tie.
+fn base_of(sz: &[Sz]) -> Option<&Sz> {
     let one = Value::Num(1.0);
-    let base = sz.iter().filter(|s| s.calibrated && s.weight == one).fold(
-        None::<&Sz>,
-        |best, s| match best {
+    sz.iter()
+        .filter(|s| s.calibrated && s.weight == one)
+        .fold(None::<&Sz>, |best, s| match best {
             Some(b) if b.n >= s.n => Some(b),
             _ => Some(s),
-        },
-    );
-    let base_p50 = base.map(|b| b.p50.clone());
-    let base_size = base.map_or(Value::Null, |b| b.size.clone());
+        })
+}
 
-    // the bands: the median work of each #pts band over the ok closes in the bands' window
-    let bt: Vec<&Row> = read
-        .iter()
-        .filter(|r| r.fin >= bsince && r.ok && r.work.is_some() && r.pts != Value::Null)
-        .collect();
-    let band = |k: &str| {
-        let w: Vec<&Value> = bt
-            .iter()
-            .filter(|r| r.size == string(k))
-            .filter_map(|r| r.work.as_ref())
-            .collect();
-        (w.len(), pct(w, 0.5))
-    };
-    let b: Vec<(&str, (usize, Value))> = ["s", "m", "l"].iter().map(|k| (*k, band(k))).collect();
-    let of = |k: &str| &b.iter().find(|(x, _)| *x == k).expect("a band").1;
-    let enough = |k: &str| of(k).0 as f64 >= min;
-
-    sz.sort_by(|a, c| json::cmp(&a.weight, &c.weight).then_with(|| json::cmp(&a.size, &c.size)));
+/// One object per size: its items, its work and what a point of it costs.
+fn size_rows(sz: &[Sz], base_p50: Option<&Value>) -> R<Vec<Value>> {
     let mut sizes = Vec::new();
-    for s in &sz {
+    for s in sz {
         let per_point = match s.calibrated {
             true => tenth(div(&s.p50, &s.weight)?),
             false => Value::Null,
         };
-        let measured = match &base_p50 {
+        let measured = match base_p50 {
             Some(b) if s.calibrated && b.as_f64().is_some_and(|b| b > 0.0) => {
                 tenth(div(&s.p50, b)?)
             }
@@ -308,8 +286,11 @@ pub fn report(i: &Inputs) -> R<Value> {
             ("measured_weight", measured),
         ]));
     }
+    Ok(sizes)
+}
 
-    // each kind, the most done first
+/// Each kind's row, the most done first.
+fn kind_rows(all: &[&Row]) -> Vec<Value> {
     let hours = |v: Vec<Value>, p: f64| match pct(v.iter().collect(), p).as_f64() {
         Some(x) => tenth(x / 3600.0),
         None => Value::Null,
@@ -317,7 +298,7 @@ pub fn report(i: &Inputs) -> R<Value> {
     let secs = |g: &[&Row], f: fn(&Row) -> Option<f64>| -> Vec<Value> {
         g.iter().filter_map(|r| f(r)).map(Value::Num).collect()
     };
-    let mut kinds: Vec<(f64, Value, Value)> = group_by(&all, |r| &r.kind)
+    let mut kinds: Vec<(f64, Value, Value)> = group_by(all, |r| &r.kind)
         .iter()
         .map(|g| {
             let done = g.len() as f64;
@@ -337,7 +318,33 @@ pub fn report(i: &Inputs) -> R<Value> {
         })
         .collect();
     kinds.sort_by(|a, c| c.0.total_cmp(&a.0).then_with(|| json::cmp(&a.1, &c.1)));
+    kinds.into_iter().map(|(_, _, row)| row).collect()
+}
 
+/// The bands: the item count and median work of each #pts band over the ok closes since `bsince`.
+fn band_stats(read: &[Row], bsince: f64) -> Vec<(&'static str, (usize, Value))> {
+    let bt: Vec<&Row> = read
+        .iter()
+        .filter(|r| r.fin >= bsince && r.ok && r.work.is_some() && r.pts != Value::Null)
+        .collect();
+    ["s", "m", "l"]
+        .iter()
+        .map(|k| {
+            let w: Vec<&Value> = bt
+                .iter()
+                .filter(|r| r.size == string(k))
+                .filter_map(|r| r.work.as_ref())
+                .collect();
+            (*k, (w.len(), pct(w, 0.5)))
+        })
+        .collect()
+}
+
+/// The bands object: each band, the window, the thin and inverted ones and the status.
+fn bands_obj(i: &Inputs, b: &[(&'static str, (usize, Value))]) -> Value {
+    let min = i.min as f64;
+    let of = |k: &str| &b.iter().find(|(x, _)| *x == k).expect("a band").1;
+    let enough = |k: &str| of(k).0 as f64 >= min;
     let thin: Vec<&str> = ["s", "m", "l"].into_iter().filter(|k| !enough(k)).collect();
     let out_of_order: Vec<String> = [("s", "m"), ("m", "l")]
         .into_iter()
@@ -374,21 +381,28 @@ pub fn report(i: &Inputs) -> R<Value> {
         ),
         ("status", string(status)),
     ]);
+    obj(bands)
+}
 
+/// The sizes object, `Err` where its jq failed.
+pub fn report(i: &Inputs) -> R<Value> {
+    let since = (i.now - i.days * 86400) as f64;
+    let bsince = (i.now - i.bdays * 86400) as f64;
+    let read = read(i)?;
+    let all: Vec<&Row> = read.iter().filter(|r| r.fin >= since).collect();
+    let timed: Vec<&Row> = all.iter().copied().filter(|r| r.work.is_some()).collect();
+    let sz = size_groups(&timed, i.min as f64);
+    let base = base_of(&sz);
+    let sizes = size_rows(&sz, base.map(|b| &b.p50))?;
+    let unsized_n = timed.iter().filter(|r| r.size == string("")).count();
     Ok(obj(vec![
         ("days", Value::Num(i.days as f64)),
         ("min_n", Value::Num(i.min as f64)),
-        ("base", base_size),
+        ("base", base.map_or(Value::Null, |b| b.size.clone())),
         ("sizes", Value::Arr(sizes)),
-        (
-            "unsized",
-            Value::Num(timed.iter().filter(|r| r.size == string("")).count() as f64),
-        ),
-        (
-            "kinds",
-            Value::Arr(kinds.into_iter().map(|(_, _, row)| row).collect()),
-        ),
-        ("bands", obj(bands)),
+        ("unsized", Value::Num(unsized_n as f64)),
+        ("kinds", Value::Arr(kind_rows(&all))),
+        ("bands", bands_obj(i, &band_stats(&read, bsince))),
     ]))
 }
 

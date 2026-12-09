@@ -650,7 +650,7 @@ mod tests {
     }
 
     #[test]
-    fn the_sources_and_sizes_ops_refuse_what_they_do_not_know_and_fail_with_nothing_printed() {
+    fn the_source_attr_op_refuses_what_it_does_not_know_and_fails_with_nothing_printed() {
         let s = Scratch::new("bench-cli-sources");
         let (items, out) = (
             s.0.join("items").display().to_string(),
@@ -696,6 +696,13 @@ mod tests {
             "items that are not JSON"
         );
         assert_eq!(run_args(&["sources-brief", "x"]), EX_USAGE);
+    }
+
+    #[test]
+    fn the_sizes_op_fails_on_unreadable_items_and_trips_only_on_a_bad_band() {
+        let s = Scratch::new("bench-cli-sizes");
+        let items = s.0.join("items").display().to_string();
+        write(&s.0.join("items"), "{");
         let sizes = |more: &[&str]| {
             let a = [
                 "sizes",
