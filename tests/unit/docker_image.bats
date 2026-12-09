@@ -199,3 +199,11 @@ FAKE
   run grep -vxF '4/4' "$LOG.jobs"
   assert_failure
 }
+
+@test "on CI a bats target gets neither job count, so the rust gate's own tests see its defaults" {
+  touch "$BATS_TEST_TMPDIR/present"
+  CI=true CI_CPU_MILLI=370 run "$T/tests/docker.sh" test-files
+  assert_success
+  run grep -vxF '/' "$LOG.jobs"
+  assert_failure
+}

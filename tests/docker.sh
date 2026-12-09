@@ -81,10 +81,12 @@ fi
 # On CI every cargo run here takes the CPUs the run may use (tests/cpus.sh), not nproc: a runner
 # pod books 370m and sees the host's 24-32 cores, so cargo's own default ran 24-32 rustc in it
 # (ar-5586 for bats, ar-8475 for cargo). RUST_JOBS is the crates tests/rust.sh gates at once and
-# CARGO_BUILD_JOBS the rustc jobs of one cargo, so a make target (the crate gate) splits the CPUs
+# CARGO_BUILD_JOBS the rustc jobs of one cargo, so the crate gate (test-rust) splits the CPUs
 # between the two and a --run is one cargo with all of them. Set before the in-place branch below,
 # which passes nothing through. A caller's own value stays, if it is a positive integer.
-if [ -n "${CI:-}" ]; then
+# Only those two reach cargo: a bats shard that inherited RUST_JOBS would run tests/rust.sh's own
+# pool tests (rust_gate.bats) on a pool of N where they expect the default, 1.
+if [ -n "${CI:-}" ] && { [ "${1:-}" = "--run" ] || [ "${1:-}" = "test-rust" ]; }; then
   cpus="$("$HERE/cpus.sh")"
   case "${RUST_JOBS:-}" in '' | *[!0-9]* | 0) RUST_JOBS="$cpus" ;; esac
   case "${CARGO_BUILD_JOBS:-}" in
