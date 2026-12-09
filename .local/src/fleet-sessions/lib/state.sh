@@ -661,13 +661,14 @@ worker_view() {
         else . end)' "$2"
 }
 
-# takeover_pages -> {"<sid>\t<fact>": true} for each page line in $TAKEOVERS (json_rows' takeover_paged). No ledger
+# takeover_pages -> {"<sid>\t<fact>": true} for each page line in $TAKEOVERS (json_rows' takeover_paged), with or
+# without its epoch; the shepherd drops a line once its session works again (takeover_unpage). No ledger
 # is no page; one that cannot be read is named unreadable and read as none, so the pass says what it could not see.
 # The ledger only grows, so json_rows takes this by file (--slurpfile), never as one argument (128 KB cap).
 takeover_pages() {
   local pages
   [ -e "$TAKEOVERS" ] || { echo '{}'; return 0; }
-  pages="$(awk -F'\t' '$1 == "page" && NF == 3 { print $2 "\t" $3 }' "$TAKEOVERS" 2>/dev/null)" \
+  pages="$(awk -F'\t' '$1 == "page" && NF >= 3 { print $2 "\t" $3 }' "$TAKEOVERS" 2>/dev/null)" \
     || { unreadable "takeover ledger $TAKEOVERS"; echo '{}'; return 0; }
   jq -Rn '[inputs | select(length > 0) | {(.): true}] | add // {}' <<<"$pages"
 }
