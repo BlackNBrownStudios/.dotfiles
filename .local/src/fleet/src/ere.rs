@@ -6,7 +6,7 @@
 //! by and `sort` sorts lines by.
 
 use std::cmp::Ordering;
-use std::ffi::CString;
+use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int};
 use std::sync::Once;
 
@@ -96,28 +96,33 @@ impl Ere {
         Ere((rc == 0).then_some(re))
     }
 
-    /// The byte span of the first match in `text[from..]`, as offsets into `text`; past the start
-    /// `^` does not match (REG_NOTBOL), and `\b` reads `from` as a line start, so a pattern that
-    /// opens on a word boundary must not be resumed mid-word.
-    fn find_at(&self, text: &[u8], from: usize) -> Option<(usize, usize)> {
+    /// The byte span of the first match in `text` from byte `from` on; past the start `^` does
+    /// not match (REG_NOTBOL), and `\b` reads `from` as a line start, so a pattern that opens on a
+    /// word boundary must not be resumed mid-word. One `text` serves every call of a `s///g`, so a
+    /// line with many matches is not copied once a match.
+    fn find_at(&self, text: &CStr, from: usize) -> Option<(usize, usize)> {
         let re = self.0.as_ref()?;
-        let c = CString::new(&text[from..]).ok()?;
         let mut m = [RegMatch { so: -1, eo: -1 }; 1];
         let flags = if from > 0 { REG_NOTBOL } else { 0 };
-        // SAFETY: re was compiled by regcomp; m holds one entry.
-        let rc = unsafe { regexec(&**re, c.as_ptr(), 1, m.as_mut_ptr(), flags) };
+        // SAFETY: re was compiled by regcomp; m holds one entry; from is at most the text's length,
+        // so the pointer stays inside the NUL-terminated buffer.
+        let rc = unsafe { regexec(&**re, text.as_ptr().add(from), 1, m.as_mut_ptr(), flags) };
         (rc == 0 && m[0].so >= 0).then(|| (from + m[0].so as usize, from + m[0].eo as usize))
     }
 
     /// sed's `s/<re>/<with>/` (`all`: `s///g`), `with` taken literally: each match, leftmost
     /// longest, left to right, the search going on after it; an empty match moves on one byte. Over
-    /// bytes, since under the C locale a match may end inside a character.
+    /// bytes, since under the C locale a match may end inside a character. A text with a NUL is
+    /// left as it is.
     pub fn replace(&self, text: &str, with: &str, all: bool) -> String {
-        let t = text.as_bytes();
+        let Ok(c) = CString::new(text) else {
+            return text.to_string();
+        };
+        let t = c.as_bytes();
         let mut out = Vec::with_capacity(t.len());
         let mut at = 0;
         while at <= t.len() {
-            let Some((a, b)) = self.find_at(t, at) else {
+            let Some((a, b)) = self.find_at(&c, at) else {
                 break;
             };
             out.extend_from_slice(&t[at..a]);

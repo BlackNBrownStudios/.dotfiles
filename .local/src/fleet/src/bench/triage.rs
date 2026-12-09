@@ -421,13 +421,14 @@ fn run_errors(
         return;
     }
     for line in range.split(|&c| c == b'\n') {
-        if line.is_empty() || !re.is_match(&String::from_utf8_lossy(line)) {
+        // grep -a matched a line with a NUL in it, which the C string regexec reads cannot hold
+        let text: Vec<u8> = line.iter().copied().filter(|&c| c != 0).collect();
+        if line.is_empty() || !re.is_match(&String::from_utf8_lossy(&text)) {
             continue;
         }
-        let line: Vec<u8> = line
-            .iter()
-            .copied()
-            .filter(|c| !matches!(c, b'\t' | b'\r' | 0))
+        let line: Vec<u8> = text
+            .into_iter()
+            .filter(|c| !matches!(c, b'\t' | b'\r'))
             .collect();
         out.extend_from_slice(lead.as_bytes());
         out.extend_from_slice(norm.run(&String::from_utf8_lossy(&line)).as_bytes());
@@ -926,6 +927,16 @@ mod tests {
             log_lines(&s.0, 100, "error").unwrap(),
             b"",
             "jq failed on .err[0] of an object"
+        );
+        write(&s.0.join("d.stderr.log"), "disk\0 fail\0ed\n");
+        write(
+            &s.0.join("runs.jsonl"),
+            "{\"name\":\"d\",\"finished\":200,\"err\":[0,14]}\n",
+        );
+        assert_eq!(
+            log_lines(&s.0, 100, "failed").unwrap(),
+            b"d\t0\nd\t0\tdisk failed\tdisk failed\n",
+            "grep -a matches a line with a NUL; read drops the NUL"
         );
         write(&s.0.join("runs.jsonl"), "not json\n");
         assert_eq!(log_lines(&s.0, 100, "error").unwrap(), b"");
