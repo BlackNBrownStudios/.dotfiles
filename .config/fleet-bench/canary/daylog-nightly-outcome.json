@@ -1,7 +1,7 @@
 {
   "id": "daylog-nightly-outcome",
   "project": "dotfiles",
-  "pr": "Kblack0610/.dotfiles#975",
+  "pr": "kblack0610-lab/.dotfiles#975",
   "base": "c167bd76e59c98a3332b274d4b8a4eef31217235",
   "merge": "56248e63741022a52789e88ea6e0e71bf1992ac9",
   "task": "fix(day-log): nightly declares its outcome so token-usage stops tripping fleet-liveness",

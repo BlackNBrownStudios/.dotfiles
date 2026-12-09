@@ -683,6 +683,29 @@ SH
   [ "$(verdict '{bucket: "CHAT", labels: ["chatty"]}')" = "now: quiet 90m, nothing to land" ]
 }
 
+@test "close verdict: session.KEEP_HAND_OPEN off releases a stay or chat label once the row is DONE with no ask open, on is today's behaviour (ar-8242)" {
+  local lab want
+  for lab in stay chat; do
+    # On (the default): the label holds to the 24h timer, DONE or not.
+    want="keep: chat: quiet 90m of 24h"; [ "$lab" = stay ] && want="keep: stay: kept open as the human asked, quiet 90m of 24h"
+    [ "$(KEEP_HAND_OPEN=true verdict "{labels: [\"$lab\"]}")" = "$want" ]
+    # Off: a DONE row reads like any session, so it closes on the idle timer, and not before it.
+    [ "$(KEEP_HAND_OPEN=false verdict "{labels: [\"$lab\"]}")" = "now: quiet 90m, nothing to land" ]
+    [ "$(KEEP_HAND_OPEN=false verdict "{labels: [\"$lab\"], idle_min: 5}")" = "after: quiet 5m of 60m" ]
+    # Off, but the work is not queued or landed (LANDED: a phase no item holds; CHAT: nothing yet), or an ask is open: it keeps.
+    [[ "$(KEEP_HAND_OPEN=false verdict "{bucket: \"LANDED\", finished: false, labels: [\"$lab\"]}")" == "keep: $lab:"* ]]
+    [[ "$(KEEP_HAND_OPEN=false verdict "{bucket: \"CHAT\", labels: [\"$lab\"]}")" == "keep: $lab:"* ]]
+    [[ "$(KEEP_HAND_OPEN=false verdict "{labels: [\"$lab\"], own_asks: 1}")" == "keep: $lab:"* ]]
+    [[ "$(KEEP_HAND_OPEN=false verdict "{labels: [\"$lab\"], blockers: [\"open ask Ab12\"]}")" == "keep: $lab:"* ]]
+    # Off, released: every later keep still holds it (unlanded work, manual).
+    [ "$(KEEP_HAND_OPEN=false verdict "{labels: [\"$lab\"], blockers: [\"PR #9 open\"]}")" = "keep: land it: PR #9 open" ]
+    [ "$(KEEP_HAND_OPEN=false verdict "{labels: [\"$lab\", \"manual\"]}")" = "keep: manual: the human keeps it" ]
+  done
+  # Without the argument (an older caller, fleet-close-diff on an old tree) the label holds as before.
+  [[ "$(jq -nr --argjson idle_close 60 --argjson chat_close_h 24 --arg self "" \
+    '{bucket: "DONE", idle_min: 90, age_min: 300, own_asks: 0, blockers: [], labels: ["stay"]} | '"$CLOSE_JQ"' | .close.verdict' )" == keep ]]
+}
+
 @test "close verdict: one chain whoever started the session" {
   local row hand
   for hand in '{}' '{bucket: "NEEDS", finished: false, reason: "1 pending ask(s)", own_asks: 1, blockers: ["open ask Ab12"]}' \

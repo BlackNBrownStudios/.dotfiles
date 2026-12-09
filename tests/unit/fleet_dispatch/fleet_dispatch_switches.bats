@@ -30,23 +30,23 @@ SW
 @test "a live dispatch.* setting beats its conf line and the environment beats both; a malformed row exits 78 naming it" {
   export SETTINGS_OVERRIDES="$SANDBOX/overrides"
   local conf_value
-  conf_value=$(sed -n 's/^DISPATCH_TARGET_PRESENT=//p' "$DISPATCH_CONF")
+  conf_value=$(sed -n 's/^DISPATCH_RUN_FLOOR=//p' "$DISPATCH_CONF")
   # negative control: no override, the conf line
-  unset DISPATCH_TARGET_PRESENT
+  unset DISPATCH_RUN_FLOOR
   dispatch_conf_load
-  assert_equal "$DISPATCH_TARGET_PRESENT" "$conf_value"
-  printf 'dispatch.TARGET_PRESENT|%s|0||test\n' "$((conf_value + 7))" > "$SETTINGS_OVERRIDES"
-  unset DISPATCH_TARGET_PRESENT
+  assert_equal "$DISPATCH_RUN_FLOOR" "$conf_value"
+  printf 'dispatch.RUN_FLOOR|%s|0||test\n' "$((conf_value + 7))" > "$SETTINGS_OVERRIDES"
+  unset DISPATCH_RUN_FLOOR
   dispatch_conf_load
-  assert_equal "$DISPATCH_TARGET_PRESENT" "$((conf_value + 7))"
-  assert_equal "$(dispatch_conf_value "$DISPATCH_CONF" DISPATCH_TARGET_PRESENT)" "$((conf_value + 7))"
-  DISPATCH_TARGET_PRESENT=2
+  assert_equal "$DISPATCH_RUN_FLOOR" "$((conf_value + 7))"
+  assert_equal "$(dispatch_conf_value "$DISPATCH_CONF" DISPATCH_RUN_FLOOR)" "$((conf_value + 7))"
+  DISPATCH_RUN_FLOOR=2
   dispatch_conf_load
-  assert_equal "$DISPATCH_TARGET_PRESENT" 2
-  printf 'dispatch.TARGET_PRESENT|many|0||test\n' > "$SETTINGS_OVERRIDES"
-  run env -u DISPATCH_TARGET_PRESENT "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
+  assert_equal "$DISPATCH_RUN_FLOOR" 2
+  printf 'dispatch.RUN_FLOOR|many|0||test\n' > "$SETTINGS_OVERRIDES"
+  run env -u DISPATCH_RUN_FLOOR "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_failure 78
-  assert_output --partial "a dispatch.TARGET_PRESENT row in $SETTINGS_OVERRIDES"
+  assert_output --partial "a dispatch.RUN_FLOOR row in $SETTINGS_OVERRIDES"
 }
 
 @test "a live kinds.<kind>.enabled setting turns a kind off or on over kinds.json, for fill and row-state alike" {

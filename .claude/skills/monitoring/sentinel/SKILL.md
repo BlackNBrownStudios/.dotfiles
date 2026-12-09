@@ -100,7 +100,7 @@ renders and what a page carries, and a watch nobody can read is a watch nobody a
 |---|---|---|
 | `what` | what does it assert? | in plain language, not the probe's syntax |
 | `why` | what does it cost when this breaks? | name the incident that bought it, if there was one |
-| `where` | which system does it point at? | cluster / repo / URL / host. **8 of 10 live watches are `probe: command`, which has no `target`** - this is the only place that fact exists |
+| `where` | which system does it point at? | cluster / repo / URL / host. Never a machine the check can run on (the workstation, razer-laptop, localhost): the lease picks the host, and `validate --strict` refuses it. **8 of 10 live watches are `probe: command`, which has no `target`** - this is the only place that fact exists |
 | `action` | what should a human do on a trip? | it is appended to the notification verbatim |
 
 `who` is the existing `source:` field - don't add another.

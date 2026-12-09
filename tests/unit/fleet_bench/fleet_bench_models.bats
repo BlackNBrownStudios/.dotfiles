@@ -113,8 +113,8 @@ bats_require_minimum_version 1.5.0
   ev added ar-11 c7e6e068 '' 'feat(x): a KPI claim' plan
   ev added ar-12 ab12cd34 self-check 'fix(x): a reverted fix'
   # the newest reason wins, not the one that sorts last
-  ev tagged ar-12 inbox-priority '+#why/upkeep +#high' 'fix(x): a reverted fix'
-  ev tagged ar-12 inbox-priority '+#why/fault' 'fix(x): a reverted fix'
+  ev tagged ar-12 inbox-triage '+#why/upkeep +#high' 'fix(x): a reverted fix'
+  ev tagged ar-12 inbox-triage '+#why/fault' 'fix(x): a reverted fix'
   ev added ar-13 human '' 'a phase #requested'
   ev added ar-19 human '' 'a phase #requested'
   # a triage file under this board can carry the id of another: it sets no first id for ar-

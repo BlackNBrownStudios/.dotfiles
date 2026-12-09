@@ -23,7 +23,7 @@ fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-const TOOLS: [&str; 2] = ["agent-queue", "claude-acct"];
+const TOOLS: [&str; 4] = ["agent-queue", "claude-acct", "agent-ask", "fleet-bench"];
 
 fn main() {
     let crate_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));

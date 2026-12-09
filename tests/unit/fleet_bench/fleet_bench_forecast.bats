@@ -361,13 +361,13 @@ rowp() {
   assert_line --partial 'queue:game  q2'
 }
 
-@test "forecast reads the slot count from the pace target dispatch published, never the conf's DISPATCH_TARGET_PRESENT (ar-4200)" {
+@test "forecast reads the slot count from the pace target dispatch published, never the conf's DISPATCH_RUN_FLOOR (ar-4200)" {
   row a lab/game-agent-1:1 0 1 > "$SNAP"; sample_at 0
   iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
   items_stub \
     '{"slug":"q1","project":"game","mode":"oneshot","state":"queued","queued":"'"$(iso "$T0")"'"}' \
     '{"slug":"q2","project":"game","mode":"oneshot","state":"queued","queued":"'"$(iso "$T0")"'"}'
-  # the accounts carry 2 now, whatever DISPATCH_TARGET_PRESENT says: the slots are the last pass's headroom target, from stats
+  # the accounts carry 2 now, whatever DISPATCH_RUN_FLOOR says: the slots are the last pass's headroom target, from stats
   printf '#!/bin/sh\necho "{\\"room_max_live\\":2}"\n' > "$SANDBOX/bin/stats-stub"; chmod +x "$SANDBOX/bin/stats-stub"
   unset BENCH_QUEUE_SLOTS
   BENCH_DISPATCH_STATS_CMD=stats-stub BENCH_ITEMS_CMD=items-stub BENCH_NOW=$((T0 + 600)) run bash -c '"$0" forecast --json 2>/dev/null' "$SUBJECT"
@@ -616,7 +616,7 @@ epics_fixture() {
   # the items mode drops the drain and nothing else: .items is the same as the full forecast's
   run bash -c '. "$1"; export BENCH_QUEUE_SLOTS=1; i=$(all-items-stub | jq -c "select(.state != \"done\")")
     full=$(forecast_json "$2" "" "$i"); part=$(forecast_json "$2" "" "$i" items)
-    jq -e .drain <<<"$full" >/dev/null && jq -e ".drain == null" <<<"$part" >/dev/null && [ "$(jq -cS .items <<<"$full")" = "$(jq -cS .items <<<"$part")" ] && echo same' _ "$SUBJECT" "$T0"
+    jq -e .drain <<<"$full" >/dev/null && jq -e ".drain == null" <<<"$part" >/dev/null && [ "$(jq -cS .items <<<"$full")" = "$(jq -cS .items <<<"$part")" ] && echo same' _ "$SUBJECT_SRC" "$T0"
   assert_output same
   # a queue that cannot be read is said (pipefail carries its status), not read as an empty queue
   BENCH_ALL_ITEMS_CMD=false BENCH_DISPATCH_STATS_CMD=stats-stub BENCH_NOW=$T0 run "$SUBJECT" epics --json --project game
@@ -630,7 +630,7 @@ epics_fixture() {
   { r a 60 0 4 pa; r a 120 0 4 pa; r b 120 1 3 pb; r a 180 1 4 pa; r a 240 1 4 pa; r b 240 1 3 pb; r c 300 1 4 pc; r c 360 1 5 pc
     echo '{"epoch": 400, "session_id": "x", "project": "game", "phases_done": 2}'
     r a 600 2 4 pa; r a 1200 3 4 pa; r a 1300 3 4 pa; } > "$FLEET_BENCH_DIR/progress.jsonl"
-  run bash -c '. "$1"; progress_pace | jq -r "[.epoch, .session_id] | @tsv" | tr "\t\n" " "' _ "$SUBJECT"
+  run bash -c '. "$1"; progress_pace | jq -r "[.epoch, .session_id] | @tsv" | tr "\t\n" " "' _ "$SUBJECT_SRC"
   # each session's first row, each move of done or total (a:180, c:360, a:600, a:1200), and the odd row whole;
   # the rows that repeat the one before (a:120, a:240, b:240, a:1300) are left out
   assert_output "60 a 120 b 180 a 300 c 360 c 400 x 600 a 1200 a "
@@ -639,7 +639,7 @@ epics_fixture() {
     a=$(forecast_json 100 "" "$i" items | jq -cS .items)
     progress_pace() { cat "$PROGRESS"; }
     b=$(forecast_json 100 "" "$i" items | jq -cS .items)
-    jq -e ".pace.fleet.basis | test(\"fleet-median\")" <<<"$a" >/dev/null && [ "$a" = "$b" ] && echo same' _ "$SUBJECT"
+    jq -e ".pace.fleet.basis | test(\"fleet-median\")" <<<"$a" >/dev/null && [ "$a" = "$b" ] && echo same' _ "$SUBJECT_SRC"
   assert_output same
 }
 
@@ -651,11 +651,11 @@ epics_fixture() {
   printf '# none\n\nepic: gm-10\n' > "$SANDBOX/p1/zero.md"
   printf '# dup\n\nepic: gm-99\n\n## Phases\n\n- [ ] P1 one\n' > "$SANDBOX/p2/plan3.md"
   printf '# extra\n\nepic: gm-8\n\n## Phases\n\n- [ ] P1 one\n' > "$SANDBOX/p2/extra.md"
-  run bash -c '. "$1"; PLAN_DIRS="$2/p1:$2/p2" epic_plans | jq -r "[.epic, (.phases | map(.state) | join(\"\"))] | @tsv" | tr "\t\n" " "' _ "$SUBJECT" "$SANDBOX"
+  run bash -c '. "$1"; PLAN_DIRS="$2/p1:$2/p2" epic_plans | jq -r "[.epic, (.phases | map(.state) | join(\"\"))] | @tsv" | tr "\t\n" " "' _ "$SUBJECT_SRC" "$SANDBOX"
   assert_output "gm-9 donedeferreddeferred gm-1 doneopen gm-2 doneopen gm-3 doneopen gm-4 doneopen gm-5 doneopen gm-6 doneopen gm-7 doneopen gm-10  gm-8 open "
   # each plan's line is the one the single-plan readers give: plan_epic, and plan_phase_list (its n numbering too)
   run bash -c '. "$1"; PLAN_DIRS="$2/p1:$2/p2" epic_plans | while IFS= read -r l; do f=$(jq -r .file <<<"$l")
-      [ "$(jq -c "[.epic, .phases]" <<<"$l")" = "$(jq -cn --arg e "$(plan_epic "$f")" --argjson p "$(plan_phase_list "$f")" "[\$e, \$p]")" ] || echo "differs: $f"; done; echo checked' _ "$SUBJECT" "$SANDBOX"
+      [ "$(jq -c "[.epic, .phases]" <<<"$l")" = "$(jq -cn --arg e "$(plan_epic "$f")" --argjson p "$(plan_phase_list "$f")" "[\$e, \$p]")" ] || echo "differs: $f"; done; echo checked' _ "$SUBJECT_SRC" "$SANDBOX"
   assert_output checked
 }
 
@@ -670,22 +670,22 @@ epics_fixture() {
     echo '{"action":"dup","id":"gm-7","text":"epic(ui): thing #plan/cc"}'; } > "$SANDBOX/trace"
   printf '#!/bin/sh\necho "$*" >> "%s/calls"\ncat "%s/trace"\n' "$SANDBOX" "$SANDBOX" > "$SANDBOX/bin/notes"
   chmod +x "$SANDBOX/bin/notes"
-  run bash -c 'PATH="$2/bin:$PATH"; . "$1"; cd "$2/p"; plan_epic_verdicts a.md b.md c.md d.md e.md; for f in a b c d e; do plan_epic_verdict $f.md; done' _ "$SUBJECT" "$SANDBOX"
+  run bash -c 'PATH="$2/bin:$PATH"; . "$1"; cd "$2/p"; plan_epic_verdicts a.md b.md c.md d.md e.md; for f in a b c d e; do plan_epic_verdict $f.md; done' _ "$SUBJECT_SRC" "$SANDBOX"
   assert_output $'a.md\tepic gm-5\nb.md\tdropped not one\nc.md\tpending\nd.md\tnone\nepic gm-5\ndropped not one\npending\nnone'
   # one trace of the shared prefix for the batch, then each plan alone traces its own tag (e has no proposal)
   run cat "$SANDBOX/calls"
   assert_output $'log --trace #plan/ --json\nlog --trace #plan/a --json\nlog --trace #plan/b --json\nlog --trace #plan/c --json\nlog --trace #plan/d --json'
   # a record that cannot be read is unknown for every plan, one with no match none
   printf '#!/bin/sh\necho "notes: index locked" >&2; exit 2\n' > "$SANDBOX/bin/notes"
-  run bash -c 'PATH="$2/bin:$PATH"; . "$1"; cd "$2/p"; plan_epic_verdicts a.md b.md' _ "$SUBJECT" "$SANDBOX"
+  run bash -c 'PATH="$2/bin:$PATH"; . "$1"; cd "$2/p"; plan_epic_verdicts a.md b.md' _ "$SUBJECT_SRC" "$SANDBOX"
   assert_output $'a.md\tunknown\nb.md\tunknown'
   printf '#!/bin/sh\necho "no event in the record matches" >&2; exit 1\n' > "$SANDBOX/bin/notes"
-  run bash -c 'PATH="$2/bin:$PATH"; . "$1"; cd "$2/p"; plan_epic_verdicts a.md b.md' _ "$SUBJECT" "$SANDBOX"
+  run bash -c 'PATH="$2/bin:$PATH"; . "$1"; cd "$2/p"; plan_epic_verdicts a.md b.md' _ "$SUBJECT_SRC" "$SANDBOX"
   assert_output $'a.md\tnone\nb.md\tnone'
   # a store where no plan names its epic still reads each filed proposal (an empty id list once hid them all)
   printf '#!/bin/sh\ncat "%s/trace"\n' "$SANDBOX" > "$SANDBOX/bin/notes"
   rm "$SANDBOX/p/e.md"
-  run bash -c 'PATH="$2/bin:$PATH"; . "$1"; PLAN_DIRS="$2/p" epic_plans | jq -r "[(.file | split(\"/\") | last), .epic] | @tsv"' _ "$SUBJECT" "$SANDBOX"
+  run bash -c 'PATH="$2/bin:$PATH"; . "$1"; PLAN_DIRS="$2/p" epic_plans | jq -r "[(.file | split(\"/\") | last), .epic] | @tsv"' _ "$SUBJECT_SRC" "$SANDBOX"
   assert_output $'a.md\tgm-5'
 }
 
@@ -697,11 +697,11 @@ epics_fixture() {
   { r a 1700000180 2; r b 1700000180 1; } > "$FLEET_BENCH_DIR/progress.jsonl"
   jq -cn '{session_id: "a", made_epoch: 1700000100, eta_epoch: 1700000150, phases_done: 1, phases_total: 4}' > "$FLEET_BENCH_DIR/estimates.jsonl"
   run bash -c '. "$1"; a=$(latest_live | jq -c "del(.phase_since_epoch, .phase_active_base)"); b=$(live_now)
-    [ -n "$b" ] && [ "$a" = "$b" ] && jq -r "[.session_id, .epoch, .late_min] | @tsv" <<<"$b" | tr "\t\n" " "' _ "$SUBJECT"
+    [ -n "$b" ] && [ "$a" = "$b" ] && jq -r "[.session_id, .epoch, .late_min] | @tsv" <<<"$b" | tr "\t\n" " "' _ "$SUBJECT_SRC"
   assert_output "a 1700000180 0 b 1700000180  "
   # the live file just sealed and empty: the newest segment holds the newest sample
   mv "$FLEET_BENCH_DIR/progress.jsonl" "$FLEET_BENCH_DIR/progress.d/1700000180.jsonl"; : > "$FLEET_BENCH_DIR/progress.jsonl"
-  run bash -c '. "$1"; live_now | jq -r ".epoch" | sort -u' _ "$SUBJECT"
+  run bash -c '. "$1"; live_now | jq -r ".epoch" | sort -u' _ "$SUBJECT_SRC"
   assert_output 1700000180
 }
 
@@ -744,7 +744,7 @@ epics_fixture() {
   assert_line --regexp '^  gm-1  Menus  \[landed\]  5/5  landed .*, ratio 0.11, ahead'
   assert_line --partial 'ETAs scored 1, median ratio 0.11, 1 on time'
   # the scorecard section: the project's score and the epic scored in the window
-  run bash -c '. "$1"; epics_section "$2"' _ "$SUBJECT" $((T0 + 3000))
+  run bash -c '. "$1"; epics_section "$2"' _ "$SUBJECT_SRC" $((T0 + 3000))
   assert_line '- game: 1 scored, median ratio 0.11, 1 on time, 1 within the slow end, 0 open behind, 0 on track'
   assert_line --regexp '^  - game gm-1 Menus: landed .*, ratio 0.11, ahead$'
 }
@@ -755,7 +755,7 @@ epics_fixture() {
   BENCH_NOW=$((T0 + 4 * 3600)) run "$SUBJECT" epics --json
   run jq -c '.projects[0].epics[0].track' <<<"$output"
   assert_output '"behind"'
-  run bash -c '. "$1"; epics_section "$2"' _ "$SUBJECT" $((T0 + 4 * 3600))
+  run bash -c '. "$1"; epics_section "$2"' _ "$SUBJECT_SRC" $((T0 + 4 * 3600))
   assert_line --partial '- game: 0 scored, 1 open behind, 0 on track'
   assert_line --regexp '^  - game gm-1 Menus: behind, frozen '
 }
@@ -784,13 +784,13 @@ epics_fixture() {
     {name: "quiet", window: null, last_window: null}]' > "$SANDBOX/projects.json"
   printf '#!/usr/bin/env bash\ncat "%s"\n' "$SANDBOX/projects.json" > "$SANDBOX/bin/projects-stub"
   chmod +x "$SANDBOX/bin/projects-stub"
-  run bash -c '. "$1"; windows_section' _ "$SUBJECT"
+  run bash -c '. "$1"; windows_section' _ "$SUBJECT_SRC"
   assert_success
   assert_line '- game v0.4.1 open since 2026-11-18, due 2026-11-25: committed 5, delivered 2, open 2, dropped 1, interrupted 1; last cut v0.4.0: committed 4, delivered 3, carried 1, dropped 0, interrupted 2; opened 2026-11-11, due 2026-11-18, cut 2026-11-18 (on time)'
   assert_line '- fresh v0.1.0 open since 2026-11-18: committed 3, delivered 0, open 3, dropped 0, interrupted 0'
   refute_line --partial 'quiet'
   # NEGATIVE CONTROL: unreadable projects say so instead of reading as no windows.
-  BENCH_PROJECTS_CMD=false run bash -c '. "$1"; windows_section' _ "$SUBJECT"
+  BENCH_PROJECTS_CMD=false run bash -c '. "$1"; windows_section' _ "$SUBJECT_SRC"
   assert_success
   assert_line '- ? the projects could not be read (false)'
   refute_line --partial 'no project has a window snapshot yet'
