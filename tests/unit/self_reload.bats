@@ -22,35 +22,31 @@ setup() {
   # Every real file is older than this load time; extra.sh is set on either side of it.
   SELF_LOADED_AT=$((NOW + 30))
   ARGV=(--watch)
-  # exec is stubbed: the redirect form closes nothing here, the command form is recorded.
-  exec() { [ $# = 0 ] || printf '%s\n' "$*" >>"$LOG/exec"; }
-  sleep 300 & PID=$!
+  # exec is stubbed: the redirect form closes nothing here; the command form is recorded and, like a
+  # real exec, never returns (each case runs watch_sweep in a subshell).
+  exec() { [ $# = 0 ] || { printf '%s\n' "$*" >>"$LOG/exec"; exit 0; }; }
+  sweep() { : >"$LOG/swept"; }
+  # watch()'s reader and inotifywait, as watch_sweep sees them.
+  fd=""; sleep 300 & pid=$!
 }
 
-teardown() { kill "$PID" 2>/dev/null || true; }
+teardown() { kill "$pid" 2>/dev/null || true; }
 
-@test "self_files names the library that defined a function" {
-  run self_files
-  assert_line "$LOG/extra.sh"
-}
-
-@test "a sourced library changed after the load: the watcher stops inotifywait and execs itself with its argv" {
+@test "a sourced library changed after the load: the next watched sweep stops inotifywait and execs the watcher with its argv" {
   touch -d "@$((NOW + 60))" "$LOG/extra.sh"
-  run self_stale "$0"
-  assert_output "$LOG/extra.sh"
-  watch_fresh 9 "$PID"
-  run cat "$LOG/exec"
-  assert_output "$0 --watch"
+  (watch_sweep)
+  [ -s "$LOG/exec" ] || fail "the watcher swept on the code it started with: no re-exec"
+  assert_equal "$(<"$LOG/exec")" "$0 --watch"
+  [ ! -e "$LOG/swept" ] || fail "the old code swept before the re-exec"
   run cat "$LOG/said"
   assert_output --partial 'extra.sh changed since this watcher started'
-  ! kill -0 "$PID" 2>/dev/null || fail "inotifywait (pid $PID) still runs"
+  ! kill -0 "$pid" 2>/dev/null || fail "inotifywait (pid $pid) still runs"
 }
 
-@test "no library changed after the load: the watcher keeps running (negative control)" {
+@test "no library changed after the load: the watched sweep runs on, no re-exec (negative control)" {
   touch -d "@$NOW" "$LOG/extra.sh"
-  run self_stale "$0"
-  assert_failure
-  watch_fresh 9 "$PID"
+  (watch_sweep)
   [ ! -e "$LOG/exec" ] || fail "re-exec with nothing changed: $(cat "$LOG/exec")"
-  kill -0 "$PID" || fail "inotifywait stopped with nothing changed"
+  [ -e "$LOG/swept" ] || fail "the sweep did not run"
+  kill -0 "$pid" || fail "inotifywait stopped with nothing changed"
 }

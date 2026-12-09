@@ -409,6 +409,8 @@ watch_include() {
 # notices a raise or midnight, which send no event.
 watch_sweep() {
   local rc
+  # fd and pid are watch()'s inotify reader and inotifywait, seen here by bash's dynamic scope.
+  watch_fresh "${fd:-}" "${pid:-}"
   sweep; rc=$?
   if [ "$rc" = 0 ]; then
     WAIT=0
@@ -432,8 +434,8 @@ watch_fresh() {
   local f
   f="$(self_stale "$0")" || return 0
   say "${f#"$HOME"/} changed since this watcher started; running the new code"
-  eval "exec $1<&-"
-  kill "$2" 2>/dev/null
+  [ -z "$1" ] || eval "exec $1<&-"
+  [ -z "$2" ] || kill "$2" 2>/dev/null
   exec "$0" "${ARGV[@]}"
 }
 
@@ -450,21 +452,21 @@ watch() {
     exec {fd}< <(exec inotifywait -m -q -e close_write,moved_to,delete --format '%w%f' \
       --include "$(watch_include)" "${d[@]}")
     pid=$!
-    watch_fresh "$fd" "$pid"; watch_sweep
+    watch_sweep
     got=0
     while :; do
       if [ "$WAIT" -gt 0 ]; then
         # A failed sweep (a usage limit, a broken call) has no event that says it would now pass,
         # so it runs again on the backoff when no save comes first.
         read -r -t "$WAIT" -u "$fd" _; got=$?
-        if [ "$got" -gt 128 ]; then watch_fresh "$fd" "$pid"; watch_sweep; continue; fi
+        if [ "$got" -gt 128 ]; then watch_sweep; continue; fi
       else
         read -r -u "$fd" _; got=$?
       fi
       [ "$got" = 0 ] || break
       # The debounce: each read returns on the next save, or times out once the saves stop.
       while :; do read -r -t "$INBOX_SWEEP_QUIET" -u "$fd" _ || { got=$?; break; }; done
-      watch_fresh "$fd" "$pid"; watch_sweep
+      watch_sweep
       [ "$got" -gt 128 ] || break
       [ "$(watch_dirs)" = "$dirs" ] || { got=dirs; break; }
     done
