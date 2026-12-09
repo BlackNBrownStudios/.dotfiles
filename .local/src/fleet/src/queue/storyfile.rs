@@ -813,8 +813,11 @@ mod tests {
             !n.saw("--agent edit") && n.gated.borrow().is_empty(),
             "a session's add leaves the twin"
         );
+    }
 
-        // A twin a live item started stays as it is, and is not started again.
+    #[test]
+    fn a_twin_a_live_item_started_stays_as_it_is_and_one_that_refuses_its_gates_files_nothing() {
+        let twin = "row ar-5\nar-5: - [ ] same words";
         let n = Fake::new(&[
             ("propose", 0, "Fix the thing"),
             ("--agent add", 3, "row ar-5\nar-5: - [/] started"),
@@ -885,8 +888,12 @@ mod tests {
             !n.saw("propose"),
             "a phase files no stand-in for a row it takes"
         );
+    }
 
-        // A kept phase leaves the row where it is; nothing open to take files its own row.
+    #[test]
+    fn a_kept_phase_leaves_its_row_and_one_with_nothing_open_to_take_files_its_own() {
+        let board = r#"{"rows":[{"id":"ar-4","state":"open","project":"ar"},
+            {"id":"ar-6","state":"done","project":"ar"}]}"#;
         let n = Fake::new(&[("board --json", 0, board)]);
         file_story(
             &n,
