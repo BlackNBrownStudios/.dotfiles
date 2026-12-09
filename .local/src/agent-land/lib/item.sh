@@ -620,6 +620,21 @@ close_plan_rows() {
   esac
 }
 
+# hand_plan: an item that names no plan, landed with no --plan, ticks the one approved plan its board row has (plan_for_row)
+# when that plan has exactly one open phase: a hand session's plan, whose item no chain carries, read overdue and then
+# orphaned (ar-7074, plans_unqueued). Sets plan and phase for the one tick below; files no row.
+hand_plan() {
+  local key f open
+  [ -z "$plan$phase" ] && [ "$partial" -eq 0 ] && [ "$failing" -eq 0 ] || return 0
+  [ -z "$(jq -r '.plan // ""' <<<"$it")" ] || return 0
+  key=$(jq -r '(.row // "") | split(":")[1:] | join(":")' <<<"$it")
+  f=$(plan_for_row "$key" "$item") && [ -n "$f" ] || return 0
+  open=$(awk -v mode=list -v sup=0 "$_PLAN_PHASES_AWK" "$f" | awk -F'\t' '$1 == "open" { print $2 }')
+  [ -n "$open" ] && [ "$(grep -c . <<<"$open")" = 1 ] || return 0
+  plan=$f phase=$open
+  echo "plan: no plan named, $f is the approved plan for ${key:-$item}; its one open phase is ticked"
+}
+
 # phase_line <plan> <phase>: the whole unchecked line a --phase names (the tick matches it by prefix).
 phase_line() { P="- [ ] $2" awk 'index($0, ENVIRON["P"]) == 1 { print; exit }' "$1"; }
 

@@ -760,3 +760,74 @@ EOF2
   assert_line 'plan: ticked "6. agent-land"'
   assert_line --index -1 'landed #42'
 }
+
+# hand_plan (ar-8335): an item that names no plan, landed with no --plan, ticks the one approved plan its board row has.
+hand_plan_fixture() {
+  HP_STORE="$HOME/.agent/plans"
+  mkdir -p "$HP_STORE/_live"
+  : >"$HP_STORE/approved.jsonl"
+  item hand 'board:dotfiles:ar-7074' agent
+}
+
+@test "hand_plan: a plan named for the row, with one open phase, is ticked with the PR (ar-8335)" {
+  hand_plan_fixture
+  printf '%s\n' '# the work' '' '## Phases' '' '- [ ] 1. only phase' >"$HP_STORE/_live/ar-7074.md"
+  run "$LAND" 42 --item hand
+  assert_success
+  assert_line --partial "is the approved plan for ar-7074; its one open phase is ticked"
+  assert_line 'plan: ticked "1. only phase"'
+  run grep -F -- '- [x] 1. only phase (#42)' "$HP_STORE/_live/ar-7074.md"
+  assert_success
+}
+
+@test "hand_plan: an approved plan whose title names the row is ticked; a ledger plan that does not is left (ar-8335)" {
+  hand_plan_fixture
+  printf '%s\n' '# Fix ar-7074: the notes job' '' '## Phases' '' '- [ ] 1. build it' >"$HP_STORE/_live/some-slug.md"
+  printf '%s\n' '# Fix ar-70741: another' '' '## Phases' '' '- [ ] 1. other' >"$HP_STORE/_live/other-slug.md"
+  printf '%s\n' '{"epoch":1,"plan":"/x/.claude/plans/some-slug.md"}' '{"epoch":2,"plan":"/y/.claude/plans/other-slug.md"}' >"$HP_STORE/approved.jsonl"
+  run "$LAND" 42 --item hand
+  assert_success
+  assert_line 'plan: ticked "1. build it"'
+  run grep -c '(#42)' "$HP_STORE/_live/other-slug.md"
+  assert_output 0
+}
+
+@test "hand_plan: no tick when it is not plain: a plan not in the ledger, two open phases, a superseded plan, two plans, --partial, an item that names a plan (ar-8335)" {
+  hand_plan_fixture
+  # a title naming the row in a plan the ledger never approved
+  printf '%s\n' '# ar-7074 draft' '' '## Phases' '' '- [ ] 1. only' >"$HP_STORE/_live/draft.md"
+  run "$LAND" 42 --item hand --dry-run
+  assert_success
+  refute_output --partial 'approved plan for'
+  # NEGATIVE CONTROL: the same plan, approved, is found.
+  printf '%s\n' '{"epoch":1,"plan":"/x/draft.md"}' >"$HP_STORE/approved.jsonl"
+  run "$LAND" 42 --item hand --dry-run
+  assert_line --partial "draft.md is the approved plan for ar-7074"
+  # two open phases: the PR may be either
+  printf '%s\n' '# ar-7074' '' '## Phases' '' '- [ ] 1. a' '- [ ] 2. b' >"$HP_STORE/_live/ar-7074.md"
+  rm "$HP_STORE/_live/draft.md"
+  run "$LAND" 42 --item hand --dry-run
+  refute_output --partial 'approved plan for'
+  # superseded
+  printf '%s\n' '# ar-7074' '' 'Superseded by other.md' '' '## Phases' '' '- [ ] 1. a' >"$HP_STORE/_live/ar-7074.md"
+  run "$LAND" 42 --item hand --dry-run
+  refute_output --partial 'approved plan for'
+  # two different plans: the file named for the row and a ledger plan naming it
+  printf '%s\n' '# ar-7074' '' '## Phases' '' '- [ ] 1. a' >"$HP_STORE/_live/ar-7074.md"
+  printf '%s\n' '# ar-7074 too' '' '## Phases' '' '- [ ] 1. b' >"$HP_STORE/_live/two.md"
+  printf '%s\n' '{"epoch":1,"plan":"/x/two.md"}' >"$HP_STORE/approved.jsonl"
+  run "$LAND" 42 --item hand --dry-run
+  refute_output --partial 'approved plan for'
+  # --partial finishes no phase
+  rm "$HP_STORE/_live/two.md"; : >"$HP_STORE/approved.jsonl"
+  run "$LAND" 42 --item hand --partial --dry-run
+  refute_output --partial 'approved plan for'
+  # NEGATIVE CONTROL: with none of those, the dry run names the tick.
+  run "$LAND" 42 --item hand --dry-run
+  assert_line --partial 'ar-7074.md is the approved plan for ar-7074'
+  assert_line --partial 'plan: tick "- [ ] 1. a"'
+  # an item that names a plan of its own keeps it
+  "$SANDBOX/bin/agent-queue" set hand "plan=$PLAN" >/dev/null
+  run "$LAND" 42 --item hand --dry-run
+  refute_output --partial 'approved plan for'
+}

@@ -475,6 +475,28 @@ plan_loose_rows() {
     | .id' <<<"$board"
 }
 
+# plan_for_row <row id> [<item>] -> the one approved plan a hand session worked for a board row, else nothing: the
+# plan file named for the row or the item (_live/<id>.md), or one in the approved ledger whose `# ` title names the
+# row as a word. Two different plans, a superseded one or one with no single open phase name no plan, so a caller
+# ticks only where the answer is plain. agent-land reads it when an item and its call name no plan (ar-8335).
+plan_for_row() {
+  local id="${1,,}" ledger="${PLAN_LEDGER:-$PLAN_STORE/approved.jsonl}" f found c
+  [[ "$id" =~ ^[a-z0-9]+-[0-9]+$ ]] || return 0
+  local -a cand=()
+  for f in "$PLAN_STORE/_live/$id.md" ${2:+"$PLAN_STORE/_live/${2,,}.md"}; do [ -f "$f" ] && cand+=("$f"); done
+  if [ -s "$ledger" ]; then
+    local -a led=()
+    mapfile -t led < <(jq -r '.plan // empty | split("/") | last' "$ledger" 2>/dev/null | sort -u | sed "s|^|$PLAN_STORE/_live/|")
+    # The ledger names each plan by the file a session wrote; _live holds them all (~/.claude*/plans link there).
+    [ "${#led[@]}" -gt 0 ] && mapfile -t led < <(printf '%s\0' "${led[@]}" | xargs -0 -r grep -m1 -HiE "^# (.*[^a-z0-9-])?$id([^a-z0-9-]|\$)" 2>/dev/null | cut -d: -f1)
+    cand+=("${led[@]}")
+  fi
+  [ "${#cand[@]}" -gt 0 ] || return 0
+  found=$(for c in "${cand[@]}"; do plan_canon "$(readlink -f -- "$c")"; done | sort -u)
+  [ "$(grep -c . <<<"$found")" = 1 ] && ! plan_superseded "$found" || return 0
+  printf '%s\n' "$found"
+}
+
 # plan_phase_append <plan file> <phase text> -- add `- [ ] <phase text>` after the last line of the plan's
 # `## Phases` section, so no existing phase moves (a chain in the queue carries `phases: <position>`). Written
 # in place, so a link stays a link. Fails with no such section.
