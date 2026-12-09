@@ -26,20 +26,41 @@ load 'common'
   refute_output --partial freqtrade
 }
 
-@test "unreadable session rows write no progress line, still run the steps that need none, and publish FAILED with exit 1" {
-  printf '#!/usr/bin/env bash\nexit 3\n' > "$SANDBOX/bin/sessions-stub"
+@test "unreadable session rows write no progress line, still run the steps that need none, and publish BLOCKED with the reader's reason, exit 0" {
+  printf '#!/usr/bin/env bash\necho "the state document is 6m old: check fleet-state.timer" >&2\nexit 1\n' > "$SANDBOX/bin/sessions-stub"
   run sample_at 0
-  assert_failure
+  assert_success
   [ ! -e "$FLEET_BENCH_DIR/progress.jsonl" ]
-  assert_output --partial "the session rows are unreadable; no progress line written"
+  assert_output --partial "the session rows are unreadable (the state document is 6m old: check fleet-state.timer); no progress line written"
   refute_output --partial "no live session"
   # publish_window ran: it wrote the snapshot or said why it kept the last one
   [ -s "$PIPELINE_SNAPSHOT" ] || assert_output --partial "pipeline: the rollup failed"
   run outcome
-  assert_output --partial FAILED
+  assert_output BLOCKED
+  run tail -n 1 "$AGENTCTL_STATE_DIR/fleet-bench/activity.log"
+  assert_output --partial "outcome=BLOCKED why: the session rows are unreadable: the state document is 6m old: check fleet-state.timer"
+  # a read that fails silently is still BLOCKED, and says it was given no reason
+  printf '#!/usr/bin/env bash\nexit 3\n' > "$SANDBOX/bin/sessions-stub"
+  run sample_at 60
+  assert_success
+  assert_output --partial "the session rows are unreadable (no reason given)"
+  run outcome
+  assert_output BLOCKED
 }
 
-@test "sample reads the session rows from the state document, and a stale or missing one fails naming fleet-state.timer" {
+@test "session rows the sampler's own step cannot parse publish FAILED with exit 1, not BLOCKED" {
+  # the reader answered (exit 0) but its rows are not JSON: jq exits 2, which must not read as rc 2 (unreadable)
+  printf '#!/usr/bin/env bash\necho "{not json"\n' > "$SANDBOX/bin/sessions-stub"
+  run sample_at 0
+  assert_failure
+  [ ! -e "$FLEET_BENCH_DIR/progress.jsonl" ]
+  run outcome
+  assert_output FAILED
+  run tail -n 1 "$AGENTCTL_STATE_DIR/fleet-bench/activity.log"
+  assert_output --partial "outcome=FAILED why: the session rows step failed:"
+}
+
+@test "sample reads the session rows from the state document, and a stale or missing one is BLOCKED naming fleet-state.timer" {
   unset BENCH_SESSIONS_CMD
   export FLEET_STATE_FILE="$SANDBOX/state.json" FLEET_STATE_CONF="$SANDBOX/state.conf"
   echo FLEET_STATE_STALE_SECS=300 > "$FLEET_STATE_CONF"
@@ -49,20 +70,22 @@ load 'common'
   assert_equal "$(jq -r '[.session_id, .held, .epoch] | @tsv' "$FLEET_BENCH_DIR/progress.jsonl")" "$(printf 'a	true	%s' $((T0 + 300)))"
   # one second past the bound: no rows are written, and the stale age and the timer are named
   run sample_at 301
-  assert_failure
+  assert_success
   assert_output --partial "the state document is 5m old: check fleet-state.timer"
   assert_equal "$(wc -l < "$FLEET_BENCH_DIR/progress.jsonl")" 1
   run outcome
-  assert_output --partial FAILED
+  assert_output BLOCKED
   # a conf without the number reads every document stale and names the conf
   echo '# no number' > "$FLEET_STATE_CONF"
   run sample_at 300
-  assert_failure
+  assert_success
   assert_output --partial "FLEET_STATE_STALE_SECS is not set to a number in $FLEET_STATE_CONF"
   rm "$FLEET_STATE_FILE"
   run sample_at 0
-  assert_failure
+  assert_success
   assert_output --partial "no state document at $FLEET_STATE_FILE"
+  run outcome
+  assert_output BLOCKED
 }
 
 @test "no live session is NOOP" {
