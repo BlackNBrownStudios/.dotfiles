@@ -55,7 +55,7 @@ add a KIND=call conf for it - see ~/.config/agentctl/README.md, \"What an agent 
   case "$AGENT_CALL_CONTEXT" in ''|lean) ;; *) role_die "agent '$name' CALL_CONTEXT='$AGENT_CALL_CONTEXT' is not empty or lean ($conf)" ;; esac
   [ -n "$AGENT_ROLE" ] || role_die "agent '$name' declares no ROLE ($conf)"
   # PROMPT names one file, or several (colon-separated, as PATH) when the agent runs more than one pass:
-  # inbox-priority's priority and link batches. Each pass's call says which with --rendered-prompt.
+  # inbox-triage's route, ask, priority and link passes. Each pass's call says which with --rendered-prompt.
   local p
   IFS=: read -ra AGENT_PROMPTS <<<"$AGENT_PROMPT"
   for p in "${AGENT_PROMPTS[@]+"${AGENT_PROMPTS[@]}"}"; do

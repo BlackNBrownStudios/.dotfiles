@@ -21,6 +21,7 @@ trainee_load() {
 # 12-05 with its 2 slots free (ar-7624).
 trainee_harnesses() {
   trainee_load
+  # bounded: the trainee lane config, a few KB
   { cat "$LANE_RUNS" 2>/dev/null || :; } | jq -nrR --argjson c "$TRAINEE_CONF" '
     (reduce (inputs | fromjson? | select(type == "object" and .lane == "trainee" and (.harness // "") != "")) as $r
       ({}; .[$r.harness] = ([.[$r.harness] // "", $r.ts // ""] | max))) as $last
@@ -84,7 +85,7 @@ trainee_kind_ok() {
 # a shell or bats file outside any cargo or npm tree; a directory, every file under it. A bare word the repo
 # does not track (a jq .field, a runtime state.json) is no file the row names, so it is skipped, and so is
 # one slash with no dot (and/or, /wind-down, ar-60/#3320); an untracked path with a dot or a second slash
-# (scripts/gone.sh, ~/.agent/dispatch/log.md) is refused (ar-5747).
+# (scripts/gone.sh, ~/.agent/dispatch/verdicts.jsonl) is refused (ar-5747).
 # A row that names no file passes: the lane sandbox (sandbox/gateway.json,
 # agy.json) denies every read outside the worktree, so the work stays in the repo whatever the row
 # says, and cmd_trainee_review checks the files the diff touched (trainee_diff_why). Until 2026-11-23
@@ -295,7 +296,7 @@ trainee_waiting() {
 trainee_fetch() {
   local host slug tmp
   IFS=$'\t' read -r host slug < <(jq -r '[.host // "", .slug] | @tsv' <<<"$1")
-  [ -n "$host" ] || return 1
+  [ -n "$host" ] && [ "$host" != "${FLEET_HOST:-}" ] || return 1
   mkdir -p "$TRAINEE_DIR" || return 1
   tmp="$TRAINEE_DIR/$slug.fetch.$$"
   fleet_host_run "$host" fleet-dispatch trainee-patch "$slug" >"$tmp" 2>/dev/null && [ -s "$tmp" ] &&
@@ -609,12 +610,13 @@ trainee_rows() {
   for i in "${!projects[@]}"; do cat "$d/t3.$i" 2>/dev/null; done >"$d/t3"
   for i in "${!projects[@]}"; do cat "$d/open.$i" 2>/dev/null; done >"$d/open"
   # t3 first: unique_by keeps a row's first copy, and a tier-3 row's copy carries its worker.
-  jq -sc --argjson triage_queued "$(triage_queued_json "$(cat "$d/t3" "$d/open")")" --arg today "${DISPATCH_TODAY:-$(date +%F)}" --argjson prules "$(policy_rules)" --argjson games "$(cat "$d/t3" "$d/open" | game_areas)" \
+  # bounded: one line per dispatch policy rule; project area names, one per project
+  jq -sc --slurpfile triage_queued <(triage_queued_json "$(cat "$d/t3" "$d/open")") --arg today "${DISPATCH_TODAY:-$(date +%F)}" --argjson prules "$(policy_rules)" --argjson games "$(cat "$d/t3" "$d/open" | game_areas)" \
     --argjson busy "$(busy_areas)" \
     --slurpfile v <(latest_verdicts) --slurpfile b "$d/board" "$RANK_JQ$ROW_JQ"'
     ($v | map({key: ([.project, .lane, .key] | tostring), value: .}) | from_entries) as $by
     | ($b[0].rows // [] | map(select(.id != null) | {key: ([.project, .lane, .id] | tostring), value: ((.details // []) | join("\n"))}) | from_entries) as $briefs
-    | map(select(.lane == "agent" and (triage_queued | not)) | . as $c | $by[[.project, .lane, .key] | tostring] as $d
+    | map(select((.owner // .lane) == "agent" and (triage_queued | not)) | . as $c | $by[[.project, .lane, .key] | tostring] as $d
       | select($d == null or ($d.verdict != "failed" and ($c.gated == true or $d.verdict != "skip"
           or (($d | usable($prules)) and ($d | holds($c))) == false)))
       | . + {area: row_area($d; $games), brief: ($briefs[[.project, .lane, .key] | tostring] // "")}
@@ -705,9 +707,10 @@ cmd_trainee_pool() {
   trainee_floor_why
   local floor=open floor_why=$FLOOR_WHY
   [ -z "$floor_why" ] || floor=shut
-  srcs=$(printf '%s\n' "${nexts[@]}" | jq -sc --slurpfile H "$HARNESSES" --argjson rooms "$rooms" --argjson held "$(trainee_route_holds "${hs[@]}")" '
+  # bounded: the held trainee routes, a handful
+  srcs=$(printf '%s\n' "${nexts[@]}" | jq -sc --slurpfile H "$HARNESSES" --slurpfile rooms <(printf '%s\n' "$rooms") --argjson held "$(trainee_route_holds "${hs[@]}")" '
     group_by($H[0].harnesses[.harness].source // "")
-    | map((.[0].harness | $H[0].harnesses[.].source // "") as $s | ($rooms.sources // [] | map(select(.name == $s)) | first) as $r
+    | map((.[0].harness | $H[0].harnesses[.].source // "") as $s | ($rooms[0].sources // [] | map(select(.name == $s)) | first) as $r
       | {name: (if $s == "" then null else $s end), slots: ($r.max_live // null), basis: ($r.max_live_basis // null),
          busy: ($r.live // null),
          room: (if $r.room.ok == true and $held[$s] then false else $r.room.ok end),
@@ -715,8 +718,9 @@ cmd_trainee_pool() {
          next: .})')
   [[ "$srcs" == \[* ]] || srcs='[]'
   if [ "${1:-}" = --json ]; then
-    jq -nc --argjson rows "$n" --argjson eligible "$ok" --arg l "$lines" --arg fs "$floor" --arg fw "$floor_why" --argjson srcs "$srcs" \
-      '{rows: $rows, eligible: $eligible, floor: {state: $fs, why: $fw},
+    # bounded: a number, flag or timestamp; harness names, one per harness
+    jq -nc --slurpfile rows <(printf '%s\n' "$n") --argjson eligible "$ok" --arg l "$lines" --arg fs "$floor" --arg fw "$floor_why" --argjson srcs "$srcs" \
+      '{rows: $rows[0], eligible: $eligible, floor: {state: $fs, why: $fw},
         refused: [$l | split("\n")[] | select(. != "") | split("\t") | {count: (.[0] | tonumber), why: .[1]}], sources: $srcs}'
     return 0
   fi

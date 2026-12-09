@@ -69,7 +69,7 @@ fn values<'a>(
     })
 }
 
-fn read(f: &Path) -> Result<String, String> {
+pub(crate) fn read(f: &Path) -> Result<String, String> {
     let bytes = std::fs::read(f).map_err(|e| format!("{}: {e}", f.display()))?;
     // jq reads a bad byte as U+FFFD; so does this.
     Ok(String::from_utf8(bytes)

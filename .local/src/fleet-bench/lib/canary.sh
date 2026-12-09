@@ -77,12 +77,12 @@ canary_answer() {
 canary_lane() {
   local it=null
   [ -z "${AGENT_QUEUE_ITEM:-}" ] || it=$($BENCH_CANARY_QUEUE_CMD show "$AGENT_QUEUE_ITEM" --json 2>/dev/null | jq -ce objects) || it=null
-  jq -nc --argjson it "$it" --arg cx "${CODEX_THREAD_ID:-}" --arg cl "${CLAUDE_CODE_SESSION_ID:-}" --arg eh "$BENCH_CANARY_HARNESS" --arg em "$BENCH_CANARY_MODEL" '
+  jq -nc --slurpfile it <(printf '%s\n' "$it") --arg cx "${CODEX_THREAD_ID:-}" --arg cl "${CLAUDE_CODE_SESSION_ID:-}" --arg eh "$BENCH_CANARY_HARNESS" --arg em "$BENCH_CANARY_MODEL" '
     def nz: if . == "" then null else . end;
-    ($eh | nz // $it.agent // (if $cx != "" then "codex" else "claude" end)) as $h
-    | {harness: $h, model: ($em | nz // $it.model // null | nz), effort: ($it.effort // null | nz), end_reason: ($it.end_reason // null | nz),
+    ($eh | nz // $it[0].agent // (if $cx != "" then "codex" else "claude" end)) as $h
+    | {harness: $h, model: ($em | nz // $it[0].model // null | nz), effort: ($it[0].effort // null | nz), end_reason: ($it[0].end_reason // null | nz),
        session_id: ((if $h == "claude" then $cl elif $h == "codex" then $cx else "" end | nz)
-                    // ($it.sessions // "" | split(" ") | map(select(length > 0)) | last))}'
+                    // ($it[0].sessions // "" | split(" ") | map(select(length > 0)) | last))}'
 }
 
 # canary start <id>: the session's own worktree, clean, moved to the task's base (detached), tests/vendor linked in.
@@ -205,15 +205,18 @@ canary_score() {
   [ "$rc" != 0 ] || { pass=true verdict=pass; }
   run_type_outside_end "$(run_type_by_judge fleet-bench)" "$end" && { pass=null verdict="not run (the session ended: $end)"; }; [ $? -lt 2 ] || return 1
   [ "$rc" != 98 ] || { pass=null verdict=instrument; say "canary score: the oracle could not be laid over $top, or its script or runner was not found, so the run reads instrument (log $log)"; }
+  # bounded: a number, flag or timestamp; the finding limits, one number per key
   control=$(jq -n --argjson t "$t" --argjson l "$lane" "$JQ_LIB"'$l | canary_control($t)')
+  # bounded: a number, flag or timestamp; the finding limits, one number per key; one config object, a few KB
   jq -nc --argjson t "$t" --argjson e "$(now)" --arg run "$run" --argjson rc "$rc" --argjson l "$lane" \
-    --argjson pass "$pass" --arg end "$end" --argjson control "$control" \
+    --argjson pass "$pass" --arg end "$end" --slurpfile control <(printf '%s\n' "$control") \
     --argjson cfg "$cfg" '{epoch: $e, run: $run, id: $t.id, project: $t.project, pr: ($t.pr // null),
       session_id: $l.session_id, harness: $l.harness, model: $l.model, effort: $l.effort, pass: $pass, rc: $rc,
-      end_reason: (if $end == "" then null else $end end), config: $cfg} + (if $control then {control: true} else {} end)' >>"$CANARY" ||
+      end_reason: (if $end == "" then null else $end end), config: $cfg} + (if $control[0] then {control: true} else {} end)' >>"$CANARY" ||
     { say "canary score: could not record $run in $CANARY"; return 1; }
   printf 'canary %s: %s (exit %s), log %s\n' "$id" "$verdict" "$rc" "$log"
   [ "$control" != true ] || [ "$pass" != false ] ||
+    # bounded: a number, flag or timestamp
     say "canary score: the positive control failed, so every run of $(jq -rn --arg r "$run" --argjson e "$(now)" "$JQ_LIB"'{run: $r, epoch: $e} | canary_batch') reads instrument, in no rate (fix the oracle or the sandbox, then rerun)"
   # The score is recorded, so a tree left dirty is said, not failed: the run's item still closes.
   if [ -z "$reset" ]; then
@@ -425,6 +428,7 @@ canary_matrix() {
   forgejo=$(jq -r --slurpfile is <(printf '%s\n' "$items") '($is | map(.project) | unique) as $ps
               | .paths // {} | to_entries[] | select(.value as $p | $ps | index($p)) | "\(.key)\t\(.value)"' "$BENCH_PROJECT_MAP" 2>/dev/null |
             while IFS=$'\t' read -r dir p; do forge_canonical "$dir" && printf '%s\n' "$p"; done | jq -Rsc 'split("\n") | map(select(. != "")) | unique')
+  # bounded: one flag; one number or flag; stack names, a handful; kind names, a handful
   jq -n --arg h "$h" --arg since "$since" --slurpfile m "$BENCH_MATRIX" --slurpfile k "$(kpi_canary)" --argjson forgejo "$forgejo" \
     --argjson hd "$hd" --argjson xstacks "$xstacks" --argjson prkinds "$prkinds" \
     --slurpfile o <(outcomes_newest | jq -c --arg since "$since" 'select((.updated // "") >= $since)') \

@@ -156,10 +156,10 @@ load 'common'
   run --separate-stderr "$ACCT" room --source codex --json
   assert_failure 1
   jq -e '.name == "codex" and (.room.reasons | index("reserve"))' <<<"$output" >/dev/null || fail "the reserve=30 override did not hold codex at 75%: $output"
-  echo "source.codex.max_live|lots|$NOW||test" >> "$SETTINGS_OVERRIDES"
+  echo "source.codex.reserve|lots|$NOW||test" >> "$SETTINGS_OVERRIDES"
   run --separate-stderr "$ACCT" status --json
   assert_failure 1
-  [[ "$stderr" == *source.codex.max_live* ]] || fail "a bad override was not named: $stderr"
+  [[ "$stderr" == *source.codex.reserve* ]] || fail "a bad override was not named: $stderr"
 }
 
 @test "sources: a key at its cap has no room" {
@@ -286,7 +286,7 @@ load 'common'
   [[ "$stderr" == *'pace.UNDERUSE_HOURS is not set to a whole number'* ]] || fail "$stderr"
 }
 
-@test "check pace: a source marked alert=off (a test pool) never trips it, and dispatch still keeps to its room" {
+@test "check pace: a source source.ALERT leaves out never trips it, and dispatch still keeps to its room" {
   src_setup
   week main 30 84
   rollout 1 0 84
@@ -294,7 +294,7 @@ load 'common'
   budget team team 40 100
   # the key deep in its reserve
   budget sk-res key 19.5 20
-  sed -i 's/parent=lazer max_live=2$/parent=lazer max_live=2 alert=off/' "$CLAUDE_ACCT_SOURCES"
+  sed -i 's/^source\.ALERT|.*/source.ALERT|codex,lazer|0||test/' "$SETTINGS_OVERRIDES"
   run --separate-stderr "$ACCT" check pace
   assert_success
   assert_output 'every source on pace (5 sources)'
@@ -310,24 +310,53 @@ load 'common'
   assert_output 'unread: res'
   budget sk-res key 19.5 20
   rm -f "$XDG_CACHE_HOME"/claude-acct/*.json
-  # a value other than on or off is named, and the source trips again
-  sed -i 's/alert=off$/alert=maybe/' "$CLAUDE_ACCT_SOURCES"
+  # a name in the list that is no source is named; res, still left out, does not trip
+  sed -i 's/^source\.ALERT|.*/source.ALERT|codex,lazer,rse|0||test/' "$SETTINGS_OVERRIDES"
+  run --separate-stderr "$ACCT" check pace
+  assert_success
+  [[ "$stderr" == *"source.ALERT names rse, which is no source in"* ]] || fail "$stderr"
+  [[ "$(grep -c 'source.ALERT names rse' <<< "$stderr")" == 1 ]] || fail "named more than once: $stderr"
+  # negative control: listed, res trips inside its reserve
+  sed -i 's/^source\.ALERT|.*/source.ALERT|codex,lazer,res|0||test/' "$SETTINGS_OVERRIDES"
   run --separate-stderr "$ACCT" check pace
   assert_failure 1
-  [[ "$stderr" == *"res: unknown option 'alert=maybe'"* ]] || fail "$stderr"
+  [[ "$output" == *"res reserve"* ]] || fail "$output"
+  # an alert= token on a sources line is no option any more: it is named, never read
+  sed -i 's/parent=lazer$/parent=lazer alert=off/' "$CLAUDE_ACCT_SOURCES"
+  run --separate-stderr "$ACCT" check pace
+  assert_failure 1
+  [[ "$stderr" == *"res: unknown option 'alert=off'"* ]] || fail "$stderr"
 }
 
-@test "check pace: the shipped sources alert on the lazer-core team and mute the lazer-pool test pool" {
-  # A capped lazer-core team 429s every key in it (the classifier, knowledge-engine), so it must trip.
-  run grep -E '^core +litellm-team ' "$REPO_ROOT/.config/claude-acct/sources"
+@test "check pace: the shipped source.ALERT names every source but the two agy rows, which flip over pace with each run" {
+  # A capped lazer-core team 429s every key in it (the classifier, knowledge-engine), so it must trip; agy and
+  # agy-3p ride their pace line, so they stay out (the sources file says why).
+  run env SETTINGS_OVERRIDES=/dev/null "$REPO_ROOT/.local/bin/settings" get source.ALERT
   assert_success
-  [[ "$output" != *alert=off* ]] || fail "$output"
-  run grep -E '^lazer +litellm-team ' "$REPO_ROOT/.config/claude-acct/sources"
-  assert_success
-  [[ "$output" == *alert=off* ]] || fail "$output"
+  local want got
+  want=$(awk '!/^[ \t]*#/ && NF >= 3 && $1 != "agy" && $1 != "agy-3p" { print $1 }' "$REPO_ROOT/.config/claude-acct/sources" | sort | paste -sd,)
+  got=$(tr , '\n' <<< "$output" | sort | paste -sd,)
+  [[ "$got" == "$want" ]] || fail "source.ALERT $got, want $want"
 }
 
-@test "check pace: a team source with no alert=off trips inside its reserve, and trips on nothing else" {
+@test "check pace: with no source.ALERT readable the watch reads unknown (2) and names why; room still reads" {
+  src_setup
+  week main 30 84
+  rollout 1 0 84
+  budget sk-lazer key 95 100
+  budget team team 95 100
+  budget sk-res key 5 20
+  jq 'del(.settings[] | select(.key == "source.ALERT"))' "$SETTINGS_REGISTRY" > "$SANDBOX/registry.json"
+  SETTINGS_REGISTRY="$SANDBOX/registry.json" run --separate-stderr "$ACCT" check pace
+  assert_failure 2
+  [[ "$stderr" == *"source.ALERT is not a setting"* ]] || fail "$stderr"
+  [[ "$stderr" == *"source.ALERT is unreadable"* ]] || fail "$stderr"
+  # dispatch never reads it: room answers as before
+  SETTINGS_REGISTRY="$SANDBOX/registry.json" run --separate-stderr "$ACCT" room --source codex --json
+  assert_success
+}
+
+@test "check pace: a team source source.ALERT names trips inside its reserve, and trips on nothing else" {
   src_setup
   week main 30 84
   rollout 1 0 84
@@ -389,11 +418,11 @@ load 'common'
 @test "check pace: the pool keeps the machine-mode level's reserve, as each room does" {
   export CLAUDE_ACCT_NOW=$NOW
   session_rates 0.1
-  week main 85 20    # 5 above the mid reserve, 2 above the reserved level's 13
-  week alt 90 100
-  live "" 3          # 0.3 an hour: 5 points last 16.7h, 2 last 6.7h; main resets in 20h
+  week main 82 20    # 8 above mid's 10 kept back, 1 inside the reserved level's 19
+  week alt 85 100
+  live "" 3          # 0.3 an hour: 8 points last 26.7h; main resets in 20h
   live "$ALT" 0
-  echo MACHINE_MODE=full > "$HOME/.agent/machine-mode.env"   # high: 7 kept back, 11 points last 36.7h
+  echo MACHINE_MODE=full > "$HOME/.agent/machine-mode.env"   # full runs mid
   run --separate-stderr "$ACCT" check pace
   assert_success
   echo MACHINE_MODE=reserved > "$HOME/.agent/machine-mode.env"
@@ -437,7 +466,7 @@ load 'common'
   [ "$(jq -r '[.accounts[].name] | join(",")' <<<"$output")" = "main,alt" ]
   [ "$(jq -r .pick <<<"$output")" = main ]
   assert_equal "$(jq -c '[.sources[] | [.name, .kind, .room.ok, .room.reason, .max_live]]' <<<"$output")" \
-    '[["codex","codex",false,"reserve",null],["lazer","litellm-team",true,"ok",null],["res","litellm-key",true,"ok",2]]'
+    '[["codex","codex",false,"reserve",null],["lazer","litellm-team",true,"ok",null],["res","litellm-key",true,"ok",null]]'
   jq -e 'all(.sources[]; .rank | type == "number")' <<<"$output"
   # the sentence form stays about the accounts
   run --separate-stderr "$ACCT" room
@@ -782,7 +811,7 @@ EOS
 
 # trainee-steady-queue P3: a trainee harness's slots are its source's cap, computed from the provider's
 # published rpm, less every item live on it; the canaries share the key, so they leave it fewer.
-@test "sources: rpm over run_rpm caps live items, the lower of it and max_live winning; a source with canaries live gets the smaller cap" {
+@test "sources: rpm over run_rpm caps live items, a max_live= token is no option (ar-8419); a source with canaries live gets the smaller cap" {
   src_setup
   echo sk-nim > "$SRC/nim.key"
   printf 'nim litellm-key %s/nim.key rpm=40 run_rpm=13\nnimlo litellm-key %s/nim.key rpm=40 run_rpm=13 max_live=2\nnimbad litellm-key %s/nim.key rpm=40\n' "$SRC" "$SRC" "$SRC" >> "$SANDBOX/sources"
@@ -793,8 +822,9 @@ EOS
   run --separate-stderr "$ACCT" status --json
   assert_success
   assert_equal "$(field nim '[.max_live, .max_live_basis, .live, .room.ok]' <<<"$output" | jq -c .)" '[3,"40 rpm over 13 a run",0,true]'
-  # max_live under the rpm cap wins; an rpm with no run_rpm is named and caps nothing.
-  assert_equal "$(field nimlo '[.max_live, .max_live_basis]' <<<"$output" | jq -c .)" '[2,"max_live"]'
+  # A hand-set max_live= is named as an unknown option and caps nothing; an rpm with no run_rpm is named and caps nothing.
+  assert_equal "$(field nimlo '[.max_live, .max_live_basis]' <<<"$output" | jq -c .)" '[3,"40 rpm over 13 a run"]'
+  [[ "$stderr" == *"nimlo: unknown option 'max_live=2'"* ]] || fail "max_live= was not named: $stderr"
   assert_equal "$(field nimbad .max_live <<<"$output")" null
   [[ "$stderr" == *'nimbad: rpm and run_rpm are both numbers over 0, or neither is set'* ]] || fail "no warning: $stderr"
   # Two canaries live on the key: one slot is left, so a trainee starts.
@@ -806,7 +836,7 @@ EOS
   run --separate-stderr "$ACCT" room --source nim --json
   assert_failure 1
   assert_equal "$(jq -c '[.live, .max_live, .room.reason]' <<<"$output")" '[3,3,"max_live"]'
-  # The refusal names the bound that set the cap, not a max_live the row does not have.
+  # The refusal names the provider limit that set the cap.
   assert_equal "$(jq -r .room.why <<<"$output")" 'its 3 live sessions are all it takes (40 rpm over 13 a run)'
 }
 
@@ -815,7 +845,7 @@ EOS
 @test "room counts the starts a dispatch round picked and has not launched (CLAUDE_ACCT_PENDING) live on their account or source (ar-4935)" {
   src_setup
   echo sk-nim > "$SRC/nim.key"
-  printf 'nim litellm-key %s/nim.key max_live=2\n' "$SRC" >> "$SANDBOX/sources"
+  printf 'nim litellm-key %s/nim.key rpm=40 run_rpm=20\n' "$SRC" >> "$SANDBOX/sources"
   budget sk-nim key 0 100
   echo '{"gateway":{"url":"http://gw.test"},"harnesses":{"nim":{"source":"nim"}}}' > "$CLAUDE_ACCT_HARNESSES"
   queue_items "$(item n1 nim running)"

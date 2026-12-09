@@ -116,14 +116,43 @@ fn process_month(p: &Profile, log: &Logger, year: i32, month: u32, dry_run: bool
     Ok(())
 }
 
-/// Rename, falling back to copy+remove across filesystem boundaries.
+/// Move a daily note into the archive without overwriting an archived copy of the same
+/// date: an identical twin is dropped, a different one is kept beside it as
+/// `<date>.stray.md` (then `.stray2.md`, ...). Falls back to copy+remove across filesystems.
 fn move_file(src: &Path, dest: &Path) -> Result<()> {
-    if fs::rename(src, dest).is_ok() {
+    let dest = free_dest(src, dest)?;
+    let Some(dest) = dest else {
+        fs::remove_file(src)?;
+        return Ok(());
+    };
+    if fs::rename(src, &dest).is_ok() {
         return Ok(());
     }
-    fs::copy(src, dest)?;
+    fs::copy(src, &dest)?;
     fs::remove_file(src)?;
     Ok(())
+}
+
+/// `dest` when nothing is there, `None` when an identical copy already is, else the first
+/// free `.strayN` sibling (an identical stray counts as already archived).
+fn free_dest(src: &Path, dest: &Path) -> Result<Option<std::path::PathBuf>> {
+    let body = fs::read(src)?;
+    let stem = dest.file_stem().and_then(|s| s.to_str()).unwrap_or("note");
+    let mut cand = dest.to_path_buf();
+    let mut n = 0;
+    while cand.exists() {
+        if fs::read(&cand)? == body {
+            return Ok(None);
+        }
+        n += 1;
+        let tag = if n == 1 {
+            "stray".to_string()
+        } else {
+            format!("stray{n}")
+        };
+        cand = dest.with_file_name(format!("{stem}.{tag}.md"));
+    }
+    Ok(Some(cand))
 }
 
 fn parse_month(s: &str) -> Result<(i32, u32)> {
@@ -171,6 +200,40 @@ mod tests {
             previous_month(NaiveDate::from_ymd_opt(2026, 6, 3).unwrap()),
             (2026, 5)
         );
+    }
+
+    #[test]
+    fn move_file_never_overwrites_an_archived_twin() {
+        let d = std::env::temp_dir().join(format!("notes-archive-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("a")).unwrap();
+        let dest = d.join("a/2026-06-24.md");
+        fs::write(&dest, "rich archived").unwrap();
+
+        let same = d.join("same.md");
+        fs::write(&same, "rich archived").unwrap();
+        move_file(&same, &dest).unwrap();
+        assert!(!same.exists());
+        assert!(!d.join("a/2026-06-24.stray.md").exists());
+
+        let other = d.join("other.md");
+        fs::write(&other, "sparse daily").unwrap();
+        move_file(&other, &dest).unwrap();
+        assert!(!other.exists());
+        assert_eq!(fs::read_to_string(&dest).unwrap(), "rich archived");
+        assert_eq!(
+            fs::read_to_string(d.join("a/2026-06-24.stray.md")).unwrap(),
+            "sparse daily"
+        );
+
+        let third = d.join("third.md");
+        fs::write(&third, "another").unwrap();
+        move_file(&third, &dest).unwrap();
+        assert_eq!(
+            fs::read_to_string(d.join("a/2026-06-24.stray2.md")).unwrap(),
+            "another"
+        );
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]

@@ -511,6 +511,42 @@ unit() {
   assert_not_called 'systemctl --user restart hub.service'
 }
 
+# deploy_check <crate> <exit> <last line> -> an executable deploy-check in the crate that logs its run
+# and prints the line, then exits <exit>.
+deploy_check() {
+  printf '#!/bin/sh\necho "deploy-check ran" >>"%s/calls.log"\necho "early line"\necho "%s"\nexit %s\n' \
+    "$NOTES_FIXTURE" "$3" "$2" >"$PUB/.local/src/$1/deploy-check"
+  chmod +x "$PUB/.local/src/$1/deploy-check"
+}
+
+@test "a restarted unit's crate deploy-check runs right after its restart: its last line is said, and a failure is logged" {
+  rust_tool agent-web agent-web 2000
+  unit agent-web active 1000
+  deploy_check agent-web 0 'agent-web deploy check: cold under 1000 ms'
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line '~: restarted agent-web.service on the new agent-web'
+  assert_line '~: agent-web deploy check: cold under 1000 ms'
+  assert_called 'deploy-check ran'
+  deploy_check agent-web 1 'agent-web deploy check: cold over 1000 ms: agents.example #infra 1834 ms'
+  unit agent-web active 1000
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --partial '~: agent-web deploy check failed (exit 1): agent-web deploy check: cold over 1000 ms: agents.example #infra 1834 ms; report in'
+  run cat "$XDG_CACHE_HOME/dotfiles-autopull/autopull.log"
+  assert_output --partial 'early line'
+}
+
+@test "negative control: a unit not restarted runs no deploy-check" {
+  rust_tool agent-web agent-web 500
+  unit agent-web active 1000
+  deploy_check agent-web 0 'agent-web deploy check: ran'
+  run "$PULL" --now "$PUB"
+  assert_success
+  refute_line --partial 'deploy check'
+  assert_not_called 'deploy-check ran'
+}
+
 @test "a current tool is not restarted, and one built by hand after its unit started is, though the checkout did not move" {
   rust_tool agent-web agent-web 500
   unit agent-web active 1000
@@ -563,7 +599,7 @@ unit() {
   assert_not_called "in $SANDBOX/elsewhere"
 }
 
-@test "a link the checkout tracks into a crate's build is built once, before the deploy that would prune the home link to it" {
+@test "a link the checkout tracks into a crate's build is built once, and deployed again after the build that resolves it" {
   # agent-queue's shape: stow serves ~/.local/bin/q -> the checkout's .local/bin/q, a tracked link
   # to ../src/fleet/target/release/q that dangles until the crate is built.
   mkdir -p "$PUB/.local/bin" "$PUB/.local/src/fleet" "$HOME/.local/bin"
@@ -580,7 +616,74 @@ unit() {
   assert_success
   assert_line '~: rebuilt q (cargo build --release)'
   run grep -E '^(cargo|deploy)' "$NOTES_FIXTURE/calls.log"
-  assert_output "$(printf '%s\n' "cargo build --release --quiet in $PUB/.local/src/fleet" 'deploy with q resolves')"
+  assert_output "$(printf '%s\n' 'deploy with q dangles' "cargo build --release --quiet in $PUB/.local/src/fleet" 'deploy with q resolves')"
+}
+
+@test "a pulled file is linked before the builds run, and a pass whose builds change nothing deploys once (ar-6981)" {
+  rust_tool agent-web agent-web 500
+  printf '#!/bin/sh\necho deploy >>"$NOTES_FIXTURE/calls.log"\necho "  linked    ~/.local/bin/new-tool -> ~/.dotfiles/.local/bin/new-tool"\n' >"$SANDBOX/deploy-stub"
+  chmod +x "$SANDBOX/deploy-stub"
+  export DOTFILES_DEPLOY="$SANDBOX/deploy-stub"
+  merge pub v2
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --index 1 '~: linked 1 missing file(s) into $HOME (dotfiles-deploy --apply --missing)'
+  run grep -E '^(cargo|deploy)' "$NOTES_FIXTURE/calls.log"
+  assert_output "$(printf '%s\n' deploy "cargo build --release --quiet in $PUB/.local/src/agent-web")"
+}
+
+@test "a failed crate build keeps the home link into the checkout's crate link, which runs once the crate is built (ar-8362)" {
+  export DOTFILES_DEPLOY="$REPO_ROOT/.local/bin/dotfiles-deploy"
+  rm -rf "$PRIV" # both fixtures track f; one repo keeps the manifest free of dual ownership
+  # agent-queue's shape, pulled before its crate was ever built: ~/.local/bin/q -> the checkout's
+  # .local/bin/q -> ../src/fleet/target/release/q, which dangles until the build.
+  local up="$SANDBOX/pub-up"
+  mkdir -p "$up/.local/bin" "$up/.local/src/fleet" "$HOME/.local/bin"
+  : >"$up/.local/src/fleet/Cargo.toml"
+  printf 'tool\n' >"$up/.local/bin/other"
+  ln -s ../src/fleet/target/release/q "$up/.local/bin/q"
+  git -C "$up" add .local && git -C "$up" commit -qm 'q front' && git -C "$up" push -q origin HEAD:main
+  ln -s ../../.dotfiles/.local/bin/q "$HOME/.local/bin/q"
+  cat >"$SANDBOX/bin/cargo" <<'STUB'
+#!/bin/sh
+[ -e "$SANDBOX/cargo.fail" ] && { echo 'error: stub'; exit 101; }
+mkdir -p target/release && printf '#!/bin/sh\necho q runs\n' >target/release/q && chmod +x target/release/q
+STUB
+  chmod +x "$SANDBOX/bin/cargo"
+  export SANDBOX
+  touch "$SANDBOX/cargo.fail"
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --partial '~: cargo build of q failed (exit 101)'
+  refute_output --partial 'pruned'
+  [ -L "$HOME/.local/bin/q" ] || fail 'the failed build lost the home link'
+  # Any later build (the next pass, the installer, one by hand) puts q back on PATH with no deploy.
+  rm "$SANDBOX/cargo.fail"
+  (cd "$PUB/.local/src/fleet" && cargo build --release)
+  run "$HOME/.local/bin/q"
+  assert_success
+  assert_output 'q runs'
+}
+
+@test "a crate link a pull added is linked into \$HOME in the pass whose build resolves it" {
+  export DOTFILES_DEPLOY="$REPO_ROOT/.local/bin/dotfiles-deploy"
+  rm -rf "$PRIV"
+  local up="$SANDBOX/pub-up"
+  mkdir -p "$up/.local/bin" "$up/.local/src/fleet"
+  : >"$up/.local/src/fleet/Cargo.toml"
+  ln -s ../src/fleet/target/release/q "$up/.local/bin/q"
+  git -C "$up" add .local && git -C "$up" commit -qm 'q front' && git -C "$up" push -q origin HEAD:main
+  cat >"$SANDBOX/bin/cargo" <<'STUB'
+#!/bin/sh
+mkdir -p target/release && printf '#!/bin/sh\necho q runs\n' >target/release/q && chmod +x target/release/q
+STUB
+  chmod +x "$SANDBOX/bin/cargo"
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line '~: rebuilt q (cargo build --release)'
+  run "$HOME/.local/bin/q"
+  assert_success
+  assert_output 'q runs'
 }
 
 @test "a failed build still restarts a unit older than the binary on disk, and an empty budget builds nothing" {

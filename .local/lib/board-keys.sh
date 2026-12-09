@@ -26,8 +26,9 @@
 #                   read a red's watch through it;
 #                   fleet-bench's routes.rs reads WATCH_KEY_ERE from here, group 2 else 3, as it does.
 #
-# Readers: fleet-bench; and fleet-dispatch, whose skip exits leave a keyed row's lane to
-# fleet-triage triage's route (ar-6265). A new key shape in fleet-bench is added here;
+# Readers: fleet-bench; fleet-dispatch, whose skip exits leave a keyed row's lane to
+# fleet-triage triage's route (ar-6265); and agentctl-inbox-triage, which files a keyed line as
+# written so the model never retitles its key (ar-8344). A new key shape in fleet-bench is added here;
 # tests/unit/fleet_bench/fleet_bench_triage_rows.bats checks each shape's key. The ERE is POSIX for bash =~ and also valid
 # for jq's test().
 #
