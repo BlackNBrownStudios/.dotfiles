@@ -400,8 +400,8 @@ FAMILY_JQ='def family_items: [.[] | select(((" " + (.tags // "") + " ") | contai
 
 # cause_backs <items> <cause> <trip> [family prefix] -> the closes its red came back after: the family's items
 # that closed ok in the last TRIAGE_FIX_DAYS and finished before <trip>, oldest first, one `<slug> TAB <pr or ->
-# TAB <finished>` line each, a merged fix by its PR and one that closed with no merge (the red cleared on its own)
-# by `-`. A PR several items record (one landing closing them all) is one fix, at its oldest. `triage --backs`
+# TAB <finished>` line each, a merged fix by its PR and one that closed with no merge (the red cleared on its own, or a fix
+# with no PR such as an ansible apply) by `-`. A PR several items record (one landing closing them all) is one fix, at its oldest. `triage --backs`
 # prints them for a cause item's brief (fleet-dispatch cause_line), and triage_promote reads TRIAGE_CAUSE_BACKS
 # of them as a loop. Counted over the window, not the trip, since each trip starts its tries again (watch_trip):
 # a watch whose fixes kept merging and not holding got a fresh item every trip (fleet-liveness 12 and
