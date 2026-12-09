@@ -4,11 +4,18 @@
 //! reading a reply) until the verbs that call them are ported (cli).
 
 pub mod cli;
+pub mod delay;
 pub mod drop;
+pub mod due;
+pub mod judge;
+pub mod learn;
 pub mod list;
+pub mod ops;
 pub mod reply;
+pub mod route;
 pub mod set;
 pub mod state;
+pub mod sys;
 
 use std::io;
 
