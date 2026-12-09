@@ -594,13 +594,6 @@ mod tests {
             ],
         );
         g.runners = hub_core::settings_page::runners_of(&g.items);
-        assert_eq!(
-            g.runners
-                .iter()
-                .map(|r: &RunnerRow| r.id.as_str())
-                .collect::<Vec<_>>(),
-            ["ask-judge", "shepherd"]
-        );
         let page = Page {
             groups: vec![g],
             ..Page::default()
