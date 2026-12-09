@@ -144,6 +144,15 @@ pub fn next_fix<'a>(n: &'a Night, fixes: &Fixes) -> Option<(&'static str, &'a Fi
     })
 }
 
+/// An area's WHAT cell: its line, its details after it.
+fn area_what(a: &briefing::Area) -> String {
+    if a.details.is_empty() {
+        return a.line.text().to_string();
+    }
+    let all: Vec<&str> = a.details.iter().map(|d| d.text()).collect();
+    format!("{} ({})", a.line, all.join("; "))
+}
+
 /// SINCE LAST NIGHT: the areas that are not ok, the ok ones in one dim line (dashboards rule 4).
 fn night_section(out: &mut Vec<Line<'static>>, v: &NightView, p: Palette, w: usize) {
     let Some(n) = v.night else {
@@ -191,13 +200,7 @@ fn night_section(out: &mut Vec<Line<'static>>, v: &NightView, p: Palette, w: usi
                         _ if next == Some(a.name) => "F queue a fix".into(),
                         _ => cell("queue a fix", p.dim()),
                     };
-                    let what = if a.details.is_empty() {
-                        a.line.text().to_string()
-                    } else {
-                        let all: Vec<&str> = a.details.iter().map(|d| d.text()).collect();
-                        format!("{} ({})", a.line, all.join("; "))
-                    };
-                    vec![a.name.into(), level, what.into(), fix]
+                    vec![a.name.into(), level, area_what(a).into(), fix]
                 })
                 .collect(),
             keep: vec![0, 2, 1, 3],
