@@ -669,7 +669,7 @@ YAML
   assert_output ''
 }
 
-@test "fleet_ci_only_hosts: each ci_hosts member that sets no agent_cpus, and nothing when the inventory does not read" {
+@test "fleet_ci_only_hosts: each ci_hosts member that sets no agent_cpus and is no fleet worker, and nothing when the inventory does not read" {
   cat >> "$FLEET_INVENTORY" <<'YAML'
     ci_hosts:
       hosts:
@@ -677,6 +677,7 @@ YAML
           book_cpus: 2-15,18-31
         state:
           agent_cpus: 2-11,18-27
+        razer-laptop: {}
 YAML
   run fleet_ci_only_hosts
   assert_success

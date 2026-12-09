@@ -224,13 +224,15 @@ fleet_cap_hosts() {
 }
 
 # fleet_ci_only_hosts -> the name of each inventory host in FLEET_CI_HOSTS_GROUP (home-config's
-# ci_hosts: CI books every thread but its OS cores) that sets no agent_cpus, one a line: a host
-# that runs CI and no agent work. Nothing when the inventory does not read.
+# ci_hosts: CI books every thread but its OS cores) that sets no agent_cpus and is no fleet worker,
+# one a line: a host that runs CI and no agent work. Nothing when the inventory does not read.
 : "${FLEET_CI_HOSTS_GROUP:=ci_hosts}"
 fleet_ci_only_hosts() {
-  local inv
+  local inv workers
   inv=$(fleet_inventory_text) || return 0
-  FLEET_HOSTS_GROUP=$FLEET_CI_HOSTS_GROUP _fh_parse "$inv" | jq -r 'select(.agent_cpus == "") | .name'
+  workers=$(_fh_parse "$inv" | jq -sc 'map(.name)') || return 0
+  FLEET_HOSTS_GROUP=$FLEET_CI_HOSTS_GROUP _fh_parse "$inv" \
+    | jq -r --slurpfile w <(printf '%s\n' "$workers") 'select(.agent_cpus == "" and (.name | IN($w[0][]) | not)) | .name'
 }
 
 # fleet_tools_host -> the machine that holds the tools lease: nothing for this machine, else the other

@@ -475,7 +475,8 @@ busy_line() {
       if (!n) { print "fleet: busy share unreadable (Prometheus did not answer)"; exit 0 }
       note = left ? sprintf(", %d CI-only left out", left) : ""
       if (hosts) { printf "fleet: OVER %s%% busy: %s (%s; of %d hosts%s)\n", max, hosts, nums, n, note; exit 1 }
-      printf "fleet: no host over %s%% busy (%d hosts%s; busiest %s)\n", max, n, note, (top ? top : "none judged") }'
+      if (!m) { printf "fleet: no host over %s%% busy (%d hosts, all CI-only, none judged)\n", max, n; exit 0 }
+      printf "fleet: no host over %s%% busy (%d hosts%s; busiest %s)\n", max, n, note, top }'
 }
 
 # The units the agent-host-budget role pins, as "<unit> <EffectiveCPUs>" lines: run here or on a

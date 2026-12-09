@@ -1062,7 +1062,7 @@ gate_ledger() {
   assert_output 'fleet: OVER 90% busy: workstation (workstation 96%; of 2 hosts, 1 CI-only left out)'
   run busy_line ms-a2 <<<$'ms-a2 0.97'
   assert_success
-  assert_output 'fleet: no host over 90% busy (1 hosts, 1 CI-only left out; busiest none judged)'
+  assert_output 'fleet: no host over 90% busy (1 hosts, all CI-only, none judged)'
 }
 
 @test "busy_line: Prometheus not answering is said, and fails nothing" {
