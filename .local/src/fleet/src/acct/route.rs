@@ -16,7 +16,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// A sources-file number: rpm, run_rpm, run_usd, and a route's max_budget (the entry's `NUM_RE`).
+/// A plain decimal number, the same pattern as the entry's `NUM_RE`; here it gates a route's max_budget.
 const NUM_RE: &str = r"^[0-9]*\.?[0-9]+$";
 
 /// The host that reads source `name`, when its row's `host=` names hosts other than `me`: the
@@ -122,13 +122,19 @@ pub fn classify(body: &str, model: &str, info: Option<&Value>) -> Option<Refusal
     plain(String::new())
 }
 
+/// The count and its unit's seconds in a word like "5d"; None for anything else. The unit is the
+/// last char, so a multibyte one splits on its boundary.
+fn count_unit(t: &str) -> Option<(i64, i64)> {
+    let (n, u) = t.split_at(t.len() - t.chars().last()?.len_utf8());
+    digits(n).zip(unit_secs(u))
+}
+
 /// The seconds a reset like "13d 5h" is away, one smallest unit past it since the minutes are
 /// dropped; 0 for a word that is not a count and a unit (w d h m s).
 pub fn reset_hold(reset: &str) -> i64 {
     let (mut held, mut last) = (0i64, 0i64);
     for t in reset.split([' ', '\t', '\n']).filter(|t| !t.is_empty()) {
-        let (n, u) = t.split_at(t.len() - t.chars().last().map_or(0, char::len_utf8));
-        match digits(n).zip(unit_secs(u)) {
+        match count_unit(t) {
             Some((n, unit)) => {
                 last = unit;
                 held = held.saturating_add(n.saturating_mul(unit));
@@ -550,8 +556,8 @@ impl Probe {
         if !Ere::new(NUM_RE).is_match(&max) {
             return None;
         }
-        let (n, u) = dur.split_at(dur.len().checked_sub(1)?);
-        let secs = digits(n)?.checked_mul(unit_secs(u)?)?;
+        let (n, unit) = count_unit(&dur)?;
+        let secs = n.checked_mul(unit)?;
         let run: f64 = run_usd
             .parse()
             .ok()
@@ -877,6 +883,14 @@ mod tests {
             None,
             "no fleet-hosts.sh"
         );
+    }
+
+    #[test]
+    fn count_unit_takes_one_ascii_unit() {
+        assert_eq!(count_unit("5d"), Some((5, 86400)));
+        assert_eq!(count_unit("5\u{e9}"), None);
+        assert_eq!(count_unit("d"), None);
+        assert_eq!(count_unit(""), None);
     }
 
     #[test]
