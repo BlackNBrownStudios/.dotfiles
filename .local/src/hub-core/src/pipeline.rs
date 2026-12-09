@@ -55,25 +55,6 @@ pub struct GateWait {
     pub wait_p90_min: Option<f64>,
 }
 
-/// One board's intake today: the new agent rows its cap admitted and the ones it refused.
-#[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
-pub struct CapRow {
-    pub project: String,
-    pub admitted: u64,
-    pub refused: u64,
-}
-
-/// Today's intake cap counts (`notes ingest cap`, read by fleet-bench), every board the cap touched,
-/// the most refused first.
-#[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
-pub struct CapToday {
-    /// The local day the counts are for, `YYYY-MM-DD`.
-    pub date: String,
-    pub admitted: u64,
-    pub refused: u64,
-    pub rows: Vec<CapRow>,
-}
-
 /// One board's promotions over 24h.
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
 pub struct BoardCount {
@@ -156,9 +137,6 @@ pub struct Step {
     /// The dispatch stage's gates, the most held first; None when the chain event log could not be read.
     #[serde(default)]
     pub gates: Option<Vec<GateWait>>,
-    /// The intake stage's cap counts today; None when `notes ingest cap` could not be read.
-    #[serde(default)]
-    pub cap_today: Option<CapToday>,
     /// The promote stage's 24h counts; None when the chain event log could not be read.
     #[serde(default)]
     pub promote_24h: Option<PromoteDay>,
@@ -317,8 +295,7 @@ pub(crate) mod tests {
                 let key = if is_stage(step) { "stage" } else { "step" };
                 serde_json::json!({key: step, "wip": wip, "age_p90_min": p90,
                     "bound": p90 / ratio, "ratio": ratio, "score": ratio, "verdict": verdict,
-                    "problems_n": null, "gates": [],
-                    "cap_today": {"date": "", "admitted": 0, "refused": 0, "rows": []}})
+                    "problems_n": null, "gates": []})
             })
             .partition(|r| r.get("stage").is_some());
         let dur = |m: f64| agent_core::fmt::dur_min(Some(m.round() as i64));

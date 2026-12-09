@@ -75,6 +75,9 @@ pub const COSTS_REFRESH: Duration = Duration::from_secs(300);
 /// The Trader card's Prometheus read: the paper league marks every few minutes and the broker read
 /// runs hourly, so the tick re-reads it this often while a card page is shown, as agent-web keeps it.
 pub const TRADER_REFRESH: Duration = Duration::from_secs(300);
+/// Shepherd's pass card runs `fleet-shepherd stats` (most of a second) at most this often; its
+/// ledger, a file, is read on every refresh. agent-web keeps the same stats as long (`STATS_SECS`).
+pub const SHEPHERD_STATS_REFRESH: Duration = Duration::from_secs(30);
 /// A Coverage read probes every product's URLs and VictoriaMetrics, and a department's row moves
 /// in days, so showing it again re-reads it only this often; `r` still reads it at once.
 pub const COVERAGE_REFRESH: Duration = Duration::from_secs(300);
@@ -428,13 +431,6 @@ pub type PassCard = Result<hub_core::shepherd::Card, String>;
 /// One shepherd read: the ledger and the pass card.
 pub type ShepherdRead = (boards::Due, Option<PassCard>);
 
-/// The ledger is a file; the pass card is `fleet-shepherd stats`. Blocking, so a caller on the
-/// draw thread (`--once` aside) reads it in a thread.
-fn shepherd_read(dir: &Path) -> ShepherdRead {
-    let pass = hub_core::shepherd::read(&actions::System).map(|v| hub_core::shepherd::Card::of(&v));
-    (boards::due(dir), Some(pass))
-}
-
 pub enum Msg {
     Input(Event),
     Tick,
@@ -601,8 +597,8 @@ pub struct Polls {
     pub trader: Polled<Vec<hub_core::money::Source>>,
 }
 
-/// A tab's read when no file feeds it: the last result, the read in flight and when it finished,
-/// for the tick's refresh (`Polled::due`).
+/// A read no file feeds (a tab's, Shepherd's pass card): the last result, the read in flight and
+/// when it finished, for the tick's refresh (`Polled::due`).
 pub struct Polled<T> {
     pub data: Option<T>,
     read: Read,
@@ -709,8 +705,8 @@ pub struct App {
     /// Shepherd's read of `fleet-shepherd`'s ledger; None until the first.
     pub shepherd: Option<boards::Due>,
     /// The pass card beside it: `fleet-shepherd stats` worded by `hub_core::shepherd::Card`, or why
-    /// there is none. None until the first read.
-    pub shepherd_pass: Option<PassCard>,
+    /// there is none, and the read of both (`shepherd.rs`). No data until the first read.
+    pub shepherd_pass: Polled<PassCard>,
     /// The runner whose page is open (Enter on a Runners row, or `hub tab 'fleet <runner>'`);
     /// None is the Runners table.
     pub fleet_page: Option<String>,
@@ -836,7 +832,6 @@ pub struct App {
     work_read: Read,
     fleet_read: Read,
     fleet_runner_read: Read,
-    shepherd_read: Read,
     infra_page_read: Read,
     pipeline_read: Read,
     focus_read: Read,
@@ -870,6 +865,7 @@ mod handle;
 mod keys;
 
 mod draw;
+mod shepherd;
 mod trader;
 
 /// The inner tab shown on the tabs whose Left and Right only step it (`App::inner_key`).
@@ -941,7 +937,7 @@ impl App {
             fleet_follow: false,
             sessions_inner: hub_core::layout::inner_tab(sessions_tab(), None).map_or("", |i| i.id),
             shepherd: None,
-            shepherd_pass: None,
+            shepherd_pass: Polled::default(),
             fleet_page: None,
             fleet_runner: None,
             infra_page: None,
@@ -1013,7 +1009,6 @@ impl App {
             work_read: Read::default(),
             fleet_read: Read::default(),
             fleet_runner_read: Read::default(),
-            shepherd_read: Read::default(),
             infra_page_read: Read::default(),
             pipeline_read: Read::default(),
             focus_read: Read::default(),

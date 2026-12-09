@@ -41,6 +41,14 @@ impl Call {
             .map(|(_, v)| v.as_str())
     }
 
+    /// Refuse the first flag `allowed` does not take.
+    pub fn refuse_unless(&self, allowed: impl Fn(&str) -> bool) -> Result<(), String> {
+        match self.flags.iter().find(|(k, _)| !allowed(k)) {
+            Some((k, _)) => Err(format!("{}: no flag {k}", self.op)),
+            None => Ok(()),
+        }
+    }
+
     pub fn word(&self, i: usize, what: &str) -> Result<&str, String> {
         self.words
             .get(i)

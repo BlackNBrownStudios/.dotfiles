@@ -8,7 +8,8 @@
 day it outgrows the cap (inbox-triage, twice: #4803, #4855). Data-sized JSON goes to jq on stdin or
 by `--slurpfile name <(printf '%s\\n' "$v")` / `--rawfile`. `--argjson` stays for a value that
 cannot grow past the cap, and a site that takes a variable says so with a `# bounded: <why>` comment
-on its line or the comment line right above.
+on its line or the comment line right above it (above the command's first line when a backslash
+continues the command, where a comment between its lines would end it).
 
 A site is `--argjson <name> <value>` whose value expands something: a `$` outside single quotes (a
 variable, `"$(cmd)"`). A literal (`--argjson n 5`, `--argjson o '{"a":1}'`) is out of scope, and so
@@ -72,7 +73,10 @@ def sites(lines):
             text = line.rstrip()[:-1] + " " + lines[i + 1].strip()
         if not any(expands(text, m.end()) for m in ARGJSON.finditer(text)):
             continue
-        above = lines[i - 1] if i else ""
+        first = i
+        while first and lines[first - 1].rstrip().endswith("\\"):
+            first -= 1
+        above = lines[first - 1] if first else ""
         if MARKER.search(text) or (above.lstrip().startswith("#") and MARKER.search(above)):
             continue
         yield i + 1, line.strip()
