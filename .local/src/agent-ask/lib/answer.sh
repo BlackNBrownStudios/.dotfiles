@@ -19,18 +19,51 @@ close_ask() {
   echo "$to $id" >&2
 }
 
-# drop_routed_hold <file>: the routed ask was cancelled, so nobody will do the action and its own hold
-# `human-<id>` (one it joined is another ask's) ends: left standing it had nothing to release it, and
-# hold-age paged 18 such holds on 2026-12-08 (ar-8410). The ask is marked `routed_cancelled:` first, so the
-# release answers nothing `done` and runs no resume (cmd_released). Each open row gated `#hold/<hold>` moves
-# to `#ask/<id>`, the cancelled ask, which no release clears, so the work never starts as if the action
-# were done; fleet-dispatch never poses a routed ask again (settle_answered_gates). A board that cannot be
-# read, or a row that cannot be moved, keeps the hold and says so.
+# drop_routed_hold <file>: the routed ask was cancelled, so nobody will do the action for it. Its own hold
+# `human-<id>` ends: left standing it had nothing to release it, and hold-age paged 18 such holds on
+# 2026-12-08 (ar-8410). Unless the hold is already free (the human did the action), the ask is marked
+# `routed_cancelled:` first, so no release answers it `done` or runs its resume (cmd_released), and
+# fleet-dispatch never poses it again (settle_routed_gate). The hold
+# stays, saying so, while something else waits on it: sessions on the ask's blocker (they wait on
+# `agent-hold check`), a later ask that joined it, or a hold that cannot be read. An ask that joined
+# another's hold leaves that hold alone, but a cancel of the last one releases a hold its own ask's cancel
+# kept. Release itself: release_routed_hold.
 drop_routed_hold() {
-  local f="$1" id hold board prof p lane rid lf
+  local f="$1" id hold rc=0 why="" g
   id="$(field "$f" id)"; hold="$(field "$f" routed_hold)"
-  [ "$hold" = "human-$id" ] && hold_stands "$hold" || return 0
+  # shellcheck disable=SC2086 # a word list
+  $AGENT_ASK_HOLD_CMD check --no-caller "$hold" >/dev/null 2>&1 || rc=$?
+  [ "$rc" != 0 ] || return 0
   fm_set "$f" routed_cancelled "$(now_iso)"
+  if [ "$hold" != "human-$id" ]; then
+    g="$(ask_file "${hold#human-}")"
+    [ -n "$g" ] && [ -n "$(field "$g" routed_cancelled)" ] && drop_routed_hold "$g"
+    return 0
+  fi
+  case "$rc" in
+    1) [ -z "$(field "$f" blocker)" ] || why="the sessions stopped on blocker $(field "$f" blocker) wait on it"
+       [ -n "$why" ] || why="$(hold_joiners "$hold" "$id")" ;;
+    *) why="it could not be read" ;;
+  esac
+  [ -z "$why" ] || { echo "agent-ask: $id cancelled, but hold $hold stays: $why; agent-hold release $hold once nothing waits on it" >&2; return 0; }
+  release_routed_hold "$id" "$hold"
+}
+
+# hold_joiners <hold> <id>: the other asks routed onto <hold> (open_action_hold) and not cancelled
+# since, as one line naming them, or nothing.
+hold_joiners() {
+  local g out=""
+  while IFS= read -r g; do
+    [ "$(field "$g" id)" = "$2" ] || [ -n "$(field "$g" routed_cancelled)" ] || out+=" $(field "$g" id)"
+  done < <(ask_files --all | xargs -r -d '\n' grep -lx "routed_hold: $1" 2>/dev/null)
+  [ -z "$out" ] || echo "ask(s)${out} joined it and still wait on the action"
+}
+
+# release_routed_hold <id> <hold>: each open row gated `#hold/<hold>` moves to `#ask/<id>`, the cancelled
+# ask, which no release clears, so the work never starts as if the action were done; then the hold is
+# released. A board that cannot be read, or a row that cannot be moved, keeps the hold and says so.
+release_routed_hold() {
+  local id="$1" hold="$2" board prof p lane rid lf
   board="$(notes board --json 2>/dev/null)"
   if [ -z "$board" ] || ! jq -e '.rows | type == "array"' >/dev/null 2>&1 <<<"$board"; then
     echo "agent-ask: $id cancelled, but the board could not be read to move the rows waiting on $hold, so it stays: agent-hold release $hold once they are moved" >&2

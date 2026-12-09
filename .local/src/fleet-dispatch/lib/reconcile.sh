@@ -575,29 +575,30 @@ drop_cancelled_row() {
 # settle_routed_gate <profile> <project> <row id> <gate> <ask id> <ask> <closed reason> <row tags> -- a
 # row gated on an ask agent-ask routed to the human's sheet (route_physical: a sheet row plus a hold, the ask closed
 # with `routed_hold:`). That ask is never posed again: a post files a second hold and row for the same act, and with
-# the hold gone a new one each time (18 orphan holds from hc-1712 and hc-1713, 2026-12-08, ar-8410). Its gate follows
-# what the hold says. Cancelled after it was routed (agent-ask marks `routed_cancelled:`, or a later cancel's reason
-# replaced "routed at ..."), the act is off: the row keeps its dead gate for starved, dropped only when the human's
-# dated words say close (cancel_closes_row); a joined hold still standing is another ask's, so the row waits on it. Not
-# cancelled since: a standing hold gates the row (#hold/<hold>), and a hold gone means the human did the act, so the
-# dead gate comes off. A hold agent-hold cannot read leaves the row for the next pass. Returns 1, doing nothing, for an
-# ask never routed, which the caller settles as any cancel.
+# the hold gone a new one each time (18 orphan holds from hc-1712 and hc-1713, 2026-12-08, ar-8410). Cancelled after
+# it was routed (agent-ask marks `routed_cancelled:`, or a later cancel's reason replaced "routed at ..."), the act is
+# off whatever its hold says, own or joined: the row keeps its dead gate for starved, dropped only when the human's
+# dated words say close (cancel_closes_row). Otherwise its gate follows the hold: a standing hold gates the row
+# (#hold/<hold>), and a hold gone means the human did the act, so the dead gate comes off. A hold agent-hold cannot
+# read leaves the row for the next pass. Returns 1, doing nothing, for an ask never routed, which the caller settles
+# as any cancel.
 settle_routed_gate() {
-  local prof=$1 p=$2 id=$3 g=$4 aid=$5 ask=$6 rsn=$7 t=$8 rh off='' rc=0
+  local prof=$1 p=$2 id=$3 g=$4 aid=$5 ask=$6 rsn=$7 t=$8 rh rc=0
   rh=$(sed -n '/^routed_hold: */{s///p;q;}' <<<"$ask")
   [ -n "$rh" ] || return 1
   if [ -n "$(sed -n '/^routed_cancelled: */{s///p;q;}' <<<"$ask")" ] ||
-    [[ $(sed -n '/^closed_reason: */{s///p;q;}' <<<"$ask") != "routed at "* ]]; then off=1; fi
+    [[ $(sed -n '/^closed_reason: */{s///p;q;}' <<<"$ask") != "routed at "* ]]; then
+    cancelled_by_human "$rsn" && cancel_closes_row "$rsn" "$t" "$g" && drop_cancelled_row "$prof" "$p" "$id" "$g" "$aid" "$rsn"
+    return 0
+  fi
   agent-hold check --no-caller "$rh" </dev/null >/dev/null 2>&1 || rc=$?
   case "$rc" in 0|1) ;; *) say "settle_answered_gates: hold $rh of routed ask $aid could not be read ($p row $id)"; return 0 ;; esac
-  if [ "$rc" = 1 ] && { [ -z "$off" ] || [ "$rh" != "human-$aid" ]; }; then
+  if [ "$rc" = 1 ]; then
     if np "$prof" ptask "$p" --agent tag --add "hold/$rh" --remove "$g" "$id" </dev/null >/dev/null 2>&1; then
       logline "moved $p row $id from #$g to #hold/$rh: ask $aid was routed to the human's sheet as that hold"
     else
       say "settle_answered_gates: could not retag $p row $id from #$g to #hold/$rh"
     fi
-  elif [ -n "$off" ]; then
-    cancelled_by_human "$rsn" && cancel_closes_row "$rsn" "$t" "$g" && drop_cancelled_row "$prof" "$p" "$id" "$g" "$aid" "$rsn"
   elif np "$prof" ptask "$p" --agent tag --remove "$g" "$id" </dev/null >/dev/null 2>&1; then
     logline "took #$g off $p row $id: ask $aid was routed as hold $rh, which the human released"
   else
