@@ -417,12 +417,9 @@ claude-acct	spend_24h	.local/src/claude-acct/lib/usage.sh
 claude-acct	session_rate	.local/src/claude-acct/lib/usage.sh
 claude-acct	usage_json	.local/src/claude-acct/lib/usage.sh
 claude-acct	all_json	.local/src/claude-acct/lib/usage.sh
-claude-acct	day_time	.local/src/claude-acct/lib/usage.sh
 claude-acct	cmd_cost	.local/src/claude-acct/lib/report.sh
 claude-acct	cmd_status	.local/src/claude-acct/lib/report.sh
-claude-acct	on_pace_word	.local/src/claude-acct/lib/report.sh
 claude-acct	allowance_text	.local/src/claude-acct/lib/report.sh
-claude-acct	fleet_line	.local/src/claude-acct/lib/report.sh
 claude-acct	cmd_textfile	.local/src/claude-acct/lib/report.sh
 claude-acct	cmd_gateway	.local/src/claude-acct/lib/report.sh
 claude-acct	room_source	.local/src/claude-acct/lib/report.sh
@@ -1219,8 +1216,8 @@ fleet-bench	chain_plans	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	chain_routes	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	chain_queue	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	chain_pipeline	.local/src/fleet-bench/lib/chain.sh
-fleet-bench	ingest_flow	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	pipeline_json	.local/src/fleet-bench/lib/chain.sh
+fleet-bench	pipeline_src	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	pipeline_check	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	cmd_pipeline	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	chain_json	.local/src/fleet-bench/lib/chain.sh
