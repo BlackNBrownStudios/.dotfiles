@@ -487,6 +487,24 @@ test("Flow's dispatch panel draws the dispatch, class mix and row kind groups as
   assert.doesNotMatch(fleet, /dispatch\.LOW_WATER|kinds\.fix\.enabled|id="sec-settings-dispatch"/, "Settings draws no dispatch group");
 });
 
+test("the KPI bars draw on Settings' Bars and not on Fleet, and the old KPI link opens Bars", () => {
+  const p = page([item()], {
+    groups: [
+      { id: "capacity", inner: "fleet", title: { role: "title", text: "Capacity" }, items: [item()] },
+      { id: "kpi", inner: "bars", title: { role: "title", text: "KPI bars" }, items: [item({ key: "kpi.judge_precision_min", label: "Judge precision", value_text: "90" })] },
+    ],
+  });
+  const fleet = show(p);
+  assert.match(fleet, /id="sec-settings-capacity">Capacity <span class="n">1</);
+  assert.doesNotMatch(fleet, /kpi\.judge_precision_min|sec-settings-kpi/, "Fleet draws no bar");
+  const bars = show(p, "bars");
+  assert.match(bars, /<div data-in="bars"/);
+  assert.match(bars, /id="sec-settings-kpi">KPI bars <span class="n">1</);
+  assert.match(bars, /<tr class="setrow" data-key="kpi\.judge_precision_min">/);
+  assert.doesNotMatch(bars, /pace\.PACE_SLACK_PCT/, "Bars draws only the bars");
+  assert.deepEqual([...run(`MOVED["settings/settings-kpi"]`)], ["settings", "bars"]);
+});
+
 test("every old Settings link to dispatch's controls opens Flow's dispatch panel", () => {
   for (const old of ["settings-projects", "set-projects", "projects", "settings-dispatch", "settings-classes", "settings-kinds"]) {
     assert.deepEqual([...run(`MOVED["settings/${old}"]`)], ["flow", "controls"], old);
@@ -514,9 +532,9 @@ const showLive = (l, arg = "switches") => {
 const lclick = (lk, la = "", yes = false) => click({ lk, la, ...(yes ? { yes: "" } : {}) });
 const posted = () => asked.filter(([u, b]) => b !== undefined);
 
-test("the strip has the three inner tabs, neither Intake nor Projects, and Switches and Watches each draw in their own group", () => {
+test("the strip has the four inner tabs, neither Intake nor Projects, and Switches and Watches each draw in their own group", () => {
   const h = showLive(live());
-  assert.deepEqual([...h.matchAll(/data-itab="(\w+)"/g)].map((m) => m[1]), ["fleet", "switches", "watches"]);
+  assert.deepEqual([...h.matchAll(/data-itab="(\w+)"/g)].map((m) => m[1]), ["fleet", "bars", "switches", "watches"]);
   assert.match(h, /<div data-in="switches"[^>]*><h2 class="sec" id="sec-settings-switches">Switches/);
   assert.doesNotMatch(h, /Fleet pause|agentctl pause/, "the runners hold is the stop, shown under Holds");
   assert.match(showLive(live(), "watches"), /<div data-in="watches"[^>]*><h2 class="sec" id="sec-settings-watches">Watches <span class="n">1<\/span>/);
