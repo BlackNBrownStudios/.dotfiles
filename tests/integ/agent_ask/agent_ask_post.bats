@@ -475,6 +475,18 @@ load 'common'
   id="$(SETTINGS_OVERRIDES="$(judge_off)" CLAUDE_CODE_SESSION_ID=sid-live "$AGENT_ASK" post --project demo --context "$ctx" 'plug in the drive?')"
   stays "$id"
   rm -f "$SANDBOX/bin/agent-panel"
+  # ar-8356: a panel that cannot be read does not show the asker gone, so the sweep leaves it too
+  printf '#!/usr/bin/env bash\nexit 3\n' > "$SANDBOX/bin/agent-panel"
+  chmod +x "$SANDBOX/bin/agent-panel"
+  id="$(SETTINGS_OVERRIDES="$(judge_off)" CLAUDE_CODE_SESSION_ID=sid-gone "$AGENT_ASK" post --project demo --context "$ctx" 'plug in the drive?')"
+  stays "$id"
+  # positive control: a panel that reads and lacks the asker routes it
+  printf '#!/usr/bin/env bash\necho "{\\"session_id\\":\\"sid-other\\"}"\n' > "$SANDBOX/bin/agent-panel"
+  id="$(SETTINGS_OVERRIDES="$(judge_off)" CLAUDE_CODE_SESSION_ID=sid-gone "$AGENT_ASK" post --project demo --context "$ctx" 'plug in the drive?')"
+  run "$AGENT_ASK" sweep demo
+  assert_line --regexp "^demo	$id	routed	"
+  rm -rf "$HOME/.agent/asks/demo" "$BATS_TEST_TMPDIR/hold.calls"
+  rm -f "$SANDBOX/bin/agent-panel"
   # a queue item waiting on the ask: answering it releases work, so it is not cancelled
   printf '#!/usr/bin/env bash\n[ "$1" = ask-holds ] && printf "item-1\\t%%s\\topt\\n" "$HELD_ASK"\nexit 0\n' > "$BATS_TEST_TMPDIR/aq-held"
   chmod +x "$BATS_TEST_TMPDIR/aq-held"

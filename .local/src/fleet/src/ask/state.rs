@@ -19,6 +19,10 @@ use std::path::Path;
 /// AGENT_ASK_DELIVERY_STALE says otherwise.
 const DELIVERY_STALE: i64 = 600; // mechanism: past any delivery's length, so only a dead run's claim is this old
 
+/// A delivery waiting this many seconds on a session the panel could not show ends failed, unless
+/// AGENT_ASK_UNSEEN_MAX says otherwise.
+const UNSEEN_MAX: i64 = 1800; // mechanism: a guard on a panel that never reads; past it the failed note shows the human
+
 /// The queue's one change signal: a post, answer or cancel refreshes the fleet state document (and
 /// the phone) within seconds, not at the next pass. The asks sit a directory down, where a watch on
 /// the root sees nothing. A store it cannot touch is no error: the next pass reads the change.
@@ -178,8 +182,9 @@ pub fn claim_delivery(file: &Path, now: i64, stale: i64) -> io::Result<Option<St
 }
 
 /// End the claim stamped `stamp` as `state` (`done` or `failed`) with `note`; `spent`: a beside
-/// answer's `delivery_answer` is cleared, since it went. It ends that claim only: an answer given
-/// meanwhile queued a new delivery, and that one stays (false). The boards are told either way.
+/// answer's `delivery_answer` is cleared, since it went. A wait it had (`defer_delivery`) is over. It
+/// ends that claim only: an answer given meanwhile queued a new delivery, and that one stays (false).
+/// The boards are told either way.
 pub fn finish_delivery(
     root: &Path,
     file: &Path,
@@ -205,11 +210,92 @@ pub fn finish_delivery(
         if spent {
             pairs.push(pair("delivery_answer", ""));
         }
+        if !ask.get("delivery_wait_since").is_empty() {
+            pairs.extend([pair("delivery_wait", ""), pair("delivery_wait_since", "")]);
+        }
         set::write(file, &pairs)?;
         Ok(true)
     });
     queue_changed(root);
     ended
+}
+
+/// AGENT_ASK_UNSEEN_MAX when it is a number, else [`UNSEEN_MAX`].
+pub fn unseen_max() -> i64 {
+    std::env::var("AGENT_ASK_UNSEEN_MAX")
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(UNSEEN_MAX)
+}
+
+/// What [`defer_delivery`] did with a claim.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Deferred {
+    /// The claim is no longer the ask's: nothing written.
+    Gone,
+    /// Back in the queue for the next pass, `delivery_wait` saying why.
+    Waits,
+    /// It waited `max` seconds, so it ended failed with this note.
+    Failed(String),
+}
+
+/// The claim stamped `stamp` acts on a session the panel could not show (`why`), so it goes back to
+/// `queued` for the next pass, `delivery_wait` saying why and `delivery_wait_since` when the wait
+/// began. One waiting `max` seconds ends `failed` instead, so a board shows it "not sent": a panel
+/// that never reads would otherwise hold the answer with nothing saying so. The boards are told,
+/// unless the wait is the same as the last pass's, which changes nothing a board shows.
+pub fn defer_delivery(
+    root: &Path,
+    file: &Path,
+    stamp: &str,
+    why: &str,
+    now: i64,
+    max: i64,
+) -> io::Result<Deferred> {
+    let (done, touched) = locked(file, false, || {
+        let ask = match read(file) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((Deferred::Gone, false)),
+            r => r?,
+        };
+        if ask.get("delivery") != "delivering" || ask.get("delivery_at") != stamp {
+            return Ok((Deferred::Gone, false));
+        }
+        let why = oneline(why);
+        let first = match ask.get("delivery_wait_since") {
+            "" => local_iso(now),
+            s => s.to_string(),
+        };
+        let at = iso_epoch(&first).unwrap_or(now);
+        if now - at >= max {
+            let note = format!("{why} since {first}, so the answer reached no session");
+            set::write(
+                file,
+                &[
+                    pair("delivery", "failed"),
+                    pair("delivery_at", &local_iso(now)),
+                    pair("delivery_note", &note),
+                    pair("delivery_wait", ""),
+                    pair("delivery_wait_since", ""),
+                ],
+            )?;
+            return Ok((Deferred::Failed(note), true));
+        }
+        let same = ask.get("delivery_wait") == why;
+        set::write(
+            file,
+            &[
+                pair("delivery", "queued"),
+                pair("delivery_at", &local_iso(now)),
+                pair("delivery_wait", &why),
+                pair("delivery_wait_since", &first),
+            ],
+        )?;
+        Ok((Deferred::Waits, !same))
+    })?;
+    if touched {
+        queue_changed(root);
+    }
+    Ok(done)
 }
 
 #[cfg(test)]
@@ -402,6 +488,75 @@ mod tests {
             !finish_delivery(&root, &f, &stamp, "done", "x", false, NOW).unwrap(),
             "ended already"
         );
+    }
+
+    #[test]
+    fn a_finish_ends_a_wait_it_had() {
+        let s = Scratch::new("state-finish-wait");
+        let (root, f) = ask(&s, "id: A1\ndelivery: queued\n");
+        let stamp = claim_delivery(&f, NOW, 600).unwrap().unwrap();
+        defer_delivery(&root, &f, &stamp, "unseen", NOW, 1800).unwrap();
+        let stamp = claim_delivery(&f, NOW + 60, 600).unwrap().unwrap();
+        assert!(finish_delivery(&root, &f, &stamp, "done", "went", false, NOW + 61).unwrap());
+        let t = text(&f);
+        assert!(
+            t.contains("delivery_wait: \n") && t.contains("delivery_wait_since: \n"),
+            "{t}"
+        );
+    }
+
+    #[test]
+    fn a_defer_queues_its_own_claim_again_and_fails_past_the_cap() {
+        let s = Scratch::new("state-defer");
+        let (root, f) = ask(&s, "id: A1\ndelivery: queued\n");
+        let stamp = claim_delivery(&f, NOW, 600).unwrap().unwrap();
+        assert_eq!(
+            defer_delivery(&root, &f, "other", "unseen", NOW, 1800).unwrap(),
+            Deferred::Gone
+        );
+        assert!(!marker(&root, ".changed"), "nothing written, nothing told");
+        assert_eq!(
+            defer_delivery(&root, &f, &stamp, "unseen", NOW, 1800).unwrap(),
+            Deferred::Waits
+        );
+        assert!(marker(&root, ".changed"));
+        let since = local_iso(NOW);
+        let t = text(&f);
+        assert!(
+            t.contains("delivery: queued\n") && t.contains("delivery_wait: unseen\n"),
+            "{t}"
+        );
+        assert!(
+            t.contains(&format!("delivery_wait_since: {since}\n")),
+            "{t}"
+        );
+
+        // The same wait again keeps its start and tells no board.
+        fs::remove_file(root.join(".changed")).unwrap();
+        let stamp = claim_delivery(&f, NOW + 60, 600).unwrap().unwrap();
+        assert_eq!(
+            defer_delivery(&root, &f, &stamp, "unseen", NOW + 60, 1800).unwrap(),
+            Deferred::Waits
+        );
+        assert!(!marker(&root, ".changed"));
+        assert!(text(&f).contains(&format!("delivery_wait_since: {since}\n")));
+
+        let stamp = claim_delivery(&f, NOW + 1800, 600).unwrap().unwrap();
+        let want = format!("unseen since {since}, so the answer reached no session");
+        assert_eq!(
+            defer_delivery(&root, &f, &stamp, "unseen", NOW + 1800, 1800).unwrap(),
+            Deferred::Failed(want.clone())
+        );
+        let t = text(&f);
+        assert!(
+            t.contains("delivery: failed\n") && t.contains(&format!("delivery_note: {want}\n")),
+            "{t}"
+        );
+        assert!(
+            t.contains("delivery_wait: \n") && t.contains("delivery_wait_since: \n"),
+            "{t}"
+        );
+        assert!(marker(&root, ".changed"));
     }
 
     #[test]

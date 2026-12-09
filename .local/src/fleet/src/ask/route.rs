@@ -502,11 +502,12 @@ pub fn reroute_action(env: &Env, file: &Path) -> bool {
     }
     // A live asker may be waiting on this ask (post --wait), and a sweep cannot hand it the hold name.
     for sid in env.sessions(&ask) {
-        match sys::probe("live_row \"$1\"", &[&sid]) {
-            sys::Probe::Yes(r) if !r.is_empty() => return false,
-            // A dead bridge cannot say the asker is gone: the ask stays.
-            sys::Probe::Failed => return false,
-            _ => {}
+        match sys::reads("live_row \"$1\"", &[&sid]) {
+            Ok(Some(r)) if !r.is_empty() => return false,
+            Ok(_) => {}
+            // A dead bridge, or a panel that could not be read (live_row status 2), cannot say the
+            // asker is gone: the ask stays until a read works.
+            Err(_) => return false,
         }
     }
     let q = env.queue();

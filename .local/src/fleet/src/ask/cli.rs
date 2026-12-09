@@ -13,6 +13,9 @@
 //!   is none to take (AGENT_ASK_DELIVERY_STALE: a claim's age in seconds that counts as dead).
 //! - `delivery-finish [--spent] FILE STAMP done|failed NOTE`: end the claim STAMP made, if it is
 //!   still the ask's; `--spent` clears a beside answer's `delivery_answer`.
+//! - `delivery-defer FILE STAMP WHY`: give the claim STAMP made back to `queued` because a session it
+//!   acts on is unseen; past AGENT_ASK_UNSEEN_MAX seconds of waiting it ends `failed` and prints why.
+//!   Exit 1 when the claim is no longer the ask's.
 //! - `queue-changed`, `delivery-changed`: touch the store's `.changed` or `.deliver` marker.
 //! - the judge, the due pass and the park verbs (ops.rs, which lists them): `judge`, `precedents`,
 //!   `standing`, `batch`, `sweep`, `assume-due`, `expire`, `park`, `unpark`, `recommend`, `line`, and
@@ -391,6 +394,25 @@ fn delivery_op(c: &Call) -> Result<Out, String> {
                 },
             )
         }
+        "delivery-defer" => {
+            let file = Path::new(c.word(0, "a file")?);
+            let (stamp, why) = (c.word(1, "the claim's stamp")?, c.word(2, "why it waits")?);
+            Ok(
+                match state::defer_delivery(
+                    &asks::root(),
+                    file,
+                    stamp,
+                    why,
+                    now,
+                    state::unseen_max(),
+                ) {
+                    Ok(state::Deferred::Gone) => (String::new(), 1),
+                    Ok(state::Deferred::Waits) => (String::new(), 0),
+                    Ok(state::Deferred::Failed(note)) => (format!("{note}\n"), 0),
+                    Err(e) => state_failed(&c.op, &e),
+                },
+            )
+        }
         _ => super::ops::table(c),
     }
 }
@@ -621,6 +643,16 @@ mod tests {
         assert!(
             run(&["delivery-finish", "--", "/no/such.md", "t", "later", "n"]).is_err(),
             "done or failed only"
+        );
+        assert_eq!(
+            run(&["delivery-defer", "--", "/no/such.md", "t", "w"])
+                .unwrap()
+                .1,
+            1
+        );
+        assert!(
+            run(&["delivery-defer", "--", "/no/such.md", "t"]).is_err(),
+            "needs why"
         );
     }
 
