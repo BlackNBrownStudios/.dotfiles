@@ -91,14 +91,14 @@
 #                        # (its mode footer), answering the folder trust prompt on the way
 #
 # Accounts: ~/.config/claude-acct/accounts, one `name dir` per line (`-` = default).
-# Sources: ~/.config/claude-acct/sources, one `name kind ref [reserve=N] [max_live=N] [rpm=N run_rpm=N] [run_usd=N] [rpd=N] [parent=name] [priority=must|low] [host=a,b]`
+# Sources: ~/.config/claude-acct/sources, one `name kind ref [reserve=N] [rpm=N run_rpm=N] [run_usd=N] [rpd=N] [parent=name] [priority=must|low] [host=a,b]`
 # per line (host: the hosts that read the row, by hostname, CLAUDE_ACCT_HOST overriding it; any other host asks the first of them, read_remote), for every source that is not a Claude account (read by this script only; cl and
 # agent-panel read accounts). Kinds: codex (ref: the Codex sessions dir; the plan's rate limits come
 # from the newest rollout), agy (ref: an AI Pro quota group's bucket stem; its windows from
 # `agy -p /usage`), litellm-key (ref: a key file; its budget from /key/info), litellm-team
 # (ref: a key file of a member; the team's budget from /team/info). reserve overrides RESERVE_PCT,
-# max_live caps the running queue items on the source; rpm (the provider's request limit) over run_rpm
-# (what one run draws) caps them too, the lower of the two winning; run_usd (what one run costs) paces
+# rpm (the provider's request limit) over run_rpm (what one run draws) caps the running queue items on the
+# source, the one count cap a source has (no hand-set count, ar-8419); run_usd (what one run costs) paces
 # a route with a deployment budget to the runs that budget carries a window (route_paced); rpd (requests a UTC day) refuses a
 # --model route once its requests since 00:00 UTC reach it (route_rpd); parent names a pool the source spends inside:
 # a source has room only when its parent does. A harness is tied to its source by `source` in

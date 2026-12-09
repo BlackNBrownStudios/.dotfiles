@@ -783,7 +783,7 @@ ROWS
 
 @test "an opts conf reads <name>.<opt> from the opt= token on the line named <name>, an override lays over it, and promote refuses it" {
   export CLAUDE_ACCT_SOURCES="$BATS_TEST_TMPDIR/sources"
-  printf '# codex reserve=99 is a comment\ncodex codex ~/x reserve=15 max_live=3\nnim litellm-key ~/y rpm=40 run_rpm=13\n' > "$CLAUDE_ACCT_SOURCES"
+  printf '# codex reserve=99 is a comment\ncodex codex ~/x reserve=15 priority=low\nnim litellm-key ~/y rpm=40 run_rpm=13\n' > "$CLAUDE_ACCT_SOURCES"
   assert_equal "$(settings_conf_name source.codex.reserve)" codex.reserve
   assert_equal "$(settings_conf_file source.codex.reserve)" "$CLAUDE_ACCT_SOURCES"
   assert_equal "$(settings_default source.codex.reserve)" 15

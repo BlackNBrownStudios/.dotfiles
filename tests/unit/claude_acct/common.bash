@@ -100,10 +100,10 @@ src_setup() {
   echo sk-lazer > "$SRC/lazer.key"
   echo sk-res > "$SRC/res.key"
   cat > "$SANDBOX/sources" <<EOS
-# name kind ref [reserve=N] [max_live=N] [parent=name]
+# name kind ref [reserve=N] [rpm=N run_rpm=N] [parent=name]
 codex   codex         $SRC/codex  reserve=5
 lazer   litellm-team  $SRC/lazer.key
-res     litellm-key   $SRC/res.key   parent=lazer max_live=2
+res     litellm-key   $SRC/res.key   parent=lazer
 EOS
   cat > "$SANDBOX/bin/curl" <<'EOS'
 #!/usr/bin/env bash

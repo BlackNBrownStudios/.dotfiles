@@ -156,10 +156,10 @@ load 'common'
   run --separate-stderr "$ACCT" room --source codex --json
   assert_failure 1
   jq -e '.name == "codex" and (.room.reasons | index("reserve"))' <<<"$output" >/dev/null || fail "the reserve=30 override did not hold codex at 75%: $output"
-  echo "source.codex.max_live|lots|$NOW||test" >> "$SETTINGS_OVERRIDES"
+  echo "source.codex.reserve|lots|$NOW||test" >> "$SETTINGS_OVERRIDES"
   run --separate-stderr "$ACCT" status --json
   assert_failure 1
-  [[ "$stderr" == *source.codex.max_live* ]] || fail "a bad override was not named: $stderr"
+  [[ "$stderr" == *source.codex.reserve* ]] || fail "a bad override was not named: $stderr"
 }
 
 @test "sources: a key at its cap has no room" {
@@ -322,7 +322,7 @@ load 'common'
   assert_failure 1
   [[ "$output" == *"res reserve"* ]] || fail "$output"
   # an alert= token on a sources line is no option any more: it is named, never read
-  sed -i 's/parent=lazer max_live=2$/parent=lazer max_live=2 alert=off/' "$CLAUDE_ACCT_SOURCES"
+  sed -i 's/parent=lazer$/parent=lazer alert=off/' "$CLAUDE_ACCT_SOURCES"
   run --separate-stderr "$ACCT" check pace
   assert_failure 1
   [[ "$stderr" == *"res: unknown option 'alert=off'"* ]] || fail "$stderr"
@@ -466,7 +466,7 @@ load 'common'
   [ "$(jq -r '[.accounts[].name] | join(",")' <<<"$output")" = "main,alt" ]
   [ "$(jq -r .pick <<<"$output")" = main ]
   assert_equal "$(jq -c '[.sources[] | [.name, .kind, .room.ok, .room.reason, .max_live]]' <<<"$output")" \
-    '[["codex","codex",false,"reserve",null],["lazer","litellm-team",true,"ok",null],["res","litellm-key",true,"ok",2]]'
+    '[["codex","codex",false,"reserve",null],["lazer","litellm-team",true,"ok",null],["res","litellm-key",true,"ok",null]]'
   jq -e 'all(.sources[]; .rank | type == "number")' <<<"$output"
   # the sentence form stays about the accounts
   run --separate-stderr "$ACCT" room
@@ -811,7 +811,7 @@ EOS
 
 # trainee-steady-queue P3: a trainee harness's slots are its source's cap, computed from the provider's
 # published rpm, less every item live on it; the canaries share the key, so they leave it fewer.
-@test "sources: rpm over run_rpm caps live items, the lower of it and max_live winning; a source with canaries live gets the smaller cap" {
+@test "sources: rpm over run_rpm caps live items, a max_live= token is no option (ar-8419); a source with canaries live gets the smaller cap" {
   src_setup
   echo sk-nim > "$SRC/nim.key"
   printf 'nim litellm-key %s/nim.key rpm=40 run_rpm=13\nnimlo litellm-key %s/nim.key rpm=40 run_rpm=13 max_live=2\nnimbad litellm-key %s/nim.key rpm=40\n' "$SRC" "$SRC" "$SRC" >> "$SANDBOX/sources"
@@ -822,8 +822,9 @@ EOS
   run --separate-stderr "$ACCT" status --json
   assert_success
   assert_equal "$(field nim '[.max_live, .max_live_basis, .live, .room.ok]' <<<"$output" | jq -c .)" '[3,"40 rpm over 13 a run",0,true]'
-  # max_live under the rpm cap wins; an rpm with no run_rpm is named and caps nothing.
-  assert_equal "$(field nimlo '[.max_live, .max_live_basis]' <<<"$output" | jq -c .)" '[2,"max_live"]'
+  # A hand-set max_live= is named as an unknown option and caps nothing; an rpm with no run_rpm is named and caps nothing.
+  assert_equal "$(field nimlo '[.max_live, .max_live_basis]' <<<"$output" | jq -c .)" '[3,"40 rpm over 13 a run"]'
+  [[ "$stderr" == *"nimlo: unknown option 'max_live=2'"* ]] || fail "max_live= was not named: $stderr"
   assert_equal "$(field nimbad .max_live <<<"$output")" null
   [[ "$stderr" == *'nimbad: rpm and run_rpm are both numbers over 0, or neither is set'* ]] || fail "no warning: $stderr"
   # Two canaries live on the key: one slot is left, so a trainee starts.
@@ -835,7 +836,7 @@ EOS
   run --separate-stderr "$ACCT" room --source nim --json
   assert_failure 1
   assert_equal "$(jq -c '[.live, .max_live, .room.reason]' <<<"$output")" '[3,3,"max_live"]'
-  # The refusal names the bound that set the cap, not a max_live the row does not have.
+  # The refusal names the provider limit that set the cap.
   assert_equal "$(jq -r .room.why <<<"$output")" 'its 3 live sessions are all it takes (40 rpm over 13 a run)'
 }
 
@@ -844,7 +845,7 @@ EOS
 @test "room counts the starts a dispatch round picked and has not launched (CLAUDE_ACCT_PENDING) live on their account or source (ar-4935)" {
   src_setup
   echo sk-nim > "$SRC/nim.key"
-  printf 'nim litellm-key %s/nim.key max_live=2\n' "$SRC" >> "$SANDBOX/sources"
+  printf 'nim litellm-key %s/nim.key rpm=40 run_rpm=20\n' "$SRC" >> "$SANDBOX/sources"
   budget sk-nim key 0 100
   echo '{"gateway":{"url":"http://gw.test"},"harnesses":{"nim":{"source":"nim"}}}' > "$CLAUDE_ACCT_HARNESSES"
   queue_items "$(item n1 nim running)"
