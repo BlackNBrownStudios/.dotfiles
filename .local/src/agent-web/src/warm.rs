@@ -18,6 +18,7 @@ pub(crate) fn kept(s: &AppState) -> Vec<&dyn Keep> {
         s.schedules.keep(),
         s.session_table.keep(),
         &projects::GATHERED,
+        &departments::READ,
         &board::KEPT,
         &board::STATS,
         &queue::CANDIDATES,
@@ -130,6 +131,7 @@ pub(crate) async fn rest(s: Shared) {
     step!(s, "suites", async {
         suites::keep_newest(s.queue.items().await).await
     });
+    step!(s, "departments", departments::current());
     step!(s, "providers", infra::providers());
     step!(s, "stack", s.stack.read());
     step!(s, "board", board::joined(s.queue.reads().await));
@@ -140,7 +142,8 @@ mod tests {
     use super::*;
 
     /// Every read whose cold open waited seconds is kept across a restart: P6 of the load-times
-    /// plan found Costs at 18 s, Worklog at 16 s and Settings at 7 s after each landing.
+    /// plan found Costs at 18 s, Worklog at 16 s and Settings at 7 s after each landing, and
+    /// ar-8373 Coverage at 5.4 s.
     #[test]
     fn the_slow_reads_are_kept_across_a_restart() {
         let dir = std::env::temp_dir().join(format!("agent-web-kept-list-{}", std::process::id()));
@@ -160,6 +163,7 @@ mod tests {
                 "briefing",
                 "builds",
                 "costs",
+                "departments",
                 "epics",
                 "home",
                 "inbox",

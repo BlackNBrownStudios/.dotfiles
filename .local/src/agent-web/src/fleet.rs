@@ -1,7 +1,7 @@
 //! Sessions' Runners inner tab: hub-core's `fleet`, shared with the TUI. The files are read on
 //! every request, so a file event shows at once; judge-eval's answer, the one slow part (seconds),
-//! is kept (`Cache`) and handed in. A runner's page (`/api/fleet/runner?name=`) is read only when
-//! it is opened, from the same kept judge-eval. The accounts, tokens and Langfuse are the Costs tab's (costs.rs).
+//! is kept (`Cache`) and handed in, waited on cold at most `COLD_WAIT`. A runner's page
+//! (`/api/fleet/runner?name=`) is read only when it is opened, from the same kept judge-eval. The accounts, tokens and Langfuse are the Costs tab's (costs.rs).
 //! The answer judge's verdicts are a table of their own under the `v` key prefix (`vq`, `vs`,
 //! `vsort`, `vdir`), on Log's Judges section and on the ask-judge runner page alike.
 
@@ -13,7 +13,7 @@ use serde_json::Value;
 use std::time::Duration;
 use tokio::sync::broadcast;
 
-use crate::cache::{failed, off, EventCache, Keep};
+use crate::cache::{self, failed, off, within, EventCache, Keep};
 use crate::infra::{paged, with_tables, ViewQuery};
 use crate::Shared;
 
@@ -114,9 +114,25 @@ pub struct RunnerQuery {
     pub view: ViewQuery,
 }
 
-/// A runners read: the files afresh, judge-eval's answer from the kept one.
-pub async fn get(c: &Cache, q: FleetQuery) -> String {
-    let judge_eval = c.judge_eval().await;
+/// How long a runners read waits on a judge-eval with nothing kept (a start whose kept copy was
+/// missing or past `kept::MAX_AGE`: 12 to 35 s on cachyos, 18.9 s on Runners' first open, ar-8373).
+/// Past it the files draw with the judges still reading, and the read goes on to fill the cache.
+const COLD_WAIT: Duration = Duration::from_secs(2); // mechanism: a page answers in about this
+
+/// What the judges say while a cold judge-eval runs past `COLD_WAIT`.
+const STILL_READING: &str =
+    "still reading judge-eval (the server just started); the judges draw when it lands";
+
+/// A runners read: the files afresh, judge-eval's answer from the kept one. A cold judge-eval is
+/// waited on at most `COLD_WAIT`; when it lands, its `ready` has the open page read again.
+pub async fn get(s: Shared, q: FleetQuery) -> String {
+    let read = async move { s.fleet.judge_eval().await };
+    let late = |_: &Result<String, String>| cache::ready("judge-eval");
+    let judge_eval = match within(COLD_WAIT, read, late).await {
+        Some(Ok(r)) => r,
+        Some(Err(panicked)) => Err(panicked),
+        None => Err(STILL_READING.to_string()),
+    };
     let f = off(move || fleet::files_with(&Paths::from_env(), judge_eval))
         .await
         .unwrap_or_else(|e| Fleet {

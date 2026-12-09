@@ -304,6 +304,8 @@ fn the_ledger_feeds_marketing_and_a_review_waiting_a_week_turns_it_amber() {
             &paths(&root),
             &|_| panic!("nothing to probe"),
         );
+        // agent-web keeps the read across a restart (`warm::kept`): the ledger's items read back.
+        crate::assert_reads_back(&cov);
         let p = &cov.products[0];
         assert_eq!(
             p.dept("analytics").unwrap().cell,
@@ -393,13 +395,18 @@ fn a_missing_privacy_url_turns_legal_red_once_its_stage_requires_it() {
             &paths(&root),
             &probe,
         );
+        crate::assert_reads_back(&cov);
         cov.products[0].dept("legal").unwrap().clone()
     };
     let beta = at("beta");
     assert_eq!(beta.cell, Cell::Red);
     assert!(beta.required);
     assert_eq!(beta.due_at.as_deref(), Some("beta"));
-    let items: Vec<(&str, &str)> = beta.checks.iter().map(|c| (c.item, c.state)).collect();
+    let items: Vec<(&str, &str)> = beta
+        .checks
+        .iter()
+        .map(|c| (c.item.as_ref(), c.state.as_ref()))
+        .collect();
     assert_eq!(
         items,
         [
@@ -453,6 +460,7 @@ fn a_due_department_with_nothing_of_its_own_is_red_and_numbers_feed_it() {
     };
     i.numbers = Ok(vec![series("analytics", "players_now", 3.0)]);
     let cov = build(&i, &paths(&root), &|_| Ok(200));
+    crate::assert_reads_back(&cov);
     let a = cov.products[0].dept("analytics").unwrap();
     assert_eq!(a.cell, Cell::Ok);
     assert_eq!(a.numbers[0].says, "3");
@@ -485,6 +493,7 @@ fn an_own_source_feeds_its_department_and_a_missing_one_is_a_gap() {
         &paths(&root),
         &|_| Ok(200),
     );
+    crate::assert_reads_back(&cov);
     let p = &cov.products[0];
     let a = p.dept("analytics").unwrap();
     assert_eq!(a.cell, Cell::Ok);
