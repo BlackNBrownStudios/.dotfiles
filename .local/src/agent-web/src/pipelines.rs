@@ -6,7 +6,7 @@
 //! `pipelines` event and drops the kept read; a ledger append pushes `builds`, which drops the
 //! runs this view is built over.
 
-use hub_core::pipelines::{self, Detail, Pipeline, Pipelines, Sources};
+use hub_core::pipelines::{self, Pipeline, Pipelines, Sources};
 use hub_core::queue::Item;
 use hub_core::session_actions::System;
 use hub_core::table::{Summary, View};
@@ -181,7 +181,7 @@ mod tests {
             took: Some(60),
             link: Link::to(Kind::CiRun, format!("app/{id}")),
         };
-        let d = Detail {
+        let d = pipelines::Detail {
             row: Pipeline::default(),
             purpose: None,
             crons: vec![],

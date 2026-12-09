@@ -12,7 +12,6 @@ use hub_core::builds::{self, Builds, Paths, Run, RunKey, Scope, STALE_SECS};
 use hub_core::jobs::{self, now};
 use hub_core::layout;
 use hub_core::queue::Item;
-use hub_core::run_detail::RunDetail;
 use hub_core::session_actions::System;
 use hub_core::table::{self, Summary, View};
 use std::sync::Arc;
@@ -322,7 +321,7 @@ mod tests {
             conclusion: "success".into(),
             ..Default::default()
         };
-        let d = RunDetail {
+        let d = hub_core::run_detail::RunDetail {
             jobs: vec![
                 job("lint", "light"),
                 job("unit", "pool"),
