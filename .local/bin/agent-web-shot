@@ -332,7 +332,16 @@ def signed_in(bases, name, run=on_agent_web_host):
                 print(f"{e} (the login.key this run minted is still there: delete it)", file=sys.stderr)
 
 
-def main():
+def print_waterfall(m, label, ms):
+    """Print the --waterfall table of the page just opened; a failed read warns and the run goes on."""
+    try:
+        rows = m.cmd("WebDriver:ExecuteScript", script=WATERFALL, args=[])["value"]
+        print("\n".join(waterfall_lines(rows, ms)), flush=True)
+    except RuntimeError as e:
+        print(f"agent-web-shot: {label} has no waterfall ({e})", file=sys.stderr)
+
+
+def parse_args():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--base", action="append", help="the site's origin; once per host (default http://127.0.0.1:8799)")
     who = ap.add_mutually_exclusive_group()
@@ -354,6 +363,11 @@ def main():
         ap.error("--out is required unless --time")
     if not a.hashes and not a.every_tab:
         ap.error("name a HASH or --every-tab")
+    return a
+
+
+def main():
+    a = parse_args()
     if a.out:
         os.makedirs(a.out, exist_ok=True)
     bases = [b.rstrip("/") for b in a.base or (site_bases() if a.login else ["http://127.0.0.1:8799"])]
@@ -376,11 +390,7 @@ def main():
             if a.time:
                 print(f"{ms if ms is not None else 'none'} {label}", flush=True)
                 if a.waterfall:
-                    try:
-                        rows = m.cmd("WebDriver:ExecuteScript", script=WATERFALL, args=[])["value"]
-                        print("\n".join(waterfall_lines(rows, ms)), flush=True)
-                    except RuntimeError as e:
-                        print(f"agent-web-shot: {label} has no waterfall ({e})", file=sys.stderr)
+                    print_waterfall(m, label, ms)
                 miss = over_budget(label, ms, drew, a.budget) if a.budget is not None else None
                 if miss:
                     over.append(miss)
