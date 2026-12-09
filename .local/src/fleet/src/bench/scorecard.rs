@@ -1018,7 +1018,8 @@ fn bottleneck_op(c: &Call) -> Result<String, Fail> {
             bottleneck_pools(&first_at(c, "--data")?, &max, need(c, "--win")?)
                 .map_err(Fail::Read)?
         }
-        _ => return time_op(c),
+        "time-table" => return time_op(c),
+        op => return Err(Fail::Usage(format!("no scorecard op {op}"))),
     })
 }
 
@@ -1055,6 +1056,16 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_op_in_ops_has_its_own_arm() {
+        for op in OPS {
+            let c = Call::parse(&[op.to_string()], &[]).unwrap();
+            if let Err(Fail::Usage(e)) = show_op(&c) {
+                assert!(!e.starts_with("no scorecard op"), "{op}: {e}");
+            }
+        }
+    }
 
     fn v(s: &str) -> Value {
         json::parse(s).unwrap()

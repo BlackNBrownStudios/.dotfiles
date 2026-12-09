@@ -41,7 +41,7 @@
 //! - `review-pr-repos`: the repo names of the PRs on stdin; `review-prs --now EPOCH --prs FILE
 //!   --items FILE --branches FILE --lim JSON --off FILE` classes them and the idle branches.
 //! - The scorecard's sections and the verbs that print one (`scorecard::OPS`): each op's flags are
-//!   in `show_op`, its inputs the files scorecard.sh gathers.
+//!   in `scorecard::show_op`, its inputs the files scorecard.sh gathers.
 //!
 //! The kpi ops read the rows kpi_json slurped: `--outcomes`, `--ci`, `--canary` and `--tokens`, each a
 //! file of JSON values.
