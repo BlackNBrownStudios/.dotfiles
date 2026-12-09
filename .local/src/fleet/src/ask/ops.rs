@@ -1,0 +1,124 @@
+//! The `store` ops for the judge, the due pass and the park verbs (`judge`, `due`, `route`, `learn`):
+//! the verbs the bash entry hands over whole, and the steps `post.sh`, `answer.sh` and `deliver.sh`
+//! still call. Each op loads the entry's settings once (`Env::load`), then runs the ported step.
+//! A yes-or-no op answers in its exit (0 yes, 1 no); only a bad call is an `Err`.
+
+use super::due::{self, Out};
+use super::sys::{Env, CONF};
+use super::{delay, judge, learn, route};
+use std::path::Path;
+
+fn env() -> Result<Env, String> {
+    Env::load(CONF)
+}
+
+fn yes(b: bool) -> Result<Out, String> {
+    Ok((String::new(), i32::from(!b)))
+}
+
+fn lines(v: Vec<String>) -> String {
+    v.iter().map(|l| format!("{l}\n")).collect()
+}
+
+fn rest(c: &crate::call::Call) -> Vec<String> {
+    c.words.clone()
+}
+
+/// The ops of this module, and the error for an op no table knows.
+pub fn table(c: &crate::call::Call) -> Result<Out, String> {
+    let file = || c.word(0, "a file").map(Path::new);
+    match c.op.as_str() {
+        "judge" => {
+            let id = c.word(0, "an id")?;
+            let said = std::env::var("AGENT_ASK_SAID").ok().filter(|s| !s.is_empty());
+            Ok((String::new(), judge::judge(&env()?, id, said)))
+        }
+        "precedents" => {
+            let before = c.word(0, "a time")?;
+            let env = env()?;
+            let cap = super::sys::ok("settings_require runner.ask-judge.PRECEDENTS", &[])
+                .and_then(|v| v.trim().parse::<usize>().ok())
+                .ok_or("the precedents could not be read (runner.ask-judge.PRECEDENTS)")?;
+            Ok((lines(learn::precedents(&env, before, cap)), 0))
+        }
+        "standing" => Ok(learn::standing(&env()?, &rest(c))),
+        "batch" => Ok(due::batch(&env()?, &rest(c))),
+        "sweep" => {
+            let scope = c.words.first().map_or("--all", String::as_str);
+            Ok(due::sweep(&env()?, scope))
+        }
+        "assume-due" => Ok(due::assume_due(&env()?)),
+        "expire" => match c.words.first().map(String::as_str) {
+            None => Ok(due::expire(&env()?, false)),
+            Some("--dry-run") => Ok(due::expire(&env()?, true)),
+            Some(_) => Ok((String::new(), 2)),
+        },
+        "park" => Ok(due::park(&env()?, &rest(c))),
+        "unpark" => Ok(due::unpark(&env()?, &rest(c))),
+        "recommend" => Ok(due::recommend(&env()?, &rest(c))),
+        "line" => Ok(due::line(&env()?, &rest(c))),
+        "answer-live" => yes(delay::answer_live(&env()?, file()?)),
+        "judge-guarded" => {
+            let reason = c.word(1, "a reason")?;
+            Ok((String::new(), judge::guarded(&env()?, file()?, reason)))
+        }
+        "timed-out-reason" => {
+            let again = c.words.first().is_some_and(|w| w == "again");
+            Ok((judge::timed_out_reason(&env()?, again), 0))
+        }
+        "settle-by-verdict" => Ok(match route::settle_by_verdict(&env()?, file()?) {
+            Some(s) => (format!("{s}\n"), 0),
+            None => (String::new(), 1),
+        }),
+        "route-knowledge" => {
+            let (kind, extra) = (c.word(1, "a kind")?, c.words.get(2).map_or("", String::as_str));
+            Ok((String::new(), route::route_knowledge(&env()?, file()?, kind, extra)))
+        }
+        "standing-settle" => {
+            let extra = c.words.get(1).map_or("", String::as_str);
+            let wait = c.words.get(2).is_some_and(|w| w == "1");
+            Ok(match route::standing_settle(&env()?, file()?, extra, wait) {
+                Some(s) => (format!("{s}\n"), 0),
+                None => (String::new(), 1),
+            })
+        }
+        "is-routed" => yes(env()?.ask(file()?).routed()),
+        "routed-hold-stands" => {
+            let env = env()?;
+            yes(route::routed_hold_stands(&env, &env.ask(file()?)))
+        }
+        "hold-free" => yes(route::hold_free(&env()?, c.word(0, "a hold")?)),
+        "judge-record" => {
+            let (rule, reason) = (c.word(2, "a rule")?, c.word(3, "a reason")?);
+            let (judge_v, call) = (c.word(1, "a judge")?, c.word(4, "a call")?);
+            let more: Vec<(&str, &str)> = c.words[5.min(c.words.len())..]
+                .chunks(2)
+                .filter(|p| p.len() == 2)
+                .map(|p| (p[0].as_str(), p[1].as_str()))
+                .collect();
+            judge::record(&env()?, file()?, judge_v, rule, reason, call, &more);
+            Ok((String::new(), 0))
+        }
+        "judge-demote-check" => {
+            due::demote_check(&env()?, file()?);
+            Ok((String::new(), 0))
+        }
+        "add-reopen" => {
+            let sids: Vec<&str> = c.words[1.min(c.words.len())..].iter().map(String::as_str).collect();
+            let rc = match route::add_reopen(&env()?, file()?, &sids) {
+                Ok(()) => 0,
+                Err(_) => 1,
+            };
+            Ok((String::new(), rc))
+        }
+        "live-rules" => {
+            let env = env()?;
+            let out: Vec<String> = delay::live(&env)
+                .iter()
+                .map(|cell| format!("{}@{}", cell.rule, cell.level))
+                .collect();
+            Ok((lines(out), 0))
+        }
+        op => Err(format!("no op {op}")),
+    }
+}
