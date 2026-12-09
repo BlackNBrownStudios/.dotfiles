@@ -293,13 +293,7 @@ pub fn assume_due(env: &Env) -> Out {
             continue;
         }
         // A dead bridge cannot say the session is out of a dialog: hold the arm, never type into it.
-        if !matches!(
-            sys::probe(
-                "in_dialog \"$(live_row \"$1\")\"",
-                &[ask.get("claude_session")],
-            ),
-            sys::Probe::No
-        ) {
+        if in_dialog_or_unknown(&id, ask.get("claude_session")) {
             continue;
         }
         out += &answer_as_judge(&id, &ans, true).out;
@@ -310,6 +304,25 @@ pub fn assume_due(env: &Env) -> Out {
     // Last, so a stalled call never holds expiry.
     rejudge_missed(env);
     (out, 0)
+}
+
+/// Whether the asker's session sits in a dialog, or the bridge could not say: either holds the arm.
+fn in_dialog_or_unknown(id: &str, session: &str) -> bool {
+    match sys::probe("live_row \"$1\"", &[session]) {
+        sys::Probe::Failed => {
+            eprintln!("agent-ask: {id} held: the live_row bridge failed, so it cannot tell a dialog from none");
+            true
+        }
+        sys::Probe::Yes(row) if !row.is_empty() => match sys::probe("in_dialog \"$1\"", &[&row]) {
+            sys::Probe::No => false,
+            sys::Probe::Yes(_) => true,
+            sys::Probe::Failed => {
+                eprintln!("agent-ask: {id} held: the in_dialog bridge failed");
+                true
+            }
+        },
+        _ => false,
+    }
 }
 
 /// After an override on this live answer, take its cell (`<type>@<level>`) out of the live set when
