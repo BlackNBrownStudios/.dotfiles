@@ -9,6 +9,8 @@
 # but reserved runs mid, and the confs hold what the old high level ran for slack and reserve (10 and 7).
 # The load line stays at the conf's 0.9: the human asked not to overload machines (2026-12-08).
 # low is reserved's trickle, the same numbers it ran before: 0.54 load a core, 1 point of slack, 13 kept back.
+# Its slack and reserve factors are tuned to pace.conf's 10 and 7: change either there and reserved moves
+# too, so retune them here (machine_level.bats pins reserved's numbers on the shipped pace.conf).
 
 level|DISPATCH_PER_PASS|DISPATCH_MAX_LOAD|CLAUDE_ACCT_PACE_SLACK_PCT|CLAUDE_ACCT_RESERVE_PCT
 low|0.34|0.6|0.1|1.86

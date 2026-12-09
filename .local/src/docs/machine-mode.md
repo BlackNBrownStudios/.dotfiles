@@ -11,7 +11,7 @@ How much of this workstation background work may use. Four modes on one scale, n
 
 ## Level
 
-The level says how fast the fleet starts work. `mid` is the confs' own numbers, and every mode but reserved runs it: the human, 2026-12-08, "it should be on high at all times and other caps should be there", so the confs took the old `high` level's slack and reserve, and that level is gone. The load line stayed at 0.9, because the human asked not to overload machines (2026-12-08). Each level multiplies four limits where they are read, by the factors in `.config/machine-mode/levels`:
+The level says how fast the fleet starts work. `mid` is the confs' own numbers, and every mode but reserved runs it: the human, 2026-12-08, "it should be on high at all times and other caps should be there", so the confs took the old `high` level's slack and reserve, and that level is gone. The load line stayed at 0.9, because the human asked not to overload machines (2026-12-08). So open, shared and full start work at the same rate; full still differs in that the clock sets it for the night part. Each level multiplies four limits where they are read, by the factors in `.config/machine-mode/levels`:
 
 | Limit | Read by | low | mid |
 |---|---|---|---|

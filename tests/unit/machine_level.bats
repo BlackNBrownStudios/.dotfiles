@@ -15,7 +15,7 @@ setup() {
   mkdir -p "$HOME/.agent"
 }
 
-# The conf's own values, and one the level must leave alone.
+# The conf's own values, and one the level must leave alone (DISPATCH_LOW_WATER: a key no plan removes).
 TODAY='DISPATCH_PER_PASS 3 DISPATCH_MAX_LOAD 0.9 CLAUDE_ACCT_PACE_SLACK_PCT 10 CLAUDE_ACCT_RESERVE_PCT 7 DISPATCH_LOW_WATER 500'
 
 scale() { bash -c '. "$1"; shift; level_scale "$@"' _ "$LIB" "$@"; }
