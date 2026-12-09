@@ -218,6 +218,20 @@ No intake hold exists: it replaced the `intake.open` setting (ar-7247) and was i
 
 A burn passing the allowed rate is red (dispatch holds there), over sustainable within it amber, and while claude-acct's allowed figure still belongs to the allowance before the last change (more than a point off the percent in force) both surfaces say so (`lagging`).
 
+## Human in loop
+
+`human.in_loop` (`off` or `on`; default `off`; `who: human`, so an agent asks with `agent-ask post` and the human sets it on the Settings page) is the one switch for "a person approves before work moves". The row holds the switch and its words only: it adds no hold kind and no approval flow, and it moves no cap or throughput value. The stop it names is the reader of a later row, not this one.
+
+Every view that draws the flow says it while the value in force is `on`, and says nothing while it is `off`:
+
+| View | Where it reads |
+| --- | --- |
+| agent-web Settings | the Fleet tab's Human section, with the human pill; the Switches tab's Stages line ends `Human in loop: on.` (`Holds.human_in_loop`) |
+| agent-web Flow | a `Human in loop: on` chip in the page head, left of the snapshot's age (`flow.js` `railAge`, from `Rail.human_in_loop`) |
+| hub Queue and Flow tabs | `FLOW  human in loop: on` heading the rail (`flowline.rs` `header`) |
+
+`hub_core::settings::human_in_loop` reads the value in force through `settings get human.in_loop`, the same answer a reader acts on; `Stages::read` and the Settings switches read call it. A value that cannot be read is not drawn as on.
+
 ## Apps
 
 The Apps inner tab of the Settings tab (agent-web) lists the feature flags of the apps we run, which are not registry keys: their one home is `apps/<app>/flags.properties` in home-config on Forgejo master (home-config `docs/app-lifecycle.md`, Feature flags), and a flag is on or off only as the cluster holds it. `app-flags` is the one reader and writer (`hub_core::app_flags` words it for the page):

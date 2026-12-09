@@ -381,6 +381,8 @@ pub struct Rail {
     /// The registry's actions on a row in each state (`flow.json` `actions`), by state id, which
     /// the Flow table's opened row draws. Every state with any, `waiting` too, which has no node.
     pub actions: BTreeMap<String, Vec<String>>,
+    /// `human.in_loop` is `on`: every surface that draws the rail says so.
+    pub human_in_loop: bool,
 }
 
 /// One entry of the rail in drawing order.
@@ -1385,6 +1387,7 @@ impl Rail {
                 .filter(|s| !s.actions.is_empty())
                 .map(|s| (s.id.clone(), s.actions.clone()))
                 .collect(),
+            human_in_loop: stages.human_in_loop,
             ..Rail::default()
         };
         rail.order = rail.walk().iter().map(|e| e.key().to_string()).collect();

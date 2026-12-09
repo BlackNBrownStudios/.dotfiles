@@ -91,6 +91,8 @@ pub struct Holds {
     /// The stage holds in force, left out of `rows`: each is its stage's switch, shown and changed on
     /// the Flow tab's connector, so Settings names them and links there.
     pub on_flow: Vec<String>,
+    /// `human.in_loop` is `on` (`settings::human_in_loop`): a person approves before work moves.
+    pub human_in_loop: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -338,6 +340,7 @@ pub fn read_at(runner: &dyn Runner, paths: &Paths, now: i64) -> Live {
         holds.on_flow = flow.into_iter().map(|r| r.resource).collect();
         holds.rows = rest;
     }
+    holds.human_in_loop = crate::settings::human_in_loop(runner);
     Live {
         holds,
         mode: mode_of(runner),
