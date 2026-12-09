@@ -89,9 +89,6 @@ sends_mode() { [ "$1" = approve ] || [ "$1" = auto ]; }
 # can_post <project> <channel>: mkt may send it, so the review ask offers `post`.
 can_post() { has_adapter "$2" && sends_mode "$(channel_mode "$1" "$2")"; }
 
-# The verdict mkt records itself for an auto send, so `mkt post` can tell it from a reviewer's.
-AUTO_BY=mkt
-
 # append <project> <event-json>: one line on the month file. A line this short is one write(2)
 # under O_APPEND, so two writers never interleave.
 append() {
@@ -184,14 +181,18 @@ auto_sends() {
   [[ "$3" == release:* ]] && [ "$4" = 0 ] && has_adapter "$2" && [ "$(channel_mode "$1" "$2")" = auto ]
 }
 
-# send_auto <project> <id> <channel> <trigger>: record mkt's own post verdict, print the id, then
-# send it. The id is out first, so a refused send still names the item; it stays approved for
-# `mkt post`.
+# send_auto <item-json>: send it through its adapter, then record mkt's own post verdict and the
+# send. A refused send records nothing and returns 1, so the caller asks for a review instead and
+# no item is left approved with nobody asked.
 send_auto() {
-  append "$1" "$(event verdict "$2" '{verdict: "post", reviewed_by: $b, note: $n}' --arg b "$AUTO_BY" \
-    --arg n "auto: $4 on $3, mode \"auto\" in channels.yaml")"
-  printf '%s\n' "$2"
-  cmd_post "$2" >&2
+  local id project channel trigger url
+  IFS=$'\t' read -r id project channel trigger < <(jq -r '[.id, .project, .channel, .trigger] | @tsv' <<<"$1")
+  url="$("post_${channel//-/_}" "$1")" && [[ "$url" =~ ^https?:// ]] ||
+    { echo "mkt: the auto send of $id on $channel was refused; it goes to review instead" >&2; return 1; }
+  append "$project" "$(event verdict "$id" '{verdict: "post", reviewed_by: "mkt", note: $n}' \
+    --arg n "auto: $trigger on $channel, mode \"auto\" in channels.yaml")"
+  append "$project" "$(event sent "$id" '{url: $u, by: "mkt"}' --arg u "$url")"
+  echo "mkt: sent $id on $channel: $url" >&2
 }
 
 cmd_draft() {
@@ -239,10 +240,9 @@ cmd_draft() {
     --argjson at "$(jq -nc '$ARGS.positional' --args "${copies[@]}")" \
     --arg u "$(utm "$channel" "$kind" "$project" "$id")" --arg b "$by")"
   append "$project" "$ev"
-  if [ "$ask" = 1 ] && auto_sends "$project" "$channel" "$trigger" "$images"; then send_auto "$project" "$id" "$channel" "$trigger"; return; fi
   if [ "$ask" = 1 ]; then
     local it; it="$(item "$id")" || exit 1
-    ask_review "$it" >/dev/null || exit 1
+    { auto_sends "$project" "$channel" "$trigger" "$images" && send_auto "$it"; } || ask_review "$it" >/dev/null || exit 1
   fi
   printf '%s\n' "$id"
 }
@@ -317,13 +317,12 @@ cmd_post() {
     case "$1" in --dry-run) dry=1; shift ;; *) id="$1"; shift ;; esac
   done
   [ -n "$id" ] || usage
-  local it state channel verdict project mode reviewer
+  local it state channel verdict project mode
   it="$(item "$id")" || exit 1
   # The fields that may be empty come last: read collapses empty tab-separated fields.
-  IFS=$'\t' read -r state channel project verdict reviewer < <(jq -r '[.state, .channel, .project, (.verdict // ""), (.reviewed_by // "")] | @tsv' <<<"$it")
+  IFS=$'\t' read -r state channel project verdict < <(jq -r '[.state, .channel, .project, (.verdict // "")] | @tsv' <<<"$it")
   # Only a `post` verdict on a channel with an adapter in mode "approve" or "auto" sends: a draft, a
-  # hand verdict, a skip or a channel still in "draft" never goes out from here. A post verdict mkt
-  # recorded itself (an auto release) sends only while the channel is still "auto".
+  # hand verdict, a skip or a channel still in "draft" never goes out from here.
   local block="" noad="no adapter posts to $channel; post it by hand, then: mkt log $id <url>"
   mode="$(channel_mode "$project" "$channel")"
   if [ "$state" != approved ] || [ "$verdict" != post ]; then
@@ -332,8 +331,6 @@ cmd_post() {
     block="$noad"
   elif ! sends_mode "$mode"; then
     block="$channel is in mode \"$mode\" for $project in $CHANNELS, so it is posted by hand: mkt log $id <url>"
-  elif [ "$reviewer" = "$AUTO_BY" ] && [ "$mode" != auto ]; then
-    block="$id was approved by mkt for an auto send, and $channel is now in mode \"$mode\" for $project; post it by hand and mkt log $id <url>, or mkt skip $id"
   fi
   # A dry run shows the payload whatever the verdict and mode, and names what would stop a send.
   if [ "$dry" = 1 ]; then

@@ -167,7 +167,7 @@ sent_url() { "$MKT" show "$1" | jq -r '[.state, .url, .by] | join(" ")'; }
   [ "$(grep -c createRecord "$CURL_LOG")" = 1 ]
 }
 
-@test "auto: an item mkt approved dry-runs with no refusal, and sends only while its channel stays auto" {
+@test "auto: a post verdict dry-runs with no refusal, and a refused auto send goes to review instead" {
   channels auto
   local id; id="$("$MKT" draft --project dodge --channel discord --kind post --trigger release:dodge-v1.2.0 --no-ask "$SANDBOX/work/devlog.md")"
   printf '{"ts":"2026-11-17T00:00:00Z","id":"%s","event":"verdict","verdict":"post","reviewed_by":"mkt"}\n' "$id" >> "$(ls "$MKT_LEDGER_DIR"/dodge/*.jsonl)"
@@ -175,26 +175,19 @@ sent_url() { "$MKT" show "$1" | jq -r '[.state, .url, .by] | join(" ")'; }
   assert_success
   [ "$(jq -r .content <<<"$output")" = 'Devlog four is out: https://example.com/dodge?x=1. Come play.' ]
   [[ "$stderr" != *refuse* ]]
-  # back to approve: mkt's own verdict is no review, so it is not sent
-  channels approve
-  run --separate-stderr "$MKT" post "$id" --dry-run
-  [[ "$stderr" == *"a real send would refuse: $id was approved by mkt for an auto send"* ]]
-  run "$MKT" post "$id"
-  assert_failure
-  assert_output --partial 'now in mode "approve"'
-  channels off
-  run "$MKT" post "$id"
-  assert_failure
-  assert_output --partial 'mode "off"'
-  [ ! -e "$CURL_LOG" ]
+  # over Bluesky's 300 characters: nothing is recorded as approved, and the human is asked
+  head -c 301 /dev/zero | tr '\0' a > "$SANDBOX/work/long.md"
+  run --separate-stderr "$MKT" draft --project dodge --channel bluesky --kind post --trigger release:dodge-v1.2.0 "$SANDBOX/work/long.md"
+  assert_success
+  local long="$output"
+  [[ "$stderr" == *"the auto send of $long on bluesky was refused; it goes to review instead"* ]]
+  [ "$("$MKT" show "$long" | jq -r '.state + " " + (.verdict // "none")')" = 'review none' ]
+  run "$AGENT_ASK" list dodge --pending
+  [ "$(grep -c 'post|hand|skip' <<<"$output")" = 1 ]
+  [ ! -e "$CURL_LOG" ] || ! grep -q createRecord "$CURL_LOG"
   # a release drafted under approve is asked, not sent
   channels approve
   local a; a="$("$MKT" draft --project dodge --channel discord --kind post --trigger release:dodge-v1.3.0 "$SANDBOX/work/devlog.md")"
   [ "$("$MKT" show "$a" | jq -r .state)" = review ]
-  [ ! -e "$CURL_LOG" ]
-  # positive control: the same item sends once its channel is auto again
-  channels auto
-  run "$MKT" post "$id"
-  assert_success
-  assert_output 'https://discord.com/channels/g5/c7/m9'
+  [ ! -e "$CURL_LOG" ] || ! grep -q 'webhooks/1/tok?wait=true' "$CURL_LOG"
 }

@@ -238,9 +238,6 @@ cmd_run() {
         "${title[@]}" "$tmp/draft.md")"; then
       made=$((made + 1))
       [ "$("$MKT" show "$id" | jq -r .state)" != sent ] || sent=$((sent + 1))
-    elif [ -n "$id" ]; then
-      # Drafted, but its auto send was refused: the item stays approved for `mkt post <id>`.
-      failed=$((failed + 1)); echo "mkt-drafts: $id was drafted but not sent for $prod $chan $trig; mkt post $id retries it" >&2
     else
       failed=$((failed + 1)); echo "mkt-drafts: mkt draft failed for $prod $chan $trig" >&2
     fi
