@@ -279,32 +279,55 @@ plan_project() {
 # plan_epic_verdict finds its verdict by.
 plan_epic_tag() { printf '#plan/%s\n' "$(basename "$1" .md)"; }
 
-# plan_epic_verdict <plan file> -> where its `epic: new` proposal stands, from the chain event log of the
-# tag the approval put on it (`notes log --trace '#plan/<slug>'`, plan-approved.sh), its newest verdict
-# first: "epic <id>" once filed (a hand session's own add, or inbox-triage's dup that joins the line to
-# the epic it filed or found), "dropped <why>" once triage dropped it, "pending" while its line waits,
-# "none" when nothing was proposed, "unknown" when the record could not be read (notes missing or
-# failing: it exits 1 with "no event in the record matches" only when nothing matched). Nothing for a
-# plan with no `epic: new` line.
+# plan_epic_verdict <plan file> -> where its `epic: new` proposal stands, newest verdict first: "epic <id>" once
+# the epic is filed or joined (read from the board, see plan_epic_board), "dropped <why>" once triage dropped it,
+# "pending" while its line waits, "none" when nothing was proposed, "unknown" when the record could not be read
+# (notes missing or failing: it exits 1 with "no event in the record matches" only when nothing matched). The
+# last three come from the chain event log of the tag the approval put on it (`notes log --trace '#plan/<slug>'`,
+# plan-approved.sh), which only the machine that ran inbox-triage holds. Nothing for a plan with no `epic: new` line.
 plan_epic_verdict() { plan_epic_verdicts "$1" | cut -f2-; }
 
+# plan_epic_board <tag>... -> "tag \t id" for each plan tag that an epic row of the board names: the epic's own
+# text, or a `was:` detail line (triage's file and dup verdicts keep the proposal's words there, so the row holds
+# its `#plan/<slug>`). The board is the synced notes vault, so a plan approved on one machine reads the epic that
+# inbox-triage filed on another (ar-8334: razer ruled a plan a dup of ar-8003 and the workstation read pending
+# for 25 minutes from its own log). An open epic wins over a closed one, then the last in sheet order. A closed epic
+# the sweep already rolled into versions/ is not in the feed, and a board that cannot be read prints nothing:
+# the caller then reads the log.
+plan_epic_board() {
+  # shellcheck disable=SC2016  # literal jq
+  notes board --json 2>/dev/null | jq -r --args '
+    ((.done // []) + (.rows // [])) | map(select(.type == "epic" and (.id // "") != "")) as $e
+    | $ARGS.positional[] as $t
+    | ($e | map(select(([.text // ""] + [(.details // [])[] | strings | select(startswith("was: "))]) | any(.[]; any(splits("\\s+"); . == $t)))) | last) as $r
+    | select($r != null) | "\($t)\t\($r.id)"' "$@" 2>/dev/null
+}
+
 # plan_epic_verdicts <plan file>... -> "file \t verdict" (plan_epic_verdict) for each plan with an `epic: new`
-# line, from one read of the record: many plans trace the tags' shared prefix `#plan/`, whose events hold
-# every one of theirs, and each verdict reads only the events whose words hold its own tag. A trace per
-# plan was 0.47 s each, ten of them on every fleet-bench epics read (ar-7871).
+# line. One board read settles every plan whose epic is filed; the rest read the record once: many plans trace
+# the tags' shared prefix `#plan/`, whose events hold every one of theirs, and each verdict reads only the
+# events whose words hold its own tag. A trace per plan was 0.47 s each, ten of them on every fleet-bench epics
+# read (ar-7871).
 plan_epic_verdicts() {
-  local f files=() tags=() trace log rc v
+  local f files=() tags=() rest=() restags=() trace log rc v i t id
+  local -A filed=()
   for f; do
     [ -n "$(plan_epic_new "$f")" ] || continue
     files+=("$f"); tags+=("$(plan_epic_tag "$f")")
   done
   [ "${#files[@]}" -gt 0 ] || return 0
-  if [ "${#files[@]}" -eq 1 ]; then trace=${tags[0]}; else trace='#plan/'; fi
+  while IFS=$'\t' read -r t id; do filed[$t]=$id; done < <(plan_epic_board "${tags[@]}")
+  for i in "${!files[@]}"; do
+    if [ -n "${filed[${tags[i]}]:-}" ]; then printf '%s\tepic %s\n' "${files[i]}" "${filed[${tags[i]}]}"
+    else rest+=("${files[i]}"); restags+=("${tags[i]}"); fi
+  done
+  [ "${#rest[@]}" -gt 0 ] || return 0
+  if [ "${#rest[@]}" -eq 1 ]; then trace=${restags[0]}; else trace='#plan/'; fi
   log=$(notes log --trace "$trace" --json 2>&1)
   rc=$?
   if [ "$rc" -ne 0 ]; then
     if [ "$rc" -eq 1 ] && [[ "$log" == "no event in the record matches"* ]]; then v=none; else v=unknown; fi
-    for f in "${files[@]}"; do printf '%s\t%s\n' "$f" "$v"; done
+    for f in "${rest[@]}"; do printf '%s\t%s\n' "$f" "$v"; done
     return 0
   fi
   # shellcheck disable=SC2016  # literal jq
@@ -318,8 +341,8 @@ plan_epic_verdicts() {
             else "epic \($v.id)" end
         end;
     $ARGS.positional as $a | ($a | length / 2) as $n
-    | range(0; $n) as $i | "\($a[$i])\t" + verdict($a[$n + $i])' "${files[@]}" "${tags[@]}" <<<"$log" 2>/dev/null \
-    || for f in "${files[@]}"; do printf '%s\tunknown\n' "$f"; done
+    | range(0; $n) as $i | "\($a[$i])\t" + verdict($a[$n + $i])' "${rest[@]}" "${restags[@]}" <<<"$log" 2>/dev/null \
+    || for f in "${rest[@]}"; do printf '%s\tunknown\n' "$f"; done
 }
 
 # plan_epic_settle <plan file> <id>: the plan's `epic: new` line becomes `epic: <id>`, so the epic reads
@@ -473,6 +496,37 @@ plan_loose_rows() {
     | select((.details // []) | if type == "array" then join("\n") else tostring end
         | test($phase_re) | not)
     | .id' <<<"$board"
+}
+
+# plan_for_row <row id> [<item>] -> the one approved plan a hand session worked for a board row, else nothing: the
+# plan file named for the row or the item (_live/<id>.md), or one in the approved ledger whose `# ` title opens with
+# the row id (`# ar-7074: ...`, not a title that merely mentions it). Only a plan with an open phase counts, and a
+# pointer stub never does (its phase N is another plan's), so two live plans, or none, name no plan and a caller ticks
+# only where the answer is plain. agent-land reads it when an item and its call name no plan (ar-8335).
+plan_for_row() {
+  local id="${1,,}" it="${2,,}" ledger f c
+  local -a cand=() led=()
+  plan_store_ready 2>/dev/null || return 0
+  ledger="${PLAN_LEDGER:-$PLAN_STORE/approved.jsonl}"
+  for f in "$id" "$it"; do
+    [[ "$f" =~ ^[a-z0-9][a-z0-9._-]*$ ]] && [ -f "$PLAN_STORE/_live/$f.md" ] && cand+=("$PLAN_STORE/_live/$f.md")
+  done
+  if [[ "$id" =~ ^[a-z0-9]+-[0-9]+$ ]] && [ -s "$ledger" ]; then
+    # The ledger names each plan by the file a session wrote; _live holds them all (~/.claude*/plans link there).
+    mapfile -t led < <(jq -r '.plan // empty | split("/") | last' "$ledger" 2>/dev/null | sort -u)
+    for f in "${led[@]}"; do
+      [ -f "$PLAN_STORE/_live/$f" ] || continue
+      # the file's first `# ` line only: a `# ` comment in a code block is no title
+      awk -v id="$id" 'BEGIN { rc = 1 } /^# / { rc = !(tolower($0) ~ ("^# " id "([^a-z0-9-]|$)")); exit } END { exit rc }' "$PLAN_STORE/_live/$f" && cand+=("$PLAN_STORE/_live/$f")
+    done
+  fi
+  local -A seen=()
+  for c in "${cand[@]}"; do
+    c=$(readlink -f -- "$c")
+    [ -z "${seen[$c]-}" ] || continue
+    seen[$c]=1
+    [ -z "$(plan_pointer "$c")" ] && ! plan_superseded "$c" && plan_has_open_phase "$c" && printf '%s\n' "$c"
+  done | awk 'NR == 1 { p = $0 } END { if (NR == 1) print p }'
 }
 
 # plan_phase_append <plan file> <phase text> -- add `- [ ] <phase text>` after the last line of the plan's

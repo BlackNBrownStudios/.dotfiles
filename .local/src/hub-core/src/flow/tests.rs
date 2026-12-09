@@ -188,30 +188,6 @@ fn six_states_and_four_links_in_flow_order_each_with_its_count() {
 }
 
 #[test]
-fn each_state_carries_the_registrys_row_actions() {
-    let r = fresh();
-    let at = |k: &str| r.actions.get(k).map(Vec::as_slice).unwrap_or_default();
-    assert_eq!(at("review"), ["item-requeue", "hold-repo", "item-cancel"]);
-    assert_eq!(at("done"), ["item-reopen"]);
-    assert_eq!(
-        at("queued"),
-        ["dispatch-start", "item-return", "item-cancel"]
-    );
-    // Waiting is running's part, not a node, and still carries its own (P6, ar-7774): every state
-    // `agent-queue cancel` takes (the `cancelled` exit) is cancelled from its opened row.
-    assert!(r.node("waiting").is_none());
-    assert_eq!(at("waiting"), ["item-cancel"]);
-    let reg = agent_core::stages::fixture();
-    let exit = reg.exits.iter().find(|e| e.id == "cancelled").unwrap();
-    for st in &exit.from {
-        assert!(
-            at(st).iter().any(|a| a == "item-cancel"),
-            "{st} has no Cancel"
-        );
-    }
-}
-
-#[test]
 fn each_state_opens_its_table_and_each_link_joins_two_states() {
     let r = fresh();
     let tables: Vec<_> = r
@@ -270,7 +246,7 @@ fn each_state_opens_its_table_and_each_link_joins_two_states() {
 }
 
 /// The rail on the fixture: a fresh snapshot (312 agent rows in its backlog) and one item shipped today.
-fn fresh() -> Rail {
+pub(super) fn fresh() -> Rail {
     let now = 1_794_010_893;
     let mut p = pipe(0.5);
     p.as_of = Some(now - 60);
@@ -1375,8 +1351,8 @@ fn intake_says_nothing_about_a_daily_cap() {
     );
 }
 
-/// The rail's count of each state is the row count of the list that state opens: the task list
-/// under the stage's preset (`tasks::preset`), with the waiting part said under running.
+/// The rail's count of each state but done is the row count of the list that state opens: the
+/// task list under the stage's preset (`tasks::preset`), with the waiting part said under running.
 /// Two agent backlog rows, a human one, one closed today and an item in each live queue state.
 fn listed_tasks(today: &str) -> (Vec<crate::tasks::Row>, Vec<Item>) {
     use crate::tasks::{self, Feed, Row, Sources};
@@ -1421,25 +1397,40 @@ fn listed_tasks(today: &str) -> (Vec<crate::tasks::Row>, Vec<Item>) {
 }
 
 #[test]
-fn a_rail_count_is_its_stage_lists_total() {
+fn a_rail_count_is_its_stage_lists_total_and_done_the_shipped_count() {
     use crate::table::View;
     use crate::tasks::{self, Row};
     let today = "2026-12-07";
     let (rows, items) = listed_tasks(today);
-    let counts = tasks::stage_counts(&rows, today);
-    let q = Queue {
-        items,
-        ..Queue::default()
-    };
+    let mut counts = tasks::stage_counts(&rows, today);
+    // Done's list (217 closes on 2026-12-08) is not its count: the bar's 127 shipped is (ar-8396).
+    counts.insert("done".into(), 217);
+    let q = shipped(
+        Queue {
+            items,
+            ..Queue::default()
+        },
+        0,
+    );
     let rail = Rail::build_counted(Some(&q), None, &stages(), 0, Some(&counts));
     let listed = |s: &str| {
         let p = tasks::preset(s, today).unwrap();
         View::new::<Row>(&p, "", "", "").apply(&rows).len()
     };
     assert!(!rail.nodes.is_empty());
-    for n in &rail.nodes {
+    for n in rail.nodes.iter().filter(|n| n.key != "done") {
         assert_eq!(n.count, Some(listed(&n.key).to_string()), "{}", n.key);
     }
+    let shipped_today = q.done_today(0).unwrap().shipped.to_string();
+    assert_eq!(shipped_today, "1", "the fixture ships one item");
+    assert_eq!(
+        node_at(&rail, "done").count,
+        Some(shipped_today),
+        "the bar's shipped count, not the 217 its table lists"
+    );
+    // The control: with the queue unread, done says it does not know, never the list's 217.
+    let unread = Rail::build_counted(None, None, &stages(), 0, Some(&counts));
+    assert_eq!(node_at(&unread, "done").count, None);
     let running = rail.nodes.iter().find(|n| n.key == "running").unwrap();
     let waiting = format!("{} waiting", listed("waiting"));
     assert!(

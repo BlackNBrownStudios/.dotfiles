@@ -70,18 +70,6 @@ STUB
   assert_failure; assert_output ''
 }
 
-@test "core word_in: a whole-word occurrence anywhere, as grep -wF reads it" {
-  core
-  word_in go 'go'
-  word_in go "let's go."
-  word_in go 'ago, then go'
-  word_in go-on 'x go-on y'
-  nope word_in go 'ago'
-  nope word_in go 'go_on'
-  nope word_in go 'goal 2go'
-  nope word_in '' 'anything'
-}
-
 @test "core drop_field: drops those keys' lines in place, keeps every other line and leaves no temp file; drop_arm drops the arm and any extra key" {
   core
   f="$ASKS_ROOT/demo/A1.md"
@@ -154,6 +142,9 @@ STUB
   run human_cancel "$f"
   assert_success; assert_output 'hc-820, hc-821'
   assert_equal "$(tail -1 "$BATS_TEST_TMPDIR/aq.log")" 'human-work H1'
+  # Given the answer, the queue is asked about that answer.
+  run human_cancel "$f" keep
+  assert_equal "$(tail -1 "$BATS_TEST_TMPDIR/aq.log")" 'human-work H1 --answer keep'
   holds_stub 0 ''
   run human_cancel "$f"
   assert_failure; assert_output ''

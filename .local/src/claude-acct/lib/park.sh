@@ -580,6 +580,29 @@ park_flow() {
     unpark_ledger move "$PARKED/$key" "$to" "$name" "$note"
 }
 
+# session_gone <verb> <what> <ledger> <server> <cwd> <item> <sid> <resume cmd> -- its tmux session is
+# gone. One that ended while parked whose item has left running (reap settled it, a later start took
+# it, or its PR or ask owns it) has nothing left that resumes it: kept, its ledger failed every
+# dispatch pass's unpark (ar-8403), so it is dropped, its page and audit line carrying the resume
+# command. An item still running, none, or one agent-queue cannot read keeps the ledger and refuses.
+session_gone() {
+    local state=""
+    [[ -z "$6" ]] || state=$(agent-queue show "$6" --json 2>/dev/null | jq -r '.state // empty' 2>/dev/null)
+    [[ -z "$state" || "$state" == running ]] ||
+        { drop_ledger "$1" "$2" "$3" "$8" "its tmux session is gone from server $4 and its item $6 is $state, so nothing resumes session $7" "tmux session gone, item $6 $state; session $7, $8"; return; }
+    refuse "its tmux session is gone from server $4; resume it by hand in $5 with $8"
+}
+
+# drop_ledger <verb> <what> <ledger> <resume cmd> <why> <record note> -- delete a ledger nothing can
+# resume, saying why with its resume command, and page and audit it (record). Rc 0 for unpark, 1 for
+# move, whose session went nowhere.
+drop_ledger() {
+    rm -f "$3"; park_unlock
+    echo "claude-acct: $1 $2: $5; dropped $3 (it was: $4)" >&2
+    record "$2" "dropped: $6"
+    [[ "$1" != move ]]
+}
+
 # unpark_ledger <verb> <ledger> [<to dir> <to name> <note>] -- resume the parked session in its
 # pane, on that account or else the one best() names now, await it, then delete the ledger.
 # A failure keeps the ledger, so `claude-acct unpark` can try again.
@@ -603,11 +626,7 @@ unpark_ledger() {
             [[ "$(tmux -L "$server" display-message -p -t "$pane" '#{pane_dead}' 2>/dev/null)" == 1 ]]; then
             tmux -L "$server" kill-pane -t "$pane"
         fi
-        rm -f "$file"; park_unlock
-        echo "claude-acct: $verb $what: its worktree $cwd is gone, so session $sid cannot resume; dropped $file (it was: $base)" >&2
-        record "$what" "dropped: worktree $cwd is gone; session $sid, $base"
-        [[ "$verb" == move ]] && return 1
-        return 0
+        drop_ledger "$verb" "$what" "$file" "$base" "its worktree $cwd is gone, so session $sid cannot resume" "worktree $cwd is gone; session $sid, $base"; return
     fi
     if (($# > 2)); then
         to="$3" name="$4" note="$5"
@@ -617,7 +636,7 @@ unpark_ledger() {
         to="" name=$(name_of "") note="no usage data"
     fi
     tmux -L "$server" has-session -t "=$session" 2>/dev/null ||
-        { refuse "its tmux session is gone from server $server; resume it by hand in $cwd with $base"; return; }
+        { session_gone "$verb" "$what" "$file" "$server" "$cwd" "$item" "$sid" "$base"; return; }
     # A park keeps its pane, so a pane that is gone, or whose session was made after the park, is a
     # server restart: pane ids restart with it, and resuming into that id would reach a live window
     # (ar-2679; fleet-sessions park_pane_gone is the same test).
