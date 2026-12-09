@@ -9,7 +9,10 @@
 # A checkout a live Unity editor holds (Temp/UnityLockfile plus a running editor on it, the
 # wt_editor_open check worktree gc uses; the lockfile shows the project is loaded, not only a
 # process started there) rewrites assets as it runs, so its tree changes are an info line and
-# no trip until the editor closes; its stashes still count.
+# no trip until the editor closes; its stashes still count. A Unity project's
+# Packages/packages-lock.json is an info line too while Packages/ holds a git-ignored link (a
+# package linked in locally, like the playground's HD art): Unity records the link in the tracked
+# lock on every resolve, and the tool that links it restores the lock before a pull.
 # The Sentinel watch dirty-mains runs it; main-checkout-branch covers the branch; dirty-park
 # sets what it names aside without deleting it.
 #
@@ -60,6 +63,15 @@ old_entries() {
   return 0
 }
 
+# linked_packages <top> - how many entries in <top>/Packages are symlinks git ignores.
+linked_packages() {
+  local l n=0
+  for l in "$1"/Packages/*; do
+    [ -L "$l" ] && git -C "$1" check-ignore -q -- "Packages/${l##*/}" && n=$((n + 1))
+  done
+  printf '%s' "$n"
+}
+
 # sample <lines> - the count and up to three of the lines, for a one-line report.
 sample() {
   local -a a
@@ -76,22 +88,28 @@ while IFS= read -r repo; do
   # A path that names a subdirectory of a clone is reported once, at the clone.
   top="$(cd -P -- "$repo" && pwd -P)"
   [ "$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null)" = "$top" ] || continue
-  tree=() parts=() held=""
+  # trips count toward the exit code; info lines only print.
+  tree=() trips=() info=()
   tracked="$( { git -C "$repo" diff -z --name-only HEAD -- 2>/dev/null || git -C "$repo" diff -z --name-only --cached -- 2>/dev/null; } | old_entries "$repo")"
+  if grep -qxF Packages/packages-lock.json <<< "$tracked" && links="$(linked_packages "$top")" && [ "$links" -gt 0 ]; then
+    tracked="$(grep -vxF Packages/packages-lock.json <<< "$tracked")"
+    info+=("info: Unity records the $links git-ignored package link(s) in Packages/ there, not counted: Packages/packages-lock.json")
+  fi
   [ -n "$tracked" ] && tree+=("tracked changes older than ${AGE_MIN}m: $(sample "$tracked")")
   untracked="$(git -C "$repo" ls-files -z --others --exclude-standard --directory --no-empty-directory 2>/dev/null | old_entries "$repo")"
   [ -n "$untracked" ] && tree+=("untracked older than ${AGE_MIN}m: $(sample "$untracked")")
   if [ "${#tree[@]}" -gt 0 ] && [ -e "$top/Temp/UnityLockfile" ] && wt_editor_open "$top"; then
     held="info: a live Unity editor holds it, not counted: ${tree[0]}"
     [ "${#tree[@]}" -gt 1 ] && held="$held; ${tree[1]}"
-  elif [ "${#tree[@]}" -gt 0 ]; then
-    parts+=("${tree[@]}")
+    info=("$held" "${info[@]}")
+  else
+    trips+=("${tree[@]}")
   fi
   stashes="$(git -C "$repo" stash list --format='%ct %gd' 2>/dev/null | awk -v c="$cut_stash" '$1 <= c' | grep -c .)"
-  [ "$stashes" -gt 0 ] && parts+=("$stashes stash(es) older than ${STASH_DAYS}d")
-  [ -n "$held" ] && parts+=("$held")
+  [ "$stashes" -gt 0 ] && trips+=("$stashes stash(es) older than ${STASH_DAYS}d")
+  parts=("${trips[@]}" "${info[@]}")
   [ "${#parts[@]}" -gt 0 ] || continue
-  [ "${#parts[@]}" -gt 1 ] || [ -z "$held" ] && found=1
+  [ "${#trips[@]}" -gt 0 ] && found=1
   [ "$QUIET" = 1 ] && continue
   branch="$(git -C "$repo" symbolic-ref -q --short HEAD || printf 'detached')"
   line="${repo/#"$HOME"/\~} ($branch): ${parts[0]}"

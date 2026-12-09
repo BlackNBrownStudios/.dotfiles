@@ -167,6 +167,30 @@ unity_on() {
   assert_failure 1
 }
 
+# HD mode links git-ignored packages into Packages/, and Unity records them in the tracked lock on
+# every resolve (the playground's scripts/hd.sh); the lock is an info line while such a link exists.
+@test "a Unity lock that records a git-ignored package link is an info line; anything else still trips" {
+  mkdir -p "$REPO/Packages" "$HOME/hd-art"
+  echo '{}' > "$REPO/Packages/packages-lock.json"
+  echo 'Packages/*-hd' >> "$REPO/.gitignore"
+  git -C "$REPO" add Packages/packages-lock.json .gitignore
+  git -C "$REPO" commit -qm lock
+  echo '{"hd": 1}' > "$REPO/Packages/packages-lock.json"
+  touch -d '2 hours ago' "$REPO/Packages/packages-lock.json"
+  run "$DIRTY"
+  assert_failure 1
+  assert_output --partial 'tracked changes older than 60m: 1 (Packages/packages-lock.json)'
+  ln -s "$HOME/hd-art" "$REPO/Packages/com.x.art-hd"
+  run "$DIRTY"
+  assert_success
+  assert_output '~/src/proj (main): info: Unity records the 1 git-ignored package link(s) in Packages/ there, not counted: Packages/packages-lock.json'
+  echo two > "$REPO/a.txt"
+  touch -d '2 hours ago' "$REPO/a.txt"
+  run "$DIRTY"
+  assert_failure 1
+  assert_output '~/src/proj (main): tracked changes older than 60m: 1 (a.txt); info: Unity records the 1 git-ignored package link(s) in Packages/ there, not counted: Packages/packages-lock.json'
+}
+
 @test "--quiet reports through the exit code only" {
   rm "$REPO/a.txt"
   run "$DIRTY" --quiet
