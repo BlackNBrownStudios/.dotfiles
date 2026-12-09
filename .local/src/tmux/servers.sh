@@ -1129,7 +1129,13 @@ _all_rows() {
     printf '%s\n' "${stranded[@]}"
   fi
   printf '%s' "$body"
-  if [ "$fleet_ok" = 1 ]; then _remote_rows; printf '%s' "$_ROWS"; fi
+  _fleet_rows "$fleet_ok"
+}
+
+# _fleet_rows <fleet_ok> -- the rows for other machines: each worker's sessions when the fleet
+# state is fresh (1), then one ssh row per fleet host.
+_fleet_rows() {
+  if [ "$1" = 1 ]; then _remote_rows; printf '%s' "$_ROWS"; fi
   _host_rows; printf '%s' "$_ROWS"
 }
 
