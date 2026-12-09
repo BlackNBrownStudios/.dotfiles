@@ -10,7 +10,7 @@ tests/ directory or past a `#[cfg(test)]` that opens a `mod` (a test sets the nu
 operator tunes them), and every other shape (a Duration const, a Python or TOML default). Each one must be one of:
 
 - a settings registry row of its tool: a row whose key ends in .NAME, or whose key behind its conf's
-  prefix is NAME (dispatch.TARGET_PRESENT is DISPATCH_TARGET_PRESENT), and whose `file` is this file or
+  prefix is NAME (dispatch.RUN_FLOOR is DISPATCH_RUN_FLOOR), and whose `file` is this file or
   whose `file` or `reader` names its tool (.local/src/<tool>/..., .local/bin/<tool>, .local/lib/<tool>.sh).
   For a shell default alone on its line, NAME may be the variable it is assigned to instead;
 - marked as mechanism: a `# mechanism: <reason>` (`// mechanism: <reason>` in Rust) comment on its line
