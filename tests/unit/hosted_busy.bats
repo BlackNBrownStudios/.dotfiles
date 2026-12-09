@@ -156,6 +156,17 @@ fixture_jobs() {
   assert_failure
   [ ! -e "$BATS_TEST_TMPDIR/sleeps" ]
   [ "$(wc -l <"$BATS_TEST_TMPDIR/calls")" = 1 ]
+  # The API's own message is in the log, so a 403 for a lost permission reads as one.
+  [[ $stderr == *"returned 403: Server Error"* ]]
+}
+
+@test "a curl failure that is not a network one (a bad certificate) fails at once, with no wait" {
+  fixture_runs 1
+  flaky actions_workflows_tests.yml_runs_status_in_progress_per_page_100 exit60
+  run --separate-stderr "$SUBJECT"
+  assert_failure
+  [ ! -e "$BATS_TEST_TMPDIR/sleeps" ]
+  [[ $stderr == *"curl exit 60, not retried"* ]]
 }
 
 @test "no retry starts past the deadline" {

@@ -36,9 +36,10 @@
 # the five waits (62 s) outlast a 35 s API outage (2026-12-09 03:22Z, runs 48219836612,
 # 48220353156, 48220302840: curl's --retry 2 spans about 10 s, so each count failed, tests.yml sent
 # every shard to the pool, and 25 waited up to 523 s). Every retry shares one deadline,
-# DEADLINE_S seconds from the script's start (inside the weights job's 3 minutes, whose checkout and
-# table steps run first); a retry that would pass it is not started. Any other status (401, 403,
-# 404, 422) fails at once, and a call that is still failing at the end fails the script.
+# DEADLINE_S seconds from the script's start (inside the weights job's 3 minutes, whose checkout
+# and table steps run first); a retry that would pass it is not started, and an attempt past it
+# gets 5 s, so a slow API cannot stretch the count either. Any other status (401, 403,
+# 404, 422), or a curl exit that is not a network failure, fails at once, and a call that is still failing at the end fails the script.
 # Limits: it reads 100 runs and 100 jobs per run (a tests.yml run has about 45), and two weights
 # jobs counting at the same moment (each about 10 s) still read the same count, so a burst can
 # overfill hosted by one run's share; those jobs queue on hosted until a slot frees. A run on a
@@ -54,24 +55,34 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 # Seconds from the script's start after which no retry begins; the weights job's budget is 180.
-DEADLINE_S=${HOSTED_BUSY_DEADLINE_S:-100}
+DEADLINE_S=${HOSTED_BUSY_DEADLINE_S:-90}
 
 # gh_get <path> [curl option...]: one GET, its body on stdout. The URL goes last, where
 # tests/unit/hosted_busy.bats's stub reads it. A transient failure waits and retries (the header
 # comment gives the schedule and why); the sleep is a backoff delay, GitHub signals no recovery.
 gh_get() {
-  local path=$1 out="$tmp/get.$BASHPID" code rc delay
+  local path=$1 out="$tmp/get.$BASHPID" code rc delay budget
   shift
   for delay in 2 4 8 16 32 stop; do
     rc=0
-    code=$(curl -sS --max-time 20 -o "$out" -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "$@" "$api/$path") || rc=$?
+    # An attempt gets 20 s, or what is left of the deadline (at least 5 s), so a slow API cannot
+    # stretch the count past the weights job's 3 minutes by a string of 20 s attempts.
+    budget=$((DEADLINE_S - SECONDS))
+    ((budget < 5)) && budget=5
+    ((budget > 20)) && budget=20
+    code=$(curl -sS --max-time "$budget" -o "$out" -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "$@" "$api/$path") || rc=$?
     if [ "$rc" = 0 ] && [[ $code == 2* ]]; then
       cat "$out"
       return 0
     fi
-    # A status that is not transient (401, 403, 404, 422) will not change on a retry.
+    # A status that is not transient (401, 403, 404, 422) or a curl exit that is not a network
+    # failure (3 bad URL, 60 certificate, 77 CA file) will not change on a retry.
     if [ "$rc" = 0 ] && ! [[ $code == 5* || $code == 408 || $code == 429 ]]; then
-      echo "hosted-busy.sh: GET $path returned $code" >&2
+      echo "hosted-busy.sh: GET $path returned $code: $(jq -r '.message // empty' "$out" 2>/dev/null | cut -c1-200)" >&2
+      return 1
+    fi
+    if [ "$rc" != 0 ] && ! [[ " 5 6 7 18 28 35 52 55 56 " == *" $rc "* ]]; then
+      echo "hosted-busy.sh: GET $path failed with curl exit $rc, not retried" >&2
       return 1
     fi
     if [ "$delay" = stop ] || ((SECONDS + delay >= DEADLINE_S)); then
