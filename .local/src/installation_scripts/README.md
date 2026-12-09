@@ -335,7 +335,7 @@ PROFILE_ENABLE_SSH=true
 
 **`DIGITALOCEAN_ACCESS_TOKEN` or the `TF_VAR_*` Spaces keys are unset after `~/.zshenv` became a link?**
 - The tracked `.zshenv` sources `~/.config/secrets/load-secrets.sh` when that file exists; it lives outside both repos, so a fresh machine has none, and a hand-written `~/.zshenv` that sourced it was backed up by `dotfiles-deploy --apply` (under `~/.local/state/dotfiles-deploy/backup/`) or moved to `~/.zshenv.preinstall.bak` by the installer.
-- Check: `zsh -c 'echo ${DIGITALOCEAN_ACCESS_TOKEN:+set}'` prints `set`. If not and the loader exists, `dotfiles-deploy --check --only .zshenv` says whether the link is in place and `sops` must be on PATH; if the loader is missing, copy it and its `~/.config/secrets/do.env` from the workstation.
+- Check: `zsh -c 'echo ${DIGITALOCEAN_ACCESS_TOKEN:+set}'` prints `set`. If not and the loader exists, `dotfiles-deploy --check --only .zshenv` says whether the link is in place and `sops` must be on PATH; if the loader is missing, the machine never had one: it and its `~/.config/secrets/do.env` are hand setup on the workstation, which no installer provisions yet.
 
 **Want to go back to SDDM?**
 - Switch to a non-autologin profile: `profile-switch secure`
