@@ -194,7 +194,10 @@ pub fn finish_delivery(
     now: i64,
 ) -> io::Result<bool> {
     let ended = locked(file, false, || {
-        let ask = read(file)?;
+        let ask = match read(file) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+            r => r?,
+        };
         if ask.get("delivery") != "delivering" || ask.get("delivery_at") != stamp {
             return Ok(false);
         }
