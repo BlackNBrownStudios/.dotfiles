@@ -818,7 +818,13 @@ pub fn ci(i: &crate::infra::Infra) -> Card {
     let g = &i.ci.glance;
     let mut c = Card::new("ci", "CI", COUNTED)
         .bar(g.up as usize, 0, down.len())
-        .part("Queued", g.queued, Level::Ok)
+        .part(
+            "Queued",
+            g.unread
+                .as_ref()
+                .map_or(g.queued.to_string(), |_| crate::reading::NOT_READ.into()),
+            g.unread.as_ref().map_or(Level::Ok, |_| Level::Nodata),
+        )
         .part(
             "Runners up",
             g.up_line(),
@@ -832,8 +838,20 @@ pub fn ci(i: &crate::infra::Infra) -> Card {
     if down.len() + runs.len() + i.ci.red.len() > 0 {
         c.level = Level::Red;
     }
-    c.big = g.busy.to_string();
-    c.unit = "CI running".into();
+    // A failed GitHub read leaves no job count: the card says so (`Glance::unread`), never a 0.
+    match &g.unread {
+        Some(why) => {
+            c.big = crate::reading::NOT_READ.to_uppercase();
+            c.unit = why.clone();
+            if c.level != Level::Red {
+                c.level = Level::Warn;
+            }
+        }
+        None => {
+            c.big = g.busy.to_string();
+            c.unit = "CI running".into();
+        }
+    }
     let red =
         i.ci.red
             .iter()
@@ -854,7 +872,7 @@ pub fn ci(i: &crate::infra::Infra) -> Card {
             None,
         )
     });
-    let oldest = g.next.first().map(|q| {
+    let oldest = g.next.first().filter(|_| g.unread.is_none()).map(|q| {
         row(
             format!("{} {}", q.repo, q.job).trim().to_string(),
             format!("oldest queued, {} x{}", agent_core::fmt::age(q.wait), q.n),

@@ -775,6 +775,28 @@ fn ci_sums_the_sites_and_names_only_what_is_down() {
 }
 
 #[test]
+fn the_ci_row_says_github_is_unread_never_zero_running() {
+    let mut inf = infra(vec![]);
+    inf.ci.glance.busy = 0;
+    inf.ci.glance.queued = 0;
+    inf.ci.glance.unread = Some("GitHub rate-limited until 16:35".into());
+    let p = phone(&state(), None, Some(&inf));
+    let row = p.rows.iter().find(|r| r.head == "ci").unwrap();
+    assert_eq!(
+        texts(&p, "ci"),
+        ["CI: GitHub rate-limited until 16:35, -/- up"]
+    );
+    assert_eq!(row.level, Level::Warn);
+    // A runner already down stays red: the unread words never lower it.
+    inf.ci.glance.alert = Level::Red;
+    let p = phone(&state(), None, Some(&inf));
+    assert_eq!(
+        p.rows.iter().find(|r| r.head == "ci").unwrap().level,
+        Level::Red
+    );
+}
+
+#[test]
 fn an_all_green_fleet_is_one_line_a_section() {
     let s = json!({"generated_epoch": NOW, "counts": {"WORKING": 2}, "asks": [], "main": [], "sessions": []});
     let q = queue_of(vec![(State::Running, "r1")]);

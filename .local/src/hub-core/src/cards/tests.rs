@@ -1038,6 +1038,38 @@ fn the_ci_card_reads_the_glance_and_is_red_only_for_a_fault_never_queue_depth() 
 }
 
 #[test]
+fn the_ci_card_says_github_is_unread_never_zero_running() {
+    let mut i = crate::infra::Infra {
+        ok: true,
+        ..Default::default()
+    };
+    i.ci.glance.up = 5;
+    i.ci.glance.expected = 5;
+    i.ci.glance.unread = Some("GitHub rate-limited".into());
+    i.ci.glance.next = vec![crate::ci::Queued {
+        job: "build".into(),
+        repo: "app".into(),
+        n: 2,
+        wait: 600,
+        ..Default::default()
+    }];
+    let c = ci(&i);
+    let part = |l: &str| c.parts.iter().find(|p| p.label == l).unwrap().clone();
+    assert_eq!(
+        (c.big.as_str(), c.unit.as_str(), c.level),
+        ("NOT READ", "GitHub rate-limited", Level::Warn)
+    );
+    assert_eq!(
+        (part("Queued").value.as_str(), part("Queued").level),
+        (crate::reading::NOT_READ, Level::Nodata)
+    );
+    assert!(c.lists.iter().all(|l| l.rows.is_empty()));
+    // A fault the reads still prove stays red.
+    i.ci.red = vec!["Checks main".into()];
+    assert_eq!(ci(&i).level, Level::Red);
+}
+
+#[test]
 fn a_release_row_names_the_channel_that_was_not_read() {
     let mut a = crate::releases::App {
         project: "game".into(),
