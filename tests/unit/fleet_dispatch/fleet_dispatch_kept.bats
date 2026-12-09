@@ -12,7 +12,7 @@ fd() { "$REPO_ROOT/.local/bin/fleet-dispatch" "$@"; }
 
 @test "headroom answers from the last pass's headroom.json while it is under DISPATCH_KEPT_MIN old; --live and an older one read now" {
   two_items
-  export DISPATCH_PER_PASS=0 DISPATCH_TARGET_AWAY=6
+  export DISPATCH_PER_PASS=0 ACCT_FLEET_CAP=6
   fleet_state 5
   run fd headroom --json
   assert_equal "$(jq -r .could_start <<<"$output")" 1
