@@ -372,7 +372,7 @@ load 'main'
   ACCT_RC=1
   route "$it" "$v" || fail "the codex trial pick was refused with Claude full ($ROUTE_WHY)"
   assert_equal "$ROUTE_HARNESS $ROUTE_MODEL" 'codex sol'
-  # Negative control: the Codex source out of room (its reserve, max_live or pace) sends the item to claude, never past the source's own cap.
+  # Negative control: the Codex source out of room (its reserve, rpm cap or pace) sends the item to claude, never past the source's own cap.
   ACCT_RC=0
   ACCT_ROWS='{"accounts":[{"dir":"/home/u/.claude-personal","rank":1}],"sources":[{"name":"codex","rank":1,"room":{"ok":false,"reasons":["reserve"],"why":"inside its reserve"}}]}'
   route "$it" "$v" || fail "claude with room did not take it when codex was full ($ROUTE_WHY)"

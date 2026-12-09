@@ -373,10 +373,10 @@ case "$1" in log) echo run-9 ;; classify)
   assert_called '--lane trainee --by rule'
   # t-one takes go's last slot (claude-acct counts every item live on the source), so the next one-point
   # row takes the verdict's fit.
-  src_shut go 'go: its 1 live sessions are all it takes (max_live 1)'
+  src_shut go 'go: its 1 live sessions are all it takes (13 rpm over 13 a run)'
   agent-queue add --project game --slug t-one-b --priority urgent --tags tier1 "Fix the menu footer #pts/1" >/dev/null
   run trainee_why "$(agent-queue show t-one-b --json)" gotrain
-  assert_failure; assert_output 'gotrain: go: its 1 live sessions are all it takes (max_live 1)'
+  assert_failure; assert_output 'gotrain: go: its 1 live sessions are all it takes (13 rpm over 13 a run)'
   # A rejected row is redone on claude, so it is no item on go, though its trainee: stays.
   "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-reject t-one --why 'redo on claude' >/dev/null
   agent-queue move t-one running >/dev/null

@@ -183,6 +183,52 @@ EOF
   assert_output ''
 }
 
+# ar-8222: OtPvmy's resume ran "agent-land 3361 --item ar-2567" after reap had returned ar-2567 to its row
+# behind the ask, and read "done cancelled, not open".
+@test "an item returned to its row behind an answered ask is reopened and lands; a refused reopen merges nothing; a plain cancel is still refused" {
+  jq -n '{rows: [{project: "agent-runtime", lane: "agent", id: "ar-77", state: "open", tags_cased: ["ask/OtPvmy"]}]}' >"$NOTES_FIXTURE/board.json"
+  mkdir -p "$AGENT_ASK_ROOT/dotfiles"
+  printf 'id: OtPvmy\nstatus: answered\nanswer: yes\nanswered_by: human\n' >"$AGENT_ASK_ROOT/dotfiles/OtPvmy.md"
+  item park 'board:agent-runtime:ar-77' agent
+  # The session ended on its ask: reap's ask_home returns the item to its row.
+  agent-queue return park --why "session dotfiles-agent-16 ended on ask OtPvmy: its board row waits on that ask" >/dev/null
+  run agent-queue show park --json
+  assert_output --partial '"end_reason":"returned"'
+  printf 'The change.\n\nItem: park\n' >"$NOTES_FIXTURE/body"
+  run "$LAND" 42 --item park --dry-run
+  assert_success
+  assert_output --partial 'item: park was returned to its board row; a landing reopens it'
+  run bash -c "agent-queue show park --json | jq -r .state"
+  assert_output done
+  # A row closed meanwhile: the reopen is refused, so nothing merges and the item stays done.
+  jq -n '{rows: []}' >"$NOTES_FIXTURE/board.json"
+  run "$LAND" 42 --item park
+  assert_failure 2
+  assert_output --partial 'could not be reopened, so nothing merged'
+  refute_output --partial 'merge: #42 MERGED'
+  run bash -c "agent-queue show park --json | jq -r .state"
+  assert_output done
+  jq -n '{rows: [{project: "agent-runtime", lane: "agent", id: "ar-77", state: "open", tags_cased: ["ask/OtPvmy"]}]}' >"$NOTES_FIXTURE/board.json"
+  run "$LAND" 42 --item park
+  assert_success
+  refute_output --partial 'not open'
+  assert_output --partial 'item: reopened park, returned to its board row, to land #42 under it'
+  assert_output --partial 'item: park done with pr:o/r#42'
+  run bash -c "agent-queue show park --json | jq -r '[.state, .status, .outcome, .pr] | join(\" \")'"
+  assert_output 'done ok landed o/r#42'
+  run board_calls
+  assert_line 'notes ptask agent-runtime --agent start ar-77'
+  assert_line --partial 'ptask agent-runtime --agent done ar-77 --proof pr:o/r#42'
+  # NEGATIVE CONTROL: a cancel that is no return stays a closed decision.
+  item gone 'board:agent-runtime:ar-78' agent
+  agent-queue cancel gone >/dev/null
+  printf 'https://github.com/o/r/pull/43\n' >"$NOTES_FIXTURE/url"
+  printf 'OPEN\n' >"$NOTES_FIXTURE/state"
+  run "$LAND" 43 --item gone
+  assert_failure 2
+  assert_output --partial 'queue item gone is done cancelled, not open'
+}
+
 @test "a re-run after a failed board step finds the item done with this PR and closes the row" {
   item fix 'board:game:fix it' human
   mv "$SANDBOX/bin/notes" "$SANDBOX/notes.ok"

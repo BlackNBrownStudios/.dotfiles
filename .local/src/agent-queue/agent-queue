@@ -125,7 +125,8 @@
 #       take off the queue: its resume cancels it or returns it with --drop or with no board row, or the ask names it and offers a
 #       cancel or drop option. agent-ask makes such an ask an approval, so only the human answers it (ar-5962)
 #   reopen <slug> [--to running|waiting] [--why text] [--unland <owner>/<repo>#<N>]   a falsely-done item back to running (or waiting),
-#       its row started again. A failed close reopens as it is; an ok close only with --unland naming the PR it
+#       its row started again. A failed close reopens as it is, and so does one returned behind an ask once its row is open
+#       with every gate clear and no other live item on it (the ask's resume lands under it, ar-8222); an ok close only with --unland naming the PR it
 #       closed on that was not its work, which comes off pr:, merged: and closing_pr:, and its row reopens through
 #       `notes ptask reopen`. Items `after:` it that the ok close released stay started.
 #   stats [--json] [--flow] [--since YYYY-MM-DD|Nd|N]    Nd and N: that many days ago, a local day
@@ -322,7 +323,7 @@ AQ_EX_HELD=5
 # is read only from its own verb.
 AQ_EX_GATED=6
 # A promote's add (--from board:<project>:<id>), or an add whose story row (an open twin notes hands back, a --row
-# linked before the lock) another live item already works or takes (live_owner row; board_row_owner, story_owner):
+# linked before the lock) another live item already works or takes (owner_check: src/queue/addcheck.rs, its from and story checks):
 # nothing is written, and the row stays that item's. Two items on one row lose a close: agent-land leaves the row to
 # the other item's landing, and when that item is returned instead, the row goes back open with its work merged
 # (2026-12-01: ucp-3386 after #3553, ar-6521).
