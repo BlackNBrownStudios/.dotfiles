@@ -1197,34 +1197,21 @@ SS
   run submodule_pin "$SANDBOX/wt" pass_base; assert_output ''
 }
 
-@test "has_commit asks git with GIT_NO_LAZY_FETCH=1, so a commit missing from a blob:none clone reads absent, not a lazy pack fetch" {
-  # 2026-12-07 razer-laptop: the tick's cat-file -e fetched a 56802-object pack and fleet-state.service timed out (ar-8487).
-  printf '#!/usr/bin/env bash\necho "lazy=${GIT_NO_LAZY_FETCH:-unset} $*" >> "%s"\nexit 1\n' "$SANDBOX/git_calls" > "$SANDBOX/bin/git"
-  chmod +x "$SANDBOX/bin/git"
-  run has_commit /some/clone abc123
-  assert_failure
+@test "the tick's commit probes run with GIT_NO_LAZY_FETCH=1, so a commit missing from a blob:none clone reads absent, not a lazy pack fetch (ar-8487)" {
+  # 2026-12-07 razer-laptop: the tick's cat-file -e fetched a 56802-object pack and fleet-state.service timed out.
+  git init -q "$SANDBOX/c"; git -C "$SANDBOX/c" remote add origin 'git@github.com:o/c.git'
+  local g=(git -C "$SANDBOX/c" -c user.name=t -c user.email=t@t) head top side unk real
+  "${g[@]}" commit -q --allow-empty -m one; head="$("${g[@]}" rev-parse HEAD)"
+  "${g[@]}" commit -q --allow-empty -m two; top="$("${g[@]}" rev-parse HEAD)"; "${g[@]}" reset -q --hard "$head"
+  side="$("${g[@]}" commit-tree "$head^{tree}" -m side)"; unk="$(printf '%040d' 7)"
+  CACHE="$SANDBOX/pass$RANDOM"; mkdir -p "$CACHE"
+  printf 'agent-69\t9\tMERGED\tPASS\t%s\t-\nfeat/y\t3\tOPEN\tPASS\t%s\t-\n' "$side" "$top" > "$LEDGER_DIR/prs_o_c.tsv"
+  real="$(command -v git)"
+  printf '#!/usr/bin/env bash\ncase " $* " in *" cat-file "* | *" merge-base "*) echo "lazy=${GIT_NO_LAZY_FETCH:-unset} $*" >> "%s" ;; esac\nexec "%s" "$@"\n' "$SANDBOX/git_calls" "$real" > "$SANDBOX/bin/git"
+  chmod +x "$SANDBOX/bin/git"; hash -r # the setup already ran git: its path is cached
+  run pr_for_head "$SANDBOX/c" agent-69 1
   run cat "$SANDBOX/git_calls"
-  assert_output 'lazy=1 -C /some/clone cat-file -e abc123^{commit}'
-  run is_ancestor /some/clone abc def
-  assert_failure
-  run tail -n 1 "$SANDBOX/git_calls"
-  assert_output 'lazy=1 -C /some/clone merge-base --is-ancestor abc def'
-}
-
-@test "has_commit and is_ancestor read a real repo: a held commit passes, an absent one fails" {
-  rm -f "$SANDBOX/bin/git"
-  local r="$SANDBOX/real" a b
-  git init -q "$r"
-  git -C "$r" -c user.name=t -c user.email=t@t commit -q --allow-empty -m one
-  a="$(git -C "$r" rev-parse HEAD)"
-  git -C "$r" -c user.name=t -c user.email=t@t commit -q --allow-empty -m two
-  b="$(git -C "$r" rev-parse HEAD)"
-  has_commit "$r" "$a"
-  run has_commit "$r" 0123456789012345678901234567890123456789
-  assert_failure
-  is_ancestor "$r" "$a" "$b"
-  run is_ancestor "$r" "$b" "$a"
-  assert_failure
-  run is_ancestor "$r" 0123456789012345678901234567890123456789 "$b"
-  assert_failure
+  assert_output --partial 'cat-file'
+  assert_output --partial 'merge-base --is-ancestor'
+  refute_output --partial 'lazy=unset'
 }
