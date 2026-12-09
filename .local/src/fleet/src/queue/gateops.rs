@@ -10,7 +10,7 @@ use crate::call::Call;
 use std::io::Write;
 
 /// The gate ops, each with the flags it reads beyond the hold world.
-const OPS: [(&str, &[&str]); 12] = [
+const OPS: [(&str, &[&str]); 13] = [
     ("gate", &["--json", "--all"]),
     ("pending-gates", &["--keep-after", "--own-pr-set"]),
     ("add-gates", &["--rows-filed"]),
@@ -22,6 +22,7 @@ const OPS: [(&str, &[&str]); 12] = [
     ("hold-reason", &[]),
     ("dispatch-held", &[]),
     ("check-after", &[]),
+    ("check-tags", &["--slug", "--own-pr-set", "--board-gate"]),
     ("waits-on", &[]),
     ("waits-turn", &[]),
     ("gate-row", &[]),
@@ -240,6 +241,31 @@ fn op_outbox_filed(c: &Call) -> Result<i32, String> {
     Ok(i32::from(!f.failed.is_empty()))
 }
 
+/// `check-tags <tags> [--slug S --own-pr-set P] [--board-gate]` and the hold world: exit 1 with the
+/// refusal on stderr for a hold tag the queue could not read. `--own-pr-set`: the PRs the same `set`
+/// writes, which join the item's own.
+fn op_check_tags(c: &Call) -> Result<i32, String> {
+    let w = hold_world(c)?;
+    let slug = c.flag("--slug");
+    let own = match slug {
+        Some(s) => gate::own_prs(&w.dir, s, c.flag("--own-pr-set").unwrap_or(""))?,
+        None => String::new(),
+    };
+    match gate::check_tags(
+        &w,
+        c.word(0, "tags")?,
+        slug,
+        &own,
+        c.flag("--board-gate").is_some(),
+    ) {
+        Ok(()) => Ok(0),
+        Err(m) => {
+            eprintln!("agent-queue: {m}");
+            Ok(EX_NO)
+        }
+    }
+}
+
 /// Whether `op` is one of these.
 pub fn handles(op: &str) -> bool {
     OPS.iter().any(|(o, _)| *o == op)
@@ -260,6 +286,7 @@ pub fn op(c: &Call) -> Option<Result<i32, String>> {
         "hold-reason" => op_hold_reason(c),
         "dispatch-held" => op_dispatch_held(c),
         "check-after" => op_check_after(c),
+        "check-tags" => op_check_tags(c),
         "waits-on" => op_waits_on(c),
         "waits-turn" => op_waits_turn(c),
         "gate-row" => op_gate_row(c),

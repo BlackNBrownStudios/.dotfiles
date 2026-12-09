@@ -5,7 +5,7 @@
 //! written); EX_DATAERR one item in two active files; EX_USAGE a call the op does not know;
 //! EX_IOERR a write that failed. A wrapper reads any exit but 1 and EX_TEMPFAIL as fatal.
 
-use super::{admission, asks, gate, gateops, hold, lock, miss, owners, store, tags};
+use super::{admission, asks, gateops, hold, lock, miss, owners, store, tags};
 use crate::call::Call;
 use crate::clock;
 use std::fs::File;
@@ -304,31 +304,6 @@ fn op_gate_board_tag(c: &Call) -> Result<i32, String> {
     )
 }
 
-/// `check-tags <tags> [--slug S --own-pr-set P] [--board-gate]` and the hold world: exit 1 with the
-/// refusal on stderr for a hold tag the queue could not read. `--own-pr-set`: the PRs the same `set`
-/// writes, which join the item's own.
-fn op_check_tags(c: &Call) -> Result<i32, String> {
-    let w = hold_world(c)?;
-    let slug = c.flag("--slug");
-    let own = match slug {
-        Some(s) => gate::own_prs(&w.dir, s, c.flag("--own-pr-set").unwrap_or(""))?,
-        None => String::new(),
-    };
-    match gate::check_tags(
-        &w,
-        c.word(0, "tags")?,
-        slug,
-        &own,
-        c.flag("--board-gate").is_some(),
-    ) {
-        Ok(()) => Ok(0),
-        Err(m) => {
-            eprintln!("agent-queue: {m}");
-            Ok(EX_NO)
-        }
-    }
-}
-
 /// `pull-ok --signals a,b`: exit 0 when one of those signals names an active exemption.
 fn op_pull_ok(c: &Call) -> Result<i32, String> {
     let sig: Vec<&str> = c
@@ -542,26 +517,6 @@ fn op_stack_pr(c: &Call) -> Result<i32, String> {
     Ok(0)
 }
 
-/// check-tags: the hold world and the item whose tags they are.
-const CHECK_TAGS: [&str; 16] = [
-    "--asks",
-    "--ask-bin",
-    "--hold-bin",
-    "--presence",
-    "--schedules",
-    "--pr-cache",
-    "--pr-ttl",
-    "--desk-start-min",
-    "--prio-words",
-    "--glue",
-    "--now",
-    "--add-stacks",
-    "--add-project",
-    "--slug",
-    "--own-pr-set",
-    "--board-gate",
-];
-
 /// The flags beyond the common ones that an op reads.
 fn own_flags(op: &str) -> &'static [&'static str] {
     match op {
@@ -570,7 +525,6 @@ fn own_flags(op: &str) -> &'static [&'static str] {
         "ask-pending" => &["--asks", "--ask-bin"],
         "ask-options" | "gate-queue-tag" => &["--asks"],
         "gate-board-tag" => &["--day"],
-        "check-tags" => &CHECK_TAGS,
         "pull-ok" => &["--signals"],
         "owners" => &["--kind", "--value", "--self", "--own-plan", "--held"],
         "overlaps" => &["--self", "--own-plan", "--held"],
@@ -640,7 +594,6 @@ fn gate_op(c: &Call) -> Option<Result<i32, String>> {
         "ask-dead" => c.word(0, "an answer").map(|w| i32::from(!asks::dead(w))),
         "gate-queue-tag" => op_gate_queue_tag(c),
         "gate-board-tag" => op_gate_board_tag(c),
-        "check-tags" => op_check_tags(c),
         "pull-ok" => op_pull_ok(c),
         "admission-exempt" => op_admission_exempt(c),
         "admission-rows" => op_admission_rows(c),

@@ -4,14 +4,12 @@
 //! rows a gate is written to (gate_row) and re-pointed at once triage filed their prerequisite
 //! (outbox_filed). Each is a function of the queue and the board; the verbs that call them are bash.
 
-use super::board::{self, Row};
+use super::board::{self, Row, NOTES};
 use super::gate::{find_item, own_prs, Engine, State};
 use super::hold::{self, has_word, Eval, World};
 use super::{store, tags};
 use std::path::Path;
 use std::process::{Command, Stdio};
-
-const NOTES: &str = "notes";
 
 /// Whether `prog` is on the PATH, as `command -v` finds it.
 fn on_path(prog: &str) -> bool {
@@ -62,7 +60,24 @@ fn row_id(row: &str) -> &str {
 /// with no row.
 pub fn pending_gates(w: &World, p: &Pending) -> Result<String, String> {
     let mut e = Eval::new(w);
-    let mut out: Vec<String> = Vec::new();
+    let mut out = after_gates(w, &mut e, p)?;
+    out.extend(tag_gates(w, &mut e, p)?);
+    Ok(out.join(" "))
+}
+
+/// The refusal for an `after:` item with no board row to wait on.
+fn no_row(p: &Pending, s: &str) -> String {
+    let slug = p.slug;
+    if p.verb == "return" {
+        format!("cannot return {slug}: it waits on {s}, which has no board row for its row to wait on (#after/<row-id>); return {s}, which takes {slug} back with it, or set {slug} after= without it")
+    } else {
+        format!("cannot hold {slug} on the board: it waits on {s}, which has no board row for its row to wait on (#after/<row-id>); give {s} a row (agent-queue set {s} row=<board>:<id>), or add {slug} without --after {s}")
+    }
+}
+
+/// One `after/<row id>` gate for each `after:` slug still live or kept by a settle-after return.
+fn after_gates(w: &World, e: &mut Eval, p: &Pending) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
     for s in p.after.split_whitespace() {
         let g = if e.after_status(s).is_empty() {
             find_item(&w.dir, s)?
@@ -75,69 +90,77 @@ pub fn pending_gates(w: &World, p: &Pending) -> Result<String, String> {
         if row.is_empty() && p.chain.contains(&format!(" {s} ")) {
             continue;
         }
-        let (slug, verb) = (p.slug, p.verb);
         if row.is_empty() {
-            return Err(if verb == "return" {
-                format!("cannot return {slug}: it waits on {s}, which has no board row for its row to wait on (#after/<row-id>); return {s}, which takes {slug} back with it, or set {slug} after= without it")
-            } else {
-                format!("cannot hold {slug} on the board: it waits on {s}, which has no board row for its row to wait on (#after/<row-id>); give {s} a row (agent-queue set {s} row=<board>:<id>), or add {slug} without --after {s}")
-            });
+            return Err(no_row(p, s));
         }
         let id = row_id(&row);
         if !hashtag(id) {
-            return Err(format!("cannot {verb} {slug}: it waits on {s}, whose row id '{id}' has no board form (a hashtag is letters, digits and _ . / -)"));
+            return Err(format!("cannot {} {}: it waits on {s}, whose row id '{id}' has no board form (a hashtag is letters, digits and _ . / -)", p.verb, p.slug));
         }
         out.push(format!("after/{id}"));
     }
+    Ok(out)
+}
+
+/// Whether a tag goes back to the row as a gate: false for a gate on the item's own PR or on an ask that
+/// does not exist, which are dropped with a line saying so. `desk:` is no gate either.
+fn tag_gate(w: &World, e: &mut Eval, p: &Pending, t: &str, attag: &str) -> Result<bool, String> {
+    // A return strips a gate on the item's own PR: its row would wait on the merge of the work it is
+    // about to restart, and never start (ar-4042).
+    if let Some(r) = t.strip_prefix("pr:").filter(|r| !r.is_empty()) {
+        if own_prs(&w.dir, p.slug, p.own_pr_set)?
+            .split_whitespace()
+            .any(|o| o.eq_ignore_ascii_case(r))
+        {
+            eprintln!(
+                "agent-queue: {}: dropped {t} from the gates, it is the item's own PR",
+                p.slug
+            );
+            return Ok(false);
+        }
+    }
+    if t.starts_with("ask:") && t.len() > 4 {
+        // A gate on an ask that does not exist waits on nothing anyone can answer.
+        if e.ask_pending(&t[4..]) == "no such ask" {
+            eprintln!(
+                "agent-queue: {}: dropped {t} from the gates, no agent-ask has that id",
+                p.slug
+            );
+            return Ok(false);
+        }
+        return Ok(true);
+    }
+    if !["at:", "rbw:", "pr:", "hold:", "nightly:"]
+        .iter()
+        .any(|k| t.starts_with(k))
+    {
+        return Ok(false);
+    }
+    // Judged with the item's at: date, as a nightly is judged: on that night.
+    let tags = if attag.is_empty() {
+        t.to_string()
+    } else {
+        format!("{t} {attag}")
+    };
+    Ok(e.hold("", &tags, "", "", false).why.starts_with(t))
+}
+
+/// The board gate of each hold tag holding the item now, and the desk rank beside a held `hold/`.
+fn tag_gates(w: &World, e: &mut Eval, p: &Pending) -> Result<Vec<String>, String> {
     let attag = p
         .tags
         .split_whitespace()
         .rev()
         .find(|t| at_date(t))
         .unwrap_or("");
-    let mut desk = String::new();
+    let (mut out, mut desk) = (Vec::new(), String::new());
     for t in p.tags.split_whitespace() {
-        // A return strips a gate on the item's own PR: its row would wait on the merge of the work it is
-        // about to restart, and never start (ar-4042).
-        if let Some(r) = t.strip_prefix("pr:").filter(|r| !r.is_empty()) {
-            if own_prs(&w.dir, p.slug, p.own_pr_set)?
-                .split_whitespace()
-                .any(|o| o.eq_ignore_ascii_case(r))
-            {
-                eprintln!(
-                    "agent-queue: {}: dropped {t} from the gates, it is the item's own PR",
-                    p.slug
-                );
-                continue;
-            }
-        }
-        if t.starts_with("ask:") && t.len() > 4 {
-            // A gate on an ask that does not exist waits on nothing anyone can answer.
-            if e.ask_pending(&t[4..]) == "no such ask" {
-                eprintln!(
-                    "agent-queue: {}: dropped {t} from the gates, no agent-ask has that id",
-                    p.slug
-                );
-                continue;
-            }
-        } else if t.starts_with("desk:") && t.len() > 5 {
+        if t.starts_with("desk:") && t.len() > 5 {
             // Not a gate: the rank its hold: gives it among the desk's waiters, which promote puts back.
             desk = format!("desk/{}", &t[5..]);
             continue;
-        } else if ["at:", "rbw:", "pr:", "hold:", "nightly:"]
-            .iter()
-            .any(|k| t.starts_with(k))
-        {
-            // Judged with the item's at: date, as a nightly is judged: on that night.
-            let tags = if attag.is_empty() {
-                t.to_string()
-            } else {
-                format!("{t} {attag}")
-            };
-            if !e.hold("", &tags, "", "", false).why.starts_with(t) {
-                continue;
-            }
-        } else {
+        }
+        if !tag_gate(w, e, p, t, attag)? {
             continue;
         }
         let day = (!attag.is_empty()).then(|| &attag[3..13]);
@@ -154,7 +177,7 @@ pub fn pending_gates(w: &World, p: &Pending) -> Result<String, String> {
     if !desk.is_empty() && out.iter().any(|g| g.starts_with("hold/")) {
         out.push(desk);
     }
-    Ok(out.join(" "))
+    Ok(out)
 }
 
 /// `at:YYYY-MM-DDT...`: a nightly's date.

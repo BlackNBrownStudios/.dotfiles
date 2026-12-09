@@ -4,16 +4,13 @@
 //! (`hold.rs`), asked once for all the tags of a call. One `notes board --json --id` read and one rbw
 //! listing serve every tag; `--all` also reads the open board for its tags.
 
-use super::board::{self, Board, DUP_HOPS};
+use super::board::{self, Board, DUP_HOPS, NOTES};
 use super::hold::{self, Eval, World};
 use super::{asks, cli, store, tags};
 use crate::json::quote;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-
-/// The program that reads the board: on the PATH, as the bash verbs call it.
-const NOTES: &str = "notes";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum State {
