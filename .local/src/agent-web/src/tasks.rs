@@ -192,8 +192,8 @@ pub async fn get(State(s): State<Shared>, Query(q): Query<TasksQuery>) -> ApiRes
 /// registry with its holds, and each stage list's total.
 pub async fn rail(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>> {
     // The flow verdict's lines are drawn under the node each names, so the line reads it with the queue.
-    // Each node's count but done's is its stage list's total (`tasks::counts`), the rows its
-    // table lists; done's is the items shipped today, the bar's figure.
+    // A queue node's count is its stage list's total (`tasks::counts`), the rows its table
+    // lists; done's, the inbox's and the backlog's are the bar's figures (shipped today, the snapshot's).
     let (mut queue, verdict, counts) =
         tokio::join!(s.queue.queue(), crate::queue::verdict(), counts(&s));
     queue.verdict = Some(verdict);
@@ -201,8 +201,8 @@ pub async fn rail(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>>
         let read = hub_core::pipeline::read();
         let stages = hub_core::stage_switch::Stages::read();
         let now = chrono::Utc::now().timestamp();
-        // A stage with no count (`tasks::counts` says why) reads `-`, never another source's;
-        // done always counts from the queue.
+        // A queue stage with no count reads `-`, never another source's; done, the inbox and
+        // the backlog always count from the queue and the snapshot.
         let line = hub_core::flow::Rail::build_counted(
             Some(&queue),
             Some(&read),
@@ -217,23 +217,13 @@ pub async fn rail(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>>
     .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
 
-/// Each stage's count off the list (`tasks::stage_counts`, done aside: its node is the shipped
-/// count), what the Flow rail draws. With the board unread, the backlog its
-/// rows fill has none, so the rail says it does not know rather than a short count; the queue's
-/// stages still count.
+/// Each queue stage's count off the list (`tasks::stage_counts`), what the Flow rail draws. Done,
+/// the inbox and the backlog are not here: their nodes read the shipped count and the snapshot's
+/// two, the figures the bar, hub and tmux read.
 pub(crate) async fn counts(s: &Shared) -> BTreeMap<String, u64> {
     let got = Got::read(s, false).await;
     let r = got.of();
-    counted(&rows_of(&r), &r.feed.today, got.feed.is_ok())
-}
-
-/// The stage counts over `rows`, without the backlog an unread board leaves short.
-fn counted(rows: &[Row], today: &str, board_read: bool) -> BTreeMap<String, u64> {
-    let mut n = tasks::stage_counts(rows, today);
-    if !board_read {
-        n.remove("backlog");
-    }
-    n
+    tasks::stage_counts(&rows_of(&r), &r.feed.today)
 }
 
 /// Flow's view keys for a stage's table: the inbox's and the backlog's sit under their own URL
@@ -681,30 +671,6 @@ mod tests {
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();
         staged(&r, &qrows, asked, &q, now).expect("a stage")
-    }
-
-    #[test]
-    fn an_unread_board_leaves_the_backlog_uncounted_and_the_queues_stages_counted() {
-        let rows = [
-            Row {
-                stage: "running".into(),
-                ..Row::default()
-            },
-            Row {
-                stage: "backlog".into(),
-                lane: "agent".into(),
-                state: "open".into(),
-                ..Row::default()
-            },
-        ];
-        let read = counted(&rows, "2026-12-07", true);
-        assert_eq!(
-            (read.get("running"), read.get("backlog")),
-            (Some(&1), Some(&1))
-        );
-        let unread = counted(&rows, "2026-12-07", false);
-        assert_eq!(unread.get("running"), Some(&1));
-        assert!(!unread.contains_key("backlog"), "{unread:?}");
     }
 
     fn items(v: &Value) -> Vec<&str> {

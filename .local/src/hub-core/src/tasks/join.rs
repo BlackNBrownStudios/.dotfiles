@@ -295,14 +295,15 @@ pub fn preset(stage: &str, today: &str) -> Option<String> {
     })
 }
 
-/// Each stage's count but done's, its [`preset`]'s rows on the list's first chip: the rail's
-/// numbers, so a count and the list it opens never disagree. Done's node is the items shipped
-/// today (`flow::Ctx::sourced`), while its list holds every close, so it has none here (ar-8396).
+/// Each queue stage's count, its [`preset`]'s rows on the list's first chip: the rail's numbers,
+/// so a count and the list it opens never disagree. Done, the inbox and the backlog read the one
+/// figure every surface shows (`flow::Ctx::sourced`), while their lists move after it, so they
+/// have none here (ar-8396, ar-8423).
 pub fn stage_counts(rows: &[Row], today: &str) -> std::collections::BTreeMap<String, u64> {
     use crate::table::View;
     PRESET_STAGES
         .iter()
-        .filter(|s| **s != "done")
+        .filter(|s| !crate::flow::SNAPSHOT_COUNTED.contains(s))
         .filter_map(|s| {
             let q = preset(s, today)?;
             let n = View::new::<Row>(&q, "", "", "").apply(rows).len();
