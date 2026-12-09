@@ -605,12 +605,15 @@ done_on() {
   remote_open() { return 0; }
   headroom_last() { echo '{"max_live": 50, "units_max": 6, "live_runs": 8, "slots_free": 0, "workers_free": 3}'; }
   local row; row=$(holder_row '{}')
-  assert_equal "$(jq -r .why <<<"$row")" 'holder cap full: 8 run units of the 6 cap (DISPATCH_HOLDER_MAX_LIVE); workers take them'
+  assert_equal "$(jq -r .why <<<"$row")" 'holder cap full: 8 run units of 6 (DISPATCH_HOLDER_MAX_LIVE); workers take them'
   assert_equal "$(jq -c '[.max_live, .free]' <<<"$row")" '[6,0]'
+  # Freed sessions (waiting on the human) fill the cap while the live runs leave room: the count says so.
+  headroom_last() { echo '{"max_live": 50, "units_max": 6, "live_runs": 4, "slots_free": 0}'; }
+  assert_equal "$(holder_row '{}' | jq -r .why)" 'holder cap full: 4 run units and the sessions waiting on the human of 6 (DISPATCH_HOLDER_MAX_LIVE); workers take them'
   # No cap (units_max is the pace target) and no worker open: the same fullness is named without the cap or the workers.
   remote_open() { return 1; }
   headroom_last() { echo '{"max_live": 6, "units_max": 6, "live_runs": 6, "slots_free": 0}'; }
-  assert_equal "$(holder_row '{}' | jq -r .why)" 'run units full: 6 of 6'
+  assert_equal "$(holder_row '{}' | jq -r .why)" 'run units full: 6 run units of 6'
   # Negative controls: a free run unit leaves why empty, and a gate that held the pass wins.
   headroom_last() { echo '{"max_live": 50, "units_max": 6, "live_runs": 4, "slots_free": 2}'; }
   assert_equal "$(holder_row '{}' | jq -r .why)" ''

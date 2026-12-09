@@ -590,7 +590,7 @@ lease_tenure() {
 # pace target, and slots_free, as fleet-assess run_units reads the holder's size), why is the gate that held the pass
 # (headroom `held`), and when that held nothing, the hold this machine's own pace puts on local starts ('starts here
 # held: <machine_why>', with '; workers take them' while a worker is open, remote_open; and when that is empty too and
-# no run unit is free, 'holder cap full: <live> run units of the <cap> cap' (or 'run units full' with no cap), ar-8387), boot this machine's btime,
+# no run unit is free, 'holder cap full: <live> run units of <cap> (DISPATCH_HOLDER_MAX_LIVE)', ar-8387), boot this machine's btime,
 # probed when that why was read (headroom's mtime for its held, which a kick does not rewrite; now for machine_why);
 # each null or empty when unread. Nothing on a machine that does not hold the lease. machine_why is read once per
 # hosts_write, only when headroom held is empty, so an empty machine_why leaves why as it was: headroom held, or empty.
@@ -607,9 +607,14 @@ holder_row() {
   fi
   # Full with nothing held: a worker is open, so the pass's gate named no hold, yet this machine takes no start of its own.
   if [ -z "$why" ]; then
-    why=$(jq -r 'if (.slots_free? | type) == "number" and .slots_free <= 0 and (.units_max? | type) == "number" then
-      (if (.max_live? | type) == "number" and .units_max < .max_live then "holder cap full: \(.live_runs? // "?") run units of the \(.units_max) cap (DISPATCH_HOLDER_MAX_LIVE)"
-       else "run units full: \(.live_runs? // "?") of \(.units_max)" end) else "" end' <<<"$hr")
+    why=$(jq -r 'def n: .live_runs? | if type == "number" then . else null end;
+      if (.slots_free? | type) == "number" and .slots_free <= 0 and (.units_max? | type) == "number" then
+        (if (.max_live? | type) == "number" and .units_max < .max_live then "holder cap full" else "run units full" end) as $lead
+        | (if n == null then "\($lead): the \(.units_max) run units are used"
+           elif n >= .units_max then "\($lead): \(n) run units of \(.units_max)"
+           else "\($lead): \(n) run units and the sessions waiting on the human of \(.units_max)" end)
+          + (if (.max_live? | type) == "number" and .units_max < .max_live then " (DISPATCH_HOLDER_MAX_LIVE)" else "" end)
+      else "" end' <<<"$hr")
     [ -z "$why" ] || ! remote_open || why+='; workers take them'
   fi
   # bounded: hr is one headroom record, fl one fails count per fleet machine
