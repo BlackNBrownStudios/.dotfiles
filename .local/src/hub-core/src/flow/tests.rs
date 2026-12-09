@@ -5,6 +5,7 @@ use crate::queue::{Item, Stats, LIST_FAILED};
 use crate::queue_verdict::{Line, Verdict};
 use crate::settings_live::Holds;
 
+mod age;
 mod promote;
 pub(crate) mod rail;
 
@@ -280,21 +281,6 @@ fn fresh() -> Rail {
         &stages(),
         now,
     )
-}
-
-#[test]
-fn the_rail_says_how_old_the_snapshot_is() {
-    let now = 1_794_010_893;
-    let age = |secs: Option<i64>| {
-        let mut p = pipe(0.5);
-        p.as_of = secs.map(|s| now - s);
-        Rail::build(None, Some(&Ok(Some(p))), &stages(), now).age
-    };
-    assert_eq!(age(Some(10)).as_deref(), Some("under 1m"));
-    assert_eq!(age(Some(600)).as_deref(), Some("10m"));
-    assert_eq!(age(Some(3 * 3600)).as_deref(), Some("3h"));
-    assert_eq!(age(None), None, "a snapshot with no time has no age");
-    assert_eq!(Rail::build(None, None, &stages(), now).age, None);
 }
 
 /// A fact as the old rail wrote it: the count again, the 24h in and out, or the drain.
