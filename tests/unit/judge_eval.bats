@@ -557,7 +557,7 @@ cell() {
   assert_equal "$(jq -c '.agents[0].total | [.tp, .fp]' <<<"$output")" '[1,0]'
 }
 
-@test "ask-sweep: a row its model filed is right when nothing touches it for 48h; plan rows and rows from before its prompt are not counted" {
+@test "ask-sweep: a row its model filed is right when nothing touches it for 48h, through the outbox too; plan rows and rows from before its prompt are not counted" {
   echo v1 > "$HOME/sweep-policy.md"
   printf 'PROMPT="%s"\nSCORE=sweep-untouched\n' "$HOME/sweep-policy.md" > "$AGENTCTL_CONF_DIR/ask-sweep.conf"
   # the prompt ran 10 days ago, then an older one 7 days ago, then the current one again from 6 days ago;
@@ -575,16 +575,18 @@ cell() {
     ev added s-between "$(ago '-6 days -12 hours')" 'text=fix v; asked 11-05 "v" #requested'
     ev added s-child "$(ago '-3 days')" 'text=fix x part; asked 11-08 "make it so" #of/s-kept'
     ev added s-plan "$(ago '-3 days')" 'text=chore(plan): finish foo #requested'
+    # a row it sent to the outbox, which inbox-triage filed
+    ev filed s-outbox "$(ago '-3 days')" by=inbox-triage 'text=fix u; asked 11-08 "u" #requested'
   } > "$INGEST"
   run "$JUDGE_EVAL" ask-sweep --json
   assert_success
-  # tp: s-kept; fp: s-dropped; pending: s-young; s-old and s-between are under an older prompt,
+  # tp: s-kept, s-outbox; fp: s-dropped; pending: s-young; s-old and s-between are under an older prompt,
   # s-plan no model wrote, s-child the planner split
   run jq -c '.agents[0] | [.total | .verdicts, .tp, .fp, .pending], (.misses | map([.id, .answer]))' <<<"$output"
-  assert_line '[3,1,1,1]'
+  assert_line '[4,2,1,1]'
   assert_line '[["s-dropped","dropped by human"]]'
   run "$JUDGE_EVAL" ask-sweep --json --any-prompt
-  assert_equal "$(jq -c '.agents[0].total | [.verdicts, .tp]' <<<"$output")" '[5,3]'
+  assert_equal "$(jq -c '.agents[0].total | [.verdicts, .tp]' <<<"$output")" '[6,4]'
   # none of them is the triager's
   run "$JUDGE_EVAL" inbox-triage --json
   assert_equal "$(jq -c '.agents[0].total.verdicts' <<<"$output")" 0

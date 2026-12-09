@@ -130,9 +130,9 @@ impl Tab {
         Tab::Costs,
         Tab::Stack,
         Tab::Settings,
-        Tab::Ops,
-        Tab::Alerts,
         Tab::Infra,
+        Tab::Alerts,
+        Tab::Ops,
         Tab::Releases,
         Tab::Schedules,
     ];
@@ -152,8 +152,8 @@ impl Tab {
         Tab::Costs,
         Tab::Stack,
         Tab::Settings,
-        Tab::Alerts,
         Tab::Infra,
+        Tab::Alerts,
         Tab::Releases,
         Tab::Schedules,
     ];

@@ -154,12 +154,29 @@ cmd_plan() {
   jq -r '.[] | [.project, .channel, .kind, .trigger, .why] | @tsv' <<<"$out"
 }
 
+# The "## Voice" section of studio/brand.md, the one home of the voice rules.
+brand_voice() {
+  awk '/^## /{on = ($0 == "## Voice"); next} on' "$DOCS/studio/brand.md" 2>/dev/null
+}
+
 # One model call for one plan item: the product's facts and the trigger in, {title, draft, reason} out.
+# The product's pitch, its forms that are not held, its live claims and its banned list come from
+# products/<key>/ (docs/operations/mkt.md, "Marketing lab layout"), so a draft can cite only live claims.
 ask_model() {
-  local item="$1" cfg="$2" prod chan input
+  local item="$1" cfg="$2" prod chan input msg claims
   prod="$(jq -r .project <<<"$item")" chan="$(jq -r .channel <<<"$item")"
-  input="$(jq -c --arg p "$prod" --arg c "$chan" --argjson cfg "$cfg" '
-    . + {product: ($cfg.products[$p] | {shape, pitch, links, notes}), account: ($cfg.accounts[$c] // null)}' <<<"$item")"
+  msg="$(yaml_json "$DOCS/products/$prod/messaging.yaml")"
+  claims="$(yaml_json "$DOCS/products/$prod/claims.yaml")"
+  input="$(jq -c --arg p "$prod" --arg c "$chan" --arg voice "$(brand_voice)" --slurpfile cfgs <(printf '%s\n' "$cfg") \
+      --slurpfile msgs <(printf '%s\n' "$msg") --slurpfile cls <(printf '%s\n' "$claims") '
+    $cfgs[0] as $cfg | $msgs[0] as $msg | $cls[0] as $cl
+    | . + {product: ($cfg.products[$p] | {shape, links, notes}
+                   + {pitch: (if $msg.pitch.held then null else $msg.pitch.text end), pitch_claims: (if $msg.pitch.held then [] else $msg.pitch.claims // [] end),
+                      forms: [($msg.forms // [])[] | select(.held != true) | {id, text, claims}],
+                      claims: [($cl.claims // [])[] | select(.status == "live") | {id, text}],
+                      banned: ($cl.banned // [])}),
+         brand: {voice: $voice},
+         account: ($cfg.accounts[$c] // null)}' <<<"$item")"
   # A registered agent: its role, model, prompt and budget are mkt-drafts.conf's.
   agentctl-run --agent mkt-drafts -p "$input"
 }

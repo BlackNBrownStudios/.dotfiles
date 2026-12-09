@@ -862,6 +862,20 @@ EOF
   assert_equal "$(pages)" 1
 }
 
+@test "two hosts' renders of a generated status page merge with no conflict, keeping the local copy" {
+  notes_clone a; notes_clone b
+  mkdir -p "$SANDBOX/a/status" "$SANDBOX/b/status"
+  printf -- '---\nid: status-inbox\ngenerated: true\n---\n\n# Inbox\n\nfrom a\n' > "$SANDBOX/a/status/inbox.md"
+  printf -- '---\nid: status-inbox\ngenerated: true\n---\n\n# Inbox\n\nfrom b\n' > "$SANDBOX/b/status/inbox.md"
+  echo 'b note' > "$SANDBOX/b/today.md"
+  notes_on a >/dev/null
+  run notes_on b
+  assert_success
+  assert_equal "$(show "$ORIGIN" today.md)" "b note"
+  grep -q 'from b' "$SANDBOX/b/status/inbox.md"
+  assert_equal "$(pages)" 0
+}
+
 @test "a dead backup pages once after an hour, not while offline, and once on recovery" {
   notes_clone n
   local fails="$SANDBOX/home-n/.local/state/notes-sync/backup-failures"

@@ -1142,8 +1142,9 @@ OUT
 }
 
 # ar-7422: a hand session's own story row takes notes' one intake path, so while inbox-triage reads the
-# outbox it waits there (exit 4) and the item is recorded with no row; no flag files it past intake.
-@test "a hand session's --running add whose story row notes sends to the outbox is recorded with no row; --checked is gone" {
+# outbox it waits there (exit 4) and the item is recorded with no row and `intake:`, since intake decides
+# its row (backfill-briefs files none); no flag files it past intake.
+@test "a hand session's --running add whose story row notes sends to the outbox is recorded with no row and intake:; --checked is gone" {
   story_notes
   unset AGENT_CALLER_FAKE
   echo 4 > "$NOTES_FIXTURE/story.rc"
@@ -1152,6 +1153,12 @@ OUT
   assert_success
   assert_output --partial "goes to the outbox for triage"
   [ -z "$(field "$(item running mine)" row)" ] || fail "the item has a row"
+  [ -n "$(field "$(item running mine)" intake)" ] || fail "the item records no intake:"
+  # NEGATIVE CONTROL: a row notes files at once is the item's row, and the item records no intake:.
+  rm -f "$NOTES_FIXTURE/story.rc" "$NOTES_FIXTURE/story.out"
+  run "$AQ" add --project level --running --slug filed "fix(menu): filed at once"
+  assert_success
+  [ -z "$(field "$(item running filed)" intake)" ] || fail "a filed row's item records intake:"
   run "$AQ" add --project level --running --checked dm-4 --slug other "fix(menu): more"
   assert_failure
   assert_output --partial "unknown option: --checked"
