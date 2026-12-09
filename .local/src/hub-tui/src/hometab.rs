@@ -144,6 +144,16 @@ pub fn next_fix<'a>(n: &'a Night, fixes: &Fixes) -> Option<(&'static str, &'a Fi
     })
 }
 
+/// An area's WHAT cell: its line, its details after it; the table cuts it to the width, so the
+/// uncut words (`full`) go in, as the TUI has no hover.
+fn area_what(a: &briefing::Area) -> String {
+    if a.details.is_empty() {
+        return a.line.full().to_string();
+    }
+    let all: Vec<&str> = a.details.iter().map(|d| d.full()).collect();
+    format!("{} ({})", a.line.full(), all.join("; "))
+}
+
 /// SINCE LAST NIGHT: the areas that are not ok, the ok ones in one dim line (dashboards rule 4).
 fn night_section(out: &mut Vec<Line<'static>>, v: &NightView, p: Palette, w: usize) {
     let Some(n) = v.night else {
@@ -191,12 +201,7 @@ fn night_section(out: &mut Vec<Line<'static>>, v: &NightView, p: Palette, w: usi
                         _ if next == Some(a.name) => "F queue a fix".into(),
                         _ => cell("queue a fix", p.dim()),
                     };
-                    let what = if a.details.is_empty() {
-                        a.line.clone()
-                    } else {
-                        format!("{} ({})", a.line, a.details.join("; "))
-                    };
-                    vec![a.name.into(), level, what.into(), fix]
+                    vec![a.name.into(), level, area_what(a).into(), fix]
                 })
                 .collect(),
             keep: vec![0, 2, 1, 3],
@@ -865,7 +870,7 @@ mod tests {
         let area = |name, level, line: &str| briefing::Area {
             name,
             level,
-            line: line.into(),
+            line: hub_core::display::Shown::note(line),
             details: vec![],
             link: "#sessions/runners",
         };
@@ -881,7 +886,7 @@ mod tests {
             rows: vec![
                 NightRow {
                     area: briefing::Area {
-                        details: vec!["shepherd failed 02:10".into()],
+                        details: vec![hub_core::display::Shown::note("shepherd failed 02:10")],
                         ..area(
                             "Workers overnight",
                             briefing::Level::Bad,
