@@ -142,6 +142,18 @@ cmd_deliver() {
   deliver_one "$f" || { echo "agent-ask: $1 has no delivery waiting" >&2; return 0; }
 }
 
+# live_rows <file> <skip>: the agent-panel row of each live session waiting on the ask, one per line,
+# but <skip>. Status 2, naming the session on stderr, when the panel could not show one (live_row).
+live_rows() {
+  local sid r rc
+  while IFS= read -r sid; do
+    [ "$sid" != "$2" ] || continue
+    rc=0; r="$(live_row "$sid")" || rc=$?
+    [ "$rc" -ne 2 ] || { echo "agent-ask: $(field "$1" id): session $sid is unseen (agent-panel list failed); delivery waits for a read that works" >&2; return 2; }
+    [ -z "$r" ] || printf '%s\n' "$r"
+  done < <(ask_sessions "$1")
+}
+
 # deliver_one <file>: claim the ask's delivery and run it: typed into its live session, else a
 # board row when no resume or queue item takes it, then its resume and the held items' start.
 # Fails, doing nothing, when there is no delivery to claim.
@@ -167,20 +179,12 @@ deliver_one() {
   said="$(answer_said "$f" "$answer" "$by")"
   # Every session waiting on the ask: the asker, and each one a shared blocker attached.
   # delivery_skip: the asker read the judge's live answer at post; a later human answer reaches it too.
-  local sid rows=() r rc skip=""
+  local rows=() out skip=""
   [ -n "$beside" ] || case "$by" in judge|hold) skip="$(field "$f" delivery_skip)" ;; esac
-  while IFS= read -r sid; do
-    [ "$sid" != "$skip" ] || continue
-    rc=0; r="$(live_row "$sid")" || rc=$?
-    # A session the panel could not show is not gone: filing a row or running its resume now would
-    # double the work of a live one. The claim goes back and the next pass tries again.
-    if [ "$rc" -eq 2 ]; then
-      fm_set "$f" delivery queued
-      echo "agent-ask: $id: session $sid is unseen (agent-panel list failed); delivery waits for a read that works" >&2
-      return 1
-    fi
-    [ -z "$r" ] || rows+=("$r")
-  done < <(ask_sessions "$f")
+  # A session the panel could not show is not gone: a row or a resume now would double a live one's
+  # work, so the claim goes back and the next pass tries again.
+  out="$(live_rows "$f" "$skip")" || { fm_set "$f" delivery queued; return 1; }
+  [ -z "$out" ] || mapfile -t rows <<< "$out"
   row="${rows[0]:-}"
   # An answer that releases queue items held on the ask is their restart (start_held), so it files
   # no row: the row was a second copy of work the queue already holds. An answer they do not wait for
