@@ -12,6 +12,7 @@ use crate::links::Link;
 use crate::reading::NO_DATA;
 
 mod cap;
+mod ci_unread;
 mod flow_card;
 mod health;
 mod need_card;
@@ -801,7 +802,8 @@ pub fn ci(i: &crate::infra::Infra) -> Card {
     const COUNTED: &str = "CI running is the jobs on a runner now, Queued the jobs waiting and \
          Runners up the runners up of the roster, all from the CI glance; No runner is the \
          queued jobs no online runner can take and Stuck the runs Alerts lists; only a runner \
-         down, a job with no runner or a stuck run turns the card red";
+         down, a job with no runner or a stuck run turns the card red, and a failed GitHub read shows \
+         NOT READ in amber in place of the counts";
     if !i.ok {
         return Card::failed(
             "ci",
@@ -818,13 +820,7 @@ pub fn ci(i: &crate::infra::Infra) -> Card {
     let g = &i.ci.glance;
     let mut c = Card::new("ci", "CI", COUNTED)
         .bar(g.up as usize, 0, down.len())
-        .part(
-            "Queued",
-            g.unread
-                .as_ref()
-                .map_or(g.queued.to_string(), |_| crate::reading::NOT_READ.into()),
-            g.unread.as_ref().map_or(Level::Ok, |_| Level::Nodata),
-        )
+        .part("Queued", g.queued, Level::Ok)
         .part(
             "Runners up",
             g.up_line(),
@@ -838,20 +834,7 @@ pub fn ci(i: &crate::infra::Infra) -> Card {
     if down.len() + runs.len() + i.ci.red.len() > 0 {
         c.level = Level::Red;
     }
-    // A failed GitHub read leaves no job count: the card says so (`Glance::unread`), never a 0.
-    match &g.unread {
-        Some(why) => {
-            c.big = crate::reading::NOT_READ.to_uppercase();
-            c.unit = why.clone();
-            if c.level != Level::Red {
-                c.level = Level::Warn;
-            }
-        }
-        None => {
-            c.big = g.busy.to_string();
-            c.unit = "CI running".into();
-        }
-    }
+    c = ci_unread::headline(c, g);
     let red =
         i.ci.red
             .iter()
