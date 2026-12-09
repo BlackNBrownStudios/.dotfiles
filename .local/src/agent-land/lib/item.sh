@@ -602,7 +602,7 @@ close_rows() {
     fi
     if out=$(notes --profile "$prof" ptask "$proj" "${flag[@]}" done "$id" --proof "pr:${pr_ref:-$pr}${merged:+ commit:${merged:0:12}}" 2>&1); then
       echo "rows: closed $id on $proj"
-    elif row_parent_unstart "$item" "$id" "$out" --profile "$prof" ptask "$proj" "${flag[@]}"; then
+    elif row_parent_unstart "${item:-rows}" "$id" "$out" --profile "$prof" ptask "$proj" "${flag[@]}"; then
       :   # refused for open children: un-started, it closes with the last of them (ar-8343, as the board step since ar-7955)
     else
       echo "rows: $id not closed ($(lastline "$out")): notes --profile $prof ptask $proj ${flag[*]:+${flag[*]} }done $id --proof pr:${pr_ref:-$pr}"
