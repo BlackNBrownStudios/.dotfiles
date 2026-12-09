@@ -218,8 +218,9 @@ held() {
   [ "$h" = "$ME" ] && [[ "$e" =~ ^[0-9]+$ ]] && [ "$e" -gt $(( $(now) + ${1:-0} )) ]
 }
 
-# observe: record who holds the lease, writing nothing, on a machine that may not take it. Without
-# it `held` there says no holder is known (exit 2), which liveness and the stop hook read as a fault.
+# observe: record who holds the lease, writing nothing, on a machine that may not take it (no-lease, or
+# lacking what it needs). Without it `held` there says no holder is known (exit 2), which liveness and
+# the stop hook read as a fault, and `holder` names none.
 observe() {
   local r tip h e
   load_conf
@@ -408,8 +409,10 @@ unpublish() {
 # units started or stopped to match.
 renew_one() {
   local rc h=0
-  # Not a peer, or never a holder: this machine runs none of the holder's units.
-  [ -f "$PEER" ] && [ ! -f "$NOLEASE" ] || { follow 0; unpublish; return; }
+  # Not a peer, or never a holder: this machine runs none of the holder's units. A no-lease peer still
+  # reads who holds it, so `holder` there names the machine agent-web runs on (agent-web-shot --login).
+  [ -f "$PEER" ] || { follow 0; unpublish; return; }
+  [ ! -f "$NOLEASE" ] || { observe; follow 0; unpublish; return; }
   if held $(( TTL_S / 2 )); then h=1
   # A holder keeps renewing what it holds even if a tool lapsed (a locked rbw): only a machine that
   # lacks what the lease needs does not take it, so the lanes there never start and fail.
@@ -497,11 +500,13 @@ cmd_status() {
     if [ "$tip" = - ]; then out+=("$r: no lease yet")
     elif [ "$e" -le "$t" ]; then out+=("$r: free, $h's lease lapsed at $(hm "$e")")
     else out+=("$r: $h holds it until $(hm "$e")$([ "$h" != "$ME" ] || echo ' (this machine)')"); fi
+    # bounded: a number, flag or timestamp
     json+=("$(jq -nc --arg r "$r" --arg h "$h" --argjson e "$e" --argjson t "$t" \
       '{remote: $r, reached: true, holder: (if $h == "-" then null else $h end), expires: $e, live: ($e > $t)}')")
   done
   if [ "${1:-}" = --json ]; then
-    printf '%s\n' "${json[@]}" | jq -sc --arg me "$ME" --arg lease "$NAME" --argjson held "$(held && echo true || echo false)" --argjson cand "$([ -f "$NOLEASE" ] && echo false || echo true)" '{me: $me, lease: $lease, held: $held, candidate: $cand, remotes: .}'
+    # bounded: the held trainee routes, a handful
+    printf '%s\n' "${json[@]}" | jq -sc --arg me "$ME" --arg lease "$NAME" --argjson held "$(held && echo true || echo false)" --slurpfile cand <(printf '%s\n' "$([ -f "$NOLEASE" ] && echo false || echo true)") '{me: $me, lease: $lease, held: $held, candidate: $cand[0], remotes: .}'
   else
     if held; then echo "this machine ($ME) holds the $NAME lease"
     elif [ -f "$NOLEASE" ]; then echo "this machine ($ME) never holds the $NAME lease ($NOLEASE)"
@@ -520,6 +525,7 @@ cmd_check() {
   j=$(cmd_status --json) || { echo "unreadable: fleet-lease status failed"; exit 2; }
   jq -e '[.remotes[] | select(.reached)] | length > 0' <<<"$j" >/dev/null ||
     { echo "unreadable: no lease remote answered"; exit 2; }
+  # bounded: a number, flag or timestamp; a numeric setting
   faults=$(jq -r --argjson t "$(now)" --argjson m "$MARGIN_S" '
     ([.remotes[] | select(.reached)][0]) as $d
     | (if .held == ($d.holder == .me) then empty

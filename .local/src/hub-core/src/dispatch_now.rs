@@ -207,15 +207,6 @@ fn row(
     }
 }
 
-/// The red floor as `fleet-dispatch headroom` words it: the floor plus the tripped watches, and
-/// no floor at all while the floor is 0.
-fn red_cap(h: &Value) -> i64 {
-    match h["red_floor"].as_i64().unwrap_or(0) {
-        0 => 0,
-        floor => floor + h["red_watch"].as_i64().unwrap_or(0),
-    }
-}
-
 /// The limits every pass judges.
 fn fixed_limits(h: &Value) -> Vec<Limit> {
     vec![
@@ -242,14 +233,6 @@ fn fixed_limits(h: &Value) -> Vec<Limit> {
             num(&h["load_cap"]),
             h["load_room"].as_f64().map(|_| num(&h["load_room"])),
             "the pace reads the lower of the 1-minute load and the busy cores",
-        ),
-        row(
-            "red",
-            "Red floor",
-            num(&h["red_live"]),
-            red_cap(h).to_string(),
-            None,
-            "under it a red passes the pace, load and fleet-assess",
         ),
     ]
 }
@@ -397,8 +380,7 @@ mod tests {
 
     fn headroom(held: Value, kind: Value) -> Value {
         json!({"total_live":28,"target":50,"live_runs":6,"units_max":6,"slots_free":0,
-            "load":12.0,"load_cap":12.6,"load_room":0.6,"red_live":0,"red_floor":2,
-            "red_watch":0,"per_pass":0,"could_start":0,"per_pass_limited":false,
+            "load":12.0,"load_cap":12.6,"load_room":0.6,"per_pass":0,"could_start":0,"per_pass_limited":false,
             "project_share":{"total":738,"hours":24,"projects":{"home-config":{"cap":30,"n":91,"full":false}}},
             "held":held,"held_kind":kind})
     }
@@ -563,18 +545,12 @@ mod tests {
     }
 
     #[test]
-    fn the_red_cap_is_zero_without_a_floor_and_a_held_pass_has_no_per_pass_figure() {
+    fn no_red_floor_row_and_a_held_pass_has_no_per_pass_figure() {
         let mut h = headroom(Value::Null, Value::Null);
-        h["red_floor"] = json!(0);
-        h["red_watch"] = json!(2);
-        let red = limits(&h).into_iter().find(|l| l.key == "red").unwrap();
-        assert_eq!(
-            red.cap, "0",
-            "headroom words the cap 0 while the floor is 0"
+        assert!(
+            limits(&h).iter().all(|l| l.key != "red"),
+            "no floor starts a red past the gates, so there is no red floor to show"
         );
-        h["red_floor"] = json!(2);
-        let red = limits(&h).into_iter().find(|l| l.key == "red").unwrap();
-        assert_eq!(red.cap, "4");
         h["per_pass"] = json!(3);
         h["held"] = json!("load 19.4 over the 12.6 cap");
         h["held_kind"] = json!("load");

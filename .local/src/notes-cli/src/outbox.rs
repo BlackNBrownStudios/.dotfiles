@@ -240,6 +240,25 @@ pub(crate) const PUT_WHY: &str = "edited out of the outbox";
 /// The `why` of the `moved` a line left waiting in its project's Inbox records.
 pub(crate) const INBOXED_WHY: &str = "not ready for its board: it waits in its project's Inbox";
 
+/// Whether `e` is a verdict that turned a proposal away, whichever project it was for: triage's
+/// `dropped` (not a page edit's, [`PUT_WHY`]), or the `moved` of a line left waiting in its
+/// project's Inbox ([`INBOXED_WHY`]). The keyed dedupe (`project_tasks::proposed_earlier`) reads
+/// these, and the intake ledger keeps them ([`crate::intake_ledger::note`]) so it reads another
+/// host's too (ar-8529).
+pub(crate) fn turns_away(e: &ingest::Event) -> bool {
+    match e.action.as_str() {
+        "dropped" => e.why.as_deref() != Some(PUT_WHY),
+        "moved" => e.from == "outbox" && e.why.as_deref() == Some(INBOXED_WHY),
+        _ => false,
+    }
+}
+
+/// [`turns_away`] for a proposal for project `name`: a `dropped` counts only from the outbox or
+/// `name`'s own board.
+pub(crate) fn turned_away(e: &ingest::Event, name: &str) -> bool {
+    turns_away(e) && (e.action != "dropped" || e.from == name || e.from == "outbox")
+}
+
 /// `ev`, an intake event that takes the outbox line `line` out of the outbox, joined to that line:
 /// its [`Event::key`] is the line's own words folded, the key the line was opened with, whatever
 /// words `ev` shows for it.
@@ -635,8 +654,8 @@ fn waiting(l: &sheet::InboxLine) -> Option<Waiting> {
 
 /// `notes outbox file [--dry-run]`: while inbox-triage is off (`stages::triage_off`), file each
 /// automated line waiting in the outbox on its board through `ptask add`'s own path
-/// (`project_tasks::intake::file`, gated and capped as `Writer::self_files` says), and drop the line once
-/// its row is on the board or joined an open twin. A line the gate or the daily cap refuses (exit
+/// (`project_tasks::intake::file`, gated and paused as `Writer::self_files` says), and drop the line once
+/// its row is on the board or joined an open twin. A line the gate or a paused board refuses (exit
 /// 6), or the add refuses, stays, its reason on stderr; the human's own words always stay. While
 /// triage is on the outbox is its own, so this refuses. A dry run prints each line it would file.
 pub fn file_waiting(p: &Profile, log: &Logger, dry: bool) -> Result<i32> {

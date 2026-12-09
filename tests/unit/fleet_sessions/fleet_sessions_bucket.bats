@@ -683,7 +683,7 @@ SH
   [ "$(verdict '{bucket: "CHAT", labels: ["chatty"]}')" = "now: quiet 90m, nothing to land" ]
 }
 
-@test "close verdict: session.KEEP_HAND_OPEN off releases a stay or chat label once the row is DONE with no ask open, on is today's behaviour (ar-8242)" {
+@test "close verdict: session.KEEP_HAND_OPEN off (the registry default) releases a stay or chat label once the row is DONE with no ask open, on holds it to the 24h timer (ar-8242, ar-8545)" {
   local lab want
   for lab in stay chat; do
     # On (the default): the label holds to the 24h timer, DONE or not.
@@ -701,9 +701,9 @@ SH
     [ "$(KEEP_HAND_OPEN=false verdict "{labels: [\"$lab\"], blockers: [\"PR #9 open\"]}")" = "keep: land it: PR #9 open" ]
     [ "$(KEEP_HAND_OPEN=false verdict "{labels: [\"$lab\", \"manual\"]}")" = "keep: manual: the human keeps it" ]
   done
-  # Without the argument (an older caller, fleet-close-diff on an old tree) the label holds as before.
+  # Without the argument (an older caller, fleet-close-diff on an old tree) the switch reads as its default, off: a DONE label closes (ar-8545).
   [[ "$(jq -nr --argjson idle_close 60 --argjson chat_close_h 24 --arg self "" \
-    '{bucket: "DONE", idle_min: 90, age_min: 300, own_asks: 0, blockers: [], labels: ["stay"]} | '"$CLOSE_JQ"' | .close.verdict' )" == keep ]]
+    '{bucket: "DONE", idle_min: 90, age_min: 300, own_asks: 0, blockers: [], labels: ["stay"]} | '"$CLOSE_JQ"' | .close.verdict' )" == now ]]
 }
 
 @test "close verdict: one chain whoever started the session" {

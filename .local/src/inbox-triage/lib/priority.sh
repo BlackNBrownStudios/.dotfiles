@@ -53,6 +53,15 @@ kept_level() {
   prio="$2" want="${closest:+$2}" why="$closest"
 }
 
+# priority_columns <batch json>: the columns priority_batch reads, into its arrays ids, raws, cur, curwhy and st.
+priority_columns() {
+  jq_into ids lines -r '.[] | .id // "line \(.line) (\(.text | .[0:40]))"' <<<"$1" \
+    && jq_into raws nul -j '.[] | (if .id == null then .raw else "" end), "\u0000"' <<<"$1" \
+    && jq_into cur lines -r '.[] | if .untriaged then "" else .priority end' <<<"$1" \
+    && jq_into curwhy lines -r '.[] | .prio_why // ""' <<<"$1" \
+    && jq_into st lines -r '.[] | .state' <<<"$1"
+}
+
 # priority_batch <project> <lane> <batch json> [again]: one call gives each row a priority and its
 # reason, and one `ptask tag --why` writes both (a new priority and reason replace the old). A row
 # with no id is written by its raw line (`ptask --exact`): a hand row the person wrote has none, and
@@ -65,26 +74,24 @@ kept_level() {
 # level, give it the closest reason). Even under --retag the human lane's lowering is said, never
 # written.
 priority_batch() {
-  local p="$1" lane="$2" batch="$3" again="${4:-}" listing n prio why want levels label
+  local p="$1" lane="$2" batch="$3" again="${4:-}" listing n prio why want levels label feed
   local -a ids raws cur curwhy st redo=()
-  mapfile -t ids < <(jq -r '.[] | .id // "line \(.line) (\(.text | .[0:40]))"' <<<"$batch")
-  mapfile -d '' -t raws < <(jq -j '.[] | (if .id == null then .raw else "" end), "\u0000"' <<<"$batch")
-  mapfile -t cur < <(jq -r '.[] | if .untriaged then "" else .priority end' <<<"$batch")
-  mapfile -t curwhy < <(jq -r '.[] | .prio_why // ""' <<<"$batch")
-  mapfile -t st < <(jq -r '.[] | .state' <<<"$batch")
+  priority_columns "$batch" || { feed_failed "$p ($lane) priority batch"; return "$JQ_RC"; }
   levels="$(reason_levels)"
   # A row whose priority --reasons keeps says so, with that priority's reasons, ahead of its text,
   # which carries no tags, and so does an untagged started row, which ranks as normal and is never
   # lowered: the model answers what this pass can write for it.
-  listing="$(jq -r --argjson reasons "$REASONS" --arg retag "$RETAG" --argjson lv "$levels" 'to_entries[]
+  # bounded: one row per end reason
+  listing="$(jq -r --argjson reasons "$REASONS" --arg retag "$RETAG" --slurpfile lv <(printf '%s\n' "$levels") 'to_entries[]
     | (if .value.untriaged then "" else .value.priority // "" end) as $cur
-    | "\(.key + 1). [\(.value.id // "-")] " + (if $reasons == 1 and $cur != "" and $cur != $retag then "(keeps #\($cur): \($lv[$cur] // "")) "
+    | "\(.key + 1). [\(.value.id // "-")] " + (if $reasons == 1 and $cur != "" and $cur != $retag then "(keeps #\($cur): \($lv[0][$cur] // "")) "
         elif .value.state == "doing" and $cur == "" then "(started, never below #normal) " else "" end)
-      + .value.text' <<<"$batch" | cut -c1-300)"
+      + .value.text | .[0:300]' <<<"$batch")" || { feed_failed "$p ($lane) priority listing"; return "$JQ_RC"; }
   label="$p ($lane) priority${again:+, asked again}"
   ask "$PRIORITY_PROMPT" "${#ids[@]}" "$label" "$INBOX_TRIAGE_CMD" "${again:-sized}" || return
   answered "$label" || return 1
   local -a seen=()
+  feed="$(answer_feed "$PRIORITY_JQ")" || { feed_failed "the model's priority answers"; return "$JQ_RC"; }
   while IFS=$'\x1f' read -r n prio why; do
     [ "$n" -ge 1 ] 2>/dev/null && [ "$n" -le "${#ids[@]}" ] || continue
     [ -z "${seen[n]:-}" ] || continue   # one answer per row
@@ -115,15 +122,18 @@ priority_batch() {
     [ -z "${raws[n - 1]}" ] || sel=(--exact tag --why "$why" -- "${raws[n - 1]}")
     AGENTCTL_NAME=inbox-triage \
       pt "$p" "$lane" "${sel[@]}" && TAGGED=$((TAGGED + 1))
-  done < <(sed -n '/^INBOX-TRIAGE-START$/,/^INBOX-TRIAGE-END$/p' <<<"$OUT" | sed '1d;$d' | jq -rR "$PRIORITY_JQ")
+  done <"$feed"
+  rm -f -- "$feed"
   for ((n = 1; n <= ${#ids[@]}; n++)); do [ -n "${seen[n]:-}" ] || KEPT=$((KEPT + 1)); done
   [ "${#redo[@]}" -gt 0 ] || return 0
   # The second ask is smaller than the batch budget_batch sized, so a cap or a failed answer on it
   # is not the batch's, whose answers are written: its rows wait for the next pass. Only a budget
   # stop carries up, so lane_batches stops there.
-  local r=0
-  priority_batch "$p" "$lane" "$(jq -c '. as $b | [$ARGS.positional[] | $b[tonumber]]' --args "${redo[@]}" <<<"$batch")" again || r=$?
-  [ "$r" = "$EX_BUDGET" ] || r=0
+  local r=0 again_batch
+  again_batch="$(jq -c '. as $b | [$ARGS.positional[] | $b[tonumber]]' --args "${redo[@]}" <<<"$batch")" \
+    || { feed_failed "$p ($lane) rows asked again"; return "$JQ_RC"; }
+  priority_batch "$p" "$lane" "$again_batch" again || r=$?
+  [ "$r" = "$EX_BUDGET" ] || [ "$r" = "$JQ_RC" ] || r=0
   return "$r"
 }
 
@@ -143,6 +153,7 @@ priority_pass() {
   read_board --later || return 1
   board="$(managed_board <<<"$BOARD")"
   # shellcheck disable=SC2016 # jq source, not shell
+  # bounded: one row per end reason
   rows="$(jq -c --arg retag "$RETAG" --arg only "$ONLY" --argjson reasons "$REASONS" '
     (.rows + (.later // [])) as $all
     | (reduce ($all[] | select(.id == null) | "\(.project)\u0000\(.lane)\u0000\(.raw)") as $k ({}; .[$k] += 1)) as $twins
@@ -150,6 +161,6 @@ priority_pass() {
     | select(.id != null or $twins["\(.project)\u0000\(.lane)\u0000\(.raw)"] == 1)
     | select((.lane == "human" or .lane == "agent") and .type != "epic" and ($only == "" or .project == $only)
              and ((.state == "open" and (.untriaged or ($retag != "" and .priority == $retag)))
-                  or ($reasons == 1 and (.state == "open" or .state == "doing") and ((.prio_why // "") == ""))))]' <<<"$board")"
+                  or ($reasons == 1 and (.state == "open" or .state == "doing") and ((.prio_why // "") == ""))))]' <<<"$board")" || { feed_failed "the priority rows"; return 1; }
   lane_batches priority_batch "$rows"
 }

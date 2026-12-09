@@ -123,6 +123,7 @@ REVIEWS_JQ='[.[] | select(.mode == "plan" and ((.tags // "") | test("(^| )#?requ
 # picked (ar-7449, as release-cut's stats in ar-7445).
 seen() {
   [ -s "$RECORD" ] || { echo '{}'; return; }
+  # bounded: a numeric setting
   jq -cn --argjson bf "$BACKFILL" '[inputs | select(.action == "refused") | (.why // "") as $w
     | if $bf == 1 then ($w | capture("^backfill: .* \\(details (?<s>[0-9]+/[0-9]+)\\)$").s) as $s
         | {key: (.from + "\t" + .text + "\t" + $s), value: true}
@@ -153,18 +154,21 @@ brief_refused() {
   DECLINED=$((DECLINED + 1)); return 3
 }
 
-# add_splits <project> <id> <lane> <split row>...: add each split row (a SPLIT_JQ line, its brief
-# as its goal and check detail lines, which the agent board's door asks for) under <id>, then write the
+# add_splits <project> <id> <lane> <line> <split row>...: add each split row (a SPLIT_JQ line, its brief
+# as its goal and check detail lines, which the agent board's door asks for) under <id>, with <line>'s
+# #why/ reason and #after/ gates as the planned row has them (line_words; the intake gate refuses a
+# critical row that names no reason, ar-8462) but not its #pts/, which sizes the whole line; then write the
 # plan's `split:` line, counting only the rows added, and a `held split:` line for each row the
 # board did not take (ar-6670 and ar-6675 said "split: 5 rows" with
 # none under them). Sets SPLIT_WHY, the record's words for it.
 add_splits() {
-  local p="$1" id="$2" lane="$3" r goal check rc n=0 waiting=0; shift 3
+  local p="$1" id="$2" lane="$3" line="$4" r goal check rc n=0 waiting=0; shift 4
   local -a lanes=() after=() brief
   [ "$lane" = agent ] && lanes=(--agent)
   for r; do
     IFS=$'\x1f' read -r r goal check <<<"$r"
     r="$(clean 150 <<<"$r")"; [ -n "$r" ] || continue
+    r="$(line_words "$r" "$line" 0)"
     brief=()
     [ -z "$goal" ] || [ -z "$check" ] || brief=(--detail "goal: $(clean 200 <<<"$goal")" --detail "check: $(clean 200 <<<"$check")")
     notes ptask "$p" "${lanes[@]}" add "${brief[@]}" -- "$r #of/$id" >/dev/null 2>&1
@@ -242,6 +246,7 @@ plan_brief() {
 # returns 1 when it appended none.
 brief_lines() {
   local d n=0
+  # bounded: a number, flag or timestamp
   while IFS= read -r d; do d="$(clean 200 <<<"$d")"; [ -n "$d" ] && { dets+=(--detail "$2: $d"); n=$((n + 1)); }; done \
     < <(jq -r --arg k "$1" --argjson n "$3" '[.[$k][]? | strings] | .[:$n][]' <<<"$ans")
   [ "$n" -gt 0 ]
@@ -398,7 +403,7 @@ file_planned() {
     return 0
   fi
   PLANNED=$((PLANNED + 1))
-  add_splits "$p" "$id" "$lane" "${rows[@]}"
+  add_splits "$p" "$id" "$lane" "$text" "${rows[@]}"
   why="$why$SPLIT_WHY"
   notes ingest record --action planned --from "$from" --id "$id" --why "$why" -- "$text" >/dev/null \
     || say "$from $id: not recorded as planned"

@@ -12,14 +12,13 @@ use std::path::Path;
 
 /// Every JSON value in `f` (jq's `--slurpfile`); a file jq could not read fails it.
 pub fn values(f: &Path) -> Result<Vec<Value>, String> {
-    let bytes = std::fs::read(f).map_err(|e| format!("{}: {e}", f.display()))?;
-    let text = String::from_utf8(bytes)
-        .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
-    json::stream(&text)
-        .map(|r| {
-            r.map(|(v, _)| v)
-                .map_err(|_| format!("{}: not JSON", f.display()))
-        })
+    values_in(&super::outcomes::read(f)?, &f.display().to_string())
+}
+
+/// Every JSON value in `text`, read from `name`; one that is not JSON fails it.
+pub fn values_in(text: &str, name: &str) -> Result<Vec<Value>, String> {
+    json::stream(text)
+        .map(|r| r.map(|(v, _)| v).map_err(|_| format!("{name}: not JSON")))
         .collect()
 }
 
@@ -92,37 +91,6 @@ fn board_of(row: &Value) -> String {
     format!("{}/{}", str_at(row, "profile"), str_at(row, "project"))
 }
 
-/// Days since 1970-01-01 of a `YYYY-MM-DD` (strptime's `%Y-%m-%d`, then timegm, which carries a
-/// day past its month into the next).
-fn day_num(s: &str) -> Option<i64> {
-    let shape = s.len() == 10
-        && s.bytes().enumerate().all(|(i, c)| {
-            if i == 4 || i == 7 {
-                c == b'-'
-            } else {
-                c.is_ascii_digit()
-            }
-        });
-    if !shape {
-        return None;
-    }
-    let (y, m, dd): (i64, i64, i64) = (
-        s[0..4].parse().ok()?,
-        s[5..7].parse().ok()?,
-        s[8..10].parse().ok()?,
-    );
-    if !(1..=12).contains(&m) || !(1..=31).contains(&dd) {
-        return None;
-    }
-    // Howard Hinnant's days_from_civil.
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + dd - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    Some(era * 146_097 + doe - 719_468)
-}
-
 /// A row's age in whole calendar days, from its `since` to `today`; none without a dated since.
 fn age_days(row: &Value, today: i64) -> Result<Option<i64>, String> {
     // jq's `$` also matches before a final newline, and strptime reads past it
@@ -138,7 +106,7 @@ fn age_days(row: &Value, today: i64) -> Result<Option<i64>, String> {
                 && s.as_bytes()[7] == b'-'
                 && s.bytes().filter(u8::is_ascii_digit).count() == 8 =>
         {
-            day_num(s)
+            clock::day_num(s)
                 .map(|d| Some(today - d))
                 .ok_or_else(|| format!("since {s} is no date"))
         }
@@ -240,7 +208,7 @@ fn counts(
 /// days from its since to `t`'s local date, so it reads the same in every TZ.
 pub fn report(r: &Reads, t: i64, oldest: usize) -> Result<Value, String> {
     let date = clock::local_day(t);
-    let today = day_num(&date).ok_or("the local date is no date")?;
+    let today = clock::day_num(&date).ok_or("the local date is no date")?;
     let rows: Vec<(usize, &Value)> = r
         .feed
         .at("rows")
@@ -305,10 +273,7 @@ fn owned_set(owned: &Value) -> Option<HashSet<usize>> {
         v => Some(
             v.items()
                 .iter()
-                .filter_map(|i| match i {
-                    Value::Num(x) => Some(*x as usize),
-                    _ => None,
-                })
+                .filter_map(|i| i.as_f64().map(|x| x as usize))
                 .collect(),
         ),
     }
@@ -357,14 +322,7 @@ fn oldest_rows(set: &[(usize, &Value)], today: i64, oldest: usize) -> Result<Val
 fn doctor_total(doc: &Value) -> Value {
     match doc {
         Value::Null => Value::Null,
-        Value::Obj(kv) => Value::Num(
-            kv.iter()
-                .map(|(_, v)| match v {
-                    Value::Num(x) => *x,
-                    _ => 0.0,
-                })
-                .sum(),
-        ),
+        Value::Obj(kv) => Value::Num(kv.iter().map(|(_, v)| v.as_f64().unwrap_or(0.0)).sum()),
         _ => Value::Num(0.0),
     }
 }
@@ -837,21 +795,8 @@ mod tests {
     }
 
     #[test]
-    fn days_count_as_timegm_does() {
-        assert_eq!(day_num("1970-01-01"), Some(0));
-        assert_eq!(day_num("2000-03-01"), Some(11_017));
-        assert_eq!(
-            day_num("2026-02-30"),
-            day_num("2026-03-02"),
-            "a day past its month carries"
-        );
-        assert_eq!(day_num("2026-13-01"), None);
-        assert_eq!(day_num("2026-1-01"), None);
-    }
-
-    #[test]
     fn a_since_reads_as_jq_test_and_strptime_read_it() {
-        let today = day_num("2026-11-11").unwrap();
+        let today = clock::day_num("2026-11-11").unwrap();
         let at = |s: &str| age_days(&v(&format!(r#"{{"since":{}}}"#, json::quote(s))), today);
         assert_eq!(at("2026-11-01"), Ok(Some(10)));
         assert_eq!(

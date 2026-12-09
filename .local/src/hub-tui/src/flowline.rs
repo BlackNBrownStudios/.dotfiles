@@ -174,6 +174,9 @@ fn link_seg(l: &Link, selected: bool) -> String {
 /// snapshot or the registry cannot be trusted.
 fn header(r: &Rail, graph: bool, p: Palette) -> Vec<Line<'static>> {
     let mut spans = vec![Span::styled("FLOW", p.head())];
+    if r.human_in_loop {
+        spans.push(Span::styled("  human in loop: on", p.warn()));
+    }
     if let Some(t) = &r.as_of {
         let (text, st) = if r.stale {
             (format!("  as of {t} (stale)"), p.bad())
@@ -344,6 +347,7 @@ fn link_detail(l: &Link, v: &LineView, p: Palette, w: usize, out: &mut Vec<Line<
         Toggle::Hold => Some("  H holds it"),
         Toggle::Release => Some("  H releases it"),
         Toggle::Locked => Some("  a session's claim: its holder releases it"),
+        Toggle::HumanInLoop => Some("  human in loop: the human sets human.in_loop off"),
         Toggle::None => None,
     };
     if let Some(s) = switch {
@@ -715,6 +719,14 @@ mod tests {
             as_of: Some("09:41".into()),
             ..Rail::default()
         }
+    }
+
+    #[test]
+    fn the_head_says_human_in_loop_only_while_it_is_on() {
+        let mut r = rail();
+        assert!(!text(&r, &LineView::default(), 80)[0].contains("human in loop"));
+        r.human_in_loop = true;
+        assert!(text(&r, &LineView::default(), 80)[0].starts_with("FLOW  human in loop: on"));
     }
 
     fn text(r: &Rail, v: &LineView, w: usize) -> Vec<String> {

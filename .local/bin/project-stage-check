@@ -126,6 +126,7 @@ requirements() {
   if [ -n "$JSON" ]; then
     local depts
     depts="$(rows "$STAGES_DOC" Departments | jq -R -s '[split("\n")[] | select(length > 0) | split("\t") | {id: .[0], title: .[1], question: .[2], owns: .[3]}]')"
+    # bounded: one entry per department in the stages doc
     printf '%s' "$out" | jq -R -s --argjson depts "$depts" --arg from "$(sed -n '/^Enforced from:/{s/^Enforced from: *\([0-9-]*\).*/\1/p;q;}' "$STAGES_DOC")" '
       {enforced_from: (if $from == "" then null else $from end), departments: $depts,
        requirements: [split("\n")[] | select(length > 0) | split("\t")
@@ -356,7 +357,7 @@ file_gaps() {
   if [ -n "$SYSTEMS" ]; then file_systems; else file_rollup; fi
 
   if [ -n "$JSON" ]; then
-    jq -c --argjson o "$fopen" --argjson c "$fclosed" '. + {filed_open: $o, filed_closed: $c}' <<<"$check" > "$JSON_OUT" \
+    jq -c --slurpfile o <(printf '%s\n' "$fopen") --slurpfile c <(printf '%s\n' "$fclosed") '. + {filed_open: $o[0], filed_closed: $c[0]}' <<<"$check" > "$JSON_OUT" \
       || { failed=$((failed + 1)); printf 'error   %-10s  %s\n' sheets "the filed rows could not be counted"; }
   fi
   if [ -n "$SYSTEMS" ]; then
@@ -913,21 +914,21 @@ list_systems() {
     | if $bad == [] then $s
       else error("\($n): bad systems entries: \($bad | join(", ")); want {\"<id>\": {\"is\": \"<line>\", \"aliases\": [\"<word>\"]}}, ids and aliases lowercase") end
   ' "$(project_map_file)")" || { echo "project-stage-check: cannot read the systems of \"$NAME\" from $(project_map_file)" >&2; exit 2; }
-  out="$(rows "$SYSTEMS_DOC" Systems | jq -r -R -s --arg type "${TYPE:-none}" --arg tags "$TAGS" --argjson own "$own" --arg json "$JSON" '
+  out="$(rows "$SYSTEMS_DOC" Systems | jq -r -R -s --arg type "${TYPE:-none}" --arg tags "$TAGS" --slurpfile own <(printf '%s\n' "$own") --arg json "$JSON" '
     [split("\n")[] | select(length > 0) | split("\t") | {id: .[0], applies: (.[1] | split(", ")), is: .[2]}] as $doc
     | ($doc | map(.id)) as $ids
-    | [$own | keys[] | select(. as $k | ($ids | index($k) | not) and ($own[$k].is // "") == "")] as $nois
+    | [$own[0] | keys[] | select(. as $k | ($ids | index($k) | not) and ($own[0][$k].is // "") == "")] as $nois
     | if $nois != [] then error("own systems need an \"is\" line: \($nois | join(", "))") else . end
     | ([$doc[] | select(any(.applies[]; . as $a | $tags | split(" ") | index($a))) | .id]) as $applies
-    | [$own | keys[] | select(. as $k | ($ids | index($k)) and ($applies | index($k) | not))] as $off
+    | [$own[0] | keys[] | select(. as $k | ($ids | index($k)) and ($applies | index($k) | not))] as $off
     | if $off != [] then error("\($off | join(", ")) does not apply to a \($type) project, so it cannot take aliases") else . end
-    | ([$applies[], ($own | keys[] | select(. as $k | $ids | index($k) | not))]) as $mine
-    | [$own | to_entries[] | .key as $k | (.value.aliases // [])[] | {a: ., k: $k}] as $pairs
+    | ([$applies[], ($own[0] | keys[] | select(. as $k | $ids | index($k) | not))]) as $mine
+    | [$own[0] | to_entries[] | .key as $k | (.value.aliases // [])[] | {a: ., k: $k}] as $pairs
     | [$pairs | group_by(.a)[] | select(length > 1 or (.[0].a as $a | $mine | index($a))) | .[0].a] as $clash
     | if $clash != [] then error("an alias names two systems or is itself a system id: \($clash | join(", "))") else . end
     | [$doc[] | select(.id as $i | $applies | index($i))
-        | {id, source: "doc", aliases: ($own[.id].aliases // []), is}]
-      + [$own | to_entries[] | select(.key as $k | $ids | index($k) | not)
+        | {id, source: "doc", aliases: ($own[0][.id].aliases // []), is}]
+      + [$own[0] | to_entries[] | select(.key as $k | $ids | index($k) | not)
         | {id: .key, source: "own", aliases: (.value.aliases // []), is: .value.is}]
     | if $json == "1" then . else .[] | [.id, .source, (.aliases | join(",")), .is] | @tsv end')" \
     || { echo "project-stage-check: \"$NAME\": the systems list did not build" >&2; exit 2; }
