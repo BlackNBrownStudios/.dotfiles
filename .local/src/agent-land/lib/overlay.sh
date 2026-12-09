@@ -128,7 +128,7 @@ overlay_list() { sed ':a;N;$!ba;s/\n/; /g' <<<"$1"; }
 overlay_private_pr() {
   local hits owner
   [ -n "$item" ] || return 0
-  owner=$(git -C "$OVERLAY_PRIVATE" config --get remote.origin.url 2>/dev/null | sed -nE 's#^.*[/:]([^/:]+)/[^/]+$#\1#p')
+  owner=$(origin_owner "$OVERLAY_PRIVATE")
   [ -n "$owner" ] || { printf 'the origin of %s names no owner' "$OVERLAY_PRIVATE"; return 1; }
   hits=$(pr_open_naming "$item" "$owner") || { printf '%s' "$hits"; return 1; }
   jq -r --arg s "$item" "$FIRST_ITEM_JQ"' [.[] | select(first_item == $s)

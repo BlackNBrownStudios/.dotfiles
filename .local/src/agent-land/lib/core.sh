@@ -33,6 +33,9 @@ fail() {
 
 lastline() { printf '%s' "$1" | tail -n 1; }
 
+# origin_owner DIR: the owner in DIR's origin URL, or nothing (never a failure under pipefail).
+origin_owner() { git -C "$1" config --get remote.origin.url 2>/dev/null | sed -nE 's#^.*[/:]([^/:]+)/[^/]+$#\1#p' || true; }
+
 aq_retry() {
   local n=1 rc err
   while :; do
