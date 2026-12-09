@@ -35,14 +35,13 @@ hold() { held_count "$1" "$2"; HELD_WHY="held: $3"; left "$1" "$2" "$HELD_WHY"; 
 # map). They are not asked again while the board has no room, so the fresh filter skips them and the
 # sweep would report `left 0, held 0` over a full inbox (ar-8223); pass calls this before that filter.
 held_waiting() {
-  local from text out r=0
-  out="$(mktemp)" || return 1   # a file, since a command substitution drops the NUL record ends
-  jq -j --slurpfile rec <(printf '%s' "$2") '($rec[0].held // {}) as $held | .[] | select($held[.from + "\t" + .text])
-    | .from, "\u001f", .text, "\u0000"' <<<"$1" >"$out" || { say "the held lines did not read"; r=1; }
+  local from text feed
+  feed="$(jq_feed -j --slurpfile rec <(printf '%s' "$2") '($rec[0].held // {}) as $held | .[] | select($held[.from + "\t" + .text])
+    | .from, "\u001f", .text, "\u0000"' <<<"$1")" || { feed_failed "the held lines"; return 1; }
   while IFS=$'\x1f' read -r -d '' from text; do
     held_count "$from" "$text"
-  done <"$out"
-  rm -f -- "$out"; return "$r"
+  done <"$feed"
+  rm -f -- "$feed"
 }
 
 # cap_load: every board's room under the daily cap today (`notes ingest cap`), read into CAP_ROOMS

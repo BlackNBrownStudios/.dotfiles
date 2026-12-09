@@ -1,0 +1,119 @@
+#!/usr/bin/env bats
+# agentctl-inbox-triage sweep: a pass whose jq fails reports FAILED with why, so two in a row page through
+# agentctl liveness (bad_streak), instead of NOOP with filed 0. On 2026-12-07 a jq that did not start
+# (`Argument list too long`) fed its loops nothing, and every razer pass read as NOOP for hours (ar-8323).
+# Sourced with notes, the board and the router stubbed, as inbox_triage_join.bats; proof_report is real.
+
+setup() {
+  load '../vendor/bats-support/load'
+  load '../vendor/bats-assert/load'
+  load '../helpers/sandbox'
+  sandbox_init basic
+  agent_conf_seed
+  # shellcheck source=/dev/null
+  . "$REPO_ROOT/.local/bin/agentctl-inbox-triage"
+  LOG="$BATS_TEST_TMPDIR"
+  HERE="$BATS_TEST_TMPDIR/bin"; mkdir -p "$HERE"
+  printf '#!/bin/sh\nexit 0\n' >"$HERE/agentctl-inbox-plan"; chmod +x "$HERE/agentctl-inbox-plan"
+  DRY=0 APPLY=0 WATCH=0 ONLY=""
+  say() { printf '%s\n' "$*" >&2; }
+  note() { :; }
+  chain_event() { :; }
+  agentctl() { :; }
+  split_waiting() { :; }
+  budget_batch() { echo 40; }
+  read_board() { BOARD='{"projects":[{"project":"scratch","inbox":1}],"rows":[]}'; }
+  notes() { [ "$1 $2" = "outbox list" ] && echo '[{"raw": "- ask", "text": "#ask why is it red", "look": "ask", "question": "why is it red"}]'; return 0; }
+  project_inbox() { jq -cn '[]'; }
+  ask_line() { :; }
+  route() { :; }
+  STATE="$AGENTCTL_STATE_DIR/$NAME"
+}
+
+# jq_fails <filter part>: a jq whose program holds <filter part> does not start, as on razer.
+jq_fails() {
+  JQ_FAIL="$1"
+  jq() {
+    case "$*" in *"$JQ_FAIL"*) echo "agentctl-inbox-triage: line 1: /usr/bin/jq: Argument list too long" >&2; return 126 ;; esac
+    command jq "$@"
+  }
+}
+
+# pages: agentctl liveness's own test of a bad verdict (cmd_liveness: STALLED or FAILED that
+# _outcome_standing holds, skips.sh, at agentctl's LIVENESS_BAD_STREAK).
+pages() {
+  local STATE_DIR="$AGENTCTL_STATE_DIR" LIVENESS_BAD_STREAK
+  LIVENESS_BAD_STREAK="$(sed -n 's/^LIVENESS_BAD_STREAK=//p' "$REPO_ROOT/.local/bin/agentctl")"
+  # shellcheck source=/dev/null
+  . "$REPO_ROOT/.local/src/agentctl/skips.sh"
+  case "$(cat "$STATE/last-outcome")" in STALLED|FAILED) _outcome_standing "$NAME" ;; *) return 1 ;; esac
+}
+
+@test "a jq that fails in a loop's feed fails the sweep with why, and the second such sweep pages" {
+  jq_fails '.look, '
+  run sweep
+  assert_failure
+  assert_output --partial 'the outbox questions did not read'
+  assert_equal "$(cat "$STATE/last-outcome")" FAILED
+  run tail -n 1 "$STATE/activity.log"
+  assert_output --partial 'outcome=FAILED'
+  assert_output --partial 'why: the outbox questions did not read'
+  run pages
+  assert_failure   # one bad pass does not page yet
+  run sweep
+  assert_equal "$(cat "$STATE/bad_streak")" 2
+  run pages
+  assert_success
+}
+
+@test "each loop's feed that fails fails the sweep, naming what did not read" {
+  local -A feeds=(
+    ['.look, ']='the outbox questions'
+    ['.project, "\u001f"']='the #p: tagged outbox lines'
+    ['test($session)']='the outbox lines naming asks'
+    ['capture($re).id), "\u001f"']='the outbox answers'
+    ['.inbox > 0']="the board's inbox counts"
+    ['$rec[0].held']='the held lines'
+    ['select(.from != "outbox"']='the lines naming a row'
+    ['select(.typed and']='the typed lines'
+  )
+  local part
+  for part in "${!feeds[@]}"; do
+    jq_fails "$part"
+    run sweep
+    assert_failure
+    assert_output --partial "${feeds[$part]} did not read"
+  done
+}
+
+@test "route fails when its lines do not read, or the model's answers do not" {
+  # shellcheck source=/dev/null
+  . "$REPO_ROOT/.local/src/inbox-triage/lib/route.sh"   # the real route, over setup's stub
+  ask() { :; }; answered() { :; }; epics_open() { :; }; similar_rows() { :; }; systems_of() { :; }
+  local take='[{"from": "outbox", "raw": "- a", "text": "a line"}]'
+  jq_fails '.raw, "\u0000"'
+  run route "$take" '{"projects":[]}' '{"n": 1, "action": "skip"}'
+  assert_failure
+  assert_output --partial 'the lines to route did not read'
+  jq_fails "$ANSWER_JQ"
+  run route "$take" '{"projects":[]}' '{"n": 1, "action": "skip"}'
+  assert_failure
+  assert_output --partial "the model's answers did not read"
+}
+
+@test "a sweep json that a jq left empty fails the batch read instead of reading as nothing to do" {
+  leave_row_refs() { ROWREF_REST=""; }
+  run sweep
+  assert_failure
+  assert_output --partial "the sweep's batch did not read"
+  assert_equal "$(cat "$STATE/last-outcome")" FAILED
+}
+
+@test "the same sweep with jq working reports NOOP and no bad streak (negative control)" {
+  run sweep
+  assert_success
+  assert_equal "$(cat "$STATE/last-outcome")" NOOP
+  [ ! -e "$STATE/bad_streak" ]
+  run pages
+  assert_failure
+}

@@ -126,16 +126,20 @@ INTAKE_REPLAY_JQ="$INTAKE_KEY_JQ"'
 # files them (typed ones by file_typed, the rest by route with no model call); INTAKE_REST holds the
 # lines with none.
 intake_replayed() {
-  local kept replay rc=0 from raw text
+  local kept replay rest rc=0 from raw text feed
   INTAKE_REST="$1"
   compgen -G "$(intake_cache '*')" >/dev/null || return 0   # no cache: the sweep's every pass, so no jq
   kept="$(intake_kept "$1")"
   if [ -n "$kept" ]; then
     replay="$(jq -sc --slurpfile l <(printf '%s' "$1") "$INTAKE_REPLAY_JQ" <<<"$kept")" || return 1
-    INTAKE_REST="$(jq -c .rest <<<"$replay")"
+    rest="$(jq -ce .rest <<<"$replay")" || { feed_failed "the lines left after the replay"; return 1; }
+    INTAKE_REST="$rest"
+    feed="$(jq_feed -j '.typed[] | .from, "\u001f", .raw, "\u001f", .text, "\u0000"' <<<"$replay")" \
+      || { feed_failed "the replayed typed lines"; return 1; }
     while IFS=$'\x1f' read -r -d '' from raw text; do
       file_typed "$from" "$raw" "$text"
-    done < <(jq -j '.typed[] | .from, "\u001f", .raw, "\u001f", .text, "\u0000"' <<<"$replay")
+    done <"$feed"
+    rm -f -- "$feed"
     [ "$(jq '.lines | length' <<<"$replay")" = 0 ] \
       || route "$(jq -c .lines <<<"$replay")" "$2" "$(jq -r '.answers[]' <<<"$replay")" || rc=1
   fi
