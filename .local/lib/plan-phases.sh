@@ -51,7 +51,7 @@ plan_phases() {
 }
 
 # plan_has_open_phase <plan file> -> succeeds when a phase of the plan is unchecked; a plan with no `## Phases`
-# checklist (or no file) has none. The one test plans_loose and plans_orphaned share.
+# checklist (or no file) has none. plans_orphaned asks it; whether a plan is live work at all is plan_open.
 plan_has_open_phase() {
   plan_phases "$1" | awk -F'\t' '$1 != "-" && $1 < $2 { ok = 1 } END { exit !ok }'
 }
