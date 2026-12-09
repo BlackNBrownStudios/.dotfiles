@@ -27,6 +27,9 @@ case "$1 $2" in
   case "$*" in
   # labels.json: the PR's labels, as gh pr view --json labels prints them (none when absent)
   *'--json labels '*) { cat "$NOTES_FIXTURE/labels.json" 2>/dev/null || echo '{"labels":[]}'; } | jq -r "${@: -1}" || exit 1 ;;
+  # ref.url: the URL gh answers for a PR read by its url alone (a moved repo's old name answers with the new one); else the repo -R names
+  *'--json url '*) if [ -f "$NOTES_FIXTURE/ref.url" ]; then cat "$NOTES_FIXTURE/ref.url"; else
+      r='' prev=''; for a in "$@"; do [ "$prev" != -R ] || r=$a; prev=$a; done; echo "https://github.com/$r/pull/$3"; fi ;;
   # pr41.state: the state of #41, an earlier PR an item records as open (OPEN by default)
   'pr view 41 --json state '*) cat "$NOTES_FIXTURE/pr41.state" 2>/dev/null || echo OPEN ;;
   # head.oid / head.ref / head.cross: the PR's head commit, branch and fork-ness (this checkout's HEAD, branch pr-42, same repo, by default)

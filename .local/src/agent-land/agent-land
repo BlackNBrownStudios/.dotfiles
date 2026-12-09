@@ -512,7 +512,8 @@ case "$done_as" in
   read -ra oids <<<"$(jq -r '.merged // ""' <<<"$it")"
   found=0
   for i in "${!refs[@]}"; do
-    if [ "${refs[i]}" = "$pr_ref" ] || [ "${refs[i]}" = "$pr" ]; then
+    # A ref under the repo's old name (same_pr) is rewritten to the name the forge serves now.
+    if same_pr "${refs[i]}"; then
       refs[i]=$pr_ref oids[i]=$merged found=1
     else
       [ -n "${oids[i]:-}" ] || oids[i]=${prior_oid[${refs[i]}]:-}

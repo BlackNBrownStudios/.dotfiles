@@ -411,6 +411,29 @@ EOF
   assert_output --partial 'queue item two records #42 in o/p o/r: pass --repo <owner>/<repo>'
 }
 
+@test "an item recording its PR under the repo's old name lands it, rewritten to the name the forge serves now (ar-8364)" {
+  # NEGATIVE CONTROL: before ar-8364 settle_prior read Kblack0610/.dotfiles#4906, the item's own PR recorded before
+  # the repo moved, as a second open PR and refused "records Kblack0610/.dotfiles#4906, which is OPEN: land it first".
+  agent-queue set ship 'pr=Old/r#42' >/dev/null
+  echo https://github.com/o/r/pull/42 >"$NOTES_FIXTURE/ref.url"
+  run "$LAND" 42 --item ship
+  assert_success
+  refute_output --partial 'land it first'
+  run grep -c '^gh pr view 42 -R Old/r --json url -q .url$' "$LOG"
+  refute_output 0
+  run agent-queue show ship --json
+  assert_equal "$(jq -r '[.state, .pr] | join("|")' <<<"$output")" 'done|o/r#42'
+}
+
+@test "an item recording this PR's number in another repo still waits on that PR, which its forge names apart (ar-8364)" {
+  agent-queue set ship 'pr=o/p#42' >/dev/null
+  run "$LAND" 42 --item ship --repo o/r
+  assert_failure 2
+  assert_output --partial 'queue item ship records o/p#42, which is OPEN: land it first'
+  run grep -e '^gh pr merge' "$LOG"
+  assert_failure
+}
+
 @test "a --partial landing whose proof fails after the merge keeps the partial marker (ar-2904)" {
   touch "$NOTES_FIXTURE/not.ancestor"
   run "$LAND" 42 --item ship --partial

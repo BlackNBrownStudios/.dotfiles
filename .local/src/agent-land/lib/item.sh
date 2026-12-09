@@ -2,18 +2,33 @@
 # agent-land lib/item.sh: The item side of a landing: proving the PR is this item's (own_item, own_merged, supersedes_mine, settle_prior), stamping and linking it, then the after-merge steps: deploy, roles, credit, closing board and plan rows, and the --partial marker.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
+# same_pr <ref>: a ref an item records names the PR this run lands: the same owner/repo#N, or the same
+# number where either side is bare (a PR whose URL did not parse, or an old item). A ref with this number
+# under another owner/repo is asked of its forge, which follows a moved repo's old name to the PR it serves
+# now, and names this PR when its URL is this PR's: items that recorded Kblack0610/.dotfiles#N before the
+# repo moved read their own PR as a second, open one, and settle_prior refused #4906 and #4929
+# (2026-12-07/08, ar-8364). Never by case alone: Kblack0610/x#N on GitHub and kblack0610/x#N on Forgejo
+# are two PRs (so_ref_forgejo). Each forge answer is kept for the run.
+same_pr() {
+  [ "$1" != "$pr_ref" ] || return 0
+  [ "${1##*#}" = "$pr" ] || return 1
+  [[ "$1" == */*#* && "$pr_ref" == */*#* ]] || return 0
+  declare -p same_pr_url >/dev/null 2>&1 || declare -gA same_pr_url=()
+  [ -n "${same_pr_url[$1]+set}" ] ||
+    same_pr_url[$1]=$(so_pr_view "$1" "$(so_pr_dir "$1")" url .url 2>/dev/null) || same_pr_url[$1]=''
+  [ -n "${url:-}" ] && [ "${same_pr_url[$1]}" = "$url" ]
+}
+
 # once_done -> how a done item takes this PR: "rerun" when it owns row closure (the first PR
 # on older items without closing_pr, a re-run after a failed board step), "again" when it is a later one, "more" when the item carries none in this
 # repo yet. A second PR in one repo is refused: that is a second task, so it gets its own item.
 once_done() {
   local refs ref i closing_pr
   read -ra refs <<<"$(jq -r '.pr // ""' <<<"$it")"
-  # A bare ref (a PR whose URL did not parse, or an old item) matches on its number alone.
   for i in "${!refs[@]}"; do
-    [ "${refs[i]}" = "$pr_ref" ] || { [[ "${refs[i]}" != */*#* || "$pr_ref" != */*#* ]] && [ "${refs[i]##*#}" = "$pr" ]; } ||
-      continue
+    same_pr "${refs[i]}" || continue
     closing_pr=$(jq -r '.closing_pr // ""' <<<"$it")
-    if [ "$closing_pr" = "$pr_ref" ] || { [ -z "$closing_pr" ] && [ "$i" -eq 0 ]; }; then
+    if same_pr "$closing_pr" || { [ -z "$closing_pr" ] && [ "$i" -eq 0 ]; }; then
       echo rerun
     else
       echo again
@@ -126,8 +141,7 @@ own_item() {
   [ -z "$sup_ref" ] || return 0
   read -ra refs <<<"$it_pr"
   for ref in "${refs[@]}" $(jq -r '.open_pr // ""' <<<"$it"); do
-    [ "$ref" = "$pr_ref" ] || { [[ "$ref" != */*#* || "$pr_ref" != */*#* ]] && [ "${ref##*#}" = "$pr" ]; } || continue
-    return 0
+    ! same_pr "$ref" || return 0
   done
   body=$(pr_view body .body 2>&1) || fail item-line "$api pr view: $(lastline "$body")"
   named=$(tr -d '\r' <<<"$body" | sed -n '/^Item: */{s/^Item: *\([^[:space:]]*\).*/\1/p;q;}')
@@ -144,15 +158,14 @@ own_item() {
 }
 
 # own_merged: a MERGED PR skips own_head, which is what ties an open PR to this checkout. So it must
-# be the item's some other way: the item records it (a re-run, or a --pr-only item; a bare ref by its
-# number, as once_done reads it), its body has "Item: <slug>" (one-shot writes it, and this script
+# be the item's some other way: the item records it (a re-run, or a --pr-only item; same_pr), its body has "Item: <slug>" (one-shot writes it, and this script
 # stamps it before any merge), or its head commit is in this checkout's HEAD. Not the branch name:
 # recycled worktrees reuse agent-N names across tasks.
 own_merged() {
   local ref refs
   read -ra refs <<<"$it_pr"
   for ref in "${refs[@]}"; do
-    [ "$ref" != "$pr_ref" ] && { [[ "$ref" == */*#* ]] || [ "$ref" != "$pr" ]; } || return 0
+    ! same_pr "$ref" || return 0
   done
   body=$(pr_view body .body 2>&1) || fail item-line "$api pr view: $(lastline "$body")"
   ! tr -d '\r' <<<"$body" | grep -qxF "Item: $item" || return 0
@@ -631,7 +644,7 @@ settle_prior() {
   [ "${#oids[@]}" -eq 0 ] || [ "${#oids[@]}" -ge "${#refs[@]}" ] ||
     die "queue item $item records pr:${refs[*]} with merged:${oids[*]}, out of step: set both lists (agent-queue set $item pr=... merged=...), then re-run"
   for i in "${!refs[@]}"; do
-    [ "${refs[i]}" != "$pr_ref" ] && [ "${refs[i]}" != "$pr" ] && [ -z "${oids[i]:-}" ] || continue
+    [ -z "${oids[i]:-}" ] && ! same_pr "${refs[i]}" || continue
     [[ "${refs[i]}" == */*#* ]] || die "queue item $item records pr:${refs[i]} with no merge, and a bare number names no repo to look it up in"
     out=$(so_pr_view "${refs[i]}" "$(so_pr_dir "${refs[i]}")" state,mergeCommit '.mergeCommit.oid // .state') ||
       { rc=$?; [ "$rc" -eq 3 ] && out=CLOSED || die "reading ${refs[i]} from its forge failed (so_pr_view rc $rc): re-run"; }
