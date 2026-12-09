@@ -1409,6 +1409,7 @@ impl Rail {
     }
 }
 
+pub mod lanes;
 mod strip;
 #[cfg(test)]
 pub(crate) mod tests;

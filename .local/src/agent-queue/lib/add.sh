@@ -527,7 +527,7 @@ add_row_prio() {
 # files it #low, which ranks last (before ar-4626 the sweep put it on a backlog tier no pass took: ucp-2567, 2568
 # and 2569 sat there for 11 hours, 2026-11-21, ar-4451). Gated on what its item waited on, it is pinned
 # (gate_open) and pull-after starts it when that blocker closes ok. A blocker that closed or died is no
-# gate; one with an open PR still is, since a landing is no plan phase (stack_dependent). Nothing for any other follow-up.
+# gate; one with an open PR still is, since a landing is no plan phase (src/queue/hold.rs stack_dependent). Nothing for any other follow-up.
 landing_after() {
   local f s out=''
   [ -n "$1" ] && ! caller_pull || return 0
@@ -592,6 +592,7 @@ add_parse_args() {
       --running) running=1; shift ;;
       --session) session="${2:?}"; shift 2 ;;
       --plan) planf="${2:?}"; shift 2 ;;
+      --keep) keep="${2:?}"; [[ "$keep" =~ ^[0-9]+$ ]] || die "--keep is a phase number, not $keep"; shift 2 ;;
       --dry-run|--check) dry=1; [ "$1" = --dry-run ] || check=1; shift ;;
       --repeat) repeat=1; shift ;;
       --) shift; task+=("$@"); break ;;
@@ -907,7 +908,7 @@ overlap_settle() {
 # promote) leaves that row where it is; only one with no row gets an overflow row (add_board_hold).
 cmd_add() {
   local project="" mode=oneshot priority=high tags="" after="" from=human agent=claude slug=""
-  local running="" session="" task=() tag planf="" dry="" check="" weight="" title="" epic="" repeat="" from_given="" want="" row="" takes="" priority_given="" pr="" job_run="" story_why=""
+  local running="" session="" task=() tag planf="" keep="" dry="" check="" weight="" title="" epic="" repeat="" from_given="" want="" row="" takes="" priority_given="" pr="" job_run="" story_why=""
   # What the steps below share, declared here so each reads and sets cmd_add's own (bash scope is dynamic).
   local text resolved window host named named_project slug_from_text GATES AFTER_ITEMS AFTER_ROWS ADD_HOLD under_way AQ_ADD_STACKS AQ_ADD_REPEAT AQ_ADD_PROJECT ctype carea parsed ok line ctitle
   local why hold_title state now sid story sboard sprof srow linked_row linked overlap='' intake='' shape_sig=''
@@ -920,6 +921,7 @@ cmd_add() {
   # row it links gives its own below. The human's add by hand (no session) keeps high (ar-4374).
   [ -z "$running" ] || [ -n "$priority_given" ] || ! caller_in_session || priority=normal
   if [ -n "$planf" ]; then add_plan_cmd; return; fi
+  [ -z "$keep" ] || die "--keep goes with --plan"
   add_check_args
   add_resolve
   add_row_type
@@ -944,7 +946,7 @@ cmd_add() {
 start_at_add() {
   local h w
   w="$(waits_turn "$2" "$3")" && { echo "$w"; return 0; }
-  # A free desk resource still goes to its best-ranked waiter first (desk_wait).
+  # A free desk resource still goes to its best-ranked waiter first (src/queue/hold.rs desk_wait).
   h="$(hold_reason "$1")"
   [ -z "$h" ] || { echo "agent-queue: $2 waits its turn ($h), so a dispatch pass starts it"; return 0; }
   w="$(dispatch_held "$2" 2>&1)" && { echo "$w" >&2; return 0; }

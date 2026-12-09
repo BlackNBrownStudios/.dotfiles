@@ -501,6 +501,7 @@ fn row_tables() -> Vec<PhoneTable> {
         phone_table::<crate::outcomes::Ranked>(),
         phone_table::<crate::schedules::Schedule>(),
         phone_table::<crate::stack::Flow>(),
+        phone_table::<crate::flow::lanes::LaneRow>(),
         phone_table::<crate::stack::Skill>(),
         phone_table::<crate::stack::Agent>(),
         phone_table::<crate::stack::Hook>(),
