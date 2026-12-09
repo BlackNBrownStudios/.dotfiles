@@ -501,7 +501,8 @@ fn step_end(s: &Sources, slug: &str, base: &str, files: &[(File, Vec<&Run>)]) ->
 /// `step_end`) is `LATE_SECS` past with no run since, or
 /// its newest base run stopped before a verdict (cancelled), or it is scheduled and nothing
 /// finished on the base in the window; `ok` its newest base run passed, or it runs only on
-/// branches; `off` nothing ran it.
+/// branches; `off` nothing ran it. A run that failed only in setup (`Run::setup_only`) decides
+/// nothing: the newest base run before it does, and with none the row is `amber`.
 fn one<'a>(
     s: &Sources,
     slug: &str,
@@ -615,11 +616,18 @@ fn one<'a>(
     });
     let scheduled = start.is_some() || !crons.is_empty();
     let held = f.night.is_some_and(|(w, _)| w == "held");
-    let verdict = on_base.map(|r| builds::verdict(r.conclusion.as_deref()));
+    // A red that failed only in setup (the ledger's setup_only, ar-8046) says nothing about the
+    // code, so the newest run before it decides, as main-state.sh's MAIN_STREAKS passes over it.
+    let decided = finished
+        .iter()
+        .copied()
+        .find(|r| r.branch == base && !r.setup_only);
+    let setup_at = on_base.filter(|r| r.setup_only).map(|r| r.started);
+    let verdict = decided.map(|r| builds::verdict(r.conclusion.as_deref()));
     let (state, why) = match (verdict, late) {
         _ if held && crons.is_empty() => ("off", "held from the night".to_string()),
         (Some(Some(false)), _) => {
-            let r = on_base.expect("a verdict is a run's");
+            let r = decided.expect("a verdict is a run's");
             (
                 "red",
                 format!("last run on {base} failed {}", when(r.started)),
@@ -627,14 +635,30 @@ fn one<'a>(
         }
         (_, Some(d)) => ("amber", format!("no run since the start due {}", when(d))),
         (Some(None), _) => {
-            let r = on_base.expect("a verdict is a run's");
+            let r = decided.expect("a verdict is a run's");
             let c = r.conclusion.as_deref().unwrap_or("stopped");
             (
                 "amber",
                 format!("last run on {base} {c} {}", when(r.started)),
             )
         }
-        (Some(Some(true)), _) => ("ok", format!("last run on {base} passed")),
+        (Some(Some(true)), _) => (
+            "ok",
+            match setup_at {
+                Some(t) => format!(
+                    "last run on {base} passed, the newer one failed only in setup {}",
+                    when(t)
+                ),
+                None => format!("last run on {base} passed"),
+            },
+        ),
+        (None, _) if setup_at.is_some() => (
+            "amber",
+            format!(
+                "last run on {base} failed only in setup {}",
+                when(setup_at.unwrap_or_default())
+            ),
+        ),
         (None, _) if scheduled => ("amber", format!("no finished run on {base} in the window")),
         (None, _) if !runs.is_empty() => ("ok", format!("runs only on branches, none on {base}")),
         (None, _) => ("off", "no run in the window".to_string()),
@@ -1179,6 +1203,44 @@ mod tests {
             ("", None, "ok")
         );
         assert!(t.why.ends_with(", no night runner read"), "{}", t.why);
+    }
+
+    #[test]
+    fn a_red_that_failed_only_in_setup_is_not_a_red_row_and_the_run_before_it_decides() {
+        let night = 14 * H - 60;
+        let at = sources(NOW - 14 * H);
+        let mut r = runs(night);
+        // Negative control: the same red, not stamped, is the red row it always was.
+        assert_eq!(row(&pipelines(&at, &r), "Tests (all)").state, "red");
+        r.iter_mut().find(|r| r.id == 1).unwrap().setup_only = true;
+        let p = pipelines(&at, &r);
+        let t = row(&p, "Tests (all)");
+        assert_eq!(t.state, "amber");
+        assert!(
+            t.why.starts_with("last run on main failed only in setup"),
+            "{}",
+            t.why
+        );
+        assert_eq!((t.last_id, t.last_result.as_str()), (Some(1), "failure"));
+        assert_eq!(p.red, 0);
+        // An older green on the base decides, and the row says what it passed over.
+        let mut old = r.iter().find(|r| r.id == 1).unwrap().clone();
+        old.id = 9;
+        old.setup_only = false;
+        old.conclusion = Some("success".into());
+        old.started -= 20 * H;
+        r.push(old);
+        let t = row(&pipelines(&at, &r), "Tests (all)").clone();
+        assert_eq!(t.state, "ok");
+        assert!(
+            t.why
+                .starts_with("last run on main passed, the newer one failed only in setup"),
+            "{}",
+            t.why
+        );
+        // A real red newer than that green is red again.
+        r.iter_mut().find(|r| r.id == 1).unwrap().setup_only = false;
+        assert_eq!(row(&pipelines(&at, &r), "Tests (all)").state, "red");
     }
 
     /// This account's pipelines as JSON: `cargo test real_pipelines -- --ignored --nocapture`;
