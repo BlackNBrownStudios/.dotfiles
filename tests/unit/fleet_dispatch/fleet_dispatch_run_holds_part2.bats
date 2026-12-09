@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# A part of fleet_dispatch_run_holds.bats (see its header), split so CI shards can spread them (ar-5740, ar-8405).
+# A part of fleet_dispatch_run_holds.bats (see its header), split so CI shards can spread them (ar-5740, ar-8405): each part is about 340 s of main run 48312435948's times, well under the 600 s shard guard.
 # The setup and fixtures all of them use are in fleet_dispatch_run_holds.bash beside it.
 
 load 'fleet_dispatch_run_holds'
