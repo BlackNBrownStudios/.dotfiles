@@ -24,15 +24,16 @@ EOF
   PATH="$BATS_TEST_TMPDIR/bin:$PATH"
 }
 
-# fixture_runs <id>...: the in_progress tests.yml runs; the queued list starts empty
+# fixture_runs <id>...: the in_progress tests.yml runs; it resets the queued list to empty, so call
+# fixture_queued after it
 fixture_runs() {
   jq -cn '{workflow_runs: [$ARGS.positional[] | {id: tonumber}]}' --args "$@" >"$API/actions_workflows_tests.yml_runs_status_in_progress_per_page_100"
   fixture_queued
 }
 
-# fixture_queued <id>...: the tests.yml runs GitHub lists as queued
+# fixture_queued <id>[@<seconds ago updated>]...: the tests.yml runs GitHub lists as queued
 fixture_queued() {
-  jq -cn '{workflow_runs: [$ARGS.positional[] | {id: tonumber}]}' --args "$@" >"$API/actions_workflows_tests.yml_runs_status_queued_per_page_100"
+  jq -cn '{workflow_runs: [$ARGS.positional[] | split("@") | {id: (.[0] | tonumber)} + (if .[1] then {updated_at: (now - (.[1] | tonumber) | floor | todate)} else {} end)]}' --args "$@" >"$API/actions_workflows_tests.yml_runs_status_queued_per_page_100"
 }
 
 # fixture_jobs <run id> <status:label,label>...: that run's jobs
@@ -132,7 +133,10 @@ fixture_notice() {
   # next jobs waiting on the pool, was listed as queued with 39 hosted shards planned.
   fixture_runs 1
   fixture_jobs 1 in_progress:ubuntu-24.04
-  fixture_queued 2 3 1
+  fixture_queued 2@60 3 1 4@7200
+  # Run 4 has not moved in two hours: stuck, so its notice is not read.
+  fixture_named 4 "shard weights:completed:success:41" "fleet front binaries:queued::42"
+  fixture_notice 41 30
   fixture_named 2 "shard weights:completed:success:21" "fleet front binaries:queued::22"
   fixture_notice 21 39
   # Run 3 has started no job: it holds nothing.
@@ -141,6 +145,10 @@ fixture_notice() {
   assert_success
   # Run 1 is in both lists and counts once.
   assert_output 40
+  # The skipped run is skipped from the queued list too.
+  run --separate-stderr "$SUBJECT" 2
+  assert_success
+  assert_output 1
   # Negative control: off the queued list, run 2 plans unseen.
   fixture_queued 3
   run --separate-stderr "$SUBJECT"

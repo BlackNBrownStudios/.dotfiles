@@ -55,8 +55,14 @@ gh_get() {
 gh_get "actions/workflows/tests.yml/runs?status=in_progress&per_page=100" -D "$tmp/headers" >"$tmp/runs"
 left=$(awk -F': *' 'tolower($1) == "x-ratelimit-remaining" { print $2 + 0 }' "$tmp/headers" 2>/dev/null || true)
 echo "hosted-busy.sh: ${left:-unknown} calls left this hour on the run's token" >&2
-gh_get "actions/workflows/tests.yml/runs?status=queued&per_page=100" >>"$tmp/runs"
-runs=$(jq -r '.workflow_runs[].id' "$tmp/runs" | awk -v skip="$skip" '$0 != skip && !seen[$0]++')
+# A queued run not updated within QUEUED_FRESH_S is stuck or abandoned, not between jobs: its notice
+# would hold planned slots no shard will take, so it is not read. Two list calls are not one
+# snapshot: a run that moves between them is missed, the same one-call window a burst already has.
+QUEUED_FRESH_S=3600
+gh_get "actions/workflows/tests.yml/runs?status=queued&per_page=100" >"$tmp/queued"
+runs=$( { jq -r '.workflow_runs[].id' "$tmp/runs"
+  jq -r --argjson fresh "$QUEUED_FRESH_S" '.workflow_runs[] | select(.updated_at == null or (now - (.updated_at | fromdate)) < $fresh) | .id' "$tmp/queued"
+} | awk -v skip="$skip" '$0 != skip && !seen[$0]++')
 
 # count_run <run id>: the hosted slots one run holds, its listed jobs plus, when it planned shards
 # it has not created yet, its weights job's notice. A job's id is its check run's, whose
