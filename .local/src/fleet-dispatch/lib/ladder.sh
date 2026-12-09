@@ -563,10 +563,10 @@ harness_end_classifier() {
 # reason, and such an end rates as before. The item's `sessions:` hold the ids its run claimed; the
 # launcher's timeout tells a timeout from a cut. A run on a fleet worker (`host:`) left its record in
 # the worker's ~/.codex, opencode.db or ~/.claude, so the worker classifies it (cmd_item_end); a worker that does
-# not answer, or an older one without item-end, gives nothing.
+# not answer, or an older one without item-end, gives nothing. A `host:` naming this machine is read here.
 item_end() {
   local agent f t host classifier
-  IFS=$'\t' read -r agent host < <(jq -r '[.agent // "claude", .host // ""] | @tsv' <<<"$1")
+  IFS=$'\t' read -r agent host < <(jq -r --arg me "${FLEET_HOST:-}" '[.agent // "claude", (.host // "" | if . == $me then "" else . end)] | @tsv' <<<"$1")
   classifier=$(harness_end_classifier "$agent")
   [ -n "$classifier" ] || return 0
   if [ -n "$host" ]; then
@@ -588,8 +588,9 @@ item_end() {
 
 # item_claude_end <item json> -> the end_reason of the newest Claude session the item claimed whose transcript
 # is on disk (any account's), when that transcript ends on the CLI's own error line (claude_end): provider for
-# an API error, limit for the plan's usage limit. Nothing for a transcript that ends any other way: an older
-# session's error is not how the run ended.
+# an API error, limit for the plan's usage limit; stopped for a transcript that ends any other way, as the codex,
+# opencode and agy classifiers say of a run that ended with no error (an older session's error is not how the run
+# ended). Nothing when no transcript of the item's sessions is on disk: no record is not a reason.
 # Only an id of one word of [A-Za-z0-9_-] passes: the id names a file.
 item_claude_end() {
   local id t why
@@ -598,7 +599,7 @@ item_claude_end() {
     t=$(compgen -G "$CLAUDE_PROJECTS/*/$id.jsonl" | awk 'NR == 1')
     [ -n "$t" ] || continue
     IFS=$'\t' read -r why _ < <(claude_end "$t") || true
-    [ -z "${why:-}" ] || echo "$why"
+    echo "${why:-stopped}"
     return 0
   done
 }
