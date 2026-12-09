@@ -9,6 +9,11 @@
 //!   in DIR, as `jq` prints it.
 //! - `board-table --oldest N` and `board-vs --before FILE`: that report, read on stdin, as text.
 //! - `board-tree --feed FILE --items FILE --now EPOCH`: every open row of both lanes as epic trees.
+//! - The red routes (routes.rs), each taking the settings routes.sh passes (`--routes --watches
+//!   --state --skills --system-skills --alert-watch --notes --key-ere --reserved-ere`):
+//!   `watch-row W`, `watch-fault W`, `watch-title W SINCE`,
+//!   `triage-route` (rows on stdin), `triage-lookup KEY...`, `triage-coverage --agents DIR`; and
+//!   with none of them, `watch-key TITLE` and `triage-owned-closed --pairs LINES` (the feed on stdin).
 //!
 //! The kpi ops read the rows kpi_json slurped: `--outcomes`, `--ci`, `--canary` and `--tokens`, each a
 //! file of JSON values.
@@ -80,7 +85,7 @@
 //! - `asks-line --top K --max N`: the one plain line, the first K asks that fit in N codepoints.
 //! - `asks-counts --stale-days D`: the ledger's asks_pending and asks_stale lines.
 
-use super::{board, flow, holds, kpi, ledger, outcomes, reds, triage};
+use super::{board, flow, holds, kpi, ledger, outcomes, reds, routes, triage};
 use crate::call::Call;
 use crate::json;
 use std::io::{Read, Write};
@@ -141,6 +146,56 @@ fn stdin_values() -> Result<Vec<json::Value>, Fail> {
         .map(|r| r.map(|(v, _)| v))
         .collect::<Result<_, _>>()
         .map_err(|_| Fail::Read("stdin is not JSON".into()))
+}
+
+/// The settings every routes op but watch-key and triage-owned-closed reads.
+const ROUTE_FLAGS: [&str; 9] = [
+    "--routes",
+    "--watches",
+    "--state",
+    "--skills",
+    "--system-skills",
+    "--alert-watch",
+    "--notes",
+    "--key-ere",
+    "--reserved-ere",
+];
+
+/// A routes op's settings and its words, exactly `n` of them (any number for `None`); `extra` are
+/// the op's own flags.
+fn routes_ctx<'a>(
+    c: &'a Call,
+    n: Option<usize>,
+    extra: &[&str],
+) -> Result<(routes::Ctx, &'a [String]), String> {
+    let known: Vec<&str> = ROUTE_FLAGS.iter().chain(extra).copied().collect();
+    if let Some((k, _)) = c.flags.iter().find(|(k, _)| !known.contains(&k.as_str())) {
+        return Err(format!("{}: no flag {k}", c.op));
+    }
+    if let Some(n) = n.filter(|&n| n != c.words.len()) {
+        return Err(format!("{} takes {n} words", c.op));
+    }
+    let ctx = routes::Ctx::new(
+        need(c, "--routes")?,
+        need(c, "--watches")?,
+        need(c, "--state")?,
+        need(c, "--skills")?,
+        whole(c, "--system-skills")?,
+        need(c, "--alert-watch")?,
+        need(c, "--notes")?,
+        need(c, "--key-ere")?,
+        need(c, "--reserved-ere")?,
+    );
+    Ok((ctx, &c.words))
+}
+
+/// A line of text, or nothing for none.
+fn line(text: &str) -> String {
+    if text.is_empty() {
+        String::new()
+    } else {
+        format!("{text}\n")
+    }
 }
 
 fn print(text: &str) -> Result<(), Fail> {
@@ -214,6 +269,7 @@ fn dispatch(c: &Call) -> Result<(), Fail> {
         op if op.starts_with("asks-") => asks_op(c)?,
         op if op.starts_with("hold-") => hold_op(c)?,
         op if op.starts_with("triage-") => triage_op(c)?,
+        op if op.starts_with("watch-") => routes_op(c)?,
         op => return Err(Fail::Usage(format!("no op {op}"))),
     }
     Ok(())
@@ -553,9 +609,53 @@ fn triage_op(c: &Call) -> Result<(), Fail> {
             let since = triage::watch_since(Path::new(state), w).map_err(Fail::Read)?;
             since.map_or(String::new(), |s| s + "\n")
         }
-        op => return Err(Fail::Usage(format!("no op {op}"))),
+        _ => return routes_op(c),
     };
     print(&text)
+}
+
+/// The red routes ops (routes.rs).
+fn routes_op(c: &Call) -> Result<(), Fail> {
+    match c.op.as_str() {
+        "watch-row" => {
+            let (ctx, w) = routes_ctx(c, Some(1), &[])?;
+            print(&line(&ctx.watch_row(&w[0])))?;
+        }
+        "watch-fault" => {
+            let (ctx, w) = routes_ctx(c, Some(1), &[])?;
+            print(&ctx.watch_fault(&w[0]))?;
+        }
+        "watch-title" => {
+            let (ctx, w) = routes_ctx(c, Some(2), &[])?;
+            print(&line(&ctx.watch_title(&w[0], &w[1])))?;
+        }
+        "watch-key" => {
+            if c.words.len() != 1 || !c.flags.is_empty() {
+                return Err(Fail::Usage("watch-key takes one title".into()));
+            }
+            print(&format!("{}\n", routes::watch_key(&c.words[0])))?;
+        }
+        "triage-route" => {
+            let (mut ctx, _) = routes_ctx(c, Some(0), &[])?;
+            let rows = stdin_text()?;
+            print(&ctx.triage_route(&rows))?;
+        }
+        "triage-lookup" => {
+            let (mut ctx, keys) = routes_ctx(c, None, &[])?;
+            print(&ctx.triage_lookup(keys))?;
+        }
+        "triage-coverage" => {
+            let (mut ctx, _) = routes_ctx(c, Some(0), &["--agents"])?;
+            print(&ctx.triage_coverage(need(c, "--agents")?))?;
+        }
+        "triage-owned-closed" => {
+            flags_only(c, &["--pairs"])?;
+            let pairs = need(c, "--pairs")?;
+            print(&routes::owned_closed(pairs, &stdin_text()?))?;
+        }
+        op => return Err(Fail::Usage(format!("no op {op}"))),
+    }
+    Ok(())
 }
 
 pub fn run(args: &[String]) -> i32 {
@@ -618,6 +718,27 @@ mod tests {
         );
         assert_eq!(run_args(&["kpi-table"]), EX_USAGE, "needs --days");
         assert_eq!(run_args(&["reds-titles", "x"]), EX_USAGE);
+        assert_eq!(run_args(&["watch-key"]), EX_USAGE, "needs a title");
+        assert_eq!(run_args(&["watch-key", "a", "--x", "1"]), EX_USAGE);
+        assert_eq!(
+            run_args(&["watch-row", "w"]),
+            EX_USAGE,
+            "needs the settings"
+        );
+        assert_eq!(
+            run_args(&["triage-owned-closed"]),
+            EX_USAGE,
+            "needs --pairs"
+        );
+        let mut all: Vec<&str> = vec!["watch-row"];
+        for f in ROUTE_FLAGS {
+            all.extend([f, "1"]);
+        }
+        assert_eq!(run_args(&all), EX_USAGE, "watch-row takes one word");
+        all.push("w");
+        assert_eq!(run_args(&all), 0, "a watch with no manifest has no row");
+        all.extend(["--agents", "/d"]);
+        assert_eq!(run_args(&all), EX_USAGE, "watch-row has no --agents");
     }
 
     #[test]

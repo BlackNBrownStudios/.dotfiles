@@ -686,8 +686,8 @@ def fault_errors(path, doc):
     """--strict only: `fault:`, when present, is an ERE bash compiles, with a capture group, that
     fleet-triage reads as YAML does.
 
-    fleet-triage reads the line with awk (routes.sh watch_fault: the rest of the line, a single-quoted
-    value unquoted), so a double-quoted value or a trailing comment would give it another ERE; and one
+    fleet-triage reads the line as an awk would (fleet-bench store watch-fault, src/bench/routes.rs: the
+    rest of the line, a single-quoted value unquoted), so a double-quoted value or a trailing comment would give it another ERE; and one
     that does not compile or has no group keys the red by its watch alone, the bug the field exists to
     fix (ar-7122). Only this lint would name either.
     """
