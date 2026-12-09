@@ -92,7 +92,7 @@ pass_record() {
 
 # room_record <active items json> <room> -- one line in room.jsonl beside passes.jsonl a real room read (pass_room):
 # {ts, runnable, room, live, target, wake}. runnable counts the queued items nothing holds (RUNNABLE_JQ), room the
-# starts that fit (free units and workers, up to the target, before PER_PASS), live and target are the pace's
+# starts that fit a runnable item (room_fits: free units and workers, up to the target, before PER_PASS), live and target are the pace's
 # (TOTAL_LIVE, TARGET), wake the epoch of the wake a kick round serves (KICK_WAKE), else
 # null. fleet-bench close_to_start_p90_s reads it: was a start owed after a close (ar-8065). Past twice
 # DISPATCH_ROOM_KEEP lines a timed pass keeps the newest DISPATCH_ROOM_KEEP. A dry run or an unread queue writes nothing.
@@ -111,6 +111,36 @@ room_record() {
   [ "${KICK:-}" = 1 ] && return 0   # the trim runs on timed passes, off the kick path
   [ "$(wc -l < "$f")" -le $(( DISPATCH_ROOM_KEEP * 2 )) ] ||
     { tail -n "$DISPATCH_ROOM_KEEP" "$f" > "$f.$$" && mv -f "$f.$$" "$f"; } || rm -f "$f.$$"
+}
+
+# room_fits <active items json> <room> -> room, capped at the starts the runnable items (RUNNABLE_JQ) make now: each
+# item takes its run units (weight_units) from the first place that takes it and has them left, a worker host_takers
+# names whose host_why is clear (its host_free), else this machine's UNITS_FREE for an item it runs (here_runs).
+# A worker's free unit is no start for an item that stays here by design (host_agent: stacked, red, cloud-ok) or on
+# a harness it does not run. On 2026-12-08 room.jsonl read room 22 to 33 while razer-laptop's units were full and
+# every runnable item was stacked, so close_to_start_p90_s counted starts no pass could make (ar-4935). The places
+# are asked once per project, run units, cluster login and harness (host_agent, which says what stays here); it stops
+# at room or when no place has a unit left. A queue jq cannot read leaves room as it was.
+room_fits() {
+  local rows slug w p key it need place n=0 left; local -A places=() budget=()
+  [ "$2" -gt 0 ] || { echo 0; return 0; }
+  rows=$(jq -r "$RUNNABLE_JQ"'select(.state == "queued" and runnable) | "\(.slug) \(.weight // "light") \(.project)"' <<<"$1" 2>/dev/null) ||
+    { echo "$2"; return 0; }
+  budget[.]=$(( UNITS_FREE > 0 ? UNITS_FREE : 0 )); left=${budget[.]}
+  for place in "${!HOST_ROOM[@]}"; do budget[$place]=$(host_free "$place"); left=$(( left + ${budget[$place]} )); done
+  while read -r slug w p; do
+    [ -n "$slug" ] && [ "$n" -lt "$2" ] && [ "$left" -gt 0 ] || break
+    it=$(jq -cn --arg s "$slug" 'first(inputs | select(.slug == $s))' <<<"$1")
+    need=$(weight_units "$w")
+    key="$p $need $(cluster_login_item "$it" && echo cluster) $(host_agent "$it")"
+    [ -n "${places[$key]+set}" ] || places[$key]=$(for place in $(host_takers "$it"); do
+        [ -n "${HOST_PROBE[$place]:-}" ] && [ -z "$(host_why "$place" "$need")" ] && echo "$place"; done; here_runs "$it" && echo .; true)
+    for place in ${places[$key]}; do
+      [ "${budget[$place]:-0}" -ge "$need" ] || continue
+      budget[$place]=$(( ${budget[$place]} - need )); left=$(( left - need )); n=$(( n + 1 )); break
+    done
+  done <<<"$rows"
+  echo "$n"
 }
 
 # settle_board <outcome> <why> -- settle a pass on its board step. A pass that came here past held
@@ -167,7 +197,8 @@ pass_room() {
   room=$UNITS_FREE; [ "$room" -ge 0 ] || room=0
   room=$(( room + remote ))
   [ "$room" -le "$gap" ] || room=$gap
-  room_record "${ACTIVE_SNAP:-}" "$room"
+  [ "$DRY" = 1 ] || [ -z "${ACTIVE_SNAP:-}" ] || [ -z "${TOTAL_LIVE:-}" ] || [ -z "${TARGET:-}" ] ||
+    room_record "$ACTIVE_SNAP" "$(room_fits "$ACTIVE_SNAP" "$room")"
   # Read once, here: floors and the queue take starts off room before a later start_items, so its own room says nothing about the cap.
   PASS_AT_CAP=0; [ "$PER_PASS" -gt 0 ] && [ "$room" -ge "$PER_PASS" ] && PASS_AT_CAP=1
   [ "$PER_PASS" -gt 0 ] && [ "$room" -gt "$PER_PASS" ] && room=$PER_PASS

@@ -218,7 +218,7 @@ fn opens(id: &str) -> &str {
         "red" => "ci",
         "done" | "queue" => "flow",
         "health" => "infra",
-        // The paper accounts have no tab of their own: the Agents site's root.
+        // The paper accounts have no tab of their own: the widget's tap opens the Agents root.
         "trader" => "agents",
         tab => tab,
     }
@@ -1328,7 +1328,7 @@ pub const ORDER: &[&str] = &[
 /// The Overview section each card sits in, a site id from `layout::SITES` (the Overview shows each
 /// site's headline cards as that site's section, linking down to it). One row per `ORDER` card,
 /// so a section is a filter of the one order and never a second list; the hostnames stay in
-/// home-config `config/sites.yaml`.
+/// home-config `config/sites.yaml`. A `WIDGET_ONLY` card has no row.
 pub const SECTION: &[(&str, &str)] = &[
     ("needs", "work"),
     ("red", "ops"),
@@ -1341,11 +1341,15 @@ pub const SECTION: &[(&str, &str)] = &[
     ("done", "agents"),
     ("alerts", "ops"),
     ("costs", "agents"),
-    ("trader", "agents"),
     ("releases", "ops"),
     ("schedules", "ops"),
     ("projects", "work"),
 ];
+
+/// The `ORDER` cards only the phone widget draws (`?cards=`), on no site page and not on the
+/// Overview: the trader's paper P&L is a trading fact with no site of its own, and ar-7320 P4
+/// took the sales and P&L figure off the Overview.
+pub const WIDGET_ONLY: &[&str] = &["trader"];
 
 /// The Overview section `card` sits in, or none for an id no card has.
 pub fn section(card: &str) -> Option<&'static str> {

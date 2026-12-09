@@ -171,10 +171,13 @@ rev-list)
 # no.checkout: run outside a checkout, where rev-parse --show-toplevel fails
 # toplevel: this checkout's root (/nowhere when absent); a -C <dir> other than . names a checkout root
 # (so_pr_dir's project checkout), which is its own toplevel, as real git answers
-rev-parse) case "$2" in --show-toplevel) [ ! -f "$NOTES_FIXTURE/no.checkout" ] || { echo 'fatal: not a git repository' >&2; exit 128; }
+# (agent-land's own clone, under a clones/ dir, is a checkout)
+rev-parse) case "$2" in --show-toplevel) [ ! -f "$NOTES_FIXTURE/no.checkout" ] || [[ $PWD == */clones/* ]] || { echo 'fatal: not a git repository' >&2; exit 128; }
   if [ -n "$dir" ] && [ "$dir" != . ]; then echo "$dir"; else cat "$NOTES_FIXTURE/toplevel" 2>/dev/null || echo /nowhere; fi ;;
   # head.single: the head is no merge commit (rev-parse -q --verify HEAD^2 fails)
   -q) [ ! -f "$NOTES_FIXTURE/head.single" ] || exit 1; echo 0123456789abcdef ;; *) echo 0123456789abcdef ;; esac ;;
+# clone.fail: git clone fails; otherwise it makes the destination, with a .git
+clone) [ ! -f "$NOTES_FIXTURE/clone.fail" ] || { echo 'fatal: repository not found' >&2; exit 128; }; mkdir -p "${*: -1}/.git" ;;
 # remotes: what `git remote` lists (origin by default); <name>.url: that remote's URL, and
 # origin.url this checkout's origin (o/r over ssh by default)
 remote) case "$2" in

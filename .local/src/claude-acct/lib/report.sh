@@ -401,6 +401,18 @@ pace_rows() {
             over: (if .alert and .kind != "claude" then [(.room.reasons // [])[] | select(. == "pace" or . == "reserve" or . == "capped")] else [] end)}]}' <<< "$all"
 }
 
+# check pace's input: {pool, rows}, the Claude pool's runs_out step (`store fleet`) and each row's
+# unread and over-pace reasons. Non-zero when the rows or the pool sum cannot be read, never a quiet null.
+pace_rows() {
+    local now="${CLAUDE_ACCT_NOW:-$(date +%s)}" all fleet pool
+    all=$(all_json nospend) || return 1
+    fleet=$(acct_store fleet --now "$now" <<< "$all") || return 1
+    pool=$(jq -c .runs_out <<< "$fleet") || return 1
+    # bounded: the runs_out step, a few scalars or null
+    jq -sc --argjson out "$pool" '{pool: $out, rows: [.[] | {name, unread: (.state == "unread" and .kind != "claude"),
+            over: (if .alert and .kind != "claude" then [(.room.reasons // [])[] | select(. == "pace" or . == "reserve" or . == "capped")] else [] end)}]}' <<< "$all"
+}
+
 # check usage: can every account be read? A failed read sends every start to the default account
 # without a word, which is how the 2026-10-30 API change went two days unseen. `check tokens` is the
 # binary's own (the fleet crate's src/acct/token.rs) and never reaches here.

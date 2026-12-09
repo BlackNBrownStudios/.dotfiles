@@ -251,7 +251,7 @@ PARKED_DIR="${PARKED_DIR:-${CLAUDE_ACCT_PARKED_DIR:-$(store_dir parked)}}" || ex
 # shellcheck source=../lib/fleet-live.sh
 . "$HERE/../lib/fleet-live.sh"   # WAITS_JQ, LIVE_JQ: what pace_target counts as live
 # shellcheck source=../lib/dispatch-wake.sh
-. "$HERE/../lib/dispatch-wake.sh"   # dispatch_wake: record wakes a kick for a worker's close (worker_wake)
+. "$HERE/../lib/dispatch-wake.sh"   # dispatch_wake, and dispatch_wake_worker: record wakes a kick for a worker's event (worker_wake)
 # The settle window is the start-load window too (pending_load): settings_get names a bad value and prints
 # nothing, which would count every start in the log, so a window that is not whole minutes stops here. A
 # worker verb reads no load, and a node without the private registry (the fleet-agent image) still answers it.
@@ -488,7 +488,7 @@ def eff_size($d): if (.row_size // "") != "" then .row_size else ($d.size // "")
 # names before the trailing comment, else the area verdict $d named, lowercased; "" with neither.
 def row_area($d; $games): ((.text // "") | split("<!--") | .[0] // "" | ascii_downcase) as $t
   | (first(($games[.project] // [])[] | select(. as $g | $t | test("\\b\($g)\\b"))) // (if ($d.area | type) == "string" then $d.area | ascii_downcase else "" end));
-# area_held($busy): the one-session-an-area rule: the row'"'"'s area (.area, row_area) is one an active queue item holds
+# area_held($busy): the one-session-an-area rule: the row'"'"'s area (.area, row_area) is one a started queue item holds
 # ($busy, busy_areas). picks, suggest, trainee_rows and row-state all read it, so fill promotes what row-state calls
 # ready (plan why-is-rest-of-floating-cascade P7, ar-7854); each caller first leaves out the rows no area holds.
 def area_held($busy): (.area // "") != "" and ("\(.project | ascii_downcase)/\(.area)" as $a | $busy | index($a)) != null;
