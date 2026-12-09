@@ -16,7 +16,7 @@
 # board figures are the notes feed's `totals` as hub passes them: `board_open` (every open agent row,
 # running and queued ones too; the hover's detail), `board_human`, `board_profiles` (both per org), `board_running`, `board_queued`,
 # `board_waiting`, `board_epics` and `board_7d`; a project's rows are its `agent_tiers.board`.
-# An unread feed reads A:? H:? in amber; no document, or one older than RETAINED_STALE_SECS (retained.sh), reads ? in amber.
+# An unread figure reads ? in amber on its own side (A: from an unread snapshot, H: from an unread feed); no document, or one older than RETAINED_STALE_SECS (retained.sh), reads ? in amber.
 
 set -u
 here="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
@@ -101,7 +101,7 @@ read -r flying total errors agent human grew < <(jq -r '[(.figures.projects_in_f
 # (`net7d_cell`), amber when it grew.
 boardblock="$(jq -r --arg y "$C_YEL" "$JQ_PANGO"'
   def n: if . == null then "?" else tostring end;
-  "<b>Board</b>  \(.board_backlog | n) agent, \(.board_human | n) human",
+  "<b>Board</b>  \(.board_backlog | n) agent backlog, \(.board_human | n) human",
   (.board_profiles // []) as $o
   | ([$o[].profile | length] + [3] | max) as $w
   | if ($o | length) > 0 then "<tt>" + ([("  " + ("ORG" | pad($w)) + "  " + ("OPEN" | lpad(5)) + "  HUMAN")]
@@ -123,13 +123,13 @@ boardblock="$(jq -r --arg y "$C_YEL" "$JQ_PANGO"'
 ' <<< "$raw")"
 head="$title  $flying in flight, $total total"
 # The Board count (amber when it grew) and the human sheets' rows; unread reads ? in amber.
-if [ "$agent" = - ] || [ "$human" = - ]; then
-  counts="$(paint "$(label_colour)" A:)$(paint "$C_YEL" '?') $(paint "$(label_colour)" H:)$(paint "$C_YEL" '?')"
-else
-  a="$agent"
-  [ "$grew" != true ] || a="$(paint "$C_YEL" "$a")"
-  counts="$(paint "$(label_colour)" A:)$a $(paint "$(label_colour)" H:)$human"
-fi
+# Each side reads ? on its own: a Board count from an unread snapshot does not hide the human rows.
+a="$agent"
+h="$human"
+[ "$a" != - ] || a="$(paint "$C_YEL" '?')"
+[ "$h" != - ] || h="$(paint "$C_YEL" '?')"
+[ "$agent" = - ] || [ "$grew" != true ] || a="$(paint "$C_YEL" "$a")"
+counts="$(paint "$(label_colour)" A:)$a $(paint "$(label_colour)" H:)$h"
 text="$ICON $counts"
 if [ -n "$sprints" ]; then
   head+=$'\n\n'"<b>Sprint</b>"

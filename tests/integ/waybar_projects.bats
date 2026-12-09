@@ -225,7 +225,7 @@ Not running: done, base</tt>
   run "$MODULE"
   assert_equal "$(text)" "$ICON $(counts 160 90)"
   run bash -c 'jq -r .tooltip <<< "$1"' _ "$output"
-  assert_line "<b>Board</b>  160 agent, 90 human"
+  assert_line "<b>Board</b>  160 agent backlog, 90 human"
   assert_line "<tt>  ORG        OPEN  HUMAN"
   assert_line "  bnb         100     40"
   assert_line "  personal     60     50</tt>"
@@ -241,12 +241,16 @@ Not running: done, base</tt>
   jq '.board_7d.net = 5' "$FX/projects.json" > "$FX/f" && mv "$FX/f" "$FX/projects.json"
   run "$MODULE"
   assert_equal "$(text)" "$ICON $(counts "<span color='$Y'>160</span>" 90)"
+  # A document with no `board_backlog` (an unread snapshot, or a hub that predates it): A:? alone, the human rows stay.
+  jq 'del(.board_backlog)' "$FX/projects.json" > "$FX/f" && mv "$FX/f" "$FX/projects.json"
+  run "$MODULE"
+  assert_equal "$(text)" "$ICON $(counts "<span color='$Y'>?</span>" 90)"
   # An unread board feed: A:? H:? in amber, ? in the hover, no org table and no flow.
   jq 'del(.board_open, .board_backlog, .board_human, .board_profiles, .board_waiting, .board_running, .board_queued, .board_epics, .board_7d)' "$FX/projects.json" > "$FX/f" && mv "$FX/f" "$FX/projects.json"
   run "$MODULE"
   assert_equal "$(text)" "$ICON $(counts "<span color='$Y'>?</span>" "<span color='$Y'>?</span>")"
   run bash -c 'jq -r .tooltip <<< "$1"' _ "$output"
-  assert_line "<b>Board</b>  ? agent, ? human"
+  assert_line "<b>Board</b>  ? agent backlog, ? human"
   assert_line "  open ?: running ?, queued ?, waiting ?; epics ?"
   refute_output --partial "ORG"
 }
