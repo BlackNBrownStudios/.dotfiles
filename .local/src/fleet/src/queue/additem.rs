@@ -239,64 +239,53 @@ pub struct Item<'a> {
 impl Item<'_> {
     /// The item file's text: its header in the order every reader has seen it, `---`, the task.
     pub fn text(&self) -> String {
-        let mut s = String::new();
-        let mut put = |k: &str, v: &str| s.push_str(&format!("{k}: {v}\n"));
-        for (k, v) in [
-            ("slug", self.slug),
-            ("project", self.project),
-            ("mode", self.mode),
-            ("priority", self.priority),
-            ("weight", self.weight),
-        ] {
-            put(k, v);
-        }
-        let opt = |put: &mut dyn FnMut(&str, &str), k: &str, v: &str| {
-            if !v.is_empty() {
-                put(k, v);
-            }
-        };
-        opt(&mut put, "run", self.run);
-        opt(&mut put, "title", self.title);
-        if !self.ctype.is_empty() {
-            put("type", self.ctype);
-            put("area", self.area);
-        }
-        opt(&mut put, "tags", self.tags);
-        opt(&mut put, "after", self.after);
-        opt(&mut put, "overlaps", self.overlaps);
-        if !self.intake.is_empty() {
-            put("intake", self.now);
-        }
+        let has = |v: &str| !v.is_empty();
+        let (plan, row, sid) = (has(self.plan), has(self.row), has(self.sid));
         // A validate item owns no PR: its --pr is the one it reviews (review_pr:, which hold_for stacks it on).
-        if !self.pr.is_empty() {
-            let validate = format!(" {} ", self.tags).contains(" validate ");
-            put(if validate { "review_pr" } else { "pr" }, self.pr);
-        }
-        if !self.plan.is_empty() {
-            put("plan", self.plan);
-            put("phases", self.phases);
-            opt(&mut put, "phase_keys", self.phase_keys);
-        }
-        put("from", self.from);
-        put("agent", self.agent);
-        put("queued", self.now);
-        if !self.running.is_empty() {
-            put("started", self.now);
-        }
-        opt(&mut put, "session", self.session);
-        opt(&mut put, "window", self.window);
-        opt(&mut put, "host", self.host);
-        if !self.sid.is_empty() {
-            put("sessions", self.sid);
-            put("account", self.account);
-        }
-        if !self.row.is_empty() {
-            put("row", self.row);
-            put("lane", "agent");
-            put("profile", self.profile);
-        }
-        opt(&mut put, "takes", self.takes);
-        opt(&mut put, "shape_sig", self.shape_sig);
+        let validate = format!(" {} ", self.tags).contains(" validate ");
+        // Each key, its value, and whether the item has it.
+        let header = [
+            ("slug", self.slug, true),
+            ("project", self.project, true),
+            ("mode", self.mode, true),
+            ("priority", self.priority, true),
+            ("weight", self.weight, true),
+            ("run", self.run, has(self.run)),
+            ("title", self.title, has(self.title)),
+            ("type", self.ctype, has(self.ctype)),
+            ("area", self.area, has(self.ctype)),
+            ("tags", self.tags, has(self.tags)),
+            ("after", self.after, has(self.after)),
+            ("overlaps", self.overlaps, has(self.overlaps)),
+            ("intake", self.now, has(self.intake)),
+            (
+                if validate { "review_pr" } else { "pr" },
+                self.pr,
+                has(self.pr),
+            ),
+            ("plan", self.plan, plan),
+            ("phases", self.phases, plan),
+            ("phase_keys", self.phase_keys, plan && has(self.phase_keys)),
+            ("from", self.from, true),
+            ("agent", self.agent, true),
+            ("queued", self.now, true),
+            ("started", self.now, has(self.running)),
+            ("session", self.session, has(self.session)),
+            ("window", self.window, has(self.window)),
+            ("host", self.host, has(self.host)),
+            ("sessions", self.sid, sid),
+            ("account", self.account, sid),
+            ("row", self.row, row),
+            ("lane", "agent", row),
+            ("profile", self.profile, row),
+            ("takes", self.takes, has(self.takes)),
+            ("shape_sig", self.shape_sig, has(self.shape_sig)),
+        ];
+        let mut s: String = header
+            .iter()
+            .filter(|(_, _, on)| *on)
+            .map(|(k, v, _)| format!("{k}: {v}\n"))
+            .collect();
         s.push_str(&format!("---\n{}\n", self.text));
         s
     }
