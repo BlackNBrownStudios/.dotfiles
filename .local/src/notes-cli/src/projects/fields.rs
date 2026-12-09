@@ -183,8 +183,9 @@ pub(crate) const INTAKES: [&str; 1] = ["intake/paused"];
 pub(crate) const INBOXES: [&str; 1] = ["inbox/off"];
 
 /// The head tags of a project's dispatch switch (`notes projects --dispatch`): `off` starts none of
-/// its rows, `backfill` starts them only once no other board has a row that qualifies.
-pub(crate) const DISPATCHES: [&str; 2] = ["dispatch/off", "dispatch/backfill"];
+/// its rows, `core` only its core rows (a kind `kinds.json` marks `core`, under a standing epic or one
+/// tagged `#core`), `backfill` starts them only once no other board has a row that qualifies.
+pub(crate) const DISPATCHES: [&str; 3] = ["dispatch/off", "dispatch/core", "dispatch/backfill"];
 
 /// A project's share of dispatch starts is `#dispatch/share/<percent>` (`notes projects --share`).
 const SHARE_PREFIX: &str = "dispatch/share/";
@@ -619,8 +620,9 @@ pub fn inbox(p: &Profile, log: &Logger, name: &str, value: Option<&str>) -> Resu
     switch(p, log, name, value, "inbox", &INBOXES, &ON_OFF)
 }
 
-/// `notes projects --dispatch <name> [--set on|backfill|off]`: read or set whether dispatch starts the
-/// project's rows. `off` tags the head `#dispatch/off` (the rows stay with the human), `backfill`
+/// `notes projects --dispatch <name> [--set on|core|backfill|off]`: read or set whether dispatch starts the
+/// project's rows. `off` tags the head `#dispatch/off` (the rows stay with the human), `core`
+/// `#dispatch/core` (only core rows start, the rest wait parked until it is set back), `backfill`
 /// `#dispatch/backfill` (dispatch takes them once no other board has a row that qualifies), `on`
 /// drops either tag.
 pub fn dispatch(p: &Profile, log: &Logger, name: &str, value: Option<&str>) -> Result<()> {
@@ -646,7 +648,7 @@ fn read_page(p: &Profile, name: &str) -> Result<(PathBuf, String)> {
 /// The words of a two-state switch: `on` is no tag, `off` its one tag.
 const ON_OFF: [&str; 2] = ["on", "off"];
 /// The dispatch switch's words, `on` then one per `DISPATCHES` tag in its order.
-const DISPATCH_WORDS: [&str; 3] = ["on", "off", "backfill"];
+const DISPATCH_WORDS: [&str; 4] = ["on", "off", "core", "backfill"];
 
 /// One switch's read and set: `words[0]` is the value with none of `vocab`'s tags on the head, and
 /// each later word sets the tag at its index less one, replacing the others. Reading prints the word.
@@ -748,7 +750,7 @@ pub(crate) fn switches_of(dir: &Path) -> (&'static str, &'static str, Option<u32
 
 /// `notes projects --switches`: every profile's indexed projects with a switch off its default, one
 /// `project<TAB>field<TAB>value` line each (`intake paused`, `inbox off`, `dispatch off`, `dispatch
-/// backfill`, `share 30`). The one cheap read fleet-dispatch (its off list and shares) and inbox-triage take, so
+/// core`, `dispatch backfill`, `share 30`). The one cheap read fleet-dispatch (its off list and shares) and inbox-triage take, so
 /// neither keeps the list in a conf; it reads only each front page's head.
 pub fn switches() -> Result<()> {
     each_indexed(|name, dir| {

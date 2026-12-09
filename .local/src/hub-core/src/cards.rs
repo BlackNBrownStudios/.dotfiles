@@ -12,6 +12,7 @@ use crate::links::Link;
 use crate::reading::NO_DATA;
 
 mod cap;
+mod ci_unread;
 mod flow_card;
 mod health;
 mod need_card;
@@ -801,7 +802,8 @@ pub fn ci(i: &crate::infra::Infra) -> Card {
     const COUNTED: &str = "CI running is the jobs on a runner now, Queued the jobs waiting and \
          Runners up the runners up of the roster, all from the CI glance; No runner is the \
          queued jobs no online runner can take and Stuck the runs Alerts lists; only a runner \
-         down, a job with no runner or a stuck run turns the card red";
+         down, a job with no runner or a stuck run turns the card red, and a failed GitHub read shows \
+         NOT READ in amber in place of the counts";
     if !i.ok {
         return Card::failed(
             "ci",
@@ -832,8 +834,7 @@ pub fn ci(i: &crate::infra::Infra) -> Card {
     if down.len() + runs.len() + i.ci.red.len() > 0 {
         c.level = Level::Red;
     }
-    c.big = g.busy.to_string();
-    c.unit = "CI running".into();
+    c = ci_unread::headline(c, g);
     let red =
         i.ci.red
             .iter()
@@ -854,7 +855,7 @@ pub fn ci(i: &crate::infra::Infra) -> Card {
             None,
         )
     });
-    let oldest = g.next.first().map(|q| {
+    let oldest = g.next.first().filter(|_| g.unread.is_none()).map(|q| {
         row(
             format!("{} {}", q.repo, q.job).trim().to_string(),
             format!("oldest queued, {} x{}", agent_core::fmt::age(q.wait), q.n),

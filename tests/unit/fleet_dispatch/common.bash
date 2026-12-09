@@ -111,6 +111,9 @@ setup() {
   export DISPATCH_T3_SKIP DISPATCH_T3_OBSERVER DISPATCH_CLEANUP_NOT
   echo '{"fleet": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
   export DISPATCH_LOADAVG="$SANDBOX/loadavg"
+  # This machine's memory as cmd_mem reads it: 64 GiB, 60 available, no cgroups (no k3s pods, no slice cap, no sessions).
+  export DISPATCH_MEMINFO="$SANDBOX/meminfo" DISPATCH_CGROUP="$SANDBOX/cgroup"
+  printf 'MemTotal: 67108864 kB\nMemAvailable: 62914560 kB\n' > "$DISPATCH_MEMINFO"
   export DISPATCH_JUDGE_CMD=judge-stub   # on PATH: the command is a word list, and the sandbox path has a space
   echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
   # No CPU sample unless a test is about it (cpu_busy), so the pace reads load average alone, as the
@@ -581,14 +584,14 @@ room_on_floor() {
   acct alt:pace:/home/u/.claude-personal
 }
 
-# 2026-11-06: reds sat queued behind a machine held by Unity CI (load 1.4x, 96.5 C), which the run
-# floor does not lift. The human chose a floor of red starts of its own.
+# 2026-11-06: reds sat queued behind a machine held by Unity CI (load 1.4x, 96.5 C), which no floor then
+# lifted. The human chose a floor of red starts of its own.
 red_held_machine() {
   project game beta "$SANDBOX/repos/game"
   room_on_floor
   stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; [ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
-  export DISPATCH_RUN_FLOOR=0 DISPATCH_PER_PASS=3 DISPATCH_RED_FLOOR=2
+  export DISPATCH_PER_PASS=3 DISPATCH_RED_FLOOR=2
 }
 
 # finding <rule> <scope> [repos json] [bind] -- one finding row fleet-bench reports as firing now
@@ -1120,6 +1123,8 @@ case "$1" in log) echo run-9 ;; trainee) printf "%s\n" "${TRAINEE_LANE:-}" ;; cl
 # ssh.rc, when present, is ssh's own exit (255: the worker did not answer).
 # first is its fleet_first, a YAML list such as "[canary]"; harnesses its fleet_harnesses, such as "[ocfree]";
 # kit its `fleet-dispatch kit` line, default every launcher and srt ("" is an older worker with no kit verb).
+# WORKER_MEM is its `fleet-dispatch mem` section, default 64 GiB with 60 available and no session (about 47 sessions of
+# the 1 GiB guess); mem_slots <n> writes one with room for n; "" is an older worker with no mem verb.
 # WORKER_LOCAL=1 makes it the workstation (ansible_connection: local), a worker while this machine holds the lease.
 # A test writes the dirs the worker has no checkout of, one a line, to $NOTES_FIXTURE/ssh.missing: the probe's "missing" section.
 worker() {
@@ -1138,7 +1143,6 @@ all:
           ${WORKER_LOCAL:+ansible_connection: local}
     fleet_workers:
       vars:
-        fleet_max_live: ${WORKER_MAX_LIVE:-1}
         fleet_place: ${2:-true}
       hosts:
         razer-laptop:
@@ -1150,7 +1154,7 @@ all:
               repo: game
 EOF
   printf '%s\n' "${5-claude codex opencode srt}" > "$NOTES_FIXTURE/ssh.kit"
-  { tr ' ' '\n' <<<"$1"; echo kit; cat "$NOTES_FIXTURE/ssh.kit"; echo missing; } > "$NOTES_FIXTURE/ssh.probe"
+  { tr ' ' '\n' <<<"$1"; echo mem; printf '%s\n' "${WORKER_MEM-mem 67108864 62914560 - - - 0}"; echo kit; cat "$NOTES_FIXTURE/ssh.kit"; echo missing; } > "$NOTES_FIXTURE/ssh.probe"
   stub ssh 'echo "ssh $*" >> "$NOTES_FIXTURE/calls.log"
 [ ! -e "$NOTES_FIXTURE/ssh.rc" ] || exit "$(cat "$NOTES_FIXTURE/ssh.rc")"
 eval "set -- ${*: -1}"
@@ -1165,6 +1169,10 @@ case "$1 ${2:-}" in "sh -c") cat "$NOTES_FIXTURE/ssh.probe"; cat "$NOTES_FIXTURE
   stub systemd-run 'echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"; exit "$(cat "$NOTES_FIXTURE/systemd-run.rc" 2>/dev/null || echo 0)"'
   unset FLEET_HOSTS_JSON
 }
+
+# mem_slots <n> -> a cmd_mem section with room for n sessions of the 1 GiB guess (none settled to measure): 10 GiB, the
+# 20% floor's 2 GiB, then n GiB and a half free.
+mem_slots() { echo "mem 10485760 $(( 2097152 + $1 * 1048576 + 524288 )) - - - 0"; }
 
 # remote_item <slug> -- a started item on lab:game-agent-1 at razer-laptop.
 remote_item() {

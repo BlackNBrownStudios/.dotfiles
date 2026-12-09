@@ -93,8 +93,10 @@
 #       the row, so nothing is un-started (set row= un-starts it). Prints one line per item; no item works the row: no output, rc 0.
 #       --to with --slug: that one item follows its row to a new id, as store-sync's board driver renumbers a row two hosts both
 #       minted (ar-6517); the old id is the other host's row then, so it is not un-started either.
-#   set <slug> <key=value>... | move <slug> <state> [--status ok|failed|cancelled] [--end <reason>] [--cause <cause>] [--why <text>] [--as done|duplicate] [--ask <id>] [--if <state>]
+#   set <slug> [--file <done item file>] <key=value>... | move <slug> <state> [--status ok|failed|cancelled] [--end <reason>] [--cause <cause>] [--why <text>] [--as done|duplicate] [--ask <id>] [--if <state>]
 #       set title= retitles an item, a done one too, on one line as add --title writes it
+#       set writes the slug's active item, else its newest finished one; --file names one finished item of the slug by its file
+#       (list --json's .file), so an older run of a reused slug takes its own fields (backfill-end's end_reason)
 #       --why and --ask are cancel's: with --status cancelled they record and guard as cancel does, and are refused on any other close
 #       move <slug> running of a queued item is refused while its hold is pending (after:, a tag gate), as add --running --after is
 #       --end records why a run ended (end_reason:), one of END_REASONS (lib/end-reasons.sh). An
@@ -121,11 +123,13 @@
 #   start <slug>   start a queued item's session now, through add's start guards (a low one, a desk wait or the dispatch hold keep it queued)
 #   ask-holds [<id>]   `<slug or row id><TAB><ask id><TAB><releasing options>` per active item, and per open board row gated
 #       #ask/<id>, held on an ask (that ask only, given one)
-#   human-work <ask id>   each active item the human asked for (from: human, or #requested) that the ask, once answered, could
-#       take off the queue: its resume cancels it or returns it with --drop or with no board row, or the ask names it and offers a
-#       cancel or drop option. agent-ask makes such an ask an approval, so only the human answers it (ar-5962)
+#   human-work <ask id> [--answer <a>]   each active item the human asked for (from: human, or #requested) that the ask, once
+#       answered (with <a>, given that answer), could take off the queue: its resume cancels it or returns it with --drop or with
+#       no board row, or the ask names it, offers a cancel or drop option and <a> is one. agent-ask holds such an answer for the
+#       human, so only the human drops their own work (ar-5962)
 #   reopen <slug> [--to running|waiting] [--why text] [--unland <owner>/<repo>#<N>]   a falsely-done item back to running (or waiting),
-#       its row started again. A failed close reopens as it is; an ok close only with --unland naming the PR it
+#       its row started again. A failed close reopens as it is, and so does one returned behind an ask once its row is open
+#       with every gate clear and no other live item on it (the ask's resume lands under it, ar-8222); an ok close only with --unland naming the PR it
 #       closed on that was not its work, which comes off pr:, merged: and closing_pr:, and its row reopens through
 #       `notes ptask reopen`. Items `after:` it that the ok close released stay started.
 #   stats [--json] [--flow] [--since YYYY-MM-DD|Nd|N]    Nd and N: that many days ago, a local day
@@ -322,7 +326,7 @@ AQ_EX_HELD=5
 # is read only from its own verb.
 AQ_EX_GATED=6
 # A promote's add (--from board:<project>:<id>), or an add whose story row (an open twin notes hands back, a --row
-# linked before the lock) another live item already works or takes (live_owner row; board_row_owner, story_owner):
+# linked before the lock) another live item already works or takes (owner_check: src/queue/addcheck.rs, its from and story checks):
 # nothing is written, and the row stays that item's. Two items on one row lose a close: agent-land leaves the row to
 # the other item's landing, and when that item is returned instead, the row goes back open with its work merged
 # (2026-12-01: ucp-3386 after #3553, ar-6521).

@@ -275,7 +275,8 @@ pub(super) struct ProjectStats {
     pub(super) intake: &'static str,
     /// `off` while the head carries `#inbox/off` (inbox-triage leaves the project's inbox), else `on`.
     pub(super) inbox: &'static str,
-    /// `off` while the head carries `#dispatch/off` (dispatch starts none of its rows), `backfill`
+    /// `off` while the head carries `#dispatch/off` (dispatch starts none of its rows), `core` while
+    /// it carries `#dispatch/core` (dispatch starts only its core rows), `backfill`
     /// while it carries `#dispatch/backfill` (dispatch takes its rows once no other board has one
     /// that qualifies), else `on`.
     pub(super) dispatch: &'static str,

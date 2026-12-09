@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-dispatch, a `run` pass against its floors: the run, human, sprint and red floors, and the other-source pass.
+# fleet-dispatch, a `run` pass against its floors: the human, sprint and red floors, and the other-source pass.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them;
 # the fixtures and setup they share are in common.bash beside it.
 # shard-seconds: 655 (measured in PR run 47908558082, when main's table did not list it; tests/shard.sh reads it until main's table lists this file)
@@ -17,64 +17,12 @@ load 'fleet_dispatch_run_floors'
   assert_not_called 'wt new'
 }
 
-@test "the run floor counts this pass's starts: past it the pace holds again; 0 is no floor" {
-  two_items
-  room_on_floor
-  export DISPATCH_PER_PASS=3 DISPATCH_RUN_FLOOR=1
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_output --partial 'started queue item fix-game on the run floor'
-  assert_output --partial 'over its weekly pace, and no other source has room, the pass stops after 1 started'
-  refute_output --partial 'started queue item fix-app'
-  # the negative control: no floor, the same room starts nothing
-  export DISPATCH_RUN_FLOOR=0
-  rm -f "$NOTES_FIXTURE/calls.log"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'over its weekly pace'
-  assert_not_called 'wt new'
-}
-
-@test "the run floor never lifts the load pace or a room refusal it cannot lift" {
-  game_ready
-  room_on_floor
-  export DISPATCH_RUN_FLOOR=2
-  echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'over the'
-  assert_not_called 'wt new'
-  # an account in its reserve: room refuses whatever the slack
-  echo "0.10 1 1 1/1 1" > "$DISPATCH_LOADAVG"
-  acct main:reserve
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'inside the last 15% kept for the human'
-  assert_not_called 'wt new'
-}
-
-@test "the run floor lifts the pace reason alone: pace with the 5h window, committed burn or the reserve still refuses" {
-  game_ready
-  export DISPATCH_RUN_FLOOR=2
-  for r in pace,five_hour pace,committed reserve,pace; do
-    acct "alt:$r:/home/u/.claude-personal"
-    run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-    assert_output --partial 'no account has room; alt is the closest'
-    # ar-1073: the hold says why the open floor could not lift it
-    assert_output --partial 'the run floor lifts an account refused for its pace alone, and every one past its pace has another refusal'
-    assert_not_called 'wt new'
-  done
-  # Negative control: the same account refused for its pace alone starts on the floor.
-  acct alt:pace:/home/u/.claude-personal
-  stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'on the run floor (DISPATCH_RUN_FLOOR=2)'
-  assert_called 'CLAUDE_CONFIG_DIR=/home/u/.claude-personal claude --model'
-}
-
 # 2026-11-10: four urgent from:human items sat 2h with 11 run units free, the only account 4 points over
 # its weekly pace. The human's rule: limits never cut off their own work.
 @test "human floor: an urgent item from the human starts on an account past its pace alone; a plain, an agent's and a high one do not" {
   project game beta "$SANDBOX/repos/game"
   acct alt:pace:/home/u/.claude-personal
-  export DISPATCH_RUN_FLOOR=0 DISPATCH_PER_PASS=3
+  export DISPATCH_PER_PASS=3
   stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
   agent-queue add --project game --slug lo --priority high "plain high" >/dev/null
   agent-queue add --project game --slug ag --priority urgent --from shepherd "agent urgent" >/dev/null
@@ -96,7 +44,7 @@ load 'fleet_dispatch_run_floors'
 @test "human floor: a fresh ask at high priority starts past the weekly pace; one asked past DISPATCH_ASK_FRESH_H waits" {
   project game beta "$SANDBOX/repos/game"
   acct alt:pace:/home/u/.claude-personal
-  export DISPATCH_RUN_FLOOR=0 DISPATCH_PER_PASS=3
+  export DISPATCH_PER_PASS=3
   stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
   agent-queue add --project game --slug old-ask --priority high --tags requested "old ask" >/dev/null
   agent-queue set old-ask "asked=$(date -d '-2 days' +%F)" >/dev/null
@@ -118,7 +66,7 @@ load 'fleet_dispatch_run_floors'
 @test "human floor: a fresh ask an agent filed (asker=agent) waits on the weekly pace; the human's starts" {
   project game beta "$SANDBOX/repos/game"
   acct alt:pace:/home/u/.claude-personal
-  export DISPATCH_RUN_FLOOR=0 DISPATCH_PER_PASS=3
+  export DISPATCH_PER_PASS=3
   stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
   agent-queue add --project game --slug follow-up --priority high --tags requested "an agent's follow-up" >/dev/null
   agent-queue set follow-up "asked=$(date +%F)" asker=agent >/dev/null
@@ -147,7 +95,6 @@ load 'fleet_dispatch_run_floors'
 
 @test "human floor: it lifts the pace reason alone: the reserve, the 5h window and committed burn still refuse, and so does load" {
   project game beta "$SANDBOX/repos/game"
-  export DISPATCH_RUN_FLOOR=0
   agent-queue add --project game --slug hu --priority urgent "human urgent" >/dev/null
   for r in pace,five_hour pace,committed reserve,pace; do
     acct "alt:$r:/home/u/.claude-personal"
@@ -334,25 +281,33 @@ load 'fleet_dispatch_run_floors'
 }
 
 # 2026-12-08: razer-laptop held 7 to 10 run units against its holder cap of 6 for 245 of 1283 min, the floors' starts passing the cap.
-@test "holder cap: at this machine's cap a sprint floor start places on a worker or waits, and a red no worker may run starts past it (ar-7433 P6)" {
+@test "memory room: with none here a sprint floor start places on a worker or waits, and a red no worker may run waits too (ar-7433 P6)" {
   full_fleet
-  export FLEET_HOST=holder-a DISPATCH_HOLDER_MAX_LIVE="holder-a:0"
+  # Preempt would take the urgent item first and place it on the worker with no floor named; this test is the sprint floor's.
+  export DISPATCH_PREEMPT=0
+  # Half a session above the 20% floor.
+  printf 'MemTotal: 10485760 kB\nMemAvailable: 2621440 kB\n' > "$DISPATCH_MEMINFO"
   jq -nc '[{project: "game", queued: false, tasks: [{id: "sp-urg", state: "open"}]}]' > "$NOTES_FIXTURE/board.sprints"
   agent-queue add --project game --slug sp-urg --priority urgent --tags sprint --from board:game:sp-urg "sprint, urgent" >/dev/null
-  # No worker takes it, so the floor's start waits rather than start here past the cap.
+  # No worker takes it, so the floor's start waits rather than start here past the memory room.
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   refute_output --partial 'started queue item sp-urg'
   assert_not_called 'wt new'
-  # A worker with a free unit takes it.
+  # A worker with room takes it.
   worker '2.0 16 1 50' true
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --partial 'started queue item sp-urg on razer-laptop on the sprint floor'
   assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=sp-urg"
-  # A red stays on this machine (host_agent), so the red floor starts it here past the cap.
+  # A red stays on this machine (host_agent), and the red floor waits for its memory as any start here does.
   export DISPATCH_RED_FLOOR=1
   agent-queue add --project game --slug r1 --tags 'red cause:a' "fix r1" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  refute_output --partial 'started queue item r1'
+  # NEGATIVE CONTROL: with room for a session here, the red floor starts it here, never on the worker.
+  printf 'MemTotal: 10485760 kB\nMemAvailable: 3670016 kB\n' > "$DISPATCH_MEMINFO"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --partial 'started queue item r1 on the red floor'

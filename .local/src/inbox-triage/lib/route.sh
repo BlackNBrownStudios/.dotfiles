@@ -40,6 +40,8 @@ file_routed() {
     say "$p: left in its inbox, $LEFT_WHY: $raw"
     left "$src" "$text" "$LEFT_WHY"; return 2
   fi
+  # A line filed as one row meets the gate's health check on the line, as improve does (filing.rs
+  # followup_refusal); a line both call board work is left here, never kept as an improvement.
   improve_line "$src" "$raw" "$text" "$p" "intake gate: no evidenced fault, plan phase or ask" && return 2
   return 1
 }

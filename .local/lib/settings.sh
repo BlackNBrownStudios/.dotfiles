@@ -188,8 +188,8 @@ settings_conf_path() {
 }
 
 # settings_conf_name KEY -> the name KEY's default has in its conf: the key after its group (after its
-# id, for a conf with a dir), behind the conf's `prefix` (dispatch.RUN_FLOOR is the
-# DISPATCH_RUN_FLOOR line); for an `opts` conf, <name>.<opt> (source.codex.reserve is the reserve=
+# id, for a conf with a dir), behind the conf's `prefix` (dispatch.RED_FLOOR is the
+# DISPATCH_RED_FLOOR line); for an `opts` conf, <name>.<opt> (source.codex.reserve is the reserve=
 # token on the line whose first word is codex, in claude-acct's sources); for a `json` or `yaml` conf, a dot path into the file (kinds.feat.enabled is
 # .feat.enabled), or the row's own `path` when it has one (classes.bug.share is the path classes.bug.share:
 # an array's element is named by its `name`, SETTINGS_JQ_PATH). Empty for a key whose default is its registry row.
