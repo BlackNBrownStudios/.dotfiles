@@ -78,10 +78,12 @@ b() { session_bucket "$@"; }
 
 # r <run title> <conclusion> <sha> <minute> [file]: one main_runs row; its file defaults to the title's first word
 r() { printf '{"workflowName":"%s","workflowPath":"%s","status":"completed","conclusion":"%s","headSha":"%s","createdAt":"2026-10-25T10:%02d:00Z"}' "$1" "${5:-${1%% *}.yml}" "$2" "$3" "$4"; }
-# ledger <branch> <main_runs rows>: those rows as `schedules-sync runs` answers them on that branch
+# ledger <branch> <main_runs rows>: those rows as `schedules-sync runs` answers them on that branch (a row's setupOnly
+# is the ledger's setup_only)
 ledger() {
   jq -c --arg b "$1" 'to_entries | map(.value as $r | {id: (.key + 1), event: ($r.event // "push"), workflow: $r.workflowName, path: $r.workflowPath, branch: $b,
-    status: $r.status, conclusion: $r.conclusion, sha: $r.headSha, created_at: $r.createdAt})' <<<"$2" > "$LEDGER_DIR/${1//\//_}.json"
+    status: $r.status, conclusion: $r.conclusion, sha: $r.headSha, created_at: $r.createdAt}
+    + (if $r.setupOnly then {setup_only: true} else {} end))' <<<"$2" > "$LEDGER_DIR/${1//\//_}.json"
 }
 
 # panel <cwd> [plan file] [edited_files JSON array]: agent-panel answering one session

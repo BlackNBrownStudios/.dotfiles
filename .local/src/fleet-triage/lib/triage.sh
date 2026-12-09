@@ -355,6 +355,29 @@ cause_slugs() {
   jq -r --arg c " cause:$2 " --arg trip "${3:-}" "$JQ_LIB$CAUSE_JQ"'cause_items | trip_tries | sort_by((.queued | ep) // 0) | map(.slug) | join(",")' <<<"$1"
 }
 
+# cause_loop <items> <cause> <key> <trip>: triage_promote's loop rule for one tripped red. Sets the caller's
+# backs to the closes it came back after when they make it a loop (cause_backs), else empty, and returns 0 to go
+# on (a loop with no owner yet queues its cause item), 1 to queue nothing: its owner is live, its family got one
+# queued this pass (the caller's owners, added once the promote succeeds, so a host whose row cannot be queued
+# leaves the family to its next host), or its owner closed with the red back, which adds it to the caller's spent
+# with its loop ask (triage_spent_ask). An owner that closed cancelled or failed did no root-cause pass, so the
+# first one leaves room for one more owner; a second spends it too.
+cause_loop() {
+  local fam last ask
+  fam=$(family_prefix "$3")
+  backs=$(cause_backs "$1" "$2" "$4" "$fam")
+  [ "$(grep -c . <<<"$backs")" -ge "$TRIAGE_CAUSE_BACKS" ] || { backs=''; return 0; }
+  if last=$(loop_owner "$1" "$2" "$fam") && { [ "$(cut -f4 <<<"$last")" = ok ] || [ "$(cut -f5 <<<"$last")" -ge 2 ] || [ "$(cut -f2 <<<"$last")" != done ]; }; then
+    [ "$(cut -f2 <<<"$last")" = done ] && [[ $'\n'"$spent" != *$'\n'"$2"$'\t'* ]] || return 1
+    ask=$(triage_spent_ask "$2" "$3" "$(cut -f1 <<<"$backs" | paste -sd,)" "$1" '' \
+      "$(cut -f1 <<<"$last")" "$(cut -f3 <<<"$last")" "$(grep -c . <<<"$backs")")
+    spent+="$2"$'\t'"$3"$'\t'"$ask"$'\n'
+    return 1
+  fi
+  # no owner yet: one for the family this pass, however many of its hosts fire
+  [ -z "$fam" ] || [[ "$owners" != *$'\n'"$fam"$'\n'* ]] || return 1
+}
+
 # cause_final <items> <cause> [trip] -> the newest of the tries cause_tries counts that is tagged `final` (triage
 # queues one once a cause's escalation did not hold), as `<slug> TAB <capability keys> TAB <what it found>`: the
 # keys are each `capability: <key>` its note or cancel reason names (capabilities.md's form for a human-only
@@ -367,20 +390,42 @@ cause_final() {
        ($f | gsub("[\t\n\r]+"; " ") | gsub("; "; ", "))] | @tsv' <<<"$1"
 }
 
-# cause_backs <items> <cause> <trip> -> the cause's fixes that merged in the last TRIAGE_FIX_DAYS and finished
-# before <trip>, oldest first, one `<slug> TAB <pr> TAB <finished>` line each: each one a fix its watch's red came
-# back after (reds_json's "came back"). A PR several items record (one landing closing them all) is one fix, at its
-# oldest. `triage --backs` prints them for a cause item's brief (fleet-dispatch item_brief). Counted over the
-# window, not the trip, since each trip starts its tries again (watch_trip): a watch whose fixes kept merging and
-# not holding got a fresh item every trip (fleet-liveness 12 and dotfiles-gate-budget 11 came-back fixes,
-# 2026-11-27, ar-6018).
+# family_prefix <key> -> the title prefix every item of a firing alert's family starts with
+# (`check(alert): <name> `), so one alert on many hosts counts its closes as one red, as red_family asks
+# once for them; nothing for any other key, whose cause tag is its family. FAMILY_JQ's family_items is the
+# cause's items ($c) plus, given $fam, every item whose title starts with it.
+family_prefix() { [[ "$1" == 'check(alert): '* ]] || return 0; local w=${1#'check(alert): '}; printf 'check(alert): %s ' "${w%% *}"; }
+FAMILY_JQ='def family_items: [.[] | select(((" " + (.tags // "") + " ") | contains($c))
+  or ($fam != "" and ((.title // .task // "") | startswith($fam))))];'
+
+# cause_backs <items> <cause> <trip> [family prefix] -> the closes its red came back after: the family's items
+# that closed ok in the last TRIAGE_FIX_DAYS and finished before <trip>, oldest first, one `<slug> TAB <pr or ->
+# TAB <finished>` line each, a merged fix by its PR and one that closed with no merge (the red cleared on its own)
+# by `-`. A PR several items record (one landing closing them all) is one fix, at its oldest. `triage --backs`
+# prints them for a cause item's brief (fleet-dispatch cause_line), and triage_promote reads TRIAGE_CAUSE_BACKS
+# of them as a loop. Counted over the window, not the trip, since each trip starts its tries again (watch_trip):
+# a watch whose fixes kept merging and not holding got a fresh item every trip (fleet-liveness 12 and
+# dotfiles-gate-budget 11 came-back fixes, 2026-11-27, ar-6018; fleet-bottleneck 9 and ConvergenceDrift 23
+# items in the 7 days to 2026-12-07, when a close with no merge did not count and a cause item a day was allowed).
 cause_backs() {
-  # bounded: arithmetic, one number
-  jq -r --arg c " cause:$2 " --arg trip "$3" --argjson since "$(( $(now) - TRIAGE_FIX_DAYS * 86400 ))" \
-    "$JQ_LIB$CAUSE_JQ"'cause_items | map(((.finished | ep) // 0) as $f
-      | select((.merged // "") != "" and (.pr // "") != "" and $f >= $since and $f < ($trip | tonumber)) | . + {f: $f})
-    | sort_by(.f) | reduce .[] as $i ([]; if any(.[]; .pr == $i.pr) then . else . + [$i] end)
-    | .[] | [.slug, .pr, .finished] | @tsv' <<<"$1"
+  # bounded: an epoch
+  jq -r --arg c " cause:$2 " --arg fam "${4:-}" --arg trip "$3" --argjson since "$(( $(now) - TRIAGE_FIX_DAYS * 86400 ))" \
+    "$JQ_LIB$FAMILY_JQ"'family_items | map(((.finished | ep) // 0) as $f
+      | select(.state == "done" and .status == "ok" and $f >= $since and $f < ($trip | tonumber)) | . + {f: $f})
+    | sort_by(.f) | map(. + {fix: (if (.merged // "") != "" and (.pr // "") != "" then .pr else "-" end)})
+    | reduce .[] as $i ([]; if $i.fix != "-" and any(.[]; .fix == $i.fix) then . else . + [$i] end)
+    | .[] | [.slug, .fix, .finished] | @tsv' <<<"$1"
+}
+
+# loop_owner <items> <cause> [family prefix] -> the newest item of the cause's family tagged `cause` (the one
+# item a looping red gets), as `<slug> TAB <state> TAB <what it found> TAB <status> TAB <how many the family has>`,
+# what it found its note or cancel reason on one line; rc 1 when the family has none in <items>.
+loop_owner() {
+  jq -er --arg c " cause:$2 " --arg fam "${3:-}" "$JQ_LIB$FAMILY_JQ"'family_items | map(select(tagged("cause")))
+    | sort_by((.queued | ep) // 0) | length as $n | last // empty
+    | [.slug, .state, ([.note, .cancel_why] | map(select(. != null and . != "")) | join(" ") | gsub("[\t\n\r]+"; " ") | .[0:600]),
+       (.status // ""), $n]
+    | @tsv' <<<"$1"
 }
 
 # triage_items [from] -> the queue items since <from> (an epoch; the last TRIAGE_FIX_DAYS) as one array; rc 1 when unreadable
@@ -418,19 +463,24 @@ triage_kind() { if key_watch "$1" >/dev/null; then echo ' watch'; elif [[ "$1" =
 # cannot take (ask UfRZaR, 2026-11-20, "needs me should only be what needs me"; ask j3Ukdl, 2026-11-30:
 # "what should the next fix do?" is an agent's question). An alert route's cause whose ask still stands
 # (triage_ask_stands) queues nothing: that ask owns the trip.
-# A tripped watch whose red came back after TRIAGE_CAUSE_BACKS or more merged fixes in the window (cause_backs)
-# gets no fresh try a trip: it gets one item tagged `cause`, pinned to TRIAGE_ESCALATE_MODEL, its retry:
-# naming those items; its brief (fleet-dispatch item_brief) lists each fix's PR. While it is open it stands for
-# the cause (cause_tries); once it closed this trip, or held under TRIAGE_PROVES_MAX before it, the cause
-# gets its final item, as above. Not on an alert or owned route, whose merges are beside the red.
+# A tripped watch or firing alert whose red came back after TRIAGE_CAUSE_BACKS or more closes of its family in
+# the window (cause_backs) is a loop, and a loop gets one owner, never an item a trip: one item tagged `cause`,
+# pinned to TRIAGE_ESCALATE_MODEL, its retry: naming those items, its brief (fleet-dispatch cause_line) every
+# close with its PR. While it is open it stands for the whole family (an alert's other hosts too). Once it closed
+# and the red is back, the cause is spent at once and asks the human one question (triage_spent_ask's loop ask):
+# a red that returns after every fix and a root-cause pass has a bound, window or cause no fix reaches. The
+# window rolls, so a cause quiet for TRIAGE_FIX_DAYS starts from nothing. Not on an alert or owned route, whose
+# owner is its ask or its row. Why: an owner allowed once a trip, as long as the last held a day, gave
+# fleet-bottleneck 9 merged "fixes" and ConvergenceDrift 23 items in the 7 days to 2026-12-07 (the human:
+# "it triggers a loop of tasks and the reds never get fixed").
 triage_promote() {
-  local board key raw route cause tags items citems used trip ftrip tries more kind n=0 capped=0 seen=' ' model backs restart err ask standing=' ' final last hkey
+  local board key raw route cause tags items citems used trip tries more kind n=0 capped=0 seen=' ' model backs restart err ask standing=' ' final last hkey
   $TRIAGE_HOLD_CMD >/dev/null 2>&1 || { echo 0; return 0; }
   items=$(triage_items) || { echo 0; return 0; }
   used=$(jq --arg d "$(date -u -d "@$(now)" +%F)" \
     "$JQ_LIB"'[.[] | select(tagged("red") and (tagged("watch") | not) and (tagged("alert") | not) and (.queued // "" | startswith($d)))] | length' <<<"$items")
   board=$(board_key_rows "$KPI_BOARD") || { echo 0; return 0; }
-  local spent=''
+  local spent='' owners=$'\n'
   while IFS=$'\t' read -r key _ _ route cause tags; do
     triage_queues "$key" "$route" || continue
     kind=$(triage_kind "$key")
@@ -460,26 +510,15 @@ triage_promote() {
     # Spent is counted before the day's cap, which says nothing about a cause's own tries; an
     # unreadable count is neither spent nor a try.
     [[ "$tries" =~ ^-?[0-9]+$ ]] || continue
-    backs='' ftrip=$trip
+    backs=''
     # an alert or owned route's merges were beside its red (cause_tries), so none came back
     case "$route" in alert | owned:?*) ;; *)
-      if [ -n "$trip" ] && [ "$tries" -ge 0 ]; then
-        backs=$(cause_backs "$items" "$cause" "$trip")
-        if [ "$(grep -c . <<<"$backs")" -lt "$TRIAGE_CAUSE_BACKS" ]; then backs=''
-        # bounded: arithmetic, one number
-        elif jq -e --arg c " cause:$cause " --argjson after "$(( trip - TRIAGE_PROVES_MAX ))" "$JQ_LIB$CAUSE_JQ"'
-            any(cause_items[]; tagged("cause") and ((.finished | ep) // 0) >= $after)' <<<"$items" >/dev/null; then
-          # its cause item closed this trip or held under TRIAGE_PROVES_MAX before it: never a second, only the
-          # final item, which names every item of the window. One that held longer leaves room for one new cause item.
-          tries=$((TRIAGE_FIX_TRIES + 1)) trip=''
-        fi
-      fi ;;
+      if [ -n "$trip" ] && [ "$tries" -ge 0 ]; then cause_loop "$items" "$cause" "$key" "$trip" || continue; fi ;;
     esac
     final=''
-    if [ "$tries" -gt "$TRIAGE_FIX_TRIES" ]; then
-      # its escalation did not hold: one final item, then spent. The final item is looked for in the trip
-      # (ftrip), so a cause item's spent read above, which widens trip to the window, finds only this trip's.
-      if last=$(cause_final "$citems" "$cause" "$ftrip"); then
+    if [ "$tries" -gt "$TRIAGE_FIX_TRIES" ] && [ -z "$backs" ]; then
+      # its escalation did not hold: one final item, then spent; a loop's one owner is its cause item instead.
+      if last=$(cause_final "$citems" "$cause" "$trip"); then
         [[ $'\n'"$spent" != *$'\n'"$cause"$'\t'* ]] || continue   # one line a cause, however many rows it has
         ask=''
         hkey=$(triage_human_key "$(cut -f2 <<<"$last")") || hkey=''
@@ -512,6 +551,7 @@ triage_promote() {
     err=$($TRIAGE_PROMOTE_CMD --agent "${restart[@]}" --project "$KPI_BOARD" "${model[@]}" --tags "red$kind cause:$cause$more${tags:+ $tags}" --raw "$raw" 2>&1 >/dev/null) ||
       { say "triage: could not queue $key (${raw:0:5}): $(tail -n 1 <<<"$err")"; continue; }
     n=$((n + 1)); [ -n "$kind" ] || capped=$((capped + 1))
+    [ -z "$backs" ] || owners+="$(family_prefix "$key")"$'\n'
   done <<<"$1"
   triage_spent_write "$spent"
   echo "$n"
@@ -683,7 +723,7 @@ triage_retire() {
 }
 
 cmd_triage() {
-  local rows dry=0 causes="" q text re route skill fix tags key
+  local rows dry=0 causes="" q text re route skill fix tags key fam
   case "${1:-}" in
     "") ;;
     --dry-run) dry=1 ;;
@@ -706,11 +746,13 @@ cmd_triage() {
     --backs)
       # A cause item's earlier fixes, read from the queue at its start (fleet-dispatch item_brief): the
       # record, never a copy carried on the item.
-      # Given its watch, a last `probe TAB <file>` line names the watch's probe output now, when it has one.
-      [ -n "${2:-}" ] && [[ "${3:-}" =~ ^[0-9]+$ ]] || { say "usage: fleet-triage triage --backs <cause> <before epoch> [<watch>]"; return 2; }
+      # Given its watch, a last `probe TAB <file>` line names the watch's probe output now, when it has one;
+      # given a firing alert's key, the closes are its whole family's, every host (family_prefix).
+      [ -n "${2:-}" ] && [[ "${3:-}" =~ ^[0-9]+$ ]] || { say "usage: fleet-triage triage --backs <cause> <before epoch> [<watch> | <alert key>]"; return 2; }
       q=$(triage_items) || { say "triage --backs: cannot read the queue ($TRIAGE_ITEMS_CMD)"; return 1; }
-      cause_backs "$q" "$2" "$3"
-      [ -z "${4:-}" ] || [ ! -s "$TRIAGE_WATCH_STATE/$4.out" ] || printf 'probe\t%s\n' "$TRIAGE_WATCH_STATE/$4.out"
+      fam=$(family_prefix "${4:-}")
+      cause_backs "$q" "$2" "$3" "$fam"
+      [ -z "${4:-}" ] || [ -n "$fam" ] || [ ! -s "$TRIAGE_WATCH_STATE/$4.out" ] || printf 'probe\t%s\n' "$TRIAGE_WATCH_STATE/$4.out"
       return 0
       ;;
     --coverage)

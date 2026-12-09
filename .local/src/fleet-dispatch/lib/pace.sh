@@ -72,6 +72,43 @@ holder_units() {
   echo $(( ${cap:-$TARGET} < TARGET ? ${cap:-$TARGET} : TARGET ))
 }
 
+# freed_units -> the run units this machine's freed sessions (freed_item: waiting on the human or their landing
+# turn) would hold. live_runs leaves them out of the pace, but their Claude keeps its memory, so the holder cap
+# counts them (own_room): on 2026-12-08 razer-laptop's pass read 0 of 6 free at 06:53, started nothing here until
+# 07:14, and its live units still went 5 -> 8 when three freed sessions went back to work (ar-7433 P6).
+freed_units() {
+  local slug server sess by weight agent sids host u=0
+  while IFS=$'\x1f' read -r slug server sess by _ _ _ weight agent _ sids host; do
+    [ -n "$sess" ] && [ "$by" = dispatch ] && [ -z "$host" ] || continue
+    panel_lists "$agent" && freed_item "$slug" || continue
+    ! parked "$sess" "$sids" || continue
+    session_live "$sess" "$server" && u=$(( u + $(weight_units "$weight") ))
+  done < <(item_sessions)
+  echo "$u"
+}
+
+# own_room <live units> [<gap>] -- UNITS_FREE, the run units this machine's own starts may take: holder_units less
+# <live units>, at most HOLDER_FREE, what the holder cap (holder_cap) leaves once the freed sessions are
+# counted too (freed_units), and none when <gap>, the pace target's room for any session, is 0; with no <gap>
+# (preempt_pick, unpark_preempted, headroom) the pace target does not clamp it. HOLDER_FREE is
+# empty where no cap names this machine. A floor passes the pace target with its own UNITS_FREE, never
+# HOLDER_FREE, which each start here takes from (start_units, pick_item).
+own_room() {
+  local cap free; cap=$(holder_cap) free=$(( $(holder_units) - $1 ))
+  [ -z "$cap" ] || cap=$(( cap - $1 - $(freed_units) ))
+  [ -z "$cap" ] || [ "$free" -le "$cap" ] || free=$cap
+  [ "${2:-1}" -gt 0 ] || free=0
+  UNITS_FREE=$free HOLDER_FREE=$cap
+}
+
+# holder_takes <item json> <units> -- the holder cap leaves room for a start of <units> here (HOLDER_FREE), or
+# names no cap, or no worker may run the item (host_agent: a red, a trainee batch review, a thread it resumes, a
+# stack), which then starts here past it and is counted. Why: the floors passed the cap, and razer-laptop held
+# 7 to 10 units against its 6 for 245 of 1283 minutes on 2026-12-07 and 08 (ar-7433 P6).
+holder_takes() {
+  [ -z "${HOLDER_FREE:-}" ] || [ "$2" -le "$HOLDER_FREE" ] || [ -z "$(host_agent "$1")" ]
+}
+
 # pace_target -- TARGET is the live Claude sessions the fleet fills to now, TARGET_WHEN which cap:
 # the live count plus what the Claude accounts' spend has spare at their weekly pace (claude-acct's
 # fleet.spare, from ACCT_ROWS when the caller already read it: the working Opus sessions more that

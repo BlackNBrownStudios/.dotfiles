@@ -217,7 +217,7 @@ details.csec > summary h2.sec { display: inline-flex; gap: 6px; margin: 12px 0 8
 .ract { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 6px; }
 .spanel .rstop { margin: 0 0 8px; }
 .rfacts { margin: 0 0 10px; }
-.rmoves { display: grid; grid-template-columns: repeat(4, max-content); justify-content: start; gap: 2px 24px; font-size: var(--fs-xs); margin: 0 0 10px; }
+.rmoves { display: grid; grid-template-columns: max-content max-content minmax(12ch, 1fr) max-content; gap: 2px 16px; font-size: var(--fs-xs); margin: 0 0 10px; }
 .rmh { color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--line); padding-bottom: 2px; } .rmn { text-align: right; font-family: var(--mono); }
 .spanel details.cfold > summary { font-weight: 600; } .spanel details.cfold > summary .n { color: var(--muted); font-weight: 400; }
 .rprobs { display: grid; gap: 1px; margin-top: 4px; }
@@ -499,6 +499,10 @@ span.warn { color: var(--b-stalled); }
 /* Jobs tab */
 .btn.sm, .btn.sm.primary { padding: 2px 8px; font-size: var(--fs-sm); margin: 0 2px 4px 0; }
 .tbl tr.jr, .tbl tr.wr, .tbl tr.prop, .tbl tr.qr { cursor: pointer; }
+/* A row that can be dragged (table.js tblDragRow) and the line where a drop lands. */
+.tbl tr[data-drag] { cursor: grab; }
+.tbl tr.drop-above td { border-top: 2px solid var(--accent); }
+.tbl tr.drop-below td { border-bottom: 2px solid var(--accent); }
 /* Board and Queue title cells wrap, breaking a long word or PR ref anywhere, so the table never outgrows the screen. */
 .tbl td.btitle, .tbl td.bepic, .tbl td.bwhen { white-space: normal; overflow-wrap: anywhere; }
 .tbl td.btitle { min-width: 28ch; }
@@ -521,6 +525,7 @@ span.warn { color: var(--b-stalled); }
 /* Schedules and Stack (a table given the class by tblPanel): an open row reads at the box's width, however far the table is scrolled. */
 .sched { container-type: inline-size; }
 .sdet { position: sticky; left: 10px; max-width: calc(100cqw - 20px); overflow-wrap: anywhere; }
+.sdet .why { white-space: pre-line; }
 /* An opened Stack flow (stack.js flowHead): its identity and facts as a head, the doc under it at a reading width. */
 .fhead { margin: 2px 0 10px; }
 .ftitle { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }

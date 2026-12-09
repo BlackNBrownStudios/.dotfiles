@@ -45,12 +45,10 @@ plan_phase_task() { [[ "$1" =~ $PHASE_BRIEF_RE ]] && [ -f "${BASH_REMATCH[3]}" ]
 plan_phase_item() { [ -n "$(fm_get "$1" plan)" ] || plan_phase_task "$(fm_body "$1")"; }
 
 # plan_items_live <plan> -> the slugs of the plan's items already active, the calling session's own not counted
-# (live_owner plan). Exits LOCK_BUSY when the queue stays locked, else 1: a reader of the queue that fails reads no items.
+# (live_owner plan, which stops the command when the queue cannot be read).
 plan_items_live() {
-  local rc=0 out
-  out="$(live_owner plan "$1" "${AGENT_QUEUE_ITEM:-}")" || rc=$?
-  [ "$rc" != "$LOCK_BUSY" ] || exit "$LOCK_BUSY"
-  [ "$rc" = 0 ] || die "could not check the queue for items of $1, so nothing was added"
+  local out
+  out="$(live_owner plan "$1" "${AGENT_QUEUE_ITEM:-}")"
   cut -f1 <<<"$out" | paste -sd' '
 }
 

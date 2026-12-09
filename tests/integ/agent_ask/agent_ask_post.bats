@@ -294,6 +294,23 @@ load 'common'
   refute grep -q 'ptask demo add' "$NOTES_FIXTURE/calls.log"
 }
 
+@test "post: an action on a repo with no sheet of its own routes to its project_board sheet" {
+  sandbox_runner_on ask-judge
+  registry
+  printf '%s\n' '{"trackers":{"dotfiles":{"owner":"agent-runtime"},"agent-runtime":{"repo":"dotfiles","lab":"x"}}}' > "$PROJECT_MAP_FILE"
+  printf '%s\n' '- [ ] run(dotfiles): plug in the drive <!-- id:ar-9 -->' > "$NOTES_FIXTURE/ptask.added"
+  hold_stub
+  fake_judge "$(SCORE_TYPE=human_physical_action score knowledge)"
+  run --separate-stderr "$AGENT_ASK" post --project dotfiles --context $'capability: physical' 'plug in the drive?'
+  assert_failure 2
+  local id; id="$(basename "$(the_ask dotfiles)" .md)"
+  assert_called 'notes ptask agent-runtime add'
+  assert_called "run(dotfiles): plug in the drive? (agent-ask $id; when done: agent-hold release human-$id) #high"
+  refute grep -q 'ptask dotfiles add' "$NOTES_FIXTURE/calls.log"
+  run cat "$BATS_TEST_TMPDIR/hold.calls"
+  assert_output --partial "a row on the agent-runtime sheet"
+}
+
 @test "sweep: a pending action ask post left with the human becomes a run row at #high, one with a resume too; a queue hold, no key, a held or unreadable credential or a live asker stays" {
   sandbox_runner_on ask-judge
   queue_stub

@@ -21,7 +21,8 @@
 #                                    an urgent one from the human even under a dispatch hold or load,
 #                                    or board rows no pass has judged in that time (the human here or away; not at a full fleet),
 #                                    or a queue under the low water (DISPATCH_LOW_WATER) with rows to pick and no start in twice that,
-#                                    (a trainee pool dry that long is printed, and trips nothing)
+#                                    (a trainee pool dry that long is printed, and trips nothing); a trip leads with a
+#                                    `reason:` line naming its branches, and each run records them for stats (STARVED_REC)
 #   fleet-dispatch sprint-stalled    rc 1 naming each agent row of an open sprint with no queue item, session or open gate
 #                                    for DISPATCH_STARVED_MIN (watch sprint-stalled); rc 2 when a read fails
 #   fleet-dispatch requested-stalled rc 1 naming each human-asked #requested agent row 72h or more old with no queue item
@@ -290,6 +291,7 @@ HEADROOM="$DIR/headroom.json"   # the last real pass's `headroom --json`, which 
 CANDIDATES="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/candidates.jsonl"   # the last real pass's `suggest --json`, which the hub Candidates fold reads (hub_core::queue::candidates); derived, so out of the autocommitted agent store
 ROW_STATE="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/row-state.json"   # the last real pass's `row-state --dry-run --json` (row_state_write), which starved reads and route moves rows from
 ROW_STATE_PREV="${ROW_STATE%.json}.prev.json"   # the pass before's, so starved names a row unowned on two passes in a row
+STARVED_REC="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/starved.json"   # the last `starved` run's branches, {ts, starve_hold, starve_item, starve_rows, starve_unjudged, starve_low}, each 0 unless that run tripped on it (starve_rows: how many rows) (starve_record), which stats publishes for the hub's starve line
 ITEM_SKIPS="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/item-skips.tsv"   # <slug> TAB <gate id> TAB <epoch>: the gate each held queue item last had a skipped event for (item_skip); derived, so out of the autocommitted agent store
 PLANS_LEFT_SAID="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/plans-left-said"   # the local day reconcile_plans last said which plans it left for another day, so it says so once a day
 HOSTS_SNAP="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/hosts.json"   # the last real pass's `hosts --json` as one array (hosts_write), which the hub bar's Machines roll-up reads (hub_core::bar)

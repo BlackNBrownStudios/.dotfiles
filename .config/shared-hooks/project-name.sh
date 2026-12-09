@@ -92,7 +92,7 @@ project_lookup() {
 }
 
 # project_canonical <name> -> the key <name> spells, else its last path segment without a leading
-# dot (`Kblack0610/.dotfiles` -> `dotfiles`). The one shell answer to "which project is this name".
+# dot (`Kblack0610-lab/.dotfiles` -> `dotfiles`). The one shell answer to "which project is this name".
 project_canonical() {
   project_lookup "$1" && return 0
   local n="$1"

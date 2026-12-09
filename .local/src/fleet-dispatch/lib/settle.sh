@@ -501,14 +501,16 @@ settle_row() {
 # return 1, doing nothing. A drop notes refuses leaves the row started and is reported once by reap_stuck; the
 # next pass tries again. ar-7645: the Fable phase the human cancelled ("CANCLE IT NOW") was un-started here and
 # dispatched again within the hour; ar-7884: ar-3360, cancelled as a duplicate, went back to Next up.
+# DROPS_ROW_JQ is that test, which row_newer_item reads too.
+# shellcheck disable=SC2016  # literal jq
+DROPS_ROW_JQ='def drops_row: .status == "cancelled" and (.end_reason // "") != "returned" and (.cancel_why // "") != ""
+  and ((.cancel_as // "") != "" or (.cancel_why | test("\\((ask [A-Za-z0-9_-]+|the human: \u0027.*\u0027)\\)$")));'
 cancel_drop() {
   local it=$1 prof=$2 project=$3 key=$4 why as slug err said
   shift 4
-  IFS=$'\x1f' read -r why as < <(jq -r 'select(.status == "cancelled" and (.end_reason // "") != "returned")
-    | [.cancel_why // "", .cancel_as // ""] | join("\u001f")' <<<"$it")
-  if [ -n "$as" ] && [ -n "$why" ]; then said="cancelled as $as"
-  elif grep -qE "\((ask [A-Za-z0-9_-]+|the human: '.*')\)\$" <<<"$why"; then said="the human cancelled it"
-  else return 1; fi
+  IFS=$'\x1f' read -r why as < <(jq -r "$DROPS_ROW_JQ"'select(drops_row) | [.cancel_why, .cancel_as // ""] | join("\u001f")' <<<"$it")
+  [ -n "$why" ] || return 1
+  if [ -n "$as" ]; then said="cancelled as $as"; else said="the human cancelled it"; fi
   slug=$(jq -r .slug <<<"$it")
   if ! err=$(np "$prof" ptask "$project" "$@" drop "$key" --why "$why" 2>&1); then
     err=$(grep -m1 . <<<"$err"); err=${err#error: }
@@ -523,17 +525,17 @@ cancel_drop() {
 }
 
 # row_newer_item <item json> -- another queue item names this item's row and holds it: still active (a
-# fill starts the row), or ended ok after it (its landing closes the row: land_orphan). The row started is that item's, so an older run settling again (reap reads two
-# days of ended items) must not un-start it or count its own failure twice: on 2026-11-21 one failed
-# item un-started ar-4041 under its rerun three times, and its two "failures" asked about a row whose
-# PR had merged (ar-4678). A queue that cannot be read reads as none, the behaviour before.
+# fill starts the row), ended ok after it (its landing closes the row: land_orphan), or ended at or after it in a cancel that drops the row (drops_row: cancel_drop).
+# The row is that item's, so an older run settling again (reap reads two days of ended items) must not un-start it or count its own failure twice (ar-4678: one failed item un-started ar-4041 under its rerun three times), nor un-start it before the newer cancel can drop it (ar-7930: the row came back to the board).
+# A queue that cannot be read reads as none, the behaviour before.
 row_newer_item() {
   local row fin file since
   IFS=$'\x1f' read -r row fin file < <(jq -r '[.row // "", .finished // "", .file // ""] | join("\u001f")' <<<"$1")
   since=$(date -d "${fin:0:10} -1 day" +%F 2>/dev/null) || since=$(date -d '-2 days' +%F)
   { agent-queue list --json 2>/dev/null; agent-queue list --json --state done --since "$since" 2>/dev/null; } |
     jq -se --arg r "$row" --arg f "$fin" --arg file "$file" \
-      'any(.[]; .row == $r and .file != $file and (.state != "done" or (.status == "ok" and (.finished // "") > $f)))' >/dev/null
+      "$DROPS_ROW_JQ"'any(.[]; .row == $r and .file != $file and (.state != "done" or ((.finished // "") as $n
+        | (.status == "ok" and $n > $f) or (drops_row and $n >= $f))))' >/dev/null
 }
 
 # item_pr_state <slug> <item json> -> PR_STATE_JQ's line for the item's PR; fails when its forge cannot

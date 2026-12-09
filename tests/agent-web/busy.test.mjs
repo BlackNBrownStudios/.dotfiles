@@ -130,10 +130,10 @@ test("Triage: the clicked action spins and every other control of the inbox is l
 });
 
 test("Releases: a flag's flip spins and locks every flip", async () => {
-  const app = `{ app: "a", path: "f", items: [{ name: "X", on: true, value: "true", gates: "", confirm: false }, { name: "Y", on: false, value: "false", gates: "", confirm: false }] }`;
+  const row = (name, on) => `{ app: "a", name: "${name}", on: ${on}, value: "${on}", gates: "", confirm: false }`;
   await midWrite({
-    id: "flip:a/X", lock: "flip:a/Y", setup: `flst.data = { apps: [${app}], links: [] }`, start: `flagsFlip("a/X", "false")`,
-    draw: `flagsFlag(flst.data.apps[0], flst.data.apps[0].items[0]) + flagsFlag(flst.data.apps[0], flst.data.apps[0].items[1])`,
+    id: "flip:a/X", lock: "flip:a/Y", setup: `flst.data = { apps: [{ app: "a", path: "f" }], links: [], tables: { flags: { rows: [${row("X", true)}, ${row("Y", false)}] } } }`, start: `flagsFlip("a/X", "false")`,
+    draw: `flst.data.tables.flags.rows.map(REL_FLAG_CELLS.value).join("")`,
   });
 });
 

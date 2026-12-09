@@ -200,7 +200,7 @@ JQ_EVAL="$JQ_EPOCH"'
   # human, reason, evidence, at, call}. The human label of an ask with options is the option its
   # answer names (answer_picks); a free-text ask keeps its answer unless a session typed it.
   # An ask a standing order answered (`standing_order:`) is the human word itself, not a verdict.
-  | [$asks[] | select((.standing_order // "") == "" and (.judge_rule != "gate" or (.judge_call // "") != ""))
+  | [$asks[] | select((.standing_order // "") == "" and (.kind // "") != "approval" and (.judge_rule != "gate" or (.judge_call // "") != ""))
     | . as $a | ($a.judge | if . == "human" then "defer" elif . == "error" then "error" else "answer" end) as $kind
     | (if $a.judge == "take-recommend" then $a.recommend // "" else ($a.judge | ltrimstr("answer:")) end) as $want
     | ($picks[$a.id] // (if ($a.options // "") != "" or (($a.answer // "") | startswith("in session:")) then null else $a.answer end)) as $human

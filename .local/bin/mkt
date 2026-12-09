@@ -17,6 +17,8 @@
 #   mkt metrics <id> <json>      how a sent item did: {metrics: {name: n}, window: {from, to, final}}
 #                                (the same numbers again write nothing)
 #   mkt costs <costs.csv> [--max-age-days N] [--age-only]   the rows older than N days (183) or not verified (--age-only: by date only); exit 1 when any
+#   mkt doctor [<docs-dir>]      check the marketing lab layout (docs/operations/mkt.md): each product's files,
+#                                pitch and forms citing live claims, the strategy and metrics registries; exit 1 on a problem
 set -uo pipefail
 
 SELF_DIR="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
@@ -41,6 +43,8 @@ DRAFT_CTX_MAX=1500
 ID_RE='^[0-9]{6}-[0-9a-f]{6}$'
 # An answer with a URL and at most this many other words ("posted:", "done, here") is a hand send.
 HAND_WORDS_MAX=2
+# The marketing lab docs: one home per fact, laid out as docs/operations/mkt.md says.
+DOCS="${MKT_DOCS_DIR:-$(dirname "$CHANNELS")}"
 # A costs.csv row is due a re-check once its last_checked is older than this (6 months).
 COSTS_MAX_AGE_DAYS=183
 
@@ -440,6 +444,13 @@ cmd_costs() {
       exit (due > 0) }' "$file"
 }
 
+# The layout rules of docs/operations/mkt.md, "Marketing lab layout", one problem per line.
+cmd_doctor() {
+  local dir="${1:-$DOCS}"
+  [ -d "$dir" ] || { echo "unreadable: marketing docs dir $dir"; exit 2; }
+  python3 -I "$SELF_DIR/../src/mkt/doctor.py" "$dir"
+}
+
 command -v jq >/dev/null || die "jq is required"
 cmd="${1:-}"; shift || true
 case "$cmd" in
@@ -453,6 +464,7 @@ case "$cmd" in
   metrics) cmd_metrics "$@" ;;
   scorecard) cmd_scorecard "$@" ;;
   costs) cmd_costs "$@" ;;
+  doctor) cmd_doctor "$@" ;;
   -h|--help|help) usage 0 ;;
   *) usage ;;
 esac
