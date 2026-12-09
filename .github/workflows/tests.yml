@@ -266,44 +266,6 @@ jobs:
           fi
           { echo 'table<<EOF_TABLE'; [ -z "$table" ] || printf '%s\n' "$table"; echo EOF_TABLE; } >>"$GITHUB_OUTPUT"
           [ -z "$table" ] || printf '%s\n' "$table" >"$RUNNER_TEMP/weights.tsv"
-      # The pick line ("picked N of M" or "full: <why>") and each tier's shard count go on the
-      # run's Summary page. The base is a pull request's first parent. No base (the schedule, a
-      # manual run) runs the full tier. A file the picker misses stays untested on main until the
-      # three-hourly schedule runs every file: that run is the net.
-      # The hosted slots free: the cap less every other run's hosted jobs, queued ones too. A count
-      # that fails (rate limit, stall) never turns the gate red: it puts this run wholly on the pool
-      # with a warning in the run's annotations.
-      - name: Pick the files and size the matrix
-        id: plan
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          base=
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            base=HEAD^1
-          fi
-          [ ! -s "$RUNNER_TEMP/weights.tsv" ] || export SHARD_WEIGHTS=$RUNNER_TEMP/weights.tsv
-          if [ -n "$HOSTED_CAP" ] && [ -z "$SHARD_FORK" ]; then
-            [[ $HOSTED_CAP =~ ^[0-9]+$ ]] || { echo "::error::CI_HOSTED_CAP '$HOSTED_CAP' is not a whole number of jobs"; exit 1; }
-            cap=$((10#$HOSTED_CAP))
-            if busy=$(tests/hosted-busy.sh "$GITHUB_RUN_ID"); then
-              export SHARD_HOSTED_FREE=$((cap > busy ? cap - busy : 0))
-              echo "Hosted: $busy of the cap $cap in other runs, so $SHARD_HOSTED_FREE free" | tee -a "$GITHUB_STEP_SUMMARY"
-            else
-              # The pool is the default and hosted the overflow, so an unread count sends nothing hosted.
-              export SHARD_HOSTED_FREE=0
-              echo "::warning::tests/hosted-busy.sh could not read the hosted load (above), so every shard of this run is on the pool"
-            fi
-          fi
-          { tests/pick.sh unit $base && tests/pick.sh integ $base; } >"$RUNNER_TEMP/picked" 2>"$RUNNER_TEMP/why" &&
-            matrix=$(tests/shard.sh --matrix "$RUNNER_TEMP/picked" $FAST_SHARDS 2>>"$RUNNER_TEMP/why") ||
-            { cat "$RUNNER_TEMP/why"; exit 1; }
-          tee -a "$GITHUB_STEP_SUMMARY" <"$RUNNER_TEMP/why"
-          # Other runs' tests/hosted-busy.sh count these until this run's fast jobs exist.
-          hosted=$(jq '[.[] | select(.runner == "hosted")] | length' <<<"$matrix")
-          echo "::notice title=hosted shards::$hosted"
-          echo "matrix=$matrix" >>"$GITHUB_OUTPUT"
-          { echo 'picked<<EOF_PICKED'; cat "$RUNNER_TEMP/picked"; echo EOF_PICKED; } >>"$GITHUB_OUTPUT"
       # The rust, notes, ui and fail-before jobs take a pod only when they have work (ar-7070). At the
       # 2026-11-30 peak 74 of 143 rust runs and 92 of 143 fail-before runs picked nothing and ended
       # within 45 s, each a pod the shared quota arc-repo-room counted while shards waited for room.
@@ -364,6 +326,50 @@ jobs:
             echo "fail-before=$([ -z "$fix" ] || echo true)"
             echo "fail-before-notes=$([ -z "$fixnotes" ] || echo true)"
             echo "idle=$(jq -cn '$ARGS.positional' --args "${idle[@]}")"; } >>"$GITHUB_OUTPUT"
+      # The pick line ("picked N of M" or "full: <why>") and each tier's shard count go on the
+      # run's Summary page. The base is a pull request's first parent. No base (the schedule, a
+      # manual run) runs the full tier. A file the picker misses stays untested on main until the
+      # three-hourly schedule runs every file: that run is the net.
+      # The hosted slots free: the cap less every other run's hosted jobs, queued ones too. A count
+      # that fails (rate limit, stall) never turns the gate red: it puts this run wholly on the pool
+      # with a warning in the run's annotations.
+      # The count is read after the pick and this is the job's last step, so the "hosted shards"
+      # notice, which other runs read only once this job ends, follows the count by seconds. Why: the
+      # count ran before the pick (about 50 s), then the jobs step; on 2026-12-09 run 48355239007
+      # read 0 busy at 16:56:16, while 48354855326 had planned 39 hosted at 16:55:31 and its job
+      # ended at 16:56:20, so 75 went hosted against the cap of 60 and 29 waited up to 293 s.
+      - name: Pick the files and size the matrix
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          base=
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            base=HEAD^1
+          fi
+          [ ! -s "$RUNNER_TEMP/weights.tsv" ] || export SHARD_WEIGHTS=$RUNNER_TEMP/weights.tsv
+          { tests/pick.sh unit $base && tests/pick.sh integ $base; } >"$RUNNER_TEMP/picked" 2>"$RUNNER_TEMP/why" ||
+            { cat "$RUNNER_TEMP/why"; exit 1; }
+          if [ -n "$HOSTED_CAP" ] && [ -z "$SHARD_FORK" ]; then
+            [[ $HOSTED_CAP =~ ^[0-9]+$ ]] || { echo "::error::CI_HOSTED_CAP '$HOSTED_CAP' is not a whole number of jobs"; exit 1; }
+            cap=$((10#$HOSTED_CAP))
+            if busy=$(tests/hosted-busy.sh "$GITHUB_RUN_ID"); then
+              export SHARD_HOSTED_FREE=$((cap > busy ? cap - busy : 0))
+              echo "Hosted: $busy of the cap $cap in other runs, so $SHARD_HOSTED_FREE free" | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              # The pool is the default and hosted the overflow, so an unread count sends nothing hosted.
+              export SHARD_HOSTED_FREE=0
+              echo "::warning::tests/hosted-busy.sh could not read the hosted load (above), so every shard of this run is on the pool"
+            fi
+          fi
+          matrix=$(tests/shard.sh --matrix "$RUNNER_TEMP/picked" $FAST_SHARDS 2>>"$RUNNER_TEMP/why") ||
+            { cat "$RUNNER_TEMP/why"; exit 1; }
+          tee -a "$GITHUB_STEP_SUMMARY" <"$RUNNER_TEMP/why"
+          # Other runs' tests/hosted-busy.sh count these until this run's fast jobs exist.
+          hosted=$(jq '[.[] | select(.runner == "hosted")] | length' <<<"$matrix")
+          echo "::notice title=hosted shards::$hosted"
+          echo "matrix=$matrix" >>"$GITHUB_OUTPUT"
+          { echo 'picked<<EOF_PICKED'; cat "$RUNNER_TEMP/picked"; echo EOF_PICKED; } >>"$GITHUB_OUTPUT"
 
   # One pod per run holds the registry's copy of the image current, so the jobs behind it only pull.
   # On a tag the registry has (every run but the first after a Dockerfile change or a new ISO week)
