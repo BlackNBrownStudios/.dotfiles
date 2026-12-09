@@ -367,17 +367,28 @@ promote_held() {
   return 0
 }
 
-# row_start_gate <project> <key> -- the last refusals before a row's start (return 1, the why said). An off
+# row_start_gate <project> <key> <row line> -- the last refusals before a row's start (return 1, the why said). An off
 # project's row stays with the human on every path to the queue (off_project): a hand promote, the Board
 # tab's Start and a triage --restart too, since a queue-or-off pass promoted ~300 game rows past
 # #dispatch/off (2026-12-01, ar-7273). Only `start --now` (START_NOW) takes one, logged once the row also
 # passed parent_gate. An epic never gets here: take_epic reads off_project itself.
 row_start_gate() {
-  local off
+  local off feed core
+  local CORE_ROW=$CORE_ROW
   off=$(off_project "$1")
   [ -z "$off" ] || [ -n "${START_NOW:-}" ] || { say "skip $1: $2: $off (only fleet-dispatch start --now takes it)"; return 1; }
   parent_gate "$1" "$2" || return 1
   [ -z "$off" ] || logline "human start past #dispatch/off: $1 $2"
+  # A core project (#dispatch/core) starts its core rows alone, on this path too: its parked rows were refused by the
+  # fill's walk, and a hand promote or the Board tab's Start must not take one past it.
+  if dispatch_off_project "${DISPATCH_CORE_PROJECTS:-}" "$1"; then
+    row_kind_set "$3"
+    # load_extras read the board's verdicts already in a fill's walk; a hand start reads them once, here.
+    [ -n "$CORE_ROW" ] || { feed=$(promote_feed) || { say "skip $1: $2: notes board --json failed, so the core-only check has no board"; return 1; }; CORE_ROW=$(core_row_ids "$feed"); }
+    core=$(core_off_set "$1" "$2" "$KIND")
+    [ -z "$core" ] || [ -n "${START_NOW:-}" ] || { say "skip $1: $2: $core (only fleet-dispatch start --now takes it)"; return 1; }
+    [ -z "$core" ] || logline "human start past #dispatch/core: $1 $2"
+  fi
 }
 
 # promote_refused -- what promote does with a row agent-queue add refused (rc, out), reading promote's locals: the
@@ -486,7 +497,7 @@ promote() {
       say "take $key: taken, but its cleared gates (${gates[*]}) are still on its row"
     return 0
   fi
-  row_start_gate "$project" "$key" || return 1
+  row_start_gate "$project" "$key" "$line" || return 1
   if [ -n "$restart" ]; then
     id=$restart
   else

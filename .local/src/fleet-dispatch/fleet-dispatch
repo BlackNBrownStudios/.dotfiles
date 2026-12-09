@@ -124,8 +124,8 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 set -uo pipefail
 
 # The agentctl conf is the one home of the DISPATCH_* tuning, each key with its value and why, bar the two
-# lists that are a fact about a project: DISPATCH_OFF_PROJECTS, DISPATCH_BACKFILL_PROJECTS and DISPATCH_PROJECT_SHARE are the tags of the
-# project pages (`#dispatch/off`, `#dispatch/backfill`, `#dispatch/share/<percent>`), read with `notes projects --switches`
+# lists that are a fact about a project: DISPATCH_OFF_PROJECTS, DISPATCH_BACKFILL_PROJECTS, DISPATCH_CORE_PROJECTS and DISPATCH_PROJECT_SHARE are the tags of the
+# project pages (`#dispatch/off`, `#dispatch/backfill`, `#dispatch/core`, `#dispatch/share/<percent>`), read with `notes projects --switches`
 # (dispatch_switches). The runner exports it; a run from a shell (headroom, a hand start) reads it here, so both see the limits
 # the timer pass uses. A value already in the environment wins (the runner, tests). The code holds no
 # default for any of DISPATCH_CONF_KEYS: a conf that is missing, did not parse or lost a key exits 78
@@ -422,6 +422,8 @@ PROJECT_MAP_FILE=$DISPATCH_PROJECT_MAP
 # A row with no type, or one the registry lacks, ranks 1, is not cleanup, dispatches
 # and starts /one-shot; with no registry every kind does.
 declare -gA KIND_RANK=() KIND_LABEL=() KIND_ENTRY=() KIND_ON=() KIND_EXIT=() KIND_CLEANUP=()
+# CORE_ROW: core_row_ids' verdict line for each board row (core kind, core epic); load_extras fills it, core_off_set reads it.
+CORE_ROW=""
 KINDS_LOADED=0
 
 # row_kind <text> -> the row's type, from the grammar's one home (`notes row parse`); nothing for a
