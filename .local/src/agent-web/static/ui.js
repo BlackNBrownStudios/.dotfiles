@@ -363,9 +363,9 @@ const tile = (l, v, c, sub, href) => {
 // A tile's colour by tone (hub_core Level's ok, warn, bad, neutral); a count with no verdict is blue.
 const KPI_TONE = { ok: "var(--b-done)", warn: "var(--b-stalled)", bad: "var(--b-needs)", neutral: "var(--c-other)" };
 // A typed figure with no Kpi shape (the Space head's Stat, the Sessions header's Part): its name,
-// value and unit line as a tile, amber when `warn`, else the no-verdict blue; `more` is trusted HTML
+// value and unit line as a tile, amber when `warn`, grey when unread, else the no-verdict blue; `more` is trusted HTML
 // beside the unit line (a part's action button).
-const statTile = (s, more = "") => tile(esc(s.name), esc(s.value), s.warn ? KPI_TONE.warn : "var(--b-working)", esc(s.sub) + more);
+const statTile = (s, more = "") => tile(esc(s.name), esc(s.value), s.warn ? KPI_TONE.warn : s.value === NO_DATA ? KPI_TONE.neutral : "var(--b-working)", esc(s.sub) + more);
 // Card pieces for the tabs whose rows are cards (Queue, Waiting): a title row with chips, one
 // quiet line, then folds for what the human rarely needs. Every argument named html is already
 // escaped; text arguments are escaped here.

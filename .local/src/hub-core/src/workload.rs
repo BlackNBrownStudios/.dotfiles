@@ -433,12 +433,15 @@ pub struct Space {
     /// Jobs finished in 24h, a badge: what got done lives on the Job kinds table it links to.
     pub done: u32,
     pub done_link: Option<Link>,
-    /// The header, other's share (amber at `OTHER_HIGH`), the no-split note and the line of
-    /// column notes as both surfaces say them (`Space::words`).
+    /// The header and other's share (amber at `OTHER_HIGH`) as the hub's one line, built from `stats`
+    /// (`Space::words`), so the web does not get them; and the no-split note and the line of column notes.
+    #[serde(skip)]
     pub head: String,
     /// The head as typed figures: cores, memory, disk, the machines read and other's share.
     pub stats: Vec<Stat>,
+    #[serde(skip)]
     pub other_line: String,
+    #[serde(skip)]
     pub other_warn: bool,
     pub no_split_note: String,
     pub notes: String,
@@ -471,7 +474,7 @@ impl Space {
     fn words(&mut self) {
         let [cores, mem, disk, read] = self.head_stats();
         self.head = format!(
-            "{}, {}, {}, {} {}",
+            "{}, {}, {}, {} {} read",
             cores.words(),
             mem.words(),
             disk.words(),
@@ -519,11 +522,7 @@ impl Space {
             (Some(a), Some(s)) => Stat::new("DISK", pair(a, s, " of "), "free"),
             _ => Stat::unread("DISK"),
         };
-        let read = Stat::new(
-            "SPLIT",
-            format!("{} of {}", self.read, self.of),
-            "machines read",
-        );
+        let read = Stat::new("READ", format!("{} of {}", self.read, self.of), "machines");
         [cores, mem, disk, read]
     }
 }
@@ -960,7 +959,7 @@ mod tests {
                 ("CORES", "4.8 of 48", "busy"),
                 ("MEM", "8.0 of 32G", ""),
                 ("DISK", "no data", ""),
-                ("SPLIT", "2 of 3", "machines read"),
+                ("READ", "2 of 3", "machines"),
             ]
         );
     }

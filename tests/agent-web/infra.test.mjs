@@ -601,12 +601,11 @@ test("the Runners head and the waiting line are hub_core's glance words, drawn a
 // under tables.space.
 const SPACE_KEYS = ["machine", "cores", "free", "runaway", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "other", "mem", "disk"];
 const space = {
-  head: "cores 54 of 236 busy, mem 310 of 640G, disk 3.1 of 9.8T free, 17 of 19 machines read",
   stats: [{ name: "CORES", value: "54 of 236", sub: "busy", warn: false }, { name: "MEM", value: "310 of 640G", sub: "", warn: false },
-    { name: "DISK", value: "3.1 of 9.8T", sub: "free", warn: false }, { name: "SPLIT", value: "17 of 19", sub: "machines read", warn: false },
+    { name: "DISK", value: "3.1 of 9.8T", sub: "free", warn: false }, { name: "READ", value: "17 of 19", sub: "machines", warn: false },
     { name: "OTHER", value: "12%", sub: "of busy", warn: true }],
   no_split_note: "no split: mac-mini (no node inventory there)",
-  other_line: "other 12% of busy", other_warn: true, notes: "agents: run units 6 of 16",
+  notes: "agents: run units 6 of 16",
   done: 759, done_link: "#infra",
   labels: { machine: "machine", cores: "cores", free: "free", c1: "ci", c2: "trader", other: "other", mem: "mem free", disk: "disk free", runaway: "runaway" },
   columns: [{ key: "c1", class: "ci", note: "" }, { key: "c2", class: "trader", note: "" }, { key: "other", class: "other", note: "also holds docker" }],
@@ -633,7 +632,7 @@ test("Space is one shared table, a row per machine, its class columns the served
   assert.match(h, /^<h3 class="sec">Space <span class="n">2<\/span><\/h3>/);
   assert.match(h, /<div class="kb-tiles roomy stats"><div class="kb-tile" style="--c:var\(--b-working\)"><span class="tl">CORES<\/span><span class="tv">54 of 236<\/span><span class="ts1">busy<\/span><\/div>/);
   assert.match(h, /<span class="tl">DISK<\/span><span class="tv">3\.1 of 9\.8T<\/span><span class="ts1">free<\/span>/);
-  assert.match(h, /<span class="tl">SPLIT<\/span><span class="tv">17 of 19<\/span><span class="ts1">machines read<\/span>/);
+  assert.match(h, /<span class="tl">READ<\/span><span class="tv">17 of 19<\/span><span class="ts1">machines<\/span>/);
   assert.match(h, /--c:var\(--b-stalled\)"><span class="tl">OTHER<\/span><span class="tv">12%<\/span>/, "other's share is amber past its bound");
   assert.doesNotMatch(h, /disk 3\.1 of 9\.8T free, 17/, "no run-on head line");
   assert.match(h, /<div class="muted">done <a class="tl" href="#infra">24h 759<\/a><\/div>/);
@@ -660,9 +659,9 @@ test("Space's other share is a plain tile under its bound and says no data befor
   assert.match(spaceOf(calm, spaceRows), /--c:var\(--b-working\)"><span class="tl">OTHER<\/span>/);
   assert.match(run("spaceSection(null)"), /Space <span class="n">no data<\/span>[\s\S]*<div class="empty">no data<\/div>/);
   const unread = (name) => ({ name, value: "no data", sub: "", warn: false });
-  const bare = spaceOf({ ...space, labels: {}, columns: [], other_line: "", notes: "", stats: [unread("CORES"), unread("MEM"), unread("DISK"), { name: "SPLIT", value: "0 of 0", sub: "machines read", warn: false }], done: 0 }, []);
+  const bare = spaceOf({ ...space, labels: {}, columns: [], notes: "", stats: [unread("CORES"), unread("MEM"), unread("DISK"), { name: "READ", value: "0 of 0", sub: "machines", warn: false }], done: 0 }, []);
   assert.match(bare, /<span class="tl">CORES<\/span><span class="tv">no data<\/span>/);
-  assert.match(bare, /<span class="tv">0 of 0<\/span><span class="ts1">machines read<\/span>/);
+  assert.match(bare, /<span class="tv">0 of 0<\/span><span class="ts1">machines<\/span>/);
   assert.match(bare, /No machine reports its cores\./);
   assert.doesNotMatch(bare, /<table/);
   assert.doesNotMatch(bare, /24h|of busy/, "no jobs done, no badge; no share read, no other");
