@@ -73,10 +73,12 @@ allowance_text() {
 # first one is back on pace, at this burn and with every session stopped.
 fleet_line() {
     local j now="${CLAUDE_ACCT_NOW:-$(date +%s)}"
+    # bounded: a number, flag or timestamp
     j=$(jq -sc --argjson now "$now" "$FLEET_JQ"' fleet($now)
         | {live, working, working_cost, rate, burn: (.burn // 0), keeps: (.keeps // 0), spare, runs_out, unread,
            burn_at: ([.rows[] | select(.on_pace_burn != null) | {name, t: .on_pace_burn}] | min_by(.t)),
            idle_at: ([.rows[] | select(.on_pace_idle != null) | {name, t: .on_pace_idle}] | min_by(.t))}' <<< "$1") || return 0
+    # bounded: a number, flag or timestamp
     jq -r --argjson now "$now" --arg allow "$(allowance_text)" '
         def at: if .t <= $now then "\(.name) now" else "\(.name) \(.t | strflocaltime("%a %H:%M"))" end;
         "fleet: \(.live) live (\(.working) working"
@@ -115,6 +117,7 @@ cmd_textfile() {
         (( lease == 0 )) || { echo "claude-acct: textfile skipped, fleet-lease cannot tell who holds the lease (exit $lease)" >&2; return 0; }
     fi
     tmp=$(mktemp "$dir/.claude_acct.prom.XXXXXX") || return 1
+    # bounded: a number, flag or timestamp
     if all_json | jq -rs --argjson now "${CLAUDE_ACCT_NOW:-$(date +%s)}" "$FLEET_JQ"'
         # the Anthropic account rides every series as email, so usage history follows the account and
         # not the folder name; a row with no known email (non-Claude kinds, a logged-out dir) has none
@@ -218,15 +221,16 @@ print(json.dumps({"aliases": r.get("model_group_alias") or {}, "fallbacks": fb})
     done | jq -s .)
     mkdir -p "$(dirname "$out")" || return 1
     tmp=$(mktemp "$(dirname "$out")/.gateway.json.XXXXXX") || return 1
-    if jq -n --argjson teams "$teams" --argjson keys "$keys" --argjson srcs "$srcs" --argjson routing "$routing" \
+    # bounded: harness names, one per harness; gateway aliases and fallbacks from one config; a number, flag or timestamp
+    if jq -n --slurpfile teams <(printf '%s\n' "$teams") --slurpfile keys <(printf '%s\n' "$keys") --argjson srcs "$srcs" --argjson routing "$routing" \
         --arg url "$(jq -r .gateway.url "$HARNESSES")" --arg conf "$conf" --argjson at "${CLAUDE_ACCT_NOW:-$(date +%s)}" '
         def budget: {spend, max_budget, blocked: (.blocked // false), budget_duration, budget_reset_at};
-        ($teams | if type == "array" then . else (.teams // .data // []) end) as $t
+        ($teams[0] | if type == "array" then . else (.teams // .data // []) end) as $t
         | ($t | map({(.team_id): .team_alias}) | add // {}) as $alias
         | {at: $at, url: $url, config: (if $conf == "" then null else $conf end),
            teams: [$t[] | {alias: .team_alias, id: .team_id} + budget
                    + {priority: .metadata.priority, note: .metadata.note}],
-           keys: [($keys.keys // [])[] | select(type == "object") | {alias: .key_alias, team: $alias[.team_id // ""]} + budget
+           keys: [($keys[0].keys // [])[] | select(type == "object") | {alias: .key_alias, team: $alias[.team_id // ""]} + budget
                   + {models: (.models // []), consumer: .metadata.consumer, priority: .metadata.priority, note: .metadata.note}],
            sources: $srcs, aliases: $routing.aliases, fallbacks: $routing.fallbacks}' > "$tmp"; then
         mv "$tmp" "$out"
@@ -273,6 +277,7 @@ room_source() {
     rpd=$(jq -r '.rpd // empty' <<< "$row")
     if [[ -n "$model" && -n "$rpd" && "$kind" == litellm-* ]] && jq -e .room.ok <<< "$row" >/dev/null &&
         n=$(route_rpd "$model" "$rpd") && [[ -n "$n" ]]; then
+        # bounded: a number, flag or timestamp
         row=$(jq -c --argjson n "$n" --arg m "$model" '.rpd_used = $n | if $n >= .rpd then .room += {ok: false, reason: "route_rpd",
             reasons: ((.room.reasons // []) + ["route_rpd"]),
             why: "\($n) requests on \($m) since 00:00 UTC, at its rpd of \(.rpd); it takes starts again after midnight UTC"} else . end' <<< "$row")
@@ -314,6 +319,7 @@ cmd_room() {
     # ranks behind every paced one, so naming the closest alone hid why a mostly unused week was
     # refused. Only a committed one carries the week clock, which is what refuses it. \x1f, not a
     # tab: read collapses a run of tabs, so an empty field would shift the rest.
+    # bounded: a number, flag or timestamp
     IFS=$'\x1f' read -r pick pdir pline unread closest cwhy within < <(jq -r --argjson now "${CLAUDE_ACCT_NOW:-$(date +%s)}" '
         def at: if . - $now > 518400 then strflocaltime("%m-%d %H:%M") else strflocaltime("%a %H:%M") end;
         def tail: if .run_out != null then ", runs out \(.run_out | at) at this rate"
@@ -338,6 +344,7 @@ cmd_room() {
         why="no account has room; $closest is the closest, $cwhy$within"
     fi
     if (( json )); then
+        # bounded: a number, flag or timestamp
         jq --arg p "$pick" --arg w "$why" --argjson now "${CLAUDE_ACCT_NOW:-$(date +%s)}" "$FLEET_JQ"'{pick: (if $p == "" then null else $p end), why: (if $w == "" then null else $w end),
             accounts: [.[] | select(.kind == "claude") | {name, dir, state, rank, live, week_used, week_gone, five_hour, room}],
             sources: [.[] | select(.kind != "claude") | {name, kind, state, rank, live, max_live, max_live_basis, alert, week_used, week_gone, room}],
@@ -406,6 +413,7 @@ cmd_check() {
             # room either way.
             alert_ready || return 2
             local now="${CLAUDE_ACCT_NOW:-$(date +%s)}"
+            # bounded: a number, flag or timestamp
             rows=$(all_json nospend | jq -sc --argjson now "$now" "$FLEET_JQ"' (fleet($now) | .runs_out) as $out
                 | {pool: $out, rows: [.[] | {name, unread: (.state == "unread" and .kind != "claude"),
                     over: (if .alert and .kind != "claude" then [(.room.reasons // [])[] | select(. == "pace" or . == "reserve" or . == "capped")] else [] end)}]}')
@@ -426,6 +434,7 @@ cmd_check() {
             hours=$(settings_get pace.UNDERUSE_HOURS); gap=$(settings_get pace.UNDERUSE_GAP_PCT)
             [[ -n "$hours" && -n "$gap" ]] || return 2
             shift
+            # bounded: a number, flag or timestamp
             rows=$(all_json nospend | jq -s --argjson now "$now" --argjson hours "$hours" --argjson gap "$gap" --args '
                 ($ARGS.positional) as $want
                 | [.[] | select(.kind != "claude" and .paced and (($want == []) or (.name as $n | $want | index($n))))] as $rs

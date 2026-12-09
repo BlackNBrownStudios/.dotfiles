@@ -306,7 +306,7 @@ KEPT_JQ="$(grep -v '^#' "$SHEPHERD_BIN/../lib/kept.jq")" || exit 1
 # TAKEOVER_JQ (after the two above): takeover_row -> true for a STALLED row whose nudge survived and that
 # is not the human's (kept, plan mode, an open ask) and not already on the close path above, on this
 # machine or a fleet worker (takeover_sample reaches a worker's over ssh: a worker's row left out sat
-# STALLED for days holding one of its fleet_max_live, ar-4973). A blind row (a source its facts read failed this pass,
+# STALLED for days holding one of its session slots, ar-4973). A blind row (a source its facts read failed this pass,
 # fleet-states.md) reads STALLED on missing facts, so it is nudged and taken over by no pass (ar-8381). takeover_sample reads it.
 TAKEOVER_JQ="$KEPT_JQ"'def takeover_row:
   .bucket == "STALLED" and sighted and .nudged and (kept | not)

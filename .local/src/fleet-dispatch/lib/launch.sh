@@ -127,6 +127,26 @@ claude_effort() {
   esac
 }
 
+# compact_arm <slug> -- set cmd_start's carm, the item's arm of the compaction A/B (plan
+# pasted-content-id-515a-efficiency-tidy-seal P3, ar-8580): DISPATCH_COMPACT_WINDOW for the items whose slug
+# cksum is odd, `control` for the rest, empty when the knob is 0 (the A/B is off). A window under 100000,
+# which claude ignores, is said and runs no arm. Only a fleet-dispatch start passes here, so the human's own
+# and `cl` sessions keep the autoCompactWindow setting. Why: compacting earlier lowers the context every
+# request re-reads; the arm goes on the item (compact_window) so cost and redo can be split by it.
+compact_arm() {
+  carm=''
+  if [[ "$DISPATCH_COMPACT_WINDOW" =~ ^[0-9]+$ ]]; then
+    (( 10#$DISPATCH_COMPACT_WINDOW != 0 )) || return 0
+    (( 10#$DISPATCH_COMPACT_WINDOW >= 100000 )) && { carm=$DISPATCH_COMPACT_WINDOW; carm=$((10#$carm)); }
+  fi
+  [ -n "$carm" ] || { say "start: DISPATCH_COMPACT_WINDOW=$DISPATCH_COMPACT_WINDOW is neither 0 nor a window of at least 100000 tokens, so $1 runs in no compaction arm"; return 0; }
+  (( $(printf '%s' "$1" | cksum | cut -d' ' -f1) % 2 )) || carm=control
+}
+
+# compact_env <arm> -> the launch-line assignment of a treated arm, nothing for control or none. claude reads
+# CLAUDE_CODE_AUTO_COMPACT_WINDOW ahead of the autoCompactWindow setting, and its subagents run in its process.
+compact_env() { [[ "${1:-}" =~ ^[0-9]+$ ]] && printf 'CLAUDE_CODE_AUTO_COMPACT_WINDOW=%s ' "$1"; return 0; }
+
 # claude_pin <item json> -> the model a claude item names before any start ran it (a canary lane's,
 # fleet-triage canary queue --model): a pin like --model, so the lane is the model it says. A model a
 # start recorded (the item has sessions) is not one, so a requeued item is picked afresh.
@@ -199,6 +219,7 @@ start_ready() {
 
 # harness_spends_gateway <harness> -- rc 0 when its runs go through the LiteLLM gateway.
 harness_spends_gateway() {
+  # bounded: the gateway launcher names, a handful
   jq -ne --arg h "$1" --slurpfile map "$HARNESSES" --argjson gl "$GATEWAY_LAUNCHERS" "{agent: \$h} | $SPENDS_GATEWAY_JQ" >/dev/null 2>&1
 }
 
@@ -587,6 +608,7 @@ route() {
   # trains: that is where its cap and review hand-off are applied (sandbox_item_why, gateway_launch). A
   # pair the verdict promoted for the class is no trainee there: it stays at its own fit and runs direct.
   if [ "$pinned" = 0 ] && trainee_why "$it" >/dev/null &&
+    # bounded: the trainee lane config, a few KB; an epoch second or a count; a number or flag with a null or zero default
     trn=$(jq -c --argjson t "$TRAINEE_CONF" --slurpfile H "$HARNESSES" --argjson n "$(cksum <<<"$(jq -r .slug <<<"$it")" | cut -d' ' -f1)" \
       --argjson v "${verdict:-null}" '. as $c | (($v // {}).direct // []) as $p
         | [$t.candidates[] | select(($H[0].harnesses[.harness].sandbox // "") != "" and ("\(.harness):\(.model)" as $k | $p | index($k) | not))]
@@ -632,8 +654,8 @@ route() {
     elif pwhy=$(source_held_why "$h" "$m" "$src"); then why+=("$h: $pwhy")
     else ROUTE_HARNESS=$h ROUTE_MODEL=$m; return 0
     fi
-  done < <(jq -r --argjson c "$cands" --arg d "${ACCT_DIR:-}" --slurpfile map "$HARNESSES" '. as $r | ($map[0].harnesses // {}) as $hs
-      | $c | map(.rank = (if .harness == "claude" then ([$r.accounts[]? | select(.dir == $d) | .rank] | first)
+  done < <(jq -r --slurpfile c <(printf '%s\n' "$cands") --arg d "${ACCT_DIR:-}" --slurpfile map "$HARNESSES" '. as $r | ($map[0].harnesses // {}) as $hs
+      | $c[0] | map(.rank = (if .harness == "claude" then ([$r.accounts[]? | select(.dir == $d) | .rank] | first)
           else ($hs[.harness].source // "") as $s | ([$r.sources[]? | select(.name == $s) | .rank] | first) end // 1e9))
       | sort_by(.fit, .rank)[] | "\(.harness) \(.model)"' <<<"$ACCT_ROWS" 2>/dev/null ||
     # No readable map: claude is the one harness a start could launch.

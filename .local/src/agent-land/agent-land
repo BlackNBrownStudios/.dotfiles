@@ -3,7 +3,7 @@
 #
 #   agent-land <pr> [--repo <owner>/<repo>] [--item <slug>] [--supersedes <n>] [--plan <file> --phase "<text>"] [--partial] [--merge-commit] [--admin] [--outage] [--ran-checks] [--verdict pass|fail --note "<text>"] [--dry-run]
 #
-# Repo: --repo, else the item's own pr:<owner>/<repo>#<pr>, else gh's default for this checkout. The PR must be in this checkout's origin repo (git, the merge proof and autopull read it); a MERGED PR, which skips head, must be the item's: "Item: <slug>" in its body, its head commit in this HEAD, or recorded on the item.
+# Repo: --repo, else the item's own pr:<owner>/<repo>#<pr>, else gh's default for this checkout. The PR must be in this checkout's origin repo (git, the merge proof and autopull read it); outside any checkout, with the repo known, agent-land clones it (GitHub only: land_clone, blobless and sparse to the AGENT_LAND_CONE dirs, one per PR under AGENT_LAND_CLONES, default ~/.cache/agent-land/clones; removed once landed, and any older than 7 days swept; the pin gate fills a submodule there on demand, since a fetch reads the superproject only) and enters the PR's branch; a MERGED PR, which skips head, must be the item's: "Item: <slug>" in its body, its head commit in this HEAD, or recorded on the item.
 # --supersedes <n>: #<n>, same repo, is the item's own PR, closed unmerged because the merged <pr> another session made replaced it (supersedes_mine); the item drops #<n> and records <pr>.
 # Item: --item, else $AGENT_QUEUE_ITEM, else the one this session added or claimed (`agent-queue mine`). No item, no landing: `agent-queue add --running` first. A session-taken item takes only a PR in its project's repo that it records or names on an "Item: <slug>" line (own_item).
 # --dry-run prints the commands and runs none. No reap: wind-down releases the worktree.
@@ -294,10 +294,17 @@ if [ "${#admin[@]}" -gt 0 ]; then
     die "$aflag is the human's: queue item $item${aorigin:+ is origin $aorigin}, caller kind $(caller_kind); only a session the human opened may skip a review, so nothing merged. A PR waiting on a required review waits for the human: agent-ask post, then stop"
 fi
 # Every real step reads this checkout (head, forge remote, merge proof); --repo only redirects gh, so a real step outside a checkout fails at proof.
+# Outside one, with the repo known, land_clone makes the checkout (a worker with no clone of the PR's repo); with none known it refuses.
 # A dry run reads no PR and stays the way to preview from anywhere.
+clone_dir=''
 if [ "$dry" -eq 0 ]; then
-  git_err=$(git rev-parse --show-toplevel 2>&1 >/dev/null) ||
-    die "$PWD is not a usable git checkout ($(lastline "$git_err")): agent-land reads the checkout for the head, the forge remote and the merge proof, and --repo only picks the repo gh reads. Run it from a checkout of ${repo:-the PR repo}"
+  git_err=$(git rev-parse --show-toplevel 2>&1 >/dev/null) || {
+    why="$PWD is not a usable git checkout ($(lastline "$git_err")): agent-land reads the checkout for the head, the forge remote and the merge proof"
+    [ -n "$repo" ] || die "$why, and --repo only picks the repo gh reads. Run it from a checkout of the PR repo"
+    # A relative --plan is read from here: make it absolute before land_clone enters its clone.
+    [ -z "$plan" ] || plan=$(realpath -m -- "$plan")
+    land_clone "$repo" "$pr" "$why"
+  }
 fi
 [ "$returned" -eq 0 ] || reopen_returned
 
@@ -316,6 +323,7 @@ fj_repo=${fj#*/}
   die "#$pr is in $repo ($repo_from), but this checkout's Forgejo repo is $fj_repo: run from a checkout of $repo"
 # On GitHub every git call below goes over HTTPS with gh's token (github_over_https), as wt's do (host_creds): a dispatched session has no ssh-agent key. A Forgejo remote is left as it is.
 [ -n "$fj" ] || github_over_https
+fetch_no_recurse
 # The token is read once, in this shell, so every $(...) below inherits it. A dry run calls nothing.
 [ -z "$fj" ] || [ "$dry" -eq 1 ] || so_forgejo_auth "$fj" || die "$SO_FORGEJO_ERR"
 
@@ -374,12 +382,14 @@ if [ "$dry" -eq 1 ]; then
   # The real run's one-PR-per-repo gate, on the repo --repo, the Forgejo remote or origin names,
   # since a dry run reads no PR URL; with none of them it cannot tell the PR's repo and skips it.
   # An item with no PR yet has nothing to gate, so its dry run reads no remote. A subshell, so
-  # pr_ref stays empty for the steps below, as the real run's is before pr_view.
+  # pr_ref stays empty for the steps below, as the real run's is before pr_view. canon_item_refs
+  # first, as the real run does: a ref under a moved repo's old name is this repo, so a ref naming
+  # another repo costs one gh repo view (30 s at most), and its notice line prints as it would (ar-8457).
   it_pr=$(jq -r '.pr // ""' <<<"$it")
   if [ -n "$it_pr" ] || [ "$(jq -r .state <<<"$it")" = done ]; then
     dry_repo=${repo:-${fj:+$fj_repo}}
     [ -n "$dry_repo" ] || dry_repo=$(origin_repo .) || dry_repo=''
-    [ -z "$dry_repo" ] || (pr_ref="$dry_repo#$pr"; item_pr_gate >/dev/null) || exit $?
+    [ -z "$dry_repo" ] || (pr_ref="$dry_repo#$pr"; canon_item_refs; item_pr_gate >/dev/null) || exit $?
   fi
   [ -z "$fj" ] || echo "forge: Forgejo $fj on remote $remote: each gh pr call below is that API (pulls/$pr, PATCH for the body, commits/<head>/statuses (paged) for the checks, POST pulls/$pr/merge {Do, head_commit_id}, pulls/$pr/files), and each git step reads $remote, not origin"
   echo "item-line: gh pr view $pr${repo:+ -R $repo} --json body, then gh pr edit $pr --body-file -  (unless it has \"Item: $item\")"
@@ -430,6 +440,7 @@ read -r state base url head_oid cross head_ref <<<"$info"
 pr_ref=$(sed -E 's#^https?://[^/]+/([^/]+/[^/]+)/pulls?/([0-9]+).*#\1\#\2#' <<<"$url")
 [[ "$pr_ref" =~ ^[^/]+/[^/#]+#[0-9]+$ ]] || pr_ref="$pr"
 done_as=''
+canon_item_refs
 it_pr=$(jq -r '.pr // ""' <<<"$it")
 own_repo
 [ -z "$sup" ] || supersedes_mine
@@ -540,6 +551,7 @@ case "$done_as" in
   # closing_pr owns a failed board step even when it is the second PR in the list.
   it=$(land_item_json) || exit 1
   [ -z "$sup_ref" ] || it=$(drop_sup <<<"$it")
+  canon_item_refs
   read -ra refs <<<"$(jq -r '.pr // ""' <<<"$it")"
   read -ra oids <<<"$(jq -r '.merged // ""' <<<"$it")"
   found=0
@@ -578,6 +590,7 @@ more)
     echo "item: could not record this session on $item: $(lastline "$out")" >&2
   fi
   it=$(land_item_json) || exit 1
+  canon_item_refs
   landed_by
   out=$(aq_retry set "$item" "pr=$(jq -r .pr <<<"$it") $pr_ref" "merged=$(jq -r '.merged // ""' <<<"$it") $merged" "${lb[@]}" 2>&1) ||
     fail item "$(lastline "$out")"
@@ -652,4 +665,5 @@ if [ "$partial" -eq 0 ] && [ "$done_as" != more ] && [ "$done_as" != again ]; th
   [ -z "$taken" ] || close_rows $taken
 fi
 
+land_clone_reap
 echo "landed #$pr"
