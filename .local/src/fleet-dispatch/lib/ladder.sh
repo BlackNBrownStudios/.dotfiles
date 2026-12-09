@@ -274,21 +274,25 @@ cmd_run_log() {
 # an item closed before a harness had one (Claude's before ar-5427) holds the cause its run left. A record that
 # is gone (a Claude transcript on another machine, for an item that recorded no host:), or that says nothing,
 # leaves the item as it is. An item of a run type fleet-bench judges is left out: its
-# failure is the oracle's verdict. Prints one line per item it wrote and the count.
+# failure is the oracle's verdict. So is one whose slug a later item took again: `agent-queue set` writes a slug's
+# newest item, so its end would land on that later run (2026-12-08: 7 ok runs took a reused slug's stopped). Prints
+# one line per item it wrote, the count, and how many reused slugs it left.
 cmd_backfill_end() {
-  local days=${1:-30} it slug why mode n=0
+  local days=${1:-30} it slug why mode n=0 reused=0
   [[ "$days" =~ ^[0-9]+$ ]] || { say "backfill-end: days is a number, not $days"; return 2; }
   run_types_ok || return 1   # once here, so the readers in the loop's subshells inherit the check
   while IFS= read -r it; do
     slug=$(jq -r .slug <<<"$it")
     mode=$(run_type_item_mode "$it") || return
     [ -z "$mode" ] || ! run_type_bench_scored "$mode" || continue
+    [ "$(agent-queue show "$slug" --json 2>/dev/null | jq -r '.file // ""')" = "$(jq -r '.file // ""' <<<"$it")" ] || { reused=$((reused + 1)); continue; }
     why=$(item_end "$it") || true
     [ -n "$why" ] || continue
     agent-queue set "$slug" "end_reason=$why" >/dev/null || continue
     echo "$slug end_reason=$why"; n=$((n + 1))
   done < <(agent-queue list --json --state done --since "${days}d" | jq -c 'select(.status == "failed" and ((.end_reason // "") == ""))')
   echo "backfill-end: $n item(s) of the last ${days}d given an end_reason"
+  [ "$reused" -eq 0 ] || echo "backfill-end: $reused item(s) left as they are: a later item took the slug, and agent-queue set writes that one"
 }
 
 # rollup_causes <since> <stamps json> -> the trainee rejects in LANE_RUNS since <since>. A reject is a lane
