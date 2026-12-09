@@ -107,7 +107,15 @@ fn op_admission_log(c: &Call) -> Result<i32, String> {
         ("title", v(c, "--title")),
         ("why", v(c, "--why")),
     ];
-    let old = std::fs::read_to_string(log).unwrap_or_default();
+    let old = match std::fs::read_to_string(log) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => {
+            // An unread log is left as it is: rewriting it would drop its window.
+            eprintln!("agent-queue: {}: {e}", log.display());
+            return Ok(EX_NO);
+        }
+    };
     let body = admit::log_rewrite(&old, &admit::since(d, now), &line);
     if let Some(dir) = log.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;

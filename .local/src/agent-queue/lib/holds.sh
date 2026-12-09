@@ -223,8 +223,10 @@ dispatch_held() { gate_store dispatch-held "$1"; }
 
 # admit_run [hold_run] <op> <arg>... -- an admission op; one that reads the hold world (land-step) is named after hold_run.
 # Exit 0 is done and 1 the op's own no, each returned; AQ_EX_HELD and AQ_EX_GATED end the add with that exit; any
-# other exit is a refusal the op printed (`agent-queue: <why>`), which stops the whole command as `die` did. Each
-# wrapper below returns in bash first when its op has nothing to decide, so a plain add starts no op.
+# other exit is a refusal the op printed (`agent-queue: <why>`), which stops the whole command as `die` did, from
+# inside a $(...) too (store_rc). A held or gated exit ends only a subshell, so an op that can answer one is
+# never called inside $(...). Each wrapper below returns in bash first when its op has nothing to decide, so a
+# plain add starts no op.
 admit_run() {
   local rc=0 run=aq_store
   [ "$1" != hold_run ] || { run=hold_run; shift; }
@@ -233,7 +235,7 @@ admit_run() {
     0 | 1) return "$rc" ;;
     "$AQ_EX_HELD" | "$AQ_EX_GATED") exit "$rc" ;;
   esac
-  exit 1
+  store_rc "$rc"
 }
 
 # held_days_setting -> the days the admission log and its counts keep, as set: AGENT_QUEUE_HELD_DAYS (a test's),

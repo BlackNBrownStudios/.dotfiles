@@ -21,7 +21,9 @@ pub fn held_days(raw: &str) -> Result<i64, String> {
     if raw.is_empty() {
         return Err(String::new());
     }
-    match super::cli::whole(raw).and_then(|d| i64::try_from(d).ok()) {
+    // A window whose seconds overflow is no window: since() could not subtract it.
+    let secs = |d: &i64| d.checked_mul(86_400).is_some();
+    match super::cli::whole(raw).and_then(|d| i64::try_from(d).ok()).filter(secs) {
         Some(d) if !raw.starts_with('0') => Ok(d),
         _ => Err(format!("agent-queue: the held-days window '{raw}' is not a whole number above 0 (AGENT_QUEUE_HELD_DAYS, else settings get queue.AQ_HELD_DAYS)")),
     }
@@ -29,7 +31,7 @@ pub fn held_days(raw: &str) -> Result<i64, String> {
 
 /// The UTC start of the window the log and its counts keep: `days` before `now`.
 pub fn since(days: i64, now: i64) -> String {
-    clock::utc_z(now - days * 86_400)
+    clock::utc_z(now.saturating_sub(days * 86_400))
 }
 
 /// Each log line that parses, with its record.
@@ -499,6 +501,10 @@ mod tests {
     #[test]
     fn the_held_days_window_is_a_whole_number_above_zero() {
         assert_eq!(held_days("7"), Ok(7));
+        assert!(
+            held_days("99999999999999999").is_err(),
+            "its seconds overflow"
+        );
         assert_eq!(held_days("30"), Ok(30));
         assert_eq!(held_days(""), Err(String::new()), "unset says nothing");
         for bad in ["0", "07", "-1", "7d", " 7"] {
