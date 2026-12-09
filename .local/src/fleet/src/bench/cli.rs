@@ -419,10 +419,11 @@ fn wants_cmd(c: &Call) -> Result<(), Fail> {
     if c.op == "oldest-requested" {
         flags_only(c, &["--now"])?;
         let t = whole::<i64>(c, "--now")?;
-        let mut text = String::new();
+        let mut bytes = Vec::new();
         std::io::stdin()
-            .read_to_string(&mut text)
+            .read_to_end(&mut bytes)
             .map_err(|e| Fail::Read(format!("stdin: {e}")))?;
+        let text = String::from_utf8_lossy(&bytes);
         let feeds: Vec<json::Value> = json::stream(&text)
             .map(|r| {
                 r.map(|(v, _)| v)

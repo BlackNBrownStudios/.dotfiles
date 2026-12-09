@@ -23,15 +23,15 @@ lead_time_json() {
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads lead_time_json "$@"; return; }
   local t=$1 d n=0 q
   d=$(mktemp -d "$BENCH_READ_CACHE/lead.XXXXXX") && mkdir "$d/released" || return 1
-  # a failed read leaves what it printed: the op reads a snapshot that did not read as an error
-  bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$((t - BENCH_LEAD_DAYS * 86400))" +%F)" > "$d/items" 2>/dev/null || :
+  # a queue that does not read is a failure, not an empty queue (an empty one would read as no lead time to report)
+  bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$((t - BENCH_LEAD_DAYS * 86400))" +%F)" > "$d/items" 2>/dev/null || return 1
   # hub exits 1 on any fault, a channel not probed included, so its exit says nothing here: a read
   # with no rows and an error is a snapshot that did not read (the op says so).
   bench_read $BENCH_RELEASES_CMD > "$d/graph" 2>/dev/null || :
   bench_store lead-queries --items "$d/items" --graph "$d/graph" > "$d/queries" 2>/dev/null || return 1
   while read -ra q; do
     n=$((n + 1))
-    $BENCH_RELEASED_CMD "${q[@]}" > "$d/released/$(printf %04d "$n")" 2>/dev/null || :
+    $BENCH_RELEASED_CMD "${q[@]}" > "$d/released/$(printf %04d "$n")" 2>/dev/null </dev/null || :
   done < "$d/queries"
   bench_store lead-time-json --now "$t" --days "$CHAIN_DAYS" --items "$d/items" --graph "$d/graph" --released-dir "$d/released" 2>/dev/null
 }
@@ -39,8 +39,9 @@ lead_time_json() {
 # lead_untrusted <key=value lines> -> one "<kpi> <value> (min <bound>)" line per BENCH_LEAD_TRUST
 # KPI that is unread, has no min in kpi-thresholds, or sits under it; nothing when all hold, and
 # request_to_live_h reads its value only then (a lead time over a ledger that misses half the
-# merges is not one). A share over nothing (`-`, an empty window) holds: it misses no merge.
-lead_untrusted() { bench_store lead-untrusted --kv <(printf '%s\n' "$1") --bars <(kpi_lines) --trust "$BENCH_LEAD_TRUST"; }
+# merges is not one). A share over nothing (`-`, an empty window) holds: it misses no merge. When the
+# op itself fails the gate is unread, so one "lead-trust unread" line holds the lead time at ? too.
+lead_untrusted() { bench_store lead-untrusted --kv <(printf '%s\n' "$1") --bars <(kpi_lines) --trust "$BENCH_LEAD_TRUST" || echo "lead-trust unread"; }
 
 # oldest_requested <now> -> the oldest open #requested agent row as {project, id, since, h}, the row
 # behind requested_unstarted_h; nothing when there is none or the board does not read

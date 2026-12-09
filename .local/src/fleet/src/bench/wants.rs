@@ -95,10 +95,8 @@ pub fn stats(text: &str, w: &Window) -> Result<Value, String> {
     for group in sorted.chunk_by(|a, b| cmp(&a.from, &b.from) == Ordering::Equal) {
         let (n, un) = count(group);
         let k = entry_key(&group[0].from)?;
-        match by_project.iter_mut().find(|(x, _)| *x == k) {
-            Some(slot) => slot.1 = entry(n, un),
-            None => by_project.push((k, entry(n, un))),
-        }
+        // the groups differ and entry_key takes only strings, so no key repeats
+        by_project.push((k, entry(n, un)));
     }
     let (total, unstamped) = count(&sorted);
     Ok(Value::Obj(vec![
