@@ -309,13 +309,10 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         _ if sample_op(c)? => {}
         _ if prom_op(c)? => {}
         op if op.starts_with("review-") => review_op(c)?,
-        "flow" => flow_cmd(c)?,
-        "vs" => vs_cmd(c)?,
-        "forecast-scores" => scores_cmd(c)?,
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "startup" => return startup_op(c),
         "churn" => return churn_op(c),
-        _ if queue_requests_op(c)? => {}
+        _ if queue_requests_op(c)? || flow_op(c)? => {}
         _ => return routes_op(c).map(|()| 0),
     }
     Ok(0)
@@ -982,6 +979,17 @@ fn render(c: &Call, v: &json::Value, text: fn(&json::Value) -> String) -> Result
         Some(_) => text(v),
         None => v.to_json() + "\n",
     })
+}
+
+/// The flow ops (flow.rs); false for an op that is none of them.
+fn flow_op(c: &Call) -> Result<bool, Fail> {
+    match c.op.as_str() {
+        "flow" => flow_cmd(c)?,
+        "vs" => vs_cmd(c)?,
+        "forecast-scores" => scores_cmd(c)?,
+        _ => return Ok(false),
+    }
+    Ok(true)
 }
 
 /// flow: what came in and went out between --from and --to over the samples in --rows.
