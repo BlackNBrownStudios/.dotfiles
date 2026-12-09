@@ -656,8 +656,9 @@ pub fn log(
 /// `notes log --trace`: one line's whole path, capture to merge. The seeds are the events whose
 /// words hold `words` (any case) or whose row id is `words`; the trace is every event of the
 /// rows they were filed as or joined, and of the queue items those rows became, oldest first.
-/// It reads the week this record keeps plus the other hosts' ledger events of that week, so a
-/// line triaged on another machine shows its verdict here: a dropped `epic: new` proposal read
+/// It reads this whole record plus the other hosts' ledger events of the days their ledger keeps
+/// ([`crate::gate::LEDGER_KEEP_DAYS`], a day past this record's week), so a line triaged on
+/// another machine shows its verdict here: a dropped `epic: new` proposal read
 /// `pending` forever on every machine but the triager's (ar-8474).
 pub fn trace(p: &Profile, words: &str, json: bool) -> anyhow::Result<i32> {
     let hits = trace_events(p, words);
@@ -676,7 +677,7 @@ pub(crate) fn trace_events(p: &Profile, words: &str) -> Vec<Event> {
     add_elsewhere(
         p,
         &mut events,
-        today - chrono::Duration::days(KEEP_DAYS - 1),
+        today - chrono::Duration::days(crate::gate::LEDGER_KEEP_DAYS),
         today,
     );
     traced(&events, words).into_iter().cloned().collect()

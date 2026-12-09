@@ -287,7 +287,7 @@ fn admitted<'a>(events: impl IntoIterator<Item = &'a Event>, project: &str) -> u
 }
 
 /// The local days of ledger files a host keeps: `notes ingest cap` reads up to a week.
-const LEDGER_KEEP_DAYS: i64 = 8; // mechanism: covers notes ingest cap's week plus a day of zone skew
+pub(crate) const LEDGER_KEEP_DAYS: i64 = 8; // mechanism: covers notes ingest cap's week plus a day of zone skew
 
 /// This host's ledger dir under `p.intake_ledger`: its short hostname. Only this host writes in it,
 /// so the agent store's sync merges each host's files with no conflict; a host with no name gets
@@ -333,12 +333,17 @@ pub(crate) fn ledger_note(p: &Profile, e: &Event) {
 }
 
 /// Whether `e` is an epic proposal intake dropped: triage's skip or improvement of an `epic(...)`
-/// line (`notes outbox drop`, `ptask --exact file --skip`). It is the only record of that verdict,
-/// and a plan waiting on its `epic: new` proposal reads it from `notes log --trace` on whichever
-/// machine the plan is queued from, so it goes where every machine reads it (ar-8474). The cap
-/// never counts it ([`counts_toward_cap`] takes only rows put on a board).
+/// line (`notes outbox drop`, `ptask --exact file --skip`), an intake event with no row id. It is
+/// the only record of that verdict, and a plan waiting on its `epic: new` proposal reads it from
+/// `notes log --trace` on whichever machine the plan is queued from, so it goes where every machine
+/// reads it (ar-8474). An epic row dropped from a board (a backlog event with its id) is not one:
+/// the board already says so. The cap never counts it ([`counts_toward_cap`] takes only rows put
+/// on a board).
 fn dropped_epic(e: &Event) -> bool {
-    e.action == "dropped" && crate::epics::is_epic(&e.text)
+    e.action == "dropped"
+        && e.id.is_none()
+        && e.stage.as_deref() == Some("intake")
+        && crate::epics::is_epic(&e.text)
 }
 
 /// The `<day>.jsonl` files of one host's ledger dir, with their day.
@@ -1117,11 +1122,26 @@ mod tests {
         let mut dropped = Event::new("dropped", "outbox", "", &proposal);
         dropped.why = Some("not one outcome".into());
         ingest::record(&triager, &dropped);
-        // A dropped line that is no epic stays in the triager's record alone.
+        // A dropped line that is no epic, and an epic row dropped from a board (a backlog event
+        // with its id), stay in the triager's record alone.
         ingest::record(
             &triager,
             &Event::new("dropped", "outbox", "", "fix(x): y #plan/my-plan"),
         );
+        ingest::record(
+            &triager,
+            &Event::row(
+                "dropped",
+                "ui",
+                "",
+                "agent",
+                &format!("- [ ] {proposal} <!-- id:ui-9 -->"),
+            ),
+        );
+        // This host's own dropped epic is in its record and its own ledger: read once, not twice.
+        let mine = "#from/cd34 epic(ui): a shop #plan/mine";
+        ingest::record(&here, &Event::new("dropped", "outbox", "", mine));
+        assert_eq!(ingest::trace_events(&here, "#plan/mine").len(), 1);
         // The agent store's sync: the triager's ledger dir lands beside this host's.
         let theirs = ledger_dir(&triager).unwrap();
         std::fs::create_dir_all(&here.intake_ledger).unwrap();
