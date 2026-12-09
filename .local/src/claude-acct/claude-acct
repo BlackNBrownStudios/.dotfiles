@@ -132,7 +132,7 @@ ACCT_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 HARNESSES="${CLAUDE_ACCT_HARNESSES:-${XDG_CONFIG_HOME:-$HOME/.config}/agentctl/harnesses.json}"
 CACHE="${CLAUDE_ACCT_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/claude-acct}"
 TTL="${CLAUDE_ACCT_TTL:-300}"
-NUM_RE='^[0-9]*\.?[0-9]+$'   # a sources-file number: rpm, run_rpm, run_usd, and a route's max_budget
+NUM_RE='^[0-9]*\.?[0-9]+$'   # a sources-file number: rpm, run_rpm, run_usd
 MAIN_DIR="$HOME/.claude"
 usage() { sed -n '3,/^$/s/^# \{0,1\}//p' "$0"; }
 PROC="${CLAUDE_ACCT_PROC:-/proc}"
@@ -146,8 +146,8 @@ acct_store() { "$ACCT_BIN/claude-acct" store "$1" --proc "$PROC" --home "$HOME" 
 # read-remote, gateway-get, gateway-refused, route-refused, route-paced, route-rpd. It reads the cache, its TTL,
 # harnesses.json, this host's name and the clock from these flags, and Prometheus through prom.sh (PROM_TIMEOUT).
 acct_route() {
-    acct_store "$1" --cache "$CACHE" --ttl "$TTL" --harnesses "$HARNESSES" --lib "$ACCT_BIN/../lib" --sources "$SRC_CONF" \
-        --me "${CLAUDE_ACCT_HOST:-${HOSTNAME%%.*}}" --now "${CLAUDE_ACCT_NOW:-$(date +%s)}" -- "${@:2}"
+    PROM_TIMEOUT=$PROM_TIMEOUT acct_store "$1" --cache "$CACHE" --ttl "$TTL" --harnesses "$HARNESSES" --lib "$ACCT_BIN/../lib" --sources "$SRC_CONF" \
+        --me "${CLAUDE_ACCT_HOST:-${HOSTNAME%%.*}}" --now "${CLAUDE_ACCT_NOW:-$EPOCHSECONDS}" -- "${@:2}"
 }
 # accounts -> "name US dir" per account (US = \037, never collapsed like a tab), dir empty for the main one.
 accounts() { acct_store accounts; }
@@ -209,7 +209,7 @@ RATE_TTL="${CLAUDE_ACCT_RATE_TTL:-3600}"
 # costs a start 5s at most, and only the spend paths ask.
 # shellcheck source=../lib/prom.sh
 . "$ACCT_BIN/../lib/prom.sh"
-export PROM_TIMEOUT="${PROM_TIMEOUT:-5}" # mechanism: a guard on a dead endpoint, exported for acct_route
+PROM_TIMEOUT="${PROM_TIMEOUT:-5}" # mechanism: a guard on a dead endpoint
 # shellcheck source=../lib/prom-textfile.sh
 . "$ACCT_BIN/../lib/prom-textfile.sh"
 

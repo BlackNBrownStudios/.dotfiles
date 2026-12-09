@@ -11,6 +11,7 @@ use super::token::run_with_stdin;
 use crate::clock;
 use crate::ere::Ere;
 use crate::json::{self, Value};
+use agent_core::names::basename;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -127,19 +128,8 @@ pub fn reset_hold(reset: &str) -> i64 {
     let (mut held, mut last) = (0i64, 0i64);
     for t in reset.split([' ', '\t', '\n']).filter(|t| !t.is_empty()) {
         let (n, u) = t.split_at(t.len() - t.chars().last().map_or(0, char::len_utf8));
-        let unit = match u {
-            "w" => 604800,
-            "d" => 86400,
-            "h" => 3600,
-            "m" => 60,
-            "s" => 1,
-            _ => 0,
-        };
-        let n: Option<i64> = (!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-            .then(|| n.parse().ok())
-            .flatten();
-        match n.filter(|_| unit > 0) {
-            Some(n) => {
+        match digits(n).zip(unit_secs(u)) {
+            Some((n, unit)) => {
                 last = unit;
                 held = held.saturating_add(n.saturating_mul(unit));
             }
@@ -281,11 +271,6 @@ fn safe(model: &str) -> String {
         .collect()
 }
 
-/// The key file's name, for the messages.
-fn base(key: &str) -> &str {
-    key.rsplit('/').next().unwrap_or(key)
-}
-
 /// Seconds since `p` was written; `None` when it is not there.
 fn age(p: &Path) -> Option<i64> {
     let m = fs::metadata(p).ok()?.modified().ok()?;
@@ -295,6 +280,25 @@ fn age(p: &Path) -> Option<i64> {
     Some(clock::now() - at)
 }
 
+/// A duration unit's seconds (w d h m s), the one table a reset and a budget_duration read.
+fn unit_secs(u: &str) -> Option<i64> {
+    Some(match u {
+        "w" => 604800,
+        "d" => 86400,
+        "h" => 3600,
+        "m" => 60,
+        "s" => 1,
+        _ => return None,
+    })
+}
+
+/// `s` as a count when it is all ASCII digits, none when empty or anything else.
+fn digits(s: &str) -> Option<i64> {
+    (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| s.parse().ok())
+        .flatten()
+}
+
 fn with_suffix(p: &Path, s: &str) -> PathBuf {
     let mut o = p.as_os_str().to_owned();
     o.push(s);
@@ -302,15 +306,25 @@ fn with_suffix(p: &Path, s: &str) -> PathBuf {
 }
 
 /// Where the probes read and write: the verdict caches, their lifetime, harnesses.json (the
-/// gateway's url, the harness map) and the bash libs (prom.sh, fleet-hosts.sh).
+/// gateway's url, the harness map), the bash libs (prom.sh, fleet-hosts.sh) and the clock
+/// (`--now`) the pacing and rpd windows end at.
 pub struct Probe {
     pub cache: PathBuf,
     pub ttl: i64,
     pub harnesses: PathBuf,
     pub lib: PathBuf,
+    pub now: i64,
 }
 
 impl Probe {
+    /// Write a cache file under `cache`, best effort: a cache that cannot be written is asked
+    /// again next time.
+    fn put(&self, p: &Path, s: &str) {
+        if fs::create_dir_all(&self.cache).is_ok() {
+            let _ = fs::write(p, s);
+        }
+    }
+
     fn harnesses(&self) -> Option<Value> {
         json::parse(&String::from_utf8_lossy(&fs::read(&self.harnesses).ok()?))
     }
@@ -382,7 +396,7 @@ impl Probe {
         if model.is_empty() {
             eprintln!(
                 "claude-acct: {}: no model to run the budget probe with; the spend is the recorded one",
-                base(key)
+                basename(key)
             );
             return String::new();
         }
@@ -396,7 +410,7 @@ impl Probe {
             if budget_probe_unclear(&body) {
                 eprintln!(
                     "claude-acct: {}: the budget probe could not tell; the spend is the recorded one",
-                    base(key)
+                    basename(key)
                 );
             }
             String::new()
@@ -420,9 +434,7 @@ impl Probe {
             &json::parse(&self.gateway_get(key, "/v1/model/info")?)?,
             model,
         )?;
-        if fs::create_dir_all(&self.cache).is_ok() {
-            let _ = fs::write(&cache, format!("{}\n", entry.to_json()));
-        }
+        self.put(&cache, &format!("{}\n", entry.to_json()));
         Some(entry)
     }
 
@@ -455,7 +467,7 @@ impl Probe {
             None => {
                 eprintln!(
                     "claude-acct: {}: Prometheus is unreadable, so whether the gateway sheds {model} is not read",
-                    base(key)
+                    basename(key)
                 );
                 false
             }
@@ -476,9 +488,7 @@ impl Probe {
         let now = clock::now();
         let until = fs::read_to_string(&until_file)
             .ok()
-            .map(|t| t.trim_end_matches('\n').to_string())
-            .filter(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()))
-            .and_then(|t| t.parse::<i64>().ok())
+            .and_then(|t| digits(t.trim_end_matches('\n')))
             .unwrap_or(0);
         if cache.is_file() && age(&cache).is_some_and(|a| a < self.ttl || now < until) {
             return String::from_utf8_lossy(&fs::read(&cache).unwrap_or_default()).into_owned();
@@ -486,9 +496,7 @@ impl Probe {
         let entry = self.route_entry(key, model);
         let info = entry.as_ref().and_then(budget_params);
         if info.is_none() && !entry.as_ref().is_some_and(|e| self.sheds(key, model, e)) {
-            if fs::create_dir_all(&self.cache).is_ok() {
-                let _ = fs::write(&cache, "");
-            }
+            self.put(&cache, "");
             return String::new();
         }
         let body = self.post(
@@ -500,19 +508,17 @@ impl Probe {
         let Some(r) = classify(&body, model, info.as_ref()) else {
             eprintln!(
                 "claude-acct: {}: the route probe for {model} could not tell; its deployment budget is not read",
-                base(key)
+                basename(key)
             );
             return String::new();
         };
         if let Some(reset) = &r.unread {
             eprintln!(
                 "claude-acct: {}: {model} resets in \"{reset}\", which is not read; its refusal is cached for TTL only",
-                base(key)
+                basename(key)
             );
         }
-        if fs::create_dir_all(&self.cache).is_ok() {
-            let _ = fs::write(&cache, &r.why);
-        }
+        self.put(&cache, &r.why);
         if r.held > 0 {
             let tmp = with_suffix(&until_file, &format!(".{}", std::process::id()));
             if fs::write(&tmp, format!("{}\n", now + r.held)).is_ok() {
@@ -536,7 +542,6 @@ impl Probe {
         model: &str,
         source: &str,
         run_usd: &str,
-        now: i64,
     ) -> Option<String> {
         let info = budget_params(&self.route_entry(key, model)?)?;
         let empty = Value::Str(String::new());
@@ -546,29 +551,19 @@ impl Probe {
             return None;
         }
         let (n, u) = dur.split_at(dur.len().checked_sub(1)?);
-        let unit = match u {
-            "s" => 1,
-            "m" => 60,
-            "h" => 3600,
-            "d" => 86400,
-            "w" => 604800,
-            _ => return None,
-        };
-        if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-        let secs = n.parse::<i64>().ok()?.checked_mul(unit)?;
+        let secs = digits(n)?.checked_mul(unit_secs(u)?)?;
         let run: f64 = run_usd
             .parse()
             .ok()
             .filter(|r: &f64| *r > 0.0 && r.is_finite())?;
         let cap = ((max.parse::<f64>().ok()? / run) as i64).max(1);
-        let cut = now.checked_sub(secs)?;
+        let cut = self.now.checked_sub(secs)?;
+        let harnesses = self.harnesses()?;
         let mut q = Command::new("agent-queue");
         q.args(["list", "--json", "--state", "all", "--since"])
             .arg(clock::local_day(cut))
             .stderr(Stdio::null());
-        let runs = paced_count(&stdout_of(&mut q)?, &self.harnesses()?, source, model, cut)?;
+        let runs = paced_count(&stdout_of(&mut q)?, &harnesses, source, model, cut)?;
         (runs as i64 >= cap).then(|| {
             format!(
                 "{runs} runs started on {model} in the last {dur}, all its ${max} a window carries at ${run_usd} a run"
@@ -580,7 +575,8 @@ impl Probe {
     /// Prometheus; empty when it cannot be read, which reads as room and says so on stderr.
     /// increase() extrapolates and reads 0 in the first scrape or two after midnight, so the count
     /// is near, not exact: the rpd headroom under the provider's limit covers it (ar-5732).
-    pub fn route_rpd(&self, model: &str, rpd: &str, now: i64) -> String {
+    pub fn route_rpd(&self, model: &str, rpd: &str) -> String {
+        let now = self.now;
         if model.contains(['"', '\\']) {
             return String::new();
         }
@@ -638,8 +634,8 @@ impl Probe {
         ];
         let (rc, out) =
             bridge_rc_out(&lib, "fleet_host_run", &args, &[]).unwrap_or((127, String::new()));
-        if (rc == 255 || rc == 124) && fs::create_dir_all(&self.cache).is_ok() {
-            let _ = fs::write(&failed, format!("{rc}\n"));
+        if rc == 255 || rc == 124 {
+            self.put(&failed, &format!("{rc}\n"));
         }
         if rc != 0 || !matches!(json::parse(&out), Some(Value::Obj(_))) {
             eprintln!("claude-acct: {name}: its host {host} did not read it (exit {rc}; host= in {sources})");
@@ -831,6 +827,7 @@ mod tests {
             ttl: 300,
             harnesses: s.0.join("no-harnesses.json"),
             lib: s.0.join("no-lib"),
+            now: 0,
         }
     }
 
@@ -888,7 +885,7 @@ mod tests {
         let p = probe(&s);
         assert_eq!(p.gateway_refused("/k/key", "", "team"), "");
         assert_eq!(p.gateway_get("/k/key", "/key/info"), None);
-        assert_eq!(p.route_rpd("a\"b", "100", 0), "");
-        assert_eq!(p.route_paced("/k/key", "go", "go", "1", 0), None);
+        assert_eq!(p.route_rpd("a\"b", "100"), "");
+        assert_eq!(p.route_paced("/k/key", "go", "go", "1"), None);
     }
 }

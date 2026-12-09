@@ -199,6 +199,7 @@ impl Call {
             ttl: self.number("--ttl")? as i64,
             harnesses: self.need("--harnesses")?.into(),
             lib: self.need("--lib")?.into(),
+            now: self.number("--now")? as i64,
         })
     }
 }
@@ -241,16 +242,14 @@ fn route_op(c: &Call) -> Result<i32, String> {
         }
         "route-paced" => {
             let w = c.words_of(&["a key file", "a model", "a source", "a run's dollars"])?;
-            let now = c.number("--now")? as i64;
             out(&c
                 .probe()?
-                .route_paced(w[0], w[1], w[2], w[3], now)
+                .route_paced(w[0], w[1], w[2], w[3])
                 .unwrap_or_default());
         }
         "route-rpd" => {
             let w = c.words_of(&["a model", "an rpd"])?;
-            let now = c.number("--now")? as i64;
-            out(&c.probe()?.route_rpd(w[0], w[1], now));
+            out(&c.probe()?.route_rpd(w[0], w[1]));
         }
         op => return Err(format!("no op {op}")),
     }
