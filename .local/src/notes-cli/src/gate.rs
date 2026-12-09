@@ -630,10 +630,8 @@ mod tests {
         }
     }
 
-    /// ar-8365: the finish-plan row outbox line 05b4e3a4 wrote on 2026-12-07 14:49 PST (ingest.jsonl
-    /// `added` from the outbox, then triage kept it as an improvement at 14:53: it never reached the
-    /// board, so the verify pass that read the 14:49 event as an entry misread it). Its row text, as
-    /// triage hands it to `ptask file`, has no reason and no want, so the gate refuses it.
+    /// ar-8365: a `chore(plan): finish` row with no reason and no human want is refused. Its `chore`
+    /// type keeps it out of health work, so the first assert fails if that list starts to admit it.
     #[test]
     fn a_finish_plan_row_with_no_reason_and_no_want_is_refused() {
         let t = admission::fixture();
