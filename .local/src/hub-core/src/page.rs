@@ -719,7 +719,14 @@ fn staged(
 ) -> Result<(crate::projects::Stats, Page), String> {
     std::thread::scope(|s| {
         let chain = s.spawn(|| epics::chain(runner, name));
-        let stats = stats_of(runner, name)?;
+        // a name no project has still waits out the chain, joined so its panic stays a read error
+        let stats = match stats_of(runner, name) {
+            Ok(s) => s,
+            Err(e) => {
+                let _ = joined(chain);
+                return Err(e);
+            }
+        };
         let p = read_with(runner, name, &stats.stage, now, move || joined(chain));
         Ok((stats, p))
     })
