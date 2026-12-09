@@ -170,6 +170,9 @@ parity_kpi() {
 # kpi_live <now> -> the comms, judge, ask, startup, sandbox, pool, close-to-start, churn, owners and parity KPIs as one object
 kpi_live() { jq -sc 'add' <(comms_kpi) <(judge_kpi) <(ask_kpi "$1") <(startup_kpi "$1") <(sandbox_kpi "$1") <(pool_kpi "$1") <(close_start_kpi "$1") <(churn_kpi "$1") <(owners_kpi) <(parity_kpi "$1"); }
 
+# kpi_store <op> <flag>... -> the store kpi op over the outcome, CI, canary and token rows it reads.
+kpi_store() { bench_store "$@" --outcomes <(outcomes_newest) --ci <(ci_claimed) --canary "$(kpi_canary)" --tokens <(kpi_tokens); }
+
 # kpi_json <now> <ledger counts> [live] -> one object keyed by KPI, in table order. live is
 # kpi_live's object, read now when not given. kpi --at gives {} and no counts, so the comms and the
 # counted-now KPIs read null: nothing records them as of a past time. chain gives {}: it keeps only
@@ -178,48 +181,22 @@ kpi_json() {
   local lim='{}' cm=${3:-}
   [ -r "$KPI_THRESHOLDS" ] && lim=$(kpi_lines | kv_json)
   [ -n "$cm" ] || cm=$(kpi_live "$1")
-  # bounded: a number, flag or timestamp; one threshold per KPI
-  jq -n --argjson t "$1" --slurpfile o <(outcomes_newest) --slurpfile c <(ci_claimed) --slurpfile k "$(kpi_canary)" --slurpfile tk <(kpi_tokens) \
-     --slurpfile pit <(printf '%s\n' "$(kv_json <<<"$2")") --argjson lim "$lim" --arg nowkeys "$KPI_NOW" \
-     --slurpfile cm <(printf '%s\n' "$cm") --arg commskeys "$KPI_COMMS $KPI_JUDGE $KPI_ASKS $KPI_STARTUP $KPI_SANDBOX $KPI_POOL $KPI_CLOSE $KPI_CHURN" --arg ownerkeys "$KPI_OWNERS" "$KPI_DEFS"'
-    win($t; 7) as $w7 | win($t; 28) as $w28
-    | [($w7 | keys_unsorted[] | {key: ., value: {"7d": $w7[.], "28d": $w28[.], now: false}}),
-       ((($commskeys | split(" ")) + ([$cm[0], $lim | keys[] | select(startswith("runner_score_")) | sub("_(min|max)$"; "")] | unique)
-         + ($cm[0] | keys | map(select(startswith("parity_bad_gap_")))))[]
-        | {key: ., value: ({"7d": ((($cm[0][.] // {})["7d"] | numbers) // null),
-                           "28d": ((($cm[0][.] // {})["28d"] | numbers) // null), now: false}
-                          + (($cm[0][.] // {}) | {n, bad_rate, claude_rate} | with_entries(select(.value != null))))}),
-       ($ownerkeys | split(" ")[] | {key: ., value: {"7d": (($cm[0][.] | numbers) // null), "28d": null, now: true}}),
-       ($nowkeys | split(" ")[] | {key: ., value: ({"7d": (($pit[0][.] | numbers) // null), "28d": null, now: true}
-          + ((($pit[0][. + "_short_days"] | numbers) // null) as $d | if $d != null then {short_days: $d} else {} end))})]
-    | map(.key as $k | (if ($k | startswith("parity_bad_gap_")) then "parity_bad_gap" else $k end) as $lk | .value |= (
-        (($lim[$lk + "_max"] | numbers) // null) as $max | (($lim[$lk + "_min"] | numbers) // null) as $min
-        | . + {threshold: ($max // $min),
-               bound: (if $max != null then "max" elif $min != null then "min" else null end)}
-        | . + {status: (if .threshold == null or .["7d"] == null then "-"
-                        elif (.bound == "max" and .["7d"] > .threshold)
-                          or (.bound == "min" and .["7d"] < .threshold) then "past"
-                        else "ok" end)}))
-    | from_entries'
+  kpi_store kpi-json --at "$1" \
+    --counts <(kv_json <<<"$2") --limits <(printf '%s\n' "$lim") --live <(printf '%s\n' "$cm") --counted-keys "$KPI_NOW" \
+    --live-keys "$KPI_COMMS $KPI_JUDGE $KPI_ASKS $KPI_STARTUP $KPI_SANDBOX $KPI_POOL $KPI_CLOSE $KPI_CHURN" --owner-keys "$KPI_OWNERS"
 }
 
 # kpi_trend <now> <days> -> one object a day, oldest first: {date, <kpi>: its 7d value as of that
 # day's end}. The outcome rows are the history, so a trend needs no store of its own.
 kpi_trend() {
   local ch; ch=$(churn_rows) || ch=null
-  # bounded: a number, flag or timestamp
-  jq -nc --argjson t "$1" --argjson n "$2" --slurpfile ch <(printf '%s\n' "$ch") --slurpfile o <(outcomes_newest) --slurpfile c <(ci_claimed) --slurpfile k "$(kpi_canary)" --slurpfile tk <(kpi_tokens) "$KPI_DEFS$CHURN_JQ"'
-    range($n - 1; -1; -1) as $i | ($t - $i * 86400) as $at
-    | {date: ($at | strflocaltime("%Y-%m-%d"))} + win($at; 7) + churn_kpis($ch[0]; $at; 7)'
+  (set -o pipefail
+   kpi_store kpi-trend --at "$1" --days "$2" |
+     jq -c --slurpfile ch <(printf '%s\n' "$ch") "$JQ_LIB$CHURN_JQ"'.at as $at | del(.at) + churn_kpis($ch[0]; $at; 7)')
 }
 
 # kpi_table <kpi json> -> the markdown table kpi prints and the scorecard carries
-kpi_table() {
-  # bounded: a numeric setting
-  jq -r --argjson days "$BENCH_QUEUE_DAYS" '"| KPI | 7d | 28d | threshold | status |", "|---|---|---|---|---|",
-    (to_entries[] | .value as $v
-     | "| \(.key)\(if $v.now then " (now)" else "" end) | \($v["7d"] // "-")\(if $v.short_days != null and $v["7d"] != null then " (\($v.short_days)d of \($days))" else "" end) | \($v["28d"] // "-") | \(if $v.bound then "\($v.bound) \($v.threshold)" else "-" end) | \($v.status) |")' <<<"$1"
-}
+kpi_table() { bench_store kpi-table --days "$BENCH_QUEUE_DAYS" <<<"$1"; }
 
 # vitals_json <kpi json> -> the BENCH_VITALS rows in their order, each with the question it answers. A key
 # kpi_json does not carry stays as a row with no value: a dropped row reads as a healthy one.
@@ -1236,7 +1213,7 @@ cmd_startup() {
 # ended, - when either side has no value. control is the same split at C, a time with no such
 # change (default T - N days, the drift just before it), and net is the verdict unless control
 # moved the same way, when it reads "as control": the KPI was moving anyway. A rework KPI reads
-# each side lag days later (KPI_DEFS), so it is pending that much longer. Many changes land in any
+# each side lag days later (src/bench/kpi.rs), so it is pending that much longer. Many changes land in any
 # window, so even net is a lead to look at, never proof one change did it.
 cmd_effect() {
   local ref='' days="$BENCH_EFFECT_DAYS" json=0 t info compare=''
@@ -1265,29 +1242,10 @@ cmd_effect() {
   else
     t=$(throughput_epoch "$ref") || { say "effect: cannot read the time $ref"; return 2; }
   fi
-  local cmp out
+  local cmp text=1
+  [ "$json" = 0 ] || text=''
   cmp=$(throughput_epoch "${compare:-$((t - days * 86400))}") || { say "effect: cannot read the compare time ${compare:-T - $days days}"; return 2; }
   # a control split within N days of T would hold the change it is the control for
   [ $(( cmp > t ? cmp - t : t - cmp )) -ge $((days * 86400)) ] || { say "effect: --compare must be $days days or more from the change"; return 2; }
-  # bounded: a number, flag or timestamp; a numeric setting
-  out=$(jq -n --argjson t "$t" --argjson cmp "$cmp" --argjson d "$days" --argjson now "$(now)" --argjson flat "$BENCH_EFFECT_FLAT" \
-        --arg ref "$ref" --slurpfile o <(outcomes_newest) --slurpfile c <(ci_claimed) --slurpfile k "$(kpi_canary)" --slurpfile tk <(kpi_tokens) "$KPI_DEFS"'
-    bots as $bot
-    # one change point: {x, b, a}, its time and the windows either side of it, each read once
-    | def point($x): {x: $x, b: win($x; $d), a: win($x + $d * 86400; $d)};
-    # a rework KPI reads its cohort lag days later, so it is pending that much longer
-    def split($p; $k; $dir): (rework_kpi[$k].lag // 0) as $l | ($now >= $p.x + ($d + $l) * 86400) as $done
-      | (if $l > 0 then [reworked($bot; $p.x + $l * 86400; $d; $k), reworked($bot; $p.x + ($d + $l) * 86400; $d; $k)]
-         else [$p.b[$k], $p.a[$k]] end) as [$b, $a]
-      | {before: $b, after: (if $done then $a else null end),
-         verdict: (if ($done | not) then "pending" else move($b; $a; $dir; $flat) end)};
-    point($t) as $pt | point($cmp) as $pc
-    | {ref: $ref, at: ($t | todate), days: $d, compare: ($cmp | todate),
-       kpis: [$pt.b | keys_unsorted[] as $k | better[$k] as $dir | split($pt; $k; $dir) as $x | split($pc; $k; $dir).verdict as $ctl
-         | {kpi: $k, before: $x.before, after: $x.after, verdict: $x.verdict, control: $ctl,
-            net: (if ($x.verdict | IN("improved", "regressed")) and $x.verdict == $ctl then "as control" else $x.verdict end)}]}') || return 1
-  if [ "$json" = 1 ]; then jq -c . <<<"$out"; return 0; fi
-  jq -r '"effect of \(.ref) at \(.at), \(.days)d before vs after; control: the same split at \(.compare):",
-    "| KPI | before | after | verdict | control | net |", "|---|---|---|---|---|---|",
-    (.kpis[] | "| \(.kpi) | \(.before // "-") | \(.after // "-") | \(.verdict) | \(.control) | \(.net) |")' <<<"$out"
+  kpi_store kpi-effect --ref "$ref" --at "$t" --compare "$cmp" --days "$days" --now "$(now)" --flat "$BENCH_EFFECT_FLAT" ${text:+--text}
 }
