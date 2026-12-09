@@ -140,7 +140,8 @@ cmd_move() {
     # records it, and until then a stale `session:` points shepherd and fleet-sessions at a window
     # that no longer works it. `sessions:` stays: it is the history of who worked the item.
     # lane_run goes too: the next start logs a run of its own, and host: too, since the next start
-    # may run it here, and share_door, as the next start records the door it goes through (fleet-dispatch SHARE_JQ).
+    # may run it here, and share_door, as the next start records the door it goes through (fleet-dispatch SHARE_JQ),
+    # and compact_window, as the next start records its own A/B arm (fleet-dispatch compact_arm).
     # `requeued` is when it went back: ITEM_JQ reads its ready time from there, since `started` is gone
     # and a restart a week later would otherwise read as a week of waiting since the predecessor finished.
     # `first_started` keeps the first start, set once: stats measures a chain handoff to it (ar-4436).
@@ -149,7 +150,7 @@ cmd_move() {
         fm_set "$f" requeued "$(now_utc)"
         [ -n "$(fm_get "$f" first_started)" ] || fm_set "$f" first_started "$st"
       fi
-      header_del "$f" session window started waiting review origin lane_run host desk_start share_door pos ;;
+      header_del "$f" session window started waiting review origin lane_run host desk_start share_door compact_window pos ;;
     running) [ -n "$(fm_get "$f" started)" ] || fm_set "$f" started "$(now_utc)"
       phases_resolve "$f" keep-after
       # A new run has not ended yet: the last run's reason goes, and a place (ar-8246) ends with the start.
