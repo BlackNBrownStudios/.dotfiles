@@ -84,7 +84,7 @@ fn dig<'a>(v: &'a Value, path: &[&str]) -> &'a Value {
 }
 
 /// The entry's `total(f)`: `map(f // 0) | add // 0`.
-fn tot(rows: &[&Value], path: &[&str]) -> f64 {
+pub(super) fn tot(rows: &[&Value], path: &[&str]) -> f64 {
     rows.iter()
         .map(|r| dig(r, path).as_f64().unwrap_or(0.0))
         .fold(0.0, |a, b| a + b)

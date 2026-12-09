@@ -40,6 +40,8 @@
 //!   `review-sections-table --top N` renders it.
 //! - `review-pr-repos`: the repo names of the PRs on stdin; `review-prs --now EPOCH --prs FILE
 //!   --items FILE --branches FILE --lim JSON --off FILE` classes them and the idle branches.
+//! - The scorecard's sections and the verbs that print one (`scorecard::OPS`): each op's flags are
+//!   in `scorecard::show_op`, its inputs the files scorecard.sh gathers.
 //!
 //! The kpi ops read the rows kpi_json slurped: `--outcomes`, `--ci`, `--canary` and `--tokens`, each a
 //! file of JSON values.
@@ -101,7 +103,7 @@ use std::path::Path;
 
 pub use crate::call::EX_USAGE;
 
-enum Fail {
+pub(super) enum Fail {
     Usage(String),
     Read(String),
 }
@@ -114,7 +116,7 @@ impl From<String> for Fail {
 
 /// Refuses a word, or a flag outside `known` (a free function: `Call`'s methods are one namespace
 /// across every tool's cli).
-fn flags_only(c: &Call, known: &[&str]) -> Result<(), String> {
+pub(super) fn flags_only(c: &Call, known: &[&str]) -> Result<(), String> {
     if let Some(w) = c.words.first() {
         return Err(format!("{}: no word {w}", c.op));
     }
@@ -129,11 +131,11 @@ fn known_flags(c: &Call, known: &[&str]) -> Result<(), String> {
     }
 }
 
-fn need<'a>(c: &'a Call, flag: &str) -> Result<&'a str, String> {
+pub(super) fn need<'a>(c: &'a Call, flag: &str) -> Result<&'a str, String> {
     c.flag(flag).ok_or_else(|| format!("{} needs {flag}", c.op))
 }
 
-fn whole<T: std::str::FromStr>(c: &Call, flag: &str) -> Result<T, String> {
+pub(super) fn whole<T: std::str::FromStr>(c: &Call, flag: &str) -> Result<T, String> {
     need(c, flag)?
         .parse()
         .map_err(|_| format!("{}: {flag} is a whole number", c.op))
@@ -164,7 +166,7 @@ fn rows_at(c: &Call, flag: &str) -> Result<Vec<json::Value>, Fail> {
     sample::rows(Path::new(need(c, flag)?)).map_err(Fail::Read)
 }
 
-fn first_at(c: &Call, flag: &str) -> Result<json::Value, Fail> {
+pub(super) fn first_at(c: &Call, flag: &str) -> Result<json::Value, Fail> {
     board::first(Path::new(need(c, flag)?)).map_err(Fail::Read)
 }
 
@@ -250,7 +252,7 @@ fn line(text: &str) -> String {
     }
 }
 
-fn print(text: &str) -> Result<(), Fail> {
+pub(super) fn print(text: &str) -> Result<(), Fail> {
     let mut out = std::io::stdout().lock();
     out.write_all(text.as_bytes())
         .and_then(|()| out.flush())
@@ -312,7 +314,7 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "startup" => return startup_op(c),
         "churn" => return churn_op(c),
-        _ if queue_requests_op(c)? || flow_op(c)? => {}
+        _ if queue_requests_op(c)? || flow_op(c)? || super::scorecard::op(c)? => {}
         _ => return routes_op(c).map(|()| 0),
     }
     Ok(0)
