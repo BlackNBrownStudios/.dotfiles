@@ -11,7 +11,7 @@
 //! of order but a band is under that. The size rubric's minutes (.config/inbox-size/rubric.md) are
 //! provisional on that order. Each prints what the jq it replaced printed, byte for byte.
 
-use super::kpi::{obj, string};
+use super::kpi::{dash, obj, round_to, string};
 use super::live::epoch;
 use crate::json::{self, Value};
 use std::cmp::Ordering;
@@ -202,7 +202,7 @@ fn pct(mut v: Vec<&Value>, p: f64) -> Value {
 
 /// `x * 10 | round / 10`.
 fn tenth(x: f64) -> Value {
-    Value::Num((x * 10.0).round() / 10.0)
+    round_to(x, 1)
 }
 
 /// `a / b`, which jq refuses for a divisor that is zero or no number.
@@ -458,14 +458,6 @@ pub fn code(j: &Value) -> i32 {
     }
 }
 
-/// jq's `d`: `-` for null, else the value's text.
-fn d(v: &Value) -> String {
-    match v {
-        Value::Null => "-".into(),
-        v => v.text(),
-    }
-}
-
 /// The size table, the band row and the kind table.
 pub fn tables(j: &Value) -> String {
     let mut out = vec![
@@ -486,7 +478,7 @@ pub fn tables(j: &Value) -> String {
                 s.at("work_p50").text(),
                 s.at("work_p75").text(),
                 s.at("per_point").text(),
-                d(s.at("measured_weight"))
+                dash(s.at("measured_weight"))
             )
         } else {
             head + &format!(
@@ -511,10 +503,10 @@ pub fn tables(j: &Value) -> String {
             k.at("kind").text(),
             k.at("done").text(),
             k.at("landed").text(),
-            d(k.at("work_p50")),
-            d(k.at("cycle_p50_h")),
-            d(k.at("cycle_p90_h")),
-            d(k.at("lead_p50_h"))
+            dash(k.at("work_p50")),
+            dash(k.at("cycle_p50_h")),
+            dash(k.at("cycle_p90_h")),
+            dash(k.at("lead_p50_h"))
         );
     }
     text

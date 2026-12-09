@@ -22,7 +22,7 @@
 //! by agentctl-session-outcomes, which `agent-usage budget` sums too. Each part that cannot be read
 //! is null.
 
-use super::kpi::{in_win, obj, ratio, round_to, string, Obj};
+use super::kpi::{dash, in_win, obj, ratio, round_to, string, Obj};
 use super::outcomes;
 use crate::json::{self, Value};
 use std::collections::{BTreeMap, HashMap};
@@ -50,10 +50,6 @@ pub struct Inputs {
     pub outcomes: BTreeMap<String, String>,
     /// The done queue items of the window.
     pub items: Vec<Value>,
-}
-
-fn num(x: f64) -> Value {
-    Value::Num(x)
 }
 
 /// `jq -ce arrays`: the one array a reader printed; none when its text is no JSON or holds no
@@ -295,7 +291,7 @@ fn session_points(ws: &[Ws], pts: &Option<Value>) -> R<Obj> {
     for s in ws {
         let total = wsum.get(&s.src).copied().unwrap_or(0.0);
         let points = match lookup(pts, &s.src)? {
-            Some(p) if total != 0.0 => num(p * s.w / total),
+            Some(p) if total != 0.0 => Value::Num(p * s.w / total),
             _ => Value::Null,
         };
         let entry = obj(vec![("source", string(&s.src)), ("points", points)]);
@@ -364,7 +360,7 @@ fn source_usd(i: &Inputs, r: &Value, p: Option<f64>, priced: Option<&f64>) -> R<
 fn per_point(d: Option<f64>, p: Option<f64>, l: f64) -> (Value, Value, Value) {
     let positive = p.unwrap_or(0.0) > 0.0;
     let usd = match (d, p) {
-        (Some(d), Some(p)) if positive => num(round2(d / p)),
+        (Some(d), Some(p)) if positive => Value::Num(round2(d / p)),
         _ => Value::Null,
     };
     let prs = match p {
@@ -372,7 +368,7 @@ fn per_point(d: Option<f64>, p: Option<f64>, l: f64) -> (Value, Value, Value) {
         _ => Value::Null,
     };
     let points = match p {
-        Some(p) if l != 0.0 => num(round2(p / l)),
+        Some(p) if l != 0.0 => Value::Num(round2(p / l)),
         _ => Value::Null,
     };
     (usd, prs, points)
@@ -416,12 +412,15 @@ fn source_row(
         ("parent", r.at("parent").clone()),
         ("used", r.at("week_used").clone()),
         ("hold", hold.cloned().unwrap_or(Value::Null)),
-        ("points", p.map_or(Value::Null, num)),
-        ("points_days", span.map_or(Value::Null, |s| num(round2(s)))),
+        ("points", p.map_or(Value::Null, Value::Num)),
+        (
+            "points_days",
+            span.map_or(Value::Null, |s| Value::Num(round2(s))),
+        ),
         ("points_short", Value::Bool(short)),
-        ("usd", d.map_or(Value::Null, |d| num(round2(d)))),
+        ("usd", d.map_or(Value::Null, |d| Value::Num(round2(d)))),
         ("usd_src", usd_src),
-        ("landed", num(l)),
+        ("landed", Value::Num(l)),
         ("usd_per_point", per.0),
         ("prs_per_point", per.1),
         ("points_per_pr", per.2),
@@ -467,7 +466,7 @@ pub fn report(i: &Inputs) -> R<Value> {
         .collect::<R<Vec<_>>>()?;
     let read = |v: bool| Value::Bool(v);
     Ok(obj(vec![
-        ("days", num(i.days as f64)),
+        ("days", Value::Num(i.days as f64)),
         (
             "read",
             obj(vec![
@@ -481,11 +480,15 @@ pub fn report(i: &Inputs) -> R<Value> {
         ("sessions", Value::Obj(sessions)),
         (
             "unattributed",
-            num(landed.iter().filter(|s| s.is_none()).count() as f64),
+            Value::Num(landed.iter().filter(|s| s.is_none()).count() as f64),
         ),
         (
             "unattributed_why",
-            Value::Obj(why.into_iter().map(|(k, v)| (k.into(), num(v))).collect()),
+            Value::Obj(
+                why.into_iter()
+                    .map(|(k, v)| (k.into(), Value::Num(v)))
+                    .collect(),
+            ),
         ),
         ("sources", Value::Arr(sources)),
     ]))
@@ -504,14 +507,6 @@ pub fn brief(j: &Value) -> Option<Value> {
                 .collect(),
         )),
         _ => None,
-    }
-}
-
-/// jq's `d`: `-` for null, else the value's text.
-fn d(v: &Value) -> String {
-    match v {
-        Value::Null => "-".into(),
-        v => v.text(),
     }
 }
 
@@ -570,10 +565,10 @@ fn table_row(s: &Value, days: &str) -> R<String> {
         "| {} | {} | {used} | {hold} | {} | {usd} | {} | {per_point} | {} | {} | {} |",
         s.at("name").text(),
         s.at("kind").text(),
-        pd(d(s.at("points"))),
+        pd(dash(s.at("points"))),
         s.at("landed").text(),
-        pd(d(s.at("prs_per_point"))),
-        pd(d(s.at("points_per_pr"))),
+        pd(dash(s.at("prs_per_point"))),
+        pd(dash(s.at("points_per_pr"))),
         s.or("parent", &string("-")).text(),
     ))
 }
@@ -617,7 +612,7 @@ pub fn table(j: &Value) -> R<String> {
     for s in j.at("sources").items() {
         out.push(table_row(s, &days)?);
     }
-    if json::cmp(j.at("unattributed"), &num(0.0)) == std::cmp::Ordering::Greater {
+    if json::cmp(j.at("unattributed"), &Value::Num(0.0)) == std::cmp::Ordering::Greater {
         out.push(String::new());
         out.push(unattributed_line(j)?);
     }
