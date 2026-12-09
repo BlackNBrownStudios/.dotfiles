@@ -368,6 +368,41 @@ load 'common'
   assert [ ! -e "$BATS_TEST_TMPDIR/hold.calls" ]
 }
 
+@test "post: an action whose row stands on the sheet with no hold joins that row, so one keyboard test is one Needs you row (ar-8393)" {
+  sandbox_runner_on ask-judge
+  hold_stub
+  fake_judge "$(SCORE_TYPE=human_physical_action score knowledge)"
+  local ctx=$'the P4 test needs both keyboards\ncapability: physical'
+  local q='Can you be at one wall panel with a Bluetooth and a USB-C keyboard for the P4 keyboard test once it is paired?'
+  # notes refuses the row (exit 3, an open twin) and names it, whose hold is free
+  echo 3 > "$NOTES_FIXTURE/ptask.add.rc"
+  printf '%s\n' "already open on /x/README.md: - [ ] run(demo): $q (agent-ask old1; when done: agent-hold release human-old1) #high <!-- id:hc-1 -->" > "$NOTES_FIXTURE/ptask.add.err"
+  run --separate-stderr "$AGENT_ASK" post --project demo --context "$ctx" "$q"
+  assert_failure 2
+  assert_output ''
+  [[ "$stderr" == *"already on the demo sheet"*"'agent-hold check human-old1'"* ]]
+  run cat "$(the_ask)"
+  assert_line 'status: cancelled'
+  assert_line 'routed_hold: human-old1'
+  assert_line --partial 'joined hold human-old1'
+  # the old row's hold is left as it is, and the new one taken back
+  refute grep -q '^set human-old1' "$BATS_TEST_TMPDIR/hold.calls"
+  grep -q '^release human-' "$BATS_TEST_TMPDIR/hold.calls"
+  # negative control: a resume needs the hold that answers its own ask, so it never joins
+  rm -rf "$HOME/.agent/asks/demo" "$BATS_TEST_TMPDIR/hold.calls"
+  run "$AGENT_ASK" post --project demo --context "$ctx" --resume 'echo go' "$q"
+  assert_success
+  run cat "$(the_ask)"
+  assert_line 'status: pending'
+  # negative control: a twin that names no hold of ours leaves the ask with the human
+  rm -rf "$HOME/.agent/asks/demo" "$BATS_TEST_TMPDIR/hold.calls"
+  printf '%s\n' "already open on /x/README.md: - [ ] run(demo): be at a wall panel #high <!-- id:hc-2 -->" > "$NOTES_FIXTURE/ptask.add.err"
+  run "$AGENT_ASK" post --project demo --context "$ctx" "$q"
+  assert_success
+  run cat "$(the_ask)"
+  assert_line 'status: pending'
+}
+
 @test "sweep: a pending action ask post left with the human becomes a run row at #high, one with a resume too; a queue hold, no key, a held or unreadable credential or a live asker stays" {
   sandbox_runner_on ask-judge
   queue_stub

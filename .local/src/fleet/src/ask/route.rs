@@ -181,7 +181,9 @@ fn action_routable(env: &Env, ask: &Ask) -> bool {
 /// Fails, filing no hold, when the sheet row cannot be added, and the ask stays the human's. The
 /// same action already routed to the same sheet, its hold still standing, is joined instead
 /// (`open_action_hold`): the ask is cancelled naming that hold and no second hold or row is filed.
-/// An ask with a resume or a blocker never joins, as the open hold cannot carry a second ask.
+/// An ask with a resume or a blocker never joins, as the open hold cannot carry a second ask. A row
+/// already open on the sheet with the ask's own words (`notes ptask add` exit 3) is joined by its hold
+/// too (`twin_hold`), left as it stands.
 pub fn route_physical(env: &Env, file: &Path, when: &str) -> bool {
     let ask = env.ask(file);
     let id = ask.get("id");
@@ -190,18 +192,7 @@ pub fn route_physical(env: &Env, file: &Path, when: &str) -> bool {
     let carried = !ask.get("resume").is_empty() || !ask.get("blocker").is_empty();
     if !carried {
         if let Some(open) = open_action_hold(env, &q, &board) {
-            if !fm_set(file, &[("routed_hold", &open)])
-                || !env.closed(
-                    "cancelled",
-                    id,
-                    &format!("routed at {when}: an action, not a decision, already on the {board} sheet: joined hold {open}"),
-                )
-            {
-                eprintln!("agent-ask {when}: an action already held as {open}, but the ask could not be closed; it stays with the human");
-                return false;
-            }
-            eprintln!("agent-ask {when}: no ask filed: this action is already on the {board} sheet for the human, so no second row or hold was filed. Work that needs it waits on 'agent-hold check {open}', released when the human has done it.");
-            return true;
+            return join_hold(env, file, when, &board, &open);
         }
     }
     let hold = format!("human-{id}");
@@ -211,7 +202,15 @@ pub fn route_physical(env: &Env, file: &Path, when: &str) -> bool {
         eprintln!("agent-ask {when}: an action, but hold {hold} could not be set; the ask stays with the human");
         return false;
     }
-    let Some(rid) = add_sheet_row(&ask, &board, &hold, &q) else {
+    let row = add_sheet_row(&ask, &board, &hold, &q);
+    // An open row of the sheet already names the action: the ask joins its hold (ar-8393).
+    if let (SheetRow::Twin(err), false) = (&row, carried) {
+        if let Some(open) = twin_hold(err, &q, &hold) {
+            release_hold(env, &hold);
+            return join_hold(env, file, when, &board, &open);
+        }
+    }
+    let SheetRow::Filed(rid) = row else {
         release_hold(env, &hold);
         eprintln!("agent-ask {when}: an action, but no row could be added to the {board} sheet; the ask stays with the human");
         return false;
@@ -236,6 +235,38 @@ pub fn route_physical(env: &Env, file: &Path, when: &str) -> bool {
     };
     eprintln!("agent-ask {when}: no ask filed: this is an action for the human to do, not a decision. Filed sheet row {rid} and hold {hold}; work that needs it waits on 'agent-hold check {hold}', released when the human has done it.{then}");
     true
+}
+
+/// Cancel the pending ask naming the hold `open` of the same action already on the `board` sheet, so
+/// no second hold or row is filed. True once the ask is closed; false leaves it with the human.
+fn join_hold(env: &Env, file: &Path, when: &str, board: &str, open: &str) -> bool {
+    let id = env.ask(file).get("id").to_string();
+    if !fm_set(file, &[("routed_hold", open)])
+        || !env.closed(
+            "cancelled",
+            &id,
+            &format!("routed at {when}: an action, not a decision, already on the {board} sheet: joined hold {open}"),
+        )
+    {
+        eprintln!("agent-ask {when}: an action already held as {open}, but the ask could not be closed; it stays with the human");
+        return false;
+    }
+    eprintln!("agent-ask {when}: no ask filed: this action is already on the {board} sheet for the human, so no second row or hold was filed. Work that needs it waits on 'agent-hold check {open}', released when the human has done it.");
+    true
+}
+
+/// The hold of the open twin row `notes ptask add` named on stderr (exit 3): the line holding this
+/// ask's own words, `<q> (agent-ask `, names it as `agent-hold release human-<id>)`. None when no
+/// line is such a row, or its hold is the new one. A hold already free is left as it is.
+fn twin_hold(err: &str, q: &str, new: &str) -> Option<String> {
+    let line = err
+        .lines()
+        .find(|l| l.contains(&format!("{q} (agent-ask ")))?;
+    let rest = line.split_once("agent-hold release ")?.1;
+    let end = rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))?;
+    let hold = &rest[..end];
+    (hold.starts_with("human-") && rest[end..].starts_with(')') && hold != new)
+        .then(|| hold.to_string())
 }
 
 fn quiet() -> Opt<'static> {
@@ -263,10 +294,17 @@ fn release_hold(env: &Env, hold: &str) {
     sys::run(&w, &quiet());
 }
 
-/// The `run(` row on the project's human sheet, at `#high`: what to name it, or None when it could
-/// not be added. Exit 4 is a row waiting in the outbox for inbox-triage: the hold stands and the ask
-/// is routed all the same.
-fn add_sheet_row(ask: &Ask, board: &str, hold: &str, q: &str) -> Option<String> {
+/// What `notes ptask add` did with the `run(` row: filed it (named), refused it as an open twin
+/// (exit 3, the twin on stderr), or failed.
+enum SheetRow {
+    Filed(String),
+    Twin(String),
+    Failed,
+}
+
+/// The `run(` row on the project's human sheet, at `#high`. Exit 4 is a row waiting in the outbox
+/// for inbox-triage: the hold stands and the ask is routed all the same.
+fn add_sheet_row(ask: &Ask, board: &str, hold: &str, q: &str) -> SheetRow {
     let (id, project) = (ask.get("id"), ask.get("project"));
     let row_text =
         format!("run({project}): {q} (agent-ask {id}; when done: agent-hold release {hold}) #high");
@@ -275,12 +313,21 @@ fn add_sheet_row(ask: &Ask, board: &str, hold: &str, q: &str) -> Option<String> 
         ptask.extend(["--profile", ask.get("profile")]);
     }
     ptask.extend([board, "add", &row_text]);
-    let row = sys::run(&ptask, &Opt::quiet());
-    if row.code != 0 && row.code != 4 {
-        return None;
+    let row = sys::run(
+        &ptask,
+        &Opt {
+            quiet: true,
+            capture_err: true,
+            ..Opt::default()
+        },
+    );
+    match row.code {
+        3 => return SheetRow::Twin(row.err),
+        0 | 4 => {}
+        _ => return SheetRow::Failed,
     }
     if row.code == 4 {
-        return Some(format!("(in the outbox for the {board} sheet)"));
+        return SheetRow::Filed(format!("(in the outbox for the {board} sheet)"));
     }
     let rid = row
         .out
@@ -290,7 +337,7 @@ fn add_sheet_row(ask: &Ask, board: &str, hold: &str, q: &str) -> Option<String> 
             Some(rest.split_once(" -->")?.0.split(' ').next()?.to_string())
         })
         .unwrap_or_default();
-    Some(if rid.is_empty() {
+    SheetRow::Filed(if rid.is_empty() {
         format!("on {board}")
     } else {
         rid
@@ -736,6 +783,26 @@ mod tests {
         );
         assert_eq!(strip_granted("a (granted: x) b"), "a (granted: x) b");
         assert_eq!(strip_granted("plain"), "plain");
+    }
+
+    #[test]
+    fn a_twin_row_names_its_hold_only_on_a_line_with_the_asks_own_words() {
+        let q = "be at one wall panel";
+        let row = "already open on /x: - [ ] run(hc): be at one wall panel (agent-ask old1; when done: agent-hold release human-old1) #high";
+        assert_eq!(
+            twin_hold(row, q, "human-new").as_deref(),
+            Some("human-old1")
+        );
+        assert_eq!(twin_hold(row, q, "human-old1"), None);
+        assert_eq!(twin_hold(row, "be at a wall panel", "human-new"), None);
+        assert_eq!(
+            twin_hold(
+                "run(hc): be at one wall panel (agent-ask old1) #high",
+                q,
+                "human-new"
+            ),
+            None
+        );
     }
 
     #[test]
