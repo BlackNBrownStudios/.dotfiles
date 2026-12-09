@@ -595,6 +595,29 @@ done_on() {
   assert_equal "$(holder_row '{}' | jq -r .why)" 'slots full'
 }
 
+# ar-8387: razer-laptop read 8 running of 6 with an empty why: a worker was open, so the pass's gate held nothing, and
+# the machine hold was empty too. The row names the holder cap (units_max below the pace target) once no run unit is free.
+@test "the lease holder's row names its holder cap when its run units are full and nothing else held the pass" {
+  route_ready
+  acct main:ok
+  worker '2.0 16 1 50'
+  machine_why() { :; }
+  remote_open() { return 0; }
+  headroom_last() { echo '{"max_live": 50, "units_max": 6, "live_runs": 8, "slots_free": 0, "workers_free": 3}'; }
+  local row; row=$(holder_row '{}')
+  assert_equal "$(jq -r .why <<<"$row")" 'holder cap full: 8 run units of the 6 cap (DISPATCH_HOLDER_MAX_LIVE); workers take them'
+  assert_equal "$(jq -c '[.max_live, .free]' <<<"$row")" '[6,0]'
+  # No cap (units_max is the pace target) and no worker open: the same fullness is named without the cap or the workers.
+  remote_open() { return 1; }
+  headroom_last() { echo '{"max_live": 6, "units_max": 6, "live_runs": 6, "slots_free": 0}'; }
+  assert_equal "$(holder_row '{}' | jq -r .why)" 'run units full: 6 of 6'
+  # Negative controls: a free run unit leaves why empty, and a gate that held the pass wins.
+  headroom_last() { echo '{"max_live": 50, "units_max": 6, "live_runs": 4, "slots_free": 2}'; }
+  assert_equal "$(holder_row '{}' | jq -r .why)" ''
+  headroom_last() { echo '{"max_live": 50, "units_max": 6, "live_runs": 8, "slots_free": 0, "held": "pace target: 50 live sessions, the pace target is 50"}'; }
+  assert_equal "$(holder_row '{}' | jq -r .why)" 'pace target: 50 live sessions, the pace target is 50'
+}
+
 # ar-7271: 2026-12-01 09:58-17:33 this machine's store sat in a merge conflict while passes placed on razer-laptop,
 # whose clone never held those items: 24 read running with no session and 6 slugs got a second active file.
 @test "a worker takes no start while this machine's store has not reached origin, by a pass or by hand; the item stays queued" {
