@@ -444,7 +444,7 @@ STUB
   grep -qF 'agent-ask post --kind question --project game ' "$NOTES_FIXTURE/calls.log"
 }
 
-@test "reap: an ask cancelled in the human's words is not posed again; its row keeps the dead gate for starved" {
+@test "reap: an ask cancelled in the human's words is not posed again; its row is dropped in their words" {
   settle_fixture
   local d="$HOME/.agent/asks/game"
   printf 'id: hum1\nstatus: cancelled\nproject: game\nkind: question\nquestion: Push the v1.14.0 tag?\nclosed_reason: human 2026-12-07: releases are not human rows\n' > "$d/hum1.md"
@@ -463,8 +463,9 @@ STUB
   assert_equal "$(grep -c '^agent-ask post ' "$NOTES_FIXTURE/calls.log")" 2
   grep -qF 'ask\ hum3\ was\ cancelled' "$NOTES_FIXTURE/calls.log" || fail "$(cat "$NOTES_FIXTURE/calls.log")"
   [ ! -e "$REPOSED/hum1" ] && [ ! -e "$REPOSED/hum2" ] || fail "a human cancel was recorded as re-posted"
-  grep -q '^- \[ \] feat(game): ship the tag .*#ask/hum1/a <!-- id:gm-31 -->' <<<"$rows" || fail "$rows"
-  grep -q '^- \[ \] feat(game): wake it .*#ask/hum2 <!-- id:gm-32 -->' <<<"$rows" || fail "$rows"
+  # NEGATIVE CONTROL: before ar-8367 both rows stayed open on the dead gate and kept starved red (db-724, uK4PEW)
+  grep -q '^- \[x\] feat(game): ship the tag .*dropped: ask hum1 was cancelled, and #ask/hum1/a waited on it: human 2026-12-07: releases are not human rows' <<<"$rows" || fail "$rows"
+  grep -q '^- \[x\] feat(game): wake it .*dropped: ask hum2 was cancelled, and #ask/hum2 waited on it: the human: same as ask hold1' <<<"$rows" || fail "$rows"
   # an agent's cancel in the same pass (gone1, "superseded by later") is still posed again
   grep -q '^- \[ \] feat(game): superseded .*#ask/rep1 <!-- id:gm-33 -->' <<<"$rows" || fail "$rows"
 }

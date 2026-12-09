@@ -390,7 +390,13 @@ settle_answered_gates() {
         # did not answer, so the next pass reads it again. 1: no merged PR, so the work is not done.
         rc=0; land_row "$p" "$id" || rc=$?
         [ "$rc" != 3 ] || { say "settle_answered_gates: could not read the done queue items"; return 0; }
-        [ "$rc" = 1 ] && ! cancelled_by_human "$rsn" || continue 2
+        [ "$rc" = 1 ] || continue 2
+        if cancelled_by_human "$rsn"; then
+          # The human decided: the row is dropped in their words, not left on a dead gate for starved (ar-8367).
+          # A cancelled decision sheet's rows are left, as before.
+          [ -n "$sheet" ] || drop_cancelled_row "$prof" "$p" "$id" "$g" "$aid" "$rsn"
+          continue 2
+        fi
         # A cancelled decision sheet is not posed again whole: each of its rows joins the board's next one.
         if [ -n "$sheet" ]; then sheet_rejoin "$prof" "$p" "$id" "$g" "$aid" "$ask" "sheet $aid was cancelled (${rsn:-no reason given})" "$board"
         else repose_ask "$prof" "$p" "$id" "$g" "$aid" "$ask" "$rsn"; fi
@@ -537,8 +543,21 @@ follow_moved_gates() {
 # cancelled_by_human <closed reason> -- true when the cancel gives the human's words, "human <date>: <words>"
 # (fleet-asks, "Stuck asks"): the human deciding, not nobody, so neither the ask nor a sheet's rows are posed
 # again. Posed again, it asked what they had dismissed (8 of 25 re-posts by 2026-12-08, 5gadqT came back as
-# YykHNN). The row keeps its dead gate, so starved (stuck_rows) lists it, as for a re-post cancelled again.
+# YykHNN). Its row is dropped in their words (drop_cancelled_row); a row left on the dead gate kept starved
+# (stuck_rows) red, as db-724 did on uK4PEW (ar-5747).
 cancelled_by_human() { [[ $1 =~ ^(the\ )?human(\ [0-9]{4}-[0-9]{2}-[0-9]{2}[^:]*)?: ]]; }
+
+# drop_cancelled_row <profile> <project> <row id> <gate> <ask id> <closed reason> -- the human's cancel closes the
+# row it gated, as their skip does (settle_other_answer); the reason is the why, as the sanitized closed_reason.
+drop_cancelled_row() {
+  local prof=$1 p=$2 id=$3 g=$4 aid=$5 rsn=$6 why
+  why="ask $aid was cancelled, and #$g waited on it: $rsn"
+  if np "$prof" ptask "$p" --agent drop "$id" --why "$why" </dev/null >/dev/null 2>&1; then
+    logline "dropped $p row $id: $why"
+  else
+    say "settle_answered_gates: could not drop $p row $id ($why)"
+  fi
+}
 
 repose_ask() {
   local prof=$1 p=$2 id=$3 g=$4 aid=$5 ask=$6 rsn=$7 f q kind ap opts='' n ctx new gate err rc
