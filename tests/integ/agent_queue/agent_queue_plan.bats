@@ -539,12 +539,13 @@ EOF
   AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/pp.md" --project level --from shepherd --priority low
   assert_failure; assert_output --partial "pp-p2 is queued with other phases than"
   [ "$(ls "$AGENT_QUEUE_DIR/queued" | wc -l)" -eq 2 ]
-  # but a chain slug that claims no phase at all (no phases: line, ar-8409) is the item of the phase its slug stands for: kept, not refused
+  # but a chain slug that claims no phase (no phases: line, ar-8409) is the item of the phase its slug stands for: kept, not refused,
+  # unless its task names another phase of the plan
   sed -i '/^phases: /d' "$(item queued pp-p2)"
-  run "$AQ" add --plan "$SANDBOX/pp.md" --project level --from shepherd --priority low --dry-run
-  assert_success; assert_output --partial "kept pp-p2, queued by an earlier add of"
-  refute_output --partial "would queue pp-p2"
-  "$AQ" set pp-p2 phases=2 >/dev/null
+  sed -i 's/Phase 2 of/Phase 1 of/' "$(item queued pp-p2)"
+  AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/pp.md" --project level --from shepherd --priority low
+  assert_failure; assert_output --partial "pp-p2 is queued with other phases than"
+  sed -i 's/Phase 1 of/Phase 2 of/' "$(item queued pp-p2)"
   AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/pp.md" --project level --from shepherd --priority low
   assert_success
   assert_output --partial "kept pp-p1, queued by an earlier add of"
