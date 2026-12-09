@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # The brief of a validate item, which cmd_validate files for agent-land: a second agent's review of one PR
-# head. Sourced by fleet-dispatch, whose plan_phase_list plan_land_args reads.
+# head, and plan_land_args, the --plan/--phase of a landing that land_brief shares. Sourced by fleet-dispatch, whose plan_phase_list it reads.
 
 # validate_read <author slug> <owner/repo#N> <head> [<forgejo host/owner/repo>] -> steps 1 and 2 of a validate
 # brief: how to reach the PR's head and read it. A Forgejo PR is read with git and its API, since gh reads the

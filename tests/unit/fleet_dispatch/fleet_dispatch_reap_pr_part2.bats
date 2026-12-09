@@ -203,6 +203,13 @@ EOF
   run land_brief "$(agent-queue show fix-crash --json)" claude
   assert_output --partial 'agent-land 12 --repo o/game --item fix-crash in the foreground'
   refute_output --partial '--phase'
+  # a held phase already ticked, and an item with no plan, get the bare landing too
+  sed -i 's/^- \[ \] P2/- [x] P2/' "$SANDBOX/plan.md"
+  agent-queue set fix-crash phases=2 >/dev/null
+  run land_brief "$(agent-queue show fix-crash --json)" claude
+  refute_output --partial '--phase'
+  run land_brief "$(agent-queue show fix-crash --json | jq -c 'del(.plan)')" claude
+  assert_output --partial 'agent-land 12 --repo o/game --item fix-crash in the foreground'
 }
 
 
