@@ -62,7 +62,7 @@ HERE="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 LIB="$HERE/../lib"
 # First, so its load time is no later than any file sourced below (watch_fresh).
 # shellcheck source=/dev/null
-. "$LIB/self-reload.sh"
+. "$HERE/../src/inbox-triage/lib/self-reload.sh"
 # shellcheck source=/dev/null
 . "$LIB/agent-proof.sh"
 # shellcheck source=/dev/null

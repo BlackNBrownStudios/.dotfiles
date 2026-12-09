@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# .local/lib/self-reload.sh and agentctl-inbox-triage watch_fresh: a watcher whose sourced library
+# .local/src/inbox-triage/lib/self-reload.sh and agentctl-inbox-triage watch_fresh: a watcher whose sourced library
 # changed on disk since it started execs itself again before its next sweep, so a merged fix to
 # route.sh is live without a restart (2026-12-08: #5243 and #5261 waited hours behind a 19:05
 # watcher). An unchanged library leaves it running (the negative control).

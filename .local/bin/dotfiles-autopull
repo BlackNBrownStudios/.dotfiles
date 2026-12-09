@@ -315,7 +315,7 @@ attach_notes() {
 # functions, so a merged fix to the runner is not live until its restart: the route prompt of #1815
 # filed with the old one for hours (ar-1633). Like a Rust unit, one that is not running stays down.
 # Only the script itself is compared: a change to a library it sources reaches a runner that checks
-# its own files (.local/lib/self-reload.sh, agentctl-inbox-triage watch_fresh) at its next pass, and
+# its own files (.local/src/inbox-triage/lib/self-reload.sh, agentctl-inbox-triage watch_fresh) at its next pass, and
 # any other at its next start (`agentctl restart <name>`). The conf is read as text, not sourced: the last KIND and COMMAND win,
 # as `source` would have them.
 attach_runners() {

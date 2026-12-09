@@ -15,7 +15,7 @@
 # with its own argv (agentctl-inbox-triage watch_fresh).
 
 # shellcheck source=/dev/null
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/stat.sh"
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../lib/stat.sh"
 
 # The second this process loaded its code; never taken from the environment, so an exec starts fresh.
 SELF_LOADED_AT="$(date +%s)"
