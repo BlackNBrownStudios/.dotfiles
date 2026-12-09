@@ -184,3 +184,18 @@ FAKE
   assert_failure
   [ -s "$LOG.jobs" ]
 }
+
+@test "on CI the crate gate splits the CPUs between crates and rustc, and a --run gives one cargo all of them" {
+  touch "$BATS_TEST_TMPDIR/present"
+  printf '#!/bin/sh\necho 4\n' >"$T/bin/nproc"
+  chmod +x "$T/bin/nproc"
+  PATH="$T/bin:$PATH" CI=true run "$T/tests/docker.sh" test-rust
+  assert_success
+  run grep -vxF '1/4' "$LOG.jobs"
+  assert_failure
+  rm -f "$LOG.jobs"
+  PATH="$T/bin:$PATH" CI=true CARGO_BUILD_JOBS=0 run "$T/tests/docker.sh" --run x y
+  assert_success
+  run grep -vxF '4/4' "$LOG.jobs"
+  assert_failure
+}
