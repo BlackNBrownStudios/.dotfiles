@@ -49,6 +49,7 @@
 #   fleet-dispatch hosts [--json] [--live]  each fleet worker from the last pass's snapshot (HOSTS_SNAP) while it is under DISPATCH_KEPT_MIN old: placed or not, run units, load, and why it takes no session; --live reads now, with who holds the fleet lease, stuck starts, and (text only) each project with queued items no worker can take, and why; off the fleet lease holder it runs on the holder
 #   fleet-dispatch harness-ready H...  each headless harness this machine runs as a fleet worker, else "H: why" (probe_hosts asks it on each worker)
 #   fleet-dispatch profiles [--json]  the run-type profiles (run-types.json): one line per run type; rc 1 naming each fault when the file is wrong
+#   fleet-dispatch mem                 this machine's memory as a start reads it: MemTotal, MemAvailable, its k3s pods', its user slice's limit and use, the lease singletons' reserve, then each dispatched session's memory and age (probe_hosts asks it on each worker, holder_room here)
 #   fleet-dispatch kit                 the launchers this machine runs a fleet session on (claude, codex, opencode, agy) and srt when it can hold a run (probe_hosts and start --host ask it on each worker)
 #   fleet-dispatch lane-sandbox CWD    a claude session's lane sandbox env, then its --settings flags, built here under DISPATCH_SANDBOX_PROFILE (start --host asks it on the worker)
 #   fleet-dispatch harness-prep H SID CWD  make a sandboxed run's config_dir, run dir and srt settings here; prints "config<TAB>run dir<TAB>config_dir" (start --host asks it on the worker)
@@ -136,7 +137,7 @@ set -uo pipefail
 DISPATCH_CONF_KEYS=(
   DISPATCH_PROFILES DISPATCH_PER_PASS DISPATCH_LOW_WATER DISPATCH_ORPHAN_HOURS
   DISPATCH_MAX_LOAD
-  DISPATCH_HOST_MEM_MIN_PCT DISPATCH_HOLDER_MAX_LIVE DISPATCH_START_LOAD
+  DISPATCH_HOST_MEM_MIN_PCT DISPATCH_START_LOAD
   DISPATCH_RED_FLOOR DISPATCH_CHAIN_FLOOR DISPATCH_PLAN_LOAD_FLOOR DISPATCH_FIX_TRIES DISPATCH_SKIP_TTL_HOURS DISPATCH_TRAINEE_REVIEW_HOURS
   DISPATCH_PROJECT_SHARE_H
   DISPATCH_ROLLUP_DAYS DISPATCH_ROLLUP_MIN DISPATCH_ROLLUP_BOARD
@@ -157,7 +158,7 @@ DISPATCH_CONF_KEYS=(
 # mechanism, and a worker carries no private overlay, so they load no conf. One that read a tuning key
 # would still stop loud: an unbound variable under set -u.
 case "$([ "${BASH_SOURCE[0]}" = "$0" ] && echo "${1:-} ${2:-}")" in
-  "kit "* | "harness-ready "* | "lane-sandbox "* | "harness-prep "* | "trainee-patch "* | "item-end "* | "record-end "* | "canary-close "* | "run-log "* | "record --here" | "restore --here") DISPATCH_WORKER_VERB=1 ;;
+  "kit "* | "mem "* | "harness-ready "* | "lane-sandbox "* | "harness-prep "* | "trainee-patch "* | "item-end "* | "record-end "* | "canary-close "* | "run-log "* | "record --here" | "restore --here") DISPATCH_WORKER_VERB=1 ;;
   *) DISPATCH_WORKER_VERB=''; dispatch_conf_load ;;
 esac
 
@@ -769,13 +770,13 @@ FLOOR_SHUT=10
 # into its place), whether its store is in a merge conflict with origin (.sync/conflict: a session
 # there cannot push its queue writes), whether ~/.notes is a clone there (without it every notes and
 # board command fails and git-sync-notes.service fails CHDIR: razer-laptop, 2026-11-19, ar-3784), its CPU temperature from
-# its own cpu-temp.sh read_tctl ("-" with no sensor or no lib), its last boot (/proc/stat btime, "-" when unread; the hosts snapshot's boot), and after a "kit" line its
+# its own cpu-temp.sh read_tctl ("-" with no sensor or no lib), its last boot (/proc/stat btime, "-" when unread; the hosts snapshot's boot), after a "mem" line its
+# `fleet-dispatch mem` (host_room, none from an older fleet-dispatch there, which takes nothing), and after a "kit" line its
 # `fleet-dispatch kit` (claude, codex, opencode, srt), so a worker with no claude still takes an item
 # on a harness it has: HOST_PROBE[<name>] is "<load> <cores> <ready 0|1> <mem %> <conflict 0|1> <notes 0|1> <tctl C|-> <boot epoch|-> <probed epoch>", or "unreachable",
 # the last the worker's clock when it answered (the hosts snapshot's `probed`, which the bar ages a worker's reason by, ar-7915),
-# and HOST_KIT[<name>] the kit, empty from an older fleet-dispatch there (no kit verb); a kick's later rounds keep HOST_KIT and HOST_HARN from its first full probe of the worker and skip those asks (KICK, ar-7539). HOST_FREE[<name>] is its fleet_max_live less the run units its live sessions hold,
-# and start_items takes each start there off it; HOST_RUNS is the runs that count, the given ones,
-# each gateway run on a worker (live_runs --gateway) and each hand start (live_hand; one here names no worker). After the kit, a "missing" line lists each roster repo (fleet_repos, fleet_repos_extra, passed as
+# and HOST_KIT[<name>] the kit, empty from an older fleet-dispatch there (no kit verb); a kick's later rounds keep HOST_KIT and HOST_HARN from its first full probe of the worker and skip those asks (KICK, ar-7539). HOST_ROOM[<name>] is the sessions its measured
+# memory and pace hold (host_room), and HOST_TAKEN what start_items took there since (host_free). After the kit, a "missing" line lists each roster repo (fleet_repos, fleet_repos_extra, passed as
 # FLEET_PROBE_REPOS) with no checkout on the worker: HOST_MISSING[<name>], which host_takers and start_host_checks read, so an item
 # in a repo the play has not cloned there goes elsewhere instead of failing in the worker's wt each pass (ar-5245). For a worker that lists fleet_harnesses, the same ssh runs
 # `fleet-dispatch harness-ready` on them after a "harnesses" line: HOST_HARN[<name>] is the ones it
@@ -783,8 +784,8 @@ FLOOR_SHUT=10
 # pass, before the gates, so every gate and pick in it reads the same numbers: a gate runs in a
 # subshell and cannot write back.
 # HOST_BOOKED is what every k3s node's pods book, or why the cluster was unread (read_booked), which a worker's room keeps out.
-HOST_RUNS='' HOST_BOOKED=''
-declare -gA HOST_PROBE=() HOST_FREE=() HOST_HARN=() HOST_HARN_WHY=() HOST_KIT=() HOST_MISSING=()   # -g: global when a test sources this inside a function
+HOST_BOOKED=''
+declare -gA HOST_PROBE=() HOST_TAKEN=() HOST_ROOM=() HOST_HARN=() HOST_HARN_WHY=() HOST_KIT=() HOST_MISSING=()   # -g: global when a test sources this inside a function
 
 # --- verbs ---------------------------------------------------------------------------
 

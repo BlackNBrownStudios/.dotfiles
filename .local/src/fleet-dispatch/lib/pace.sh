@@ -21,20 +21,15 @@ freed_item() {
 # itself, with the fleet worker it runs on. A hand launch or a restore is tagged and tracked like any
 # other, but holds none of the runner's units: a dozen restored sessions must not stop dispatch for the day.
 # A parked session holds none either: its claude has exited and costs nothing until it is unparked.
-# With --gateway, only the other runs (codex, a gateway harness) on a fleet worker: none holds a unit
-# of the Claude target, but each holds one of its worker's fleet_max_live (probe_hosts).
 live_runs() {
-  local slug server sess by project area state weight _agent _started _sids host gw="${1:-}"
-  while IFS=$'\x1f' read -r slug server sess by project area state weight _agent _started _sids host; do
+  local slug server sess by project area weight _agent _started _sids host
+  while IFS=$'\x1f' read -r slug server sess by project area _ weight _agent _started _sids host; do
     [ -n "$sess" ] || continue
     [ "$by" = dispatch ] || continue
-    # A gateway run in review is its replay (gateway_launch), which holds no run unit.
-    if [ "$gw" = --gateway ]; then { [ -n "$host" ] && ! panel_lists "$_agent" && [ "$state" != review ]; } || continue
-    else panel_lists "$_agent" || continue   # the target is Claude's (pace_target): a codex or gateway run holds its own source's room, not a unit of it
-    fi
+    panel_lists "$_agent" || continue   # the target is Claude's (pace_target): a codex or gateway run holds its own source's room, not a unit of it
     [ -n "$host" ] || ! parked "$sess" "$_sids" || continue
     # A session here waiting on the human or its landing turn holds no unit, as pace_target counts it no live session (a worker's row is a pass behind: it keeps its unit).
-    [ -n "$host" ] || [ "$gw" = --gateway ] || ! freed_item "$slug" || continue
+    [ -n "$host" ] || ! freed_item "$slug" || continue
     session_live "$sess" "$server" "$host" && printf '%s/%s %s%s\n' "$project" "$area" "$weight" "${host:+ $host}"
   done < <(item_sessions)
   return 0
@@ -51,62 +46,40 @@ units_on() {
   echo "$u"
 }
 
-# live_units -> the run units the runner's live sessions hold on this machine, out of holder_units.
+# live_units -> the run units the runner's live sessions hold on this machine, out of the pace target.
 live_units() { live_runs | units_on ''; }
 
-# holder_cap -> the run units DISPATCH_HOLDER_MAX_LIVE (<host>:<units> words) gives this machine, or nothing when it
-# names no FLEET_HOST. The lease holder also runs agent-web and the fleet singletons, so a small home caps its own
-# sessions and the rest place on the workers. Why: razer-laptop held the lease with 15 session units on 30 GB and
-# no swap, and agent-web was OOM-killed 20 times in a day (2026-12-07, ar-7433).
-holder_cap() {
-  local t
-  for t in $DISPATCH_HOLDER_MAX_LIVE; do
-    [ "${t%%:*}" != "$FLEET_HOST" ] || { echo "${t#*:}"; return 0; }
-  done
+# holder_room -> "<slots> <why>": the light sessions this machine's own memory holds now (mem_room over its cmd_mem,
+# less what its own k3s pods book but do not use). While it holds the fleet lease, cmd_mem keeps room for agent-web and the
+# fleet singletons to double: razer-laptop held the lease with 15 session units on 30 GB and no swap, and agent-web was
+# OOM-killed 20 times in a day (2026-12-07, ar-7433). Measured, so a session waiting on the human, a hand start and a
+# freed one hold what they hold, which a count of units (DISPATCH_HOLDER_MAX_LIVE, ar-7433 P6) had to guess.
+holder_room() {
+  local bk; read -r _ bk <<<"$(host_booking "$FLEET_HOST")"
+  mem_room "$(cmd_mem)" "$bk" | cut -d' ' -f1,4-
 }
 
-# holder_units -> the run units this machine's own sessions may hold: the pace target, or the holder cap
-# (holder_cap) where that is lower. Read after pace_target.
-holder_units() {
-  local cap; cap=$(holder_cap)
-  echo $(( ${cap:-$TARGET} < TARGET ? ${cap:-$TARGET} : TARGET ))
-}
-
-# freed_units -> the run units this machine's freed sessions (freed_item: waiting on the human or their landing
-# turn) would hold. live_runs leaves them out of the pace, but their Claude keeps its memory, so the holder cap
-# counts them (own_room): on 2026-12-08 razer-laptop's pass read 0 of 6 free at 06:53, started nothing here until
-# 07:14, and its live units still went 5 -> 8 when three freed sessions went back to work (ar-7433 P6).
-freed_units() {
-  local slug server sess by weight agent sids host u=0
-  while IFS=$'\x1f' read -r slug server sess by _ _ _ weight agent _ sids host; do
-    [ -n "$sess" ] && [ "$by" = dispatch ] && [ -z "$host" ] || continue
-    panel_lists "$agent" && freed_item "$slug" || continue
-    ! parked "$sess" "$sids" || continue
-    session_live "$sess" "$server" && u=$(( u + $(weight_units "$weight") ))
-  done < <(item_sessions)
-  echo "$u"
-}
-
-# own_room <live units> [<gap>] -- UNITS_FREE, the run units this machine's own starts may take: holder_units less
-# <live units>, at most HOLDER_FREE, what the holder cap (holder_cap) leaves once the freed sessions are
-# counted too (freed_units), and none when <gap>, the pace target's room for any session, is 0; with no <gap>
-# (preempt_pick, unpark_preempted, headroom) the pace target does not clamp it. HOLDER_FREE is
-# empty where no cap names this machine. A floor passes the pace target with its own UNITS_FREE, never
-# HOLDER_FREE, which each start here takes from (start_units, pick_item).
+# own_room <live units> [<gap>] [<holder room>] -- UNITS_FREE, the run units this machine's own starts may take: the pace target less
+# <live units>, at most HOLDER_FREE, what its measured memory holds (holder_room, or <holder room> when the caller read it for its why), and none when
+# <gap>, the pace target's room for any session, is 0; with no <gap> (preempt_pick, unpark_preempted, headroom) the pace
+# target does not clamp it. A floor passes the pace target with its own UNITS_FREE, never HOLDER_FREE, which each start
+# here takes from (start_units, pick_item).
 own_room() {
-  local cap free; cap=$(holder_cap) free=$(( $(holder_units) - $1 ))
-  [ -z "$cap" ] || cap=$(( cap - $1 - $(freed_units) ))
-  [ -z "$cap" ] || [ "$free" -le "$cap" ] || free=$cap
+  local free=$(( TARGET - $1 ))
+  read -r HOLDER_FREE _ <<<"${3:-$(holder_room)}"
+  [ "$free" -le "$HOLDER_FREE" ] || free=$HOLDER_FREE
   [ "${2:-1}" -gt 0 ] || free=0
-  UNITS_FREE=$free HOLDER_FREE=$cap
+  UNITS_FREE=$free
 }
 
-# holder_takes <item json> <units> -- the holder cap leaves room for a start of <units> here (HOLDER_FREE), or
-# names no cap, or no worker may run the item (host_agent: a red, a trainee batch review, a thread it resumes, a
-# stack), which then starts here past it and is counted. Why: the floors passed the cap, and razer-laptop held
-# 7 to 10 units against its 6 for 245 of 1283 minutes on 2026-12-07 and 08 (ar-7433 P6).
+# holder_takes <item json> <units> -- this machine's memory holds a start of <units> here (HOLDER_FREE, read now when no
+# own_room did), whatever the item: a red or a stack that no worker may run waits for room as any other. Why: the floors
+# passed the old holder cap, and razer-laptop held 7 to 10 units against its 6 for 245 of 1283 minutes on 2026-12-07
+# and 08 (ar-7433 P6).
 holder_takes() {
-  [ -z "${HOLDER_FREE:-}" ] || [ "$2" -le "$HOLDER_FREE" ] || [ -z "$(host_agent "$1")" ]
+  local free=${HOLDER_FREE:-}
+  [ -n "$free" ] || read -r free _ <<<"$(holder_room)"
+  [ "$2" -le "$free" ]
 }
 
 # pace_target -- TARGET is the live Claude sessions the fleet fills to now: the live count plus what the
@@ -656,8 +629,7 @@ other_room() {
 
 # live_hand -> "<project>/<area> <weight>[ <host>]", as live_runs, per live queue item a run slot does not hold: any `by`
 # but dispatch (a hand start, a resume, a --running record with no origin). They add load, which the gate reads, but no
-# run slot. One on a fleet worker holds its units of that worker's fleet_max_live, as a dispatched one does (probe_hosts):
-# razer read 2 of 3 free with two hand sessions on it (2026-11-18, ar-3217). A parked one adds no load.
+# run slot; on a fleet worker their memory and load are in its probe like any session's (host_free). A parked one adds no load.
 live_hand() {
   local slug server sess by project area state weight _agent _started _sids host
   while IFS=$'\x1f' read -r slug server sess by project area state weight _agent _started _sids host; do
