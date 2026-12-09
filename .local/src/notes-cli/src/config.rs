@@ -715,6 +715,12 @@ pub struct Profile {
 }
 
 impl Profile {
+    /// The write lock `<state_dir>/<name>.lock`, released when dropped: each file a writer reads,
+    /// changes and writes whole has its own name (`backlog::LOCK`, `project_tasks::LOCK`, `report::LOCK`).
+    pub(crate) fn lock(&self, name: &str) -> Result<crate::md::FileLock> {
+        crate::md::lock_file(&self.state_dir.join(format!("{name}.lock")))
+    }
+
     /// The reports agents file for the human: `<root>/inbox`.
     pub fn inbox(&self) -> PathBuf {
         self.root.join(INBOX_DIR)

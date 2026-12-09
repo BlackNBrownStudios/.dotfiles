@@ -62,7 +62,8 @@ function setrowState(it) {
   return rec2(`<b>${esc(it.value_text)}</b> ${pill}`, `${it.value_text} ${it.source_text}`, esc(sub), sub);
 }
 
-// The detail under an opened row: the facts, Promote, the time hint, and the schedule, a window a line.
+// The detail under an opened row: the description and why its default is what it is (settings why),
+// the facts, Promote, the time hint, and the schedule, a window a line.
 function setrowDetail(it, o) {
   const k = esc(it.key);
   if (it.kind === "locked") {
@@ -81,6 +82,7 @@ function setrowDetail(it, o) {
     return `<div class="cline"><b>${esc(r.value)}</b>${when}, by ${esc(r.by)} ${statePill(r.state, r.state === "In force" ? "ok" : "")}${end}</div>`;
   }).join("");
   return (it.description ? `<div>${esc(it.description)}</div>` : "") +
+    kvLine("Why", it.why ? `<span class="why">${esc(it.why)}</span>` : "") +
     (it.note?.text ? `<div class="${levelClass(it.level)}">${esc(shownFull(it.note))}</div>` : "") +
     kvLine("Default", esc(it.default_text)) + kvLine("Range", esc(it.range)) + kvLine("Read by", esc(it.reader)) + kvLine("Scope", esc(it.scope)) +
     (it.who ? kvLine("Who sets it", esc(SETTINGS_WHO[it.who] || it.who) + (it.rule ? ` (rule <code>${esc(it.rule)}</code>)` : "")) : "") +

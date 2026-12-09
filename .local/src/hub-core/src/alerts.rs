@@ -448,7 +448,7 @@ pub fn machinery(infra: &Infra) -> Vec<String> {
     items.extend(infra.ci.red.iter().cloned());
     items.extend(stuck_runs(infra).iter().map(StuckRun::line));
     if let Some(why) = infra.feed() {
-        items.insert(0, why.into());
+        items.insert(0, why);
     } else if infra.get("runners").is_empty() {
         items.push("no runner series from the exporter".into());
     }
