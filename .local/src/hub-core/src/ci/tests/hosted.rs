@@ -43,7 +43,7 @@ fn a_github_hosted_job_waits_but_is_never_stuck() {
 
 /// A hosted job asking for a label GitHub's runners do not hold (the quotes of `"ubuntu-24.04"`
 /// kept literal, 2026-12-08: 28 jobs waited 9h) reads stuck, with nobody to run it, and is a
-/// red line; the same label without the quotes is GitHub's to run (ar-8386).
+/// red line; the same label without the quotes, and a larger runner's own name, are GitHub's to run (ar-8386).
 #[test]
 fn a_hosted_job_with_a_label_github_does_not_hold_reads_stuck() {
     let mut i = board();
@@ -57,15 +57,17 @@ fn a_hosted_job_with_a_label_github_does_not_hold_reads_stuck() {
             (job("quoted", "\"ubuntu-24.04\""), "32400"),
             (job("plain", "ubuntu-24.04"), "300"),
             (job("arm", "ubuntu-22.04-arm"), "300"),
+            (job("large", "gha-large_8core"), "300"),
         ]),
     );
     let ci = build(&i);
     let q = |name: &str| ci.queue.iter().find(|q| q.job == name).unwrap();
     assert!(q("quoted").stuck);
     assert_eq!(q("quoted").at, "");
+    assert!(!q("quoted").hosted, "no reader may call it GitHub's");
     assert_eq!(q("quoted").missing, ["\"ubuntu-24.04\""]);
-    // Negative control: the same label unquoted, and an arm one, wait on GitHub.
-    for ok in ["plain", "arm"] {
+    // Negative control: the same label unquoted, an arm one and a larger runner's name wait on GitHub.
+    for ok in ["plain", "arm", "large"] {
         assert!(!q(ok).stuck, "{ok}");
         assert_eq!(q(ok).at, HOSTED);
     }

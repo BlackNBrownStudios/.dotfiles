@@ -99,6 +99,9 @@ fn mark_stuck(q: &mut Queued, online: &[&Runner], pools: &[Pool]) {
             .collect();
         q.stuck = !q.missing.is_empty();
         if q.stuck {
+            // No runner of GitHub's takes it, so it is nobody's: every reader of `hosted`
+            // (the TUI and agent-web CAN column) then says nobody.
+            q.hosted = false;
             q.at = String::new();
         }
         return;
@@ -119,20 +122,16 @@ fn mark_stuck(q: &mut Queued, online: &[&Runner], pools: &[Pool]) {
     }
 }
 
-/// A label GitHub's own runners can hold: `ubuntu-`, `windows-` or `macos-` and a name of
-/// letters, digits, `.` and `-` (`ubuntu-24.04`, `ubuntu-latest`, `macos-14-xlarge`). A quote,
-/// a space or any other mark in it is one no runner holds, so a job asking for it never starts.
+/// A label GitHub's own runners can hold, as far as its spelling says: letters, digits, `.`, `-`
+/// and `_`. A quote, a space or any other mark in it (the literal quotes of `"ubuntu-24.04"`) is
+/// one no runner holds, so a job asking for it never starts. A well-formed name no runner holds
+/// (`ubuntu-24.4`) is not caught: only the spelling is checked, so a larger runner's own name
+/// stays GitHub's.
 fn github_label(label: &str) -> bool {
-    let l = label.to_lowercase();
-    ["ubuntu-", "windows-", "macos-"]
-        .iter()
-        .filter_map(|p| l.strip_prefix(p))
-        .any(|rest| {
-            !rest.is_empty()
-                && rest
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
-        })
+    !label.is_empty()
+        && label
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
 }
 
 /// Where a job holding `need` starts first and in how many seconds: an idle fitting slot now,
