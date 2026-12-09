@@ -176,98 +176,96 @@ impl Step<'_> {
             },
         }
     }
+
+    /// The live_owner question this step asks: its kind, its value, the item not counted. A promote's
+    /// row counts every item, the add's own slug too.
+    fn ask(&self, q: &Checks) -> (&'static str, String, String) {
+        let me = q.slug.to_string();
+        match self {
+            Step::Cause(c) => ("cause", c.to_string(), me),
+            Step::From { row, .. } => ("row", row.to_string(), String::new()),
+            Step::Pr(r) => ("pr", r.to_string(), me),
+            Step::Phase { file, ph } => ("plan", format!("{file}#{ph}"), me),
+            Step::Story => ("row", format!("{}:{}", q.story_board, q.story_row), me),
+            Step::Area => ("area", format!("{}:{}", q.project, q.area), me),
+        }
+    }
+
+    /// The refusal when `own` already holds what this step checks (Area never refuses).
+    fn refused(&self, q: &Checks, own: &str) -> Said {
+        let claim = format!("work it there, or take it over with agent-queue claim {own}");
+        match self {
+            Step::Cause(c) => refuse(EX_DIE, format!("{c} is already owned by {own}: {claim}")),
+            Step::From { id, .. } => refuse(
+                EX_OWNED,
+                format!("row {id}: {own} already works that row; its landing closes it"),
+            ),
+            Step::Pr(r) => refuse(EX_DIE, format!("{r} is already recorded by {own}: {claim}")),
+            Step::Phase { file, ph } => refuse(
+                EX_DIE,
+                format!("phase {ph} of {file} is already held by {own}: {claim}"),
+            ),
+            Step::Area => Said {
+                err: Vec::new(),
+                rc: 0,
+            },
+            Step::Story => {
+                let hint = if q.running.is_empty() {
+                    String::new()
+                } else {
+                    format!(" (a session doing that work records itself on it: agent-queue claim {own})")
+                };
+                refuse(
+                    EX_OWNED,
+                    format!(
+                        "{} is not queued: row {}: {own} already works that row; its landing closes it{hint}",
+                        q.slug, q.story_row
+                    ),
+                )
+            }
+        }
+    }
 }
 
-/// live_owner: the items, `me` aside, that own the value.
-fn first<'i>(
-    items: &'i [Item],
-    kind: &str,
-    value: &str,
-    me: &str,
-    own_plan: &str,
-) -> Result<Vec<&'i Item>, String> {
-    owners::owners(
-        items,
-        &Ask {
-            kind,
-            value,
-            me,
-            own_plan,
-        },
-    )
+/// area_held's warning: who else holds the area, or nothing.
+fn area_warning(q: &Checks, held: &[&Item]) -> Option<String> {
+    let names: Vec<String> = held
+        .iter()
+        .map(|it| match it.session.as_str() {
+            "" => format!("{} ({})", it.slug, it.state),
+            se => format!("{} ({} in {se})", it.slug, it.state),
+        })
+        .collect();
+    (!names.is_empty()).then(|| {
+        format!(
+            "agent-queue: area {} on {} is already held by {}; dispatch starts no second session there, so check this is not the same work",
+            q.area,
+            q.project,
+            names.join(", ")
+        )
+    })
 }
 
 /// The owner checks of one call over the active items: the first refusal, with its exit, or the
-/// area warning (exit 0).
+/// area warning (exit 0). A plan phase the calling session's own item holds is no refusal.
 pub fn check(items: &[Item], q: &Checks) -> Result<Said, String> {
     let mut warn = Vec::new();
     for step in q.steps() {
-        match step {
-            Step::Cause(c) => {
-                if let Some(own) = first(items, "cause", c, q.slug, q.own_plan)?.first() {
-                    let own = &own.slug;
-                    return Ok(refuse(EX_DIE, format!("{c} is already owned by {own}: work it there, or take it over with agent-queue claim {own}")));
-                }
-            }
-            Step::From { row, id } => {
-                if let Some(own) = first(items, "row", row, "", q.own_plan)?.first() {
-                    return Ok(refuse(
-                        EX_OWNED,
-                        format!(
-                            "row {id}: {} already works that row; its landing closes it",
-                            own.slug
-                        ),
-                    ));
-                }
-            }
-            Step::Pr(r) => {
-                if let Some(own) = first(items, "pr", r, q.slug, q.own_plan)?.first() {
-                    let own = &own.slug;
-                    return Ok(refuse(EX_DIE, format!("{r} is already recorded by {own}: work it there, or take it over with agent-queue claim {own}")));
-                }
-            }
-            Step::Phase { file, ph } => {
-                let value = format!("{file}#{ph}");
-                let held = first(items, "plan", &value, q.slug, q.own_plan)?;
-                if let Some(own) = held.iter().find(|it| it.slug != q.me) {
-                    let own = &own.slug;
-                    return Ok(refuse(EX_DIE, format!("phase {ph} of {file} is already held by {own}: work it there, or take it over with agent-queue claim {own}")));
-                }
-            }
-            Step::Story => {
-                let value = format!("{}:{}", q.story_board, q.story_row);
-                if let Some(own) = first(items, "row", &value, q.slug, q.own_plan)?.first() {
-                    let own = &own.slug;
-                    let hint = if q.running.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" (a session doing that work records itself on it: agent-queue claim {own})")
-                    };
-                    return Ok(refuse(
-                        EX_OWNED,
-                        format!(
-                            "{} is not queued: row {}: {own} already works that row; its landing closes it{hint}",
-                            q.slug, q.story_row
-                        ),
-                    ));
-                }
-            }
-            Step::Area => {
-                let value = format!("{}:{}", q.project, q.area);
-                let held: Vec<String> = first(items, "area", &value, q.slug, q.own_plan)?
-                    .iter()
-                    .map(|it| {
-                        if it.session.is_empty() {
-                            format!("{} ({})", it.slug, it.state)
-                        } else {
-                            format!("{} ({} in {})", it.slug, it.state, it.session)
-                        }
-                    })
-                    .collect();
-                if !held.is_empty() {
-                    warn.push(format!("agent-queue: area {} on {} is already held by {}; dispatch starts no second session there, so check this is not the same work", q.area, q.project, held.join(", ")));
-                }
-            }
+        let (kind, value, me) = step.ask(q);
+        let ask = Ask {
+            kind,
+            value: &value,
+            me: &me,
+            own_plan: q.own_plan,
+        };
+        let held = owners::owners(items, &ask)?;
+        if let Step::Area = step {
+            warn.extend(area_warning(q, &held));
+            continue;
+        }
+        let mine = |it: &&&Item| matches!(step, Step::Phase { .. }) && it.slug == q.me;
+        if let Some(own) = held.iter().find(|it| !mine(it)) {
+            return Ok(step.refused(q, &own.slug));
         }
     }
     Ok(Said { err: warn, rc: 0 })
