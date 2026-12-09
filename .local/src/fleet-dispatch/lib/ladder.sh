@@ -589,9 +589,10 @@ item_end() {
 
 # item_claude_end <item json> -> the end_reason of the newest Claude session the item claimed whose transcript
 # is on disk (any account's), when that transcript ends on the CLI's own error line (claude_end): provider for
-# an API error, limit for the plan's usage limit; stopped for a transcript that ends any other way, as the codex,
-# opencode and agy classifiers say of a run that ended with no error (an older session's error is not how the run
-# ended). Nothing when no transcript of the item's sessions is on disk: no record is not a reason.
+# an API error, limit for the plan's usage limit; stopped for a transcript with an assistant message that ends any
+# other way, as the codex, opencode and agy classifiers say of a run that ended with no error (an older session's
+# error is not how the run ended). Nothing when no transcript of the item's sessions is on disk, or the newest has
+# no assistant message (opencode's reader says the same): no record is not a reason.
 # Only an id of one word of [A-Za-z0-9_-] passes: the id names a file.
 item_claude_end() {
   local id t why
@@ -600,7 +601,8 @@ item_claude_end() {
     t=$(compgen -G "$CLAUDE_PROJECTS/*/$id.jsonl" | awk 'NR == 1')
     [ -n "$t" ] || continue
     IFS=$'\t' read -r why _ < <(claude_end "$t") || true
-    echo "${why:-stopped}"
+    [ -n "$why" ] || ! grep -qm1 '"type":"assistant"' "$t" || why=stopped
+    [ -z "$why" ] || echo "$why"
     return 0
   done
 }
