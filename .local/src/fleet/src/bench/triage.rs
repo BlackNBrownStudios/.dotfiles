@@ -329,28 +329,56 @@ fn cut(s: &str, n: usize) -> &str {
 /// case-folded `err_re` matches (`grep -aiE`), tabs and CRs dropped, `<name> TAB <err start> TAB
 /// <log_norm> TAB <line>`. A ledger jq could not read gives nothing, as the pipe it fed read none.
 pub fn log_lines(sd: &Path, since: i64, err_re: &str) -> Result<Vec<u8>, String> {
-    use crate::json::{self, Value};
-    use std::cmp::Ordering;
-    use std::io::{Read, Seek, SeekFrom};
     let ledger = sd.join("runs.jsonl");
     let b = std::fs::read(&ledger).map_err(|e| format!("{}: {e}", ledger.display()))?;
-    let Ok(runs) = json::stream(&String::from_utf8_lossy(&b))
+    let (re, norm) = (Ere::icase(err_re), Sed::log_norm());
+    let mut out = Vec::new();
+    for (name, a_text, b_text) in log_runs(&String::from_utf8_lossy(&b), since) {
+        // the bash read each through `[ -ge ]`, which takes a whole number only
+        let (Ok(a), Ok(b)) = (a_text.parse::<i64>(), b_text.parse::<i64>()) else {
+            continue;
+        };
+        let Ok(file) = std::fs::File::open(sd.join(format!("{name}.stderr.log"))) else {
+            continue;
+        };
+        if name.is_empty()
+            || file
+                .metadata()
+                .map_or(true, |m| i128::from(m.len()) < i128::from(b))
+        {
+            continue;
+        }
+        out.extend_from_slice(format!("{name}\t{a_text}\n").as_bytes());
+        if b > a && a >= 0 {
+            let lead = format!("{name}\t{a_text}\t");
+            run_errors(&mut out, file, a as u64, (b - a) as u64, &lead, &re, &norm);
+        }
+    }
+    Ok(out)
+}
+
+/// The jq half of log_lines: `[name, err[0], err[1]]` as `@tsv` writes each, for each run of the
+/// ledger finished at or after `since` whose err range is two numbers in order, oldest first. A
+/// ledger jq could not read gives none: a text that is no JSON, or a selected run that is no object
+/// or whose err is no array (`.err[0]` fails the whole read).
+fn log_runs(ledger: &str, since: i64) -> Vec<(String, String, String)> {
+    use crate::json::{self, Value};
+    let Ok(runs) = json::stream(ledger)
         .map(|r| r.map(|(v, _)| v))
         .collect::<Result<Vec<Value>, _>>()
     else {
-        return Ok(Vec::new());
+        return Vec::new();
     };
     let (zero, from) = (Value::Num(0.0), Value::Num(since as f64));
     let mut kept = Vec::new();
     for r in &runs {
-        if json::cmp(r.or("finished", &zero), &from) == Ordering::Less {
+        if json::cmp(r.or("finished", &zero), &from) == std::cmp::Ordering::Less {
             continue;
         }
-        // jq's `.err[0]` fails the whole read on a run that is no object or an err that is no array
         let err = r.at("err");
         if !matches!(r, Value::Obj(_) | Value::Null) || !matches!(err, Value::Arr(_) | Value::Null)
         {
-            return Ok(Vec::new());
+            return Vec::new();
         }
         let at = |i: usize| err.items().get(i).and_then(Value::as_f64);
         if matches!((at(0), at(1)), (Some(a), Some(b)) if b >= a) {
@@ -367,58 +395,46 @@ pub fn log_lines(sd: &Path, since: i64, err_re: &str) -> Result<Vec<u8>, String>
             .replace('\r', "\\r"),
         v => v.to_json(),
     };
-    let (re, norm) = (Ere::icase(err_re), Sed::log_norm());
-    let mut out = Vec::new();
-    for r in kept {
-        let err = r.at("err");
-        let (name, a_text, b_text) = (
-            tsv(r.at("name")),
-            tsv(&err.items()[0]),
-            tsv(&err.items()[1]),
-        );
-        // the bash read each through `[ -ge ]`, which takes a whole number only
-        let (Ok(a), Ok(b)) = (a_text.parse::<i64>(), b_text.parse::<i64>()) else {
-            continue;
-        };
-        let f = sd.join(format!("{name}.stderr.log"));
-        let Ok(mut file) = std::fs::File::open(&f) else {
-            continue;
-        };
-        if name.is_empty()
-            || file
-                .metadata()
-                .map_or(true, |m| (m.len() as i128) < i128::from(b))
-        {
-            continue;
-        }
-        out.extend_from_slice(format!("{name}\t{a_text}\n").as_bytes());
-        if b <= a || a < 0 {
-            continue;
-        }
-        let mut range = Vec::new();
-        if file.seek(SeekFrom::Start(a as u64)).is_err()
-            || file.take((b - a) as u64).read_to_end(&mut range).is_err()
-        {
-            continue;
-        }
-        for line in range.split(|&c| c == b'\n') {
-            if line.is_empty() || !re.is_match(&String::from_utf8_lossy(line)) {
-                continue;
-            }
-            // tr -d '\t\r', and bash's read drops a NUL
-            let line: Vec<u8> = line
-                .iter()
-                .copied()
-                .filter(|c| !matches!(c, b'\t' | b'\r' | 0))
-                .collect();
-            out.extend_from_slice(format!("{name}\t{a_text}\t").as_bytes());
-            out.extend_from_slice(norm.run(&String::from_utf8_lossy(&line)).as_bytes());
-            out.push(b'\t');
-            out.extend_from_slice(&line);
-            out.push(b'\n');
-        }
+    kept.iter()
+        .map(|r| {
+            let err = r.at("err").items();
+            (tsv(r.at("name")), tsv(&err[0]), tsv(&err[1]))
+        })
+        .collect()
+}
+
+/// The `len` bytes of `file` from `start`, each line `re` matches (`grep -aiE`) with tabs, CRs and
+/// NULs dropped (`tr -d '\t\r'`, and bash's read drops a NUL), as `<lead><log_norm> TAB <line>`.
+fn run_errors(
+    out: &mut Vec<u8>,
+    mut file: std::fs::File,
+    start: u64,
+    len: u64,
+    lead: &str,
+    re: &Ere,
+    norm: &Sed,
+) {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut range = Vec::new();
+    if file.seek(SeekFrom::Start(start)).is_err() || file.take(len).read_to_end(&mut range).is_err()
+    {
+        return;
     }
-    Ok(out)
+    for line in range.split(|&c| c == b'\n') {
+        if line.is_empty() || !re.is_match(&String::from_utf8_lossy(line)) {
+            continue;
+        }
+        let line: Vec<u8> = line
+            .iter()
+            .copied()
+            .filter(|c| !matches!(c, b'\t' | b'\r' | 0))
+            .collect();
+        out.extend_from_slice(lead.as_bytes());
+        out.extend_from_slice(norm.run(&String::from_utf8_lossy(&line)).as_bytes());
+        out.push(b'\t');
+        out.extend_from_slice(&line);
+        out.push(b'\n');
+    }
 }
 
 /// What the watch half of triage_rows, watch_keys and watch_tripped_since read beside the routes
@@ -527,64 +543,84 @@ impl WatchReds {
             let Some(since) = self.tripped_since(&n, now) else {
                 continue;
             };
-            let mut unc = None;
-            if watch::quarantine_open(&self.quarantine, &n, now) {
-                let Some(first) = watch::uncovered(&self.quarantine, &self.ctx.state, &n)
-                    .into_iter()
-                    .next()
-                else {
-                    continue;
-                };
-                let owner = watch::read_fields(&format!("{}/{n}.quarantine", self.quarantine))
-                    .get(1)
-                    .cloned()
-                    .unwrap_or_default();
-                unc = Some((first, owner));
-            }
+            let Some(unc) = self.uncovered(&n, now) else {
+                continue;
+            };
             let pri = self.pri(&watch::trip_level(&self.manifest(&n), &self.ctx.state));
             let alerts = self.alert_lines();
             if n == self.ctx.alert_watch && !alerts.is_empty() {
-                let (w, day) = (
-                    &self.ctx.alert_watch,
-                    crate::clock::local_day(since.parse().unwrap_or(0)),
-                );
-                for f in alerts {
-                    let (name, id) = (&f[0], &f[1]);
-                    out.push_str(&format!(
-                        "check(alert): {name} {id} firing\tcheck(alert): {name} {id} firing, {w} tripped since {day}, expected: no fleet=fix alert, evidence: watch-companion-loop list --long {w}\t{pri}\n"
-                    ));
-                }
-                continue;
-            }
-            let what = what(&self.manifest(&n));
-            let red = match &unc {
-                Some((l, _)) => l.clone(),
-                None => watch::red_lines(&format!("{}/{n}.out", self.ctx.state))
-                    .into_iter()
-                    .next()
-                    .unwrap_or_default(),
-            };
-            let mut why = cut(&norm.run(&red).replace('#', ""), 100).to_string();
-            if let Some((_, owner)) = &unc {
-                why.push_str(&format!(" (not covered by the quarantine {owner} holds)"));
-            }
-            let title = self.ctx.watch_title(&n, &since);
-            let why = if why.is_empty() {
-                String::new()
+                out.push_str(&self.alert_rows(&alerts, &since, &pri));
             } else {
-                format!(", why: {why}, evidence: watch-companion-loop list --long {n}")
-            };
-            let what = if what.is_empty() {
-                "no manifest".to_string()
-            } else {
-                what
-            };
-            out.push_str(&format!(
-                "{}\t{title}, expected: {what}{why}\t{pri}\n",
-                watch_key(&title)
-            ));
+                out.push_str(&self.watch_row(&n, &since, unc, &pri, &norm));
+            }
         }
         out
+    }
+
+    /// The first red an open quarantine on `n` does not cover, with the quarantine's owner; `Some(None)`
+    /// when no quarantine is open, `None` when one covers every red (no row).
+    fn uncovered(&self, n: &str, now: i64) -> Option<Option<(String, String)>> {
+        if !watch::quarantine_open(&self.quarantine, n, now) {
+            return Some(None);
+        }
+        let first = watch::uncovered(&self.quarantine, &self.ctx.state, n)
+            .into_iter()
+            .next()?;
+        let fields = watch::read_fields(&format!("{}/{n}.quarantine", self.quarantine));
+        Some(Some((first, fields.get(1).cloned().unwrap_or_default())))
+    }
+
+    /// The aggregate Alertmanager watch's rows, one a firing alert it lists.
+    fn alert_rows(&self, alerts: &[Vec<String>], since: &str, pri: &str) -> String {
+        let (w, day) = (
+            &self.ctx.alert_watch,
+            crate::clock::local_day(since.parse().unwrap_or(0)),
+        );
+        alerts
+            .iter()
+            .map(|f| {
+                let (name, id) = (&f[0], &f[1]);
+                format!(
+                    "check(alert): {name} {id} firing\tcheck(alert): {name} {id} firing, {w} tripped since {day}, expected: no fleet=fix alert, evidence: watch-companion-loop list --long {w}\t{pri}\n"
+                )
+            })
+            .collect()
+    }
+
+    /// A watch's own row: its title, the healthy state its manifest's `what:` gives, and the why, the
+    /// first red line (or the one no quarantine covers), normalized so a new pid or timestamp in it
+    /// does not edit the row every pass.
+    fn watch_row(
+        &self,
+        n: &str,
+        since: &str,
+        unc: Option<(String, String)>,
+        pri: &str,
+        norm: &Sed,
+    ) -> String {
+        let red = match &unc {
+            Some((l, _)) => l.clone(),
+            None => watch::red_lines(&format!("{}/{n}.out", self.ctx.state))
+                .into_iter()
+                .next()
+                .unwrap_or_default(),
+        };
+        let mut why = cut(&norm.run(&red).replace('#', ""), 100).to_string();
+        if let Some((_, owner)) = &unc {
+            why.push_str(&format!(" (not covered by the quarantine {owner} holds)"));
+        }
+        let why = if why.is_empty() {
+            String::new()
+        } else {
+            format!(", why: {why}, evidence: watch-companion-loop list --long {n}")
+        };
+        let what = Some(what(&self.manifest(n))).filter(|w| !w.is_empty());
+        let title = self.ctx.watch_title(n, since);
+        format!(
+            "{}\t{title}, expected: {}{why}\t{pri}\n",
+            watch_key(&title),
+            what.as_deref().unwrap_or("no manifest")
+        )
     }
 
     /// watch_keys: the row key of every watch in `state` (watch_title, its trip day from `.since`, else

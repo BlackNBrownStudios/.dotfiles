@@ -692,21 +692,7 @@ fn triage_op(c: &Call) -> Result<(), Fail> {
             let since = triage::watch_since(Path::new(state), w).map_err(Fail::Read)?;
             since.map_or(String::new(), |s| s + "\n")
         }
-        "triage-watch-rows" => {
-            let (reds, _) = watch_reds(c, 0, &["--now"])?;
-            reds.rows(whole(c, "--now")?)
-        }
-        "triage-watch-keys" => {
-            let (reds, w) = watch_reds(c, 1, &[])?;
-            reds.keys(&w[0])
-        }
-        "triage-watch-tripped" => {
-            let (reds, w) = watch_reds(c, 1, &["--now"])?;
-            let since = reds
-                .tripped_since(&w[0], whole(c, "--now")?)
-                .ok_or(Fail::No)?;
-            since + "\n"
-        }
+        op if op.starts_with("triage-watch-") => return watch_reds_op(c),
         "triage-log-lines" => {
             flags_only(c, &["--state-dir", "--since", "--err-re"])?;
             let (sd, since, re) = (
@@ -722,6 +708,29 @@ fn triage_op(c: &Call) -> Result<(), Fail> {
             routes::routed(&table, &stdin_text()?, c.flag("--unrouted"))
         }
         _ => return routes_op(c),
+    };
+    print(&text)
+}
+
+/// The watch half of the reds (triage.rs WatchReds).
+fn watch_reds_op(c: &Call) -> Result<(), Fail> {
+    let text = match c.op.as_str() {
+        "triage-watch-rows" => {
+            let (reds, _) = watch_reds(c, 0, &["--now"])?;
+            reds.rows(whole(c, "--now")?)
+        }
+        "triage-watch-keys" => {
+            let (reds, w) = watch_reds(c, 1, &[])?;
+            reds.keys(&w[0])
+        }
+        "triage-watch-tripped" => {
+            let (reds, w) = watch_reds(c, 1, &["--now"])?;
+            let since = reds
+                .tripped_since(&w[0], whole(c, "--now")?)
+                .ok_or(Fail::No)?;
+            since + "\n"
+        }
+        op => return Err(Fail::Usage(format!("no op {op}"))),
     };
     print(&text)
 }
