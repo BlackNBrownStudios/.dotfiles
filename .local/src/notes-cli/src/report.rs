@@ -599,7 +599,7 @@ pub fn inbox_lines(p: &Profile, today: NaiveDate) -> Vec<String> {
 }
 
 /// The lock every write to the reports (add, read, archive, migrate, an index rebuild) holds ([`Profile::lock`]).
-const LOCK: &str = "report";
+pub(crate) const LOCK: &str = "report";
 
 /// Rebuild refs `day`'s `_index.md` when its folder exists, writing only on a change, and return
 /// the day's entries (empty when there is no folder).
