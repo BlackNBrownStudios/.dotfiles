@@ -1347,8 +1347,8 @@ pub const SECTION: &[(&str, &str)] = &[
 ];
 
 /// The `ORDER` cards only the phone widget draws (`?cards=`), on no site page and not on the
-/// Overview: the trader's paper P&L is not an agents fact, and the Overview carries no money
-/// (ar-7320 P4).
+/// Overview: the trader's paper P&L is a trading fact with no site of its own, and ar-7320 P4
+/// took the sales and P&L figure off the Overview.
 pub const WIDGET_ONLY: &[&str] = &["trader"];
 
 /// The Overview section `card` sits in, or none for an id no card has.

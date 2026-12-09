@@ -1363,7 +1363,9 @@ fn every_card_sits_in_exactly_one_overview_section() {
     let ids: Vec<&str> = SECTION.iter().map(|(c, _)| *c).collect();
     let sited = ORDER.iter().filter(|c| !WIDGET_ONLY.contains(c));
     assert_eq!(ids, sited.copied().collect::<Vec<_>>());
-    assert!(WIDGET_ONLY.iter().all(|c| ORDER.contains(c)));
+    assert!(WIDGET_ONLY
+        .iter()
+        .all(|c| ORDER.contains(c) && crate::layout::resolve(opens(c)).is_some()));
     for (card, site) in SECTION {
         let s = crate::layout::site(site).unwrap_or_else(|| panic!("{card}: no site {site}"));
         assert_ne!(s.id, "kblab", "{card}: the Overview does not hold itself");
