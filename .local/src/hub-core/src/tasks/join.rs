@@ -482,6 +482,68 @@ mod tests {
         assert_eq!(rows[0].item, None);
     }
 
+    /// nc-160, read back: the item's `row:` (what `agent-queue link` writes) draws it on its task,
+    /// and a human row moved to the agent board (`notes ptask lane agent`) is in the AI backlog.
+    #[test]
+    fn an_item_wired_to_its_task_and_a_task_sent_to_the_ai_lane_read_back() {
+        let human = Row {
+            lane: "human".into(),
+            ..board("hm-1", "open")
+        };
+        let backlog = |rows: &[Row]| -> Vec<String> {
+            let q = preset("backlog", "2026-12-07").unwrap();
+            View::new::<Row>(&q, "", "", "")
+                .apply(rows)
+                .iter()
+                .map(|r| r.key())
+                .collect()
+        };
+        let solo = item("solo", State::Running, None);
+        let before = run(
+            &feed(vec![human.clone(), board("ar-2", "open")], vec![]),
+            &[solo.clone()],
+            &[],
+            &[],
+        );
+        assert_eq!(
+            stage(&before, "solo").stage,
+            "running",
+            "no row: its own task"
+        );
+        assert_eq!(stage(&before, "ar-2").item, None);
+        assert_eq!(backlog(&before), ["ar-2"], "a human row is not the AI's");
+
+        let wired = Item {
+            row: Some("dotfiles:ar-2".into()),
+            ..solo
+        };
+        let sent = Row {
+            lane: "agent".into(),
+            ..human
+        };
+        let after = run(
+            &feed(vec![sent, board("ar-2", "open")], vec![]),
+            &[wired],
+            &[],
+            &[],
+        );
+        assert!(
+            after.iter().all(|r| r.key() != "solo"),
+            "drawn once, on its task"
+        );
+        let task = stage(&after, "ar-2");
+        assert_eq!(
+            (task.item.as_deref(), task.stage.as_str()),
+            (Some("solo"), "running")
+        );
+        assert_eq!(stage(&after, "hm-1").lane, "agent");
+        assert_eq!(
+            backlog(&after),
+            ["hm-1"],
+            "the moved row waits in the AI backlog"
+        );
+    }
+
     #[test]
     fn an_item_with_no_row_is_a_row_of_its_own_keyed_by_its_slug() {
         let f = feed(vec![], vec![]);
