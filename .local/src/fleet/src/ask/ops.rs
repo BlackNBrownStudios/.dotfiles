@@ -88,7 +88,10 @@ fn answers(c: &crate::call::Call) -> Result<Out, String> {
         // `answer-by BY ID ANSWER...`: the answer with no caller guard, for the judge's own settle.
         "answer-by" => {
             let words = c.words.get(2..).unwrap_or_default();
-            Ok((String::new(), answer::answer(&env()?, w(0), w(1), words, false)))
+            Ok((
+                String::new(),
+                answer::answer(&env()?, w(0), w(1), words, false),
+            ))
         }
         "said" => Ok((String::new(), relay::said(&rest(c)))),
         "return" => Ok(settle::give_back(&env()?, &rest(c))),

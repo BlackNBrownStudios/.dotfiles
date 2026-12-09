@@ -10,28 +10,20 @@
 //! - `decision-line FILE SAID`: the ask's question, the answer SAID and its option's meaning.
 //! - `drop [--held] FILE KEY...`: remove those keys' lines in one locked rewrite; `--held`: the
 //!   caller holds the project's lock already.
-//! - `record-answer FILE BY ANSWER [KEY VALUE...]`: the answer fields and those given, in one
-//!   locked rewrite (state.rs); exit 1, writing nothing, when the judge, an agent or a hold may not
-//!   answer it now, or the file is gone; 2 for a field refused.
-//! - `close-ask STATUS ID [REASON...]`: close the ask, says `STATUS ID` on stderr.
 //! - `delivery-claim FILE`: claim a queued or stale delivery and print its stamp; exit 1 when there
 //!   is none to take (AGENT_ASK_DELIVERY_STALE: a claim's age in seconds that counts as dead).
 //! - `delivery-finish [--spent] FILE STAMP done|failed NOTE`: end the claim STAMP made, if it is
 //!   still the ask's; `--spent` clears a beside answer's `delivery_answer`.
 //! - `queue-changed`, `delivery-changed`: touch the store's `.changed` or `.deliver` marker.
-//! - `not-an-answer TEXT`, `agrees TEXT`: exit 0 when the reply is no answer, or agrees with a
-//!   recommendation, else 1 (reply).
-//! - `picked OPTIONS TEXT`: the one option the reply picks, no newline; nothing when it picks none.
-//! - `quote-picks FILE OPTION QUOTE`: exit 0 when the human's words pick OPTION of the ask in FILE;
-//!   else why, and 1 when they name another option, 2 when they name none and miss its note. An
-//!   unreadable FILE is a store error, never 1 or 2.
 //! - the judge, the due pass and the park verbs (ops.rs, which lists them): `judge`, `precedents`,
 //!   `standing`, `batch`, `sweep`, `assume-due`, `expire`, `park`, `unpark`, `recommend`, `line`, and
-//!   the steps post, answer and deliver call (`answer-live`, `judge-record`, `add-reopen`, ...).
+//!   the steps post and deliver call (`answer-live`, `judge-record`, `add-reopen`, ...).
+//! - the answer verbs the entry routes here (ops.rs): `answer`, `said`, `return`, `cancel`,
+//!   `released`, `settle-session`, and `answer-by`, `sessions`, `detach` for post's check_settle.
 //!
 //! A call the op does not know exits EX_USAGE; a verb's usage error exits 2, as the bash did.
 
-use super::{drop, exit_of, list, reply, set, state, EX_BAD_CALL, EX_MISSING};
+use super::{drop, exit_of, list, state, EX_BAD_CALL, EX_MISSING};
 use crate::call::{Call, EX_USAGE};
 use crate::clock;
 use agent_core::asks::{self, find, named_options, Ask, Scope};
@@ -335,8 +327,8 @@ fn dispatch(c: &Call) -> Result<Out, String> {
                 }
             })
         }
-        // The answer state and the reply readers have their own tables; the last owns the error
-        // for an unknown op.
+        // The answer and delivery state have their own tables; the last owns the error for an
+        // unknown op.
         _ => state_op(c),
     }
 }
@@ -357,31 +349,11 @@ fn state_op(c: &Call) -> Result<Out, String> {
     let root = asks::root();
     let now = clock::now();
     match c.op.as_str() {
-        "record-answer" => {
-            let file = Path::new(c.word(0, "a file")?);
-            let (by, answer) = (c.word(1, "who answers")?, c.word(2, "the answer")?);
-            let extra = set::pairs(&c.words[3..]).ok_or("record-answer: a key with no value")?;
-            Ok(
-                match state::record_answer(&root, file, by, answer, &extra, now) {
-                    Ok(took) => (String::new(), i32::from(!took)),
-                    Err(e) => state_failed(&c.op, &e),
-                },
-            )
-        }
         "mark-resumed" => Ok((
             String::new(),
             said(state::mark_resumed(&root, id_word(c), now)),
         )),
         "delivery-seen" => Ok((String::new(), said(state::delivery_seen(&root, id_word(c))))),
-        "close-ask" => {
-            let status = c.word(0, "a status")?;
-            let id = c.words.get(1).map_or("", String::as_str);
-            let reason = c.words.get(2..).unwrap_or_default();
-            Ok((
-                String::new(),
-                said(state::close_ask(&root, status, id, reason, now)),
-            ))
-        }
         "queue-changed" => {
             state::queue_changed(&root);
             Ok((String::new(), 0))
@@ -423,33 +395,6 @@ fn delivery_op(c: &Call) -> Result<Out, String> {
                 match state::finish_delivery(&asks::root(), file, stamp, end, note, spent, now) {
                     Ok(ended) => (String::new(), i32::from(!ended)),
                     Err(e) => state_failed(&c.op, &e),
-                },
-            )
-        }
-        _ => reply_op(c),
-    }
-}
-
-/// The ops that read a reply (`reply.rs`); the last table (`ops.rs`) owns the error for an op none knows.
-fn reply_op(c: &Call) -> Result<Out, String> {
-    match c.op.as_str() {
-        "not-an-answer" => Ok((
-            String::new(),
-            i32::from(!reply::not_an_answer(c.word(0, "text")?)),
-        )),
-        "agrees" => Ok((String::new(), i32::from(!reply::agrees(c.word(0, "text")?)))),
-        "picked" => {
-            let (options, text) = (c.word(0, "options")?, c.word(1, "text")?);
-            Ok((reply::picked_option(options, text).unwrap_or_default(), 0))
-        }
-        "quote-picks" => {
-            let (file, opt) = (c.word(0, "a file")?, c.word(1, "an option")?);
-            let quote = c.word(2, "the quote")?;
-            let ask = Ask::read(Path::new(file)).ok_or(format!("no ask file {file}"))?;
-            Ok(
-                match reply::quote_picks(ask.get("options"), ask.get("option_notes"), opt, quote) {
-                    Ok(()) => (String::new(), 0),
-                    Err((code, why)) => (format!("{why}\n"), code),
                 },
             )
         }
@@ -685,61 +630,7 @@ mod tests {
     }
 
     #[test]
-    fn the_reply_ops_exit_by_their_reading() {
-        assert_eq!(run(&["not-an-answer", "--", "why so?"]).unwrap().1, 0);
-        assert_eq!(run(&["not-an-answer", "--", "go"]).unwrap().1, 1);
-        assert_eq!(run(&["agrees", "--", "why ask me, do it"]).unwrap().1, 0);
-        assert_eq!(
-            run(&["agrees", "--", "--no"]).unwrap().1,
-            1,
-            "a text that opens with --"
-        );
-        assert_eq!(
-            run(&["picked", "--", "a|b", "ok b"]).unwrap(),
-            ("b".into(), 0)
-        );
-        assert_eq!(
-            run(&["picked", "--", "a|b", "ok"]).unwrap(),
-            (String::new(), 0)
-        );
-        assert!(run(&["picked", "--", "a|b"]).is_err(), "needs the text");
-        let s = Scratch::new("ask-quote");
-        let f = s.0.join("p/Q.md");
-        write(
-            &f,
-            "id: Q\noptions: keep|drop\noption_notes: as is|delete the old rows\n",
-        );
-        let f = f.to_string_lossy().into_owned();
-        assert_eq!(
-            run(&["quote-picks", "--", &f, "drop", "delete the old rows"]).unwrap(),
-            (String::new(), 0)
-        );
-        assert_eq!(
-            run(&["quote-picks", "--", &f, "drop", "keep them"]).unwrap(),
-            ("they name keep, not drop\n".into(), 1)
-        );
-        assert_eq!(run(&["quote-picks", "--", &f, "drop", "yes"]).unwrap().1, 2);
-        // An unreadable file is a store error, never the reading's 1 ("they name another option").
-        assert!(run(&["quote-picks", "--", "/no/such", "drop", "x"]).is_err());
-    }
-
-    #[test]
     fn the_state_ops_check_their_call_before_they_write() {
-        assert!(
-            run(&["record-answer", "--", "/no/such.md", "human"]).is_err(),
-            "needs the answer"
-        );
-        assert!(
-            run(&["record-answer", "--", "/no/such.md", "human", "go", "k"]).is_err(),
-            "a key with no value"
-        );
-        assert_eq!(
-            run(&["record-answer", "--", "/no/such.md", "human", "go"])
-                .unwrap()
-                .1,
-            1,
-            "a missing file"
-        );
         assert_eq!(run(&["delivery-claim", "--", "/no/such.md"]).unwrap().1, 1);
         assert!(
             run(&["delivery-finish", "--", "/no/such.md", "t", "done"]).is_err(),
@@ -748,12 +639,6 @@ mod tests {
         assert!(
             run(&["delivery-finish", "--", "/no/such.md", "t", "later", "n"]).is_err(),
             "done or failed only"
-        );
-        assert!(run(&["close-ask"]).is_err(), "needs a status");
-        assert_eq!(
-            run(&["close-ask", "--", "cancelled"]).unwrap().1,
-            2,
-            "no id"
         );
     }
 

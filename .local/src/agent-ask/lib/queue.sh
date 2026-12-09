@@ -74,7 +74,7 @@ ask_set_of() {
 }
 
 # ask_sets_words <file>: why only the human answers an ask that carries `set:`, worded to follow
-# "the ask"; fails on none. Only the human's own answer applies its setting (answer_setting), so an
+# "the ask"; fails on none. Only the human's own answer applies its setting (ask/answer.rs setting), so an
 # answer of the judge's, an agent's or a standing order's would close it with nothing applied, and
 # the asker would ask again: YGMLab was answered and AlNjOu asked the same (ar-8181).
 ask_sets_words() {

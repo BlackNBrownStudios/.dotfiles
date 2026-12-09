@@ -1,7 +1,9 @@
 //! agent-ask's native core, on agent-core's [`Ask`](agent_core::asks::Ask): the read verbs (`list`,
-//! `count`, `show`, `decision`, `answer-names`, `resumable`) and the `store` ops the bash libs call
-//! (the ask files, option naming, the locked field drop and write, the answer and delivery state,
-//! reading a reply) until the verbs that call them are ported (cli).
+//! `count`, `show`, `decision`, `answer-names`, `resumable`), the verbs the entry routes to `store`
+//! ops (the judge, the due pass, park, and the answer verbs `answer`, `said`, `return`, `cancel`,
+//! `released` and `settle-session`), and the `store` ops the bash libs still call (the ask files,
+//! option naming, the locked field drop, the delivery state) until the verbs that call them are
+//! ported (cli).
 
 pub mod answer;
 pub mod cli;
@@ -19,6 +21,7 @@ pub mod set;
 pub mod settle;
 pub mod state;
 pub mod sys;
+pub mod unroute;
 
 use std::io;
 

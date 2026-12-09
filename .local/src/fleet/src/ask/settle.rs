@@ -7,7 +7,7 @@ use super::due::Out;
 use super::reply::{agrees, not_an_answer, oneline, picked_option};
 use super::set::{self, locked};
 use super::sys::{self, Env, Opt};
-use super::{judge, state, EX_BAD_CALL, EX_MISSING};
+use super::{judge, state, unroute, EX_BAD_CALL, EX_MISSING};
 use agent_core::asks::{files, named_options, Ask, Scope};
 use std::collections::HashSet;
 use std::io;
@@ -40,7 +40,10 @@ fn typed_by(func: &str, text: &str) -> i32 {
 /// notice) is not the human typing, so every ask stays as it was (2026-11-16, 2026-11-18). With no
 /// table to tell, it settles nothing and fails, the side that loses no ask.
 pub fn settle_session(env: &Env, args: &[String]) -> Out {
-    let (owner, to) = (args.first().map_or("", String::as_str), args.get(1).map_or("", String::as_str));
+    let (owner, to) = (
+        args.first().map_or("", String::as_str),
+        args.get(1).map_or("", String::as_str),
+    );
     if owner.is_empty() || to != "answered" {
         eprintln!("usage: agent-ask settle-session <claude_session> answered [text...]");
         return (String::new(), EX_BAD_CALL);
@@ -74,7 +77,14 @@ pub fn settle_session(env: &Env, args: &[String]) -> Out {
 }
 
 /// What the message does to one pending ask the session owns, and the line it tells the session.
-fn settle_one(env: &Env, f: &Path, owner: &str, raw: &str, text: &str, yes: bool) -> Option<String> {
+fn settle_one(
+    env: &Env,
+    f: &Path,
+    owner: &str,
+    raw: &str,
+    text: &str,
+    yes: bool,
+) -> Option<String> {
     review(env, f, text, "in session");
     let ask = env.ask(f);
     if ask.get("status") != "pending" {
@@ -83,7 +93,11 @@ fn settle_one(env: &Env, f: &Path, owner: &str, raw: &str, text: &str, yes: bool
     let full = oneline(raw);
     let opts = ask.get("options");
     let note = format!("in session: {text}");
-    let pick = if opts.is_empty() { None } else { picked_option(opts, raw) };
+    let pick = if opts.is_empty() {
+        None
+    } else {
+        picked_option(opts, raw)
+    };
     let rec = ask.get("recommend");
     let sessions = env.sessions(&ask).len();
     if let Some(pick) = pick {
@@ -93,14 +107,28 @@ fn settle_one(env: &Env, f: &Path, owner: &str, raw: &str, text: &str, yes: bool
     if ask.parked(env.now() as u64) {
         return None;
     }
-    if yes && !opts.is_empty() && !rec.is_empty() && sessions == 1 && named_options(opts, &full).is_empty() {
+    if yes
+        && !opts.is_empty()
+        && !rec.is_empty()
+        && sessions == 1
+        && named_options(opts, &full).is_empty()
+    {
         // "yes" to a card that marks a recommendation takes it, unless other sessions share the ask
         // or the reply names two options; a cancel here left a drain the human approved waiting 12
         // hours (2026-11-18, ar-3091).
-        return answer_in_session(env, f, &ask, rec, &format!("{note} (a yes: the recommendation)"));
+        return answer_in_session(
+            env,
+            f,
+            &ask,
+            rec,
+            &format!("{note} (a yes: the recommendation)"),
+        );
     }
     if opts.is_empty() && !not_an_answer(&full) {
-        let said = format!("in session: {}", if text.is_empty() { "(no text)" } else { text });
+        let said = format!(
+            "in session: {}",
+            if text.is_empty() { "(no text)" } else { text }
+        );
         record(env, f, "human", &said, &[pair("answer_note", &note)]);
         return None;
     }
@@ -116,16 +144,26 @@ fn settle_one(env: &Env, f: &Path, owner: &str, raw: &str, text: &str, yes: bool
         }
         return Some(format!("agent-ask: this session no longer waits on blocker ask {id} (\"{q}\"); it stays pending for the other sessions on it. Answer the human's message in chat; post it again with the same --blocker only when a later step changes what you need."));
     }
-    if let Some(pick) = Some(opts).filter(|o| !o.is_empty()).and_then(|o| named_option(o, &full)) {
+    if let Some(pick) = Some(opts)
+        .filter(|o| !o.is_empty())
+        .and_then(|o| named_option(o, &full))
+    {
         // A mention is no pick, and no cancel either: the message is about the ask, so it stays for
         // the session to settle with the human in chat.
         return Some(format!("agent-ask: ask {id} (\"{q}\") stays pending: the message just sent names its option '{pick}' but does not pick it (a question, or the word inside a sentence about something else). Answer the human in chat; if they pick an option there, relay it with: agent-ask answer --by human --quote '<their words>' {id} <option>"));
     }
     // What this prints is what ask-settle.sh hands the session: without it the session keeps saying
     // "this is still ask X" and waits on the human (2026-11-17, ask qAlEej, hub %75).
-    let reason = format!("replied in session: {}", if text.is_empty() { "(no text)" } else { text });
+    let reason = format!(
+        "replied in session: {}",
+        if text.is_empty() { "(no text)" } else { text }
+    );
     env.closed("cancelled", id, &reason);
-    let why = if opts.is_empty() { "is not an answer to it" } else { "names none of its options" };
+    let why = if opts.is_empty() {
+        "is not an answer to it"
+    } else {
+        "names none of its options"
+    };
     Some(format!("agent-ask: ask {id} (\"{q}\") was cancelled: the message just sent {why}, so nothing waits on it. Answer the human's message in chat and do not say the ask is still pending; post a new ask only when a later step changes the question, never the same one again. If your reply ends on a question for the human, file that question (88-ask-filed), not this one."))
 }
 
@@ -141,7 +179,11 @@ fn answer_in_session(env: &Env, f: &Path, ask: &Ask, pick: &str, note: &str) -> 
 
 /// `sessions FILE`: every session waiting on the ask, the asker first, one a line.
 pub fn sessions(env: &Env, file: &Path) -> Out {
-    let out = env.sessions(&env.ask(file)).iter().map(|s| format!("{s}\n")).collect();
+    let out = env
+        .sessions(&env.ask(file))
+        .iter()
+        .map(|s| format!("{s}\n"))
+        .collect();
     (out, 0)
 }
 
@@ -160,7 +202,9 @@ pub fn detach(env: &Env, file: &Path, sid: &str) -> io::Result<()> {
                 lines.pop();
             }
             let kept = lines.into_iter().filter(|l| !gone.iter().any(|g| g == l));
-            kept.map(|l| format!("{l}\n")).collect::<String>().into_bytes()
+            kept.map(|l| format!("{l}\n"))
+                .collect::<String>()
+                .into_bytes()
         })?;
         let after = std::fs::read_to_string(file)?;
         let resume = Ask::parse(&after).get("resume").to_string();
@@ -203,7 +247,11 @@ pub fn give_back(env: &Env, args: &[String]) -> Out {
     let mut rc = 0;
     let mut todo: Vec<PathBuf> = Vec::new();
     if all {
-        todo.extend(files(&env.root, Scope::All).into_iter().filter(|f| has_line(f, "answered_by: agent")));
+        todo.extend(
+            files(&env.root, Scope::All)
+                .into_iter()
+                .filter(|f| has_line(f, "answered_by: agent")),
+        );
     }
     for id in ids {
         match env.find(id) {
@@ -249,13 +297,19 @@ fn return_one(env: &Env, f: &Path, all: bool, dry: bool) -> Result<Option<String
     let quiet = |msg: String| if all { Ok(None) } else { Err(Some(msg)) };
     if a.get("status") != "answered" || a.get("answered_by") != "agent" {
         let (st, by) = (a.get("status"), a.get("answered_by"));
-        return quiet(format!("agent-ask: {id} is not an agent's answer ({st}, by {by})"));
+        return quiet(format!(
+            "agent-ask: {id} is not an agent's answer ({st}, by {by})"
+        ));
     }
-    let Some(why) = agent_refused(&a, f) else {
-        return quiet(format!("agent-ask: {id} takes an agent's answer, so it stays answered"));
+    let Some(why) = agent_refused(&a, f, a.get("answer")) else {
+        return quiet(format!(
+            "agent-ask: {id} takes an agent's answer, so it stays answered"
+        ));
     };
     if !returnable(&a) {
-        return Err(Some(format!("agent-ask: {id}'s answer is still being delivered; return it once that is done")));
+        return Err(Some(format!(
+            "agent-ask: {id}'s answer is still being delivered; return it once that is done"
+        )));
     }
     let row = format!("{}\t{id}\t{why}\n", a.get("project"));
     if dry {
@@ -274,22 +328,33 @@ fn return_one(env: &Env, f: &Path, all: bool, dry: bool) -> Result<Option<String
             pair("agent_answered_at", now.get("answered_at")),
             pair("returned_at", &env.now_iso()),
         ];
-        let drop: Vec<String> = ["answer", "answered_at", "answered_by", "resumed_at", "delivery", "delivery_at", "delivery_note", "delivery_answer"]
-            .iter()
-            .map(|k| k.to_string())
-            .collect();
+        let drop: Vec<String> = [
+            "answer",
+            "answered_at",
+            "answered_by",
+            "resumed_at",
+            "delivery",
+            "delivery_at",
+            "delivery_note",
+            "delivery_answer",
+        ]
+        .iter()
+        .map(|k| k.to_string())
+        .collect();
         set::write_dropping(f, &pairs, &drop).map(|()| true)
     });
     match done {
         Ok(true) => Ok(Some(row)),
-        _ => Err(Some(format!("agent-ask: {id} changed while it was returned; left as it is"))),
+        _ => Err(Some(format!(
+            "agent-ask: {id} changed while it was returned; left as it is"
+        ))),
     }
 }
 
-/// `cancel <id> [reason...]`: close the ask as cancelled.
+/// `cancel <id> [reason...]`: close the ask as cancelled, ending the hold of a routed one.
 pub fn cancel(env: &Env, args: &[String]) -> state::Said {
     let id = args.first().map_or("", String::as_str);
-    state::close_ask(&env.root, "cancelled", id, args.get(1..).unwrap_or_default(), env.now())
+    unroute::close(env, "cancelled", id, args.get(1..).unwrap_or_default())
 }
 
 #[cfg(test)]
@@ -298,8 +363,14 @@ mod tests {
 
     #[test]
     fn an_ask_returns_only_while_its_agent_answer_is_not_being_delivered() {
-        assert!(returnable(&Ask::parse("status: answered\nanswered_by: agent\n")));
-        assert!(!returnable(&Ask::parse("status: answered\nanswered_by: agent\ndelivery: queued\n")));
-        assert!(!returnable(&Ask::parse("status: answered\nanswered_by: human\n")));
+        assert!(returnable(&Ask::parse(
+            "status: answered\nanswered_by: agent\n"
+        )));
+        assert!(!returnable(&Ask::parse(
+            "status: answered\nanswered_by: agent\ndelivery: queued\n"
+        )));
+        assert!(!returnable(&Ask::parse(
+            "status: answered\nanswered_by: human\n"
+        )));
     }
 }

@@ -27,8 +27,15 @@ impl Caller {
 
     fn parse(out: &str) -> Caller {
         let v = json::parse(out.trim()).unwrap_or(json::Value::Null);
-        let s = |k: &str| v.get(k).and_then(json::Value::as_str).unwrap_or("").to_string();
-        let kind = Some(s("kind")).filter(|k| !k.is_empty()).unwrap_or_else(|| "unknown".into());
+        let s = |k: &str| {
+            v.get(k)
+                .and_then(json::Value::as_str)
+                .unwrap_or("")
+                .to_string()
+        };
+        let kind = Some(s("kind"))
+            .filter(|k| !k.is_empty())
+            .unwrap_or_else(|| "unknown".into());
         Caller {
             kind,
             item: s("item"),
@@ -55,7 +62,10 @@ pub struct Hit {
 
 /// Lowercase (ASCII), blanks run together, none at either end: the match the words are read by.
 fn norm(s: &str) -> String {
-    s.to_ascii_lowercase().split_whitespace().collect::<Vec<_>>().join(" ")
+    s.to_ascii_lowercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// The human's entries in `agent-panel human`'s JSON lines whose words contain `quote`. The quote
@@ -67,7 +77,11 @@ fn hits_of(lines: &str, quote: &str) -> Vec<Hit> {
         .filter_map(|l| json::parse(l.trim()))
         .filter_map(|v| {
             let text = v.get("text").map(json::Value::text)?;
-            let shown = v.get("shown").and_then(json::Value::as_str).unwrap_or("").to_string();
+            let shown = v
+                .get("shown")
+                .and_then(json::Value::as_str)
+                .unwrap_or("")
+                .to_string();
             let t = norm(&text);
             (t.contains(&q) && (q.chars().count() >= 3 || t == q)).then_some(Hit { text, shown })
         })
@@ -90,7 +104,10 @@ pub fn human_words(c: &Caller, quote: &str, since: &str) -> Result<Vec<Hit>, Str
     if t.is_empty() {
         return Err(format!("no transcript for session {sid}"));
     }
-    let r = sys::run(&["agent-panel", "human", &t, "--since", since], &Opt::default());
+    let r = sys::run(
+        &["agent-panel", "human", &t, "--since", since],
+        &Opt::default(),
+    );
     if r.code == EX_NO_RUN {
         return Err("agent-panel is not installed".into());
     }
@@ -99,7 +116,9 @@ pub fn human_words(c: &Caller, quote: &str, since: &str) -> Result<Vec<Hit>, Str
     }
     let hits = hits_of(&r.out, quote);
     if hits.is_empty() {
-        return Err(format!("no words of the human's in this session since {since} contain: {quote}"));
+        return Err(format!(
+            "no words of the human's in this session since {since} contain: {quote}"
+        ));
     }
     Ok(hits)
 }
@@ -138,17 +157,29 @@ fn relay_proof(env: &Env, c: &Caller, id: &str, quote: &str, said: &str) -> Resu
         match quote_picks(opts, notes, &picked, quote) {
             Ok(()) => {}
             Err((2, _)) => reading = true,
-            Err((_, why)) => return Err(format!("the quote '{quote}' does not pick '{picked}': {why}")),
+            Err((_, why)) => {
+                return Err(format!(
+                    "the quote '{quote}' does not pick '{picked}': {why}"
+                ))
+            }
         }
     }
     let hits = human_words(c, quote, &made)?;
     if !opts.is_empty() {
         for h in &hits {
-            let whole = h.text.split_whitespace().collect::<Vec<_>>().join(" ");
-            match quote_picks(opts, notes, &picked, &whole) {
+            let (mine, whole) = id_lines(&h.text, id);
+            // Lines naming the id that name no option ("<id>:" then "keep" below it) are read as
+            // the whole entry.
+            let mut r = quote_picks(opts, notes, &picked, &mine);
+            if matches!(r, Err((2, _))) && mine != whole {
+                r = quote_picks(opts, notes, &picked, &whole);
+            }
+            match r {
                 Ok(()) => reading = false,
                 Err((1, why)) => {
-                    return Err(format!("the human's whole message does not pick '{picked}': {why}"))
+                    return Err(format!(
+                        "the human's whole message does not pick '{picked}': {why}"
+                    ))
                 }
                 Err(_) => {}
             }
@@ -158,9 +189,12 @@ fn relay_proof(env: &Env, c: &Caller, id: &str, quote: &str, said: &str) -> Resu
     // do it" given before the session showed it is no yes to a decision the human reserved.
     let path = f.to_string_lossy();
     let text = format!("{} {opts}", ask.get("question"));
-    if sys::ok("human_floor \"$1\" \"$2\"", &[&text, &path]).is_some() {
+    if sys::ok("human_floor \"$1\" \"$2\" \"$3\"", &[&text, &path, said]).is_some() {
         let n = norm(id);
-        if !hits.iter().any(|h| norm(&h.shown).contains(&n) || norm(&h.text).contains(&n)) {
+        if !hits
+            .iter()
+            .any(|h| norm(&h.shown).contains(&n) || norm(&h.text).contains(&n))
+        {
             return Err(format!("ask {id} is at the human floor: its id is in neither what the human was shown nor their words, so show it and take their yes"));
         }
     }
@@ -169,6 +203,25 @@ fn relay_proof(env: &Env, c: &Caller, id: &str, quote: &str, said: &str) -> Resu
     } else {
         String::new()
     })
+}
+
+/// An entry's words as `relay_proof` reads them, blanks squeezed: the lines naming ask `id` (an entry
+/// that answers several asks a line each), else the whole entry; and the whole entry. Why
+/// (2026-12-07): "jP2iY3 drop" on its own line refused "2cwwjk return".
+fn id_lines(text: &str, id: &str) -> (String, String) {
+    let squeeze = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let low = id.to_lowercase();
+    let lines: Vec<&str> = text
+        .split('\n')
+        .filter(|l| l.to_lowercase().contains(&low))
+        .collect();
+    let whole = squeeze(text);
+    let mine = if lines.is_empty() {
+        whole.clone()
+    } else {
+        squeeze(&lines.join(" "))
+    };
+    (mine, whole)
 }
 
 /// `said --since <time> <words...>`: exit 0 when the human typed those words in this attended
@@ -215,7 +268,11 @@ fn parse<'a>(args: &'a [String], by: &str) -> Args<'a> {
         }
         i = (i + 2).min(args.len());
     }
-    Args { by, quote, rest: &args[i..] }
+    Args {
+        by,
+        quote,
+        rest: &args[i..],
+    }
 }
 
 /// `answer [--by who] [--quote words] <id> <answer...>`. `human` needs the human's own channel (a
@@ -232,7 +289,14 @@ pub fn cli(env: &Env, args: &[String]) -> i32 {
     let in_agent = c.in_session();
     // Only the human's own hand answers as the human: a terminal, a board or the hub (kind human, no
     // session). A session, a machine or a caller of unknown kind answers as the agent.
-    let a = parse(args, if c.human() && !in_agent { "human" } else { "agent" });
+    let a = parse(
+        args,
+        if c.human() && !in_agent {
+            "human"
+        } else {
+            "agent"
+        },
+    );
     let by = a.by.as_str();
     if !BY.contains(&by) {
         eprintln!("{BAD_BY}");
@@ -279,11 +343,14 @@ fn relay(env: &Env, c: &Caller, id: &str, words: &[String], quote: &str) -> i32 
             return EX_MISSING;
         }
     };
-    let Some(f) = env.find(id) else { return EX_MISSING };
+    let Some(f) = env.find(id) else {
+        return EX_MISSING;
+    };
     let ask = env.ask(&f);
     // An option that sets a who: human key is the human's own pick: a relay would close it with
     // nothing applied.
-    if let Some(line) = named_option(ask.get("options"), &said).and_then(|o| session_sets(&ask, &o)) {
+    if let Some(line) = named_option(ask.get("options"), &said).and_then(|o| session_sets(&ask, &o))
+    {
         eprintln!("{line}");
         return EX_MISSING;
     }
@@ -328,13 +395,29 @@ mod tests {
     }
 
     #[test]
+    fn an_entry_is_read_by_the_lines_naming_the_id_else_whole() {
+        let text = "jP2iY3  drop\n2CWWJK return\nthanks";
+        assert_eq!(
+            id_lines(text, "2cwwjk"),
+            (
+                "2CWWJK return".into(),
+                "jP2iY3 drop 2CWWJK return thanks".into()
+            )
+        );
+        assert_eq!(id_lines("yes,\tgo", "Ab12").0, "yes, go");
+    }
+
+    #[test]
     fn the_flags_come_first_and_the_last_given_wins() {
         let args: Vec<String> = ["--by", "human", "--quote", "yes\tdo  it", "id", "go"]
             .iter()
             .map(|s| s.to_string())
             .collect();
         let a = parse(&args, "agent");
-        assert_eq!((a.by.as_str(), a.quote.as_deref()), ("human", Some("yes do it")));
+        assert_eq!(
+            (a.by.as_str(), a.quote.as_deref()),
+            ("human", Some("yes do it"))
+        );
         assert_eq!(a.rest, &args[4..]);
         let bare: Vec<String> = vec!["--by".into()];
         assert_eq!(parse(&bare, "agent").by, "");

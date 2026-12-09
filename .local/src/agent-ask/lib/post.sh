@@ -505,9 +505,6 @@ blocker_ask() {
   done < <(grep -lxF "blocker: $1" "$ASKS_ROOT"/*/*.md 2>/dev/null) | sort | awk -F'\t' 'NR == 1 { print $2 }'
 }
 
-# ask_sessions <file>: every session waiting on the ask, the asker first, one per line.
-ask_sessions() { sed -n 's/^claude_session: \(..*\)$/\1/p' "$1" 2>/dev/null; }
-
 # attach_session <file> <sid>: one more session waits on the ask, once. Fails, writing nothing, when
 # the ask was answered or cancelled since it was found; a routed one stays open while its hold stands
 # (routed_hold_stands).
@@ -570,22 +567,6 @@ join_blocker() {
   add_context "$1" "$3" || true # the card's list is best-effort: a failed write never files a second ask
 }
 
-# detach_session <file> <sid>: the session no longer waits on the ask; when it was the asker, the
-# next session becomes it.
-detach_session() {
-  (
-    command -v flock >/dev/null 2>&1 && flock 9
-    local tmp had; tmp="$(mktemp)"; had="$(grep -c '^reopen: ' "$1")"
-    grep -vxF -e "claude_session: $2" -e "reopen: $2" "$1" > "$tmp" && mv "$tmp" "$1"
-    # The last session that asked to be reopened left: nothing is left to reopen, and a resume still
-    # set would read as an ask from before the reopen: lines and reopen whichever session is first.
-    if [ "$had" -gt 0 ] && ! grep -q '^reopen: ' "$1" && [ "$(field "$1" resume)" = "$REOPEN_RESUME" ]; then
-      FM_LOCKED=1 fm_set "$1" resume ""
-    fi
-  ) 9>"$(dirname "$1")/.lock"
-  queue_changed
-}
-
 # gh_login_ask <question> <blocker>: whether the ask says gh is signed out: a `<host>/gh:auth` blocker,
 # or a question asking you to run `gh auth login` or saying gh or GitHub is signed or logged out or
 # lost its login. Quoted text is someone else's words, so it is left out.
@@ -638,7 +619,7 @@ check_settle() {
   # shellcheck disable=SC2086 # a word list
   drop_field "$f" $VERDICT_FIELDS
   ask_store judge-record -- "$f" "answer:$ans" check "its check passed on $host at $(date +%H:%M): $cmd" ""
-  cmd_answer --by judge "$(field "$f" id)" "$ans"
+  ask_store answer-by -- judge "$(field "$f" id)" "$ans"
 }
 
 # cmd_check <id> '<command>': give a pending ask the command that proves what it asks for is done,

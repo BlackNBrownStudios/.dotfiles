@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# agent-ask lib/store.sh, queue.sh, session.sh and the helpers view.sh and answer.sh hold: the ask-store helpers the verbs share: option naming, field drops, load_ask, ages and wrapping, the queue holds, the human-cancel floor, parking and session lookups.
+# agent-ask lib/store.sh, queue.sh, session.sh and the helpers view.sh holds: the ask-store helpers the verbs share: option naming, field drops, load_ask, ages and wrapping, the queue holds, the human-cancel floor, parking and session lookups.
 # Each case sources the lib (and the .local/lib files it reads) into the test; HOME is sandboxed. The setup and helpers are in common.bash beside it.
 # shard-seconds: 6 (an estimate, never measured)
 

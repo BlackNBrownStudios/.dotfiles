@@ -69,7 +69,7 @@
 #                                       (a claude ancestor or a queue item, agent-panel caller) the
 #                                       default is agent and --by human is refused, except
 #                                       an attended session's relay: --by human --quote
-#                                       '<their words>' (relay_proof checks the transcript, and on
+#                                       '<their words>' (ask/relay.rs checks the transcript, and on
 #                                       an ask with options that the words pick the answer);
 #                                       an agent answer to an approval, a judge human-only ask, one
 #                                       the judge sent to the human (judge: human) or one at the
@@ -100,7 +100,7 @@
 #   agent-ask settle-session <sid> answered [text...]
 #                                       close every pending ask a Claude session owns (the
 #                                       UserPromptSubmit hook): answered when the text picks an
-#                                       option (picked_option) or the ask has none, pending when
+#                                       option (ask/reply.rs picked_option) or the ask has none, pending when
 #                                       it only names one, else cancelled
 #   agent-ask judge <id>                the answer judge: score a pending ask and record what it
 #                                       would answer (judge, judge_rule, judge_type, judge_reason,
@@ -236,8 +236,6 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/view.sh"
 # shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/answer.sh"
-# shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/deliver.sh"
 # <<< fleet-split
 
@@ -248,7 +246,7 @@ ASK_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 ASK_SELF=${BASH_SOURCE[0]}   # this script's own path, to run it again (judge); a lib's BASH_SOURCE is the lib
 
 : "${AGENT_ASK_QUEUE_CMD:=agent-queue}"
-# settings: what applies an ask's `set:` on the human's answer (answer_setting)
+# settings: what applies an ask's `set:` on the human's answer (ask/answer.rs setting)
 : "${AGENT_ASK_SETTINGS_CMD:=$ASK_BIN/settings}"
 # jq: a dollar amount to the cent ("$0.08"), for the card's telemetry line and trace's call line.
 JQ_MONEY='def money: (. * 100 | round) as $c | "$\($c / 100 | floor).\($c % 100 | tostring | if length < 2 then "0" + . else . end)";'
@@ -406,7 +404,7 @@ declare -gA CHECK_RAN=()
 # where it reaches most. A type it does not list stays shadow. At
 # 0 the judge answers at post: the asker gets the answer in place of the question and goes on.
 # Above 0 the ask is armed: the human keeps the question and its deadline until `assume-due`
-# fires the answer. Either way the human's messages review it (review_judge_answer): naming
+# fires the answer. Either way the human's messages review it (ask/answer.rs review): naming
 # another option records judge_override, and enough
 # overrides demote the cell, its type at its level (ask/due.rs demote_check). A demote is runtime
 # state, not a conf edit: a script writing the tracked conf would leave the private repo's main
@@ -471,14 +469,11 @@ case "$sub" in
   reopen) cmd_reopen "$@" ;;
   live-sessions) live_session_ids ;;   # the questions panel marks the rest dead
   titles) session_titles ;;
-  answer) cmd_answer_cli "$@" ;;
-  return) cmd_return "$@" ;;
-  said)   cmd_said "$@" ;;
-  cancel) cmd_cancel "$@" ;;
+  # agent-web's audited route names this process in AGENT_AUDITED; the native answer reads its parent.
+  answer) [ "${AGENT_AUDITED:-}" != "$PPID" ] || export AGENT_AUDITED=$$; ask_store answer -- "$@" ;;
+  return|said|cancel|released|settle-session) ask_store "$sub" -- "$@" ;;   # ask/relay.rs, settle.rs, answer.rs
   park|unpark|recommend|line) ask_store "$sub" -- "$@" ;;   # ask/due.rs
   check)        cmd_check "$@" ;;
-  released) cmd_released "$@" ;;
-  settle-session) cmd_settle_session "$@" ;;
   judge|precedents|standing|batch|sweep|assume-due|expire) ask_store "$sub" -- "$@" ;;   # ask/judge.rs, learn.rs, due.rs
   deliver)      cmd_deliver "$@" ;;
   delivery-seen|mark-resumed) ask_store "$sub" -- "$@" ;;   # ask/state.rs
