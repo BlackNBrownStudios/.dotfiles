@@ -782,8 +782,8 @@ hand_plan_fixture() {
 
 @test "hand_plan: an approved plan whose title names the row is ticked; a ledger plan that does not is left (ar-8335)" {
   hand_plan_fixture
-  printf '%s\n' '# Fix ar-7074: the notes job' '' '## Phases' '' '- [ ] 1. build it' >"$HP_STORE/_live/some-slug.md"
-  printf '%s\n' '# Fix ar-70741: another' '' '## Phases' '' '- [ ] 1. other' >"$HP_STORE/_live/other-slug.md"
+  printf '%s\n' '# ar-7074: the notes job' '' '## Phases' '' '- [ ] 1. build it' >"$HP_STORE/_live/some-slug.md"
+  printf '%s\n' '# ar-70741: another' '' '## Phases' '' '- [ ] 1. other' >"$HP_STORE/_live/other-slug.md"
   printf '%s\n' '{"epoch":1,"plan":"/x/.claude/plans/some-slug.md"}' '{"epoch":2,"plan":"/y/.claude/plans/other-slug.md"}' >"$HP_STORE/approved.jsonl"
   run "$LAND" 42 --item hand
   assert_success
@@ -803,6 +803,13 @@ hand_plan_fixture() {
   printf '%s\n' '{"epoch":1,"plan":"/x/draft.md"}' >"$HP_STORE/approved.jsonl"
   run "$LAND" 42 --item hand --dry-run
   assert_line --partial "draft.md is the approved plan for ar-7074"
+  # a title that only mentions the row, and a finished plan that opens with it
+  printf '%s\n' '# Follow-up to ar-7074' '' '## Phases' '' '- [ ] 1. other' >"$HP_STORE/_live/draft.md"
+  run "$LAND" 42 --item hand --dry-run
+  refute_output --partial 'approved plan for'
+  printf '%s\n' '# ar-7074 part 1' '' '## Phases' '' '- [x] 1. done (#9)' >"$HP_STORE/_live/draft.md"
+  run "$LAND" 42 --item hand --dry-run
+  refute_output --partial 'approved plan for'
   # two open phases: the PR may be either
   printf '%s\n' '# ar-7074' '' '## Phases' '' '- [ ] 1. a' '- [ ] 2. b' >"$HP_STORE/_live/ar-7074.md"
   rm "$HP_STORE/_live/draft.md"

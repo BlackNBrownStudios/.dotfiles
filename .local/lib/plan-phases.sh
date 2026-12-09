@@ -476,25 +476,34 @@ plan_loose_rows() {
 }
 
 # plan_for_row <row id> [<item>] -> the one approved plan a hand session worked for a board row, else nothing: the
-# plan file named for the row or the item (_live/<id>.md), or one in the approved ledger whose `# ` title names the
-# row as a word. Two different plans, a superseded one or one with no single open phase name no plan, so a caller
-# ticks only where the answer is plain. agent-land reads it when an item and its call name no plan (ar-8335).
+# plan file named for the row or the item (_live/<id>.md), or one in the approved ledger whose `# ` title opens with
+# the row id (`# ar-7074: ...`, not a title that merely mentions it). Only a plan with an open phase counts, and a
+# pointer stub never does (its phase N is another plan's), so two live plans, or none, name no plan and a caller ticks
+# only where the answer is plain. agent-land reads it when an item and its call name no plan (ar-8335).
 plan_for_row() {
-  local id="${1,,}" ledger="${PLAN_LEDGER:-$PLAN_STORE/approved.jsonl}" f found c
-  [[ "$id" =~ ^[a-z0-9]+-[0-9]+$ ]] || return 0
-  local -a cand=()
-  for f in "$PLAN_STORE/_live/$id.md" ${2:+"$PLAN_STORE/_live/${2,,}.md"}; do [ -f "$f" ] && cand+=("$f"); done
-  if [ -s "$ledger" ]; then
-    local -a led=()
-    mapfile -t led < <(jq -r '.plan // empty | split("/") | last' "$ledger" 2>/dev/null | sort -u | sed "s|^|$PLAN_STORE/_live/|")
+  local id="${1,,}" it="${2,,}" ledger f c
+  local -a cand=() led=()
+  plan_store_ready 2>/dev/null || return 0
+  ledger="${PLAN_LEDGER:-$PLAN_STORE/approved.jsonl}"
+  for f in "$id" "$it"; do
+    [[ "$f" =~ ^[a-z0-9][a-z0-9._-]*$ ]] && [ -f "$PLAN_STORE/_live/$f.md" ] && cand+=("$PLAN_STORE/_live/$f.md")
+  done
+  if [[ "$id" =~ ^[a-z0-9]+-[0-9]+$ ]] && [ -s "$ledger" ]; then
     # The ledger names each plan by the file a session wrote; _live holds them all (~/.claude*/plans link there).
-    [ "${#led[@]}" -gt 0 ] && mapfile -t led < <(printf '%s\0' "${led[@]}" | xargs -0 -r grep -m1 -HiE "^# (.*[^a-z0-9-])?$id([^a-z0-9-]|\$)" 2>/dev/null | cut -d: -f1)
-    cand+=("${led[@]}")
+    mapfile -t led < <(jq -r '.plan // empty | split("/") | last' "$ledger" 2>/dev/null | sort -u)
+    for f in "${led[@]}"; do
+      [ -f "$PLAN_STORE/_live/$f" ] || continue
+      # the file's first `# ` line only: a `# ` comment in a code block is no title
+      awk -v id="$id" 'BEGIN { rc = 1 } /^# / { rc = !(tolower($0) ~ ("^# " id "([^a-z0-9-]|$)")); exit } END { exit rc }' "$PLAN_STORE/_live/$f" && cand+=("$PLAN_STORE/_live/$f")
+    done
   fi
-  [ "${#cand[@]}" -gt 0 ] || return 0
-  found=$(for c in "${cand[@]}"; do plan_canon "$(readlink -f -- "$c")"; done | sort -u)
-  [ "$(grep -c . <<<"$found")" = 1 ] && ! plan_superseded "$found" || return 0
-  printf '%s\n' "$found"
+  local -A seen=()
+  for c in "${cand[@]}"; do
+    c=$(readlink -f -- "$c")
+    [ -z "${seen[$c]-}" ] || continue
+    seen[$c]=1
+    [ -z "$(plan_pointer "$c")" ] && ! plan_superseded "$c" && plan_has_open_phase "$c" && printf '%s\n' "$c"
+  done | awk 'NR == 1 { p = $0 } END { if (NR == 1) print p }'
 }
 
 # plan_phase_append <plan file> <phase text> -- add `- [ ] <phase text>` after the last line of the plan's
