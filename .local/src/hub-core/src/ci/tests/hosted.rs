@@ -41,6 +41,39 @@ fn a_github_hosted_job_waits_but_is_never_stuck() {
     assert!(ci.red.iter().all(|l| !l.contains("gate")), "{:?}", ci.red);
 }
 
+/// A hosted job asking for a label GitHub's runners do not hold (the quotes of `"ubuntu-24.04"`
+/// kept literal, 2026-12-08: 28 jobs waited 9h) reads stuck, with nobody to run it, and is a
+/// red line; the same label without the quotes is GitHub's to run (ar-8386).
+#[test]
+fn a_hosted_job_with_a_label_github_does_not_hold_reads_stuck() {
+    let mut i = board();
+    let job = |name: &str, labels: &str| {
+        json!({"pool": "personal", "repo": ".dotfiles", "job_name": name, "hosted": "true",
+            "labels": labels, "stuck": "false"})
+    };
+    i.instant.insert(
+        "waiting",
+        series(vec![
+            (job("quoted", "\"ubuntu-24.04\""), "32400"),
+            (job("plain", "ubuntu-24.04"), "300"),
+            (job("arm", "ubuntu-22.04-arm"), "300"),
+        ]),
+    );
+    let ci = build(&i);
+    let q = |name: &str| ci.queue.iter().find(|q| q.job == name).unwrap();
+    assert!(q("quoted").stuck);
+    assert_eq!(q("quoted").at, "");
+    assert_eq!(q("quoted").missing, ["\"ubuntu-24.04\""]);
+    // Negative control: the same label unquoted, and an arm one, wait on GitHub.
+    for ok in ["plain", "arm"] {
+        assert!(!q(ok).stuck, "{ok}");
+        assert_eq!(q(ok).at, HOSTED);
+    }
+    let stuck: Vec<&str> = ci.problems().iter().map(|q| q.job.as_str()).collect();
+    assert_eq!(stuck, ["quoted"]);
+    assert!(ci.red.iter().any(|l| l.contains("quoted")), "{:?}", ci.red);
+}
+
 /// An unread `hosted` query leaves every kind's running unread, never a guessed count that
 /// misses GitHub's runners; read again, the kind reads its own, and no row is github-hosted.
 #[test]

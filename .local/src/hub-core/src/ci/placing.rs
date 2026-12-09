@@ -78,9 +78,24 @@ pub(super) fn queue(infra: &Infra, all: &[Runner]) -> Vec<Queued> {
         })
         .collect();
     for q in &mut out {
-        // GitHub's own runners are not ours to hold: a hosted job waits on GitHub, never stuck.
-        q.stuck = !q.hosted && q.can.is_empty() && !q.needs.is_empty();
-        if q.stuck {
+        // GitHub's own runners are not ours to hold: a hosted job waits on GitHub, stuck only
+        // when a label it asks for is none GitHub names (a quoted "ubuntu-24.04", ar-8386).
+        let unheld: Vec<String> = if q.hosted {
+            q.needs
+                .iter()
+                .filter(|n| !github_label(n))
+                .cloned()
+                .collect()
+        } else {
+            vec![]
+        };
+        if !unheld.is_empty() {
+            q.at = String::new();
+        }
+        q.stuck = !unheld.is_empty() || (!q.hosted && q.can.is_empty() && !q.needs.is_empty());
+        if !unheld.is_empty() {
+            q.missing = unheld;
+        } else if q.stuck {
             // The labels no online runner or pool of its own holds; empty when each is held but
             // never together.
             let mine = serving(&pools, &q.forge, &q.owner, &q.repo);
@@ -98,6 +113,22 @@ pub(super) fn queue(infra: &Infra, all: &[Runner]) -> Vec<Queued> {
     }
     out.sort_by(|a, b| b.wait.cmp(&a.wait).then_with(|| a.job.cmp(&b.job)));
     out
+}
+
+/// A label GitHub's own runners can hold: `ubuntu-`, `windows-` or `macos-` and a name of
+/// letters, digits, `.` and `-` (`ubuntu-24.04`, `ubuntu-latest`, `macos-14-xlarge`). A quote,
+/// a space or any other mark in it is one no runner holds, so a job asking for it never starts.
+fn github_label(label: &str) -> bool {
+    let l = label.to_lowercase();
+    ["ubuntu-", "windows-", "macos-"]
+        .iter()
+        .filter_map(|p| l.strip_prefix(p))
+        .any(|rest| {
+            !rest.is_empty()
+                && rest
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+        })
 }
 
 /// Where a job holding `need` starts first and in how many seconds: an idle fitting slot now,
