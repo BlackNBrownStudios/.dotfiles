@@ -239,7 +239,7 @@ fn a_failed_pod_read_says_so_and_names_no_arc_host_a_machine() {
     // A read that answers puts the runner back on its pod's node.
     let mut ok = clustered();
     ok.derive();
-    assert_eq!(ok.ci.glance.feed, i.feed().map(String::from));
+    assert_eq!(ok.ci.glance.feed, i.feed());
     assert!(ok.ci.glance.units.is_some());
 }
 
