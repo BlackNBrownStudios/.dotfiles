@@ -732,6 +732,31 @@ lab_states() {
   assert_failure
 }
 
+@test "route: a dead #outbox/ gate (no line from that item waits) comes off, and the row waits on any row filed #from/ it instead (ar-8441)" {
+  kpi_bar 0
+  project game beta "$SANDBOX/repos/game"
+  row game agent gm-1 "- [ ] fix(game): plain and open $T <!-- id:gm-1 -->"
+  row game agent gf-1 "- [ ] fix(game): the follow-up triage filed $T #from/sess-a <!-- id:gf-1 -->"
+  row game agent gb-1 "- [ ] fix(game): returned on a line triage filed $T #outbox/sess-a <!-- id:gb-1 -->"
+  row game agent gb-2 "- [ ] fix(game): returned on a line since dropped $T #outbox/sess-b #after/gm-1 <!-- id:gb-2 -->"
+  run moves_of gb-1 gb-2
+  assert_output $'gb-1 waits false ungate\ngb-2 waits false ungate'
+  run cmd_row_state --dry-run --json
+  assert_equal "$(jq -r '.rows[] | select(.key == "gb-1") | .why' <<<"$output")" \
+    '#outbox/sess-a waits on an outbox line no longer there (triage filed it and the rewrite missed, or it was dropped): route takes the gate off, and the judge reads the row again (or gates it on the open rows that took over that work)'
+  run cmd_route
+  assert_success
+  assert_output --partial 'routed 2 unowned row(s) to their owner'
+  grep -qxF 'notes --profile bnb ptask game --agent tag --remove outbox/sess-a --add after/gf-1 gb-1' "$NOTES_FIXTURE/calls.log" || fail "$(cat "$NOTES_FIXTURE/calls.log")"
+  grep -qxF 'notes --profile bnb ptask game --agent tag --remove outbox/sess-b gb-2' "$NOTES_FIXTURE/calls.log"
+  run moves_of gb-1 gb-2
+  assert_output $'gb-1 waits true -\ngb-2 waits true -'
+  # NEGATIVE CONTROL: the open #after/ beside the dead gate stays, and the filed row is not gated on itself.
+  grep -q '#after/gm-1 <!-- id:gb-2 -->' "$NOTES_FIXTURE/rows.game.agent"
+  run grep -E 'ptask .* gf-1$' "$NOTES_FIXTURE/calls.log"
+  assert_failure
+}
+
 @test "route: a skip whose rule no route maps, and a row fleet-triage filed by key, carry no move" {
   route_board
   row game agent gk-1 "- [ ] check(watch): board-chain tripped since 2026-11-05, expected: x #high $T <!-- id:gk-1 -->"
