@@ -71,7 +71,7 @@ PLAN_PROMPT="$HERE/../../.config/inbox-plan/prompt.md"
 DRY=0; ONLY=""; KICK=0; BACKFILL=0; MAX=""; PLANNED=0; SPLIT=0; FAILED=0; HELD=0; KEPT=0; GATED=0; DECLINED=0; RECORD=""; FEED=""; ROWS=""
 SAY_PREFIX='inbox-plan'
 GATE_RC=6       # `ptask file` and `add`: the board's intake gate or its daily cap (QUEUE.md "Admission") did not take the row
-INBOXED_RC=4    # `ptask file` and `ptask add`: the row is not ready for the agent board (e.g. #size/l); stays in the Inbox
+INBOXED_RC=4    # `ptask file` and `ptask add`: the row stays in the Inbox, mostly the door's "not ready for the agent board" (e.g. #size/l)
 # shellcheck source=../lib/say.sh
 . "$HERE/../lib/say.sh"
 # The board's daily cap as inbox-triage reads it (cap_load, cap_full), so a line its board has no
@@ -358,8 +358,8 @@ SPLIT_JQ='def s: (. // "") | tostring | gsub("[[:cntrl:]]"; " ");
 # file_planned <line json> <answer json> <board json> <epics>: the Inbox line off `## Inbox` as the
 # planned row (`ptask file --as`), its plan in the caller's dets, sized, under its parent, its split
 # rows under it; a held line (the person's #plan, no #go) is not split, and its row goes to a
-# plan-mode session for their review (hold_row). Returns 3 when the gate or the daily cap kept the
-# line in the Inbox, or a held row waits on a gate.
+# plan-mode session for their review (hold_row). Returns 3 when the board's door refused the row,
+# the gate or the daily cap kept the line in the Inbox, or a held row waits on a gate.
 file_planned() {
   local row="$1" ans="$2" board="$3" epics="$4" p from lane text raw size as parent hold why out err errf rc id
   local -a rows=() args=()
@@ -416,14 +416,19 @@ file_planned() {
     '{project: $p, id: $id, lane: $l, text: $t, details: $ARGS.positional, profile: (first(.projects[]? | select(.project == $p) | .profile) // "")}' --args "${dv[@]}" <<<"$board")"
 }
 
-# door_refused <from> <text> <stderr>: a filing the board's door refused (exit INBOXED_RC, notes
-# ready.rs) for the planned row's own words (#size/l, #plan, no type or brief); the line stays in the
-# Inbox. The door reads only the row, so a pass that asks the model again is refused again (on
-# 2026-12-08 three #size/l lines were planned on each of 299 passes on one worker, about $250, none
-# filed). A refusal on the record, like the model's own "needs info", so no pass plans the line again
-# until its words change; the pass is BLOCKED. Returns 3.
+# door_refused <from> <text> <stderr>: a filing that left the line in the Inbox (exit INBOXED_RC).
+# When the board's door said why (notes filing.rs "not ready for the agent board", ready.rs: the
+# planned row's own #size/l, #plan, no type or brief), a pass that asks the model again is refused
+# again (on 2026-12-08 three #size/l lines were planned on each of 299 passes on one worker, about
+# $250, none filed), so it is a refusal on the record like the model's own "needs info": no pass
+# plans the line again until its words change, and the pass is BLOCKED. A line tagged size L or
+# #plan gets a plan session from fleet-dispatch (reconcile.sh inbox_plan_items, mighty-dawn P17).
+# Any other exit 4 keeps the line for a later pass. Returns 3.
 door_refused() {
-  refused "$1" "the board's door: $(tail -n 1 <<<"${3:-not ready for the agent board}" | clean 160)" "$2"
+  if [[ "$3" != *"not ready for the agent board"* ]]; then
+    say "$1: row not ready for the board, waiting in the Inbox${3:+ ($3)}: $2"; KEPT=$((KEPT + 1)); return 3
+  fi
+  refused "$1" "the board's door: $(tail -n 1 <<<"$3" | clean 160)" "$2"
   DECLINED=$((DECLINED + 1)); return 3
 }
 

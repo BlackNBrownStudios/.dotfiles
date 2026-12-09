@@ -85,7 +85,7 @@ file_exit() {
   } >"$MODEL_OUT"
   run bash -c '
     . "$1"
-    refused() { echo "REFUSED: $2"; FAILED=$((FAILED + 1)); }
+    refused() { echo "REFUSED: $2 [from=$1 text=$3]"; FAILED=$((FAILED + 1)); }
     say() { echo "SAY: $*"; }
     proof_why() { :; }
     TYPES="feat fix docs"
@@ -100,7 +100,16 @@ file_exit() {
   # change) and declined (the pass is BLOCKED, not FAILED).
   file_exit 4 "not ready for the agent board: feat #size/l (#size/l: split it)"
   assert_output --partial "REFUSED: the board's door: not ready for the agent board: feat #size/l"
+  # seen() keys a refusal on from and text, so those are the line's own, not the planned row's.
+  assert_output --partial '[from=scratch text=a brand kit for the studio]'
   assert_output --partial 'rc=3 kept=0 failed=1 declined=1'
+}
+
+@test "negative control: an exit 4 the door did not explain (an outbox or earlier inboxing) keeps the line" {
+  file_exit 4 "inboxed earlier: a brand kit for the studio"
+  assert_output --partial 'waiting in the Inbox'
+  assert_output --partial 'rc=3 kept=1 failed=0 declined=0'
+  refute_output --partial 'REFUSED'
 }
 
 @test "negative control: exit 6 (the board's daily cap) keeps the line for a later pass, no refusal" {
