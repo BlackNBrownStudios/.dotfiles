@@ -836,6 +836,14 @@ cases = [
     ("github", job(["ubuntu-24.04"], end=None), ("hosted-linux", None, None)),
     ("forgejo", job([], end=None), ("forgejo", None, None)),
     ("github", job(["some-other"]), ("unknown", 2, None)),
+    # ar-8357: GitHub stamps started_at on a queued job; cancelled or skipped with no runner and no step, it never ran
+    ("github", {**job(["ubuntu-24.04"], end="2025-11-06T10:03:00Z"), "conclusion": "cancelled", "runner_name": "", "steps": []}, ("hosted-linux", 0, 0)),
+    ("github", {**job(["ubuntu-24.04"]), "conclusion": "skipped", "runner_name": ""}, ("hosted-linux", 0, 0)),
+    # NEGATIVE CONTROLS: a cancelled job a runner took, or one with a step, a finished job with no runner, a Forgejo one
+    ("github", {**job(["ubuntu-24.04"]), "conclusion": "cancelled", "runner_name": "GitHub Actions 1", "steps": []}, ("hosted-linux", 2, 0.016)),
+    ("github", {**job(["ubuntu-24.04"]), "conclusion": "cancelled", "runner_name": "", "steps": [{"name": "Set up job"}]}, ("hosted-linux", 2, 0.016)),
+    ("github", {**job(["ubuntu-24.04"]), "conclusion": "success", "runner_name": ""}, ("hosted-linux", 2, 0.016)),
+    ("forgejo", {**job([]), "conclusion": "cancelled"}, ("forgejo", 2, 0)),
 ]
 for forge, j, want in cases:
     r = rec(forge, j)
