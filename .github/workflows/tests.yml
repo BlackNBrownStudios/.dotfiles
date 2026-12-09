@@ -133,8 +133,14 @@ jobs:
         run: |
           n=${HEAD_REF##*/pr-} n=${n%%-*} b=${BASE_REF#refs/heads/}
           [[ "$n" =~ ^[0-9]+$ ]] || { echo "::error::no PR number in the queue ref $HEAD_REF"; exit 1; }
-          q=$(gh api graphql -F o="${GITHUB_REPOSITORY%/*}" -F r="${GITHUB_REPOSITORY#*/}" -f b="$b" -f query='query($o: String!, $r: String!, $b: String!) {
-            repository(owner: $o, name: $r) { mergeQueue(branch: $b) { entries(first: 100) { nodes { position pullRequest { number isCrossRepository } } } } } }')
+          # Three tries, 5 then 10 s apart: a red guard dequeues an innocent PR, so a transient API
+          # fault is read again, and one that persists says so, never reads as a fork.
+          for try in 1 2 3; do
+            q=$(gh api graphql -F o="${GITHUB_REPOSITORY%/*}" -F r="${GITHUB_REPOSITORY#*/}" -f b="$b" -f query='query($o: String!, $r: String!, $b: String!) {
+              repository(owner: $o, name: $r) { mergeQueue(branch: $b) { entries(first: 100) { nodes { position pullRequest { number isCrossRepository } } } } } }') && break
+            [ "$try" -lt 3 ] || { echo "::error::the merge queue API read failed 3 times, not a fork: re-run this job"; exit 1; }
+            sleep $((try * 5))
+          done
           jq -r --argjson n "$n" '[.data.repository.mergeQueue.entries.nodes[]?] as $e
             | ([$e[] | select(.pullRequest.number == $n)][0].position // null) as $mine
             | if $mine == null then "#\($n) is not in the merge queue"

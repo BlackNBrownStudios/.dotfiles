@@ -52,7 +52,7 @@ REMOVED='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timelin
 @test "a PR the merge queue removes fails at merge, naming the reason and the merge_group run's failed jobs, and nothing is recorded as landed" {
   queue_base
   printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
-  printf '%s\n' "$IN_QUEUE" "$REMOVED" >"$NOTES_FIXTURE/queue.seq"
+  printf '%s\n' "$IN_QUEUE" "$REMOVED" "$REMOVED" >"$NOTES_FIXTURE/queue.seq"
   echo '[{"databaseId":7,"headBranch":"gh-readonly-queue/main/pr-41-aaaa","conclusion":"success"},{"databaseId":9,"headBranch":"gh-readonly-queue/main/pr-42-bbbb","conclusion":"failure"}]' >"$NOTES_FIXTURE/queue.runs"
   echo 'fast (unit, 3)' >"$NOTES_FIXTURE/queue.jobs"
   fake_sleep
@@ -62,6 +62,26 @@ REMOVED='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timelin
   refute_line 'landed #42'
   run grep '^gh run view' "$LOG"
   assert_output --partial 'gh run view 9 '
+}
+
+@test "negative control: one read in the gap between enqueue and isInMergeQueue is not a removal; the land waits on to MERGED" {
+  queue_base
+  printf '%s\n' "$REMOVED" "$IN_QUEUE" >"$NOTES_FIXTURE/queue.seq"
+  fake_sleep
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'merge: #42 MERGED at 01234567'
+  run grep -c '^gh run list.*merge_group' "$LOG"
+  assert_output 0
+}
+
+@test "a PR that must land as a merge commit is never enqueued, since the queue squashes every PR" {
+  queue_base
+  run "$LAND" 42 --item ship --merge-commit
+  assert_failure
+  assert_output --partial "#42 must land as a merge commit, and main's merge queue squashes every PR"
+  run grep -c '^gh pr merge' "$LOG"
+  assert_output 0
 }
 
 @test "negative control: a base with no merge_queue rule merges directly, with no --auto and no queue read" {

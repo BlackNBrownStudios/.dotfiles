@@ -73,12 +73,14 @@ pr_edit_body() {
 # pr_merge HEAD: merge pinned to HEAD, the full sha (Forgejo answers 409 to a short one). A GitHub
 # base with a merge queue takes the PR into the queue (--auto, pinned the same way) and this returns
 # once the queue merged it (pr_queue_wait); --admin bypasses the queue, as GitHub lets it. A fork
-# head is never enqueued.
+# head is never enqueued, nor a --merge (foreign_merge's, or a train's): the queue squashes by its
+# rule and would flatten the parent that --merge keeps.
 pr_merge() {
   if [ -z "$fj" ] && [ "${#admin[@]}" -eq 0 ] && checks_policy && [ "$queue" = yes ]; then
     # A queue run carries no head repo for tests.yml's routing, so a fork's code would run on the
     # home pool; tests.yml's queue-guard refuses it there too.
     [ "$cross" != true ] || { echo "#$pr's head is on a fork, and the merge queue would run its code on the home pool: a fork PR merges only by the human's --admin landing" >&2; return 1; }
+    [ "$method" != --merge ] || { echo "#$pr must land as a merge commit, and $base's merge queue squashes every PR: a merge-commit landing goes by the human's --admin" >&2; return 1; }
     gh pr merge "$pr" "${R[@]}" "$method" --auto --match-head-commit "$1" && pr_queue_wait "$1"
     return
   fi
@@ -87,13 +89,15 @@ pr_merge() {
 }
 
 # pr_queue_wait HEAD: the enqueued PR's wait, one read per QUEUE_POLL, until it reads MERGED (status
-# 0), or its entry is gone with no auto-merge left to re-enter it: the queue removed it, and status 1
-# with the removal's reason and the failed jobs of the PR's newest merge_group run, so the lander
-# fixes that red. A read lost to the network is read again; the wait is capped by CHECKS_WAIT_TIMEOUT.
+# 0), or its entry is gone with no auto-merge left to re-enter it on two reads in a row (GitHub clears
+# auto-merge as it enqueues, and isInMergeQueue can lag it): the queue removed it, and status 1 with
+# the removal's reason and the failed jobs of the PR's newest merge_group run, so the lander fixes that
+# red. A read lost to the network is read again; the wait is capped by CHECKS_WAIT_TIMEOUT. Progress
+# goes to fd 3, the caller's stderr, since pr_merge's own output is captured until it returns.
 pr_queue_wait() {
-  local nwo=${pr_ref%#*} deadline=$((SECONDS + CHECKS_WAIT_TIMEOUT)) out st why runs run jobs
+  local nwo=${pr_ref%#*} deadline=$((SECONDS + CHECKS_WAIT_TIMEOUT)) out st why runs run jobs gone=0 reads=0
   [ "$nwo" != "$pr_ref" ] || nwo=$repo
-  echo "merge: #$pr is in $base's merge queue at ${1:0:8}; waiting for its merge_group run" >&2
+  echo "merge: #$pr is in $base's merge queue at ${1:0:8}; waiting for its merge_group run" >&3
   while [ "$SECONDS" -lt "$deadline" ]; do
     if out=$(gh api graphql -F o="${nwo%/*}" -F r="${nwo#*/}" -F n="$pr" -f query='query($o: String!, $r: String!, $n: Int!) { repository(owner: $o, name: $r) { pullRequest(number: $n) {
         state isInMergeQueue autoMergeRequest { enabledAt }
@@ -101,11 +105,13 @@ pr_queue_wait() {
       st=$(jq -r '.data.repository.pullRequest | if .state != "OPEN" then .state elif .isInMergeQueue or .autoMergeRequest then "QUEUED" else "REMOVED" end' <<<"$out" 2>/dev/null) || st=''
       case $st in
       MERGED) return 0 ;;
-      QUEUED) ;;
-      REMOVED)
+      QUEUED) gone=0 reads=$((reads + 1))
+        [ $((reads % 10)) -ne 0 ] || echo "merge: #$pr still in $base's merge queue after $((reads * QUEUE_POLL))s" >&3 ;;
+      REMOVED) gone=$((gone + 1))
+        [ "$gone" -ge 2 ] || { sleep "$QUEUE_POLL"; continue; }
         why=$(jq -r '.data.repository.pullRequest.timelineItems.nodes[-1].reason // "no reason given"' <<<"$out")
         jobs='its merge_group run is not found'
-        if runs=$(gh run list "${R[@]}" --event merge_group --limit 50 --json databaseId,headBranch,conclusion 2>&1) &&
+        if runs=$(gh run list "${R[@]}" --event merge_group --limit 200 --json databaseId,headBranch,conclusion 2>&1) &&
           run=$(jq -r --arg p "gh-readonly-queue/$base/pr-$pr-" '[.[] | select(.headBranch | startswith($p))][0].databaseId // empty' <<<"$runs") && [ -n "$run" ]; then
           jobs=$(gh run view "$run" "${R[@]}" --json jobs -q '[.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled") | .name] | join(", ")' 2>&1) || jobs=''
           jobs="run $run, failed: ${jobs:-none listed}"

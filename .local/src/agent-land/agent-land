@@ -512,7 +512,7 @@ if [ "$dry" -eq 1 ]; then
   [ -z "$fj" ] || echo "fetch: on Forgejo a base that moved on during the checks is merged up and re-checked every time, landed behind only when moved_misses_pick clears it; still moving after $FJ_CATCHUP_MAX merged-up runs exits 3, nothing merged"
   echo "overlay: on a $OVERLAY_REPO PR, the suites $OVERLAY_WORKFLOW names, run with the head against private main ($OVERLAY_PRIVATE, fetched); a case red there and green with <base> refuses, naming the open .dotfiles-private PR for $item, which lands first (both ways checked: back to back)"
   echo "validate: gh api repos/<owner>/<repo>/pulls/$pr/files | judge_work_level, gh pr view $pr --json labels, the tier-3 sample  (critical, gate-change or one tier-3 item in $REVIEW_SHARE: merges only on a success $REVIEW_CONTEXT status from the item's validate item on this head, else fleet-dispatch validate $item and exit $VALIDATE_WAIT)"
-  echo "merge: gh pr merge $pr${repo:+ -R $repo} $method${admin[*]:+ ${admin[*]}} --match-head-commit \$(git rev-parse HEAD) && gh pr view $pr${repo:+ -R $repo} --json state  (must be MERGED; a squash becomes --merge when foreign_merge finds a merge on the head of a history from outside <base>; on a GitHub base with a merge_queue rule and no --admin, --auto enqueues it and the land waits, one read per ${QUEUE_POLL}s, for MERGED, or for its removal, which fails naming the queue's reason and the merge_group run's failed jobs)"
+  echo "merge: gh pr merge $pr${repo:+ -R $repo} $method${admin[*]:+ ${admin[*]}} --match-head-commit \$(git rev-parse HEAD) && gh pr view $pr${repo:+ -R $repo} --json state  (must be MERGED; a squash becomes --merge when foreign_merge finds a merge on the head of a history from outside <base>; on a GitHub base with a merge_queue rule and no --admin, --auto enqueues it (never a fork head or a --merge, which the queue would squash) and the land waits, one read per ${QUEUE_POLL}s, for MERGED, or for its removal, which fails naming the queue's reason and the merge_group run's failed jobs)"
   echo "body: gh pr view $pr${repo:+ -R $repo} --json body | comms-lint --channel pr-body -  (a score, never a gate; first a ~/.cache/*.md or *.txt whose text is the body is deleted)"
   echo "proof: gh pr view $pr${repo:+ -R $repo} --json mergeCommit, then merge_proof: an ancestor of origin/<base>"
   echo "live: dotfiles-autopull --now . --bg  (in the background, its result logged to ~/.cache/dotfiles-autopull/autopull.log: fast-forwards ~/.dotfiles or ~/.dotfiles-private when this is that repo, rebuilds the Rust tools (notes through notes-bootstrap), restarts agent-web on a new binary and a persistent agentctl runner on a new script; never fails the landing)"
@@ -616,7 +616,7 @@ else
   validate_gate
   [ "$outage" -eq 0 ] || outage_note
   foreign_merge
-  out=$(pr_merge "$head" 2>&1) || fail merge "$(lastline "$out")"
+  out=$(pr_merge "$head" 3>&2 2>&1) || fail merge "$(lastline "$out")"
   mark_partial
   state=$(pr_view state .state 2>&1) || fail merge "$api pr view: $(lastline "$state")"
   [ "$state" = MERGED ] || fail merge "#$pr reads $state, not MERGED"

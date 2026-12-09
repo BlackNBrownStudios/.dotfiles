@@ -942,8 +942,9 @@ queue_safe() {
   ! grep -h "github.event_name != 'pull_request'" "$@" | grep -E '^ +(- )?if:' | grep -vF "github.event_name != 'merge_group'"
 }
 
-# run_queue_guard <wf> <entries json>: queue-guard's step for the queue ref of PR 42 on main, under a
-# stub gh that answers the merge queue's entries with <entries json> ([{position, number, fork}]).
+# run_queue_guard <wf> <entries json> [fails]: queue-guard's step for the queue ref of PR 42 on main, under
+# a stub gh that fails its first [fails] reads (0) and then answers the merge queue's entries with
+# <entries json> ([{position, number, fork}]); sleep is a no-op that logs its seconds.
 run_queue_guard() {
   local d=$BATS_TEST_TMPDIR/qg
   rm -rf "$d" && mkdir -p "$d/bin"
@@ -951,8 +952,10 @@ run_queue_guard() {
 steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["queue-guard"]["steps"]
 print([s for s in steps if s.get("id") == "guard"][0]["run"])' "$1" >"$d/step.sh"
   jq -c '{data: {repository: {mergeQueue: {entries: {nodes: [.[] | {position, pullRequest: {number, isCrossRepository: .fork}}]}}}}}' <<<"$2" >"$d/answer.json"
-  printf '%s\n' '#!/bin/bash' "cat '$d/answer.json'" >"$d/bin/gh"
-  chmod +x "$d/bin/gh"
+  echo "${3:-0}" >"$d/fails"
+  printf '%s\n' '#!/bin/bash' "f=\$(<'$d/fails')" "[ \"\$f\" -eq 0 ] || { echo \$((f - 1)) >'$d/fails'; echo 'HTTP 502' >&2; exit 1; }" "cat '$d/answer.json'" >"$d/bin/gh"
+  printf '%s\n' '#!/bin/bash' "echo \"sleep \$1\" >&2" >"$d/bin/sleep"
+  chmod +x "$d/bin/gh" "$d/bin/sleep"
   (cd "$d" && PATH="$d/bin:$PATH" GITHUB_REPOSITORY=o/r RUNNER_TEMP=$d HEAD_REF=refs/heads/gh-readonly-queue/main/pr-42-abc123 \
     BASE_REF=refs/heads/main bash -e step.sh)
 }
@@ -983,6 +986,16 @@ assert not bad, "root jobs not behind queue-guard: %s" % bad' "$1"
   run run_queue_guard "$wf" '[{"position":1,"number":41,"fork":false}]'
   assert_failure
   assert_output --partial '#42 is not in the merge queue'
+  # A transient API fault is read again; one that persists fails saying so, never as a fork.
+  run run_queue_guard "$wf" '[{"position":1,"number":42,"fork":false}]' 2
+  assert_success
+  assert_line 'sleep 5'
+  assert_line 'sleep 10'
+  assert_line --partial 'merge queue: #42 and the entries ahead'
+  run run_queue_guard "$wf" '[{"position":1,"number":42,"fork":false}]' 3
+  assert_failure
+  assert_output --partial 'the merge queue API read failed 3 times, not a fork'
+  refute_output --partial 'fork head'
   run guarded_roots "$wf"
   assert_success
   # Negative controls: a root job that does not need the guard, and one that runs past its failure, are each caught.
