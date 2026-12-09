@@ -107,11 +107,26 @@ setup() {
   run "$HOLD" aged
   assert_success
   assert_output ''
-  # negative controls: the retitled row ticked, and a was: line after a blank line is no row's
+  # negative control: the retitled row ticked
   sed -i 's/- \[ \]/- [x]/' "$sheet"
   run "$HOLD" aged
   assert_failure 1
-  printf '%s\n' '- [ ] other row <!-- id:dm-2 -->' '' '  was: (agent-ask Ab12; when done: agent-hold release human-Ab12)' > "$sheet"
+  # negative controls: a was: line after a blank or whitespace-only line, or an indented note
+  # that is no was: line, is no open row's
+  local gap note='  note: (agent-ask Ab12; when done: agent-hold release human-Ab12)'
+  for gap in '' '  '; do
+    printf '%s\n' '- [ ] other row <!-- id:dm-2 -->' "$gap" '  was: (agent-ask Ab12; when done: agent-hold release human-Ab12)' > "$sheet"
+    run "$HOLD" aged
+    assert_failure 1
+  done
+  printf '%s\n' '- [ ] other row <!-- id:dm-2 -->' "$note" > "$sheet"
+  run "$HOLD" aged
+  assert_failure 1
+  # a bare `- [ ]` is a row; `- [ ]text` is not
+  printf '%s\n' '- [ ]' '  was: (agent-ask Ab12; when done: agent-hold release human-Ab12)' > "$sheet"
+  run "$HOLD" aged
+  assert_success
+  printf '%s\n' '- [ ]x' '  was: (agent-ask Ab12; when done: agent-hold release human-Ab12)' > "$sheet"
   run "$HOLD" aged
   assert_failure 1
   printf '%s\n' '- [x] chore(demo): plug in the drive? (agent-ask Ab12; when done: agent-hold release human-Ab12) <!-- id:dm-1 -->' > "$sheet"
