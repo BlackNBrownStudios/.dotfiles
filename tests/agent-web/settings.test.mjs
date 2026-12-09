@@ -180,15 +180,21 @@ test("Runners draws one row per runner: its switch posts at once, its budget sho
   assert.equal((h.match(/<tr class="setrow" data-key="runner:/g) || []).length, 2, "one row per runner");
   assert.doesNotMatch(h, /data-key="runner\.ask-judge\.BUDGET_CALL_USD"/, "a runner's keys stay folded until its row opens");
   assert.match(h, /data-key="runner:ask-judge">.*?data-qk="runner\.ask-judge\.ENABLED" data-qv="no"[^>]*>yes<\/button><\/td><td>0\.5<\/td><td><span class="muted">default<\/span>/s);
-  assert.match(h, /data-key="runner:shepherd">.*?data-qv="yes"[^>]*><span class="warn">no<\/span><\/button><\/td><td><span class="muted">-<\/span><\/td><td>1 changed<\/td>/s);
+  assert.match(h, /data-key="runner:shepherd">.*?data-end="runner\.shepherd\.ENABLED"[^>]*><span class="warn">no<\/span><\/button><\/td><td><span class="muted">-<\/span><\/td><td>1 changed<\/td>/s, "back to the default ends the override");
   const o = opened("runner:ask-judge");
   assert.match(o, /<tr class="setrow" data-key="runner\.ask-judge\.BUDGET_CALL_USD">/, "the opened row holds the runner's setting rows");
   assert.doesNotMatch(o, /data-key="runner\.shepherd\.ENABLED"/);
   answer = () => done;
   asked = [];
-  click({ qk: "runner.shepherd.ENABLED", qv: "yes" });
+  click({ qk: "runner.ask-judge.ENABLED", qv: "no" });
   await tick(); await tick(); await tick();
-  assert.deepEqual(asked[0], ["/api/settings/set", JSON.stringify({ key: "runner.shepherd.ENABLED", value: "yes", from: "", until: "" })]);
+  assert.deepEqual(asked[0], ["/api/settings/set", JSON.stringify({ key: "runner.ask-judge.ENABLED", value: "no", from: "", until: "" })]);
+  // a key of the section no runner names keeps its own row; a switch with no default draws none
+  const loose = item({ key: "runner.GLOBAL_CAP", label: "Global cap" });
+  const h2 = show(page([], { groups: [{ id: "runners", inner: "fleet", title: { role: "title", text: "Runners" }, items: [on("x", "yes", { default: null }), loose],
+    runners: [{ id: "x", on: "runner.x.ENABLED", budget: null, keys: ["runner.x.ENABLED"] }] }] }));
+  assert.match(h2, /<tr class="setrow" data-key="runner\.GLOBAL_CAP">/);
+  assert.match(h2, /data-key="runner:x"><td>.*?<\/td><td><span class="muted">-<\/span><\/td>/s);
 });
 
 test("a locked row draws the same cells with a locked pill and no input, and opens to its reason, file and rule; a who: human row says who sets it", () => {
