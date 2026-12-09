@@ -72,6 +72,9 @@ pub const SETTINGS_REFRESH: Duration = Duration::from_secs(60);
 /// The Costs sources are written nightly or per call and none is watched, so the tick re-reads
 /// them this often while the tab is shown; entering it and `r` read at once.
 pub const COSTS_REFRESH: Duration = Duration::from_secs(300);
+/// The Trader card's Prometheus read: the paper league marks every few minutes and the broker read
+/// runs hourly, so the tick re-reads it this often while a card page is shown, as agent-web keeps it.
+pub const TRADER_REFRESH: Duration = Duration::from_secs(300);
 /// A Coverage read probes every product's URLs and VictoriaMetrics, and a department's row moves
 /// in days, so showing it again re-reads it only this often; `r` still reads it at once.
 pub const COVERAGE_REFRESH: Duration = Duration::from_secs(300);
@@ -506,6 +509,8 @@ pub enum Msg {
     SprintAcross(String, Box<hub_core::sprint_page::Across>),
     /// The Costs tab's one read of every source it cuts (hub_core::costs::read).
     Costs(Box<hub_core::costs::Costs>),
+    /// The Trader card's read of the paper accounts since midnight (hub_core::money::trader_today).
+    Trader(Vec<hub_core::money::Source>),
     /// The Stack tab's read of what the agent system is made of (hub_core::stack::read).
     Stack(Box<hub_core::stack::Stack>),
     /// The Settings tab's read: the registry and the live switches (settingstab::read).
@@ -683,6 +688,8 @@ pub struct App {
     /// The Costs tab's read, None until the first; `--once` and `hub cards` hold only the card's sources here
     /// (`costs::read_card`), which no tab renders.
     pub costs: Option<hub_core::costs::Costs>,
+    /// The Trader card's read; None until the first.
+    pub trader: Option<Vec<hub_core::money::Source>>,
     /// The Costs tab's cut, window, query and sort.
     pub cv: crate::coststab::CostsView,
     /// The reads no file feeds: Stack and Settings.
@@ -826,6 +833,8 @@ pub struct App {
     schedules_at: Option<std::time::Instant>,
     costs_read: Read,
     costs_at: Option<std::time::Instant>,
+    trader_read: Read,
+    trader_at: Option<std::time::Instant>,
     actions_read: Read,
     work_read: Read,
     fleet_read: Read,
@@ -923,6 +932,7 @@ impl App {
             ladder: None,
             coverage: None,
             costs: None,
+            trader: None,
             polls: Polls::default(),
             stv: StackView::default(),
             cv: crate::coststab::CostsView::default(),
@@ -1002,6 +1012,8 @@ impl App {
             schedules_at: None,
             costs_read: Read::default(),
             costs_at: None,
+            trader_read: Read::default(),
+            trader_at: None,
             actions_read: Read::default(),
             work_read: Read::default(),
             fleet_read: Read::default(),

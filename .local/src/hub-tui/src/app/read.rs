@@ -78,6 +78,18 @@ impl App {
         }
     }
 
+    /// The Trader card reads with Home's cards and on the tick while a card page is shown, at
+    /// most every `TRADER_REFRESH`: Prometheus has no file to watch.
+    pub fn read_trader(&mut self) {
+        if self.trader_read.want() {
+            let tx = self.tx.clone();
+            std::thread::spawn(move || {
+                let t = hub_core::money::trader_today_from_prom(jobs::now());
+                let _ = tx.send(Msg::Trader(t));
+            });
+        }
+    }
+
     /// The Stack tab reads on entering, on `r`, and on the tick while it is shown once
     /// `STACK_REFRESH` has passed: its stores (skills, hooks, rules) have no one file to watch.
     pub fn read_stack(&mut self) {

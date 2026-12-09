@@ -69,6 +69,9 @@ impl App {
         {
             self.read_costs();
         }
+        if home && self.trader_at.is_none_or(|t| t.elapsed() >= TRADER_REFRESH) {
+            self.read_trader();
+        }
         self.read_polled(self.tab, true);
         if self.tab == Tab::Home {
             self.read_night();
@@ -159,6 +162,13 @@ impl App {
                 self.costs_at = Some(std::time::Instant::now());
                 if self.costs_read.done() && (self.tab == Tab::Costs || self.tab.cards()) {
                     self.read_costs();
+                }
+            }
+            Msg::Trader(t) => {
+                self.trader = Some(t);
+                self.trader_at = Some(std::time::Instant::now());
+                if self.trader_read.done() && self.tab.cards() {
+                    self.read_trader();
                 }
             }
             m @ (Msg::Stack(_) | Msg::Settings(_)) => self.handle_polled(m),

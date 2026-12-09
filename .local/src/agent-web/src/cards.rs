@@ -11,6 +11,7 @@ use axum::extract::State;
 use axum::Json;
 use hub_core::cards::{self, Card};
 use hub_core::home::Home;
+use hub_core::money::Source;
 use hub_core::projects;
 use hub_core::releases::{self, Releases};
 use hub_core::session_actions::System;
@@ -28,6 +29,10 @@ use crate::Shared;
 /// release-state's read takes seconds and Home re-reads on every queue event, so the card keeps
 /// one for half a minute; the Releases tab reads its own fresh.
 static RELEASES: ReadCache<Releases, 30> = ReadCache::new("releases-card");
+
+/// The Trader card's Prometheus read (`money::trader_today`), kept five minutes: the paper league
+/// marks every few minutes and the broker read runs hourly, so a fresher read says nothing new.
+static TRADER: ReadCache<Vec<Source>, 300> = ReadCache::new("trader-card");
 
 /// A read as the grid takes it, through any pointer the cache keeps it behind.
 fn got<T: ?Sized, P: Deref<Target = T>>(r: &Result<P, String>) -> cards::Got<'_, T> {
@@ -268,6 +273,9 @@ struct Sources {
     feed: Src<Arc<Result<Feed, String>>>,
     home: Src<Arc<Home>>,
     releases: Src<Arc<Releases>>,
+    /// Each Flow stage's count, what the Flow tab's rail draws (`tasks::counts`).
+    counts: Src<std::collections::BTreeMap<String, u64>>,
+    trader: Src<Arc<Vec<Source>>>,
     /// The flow snapshot's write time, which `pipeline::read` reads in the draw.
     pipeline: Option<SystemTime>,
     /// The projects of today's merged PRs (`phone::merged_today`, a stat when unchanged).
@@ -288,6 +296,8 @@ struct Key {
     feed: Id<Result<Feed, String>>,
     home: Id<Home>,
     releases: Id<Releases>,
+    counts: Src<std::collections::BTreeMap<String, u64>>,
+    trader: Id<Vec<Source>>,
     pipeline: Option<SystemTime>,
     merged: Option<Vec<String>>,
 }
@@ -309,6 +319,8 @@ impl Sources {
             feed: id(&self.feed),
             home: id(&self.home),
             releases: id(&self.releases),
+            counts: self.counts.clone(),
+            trader: id(&self.trader),
             pipeline: self.pipeline,
             merged: self.merged.clone(),
         }
@@ -338,6 +350,20 @@ impl Sources {
             .infra
             .as_ref()
             .map(|r| r.as_ref().map(|a| &a.0).map_err(String::as_str));
+        // The Flow card's rail, as the Flow tab builds it (`tasks::rail`): reading until the queue
+        // and the stage counts are in.
+        let now = hub_core::jobs::now();
+        let rail = match (&queue, &self.counts) {
+            (Some(q), Some(counts)) => Some(hub_core::flow::Rail::build_counted(
+                q.as_ref().ok(),
+                Some(&pipeline),
+                &hub_core::stage_switch::Stages::read(),
+                now,
+                counts.as_ref().ok(),
+            )),
+            _ => None,
+        };
+        let needs = home.and_then(Result::ok).map(|h| h.waiting().count);
         let mut all = home_cards(home);
         all.extend(cards::grid(&cards::Reads {
             sessions: sessions.map(|r| {
@@ -352,7 +378,7 @@ impl Sources {
             board: self.feed.as_ref().map(board),
             queue: held(&queue),
             merged: self.merged.as_deref(),
-            now: hub_core::jobs::now(),
+            now,
             pipeline: Some(&pipeline),
             alerts: kept(&self.alerts),
             infra,
@@ -360,6 +386,9 @@ impl Sources {
             releases: kept(&self.releases),
             schedules: kept(&self.schedules),
             projects: kept(&self.projects),
+            rail: rail.as_ref(),
+            needs,
+            trader: kept(&self.trader),
         }));
         all
     }
@@ -369,8 +398,25 @@ impl Sources {
 /// items, Home on its four reads) start once those landed.
 async fn sources(s: &Shared, wait: Option<Duration>) -> Sources {
     let at = |s: &Shared| s.clone();
-    let (s1, s2, s3, s4, s5, s6) = (at(s), at(s), at(s), at(s), at(s), at(s));
-    let (infra, queue, verdict, sessions, alerts, costs, schedules, projects, feed, parts) = tokio::join!(
+    let (s1, s2, s3, s4, s5, s6, s7) = (at(s), at(s), at(s), at(s), at(s), at(s), at(s));
+    let trader = TRADER.get(
+        (),
+        off(|| hub_core::money::trader_today_from_prom(hub_core::jobs::now())),
+    );
+    let (
+        infra,
+        queue,
+        verdict,
+        sessions,
+        alerts,
+        costs,
+        schedules,
+        projects,
+        feed,
+        parts,
+        counts,
+        trader,
+    ) = tokio::join!(
         source(wait, "infra", async move { s1.infra.answer().await }),
         source(wait, "queue", async move { s2.queue.reads().await }),
         source(wait, "queue-verdict", crate::queue::kept_verdict()),
@@ -391,6 +437,10 @@ async fn sources(s: &Shared, wait: Option<Duration>) -> Sources {
         source(wait, "home", async move {
             s6.home.get((), crate::HomeParts::read).await
         }),
+        source(wait, "flow-counts", async move {
+            crate::tasks::counts(&s7).await
+        }),
+        source(wait, "trader-card", trader),
     );
     let (feed, parts) = (flat(feed), flat(parts));
     // release-state waits on the queue's items. The day-log read keeps its last parse until the
@@ -421,6 +471,8 @@ async fn sources(s: &Shared, wait: Option<Duration>) -> Sources {
         feed,
         home,
         releases,
+        counts,
+        trader: flat(trader),
         pipeline,
         merged,
     }
@@ -518,6 +570,8 @@ mod tests {
             feed: None,
             home: None,
             releases: None,
+            counts: None,
+            trader: None,
             pipeline: None,
             merged: None,
         }

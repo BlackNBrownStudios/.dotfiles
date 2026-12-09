@@ -23,6 +23,11 @@ pub(crate) fn pipe(ratio: f64) -> Pipeline {
     ])
 }
 
+/// A rail over the fixtures, for a reader of the rail elsewhere (the Flow card).
+pub(crate) fn rail_fixture() -> Rail {
+    Rail::build(Some(&queue()), Some(&Ok(Some(pipe(0.5)))), &stages(), 0)
+}
+
 pub(crate) fn queue() -> Queue {
     let item = |slug: &str, state| Item {
         slug: slug.into(),

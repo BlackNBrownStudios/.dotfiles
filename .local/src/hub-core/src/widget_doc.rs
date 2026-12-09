@@ -606,6 +606,12 @@ mod tests {
         let (releases, schedules, projects) =
             (Default::default(), Default::default(), Default::default());
         let waits = Default::default();
+        let rail = crate::flow::tests::rail_fixture();
+        let trader = vec![crate::money::Source {
+            name: "Alpaca (paper)".into(),
+            made: Some(vec![]),
+            ..Default::default()
+        }];
         let reads = Reads {
             sessions: Some(Ok(&sessions[..])),
             waits: Some(Ok(&waits)),
@@ -621,6 +627,9 @@ mod tests {
             releases: Some(Ok(&releases)),
             schedules: Some(Ok(&schedules)),
             projects: Some(Ok(&projects)),
+            rail: Some(&rail),
+            needs: Some(0),
+            trader: Some(Ok(&trader)),
         };
         let home = crate::home::Home::default();
         let mut all = vec![cards::needs(&home), cards::main_red(&home)];
@@ -710,6 +719,15 @@ mod tests {
             partial,
             Card::failed("costs", "Costs", "", "ccusage: timed out"),
             Card::reading("infra", "Infra"),
+            crate::cards::flow(&crate::flow::tests::rail_fixture(), Some(3)),
+            crate::cards::trader(&[crate::money::Source {
+                name: "Alpaca (paper)".into(),
+                made: Some(vec![crate::money::Amount {
+                    currency: "USD".into(),
+                    amount: -3.1,
+                }]),
+                ..Default::default()
+            }]),
         ];
         let mut d = document(
             &cards,
