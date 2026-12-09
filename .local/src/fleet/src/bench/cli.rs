@@ -1067,7 +1067,7 @@ fn pipeline_cmd(c: &Call) -> Result<(), Fail> {
     flags_only(c, &[&OPTIONAL[..], &required].concat())?;
     let path = |f: &str| c.flag(f).map(Path::new);
     let low_water = match c.flag("--low-water") {
-        Some(_) => Some(whole::<u64>(c, "--low-water")? as f64),
+        Some(_) => Some(whole::<f64>(c, "--low-water")?),
         None => None,
     };
     let src = pipeline::Sources {
