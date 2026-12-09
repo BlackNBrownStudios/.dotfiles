@@ -291,12 +291,17 @@ pub fn assume_due(env: &Env) -> Out {
 
 /// Whether the asker's session sits in a dialog, or the bridge could not say: either holds the arm.
 fn in_dialog_or_unknown(id: &str, session: &str) -> bool {
-    match sys::probe("live_row \"$1\"", &[session]) {
-        sys::Probe::Failed => {
+    match sys::reads("live_row \"$1\"", &[session]) {
+        // live_row status 2: agent-panel list could not be read, so the session may sit in a dialog.
+        Err(2) => {
+            eprintln!("agent-ask: {id} not assumed yet: agent-panel list failed, so its session is unseen and may sit in a dialog");
+            true
+        }
+        Err(_) => {
             eprintln!("agent-ask: {id} held: the live_row bridge failed, so it cannot tell a dialog from none");
             true
         }
-        sys::Probe::Yes(row) if !row.is_empty() => match sys::probe("in_dialog \"$1\"", &[&row]) {
+        Ok(Some(row)) if !row.is_empty() => match sys::probe("in_dialog \"$1\"", &[&row]) {
             sys::Probe::No => false,
             sys::Probe::Yes(_) => true,
             sys::Probe::Failed => {

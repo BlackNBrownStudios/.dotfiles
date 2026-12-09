@@ -165,11 +165,27 @@ fn agent_may_not(ask: &Ask, f: &Path, id: &str, said: &str) -> Option<String> {
 
 /// Queue a human answer beside the judge's or a hold's. One while the judge's own delivery still
 /// waits sends that one first: it is the one that resumes the session, and a beside answer resumes
-/// nothing.
-fn queue_beside(env: &Env, f: &Path, id: &str, said: &str) {
-    if env.ask(f).get("delivery") == "queued" {
-        deliver_now(id);
+/// nothing. True when the judge's delivery still waits after the try, on an unseen session
+/// (`defer_delivery`): this answer queued over it would turn it beside and its resume would never run,
+/// so it is refused, said on stderr, before the review records it. It goes, or fails past its cap,
+/// and then this one can.
+fn beside_blocked(env: &Env, f: &Path, id: &str) -> bool {
+    if env.ask(f).get("delivery") != "queued" {
+        return false;
     }
+    deliver_now(id);
+    let waiting = env.ask(f);
+    if waiting.get("delivery") != "queued" {
+        return false;
+    }
+    eprintln!(
+        "agent-ask: {id}: the earlier answer still waits to be delivered ({}); answer again once it went",
+        waiting.get("delivery_wait")
+    );
+    true
+}
+
+fn queue_beside(env: &Env, f: &Path, said: &str) {
     let now = env.now_iso();
     sys::fm_set(
         f,
@@ -214,15 +230,22 @@ pub fn answer(env: &Env, by: &str, id: &str, words: &[String], quiet: bool) -> i
     }
     let mut beside = false;
     if by == "human" {
-        review(env, &f, &said, "from a board");
         beside = matches!(env.ask(&f).get("answered_by"), "judge" | "hold");
+        if beside && beside_blocked(env, &f, id) {
+            return EX_MISSING;
+        }
+        review(env, &f, &said, "from a board");
     }
-    let claim = [
+    let mut claim = vec![
         pair("delivery", "queued"),
         pair("delivery_at", &env.now_iso()),
     ];
+    // A new answer starts its own wait clock, not the one an earlier answer's deferral began.
+    if !env.ask(&f).get("delivery_wait_since").is_empty() {
+        claim.extend([pair("delivery_wait", ""), pair("delivery_wait_since", "")]);
+    }
     if beside {
-        queue_beside(env, &f, id, &said);
+        queue_beside(env, &f, &said);
     } else if !record(env, &f, by, &said, &claim) {
         return EX_MISSING;
     }
