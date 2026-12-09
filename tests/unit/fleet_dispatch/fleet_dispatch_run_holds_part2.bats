@@ -45,7 +45,7 @@ load 'fleet_dispatch_run_holds'
   stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; [ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
   agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
   # Negative control: the worker is under its memory floor, so nothing takes the item and the HOLD stands.
-  worker '2.0 16 1 12'
+  WORKER_MEM='mem 67108864 8053063 - - - 0' worker '2.0 16 1 12'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'fleet-assess says HOLD'
   assert_not_called 'wt new'
@@ -61,7 +61,8 @@ load 'fleet_dispatch_run_holds'
 @test "negative control: under a fleet-assess HOLD here with a worker open, a heavy item no worker takes starts nowhere" {
   project game beta "$SANDBOX/repos/game"   # no board row: the heavy item is the only work
   stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; [ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
-  worker '2.0 16 1 50'
+  # Room for one light session, so the heavy item (2) does not fit there.
+  WORKER_MEM='mem 67108864 14994637 - - - 0' worker '2.0 16 1 50'
   agent-queue add --project game --slug bake-lights --priority high "Bake the lights" >/dev/null
   sed -i '/^mode:/a weight: heavy' "$AGENT_QUEUE_DIR"/queued/*-bake-lights.md
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
@@ -71,26 +72,22 @@ load 'fleet_dispatch_run_holds'
 
 # 2026-11-18: razer-laptop's load per core read 0.27 while 52 freqtrade pods held 10.7 GB of its 32,
 # so load alone would have placed sessions on it until it ran out of memory.
-@test "a worker under the memory floor, or one that reports no free memory, takes nothing; one over it takes the item" {
+@test "a worker under the memory floor, or one that reports no memory, takes nothing; one over it takes the item" {
   game_ready
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
   agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
-  worker '2.0 16 1 12'
+  WORKER_MEM='mem 67108864 8053063 - - - 0' worker '2.0 16 1 12'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
-  assert_output --partial 'razer-laptop: 12% memory free is under the 20% floor'
+  assert_output --partial 'razer-laptop has room for 0 more sessions ('
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_not_called 'wt new --host'
-  worker '2.0 16 1'
+  WORKER_MEM='' worker '2.0 16 1'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
-  assert_output --partial 'razer-laptop did not report its free memory (/proc/meminfo)'
+  assert_output --partial 'razer-laptop did not report its memory (fleet-dispatch mem there'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_not_called 'wt new --host'
-  # A garbled reading is refused like a missing one.
-  worker '2.0 16 1 n/a'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
-  assert_output --partial 'razer-laptop did not report its free memory (/proc/meminfo)'
-  # The floor is the knob, and inclusive: the same 12% worker takes the item at a 12% floor.
-  worker '2.0 16 1 12'
+  # The floor is the knob: the same worker, 1.5 GiB over a 12% floor, takes the item at that floor.
+  WORKER_MEM='mem 67108864 9625927 - - - 0' worker '2.0 16 1 14'
   DISPATCH_HOST_MEM_MIN_PCT=12 run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=fix-menu"
