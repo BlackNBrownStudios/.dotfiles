@@ -1166,7 +1166,7 @@ mod tests {
         let day = chrono::Local::now().format("%Y-%m-%d").to_string();
         let ev = ingest::on_day(&p, &day);
         let a = ev.iter().find(|e| e.action == "answered").unwrap();
-        assert_eq!(a.text, "is my mac ok?");
+        assert_eq!(a.text, "is my mac ok? #from/bd-9");
         assert_eq!(a.key.as_deref(), Some("is my mac ok"));
         let _ = fs::remove_dir_all(&root);
     }
