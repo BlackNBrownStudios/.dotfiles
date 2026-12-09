@@ -21,7 +21,9 @@
 # notes"), which counts as skipped. bats inherits the variable, so with NOTES_BIN set to a built notes
 # those cases run on the base against it. tests.yml's fail-before job builds one and sets it for a
 # fix whose changed file reads NOTES_BIN (ar-7956). That notes is built from HEAD, not the base: a bug
-# fixed in notes-cli's own source reads as passed on the base.
+# fixed in notes-cli's own source reads as passed on the base, so the proof of such a fix is a Rust
+# test (cargo test, the notes job), with no bats case that reads NOTES_BIN (ar-8463). With NOTES_BIN
+# set, a run that finds no failing case says so.
 # Exit 0 when one counts or no case changed, 1 when none counts, 2 on a usage or git error.
 # tests.yml's fail-before job runs it on a pull request whose title type is fix.
 # Why: a fix's regression test that never failed proves nothing about the fix (debug skill step 7,
@@ -143,4 +145,5 @@ if [ "$real" -gt 0 ]; then
   exit 0
 fi
 echo "fail-before: none of the $total new or changed tests fails on base $short for the bug's reason: a fix's test must fail without the fix, from the bug, not from a missing command, file or helper (tests/fail-before.sh)"
+[ -z "${NOTES_BIN:-}" ] || echo "fail-before: NOTES_BIN is a notes built from HEAD, so a bug fixed in notes-cli's own source passes here: prove that fix with a Rust test, not a bats case that reads NOTES_BIN (ar-8463)"
 exit 1
