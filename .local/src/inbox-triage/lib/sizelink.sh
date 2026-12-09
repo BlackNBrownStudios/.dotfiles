@@ -102,7 +102,7 @@ link_pass() {
     | select((.lane == "human" or .lane == "agent") and .id != null and (.state == "open" or .state == "doing")
              and .type != null and .type != "epic" and (.tags | any(startswith("of/")) | not)
              and (.raw | test("^\\s") | not)
-             and ($only == "" or .project == $only))]' <<<"$board")"
+             and ($only == "" or .project == $only))]' <<<"$board")" || { feed_failed "the link rows"; return 1; }
   jq_into projects lines -r 'group_by(.project) | sort_by(-length) | .[][0].project' <<<"$rows" || { feed_failed "the link rows' projects"; return 1; }
   for p in "${projects[@]}"; do
     [ -n "$p" ] || continue

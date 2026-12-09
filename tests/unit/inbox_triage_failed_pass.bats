@@ -181,6 +181,11 @@ backlog_stubs() {
   run link_pass
   assert_failure
   assert_output --partial "p's cached link answers did not read"
+  # a pass that did not read counts a refusal, so answers_done keeps the answer cache
+  jq_fails '.[$o[0]:$o[0] + $m[0]]'
+  rm -f -- "$(link_cache p)"; FAILED=0; failed_before=0
+  link_pass || true
+  [ "$FAILED" -gt "$failed_before" ]
 }
 
 @test "route_ask fails when the projects it lists systems for do not read" {

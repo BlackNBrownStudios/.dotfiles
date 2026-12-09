@@ -12,12 +12,15 @@ pt() {
   notes ptask "$p" "${on[@]}" "$@" >/dev/null || { say "$p ($lane): refused: $*"; proof_why "$p ($lane): ptask refused an edit"; FAILED=$((FAILED + 1)); return 1; }
 }
 
+# JQ_RC: a batch function's return when a jq of its own did not read; priority_batch's asked-again retry keeps
+# it (any other return reads as 0 there), and lane_batches counts it as a failed batch.
+# shellcheck disable=SC2034 # read by priority.sh
+JQ_RC=77
+
 # jq_into <array> <lines|nul> <jq args...>: the jq's output (stdin through it) into the caller's array
 # <array>, a line an element (or a NUL-ended record with nul); fails when jq does. A mapfile over
 # `< <(jq ...)` drops jq's exit, so a jq that did not start read as no rows and the pass as done
 # (ar-8507, as ar-8323 for the loops).
-# shellcheck disable=SC2034 # read by priority.sh
-JQ_RC=77   # a batch function's return when a jq of its own did not read; a retry carries it up like EX_BUDGET
 jq_into() {
   local -n _into="$1"
   local mode="$2" f

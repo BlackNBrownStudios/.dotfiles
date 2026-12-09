@@ -239,8 +239,9 @@ jq_feed() {
   printf '%s' "$f"
 }
 
-# feed_failed <what>: a jq_feed that failed fails the pass, saying what did not read.
-feed_failed() { say "$1 did not read"; proof_why "$1 did not read"; }
+# feed_failed <what>: a jq_feed that failed fails the pass, saying what did not read, and counts as a refusal (FAILED),
+# so a --link apply never deletes the answer cache of a pass that did not read.
+feed_failed() { say "$1 did not read"; proof_why "$1 did not read"; FAILED=$((FAILED + 1)); }
 
 # outbox_direct: the outbox lines that need no model, before the sweep reads the rest. Reads pass's
 # seen and fresh, narrows its ob and adds to its missed (pass declares both): 0, 1 when a line failed

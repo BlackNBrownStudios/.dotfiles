@@ -161,6 +161,6 @@ priority_pass() {
     | select(.id != null or $twins["\(.project)\u0000\(.lane)\u0000\(.raw)"] == 1)
     | select((.lane == "human" or .lane == "agent") and .type != "epic" and ($only == "" or .project == $only)
              and ((.state == "open" and (.untriaged or ($retag != "" and .priority == $retag)))
-                  or ($reasons == 1 and (.state == "open" or .state == "doing") and ((.prio_why // "") == ""))))]' <<<"$board")"
+                  or ($reasons == 1 and (.state == "open" or .state == "doing") and ((.prio_why // "") == ""))))]' <<<"$board")" || { feed_failed "the priority rows"; return 1; }
   lane_batches priority_batch "$rows"
 }
