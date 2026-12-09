@@ -250,7 +250,8 @@ add_plan_load() {
   [ -z "${keep:-}" ] || [ -z "$kat" ] || die "--keep $keep: that phase is held to a time (nothing was added)"
 }
 
-# add_plan's second step: the phases an earlier add left on a board row or in the queue, checked against the chain.
+# add_plan's second step: the phases an earlier add left on a board row or in the queue, checked against the chain, and --after
+# read as add reads it (add_gates: an item slug, a finished item or an open board row id; a subshell, as it sets globals add_plan has no use for).
 add_plan_scan() {
   # A phase an earlier add filed on its board row behind a gate (plan_gated_rows) waits there: a second add keeps
   # it on that row (rowof: its slug -> row id) and files only the phases on no row and in no item, so a line
@@ -305,10 +306,10 @@ add_plan_scan() {
     else unpicked[$s]="$ph"; fi
     before="$s"
   done <<<"$rows"
+  [ -z "$after" ] || (add_gates "${fresh[0]:-$prefix}" "$after" "") || exit 1
   # gate: none
   [ ${#fresh[@]} -gt 0 ] || die "the phases of $planf${picked:+ named by --phase} are already queued or filed:$( [ ${#holder[@]} = 0 ] || printf ' %s' "$(printf '%s\n' "${holder[@]}" | sort -u | paste -sd' ')")${rowof[*]:+$([ ${#holder[@]} = 0 ] || echo ,) rows $(printf '%s\n' "${rowof[@]}" | sort -V | paste -sd' ')} (nothing was added)"
   for s in "${fresh[@]}"; do [ -z "$(find_item "$s")" ] || die "already in the queue: $s (nothing was added)"; done
-  check_after "$after"
 }
 
 # plan_claimless_holder <slug> <phases>: the live item <slug> of add_plan's plan holds the one phase <phases> its slug
