@@ -71,6 +71,12 @@ pub fn utc_iso(t: i64) -> String {
     )
 }
 
+/// `date -u +%Y-%m-%dT%H:%M:%SZ` for `t` (fmt.sh `now_utc`): the stamp the admission log keeps and
+/// compares as a string.
+pub fn utc_z(t: i64) -> String {
+    format!("{}Z", &utc_iso(t)[..19])
+}
+
 /// `date +%F` for `t`, in the local zone: the day a done item is filed under.
 pub fn local_day(t: i64) -> String {
     let tm = broken_down(t, true);

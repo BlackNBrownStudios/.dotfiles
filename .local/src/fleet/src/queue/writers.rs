@@ -206,7 +206,7 @@ pub struct AddGates {
 }
 
 /// `^[a-z0-9]+-[0-9]+$`: the shape of a board row's id.
-fn row_shaped(s: &str) -> bool {
+pub(crate) fn row_shaped(s: &str) -> bool {
     s.split_once('-').is_some_and(|(a, b)| {
         !a.is_empty()
             && a.bytes()

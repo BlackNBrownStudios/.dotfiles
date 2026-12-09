@@ -37,6 +37,10 @@ pub struct Source {
     pub titles: Vec<String>,
     #[serde(default)]
     pub error: Option<String>,
+    /// The store has not published the day's report yet (`store-sales` says when one is due): not
+    /// read, but no fault, so `unread` leaves it out and the briefing does not fail on it.
+    #[serde(default)]
+    pub pending: bool,
 }
 
 #[derive(Deserialize)]
@@ -189,11 +193,12 @@ pub struct Read {
 }
 
 impl Read {
-    /// Why each source that could not be read was not, `source: why`.
+    /// Why each source that could not be read was not, `source: why`; a pending report is none.
     pub fn unread(&self) -> Vec<String> {
         let mut out: Vec<String> = self.sales.as_ref().err().cloned().into_iter().collect();
         let sources = self.sales.iter().flatten().chain(&self.trader);
-        out.extend(sources.filter_map(|s| s.error.as_ref().map(|e| format!("{}: {e}", s.name))));
+        let faults = sources.filter(|s| !s.pending);
+        out.extend(faults.filter_map(|s| s.error.as_ref().map(|e| format!("{}: {e}", s.name))));
         out
     }
 }
@@ -235,8 +240,15 @@ fn amounts(made: &[Amount]) -> String {
         .join(" + ")
 }
 
-/// One Money line: what the source made yesterday, that nothing sold, or why it was not read.
+/// One Money line: what the source made yesterday, that nothing sold, that its report is not out
+/// yet, or why it was not read.
 pub fn line(s: &Source) -> String {
+    if s.pending {
+        return match s.error.as_deref().map(|e| e.trim_end_matches('.')) {
+            Some(why) if !why.is_empty() => format!("{}: not out yet, {why}.", s.name),
+            _ => format!("{}: not out yet.", s.name),
+        };
+    }
     let made = match (&s.made, &s.error) {
         (Some(m), None) => m,
         (_, e) => {
@@ -313,6 +325,7 @@ mod tests {
             sales,
             titles: titles.iter().map(|t| t.to_string()).collect(),
             error: error.map(String::from),
+            pending: false,
         }
     }
 
@@ -350,6 +363,34 @@ mod tests {
             "App Store: not read, no rbw entry store_sales_asc."
         );
         assert!(!line(&s).contains('$'));
+    }
+
+    #[test]
+    fn a_pending_report_says_not_out_yet_and_is_no_fault() {
+        let s = Source {
+            pending: true,
+            ..src(
+                None,
+                0,
+                &[],
+                Some("Apple publishes the 2026-11-09 report by 5am Pacific"),
+            )
+        };
+        assert_eq!(
+            line(&s),
+            "App Store: not out yet, Apple publishes the 2026-11-09 report by 5am Pacific."
+        );
+        let fault = src(None, 0, &[], Some("HTTP 404: Report is not available yet."));
+        let r = Read {
+            day: "2026-11-09".into(),
+            sales: Ok(vec![s, fault]),
+            trader: vec![],
+        };
+        // negative control: the same store not read past its publish time is still a fault
+        assert_eq!(
+            r.unread(),
+            ["App Store: HTTP 404: Report is not available yet."]
+        );
     }
 
     #[test]

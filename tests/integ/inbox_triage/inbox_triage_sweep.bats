@@ -536,18 +536,22 @@ load 'common'
 }
 
 # Two open rows filed from two lines of one item are its passes, never each other's dup (ar-5824).
-@test "session line: a health-work line with an improvement verdict stays where it is and files nothing (negative control: polish is kept)" {
+# notes improve refuses what the gate admits, so a line left on that refusal would wait forever: 48
+# did on 2026-12-08, skipped by every later sweep.
+@test "session line: a health-work line with an improvement verdict goes to filing, here the planner for its brief (negative control: polish is kept)" {
   sheet '- [ ] chore(ui): meet the prod stage standard #agent #from/ab12cd34\n- [ ] chore(ui): a nicer empty state #agent #from/ab12cd34\n' ''
   answer '{"n": 1, "action": "improvement", "project": "scratch", "why": "a nice-to-have"}' \
     '{"n": 2, "action": "improvement", "project": "scratch", "why": "polish nobody asked for"}'
   run "$TRIAGE"
   assert_success
+  assert_output --partial 'left in the inbox for the planner: chore(ui): meet the prod stage standard'
   assert_output --partial 'improvements 1'
   run cat "$PROJ/scratch/improvements.md"
   assert_output --partial 'a nicer empty state'
   refute_output --partial 'stage standard'
+  run grep -c '"why":"plan: lane agent; the door: .*board work, not an improvement' "$HOME/.local/state/notes/ingest.jsonl"
+  assert_output 1
   run inbox
-  assert_output --partial 'meet the prod stage standard'
   refute_output --partial 'empty state'
 }
 

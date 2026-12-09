@@ -39,6 +39,12 @@ STEAM_FIN_API=https://partner.steam-api.com/IPartnerFinancialsService
 STEAM_PAGES=20
 # The Sales and Trends report version the summary is asked in.
 ASC_REPORT_VERSION=1_1
+# Pacific time the day after DAY by which Apple has published DAY's report: it says 5am, plus an hour.
+# Before it a 404 is a report not out yet (pending); after it, a fault.
+ASC_OUT_BY=06:00
+# Days from the 1st (UTC) in which Play may not have written the month's report yet. Past them a missing
+# report is no sale this month, a wrong bucket or no paid product (docs/operations/store-sales.md).
+PLAY_OUT_DAYS=3
 
 # A die in a $( ) subshell leaves the outcome to its caller's die, so a pass declares once.
 die() {
@@ -141,6 +147,9 @@ print(json.dumps({
 
 # failed <name> <basis> <why>
 failed() { jq -nc --arg n "$1" --arg b "$2" --arg e "$3" '{name: $n, basis: $b, error: $e}'; }
+# pending <name> <basis> <why>: a report the store has not published yet. It is not read (error, so
+# store_sales_up is 0), and `pending` tells the briefing it is no fault (hub-core money.rs).
+pending() { failed "$@" | jq -c '. + {pending: true}'; }
 # parsed <name> <basis> <kind> <file>
 parsed() {
   local out
@@ -161,9 +170,11 @@ app_store() {
     200) gzip -dc "$TMP/asc.gz" > "$TMP/asc.tsv" 2>/dev/null || { failed "$name" "$basis" "report is not gzip"; return; }
          parsed "$name" "$basis" asc "$TMP/asc.tsv" ;;
     # Apple answers a day with no sales 404 "There were no sales for the date specified."; any
-    # other 404 (the report is not out yet) is not read.
+    # other 404 is a report not out yet until ASC_OUT_BY, and a fault after it.
     404) if store_api_error "$TMP/asc.gz" | grep -qi 'no sales'; then
            jq -nc --arg n "$name" --arg b "$basis" '{name: $n, basis: $b, made: [], sales: 0, titles: [], apps: []}'
+         elif [ "$(now_epoch)" -lt "$(TZ=America/Los_Angeles date -d "$(date -d "$DAY + 1 day" +%F) $ASC_OUT_BY" +%s)" ]; then
+           pending "$name" "$basis" "Apple publishes the $DAY report by 5am Pacific"
          else http_failed "$name" "$basis" 404 "$TMP/asc.gz"; fi ;;
     *) http_failed "$name" "$basis" "$code" "$TMP/asc.gz" ;;
   esac
@@ -180,7 +191,9 @@ google_play() {
   case "$code" in
     200) unzip -p "$TMP/play.zip" > "$TMP/play.csv" 2>/dev/null || { failed "$name" "$basis" "report is not a zip"; return; }
          parsed "$name" "$basis" play "$TMP/play.csv" ;;
-    404) failed "$name" "$basis" "no $obj in the bucket yet" ;;
+    404) if [ "$(now_epoch)" -lt "$(TZ=UTC date -d "$(date -d "$DAY" +%Y-%m-01) + $PLAY_OUT_DAYS days" +%s)" ]; then
+           pending "$name" "$basis" "no $obj in the bucket yet"
+         else failed "$name" "$basis" "no $obj in the bucket yet"; fi ;;
     *) http_failed "$name" "$basis" "$code" "$TMP/play.zip" ;;
   esac
 }

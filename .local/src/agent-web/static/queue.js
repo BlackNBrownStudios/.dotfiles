@@ -555,7 +555,7 @@ function qPanelHead() {
   if (!p) return "";
   const [e, isLink] = p, chip = qChipOf(e);
   const acts = e.key === "dispatch" ? actBar("dispatch", ["dispatch-reap", "dispatch-restore"], {}, refreshQueue) : "";
-  return railPanel(e, isLink, qst.open, acts) + (chip && chip !== "ready" ? qOnlyChips() : "");
+  return railPanel(e, isLink, qst.open, acts, railSnap(qfl.data?.line)) + (chip && chip !== "ready" ? qOnlyChips() : "");
 }
 
 // Running and on a PR filter to their stuck rows, and running to its waiting part:
