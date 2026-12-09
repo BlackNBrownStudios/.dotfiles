@@ -167,6 +167,21 @@ pub fn iso_epoch(s: &str) -> Option<i64> {
     Some(days * 86_400 + n[3] * 3600 + n[4] * 60 + n[5] - off)
 }
 
+/// Epoch seconds of a stamp `YYYY-MM-DDTHH:MM:SS`, an optional fraction, then `Z`, `+HHMM` or
+/// `+HH:MM` (`local_iso`, `utc_iso` and `date -Is` all write one): `iso_epoch` that wants a zone and
+/// takes a fraction. Anything else is None.
+pub fn stamp_epoch(s: &str) -> Option<i64> {
+    let (civil, rest) = (s.get(..19)?, s.get(19..)?);
+    let rest = match rest.strip_prefix('.') {
+        Some(r) => r.trim_start_matches(|c: char| c.is_ascii_digit()),
+        None => rest,
+    };
+    if rest.is_empty() || civil.as_bytes()[10] != b'T' {
+        return None;
+    }
+    iso_epoch(&format!("{civil}{rest}"))
+}
+
 /// jq's `strflocaltime("%Y-%m-%dT%H:%M:%S%z")` for `t`: `2026-12-07T13:00:05-0800`, also the stamp
 /// fmt.sh `now_iso` writes into an ask.
 pub fn local_iso(t: i64) -> String {
@@ -353,5 +368,29 @@ mod tests {
         assert_eq!(from_utc_iso("1960-01-01T00:00:00Z"), Ok(-315_619_200));
         assert!(from_utc_iso("1969-12-31T23:59:59Z").is_err());
         assert!(from_utc_iso("1969-12-31T23:59:58Z").is_err());
+    }
+
+    #[test]
+    fn stamp_epoch_takes_each_zone_form_and_nothing_else() {
+        let t = 1_733_605_205;
+        for s in [
+            "2024-12-07T21:00:05Z",
+            "2024-12-07T21:00:05+00:00",
+            "2024-12-07T13:00:05-0800",
+            "2024-12-07T13:00:05-08:00",
+            "2024-12-08T02:30:05+0530",
+            "2024-12-07T21:00:05.360Z",
+        ] {
+            assert_eq!(stamp_epoch(s), Some(t), "{s}");
+        }
+        for s in [
+            "",
+            "2024-12-07T21:00:05",
+            "2024-12-07 21:00:05Z",
+            "2024-12-07T21:00:05+8",
+            "soon",
+        ] {
+            assert_eq!(stamp_epoch(s), None, "{s}");
+        }
     }
 }

@@ -9,7 +9,7 @@ close_ask() {
   local f="" routed=""
   [ -z "${2:-}" ] || f="$(ask_file "$2")"
   # Read before the write: route_physical's own close finds the ask pending, so routing never drops its hold.
-  [ -z "$f" ] || ! is_routed "$f" || routed=1
+  [ -z "$f" ] || ! ask_store is-routed -- "$f" || routed=1
   ask_store close-ask -- "$@" || return
   [ -z "$routed" ] || { drop_routed_hold "$f"; queue_changed; }
 }

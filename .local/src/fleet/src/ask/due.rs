@@ -127,25 +127,52 @@ pub fn rejudge(env: &Env, file: &Path, guard: Option<&str>) -> String {
     "yours".into()
 }
 
-/// Judge once more one pending ask whose judge call the guard ended. A second timeout is not tried
-/// again; one ask a pass, so the pass stays inside its unit's time.
-pub fn rejudge_timed_out(env: &Env) {
-    // A switched-off judge keeps the error verdict, so the first such ask would be picked every pass.
+/// Judge once more one pending ask a pass that has no verdict to stand on: one whose judge call the
+/// guard ended (a second timeout is not tried again), and one never judged, because its call met the
+/// judge's budget or the judge was off at post. The ask least recently written goes first, and one
+/// its call leaves unjudged is touched to the back, so one never holds the rest. One with no verdict
+/// written inside the guard plus its kill wait is skipped: its post's own judge call may still run,
+/// and two calls on one ask race. One ask a pass, so the pass stays inside its unit's time.
+pub fn rejudge_missed(env: &Env) {
+    // A switched-off judge keeps the verdict it has, so the first such ask would be picked every pass.
     if env.runner_off("ask-judge") {
         return;
     }
+    let ripe =
+        env.now() - env.ctx.n("AGENT_ASK_JUDGE_TIMEOUT", 30) - env.ctx.n("JUDGE_KILL_WAIT", 5);
     let (timed, again) = (env.ctx.s("TIMED_OUT"), env.ctx.s("AGAIN"));
     let now = env.now() as u64;
-    for (f, a) in open_files(env) {
-        let why = a.get("judge_reason");
-        if a.all("judge").contains(&"error")
-            && why.starts_with(timed)
-            && !why.ends_with(again)
-            && !a.parked(now)
-        {
-            rejudge(env, &f, Some(&judge::timed_out_reason(env, true)));
-            return;
+    let mut unjudged: Vec<(i64, PathBuf, Ask)> = open_files(env)
+        .into_iter()
+        .filter(|(_, a)| a.all("judge").iter().all(|j| *j == "error"))
+        .filter_map(|(f, a)| {
+            let m = std::fs::metadata(&f).ok()?.modified().ok()?;
+            let t = m.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64;
+            Some((t, f, a))
+        })
+        .collect();
+    unjudged.sort_by(|x, y| (x.0, &x.1).cmp(&(y.0, &y.1)));
+    for (m, f, a) in unjudged {
+        if a.parked(now) {
+            continue;
         }
+        let why = a.get("judge_reason");
+        let reason = if a.get("judge").is_empty() {
+            if m >= ripe {
+                continue;
+            }
+            judge::timed_out_reason(env, false)
+        } else if why.starts_with(timed) && !why.ends_with(again) {
+            judge::timed_out_reason(env, true)
+        } else {
+            continue;
+        };
+        rejudge(env, &f, Some(&reason));
+        // Still no verdict (a budget stop, a judge that wrote none): the back of the line next pass.
+        if env.ask(&f).get("judge").is_empty() {
+            sys::run(&["touch", "--", &f.to_string_lossy()], &Opt::quiet());
+        }
+        return;
     }
 }
 
@@ -153,7 +180,11 @@ pub fn rejudge_timed_out(env: &Env) {
 /// One row a pending ask: `project id said rule reason`.
 pub fn sweep(env: &Env, scope: &str) -> Out {
     let mut out = String::new();
-    let scope = if scope == "--all" { Scope::All } else { Scope::Project(scope) };
+    let scope = if scope == "--all" {
+        Scope::All
+    } else {
+        Scope::Project(scope)
+    };
     let now = env.now() as u64;
     for (f, ask) in all_files(env, scope) {
         if ask.get("status") != "pending" {
@@ -224,7 +255,7 @@ pub fn assume_due(env: &Env) -> Out {
             continue;
         }
         let due = sys::epoch_of(armed);
-        if !due.is_some_and(|d| d <= now) {
+        if due.is_none_or(|d| d > now) {
             continue;
         }
         let id = ask.get("id").to_string();
@@ -236,10 +267,12 @@ pub fn assume_due(env: &Env) -> Out {
             continue;
         }
         let ans = ans.unwrap_or_default();
-        // An arm set before the ask could take the human's work off the queue is theirs: the next
-        // judge pass holds it for them, so it never fires in between.
+        // An arm whose answer could take the human's work off the queue is theirs: the next judge
+        // pass holds it for them, so it never fires in between.
         let path = f.to_string_lossy();
-        if let Some(floor) = sys::ok("human_cancel \"$1\"", &[&path]).filter(|s| !s.is_empty()) {
+        if let Some(floor) =
+            sys::ok("human_cancel \"$1\" \"$2\"", &[&path, &ans]).filter(|s| !s.is_empty())
+        {
             drop_arm(&f, &[]);
             env.changed();
             eprintln!("agent-ask: {id} not assumed: it could take {floor} off the queue, work the human asked for, so it stays with the human");
@@ -260,7 +293,7 @@ pub fn assume_due(env: &Env) -> Out {
     out += &expire(env, false).0;
     learn::standing_pass(env);
     // Last, so a stalled call never holds expiry.
-    rejudge_timed_out(env);
+    rejudge_missed(env);
     (out, 0)
 }
 
@@ -367,7 +400,13 @@ fn park_conf(env: &Env, pairs: &[(&str, &str)]) -> Vec<String> {
     let script = r#"conf="$1"; shift
 ( [ -r "$conf" ] && . "$conf" >/dev/null 2>&1
   while [ $# -gt 1 ]; do printf '%s\0' "${!1:-$2}"; shift 2; done )"#;
-    let mut words = vec!["bash", "-c", script, "bash", env.ctx.s("AGENT_ASK_PARK_CONF")];
+    let mut words = vec![
+        "bash",
+        "-c",
+        script,
+        "bash",
+        env.ctx.s("AGENT_ASK_PARK_CONF"),
+    ];
     for (k, d) in pairs {
         words.push(k);
         words.push(d);
@@ -391,10 +430,14 @@ fn park_days(table: &str, priority: &str) -> String {
         .map(|kv| kv.split_once('=').unwrap_or((kv, kv)))
         .collect();
     let given = |k: &str| days.get(k).copied().filter(|v| !v.is_empty());
-    given(if priority.is_empty() { "normal" } else { priority })
-        .or_else(|| given("normal"))
-        .unwrap_or("7")
-        .to_string()
+    given(if priority.is_empty() {
+        "normal"
+    } else {
+        priority
+    })
+    .or_else(|| given("normal"))
+    .unwrap_or("7")
+    .to_string()
 }
 
 /// The priority of the queue item the ask holds, else of its `task:` item, else normal.
@@ -417,7 +460,10 @@ fn ask_priority(env: &Env, ask: &Ask) -> String {
     r.ok()
         .then(|| json::parse(&r.out))
         .flatten()
-        .and_then(|v| v.get("priority").and_then(|p| p.as_str().map(str::to_string)))
+        .and_then(|v| {
+            v.get("priority")
+                .and_then(|p| p.as_str().map(str::to_string))
+        })
         .filter(|p| !p.is_empty())
         .unwrap_or_else(|| "normal".into())
 }
@@ -601,7 +647,12 @@ fn row_answers(env: &Env, codes: &[String]) -> HashMap<String, (i64, String, Str
         let Some(epoch) = sys::epoch_of(at) else {
             return HashMap::new();
         };
-        found.push((row, epoch, first(&a, "id").to_string(), first(&a, "answer").to_string()));
+        found.push((
+            row,
+            epoch,
+            first(&a, "id").to_string(),
+            first(&a, "answer").to_string(),
+        ));
     }
     let mut best: HashMap<String, (i64, String, String)> = HashMap::new();
     for (row, epoch, id, said) in found {
@@ -651,7 +702,13 @@ fn dated_due(question: &str, born: i64, hours: i64) -> Option<(String, i64)> {
 
 fn dated_word(question: &str) -> Option<String> {
     const WORDS: [&str; 7] = [
-        "todays", "today", "tonights", "tonight", "this morning", "this afternoon", "this evening",
+        "todays",
+        "today",
+        "tonights",
+        "tonight",
+        "this morning",
+        "this afternoon",
+        "this evening",
     ];
     let chars: Vec<char> = format!(" {} ", question.to_lowercase()).chars().collect();
     let plain = |c: char| !c.is_ascii_lowercase();
@@ -681,6 +738,7 @@ fn dated_word(question: &str) -> Option<String> {
 ///   - An audit unreviewed after AUDIT_HOURS is cancelled: it ends as silence.
 ///   - An ask past IDLE_DAYS that no live session and no queue item waits on is parked, marked
 ///     `parked_by: idle`; back from that park and still idle, it is cancelled.
+///
 /// A parked ask is left until it is back; an ask with a check is left to check_settle, and one with
 /// a resume command of its own is never idle: the answer starts work.
 pub fn expire(env: &Env, dry: bool) -> Out {
@@ -702,7 +760,11 @@ pub fn expire(env: &Env, dry: bool) -> Out {
         // check_settle's.
         let queue = env.queue();
         let free = queue.read && !queue.waits(&id) && ask.get("check").is_empty();
-        let mut moot = if free { rules.moot(env, &ask, born) } else { Moot::default() };
+        let mut moot = if free {
+            rules.moot(env, &ask, born)
+        } else {
+            Moot::default()
+        };
         if moot.any() && any_session(env, &ask) {
             moot = Moot::default();
         }
@@ -761,7 +823,11 @@ impl Expiry {
     fn load(env: &Env) -> Result<Expiry, i32> {
         let conf = park_conf(
             env,
-            &[("AUDIT_HOURS", "24"), ("IDLE_DAYS", "3"), ("DATED_HOURS", "12")],
+            &[
+                ("AUDIT_HOURS", "24"),
+                ("IDLE_DAYS", "3"),
+                ("DATED_HOURS", "12"),
+            ],
         );
         let whole = |s: &str, zero: bool| {
             !s.is_empty()
@@ -783,7 +849,11 @@ impl Expiry {
             .filter(|c| !c.is_empty())
             .map(str::to_string)
             .collect();
-        let answers = if codes.is_empty() { HashMap::new() } else { row_answers(env, &codes) };
+        let answers = if codes.is_empty() {
+            HashMap::new()
+        } else {
+            row_answers(env, &codes)
+        };
         Ok(Expiry {
             audit_h: n(&conf[0]),
             idle_d: n(&conf[1]),
@@ -799,7 +869,11 @@ impl Expiry {
     fn moot(&mut self, env: &Env, ask: &Ask, born: i64) -> Moot {
         let mut m = Moot::default();
         let question = ask.get("question");
-        let named = if self.codes.is_empty() { None } else { row_named(&self.codes, question) };
+        let named = if self.codes.is_empty() {
+            None
+        } else {
+            row_named(&self.codes, question)
+        };
         let answered = named.as_ref().and_then(|r| {
             self.answers
                 .get(r)
@@ -811,14 +885,17 @@ impl Expiry {
             return m;
         }
         let landed_rows = &mut self.landed_rows;
-        let landed = named.as_ref().filter(|_| !ask.get("audit_of").is_empty()).and_then(|r| {
-            landed_rows
-                .entry(r.clone())
-                .or_insert_with(|| landing(env, r))
-                .clone()
-                .filter(|(at, _)| *at > born)
-                .map(|(_, pr)| (r.clone(), pr))
-        });
+        let landed = named
+            .as_ref()
+            .filter(|_| !ask.get("audit_of").is_empty())
+            .and_then(|r| {
+                landed_rows
+                    .entry(r.clone())
+                    .or_insert_with(|| landing(env, r))
+                    .clone()
+                    .filter(|(at, _)| *at > born)
+                    .map(|(_, pr)| (r.clone(), pr))
+            });
         if landed.is_some() {
             m.landed = landed;
         } else if ask.get("resume").is_empty() || ask.get("resume") == self.reopen {
@@ -847,8 +924,15 @@ impl Expiry {
             ));
         }
         if let Some((r, pr)) = moot.landed {
-            let pr = if pr.is_empty() { String::new() } else { format!(" ({pr})") };
-            return Some(("cancel", format!("moot: row {r} landed{pr} after this was asked")));
+            let pr = if pr.is_empty() {
+                String::new()
+            } else {
+                format!(" ({pr})")
+            };
+            return Some((
+                "cancel",
+                format!("moot: row {r} landed{pr} after this was asked"),
+            ));
         }
         if let Some(word) = moot.dated {
             return Some((
@@ -863,7 +947,10 @@ impl Expiry {
             return (age >= self.audit_h * 3600).then(|| {
                 (
                     "cancel",
-                    format!("expired: an audit unreviewed after {}h scores as silence", self.audit_h),
+                    format!(
+                        "expired: an audit unreviewed after {}h scores as silence",
+                        self.audit_h
+                    ),
                 )
             });
         }
@@ -884,7 +971,10 @@ impl Expiry {
                 ),
             )
         } else {
-            ("park", format!("idle {}d with no session waiting", age / DAY))
+            (
+                "park",
+                format!("idle {}d with no session waiting", age / DAY),
+            )
         })
     }
 }
@@ -917,7 +1007,11 @@ pub fn recommend(env: &Env, words: &[String]) -> Out {
     if now.get("status") == "pending" && !now.get("assume_at").is_empty() {
         drop_arm(&f, &[]);
     }
-    let shown = if why.is_empty() { String::new() } else { format!(" ({why})") };
+    let shown = if why.is_empty() {
+        String::new()
+    } else {
+        format!(" ({why})")
+    };
     eprintln!("recommend {id}: {opt}{shown}");
     (String::new(), 0)
 }
@@ -943,7 +1037,11 @@ pub fn line(env: &Env, words: &[String]) -> Out {
         }
         let context = format!("{} - {text}", a.get("context"));
         let pairs = vec![("context".to_string(), context)];
-        Ok(if set::set_fields(&f, &pairs, true).is_ok() { 0 } else { 3 })
+        Ok(if set::set_fields(&f, &pairs, true).is_ok() {
+            0
+        } else {
+            3
+        })
     })
     .unwrap_or(3);
     match rc {
@@ -989,9 +1087,11 @@ pub fn batch(env: &Env, words: &[String]) -> Out {
         }
         None => {}
     }
-    let first_day = std::fs::read_to_string(file)
-        .ok()
-        .and_then(|t| t.lines().next().map(|l| l.split('\t').next().unwrap_or("").to_string()));
+    let first_day = std::fs::read_to_string(file).ok().and_then(|t| {
+        t.lines()
+            .next()
+            .map(|l| l.split('\t').next().unwrap_or("").to_string())
+    });
     if first_day.as_deref() == Some(today.as_str()) {
         return (batch_rows(file), 0);
     }
@@ -1003,7 +1103,10 @@ pub fn batch(env: &Env, words: &[String]) -> Out {
     }
     let text = batch_cut(env, &today);
     let tmp = format!("{file}.{}.tmp", std::process::id());
-    if std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, file)).is_err() {
+    if std::fs::write(&tmp, text)
+        .and_then(|_| std::fs::rename(&tmp, file))
+        .is_err()
+    {
         let _ = std::fs::remove_file(&tmp);
         return (String::new(), 1);
     }
@@ -1018,6 +1121,11 @@ fn batch_take(env: &Env, file: &str) -> String {
         let Some(f) = env.find(&id) else { continue };
         let a = env.ask(&f);
         if a.get("status") != "pending" {
+            continue;
+        }
+        // An approval is batched, never taken in bulk: it is answered by naming it.
+        if a.get("kind") == "approval" {
+            eprintln!("agent-ask batch: {id} is an approval; answer it by name");
             continue;
         }
         let rec = a.get("recommend");
@@ -1060,7 +1168,7 @@ fn batch_park_left(env: &Env, file: &str) {
 }
 
 /// Today's batch rows, `<day> TAB id TAB project TAB recommend TAB question`: each pending ask the
-/// judge could answer, that is no audit and no approval.
+/// judge levelled below critical, that is no audit. An approval is listed but never answered.
 fn batch_cut(env: &Env, today: &str) -> String {
     let rows = list::rows(
         &env.root,
@@ -1075,7 +1183,7 @@ fn batch_cut(env: &Env, today: &str) -> String {
     for r in rows {
         let c: Vec<&str> = r.split('\t').collect();
         let col = |i: usize| c.get(i - 1).copied().unwrap_or("");
-        if col(33).is_empty() && col(5) != "approval" && matches!(col(34), "self" | "repo" | "fleet") {
+        if col(33).is_empty() && matches!(col(34), "self" | "repo" | "fleet") {
             let q: String = col(6)
                 .chars()
                 .map(|ch| if matches!(ch, '\t' | '\n') { ' ' } else { ch })
