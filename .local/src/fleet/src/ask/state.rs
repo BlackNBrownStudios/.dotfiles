@@ -1,0 +1,419 @@
+//! An ask's answer state: recording an answer, closing an ask, marking its resume spent, and the
+//! delivery claim, its finish and the human's `seen`, each a check and its write in one locked
+//! rewrite (set.rs), so no reader sees `status: answered` ahead of its answer and two runs never
+//! claim one delivery. The bash calls these as `store` ops (cli.rs) until the verbs around them are
+//! ported. Every change touches the store's markers here: `.changed`, which fleet-state.path
+//! watches, and `.deliver`, which agent-ask-deliver.path watches (`.config/agent-ask/README.md`,
+//! Delivery).
+
+use super::reply::oneline;
+use super::set::{self, locked, Pair};
+use super::{exit_of, EX_BAD_CALL, EX_MISSING};
+use crate::clock::{iso_epoch, local_iso};
+use agent_core::asks::{find, Ask};
+use std::fs;
+use std::io;
+use std::path::Path;
+
+/// A `delivering` claim this many seconds old died with its run and is taken again, unless
+/// AGENT_ASK_DELIVERY_STALE says otherwise.
+const DELIVERY_STALE: i64 = 600; // mechanism: past any delivery's length, so only a dead run's claim is this old
+
+/// The queue's one change signal: a post, answer or cancel refreshes the fleet state document (and
+/// the phone) within seconds, not at the next pass. The asks sit a directory down, where a watch on
+/// the root sees nothing. A store it cannot touch is no error: the next pass reads the change.
+pub fn queue_changed(root: &Path) {
+    set::touch(root, ".changed");
+}
+
+/// An answer waits to be delivered: agent-ask-deliver.path runs `deliver --all` on it.
+pub fn delivery_changed(root: &Path) {
+    set::touch(root, ".deliver");
+}
+
+/// The ask in `file`, read under its lock, with the read's own error (a file that is gone is
+/// `NotFound`, one it cannot read says why).
+fn read(file: &Path) -> io::Result<Ask> {
+    fs::read(file).map(|b| Ask::parse(&String::from_utf8_lossy(&b)))
+}
+
+fn pair(k: &str, v: &str) -> Pair {
+    (k.to_string(), v.to_string())
+}
+
+/// Record `by`'s `answer` and any `extra` fields (cmd_answer's delivery claim) in one locked
+/// rewrite, then tell the boards. The judge and an agent answer a pending ask only, and a hold only
+/// the routed ask it stands for (cmd_released), once: false, writing nothing, when the human or a
+/// cancel got there first.
+pub fn record_answer(
+    root: &Path,
+    file: &Path,
+    by: &str,
+    answer: &str,
+    extra: &[Pair],
+    now: i64,
+) -> io::Result<bool> {
+    let mut pairs = vec![
+        pair("status", "answered"),
+        pair("answer", answer),
+        pair("answered_at", &local_iso(now)),
+        pair("answered_by", by),
+    ];
+    pairs.extend_from_slice(extra);
+    let took = locked(file, false, || {
+        let ask = read(file)?;
+        let open = match by {
+            "judge" | "agent" => ask.get("status") == "pending",
+            "hold" => ask.routed(),
+            _ => true,
+        };
+        if open {
+            set::write(file, &pairs)?;
+        }
+        Ok(open)
+    })?;
+    if took {
+        queue_changed(root);
+    }
+    Ok(took)
+}
+
+/// What a verb that names an ask by id ends in: its message for stderr, or an exit code with one.
+pub type Said = Result<String, (i32, String)>;
+
+fn failed(id: &str, e: &io::Error) -> (i32, String) {
+    (exit_of(e), format!("agent-ask: {id}: {e}"))
+}
+
+/// Close ask `id` with `status` (cancel, the questions panel's drop, the judge's refusals), the
+/// reason words joined on one line; `<status> <id>` to say.
+pub fn close_ask(root: &Path, status: &str, id: &str, reason: &[String], now: i64) -> Said {
+    if id.is_empty() {
+        return Err((
+            EX_BAD_CALL,
+            "usage: agent-ask cancel <id> [reason...]".into(),
+        ));
+    }
+    let file = find(root, id).ok_or((EX_MISSING, format!("agent-ask: no ask '{id}'")))?;
+    let mut pairs = vec![pair("status", status), pair("closed_at", &local_iso(now))];
+    if !reason.is_empty() {
+        pairs.push(pair("closed_reason", &oneline(&reason.join(" "))));
+    }
+    set::set_fields(&file, &pairs, false).map_err(|e| failed(id, &e))?;
+    queue_changed(root);
+    Ok(format!("{status} {id}"))
+}
+
+/// Stamp `resumed_at` on ask `id`, so it leaves the `resumable` queue. A producer marks before it
+/// runs the resume, never after: a resume that crashes half way would otherwise re-run on every
+/// fire, and these create tickets and cut branches. An ask stamped already keeps its stamp.
+pub fn mark_resumed(root: &Path, id: &str, now: i64) -> Said {
+    if id.is_empty() {
+        return Err((EX_BAD_CALL, "usage: agent-ask mark-resumed <id>".into()));
+    }
+    let file = find(root, id).ok_or((EX_MISSING, format!("agent-ask: no ask '{id}'")))?;
+    locked(&file, false, || {
+        if !read(&file)?.get("resumed_at").is_empty() {
+            return Ok(format!("agent-ask: {id} already resumed"));
+        }
+        set::write(&file, &[pair("resumed_at", &local_iso(now))])?;
+        Ok(format!("resumed {id}"))
+    })
+    .map_err(|e| failed(id, &e))
+}
+
+/// The human read ask `id`'s failed delivery note on a board: it becomes `seen` and leaves the
+/// boards. Any other delivery is left as it is.
+pub fn delivery_seen(root: &Path, id: &str) -> Said {
+    let usage = || {
+        (
+            EX_BAD_CALL,
+            "usage: agent-ask delivery-seen <id>".to_string(),
+        )
+    };
+    let file = find(root, id).ok_or_else(usage)?;
+    let seen = locked(&file, false, || {
+        let unread = read(&file)?.get("delivery") == "failed";
+        if unread {
+            set::write(&file, &[pair("delivery", "seen")])?;
+        }
+        Ok(unread)
+    })
+    .map_err(|e| failed(id, &e))?;
+    if seen {
+        queue_changed(root);
+    }
+    Ok(String::new())
+}
+
+/// AGENT_ASK_DELIVERY_STALE when it is a number, else [`DELIVERY_STALE`].
+pub fn delivery_stale() -> i64 {
+    std::env::var("AGENT_ASK_DELIVERY_STALE")
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(DELIVERY_STALE)
+}
+
+/// Claim the ask's delivery (`delivering`, stamped now) and return the stamp: a queued one, or a
+/// claim at least `stale` seconds old (an unreadable stamp is that old). None, writing nothing, when
+/// there is no delivery to take, so two runs never type one answer twice, or the ask is gone (a
+/// cancel archived it after `deliver --all` listed it).
+pub fn claim_delivery(file: &Path, now: i64, stale: i64) -> io::Result<Option<String>> {
+    locked(file, false, || {
+        let ask = match read(file) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            r => r?,
+        };
+        let free = match ask.get("delivery") {
+            "queued" => true,
+            "delivering" => now - iso_epoch(ask.get("delivery_at")).unwrap_or(0) >= stale,
+            _ => false,
+        };
+        if !free {
+            return Ok(None);
+        }
+        let stamp = local_iso(now);
+        set::write(
+            file,
+            &[pair("delivery", "delivering"), pair("delivery_at", &stamp)],
+        )?;
+        Ok(Some(stamp))
+    })
+}
+
+/// End the claim stamped `stamp` as `state` (`done` or `failed`) with `note`; `spent`: a beside
+/// answer's `delivery_answer` is cleared, since it went. It ends that claim only: an answer given
+/// meanwhile queued a new delivery, and that one stays (false). The boards are told either way.
+pub fn finish_delivery(
+    root: &Path,
+    file: &Path,
+    stamp: &str,
+    state: &str,
+    note: &str,
+    spent: bool,
+    now: i64,
+) -> io::Result<bool> {
+    let ended = locked(file, false, || {
+        let ask = match read(file) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+            r => r?,
+        };
+        if ask.get("delivery") != "delivering" || ask.get("delivery_at") != stamp {
+            return Ok(false);
+        }
+        let mut pairs = vec![
+            pair("delivery", state),
+            pair("delivery_at", &local_iso(now)),
+            pair("delivery_note", note),
+        ];
+        if spent {
+            pairs.push(pair("delivery_answer", ""));
+        }
+        set::write(file, &pairs)?;
+        Ok(true)
+    });
+    queue_changed(root);
+    ended
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_util::{write, Scratch};
+    use std::fs;
+
+    const NOW: i64 = 1_733_605_205;
+
+    fn ask(s: &Scratch, body: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        let root = s.0.join("asks");
+        let f = root.join("demo/A1.md");
+        write(&f, body);
+        (root, f)
+    }
+
+    fn text(f: &Path) -> String {
+        fs::read_to_string(f).unwrap()
+    }
+
+    fn marker(root: &Path, name: &str) -> bool {
+        root.join(name).exists()
+    }
+
+    #[test]
+    fn record_answer_writes_the_answer_fields_and_the_extra_in_one_rewrite() {
+        let s = Scratch::new("state-record");
+        let (root, f) = ask(&s, "id: A1\nstatus: pending\nquestion: go?\n");
+        let extra = [pair("delivery", "queued"), pair("delivery_at", "t0")];
+        assert!(record_answer(&root, &f, "human", "go", &extra, NOW).unwrap());
+        let at = local_iso(NOW);
+        assert_eq!(
+            text(&f),
+            format!("id: A1\nstatus: answered\nquestion: go?\nanswer: go\nanswered_at: {at}\nanswered_by: human\ndelivery: queued\ndelivery_at: t0\n")
+        );
+        assert!(marker(&root, ".changed"));
+    }
+
+    #[test]
+    fn the_judge_and_an_agent_answer_a_pending_ask_only_and_a_hold_a_routed_one() {
+        let s = Scratch::new("state-record-who");
+        let (root, f) = ask(&s, "id: A1\nstatus: cancelled\n");
+        for by in ["judge", "agent", "hold"] {
+            assert!(
+                !record_answer(&root, &f, by, "x", &[], NOW).unwrap(),
+                "{by}"
+            );
+        }
+        assert_eq!(text(&f), "id: A1\nstatus: cancelled\n");
+        assert!(!marker(&root, ".changed"), "nothing written, nothing told");
+        fs::write(&f, "id: A1\nstatus: cancelled\nrouted_hold: h1\n").unwrap();
+        assert!(record_answer(&root, &f, "hold", "done", &[], NOW).unwrap());
+        assert!(
+            !record_answer(&root, &f, "hold", "done", &[], NOW).unwrap(),
+            "once"
+        );
+        fs::write(&f, "id: A1\nstatus: pending\n").unwrap();
+        assert!(record_answer(&root, &f, "judge", "a", &[], NOW).unwrap());
+        assert!(text(&f).contains("answered_by: judge\n"));
+    }
+
+    #[test]
+    fn record_answer_refuses_a_value_of_several_lines_and_fails_on_a_missing_file() {
+        let s = Scratch::new("state-record-bad");
+        let (root, f) = ask(&s, "id: A1\nstatus: pending\n");
+        let e = record_answer(&root, &f, "human", "a\nb", &[], NOW).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(text(&f), "id: A1\nstatus: pending\n");
+        let gone = root.join("demo/none.md");
+        assert!(record_answer(&root, &gone, "human", "a", &[], NOW).is_err());
+    }
+
+    #[test]
+    fn close_ask_writes_status_closed_at_and_the_reason_on_one_line() {
+        let s = Scratch::new("state-close");
+        let (root, f) = ask(&s, "id: A1\nstatus: pending\n");
+        let why = ["refused at post:".to_string(), "a\tb\n  c ".to_string()];
+        assert_eq!(
+            close_ask(&root, "cancelled", "A1", &why, NOW).unwrap(),
+            "cancelled A1"
+        );
+        let at = local_iso(NOW);
+        assert_eq!(
+            text(&f),
+            format!("id: A1\nstatus: cancelled\nclosed_at: {at}\nclosed_reason: refused at post: a b c\n")
+        );
+        assert!(marker(&root, ".changed"));
+        close_ask(&root, "cancelled", "A1", &[String::new()], NOW).unwrap();
+        assert!(
+            text(&f).ends_with("closed_reason: \n"),
+            "an empty reason is still written"
+        );
+        assert_eq!(
+            close_ask(&root, "cancelled", "", &[], NOW).unwrap_err().0,
+            2
+        );
+        assert_eq!(
+            close_ask(&root, "cancelled", "nope", &[], NOW).unwrap_err(),
+            (1, "agent-ask: no ask 'nope'".into())
+        );
+    }
+
+    #[test]
+    fn mark_resumed_stamps_once() {
+        let s = Scratch::new("state-resumed");
+        let (root, f) = ask(&s, "id: A1\nstatus: answered\n");
+        assert_eq!(mark_resumed(&root, "A1", NOW).unwrap(), "resumed A1");
+        let once = text(&f);
+        assert!(once.ends_with(&format!("resumed_at: {}\n", local_iso(NOW))));
+        assert_eq!(
+            mark_resumed(&root, "A1", NOW + 60).unwrap(),
+            "agent-ask: A1 already resumed"
+        );
+        assert_eq!(text(&f), once, "not restamped");
+        assert_eq!(mark_resumed(&root, "", NOW).unwrap_err().0, 2);
+        assert_eq!(mark_resumed(&root, "nope", NOW).unwrap_err().0, 1);
+    }
+
+    #[test]
+    fn delivery_seen_takes_a_failed_delivery_only() {
+        let s = Scratch::new("state-seen");
+        let (root, f) = ask(&s, "id: A1\ndelivery: done\n");
+        delivery_seen(&root, "A1").unwrap();
+        assert_eq!(text(&f), "id: A1\ndelivery: done\n");
+        assert!(!marker(&root, ".changed"));
+        fs::write(&f, "id: A1\ndelivery: failed\n").unwrap();
+        delivery_seen(&root, "A1").unwrap();
+        assert_eq!(text(&f), "id: A1\ndelivery: seen\n");
+        assert!(marker(&root, ".changed"));
+        assert_eq!(delivery_seen(&root, "").unwrap_err().0, 2);
+        assert_eq!(delivery_seen(&root, "nope").unwrap_err().0, 2);
+    }
+
+    #[test]
+    fn a_claim_takes_a_queued_delivery_or_a_stale_one_and_nothing_else() {
+        let s = Scratch::new("state-claim");
+        let (_, f) = ask(&s, "id: A1\ndelivery: queued\n");
+        let stamp = claim_delivery(&f, NOW, 600).unwrap().unwrap();
+        assert_eq!(stamp, local_iso(NOW));
+        assert_eq!(
+            text(&f),
+            format!("id: A1\ndelivery: delivering\ndelivery_at: {stamp}\n")
+        );
+        assert_eq!(
+            claim_delivery(&f, NOW + 599, 600).unwrap(),
+            None,
+            "a live claim"
+        );
+        assert_eq!(
+            claim_delivery(&f, NOW + 600, 600).unwrap(),
+            Some(local_iso(NOW + 600)),
+            "a stale claim is taken again"
+        );
+        fs::write(&f, "id: A1\ndelivery: delivering\ndelivery_at: soon\n").unwrap();
+        assert!(
+            claim_delivery(&f, NOW, 600).unwrap().is_some(),
+            "an unreadable stamp is stale"
+        );
+        for d in ["done", "failed", "seen", ""] {
+            fs::write(&f, format!("id: A1\ndelivery: {d}\n")).unwrap();
+            assert_eq!(claim_delivery(&f, NOW, 600).unwrap(), None, "{d}");
+        }
+        let gone = f.with_file_name("gone.md");
+        assert_eq!(
+            claim_delivery(&gone, NOW, 600).unwrap(),
+            None,
+            "an ask archived meanwhile"
+        );
+        assert!(!gone.exists());
+    }
+
+    #[test]
+    fn a_finish_ends_its_own_claim_only_and_tells_the_boards_either_way() {
+        let s = Scratch::new("state-finish");
+        let (root, f) = ask(&s, "id: A1\ndelivery: queued\ndelivery_answer: beside\n");
+        let stamp = claim_delivery(&f, NOW, 600).unwrap().unwrap();
+        assert!(!finish_delivery(&root, &f, "other", "done", "x", false, NOW).unwrap());
+        assert!(marker(&root, ".changed"));
+        assert!(text(&f).contains("delivery: delivering\n"));
+        assert!(finish_delivery(&root, &f, &stamp, "failed", "no session", true, NOW + 5).unwrap());
+        assert_eq!(
+            text(&f),
+            format!(
+                "id: A1\ndelivery: failed\ndelivery_answer: \ndelivery_at: {}\ndelivery_note: no session\n",
+                local_iso(NOW + 5)
+            )
+        );
+        assert!(
+            !finish_delivery(&root, &f, &stamp, "done", "x", false, NOW).unwrap(),
+            "ended already"
+        );
+    }
+
+    #[test]
+    fn the_markers_are_touched_in_the_root() {
+        let s = Scratch::new("state-markers");
+        queue_changed(&s.0);
+        delivery_changed(&s.0);
+        assert!(marker(&s.0, ".changed") && marker(&s.0, ".deliver"));
+        queue_changed(&s.0.join("missing"));
+    }
+}

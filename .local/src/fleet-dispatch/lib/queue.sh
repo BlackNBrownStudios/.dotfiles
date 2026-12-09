@@ -200,19 +200,25 @@ pick_stop() {
 
 # start_round_run -- launch every item start_round_pick picked at once (start_item_launch, each in its own
 # subshell), then replay each one's output and finish it in pick order (start_round_one). rc 1 when
-# DISPATCH_LAUNCH_FAIL_RUN launches failed in a row with none started between: the pass stops. Then each worker a
-# launch started on pulls its store once for all of them (worker_store_pull), the workers at once, after the round's
-# start lines: a session there that closes its item before then conflicts, as before ar-3439, so the window is now
-# the round's slowest launch past its own (a launch is 15 to 60 s; a session takes minutes to close).
+# DISPATCH_LAUNCH_FAIL_RUN launches failed in a row with none started between: the pass stops. The store syncs of
+# its worker starts are the round's, one push each side of the launches (round_push): a full sync holds
+# store-sync's one lock, so one a start ran them one after another, about 7 s each (11 worker starts of one
+# round recorded 22:56:24 to 22:57:46 on 2026-12-08, ar-8363). Before: origin holds every picked item when its
+# pane opens (ar-8035). After: each worker a launch started on pulls its store once for all of them (worker_pull),
+# the workers at once, after the round's start lines: a session there that closes its item before then conflicts,
+# as before ar-3439, so the window is the round's slowest launch past its own (a launch is 15 to 60 s; a session
+# takes minutes to close).
 start_round_run() {
-  local d i rc stop=0 h
-  local -a pids
+  local d i rc stop=0 h post=''
+  local -a pids pre=()
   local -A pull=()
   if ! d=$(mktemp -d "${TMPDIR:-/tmp}/fleet-dispatch-starts.XXXXXX"); then
     say "start: no temp dir for the round's launches"
     for i in "${!r_it[@]}"; do start_units "${r_it[i]}" "${r_host[i]}" 1; share_count "${r_it[i]}" -1; done
     return 1
   fi
+  for i in "${!r_it[@]}"; do [ -z "${r_host[i]}" ] || pre+=("${r_slug[i]}"); done
+  [ "$DRY" = 1 ] || [ "${#pre[@]}" -eq 0 ] || round_push "before their panes" "${pre[*]}" "each session reads its item once a sync carries it"
   for i in "${!r_it[@]}"; do
     start_item_launch "$i" "$d" &
     pids[i]=$!
@@ -221,21 +227,32 @@ start_round_run() {
     wait "${pids[i]}"; rc=$?
     cat "$d/$i.out" 2>/dev/null; cat "$d/$i.err" >&2 2>/dev/null
     start_round_one "$i" "$rc" "$(cat "$d/$i.cause" 2>/dev/null)" || stop=1
-    [ "$rc" -ne 0 ] || [ "$DRY" = 1 ] || [ -z "${r_host[i]}" ] || pull[${r_host[i]}]+=" ${r_slug[i]}"
+    [ "$rc" -ne 0 ] || [ "$DRY" = 1 ] || [ -z "${r_host[i]}" ] || { pull[${r_host[i]}]+=" ${r_slug[i]}"; post+=" ${r_slug[i]}"; }
   done
   rm -rf "$d"
   pids=()
+  [ "${#pull[@]}" -eq 0 ] || round_push "after their starts" "${post# }" "its worker's pull below reads each one"
   for h in "${!pull[@]}"; do round_pull "$h" "${pull[$h]}" & pids+=("$!"); done
   [ "${#pids[@]}" -eq 0 ] || wait "${pids[@]}"
   [ "$stop" = 0 ]
 }
 
-# round_pull <host> <slugs> -- worker_store_pull for a round's starts on <host>, saying its seconds: the start step
+# round_push <when> <slugs> <then> -- the one store_push of a round's worker starts on its side <when> of their
+# launches, saying its seconds, and when it did not confirm, that origin may not hold them and <then>. Each sync
+# waits up to WORKER_PULL_SECS on the lock, so a round with worker starts waits two at most, where one a start
+# waited one a start.
+round_push() {
+  local t=$SECONDS
+  if store_push; then say "start: store push for $2 $1: $(( SECONDS - t ))s"
+  else say "start: store push for $2 $1 did not confirm (exit or timeout) in $(( SECONDS - t ))s, so origin may not hold them yet; $3"; fi
+}
+
+# round_pull <host> <slugs> -- worker_pull for a round's starts on <host>, saying its seconds: the start step
 # line of a round's start leaves its pull out.
 round_pull() {
   local t=$SECONDS
   # shellcheck disable=SC2086 # the slugs split into words
-  worker_store_pull "$1" $2
+  worker_pull "$1" $2
   say "start: store pull on $1 for${2}: $(( SECONDS - t ))s"
 }
 

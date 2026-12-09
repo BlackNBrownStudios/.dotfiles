@@ -5,6 +5,19 @@
 
 load 'common'
 
+# canon_gh: gh repo view answers from repo.canon.<owner>_<repo> (fails when absent), as the forge names a moved
+# repo; every other call goes to the shared stub.
+canon_gh() {
+  mkdir -p "$BATS_TEST_TMPDIR/pre"
+  cat >"$BATS_TEST_TMPDIR/pre/gh" <<'EOF'
+#!/bin/bash
+[ "$1 $2" = "repo view" ] || { PATH=${PATH#*:}; exec gh "$@"; }
+cat "$NOTES_FIXTURE/repo.canon.${3//\//_}" || exit 1
+EOF
+  chmod +x "$BATS_TEST_TMPDIR/pre/gh"
+  PATH="$BATS_TEST_TMPDIR/pre:$PATH"
+}
+
 @test "AGENT_QUEUE_ITEM is the default item; a board item closes its own row with lane and profile" {
   item fix-crash 'board:game:fix crash: on load' human bnb
   printf 'The change.\n\nItem: fix-crash\n' >"$NOTES_FIXTURE/body"
@@ -162,15 +175,7 @@ EOF
   # NEGATIVE CONTROL: with no canonical answer from gh, old/r#42 is another open PR and settle_prior says "land it first".
   item ship
   agent-queue set ship pr=old/r#42 open_pr=old/r#42 >/dev/null
-  # gh repo view answers from repo.canon.<owner>_<repo> (fails when absent); every other call goes to the shared stub
-  mkdir -p "$BATS_TEST_TMPDIR/pre"
-  cat >"$BATS_TEST_TMPDIR/pre/gh" <<'EOF'
-#!/bin/bash
-[ "$1 $2" = "repo view" ] || { PATH=${PATH#*:}; exec gh "$@"; }
-cat "$NOTES_FIXTURE/repo.canon.${3//\//_}" || exit 1
-EOF
-  chmod +x "$BATS_TEST_TMPDIR/pre/gh"
-  PATH="$BATS_TEST_TMPDIR/pre:$PATH"
+  canon_gh
   run "$LAND" 42 --item ship
   assert_failure
   assert_output --partial 'land it first'
@@ -181,6 +186,28 @@ EOF
   assert_line 'landed #42'
   run agent-queue show ship --json
   assert_equal "$(jq -r '"\(.state) \(.pr) \(.closing_pr)"' <<<"$output")" 'done o/r#42 o/r#42'
+}
+
+@test "a done item whose pr: names the repo's pre-move name counts as this repo: a second PR is refused, dry run too (ar-8457)" {
+  # NEGATIVE CONTROL: with no canonical answer from gh, old/r#41 reads as another repo and #43 lands beside it as 'more'.
+  item ship
+  agent-queue set ship pr=old/r#41 merged=fedcba9876543210fedcba9876543210fedcba98 >/dev/null
+  agent-queue move ship done --status ok >/dev/null
+  canon_gh
+  printf 'o/r\n' >"$NOTES_FIXTURE/repo.canon.old_r"
+  echo https://github.com/o/r/pull/43 >"$NOTES_FIXTURE/url"
+  run "$LAND" 43 --item ship --dry-run
+  assert_failure 2
+  assert_output --partial 'queue item ship is done and already carries o/r#41, and an item carries one PR per repo'
+  run "$LAND" 43 --item ship
+  assert_failure 2
+  assert_output --partial 'queue item ship is done and already carries o/r#41, and an item carries one PR per repo'
+  run grep -e '^gh pr merge' "$LOG"
+  assert_failure
+  rm "$NOTES_FIXTURE/repo.canon.old_r"
+  run "$LAND" 43 --item ship
+  assert_success
+  assert_line 'item: ship done with pr:o/r#43, beside old/r#41'
 }
 
 @test "an agent-lane board item closes its row with --agent" {

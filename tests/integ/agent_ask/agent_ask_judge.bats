@@ -252,7 +252,7 @@ SH
   # an ask with no live session and no resume is filed as a row, saying the judge answered
   "$AGENT_ASK" deliver --all 2>/dev/null
   assert_called "notes ptask"
-  assert_equal "$("$AGENT_ASK" list --all --pending | grep -c .)" 2
+  assert_equal "$("$AGENT_ASK" list --all --pending | awk 'END { print NR }')" 2
 }
 
 @test "count --all is Home's Question figure through hub-figure, ? when unread; a project's count is its own pending files" {
@@ -840,4 +840,21 @@ drop_items() {
   refute_line 'answered_by: judge'
   # Negative control: the same sweep answers the chore's ask.
   run "$AGENT_ASK" show "$b"; assert_line 'status: answered'; assert_line 'answered_by: judge'
+}
+
+# ar-8459: an approval to drop a duplicate or already-done item of the human's is refused when agent-queue drop settles it.
+@test "post: an approval to drop the human's duplicate item with a live twin is refused and points at agent-queue drop" {
+  export AGENT_ASK_QUEUE_CMD="$REPO_ROOT/.local/bin/agent-queue"
+  "$AGENT_ASK_QUEUE_CMD" add --project demo --slug lib-p6 --from human "chore(x): the human's phase" >/dev/null
+  AGENT_CALLER_FAKE='{"kind":"dispatch"}' "$AGENT_ASK_QUEUE_CMD" add --project demo --slug lib-p3 --from shepherd "chore(x): the same change" >/dev/null
+  before="$("$AGENT_ASK" list --all --pending | awk 'END { print NR }')"
+  run --separate-stderr "$AGENT_ASK" post --project demo --options 'drop=cancel the duplicate|keep=leave it queued' --recommend drop 'Drop the duplicate queue item lib-p6, which lib-p3 already does?'
+  assert_failure
+  [[ "$stderr" == *"lib-p6 has evidence it needs no run"*"agent-queue drop lib-p6 --dup-of lib-p3"* ]]
+  assert_equal "$("$AGENT_ASK" list --all --pending | awk 'END { print NR }')" "$before"
+  # negative controls: no duplicate wording, or no live twin, posts as before
+  run "$AGENT_ASK" post --project demo --options 'drop=cancel it|keep=leave it queued' --recommend drop 'Drop lib-p6, which waits on lib-p3?'
+  assert_success
+  run "$AGENT_ASK" post --project demo --options 'drop=cancel the duplicate|keep=leave it queued' --recommend drop 'Drop the duplicate queue item lib-p6?'
+  assert_success
 }

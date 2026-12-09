@@ -167,7 +167,8 @@ pub fn iso_epoch(s: &str) -> Option<i64> {
     Some(days * 86_400 + n[3] * 3600 + n[4] * 60 + n[5] - off)
 }
 
-/// jq's `strflocaltime("%Y-%m-%dT%H:%M:%S%z")` for `t`: `2026-12-07T13:00:05-0800`.
+/// jq's `strflocaltime("%Y-%m-%dT%H:%M:%S%z")` for `t`: `2026-12-07T13:00:05-0800`, also the stamp
+/// fmt.sh `now_iso` writes into an ask.
 pub fn local_iso(t: i64) -> String {
     let tm = broken_down(t, true);
     #[allow(clippy::unnecessary_cast)] // c_long is i32 on 32-bit targets
@@ -232,6 +233,15 @@ mod tests {
         let d = local_day(now());
         assert_eq!(d.len(), 10, "{d}");
         assert_eq!(&d[4..5], "-");
+    }
+
+    #[test]
+    fn local_iso_reads_back_as_the_same_second() {
+        for t in [0, 1_733_605_205, now()] {
+            let s = local_iso(t);
+            assert_eq!(s.len(), 24, "{s}");
+            assert_eq!(iso_epoch(&s), Some(t), "{s}");
+        }
     }
 
     #[test]
