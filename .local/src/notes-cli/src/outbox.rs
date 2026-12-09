@@ -217,16 +217,28 @@ fn surplus<'a>(
 /// Written with no event, the old line would stay open in `notes log --steps` for good.
 fn record_put(p: &Profile, old: &str, new: &str) {
     let (was, now) = (sheet::lines_in(old, HEADING), sheet::lines_in(new, HEADING));
-    for l in surplus(&was, &now) {
-        ingest::record(
-            p,
-            &closing("dropped", "", l, Some("edited out of the outbox")),
-        );
+    let (gone, came) = (surplus(&was, &now), surplus(&now, &was));
+    // A line only reformatted (spacing, tag order) keeps its words, so it stays the one open line.
+    let reworded = |l: &sheet::InboxLine, others: &[&sheet::InboxLine]| {
+        let key = agent_core::lines::fold_line(&l.text);
+        !others
+            .iter()
+            .any(|o| agent_core::lines::fold_line(&o.text) == key)
+    };
+    for l in gone.iter().filter(|l| reworded(l, &came)) {
+        ingest::record(p, &closing("dropped", "", l, Some(PUT_WHY)));
     }
-    for l in surplus(&now, &was) {
+    for l in came.iter().filter(|l| reworded(l, &gone)) {
         ingest::record(p, &Event::row("added", "outbox", "", "", &l.raw));
     }
 }
+
+/// The `why` of a `dropped` a page edit records: no triage verdict, so the keyed dedupe
+/// (`project_tasks::proposed_earlier`) does not count it as a proposal triage turned away.
+pub(crate) const PUT_WHY: &str = "edited out of the outbox";
+
+/// The `why` of the `moved` a line left waiting in its project's Inbox records.
+pub(crate) const INBOXED_WHY: &str = "not ready for its board: it waits in its project's Inbox";
 
 /// `ev`, an intake event that takes the outbox line `line` out of the outbox, joined to that line:
 /// its [`Event::key`] is the line's own words folded, the key the line was opened with, whatever
@@ -707,10 +719,7 @@ fn outcome(rc: i32, inboxes: bool) -> Option<(Fate, &'static str)> {
     match rc {
         0 => Some((Fate::Filed, "filed on its board: inbox-triage is off")),
         3 => Some((Fate::Joined, "joined its open twin: inbox-triage is off")),
-        project_tasks::EXIT_INBOXED if !inboxes => Some((
-            Fate::Inboxed,
-            "not ready for its board: it waits in its project's Inbox",
-        )),
+        project_tasks::EXIT_INBOXED if !inboxes => Some((Fate::Inboxed, INBOXED_WHY)),
         _ => None,
     }
 }
@@ -1121,14 +1130,15 @@ mod tests {
         add(&p, &log, "keep this").unwrap();
         add(&p, &log, "old words #p:demo").unwrap();
         let Put::Written(_) =
-            put_items(&p, &base(&p), "- [ ] keep this\n- [ ] new words #p:demo").unwrap()
+            put_items(&p, &base(&p), "- [ ]  keep this\n- [ ] new words #p:demo").unwrap()
         else {
             panic!()
         };
         let day = chrono::Local::now().format("%Y-%m-%d").to_string();
         let ev = ingest::on_day(&p, &day);
-        let after: Vec<(&str, String)> = ev[2..]
+        let after: Vec<(&str, String)> = ev
             .iter()
+            .filter(|e| e.why.as_deref() == Some(PUT_WHY) || e.line_key() == "new words")
             .map(|e| (e.action.as_str(), e.line_key()))
             .collect();
         assert_eq!(
@@ -1137,10 +1147,11 @@ mod tests {
                 ("dropped", "old words".to_string()),
                 ("added", "new words".to_string())
             ],
-            "the kept line writes nothing"
+            "a line only reformatted writes nothing"
         );
-        assert_eq!(ev[2].key.as_deref(), Some("old words"));
-        assert_eq!(ev[2].from, "outbox");
+        let dropped = ev.iter().find(|e| e.action == "dropped").unwrap();
+        assert_eq!(dropped.key.as_deref(), Some("old words"));
+        assert_eq!(dropped.from, "outbox");
         let _ = fs::remove_dir_all(&root);
     }
 
