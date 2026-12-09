@@ -679,6 +679,7 @@ epics_fixture() {
   # an epic the board names on a was: line settles its plan with no log read, whatever the log says (ar-8334): the
   # board is synced, the log is the triaging machine's alone; a row that is no epic names nothing
   jq -n '{rows: [{id: "gm-8", type: "epic", state: "open", text: "epic(ui): thing", details: ["was: epic(ui): thing c #plan/c"]},
+                 {id: "gm-7", type: "epic", state: "open", text: null},
                  {id: "gm-9", type: "fix", state: "open", text: "fix(ui): x", details: ["was: epic(ui): thing d #plan/d"]}], done: []}' > "$SANDBOX/board"
   : > "$SANDBOX/calls"
   run bash -c 'PATH="$2/bin:$PATH"; . "$1"; cd "$2/p"; plan_epic_verdicts c.md d.md; plan_epic_verdicts c.md' _ "$SUBJECT_SRC" "$SANDBOX"

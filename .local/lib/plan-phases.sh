@@ -291,14 +291,15 @@ plan_epic_verdict() { plan_epic_verdicts "$1" | cut -f2-; }
 # text, or a `was:` detail line (triage's file and dup verdicts keep the proposal's words there, so the row holds
 # its `#plan/<slug>`). The board is the synced notes vault, so a plan approved on one machine reads the epic that
 # inbox-triage filed on another (ar-8334: razer ruled a plan a dup of ar-8003 and the workstation read pending
-# for 25 minutes from its own log). An open epic wins over a closed one, then the newest. Prints nothing when the
-# board cannot be read: the caller then reads the log.
+# for 25 minutes from its own log). An open epic wins over a closed one, then the last in sheet order. A closed epic
+# the sweep already rolled into versions/ is not in the feed, and a board that cannot be read prints nothing:
+# the caller then reads the log.
 plan_epic_board() {
   # shellcheck disable=SC2016  # literal jq
   notes board --json 2>/dev/null | jq -r --args '
     ((.done // []) + (.rows // [])) | map(select(.type == "epic" and (.id // "") != "")) as $e
     | $ARGS.positional[] as $t
-    | ($e | map(select(([.text] + [(.details // [])[] | select(startswith("was: "))]) | any(.[]; any(splits("\\s+"); . == $t)))) | last) as $r
+    | ($e | map(select(([.text // ""] + [(.details // [])[] | strings | select(startswith("was: "))]) | any(.[]; any(splits("\\s+"); . == $t)))) | last) as $r
     | select($r != null) | "\($t)\t\($r.id)"' "$@" 2>/dev/null
 }
 
