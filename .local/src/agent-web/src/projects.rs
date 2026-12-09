@@ -60,6 +60,7 @@ fn shown(p: &Projects, q: &TableQuery) -> Value {
         unlinked: p.unlinked.clone(),
         errors: p.errors.clone(),
         board_open: p.board_open,
+        board_backlog: p.board_backlog,
         board_running: p.board_running,
         board_queued: p.board_queued,
         board_waiting: p.board_waiting,

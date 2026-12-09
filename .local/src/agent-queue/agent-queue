@@ -93,8 +93,10 @@
 #       the row, so nothing is un-started (set row= un-starts it). Prints one line per item; no item works the row: no output, rc 0.
 #       --to with --slug: that one item follows its row to a new id, as store-sync's board driver renumbers a row two hosts both
 #       minted (ar-6517); the old id is the other host's row then, so it is not un-started either.
-#   set <slug> <key=value>... | move <slug> <state> [--status ok|failed|cancelled] [--end <reason>] [--cause <cause>] [--why <text>] [--as done|duplicate] [--ask <id>] [--if <state>]
+#   set <slug> [--file <done item file>] <key=value>... | move <slug> <state> [--status ok|failed|cancelled] [--end <reason>] [--cause <cause>] [--why <text>] [--as done|duplicate] [--ask <id>] [--if <state>]
 #       set title= retitles an item, a done one too, on one line as add --title writes it
+#       set writes the slug's active item, else its newest finished one; --file names one finished item of the slug by its file
+#       (list --json's .file), so an older run of a reused slug takes its own fields (backfill-end's end_reason)
 #       --why and --ask are cancel's: with --status cancelled they record and guard as cancel does, and are refused on any other close
 #       move <slug> running of a queued item is refused while its hold is pending (after:, a tag gate), as add --running --after is
 #       --end records why a run ended (end_reason:), one of END_REASONS (lib/end-reasons.sh). An

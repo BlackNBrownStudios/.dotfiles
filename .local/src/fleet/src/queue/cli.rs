@@ -5,7 +5,9 @@
 //! written); EX_DATAERR one item in two active files; EX_USAGE a call the op does not know;
 //! EX_IOERR a write that failed. A wrapper reads any exit but 1 and EX_TEMPFAIL as fatal.
 
-use super::{addops, admission, admitops, asks, gateops, hold, lock, miss, owners, store, tags};
+use super::{
+    addops, admission, admitops, asks, gateops, hold, lock, miss, owners, store, storyops, tags,
+};
 use crate::call::Call;
 use crate::clock;
 use agent_core::admission::Table;
@@ -599,6 +601,7 @@ pub fn run(args: &[String]) -> i32 {
         if let Some(r) = gateops::op(&c)
             .or_else(|| admitops::op(&c))
             .or_else(|| addops::op(&c))
+            .or_else(|| storyops::op(&c))
         {
             return r;
         }

@@ -24,6 +24,9 @@ let asked = [], posted = [];
 // The browser's confirm: each prompt it showed, and the answer it gives.
 let prompts = [], yes = true;
 let reply = {};
+// Which reads a server cache answered from before a write (cache.rs `stamped`): their answer
+// carries x-before-write.
+let beforeWrite = () => false;
 // What /api/settings/projects answers for a project switch table with no projects (settings.rs cut).
 const noRows = () => ({ rows: [], table: { q: "", state: "", sort: "", dir: "desc", total: 0, shown: 0, facets: [], states: [{ name: "all", n: 0 }], columns: [] } });
 // What /api/dispatch/now answers when no pass is recorded and nothing waits (hub_core::dispatch_now).
@@ -44,7 +47,7 @@ const ctx = vm.createContext({
   confirm: (q) => { prompts.push(q); return yes; },
   location: { pathname: "/", hash: "" },
   history: { url: "", replaceState(a, b, u) { this.url = u; } },
-  fetch: async (url, o) => { asked.push(url); if (o && o.body) posted.push(`${url} ${o.body}`); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (url.startsWith("/api/flow/lanes") ? { ...noRows(), cols: [], unrecorded: 0, error: null } : url.startsWith("/api/flow") ? { line: rail(), grafana: null } : url.startsWith("/api/queue/projects") ? [] : url === "/api/settings" ? { groups: [] } : url === "/api/settings/projects" ? { intake: noRows(), dispatch: noRows() } : url === "/api/dispatch/now" ? noPass : typeof reply === "function" ? reply(url) : reply) }; },
+  fetch: async (url, o) => { asked.push(url); if (o && o.body) posted.push(`${url} ${o.body}`); return { ok: true, status: 200, headers: { get: (h) => (h === "x-before-write" ? (beforeWrite(url) ? "1" : null) : "application/json") }, json: async () => (url.startsWith("/api/flow/lanes") ? { ...noRows(), cols: [], unrecorded: 0, error: null } : url.startsWith("/api/flow") ? { line: rail(), grafana: null } : url.startsWith("/api/queue/projects") ? [] : url === "/api/settings" ? { groups: [] } : url === "/api/settings/projects" ? { intake: noRows(), dispatch: noRows() } : url === "/api/dispatch/now" ? noPass : typeof reply === "function" ? reply(url) : reply) }; },
 });
 for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "log.js", "infra.js", "ci.js", "actions.js", "flow.js", "jobs.js", "waiting.js", "triage.js", "settings-live.js", "settings.js", "flow-intake.js", "flow-dispatch.js", "queue.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
@@ -794,6 +797,46 @@ test("a board verb posts for the row its board address names, when another row s
     await settle();
     assert.deepEqual(body(posted[0]), { verb: "priority", priority: "urgent", ...where });
   } finally { reply = {}; run("qcd.data = null; qcd.msg = ''; qfl.node = null"); }
+});
+
+test("a priority picked on a candidate shows at once, holds over re-reads from before the write, and the next pick sends the row as the write left it", async () => {
+  load(data, {}, "");
+  run("qfl.node = 'backlog'");
+  const raw = (p) => `- [ ] cand 2 #id/ar-2 #${p}`, key = (p) => `home:agent:trader:${raw(p)}`;
+  // The board as notes has it: a write rewrites the row's priority and with it its raw.
+  let board = "high";
+  const served = (p) => cands({ rows: [cand(1), cand(2, { project: "trader", priority: p, raw: raw(p) })] });
+  const shown = () => run("qcd.data.rows[1]");
+  const selected = () => run("qCandRow(qcd.data.rows[1], {})").match(/<option selected>(\w+)/)[1];
+  posted = [];
+  reply = (url) => {
+    if (!url.startsWith("/api/board")) return url.startsWith("/api/tasks/backlog") ? served(beforeWrite(url) ? "high" : board) : data;
+    board = JSON.parse(posted.at(-1).slice(posted.at(-1).indexOf(" ") + 1)).priority;
+    return { out: `tagged ${raw(board)}`, row: raw(board) };
+  };
+  try {
+    await run("qcd.refresh()");
+    assert.equal(selected(), "high");
+    // Every re-read the server's cache answers from its copy kept before the writes.
+    beforeWrite = (url) => url.startsWith("/api/tasks/backlog");
+    for (const [from, to] of [["high", "normal"], ["normal", "high"]]) {
+      fire("change", { type: "change", target: { dataset: { cprio: key(from), pending: `cand:priority:home:agent:trader:ar-2` }, value: to, closest: () => null } });
+      assert.equal(shown().priority, to, `${from} -> ${to} shows in the click`);
+      await settle(); await settle();
+      const sent = JSON.parse(posted.at(-1).slice(posted.at(-1).indexOf(" ") + 1));
+      assert.deepEqual(sent, { verb: "priority", priority: to, profile: "home", project: "trader", lane: "agent", raw: raw(from) }, "sent for the row as the last write left it");
+      assert.ok(asked.filter((u) => u.startsWith("/api/tasks/backlog")).length > 1, "the rows were read again after the write");
+      assert.equal(shown().priority, to, `the re-read from before the write still shows ${to}`);
+      assert.equal(selected(), to);
+      assert.equal(shown().raw, raw(to), "the row's address is the one the server answered");
+    }
+    // Negative control: the re-read from before the writes is the old row, so only the held write shows the new one.
+    assert.equal(served("high").rows[1].priority, "high");
+    beforeWrite = () => false;
+    await run("qcd.refresh()");
+    assert.equal(shown().priority, "high", "a read from after the writes shows the server's row");
+    assert.equal(shown().raw, raw("high"));
+  } finally { reply = {}; beforeWrite = () => false; run("qcd.data = null; qcd.msg = ''; qfl.node = null"); }
 });
 
 test("Drop asks why before it posts, and posts nothing without one", async () => {

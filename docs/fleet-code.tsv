@@ -21,7 +21,6 @@ agent-queue	header_del	.local/src/agent-queue/lib/core.sh
 agent-queue	project_resolve	.local/src/agent-queue/lib/core.sh
 agent-queue	project_of_cwd	.local/src/agent-queue/lib/core.sh
 agent-queue	aq_project_board	.local/src/agent-queue/lib/core.sh
-agent-queue	bare_words	.local/src/agent-queue/lib/core.sh
 agent-queue	mark_row	.local/src/agent-queue/lib/core.sh
 agent-queue	word_list	.local/src/agent-queue/lib/core.sh
 agent-queue	store_hook	.local/src/agent-queue/lib/core.sh
@@ -105,7 +104,6 @@ agent-queue	rbw_listing	.local/src/agent-queue/lib/glue.sh
 agent-queue	finished_ok	.local/src/agent-queue/lib/add.sh
 agent-queue	row_last_done	.local/src/agent-queue/lib/add.sh
 agent-queue	row_reopened	.local/src/agent-queue/lib/add.sh
-agent-queue	interrupt_tag	.local/src/agent-queue/lib/add.sh
 agent-queue	row_prios	.local/src/agent-queue/lib/add.sh
 agent-queue	row_prio_write	.local/src/agent-queue/lib/add.sh
 agent-queue	project_credit	.local/src/agent-queue/lib/add.sh
@@ -988,7 +986,6 @@ fleet-dispatch	share_floor	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	share_why	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	share_door_of	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	held_return	.local/src/fleet-dispatch/lib/pace.sh
-fleet-dispatch	floor_open	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	live_tagged	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	live_plans	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	live_where	.local/src/fleet-dispatch/lib/pace.sh
@@ -1051,7 +1048,6 @@ fleet-dispatch	board_starved	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	cmd_sprint_stalled	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	plan_wait	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	cmd_requested_stalled	.local/src/fleet-dispatch/lib/status.sh
-fleet-dispatch	cmd_idle_cap	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	cmd_headroom	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	queue_depth	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	last_run_start	.local/src/fleet-dispatch/lib/status.sh
