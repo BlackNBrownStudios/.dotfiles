@@ -136,7 +136,8 @@ wt_archive_tree() {
 # cmd_bundle_state <file.bundle> -- whether the commits an archive bundle holds have landed, read
 # from the repo the bundle was cut from, so the runner that prunes old bundles never deletes the
 # only copy of unlanded work (ar-4470). Landed: the tree's HEAD at archive time is on the trunk,
-# on a remote branch, or is the head of a merged PR (a squash merge leaves the commits on no remote).
+# on a remote branch, or is the head of a merged PR, branch or detached (a squash merge leaves the
+# commits on no remote).
 # Prints `landed`, `unlanded<TAB><commits><TAB><branch|detached>` or `unknown<TAB><why>`; rc 0, 1, 2.
 # Uncommitted work in the bundle is not counted: only unlanded commits are the trap's subject.
 cmd_bundle_state() {
@@ -166,7 +167,7 @@ cmd_bundle_state() {
       # remote whatever HEAD's state, so it alone keeps the bundle.
       what=''
       if [ "$n" -gt 0 ] && ! { [ -n "$base" ] && git -C "$main" merge-base --is-ancestor "$head" "$base"; } &&
-        ! { [ -n "$branch" ] && wt_pr_merged_at "$main" "$branch" "$head"; }; then
+        ! wt_pr_merged_at "$main" "$branch" "$head"; then
         what="$n commits"
       fi
       git -C "$main" diff --quiet "$head" "$ref" 2>/dev/null || what="${what:+$what and }uncommitted work"

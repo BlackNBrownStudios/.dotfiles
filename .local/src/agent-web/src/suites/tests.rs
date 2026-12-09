@@ -703,9 +703,13 @@ fn counted(n: &Counter, settled: bool) -> impl FnOnce(Sources, Query) -> Draw {
     }
 }
 
+thread_local! {
+    static LAST: Mutex<Option<Arc<FromBuilds>>> = const { Mutex::new(None) };
+}
+
 fn sources(b: Builds) -> Sources {
     Sources {
-        from: Arc::new(FromBuilds::of(&b, None)),
+        from: LAST.with(|last| interned(last, FromBuilds::of(&b, None))),
         builds: Arc::new(b),
         flake: Reading::default(),
         registry: None,
@@ -742,6 +746,33 @@ async fn a_ledger_pass_that_changes_nothing_the_view_reads_is_not_drawn_again() 
         1,
         "a pass that changes nothing draws once"
     );
+}
+
+/// The runs come through `from_builds`, as a request's do: two ledger reads that derive the same
+/// runs are one view key, a quarantine change is another.
+#[tokio::test]
+async fn two_ledger_reads_with_the_same_runs_draw_the_view_once() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let (from, cache) = (FromCache::new("test-from"), ViewCache::new("test"));
+    let drawn = Counter::default();
+    let q = Query::default();
+    let mut bodies = vec![];
+    for (at, quarantine) in [(1, vec![]), (2, vec![]), (3, vec![Lane::default()])] {
+        let b = Arc::new(Builds {
+            at,
+            quarantine,
+            ..Default::default()
+        });
+        let src = Sources {
+            from: from_builds(&from, &b, None).await.unwrap(),
+            builds: b,
+            flake: Reading::default(),
+            registry: None,
+        };
+        bodies.push(shown(&cache, src, q.clone(), counted(&drawn, true)).await);
+        assert_eq!(drawn.load(SeqCst), if at < 3 { 1 } else { 2 });
+    }
+    assert_eq!(bodies[1], r#"{"at":2,"n":0}"#, "the kept draw, the new age");
 }
 
 /// NEGATIVE CONTROLS for the test above: a quarantine change is a new key, and an unsettled
@@ -810,7 +841,7 @@ async fn a_ledger_read_is_walked_once_however_many_requests_read_it() {
             ..Default::default()
         })
     };
-    let cache: ViewCache<FromBuilds, KEPT_VIEW_SECS, FromKey> = ViewCache::new("test");
+    let cache = FromCache::new("test");
     let b = read(1, &[2, 1]);
     let first = from_builds(&cache, &b, Some(registry.clone()))
         .await
@@ -829,18 +860,18 @@ async fn a_ledger_read_is_walked_once_however_many_requests_read_it() {
         .await
         .unwrap();
     assert!(
-        !Arc::ptr_eq(&first, &next),
-        "a new ledger read is walked again"
-    );
-    assert!(
-        first == next,
-        "the same runs and quarantine are the same view key"
+        Arc::ptr_eq(&first, &next),
+        "a new ledger read that derives the same runs answers the same Arc, so the view key is a pointer compare"
     );
     // negative control: a run that finished since is a new view key
     let landed = from_builds(&cache, &read(3, &[3, 2, 1]), Some(registry))
         .await
         .unwrap();
-    assert!(first != landed, "a new finished run is a new view key");
+    assert!(
+        !Arc::ptr_eq(&first, &landed),
+        "a new finished run is a new view key"
+    );
+    assert_eq!(landed.runs.len(), 3);
 }
 
 #[test]
