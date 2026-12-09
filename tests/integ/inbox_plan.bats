@@ -152,7 +152,6 @@ gated() {
   run "$PLAN"
   assert_success
   assert_output --partial 'kept as an improvement of scratch'
-  assert_output --partial '1 kept as improvements'
   assert_output --partial 'refused 1'
   grep -q BLOCKED "$HOME/.local/state/agentctl/inbox-plan/last-outcome"
   grep -q 'the menu lags' "$PROJ/scratch/improvements.md" || fail "the line was not kept as an improvement"

@@ -662,7 +662,6 @@ main() {
   # board's daily cap or intake gate; each line waits in its Inbox for a later pass.
   [ "$KEPT" = 0 ] || summary="$summary, $KEPT waiting in the Inbox$([ -z "$blind" ] || echo " (queue unread)")"
   [ "$GATED" = 0 ] || summary="$summary, $GATED gated"
-  [ "$IMPROVED" = 0 ] || summary="$summary, $IMPROVED kept as improvements"
   say "$summary"
   # A hand backfill leaves the runner's outcome as it was.
   [ "$DRY$BACKFILL" = 00 ] || return "$rc"
