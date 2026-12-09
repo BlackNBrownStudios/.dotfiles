@@ -45,6 +45,18 @@ fail_before() { env -u BATS_TEST_FILENAME -u BATS_TEST_DIRNAME -u BATS_TEST_NAME
   assert_equal "${#lines[@]}" 1
 }
 
+@test "the first file with a case that fails on base settles the check, and the files after it are not run" {
+  printf '#!/bin/sh\necho $(($1 + $2))\n' >"$FIX/bin/sum.sh"
+  printf '@test "sum adds" {\n  run "$BATS_TEST_DIRNAME/../../bin/sum.sh" 1 2\n  [ "$output" = 3 ]\n}\n' >"$FIX/tests/unit/a_sum.bats"
+  printf '@test "b runs" {\n  touch "%s/b-ran"\n}\n' "$BATS_TEST_TMPDIR" >"$FIX/tests/unit/b_later.bats"
+  commit fix
+  run fail_before
+  assert_success
+  assert_output --partial 'fail-before: tests/unit/a_sum.bats settles the check, so the files after it are not run'
+  assert_output --partial 'fail-before: ok, 1 of 1 new or changed tests fail on base'
+  [ ! -e "$BATS_TEST_TMPDIR/b-ran" ] || fail "b_later.bats ran after a_sum.bats settled the check"
+}
+
 @test "a new test that passes on base fails the check" {
   printf '@test "sum runs" {\n  run "$BATS_TEST_DIRNAME/../../bin/sum.sh" 1 2\n  [ "$status" -eq 0 ]\n}\n' >"$FIX/tests/unit/sum.bats"
   commit fix
@@ -138,8 +150,9 @@ fail_before() { env -u BATS_TEST_FILENAME -u BATS_TEST_DIRNAME -u BATS_TEST_NAME
 
 @test "a one-line case counts, and a failure that only quotes a structural phrase is the bug" {
   printf '#!/bin/sh\necho $(($1 + $2))\n' >"$FIX/bin/sum.sh"
-  printf '@test "sum adds, on one line" { run "$BATS_TEST_DIRNAME/../../bin/sum.sh" 1 2; [ "$output" = 3 ]; }\n' >"$FIX/tests/unit/one.bats"
-  printf '@test "sum adds, said in words" {\n  run "$BATS_TEST_DIRNAME/../../bin/sum.sh" 1 2\n  echo "want 3, not a command not found or a wrong sum: $output"\n  [ "$output" = 3 ]\n}\n' >"$FIX/tests/unit/words.bats"
+  # One file: the check stops after the first file with a case that fails on base, and both verdicts are the subject.
+  { printf '@test "sum adds, on one line" { run "$BATS_TEST_DIRNAME/../../bin/sum.sh" 1 2; [ "$output" = 3 ]; }\n\n'
+    printf '@test "sum adds, said in words" {\n  run "$BATS_TEST_DIRNAME/../../bin/sum.sh" 1 2\n  echo "want 3, not a command not found or a wrong sum: $output"\n  [ "$output" = 3 ]\n}\n'; } >"$FIX/tests/unit/one.bats"
   commit fix
   run fail_before
   assert_success

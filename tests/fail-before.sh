@@ -8,6 +8,8 @@
 # base. The cases are the @test blocks whose lines the diff touches; a file whose diff touches no case
 # but adds or changes a line other than a comment outside them (a setup or helper change) counts every case in it. Each file, as HEAD has it, runs in a worktree of
 # the merge base, so the test meets the code before the fix. At least one case must fail there, and
+# the check stops after the first file that has one, since that settles it (a fix that changed 13
+# fleet-dispatch test files ran every case past the job's 10-minute guard, PR #5273); and
 # not from a structural cause: a failure whose output matches a line of fail-before.patterns (a
 # missing command, file or helper, a syntax error) shows that the base lacks what the test calls,
 # not that it has the bug. A case that passes, skips, or never runs on the base does not count. The
@@ -127,6 +129,7 @@ while read -r f; do
     esac
     echo "fail-before: $f: \"$name\": $say"
   done < <(case_verdicts "$tree/names" "$tree/tap")
+  [ "$real" -eq 0 ] || { echo "fail-before: $f settles the check, so the files after it are not run"; break; }
 done <<<"$files"
 
 if [ "$total" -eq 0 ]; then
