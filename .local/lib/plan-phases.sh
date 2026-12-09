@@ -113,7 +113,7 @@ PLAN_ITEMS_JQ='def replay: (.from // "") == "canary";
   | (((.plan // "") | split("/") | last) == $b) or ((replay | not) and ((.task // "") | contains("/" + $b)));
   def holds_plan($p): ($p | split("/") | last) as $b
   | (((.plan // "") | split("/") | last) == $b)
-    or ((replay | not) and ([(.task // "") | match("(?i)\\bphase [^\\s:,]+ of (the plan )?([~/][^\\n]*)"; "g").captures[1].string
+    or ((replay | not) and ([(.task // "") | match("(?i)\\bphases? [^\\s:,]+(?: and [^\\s:,]+)* of (the plan )?([~/][^\\n]*)"; "g").captures[1].string
          | (index("/" + $b)) as $i | select($i != null and (.[:$i] | test("[:;] |\\.md ") | not))] | length > 0));'
 # A jq def, the one rule for who owns a started board row, read by fleet-dispatch's orphan pass and fleet-bench's
 # board_orphan_started so the two agree (ar-6517): an item of $items (active items plus plan_gated_rows) on its lane
@@ -130,8 +130,8 @@ ROW_OWNED_JQ="$PLAN_ITEMS_JQ"'def row_plan: (.details // []) | if type == "array
 # phases? Its `plan:` field, or a task whose "Phase N of <plan path>" names a phase of this plan. A task
 # that only cites the path (a bug report quoting it, "Execute <plan>", "start from the running plan"), or
 # mentions a phase elsewhere in its text, holds none: 2026-11-05 hub/dotfiles:5 read DONE with P7a and
-# P7c open because such an item cited its plan (ar-288). Singular only: the plural ("Phases 2 and 3 of
-# ...") is written with a plan: field, and the phase reader (tp, in fleet-sessions) takes one phase.
+# P7c open because such an item cited its plan (ar-288). The plural ("Phases 2 and 3 of
+# the plan ...") is a phase promoted from its row, add_plan's brief under the row title (owners.rs holds_phase).
 
 # A jq def, the one test of an urgent or high chain successor: a queue item with an `after:` key that is a plan
 # phase (a `plan:` line or a phase brief, agent-queue's PHASE_BRIEF_RE) or a `validate` item, the jq form of
