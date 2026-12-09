@@ -312,9 +312,8 @@ collect_plan_items() {
     # phases were queued under the other) matches either.
     # A pointer stub ("Phase N of <plan>.md") reads through to that plan: its open phases are the
     # canonical plan's phase N on, and the items name the canonical file (2026-11-14).
-    # A phase add --plan filed on its board row behind a gate holds it as an item does (plan_gated_rows), and
-    # a whole plan filed as one row holds all its phases (plan_whole_rows, ar-5445), read once a run, and the
-    # row reads only those of them that can hold a phase of any plan (plan_holders_fill).
+    # A phase add --plan filed on its board row behind a gate holds it as an item does (plan_gated_rows), and a whole
+    # plan filed as one row holds all its phases (plan_whole_rows, ar-5445); plan_holders_fill reads them once a run.
     pass_fill "$CACHE/plan_holders" plan_holders_fill
     local canon ptgt pbase=1 pn
     canon="$(realpath -q -- "$plist" 2>/dev/null)" || canon="$plist"
