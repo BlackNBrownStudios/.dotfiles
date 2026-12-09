@@ -183,6 +183,36 @@ load 'fleet_dispatch_reap_pr'
 }
 
 
+# ar-8584: p50's lander ran `agent-land 5201 --item p50` with no --plan/--phase, so hamster's P50 box stayed open after the merge.
+@test "a land brief lands an item holding one open plan phase with that phase's --plan and --phase" {
+  pr_item OPEN
+  cat > "$SANDBOX/plan.md" <<'EOF'
+# p
+
+## Phases
+
+- [x] P1 first
+- [ ] P2 the user's fix (after 1)
+- [ ] P3 last
+EOF
+  agent-queue set fix-crash "land_tries=1 $OID" pr_owner=land "plan=$SANDBOX/plan.md" phases=2 >/dev/null
+  run land_brief "$(agent-queue show fix-crash --json)" claude
+  assert_output --partial "agent-land 12 --repo o/game --item fix-crash --plan $SANDBOX/plan.md --phase 'P2 the user'\\''s fix (after 1)' in the foreground"
+  # NEGATIVE CONTROL: an item holding two phases, or none, gets the bare landing.
+  agent-queue set fix-crash phases='2 3' >/dev/null
+  run land_brief "$(agent-queue show fix-crash --json)" claude
+  assert_output --partial 'agent-land 12 --repo o/game --item fix-crash in the foreground'
+  refute_output --partial '--phase'
+  # a held phase already ticked, and an item with no plan, get the bare landing too
+  sed -i 's/^- \[ \] P2/- [x] P2/' "$SANDBOX/plan.md"
+  agent-queue set fix-crash phases=2 >/dev/null
+  run land_brief "$(agent-queue show fix-crash --json)" claude
+  refute_output --partial '--phase'
+  run land_brief "$(agent-queue show fix-crash --json | jq -c 'del(.plan)')" claude
+  assert_output --partial 'agent-land 12 --repo o/game --item fix-crash in the foreground'
+}
+
+
 # ar-6518: the lander of .dotfiles-private#194, a Forgejo PR, was told `gh pr view 194 -R`, which read the GitHub mirror's #194, merged in October.
 @test "a land, fix-ci or continue brief reads, checks out and closes a Forgejo PR through Forgejo, never gh" {
   fj_item open success

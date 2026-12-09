@@ -82,7 +82,7 @@ pub fn rejudge(env: &Env, file: &Path, guard: Option<&str>) -> String {
     let rc = match guard {
         Some(reason) => judge::guarded(env, file, reason),
         None => {
-            let exe = std::env::current_exe()
+            let exe = crate::front::own_exe()
                 .map(|p| p.to_string_lossy().into_owned())
                 .unwrap_or_else(|_| "agent-ask".into());
             sys::run(
@@ -221,6 +221,19 @@ pub fn settle_released(env: &Env) {
     }
 }
 
+/// What an armed answer would take off the human's queue (`human_cancel`), `Err` when the bridge
+/// failed: a dead bridge cannot say the answer is safe, so the arm waits for the next pass.
+fn cancel_floor(id: &str, path: &str, ans: &str) -> Result<Option<String>, ()> {
+    match sys::probe("human_cancel \"$1\" \"$2\"", &[path, ans]) {
+        sys::Probe::Failed => {
+            eprintln!("agent-ask: {id} not assumed: the bash bridge failed, so it waits for the next pass");
+            Err(())
+        }
+        sys::Probe::Yes(f) if !f.is_empty() => Ok(Some(f)),
+        _ => Ok(None),
+    }
+}
+
 /// Fire every armed ask whose wait has passed. The verdict is read again first, and anything that
 /// moved it inside the window drops the arm; a session in a dialog stays armed for the next pass.
 pub fn assume_due(env: &Env) -> Out {
@@ -253,21 +266,17 @@ pub fn assume_due(env: &Env) -> Out {
         // An arm whose answer could take the human's work off the queue is theirs: the next judge
         // pass holds it for them, so it never fires in between.
         let path = f.to_string_lossy();
-        if let Some(floor) =
-            sys::ok("human_cancel \"$1\" \"$2\"", &[&path, &ans]).filter(|s| !s.is_empty())
-        {
+        let Ok(floor) = cancel_floor(&id, &path, &ans) else {
+            continue;
+        };
+        if let Some(floor) = floor {
             drop_arm(&f, &[]);
             env.changed();
             eprintln!("agent-ask: {id} not assumed: it could take {floor} off the queue, work the human asked for, so it stays with the human");
             continue;
         }
-        let in_dialog = sys::bash(
-            "in_dialog \"$(live_row \"$1\")\"",
-            &[ask.get("claude_session")],
-            &Opt::quiet(),
-        )
-        .ok();
-        if in_dialog {
+        // A dead bridge cannot say the session is out of a dialog: hold the arm, never type into it.
+        if in_dialog_or_unknown(&id, ask.get("claude_session")) {
             continue;
         }
         answer_as_judge(env, &id, &ans, true);
@@ -278,6 +287,25 @@ pub fn assume_due(env: &Env) -> Out {
     // Last, so a stalled call never holds expiry.
     rejudge_missed(env);
     (out, 0)
+}
+
+/// Whether the asker's session sits in a dialog, or the bridge could not say: either holds the arm.
+fn in_dialog_or_unknown(id: &str, session: &str) -> bool {
+    match sys::probe("live_row \"$1\"", &[session]) {
+        sys::Probe::Failed => {
+            eprintln!("agent-ask: {id} held: the live_row bridge failed, so it cannot tell a dialog from none");
+            true
+        }
+        sys::Probe::Yes(row) if !row.is_empty() => match sys::probe("in_dialog \"$1\"", &[&row]) {
+            sys::Probe::No => false,
+            sys::Probe::Yes(_) => true,
+            sys::Probe::Failed => {
+                eprintln!("agent-ask: {id} held: the in_dialog bridge failed");
+                true
+            }
+        },
+        _ => false,
+    }
 }
 
 /// After an override on this live answer, take its cell (`<type>@<level>`) out of the live set when
@@ -770,9 +798,11 @@ pub fn expire(env: &Env, dry: bool) -> Out {
 }
 
 fn any_session(env: &Env, a: &Ask) -> bool {
-    env.sessions(a)
-        .iter()
-        .any(|s| sys::bash("session_alive \"$1\"", &[s], &Opt::quiet()).ok())
+    env.sessions(a).iter().any(|s| {
+        let r = sys::bash("session_alive \"$1\"", &[s], &Opt::quiet());
+        // A dead bridge cannot say no session is alive: read it as one that is.
+        r.ok() || r.failed()
+    })
 }
 
 /// What makes a pending ask moot: a board row the human answered since (`row`, ask id, said), an
@@ -1037,10 +1067,13 @@ pub fn line(env: &Env, words: &[String]) -> Out {
 
 /// The ids in the batch file's second column.
 fn batch_ids(batch: &str) -> Vec<String> {
-    std::fs::read_to_string(batch)
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|l| l.split('\t').nth(1))
+    ids_of(&std::fs::read_to_string(batch).unwrap_or_default())
+}
+
+/// `cut -f2` of the batch text: a line with no tab prints whole.
+fn ids_of(text: &str) -> Vec<String> {
+    text.lines()
+        .map(|l| l.split('\t').nth(1).unwrap_or(l))
         .filter(|id| !id.is_empty())
         .map(str::to_string)
         .collect()
@@ -1048,10 +1081,13 @@ fn batch_ids(batch: &str) -> Vec<String> {
 
 /// `cut -f2-` of the batch file.
 fn batch_rows(batch: &str) -> String {
-    std::fs::read_to_string(batch)
-        .unwrap_or_default()
-        .lines()
-        .map(|l| format!("{}\n", l.split_once('\t').map_or("", |(_, rest)| rest)))
+    rows_of(&std::fs::read_to_string(batch).unwrap_or_default())
+}
+
+/// `cut -f2-` of the batch text: a line with no tab prints whole.
+fn rows_of(text: &str) -> String {
+    text.lines()
+        .map(|l| format!("{}\n", l.split_once('\t').map_or(l, |(_, rest)| rest)))
         .collect()
 }
 
@@ -1067,11 +1103,11 @@ pub fn batch(env: &Env, words: &[String]) -> Out {
             batch_take(env, file);
             return (String::new(), 0);
         }
+        Some("") | None => {}
         Some(_) => {
             eprintln!("usage: agent-ask batch [--take]");
             return (String::new(), 2);
         }
-        None => {}
     }
     let first_day = std::fs::read_to_string(file).ok().and_then(|t| {
         t.lines()
@@ -1080,6 +1116,11 @@ pub fn batch(env: &Env, words: &[String]) -> Out {
     });
     if first_day.as_deref() == Some(today.as_str()) {
         return (batch_rows(file), 0);
+    }
+    // An ask store that cannot be read lists nothing; that must not replace the batch with an empty one.
+    if std::fs::read_dir(&env.root).is_err() && Path::new(file).exists() {
+        eprintln!("agent-ask batch: cannot read the asks; the last batch stands");
+        return (String::new(), 1);
     }
     batch_park_left(env, file);
     if let Some(dir) = Path::new(file).parent() {
@@ -1203,6 +1244,13 @@ mod tests {
         assert_eq!(named("ar-5x"), None);
         assert_eq!(named("ar-5-b"), None);
         assert_eq!(named("ar-5x ar-6"), Some("ar-6".into()));
+    }
+
+    #[test]
+    fn a_batch_line_with_no_tab_prints_whole_as_cut_does() {
+        let text = "2026-12-09\tab1\tp\trec\tq\ntabless\n2026-12-09\t\tp\n";
+        assert_eq!(ids_of(text), vec!["ab1", "tabless"]);
+        assert_eq!(rows_of(text), "ab1\tp\trec\tq\ntabless\n\tp\n");
     }
 
     #[test]

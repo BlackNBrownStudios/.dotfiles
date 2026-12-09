@@ -11,7 +11,7 @@ load 'fleet_dispatch_run_trainee'
 @test "trainee floor: a diff waiting past DISPATCH_TRAINEE_REVIEW_HOURS files the batch short of review_batch; one under it, or 0, does not" {
   trainee_ready
   acct "main:ok"
-  export ACCT_FLEET_CAP=6 DISPATCH_RED_FLOOR=0 DISPATCH_TRAINEE_REVIEW_HOURS=6
+  export ACCT_FLEET_CAP=6 DISPATCH_TRAINEE_REVIEW_HOURS=6
   fleet_state 8
   d="$HOME/.local/state/agentctl/dispatch/trainee"; mkdir -p "$d"
   local s lane='{"candidates":[{"harness":"gotrain","model":"glm"}],"points":1,"max_waiting":5,"review_batch":5,"reviewer":"opus","reviewer_model":"opus"}'
@@ -42,7 +42,7 @@ load 'fleet_dispatch_run_trainee'
 @test "trainee floor: a trainee PR's queued lander starts past the pace target, one trainee review live at a time" {
   trainee_ready
   acct "main:ok"
-  export ACCT_FLEET_CAP=6 DISPATCH_RED_FLOOR=0
+  export ACCT_FLEET_CAP=6
   fleet_state 8
   d="$HOME/.local/state/agentctl/dispatch/trainee"; mkdir -p "$d"
   local s lane='{"candidates":[{"harness":"gotrain","model":"glm"}],"points":1,"max_waiting":5,"review_batch":1,"reviewer":"opus","reviewer_model":"opus"}'

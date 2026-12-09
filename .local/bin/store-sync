@@ -85,7 +85,7 @@ BRANCH=master
 # shellcheck source=../lib/frontmatter.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/frontmatter.sh"
 # shellcheck source=../lib/chain-event.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/chain-event.sh"; for f in feed-pulled backup-pace; do . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/store-sync/$f.sh"; done
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/chain-event.sh"; for f in feed-pulled backup-pace twins; do . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/store-sync/$f.sh"; done
 TRIES=3
 # A sync waits this long for another one on this machine to finish; past it the write stays
 # committed or on disk, and the next sync pushes it.
@@ -989,31 +989,6 @@ state_rank() {
   esac
 }
 
-# open_twins <tree> -> the paths in <tree> of an item open (queued, running, waiting, review) that
-# queue/done/ also holds, one a line. A close on one side and a move on the other that git does not pair
-# as renames (a short item, or one under 50% alike) merge clean as two deletes and two adds, leaving both
-# copies: the open one is a ghost agent-queue lists with no page (ar-3439 /code-review high, ar-4262).
-open_twins() {
-  g ls-tree -r --name-only "$1" -- queue | awk '
-    /^queue\/done\/[^\/]+\/[^\/]+\.md$/ { n = $0; sub(/.*\//, "", n); closed[n] = 1; next }
-    /^queue\/(queued|running|waiting|review)\/[^\/]+\.md$/ { n = $0; sub(/.*\//, "", n); open[$0] = n }
-    END { for (p in open) if (open[p] in closed) print p }'
-}
-
-# drop_twins <ref> <tree> <twins> <message>: the merge commit of HEAD and <ref> with <tree> less the
-# <twins> paths (open_twins): the close wins, as settle_closes keeps it on a conflict. Prints the commit.
-drop_twins() {
-  local idx t rc=0 paths=()
-  mapfile -t paths <<<"$3"
-  idx=$(mktemp) && rm -f "$idx" || return 1
-  GIT_INDEX_FILE=$idx g read-tree "$2" &&
-    GIT_INDEX_FILE=$idx g update-index --force-remove -- "${paths[@]}" &&
-    t=$(GIT_INDEX_FILE=$idx g write-tree) || rc=1
-  rm -f "$idx"
-  [ "$rc" = 0 ] || return 1
-  g commit-tree "$t" -p HEAD -p "$1" -m "$4, the close kept for ${paths[*]##*/}"
-}
-
 # record_kept_closes <ref> <paths>: one chain record line (item-moved to done, chain-event.sh) for each
 # item whose open copy at <paths> (one a line) the merge of HEAD and <ref> dropped beside its close
 # (settle_closes, drop_twins), read from the newest close HEAD now holds. The dropped move was written
@@ -1261,7 +1236,7 @@ sync_one() {
       local tree trc merged msg twins='' dropped=''
       msg="$HOST_TAG store-sync: merge $r $(date '+%Y-%m-%d_%H:%M:%S')"
       tree=$(g merge-tree --write-tree --name-only --no-messages HEAD "$ref" 2>/dev/null); trc=$?
-      [ "$trc" != 0 ] || twins=$(open_twins "$(head -n 1 <<<"$tree")")
+      [ "$trc" != 0 ] || twins=$({ open_twins "$(head -n 1 <<<"$tree")"; slug_twins "$(head -n 1 <<<"$tree")" "$ref"; } | sort -u)
       if { [ "$trc" = 1 ] && merged=$(settle_closes "$ref" "$tree" "$msg") && dropped=$(tail -n +2 <<<"$tree"); } ||
         { [ -n "$twins" ] && merged=$(drop_twins "$ref" "$(head -n 1 <<<"$tree")" "$twins" "$msg") && dropped=$twins; }; then
         # HEAD is its first parent, so a fast-forward takes it; a write here on a path it changes
