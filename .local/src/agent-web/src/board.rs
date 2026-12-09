@@ -265,7 +265,7 @@ pub struct WriteBody {
     /// An edit's detail lines to add under the row, one per line.
     #[serde(default)]
     detail: String,
-    /// A reopen's row id: a closed row is picked by its id, not its line.
+    /// A reopen's or a lane move's row id: each picks its row by its id, not its line.
     #[serde(default)]
     id: String,
 }
@@ -279,7 +279,7 @@ fn some(s: String) -> Option<String> {
 }
 
 const UNKNOWN_VERB: &str =
-    "the verb is add, done, start, drop, move, promote, demote, edit, priority, tag or reopen";
+    "the verb is add, done, start, drop, move, promote, demote, edit, priority, tag, reopen or lane";
 
 fn to_write(b: WriteBody) -> Result<Write, &'static str> {
     let verb = match b.verb.as_str() {
@@ -321,6 +321,7 @@ fn to_write(b: WriteBody) -> Result<Write, &'static str> {
             id: b.id,
             why: b.why,
         },
+        "lane" => Verb::Lane { id: b.id },
         "priority" => tasks::set_priority(&b.raw, &b.priority).ok_or(tasks::NOT_A_PRIORITY)?,
         "tag" => Verb::Tag {
             raw: b.raw,
@@ -716,6 +717,15 @@ mod tests {
         assert!(
             argv(r#"{"verb":"reopen","profile":"bnb","project":"demo","lane":"agent","raw":"- [x] a","why":"reverted"}"#).is_err(),
             "a reopen names the id, not the line"
+        );
+        assert_eq!(
+            argv(r#"{"verb":"lane","profile":"bnb","project":"demo","lane":"human","raw":"- [ ] a","id":"dm-4"}"#).unwrap()[5..],
+            ["lane", "agent", "--", "dm-4"]
+        );
+        assert!(
+            argv(r#"{"verb":"lane","profile":"bnb","project":"demo","lane":"agent","id":"dm-4"}"#)
+                .is_err(),
+            "a row on the agent board is on the AI lane already"
         );
     }
 

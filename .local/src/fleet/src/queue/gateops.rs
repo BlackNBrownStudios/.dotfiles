@@ -4,7 +4,7 @@
 //! Exit: 0 done (the answer on stdout); 1 the op's own no; 3 `gate` found a gate not clear; 64 a call or
 //! a refusal the op prints as `agent-queue: <why>`.
 
-use super::cli::{hold_world, EX_NO, HOLD_WORLD};
+use super::cli::{hold_world, only_world as only, EX_NO};
 use super::{gate, writers};
 use crate::call::Call;
 use std::io::Write;
@@ -28,13 +28,6 @@ const OPS: [(&str, &[&str]); 13] = [
     ("gate-row", &[]),
     ("outbox-filed", &[]),
 ];
-
-/// Refuse a flag the op does not read: the common ones, the hold world and its own.
-fn only(c: &Call, own: &[&str]) -> Result<(), String> {
-    let mut all: Vec<&str> = HOLD_WORLD.to_vec();
-    all.extend(own);
-    c.only(&all)
-}
 
 /// The usage a missing word names.
 fn word<'a>(c: &'a Call, i: usize, what: &str) -> Result<&'a str, String> {
@@ -264,11 +257,6 @@ fn op_check_tags(c: &Call) -> Result<i32, String> {
             Ok(EX_NO)
         }
     }
-}
-
-/// Whether `op` is one of these.
-pub fn handles(op: &str) -> bool {
-    OPS.iter().any(|(o, _)| *o == op)
 }
 
 /// The op `c` names, none when it is not a gate op.

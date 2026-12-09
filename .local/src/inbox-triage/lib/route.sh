@@ -41,8 +41,30 @@ file_routed() {
     say "$p: held, the board's daily cap is reached (intake.daily_cap): $raw"
     hold "$src" "$text" "cap $p: no room today for $new new agent rows past the gate (intake.daily_cap)"; return 2
   fi
+  # A line filed as one row meets the gate's health check on the line, as improve does (filing.rs
+  # followup_refusal); a line both call board work is left here, never kept as an improvement.
   improve_line "$src" "$raw" "$text" "$p" "intake gate: no evidenced fault, plan phase or ask" && return 2
   return 1
+}
+
+# file_instead <dup_filed's 9 args> <how> <from>: the dest, lane, rows and how of a verdict that is
+# filed as written instead: a dup of a line this sweep filed (dup_filed), or an improvement verdict
+# on board work, since `notes improve` refuses what the gate admits (improve.rs board_work reads the
+# same admission rows) and a line left on that refusal is skipped by every later sweep.
+file_instead() {
+  local rw
+  if rw="$(dup_filed "${@:1:9}")"; then printf '%s\x1f%s\n' "$rw" "${10}"; return 0; fi
+  [ "$2" = improvement ] && is_session "$5" && board_work_line "${7:-${11}}" "$5" || return 1
+  printf '%s\x1f%s\x1f%s\x1f%s\n' "$7" agent "$5" "board work, not an improvement; ${10}"
+}
+
+# board_work_line <project> <text>: `notes improve` refuses <text> as board work (exit 3: what the
+# gate admits, improve.rs board_work), so an improvement verdict on it files it instead.
+board_work_line() {
+  [ "$1" != outbox ] || return 1
+  local rc=0
+  notes improve "$1" --check -- "$2" >/dev/null 2>&1 || rc=$?
+  [ "$rc" = 3 ]
 }
 
 # has_plan_word <words>: they carry the word #plan (never a #plan/<slug> tag).
@@ -244,8 +266,8 @@ route() {
       apply_proposal "$action" "$id" "$dest" "$rows" "$why" "$how" "$epics" "$board" && line_dest[$n]="$PROPOSAL_DEST"
       continue
     fi
-    if rw="$(dup_filed "$n" "$action" "$of" "$id" "$text" "$board" "$dest" "$lane" "$rows")"; then
-      IFS=$'\x1f' read -r dest lane rows <<<"$rw"; action=file id='' of=''
+    if rw="$(file_instead "$n" "$action" "$of" "$id" "$text" "$board" "$dest" "$lane" "$rows" "$how" "$from")"; then
+      IFS=$'\x1f' read -r dest lane rows how <<<"$rw"; action=file id='' of=''
     fi
     case "$action" in
       file|dup)

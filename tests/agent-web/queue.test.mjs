@@ -262,6 +262,18 @@ test("negative control: no snapshot draws inbox -, never 0, and says so", () => 
   assert.doesNotMatch(html, /href="https:/);
 });
 
+test("a panel says how old the snapshot its lines come from is, red when it is stale or ageless", () => {
+  const note = (o) => drawStrip(rail(o), null, null).match(/<div class="(?:muted fnote|rstop) rsnap">[^<]*<\/div>/)?.[0];
+  assert.equal(note({ age: "10m" }), `<div class="muted fnote rsnap">Snapshot figures below are 10m old, as of 10:20</div>`, "a 10-minute-old snapshot shows its age over the panel");
+  const open = drawStrip(rail({ age: "10m" }), null, null);
+  assert.ok(open.indexOf('id="sec-state"') < open.indexOf("rsnap") && open.indexOf("rsnap") < open.indexOf('class="rstop">Held'), "the note is inside the panel, under its head and over its stop and facts");
+  assert.doesNotMatch(drawStrip(rail(), null, null), /rsnap/, "a rail with no age draws no note");
+  assert.equal(note({ age: "47m", stale: true }), `<div class="rstop rsnap">Snapshot figures below are 47m old (stale, as of 10:20)</div>`);
+  assert.equal(note({ age: null, stale: true, as_of: null }), `<div class="rstop rsnap">Snapshot figures below are of unknown age</div>`);
+  assert.equal(note({ age: null, as_of: null, absent: true }), undefined, "no snapshot, no note");
+  assert.equal(note({ age: null, as_of: null, error: "snapshot cannot be read" }), undefined, "a failed read is said under the rail");
+});
+
 test("a stale or ageless snapshot is red, a failed read says why, and no data yet says reading", () => {
   assert.match(drawStrip(rail({ stale: true })), /<span class="rstop">as of 10:20 \(stale\)<\/span>/);
   assert.match(drawStrip(rail({ stale: true, as_of: null })), /<span class="rstop">age unknown<\/span>/);
@@ -1025,6 +1037,24 @@ test("an opened item carries the row actions its state names in flow.json, and a
     assert.match(run(`abInner("item:q2")`), /data-abn="item-return"/);
     assert.match(h, /PR r#7 merged/);
     assert.match(h, /\$6\.10/);
+  } finally { run("AB.rows = null"); }
+});
+
+// nc-160: Wire to task is on an item with no board row only; agent-queue link refuses one with a row.
+test("an item with no board row offers Wire to task, and one wired to a row does not", () => {
+  const link = { name: "item-link", label: "Wire to task", describe: "wire it", danger: false, confirm: "once", on: "item", params: [P("target"), P("row")] };
+  run(`AB.rows = ${JSON.stringify([...ROWS, link])}`);
+  try {
+    load(answer([item("solo", { state: "running" })], "running"), { sel: "solo" });
+    run(`qfl.data = ${JSON.stringify({ line: rail({ actions: { running: ["item-link", "item-cancel"] } }), grafana: null })}`);
+    assert.match(draw(), /data-abar="item:solo"><button class="btn sm" data-abn="item-link"[^>]*>Wire to task<\/button>/);
+    for (const wired of [{ row: "dotfiles:ar-2" }, { from: "board:dotfiles:ar-2" }]) {
+      load(answer([item("w", { state: "running", ...wired })], "running"), { sel: "w" });
+      run(`qfl.data = ${JSON.stringify({ line: rail({ actions: { running: ["item-link", "item-cancel"] } }), grafana: null })}`);
+      const h = draw();
+      assert.doesNotMatch(h, /data-abn="item-link"/, JSON.stringify(wired));
+      assert.match(h, /data-abn="item-cancel"/, "NEGATIVE CONTROL: the other actions stay");
+    }
   } finally { run("AB.rows = null"); }
 });
 

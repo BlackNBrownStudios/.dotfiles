@@ -392,14 +392,14 @@ load 'fleet_dispatch_run_harness'
 @test "trainee floor: past the pace target a trainee with a free slot starts a queued row it takes, then stops when its source has no room; candidates [] is off" {
   trainee_ready
   srcs go:ok:0.1 codex:reserve:5   # codex without room: an item routed to it would start past the target (other_source_start)
-  export DISPATCH_TARGET_AWAY=6 DISPATCH_RED_FLOOR=0
+  export ACCT_FLEET_CAP=6 DISPATCH_RED_FLOOR=0
   fleet_state 8
   agent-queue add --project game --slug p --priority high "plain p" >/dev/null
   agent-queue add --project game --slug t-one --priority low --tags tier1 "Fix the menu title #pts/1" >/dev/null
   # Negative control first: no candidates, the floor says it is shut, and the full fleet starts nothing.
   TRAINEE_LANE='{"candidates":[],"points":1}' run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'trainee floor: shut, lanes.yaml has no trainee: lane'
-  assert_output --partial 'at 8 live sessions, the away pace target is 6, starting nothing'
+  assert_output --partial 'at 8 live sessions, the pace target is 6, starting nothing'
   assert_not_called 'opencode run'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
@@ -423,7 +423,7 @@ load 'fleet_dispatch_run_harness'
 @test "trainee floor: a red k3s cluster does not shut it while the gateway answers; a down gateway does; a plain start goes on, cluster work waits" {
   trainee_ready
   srcs go:ok:0.1 codex:reserve:5
-  export DISPATCH_TARGET_AWAY=6 DISPATCH_RED_FLOOR=0
+  export ACCT_FLEET_CAP=6 DISPATCH_RED_FLOOR=0
   fleet_state 8
   stub fleet-shepherd 'echo "infra: k3s nodes red"'
   agent-queue add --project game --slug t-one --priority low --tags tier1 "Fix the menu title #pts/1" >/dev/null

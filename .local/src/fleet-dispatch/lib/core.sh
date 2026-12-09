@@ -523,7 +523,7 @@ lease_guard() {
   return "$rc"
 }
 
-# reads_here -- rc 0 when this machine answers stats and starved: unless another machine holds the fleet lease
+# reads_here -- rc 0 when this machine answers stats, starved, headroom and hosts: unless another machine holds the fleet lease
 # (held rc 1), or this call is the hop from another machine (FLEET_DISPATCH_HOP). They count what the holder's
 # passes wrote; this machine's copy is its last tenure's, so off the holder they read days-old numbers as
 # current (the workstation, 2026-12-07, ar-7982). No holder known (rc 2) answers here, as fleet-bench's
@@ -609,7 +609,7 @@ main() {
   case "${1:-}" in
     run) run_args "${@:2}" || return $(($? == 2 ? 2 : 0)); lease_guard "$1" || return $(($? == 2)) ;;   # flags first (--help answers on any machine); another holder is no fault, a lease no remote can say is
     kick) lease_guard "$1" || return $(($? == 2)) ;;   # the kick unit and the pass share the lease, and its rcs
-    reap | start | fill | promote | pull-after | route | adopt-prs) lease_guard "$1" || return 1 ;; stats | starved) reads_here || { holder_hop "$@"; return; } ;;
+    reap | start | fill | promote | pull-after | route | adopt-prs) lease_guard "$1" || return 1 ;; stats | starved | headroom | hosts) reads_here || { holder_hop "$@"; return; } ;;
   esac
   case "${1:-}" in
     run)
@@ -632,10 +632,10 @@ main() {
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || stage_held promote >/dev/null || { load_pool_idle; top_up_fill; judge_once; } || true
       pass_mark judge
       # After the pass, so it counts what the pass left: stats reads this, never the gates itself.
-      [ "$DRY" = 1 ] || { cmd_headroom --json > "$HEADROOM.$$" 2>/dev/null && mv -f "$HEADROOM.$$" "$HEADROOM" || rm -f "$HEADROOM.$$"; }
-      # The candidates and hosts snapshots too, but only from the pass that holds the lock: a skipped pass would
-      # read every board a second time beside the one running.
-      if [ "$DRY" != 1 ] && flock -n 9 2>/dev/null; then candidates_write || true; hosts_write || true; fi
+      [ "$DRY" = 1 ] || { headroom_now > "$HEADROOM.$$" 2>/dev/null && mv -f "$HEADROOM.$$" "$HEADROOM" || rm -f "$HEADROOM.$$"; }
+      # The candidates and hosts snapshots too, and whether its fill held (fill_held_record), only from the pass that holds
+      # the lock: a skipped pass would read every board a second time beside the one running, and filled nothing.
+      if [ "$DRY" != 1 ] && flock -n 9 2>/dev/null; then candidates_write || true; hosts_write || true; fill_held_record; fi
       pass_mark "headroom, candidates and hosts"
       [ -z "$past" ] || rm -f "$DIR/.beside-open"
       [ -z "$ran" ] || say "pass steps: $PASS_TIMES; ${SECONDS}s in all"

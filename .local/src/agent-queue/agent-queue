@@ -164,8 +164,6 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/plan.sh"
 # shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/admission.sh"
-# shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/list.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/move.sh"
@@ -195,7 +193,7 @@ PROJECT_MAP_FILE="$AQ_MAP"
 # shellcheck source=../lib/priority.sh
 . "$AQ_BIN/../lib/priority.sh"   # prio_rank, PRIO_LIST, PRIO_RANK_JSON: the one reader of the priority words
 # shellcheck source=../lib/settings.sh
-. "$AQ_BIN/../lib/settings.sh"   # settings_get (aq_held_days: queue.AQ_HELD_DAYS), settings_json_overlay (class_cfg: classes.on)
+. "$AQ_BIN/../lib/settings.sh"   # settings_get (held_days_setting: queue.AQ_HELD_DAYS), settings_json_overlay (class_cfg: classes.on)
 # shellcheck source=../lib/chain-event.sh
 . "${CHAIN_EVENT_LIB:-$AQ_BIN/../lib/chain-event.sh}"
 # The one reader of a plan's `## Phases` checklist and `epic:` line, shared with fleet-sessions.
@@ -324,7 +322,7 @@ AQ_EX_HELD=5
 # is read only from its own verb.
 AQ_EX_GATED=6
 # A promote's add (--from board:<project>:<id>), or an add whose story row (an open twin notes hands back, a --row
-# linked before the lock) another live item already works or takes (live_owner row; board_row_owner, story_owner):
+# linked before the lock) another live item already works or takes (owner_check: src/queue/addcheck.rs, its from and story checks):
 # nothing is written, and the row stays that item's. Two items on one row lose a close: agent-land leaves the row to
 # the other item's landing, and when that item is returned instead, the row goes back open with its work merged
 # (2026-12-01: ucp-3386 after #3553, ar-6521).

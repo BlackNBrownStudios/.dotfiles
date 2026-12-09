@@ -685,7 +685,7 @@ mod tests {
         assert!(flow.contains("function railHtml(") && flow.contains("data-rail="));
         assert!(queue.contains("railHtml(r, qPicked())") && queue.contains("[data-rail]"));
         assert!(
-            queue.contains("railPanel(e, isLink, qst.open, acts)"),
+            queue.contains("railPanel(e, isLink, qst.open, acts, railSnap("),
             "the picked entry's panel is under the rail"
         );
         assert!(

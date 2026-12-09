@@ -382,7 +382,8 @@ cmd_usage_source() {
 cmd_source_host() { source_host "${1:?usage: claude-acct source-host <name>}"; }
 
 # check usage: can every account be read? A failed read sends every start to the default account
-# without a word, which is how the 2026-10-30 API change went two days unseen.
+# without a word, which is how the 2026-10-30 API change went two days unseen. `check tokens` is the
+# binary's own (the fleet crate's src/acct/token.rs) and never reaches here.
 cmd_check() {
     local rows
     case "${1:-}" in
@@ -400,8 +401,8 @@ cmd_check() {
             # line trips nothing while the pool lasts to the resets, since a session moves and each
             # reset refills it; the pool running into the reserve before then trips. An unread source
             # cannot be told on pace, so it trips too; a Claude account's unread is check usage's (the
-            # claude-acct-usage watch), so it is not named twice. A source source.ALERT leaves out (a test
-            # pool) is never over pace here, though an unread one still trips: dispatch keeps to its
+            # claude-acct-usage watch), so it is not named twice. A source source.ALERT leaves out (one
+            # whose pace line dispatch rides) is never over pace here, though an unread one still trips: dispatch keeps to its
             # room either way.
             alert_ready || return 2
             local now="${CLAUDE_ACCT_NOW:-$(date +%s)}"
@@ -438,7 +439,6 @@ cmd_check() {
                 elif .under != [] then "under-used near its reset: \(.under | join("; "))"
                 else "no source under-used near its reset (\(.n) sources)" end' <<< "$rows"
             [[ "$(jq '.missing == [] and .n > 0 and .under == []' <<< "$rows")" == true ]] ;;
-        tokens) check_tokens ;;
         *) echo "usage: claude-acct check usage|pace|underuse|tokens [source...]" >&2; return 2 ;;
     esac
 }

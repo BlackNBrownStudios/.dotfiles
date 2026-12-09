@@ -290,12 +290,13 @@ pub fn section_labels(rows: &[&Row], sorted: bool) -> Vec<String> {
 pub const ACTION_DONE: &str = "done";
 pub const ACTION_DROP: &str = "drop";
 pub const ACTION_REOPEN: &str = "reopen";
+pub const ACTION_LANE: &str = "lane";
 
 impl Row {
     /// The actions a row takes. A closed row is the record: it takes only a reopen, by its id,
     /// and a row with no id takes none. An open row takes done and drop, and can also be started
     /// (when `open`, not yet doing, and not [`Row::held`]), moved a release, edited,
-    /// re-prioritised and re-tagged.
+    /// re-prioritised and re-tagged. An open human row with an id can be sent to the AI lane.
     pub fn actions(&self) -> Vec<&'static str> {
         if self.state == "done" {
             return if self.id.as_deref().is_some_and(is_row_id) {
@@ -310,6 +311,9 @@ impl Row {
         }
         a.push(ACTION_DONE);
         a.extend(["promote", "demote", "move", "edit", "prio", "tag"]);
+        if self.lane == "human" && self.id.as_deref().is_some_and(is_row_id) {
+            a.push(ACTION_LANE);
+        }
         a.push(ACTION_DROP);
         a
     }
@@ -991,6 +995,10 @@ pub enum Verb {
     /// the close false. `notes` refuses an id whose row is not closed, so a stale click writes
     /// nothing.
     Reopen { id: String, why: String },
+    /// An open human-sheet row onto the agent board, keeping its id (`notes ptask lane agent`):
+    /// the AI lane's backlog takes it, and nothing is queued (Start queues it as well). Picked by
+    /// its id, as `notes` picks it; a row already on the agent board is refused here.
+    Lane { id: String },
     /// Tags added and removed, at least one of either. A row has one size, so adding a
     /// `size/<s>` replaces its old one; a release tag is `Move`'s.
     Tag {
@@ -1187,6 +1195,45 @@ fn reopen_argv(mut a: Vec<String>, id: &str, why: &str) -> Result<Vec<String>, S
     Ok(a)
 }
 
+/// The Start of a row: `fleet-dispatch promote`, which moves a human row to the agent lane and
+/// queues it, not a `notes ptask` write.
+fn start_argv(w: &Write, raw: &str) -> Result<Vec<String>, String> {
+    if !is_row(raw) {
+        return Err("that is not a row's line".into());
+    }
+    let mut a: Vec<String> = [
+        "fleet-dispatch",
+        "promote",
+        "--project",
+        &w.project,
+        "--profile",
+        &w.profile,
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
+    if w.lane == "agent" {
+        a.push("--agent".into());
+    }
+    a.extend(["--raw".into(), raw.into()]);
+    Ok(a)
+}
+
+/// `a` (the `notes ptask <project>` head) with the move of the open human row `id` onto the
+/// agent board. `ptask lane` finds the row by its id on either sheet, so the head's `--agent`
+/// would say nothing; a row the page read on the agent board is refused instead.
+fn lane_argv(mut a: Vec<String>, lane: &str, id: &str) -> Result<Vec<String>, String> {
+    let id = id.trim();
+    if lane != "human" {
+        return Err("that row is on the AI lane already".into());
+    }
+    if !is_row_id(id) {
+        return Err("sending a row to the AI lane needs its id (ar-142)".into());
+    }
+    a.extend(["lane".into(), "agent".into(), "--".into(), id.into()]);
+    Ok(a)
+}
+
 /// The argv for one write, or why it is refused. Every free-text value goes after `--`, so a
 /// row's `- [ ]` and a text starting with `-` stay values; Start's is the value of `--raw`.
 pub fn argv(w: &Write) -> Result<Vec<String>, String> {
@@ -1234,27 +1281,7 @@ pub fn argv(w: &Write) -> Result<Vec<String>, String> {
             }
             raw.clone()
         }
-        Verb::Start { raw } => {
-            if !is_row(raw) {
-                return Err("that is not a row's line".into());
-            }
-            let mut a: Vec<String> = [
-                "fleet-dispatch",
-                "promote",
-                "--project",
-                &w.project,
-                "--profile",
-                &w.profile,
-            ]
-            .into_iter()
-            .map(String::from)
-            .collect();
-            if w.lane == "agent" {
-                a.push("--agent".into());
-            }
-            a.extend(["--raw".into(), raw.clone()]);
-            return Ok(a);
-        }
+        Verb::Start { raw } => return start_argv(w, raw),
         Verb::Drop { raw, why, dup } => {
             let (why, dup) = (given(why), given(dup));
             a.extend(["--exact".into(), "drop".into()]);
@@ -1305,6 +1332,7 @@ pub fn argv(w: &Write) -> Result<Vec<String>, String> {
             raw.clone()
         }
         Verb::Reopen { id, why } => return reopen_argv(a, id, why),
+        Verb::Lane { id } => return lane_argv(a, &w.lane, id),
     };
     if !matches!(w.verb, Verb::Add { .. }) && !is_row(&tail) {
         return Err("that is not a row's line".into());
@@ -1358,6 +1386,7 @@ impl Write {
                 json!({"text": given(text), "append": given(append), "detail": detail.iter().map(|d| d.trim()).filter(|d| !d.is_empty()).collect::<Vec<_>>()}),
             ),
             Verb::Reopen { id, why } => ("reopen", id.as_str(), json!({ "why": why })),
+            Verb::Lane { id } => ("lane", id.as_str(), json!({ "to": "agent" })),
             Verb::Tag { raw, add, remove } => {
                 ("tag", raw.as_str(), json!({"add": add, "remove": remove}))
             }
@@ -1387,6 +1416,8 @@ pub use join::{
 };
 mod sprints;
 pub use sprints::*;
+#[cfg(test)]
+mod lane_tests;
 #[cfg(test)]
 mod parked_tests;
 #[cfg(test)]

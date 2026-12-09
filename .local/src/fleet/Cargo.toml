@@ -24,3 +24,7 @@ path = "src/bin/claude-acct.rs"
 [[bin]]
 name = "agent-ask"
 path = "src/bin/agent-ask.rs"
+
+[[bin]]
+name = "fleet-bench"
+path = "src/bin/fleet-bench.rs"
