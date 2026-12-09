@@ -632,17 +632,36 @@ deploy_check() {
   assert_output "$(printf '%s\n' deploy "cargo build --release --quiet in $PUB/.local/src/agent-web")"
 }
 
-@test "a deploy that pruned a link deploys again after the builds, even when a build failed (ar-6981)" {
-  rust_tool agent-web agent-web 500
+@test "a failed crate build keeps the home link into the checkout's crate link, which runs once the crate is built (ar-8362)" {
+  export DOTFILES_DEPLOY="$REPO_ROOT/.local/bin/dotfiles-deploy"
+  rm -rf "$PRIV" # both fixtures track f; one repo keeps the manifest free of dual ownership
+  # agent-queue's shape, pulled before its crate was ever built: ~/.local/bin/q -> the checkout's
+  # .local/bin/q -> ../src/fleet/target/release/q, which dangles until the build.
+  local up="$SANDBOX/pub-up"
+  mkdir -p "$up/.local/bin" "$up/.local/src/fleet" "$HOME/.local/bin"
+  : >"$up/.local/src/fleet/Cargo.toml"
+  printf 'tool\n' >"$up/.local/bin/other"
+  ln -s ../src/fleet/target/release/q "$up/.local/bin/q"
+  git -C "$up" add .local && git -C "$up" commit -qm 'q front' && git -C "$up" push -q origin HEAD:main
+  ln -s ../../.dotfiles/.local/bin/q "$HOME/.local/bin/q"
+  cat >"$SANDBOX/bin/cargo" <<'STUB'
+#!/bin/sh
+[ -e "$SANDBOX/cargo.fail" ] && { echo 'error: stub'; exit 101; }
+mkdir -p target/release && printf '#!/bin/sh\necho q runs\n' >target/release/q && chmod +x target/release/q
+STUB
+  chmod +x "$SANDBOX/bin/cargo"
   touch "$SANDBOX/cargo.fail"
-  printf '#!/bin/sh\necho deploy >>"$NOTES_FIXTURE/calls.log"\n[ -e "$SANDBOX/pruned" ] && exit 0\n: >"$SANDBOX/pruned"\necho "  pruned    ~/.local/bin/q (dangling)"\n' >"$SANDBOX/deploy-stub"
-  chmod +x "$SANDBOX/deploy-stub"
-  export DOTFILES_DEPLOY="$SANDBOX/deploy-stub"
   run "$PULL" --now "$PUB"
   assert_success
-  assert_line --partial '~: cargo build of agent-web failed (exit 101)'
-  run grep -E '^(cargo|deploy)' "$NOTES_FIXTURE/calls.log"
-  assert_output "$(printf '%s\n' deploy "cargo build --release --quiet in $PUB/.local/src/agent-web" deploy)"
+  assert_line --partial '~: cargo build of q failed (exit 101)'
+  refute_output --partial 'pruned'
+  [ -L "$HOME/.local/bin/q" ] || fail 'the failed build lost the home link'
+  # Any later build (the next pass, the installer, one by hand) puts q back on PATH with no deploy.
+  rm "$SANDBOX/cargo.fail"
+  (cd "$PUB/.local/src/fleet" && cargo build --release)
+  run "$HOME/.local/bin/q"
+  assert_success
+  assert_output 'q runs'
 }
 
 @test "a failed build still restarts a unit older than the binary on disk, and an empty budget builds nothing" {
