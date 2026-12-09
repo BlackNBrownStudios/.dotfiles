@@ -842,7 +842,8 @@ unplaced_lacking() {
 # still takes the item later, so capacity is not a reason. stdin: the active queue as
 # `agent-queue list --json`. After probe_hosts, which host_takers reads.
 unplaced() {
-  local it agent dir why roster lacks HOST_AGENT_IT='' HOST_AGENT_IS='' ACCT_ROWS='' ACCT_DIR='' ACCT_WHY='' ACCT_PAST_PACE=0 ACCT_RC=0
+  local it agent dir why roster lacks
+  local HOST_AGENT_IT='' HOST_AGENT_IS='' ACCT_ROWS='' ACCT_DIR='' ACCT_WHY='' ACCT_PAST_PACE=0 ACCT_RC=0
   roster=$(fleet_peer_rows | jq -sc .)
   acct_room || ACCT_RC=$?   # once for every item's route (host_agent), as a pick reads it
   while IFS= read -r it; do
