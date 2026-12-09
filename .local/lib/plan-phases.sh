@@ -293,14 +293,16 @@ plan_epic_verdict() { plan_epic_verdicts "$1" | cut -f2-; }
 # inbox-triage filed on another (ar-8334: razer ruled a plan a dup of ar-8003 and the workstation read pending
 # for 25 minutes from its own log). An open epic wins over a closed one, then the last in sheet order. A closed epic
 # the sweep already rolled into versions/ is not in the feed, and a board that cannot be read prints nothing:
-# the caller then reads the log.
+# the caller then reads the log. One pass over the epics' words indexes the asked tags, the later epic
+# overwriting: a scan of every epic per tag was 0.8 s of each fleet-bench epics read over 35 tags (ar-8371).
 plan_epic_board() {
   # shellcheck disable=SC2016  # literal jq
   notes board --json 2>/dev/null | jq -r --args '
-    ((.done // []) + (.rows // [])) | map(select(.type == "epic" and (.id // "") != "")) as $e
-    | $ARGS.positional[] as $t
-    | ($e | map(select(([.text // ""] + [(.details // [])[] | strings | select(startswith("was: "))]) | any(.[]; any(splits("\\s+"); . == $t)))) | last) as $r
-    | select($r != null) | "\($t)\t\($r.id)"' "$@" 2>/dev/null
+    ($ARGS.positional | map({key: ., value: true}) | from_entries) as $want
+    | reduce (((.done // []) + (.rows // []))[] | select(.type == "epic" and (.id // "") != "")) as $r ({};
+        reduce ([$r.text // "", (($r.details // [])[] | strings | select(startswith("was: ")))][] | splits("\\s+")
+                | select($want[.])) as $t (.; .[$t] = $r.id))
+    | . as $hit | $ARGS.positional[] | select($hit[.] != null) | "\(.)\t\($hit[.])"' "$@" 2>/dev/null
 }
 
 # plan_epic_verdicts <plan file>... -> "file \t verdict" (plan_epic_verdict) for each plan with an `epic: new`
@@ -395,13 +397,15 @@ plan_epic_propose() {
 # list (PHASE_LIST_JQ); an `epic: new` plan takes its verdict from one record read (plan_epic_verdicts).
 # Five forks a plan, chunked side by side, was 4.7 s over 655 plans (ar-1737, ar-7871).
 epic_plans() {
-  local d f seen=" " dirs files=() noid=() tmp rc=0
+  # seen is a map, not a string matched by glob: the glob grew with every name, 1.1 s over 3551 plans (ar-8371)
+  local d f dirs files=() noid=() tmp rc=0
+  local -A seen=()
   IFS=: read -ra dirs <<<"$PLAN_DIRS"
   for d in "${dirs[@]}"; do
     [ -d "$d" ] || continue
     while IFS= read -r f; do
-      case "$seen" in *" ${f##*/} "*) continue ;; esac
-      seen+="${f##*/} "
+      [ -z "${seen["${f##*/}"]+x}" ] || continue
+      seen["${f##*/}"]=1
       files+=("$f")
     done < <(grep -rl --include='*.md' '^epic:' "$d" 2>/dev/null | sort)
   done

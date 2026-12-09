@@ -217,7 +217,10 @@ kpi_table() {
 # vitals_json <kpi json> -> the BENCH_VITALS rows in their order, each with the question it answers. A key
 # kpi_json does not carry stays as a row with no value: a dropped row reads as a healthy one.
 vitals_json() {
-  jq -c --arg v "$BENCH_VITALS" "$VITALS_JQ"'. as $k | [vitals($v)[] | {"7d": null, "28d": null, threshold: null, bound: null, status: "-", now: false} + ($k[.kpi] // {}) + .]' <<<"$1"
+  local vit
+  vit=$(bench_store vitals --spec "$BENCH_VITALS") || return 1
+  # bounded: one {question, kpi} per BENCH_VITALS word, a handful of conf names
+  jq -c --argjson vit "$vit" '. as $k | [$vit[] | {"7d": null, "28d": null, threshold: null, bound: null, status: "-", now: false} + ($k[.kpi] // {}) + .]' <<<"$1"
 }
 
 # vitals_table <kpi json> -> the front page: the scorecard's first table and `kpi --vitals`

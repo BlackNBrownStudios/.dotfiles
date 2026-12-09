@@ -544,7 +544,6 @@ SAY_PREFIX='fleet-bench'; . "$BENCH_BIN/../lib/say.sh"   # say
 CAL_ARGS=(--argjson minn "$BENCH_CAL_MIN_N" --argjson lo "$BENCH_CAL_MIN" --argjson hi "$BENCH_CAL_MAX")
 
 # jq helpers shared by every verb. JQ_LIB opens with fmt.sh JQ_EPOCH, the epoch of an ISO time with any offset.
-VITALS_JQ='def vitals($v): [$v | splits("\\s+") | select(test("^[^=]+=[^=]+$")) | split("=") | {question: .[0], kpi: (.[1] | split(",")[])}];'
 JQ_LIB="$JQ_EPOCH"'
 def median: sort | length as $n | if $n == 0 then null
   elif $n % 2 == 1 then .[($n - 1) / 2] else (.[$n / 2 - 1] + .[$n / 2]) / 2 end;
