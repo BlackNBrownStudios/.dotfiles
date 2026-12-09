@@ -192,9 +192,10 @@ fn night_section(out: &mut Vec<Line<'static>>, v: &NightView, p: Palette, w: usi
                         _ => cell("queue a fix", p.dim()),
                     };
                     let what = if a.details.is_empty() {
-                        a.line.clone()
+                        a.line.text().to_string()
                     } else {
-                        format!("{} ({})", a.line, a.details.join("; "))
+                        let all: Vec<&str> = a.details.iter().map(|d| d.text()).collect();
+                        format!("{} ({})", a.line, all.join("; "))
                     };
                     vec![a.name.into(), level, what.into(), fix]
                 })
@@ -865,7 +866,7 @@ mod tests {
         let area = |name, level, line: &str| briefing::Area {
             name,
             level,
-            line: line.into(),
+            line: hub_core::display::Shown::note(line),
             details: vec![],
             link: "#sessions/runners",
         };
@@ -881,7 +882,7 @@ mod tests {
             rows: vec![
                 NightRow {
                     area: briefing::Area {
-                        details: vec!["shepherd failed 02:10".into()],
+                        details: vec![hub_core::display::Shown::note("shepherd failed 02:10")],
                         ..area(
                             "Workers overnight",
                             briefing::Level::Bad,

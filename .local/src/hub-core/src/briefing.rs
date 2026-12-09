@@ -100,8 +100,10 @@ impl Level {
 pub struct Area {
     pub name: &'static str,
     pub level: Level,
-    pub line: String,
-    pub details: Vec<String>,
+    /// One note (`display::Shown`): cut at the role's cap, the uncut words in `full`.
+    pub line: Shown,
+    /// One note per fact; a run-on (a failed item's whole task) is cut as `line` is.
+    pub details: Vec<Shown>,
     /// The hub tab that owns the fact (`layout.rs` ids), with its filter when it has one.
     pub link: &'static str,
 }
@@ -373,6 +375,11 @@ pub fn decisions(rows: &[Need], now: i64) -> Vec<String> {
     lines
 }
 
+/// An area's detail lines, each one note.
+fn notes(lines: impl IntoIterator<Item = String>) -> Vec<Shown> {
+    lines.into_iter().map(|l| Shown::note(&l)).collect()
+}
+
 fn infra(i: &Inputs) -> Area {
     let mut level = Level::Ok;
     let mut parts: Vec<String> = vec![];
@@ -457,8 +464,8 @@ fn infra(i: &Inputs) -> Area {
     Area {
         name: "Infra",
         level,
-        line: parts.join("; "),
-        details,
+        line: Shown::note(&parts.join("; ")),
+        details: notes(details),
         link: "#infra",
     }
 }
@@ -486,7 +493,7 @@ fn sessions(i: &Inputs) -> Area {
         return Area {
             name: "Sessions",
             level: Level::Warn,
-            line: "no fleet state yet".into(),
+            line: Shown::note("no fleet state yet"),
             details: vec![],
             link: "#sessions",
         };
@@ -529,11 +536,12 @@ fn sessions(i: &Inputs) -> Area {
     Area {
         name: "Sessions",
         level,
-        line,
-        details: stuck
-            .iter()
-            .map(|(n, m)| format!("Idle {}: {n}", age(m * 60)))
-            .collect(),
+        line: Shown::note(&line),
+        details: notes(
+            stuck
+                .iter()
+                .map(|(n, m)| format!("Idle {}: {n}", age(m * 60))),
+        ),
         link: "#sessions",
     }
 }
@@ -570,7 +578,7 @@ fn workers(i: &Inputs) -> Area {
         return Area {
             name: "Workers overnight",
             level: Level::Warn,
-            line: "the runner ledger could not be read".into(),
+            line: Shown::note("the runner ledger could not be read"),
             details: vec![],
             link: "#sessions/runners",
         };
@@ -614,18 +622,15 @@ fn workers(i: &Inputs) -> Area {
     Area {
         name: "Workers overnight",
         level,
-        line,
-        details: failed
-            .iter()
-            .map(|j| {
-                format!(
-                    "{} ended {} at {}",
-                    j.name,
-                    j.result,
-                    j.finished.map(clock).unwrap_or_default()
-                )
-            })
-            .collect(),
+        line: Shown::note(&line),
+        details: notes(failed.iter().map(|j| {
+            format!(
+                "{} ended {} at {}",
+                j.name,
+                j.result,
+                j.finished.map(clock).unwrap_or_default()
+            )
+        })),
         link: if failed.is_empty() {
             "#sessions/runners"
         } else {
@@ -673,7 +678,7 @@ fn nightly(i: &Inputs) -> Area {
         .into_iter()
         .flatten()
         .map(|m| {
-            details.push(cap(m["reason"].as_str().unwrap_or(""), AREA_MAX - 4));
+            details.push(m["reason"].as_str().unwrap_or("").to_string());
             format!("{} red", m["repo"].as_str().unwrap_or("?"))
         })
         .collect();
@@ -689,8 +694,8 @@ fn nightly(i: &Inputs) -> Area {
     Area {
         name: "Nightly",
         level,
-        line: parts.join("; "),
-        details,
+        line: Shown::note(&parts.join("; ")),
+        details: notes(details),
         link: "#infra",
     }
 }
@@ -783,8 +788,8 @@ fn delivery(i: &Inputs) -> Area {
     Area {
         name: "Delivery",
         level,
-        line: parts.join("; "),
-        details,
+        line: Shown::note(&parts.join("; ")),
+        details: notes(details),
         link: "#flow",
     }
 }
@@ -838,7 +843,7 @@ fn costs(i: &Inputs) -> Area {
     Area {
         name: "Costs",
         level,
-        line: parts.join(", "),
+        line: Shown::note(&parts.join(", ")),
         details: vec![],
         link: "#costs",
     }
@@ -905,7 +910,7 @@ fn details(i: &Inputs, areas: &[Area]) -> Vec<String> {
             a.details
                 .iter()
                 .take(DETAILS_MAX)
-                .map(|d| format!("- {}", cap(d, AREA_MAX - 2))),
+                .map(|d| format!("- {}", cap(d.full(), AREA_MAX - 2))),
         );
         if a.details.len() > DETAILS_MAX {
             out.push(format!("- and {} more", a.details.len() - DETAILS_MAX));
@@ -1093,7 +1098,7 @@ impl Briefing {
         s += &self.decisions_md();
         s += "\n## Areas\n\n";
         for a in &self.areas {
-            let line = format!("{}: {}, {}", a.name, a.level.word(), a.line);
+            let line = format!("{}: {}, {}", a.name, a.level.word(), a.line.full());
             s += &format!("- {}\n", cap(&line, AREA_MAX - 2));
         }
         if !self.details.is_empty() {
@@ -1154,9 +1159,10 @@ pub struct Night {
 
 /// The task a bad area queues: what it says, its detail and the tab that has the facts.
 pub fn fix_task(a: &Area, since: i64) -> String {
-    let mut s = format!("{} {}.", fix_head(a.name, since), a.line);
+    let mut s = format!("{} {}.", fix_head(a.name, since), a.line.full());
     if !a.details.is_empty() {
-        s += &format!(" Detail: {}.", a.details.join("; "));
+        let all: Vec<&str> = a.details.iter().map(Shown::full).collect();
+        s += &format!(" Detail: {}.", all.join("; "));
     }
     s += &format!(
         " The facts are on the hub's {} tab. Find the cause and fix it; if it is already fixed, close this with the proof.",
@@ -1208,13 +1214,19 @@ pub fn night(i: &Inputs) -> Night {
         since_label: day_clock(i.since),
         rows: rows
             .into_iter()
-            .map(|a| NightRow {
-                fix: (a.level == Level::Bad).then(|| Fix {
+            .map(|mut a| {
+                // The fix task names every detail; the row keeps `DETAILS_MAX` of them.
+                let fix = (a.level == Level::Bad).then(|| Fix {
                     project: FIX_PROJECT,
                     task: fix_task(&a, i.since),
                     queued: queued(a.name),
-                }),
-                area: a,
+                });
+                let more = a.details.len().saturating_sub(DETAILS_MAX);
+                if more > 0 {
+                    a.details.truncate(DETAILS_MAX);
+                    a.details.push(Shown::note(&format!("and {more} more")));
+                }
+                NightRow { fix, area: a }
             })
             .collect(),
         ok_line,
