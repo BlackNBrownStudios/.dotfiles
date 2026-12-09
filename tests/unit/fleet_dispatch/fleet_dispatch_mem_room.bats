@@ -48,6 +48,9 @@ HPV_TOTAL=32536540 HPV_AVAIL=17162760 HPV_PODS=12275390 HPV_BOOKED=14980468
   export DISPATCH_HOST_MEM_MIN_PCT=20
   run mem_room 'mem 10485760 8388608 - - - 2097152'
   assert_output '4 0 50 8.0 GiB available less the 20% floor (2.0), 2.0 kept for the lease singletons: 4.0 GiB, 4 sessions of 1024 MiB'
+  # Settled sessions that read 0 kB (no memory accounting) are no figure: the 1 GiB guess, never a division by 0.
+  run mem_room $'mem 10485760 8388608 - - - 2097152\ns 0 3600'
+  assert_output '4 0 50 8.0 GiB available less the 20% floor (2.0), 2.0 kept for the lease singletons: 4.0 GiB, 4 sessions of 1024 MiB'
   run mem_room ''
   assert_output '0 0 0 reported no memory (fleet-dispatch mem; an older fleet-dispatch there: pull its ~/.dotfiles)'
 }

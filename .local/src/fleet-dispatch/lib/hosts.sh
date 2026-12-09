@@ -236,8 +236,9 @@ host_booking() {
 }
 
 # mem_figure -> the mean kB of the settled sessions (s lines older than WAKE_SETTLE_MIN) in the cmd_mem sections on
-# stdin, or nothing when there are none.
-mem_figure() { awk -v s="$(( WAKE_SETTLE_MIN * 60 ))" '$1 == "s" && $3 >= s { t += $2; n++ } END { if (n) printf "%d\n", t / n }'; }
+# stdin, or nothing when there are none or their mean is under 1 kB (a cgroup with no memory accounting reads 0, and
+# mem_room divides by the figure).
+mem_figure() { awk -v s="$(( WAKE_SETTLE_MIN * 60 ))" '$1 == "s" && $3 >= s { t += $2; n++ } END { if (n && t / n >= 1) printf "%d\n", t / n }'; }
 
 # session_kb [<mem section>] [<fleet kB>] -> the memory, kB, one session is charged: the mean settled session in <mem
 # section> (one machine's cmd_mem), else <fleet kB> (probe_hosts: the mean over every worker it read), else 1 GiB, a
