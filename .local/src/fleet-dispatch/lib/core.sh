@@ -495,10 +495,9 @@ REAP_DIED_NOTE=" ended before it closed the item"
 # item with a row (agent-queue's `row`: its story, or the board row it was promoted from), else
 # nothing. Not a tab: read collapses runs of tabs, so the empty profile of a default-profile row
 # would shift every field after it.
-item_board_row() {
-  jq -r 'select((.row // "") != "") | .row as $r
-    | [(.profile // ""), ($r | split(":")[0]), (.lane // "agent"), ($r | split(":")[1:] | join(":"))] | join("\u001f")' <<<"$1"
-}
+# BOARD_ROW_JQ is its jq for one item with a row, shared with reap_done_rows, which reads many at once.
+BOARD_ROW_JQ='.row as $r | [(.profile // ""), ($r | split(":")[0]), (.lane // "agent"), ($r | split(":")[1:] | join(":"))] | join("\u001f")'
+item_board_row() { jq -r "select((.row // \"\") != \"\") | $BOARD_ROW_JQ" <<<"$1"; }
 
 # next_items -> the queued items a pass may try, in agent-queue's order (red, urgent, sprint, the human's asks, priority, then the class mix and age),
 # one JSON object a line, whatever harness each runs on: start_item routes it to a source with room.

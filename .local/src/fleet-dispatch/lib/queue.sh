@@ -98,11 +98,11 @@ run_queue() {
 # long") and started nothing, with 21 of 26 runnable, which held the queued age p90 at 667m (watch queue-age,
 # ar-4554); a second failed start still ended the pass (ar-6687).
 start_items() {
-  local items="$1" room="$2" n=0 taken=0 why fails=0 gated usage cap fail_run=${DISPATCH_LAUNCH_FAIL_RUN:-3}
+  local items="$1" room="$2" n=0 taken=0 why fails=0 gated usage yielded cap fail_run=${DISPATCH_LAUNCH_FAIL_RUN:-3}
   local -a r_it r_host r_note r_slug r_harness r_floor r_verdict r_acct r_model r_door
   [ -z "${START_FAILED:-}" ] || items=$(jq -c --arg s "$START_FAILED" 'select(.slug as $x | ($s | split(" ") | index($x)) == null)' <<<"$items")
   while [ -n "$items" ] && { [ "$n" -lt "$room" ] || pass_wake_room "$n"; }; do
-    gated='' usage=0 cap=$room
+    gated='' usage=0 yielded='' cap=$room
     # Until a launch has worked this pass, or while launches fail, a round launches no more than the failures
     # DISPATCH_LAUNCH_FAIL_RUN has left: a launch fault every item would hit (tmux down, no disk) fails that
     # many, as the serial loop did, not the whole room at once (ar-4554).
@@ -113,6 +113,7 @@ start_items() {
     [ "${#r_it[@]}" -eq 0 ] || start_round_run || return 1
     [ "$usage" = 0 ] || return 0
     [ -z "$gated" ] || { say "$gated, the pass stops after $n started"; return 0; }
+    [ -z "$yielded" ] || { kick_yield_end; return 0; }
   done
   # No item it tried had a source with room it may run on: held, so BLOCKED, naming what it tried.
   if [ "$n" -eq 0 ] && [ "$taken" -eq 0 ] && [ "${#NO_ROUTE[@]}" -gt 0 ] && [ "${SPRINT_PASS:-0}${TRAINEE_PASS:-0}${BATCH_PASS:-0}${OTHER_PASS:-0}" = 0000 ]; then
@@ -154,13 +155,15 @@ start_units() {
 # fresh start to the load gate (START_PENDING, pending_load), one on the floors (RED_, CHAIN_ and PLAN_PENDING,
 # start_tally), and live on its account or source in claude-acct's room (CLAUDE_ACCT_PENDING), so a round
 # starts no more on an account, a source's max_live or a floor than one start after another did. Sets the
-# caller's gated or usage when the gate or the account read ends the round; rc 1 when a pick ended the pass
+# caller's gated or usage when the gate or the account read ends the round, yielded when a kick stops for a
+# waiting pass (kick_yields); rc 1 when a pick ended the pass
 # (pick_stop said or settled why).
 start_round_pick() {
   local START_PENDING=0 RED_PENDING=0 CHAIN_PENDING=0 PLAN_PENDING=0 rc i
   local -x CLAUDE_ACCT_PENDING=''
   r_it=() r_host=() r_note=() r_slug=() r_harness=() r_floor=() r_verdict=() r_acct=() r_model=() r_door=()
   while [ -n "$items" ] && [ $(( n + START_PENDING )) -lt "$cap" ]; do
+    ! kick_yields || { yielded=1; return 0; }
     if [ $(( n + START_PENDING )) -gt 0 ]; then
       why=$(gate)
       [ -z "$why" ] || { gated=$why; return 0; }
