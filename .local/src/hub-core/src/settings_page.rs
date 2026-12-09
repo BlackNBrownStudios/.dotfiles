@@ -906,7 +906,11 @@ mod tests {
         );
         let capacity = p.groups.iter().find(|g| g.id == "capacity").unwrap();
         assert!(capacity.runners.is_empty(), "only Runners folds");
-        assert_eq!(items(&p).len(), 5, "every key is still an item, and the page reads back");
+        assert_eq!(
+            items(&p).len(),
+            5,
+            "every key is still an item, and the page reads back"
+        );
     }
 
     #[test]
