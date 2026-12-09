@@ -658,6 +658,31 @@ mod tests {
     }
 
     #[test]
+    fn a_routes_op_without_its_settings_or_words_is_a_usage_error() {
+        assert_eq!(run_args(&["watch-key"]), EX_USAGE, "needs a title");
+        assert_eq!(run_args(&["watch-key", "a", "--x", "1"]), EX_USAGE);
+        assert_eq!(
+            run_args(&["watch-row", "w"]),
+            EX_USAGE,
+            "needs the settings"
+        );
+        assert_eq!(
+            run_args(&["triage-owned-closed"]),
+            EX_USAGE,
+            "needs --pairs"
+        );
+        let mut all: Vec<&str> = vec!["watch-row"];
+        for f in ROUTE_FLAGS {
+            all.extend([f, "1"]);
+        }
+        assert_eq!(run_args(&all), EX_USAGE, "watch-row takes one word");
+        all.push("w");
+        assert_eq!(run_args(&all), 0, "a watch with no manifest has no row");
+        all.extend(["--agents", "/d"]);
+        assert_eq!(run_args(&all), EX_USAGE, "watch-row has no --agents");
+    }
+
+    #[test]
     fn a_call_the_op_does_not_know_is_a_usage_error() {
         assert_eq!(run_args(&[]), EX_USAGE);
         assert_eq!(run_args(&["nope"]), EX_USAGE);
@@ -683,27 +708,6 @@ mod tests {
             "needs --now"
         );
         assert_eq!(run_args(&["board-vs"]), EX_USAGE);
-        assert_eq!(run_args(&["watch-key"]), EX_USAGE, "needs a title");
-        assert_eq!(run_args(&["watch-key", "a", "--x", "1"]), EX_USAGE);
-        assert_eq!(
-            run_args(&["watch-row", "w"]),
-            EX_USAGE,
-            "needs the settings"
-        );
-        assert_eq!(
-            run_args(&["triage-owned-closed"]),
-            EX_USAGE,
-            "needs --pairs"
-        );
-        let mut all: Vec<&str> = vec!["watch-row"];
-        for f in ROUTE_FLAGS {
-            all.extend([f, "1"]);
-        }
-        assert_eq!(run_args(&all), EX_USAGE, "watch-row takes one word");
-        all.push("w");
-        assert_eq!(run_args(&all), 0, "a watch with no manifest has no row");
-        all.extend(["--agents", "/d"]);
-        assert_eq!(run_args(&all), EX_USAGE, "watch-row has no --agents");
         assert_eq!(run_args(&["new-scores", "--progress", "/p"]), EX_USAGE);
         assert_eq!(
             run_args(&[
