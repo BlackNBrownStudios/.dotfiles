@@ -192,7 +192,8 @@ pub async fn get(State(s): State<Shared>, Query(q): Query<TasksQuery>) -> ApiRes
 /// registry with its holds, and each stage list's total.
 pub async fn rail(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>> {
     // The flow verdict's lines are drawn under the node each names, so the line reads it with the queue.
-    // Each node's count is its stage list's total (`tasks::counts`), the rows its table lists.
+    // Each node's count but done's is its stage list's total (`tasks::counts`), the rows its
+    // table lists; done's is the items shipped today, the bar's figure.
     let (mut queue, verdict, counts) =
         tokio::join!(s.queue.queue(), crate::queue::verdict(), counts(&s));
     queue.verdict = Some(verdict);
@@ -200,7 +201,8 @@ pub async fn rail(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>>
         let read = hub_core::pipeline::read();
         let stages = hub_core::stage_switch::Stages::read();
         let now = chrono::Utc::now().timestamp();
-        // A stage with no count (`tasks::counts` says why) reads `-`, never another source's.
+        // A stage with no count (`tasks::counts` says why) reads `-`, never another source's;
+        // done always counts from the queue.
         let line = hub_core::flow::Rail::build_counted(
             Some(&queue),
             Some(&read),
@@ -215,20 +217,21 @@ pub async fn rail(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>>
     .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
 
-/// Each stage's count off the list (`tasks::stage_counts`), what the Flow rail draws. With the
-/// board unread, the stages its rows fill (the backlog, done's closed rows) have none, so the rail
-/// says it does not know rather than a short count; the queue's stages still count.
+/// Each stage's count off the list (`tasks::stage_counts`, done aside: its node is the shipped
+/// count), what the Flow rail draws. With the board unread, the backlog its
+/// rows fill has none, so the rail says it does not know rather than a short count; the queue's
+/// stages still count.
 pub(crate) async fn counts(s: &Shared) -> BTreeMap<String, u64> {
     let got = Got::read(s, false).await;
     let r = got.of();
     counted(&rows_of(&r), &r.feed.today, got.feed.is_ok())
 }
 
-/// The stage counts over `rows`, without the ones an unread board leaves short.
+/// The stage counts over `rows`, without the backlog an unread board leaves short.
 fn counted(rows: &[Row], today: &str, board_read: bool) -> BTreeMap<String, u64> {
     let mut n = tasks::stage_counts(rows, today);
     if !board_read {
-        n.retain(|stage, _| !matches!(stage.as_str(), "backlog" | "done"));
+        n.remove("backlog");
     }
     n
 }
@@ -635,15 +638,11 @@ mod tests {
     /// One item in each queue state (r1 running two hours with no session: stuck), an old done
     /// item a link may name, an agent and a human backlog row and an inbox line, served as `asked`.
     fn staged_answer(asked: &str, query: &[(&str, &str)]) -> Value {
-        staged_counted(STAGED_QUEUE, asked, query).0
+        staged_over(STAGED_QUEUE, asked, query)
     }
 
-    /// [`staged_answer`] over the queue `queue`, with the rail's stage counts over the same read.
-    fn staged_counted(
-        queue: &str,
-        asked: &str,
-        query: &[(&str, &str)],
-    ) -> (Value, BTreeMap<String, u64>) {
+    /// [`staged_answer`] over the queue `queue`.
+    fn staged_over(queue: &str, asked: &str, query: &[(&str, &str)]) -> Value {
         let now = at("2026-12-07T12:00:00Z");
         let row = |id: &str, lane: &str| Row {
             project: Some("dotfiles".into()),
@@ -681,12 +680,11 @@ mod tests {
         let q: HashMap<String, String> = (query.iter())
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();
-        let counts = counted(&rows_of(&r), &feed.today, true);
-        (staged(&r, &qrows, asked, &q, now).expect("a stage"), counts)
+        staged(&r, &qrows, asked, &q, now).expect("a stage")
     }
 
     #[test]
-    fn an_unread_board_leaves_the_backlog_and_done_uncounted_and_the_queues_stages_counted() {
+    fn an_unread_board_leaves_the_backlog_uncounted_and_the_queues_stages_counted() {
         let rows = [
             Row {
                 stage: "running".into(),
@@ -704,16 +702,9 @@ mod tests {
             (read.get("running"), read.get("backlog")),
             (Some(&1), Some(&1))
         );
-        assert!(
-            read.contains_key("done"),
-            "the control: a read board counts done"
-        );
         let unread = counted(&rows, "2026-12-07", false);
         assert_eq!(unread.get("running"), Some(&1));
-        assert!(
-            !unread.contains_key("backlog") && !unread.contains_key("done"),
-            "{unread:?}"
-        );
+        assert!(!unread.contains_key("backlog"), "{unread:?}");
     }
 
     fn items(v: &Value) -> Vec<&str> {
@@ -742,9 +733,11 @@ mod tests {
     }
 
     #[test]
-    fn the_done_table_lists_every_close_its_rail_node_counts() {
+    fn the_done_table_lists_every_close_and_its_rail_node_the_shipped_ones() {
         // A landed item, a close with no merge, a retried item with two runs and an old close: the
-        // rail's done count (ar-8225: 96 against a table of 238) is the table's total.
+        // table lists every close today with its total on the `all` tile (ar-8225: 96 against a
+        // table of 238); the rail's done node is the shipped count the bar reads, whatever the
+        // list's count (ar-8396, hub-core flow `a_rail_count_is_its_stage_lists_total_and_done_the_shipped_count`).
         let queue = concat!(
             r#"{"slug":"d1","state":"done","status":"ok","outcome":"landed","project":"dotfiles","finished":"2026-12-07T10:00:00Z","task":"fix(a): landed"}"#,
             "\n",
@@ -756,12 +749,11 @@ mod tests {
             "\n",
             r#"{"slug":"old","state":"done","status":"ok","project":"dotfiles","finished":"2026-12-01T10:00:00Z","task":"fix(a): old"}"#,
         );
-        let (done, counts) = staged_counted(queue, "done", &[]);
+        let done = staged_over(queue, "done", &[]);
         let listed = done["rows"].as_array().unwrap().len() as u64;
         assert_eq!(listed, 4, "d1, d2 and both runs of d3, not old: {done}");
         assert!(!items(&done).contains(&"old"), "{done}");
         assert_eq!(done["all"], listed, "the table's total is its rows");
-        assert_eq!(counts.get("done"), Some(&listed), "the node counts them");
     }
 
     #[test]

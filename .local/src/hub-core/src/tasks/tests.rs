@@ -128,7 +128,7 @@ impl Runner for Fake {
     }
 }
 
-fn w(lane: &str, verb: Verb) -> Write {
+pub(super) fn w(lane: &str, verb: Verb) -> Write {
     Write {
         profile: "bnb".into(),
         project: "demo".into(),

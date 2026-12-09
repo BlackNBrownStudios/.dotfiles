@@ -589,7 +589,8 @@ lease_tenure() {
 # slots or note (ar-7611). Its size and free slots are the pass's headroom (units_max, the holder cap or else the
 # pace target, and slots_free, as fleet-assess run_units reads the holder's size), why is the gate that held the pass
 # (headroom `held`), and when that held nothing, the hold this machine's own pace puts on local starts ('starts here
-# held: <machine_why>', with '; workers take them' while a worker is open, remote_open), boot this machine's btime,
+# held: <machine_why>', with '; workers take them' while a worker is open, remote_open; and when that is empty too and
+# no run unit is free, 'holder cap full: <live> run units of <cap> (DISPATCH_HOLDER_MAX_LIVE)', ar-8387), boot this machine's btime,
 # probed when that why was read (headroom's mtime for its held, which a kick does not rewrite; now for machine_why);
 # each null or empty when unread. Nothing on a machine that does not hold the lease. machine_why is read once per
 # hosts_write, only when headroom held is empty, so an empty machine_why leaves why as it was: headroom held, or empty.
@@ -603,6 +604,18 @@ holder_row() {
   if [ -z "$why" ]; then
     mw=$(machine_why)
     [ -z "$mw" ] || { why="starts here held: $mw$(remote_open && echo '; workers take them')"; at=$EPOCHSECONDS; }
+  fi
+  # Full with nothing held: a worker is open, so the pass's gate named no hold, yet this machine takes no start of its own.
+  if [ -z "$why" ]; then
+    why=$(jq -r 'def n: .live_runs? | if type == "number" then . else null end;
+      if (.slots_free? | type) == "number" and .slots_free <= 0 and (.units_max? | type) == "number" then
+        (if (.max_live? | type) == "number" and .units_max < .max_live then "holder cap full" else "run units full" end) as $lead
+        | (if n == null then "\($lead): the \(.units_max) run units are used"
+           elif n >= .units_max then "\($lead): \(n) run units of \(.units_max)"
+           else "\($lead): \(n) run units and the sessions waiting on the human of \(.units_max)" end)
+          + (if (.max_live? | type) == "number" and .units_max < .max_live then " (DISPATCH_HOLDER_MAX_LIVE)" else "" end)
+      else "" end' <<<"$hr")
+    [ -z "$why" ] || ! remote_open || why+='; workers take them'
   fi
   # bounded: hr is one headroom record, fl one fails count per fleet machine
   jq -cn --arg name "$FLEET_HOST" --argjson hr "$hr" --arg b "$boot" --arg w "$why" --arg at "$at" --arg al "$(host_alerts "$FLEET_HOST")" --argjson fl "$1" '
@@ -631,23 +644,37 @@ hosts_write() {
   rm -f "$HOSTS_SNAP.$$"; say "hosts snapshot: the rows did not build, the last one is left as it was"; return 1
 }
 
-# cmd_hosts [--json] -- who holds the fleet lease (fleet-lease status), then each worker in the
-# roster, as a pass would read it now.
+# cmd_hosts [--json] [--live] -- who holds the fleet lease (fleet-lease status), then each worker in the
+# roster, as a pass would read it now. The workers' rows are the last pass's (HOSTS_SNAP) while it is younger than
+# DISPATCH_KEPT_MIN: a read now probes every worker, 66 s on the lease holder at load 30 (2026-12-08, ar-7988). That
+# kept read has no lease status, holder cap, stuck count (the pass runs no ssh for it) or unplaceable items; --live
+# reads now.
 cmd_hosts() {
-  local rows queue cap
+  local a json='' live='' rows queue cap
+  for a in "$@"; do case $a in --json) json=1 ;; --live) live=1 ;; esac; done
+  if [ -z "$live" ] && rows=$(kept_read "$HOSTS_SNAP" "$DISPATCH_KEPT_MIN" '.[] | select(.holder != true)'); then
+    if [ -n "$json" ]; then [ -z "$rows" ] || printf '%s\n' "$rows"; return 0; fi
+    [ -n "$rows" ] && hosts_text <<<"$rows" || say "no fleet workers in the last pass's snapshot"
+    kept_said "$HOSTS_SNAP" ', with the lease status, stuck starts and the queued items no worker can take'
+    return 0
+  fi
   fleet_roster_fetch
   fleet_hosts >/dev/null
-  [ "${1:-}" = --json ] || fleet-lease status 2>&1
+  [ -n "$json" ] || fleet-lease status 2>&1
   cap=$(holder_cap)
-  [ "${1:-}" = --json ] || [ -z "$cap" ] || ! fleet-lease held >/dev/null 2>&1 ||
+  [ -n "$json" ] || [ -z "$cap" ] || ! fleet-lease held >/dev/null 2>&1 ||
     say "$FLEET_HOST holds the lease and runs at most $cap run units of its own, or the pace target when that is lower (DISPATCH_HOLDER_MAX_LIVE); the rest place on the workers"
   probe_hosts "$(live_runs)"
   queue=$(agent-queue list --json --state active 2>/dev/null)
   rows=$(host_rows "$queue")
-  [ -n "$rows" ] || { [ "${1:-}" = --json ] || say "no fleet workers in $(fleet_inventory || echo the inventory)"; return 0; }
-  if [ "${1:-}" = --json ]; then printf '%s\n' "$rows"
-  else printf '%s\n' "$rows" | jq -r '"\(.name)\t\(.dest)\t\(if .place then "placed" else "not placed" end)\t\(.free // "-")/\(.max_live) free\t\(if .why == "" then "open" else .why end)\(if (.stuck // 0) > 0 then "; \(.stuck) stuck at start (no transcript past the reap grace)" else "" end)\(if .kit != [] then "; has \(.kit | join(", "))" else "" end)\(if .harness_ready != [] then "; runs \(.harness_ready | join(", "))" else "" end)\(if .harness_why != "" then "; cannot run \(.harness_why)" else "" end)\(if (.missing // []) != [] then "; no checkout of \(.missing | join(", "))" else "" end)\(if (.booked_why // "") != "" then "; \(.booked_why), so its room is the whole-machine check" elif (.booked.cpu // 0) > 0 or (.booked.mem_pct // 0) > 0 then "; its k3s pods book \(.booked.cpu) cores and \(.booked.mem_pct)% of its memory" else "" end)"'
-    unplaced <<<"$queue"; fi
+  [ -n "$rows" ] || { [ -n "$json" ] || say "no fleet workers in $(fleet_inventory || echo the inventory)"; return 0; }
+  if [ -n "$json" ]; then printf '%s\n' "$rows"
+  else hosts_text <<<"$rows"; unplaced <<<"$queue"; fi
+}
+
+# hosts_text -> host_rows' JSON lines on stdin as one line a worker
+hosts_text() {
+  jq -r '"\(.name)\t\(.dest)\t\(if .place then "placed" else "not placed" end)\t\(.free // "-")/\(.max_live) free\t\(if .why == "" then "open" else .why end)\(if (.stuck // 0) > 0 then "; \(.stuck) stuck at start (no transcript past the reap grace)" else "" end)\(if .kit != [] then "; has \(.kit | join(", "))" else "" end)\(if .harness_ready != [] then "; runs \(.harness_ready | join(", "))" else "" end)\(if .harness_why != "" then "; cannot run \(.harness_why)" else "" end)\(if (.missing // []) != [] then "; no checkout of \(.missing | join(", "))" else "" end)\(if (.booked_why // "") != "" then "; \(.booked_why), so its room is the whole-machine check" elif (.booked.cpu // 0) > 0 or (.booked.mem_pct // 0) > 0 then "; its k3s pods book \(.booked.cpu) cores and \(.booked.mem_pct)% of its memory" else "" end)"'
 }
 
 # unplaced_lacking <roster json array> <dir> -> the workers listing <dir> that have no checkout of it, when every

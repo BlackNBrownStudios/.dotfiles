@@ -144,21 +144,18 @@ load 'fleet_dispatch_run_trainee'
 @test "trainee floor: a harness's ladder slots are its source's room: refused with the source's why, open with room; no source, refused" {
   trainee_ready
   local conf='{"candidates":[{"harness":"gotrain","model":"glm"}],"max_waiting":5}'
-  src_shut go 'go: its 2 live sessions are all it takes (max_live 2)'
+  src_shut go 'go: its 3 live sessions are all it takes (40 rpm over 13 a run)'
   TRAINEE_CONF=$conf run ladder_open_why gotrain
-  assert_failure; assert_output 'gotrain: go: its 2 live sessions are all it takes (max_live 2)'
+  assert_failure; assert_output 'gotrain: go: its 3 live sessions are all it takes (40 rpm over 13 a run)'
   assert_called 'claude-acct room --source go'
   # Negative control: the same harness once go has room is open.
   rm "$NOTES_FIXTURE/src.go"
   TRAINEE_CONF=$conf run ladder_open_why gotrain
   assert_success
-  # A source with no cap in the sources file takes one trainee item at a time: open with none live, shut at one.
-  echo '{"max_live":null,"live":0}' > "$NOTES_FIXTURE/live.go"
+  # A source with no rpm cap is bounded by its pace and budget alone, no hand-set count (ar-8419): open with items live.
+  echo '{"max_live":null,"live":4}' > "$NOTES_FIXTURE/live.go"
   TRAINEE_CONF=$conf run ladder_open_why gotrain
   assert_success
-  echo '{"max_live":null,"live":1}' > "$NOTES_FIXTURE/live.go"
-  TRAINEE_CONF=$conf run ladder_open_why gotrain
-  assert_failure; assert_output 'gotrain: go: its 1 live item and no cap in the sources file (max_live, or rpm and run_rpm) take its one slot'
   harness_set '.harnesses.gotrain.source = null'
   TRAINEE_CONF=$conf run ladder_open_why gotrain
   assert_failure; assert_output "gotrain has no source in $DISPATCH_HARNESSES"

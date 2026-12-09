@@ -348,12 +348,16 @@ load 'main'
   assert_equal "$(jq -r '[.level, .per_pass, .load_cap / '"$(nproc)"'] | @tsv' <<<"$output")" $'mid\t3\t1.5'
   mkdir -p "$HOME/.agent"; echo MACHINE_MODE=full > "$HOME/.agent/machine-mode.env"
   run env -u DISPATCH_MAX_LOAD -u DISPATCH_PER_PASS "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  # Rounded: 1.65 x 28 cores / 28 reads 1.6500000000000001 in jq.
-  assert_equal "$(jq -r '[.level, .per_pass, (.load_cap / '"$(nproc)"' * 100 | round / 100)] | @tsv' <<<"$output")" $'high\t6\t1.65'
+  # full runs mid, as open does (the human, 2026-12-08: "on high at all times")
+  assert_equal "$(jq -r '[.level, .per_pass, .load_cap / '"$(nproc)"'] | @tsv' <<<"$output")" $'mid\t3\t1.5'
+  echo MACHINE_MODE=reserved > "$HOME/.agent/machine-mode.env"
+  run env -u DISPATCH_MAX_LOAD -u DISPATCH_PER_PASS "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
+  # Rounded: 0.9 x N cores / N can read 0.9000000000000001 in jq.
+  assert_equal "$(jq -r '[.level, .per_pass, (.load_cap / '"$(nproc)"' * 100 | round / 100)] | @tsv' <<<"$output")" $'low\t1\t0.9'
   # The exported DISPATCH_* a child reads stay the conf's.
   export DISPATCH_PER_PASS=3
   source "$REPO_ROOT/.local/bin/fleet-dispatch"
-  assert_equal "$PER_PASS $DISPATCH_PER_PASS" "6 3"
+  assert_equal "$PER_PASS $DISPATCH_PER_PASS" "1 3"
 }
 
 @test "unreadable findings hold nothing: the pass starts" {

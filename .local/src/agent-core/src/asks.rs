@@ -130,7 +130,9 @@ impl Ask {
     }
 }
 
-fn pipe_fields(s: &str) -> Vec<&str> {
+/// The fields of a `|` list, as bash `IFS='|' read -ra` splits it: none for an empty one, a trailing
+/// `|` adds no empty field, and an empty field inside stays (an option's note keeps its place).
+pub fn pipe_fields(s: &str) -> Vec<&str> {
     if s.is_empty() {
         return Vec::new();
     }
@@ -174,15 +176,22 @@ pub fn files(root: &Path, scope: Scope) -> Vec<PathBuf> {
     }
 }
 
-/// The path of ask `id` under `root`, whichever project holds it; None when there is none.
+/// The path of ask `id` under `root`, whichever project holds it; None when there is none. Two
+/// projects holding the id resolve as the shell glob `<root>/*/<id>.md` of `ask_file` did: the
+/// first project directory by name, dot directories skipped.
 pub fn find(root: &Path, id: &str) -> Option<PathBuf> {
     if id.is_empty() || id.contains('/') {
         return None;
     }
-    fs::read_dir(root)
+    let mut dirs: Vec<PathBuf> = fs::read_dir(root)
         .ok()?
         .flatten()
-        .map(|p| p.path().join(format!("{id}.md")))
+        .filter(|e| !e.file_name().as_encoded_bytes().starts_with(b"."))
+        .map(|e| e.path())
+        .collect();
+    dirs.sort();
+    dirs.into_iter()
+        .map(|d| d.join(format!("{id}.md")))
         .find(|p| p.is_file())
 }
 
@@ -229,11 +238,16 @@ pub fn named_options(options: &str, text: &str) -> Vec<String> {
 /// `word` occurs in `hay` as a whole word, as `grep -wF` reads it: at some occurrence the
 /// character on each side is not a letter, digit or underscore.
 pub fn word_in(word: &[char], hay: &[char]) -> bool {
+    word_at(word, hay).is_some()
+}
+
+/// The offset in `hay` of the first whole-word occurrence of `word` ([`word_in`]).
+pub fn word_at(word: &[char], hay: &[char]) -> Option<usize> {
     if word.is_empty() || hay.len() < word.len() {
-        return false;
+        return None;
     }
     let word_char = |c: char| c.is_alphanumeric() || c == '_';
-    (0..=hay.len() - word.len()).any(|i| {
+    (0..=hay.len() - word.len()).find(|&i| {
         hay[i..i + word.len()] == *word
             && (i == 0 || !word_char(hay[i - 1]))
             && hay.get(i + word.len()).is_none_or(|c| !word_char(*c))
@@ -445,6 +459,14 @@ mod tests {
         assert!(!w("go", "go_on"));
         assert!(!w("go", "goal 2go"));
         assert!(!w("", "anything"));
+        let at = |w: &str, h: &str| {
+            word_at(
+                &w.chars().collect::<Vec<_>>(),
+                &h.chars().collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(at("go", "ago, then go"), Some(10));
+        assert_eq!(at("go", "ago"), None);
     }
 
     #[test]
@@ -510,6 +532,20 @@ mod tests {
         assert_eq!(all, [root.join("demo/P1.md"), root.join("other/O1.md")]);
         assert_eq!(one, [root.join("demo/P1.md")]);
         assert_eq!(got, (Some(root.join("other/O1.md")), None, None, None));
+    }
+
+    #[test]
+    fn find_takes_the_first_project_by_name_and_skips_dot_dirs() {
+        let root = std::env::temp_dir().join(format!("agent-core-ask-find-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        for d in ["b", "a", ".hidden"] {
+            fs::create_dir_all(root.join(d)).unwrap();
+            fs::write(root.join(d).join("X1.md"), d).unwrap();
+        }
+        fs::write(root.join(".hidden").join("H1.md"), "h").unwrap();
+        let got = (find(&root, "X1"), find(&root, "H1"));
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(got, (Some(root.join("a/X1.md")), None));
     }
 
     #[test]
