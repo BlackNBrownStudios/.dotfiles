@@ -47,7 +47,7 @@ jobs:
       cancel-in-progress: true
     if: github.event.pull_request
     # A caller names its runner; this repo's own run takes the home pool, as tests.yml's &pool does
-    # (a fork PR alone goes hosted), so the guard never waits on GitHub's runners.
+    # (a fork PR alone goes hosted; only tests.yml's fast shards fill hosted first).
     runs-on: ${{ fromJSON(inputs.runs-on && ((startsWith(inputs.runs-on, '[') || startsWith(inputs.runs-on, '"')) && inputs.runs-on || toJSON(inputs.runs-on)) || (github.event.pull_request.head.repo.full_name == github.repository && vars.LINUX_RUNNER_LIGHT || '"ubuntu-24.04"')) }}
     timeout-minutes: 5
     steps:
@@ -67,9 +67,10 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: ${{ inputs.overlay && '/*' || '/.github/' }}
       # The checker from dotfiles main, never the PR's copy.
+      # The public dotfiles repo: kblack0610-lab/.dotfiles on GitHub; its Forgejo mirror, where the private overlay calls this workflow, keeps the old name.
       - uses: actions/checkout@v4
         with:
-          repository: Kblack0610/.dotfiles
+          repository: ${{ github.server_url == 'https://github.com' && 'kblack0610-lab/.dotfiles' || 'Kblack0610/.dotfiles' }}
           ref: main
           path: guard
           persist-credentials: false
