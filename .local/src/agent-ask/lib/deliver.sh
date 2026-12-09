@@ -71,7 +71,7 @@ released_by() {
 # An ask with options tags `ask:<id>=<every option>`: agent-queue refuses a bare `ask:<id>` on one,
 # so every such answer left its item waiting (ar-6520, ask KchbZD).
 requeue_waiting() {
-  local f="$1" id task sids items others o slug tags want isids s opts
+  local f="$1" id task sids items others o slug tags want isids s opts row rc
   id="$(field "$f" id)" task="$(field "$f" task)" opts="$(field "$f" options)"
   sids=" $(ask_sessions "$f" | tr '\n' ' ')"
   items="$($AGENT_ASK_QUEUE_CMD list --json --state waiting 2>/dev/null)" || return 0
@@ -85,7 +85,10 @@ requeue_waiting() {
     [ -n "$slug" ] || continue
     [[ "$others" != *" $slug "* ]] || continue
     for s in $isids; do
-      [[ "$others" != *" $s "* ]] && [ -z "$(live_row "$s")" ] || continue 2
+      [[ "$others" != *" $s "* ]] || continue 2
+      # A session the panel could not show (status 2) is not known gone: its item stays waiting.
+      rc=0; row="$(live_row "$s")" || rc=$?
+      [ "$rc" -eq 0 ] && [ -z "$row" ] || continue 2
     done
     want="$tags"
     case " $tags " in *" ask:$id "* | *" ask:$id="*) ;; *) want="${tags:+$tags }ask:$id${opts:+=${opts//|/+}}" ;; esac
@@ -284,11 +287,12 @@ cmd_target() {
   local reopen=0
   [ "${1:-}" = --reopen ] && { reopen=1; shift; }
   local id="${1:-}"; [ -n "$id" ] || { echo "usage: agent-ask target [--reopen] <id>" >&2; return 2; }
-  local f sid row; f="$(ask_file "$id")"
+  local f sid row rc=0; f="$(ask_file "$id")"
   [ -n "$f" ] || { echo "agent-ask: no ask '$id'" >&2; return 1; }
   sid="$(field "$f" claude_session)"
   [ -n "$sid" ] || { echo "no session is waiting on this ask; answer it here" >&2; return 1; }
-  row="$(live_row "$sid")"
+  row="$(live_row "$sid")" || rc=$?
+  [ "$rc" -ne 2 ] || { echo "agent-panel could not be read, so session $sid is unseen, not ended; try again" >&2; return 1; }
   if [ -z "$row" ]; then
     session_resumable "$sid" || { echo "no Claude conversation $sid to reopen; answer it here" >&2; return 1; }
     [ "$reopen" = 1 ] || { echo "session ended; target --reopen starts it again (claude --resume $sid)" >&2; return 1; }
@@ -433,11 +437,13 @@ cmd_reopen() {
   done < <(queue_holders "$id" | cut -f1)
   # Each session that closed over it (one, unless a shared blocker attached others); a failed
   # reopen files one row naming every conversation left to resume.
-  local failed=() item rc
+  local failed=() item rc row
   while IFS= read -r sid; do
     [ -n "$sid" ] || continue
     [[ "$covered" != *" $sid "* ]] || { echo "$id: session $sid's queue item holds it; the queue restarts that" >&2; continue; }
-    [ -z "$(live_row "$sid")" ] || { echo "$id: session $sid is live; the answer went to it" >&2; continue; }
+    rc=0; row="$(live_row "$sid")" || rc=$?
+    [ "$rc" -ne 2 ] || { echo "$id: session $sid is unseen (agent-panel list failed), so not reopened as a second copy: agent-ask reopen $id when the panel reads" >&2; continue; }
+    [ -z "$row" ] || { echo "$id: session $sid is live; the answer went to it" >&2; continue; }
     session_resumable "$sid" || { failed+=("$sid"); continue; }
     # A process still holding it outside tmux cannot be reopened, and an item queued for it would start a second worker.
     session_alive "$sid" && { echo "$id: session $sid still runs outside tmux; nothing to go to" >&2; failed+=("$sid"); continue; }

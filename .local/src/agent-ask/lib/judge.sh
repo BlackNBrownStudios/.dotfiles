@@ -359,8 +359,12 @@ reroute_action() {
   [ "$(field "$f" kind)" = question ] && [ -z "$(field "$f" audit_of)" ] || return 1
   case "$(field "$f" judge_type)" in human_physical_action | credential_or_account) ;; *) return 1 ;; esac
   # A live asker may be waiting on this ask (post --wait), and a sweep cannot hand it the hold name.
-  local sid
-  while IFS= read -r sid; do [ -z "$(live_row "$sid")" ] || return 1; done < <(ask_sessions "$f")
+  # An asker the panel could not show (live_row status 2) may be live too, so it stays until a read works.
+  local sid row rc
+  while IFS= read -r sid; do
+    rc=0; row="$(live_row "$sid")" || rc=$?
+    [ "$rc" -eq 0 ] && [ -z "$row" ] || return 1
+  done < <(ask_sessions "$f")
   load_queue_asks
   [ -n "${QUEUE_READ:-}" ] && ! queue_waits "$(field "$f" id)" || return 1
   action_routable "$f" || return 1

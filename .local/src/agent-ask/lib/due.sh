@@ -225,7 +225,7 @@ settle_released() {
 # drops the arm: the human keeps the ask, and only a hand-run sweep arms it again. A session in a
 # dialog stays armed for the next pass, because deliver_to_session would drop the answer unseen.
 cmd_assume_due() {
-  local f ans due now floor; now="$(date +%s)"
+  local f ans due now floor row rc; now="$(date +%s)"
   load_queue_asks
   while IFS= read -r f; do check_settle "$f" || true
   done < <(ask_files --all | xargs -r -d '\n' grep -l '^check: .' 2>/dev/null |
@@ -245,7 +245,10 @@ cmd_assume_due() {
       echo "agent-ask: ${ASK[id]} not assumed: it could take $floor off the queue, work the human asked for, so it stays with the human" >&2
       continue
     fi
-    in_dialog "$(live_row "${ASK[claude_session]:-}")" && continue
+    # A session the panel could not show may sit in a dialog: the assumption waits for a read that works.
+    rc=0; row="$(live_row "${ASK[claude_session]:-}")" || rc=$?
+    [ "$rc" -ne 2 ] || continue
+    in_dialog "$row" && continue
     cmd_answer --by judge "${ASK[id]}" "$ans"
   done < <(ask_files --all | xargs -r -d '\n' grep -l '^assume_at: .' 2>/dev/null |
     ask_open_files)

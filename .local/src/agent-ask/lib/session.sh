@@ -28,13 +28,20 @@ session_branch() {
 # machine's panel first, then each fleet worker's (fleet_panel_row), whose row carries `host`: a
 # session placed on a worker is live there, so its answer is typed in there and it is never
 # reopened here as a second copy.
+# Status 2, with nothing printed: this machine's panel could not be read (`agent-panel list` failed
+# or printed no JSON) and no row was found, so the session is unseen, not gone. A caller that acts on
+# "gone" (a reroute, a reopen, a requeue) skips on 2 and tries again on its next pass.
 live_row() {
   [ -n "${1:-}" ] || return 0
-  local row=''
-  command -v agent-panel >/dev/null 2>&1 &&
-    row="$(agent-panel list --json 2>/dev/null | jq -cn --arg s "$1" '[inputs | select(.session_id == $s)] | .[:1][]')"
+  local row='' out unread=0
+  if command -v agent-panel >/dev/null 2>&1; then
+    out="$(agent-panel list --json 2>/dev/null)" || unread=1
+    row="$(jq -cn --arg s "$1" '[inputs | select(.session_id == $s)] | .[:1][]' <<< "$out" 2>/dev/null)" || unread=1
+  fi
   [ -z "$row" ] || { printf '%s\n' "$row"; return 0; }
-  fleet_panel_row "$1"
+  row="$(fleet_panel_row "$1")"
+  [ -z "$row" ] || { printf '%s\n' "$row"; return 0; }
+  [ "$unread" = 0 ] || return 2
 }
 
 # in_dialog <live row>: the session sits in a permission/question dialog, where a paste would

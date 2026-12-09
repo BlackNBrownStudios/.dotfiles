@@ -567,6 +567,35 @@ relay_fixture() { # <kind> <text> <shown>
   [ -s "$FLEET_DISPATCH_DIR/.wake" ] || fail "the requeue wrote no dispatch wake"
 }
 
+# ar-8356: live_row read a failed `agent-panel list` as a dead session, so an item whose worker was only unseen went back to the queue.
+@test "answer: a waiting item whose session the panel could not show stays waiting; one it showed gone goes back" {
+  sandbox_runner_on ask-resume
+  export FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
+  export AGENT_ASK_QUEUE_CMD="$REPO_ROOT/.local/bin/agent-queue"
+  local AQ="$AGENT_ASK_QUEUE_CMD" unseen gone
+  printf '#!/usr/bin/env bash\n[ "${1:-}" != caller ] || exec bash "%s/tests/helpers/stubs/agent-panel" "$@"\n[ "${1:-}" = list ] && [ -f "$NOTES_FIXTURE/unread" ] && exit 3\nexit 0\n' "$REPO_ROOT" >"$SANDBOX/bin/agent-panel"
+  chmod +x "$SANDBOX/bin/agent-panel"
+  unseen="$(CLAUDE_CODE_SESSION_ID=sid-8 post demo 'ship it?')"
+  gone="$(CLAUDE_CODE_SESSION_ID=sid-9 post demo 'and the docs?')"
+  local slug sid
+  for slug in unseen-item:sid-1:"$unseen" gone-item:sid-2:"$gone"; do
+    IFS=: read -r name sid ask <<<"$slug"
+    "$AQ" add --project demo --slug "$name" "work $name" >/dev/null
+    "$AQ" claim "$name" --sid "$sid" >/dev/null
+    "$AQ" move "$name" running >/dev/null; "$AQ" move "$name" waiting >/dev/null
+    "$AQ" set "$name" ask="$ask" >/dev/null
+  done
+  : >"$NOTES_FIXTURE/unread"
+  "$AGENT_ASK" answer "$unseen" go 2>/dev/null
+  "$AGENT_ASK" deliver --all 2>/dev/null
+  assert_equal "$("$AQ" show unseen-item --json | jq -r .state)" waiting
+  # Positive control: with a panel that reads, the item whose session is gone goes back.
+  rm "$NOTES_FIXTURE/unread"
+  "$AGENT_ASK" answer "$gone" go 2>/dev/null
+  "$AGENT_ASK" deliver --all 2>/dev/null
+  assert_equal "$("$AQ" show gone-item --json | jq -r .state)" queued
+}
+
 @test "decision: the human's answer with its meaning, and nothing before that or from the judge" {
   local id
   id="$("$AGENT_ASK" post --project demo --options 'a=take it|b=leave it' 'which one?')"
