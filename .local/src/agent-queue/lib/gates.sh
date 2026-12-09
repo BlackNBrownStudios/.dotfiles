@@ -82,8 +82,6 @@ stack_pr() {
 # after hc-955's PR in .dotfiles). The project is the item's, or the add under way's (AQ_ADD_PROJECT); a
 # board-row gate (cmd_gate after/<row>) knows none, and the item it promotes is held by this check. Unresolved
 # on either side counts as the same: the old behaviour.
-# hold_for skips it for a validate item: its author closes only when it lands that PR, so a hold never releases,
-# and fleet-dispatch's stack_base cuts its worktree in the PR's repo instead (ar-2940: validate-ask-du3ev0).
 stack_same_checkout() {
   local repo proj pdir odir
   [[ "$1" =~ ^[^/]+/([^/#]+)#[0-9]+$ ]] && [ -n "${2-}" ] || return 0
@@ -94,9 +92,9 @@ stack_same_checkout() {
 }
 
 # stack_dependent [<item file>] -- the item waiting may stack on its after: item's open PR (hold_for,
-# cmd_gate): a plan phase, which builds on its dependency's code (ar-3852), or a `validate` item, which
-# reviews its author's open PR before it lands (fleet-dispatch validate, ar-1689). An item file: its
-# `plan:` line, its `validate` tag, else its brief (plan_phase_task: a phase promoted from its row). No
+# cmd_gate): a plan phase, which builds on its dependency's code (ar-3852). A `validate` item never does:
+# it stacks only on the PR it reviews (review_stack). An item file: its
+# `plan:` line, else its brief (plan_phase_task: a phase promoted from its row). No
 # file: the add under way (AQ_ADD_STACKS, which add_admit sets). Any other after: means "once it lands"
 # and holds until that item closed ok. Why: 2026-11-21 a hand `add --after ucp-2567`, running with open
 # PR #3076, started its dependent at once on #3076's head, three hours before #3076 merged (ar-4537).
@@ -104,23 +102,24 @@ stack_same_checkout() {
 # mighty-dawn P7 (ar-7757) started on #4799's head and had nothing live to measure (ar-8044).
 stack_dependent() {
   if [ -n "${1-}" ]; then
-    { [ "$(fm_get "$1" type)" != check ] && plan_phase_item "$1"; } || [[ " $(fm_get "$1" tags) " == *" validate "* ]]
+    [ "$(fm_get "$1" type)" != check ] && plan_phase_item "$1"
   else [ -n "${AQ_ADD_STACKS-}" ]; fi
 }
 
 # add_stacks <text> <tags> <type> -- prints 1 when the add under way may stack on its after: item's open PR
-# (stack_dependent's no-file case): a validate item, or a --plan phase (AQ_ITEM_PLAN) or phase brief whose
-# row type is no check.
+# (stack_dependent's no-file case): a --plan phase (AQ_ITEM_PLAN) or phase brief whose row type is no check.
 add_stacks() {
-  if [[ " $2 " == *" validate "* ]] || { [ "$3" != check ] && { [ -n "${AQ_ITEM_PLAN:-}" ] || plan_phase_task "$1"; }; }; then echo 1; fi
+  if [ "$3" != check ] && { [ -n "${AQ_ITEM_PLAN:-}" ] || plan_phase_task "$1"; }; then echo 1; fi
 }
 
 # review_stack <item file> <tags> <after> -> sets HOLD_STACK to "<author>=<PR>" when the item is a validate item whose review_pr:
 # (cmd_validate's add --pr) is open and whose one after: slug, its author, is live or closed ok; else leaves it.
 # It sets rather than prints: hold_for asks it of every item a listing holds, and a fork each cost 1-2 ms (ar-7868).
-# hold_for stacks it there, not on the author's own PRs (stack_pr), which miss it once the author closed on
-# another PR, or name another repo's open PR first. Why: validate-ar-7557-ff81bbf1, on unity-core-playground#3750
-# after ar-7557 closed on home-config#2045, was cut in dotfiles, its project's repo (ar-7583).
+# hold_for stacks it there and never on the author's own PRs (stack_pr), which miss it once the author closed on
+# another PR, or name another repo's open PR first; with that PR unread or no longer open it waits on its author.
+# Why: validate-ar-7557-ff81bbf1, on unity-core-playground#3750 after ar-7557 closed on home-config#2045, was cut
+# in dotfiles, its project's repo (ar-7583); a fallback to stack_pr left by that fix cut 14 reviews of .dotfiles
+# and .dotfiles-private PRs in the other repo, and two of those trees became 160 MB archive bundles (2026-12-08).
 review_stack() {
   local ref MEMO_V AST
   local -a a
@@ -137,7 +136,7 @@ review_stack() {
 # hold_for <after> <tags> [<file>] [<item file>] -> sets HOLD to hold_reason's answer for these
 # header values, HOLD_DEAD to 1 when that hold can never release (cmd_gate reads it), and
 # HOLD_STACK to "<slug>=<PR>" for each after: slug that is live with an open PR, when the item waiting
-# is a plan phase or validate item (stacked: no hold, stack_dependent). <file> is that item, which also names the human's
+# is a plan phase (stacked: no hold, stack_dependent); a validate item stacks only by review_stack. <file> is that item, which also names the human's
 # work in a dead hold; <item file> names it for the stack check alone.
 # gate: aq-hold-for
 hold_for() {
@@ -153,7 +152,7 @@ hold_for() {
       ok) ;;
       "") stack_pr "$s"
         [ -z "$STK" ] || stack_dependent "$dep" || STK=""
-        [ -z "$STK" ] || [[ " $tags " == *" validate "* ]] || stack_same_checkout "$STK" "$([ -z "$dep" ] && echo "${AQ_ADD_PROJECT-}" || fm_get "$dep" project)" || STK=""
+        [ -z "$STK" ] || stack_same_checkout "$STK" "$([ -z "$dep" ] && echo "${AQ_ADD_PROJECT-}" || fm_get "$dep" project)" || STK=""
         if [ -n "$STK" ]; then HOLD_STACK="$HOLD_STACK${HOLD_STACK:+ }$s=$STK"; else live="$live${live:+ }$s"; fi ;;
       # Any other close releases only if that slug is queued again and closes ok: say so, so the
       # list and the hub show a dead hold apart from a live one.

@@ -780,6 +780,30 @@ archived_bundle() { # <branch> -> archives repo-agent-1 holding one local commit
   assert_output 'landed'
 }
 
+@test "bundle-state reads a detached bundle landed when any repo's merged PR has its head, and unlanded before" {
+  # 2026-12-08: two detached review trees archived as `unlanded 5186 commits detached`, never prunable.
+  make_repo
+  export WT_ARCHIVE_DIR="$SANDBOX/archive"
+  printf '{"paths":{"%s":"repo"}}\n' "$MAIN" > "$WT_PROJECT_MAP"
+  local wt="$WT_ROOT/repo-agent-1"
+  git -C "$MAIN" worktree add --quiet --detach "$wt" origin/main
+  printf 'work\n' > "$wt/file.txt"
+  git -C "$wt" commit --quiet -am work
+  HEAD_OID=$(git -C "$wt" rev-parse HEAD)
+  run cmd_archive "$wt"
+  assert_success
+  BUNDLE=$(ls "$SANDBOX"/archive/repo/repo-agent-1@*.bundle)
+  # NEGATIVE CONTROL: a merged PR at another head does not land it
+  ss_answer prs.all.out '[{"number":9,"repo":"me/other","state":"MERGED","head_sha":"0000000000000000000000000000000000000000"}]'
+  run cmd_bundle_state "$BUNDLE"
+  assert_failure 1
+  assert_output $'unlanded\t1 commits\tdetached'
+  ss_answer prs.all.out "$(printf '[{"number":9,"repo":"me/other","state":"MERGED","head_sha":"%s"}]' "$HEAD_OID")"
+  run cmd_bundle_state "$BUNDLE"
+  assert_success
+  assert_output 'landed'
+}
+
 @test "bundle-state keeps a bundle holding uncommitted work even when its HEAD has landed, and reads a file that is no archive as unknown" {
   make_repo
   export WT_ARCHIVE_DIR="$SANDBOX/archive"
