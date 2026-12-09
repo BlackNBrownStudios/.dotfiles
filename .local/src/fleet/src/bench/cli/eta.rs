@@ -145,21 +145,25 @@ mod tests {
         write(&e, "{}");
         write(&n, "");
         let (ep, np) = (e.to_str().unwrap(), n.to_str().unwrap());
-        let mut f = vec![
-            "forecast",
-            "--now",
-            "100",
-            "--win",
-            "24",
-            "--names",
-            ep,
+        let mut f = forecast_args(ep, np, "02");
+        assert_eq!(run_args(&f), 0);
+        f.splice(9..10, ["--items", np]);
+        assert_eq!(run_args(&f), 0, "no queued items");
+    }
+
+    /// A forecast op line over the empty files `ep` (`{}`) and `np`, with no items.
+    fn forecast_args<'a>(ep: &'a str, np: &'a str, slots: &'a str) -> Vec<&'a str> {
+        let mut f = vec!["forecast", "--now", "100", "--win", "24", "--names", ep];
+        f.extend([
             "--queue",
             np,
             "--no-items",
             "--iphases",
             ep,
             "--slots",
-            "02",
+            slots,
+        ]);
+        f.extend([
             "--flow",
             ep,
             "--default-min",
@@ -168,20 +172,25 @@ mod tests {
             "2",
             "--map",
             ep,
-            "--live",
-            np,
-            "--pace",
-            np,
-            "--scores",
-            np,
-        ];
-        f.extend(cal);
-        assert_eq!(run_args(&f), 0);
-        f.splice(9..10, ["--items", np]);
-        assert_eq!(run_args(&f), 0, "no queued items");
-        f[14] = "";
-        assert_eq!(run_args(&f), 0, "no slots known reads as one slot");
-        f[14] = "x";
-        assert_eq!(run_args(&f), 1, "the items block needs a number of slots");
+        ]);
+        f.extend(["--live", np, "--pace", np, "--scores", np]);
+        f.extend(["--cal-min-n", "1", "--cal-lo", "0.5", "--cal-hi", "3"]);
+        f
+    }
+
+    #[test]
+    fn the_items_block_reads_its_slots() {
+        let sc = Scratch::new("cli-forecast-slots");
+        let (e, n) = (sc.0.join("e"), sc.0.join("n"));
+        write(&e, "{}");
+        write(&n, "");
+        let (ep, np) = (e.to_str().unwrap(), n.to_str().unwrap());
+        let items = |slots| {
+            let mut f = forecast_args(ep, np, slots);
+            f.splice(9..10, ["--items", np]);
+            run_args(&f)
+        };
+        assert_eq!(items(""), 0, "no slots known reads as one slot");
+        assert_eq!(items("x"), 1, "the items block needs a number of slots");
     }
 }
