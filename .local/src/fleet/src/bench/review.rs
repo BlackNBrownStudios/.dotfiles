@@ -2,7 +2,9 @@
 //! over what review.sh's reads gather (gh, Forgejo, the PR store, the run ledger, git). `merged`
 //! picks the PRs a review counts, `keep_newest` keeps one pr-ci.jsonl row per PR, `row` builds a
 //! PR's row, `sections` and `sections_table` cost the sections, `prs` classes the open PRs and
-//! idle branches. Each prints what the jq it replaced printed, byte for byte.
+//! idle branches. Each prints what the jq it replaced printed, byte for byte, except that
+//! `keep_newest` keeps each line as written where `jq -c` re-wrote it: the same bytes for a line
+//! `jq -c` or this crate wrote, the only kind pr-ci.jsonl holds.
 
 use crate::clock;
 use crate::json::{self, Value};
@@ -588,19 +590,23 @@ pub struct PrsIn {
 }
 
 /// The queue item that owns each PR ref (its `pr:` or `open_pr:`), the one furthest along:
-/// running, queued, waiting, then any other; the first of equals.
-fn owners(items: &[Value]) -> HashMap<String, (u8, Value)> {
+/// running, queued, waiting, then any other; the first of equals. An item with a ref whose state
+/// is no string fails, as jq fails to index `{running: 0, ...}` with it.
+fn owners(items: &[Value]) -> Result<HashMap<String, (u8, Value)>, String> {
     let mut own: HashMap<String, (u8, Value)> = HashMap::new();
     let empty = Value::Str(String::new());
     for i in items
         .iter()
         .filter(|i| i.at("pr").truthy() || i.at("open_pr").truthy())
     {
-        let rank = match i.at("state").as_str() {
-            Some("running") => 0,
-            Some("queued") => 1,
-            Some("waiting") => 2,
-            _ => 3,
+        let rank = match i.at("state") {
+            Value::Str(s) => Ok(match s.as_str() {
+                "running" => 0,
+                "queued" => 1,
+                "waiting" => 2,
+                _ => 3,
+            }),
+            v => Err(format!("an item's state is no string: {}", v.to_json())),
         };
         let who = obj(vec![
             ("slug", i.at("slug").clone()),
@@ -609,13 +615,14 @@ fn owners(items: &[Value]) -> HashMap<String, (u8, Value)> {
         for f in ["pr", "open_pr"] {
             let refs = i.or(f, &empty).text();
             for r in refs.split([' ', ',']).filter(|r| !r.is_empty()) {
+                let rank = rank.clone()?;
                 if own.get(r).is_none_or(|(k, _)| rank < *k) {
                     own.insert(r.to_owned(), (rank, who.clone()));
                 }
             }
         }
     }
-    own
+    Ok(own)
 }
 
 fn idle_h(t: i64, at: &Value) -> Result<Value, String> {
@@ -650,8 +657,9 @@ fn class_pr(
         || !worked
             && (matches!(checks, Some("FAILURE" | "ERROR"))
                 || p.at("mergeable").as_str() == Some("CONFLICTING"));
-    let window = number(b.at("window_d"))? * 86_400.0;
-    let old = p.at("draft").truthy() || (t - epoch(p.at("created"))?) as f64 > window;
+    // `.draft or ...`: a draft reads neither its created time nor the window, as jq's `or` skips them
+    let old = p.at("draft").truthy()
+        || (t - epoch(p.at("created"))?) as f64 > number(b.at("window_d"))? * 86_400.0;
     let past = |k: &str| json::cmp(p.at("idle_h"), b.at(k)) != Ordering::Less;
     let class = if repo_name(pr)?.is_some_and(|r| off.iter().any(|o| o == r)) {
         "off"
@@ -680,7 +688,7 @@ pub fn prs(t: i64, r: &PrsIn) -> Result<Value, String> {
         ("blocked_h", r.lim.or("pr_blocked_h_max", &n(4.0)).clone()),
         ("window_d", r.lim.or("pr_window_d", &n(30.0)).clone()),
     ]);
-    let own = owners(&r.items);
+    let own = owners(&r.items)?;
     let prs = r
         .prs
         .iter()
@@ -876,6 +884,26 @@ mod tests {
         );
         assert_eq!(pr_repos(&r.prs).unwrap(), ["a", "off"]);
         assert_eq!(pr_repos(&vals(r##"{"ref":"#1"}"##)).unwrap(), ["null"]);
+        // jq fails to index the ranks with a missing state, but only for an item with a ref
+        assert!(owners(&vals(r#"{"slug":"i","pr":"o/a#2"}"#)).is_err());
+        assert!(owners(&vals(r#"{"slug":"i","pr":"","state":null}"#))
+            .unwrap()
+            .is_empty());
+        // a draft never reads the window, so a window that is no number still classes it aged
+        let draft = PrsIn {
+            prs: vals(
+                r#"{"ref":"o/a#2","draft":true,"created":"x","updated":"2026-12-07T00:00:00Z"}"#,
+            ),
+            items: Vec::new(),
+            branches: Vec::new(),
+            lim: one(r#"{"pr_window_d":"x"}"#),
+            off: Vec::new(),
+        };
+        let j = prs(1_796_688_000, &draft).unwrap();
+        let Value::Arr(ps) = j.at("prs") else {
+            panic!("prs is no array")
+        };
+        assert_eq!(ps[0].at("class").as_str(), Some("aged"));
         assert!(pr_repos(&vals(r#"{"ref":""}"#)).is_err());
         let lim = one(r#"{"pr_idle_h_max":72,"pr_window_d":null}"#);
         let r = PrsIn { lim, ..r };
