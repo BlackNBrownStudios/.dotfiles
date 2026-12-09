@@ -281,7 +281,7 @@ pub const PRESET_STAGES: [&str; 7] = [
 ];
 
 /// The query a stage's list is: Flow's table for that state reads `/api/tasks/<stage>`, the rail
-/// counts it ([`stage_counts`]), and the same words typed on the Tasks tab list the same rows.
+/// counts it ([`stage_counts`], done aside), and the same words typed on the Tasks tab list the same rows.
 /// The backlog is the agent board's (dispatch's candidates); done is what closed on `today`, the
 /// feed's local day. None for an id that is no stage.
 pub fn preset(stage: &str, today: &str) -> Option<String> {
@@ -295,12 +295,14 @@ pub fn preset(stage: &str, today: &str) -> Option<String> {
     })
 }
 
-/// Each stage's count, its [`preset`]'s rows on the list's first chip: the rail's numbers, so
-/// a count and the list it opens never disagree.
+/// Each stage's count but done's, its [`preset`]'s rows on the list's first chip: the rail's
+/// numbers, so a count and the list it opens never disagree. Done's node is the items shipped
+/// today (`flow::Ctx::sourced`), while its list holds every close, so it has none here (ar-8396).
 pub fn stage_counts(rows: &[Row], today: &str) -> std::collections::BTreeMap<String, u64> {
     use crate::table::View;
     PRESET_STAGES
         .iter()
+        .filter(|s| **s != "done")
         .filter_map(|s| {
             let q = preset(s, today)?;
             let n = View::new::<Row>(&q, "", "", "").apply(rows).len();
@@ -480,6 +482,68 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].stage, "backlog");
         assert_eq!(rows[0].item, None);
+    }
+
+    /// nc-160, read back: the item's `row:` (what `agent-queue link` writes) draws it on its task,
+    /// and a human row moved to the agent board (`notes ptask lane agent`) is in the AI backlog.
+    #[test]
+    fn an_item_wired_to_its_task_and_a_task_sent_to_the_ai_lane_read_back() {
+        let human = Row {
+            lane: "human".into(),
+            ..board("hm-1", "open")
+        };
+        let backlog = |rows: &[Row]| -> Vec<String> {
+            let q = preset("backlog", "2026-12-07").unwrap();
+            View::new::<Row>(&q, "", "", "")
+                .apply(rows)
+                .iter()
+                .map(|r| r.key())
+                .collect()
+        };
+        let solo = item("solo", State::Running, None);
+        let before = run(
+            &feed(vec![human.clone(), board("ar-2", "open")], vec![]),
+            std::slice::from_ref(&solo),
+            &[],
+            &[],
+        );
+        assert_eq!(
+            stage(&before, "solo").stage,
+            "running",
+            "no row: its own task"
+        );
+        assert_eq!(stage(&before, "ar-2").item, None);
+        assert_eq!(backlog(&before), ["ar-2"], "a human row is not the AI's");
+
+        let wired = Item {
+            row: Some("dotfiles:ar-2".into()),
+            ..solo
+        };
+        let sent = Row {
+            lane: "agent".into(),
+            ..human
+        };
+        let after = run(
+            &feed(vec![sent, board("ar-2", "open")], vec![]),
+            &[wired],
+            &[],
+            &[],
+        );
+        assert!(
+            after.iter().all(|r| r.key() != "solo"),
+            "drawn once, on its task"
+        );
+        let task = stage(&after, "ar-2");
+        assert_eq!(
+            (task.item.as_deref(), task.stage.as_str()),
+            (Some("solo"), "running")
+        );
+        assert_eq!(stage(&after, "hm-1").lane, "agent");
+        assert_eq!(
+            backlog(&after),
+            ["hm-1"],
+            "the moved row waits in the AI backlog"
+        );
     }
 
     #[test]

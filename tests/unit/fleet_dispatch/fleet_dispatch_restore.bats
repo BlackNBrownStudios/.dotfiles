@@ -506,6 +506,38 @@ case "${@: -1}" in *awk*) eval "${@: -1}" ;; *) echo "did its own" ;; esac'
   grep -qF '(2026-11-28T10:02:00.000000000-08:00)' "$wake" || fail "a worker's add woke no kick"
 }
 
+# ar-8320: a worker's close wakes the holder's kick itself (dispatch_wake_holder) and marks it there, so the minute
+# record that reads the same close wakes nothing more; a close the worker could not bring still wakes.
+@test "record wakes no kick for a worker's close the worker already woke the holder for, and still does for a later one (ar-8320)" {
+  record_setup
+  world '10 1000' "$PANE1"
+  sandbox_fleet --self hp 0
+  stub ssh '[[ "$*" == *192.0.2.40* ]] || exit 255
+case "${@: -1}" in *awk*) eval "${@: -1}" ;; *) echo "did its own" ;; esac'
+  export WORKER_RECORD_DIR="$SANDBOX/cursors"
+  stub notes 'cat > /dev/null'
+  mkdir -p "$HOME/.local/state/notes"
+  local f="$HOME/.local/state/notes/ingest.jsonl" wake="$FLEET_DISPATCH_DIR/.wake"
+  echo '{"ts":"2026-11-28T10:01:00.000000000-08:00","action":"item-moved","to":"done","stage":"queue","item":"a"}' > "$f"
+  # The worker's own call, as fleet-host-run runs it on the holder, a moment after the close's line.
+  run bash -c '. "$1" && dispatch_wake_worker hp "$(date -d 2026-11-28T10:01:00.5-08:00 +%s%N)" "hp: item-moved a"' _ "$REPO_ROOT/.local/lib/dispatch-wake.sh"
+  assert_success
+  run cat "$wake"
+  assert_output --regexp '^[0-9]+ hp: item-moved a$'
+  rm -f "$wake"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" record
+  assert_success
+  [ ! -e "$wake" ] || fail "record woke again for a close the worker woke for: $(cat "$wake")"
+  # A close whose call never came (a worker the holder's ssh refuses) is the record's to wake for.
+  echo '{"ts":"2026-11-28T10:03:00.000000000-08:00","action":"item-moved","to":"done","stage":"queue","item":"b"}' >> "$f"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" record
+  assert_success
+  grep -qF 'record: hp closed or queued an item (2026-11-28T10:03:00.000000000-08:00)' "$wake" || fail "a close no call brought woke no kick"
+  # A worker name that is not a file name marks nothing.
+  run bash -c '. "$1" && dispatch_wake_worker ../x 99999999999999999 why' _ "$REPO_ROOT/.local/lib/dispatch-wake.sh"
+  [ ! -e "$SANDBOX/x.woke" ] || fail "a worker name wrote outside the cursor dir"
+}
+
 # ar-8165: agent-land pulls only the machine that merged, so with razer-laptop holding the lease its own
 # landings never reached the workstation. The holder's record reads its own landings too and pulls each peer.
 @test "record on a lease holder that merged a dotfiles PR itself pulls that checkout on each peer in the same pass (ar-8165)" {

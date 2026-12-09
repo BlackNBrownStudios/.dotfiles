@@ -595,6 +595,119 @@ load 'common'
   grep -qx 'status: pending' "$(ask_file "$id")"
 }
 
+@test "cancel: a routed ask's cancel releases its own hold without answering it done, its waiting rows moved to the cancelled ask; a hold a blocker or a joiner waits on, an unread hold or an unread board stays (ar-8410)" {
+  # 2026-12-08: the human cancelled reposts of hc-1712/hc-1713, and 18 human- holds stood until hold-age paged.
+  sandbox_runner_on ask-judge
+  hold_stub
+  printf '%s\n' '- [ ] run(demo): plug in the drive <!-- id:sh-9 -->' > "$NOTES_FIXTURE/ptask.added"
+  fake_judge "$(SCORE_TYPE=human_physical_action score knowledge)"
+  local ctx=$'the backup drive is in the drawer\ncapability: physical'
+  run "$AGENT_ASK" post --project demo --context "$ctx" --resume 'run: echo go' 'plug in the drive?'
+  assert_failure 2
+  local f id; f="$(the_ask)"; id="$(basename "$f" .md)"
+  # the board as notes prints it: one open agent row waits on the hold, a closed one and another hold's row do not
+  jq -n --arg h "hold/human-$id" '{rows: [
+    {profile: "bnb", project: "demo", lane: "agent", id: "dm-1", state: "open", tags_cased: [$h, "plan"]},
+    {profile: "bnb", project: "demo", lane: "agent", id: "dm-2", state: "done", tags_cased: [$h]},
+    {profile: "", project: "demo", lane: "human", id: "dm-3", state: "open", tags_cased: ["hold/human-other"]}]}' \
+    > "$NOTES_FIXTURE/board.json"
+  echo 1 > "$BATS_TEST_TMPDIR/hold.rc"
+  : > "$NOTES_FIXTURE/calls.log"; : > "$BATS_TEST_TMPDIR/hold.calls"
+  run --separate-stderr "$AGENT_ASK" cancel "$id" "human 2026-12-08: a duplicate"
+  assert_success
+  [[ "$stderr" == *"released human-$id"* ]]
+  grep -qx "release human-$id" "$BATS_TEST_TMPDIR/hold.calls" || fail "$(cat "$BATS_TEST_TMPDIR/hold.calls")"
+  assert_called "notes --profile bnb ptask demo --agent tag --add ask/$id --remove hold/human-$id dm-1"
+  assert_not_called 'dm-2'
+  assert_not_called 'dm-3'
+  run cat "$f"
+  assert_line 'status: cancelled'
+  assert_line 'closed_reason: human 2026-12-08: a duplicate'
+  assert_line --regexp '^routed_cancelled: '
+  # the hold now reads free, yet its release (agent-hold release calls agent-ask released) answers nothing done
+  echo 0 > "$BATS_TEST_TMPDIR/hold.rc"
+  run --separate-stderr "$AGENT_ASK" released "$id" "human-$id"
+  assert_failure 1
+  [[ "$stderr" == *"cancelled after it was routed"* ]]
+  run "$AGENT_ASK" resumable demo
+  refute_output --partial "$id"
+  grep -qx 'status: cancelled' "$f"
+  # a second cancel finds no hold standing and releases nothing
+  : > "$BATS_TEST_TMPDIR/hold.calls"
+  run "$AGENT_ASK" cancel "$id" again
+  assert_success
+  refute grep -q '^release ' "$BATS_TEST_TMPDIR/hold.calls"
+  rm -rf "$HOME/.agent/asks/demo"
+  # NEGATIVE CONTROL: an ask that joined another's hold leaves that hold to its own ask
+  local held=$'\t2026-12-08T09:00:00-0800\tagent-ask\tthe human must: '
+  printf '%s\n' "human-first${held}plug in the drive? (agent-ask first, a row on the demo sheet); release when done" > "$BATS_TEST_TMPDIR/hold.list"
+  run "$AGENT_ASK" post --project demo --context "$ctx" 'plug in the drive?'
+  assert_failure 2
+  id="$(basename "$(the_ask)" .md)"
+  grep -qx 'routed_hold: human-first' "$(the_ask)"
+  echo 1 > "$BATS_TEST_TMPDIR/hold.rc"; : > "$BATS_TEST_TMPDIR/hold.calls"
+  run "$AGENT_ASK" cancel "$id" dup
+  assert_success
+  refute grep -q '^release ' "$BATS_TEST_TMPDIR/hold.calls"
+  rm -rf "$HOME/.agent/asks/demo" "$BATS_TEST_TMPDIR/hold.list"
+  # NEGATIVE CONTROL: a board that cannot be read keeps the hold, so no waiting row starts as if the act were done
+  run "$AGENT_ASK" post --project demo --context "$ctx" 'plug in the drive?'
+  assert_failure 2
+  id="$(basename "$(the_ask)" .md)"
+  rm -f "$NOTES_FIXTURE/board.json"; : > "$BATS_TEST_TMPDIR/hold.calls"
+  run --separate-stderr "$AGENT_ASK" cancel "$id" dup
+  assert_success
+  [[ "$stderr" == *"the board could not be read"*"agent-hold release human-$id"* ]]
+  refute grep -q '^release ' "$BATS_TEST_TMPDIR/hold.calls"
+  # NEGATIVE CONTROL: an unreadable hold stays and says so, the ask still marked so no later release answers it done
+  rm -rf "$HOME/.agent/asks/demo"; printf '{"rows": []}\n' > "$NOTES_FIXTURE/board.json"
+  run "$AGENT_ASK" post --project demo --context "$ctx" 'plug in the drive?'
+  assert_failure 2
+  id="$(basename "$(the_ask)" .md)"
+  echo 3 > "$BATS_TEST_TMPDIR/hold.rc"; : > "$BATS_TEST_TMPDIR/hold.calls"
+  run --separate-stderr "$AGENT_ASK" cancel "$id" dup
+  assert_success
+  [[ "$stderr" == *"hold human-$id stays: it could not be read; agent-hold release human-$id"* ]]
+  refute grep -q '^release ' "$BATS_TEST_TMPDIR/hold.calls"
+  grep -q '^routed_cancelled: ' "$(the_ask)"
+  # NEGATIVE CONTROL: sessions stopped on a blocker wait on agent-hold check, so its hold stays
+  rm -rf "$HOME/.agent/asks/demo"
+  run env CLAUDE_CODE_SESSION_ID=sid-a "$AGENT_ASK" post --project demo --blocker kblack0610/demo:drive --context "$ctx" 'plug in the drive?'
+  assert_failure 2
+  id="$(basename "$(the_ask)" .md)"
+  echo 1 > "$BATS_TEST_TMPDIR/hold.rc"; : > "$BATS_TEST_TMPDIR/hold.calls"
+  run --separate-stderr "$AGENT_ASK" cancel "$id" dup
+  assert_success
+  [[ "$stderr" == *"hold human-$id stays: the sessions stopped on blocker kblack0610/demo:drive wait on it"* ]]
+  refute grep -q '^release ' "$BATS_TEST_TMPDIR/hold.calls"
+  # NEGATIVE CONTROL: a later ask that joined the hold keeps it past the first ask's cancel; the joiner's cancel releases it
+  rm -rf "$HOME/.agent/asks/demo"
+  run "$AGENT_ASK" post --project demo --context "$ctx" 'plug in the drive?'
+  assert_failure 2
+  local first joiner; first="$(basename "$(the_ask)" .md)"
+  printf '%s\n' "human-${first}${held}plug in the drive? (agent-ask ${first}, a row on the demo sheet); release when done" > "$BATS_TEST_TMPDIR/hold.list"
+  run "$AGENT_ASK" post --project demo --context "$ctx" 'plug in the drive?'
+  assert_failure 2
+  joiner="$(basename "$(the_ask | grep -v "/$first.md")" .md)"
+  grep -qx "routed_hold: human-$first" "$HOME/.agent/asks/demo/$joiner.md"
+  echo 1 > "$BATS_TEST_TMPDIR/hold.rc"; : > "$BATS_TEST_TMPDIR/hold.calls"
+  run --separate-stderr "$AGENT_ASK" cancel "$first" dup
+  assert_success
+  [[ "$stderr" == *"hold human-$first stays: ask(s) $joiner joined it"* ]]
+  refute grep -q '^release ' "$BATS_TEST_TMPDIR/hold.calls"
+  run "$AGENT_ASK" cancel "$joiner" dup
+  assert_success
+  grep -qx "release human-$first" "$BATS_TEST_TMPDIR/hold.calls" || fail "$(cat "$BATS_TEST_TMPDIR/hold.calls")"
+  rm -f "$BATS_TEST_TMPDIR/hold.list"
+  # NEGATIVE CONTROL: a pending ask's cancel touches no hold
+  rm -rf "$HOME/.agent/asks/demo"
+  id="$(SETTINGS_OVERRIDES="$(judge_off)" "$AGENT_ASK" post --project demo 'plug in the drive?')"
+  : > "$BATS_TEST_TMPDIR/hold.calls"
+  run "$AGENT_ASK" cancel "$id" moot
+  assert_success
+  assert [ ! -s "$BATS_TEST_TMPDIR/hold.calls" ]
+}
+
 @test "post: a blocker action routes once; a later post on that blocker joins the routed ask while its hold stands, and files anew once it is released (ar-8190)" {
   sandbox_runner_on ask-judge
   hold_stub

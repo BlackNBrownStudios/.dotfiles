@@ -15,8 +15,6 @@
 #   fleet-dispatch row-tries P LANE KEY [ITEM]  the failed runs row KEY has left before its failures hold it (in_force), ITEM's own records left out
 #   fleet-dispatch reap              settle items whose session is gone; waiting/ <-> running/ by the session; a row whose #ask/ gate was answered another way is held or dropped, one on a cancelled ask closes on its done item's merged PR, follows the ask it joined, or is asked again
 #   fleet-dispatch headroom [--json] [--live]  how many more queue items could start now, and the margin under each limit; the last pass's while it is under DISPATCH_KEPT_MIN old, --live reads now; off the fleet lease holder it runs on the holder
-#   fleet-dispatch idle-cap          rc 1 when live sessions are at the pace target with under DISPATCH_IDLE_CAP_PCT of them busy,
-#                                    naming the idle ones; rc 2 when the fleet state cannot be read (watch fleet-cap-mostly-idle)
 #   fleet-dispatch starved           rc 1 naming an urgent or high queue item no pass has started in DISPATCH_STARVED_MIN,
 #                                    an urgent one from the human even under a dispatch hold or load,
 #                                    or board rows no pass has judged in that time (the human here or away; not at a full fleet),
@@ -51,6 +49,7 @@
 #   fleet-dispatch hosts [--json] [--live]  each fleet worker from the last pass's snapshot (HOSTS_SNAP) while it is under DISPATCH_KEPT_MIN old: placed or not, run units, load, and why it takes no session; --live reads now, with who holds the fleet lease, stuck starts, and (text only) each project with queued items no worker can take, and why; off the fleet lease holder it runs on the holder
 #   fleet-dispatch harness-ready H...  each headless harness this machine runs as a fleet worker, else "H: why" (probe_hosts asks it on each worker)
 #   fleet-dispatch profiles [--json]  the run-type profiles (run-types.json): one line per run type; rc 1 naming each fault when the file is wrong
+#   fleet-dispatch mem                 this machine's memory as a start reads it: MemTotal, MemAvailable, its k3s pods', its user slice's limit and use, the lease singletons' reserve, then each dispatched session's memory and age (probe_hosts asks it on each worker, holder_room here)
 #   fleet-dispatch kit                 the launchers this machine runs a fleet session on (claude, codex, opencode, agy) and srt when it can hold a run (probe_hosts and start --host ask it on each worker)
 #   fleet-dispatch lane-sandbox CWD    a claude session's lane sandbox env, then its --settings flags, built here under DISPATCH_SANDBOX_PROFILE (start --host asks it on the worker)
 #   fleet-dispatch harness-prep H SID CWD  make a sandboxed run's config_dir, run dir and srt settings here; prints "config<TAB>run dir<TAB>config_dir" (start --host asks it on the worker)
@@ -126,8 +125,8 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 set -uo pipefail
 
 # The agentctl conf is the one home of the DISPATCH_* tuning, each key with its value and why, bar the two
-# lists that are a fact about a project: DISPATCH_OFF_PROJECTS, DISPATCH_BACKFILL_PROJECTS and DISPATCH_PROJECT_SHARE are the tags of the
-# project pages (`#dispatch/off`, `#dispatch/backfill`, `#dispatch/share/<percent>`), read with `notes projects --switches`
+# lists that are a fact about a project: DISPATCH_OFF_PROJECTS, DISPATCH_BACKFILL_PROJECTS, DISPATCH_CORE_PROJECTS and DISPATCH_PROJECT_SHARE are the tags of the
+# project pages (`#dispatch/off`, `#dispatch/backfill`, `#dispatch/core`, `#dispatch/share/<percent>`), read with `notes projects --switches`
 # (dispatch_switches). The runner exports it; a run from a shell (headroom, a hand start) reads it here, so both see the limits
 # the timer pass uses. A value already in the environment wins (the runner, tests). The code holds no
 # default for any of DISPATCH_CONF_KEYS: a conf that is missing, did not parse or lost a key exits 78
@@ -138,19 +137,19 @@ set -uo pipefail
 DISPATCH_CONF_KEYS=(
   DISPATCH_PROFILES DISPATCH_PER_PASS DISPATCH_LOW_WATER DISPATCH_ORPHAN_HOURS
   DISPATCH_MAX_LOAD
-  DISPATCH_HOST_MEM_MIN_PCT DISPATCH_HOLDER_MAX_LIVE DISPATCH_START_LOAD
+  DISPATCH_HOST_MEM_MIN_PCT DISPATCH_START_LOAD
   DISPATCH_RED_FLOOR DISPATCH_CHAIN_FLOOR DISPATCH_PLAN_LOAD_FLOOR DISPATCH_FIX_TRIES DISPATCH_SKIP_TTL_HOURS DISPATCH_TRAINEE_REVIEW_HOURS
   DISPATCH_PROJECT_SHARE_H
   DISPATCH_ROLLUP_DAYS DISPATCH_ROLLUP_MIN DISPATCH_ROLLUP_BOARD
   DISPATCH_ROLLUP_TAGS DISPATCH_PROVIDER_HOLD_MIN
-  DISPATCH_SPRINT_FLOOR DISPATCH_RUN_FLOOR DISPATCH_STARVED_MIN
-  DISPATCH_IDLE_CAP_PCT DISPATCH_FLAP_MOVES DISPATCH_JUDGE_MAX
+  DISPATCH_SPRINT_FLOOR DISPATCH_STARVED_MIN
+  DISPATCH_FLAP_MOVES DISPATCH_JUDGE_MAX
   DISPATCH_DETAIL_CHARS DISPATCH_EXIT_MAX DISPATCH_START_WAIT
   DISPATCH_REAP_GRACE DISPATCH_REAP_CONFIRM DISPATCH_HOST_DEAD DISPATCH_PREEMPT
   DISPATCH_CLEANUP_PROJECTS
   DISPATCH_ASK_FRESH_H DISPATCH_PREEMPT_REST
   DISPATCH_EPIC_VERIFY DISPATCH_LANE_FLOOR DISPATCH_CANARY_KEEP
-  DISPATCH_REGATE_HOURS
+  DISPATCH_REGATE_HOURS DISPATCH_COMPACT_WINDOW
 )
 # EX_CONFIG and EX_TEMPFAIL: dispatch_conf_load below exits with the first, so this loads before it.
 # shellcheck source=../lib/exit-codes.sh
@@ -159,7 +158,7 @@ DISPATCH_CONF_KEYS=(
 # mechanism, and a worker carries no private overlay, so they load no conf. One that read a tuning key
 # would still stop loud: an unbound variable under set -u.
 case "$([ "${BASH_SOURCE[0]}" = "$0" ] && echo "${1:-} ${2:-}")" in
-  "kit "* | "harness-ready "* | "lane-sandbox "* | "harness-prep "* | "trainee-patch "* | "item-end "* | "record-end "* | "canary-close "* | "run-log "* | "record --here" | "restore --here") DISPATCH_WORKER_VERB=1 ;;
+  "kit "* | "mem "* | "harness-ready "* | "lane-sandbox "* | "harness-prep "* | "trainee-patch "* | "item-end "* | "record-end "* | "canary-close "* | "run-log "* | "record --here" | "restore --here") DISPATCH_WORKER_VERB=1 ;;
   *) DISPATCH_WORKER_VERB=''; dispatch_conf_load ;;
 esac
 
@@ -252,7 +251,7 @@ PARKED_DIR="${PARKED_DIR:-${CLAUDE_ACCT_PARKED_DIR:-$(store_dir parked)}}" || ex
 # shellcheck source=../lib/fleet-live.sh
 . "$HERE/../lib/fleet-live.sh"   # WAITS_JQ, LIVE_JQ: what pace_target counts as live
 # shellcheck source=../lib/dispatch-wake.sh
-. "$HERE/../lib/dispatch-wake.sh"   # dispatch_wake: record wakes a kick for a worker's close (worker_wake)
+. "$HERE/../lib/dispatch-wake.sh"   # dispatch_wake, and dispatch_wake_worker: record wakes a kick for a worker's event (worker_wake)
 # The settle window is the start-load window too (pending_load): settings_get names a bad value and prints
 # nothing, which would count every start in the log, so a window that is not whole minutes stops here. A
 # worker verb reads no load, and a node without the private registry (the fleet-agent image) still answers it.
@@ -272,7 +271,7 @@ UNOWNED_LOG="$DIR/unowned.jsonl"   # one line a real pass, {ts, board_unowned_ro
 AQ_EX_FINISHED=4   # agent-queue add's exit when the slug's item already finished ok (its finished_ok)
 AQ_EX_HELD=5       # agent-queue add's exit when the board took the add instead (a board-only hold)
 AQ_EX_GATED=6      # agent-queue add's exit when the board's gate or daily cap refused its row (story_refused; a --plan meets neither)
-AQ_EX_OWNED=8      # agent-queue add's exit when another live item already works the row it would link (board_row_owner, story_owner)
+AQ_EX_OWNED=8      # agent-queue add's exit when another live item already works the row it would link (add_owners, story_owner: src/queue/addcheck.rs)
 PR_WAIT_FAILED="$DIR/pr-wait-failed"   # unpark_pr_waits: "<key> <parked> <event>" of each resume that failed
 CLAUDE_PROJECTS="${DISPATCH_CLAUDE_PROJECTS:-$HOME/.claude*/projects}"   # every account's Claude transcripts, <dir>/*/<session id>.jsonl: where item_end reads why a Claude run ended
 CODEX_SESSIONS="${DISPATCH_CODEX_SESSIONS:-$HOME/.codex/sessions}"             # Codex's rollouts, where item_end reads why a run ended
@@ -424,6 +423,8 @@ PROJECT_MAP_FILE=$DISPATCH_PROJECT_MAP
 # A row with no type, or one the registry lacks, ranks 1, is not cleanup, dispatches
 # and starts /one-shot; with no registry every kind does.
 declare -gA KIND_RANK=() KIND_LABEL=() KIND_ENTRY=() KIND_ON=() KIND_EXIT=() KIND_CLEANUP=()
+# CORE_ROW: core_row_ids' verdict line for each board row (core kind, core epic); load_extras fills it, core_off_set reads it.
+CORE_ROW=""
 KINDS_LOADED=0
 
 # row_kind <text> -> the row's type, from the grammar's one home (`notes row parse`); nothing for a
@@ -467,7 +468,7 @@ def triage_red: (.raw // .text // "") | sub("^- \\[.\\] "; "") | test("^check\\(
 # refilled on 2026-12-03 while the nightly red ar-5746 held its cause, ar-7445). A keyed row no route queues (an
 # unrouted runner red, a lesson guard) the fill may take.
 def triage_queued: .project == $ENV.KPI_BOARD and (triage_red
-  or (((.raw // .text // "") | sub("^- \\[.\\] "; "")) as $t | any(($ARGS.named.triage_queued // [])[]; . == $t)));
+  or (((.raw // .text // "") | sub("^- \\[.\\] "; "")) as $t | any(($ARGS.named.triage_queued[0] // [])[]; . == $t)));
 # bench_keyed: a row fleet-triage triage filed by key (lib/board-keys.sh BOARD_KEY_ERE). The route triage gives it is
 # the one writer of its lane, so no move here takes or drops it (row-state; ar-6265).
 def bench_keyed: (.raw // .text // "") | sub("^- \\[.\\] "; "") | test('"$BOARD_KEY_JQ"');
@@ -693,10 +694,11 @@ SPENDS_GATEWAY_JQ='(.agent // "claude") as $a | ($map[0].harnesses[$a].launcher 
 # would run or grade itself; core.hooksPath is added to these.
 DIRECT_GUARDED='^(\.github|\.forgejo|\.githooks|\.husky)/'
 
-# worker_store_pull <host> <item>... -- push the start of each <item> and have <host>'s store pull them, then
-# check that store reads each running. A pass's round pulls once a worker for all the items it started there
-# (START_PULL, start_round_run): one sync a start, each waiting on the sync lock behind the others, held a round
-# about 30 s a start (2026-12-07, ar-8066). A worker's session closes its item in the worker's own store
+# worker_store_pull <host> <item>... -- push the start of each <item> (store_push) and have <host>'s store pull them,
+# then check that store reads each running (worker_pull): a hand start's. A pass's round runs the two halves itself
+# (START_PULL, start_round_run): one push for all its worker starts (round_push), then one pull a worker. One sync
+# a start, each waiting on the sync lock behind the others, held a round about 30 s a start (2026-12-07, ar-8066;
+# 2026-12-08, ar-8363). A worker's session closes its item in the worker's own store
 # clone, which pulled only on its own writes and its 15-minute timer: a close made before the running
 # move arrived moved the stale queued copy to done while origin moved it to running, a rename/rename
 # that stopped the worker's sync (razer-laptop, 2026-11-18, ar-3439). The pull runs as a transient
@@ -769,13 +771,13 @@ FLOOR_SHUT=10
 # into its place), whether its store is in a merge conflict with origin (.sync/conflict: a session
 # there cannot push its queue writes), whether ~/.notes is a clone there (without it every notes and
 # board command fails and git-sync-notes.service fails CHDIR: razer-laptop, 2026-11-19, ar-3784), its CPU temperature from
-# its own cpu-temp.sh read_tctl ("-" with no sensor or no lib), its last boot (/proc/stat btime, "-" when unread; the hosts snapshot's boot), and after a "kit" line its
+# its own cpu-temp.sh read_tctl ("-" with no sensor or no lib), its last boot (/proc/stat btime, "-" when unread; the hosts snapshot's boot), after a "mem" line its
+# `fleet-dispatch mem` (host_room, none from an older fleet-dispatch there, which takes nothing), and after a "kit" line its
 # `fleet-dispatch kit` (claude, codex, opencode, srt), so a worker with no claude still takes an item
 # on a harness it has: HOST_PROBE[<name>] is "<load> <cores> <ready 0|1> <mem %> <conflict 0|1> <notes 0|1> <tctl C|-> <boot epoch|-> <probed epoch>", or "unreachable",
 # the last the worker's clock when it answered (the hosts snapshot's `probed`, which the bar ages a worker's reason by, ar-7915),
-# and HOST_KIT[<name>] the kit, empty from an older fleet-dispatch there (no kit verb); a kick's later rounds keep HOST_KIT and HOST_HARN from its first full probe of the worker and skip those asks (KICK, ar-7539). HOST_FREE[<name>] is its fleet_max_live less the run units its live sessions hold,
-# and start_items takes each start there off it; HOST_RUNS is the runs that count, the given ones,
-# each gateway run on a worker (live_runs --gateway) and each hand start (live_hand; one here names no worker). After the kit, a "missing" line lists each roster repo (fleet_repos, fleet_repos_extra, passed as
+# and HOST_KIT[<name>] the kit, empty from an older fleet-dispatch there (no kit verb); a kick's later rounds keep HOST_KIT and HOST_HARN from its first full probe of the worker and skip those asks (KICK, ar-7539). HOST_ROOM[<name>] is the sessions its measured
+# memory and pace hold (host_room), and HOST_TAKEN what start_items took there since (host_free). After the kit, a "missing" line lists each roster repo (fleet_repos, fleet_repos_extra, passed as
 # FLEET_PROBE_REPOS) with no checkout on the worker: HOST_MISSING[<name>], which host_takers and start_host_checks read, so an item
 # in a repo the play has not cloned there goes elsewhere instead of failing in the worker's wt each pass (ar-5245). For a worker that lists fleet_harnesses, the same ssh runs
 # `fleet-dispatch harness-ready` on them after a "harnesses" line: HOST_HARN[<name>] is the ones it
@@ -783,8 +785,8 @@ FLOOR_SHUT=10
 # pass, before the gates, so every gate and pick in it reads the same numbers: a gate runs in a
 # subshell and cannot write back.
 # HOST_BOOKED is what every k3s node's pods book, or why the cluster was unread (read_booked), which a worker's room keeps out.
-HOST_RUNS='' HOST_BOOKED=''
-declare -gA HOST_PROBE=() HOST_FREE=() HOST_HARN=() HOST_HARN_WHY=() HOST_KIT=() HOST_MISSING=()   # -g: global when a test sources this inside a function
+HOST_BOOKED=''
+declare -gA HOST_PROBE=() HOST_TAKEN=() HOST_ROOM=() HOST_HARN=() HOST_HARN_WHY=() HOST_KIT=() HOST_MISSING=()   # -g: global when a test sources this inside a function
 
 # --- verbs ---------------------------------------------------------------------------
 
@@ -806,7 +808,8 @@ declare -gA HOST_PROBE=() HOST_FREE=() HOST_HARN=() HOST_HARN_WHY=() HOST_KIT=()
 # sets no hold, which only a person clears (ar-4646: ucp-463 sat held on work #2129 had merged): a
 # done queue item on the row whose PR merged closes it on merge proof (land_row), and otherwise
 # the ask is posed again (repose_ask) and the row gated on the new one; a cancelled decision sheet's
-# rows join the board's next sheet instead (sheet_rejoin).
+# rows join the board's next sheet instead (sheet_rejoin). An ask routed to the human's sheet as an action
+# (`routed_hold:`) is never posed again: its row follows the hold (settle_routed_gate, ar-8410).
 SETTLE_SKIP_RE='\b(skip|skipped|drop|cancel|cancelled|abandon|scrap|not needed|no longer needed)\b'
 
 # repose_ask <profile> <project> <row id> <gate> <ask id> <ask file> <closed reason> -- the cancelled

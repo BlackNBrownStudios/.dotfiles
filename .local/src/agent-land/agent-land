@@ -24,7 +24,7 @@
 # live: dotfiles-autopull --now --bg fast-forwards the stowed checkout (~/.dotfiles or ~/.dotfiles-private), links what was added, rebuilds the Rust tools, and restarts agent-web and a persistent agentctl runner on a new binary or script; its result goes to autopull.log, never a landing failure.
 # item: the queue item gets pr:, merged:, this session and landed_by, the project credited by the changed files, and moves to done (ok unless --partial); a red watch item resolves its watch first (watch_gate, lib/watch-item.sh). A done ok item with no PR in this PR's repo adds it to its lists; an open item's earlier PR with no merge recorded takes it from its forge, and one not merged refuses before the merge (settle_prior).
 # board: the item's row closes with proof "pr:<owner>/<repo>#<pr> commit:<sha>" on the final landing; a row with open children is un-started instead. A row another open item names stays open (row_worker).
-# plan: --plan ticks "- [ ] <phase>" to "- [x] <phase> (#<pr>)"; with no open phase left, each row on the plan's `rows:` line closes with the same proof.
+# plan: an item and call that name no plan tick the one approved plan its board row has when it has one open phase (hand_plan). --plan ticks "- [ ] <phase>" to "- [x] <phase> (#<pr>)"; with no open phase left, each row on the plan's `rows:` line closes with the same proof.
 # after: one "body:" line scores the PR body (comms-lint --channel pr-body), never failing; a ~/.cache *.md or *.txt holding the merged body is deleted. Each "After deploy: <step>" line (a leading at:<time> holds it) is its own item (deploy_steps), as is each step of the repo's .agent-land/after-merge (after_merge_steps; a {role} step adds one item per role the merge changed via role_targets, and a queued item that never started carries a merge only when its Roles cover them; tagged needs:cluster because only this machine holds the keys to apply live state).
 #
 # --partial records a merged PR with partial: yes and leaves the item and row open for a final landing without it; on an item another session owns it records the PR without claiming the item. One PR per repo per item unless --partial; the next run after a session ends makes the final landing (fleet-dispatch settle_partial).
@@ -239,8 +239,38 @@ it=$(aq_retry show "$item" --json 2>/dev/null) || show_rc=$?
 # A landed item (outcome landed) takes more PRs: its `pr:` holds one <owner>/<repo>#<N> per repo, space separated,
 # and `merged:` their merge commits in the same order, so a task split across repos lands each on
 # its one item. Which repo this PR is in needs gh, so once_done checks it after the PR is read.
-case "$(jq -r 'if .state == "done" and .outcome == "landed" then "done-ok" else .state end' <<<"$it")" in
+# An item returned to its board row behind an ask (end_reason: returned, reap's ask_home) is unfinished work parked
+# there; the ask's resume lands under it (ar-8222: OtPvmy's resume read "done cancelled, not open" on ar-2567).
+# It is reopened past the caller and checkout checks below (reopen_returned), so a run those refuse leaves it as it was.
+# A gate after it (checks, merge) that stops the run leaves it running under this session, as any open item a landing
+# works: the reopen goes before the checks so reap reads it live and a long wait can hand it off (wait_handoff).
+# reopen_returned: agent-queue reopen puts the returned item back to running, its row started again (it refuses one not
+# behind an answered ask, or whose row another live item works), and claims it for this session so reap reads it live
+# while the checks run. A reopen that moved the item but could not start its row exits 1 with the item running: that
+# row is a line on stderr, not a stop, since the landing closes it.
+reopen_returned() {
+  local out
+  if [ "$dry" -eq 1 ]; then
+    echo "item: $item was returned to its board row; a landing reopens it (agent-queue reopen $item)"
+    # The preview reads on as the real run does, past a reopened item: open, not done.
+    it=$(jq -c '.state = "running" | del(.status, .end_reason, .outcome)' <<<"$it")
+    return 0
+  fi
+  out=$(aq_retry reopen "$item" --why "agent-land #$pr lands it: the session that returned it ended on its ask" 2>&1) || {
+    [ "$(aq_retry show "$item" --json 2>/dev/null | jq -r '.state // empty')" = running ] ||
+      die "queue item $item was returned to its board row and could not be reopened, so nothing merged: $(lastline "$out")"
+    echo "item: $item reopened, but: $(lastline "$out")" >&2
+  }
+  echo "item: reopened $item, returned to its board row, to land #$pr under it"
+  [ -z "${CLAUDE_CODE_SESSION_ID:-}" ] || aq_retry claim "$item" >/dev/null 2>&1 ||
+    echo "item: could not record this session on $item (agent-queue claim)" >&2
+  it=$(aq_retry show "$item" --json 2>/dev/null) || die "queue item $item was reopened but could not be read again: re-run"
+}
+returned=0
+case "$(jq -r 'if .state == "done" and .outcome == "landed" then "done-ok"
+  elif .state == "done" and .end_reason == "returned" then "returned" else .state end' <<<"$it")" in
 running | waiting | review | queued | done-ok) ;;
+returned) returned=1 ;;
 *) die "queue item $item is $(jq -r '.state + " " + (.status // "")' <<<"$it"), not open" ;;
 esac
 # With no --repo, the item's own pr:<owner>/<repo>#<pr> names the repo: the bare number alone would
@@ -269,6 +299,7 @@ if [ "$dry" -eq 0 ]; then
   git_err=$(git rev-parse --show-toplevel 2>&1 >/dev/null) ||
     die "$PWD is not a usable git checkout ($(lastline "$git_err")): agent-land reads the checkout for the head, the forge remote and the merge proof, and --repo only picks the repo gh reads. Run it from a checkout of ${repo:-the PR repo}"
 fi
+[ "$returned" -eq 0 ] || reopen_returned
 
 # The forge the PR is on: gh's, or Forgejo's API through so_forgejo_* (session-outcomes.sh, which
 # also brings origin-repo.sh). fj is its host/owner/repo and remote the git remote that carries it;
@@ -313,6 +344,7 @@ row_board='' row_lane='' row_prof='' row_key='' row_moved=''
 # `row` is agent-queue's one definition), read once per landing; rc 1 when the queue cannot be read.
 queue_items='' queue_read=''
 
+hand_plan
 if [ -n "$plan$phase" ]; then
   [ -n "$plan" ] && [ -n "$phase" ] || die "--plan and --phase go together"
   [ -f "$plan" ] || die "no plan file: $plan"
@@ -342,12 +374,14 @@ if [ "$dry" -eq 1 ]; then
   # The real run's one-PR-per-repo gate, on the repo --repo, the Forgejo remote or origin names,
   # since a dry run reads no PR URL; with none of them it cannot tell the PR's repo and skips it.
   # An item with no PR yet has nothing to gate, so its dry run reads no remote. A subshell, so
-  # pr_ref stays empty for the steps below, as the real run's is before pr_view.
+  # pr_ref stays empty for the steps below, as the real run's is before pr_view. canon_item_refs
+  # first, as the real run does: a ref under a moved repo's old name is this repo, so a ref naming
+  # another repo costs one gh repo view (30 s at most), and its notice line prints as it would (ar-8457).
   it_pr=$(jq -r '.pr // ""' <<<"$it")
   if [ -n "$it_pr" ] || [ "$(jq -r .state <<<"$it")" = done ]; then
     dry_repo=${repo:-${fj:+$fj_repo}}
     [ -n "$dry_repo" ] || dry_repo=$(origin_repo .) || dry_repo=''
-    [ -z "$dry_repo" ] || (pr_ref="$dry_repo#$pr"; item_pr_gate >/dev/null) || exit $?
+    [ -z "$dry_repo" ] || (pr_ref="$dry_repo#$pr"; canon_item_refs; item_pr_gate >/dev/null) || exit $?
   fi
   [ -z "$fj" ] || echo "forge: Forgejo $fj on remote $remote: each gh pr call below is that API (pulls/$pr, PATCH for the body, commits/<head>/statuses (paged) for the checks, POST pulls/$pr/merge {Do, head_commit_id}, pulls/$pr/files), and each git step reads $remote, not origin"
   echo "item-line: gh pr view $pr${repo:+ -R $repo} --json body, then gh pr edit $pr --body-file -  (unless it has \"Item: $item\")"
@@ -398,6 +432,7 @@ read -r state base url head_oid cross head_ref <<<"$info"
 pr_ref=$(sed -E 's#^https?://[^/]+/([^/]+/[^/]+)/pulls?/([0-9]+).*#\1\#\2#' <<<"$url")
 [[ "$pr_ref" =~ ^[^/]+/[^/#]+#[0-9]+$ ]] || pr_ref="$pr"
 done_as=''
+canon_item_refs
 it_pr=$(jq -r '.pr // ""' <<<"$it")
 own_repo
 [ -z "$sup" ] || supersedes_mine
@@ -508,6 +543,7 @@ case "$done_as" in
   # closing_pr owns a failed board step even when it is the second PR in the list.
   it=$(land_item_json) || exit 1
   [ -z "$sup_ref" ] || it=$(drop_sup <<<"$it")
+  canon_item_refs
   read -ra refs <<<"$(jq -r '.pr // ""' <<<"$it")"
   read -ra oids <<<"$(jq -r '.merged // ""' <<<"$it")"
   found=0
@@ -546,6 +582,7 @@ more)
     echo "item: could not record this session on $item: $(lastline "$out")" >&2
   fi
   it=$(land_item_json) || exit 1
+  canon_item_refs
   landed_by
   out=$(aq_retry set "$item" "pr=$(jq -r .pr <<<"$it") $pr_ref" "merged=$(jq -r '.merged // ""' <<<"$it") $merged" "${lb[@]}" 2>&1) ||
     fail item "$(lastline "$out")"

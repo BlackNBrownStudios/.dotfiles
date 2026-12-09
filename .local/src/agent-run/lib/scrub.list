@@ -97,6 +97,7 @@ CLAUDE_CODE_ARTIFACT              # Artifact tool on/off (claude-telemetry.sh de
 CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY
 CLAUDE_CODE_DISABLE_CLAUDE_MDS    # 1 skips loading CLAUDE.md files; a CALL_CONTEXT=lean agent call sets it (harnesses/claude.sh), no routing effect
 CLAUDE_CODE_TMPDIR                # where claude writes temp files; fleet-dispatch points it at a run's tmp inside the srt sandbox (ocfree), no routing effect
+CLAUDE_CODE_AUTO_COMPACT_WINDOW   # tokens at which claude auto-compacts; fleet-dispatch compact_arm sets it on the treated arm, no routing effect
 OPENCODE_DISABLE_CLAUDE_CODE      # 1 stops OpenCode reading ~/.claude rules and skills; fleet-dispatch sets it for a public-only harness (ocfree), no routing effect
 OPENCODE_DISABLE_PROJECT_CONFIG   # 1 skips a repo's opencode.json; it only removes a config source, never names a provider (fleet-dispatch, ocfree)
 CLAUDE_CODE_ENABLE                # not a variable: a prefix fragment inside a regex

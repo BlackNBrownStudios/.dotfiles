@@ -395,7 +395,7 @@ propose() {
   refute_output --partial 'epic(ui)'
   # A dropped row leaves the sheet at once for the version note.
   run cat "$PROJ/scratch/agent/versions/v0.1.0.md"
-  assert_output --regexp '- \[x\] epic\(ui\): a pause menu the player can open mid-match .*dropped: intake gate'
+  assert_output --regexp '- \[x\] epic\(ui\): a pause menu the player can open mid-match .*dropped: the board.s intake'
 }
 
 @test "improvement verdict: a person's line, and a project not on the board, stay where they are (negative controls)" {

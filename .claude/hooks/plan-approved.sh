@@ -30,6 +30,7 @@ project=$(declare -F plan_project >/dev/null && plan_project "$plan")
 [ -n "$project" ] || project=$(resolve_project_name "${cwd:-$PWD}")
 session=$(jq -r '.session_id // empty' <<<"$INPUT")
 mkdir -p "$(dirname "$ledger")"
+# bounded: an epoch second or a count
 jq -nc --arg plan "$plan" --arg project "$project" --arg cwd "$cwd" \
   --arg session "$session" --argjson epoch "$(date +%s)" \
   '{epoch: $epoch, plan: $plan, project: $project, session: $session, cwd: $cwd}' >> "$ledger"

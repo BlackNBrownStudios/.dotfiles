@@ -6,6 +6,7 @@
 # <since> (default: the window)
 in_window() {
   [ -s "$1" ] || return 0
+  # bounded: a number, flag or timestamp
   jq -c --arg f "$2" --argjson since "${4:-$(( $3 - BENCH_WINDOW_H * 3600 ))}" 'select(.[$f] >= $since)' "$1"
 }
 
@@ -47,6 +48,7 @@ spend_by_session() {
   [ -z "${BENCH_PROM_TSV:-}" ] || return 1
   local rows='(.by_session // []) | map({key: .sid, value: .usd}) | from_entries'
   if [ "$BENCH_WINDOW_H" = 24 ]; then
+    # bounded: arithmetic, one number
     jq -ce --argjson oldest "$(($1 - BENCH_FLEET_COST_EVERY_MIN * 240))" "select((.as_of_epoch // 0) >= \$oldest) | $rows" \
       "$BENCH_FLEET_COST_FILE" 2>/dev/null
   else
@@ -70,7 +72,7 @@ session_rows() {
   local t="$1" spend
   spend=$(spend_by_session "$t") || spend=null
   # Through a file: the outcomes of a few thousand sessions are over the kernel's 128 KB limit on one argument.
-  jq -cn --slurpfile w <(window_stats "$t") --slurpfile outcomes <(outcomes_latest) --argjson spend "$spend" \
+  jq -cn --slurpfile w <(window_stats "$t") --slurpfile outcomes <(outcomes_latest) --slurpfile spend <(printf '%s\n' "$spend") \
      --slurpfile c <(ci_window "$t") "$JQ_LIB"'
     def h: . / 60 * 10 | floor / 10;
     ($c | group_by(.session_id) | map({key: .[0].session_id, value: (map(.ci_red) | add)}) | from_entries) as $red
@@ -80,7 +82,7 @@ session_rows() {
        stalled_h: (.stalled_min | h), nudges, peak_k: (.peak_context / 1000 | floor),
        prs_merged: $x.prs_merged, ci_reds: $red[.session_id], reverts: $x.reverted_7d,
        cost_usd: (if $x.cost_usd then $x.cost_usd * 100 | floor / 100 else null end),
-       cost_24h: ($spend[.session_id] // null | if . then round2 else . end),
+       cost_24h: ($spend[0][.session_id] // null | if . then round2 else . end),
        edits: $x.edits, activity: $x.activity, tool_errors: $x.tool_errors}'
 }
 
@@ -217,6 +219,7 @@ forecast_section() {
     echo "- ? the forecast could not be made (fleet-bench forecast)"
   fi
   [ -s "$FORECASTS" ] || return 0
+  # bounded: a number, flag or timestamp
   label=$(jq -rs --argjson t "$t" 'map(select(.made_epoch <= $t - 3600 and .made_epoch >= $t - 172800)) | last | .label // empty' "$FORECASTS")
   [ -n "$label" ] || return 0
   echo
@@ -260,6 +263,7 @@ epics_section() {
     echo "- ? the epics could not be read (fleet-bench epics)"
     return 0
   fi
+  # bounded: a number, flag or timestamp; a numeric setting
   jq -r --argjson t "$t" --argjson win "$BENCH_WINDOW_H" "$JQ_LIB"'
     (.projects | map(select(.accuracy.scored > 0 or ([.epics[] | select(.baseline != null)] | length) > 0))) as $ps
     | if ($ps | length) == 0 then "- no epic has a frozen ETA yet" else
@@ -291,7 +295,8 @@ bottleneck_data() {
   if [ "$scope" = all ]; then
     low=$(prom_map topic "sum_over_time(max by (topic) (mqtt_under_low_water{topic=~\"agents_.+_summary_dispatch\"})[$win:10m]) / 6" "$t") || low=null
   fi
-  jq -n --arg scope "$scope" --argjson pool "$pool" --argjson low "$low" --slurpfile w <([ "$scope" = pools ] && echo "{}" || window_stats "$t" "$since") \
+  # bounded: a number, flag or timestamp
+  jq -n --arg scope "$scope" --slurpfile pool <(printf '%s\n' "$pool") --argjson low "$low" --slurpfile w <([ "$scope" = pools ] && echo "{}" || window_stats "$t" "$since") \
       --rawfile r <([ "$scope" != all ] || runs_between $((t - BENCH_WINDOW_H * 3600)) "$t") "$JQ_LIB"'
     def hours($k): map(.[$k]) | add // 0 | . / 60;
     def top($k): map(select(.[$k] > 0)) | sort_by(-.[$k]) | .[:3] | map({target, h: (.[$k] / 60)});
@@ -302,8 +307,8 @@ bottleneck_data() {
     | ($runs | map(.s) | add // 0 | . / 3600) as $editor
     | ($runs | bad | map(.s) | add // 0 | . / 3600) as $lost
     | ($runs | bad | group_by(.branch) | map({branch: .[0].branch, not_passed: length, h: (map(.s) | add / 3600)}) | sort_by(-.h)) as $branches
-    | [ (if $pool == null then {key: "pools", what: "Pool queues", h: null, unit: "job-hours", detail: "prometheus unreadable"}
-         else $pool | to_entries[] | select(.value >= 0.1) | {key: "pool:\(.key)", what: "Pool queue: \(.key)", h: .value, unit: "job-hours", detail: "jobs waiting, sampled every 10 minutes"} end),
+    | [ (if $pool[0] == null then {key: "pools", what: "Pool queues", h: null, unit: "job-hours", detail: "prometheus unreadable"}
+         else $pool[0] | to_entries[] | select(.value >= 0.1) | {key: "pool:\(.key)", what: "Pool queue: \(.key)", h: .value, unit: "job-hours", detail: "jobs waiting, sampled every 10 minutes"} end),
         (if $low == null then {key: "low-water", what: "Queue under low water", h: null, unit: "hours", detail: "prometheus unreadable"}
          else ([$low[]] | max // 0) as $h | select($h >= 0.1) | {key: "low-water", what: "Queue under low water", h: $h, unit: "hours", detail: "runnable under DISPATCH_LOW_WATER, sampled every 10 minutes"} end),
         (select($lost > 0) | {key: "runs", what: "Local runs not passed", h: $lost, unit: "editor-hours", detail: "of \($editor | round1)h on all local runs"}),
@@ -350,6 +355,7 @@ bottleneck_check_stalled() {
   [ $((t - ${last:-0})) -le $((BENCH_GAP_CAP_MIN * 60)) ] || { say "bottleneck --check stalled: the newest session sample in $DIR is older than $BENCH_GAP_CAP_MIN minutes"; return 2; }
   since=$((t - BENCH_WINDOW_H * 3600)); span="over the last ${BENCH_WINDOW_H}h"
   if [ "$FIX_SINCE" -gt "$since" ]; then since=$FIX_SINCE; span="since the fix at $(date -d "@$since" '+%F %H:%M')"; fi
+  # bounded: a number, flag or timestamp
   out=$(bottleneck_data "$t" sessions "$since" | jq -r --argjson max "$max" --arg span "$span" "$JQ_LIB"'
     .rows[] | select(.key == "stalled") | select(.h > $max)
     | "\(.h * 100 | round / 100) session-hours stalled \($span), past \($max): \(.detail)"') || { say "bottleneck --check stalled: its source cannot be read"; return 2; }
@@ -365,6 +371,7 @@ bottleneck_check_pools() {
   max=$(bottleneck_bound pool_wait_hours_max) || { say "bottleneck --check pools: no pool_wait_hours_max in $KPI_THRESHOLDS"; return 2; }
   data=$(bottleneck_data "$t" pools) || { say "bottleneck --check pools: its source cannot be read"; return 2; }
   jq -e 'all(.rows[]; .h != null)' <<<"$data" >/dev/null || { say "bottleneck --check pools: Prometheus gave no pool series"; return 2; }
+  # bounded: a number, flag or timestamp
   out=$(jq -r --argjson max "$max" "$JQ_LIB"'
     [.rows[] | select(.h > $max)] | sort_by(-.h)
     | if length == 0 then empty else
@@ -410,18 +417,19 @@ time_section() {
   merges=$(merge_rows "$t" "$since")
   echo "## Where the time went"
   echo
-  jq -rn --argjson since "$since" --argjson t "$t" --argjson spend "$spend" --argjson fig "$fig" --rawfile m <(printf '%s\n' "$merges") \
+  # bounded: a number, flag or timestamp
+  jq -rn --argjson since "$since" --argjson t "$t" --slurpfile spend <(printf '%s\n' "$spend") --slurpfile fig <(printf '%s\n' "$fig") --rawfile m <(printf '%s\n' "$merges") \
       --slurpfile w <(window_stats "$t") --rawfile r <(runs_between "$since" "$t") "$JQ_LIB"'
     def hours($k): map(.[$k]) | add // 0 | . / 60 | round1;
-    def cost: if $spend == null then "-" else "$\(map($spend[.session_id] // 0) | add // 0 | round2)" end;
+    def cost: if $spend[0] == null then "-" else "$\(map($spend[0][.session_id] // 0) | add // 0 | round2)" end;
     ($r | run_rows) as $runs
     | ($m | split("\n") | map(select(. != "") | split("\t"))) as $rows
     | [$rows[] | select(.[0] | startswith("!")) | .[0][1:]] as $unread
     | ($rows | map(select((.[0] | startswith("!") | not) and (.[1] | tonumber) > $since and (.[1] | tonumber) <= $t)) | group_by(.[0])
        | map({key: .[0][0], value: length}) | from_entries) as $merged
-    | (if $fig == null then "Agent spend: the hub Costs figure is unreadable."
-       else "Agent spend over 24h: about $\($fig.usd) (API cash $\($fig.cash), subscription burn $\($fig.burn)), the hub Costs figure"
-         + (if $spend == null then "." else "; $\([$fig.usd - ($w | map($spend[.session_id] // 0) | add // 0), 0] | max | round) of it on sessions no sample saw, the gateway and helper calls." end) end),
+    | (if $fig[0] == null then "Agent spend: the hub Costs figure is unreadable."
+       else "Agent spend over 24h: about $\($fig[0].usd) (API cash $\($fig[0].cash), subscription burn $\($fig[0].burn)), the hub Costs figure"
+         + (if $spend[0] == null then "." else "; $\([$fig[0].usd - ($w | map($spend[0][.session_id] // 0) | add // 0), 0] | max | round) of it on sessions no sample saw, the gateway and helper calls." end) end),
       "",
       "| Project | Sessions | Working h | Waiting h | Stalled h | Spend | Editor h | Editor h not passed | Commits on main |",
       "|---|---|---|---|---|---|---|---|---|",
@@ -464,6 +472,7 @@ session_time_section() {
   echo
   echo "Whole sessions the nightly saw in the last $BENCH_TIME_DAYS days, hours by what was running, counted from the transcript's structure. Gate and test are commands named in ~/.config/agent-panel/time-use.conf; jobs is anything else running; parked is nothing running."
   echo
+  # bounded: arithmetic, one number
   outcomes_newest | jq -rs --argjson since $(( $1 - BENCH_TIME_DAYS * 86400 )) "$JQ_LIB"'
     def h($k): map(.time_use[$k]) | add / 60 | round1;
     map(select(.time_use != null and .runner != true and .project != "_runner" and .updated_epoch >= $since))
@@ -489,6 +498,7 @@ wakes_lines() {
   local w win="${BENCH_WINDOW_H}h"
   w=$($BENCH_WAKES_CMD --since "$win" --json 2>/dev/null) && jq -e .all <<<"$w" >/dev/null 2>&1 \
     || { echo "- calls per passing wake ($win): ? (\`agent-usage wakes\` unreadable)"; echo "- calls per wake, all ($win): ?"; return 0; }
+  # bounded: a numeric setting
   jq -r --argjson target "$WAKE_CALLS_TARGET" --arg win "$win" '
     (.rows | map(select(.trigger == "background-task" and .verdict == "pass")) | first) as $p
     | (if $p == null then "- calls per passing wake (\($win)): - (no passing background-task wake)"

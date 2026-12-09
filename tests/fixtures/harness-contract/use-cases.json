@@ -202,7 +202,7 @@
    "modes": {
     "headless": [
      {
-      "file": "tests/unit/fleet_dispatch/fleet_dispatch_run_part2.bats",
+      "file": "tests/unit/fleet_dispatch/fleet_dispatch_run_part3.bats",
       "test": "a plan item goes to a headless harness only when it resumes; the same item in oneshot mode always may"
      }
     ],
