@@ -786,3 +786,68 @@ already"
   run "$AQ" show next --json
   assert_equal "$(jq -r '.hold // ""' <<<"$output")" ''
 }
+
+# ar-8459: 14 of 43 approvals in 7 days asked whether to drop a duplicate or an item another PR already did.
+@test "drop --done-by a merged PR or --dup-of a live twin closes the human's item with no ask; with no evidence it refuses" {
+  export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
+  gh_script "cat \"$SANDBOX/pr-\$3\""
+  echo OPEN > "$SANDBOX/pr-7"; echo MERGED > "$SANDBOX/pr-8"
+  "$AQ" add --project game --from human --slug mine "the human's phase" >/dev/null
+  "$AQ" add --project game --from human --slug mine2 "the human's other phase" >/dev/null
+  "$AQ" add --project game --from shepherd --slug twin "the same work" >/dev/null
+  # The plain cancel stays guarded: the item is the human's.
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel mine --why "done by Org/game#8"
+  assert_failure; assert_output --partial "mine is work the human asked for"
+  # A PR that is open, a twin that is not live, itself, both flags and neither: refused, the item stays.
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine --done-by Org/game#7
+  assert_failure; assert_output --partial "is OPEN here, not MERGED"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine --dup-of ghost
+  assert_failure; assert_output --partial "ghost is not a live item"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine --dup-of mine
+  assert_failure; assert_output --partial "cannot duplicate itself"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine --dup-of twin --done-by Org/game#8
+  assert_failure; assert_output --partial "not both"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine
+  assert_failure; assert_output --partial "usage: agent-queue drop"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine --done-by not-a-pr
+  assert_failure; assert_output --partial "takes owner/repo#N"
+  [ -n "$(item queued mine)" ]
+  # A merged PR closes it: cancelled, cancel_as: done, and the evidence is the recorded reason.
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine --done-by Org/game#8 --why "its P3 did the change"
+  assert_success
+  f="$(ls "$AGENT_QUEUE_DIR"/done/*/*-mine.md)"
+  [ "$(field "$f" status)" = cancelled ]
+  [ "$(field "$f" cancel_as)" = done ]
+  [ "$(field "$f" cancel_why)" = "done by Org/game#8: its P3 did the change" ]
+  [ "$(field "$f" cancelled_by)" = sess-9 ]
+  # A live twin closes the other one as a duplicate.
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine2 --dup-of twin
+  assert_success
+  f="$(ls "$AGENT_QUEUE_DIR"/done/*/*-mine2.md)"
+  [ "$(field "$f" cancel_as)" = duplicate ]
+  [ "$(field "$f" cancel_why)" = "duplicate of twin" ]
+  [ -n "$(item queued twin)" ]
+}
+
+@test "drop-evidence names the live twin and the merged PR an ask's words give, and nothing else" {
+  export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
+  gh_script "cat \"$SANDBOX/pr-\$3\""
+  echo OPEN > "$SANDBOX/pr-7"; echo MERGED > "$SANDBOX/pr-8"
+  "$AQ" add --project game --from human --slug mine-p6 "the human's phase" >/dev/null
+  "$AQ" add --project game --from shepherd --slug twin-p3 "the same work" >/dev/null
+  run "$AQ" drop-evidence mine-p6
+  assert_failure; assert_output ""
+  run "$AQ" drop-evidence mine-p6 --text "Drop mine-p6, a duplicate of twin-p3, which Org/game#7 ships?"
+  assert_success; assert_output "dup-of twin-p3"
+  run "$AQ" drop-evidence mine-p6 --text "Drop mine-p6: Org/game#8 did it, see https://github.com/Org/game/pull/7"
+  assert_success; assert_output "done-by Org/game#8"
+  # The item's own overlaps: twin is evidence with no words; a twin that closed is not.
+  "$AQ" set mine-p6 overlaps=twin-p3
+  run "$AQ" drop-evidence mine-p6
+  assert_success; assert_output "dup-of twin-p3"
+  "$AQ" cancel twin-p3
+  run "$AQ" drop-evidence mine-p6 --text "a duplicate of twin-p3"
+  assert_failure; assert_output ""
+  run "$AQ" drop-evidence no-such --text "Org/game#8"
+  assert_failure
+}

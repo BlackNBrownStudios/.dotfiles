@@ -36,6 +36,86 @@ cmd_cancel() {
   unlock
 }
 
+# drop <slug> (--dup-of <twin> | --done-by <PR>) [--why <text>] -- close an item whose evidence says it needs no run:
+# <twin> is another live item (queued, running, waiting or in review), or <PR> (owner/repo#N, a GitHub pull URL, or a
+# bare number of this checkout's origin) is merged. The check is the proof, so work the human asked for closes with no
+# ask and no --quote, which cancel_guard asks of any other cancel: 14 of 43 approvals in 7 days asked only whether
+# to drop such an item (ar-8459). It closes as cancelled with cancel_as: duplicate or done, so fleet-dispatch reap drops
+# the board row with the evidence (cancel_drop). agent-ask post refuses an approval for an item drop-evidence finds one for.
+cmd_drop() {
+  local usage="usage: agent-queue drop <slug> (--dup-of <live item slug> | --done-by <owner/repo#N>) [--why <text>]"
+  local slug="${1:?$usage}" f why="" twin="" pr="" as note st
+  shift
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --dup-of) twin="${2:?--dup-of needs the live item it duplicates}"; shift 2 ;;
+      --done-by) pr="$(drop_pr "${2:?--done-by needs the merged PR}")" || exit 1; shift 2 ;;
+      --why) why="${2:?--why needs a reason}"; shift 2 ;;
+      *) die "$usage" ;;
+    esac
+  done
+  [ -n "$twin$pr" ] || die "$usage"
+  [ -z "$twin" ] || [ -z "$pr" ] || die "drop takes --dup-of or --done-by, not both"
+  case "$why" in *$'\n'*) die "--why is one line" ;; esac
+  if [ -n "$twin" ]; then
+    [ "$twin" != "$slug" ] || die "$slug cannot duplicate itself"
+    [ -n "$(find_item "$twin" || true)" ] \
+      || die "$slug: --dup-of $twin: $twin is not a live item (queued, running, waiting or in review), so it proves nothing: another item's PR that merged is --done-by"
+    as=duplicate note="duplicate of $twin"
+  else
+    st="$(pr_state "$pr" || true)"
+    [ "$st" = MERGED ] || die "$slug: --done-by $pr: that PR is ${st:-not readable} here, not MERGED: drop it once the PR merged"
+    as=done note="done by $pr"
+  fi
+  note="$note${why:+: $why}"
+  lock
+  f="$(find_item "$slug" || true)"; [ -n "$f" ] || die "nothing active with slug $slug"
+  cancel_close "$f" "$note" "$(cancel_who)" "$(dead_cause "$f")" "" "$as"
+  unlock
+}
+
+# drop_pr <ref> -> owner/repo#N for a PR named as owner/repo#N, a GitHub pull URL, or a bare N or #N (this checkout's origin).
+drop_pr() {
+  local ref="$1" repo
+  case "$ref" in
+    *://*/pull/*) ref="$(sed -E 's#.*://[^/]+/([^/]+/[^/]+)/pull/([0-9]+).*#\1\#\2#' <<<"$ref")" ;;
+    '#'[0-9]* | [0-9]*) ref="${ref#\#}"
+      repo="$(origin_repo "$PWD" || true)"; [ -n "$repo" ] || die "--done-by $ref: no origin here to say which repo; name it owner/repo#$ref"
+      ref="$repo#$ref" ;;
+  esac
+  [[ "$ref" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$ ]] || die "--done-by takes owner/repo#N, a GitHub pull URL or the number, not $1"
+  printf '%s' "$ref"
+}
+
+# drop-evidence <slug> [--text <words>] -- the evidence cmd_drop would accept for the active item, one line each:
+# `dup-of <slug>` (its overlaps: item, or a word of the text that is another live item's slug) and `done-by <PR>` (a
+# merged PR the text names: owner/repo#N or a GitHub pull URL). Exit 1 when there is none or the item is not active.
+# agent-ask post reads it to refuse an approval whose answer drop already settles.
+cmd_drop_evidence() {
+  local slug="${1:?usage: agent-queue drop-evidence <slug> [--text <words>]}" f text=""
+  shift
+  [ "${1:-}" != --text ] || text="${2-}"
+  lock_read
+  f="$(find_item "$slug" || true)"; [ -n "$f" ] || return 1
+  drop_evidence "$f" "$text"
+}
+
+drop_evidence() {
+  local f="$1" text="$2" slug t found=1
+  slug="$(fm_get "$f" slug)"
+  t="$(fm_get "$f" overlaps)"
+  if [ -n "$t" ] && [ "$t" != "$slug" ] && [ -n "$(find_item "$t" || true)" ]; then echo "dup-of $t"; found=0; fi
+  while IFS= read -r t; do
+    t="${t%.}"
+    [ "$t" != "$slug" ] && [ -n "$(find_item "$t" || true)" ] && { echo "dup-of $t"; found=0; }
+  done < <(grep -oE '[A-Za-z0-9][A-Za-z0-9_.+-]*[-0-9][A-Za-z0-9_.+-]*' <<<"$text" | sort -u | awk 'NR <= 40')
+  while IFS= read -r t; do
+    [ "$(pr_state "$t" || true)" = MERGED ] && { echo "done-by $t"; found=0; }
+  done < <({ grep -oE '[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+' <<<"$text"
+             grep -oE '://[^/ ]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[0-9]+' <<<"$text" | sed -E 's#://[^/]+/([^/]+/[^/]+)/pull/([0-9]+)#\1\#\2#'; } | sort -u | awk 'NR <= 10')
+  return "$found"
+}
+
 # cancel_close <file> <why> <by> <cause> <end> [<as>] -- close an active item as cancelled: its window or session
 # when it owns one, then status, cancelled_by:, cancel_why:, cancel_as:, cancel_cause: and, for a return, end_reason:.
 # The caller holds the lock and has checked <why>.
