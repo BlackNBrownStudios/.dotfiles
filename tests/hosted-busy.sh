@@ -54,34 +54,32 @@ left=$(awk -F': *' 'tolower($1) == "x-ratelimit-remaining" { print $2 + 0 }' "$t
 echo "hosted-busy.sh: ${left:-unknown} calls left this hour on the run's token" >&2
 runs=$(jq -r '.workflow_runs[].id' "$tmp/runs" | awk -v skip="$skip" '$0 != skip')
 
-# One call per run, all at once, so this stays a second or two.
-pids=()
-for r in $runs; do
-  gh_get "actions/runs/$r/jobs?filter=latest&per_page=100" >"$tmp/$r" &
-  pids+=("$!")
-done
-for p in "${pids[@]}"; do wait "$p"; done
-
-busy=0 planned=()
-for r in $runs; do
+# count_run <run id>: the hosted slots one run holds, its listed jobs plus, when it planned shards
+# it has not created yet, its weights job's notice. A job's id is its check run's, whose
+# annotations hold the notice.
+count_run() {
+  local r=$1 n ids j a
+  gh_get "actions/runs/$r/jobs?filter=latest&per_page=100" >"$tmp/$r"
   n=$(jq -e '[.jobs[] | select(.status != "completed" and any(.labels[]; test("^(ubuntu|windows|macos)-")))] | length' "$tmp/$r")
-  busy=$((busy + n))
   # Planned, not created: weights done and no fast job listed yet, not even fast's skipped one.
   # The job name is tests.yml's (tests/unit/hosted_busy.bats pins both names).
   ids=$(jq -r 'if any(.jobs[]; (.name // "") | startswith("fast tier (")) then empty
     else .jobs[] | select(.name == "shard weights" and .conclusion == "success") | .id end' "$tmp/$r")
-  for j in $ids; do planned+=("$j"); done
-done
+  for j in $ids; do
+    gh_get "check-runs/$j/annotations?per_page=100" >"$tmp/a$j"
+    a=$(jq -e '[.[] | select(.title == "hosted shards") | .message | tonumber] | last // 0' "$tmp/a$j")
+    n=$((n + a))
+  done
+  echo "$n"
+}
 
-# A job's id is its check run's, whose annotations hold the notice.
+# Each run's calls in one background job, all runs at once, so this stays a second or two.
 pids=()
-for j in "${planned[@]}"; do
-  gh_get "check-runs/$j/annotations?per_page=100" >"$tmp/a$j" &
+for r in $runs; do
+  count_run "$r" >"$tmp/n$r" &
   pids+=("$!")
 done
 for p in "${pids[@]}"; do wait "$p"; done
-for j in "${planned[@]}"; do
-  n=$(jq -e '[.[] | select(.title == "hosted shards") | .message | tonumber] | last // 0' "$tmp/a$j")
-  busy=$((busy + n))
-done
+busy=0
+for r in $runs; do busy=$((busy + $(<"$tmp/n$r"))); done
 echo "$busy"

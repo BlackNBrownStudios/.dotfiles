@@ -293,7 +293,7 @@ matrix() {
   [ $# -ge 2 ] || die "usage: shard.sh --matrix <list> <tier>=<max>..."
   [[ ${SHARD_SECONDS-} =~ ^[1-9][0-9]*$ ]] || die "--matrix needs SHARD_SECONDS, a whole number of seconds"
   local picked arg tier max files total n i t sep="" seats wanted over best runner kind weighed heavy fits=0 run=0 full=0
-  local -a tiers=() ns=() ks=() kinds=() totals=() maxes=() heavies=() floors=()
+  local -a tiers=() ns=() ks=() kinds=() totals=() maxes=() heavies=()
   [[ ${SHARD_HOSTED_FREE-} =~ ^([0-9]+)?$ ]] || die "SHARD_HOSTED_FREE '$SHARD_HOSTED_FREE' is not a whole number of runners"
   [[ -z ${SHARD_POOL_SECONDS-} || $SHARD_POOL_SECONDS =~ ^[1-9][0-9]*$ ]] || die "SHARD_POOL_SECONDS '$SHARD_POOL_SECONDS' is not a whole number of seconds"
   [[ ${SHARD_POOL_MAX-} =~ ^([0-9]+)?$ ]] || die "SHARD_POOL_MAX '$SHARD_POOL_MAX' is not a whole number of shards"
@@ -320,7 +320,8 @@ matrix() {
     elif [ -n "$files" ]; then
       weighed=$(weigh "$tier" "$files")
       total=$(awk -F'\t' '{ s += $1 } END { printf "%.0f", s }' <<<"$weighed")
-      [ -z "${SHARD_POOL_SECONDS-}" ] ||
+      # Its heavy files, counted only with the runner split on: they keep hosted shards (below).
+      [ -z "${SHARD_POOL_SECONDS-}" ] || [ -z "${SHARD_HOSTED_FREE-}${SHARD_POOL_MAX-}" ] || [ -n "${SHARD_FORK-}" ] ||
         heavy=$(awk -F'\t' -v B="$SHARD_POOL_SECONDS" '$1 + 0 > B + 0 { k++ } END { print k + 0 }' <<<"$weighed")
       n=$(((total + SHARD_SECONDS - 1) / SHARD_SECONDS))
       ((n >= 1)) || n=1
@@ -352,24 +353,19 @@ matrix() {
   # 48212213827 and 48212092763 (2026-12-09) each read 15 slots free and sent 33 shards hosted,
   # 7 of them integ and editors, and 9 waited over two minutes for a slot.
   read -r fits seats < <(pool_seats "$full" "$run")
-  for t in "${!tiers[@]}"; do
-    floors[t]=0
-    [ -z "${SHARD_HOSTED_FREE-}${SHARD_POOL_MAX-}" ] || [ -n "${SHARD_FORK-}" ] ||
-      floors[t]=$((heavies[t] < ns[t] ? heavies[t] : ns[t]))
-  done
   wanted=$seats
   while ((seats > 0)); do
     best=-1
     for t in "${!tiers[@]}"; do
-      ((ns[t] - ks[t] > floors[t])) || continue
+      ((ns[t] - ks[t] > heavies[t])) || continue
       ((best >= 0 && ns[t] - ks[t] <= ns[best] - ks[best])) || best=$t
     done
     ((best >= 0)) || break
     ks[best]=$((ks[best] + 1)) seats=$((seats - 1))
   done
   ((wanted == 0)) || for t in "${!tiers[@]}"; do
-    ((floors[t] > 0 && ns[t] - ks[t] == floors[t])) || continue
-    echo "shard.sh: ${tiers[t]}: keeps ${floors[t]} of its ${ns[t]} shards hosted, one per picked file heavier than the pool budget of ${SHARD_POOL_SECONDS}s$( ((heavies[t] <= ns[t])) || echo "; its ${heavies[t]} such files share them")" >&2
+    ((heavies[t] > 0 && ns[t] - ks[t] <= heavies[t])) || continue
+    echo "shard.sh: ${tiers[t]}: keeps $((ns[t] - ks[t])) of its ${ns[t]} shards hosted, one per picked file heavier than the pool budget of ${SHARD_POOL_SECONDS}s$( ((heavies[t] <= ns[t])) || echo "; its ${heavies[t]} such files share them")" >&2
   done
   # The pool budget: with $SHARD_POOL_SECONDS (B) set, a tier with pool shards gets more of them
   # until its load per speed unit (predicted seconds over hosted shards times
