@@ -2,6 +2,43 @@ use super::*;
 
 /// ar-3326: the glance every surface renders counts each slot once and names what the slots
 /// are doing.
+/// The JSON keys of `hub ci --json`'s glance, in order: readers read them by name.
+const GLANCE_KEYS: &[&str] = &[
+    "alert",
+    "busy",
+    "cpu",
+    "done",
+    "done_1h",
+    "done_5h",
+    "down",
+    "drain",
+    "expected",
+    "feed",
+    "head",
+    "hosted",
+    "idle",
+    "kinds",
+    "level",
+    "long",
+    "machines",
+    "next",
+    "oldest",
+    "parts",
+    "pass",
+    "pass_1h",
+    "pass_5h",
+    "pending",
+    "pending_line",
+    "queued",
+    "runs",
+    "units",
+    "unity",
+    "unread",
+    "up",
+    "waiting",
+    "waiting_more",
+];
+
 #[test]
 fn the_glance_counts_each_slot_once() {
     let mut i = crate::machines::tests::fleet();
@@ -34,44 +71,7 @@ fn the_glance_counts_each_slot_once() {
     // Readers of `hub ci --json` read these JSON keys by name, so a renamed field shows here first.
     let v = serde_json::to_value(g).unwrap();
     let keys = |v: &Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
-    assert_eq!(
-        keys(&v),
-        [
-            "alert",
-            "busy",
-            "cpu",
-            "done",
-            "done_1h",
-            "done_5h",
-            "down",
-            "drain",
-            "expected",
-            "feed",
-            "head",
-            "hosted",
-            "idle",
-            "kinds",
-            "level",
-            "long",
-            "machines",
-            "next",
-            "oldest",
-            "parts",
-            "pass",
-            "pass_1h",
-            "pass_5h",
-            "pending",
-            "pending_line",
-            "queued",
-            "runs",
-            "units",
-            "unity",
-            "unread",
-            "up",
-            "waiting",
-            "waiting_more"
-        ]
-    );
+    assert_eq!(keys(&v), GLANCE_KEYS);
     assert_eq!(
         keys(&v["kinds"][0]),
         ["done", "done_1h", "done_5h", "kind", "oldest", "pass", "running", "usual", "waiting"]
