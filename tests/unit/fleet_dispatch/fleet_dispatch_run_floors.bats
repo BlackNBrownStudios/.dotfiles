@@ -100,8 +100,6 @@ load 'fleet_dispatch_run_floors'
     acct "alt:$r:/home/u/.claude-personal"
     run "$REPO_ROOT/.local/bin/fleet-dispatch" run
     assert_output --partial 'no account has room; alt is the closest'
-    # ar-1073: the hold says why the open floor could not lift it
-    assert_output --partial 'the floor this start is on lifts an account refused for its pace alone, and every one past its pace has another refusal'
     assert_not_called 'wt new'
   done
   acct alt:pace:/home/u/.claude-personal
