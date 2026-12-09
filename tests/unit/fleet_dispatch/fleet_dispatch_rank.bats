@@ -112,16 +112,18 @@ load 'main'
   assert_equal "$(jq -r .key <<<"$output")" k
 }
 
-@test "picks: a queued item that has not started holds no area, so its sibling starts at once; started, it holds (ar-8361)" {
+@test "picks: a queued item with no work in flight holds no area, so its sibling starts at once; started, or requeued with a PR, it holds (ar-8361)" {
   verdict game agent k dispatch S 1 wilds
   started_item queued-work '' '' wilds '' queued
+  started_item requeued-pr '' '' combat '' queued
+  sed -i '/^---$/i open_pr: o/game#21' "$AGENT_QUEUE_DIR"/queued/*-requeued-pr.md
   run busy_areas
-  assert_equal "$output" '[]'
+  assert_equal "$output" '["game/combat"]'
   run picks "$(c_area k 1)" 1
   assert_equal "$(jq -r .key <<<"$output")" k
   agent-queue move queued-work running >/dev/null
   run busy_areas
-  assert_equal "$output" '["game/wilds"]'
+  assert_equal "$(jq -c sort <<<"$output")" '["game/combat","game/wilds"]'
   run picks "$(c_area k 1)" 1
   assert_output ''
 }

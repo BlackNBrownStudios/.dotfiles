@@ -479,8 +479,8 @@ row_asker() { asker_map; jq -r --arg k "$1" '.[$k] // empty' <<<"$ASKER_MAP"; }
 
 # queue_areas -> "<project>/<area>" for every active queue item that names an area. An item holds
 # its area from start until reap closes it, so a session that ended unreaped still holds it. A queued
-# item has not started and holds none: hc-1865, queued on a codex provider hold, kept its sibling hc-1864
-# off for 11h (ar-8361). Nor does a red item reap holds in review for its watch (watch_wait: reap read its
+# item with no work in flight (no branch:, pr: or open_pr:; one requeued with a PR still holds) holds none:
+# hc-1865, queued on a codex provider hold, kept its sibling hc-1864 off for 11h (ar-8361). Nor does a red item reap holds in review for its watch (watch_wait: reap read its
 # session gone, its PR merged, and the close waits on the watch reading OK): one in review whose every pr: has its merged: commit, no
 # partial landing left, whose marker was written since its started:, so a --repeat rerun's live session
 # is not read by an old run's marker. It works no area. Why: ar-3447 and ar-4665 held agent-runtime/watch
@@ -493,9 +493,10 @@ queue_areas() {
   agent-queue list --json --state active 2>/dev/null | jq -r '
     def words: [(. // "" | tostring) | splits("\\s+") | select(. != "")];
     def landed: (.pr | words | length) as $n | $n > 0 and (.merged | words | length) >= $n;
+    def in_flight: any(.branch, .pr, .open_pr; words | length > 0);
     def marked($m): $m[.slug] as $t | $t != null and $t >= (.started // "" | tostring | try fromdateiso8601 catch 0);
     ($ARGS.positional | [range(0; length; 2) as $i | {key: .[$i], value: (.[$i + 1] | tonumber)}] | from_entries) as $m
-    | select(.area and .state != "queued")
+    | select((.area // "") != "" and (.state != "queued" or in_flight))
     | select((.state == "review" and (.partial // "" | tostring) != "yes" and landed and marked($m)) | not)
     | "\(.project)/\(.area)"' --args ${gone[@]+"${gone[@]}"} 2>/dev/null
   return 0
