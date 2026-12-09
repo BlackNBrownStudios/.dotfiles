@@ -285,11 +285,12 @@ fn a_key_another_hosts_triage_dropped_is_proposed_earlier_here() {
     ledger("edit-host", &edited);
     ledger(
         "key-host",
-        &dropped("#from/x check(watch): bench tripped since"),
+        &dropped("#from/x check(watch): bench-stale-extra tripped since"),
     );
     assert!(!proposed_earlier(&v.p, "scratch", key).unwrap());
     ledger("triage-host", &dropped(&line));
     assert!(proposed_earlier(&v.p, "scratch", key).unwrap());
+    // NEGATIVE CONTROL: a key the dropped one only starts with is another watch's.
     assert!(!proposed_earlier(&v.p, "scratch", "check(watch): bench").unwrap());
     // A line another host's sweep left in a project's Inbox holds the key too.
     let v = vault("keyed-other-host-inboxed", "", "");
