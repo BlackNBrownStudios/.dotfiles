@@ -286,7 +286,7 @@ fn to_write(b: WriteBody) -> Result<Write, &'static str> {
         "add" => Verb::Add {
             text: b.text,
             priority: if b.priority.is_empty() {
-                hub_core::priority::row_default().into()
+                agent_core::priority::row_default().into()
             } else {
                 b.priority
             },
