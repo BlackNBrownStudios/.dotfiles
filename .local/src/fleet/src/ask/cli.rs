@@ -10,6 +10,15 @@
 //! - `decision-line FILE SAID`: the ask's question, the answer SAID and its option's meaning.
 //! - `drop [--held] FILE KEY...`: remove those keys' lines in one locked rewrite; `--held`: the
 //!   caller holds the project's lock already.
+//! - `record-answer FILE BY ANSWER [KEY VALUE...]`: the answer fields and those given, in one
+//!   locked rewrite (state.rs); exit 1, writing nothing, when the judge, an agent or a hold may not
+//!   answer it now, or the file is gone; 2 for a field refused.
+//! - `close-ask STATUS ID [REASON...]`: close the ask, says `STATUS ID` on stderr.
+//! - `delivery-claim FILE`: claim a queued or stale delivery and print its stamp; exit 1 when there
+//!   is none to take (AGENT_ASK_DELIVERY_STALE: a claim's age in seconds that counts as dead).
+//! - `delivery-finish [--spent] FILE STAMP done|failed NOTE`: end the claim STAMP made, if it is
+//!   still the ask's; `--spent` clears a beside answer's `delivery_answer`.
+//! - `queue-changed`, `delivery-changed`: touch the store's `.changed` or `.deliver` marker.
 //! - `not-an-answer TEXT`, `agrees TEXT`: exit 0 when the reply is no answer, or agrees with a
 //!   recommendation, else 1 (reply).
 //! - `picked OPTIONS TEXT`: the one option the reply picks, no newline; nothing when it picks none.
@@ -19,7 +28,7 @@
 //!
 //! A call the op does not know exits EX_USAGE; a verb's usage error exits 2, as the bash did.
 
-use super::{drop, list, reply};
+use super::{drop, exit_of, list, reply, set, state, EX_BAD_CALL, EX_MISSING};
 use crate::call::{Call, EX_USAGE};
 use crate::clock;
 use agent_core::asks::{self, find, named_options, Ask, Scope};
@@ -36,9 +45,6 @@ pub const VERBS: &[(&str, crate::front::Verb)] = &[
     ("answer-names", answer_names_verb),
     ("resumable", resumable_verb),
 ];
-
-const EX_BAD_CALL: i32 = 2; // mechanism: the exit the bash verbs gave a call with no id
-const EX_MISSING: i32 = 1; // mechanism: the exit the bash verbs gave for no such ask
 
 /// The project the current directory belongs to: what a call with no project names.
 fn here() -> String {
@@ -248,6 +254,18 @@ fn resumable_verb(args: &[String]) -> i32 {
     0
 }
 
+/// A state op's end: its message on stderr, and its exit.
+fn said(r: state::Said) -> i32 {
+    let (code, msg) = match r {
+        Ok(msg) => (0, msg),
+        Err(e) => e,
+    };
+    if !msg.is_empty() {
+        eprintln!("{msg}");
+    }
+    code
+}
+
 /// `id TAB option` for each row of `id TAB options TAB answer` whose answer names exactly one of
 /// the options (an answer typed in a session has its `in session: ` stamp dropped first).
 fn picks(rows: &str) -> String {
@@ -314,7 +332,97 @@ fn dispatch(c: &Call) -> Result<Out, String> {
                 }
             })
         }
-        // The reply readers have their own table, which also owns the error for an unknown op.
+        // The answer state and the reply readers have their own tables; the last owns the error
+        // for an unknown op.
+        _ => state_op(c),
+    }
+}
+
+/// An io error of a state op: said on stderr, exit 2 for a field refused, else 1.
+fn state_failed(op: &str, e: &std::io::Error) -> Out {
+    eprintln!("agent-ask: store: {op}: {e}");
+    (String::new(), exit_of(e))
+}
+
+/// The op's first word, an ask id; empty when none was given (the op says its usage).
+fn id_word(c: &Call) -> &str {
+    c.words.first().map_or("", String::as_str)
+}
+
+/// The ops that write an ask's answer state (state.rs).
+fn state_op(c: &Call) -> Result<Out, String> {
+    let root = asks::root();
+    let now = clock::now();
+    match c.op.as_str() {
+        "record-answer" => {
+            let file = Path::new(c.word(0, "a file")?);
+            let (by, answer) = (c.word(1, "who answers")?, c.word(2, "the answer")?);
+            let extra = set::pairs(&c.words[3..]).ok_or("record-answer: a key with no value")?;
+            Ok(
+                match state::record_answer(&root, file, by, answer, &extra, now) {
+                    Ok(took) => (String::new(), i32::from(!took)),
+                    Err(e) => state_failed(&c.op, &e),
+                },
+            )
+        }
+        "mark-resumed" => Ok((
+            String::new(),
+            said(state::mark_resumed(&root, id_word(c), now)),
+        )),
+        "delivery-seen" => Ok((String::new(), said(state::delivery_seen(&root, id_word(c))))),
+        "close-ask" => {
+            let status = c.word(0, "a status")?;
+            let id = c.words.get(1).map_or("", String::as_str);
+            let reason = c.words.get(2..).unwrap_or_default();
+            Ok((
+                String::new(),
+                said(state::close_ask(&root, status, id, reason, now)),
+            ))
+        }
+        "queue-changed" => {
+            state::queue_changed(&root);
+            Ok((String::new(), 0))
+        }
+        "delivery-changed" => {
+            state::delivery_changed(&root);
+            Ok((String::new(), 0))
+        }
+        _ => delivery_op(c),
+    }
+}
+
+/// The ops that claim and end an answer's delivery (state.rs).
+fn delivery_op(c: &Call) -> Result<Out, String> {
+    let now = clock::now();
+    match c.op.as_str() {
+        "delivery-claim" => {
+            let file = Path::new(c.word(0, "a file")?);
+            Ok(
+                match state::claim_delivery(file, now, state::delivery_stale()) {
+                    Ok(Some(stamp)) => (format!("{stamp}\n"), 0),
+                    Ok(None) => (String::new(), 1),
+                    Err(e) => state_failed(&c.op, &e),
+                },
+            )
+        }
+        "delivery-finish" => {
+            let file = Path::new(c.word(0, "a file")?);
+            let (stamp, end) = (
+                c.word(1, "the claim's stamp")?,
+                c.word(2, "done or failed")?,
+            );
+            let note = c.word(3, "a note")?;
+            if !matches!(end, "done" | "failed") {
+                return Err(format!("delivery-finish: {end} is not done or failed"));
+            }
+            let spent = c.flag("--spent").is_some();
+            Ok(
+                match state::finish_delivery(&asks::root(), file, stamp, end, note, spent, now) {
+                    Ok(ended) => (String::new(), i32::from(!ended)),
+                    Err(e) => state_failed(&c.op, &e),
+                },
+            )
+        }
         _ => reply_op(c),
     }
 }
@@ -346,8 +454,11 @@ fn reply_op(c: &Call) -> Result<Out, String> {
     }
 }
 
+/// The flags of the `store` ops that take no value.
+const SWITCHES: &[&str] = &["--one", "--held", "--spent"];
+
 pub fn store(args: &[String]) -> i32 {
-    match Call::parse(args, &["--one", "--held"]).and_then(|c| dispatch(&c)) {
+    match Call::parse(args, SWITCHES).and_then(|c| dispatch(&c)) {
         Ok((out, code)) => {
             print(&out);
             code
@@ -460,7 +571,7 @@ mod tests {
     }
 
     fn run(a: &[&str]) -> Result<Out, String> {
-        Call::parse(&args(a), &["--one", "--held"]).and_then(|c| dispatch(&c))
+        Call::parse(&args(a), SWITCHES).and_then(|c| dispatch(&c))
     }
 
     #[test]
@@ -607,6 +718,56 @@ mod tests {
         assert_eq!(run(&["quote-picks", "--", &f, "drop", "yes"]).unwrap().1, 2);
         // An unreadable file is a store error, never the reading's 1 ("they name another option").
         assert!(run(&["quote-picks", "--", "/no/such", "drop", "x"]).is_err());
+    }
+
+    #[test]
+    fn the_state_ops_check_their_call_before_they_write() {
+        assert!(
+            run(&["record-answer", "--", "/no/such.md", "human"]).is_err(),
+            "needs the answer"
+        );
+        assert!(
+            run(&["record-answer", "--", "/no/such.md", "human", "go", "k"]).is_err(),
+            "a key with no value"
+        );
+        assert_eq!(
+            run(&["record-answer", "--", "/no/such.md", "human", "go"])
+                .unwrap()
+                .1,
+            1,
+            "a missing file"
+        );
+        assert_eq!(run(&["delivery-claim", "--", "/no/such.md"]).unwrap().1, 1);
+        assert!(
+            run(&["delivery-finish", "--", "/no/such.md", "t", "done"]).is_err(),
+            "needs the note"
+        );
+        assert!(
+            run(&["delivery-finish", "--", "/no/such.md", "t", "later", "n"]).is_err(),
+            "done or failed only"
+        );
+        assert!(run(&["close-ask"]).is_err(), "needs a status");
+        assert_eq!(
+            run(&["close-ask", "--", "cancelled"]).unwrap().1,
+            2,
+            "no id"
+        );
+    }
+
+    #[test]
+    fn delivery_claim_prints_the_stamp_it_wrote() {
+        let s = Scratch::new("ask-claim-op");
+        let f = s.0.join("p/C.md");
+        write(&f, "id: C\ndelivery: queued\n");
+        let f = f.to_string_lossy().into_owned();
+        let (out, code) = run(&["delivery-claim", "--", &f]).unwrap();
+        assert_eq!(code, 0);
+        let want = format!("delivery_at: {}", out.trim_end());
+        assert!(std::fs::read_to_string(&f).unwrap().contains(&want));
+        assert_eq!(
+            run(&["delivery-claim", "--", &f]).unwrap(),
+            (String::new(), 1)
+        );
     }
 
     #[test]

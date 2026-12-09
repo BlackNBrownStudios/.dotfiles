@@ -352,6 +352,12 @@ pub fn link(l: &Link) -> Result<Menu, String> {
                 l.label
             ))
         }
+        Toggle::HumanInLoop => {
+            return Err(format!(
+                "{}: human in loop, which the human sets off in Settings (human.in_loop)",
+                l.label
+            ))
+        }
         Toggle::None => {
             return Err(format!(
                 "{}: no switch, {}",
@@ -576,5 +582,7 @@ mod tests {
         assert_eq!(names(&link(&l).unwrap()), ["Release"]);
         l.switch = Toggle::Locked;
         assert!(link(&l).is_err());
+        l.switch = Toggle::HumanInLoop;
+        assert!(link(&l).unwrap_err().contains("human.in_loop"));
     }
 }

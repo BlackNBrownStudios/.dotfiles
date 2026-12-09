@@ -423,6 +423,7 @@ wp_wait() {
   # "pid<TAB>age<TAB>cmd": one ps for the ages; a process gone since the snapshot drops out.
   [ -z "$pids" ] || lines="$(awk -F'\t' 'FILENAME == ARGV[1] { split($0, a, " "); age[a[1]] = a[2]; next }
       ($1 in age) { print $1 "\t" age[$1] "\t" substr($2, 1, 500) }' <(ps -o pid=,etimes= -p "$pids" 2>/dev/null) - <<<"$lines")"
+  # bounded: a number, flag or timestamp
   jq -Rsc --argjson alone "$alone" --arg log "$([ -z "$root" ] || gate_log_min "$root")" '
     {procs: (split("\n") | map(select(. != "") | split("\t") | [(.[0] | tonumber), (.[1] | tonumber), (.[2:] | join("\t"))])),
      alone: $alone, log_min: ($log | tonumber? // null)}' <<<"$lines"

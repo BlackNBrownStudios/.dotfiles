@@ -137,7 +137,8 @@ pub struct Queued {
     pub can: Vec<Fit>,
     /// The labels no online runner or pool holds, when nobody can take it.
     pub missing: Vec<String>,
-    /// No online runner can take it: a label none of them holds, or no one runner holding all.
+    /// No online runner can take it: a label none of them holds, or no one runner holding all. A hosted
+    /// job is stuck only when it asks for a label GitHub's runners do not name.
     pub stuck: bool,
     /// GitHub runs it on its own runners (the exporter's `hosted="true"`), so none of ours can
     /// take it and none need to.

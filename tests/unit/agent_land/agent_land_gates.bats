@@ -563,6 +563,9 @@ EOF
   assert_equal "$(merges)" 0
   run agent-queue show crit --json
   assert_equal "$(jq -r .validate <<<"$output")" validate-crit-01234567
+  # The older head's item is cancelled as a duplicate of the new one, so reap drops its row, never re-promotes it (ar-8161).
+  run agent-queue show validate-crit-aaaaaaaa --json
+  assert_equal "$(jq -r '[.status, .cancel_as] | join(" ")' <<<"$output")" "cancelled duplicate"
 }
 
 @test "files that cannot be read on an open PR refuse the merge (workflow_gate, before the checks)" {
@@ -658,6 +661,25 @@ EOF
   assert_output 0
   # Negative control: the same PR lands once the hold grants the item by a name grant-names gives it.
   "$HOLD" grant land "$(agent-queue grant-names ship | cut -d' ' -f1)"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_output --partial 'landed #42'
+}
+
+# human.in_loop on stops land like a hold, and no grant lifts it: the human sets it off (ar-8564).
+@test "human in loop on: agent-land refuses before the checks and names the setting; off lands (ar-8564)" {
+  export AGENT_HOLD_DIR="$HOME/.agent/holds"
+  export SETTINGS_OVERRIDES="$SANDBOX/overrides"
+  item ship
+  printf 'human.in_loop|on|1700000000||human\n' > "$SETTINGS_OVERRIDES"
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'agent-land: hold failed: land is held: land since - by human.in_loop: human in loop'
+  assert_output --partial 'human.in_loop is on, so nothing lands until the human sets it off'
+  run grep -c 'pr checks\|pr merge' "$LOG"
+  assert_output 0
+  # NEGATIVE CONTROL: off, the same PR lands.
+  printf 'human.in_loop|off|1700000000||human\n' > "$SETTINGS_OVERRIDES"
   run "$LAND" 42 --item ship
   assert_success
   assert_output --partial 'landed #42'

@@ -389,7 +389,7 @@ fn cmd_ptask_file(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
     };
     let q = query.join(" ");
     let pick = if ctx.exact {
-        Pick::Exact(q.trim_end().to_string())
+        Pick::Exact(q.trim().to_string())
     } else {
         Pick::new(&q, false)?
     };

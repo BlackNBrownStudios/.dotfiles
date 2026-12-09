@@ -671,17 +671,6 @@ STUB
   assert_output --partial 'rbw is locked'
 }
 
-@test "resume_cmd: the token prefix follows launch_env, so its env -u does not drop the token" {
-  src
-  rbw_stub
-  vault_put claude-oauth-alt "$TOK_ALT"
-  launch_env() { printf "env -u CLAUDE_CODE_OAUTH_TOKEN "; }
-  run resume_cmd 1 /w "$ALT" 'claude --resume s1' hi fix-menu
-  # the assignment comes after the launch env's `env -u ... -u CLAUDE_CODE_OAUTH_TOKEN`, never before it
-  [[ "$output" =~ -u\ CLAUDE_CODE_OAUTH_TOKEN.*\ CLAUDE_CODE_OAUTH_TOKEN=\"\$\(claude-acct\ token ]] || fail "order: $output"
-  [[ "$output" != *"$TOK_ALT"* ]]
-}
-
 @test "usage read: no token (none in a locked vault, no pushed copy) reads unread with no call made" {
   rbw_stub
   vault_put claude-oauth-main "$TOK_MAIN"

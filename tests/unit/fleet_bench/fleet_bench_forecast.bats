@@ -361,13 +361,13 @@ rowp() {
   assert_line --partial 'queue:game  q2'
 }
 
-@test "forecast reads the slot count from the pace target dispatch published, never the conf's DISPATCH_RUN_FLOOR (ar-4200)" {
+@test "forecast reads the slot count from the pace target dispatch published, never a conf number (ar-4200)" {
   row a lab/game-agent-1:1 0 1 > "$SNAP"; sample_at 0
   iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
   items_stub \
     '{"slug":"q1","project":"game","mode":"oneshot","state":"queued","queued":"'"$(iso "$T0")"'"}' \
     '{"slug":"q2","project":"game","mode":"oneshot","state":"queued","queued":"'"$(iso "$T0")"'"}'
-  # the accounts carry 2 now, whatever DISPATCH_RUN_FLOOR says: the slots are the last pass's headroom target, from stats
+  # the accounts carry 2 now: the slots are the last pass's headroom target, from stats
   printf '#!/bin/sh\necho "{\\"room_max_live\\":2}"\n' > "$SANDBOX/bin/stats-stub"; chmod +x "$SANDBOX/bin/stats-stub"
   unset BENCH_QUEUE_SLOTS
   BENCH_DISPATCH_STATS_CMD=stats-stub BENCH_ITEMS_CMD=items-stub BENCH_NOW=$((T0 + 600)) run bash -c '"$0" forecast --json 2>/dev/null' "$SUBJECT"
@@ -668,13 +668,25 @@ epics_fixture() {
     echo '{"action":"dropped","text":"epic(ui): thing b #plan/b","why":"not one"}'
     echo '{"action":"filed","text":"epic(ui): thing c #plan/c"}'
     echo '{"action":"dup","id":"gm-7","text":"epic(ui): thing #plan/cc"}'; } > "$SANDBOX/trace"
-  printf '#!/bin/sh\necho "$*" >> "%s/calls"\ncat "%s/trace"\n' "$SANDBOX" "$SANDBOX" > "$SANDBOX/bin/notes"
+  printf '#!/bin/sh\necho "$*" >> "%s/calls"\n[ "$1" = board ] && { cat "%s/board" 2>/dev/null; exit 0; }\ncat "%s/trace"\n' "$SANDBOX" "$SANDBOX" "$SANDBOX" > "$SANDBOX/bin/notes"
   chmod +x "$SANDBOX/bin/notes"
   run bash -c 'PATH="$2/bin:$PATH"; . "$1"; cd "$2/p"; plan_epic_verdicts a.md b.md c.md d.md e.md; for f in a b c d e; do plan_epic_verdict $f.md; done' _ "$SUBJECT_SRC" "$SANDBOX"
   assert_output $'a.md\tepic gm-5\nb.md\tdropped not one\nc.md\tpending\nd.md\tnone\nepic gm-5\ndropped not one\npending\nnone'
-  # one trace of the shared prefix for the batch, then each plan alone traces its own tag (e has no proposal)
+  # one board read and one trace of the shared prefix for the batch, then each plan alone reads the board and
+  # traces its own tag (e has no proposal)
   run cat "$SANDBOX/calls"
-  assert_output $'log --trace #plan/ --json\nlog --trace #plan/a --json\nlog --trace #plan/b --json\nlog --trace #plan/c --json\nlog --trace #plan/d --json'
+  assert_output $'board --json\nlog --trace #plan/ --json\nboard --json\nlog --trace #plan/a --json\nboard --json\nlog --trace #plan/b --json\nboard --json\nlog --trace #plan/c --json\nboard --json\nlog --trace #plan/d --json'
+  # an epic the board names on a was: line settles its plan with no log read, whatever the log says (ar-8334): the
+  # board is synced, the log is the triaging machine's alone; a row that is no epic names nothing
+  jq -n '{rows: [{id: "gm-8", type: "epic", state: "open", text: "epic(ui): thing", details: ["was: epic(ui): thing c #plan/c"]},
+                 {id: "gm-7", type: "epic", state: "open", text: null},
+                 {id: "gm-9", type: "fix", state: "open", text: "fix(ui): x", details: ["was: epic(ui): thing d #plan/d"]}], done: []}' > "$SANDBOX/board"
+  : > "$SANDBOX/calls"
+  run bash -c 'PATH="$2/bin:$PATH"; . "$1"; cd "$2/p"; plan_epic_verdicts c.md d.md; plan_epic_verdicts c.md' _ "$SUBJECT_SRC" "$SANDBOX"
+  assert_output $'c.md\tepic gm-8\nd.md\tnone\nc.md\tepic gm-8'
+  run cat "$SANDBOX/calls"
+  assert_output $'board --json\nlog --trace #plan/d --json\nboard --json'
+  rm "$SANDBOX/board"
   # a record that cannot be read is unknown for every plan, one with no match none
   printf '#!/bin/sh\necho "notes: index locked" >&2; exit 2\n' > "$SANDBOX/bin/notes"
   run bash -c 'PATH="$2/bin:$PATH"; . "$1"; cd "$2/p"; plan_epic_verdicts a.md b.md' _ "$SUBJECT_SRC" "$SANDBOX"

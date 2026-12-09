@@ -165,7 +165,7 @@ impl TaskView {
                 format!("add to {at} ({})", r.lane),
                 Verb::Add {
                     text: p.text,
-                    priority: hub_core::priority::row_default().into(),
+                    priority: agent_core::priority::row_default().into(),
                     to: None,
                 },
             ),
