@@ -139,6 +139,58 @@ impl Value {
     }
 }
 
+impl Value {
+    /// An object of these keys in this order, as a jq object literal builds it.
+    pub fn obj(kv: Vec<(&str, Value)>) -> Value {
+        Value::Obj(kv.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
+    }
+
+    /// jq's `. + {key: v}` on an object: an existing key keeps its place and takes the value,
+    /// a new one goes last. A non-object is left as it is.
+    pub fn put(&mut self, key: &str, v: Value) {
+        if let Value::Obj(kv) = self {
+            match kv.iter_mut().find(|(k, _)| k == key) {
+                Some(slot) => slot.1 = v,
+                None => kv.push((key.to_string(), v)),
+            }
+        }
+    }
+
+    /// The number a value holds; anything else reads 0 (jq's arithmetic on the fields read here,
+    /// which are always numbers when present).
+    pub fn f(&self) -> f64 {
+        match self {
+            Value::Num(n) => *n,
+            _ => 0.0,
+        }
+    }
+}
+
+/// jq's `sort_by(f)`: a stable sort by jq's order of each item's key.
+pub fn sort_by<T>(items: Vec<T>, f: impl Fn(&T) -> Value) -> Vec<T> {
+    let mut keyed: Vec<(Value, T)> = items.into_iter().map(|x| (f(&x), x)).collect();
+    keyed.sort_by(|a, b| cmp(&a.0, &b.0));
+    keyed.into_iter().map(|(_, x)| x).collect()
+}
+
+/// jq's `group_by(f)`: `sort_by(f)`, then each run of equal keys as one group, in key order.
+pub fn group_by<T>(items: Vec<T>, f: impl Fn(&T) -> Value) -> Vec<Vec<T>> {
+    let mut keyed: Vec<(Value, T)> = items.into_iter().map(|x| (f(&x), x)).collect();
+    keyed.sort_by(|a, b| cmp(&a.0, &b.0));
+    let mut out: Vec<Vec<T>> = Vec::new();
+    let mut last: Option<Value> = None;
+    for (k, x) in keyed {
+        match (&last, out.last_mut()) {
+            (Some(l), Some(g)) if cmp(l, &k).is_eq() => g.push(x),
+            _ => {
+                out.push(vec![x]);
+                last = Some(k);
+            }
+        }
+    }
+    out
+}
+
 /// jq's order of values: null, false, true, numbers, strings (by bytes), arrays (element by
 /// element), objects (by their sorted keys, then those keys' values).
 pub fn cmp(a: &Value, b: &Value) -> std::cmp::Ordering {
