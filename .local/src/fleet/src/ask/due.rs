@@ -272,7 +272,10 @@ pub fn assume_due(env: &Env) -> Out {
         let path = f.to_string_lossy();
         let floor = match sys::probe("human_cancel \"$1\" \"$2\"", &[&path, &ans]) {
             // A dead bridge cannot say the answer is safe: the arm waits for the next pass.
-            sys::Probe::Failed => continue,
+            sys::Probe::Failed => {
+                eprintln!("agent-ask: {id} not assumed: the bash bridge failed, so it waits for the next pass");
+                continue;
+            }
             sys::Probe::Yes(f) if !f.is_empty() => Some(f),
             _ => None,
         };
@@ -1107,16 +1110,16 @@ pub fn batch(env: &Env, words: &[String]) -> Out {
     if first_day.as_deref() == Some(today.as_str()) {
         return (batch_rows(file), 0);
     }
+    // An ask store that cannot be read lists nothing; that must not replace the batch with an empty one.
+    if std::fs::read_dir(&env.root).is_err() && Path::new(file).exists() {
+        eprintln!("agent-ask batch: cannot read the asks; the last batch stands");
+        return (String::new(), 1);
+    }
     batch_park_left(env, file);
     if let Some(dir) = Path::new(file).parent() {
         if std::fs::create_dir_all(dir).is_err() {
             return (String::new(), 1);
         }
-    }
-    // An ask store that cannot be read lists nothing; that must not replace the batch with an empty one.
-    if std::fs::read_dir(&env.root).is_err() && Path::new(file).exists() {
-        eprintln!("agent-ask batch: cannot read the asks; the last batch stands");
-        return (String::new(), 1);
     }
     let text = batch_cut(env, &today);
     let tmp = format!("{file}.{}.tmp", std::process::id());

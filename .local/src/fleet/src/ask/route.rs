@@ -310,11 +310,6 @@ pub fn board_of(ask: &Ask) -> String {
         .unwrap_or_else(|| project.to_string())
 }
 
-/// The oldest standing hold `route_physical` set for the same question on the same sheet, read from
-/// its reason: the question squeezed as agent-hold stores it, then ` (agent-ask <id>, a row on the
-/// <board> sheet); release when done` exactly, with a ` (granted: ...)` tail allowed. None when none
-/// stands or `agent-hold list` fails. Why: reposts of one action left 40 holds and 20 rows for one
-/// keyboard test (2026-12-08).
 /// awk's `sub(/ \(granted: [^)]*\)$/, "")`: the leftmost marker whose tail holds no `)` before the
 /// last character is cut off.
 fn strip_granted(rest: &str) -> &str {
@@ -327,6 +322,11 @@ fn strip_granted(rest: &str) -> &str {
         .map_or(rest, |(g, _)| &rest[..g])
 }
 
+/// The oldest standing hold `route_physical` set for the same question on the same sheet, read from
+/// its reason: the question squeezed as agent-hold stores it, then ` (agent-ask <id>, a row on the
+/// <board> sheet); release when done` exactly, with a ` (granted: ...)` tail allowed. None when none
+/// stands or `agent-hold list` fails. Why: reposts of one action left 40 holds and 20 rows for one
+/// keyboard test (2026-12-08).
 fn open_action_hold(env: &Env, q: &str, board: &str) -> Option<String> {
     let mut w = sys::words(env.ctx.s("AGENT_ASK_HOLD_CMD"));
     w.extend(["list", "--kind", "resource"]);
@@ -524,12 +524,10 @@ pub fn standing_order_for(env: &Env, ask: &Ask, file: &Path) -> Option<(String, 
     }
     let f = file.to_string_lossy();
     // A floor that is named, or that could not be read, leaves the ask with the human.
-    if [
+    if !matches!(
         sys::probe("human_floor \"$1\"", &[&ask_text(ask)]),
-        sys::probe("ask_sets_words \"$1\"", &[&f]),
-    ]
-    .iter()
-    .any(|p| !matches!(p, sys::Probe::No))
+        sys::Probe::No
+    ) || !matches!(sys::probe("ask_sets_words \"$1\"", &[&f]), sys::Probe::No)
     {
         return None;
     }
