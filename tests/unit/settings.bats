@@ -398,6 +398,11 @@ pace.SESSION_RATE|0.09|$SETTINGS_NOW||hand"
   run "$ST" end queue.gone
   assert_failure 1
   assert_output --partial "'queue.gone' is not a setting"
+  # with no registry the stale override still prints, and the exit says no orphan could be told
+  SETTINGS_REGISTRY="$SANDBOX/no-registry.json" run "$ST" stale
+  assert_failure 2
+  assert_output --partial "$K 300: standing since"
+  assert_output --partial "cannot read the settings registry $SANDBOX/no-registry.json"
   # negative control: with the stale one ended too, nothing trips
   run "$ST" end $K
   run "$ST" stale

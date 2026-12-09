@@ -104,10 +104,10 @@ known() {
     settings_has "$1" || die "'$1' is not a setting in $SETTINGS_REGISTRY (settings lists them)"
 }
 
-# orphan KEY -> exit 0 when the registry no longer has KEY but the overrides file still holds a row of
-# it (settings_orphans), which only an end may touch
+# orphan KEY -> exit 0 when the registry no longer has KEY but the overrides file still holds a live
+# row of it (settings_orphans, what stale lists), which only an end may touch
 orphan() {
-    ! settings_has "$1" && [[ -r "$SETTINGS_OVERRIDES" ]] && awk -F'|' -v k="$1" '$1 == k {f = 1} END {exit !f}' "$SETTINGS_OVERRIDES"
+    ! settings_has "$1" && live_rows | awk -F'|' -v k="$1" '$1 == k {f = 1} END {exit !f}'
 }
 
 # list_line KEY [WHY] -> KEY, value, source and default, US-separated, as cmd_list reads them, and with
@@ -133,7 +133,7 @@ cmd_list() {
     done
     _settings_ready 2> /dev/null || die "cannot read the settings registry $SETTINGS_REGISTRY"
     while IFS= read -r k; do
-        line=$(list_line "$k" "$json") || rc=1
+        line=$(list_line "$k" "${json/0/}") || rc=1
         lines+="$line"$'\n'
     done < <(settings_keys "$group")
     [[ -n "$lines" ]] || die "no setting${group:+ in group $group} in $SETTINGS_REGISTRY"
@@ -368,13 +368,14 @@ cmd_history() {
 # the registry no longer has and the one way out; exit 1 when there is one
 cmd_stale() {
     [[ $# -eq 0 ]] || usage
-    local rows orphans k v f u d rc=0
+    local rows orphans k v f u d rc=0 noreg=0
     [[ ! -e "$SETTINGS_OVERRIDES" || -r "$SETTINGS_OVERRIDES" ]] || { echo "settings: cannot read $SETTINGS_OVERRIDES" >&2; exit 2; }
-    orphans=$(settings_orphans "$NOW" 2> /dev/null) || { echo "settings: cannot read the settings registry $SETTINGS_REGISTRY" >&2; exit 2; }
+    # with no registry the stale rows still print, and the exit is 2: no orphan could be told
+    orphans=$(settings_orphans "$NOW" 2> /dev/null) || { orphans="" noreg=1; }
     rows=$(settings_stale "$NOW")
     while IFS='|' read -r k v f d; do
         # an orphan is listed below: promote has no default to fold it into
-        [[ -n "$k" ]] && settings_has "$k" || continue
+        [[ -n "$k" && $'\n'"$orphans" != *$'\n'"$k|"* ]] || continue
         echo "$k $v: standing since $(at "$f") ($d days, over $SETTINGS_STALE_DAYS); settings promote $k folds it into its default, settings end $k drops it"
         rc=1
     done <<< "$rows"
@@ -383,6 +384,7 @@ cmd_stale() {
         echo "$k $v: $([[ -z "$u" ]] && echo "standing since $(at "$f")" || echo "a window from $(at "$f") until $(at "$u")"), but $k is not in $SETTINGS_REGISTRY, so nothing reads it; settings end $k$([[ -z "$u" ]] || echo " @$f") drops it"
         rc=1
     done <<< "$orphans"
+    ((!noreg)) || { echo "settings: cannot read the settings registry $SETTINGS_REGISTRY, so no override of a key it dropped is listed" >&2; exit 2; }
     return "$rc"
 }
 
