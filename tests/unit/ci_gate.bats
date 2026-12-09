@@ -110,10 +110,10 @@ unknown() { comm -13 <(jobs "$1") <(gate_needs "$1"); }
 # cargo_keys <wf>: the cargo cache key every job restores, one a line
 cargo_keys() { grep -E '^ +key: cargo-target-' "$1"; }
 
-@test "the rust and notes jobs restore the same cargo cache key" {
+@test "the rust, queue-bin and notes jobs restore the same cargo cache key" {
   run cargo_keys "$WF"
   assert_success
-  [ "$(wc -l <<<"$output")" -eq 2 ] || fail "want the rust restore and the notes restore: $output"
+  [ "$(wc -l <<<"$output")" -eq 3 ] || fail "want the rust, queue-bin and notes restores: $output"
   [ "$(sort -u <<<"$output" | wc -l)" -eq 1 ] || fail "the cargo cache keys differ: $output"
   # Negative control: a notes key that drifted is named.
   sed '/^  notes:$/,$ s/cargo-target-\${{ runner.os }}/cargo-target-x-${{ runner.os }}/' "$WF" >"$BATS_TEST_TMPDIR/drift.yml"
@@ -220,41 +220,42 @@ hosted_faults() {
   assert_output --partial "weights: the hosted-free count does not read the live hosted load"
 }
 
-# front_faults <wf>: what a PR labeled ci-front (agent-queue's projection of an urgent item) still gets wrong: a runs-on
-# that ignores the label, a weights job that does not send every shard hosted, a label event that would cancel
-# another run's group (or a non-front label that would cancel this PR's own run), or no `labeled` trigger
-front_faults() {
-  local lbl="contains(github.event.pull_request.labels.*.name, 'ci-front')" n
-  grep -E 'runs-on: .*LINUX_RUNNER_LIGHT' "$1" | grep -vF -- "!$lbl" | sed -E 's/^ +//; s/^(.{40}).*/\1/; s/^/runs-on ignores the label: /'
+# route_faults <wf>: a same-repo PR job that a label can send to GitHub-hosted, or a label event that re-runs the
+# PR. Only a fork goes hosted; no job of ours waits on GitHub's runners (ci.md, Runners; the human, 2026-12-08).
+route_faults() {
+  local n
+  grep -E '(runs-on|SHARD_FORK):.*labels\.\*\.name' "$1" | sed -E 's/^ +//; s/^(.{40}).*/\1/; s/^/routes on a label: /'
+  ! grep -qE '^    types: \[[a-z, _]*labeled' "$1" || echo "on: a label re-runs the PR"
   n=$(grep -cE 'runs-on: .*LINUX_RUNNER_LIGHT' "$1") || true
   [ "$n" -ge 3 ] || echo "runs-on: only $n expressions read the pool variable"
-  grep "^      SHARD_FORK:" "$1" | grep -qF -- "$lbl" || echo "weights: SHARD_FORK ignores the label"
-  grep -qF -- "group: shell-tests-\${{ github.ref }}-\${{ github.event_name }}\${{ github.event.action == 'labeled' && github.event.label.name != 'ci-front' && '-label' || '' }}" "$1" ||
-    echo "concurrency: the group is not scoped by the label"
-  grep -qE '^    types: \[[a-z, _]*labeled' "$1" || echo "on: pull_request has no labeled type"
 }
 
-@test "a PR labeled ci-front runs every job and shard on GitHub-hosted runners, and only its own label event shares the PR's concurrency group" {
-  run front_faults "$WF"
+@test "no label routes a same-repo PR's jobs to GitHub-hosted runners, and no label re-runs it (the ci-front label is gone)" {
+  run route_faults "$WF"
   assert_success
   assert_output ''
-  # Negative controls: a job that ignores the label, a weights job that keeps shards on the pool, a group with no
-  # label scope, and a workflow that never sees the label event are each named.
-  sed "0,/^    runs-on: \*pool\$/{s//    runs-on: \${{ fromJSON(vars.LINUX_RUNNER_LIGHT) }}/}" "$WF" >"$BATS_TEST_TMPDIR/job.yml"
-  run front_faults "$BATS_TEST_TMPDIR/job.yml"
-  assert_output --partial "runs-on ignores the label"
-  sed "/^  skills:\$/,/^  [a-z]/s/!contains(github.event.pull_request.labels.\*.name, 'ci-front') && //" "$WF" >"$BATS_TEST_TMPDIR/skills.yml"
-  run front_faults "$BATS_TEST_TMPDIR/skills.yml"
-  assert_output --partial "runs-on ignores the label"
-  sed "/^      SHARD_FORK:/s/ || contains(github.event.pull_request.labels.\*.name, 'ci-front')//" "$WF" >"$BATS_TEST_TMPDIR/shards.yml"
-  run front_faults "$BATS_TEST_TMPDIR/shards.yml"
-  assert_output --partial "weights: SHARD_FORK ignores the label"
-  sed "s/\${{ github.event.action == 'labeled' && github.event.label.name != 'ci-front' && '-label' || '' }}//" "$WF" >"$BATS_TEST_TMPDIR/group.yml"
-  run front_faults "$BATS_TEST_TMPDIR/group.yml"
-  assert_output --partial "concurrency: the group is not scoped"
-  sed "s/^    types: \[opened, synchronize, reopened, labeled\]/    types: [opened, synchronize, reopened]/" "$WF" >"$BATS_TEST_TMPDIR/types.yml"
-  run front_faults "$BATS_TEST_TMPDIR/types.yml"
-  assert_output --partial "no labeled type"
+  # Negative controls: the ci-front clause back on &pool, on SHARD_FORK, and the labeled trigger back.
+  sed "0,/runs-on: &pool \${{ fromJSON(/s//runs-on: \&pool \${{ fromJSON(!contains(github.event.pull_request.labels.*.name, 'ci-front') \&\& /" "$WF" >"$BATS_TEST_TMPDIR/pool.yml"
+  run route_faults "$BATS_TEST_TMPDIR/pool.yml"
+  assert_output --partial "routes on a label"
+  sed "/^      SHARD_FORK:/s/!= github.repository/!= github.repository || contains(github.event.pull_request.labels.*.name, 'ci-front')/" "$WF" >"$BATS_TEST_TMPDIR/shards.yml"
+  run route_faults "$BATS_TEST_TMPDIR/shards.yml"
+  assert_output --partial "routes on a label"
+  sed "s/^    types: \[opened, synchronize, reopened\]/    types: [opened, synchronize, reopened, labeled]/" "$WF" >"$BATS_TEST_TMPDIR/types.yml"
+  run route_faults "$BATS_TEST_TMPDIR/types.yml"
+  assert_output --partial "a label re-runs the PR"
+}
+
+@test "no workflow's runs-on reads a label, and gate guard's own same-repo run reads the pool variable" {
+  local wfdir="$BATS_TEST_DIRNAME/../../.github/workflows" gg='runs-on: .*full_name == github\.repository && vars\.LINUX_RUNNER_LIGHT'
+  run grep -lE '(runs-on|SHARD_FORK):.*labels\.\*\.name' "$wfdir"/*.yml
+  assert_output ''
+  run grep -cE "$gg" "$wfdir/gate-guard.yml"
+  assert_output 1
+  # Negative control: gate guard's own run sent hosted again.
+  sed 's/&& vars\.LINUX_RUNNER_LIGHT || /\&\& '"'"'"ubuntu-24.04"'"'"' || /' "$wfdir/gate-guard.yml" >"$BATS_TEST_TMPDIR/gg.yml"
+  run grep -cE "$gg" "$BATS_TEST_TMPDIR/gg.yml"
+  assert_output 0
 }
 
 @test "fleet-agent.yml's image job runs where the &pool anchor says" {
@@ -433,7 +434,7 @@ kinds() {
 
 @test "every test-image and cargo-cache step passes the registry address and secret, and the action hardcodes no address" {
   uses=$(grep -cE "uses: \./\.github/actions/(test-image|cargo-cache|notes-bin)\$" "$WF")
-  [ "$(grep -c "uses: \./\.github/actions/cargo-cache\$" "$WF")" -eq 3 ] || fail "want the rust restore and save and the notes restore"
+  [ "$(grep -c "uses: \./\.github/actions/cargo-cache\$" "$WF")" -eq 4 ] || fail "want the rust restore and save, the queue-bin restore and the notes-bin restore"
   [ "$uses" -ge 12 ] || fail "want every job loading the image or the cargo cache counted, got $uses"
   run grep -c '^          registry: \${{ vars\.CI_REGISTRY }}$' "$WF"
   assert_output "$uses"

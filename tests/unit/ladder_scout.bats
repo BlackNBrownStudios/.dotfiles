@@ -19,7 +19,7 @@ setup() {
   cat > "$LADDER_SCOUT_SOURCES" <<'E'
 # name kind ref
 nim   litellm-key  /x/nim.key  rpm=40 priority=low
-reserve litellm-key /x/reserve.key max_live=2 alert=off
+reserve litellm-key /x/reserve.key max_live=2
 agy   agy          gemini
 codex codex        /x/codex
 E
@@ -128,6 +128,24 @@ E
   assert_success
   refute_output --partial "reserve"
   [ ! -s "$BATS_TEST_TMPDIR/notes.log" ]
+}
+
+@test "a live override of a source's priority wins over its line: nim set to must is not scouted" {
+  printf 'source.nim.priority|must|0||test\n' >> "$SETTINGS_OVERRIDES"
+  run "$SCOUT"
+  assert_success
+  refute_output --partial "nim (nim)"
+  # negative control: with the override gone the line's priority=low is read again
+  sed -i '/^source\.nim\.priority|/d' "$SETTINGS_OVERRIDES"
+  run "$SCOUT"
+  assert_output --partial "nim (nim): 2 models"
+}
+
+@test "an unreadable settings registry fails the run instead of scouting no key" {
+  SETTINGS_REGISTRY="$BATS_TEST_TMPDIR/no-registry.json" run --separate-stderr "$SCOUT"
+  assert_failure 1
+  [[ "$stderr" == *"cannot read the settings registry"* ]] || fail "$stderr"
+  refute_output --partial "nim (nim)"
 }
 
 @test "a source claude-acct does not carry on this host (exit 3) is skipped, not unread" {
