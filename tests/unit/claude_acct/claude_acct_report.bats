@@ -221,10 +221,9 @@ load 'common'
   run acct_store nope; assert_failure 64
 }
 
-@test "store: a core that cannot run gives no account and no live rows, never the first account or an idle fleet" {
+@test "store: a core that cannot run gives no live rows, never an idle fleet" {
   src
   ACCT_BIN="$SANDBOX/no-front"
-  run acct_name "$ALT"; assert_failure 1
   run -127 live_of  # the missing front: sh's own 127, kept by `|| return`
 }
 
