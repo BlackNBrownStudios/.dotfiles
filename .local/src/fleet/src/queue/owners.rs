@@ -1,5 +1,5 @@
 //! Who already holds a piece of work: the one reader of the queue for "is this taken" (the bash
-//! `live_owner`, `cmd_overlaps`, `task_plan_phase` and `row_last_done`). An add, a set, a plan's
+//! `live_owner`, `cmd_overlaps` and `row_last_done`, and the plan phase a task names). An add, a set, a plan's
 //! queueing and notes' overlap report all ask it, so one red, one row, one PR and one plan phase
 //! each have one live item. It reads the active item files as `collect_rows` listed them (the
 //! header's last value of a key wins, `row` as ITEM_JQ derives it), under the shared lock the store op

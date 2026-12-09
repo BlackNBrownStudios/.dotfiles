@@ -125,7 +125,7 @@ regate_wait() {
 # pr_twin_owner <slug> <item json> -> the other live queue item that owns this one's PR: one queued, running
 # or waiting that names any PR of this item's pr: (in its pr: or open_pr:), else the item in review queued
 # first (slug order on a tie). Prints nothing when this item is the owner. `add --pr` refuses a twin
-# (agent-queue pr_twin), but `set pr=` never does, so two items can park on one PR: ucp-486 and
+# (agent-queue add_owners, src/queue/addcheck.rs), but `set pr=` never does, so two items can park on one PR: ucp-486 and
 # ucp-486-finish-landing both named #2127 and each got an owner (2026-11-29, ar-6427). A validate item
 # reviews a PR it does not own (live_owner pr), and a bare pr: names no repo to match.
 pr_twin_owner() {

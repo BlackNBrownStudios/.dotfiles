@@ -324,7 +324,7 @@ AQ_EX_HELD=5
 # is read only from its own verb.
 AQ_EX_GATED=6
 # A promote's add (--from board:<project>:<id>), or an add whose story row (an open twin notes hands back, a --row
-# linked before the lock) another live item already works or takes (live_owner row; board_row_owner, story_owner):
+# linked before the lock) another live item already works or takes (owner_check: src/queue/addcheck.rs, its from and story checks):
 # nothing is written, and the row stays that item's. Two items on one row lose a close: agent-land leaves the row to
 # the other item's landing, and when that item is returned instead, the row goes back open with its work merged
 # (2026-12-01: ucp-3386 after #3553, ar-6521).
