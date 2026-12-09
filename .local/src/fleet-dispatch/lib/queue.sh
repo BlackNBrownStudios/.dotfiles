@@ -239,20 +239,25 @@ start_round_run() {
 # launch ends is read at once (kick_serve) with the launches still running counted as its own picks: waiting on each
 # in turn, a close during the launches (15 to 60 s, a failed one about 120 s on the queue lock) waited for the slowest
 # and then the next round's reads, p50 91 s, 86 of 441 closes on 2026-12-06 (ar-8458). A wake that lands while the
-# watch arms is caught when the next launch ends, else by cmd_kick's next round. A watch that cannot arm (no
-# inotifywait, no inotify room) ends the watching for the round, said once.
+# watch arms is caught when the next launch ends, else by cmd_kick's next round. A serve leaves the wake unread
+# (kick_serve), so cmd_kick's next round reads it again once the launches are done; round_wait serves each wake
+# once (served: the .wake mtime it served). A watch that cannot arm (no inotifywait, no inotify room) ends the
+# watching for the round, said once.
 round_wait() {
-  local p w='' rc fin serve=1 started
+  local p w='' rc fin serve=1 started served now
   if ! kick_serves; then
     for p in "${!left[@]}"; do wait "$p"; rcs[${left[$p]}]=$?; done
     return 0
   fi
+  served=$KICK_SEEN   # a kick's (cmd_kick), as kick_serves says this is
   while [ "${#left[@]}" -gt 0 ]; do
     [ "$serve" = 0 ] || [ -n "$w" ] || round_watch "$d/wake.fifo" || {
       serve=0; say "kick: cannot watch $DIR/.wake (inotifywait did not start): a wake during this round's launches waits for the round"
     }
     # Checked once the watch listens, so a wake before it is read here, not lost.
-    if [ "$serve" = 1 ] && kick_wake_moved; then
+    now=$(dispatch_wake_mtime "$DIR")
+    if [ "$serve" = 1 ] && [ "$now" != "$served" ]; then
+      served=$now
       # start_items' room (this round's caller) was read before the serve's starts, so they come off it.
       started=${STARTED:-0}   # mechanism: no start counted yet is none
       kick_serve || { serve=0; round_unwatch; }
@@ -275,16 +280,21 @@ round_wait() {
 
 # round_watch <fifo> -- start inotifywait on $DIR/.wake for round_wait and return once it listens (it says "Watches
 # established." on stderr, read here through <fifo>), 10 s at most; sets round_wait's w to its pid. It exits 0 on the
-# first write. Its stderr closes once it listens, so the launches a serve starts inherit no fd of it. rc 1 when it
-# did not start or listen in time.
+# first write. This shell's end of the fifo is closed once it listens, so the launches a serve starts inherit no fd
+# of it. rc 1 when it did not start, died, or did not listen in time.
 round_watch() {
-  local fd line
+  local fd line tick ticks=10   # 1 s ticks: the 10 s an arming watch gets
   [ -p "$1" ] || mkfifo "$1" 2>/dev/null || return 1
   inotifywait -e close_write -e moved_to -e create --include '/\.wake$' "$DIR" >/dev/null 2>"$1" &
   w=$!
   exec {fd}<>"$1"   # read-write: never blocks on the open, whether or not the watch got as far as its own
-  while IFS= read -r -t 10 -u "$fd" line; do
-    [ "$line" != "Watches established." ] || { exec {fd}<&-; return 0; }
+  # Sampled: a fifo this shell holds read-write never reads EOF, so a watch that died (no inotify room) says
+  # nothing, and its pid is the only sign; each tick is a 1 s read of its stderr.
+  for ((tick = 0; tick < ticks; tick++)); do
+    if IFS= read -r -t 1 -u "$fd" line; then
+      [ "$line" != "Watches established." ] || { exec {fd}<&-; return 0; }
+    fi
+    kill -0 "$w" 2>/dev/null || break
   done
   exec {fd}<&-
   round_unwatch

@@ -314,10 +314,12 @@ case "$*" in *repos/app*) echo app-agent-1 ;; *) echo game-agent-1 ;; esac'
   stub agent-hold "case \"\$*\" in 'check dispatch'*) echo \"\$*\" >> '$SANDBOX/hold.calls'; [ -e '$SANDBOX/hold.done' ] || { : > '$SANDBOX/hold.done'; echo mid-run > '$FLEET_DISPATCH_DIR/.wake'; };; esac; exit 0"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
   assert_success
-  # Round one starts the item (its start reads the hold again), round two finds the queue empty.
+  # Round one starts the item (its start reads the hold again), the wake is read beside its launch (ar-8458) and
+  # left unread, so round two reads it again and finds the queue empty.
   assert_output --partial 'kick: started queue item'
+  assert_output --partial "reading it beside them [wake mid-run]"
   assert_output --partial 'kick: nothing queued to start'
-  assert_equal "$(grep -c 'check dispatch' "$SANDBOX/hold.calls")" 3
+  assert_equal "$(grep -c 'check dispatch' "$SANDBOX/hold.calls")" 4
   [ -n "$(qitem running mine)" ] || fail "the item did not start"
 }
 

@@ -393,6 +393,7 @@ kick_serves() {
   [ "${KICK:-0}" = 1 ] || return 1   # mechanism: KICK is cmd_kick's own mark, never a setting
   [ "$DRY" != 1 ] && [ -z "${KICK_SERVING:-}" ] || return 1
   [ "${FLOOR_QUIET:-0}" != 1 ] || return 1   # mechanism: a floor's own mark (start_items), never a setting
+  (( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 501 )) || return 1   # round_wait's wait -n -p is bash 5.1
   command -v inotifywait >/dev/null 2>&1 && return 0
   # inotify-tools is provisioned (installation_scripts/packages.conf), so a host without it is said each round.
   say "kick: no inotifywait (inotify-tools): a wake during a round's launches waits for the round"
@@ -405,11 +406,14 @@ kick_serves() {
 # is counted as a pick of this serve's own round: off the room (LAUNCHING_N, pass_room), its units taken again
 # from the fresh read, on its account (LAUNCHING_ACCT), the floors and the load gate (start_round_pick,
 # pending_load). The round's own items are left out of the queue it picks from, as a failed launch is still queued.
-# It notes the read (dispatch_wake_note) and names the wake on its first line, as a round does. A serve's launches
-# are waited plainly (KICK_SERVING). rc 1 when this round serves no more: a pass waits on the lock (it ends the
+# It names the wake on its first line but leaves it unread (no kick_wake, no dispatch_wake_note): its count is
+# conservative (a launch already live is counted twice, which starts fewer) and it may stop on a read it could not
+# make, so cmd_kick's next round reads the wake again with the launches done and fills what the serve left, and a
+# wake the rounds never reach is the unit's rewake. At most DISPATCH_PER_PASS less the round's starts and launches.
+# A serve's launches are waited plainly (KICK_SERVING). rc 1 when this round serves no more: a pass waits on the lock (it ends the
 # kick's rounds, which leave the wake unread for the pass or the unit's rewake) or the dispatch hold stands.
 kick_serve() {
-  local live room gap items i
+  local live room gap items i words   # live, gap: pass_room's, kept out of the round's own
   local slugs='' KICK_SERVING=1 LAUNCHING='' LAUNCHING_ACCT='' LAUNCHING_N=${#left[@]}
   local KICK_ROUND="beside the round's launches: "
   # The round's own per-pass state (pass_reset) is its, not the serve's: a floor the serve reaches sets it.
@@ -417,17 +421,18 @@ kick_serve() {
   local -a NO_ROUTE=()
   ! pass_waiting || return 1
   ! stage_held dispatch >/dev/null || return 1
-  kick_wake; dispatch_wake_note "$DIR" "$KICK_SEEN"
-  say "kick: a wake landed during the round's launches, $LAUNCHING_N still launching: reading it beside them${KICK_WAKE:+ [wake $KICK_WAKE]}"
+  words=$(head -n 1 "$DIR/.wake" 2>/dev/null | cut -c1-160)
+  say "kick: a wake landed during the round's launches, $LAUNCHING_N still launching: reading it beside them${words:+ [wake $words]}"
   for i in "${left[@]}"; do
     LAUNCHING+="${r_it[i]}"$'\n' LAUNCHING_ACCT+="${r_harness[i]}"$'\t'"${r_acct[i]}"$'\n'
   done
   for i in "${!r_slug[@]}"; do slugs+=" ${r_slug[i]}"; done
   unpark_pr_waits; pass_mark "${KICK_ROUND}pr waits"
   pace_target
-  [ -n "$TOTAL_LIVE" ] || { say "kick: live sessions unreadable, the round's end reads them"; return 0; }
+  [ -n "$TOTAL_LIVE" ] || { say "kick: live sessions unreadable, the next round reads them"; return 0; }
   fresh_starts
   pass_room
+  if (( PER_PASS > 0 && room > PER_PASS - STARTED - LAUNCHING_N )); then room=$(( PER_PASS - STARTED - LAUNCHING_N )); fi
   for i in "${left[@]}"; do start_units "${r_it[i]}" "${r_host[i]}" -1; done
   pass_mark "${KICK_ROUND}room"
   [ "$room" -gt 0 ] || { say "kick: no room beside the $LAUNCHING_N launching ($TOTAL_LIVE of $TARGET live)"; return 0; }
