@@ -1358,19 +1358,12 @@ fn the_done_card_is_the_items_shipped_with_prs_and_deploys_as_detail() {
 
 #[test]
 fn every_card_sits_in_exactly_one_overview_section() {
-    // One row per ORDER card but the widget-only ones, in ORDER, so a section filters the one
-    // order and a new card fails here until it has a site or is marked widget-only.
+    // One row per ORDER card but the widget-only ones, in ORDER: a new card fails here until it
+    // has a site or is marked widget-only.
     let ids: Vec<&str> = SECTION.iter().map(|(c, _)| *c).collect();
-    let sited: Vec<&str> = ORDER
-        .iter()
-        .copied()
-        .filter(|c| !WIDGET_ONLY.contains(c))
-        .collect();
-    assert_eq!(ids, sited);
-    for c in WIDGET_ONLY {
-        assert!(ORDER.contains(c), "{c}: a widget-only card is still a card");
-        assert_eq!(section(c), None, "{c}: on no site page");
-    }
+    let sited = ORDER.iter().filter(|c| !WIDGET_ONLY.contains(c));
+    assert_eq!(ids, sited.copied().collect::<Vec<_>>());
+    assert!(WIDGET_ONLY.iter().all(|c| ORDER.contains(c)));
     for (card, site) in SECTION {
         let s = crate::layout::site(site).unwrap_or_else(|| panic!("{card}: no site {site}"));
         assert_ne!(s.id, "kblab", "{card}: the Overview does not hold itself");
@@ -1408,11 +1401,7 @@ fn the_overview_is_work_agents_then_ops_red_first() {
         "{:?}",
         ids(0)
     );
-    assert_eq!(
-        ids(1),
-        ["flow", "queue", "sessions", "done", "costs"],
-        "Trader is the widget's only"
-    );
+    assert_eq!(ids(1), ["flow", "queue", "sessions", "done", "costs"]);
     assert_eq!(ids(2)[0], "ci", "the red card leads its section");
     assert!(
         !ids(2).contains(&"red"),
