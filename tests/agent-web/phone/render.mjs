@@ -379,10 +379,10 @@ async function railCheck(browser, page0, css) {
       if (css) await page.addStyleTag({ content: css });
       await page.evaluate(async () => { await document.fonts.ready; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); });
       const v = await page.evaluate((w) => {
-        const lines = (e) => Math.round(e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).fontSize) / 1.1);
+        const lines = (e) => { const r = document.createRange(); r.selectNodeContents(e); return new Set([...r.getClientRects()].map((b) => Math.round(b.top))).size; };
         const nodes = [...document.querySelectorAll("#flow .rail .rnode")].map((n) => {
           const c = n.querySelector(".rcount"), l = n.querySelector(".rlabel");
-          return { name: l.textContent.trim(), cut: [c, l].filter((e) => lines(e) > 1).map((e) => e.className), apart: Math.abs(c.getBoundingClientRect().top - l.getBoundingClientRect().top) > 8,
+          return { name: l.textContent.trim(), cut: [c, l].filter((e) => lines(e) > 1).map((e) => e.className), apart: [l, ...n.querySelectorAll(".rsw")].some((e) => Math.abs(c.getBoundingClientRect().top - e.getBoundingClientRect().top) > 8),
             subs: [...n.querySelectorAll(".rsub")].filter((e) => lines(e) > 2).map((e) => e.textContent.trim().slice(0, 24)) };
         });
         return { nodes, pageOverflowX: document.documentElement.scrollWidth - w };
@@ -390,7 +390,7 @@ async function railCheck(browser, page0, css) {
       if (!v.nodes.length) errors.push(`${tag}: Flow's rail draws no entries`);
       for (const n of v.nodes) {
         if (n.cut.length) errors.push(`${tag}: "${n.name}" wraps its ${n.cut.join(" and ")} onto more than one line`);
-        if (n.apart) errors.push(`${tag}: "${n.name}" has its count and its name on different lines`);
+        if (n.apart) errors.push(`${tag}: "${n.name}" has its count, name and switch on different lines`);
         if (n.subs.length) errors.push(`${tag}: "${n.name}" squeezes a subline past two lines: ${n.subs.join("; ")}`);
       }
       if (v.pageOverflowX > 0) errors.push(`${tag}: Flow's rail widens the page by ${v.pageOverflowX}px`);
