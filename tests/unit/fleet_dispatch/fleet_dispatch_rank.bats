@@ -112,6 +112,20 @@ load 'main'
   assert_equal "$(jq -r .key <<<"$output")" k
 }
 
+@test "picks: a queued item that has not started holds no area, so its sibling starts at once; started, it holds (ar-8361)" {
+  verdict game agent k dispatch S 1 wilds
+  started_item queued-work '' '' wilds '' queued
+  run busy_areas
+  assert_equal "$output" '[]'
+  run picks "$(c_area k 1)" 1
+  assert_equal "$(jq -r .key <<<"$output")" k
+  agent-queue move queued-work running >/dev/null
+  run busy_areas
+  assert_equal "$output" '["game/wilds"]'
+  run picks "$(c_area k 1)" 1
+  assert_output ''
+}
+
 @test "picks: a row that names a game holds that game, not the system word of its prefix" {
   project game beta "$SANDBOX/repos/game"
   mkdir -p "$SANDBOX/repos/game/Assets/Games/ShapeCity" "$SANDBOX/repos/game/Assets/Games/DodginBalls" "$SANDBOX/repos/game/Assets/Games/Vehicles3D"

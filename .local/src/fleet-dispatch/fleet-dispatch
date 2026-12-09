@@ -487,7 +487,7 @@ def eff_size($d): if (.row_size // "") != "" then .row_size else ($d.size // "")
 # names before the trailing comment, else the area verdict $d named, lowercased; "" with neither.
 def row_area($d; $games): ((.text // "") | split("<!--") | .[0] // "" | ascii_downcase) as $t
   | (first(($games[.project] // [])[] | select(. as $g | $t | test("\\b\($g)\\b"))) // (if ($d.area | type) == "string" then $d.area | ascii_downcase else "" end));
-# area_held($busy): the one-session-an-area rule: the row'"'"'s area (.area, row_area) is one an active queue item holds
+# area_held($busy): the one-session-an-area rule: the row'"'"'s area (.area, row_area) is one a started queue item holds
 # ($busy, busy_areas). picks, suggest, trainee_rows and row-state all read it, so fill promotes what row-state calls
 # ready (plan why-is-rest-of-floating-cascade P7, ar-7854); each caller first leaves out the rows no area holds.
 def area_held($busy): (.area // "") != "" and ("\(.project | ascii_downcase)/\(.area)" as $a | $busy | index($a)) != null;
