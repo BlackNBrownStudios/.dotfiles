@@ -161,6 +161,36 @@ fn row(fields: Vec<(&str, Value)>) -> Value {
     )
 }
 
+/// The ETA cell of a session's target, null with no session or no cells.
+fn eta_of(s: &Value, etas: &Value) -> Result<Value, String> {
+    Ok(match (s, etas) {
+        (Value::Null, _) | (_, Value::Null) => Value::Null,
+        (s, Value::Obj(_)) => match s.at("target") {
+            Value::Str(t) => etas.at(t).clone(),
+            other => return Err(format!("cannot index the ETAs with {}", other.to_json())),
+        },
+        (_, other) => return Err(format!("the ETAs are no object: {}", other.to_json())),
+    })
+}
+
+/// What a request waits on: its hold while queued, else why its session is not working.
+fn waits_of(cur: &Value, s: &Value) -> Result<Value, String> {
+    if s_at(cur, "state") == "queued" {
+        return Ok(cur
+            .or("hold", &Value::Str("a dispatch slot".into()))
+            .clone());
+    }
+    if *s == Value::Null || s_at(s, "bucket") == "WORKING" {
+        return Ok(Value::Null);
+    }
+    match s.at("reason") {
+        Value::Str(t) => Ok(Value::Str(
+            t.strip_prefix("waiting on ").unwrap_or(t).into(),
+        )),
+        other => Err(format!("the reason is no string: {}", other.to_json())),
+    }
+}
+
 fn active_row(r: &Reads, c: &[&Value], key: &str) -> Result<(Value, Value), String> {
     let c = sorted(c.to_vec(), |i| {
         slug(i).map_or(Value::Null, |s| match pnum(s) {
@@ -185,25 +215,7 @@ fn active_row(r: &Reads, c: &[&Value], key: &str) -> Result<(Value, Value), Stri
         })
         .unwrap_or(&Value::Null);
     let open_pr = s.at("pr_state").as_str() == Some("OPEN");
-    let eta = match (s, r.etas) {
-        (Value::Null, _) | (_, Value::Null) => Value::Null,
-        (s, Value::Obj(_)) => match s.at("target") {
-            Value::Str(t) => r.etas.at(t).clone(),
-            other => return Err(format!("cannot index the ETAs with {}", other.to_json())),
-        },
-        (_, other) => return Err(format!("the ETAs are no object: {}", other.to_json())),
-    };
-    let waits = if s_at(cur, "state") == "queued" {
-        cur.or("hold", &Value::Str("a dispatch slot".into()))
-            .clone()
-    } else if *s != Value::Null && s_at(s, "bucket") != "WORKING" {
-        match s.at("reason") {
-            Value::Str(t) => Value::Str(t.strip_prefix("waiting on ").unwrap_or(t).into()),
-            other => return Err(format!("the reason is no string: {}", other.to_json())),
-        }
-    } else {
-        Value::Null
-    };
+    let (eta, waits) = (eta_of(s, r.etas)?, waits_of(cur, s)?);
     let reports = truthy_of(&c, "report");
     let shown = |v: &Value| if open_pr { v.clone() } else { Value::Null };
     let me = slug(cur)?;
@@ -343,6 +355,57 @@ fn cell(label: &str, v: &Value) -> Option<String> {
     (!matches!(v, Value::Null)).then(|| format!("{label}{}", v.text()))
 }
 
+/// One active request's line.
+fn active_line(a: &Value) -> String {
+    let mut p = vec![joined(a.at("request"))];
+    if !matches!(a.at("n"), Value::Null) {
+        p.push(format!("{} of {}", a.at("n").text(), a.at("m").text()));
+    }
+    let bucket = match a.at("bucket") {
+        Value::Null => String::new(),
+        b => format!("/{}", b.text()),
+    };
+    p.push(format!("{}{bucket}", s_at(a, "state")));
+    p.extend(cell("", a.at("session")));
+    p.push(match a.at("pr") {
+        Value::Null => "no open PR".into(),
+        pr => format!(
+            "PR #{} CI {}",
+            pr.text(),
+            a.or("ci", &Value::Str("not read".into())).text()
+        ),
+    });
+    p.push(match a.at("eta") {
+        Value::Null => "no ETA".into(),
+        eta => format!("ETA {}", eta.text()),
+    });
+    p.extend(cell("waits on: ", a.at("waits")));
+    p.extend(cell("report: ", a.at("report")));
+    format!("- {}\n", p.join(", "))
+}
+
+/// One finished request's line.
+fn finished_line(f: &Value) -> Result<String, String> {
+    let prs = f.at("prs").items();
+    let at = f
+        .at("finished")
+        .as_str()
+        .and_then(|s| clock::from_utc_iso(s).ok())
+        .ok_or_else(|| format!("finished is no time: {}", f.at("finished").to_json()))?;
+    let mut p = vec![joined(f.at("request")), joined(f.at("outcome"))];
+    p.push(if prs.is_empty() {
+        "no PR".into()
+    } else {
+        prs.iter()
+            .map(|x| format!("#{}", x.text()))
+            .collect::<Vec<_>>()
+            .join(" ")
+    });
+    p.push(clock::local_hm(at));
+    p.extend(cell("report: ", f.at("report")));
+    Ok(format!("- {}\n", p.join(", ")))
+}
+
 /// The rows as the block that heads a summary. Every fact it cannot read stays out of its row.
 pub fn text(r: &Value) -> Result<String, String> {
     let mut out = String::from("## Your requests\n\n");
@@ -351,31 +414,7 @@ pub fn text(r: &Value) -> Result<String, String> {
         out += "No urgent request is active.\n";
     }
     for a in active {
-        let mut p = vec![joined(a.at("request"))];
-        if !matches!(a.at("n"), Value::Null) {
-            p.push(format!("{} of {}", a.at("n").text(), a.at("m").text()));
-        }
-        let bucket = match a.at("bucket") {
-            Value::Null => String::new(),
-            b => format!("/{}", b.text()),
-        };
-        p.push(format!("{}{bucket}", s_at(a, "state")));
-        p.extend(cell("", a.at("session")));
-        p.push(match a.at("pr") {
-            Value::Null => "no open PR".into(),
-            pr => format!(
-                "PR #{} CI {}",
-                pr.text(),
-                a.or("ci", &Value::Str("not read".into())).text()
-            ),
-        });
-        p.push(match a.at("eta") {
-            Value::Null => "no ETA".into(),
-            eta => format!("ETA {}", eta.text()),
-        });
-        p.extend(cell("waits on: ", a.at("waits")));
-        p.extend(cell("report: ", a.at("report")));
-        out += &format!("- {}\n", p.join(", "));
+        out += &active_line(a);
     }
     let since = r.at("since").as_f64().ok_or("since is a number")?;
     out += &format!("\nFinished since {}:\n", clock::local_hm(since as i64));
@@ -384,24 +423,7 @@ pub fn text(r: &Value) -> Result<String, String> {
         out += "- nothing\n";
     }
     for f in finished {
-        let prs = f.at("prs").items();
-        let at = f
-            .at("finished")
-            .as_str()
-            .and_then(|s| clock::from_utc_iso(s).ok())
-            .ok_or_else(|| format!("finished is no time: {}", f.at("finished").to_json()))?;
-        let mut p = vec![joined(f.at("request")), joined(f.at("outcome"))];
-        p.push(if prs.is_empty() {
-            "no PR".into()
-        } else {
-            prs.iter()
-                .map(|x| format!("#{}", x.text()))
-                .collect::<Vec<_>>()
-                .join(" ")
-        });
-        p.push(clock::local_hm(at));
-        p.extend(cell("report: ", f.at("report")));
-        out += &format!("- {}\n", p.join(", "));
+        out += &finished_line(f)?;
     }
     Ok(out)
 }
