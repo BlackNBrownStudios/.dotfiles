@@ -241,12 +241,22 @@ hold_ledger() {
 # old slug is in no list: Kblack0610/.dotfiles became kblack0610-lab/.dotfiles on 2026-12-08, and
 # its merges from before then read "not in the run ledger" and were held against nothing. A repo
 # that did not move, a failed read, or an unreadable list keeps its slug, which hold_reds then names.
+# A repo can move again (this one moved a second time the same day), and each answer is kept (hold_memo),
+# so a kept answer the ledger does not list is followed a few hops: the first move's memo alone held every
+# merge under the oldest slug against the middle one, which no list names, and left reds_unfixed unread.
 hold_moved() {
-  local listed repo to moved='{}'
+  local listed repo to next hop moved='{}'
   listed=$("$SCHEDULES_SYNC" repos 2>/dev/null | jq -c 'map(.repo | ascii_downcase)' 2>/dev/null) || listed=''
   [ -n "$listed" ] || { printf '%s\n' "$1"; return 0; }
   while IFS= read -r repo; do
     to=$(hold_memo "moved_${repo//\//_}" gh api "repos/$repo" --jq .full_name 2>/dev/null) || continue
+    # bounded: a repo moved more than three times keeps the slug it reached, which hold_reds names
+    for hop in 1 2 3; do
+      [ -n "$to" ] && ! jq -e --arg r "${to,,}" 'index($r)' <<<"$listed" >/dev/null || break
+      next=$(hold_memo "moved_${to//\//_}" gh api "repos/$to" --jq .full_name 2>/dev/null) || break
+      [ -n "$next" ] && [ "${next,,}" != "${to,,}" ] || break
+      to=$next
+    done
     [ -z "$to" ] || [ "${to,,}" = "${repo,,}" ] || moved=$(jq -c --arg f "$repo" --arg t "$to" '. + {($f): $t}' <<<"$moved")
   # bounded: listed is the ledger's repo list (tens of slugs), moved one pair per moved repo
   done < <(jq -r --argjson l "$listed" 'map(.repo) | unique[] | select(ascii_downcase | IN($l[]) | not)' <<<"$1")
