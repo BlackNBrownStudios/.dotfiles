@@ -215,7 +215,7 @@ fn opens(id: &str) -> &str {
         "needs" => "home",
         // A red nightly is CI's, on the ops site, like the CI card.
         "red" => "ci",
-        "done" | "queue" | "flow" => "flow",
+        "done" | "queue" => "flow",
         "health" => "infra",
         // The paper accounts have no tab of their own: the Agents site's root.
         "trader" => "agents",

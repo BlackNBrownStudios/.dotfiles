@@ -5,7 +5,8 @@ use super::*;
 /// Flow: the agent work chain on one card, the phone's Flow widget. The big number is Home's
 /// Needs you count (the Needs you card's, which keeps the list), the parts are the Flow rail's main
 /// states in flow order with the counts the Flow tab draws (`flow::Rail`), and the one row is the
-/// rail's head, its worst thing, else Flowing. `needs` None is a Home that was not read.
+/// rail's head, its worst thing, else Flowing. `needs` None is a Home not read yet: the Needs you
+/// card says why, so this one shows a dash, no data, and keeps the rail's parts and figures.
 pub fn flow(rail: &crate::flow::Rail, needs: Option<usize>) -> Card {
     let mut c = Card::new(
         "flow",
@@ -19,10 +20,10 @@ pub fn flow(rail: &crate::flow::Rail, needs: Option<usize>) -> Card {
             c.big = n.to_string();
             levels.push(lvl(n, Level::Warn));
         }
-        // Unknown, never a 0 (rule 6); the parts the rail did read stay.
+        // Unknown, never a 0 (rule 6), and never green.
         None => {
             c.big = "-".into();
-            c.error = Some("Needs you: Home not read".into());
+            levels.push(Level::Nodata);
         }
     }
     for n in &rail.nodes {

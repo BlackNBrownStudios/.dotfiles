@@ -48,9 +48,14 @@ fn the_flow_card_counts_the_rail_in_flow_order_under_needs_you() {
 
 #[test]
 fn a_flow_card_with_home_or_the_rail_unread_says_so_and_is_never_green() {
-    let c = crate::cards::flow(&crate::flow::Rail::default(), None);
+    let c = crate::cards::flow(&rail(), None);
     assert_eq!(c.big, "-", "an unknown count is never a 0");
-    assert!(c.error.is_some());
+    assert_ne!(c.level, Level::Ok);
+    assert!(
+        c.error.is_none(),
+        "Home's failure is the Needs you card's to say"
+    );
+    assert!(!c.parts.is_empty(), "the rail's parts stay");
     let rail = crate::flow::Rail {
         error: Some("snapshot: timed out".into()),
         ..Default::default()

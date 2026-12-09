@@ -831,7 +831,9 @@ impl App {
             self.costs = costs.join().ok();
             self.schedules = schedules.join().ok();
             self.releases = releases.join().ok();
-            self.polls.trader.data = trader.join().ok();
+            if let Ok(t) = trader.join() {
+                self.polls.trader.got(t);
+            }
             self.projects = projects.join().ok();
             if let Some((a, reds)) = alerts.and_then(|h| h.join().ok()) {
                 self.alerts = Some(a);
