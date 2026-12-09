@@ -336,7 +336,7 @@ pr_of_head() {
   # read loop would have walked one by one (849K of a pass's 1M trace lines, 2026-11-16), from the
   # pass file, not a copy through $(...) and here-strings (half of the lookup's 70 ms, ar-8333).
   key="$(prs_key "$d")" || return 0
-  prs_for "$d" > /dev/null
+  prs_fill "$d" "$key"
   [ -s "$key" ] || return 0
   hit="$(awk -F'\t' -v h="$head" '$5 == h { print; exit }' "$key")"
   [ -z "$hit" ] || { printf '%s\n' "$hit"; return; }
@@ -387,7 +387,7 @@ pr_holding_head() {
   local d="$1" head key heads desc
   head="$(GIT_NO_LAZY_FETCH=1 git -C "$d" rev-parse -q --verify "${2:-HEAD}^{commit}" 2>/dev/null)" || return 0
   key="$(prs_key "$d")" || return 0
-  prs_for "$d" > /dev/null
+  prs_fill "$d" "$key"
   heads="$(awk -F'\t' '$3 == "OPEN" { print $5 }' "$key" \
     | GIT_NO_LAZY_FETCH=1 git -C "$d" cat-file --batch-check='%(objectname) %(objecttype)' 2>/dev/null | awk '$2 == "commit" { print $1 }')"
   [ -n "$heads" ] || return 0

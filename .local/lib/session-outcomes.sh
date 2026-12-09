@@ -328,10 +328,11 @@ so_transcript_metrics() {
 
 # so_transcript_prs FILE - so_transcript_metrics' {prs} alone, from only the lines SO_PR_LINES keeps. The whole
 # reduce costs about 50 ms per MB of transcript, and fleet-sessions read every row's on every tick (ar-8333).
-# A grep that matches nothing (exit 1) is no claim, not a failure.
-so_transcript_prs() {
+# A grep that matches nothing (exit 1) is no claim; one that cannot read the file (exit 2) fails the call.
+so_transcript_prs() (
+  set -o pipefail
   { LC_ALL=C grep -E -- "$SO_PR_LINES" "$1" || [ $? -eq 1 ]; } | so_transcript_metrics /dev/stdin | jq -c '{prs}'
-}
+)
 
 # so_wrapper_adjust - stdin: so_transcript_metrics' object with its `wrap` (script paths of the commands that
 # named no gate or test line, counted per command). stdout: the object without it, a command whose script's

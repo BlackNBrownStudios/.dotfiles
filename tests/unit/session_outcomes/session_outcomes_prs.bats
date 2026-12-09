@@ -136,6 +136,17 @@ EOF2
   assert_equal "$(so_transcript_prs "$TR/t.jsonl" | jq -r '[.prs[].number] | join(",")')" "31,32"
 }
 
+@test "so_transcript_prs: a transcript grep cannot read fails the call, so session_prs names it unreadable (ar-8333)" {
+  # shellcheck source=/dev/null
+  . "$REPO_ROOT/.local/lib/session-outcomes.sh"
+  run so_transcript_prs "$TR/missing.jsonl"
+  [ "$status" -ne 0 ]
+  : > "$TR/empty.jsonl"
+  run so_transcript_prs "$TR/empty.jsonl"
+  [ "$status" -eq 0 ]
+  [ "$output" = '{"prs":[]}' ]
+}
+
 @test "pr-link records: a PR the session only viewed or commented on is not claimed, one gh printed or one never named still is" {
   cat > "$TR/v.jsonl" <<'EOF2'
 {"type":"assistant","message":{"content":[{"type":"tool_use","id":"v1","name":"Bash","input":{"command":"gh pr view 30 -R o/r --json state,title | head -c 500"}}]}}
