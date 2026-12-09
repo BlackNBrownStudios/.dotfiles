@@ -387,19 +387,20 @@ chain_prio() {
 
 # chain_local <now> -> doctor_fail, estimated_token_share, copy_stock_over and fn_over_cap, read from local files, and dup_pairs, counted now
 chain_local() {
-  local t=$1 dups night
+  local t=$1 dups at
   # a stage-gate FAIL (project-map-doctor 6c, ending `; see: project-stage-check <name>`) is a project short of its declared
   # stage, and the gap rows the nightly project-index files own it; counted, it would hide a new doctor break (ar-6518)
   if [ -r "$BENCH_DOCTOR_LAST" ]; then echo "doctor_fail=$(grep '^FAIL' "$BENCH_DOCTOR_LAST" | grep -vcE '; see: project-stage-check [^ ]+$')"; else echo "doctor_fail=?"; fi
   # older than four tries is an estimator that stopped, not today's share
   echo "estimated_token_share=$(jq -r --argjson oldest "$((t - BENCH_FLEET_COST_EVERY_MIN * 240))" 'if (.as_of_epoch // 0) < $oldest then "?" else .coverage.estimated_token_share // "?" end' "$BENCH_FLEET_COST_FILE" 2>/dev/null || echo '?')"
   if dups=$($BENCH_DUPS_CMD 2>/dev/null | jq -er '.pairs | numbers' 2>/dev/null); then echo "dup_pairs=$dups"; else echo "dup_pairs=?"; fi
-  # the newest night only: a runner that stopped must read ?, never an older night's count as now
-  night=$(ls -d "$BENCH_DOCS_CLEANUP_DIR"/*/ 2>/dev/null | tail -1)
-  if [ -z "$night" ] || [ ! -r "${night}stock.txt" ]; then printf 'copy_stock_over=?\nfn_over_cap=?\n'; return 0; fi
-  echo "copy_stock_over=$(grep -c '^over ' "${night}stock.txt")"
+  # the last night's scan, whichever host held the lease: a scan that could not run removed it, and one older than
+  # BENCH_STOCK_MAX_AGE_H (a runner that stopped, or a night that failed before its scan) reads ?, never as now
+  at=$(sed -n '1s/^# scanned \([0-9][0-9]*\) .*/\1/p' "$BENCH_STOCK_LAST" 2>/dev/null)
+  if [ -z "$at" ] || [ $((t - at)) -gt $((BENCH_STOCK_MAX_AGE_H * 3600)) ]; then printf 'copy_stock_over=?\nfn_over_cap=?\n'; return 0; fi
+  echo "copy_stock_over=$(grep -c '^over ' "$BENCH_STOCK_LAST")"
   # a night from before shape-grow printed the count has no line, so it reads ?, never 0
-  awk -F= '/^[^ =]+_fn_over_cap=[0-9]+$/ { n += $2; seen = 1 } END { print "fn_over_cap=" (seen ? n : "?") }' "${night}stock.txt"
+  awk -F= '/^[^ =]+_fn_over_cap=[0-9]+$/ { n += $2; seen = 1 } END { print "fn_over_cap=" (seen ? n : "?") }' "$BENCH_STOCK_LAST"
 }
 
 # chain_routes -> routes_unresolved
@@ -677,7 +678,7 @@ pipeline_json() {
             else "age p90 \(.measure | mdur)\($of)" end) as $m
          | (.held // (.why | map(select(.reason != "runnable")) | first | if . then "\(.reason) (\(.n))" else null end)) as $y
          | {step: .id, verdict, score, text: "\(.id), \($m)\(if $y then ": \($y)" else "" end).\(if .clears then " \(.clears)." else "" end)"} end),
-       steps: $rows, stages: $stages}' | pipeline_gates "$t"
+       steps: $rows, stages: $stages, lanes: ($r.lanes // null)}' | pipeline_gates "$t"
 }
 
 # pipeline_gates <now> < snapshot -> the snapshot with two counts on its stages, both read from the store that owns

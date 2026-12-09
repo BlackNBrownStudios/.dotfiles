@@ -33,7 +33,7 @@ worker_store_pull() {
 }
 
 # stack_base <item json> <project> <slug> [host] -- sets the caller's (cmd_start's) `base` to the head commit of the
-# open PR the item is stacked on (its `after:` item is live with an open PR, agent-queue stack_pr), the base its
+# open PR the item is stacked on (its `after:` item is live with an open PR, agent-queue stack_pr, src/queue/hold.rs), the base its
 # worktree is cut from, so the phase builds on its dependency's code while that PR waits for its checks; and its
 # `cwd` to that PR's checkout when it is another repo, normally only a validate item's (agent-queue holds a phase on
 # such a PR, ar-5124): the head is a commit of the PR's repo, and a validate item lands the PR from its worktree. Leaves both for an item that is not stacked. rc 1, and
@@ -105,6 +105,18 @@ start_harness() { if item_pinned "$1"; then jq -r .agent <<<"$1"; else echo clau
 # route's record cannot make a later hand pin of that harness read as no pin; else the item's own,
 # which start_item sets for a routed start.
 start_routed() { [ "$2" = claude ] || jq -r '.routed // ""' <<<"$1"; }
+
+# run_host <placed host> -> the fleet name of the machine the run is on, for its item's `host:`: the worker it was
+# placed on, else this machine when the roster lists it (agent-queue hand_host's rule), else nothing. A start here
+# that recorded none read as the next lease holder's own run once the lease moved: the workstation, holder from
+# 2026-12-08 15:45, failed razer-laptop's live plesa-wlak-me-through-expressive-p16 at 15:51, and 32 reaps in 7 days
+# looked for a transcript on the wrong machine and named no end (uncaused_close_share). The machine `host:` names
+# reads it as its own (item_sessions, item_end).
+run_host() {
+  [ -z "$1" ] || { printf '%s\n' "$1"; return; }
+  fleet_host "${FLEET_HOST:-}" >/dev/null 2>&1 || return 0
+  printf '%s\n' "$FLEET_HOST"
+}
 
 # start_record <item> <server> <session> <host> <field=value>... -- mark the item a start just launched as
 # running on its session, or close that session and return 1. The move to running is what keeps the next pass
@@ -403,7 +415,8 @@ start_fresh() {
   # marks the row as trained once, counts toward its harness's cap, and its review hand-off reads it;
   # `direct:` marks a direct run the same way, for its landing.
   trn=''; [ -n "$drc" ] || [ "$harness" = claude ] || [ -z "$(harness_sandbox "$harness")" ] || is_canary "$it" || trn="$harness:$model"
-  start_record "$item" "$server" "$session" "$host" "session=$server:$session" "account=$acct" "origin=$origin" "model=$model" "agent=$harness" "routed=$(start_routed "$it" "$harness")" ${size:+"size=$size"} ${host:+"host=$host"} ${trn:+"trainee=$trn"} ${drc:+"direct=$drc"} ${START_SHARE_DOOR:+"share_door=$START_SHARE_DOOR"} ||
+  local run_on; fleet_hosts >/dev/null; run_on=$(run_host "$host")   # the roster read here, so the subshell inherits it
+  start_record "$item" "$server" "$session" "$host" "session=$server:$session" "account=$acct" "origin=$origin" "model=$model" "agent=$harness" "routed=$(start_routed "$it" "$harness")" ${size:+"size=$size"} ${run_on:+"host=$run_on"} ${trn:+"trainee=$trn"} ${drc:+"direct=$drc"} ${START_SHARE_DOOR:+"share_door=$START_SHARE_DOOR"} ||
     { exec 7>&- 8>&-; return 1; }
   start_mark record
   # The id was chosen above, so the claim is made here and not in the session's own start, where
