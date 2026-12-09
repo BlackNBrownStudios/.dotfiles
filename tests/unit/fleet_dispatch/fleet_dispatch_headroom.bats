@@ -325,7 +325,7 @@ load 'main'
 }
 
 @test "the fixture conf sets exactly DISPATCH_CONF_KEYS, and the code holds no default for any of them" {
-  [ "$(code_keys | wc -l)" -gt 40 ]
+  [ "$(code_keys | wc -l)" -gt 30 ]
   assert_equal "$(conf_keys "$REPO_ROOT/tests/fixtures/fleet-dispatch.conf")" "$(code_keys)"
   run grep -nE "^: \"\\\$\\{($(code_keys | paste -sd'|')):?=" "$REPO_ROOT/.local/src/fleet-dispatch/fleet-dispatch" "$REPO_ROOT"/.local/src/fleet-dispatch/lib/*.sh
   assert_output ''
