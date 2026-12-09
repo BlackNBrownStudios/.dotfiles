@@ -55,10 +55,10 @@ kept_level() {
 # reason, and one `ptask tag --why` writes both (a new priority and reason replace the old). A row
 # with no id is written by its raw line (`ptask --exact`): a hand row the person wrote has none, and
 # it ranks by default like any other (ar-6525). An answer whose priority is not its reason's, or
-# whose reason is not on the list, writes nothing. A started row is only ever raised (ar-4436).
+# whose reason is not on the list, writes nothing (under --reasons it is asked again like a wrong-level one). A started row is only ever raised (ar-4436).
 # --reasons keeps a priority a row has unless --retag names it: the listing names that priority's
 # reasons, an answer with one of them is written at the row's priority whatever priority it says,
-# and the rows answered with another level's reason are asked once more on their own (`again`),
+# and the rows answered with another level's reason or an unknown one are asked once more on their own (`again`),
 # whose wrong answers are said and written with that level's closest reason (ask 90S7AX: keep the
 # level, give it the closest reason). Even under --retag the human lane's lowering is said, never
 # written.
@@ -89,9 +89,10 @@ priority_batch() {
     seen[n]=1
     want="$(reason_priority "$why")"
     # --reasons adds a reason and keeps the priority a row has, whoever set it, unless --retag
-    # names that priority: a reason of that priority is written at it, any other is asked again.
-    if [ "$REASONS" = 1 ] && [ -n "$want" ] && [ -n "${cur[n - 1]}" ] && [ "${cur[n - 1]}" != "$RETAG" ]; then
-      if [ "$want" = "${cur[n - 1]}" ]; then
+    # names that priority: a reason of that priority is written at it, any other (another level's,
+    # or a slug not in the list, whose want is empty) is asked again, then kept at the row's level.
+    if [ "$REASONS" = 1 ] && [ -n "${cur[n - 1]}" ] && [ "${cur[n - 1]}" != "$RETAG" ]; then
+      if [ -n "$want" ] && [ "$want" = "${cur[n - 1]}" ]; then
         prio="$want"
       elif [ -z "$again" ]; then
         redo+=("$((n - 1))"); continue

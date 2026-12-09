@@ -73,3 +73,37 @@ setup() {
   assert_equal "$(cat "$LOG/pt")" 'scratch agent tag --why requested sc-4'
   [ ! -e "$LOG/say" ]
 }
+
+@test "priority_batch --reasons asks a row again when its slug is not in the reasons list, then keeps its level" {
+  local calls=0
+  ask() {
+    calls=$((calls + 1))
+    printf '%s\n' "$calls" >>"$LOG/calls"
+    # Both asks answer with a slug no priority-reasons.tsv row has.
+    OUT=$'INBOX-TRIAGE-START\n{"n": 1, "priority": "high", "why": "no-such-reason"}\nINBOX-TRIAGE-END'
+  }
+  local batch='[{"id":"sc-7","line":1,"text":"the menu flickers","raw":"- [ ] the menu flickers #high <!-- id:sc-7 -->","priority":"high","untriaged":false,"prio_why":"","state":"open"}]'
+  run priority_batch scratch agent "$batch"
+  assert_success
+  # One redo and no third ask in the same pass.
+  assert_equal "$(wc -l < "$LOG/calls")" '2'
+  assert_equal "$(cat "$LOG/pt")" 'scratch agent tag --why blocks-work sc-7'
+  grep -qF 'sc-7 would go #high -> #high (#why/no-such-reason): --reasons keeps a row'\''s own priority, written #high #why/blocks-work' "$LOG/say"
+}
+
+@test "priority_batch --reasons writes the second ask's own-level reason when the first named an unknown slug" {
+  local calls=0
+  ask() {
+    calls=$((calls + 1))
+    if [ "$calls" -eq 1 ]; then
+      OUT=$'INBOX-TRIAGE-START\n{"n": 1, "priority": "high", "why": "no-such-reason"}\nINBOX-TRIAGE-END'
+    else
+      OUT=$'INBOX-TRIAGE-START\n{"n": 1, "priority": "high", "why": "requested"}\nINBOX-TRIAGE-END'
+    fi
+  }
+  local batch='[{"id":"sc-8","line":1,"text":"the save is slow","raw":"- [ ] the save is slow #high <!-- id:sc-8 -->","priority":"high","untriaged":false,"prio_why":"","state":"open"}]'
+  run priority_batch scratch agent "$batch"
+  assert_success
+  assert_equal "$(cat "$LOG/pt")" 'scratch agent tag --why requested sc-8'
+  [ ! -e "$LOG/say" ]
+}
