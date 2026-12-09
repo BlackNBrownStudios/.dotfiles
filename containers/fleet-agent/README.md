@@ -1,6 +1,6 @@
 # fleet-agent
 
-The whole agent runtime in one image, so a fleet worker runs on any Linux box with docker. The image is `fleet-node install` (the same definition a native host runs) under systemd, behind sshd. systemd is PID 1 and the user lingers, so the user units a native host runs (the fleet lease, the singleton lanes, store-sync) run here too, and a container can be a lease peer. CI publishes `ghcr.io/kblack0610/fleet-agent:<sha>` and `:latest` on every main merge that touches it, and once a day with the rest of main, on its `schedule` trigger (`.github/workflows/fleet-agent.yml`). One tag pins the whole runtime. The package is public, so a box pulls it with no login.
+The whole agent runtime in one image, so a fleet worker runs on any Linux box with docker. The image is `fleet-node install` (the same definition a native host runs) under systemd, behind sshd. systemd is PID 1 and the user lingers, so the user units a native host runs (the fleet lease, the singleton lanes, store-sync) run here too, and a container can be a lease peer. CI publishes `ghcr.io/<repo owner>/fleet-agent:<sha>` and `:latest` (the owner's namespace is the only one its token can push to) on every main merge that touches it, and once a day with the rest of main, on its `schedule` trigger (`.github/workflows/fleet-agent.yml`). One tag pins the whole runtime. The package is public, so a box pulls it with no login.
 
 ## Run a worker
 
