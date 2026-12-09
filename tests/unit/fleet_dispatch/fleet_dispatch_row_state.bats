@@ -739,16 +739,20 @@ lab_states() {
   row game agent gf-1 "- [ ] fix(game): the follow-up triage filed $T #from/sess-a <!-- id:gf-1 -->"
   row game agent gb-1 "- [ ] fix(game): returned on a line triage filed $T #outbox/sess-a <!-- id:gb-1 -->"
   row game agent gb-2 "- [ ] fix(game): returned on a line since dropped $T #outbox/sess-b #after/gm-1 <!-- id:gb-2 -->"
-  run moves_of gb-1 gb-2
-  assert_output $'gb-1 waits false ungate\ngb-2 waits false ungate'
+  # gf-3 was filed from sess-c but already waits on gb-3, so gating gb-3 on it would be a cycle.
+  row game agent gf-3 "- [ ] fix(game): filed, after the returned row $T #from/sess-c #after/gb-3 <!-- id:gf-3 -->"
+  row game agent gb-3 "- [ ] fix(game): returned, its follow-up behind it $T #outbox/sess-c <!-- id:gb-3 -->"
+  run moves_of gb-1 gb-2 gb-3
+  assert_output $'gb-1 waits false ungate\ngb-2 waits false ungate\ngb-3 waits false ungate'
   run cmd_row_state --dry-run --json
   assert_equal "$(jq -r '.rows[] | select(.key == "gb-1") | .why' <<<"$output")" \
     '#outbox/sess-a waits on an outbox line no longer there (triage filed it and the rewrite missed, or it was dropped): route takes the gate off, and the judge reads the row again (or gates it on the open rows that took over that work)'
   run cmd_route
   assert_success
-  assert_output --partial 'routed 2 unowned row(s) to their owner'
+  assert_output --partial 'routed 3 unowned row(s) to their owner'
   grep -qxF 'notes --profile bnb ptask game --agent tag --remove outbox/sess-a --add after/gf-1 gb-1' "$NOTES_FIXTURE/calls.log" || fail "$(cat "$NOTES_FIXTURE/calls.log")"
   grep -qxF 'notes --profile bnb ptask game --agent tag --remove outbox/sess-b gb-2' "$NOTES_FIXTURE/calls.log"
+  grep -qxF 'notes --profile bnb ptask game --agent tag --remove outbox/sess-c gb-3' "$NOTES_FIXTURE/calls.log"
   run moves_of gb-1 gb-2
   assert_output $'gb-1 waits true -\ngb-2 waits true -'
   # NEGATIVE CONTROL: the open #after/ beside the dead gate stays, and the filed row is not gated on itself.

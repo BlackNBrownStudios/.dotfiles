@@ -380,7 +380,7 @@ route_rows() {
         for g in $gate; do [[ $g != after/* ]] || dead_ids+=("${g#after/}"); done
         [ ${#dead_ids[@]} = 0 ] || moved_copies_load "${dead_ids[@]}" || { say "route: could not read where the rows $p $id waits on went"; continue; }
         for g in $gate; do
-          if [[ $g == outbox/* ]]; then outbox_copy "${g#outbox/}" "$id"; else moved_copy "${g#after/}" "$id"; fi
+          if [[ $g == outbox/* ]]; then outbox_copy "${g#outbox/}" "$id" "$prof"; else moved_copy "${g#after/}" "$id"; fi
           untag+=(--remove "$g")
           for c in $to; do untag+=(--add "after/$c"); done
         done
@@ -418,12 +418,15 @@ route_records() {
        $row.raw] | join("\u001f")' "$2"
 }
 
-# outbox_copy <slug> <gated row id> -> sets to (route_rows' local, read from its board): the open rows other than the gated
-# one whose text carries #from/<slug>, the rows triage filed from that item's outbox lines, which a dead #outbox/<slug>
-# gate waits on in its place (agent-queue outbox-filed's rewrite, ar-8441); empty when it filed none.
+# outbox_copy <slug> <gated row id> <profile> -> sets to (route_rows' local, read from its board): the open rows of the
+# gated row's profile, other than it and any row already gated #after/ on it (no cycle), whose text carries
+# #from/<slug>: the rows triage filed from that item's outbox lines (the filed row keeps the line's #from/), which a
+# dead #outbox/<slug> gate waits on in its place, as agent-queue outbox-filed rewrites it over one profile's board
+# (ar-8441); empty when it filed none.
 outbox_copy() {
-  to=$(jq -r --arg f "#from/$(tr '[:upper:]' '[:lower:]' <<<"$1")" --arg self "$2" '[.rows[]?
-    | select(.id != null and .id != $self and (.state | IN("open", "doing"))
+  to=$(jq -r --arg f "#from/$(tr '[:upper:]' '[:lower:]' <<<"$1")" --arg self "$2" --arg prof "$3" '[.rows[]?
+    | select(.id != null and .id != $self and (.state | IN("open", "doing")) and (.profile // "") == $prof
+        and ((.tags_cased // .tags // []) | index(["after/\($self)"]) | not)
         and any((.raw // "") | ascii_downcase | splits("\\s+"); . == $f)) | .id] | unique | join(" ")' <<<"$board")
 }
 
