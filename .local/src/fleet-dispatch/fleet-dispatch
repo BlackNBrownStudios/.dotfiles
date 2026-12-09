@@ -806,7 +806,8 @@ declare -gA HOST_PROBE=() HOST_FREE=() HOST_HARN=() HOST_HARN_WHY=() HOST_KIT=()
 # sets no hold, which only a person clears (ar-4646: ucp-463 sat held on work #2129 had merged): a
 # done queue item on the row whose PR merged closes it on merge proof (land_row), and otherwise
 # the ask is posed again (repose_ask) and the row gated on the new one; a cancelled decision sheet's
-# rows join the board's next sheet instead (sheet_rejoin).
+# rows join the board's next sheet instead (sheet_rejoin). An ask routed to the human's sheet as an action
+# (`routed_hold:`) is never posed again: its row follows the hold (settle_routed_gate, ar-8410).
 SETTLE_SKIP_RE='\b(skip|skipped|drop|cancel|cancelled|abandon|scrap|not needed|no longer needed)\b'
 
 # repose_ask <profile> <project> <row id> <gate> <ask id> <ask file> <closed reason> -- the cancelled

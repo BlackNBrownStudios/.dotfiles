@@ -2,17 +2,55 @@
 # agent-ask lib/answer.sh: Taking an answer in: answer, said, return, cancel and settle-session, with the relay proof, the audit and the judge review of an answer.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# close_ask <status> <id> [reason...]: cancel, from the CLI or the questions panel's drop.
+# close_ask <status> <id> [reason...]: cancel, from the CLI or the questions panel's drop. A cancel of an
+# ask already routed to the human's sheet ends its hold too (drop_routed_hold).
 close_ask() {
-  local to="$1" id="${2:-}"; shift 2 2>/dev/null || shift $#
+  local to="$1" id="${2:-}" routed=""; shift 2 2>/dev/null || shift $#
   [ -n "$id" ] || { echo "usage: agent-ask cancel <id> [reason...]" >&2; return 2; }
   local f; f="$(ask_file "$id")"
   [ -n "$f" ] || { echo "agent-ask: no ask '$id'" >&2; return 1; }
+  # Read before the write: route_physical's own close finds the ask pending, so routing never drops its hold.
+  is_routed "$f" && routed=1
   fm_set "$f" status "$to"
   fm_set "$f" closed_at "$(now_iso)"
   [ $# -gt 0 ] && fm_set "$f" closed_reason "$(oneline "$*")"
+  [ -z "$routed" ] || drop_routed_hold "$f"
   queue_changed
   echo "$to $id" >&2
+}
+
+# drop_routed_hold <file>: the routed ask was cancelled, so nobody will do the action and its own hold
+# `human-<id>` (one it joined is another ask's) ends: left standing it had nothing to release it, and
+# hold-age paged 18 such holds on 2026-12-08 (ar-8410). The ask is marked `routed_cancelled:` first, so the
+# release answers nothing `done` and runs no resume (cmd_released). Each open row gated `#hold/<hold>` moves
+# to `#ask/<id>`, the cancelled ask, which no release clears, so the work never starts as if the action
+# were done; fleet-dispatch never poses a routed ask again (settle_answered_gates). A board that cannot be
+# read, or a row that cannot be moved, keeps the hold and says so.
+drop_routed_hold() {
+  local f="$1" id hold board prof p lane rid lf
+  id="$(field "$f" id)"; hold="$(field "$f" routed_hold)"
+  [ "$hold" = "human-$id" ] && hold_stands "$hold" || return 0
+  fm_set "$f" routed_cancelled "$(now_iso)"
+  board="$(notes board --json 2>/dev/null)"
+  if [ -z "$board" ] || ! jq -e '.rows | type == "array"' >/dev/null 2>&1 <<<"$board"; then
+    echo "agent-ask: $id cancelled, but the board could not be read to move the rows waiting on $hold, so it stays: agent-hold release $hold once they are moved" >&2
+    return 0
+  fi
+  while IFS=$'\x1f' read -r prof p lane rid; do
+    lf=(); [ "$lane" != agent ] || lf=(--agent)
+    if ! notes ${prof:+--profile "$prof"} ptask "$p" "${lf[@]}" tag --add "ask/$id" --remove "hold/$hold" "$rid" </dev/null >/dev/null 2>&1; then
+      echo "agent-ask: $id cancelled, but $p row $rid could not move from #hold/$hold to #ask/$id, so the hold stays: agent-hold release $hold once it is moved" >&2
+      return 0
+    fi
+    echo "agent-ask: $p row $rid waited on $hold, now on the cancelled ask: #ask/$id" >&2
+  done < <(jq -r --arg h "hold/$hold" '.rows[]? | select(.state == "open" and .id != null and ((.tags_cased // .tags // []) | index($h)))
+    | "\(.profile // "")\u001f\(.project)\u001f\(.lane // "")\u001f\(.id)"' <<<"$board")
+  # shellcheck disable=SC2086 # a word list
+  if $AGENT_ASK_HOLD_CMD release "$hold" </dev/null >/dev/null 2>&1; then
+    echo "agent-ask: released $hold: ask $id was cancelled, so nobody does the action" >&2
+  else
+    echo "agent-ask: $id cancelled, but hold $hold could not be released: agent-hold release $hold" >&2
+  fi
 }
 
 # human_words <quote> <since>: the human's own entries in this session's transcript newer than <since>
@@ -329,13 +367,16 @@ record_answer() {
 # released its hold, which carried the ask (agent-hold set --ask): the ask is answered `done` by
 # hold and delivered as any answer is, typed into each live session on it and its resume run (a
 # `reopen` restarts the sessions that closed over it). Once only: record_answer takes a cancelled
-# routed ask, and the answer makes it answered. Refused unless agent-hold reads the hold free.
+# routed ask, and the answer makes it answered. Refused unless agent-hold reads the hold free, and for an
+# ask cancelled after it was routed (`routed_cancelled:`, drop_routed_hold): nobody did that action.
 cmd_released() {
   local id="${1:-}" hold="${2:-}" f
   [ -n "$id" ] && [ -n "$hold" ] || { echo "usage: agent-ask released <id> <hold>" >&2; return 2; }
   f="$(ask_file "$id")"
   [ -n "$f" ] || { echo "agent-ask: no ask '$id'" >&2; return 1; }
   [ "$(field "$f" routed_hold)" = "$hold" ] || { echo "agent-ask: $id was not routed to hold $hold" >&2; return 1; }
+  [ -z "$(field "$f" routed_cancelled)" ] ||
+    { echo "agent-ask: $id was cancelled after it was routed, so the release of $hold answers nothing" >&2; return 1; }
   hold_free "$hold" || { echo "agent-ask: hold $hold still stands (or could not be read); agent-hold release $hold answers $id" >&2; return 1; }
   record_answer "$f" hold done answer_note "hold $hold released: the action is done" \
       delivery queued delivery_at "$(now_iso)" ||
