@@ -10,7 +10,9 @@
 # as the lines below do (the other side's tick of it is lost). The other lines merge as
 # merge-lesson's do: a line the other side removed goes, a line it added follows this side's with the
 # blank line before it, and a line both sides added alike prints once. Exits 1 on an unclosed hunk; a
-# CRLF file's lines pair and close a hunk with their CR, which the output keeps.
+# CRLF file's lines pair and close a hunk with their CR, which the output keeps. `-v nophase=1` pairs no
+# phase lines: the `board` driver (cmd_merge_board) settles its hunks by the line rule alone, so a line one
+# host consumed from the outbox stays gone (ar-8531).
 function live(l) { return l ~ /[^[:space:]]/ }
 function box(l) { return match(l, /^[[:space:]]*[-*+] \[[ xX-]\]/) ? substr(l, RLENGTH - 1, 1) : "" }
 function rank(l, b) { b = box(l); return b == " " ? 0 : b == "-" ? 1 : 2 }
@@ -38,7 +40,7 @@ function settle(   i, j, k, m, nop, nbp, ntp, op, bp, tp, pair, pb, used, cb, co
   for (i = 1; i <= no; i++) if (box(o[i]) != "") op[++nop] = i
   for (i = 1; i <= nb; i++) if (box(b[i]) != "") bp[++nbp] = i
   for (i = 1; i <= nt; i++) if (box(t[i]) != "") tp[++ntp] = i
-  for (k = 1; k <= nbp; k++) {
+  for (k = 1; !nophase && k <= nbp; k++) {
     i = j = 0
     for (m = 1; m <= nop && !i; m++) if (!(op[m] in pair) && same(b[bp[k]], o[op[m]])) i = op[m]
     for (m = 1; m <= ntp && !j; m++) if (!(tp[m] in used) && same(b[bp[k]], t[tp[m]])) j = tp[m]
