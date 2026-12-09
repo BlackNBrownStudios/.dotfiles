@@ -1,0 +1,351 @@
+//! The board as the gate verb reads it: `notes board --json` rows (their gate tags, state, brief) and the
+//! writers waiting untriaged in its inbox. A row id's state is read through the dup-closed rows it was
+//! folded into (rows_state). Pure over the parsed JSON; only `read` runs `notes`.
+
+use crate::json::{self, Value};
+use std::collections::{BTreeSet, HashMap};
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+/// How many times a dup-closed row is followed to the row it was folded into (rows_state).
+pub const DUP_HOPS: usize = 4; // mechanism: a fold chain longer than this is a loop the board should not hold
+
+/// One board row: what a gate reads of it.
+#[derive(Debug, Default, Clone)]
+pub struct Row {
+    pub id: Option<String>,
+    pub state: String,
+    pub marker: String,
+    /// `.dup` as jq interpolates it, none when the row was not folded.
+    pub dup: Option<String>,
+    /// The tags as written (`.tags_cased`, else `.tags`): a gate's value is data, so its case stays.
+    pub tags: Vec<String>,
+    /// The title and details on one line (newlines and the unit separator read as spaces).
+    pub brief: String,
+    pub ty: String,
+    pub project: String,
+    pub lane: String,
+    pub profile: String,
+}
+
+impl Row {
+    pub fn open(&self) -> bool {
+        self.state == "open" || self.state == "doing"
+    }
+}
+
+/// The board as `notes board --json` printed it.
+#[derive(Debug, Default)]
+pub struct Board {
+    pub rows: Vec<Row>,
+    /// The raw lines waiting in the outbox or a project's inbox.
+    pub inbox: Vec<String>,
+}
+
+fn text(v: &Value, key: &str) -> String {
+    match v.get(key) {
+        Some(Value::Null) | None => String::new(),
+        Some(x) => x.text(),
+    }
+}
+
+fn row_tags(v: &Value) -> Vec<String> {
+    let tags = match v.get("tags_cased") {
+        Some(Value::Null | Value::Bool(false)) | None => v.get("tags"),
+        t => t,
+    };
+    tags.map(|t| {
+        t.items()
+            .iter()
+            .filter_map(|x| x.as_str().map(String::from))
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+fn row(v: &Value) -> Row {
+    let brief = std::iter::once(text(v, "text"))
+        .chain(
+            v.get("details")
+                .map(|d| d.items().iter().map(Value::text).collect::<Vec<_>>())
+                .unwrap_or_default(),
+        )
+        .collect::<Vec<_>>()
+        .join(" ")
+        .replace(['\n', '\u{1f}'], " ");
+    Row {
+        id: match v.get("id") {
+            Some(Value::Null) | None => None,
+            Some(x) => Some(x.text()),
+        },
+        state: text(v, "state"),
+        marker: text(v, "marker"),
+        dup: match v.get("dup") {
+            Some(Value::Null) | None => None,
+            Some(x) => Some(x.text()),
+        },
+        tags: row_tags(v),
+        brief,
+        ty: text(v, "type"),
+        project: text(v, "project"),
+        lane: text(v, "lane"),
+        profile: text(v, "profile"),
+    }
+}
+
+/// The board in `json`; none when it is not one JSON value.
+pub fn parse(json: &str) -> Option<Board> {
+    let v = json::parse(json)?;
+    Some(Board {
+        rows: v
+            .get("rows")
+            .map(|r| r.items().iter().map(row).collect())
+            .unwrap_or_default(),
+        inbox: v
+            .get("inbox")
+            .and_then(|i| i.get("lines"))
+            .map(|l| l.items().iter().map(|x| text(x, "raw")).collect())
+            .unwrap_or_default(),
+    })
+}
+
+/// `notes [--profile P] board --json [--id K]...`: none when notes fails, prints nothing or prints
+/// no JSON. `notes` is a program name or path.
+pub fn read(notes: &str, profile: &str, ids: &[String]) -> Option<Board> {
+    let mut cmd = Command::new(notes);
+    if !profile.is_empty() {
+        cmd.args(["--profile", profile]);
+    }
+    cmd.args(["board", "--json"]);
+    for id in ids {
+        cmd.args(["--id", id]);
+    }
+    let out = cmd
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() || out.stdout.is_empty() {
+        return None;
+    }
+    parse(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// Every gate tag of the open rows, each once, in code point order.
+pub fn open_tags(b: &Board) -> Vec<String> {
+    b.rows
+        .iter()
+        .filter(|r| r.open())
+        .flat_map(|r| r.tags.iter().cloned())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+/// The `#from/<writer>` of every line waiting in the outbox or an inbox, lower-cased, each once: the
+/// queue item a session's follow-up came from. The state of an `#outbox/<slug>` gate.
+pub fn outbox_writers(b: &Board) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for line in &b.inbox {
+        let mut i = 0;
+        while let Some(at) = line[i..].find('#') {
+            let p = i + at;
+            let is_from = line
+                .get(p..p + 6)
+                .is_some_and(|t| t.eq_ignore_ascii_case("#from/"));
+            let lead = line[..p]
+                .chars()
+                .next_back()
+                .is_none_or(char::is_whitespace);
+            if !is_from || !lead {
+                i = p + 1;
+                continue;
+            }
+            let rest = &line[p + 6..];
+            let len = rest
+                .bytes()
+                .take_while(|b| b.is_ascii_alphanumeric() || b"._-".contains(b))
+                .count();
+            if len > 0 {
+                out.insert(
+                    rest[..len]
+                        .trim_end_matches(['.', '-'])
+                        .to_ascii_lowercase(),
+                );
+            }
+            i = p + 6 + len;
+        }
+    }
+    out
+}
+
+/// A row id's state from the rows it names: open (open or doing) beats done beats a dup-closed row
+/// (`dup:<row>`), and a row only dropped reads dropped. An id listed twice (a sheet and a version
+/// note) is one answer.
+pub fn states(b: &Board) -> HashMap<String, String> {
+    let mut by: Vec<(&str, Vec<String>)> = Vec::new();
+    for r in &b.rows {
+        let Some(id) = r.id.as_deref() else { continue };
+        let s = if r.open() {
+            "open".to_string()
+        } else if r.marker.split(' ').any(|w| w.starts_with("dropped:")) {
+            "dropped".to_string()
+        } else if let Some(d) = &r.dup {
+            format!("dup:{d}")
+        } else {
+            "done".to_string()
+        };
+        match by.iter_mut().find(|(i, _)| *i == id) {
+            Some((_, v)) => v.push(s),
+            None => by.push((id, vec![s])),
+        }
+    }
+    by.into_iter()
+        .map(|(id, v)| {
+            let st = if v.iter().any(|s| s == "open") {
+                "open".to_string()
+            } else if v.iter().any(|s| s == "done") {
+                "done".to_string()
+            } else {
+                v.iter()
+                    .find(|s| s.starts_with("dup:"))
+                    .cloned()
+                    .unwrap_or_else(|| "dropped".into())
+            };
+            (id.to_string(), st)
+        })
+        .collect()
+}
+
+/// `notes board --json --id` of these rows' keys (the part after the last `:`), each asked once.
+/// None when there is no key or the board cannot be read.
+fn read_ids(notes: &str, profile: &str, ids: &[String]) -> Option<Board> {
+    let mut seen = BTreeSet::new();
+    let keys: Vec<String> = ids
+        .iter()
+        .map(|k| k.rsplit(':').next().unwrap_or(k).to_string())
+        .filter(|k| !k.is_empty() && seen.insert(k.clone()))
+        .collect();
+    if keys.is_empty() {
+        return None;
+    }
+    read(notes, profile, &keys)
+}
+
+/// The state of each row `ids` names, followed through the dup-closed rows they were folded into, up
+/// to `DUP_HOPS` reads. An id the board does not find has no entry. The flag is true when a read failed.
+pub fn rows_state(notes: &str, ids: &[String]) -> (HashMap<String, String>, bool) {
+    let mut rs: HashMap<String, String> = HashMap::new();
+    let mut more: Vec<String> = ids.to_vec();
+    for _ in 0..DUP_HOPS {
+        if more.is_empty() {
+            break;
+        }
+        let Some(b) = read_ids(notes, "", &more) else {
+            return (rs, true);
+        };
+        rs.extend(states(&b));
+        more = rs
+            .values()
+            .filter_map(|v| v.strip_prefix("dup:").filter(|d| !d.is_empty()))
+            .filter(|d| !rs.contains_key(*d))
+            .map(String::from)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+    }
+    (rs, false)
+}
+
+/// The `after/` tags of the open rows that are no plan phase's: a row whose brief names no plan file that
+/// exists, or whose type is check (it measures what is live, ar-8044). One of these is never cleared
+/// as stacked on its prerequisite's open PR.
+pub fn nophase(b: &Board) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for r in b.rows.iter().filter(|r| r.open()) {
+        let phase = r.ty != "check"
+            && super::hold::phase_brief(&r.brief).is_some_and(|p| Path::new(p).is_file());
+        if !phase {
+            out.extend(r.tags.iter().filter(|t| t.starts_with("after/")).cloned());
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn board(rows: &str, inbox: &str) -> Board {
+        parse(&format!(
+            "{{\"rows\":[{rows}],\"inbox\":{{\"lines\":[{inbox}]}}}}"
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_row_reads_its_tags_as_written_and_falls_back_to_the_lower_cased() {
+        let b = board(
+            r#"{"id":"a-1","state":"open","tags_cased":["ask/KxL6vp"],"tags":["ask/kxl6vp"]},
+               {"id":"a-2","state":"open","tags":["rbw/f/n"]}"#,
+            "",
+        );
+        assert_eq!(b.rows[0].tags, ["ask/KxL6vp"]);
+        assert_eq!(b.rows[1].tags, ["rbw/f/n"]);
+        assert_eq!(open_tags(&b), ["ask/KxL6vp", "rbw/f/n"]);
+    }
+
+    #[test]
+    fn an_id_reads_open_then_done_then_dup_then_dropped() {
+        let b = board(
+            r#"{"id":"a","state":"done"},{"id":"a","state":"open"},
+               {"id":"b","state":"done","dup":"a"},{"id":"b","state":"done","marker":"dropped:x"},
+               {"id":"c","state":"done","marker":"x dropped:why"},
+               {"id":"d","state":"done"},{"id":"d","state":"done","marker":"dropped:y"},
+               {"id":"e","state":"done","dup":"a","marker":"dropped:z"},
+               {"id":null,"state":"open"}"#,
+            "",
+        );
+        let s = states(&b);
+        assert_eq!(s["a"], "open");
+        assert_eq!(s["b"], "dup:a");
+        assert_eq!(s["c"], "dropped");
+        assert_eq!(s["d"], "done");
+        assert_eq!(s["e"], "dropped");
+        assert_eq!(s.len(), 5);
+        let b = board(r#"{"id":"f","state":"done","dup":"a"}"#, "");
+        assert_eq!(states(&b)["f"], "dup:a");
+    }
+
+    #[test]
+    fn the_outbox_writers_are_the_from_tags_of_the_waiting_lines() {
+        let b = board(
+            "",
+            r##"{"raw":"- fix it #from/Ar-12 #prio/high"},{"raw":"#from/ab.cd-. and x#from/no"},
+               {"raw":"a #FROM/up #from/ar-12"},{"raw":null},{"raw":"#from/"}"##,
+        );
+        let w: Vec<_> = outbox_writers(&b).into_iter().collect();
+        assert_eq!(w, ["ab.cd", "ar-12", "up"]);
+    }
+
+    #[test]
+    fn a_row_with_no_plan_phase_brief_or_a_check_type_is_no_phase() {
+        let b = board(
+            r#"{"id":"a","state":"open","tags":["after/x"],"text":"plain"},
+               {"id":"b","state":"open","tags":["after/y"],"text":"Phase 1 of the plan /nope/none.md: go"},
+               {"id":"c","state":"done","tags":["after/z"],"text":"plain"}"#,
+            "",
+        );
+        let n: Vec<_> = nophase(&b).into_iter().collect();
+        assert_eq!(n, ["after/x", "after/y"]);
+    }
+
+    #[test]
+    fn the_brief_joins_the_title_and_details_on_one_line() {
+        let b = board(
+            r#"{"id":"a","state":"open","text":"t\nu","details":["d\u001fe","f"]}"#,
+            "",
+        );
+        assert_eq!(b.rows[0].brief, "t u d e f");
+    }
+}

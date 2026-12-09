@@ -5,7 +5,7 @@
 //! written); EX_DATAERR one item in two active files; EX_USAGE a call the op does not know;
 //! EX_IOERR a write that failed. A wrapper reads any exit but 1 and EX_TEMPFAIL as fatal.
 
-use super::{admission, asks, hold, lock, miss, owners, store, tags};
+use super::{admission, asks, gate, gateops, hold, lock, miss, owners, store, tags};
 use crate::call::Call;
 use crate::clock;
 use std::fs::File;
@@ -19,7 +19,14 @@ pub const EX_DATAERR: i32 = 65; // mechanism: sysexits
 pub const EX_IOERR: i32 = 74; // mechanism: sysexits
 pub const EX_TEMPFAIL: i32 = 75; // mechanism: sysexits, LOCK_BUSY in the bash entry
 
-const SWITCHES: [&str; 4] = ["--shared", "--held", "--board-gate", "--add-stacks"];
+const SWITCHES: [&str; 6] = [
+    "--shared",
+    "--held",
+    "--board-gate",
+    "--add-stacks",
+    "--json",
+    "--all",
+];
 /// The flags every wrapper passes, whatever the op reads of them.
 const COMMON: [&str; 6] = [
     "--dir",
@@ -39,7 +46,7 @@ fn whole(s: &str) -> Option<u64> {
 
 impl Call {
     /// Refuse a flag that is neither common nor one of `own`.
-    fn only(&self, own: &[&str]) -> Result<(), String> {
+    pub(crate) fn only(&self, own: &[&str]) -> Result<(), String> {
         match self
             .flags
             .iter()
@@ -50,7 +57,7 @@ impl Call {
         }
     }
 
-    fn need(&self, name: &str) -> Result<&str, String> {
+    pub(crate) fn need(&self, name: &str) -> Result<&str, String> {
         self.flag(name).ok_or(format!("{} needs {name}", self.op))
     }
 
@@ -265,7 +272,7 @@ fn op_ask_options(c: &Call) -> Result<i32, String> {
 }
 
 /// An ask's options for the tag ops: none for an id with no ask.
-fn options_of(root: &Path, id: &str) -> Vec<String> {
+pub(crate) fn options_of(root: &Path, id: &str) -> Vec<String> {
     asks::read(root, id)
         .map(|t| asks::options(&t))
         .unwrap_or_default()
@@ -297,37 +304,22 @@ fn op_gate_board_tag(c: &Call) -> Result<i32, String> {
     )
 }
 
-/// `check-tags <tags> [--slug S --own-prs P] [--desk-classes C] [--board-gate]`: exit 1 with the
-/// refusal on stderr for a hold tag the queue could not read.
+/// `check-tags <tags> [--slug S --own-pr-set P] [--board-gate]` and the hold world: exit 1 with the
+/// refusal on stderr for a hold tag the queue could not read. `--own-pr-set`: the PRs the same `set`
+/// writes, which join the item's own.
 fn op_check_tags(c: &Call) -> Result<i32, String> {
-    let (root, bin) = ask_world(c)?;
-    let names = |id: &str| asks::answer_names(&bin, &root, id);
-    let pending = |spec: &str| asks::pending(Some(&root), spec, &names);
-    let options = |id: &str| options_of(&root, id);
-    let ctx = tags::Ctx {
-        slug: c.flag("--slug").map(String::from),
-        own_prs: c
-            .flag("--own-prs")
-            .unwrap_or("")
-            .split(|ch: char| ch.is_whitespace() || ch == ',')
-            .filter(|r| !r.is_empty())
-            .map(String::from)
-            .collect(),
-        desk_classes: c
-            .flag("--desk-classes")
-            .unwrap_or("")
-            .lines()
-            .map(String::from)
-            .collect(),
-        board_gate: c.flag("--board-gate").is_some(),
+    let w = hold_world(c)?;
+    let slug = c.flag("--slug");
+    let own = match slug {
+        Some(s) => gate::own_prs(&w.dir, s, c.flag("--own-pr-set").unwrap_or(""))?,
+        None => String::new(),
     };
-    match tags::check(
+    match gate::check_tags(
+        &w,
         c.word(0, "tags")?,
-        &ctx,
-        &tags::Asks {
-            pending: &pending,
-            options: &options,
-        },
+        slug,
+        &own,
+        c.flag("--board-gate").is_some(),
     ) {
         Ok(()) => Ok(0),
         Err(m) => {
@@ -442,7 +434,7 @@ fn op_overlaps(c: &Call) -> Result<i32, String> {
 }
 
 /// The world a hold op reads (hold::World), every flag of it passed by the bash `hold_store`.
-const HOLD_WORLD: [&str; 13] = [
+pub(crate) const HOLD_WORLD: [&str; 13] = [
     "--asks",
     "--ask-bin",
     "--hold-bin",
@@ -458,7 +450,7 @@ const HOLD_WORLD: [&str; 13] = [
     "--add-project",
 ];
 
-fn hold_world(c: &Call) -> Result<hold::World, String> {
+pub(crate) fn hold_world(c: &Call) -> Result<hold::World, String> {
     let num = |name: &str| -> Result<i64, String> {
         whole(c.need(name)?)
             .map(|n| n as i64)
@@ -550,6 +542,26 @@ fn op_stack_pr(c: &Call) -> Result<i32, String> {
     Ok(0)
 }
 
+/// check-tags: the hold world and the item whose tags they are.
+const CHECK_TAGS: [&str; 16] = [
+    "--asks",
+    "--ask-bin",
+    "--hold-bin",
+    "--presence",
+    "--schedules",
+    "--pr-cache",
+    "--pr-ttl",
+    "--desk-start-min",
+    "--prio-words",
+    "--glue",
+    "--now",
+    "--add-stacks",
+    "--add-project",
+    "--slug",
+    "--own-pr-set",
+    "--board-gate",
+];
+
 /// The flags beyond the common ones that an op reads.
 fn own_flags(op: &str) -> &'static [&'static str] {
     match op {
@@ -558,14 +570,7 @@ fn own_flags(op: &str) -> &'static [&'static str] {
         "ask-pending" => &["--asks", "--ask-bin"],
         "ask-options" | "gate-queue-tag" => &["--asks"],
         "gate-board-tag" => &["--day"],
-        "check-tags" => &[
-            "--asks",
-            "--ask-bin",
-            "--slug",
-            "--own-prs",
-            "--desk-classes",
-            "--board-gate",
-        ],
+        "check-tags" => &CHECK_TAGS,
         "pull-ok" => &["--signals"],
         "owners" => &["--kind", "--value", "--self", "--own-plan", "--held"],
         "overlaps" => &["--self", "--own-plan", "--held"],
@@ -653,10 +658,12 @@ pub fn run(args: &[String]) -> i32 {
     };
     let res = Call::parse(args, &SWITCHES).and_then(|c| {
         // lock-miss is a user's verb: it says its own usage.
-        if c.op != "lock-miss" {
+        if c.op != "lock-miss" && !gateops::handles(&c.op) {
             c.only(own_flags(&c.op))?;
         }
-        gate_op(&c).unwrap_or_else(|| queue_op(&c))
+        gate_op(&c)
+            .or_else(|| gateops::op(&c))
+            .unwrap_or_else(|| queue_op(&c))
     });
     res.unwrap_or_else(|e| {
         eprintln!("agent-queue: {e}");

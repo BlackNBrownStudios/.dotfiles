@@ -22,7 +22,7 @@
 #       --after holds the item until every slug it names closed ok: a comma or space list, and it repeats.
 #       A queue item's session adding a task that says land, from an item with a PR recorded, with no --after is gated on that item's own live `after:` blockers (landing_after).
 #       A plan phase that is no check, or a validate item (src/queue/hold.rs stack_dependent), after a slug whose item is live with an open PR (open_pr:, set by agent-land before its checks, or a --pr-only run's pr:) does not hold: it is stacked on it
-#       (hold_for HOLD_STACK, `stacked_on` in list --json; gate after/<row-id> clears with stack: <slug>), fleet-dispatch starts it in a worktree cut from that PR's
+#       (the evaluator's HOLD_STACK, `stacked_on` in list --json; gate after/<row-id> clears with stack: <slug>), fleet-dispatch starts it in a worktree cut from that PR's
 #       head, and agent-land refuses it (exit 4) until that slug closed ok. A phase's PR in another project's repo is no base (its checkout lacks the commit): that after: holds until the close (stack_same_checkout); a validate item still stacks, and dispatch cuts it in the PR's repo, since it lands that PR. A validate item's --pr is the PR it reviews (review_pr:): it stacks on that PR while it is open, its author live or closed ok. A dependency closed unmerged stays a dead hold. Any other --after holds until that slug closed ok, open PR or not.
 #       One owner per piece of work (live_owner): an add is refused, naming the live item, when it names a cause: tag, a --row, a --pr
 #       (the PR the item works, recorded as its pr:) or a plan phase (a first line "P4 of <plan>") another active item already has; set refuses
@@ -134,7 +134,7 @@
 #   lock-miss [--hours H] [--max N]   the queue lock timeouts in the last H hours (1) against N (3); exit 1 over it
 # Starts at add (fleet-dispatch start --item, see start_at_add): an urgent or high plan item, and, from
 # the human at hand (caller_at_hand), an urgent oneshot and each queued phase of an urgent or high --plan.
-# A held add waits in queued/ on its own after: and hold tags (hold_for), and dispatch starts it once they
+# A held add waits in queued/ on its own after: and hold tags (src/queue/hold.rs), and dispatch starts it once they
 # clear; only a wait on a board row (--after <row-id>) is filed as its board row carrying the gate, and
 # exits AQ_EX_HELD (cmd_add, board_gates). An item that closes ok pulls the rows
 # gated #after/<its row> at once (pull_after, fleet-dispatch pull-after). A low one, or a machine
@@ -156,7 +156,9 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/core.sh"
 # shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/gates.sh"
+. "$SPLIT_DIR/lib/holds.sh"
+# shellcheck source=/dev/null
+. "$SPLIT_DIR/lib/glue.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/add.sh"
 # shellcheck source=/dev/null
@@ -336,7 +338,7 @@ AQ_EX_OWNED=8
 AQ_AGE_STEP="${AGENT_QUEUE_AGE_STEP:-120}"
 [[ "$AQ_AGE_STEP" =~ ^[0-9]+$ ]] || { echo "agent-queue: AGENT_QUEUE_AGE_STEP must be whole minutes (0 turns aging off): $AQ_AGE_STEP" >&2; exit 1; }
 # The clock aging reads (order_filter): AGENT_QUEUE_NOW when it is a whole YYYY-MM-DDTHH:MM (local time, as
-# hold_for reads it), else the wall clock at each read. The HH:MM form pins only the hour holds read, so
+# the evaluator reads it), else the wall clock at each read. The HH:MM form pins only the hour holds read, so
 # items a test adds seconds before do not age by the gap to that hour.
 AQ_AGE_NOW=""
 if [[ "${AGENT_QUEUE_NOW-}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$ ]]; then
@@ -354,18 +356,12 @@ PHASE_BRIEF_RE='(^|[[:space:]])Phases? [0-9]+( and [0-9]+)* of the plan (/[^:]+\
 # A board row waits on its gate tags before it has an item (fleet-dispatch promotes it once `gate` says
 # all clear), and a returned item's holds go back onto its row as gate tags (return_gates). A hashtag
 # has no colon (notes md.rs tag_span), so each board form is a queue hold with / for its punctuation:
-# gate_queue_tag and gate_board_tag translate, and hold_for stays the one evaluator.
+# gate_board_tag and the Rust queue_tag translate, and the Rust evaluator (hold.rs) stays the one evaluator.
 
 # ROW_TAGS_JQ: a board row's tags as written (notes board --json .tags_cased). .tags is lower-cased
 # for grouping, but a gate's value is data: an ask id (kxL6vp) or an rbw name keeps its case, and read
 # lower-cased every #ask/ gate named no ask (2026-11-18). A notes build from before tags_cased gives .tags.
 ROW_TAGS_JQ='def row_tags: .tags_cased // .tags // [];'
-
-# rows_state <id>... -- RS[<id>] for each row `notes board --json --id` finds: open (open or doing),
-# done, dropped, or dup:<row> when it was folded into another row, whose state it reads too, up to
-# AQ_GATE_DUP_HOPS reads. An id listed twice (a sheet and a version note) reads open, then done, then
-# dup, then dropped. An id it does not find gets no entry. Fails when the board cannot be read.
-AQ_GATE_DUP_HOPS=4
 
 # HDR_AWK: the awk function both header readers (header_rows, item_recs) split a line by, as fm_get
 # reads a key: hdr(line) is true for a `key: value` line and sets HK to the key, up to the first

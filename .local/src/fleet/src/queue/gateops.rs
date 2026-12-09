@@ -1,0 +1,269 @@
+//! The store ops of the gate verb and the gate writers (gate.rs, writers.rs): what the bash wrappers in
+//! lib/holds.sh call. Each reads the hold world the wrapper passes (`cli::HOLD_WORLD`).
+//!
+//! Exit: 0 done (the answer on stdout); 1 the op's own no; 3 `gate` found a gate not clear; 64 a call or
+//! a refusal the op prints as `agent-queue: <why>`.
+
+use super::cli::{hold_world, EX_NO, HOLD_WORLD};
+use super::{gate, writers};
+use crate::call::Call;
+use std::io::Write;
+
+/// The gate ops, each with the flags it reads beyond the hold world.
+const OPS: [(&str, &[&str]); 12] = [
+    ("gate", &["--json", "--all"]),
+    ("pending-gates", &["--keep-after", "--own-pr-set"]),
+    ("add-gates", &["--rows-filed"]),
+    (
+        "board-gates",
+        &["--keep-after", "--own-pr-set", "--hold-why", "--rows"],
+    ),
+    ("start-gate", &[]),
+    ("hold-reason", &[]),
+    ("dispatch-held", &[]),
+    ("check-after", &[]),
+    ("waits-on", &[]),
+    ("waits-turn", &[]),
+    ("gate-row", &[]),
+    ("outbox-filed", &[]),
+];
+
+/// Refuse a flag the op does not read: the common ones, the hold world and its own.
+fn only(c: &Call, own: &[&str]) -> Result<(), String> {
+    let mut all: Vec<&str> = HOLD_WORLD.to_vec();
+    all.extend(own);
+    c.only(&all)
+}
+
+/// The usage a missing word names.
+fn word<'a>(c: &'a Call, i: usize, what: &str) -> Result<&'a str, String> {
+    c.word(i, what)
+}
+
+fn out(s: &str) {
+    let _ = std::io::stdout().lock().write_all(s.as_bytes());
+}
+
+fn op_gate(c: &Call) -> Result<i32, String> {
+    let usage = "usage: agent-queue gate [--json] (--all | <tag>...)";
+    let all = c.flag("--all").is_some();
+    if c.words.is_empty() && !all {
+        return Err(usage.into());
+    }
+    let w = hold_world(c)?;
+    let (lines, rc) = gate::verb(&w, all, &c.words)?;
+    let json = c.flag("--json").is_some();
+    let mut o = String::new();
+    for l in &lines {
+        o.push_str(&if json { l.json() } else { l.text() });
+        o.push('\n');
+    }
+    out(&o);
+    Ok(rc)
+}
+
+fn pending<'a>(
+    c: &'a Call,
+    slug: &'a str,
+    after: &'a str,
+    tags: &'a str,
+    chain: &'a str,
+    verb: &'a str,
+) -> writers::Pending<'a> {
+    writers::Pending {
+        slug,
+        after,
+        tags,
+        chain,
+        verb,
+        keep_after: c.flag("--keep-after").unwrap_or(""),
+        own_pr_set: c.flag("--own-pr-set").unwrap_or(""),
+    }
+}
+
+/// `pending-gates <slug> <after> <tags> <chain> <verb>`: the board gate tags, with no newline.
+fn op_pending_gates(c: &Call) -> Result<i32, String> {
+    let w = hold_world(c)?;
+    let g = |i, n| word(c, i, n);
+    let p = pending(
+        c,
+        g(0, "a slug")?,
+        g(1, "after")?,
+        g(2, "tags")?,
+        g(3, "a chain")?,
+        g(4, "a verb")?,
+    );
+    out(&writers::pending_gates(&w, &p)?);
+    Ok(0)
+}
+
+/// `add-gates <slug> <after> <tags>`: `items\x1frows\x1fhold\x1e`.
+fn op_add_gates(c: &Call) -> Result<i32, String> {
+    let w = hold_world(c)?;
+    let g = writers::add_gates(
+        &w,
+        word(c, 0, "a slug")?,
+        word(c, 1, "after")?,
+        word(c, 2, "tags")?,
+        c.flag("--rows-filed").unwrap_or(""),
+    )?;
+    out(&format!("{}\x1f{}\x1f{}\x1e", g.items, g.rows, g.hold));
+    Ok(0)
+}
+
+/// `board-gates <slug> <after items> <tags> --hold-why <what the add is held on> --rows <rows>`.
+fn op_board_gates(c: &Call) -> Result<i32, String> {
+    let w = hold_world(c)?;
+    let p = pending(
+        c,
+        word(c, 0, "a slug")?,
+        word(c, 1, "after")?,
+        word(c, 2, "tags")?,
+        "",
+        "hold",
+    );
+    let held = !c.flag("--hold-why").unwrap_or("").is_empty();
+    out(&writers::board_gates(
+        &w,
+        &p,
+        held,
+        c.flag("--rows").unwrap_or(""),
+    )?);
+    Ok(0)
+}
+
+/// `start-gate <slug> <after> <tags> <verb> <fix> [<item file>]`.
+fn op_start_gate(c: &Call) -> Result<i32, String> {
+    let w = hold_world(c)?;
+    let g = |i, n| word(c, i, n);
+    writers::start_gate(
+        &w,
+        g(0, "a slug")?,
+        g(1, "after")?,
+        g(2, "tags")?,
+        g(3, "a verb")?,
+        g(4, "a fix")?,
+        c.words.get(5).map_or("", String::as_str),
+    )?;
+    Ok(0)
+}
+
+fn op_hold_reason(c: &Call) -> Result<i32, String> {
+    let w = hold_world(c)?;
+    let why = writers::hold_reason(&w, word(c, 0, "an item file")?);
+    if !why.is_empty() {
+        println!("{why}");
+    }
+    Ok(0)
+}
+
+fn op_dispatch_held(c: &Call) -> Result<i32, String> {
+    let w = hold_world(c)?;
+    Ok(match writers::dispatch_held(&w, word(c, 0, "slugs")?) {
+        Some(m) => {
+            eprintln!("{m}");
+            0
+        }
+        None => EX_NO,
+    })
+}
+
+fn op_check_after(c: &Call) -> Result<i32, String> {
+    let dir = std::path::PathBuf::from(c.need("--dir")?);
+    writers::check_after(
+        &dir,
+        word(c, 0, "slugs")?,
+        c.words.get(1).map_or("", String::as_str),
+    )?;
+    Ok(0)
+}
+
+fn op_waits_on(c: &Call) -> Result<i32, String> {
+    Ok(i32::from(!writers::waits_on(
+        word(c, 0, "an item file")?,
+        word(c, 1, "a slug")?,
+    )))
+}
+
+fn op_waits_turn(c: &Call) -> Result<i32, String> {
+    Ok(
+        match writers::waits_turn(word(c, 0, "a slug")?, word(c, 1, "a priority")?) {
+            Some(m) => {
+                println!("{m}");
+                0
+            }
+            None => EX_NO,
+        },
+    )
+}
+
+/// `gate-row <row> <profile> <lane> <tag>...`: the command to run by hand on stdout; exit 1 when notes
+/// did not take the tags.
+fn op_gate_row(c: &Call) -> Result<i32, String> {
+    let (row, prof, lane) = (
+        word(c, 0, "a row")?,
+        word(c, 1, "a profile")?,
+        word(c, 2, "a lane")?,
+    );
+    let (hint, ok) = writers::gate_row(row, prof, lane, &c.words[3..]);
+    println!("{hint}");
+    Ok(if ok { 0 } else { EX_NO })
+}
+
+fn op_outbox_filed(c: &Call) -> Result<i32, String> {
+    let usage = "usage: agent-queue outbox-filed <slug> <board>:<id> [profile=<p>]";
+    let (Some(slug), Some(reference)) = (c.words.first(), c.words.get(1)) else {
+        return Err(usage.into());
+    };
+    let mut prof = "";
+    for a in &c.words[2..] {
+        match a.strip_prefix("profile=").filter(|p| !p.is_empty()) {
+            Some(p) => prof = p,
+            None => return Err(usage.into()),
+        }
+    }
+    let valid = slug
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        && !slug.is_empty();
+    let (a, b) = reference.split_once(':').unwrap_or(("", ""));
+    if a.is_empty() || b.is_empty() || !valid {
+        return Err(usage.into());
+    }
+    let f = writers::outbox_filed(slug, reference, prof)?;
+    for m in &f.moved {
+        println!("{m}");
+    }
+    for m in &f.failed {
+        eprintln!("{m}");
+    }
+    Ok(i32::from(!f.failed.is_empty()))
+}
+
+/// Whether `op` is one of these.
+pub fn handles(op: &str) -> bool {
+    OPS.iter().any(|(o, _)| *o == op)
+}
+
+/// The op `c` names, none when it is not a gate op.
+pub fn op(c: &Call) -> Option<Result<i32, String>> {
+    let (_, own) = OPS.iter().find(|(o, _)| *o == c.op)?;
+    if let Err(e) = only(c, own) {
+        return Some(Err(e));
+    }
+    Some(match c.op.as_str() {
+        "gate" => op_gate(c),
+        "pending-gates" => op_pending_gates(c),
+        "add-gates" => op_add_gates(c),
+        "board-gates" => op_board_gates(c),
+        "start-gate" => op_start_gate(c),
+        "hold-reason" => op_hold_reason(c),
+        "dispatch-held" => op_dispatch_held(c),
+        "check-after" => op_check_after(c),
+        "waits-on" => op_waits_on(c),
+        "waits-turn" => op_waits_turn(c),
+        "gate-row" => op_gate_row(c),
+        "outbox-filed" => op_outbox_filed(c),
+        _ => return None,
+    })
+}
