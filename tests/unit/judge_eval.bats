@@ -205,6 +205,28 @@ ask_fixture() {
   assert_line '[["row three","failed"],["row two","done/failed"]]'
 }
 
+@test "dispatch-judge: a shaping item queued before the verdict does not label it; the work item queued after does" {
+  local at; at="$(date -Iseconds)"
+  v() { jq -cn --arg k "$1" --arg at "$at" '{verdict: "dispatch", project: "p", key: $k, at: $at, rule: "fits", judge_call: "d1"}'; }
+  q() { jq -cn --arg k "$1" --arg t "$2" --arg q "$3" --arg st "$4" '{from: "board:p:\($k)", state: "done", status: $st, tags: $t, queued: $q}'; }
+  local before after; before="$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)"; after="$(date -u -d '+1 min' +%Y-%m-%dT%H:%M:%SZ)"
+  { v 'row one'; v 'row two'; v 'row three'; v 'row four'; } > "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  {
+    # the list order is the queue's, not the time order: the shaping item is last, as in the live queue
+    q 'row one' 'tier2 requested' "$after" ok; q 'row one' 'shaping requested' "$before" cancelled
+    q 'row two' 'tier2 requested' "$after" cancelled; q 'row two' 'shaping requested' "$before" cancelled
+    # only a shaping item: it stands as the newest item, as before
+    q 'row three' 'shaping requested' "$before" cancelled
+    # a work item queued before the verdict and a shaping item last: the work item labels it, not the shaping one
+    q 'row four' 'tier2 requested' "$before" ok; q 'row four' 'shaping requested' "$after" cancelled
+  } > "$QUEUE"
+  run "$JUDGE_EVAL" dispatch-judge --json
+  assert_success
+  run jq -c '.agents[0] | [.total | .tp, .fp], (.misses | map([.id, .answer]) | sort)' <<<"$output"
+  assert_line '[2,2]'
+  assert_line '[["row three","done/cancelled"],["row two","done/cancelled"]]'
+}
+
 @test "dispatch-judge: an unrated end is not wrong; a failed line is, though a later cleared restarted its count" {
   local at; at="$(date -Iseconds)"
   v() { jq -cn --arg v "$1" --arg k "$2" --arg at "${3:-$at}" '{verdict: $v, project: "p", key: $k, at: $at, rule: "fits", judge_call: "d1"}'; }
