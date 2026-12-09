@@ -209,11 +209,15 @@ pub fn figures(cards: &[Card]) -> BTreeMap<String, i64> {
 }
 
 /// The whole number a card shows: a count (`12`), or dollars as the Costs card writes them
-/// (`usd_est`: `$573`, `$1,303`, `$5.23`; `~$1,303` for a projection), rounded to whole dollars. Anything else (`3/5`, `-`, a word) is no figure.
+/// (`usd_est`: `$573`, `$1,303`, `$5.23`; `~$1,303` for a projection), or signed as the Trader card writes them (`+$12.50`, `-$3.10`), rounded to whole dollars. Anything else (`3/5`, `-`, a word) is no figure.
 pub fn figure_value(v: &str) -> Option<i64> {
     if let Ok(n) = v.parse::<i64>() {
         return Some(n);
     }
+    let (neg, v) = match v.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, v.strip_prefix('+').unwrap_or(v)),
+    };
     let usd = v
         .strip_prefix('~')
         .unwrap_or(v)
@@ -222,7 +226,8 @@ pub fn figure_value(v: &str) -> Option<i64> {
     if usd.is_empty() || !usd.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
         return None;
     }
-    usd.parse::<f64>().ok().map(|d| d.round() as i64)
+    let d = usd.parse::<f64>().ok()?.round() as i64;
+    Some(if neg { -d } else { d })
 }
 
 /// A part's figure name: `<tab>_<label>`, the label lowercase with every other character `_`.
@@ -524,6 +529,9 @@ mod tests {
             ("$1.2k", None),
             ("about 5", None),
             ("about $1,303", None),
+            ("+$12.50", Some(13)),
+            ("-$3.10", Some(-3)),
+            ("+", None),
         ] {
             assert_eq!(figure_value(v), want, "{v}");
         }
@@ -606,6 +614,12 @@ mod tests {
         let (releases, schedules, projects) =
             (Default::default(), Default::default(), Default::default());
         let waits = Default::default();
+        let rail = crate::flow::tests::rail::fixture();
+        let trader = vec![crate::money::Source {
+            name: "Alpaca (paper)".into(),
+            made: Some(vec![]),
+            ..Default::default()
+        }];
         let reads = Reads {
             sessions: Some(Ok(&sessions[..])),
             waits: Some(Ok(&waits)),
@@ -621,6 +635,9 @@ mod tests {
             releases: Some(Ok(&releases)),
             schedules: Some(Ok(&schedules)),
             projects: Some(Ok(&projects)),
+            rail: Some(&rail),
+            needs: Some(0),
+            trader: Some(Ok(&trader)),
         };
         let home = crate::home::Home::default();
         let mut all = vec![cards::needs(&home), cards::main_red(&home)];
@@ -710,6 +727,15 @@ mod tests {
             partial,
             Card::failed("costs", "Costs", "", "ccusage: timed out"),
             Card::reading("infra", "Infra"),
+            crate::cards::flow(&crate::flow::tests::rail::fixture(), Some(3)),
+            crate::cards::trader(&[crate::money::Source {
+                name: "Alpaca (paper)".into(),
+                made: Some(vec![crate::money::Amount {
+                    currency: "USD".into(),
+                    amount: -3.1,
+                }]),
+                ..Default::default()
+            }]),
         ];
         let mut d = document(
             &cards,

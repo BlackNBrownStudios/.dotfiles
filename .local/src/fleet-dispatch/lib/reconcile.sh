@@ -57,9 +57,10 @@ land_row() {
 # row_done_items -- ROW_DONE: every done queue item that names a row and a PR, a JSON object a line,
 # read once a process (about 2 s over every done item) and only by a pass that needs it.
 row_done_items() {
-  [ -z "${ROW_DONE_READ:-}" ] || return 0
-  ROW_DONE=$(agent-queue list --json --state done --since 3650d 2>/dev/null | jq -c 'select((.row // "") != "" and (.pr // "") != "")') || return 1
-  ROW_DONE_READ=1
+  [ -z "${ROW_DONE+set}" ] || return 0
+  local d
+  d=$(agent-queue list --json --state done --since 3650d 2>/dev/null | jq -c 'select((.row // "") != "" and (.pr // "") != "")') || return 1
+  ROW_DONE=$d
 }
 
 # promote_cut <project> <id> -- exit 0 when the row's promote stopped between its two writes: in the notes ingest
@@ -390,7 +391,13 @@ settle_answered_gates() {
         # did not answer, so the next pass reads it again. 1: no merged PR, so the work is not done.
         rc=0; land_row "$p" "$id" || rc=$?
         [ "$rc" != 3 ] || { say "settle_answered_gates: could not read the done queue items"; return 0; }
-        [ "$rc" = 1 ] || continue 2
+        [ "$rc" = 1 ] && ! settle_routed_gate "$prof" "$p" "$id" "$g" "$aid" "$ask" "$rsn" "$t" || continue 2
+        if cancelled_by_human "$rsn"; then
+          # Their words close the row only when they say so, dated, and no other gate still holds it; a row
+          # left on the dead gate stays for starved, as does one on a cancelled decision sheet (ar-8367).
+          [ -n "$sheet" ] || ! cancel_closes_row "$rsn" "$t" "$g" || drop_cancelled_row "$prof" "$p" "$id" "$g" "$aid" "$rsn"
+          continue 2
+        fi
         # A cancelled decision sheet is not posed again whole: each of its rows joins the board's next one.
         if [ -n "$sheet" ]; then sheet_rejoin "$prof" "$p" "$id" "$g" "$aid" "$ask" "sheet $aid was cancelled (${rsn:-no reason given})" "$board"
         else repose_ask "$prof" "$p" "$id" "$g" "$aid" "$ask" "$rsn"; fi
@@ -422,7 +429,7 @@ dead_rows() {
     ids=()
     for c in "${want[@]}"; do SEEN[$c]=1 ids+=(--id "$c"); done
     more=$(notes board --json "${ids[@]}" 2>/dev/null) || return 1
-    json=$(jq -c --argjson m "$more" '.rows += ($m.rows // [])' <<<"$json") || return 1
+    json=$(jq -c --slurpfile m <(printf '%s\n' "$more") '.rows += ($m[0].rows // [])' <<<"$json") || return 1
     want=()
     for c in $(jq -r '.rows[]? | .dup // empty' <<<"$more"); do
       [ -n "${SEEN[$c]:-}" ] || { SEEN[$c]=1; want+=("$c"); }
@@ -534,6 +541,73 @@ follow_moved_gates() {
   return 0
 }
 
+# cancelled_by_human <closed reason> -- true when the cancel gives the human's words, "human <date>: <words>"
+# (fleet-asks, "Stuck asks"): the human deciding, not nobody, so neither the ask nor a sheet's rows are posed
+# again. Posed again, it asked what they had dismissed (8 of 25 re-posts by 2026-12-08, 5gadqT came back as
+# YykHNN). Its row stays on the dead gate for starved (stuck_rows), unless cancel_closes_row says their words close it
+# (db-724 on uK4PEW kept starved red, ar-5747).
+cancelled_by_human() { [[ $1 =~ ^(the\ )?human(\ [0-9]{4}-[0-9]{2}-[0-9]{2}[^:]*)?: ]]; }
+
+# cancel_closes_row <closed reason> <row tags> <dead gate> -- true when the cancel is the human's dated words
+# ("human <date>: ...", an agent can write "the human:") and they say to close or skip the work, and no other gate
+# of the row is still pending. "releases are not human rows" says the question was wrong, not that the work is.
+cancel_closes_row() {
+  local rsn=$1 t=$2 dead=$3 g
+  [[ $rsn =~ ^human\ [0-9]{4}-[0-9]{2}-[0-9]{2}[^:]*: ]] || return 1
+  grep -Eiq "$SETTLE_SKIP_RE|\b(close|closed)\b" <<<"${rsn#*:}" || return 1
+  for g in $t; do
+    [ "$g" != "$dead" ] && [ -n "${GATE_ST[$g]+x}" ] && [ "${GATE_ST[$g]}" != dead ] && return 1
+  done
+  return 0
+}
+
+# drop_cancelled_row <profile> <project> <row id> <gate> <ask id> <closed reason> -- the human's cancel closes the
+# row it gated, as their skip does (settle_other_answer). The gate is written without its #, which reads as a tag.
+drop_cancelled_row() {
+  local prof=$1 p=$2 id=$3 g=$4 aid=$5 rsn=$6 why
+  why="ask $aid was cancelled, and its gate $g waited on it: $rsn"
+  if np "$prof" ptask "$p" --agent drop "$id" --why "$why" </dev/null >/dev/null 2>&1; then
+    logline "dropped $p row $id: $why"
+  else
+    say "settle_answered_gates: could not drop $p row $id ($why)"
+  fi
+}
+
+# settle_routed_gate <profile> <project> <row id> <gate> <ask id> <ask> <closed reason> <row tags> -- a
+# row gated on an ask agent-ask routed to the human's sheet (route_physical: a sheet row plus a hold, the ask closed
+# with `routed_hold:`). That ask is never posed again: a post files a second hold and row for the same act, and with
+# the hold gone a new one each time (18 orphan holds from hc-1712 and hc-1713, 2026-12-08, ar-8410). Cancelled after
+# it was routed (agent-ask marks `routed_cancelled:`, or a later cancel's reason replaced "routed at ..."), the act is
+# off whatever its hold says, own or joined: the row keeps its dead gate for starved, dropped only when the human's
+# dated words say close (cancel_closes_row). Otherwise its gate follows the hold: a standing hold gates the row
+# (#hold/<hold>), and a hold gone means the human did the act, so the dead gate comes off. A hold agent-hold cannot
+# read leaves the row for the next pass. Returns 1, doing nothing, for an ask never routed, which the caller settles
+# as any cancel.
+settle_routed_gate() {
+  local prof=$1 p=$2 id=$3 g=$4 aid=$5 ask=$6 rsn=$7 t=$8 rh rc=0
+  rh=$(sed -n '/^routed_hold: */{s///p;q;}' <<<"$ask")
+  [ -n "$rh" ] || return 1
+  if [ -n "$(sed -n '/^routed_cancelled: */{s///p;q;}' <<<"$ask")" ] ||
+    [[ $(sed -n '/^closed_reason: */{s///p;q;}' <<<"$ask") != "routed at "* ]]; then
+    cancelled_by_human "$rsn" && cancel_closes_row "$rsn" "$t" "$g" && drop_cancelled_row "$prof" "$p" "$id" "$g" "$aid" "$rsn"
+    return 0
+  fi
+  agent-hold check --no-caller "$rh" </dev/null >/dev/null 2>&1 || rc=$?
+  case "$rc" in 0|1) ;; *) say "settle_answered_gates: hold $rh of routed ask $aid could not be read ($p row $id)"; return 0 ;; esac
+  if [ "$rc" = 1 ]; then
+    if np "$prof" ptask "$p" --agent tag --add "hold/$rh" --remove "$g" "$id" </dev/null >/dev/null 2>&1; then
+      logline "moved $p row $id from #$g to #hold/$rh: ask $aid was routed to the human's sheet as that hold"
+    else
+      say "settle_answered_gates: could not retag $p row $id from #$g to #hold/$rh"
+    fi
+  elif np "$prof" ptask "$p" --agent tag --remove "$g" "$id" </dev/null >/dev/null 2>&1; then
+    logline "took #$g off $p row $id: ask $aid was routed as hold $rh, which the human released"
+  else
+    say "settle_answered_gates: could not take #$g off $p row $id"
+  fi
+  return 0
+}
+
 repose_ask() {
   local prof=$1 p=$2 id=$3 g=$4 aid=$5 ask=$6 rsn=$7 f q kind ap opts='' n ctx new gate err rc
   local -A A=()
@@ -593,96 +667,57 @@ repose_ask() {
   fi
 }
 
-# reconcile_plans files at most DISPATCH_PLAN_RECONCILE_DAY phases a local day (plans_filed_today), the newest
-# approved plan first; a plan whose open phases would pass that is left for another day, whole (PLANS_HELD names it), and a smaller one
-# behind it may still fit, and one with more open phases than the whole budget files only by hand. Why: once the daily cap stopped holding a plan's phases (ar-6962), the 14:03 pass on
-# 2026-11-30 filed the backlog the cap had held, 53 phases from 24 plans, and the human switched it off (ar-7060).
+# reconcile_plans files, every pass and with no daily cap, each orphan approved since PLAN_CUTOVER_EPOCH, the newest
+# first. plan-approved.sh files a chain at approval, so what reaches this is a plan whose epic: new proposal held that
+# add, a plan's loose rows, and a plan approved in a session the hook could not file from. A plan approved before the
+# cutover files only by hand (agent-queue add --plan), and fleet-bench's plans_unqueued counts it until then. Why: the
+# switch and the day cap (DISPATCH_PLAN_RECONCILE, DISPATCH_PLAN_RECONCILE_DAY) only rationed the backlog of old plans
+# whose first pass on 2026-11-30 filed 53 phases from 24 plans (ar-7060); filing at approval leaves no backlog to ration
+# (merry-wondering-gizmo P9).
 reconcile_plans() {
-  [ "$DISPATCH_PLAN_RECONCILE" = 1 ] || return 0
-  local orphans c plan project out rc board rows open loose n used start left=0 leftn=0 big=0 day held=
-  local max=$DISPATCH_PLAN_RECONCILE_DAY
-  day=$(date +%F)
-  [[ $max =~ ^[0-9]+$ ]] || { say "reconcile_plans: DISPATCH_PLAN_RECONCILE_DAY=$max is not a count of phases; filed nothing"; plan_held_write; return 0; }
+  local orphans c plan project out rc board rows open loose
   orphans=$(plans_orphaned) || return 0
-  [ -n "$orphans" ] || { plan_held_write; return 0; }
+  orphans=$(jq -c --argjson t "$PLAN_CUTOVER_EPOCH" 'select((.epoch // 0) >= $t)' <<<"$orphans") || return 0   # bounded: one epoch integer
+  [ -n "$orphans" ] || return 0
   # Blind when the board cannot be read: every orphan would look uncarried and be filed twice.
   board=$(notes board --json 2>/dev/null) && [ -n "$board" ] || return 0
   rows=$(plan_board_rows "$board") || return 0
-  start=$(plans_filed_today "$day")
   while IFS= read -r c; do
     plan=$(jq -r .plan <<<"$c"); project=$(jq -r .project <<<"$c")
-    used=$(plans_filed_today "$day")
     loose=$(jq -c '.loose[]?' <<<"$c")
-    if [ -n "$loose" ]; then
-      # plans_orphaned gives loose rows only to a plan with no open phase, so its add files one phase a row
-      n=$(grep -c . <<<"$loose")
-      if (( used + n > max )); then plan_held_mark "$plan" "$n" "$max" "$day"; continue; fi
-      plan_file_loose "$plan" "$project" "$loose" "$day"; continue
-    fi
+    # plans_orphaned gives loose rows only to a plan with no open phase, so its add files one phase a row
+    if [ -n "$loose" ]; then plan_file_loose "$plan" "$project" "$loose"; continue; fi
     plan_carried "$plan" "$rows" && continue
     open=$(plan_phase_list "$plan" | jq -r '[.[] | select(.state == "open") | .n | tostring] | join(",")')
     # a plan with no open phase is here for its loose rows only, and plan_file_loose has done what it can
     [ -n "$open" ] || continue
-    n=$(awk -F, '{ print NF }' <<<"$open")
-    if (( used + n > max )); then plan_held_mark "$plan" "$n" "$max" "$day"; continue; fi
     out=$(AGENT_QUEUE_START=0 agent-queue add --plan "$plan" --project "$project" --from auto:plans 2>&1); rc=$?
     if [ "$rc" -eq 0 ] || { [ "$rc" -eq "$AQ_EX_HELD" ] && grep -q '^held ' <<<"$out"; }; then
-      plan_filed_mark "$plan" "$open" "$n" "$day"
+      plan_filed_mark "$plan" "$open"
       logline "filed $(basename "$plan") to run its open phases ($open): nothing carries them"
     elif [ "$rc" -eq "$AQ_EX_FINISHED" ]; then
       # every open phase already landed on an item that left its box unticked: nothing to carry, so it is
       # recorded like a filing and not retried each pass; a phase opened later is filed (ar-6523)
-      plan_filed_mark "$plan" "$open" 0 "$day"
+      plan_filed_mark "$plan" "$open"
       logline "left $(basename "$plan"): its open phases ($open) already landed on items; tick its boxes"
     elif [ "$rc" -eq "$AQ_EX_HELD" ]; then
       logline "left $(basename "$plan") for next pass: ${out##*$'\n'}"
     elif plan_fix_row "$plan" "$project" "$out"; then
-      # a fix(plan) row queues no phase, so it spends nothing of the day
-      plan_filed_mark "$plan" "$open" 0 "$day"
+      plan_filed_mark "$plan" "$open"
     else
       say "could not file the phases of $plan: $out"
     fi
   done < <(jq -sc 'sort_by(-(.epoch // 0))[]' <<<"$orphans")
-  plan_held_write "$held"
-  # Said on a pass that spent budget and on the day's first pass that leaves a plan, not on every pass,
-  # which would say the same every 12 minutes.
-  used=$(plans_filed_today "$day")
-  [ "$left" -eq 0 ] && return 0
-  [ "$used" -ne "$start" ] || [ "$(cat "$PLANS_LEFT_SAID" 2>/dev/null)" != "$day" ] || return 0
-  logline "plans left for another day: $left ($leftn phases, $big of them more than a whole day's); reconcile_plans files at most $max phases a day (DISPATCH_PLAN_RECONCILE_DAY), $used filed today"
-  [ "${DRY:-0}" = 1 ] || { mkdir -p "${PLANS_LEFT_SAID%/*}" && echo "$day" > "$PLANS_LEFT_SAID"; }   # mechanism: DRY is a dry run's own mark
 }
 
-# plan_held_write [<lines>] -- PLANS_HELD rewritten to the plans this pass left (none when it left none, or filed nothing
-# for a bad DISPATCH_PLAN_RECONCILE_DAY), so a record names only what the last pass held; a pass blind to the board
-# keeps the last one
-plan_held_write() {
-  mkdir -p "$DIR" && printf '%s' "${1:-}" > "$PLANS_HELD.$$" && mv -f "$PLANS_HELD.$$" "$PLANS_HELD" && return 0
-  rm -f "$PLANS_HELD.$$"; say "reconcile_plans: could not write $PLANS_HELD"
-}
-
-# plan_held_mark <plan> <open phases> <max> <YYYY-MM-DD> -- a plan reconcile_plans leaves for another day: counted in its
-# caller's left, leftn and big, and its PLANS_HELD line ("<plan><TAB><day><TAB>day|big", big: more open phases than a
-# whole day's budget, which files only by hand) added to the caller's held, so plans_unqueued leaves it out (plan_held_today)
-plan_held_mark() {
-  left=$((left + 1)) leftn=$((leftn + $2)) big=$((big + ($2 > $3)))
-  held+="$1"$'\t'"$4"$'\t'"$( (($2 > $3)) && echo big || echo day)"$'\n'
-}
-
-# plan_filed_mark <plan> <open phases> <phases filed> <YYYY-MM-DD> -- add reconcile_plans' filing record (PLANS_FILED):
-# "<plan><TAB><n,n><TAB><phases filed><TAB><day>", the phases open then and what this filing spent of that day.
+# plan_filed_mark <plan> <open phases> -- add reconcile_plans' filing record (PLANS_FILED): "<plan><TAB><n,n>", the
+# phases open then (plan_carried). A record from before P9 carries two more fields, the count filed and its day, which
+# nothing reads now.
 plan_filed_mark() {
-  mkdir -p "$DIR" && printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" >> "$PLANS_FILED"
+  mkdir -p "$DIR" && printf '%s\t%s\n' "$1" "$2" >> "$PLANS_FILED"
 }
 
-# plans_filed_today <YYYY-MM-DD> -> the phases reconcile_plans filed that local day (one pass reads one day, so a
-# pass across midnight does not mix two), summed from the PLANS_FILED records; one from before ar-7060 has no day.
-plans_filed_today() {
-  [ -s "$PLANS_FILED" ] || { echo 0; return 0; }
-  awk -F'\t' -v d="$1" '$4 == d { n += $3 } END { print n + 0 }' "$PLANS_FILED"
-}
-
-# plan_file_loose <plan> <project> <loose rows, one {row, project, title} JSON a line> <day> -- append one unchecked
+# plan_file_loose <plan> <project> <loose rows, one {row, project, title} JSON a line> -- append one unchecked
 # `P<n> close out <row>: <title> (takes <row>)` phase to the plan's checklist for each loose row, then file them:
 # agent-queue add --plan files a new phase on a chain in flight, and the whole chain of a plan whose phases all
 # landed, each at the higher priority of the plan and the row it takes (plan_takes_rank). The lines are written
@@ -698,7 +733,7 @@ plan_file_loose() {
   open=$(plan_phase_list "$plan" | jq -r '[.[] | select(.state == "open") | .n | tostring] | join(",")')
   out=$(AGENT_QUEUE_START=0 agent-queue add --plan "$plan" --project "$project" --from auto:plans 2>&1); rc=$?
   if [ "$rc" -eq 0 ] || { [ "$rc" -eq "$AQ_EX_HELD" ] && grep -q '^held ' <<<"$out"; }; then
-    plan_filed_mark "$plan" "$open" "${#rows[@]}" "$4"
+    plan_filed_mark "$plan" "$open"
     logline "filed $(basename "$plan") a phase for each loose row (${rows[*]}): no phase took them"
   else
     logline "added a phase for each loose row (${rows[*]}) to $(basename "$plan"); filing them left for next pass: ${out##*$'\n'}"
@@ -797,6 +832,6 @@ epic_verify_task() {
   echo "Verify epic $3 on $2: \"$4\". Every leaf has landed, so it waits on proof of its outcome, and a PR only proves a leaf landed."
   echo "Read what it promised: its row on the human sheet and its leaves, plans and PRs (notes$pf projects --roadmap $2 --json). Then see that outcome work live and keep the evidence: a run id, a URL, a screenshot path, a command and its output."
   echo "When it works, close the epic on that evidence: notes$pf ptask $2 done $3 --proof \"<evidence>\". An open check(...): verify $3 row on the human sheet is this same check: close it with the same proof."
-  echo "When part of it does not work, send one follow-up per gap under the epic (notes$pf ptask $2 --agent add \"fix(<area>): <gap> #size/<s|m|l> #of/$3\", which goes to the outbox for inbox-triage to file, or onto the board while inbox-triage is off), leave the epic open, and close this item with those gaps named as its proof: the rows filed, once they land, queue the epic's next verify."
+  echo "When part of it does not work, send one follow-up per gap under the epic (notes$pf ptask $2 --agent add --detail \"goal: <the outcome that gap must reach>\" --detail \"check: <a command or observable state that proves it>\" -- \"fix(<area>): <gap> #size/<s|m|l> #of/$3\", which goes to the outbox for inbox-triage to file, or onto the board while inbox-triage is off). Every gap row carries both the goal: and the check: line: without them the board's ready check keeps the row in the Inbox and the epic stalls. Leave the epic open, and close this item with those gaps named as its proof: the rows filed, once they land, queue the epic's next verify."
   echo "Only when no artifact can prove it (a look, a feel, a play only the human can judge) post one agent-ask naming what to try and what counts as yes, and once they answer yes close the epic with --proof \"human: <their words>\"."
 }

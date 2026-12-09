@@ -101,7 +101,7 @@ load 'main'
   assert_output --partial 'dispatch is held'
 }
 
-# 2026-11-10: four human urgent items sat 2h behind an account over its weekly pace while run-floor
+# 2026-11-10: four human urgent items sat 2h behind an account over its weekly pace while floor
 # starts kept `starved` silent: a run start in the window cleared everything.
 @test "starved: an urgent item no pass started is named even when a run pass started another item in the window" {
   local old; old=$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)
@@ -221,11 +221,11 @@ load 'main'
   local old; old=$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)
   queued_item stuck high "$old"
   acct main:pace
-  export DISPATCH_TARGET_PRESENT=3 DISPATCH_TARGET_AWAY=3
+  export ACCT_FLEET_CAP=3
   fleet_state 3
   run cmd_starved
   assert_success
-  assert_output --partial 'held by a full fleet (3 live sessions, the away pace target is 3)'
+  assert_output --partial 'held by a full fleet (3 live sessions, the pace target is 3)'
   # Negative control: one under the target the account gate binds, and the item starves.
   fleet_state 2
   run cmd_starved
@@ -419,7 +419,7 @@ load 'main'
   done
   # A fleet at its pace target never reaches the fill, so the rows wait on sessions finishing.
   acct main:pace
-  export DISPATCH_TARGET_PRESENT=3 DISPATCH_TARGET_AWAY=3
+  export ACCT_FLEET_CAP=3
   fleet_state 3
   run cmd_starved
   assert_success
@@ -470,6 +470,59 @@ load 'main'
   assert_success
   sed -i '/"stage":"dispatch"/d' "$NOTES_FIXTURE/log.jsonl"
   # Nothing a pass would pick: the row was judged a skip.
+  verdict game human 'fix crash on load' skip
+  run cmd_starved
+  assert_success
+}
+
+# 2026-12-08: 33 passes in a row held their fill on a board behind origin while the queue's own items still started,
+# so the low water branch never tripped and the queue drained to 5 (plan why-th-fuck-is-polymorphic-llama P2).
+@test "starved: a fill held on every pass over the limit with a row to pick trips it, run starts or not; a shorter or old run of held passes, or nothing to pick, does not" {
+  local now lim n first last
+  now=$(date +%s) lim=$(( DISPATCH_STARVED_MIN * 60 ))
+  game_ready
+  stub fleet-presence 'echo "here 0 tmux"'
+  # A run start in the window clears the item and low water branches, so only the fill can trip.
+  dispatch_started '-5 min' x run
+  run cmd_starved
+  assert_success
+  # Each held pass adds one and keeps the run's first time; a fresh pass ends the run.
+  FRESH_BOARD=no fill_held_record; FRESH_BOARD=no fill_held_record
+  read -r n first last < "$FILL_HELD_REC"
+  assert_equal "$n" 2
+  [ "$first" -le "$last" ] || fail "the run's first pass is after its last: $first $last"
+  # Held only since inside the limit: not yet.
+  run cmd_starved
+  assert_success
+  # Held since before the limit, the last pass now: it trips, run start or not.
+  echo "5 $(( now - lim - 60 )) $now" > "$FILL_HELD_REC"
+  run starved_run
+  assert_failure
+  assert_line --index 0 "reason: the fill held on every pass over $DISPATCH_STARVED_MIN min on a board behind origin, with rows to pick"
+  assert_output --partial 'the fill held on 5 passes in a row since'
+  assert_output --partial '1 board row(s) a pass would pick wait unpromoted'
+  assert_equal "$(jq -c '[.starve_fill, .starve_low, .starve_item]' "$STARVED_REC")" '[1,0,0]'
+  # A held pass carries that run on.
+  FRESH_BOARD=no fill_held_record
+  read -r n first last < "$FILL_HELD_REC"
+  assert_equal "$n $first" "6 $(( now - lim - 60 ))"
+  # A pass that read no board (a promote hold) leaves the run as it is; one whose board was fresh ends it.
+  FRESH_BOARD='' fill_held_record
+  assert_equal "$(cut -d' ' -f1-2 "$FILL_HELD_REC")" "6 $(( now - lim - 60 ))"
+  FRESH_BOARD=yes fill_held_record
+  assert_equal "$(cut -d' ' -f1 "$FILL_HELD_REC")" 0
+  run cmd_starved
+  assert_success
+  # A run whose last pass is over the limit old neither trips nor carries on: the next held pass is the first.
+  echo "9 $(( now - 3 * lim )) $(( now - lim - 60 ))" > "$FILL_HELD_REC"
+  run cmd_starved
+  assert_success
+  FRESH_BOARD=no fill_held_record
+  assert_equal "$(cut -d' ' -f1 "$FILL_HELD_REC")" 1
+  # NEGATIVE CONTROL: held long enough, but nothing to pick (the row was judged a skip).
+  echo "5 $(( now - lim - 60 )) $now" > "$FILL_HELD_REC"
+  run cmd_starved
+  assert_failure
   verdict game human 'fix crash on load' skip
   run cmd_starved
   assert_success
@@ -701,10 +754,10 @@ load 'main'
   assert_output '{"error":"agent-queue unreadable"}'
 }
 
-@test "stats and starved off the fleet lease holder answer from the holder in one hop; a holder named for this machine says no holder is known; the hop, the holder and no holder known answer here" {
+@test "stats, starved, headroom and hosts off the fleet lease holder answer from the holder in one hop; a holder named for this machine says no holder is known; the hop, the holder and no holder known answer here" {
   sandbox_fleet razer-laptop 3
   local verb
-  for verb in 'stats --room' starved; do
+  for verb in 'stats --room' starved 'headroom --json' 'hosts --live'; do
     # shellcheck disable=SC2086 # the verb and its flag are two words
     FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" $verb
     assert_failure 3
@@ -713,6 +766,8 @@ load 'main'
   run cat "$NOTES_FIXTURE/calls.log"
   assert_line --index 0 --partial "'env' 'FLEET_DISPATCH_HOP=1' 'fleet-dispatch' 'stats' '--room'"
   assert_line --index 1 --partial "'env' 'FLEET_DISPATCH_HOP=1' 'fleet-dispatch' 'starved'"
+  assert_line --index 2 --partial "'env' 'FLEET_DISPATCH_HOP=1' 'fleet-dispatch' 'headroom' '--json'"
+  assert_line --index 3 --partial "'env' 'FLEET_DISPATCH_HOP=1' 'fleet-dispatch' 'hosts' '--live'"
   FLEET_HOST=box FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=box run "$REPO_ROOT/.local/bin/fleet-dispatch" starved
   assert_failure 2
   assert_output --partial 'starved: no fleet lease holder known'
@@ -724,5 +779,5 @@ load 'main'
   assert_success
   run "$REPO_ROOT/.local/bin/fleet-dispatch" stats --room
   assert_success
-  [ "$(wc -l < "$NOTES_FIXTURE/calls.log")" = 2 ] || fail "an answer here called a peer: $(cat "$NOTES_FIXTURE/calls.log")"
+  [ "$(wc -l < "$NOTES_FIXTURE/calls.log")" = 4 ] || fail "an answer here called a peer: $(cat "$NOTES_FIXTURE/calls.log")"
 }

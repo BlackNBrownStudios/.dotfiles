@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# claude-acct launch (lib/launch.sh): pick starts each session on the account with the most room left, and link, run, scope, tokens and plans-store.
+# claude-acct launch (the binary's own verbs, the fleet crate's src/acct/): pick starts each session on the account with the most room left, and link, run, scope, tokens and plans-store.
 # claude-acct reads no network: usage is seeded as cache files and curl is stubbed. The setup and stubs every claude_acct_*.bats loads are in claude_acct/common.bash.
 # shard-seconds: 79 (measured, PR run 47917843970; tests/shard.sh reads it until main's table lists this file)
 
@@ -669,17 +669,6 @@ STUB
   run "$ACCT" setup-token
   assert_failure
   assert_output --partial 'rbw is locked'
-}
-
-@test "resume_cmd: the token prefix follows launch_env, so its env -u does not drop the token" {
-  src
-  rbw_stub
-  vault_put claude-oauth-alt "$TOK_ALT"
-  launch_env() { printf "env -u CLAUDE_CODE_OAUTH_TOKEN "; }
-  run resume_cmd 1 /w "$ALT" 'claude --resume s1' hi fix-menu
-  # the assignment comes after the launch env's `env -u ... -u CLAUDE_CODE_OAUTH_TOKEN`, never before it
-  [[ "$output" =~ -u\ CLAUDE_CODE_OAUTH_TOKEN.*\ CLAUDE_CODE_OAUTH_TOKEN=\"\$\(claude-acct\ token ]] || fail "order: $output"
-  [[ "$output" != *"$TOK_ALT"* ]]
 }
 
 @test "usage read: no token (none in a locked vault, no pushed copy) reads unread with no call made" {

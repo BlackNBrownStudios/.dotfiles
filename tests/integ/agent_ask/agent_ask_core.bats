@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# agent-ask lib/core.sh: the ask-store helpers the verbs share: option naming, field drops, load_ask, ages and wrapping, the queue holds, the human-cancel floor, parking and session lookups.
+# agent-ask lib/store.sh, queue.sh, session.sh and the helpers view.sh, answer.sh and due.sh hold: the ask-store helpers the verbs share: option naming, field drops, load_ask, ages and wrapping, the queue holds, the human-cancel floor, parking and session lookups.
 # Each case sources the lib (and the .local/lib files it reads) into the test; HOME is sandboxed. The setup and helpers are in common.bash beside it.
 # shard-seconds: 6 (an estimate, never measured)
 
@@ -10,8 +10,13 @@ core() {
   local l="$REPO_ROOT/.local/lib"
   # shellcheck source=/dev/null
   . "$l/fmt.sh"; . "$l/frontmatter.sh"; . "$l/ask-store.sh"; . "$l/claude-transcript.sh"
-  # shellcheck source=../../../.local/src/agent-ask/lib/core.sh
-  . "$REPO_ROOT/.local/src/agent-ask/lib/core.sh"
+  # The store helpers call the Rust front by $ASK_BIN, as the entry sets it: the sandbox's bin.
+  ASK_BIN="$SANDBOX/bin"
+  local lib
+  for lib in store queue session view answer due; do
+    # shellcheck source=/dev/null
+    . "$REPO_ROOT/.local/src/agent-ask/lib/$lib.sh"
+  done
   ASKS_ROOT="$(ask_root)"
   mkdir -p "$ASKS_ROOT/demo"
 }
@@ -63,18 +68,6 @@ STUB
   assert_failure; assert_output ''
   run named_option 'a|b|c' 'none of these'
   assert_failure; assert_output ''
-}
-
-@test "core word_in: a whole-word occurrence anywhere, as grep -wF reads it" {
-  core
-  word_in go 'go'
-  word_in go "let's go."
-  word_in go 'ago, then go'
-  word_in go-on 'x go-on y'
-  nope word_in go 'ago'
-  nope word_in go 'go_on'
-  nope word_in go 'goal 2go'
-  nope word_in '' 'anything'
 }
 
 @test "core drop_field: drops those keys' lines in place, keeps every other line and leaves no temp file; drop_arm drops the arm and any extra key" {
@@ -149,6 +142,9 @@ STUB
   run human_cancel "$f"
   assert_success; assert_output 'hc-820, hc-821'
   assert_equal "$(tail -1 "$BATS_TEST_TMPDIR/aq.log")" 'human-work H1'
+  # Given the answer, the queue is asked about that answer.
+  run human_cancel "$f" keep
+  assert_equal "$(tail -1 "$BATS_TEST_TMPDIR/aq.log")" 'human-work H1 --answer keep'
   holds_stub 0 ''
   run human_cancel "$f"
   assert_failure; assert_output ''

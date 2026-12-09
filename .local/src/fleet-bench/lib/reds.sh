@@ -156,6 +156,7 @@ log_lines() {
   fi
   proof_lib && sd=$(proof_state_dir)
   [ -n "$sd" ] && [ -r "$sd/runs.jsonl" ] || return 1
+  # bounded: arithmetic, one number
   jq -rs --argjson s $(($(now) - TRIAGE_LOG_HOURS * 3600)) \
     'map(select((.finished // 0) >= $s and (.err[0] | type) == "number" and (.err[1] | type) == "number"
       and .err[1] >= .err[0])) | sort_by(.finished)[] | [.name, .err[0], .err[1]] | @tsv' "$sd/runs.jsonl" 2>/dev/null |
@@ -240,18 +241,38 @@ hold_ledger() {
 # GitHub answers for it. A merge is recorded under its repo's slug at the time, and a moved repo's
 # old slug is in no list: Kblack0610/.dotfiles became kblack0610-lab/.dotfiles on 2026-12-08, and
 # its merges from before then read "not in the run ledger" and were held against nothing. A repo
-# that did not move, a failed read, or an unreadable list keeps its slug, which hold_reds then names.
+# that did not move, a failed read, an unreadable list, or a move to a slug the ledger does not list keeps its
+# slug, which hold_reds then names.
+# A repo can move again (this one moved a second time the same day), and each answer is kept (hold_memo),
+# so a kept answer the ledger does not list is followed a few hops: the first move's memo alone held every
+# merge under the oldest slug against the middle one, which no list names, and left reds_unfixed unread.
 hold_moved() {
-  local listed repo to moved='{}'
+  local listed repo to next hop moved='{}'
   listed=$("$SCHEDULES_SYNC" repos 2>/dev/null | jq -c 'map(.repo | ascii_downcase)' 2>/dev/null) || listed=''
   [ -n "$listed" ] || { printf '%s\n' "$1"; return 0; }
   while IFS= read -r repo; do
-    to=$(hold_memo "moved_${repo//\//_}" gh api "repos/$repo" --jq .full_name 2>/dev/null) || continue
-    [ -z "$to" ] || [ "${to,,}" = "${repo,,}" ] || moved=$(jq -c --arg f "$repo" --arg t "$to" '. + {($f): $t}' <<<"$moved")
+    to=$(hold_memo "moved_${repo//\//_}" hold_moved_to "$repo") || continue
+    # bounded: a repo moved more than three times, or a hop that cannot be read, keeps its slug, which hold_reds names
+    for hop in 1 2 3; do
+      ! jq -e --arg r "${to,,}" 'index($r)' <<<"$listed" >/dev/null || break
+      next=$(hold_memo "moved_${to//\//_}" hold_moved_to "$to") || break
+      to=$next
+    done
+    jq -e --arg r "${to,,}" 'index($r)' <<<"$listed" >/dev/null || continue
+    moved=$(jq -c --arg f "$repo" --arg t "$to" '. + {($f): $t}' <<<"$moved")
   # bounded: listed is the ledger's repo list (tens of slugs), moved one pair per moved repo
   done < <(jq -r --argjson l "$listed" 'map(.repo) | unique[] | select(ascii_downcase | IN($l[]) | not)' <<<"$1")
   # bounded: one old -> new slug pair per moved repo
   jq -c --argjson m "$moved" 'map(.repo = ($m[.repo] // .repo))' <<<"$1"
+}
+
+# hold_moved_to <owner/repo> -> the slug GitHub answers for it; rc 1 when that is the same slug, so hold_memo
+# keeps only a move, never a "not moved" that the repo's next move would make wrong.
+hold_moved_to() {
+  local to
+  to=$(gh api "repos/$1" --jq .full_name 2>/dev/null) || return 1
+  [ -n "$to" ] && [ "${to,,}" != "${1,,}" ] || return 1
+  printf '%s\n' "$to"
 }
 
 # hold_runs <owner/repo> -> the runs main's pushes started, from main_runs (exit 3: the run ledger
@@ -307,9 +328,10 @@ hold_test() {
 hold_streak() {
   local repo=$1 streak=$2 near id failed sha msha m f paths hits unread=0
   local -A body
-  near=$(jq -c --arg repo "$repo" --argjson s "$streak" --slurpfile runs <(printf '%s\n' "$3") --argjson h "$((HOLD_HOURS * 3600))" "$JQ_LIB"'
-    ($s.red.createdAt | ep) as $red | .[] | select(.repo == $repo)
-    | . as $m | .at = (([$runs[0][] | select(.workflowPath == $s.red.workflowPath and .headSha == $m.sha) | .createdAt | ep] | first) // $m.at)
+  # bounded: arithmetic, one number
+  near=$(jq -c --arg repo "$repo" --slurpfile s <(printf '%s\n' "$streak") --slurpfile runs <(printf '%s\n' "$3") --argjson h "$((HOLD_HOURS * 3600))" "$JQ_LIB"'
+    ($s[0].red.createdAt | ep) as $red | .[] | select(.repo == $repo)
+    | . as $m | .at = (([$runs[0][] | select(.workflowPath == $s[0].red.workflowPath and .headSha == $m.sha) | .createdAt | ep] | first) // $m.at)
     | select(.at <= $red and $red - .at <= $h)' <<<"$4")
   [ -n "$near" ] || return 0
   id=$(jq -r .red.id <<<"$streak")
@@ -330,12 +352,12 @@ hold_streak() {
       done
     done <<<"$near"; exit "$rc") || unread=1
   else
-    hits=$(jq -c --argjson s "$streak" "$JQ_LIB"'select(.at > ($s.green.createdAt | ep))' <<<"$near")
+    hits=$(jq -c --slurpfile s <(printf '%s\n' "$streak") "$JQ_LIB"'select(.at > ($s[0].green.createdAt | ep))' <<<"$near")
   fi
   [ -n "$hits" ] || return "$unread"
-  jq -cs --argjson s "$streak" --arg failed "$failed" '
-    {name: "ci-\($s.red.headSha[0:8])-\($s.workflow | ascii_downcase | gsub("[^a-z0-9]+"; "-"))",
-     what: "\($s.workflow) red at \($s.red.headSha[0:8])\(if $failed == "" then ", no bats file named" else ": " + ($failed | split("\n") | join(", ")) end)",
+  jq -cs --slurpfile s <(printf '%s\n' "$streak") --arg failed "$failed" '
+    {name: "ci-\($s[0].red.headSha[0:8])-\($s[0].workflow | ascii_downcase | gsub("[^a-z0-9]+"; "-"))",
+     what: "\($s[0].workflow) red at \($s[0].red.headSha[0:8])\(if $failed == "" then ", no bats file named" else ": " + ($failed | split("\n") | join(", ")) end)",
      merges: .}' <<<"$hits"
   return "$unread"
 }
@@ -407,13 +429,14 @@ hold_reds() {
   [ "$merges" != '[]' ] || return 0
   merges=$(hold_moved "$merges") || return 1
   if since=$(watch_tripped_since "$w" "$t"); then
-    near=$(jq -c --argjson s "$since" --argjson h "$h" 'map(select(.at <= $s and $s - .at <= $h))' <<<"$merges")
+    # bounded: a number, flag or timestamp
+    near=$(jq -c --slurpfile s <(printf '%s\n' "$since") --argjson h "$h" 'map(select(.at <= $s[0] and $s[0] - .at <= $h))' <<<"$merges")
     if [ "$near" != '[]' ]; then
       reach=$(liveness_reach) || { say "hold: cannot read the fleet-liveness probe output"; unread=1; }
       hits=$(hold_reaching "$near" "$reach") || unread=1
     fi
-    [ -z "$hits" ] || jq -cs --argjson s "$since" --arg w "$w" \
-      '{name: "liveness-\($s)", what: "\($w) tripped, evidence: watch-companion-loop list --long \($w)", merges: .}' <<<"$hits"
+    [ -z "$hits" ] || jq -cs --slurpfile s <(printf '%s\n' "$since") --arg w "$w" \
+      '{name: "liveness-\($s[0])", what: "\($w) tripped, evidence: watch-companion-loop list --long \($w)", merges: .}' <<<"$hits"
   fi
   while IFS= read -r repo; do
     rc=0; runs=$(hold_runs "$repo") || rc=$?
@@ -518,6 +541,7 @@ quarantined_watches() {
     n=${f##*/} n=${n%.quarantine}
     watch_quarantined "$TRIAGE_WATCH_STATE" "$n" "$1" || continue
     read -r _ _ at _ < "$f"
+    # bounded: a number, flag or timestamp
     [[ "$at" =~ ^[0-9]+$ ]] && jq -cn --arg n "$n" --argjson at "$at" '{($n): $at}'
   done | jq -cs 'add // {}'
 }
@@ -560,6 +584,7 @@ reds_json() {
   holds=$(hold_reds "$t" "$items" | jq -cs .) || partial=3
   live=$(reds_live "$(jq -c '.[]' <<<"$holds")" | sort -u | jq -Rsc 'split("\n") | map(select(. != ""))')
   watches=$(watch_trips)
+  # bounded: a number, flag or timestamp; arithmetic, one number; a numeric setting
   jq -c --slurpfile live <(printf '%s\n' "$live") --slurpfile w <(printf '%s\n' "$watches") \
     --slurpfile holds <(printf '%s\n' "$holds") --argjson clock "$t" \
     --slurpfile parsed <(printf '%s\n' "$parsed") --slurpfile alerted <(printf '%s\n' "$alerted") \
@@ -617,6 +642,7 @@ reds_counts() {
   local rows rc=0
   rows=$(reds_json "$1" | jq -cs .) || rc=$?
   [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ] || { echo "reds_unfixed=?"; echo "red_fix_min_p50=?"; return 0; }
+  # bounded: a numeric setting; a number, flag or timestamp
   jq -r --argjson fix "$FIX_SINCE" --argjson part "$rc" "$JQ_LIB"'"reds_unfixed=\(if $part != 0 then "?" else [.[] | select((.outcome == "still red" or .outcome == "came back")
       and ((.finished | ep) // $fix) >= $fix)] | length end)",
     "red_fix_min_p50=\([.[] | .fix_min // empty] | sort | if length == 0 then "?" else .[(length - 1) / 2 | floor] end)"' <<<"$rows"

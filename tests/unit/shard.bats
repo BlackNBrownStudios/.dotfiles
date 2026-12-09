@@ -132,90 +132,114 @@ runners() { jq -r 'map(.runner) | join(" ")' <<<"$1"; }
 # pools <matrix json>: each shard's pool_shards, space separated
 pools() { jq -r 'map(.pool_shards) | join(" ")' <<<"$1"; }
 
-@test "--matrix names each shard's runner: all pool with no SHARD_POOL_MAX, the shards past what hosted fits on the pool when set, all hosted for a fork or a ci-front PR" {
+@test "--matrix names each shard's runner: all pool with no SHARD_HOSTED_FREE, at most that many hosted when set, all hosted for a fork" {
   export SHARD_SECONDS=100
   for f in a b c d; do fixture "unit/$f.bats" "t$f"; done
   fixture integ/x.bats tx
   printf '250\tunit/a.bats\n120\tunit/b.bats\n30\tunit/c.bats\n10\tinteg/x.bats\n' > "$SHARD_WEIGHTS"
   local list="$BATS_TEST_TMPDIR/list"
   printf 'unit/a.bats\nunit/b.bats\nunit/c.bats\ninteg/x.bats\n' > "$list"
-  # unit 400 s is 3 shards (max 3), integ 1: four shards in all, of a full pick's five.
+  # unit 400 s is 3 shards (max 3), integ 1: four shards in all.
   run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
   assert_success
   assert_equal "$(runners "$output")" "pool pool pool pool"
   assert_equal "$(pools "$output")" "3 3 3 1"
-  SHARD_POOL_MAX= run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+  SHARD_HOSTED_FREE= run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
   assert_equal "$(runners "$output")" "pool pool pool pool"
-  # N=3: hosted fits 5 - 3 = 2, so the two shards past it go to the pool, both to unit, the tier
-  # with more hosted shards left, taking its last shards; the first shards of the run on the pool
-  # (unit 1/3 holds the 250 s file) is the regression.
-  SHARD_POOL_MAX=3 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+  # 2 free: two hosted, the two past them on the pool, both to unit, the tier with more hosted
+  # shards left, taking its last shards; the first shards of the run on the pool (unit 1/3 holds
+  # the 250 s file) is the regression.
+  SHARD_HOSTED_FREE=2 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
   assert_equal "$(runners "$output")" "hosted pool pool hosted"
   assert_equal "$(pools "$output")" "2 2 2 0"
   assert_equal "$(whole "$output")" "$(printf 'integ 1\nunit 3')"
-  [[ $stderr == *"a full pick is 5 shards and N is 3, so hosted fits 2; this pick has 4, 2 of them on the pool"* ]] || fail "stderr: $stderr"
-  # N=2: hosted fits 3, one shard past it.
-  SHARD_POOL_MAX=2 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+  [[ $stderr == *"hosted has 2 slots free; this pick has 4 shards, 2 hosted and 2 on the pool"* ]] || fail "stderr: $stderr"
+  # 3 free: one shard on the pool.
+  SHARD_HOSTED_FREE=3 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
   assert_equal "$(runners "$output")" "hosted hosted pool hosted"
   assert_equal "$(pools "$output")" "1 1 1 0"
-  # N=4: hosted fits 1, three past it; the third seat ties unit (1 hosted left) with integ (1):
-  # the earlier tier takes it.
-  SHARD_POOL_MAX=4 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+  # 1 free: three on the pool; the third seat ties unit (1 hosted left) with integ (1): the
+  # earlier tier takes it.
+  SHARD_HOSTED_FREE=1 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
   assert_equal "$(runners "$output")" "pool pool pool hosted"
-  # N=1: hosted fits all four, so no seat is taken, though N would allow one.
-  SHARD_POOL_MAX=1 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+  # Free past the matrix is all hosted; 0 free (hosted at its cap) is all pool.
+  SHARD_HOSTED_FREE=9 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
   assert_equal "$(runners "$output")" "hosted hosted hosted hosted"
   assert_equal "$(pools "$output")" "0 0 0 0"
-  # N past the matrix is all pool; 0 is all hosted.
-  SHARD_POOL_MAX=9 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+  SHARD_HOSTED_FREE=0 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
   assert_equal "$(runners "$output")" "pool pool pool pool"
   assert_equal "$(pools "$output")" "3 3 3 1"
-  SHARD_POOL_MAX=0 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
-  assert_equal "$(runners "$output")" "hosted hosted hosted hosted"
-  assert_equal "$(pools "$output")" "0 0 0 0"
-  # A fork, or a PR labeled ci-front (tests.yml sets SHARD_FORK for both): every shard hosted, whatever N says, and with N unset.
-  SHARD_FORK=1 SHARD_POOL_MAX=9 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+  [[ $stderr == *"hosted has 0 slots free; this pick has 4 shards, 0 hosted and 4 on the pool"* ]] || fail "stderr: $stderr"
+  # A fork (tests.yml sets SHARD_FORK for it): every shard hosted, whatever the count says, and with none.
+  SHARD_FORK=1 SHARD_HOSTED_FREE=0 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
   assert_equal "$(runners "$output")" "hosted hosted hosted hosted"
   SHARD_FORK=1 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
   assert_equal "$(runners "$output")" "hosted hosted hosted hosted"
   assert_equal "$(pools "$output")" "0 0 0 0"
-  # Not a number: refused, never read as 0 (all hosted) or unset (all pool).
+  # Not a number: refused, never read as 0 (all pool) or unset (all pool).
   for bad in two -1 1.5; do
-    SHARD_POOL_MAX=$bad run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+    SHARD_HOSTED_FREE=$bad run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
     assert_failure 2
   done
   # Every shard names a runner, "pool" or "hosted", and its tier's pool count is its pool shards;
   # negative control: one with no field fails the check.
   for n in "" 0 1 2 3 9; do
-    SHARD_POOL_MAX=$n run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+    SHARD_HOSTED_FREE=$n run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
     jq -e 'all(.[]; .runner | IN("pool", "hosted"))' <<<"$output" >/dev/null || fail "a shard has no runner"
     jq -e 'group_by(.tier) | all(.[]; (map(select(.runner == "pool")) | length) as $p | all(.[]; .pool_shards == $p))' <<<"$output" >/dev/null ||
-      fail "N=$n: a tier's pool_shards is not its pool count"
+      fail "free=$n: a tier's pool_shards is not its pool count"
   done
   ! jq -e 'all(.[]; .runner | IN("pool", "hosted"))' <<<'[{"tier":"unit","shard":"1/1"}]' >/dev/null || fail "a shard with no runner passed"
 }
 
-@test "--matrix with SHARD_POOL_MAX: a small pick runs all hosted, a full pick keeps N pool seats" {
+@test "--matrix with SHARD_HOSTED_FREE: a small pick runs hosted only when hosted has a slot, never queues behind its cap" {
   export SHARD_SECONDS=100
   for f in a b c d; do fixture "unit/$f.bats" "t$f"; done
   fixture integ/x.bats tx
   printf '250\tunit/a.bats\n120\tunit/b.bats\n30\tunit/c.bats\n10\tinteg/x.bats\n' > "$SHARD_WEIGHTS"
   local list="$BATS_TEST_TMPDIR/list"
   printf 'unit/a.bats\nunit/b.bats\nunit/c.bats\ninteg/x.bats\n' > "$list"
-  # A small pick runs all hosted: one unit shard and integ's empty one, where the pool seats once
-  # went to whatever ran.
+  # The 2026-12-07 regression: a one-shard pick went hosted whatever hosted's queue held, and waited
+  # 16 minutes for a slot with the pool idle. Now hosted at its cap sends it to the pool (one unit
+  # shard and integ's empty one).
   printf 'unit/c.bats\n' > "$BATS_TEST_TMPDIR/small"
-  SHARD_POOL_MAX=3 run --separate-stderr "$SUBJECT" --matrix "$BATS_TEST_TMPDIR/small" unit=3 integ=2
+  SHARD_HOSTED_FREE=0 run --separate-stderr "$SUBJECT" --matrix "$BATS_TEST_TMPDIR/small" unit=3 integ=2
   assert_success
+  assert_equal "$(runners "$output")" "pool pool"
+  SHARD_HOSTED_FREE=5 run --separate-stderr "$SUBJECT" --matrix "$BATS_TEST_TMPDIR/small" unit=3 integ=2
   assert_equal "$(runners "$output")" "hosted hosted"
-  # A full pick gives the pool its N, as before: unit 3 and integ 2 shards at one per second, both
-  # seats to unit (the tie at 2 hosted left goes to the earlier tier).
-  SHARD_SECONDS=1 SHARD_POOL_MAX=2 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+  # A full pick, unit 3 and integ 2 shards at one per second, 3 free: both pool seats to unit (the
+  # tie at 2 hosted left goes to the earlier tier).
+  SHARD_SECONDS=1 SHARD_HOSTED_FREE=3 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
   assert_equal "$(runners "$output")" "hosted pool pool hosted hosted"
-  [[ $stderr == *"a full pick is 5 shards and N is 2, so hosted fits 3; this pick has 5, 2 of them on the pool"* ]] || fail "stderr: $stderr"
-  # N past every shard: hosted fits none (clamped at 0), and the log says so.
-  SHARD_POOL_MAX=9 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
-  [[ $stderr == *"a full pick is 5 shards and N is 9, so hosted fits 0; this pick has 4, 4 of them on the pool"* ]] || fail "stderr: $stderr"
+  [[ $stderr == *"hosted has 3 slots free; this pick has 5 shards, 3 hosted and 2 on the pool"* ]] || fail "stderr: $stderr"
+}
+
+@test "--matrix with a live hosted count and no SHARD_POOL_MAX grows pool shards no further than a full pick (the pod quota, ar-6373)" {
+  export SHARD_SECONDS=100 SHARD_HOSTED_SPEED=2
+  local list="$BATS_TEST_TMPDIR/list" i
+  : >"$SHARD_WEIGHTS"
+  : >"$list"
+  for i in $(seq 1 12); do
+    fixture "unit/f$i.bats" "t$i"
+    printf '20\tunit/f%s.bats\n' "$i" >>"$SHARD_WEIGHTS"
+    printf 'unit/f%s.bats\n' "$i" >>"$list"
+  done
+  fixture integ/x.bats tx
+  printf '10\tinteg/x.bats\n' >>"$SHARD_WEIGHTS"
+  echo integ/x.bats >>"$list"
+  # Hosted full: unit's 3 shards (240 s) and integ's 1 all go to the pool. At 30 s unit wants
+  # 240/30 = 8 units of speed (a pool shard is 1, a hosted one 2), but a full pick is 5 shards, so
+  # unit grows to 4 pool shards: 4 units from the pool, and the other 4 from 2 hosted shards, so
+  # the pool holds no shard past the budget. The run has 7 shards, 5 of them on the pool.
+  SHARD_HOSTED_FREE=0 SHARD_POOL_SECONDS=30 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+  assert_success
+  assert_equal "$(whole "$output" | tr '\n' ' ')" "integ 1 unit 6 "
+  assert_equal "$(runners "$output")" "hosted hosted pool pool pool pool pool"
+  [[ $stderr == *"unit: 4 pool shards, where 8 would keep each at most 30s of 240s predicted, 2 hosted at 2x;"*"hosted shards added for the rest: 2"* ]] || fail "stderr: $stderr"
+  # Negative control: with hosted free for all of it, nothing goes to the pool and nothing grows.
+  SHARD_HOSTED_FREE=9 SHARD_POOL_SECONDS=30 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+  assert_equal "$(runners "$output")" "hosted hosted hosted hosted"
 }
 
 @test "--matrix with SHARD_POOL_SECONDS adds pool shards past a tier's max until each carries the budget, within SHARD_POOL_MAX and three times the max" {
@@ -233,18 +257,19 @@ pools() { jq -r 'map(.pool_shards) | join(" ")' <<<"$1"; }
   SHARD_POOL_SECONDS=100 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
   assert_success
   assert_equal "$(runners "$output")" "hosted hosted pool hosted"
-  # At 50 s unit wants 400/50 - 2*2 = 4 pool shards, but N=2 leaves it one more seat: 4 in all,
-  # past its max of 3, and the run's pool shards stay at N (ar-6373).
+  # At 50 s unit wants 400/50 - 2*2 = 4 pool shards, but N=2 leaves it one more seat: 2 pool in
+  # all, and the run's pool shards stay at N (ar-6373). 400/50 = 8 units of speed: 2 from the
+  # pool, so the other 6 take 3 hosted shards at speed 2, where unit had 2: one is added.
   SHARD_POOL_SECONDS=50 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
   assert_success
   json=$output
-  assert_equal "$(runners "$json")" "hosted hosted pool pool hosted"
-  assert_equal "$(pools "$json")" "2 2 2 2 0"
-  assert_equal "$(whole "$json" | tr '\n' ' ')" "integ 1 unit 4 "
-  [[ $stderr == *"unit: 2 pool shards, where 4 would keep each at most 50s of 400s predicted, 2 hosted at 2x; a full pick's pool seats or three times the max hold it there"* ]] || fail "stderr: $stderr"
-  [[ $stderr == *"this pick has 5, 2 of them on the pool"* ]] || fail "stderr: $stderr"
-  # Every file is in exactly one of those 4 shards.
-  all=$(for i in 1 2 3 4; do SHARD_POOL_SHARDS=2 "$SUBJECT" unit "$i/4" "$list" 2>/dev/null; done | sort)
+  assert_equal "$(runners "$json")" "hosted hosted hosted pool pool hosted"
+  assert_equal "$(pools "$json")" "2 2 2 2 2 0"
+  assert_equal "$(whole "$json" | tr '\n' ' ')" "integ 1 unit 5 "
+  [[ $stderr == *"unit: 2 pool shards, where 4 would keep each at most 50s of 400s predicted, 3 hosted at 2x; a full pick's pool seats or three times the max hold it there; hosted shards added for the rest: 1"* ]] || fail "stderr: $stderr"
+  [[ $stderr == *"this pick has 6, 2 of them on the pool"* ]] || fail "stderr: $stderr"
+  # Every file is in exactly one of those 5 shards.
+  all=$(for i in 1 2 3 4 5; do SHARD_POOL_SHARDS=2 "$SUBJECT" unit "$i/5" "$list" 2>/dev/null; done | sort)
   assert_equal "$all" "$(printf 'unit/%s.bats\n' a b c)"
   # With N=6 hosted fits none of the pick's 4 shards, but a (250 s) and b (120 s) each weigh more
   # than 100 s, so unit keeps two hosted shards for them and its third on the pool, and
@@ -257,13 +282,14 @@ pools() { jq -r 'map(.pool_shards) | join(" ")' <<<"$1"; }
   SHARD_POOL_MAX=6 SHARD_POOL_SECONDS=50 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
   assert_equal "$(runners "$output")" "hosted hosted pool pool pool pool pool"
   [[ $stderr == *"unit: 4 pool shards to keep each at most 50s of 400s predicted, 2 hosted at 2x"* ]] || fail "stderr: $stderr"
-  # Every file heavier than the budget: the tier runs all hosted and grows no pool shard.
+  # Every unit file heavier than the budget: unit runs all hosted and grows no pool shard, and the
+  # pool seat it cannot take goes to integ (x, 10 s, is not over it).
   SHARD_SECONDS=10 SHARD_POOL_SECONDS=10 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=1
-  assert_equal "$(runners "$output")" "hosted hosted hosted hosted"
+  assert_equal "$(runners "$output")" "hosted hosted hosted pool"
   [[ $stderr == *"unit: keeps 3 of its 3 shards hosted"* ]] || fail "stderr: $stderr"
   # More such files than shards: they share the hosted shards, and the log says so.
   SHARD_SECONDS=10 SHARD_POOL_SECONDS=10 run --separate-stderr "$SUBJECT" --matrix "$list" unit=2 integ=1
-  assert_equal "$(runners "$output")" "hosted hosted hosted"
+  assert_equal "$(runners "$output")" "hosted hosted pool"
   [[ $stderr == *"unit: keeps 2 of its 2 shards hosted, one per picked file heavier than the pool budget of 10s; its 3 such files share them"* ]] || fail "stderr: $stderr"
   # With no N (every shard pool, the hosted keep off) at 10 s it would take 40; three times the
   # max (9) is the ceiling.
@@ -279,6 +305,59 @@ pools() { jq -r 'map(.pool_shards) | join(" ")' <<<"$1"; }
     SHARD_POOL_SECONDS=$bad run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
     assert_failure 2
   done
+}
+
+@test "--matrix: the hosted shards added for the load a capped pool cannot carry stop at three times the tier's max" {
+  export SHARD_SECONDS=100 SHARD_POOL_MAX=2 SHARD_HOSTED_SPEED=2
+  local list="$BATS_TEST_TMPDIR/list" i
+  : >"$SHARD_WEIGHTS"
+  : >"$list"
+  for i in $(seq 1 12); do
+    fixture "unit/f$i.bats" "t$i"
+    printf '20\tunit/f%s.bats\n' "$i" >>"$SHARD_WEIGHTS"
+    printf 'unit/f%s.bats\n' "$i" >>"$list"
+  done
+  fixture integ/x.bats tx
+  printf '10\tinteg/x.bats\n' >>"$SHARD_WEIGHTS"
+  echo integ/x.bats >>"$list"
+  # unit=1, integ=1, N=2: both tiers take one pool seat. At 25 s unit wants 240/25 = 9.6 units of
+  # speed, the pool gives 1, and 5 hosted shards would carry the rest, but unit stops at 3 shards.
+  SHARD_POOL_SECONDS=25 run --separate-stderr "$SUBJECT" --matrix "$list" unit=1 integ=1
+  assert_success
+  assert_equal "$(whole "$output" | tr '\n' ' ')" "integ 1 unit 3 "
+  assert_equal "$(runners "$output")" "hosted hosted pool pool"
+  # With the runner split off nothing is added: every shard is where &job-pod says.
+  SHARD_POOL_MAX= SHARD_POOL_SECONDS=25 run --separate-stderr "$SUBJECT" --matrix "$list" unit=1 integ=1
+  assert_equal "$(runners "$output")" "pool pool pool pool"
+}
+
+@test "--matrix with a live hosted count: a pool seat a tier's heavy files hold back goes to the next tier, so it does not stay hosted with hosted full" {
+  # Runs 48212213827 and 48212092763 (2026-12-09) each read 15 hosted slots free and sent 33 shards
+  # hosted: unit's 26 heavy files took back the pool seats unit was given, and integ and editors,
+  # which had none, stayed hosted.
+  export SHARD_SECONDS=100 SHARD_HOSTED_SPEED=2 SHARD_POOL_SECONDS=100
+  for f in a b c; do fixture "unit/$f.bats" "t$f"; done
+  fixture integ/x.bats tx
+  printf '250\tunit/a.bats\n120\tunit/b.bats\n30\tunit/c.bats\n10\tinteg/x.bats\n' > "$SHARD_WEIGHTS"
+  local list="$BATS_TEST_TMPDIR/list"
+  printf 'unit/a.bats\nunit/b.bats\nunit/c.bats\ninteg/x.bats\n' > "$list"
+  # 1 slot free, 4 shards, so 3 pool seats: unit can give one (a and b keep two hosted), integ
+  # takes the next, and the third has no shard to take; 2 hosted, 1 past the free slots.
+  SHARD_HOSTED_FREE=1 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+  assert_success
+  assert_equal "$(runners "$output")" "hosted hosted pool pool"
+  assert_equal "$(pools "$output")" "1 1 1 1"
+  [[ $stderr == *"unit: keeps 2 of its 3 shards hosted, one per picked file heavier than the pool budget of 100s"* ]] || fail "stderr: $stderr"
+  [[ $stderr == *"hosted has 1 slots free; this pick has 4 shards, 2 hosted (1 past the free slots) and 2 on the pool"* ]] || fail "stderr: $stderr"
+  # Negative control: with 2 free the pool seats are 2, unit gives one and integ the other, and
+  # nothing is past the free slots.
+  SHARD_HOSTED_FREE=2 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+  assert_equal "$(runners "$output")" "hosted hosted pool pool"
+  [[ $stderr == *"this pick has 4 shards, 2 hosted and 2 on the pool"* ]] || fail "stderr: $stderr"
+  # Room for all: no seat is wanted, so no tier says it keeps a shard.
+  SHARD_HOSTED_FREE=9 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+  assert_equal "$(runners "$output")" "hosted hosted hosted hosted"
+  [[ $stderr != *"keeps"* ]] || fail "stderr: $stderr"
 }
 
 @test "a pool shard over SHARD_POOL_SECONDS names its heaviest file; a hosted one or one under it says nothing more" {
@@ -366,11 +445,16 @@ shard.sh: unit 2/2: over the pool budget of 150s; its heaviest file, unit/b.bats
     done
     args+=("$tier=$top") total=$((total + top))
   done < <(fast_shards "$wf")
-  for n in 0 1 24 $((total + 5)); do
-    run --separate-stderr env "${tuning[@]}" SHARD_POOL_MAX=$n "$SUBJECT" --matrix "$list" "${args[@]}"
-    assert_success
-    assert_equal "$(jq length <<<"$output")" "$total"
-    assert_equal "N=$n: $(jq '[.[] | select(.runner == "pool")] | length' <<<"$output") on the pool" "N=$n: $((n < total ? n : total)) on the pool"
+  # With the live hosted count too: 0 free (hosted at its cap, PR #4893's run 47910697827, where
+  # all 39 shards went pool at a hosted shard's load and 17 hit the guard) still holds N there.
+  local free
+  for free in "" 0; do
+    for n in 0 1 24 $((total + 5)); do
+      run --separate-stderr env "${tuning[@]}" SHARD_POOL_MAX=$n SHARD_HOSTED_FREE=$free "$SUBJECT" --matrix "$list" "${args[@]}"
+      assert_success
+      assert_equal "$(jq length <<<"$output")" "$total"
+      assert_equal "free=$free N=$n: $(jq '[.[] | select(.runner == "pool")] | length' <<<"$output") on the pool" "free=$free N=$n: $((n < total ? n : total)) on the pool"
+    done
   done
 }
 

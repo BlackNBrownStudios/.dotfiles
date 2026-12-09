@@ -12,13 +12,16 @@ pub struct Call {
 }
 
 impl Call {
-    /// `switches` are the flags that take no value.
+    /// `switches` are the flags that take no value. A bare `--` ends the flags: every argument after
+    /// it is a word, so a text that opens with `--` is not read as one.
     pub fn parse(args: &[String], switches: &[&str]) -> Result<Call, String> {
         let op = args.first().ok_or("store: no op")?.clone();
         let (mut words, mut flags) = (Vec::new(), Vec::new());
         let mut it = args[1..].iter();
         while let Some(a) = it.next() {
-            if switches.contains(&a.as_str()) {
+            if a == "--" {
+                words.extend(it.by_ref().cloned());
+            } else if switches.contains(&a.as_str()) {
                 flags.push((a.clone(), String::new()));
             } else if a.starts_with("--") {
                 let v = it.next().ok_or(format!("{a} needs a value"))?;
@@ -43,5 +46,31 @@ impl Call {
             .get(i)
             .map(String::as_str)
             .ok_or(format!("{} needs {what}", self.op))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(a: &[&str]) -> Call {
+        Call::parse(
+            &a.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+            &["--all"],
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_bare_double_dash_ends_the_flags() {
+        let c = parse(&["op", "--root", "/r", "--", "--text", "--all", "x"]);
+        assert_eq!(c.flag("--root"), Some("/r"));
+        assert_eq!(c.flag("--all"), None);
+        assert_eq!(c.words, ["--text", "--all", "x"]);
+        let c = parse(&["op", "--all", "w"]);
+        assert_eq!(
+            (c.flag("--all"), c.words.as_slice()),
+            (Some(""), ["w".to_string()].as_slice())
+        );
     }
 }

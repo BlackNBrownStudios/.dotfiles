@@ -92,7 +92,7 @@ project_lookup() {
 }
 
 # project_canonical <name> -> the key <name> spells, else its last path segment without a leading
-# dot (`Kblack0610/.dotfiles` -> `dotfiles`). The one shell answer to "which project is this name".
+# dot (`Kblack0610-lab/.dotfiles` -> `dotfiles`). The one shell answer to "which project is this name".
 project_canonical() {
   project_lookup "$1" && return 0
   local n="$1"
@@ -471,7 +471,7 @@ project_work_machine() {
   # A map with no client names no work machine: no notes call, so no warning, where none can match.
   [ "$profiles" != '[]' ] || return 1
   project_machine_profile >/dev/null
-  jq -en --arg m "$PROJECT_MACHINE_PROFILE" --argjson p "$profiles" '$p | index($m) != null' >/dev/null
+  jq -en --arg m "$PROJECT_MACHINE_PROFILE" --slurpfile p <(printf '%s\n' "$profiles") '$p[0] | index($m) != null' >/dev/null
 }
 
 # project_visible <key> -> exit 0 when this machine lists the project (see PROJECT_VISIBLE_JQ).

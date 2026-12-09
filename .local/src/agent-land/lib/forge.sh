@@ -84,6 +84,7 @@ pr_open_pending() {
   [ -z "$fj" ] || return 0
   local out
   out=$(gh pr list "${R[@]}" --base "$base" --state open --limit 100 --json number,isDraft,headRefOid,statusCheckRollup 2>/dev/null) || return 1
+  # bounded: a number, flag or timestamp
   jq -r --argjson n "$pr" '.[] | select(.number != $n and (.isDraft | not))
     | select((.statusCheckRollup | length) == 0 or any(.statusCheckRollup[]?;
         (.__typename == "CheckRun" and .status != "COMPLETED") or (.__typename == "StatusContext" and .state == "PENDING")))
@@ -238,9 +239,23 @@ pr_rollup_read() {
 # pr_runs_workflows: whether this forge runs .github/workflows (GitHub does, Forgejo does not).
 pr_runs_workflows() { [ -z "$fj" ]; }
 
-# pr_checks_watch SECONDS: gh's own watch of the PR's checks, cut off after SECONDS; its output and status come back.
+# pr_checks_watch SECONDS: wait up to SECONDS on the PR's checks, as `gh pr checks --watch --fail-fast` did:
+# the last read's output and status come back, 0 all green, 1 a failed check or a failed read, 124 at
+# SECONDS. GitHub sends no event the CLI can await, so this is the one sampling loop, at one cadence:
+# a plain `gh pr checks` (8 while one is pending) every CHECKS_PENDING_POLL s, which the gh wrapper
+# routes to the App. The wrapper never routes a --watch, so each watcher spent 4 GraphQL calls per
+# 30 s of the human's own budget. The clock is land_waited, so a test moves it without sleeping.
 pr_checks_watch() {
-  timeout "$1" gh pr checks "$pr" "${R[@]}" --watch --fail-fast -i "$CHECKS_WATCH_INTERVAL" 2>&1
+  local t0 left out rc
+  t0=$(land_waited) || return 1
+  while :; do
+    left=$(($1 - $(land_waited) + t0))
+    [ "$left" -gt 0 ] || return 124
+    rc=0
+    out=$(timeout "$left" gh pr checks "$pr" "${R[@]}" 2>&1) || rc=$?
+    [ "$rc" -eq 8 ] || { printf '%s\n' "$out"; return "$rc"; }
+    sleep "$((left < CHECKS_PENDING_POLL ? left : CHECKS_PENDING_POLL))"
+  done
 }
 
 # pr_head_checks SHA: Forgejo's statuses on SHA in gh's check shape, for pr-ci.sh's ci.
@@ -282,7 +297,7 @@ pr_branch_policy() {
   jq -e 'all(.[]; .type != "required_status_checks" or .parameters.strict_required_status_checks_policy != true)' <<<"$out" >/dev/null 2>&1 || return 0
   if out=$(gh api "repos/$repo/branches/$base/protection" 2>&1); then
     ! jq -e '(.required_status_checks.contexts // []) + (.required_status_checks.checks // []) | length > 0' <<<"$out" >/dev/null 2>&1 || required=yes
-    required_names=$(jq -c --argjson r "$required_names" '$r + (.required_status_checks.contexts // []) + [(.required_status_checks.checks // [])[]?.context] | unique' <<<"$out" 2>/dev/null) || required_names='[]'
+    required_names=$(jq -c --slurpfile r <(printf '%s\n' "$required_names") '$r[0] + (.required_status_checks.contexts // []) + [(.required_status_checks.checks // [])[]?.context] | unique' <<<"$out" 2>/dev/null) || required_names='[]'
     jq -e '.required_status_checks.strict == true' <<<"$out" >/dev/null 2>&1 || strict=no
   else
     case "$out" in *'(HTTP 404)'*) strict=no ;; esac

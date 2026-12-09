@@ -24,6 +24,9 @@ let asked = [], posted = [];
 // The browser's confirm: each prompt it showed, and the answer it gives.
 let prompts = [], yes = true;
 let reply = {};
+// Which reads a server cache answered from before a write (cache.rs `stamped`): their answer
+// carries x-before-write.
+let beforeWrite = () => false;
 // What /api/settings/projects answers for a project switch table with no projects (settings.rs cut).
 const noRows = () => ({ rows: [], table: { q: "", state: "", sort: "", dir: "desc", total: 0, shown: 0, facets: [], states: [{ name: "all", n: 0 }], columns: [] } });
 // What /api/dispatch/now answers when no pass is recorded and nothing waits (hub_core::dispatch_now).
@@ -44,7 +47,7 @@ const ctx = vm.createContext({
   confirm: (q) => { prompts.push(q); return yes; },
   location: { pathname: "/", hash: "" },
   history: { url: "", replaceState(a, b, u) { this.url = u; } },
-  fetch: async (url, o) => { asked.push(url); if (o && o.body) posted.push(`${url} ${o.body}`); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (url.startsWith("/api/flow") ? { line: rail(), grafana: null } : url.startsWith("/api/queue/projects") ? [] : url === "/api/settings" ? { groups: [] } : url === "/api/settings/projects" ? { intake: noRows(), dispatch: noRows() } : url === "/api/dispatch/now" ? noPass : typeof reply === "function" ? reply(url) : reply) }; },
+  fetch: async (url, o) => { asked.push(url); if (o && o.body) posted.push(`${url} ${o.body}`); return { ok: true, status: 200, headers: { get: (h) => (h === "x-before-write" ? (beforeWrite(url) ? "1" : null) : "application/json") }, json: async () => (url.startsWith("/api/flow/lanes") ? { ...noRows(), cols: [], unrecorded: 0, error: null } : url.startsWith("/api/flow") ? { line: rail(), grafana: null } : url.startsWith("/api/queue/projects") ? [] : url === "/api/settings" ? { groups: [] } : url === "/api/settings/projects" ? { intake: noRows(), dispatch: noRows() } : url === "/api/dispatch/now" ? noPass : typeof reply === "function" ? reply(url) : reply) }; },
 });
 for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "log.js", "infra.js", "ci.js", "actions.js", "flow.js", "jobs.js", "waiting.js", "triage.js", "settings-live.js", "settings.js", "flow-intake.js", "flow-dispatch.js", "queue.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
@@ -107,6 +110,11 @@ test("the rail draws its entries in the order hub-core sends, and the head's ent
   assert.doesNotMatch(drawStrip(rail(), null, "backlog"), />open</, "the agent backlog's panel is the Candidates, no link");
   assert.doesNotMatch(drawStrip(rail(), null, "done"), />open</, "done today is the table's done state, no link to Log");
   assert.doesNotMatch(drawStrip(rail(), null, "inbox"), />open</, "the inbox's panel is its waiting lines on Flow, no link");
+});
+
+test("the page head says human in loop while human.in_loop is on, and nothing while it is off (ar-8563)", () => {
+  assert.doesNotMatch(drawStrip(rail()), /human in loop/, "off says nothing");
+  assert.match(drawStrip(rail({ human_in_loop: true })), /<span class="muted fnote"><span class="cchip state warn">Human in loop: on<\/span> as of 10:20/);
 });
 
 test("a link a gate paused is amber and says why; held is red; on says nothing", () => {
@@ -206,6 +214,30 @@ test("a stage a session claimed reads held with no switch, and its panel names w
   assert.deepEqual([posted, prompts], [[], []]);
 });
 
+test("a state draws its strip lines under its sublines, and a state with none draws no extra line", () => {
+  const html = drawStrip(rail({ nodes: { review: { strip: ["24h in 40, out 31", "wait p50 6h, p90 19h", "600h of work, 96%", "land failed, checks: gate 31"] } } }));
+  assert.match(html, /data-rail="review"[^]*?<span class="rsub">24h in 40, out 31<\/span><span class="rsub">wait p50 6h, p90 19h<\/span><span class="rsub">600h of work, 96%<\/span><span class="rsub">land failed, checks: gate 31<\/span><\/button>/);
+  assert.doesNotMatch(drawStrip(rail()), /24h in/);
+});
+
+test("the lanes fold lists each live item's time per stage on the shared table, a row opening its item, and says when unread", () => {
+  const cols = ["title", "project", "step", "here", "queued", "running", "review", "waiting"].map((key) => ({ key }));
+  const lanes = { cols: ["up next", "running", "on a PR", "waiting"], as_of: null, unrecorded: 1, newer: 2, error: null,
+    rows: [{ slug: "b", title: { role: "title", text: "Fix <b>" }, project: "agent-runtime", step: "review", label: "on a PR", here_min: 240, min: [0, 0, 60, 0] }],
+    table: { ...noRows().table, total: 1, shown: 1, columns: cols } };
+  run(`lnt.data = ${JSON.stringify(lanes)}; lnt.err = null; qst.open = { lanes: true }`);
+  const html = drawStrip(rail());
+  assert.match(html, /Items by time in stage, 1/);
+  assert.match(html, /<tr><td><a href="#flow\/b" title="Fix &lt;b&gt;">Fix &lt;b&gt;<\/a><\/td><td>agent-runtime<\/td><td>on a PR<\/td><td class="n">4h00m<\/td><td class="n"><\/td><td class="n"><\/td><td class="n">1h00m<\/td><td class="n"><\/td><\/tr>/);
+  assert.match(html, /2 live items queued since then, 1 live item missing from the record\./);
+  // NEGATIVE CONTROL: an unread record says why, never an empty table.
+  run(`lnt.data = ${JSON.stringify({ ...lanes, rows: [], error: "snapshot cannot be read" })}`);
+  const bad = drawStrip(rail());
+  assert.match(bad, /Lanes not read: snapshot cannot be read/);
+  assert.doesNotMatch(bad, /4h00m/);
+  run(`lnt.data = null; qst.open = {}`);
+});
+
 test("amber is a state past its bound, red one nothing can leave, and a problem alone is neither", () => {
   const html = drawStrip(rail({ nodes: { review: { stopped: true } } }));
   assert.match(html, /class="rnode hot" data-rail="queued"/);
@@ -236,6 +268,18 @@ test("negative control: no snapshot draws inbox -, never 0, and says so", () => 
   assert.match(html, /<span class="rcount">-<\/span><span class="rlabel">inbox/);
   assert.match(html, /inbox: no snapshot/);
   assert.doesNotMatch(html, /href="https:/);
+});
+
+test("a panel says how old the snapshot its lines come from is, red when it is stale or ageless", () => {
+  const note = (o) => drawStrip(rail(o), null, null).match(/<div class="(?:muted fnote|rstop) rsnap">[^<]*<\/div>/)?.[0];
+  assert.equal(note({ age: "10m" }), `<div class="muted fnote rsnap">Snapshot figures below are 10m old, as of 10:20</div>`, "a 10-minute-old snapshot shows its age over the panel");
+  const open = drawStrip(rail({ age: "10m" }), null, null);
+  assert.ok(open.indexOf('id="sec-state"') < open.indexOf("rsnap") && open.indexOf("rsnap") < open.indexOf('class="rstop">Held'), "the note is inside the panel, under its head and over its stop and facts");
+  assert.doesNotMatch(drawStrip(rail(), null, null), /rsnap/, "a rail with no age draws no note");
+  assert.equal(note({ age: "47m", stale: true }), `<div class="rstop rsnap">Snapshot figures below are 47m old (stale, as of 10:20)</div>`);
+  assert.equal(note({ age: null, stale: true, as_of: null }), `<div class="rstop rsnap">Snapshot figures below are of unknown age</div>`);
+  assert.equal(note({ age: null, as_of: null, absent: true }), undefined, "no snapshot, no note");
+  assert.equal(note({ age: null, as_of: null, error: "snapshot cannot be read" }), undefined, "a failed read is said under the rail");
 });
 
 test("a stale or ageless snapshot is red, a failed read says why, and no data yet says reading", () => {
@@ -760,6 +804,46 @@ test("a board verb posts for the row its board address names, when another row s
   } finally { reply = {}; run("qcd.data = null; qcd.msg = ''; qfl.node = null"); }
 });
 
+test("a priority picked on a candidate shows at once, holds over re-reads from before the write, and the next pick sends the row as the write left it", async () => {
+  load(data, {}, "");
+  run("qfl.node = 'backlog'");
+  const raw = (p) => `- [ ] cand 2 #id/ar-2 #${p}`, key = (p) => `home:agent:trader:${raw(p)}`;
+  // The board as notes has it: a write rewrites the row's priority and with it its raw.
+  let board = "high";
+  const served = (p) => cands({ rows: [cand(1), cand(2, { project: "trader", priority: p, raw: raw(p) })] });
+  const shown = () => run("qcd.data.rows[1]");
+  const selected = () => run("qCandRow(qcd.data.rows[1], {})").match(/<option selected>(\w+)/)[1];
+  posted = [];
+  reply = (url) => {
+    if (!url.startsWith("/api/board")) return url.startsWith("/api/tasks/backlog") ? served(beforeWrite(url) ? "high" : board) : data;
+    board = JSON.parse(posted.at(-1).slice(posted.at(-1).indexOf(" ") + 1)).priority;
+    return { out: `tagged ${raw(board)}`, row: raw(board) };
+  };
+  try {
+    await run("qcd.refresh()");
+    assert.equal(selected(), "high");
+    // Every re-read the server's cache answers from its copy kept before the writes.
+    beforeWrite = (url) => url.startsWith("/api/tasks/backlog");
+    for (const [from, to] of [["high", "normal"], ["normal", "high"]]) {
+      fire("change", { type: "change", target: { dataset: { cprio: key(from), pending: `cand:priority:home:agent:trader:ar-2` }, value: to, closest: () => null } });
+      assert.equal(shown().priority, to, `${from} -> ${to} shows in the click`);
+      await settle(); await settle();
+      const sent = JSON.parse(posted.at(-1).slice(posted.at(-1).indexOf(" ") + 1));
+      assert.deepEqual(sent, { verb: "priority", priority: to, profile: "home", project: "trader", lane: "agent", raw: raw(from) }, "sent for the row as the last write left it");
+      assert.ok(asked.filter((u) => u.startsWith("/api/tasks/backlog")).length > 1, "the rows were read again after the write");
+      assert.equal(shown().priority, to, `the re-read from before the write still shows ${to}`);
+      assert.equal(selected(), to);
+      assert.equal(shown().raw, raw(to), "the row's address is the one the server answered");
+    }
+    // Negative control: the re-read from before the writes is the old row, so only the held write shows the new one.
+    assert.equal(served("high").rows[1].priority, "high");
+    beforeWrite = () => false;
+    await run("qcd.refresh()");
+    assert.equal(shown().priority, "high", "a read from after the writes shows the server's row");
+    assert.equal(shown().raw, raw("high"));
+  } finally { reply = {}; beforeWrite = () => false; run("qcd.data = null; qcd.msg = ''; qfl.node = null"); }
+});
+
 test("Drop asks why before it posts, and posts nothing without one", async () => {
   load(data, {}, "");
   run("qfl.node = 'backlog'");
@@ -823,7 +907,8 @@ test("the rail is the tab's header: a phone reads it as a desktop does, there is
     run("refreshFlow()");
     await settle();
     assert.equal(asked.filter((u) => u.startsWith("/api/flow")).length, 1, "a phone reads the flow with no fold open");
-    assert.doesNotMatch(drawStrip(rail()), /<details|data-pf=/, "the rail is not a fold");
+    // The lanes table under it is its own fold (flow.js `lanesFold`), not the rail.
+    assert.doesNotMatch(drawStrip(rail()).split('<div id="flow-lanes">')[0], /<details|data-pf=/, "the rail is not a fold");
   } finally {
     delete ctx.matchMedia;
     reply = {};
@@ -1000,6 +1085,24 @@ test("an opened item carries the row actions its state names in flow.json, and a
     assert.match(run(`abInner("item:q2")`), /data-abn="item-return"/);
     assert.match(h, /PR r#7 merged/);
     assert.match(h, /\$6\.10/);
+  } finally { run("AB.rows = null"); }
+});
+
+// nc-160: Wire to task is on an item with no board row only; agent-queue link refuses one with a row.
+test("an item with no board row offers Wire to task, and one wired to a row does not", () => {
+  const link = { name: "item-link", label: "Wire to task", describe: "wire it", danger: false, confirm: "once", on: "item", params: [P("target"), P("row")] };
+  run(`AB.rows = ${JSON.stringify([...ROWS, link])}`);
+  try {
+    load(answer([item("solo", { state: "running" })], "running"), { sel: "solo" });
+    run(`qfl.data = ${JSON.stringify({ line: rail({ actions: { running: ["item-link", "item-cancel"] } }), grafana: null })}`);
+    assert.match(draw(), /data-abar="item:solo"><button class="btn sm" data-abn="item-link"[^>]*>Wire to task<\/button>/);
+    for (const wired of [{ row: "dotfiles:ar-2" }, { from: "board:dotfiles:ar-2" }]) {
+      load(answer([item("w", { state: "running", ...wired })], "running"), { sel: "w" });
+      run(`qfl.data = ${JSON.stringify({ line: rail({ actions: { running: ["item-link", "item-cancel"] } }), grafana: null })}`);
+      const h = draw();
+      assert.doesNotMatch(h, /data-abn="item-link"/, JSON.stringify(wired));
+      assert.match(h, /data-abn="item-cancel"/, "NEGATIVE CONTROL: the other actions stay");
+    }
   } finally { run("AB.rows = null"); }
 });
 
@@ -1271,7 +1374,7 @@ test("a page opened on #flow/inbox is marked drawn only after the waiting lines 
     location: { pathname: "/", hash: "#flow/inbox" },
     history: { url: "", replaceState(a, b, u) { this.url = u; } },
     // Each read answers when the test says; /api/flow and the inbox's are the two it holds.
-    fetch: (url) => { urls.push(url); return new Promise((done) => waits.set(url, () => done(reply(url.startsWith("/api/flow") ? { line: rail(), grafana: null } : url.startsWith("/api/tasks/inbox") ? { rows: [], table: tab(0), projects: [], inboxes: [], errors: [], live: [] } : url.startsWith("/api/tasks/") ? answer([]) : [])))); },
+    fetch: (url) => { urls.push(url); return new Promise((done) => waits.set(url, () => done(reply(url.startsWith("/api/flow/lanes") ? { ...noRows(), cols: [], unrecorded: 0, error: null } : url.startsWith("/api/flow") ? { line: rail(), grafana: null } : url.startsWith("/api/tasks/inbox") ? { rows: [], table: tab(0), projects: [], inboxes: [], errors: [], live: [] } : url.startsWith("/api/tasks/") ? answer([]) : [])))); },
   });
   const page = readFileSync(new URL("../src/index.html", dir), "utf8");
   for (const [, f] of page.matchAll(/<script src="\/static\/([\w-]+\.js)/g)) vm.runInContext(readFileSync(new URL(f === "kb-ui.js" ? "../../web-kit/kb-ui.js" : f, dir), "utf8"), c, { filename: f });

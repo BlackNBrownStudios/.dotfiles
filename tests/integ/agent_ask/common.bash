@@ -101,6 +101,8 @@ due() { sed -i 's/^assume_at: .*/assume_at: 2026-01-01T00:00:00+0000/' "$(ask_fi
 hold_stub() {
   cat > "$BATS_TEST_TMPDIR/hold" <<STUB
 #!/usr/bin/env bash
+# list prints the holds a test wrote to hold.list (route_physical's open_action_hold) and is not logged.
+[ "\$1" != list ] || { cat "$BATS_TEST_TMPDIR/hold.list" 2>/dev/null; exit 0; }
 printf '%s\n' "\$*" >> "$BATS_TEST_TMPDIR/hold.calls"
 [ "\$1" != check ] || exit "\$(cat "$BATS_TEST_TMPDIR/hold.rc" 2>/dev/null || echo 0)"
 STUB

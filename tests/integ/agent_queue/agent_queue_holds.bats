@@ -834,14 +834,45 @@ load 'common'
   [ ! -e "$SANDBOX/gh.log" ] || fail "gh was asked: $(cat "$SANDBOX/gh.log")"
 }
 
-@test "a pr: read that fails is cached for the TTL, so a pass of lists costs one call (negative control: TTL 0 asks again)" {
+@test "a pr: read that fails is cached for the TTL, so a pass of lists costs one list and one view (negative control: TTL 0 asks again)" {
   export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
   gh_script "echo \"gh \$*\" >> \"$SANDBOX/gh.log\"; exit 1"
   legacy blocked "tags: pr:Org/game#9" --project game "a"
   for _ in 1 2 3; do "$AQ" list --json >/dev/null; done
-  [ "$(wc -l < "$SANDBOX/gh.log")" -eq 1 ] || fail "gh asked $(wc -l < "$SANDBOX/gh.log") times"
+  assert_equal "$(grep -c '^gh pr list' "$SANDBOX/gh.log")|$(grep -c '^gh pr view' "$SANDBOX/gh.log")" "1|1"
   AGENT_QUEUE_PR_TTL=0 "$AQ" list --json >/dev/null
-  [ "$(wc -l < "$SANDBOX/gh.log")" -eq 2 ] || fail "TTL 0 did not ask again"
+  assert_equal "$(grep -c '^gh pr list' "$SANDBOX/gh.log")|$(grep -c '^gh pr view' "$SANDBOX/gh.log")" "2|2"
+}
+
+# 2026-12-08: one `pr view` per held PR every AQ_PR_TTL was 723 calls/h on the App, which ran out and
+# spilled onto the human's token; the repo's open list answers every open PR in one call.
+@test "five held open PRs in one repo cost one open-PR list, and a PR missing from it gets its own view (negative control: a failed list reads each PR)" {
+  export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
+  gh_script "echo \"gh \$*\" >> \"$SANDBOX/gh.log\"; if [ \"\$2\" = list ]; then cat \"$SANDBOX/open\"; else cat \"$SANDBOX/pr-\$3\"; fi"
+  printf '%s\n' 1 2 3 4 5 > "$SANDBOX/open"
+  echo MERGED > "$SANDBOX/pr-6"
+  for n in 1 2 3 4 5 6; do legacy "p$n" "tags: pr:Org/game#$n" --project game "p$n"; done
+  run bash -c "'$AQ' list --json | jq -r '\"\(.slug) \(.hold // \"\")\"' | sort"
+  assert_output "p1 pr:Org/game#1 not merged
+p2 pr:Org/game#2 not merged
+p3 pr:Org/game#3 not merged
+p4 pr:Org/game#4 not merged
+p5 pr:Org/game#5 not merged
+p6 "
+  assert_equal "$(grep -c '^gh pr list -R Org/game --state open' "$SANDBOX/gh.log")" 1
+  assert_equal "$(grep '^gh pr view' "$SANDBOX/gh.log" | cut -d' ' -f1-4)" "gh pr view 6"
+  # An answer from a list read a minute ago is a minute old too, so a merge shows within one TTL.
+  touch -d '-60 seconds' "$AGENT_QUEUE_PR_CACHE/_open_Org_game"; rm "$AGENT_QUEUE_PR_CACHE/Org_game_1"
+  "$AQ" list --json >/dev/null
+  assert_equal "$(stat -c %Y "$AGENT_QUEUE_PR_CACHE/Org_game_1")" "$(stat -c %Y "$AGENT_QUEUE_PR_CACHE/_open_Org_game")"
+  assert_equal "$(grep -c '^gh pr list' "$SANDBOX/gh.log")" 1
+  # NEGATIVE CONTROL: the list fails, so each PR is read alone and still answers right.
+  : > "$SANDBOX/gh.log"; rm -rf "$AGENT_QUEUE_PR_CACHE"
+  printf '%s\n' 1 2 3 4 5 | while read -r n; do echo OPEN > "$SANDBOX/pr-$n"; done
+  gh_script "echo \"gh \$*\" >> \"$SANDBOX/gh.log\"; [ \"\$2\" != list ] || exit 1; cat \"$SANDBOX/pr-\$3\""
+  run bash -c "'$AQ' list --json | jq -r 'select(.hold // \"\" | test(\"not merged\")) | .slug' | sort | tr '\n' ' '"
+  assert_output "p1 p2 p3 p4 p5 "
+  assert_equal "$(grep -c '^gh pr list' "$SANDBOX/gh.log")|$(grep -c '^gh pr view' "$SANDBOX/gh.log")" "1|6"
 }
 
 @test "a pr: tag on a PR closed unmerged holds and says it never releases" {
@@ -1039,15 +1070,44 @@ nrun() {
   run env CLAUDE_CODE_ENTRYPOINT= "$AQ" add --project level --after base --slug phase "Phase 2 of the plan $SANDBOX/p.md: b"
   assert_success
   assert_equal "$("$AQ" show phase --json | jq -r '"\(.hold // "")|\(.stacked_on)"')" "|base=Org/game#7"
-  # So does fleet-dispatch validate's item, which reviews base's open PR before it lands (ar-1689).
+  # A validate item names no PR to review here (no --pr), so it never stacks on base's: it waits (ar-7583).
   run env AGENT_CALLER_FAKE='{"kind":"dispatch"}' AGENT_QUEUE_START=0 CLAUDE_CODE_ENTRYPOINT= "$AQ" add --project level --slug validate-base --after base --tags validate --from auto:validate "review PR 7"
   assert_success
-  assert_equal "$("$AQ" show validate-base --json | jq -r '"\(.hold // "")|\(.stacked_on)"')" "|base=Org/game#7"
+  assert_equal "$("$AQ" show validate-base --json | jq -r '"\(.hold // "")|\(.stacked_on // "")"')" "after base|"
   # The phase's landing follow-up waits on base too: a landing is no plan phase.
   "$AQ" set phase pr=Org/game#8 >/dev/null
   run env AGENT_QUEUE_ITEM=phase CLAUDE_CODE_ENTRYPOINT= "$AQ" add --project level --priority low --slug l1 "land PR 8"
   assert_failure 5
   assert_output --partial "(#after/lv-1)"
+}
+
+@test "the human's own high add --after a running item with an open PR starts no session; a plan phase also after a queued item waits on it, and one after the running item alone stacks (ar-8408)" {
+  story_notes; stack_gh
+  "$AQ" add --project level --slug base --from board:level:lv-1 "a" >/dev/null
+  "$AQ" move base running >/dev/null
+  "$AQ" set base pr=Org/game#7 >/dev/null
+  "$AQ" add --project level --slug other --from board:level:lv-2 "b" >/dev/null
+  # The human in their own interactive session: the caller whose add starts at once (caller_at_hand).
+  export AGENT_CALLER_FAKE='{"kind":"human","claude":true}'
+  printf '# P\n' > "$SANDBOX/p.md"
+  : > "$NOTES_FIXTURE/calls.log"
+  # Priority high is the default and the one that starts at add: the hold is what keeps it queued.
+  run "$AQ" add --project level --priority high --after base --slug hand "chore(x): follow base"
+  assert_success
+  assert_equal "$("$AQ" show hand --json | jq -r '"\(.state)|\(.hold)|\(.stacked_on // "")"')" "queued|after base|"
+  # Two live afters: one open PR to stack on is no base for the other, so the phase waits on both.
+  run "$AQ" add --project level --priority high --after "base other" --slug phase "Phase 2 of the plan $SANDBOX/p.md: b"
+  assert_success
+  assert_equal "$("$AQ" show phase --json | jq -r '"\(.state)|\(.hold)|\(.stacked_on // "")"')" "queued|after other|base=Org/game#7"
+  run grep -c "fleet-dispatch start" "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+  # NEGATIVE CONTROL: the same phase after base alone builds on base's PR, so it starts at once (stack, ar-4537): the
+  # start path this test reaches.
+  run "$AQ" add --project level --priority high --after base --slug stacked "Phase 3 of the plan $SANDBOX/p.md: c"
+  assert_success
+  assert_equal "$("$AQ" show stacked --json | jq -r '"\(.hold // "")|\(.stacked_on // "")"')" "|base=Org/game#7"
+  run grep -c "fleet-dispatch start --item stacked" "$NOTES_FIXTURE/calls.log"
+  assert_output 1
 }
 
 # validate-ar-7557-ff81bbf1 reviewed unity-core-playground#3750 after ar-7557 had closed on home-config#2045, so
@@ -1073,4 +1133,25 @@ nrun() {
   # NEGATIVE CONTROL: once the review PR is no longer open, nothing stacks it.
   echo MERGED > "$SANDBOX/pr-7"; rm -rf "$AGENT_QUEUE_PR_CACHE"
   assert_equal "$("$AQ" show validate-base --json | jq -r '"\(.hold // "")|\(.stacked_on // "")"')" "|"
+}
+
+# ar-7583 left a fallback: a validate item whose review PR did not read OPEN stacked on its author's other open PR
+# (stack_pr). ar-6675 had .dotfiles#4130 under review and .dotfiles-private#33 open, so its review was cut in
+# .dotfiles-private; 14 reviews went to the other repo, and two of those trees became 160 MB bundles (2026-12-08).
+@test "a validate item whose review PR is unread or merged waits on its live author, never on the author's other open PR" {
+  story_notes; stack_gh
+  echo OPEN > "$SANDBOX/pr-8"
+  "$AQ" add --project level --slug base --running "a" >/dev/null
+  "$AQ" set base pr=Org/tools#8 >/dev/null
+  # The review PR cannot be read (the gh stub has no state for it): wait, never stack on Org/tools#8.
+  rm -f "$SANDBOX/pr-7"
+  run env AGENT_CALLER_FAKE='{"kind":"dispatch"}' AGENT_QUEUE_START=0 CLAUDE_CODE_ENTRYPOINT= "$AQ" add --project level --slug validate-base --after base --pr Org/game#7 --tags validate --from auto:validate "review PR 7"
+  assert_success
+  assert_equal "$("$AQ" show validate-base --json | jq -r '"\(.hold // "")|\(.stacked_on // "")"')" "after base|"
+  # Merged while its author is still live: the same wait.
+  echo MERGED > "$SANDBOX/pr-7"; rm -rf "$AGENT_QUEUE_PR_CACHE"
+  assert_equal "$("$AQ" show validate-base --json | jq -r '"\(.hold // "")|\(.stacked_on // "")"')" "after base|"
+  # NEGATIVE CONTROL: the review PR open stacks the item on it, not on the author's own.
+  echo OPEN > "$SANDBOX/pr-7"; rm -rf "$AGENT_QUEUE_PR_CACHE"
+  assert_equal "$("$AQ" show validate-base --json | jq -r '"\(.hold // "")|\(.stacked_on // "")"')" "|base=Org/game#7"
 }

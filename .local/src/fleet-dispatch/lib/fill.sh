@@ -33,8 +33,8 @@ picks() {
 # its one-row-an-area cut, so the first of an area is the one picks takes. row_state_facts reads it to name
 # the row ahead of each other one in its area (ar-8230).
 picks_ranked() {
-  # bounded: the keyed KPI-board red texts triage queues, each project's game names, the policy's rule names, one integer and the active items' areas
-  jq -sc --argjson triage_queued "$(triage_queued_json "$1")" --argjson games "$(game_areas <<<"$1")" --argjson prules "$(policy_rules)" --argjson max "$UNATTENDED_TIER_CEILING" \
+  # bounded: each project's game names, the policy's rule names, one integer and the active items' areas
+  jq -sc --slurpfile triage_queued <(triage_queued_json "$1") --argjson games "$(game_areas <<<"$1")" --argjson prules "$(policy_rules)" --argjson max "$UNATTENDED_TIER_CEILING" \
     --argjson busy "$(busy_areas)" \
     --slurpfile v <(latest_verdicts) "$RANK_JQ$ROW_JQ"'
     ($v | map({key: ([.project, .lane, .key] | tostring), value: .}) | from_entries) as $by
@@ -53,29 +53,25 @@ picks_ranked() {
     | rank' <<<"$1"
 }
 
-# board_fresh -- the board and queue this machine reads hold origin as of now, once a process: a fill reads
-# the board to promote a row, so a clone behind origin promotes a row another host just gated (#at/) or
-# started, and the item it makes has none of the gate (ar-5954: five reaps on one host said their store could
-# not be brought up to origin, and its fill a minute later promoted a row gated #at/ a week out). Both
-# stores: ~/.agent holds the queue, ~/.notes the board. A full sync, never `--now`: with nothing dirty and
-# the local origin ref at HEAD, `--now` exits at once with no fetch and no COMPLETE line, so it proves
-# nothing. The two run side by side, each bounded by WORKER_PULL_SECS. The check, not store-sync's exit
-# code, is the verdict (store_fresh): a SKIP or BACKUP exits 0.
-board_fresh() {
-  if [ -z "${BOARD_FRESH:-}" ]; then
-    local pa pn ok=1
-    timeout "$WORKER_PULL_SECS" store-sync </dev/null >/dev/null 2>&1 & pa=$!
-    timeout "$WORKER_PULL_SECS" store-sync --store notes </dev/null >/dev/null 2>&1 & pn=$!
-    wait "$pa" || ok=0
-    wait "$pn" || ok=0
-    if [ "$ok" = 1 ] && store-sync-age --notes --max-min 2 </dev/null >/dev/null 2>&1; then
-      BOARD_FRESH=yes
-    else
-      BOARD_FRESH=no
-      logline "fill held: this store could not be brought up to origin, so its board may be behind"
-    fi
+# fill_held_record -- after a real pass, under its lock: FILL_HELD_REC counts the passes in a row whose fill held on
+# a board behind origin (stores_fresh board said no), with the first one's time and this pass's; a pass whose board was fresh
+# writes 0, and one that read no board (a promote hold, the queue at the low water) leaves the record as it is. A run
+# whose last pass is over DISPATCH_STARVED_MIN old starts again at the next held one: the passes stopped or read no
+# board between, or the lease was on another host. starved reads it (fill_held_streak).
+# 2026-12-08: 33 passes in a row held their fill from 04:54 while starts went on, so nothing paged and the queue drained to 5.
+fill_held_record() {
+  local now n=0 was first last
+  [ -n "${FRESH_BOARD:-}" ] || return 0
+  now=$(date +%s) first=$now
+  if [ "${FRESH_BOARD:-}" = no ]; then
+    read -r was first last 2>/dev/null <"$FILL_HELD_REC" || :
+    if [[ "${was:-}" =~ ^[1-9][0-9]*$ && "${first:-}" =~ ^[0-9]+$ && "${last:-}" =~ ^[0-9]+$ ]] &&
+      [ "$last" -ge $(( now - DISPATCH_STARVED_MIN * 60 )) ]; then n=$was; else first=$now; fi
+    n=$(( n + 1 ))
   fi
-  [ "$BOARD_FRESH" = yes ]
+  mkdir -p "${FILL_HELD_REC%/*}" && printf '%s %s %s\n' "$n" "$first" "$now" >"$FILL_HELD_REC.$$" && mv -f "$FILL_HELD_REC.$$" "$FILL_HELD_REC" ||
+    { rm -f "$FILL_HELD_REC.$$"; say "fill: could not write $FILL_HELD_REC"; }
+  return 0
 }
 
 # unjudged_rows ->the open rows no verdict covers yet, tier-3 rows and day candidates, once each. A
@@ -105,7 +101,7 @@ judge_once() {
 # merge behind the red-fix gate), in RANK_JQ order, one day row an area (a tier-3 row holds none), up to <room>.
 day_picks() {
   { picks "$(all_open)" 999; t3_picks "$(t3_rows '')"; } |
-    jq -sc --argjson room "$1" "$RANK_JQ"'rank | unique_by([.project, area_key]) | rank | .[:$room] | .[]'
+    jq -sc --slurpfile room <(printf '%s\n' "$1") "$RANK_JQ"'rank | unique_by([.project, area_key]) | rank | .[:$room[0]] | .[]'
 }
 
 # row_task <candidate row> -> the task promote gives its item: the row's own words.
@@ -172,7 +168,7 @@ fill_day() {
   local filled_projects=''
   FILLED=0 FLOOR_SHORT='' FILL_DRAINED=''
   # The promote hold stops a fill; then a real fill wants its board up to origin, but not the `ask` floor (promote reads its gates).
-  FILL_HELD=$(fill_promote_held) || [ "$DRY" = 1 ] || [[ " ${2:-} " == *" ask "* ]] || board_fresh || FILL_HELD="this store could not be brought up to origin, so no row is promoted from a board that may be behind"
+  FILL_HELD=$(fill_promote_held) || [ "$DRY" = 1 ] || [[ " ${2:-} " == *" ask "* ]] || stores_fresh board 'fill held: this store could not be brought up to origin, so its board may be behind' || FILL_HELD="this store could not be brought up to origin, so no row is promoted from a board that may be behind"
   [ -z "$FILL_HELD" ] || { say "fill: $FILL_HELD"; return 0; }
   # Committed rows alone want no judge: a gated row is never judged (unjudged_rows).
   load_pool_idle   # once, before the judge's and the picks' subshells
@@ -215,8 +211,8 @@ item_tag_depth() { runnable 2>/dev/null | jq -c --arg t " $1 " 'select((" " + (.
 project_gaps() {
   local mix active
   mix=$(agent-queue mix --json 2>/dev/null) && active=$(agent-queue list --json --state active 2>/dev/null) || return 0
-  jq -rs --argjson m "$mix" 'if $m.on != true then empty else . as $it
-    | $m.classes[] | select(.min_live > 0 and ((.projects // []) | length) > 0) | .projects as $ps
+  jq -rs --slurpfile m <(printf '%s\n' "$mix") 'if $m[0].on != true then empty else . as $it
+    | $m[0].classes[] | select(.min_live > 0 and ((.projects // []) | length) > 0) | .projects as $ps
     | ([$it[] | select((.project // "") as $p | any($ps[]; . == $p)) | select((.mode // "") != "job")
         | select(.state != "review" and (.state != "queued" or .hold == null))] | length) as $n
     | select(.min_live > $n) | "\(.min_live - $n) \($ps | join(" "))" end' <<<"$active" 2>/dev/null || true
@@ -371,17 +367,28 @@ promote_held() {
   return 0
 }
 
-# row_start_gate <project> <key> -- the last refusals before a row's start (return 1, the why said). An off
+# row_start_gate <project> <key> <row line> -- the last refusals before a row's start (return 1, the why said). An off
 # project's row stays with the human on every path to the queue (off_project): a hand promote, the Board
 # tab's Start and a triage --restart too, since a queue-or-off pass promoted ~300 game rows past
 # #dispatch/off (2026-12-01, ar-7273). Only `start --now` (START_NOW) takes one, logged once the row also
 # passed parent_gate. An epic never gets here: take_epic reads off_project itself.
 row_start_gate() {
-  local off
+  local off feed core
+  local CORE_ROW=$CORE_ROW
   off=$(off_project "$1")
   [ -z "$off" ] || [ -n "${START_NOW:-}" ] || { say "skip $1: $2: $off (only fleet-dispatch start --now takes it)"; return 1; }
   parent_gate "$1" "$2" || return 1
   [ -z "$off" ] || logline "human start past #dispatch/off: $1 $2"
+  # A core project (#dispatch/core) starts its core rows alone, on this path too: its parked rows were refused by the
+  # fill's walk, and a hand promote or the Board tab's Start must not take one past it.
+  if dispatch_off_project "${DISPATCH_CORE_PROJECTS:-}" "$1"; then
+    row_kind_set "$3"
+    # load_extras read the board's verdicts already in a fill's walk; a hand start reads them once, here.
+    [ -n "$CORE_ROW" ] || { feed=$(promote_feed) || { say "skip $1: $2: notes board --json failed, so the core-only check has no board"; return 1; }; CORE_ROW=$(core_row_ids "$feed"); }
+    core=$(core_off_set "$1" "$2" "$KIND")
+    [ -z "$core" ] || [ -n "${START_NOW:-}" ] || { say "skip $1: $2: $core (only fleet-dispatch start --now takes it)"; return 1; }
+    [ -z "$core" ] || logline "human start past #dispatch/core: $1 $2"
+  fi
 }
 
 # promote_refused -- what promote does with a row agent-queue add refused (rc, out), reading promote's locals: the
@@ -490,7 +497,7 @@ promote() {
       say "take $key: taken, but its cleared gates (${gates[*]}) are still on its row"
     return 0
   fi
-  row_start_gate "$project" "$key" || return 1
+  row_start_gate "$project" "$key" "$line" || return 1
   if [ -n "$restart" ]; then
     id=$restart
   else
@@ -718,6 +725,7 @@ take_approved_rows() {
   local board elig id tags c g gs ok rows v keys d raw pj prof sh why
   board=$(promote_feed) || { say "take_approved_rows: notes board --json failed, so a later pass takes the approved rows"; return 0; }
   elig=$(exits_eligible)
+  # bounded: a number, flag or timestamp
   rows=$(jq -r --argjson elig "$elig" '[.rows[]? | select(.state != "done") | .parent // empty] as $par
     | .rows[]? | select((.owner // .lane) == "human" and .lane != "focus" and .state == "open" and .id != null and .type != "epic" and ((.id as $i | $par | index($i)) | not))
     | select(.project as $p | $elig | index($p))
@@ -736,7 +744,7 @@ take_approved_rows() {
     done
     [ -n "$ok" ] && [ -z "$(gate_wait "$gs" "$id")" ] || continue
     d=$(jq -c --arg p "$pj" --arg k "$id" --arg l "$(row_sig "$raw")" 'select(.project == $p and .key == $k and .line == $l)' <<<"$v" | tail -n 1)
-    why=$(jq -r --argjson keys "$keys" 'if .verdict == "skip" and .agent_only != true and ((.capability // "") as $c | $c != "" and ($keys | index($c)) != null)
+    why=$(jq -r --slurpfile keys <(printf '%s\n' "$keys") 'if .verdict == "skip" and .agent_only != true and ((.capability // "") as $c | $c != "" and ($keys[0] | index($c)) != null)
       then "the judge names capability: \(.capability), which only the human can do" else empty end' <<<"${d:-null}")
     if [ -n "$why" ]; then logline "take_approved_rows: human row $id stays on the sheet: $why"; continue; fi
     ! to_agent_lane "$prof" "$pj" "$id" "take_approved_rows: human row $id is answered" "$sh" "$raw" ||
@@ -864,7 +872,8 @@ t3_rows() {
 # A `gated` row needs no verdict, as in picks: only a `failed` one (its session died) holds it.
 t3_ready() {
   [ -n "$1" ] || return 0
-  jq -sc --argjson triage_queued "$(triage_queued_json "$1")" --argjson prules "$(policy_rules)" --argjson games "$(game_areas <<<"$1")" --slurpfile v <(latest_verdicts) "$ROW_JQ"'
+  # bounded: one line per dispatch policy rule; project area names, one per project
+  jq -sc --slurpfile triage_queued <(triage_queued_json "$1") --argjson prules "$(policy_rules)" --argjson games "$(game_areas <<<"$1")" --slurpfile v <(latest_verdicts) "$ROW_JQ"'
     ($v | map({key: ([.project, .lane, .key] | tostring), value: .}) | from_entries) as $by
     | .[] | select(triage_queued | not) | . as $c | $by[[.project, .lane, .key] | tostring] as $d
     | if $c.gated == true then select($d == null or $d.verdict != "failed") | . + {area: row_area($d; $games)}

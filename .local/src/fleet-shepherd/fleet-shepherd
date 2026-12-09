@@ -263,8 +263,8 @@ GATEWAY_LIMIT_RE='Budget has been exceeded'                 # the gateway's 429,
 # close; a pass sends none), and a row holding an open ask it filed is otherwise left alone, its window
 # being where the question waits; a STALLED row not yet closable gets its bucket nudge once, and so
 # does a DONE or LANDED row the close flow keeps for work left here (`close.left`: its own item still
-# running or never closed); any other LANDED one closes on the quiet timer, and fleet-dispatch reap
-# files its open phases; a
+# running or never closed); any other LANDED one closes on the quiet timer, its open phases filed at
+# approval (plan-approved.sh) or by fleet-dispatch reap; a
 # NEEDS row on a dialog or plan approval is escalated once, and one on its own pending ask is not: the ask is the
 # human's on the asks board, and a line the shepherd cannot clear came back every check and counted as due (ar-2763);
 # a STALLED row whose nudge survived is taken over (takeover_sample), a DONE, LANDED or CHAT one closes (close_sample). A test red on several
@@ -305,7 +305,7 @@ KEPT_JQ="$(grep -v '^#' "$SHEPHERD_BIN/../lib/kept.jq")" || exit 1
 # TAKEOVER_JQ (after the two above): takeover_row -> true for a STALLED row whose nudge survived and that
 # is not the human's (kept, plan mode, an open ask) and not already on the close path above, on this
 # machine or a fleet worker (takeover_sample reaches a worker's over ssh: a worker's row left out sat
-# STALLED for days holding one of its fleet_max_live, ar-4973). takeover_sample reads it.
+# STALLED for days holding one of its session slots, ar-4973). takeover_sample reads it.
 TAKEOVER_JQ="$KEPT_JQ"'def takeover_row:
   .bucket == "STALLED" and .nudged and (kept | not)
   and ((.in_plan_mode // false) | not) and (.own_asks // 0) == 0

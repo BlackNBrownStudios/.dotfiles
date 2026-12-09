@@ -15,7 +15,7 @@ setup() {
   load '../../vendor/bats-assert/load'
   load '../../helpers/private'
   REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../../.." && pwd)"
-  AQ="$REPO_ROOT/.local/src/agent-queue/lib/admission.sh"
+  AQ="$REPO_ROOT/.local/src/agent-queue/lib/holds.sh"
   CLIB="$REPO_ROOT/.local/lib/caller.sh"
   DRIFT="$REPO_ROOT/.local/src/skill-drift/lib/static.sh"  # check_admit lives in this lib
   PRIVATE="${DOTFILES_PRIVATE:-$HOME/.dotfiles-private}"
@@ -159,8 +159,8 @@ fn_body() {
   awk -v f="$2" 'index($0, f "() {") == 1 {on = 1} on {print} on && (/^}/ || /; }$/) {exit}' "$1"
 }
 
-# conds <agent-queue's admission.sh> -> "<function>;<condition>" for each test (a `[ ... ]` or a call of another caller
-# predicate) in pull_ok (admission.sh) and caller_pull, caller_start, caller_land and caller_hand (lib/caller.sh, $CLIB)
+# conds <agent-queue's holds.sh> -> "<function>;<condition>" for each test (a `[ ... ]` or a call of another caller
+# predicate) in pull_ok (holds.sh) and caller_pull, caller_start, caller_land and caller_hand (lib/caller.sh, $CLIB)
 conds() {
   local fn
   for fn in pull_ok caller_pull caller_start caller_land caller_hand; do

@@ -106,6 +106,56 @@ const qcd = tblTab({
   head: (t) => qCandHead(t), body: (t) => qCandBody(t), render: () => qCandPaint(),
 });
 
+// The lanes table under the rail (/api/flow/lanes, hub-core flow/lanes.rs): each live item's time
+// in each in-flight step over the last 24h, longest in its current step first, a row's title opening
+// the item. The shared table under the `l` view keys, in a fold so the rail stays the page's first
+// row; flowQ reads it with the rail and qFlow paints it in #flow-lanes.
+const LANES_K = "lanes";
+const LANES_API = "/api/flow/lanes";
+// The stage columns' labels come with the read (`cols`, in IN_FLIGHT order).
+const LANE_STEPS = ["queued", "running", "review", "waiting"];
+const laneLabels = (d) => ({
+  title: ["item"], project: ["project"], step: ["now"], here: ["here", "n"],
+  ...Object.fromEntries(LANE_STEPS.map((k, i) => [k, [d?.cols?.[i] || k, "n"]])),
+});
+const laneCells = {
+  title: (x) => `<td><a href="${esc(hrefTo("queue", x.slug))}" title="${esc(shownFull(x.title))}">${esc(x.title?.text || x.slug)}</a></td>`,
+  project: (x) => `<td>${esc(x.project)}</td>`,
+  step: (x) => `<td>${esc(x.label)}</td>`,
+  here: (x) => `<td class="n">${esc(dur(x.here_min))}</td>`,
+  ...Object.fromEntries(LANE_STEPS.map((k, i) => [k, (x) => `<td class="n">${x.min[i] ? esc(dur(x.min[i])) : ""}</td>`])),
+};
+const lnt = tblTab({
+  tab: "flow", id: "flow-ln", el: "flow-lanes", on: "flow", pre: "l", api: LANES_API,
+  hint: "search, or project:dotfiles step:running",
+  head: (t) => lanesNote(t.data),
+  body: (t) => tableRows(t.data, () => laneLabels(t.data), laneCells, "No live item in the record."),
+  render: () => lanesPaint(),
+});
+
+// Over the bar: when the record was read (each row's step and minutes are as of then, `here` its
+// whole stay so far, the stage columns the last 24h), then the live items it does not hold yet.
+const plural = (n, w) => `${n} live item${n === 1 ? "" : "s"} ${w}`;
+function lanesNote(d) {
+  if (!d) return "";
+  const at = d.as_of ? `As of ${clock(d.as_of * 1000)}: here is the whole stay, each stage the last 24h.` : "";
+  const miss = [d.newer && plural(d.newer, "queued since then"), d.unrecorded && plural(d.unrecorded, "missing from the record")].filter(Boolean).join(", ");
+  return at || miss ? `<div class="cline muted">${esc([at, miss && miss + "."].filter(Boolean).join(" "))}</div>` : "";
+}
+
+// The fold: its table once read, else why it was not (an unread record is never an empty table).
+function lanesFold(open) {
+  const d = lnt.data, why = lnt.err || d?.error;
+  const body = why ? errPanel(`Lanes ${NOT_READ}: ${why}`) : d ? lnt.html() : `<div class="muted">reading</div>`;
+  return cfold(LANES_K, `Items by time in stage${d?.table ? ", " + d.table.total : ""}`, body, open);
+}
+
+// A view change on the lanes repaints their fold alone, around a search in use.
+function lanesPaint() {
+  if (!$("flow-lanes")) return;
+  if (!lnt.repaint()) paint($("flow-lanes"), lanesFold(qst.open), qst.open);
+}
+
 // The rail (flow.js) above the table: /api/flow is hub-core's `flow::Rail` over the live
 // queue and fleet-bench's snapshot. A queue event re-reads it with the table; the snapshot is a
 // file that pushes nothing, so the open tab also re-reads on a cadence (flowQ). Each read waits for
@@ -390,9 +440,12 @@ const qActs = (state) => qfl.data?.line?.actions?.[state] || [];
 // An opened row's actions, each on its record: an item row on the slug, the repo hold on the
 // repo its PR is in, for 4 hours. A session row is the agent's (approveButtons, Open session).
 // A done item reopens only from a failed close: agent-queue refuses an ok one without the PR
-// that was not its work (--unland), which is no button's call.
+// that was not its work (--unland), which is no button's call. Wire to task is offered only on an
+// item with no board row (its `row:`, a `board:` origin, or the row the task list joined it to):
+// agent-queue link refuses one that has a row.
+const qWired = (i) => !!(i.row || /^board:[^:]+:./.test(i.from || "") || i._row?.id);
 function qBars(i) {
-  const names = qActs(i.state).filter((n) => n !== "item-reopen" || i.status === "failed");
+  const names = qActs(i.state).filter((n) => (n !== "item-reopen" || i.status === "failed") && (n !== "item-link" || !qWired(i)));
   if (!names.length) return "";
   // Each bar keeps its own record's rows as they are read (actbar.js opts.on), so a detail drawn
   // before /api/action answers fills in when it does.
@@ -497,7 +550,7 @@ function renderQueue() {
 function qFlow() {
   const r = qfl.data?.line;
   const rail = r ? railHtml(r, qPicked()) : `<div class="flow muted">${qfl.err ? esc(qfl.err) : "reading"}</div>`;
-  return `<div>${railHeadLine(r)}${rail}</div>` + qPanelHead();
+  return `<div>${railHeadLine(r)}${rail}</div>` + `<div id="flow-lanes">${lanesFold(qst.open)}</div>` + qPanelHead();
 }
 
 function qPanelHead() {
@@ -505,7 +558,7 @@ function qPanelHead() {
   if (!p) return "";
   const [e, isLink] = p, chip = qChipOf(e);
   const acts = e.key === "dispatch" ? actBar("dispatch", ["dispatch-reap", "dispatch-restore"], {}, refreshQueue) : "";
-  return railPanel(e, isLink, qst.open, acts) + (chip && chip !== "ready" ? qOnlyChips() : "");
+  return railPanel(e, isLink, qst.open, acts, railSnap(qfl.data?.line)) + (chip && chip !== "ready" ? qOnlyChips() : "");
 }
 
 // Running and on a PR filter to their stuck rows, and running to its waiting part:
@@ -607,12 +660,19 @@ function qCandPaint() {
 }
 
 // A row is found by its address (`qCandId`) in the panel's rows, as the board finds it. `body` is
-// the verb and its own fields; the row's address is added here, as board.js sends it.
+// the verb and its own fields; the row's address is added here, as board.js sends it. A priority
+// shows at once and holds over the re-read the board's cache answers from before the write; its
+// raw carries the priority, so the row's raw becomes the one the server answers (`row`), the
+// address a second pick sends before that re-read lands.
 async function qBoard(k, body, pending) {
   const c = (qcd.data?.rows || []).find((r) => qCandId(r) === k);
   if (!c) return;
+  const at = (d, f) => { const x = d?.rows?.find((r) => qCandId(r) === k); return x ? (f(x), d) : undefined; };
+  const prio = body.verb === "priority";
   const run = mutate({
     route: "/api/board", params: { ...body, profile: c.profile, project: c.project, lane: c.lane, raw: c.raw }, pending,
+    patch: prio ? { [Q_CANDS]: (d) => at(d, (x) => { x.priority = body.priority; }) } : null,
+    into: prio ? { [Q_CANDS]: (d, a) => (a.row ? at(d, (x) => { x.raw = a.row; }) : undefined) } : null,
     invalidates: [Q_CANDS, ...Q_KEYS, "/api/board"], say: (m) => { qcd.msg = m; },
   });
   qcd.msg = ""; qcd.dropping = null; qcd.why = "";
@@ -770,12 +830,13 @@ $("flow").addEventListener("keydown", (e) => {
 // rail's answer opens reads as it lands, still beside the table's read.
 const flowQ = queryTab("flow", {
   reads: () => [qPath(), "/api/flow", !qst.projects.length && "/api/queue/projects",
-    qCandShown() && qcd.path(), qInboxShown() && tri.path(), qIntakeShown() && "/api/log/intake/hours", (qIntakeShown() || qDispatchShown()) && settingsPath(), (qIntakeShown() || qDispatchShown()) && settingsProjectsPath(), qDispatchShown() && DNOW_PATH],
-  keys: [...Q_KEYS, "/api/flow", "/api/queue/projects", Q_CANDS, TRI_API, "/api/log/intake/hours", "/api/settings", "/api/settings/projects", "/api/dispatch/now"],
+    lnt.path(), qCandShown() && qcd.path(), qInboxShown() && tri.path(), qIntakeShown() && "/api/log/intake/hours", (qIntakeShown() || qDispatchShown()) && settingsPath(), (qIntakeShown() || qDispatchShown()) && settingsProjectsPath(), qDispatchShown() && DNOW_PATH],
+  keys: [...Q_KEYS, "/api/flow", "/api/queue/projects", LANES_API, Q_CANDS, TRI_API, "/api/log/intake/hours", "/api/settings", "/api/settings/projects", "/api/dispatch/now"],
   got(p, path) {
     if (Q_KEYS.includes(p.key)) return qTake(p, path);
     if (p.key === "/api/flow") { if (p.data !== undefined) qfl.data = p.data; qfl.err = p.err; if (st.tab === "flow" && p.data) qSync(); return; }
     if (p.key === "/api/queue/projects") { if (p.data !== undefined) qst.projects = p.data; qst.projectsErr = p.err; return; }
+    if (p.key === LANES_API) return lnt.take(p);
     if (p.key === Q_CANDS) return qcd.take(p);
     if (p.key === TRI_API) return tri.take(p);
     if (p.key === "/api/log/intake/hours") { if (p.data !== undefined) fin.hours = p.data; fin.err = p.err; return; }

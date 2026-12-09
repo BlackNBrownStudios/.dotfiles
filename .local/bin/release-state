@@ -472,7 +472,7 @@ live() {
     else
       v=latest
     fi
-    jq -nc --arg v "$v" --arg s "$src" --arg i "$img" --argjson r "$ready" '{value: $v, source: $s, image: $i, ready: $r}'
+    jq -nc --arg v "$v" --arg s "$src" --arg i "$img" --slurpfile r <(printf '%s\n' "$ready") '{value: $v, source: $s, image: $i, ready: $r[0]}'
   elif jq -e '.live.health' <<<"$t" >/dev/null 2>&1; then
     url="$(jq -r '.live.health.url' <<<"$t")"
     field="$(jq -r '.live.health.field // "commit"' <<<"$t")"
@@ -558,9 +558,9 @@ deploys() {
   pmap="$(jq -r '[.history[].version | strings | select(test("^[^\t\n]+$"))] | unique[]' <<<"$read_ok" \
     | while IFS= read -r v; do printf '%s\t%s\n' "$v" "$(value_provenance "$proj" "$v")"; done \
     | jq -Rn '[inputs | split("\t") | {(.[0]): .[1]}] | add // {}')"
-  jq -c --argjson pm "$pmap" --arg bot "$FLOW_CREATOR" '
+  jq -c --slurpfile pm <(printf '%s\n' "$pmap") --arg bot "$FLOW_CREATOR" '
     .history |= map(((.creator // "") | sub("\\[bot\\]$"; "")) as $by
-      | . + {provenance: ($pm[.version] // "legacy" | if . == "flow" and $by != $bot then "outside" else . end)})' <<<"$read_ok"
+      | . + {provenance: ($pm[0][.version] // "legacy" | if . == "flow" and $by != $bot then "outside" else . end)})' <<<"$read_ok"
 }
 
 # history <project> -> {line, glob, repo, error, tags}: the project's tags, newest first, at most
@@ -611,10 +611,10 @@ history() {
   prov_load "$proj"
   local past='null'
   [ "$line" != release ] || past="$(ahead "$proj" "$repo" "$(head -n 1 <<<"$tags")" "$([ "$_PTS_SCOPED" = 0 ] || printf '%s' "$path")")"
-  jq -nc --arg l "$line" --arg g "$glob" --arg r "$name" --argjson tags "$out" --arg from "${PROV_FROM[$proj]}" \
+  jq -nc --arg l "$line" --arg g "$glob" --arg r "$name" --slurpfile tags <(printf '%s\n' "$out") --arg from "${PROV_FROM[$proj]}" \
     --arg ahead "$past" \
     --arg note "$( { [ "${TAGS_FETCHED[$repo]:-}" != fail ] || echo 'tags not fetched'; [ -z "${PROV_NOTE[$proj]}" ] || echo "${PROV_NOTE[$proj]}"; } | paste -sd ';' | sed 's/;/; /g')" \
-    '{line: $l, glob: $g, repo: (if $r == "" then null else $r end), error: null, tags: $tags,
+    '{line: $l, glob: $g, repo: (if $r == "" then null else $r end), error: null, tags: $tags[0],
       from: (if $from == "" then null else $from end), ahead: (try ($ahead | fromjson) catch {ref: null, error: "ahead unreadable"})} + (if $note == "" then {} else {note: $note} end)'
 }
 
@@ -762,15 +762,16 @@ row() {
     [ "$psrc" = manual ] && p="$(jq -c --arg lp "$lp" '. + {provenance: $lp}' <<<"$p")"
   fi
   l="$(jq -c --arg lp "$lp" '. + {provenance: (if $lp == "" then null else $lp end)}' <<<"$l")"
-  jq -nc --arg proj "$proj" --argjson t "$t" --argjson p "$p" --argjson l "$l" --argjson d "$d" --argjson tel "$tel" \
+  # bounded: a number, flag or timestamp; the finding limits, one number per key
+  jq -nc --arg proj "$proj" --argjson t "$t" --slurpfile p <(printf '%s\n' "$p") --argjson l "$l" --slurpfile d <(printf '%s\n' "$d") --slurpfile tel <(printf '%s\n' "$tel") \
     --arg status "$status" --arg tag "$tag" --arg ds "$drift_since" --argjson now "$now" '{
       project: $proj, id: $t.id, channel: ($t.channel // "release"), where: ($t.where // null),
       implicit: ($t.implicit // false), tag: (if $tag == "" then null else $tag end),
-      pinned: $p, live: $l, deploys: $d, status: $status,
-      provenance: ([$l.provenance, $p.provenance] | map(strings)
+      pinned: $p[0], live: $l, deploys: $d[0], status: $status,
+      provenance: ([$l.provenance, $p[0].provenance] | map(strings)
         | if index("outside") then "outside" elif index("flow") then "flow" elif index("legacy") then "legacy" else null end),
       drift_since: (if $ds == "" then null else ($ds | tonumber) end),
-      telemetry: $tel, deps: ($t.deps // []), probed_at: $now }'
+      telemetry: $tel[0], deps: ($t.deps // []), probed_at: $now }'
 }
 
 # stage_facts <state-file> <labs-file> -> {stages: {project: {stage, rungs, needs}}}: what each
@@ -841,6 +842,7 @@ link_facts() {
     if [ -n "$slug" ]; then
       if envs="$(timeout "$PROBE_TIMEOUT" gh api graphql -f query="$ENV_QUERY" -F owner="${slug%%/*}" -F name="${slug#*/}" \
           --jq '[.data.repository.deployments.nodes[] | select((.description // "") != "") | .environment] | unique' 2>/dev/null)"; then
+        # bounded: a number, flag or timestamp
         jq -nc --arg k "$key" --arg s "$slug" --argjson e "$envs" '{key: $k, value: {slug: $s, names: $e}}'
       else
         jq -nc --arg k "$key" --arg s "$slug" '{key: $k, value: {slug: $s, names: [], error: "gh api deployments failed"}}'
@@ -864,6 +866,7 @@ link_facts() {
       if [[ "${f##*/}" =~ $DEPLOY_NAMES ]] || grep -Eiq -- "$DEPLOY_MARKERS" <<<"$(workflow_code "$dir" "$ref" "$f")"; then
         deploy=true
       fi
+      # bounded: a number, flag or timestamp
       jq -nc --arg p "$f" --argjson d "$deploy" '{path: $p, deploy: $d}' >>"$tmp/files"
     done < <(git -C "$dir" ls-tree -r --name-only "$ref" -- .github/workflows .forgejo/workflows 2>/dev/null)
     jq -sc --arg k "$key" --arg b "$branch" '{key: $k, value: {branch: $b, files: .}}' "$tmp/files" >>"$tmp/wf"
@@ -903,6 +906,7 @@ link_facts() {
     (.trackers // {}) | to_entries[] | select(.value | type == "object") | select(.key | visible($m))
     | select(.value.lab and (.value.type == "app" or .value.type == "game"))
     | "\(.key)\u001f\(.value.lab)"' "$MAP")
+  # bounded: an epoch second or a count
   out="$(jq -n --argjson since "$(date -d "$RELEASE_NOTES_SINCE" +%s)" \
     --slurpfile e <(cat "$tmp/env" 2>/dev/null) --slurpfile w <(cat "$tmp/wf" 2>/dev/null) --slurpfile v <(cat "$tmp/ver" 2>/dev/null) \
     '{links: {since: $since, environments: ($e | from_entries), workflows: ($w | from_entries), versions: ($v | from_entries)}}')"
@@ -960,6 +964,7 @@ refresh_snapshot() {
   local out="$STATE_DIR/.state.$$"
   # Files, never --argjson: the snapshot passed 128 KB on 2026-11-11, the kernel's cap on one
   # argument (MAX_ARG_STRLEN), and every refresh died with "Argument list too long".
+  # bounded: a number, flag or timestamp
   jq -n --slurpfile rows "$tmp/rows" --slurpfile releases "$tmp/rel" --slurpfile prev "$tmp/prev" --arg only "$only" --argjson now "$(now_epoch)" '
     $rows[0] as $rows | $releases[0] as $releases | $prev[0] as $prev
     | ($only | split(" ") | map(select(. != ""))) as $o
@@ -1020,7 +1025,9 @@ cmd_show() {
     jq --arg p "$proj" 'if $p == "" then . else .rows |= map(select(.project == $p)) end' "$STATE"
     return
   fi
+  # bounded: a number, flag or timestamp
   jq -r --argjson now "$(now_epoch)" '"refreshed \(.generated_at) (\((($now - .generated_epoch) / 60) | floor)m ago)"' "$STATE"
+  # bounded: a fixed table of six states
   jq -r --arg p "$proj" --argjson rank "$RANK" '
     # A blank says why: a pin nothing recorded yet, a live side nothing probes, a read that failed.
     def v(x; none): (x.value // (if x.source == "manual" then "manual" elif x.error == "no release tag" then "not recorded"
@@ -1049,6 +1056,7 @@ cmd_check() {
   done
   [ -f "$STATE" ] || { echo "STALE no snapshot at $STATE"; return 1; }
   local out
+  # bounded: a number, flag or timestamp
   out="$(jq -r --argjson now "$(now_epoch)" --argjson grace "$grace" --argjson max "$max_age" '
     (if ($now - .generated_epoch) > ($max * 60)
      then "STALE snapshot is \((($now - .generated_epoch) / 60) | floor)m old (max \($max)m)" else empty end),

@@ -199,7 +199,7 @@
           {
             "type": "command",
             "command": "bash ~/.claude/hooks/plan-approved.sh",
-            "timeout": 30
+            "timeout": 120
           }
         ]
       },
@@ -210,16 +210,6 @@
             "type": "command",
             "command": "python3 ~/.local/bin/review-findings record --hook",
             "timeout": 30
-          }
-        ]
-      },
-      {
-        "matcher": "",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash ~/.claude/hooks/long-session-handoff.sh",
-            "timeout": 15
           }
         ]
       }

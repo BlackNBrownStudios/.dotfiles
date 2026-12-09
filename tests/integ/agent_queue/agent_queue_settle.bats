@@ -634,11 +634,12 @@ EOF
   [ -n "$(item queued p5)" ]
 }
 
-@test "human-work names the human's items an ask could take off the queue, and no other (ar-5962)" {
+@test "human-work names the human's items an ask or its answer could take off the queue, and no other (ar-5962)" {
   export AGENT_ASK_ROOT="$SANDBOX/asks"; mkdir -p "$AGENT_ASK_ROOT/game"
   # ask <id> <options> <resume> [<question>]
   ask() { printf 'id: %s\nstatus: pending\noptions: %s\nresume: %s\nquestion: %s\n' "$1" "$2" "$3" "${4:-}" > "$AGENT_ASK_ROOT/game/$1.md"; }
   hw() { run "$AQ" human-work "$1"; assert_success; assert_output "$2"; }
+  hwa() { run "$AQ" human-work "$1" --answer "$2"; assert_success; assert_output "$3"; }
   "$AQ" add --project game --slug mine "the human's own add" >/dev/null
   "$AQ" add --project game --from board:game:g2-9 --tags requested --slug asked "row the human asked for" >/dev/null
   "$AQ" add --project game --from shepherd --slug chore "chore" >/dev/null
@@ -667,6 +668,19 @@ EOF
   hw o1 asked
   ask o2 'a|b' '' 'drop asked?'
   hw o2 ''
+  # Given the answer, a named item counts only on a cancel or drop: keep, park or return drops nothing
+  # (2cwwjk, Wx4WhQ waited on the human). A resume's item counts on any answer.
+  hwa o1 keep ''
+  hwa o1 drop asked
+  hwa o1 'cancel it' asked
+  hwa o1 'Keep.' ''
+  # An answer that is no non-cancel option word for word is held: cancel_guard reads a worded one through
+  # answer-names, so "dropping it" or an option's note may cancel (validate-fix-agent-ask-t-70589c-eec25cb4).
+  hwa o1 'dropping it' asked
+  hwa o1 'keep, then drop it' asked
+  hwa o1 'remove the row' asked
+  hwa o1 '' asked
+  hwa r1 keep mine
   run "$AQ" human-work nope
   assert_failure; assert_output --partial "no such ask"
 }
@@ -799,4 +813,75 @@ already"
   assert_success
   run "$AQ" show next --json
   assert_equal "$(jq -r '.hold // ""' <<<"$output")" ''
+}
+
+# ar-8459: 14 of 43 approvals in 7 days asked whether to drop a duplicate or an item another PR already did.
+@test "drop --done-by a merged PR or --dup-of a live twin closes the human's item with no ask; with no evidence it refuses" {
+  export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
+  gh_script "cat \"$SANDBOX/pr-\$3\""
+  echo OPEN > "$SANDBOX/pr-7"; echo MERGED > "$SANDBOX/pr-8"
+  "$AQ" add --project game --from human --slug mine "the human's phase" >/dev/null
+  "$AQ" add --project game --from human --slug mine2 "the human's other phase" >/dev/null
+  "$AQ" add --project game --from shepherd --slug twin "the same work" >/dev/null
+  # The plain cancel stays guarded: the item is the human's.
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel mine --why "done by Org/game#8"
+  assert_failure; assert_output --partial "mine is work the human asked for"
+  # A PR that is open, a twin that is not live, itself, both flags and neither: refused, the item stays.
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine --done-by Org/game#7 --why x
+  assert_failure; assert_output --partial "is OPEN here, not MERGED"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine --dup-of ghost --why x
+  assert_failure; assert_output --partial "ghost is not a live item"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine --dup-of mine --why x
+  assert_failure; assert_output --partial "cannot duplicate itself"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine --dup-of twin --done-by Org/game#8 --why x
+  assert_failure; assert_output --partial "not both"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine
+  assert_failure; assert_output --partial "usage: agent-queue drop"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine --dup-of twin
+  assert_failure; assert_output --partial "drop needs --why"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine --done-by 8 --why x
+  assert_failure; assert_output --partial "takes owner/repo#N"
+  # A twin of another project is no duplicate.
+  "$AQ" add --project app --from human --slug other "another project's item" >/dev/null
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine --dup-of other --why x
+  assert_failure; assert_output --partial "is no duplicate"
+  [ -n "$(item queued mine)" ]
+  # A merged PR closes it: cancelled, cancel_as: done, and the evidence is the recorded reason.
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine --done-by Org/game#8 --why "its P3 did the change"
+  assert_success
+  f="$(ls "$AGENT_QUEUE_DIR"/done/*/*-mine.md)"
+  [ "$(field "$f" status)" = cancelled ]
+  [ "$(field "$f" cancel_as)" = done ]
+  [ "$(field "$f" cancel_why)" = "done by Org/game#8: its P3 did the change" ]
+  [ "$(field "$f" cancelled_by)" = sess-9 ]
+  # A live twin closes the other one as a duplicate.
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine2 --dup-of twin --why "same change"
+  assert_success
+  f="$(ls "$AGENT_QUEUE_DIR"/done/*/*-mine2.md)"
+  [ "$(field "$f" cancel_as)" = duplicate ]
+  [ "$(field "$f" cancel_why)" = "duplicate of twin: same change" ]
+  [ -n "$(item queued twin)" ]
+}
+
+@test "drop-evidence names the live twin and the merged PR an ask's words give, and nothing else" {
+  export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
+  gh_script "cat \"$SANDBOX/pr-\$3\""
+  echo OPEN > "$SANDBOX/pr-7"; echo MERGED > "$SANDBOX/pr-8"
+  "$AQ" add --project game --from human --slug mine-p6 "the human's phase" >/dev/null
+  "$AQ" add --project game --from shepherd --slug twin-p3 "the same work" >/dev/null
+  run "$AQ" drop-evidence mine-p6
+  assert_failure; assert_output ""
+  run "$AQ" drop-evidence mine-p6 --text "Drop mine-p6, a duplicate of twin-p3, which Org/game#7 ships?"
+  assert_success; assert_output "dup-of twin-p3"
+  run "$AQ" drop-evidence mine-p6 --text "Drop mine-p6: Org/game#8 did it, see https://github.com/Org/game/pull/7"
+  assert_success; assert_output "done-by Org/game#8"
+  # A twin of another project, or one that is not live, is no evidence.
+  "$AQ" add --project app --from human --slug app-p1 "another project" >/dev/null
+  run "$AQ" drop-evidence mine-p6 --text "a duplicate of app-p1"
+  assert_failure; assert_output ""
+  "$AQ" cancel twin-p3
+  run "$AQ" drop-evidence mine-p6 --text "a duplicate of twin-p3"
+  assert_failure; assert_output ""
+  run "$AQ" drop-evidence no-such --text "Org/game#8"
+  assert_failure
 }
