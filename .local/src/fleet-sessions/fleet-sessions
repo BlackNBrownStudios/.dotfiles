@@ -368,7 +368,7 @@ CLOSE_JQ='
     | ($close_items + [$probe_items[].s]) as $open_items
     | (($open_items | length) > 0 and ($open_items | length) == ($other | length)) as $only_item
     | (if .bucket == "PARKED" then (.idle_min // 0) else $quiet end) as $quiet
-    | (($ARGS.named.keep_hand_open // "true") == "false" and .bucket == "DONE" and ((.own_asks // 0) == 0)
+    | (($ARGS.named.keep_hand_open // "false") == "false" and .bucket == "DONE" and ((.own_asks // 0) == 0)
         and ((.blockers // []) | any(test("^(open ask |[0-9]+ open ask)")) | not)) as $hand_released
     | if .bucket == "PARKED" and ($unlanded or $held or ((.blockers // []) | any(test("^(open ask |[0-9]+ open ask)")))) then {verdict: "keep", why: "parked: its claude is gone, work is left here"} # step:parked
       elif .activity == "done" then {verdict: "keep", why: "headless run: fleet-dispatch reap closes its replay once its item leaves review"} # step:headless
