@@ -7,7 +7,7 @@ load 'common'
 
 @test "room gone by the start: BLOCKED names the closest account and how far past its pace, from room's own line" {
   game_ready
-  # the away target's and the gate's asks find room; the start's ask, a moment later, finds none
+  # the pace target's and the gate's asks find room; the start's ask, a moment later, finds none
   acct alt:ok:/home/u/.claude-personal
   mv "$NOTES_FIXTURE/acct.json" "$NOTES_FIXTURE/acct.0.json"
   cp "$NOTES_FIXTURE/acct.0.json" "$NOTES_FIXTURE/acct.1.json"
@@ -23,34 +23,23 @@ load 'common'
 # 2026-11-18: a present trickle of 4 board starts an hour beside the spend-elastic pace target held a
 # day of board work from draining while the human was here. A board item now starts under the same
 # gates as any queue item, here or away.
-@test "run while the human is here starts board items while the present pace target has room, and holds them when it has none" {
+@test "run while the human is here starts board items while the pace target has room, and holds them when it has none" {
   game_ready
   row game human 'second row' "- [ ] second row #high $T"
   verdict game human 'second row' dispatch S 1 other
   stub fleet-presence 'echo "here 3 desktop"'
-  export DISPATCH_PER_PASS=3 DISPATCH_TARGET_PRESENT=6 DISPATCH_TARGET_AWAY=50
+  export DISPATCH_PER_PASS=3 ACCT_FLEET_CAP=6
   fleet_state 8
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_output --partial 'at 8 live sessions, the present pace target is 6, starting nothing'
+  assert_output --partial 'at 8 live sessions, the pace target is 6, starting nothing'
   assert_not_called 'wt new'
   fleet_state 0
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_equal "$(grep -c 'wt new' "$NOTES_FIXTURE/calls.log")" 2
   assert_equal "$(outcome)" WORKED
-  refute grep -q 'present start' "$LOG"
-}
-
-@test "run counts unreadable presence as here: the present pace target holds, not the away one" {
-  game_ready
-  export DISPATCH_TARGET_PRESENT=6 DISPATCH_TARGET_AWAY=50
-  fleet_state 8
-  stub fleet-presence 'exit 2'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_output --partial 'the present pace target is 6'
-  assert_not_called 'wt new'
+  refute grep -q 'present start' "$FLEET_DISPATCH_JOURNAL"
 }
 
 @test "run at or over DISPATCH_LOW_WATER, with the cleanup floor off, promotes no plain row, and 0 promotes one only for an empty queue" {
@@ -217,7 +206,7 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --partial 'under-used: started 1, DISPATCH_PER_PASS is the limit while 2 runnable wait'
-  grep -q 'under-used: started 1, DISPATCH_PER_PASS is the limit, 2 runnable left' "$FLEET_DISPATCH_DIR/log.md" || fail "the log records it"
+  grep -q 'under-used: started 1, DISPATCH_PER_PASS is the limit, 2 runnable left' "$FLEET_DISPATCH_JOURNAL" || fail "the log records it"
   assert_equal "$(outcome)" WORKED
 }
 
@@ -233,7 +222,7 @@ load 'common'
   assert_output --partial 'started queue item sp-urg on the sprint floor'
   assert_output --partial 'under-used: started 1, DISPATCH_PER_PASS is the limit while 2 runnable wait'
   refute_output --partial 'under-used: started 1, the '
-  grep -q 'under-used: started 1, DISPATCH_PER_PASS is the limit, 2 runnable left' "$FLEET_DISPATCH_DIR/log.md" || fail "the log records it"
+  grep -q 'under-used: started 1, DISPATCH_PER_PASS is the limit, 2 runnable left' "$FLEET_DISPATCH_JOURNAL" || fail "the log records it"
 }
 
 @test "a pass's own earlier start counts against the load room too" {
@@ -405,12 +394,12 @@ load 'common'
 # a canary is a cleanup-class item (classes.json) and starts in queue order like any other.
 @test "canary: a fleet past its pace target starts no canary; with room it starts in queue order, on no floor" {
   project game beta "$SANDBOX/repos/game"
-  export DISPATCH_TARGET_AWAY=6 DISPATCH_RED_FLOOR=0 DISPATCH_PER_PASS=3
+  export ACCT_FLEET_CAP=6 DISPATCH_RED_FLOOR=0 DISPATCH_PER_PASS=3
   fleet_state 8
   agent-queue add --project game --slug ca1 --priority high --from canary --tags canary "check(canary): a 2026w47" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_output --partial 'at 8 live sessions, the away pace target is 6, starting nothing'
+  assert_output --partial 'at 8 live sessions, the pace target is 6, starting nothing'
   assert_not_called 'wt new'
   [ -n "$(qitem queued ca1)" ] || fail "ca1 left the queue past a full target"
   # Positive control: with room, the same canary starts as a plain queue item.
@@ -424,7 +413,7 @@ load 'common'
 # 2026-11-18: the weekly retro filed 149 canaries at once, and the queue counts every one of them (ar-3029).
 @test "canary top-up: a pass queues the canaries DISPATCH_CANARY_KEEP lacks as dispatch's pull; a met keep, a held dispatch and a dry run ask for none" {
   project game beta "$SANDBOX/repos/game"
-  export DISPATCH_TARGET_AWAY=6 DISPATCH_RED_FLOOR=0 DISPATCH_PER_PASS=3 DISPATCH_CANARY_KEEP=3
+  export ACCT_FLEET_CAP=6 DISPATCH_RED_FLOOR=0 DISPATCH_PER_PASS=3 DISPATCH_CANARY_KEEP=3
   fleet_state 8
   stub fleet-triage "[ \"\$1\" = canary ] || exit 0; echo \"\$*\" >> '$SANDBOX/bench.calls'; echo 'canary: 2 queued for 2026w47'"
   agent-queue add --project game --slug ca1 --priority high --from canary --tags canary "check(canary): a 2026w47" >/dev/null
@@ -455,7 +444,7 @@ load 'common'
 # 2026-12-04: every pass asked for canaries no lane could queue (no source, a spent quota, the week queued), about 20s a pass for nothing (ar-7459).
 @test "canary top-up: a top-up that queued nothing is not asked again in its week for DISPATCH_CANARY_IDLE_MIN; a new week or the time passing asks again" {
   project game beta "$SANDBOX/repos/game"
-  export DISPATCH_TARGET_AWAY=6 DISPATCH_RED_FLOOR=0 DISPATCH_PER_PASS=3 DISPATCH_CANARY_KEEP=3 DISPATCH_CANARY_IDLE_MIN=60
+  export ACCT_FLEET_CAP=6 DISPATCH_RED_FLOOR=0 DISPATCH_PER_PASS=3 DISPATCH_CANARY_KEEP=3 DISPATCH_CANARY_IDLE_MIN=60
   fleet_state 8
   stub fleet-triage "[ \"\$1\" = canary ] || exit 0; echo \"\$*\" >> '$SANDBOX/bench.calls'; echo 'canary: codex/sol not queued, no source'"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
@@ -483,4 +472,61 @@ load 'common'
   stub fleet-triage "[ \"\$1\" = canary ] || exit 0; echo \"\$*\" >> '$SANDBOX/bench.calls'; echo 'canary: the queue is unreadable, so no lane is topped up'; exit 1"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   [ ! -e "$FLEET_DISPATCH_DIR/canary-idle" ] || fail "a failed top-up wrote the idle stamp: $(cat "$FLEET_DISPATCH_DIR/canary-idle")"
+}
+
+# backfill_ready: game (set to backfill) and app each with a row the judge reads as dispatch.
+backfill_ready() {
+  game_ready
+  project app beta "$SANDBOX/repos/app"
+  row app human 'fix app crash' "- [ ] fix app crash #high $T"
+  verdict app human 'fix app crash' dispatch
+  export DISPATCH_BACKFILL_PROJECTS=game
+}
+
+@test "backfill: a #dispatch/backfill project's rows wait while another board has a row that qualifies, and go once none has" {
+  backfill_ready
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
+  assert_success
+  assert_output --partial 'would queue: app (beta) human'
+  refute_output --partial 'would queue: game'
+  assert_output --partial 'backfill: game wait, since other boards have rows that qualify'
+  # app's board done: the pass opens the backfill projects and takes game's row
+  : > "$NOTES_FIXTURE/rows.app.human"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
+  assert_success
+  assert_output --partial 'backfill: no other board has a row that qualifies, so the backfill projects (game) are read'
+  assert_output --partial 'would queue: game (beta) human, fleet, fix crash on load'
+  # negative control: with game on, its row goes beside app's (room for both) with no backfill step
+  row app human 'fix app crash' "- [ ] fix app crash #high $T"
+  DISPATCH_BACKFILL_PROJECTS='' DISPATCH_LOW_WATER=5 run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
+  assert_output --partial 'would queue: game'
+  refute_output --partial 'backfill:'
+}
+
+@test "backfill: a pass a gate stops never opens the backfill projects, nor does the low-water top-up after it" {
+  backfill_ready
+  : > "$NOTES_FIXTURE/rows.app.human"
+  echo '30.00 30.00 30.00 1/1 1' > "$DISPATCH_LOADAVG"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_equal "$(outcome)" NOOP
+  refute_output --partial 'backfill: no other board'
+  [ -z "$(ls "$AGENT_QUEUE_DIR/queued" "$AGENT_QUEUE_DIR/running" 2>/dev/null)" ] || fail "a gated pass queued a backfill row"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
+  refute_output --partial 'backfill: no other board'
+  refute_output --partial 'would queue: game'
+}
+
+@test "backfill: a judge stopped on its budget, with another board's row unjudged, never opens the backfill projects" {
+  game_ready
+  project app beta "$SANDBOX/repos/app"
+  row app human 'fix app crash' "- [ ] fix app crash #high $T"
+  export DISPATCH_BACKFILL_PROJECTS=game
+  stub judge-stub 'exit 75'
+  # A real run: a dry run calls no judge.
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'judge stopped at its budget'
+  assert_output --partial 'backfill: game wait, since the judge stopped on its budget'
+  [ -z "$(ls "$AGENT_QUEUE_DIR/queued" "$AGENT_QUEUE_DIR/running" 2>/dev/null)" ] || fail "a budget stop queued a backfill row"
 }

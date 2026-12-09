@@ -118,21 +118,6 @@ gh_pr_files() {
   git diff --name-status -M "$base...$head" | awk -F'\t' '{ print $NF } $1 ~ /^R/ { print $2 }'
 }
 
-# pr_workflow_lines: the changed lines (+ and -, no file headers) of the PR's .github/workflows files (a file
-# moved in or out included) on
-# GitHub, and "NO-PATCH <file>" for a workflow file GitHub sends no patch for (too big, a rename only); when
-# GitHub cannot render the diff, the same lines from git's base...head diff, as gh_pr_files does.
-pr_workflow_lines() {
-  local out oids base head
-  out=$(gh api "repos/${pr_ref%#*}/pulls/$pr/files" --paginate --jq '.[] | select([.filename, .previous_filename // ""] | any(startswith(".github/workflows/")))
-    | if (.patch // "") == "" then "NO-PATCH \(.filename)" else (.patch | split("\n")[] | select(test("^[+-]"))) end') && { [ -z "$out" ] || printf '%s\n' "$out"; return 0; }
-  case $out in *not_available*) ;; *) printf '%s\n' "$out"; return 1 ;; esac
-  oids=$(gh pr view "$pr" "${R[@]}" --json baseRefOid,headRefOid -q '.baseRefOid + " " + .headRefOid') || return 1
-  read -r base head <<<"$oids"
-  git fetch -q "$remote" "$base" "$head" || return 1
-  git diff -U0 --no-renames "$base...$head" -- .github/workflows | grep -E '^[+-]' | grep -vE '^(\+\+\+|---) ' || true
-}
-
 # pr_statuses SHA: the commit's statuses as one JSON array, every page (CI statuses posted after a
 # verdict would push it off the first one); Forgejo's own list, not so_forgejo_checks, which reads a
 # warning as a pass.
@@ -150,16 +135,20 @@ pr_post_status() {
   fi
 }
 
-# pr_open_naming ITEM: the open PRs of the PR's owner whose body may name ITEM, as gh's JSON (number,
+# pr_open_naming ITEM [OWNER]: the open PRs of the PR's owner whose body may name ITEM, as gh's JSON (number,
 # repository, body, forge: gh or fj), from GitHub's body search and from every open PR of that owner on
 # Forgejo (fj_open_prs) whenever SO_FORGEJO_HOSTS lists a host, on a landing from either forge. Why: the
 # private repo moved to Forgejo, and public #4351 closed ar-7141 while private #103 naming it was open
 # (2026-12-01, ar-646); the mirror case, a Forgejo landing that never searched GitHub, closed ar-7188 on
-# private #106 while public #4357 stayed open (2026-12-01, ar-7279).
+# private #106 while public #4357 stayed open (2026-12-01, ar-7279). OWNER, when given, is searched in place of
+# the PR's own, on Forgejo only (GitHub has no such owner to search): the private repo is the Forgejo user's, not the org the public repo moved to (2026-12-08, ar-8123:
+# the org's search listed no private PR, so the overlay gate refused a head whose private PR was open).
 pr_open_naming() {
-  local gh_hits fj_hits owner=${pr_ref%%/*}
-  gh_hits=$(gh_open_prs "$owner" --match body --limit 100 --json number,repository,body -- "Item: $1") ||
-    { printf '%s' "$gh_hits"; return 1; }
+  local gh_hits fj_hits owner=${2:-${pr_ref%%/*}}
+  if [ -n "${2:-}" ]; then gh_hits='[]'; else
+    gh_hits=$(gh_open_prs "$owner" --match body --limit 100 --json number,repository,body -- "Item: $1") ||
+      { printf '%s' "$gh_hits"; return 1; }
+  fi
   fj_hits=$(fj_open_prs "$owner") || { printf '%s' "$fj_hits"; return 1; }
   jq -s '(.[0] | map(. + {forge: "gh"})) + (.[1] | map(. + {forge: "fj"}))' <<<"$gh_hits$fj_hits" 2>&1
 }
@@ -249,9 +238,23 @@ pr_rollup_read() {
 # pr_runs_workflows: whether this forge runs .github/workflows (GitHub does, Forgejo does not).
 pr_runs_workflows() { [ -z "$fj" ]; }
 
-# pr_checks_watch SECONDS: gh's own watch of the PR's checks, cut off after SECONDS; its output and status come back.
+# pr_checks_watch SECONDS: wait up to SECONDS on the PR's checks, as `gh pr checks --watch --fail-fast` did:
+# the last read's output and status come back, 0 all green, 1 a failed check or a failed read, 124 at
+# SECONDS. GitHub sends no event the CLI can await, so this is the one sampling loop, at one cadence:
+# a plain `gh pr checks` (8 while one is pending) every CHECKS_PENDING_POLL s, which the gh wrapper
+# routes to the App. The wrapper never routes a --watch, so each watcher spent 4 GraphQL calls per
+# 30 s of the human's own budget. The clock is land_waited, so a test moves it without sleeping.
 pr_checks_watch() {
-  timeout "$1" gh pr checks "$pr" "${R[@]}" --watch --fail-fast -i "$CHECKS_WATCH_INTERVAL" 2>&1
+  local t0 left out rc
+  t0=$(land_waited) || return 1
+  while :; do
+    left=$(($1 - $(land_waited) + t0))
+    [ "$left" -gt 0 ] || return 124
+    rc=0
+    out=$(timeout "$left" gh pr checks "$pr" "${R[@]}" 2>&1) || rc=$?
+    [ "$rc" -eq 8 ] || { printf '%s\n' "$out"; return "$rc"; }
+    sleep "$((left < CHECKS_PENDING_POLL ? left : CHECKS_PENDING_POLL))"
+  done
 }
 
 # pr_head_checks SHA: Forgejo's statuses on SHA in gh's check shape, for pr-ci.sh's ci.

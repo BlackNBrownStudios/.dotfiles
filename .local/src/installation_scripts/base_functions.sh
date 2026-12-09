@@ -654,7 +654,7 @@ install_gitleaks_release() {
 }
 
 # Every local Rust tool, not a subset: a node may hold the fleet lease, and the holder runs them all
-# (agent-action for agentctl's fall-through, hub for fleet-state's `hub needs --page`; ar-7433).
+# (agent-action for agentctl's fall-through, hub for hub-needs-page.service's `hub needs --page`; ar-7433).
 build_fleet_tools() {
     build_local_rust_tools
 }
@@ -689,9 +689,9 @@ apply_dotfiles() {
 
     cd ~/.dotfiles
 
-    # Remove existing configs
-    [[ -f ~/.bashrc ]] && rm -f ~/.bashrc
-    [[ -f ~/.zshrc ]] && rm -f ~/.zshrc
+    # Remove existing rc files; a physical ~/.zshenv (rustup-init's line, which the tracked one carries) moves aside
+    rm -f ~/.bashrc ~/.zshrc
+    [[ -f ~/.zshenv && ! -L ~/.zshenv ]] && mv -n ~/.zshenv ~/.zshenv.preinstall.bak
 
     # A tree with no git (the fleet-agent image copies one commit's files, not a clone) has no
     # submodules to check out and no hooks to run; the rest applies as it does to a clone.

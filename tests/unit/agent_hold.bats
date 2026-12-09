@@ -101,6 +101,35 @@ setup() {
   run "$HOLD" aged
   assert_success
   rm "$HOME/.notes/outbox.md"
+  # a row inbox-triage retitled carries the hold only on its was: line, and is still open
+  printf '%s\n' '- [ ] run(demo): plug in the drive #size/s <!-- id:dm-1 -->' \
+    '  was: #from/x chore(demo): plug in the drive? (agent-ask Ab12; when done: agent-hold release human-Ab12) #high' > "$sheet"
+  run "$HOLD" aged
+  assert_success
+  assert_output ''
+  # negative control: the retitled row ticked
+  sed -i 's/- \[ \]/- [x]/' "$sheet"
+  run "$HOLD" aged
+  assert_failure 1
+  # negative controls: a was: line after a blank or whitespace-only line, or an indented note
+  # that is no was: line, is no open row's
+  local gap note='  note: (agent-ask Ab12; when done: agent-hold release human-Ab12)'
+  for gap in '' '  '; do
+    printf '%s\n' '- [ ] other row <!-- id:dm-2 -->' "$gap" '  was: (agent-ask Ab12; when done: agent-hold release human-Ab12)' > "$sheet"
+    run "$HOLD" aged
+    assert_failure 1
+  done
+  printf '%s\n' '- [ ] other row <!-- id:dm-2 -->' "$note" > "$sheet"
+  run "$HOLD" aged
+  assert_failure 1
+  # a bare `- [ ]` is a row; `- [ ]text` is not
+  printf '%s\n' '- [ ]' '  was: (agent-ask Ab12; when done: agent-hold release human-Ab12)' > "$sheet"
+  run "$HOLD" aged
+  assert_success
+  printf '%s\n' '- [ ]x' '  was: (agent-ask Ab12; when done: agent-hold release human-Ab12)' > "$sheet"
+  run "$HOLD" aged
+  assert_failure 1
+  printf '%s\n' '- [x] chore(demo): plug in the drive? (agent-ask Ab12; when done: agent-hold release human-Ab12) <!-- id:dm-1 -->' > "$sheet"
   # negative control: another setter's hold named on an open row still pages
   sed -i 's/- \[x\]/- [ ]/' "$sheet"
   "$HOLD" release human-Ab12
@@ -1155,4 +1184,38 @@ systemctl_calls() { grep '^systemctl ' "$NOTES_FIXTURE/calls.log" 2>/dev/null | 
   "$HOLD" set critical --kind resource --by coordinator "lockdown"
   run "$HOLD" scopes
   assert_output ''
+}
+
+@test "set --ask names the routed ask the hold stands for; release answers it through agent-ask released, and a hold without one answers nothing (ar-8190)" {
+  cat > "$SANDBOX/bin/agent-ask" <<STUB
+#!/usr/bin/env bash
+echo "\$*" >> "$SANDBOX/ask.log"
+[ "\$1" != released ] || [ ! -e "$SANDBOX/ask.fail" ] || { echo "Ab12Cd is answered, not a routed ask waiting on its hold" >&2; exit 1; }
+STUB
+  chmod +x "$SANDBOX/bin/agent-ask"
+  export AGENT_ASK="$SANDBOX/bin/agent-ask"
+  run "$HOLD" set human-Ab12Cd --kind resource --by agent-ask --ask Ab12Cd "the human must: plug in the drive"
+  assert_success
+  grep -qx 'ask: Ab12Cd' "$AGENT_HOLD_DIR/human-Ab12Cd"
+  run "$HOLD" release human-Ab12Cd
+  assert_success
+  assert_line 'released: human-Ab12Cd'
+  assert_line 'answered ask Ab12Cd: done'
+  run grep -c '^released Ab12Cd human-Ab12Cd$' "$SANDBOX/ask.log"
+  assert_output 1
+  # A failed answer leaves the hold released and names the command that answers it by hand.
+  touch "$SANDBOX/ask.fail"
+  "$HOLD" set human-Ab12Cd --kind resource --by agent-ask --ask Ab12Cd "again"
+  run --separate-stderr "$HOLD" release human-Ab12Cd
+  assert_success
+  [ ! -e "$AGENT_HOLD_DIR/human-Ab12Cd" ]
+  [[ "$stderr" == *'ask Ab12Cd was not answered: Ab12Cd is answered'*'agent-ask released Ab12Cd human-Ab12Cd'* ]]
+  # negative control: a hold set without --ask answers no ask on release
+  : > "$SANDBOX/ask.log"
+  "$HOLD" set human-Xy34Zw --kind resource --by agent-ask "the human must: plug in the drive"
+  refute grep -q '^ask:' "$AGENT_HOLD_DIR/human-Xy34Zw"
+  run "$HOLD" release human-Xy34Zw
+  assert_success
+  refute_output --partial 'answered ask'
+  refute grep -q '^released' "$SANDBOX/ask.log"
 }

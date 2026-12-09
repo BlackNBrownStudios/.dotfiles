@@ -156,15 +156,14 @@ worker_wake() {
 # (agent-ask's detach), with --collect: a stop that kills systemd-run before the manager attaches it
 # fails that scope, and the next read pulls again (ar-6516).
 worker_pull_live() {
-  local name=$1 seen=$3 refs dir want ok=1 autopull=${DOTFILES_AUTOPULL:-$HERE/dotfiles-autopull} wrap=()
+  local name=$1 seen=$3 refs dir want ok=1 autopull=${DOTFILES_AUTOPULL:-$HERE/dotfiles-autopull}
   refs=$(jq -r 'select(.action == "done") | .pr // empty | split(" ")[] | select(contains("#"))
     | ascii_downcase' <<<"$2" 2>/dev/null | sort -u)
   [ -z "$refs" ] || [ ! -f "$seen" ] || refs=$(grep -vxF -f "$seen" <<<"$refs")
   [ -n "$refs" ] || return 0
-  [ -z "${INVOCATION_ID:-}" ] || wrap=(systemd-run --user --scope --quiet --collect)
   for dir in "$PUB" "$PRIV"; do
     want=$(origin_repo "$dir") && cut -d'#' -f1 <<<"$refs" | grep -qxF "${want,,}" || continue
-    "${wrap[@]}" "$autopull" --now "$dir" --bg </dev/null >/dev/null 2>&1 ||
+    no_inherit "$autopull" --now "$dir" --bg </dev/null >/dev/null 2>&1 ||
       { ok=''; say "record: $name: dotfiles-autopull --now $dir failed to start; the next read tries again"; }
   done
   [ -z "$ok" ] || { printf '%s\n' "$refs" >> "$seen" && tail -n 500 "$seen" > "$seen.tmp" && mv "$seen.tmp" "$seen"; }
@@ -265,7 +264,7 @@ restore_world() {
     item=$(agent-queue mine --sid "$id" --newest 2>/dev/null) || item=''
     it=''; [ -z "$item" ] || it=$(agent-queue show "$item" --json 2>/dev/null) || it=''
     mode=$(resume_mode "$id" "$(jq -r '.mode // empty' <<<"$it" 2>/dev/null)")
-    prompt='' said='' START_PANE=''
+    it=$(newest_owner "$id" <<<"$it"); [ -n "$it" ] || item=''; prompt='' said='' START_PANE=''
     if [ "$(jq -r '[.state, .agent // "claude"] | join(" ")' <<<"$it" 2>/dev/null)" = 'running claude' ]; then
       prompt=${RESTORE_PROMPT//\%s/$item}; said=', prompted to carry on'
     fi
@@ -304,6 +303,14 @@ restore_world() {
     [ "$(sha256sum < "$f")" = "$walked" ] || { echo "$srv: its record grew during the restore; rerun fleet-dispatch restore"; exit 1; }
     mv -f "$f" "${f%.lost.json}.restored.json"
   ) 7>"$PANES/.lock"
+}
+
+# newest_owner <claude id> < item json -> the item json back when <claude id> is the item's newest Claude,
+# else nothing. An item dispatch restarted after a server death has a later Claude, so its earlier
+# conversation on the lost record is not its own: restore reopens that one in the item's mode but
+# unprompted, so it does not carry on beside the item's session (restoring's rule in settle.sh).
+newest_owner() {
+  jq -c --arg id "$1" 'select(((.sessions // "") | split(" ") | map(select(. != "")) | last) == $id)' 2>/dev/null
 }
 
 # cmd_restore [--here] -- the one verb after a lost server or a reboot: this machine's lost servers,

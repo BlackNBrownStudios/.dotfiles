@@ -43,6 +43,7 @@
 .local/src/hub-core    .config/areas/groups
 .local/src/fleet       .local/src/agent-queue/
 .local/src/fleet       .local/src/claude-acct/
+.local/src/fleet       .local/src/agent-ask/
 .local/src/fleet       .local/src/fleet-bench/
 .local/src/project-map .config/shared-hooks/project-name.sh
 .local/src/project-map tests/fixtures/project-names.json

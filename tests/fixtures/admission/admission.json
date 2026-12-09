@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "Every intake exemption, one row each. Code reads a row by id (admission_exempt in .local/src/agent-queue/lib/admission-table.sh, admission::exempt in notes-cli); a row that is absent or active:false is no exemption. Rules: tests/unit/agent_queue/admission_table.bats.",
+  "note": "Every intake exemption, one row each. Code reads a row by id (admission::exempt in the fleet crate's src/queue/admission.rs and in notes-cli); a row that is absent or active:false is no exemption. Rules: tests/unit/agent_queue/admission_table.bats.",
   "exemptions": [
     {
       "id": "aq-pull-running",
@@ -106,9 +106,9 @@
       "id": "notes-gate-why",
       "layer": "notes-cli",
       "who": "a session filing its own row while inbox-triage is off, or inbox-triage",
-      "trigger": "a #why/<slug> whose priority-reasons.tsv level is urgent or high (not requested, not quick-fault), or sot",
+      "trigger": "a #why/<slug> whose priority-reasons.tsv level is urgent or high (not requested, not quick-fault)",
       "skips": "gate",
-      "reason": "an evidenced fault or source-of-truth work (the human's scope, delightful-leaf P4)",
+      "reason": "critical work only: an evidenced fault at urgent or high (the human, 2026-12-08)",
       "owner": "human",
       "active": true
     },
@@ -229,16 +229,6 @@
       "trigger": "--dup: the row joins an open one",
       "skips": "cap-count",
       "reason": "it files no new row",
-      "owner": "human",
-      "active": true
-    },
-    {
-      "id": "notes-inbox-bypass",
-      "layer": "notes-cli",
-      "who": "fleet-bench's own shell (the runner fleet-triage files watch reds as)",
-      "trigger": "--key 'check(watch): <w>' with <w> in ingest_bypass (config.toml)",
-      "skips": "inbox, cap",
-      "reason": "the red that says ingest itself is broken cannot wait in the ingest it reports",
       "owner": "human",
       "active": true
     }

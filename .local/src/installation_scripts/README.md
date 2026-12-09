@@ -13,17 +13,17 @@ Linux / macOS / WSL - installs git if missing, clones to `~/.dotfiles`, picks th
 
 ```bash
 # Via gh (works through corporate proxies that block raw.githubusercontent.com)
-gh api repos/Kblack0610/.dotfiles/contents/.local/src/installation_scripts/bootstrap.sh \
+gh api repos/kblack0610-lab/.dotfiles/contents/.local/src/installation_scripts/bootstrap.sh \
   --jq '.content' | base64 -d | bash
 
 # Via curl (simpler, no gh auth needed)
-curl -fsSL https://raw.githubusercontent.com/Kblack0610/.dotfiles/main/.local/src/installation_scripts/bootstrap.sh | bash
+curl -fsSL https://raw.githubusercontent.com/kblack0610-lab/.dotfiles/main/.local/src/installation_scripts/bootstrap.sh | bash
 ```
 
 Windows VDI / Win11 - run from PowerShell:
 
 ```pwsh
-irm https://raw.githubusercontent.com/Kblack0610/.dotfiles/main/.local/src/installation_scripts/windows/bootstrap.ps1 | iex
+irm https://raw.githubusercontent.com/kblack0610-lab/.dotfiles/main/.local/src/installation_scripts/windows/bootstrap.ps1 | iex
 ```
 
 ### Private state (your own machines)
@@ -331,7 +331,7 @@ PROFILE_ENABLE_SSH=true
 **`tests/rust.sh` or the pre-push rust step fails with `rustup: command not found` or a toolchain other than `tests/rust-toolchain`?**
 - A distro rust (`pacman -Q rust`, `dpkg -s rustc`) is first on PATH and rustup is missing or not on PATH; a cargo with no rustup cannot honor the pin.
 - Check: `command -v rustup` should print `~/.cargo/bin/rustup`, and `rustup which rustc` inside the checkout should name the pinned toolchain.
-- Fix: run `install_rust` (it installs rustup when `rustup` is not on PATH); a login shell that skips `.zshrc` gets `~/.cargo/bin` from `.zprofile`. Removing the distro package is optional.
+- Fix: run `install_rust` (it installs rustup when `rustup` is not on PATH); every zsh, an `ssh <node> <command>` one included, gets `~/.cargo/bin` and `~/.local/bin` from `.zshenv`. Removing the distro package is optional.
 
 **Want to go back to SDDM?**
 - Switch to a non-autologin profile: `profile-switch secure`

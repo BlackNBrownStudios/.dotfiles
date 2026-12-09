@@ -121,6 +121,21 @@ fail_before() { env -u BATS_TEST_FILENAME -u BATS_TEST_DIRNAME -u BATS_TEST_NAME
   assert_output --partial '"an old case that fails on base": fails on base for the bug'
 }
 
+@test "a comment changed outside every case counts no case, a bats directive counts each (ar-7879)" {
+  printf '# shard-seconds: 5\n' | cat - "$FIX/tests/unit/old.bats" >"$BATS_TEST_TMPDIR/old" && mv "$BATS_TEST_TMPDIR/old" "$FIX/tests/unit/old.bats"
+  commit "a declaration only"
+  run fail_before
+  assert_success
+  assert_output --partial 'fail-before: tests/unit/old.bats: no new or changed case'
+  refute_output --partial 'an old case that fails on base'
+  # The negative control: a bats directive changes which cases run, so it counts like a setup.
+  printf '# bats file_tags=slow\n' | cat - "$FIX/tests/unit/old.bats" >"$BATS_TEST_TMPDIR/old" && mv "$BATS_TEST_TMPDIR/old" "$FIX/tests/unit/old.bats"
+  commit "a directive"
+  run fail_before
+  assert_success
+  assert_output --partial '"an old case that fails on base": fails on base for the bug'
+}
+
 @test "a one-line case counts, and a failure that only quotes a structural phrase is the bug" {
   printf '#!/bin/sh\necho $(($1 + $2))\n' >"$FIX/bin/sum.sh"
   printf '@test "sum adds, on one line" { run "$BATS_TEST_DIRNAME/../../bin/sum.sh" 1 2; [ "$output" = 3 ]; }\n' >"$FIX/tests/unit/one.bats"
@@ -174,7 +189,52 @@ print([s for s in steps if s.get("id") == "jobs"][0]["run"])' "$SRC/../.github/w
   : >"$BATS_TEST_TMPDIR/out"
   (cd "$w" && PATH="$BATS_TEST_TMPDIR/bin:$PATH" GITHUB_EVENT_NAME=$1 STUB_TITLE=$2 STUB_FILES=$3 STUB_CRATES=$4 STUB_NOTES=${5-unit/n.bats} \
     GITHUB_OUTPUT="$BATS_TEST_TMPDIR/out" GITHUB_STEP_SUMMARY=/dev/null RUNNER_TEMP=$BATS_TEST_TMPDIR bash -e jobs.sh >/dev/null)
-  grep -E '^(rust|notes|fail-before|idle)=' "$BATS_TEST_TMPDIR/out"
+  grep -E "${JOBS_OUT:-^(rust|notes|fail-before|idle)=}" "$BATS_TEST_TMPDIR/out"
+}
+
+@test "a case that skips without NOTES_BIN is checked against the notes it names" {
+  unset NOTES_BIN
+  # The stub stands for the built notes: it holds the bug (prints old), as the base does.
+  printf '#!/bin/sh\necho old\n' >"$FIX/bin/notes"
+  chmod +x "$FIX/bin/notes"
+  printf '@test "notes says new" {\n  [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"\n  run "$NOTES_BIN"\n  [ "$output" = new ]\n}\n' >"$FIX/tests/unit/notes_case.bats"
+  commit fix
+  run fail_before
+  assert_failure 1
+  assert_output --partial '"notes says new": skipped on base'
+  NOTES_BIN="$FIX/bin/notes" run fail_before
+  assert_success
+  assert_output --partial '"notes says new": fails on base for the bug'
+}
+
+@test "the weights job flags a fix whose changed test file reads NOTES_BIN, so fail-before builds notes" {
+  local w=$BATS_TEST_TMPDIR/w
+  mkdir -p "$w/tests/integ/h"
+  # n.bats has the guard itself, h/via.bats loads a helper that has it (as inbox_triage's and agent_land's do),
+  # p.bats only quotes the guard, as ci_gate.bats and this file do.
+  printf 'setup() {\n  [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"\n}\n' >"$w/tests/integ/n.bats"
+  printf 'load '"'"'common'"'"'\n' >"$w/tests/integ/h/via.bats"
+  # rel.bats loads the same helper double-quoted, by a path under its directory.
+  printf 'load "h/common"\n' >"$w/tests/integ/rel.bats"
+  printf 'setup() {\n  [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"\n}\n' >"$w/tests/integ/h/common.bash"
+  printf 'printf %%s '"'"'[ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN x"'"'"'\n' >"$w/tests/integ/p.bats"
+  export JOBS_OUT='^fail-before'
+  run jobs_step pull_request 'fix: a' tests/integ/n.bats .local/src/hub-core
+  assert_output "$(printf '%s\n' fail-before=true fail-before-notes=true)"
+  run jobs_step pull_request 'fix: a' tests/integ/h/via.bats .local/src/hub-core
+  assert_output "$(printf '%s\n' fail-before=true fail-before-notes=true)"
+  run jobs_step pull_request 'fix: a' tests/integ/rel.bats .local/src/hub-core
+  assert_output "$(printf '%s\n' fail-before=true fail-before-notes=true)"
+  # The flag is for any changed file that reads it, among others too.
+  run jobs_step pull_request 'fix: a' "$(printf 'tests/integ/p.bats\ntests/integ/n.bats')" .local/src/hub-core
+  assert_output "$(printf '%s\n' fail-before=true fail-before-notes=true)"
+  # Negative controls: a file that only quotes the guard, a file the checkout lacks, a title that is not a fix.
+  run jobs_step pull_request 'fix: a' tests/integ/p.bats .local/src/hub-core
+  assert_output "$(printf '%s\n' fail-before=true fail-before-notes=)"
+  run jobs_step pull_request 'fix: a' tests/integ/gone.bats .local/src/hub-core
+  assert_output "$(printf '%s\n' fail-before=true fail-before-notes=)"
+  run jobs_step pull_request 'feat: a' tests/integ/n.bats .local/src/hub-core
+  assert_output "$(printf '%s\n' fail-before= fail-before-notes=)"
 }
 
 @test "the weights job runs fail-before for a fix pull request that changes a test, and rust for picked crates" {

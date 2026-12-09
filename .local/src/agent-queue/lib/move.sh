@@ -29,7 +29,7 @@ cmd_claim() {
   # A session that claims a queued item for itself works it, so it runs, recorded as add --running
   # records a hand start: a queued item is dispatch's to start, and it started a second session on one
   # (diversity-p4, trader #132 and #133, 2026-11-11, ar-1693). A --sid claim is a starter's record.
-  [ -n "$own" ] && [ "$(state_of "$f")" = queued ] || return 0
+  [ -n "$own" ] && claim_starts "$f" || return 0
   area_held "$(fm_get "$f" project)" "$(fm_get "$f" area)" "$slug"
   local AQ_LOCKED=1
   cmd_move "$slug" running || return
@@ -39,14 +39,27 @@ cmd_claim() {
   f="$(find_item "$slug")"
   [ -z "$session" ] || fm_set "$f" session "$session"
   [ -z "$window" ] || fm_set "$f" window "$window"
-  [ -z "$session" ] || set_hand_host "$f" "$session"
+  set_hand_host "$f"
   unlock
   [ -z "${AQ_MARK-}" ] || mark_row "$f" "$AQ_MARK"
 }
 
-# set_hand_host <file> <session> -- host: goes with session:, so a stale one from an earlier run never pairs with this machine's session.
+# claim_starts <file> -- exit 0 when the caller's own claim starts this queued item. An own claim of a running item
+# with no tmux session (a resume in a hub window or main checkout, maybe on another machine) re-points host: to this
+# machine instead, as the newest session is the one working it: reap judges such an item by its host's Claude
+# (host_item_gone), so a host: left on the first machine would settle the item once that machine's Claude ended
+# (ar-4935 P3 review). A running item with a tmux session keeps its host:, which names where that session lives.
+claim_starts() {
+  case "$(state_of "$1")" in
+    queued) return 0 ;;
+    running) [ -n "$(fm_get "$1" session)" ] || set_hand_host "$1" ;;
+  esac
+  return 1
+}
+
+# set_hand_host <file> -- host: is rewritten with each own claim, so a stale one from an earlier run never pairs with this machine's run.
 set_hand_host() {
-  local host; host="$(hand_host "$2")"
+  local host; host="$(hand_host)"
   if [ -n "$host" ]; then fm_set "$1" host "$host"; else header_del "$1" host; fi
 }
 
@@ -136,11 +149,11 @@ cmd_move() {
         fm_set "$f" requeued "$(now_utc)"
         [ -n "$(fm_get "$f" first_started)" ] || fm_set "$f" first_started "$st"
       fi
-      header_del "$f" session window started waiting review origin lane_run host desk_start share_door ;;
+      header_del "$f" session window started waiting review origin lane_run host desk_start share_door pos ;;
     running) [ -n "$(fm_get "$f" started)" ] || fm_set "$f" started "$(now_utc)"
       phases_resolve "$f" keep-after
-      # A new run has not ended yet: the last run's reason goes.
-      header_del "$f" end_reason
+      # A new run has not ended yet: the last run's reason goes, and a place (ar-8246) ends with the start.
+      header_del "$f" end_reason pos
       # A hold: tag gates one start: once running, the item's own session may claim that resource,
       # and a tag left on would hold the item behind its own claim if it is ever requeued.
       tags="$(fm_get "$f" tags)"
@@ -171,7 +184,6 @@ cmd_move() {
   if [ -z "${AQ_LOCKED-}" ]; then unlock; cur="$(find_item "$slug" any)" && dest="$cur"; fi
   echo "$slug: $from -> $to"
   lane_outcome "$run" "$from" "$to" "$status" "$end" "$cause" "$(fm_get "$dest" note)" "$(fm_get "$dest" from)"
-  [ "$to" != done ] || [ -n "${AQ_LOCKED-}" ] || front_sync "$slug"
   # The row's section follows the item: Now while it runs or waits on someone, Next up once back in
   # the queue. waiting and review keep the mark: the item started.
   case "$to" in running) mark=run ;; queued) mark=start ;; esac

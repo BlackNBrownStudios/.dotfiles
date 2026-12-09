@@ -23,13 +23,13 @@ load 'common'
   # when it did not (2026-11-21, ar-4357); it passes --queue-only, so pull-after starts none.
   AGENT_QUEUE_START=0 "$AQ" add --project level --running --slug z1 "parent" >/dev/null
   AGENT_QUEUE_START=0 "$AQ" move z1 done --status ok >/dev/null
-  assert_called 'fleet-dispatch pull-after --queue-only lv-9'
+  assert_called 'fleet-dispatch pull-after --queue-only lv-11'   # ph1 lv-9, f1 lv-10: the stub mints a new id a row
   : > "$NOTES_FIXTURE/calls.log"
   # A pull that fails leaves the rows to the next pass, and the close stands.
   "$AQ" add --project level --running --slug x1 "parent" >/dev/null
   FD_EXIT=1 run "$AQ" move x1 done --status ok
   assert_success
-  assert_output --partial 'the rows after lv-9 were not pulled now, so the next dispatch pass promotes them'
+  assert_output --partial 'the rows after lv-12 were not pulled now, so the next dispatch pass promotes them'
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-x1.md)" status)" = ok ]
 }
 
@@ -84,6 +84,58 @@ load 'common'
   grep -qF "Phases 4 and 5 of the plan $SANDBOX/my-plan.md: Fourth thing; Fifth thing. Read the plan whole, then do ONLY these phases, on one branch" "$NOTES_FIXTURE/calls.log"
   assert_called '--detail=item: my-plan-p4'
   ! grep -qs "fleet-dispatch" "$NOTES_FIXTURE/calls.log"
+}
+
+@test "add --plan --keep: the kept phase is written running and never started, the rest queue behind it, and a second add or an item carrying a phase files it once (ar-8289)" {
+  story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
+  plan_fixture
+  run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --keep 3
+  assert_failure
+  assert_output --partial "--keep 3: it is not the first open phase"
+  run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --keep 4
+  assert_failure
+  assert_output --partial "--keep 4: it is not the first open phase"
+  [ "$(ls "$AGENT_QUEUE_DIR/queued" "$AGENT_QUEUE_DIR/running" 2>/dev/null | grep -c md)" -eq 0 ]
+  run "$AQ" add --project level --keep 2 "one task"
+  assert_failure
+  assert_output --partial "--keep goes with --plan"
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --keep 2
+  assert_success
+  f="$(item running my-plan-p2)"
+  [ "$(field "$f" plan)" = "$SANDBOX/my-plan.md" ]
+  [ "$(field "$f" phases)" = 2 ]
+  # Later phases wait on the kept phase's item; none is a second item for phase 2.
+  assert_equal "$("$AQ" show my-plan-p4 --json | jq -r .hold)" "after my-plan-p2"
+  [ "$(ls "$AGENT_QUEUE_DIR"/*/*my-plan-p2.md | wc -l)" -eq 1 ]
+  ! grep -qs "fleet-dispatch" "$NOTES_FIXTURE/calls.log"
+  # Approved again: the chain is whole, nothing is filed twice.
+  run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --keep 2
+  assert_failure
+  assert_output --partial "already queued or filed"
+  [ "$(ls "$AGENT_QUEUE_DIR"/*/*my-plan-p2.md | wc -l)" -eq 1 ]
+}
+
+@test "add --plan --keep takes a joined first group by either number (ar-8289)" {
+  story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
+  printf '# J\n\nepic: lv-1\n\n## Phases\n\n- [ ] P1 first\n- [ ] P2 second (with 1)\n- [ ] P3 third\n' > "$SANDBOX/j.md"
+  run "$AQ" add --plan "$SANDBOX/j.md" --project level --keep 1
+  assert_success
+  [ "$(field "$(item running j-p1)" phases)" = "1 2" ]
+  assert_equal "$("$AQ" show j-p3 --json | jq -r .hold)" "after j-p1"
+}
+
+@test "add --plan leaves out a phase an active item of the plan already carries under another slug (ar-8289)" {
+  story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
+  plan_fixture
+  "$AQ" add --running --project level --slug mine "Phase 2 of the plan $SANDBOX/my-plan.md: Second thing." >/dev/null
+  "$AQ" set mine "plan=$SANDBOX/my-plan.md" phases=2 >/dev/null
+  AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level
+  assert_success
+  assert_output --partial "kept mine, which holds phase 2 of"
+  [ ! -e "$AGENT_QUEUE_DIR/queued"/*-my-plan-p2.md ]
+  assert_equal "$("$AQ" show my-plan-p4 --json | jq -r .hold)" "after mine"
+  [ "$(field "$(item queued my-plan-p6)" after)" = my-plan-p4 ]
 }
 
 @test "add --plan: an epic: new proposal holds the chain in triage, refuses it dropped or unproposed, and is written into the plan once filed" {
@@ -184,7 +236,8 @@ EOF
 }
 
 @test "add --plan: a phase that takes a row is ranked by it, the higher of the plan's priority and the row's" {
-  story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
+  # the rows P3 and P4 file are minted past the board's, as notes does: one live item a row (story_owner)
+  story_notes; echo 5 > "$NOTES_FIXTURE/story.seq"
   jq -n '{rows: [{project: "level", id: "lv-1", state: "open", priority: "urgent"},
                  {project: "level", id: "lv-2", state: "open", priority: "low"},
                  {project: "level", id: "lv-3", state: "done", priority: "urgent"}]}' > "$NOTES_FIXTURE/board.json"
@@ -425,33 +478,45 @@ EOF
   [ "$(ls "$AGENT_QUEUE_DIR/queued" | wc -l)" -eq 1 ]
 }
 
-@test "add --plan refuses a plan another active item names; the calling session's own item does not count" {
+@test "add --plan keeps each open phase a live item holds, under any slug, and queues the rest after it; an item on no open phase refuses nothing (ar-8003)" {
   plan_fixture
+  # mine names ticked phase 1, so it holds no open phase and is not in the way
   "$AQ" add --project game --slug mine --running "phase 1 of $SANDBOX/my-plan.md" >/dev/null
+  # queued by hand from the plan's copy in another directory: the file name matches, so by-hand holds phase 2
+  "$AQ" add --project game --slug by-hand "Phase 2 of /home/x/.agent/plans/game/my-plan.md" >/dev/null
   AGENT_QUEUE_ITEM=mine run "$AQ" add --plan "$SANDBOX/my-plan.md" --project game --dry-run
   assert_success
-  # queued by hand from the plan's copy in another directory: the file name matches
-  "$AQ" add --project game --slug by-hand "Phase 2 of /home/x/.agent/plans/game/my-plan.md" >/dev/null
-  AGENT_QUEUE_ITEM=mine run "$AQ" add --plan "$SANDBOX/my-plan.md" --project game --priority high
-  assert_failure
-  assert_output --partial "already queued or filed: by-hand (nothing was added)"
+  assert_output --partial "kept by-hand, which holds phase 2 of"
+  refute_output --partial "would queue my-plan-p2"
+  assert_line --partial "would queue my-plan-p4	phases 4 5	after by-hand"
+  # A phase promoted from its board row runs under the row's id, its add_plan brief on line 3 under the row
+  # title (ar-8087): it holds phases 4 and 5, so only phase 6 is queued, after it.
+  "$AQ" add --project game --slug gm-77 "$(printf 'feat(x): fourth thing (P4)\nwas: #agent P4\nPhases 4 and 5 of the plan %s: Fourth thing.' "/home/x/.agent/plans/game/my-plan.md")" >/dev/null
+  run "$AQ" add --plan "$SANDBOX/my-plan.md" --project game
+  assert_success
+  assert_output --partial "kept gm-77, which holds phases 4 and 5 of"
+  [ -z "$(ls "$AGENT_QUEUE_DIR"/queued | grep -E -- "-my-plan-p[24]\.md$")" ]
+  assert_equal "$("$AQ" show my-plan-p6 --json | jq -r .hold)" "after gm-77"
+  # Run again: every open phase is held now, so nothing is added.
   run "$AQ" add --plan "$SANDBOX/my-plan.md" --project game --dry-run
   assert_failure
-  assert_output --regexp "already queued or filed: (mine by-hand|by-hand mine) "
-  [ -z "$(ls "$AGENT_QUEUE_DIR/queued" | grep my-plan)" ]
+  assert_output --regexp "already queued or filed: by-hand gm-77 my-plan-p6 "
 }
 
-@test "add --plan: a canary replaying a phase's task owns no phase of the plan, and an item by hand still does" {
+@test "add --plan: a canary replaying a phase's task holds no phase of the plan, and an item by hand still does" {
   plan_fixture
-  "$AQ" add --project game --slug canary-replay --from canary "Plan my-plan P1 ($SANDBOX/my-plan.md): Phase 1 of $SANDBOX/my-plan.md" >/dev/null
+  "$AQ" add --project game --slug canary-replay --from canary "Plan my-plan P2 ($SANDBOX/my-plan.md): Phase 2 of $SANDBOX/my-plan.md" >/dev/null
   run "$AQ" add --plan "$SANDBOX/my-plan.md" --project game --dry-run
   assert_success
-  refute_output --partial "already queued or filed"
-  # negative control: the same task queued by hand is an item of the plan
-  "$AQ" add --project game --slug by-hand "Phase 1 of $SANDBOX/my-plan.md" >/dev/null
+  assert_line --partial "would queue my-plan-p2	phases 2	after -"
+  refute_output --partial "kept canary-replay"
+  # negative control: the same task queued by hand holds phase 2 (a brief's path is read up to the first space, so the plan's copy
+  # in another directory, as a promoted row or a hand add carries it, not the spaced sandbox)
+  "$AQ" add --project game --slug by-hand "Phase 2 of /home/x/.agent/plans/game/my-plan.md" >/dev/null
   run "$AQ" add --plan "$SANDBOX/my-plan.md" --project game --dry-run
-  assert_failure
-  assert_output --partial "already queued or filed: by-hand"
+  assert_success
+  assert_output --partial "kept by-hand, which holds phase 2"
+  refute_output --partial "would queue my-plan-p2"
   # holds_plan (fleet-sessions) reads the same: a canary's replay holds no phase, a hand item and a plan: field do
   source "$BATS_TEST_DIRNAME/../../../.local/lib/plan-phases.sh"
   assert_equal "$(jq -nc "$PLAN_ITEMS_JQ"' [{from:"canary",task:"Phase 1 of /a/my-plan.md"}, {from:"session",task:"Phase 1 of /a/my-plan.md"}, {from:"canary",plan:"/a/my-plan.md"}] | map(holds_plan("/b/my-plan.md"))')" '[false,true,true]'
@@ -483,6 +548,44 @@ EOF
   assert_equal "$("$AQ" show pp-p3 --json | jq -r .hold)" "after pp-p2"
   assert_equal "$("$AQ" show pp-p4 --json | jq -r .hold)" "after pp-p3"
   [ "$(ls "$AGENT_QUEUE_DIR/queued" | wc -l)" -eq 4 ]
+}
+
+# A phase session splits its phase: it writes the new line under its own and queues it with --phase in the
+# same command, never through the outbox (planning.md, Found work:; ar-8003 lost hours twice to that wait).
+@test "add --plan --phase: a phase a running session splits off is queued at once, after that session's item, and its own plan is left as it is (ar-8003)" {
+  story_notes
+  P="$SANDBOX/split.md"
+  printf '# S\n\n## Phases\n\n- [x] P1 one (#1)\n- [ ] P2 two\n- [ ] P3 three\n' > "$P"
+  "$AQ" add --running --project level --slug split-p2 "Phase 2 of the plan $P: two." >/dev/null
+  "$AQ" set split-p2 "plan=$P" phases=2 >/dev/null
+  "$AQ" add --project level --slug split-p3 --after split-p2 "Phase 3 of the plan $P: three." >/dev/null
+  "$AQ" set split-p3 "plan=$P" phases=3 >/dev/null
+  own="$HOME/.claude/plans/split-p2.md"
+  mkdir -p "${own%/*}"
+  printf '# my part of %s\n\n## Phases\n\n- [ ] build P2\n' "$P" > "$own"
+  # The session splits P2: P4 and P5 go under its line, P3 still waits at the end.
+  printf '# S\n\n## Phases\n\n- [x] P1 one (#1)\n- [ ] P2 two\n- [ ] P4 the half P2 leaves\n- [ ] P5 after P4\n- [ ] P3 three\n' > "$P"
+  run "$AQ" add --project level --phase P4 "a task"
+  assert_failure; assert_output --partial "--phase goes with --plan"
+  AGENT_QUEUE_ITEM=split-p2 run "$AQ" add --plan "$P" --project level --phase P9
+  assert_failure; assert_output --partial "has no open phase 9"
+  AGENT_QUEUE_ITEM=split-p2 run "$AQ" add --plan "$P" --project level --phase P3
+  assert_failure; assert_output --partial "named by --phase are already queued or filed: split-p2 split-p3"
+  # P5 alone would wait on split-p4, which no item holds and --phase does not name: refused, nothing written.
+  AGENT_QUEUE_ITEM=split-p2 run "$AQ" add --plan "$P" --project level --phase P5
+  assert_failure; assert_output --partial "waits on split-p4, the item of an open phase no item holds"
+  [ -z "$(ls "$AGENT_QUEUE_DIR"/queued | grep -- "-split-p5\.md$")" ]
+  AGENT_QUEUE_ITEM=split-p2 run "$AQ" add --plan "$P" --project level --phase P4,P5
+  assert_success
+  assert_output --partial "kept split-p2, this session's own item"
+  assert_output --partial "kept split-p3, queued by an earlier add of"
+  assert_equal "$("$AQ" show split-p4 --json | jq -r '"\(.state)|\(.hold)"')" "queued|after split-p2"
+  assert_equal "$("$AQ" show split-p5 --json | jq -r '"\(.state)|\(.hold)"')" "queued|after split-p4"
+  assert_equal "$(field "$(item queued split-p5)" phases)" 5
+  # The session still works P2, so its own plan is not turned into a pointer.
+  [ ! -e "$own.queued" ]
+  run grep -c '^- \[ \] build P2$' "$own"
+  assert_output 1
 }
 
 @test "add --plan --dry-run starts nothing, even when some of its phases are already queued; the same add without it starts them (ar-7328)" {
@@ -641,6 +744,52 @@ EOF
   assert_output --partial "after base closed failed, dead"
 }
 
+@test "a check phase after a live item with an open PR is not stacked: it holds until that item closes ok; a build phase still stacks (ar-8044)" {
+  stack_gh
+  printf '# P\n' > "$SANDBOX/p.md"
+  printf '%s\t%s\t%s\t%s\t1\n' 'check(game): measure live' check game 'measure live' >> "$NOTES_FIXTURE/row.parse"
+  "$AQ" add --project game --slug base --running "a"
+  "$AQ" set base open_pr=Org/game#7
+  legacy chk "after: base" --project game --title "check(game): measure live" "Phase 3 of the plan $SANDBOX/p.md: measure live"
+  legacy second "after: base" --project game "Phase 2 of the plan $SANDBOX/p.md: b"
+  [ "$(field "$(ls "$AGENT_QUEUE_DIR"/queued/*-chk.md)" type)" = check ]
+  # A check measures what is live, so base's open PR is no base for it: it waits, and the row reads waits.
+  run bash -c "'$AQ' list --json | jq -r 'select(.slug == \"chk\") | \"\\(.hold) \\(.stacked_on // \"none\")\"'"
+  assert_output "after base none"
+  # NEGATIVE CONTROL: the build phase after the same item stacks on its open PR (ar-3852).
+  run bash -c "'$AQ' list --json | jq -r 'select(.slug == \"second\") | \"[\\(.hold // \"\")] \\(.stacked_on)\"'"
+  assert_output "[] base=Org/game#7"
+  # A --running check phase after it is refused, as a held one; the build phase's --running add is not.
+  run "$AQ" add --project game --slug chk2 --running --after base --title "check(game): measure live" "Phase 3 of the plan $SANDBOX/p.md: measure live"
+  assert_failure
+  assert_output --partial "chk2 waits on after base"
+  run "$AQ" add --project game --slug b2 --running --after base "Phase 2 of the plan $SANDBOX/p.md: b"
+  assert_success
+  # The landing releases the check.
+  "$AQ" move base done --status ok
+  run bash -c "'$AQ' list --json | jq -r 'select(.slug == \"chk\") | \"[\\(.hold // \"\")] \\(.stacked_on // \"none\")\"'"
+  assert_output "[] none"
+}
+
+@test "gate --all keeps after/<row-id> pending for a check phase's row while the row's item has an open PR (ar-8044)" {
+  stack_gh
+  printf '# P\n' > "$SANDBOX/p.md"
+  "$AQ" add --project game --slug base --running "a"
+  "$AQ" set base row=level:ar-2
+  "$AQ" set base open_pr=Org/game#7
+  st() { jq -r 'select(.tag == "after/ar-2") | "\(.state)|\(.why)|\(.stack)"' <<<"$output"; }
+  jq -n --arg d "Phase 3 of the plan $SANDBOX/p.md: measure live" '{rows: [{id: "ar-1", state: "open", type: "check", tags: ["after/ar-2"], details: [$d]},
+    {id: "ar-2", state: "doing", tags: []}], done: []}' > "$NOTES_FIXTURE/board.json"
+  run "$AQ" gate --json --all
+  assert_failure 3
+  assert_equal "$(st)" "pending|after ar-2 (open; its item's open PR Org/game#7 is a base only for a plan phase that builds, not a check)|"
+  # NEGATIVE CONTROL: the same row typed as a build phase clears as stacked.
+  jq '.rows[0].type = "feat"' "$NOTES_FIXTURE/board.json" > "$SANDBOX/b.json" && mv "$SANDBOX/b.json" "$NOTES_FIXTURE/board.json"
+  run "$AQ" gate --json --all
+  assert_success
+  assert_equal "$(st)" "clear|stacked on Org/game#7|base"
+}
+
 @test "gate after/<row-id> clears as stacked for a plan phase's row while the row's item has an open PR, and says which (ar-3852)" {
   stack_gh
   printf '# P\n' > "$SANDBOX/p.md"
@@ -659,10 +808,10 @@ EOF
   mv "$SANDBOX/b.json" "$NOTES_FIXTURE/board.json"
   run "$AQ" gate --json --all
   assert_failure 3
-  assert_equal "$(st)" "pending|after ar-2 (open; its item's open PR Org/game#7 is a base only for a plan phase)|"
+  assert_equal "$(st)" "pending|after ar-2 (open; its item's open PR Org/game#7 is a base only for a plan phase that builds, not a check)|"
   run "$AQ" gate --json after/ar-2
   assert_failure 3
-  assert_equal "$(st)" "pending|after ar-2 (open; its item's open PR Org/game#7 is a base only for a plan phase)|"
+  assert_equal "$(st)" "pending|after ar-2 (open; its item's open PR Org/game#7 is a base only for a plan phase that builds, not a check)|"
   # With no open PR the row is plain pending.
   "$AQ" set base open_pr=
   run "$AQ" gate --json after/ar-2

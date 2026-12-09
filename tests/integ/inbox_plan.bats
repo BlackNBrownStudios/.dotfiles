@@ -13,7 +13,7 @@ setup() {
   agent_conf_seed
   [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"
   ln -sf "$NOTES_BIN" "$SANDBOX/bin/notes"
-  ln -sf "$REPO_ROOT/.local/bin/agent-hold" "$SANDBOX/bin/agent-hold"   # the real notes runs `agent-hold check intake` by name, on the sandbox HOME
+  ln -sf "$REPO_ROOT/.local/bin/agent-hold" "$SANDBOX/bin/agent-hold"   # the tools this drives ask `agent-hold` by name (stage and runners holds), on the sandbox HOME; notes reads none
   PLAN="$REPO_ROOT/.local/bin/agentctl-inbox-plan"
   PROJ="$HOME/.notes/lab/projects/current"
   SHEET="$PROJ/scratch/README.md"
@@ -147,7 +147,7 @@ gated() {
   sheet '' '- the menu lags #from/ar-1\n'
   leave 'menu lags' agent
   answer '{"row": "fix(ui): the menu lags", "goal": "no lag", "approach": ["profile"], "checks": ["60 fps"], "size": "s", "split": []}'
-  gated "scratch takes a session's row only as an evidenced fault, source-of-truth work, a plan phase or the person's ask"
+  gated "scratch takes a session's row only as an evidenced fault at urgent or high (critical work), a plan phase or the person's ask"
   run "$PLAN"
   assert_success
   assert_output --partial 'refused 1'
@@ -167,10 +167,10 @@ agent_sheet() { mkdir -p "$PROJ/scratch/agent"; printf '# scratch agent board\n\
   export AGENT_CALLER_FAKE='{"kind":"machine","unit":"agentctl@inbox-plan.service"}' # the runner's own rows, not a person's
   settings set intake.daily_cap 2 >/dev/null
   agent_sheet ''
-  sheet '' '- a brand kit for the studio #from/ar-1\n- the menu lags #from/ar-1\n'
+  sheet '' '- a brand kit for the studio #high #why/blocks-work #from/ar-1\n- the menu lags #from/ar-1\n'
   leave 'brand kit' agent
   # An agent board's door takes a split row only with its brief, and the planned row sized S or M.
-  answer '{"row": "feat(brand): a brand kit", "goal": "one kit", "approach": ["collect the assets"], "checks": ["the guide renders"], "size": "m", "split": [{"row": "docs(brand): the brand guide #size/m", "goal": "the guide is written", "check": "the guide renders"}, {"row": "feat(brand): the logo set #size/s", "goal": "the logos exist", "check": "the logo page shows them"}]}'
+  answer '{"row": "feat(brand): a brand kit #high #why/blocks-work", "goal": "one kit", "approach": ["collect the assets"], "checks": ["the guide renders"], "size": "m", "split": [{"row": "docs(brand): the brand guide #size/m #high #why/blocks-work", "goal": "the guide is written", "check": "the guide renders"}, {"row": "feat(brand): the logo set #size/s #high #why/blocks-work", "goal": "the logos exist", "check": "the logo page shows them"}]}'
   AGENTCTL_NAME=inbox-plan run "$PLAN"
   assert_success
   assert_output --partial "split row held by the board's daily cap: feat(brand): the logo set #size/s"

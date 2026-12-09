@@ -339,7 +339,7 @@ deploy_steps() {
     # needs:cluster, as after_merge_add: a live step reaches this machine's services or applies with rbw, SOPS
     # and the fleet ssh, which no worker has; hc-1300 ran an ansible apply on razer-laptop and failed (ar-7354).
     tags=needs:cluster
-    # the at: shape agent-queue's check_tags takes (lib/gates.sh): one it would refuse stays in the step, ungated, so the step is never lost
+    # the at: shape agent-queue's check_tags takes (src/queue/gate.rs check_tags): one it would refuse stays in the step, ungated, so the step is never lost
     if [[ "$step" =~ ^(at:([0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T)?([01][0-9]|2[0-3]):[0-5][0-9])[[:space:]]+(.+)$ ]]; then
       at=${BASH_REMATCH[1]} step=${BASH_REMATCH[6]} tags+=" $at"
     fi
@@ -353,9 +353,13 @@ deploy_steps() {
 # after_merge_steps: the steps a repo leaves for every merge that changes some of its paths, read from
 # AFTER_MERGE_FILE on the base: one "<path>[,<path>...] <step>" a line, a path ending in / a directory,
 # a # line a comment. Each step whose paths the merged PR changed is added as an item on the repo's
-# project. A step with an item still queued is not added again: that item reads the base when it
-# starts, so it carries this merge too; one already started may have read an older base, so a new one
-# is added. Why: home-config merged 23 ansible role changes on 2026-11-25 and 11-26 that reached no
+# project. A step with an item still queued and never started is not added again: that item reads the
+# base when it starts, so it carries this merge too. One running, or queued again after a start
+# (requeued), may have read an older base, so a new one is added.
+# Why requeued: after-merge-...-1923 sat requeued on an ask, having applied, when home-config#1944 merged;
+# no item was added, and #1944 reached its hosts only because -1929 read master mid-run (hc-1875). A
+# fresh restart then files one extra apply, which reads changed=0.
+# Why: home-config merged 23 ansible role changes on 2026-11-25 and 11-26 that reached no
 # host until ConvergenceDrift fired on five, after #1447's README rule that the merging session applies
 # them was never followed (ar-5861, ask GxMF2a). Added as agent-land's pull (kind land), as
 # deploy_steps is: 17 adds without it went board-only to the outbox from 2026-11-26, no apply ran, and
@@ -372,10 +376,10 @@ after_merge_steps() {
   [ -n "$text" ] || return 0
   files=${PR_FILES-$(pr_files 2>&1)} || { echo "after-merge: no step added, $api could not list #$pr's files ($(lastline "$files")); re-run agent-land $pr" >&2; return 0; }
   project=$(project_canonical "${repo##*/}")
-  # this project's queued items only: another repo's item for the same step text does not carry this merge.
+  # this project's never-started queued items only (another repo's, or a requeued one, carries no merge: see above).
   # One "<slug><TAB><its Roles: line>" a line; an item with no Roles line covers no role: it was filed by hand.
   queued=$(aq_retry list --json --state queued 2>/dev/null | jq -r --arg p "$project" \
-    'select(.project == $p and (.slug // "") != "") | "\(.slug)\t\((.task // "") | [splits("\n") | select(startswith("Roles: "))][0] // "" | ltrimstr("Roles: "))"' 2>/dev/null) \
+    'select(.project == $p and (.slug // "") != "" and (.requeued // .first_started // "") == "") | "\(.slug)\t\((.task // "") | [splits("\n") | select(startswith("Roles: "))][0] // "" | ltrimstr("Roles: "))"' 2>/dev/null) \
     || echo "after-merge: could not read the queue, so a step still queued may be added again" >&2
   while IFS= read -r line; do
     line=${line%$'\r'}
@@ -386,7 +390,7 @@ after_merge_steps() {
     IFS=, read -ra ps <<<"$paths"
     for p in "${ps[@]}"; do
       while IFS= read -r f; do
-        { [[ "$p" == */ && "$f" == "$p"* ]] || [ "$f" = "$p" ]; } && { hit=$f; break 2; }
+        ! role_doc "$p" "$f" && { [[ "$p" == */ && "$f" == "$p"* ]] || [ "$f" = "$p" ]; } && { hit=$f; break 2; }
       done <<<"$files"
     done
     [ -n "$hit" ] || continue
@@ -429,11 +433,13 @@ after_merge_steps() {
 
 # after_merge_add <slug> <step> <task> <roles> <command>: adds one after-merge item, its task the step,
 # a "Roles:" line when it names roles, and a "Command:" line when role_targets gave the role one.
+# The title's area is deploy, not after-merge: `notes ptask` links a row to its area system's standing epic, and
+# after-merge is no system (hc-1842).
 after_merge_add() {
   local slug=$1 step=$2 task="$3 $2"
   [ -z "$4" ] || task+=$'\n'"Roles: $4"
   [ -z "$5" ] || task+=$'\n'"Command: $5"$'\n'"($ROLE_TARGETS_FILE at ${merged:0:12} printed it; run it with --check --diff first, and again at the base's tip if site.yml or the inventory moved since)"
-  merge_step_add after-merge "$slug" needs:cluster "$step" "chore(after-merge): $step (left by $pr_ref)" \
+  merge_step_add after-merge "$slug" needs:cluster "$step" "chore(deploy): $step (left by $pr_ref)" \
     "$task"$'\n'"Run it at the base's tip when you start, so it carries every merge since, and prove what it changed."
 }
 
@@ -474,6 +480,12 @@ role_targets() {
        match($0, /  # [^ ]+$/) { print substr($0, RSTART + 4) "\tcmd\t" substr($0, 1, RSTART - 1) }' <<<"$out"
 }
 
+# role_doc <path> <file>: a directory line's file is a role's own markdown (roles/<role>/README.md, or
+# one directly under roles/), which no play reads; files/ and templates/ markdown a task may copy still
+# counts. A merge changing only those adds no step and names no role. Why: a README-only role change
+# queued a no-op apply of every role (ar-6414, hc-1948).
+role_doc() { local f=${2,,}; [[ "$1" == */ && "$f" =~ (^|/)roles/([^/]+/)?[^/]+\.md$ ]]; }
+
 # after_merge_roles <files> <path>... -> the {role} of an after-merge step: the sorted role directories
 # (the name after a path that ends in roles/) the merge changed, or "all" when it changed a file of
 # the line's other paths (an inventory, group_vars: they can reach any role's hosts) or one directly
@@ -484,6 +496,7 @@ after_merge_roles() {
     [ -n "$f" ] || continue
     for p in "$@"; do
       [[ "$f" == "$p"* ]] || [ "$f" = "$p" ] || continue
+      role_doc "$p" "$f" && continue 2
       if [[ "$p" == roles/ || "$p" == */roles/ ]]; then
         rest=${f#"$p"}
         [[ "$rest" == */* ]] || { echo all; return; }

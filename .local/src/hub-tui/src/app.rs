@@ -72,6 +72,9 @@ pub const SETTINGS_REFRESH: Duration = Duration::from_secs(60);
 /// The Costs sources are written nightly or per call and none is watched, so the tick re-reads
 /// them this often while the tab is shown; entering it and `r` read at once.
 pub const COSTS_REFRESH: Duration = Duration::from_secs(300);
+/// The Trader card's Prometheus read: the paper league marks every few minutes and the broker read
+/// runs hourly, so the tick re-reads it this often while a card page is shown, as agent-web keeps it.
+pub const TRADER_REFRESH: Duration = Duration::from_secs(300);
 /// A Coverage read probes every product's URLs and VictoriaMetrics, and a department's row moves
 /// in days, so showing it again re-reads it only this often; `r` still reads it at once.
 pub const COVERAGE_REFRESH: Duration = Duration::from_secs(300);
@@ -95,6 +98,7 @@ pub enum Tab {
     Reports,
     Flow,
     Projects,
+    Tasks,
     Sessions,
     Alerts,
     Infra,
@@ -113,13 +117,15 @@ impl Tab {
         matches!(self, Tab::Home | Tab::Overview | Tab::Agents | Tab::Ops)
     }
     /// hub-core's layout order, every page the TUI can show (`tabs_are_the_layout` checks).
-    pub const ALL: [Tab; 17] = [
+    pub const ALL: [Tab; 18] = [
         Tab::Overview,
         Tab::Home,
         // The daily note; `o` shows the outbox under it (`hub --tab outbox` opens it there).
         Tab::Daily,
         Tab::Reports,
         Tab::Projects,
+        // The Tasks list is agent-web's; a request for it opens Projects' Board (`tabreq::parse`).
+        Tab::Tasks,
         Tab::Agents,
         Tab::Flow,
         Tab::Sessions,
@@ -127,9 +133,9 @@ impl Tab {
         Tab::Costs,
         Tab::Stack,
         Tab::Settings,
-        Tab::Ops,
-        Tab::Alerts,
         Tab::Infra,
+        Tab::Alerts,
+        Tab::Ops,
         Tab::Releases,
         Tab::Schedules,
     ];
@@ -149,8 +155,8 @@ impl Tab {
         Tab::Costs,
         Tab::Stack,
         Tab::Settings,
-        Tab::Alerts,
         Tab::Infra,
+        Tab::Alerts,
         Tab::Releases,
         Tab::Schedules,
     ];
@@ -164,6 +170,7 @@ impl Tab {
             Tab::Reports => "Reports",
             Tab::Flow => "Flow",
             Tab::Projects => "Projects",
+            Tab::Tasks => "Tasks",
             Tab::Sessions => "Sessions",
             Tab::Alerts => "Alerts",
             Tab::Infra => "Infra",
@@ -186,9 +193,12 @@ impl Tab {
         by_title(s).or_else(|| by_title(hub_core::layout::resolve(s)?.title))
     }
     /// The next tab in layout order (`ALL`), or the one before when `back`, wrapping, so the
-    /// off-bar site roots are reached too; Daily, which only agent-web lists, is stepped over.
+    /// off-bar site roots are reached too; Daily and Tasks, which only agent-web lists, are stepped over.
     fn step(self, back: bool) -> Tab {
-        let tabs: Vec<Tab> = Tab::ALL.into_iter().filter(|t| *t != Tab::Daily).collect();
+        let tabs: Vec<Tab> = Tab::ALL
+            .into_iter()
+            .filter(|t| !matches!(t, Tab::Daily | Tab::Tasks))
+            .collect();
         let at = tabs.iter().position(|t| *t == self).unwrap_or(0);
         tabs[(at + if back { tabs.len() - 1 } else { 1 }) % tabs.len()]
     }
@@ -218,6 +228,7 @@ impl Tab {
             | Tab::Ops
             | Tab::Reports
             | Tab::Projects
+            | Tab::Tasks
             | Tab::Sessions
             | Tab::Alerts
             | Tab::Log
@@ -498,6 +509,8 @@ pub enum Msg {
     SprintAcross(String, Box<hub_core::sprint_page::Across>),
     /// The Costs tab's one read of every source it cuts (hub_core::costs::read).
     Costs(Box<hub_core::costs::Costs>),
+    /// The Trader card's read of the paper accounts since midnight (hub_core::money::trader_today).
+    Trader(Vec<hub_core::money::Source>),
     /// The Stack tab's read of what the agent system is made of (hub_core::stack::read).
     Stack(Box<hub_core::stack::Stack>),
     /// The Settings tab's read: the registry and the live switches (settingstab::read).
@@ -579,12 +592,13 @@ impl Read {
 }
 
 /// The polled reads: the Stack tab's (`STACK_REFRESH`) and the Settings tab's (`SETTINGS_REFRESH`);
-/// and Infra's Providers, read beside each Infra read.
+/// Infra's Providers, read beside each Infra read; the Trader card's (`TRADER_REFRESH`).
 #[derive(Default)]
 pub struct Polls {
     pub stack: Polled<hub_core::stack::Stack>,
     pub settings: Polled<crate::settingstab::Read>,
     pub providers: Polled<hub_core::providers::Providers>,
+    pub trader: Polled<Vec<hub_core::money::Source>>,
 }
 
 /// A tab's read when no file feeds it: the last result, the read in flight and when it finished,
@@ -856,6 +870,7 @@ mod handle;
 mod keys;
 
 mod draw;
+mod trader;
 
 /// The inner tab shown on the tabs whose Left and Right only step it (`App::inner_key`).
 #[derive(Clone, Copy, Debug, PartialEq)]

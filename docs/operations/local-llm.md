@@ -60,10 +60,10 @@ ask-local "say ok"
 |---|---|---|
 | `ask-local: agentctl-run: unknown route 'gateway-local'` | the private overlay is not stowed on this machine | stow `~/.dotfiles-private`, or run on the workstation |
 | `ask-local: the gateway refused the call, and the route sent no key (401)` | no `~/.local/state/ask-local/litellm.key` | mint it per home-config `apps/litellm/README.md` "Local model key", `chmod 600` <!-- skill-drift: ignore --> |
-| `failed (500)` with a connection error | llama-server is down or the workstation is off | `systemctl --user status llama-server`; `journalctl --user -u llama-server` |
+| `failed (500)` with a connection error, or a hang | llama-server is down, the workstation is off, or UFW drops :8780 from the LAN | `systemctl --user status llama-server`; `journalctl --user -u llama-server`; the gateway-pod check in the `decide (d1-2b)` row, on :8780 |
 | unit shows `condition failed` | the model file is missing | `install.sh --with llm` downloads and checks it |
 | `install.sh --with llm` stops with `UFW is inactive` | the server checks no key, so it only starts behind a firewall | allow SSH, `sudo ufw enable`, re-run |
 | `--free skipped, ...` | the free route's minute or day window in the ledger is used up, or the prompt is too big for 8K tokens a minute | wait for the window, or run without `--free`; the ledger is `~/.local/state/ask-local/free-ledger` | <!-- skill-drift: ignore (the ledger is created on the first free call) -->
 | `unknown route 'gateway-free'` after `--free` | the private overlay is not stowed on this machine | stow `~/.dotfiles-private` |
-| `refused the key (401)` or a 403 naming the model | the key lacks the route | `/key/update` the key's `models` to include `local (qwen3.5-9b)` |
-| `decide (d1-2b)` fails with a connection error | llama-decide is down, or :8781 is not open to the LAN | `systemctl --user status llama-decide`; `sudo ufw status \| grep 8781`, else re-run `install.sh --with llm` |
+| `refused the key (401)` or a 403 naming the model | the key lacks the route | `/key/update` the key's `models` to include the route it named (`local (qwen3.5-9b)` or `decide (d1-2b)`) |
+| a `decide (d1-2b)` call hangs with no request in `journalctl --user -u llama-decide`, or fails with a connection error | llama-decide is down, or UFW drops :8781 from the LAN (the rule `install.sh --with llm` adds is missing) | `systemctl --user status llama-decide`; from the gateway, `kubectl --context home-k3s -n ai-gateway exec deploy/litellm -- python3 -c "import socket; print(socket.create_connection(('<workstation LAN IP>', 8781), 5))"` (no sudo; a timeout is the firewall); then re-run `install.sh --with llm`, which adds the LAN rule (sudo) |

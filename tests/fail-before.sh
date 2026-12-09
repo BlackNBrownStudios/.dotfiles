@@ -6,7 +6,7 @@
 #
 # The files are tests/unit/*.bats and tests/integ/*.bats that HEAD adds or changes against the merge
 # base. The cases are the @test blocks whose lines the diff touches; a file whose diff touches no case
-# but adds or changes a line outside them (a setup or helper change) counts every case in it. Each file, as HEAD has it, runs in a worktree of
+# but adds or changes a line other than a comment outside them (a setup or helper change) counts every case in it. Each file, as HEAD has it, runs in a worktree of
 # the merge base, so the test meets the code before the fix. At least one case must fail there, and
 # not from a structural cause: a failure whose output matches a line of fail-before.patterns (a
 # missing command, file or helper, a syntax error) shows that the base lacks what the test calls,
@@ -14,6 +14,11 @@
 # limit: a bug whose own symptom is one of those shell errors reads as structural; drive it through a
 # check of the output the fix changes. It reads commits only (HEAD against the base), never the working
 # tree, and runs on the host as well as in the test image.
+# A file whose cases need the real notes binary skips without NOTES_BIN ("NOTES_BIN names no built
+# notes"), which counts as skipped. bats inherits the variable, so with NOTES_BIN set to a built notes
+# those cases run on the base against it. tests.yml's fail-before job builds one and sets it for a
+# fix whose changed file reads NOTES_BIN (ar-7956). That notes is built from HEAD, not the base: a bug
+# fixed in notes-cli's own source reads as passed on the base.
 # Exit 0 when one counts or no case changed, 1 when none counts, 2 on a usage or git error.
 # tests.yml's fail-before job runs it on a pull request whose title type is fix.
 # Why: a fix's regression test that never failed proves nothing about the fix (debug skill step 7,
@@ -42,7 +47,10 @@ BATS="$TESTS/vendor/bats-core/bin/bats"
 # cases <file>: "<raw><TAB><name>" for each @test block of HEAD's <file> that its diff touches. A hunk that
 # only deletes lines touches the block it deleted from. When no block is touched but an added or changed
 # line sits outside every block (a setup or helper change), every block counts; a diff that only deletes
-# outside blocks, or changes only the mode, counts none. raw is the description as written, what bats
+# outside blocks, changes only comments there (a `# shard-seconds:` declaration), or changes only the
+# mode, counts none. A `# bats ...` directive is not a comment: it changes which cases run. Why: a
+# declaration edit counted every case of four heavy files, about 3,100 s on one pool pod, cut at the
+# job's 10-minute guard (PR #4896, ar-7879). raw is the description as written, what bats
 # --filter matches; name is it unescaped, as TAP prints it. A one-line block (@test "x" { true; }) counts.
 cases() {
   awk 'FILENAME == ARGV[1] { if ($2 > 0) for (i = $1; i < $1 + $2; i++) ch[i]; else del[$1]; next }
@@ -53,7 +61,7 @@ cases() {
       raw = name
       if (q == "\"") gsub(/\\"/, "\"", name)
       start = FNR; hit = 0; open = 1; one = /\}[ \t]*$/; all[++n] = raw "\t" name }
-    !open && (FNR in ch) { outside = 1 }
+    !open && (FNR in ch) && (!/^[ \t]*#/ || /^[ \t]*#[ \t]*bats[ \t]/) { outside = 1 }
     open && ((FNR in ch) || ((FNR - 1) in del && FNR > start)) { hit = 1 }
     open && (/^\}/ || (one && FNR == start)) { open = 0; if (hit) { print all[n]; any = 1 } }
     END { if (!any && outside) for (i = 1; i <= n; i++) print all[i] }' \

@@ -28,7 +28,7 @@ acct() {
   done
   jq -c '([.[] | select(.room.ok)] | first | .name) as $p
     | ([.[] | select(.state != "unread")] | first) as $c
-    | {pick: $p, accounts: .,
+    | {fleet: {spare: 100}, pick: $p, accounts: .,
        why: (if $p then null elif any(.[]; .state == "unread") then "no account has room and one cannot be read"
              elif $c == null then "no account has room under its weekly pace and after its live sessions"
              else "no account has room; \($c.name) is the closest, \($c.room.why)" end)}' <<<"$rows" > "$NOTES_FIXTURE/acct.json"
@@ -52,7 +52,8 @@ fi
 [ "$1 ${2:-}" = "room --json" ] || exit 0
 n=$(cat "$NOTES_FIXTURE/room.n" 2>/dev/null || echo 0); echo $((n + 1)) > "$NOTES_FIXTURE/room.n"
 f="$NOTES_FIXTURE/acct.json"; [ ! -e "$NOTES_FIXTURE/acct.$n.json" ] || f="$NOTES_FIXTURE/acct.$n.json"
-jq -c --slurpfile s <(cat "$NOTES_FIXTURE/sources.json" 2>/dev/null || echo "[]") ".sources = \$s[0]" "$f"
+jq -c --slurpfile s <(cat "$NOTES_FIXTURE/sources.json" 2>/dev/null || echo "[]") ".sources = \$s[0]" "$f" |
+  if [ -n "${ACCT_FLEET_CAP:-}" ]; then . "$REPO_ROOT/.local/lib/fleet-live.sh"; l=$(fleet_live_count "$FLEET_STATE_FILE"); [ -z "$l" ] || jq -c --argjson c "$ACCT_FLEET_CAP" --argjson l "$l" ".fleet.spare = (\$c - \$l)"; else cat; fi  # bounded: a cap and a session count
 # room.rc: the exit the real one gives with its answer whole (1: no account to pick).
 [ ! -e "$NOTES_FIXTURE/room.rc" ] || exit "$(cat "$NOTES_FIXTURE/room.rc")"'
 }
@@ -92,11 +93,12 @@ setup() {
   sandbox_init basic
   agent_conf_seed
   export FLEET_DISPATCH_DIR="$HOME/.agent/dispatch"
+  export PLAN_CUTOVER_EPOCH=0   # every approval is after the cutover unless a test is about it, so no test reads the wall clock against the shipped moment (merry-wondering-gizmo P9)
   sandbox_worlds
   export DISPATCH_PROFILES=bnb
   # The tuning these cases are written against: the code defaults of the keys the agentctl conf sets
   # hold every start ("a key the conf sets gets a neutral default"), and the sandbox has no conf.
-  export DISPATCH_TARGET_PRESENT=50 DISPATCH_TARGET_AWAY=25 DISPATCH_MAX_LOAD=0.7 DISPATCH_LOW_WATER=3
+  export ACCT_FLEET_CAP=25 DISPATCH_MAX_LOAD=0.7 DISPATCH_LOW_WATER=3
   export DISPATCH_PROJECT_MAP="$SANDBOX/map.json"
   export DISPATCH_POLICY="$SANDBOX/policy.md"
   export DISPATCH_WORKERS="$SANDBOX/workers.json"
@@ -124,8 +126,12 @@ setup() {
   mkdir -p "$SANDBOX/repos/game" "$SANDBOX/repos/app" "$SANDBOX/sheets"
   : > "$NOTES_FIXTURE/tmux.sessions.lab"
   stub_notes
+  stub_notes_log
+  # logline's journal (`logger -t fleet-dispatch`): each line to $FLEET_DISPATCH_JOURNAL.
+  export FLEET_DISPATCH_JOURNAL="$SANDBOX/journal"
+  stub logger 'printf "%s\n" "${@: -1}" >> "$FLEET_DISPATCH_JOURNAL"'
   stub agent-hold 'exit 0'
-  stub store-sync 'exit 0'   # reap reads a peer host's items from origin (store_fresh); this one is current
+  stub store-sync 'exit 0'   # reap reads a peer host's items from origin (stores_fresh); this one is current
   stub store-sync-age 'exit 0'
   stub fleet-assess '[ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
   stub fleet-presence 'echo "away 45 tmux"'
@@ -133,6 +139,11 @@ setup() {
   export FLEET_STATE_FILE="$SANDBOX/state.json"
   fleet_state 0
   stub fleet-bench 'exit 0'
+  # What the k3s nodes' pods book (hub booked, read_booked): $NOTES_FIXTURE/hub.booked, else nothing booked; hub.rc,
+  # when present, is a cluster that did not answer.
+  stub hub '[ "$*" = "booked --json" ] || exit 2
+[ ! -e "$NOTES_FIXTURE/hub.rc" ] || { echo "hub booked: http://prom.test did not answer (curl exit status: 7)" >&2; exit "$(cat "$NOTES_FIXTURE/hub.rc")"; }
+cat "$NOTES_FIXTURE/hub.booked" 2>/dev/null || echo "{}"'
   stub fleet-triage 'exit 0'
   stub fleet-shepherd 'exit 1'
   export CLAUDE_ACCT_CONFIG="$SANDBOX/accounts"
@@ -203,7 +214,7 @@ started_item() {
 # out on its own line, unless the fixture says the project has no code (nocode.<project>).
 # `board --json` lists each row with its #tags, an [x] one under `done` as the real board does, `open_of` its open rows by #of/ parent (none with $F/board.no_open_of, as an old notes), and
 # `--id` those rows by id ($F/board.id.fail fails that read with its text);
-# `tag (--add|--remove <tag>)... <id>` edits the row's tags; `log` prints log.jsonl, or fails once log.fail exists.
+# `tag (--add|--remove <tag>)... <id>` edits the row's tags, and the feed reads an #owner/<human|agent> tag as `owner` (null with none); `log` prints log.jsonl, or fails once log.fail exists, and `ingest record` appends to it.
 # `ptask <project> inbox --json` lists $F/inbox.<project>, and `board --json` counts each such file under `projects`.
 stub_notes() {
   cat > "$SANDBOX/bin/notes" <<'EOF'
@@ -214,7 +225,7 @@ while [ $# -gt 0 ]; do
   case "$1" in --profile) shift 2 ;; --agent) lane=agent; shift ;; --exact) exact=1; shift ;; --) shift ;; *) args+=("$1"); shift ;; esac
 done
 case "${args[0]}" in
-  log) [ ! -f "$F/log.fail" ] || exit 2; cat "$F/log.jsonl" 2>/dev/null ;;
+  log|ingest) exec "${0%/*}/notes-log" "${args[@]}" ;;   # stub_notes_log
   projects)   # $F/projects.fail fails the plain list (the project read), as a lock or timeout would
     [[ " ${args[*]} " == *" --"* ]] || [ ! -f "$F/projects.fail" ] || exit 1
     case " ${args[*]} " in
@@ -228,7 +239,11 @@ case "${args[0]}" in
         else echo "$d/summary.md"; fi ;;
       *) cat "$F/projects" 2>/dev/null ;;
     esac ;;
-  row)   # `row parse`: a stand-in for the grammar's home (notes-cli), enough for these fixtures: type(area): with a type in kinds.json
+  row)   # `row id`: the id of a line ending in an `<!-- id:<id> -->` marker, as the shared stub reads it; this stub's
+    # adds print none, so a filed row has no id and is not linked. Read as `row parse`, every add linked one made-up
+    # row, and two items on it are refused (story_owner, ar-8037).
+    [ "${args[1]:-}" != id ] || { sed -nE 's/.*<!--(.* )?id:([a-z0-9]+-[0-9]+)( [^>]*)?-->[[:space:]]*$/\2/p'; exit 0; }
+    # `row parse`: a stand-in for the grammar's home (notes-cli), enough for these fixtures: type(area): with a type in kinds.json
     while IFS= read -r l; do
       t=$(sed -nE 's/^(- \[.\] )?([a-z]+)\([a-z0-9-]+\):.*/\2/p' <<<"$l")
       if [ -n "$t" ] && jq -e --arg t "$t" 'has($t)' "$DISPATCH_KINDS" >/dev/null 2>&1; then printf '%s\t-\t%s\t1\n' "$t" "$(sed -E 's/^(- \[.\] )?[a-z]+\([a-z0-9-]+\): *//' <<<"$l")"
@@ -251,7 +266,7 @@ case "${args[0]}" in
             tags_cased: [.[1] | split("<!--")[0] | scan("(?:^|\\s)#([A-Za-z0-9_./-]+)") | .[0]],
             tags: [.[1] | split("<!--")[0] | scan("(?:^|\\s)#([A-Za-z0-9_./-]+)") | .[0] | ascii_downcase],
             since: ((.[1] | capture("since:(?<d>[0-9]{4}-[0-9]{2}-[0-9]{2})") | .d) // null),
-            marker: ((.[1] | capture("<!-- (?<m>.*) -->") | .m) // ""),
+            marker: ((.[1] | capture("<!-- (?<m>.*) -->") | .m) // ""), owner: ((.[1] | split("<!--")[0] | capture("(?:^|\\s)#owner/(?<o>human|agent)(?:\\s|$)"; "i") | .o | ascii_downcase) // null),
             # the row a dup close folded it into, as notes reads `dup:<id>` from the marker
             dup: ((.[1] | capture("<!--.* dup:(?<d>[^ ]+)") | .d) // null),
             state: (if (.[1] | startswith("- [/]")) then "doing" elif (.[1] | startswith("- [x]")) then "done" else "open" end)}' < "$f"
@@ -271,9 +286,10 @@ case "${args[0]}" in
     else cat; fi ;;
   ptask)
     p="${args[1]}"; f="$F/rows.$p.$lane"
-    # a sheet that refuses the row: touch $F/refuse.<project>, or write notes' exit code in it (6: the gate or the daily cap)
-    # and, on its second line, the reason notes says on stderr
-    [ "${args[2]}" != add ] || [ ! -f "$F/refuse.$p" ] || { sed -n 2p "$F/refuse.$p" >&2; exit "$(grep -m1 . "$F/refuse.$p" || echo 1)"; }
+    # a sheet that refuses the row: touch $F/refuse.<project> (or $F/refuse.<project>.<lane>, one side only), or write
+    # notes' exit code in it (6: the gate or the daily cap) and, on its second line, the reason notes says on stderr
+    r="$F/refuse.$p"; [ -f "$r" ] || r="$F/refuse.$p.$lane"
+    [ "${args[2]}" != add ] || [ ! -f "$r" ] || { sed -n 2p "$r" >&2; exit "$(grep -m1 . "$r" || echo 1)"; }
     # `inbox --json`: $F/inbox.<project>, one line each (unfile appends there), as notes lists the `## Inbox`
     [ "${args[2]}" != inbox ] || { jq -Rnc '[inputs | select(length > 0) | sub("^- (\\[.\\] )?"; "") | {text: ., raw: ., details: []}]' "$F/inbox.$p" 2>/dev/null || echo '[]'; exit 0; }
     [ -f "$f" ] || [ "${args[2]}" = lane ] || exit 0
@@ -343,6 +359,42 @@ case "${args[0]}" in
 esac
 EOF
   chmod +x "$SANDBOX/bin/notes"
+}
+
+# stub_notes_log -- the notes stub's `log` and `ingest record` ($SANDBOX/bin/notes-log, which stub_notes hands both to, with the args it parsed):
+# `log` prints log.jsonl (fails once log.fail exists), filtered on --stage and --action as notes does; `ingest record` appends one event to it.
+stub_notes_log() {
+  cat > "$SANDBOX/bin/notes-log" <<'EOF'
+#!/usr/bin/env bash
+F="$NOTES_FIXTURE"; args=("$@")
+case "${args[0]}" in
+  log)   # --stage and --action filter as notes does; the window and the other filters are the reader's own
+    [ ! -f "$F/log.fail" ] || exit 2
+    # notes takes --from and --to with --steps only (clap refuses them alone), so a reader that passes one fails here too
+    [[ " ${args[*]} " != *" --from "* && " ${args[*]} " != *" --to "* ]] || [[ " ${args[*]} " == *" --steps "* ]] || { echo "error: --steps is required" >&2; exit 2; }
+    [ -f "$F/log.jsonl" ] || exit 0
+    st=''; ac=''; for ((i = 1; i < ${#args[@]}; i++)); do case "${args[i]}" in --stage) st="${args[i+1]}" ;; --action) ac="${args[i+1]}" ;; esac; done
+    jq -c --arg s "$st" --arg a "$ac" 'select(($s == "" or .stage == $s) and ($a == "" or .action == $a))' "$F/log.jsonl" ;;
+  ingest)   # `ingest record --<field> <value>... -- <text>`: one event, stamped now, appended to log.jsonl
+    [ "${args[1]}" = record ] || exit 0
+    set -- "${args[@]:2}"; j=$(jq -nc --arg ts "$(date --iso-8601=seconds)" '{ts: $ts}')
+    while [ $# -gt 1 ]; do j=$(jq -c --arg k "${1#--}" --arg v "$2" '.[$k] = $v' <<<"$j"); shift 2; done
+    jq -c --arg t "${1:--}" '.text = $t' <<<"$j" >> "$F/log.jsonl" ;;
+esac
+EOF
+  chmod +x "$SANDBOX/bin/notes-log"
+}
+
+# dispatch_started <date -d time> <item> [origin] -- a dispatch `started` event at that time in the record `notes log` prints.
+dispatch_started() {
+  jq -nc --arg ts "$(date -d "$1" --iso-8601=seconds)" --arg i "$2" --arg o "${3:-hand}" \
+    '{ts: $ts, stage: "dispatch", action: "started", from: "app", item: $i, to: "agents:s", why: "origin=\($o) opus on agents", by: "fleet-dispatch", text: $i}' >> "$NOTES_FIXTURE/log.jsonl"
+}
+
+# queue_moved <date -d time> <item> <from> <to> -- a fleet-dispatch move of that queue item at that time in the same record.
+queue_moved() {
+  jq -nc --arg ts "$(date -d "$1" --iso-8601=seconds)" --arg i "$2" --arg w "$3 -> $4" --arg to "$4" \
+    '{ts: $ts, stage: "queue", action: "item-moved", from: "game", item: $i, to: $to, why: $w, by: "fleet-dispatch", text: $i}' >> "$NOTES_FIXTURE/log.jsonl"
 }
 
 # project <name> <stage> <repo-dir|-> : a project dir, a registry entry, and a projects line. The
@@ -594,7 +646,7 @@ outcome() { cat "$HOME/.local/state/agentctl/fleet-dispatch/last-outcome" 2>/dev
 # 5 of 6 run units held by two heavy and one light live session, as the tests around it do.
 five_of_six_units() {
   project game beta "$SANDBOX/repos/game"
-  export DISPATCH_TARGET_AWAY=6
+  export ACCT_FLEET_CAP=6
   local s
   for s in h1 h2 l1; do started_item "$s" "lab:game-agent-$s" run "area-$s"; done
   sed -i '/^mode:/a weight: heavy' "$AGENT_QUEUE_DIR"/running/*-h1.md "$AGENT_QUEUE_DIR"/running/*-h2.md
@@ -751,6 +803,26 @@ regate_gh() {
   gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"
 if [ "$1" = api ]; then id=${2#*check-runs/}; id=${id%%/*}; [ -f "$NOTES_FIXTURE/ann.$id" ] || exit 1; cat "$NOTES_FIXTURE/ann.$id"; exit; fi
 [ -s "$NOTES_FIXTURE/pr.state" ] || exit 1; cat "$NOTES_FIXTURE/pr.state"'
+}
+# steps_gh -- pr_item's gh, plus the PR's rollup ($NOTES_FIXTURE/rollup.json, `pr view --json statusCheckRollup -q .`)
+# and `gh api .../actions/jobs/<id> --jq <filter>` answering $NOTES_FIXTURE/job.<id>; a job with no file is one gh cannot read.
+# lost_rollup <head> <step conclusions of job 11>... writes both, the rollup at <head>: shard job 11 and the aggregate gate job 13 of run 101 failed,
+# lint passed; job 11 ran those steps (none: its runner was lost before it began), the gate ran two.
+steps_gh() {
+  gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"
+case "$*" in
+api\ */actions/jobs/*) id=${2##*/}; [ -f "$NOTES_FIXTURE/job.$id" ] || exit 1; jq -r "$4" "$NOTES_FIXTURE/job.$id" ;;
+*"--json headRefOid,statusCheckRollup -q ."*) cat "$NOTES_FIXTURE/rollup.json" ;;
+*) [ -s "$NOTES_FIXTURE/pr.state" ] || exit 1; cat "$NOTES_FIXTURE/pr.state" ;;
+esac'
+}
+lost_rollup() {
+  local head=$1; shift
+  jq -cn --arg h "$head" '[["fast (1/2)", "FAILURE", 11, "10:00:00", "10:10:00"], ["lint", "SUCCESS", 12, "10:00:00", "10:01:00"], ["gate", "FAILURE", 13, "10:10:05", "10:10:09"]]
+    | {headRefOid: $h, statusCheckRollup: map({__typename: "CheckRun", name: .[0], workflowName: "shell tests", status: "COMPLETED", conclusion: .[1],
+        startedAt: "2026-12-07T\(.[3])Z", completedAt: "2026-12-07T\(.[4])Z", detailsUrl: "https://github.com/o/game/actions/runs/101/job/\(.[2])"})}' > "$NOTES_FIXTURE/rollup.json"
+  jq -cn '{conclusion: "failure", steps: [$ARGS.positional[] | {name: "s", conclusion: .}]}' --args "$@" > "$NOTES_FIXTURE/job.11"
+  jq -cn '{conclusion: "failure", steps: [{name: "s", conclusion: "success"}, {name: "t", conclusion: "failure"}]}' > "$NOTES_FIXTURE/job.13"
 }
 ann() {
   local id=$1; shift
@@ -1069,6 +1141,7 @@ all:
         fleet_place: ${2:-true}
       hosts:
         razer-laptop:
+          ${WORKER_AGENT_CPUS:+agent_cpus: $WORKER_AGENT_CPUS}
           fleet_first: ${3:-[]}
           fleet_harnesses: ${4:-[]}
           fleet_repos:

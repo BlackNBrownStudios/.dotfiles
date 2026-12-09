@@ -133,7 +133,7 @@ SHEPHERD_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 RUN_LOCKED="${FLEET_SHEPHERD_RUN_LOCKED:-}"; unset FLEET_SHEPHERD_RUN_LOCKED
 NAME="${AGENTCTL_NAME:-shepherd}"
 # shellcheck source=../lib/shepherd-stores.sh
-. "$SHEPHERD_BIN/../lib/shepherd-stores.sh" || exit 2   # LEDGER, and PARKED_DIR: claude-acct park's files (check, pass)
+. "$SHEPHERD_BIN/../lib/shepherd-stores.sh" || exit 2   # LEDGER, TAKEOVERS, and PARKED_DIR: claude-acct park's files (check, pass)
 STATE_FILE="${FLEET_STATE_FILE:-${XDG_STATE_HOME:-$HOME/.local/state}/fleet/state.json}"
 LEASE="$LEDGER/.lease"
 BLOCKED="$LEDGER/.blocked"   # this pass's `fleet-assess --blocked` rows; .prev holds the last pass's
@@ -244,7 +244,6 @@ ATTACH="tmux -L $SERVER attach -t $SESSION:$WINDOW"
 # revisit when `fleet-shepherd stats` shows takeovers_24h and takeovers_failed_24h for a week. The tries
 # are the human's (ar-3741: two failed takeovers, then a page).
 : "${FLEET_SHEPHERD_TAKEOVER_MIN:=60}" "${FLEET_SHEPHERD_TAKEOVER_TRIES:=2}"
-TAKEOVERS="$LEDGER/.takeover" # close\t<branch, or a canary's item slug>\t<epoch>\t<sid>: each window closed for takeover; page\t<sid>\t<fact>: each failed takeover, paged once
 BUDGETS="$LEDGER/.budget"     # <item>\t<budgets reached>\t<extended|parked|pending|left>: each checkpoint, once
 PRPARKS="$LEDGER/.pr-park"    # <session id>\t<pr ref>\t<pending|left>: the last outcome of each PR-wait park that did not take, logged on a change; a park that takes clears it
 SHARED_ITEMS="$LEDGER/.shared"  # <fact>\t<item slug | row:<board row>>: what owns each shared red episode
@@ -264,8 +263,8 @@ GATEWAY_LIMIT_RE='Budget has been exceeded'                 # the gateway's 429,
 # close; a pass sends none), and a row holding an open ask it filed is otherwise left alone, its window
 # being where the question waits; a STALLED row not yet closable gets its bucket nudge once, and so
 # does a DONE or LANDED row the close flow keeps for work left here (`close.left`: its own item still
-# running or never closed); any other LANDED one closes on the quiet timer, and fleet-dispatch reap
-# files its open phases; a
+# running or never closed); any other LANDED one closes on the quiet timer, its open phases filed at
+# approval (plan-approved.sh) or by fleet-dispatch reap; a
 # NEEDS row on a dialog or plan approval is escalated once, and one on its own pending ask is not: the ask is the
 # human's on the asks board, and a line the shepherd cannot clear came back every check and counted as due (ar-2763);
 # a STALLED row whose nudge survived is taken over (takeover_sample), a DONE, LANDED or CHAT one closes (close_sample). A test red on several

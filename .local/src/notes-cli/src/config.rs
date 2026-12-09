@@ -71,12 +71,8 @@ struct RawConfig {
     /// shape. Keyed by `trackers.<name>.type` in project-map.json. Absent = no extras.
     #[serde(default)]
     project_type: HashMap<String, ProjectType>,
-    /// The watches whose red a runner files past the outbox ([`ingest_bypass`]). Absent =
-    /// [`INGEST_BYPASS`]; a list here replaces it whole.
-    #[serde(default)]
-    ingest_bypass: Option<Vec<String>>,
     /// The projects whose intake is gated ([`intake_gated`], `gate.rs`). Absent = [`GATED`]; a
-    /// list here replaces it whole, and an empty one turns the gate off.
+    /// list here replaces it whole, `"*"` gates every board, and an empty one turns the gate off.
     #[serde(default)]
     intake_gated: Option<Vec<String>>,
 }
@@ -124,23 +120,13 @@ pub fn sheet_shape() -> SheetShape {
     load_raw().map(|(raw, _)| raw.sheet).unwrap_or_default()
 }
 
-/// The watches whose red files straight onto the board from a runner, past the outbox: the human's
-/// rule (2026-11-30) sends every automated row through ingest, except a red that says ingest itself
-/// is broken, which would otherwise wait in the outbox it reports on.
-const INGEST_BYPASS: [&str; 2] = ["intake-stuck", "chain-chain_inbox_drift"];
+/// The entry of `intake_gated` that gates every board.
+pub const GATED_ALL: &str = "*";
 
-/// `ingest_bypass`: the watches whose `check(watch): <w>` red, from a runner's own shell, files
-/// directly (`Writer::bypass`). The config's own list when it has one, else [`INGEST_BYPASS`].
-pub fn ingest_bypass() -> Vec<String> {
-    load_raw()
-        .ok()
-        .and_then(|(raw, _)| raw.ingest_bypass)
-        .unwrap_or_else(|| INGEST_BYPASS.iter().map(|s| s.to_string()).collect())
-}
-
-/// The projects a fresh install gates: agent-runtime, which filed about twice what it closed while
-/// its sessions filed their own follow-ups (plan cozy-kahn, 2026-11-24).
-const GATED: [&str; 1] = ["agent-runtime"];
+/// The projects a fresh install gates: every board. The human, 2026-12-08: "what i dont want is any
+/// non critical work going into inbox, should all go to improvements" (agent-runtime alone before,
+/// plan cozy-kahn 2026-11-24, while the other boards took 550 rows on 2026-12-07).
+const GATED: [&str; 1] = [GATED_ALL];
 
 /// `intake_gated`: the projects whose board takes a session's row only as an evidenced fault, a
 /// plan phase or the person's ask (`gate.rs`). The config's own list when it has one, else [`GATED`].
@@ -149,6 +135,11 @@ pub fn intake_gated() -> Vec<String> {
         .ok()
         .and_then(|(raw, _)| raw.intake_gated)
         .unwrap_or_else(|| GATED.iter().map(|s| s.to_string()).collect())
+}
+
+/// Whether `project` is in the gated list `gated` ([`intake_gated`]): named, or [`GATED_ALL`].
+pub fn gated_in(gated: &[String], project: &str) -> bool {
+    gated.iter().any(|g| g == project || g == GATED_ALL)
 }
 
 /// `intake.daily_cap`: the most new agent rows any project's board takes in a local day
@@ -724,6 +715,12 @@ pub struct Profile {
 }
 
 impl Profile {
+    /// The write lock `<state_dir>/<name>.lock`, released when dropped: each file a writer reads,
+    /// changes and writes whole has its own name (`backlog::LOCK`, `project_tasks::LOCK`, `report::LOCK`).
+    pub(crate) fn lock(&self, name: &str) -> Result<crate::md::FileLock> {
+        crate::md::lock_file(&self.state_dir.join(format!("{name}.lock")))
+    }
+
     /// The reports agents file for the human: `<root>/inbox`.
     pub fn inbox(&self) -> PathBuf {
         self.root.join(INBOX_DIR)
@@ -867,7 +864,6 @@ fn builtin_default() -> RawConfig {
         release: ReleaseShape::default(),
         projects: ProjectsShape::default(),
         project_type: HashMap::new(),
-        ingest_bypass: None,
         intake_gated: None,
     }
 }

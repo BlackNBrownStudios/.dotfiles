@@ -150,14 +150,14 @@ real_epic_board() {
   run reconcile_plans
   assert_success
   assert_equal "$(agent-queue list --json --state queued | jq -r '.slug + " " + (.after // "")' | paste -sd,)" 'orphan-p2 ,orphan-p3 orphan-p2'
-  grep -q 'filed orphan.md to run its open phases' "$FLEET_DISPATCH_DIR/log.md"
+  grep -q 'filed orphan.md to run its open phases' "$FLEET_DISPATCH_JOURNAL"
   rm -f "$FLEET_DISPATCH_DIR/plans-filed"
   # held with nothing filed (its epic: new proposal waits): not marked filed, so the next pass tries again (ar-5605)
   stub agent-queue 'case "$1" in add) echo "agent-queue: x.md waits on its epic: new proposal in inbox-triage; nothing filed" >&2; exit 5 ;; esac; exit 0'
   run reconcile_plans
   assert_success
   [ ! -e "$FLEET_DISPATCH_DIR/plans-filed" ] || fail "a plan whose add filed nothing is marked filed"
-  grep -q 'left orphan.md for next pass: .*nothing filed' "$FLEET_DISPATCH_DIR/log.md"
+  grep -q 'left orphan.md for next pass: .*nothing filed' "$FLEET_DISPATCH_JOURNAL"
   # a checklist agent-queue refuses, on a project with no board: nothing to file it on, so it is said and not marked
   stub agent-queue 'case "$1" in add) echo "agent-queue: --plan x.md: could not read its Phases checklist: no ## Phases" >&2; exit 1 ;; esac; exit 0'
   run reconcile_plans
@@ -168,13 +168,13 @@ real_epic_board() {
   run reconcile_plans
   assert_success
   grep -q "notes ptask game --agent add --why fault fix(plan): orphan: agent-queue refuses its Phases checklist (no  Phases); fix it, then agent-queue add --plan $SANDBOX/orphan.md" "$NOTES_FIXTURE/calls.log"
-  grep -qxF "$SANDBOX/orphan.md"$'\t'"2,3"$'\t'"0"$'\t'"$(date +%F)" "$FLEET_DISPATCH_DIR/plans-filed"
+  grep -qxF "$SANDBOX/orphan.md"$'\t'"2,3" "$FLEET_DISPATCH_DIR/plans-filed"
   rm "$FLEET_DISPATCH_DIR/plans-filed"
   # with a board, agent-queue files each phase as its row (agent_queue_*.bats) and exits 5: filed once, then never again
   stub agent-queue 'case "$1" in add) echo "add $*" >> "$NOTES_FIXTURE/aq-adds"; echo "held orphan-p2 -> game:gm-1"; exit 5 ;; esac; exit 0'
   run reconcile_plans
   assert_success
-  grep -q 'filed orphan.md to run its open phases' "$FLEET_DISPATCH_DIR/log.md"
+  grep -q 'filed orphan.md to run its open phases' "$FLEET_DISPATCH_JOURNAL"
   run reconcile_plans
   assert_equal "$(wc -l < "$NOTES_FIXTURE/aq-adds")" 1
   grep -q -- "--plan $SANDBOX/orphan.md --project game --from auto:plans" "$NOTES_FIXTURE/aq-adds"
@@ -268,7 +268,7 @@ esac; exit 0'
   assert_equal "$(adds)" 1
   grep -qxF -- '- [ ] P2 close out ar-92: fix(x): the item found this (takes ar-92)' "$SANDBOX/orphan.md"
   assert_equal "$(grep -c 'close out' "$SANDBOX/orphan.md")" 1
-  grep -q 'filed orphan.md a phase for each loose row (ar-92)' "$FLEET_DISPATCH_DIR/log.md"
+  grep -q 'filed orphan.md a phase for each loose row (ar-92)' "$FLEET_DISPATCH_JOURNAL"
   # a second pass: the row is taken, the plan is carried by its filing record, nothing more is filed
   run reconcile_plans
   assert_equal "$(adds)" 1
@@ -319,7 +319,7 @@ esac; exit 0'
   run reconcile_plans
   run reconcile_plans
   assert_equal "$(adds)" 2
-  grep -qxF "$SANDBOX/orphan.md"$'\t'"3,4"$'\t'"2"$'\t'"$(date +%F)" "$FLEET_DISPATCH_DIR/plans-filed"
+  grep -qxF "$SANDBOX/orphan.md"$'\t'"3,4" "$FLEET_DISPATCH_DIR/plans-filed"
   # a record written before ar-4900 names the plan alone: it covers whatever is open
   printf '%s\n' "$HOME/.claude-x/plans/orphan.md" > "$FLEET_DISPATCH_DIR/plans-filed"
   printf -- '- [ ] five\n' >> "$SANDBOX/orphan.md"
@@ -333,64 +333,37 @@ esac; exit 0'
   run reconcile_plans
   assert_success
   refute_output --partial 'could not file the phases of'
-  grep -q 'left orphan.md: its open phases (2,3) already landed on items; tick its boxes' "$FLEET_DISPATCH_DIR/log.md"
-  grep -qxF "$SANDBOX/orphan.md"$'\t'"2,3"$'\t'"0"$'\t'"$(date +%F)" "$FLEET_DISPATCH_DIR/plans-filed"
+  grep -q 'left orphan.md: its open phases (2,3) already landed on items; tick its boxes' "$FLEET_DISPATCH_JOURNAL"
+  grep -qxF "$SANDBOX/orphan.md"$'\t'"2,3" "$FLEET_DISPATCH_DIR/plans-filed"
   run reconcile_plans
   assert_equal "$(adds)" 1
 }
 
-@test "reconcile_plans files at most DISPATCH_PLAN_RECONCILE_DAY phases a day, newest plan first; one past what is left waits whole (ar-7060)" {
+# 2026-12-08: the switch and the day cap only rationed old plans; filing at approval leaves none (merry-wondering-gizmo P9).
+@test "reconcile_plans files every orphan approved since the cutover in one pass, with no day cap; one approved before it never" {
   plan_reconcile_fixture
-  approved_plan big gone-big '- [ ] one\n- [ ] two\n- [ ] three'
+  approved_plan big gone-big '- [ ] one\n- [ ] two\n- [ ] three\n- [ ] four\n- [ ] five\n- [ ] six\n- [ ] seven'
   approved_plan old gone-old '- [x] one\n- [ ] two'
-  # newest first: big (3 phases), orphan (2), old (1)
-  jq -c 'if (.plan | endswith("/big.md")) then .epoch += 20 elif (.plan | endswith("/old.md")) then .epoch -= 20 else . end' \
+  PLAN_CUTOVER_EPOCH=$(( $(date +%s) - 3600 ))
+  jq -c --argjson t "$PLAN_CUTOVER_EPOCH" 'if (.plan | endswith("/old.md")) then .epoch = $t - 60 else . end' \
     "$PLAN_LEDGER" > "$PLAN_LEDGER.new" && mv "$PLAN_LEDGER.new" "$PLAN_LEDGER"
-  DISPATCH_PLAN_RECONCILE_DAY=4 run reconcile_plans
+  run reconcile_plans
   assert_success
-  # big spends 3 of 4; orphan's 2 would pass it and waits whole; old's 1 still fits behind it
+  # big's 7 phases and orphan's 2 go in the same pass: no day budget holds either
   assert_equal "$(adds)" 2
   grep -q -- "--plan $SANDBOX/big.md " "$NOTES_FIXTURE/aq-adds"
-  grep -q -- "--plan $SANDBOX/old.md " "$NOTES_FIXTURE/aq-adds"
-  run grep -c -- "--plan $SANDBOX/orphan.md " "$NOTES_FIXTURE/aq-adds"
+  grep -q -- "--plan $SANDBOX/orphan.md " "$NOTES_FIXTURE/aq-adds"
+  run grep -c -- "--plan $SANDBOX/old.md " "$NOTES_FIXTURE/aq-adds"
   assert_output 0
-  grep -q "plans left for another day: 1 (2 phases, 0 of them more than a whole day's); reconcile_plans files at most 4 phases a day (DISPATCH_PLAN_RECONCILE_DAY), 4 filed today" "$FLEET_DISPATCH_DIR/log.md"
-  # the plan it left is named for fleet-bench's plans_unqueued, which leaves it out (plan_held_today, ar-6523)
-  assert_equal "$(cat "$FLEET_DISPATCH_DIR/plans-held")" "$SANDBOX/orphan.md"$'\t'"$(date +%F)"$'\t'day
-  # the same day, the next pass: the budget is spent, nothing filed and nothing said again
-  DISPATCH_PLAN_RECONCILE_DAY=4 run reconcile_plans
+  [ ! -e "$FLEET_DISPATCH_DIR/plans-held" ] || fail "a pass wrote the retired plans-held record"
+  # the next pass: both carried by their filing records, old still never filed
+  run reconcile_plans
   assert_equal "$(adds)" 2
-  assert_equal "$(grep -c 'plans left for another day' "$FLEET_DISPATCH_DIR/log.md")" 1
-  # yesterday's filings spend nothing of today: orphan goes, and a record written before ar-7060 (no day) counts nothing
-  sed -i "s/\t$(date +%F)\$/\t2000-01-01/" "$FLEET_DISPATCH_DIR/plans-filed"
-  printf '%s\t1\n' "$SANDBOX/elsewhere.md" >> "$FLEET_DISPATCH_DIR/plans-filed"
-  DISPATCH_PLAN_RECONCILE_DAY=4 run reconcile_plans
+  # NEGATIVE CONTROL: the same plan approved at the cutover is filed
+  PLAN_CUTOVER_EPOCH=$(( PLAN_CUTOVER_EPOCH - 60 ))
+  run reconcile_plans
   assert_equal "$(adds)" 3
-  grep -qxF "$SANDBOX/orphan.md"$'\t'"2,3"$'\t'"2"$'\t'"$(date +%F)" "$FLEET_DISPATCH_DIR/plans-filed"
-  # NEGATIVE CONTROL: filed, it is no longer held; each pass rewrites the record
-  [ -e "$FLEET_DISPATCH_DIR/plans-held" ] && [ ! -s "$FLEET_DISPATCH_DIR/plans-held" ]
-}
-
-@test "reconcile_plans files nothing when DISPATCH_PLAN_RECONCILE_DAY is 0 or not a count, and says so once a day (ar-7060)" {
-  plan_reconcile_fixture
-  DISPATCH_PLAN_RECONCILE_DAY=0 run reconcile_plans
-  assert_success
-  assert_equal "$(adds)" 0
-  # a pass that files nothing still says so, once a day, naming the plan no whole day fits
-  grep -q "plans left for another day: 1 (2 phases, 1 of them more than a whole day's); reconcile_plans files at most 0 phases a day" "$FLEET_DISPATCH_DIR/log.md"
-  # more phases than a whole day's: held as big, which files only by hand
-  assert_equal "$(cat "$FLEET_DISPATCH_DIR/plans-held")" "$SANDBOX/orphan.md"$'\t'"$(date +%F)"$'\t'big
-  DISPATCH_PLAN_RECONCILE_DAY=0 run reconcile_plans
-  assert_equal "$(grep -c 'plans left for another day' "$FLEET_DISPATCH_DIR/log.md")" 1
-  DISPATCH_PLAN_RECONCILE_DAY=lots run reconcile_plans
-  assert_success
-  assert_output --partial 'DISPATCH_PLAN_RECONCILE_DAY=lots is not a count of phases'
-  assert_equal "$(adds)" 0
-  # a pass that files nothing for a bad budget holds nothing either, so the record clears (ar-6523)
-  [ -e "$FLEET_DISPATCH_DIR/plans-held" ] && [ ! -s "$FLEET_DISPATCH_DIR/plans-held" ]
-  # NEGATIVE CONTROL: a budget that fits the plan files it
-  DISPATCH_PLAN_RECONCILE_DAY=2 run reconcile_plans
-  assert_equal "$(adds)" 1
+  grep -q -- "--plan $SANDBOX/old.md " "$NOTES_FIXTURE/aq-adds"
 }
 
 @test "plans_orphaned keys a plan by its file name: one approved from two account dirs is one line (ar-6523)" {
@@ -480,14 +453,15 @@ printf "{\"slug\":\"last\",\"task\":\"carry on with %s/named.md\"}\n" "'"$SANDBO
   assert_equal "$(jq -r .plan <<<"$output")" "$SANDBOX/orphan.md"
 }
 
-@test "reap acts on nothing when it cannot read the sessions, or when reconcile is off" {
+@test "reap acts on nothing when it cannot read the sessions" {
   approved_plan orphan gone-session
   stub agent-ask 'exit 1'
   run reconcile_plans
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" ''
+  # NEGATIVE CONTROL: the sessions read, so the orphan is filed
   stub agent-ask 'echo other-session'
-  DISPATCH_PLAN_RECONCILE=0 run reconcile_plans
-  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" ''
+  run reconcile_plans
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug | sort | paste -sd,)" 'orphan-p2,orphan-p3'
 }
 
 @test "reap queues a plan once: a phase that failed or was cancelled does not come back" {
@@ -536,6 +510,47 @@ printf "{\"slug\":\"last\",\"task\":\"carry on with %s/named.md\"}\n" "'"$SANDBO
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-5-4'
   # a returned item keeps the slug spent
   agent-queue return verify-gm-5-4 --why 'not now' >/dev/null
+  reconcile_epics
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" ''
+}
+
+@test "reap queues one verify for an epic two rollups list, on its home project, however many passes run (ar-8037)" {
+  project game beta "$SANDBOX/repos/game"
+  jq '.trackers.game += {code: "gm", lab: "bnb"}' "$DISPATCH_PROJECT_MAP" >"$SANDBOX/map.new" && mv "$SANDBOX/map.new" "$DISPATCH_PROJECT_MAP"
+  # the playground's rollup lists the game epic it holds leaves of, with its own count, and comes first
+  # (bar-93 on 2026-12-06: shape-city done 4, unity-core-playground done 1, queued as verify-bar-93-4 and -1)
+  epics_fixture '[{"name": "playground", "profile": "bnb", "epics": [{"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 0, "done": 1}]},
+    {"name": "game", "profile": "bnb", "epics": [{"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 0, "done": 3}]}]'
+  run reconcile_epics
+  assert_success
+  reconcile_epics
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-5-4'
+  it=$(agent-queue show verify-gm-5-4 --json)
+  assert_equal "$(jq -r .project <<<"$it")" game
+  run jq -r .task <<<"$it"
+  assert_output --partial 'notes --profile bnb ptask game done gm-5 --proof "<evidence>"'
+  # a leaf landing in either rollup raises the summed count: the next round gets its one check
+  epics_fixture '[{"name": "playground", "profile": "bnb", "epics": [{"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 0, "done": 2}]},
+    {"name": "game", "profile": "bnb", "epics": [{"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 0, "done": 3}]}]'
+  agent-queue cancel verify-gm-5-4 >/dev/null
+  reconcile_epics
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-5-5'
+  # the home rollup still holding a leaf open holds it, however landed the playground's reads; a childless
+  # home listing (no leaves of its own there) does not, and the verify is still the home's: its epic row is there
+  agent-queue cancel verify-gm-5-5 >/dev/null
+  epics_fixture '[{"name": "playground", "profile": "bnb", "epics": [{"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 0, "done": 4}]},
+    {"name": "game", "profile": "bnb", "epics": [{"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 2, "done": 3}]}]'
+  reconcile_epics
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" ''
+  epics_fixture '[{"name": "playground", "profile": "bnb", "epics": [{"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 0, "done": 6}]},
+    {"name": "game", "profile": "bnb", "epics": [{"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 1, "done": 0, "childless": true}]}]'
+  reconcile_epics
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-5-6'
+  assert_equal "$(agent-queue show verify-gm-5-6 --json | jq -r .project)" game
+  # an automation-off home is the epic's home still: the playground's rollup never takes its verify
+  agent-queue cancel verify-gm-5-6 >/dev/null
+  epics_fixture '[{"name": "playground", "profile": "bnb", "epics": [{"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 0, "done": 1}]},
+    {"name": "game", "profile": "bnb", "automation": false, "epics": [{"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 0, "done": 3}]}]'
   reconcile_epics
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" ''
 }

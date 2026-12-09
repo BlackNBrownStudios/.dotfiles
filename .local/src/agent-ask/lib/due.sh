@@ -2,6 +2,9 @@
 # agent-ask lib/due.sh: Time-driven asks: live answers that land after a delay, rejudging timed-out ones (sweep, assume-due), and park, unpark, expire and recommend.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
+# drop_arm <file>: the ask is not armed any more, and keeps no answer to assume.
+drop_arm() { drop_field "$1" assume_at assume_answer "${@:2}"; }
+
 # delay_rows: the live cells as `<type> <level> <minutes>`, one per line; the one reader of
 # DELAY_RULES (space or comma separated). A hard stop (JUDGE_HARD_STOPS), a row that is not
 # `<type>@<level>=<minutes>`, a level that is none of JUDGE_LEVELS and a second row for one type that does not reach a higher level than its
@@ -148,7 +151,8 @@ timed_out_reason() { printf '%s%ss%s' "$TIMED_OUT" "$AGENT_ASK_JUDGE_TIMEOUT" "$
 # rejudge <file> [guard reason]: judge the pending ask again (behind the guard when a reason is
 # given) and act on the verdict: joined to an older ask, else a live answer through
 # cmd_answer's delivery (typed into a live session, else a board row, then resume), or armed when
-# its type waits. Prints the settle, `answered <x>`, `armed <x>`, or `yours`.
+# its type waits; an action ask post left with the human is routed to a sheet row (reroute_action).
+# Prints the settle, `routed`, `answered <x>`, `armed <x>`, or `yours`.
 rejudge() {
   local f="$1" id ans settled said=yours rc=0
   id="$(field "$f" id)"
@@ -158,6 +162,8 @@ rejudge() {
   if [ "$rc" = "$EX_BUDGET" ]; then printf '%s\n' "$said"; return 0; fi
   if settled="$(settle_by_verdict "$f")"; then
     said="$settled"
+  elif reroute_action "$f"; then
+    said=routed
   elif ans="$(live_answer "$f")"; then
     if ! live_due "$f" "$ans"; then said="armed $ans"
     elif cmd_answer --by judge "$id" "$ans" 2>/dev/null; then said="answered $ans"; fi
@@ -168,8 +174,8 @@ rejudge() {
 # rejudge_timed_out: judge once more a pending ask whose judge call post's guard ended. Nothing
 # else judged one again but a hand-run sweep, so it stayed the human's: 12 asks from 2026-11-05 to
 # 11-23, 6 of them ended before the model call began (ar-2553). A second timeout is not tried again.
-# One ask a pass: each call can take the guard plus its kill wait, inside fleet-state's
-# TimeoutStartSec, and the pass runs every minute.
+# One ask a pass: each call can take the guard plus its kill wait, inside
+# agent-ask-due.service's TimeoutStartSec, and fleet-state.service starts it every minute.
 rejudge_timed_out() {
   local f why
   # A switched-off judge keeps the error verdict, so the first such ask would be picked every pass.
@@ -198,6 +204,20 @@ cmd_sweep() {
     said="$(rejudge "$f")"
     printf '%s\t%s\t%s\t%s\t%s\n' "$(field "$f" project)" "$id" "$said" "$(field "$f" judge_rule)" "$(field "$f" judge_reason)"
   done < <(ask_files "$scope" | sort)
+}
+
+# settle_released: answer each routed ask whose hold is gone, as its release does (agent-hold
+# release calls agent-ask released). A failed call, or a hold file removed by hand, would leave the
+# ask cancelled and its resume never run. Only an ask the hold carried (a resume or a blocker,
+# route_physical), and only once agent-hold reads the hold free (cmd_released); record_answer makes
+# it once, so a release racing this pass answers it one time.
+settle_released() {
+  local f
+  while IFS= read -r f; do
+    is_routed "$f" && [ -n "$(field "$f" resume)$(field "$f" blocker)" ] || continue
+    cmd_released "$(field "$f" id)" "$(field "$f" routed_hold)" 2>/dev/null || continue
+    echo "agent-ask: $(field "$f" id) answered done: its hold $(field "$f" routed_hold) is gone" >&2
+  done < <(ask_files --all | xargs -r -d '\n' grep -l '^routed_hold: .' 2>/dev/null)
 }
 
 # cmd_assume_due: fire every armed ask whose wait has passed. The verdict is read again first, and
@@ -229,6 +249,7 @@ cmd_assume_due() {
     cmd_answer --by judge "${ASK[id]}" "$ans"
   done < <(ask_files --all | xargs -r -d '\n' grep -l '^assume_at: .' 2>/dev/null |
     ask_open_files)
+  settle_released
   cmd_expire
   standing_pass
   # Last, so a stalled call never holds expiry.
@@ -307,7 +328,7 @@ cmd_park() {
     esac
   done
   [ -n "$id" ] || { echo "usage: agent-ask park <id> [--until <date>]" >&2; return 2; }
-  f="$(find_ask "$id")"
+  f="$(ask_file "$id")"
   [ -n "$f" ] || { echo "agent-ask: no ask '$id'" >&2; return 1; }
   [ "$(field "$f" status)" = pending ] || { echo "agent-ask: $id is $(field "$f" status); only a pending ask parks" >&2; return 1; }
   if [ -n "$until" ]; then
@@ -329,7 +350,7 @@ cmd_park() {
 cmd_unpark() {
   local id="${1:-}" f
   [ -n "$id" ] || { echo "usage: agent-ask unpark <id>" >&2; return 2; }
-  f="$(find_ask "$id")"
+  f="$(ask_file "$id")"
   [ -n "$f" ] || { echo "agent-ask: no ask '$id'" >&2; return 1; }
   drop_field "$f" parked_until parked_at parked_by
   queue_changed
@@ -502,7 +523,7 @@ cmd_recommend() {
   local id="${1:-}" opt="${2:-}"
   [ -n "$id" ] && [ -n "$opt" ] || { echo "usage: agent-ask recommend <id> <option> [why...]" >&2; return 2; }
   shift 2
-  local f; f="$(find_ask "$id")"
+  local f; f="$(ask_file "$id")"
   [ -n "$f" ] || { echo "agent-ask: no ask '$id'" >&2; return 1; }
   local options; options="$(field "$f" options)"
   case "|$options|" in
@@ -527,7 +548,7 @@ cmd_line() {
   shift
   text="$(oneline "$*")"
   [ -n "$text" ] || { echo "usage: agent-ask line <id> <text...>" >&2; return 2; }
-  f="$(find_ask "$id")"
+  f="$(ask_file "$id")"
   [ -n "$f" ] || { echo "agent-ask: no ask '$id'" >&2; return 1; }
   (
     command -v flock >/dev/null 2>&1 && flock 9
