@@ -54,7 +54,22 @@ fail_before() { env -u BATS_TEST_FILENAME -u BATS_TEST_DIRNAME -u BATS_TEST_NAME
   assert_success
   assert_output --partial 'fail-before: tests/unit/a_sum.bats settles the check, so the files after it are not run'
   assert_output --partial 'fail-before: ok, 1 of 1 new or changed tests fail on base'
+  assert_output --partial '(1 of 2 changed file(s) run)'
   [ ! -e "$BATS_TEST_TMPDIR/b-ran" ] || fail "b_later.bats ran after a_sum.bats settled the check"
+}
+
+@test "a first file that only passes on base does not settle the check: the next file runs, and its real failure counts" {
+  printf '#!/bin/sh\necho $(($1 + $2))\n' >"$FIX/bin/sum.sh"
+  printf '@test "a runs" {\n  touch "%s/a-ran"\n}\n' "$BATS_TEST_TMPDIR" >"$FIX/tests/unit/a_first.bats"
+  printf '@test "sum adds" {\n  run "$BATS_TEST_DIRNAME/../../bin/sum.sh" 1 2\n  [ "$output" = 3 ]\n}\n' >"$FIX/tests/unit/b_sum.bats"
+  commit fix
+  run fail_before
+  assert_success
+  [ -e "$BATS_TEST_TMPDIR/a-ran" ] || fail "a_first.bats did not run"
+  assert_output --partial '"a runs": passed on base'
+  assert_output --partial 'fail-before: tests/unit/b_sum.bats: "sum adds": fails on base for the bug'
+  assert_output --partial 'fail-before: ok, 1 of 2 new or changed tests fail on base'
+  assert_output --partial '(2 of 2 changed file(s) run)'
 }
 
 @test "a new test that passes on base fails the check" {
