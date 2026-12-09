@@ -606,7 +606,7 @@ mod tests {
         let (releases, schedules, projects) =
             (Default::default(), Default::default(), Default::default());
         let waits = Default::default();
-        let rail = crate::flow::tests::rail_fixture();
+        let rail = crate::flow::tests::rail::fixture();
         let trader = vec![crate::money::Source {
             name: "Alpaca (paper)".into(),
             made: Some(vec![]),
@@ -719,7 +719,7 @@ mod tests {
             partial,
             Card::failed("costs", "Costs", "", "ccusage: timed out"),
             Card::reading("infra", "Infra"),
-            crate::cards::flow(&crate::flow::tests::rail_fixture(), Some(3)),
+            crate::cards::flow(&crate::flow::tests::rail::fixture(), Some(3)),
             crate::cards::trader(&[crate::money::Source {
                 name: "Alpaca (paper)".into(),
                 made: Some(vec![crate::money::Amount {

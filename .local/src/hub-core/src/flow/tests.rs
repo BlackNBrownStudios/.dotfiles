@@ -6,6 +6,7 @@ use crate::queue_verdict::{Line, Verdict};
 use crate::settings_live::Holds;
 
 mod promote;
+pub(crate) mod rail;
 
 /// The fixture registry with nothing held.
 pub(crate) fn stages() -> Stages {
@@ -21,11 +22,6 @@ pub(crate) fn pipe(ratio: f64) -> Pipeline {
         ("dispatch", 21, 1.0, 0.1),
         ("waiting", 2, 540.0, ratio),
     ])
-}
-
-/// A rail over the fixtures, for a reader of the rail elsewhere (the Flow card).
-pub(crate) fn rail_fixture() -> Rail {
-    Rail::build(Some(&queue()), Some(&Ok(Some(pipe(0.5)))), &stages(), 0)
 }
 
 pub(crate) fn queue() -> Queue {

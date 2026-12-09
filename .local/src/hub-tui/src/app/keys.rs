@@ -751,7 +751,7 @@ impl App {
             projects: projects.as_ref().map(Ok),
             rail: rail.as_ref(),
             needs: Some(home.waiting().count),
-            trader: self.trader.as_ref().map(Ok),
+            trader: self.polls.trader.data.as_ref().map(Ok),
         })
     }
 
@@ -831,7 +831,7 @@ impl App {
             self.costs = costs.join().ok();
             self.schedules = schedules.join().ok();
             self.releases = releases.join().ok();
-            self.trader = trader.join().ok();
+            self.polls.trader.data = trader.join().ok();
             self.projects = projects.join().ok();
             if let Some((a, reds)) = alerts.and_then(|h| h.join().ok()) {
                 self.alerts = Some(a);

@@ -592,12 +592,13 @@ impl Read {
 }
 
 /// The polled reads: the Stack tab's (`STACK_REFRESH`) and the Settings tab's (`SETTINGS_REFRESH`);
-/// and Infra's Providers, read beside each Infra read.
+/// Infra's Providers, read beside each Infra read; the Trader card's (`TRADER_REFRESH`).
 #[derive(Default)]
 pub struct Polls {
     pub stack: Polled<hub_core::stack::Stack>,
     pub settings: Polled<crate::settingstab::Read>,
     pub providers: Polled<hub_core::providers::Providers>,
+    pub trader: Polled<Vec<hub_core::money::Source>>,
 }
 
 /// A tab's read when no file feeds it: the last result, the read in flight and when it finished,
@@ -688,8 +689,6 @@ pub struct App {
     /// The Costs tab's read, None until the first; `--once` and `hub cards` hold only the card's sources here
     /// (`costs::read_card`), which no tab renders.
     pub costs: Option<hub_core::costs::Costs>,
-    /// The Trader card's read; None until the first.
-    pub trader: Option<Vec<hub_core::money::Source>>,
     /// The Costs tab's cut, window, query and sort.
     pub cv: crate::coststab::CostsView,
     /// The reads no file feeds: Stack and Settings.
@@ -833,8 +832,6 @@ pub struct App {
     schedules_at: Option<std::time::Instant>,
     costs_read: Read,
     costs_at: Option<std::time::Instant>,
-    trader_read: Read,
-    trader_at: Option<std::time::Instant>,
     actions_read: Read,
     work_read: Read,
     fleet_read: Read,
@@ -873,6 +870,7 @@ mod handle;
 mod keys;
 
 mod draw;
+mod trader;
 
 /// The inner tab shown on the tabs whose Left and Right only step it (`App::inner_key`).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -932,7 +930,6 @@ impl App {
             ladder: None,
             coverage: None,
             costs: None,
-            trader: None,
             polls: Polls::default(),
             stv: StackView::default(),
             cv: crate::coststab::CostsView::default(),
@@ -1012,8 +1009,6 @@ impl App {
             schedules_at: None,
             costs_read: Read::default(),
             costs_at: None,
-            trader_read: Read::default(),
-            trader_at: None,
             actions_read: Read::default(),
             work_read: Read::default(),
             fleet_read: Read::default(),

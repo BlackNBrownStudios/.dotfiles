@@ -69,9 +69,6 @@ impl App {
         {
             self.read_costs();
         }
-        if home && self.trader_at.is_none_or(|t| t.elapsed() >= TRADER_REFRESH) {
-            self.read_trader();
-        }
         self.read_polled(self.tab, true);
         if self.tab == Tab::Home {
             self.read_night();
@@ -129,6 +126,12 @@ impl App {
                     self.read_settings();
                 }
             }
+            Msg::Trader(t) => {
+                self.polls.trader.got(t);
+                if self.polls.trader.read.done() && self.tab.cards() {
+                    self.read_trader();
+                }
+            }
             _ => {}
         }
     }
@@ -164,14 +167,7 @@ impl App {
                     self.read_costs();
                 }
             }
-            Msg::Trader(t) => {
-                self.trader = Some(t);
-                self.trader_at = Some(std::time::Instant::now());
-                if self.trader_read.done() && self.tab.cards() {
-                    self.read_trader();
-                }
-            }
-            m @ (Msg::Stack(_) | Msg::Settings(_)) => self.handle_polled(m),
+            m @ (Msg::Stack(_) | Msg::Settings(_) | Msg::Trader(_)) => self.handle_polled(m),
             Msg::Schedules(s) => {
                 let id = self.selected_schedule().map(schedules::row_id);
                 self.schedules = Some(*s);
