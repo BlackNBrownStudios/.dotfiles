@@ -119,7 +119,7 @@ const laneLabels = (d) => ({
   ...Object.fromEntries(LANE_STEPS.map((k, i) => [k, [d?.cols?.[i] || k, "n"]])),
 });
 const laneCells = {
-  title: (x) => `<td><a href="${esc(hrefTo("queue", x.slug))}">${esc(x.title || x.slug)}</a></td>`,
+  title: (x) => `<td><a href="${esc(hrefTo("queue", x.slug))}" title="${esc(shownFull(x.title))}">${esc(x.title?.text || x.slug)}</a></td>`,
   project: (x) => `<td>${esc(x.project)}</td>`,
   step: (x) => `<td>${esc(x.label)}</td>`,
   here: (x) => `<td class="n">${esc(dur(x.here_min))}</td>`,

@@ -14,7 +14,7 @@ use std::collections::HashMap;
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct LaneRow {
     pub slug: String,
-    pub title: String,
+    pub title: crate::display::Shown,
     pub project: String,
     /// The step it is in now, and that step's label.
     pub step: String,
@@ -50,7 +50,7 @@ impl Row for LaneRow {
 
     fn val(&self, col: &str) -> Val {
         match col {
-            "title" => Val::Text(self.title.clone()),
+            "title" => Val::word(self.title.full()),
             "project" => Val::Text(self.project.clone()),
             "step" => Val::Text(self.label.clone()),
             "here" => Val::Num(self.here_min as f64),
@@ -80,7 +80,7 @@ pub fn lanes(queue: Option<&Queue>, p: Option<&Pipeline>) -> Option<Lanes> {
             let l = by_slug.get(i.slug.as_str())?;
             Some(LaneRow {
                 slug: i.slug.clone(),
-                title: i.title.to_string(),
+                title: i.title.clone(),
                 project: i.project.clone(),
                 step: l.step.clone(),
                 label: super::step_label(&l.step),
