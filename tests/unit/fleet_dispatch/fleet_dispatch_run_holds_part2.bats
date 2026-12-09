@@ -38,6 +38,34 @@ load 'fleet_dispatch_run_holds'
   [ -n "$(qitem running fix-menu)" ] || fail "fix-menu is not running"
 }
 
+# ar-8363: a full store-sync holds store-sync's one lock, so a push inside each launch ran a round's worker starts one
+# after another (11 starts of one round recorded over 82 s on 2026-12-08).
+@test "a round's worker starts share one store push before their panes and one after, never one a launch (ar-8363)" {
+  game_ready
+  worker '2.0 16 1 50'
+  echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
+  agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
+  agent-queue add --project game --slug fix-sound --priority high "Fix the sound" >/dev/null
+  DISPATCH_PER_PASS=2 run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=fix-menu"
+  assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=fix-sound"
+  assert_output --regexp 'start: store push for (fix-menu fix-sound|fix-sound fix-menu) before their panes: [0-9]+s'
+  assert_output --regexp 'start: store push for (fix-menu fix-sound|fix-sound fix-menu) after their starts: [0-9]+s'
+  assert_output --regexp 'start: store pull on razer-laptop for (fix-menu fix-sound|fix-sound fix-menu): [0-9]+s'
+  local log="$NOTES_FIXTURE/calls.log" link wtnew pull
+  link=$(grep -n "exec env 'claude-acct' 'link'" "$log" | head -1 | cut -d: -f1)
+  wtnew=$(grep -n '^wt new --host razer-laptop' "$log" | tail -1 | cut -d: -f1)
+  pull=$(grep -n '^systemd-run --user --wait --quiet --collect store-sync$' "$log" | head -1 | cut -d: -f1)
+  [ -n "$link" ] && [ -n "$wtnew" ] && [ -n "$pull" ] || fail "no launch or pull in the calls (link=$link wt=$wtnew pull=$pull)"
+  # No full sync inside either launch, one before them, and one between the launches and the worker's one pull.
+  assert_equal "$(awk -v l="$link" -v w="$wtnew" 'NR > l && NR < w && /^store-sync *$/' "$log" | wc -l)" 0
+  assert_equal "$(awk -v l="$link" 'NR < l && /^store-sync *$/' "$log" | wc -l)" 1   # the round's push: this pass fills after its starts
+  assert_equal "$(awk -v w="$wtnew" -v p="$pull" 'NR > w && NR < p && /^store-sync *$/' "$log" | wc -l)" 1
+  assert_equal "$(grep -c '^systemd-run --user --wait --quiet --collect store-sync$' "$log")" 1
+  [ -n "$(qitem running fix-menu)" ] && [ -n "$(qitem running fix-sound)" ] || fail "both items are not running"
+}
+
 # 2026-11-18: a 96 C workstation (fleet-assess HOLD) held every start for hours while razer-laptop sat
 # at load 1.3 with 3 free slots. fleet-assess reads only this machine, so it holds only a start here.
 @test "a fleet-assess HOLD here places a light item on an open worker; with no worker open it holds the pass" {

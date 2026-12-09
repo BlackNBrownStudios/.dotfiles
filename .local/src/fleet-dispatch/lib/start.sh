@@ -21,9 +21,16 @@ validate_self_why() {
   fi
 }
 
-worker_store_pull() {
+worker_store_pull() { store_push; worker_pull "$@"; }
+
+# store_push -- this store's full sync to origin, bounded by WORKER_PULL_SECS; rc 0 when it confirmed. A full sync,
+# never `--now` (fleet-dispatch, WORKER_PULL_SECS). It holds store-sync's one lock, so a round pushes once for all its
+# worker starts (start_round_run), never once a start.
+store_push() { timeout "$WORKER_PULL_SECS" store-sync </dev/null >/dev/null 2>&1; }
+
+# worker_pull <host> <item>... -- worker_store_pull past the push: <host>'s store pulls, then reads each <item> running.
+worker_pull() {
   local st host=$1 item; shift
-  timeout "$WORKER_PULL_SECS" store-sync </dev/null >/dev/null 2>&1
   fleet_host_run "$host" timeout "$WORKER_PULL_SECS" systemd-run --user --wait --quiet --collect store-sync >/dev/null 2>&1 ||
     { say "start: $host could not run its store sync, so its store may not hold $* as running; a close there before its next sync conflicts"; return 0; }
   for item; do
@@ -405,9 +412,9 @@ start_fresh() {
   # A pane on another host reads that host's store clone, and an item missing there is read from origin
   # (agent-queue show): push it to origin before the pane opens, or the session's first show finds it nowhere
   # it can read and adds a second copy. pmp-427 sat unpushed on razer-laptop for 20 minutes and reached
-  # origin only with worker_store_pull, a minute after its pane opened (2026-12-06, ar-8035). A full sync,
-  # never `--now`, for worker_store_pull's reason (fleet-dispatch, WORKER_PULL_SECS).
-  [ -z "$host" ] || { timeout "$WORKER_PULL_SECS" store-sync </dev/null >/dev/null 2>&1 || say "start: this store's sync before the pane on $host did not confirm (exit or timeout), so origin may not hold $item yet; its session reads it once a sync carries it"; start_mark sync; }
+  # origin only with worker_store_pull, a minute after its pane opened (2026-12-06, ar-8035). A round's start
+  # (START_PULL) leaves it to the round's one push before its launches (start_round_run).
+  [ -z "$host" ] || [ -n "${START_PULL:-}" ] || { store_push || say "start: this store's sync before the pane on $host did not confirm (exit or timeout), so origin may not hold $item yet; its session reads it once a sync carries it"; start_mark sync; }
   session=$({ [ -n "$host" ] || cd "$cwd"; } && WT_NEW_CMD="$cmd" no_inherit wt new ${host:+--host "$host"} ${base:+--base "$base"} --server "$server" --detach -c "$cwd" | tail -1)
   [ -n "$session" ] || { say "wt new failed for queue item $item; it stays queued"; exec 8>&-; return 1; }
   start_mark wt

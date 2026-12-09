@@ -9,23 +9,8 @@ use crate::json::{self, Value};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
 
-/// `{k: v, ...}` in this order.
-fn obj(kv: Vec<(&str, Value)>) -> Value {
-    Value::Obj(kv.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
-}
-
 fn opt(x: Option<f64>) -> Value {
     x.map_or(Value::Null, Value::Num)
-}
-
-/// `. + {k: v}` on an object: the key keeps its place when it is there, else goes last.
-fn put(o: &mut Value, k: &str, v: Value) {
-    if let Value::Obj(kv) = o {
-        match kv.iter_mut().find(|(key, _)| key == k) {
-            Some(slot) => slot.1 = v,
-            None => kv.push((k.to_string(), v)),
-        }
-    }
 }
 
 fn num_of(v: &Value) -> Option<f64> {
@@ -121,7 +106,7 @@ pub fn limits(defaults: &Value, overrides: &Value) -> Result<Value, String> {
     let mut out = defaults.clone();
     for (k, v) in entries(overrides) {
         if *v != Value::Null {
-            put(&mut out, k, v.clone());
+            out.put(k, v.clone());
         }
     }
     Ok(out)
@@ -169,11 +154,11 @@ pub fn facts(
     let live = live
         .iter()
         .map(|(k, es)| {
-            let v = obj(vec![("avg_24h", avg(es, 86400)), ("avg_2h", avg(es, 7200))]);
+            let v = Value::obj(vec![("avg_24h", avg(es, 86400)), ("avg_2h", avg(es, 7200))]);
             (k.clone(), v)
         })
         .collect();
-    Ok(obj(vec![
+    Ok(Value::obj(vec![
         ("t", Value::Num(t as f64)),
         ("prom", Value::Arr(prom)),
         ("unfetched", Value::Arr(unfetched)),
@@ -217,13 +202,13 @@ fn row(
     cost: String,
 ) -> Value {
     let (numbers, window, source) = ev;
-    obj(vec![
+    Value::obj(vec![
         ("rule", Value::Str(rule.into())),
         ("scope", Value::Str(scope)),
         ("decision_class", Value::Str(class.into())),
         (
             "evidence",
-            obj(vec![
+            Value::obj(vec![
                 ("numbers", numbers),
                 ("window", Value::Str(window.into())),
                 ("source", Value::Str(source.into())),
@@ -236,7 +221,7 @@ fn row(
 
 /// finding_blind: one unstamped row for a source no rule could read.
 pub fn blind(scope: &str, source: &str, conclusion: &str) -> Value {
-    let ev = (obj(vec![]), "now", source);
+    let ev = (Value::obj(vec![]), "now", source);
     row(
         "blind",
         scope.into(),
@@ -449,7 +434,7 @@ fn pinned(p: &Pool) -> bool {
 }
 
 fn pool_numbers(p: &Pool) -> Value {
-    let mut n = obj(vec![
+    let mut n = Value::obj(vec![
         ("waiting", Value::Num(p.waiting)),
         ("busy", opt(p.k.u)),
         ("slots", opt(p.k.s)),
@@ -461,16 +446,12 @@ fn pool_numbers(p: &Pool) -> Value {
         } else {
             ("pool_busy", "pool_slots")
         };
-        put(&mut n, bk, opt(p.own.u));
-        put(&mut n, sk, opt(p.own.s));
-        put(
-            &mut n,
-            "labels",
-            p.want.clone().map_or(Value::Null, Value::Str),
-        );
-        put(&mut n, "runners", opt(p.mr));
+        n.put(bk, opt(p.own.u));
+        n.put(sk, opt(p.own.s));
+        n.put("labels", p.want.clone().map_or(Value::Null, Value::Str));
+        n.put("runners", opt(p.mr));
     } else if p.unread {
-        put(&mut n, "match_unread", Value::Num(1.0));
+        n.put("match_unread", Value::Num(1.0));
     }
     n
 }
@@ -545,8 +526,8 @@ fn starved(a: &Value, l: &Limits) -> Vec<Value> {
             why,
             format!("{} jobs waiting", json::num(p.waiting)),
         );
-        put(&mut r, "repos", p.repos);
-        put(&mut r, "bind", Value::Str(bind.into()));
+        r.put("repos", p.repos);
+        r.put("bind", Value::Str(bind.into()));
         out.push(r);
     }
     out
@@ -567,7 +548,7 @@ fn host_overload(snaps: [&Value; 3], l: &Limits) -> Vec<Value> {
             continue;
         }
         let per = round1(v / n);
-        let numbers = obj(vec![
+        let numbers = Value::obj(vec![
             ("load", Value::Num(v)),
             ("cores", Value::Num(n)),
             ("per_core", Value::Num(per)),
@@ -622,7 +603,7 @@ fn throughput_drop(f: &Value, l: &Limits) -> Vec<Value> {
         {
             continue;
         }
-        let numbers = obj(vec![
+        let numbers = Value::obj(vec![
             ("merges_h_2h", Value::Num(now)),
             ("merges_h_24h", Value::Num(round1(base))),
             ("live_2h", Value::Num(round1(a2))),
@@ -701,14 +682,14 @@ pub fn stamp(rows: Vec<Value>, prior: &[Value], t: i64, l: &Limits) -> Vec<Value
                 .cloned()
                 .unwrap_or(Value::Num(tf));
             let fact = format!("{rule} {scope} @{}", ep.text());
-            put(&mut r, "epoch", Value::Num(tf));
-            put(&mut r, "at", Value::Str(at.clone()));
-            put(&mut r, "episode", ep.clone());
-            put(&mut r, "fact", Value::Str(fact));
+            r.put("epoch", Value::Num(tf));
+            r.put("at", Value::Str(at.clone()));
+            r.put("episode", ep.clone());
+            r.put("fact", Value::Str(fact));
             let paged = matches!(rule.as_str(), "starved" | "host-overload")
                 && r.at("bind").as_str() != Some("off");
             if paged && num_of(&ep).is_some_and(|e| tf - e >= l.human_after_min * 60.0) {
-                put(&mut r, "decision_class", Value::Str("human".into()));
+                r.put("decision_class", Value::Str("human".into()));
             }
             r
         })
@@ -825,7 +806,7 @@ fn episode(g: &[&Value], rs: Option<&Vec<&Value>>, t: f64, l: &Limits) -> Value 
     };
     let dark = human != Value::Null && acted == Value::Null;
     let open = num_of(&last).is_some_and(|e| t - e <= l.clear_s());
-    obj(vec![
+    Value::obj(vec![
         ("fact", first.at("fact").clone()),
         ("rule", first.at("rule").clone()),
         ("scope", first.at("scope").clone()),
@@ -1013,14 +994,14 @@ mod tests {
         assert_eq!(rule_scopes(&r), ["blind merges:x", "blind prom"]);
         assert_eq!(r[1].at("decision_class").as_str(), Some("report"));
         let mut f = v(r#"{"t":1800000000,"unfetched":[],"merges":{},"live":{}}"#);
-        put(&mut f, "prom", snaps([40.0, 33.0, 32.0]));
+        f.put("prom", snaps([40.0, 33.0, 32.0]));
         let r = rows(&f, &lim(), &req);
         assert_eq!(rule_scopes(&r), ["blind prom:cc:none", "host-overload h"]);
         assert_eq!(
             r[1].at("conclusion").text(),
             "load 40 on 16 cores for 20m (2.5x)"
         );
-        put(&mut f, "prom", snaps([40.0, 33.0, 31.0]));
+        f.put("prom", snaps([40.0, 33.0, 31.0]));
         assert_eq!(
             rule_scopes(&rows(&f, &lim(), &req)),
             ["blind prom:cc:none"],
