@@ -41,6 +41,8 @@ file_routed() {
     say "$p: held, the board's daily cap is reached (intake.daily_cap): $raw"
     hold "$src" "$text" "cap $p: no room today for $new new agent rows past the gate (intake.daily_cap)"; return 2
   fi
+  # The gate judges health work on the line, as improve does (filing.rs followup_refusal), so improve
+  # refuses a gate refusal only when the two disagree on the admission rows: the line is left.
   improve_line "$src" "$raw" "$text" "$p" "intake gate: no evidenced fault, plan phase or ask" && return 2
   return 1
 }

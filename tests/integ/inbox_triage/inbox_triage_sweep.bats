@@ -363,6 +363,24 @@ load 'common'
 
 # notes asks the gate of every row before the cap of any (filing.rs followup_refusal), so a split's
 # unevidenced row is the gate's refusal, not hidden behind the cap its critical row meets first.
+# The gate judged the model's row and notes improve the line, so a health line whose row lost its
+# number was refused by both and waited in the inbox: 56 did on 2026-12-08.
+@test "a health-work line whose filed row drops its number passes the gate as improve judges it (negative control: a polish line is kept)" {
+  sheet '- [ ] fix(ci): the smoke job fails 3 of 23 runs on a transient 502 #agent #from/ab12cd34\n- [ ] chore(ui): a nicer empty state #agent #from/ab12cd34\n' ''
+  answer '{"n": 1, "action": "file", "rows": ["fix(ci): the smoke job survives a transient 5xx #size/s #normal"], "lane": "agent"}' \
+    '{"n": 2, "action": "file", "rows": ["chore(ui): a nicer empty state #size/s #normal"], "lane": "agent"}'
+  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
+  assert_success
+  assert_output --partial 'improvements 1'
+  run cat "$PROJ/scratch/agent/README.md"
+  assert_output --partial 'survives a transient 5xx'
+  refute_output --partial 'empty state'
+  grep -q 'a nicer empty state' "$PROJ/scratch/improvements.md" || fail "the polish line was not kept as an improvement"
+  run inbox
+  refute_output --partial 'transient 502'
+  refute_output --partial 'empty state'
+}
+
 @test "daily cap: a split with one non-critical row on a full board meets the gate and is kept as an improvement" {
   settings set intake.daily_cap 0 >/dev/null
   sheet '- [ ] feat(ui): a lobby filter and a nicer empty state #agent #from/ab12cd34\n' ''

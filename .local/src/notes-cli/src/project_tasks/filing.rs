@@ -479,7 +479,11 @@ pub(super) fn followup_refusal(
     // by the same rows as when its writer files it while triage is off (`Writer::gated`,
     // `Writer::capped`).
     let carried = carried_origin(&line.text);
-    let ungated = carried.is_some() && admission::exempt(admission::GATE_HAND_TOOL);
+    // Health work on the session's line passes as `notes improve` judges it (improve.rs board_work
+    // reads the line): a row the model rewrote without the line's number would be refused by both.
+    let ungated = (carried.is_some() && admission::exempt(admission::GATE_HAND_TOOL))
+        || (admission::exempt(admission::GATE_HEALTH)
+            && crate::improve::health_of(&line.text).is_some());
     let uncapped = match carried {
         Some(ORIGIN_PLAN) => admission::exempt(admission::CAP_PLAN),
         Some(_) => admission::exempt(admission::CAP_STORY),
