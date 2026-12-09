@@ -401,8 +401,41 @@ collect_bucket() {
     esac
   fi
   if [[ "$blk$bucket" == *"is still open with every phase done or queued"* ]]; then
-    blk="$(watch_wait_text "$bitem" "$blk"$'\x1f'"$bucket")"; bucket="${blk#*$'\x1f'}"; blk="${blk%%$'\x1f'*}"
+    blk="$(item_failed_text "$bitem" "$qrow" "$blk"$'\x1f'"$bucket")"
+    blk="$(watch_wait_text "$bitem" "$blk")"; bucket="${blk#*$'\x1f'}"; blk="${blk%%$'\x1f'*}"
   fi
+}
+
+# item_closed_pr <queue lines: q_row> <slug> -> the comma list of the running item's recorded PRs (`open_pr:` or `pr:`,
+# "<repo>#<n>") when every one the PR store lists is CLOSED, none open or merged; else nothing. A store that cannot
+# answer, or a PR replaced by a merged one the item also records (a landing train's), names none.
+item_closed_pr() {
+  local refs repo rows=""
+  refs="$(jq -r --arg s "$2" 'select(.state == "running" and (.slug // "") == $s)
+      | ((.open_pr // "") + " " + (.pr // "" | tostring)) | split(" ")[] | select(test("^[^#]+#[0-9]+$"))' <<<"$1" 2>/dev/null | sort -u)"
+  [ -n "$refs" ] || return 0
+  while IFS= read -r repo; do
+    rows+="$(repo_prs "$repo" | jq -c --arg r "$repo" '.[] | {ref: "\($r)#\(.number)", state}' 2>/dev/null)"$'\n'
+  done < <(sed 's/#[0-9]*$//' <<<"$refs" | sort -u)
+  jq -rn --arg refs "$refs" '($refs | split("\n")) as $want | [inputs | select(.ref as $x | $want | index($x))]
+    | if length > 0 and all(.state == "CLOSED") then map(.ref) | unique | join(",") else empty end' <<<"$rows" 2>/dev/null
+}
+
+# item_failed_text <item_of answer> <queue lines: q_row> <reason text> -> the text with each own item held open with
+# every phase done or queued whose recorded PR closed unmerged (item_closed_pr) named as failed: its land never
+# happened, so the close verdict (CLOSE_JQ only-item) must not hand it to close_items_sample to move done ok, and the
+# row reads STALLED on the fail (ar-8417: dotfiles-agent-49's ask-ktwlyo-2026-12-08-answered-take-all, PR #5233).
+item_failed_text() {
+  local s pr held own="${1#own:}" text="$3"
+  [[ "$1" == own:* ]] || own=
+  for s in ${own//,/ }; do
+    held="its item $s is still open with every phase done or queued"
+    [[ "$text" == *"$held"* ]] || continue
+    pr="$(item_closed_pr "$2" "$s")"
+    [ -n "$pr" ] || continue
+    text="${text//"$held"/"its item $s failed: its PR $pr closed without merging"}"
+  done
+  printf '%s' "$text"
 }
 
 # watch_wait_text <item_of answer> <reason text> -> the text with each own item held open with every phase done or
