@@ -178,10 +178,11 @@ fn verify_gap(p: &Profile, from: &str, row: &str) -> bool {
         && verify_epic_from(p, from).is_some_and(|epic| under_epic(row, &epic))
 }
 
-/// The epic `line`'s `#from/<item>` verifies, when that item is a `check(epics): verify <epic>`
-/// item in the record ([`verified_epic`]), else None. `notes improve` refuses any follow-up of one.
-pub(crate) fn verify_epic_of(p: &Profile, line: &str) -> Option<String> {
-    verify_epic_from(p, &crate::project_tasks::origin_item(line)?)
+/// Whether `row` is a verify gap the gate admits ([`verify_gap`]), its item read from the
+/// `#from/<item>` of `line`: `notes improve` refuses exactly that, so a line is never refused by both.
+pub(crate) fn verify_gap_of(p: &Profile, line: &str, row: &str) -> bool {
+    crate::project_tasks::origin_item(line)
+        .is_some_and(|from| verify_gap(p, &from.to_lowercase(), row))
 }
 
 /// The epic item `from` verifies ([`verified_epic`]), else None.

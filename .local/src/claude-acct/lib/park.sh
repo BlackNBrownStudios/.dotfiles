@@ -337,7 +337,7 @@ resume_cmd() {
     local c
     # The token goes straight before claude, so launch_env's `env -u CLAUDE_CODE_OAUTH_TOKEN` (which
     # drops an inherited one) comes first and does not drop this one.
-    c="$(cmd_token_prefix "$3")$4 $(printf %q "$5")"
+    c="$("$ACCT_BIN/claude-acct" token-prefix "$3")$4 $(printf %q "$5")"
     [[ "$1" == 1 ]] && c="$(launch_env "$2" "${6:-}")$c"
     if [[ -n "$3" ]]; then c="CLAUDE_CONFIG_DIR=$(printf %q "$3") $c"
     else c="env -u CLAUDE_CONFIG_DIR $c"; fi
@@ -634,7 +634,7 @@ unpark_ledger() {
         { refuse "a claude is already live in ${scope:-its panes}; delete $file if it is this session"; return; }
     cmd=$(resume_cmd "$direct" "$cwd" "$to" "$base" "$(resume_prompt "${why:-park}" "$(name_of "$from")" "$name" "$status" "$pr" "${UNPARK_EVENT:-}")" "$item")
 
-    cmd_link
+    "$ACCT_BIN/claude-acct" link
     if [[ "$direct" == 1 ]]; then
         tmux -L "$server" respawn-pane -t "$pane" -c "$cwd" "$cmd" || { refuse "respawn-pane failed; the pane is held open, dead"; return; }
         tmux -L "$server" set-option -p -u -t "$pane" remain-on-exit

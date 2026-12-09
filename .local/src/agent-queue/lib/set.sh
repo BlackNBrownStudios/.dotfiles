@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# agent-queue lib/set.sh: set, bump, rehome, retask, attribute, credit-of and grant-names: editing an open item's fields, owners, priority, project and row.
+# agent-queue lib/set.sh: set, bump, rehome, retask, attribute, credit-of and grant-names (and the client guard on project=): editing an open item's fields, owners, priority, project and row.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 cmd_bump() {
@@ -484,3 +484,12 @@ cmd_credit_of() {
 
 # END_REASONS and UNRATED_ENDS: lib/end-reasons.sh.
 check_end() { case " $END_REASONS " in *" $1 "*) ;; *) die "end_reason is one of: $END_REASONS, not $1" ;; esac; }
+
+# client_set_guard <set args...> -- `set <slug> project=<p>` moves an item into a project: refused for a
+# client's project as an add is (client_guard).
+client_set_guard() {
+  local a key
+  for a in "$@"; do
+    case "$a" in project=?*) key="$(project_lookup "${a#project=}")" || key="${a#project=}"; client_refuse "$key" ;; esac
+  done
+}

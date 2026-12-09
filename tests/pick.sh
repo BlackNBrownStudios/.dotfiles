@@ -7,7 +7,7 @@
 #   pick.sh ui [<base rev>]            the ui tier's files it picks; none: tests.yml skips the ui job,
 #                                      any: the job runs the whole tier
 #
-# With no base (the schedule, a manual run) it is every file of the tier: the daily schedule is
+# With no base (the schedule, a manual run) it is every file of the tier: the three-hourly schedule is
 # main's full suite. With a base (a pull request's first parent, in tests.yml's weights job) it is the files .local/lib/test-pick.sh says
 # the change from base to HEAD can affect, plus the tier's lines of tests/broad.txt. It falls back
 # to the whole tier when the diff fails or is empty, or when the change touches what runs the

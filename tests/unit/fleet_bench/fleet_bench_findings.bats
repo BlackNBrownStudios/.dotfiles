@@ -337,7 +337,7 @@ printf 'cc:pool_match_labels\tunity/linux,self-hosted,unity-full\t1\n'
 SH
   chmod +x "$SANDBOX/bin/ci-match-stub"
   export SANDBOX BENCH_CI_MATCH_CMD=ci-match-stub   # on PATH: the sandbox path has a space
-  source "$SUBJECT"
+  source "$SUBJECT_SRC"
   run prom_match_rows
   assert_success
   assert_line "cc:pool_match_slots	unity	2"

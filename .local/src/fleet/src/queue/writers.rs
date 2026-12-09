@@ -206,7 +206,7 @@ pub struct AddGates {
 }
 
 /// `^[a-z0-9]+-[0-9]+$`: the shape of a board row's id.
-fn row_shaped(s: &str) -> bool {
+pub(crate) fn row_shaped(s: &str) -> bool {
     s.split_once('-').is_some_and(|(a, b)| {
         !a.is_empty()
             && a.bytes()
@@ -362,11 +362,12 @@ fn ptask_tag(prof: &str, project: &str, agent: bool, args: &[String], id: &str) 
         c.arg("--agent");
     }
     c.arg("tag").args(args).arg(id);
-    c.stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
+    crate::status(
+        c.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
+    )
+    .is_ok_and(|s| s.success())
 }
 
 /// Add these gate tags to the board row `row` (`<project>:<id>`) through notes. The first of the answer

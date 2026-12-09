@@ -440,9 +440,12 @@ const qActs = (state) => qfl.data?.line?.actions?.[state] || [];
 // An opened row's actions, each on its record: an item row on the slug, the repo hold on the
 // repo its PR is in, for 4 hours. A session row is the agent's (approveButtons, Open session).
 // A done item reopens only from a failed close: agent-queue refuses an ok one without the PR
-// that was not its work (--unland), which is no button's call.
+// that was not its work (--unland), which is no button's call. Wire to task is offered only on an
+// item with no board row (its `row:`, a `board:` origin, or the row the task list joined it to):
+// agent-queue link refuses one that has a row.
+const qWired = (i) => !!(i.row || /^board:[^:]+:./.test(i.from || "") || i._row?.id);
 function qBars(i) {
-  const names = qActs(i.state).filter((n) => n !== "item-reopen" || i.status === "failed");
+  const names = qActs(i.state).filter((n) => (n !== "item-reopen" || i.status === "failed") && (n !== "item-link" || !qWired(i)));
   if (!names.length) return "";
   // Each bar keeps its own record's rows as they are read (actbar.js opts.on), so a detail drawn
   // before /api/action answers fills in when it does.
@@ -555,7 +558,7 @@ function qPanelHead() {
   if (!p) return "";
   const [e, isLink] = p, chip = qChipOf(e);
   const acts = e.key === "dispatch" ? actBar("dispatch", ["dispatch-reap", "dispatch-restore"], {}, refreshQueue) : "";
-  return railPanel(e, isLink, qst.open, acts) + (chip && chip !== "ready" ? qOnlyChips() : "");
+  return railPanel(e, isLink, qst.open, acts, railSnap(qfl.data?.line)) + (chip && chip !== "ready" ? qOnlyChips() : "");
 }
 
 // Running and on a PR filter to their stuck rows, and running to its waiting part:

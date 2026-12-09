@@ -116,4 +116,4 @@ jobs:
           HOME=$(mktemp -d) BENCH_LIB_DIR="$PWD/guard/.local/lib" \
             RULES_REGISTER="$reg" \
             RULES_PROSE_BASELINE="$PWD/repo/.config/agentctl/rules-prose-baseline" \
-            guard/.local/bin/fleet-bench rules --check
+            guard/.local/src/fleet-bench/fleet-bench rules --check

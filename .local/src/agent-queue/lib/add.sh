@@ -1,26 +1,12 @@
 # shellcheck shell=bash
-# agent-queue lib/add.sh: The add (new) and start verbs: building the item text, landing-after, weight and start-at-add, plus filing, linking and prioritising its story row on the board (file_story, owners, brief), and backfill-briefs.
+# agent-queue lib/add.sh: The add (new) and start verbs: building the item text, landing-after, weight and start-at-add, plus filing, linking and prioritising its story row on the board (file_story, owners, brief), backfill-briefs, and the work-machine and client guards the entry runs before an add.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
+# finished_ok <slug> [<text>] [<from>] -> why an add is refused as work that already finished ok, or nothing:
+# the slug's newest item closed ok (with <text>, one whose task opens with the same line), or a promote's
+# board row's newest item did, and the row was not reopened since (src/queue/addcheck.rs finished).
 # gate: aq-finished-ok
-finished_ok() {
-  local f from="${3-}" row
-  row="${from#board:}"
-  [ "$row" != "$from" ] || row=''
-  f="$(latest_done "$1")"
-  if [ -n "$f" ] && [ "$(fm_get "$f" status)" = ok ] && { [ -z "${2-}" ] || [ "$(fm_body "$f" | awk 'NR==1')" = "$(head -1 <<<"$2")" ]; } &&
-    ! { [ -n "$row" ] && row_reopened "$row" "$(fm_get "$f" finished)" "$(fm_get "$f" profile)"; }; then
-    printf '%s already finished ok (%s%s): pass --repeat to queue it again as new work\n' \
-      "$1" "$(fm_get "$f" finished)" "$(fm_get "$f" pr | sed 's/^./, PR &/')"
-    return 0
-  fi
-  [ -n "$row" ] || return 0
-  f="$(row_last_done "$row")"
-  [ -n "$f" ] && [ "$(fm_get "$f" status)" = ok ] || return 0
-  ! row_reopened "$row" "$(fm_get "$f" finished)" "$(fm_get "$f" profile)" || return 0
-  printf '%s already finished ok on its own item %s (%s%s): pass --repeat to queue it again as new work\n' \
-    "$row" "$(fm_get "$f" slug)" "$(fm_get "$f" finished)" "$(fm_get "$f" pr | sed 's/^./, PR &/')"
-}
+finished_ok() { aq_store finished-ok --slug "$1" --text "${2-}" --from "${3-}" || store_rc $?; }
 
 # row_last_done <board>:<key> -> the newest done item naming the row (`row:`, or `from: board:`, as
 # item_row reads it), as latest_done orders a slug's.
@@ -28,19 +14,9 @@ row_last_done() { aq_store row-last-done --row "$1" || store_rc $? || return 0; 
 
 # row_reopened <board>:<key> <finished> [<profile>] -> 0 when the notes log shows the row reopened at or
 # after <finished> (an item's ISO time): new work since that item. 1 when it shows none, 2 when the log
-# cannot be read, or <finished> is empty. A `done` event is no proof of a close: the log carries a worker's events whose board
-# write never reached this board (ar-6517: hc-84 and hc-93 closed on razer-laptop, rows still started).
-# A row flipped open by hand in nvim writes no event, so it reads 1.
-row_reopened() {
-  local since days out ts
-  [ -n "$2" ] && since=$(date -d "$2" +%s 2>/dev/null) || return 2
-  days=$(( ($(date +%s) - since) / 86400 + 2 ))
-  out=$(notes ${3:+--profile "$3"} log --project "${1%%:*}" --id "${1#*:}" --action reopened --days "$days" --json 2>/dev/null) || return 2
-  while IFS= read -r ts; do
-    [ "$(date -d "$ts" +%s 2>/dev/null || echo 0)" -lt "$since" ] || return 0
-  done < <(jq -r '.ts' <<<"$out" 2>/dev/null)
-  return 1
-}
+# cannot be read, the op fails, or <finished> is empty. A `done` event is no proof of a close (ar-6517); a row flipped
+# open by hand in nvim writes no event, so it reads 1 (src/queue/addcheck.rs reopened).
+row_reopened() { aq_store row-reopened --row "$1" --since "$2" --profile "${3-}" || { local rc=$?; [ "$rc" -le 2 ] || rc=2; return "$rc"; }; }
 
 # interrupt_tag <tags> -> whether the item's story row goes through a locked sprint's interrupt lane.
 interrupt_tag() { [[ " $1 " == *" interrupt "* || " $1 " == *" #interrupt "* ]]; }
@@ -300,91 +276,46 @@ cmd_overlaps() {
   aq_store overlaps ${AQ_HELD:+--held} --self "${self[*]-}" --own-plan "${AQ_OVERLAP_PLAN:-}" "$@" || store_rc $?
 }
 
+# owner_check <flag> <value>... -- the owner checks of src/queue/addcheck.rs over the live items, under the lock
+# this process holds (AQ_HELD) or a shared one taken for the read: one red, one PR, one plan phase and one board
+# row each have one live item. A refusal exits as die did (1), or AQ_EX_OWNED for a row; a warning goes on.
+owner_check() {
+  local rc=0
+  aq_store owner-check ${AQ_HELD:+--held} --me "${AGENT_QUEUE_ITEM:-}" --own-plan "${AQ_ITEM_PLAN:-}" "$@" || rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    1 | "$AQ_EX_OWNED") exit "$rc" ;;
+  esac
+  store_rc "$rc"
+}
+
 # area_held <project> <area> [<slug>] -- warn when another active item of the project already holds the area.
 # Dispatch never picks a row on a held area (fleet-dispatch queue_areas); a start by hand (add --running, a
 # session's own claim) is the human's call, so it is told who holds it and goes ahead.
-area_held() {
-  local owners held='' s st se
-  [ -n "$2" ] || return 0
-  owners="$(live_owner area "$1:$2" "${3:-}")" ||
-    { echo "agent-queue: could not check the queue for another item on area $2" >&2; return 0; }
-  while IFS=$'\t' read -r s st se; do
-    [ -z "$s" ] || held+="${held:+, }$s ($st${se:+ in $se})"
-  done <<<"$owners"
-  [ -z "$held" ] || echo "agent-queue: area $2 on $1 is already held by $held; dispatch starts no second session there, so check this is not the same work" >&2
-}
+area_held() { [ -n "$2" ] || return 0; owner_check --project "$1" --area "$2" --self "${3:-}"; }
 
 # cause_owner <tags> [slug]: refuses when a live item other than <slug> already carries one of <tags>'
 # `cause:`, so one red has one owner: triage's red fixes, fix-red's hand-queued ones and a session's
 # own claim all come through add, and set and reopen check it too. A later phase of the same plan
 # (AQ_ITEM_PLAN, add --plan) is the same work. Under the lock, so two filers cannot both pass.
 # gate: aq-cause-owner
-cause_owner() {
-  local c own
-  [[ " $1 " == *" cause:"?* ]] || return 0
-  for c in $1; do
-    [[ "$c" == cause:?* ]] || continue
-    own="$(live_owner cause "$c" "${2:-}")" || die "could not check the queue for an item that owns a cause:"
-    own="${own%%$'\t'*}"
-    [ -z "$own" ] || die "$c is already owned by $own: work it there, or take it over with agent-queue claim $own"
-  done
-}
-
-# pr_twin <slug> <owner/repo#N>...: refuses when a live item other than <slug> already records one of the
-# PRs (pr:, open_pr:), as cause_owner refuses a second owner of a red: two sessions on one PR checked it
-# five times while a third fixed it (#2539, 2026-11-18). A validate item reviews its author's PR, so it is
-# neither refused nor an owner (live_owner).
-pr_twin() {
-  local s="$1" ref own
-  shift
-  for ref in "$@"; do
-    [[ "$ref" =~ ^[^/[:space:]]+/[^/#[:space:]]+#[0-9]+$ ]] || continue
-    own="$(live_owner pr "$ref" "$s")" || die "could not check the queue for an item on $ref"
-    own="${own%%$'\t'*}"
-    [ -z "$own" ] || die "$ref is already recorded by $own: work it there, or take it over with agent-queue claim $own"
-  done
-}
+cause_owner() { [[ " $1 " == *" cause:"?* ]] || return 0; owner_check --tags "$1" --self "${2:-}"; }
 
 # plan_phase_owner <slug> <plan file> <phase>...: refuses when a live item other than <slug> or the calling
-# session's own item already holds one of the phases (live_owner plan), whatever its slug: ar-3247 was
-# queued as a plan's P4 while ar-3228 built it under a row's slug, and both ran (2026-11-18).
+# session's own item already holds one of the phases, whatever its slug: ar-3247 was queued as a plan's P4
+# while ar-3228 built it under a row's slug, and both ran (2026-11-18).
 plan_phase_owner() {
-  local s="$1" file="$2" ph own
+  local s="$1" file="$2"
   shift 2
   [ -n "$file" ] || return 0
-  for ph in "$@"; do
-    [[ "$ph" =~ ^[0-9]+$ ]] || continue
-    own="$(live_owner plan "$file#$ph" "$s")" || die "could not check the queue for an item on phase $ph of $file"
-    own="$(awk -F'\t' -v me="${AGENT_QUEUE_ITEM:-}" '$1 != me { print $1; exit }' <<<"$own")"
-    [ -z "$own" ] || die "phase $ph of $file is already held by $own: work it there, or take it over with agent-queue claim $own"
-  done
+  owner_check --self "$s" --plan "$file" --phases "$*"
 }
 
-# task_plan_phase <first line of a task> -> "<plan file>\t<phase>" when it opens "P6 of <plan>" or "Phase 6 of the
-# plan <plan>", or carries "Plan: <plan> phase P3" (plan_landed reads the same two forms of a done item), else rc 1.
-task_plan_phase() { aq_store plan-phase --line "$1" || store_rc $?; }
-
-# board_row_owner <from> -- a promote's add (`--from board:<project>:<id>`) is refused, exit AQ_EX_OWNED, when another
-# live item already works or takes that row, as --row (link_row) and --takes are: one row, one live item.
-board_row_owner() {
-  local own
-  case "$1" in board:?*:?*) ;; *) return 0 ;; esac
-  own="$(live_owner row "${1#board:}")" || die "could not check the queue for an item on row ${1##*:}"
-  own="${own%%$'\t'*}"
-  [ -z "$own" ] || { echo "agent-queue: row ${1##*:}: $own already works that row; its landing closes it" >&2; exit "$AQ_EX_OWNED"; }
-}
-
-# story_owner <slug> <board> <row id> -- the story row an add links is refused the same way, exit AQ_EX_OWNED, when
-# another live item works or takes it: an open twin notes hands back (exit 3) or a --row checked before the lock
-# is still one row. ar-8037: an epic two rollups listed queued verify-bar-93-4 and verify-bar-93-1 on bar-258.
-# A --running add is refused too (two items on one row lose a close), and told to claim the owner, as --row is.
-story_owner() {
-  local own
-  [ -n "$3" ] || return 0
-  own="$(live_owner row "$2:$3" "$1")" || die "could not check the queue for an item on row $3"
-  own="${own%%$'\t'*}"
-  [ -z "$own" ] || { echo "agent-queue: $1 is not queued: row $3: $own already works that row; its landing closes it${running:+ (a session doing that work records itself on it: agent-queue claim $own)}" >&2; exit "$AQ_EX_OWNED"; }
-}
+# story_owner <slug> <board> <row id> -- the story row an add links is refused, exit AQ_EX_OWNED, when another
+# live item works or takes it: an open twin notes hands back (exit 3) or a --row checked before the lock is
+# still one row (ar-8037). A --running add is refused too (two items on one row lose a close), and told to
+# claim the owner, as --row is.
+story_owner() { [ -n "$3" ] || return 0; owner_check --self "$1" --story-board "$2" --story-row "$3" --running "${running:-}"; }
 
 # plan_flags_ok <task words> <want> <row> <pr> <mode> <running>: the flags `add --plan` refuses, each one naming a
 # single item's work or a human's channel, which a plan's agent-made phases carry on their own.
@@ -396,15 +327,13 @@ plan_flags_ok() {
   [ "$5" = oneshot ] && [ -z "$6" ] || die "--plan items are queued oneshot items: no --mode plan or --running"
 }
 
-# add_owners <slug> <tags> <pr> <text> <from>: the owner checks of an add, under the lock: a red's cause, the PR it
-# names (--pr), the plan phase its first line names, and the board row a promote names (board_row_owner). A --plan
-# phase (AQ_ITEM_PLAN) was checked as a whole by add_plan; a validate item owns no PR.
+# add_owners <slug> <tags> <pr> <text> <from> [owner-check flags]: the owner checks of an add, under the lock: a
+# red's cause, the board row a promote names (`--from board:<board>:<id>`, exit AQ_EX_OWNED), the PR it names (--pr:
+# two sessions on one PR checked it five times while a third fixed it, #2539), the plan phase its first line names,
+# and what the extra flags add (the story row) in the same queue read. A --plan phase (AQ_ITEM_PLAN) was checked as
+# a whole by add_plan; a validate item reviews its author's PR and owns none.
 add_owners() {
-  local plan ph
-  cause_owner "$2"
-  board_row_owner "${5-}"
-  [[ " $2 " == *" validate "* ]] || [ -z "$3" ] || pr_twin "$1" "$3"
-  [ -n "${AQ_ITEM_PLAN:-}" ] || ! IFS=$'\t' read -r plan ph < <(task_plan_phase "$(head -1 <<<"$4")") || plan_phase_owner "$1" "$plan" "$ph"
+  owner_check --self "$1" --tags "$2" --from "${5-}" --pr "$3" --line "$(head -1 <<<"$4")" "${@:6}"
 }
 
 # link_row <id> <project> -> "<board><TAB><profile><TAB><id>" of an open row on the project's agent board, started
@@ -450,17 +379,12 @@ brief_to_row() {
 # that ends the title (`... (ucp-134)`, `... [ucp-134].`); an id in the sentence (`after ar-40 lands`,
 # `beside (ar-40) and more`) only mentions a row (ar-5461), and a first word followed by a phase (`ucp-2145 P3: ...`)
 # names one phase of that row's plan, not the row (ar-6522). fleet-bench board_links `subject` is the same rule, and
-# its orphan count also skips an epic subject, which closes on its leaves.
+# its orphan count also skips an epic subject, which closes on its leaves (src/queue/addcheck.rs named_row).
 # An item added for a row already filed then works that row (link_row, when it is open and no live
 # item has it) instead of filing a second one beside it, so the row the human reads closes when
 # the work lands (ucp-134 stayed open after its epic shipped, 2026-11-04). cmd_add_one skips it for a plan
 # phase (AQ_ITEM_PLAN): its title leads with the phase name, so an id the name starts with is no row it works.
-named_row() {
-  local ids
-  ids="$({ grep -viE '^[[:space:]]*[a-z]{2,4}-[0-9]+[[:space:]]+p[0-9]+:' <<<"$1" | grep -oiE '^[[:space:]]*[a-z]{2,4}-[0-9]+([:[:space:]]|$)'; grep -oiE '[([][a-z]{2,4}-[0-9]+[])][[:space:].]*$' <<<"$1"; } |
-    tr -cd 'A-Za-z0-9\n-' | tr 'A-Z' 'a-z' | sort -u)"
-  [ -n "$ids" ] && [ "$(grep -c . <<<"$ids")" = 1 ] && printf '%s\n' "$ids"
-}
+named_row() { aq_store named-row --title "$1" || store_rc $?; }
 
 # prior_story <slug> <project> -> "<board><TAB><profile><TAB><id>" of the row this slug's last item recorded,
 # when that row is still open on this project's board (started now if it was not), else nothing. A re-queue
@@ -854,8 +778,7 @@ self_door() {
 add_write() {
   lock
   [ -z "$(find_item "$slug")" ] || die "already in the queue: $slug (added while its row was written${story:+; row $srow on $sboard stays open})"
-  add_owners "$slug" "$tags" "$pr" "$text" "$from"
-  story_owner "$slug" "$sboard" "$srow"
+  add_owners "$slug" "$tags" "$pr" "$text" "$from" --story-board "$sboard" --story-row "$srow" --running "${running:-}"
   mkdir -p "$AQ_DIR/$state"
   local f tmp
   f="$AQ_DIR/$state/$(date +%Y%m%d-%H%M%S)-$slug.md"
@@ -1124,4 +1047,44 @@ cmd_backfill_briefs() {
   fi
   echo " $bare linked only to items that repeat the row; $none never worked by an item; $nob row-less items on a project with no board; $intake whose row intake decides (intake:)$([ "$stamped" = 0 ] || echo ", $stamped more sent to intake now")"
   [ "$failed" -eq 0 ]
+}
+
+# add_writes_work <add args...> -> exit 0 when the add would file work: anything but a --running
+# record or a plan --dry-run/--check, read from the args before any `--`. The guards below read raw add
+# args and the project map through project-name.sh, so they stay bash until cmd_add is native (P66); the
+# entry runs them before cmd_add.
+add_writes_work() {
+  local a
+  for a in "$@"; do
+    case "$a" in --) break ;; --running | --dry-run | --check) return 1 ;; esac
+  done
+  return 0
+}
+
+# work_machine_guard <add args...> -- a work machine queues nothing: no dispatcher runs there and
+# home runners never take work, so an item filed there never starts (project_work_machine).
+work_machine_guard() {
+  add_writes_work "$@" && project_work_machine || return 0
+  die "this is a work machine ($PROJECT_MACHINE_PROFILE): no dispatcher runs here and home runners never take work. Put the follow-up in the project's tracker (ticket), or work it in this session"
+}
+
+# client_guard <add args...> -- a client's work project (its tracker names a `client`) is hidden on every
+# machine but that client's (project_visible), and no add here files work for one: a sweep of stale plans
+# re-queued a client repo's plan on the personal box, and its run pushed and admin-merged a PR in the
+# client's repo overnight (ar-6083). A --running record is a hand session's own record and passes.
+client_guard() {
+  add_writes_work "$@" || return 0
+  local project="" key
+  while [ $# -gt 0 ]; do
+    case "$1" in --) break ;; --project) project="${2-}"; shift 2 || break ;; *) shift ;; esac
+  done
+  [ -n "$project" ] || project="$(project_of_cwd)"
+  [ -n "$project" ] || return 0
+  key="$(project_lookup "$project")" || key="$project"
+  client_refuse "$key"
+}
+
+client_refuse() {
+  project_visible "$1" && return 0
+  die "$1 is a client's work project, hidden on this machine ($PROJECT_MACHINE_PROFILE): no agent here queues or runs work in it. Work it on that client's machine, or by hand"
 }
