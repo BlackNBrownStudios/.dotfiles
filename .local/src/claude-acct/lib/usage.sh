@@ -247,6 +247,7 @@ read_codex() {
                 | select(.primary or .secondary) | {r: ., at: (($ts | stamp) // $m)})) // null') || return 1
     refused=$(cut -d' ' -f2- <<< "$found" | codex_refusal) || return 1
     [[ "$refused" == '"undated"' ]] && { echo "claude-acct: codex: a refusal with no time under $1" >&2; return 1; }
+    # bounded: a number, flag or timestamp
     jq -cn --argjson now "$now" --argjson read "$reading" --argjson refused "$refused" --arg dir "$1" '
         def win(w): if w == null then null
             elif (w.resets_at // 0) <= $now then {utilization: 0, resets_at: null}
@@ -300,11 +301,11 @@ read_agy() {
         timeout -k 5 "${CLAUDE_ACCT_AGY_TIMEOUT:-30}" "${CLAUDE_ACCT_AGY:-agy}" --output-format json -p /usage </dev/null 2>/dev/null) || rc=$?
     if (( rc != 0 )); then
         printf '/usage failed or timed out (exit %s): not logged in, or not installed' "$rc" > "$failed"
-    elif ! out=$(jq -cn --argjson u "$out" --arg stem "$1" '
+    elif ! out=$(jq -cn --slurpfile u <(printf '%s\n' "$out") --arg stem "$1" '
         def fail(m): "\(m)" | halt_error(1);
         def win: {utilization: ((1 - .remaining_fraction) * 1000 | round / 10), resets_at: .reset_time};
-        if $u.status != "SUCCESS" then fail("/usage answered \($u.status // "nothing"): \($u.error // "")") else . end
-        | [$u.command.data.groups[]?.buckets[]? | select(.window as $w | .id == "\($stem)-\($w)")] as $b
+        if $u[0].status != "SUCCESS" then fail("/usage answered \($u[0].status // "nothing"): \($u[0].error // "")") else . end
+        | [$u[0].command.data.groups[]?.buckets[]? | select(.window as $w | .id == "\($stem)-\($w)")] as $b
         | if all($b[]; .window != "weekly") then fail("no bucket \($stem)-weekly in /usage")
           elif any($b[]; .window != "weekly" and .window != "5h") then fail("a window of unknown name \([$b[].window] | tojson) in \($stem)")
           elif any($b[]; .remaining_fraction | type != "number") then fail("a bucket of \($stem) with no remaining_fraction")
@@ -472,6 +473,7 @@ route_paced() {
     secs=$(( BASH_REMATCH[1] * unit[${BASH_REMATCH[2]}] ))
     cap=$(runs_in "$max" "$4")
     now="${CLAUDE_ACCT_NOW:-$(date +%s)}"; day=$(date -d "@$((now - secs))" +%F)
+    # bounded: arithmetic, one number
     n=$(agent-queue list --json --state all --since "$day" 2>/dev/null | jq -s --slurpfile H "$HARNESSES" --arg s "$3" --arg m "$2" --argjson cut $((now - secs)) '
         [.[] | select(.started != null and ((.started | sub("\\.[0-9]+"; "") | fromdateiso8601? // 0) >= $cut))
          | ($H[0].harnesses[.agent // ""] // {}) as $h | select($h.source == $s)
@@ -485,6 +487,7 @@ route_paced() {
 # usage shape: percent of the budget spent, the reset, no pace line. A refused spend replaces the
 # recorded one, being the number the gateway acts on.
 budget_usage() {
+    # bounded: a number or flag with a null or zero default
     jq -ce --argjson refused "${1:-null}" '.spend = ($refused // .spend) | {seven_day: {utilization: (if (.max_budget // 0) > 0 then .spend / .max_budget * 100 else 0 end),
                          resets_at: (.budget_reset_at // null)},
              five_hour: null, paced: false, usd_used: .spend, usd_max: .max_budget}'
@@ -543,7 +546,7 @@ source_live() {
     agents=$(agent-queue list --json --state running 2>/dev/null | jq -s '[flatten[] | .agent // "claude"]' 2>/dev/null) || agents='[]'
     pend=$(cut -f1 <<< "${CLAUDE_ACCT_PENDING:-}" | jq -Rsc 'split("\n") | map(select(. != ""))')
     # bounded: the harness names of the running and pending queue items, a few dozen short words
-    jq -c --argjson a "${agents:-[]}" --argjson p "${pend:-[]}" '[($a + $p)[] as $x | .harnesses[$x].source // empty] | group_by(.) | map({key: .[0], value: length}) | from_entries' \
+    jq -c --slurpfile a <(printf '%s\n' "${agents:-[]}") --argjson p "${pend:-[]}" '[($a[0] + $p)[] as $x | .harnesses[$x].source // empty] | group_by(.) | map({key: .[0], value: length}) | from_entries' \
         "$HARNESSES" 2>/dev/null || echo '{}'
 }
 
@@ -711,9 +714,10 @@ usage_json() {
         # A source's own reserve is scaled by the machine-mode level like the default one.
         row_reserve=$reserve
         [[ -z "$own_reserve" ]] || read -r _ row_reserve < <(level_scale CLAUDE_ACCT_PACE_SLACK_PCT "$PACE_SLACK_PCT" CLAUDE_ACCT_RESERVE_PCT "$own_reserve")
+        # bounded: a number, flag or timestamp; a number or flag with a null or zero default
         jq -cn --arg name "$name" --arg dir "$dir" --arg email "$email" --arg state "$state" \
-            --arg kind "$kind" --argjson window "$win" --argjson paced "$paced" --arg parent "$parent" --arg max_live "$max_live" --arg alert "$alert" --arg basis "$basis" --arg run_usd "$run_usd" --arg rpd "$rpd" \
-            --argjson usage "$json" --arg used "$used" --arg gone "$gone" \
+            --arg kind "$kind" --argjson window "$win" --slurpfile paced <(printf '%s\n' "$paced") --arg parent "$parent" --arg max_live "$max_live" --arg alert "$alert" --arg basis "$basis" --arg run_usd "$run_usd" --arg rpd "$rpd" \
+            --slurpfile usage <(printf '%s\n' "$json") --arg used "$used" --arg gone "$gone" \
             --arg resets "$resets" --arg read_at "$read_at" --argjson live "${live:-0}" --argjson working "${working:-0}" --argjson cost "${cost:-0}" --argjson spend "$spend" \
             --argjson now "$now" --argjson reserve "${own_reserve:-$RESERVE_PCT}" --argjson rate "$rate" \
             --argjson room_slack "$slack" --argjson room_reserve "$row_reserve" "$OVER_JQ$JQ_EPOCH"'
@@ -791,13 +795,13 @@ usage_json() {
                   elif $r.reason == "max_live" then "its \(.live) live sessions are all it takes (\($basis))"
                   else "it has room" end;
             {name: $name, kind: $kind, dir: $dir, email: $email, state: $state,
-             paced: $paced, window: $window, reserve: $room_reserve, plan: ($usage.plan // null), reached: ($usage.reached // false),
+             paced: $paced[0], window: $window, reserve: $room_reserve, plan: ($usage[0].plan // null), reached: ($usage[0].reached // false),
              parent: (if $parent == "" then null else $parent end), alert: ($alert != "off"), max_live: (if $max_live == "" then null else ($max_live | tonumber) end),
              max_live_basis: (if $basis == "" then null else $basis end), run_usd: (if $run_usd == "" then null else ($run_usd | tonumber) end),
              rpd: (if $rpd == "" then null else ($rpd | tonumber) end),
-             usd_used: ($usage.usd_used // null), usd_max: ($usage.usd_max // null),
-             five_hour: ($usage.five_hour.utilization // null),
-             five_hour_resets: ($usage.five_hour.resets_at | epoch),
+             usd_used: ($usage[0].usd_used // null), usd_max: ($usage[0].usd_max // null),
+             five_hour: ($usage[0].five_hour.utilization // null),
+             five_hour_resets: ($usage[0].five_hour.resets_at | epoch),
              week_used: ($used | num), week_gone: ($gone | num),
              resets: ($resets | num), read_at: ($read_at | num), live: $live, working: $working, working_cost: $cost,
              # points an hour its working sessions burn: their Opus-equivalents (working_cost) times
