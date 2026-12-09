@@ -322,7 +322,7 @@ plan_claimless_holder() {
   body="$(sed '1,/^---$/d' "$f")"
   # each phase number the task names of this plan: "Phase 4 of the plan <file>", "P4 of <file>", "<file> phase p4"
   [ -z "$({ grep -oiE "(phases? [0-9]+( and [0-9]+)*|(^|[^[:alnum:]])p[0-9]+) of (the plan )?[^:]*$b" <<<"$body" | sed -E 's/ of .*//'
-    grep -oiE "[^[:space:]]*$b phase p?[0-9]+" <<<"$body" | sed -E 's/.*phase //I'; } | grep -oE '[0-9]+' | grep -vxF "$2" | head -n1)" ]
+    grep -oiE "[^[:space:]]*$b phase p?[0-9]+" <<<"$body" | sed -E 's/.*phase //I'; } | grep -oE '[0-9]+' | grep -vxFm1 "$2")" ]
 }
 
 # phases_holder <phases> -> the live item that holds every one of <phases> (space-separated) of add_plan's
