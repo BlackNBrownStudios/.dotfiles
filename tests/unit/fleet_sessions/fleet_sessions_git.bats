@@ -1196,3 +1196,13 @@ SS
   # outside a submodule there is no pin and the base is the base
   run submodule_pin "$SANDBOX/wt" pass_base; assert_output ''
 }
+
+@test "has_commit asks git with GIT_NO_LAZY_FETCH=1, so a commit missing from a blob:none clone reads absent, not a lazy pack fetch" {
+  # 2026-12-07 razer-laptop: the tick's cat-file -e fetched a 56802-object pack and fleet-state.service timed out (ar-8487).
+  printf '#!/usr/bin/env bash\necho "lazy=${GIT_NO_LAZY_FETCH:-unset} $*" >> "%s"\nexit 1\n' "$SANDBOX/git_calls" > "$SANDBOX/bin/git"
+  chmod +x "$SANDBOX/bin/git"
+  run has_commit /some/clone abc123
+  assert_failure
+  run cat "$SANDBOX/git_calls"
+  assert_output 'lazy=1 -C /some/clone cat-file -e abc123^{commit}'
+}

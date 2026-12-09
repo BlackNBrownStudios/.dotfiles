@@ -2,6 +2,11 @@
 # fleet-sessions lib/facts.sh: Per-session facts collect reads that are not PRs: asks, panes, git checkout state, main health, queue item and plan, parked lines and remote panels.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
+# has_commit <repo> <sha> -> 0 when the repo already holds that commit. GIT_NO_LAZY_FETCH=1: in a blob:none
+# clone a missing commit reads absent instead of lazy-fetching a pack, which timed the tick out at 120 s
+# (2026-12-07, razer-laptop, a 56802-object pack). Same as fleet-worker-panel.sh:197.
+has_commit() { GIT_NO_LAZY_FETCH=1 git -C "$1" cat-file -e "$2^{commit}" 2>/dev/null; }
+
 # --- facts ------------------------------------------------------------------------------
 # asks_for <claude session id> -> the ids of its pending asks, one per line. Only the
 # asking session owns an ask. The tmux session name is not a fallback: every window in it
@@ -176,8 +181,8 @@ main_health_fill() {
     named=""
     if [ -n "$FLEET_DEPLOY_PROBES" ] && [[ $wf =~ $FLEET_DEPLOY_PROBES ]]; then range="probes a deployment"
     elif [ "$green" = - ]; then range="no green in window"
-    elif ! git -C "$dir" cat-file -e "$red^{commit}" 2>/dev/null \
-         || ! git -C "$dir" cat-file -e "$green^{commit}" 2>/dev/null; then range="range not in clone"
+    elif ! has_commit "$dir" "$red" \
+         || ! has_commit "$dir" "$green"; then range="range not in clone"
     else
       range="$(git -C "$dir" log --format=%s "$green..$red" | grep -oE '\(#[0-9]+\)$' | tr -dc '0-9\n' | sort -un | tr '\n' ' ')"
       range="${range% }"
@@ -357,8 +362,8 @@ pr_for_head() {
   local d="$1" branch="$2" ahead="$3" head="${4:-HEAD}" up="${5:-}" row s o held
   row="$(pr_of_head "$d" "$branch" "${4:-}" "$up")"
   IFS=$'\t' read -r _ _ s _ o _ <<<"$row"
-  [ "$ahead" -gt 0 ] && git -C "$d" cat-file -e "$head^{commit}" 2>/dev/null || { [ -z "$row" ] || printf '%s\n' "$row"; return 0; }
-  if [ -z "$row" ] || { [ "$s" != OPEN ] && git -C "$d" cat-file -e "$o^{commit}" 2>/dev/null \
+  [ "$ahead" -gt 0 ] && has_commit "$d" "$head" || { [ -z "$row" ] || printf '%s\n' "$row"; return 0; }
+  if [ -z "$row" ] || { [ "$s" != OPEN ] && has_commit "$d" "$o" \
        && ! git -C "$d" merge-base --is-ancestor "$head" "$o" 2>/dev/null; }; then
     held="$(pr_holding_head "$d" "$head")"
     [ -z "$held" ] || row="$held"
@@ -416,7 +421,7 @@ git_facts() {
     # remote holds commits this clone lacks, which is also "nothing new here". HEAD already
     # in the base is landed too: a reused slot branch keeps its name, so its newest PR by
     # name is an old one whose head this HEAD has moved past.
-    if [ "$head" != "$oid" ] && git -C "$d" cat-file -e "$oid^{commit}" 2>/dev/null \
+    if [ "$head" != "$oid" ] && has_commit "$d" "$oid" \
        && ! git -C "$d" merge-base --is-ancestor HEAD "$oid" 2>/dev/null \
        && ! git -C "$d" merge-base --is-ancestor HEAD "$base" 2>/dev/null; then inpr=0; fi
   fi
@@ -464,8 +469,8 @@ worker_git_facts() {
     [ "${state:-}" = OPEN ] && ci="$(open_pr_ci "$d" "$prb" "$pr" "$oid" "$ci" "$red" "$shell" "$chain")"
   fi
   if [ "${oid:--}" != - ] && [ "$head" != "$oid" ]; then
-    if git -C "$d" cat-file -e "$head^{commit}" 2>/dev/null; then
-      git -C "$d" cat-file -e "$oid^{commit}" 2>/dev/null \
+    if has_commit "$d" "$head"; then
+      has_commit "$d" "$oid" \
         && ! git -C "$d" merge-base --is-ancestor "$head" "$oid" 2>/dev/null \
         && ! git -C "$d" merge-base --is-ancestor "$head" "$(default_base "$d")" 2>/dev/null && inpr=0
     elif [ "$unpushed" -gt 0 ]; then inpr=0; fi
