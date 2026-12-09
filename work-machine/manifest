@@ -19,6 +19,7 @@
 # Terminal, editor, desktop
 .tmux.conf
 .local/src/tmux/
+.local/bin/tmx
 .local/bin/wt
 .local/bin/keys
 .local/bin/tmux-tags
