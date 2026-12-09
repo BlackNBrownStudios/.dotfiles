@@ -257,7 +257,7 @@ start_round_run() {
 # once (served: the .wake mtime it served). A watch that cannot arm (no inotifywait, no inotify room) ends the
 # watching for the round, said once.
 round_wait() {
-  local p w='' rc fin serve=1 started served now
+  local p w='' rc fin serve=1 started served now SERVE_STARTED=''
   if ! kick_serves; then
     for p in "${!left[@]}"; do wait "$p"; rcs[${left[$p]}]=$?; done
     return 0
@@ -274,6 +274,8 @@ round_wait() {
       # start_items' room (this round's caller) was read before the serve's starts, so they come off it.
       started=${STARTED:-0}   # mechanism: no start counted yet is none
       kick_serve || { serve=0; round_unwatch; }
+      # The serve's starts and failures leave the queue the round picks from next (start_items' items).
+      [ -z "$SERVE_STARTED${START_FAILED:-}" ] || items=$(jq -c --arg s "$SERVE_STARTED ${START_FAILED:-}" 'select(.slug as $x | ($s | split(" ") | index($x)) == null)' <<<"$items")
       room=$(( room - ${STARTED:-0} + started ))   # mechanism: no start counted yet is none
     fi
     fin=''
@@ -298,7 +300,10 @@ round_wait() {
 round_watch() {
   local fd line tick ticks=10   # 1 s ticks: the 10 s an arming watch gets
   [ -p "$1" ] || mkfifo "$1" 2>/dev/null || return 1
-  inotifywait -e close_write -e moved_to -e create --include '/\.wake$' "$DIR" >/dev/null 2>"$1" &
+  # Not the kick's lock fds (9, beside_fd): a watch a killed kick orphans would hold the lock until the next wake.
+  # No create event: a new .wake's write is a close_write, and the create before it would serve an empty file.
+  ( [ -z "${beside_fd:-}" ] || exec {beside_fd}>&-
+    exec inotifywait -e close_write -e moved_to --include '/\.wake$' "$DIR" ) >/dev/null 2>"$1" 9>&- &
   w=$!
   exec {fd}<>"$1"   # read-write: never blocks on the open, whether or not the watch got as far as its own
   # Sampled: a fifo this shell holds read-write never reads EOF, so a watch that died (no inotify room) says
@@ -354,6 +359,7 @@ start_round_one() {
     [ "$fails" -lt "$fail_run" ]; return
   fi
   fails=0 STARTED=$(( ${STARTED:-0} + 1 )) n=$((n + 1))
+  [ -z "${KICK_SERVING:-}" ] || SERVE_STARTED+=" ${r_slug[i]}"   # round_wait's: the round it serves beside skips these
   start_tally "$PICKED" STARTED
   if [ "${HUMAN_PASS:-0}" = 1 ]; then
     local plan; plan=$(jq -r '.plan // ""' <<<"$PICKED")

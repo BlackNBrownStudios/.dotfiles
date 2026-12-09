@@ -439,8 +439,12 @@ kick_serves() {
 # kick's rounds, which leave the wake unread for the pass or the unit's rewake) or the dispatch hold stands.
 kick_serve() {
   local live room gap items i words   # live, gap: pass_room's, kept out of the round's own
-  local slugs='' KICK_SERVING=1 LAUNCHING='' LAUNCHING_ACCT='' LAUNCHING_N=${#left[@]}
-  local KICK_ROUND="beside the round's launches: "
+  # A launch of the round that already ended is counted (start_round_one) only once round_wait returns: one that
+  # worked is live in the fresh read but not in STARTED (ended_ok, the cap), one that failed gives its units back
+  # then, so the serve takes them again from the fresh read (round_wait's rcs).
+  local slugs='' KICK_SERVING=1 LAUNCHING='' LAUNCHING_ACCT='' LAUNCHING_N=${#left[@]} ended_ok=0 p
+  local -A going=()
+  local KICK_ROUND="beside the round's launches: " PASS_AT_CAP=${PASS_AT_CAP:-0}   # pass_room's, the round keeps its own
   # The round's own per-pass state (pass_reset) is its, not the serve's: a floor the serve reaches sets it.
   local HUMAN_PASS=0 SPRINT_PASS=0 PLAN_PASS=0 RED_PASS=0 CHAIN_PASS=0 RUN_GATED=0 FLOOR_GATE='' QUEUE_HELD='' SHARE_HELD='' NO_ROOM=''
   local -a NO_ROUTE=()
@@ -450,8 +454,10 @@ kick_serve() {
   say "kick: a wake landed during the round's launches, $LAUNCHING_N still launching: reading it beside them${words:+ [wake $words]}"
   # The serve's own outcome lines name the wake it served (settle), so stats --kick times its starts from it.
   local KICK_WAKE=$words
-  for i in "${left[@]}"; do
-    LAUNCHING+="${r_it[i]}"$'\n' LAUNCHING_ACCT+="${r_harness[i]}"$'\t'"${r_acct[i]}"$'\n'
+  for p in "${!left[@]}"; do going[${left[$p]}]=1; done
+  for i in "${!r_it[@]}"; do
+    if [ -n "${going[$i]:-}" ]; then LAUNCHING+="${r_it[i]}"$'\n' LAUNCHING_ACCT+="${r_harness[i]}"$'\t'"${r_acct[i]}"$'\n'
+    elif [ "${rcs[i]}" = 0 ]; then ended_ok=$(( ended_ok + 1 )); fi
   done
   for i in "${!r_slug[@]}"; do slugs+=" ${r_slug[i]}"; done
   unpark_pr_waits; pass_mark "${KICK_ROUND}pr waits"
@@ -459,8 +465,9 @@ kick_serve() {
   [ -n "$TOTAL_LIVE" ] || { say "kick: live sessions unreadable, the next round reads them"; return 0; }
   fresh_starts
   pass_room
-  if (( PER_PASS > 0 && room > PER_PASS - STARTED - LAUNCHING_N )); then room=$(( PER_PASS - STARTED - LAUNCHING_N )); fi
-  for i in "${left[@]}"; do start_units "${r_it[i]}" "${r_host[i]}" -1; done
+  local most=$(( PER_PASS - STARTED - LAUNCHING_N - ended_ok ))
+  if (( PER_PASS > 0 && room > most )); then room=$most; fi
+  for i in "${!r_it[@]}"; do [ -z "${going[$i]:-}" ] && [ "${rcs[i]}" = 0 ] || start_units "${r_it[i]}" "${r_host[i]}" -1; done
   pass_mark "${KICK_ROUND}room"
   [ "$room" -gt 0 ] || { say "kick: no room beside the $LAUNCHING_N launching ($TOTAL_LIVE of $TARGET live)"; return 0; }
   items=$(next_items --points | jq -c --arg s "$slugs" 'select(.slug as $x | ($s | split(" ") | index($x)) == null)')
