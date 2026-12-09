@@ -262,7 +262,7 @@ branch_runs() {
   cat "$one"
 }
 
-# runs_all <dir> -> the file holding every branch's runs of the repo <dir> lands on, filled once a pass (branch_runs, run_setup_only).
+# runs_all <dir> -> the file holding every branch's runs of the repo <dir> lands on, filled once a pass (branch_runs, gate_line_only).
 runs_all() {
   local d="$1" all slug
   slug="$(repo_slug "$d")" || return 1
@@ -271,11 +271,11 @@ runs_all() {
   printf '%s\n' "$all"
 }
 
-# run_setup_only <dir> <run id> -> true when the run ledger stamped that run setup_only (it failed only in setup: ar-8046).
-# One the ledger cannot answer for is not, so a red is never read as setup for want of the ledger.
+# run_setup_only <runs_all file> <run id> <attempt> -> true when the run ledger stamped that attempt of the run setup_only (it
+# failed only in setup: ar-8046). A re-run is its own attempt, so an earlier attempt's setup red never covers a later real one.
+# A ledger the file does not hold is not: a red is never read as setup for want of it.
 run_setup_only() {
-  local all
-  all="$(runs_all "$1")" && [ -s "$all" ] && jq -e --arg id "$2" 'any(.[]; (.id | tostring) == $id and .setupOnly)' "$all" >/dev/null 2>&1
+  [ -s "$1" ] && jq -e --arg id "$2" --argjson at "${3:-1}" 'any(.[]; (.id | tostring) == $id and (.attempt // 1) == $at and .setupOnly)' "$1" >/dev/null 2>&1
 }
 
 # branch_runs_all <dir> <file>: the repo's one ledger read a pass, under pass_fill, with its .down mark beside <file>.
@@ -356,14 +356,14 @@ gate_ci() {
   else echo "$ci"; fi
 }
 
-# job_facts <dir> <job id> -> one line of JSON, {conclusion, run_id, steps: [{name, conclusion}]}, for an Actions job.
+# job_facts <dir> <job id> -> one line of JSON, {conclusion, run_id, run_attempt, steps: [{name, conclusion}]}, for an Actions job.
 # A finished job never changes, so it is one gh call kept in MAIN_CACHE; one read serves gate_line_only and
 # jobs_unstarted. Returns 1 (and marks the row blind) when gh cannot read it.
 job_facts() {
   local d="$1" id="$2" file="$MAIN_CACHE/job_facts_$2" out
-  if [ ! -s "$file" ]; then
+  if ! jq -e 'has("run_attempt")' "$file" >/dev/null 2>&1; then  # a record kept before run_id and run_attempt joined it is read again
     out="$(cd "$d" && gh api "repos/{owner}/{repo}/actions/jobs/$id" \
-      -q '{conclusion, run_id, steps: [(.steps // [])[] | {name, conclusion}]} | tojson' 2>/dev/null)" && [ -n "$out" ] \
+      -q '{conclusion, run_id, run_attempt, steps: [(.steps // [])[] | {name, conclusion}]} | tojson' 2>/dev/null)" && [ -n "$out" ] \
       || { unreadable "gh api actions/jobs/$id ($(basename "$d"))"; blind_row; return 1; }
     mkdir -p "$MAIN_CACHE"
     printf '%s\n' "$out" > "$file.$BASHPID" && mv "$file.$BASHPID" "$file"
@@ -388,12 +388,14 @@ jobs_unstarted() {
 # ledger stamped setup_only (every failed step a [setup] one, ar-8046), which is no code's red.
 # A cancelled job, a check that is not a job (-) or one gh cannot read is a real red.
 gate_line_only() {
-  local id facts run steps n
+  local id facts run all steps n
+  all="$(runs_all "$1")" || all=
   for id in ${2//,/ }; do
     [ "$id" != - ] || return 1
     facts="$(job_facts "$1" "$id")" || return 1
-    run="$(jq -r 'select((.conclusion // "") | test("^(failure|timed_out|startup_failure)$")) | .run_id // empty' <<<"$facts")"  # a cancelled job is no setup red
-    [ -z "$run" ] || ! run_setup_only "$1" "$run" || continue
+    run="$(jq -r 'select((.conclusion // "") | test("^(failure|timed_out|startup_failure)$")) | select(.run_id != null) | "\(.run_id) \(.run_attempt // 1)"' <<<"$facts")"  # a cancelled job is no setup red
+    # shellcheck disable=SC2086  # run is "<id> <attempt>", or empty
+    [ -z "${run// /}" ] || ! run_setup_only "$all" $run || continue
     steps="$(jq -r '[.steps[] | select((.conclusion // "skipped") | test("^(success|skipped)$") | not) | .name]
             | if length == 0 then "-" else .[] end' <<<"$facts")" && [ -n "$steps" ] || return 1
     while IFS= read -r n; do [[ "$n" =~ $FLEET_GATE_LINE_STEPS ]] || return 1; done <<<"$steps"

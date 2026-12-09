@@ -768,6 +768,15 @@ load 'common'
   ledger feat/x "[$(gate Checks completed failure "$oid" 4 pull_request),$(gate 'Tests (affected)' in_progress - "$oid" 5),$(gate Shots completed failure "$oid" 6 | su)]"; open_pr FAIL 90
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .reason <<<"$output")" = 'PR #9 CI red' ]
+  # a re-run is its own attempt: attempt 1 failed in setup, the job being read is attempt 2's
+  ledger feat/x "[$(gate Checks completed failure "$oid" 4 pull_request | su | jq -c '. + {id: 1, attempt: 1}'),$(gate 'Tests (affected)' in_progress - "$oid" 5 | jq -c '. + {id: 2}')]"; open_pr FAIL 90
+  jq '. + {run_attempt: 2}' "$SANDBOX/job_90.json" > "$SANDBOX/j" && mv "$SANDBOX/j" "$SANDBOX/job_90.json"
+  rm -rf "$SANDBOX/cache"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .reason <<<"$output")" = 'PR #9 CI red' ]
+  ledger feat/x "[$(gate Checks completed failure "$oid" 4 pull_request | su | jq -c '. + {id: 1, attempt: 2}'),$(gate 'Tests (affected)' in_progress - "$oid" 5 | jq -c '. + {id: 2}')]"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .reason <<<"$output")" = 'PR #9 CI running' ]
 }
 
 @test "end to end: a red gate line is CI running while its item is after: an open item, red once that item is done (ar-4314)" {
