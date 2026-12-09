@@ -64,7 +64,7 @@ fn with_triage_off_an_automated_add_lands_on_the_board_and_with_it_on_it_goes_to
     assert_eq!(
         add(
             &runner().triage(Triage::On),
-            "fix(red): an on-branch row #size/s"
+            "fix(red): an on-branch row #size/s #high #why/red-main"
         ),
         EXIT_INBOXED
     );
@@ -73,12 +73,12 @@ fn with_triage_off_an_automated_add_lands_on_the_board_and_with_it_on_it_goes_to
     assert_eq!(
         add(
             &runner().triage(Triage::Off),
-            "fix(red): an off-branch row #size/s"
+            "fix(red): an off-branch row #size/s #high #why/red-main"
         ),
         0
     );
     assert!(
-        board().contains("- [ ] fix(red): an off-branch row #size/s"),
+        board().contains("- [ ] fix(red): an off-branch row #size/s #why/red-main"),
         "{}",
         board()
     );
@@ -91,7 +91,7 @@ fn with_triage_off_an_automated_add_lands_on_the_board_and_with_it_on_it_goes_to
     assert_eq!(
         add(
             &runner().triage(Triage::Off),
-            "fix(red): an off-branch row #size/s"
+            "fix(red): an off-branch row #size/s #high #why/red-main"
         ),
         3
     );
@@ -102,9 +102,9 @@ fn with_triage_off_an_automated_add_lands_on_the_board_and_with_it_on_it_goes_to
 fn outbox_file_files_each_automated_line_and_leaves_the_humans_words() {
     let v = vault("triage-off-pass", "", "## Tasks\n");
     for line in [
-        "#agent #p:scratch #from/ar-1 fix(cli): a waiting row #size/s",
-        "#p:scratch #agent #from/fleet-dispatch #want/outbox fix(cli): a second row #size/s",
-        "#agent #p:scratch #from/ar-2 fix(cli): a waiting row #size/s",
+        "#agent #p:scratch #from/ar-1 fix(cli): a waiting row #size/s #high #why/red-main",
+        "#p:scratch #agent #from/fleet-dispatch #want/outbox fix(cli): a second row #size/s #high #why/red-main",
+        "#agent #p:scratch #from/ar-2 fix(cli): a waiting row #size/s #high #why/red-main",
         "#p:scratch fix(cli): the human typed this #high",
         "Dialogue is important #urgent",
         "#agent #p:scratch #from/ar-3 not a typed row",
@@ -126,13 +126,13 @@ fn outbox_file_files_each_automated_line_and_leaves_the_humans_words() {
     let board = fs::read_to_string(v.root.join("projects/scratch/agent/README.md")).unwrap();
     assert_eq!(
         board
-            .matches("- [ ] fix(cli): a waiting row #size/s")
+            .matches("- [ ] fix(cli): a waiting row #size/s #why/red-main")
             .count(),
         1,
         "{board}"
     );
     assert!(
-        board.contains("- [ ] fix(cli): a second row #size/s #c"),
+        board.contains("- [ ] fix(cli): a second row #size/s #why/red-main #c"),
         "{board}"
     );
     assert!(
@@ -181,7 +181,7 @@ fn outbox_file_sends_a_line_that_is_not_ready_to_its_projects_inbox() {
     // NEGATIVE CONTROL: the same row with its brief is filed on the board.
     put_briefed(
         &v,
-        "#agent #p:scratch #from/ar-5 fix(cli): a briefed row #size/s",
+        "#agent #p:scratch #from/ar-5 fix(cli): a briefed row #size/s #high #why/red-main",
     );
     assert_eq!(
         crate::outbox::file_lines(&v.p, &v.log, false, None).unwrap(),

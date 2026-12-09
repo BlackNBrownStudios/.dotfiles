@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # mkt-drafts - the drafter behind the mkt-drafts runner: one model call per product, channel and
-# trigger writes a draft, and `mkt draft` opens it in the outbound ledger with its approval ask.
-# Nothing here posts. Triggers, the trigger key and the knobs: docs/operations/mkt.md, "mkt-drafts".
+# trigger writes a draft, and `mkt draft` opens it in the outbound ledger with its approval ask. A
+# release on a channel in mode "auto" is sent by `mkt draft` itself, with no ask. Triggers, the
+# trigger key and the knobs: docs/operations/mkt.md, "mkt-drafts".
 #
-#   mkt-drafts plan [--json]       what would be drafted now, one line each; no model, writes nothing
+#   mkt-drafts plan [--json]       what would be drafted now, one line each (auto-send or ask); no model, writes nothing
 #   mkt-drafts run [--max N]       agentctl: mkt-drafts.conf; draft every item of the plan, at most N
 #
 # The model replies {title, draft, reason}: a draft only, and `mkt draft` is the one writer.
@@ -67,13 +68,24 @@ next_day() {
 
 # product_channels <channels-json> <product> -> its channels not in mode "off", one per line.
 product_channels() {
-  jq -r --arg p "$2" '.products[$p].channels // {} | to_entries[] | select(.value == "draft" or .value == "approve") | .key' <<<"$1"
+  jq -r --arg p "$2" '.products[$p].channels // {} | to_entries[] | select(.value == "draft" or .value == "approve" or .value == "auto") | .key' <<<"$1"
 }
 
-# emit <project> <channel> <trigger> <why> <context-json>: one plan item.
+# emit <project> <channel> <trigger> <why> <context-json> [auto_send]: one plan item. auto_send is
+# what `mkt draft` will do with it: send a release on an "auto" channel with an adapter, no ask.
 emit() {
   jq -nc --arg p "$1" --arg c "$2" --arg k "$(kind_of "$2")" --arg t "$3" --arg w "$4" --argjson x "$5" \
-    '{project: $p, channel: $c, kind: $k, trigger: $t, why: $w, context: $x}'
+    --argjson a "${6:-false}" '{project: $p, channel: $c, kind: $k, trigger: $t, why: $w, auto_send: $a, context: $x}'  # bounded: a is true or false
+}
+
+# auto_send_of <channels-json> <product> <channel>: true when `mkt draft` sends its release with no
+# ask: the channel is in mode "auto" and has an adapter (ADAPTERS, from `mkt adapters`).
+auto_send_of() {
+  if [ "$(jq -r --arg p "$2" --arg c "$3" '.products[$p].channels[$c]' <<<"$1")" = auto ] && grep -qx "$3" <<<"$ADAPTERS"; then
+    echo true
+  else
+    echo false
+  fi
 }
 
 plan_items() {
@@ -92,7 +104,7 @@ plan_items() {
         if [ "$at" -ge $(( now - RELEASE_DAYS * 86400 )) ]; then
           for c in $chans; do
             emit "$prod" "$c" "release:$tag" "$tag shipped" \
-              "$(jq -c --argjson m "$CONTEXT_MAX" '{tag, changelog: (.text | .[0:$m])}' <<<"$text")"
+              "$(jq -c --argjson m "$CONTEXT_MAX" '{tag, changelog: (.text | .[0:$m])}' <<<"$text")" "$(auto_send_of "$cfg" "$prod" "$c")"  # bounded: m is CONTEXT_MAX, one integer
           done
         fi
       fi
@@ -140,6 +152,7 @@ plan_items() {
 # trigger means it was drafted, answered or skipped, and is not asked again.
 plan() {
   local seen
+  ADAPTERS="$("$MKT" adapters)" || die "cannot list the mkt adapters"
   seen="$("$MKT" list --json)" || die "cannot read the ledger"
   plan_items | jq -sc --argjson l "$seen" '
     ($l | map(select(.trigger) | "\(.project)|\(.channel)|\(.trigger)")) as $done
@@ -151,7 +164,7 @@ cmd_plan() {
   [ "${1:-}" = --json ] && json=1
   out="$(plan)" || exit 1
   if [ "$json" = 1 ]; then printf '%s\n' "$out"; return 0; fi
-  jq -r '.[] | [.project, .channel, .kind, .trigger, .why] | @tsv' <<<"$out"
+  jq -r '.[] | [.project, .channel, .kind, .trigger, (if .auto_send then "auto-send" else "ask" end), .why] | @tsv' <<<"$out"
 }
 
 # The "## Voice" section of studio/brand.md, the one home of the voice rules.
@@ -182,7 +195,7 @@ ask_model() {
 }
 
 cmd_run() {
-  local max="$MAX_DRAFTS" items n id title=() total=0 made=0 declined=0 failed=0 item prod chan kind trig why reply rc tmp
+  local max="$MAX_DRAFTS" items n id title=() total=0 made=0 sent=0 declined=0 failed=0 item prod chan kind trig why reply rc tmp
   while [ $# -gt 0 ]; do
     case "$1" in
       --max) max="${2:-}"; shift 2 ;;
@@ -220,15 +233,17 @@ cmd_run() {
     jq -r .draft <<<"$reply" > "$tmp/draft.md"
     title=()
     [ -z "$(jq -r '.title // empty' <<<"$reply")" ] || title=(--title "$(jq -r .title <<<"$reply")")
-    if "$MKT" draft --project "$prod" --channel "$chan" --kind "$kind" --trigger "$trig" --by "$NAME" \
-        "${title[@]}" "$tmp/draft.md" >/dev/null; then
+    # The trigger decides it in `mkt draft`: a release on an "auto" channel is sent there, no ask.
+    if id="$("$MKT" draft --project "$prod" --channel "$chan" --kind "$kind" --trigger "$trig" --by "$NAME" \
+        "${title[@]}" "$tmp/draft.md")"; then
       made=$((made + 1))
+      [ "$("$MKT" show "$id" | jq -r .state)" != sent ] || sent=$((sent + 1))
     else
       failed=$((failed + 1)); echo "mkt-drafts: mkt draft failed for $prod $chan $trig" >&2
     fi
   done
   local left=$((total - made - declined - failed))
-  local words="$made drafted, $declined declined, $failed failed, $left left"
+  local words="$made drafted ($sent sent with no ask), $declined declined, $failed failed, $left left"
   if [ "$failed" -gt 0 ] && [ "$made" = 0 ]; then proof_outcome "$NAME" FAILED "$words"; return 1; fi
   proof_outcome "$NAME" WORKED "$words"
 }

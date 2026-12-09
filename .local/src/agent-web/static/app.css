@@ -55,6 +55,15 @@ main { display: grid; grid-template-columns: 1fr; height: calc(100% - var(--head
   main.open:has(> #detail:not([hidden])) { grid-template-columns: minmax(240px, 320px) 1fr; }
   main.open:has(> #detail:not([hidden])) > #side { display: block; overflow-y: auto; min-height: 0; padding: 8px; border-right: 1px solid var(--line); background: var(--panel); }
 }
+/* Under 900px the list is a drawer over the open session (sessions.js sideDrawer): the head's Sessions
+   button, or a swipe, sets main.side-open; the scrim is the tap outside. */
+#side-open, #side-scrim { display: none; }
+@media (max-width: 899px) {
+  main.open #side-open { display: inline-block; }
+  main.open.side-open:has(> #detail:not([hidden])) > #side { display: block; position: fixed; z-index: 31; top: 0; bottom: 0; left: 0; width: min(320px, 86vw); overflow-y: auto; padding: 8px; padding-top: calc(8px + env(safe-area-inset-top, 0px)); border-right: 1px solid var(--line); background: var(--panel); }
+  main.open.side-open:has(> #detail:not([hidden])) > #side-scrim { display: block; position: fixed; inset: 0; z-index: 30; background: color-mix(in srgb, var(--ink) 40%, transparent); }
+}
+@media (max-width: 760px) { .srow { min-height: 44px; } }
 #side .fseg { margin: 0 0 6px; }
 .srow { display: grid; grid-template-columns: auto 1fr; gap: 2px 6px; align-items: center; width: 100%; text-align: left; font: inherit; color: var(--ink); background: none; border: 0; border-radius: var(--radius); padding: 6px 8px; cursor: pointer; }
 .srow:hover { background: var(--fill); }
