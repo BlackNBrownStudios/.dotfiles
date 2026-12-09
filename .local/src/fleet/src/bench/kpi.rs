@@ -91,12 +91,18 @@ fn tot(rows: &[&Value], path: &[&str]) -> f64 {
 }
 
 /// The entry's `ratio($a; $b)`: 3 places, null over none.
-fn ratio(a: f64, b: f64) -> Value {
+pub(super) fn ratio(a: f64, b: f64) -> Value {
     if b == 0.0 {
         Value::Null
     } else {
-        Value::Num((a / b * 1000.0).round() / 1000.0)
+        round_to(a / b, 3)
     }
+}
+
+/// `x` rounded to `places` decimals, as the jq `* 1000 | round / 1000` idiom does.
+pub(super) fn round_to(x: f64, places: i32) -> Value {
+    let k = 10f64.powi(places);
+    Value::Num((x * k).round() / k)
 }
 
 /// The entry's `median`: the middle value in jq's order, as it was written, or the mean of the two

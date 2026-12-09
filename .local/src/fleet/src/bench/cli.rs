@@ -9,6 +9,14 @@
 //!   in DIR, as `jq` prints it.
 //! - `board-table --oldest N` and `board-vs --before FILE`: that report, read on stdin, as text.
 //! - `board-tree --feed FILE --items FILE --now EPOCH`: every open row of both lanes as epic trees.
+//! - `skills-json --days N --items FILE --outcomes-dir DIR --reds FILE [--no-reds] --ci FILE
+//!   --skills-dir DIR`: skills_json's object, compact. items are the done items (the values
+//!   `bench_read` printed), reds the rows `fleet-bench reds` printed (`--no-reds`: they could not be
+//!   read), ci `pr-ci.jsonl`, skills-dir the skills a slash command may name.
+//! - `landed-json --project P --days N --now EPOCH --items FILE --outcomes-dir DIR --reds FILE
+//!   [--no-reds] --effect FILE --ingest FILE`: landed_json's object, compact; effect is
+//!   `effect.jsonl`, ingest the chain event log.
+//! - `skills-table` and `landed-table`: that object, read on stdin, as the verb's text.
 //! - The red routes (routes.rs), each taking the settings routes.sh passes (`--routes --watches
 //!   --state --skills --system-skills --alert-watch --notes --key-ere --reserved-ere`):
 //!   `watch-row W`, `watch-fault W`, `watch-title W SINCE`,
@@ -54,7 +62,7 @@
 //!
 //! The finding ops print one compact JSON value a line, as `jq -c`.
 
-use super::{board, findings, kpi, outcomes, prom, review, routes, sample};
+use super::{board, findings, items, kpi, landed, outcomes, prom, review, routes, sample, skills};
 use crate::call::Call;
 use crate::json;
 use std::io::{Read, Write};
@@ -271,6 +279,7 @@ fn dispatch(c: &Call) -> Result<(), Fail> {
         _ if prom_op(c)? => {}
         op if op.starts_with("review-") => return review_op(c),
         op if op.starts_with("kpi-") => kpi_op(c)?,
+        "skills-json" | "landed-json" | "skills-table" | "landed-table" => report_op(c)?,
         _ => return routes_op(c),
     }
     Ok(())
@@ -701,6 +710,74 @@ fn kpi_effect(c: &Call) -> Result<(), Fail> {
     print(&text)
 }
 
+/// The reds the report counts (`--no-reds`: none could be read) and whether they were.
+fn reds_in(c: &Call) -> Result<(std::collections::HashMap<String, json::Value>, bool), Fail> {
+    if c.flag("--no-reds").is_some() {
+        return Ok((Default::default(), false));
+    }
+    let rows = values_of(c, "--reds")?;
+    Ok((items::reds_by_slug(&rows), true))
+}
+
+/// skills-json and landed-json: the reports of the done items of a window, and both tables.
+fn report_op(c: &Call) -> Result<(), Fail> {
+    let common = ["--days", "--items", "--outcomes-dir", "--reds", "--no-reds"];
+    match c.op.as_str() {
+        "skills-table" | "landed-table" => {
+            flags_only(c, &[])?;
+            let j = stdin_value()?;
+            let text = if c.op == "skills-table" {
+                skills::table(&j)
+            } else {
+                landed::table(&j)
+            };
+            return print(&text);
+        }
+        "skills-json" => flags_only(c, &[&common[..], &["--ci", "--skills-dir"]].concat())?,
+        _ => flags_only(
+            c,
+            &[&common[..], &["--project", "--now", "--effect", "--ingest"]].concat(),
+        )?,
+    }
+    let days = whole::<i64>(c, "--days")?;
+    let it = values_of(c, "--items")?;
+    let o = items::Outcomes::load(Path::new(need(c, "--outcomes-dir")?)).map_err(Fail::Read)?;
+    let (reds, reds_read) = reds_in(c)?;
+    let j = if c.op == "skills-json" {
+        let names = skills::names(Path::new(need(c, "--skills-dir")?));
+        let ci = items::prefix(Path::new(need(c, "--ci")?));
+        let i = skills::Inputs {
+            days,
+            names,
+            items: &it,
+            outcomes: &o,
+            reds,
+            reds_read,
+            ci: &ci,
+        };
+        skills::report(&i)
+    } else {
+        let log = outcomes::read(Path::new(need(c, "--ingest")?)).map_err(Fail::Read)?;
+        let (ev, effect) = (
+            landed::events(&log),
+            items::prefix(Path::new(need(c, "--effect")?)),
+        );
+        let i = landed::Inputs {
+            project: need(c, "--project")?,
+            days,
+            now: whole(c, "--now")?,
+            items: &it,
+            events: &ev,
+            outcomes: &o,
+            effect: &effect,
+            reds,
+            reds_read,
+        };
+        landed::report(&i)
+    };
+    print(&(j.map_err(Fail::Read)?.to_json() + "\n"))
+}
+
 fn kpi_op(c: &Call) -> Result<(), Fail> {
     match c.op.as_str() {
         "kpi-json" => kpi_json(c),
@@ -723,7 +800,7 @@ fn kpi_op(c: &Call) -> Result<(), Fail> {
 }
 
 pub fn run(args: &[String]) -> i32 {
-    match Call::parse(args, &["--phases", "--text"])
+    match Call::parse(args, &["--phases", "--text", "--no-reds"])
         .map_err(Fail::Usage)
         .and_then(|c| dispatch(&c))
     {
