@@ -562,7 +562,7 @@ pub(super) fn inbox_followup(
         .name
         .as_deref()
         .filter(|n| CARRIED_ORIGINS.contains(n))
-        .or_else(|| writer.owed(p, text).filter(|_| lane == Lane::Agent))
+        .or_else(|| writer.owed(p, lane, text))
         .map(|o| format!(" #origin/{o}"))
         .unwrap_or_default();
     let line = format!(

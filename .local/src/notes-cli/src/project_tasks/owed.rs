@@ -35,8 +35,12 @@ impl Writer {
     /// The origin the board owes `row` by ([`OWED_ORIGINS`]), else None: [`ORIGIN_VERIFY`] for
     /// fleet-dispatch's verify row of a landed epic and for a gap its verify item files under that
     /// epic, [`ORIGIN_RED`] for fleet-bench's keyed red at a reason of normal or above. A writer
-    /// `notes outbox file` rebuilt from a line's `#origin/` carries it as its name.
-    pub(super) fn owed(&self, p: &Profile, row: &str) -> Option<&'static str> {
+    /// `notes outbox file` rebuilt from a line's `#origin/` carries it as its name. Only an agent
+    /// row is owed, so a row on `lane` Human reads nothing.
+    pub(super) fn owed(&self, p: &Profile, lane: Lane, row: &str) -> Option<&'static str> {
+        if lane != Lane::Agent {
+            return None;
+        }
         if let Some(o) = OWED_ORIGINS
             .into_iter()
             .find(|o| self.name.as_deref() == Some(*o))

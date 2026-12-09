@@ -174,10 +174,7 @@ fn propose(
     if let Some(rc) = inbox_unready(p, log, d, &block)? {
         return Ok(rc);
     }
-    // The origin the board owes the row by, read once for the gate, the cap and its event.
-    let owed = (d.lane == Lane::Agent)
-        .then(|| writer.owed(p, &block[0]))
-        .flatten();
+    let owed = writer.owed(p, d.lane, &block[0]);
     if let Some(rc) = intake_refusal(p, &canon, &block[0], writer, d.lane, d.want, owed)? {
         return Ok(rc);
     }
