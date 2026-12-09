@@ -145,8 +145,8 @@ provider_hold_scan() {
 #  - its source is not held (provider_hold_why),
 #  - its source has room (`claude-acct room --source`): the source's cap, computed in the sources file from
 #    the provider's published limit, less every item live on it, canaries and other harnesses included,
-#    so a trainee's slots are what the canaries leave (trainee-steady-queue P3); a source with no cap there
-#    takes one trainee item at a time, as a harness lanes.yaml named no max_live for once did,
+#    so a trainee's slots are what the canaries leave (trainee-steady-queue P3); a source with no such cap
+#    takes trainees while its pace and budget have room (no hand-set count, ar-8419),
 #  - no route of its trainee models is refused (ladder_route_why),
 #  - it holds fewer waiting diffs than the block's `max_waiting` (2 when unset), so a review that waits on
 #    claude stops a harness only once that many of its diffs wait, never at its first.
@@ -158,8 +158,7 @@ ladder_open_why() {
   [ -n "$src" ] || { echo "$h has no source in $HARNESSES"; return 1; }
   hold=$(provider_hold_why "$src") && { echo "$h: $hold"; return 1; }
   row=$(claude-acct room --source "$src" --json 2>/dev/null); rc=$?
-  why=$(jq -r 'if .room.ok | not then .room.why // empty elif .max_live == null and (.live // 0) >= 1
-    then "its \(.live) live item and no cap in the sources file (max_live, or rpm and run_rpm) take its one slot" else empty end' <<<"$row" 2>/dev/null) || why=''
+  why=$(jq -r 'if .room.ok | not then .room.why // empty else empty end' <<<"$row" 2>/dev/null) || why=''
   [ "$rc" = 0 ] && [ -z "$why" ] || { echo "$h: $src: ${why:-claude-acct room --source gave no answer}"; return 1; }
   why=$(ladder_route_why "$h") || { echo "$h: $why"; return 1; }
   waiting=$(ladder_counts "$h") || { echo "the queue is unreadable, so $h's ladder rows are unknown"; return 1; }

@@ -1422,6 +1422,8 @@ impl Rail {
 }
 
 #[cfg(test)]
+mod action_tests;
+#[cfg(test)]
 mod age_tests;
 pub mod lanes;
 mod strip;

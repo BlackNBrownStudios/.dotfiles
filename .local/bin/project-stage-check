@@ -682,7 +682,13 @@ ROOT="${REPO:+$REPO${sub:+/$sub}}"
 # (so_forge_remote, the rule agent-land shares: home-config's is `forgejo`, else origin) as last
 # fetched, since a clone can be weeks behind it. A repo without that remote has no other copy, so it
 # reads its working tree.
-DOC_REF="" DOC_SUB="$sub" DOC_REMOTE=origin
+# `trackers.<name>.docs` names the folder the docs live in when it is not the project's code folder
+# (`.` is the repo root): a game inside unity-core-playground has its code under Assets/Games/<Game>
+# and its docs at the repo root and in docs/games/. Unset, the docs sit in `path`. A repo-root docs
+# folder is shared by every game in the repo, so a doc row judges the repo, not one game.
+DOC_SUB="$sub" docs="$(project_field "$NAME" docs)"
+if [ -n "$docs" ]; then docs="${docs#./}"; docs="${docs%/}"; [ "$docs" != . ] || docs=""; DOC_SUB="$docs"; fi
+DOC_REF="" DOC_REMOTE=origin
 if [ -z "$LIST" ] && [ -n "$REPO" ] && [ -d "$REPO" ]; then
   DOC_REMOTE="$(so_forge_remote "$REPO" 2>/dev/null)"
   case "$?" in
@@ -715,23 +721,25 @@ applies() {
 EMPTY="$(mktemp -d)"; trap 'rmdir "$EMPTY"' EXIT
 CHECK_DIR="$ROOT"; [ -d "$CHECK_DIR" ] || CHECK_DIR="$EMPTY"
 
-# The doc helpers a predicate calls (stages.md, "Requirements"), each relative to ROOT.
+# The doc helpers a predicate calls (stages.md, "Requirements"), each relative to the docs folder
+# (`trackers.<name>.docs`, else ROOT).
+doc_dir() { local d="${REPO:+$REPO${DOC_SUB:+/$DOC_SUB}}"; printf %s "${d:-.}"; }
 doc_path() { printf '%s%s' "${DOC_SUB:+$DOC_SUB/}" "$1"; }
 doc() {
   local p
   for p; do
     if [ -n "$DOC_REF" ]; then git -C "$REPO" cat-file -e "$DOC_REF:$(doc_path "$p")" 2>/dev/null || return 1
-    else [ -f "$p" ] || return 1; fi
+    else [ -f "$(doc_dir)/$p" ] || return 1; fi
   done
 }
 doc_text() {
-  if [ -n "$DOC_REF" ]; then git -C "$REPO" show "$DOC_REF:$(doc_path "$1")"; else cat -- "$1"; fi
+  if [ -n "$DOC_REF" ]; then git -C "$REPO" show "$DOC_REF:$(doc_path "$1")"; else cat -- "$(doc_dir)/$1"; fi
 }
 doc_files() {
   if [ -n "$DOC_REF" ]; then
     git -C "$REPO" ls-tree -r --name-only --full-tree "$DOC_REF" -- ${DOC_SUB:+"$DOC_SUB"} | sed "s#^${DOC_SUB:+$DOC_SUB/}##"
   else
-    git ls-files --cached --others --exclude-standard 2>/dev/null || find . -type f -not -path './.git/*' -printf '%P\n'
+    (cd "$(doc_dir)" && { git ls-files --cached --others --exclude-standard 2>/dev/null || find . -type f -not -path './.git/*' -printf '%P\n'; })
   fi
 }
 doc_grep() {
@@ -742,7 +750,7 @@ doc_grep() {
     for p; do case "$p" in *.md) ps+=("$(doc_path "$p")") ;; *) ps+=("$(doc_path "$p")/*.md") ;; esac; done
     git -C "$REPO" grep -qiE -e "$pat" "$DOC_REF" -- "${ps[@]}"
   else
-    grep -rqiE --include='*.md' -e "$pat" -- "$@"
+    (cd "$(doc_dir)" && grep -rqiE --include='*.md' -e "$pat" -- "$@")
   fi
 }
 
