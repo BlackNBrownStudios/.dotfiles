@@ -17,15 +17,17 @@ dispatch_conf_load() {
       "$DISPATCH_CONF" "${missing[*]}" >&2
     exit "$EX_CONFIG"
   fi
-  # DISPATCH_OFF_PROJECTS, DISPATCH_BACKFILL_PROJECTS and DISPATCH_PROJECT_SHARE are the project pages' tags, unless
+  # DISPATCH_OFF_PROJECTS, DISPATCH_BACKFILL_PROJECTS, DISPATCH_CORE_PROJECTS and DISPATCH_PROJECT_SHARE are the project pages' tags, unless
   # the environment or the conf sets them: the same settings as the conf's keys, from another home, so they are set the same way.
-  if [ -z "${DISPATCH_OFF_PROJECTS+x}" ] || [ -z "${DISPATCH_BACKFILL_PROJECTS+x}" ] || [ -z "${DISPATCH_PROJECT_SHARE+x}" ]; then
+  if [ -z "${DISPATCH_OFF_PROJECTS+x}" ] || [ -z "${DISPATCH_BACKFILL_PROJECTS+x}" ] || [ -z "${DISPATCH_CORE_PROJECTS+x}" ] || [ -z "${DISPATCH_PROJECT_SHARE+x}" ]; then
     local sw
     sw=$(dispatch_switches) || exit "$EX_CONFIG"
     [ -n "${DISPATCH_OFF_PROJECTS+x}" ] ||
       printf -v DISPATCH_OFF_PROJECTS '%s' "$(dispatch_switches_off <<<"$sw")"
     [ -n "${DISPATCH_BACKFILL_PROJECTS+x}" ] ||
       printf -v DISPATCH_BACKFILL_PROJECTS '%s' "$(dispatch_switches_backfill <<<"$sw")"
+    [ -n "${DISPATCH_CORE_PROJECTS+x}" ] ||
+      printf -v DISPATCH_CORE_PROJECTS '%s' "$(dispatch_switches_core <<<"$sw")"
     [ -n "${DISPATCH_PROJECT_SHARE+x}" ] ||
       printf -v DISPATCH_PROJECT_SHARE '%s' "$(awk -F'\t' '$2 == "share" { printf "%s%s:%s", s, $1, $3; s = " " }' <<<"$sw")"
   fi
@@ -235,7 +237,7 @@ item_skips_put() {
 row_tier() { row_tier_set "$1" || return 1; echo "$TIER"; }
 
 load_kinds() {
-  local k r l e on x c doc
+  local k r l e on x c core doc
   [ "$KINDS_LOADED" = 1 ] && return 0
   KINDS_LOADED=1
   [ -r "$DISPATCH_KINDS" ] || { say "no kind registry at $DISPATCH_KINDS: every kind ranks alike and dispatches"; return 0; }
@@ -244,13 +246,14 @@ load_kinds() {
   doc=$(settings_json_overlay kinds "$DISPATCH_KINDS") || exit "$EX_CONFIG"
   # "-" stands for empty, because read collapses empty tab fields; join, not @tsv, so a cleanup
   # pattern keeps its backslashes.
-  while IFS=$'\t' read -r k r l e on x c; do
+  while IFS=$'\t' read -r k r l e on x c core; do
     KIND_RANK[$k]=$r KIND_LABEL[$k]=${l#-} KIND_ENTRY[$k]=${e#-} KIND_ON[$k]=$on KIND_EXIT[$k]=${x#-}
-    KIND_CLEANUP[$k]=${c#-}
+    KIND_CLEANUP[$k]=${c#-} KIND_CORE[$k]=$core
   done < <(jq -r 'def d: if . == "" then "-" else . end;
     to_entries[] | [.key, (.value.rank // 1), (.value.label // "" | d), (.value.entry // "" | d), (.value.enabled // false),
       (.value.exit // "" | d),
-      (.value.cleanup // false | if . == true then "true" elif type == "string" then d else "-" end)]
+      (.value.cleanup // false | if . == true then "true" elif type == "string" then d else "-" end),
+      (.value.core // false)]
     | map(tostring | gsub("[\t\n]"; " ")) | join("\t")' <<<"$doc")
 }
 

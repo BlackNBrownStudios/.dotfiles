@@ -287,6 +287,10 @@ load_extras() {
     [ -n "$i" ] && PAR[$i]=1
   done < <(jq -r 'if has("open_of") then .open_of | keys[] else "-" end' <<<"$board")
   [ -z "${PAR[-]:-}" ] || say "notes board --json has no open_of, so no parent row is known and no board row starts this pass (an old notes? notes-bootstrap --build-only)"
+  CORE_ROW=()
+  while read -r i; do
+    [ -n "$i" ] && CORE_ROW[$i]=1
+  done < <(core_row_ids "$board")
   [ "${#GATE_ST[@]}" -gt 0 ] || return 0
   while IFS=$'\t' read -r p l i t; do
     for g in $t; do
@@ -405,6 +409,33 @@ load_focus() {
   FOCUS_PROJECTS=$(notes projects --prios 2>/dev/null | awk -F '\t' '$2 == "focus" { printf "%s%s", (n++ ? " " : ""), $1 }')
 }
 
+# core_row_ids <board json> -> the id of each row whose parent is a core epic: a system's standing epic
+# (`epic(<system>): <system> to standard`, _board_standing_epics), an `epic(stage):` or an epic tagged `#core`.
+# Nothing when the board does not parse, so no row reads core and a core project starts none.
+core_row_ids() {
+  local std
+  std=$(_board_standing_epics <(printf '%s\n' "$1") 2>/dev/null) || return 0
+  jq -r --slurpfile std <(printf '%s\n' "$std") '
+    ([.rows[]? | select(.type == "epic" and (.id // "") != "")
+       | select((.id | IN($std[0][])) or ((.tags // []) | index("core") != null)
+                or ((.text // "") | sub("^- \\[.\\] "; "") | test("^epic\\(stage\\):"; "i")))
+       | .id]) as $ce
+    | .rows[]? | select((.id // "") != "" and (.parent // "") != "" and (.parent | IN($ce[]))) | .id' <<<"$1" 2>/dev/null
+}
+
+# core_off_set <project> <kind> <under> -> sets CORE_OFF to why a row of a core project (#dispatch/core,
+# DISPATCH_CORE_PROJECTS) is parked, nothing when it may start: its kind is not core in kinds.json, or <under> (its id,
+# from CORE_ROW) says its parent epic is not one core_row_ids reads. The gate the row-state record names core-only.
+core_off_set() {
+  CORE_OFF=''
+  dispatch_off_project "${DISPATCH_CORE_PROJECTS:-}" "$1" || return 0
+  if [ "${KIND_CORE[${2:-_}]:-false}" != true ]; then
+    CORE_OFF="core-only: $1 starts core work only, and $([ -n "$2" ] && echo "a $2 row" || echo 'an untyped row') is not core"
+  elif [ -z "$3" ]; then
+    CORE_OFF="core-only: $1 starts core work only, and the row's parent epic is not a to-standard, stage or #core epic"
+  fi
+}
+
 # row_off_set <project> <key> <text> -> sets OFF to why the row may not dispatch whatever the judge says:
 # its kind (kind_off), or it is a parent, which closes when its children do. Nothing when it may. A
 # hand `fleet-dispatch start` reads none of this; promote refuses a parent itself (parent_gate). Every
@@ -415,6 +446,7 @@ row_off_set() {
   local why='a parent: open rows name it in #of/'
   [ -z "${PAR[-]:-}" ] || why='no parent is known: the board feed has no open_of'
   [ -n "$OFF" ] || [ -z "${PAR[$2]:-}${PAR[-]:-}" ] || OFF=$why
+  [ -n "$OFF" ] || { core_off_set "$1" "$KIND" "${CORE_ROW[$2]:-}"; OFF=$CORE_OFF; }
   [ -n "$OFF" ] || [ -z "${SCOPE_HOLDS:-}" ] || scope_off_set "$1" "$2" "$3"
 }
 

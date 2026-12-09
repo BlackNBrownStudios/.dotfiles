@@ -628,6 +628,7 @@ def row_state:
     elif ($oo[$id] // 0) > 0 then st("parent"; "its child rows"; true; "\($oo[$id]) open child row(s)")
     elif .state == "doing" then st("started"; "its queue item"; false; "started with no live queue item")
     elif $offp[.project] != null then st("project off"; "none while the project is off"; true; $offp[.project])
+    elif ($off | startswith("core-only")) then st("core-only"; "none while the project is core-only"; true; $off)
     elif $r == null and $unl[.project] != null then unlisted("dispatch does not list project \(.project): \($unl[.project])")
     elif $r == null then st("none"; "none"; false; "dispatch does not list it, though it lists its project")
     elif ($ungate | length) > 0 then
@@ -755,7 +756,7 @@ row_state_write() {
 # ROW_GATE_JQ: skip_gate, the gate id (DISPATCH_GATES) a row-state row waits on, null for a row that waits on none
 # (ready, started, a story row). A row the judge skipped is judge, whatever state its rule moved it to.
 ROW_GATE_JQ='def skip_gate: if (.judge_rule // null) != null then "judge"
-  else {"waits": "waits", "human": "human", "shaping": "shaping", "parent": "parent", "project off": "project-off",
+  else {"waits": "waits", "human": "human", "shaping": "shaping", "parent": "parent", "project off": "project-off", "core-only": "core-only",
         "none": "unlisted", "skipped": "judge"}[.state] end;'
 
 # row_skips <record before> <record now> -- a skipped event for each row of the record now with a gate whose gate or
