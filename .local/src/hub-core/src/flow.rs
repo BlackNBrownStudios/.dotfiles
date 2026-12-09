@@ -1072,7 +1072,8 @@ struct Ctx<'a> {
     mains: Vec<&'a StateDef>,
     now: i64,
     /// Each stage's count off the task list (`tasks::stage_counts`), which wins over the
-    /// queue's and the snapshot's: the rail then says what the list it opens holds.
+    /// queue's and the snapshot's for every state but done: the rail then says what the list it
+    /// opens holds.
     counts: Option<&'a BTreeMap<String, u64>>,
 }
 

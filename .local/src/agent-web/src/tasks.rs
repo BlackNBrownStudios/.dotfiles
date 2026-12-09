@@ -192,7 +192,8 @@ pub async fn get(State(s): State<Shared>, Query(q): Query<TasksQuery>) -> ApiRes
 /// registry with its holds, and each stage list's total.
 pub async fn rail(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>> {
     // The flow verdict's lines are drawn under the node each names, so the line reads it with the queue.
-    // Each node's count is its stage list's total (`tasks::counts`), the rows its table lists.
+    // Each node's count but done's is its stage list's total (`tasks::counts`), the rows its
+    // table lists; done's is the items shipped today, the bar's figure.
     let (mut queue, verdict, counts) =
         tokio::join!(s.queue.queue(), crate::queue::verdict(), counts(&s));
     queue.verdict = Some(verdict);
@@ -200,7 +201,8 @@ pub async fn rail(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>>
         let read = hub_core::pipeline::read();
         let stages = hub_core::stage_switch::Stages::read();
         let now = chrono::Utc::now().timestamp();
-        // A stage with no count (`tasks::counts` says why) reads `-`, never another source's.
+        // A stage with no count (`tasks::counts` says why) reads `-`, never another source's;
+        // done always counts from the queue.
         let line = hub_core::flow::Rail::build_counted(
             Some(&queue),
             Some(&read),
@@ -215,8 +217,8 @@ pub async fn rail(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>>
     .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
 
-/// Each stage's count off the list (`tasks::stage_counts`), what the Flow rail draws (done aside:
-/// its node is the shipped count, `flow::Ctx::sourced`). With the board unread, the backlog its
+/// Each stage's count off the list (`tasks::stage_counts`, done aside: its node is the shipped
+/// count), what the Flow rail draws. With the board unread, the backlog its
 /// rows fill has none, so the rail says it does not know rather than a short count; the queue's
 /// stages still count.
 pub(crate) async fn counts(s: &Shared) -> BTreeMap<String, u64> {

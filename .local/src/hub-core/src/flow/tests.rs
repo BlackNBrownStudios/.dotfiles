@@ -1477,6 +1477,9 @@ fn a_rail_count_is_its_stage_lists_total_and_done_the_shipped_count() {
         Some(shipped_today),
         "the bar's shipped count, not the 217 its table lists"
     );
+    // The control: with the queue unread, done says it does not know, never the list's 217.
+    let unread = Rail::build_counted(None, None, &stages(), 0, Some(&counts));
+    assert_eq!(node_at(&unread, "done").count, None);
     let running = rail.nodes.iter().find(|n| n.key == "running").unwrap();
     let waiting = format!("{} waiting", listed("waiting"));
     assert!(
