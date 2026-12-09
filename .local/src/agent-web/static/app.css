@@ -249,11 +249,14 @@ a.rprob:hover .rpw { text-decoration: underline; }
 .rsw:disabled { opacity: .6; cursor: wait; }
 @media (max-width: 640px) {
   .rail { flex-direction: column; flex-wrap: nowrap; }
-  .rnode { flex-direction: row; gap: 10px; padding: 4px 2px 4px 22px; flex: none; }
+  /* One line per stage: its count and name first, never cut; each subline and strip line under it on its own line. The dot sits on the first line. */
+  .rnode { flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 0 10px; padding: 4px 2px 4px 22px; flex: none; text-align: left; }
   .rnode::before { top: 0; bottom: 0; left: 7px; right: auto; width: 2px; height: auto; }
-  .rnode:nth-child(1 of .rnode)::before { left: 7px; top: 50%; } .rnode:nth-last-child(1 of .rnode)::before { right: auto; bottom: 50%; }
+  .rnode:nth-child(1 of .rnode)::before { left: 7px; top: 16px; } .rnode:nth-last-child(1 of .rnode)::before { right: auto; bottom: auto; height: 16px; }
   .rpick { flex-direction: row; gap: 10px; } .rsw { margin-top: 0; }
-  .rdot { top: calc(50% - 6px); left: 8px; }
+  .rcount, .rlabel { flex: none; white-space: nowrap; }
+  .rnode > .rsub { flex: 1 0 100%; }
+  .rdot, .rnode.arrow .rdot { top: 10px; left: 8px; }
 }
 .qhold { font-size: var(--fs-sm); color: var(--b-stalled); margin-bottom: 6px; }
 .badge-line { margin: 6px 0; }
