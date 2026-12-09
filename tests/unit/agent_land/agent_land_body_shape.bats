@@ -51,6 +51,8 @@ git rev-parse HEAD
 gh pr view 42 --json body -q .body
 gh pr edit 42 --body-file -
 notes ingest record --stage queue --action item-set --from dotfiles --item ship --id ship it --pr  --sha  --why open_pr=o/r#42 -- ship
+gh api repos/o/r/rules/branches/main
+gh api repos/o/r/branches/main/protection
 git fetch -q origin
 git merge-base --is-ancestor origin/main HEAD
 git fetch -q origin
@@ -65,8 +67,6 @@ gh pr checks 42
 gh pr checks 42 --json name,bucket,workflow
 git rev-parse HEAD
 gh run list --commit 0123456789abcdef --limit 100 --json databaseId,status,conclusion,workflowName,attempt,startedAt
-gh api repos/o/r/rules/branches/main
-gh api repos/o/r/branches/main/protection
 git fetch -q origin
 git rev-list --count HEAD..origin/main
 git log -1 --format=%B HEAD
