@@ -599,7 +599,7 @@ deploy_check() {
   assert_not_called "in $SANDBOX/elsewhere"
 }
 
-@test "a link the checkout tracks into a crate's build is built once, before the deploy that would prune the home link to it" {
+@test "a link the checkout tracks into a crate's build is built once, and deployed again after the build that resolves it" {
   # agent-queue's shape: stow serves ~/.local/bin/q -> the checkout's .local/bin/q, a tracked link
   # to ../src/fleet/target/release/q that dangles until the crate is built.
   mkdir -p "$PUB/.local/bin" "$PUB/.local/src/fleet" "$HOME/.local/bin"
@@ -616,7 +616,20 @@ deploy_check() {
   assert_success
   assert_line '~: rebuilt q (cargo build --release)'
   run grep -E '^(cargo|deploy)' "$NOTES_FIXTURE/calls.log"
-  assert_output "$(printf '%s\n' "cargo build --release --quiet in $PUB/.local/src/fleet" 'deploy with q resolves')"
+  assert_output "$(printf '%s\n' 'deploy with q dangles' "cargo build --release --quiet in $PUB/.local/src/fleet" 'deploy with q resolves')"
+}
+
+@test "a pulled file is linked before the builds run, and a pass whose builds change nothing deploys once (ar-6981)" {
+  rust_tool agent-web agent-web 500
+  printf '#!/bin/sh\necho deploy >>"$NOTES_FIXTURE/calls.log"\necho "  linked    ~/.local/bin/new-tool -> ~/.dotfiles/.local/bin/new-tool"\n' >"$SANDBOX/deploy-stub"
+  chmod +x "$SANDBOX/deploy-stub"
+  export DOTFILES_DEPLOY="$SANDBOX/deploy-stub"
+  merge pub v2
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --index 1 '~: linked 1 missing file(s) into $HOME (dotfiles-deploy --apply --missing)'
+  run grep -E '^(cargo|deploy)' "$NOTES_FIXTURE/calls.log"
+  assert_output "$(printf '%s\n' deploy "cargo build --release --quiet in $PUB/.local/src/agent-web")"
 }
 
 @test "a failed build still restarts a unit older than the binary on disk, and an empty budget builds nothing" {

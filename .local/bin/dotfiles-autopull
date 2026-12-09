@@ -20,8 +20,9 @@
 # is never replaced. Stow ignores .claude/skills, so `skill-deploy --quiet` runs beside it (one more
 # line when it changed a link or failed). A merged Rust change is live only once its binary is rebuilt,
 # so every pass also runs `cargo build --release` for each Rust tool linked into ~/.local/bin or by a
-# link the checkout tracks (agent-queue), first, since the deploy prunes a home link into a link that
-# dangles until its crate is built, and restarts a running unit named after one whose binary is newer
+# link the checkout tracks (agent-queue), after the deploy, and deploys once more when a build changed
+# a binary, since the deploy prunes a home link into a link that dangles until its crate is built,
+# and restarts a running unit named after one whose binary is newer
 # than the unit (agent-web), then runs the crate's deploy-check when it ships one (deploy_check:
 # agent-web times every tab); notes, a
 # published copy, is rebuilt and republished through notes-bootstrap --build-only. A
@@ -221,9 +222,10 @@ rust_targets() {
 }
 
 # attach_rust -> one line per tool it rebuilt or could not build, and per unit it restarted, for each
-# of rust_targets. It runs before attach_missing: dotfiles-deploy takes a tracked link that dangles
-# for no deploy path and prunes the home link into it as STALE, so a pull that changed the tracked
-# link to a crate's build would lose the command until the next pass. cargo follows path
+# of rust_targets, setting REBUILT when a build changed a binary. dotfiles-deploy takes a tracked link
+# that dangles for no deploy path and prunes the home link into it as STALE, so attach_all deploys
+# again after a rebuild, or a pull that changed the tracked link to a crate's build would lose the
+# command until the next pass. cargo follows path
 # dependencies (hub-core), so it rebuilds a tool whatever crate the move touched, and is a no-op of about 0.1s per tool when
 # nothing changed; so this runs every pass, moved or not, and a hand pull heals too. All builds share
 # one BUILD_SECS budget, since agent-land waits on them. A failed build leaves the binary on disk in
@@ -252,6 +254,7 @@ attach_rust() {
         log_report "cargo build --release ($bin)" "$rc" "$out"
         announce "~: cargo build of $bin failed (exit $rc), the binary on disk stays; report in ${LOG/#"$HOME"/\~}"
       elif [ "$(stat_mtime "$target")" != "$before" ]; then
+        REBUILT=1
         announce "~: rebuilt $bin (cargo build --release)"
       fi
     fi
@@ -347,14 +350,18 @@ attach_timers() {
   fi
 }
 
-# attach_all: what every pass runs once, moved or not
+# attach_all: what every pass runs once, moved or not. The deploy comes before the builds, which take
+# minutes: built after, a pulled file stayed unlinked through every build, and the 6h dotfiles-deploy
+# probe read that gap as a red (ar-6981, #5123's files unlinked 18:22 to 18:34 on 2026-12-08).
 attach_all() {
   if [ -n "$WORK" ]; then
     attach_work
     return
   fi
-  attach_rust
+  local REBUILT=''
   attach_missing
+  attach_rust
+  [ -z "$REBUILT" ] || attach_missing
   attach_skills
   attach_runners
   attach_timers
