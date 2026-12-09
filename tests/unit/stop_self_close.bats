@@ -57,6 +57,16 @@ stop_payload() { printf '{"session_id":"%s","stop_hook_active":%s}' "${1:-sid-1}
   grep -qxF "fleet-sessions close --self sid-1" "$CALLS"
 }
 
+@test "hook.self-close.MODE report: the block is still printed, but the item is not claimed and no marker is written" {
+  printf 'hook.self-close.MODE|report|0||t\n' > "$SETTINGS_OVERRIDES"
+  in_window dotfiles-agent-5
+  ITEM_SESSIONS="old-sid" ITEM_SESSION="lab:dotfiles-agent-5" run bash "$CHECK" <<<"$(stop_payload)"
+  assert_success
+  [ "$(jq -r .decision <<<"$output")" = block ]
+  ! grep -q "agent-queue claim" "$CALLS"
+  [ ! -e "$XDG_STATE_HOME/self-close/sid-1" ]
+}
+
 @test "a session the human opened (no queue item) passes and reads nothing" {
   unset AGENT_QUEUE_ITEM
   run bash "$CHECK" <<<"$(stop_payload)"

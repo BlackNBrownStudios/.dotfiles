@@ -42,6 +42,17 @@ run_check() { run bash "$CHECK" <<<"$(jq -cn --arg t "$TX" '{session_id: "sid-1"
   assert_failure
 }
 
+@test "hook.empty-wakes.MODE report: the block is still printed, but no label, page or marker is written" {
+  printf 'hook.empty-wakes.MODE|report|0||t\n' > "$SETTINGS_OVERRIDES"
+  user "go"; for _ in 1 2 3 4 5; do wake; done
+  run_check
+  [ "$(jq -r .decision <<<"$output")" = block ]
+  run_check
+  [ ! -e "$FLEET_SHEPHERD_DIR/labels/sid-1" ] || ! grep -qxF spinning "$FLEET_SHEPHERD_DIR/labels/sid-1"
+  [ ! -e "$SANDBOX/calls" ]
+  [ -z "$(ls -A "$EMPTY_WAKE_STATE" 2>/dev/null)" ]
+}
+
 # A run's first block pages nothing, even past twice the limit: the guard fired first on loops already
 # 41 to 66 wakes long (2026-11-23), and a page then is about a block nobody has seen yet.
 @test "from twice the limit, once a block did not take: the human is paged once per run, and a new run pages again" {
