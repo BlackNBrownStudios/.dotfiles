@@ -423,6 +423,8 @@ kick_serve() {
   ! stage_held dispatch >/dev/null || return 1
   words=$(head -n 1 "$DIR/.wake" 2>/dev/null | cut -c1-160)
   say "kick: a wake landed during the round's launches, $LAUNCHING_N still launching: reading it beside them${words:+ [wake $words]}"
+  # The serve's own outcome lines name the wake it served (settle), so stats --kick times its starts from it.
+  local KICK_WAKE=$words
   for i in "${left[@]}"; do
     LAUNCHING+="${r_it[i]}"$'\n' LAUNCHING_ACCT+="${r_harness[i]}"$'\t'"${r_acct[i]}"$'\n'
   done

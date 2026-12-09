@@ -452,6 +452,8 @@ echo \"game-agent-\$k\""
   wait "$pid" || fail "the kick failed: $(cat "$SANDBOX/kick.out")"
   run cat "$SANDBOX/kick.out"
   assert_output --regexp "a wake landed during the round's launches, [0-9]+ still launching: reading it beside them \[wake [0-9]+ item-moved closed-mid-launch\]"
+  # The serve's start names the wake it served, so stats --kick times it from that wake (kick_lag).
+  assert_output --regexp "kick: started queue item [^[]*\[wake [0-9]+ item-moved closed-mid-launch\]"
   # The room holds: the held launch and the finished ones are counted, so the serve starts one, not two.
   assert_equal "$(grep -c 'started queue item' <<<"$output")" 4
   assert_equal "$(running_n)" 4
