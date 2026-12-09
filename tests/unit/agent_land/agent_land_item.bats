@@ -158,6 +158,31 @@ EOF
   assert_output --partial 'item: fix-crash done with pr:o/r#42'
 }
 
+@test "an item whose pr: names the repo's pre-move name lands its own PR, recorded under the forge's name (ar-8411)" {
+  # NEGATIVE CONTROL: with no canonical answer from gh, old/r#42 is another open PR and settle_prior says "land it first".
+  item ship
+  agent-queue set ship pr=old/r#42 open_pr=old/r#42 >/dev/null
+  # gh repo view answers from repo.canon.<owner>_<repo> (fails when absent); every other call goes to the shared stub
+  mkdir -p "$BATS_TEST_TMPDIR/pre"
+  cat >"$BATS_TEST_TMPDIR/pre/gh" <<'EOF'
+#!/bin/bash
+[ "$1 $2" = "repo view" ] || { PATH=${PATH#*:}; exec gh "$@"; }
+cat "$NOTES_FIXTURE/repo.canon.${3//\//_}" || exit 1
+EOF
+  chmod +x "$BATS_TEST_TMPDIR/pre/gh"
+  PATH="$BATS_TEST_TMPDIR/pre:$PATH"
+  run "$LAND" 42 --item ship
+  assert_failure
+  assert_output --partial 'land it first'
+  printf 'o/r\n' >"$NOTES_FIXTURE/repo.canon.old_r"
+  run "$LAND" 42 --item ship
+  assert_success
+  refute_output --partial 'land it first'
+  assert_line 'landed #42'
+  run agent-queue show ship --json
+  assert_equal "$(jq -r '"\(.state) \(.pr) \(.closing_pr)"' <<<"$output")" 'done o/r#42 o/r#42'
+}
+
 @test "an agent-lane board item closes its row with --agent" {
   item tidy 'board:dotfiles:tidy it' agent
   run "$LAND" 42 --item tidy --dry-run

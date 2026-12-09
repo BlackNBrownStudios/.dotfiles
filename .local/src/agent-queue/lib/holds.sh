@@ -322,7 +322,7 @@ add_board_hold() {
 }
 
 # story_refused <story> <slug>: an add whose own story row was refused queues nothing and exits
-# AQ_EX_GATED for the daily cap or a gate (file_story's `gated`).
+# AQ_EX_GATED for a refusal by the board's intake (file_story's `gated`).
 story_refused() { [ "$1" != gated ] || admit_run story-refused --story "$1" --slug "$2"; }
 
 # job_check <run> <running> -- a --mode job add's command is one agentctl runner and its arguments; dies on one

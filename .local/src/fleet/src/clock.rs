@@ -83,25 +83,6 @@ pub fn local_day(t: i64) -> String {
     format!("{:04}-{:02}-{:02}", tm.year + 1900, tm.mon + 1, tm.mday)
 }
 
-/// `date +%Y-%m-%dT%H:%M:%S%z` for `t`, in the local zone: `2026-12-08T18:38:57-0800`, the stamp
-/// fmt.sh `now_iso` writes into an ask.
-pub fn local_iso(t: i64) -> String {
-    let tm = broken_down(t, true);
-    let off = tm.gmtoff;
-    let (sign, off) = if off < 0 { ('-', -off) } else { ('+', off) };
-    format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}{sign}{:02}{:02}",
-        tm.year + 1900,
-        tm.mon + 1,
-        tm.mday,
-        tm.hour,
-        tm.min,
-        tm.sec,
-        off / 3600,
-        off % 3600 / 60
-    )
-}
-
 /// `printf '%(%Y-%m-%dT%H:%M)T'` for `t`, in the local zone: the minute the hold tags compare against.
 pub fn local_minute(t: i64) -> String {
     let tm = broken_down(t, true);
@@ -186,6 +167,35 @@ pub fn iso_epoch(s: &str) -> Option<i64> {
     Some(days * 86_400 + n[3] * 3600 + n[4] * 60 + n[5] - off)
 }
 
+/// jq's `strflocaltime("%Y-%m-%dT%H:%M:%S%z")` for `t`: `2026-12-07T13:00:05-0800`, also the stamp
+/// fmt.sh `now_iso` writes into an ask.
+pub fn local_iso(t: i64) -> String {
+    let tm = broken_down(t, true);
+    #[allow(clippy::unnecessary_cast)] // c_long is i32 on 32-bit targets
+    let off = tm.gmtoff as i64;
+    let (sign, a) = if off < 0 { ('-', -off) } else { ('+', off) };
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}{sign}{:02}{:02}",
+        tm.year + 1900,
+        tm.mon + 1,
+        tm.mday,
+        tm.hour,
+        tm.min,
+        tm.sec,
+        a / 3600,
+        a % 3600 / 60
+    )
+}
+
+/// jq's `strflocaltime("%a %H:%M")` for `t` with English day names, as the C and en_US locales the
+/// fleet runs in print them (jq follows LC_TIME): `Mon 13:00`.
+pub fn local_hm(t: i64) -> String {
+    const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    let tm = broken_down(t, true);
+    let day = DAYS.get(tm.wday as usize).copied().unwrap_or("?");
+    format!("{day} {:02}:{:02}", tm.hour, tm.min)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -232,5 +242,18 @@ mod tests {
             assert_eq!(s.len(), 24, "{s}");
             assert_eq!(iso_epoch(&s), Some(t), "{s}");
         }
+    }
+
+    #[test]
+    fn local_iso_and_hm_carry_the_local_offset_and_day() {
+        let t = 1_733_605_205;
+        let iso = local_iso(t);
+        assert_eq!(iso.len(), 24, "{iso}");
+        assert!(matches!(&iso[19..20], "+" | "-"), "{iso}");
+        assert_eq!(&iso[11..16], &local_hm(t)[4..], "the hour and minute agree");
+        assert!(
+            ["Fri ", "Sat ", "Sun "].contains(&&local_hm(t)[..4]),
+            "2024-12-07 is a Saturday in UTC, a day either side in any zone"
+        );
     }
 }

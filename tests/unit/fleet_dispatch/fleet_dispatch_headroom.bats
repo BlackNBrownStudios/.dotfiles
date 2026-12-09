@@ -133,52 +133,63 @@ load 'main'
   assert_not_called 'wt new'
 }
 
-@test "a holder cap holds this machine's own run units under the pace target; a host it does not name keeps the target, and a malformed cap exits 78 (ar-7433)" {
+@test "this machine's own run units are what its measured memory holds under the pace target, less room for the lease singletons to double (ar-7433)" {
   two_items
   started_item run-one lab:lab-run-1 run
   printf 'lab-run-1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
-  export FLEET_HOST=holder-a ACCT_FLEET_CAP=6 DISPATCH_HOLDER_MAX_LIVE="other-b:1 holder-a:2"
+  export ACCT_FLEET_CAP=6
+  # 10 GiB, 4.5 available: 2.5 above the 20% floor holds 2 sessions of the 1 GiB guess (no session settled to measure).
+  printf 'MemTotal: 10485760 kB\nMemAvailable: 4718592 kB\n' > "$DISPATCH_MEMINFO"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_success
-  assert_equal "$(jq -r '[.max_live, .units_max, .live_runs, .slots_free, .could_start] | @tsv' <<<"$output")" $'6\t2\t1\t1\t1'
+  assert_equal "$(jq -r '[.max_live, .units_max, .live_runs, .slots_free, .could_start] | @tsv' <<<"$output")" $'6\t3\t1\t2\t2'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom
-  assert_output --partial "run units: 1/2 used (this machine's holder cap, DISPATCH_HOLDER_MAX_LIVE), 1 free"
-  # Negative control: a host the cap does not name keeps the whole target.
-  FLEET_HOST=third-c run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -r '[.units_max, .slots_free, .could_start] | @tsv' <<<"$output")" $'6\t5\t2'
-  # A cap above the target is the target.
-  DISPATCH_HOLDER_MAX_LIVE="holder-a:40" run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -r .units_max <<<"$output")" 6
-  # At the cap the held reason names the run units, not the pace target.
-  DISPATCH_HOLDER_MAX_LIVE="holder-a:1" run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -r '[.could_start, .held, .held_kind] | @tsv' <<<"$output")" $'0\trun units: every one of the 1 is used, and no worker has one free\tslots'
-  # A placed worker with free units is room the pass starts into (pass_room): no hold, and could_start counts it.
-  WORKER_MAX_LIVE=2 worker '2.0 16 1 50' true
-  DISPATCH_HOLDER_MAX_LIVE="holder-a:1" run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -r '[.slots_free, .workers_free, .could_start, .held] | @tsv' <<<"$output")" $'0\t2\t2\t'
-  for bad in holder-a "holder-a:two" "holder-a:1 holder-a:2"; do
-    DISPATCH_HOLDER_MAX_LIVE=$bad run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-    assert_failure 78
-    assert_output --partial 'DISPATCH_HOLDER_MAX_LIVE'
-  done
+  assert_output --partial "run units: 1/3 used (this machine's memory: 4.5 GiB available less the 20% floor (2.0): 2.5 GiB, 2 sessions of 1024 MiB), 2 free (heavy 2, light 1)"
+  # The lease's singletons hold 1 GiB: that much more is kept for each to double, so one session fits.
+  mkdir -p "$DISPATCH_CGROUP/user.slice/web.service"
+  echo $(( 1024 * 1048576 )) > "$DISPATCH_CGROUP/user.slice/web.service/memory.current"
+  : > "$DISPATCH_CGROUP/user.slice/web.service/memory.stat"
+  stub fleet-lease '[ "$1" != units ] || echo web.service'
+  stub systemctl '[ "$*" != "--user show -p ControlGroup --value web.service" ] || echo /user.slice/web.service'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
+  assert_equal "$(jq -r '[.units_max, .slots_free] | @tsv' <<<"$output")" $'2\t1'
+  assert_equal "$(jq -r .room_why <<<"$output")" '4.5 GiB available less the 20% floor (2.0), 1.0 kept for the lease singletons: 1.5 GiB, 1 session of 1024 MiB'
+  # NEGATIVE CONTROL: room for 40 is the pace target's 5.
+  printf 'MemTotal: 67108864 kB\nMemAvailable: 62914560 kB\n' > "$DISPATCH_MEMINFO"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
+  assert_equal "$(jq -r '[.units_max, .slots_free] | @tsv' <<<"$output")" $'6\t5'
+  # No room: the held reason names the memory.
+  printf 'MemTotal: 10485760 kB\nMemAvailable: 2621440 kB\n' > "$DISPATCH_MEMINFO"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
+  assert_equal "$(jq -r '[.could_start, .held_kind] | @tsv' <<<"$output")" $'0\tslots'
+  assert_equal "$(jq -r .held <<<"$output")" "run units: every one of the 1 is used (this machine's memory: 2.5 GiB available less the 20% floor (2.0), 1.0 kept for the lease singletons: 0.0 GiB, 0 sessions of 1024 MiB), and no worker has one free"
+  # A placed worker with room is room the pass starts into (pass_room): no hold, and could_start counts it.
+  WORKER_MEM=$(mem_slots 2) worker '2.0 16 1 50' true
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
+  assert_equal "$(jq -r '[.slots_free, .workers_free, .could_start, .held, .hosts["razer-laptop"]] | @tsv' <<<"$output")" $'0\t2\t2\t\t2'
 }
 
 @test "a worker's room keeps what its k3s pods book, on its agent cores; no k3s reads as before, and an unread cluster is the whole-machine check, named (ar-8155)" {
   project game beta "$SANDBOX/repos/game"
   # No k3s node by that name: 40% free over the 20% floor, load 2 of the 0.7 x 16 = 11.2 pace, open, and no booking named.
   echo '{"ms-a2": {"cpu": 30, "cpu_alloc": 32, "mem": 90000000000, "mem_alloc": 92000000000}}' > "$NOTES_FIXTURE/hub.booked"
-  worker '2.0 16 1 40'
+  WORKER_MEM='mem 10485760 4194304 - - - 0' worker '2.0 16 1 40'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts --json
   assert_success
-  assert_equal "$(jq -r '"\(.why)|\(.booked.cpu) \(.booked.mem_pct)|\(.booked_why)|\(.agent_cores)"' <<<"$output")" '|0 0||null'
+  assert_equal "$(jq -r '"\(.why)|\(.booked.cpu) \(.booked.mem_kb)|\(.booked_why)|\(.agent_cores)|\(.free)"' <<<"$output")" '|0 0||null|2'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
   refute_output --partial 'pods book'
   refute_output --partial 'unread'
-  # 40% free, and its pods book 25% of its memory: 15% is under the floor.
-  echo '{"razer-laptop": {"cpu": 1, "cpu_alloc": 16, "mem": 16000000000, "mem_alloc": 64000000000}}' > "$NOTES_FIXTURE/hub.booked"
+  # Its pods book 3 GiB and use none of it yet (no kubepods cgroup read): 4 GiB available less the 2 GiB floor and
+  # the 3 GiB booked is under the floor.
+  echo '{"razer-laptop": {"cpu": 1, "cpu_alloc": 16, "mem": 3221225472, "mem_alloc": 8589934592}}' > "$NOTES_FIXTURE/hub.booked"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
-  assert_output --partial 'razer-laptop: 40% memory free, less the 25% its k3s pods book (hub booked), is under the 20% floor'
-  assert_output --partial 'its k3s pods book 1 cores and 25% of its memory'
+  assert_output --partial 'razer-laptop has room for 0 more sessions (4.0 GiB available less the 20% floor (2.0), the 3.0 its k3s pods book but do not use: 0.0 GiB, 0 sessions of 1024 MiB)'
+  assert_output --partial 'its k3s pods book 1 cores and 3 GiB'
+  # Its pods already hold 2.5 GiB of the 3 they book, which MemAvailable counts: only the 0.5 unused comes off, so one fits.
+  WORKER_MEM='mem 10485760 4194304 2621440 - - 0' worker '2.0 16 1 40'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts --json
+  assert_equal "$(jq -r '"\(.why)|\(.free)|\(.room_why)"' <<<"$output")" '|1|4.0 GiB available less the 20% floor (2.0), the 0.5 its k3s pods book but do not use: 1.5 GiB, 1 session of 1024 MiB'
   # The booked cores count as load on the pace: 2 + 10 is over 11.2, where 2 alone was not.
   echo '{"razer-laptop": {"cpu": 10, "cpu_alloc": 16, "mem": 0, "mem_alloc": 64000000000}}' > "$NOTES_FIXTURE/hub.booked"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
@@ -198,14 +209,10 @@ load 'main'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts --json
   assert_equal "$(jq -r .agent_cores <<<"$output")" 12
   assert_output --partial 'razer-laptop: load 9.0 on 12 agent cores is over the'
-  # room_share takes the same booking out: 2 + 4 of 11.2 leaves 46; 40% less 25% booked is under the floor.
-  export MAX_LOAD=0.7 DISPATCH_HOST_MEM_MIN_PCT=20
-  run room_share 8 8 2 16 90 4 0
+  # room_share takes the same booking out: 2 + 4 of 11.2 leaves 46.
+  export MAX_LOAD=0.7
+  run room_share 100 2 16 4
   assert_output 46
-  run room_share 8 8 0 16 40 0 25
-  assert_output 0
-  run room_share 8 8 0 16 40
-  assert_output 25
   run cpuset_count 0-5,8-13
   assert_output 12
   run cpuset_count 'x'

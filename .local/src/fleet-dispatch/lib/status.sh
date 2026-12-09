@@ -510,7 +510,8 @@ cmd_requested_stalled() {
 # agent row its state, the owner that moves it, whether that owner is live, and why: the first fit of started, parent,
 # project off, a row of a project dispatch does not list (unlisted: its project's sheet line), waits with move ungate (an #after/ on a row dropped or never filed, as
 # agent-queue gate reads it, with no fix its why names: route takes the gate off and the judge reads the row again;
-# plan mighty-dawn P13, ar-7842), human (a row that needs shaping and already waits on an #ask/, since its answer decides the row), waits
+# plan mighty-dawn P13, ar-7842; or a dead #outbox/, whose why says to take it off, route gating it on any open row filed
+# #from/ that item instead, as agent-queue outbox-filed would: ar-8441), human (a row that needs shaping and already waits on an #ask/, since its answer decides the row), waits
 # (an #after/ on a row that can still clear, ahead of shaping: bk-315 read shaping while promote waited on bk-308),
 # human-merge (a gated one reads its gate), the judge's skip where it names the sheet or a gate, a kind off, shaping, waits (a gate or a scope
 # hold), human (a failed-run hold), the judge's other skips, waits on its area (an active item holds it, by picks' own
@@ -594,7 +595,8 @@ def row_state:
       elif (.t | startswith("hold/row-")) then "#\(.t) holds this one row, and no ask puts it to the human"
       elif IN(.t; $unasked[]) then "#\(.t) has no open ask for the human to add it"
       else empty end] as $bad
-  | [$open[] | select(.st == "dead" and (.t | startswith("after/")) and (.why | test(": that row was dropped, |: no board row has that id$"))) | .t] as $ungate
+  | [$open[] | select(.st == "dead" and (((.t | startswith("after/")) and (.why | test(": that row was dropped, |: no board row has that id$")))
+      or (.t | startswith("outbox/")))) | .t] as $ungate
   | def gated_state:
       (if ($unasked | length) > 0 and ($bad | length) == ($unasked | length) and $movable then
         sheet("no ask puts its secret to the human: \($unasked | map(sub("^rbw/+"; "")) | join(", ")) not in rbw yet"
@@ -628,10 +630,14 @@ def row_state:
     elif ($oo[$id] // 0) > 0 then st("parent"; "its child rows"; true; "\($oo[$id]) open child row(s)")
     elif .state == "doing" then st("started"; "its queue item"; false; "started with no live queue item")
     elif $offp[.project] != null then st("project off"; "none while the project is off"; true; $offp[.project])
+    elif ($off | startswith("core-only")) then st("core-only"; "none while the project is core-only"; true; $off)
     elif $r == null and $unl[.project] != null then unlisted("dispatch does not list project \(.project): \($unl[.project])")
     elif $r == null then st("none"; "none"; false; "dispatch does not list it, though it lists its project")
     elif ($ungate | length) > 0 then
-      st("waits"; "the judge, by route"; false; "\($ungate | map("#\(.)") | join(", ")) waits on a row dropped or never filed: route takes the gate off, and the judge reads the row again (or gates it on the open rows that took over that work)") + {move: "ungate", gate: ($ungate | join(" "))}
+      ([$ungate[] | select(startswith("after/")) | "#\(.)"] | if length > 0 then [join(", ") + " waits on a row dropped or never filed"] else [] end)
+        + [$ungate[] | select(startswith("outbox/")) | "#\(.) waits on an outbox line no longer there (triage filed it and the rewrite missed, or it was dropped)"]
+      | join("; ") as $dead
+      | st("waits"; "the judge, by route"; false; "\($dead): route takes the gate off, and the judge reads the row again (or gates it on the open rows that took over that work)") + {move: "ungate", gate: ($ungate | join(" "))}
     elif ($shape | length) > 0 and any($open[]; .t | startswith("ask/")) then
       human(($bad | length) == 0; if ($bad | length) > 0 then $bad | join("; ")
         else "needs shaping (\($shape | join(", "))), which its open ask decides: \([$open[] | "#\(.t)"] | join(", "))" end)
@@ -755,7 +761,7 @@ row_state_write() {
 # ROW_GATE_JQ: skip_gate, the gate id (DISPATCH_GATES) a row-state row waits on, null for a row that waits on none
 # (ready, started, a story row). A row the judge skipped is judge, whatever state its rule moved it to.
 ROW_GATE_JQ='def skip_gate: if (.judge_rule // null) != null then "judge"
-  else {"waits": "waits", "human": "human", "shaping": "shaping", "parent": "parent", "project off": "project-off",
+  else {"waits": "waits", "human": "human", "shaping": "shaping", "parent": "parent", "project off": "project-off", "core-only": "core-only",
         "none": "unlisted", "skipped": "judge"}[.state] end;'
 
 # row_skips <record before> <record now> -- a skipped event for each row of the record now with a gate whose gate or
@@ -868,17 +874,17 @@ cmd_headroom() {
 # headroom_now -> the headroom read now, one JSON line: the pass writes it to HEADROOM after its starts, in its own
 # process, so the probe it made stands (probe_hosts runs only when none has).
 headroom_now() {
-  local runs live hand units_max slots remote load load1 busy cores runnable why could=0 red_live red_watch starts pend UNITS_FREE HOLDER_FREE
+  local runs live hand units_max slots remote load load1 busy cores runnable why could=0 red_live red_watch starts pend UNITS_FREE HOLDER_FREE room
   # One room read for the pace target and the gate: headroom starts nothing, so it cannot go stale.
   local ACCT_ROWS; ACCT_ROWS=$(claude-acct room --json 2>/dev/null)
   pace_target
   # One read of the live runs (each asks every session's tmux, about 6s, ar-7459) for the units and
   # the workers: the gate's machine pace lifts while a worker is open, so read them as a pass does (after a pass, its own reading stands).
   runs=$(live_runs); live=$(units_on '' <<<"$runs")
-  [ ${#HOST_PROBE[@]} -gt 0 ] || probe_hosts "$runs"
+  [ ${#HOST_PROBE[@]} -gt 0 ] || probe_hosts
   red_live=$(live_reds | grep -c . || true) red_watch=$(watch_reds)
   hand=$(live_hand | grep -c . || true)
-  units_max=$(holder_units) remote=$(workers_free); own_room "$live"; slots=$(( (UNITS_FREE > 0 ? UNITS_FREE : 0) + remote ))
+  remote=$(workers_free); room=$(holder_room); own_room "$live" "" "$room"; units_max=$(( live + (UNITS_FREE > 0 ? UNITS_FREE : 0) )); slots=$(( (UNITS_FREE > 0 ? UNITS_FREE : 0) + remote ))
   # The fleet's room under the target bounds the units a pass may fill; unknown, it is none.
   [ "$slots" -le $(( TARGET - ${TOTAL_LIVE:-$TARGET} )) ] || slots=$(( TARGET - ${TOTAL_LIVE:-$TARGET} ))
   cores=$(pace_cores)
@@ -892,7 +898,7 @@ headroom_now() {
   local focus_runnable=0; load_focus; share_state
   [ -z "$FOCUS_PROJECTS" ] || focus_runnable=$(jq -s <<<"$items" --arg f " $FOCUS_PROJECTS " '[.[] | select(.project as $p | $f | contains(" \($p) "))] | length')
   # bounded: every --argjson here is one count, flag or number
-  jq -cn --argjson red_floor "${DISPATCH_RED_FLOOR:-0}" --argjson red_live "$red_live" --argjson red_watch "${red_watch:-0}" --argjson runnable "$runnable" --argjson live "$live" --argjson hand "$hand" --argjson max_live "$TARGET" --argjson units_max "$units_max" --argjson workers_free "$remote" --argjson own_free "$UNITS_FREE" \
+  jq -cn --argjson red_floor "${DISPATCH_RED_FLOOR:-0}" --argjson red_live "$red_live" --argjson red_watch "${red_watch:-0}" --argjson runnable "$runnable" --argjson live "$live" --argjson hand "$hand" --argjson max_live "$TARGET" --argjson units_max "$units_max" --argjson workers_free "$remote" --argjson own_free "$UNITS_FREE" --arg room_why "${room#* }" --argjson hosts "$(host_sizes)" \
     --arg total_live "${TOTAL_LIVE:-}" --arg needs "${NEEDS_LIVE:-}" --arg working "${WORKING_LIVE:-}" \
     --argjson per_pass "$PER_PASS" --arg level "$LEVEL" --argjson could "$could" --argjson cores "$cores" \
     --arg load "${load:-}" --arg load1 "${load1#-}" --arg busy "${busy#-}" --argjson starts "$starts" --argjson pend "$pend" --arg max_load "$MAX_LOAD" --arg held "$why" \
@@ -900,7 +906,7 @@ headroom_now() {
     --argjson starved_min "$DISPATCH_STARVED_MIN" '
     def num: if . == "" then null else tonumber end;
     {could_start: $could, per_pass: $per_pass, level: $level, per_pass_limited: ($per_pass > 0 and $could > $per_pass),
-     runnable: $runnable, live_runs: $live, live_hand: $hand, max_live: $max_live, units_max: $units_max, slots_free: $own_free, workers_free: $workers_free,
+     runnable: $runnable, live_runs: $live, live_hand: $hand, max_live: $max_live, units_max: $units_max, slots_free: $own_free, room_why: $room_why, workers_free: $workers_free, hosts: $hosts,
      target: $max_live, total_live: ($total_live | num), needs: ($needs | num), working: ($working | num),
      load: ($load | num), load1: ($load1 | num), cpu_busy: ($busy | num), starting: $starts, load_pending: $pend, load_cap: (($max_load | tonumber) * $cores * 100 | round / 100),
      load_room: (if $load == "" then null else ((($max_load | tonumber) * $cores) - ($load | tonumber) - $pend) * 100 | round / 100 end),
@@ -914,7 +920,7 @@ headroom_now() {
      held: (if $held != "" then $held
             elif $total_live == "" then "live sessions unreadable: the fleet state document is missing or stale"
             elif ($total_live | tonumber) >= $max_live then "pace target: \($total_live) live sessions, the pace target is \($max_live)"
-            elif $live >= $units_max and $workers_free <= 0 then "run units: every one of the \($units_max) is used, and no worker has one free"
+            elif $live >= $units_max and $workers_free <= 0 then "run units: every one of the \($units_max) is used\(if $room_why != "" and $units_max < $max_live then " (this machine'"'"'s memory: \($room_why))" else "" end), and no worker has one free"
             elif $runnable == 0 then "nothing runnable" else null end)}
     # The held reason as one word, so the feed (numbers only) can carry it as a 0/1 per kind.
     | .held_kind = (.held // "" | if . == "" or . == "nothing runnable" then null
@@ -931,7 +937,7 @@ headroom_text() {
   jq -r '"could start now: \(.could_start) of \(.runnable) runnable (a pass starts \(if .per_pass > 0 then "up to \(.per_pass)" else "what the gates allow" end), level \(.level))" +
         (if .held then ", held: \(.held)" else "" end),
         "  pace:      \(.total_live // "?") of \(.target) live Claude sessions (\(.needs // "?") more wait on the human, not counted), the pace target (the live ones plus the Opus sessions the Claude spend has spare at pace); hand starts count toward it and are never refused",
-        "  run units: \(.live_runs)/\(.units_max) used\(if .units_max < .max_live then " (this machine'"'"'s holder cap, DISPATCH_HOLDER_MAX_LIVE)" else "" end), \(.slots_free) free\(if .slots_free < .units_max - .live_runs then " (the holder cap also counts the sessions waiting on the human or their landing turn)" else "" end) (heavy 2, light 1), \(.workers_free) more free on the workers, \(.live_hand) more started by hand",
+        "  run units: \(.live_runs)/\(.units_max) used\(if .units_max < .max_live then " (this machine'"'"'s memory: \(if .room_why == "" then "unread" else .room_why end))" else "" end), \(.slots_free) free (heavy 2, light 1), \(.workers_free) more free on the workers, \(.live_hand) more started by hand",
         "  load:      \(.load // "?")\(if .cpu_busy != null then " (1-min load \(.load1), \(.cpu_busy) cores busy; the pace reads the lower)" else "" end)\(if .starting > 0 then " plus \(.load_pending) for \(.starting) started in the last '"$WAKE_SETTLE_MIN"' min" else "" end) of a \(.load_cap) cap, \(.load_room // "?") room",
         "  red floor: \(.red_live) of \(if .red_floor > 0 then .red_floor + .red_watch else 0 end) red sessions live (\(.red_floor), plus \(.red_watch) for tripped watches); under it the pace target, weekly pace, load and fleet-assess do not hold a red",
         (def line: to_entries | map("\(.key) \(.value)") | join(", ") | if . == "" then "none" else . end;

@@ -280,7 +280,7 @@ web_needs() {
 }
 
 # Memory a lease home has in all, in MiB: agent-web's cap (its own phase), about 2 GiB for Sentinel,
-# dispatch and the lane runners, and the sessions the holder cap leaves it. A starting value, re-derived
+# dispatch and the lane runners, and the sessions its measured memory room leaves it (fleet-dispatch holder_room). A starting value, re-derived
 # with agent-web's cap.
 # mechanism: a size derived from what the holder runs, to be re-derived with agent-web's cap, not an operator choice
 : "${FLEET_READY_MEM_FLOOR_MB:=16384}"
