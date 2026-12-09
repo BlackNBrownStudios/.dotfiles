@@ -666,3 +666,44 @@ done_on() {
   assert_output --partial 'started queue item fix-menu'
   assert_called "wt new --server lab --detach -c $SANDBOX/repos/game :: "
 }
+
+# ar-8338: other-bugs-literaly-worst-fuzzy-p1..p3 started on razer-laptop 2026-12-06 while the plan they name was in
+# the workstation's store only; their sessions had no plan to read.
+@test "a start --host pulls the item's plan onto the worker before its pane opens, and refuses when it is still missing there (ar-8338)" {
+  game_ready
+  echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
+  worker '2.0 16 1 50'
+  local plan="$HOME/.agent/plans/_live/fix-plan.md" wh="$SANDBOX/razer-home"
+  mkdir -p "${plan%/*}" "$wh"
+  printf '# plan\n\n## Phases\n\n- [ ] P1 fix\n' > "$plan"
+  export ORIG_HOME="$HOME" WORKER_HOME="$wh"
+  agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
+  sed -i "/^mode:/a plan: $plan" "$(qitem queued fix-menu)"
+  # The worker's pull brings the plan only when PULL_PLAN is set, as a store sync of its clone does once origin holds it.
+  stub systemd-run 'echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"
+[ -z "${PULL_PLAN:-}" ] || { mkdir -p "$(dirname "$HOME/$PULL_PLAN")"; cp "$ORIG_HOME/$PULL_PLAN" "$HOME/$PULL_PLAN"; }'
+  # Absent on the worker, and its pull does not bring it: the start is refused, the item stays queued, no pane opens.
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --host razer-laptop
+  assert_failure
+  assert_output --partial 'start: razer-laptop does not hold the plan .agent/plans/_live/fix-plan.md after its store sync'
+  assert_not_called 'wt new'
+  [ -n "$(qitem queued fix-menu)" ] || fail "the refused start moved the item: $output"
+  [ ! -e "$wh/.agent/plans/_live/fix-plan.md" ] || fail "the plan reached the worker with no pull"
+  # Its pull brings the plan: it is on the worker before wt new, which opens the pane.
+  PULL_PLAN=.agent/plans/_live/fix-plan.md run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --host razer-laptop
+  assert_success
+  [ -f "$wh/.agent/plans/_live/fix-plan.md" ] || fail "the plan is not on the worker: $output"
+  assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: "
+  local pull wtnew
+  pull=$(grep -n '^systemd-run --user --wait --quiet --collect store-sync$' "$NOTES_FIXTURE/calls.log" | head -1 | cut -d: -f1)
+  wtnew=$(grep -n '^wt new --host razer-laptop' "$NOTES_FIXTURE/calls.log" | head -1 | cut -d: -f1)
+  [ -n "$pull" ] && [ -n "$wtnew" ] && [ "$pull" -lt "$wtnew" ] || fail "the worker's pull did not run before wt new (pull=$pull wt=$wtnew)"
+  # NEGATIVE CONTROL: a plan the worker already holds costs no pull.
+  : > "$NOTES_FIXTURE/calls.log"
+  agent-queue add --project game --slug fix-hud --priority high "Fix the hud" >/dev/null
+  sed -i "/^mode:/a plan: $plan" "$(qitem queued fix-hud)"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-hud --host razer-laptop
+  assert_success
+  wtnew=$(grep -n '^wt new --host razer-laptop' "$NOTES_FIXTURE/calls.log" | head -1 | cut -d: -f1)
+  [ -n "$wtnew" ] && [ "$(head -n "$wtnew" "$NOTES_FIXTURE/calls.log" | grep -c '^systemd-run ')" = 0 ] || fail "a plan on the worker still pulled before the pane: $(cat "$NOTES_FIXTURE/calls.log")"
+}

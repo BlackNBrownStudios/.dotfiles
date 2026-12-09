@@ -32,6 +32,28 @@ worker_store_pull() {
   done
 }
 
+# worker_plan_ready <host> <item json> -- an item's `plan:` file is on <host> before its pane opens there, else rc 1 and
+# why. The worker's session reads the plan from its own store clone, which holds only what a sync carried: a plan
+# written on the lease holder rode the bulk sync, so items started on razer-laptop with no plan to read, and one
+# session read it over ssh (other-bugs-literaly-worst-fuzzy-p1..p3, 2026-12-06, ar-8338). The start's push sync
+# has put the plan on origin by now, so a plan missing there is pulled by the worker's store sync, the same call
+# worker_store_pull makes, and one still missing after it refuses the start: the item stays queued and the next pass
+# tries again. Only a plan under this machine's $HOME that exists here is checked, by its $HOME-relative path (the
+# worker's user and home differ). A worker ssh cannot reach (255) is no verdict: wt new says so next.
+worker_plan_ready() {
+  local host=$1 plan rel rc
+  plan=$(jq -r '.plan // empty' <<<"$2")
+  [ -n "$plan" ] && [ -f "$plan" ] && [[ "$plan" == "$HOME"/* ]] || return 0
+  rel=${plan#"$HOME"/}
+  fleet_host_run "$host" sh -c 'test -f "$HOME/$1"' sh "$rel"; rc=$?
+  [ "$rc" -ne 1 ] || {
+    fleet_host_run "$host" timeout "$WORKER_PULL_SECS" systemd-run --user --wait --quiet --collect store-sync >/dev/null 2>&1
+    fleet_host_run "$host" sh -c 'test -f "$HOME/$1"' sh "$rel"; rc=$?
+  }
+  [ "$rc" -ne 1 ] || { say "start: $host does not hold the plan $rel after its store sync, so $(jq -r .slug <<<"$2") would start with no plan to read; it stays queued"; return 1; }
+  return 0
+}
+
 # stack_base <item json> <project> <slug> [host] -- sets the caller's (cmd_start's) `base` to the head commit of the
 # open PR the item is stacked on (its `after:` item is live with an open PR, agent-queue stack_pr, src/queue/hold.rs), the base its
 # worktree is cut from, so the phase builds on its dependency's code while that PR waits for its checks; and its
@@ -407,6 +429,7 @@ start_fresh() {
   # origin only with worker_store_pull, a minute after its pane opened (2026-12-06, ar-8035). A full sync,
   # never `--now`, for worker_store_pull's reason (fleet-dispatch, WORKER_PULL_SECS).
   [ -z "$host" ] || { timeout "$WORKER_PULL_SECS" store-sync </dev/null >/dev/null 2>&1 || say "start: this store's sync before the pane on $host did not confirm (exit or timeout), so origin may not hold $item yet; its session reads it once a sync carries it"; start_mark sync; }
+  [ -z "$host" ] || worker_plan_ready "$host" "$it" || { exec 8>&-; return 1; }
   session=$({ [ -n "$host" ] || cd "$cwd"; } && WT_NEW_CMD="$cmd" no_inherit wt new ${host:+--host "$host"} ${base:+--base "$base"} --server "$server" --detach -c "$cwd" | tail -1)
   [ -n "$session" ] || { say "wt new failed for queue item $item; it stays queued"; exec 8>&-; return 1; }
   start_mark wt
