@@ -69,14 +69,17 @@ pub fn rated(item: &Value) -> bool {
 /// `.digits` is cut before `fromdateiso8601` reads it.
 pub fn ep(v: &Value) -> Option<i64> {
     let s = v.as_str().filter(|s| !s.is_empty())?;
-    let cut = match s.find('.') {
-        Some(i) if s[i + 1..].starts_with(|c: char| c.is_ascii_digit()) => {
-            let end = s[i + 1..]
-                .find(|c: char| !c.is_ascii_digit())
+    let b = s.as_bytes();
+    let dot = (0..b.len().saturating_sub(1)).find(|&i| b[i] == b'.' && b[i + 1].is_ascii_digit());
+    let cut = match dot {
+        Some(i) => {
+            let end = b[i + 1..]
+                .iter()
+                .position(|c| !c.is_ascii_digit())
                 .map_or(s.len(), |n| i + 1 + n);
             format!("{}{}", &s[..i], &s[end..])
         }
-        _ => s.to_string(),
+        None => s.to_string(),
     };
     clock::from_utc_iso(&cut).ok()
 }
@@ -251,5 +254,7 @@ mod tests {
         assert_eq!(ep(&v(r#""""#)), None);
         assert_eq!(ep(&Value::Null), None);
         assert_eq!(ep(&v(r#""soon""#)), None);
+        assert_eq!(ep(&v(r#""2026-12-08T12:52:07.5Z""#)), Some(1_796_734_327));
+        assert_eq!(ep(&v(r#""2026.12.08T12:52:07.5Z""#)), None);
     }
 }

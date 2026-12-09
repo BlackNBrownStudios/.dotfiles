@@ -1,4 +1,4 @@
-//! fleet-bench landed (lib/kpi.sh landed_events, landed_json, cmd_landed): every queue item of a
+//! fleet-bench landed (lib/kpi.sh landed_json, cmd_landed): every queue item of a
 //! project finished ok with a PR in the last N days, each tagged with what it is, where its row
 //! came from and what it was for, then scored by those three. Each prints what the jq it
 //! replaced printed, byte for byte.
@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 
 /// The chain event log's events that say where a row came from or what it is for (added, filed,
-/// tagged), as `landed_events` kept them: those with an id and a from, one a line.
+/// tagged): those with an id and a from, one a line.
 pub fn events(log: &str) -> Vec<Value> {
     const NEEDLES: [&str; 3] = [
         r#""action":"added""#,
@@ -141,10 +141,10 @@ fn series_id(id: &str) -> &str {
 
 /// `(.by // "") | IN("", "human")`.
 fn human_writer(e: &Value) -> bool {
-    matches!(
-        e.or("by", &Value::Null).as_str().unwrap_or(""),
-        "" | "human"
-    )
+    match e.or("by", &Value::Null) {
+        v if !v.truthy() => true,
+        v => matches!(v.as_str(), Some("" | "human")),
+    }
 }
 
 /// `#from/<f>` in a row's text: `f` classed as triage does, none when the text carries no `#from/`.
@@ -198,7 +198,7 @@ fn tonumber(v: &Value) -> Option<Value> {
     }
 }
 
-/// `$` then the number, as a table cell prints a dollar figure.
+/// The sum of a per-row dollar figure, a row without one counting 0.
 fn sum(rows: &[&Row], f: impl Fn(&Row) -> Option<f64>) -> f64 {
     rows.iter()
         .map(|r| f(r).unwrap_or(0.0))
@@ -335,12 +335,16 @@ fn score(i: &Inputs, rows: &[Row], field: &str, key: impl Fn(&Row) -> Value, tot
 /// error for one whose ts is not a string.
 fn began(ev: &[Value]) -> Result<Value, String> {
     let mut days = Vec::new();
+    let mut missing = false;
     for e in ev {
         match e.at("ts") {
-            Value::Null => return Ok(Value::Null),
+            Value::Null => missing = true,
             Value::Str(s) => days.push(s.chars().take(10).collect::<String>()),
             _ => return Err("an ingest event's ts is not a string".into()),
         }
+    }
+    if missing {
+        return Ok(Value::Null);
     }
     Ok(days.into_iter().min().map_or(Value::Null, Value::Str))
 }
