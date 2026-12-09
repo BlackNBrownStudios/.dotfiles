@@ -615,7 +615,7 @@ mod tests {
         let s = Scratch::new("addcheck-finished");
         let d = &s.0;
         write(
-            &d.join("done/2026-12-01/a.md"),
+            &d.join("done/2026-12-01/20261201-000000-landed.md"),
             "slug: landed\nstatus: ok\nfinished: 2026-12-01T00:00:00Z\npr: o/r#7\nrow: ar:ar-1\n---\nship it\n",
         );
         let none = |_: &str, _: &str, _: &str| 1;
