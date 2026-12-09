@@ -57,7 +57,7 @@
 //!   line, a row for each with no watch state in the one DIR and no runner conf in the other.
 //! - `reds-spent --file FILE --stale-min M`: the reds_spent KPI line; `reds-items`: the queue
 //!   items on stdin, one a line, as one compact array.
-//! - `watch-since --watch-state DIR --watch W`: the epoch W's `.since` holds when its first line
+//! - `triage-watch-since --watch-state DIR --watch W`: the epoch W's `.since` holds when its first line
 //!   is all digits, else nothing; exits 1 when the file cannot be read.
 //!
 //! The hold ops (hold_reds and hold_streak's math; every merge is `{slug, repo, n, sha, at}`):
@@ -213,7 +213,7 @@ fn dispatch(c: &Call) -> Result<(), Fail> {
         op if op.starts_with("reds-") => reds_op(c)?,
         op if op.starts_with("asks-") => asks_op(c)?,
         op if op.starts_with("hold-") => hold_op(c)?,
-        op if op.starts_with("triage-") || op == "watch-since" => triage_op(c)?,
+        op if op.starts_with("triage-") => triage_op(c)?,
         op => return Err(Fail::Usage(format!("no op {op}"))),
     }
     Ok(())
@@ -527,26 +527,16 @@ fn triage_op(c: &Call) -> Result<(), Fail> {
             flags_only(c, &["--recur"])?;
             let recur = whole::<usize>(c, "--recur")?;
             let logs = triage::logs(&stdin_bytes()?, recur);
-            let lines = if op == "triage-log-rows" {
+            return print_bytes(&if op == "triage-log-rows" {
                 logs.rows(recur)
             } else {
                 logs.recent(recur)
-            };
-            let out: Vec<u8> = lines
-                .into_iter()
-                .flat_map(|mut l| {
-                    l.push(b'\n');
-                    l
-                })
-                .collect();
-            return print_bytes(&out);
+            });
         }
         "triage-unit-rows" => {
             flags_only(c, &["--gone"])?;
-            let f = need(c, "--gone")?;
-            let gone = std::fs::read(f).map_err(|e| Fail::Read(format!("{f}: {e}")))?;
-            let gone = String::from_utf8_lossy(&gone);
-            triage::unit_rows(&stdin_text()?, &gone.lines().collect())
+            let gone = lines_flag(c, "--gone")?;
+            triage::unit_rows(&stdin_text()?, &gone.iter().map(String::as_str).collect())
         }
         "triage-unit-gone" => {
             flags_only(c, &[])?;
@@ -557,7 +547,7 @@ fn triage_op(c: &Call) -> Result<(), Fail> {
             let (state, confs) = (need(c, "--watch-state")?, need(c, "--conf-dir")?);
             triage::red_rows(&stdin_text()?, Path::new(state), Path::new(confs))
         }
-        "watch-since" => {
+        "triage-watch-since" => {
             flags_only(c, &["--watch-state", "--watch"])?;
             let (state, w) = (need(c, "--watch-state")?, need(c, "--watch")?);
             let since = triage::watch_since(Path::new(state), w).map_err(Fail::Read)?;

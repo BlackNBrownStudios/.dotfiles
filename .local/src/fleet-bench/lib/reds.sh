@@ -391,7 +391,7 @@ reds_live() {
 
 # watch_since <watch> -> the epoch Sentinel's <watch>.since holds; nothing when it is missing or not a
 # number, and status 1 when it cannot be read
-watch_since() { bench_store watch-since --watch-state "$TRIAGE_WATCH_STATE" --watch "$1" 2>/dev/null; }
+watch_since() { bench_store triage-watch-since --watch-state "$TRIAGE_WATCH_STATE" --watch "$1" 2>/dev/null; }
 
 # watch_keys <state> -> the row key of every watch in that Sentinel state, one a line (watch_title), less a paused or off one
 watch_keys() {

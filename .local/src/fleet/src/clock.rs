@@ -122,7 +122,7 @@ pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
 }
 
 /// C's isspace in the C locale; a NUL ends a C string.
-fn c_space(b: u8) -> bool {
+pub(crate) fn c_space(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
 }
 

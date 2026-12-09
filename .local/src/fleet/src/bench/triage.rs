@@ -7,7 +7,9 @@
 //! sentinel-watch.sh. The log lines are bytes, as the awk and sed read them: a stderr log need
 //! not be UTF-8, and its sample is cut at a byte, as `cut -c` cuts.
 
+use crate::clock::c_space;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write;
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -62,13 +64,32 @@ fn sha1(data: &[u8]) -> [u8; 20] {
 }
 
 /// log_sig: the 8-hex signature a fix(logs) row key carries, of `<runner> TAB <normalized line>`.
-pub fn log_sig(runner: &[u8], norm: &[u8]) -> String {
-    let mut text = runner.to_vec();
-    text.push(b'\t');
-    text.extend_from_slice(norm);
-    sha1(&text)[..4]
-        .iter()
-        .map(|b| format!("{b:02x}"))
+fn log_sig(runner: &[u8], norm: &[u8]) -> String {
+    let text = [runner, b"\t", norm].concat();
+    sha1(&text)[..4].iter().fold(String::new(), |mut s, b| {
+        let _ = write!(s, "{b:02x}");
+        s
+    })
+}
+
+/// The row key of a fix(logs) row: `fix(logs): <runner> error <log_sig>:`.
+fn row_key(runner: &[u8], norm: &[u8]) -> Vec<u8> {
+    let sig = log_sig(runner, norm);
+    [
+        &b"fix(logs): "[..],
+        runner,
+        b" error ",
+        sig.as_bytes(),
+        b":",
+    ]
+    .concat()
+}
+
+/// Lines joined, each with its newline.
+fn joined(lines: Vec<Vec<u8>>) -> Vec<u8> {
+    lines
+        .into_iter()
+        .flat_map(|l| l.into_iter().chain([b'\n']))
         .collect()
 }
 
@@ -91,34 +112,41 @@ pub struct Logs {
 /// <line>`). A signature counts each run (by its err start) once, and is newest when one of its
 /// runner's newest `recur` runs logged it.
 pub fn logs(text: &[u8], recur: usize) -> Logs {
-    let mut starts: BTreeMap<Vec<u8>, Vec<Vec<u8>>> = BTreeMap::new();
-    let mut seen: BTreeSet<(Vec<u8>, Vec<u8>, Vec<u8>)> = BTreeSet::new();
-    let mut sigs: BTreeMap<(Vec<u8>, Vec<u8>), Sig> = BTreeMap::new();
+    type Seen<'a> = (BTreeSet<&'a [u8]>, &'a [u8]);
+    let mut starts: BTreeMap<&[u8], Vec<&[u8]>> = BTreeMap::new();
+    let mut seen: BTreeMap<(&[u8], &[u8]), Seen> = BTreeMap::new();
     for line in text.split(|&b| b == b'\n').filter(|l| !l.is_empty()) {
         let f: Vec<&[u8]> = line.split(|&b| b == b'\t').collect();
-        let field = |i: usize| f.get(i).copied().unwrap_or_default().to_vec();
+        let at = |i: usize| f.get(i).copied().unwrap_or_default();
         if f.len() == 2 {
-            starts.entry(field(0)).or_default().push(field(1));
+            starts.entry(at(0)).or_default().push(at(1));
             continue;
         }
-        let (name, start, norm) = (field(0), field(1), field(2));
-        let sig = sigs.entry((name.clone(), norm.clone())).or_insert(Sig {
-            runs: 0,
-            newest: false,
-            sample: field(3),
-        });
-        if seen.insert((name, norm, start)) {
-            sig.runs += 1;
-        }
+        let (runs, _) = seen
+            .entry((at(0), at(2)))
+            .or_insert_with(|| (BTreeSet::new(), at(3)));
+        runs.insert(at(1));
     }
-    for ((name, norm), sig) in sigs.iter_mut() {
-        let runs = starts.get(name).map_or(&[][..], Vec::as_slice);
-        sig.newest = runs[runs.len().saturating_sub(recur)..]
-            .iter()
-            .any(|s| seen.contains(&(name.clone(), norm.clone(), s.clone())));
-    }
+    let sigs = seen
+        .into_iter()
+        .map(|((name, norm), (logged, sample))| {
+            let runs = starts.get(name).map_or(&[][..], Vec::as_slice);
+            let newest = runs[runs.len().saturating_sub(recur)..]
+                .iter()
+                .any(|s| logged.contains(s));
+            let sig = Sig {
+                runs: logged.len(),
+                newest,
+                sample: sample.to_vec(),
+            };
+            ((name.to_vec(), norm.to_vec()), sig)
+        })
+        .collect();
     Logs {
-        runs: starts.into_iter().map(|(n, s)| (n, s.len())).collect(),
+        runs: starts
+            .into_iter()
+            .map(|(n, s)| (n.to_vec(), s.len()))
+            .collect(),
         sigs,
     }
 }
@@ -130,10 +158,7 @@ fn sample(line: &[u8]) -> Vec<u8> {
     if s.first() == Some(&b'[') {
         if let Some(end) = s.iter().position(|&b| b == b']') {
             s = &s[end + 1..];
-            let skip = s
-                .iter()
-                .take_while(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\x0b' | b'\x0c' | b'\r'))
-                .count();
+            let skip = s.iter().take_while(|&&b| c_space(b)).count();
             s = &s[skip..];
         }
     }
@@ -151,21 +176,15 @@ fn sample(line: &[u8]) -> Vec<u8> {
 
 impl Logs {
     /// triage_log_rows: key, text and priority (tab-separated) for each signature seen in `recur`
-    /// or more runs, one of them among its runner's newest `recur`; #high at twice that. Sorted.
-    pub fn rows(&self, recur: usize) -> Vec<Vec<u8>> {
+    /// or more runs, one of them among its runner's newest `recur`; #high at twice that. Sorted,
+    /// one a line.
+    pub fn rows(&self, recur: usize) -> Vec<u8> {
         let mut rows: Vec<Vec<u8>> = self
             .sigs
             .iter()
             .filter(|(_, s)| s.runs >= recur && s.newest)
             .map(|((name, norm), s)| {
-                let key = [
-                    &b"fix(logs): "[..],
-                    name,
-                    b" error ",
-                    log_sig(name, norm).as_bytes(),
-                    b":",
-                ]
-                .concat();
+                let key = row_key(name, norm);
                 let pri: &[u8] = if s.runs >= recur * 2 {
                     b"#high"
                 } else {
@@ -175,13 +194,13 @@ impl Logs {
             })
             .collect();
         rows.sort();
-        rows
+        joined(rows)
     }
 
     /// log_recent: `runner <name>` for each runner with `recur` or more readable runs, and the
     /// row key of each signature one of its runner's newest runs logged, lowercased as board keys
-    /// are. Sorted.
-    pub fn recent(&self, recur: usize) -> Vec<Vec<u8>> {
+    /// are. Sorted, one a line.
+    pub fn recent(&self, recur: usize) -> Vec<u8> {
         let runners = self
             .runs
             .iter()
@@ -191,29 +210,20 @@ impl Logs {
             .sigs
             .iter()
             .filter(|(_, s)| s.newest)
-            .map(|((name, norm), _)| {
-                [
-                    &b"fix(logs): "[..],
-                    name,
-                    b" error ",
-                    log_sig(name, norm).as_bytes(),
-                    b":",
-                ]
-                .concat()
-            });
+            .map(|((name, norm), _)| row_key(name, norm));
         let mut out: Vec<Vec<u8>> = runners
             .chain(keys)
             .map(|l| l.to_ascii_lowercase())
             .collect();
         out.sort();
-        out
+        joined(out)
     }
 }
 
 /// unit_reset_why: why a failed unit has nothing left to fix but its failed state, `None` when
 /// it has a cause to fix. A transient service is a systemd-run job of any name, auto (run-u<N>)
 /// or --unit (hd-proof-ucp-3449, ar-6975).
-pub fn unit_reset_why(unit: &str, load: &str, transient: &str) -> Option<&'static str> {
+fn unit_reset_why(unit: &str, load: &str, transient: &str) -> Option<&'static str> {
     if load == "not-found" {
         Some("the unit file is gone")
     } else if unit.ends_with(".service") && transient == "yes" {
@@ -277,15 +287,12 @@ pub fn red_rows(items: &str, watch_state: &Path, confs: &Path) -> String {
 pub fn reds_spent(file: &Path, stale_min: u64, now: SystemTime) -> String {
     let fresh = std::fs::metadata(file)
         .and_then(|m| m.modified())
-        .map(|t| now.duration_since(t).map_or(0, |d| d.as_secs()) < stale_min * 60)
-        .unwrap_or(false);
-    match std::fs::read(file) {
-        Ok(b) if fresh => {
-            let n = b.split(|&c| c == b'\n').filter(|l| !l.is_empty()).count();
-            format!("reds_spent={n}\n")
-        }
-        _ => "reds_spent=?\n".into(),
-    }
+        .is_ok_and(|t| now.duration_since(t).map_or(0, |d| d.as_secs()) < stale_min * 60);
+    let Some(b) = fresh.then(|| std::fs::read(file).ok()).flatten() else {
+        return "reds_spent=?\n".into();
+    };
+    let n = b.split(|&c| c == b'\n').filter(|l| !l.is_empty()).count();
+    format!("reds_spent={n}\n")
 }
 
 /// watch_since: the epoch Sentinel's `<watch>.since` holds, when its first line is all digits;
@@ -350,10 +357,8 @@ mod tests {
         out.into_bytes()
     }
 
-    fn text(rows: Vec<Vec<u8>>) -> String {
-        rows.iter()
-            .map(|r| String::from_utf8_lossy(r).into_owned() + "\n")
-            .collect()
+    fn text(rows: Vec<u8>) -> String {
+        String::from_utf8(rows).unwrap()
     }
 
     #[test]
