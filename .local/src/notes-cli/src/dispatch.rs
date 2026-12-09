@@ -224,7 +224,7 @@ fn write_lock(prof: &Prof, sub: &Option<PtaskCmd>) -> Result<Option<crate::md::F
             | PtaskCmd::Redate { dry_run: true, .. }
             | PtaskCmd::OneSheet { apply: false },
         ) => None,
-        Some(_) => Some(project_tasks::lock(prof)?),
+        Some(_) => Some(prof.lock(project_tasks::LOCK)?),
     })
 }
 

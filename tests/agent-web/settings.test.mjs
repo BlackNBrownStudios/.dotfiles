@@ -118,6 +118,13 @@ test("the page opens on the Fleet strip and says what is changed, each group a s
   assert.doesNotMatch(opened(), /class="sdet"/, "a second click shuts it");
 });
 
+test("an opened row shows why its default is what it is under its description, and nothing when the conf gives no reason", () => {
+  show(page([item({ why: "Human, 2026-12-07: 50 -> 100.\nRevisit in a week." })]));
+  assert.match(opened(), /<div>How far past the line a session may start\.<\/div><div class="cline"><b>Why<\/b> <span class="why">Human, 2026-12-07: 50 -&gt; 100\.\nRevisit in a week\.<\/span><\/div>/);
+  show(page([item()]));
+  assert.doesNotMatch(opened(), /<b>Why<\/b>/);
+});
+
 test("a stale override and an unreadable key are flagged in the tally and on the row", () => {
   const stale = item({ stale: true, level: "warn", note: shown("a standing override since Mon 09:00 is a second default") });
   const bad = item({ key: "pace.RESERVE_PCT", label: "Reserve", source: "unreadable", source_text: "unreadable", level: "bad", note: shown("unreadable: a bad row stops its readers") });

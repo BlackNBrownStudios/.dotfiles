@@ -12,6 +12,7 @@ setup() {
   MD="$REPO_ROOT/.local/bin/mkt-drafts"
   MKT="$REPO_ROOT/.local/bin/mkt"
   export MKT_LEDGER_DIR="$HOME/.agent/outbound" MKT_DRAFTS_TODAY=2026-11-19
+  export MKT_DOCS_DIR="$SANDBOX/docs"
   export MKT_CHANNELS="$SANDBOX/channels.yaml" MKT_CALENDAR="$SANDBOX/calendar.yaml"
   export RELEASE_STATE="$SANDBOX/release-state" MKT="$MKT"
   MODEL_BIN="$SANDBOX/bin/agentctl-run"
@@ -25,7 +26,6 @@ accounts:
 products:
   dodge:
     shape: pc-game
-    pitch: "Dodgeball, but the arena fights back."
     tag_prefix: dodge-v
     channels:
       bluesky: "draft"
@@ -34,12 +34,26 @@ products:
       x: "off"
   quiet:
     shape: saas
-    pitch: "A product with every channel off."
     tag_prefix: quiet-v
     channels:
       bluesky: "off"
       reddit: "off"
 EOF
+  # the product folder: the pitch, a held form, a live and a pending claim, a banned line, and the studio voice
+  mkdir -p "$MKT_DOCS_DIR/products/dodge" "$MKT_DOCS_DIR/studio"
+  cat > "$MKT_DOCS_DIR/products/dodge/messaging.yaml" <<'EOF'
+pitch: {text: "Dodgeball, but the arena fights back.", claims: [c1]}
+forms:
+  - {id: short, text: "A dodgeball arena that moves.", claims: [c1]}
+  - {id: priced, text: "Ten dollars on Steam.", claims: [c2], held: true}
+EOF
+  cat > "$MKT_DOCS_DIR/products/dodge/claims.yaml" <<'EOF'
+claims:
+  - {id: c1, text: "The arena moves during a match", status: live}
+  - {id: c2, text: "Costs ten dollars", status: pending, blocked_by: price row}
+banned: [online with 64 players]
+EOF
+  printf '# Studio brand\n\n## Voice\n\n- Plain and specific.\n\n## Disclosure\n\n- not voice\n' > "$MKT_DOCS_DIR/studio/brand.md"
   cat > "$MKT_CALENDAR" <<'EOF'
 events:
   - id: fest
@@ -140,6 +154,12 @@ rows() { "$MKT" list --json | jq 'length'; }
   [ "$(wc -l < "$MODEL_LOG")" = 6 ]
   # the model is shown the product's pitch and the trigger, not just the channel
   grep -q 'Dodgeball, but the arena fights back' "$MODEL_LOG"
+  # only live claims and forms that are not held, the banned list, and the brand's Voice section alone
+  local in1; in1="$(head -1 "$MODEL_LOG")"
+  [ "$(jq -c '[.product.claims[].id]' <<<"$in1")" = '["c1"]' ]
+  [ "$(jq -c '[.product.forms[].id]' <<<"$in1")" = '["short"]' ]
+  [ "$(jq -r '.product.banned[0]' <<<"$in1")" = 'online with 64 players' ]
+  jq -e '.brand.voice | test("Plain and specific") and (test("not voice") | not)' <<<"$in1" >/dev/null
   grep -q 'a new arena' "$MODEL_LOG"
   [ "$(cat "$HOME/.local/state/agentctl/mkt-drafts/last-outcome")" = WORKED ]
 }
