@@ -291,13 +291,6 @@ impl Writer {
         self.person
     }
 
-    /// Whether `row` is fleet-dispatch's verify of a landed epic ([`crate::gate::verify_check`]),
-    /// which the evidence gate admits: only from that runner's own shell ([`super::EPIC_VERIFIER`]), so
-    /// neither a session, another runner nor the row's title can claim it.
-    pub(super) fn verifies_epic(&self, row: &str) -> bool {
-        admission::exempt(admission::GATE_VERIFY_CHECK) && self.verify_row(row)
-    }
-
     /// The `why` of this writer's `added` event: a row filed while triage was off.
     pub(super) fn added_why(&self) -> Option<String> {
         self.self_files().then(|| TRIAGE_OFF.into())
@@ -434,16 +427,14 @@ pub(super) fn intake_refusal(
     writer: &Writer,
     lane: Lane,
     want: Option<&str>,
+    owed: Option<&str>,
 ) -> Result<Option<i32>> {
     if lane != Lane::Agent {
         return Ok(None);
     }
-    let owed = writer.owed(p, row);
     let gate = if writer.gated() {
         crate::gate::refusal(canon, row, want)?.filter(|_| {
-            !crate::gate::pass_admits(p, writer.from.as_deref(), row)
-                && !writer.verifies_epic(row)
-                && !red_admitted(owed)
+            !crate::gate::pass_admits(p, writer.from.as_deref(), row) && !owed_admits(owed, row)
         })
     } else {
         None
@@ -492,11 +483,7 @@ pub(super) fn followup_refusal(
         // owed origin; the cap holds all but the verify rows.
         let owed = line_origin(p, &line.text, row).filter(|o| OWED_ORIGINS.contains(o));
         if let Some(why) = crate::gate::refusal(&canon, row, how.want)?.filter(|_| !ungated) {
-            let verify = owed == Some(ORIGIN_VERIFY)
-                && admission::exempt(admission::GATE_VERIFY_CHECK)
-                && crate::gate::verify_check(row);
-            if !crate::gate::pass_admits(p, from.as_deref(), row) && !verify && !red_admitted(owed)
-            {
+            if !crate::gate::pass_admits(p, from.as_deref(), row) && !owed_admits(owed, row) {
                 return Ok(Some(why));
             }
         }
@@ -1230,12 +1217,9 @@ fn report_filing(
     ev.lane = dest.lane.name().into();
     ev.want = how.want.map(str::to_string);
     ev.why = crate::ingest::set(how.why.as_deref());
+    // A line with no open row has no `#of/` to tie, so only its stamp names its origin.
     let first = filed.written.iter().find(|l| md::is_open_task(l));
-    ev.origin = match first {
-        Some(row) => line_origin(p, &line.text, row),
-        None => carried_origin(&line.text),
-    }
-    .map(str::to_string);
+    ev.origin = line_origin(p, &line.text, first.map_or("", String::as_str)).map(str::to_string);
     record_filed(&mut ev, dup_id, &filed.written);
     crate::ingest::record(p, &ev);
     println!("filed {}", line.text);

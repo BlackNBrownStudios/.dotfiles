@@ -15,11 +15,12 @@ pub(crate) const ORIGIN_VERIFY: &str = "verify";
 pub(crate) const ORIGIN_RED: &str = "red";
 
 /// The origins notes stamps on a row the board owes, by who wrote it and what it is, never by a
-/// name the writer gives: [`super::inbox_followup`] writes them as it writes [`super::CARRIED_ORIGINS`].
+/// name the writer gives: [`super::inbox_followup`] writes them as it writes
+/// [`super::CARRIED_ORIGINS`].
 pub(super) const OWED_ORIGINS: [&str; 2] = [ORIGIN_VERIFY, ORIGIN_RED];
 
 /// The runner whose pass queues a landed epic's verify (`AGENTCTL_NAME=fleet-dispatch`,
-/// reconcile_epics): the one writer whose verify row the gate admits ([`Writer::verifies_epic`]).
+/// reconcile_epics): the one writer whose verify row the gate admits ([`owed_admits`]).
 pub(super) const EPIC_VERIFIER: &str = "fleet-dispatch";
 
 /// The runner whose keyed rows are reds (`AGENTCTL_NAME=fleet-bench`, fleet-triage's board_upsert).
@@ -61,8 +62,9 @@ impl Writer {
 }
 
 /// The origin of `row`, filed from the outbox line `line`: the one notes stamped on it
-/// ([`super::carried_origin`]), else [`ORIGIN_VERIFY`] for a gap its `#from/` verify item files under its
-/// epic, as notes stamps it now (a line written before the stamp, or one typed into an inbox).
+/// ([`super::carried_origin`]), else [`ORIGIN_VERIFY`] for a gap its `#from/` verify item files
+/// under its epic, as notes stamps it now (a line written before the stamp, or one typed into an
+/// inbox).
 pub(crate) fn line_origin(p: &Profile, line: &str, row: &str) -> Option<&'static str> {
     carried_origin(line).or_else(|| {
         origin_item(line)
@@ -71,9 +73,18 @@ pub(crate) fn line_origin(p: &Profile, line: &str, row: &str) -> Option<&'static
     })
 }
 
-/// Whether an owed row is fleet-bench's red the gate admits (`notes-gate-red`).
-pub(super) fn red_admitted(owed: Option<&str>) -> bool {
-    owed == Some(ORIGIN_RED) && admission::exempt(admission::GATE_RED)
+/// Whether the evidence gate admits `row` by its owed origin, on either door: fleet-dispatch's
+/// verify row of the epic it sits under (`notes-gate-verify-check`; only that runner's own shell
+/// gets [`ORIGIN_VERIFY`] for it, so neither a session nor the row's title can claim it) and
+/// fleet-bench's keyed red (`notes-gate-red`).
+pub(super) fn owed_admits(owed: Option<&str>, row: &str) -> bool {
+    match owed {
+        Some(ORIGIN_VERIFY) => {
+            admission::exempt(admission::GATE_VERIFY_CHECK) && crate::gate::verify_check(row)
+        }
+        Some(ORIGIN_RED) => admission::exempt(admission::GATE_RED),
+        _ => false,
+    }
 }
 
 /// The valve's verdict on `row`: a verify row passes the daily cap and leaves its count

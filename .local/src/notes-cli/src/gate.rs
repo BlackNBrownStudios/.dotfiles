@@ -185,9 +185,10 @@ fn verify_gap(p: &Profile, from: &str, row: &str) -> bool {
 /// Whether `row`, from item `from`, sits under the epic that item verifies ([`verify_epic_from`]):
 /// the tie of a verify pass's gap, read before the record is, as a row with no `#of/` has none.
 pub(crate) fn verify_tie(p: &Profile, from: &str, row: &str) -> bool {
-    let of = crate::md::find_hashtags(row);
-    of.iter().any(|t| t.starts_with("of/"))
-        && verify_epic_from(p, &from.to_lowercase()).is_some_and(|epic| under_epic(row, &epic))
+    let tags = crate::md::find_hashtags(row);
+    let of: Vec<&str> = tags.iter().filter_map(|t| t.strip_prefix("of/")).collect();
+    !of.is_empty()
+        && verify_epic_from(p, &from.to_lowercase()).is_some_and(|e| of.contains(&e.as_str()))
 }
 
 /// The epic `line`'s `#from/<item>` verifies, when that item is a `check(epics): verify <epic>`
@@ -228,10 +229,10 @@ fn checked_epic(text: &str) -> Option<String> {
 
 /// Whether `row` is the verify of the epic it sits under: `check(epics): verify <epic> ...` with
 /// `#of/<epic>`, the story row of the verify item fleet-dispatch's reconcile_epics queues for a
-/// landed epic. The gate admits it from that runner alone (`Writer::verifies_epic`; refused at the
-/// gate, no agent-runtime epic got a verify after 2026-12-02, ar-7586), and it and its pass's gaps
-/// pass the daily cap by their owed origin `verify` ([`owed_refusal`]; ask KTWlyo, which replaced
-/// TCxbia's keep-cap: 20 of 34 landed_unverified epics waited on the cap).
+/// landed epic. The gate admits it from that runner alone (`project_tasks::owed_admits`; refused at
+/// the gate, no agent-runtime epic got a verify after 2026-12-02, ar-7586), and it and its pass's
+/// gaps pass the daily cap by their owed origin `verify` ([`owed_refusal`]; ask KTWlyo, which
+/// replaced TCxbia's keep-cap: 20 of 34 landed_unverified epics waited on the cap).
 pub(crate) fn verify_check(row: &str) -> bool {
     checked_epic(row).is_some_and(|epic| under_epic(row, &epic))
 }
@@ -261,9 +262,10 @@ fn board_of(e: &Event) -> &str {
 /// Whether `e` is a new agent row the cap counts against `project`: a row a session or a machine
 /// filer put on the board (`added`) or inbox-triage filed from the outbox (`filed`). Left out, as
 /// work already on the board and each by its row of admission.json: a story row (the board's copy
-/// of an item already started, `ingest::ORIGIN_STORY`), a plan's phase (`project_tasks::ORIGIN_PLAN`),
-/// a landed epic's verify row or gap (`project_tasks::ORIGIN_VERIFY`), the person's own add (no origin, writer `human`) and a `--want` on a human channel, an epic, and
-/// a `dup`, which joins an open row and so is no new one.
+/// of an item already started, `ingest::ORIGIN_STORY`), a plan's phase
+/// (`project_tasks::ORIGIN_PLAN`), a landed epic's verify row or gap
+/// (`project_tasks::ORIGIN_VERIFY`), the person's own add (no origin, writer `human`) and a
+/// `--want` on a human channel, an epic, and a `dup`, which joins an open row and so is no new one.
 pub(crate) fn counts_toward_cap(e: &Event, project: &str) -> bool {
     counts_in(admission::table(), e, project)
 }
@@ -478,15 +480,11 @@ pub(crate) fn owed_refusal(
 
 /// Whether `row`'s `#why/` is a reason at level normal or above: fleet-bench's keyed row with one
 /// is a red the board owes an owner (`Writer::owed`); `minor-fault` and `upkeep` (low) are not.
-/// An unreadable reason list makes no red, so it tightens intake, never loosens it.
+/// Neither `requested` nor `quick-fault` is one ([`level_in`]). An unreadable reason list makes
+/// no red, so it tightens intake, never loosens it.
 pub(crate) fn red_reason(row: &str) -> bool {
-    let Some(slug) = reasons::slug_of(row) else {
-        return false;
-    };
-    reasons::load().is_ok_and(|all| {
-        all.iter()
-            .any(|r| r.slug == slug && RED_LEVELS.contains(&r.priority.as_str()))
-    })
+    reasons::slug_of(row).is_some()
+        && reasons::load().is_ok_and(|all| level_in(&all, row, &RED_LEVELS))
 }
 
 /// The reason levels of a red: a fault that matters now or soon, not a low one.
@@ -544,8 +542,18 @@ pub const PASSED: &str = "passed";
 /// a live exposure). The quick-fault a verify pass ranks a row with is no red or outage, and the
 /// person's `requested` is theirs to give, so neither passes.
 fn urgent_in(all: &[Reason], row: &str) -> bool {
+    level_in(all, row, &["urgent"])
+}
+
+/// Whether `row`'s `#why/` is a reason of `all` at one of `levels`, other than [`ASKED`] and
+/// [`RANKED`], which a writer never gives itself.
+fn level_in(all: &[Reason], row: &str, levels: &[&str]) -> bool {
     reasons::slug_of(row).is_some_and(|s| {
-        s != ASKED && s != RANKED && all.iter().any(|r| r.slug == s && r.priority == "urgent")
+        s != ASKED
+            && s != RANKED
+            && all
+                .iter()
+                .any(|r| r.slug == s && levels.contains(&r.priority.as_str()))
     })
 }
 

@@ -174,7 +174,11 @@ fn propose(
     if let Some(rc) = inbox_unready(p, log, d, &block)? {
         return Ok(rc);
     }
-    if let Some(rc) = intake_refusal(p, &canon, &block[0], writer, d.lane, d.want)? {
+    // The origin the board owes the row by, read once for the gate, the cap and its event.
+    let owed = (d.lane == Lane::Agent)
+        .then(|| writer.owed(p, &block[0]))
+        .flatten();
+    if let Some(rc) = intake_refusal(p, &canon, &block[0], writer, d.lane, d.want, owed)? {
         return Ok(rc);
     }
     // On either lane: a session's epic goes to the human sheet and still meets the epic checks.
@@ -189,7 +193,7 @@ fn propose(
             );
         }
     }
-    write_row(p, log, d, writer, block)
+    write_row(p, log, d, writer, block, owed)
 }
 
 /// An untyped add on the human lane: it waits in the sheet's `## Inbox` for `ptask file`, its
@@ -276,6 +280,7 @@ fn write_row(
     d: &Draft,
     writer: &Writer,
     block: Vec<String>,
+    owed: Option<&str>,
 ) -> Result<i32> {
     // Checked once the row is final: a standing row's linked add reports it itself.
     let overlaps = super::overlap::overlap(p, d.name, d.text, writer);
@@ -288,7 +293,6 @@ fn write_row(
         "ptask",
         &format!("added to {} ({})", d.path.display(), d.name),
     );
-    let owed = writer.owed(p, &block[0]);
     let mut ev = added_event(writer, d.name, d.lane, &block[0], d.want, owed);
     ev.overlaps = overlaps;
     crate::ingest::record(p, &ev);
