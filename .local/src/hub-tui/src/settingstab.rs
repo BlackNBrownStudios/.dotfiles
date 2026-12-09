@@ -11,7 +11,7 @@
 
 use hub_core::layout::{self, Tab};
 use hub_core::settings_live::Live;
-use hub_core::settings_page::{Group, Item, Page};
+use hub_core::settings_page::{Group, Item, Page, RunnerRow};
 use ratatui::text::{Line, Span};
 
 use crate::fit::{cell, clip_line, wrap, Table};
@@ -161,6 +161,9 @@ pub(crate) fn groups(page: &Page, inner: &str, p: Palette, w: usize) -> Vec<Line
 }
 
 fn group(g: &Group, p: Palette, w: usize) -> Vec<Line<'static>> {
+    if !g.runners.is_empty() {
+        return runners(g, p, w);
+    }
     let mut out = vec![heading(
         format!(
             "{}  {} settings",
@@ -180,13 +183,86 @@ fn group(g: &Group, p: Palette, w: usize) -> Vec<Line<'static>> {
         }
         .fit(w, p.head()),
     );
-    for i in g.items.iter().filter(|i| !i.note.is_empty()) {
+    out.extend(notes(&g.items, p, w));
+    out.push(Line::raw(""));
+    out
+}
+
+/// The Runners section as agent-web draws it (`settings_page::runners_of`): one row per runner, its
+/// switch, call budget and how many of its keys are off default; under the table each changed key
+/// that is neither, so no change is hidden, and the notes of any that carry one.
+fn runners(g: &Group, p: Palette, w: usize) -> Vec<Line<'static>> {
+    let mut out = vec![heading(
+        format!(
+            "{}  {} runners",
+            g.title.text().to_uppercase(),
+            g.runners.len()
+        ),
+        p,
+        w,
+    )];
+    out.extend(
+        Table {
+            header: vec!["RUNNER", "ON", "CALL BUDGET", "CHANGED", "KEYS"],
+            rows: g.runners.iter().map(|r| runner_row(g, r, p)).collect(),
+            keep: vec![0, 1, 2, 3],
+            right: vec![2, 4],
+            ..Default::default()
+        }
+        .fit(w, p.head()),
+    );
+    let inline = |i: &&Item| {
+        g.runners
+            .iter()
+            .any(|r| r.on.as_ref() == Some(&i.key) || r.budget.as_ref() == Some(&i.key))
+    };
+    for i in g.items.iter().filter(|i| i.overridden && !inline(i)) {
+        out.push(clip_line(
+            Line::raw(format!("{} = {} ({})", i.key, i.value_text, i.source_text)),
+            w,
+        ));
+    }
+    out.extend(notes(&g.items, p, w));
+    out.extend(hint(
+        "A runner's other keys: open its row in agent-web's Settings, or run `settings`.",
+        p,
+        w,
+    ));
+    out.push(Line::raw(""));
+    out
+}
+
+/// One runner's row: its id, its switch as the value cell draws it, its call budget, how many of
+/// its keys are changed and how many it has.
+fn runner_row(g: &Group, r: &RunnerRow, p: Palette) -> Vec<crate::fit::Cell> {
+    let of = |k: &Option<String>| {
+        k.as_ref()
+            .and_then(|k| g.items.iter().find(|i| &i.key == k))
+    };
+    let its: Vec<&Item> = g.items.iter().filter(|i| r.keys.contains(&i.key)).collect();
+    let changed = its.iter().filter(|i| i.overridden).count();
+    vec![
+        cell(r.id.clone(), p.head()),
+        of(&r.on).map_or_else(|| cell("-", p.dim()), |i| row(i, p).swap_remove(1)),
+        of(&r.budget).map_or_else(|| cell("-", p.dim()), |i| i.value_text.clone().into()),
+        if changed > 0 {
+            format!("{changed} changed").into()
+        } else {
+            cell("default", p.dim())
+        },
+        cell(its.len().to_string(), p.dim()),
+    ]
+}
+
+/// The note under each setting that carries one (a stale override, an unreadable value).
+fn notes(items: &[Item], p: Palette, w: usize) -> Vec<Line<'static>> {
+    let mut out = vec![];
+    for i in items.iter().filter(|i| !i.note.is_empty()) {
         let style = if i.level == "bad" { p.bad() } else { p.warn() };
         for l in wrap(&[format!("{}: {}", i.key, i.note.full())], " ", w) {
             out.push(clip_line(Line::styled(l, style), w));
         }
     }
-    out.push(Line::raw(""));
     out
 }
 
@@ -503,6 +579,63 @@ mod tests {
         // Flow's dispatch panel draws the dispatch group, not Fleet
         assert!(!s.contains("dispatch.FILL_MAX"), "{s}");
         assert!(!s.contains("MACHINE MODE") && !s.contains("WATCHES"), "{s}");
+    }
+
+    #[test]
+    fn runners_draws_one_line_per_runner_and_names_only_its_changed_tuning_keys() {
+        let key = |k: &str, v: &str, changed: bool| item(k, v, changed, "", "ok");
+        let mut g = group(
+            "runners",
+            "Runners",
+            "fleet",
+            vec![
+                key("runner.ask-judge.ENABLED", "yes", false),
+                key("runner.ask-judge.BUDGET_CALL_USD", "0.5", false),
+                key("runner.ask-judge.PRECEDENTS", "5", false),
+                key("runner.shepherd.ENABLED", "no", true),
+                key("runner.shepherd.FLEET_SHEPHERD_STUCK_MIN", "45", true),
+            ],
+        );
+        g.runners = hub_core::settings_page::runners_of(&g.items);
+        assert_eq!(
+            g.runners
+                .iter()
+                .map(|r: &RunnerRow| r.id.as_str())
+                .collect::<Vec<_>>(),
+            ["ask-judge", "shepherd"]
+        );
+        let page = Page {
+            groups: vec![g],
+            ..Page::default()
+        };
+        let s = text(&lines(Some(&read_of(page)), "", Palette::default(), 100));
+        assert!(s.lines().all(|l| l.chars().count() <= 100), "{s}");
+        assert!(s.contains("RUNNERS  2 runners"), "{s}");
+        let row = |id: &str| {
+            s.lines()
+                .find(|l| l.trim_start().starts_with(id))
+                .unwrap_or_default()
+                .to_string()
+        };
+        assert!(
+            row("ask-judge").contains("yes")
+                && row("ask-judge").contains("0.5")
+                && row("ask-judge").contains("default"),
+            "{s}"
+        );
+        assert!(
+            row("shepherd").contains("no") && row("shepherd").contains("2 changed"),
+            "{s}"
+        );
+        assert!(
+            s.contains("runner.shepherd.FLEET_SHEPHERD_STUCK_MIN = 45 (override)"),
+            "{s}"
+        );
+        // the control: an unchanged tuning key and the inline switch get no line of their own
+        assert!(
+            !s.contains("runner.ask-judge.PRECEDENTS") && !s.contains("runner.shepherd.ENABLED ="),
+            "{s}"
+        );
     }
 
     #[test]
