@@ -286,7 +286,7 @@ load 'common'
   [[ "$stderr" == *'pace.UNDERUSE_HOURS is not set to a whole number'* ]] || fail "$stderr"
 }
 
-@test "check pace: a source marked alert=off (a test pool) never trips it, and dispatch still keeps to its room" {
+@test "check pace: a source source.ALERT leaves out (a test pool) never trips it, and dispatch still keeps to its room" {
   src_setup
   week main 30 84
   rollout 1 0 84
@@ -294,7 +294,7 @@ load 'common'
   budget team team 40 100
   # the key deep in its reserve
   budget sk-res key 19.5 20
-  sed -i 's/parent=lazer max_live=2$/parent=lazer max_live=2 alert=off/' "$CLAUDE_ACCT_SOURCES"
+  sed -i 's/^source\.ALERT|.*/source.ALERT|codex,lazer|0||test/' "$SETTINGS_OVERRIDES"
   run --separate-stderr "$ACCT" check pace
   assert_success
   assert_output 'every source on pace (5 sources)'
@@ -310,24 +310,45 @@ load 'common'
   assert_output 'unread: res'
   budget sk-res key 19.5 20
   rm -f "$XDG_CACHE_HOME"/claude-acct/*.json
-  # a value other than on or off is named, and the source trips again
-  sed -i 's/alert=off$/alert=maybe/' "$CLAUDE_ACCT_SOURCES"
+  # a name in the list that is no source is named; res, still left out, does not trip
+  sed -i 's/^source\.ALERT|.*/source.ALERT|codex,lazer,rse|0||test/' "$SETTINGS_OVERRIDES"
+  run --separate-stderr "$ACCT" check pace
+  assert_success
+  [[ "$stderr" == *"source.ALERT names rse, which is no source in"* ]] || fail "$stderr"
+  # negative control: listed, res trips inside its reserve
+  sed -i 's/^source\.ALERT|.*/source.ALERT|codex,lazer,res|0||test/' "$SETTINGS_OVERRIDES"
   run --separate-stderr "$ACCT" check pace
   assert_failure 1
-  [[ "$stderr" == *"res: unknown option 'alert=maybe'"* ]] || fail "$stderr"
+  [[ "$output" == *"res reserve"* ]] || fail "$output"
+  # an alert= token on a sources line is no option any more: it is named, never read
+  sed -i 's/parent=lazer max_live=2$/parent=lazer max_live=2 alert=off/' "$CLAUDE_ACCT_SOURCES"
+  run --separate-stderr "$ACCT" check pace
+  assert_failure 1
+  [[ "$stderr" == *"res: unknown option 'alert=off'"* ]] || fail "$stderr"
 }
 
-@test "check pace: the shipped sources alert on the lazer-core team and mute the lazer-pool test pool" {
+@test "check pace: the shipped source.ALERT alerts on the lazer-core team and mutes the lazer-pool test pool" {
   # A capped lazer-core team 429s every key in it (the classifier, knowledge-engine), so it must trip.
-  run grep -E '^core +litellm-team ' "$REPO_ROOT/.config/claude-acct/sources"
+  run env SETTINGS_OVERRIDES=/dev/null "$REPO_ROOT/.local/bin/settings" get source.ALERT
   assert_success
-  [[ "$output" != *alert=off* ]] || fail "$output"
-  run grep -E '^lazer +litellm-team ' "$REPO_ROOT/.config/claude-acct/sources"
-  assert_success
-  [[ "$output" == *alert=off* ]] || fail "$output"
+  [[ ",$output," == *",core,"* ]] || fail "$output"
+  [[ ",$output," != *",lazer,"* && ",$output," != *",all,"* ]] || fail "$output"
 }
 
-@test "check pace: a team source with no alert=off trips inside its reserve, and trips on nothing else" {
+@test "check pace: with no source.ALERT readable no source is over pace, and the reason is named" {
+  src_setup
+  week main 30 84
+  rollout 1 0 84
+  budget sk-lazer key 95 100
+  budget team team 95 100
+  budget sk-res key 5 20
+  jq 'del(.settings[] | select(.key == "source.ALERT"))' "$SETTINGS_REGISTRY" > "$SANDBOX/registry.json"
+  SETTINGS_REGISTRY="$SANDBOX/registry.json" run --separate-stderr "$ACCT" check pace
+  assert_success
+  [[ "$stderr" == *"source.ALERT is not a setting"* ]] || fail "$stderr"
+}
+
+@test "check pace: a team source source.ALERT names trips inside its reserve, and trips on nothing else" {
   src_setup
   week main 30 84
   rollout 1 0 84

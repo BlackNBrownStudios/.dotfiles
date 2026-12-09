@@ -400,7 +400,7 @@ cmd_check() {
             # line trips nothing while the pool lasts to the resets, since a session moves and each
             # reset refills it; the pool running into the reserve before then trips. An unread source
             # cannot be told on pace, so it trips too; a Claude account's unread is check usage's (the
-            # claude-acct-usage watch), so it is not named twice. A source marked alert=off (a test
+            # claude-acct-usage watch), so it is not named twice. A source source.ALERT leaves out (a test
             # pool) is never over pace here, though an unread one still trips: dispatch keeps to its
             # room either way.
             local now="${CLAUDE_ACCT_NOW:-$(date +%s)}"

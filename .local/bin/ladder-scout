@@ -8,8 +8,11 @@ set -uo pipefail
 HERE="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 # shellcheck source=../lib/agent-proof.sh
 . "$HERE/../lib/agent-proof.sh"
+# shellcheck source=../lib/settings.sh
+. "$HERE/../lib/settings.sh"   # settings_get: a source's priority with its live override, as claude-acct reads it
 
 SOURCES="${LADDER_SCOUT_SOURCES:-${XDG_CONFIG_HOME:-$HOME/.config}/claude-acct/sources}"
+export CLAUDE_ACCT_SOURCES="$SOURCES"   # the file settings_get reads each source.<name>.<opt> default from
 HARNESSES="${LADDER_SCOUT_HARNESSES:-${XDG_CONFIG_HOME:-$HOME/.config}/agentctl/harnesses.json}"
 CANARY_LANES="${LADDER_SCOUT_CANARY_LANES:-${XDG_CONFIG_HOME:-$HOME/.config}/fleet-bench/canary-lanes}"
 ACCT="${LADDER_SCOUT_ACCT:-claude-acct}"
@@ -38,13 +41,14 @@ touch "$SCOUT_FILED"
 # The roster as lanes.yaml lists it, each pair with whether `model-lane trainee` admits it now.
 listed=$("$MODEL_LANE" trainee --listed 2>/dev/null) || { echo "ladder-scout: model-lane trainee --listed failed" >&2; scout_report FAILED "model-lane trainee --listed failed"; exit 1; }
 
-while read -r source kind _ opts; do
+while read -r source kind _; do
     [[ "$source" == \#* || -z "$source" ]] && continue
     if [[ "$kind" == agy ]]; then
         echo "$source: no gateway catalog, its models are hand-added (harnesses.json models, canary-lanes, lanes.yaml)"
         continue
     fi
-    [[ "$kind" == litellm-key && " $opts " == *" priority=low "* ]] || continue   # a free fleet key; a must or unlabeled key (reserve, eval) serves the human's own work
+    prio=''; settings_has "source.$source.priority" && prio=$(settings_get "source.$source.priority")
+    [[ "$kind" == litellm-key && "$prio" == low ]] || continue   # a free fleet key; a must or unlabeled key (reserve, eval) serves the human's own work
     harness=$(jq -r --arg s "$source" '.harnesses | to_entries | map(select(.value.source == $s)) | first | .key // empty' "$HARNESSES")
     if [[ -z "$harness" ]]; then echo "$source: no harness in harnesses.json spends it, skipped"; continue; fi
     catalog=$("$ACCT" models "$source" 2>"$STATE/acct.err"); rc=$?
