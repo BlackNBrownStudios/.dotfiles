@@ -2,7 +2,7 @@
 """agent-web-shot: screenshot or time agent-web pages in a headless scratch Firefox over raw Marionette.
 
 usage: agent-web-shot [--base URL]... [--cookie NAME=VALUE | --login] [--width PX] [--height PX] [--scheme light|dark] --out DIR HASH...
-       agent-web-shot [--base URL]... [--cookie NAME=VALUE | --login] --time [--budget MS] (--every-tab | HASH...)
+       agent-web-shot [--base URL]... [--cookie NAME=VALUE | --login] --time [--budget MS] [--waterfall] (--every-tab | HASH...)
 
 Each HASH (`releases`, `releases/apps/binks`, `fleet?s=failed`) is opened under --base and saved
 as DIR/<hash>-<width>[-<scheme>].png, the whole page, in the system color scheme or the --scheme
@@ -19,6 +19,11 @@ of its load to the drawn mark, so it is what a person waits for, page and reads 
 host that serves one site (the page's `kb-site` meta), only that site's tabs (app.js TAB_SITE): the
 others leave for their own host. A host that lists no tab, or whose page is not the signed-in app,
 stops the run.
+--waterfall (implies --time) prints, under each page's line, the requests it made up to its drawn
+mark, from the browser's resource timing: start, wait (start to first byte: the server's time plus
+the trip) and end, each in ms since the load began, then the path. A request that ended after the
+mark says so. It shows which read holds a tab's drawn mark, so a slower tab is traced to its read
+before anyone guesses (ar-8498).
 --budget exits 1 naming each page over that many ms with its ms, not drawn in time, or drawn as another tab
 (`over_budget`), so a deploy check that runs it says which tab and how long.
 
@@ -68,6 +73,29 @@ if (main.dataset.drawn) return say(main.dataset.drawn);
 const mo = new MutationObserver(() => { if (main.dataset.drawn) { mo.disconnect(); say(main.dataset.drawn); } });
 mo.observe(main, { attributes: true, attributeFilter: ["data-drawn"] });
 """
+# Every request the page made so far, from the browser's resource timing, the document first:
+# [start, start to first byte, end, path], ms since the load began; a same-origin path drops the origin.
+WATERFALL = r"""
+const nav = performance.getEntriesByType("navigation");
+return [...nav, ...performance.getEntriesByType("resource")].map((e) => {
+  const u = new URL(e.name, location.href);
+  const path = u.origin === location.origin ? u.pathname + u.search : u.href;
+  return [Math.round(e.startTime), Math.round(e.responseStart - e.startTime), Math.round(e.responseEnd), path];
+});
+"""
+
+
+def waterfall_lines(rows, ms):
+    """The --waterfall table under a page's line: each request that started by the drawn mark (ms;
+    None when the page never drew, so every request shows), in start order, marked when it ended after it."""
+    out = [f"{'start':>7}{'wait':>7}{'end':>7}  path"]
+    for start, wait, end, path in sorted(rows, key=lambda r: (r[0], r[2])):
+        if ms is not None and start > ms:
+            continue
+        late = "  (after drawn)" if ms is not None and end > ms else ""
+        out.append(f"{start:7d}{wait:7d}{end:7d}  {path}{late}")
+    return out
+
 
 def tab_list(js, site=None):
     """Each top tab, then each of its inner tabs as `<tab>/<inner>`, from an app.js: its TAB_NAMES,
@@ -316,9 +344,10 @@ def main():
     ap.add_argument("--time", action="store_true", help="print each page's draw time, no PNG")
     ap.add_argument("--budget", type=int, metavar="MS", help="with --time: exit 1 if a page takes longer")
     ap.add_argument("--every-tab", action="store_true", help="every top and inner tab the page lists")
+    ap.add_argument("--waterfall", action="store_true", help="with --time: each page's requests up to its drawn mark")
     ap.add_argument("hashes", nargs="*")
     a = ap.parse_args()
-    if a.budget is not None:
+    if a.budget is not None or a.waterfall:
         a.time = True
     if not a.time and not a.out:
         ap.error("--out is required unless --time")
@@ -345,6 +374,9 @@ def main():
             ms, drew = open_page(m, base, h, label)
             if a.time:
                 print(f"{ms if ms is not None else 'none'} {label}", flush=True)
+                if a.waterfall:
+                    rows = m.cmd("WebDriver:ExecuteScript", script=WATERFALL, args=[])["value"]
+                    print("\n".join(waterfall_lines(rows, ms)), flush=True)
                 miss = over_budget(label, ms, drew, a.budget) if a.budget is not None else None
                 if miss:
                     over.append(miss)
