@@ -22,6 +22,16 @@ item_sessions() {
   return 0
 }
 
+# item_restarted <slug> <server> <tmux session> <started> -- the item now names a different start than the one
+# item_sessions listed: its `session:` or `started:` changed (requeued and started again). Moving to queued/ drops
+# `started:` and moving to running sets it again, so a new start never matches the old one. An item that cannot
+# be read returns false, and settle_item handles it as before.
+item_restarted() {
+  agent-queue show "$1" --json 2>/dev/null | jq -e --arg sv "$2" --arg ss "$3" --arg t "$4" '
+    ((.session // "") | index(":")) as $i
+    | [(if $i then .session[:$i] else "" end), (if $i then .session[$i + 1:] else "" end), (.started // "")] != [$sv, $ss, $t]' >/dev/null 2>&1
+}
+
 # run_liveness <agent> <var> -- sets <var> to the witness a run of this agent is judged gone by: its run type's
 # `liveness` (panel, process, none); none for an agent no profile takes or a profile file that fails its check
 # (said once on stderr, and no run is then reaped on a witness: cmd_run holds the pass). An item with no agent is the
@@ -1343,6 +1353,11 @@ reap_once() {
       # A peer host's item is closed by its session in that host's clone: read origin before reading it
       # as unclosed, or this failed close conflicts with the peer's ok (ar-4091).
       [ -z "$host" ] || stores_fresh queue || { logline "reaped $sess: queue item $slug left for the next pass: this store could not be brought up to origin"; continue; }
+      # The list was read at the start of the pass, which can run for minutes: an item requeued and started
+      # again since then belongs to its new session, and settling it here failed the new run (ar-8374).
+      if item_restarted "$slug" "$server" "$sess" "$started"; then
+        reap_seen "$slug"; logline "reaped ${sess:-${sids##* }}: queue item $slug left: it was started again during this pass"; continue
+      fi
       settle_item "$slug" "${sess:-${sids##* }}" "$lost"
       settle_row "$slug"
       # Closed, its mark goes at once: an item put back (agent-queue reopen) starts with no miss on record.
