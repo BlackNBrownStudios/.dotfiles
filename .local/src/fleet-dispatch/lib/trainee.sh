@@ -565,7 +565,7 @@ trainee_reason_key() {
 # #pts/1-3 rows (2026-11-19). A verdict still holds a row as picks and t3_ready read it: `failed` (its
 # session died), and a `skip` the policy still defines for the row's current text, unless the row is
 # gated; an area a verdict
-# named and an active item holds (queue_areas) is skipped, except on a tier-3 row, which gets
+# named and a queue item holds (queue_areas) is skipped, except on a tier-3 row, which gets
 # t3_picks' worker and no area hold. A triage_queued red is triage_promote's, as in picks.
 trainee_rows() {
   local d prof w i k projects=() order

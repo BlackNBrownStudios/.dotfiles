@@ -209,8 +209,9 @@ route_ask() {
   # The system lists of the projects a line can go to: its own, or every one for an outbox line.
   local -a sysp=()
   # bounded: harness names, one per harness; a number, flag or timestamp
-  mapfile -t sysp < <(jq -r --argjson src "$srcs" --argjson wide "$wide" \
-    'if $wide then [.projects[].project] else $src - ["outbox"] end | unique[]' <<<"$board")
+  jq_into sysp lines -r --argjson src "$srcs" --argjson wide "$wide" \
+    'if $wide then [.projects[].project] else $src - ["outbox"] end | unique[]' <<<"$board" \
+    || { feed_failed "the projects to list systems for"; return 1; }
   systems="$(systems_of "${sysp[@]}")"
   # The two paragraphs rules/session.md adds: one when a line is a session's, one when it proposes an epic.
   local session_line="" proposal_line="" t
@@ -225,16 +226,26 @@ route_ask() {
   [ "$DRY" = 0 ] || intake_keep "$lines" "$out"
 }
 
+# route_lines <lines json>: route's froms, raws, texts and nears (route declares them), one entry a
+# line; fails when one did not read in full, since a jq that failed reads as no lines and every line
+# would count left with nothing filed (ar-8323).
+route_lines() {
+  local n
+  mapfile -d '' -t froms < <(jq -j '.[] | .from, "\u0000"' <<<"$1")
+  mapfile -d '' -t raws < <(jq -j '.[] | .raw, "\u0000"' <<<"$1")
+  mapfile -d '' -t texts < <(jq -j '.[] | .text, "\u0000"' <<<"$1")
+  mapfile -d '' -t nears < <(jq -j '.[] | ((.near // []) | join(",")), "\u0000"' <<<"$1")
+  n="$(jq -e length <<<"$1")" && [ "${#froms[@]}" = "$n" ] && [ "${#raws[@]}" = "$n" ] && [ "${#texts[@]}" = "$n" ] && [ "${#nears[@]}" = "$n" ] \
+    || { feed_failed "the lines to route"; return 1; }
+}
+
 # route <lines json> <board json> [<answer lines>]: a sweep's untyped lines, each {from, raw,
 # text, details}, `from` being `outbox` or the project whose inbox holds it, filed by the one model
 # call's answers, or by the answers given (a dry run's kept ones, intake_replayed).
 route() {
-  local lines="$1" board="$2" epics out
+  local lines="$1" board="$2" epics out feed
   local -a froms=() raws=() texts=() nears=()
-  mapfile -d '' -t froms < <(jq -j '.[] | .from, "\u0000"' <<<"$lines")
-  mapfile -d '' -t raws < <(jq -j '.[] | .raw, "\u0000"' <<<"$lines")
-  mapfile -d '' -t texts < <(jq -j '.[] | .text, "\u0000"' <<<"$lines")
-  mapfile -d '' -t nears < <(jq -j '.[] | ((.near // []) | join(",")), "\u0000"' <<<"$lines")
+  route_lines "$lines" || return 1
   epics="$(epics_open "$board")"
   if [ $# -ge 3 ]; then out="$3"; else route_ask "$lines" "$board" || return; fi
   local n action id of dest lane plan why how epic rows cands by goal check r from raw text src ctx k near
@@ -248,6 +259,7 @@ route() {
   leave() { if [ "$from" = outbox ]; then left_why[$n]="$1"; else left "$from" "$text" "$1"; fi; }
   local filed_board=""
   local own rw
+  feed="$(jq_feed -rR "$ANSWER_JQ" <<<"$out")" || { feed_failed "the model's answers"; return 1; }
   while IFS=$'\x1f' read -r n action id of dest lane plan why epic own rows cands by goal check; do
     [ "$n" -ge 1 ] 2>/dev/null && [ "$n" -le "${#raws[@]}" ] || continue
     raw="${raws[n - 1]}" from="${froms[n - 1]}" text="${texts[n - 1]}"
@@ -352,7 +364,8 @@ route() {
       *) leave "${why:-skipped}" ;;
     esac
   # A repeat of a line above (field 4, line) sorts after every other answer, so the row it joins is filed first.
-  done < <(jq -rR "$ANSWER_JQ" <<<"$out" | LC_ALL=C sort -s -t $'\x1f' -k4,4n)
+  done < <(LC_ALL=C sort -s -t $'\x1f' -k4,4n "$feed")
+  rm -f -- "$feed"
   # A left outbox line names the projects of the nearest outbox lines filed above and below it.
   # One asked again keeps what its first sweep named, since its neighbours then were the person's.
   local m up down

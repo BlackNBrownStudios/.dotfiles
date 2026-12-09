@@ -454,18 +454,24 @@ ask_project_of() {
 # person's lines, not yet seen or asked about: a session's line goes to the model, since it may be
 # about the ask system itself. A line that does not move (an ask on no project the CLI knows, a
 # failed move) stays in `ob` for the model.
+# 0, 1 when a move failed (the pass goes on), 2 when a jq failed (the pass stops).
 asks_out() {
-  local named='[]' raw text ap mrc rc=0
+  local named='[]' raw text ap mrc rc=0 feed
+  feed="$(jq_feed -j --slurpfile seen <(printf '%s' "$1") --slurpfile missed <(printf '%s' "$2") --slurpfile asked <(printf '%s' "$3") --arg re "$ID_LINE_RE" --arg session "$SESSION_RE" "\$seen[0] as \$seen | \$missed[0] as \$missed | \$asked[0] as \$asked | .[]
+    | select(((.project | not) or (.raw as \$r | \$missed | index(\$r) != null)) and (.text | test(\$re) or test(\$session) | not) and (\$asked[.text] | not))
+    | {from: \"outbox\", raw, text} | $4 | .raw, \"\u001f\", .text, \"\u0000\"" <<<"$ob")" \
+    || { feed_failed "the outbox lines naming asks"; return 2; }
   while IFS=$'\x1f' read -r -d '' raw text; do
     ap="$(ask_project_of "$text")" || continue
     [ -z "$ONLY" ] || [ "$ap" = "$ONLY" ] || continue
     move_out "$ap" "$raw" "$text" "names an ask on $ap" tagged; mrc=$?
     [ "$mrc" = 0 ] || { [ "$mrc" = "$EX_NO_PROJECT" ] || rc=1; continue; }
-    named="$(jq -c --arg raw "$raw" '. + [$raw]' <<<"$named")"
-  done < <(jq -j --slurpfile seen <(printf '%s' "$1") --slurpfile missed <(printf '%s' "$2") --slurpfile asked <(printf '%s' "$3") --arg re "$ID_LINE_RE" --arg session "$SESSION_RE" "\$seen[0] as \$seen | \$missed[0] as \$missed | \$asked[0] as \$asked | .[]
-    | select(((.project | not) or (.raw as \$r | \$missed | index(\$r) != null)) and (.text | test(\$re) or test(\$session) | not) and (\$asked[.text] | not))
-    | {from: \"outbox\", raw, text} | $4 | .raw, \"\u001f\", .text, \"\u0000\"" <<<"$ob")
-  ob="$(jq -c --slurpfile n <(printf '%s' "$named") '$n[0] as $n | [.[] | select(.raw as $r | $n | index($r) | not)]' <<<"$ob")"
+    # A moved line left in ob would reach the model and be filed twice, so the pass stops.
+    named="$(jq -c --arg raw "$raw" '. + [$raw]' <<<"$named")" || { feed_failed "the moved ask lines"; rm -f -- "$feed"; return 2; }
+  done <"$feed"
+  rm -f -- "$feed"
+  ob="$(jq -c --slurpfile n <(printf '%s' "$named") '$n[0] as $n | [.[] | select(.raw as $r | $n | index($r) | not)]' <<<"$ob")" \
+    || { feed_failed "the outbox lines left after the asks"; return 2; }
   return "$rc"
 }
 
