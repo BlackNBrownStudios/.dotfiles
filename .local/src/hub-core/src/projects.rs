@@ -1210,7 +1210,6 @@ pub fn build(
     });
     out.cards = cards;
     out.set_board(feed.and_then(|f| f.totals.clone()));
-    out.set_backlog(crate::pipeline::read().ok().flatten().as_ref());
     out
 }
 
@@ -1358,14 +1357,19 @@ fn gather_read<R: Runner + Sync>(
     });
     let queue = Queue::from_reads(items, Ok(Default::default()));
     move |feed| match stats {
-        Ok(stats) => build_with_flow(
-            &stats,
-            feed,
-            &state,
-            Some(&queue),
-            &board_flow(&crate::boards::daylog_dir()),
-            chrono::Utc::now(),
-        ),
+        Ok(stats) => {
+            let flows = board_flow(&crate::boards::daylog_dir());
+            let mut p = build_with_flow(
+                &stats,
+                feed,
+                &state,
+                Some(&queue),
+                &flows,
+                chrono::Utc::now(),
+            );
+            p.set_backlog(crate::pipeline::read().ok().flatten().as_ref());
+            p
+        }
         Err(e) => Projects {
             errors: vec![e],
             ..Default::default()
