@@ -338,7 +338,7 @@ cmd_requeue() {
 
 # handoff <slug> --note <file> [--dir <checkout>] -- a running item's session passes the item to a fresh
 # session, so the work goes on without the context the long run carries (lever 2 of plan
-# lets-do-a-thoruoghou-abundant-teapot, P4; the long-session-handoff hook says when). The work must be on
+# lets-do-a-thoruoghou-abundant-teapot, P4; the hook that told a long session when was removed, ar-8314). The work must be on
 # origin first: a checkout with uncommitted changes, or a head with work the trunk lacks that origin does not
 # have, is refused, so nothing is lost with the old window. That head becomes `salvage:` (salvage_line in the
 # next brief), unless the item has a PR, which the next brief continues (pr_line). The note becomes `handoff:`,
