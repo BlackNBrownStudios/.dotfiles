@@ -581,7 +581,8 @@ row_closed() {
 }
 
 # close_rows <id>...: each row still open on a board closes with this PR as proof, as the item's own row
-# does, unless another open item works it. The PR is merged by now, so a row it cannot close is a line
+# does, unless another open item works it. A row notes refuses for open children is un-started, as the
+# item's own row is (row_parent_unstart). The PR is merged by now, so a row it cannot close is a line
 # with the command, never a failed landing.
 close_rows() {
   local ids feed id hit prof proj lane out flag other
@@ -601,6 +602,8 @@ close_rows() {
     fi
     if out=$(notes --profile "$prof" ptask "$proj" "${flag[@]}" done "$id" --proof "pr:${pr_ref:-$pr}${merged:+ commit:${merged:0:12}}" 2>&1); then
       echo "rows: closed $id on $proj"
+    elif row_parent_unstart "$item" "$id" "$out" --profile "$prof" ptask "$proj" "${flag[@]}"; then
+      :   # refused for open children: un-started, it closes with the last of them (ar-8343, as the board step since ar-7955)
     else
       echo "rows: $id not closed ($(lastline "$out")): notes --profile $prof ptask $proj ${flag[*]:+${flag[*]} }done $id --proof pr:${pr_ref:-$pr}"
     fi
