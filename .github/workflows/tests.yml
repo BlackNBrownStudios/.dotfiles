@@ -853,8 +853,8 @@ jobs:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
 
-  # The fleet tools' fronts (.local/src/fleet, the Rust port's crate): .local/bin/agent-queue and
-  # .local/bin/claude-acct link to its built binaries, which a fresh checkout lacks, and the lean and
+  # The fleet tools' fronts (.local/src/fleet, the Rust port's crate): .local/bin/agent-queue,
+  # .local/bin/claude-acct and .local/bin/agent-ask link to its built binaries, which a fresh checkout lacks, and the lean and
   # editors images have no toolchain. This job builds them once in the rust stage, or restores them
   # from a cache keyed on the crate and the bash whose hashes they embed, and hands them to every bats
   # job as an artifact (.github/actions/queue-bin). It runs beside weights, both after image, so a bats
@@ -883,15 +883,28 @@ jobs:
           path: |
             .local/src/fleet/target/release/agent-queue
             .local/src/fleet/target/release/claude-acct
-          key: queue-bin-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/Dockerfile') }}-${{ hashFiles('.local/src/fleet/**', '.local/src/agent-queue/**', '.local/src/claude-acct/**', '!.local/src/*/target/**') }}
+            .local/src/fleet/target/release/agent-ask
+          key: queue-bin-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/Dockerfile') }}-${{ hashFiles('.local/src/agent-core/**', '.local/src/project-map/**', '.local/src/fleet/**', '.local/src/agent-queue/**', '.local/src/claude-acct/**', '.local/src/agent-ask/**', '.config/agent-stores/stores.json', '!.local/src/*/target/**') }}
       - if: needs.image.outputs.rust-image == ''
         uses: ./.github/actions/test-image
         with:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
-      # No dependencies, so no network; --locked holds it to the committed Cargo.lock.
+      # The crate builds agent-core and project-map, which have registry dependencies: the rust job's
+      # cargo cache supplies them, and the build has the network for what it lacks. --locked holds it
+      # to the committed Cargo.lock.
+      - name: Restore cargo
+        if: steps.bin.outputs.cache-hit != 'true'
+        uses: ./.github/actions/cargo-cache
+        with:
+          key: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh') }}-${{ hashFiles('.local/src/*/Cargo.lock') }}
+          restore-keys: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh') }}-
+          registry: ${{ vars.CI_REGISTRY }}
+          registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - name: Build the fronts
         if: steps.bin.outputs.cache-hit != 'true'
+        env:
+          DOCKER_NETWORK: bridge
         run: tests/docker.sh --run cargo build --release --locked --manifest-path .local/src/fleet/Cargo.toml --bins
       - name: Save the front binaries
         if: steps.bin.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
@@ -900,6 +913,7 @@ jobs:
           path: |
             .local/src/fleet/target/release/agent-queue
             .local/src/fleet/target/release/claude-acct
+            .local/src/fleet/target/release/agent-ask
           key: ${{ steps.bin.outputs.cache-primary-key }}
       # Exit 3 when a binary was built against other bash than this checkout's: the bats jobs
       # would test a front that a node refuses.
@@ -907,12 +921,14 @@ jobs:
         run: |
           tests/docker.sh --run .local/src/fleet/target/release/agent-queue --version
           tests/docker.sh --run .local/src/fleet/target/release/claude-acct --version
+          tests/docker.sh --run .local/src/fleet/target/release/agent-ask --version
       - uses: actions/upload-artifact@v4
         with:
           name: fleet-bin
           path: |
             .local/src/fleet/target/release/agent-queue
             .local/src/fleet/target/release/claude-acct
+            .local/src/fleet/target/release/agent-ask
           if-no-files-found: error
           retention-days: 1
 
