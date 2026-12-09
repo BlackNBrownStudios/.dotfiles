@@ -1029,9 +1029,7 @@ lead_fixture() {
   run "$SUBJECT" chain --check
   assert_failure
   assert_output --partial 'dup_pairs 61 (max 60)'
-  # a fix shows at once: a nightly dups.json from before it is not read (ar-6519)
-  mkdir -p "$BENCH_DOCS_CLEANUP_DIR/20261106"
-  echo '{"pairs":99}' > "$BENCH_DOCS_CLEANUP_DIR/20261106/dups.json"
+  # a fix shows at once: the count is taken live, never from a nightly dups.json (ar-6519)
   echo '{"pairs":60}' > "$SANDBOX/dups.json"
   run "$SUBJECT" chain --check
   assert_success
@@ -1043,41 +1041,37 @@ lead_fixture() {
   assert_equal "$(jq -r '.dup_pairs["7d"]' <<<"$output")" null
 }
 
-@test "chain: copy_stock_over counts the over lines of the newest night's stock.txt; a night with none reads ?" {
+@test "chain: copy_stock_over counts the over lines of the last night's stock.last; none reads ?" {
   chain_fixture
   printf '%s\n' copy_stock_over_max=0 >> "$KPI_THRESHOLDS"
-  mkdir -p "$BENCH_DOCS_CLEANUP_DIR/20261105" "$BENCH_DOCS_CLEANUP_DIR/20261106"
-  printf 'a_sites=9\nover a_sites 9 (baseline 8)\nover b_sites 3 (no baseline line)\n' > "$BENCH_DOCS_CLEANUP_DIR/20261105/stock.txt"
-  printf 'a_sites=8\nlower b_sites to 2\n' > "$BENCH_DOCS_CLEANUP_DIR/20261106/stock.txt"
+  printf '# night 20261106 on razer-laptop\na_sites=8\nlower b_sites to 2\n' > "$BENCH_STOCK_LAST"
   run "$SUBJECT" chain --check
   assert_success
-  printf 'a_sites=9\nover a_sites 9 (baseline 8)\n' > "$BENCH_DOCS_CLEANUP_DIR/20261106/stock.txt"
+  printf '# night 20261107 on razer-laptop\na_sites=9\nover a_sites 9 (baseline 8)\n' > "$BENCH_STOCK_LAST"
   run "$SUBJECT" chain --check
   assert_failure
   assert_output --partial 'copy_stock_over 1 (max 0)'
-  # a newest night with no stock.txt is a scan that stopped: ?, never the older night's count
-  mkdir -p "$BENCH_DOCS_CLEANUP_DIR/20261107"
+  # a scan that could not run removed it: ?, never an older night's count
+  rm "$BENCH_STOCK_LAST"
   run "$SUBJECT" chain --json
   assert_equal "$(jq -r '.copy_stock_over["7d"]' <<<"$output")" null
 }
 
-@test "chain: fn_over_cap sums the <repo>_fn_over_cap lines of the newest night's stock.txt; a night with none reads ?" {
+@test "chain: fn_over_cap sums the <repo>_fn_over_cap lines of stock.last; a scan with none reads ?" {
   chain_fixture
   printf '%s\n' fn_over_cap_max=10 >> "$KPI_THRESHOLDS"
-  mkdir -p "$BENCH_DOCS_CLEANUP_DIR/20261105" "$BENCH_DOCS_CLEANUP_DIR/20261106"
-  printf 'a_fn_over_cap=40\n' > "$BENCH_DOCS_CLEANUP_DIR/20261105/stock.txt"
-  printf 'a_sites=8\na_fn_over_cap=6\nb_fn_over_cap=3\n' > "$BENCH_DOCS_CLEANUP_DIR/20261106/stock.txt"
+  printf 'a_sites=8\na_fn_over_cap=6\nb_fn_over_cap=3\n' > "$BENCH_STOCK_LAST"
   run "$SUBJECT" chain --check
   assert_success
-  printf 'a_fn_over_cap=8\nb_fn_over_cap=3\n' > "$BENCH_DOCS_CLEANUP_DIR/20261106/stock.txt"
+  printf 'a_fn_over_cap=8\nb_fn_over_cap=3\n' > "$BENCH_STOCK_LAST"
   run "$SUBJECT" chain --check
   assert_failure
   assert_output --partial 'fn_over_cap 11 (max 10)'
-  # negative control: a night from before shape-grow printed the count is ?, never 0
-  printf 'a_sites=8\n' > "$BENCH_DOCS_CLEANUP_DIR/20261106/stock.txt"
+  # negative control: a scan from before shape-grow printed the count is ?, never 0
+  printf 'a_sites=8\n' > "$BENCH_STOCK_LAST"
   run "$SUBJECT" chain --json
   assert_equal "$(jq -r '.fn_over_cap["7d"]' <<<"$output")" null
-  mkdir -p "$BENCH_DOCS_CLEANUP_DIR/20261107"
+  rm "$BENCH_STOCK_LAST"
   run "$SUBJECT" chain --json
   assert_equal "$(jq -r '.fn_over_cap["7d"], .copy_stock_over["7d"]' <<<"$output" | tr '\n' ' ')" 'null null '
 }
