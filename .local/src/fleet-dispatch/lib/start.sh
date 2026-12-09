@@ -106,6 +106,18 @@ start_harness() { if item_pinned "$1"; then jq -r .agent <<<"$1"; else echo clau
 # which start_item sets for a routed start.
 start_routed() { [ "$2" = claude ] || jq -r '.routed // ""' <<<"$1"; }
 
+# run_host <placed host> -> the fleet name of the machine the run is on, for its item's `host:`: the worker it was
+# placed on, else this machine when the roster lists it (agent-queue hand_host's rule), else nothing. A start here
+# that recorded none read as the next lease holder's own run once the lease moved: the workstation, holder from
+# 2026-12-08 15:45, failed razer-laptop's live plesa-wlak-me-through-expressive-p16 at 15:51, and 32 reaps in 7 days
+# looked for a transcript on the wrong machine and named no end (uncaused_close_share). The machine `host:` names
+# reads it as its own (item_sessions, item_end).
+run_host() {
+  [ -z "$1" ] || { printf '%s\n' "$1"; return; }
+  fleet_host "${FLEET_HOST:-}" >/dev/null 2>&1 || return 0
+  printf '%s\n' "$FLEET_HOST"
+}
+
 # start_record <item> <server> <session> <host> <field=value>... -- mark the item a start just launched as
 # running on its session, or close that session and return 1. The move to running is what keeps the next pass
 # off the item, so a launch it cannot record does not stay up: on 11-17 a queue lock miss left ar-2743 queued
@@ -403,7 +415,8 @@ start_fresh() {
   # marks the row as trained once, counts toward its harness's cap, and its review hand-off reads it;
   # `direct:` marks a direct run the same way, for its landing.
   trn=''; [ -n "$drc" ] || [ "$harness" = claude ] || [ -z "$(harness_sandbox "$harness")" ] || is_canary "$it" || trn="$harness:$model"
-  start_record "$item" "$server" "$session" "$host" "session=$server:$session" "account=$acct" "origin=$origin" "model=$model" "agent=$harness" "routed=$(start_routed "$it" "$harness")" ${size:+"size=$size"} ${host:+"host=$host"} ${trn:+"trainee=$trn"} ${drc:+"direct=$drc"} ${START_SHARE_DOOR:+"share_door=$START_SHARE_DOOR"} ||
+  local run_on; fleet_hosts >/dev/null; run_on=$(run_host "$host")   # the roster read here, so the subshell inherits it
+  start_record "$item" "$server" "$session" "$host" "session=$server:$session" "account=$acct" "origin=$origin" "model=$model" "agent=$harness" "routed=$(start_routed "$it" "$harness")" ${size:+"size=$size"} ${run_on:+"host=$run_on"} ${trn:+"trainee=$trn"} ${drc:+"direct=$drc"} ${START_SHARE_DOOR:+"share_door=$START_SHARE_DOOR"} ||
     { exec 7>&- 8>&-; return 1; }
   start_mark record
   # The id was chosen above, so the claim is made here and not in the session's own start, where
@@ -514,21 +527,22 @@ ask_decisions() {
   return 0
 }
 
-# cause_line <item> <tags>: a `cause` item's brief (fleet-triage triage queues one for a watch whose red came back
-# after TRIAGE_CAUSE_BACKS merged fixes): every fix of its cause merged before it was queued, read from the queue
-# now (fleet-triage triage --backs; a superset of those triage counted to the trip), each PR body holding that fix's
-# probe output before and after (fix-red step 5), and the watch's probe output file when it has one. A queue it
-# cannot read still gets the task, pointing at fleet-bench reds.
+# cause_line <item> <tags>: a `cause` item's brief (fleet-triage triage queues one, the owner, for a red that came
+# back after TRIAGE_CAUSE_BACKS closes of its family): every close of its cause, or of its alert on any host, before
+# it was queued, read from the queue now (fleet-triage triage --backs; a superset of those triage counted to the
+# trip), each merged PR body holding that fix's probe output before and after (fix-red step 5), and the watch's
+# probe output file when it has one. A queue it cannot read still gets the task, pointing at fleet-bench reds.
 cause_line() {
-  local c q w out fixes probe
+  local c q t w out fixes probe rule=
   c=$(grep -oE ' cause:[^ ]+' <<<"$2" | awk 'NR == 1 { print substr($1, 7) }')
   q=$(jq -r '(.queued // "") | sub("\\.[0-9]+"; "") | fromdateiso8601? // empty' <<<"$1")
-  w=$(key_watch "$(jq -r '.title // .task // ""' <<<"$1" | awk 'NR == 1')") || w=
+  t=$(jq -r '.title // .task // ""' <<<"$1" | awk 'NR == 1')
+  if [[ "$t" == 'check(alert): '* ]]; then w=$t rule="; for an alert, its rule's for: duration or threshold"; else w=$(key_watch "$t") || w=; fi
   out=$([ -z "$c" ] || [ -z "$q" ] || fleet-triage triage --backs "$c" "$q" ${w:+"$w"} 2>/dev/null)
-  fixes=$(awk -F'\t' '$1 != "probe" { printf "%s%s (item %s, finished %s)", (n++ ? ", " : ""), $2, $1, $3 }' <<<"$out")
+  fixes=$(awk -F'\t' '$1 != "probe" { printf "%s%s (item %s, finished %s)", (n++ ? ", " : ""), ($2 == "-" ? "no merge, it cleared" : $2), $1, $3 }' <<<"$out")
   probe=$(awk -F'\t' '$1 == "probe" { print $2 }' <<<"$out")
   [ -n "$fixes" ] && fixes=": $fixes" || fixes=" (fleet-bench reds lists them, cause:$c)"
-  echo "Its red came back after each earlier fix merged$fixes. So this is its cause item, the one item for it while it is open: no fresh fix a trip. Each PR body holds that fix's probe output before and after (fix-red step 5)${probe:+; the probe output now is in $probe}. Before any fix, do the root-cause pass of fix-red section 3 across all of them: what they share and why each did not hold, said on the item. If this one does not hold either, triage queues one final root-cause item that starts from what this one found, said on its note."
+  echo "Its red came back after each earlier close$fixes. So this is its cause item, the one owner of the loop: triage queues no other item for it (an alert's other hosts included) while this is open. Each merged PR body holds that fix's probe output before and after (fix-red step 5)${probe:+; the probe output now is in $probe}. Before any fix, do the root-cause pass of fix-red section 3 across all of them: what they share and why each did not hold, said on the item. A red that keeps returning often means the check is wrong (its bound, window or what it counts$rule), not the system: say so on the item when it is. Close it only with that cause fixed; if the red comes back after this closes, triage queues nothing more and asks the human, with what you wrote on the note."
 }
 
 # final_line <slug> <tags>: a `final` item's brief (fleet-bench triage queues one once a red's escalation did not hold):

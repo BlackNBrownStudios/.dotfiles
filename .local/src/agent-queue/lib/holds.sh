@@ -42,10 +42,10 @@ after_status() {
 }
 
 # add_stacks <text> <tags> <type> -- prints 1 when the add under way may stack on its after: item's open PR
-# (hold_for's stack check for an add, AQ_ADD_STACKS): a validate item, or a --plan phase (AQ_ITEM_PLAN) or
-# phase brief whose row type is no check.
+# (the evaluator's stack check for an add, AQ_ADD_STACKS): a --plan phase (AQ_ITEM_PLAN) or phase brief whose
+# row type is no check. A validate item never does: it stacks only on the PR it reviews (hold.rs review_stack).
 add_stacks() {
-  if [[ " $2 " == *" validate "* ]] || { [ "$3" != check ] && { [ -n "${AQ_ITEM_PLAN:-}" ] || plan_phase_task "$1"; }; }; then echo 1; fi
+  if [ "$3" != check ] && { [ -n "${AQ_ITEM_PLAN:-}" ] || plan_phase_task "$1"; }; then echo 1; fi
 }
 
 # holds_load <key>... -- one hold-for record a key on stdin (<after>\x1f<tags>\x1f<file>\x1f<item file>), and
