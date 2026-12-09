@@ -159,8 +159,8 @@ await_cut() {
        esac ;;
     1) fail "$name $ver: the $wf run $id ended without success and made no tag ($why)"
        notify "cutfailed-$name@$ver" "release cut failed: $name $ver" "the $wf run $id for $name $ver ended without success and made no tag; the next green run retries it." ;;
-    # timeout's 124, its KILL after the grace (137), or gh-run-wait's own guard (4).
     75) fail_rc 75 "$name $ver: cannot read the $wf run $id; the next pass waits on it in flight ($why)" ;;
+    # timeout's 124, its KILL after the grace (137), or gh-run-wait's own guard (4).
     124 | 137 | 4) fail "$name $ver: the $wf run $id still runs after $((cutwait / 60)) min, $CUT_WAIT_FACTOR times its budget; the next pass waits on it ($why)" ;;
     *) fail "$name $ver: cannot read the $wf run $id (gh-run-wait exit $rc) ($why)" ;;
   esac
@@ -170,15 +170,17 @@ await_cut() {
 # cut_inputs_changed REPO WF CFG HEAD: print, space-separated, the files BRANCH changed since HEAD (the
 # BRANCH commit a failed cut run read) under what the cut reads from BRANCH: its workflow file and the
 # config's `cut_inputs` prefixes. Empty when none changed, HEAD is unknown or GitHub cannot say, so
-# a failed cut then waits for a newer green run as before. It reads the compare's first page (300
-# files): a fix past it is missed, and the cut waits as before.
+# a failed cut then waits for a newer green run as before; 75 when gh deferred the compare, so the
+# caller holds the pass. It reads the compare's first page (300 files): a fix past it is missed.
 cut_inputs_changed() {
   local repo="$1" wf="$2" cfg="$3" head="$4" pre
   [ -n "$head" ] && [ "$head" != - ] || return 0
   pre="$(jq -c --arg w ".github/workflows/$wf" '[$w] + [.cut_inputs[]?]' <<<"$cfg")" || return 0
   gh api "repos/$repo/compare/$head...$BRANCH" \
-    --jq "[.files[]?.filename | select(. as \$f | $pre | any(. as \$p | \$f | startswith(\$p)))] | join(\" \")" 2>/dev/null \
-    || log "cannot compare $repo $head...$BRANCH, so no re-send of the failed cut" >&2
+    --jq "[.files[]?.filename | select(. as \$f | $pre | any(. as \$p | \$f | startswith(\$p)))] | join(\" \")" \
+    && return 0
+  [ "$?" != 75 ] || return 75
+  log "cannot compare $repo $head...$BRANCH, so no re-send of the failed cut" >&2
 }
 
 # cut_runs REPO WF: "<runs in flight> <the first one's id or 0> <newest head> <newest conclusion>" of WF's
@@ -231,7 +233,7 @@ cut_release() {
     # has since changed what the cut reads.
     if [ -n "$last" ] && [ "$last" != success ]; then
       # The cut checks out BRANCH, not SHA: a fix on BRANCH to what it reads retries at this SHA.
-      changed="$(cut_inputs_changed "$repo" "$wf" "$cfg" "$lasthead")"
+      changed="$(cut_inputs_changed "$repo" "$wf" "$cfg" "$lasthead")" || { fail_rc 75 "$name $ver: cannot compare $BRANCH since the failed $wf run, so its re-send is read next pass ($why)"; return 1; }
       resends="$(cut -f3 "$mark" 2>/dev/null)"; resends="${resends:-0}"
       if [ -n "$changed" ] && [ "$resends" -ge "$CUT_RESENDS" ]; then
         log "$BRANCH changed $changed since the failed $wf run, but $name $ver was already sent again $resends time(s) at ${sha:0:10}"

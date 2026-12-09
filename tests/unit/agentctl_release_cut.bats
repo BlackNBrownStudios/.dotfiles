@@ -58,7 +58,7 @@ case "$*" in
   # $FX/defer.<what>: the wrapper defers that read (exit 75), as it does once the App's budget is spent.
   *matching-refs/tags/*) [ -e "$FX/defer.refs" ] && exit 75; [ -e "$FX/norefs" ] && exit 1; [ "$(cat "$FX/tag")" = 1 ] && j="$(jq -c '[{ref: "refs/tags/v1.2.0"}] + .' "$FX/gametags" 2>/dev/null || echo '[{"ref":"refs/tags/v1.2.0"}]')" || j='[]' ;;
   # GitHub answers 404 for a commit the repo does not have ($FX/nocommit).
-  *compare/*) [ -e "$FX/nocommit" ] && { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+  *compare/*) [ -e "$FX/defer.compare" ] && exit 75; [ -e "$FX/nocommit" ] && { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
     j="$(cat "$FX/compare" 2>/dev/null || echo '{"status":"behind"}')" ;;
   "run list"*cut.yml*) j="$(cat "$FX/cutruns" 2>/dev/null || echo '[]')" ;;
   "run list"*test.yml*) [ -e "$FX/defer.runs" ] && exit 75; [ -e "$FX/fail.runs" ] && exit 1; j='[{"databaseId":7,"displayTitle":"Tests (affected)","headSha":"bbb"},{"databaseId":5,"displayTitle":"Tests (all)","headSha":"aaa"}]' ;;
@@ -391,6 +391,14 @@ board() {
   echo 1 > "$F/runend"
   run "$BIN"
   echo '[{"status":"completed","conclusion":"failure","headSha":"h1"}]' > "$F/cutruns"
+  # A compare gh deferred (exit 75, the App's budget spent) holds the pass: no FAILED, no cutfailed page.
+  touch "$F/defer.compare"; rm -f "$F/paged"
+  run "$BIN"
+  assert_equal "$status" 75
+  assert_output --partial 'DEFERRED game v1.2.0: cannot compare main since the failed cut.yml run'
+  refute_output --partial 'FAILED'
+  [ ! -s "$F/paged" ]
+  rm "$F/defer.compare"
   touch "$F/nocommit"
   run "$BIN"
   assert_failure
@@ -559,14 +567,14 @@ board() {
   assert_output --partial 'DEFERRED game v1.2.0: no green Tests (all) run on main to cut at'
   [ ! -e "$F/paged" ]
   [ ! -e "$F/dispatched" ]
-  # NEGATIVE CONTROL: the same read failing outright (exit 1) is FAILED, exit 1, and pages.
   # A dispatched run gh-run-wait cannot read because gh deferred it: a hold, the run waited on next pass.
   rm -f "$F/defer.runs" "$AGENTCTL_INBOX/cuts/game@v1.2.0"
   echo 75 > "$F/runend"
   RELEASE_CUT_NOW=2026-11-20T22:00 run "$BIN"
   assert_equal "$status" 75
   assert_output --partial 'DEFERRED game v1.2.0: cannot read the cut.yml run 99'
-  [ ! -e "$F/paged" ] || ! grep -q cutfailed "$F/paged"
+  ! grep -qs cutfailed "$F/paged"
+  # NEGATIVE CONTROL: the green-run read failing outright (exit 1) is FAILED, exit 1, and pages.
   rm -f "$F/runend" "$F/dispatched" "$AGENTCTL_INBOX/cuts/game@v1.2.0"
   touch "$F/fail.runs"
   RELEASE_CUT_NOW=2026-11-20T22:00 run "$BIN"
