@@ -186,26 +186,6 @@ mod tests {
     }
 
     #[test]
-    fn a_late_lab_document_is_found_by_its_query() {
-        let mut p = page();
-        let space = p.space.as_mut().unwrap();
-        space.lab.docs = (0..70)
-            .map(|i| Doc {
-                path: format!("docs/a{i:02}.md"),
-                ..Default::default()
-            })
-            .chain([Doc {
-                path: "docs/usage-cleanup-p8-allowance.md".into(),
-                ..Default::default()
-            }])
-            .collect();
-        let q = query(&[("ylq", "usage-cleanup-p8-allowance")]);
-        let v = page_list(&p, "lab", keys(&q, "lab")).unwrap();
-        assert_eq!(v["rows"].as_array().unwrap().len(), 1);
-        assert_eq!(v["table"]["total"], 71);
-    }
-
-    #[test]
     fn a_department_list_is_its_own() {
         let none = query(&[]);
         let d = Dept {

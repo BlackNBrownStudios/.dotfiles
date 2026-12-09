@@ -47,6 +47,19 @@ fn day_of(path: &Path) -> String {
         .unwrap_or_default()
 }
 
+/// How much of a file a heading search reads: a list is every file, so none is read whole.
+const HEAD_BYTES: u64 = 8192;
+
+/// The first `HEAD_BYTES` of a file as text, empty when it cannot be read.
+fn head_text(path: &Path) -> String {
+    use std::io::Read;
+    let mut buf = Vec::new();
+    if let Ok(f) = fs::File::open(path) {
+        let _ = f.take(HEAD_BYTES).read_to_end(&mut buf);
+    }
+    String::from_utf8_lossy(&buf).into_owned()
+}
+
 /// A markdown file's first `# ` heading, else its stem.
 fn heading(path: &Path, text: &str) -> String {
     text.lines()
@@ -94,7 +107,7 @@ fn docs(root: &Path, base: &Path, newest: bool) -> Vec<Doc> {
     files
         .into_iter()
         .map(|f| {
-            let text = fs::read_to_string(&f).unwrap_or_default();
+            let text = head_text(&f);
             Doc {
                 path: f.strip_prefix(base).unwrap_or(&f).display().to_string(),
                 title: heading(&f, &text),
@@ -243,7 +256,7 @@ fn agent_part(name: &str) -> Value {
             .into_iter()
             .map(|f| {
                 let text = if f.extension().and_then(|x| x.to_str()) == Some("md") {
-                    fs::read_to_string(&f).unwrap_or_default()
+                    head_text(&f)
                 } else {
                     String::new()
                 };
@@ -317,7 +330,7 @@ fn lab_part(dir: &Path) -> Value {
         .map(|f| dir.join(f))
         .filter(|f| f.is_file())
         .map(|f| {
-            let text = fs::read_to_string(&f).unwrap_or_default();
+            let text = head_text(&f);
             Doc {
                 path: f.strip_prefix(dir).unwrap_or(&f).display().to_string(),
                 title: heading(&f, &text),
