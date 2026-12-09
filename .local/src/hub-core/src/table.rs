@@ -501,6 +501,7 @@ fn row_tables() -> Vec<PhoneTable> {
         phone_table::<crate::outcomes::Ranked>(),
         phone_table::<crate::schedules::Schedule>(),
         phone_table::<crate::stack::Flow>(),
+        phone_table::<crate::flow::lanes::LaneRow>(),
         phone_table::<crate::stack::Skill>(),
         phone_table::<crate::stack::Agent>(),
         phone_table::<crate::stack::Hook>(),
@@ -587,6 +588,24 @@ pub struct Pager {
     pub page: usize,
     pub pages: usize,
     pub per: usize,
+}
+
+/// An opened record `d` as JSON with its `rows` table cut to `view`: page `page` of `per` rows
+/// under `key`, and the controls that drew them, links included, under `<key>_table`.
+pub fn detail_json<D: Serialize, R: Row + Serialize>(
+    d: &D,
+    rows: &[R],
+    key: &str,
+    view: &View,
+    page_at: usize,
+    per: usize,
+) -> Result<String, String> {
+    let (mut kept, mut t) = view.summary(rows);
+    page(&mut kept, &mut t, page_at, per);
+    let mut v = serde_json::to_value(d).map_err(|e| e.to_string())?;
+    v[key] = serde_json::json!(kept);
+    v[format!("{key}_table").as_str()] = serde_json::json!(t);
+    serde_json::to_string(&v).map_err(|e| e.to_string())
 }
 
 /// Keeps page `page` (from 1; past the last reads the last) of `per` rows of a view and lays the
@@ -707,6 +726,14 @@ impl<'a> Keys<'a> {
         let (mut kept, mut table) = self.view::<R>().summary(rows);
         page(&mut kept, &mut table, self.page(), per);
         (kept.into_iter().cloned().collect(), table)
+    }
+
+    /// The page of `rows` these keys ask for, `per` a page, as a surface answers it: the rows it
+    /// keeps and the controls that drew them, `{rows, table}`.
+    pub fn page_json<R: Row + Serialize>(&self, rows: &[R], per: usize) -> serde_json::Value {
+        let (mut kept, mut table) = self.view::<R>().summary(rows);
+        page(&mut kept, &mut table, self.page(), per);
+        serde_json::json!({ "rows": kept, "table": table })
     }
 }
 

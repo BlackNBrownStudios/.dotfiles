@@ -69,9 +69,9 @@ fn fold_item(exceptions: &[Line], gate: Option<&str>, item: Option<&str>) -> (Ve
 
 /// The queue-starved probe's branches as `fleet-dispatch stats` publishes them (`starve_<branch>`,
 /// the record `fleet-dispatch starved` writes), in the order their lines are raised. Hold and item
-/// are dispatch's (queued -> running); unowned rows, unjudged rows and low water are promote's
-/// (backlog -> queued), which a dispatch pass cannot clear.
-const TRIPS: &[&str] = &["hold", "item", "rows", "unjudged", "low"];
+/// are dispatch's (queued -> running); unowned rows, unjudged rows, low water and a held fill are
+/// promote's (backlog -> queued), which a dispatch pass cannot clear.
+const TRIPS: &[&str] = &["hold", "item", "rows", "unjudged", "low", "fill"];
 
 /// A branch whose line rides dispatch; the rest ride promote. `unnamed` is a trip the feed names no
 /// branch for.
@@ -107,6 +107,7 @@ fn promote_says(trip: &str, rows: i64) -> String {
             "{rows} board row(s) stuck: unowned two passes with no route move, or on a gate that never clears"
         ),
         "unjudged" => "Board rows sat unjudged, and no pass judged any for an hour".into(),
+        "fill" => "The fill held pass after pass on a board behind origin, with rows to pick".into(),
         _ => "Up next ran low with rows to pick and no start".into(),
     }
 }
@@ -118,6 +119,7 @@ fn act(key: &str) -> &'static str {
         "slots" | "other" | "could" | "low" => "Run fleet-dispatch headroom",
         "rows" => "Run fleet-dispatch row-state --dry-run",
         "unjudged" => "Run agentctl logs fleet-dispatch",
+        "fill" => "Run store-sync, which says why the store cannot reach origin",
         "unnamed" => "Run fleet-dispatch starved",
         "load" => "See the fleet-pace skill",
         "assess" => "Run fleet-assess",
@@ -152,7 +154,7 @@ fn to(key: &str) -> &'static str {
     match key {
         "slots" | "other" | "could" | "load" | "assess" | "account" | "blocked" | "starved"
         | "unnamed" => UP_NEXT,
-        "rows" | "unjudged" | "low" => BACKLOG,
+        "rows" | "unjudged" | "low" | "fill" => BACKLOG,
         "flapping" | "failed" | "late" | "nofeed" => "#sessions/runners",
         "shepherd" => "#sessions/shepherd",
         _ => "",
@@ -165,7 +167,7 @@ fn to(key: &str) -> &'static str {
 fn node(key: &str) -> &'static str {
     match key {
         "shepherd" => "running",
-        "rows" | "unjudged" | "low" => "promote",
+        "rows" | "unjudged" | "low" | "fill" => "promote",
         _ => "dispatch",
     }
 }
@@ -875,6 +877,24 @@ pub(crate) mod tests {
                 "13 board row(s) stuck: unowned two passes with no route move, or on a gate that never clears | Run fleet-dispatch row-state --dry-run",
                 "Paused: the fleet is at its session target of 24",
             ]
+        );
+    }
+
+    #[test]
+    fn a_held_fill_trip_is_promotes_line_never_unnamed() {
+        // 2026-12-08: 33 passes held their fill on a board behind origin while the queue drained.
+        let fill = judge(&[
+            "watch_queue_starved.tripped=1",
+            "summary_dispatch.starve_fill=1",
+        ]);
+        let l = fill.lines(Ready::default);
+        assert_eq!(
+            (l[0].text.as_str(), l[0].act.as_str(), l[0].node),
+            (
+                "The fill held pass after pass on a board behind origin, with rows to pick",
+                "Run store-sync, which says why the store cannot reach origin",
+                "promote"
+            )
         );
     }
 

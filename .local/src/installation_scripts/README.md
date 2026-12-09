@@ -331,7 +331,7 @@ PROFILE_ENABLE_SSH=true
 **`tests/rust.sh` or the pre-push rust step fails with `rustup: command not found` or a toolchain other than `tests/rust-toolchain`?**
 - A distro rust (`pacman -Q rust`, `dpkg -s rustc`) is first on PATH and rustup is missing or not on PATH; a cargo with no rustup cannot honor the pin.
 - Check: `command -v rustup` should print `~/.cargo/bin/rustup`, and `rustup which rustc` inside the checkout should name the pinned toolchain.
-- Fix: run `install_rust` (it installs rustup when `rustup` is not on PATH); a login shell that skips `.zshrc` gets `~/.cargo/bin` from `.zprofile`. Removing the distro package is optional.
+- Fix: run `install_rust` (it installs rustup when `rustup` is not on PATH); every zsh, an `ssh <node> <command>` one included, gets `~/.cargo/bin` and `~/.local/bin` from `.zshenv`. Removing the distro package is optional.
 
 **Want to go back to SDDM?**
 - Switch to a non-autologin profile: `profile-switch secure`
