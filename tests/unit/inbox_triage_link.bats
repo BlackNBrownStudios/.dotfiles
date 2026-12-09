@@ -1,8 +1,9 @@
 #!/usr/bin/env bats
 # agentctl-inbox-triage link_item: a row `ptask file` wrote with the detail `item: <slug>` (agent-queue's story
 # row for an item that ran with none, filed from the outbox) becomes that item's row through `agent-queue link`;
-# a twin, a row with no item line and a failed link never fail the filing (ar-7103). Sourced with agent-queue
-# stubbed; the link's own marking is tests/integ/agent_queue/agent_queue_story_row.bats.
+# a twin, a row with no item line and a failed link never fail the filing (ar-7103); a second story row of an
+# item that already works a row is dropped, never left open for dispatch to promote (ar-8401). Sourced with
+# agent-queue and notes stubbed; the link's own marking is tests/integ/agent_queue/agent_queue_story_row.bats.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -14,7 +15,12 @@ setup() {
   . "$REPO_ROOT/.local/bin/agentctl-inbox-triage"
   LOG="$BATS_TEST_TMPDIR"
   say() { printf '%s\n' "$*" >>"$LOG/said"; }
-  agent-queue() { printf '%s\n' "$*" >>"$LOG/aq"; }
+  # `show` prints the item's row, ROW (none by default); every other verb is logged.
+  agent-queue() {
+    if [ "$1" = show ]; then printf '{"slug":"%s","row":%s}\n' "$2" "$(jq -n --arg r "${ROW:-}" '$r | select(. != "") // null')"; return; fi
+    printf '%s\n' "$*" >>"$LOG/aq"
+  }
+  notes() { printf '%s\n' "$*" >>"$LOG/notes"; }
   BOARD='{"projects":[{"project":"level","profile":"bnb"}]}'
 }
 
@@ -45,6 +51,37 @@ written() { printf 'filed feat(menu): menus\n  - [ ] feat(menu): menus #size/s <
   assert_success
   run cat "$LOG/said"
   assert_output --partial 'lv-9 not linked to item menus (agent-queue: no item: menus): agent-queue link menus level:lv-9 profile=bnb'
+}
+
+# ar-8401: a store-sync merge put a validate item's outbox line back after triage filed it as ar-8249, the item's
+# row; filed again as ar-8254 and refused by the link, it stood open and dispatch promoted it as new work.
+@test "a second story row of an item that already works a row is dropped, not linked or left open (ar-8401)" {
+  ROW=level:lv-4
+  link_item level "$(written menus)"
+  [ ! -e "$LOG/aq" ] || fail "linked: $(cat "$LOG/aq")"
+  run cat "$LOG/notes"
+  assert_output 'ptask level --agent drop --why a second story row of item menus, which works level:lv-4 -- lv-9'
+  run cat "$LOG/said"
+  assert_output --partial 'lv-9 dropped, a second story row of item menus, which works level:lv-4'
+}
+
+@test "the item's own row filed again, or an item with no row, is linked and nothing is dropped (negative control, ar-8401)" {
+  ROW=level:lv-9
+  link_item level "$(written menus)"
+  ROW=''
+  link_item level "$(written menus)"
+  [ ! -e "$LOG/notes" ] || fail "dropped: $(cat "$LOG/notes")"
+  run cat "$LOG/aq"
+  assert_output $'link menus level:lv-9 profile=bnb\nlink menus level:lv-9 profile=bnb'
+}
+
+@test "a second story row whose drop fails is said with the command and never fails the filing (ar-8401)" {
+  ROW=level:lv-4
+  notes() { echo "notes: no open row lv-9" >&2; return 1; }
+  run link_item level "$(written menus)"
+  assert_success
+  run cat "$LOG/said"
+  assert_output --partial 'lv-9 is a second story row of item menus, which works level:lv-4, and was not dropped (notes: no open row lv-9): notes ptask level --agent drop'
 }
 
 # ar-7957: a line filed with #from/<slug> is what a returned row gated #outbox/<slug> waits on.

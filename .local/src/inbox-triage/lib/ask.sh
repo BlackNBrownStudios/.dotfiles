@@ -189,12 +189,23 @@ file_line() {
 # `agent-queue link` marks it by the item's state, started, running or closed when it is done, and refuses an
 # item that has a row by then. file_story writes the item line last, so the last one is read. A twin writes no
 # row and links nothing: the open row it joined may be another item's. A failed link says so and never fails
-# the filing; the row stands as filed.
+# the filing; the row stands as filed. A row for an item that already works another row is a second copy of its
+# story (its outbox line came back after a store-sync merge), so it is dropped: left open it read as new work,
+# and dispatch promoted it after the item had closed (ar-8254 beside ar-8249, ar-8401).
 link_item() {
-  local p="$1" slug id prof out
+  local p="$1" slug id prof out had
   slug="$(sed -n 's/^ \{4,\}item: \([a-z0-9][a-z0-9.-]*\)$/\1/p' <<<"$2" | tail -n 1)"
   id="$(sed -n '/^  - \[ \] .*<!-- id:\([a-z][a-z0-9]*-[0-9][0-9]*\).*/{s//\1/p;q;}' <<<"$2")"
   [ -n "$slug" ] && [ -n "$id" ] || return 0
+  had="$(agent-queue show "$slug" --json 2>/dev/null </dev/null | jq -r '.row // empty' 2>/dev/null)" || had=''
+  if [ -n "$had" ] && [ "$had" != "$p:$id" ]; then
+    if out="$(notes ptask "$p" --agent drop --why "a second story row of item $slug, which works $had" -- "$id" 2>&1 </dev/null)"; then
+      say "$p: $id dropped, a second story row of item $slug, which works $had"
+    else
+      say "$p: $id is a second story row of item $slug, which works $had, and was not dropped ($(tail -n 1 <<<"$out")): notes ptask $p --agent drop --why \"a second story row of item $slug\" -- $id"
+    fi
+    return 0
+  fi
   prof="$(jq -r --arg p "$p" 'first(.projects[]? | select(.project == $p) | .profile // empty) // empty' <<<"${BOARD:-}" 2>/dev/null)"
   if out="$(agent-queue link "$slug" "$p:$id" ${prof:+"profile=$prof"} 2>&1 </dev/null)"; then
     say "$p: $id is the row of item $slug"
