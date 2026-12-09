@@ -322,7 +322,8 @@ load 'common'
     '{"n": 2, "action": "dup", "line": 1}'
   run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
   assert_success
-  assert_output --partial 'scratch: held, its board has room for 0 new agent rows today (intake.daily_cap)'
+  # On a quiet day under the every-board gate `notes ingest cap` lists no board, so notes' own cap refusal holds it.
+  assert_output --partial 'scratch: held, its board took its last new agent row today while this pass ran (intake.daily_cap): - [ ] chore(ui): a nicer empty state #agent'
   assert_output --partial 'left 2, refused 0'
   assert_output --partial 'improvements 0, held 2'
   [ ! -e "$PROJ/scratch/improvements.md" ] || ! grep -q 'empty state' "$PROJ/scratch/improvements.md" || fail "the cap demoted the line"
@@ -352,7 +353,7 @@ load 'common'
   answer '{"n": 1, "action": "file", "rows": ["chore(ui): a nicer empty state #size/s #high #why/runtime-fault", "chore(ui): a nicer lobby list #size/s #high #why/runtime-fault"], "lane": "agent"}'
   run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
   assert_success
-  assert_output --partial 'scratch: held, its board has room for 1 new agent rows today (intake.daily_cap)'
+  assert_output --partial 'scratch: held, its board took its last new agent row today while this pass ran (intake.daily_cap): - [ ] chore(ui): a nicer empty state and lobby list'
   run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
   assert_success
   [ "$(wc -l <"$NOTES_FIXTURE/model.log")" = 1 ] || fail "a line held for 2 rows was asked again with room for 1"
@@ -498,7 +499,7 @@ load 'common'
 @test "negative control: a line's #of/ naming a closed or unknown row leaves the model's epic pick" {
   sheet '- [ ] fix(audio): the gun sound is off #of/sc-4 #agent #from/ab12cd34\n- [ ] fix(ui): the menu flickers #of/sc-404 #agent #from/ab12cd34\n' \
     '- [ ] epic(audio): the sound pass #size/l <!-- id:sc-9 -->\n- [x] fix(audio): an old sound bug <!-- id:sc-4 done:2026-11-01 -->\n'
-  answer '{"n": 1, "action": "file", "rows": ["fix(audio): the gun sound is off #high #size/s #of/sc-9"]}' \
+  answer '{"n": 1, "action": "file", "rows": ["fix(audio): the gun sound is off #high #why/runtime-fault #size/s #of/sc-9"]}' \
     '{"n": 2, "action": "file", "rows": ["fix(ui): the menu flickers #low #size/s"]}'
   run "$TRIAGE"
   assert_success
