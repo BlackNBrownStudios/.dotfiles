@@ -1,10 +1,11 @@
 //! What an `ask:<id>[=<option>[+<option>]]` hold waits on: the ask's own file under the asks root
-//! (`<root>/<project>/<id>.md`, `status:`, `answer:` and `options:` lines), read as the bash
-//! `ask_pending` read it. The decision is a pure function of the file's text and of `answer-names`
-//! (agent-ask's own reading of which option an answer names), so it is tested with neither.
+//! (`<root>/<project>/<id>.md`), its `status:`, `answer:` and `options:` read through agent-core's
+//! [`Ask`], the one reader of an ask file, so the queue reads an ask as agent-ask does. The decision
+//! is a pure function of the ask and of `answer-names` (agent-ask's own reading of which option an
+//! answer names), so it is tested with neither.
 
-use std::fs;
-use std::path::{Path, PathBuf};
+use agent_core::asks::{find, Ask};
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 /// Strip one trailing sentence mark, as `${s%[.,;:!]}` does.
@@ -19,38 +20,17 @@ pub fn is_id(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
-/// The first `<root>/*/<id>.md` a shell glob lists (dot dirs skipped, sorted), if any.
-pub fn find(root: &Path, id: &str) -> Option<PathBuf> {
+/// The ask `id` (no `=option`) under `root`, or None for no such ask or an id no ask has.
+pub fn read(root: &Path, id: &str) -> Option<Ask> {
     if !is_id(id) {
         return None;
     }
-    let mut dirs: Vec<String> = fs::read_dir(root)
-        .ok()?
-        .filter_map(|e| e.ok()?.file_name().into_string().ok())
-        .filter(|n| !n.starts_with('.'))
-        .collect();
-    dirs.sort();
-    dirs.into_iter()
-        .map(|d| root.join(d).join(format!("{id}.md")))
-        .find(|p| p.is_file())
+    Ask::read(&find(root, id)?)
 }
 
-/// The first line of `text` that starts with `prefix`, past it: `sed -n '/^k: /{s///p;q;}'`.
-fn line_after<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
-    text.lines().find_map(|l| l.strip_prefix(prefix))
-}
-
-/// The ask's answer vocabulary: the `options:` line split on `|`, one entry each; none when the
-/// ask has no such line or no file.
-pub fn options(text: &str) -> Vec<String> {
-    match line_after(text, "options:") {
-        Some(v) => v
-            .trim_start_matches(' ')
-            .split('|')
-            .map(String::from)
-            .collect(),
-        None => Vec::new(),
-    }
+/// The ask's answer vocabulary, one entry an option ([`Ask::options`]); none when it offers none.
+pub fn options(ask: &Ask) -> Vec<String> {
+    ask.options().into_iter().map(String::from).collect()
 }
 
 /// The options as `$(...)` hands them on: joined by newlines, trailing newlines gone, so an ask
@@ -61,14 +41,8 @@ pub fn options_text(opts: &[String]) -> String {
 
 /// An option's first word without a trailing sentence mark: the word an answer is matched on.
 pub fn option_word(opt: &str) -> &str {
-    let w = opt.split(' ').next().unwrap_or("");
+    let w = opt.trim_start_matches(' ').split(' ').next().unwrap_or("");
     bare(w)
-}
-
-/// The text of the ask `id` (no `=option`) under `root`, or None.
-pub fn read(root: &Path, id: &str) -> Option<String> {
-    let p = find(root, id)?;
-    Some(String::from_utf8_lossy(&fs::read(p).ok()?).into_owned())
 }
 
 /// agent-ask's answer-names could not be read.
@@ -110,10 +84,10 @@ pub fn pending(root: Option<&Path>, spec: &str, names: Names) -> String {
     let Some(root) = root.filter(|r| r.is_dir()) else {
         return "asks unreadable".into();
     };
-    let Some(text) = read(root, id) else {
+    let Some(ask) = read(root, id) else {
         return "no such ask".into();
     };
-    let st = line_after(&text, "status: ").unwrap_or("");
+    let st = ask.get("status");
     if st != "answered" {
         return if st.is_empty() { "unreadable" } else { st }.into();
     }
@@ -122,26 +96,22 @@ pub fn pending(root: Option<&Path>, spec: &str, names: Names) -> String {
     if want.is_empty() {
         return String::new();
     }
-    named_want(&text, id, want, names)
+    named_want(&ask, id, want, names)
 }
 
 /// Why an answered ask still holds an item that waits on option(s) `want`: empty when the answer
 /// picks one of them, by its first word, by the option agent-ask says it names, or as free text
 /// for a want the ask offers.
-fn named_want(text: &str, id: &str, want: &str, names: Names) -> String {
-    let ans = line_after(text, "answer: ").unwrap_or("");
-    let ans = bare(ans.split(' ').next().unwrap_or("")).to_string();
+fn named_want(ask: &Ask, id: &str, want: &str, names: Names) -> String {
+    let ans = bare(ask.get("answer").split(' ').next().unwrap_or("")).to_string();
     let said = || if ans.is_empty() { "nothing" } else { &ans };
     let want_l = want.to_lowercase();
     let wrapped = format!("+{want_l}+");
-    let opts = options(text);
+    let opts = options(ask);
     // A decision sheet's line or project gate is no option, so no answer picks it: answered, it
     // reads dead and fleet-dispatch settles it. Only on an ask whose options leave the word out.
     if want_l == "line" || want_l == "project" {
-        let words: Vec<String> = opts
-            .iter()
-            .map(|o| bare(&o.split(' ').next().unwrap_or("").to_lowercase()).to_string())
-            .collect();
+        let words: Vec<String> = opts.iter().map(|o| option_word(o).to_lowercase()).collect();
         if words.iter().any(|w| !w.is_empty()) && !words.contains(&want_l) {
             return format!("answered {}, not {want}", said());
         }
@@ -309,21 +279,33 @@ mod tests {
     }
 
     #[test]
-    fn options_split_on_the_bar_and_an_empty_line_is_no_option() {
-        assert_eq!(options("options:  a one|b\n"), ["a one", "b"]);
-        assert_eq!(options("none\n"), Vec::<String>::new());
-        assert_eq!(options_text(&options("options: \n")), "");
+    fn options_split_on_the_bar_as_agent_ask_reads_them_and_an_empty_line_is_no_option() {
+        let opts = |t: &str| options(&Ask::parse(t));
+        assert_eq!(opts("options: a one|b|\n"), ["a one", "b"]);
+        assert_eq!(opts("none\n"), Vec::<String>::new());
+        assert_eq!(options_text(&opts("options: \n")), "");
         assert_eq!(option_word("Go. now"), "Go");
-        assert_eq!(option_word("go:"), "go");
+        assert_eq!(option_word(" go: now"), "go");
     }
 
     #[test]
-    fn the_first_project_dir_wins_and_dot_dirs_are_skipped() {
+    fn a_spaced_option_still_matches_on_its_first_word() {
+        let s = root_with(
+            "ask-spaced",
+            &ask("answered", Some("hmm"), Some(" go now| stop")),
+        );
+        assert_eq!(why(&s, "X1=stop"), "");
+        assert_eq!(why(&s, "X1=line"), "answered hmm, not line");
+    }
+
+    #[test]
+    fn the_first_project_dir_wins_and_a_bad_id_reads_nothing() {
         let s = Scratch::new("ask-find");
-        write(&s.0.join("b/X1.md"), "b");
-        write(&s.0.join("a/X1.md"), "a");
-        write(&s.0.join(".hidden/X1.md"), "h");
-        assert_eq!(find(&s.0, "X1"), Some(s.0.join("a/X1.md")));
-        assert_eq!(find(&s.0, "../X1"), None);
+        write(&s.0.join("b/X1.md"), "status: answered\n");
+        write(&s.0.join("a/X1.md"), "status: pending\n");
+        write(&s.0.join(".hidden/X2.md"), "status: pending\n");
+        assert_eq!(why(&s, "X1"), "pending");
+        assert_eq!(why(&s, "X2"), "no such ask");
+        assert!(read(&s.0, "../X1").is_none());
     }
 }

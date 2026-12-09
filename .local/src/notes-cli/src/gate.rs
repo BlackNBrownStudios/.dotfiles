@@ -601,7 +601,7 @@ mod tests {
 
     #[test]
     fn an_evidenced_fault_a_requested_row_and_an_epic_pass_and_polish_is_refused() {
-        let t = Table::fixture();
+        let t = admission::fixture();
         let r = |row: &str| refusal_in(&t, &list(), "agent-runtime", row, None);
         for pass in [
             "- [ ] fix(dispatch): a reaped item restarts #high #why/runtime-fault",
@@ -718,7 +718,7 @@ mod tests {
     #[test]
     fn a_project_off_the_list_is_never_gated() {
         let row = "- [ ] chore(ui): tidy #low #why/upkeep";
-        assert!(refusal_in(&Table::fixture(), &list(), "agent-runtime", row, None).is_some());
+        assert!(refusal_in(&admission::fixture(), &list(), "agent-runtime", row, None).is_some());
         // refusal reads the configured list; with no config it is the default, agent-runtime only.
         assert_eq!(refusal("unity-core-playground", row, None).unwrap(), None);
     }
@@ -856,7 +856,7 @@ mod tests {
 
     #[test]
     fn a_machine_want_is_gated_and_capped_and_a_human_channel_passes() {
-        let t = Table::fixture();
+        let t = admission::fixture();
         let polish = "- [ ] chore(views): tidy the chip colours #low #why/upkeep";
         let r = |want: Option<&str>| refusal_in(&t, &list(), "agent-runtime", polish, want);
         assert!(r(None).is_some());
@@ -882,7 +882,7 @@ mod tests {
 
     #[test]
     fn a_row_that_is_off_removes_its_skip_and_the_rest_stay() {
-        let on = Table::fixture();
+        let on = admission::fixture();
         let row = "- [ ] fix(views): a chip is wrong #size/s";
         let epic = "- [ ] epic(views): every tab reads hub-core";
         let health = "- [ ] test(probe): add a regression test for the probe #normal #why/upkeep";

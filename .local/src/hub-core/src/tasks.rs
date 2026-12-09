@@ -599,10 +599,10 @@ impl crate::table::Row for Row {
                 .map_or(Val::None, |d| Val::Text(d.to_string())),
             // Ascending sorts low first: the reverse of the priority rank, most urgent first. An
             // epic with no open row (`empty`) ranks as `low`, as the notes feed ranks it.
-            "priority" => crate::priority::rank(&self.priority)
-                .or((self.priority == "empty").then_some(crate::priority::words().len() - 1))
+            "priority" => agent_core::priority::rank(&self.priority)
+                .or((self.priority == "empty").then_some(agent_core::priority::words().len() - 1))
                 .map_or(Val::None, |i| {
-                    Val::Num((crate::priority::words().len() - 1 - i) as f64)
+                    Val::Num((agent_core::priority::words().len() - 1 - i) as f64)
                 }),
             // A sized row ranks by the weight the feed gives its size (notes-cli reads the tag),
             // so this keeps no size scale of its own; a row with no size ranks as none.
@@ -1026,7 +1026,7 @@ impl Verb {
 /// for the tag the row had. None when `level` is not a priority word.
 pub fn set_priority(raw: &str, level: &str) -> Option<Verb> {
     let level = level.trim().trim_start_matches('#');
-    crate::priority::is_word(level).then(|| Verb::Tag {
+    agent_core::priority::is_word(level).then(|| Verb::Tag {
         raw: raw.into(),
         add: vec![level.into()],
         remove: vec![],
@@ -1082,7 +1082,8 @@ pub(crate) fn is_version(s: &str) -> bool {
 fn with_priority(text: &str, priority: &str) -> String {
     let text = text.trim();
     let tag = format!("#{priority}");
-    if priority == crate::priority::row_default() || text.split_whitespace().any(|w| w == tag) {
+    if priority == agent_core::priority::row_default() || text.split_whitespace().any(|w| w == tag)
+    {
         text.to_string()
     } else {
         format!("{text} {tag}")
@@ -1207,7 +1208,7 @@ pub fn argv(w: &Write) -> Result<Vec<String>, String> {
             if !one_line(text) {
                 return Err("type the task, on one line".into());
             }
-            if !crate::priority::is_word(priority.as_str()) {
+            if !agent_core::priority::is_word(priority.as_str()) {
                 return Err("priority is urgent, high, normal or low".into());
             }
             a.push("add".into());
