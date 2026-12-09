@@ -12,7 +12,7 @@ core_row() {
   local t="- [ ] $3 <!-- id:$2 -->" ty par
   row "$1" agent "$2" "$t"
   ty=$(sed -nE 's/^- \[.\] ([a-z]+)\(.*/\1/p' <<<"$t")
-  par=$(grep -oE '#of/[A-Za-z0-9_.-]+' <<<"${t%%<!--*}" | head -1 | sed 's|#of/||')
+  [[ "${t%%<!--*}" =~ '#of/'([A-Za-z0-9_.-]+) ]] && par=${BASH_REMATCH[1]} || par=''
   jq -cn --arg p "$1" --arg i "$2" --arg t "$t" --arg ty "$ty" --arg par "$par" \
     --argjson tags "$(grep -oE '(^|[[:space:]])#[A-Za-z0-9_./-]+' <<<"${t%%<!--*}" | sed -E 's/^[[:space:]]*#//' | jq -Rsc 'split("\n") | map(select(. != ""))')" \
     '{profile: "bnb", project: $p, lane: "agent", id: $i, state: "open", tags: $tags, details: [], raw: $t, text: $t, rank: null,
