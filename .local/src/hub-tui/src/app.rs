@@ -431,14 +431,6 @@ pub type PassCard = Result<hub_core::shepherd::Card, String>;
 /// One shepherd read: the ledger and the pass card.
 pub type ShepherdRead = (boards::Due, Option<PassCard>);
 
-/// The ledger is a file; the pass card is `fleet-shepherd stats`, run only when `stats` is given
-/// (None keeps the last card). Blocking, so a caller on the draw thread (`--once` aside) reads it
-/// in a thread.
-fn shepherd_read(dir: &Path, stats: Option<&dyn Runner>) -> ShepherdRead {
-    let pass = stats.map(|r| hub_core::shepherd::read(r).map(|v| hub_core::shepherd::Card::of(&v)));
-    (boards::due(dir), pass)
-}
-
 pub enum Msg {
     Input(Event),
     Tick,
@@ -605,8 +597,8 @@ pub struct Polls {
     pub trader: Polled<Vec<hub_core::money::Source>>,
 }
 
-/// A tab's read when no file feeds it: the last result, the read in flight and when it finished,
-/// for the tick's refresh (`Polled::due`).
+/// A read no file feeds (a tab's, Shepherd's pass card): the last result, the read in flight and
+/// when it finished, for the tick's refresh (`Polled::due`).
 pub struct Polled<T> {
     pub data: Option<T>,
     read: Read,
@@ -713,10 +705,8 @@ pub struct App {
     /// Shepherd's read of `fleet-shepherd`'s ledger; None until the first.
     pub shepherd: Option<boards::Due>,
     /// The pass card beside it: `fleet-shepherd stats` worded by `hub_core::shepherd::Card`, or why
-    /// there is none. None until the first read.
-    pub shepherd_pass: Option<PassCard>,
-    /// When the pass card's stats were last asked for: the next run waits `SHEPHERD_STATS_REFRESH`.
-    shepherd_pass_at: Option<std::time::Instant>,
+    /// there is none, and the read of both (`shepherd.rs`). No data until the first read.
+    pub shepherd_pass: Polled<PassCard>,
     /// The runner whose page is open (Enter on a Runners row, or `hub tab 'fleet <runner>'`);
     /// None is the Runners table.
     pub fleet_page: Option<String>,
@@ -842,7 +832,6 @@ pub struct App {
     work_read: Read,
     fleet_read: Read,
     fleet_runner_read: Read,
-    shepherd_read: Read,
     infra_page_read: Read,
     pipeline_read: Read,
     focus_read: Read,
@@ -876,6 +865,7 @@ mod handle;
 mod keys;
 
 mod draw;
+mod shepherd;
 mod trader;
 
 /// The inner tab shown on the tabs whose Left and Right only step it (`App::inner_key`).
@@ -947,8 +937,7 @@ impl App {
             fleet_follow: false,
             sessions_inner: hub_core::layout::inner_tab(sessions_tab(), None).map_or("", |i| i.id),
             shepherd: None,
-            shepherd_pass: None,
-            shepherd_pass_at: None,
+            shepherd_pass: Polled::default(),
             fleet_page: None,
             fleet_runner: None,
             infra_page: None,
@@ -1020,7 +1009,6 @@ impl App {
             work_read: Read::default(),
             fleet_read: Read::default(),
             fleet_runner_read: Read::default(),
-            shepherd_read: Read::default(),
             infra_page_read: Read::default(),
             pipeline_read: Read::default(),
             focus_read: Read::default(),

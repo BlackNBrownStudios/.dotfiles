@@ -1240,12 +1240,13 @@ fn the_shepherd_stats_run_at_most_once_per_refresh_while_its_ledger_reads_each_t
         "two refreshes inside the window run the stats once"
     );
     assert!(
-        matches!(a.shepherd_pass, Some(Ok(_))),
+        matches!(a.shepherd_pass.data, Some(Ok(_))),
         "the second refresh keeps the first card"
     );
     // Positive control: once the window has passed, the next refresh runs them again.
-    a.shepherd_pass_at = a
-        .shepherd_pass_at
+    a.shepherd_pass.at = a
+        .shepherd_pass
+        .at
         .and_then(|t| t.checked_sub(SHEPHERD_STATS_REFRESH));
     refresh(&mut a);
     assert_eq!(stats(&fake), 2);
