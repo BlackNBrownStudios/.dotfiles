@@ -142,8 +142,8 @@ contract_board() {
   started_item other lab:other-1 run jump
   run cmd_row_state --dry-run
   assert_success
-  assert_line '  gh-2 (game): waits, owner the queue item on its area: an active queue item holds area game/jump, and fill starts one row an area'
-  assert_line '  gh-3 (game): waits, owner the queue item on its area: an active queue item holds area game/jump, and fill starts one row an area'
+  assert_line '  gh-2 (game): waits, owner the queue item on its area: a queue item at work holds area game/jump, and fill starts one row an area'
+  assert_line '  gh-3 (game): waits, owner the queue item on its area: a queue item at work holds area game/jump, and fill starts one row an area'
   # NEGATIVE CONTROL: the same fixture, a row in an area no item holds, is ready.
   assert_line '  gh-1 (game): ready, owner dispatch'
   assert_line --index -1 'board_unowned_rows=0'

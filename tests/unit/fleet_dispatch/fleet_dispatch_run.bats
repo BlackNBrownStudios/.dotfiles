@@ -2,8 +2,8 @@
 # fleet-dispatch, a `run` pass: the queue, the board top-up, the pace target and the model-lane and source routing of a start.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them;
 # the fixtures and setup they share are in common.bash beside it.
-# One of two files, split so CI shards can spread them (the other is fleet_dispatch_run_part2.bats): as one file it was
-# a shard by itself (ar-5740). The setup and fixtures both use are in run.bash beside it.
+# One of three files (fleet_dispatch_run.bats, _part2 and _part3), split so CI shards can spread them: as one file it was
+# a shard by itself (ar-5740). The setup and fixtures all use are in run.bash beside it.
 
 load 'run'
 
@@ -346,6 +346,32 @@ load 'run'
   assert_output --partial 'started queue item fix-app'
   refute_output --partial 'could not start'
   assert_equal "$(outcome)" WORKED
+}
+
+# ar-8533: an item back in the queue while a Claude conversation of its own still runs is not picked (runnable), and
+# one that goes live between the pick and the launch is refused there, no failed launch: the pass goes on to the next.
+@test "a pass leaves out an item still live in a Claude conversation of its own and starts the next; one live after the pick is no failed launch (ar-8533)" {
+  two_items
+  agent-queue bump fix-game urgent >/dev/null
+  export DISPATCH_PER_PASS=2
+  agent-queue claim fix-game --sid conv-idle >/dev/null
+  mkdir -p "$HOME/.claude/sessions"
+  printf '{"pid":%s,"sessionId":"conv-idle"}' "$$" > "$HOME/.claude/sessions/$$.json"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  refute_output --partial 'fix-game'
+  assert_output --partial 'started queue item fix-app'
+  assert_equal "$(outcome)" WORKED
+  [ -n "$(qitem queued fix-game)" ] || fail "the live item left the queue"
+  # Live only after the pick: the model-lane stub runs just before the launch, and writes the conversation's record then.
+  rm "$HOME/.claude/sessions/$$.json"
+  agent-queue add --project app --slug fix-app-2 --priority low "fix the app again" >/dev/null
+  stub model-lane '[ "$1" = trainee ] || printf "{\"pid\":%s,\"sessionId\":\"conv-idle\"}" "'"$$"'" > "$HOME/.claude/sessions/'"$$"'.json"; echo "{}"'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'start: fix-game is still live in Claude conversation conv-idle'
+  refute_output --partial 'could not start'
+  [ -n "$(qitem queued fix-game)" ] || fail "the item refused at its launch left the queue"
 }
 
 # 2026-11-29 (ar-4554): from 00:46 to 03:28 every pass ended on one red item tmux would not take ("command

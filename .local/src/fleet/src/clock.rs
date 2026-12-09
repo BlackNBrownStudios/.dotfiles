@@ -124,8 +124,9 @@ pub fn local_epoch(stamp: &str) -> Option<i64> {
     (t != -1).then_some(t)
 }
 
-/// Days from 1970-01-01 to the civil date (Howard Hinnant's days_from_civil).
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+/// Days from 1970-01-01 to the civil date (Howard Hinnant's days_from_civil); a day past its month's
+/// end carries into the next, as timegm does.
+pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let era = y.div_euclid(400);
     let yoe = y - era * 400;
@@ -263,6 +264,39 @@ pub fn from_utc_iso(s: &str) -> Result<i64, String> {
     }
 }
 
+/// `strflocaltime("%Gw%V")` for `t`: the ISO 8601 week-based year and week, `2026w49`.
+pub fn local_iso_week(t: i64) -> String {
+    let tm = broken_down(t, true);
+    let year = i64::from(tm.year) + 1900;
+    // weeks in an ISO year: 53 when it starts on a Thursday, or a Wednesday in a leap year
+    let p = |y: i64| (y + y.div_euclid(4) - y.div_euclid(100) + y.div_euclid(400)).rem_euclid(7);
+    let weeks = |y: i64| if p(y) == 4 || p(y - 1) == 3 { 53 } else { 52 };
+    let wday = if tm.wday == 0 { 7 } else { i64::from(tm.wday) };
+    let week = (i64::from(tm.yday) + 1 - wday + 10) / 7;
+    let (y, w) = if week < 1 {
+        (year - 1, weeks(year - 1))
+    } else if week > weeks(year) {
+        (year + 1, 1)
+    } else {
+        (year, week)
+    };
+    format!("{y}w{w:02}")
+}
+
+/// jq's `ep` on a string (fleet-bench's JQ_LIB, a queue or gh time): the first `.digits` cut, then
+/// `fromdateiso8601`. `None` where that fails, and for the two seconds before the epoch.
+pub fn jq_epoch(s: &str) -> Option<i64> {
+    let mut b = s.as_bytes().to_vec();
+    let dot = (0..b.len()).find(|&i| b[i] == b'.' && b.get(i + 1).is_some_and(u8::is_ascii_digit));
+    if let Some(i) = dot {
+        let end = (i + 1..b.len())
+            .find(|&j| !b[j].is_ascii_digit())
+            .unwrap_or(b.len());
+        b.drain(i..end);
+    }
+    from_utc_iso(&String::from_utf8_lossy(&b)).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -296,6 +330,20 @@ mod tests {
     }
 
     #[test]
+    fn iso_week_matches_date() {
+        // noon UTC, so any zone within 11 hours keeps the day: 2021-01-03 is week 53 of 2020,
+        // 2024-12-30 week 1 of 2025, 2026-12-08 week 50
+        for (t, want) in [
+            (1_609_675_200, "2020w53"),
+            (1_735_560_000, "2025w01"),
+            (1_796_731_200, "2026w50"),
+            (1_704_110_400, "2024w01"),
+        ] {
+            assert_eq!(local_iso_week(t), want, "t={t}");
+        }
+    }
+
+    #[test]
     fn local_day_is_a_date() {
         let d = local_day(now());
         assert_eq!(d.len(), 10, "{d}");
@@ -322,6 +370,28 @@ mod tests {
             ["Fri ", "Sat ", "Sun "].contains(&&local_hm(t)[..4]),
             "2024-12-07 is a Saturday in UTC, a day either side in any zone"
         );
+    }
+
+    #[test]
+    fn local_hm_names_the_weekday_and_the_minute() {
+        // seven noons in a row name the seven weekdays in order, in any zone
+        let days: Vec<String> = (0..7)
+            .map(|d| local_hm(1_796_731_200 + d * 86_400))
+            .collect();
+        let names: Vec<&str> = days.iter().map(|s| &s[..3]).collect();
+        let at = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+            .iter()
+            .position(|d| *d == names[0])
+            .unwrap();
+        for (k, n) in names.iter().enumerate() {
+            assert_eq!(
+                *n,
+                ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][(at + k) % 7]
+            );
+        }
+        assert!(days
+            .iter()
+            .all(|s| s.len() == 9 && &s[3..4] == " " && &s[6..7] == ":"));
     }
 
     #[test]
@@ -353,5 +423,31 @@ mod tests {
         assert_eq!(from_utc_iso("1960-01-01T00:00:00Z"), Ok(-315_619_200));
         assert!(from_utc_iso("1969-12-31T23:59:59Z").is_err());
         assert!(from_utc_iso("1969-12-31T23:59:58Z").is_err());
+    }
+
+    #[test]
+    fn jq_epoch_reads_what_jq_ep_reads() {
+        for (s, want) in [
+            ("1970-01-01T00:00:00Z", Some(0)),
+            ("2026-12-08T14:52:07Z", Some(1_796_741_527)),
+            ("2026-12-08T14:52:07.123Z", Some(1_796_741_527)),
+            ("2026-1-8T1:2:3Z", Some(1_767_834_123)),
+            (" 2026-12-08T14:52:07Z x", Some(1_796_741_527)),
+            ("2026-02-31T00:00:00Z", Some(1_772_496_000)),
+            ("2026-04-4T00:00:00Z", Some(1_775_260_800)),
+            ("2026-04-40T00:00:00Z", None),
+            ("1969-12-31T23:59:59Z", None),
+            ("1969-12-31T23:59:58Z", None),
+            ("+2026-12-08T14:52:07Z", None),
+            ("20260-12-08T14:52:07Z", None),
+            ("2026-12-08T14:52:07z", None),
+            ("2026-12-08T14:52:07+00:00", None),
+            ("2026-12-08T14:52:07 Z", None),
+            ("2026-12-08T14:52:07Zx", None),
+            ("2026-12-08T14:52:07.5.5Z", None),
+            ("", None),
+        ] {
+            assert_eq!(jq_epoch(s), want, "{s:?}");
+        }
     }
 }

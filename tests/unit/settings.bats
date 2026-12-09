@@ -394,6 +394,19 @@ pace.SESSION_RATE|0.09|$SETTINGS_NOW||hand"
   # each end is in the history, as an end of a registry key is
   run --separate-stderr "$ST" history --json
   assert_equal "$(jq -c '[.[] | select(.key == "queue.gone") | [.op, .from, .by]]' <<<"$output")" "[[\"end\",null,\"hand\"],[\"end\",$((SETTINGS_NOW - H)),\"hand\"]]"
+  # and history reads the dropped key by name, as end and stale do (ar-8582)
+  run --separate-stderr "$ST" history queue.gone --json
+  assert_success
+  assert_equal "$(jq -c '[.[] | [.key, .op]]' <<<"$output")" '[["queue.gone","end"],["queue.gone","end"]]'
+  run "$ST" history queue.gone
+  assert_success
+  assert_line --index 0 --regexp ' end, by hand$'
+  assert_line --index 1 --regexp ' end of the window from .*, by hand$'
+  [ "${#lines[@]}" = 2 ]
+  # a key neither the registry nor the history knows is still refused
+  run "$ST" history queue.never
+  assert_failure 1
+  assert_output --partial "'queue.never' is not a setting"
   # with no row of it left, it is refused as any key the registry lacks
   run "$ST" end queue.gone
   assert_failure 1
