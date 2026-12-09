@@ -150,8 +150,8 @@ pr_post_status() {
 pr_open_naming() {
   local gh_hits fj_hits out o owner=${2:-${pr_ref%%/*}} gh_owners=() fj_owners=("${2:-${pr_ref%%/*}}")
   if [ -z "${2:-}" ]; then
-    gh_owners=("$owner" "$(pr_pair_owner "$PUB")")
-    fj_owners+=("$(pr_pair_owner "${OVERLAY_PRIVATE:-$PRIV}")")
+    gh_owners=("$owner" "$(pr_pair_owner "$PUB" gh)")
+    fj_owners+=("$(pr_pair_owner "${OVERLAY_PRIVATE:-$PRIV}" fj)")
   fi
   gh_hits='[]'
   for o in $(printf '%s\n' "${gh_owners[@]}" | awk 'NF && !seen[tolower($0)]++'); do
@@ -164,13 +164,13 @@ pr_open_naming() {
     out=$(fj_open_prs "$o") || { printf '%s' "$out"; return 1; }
     fj_hits=$(jq -cs 'add // []' <<<"$fj_hits$out" 2>&1) || { printf '%s' "$fj_hits"; return 1; }
   done
-  jq -s '((.[0] | map(. + {forge: "gh"})) + (.[1] | map(. + {forge: "fj"}))) | unique_by([.forge, (.repository.nameWithOwner | ascii_downcase), .number])' <<<"$gh_hits$fj_hits" 2>&1
+  jq -s '((.[0] | map(. + {forge: "gh"})) + (.[1] | map(. + {forge: "fj"}))) | reduce .[] as $p ([]; if any(.[]; .forge == $p.forge and .number == $p.number and (.repository.nameWithOwner | ascii_downcase) == ($p.repository.nameWithOwner | ascii_downcase)) then . else . + [$p] end)' <<<"$gh_hits$fj_hits" 2>&1
 }
 
-# pr_pair_owner DIR: the owner of DIR's origin when this PR is in a dotfiles repo (.dotfiles or .dotfiles-private,
+# pr_pair_owner DIR FORGE: the owner of DIR's origin when this PR is in a dotfiles repo (.dotfiles or .dotfiles-private,
 # whichever org or user holds it today), the half the PR's own owner does not name; nothing for any other repo.
 pr_pair_owner() {
-  case "${pr_ref%#*}" in */.dotfiles | */.dotfiles-private) origin_owner "$1" ;; esac
+  case "${pr_ref%#*}" in */.dotfiles | */.dotfiles-private) checkout_origin_owner "$1" "$2" ;; esac
 }
 
 # gh_open_prs OWNER SEARCH-ARGS...: GitHub's search of OWNER's open PRs. On a Forgejo landing, an owner that

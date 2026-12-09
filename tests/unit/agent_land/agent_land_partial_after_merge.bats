@@ -545,6 +545,22 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   assert_failure
 }
 
+@test "the pair search lists a PR found under both owners once, and skips a checkout whose origin is the other forge's mirror (ar-8414)" {
+  forgejo
+  echo git@github.com:mirror/.dotfiles-private.git >"$NOTES_FIXTURE/origin.of.priv"
+  echo git@github.com:org/.dotfiles.git >"$NOTES_FIXTURE/origin.of.pub"
+  export DOTFILES="$BATS_TEST_TMPDIR/pub" DOTFILES_PRIVATE="$BATS_TEST_TMPDIR/priv"
+  echo https://github.com/org/.dotfiles/pull/42 >"$NOTES_FIXTURE/url"
+  echo git@github.com:org/.dotfiles.git >"$NOTES_FIXTURE/origin.url"
+  printf '%s' '[{"number":5300,"repository":{"nameWithOwner":"ORG/.dotfiles"},"body":"Item: ship"},{"number":5300,"repository":{"nameWithOwner":"org/.dotfiles"},"body":"Item: ship"}]' >"$NOTES_FIXTURE/search.json"
+  run "$LAND" 42 --item ship
+  assert_failure 2
+  assert_output --partial 'ORG/.dotfiles#5300 is open and names ship'
+  refute_output --partial '#5300 org/.dotfiles#5300'
+  run grep -c 'owner=mirror' "$LOG"
+  assert_output 0
+}
+
 @test "a full page of open Forgejo PRs with long bodies is read past ARG_MAX, and the PR naming the item still refuses" {
   # NEGATIVE CONTROL: before ar-7690 each page was joined by passing every body so far back to jq as
   # --argjson; 50 bodies of 3 KB passed the 128 KB argument limit, so landing .dotfiles-private#209

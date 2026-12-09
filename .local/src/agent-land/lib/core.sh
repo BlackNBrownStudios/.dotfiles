@@ -33,8 +33,16 @@ fail() {
 
 lastline() { printf '%s' "$1" | tail -n 1; }
 
-# origin_owner DIR: the owner in DIR's origin URL, or nothing (never a failure under pipefail).
-origin_owner() { git -C "$1" config --get remote.origin.url 2>/dev/null | sed -nE 's#^.*[/:]([^/:]+)/[^/]+$#\1#p' || true; }
+# checkout_origin_owner DIR [gh|fj]: the owner in DIR's origin URL, or nothing (never a failure under pipefail). With gh
+# or fj, only an origin on that forge counts (github.com is GitHub, any other host Forgejo): a checkout cloned from the
+# other forge's mirror names an owner the forge asked has no PRs under.
+checkout_origin_owner() {
+  local url on_gh=0
+  url=$(git -C "$1" config --get remote.origin.url 2>/dev/null) || return 0
+  [[ "$url" != *github.com* ]] || on_gh=1
+  case "${2:-}" in gh) [ "$on_gh" -eq 1 ] || return 0 ;; fj) [ "$on_gh" -eq 0 ] || return 0 ;; esac
+  sed -nE 's#^.*[/:]([^/:]+)/[^/]+$#\1#p' <<<"$url"
+}
 
 aq_retry() {
   local n=1 rc err

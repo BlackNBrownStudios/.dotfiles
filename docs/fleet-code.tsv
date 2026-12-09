@@ -236,7 +236,7 @@ agent-land	die	.local/src/agent-land/lib/core.sh
 agent-land	land_failed	.local/src/agent-land/lib/core.sh
 agent-land	fail	.local/src/agent-land/lib/core.sh
 agent-land	lastline	.local/src/agent-land/lib/core.sh
-agent-land	origin_owner	.local/src/agent-land/lib/core.sh
+agent-land	checkout_origin_owner	.local/src/agent-land/lib/core.sh
 agent-land	aq_retry	.local/src/agent-land/lib/core.sh
 agent-land	land_item_json	.local/src/agent-land/lib/core.sh
 agent-land	net_error	.local/src/agent-land/lib/core.sh
