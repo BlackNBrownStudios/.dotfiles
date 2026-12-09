@@ -306,10 +306,10 @@ add_plan_scan() {
     else unpicked[$s]="$ph"; fi
     before="$s"
   done <<<"$rows"
+  [ -z "$after" ] || (add_gates "${fresh[0]:-$prefix}" "$after" "") || exit 1
   # gate: none
   [ ${#fresh[@]} -gt 0 ] || die "the phases of $planf${picked:+ named by --phase} are already queued or filed:$( [ ${#holder[@]} = 0 ] || printf ' %s' "$(printf '%s\n' "${holder[@]}" | sort -u | paste -sd' ')")${rowof[*]:+$([ ${#holder[@]} = 0 ] || echo ,) rows $(printf '%s\n' "${rowof[@]}" | sort -V | paste -sd' ')} (nothing was added)"
   for s in "${fresh[@]}"; do [ -z "$(find_item "$s")" ] || die "already in the queue: $s (nothing was added)"; done
-  [ -z "$after" ] || (add_gates "$prefix" "$after" "") || exit 1
 }
 
 # plan_claimless_holder <slug> <phases>: the live item <slug> of add_plan's plan holds the one phase <phases> its slug

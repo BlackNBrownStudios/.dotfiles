@@ -187,7 +187,7 @@ board_gates() {
 }
 
 # check_after <slugs> [<own slug>] -- die on an `after:` slug no item has, or one naming the item
-# itself, since neither ever releases: add, add --plan and `set after=` check.
+# itself, since neither ever releases: add (add_gates, which add --plan calls too) and `set after=` check.
 # gate: aq-check-after
 check_after() { gate_store check-after "$1" "${2-}"; }
 
