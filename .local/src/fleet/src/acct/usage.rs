@@ -40,7 +40,7 @@ pub struct Inputs {
     /// Slack and reserve the room verdict judges by, scaled by the machine-mode level.
     pub slack: f64,
     pub room_reserve: f64,
-    /// The window a reading without its own length has, seconds (pace.conf's week).
+    /// The window a reading without its own length has, seconds (the week the caller passes).
     pub week: i64,
     /// BURN_OVER_PCT, the allowance past what the week sustains before an account is committed.
     pub over: f64,
@@ -145,8 +145,7 @@ fn offset_in(rest: &str) -> i64 {
 }
 
 fn pts(n: f64) -> String {
-    let c = n.ceil();
-    format!("{} point{}", json::num(c), if c == 1.0 { "" } else { "s" })
+    agent_core::fmt::counted(n.ceil().max(0.0) as usize, "point")
 }
 
 /// A value `jq`'s `//` keeps (neither null nor false nor empty here), else null.
