@@ -502,9 +502,9 @@ human_floor_start() {
   urgent=$(human_urgent "$1")
   [ -n "$urgent" ] && [ -z "$(HUMAN_PASS=1 gate)" ] || return "$FLOOR_SHUT"
   say "$3; the human's urgent items and asks start past the weekly pace"
-  HUMAN_PASS=1 FLOOR_GATE=$3
+  HUMAN_PASS=1
   start_items "$urgent" "$2"; rc=$?
-  HUMAN_PASS=0 FLOOR_GATE=''
+  HUMAN_PASS=0
   return "$rc"
 }
 
@@ -612,8 +612,8 @@ short_floor_start() {
   short=$(jq -c 'select(.short == true)' <<<"$1" 2>/dev/null)
   [ -n "$short" ] && [ -z "$(SHORT_PASS=1 gate)" ] || return "$FLOOR_SHUT"
   say "$3; the items of a class under its classes.json min_live start past the weekly pace"
-  SHORT_PASS=1 FLOOR_GATE=$3; start_items "$short" "$2"; rc=$?
-  SHORT_PASS=0 FLOOR_GATE=''
+  SHORT_PASS=1; start_items "$short" "$2"; rc=$?
+  SHORT_PASS=0
   return "$rc"
 }
 

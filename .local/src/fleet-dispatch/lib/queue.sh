@@ -147,8 +147,7 @@ start_units() {
 # at once, and until the round launches it counts as a start where every later pick of the round looks: a
 # fresh start to the load gate (START_PENDING, pending_load) and live on its account or source in claude-acct's
 # room (CLAUDE_ACCT_PENDING), so a round starts no more on an account or a source's max_live than one start
-# after another did. Sets the
-# caller's gated or usage when the gate or the account read ends the round; rc 1 when a pick ended the pass
+# after another did. Sets the caller's gated or usage when the gate or the account read ends the round; rc 1 when a pick ended the pass
 # (pick_stop said or settled why).
 start_round_pick() {
   local START_PENDING=0 rc i
@@ -375,10 +374,8 @@ units_why() {
 # own UNITS_FREE does not lift; only an item no worker may run starts past it) and, when there are fleet workers to go to, this machine's own
 # pace open (machine_why). The worker's place is in PLACE_HOST. A canary item goes to a worker whose fleet_first
 # names its class ahead of any other worker (place_host first).
-# PICK_FULL is 1 when units alone held them all. On a floor pass the items are only the
-# floor's, so PICK_WHY says so and names the gate (FLOOR_GATE) the rest of the queue waits on: on
-# 2026-11-07 "starved pool:unity ... every queue item waits" stood for 2 unity items of an idle
-# project while the other 40 waited on account pace, which the message never named.
+# PICK_FULL is 1 when units alone held them all. On the trainee floor the items are only the floor's, so
+# PICK_WHY says the floor's item waits, not every queue item.
 pick_item() {
   local items="$1" it why need free units_max host mwhy='' mread=0 uwait=0 held=() waits="every queue item waits" reserved='' kept=''
   local shold=0 sfirst='' shost='' swhy='' cwhy mhit=0 uheld='' uneed=0 chit=0 cread=0 cwords='' sfull slhit=0 cause kind causes=''
