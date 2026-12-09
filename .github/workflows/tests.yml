@@ -195,6 +195,7 @@ jobs:
       notes: ${{ steps.jobs.outputs.notes }}
       fail-before: ${{ steps.jobs.outputs.fail-before }}
       fail-before-notes: ${{ steps.jobs.outputs.fail-before-notes }}
+      fail-before-base: ${{ steps.jobs.outputs.fail-before-base }}
       ui: ${{ steps.jobs.outputs.ui }}
       idle: ${{ steps.jobs.outputs.idle }}
     steps:
@@ -314,15 +315,19 @@ jobs:
       # file, as notes does: it ran on every pull request, p90 356 s of a pool pod (plan ar-7120 P5),
       # and the schedule runs it (no base). fail-before needs a pull request titled fix whose
       # diff adds or changes a tests/unit or tests/integ file. The title comes from the API, so a
-      # whole rerun after a retitle sees it; a --failed rerun reuses these outputs.
+      # whole rerun after a retitle sees it; a --failed rerun reuses these outputs. A fix whose diff
+      # touches FRONT_INPUTS gets the base's own fleet fronts built (fail-before-base, ar-8489).
       - name: Pick the rust crates, the notes files and the fix tests
         id: jobs
         env:
           GH_TOKEN: ${{ github.token }}
           PR_API: ${{ github.event.pull_request.url }}
           EVENT_TITLE: ${{ github.event.pull_request.title }}
+          # What the fleet fronts are built from: queue-bin's cache key list, which ci_gate.bats holds
+          # it to, and the files the crates include_str! from outside them.
+          FRONT_INPUTS: .local/src/agent-core .local/src/project-map .local/src/fleet .local/src/agent-queue .local/src/claude-acct .local/src/agent-ask .local/src/fleet-bench .config/agent-stores/stores.json .config/priority/priorities.json .config/agent-panel/edit-tools.conf .config/agent-panel/typed-prefixes.conf .config/agent-panel/harness-prefixes.conf .config/agent-panel/time-use.conf
         run: |
-          base= fix= fixnotes= idle=()
+          base= fix= fixnotes= fixbase= idle=()
           [ "$GITHUB_EVENT_NAME" != pull_request ] || base=HEAD^1
           crates=$(tests/pick.sh rust $base 2>"$RUNNER_TEMP/why") || { cat "$RUNNER_TEMP/why"; exit 1; }
           tee -a "$GITHUB_STEP_SUMMARY" <"$RUNNER_TEMP/why"
@@ -352,6 +357,11 @@ jobs:
                 # shellcheck disable=SC2086
                 if grep -qsE '^ *\[ -n "\$\{NOTES_BIN:-\}" \] \|\| skip "NOTES_BIN' $files; then fixnotes=true; break; fi
               done
+              # git diff exits 1 on a difference; anything above is an error, not a difference.
+              rc=0
+              # shellcheck disable=SC2086
+              [ -z "$fix" ] || git diff --quiet HEAD^1 HEAD -- $FRONT_INPUTS || rc=$?
+              case $rc in 0) ;; 1) fixbase=true ;; *) echo "fail-before: git diff of the fronts' inputs failed ($rc)" >&2; exit 1 ;; esac
             else
               echo "fail-before: not a fix pull request, nothing to check: $title" | tee -a "$GITHUB_STEP_SUMMARY"
             fi
@@ -363,6 +373,7 @@ jobs:
             echo "ui=$([ -z "$ui" ] || echo true)"
             echo "fail-before=$([ -z "$fix" ] || echo true)"
             echo "fail-before-notes=$([ -z "$fixnotes" ] || echo true)"
+            echo "fail-before-base=$([ -z "$fixbase" ] || echo true)"
             echo "idle=$(jq -cn '$ARGS.positional' --args "${idle[@]}")"; } >>"$GITHUB_OUTPUT"
 
   # One pod per run holds the registry's copy of the image current, so the jobs behind it only pull.
@@ -923,10 +934,6 @@ jobs:
   # job as an artifact (.github/actions/queue-bin). It runs beside weights, both after image, so a bats
   # job waits on it only when weights is done first. Only a run that is not a pull request saves, as
   # notes does.
-  # On a pull request it also hands fail-before the merge base's own fronts, the fleet-bin-base
-  # artifact (ar-8489): built from the base's tree when the diff touches FRONT_INPUTS, else this
-  # build, whose inputs are the base's. Without it a fix to the crate ran its base on its own port.
-  # The base's build runs after this one's upload, so only fail-before waits on it.
   queue-bin:
     name: fleet front binaries
     needs: image
@@ -941,20 +948,8 @@ jobs:
     env:
       TEST_IMAGE_KIND: rust   # cargo, nothing else
       CARGO_INCREMENTAL: 0
-      # What the fronts are built from: the cache key's list below, which ci_gate.bats holds it to.
-      FRONT_INPUTS: .local/src/agent-core .local/src/project-map .local/src/fleet .local/src/agent-queue .local/src/claude-acct .local/src/agent-ask .local/src/fleet-bench .config/agent-stores/stores.json
     steps:
       - uses: actions/checkout@v4
-        with:
-          # The merge commit and its first parent, the base tip fail-before runs against.
-          fetch-depth: 2
-      - name: The merge base's tree
-        id: base
-        if: github.event_name == 'pull_request'
-        run: |
-          mkdir base && git archive HEAD^1 | tar -x -C base
-          # shellcheck disable=SC2086
-          if git diff --quiet HEAD^1 HEAD -- $FRONT_INPUTS; then echo build=false; else echo build=true; fi >>"$GITHUB_OUTPUT"
       - name: Restore the front binaries
         id: bin
         uses: actions/cache/restore@v4
@@ -964,7 +959,7 @@ jobs:
             .local/src/fleet/target/release/claude-acct
             .local/src/fleet/target/release/agent-ask
             .local/src/fleet/target/release/fleet-bench
-          key: queue-bin-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/Dockerfile') }}-${{ hashFiles('.local/src/agent-core/**', '.local/src/project-map/**', '.local/src/fleet/**', '.local/src/agent-queue/**', '.local/src/claude-acct/**', '.local/src/agent-ask/**', '.local/src/fleet-bench/**', '.config/agent-stores/stores.json', '!.local/src/*/target/**') }}
+          key: queue-bin-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/Dockerfile') }}-${{ hashFiles('.local/src/agent-core/**', '.local/src/project-map/**', '.local/src/fleet/**', '.local/src/agent-queue/**', '.local/src/claude-acct/**', '.local/src/agent-ask/**', '.local/src/fleet-bench/**', '.config/agent-stores/stores.json', '.config/priority/priorities.json', '.config/agent-panel/edit-tools.conf', '.config/agent-panel/typed-prefixes.conf', '.config/agent-panel/harness-prefixes.conf', '.config/agent-panel/time-use.conf', '!.local/src/*/target/**') }}
       - if: needs.image.outputs.rust-image == ''
         uses: ./.github/actions/test-image
         with:
@@ -974,7 +969,7 @@ jobs:
       # cargo cache supplies them, and the build has the network for what it lacks. --locked holds it
       # to the committed Cargo.lock.
       - name: Restore cargo
-        if: steps.bin.outputs.cache-hit != 'true' || steps.base.outputs.build == 'true'
+        if: steps.bin.outputs.cache-hit != 'true'
         uses: ./.github/actions/cargo-cache
         with:
           key: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh') }}-${{ hashFiles('.local/src/*/Cargo.lock') }}
@@ -1014,23 +1009,64 @@ jobs:
             .local/src/fleet/target/release/fleet-bench
           if-no-files-found: error
           retention-days: 1
-      # The base's build shares this one's target dir, so it compiles only the local crates; it
-      # overwrites this build's binaries, which are uploaded by now.
+
+  # The merge base's own fleet fronts, for fail-before (ar-8489): its worktree of the base has the
+  # tracked links into the crate's build and no build, and this checkout's build would run a fix to
+  # the crate on the base. It runs only for a fix whose diff touches the fronts' inputs (weights'
+  # fail-before-base), where queue-bin's build differs from the base's, and only fail-before waits on
+  # it. Not a gate: a base that does not build uploads nothing, the base's links then dangle, and
+  # fail-before's verdict says so for any case that runs one.
+  queue-bin-base:
+    name: the merge base's fleet fronts
+    needs: [image, weights]
+    if: ${{ !cancelled() && needs.image.result == 'success' && needs.weights.outputs.fail-before-base == 'true' }}
+    runs-on: *job-pod
+    container:
+      image: ${{ needs.image.outputs.rust-image }}
+      credentials:
+        username: ci
+        password: ${{ secrets.CI_REGISTRY_PASSWORD }}
+    timeout-minutes: 10
+    env:
+      TEST_IMAGE_KIND: rust   # cargo, nothing else
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The merge commit and its first parent, the base tip fail-before runs against.
+          fetch-depth: 2
+      - name: The merge base's tree
+        shell: bash -eo pipefail {0}
+        run: mkdir base && git archive HEAD^1 | tar -x -C base
+      - if: needs.image.outputs.rust-image == ''
+        uses: ./.github/actions/test-image
+        with:
+          registry: ${{ vars.CI_REGISTRY }}
+          registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
+      - name: Restore cargo
+        uses: ./.github/actions/cargo-cache
+        with:
+          key: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh') }}-${{ hashFiles('.local/src/*/Cargo.lock') }}
+          restore-keys: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh') }}-
+          registry: ${{ vars.CI_REGISTRY }}
+          registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
+      # Into the restored target dir, so only the local crates compile.
       - name: Build the merge base's fronts
-        if: steps.base.outputs.build == 'true'
+        id: build
+        continue-on-error: true
         env:
           DOCKER_NETWORK: bridge
         run: tests/docker.sh --run cargo build --release --locked --manifest-path base/.local/src/fleet/Cargo.toml --target-dir .local/src/fleet/target --bins
       # A front finds its bash from its own path, so each runs from the base's tree, against its bash.
-      - name: The merge base's fronts match its bash
-        if: github.event_name == 'pull_request'
+      - name: The base's fronts match its bash
+        if: steps.build.outcome == 'success'
         run: |
           mkdir -p base/.local/src/fleet/target/release
           for b in agent-queue claude-acct agent-ask fleet-bench; do
             cp -p ".local/src/fleet/target/release/$b" "base/.local/src/fleet/target/release/$b"
             tests/docker.sh --run "base/.local/src/fleet/target/release/$b" --version
           done
-      - if: github.event_name == 'pull_request'
+      - if: steps.build.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: fleet-bin-base
@@ -1228,9 +1264,13 @@ jobs:
   # notes-cli's own source reads as passed on the base, so such a fix needs a case that drives it
   # without NOTES_BIN. A rust-stage load is the price, paid only by a flagged pull request. The
   # stage is the one expression below, which ci_gate.bats checks.
+  # The base's links into the fleet crate's build get the base's own fronts (FAIL_BEFORE_BASE_BUILD,
+  # ar-8489): queue-bin-base's build for a fix that touches their inputs, else queue-bin's, whose
+  # inputs are the base's. A base build that is missing leaves those links dangling, which the
+  # verdict names; the download does not fail the job.
   fail-before:
     name: fix tests fail on the base
-    needs: [image, weights, queue-bin]
+    needs: [image, weights, queue-bin, queue-bin-base]
     if: ${{ !cancelled() && needs.image.result == 'success' && needs.queue-bin.result == 'success' && needs.weights.outputs.fail-before == 'true' }}
     runs-on: *pool
     timeout-minutes: 10
@@ -1247,10 +1287,10 @@ jobs:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - uses: ./.github/actions/bats-vendor
-      # The merge base's own fronts, for the base's links (FAIL_BEFORE_BASE_BUILD below, ar-8489).
       - uses: ./.github/actions/queue-bin
+        continue-on-error: true
         with:
-          name: fleet-bin-base
+          name: ${{ needs.weights.outputs.fail-before-base == 'true' && 'fleet-bin-base' || 'fleet-bin' }}
           path: .fleet-bin-base
       - name: Build notes for the changed files that read NOTES_BIN
         if: needs.weights.outputs.fail-before-notes == 'true'

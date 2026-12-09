@@ -10,8 +10,8 @@ setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   WF="$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml"
-  # gate is the aggregate.
-  NOT_GATES='gate'
+  # gate is the aggregate; queue-bin-base feeds fail-before, which reads a missing base build itself.
+  NOT_GATES='gate queue-bin-base'
 }
 
 # tier_needers <wf>: jobs besides gate whose needs name fast or ui, one a line. Reads the
@@ -110,10 +110,10 @@ unknown() { comm -13 <(jobs "$1") <(gate_needs "$1"); }
 # cargo_keys <wf>: the cargo cache key every job restores, one a line
 cargo_keys() { grep -E '^ +key: cargo-target-' "$1"; }
 
-@test "the rust, queue-bin and notes jobs restore the same cargo cache key" {
+@test "the rust, queue-bin, queue-bin-base and notes jobs restore the same cargo cache key" {
   run cargo_keys "$WF"
   assert_success
-  [ "$(wc -l <<<"$output")" -eq 3 ] || fail "want the rust, queue-bin and notes restores: $output"
+  [ "$(wc -l <<<"$output")" -eq 4 ] || fail "want the rust, queue-bin, queue-bin-base and notes restores: $output"
   [ "$(sort -u <<<"$output" | wc -l)" -eq 1 ] || fail "the cargo cache keys differ: $output"
   # Negative control: a notes key that drifted is named.
   sed '/^  notes:$/,$ s/cargo-target-\${{ runner.os }}/cargo-target-x-${{ runner.os }}/' "$WF" >"$BATS_TEST_TMPDIR/drift.yml"
@@ -121,19 +121,43 @@ cargo_keys() { grep -E '^ +key: cargo-target-' "$1"; }
   [ "$(sort -u <<<"$output" | wc -l)" -gt 1 ]
 }
 
-# front_inputs <wf>: the queue-bin job's FRONT_INPUTS, then its cache key's inputs, each sorted on one line
+# front_inputs <wf>: the weights jobs step's FRONT_INPUTS, then queue-bin's cache key inputs, each sorted on one line
 front_inputs() {
   python3 -I - "$1" <<'PY'
 import re, sys, yaml
-job = yaml.safe_load(open(sys.argv[1]))["jobs"]["queue-bin"]
-key = next(s for s in job["steps"] if s.get("id") == "bin")["with"]["key"]
+jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
+inputs = next(s for s in jobs["weights"]["steps"] if s.get("id") == "jobs")["env"]["FRONT_INPUTS"]
+key = next(s for s in jobs["queue-bin"]["steps"] if s.get("id") == "bin")["with"]["key"]
 globs = re.findall(r"'([^']+)'", key.split("hashFiles(")[-1])
-print(" ".join(sorted(job["env"]["FRONT_INPUTS"].split())))
+print(" ".join(sorted(inputs.split())))
 print(" ".join(sorted(g.removesuffix("/**") for g in globs if not g.startswith("!"))))
 PY
 }
 
-@test "queue-bin builds the merge base's fronts from the paths its cache key reads (ar-8489)" {
+# outside_includes <wf> <root>: each file a front's crates embed with include_str! that sits outside
+# FRONT_INPUTS, one a line (test-only fixtures under a tests/ directory aside)
+outside_includes() {
+  python3 -I - "$1" "$2" <<'PY'
+import os, re, sys, yaml
+jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
+inputs = next(s for s in jobs["weights"]["steps"] if s.get("id") == "jobs")["env"]["FRONT_INPUTS"].split()
+root = os.path.realpath(sys.argv[2])
+out = set()
+for crate in ("agent-core", "project-map", "fleet"):
+    for d, _, fs in os.walk(os.path.join(root, ".local/src", crate, "src")):
+        for f in fs:
+            if not f.endswith(".rs"):
+                continue
+            for m in re.findall(r'include_str!\("([^"]+)"\)', open(os.path.join(d, f)).read()):
+                p = os.path.relpath(os.path.normpath(os.path.join(d, m)), root)
+                if "/tests/" in "/" + p or any(p == i or p.startswith(i + "/") for i in inputs):
+                    continue
+                out.add(p)
+print("\n".join(sorted(out)))
+PY
+}
+
+@test "a fix touching what the fronts build from gets the base's own fronts, the same paths queue-bin's key reads (ar-8489)" {
   run front_inputs "$WF"
   assert_success
   [ "${#lines[@]}" -eq 2 ] && [ -n "${lines[0]}" ] || fail "want two lists: $output"
@@ -142,6 +166,16 @@ PY
   sed "s# .local/src/project-map # #" "$WF" >"$BATS_TEST_TMPDIR/inputs.yml"
   run front_inputs "$BATS_TEST_TMPDIR/inputs.yml"
   [ "${lines[0]}" != "${lines[1]}" ] || fail "a dropped input went unseen: $output"
+}
+
+@test "every file the fronts' crates embed is in FRONT_INPUTS (ar-8489)" {
+  run outside_includes "$WF" "$BATS_TEST_DIRNAME/../.."
+  assert_success
+  assert_output ''
+  # Negative control: an embedded conf dropped from FRONT_INPUTS is named.
+  sed "s# .config/agent-panel/edit-tools.conf # #" "$WF" >"$BATS_TEST_TMPDIR/inputs.yml"
+  run outside_includes "$BATS_TEST_TMPDIR/inputs.yml" "$BATS_TEST_DIRNAME/../.."
+  assert_output '.config/agent-panel/edit-tools.conf'
 }
 
 # rust_job <wf>: the whole rust job's text, to the next job
@@ -339,7 +373,7 @@ job_pod_faults() {
 @test "a job on the job pod runs in the image job's image and loads it only when there is none" {
   run runs_on "$WF"
   run awk '$2 ~ /^[&*]job-pod$/ { print $1 }' <<<"$output"
-  assert_output "$(printf '%s\n' fast queue-bin notes lint)"
+  assert_output "$(printf '%s\n' fast queue-bin queue-bin-base notes lint)"
   run job_pod_faults "$WF"
   assert_success
   assert_output ''
@@ -442,7 +476,7 @@ kinds() {
   # The cheapest stage with the tools each job runs (tests/Dockerfile): the pool's link is shared,
   # so a job that loads more than it uses can run out its timeout in the restore (ar-5632).
   # The fast job's kind is its matrix's: lean, or editors for the files that run bun or nvim (the next test).
-  assert_output "$(printf '%s\n' 'fail-before matrix' 'fast matrix' 'image lean,editors,rust,full,full,full,full,full' 'lint lean' 'notes rust' 'queue-bin rust' 'rust full' 'ui full')"
+  assert_output "$(printf '%s\n' 'fail-before matrix' 'fast matrix' 'image lean,editors,rust,full,full,full,full,full' 'lint lean' 'notes rust' 'queue-bin rust' 'queue-bin-base rust' 'rust full' 'ui full')"
   # The fail-before job's kind is an expression: editors, or rust when weights flags a changed file that reads NOTES_BIN.
   run grep -F "TEST_IMAGE_KIND: \${{ needs.weights.outputs.fail-before-notes == 'true' && 'rust' || 'editors' }}" "$WF"
   assert_success
@@ -457,7 +491,7 @@ kinds() {
 
 @test "every test-image and cargo-cache step passes the registry address and secret, and the action hardcodes no address" {
   uses=$(grep -cE "uses: \./\.github/actions/(test-image|cargo-cache|notes-bin)\$" "$WF")
-  [ "$(grep -c "uses: \./\.github/actions/cargo-cache\$" "$WF")" -eq 4 ] || fail "want the rust restore and save, the queue-bin restore and the notes-bin restore"
+  [ "$(grep -c "uses: \./\.github/actions/cargo-cache\$" "$WF")" -eq 5 ] || fail "want the rust restore and save, the queue-bin and queue-bin-base restores and the notes-bin restore"
   [ "$uses" -ge 12 ] || fail "want every job loading the image or the cargo cache counted, got $uses"
   run grep -c '^          registry: \${{ vars\.CI_REGISTRY }}$' "$WF"
   assert_output "$uses"

@@ -119,6 +119,7 @@ fail_before() { env -u BATS_TEST_FILENAME -u BATS_TEST_DIRNAME -u BATS_TEST_NAME
   run fail_before
   assert_failure 1
   assert_output --partial '"q adds": fails on base from a missing piece, which does not count:'
+  assert_output --partial 'fail-before: no base build at FAIL_BEFORE_BASE_BUILD (unset)'
 }
 
 @test "a new test that fails on base only because its helper is missing fails the check" {
@@ -202,7 +203,8 @@ fail_before() { env -u BATS_TEST_FILENAME -u BATS_TEST_DIRNAME -u BATS_TEST_NAME
 # the rust, notes and fail-before jobs, run against stubs: curl serves <title> (or fails, with
 # STUB_CURL_FAIL set, so the step falls back to EVENT_TITLE), tests/fail-before.sh --files prints
 # <test files>, tests/pick.sh rust prints <crates>, tests/pick.sh notes prints [notes files]
-# (default: one file) and tests/pick.sh ui one file. Prints the outputs that decide the three jobs.
+# (default: one file) and tests/pick.sh ui one file, and git diff exits STUB_DIFF_RC (default 0, the
+# fronts' inputs unchanged). Prints the outputs that decide the three jobs.
 jobs_step() {
   local w=$BATS_TEST_TMPDIR/w
   mkdir -p "$BATS_TEST_TMPDIR/bin" "$w/tests"
@@ -212,7 +214,8 @@ print([s for s in steps if s.get("id") == "jobs"][0]["run"])' "$SRC/../.github/w
   printf '#!/bin/sh\n[ -z "$STUB_CURL_FAIL" ] || exit 22\nprintf "{\\"title\\": \\"%%s\\"}" "$STUB_TITLE"\n' >"$BATS_TEST_TMPDIR/bin/curl"
   printf '#!/bin/sh\necho "rust: the stub pick" >&2\ncase "$1" in notes) printf "%%s" "$STUB_NOTES";; ui) printf "%%s" ui/a.bats;; *) printf "%%s" "$STUB_CRATES";; esac\n' >"$w/tests/pick.sh"
   printf '#!/bin/sh\n[ "$1" = --files ] || exit 2\nprintf "%%s" "$STUB_FILES"\n' >"$w/tests/fail-before.sh"
-  chmod +x "$BATS_TEST_TMPDIR/bin/curl" "$w/tests/pick.sh" "$w/tests/fail-before.sh"
+  printf '#!/bin/sh\n[ "$1" = diff ] || exit 2\nexit "${STUB_DIFF_RC:-0}"\n' >"$BATS_TEST_TMPDIR/bin/git"
+  chmod +x "$BATS_TEST_TMPDIR/bin/curl" "$BATS_TEST_TMPDIR/bin/git" "$w/tests/pick.sh" "$w/tests/fail-before.sh"
   : >"$BATS_TEST_TMPDIR/out"
   (cd "$w" && PATH="$BATS_TEST_TMPDIR/bin:$PATH" GITHUB_EVENT_NAME=$1 STUB_TITLE=$2 STUB_FILES=$3 STUB_CRATES=$4 STUB_NOTES=${5-unit/n.bats} \
     GITHUB_OUTPUT="$BATS_TEST_TMPDIR/out" GITHUB_STEP_SUMMARY=/dev/null RUNNER_TEMP=$BATS_TEST_TMPDIR bash -e jobs.sh >/dev/null)
@@ -245,7 +248,7 @@ print([s for s in steps if s.get("id") == "jobs"][0]["run"])' "$SRC/../.github/w
   printf 'load "h/common"\n' >"$w/tests/integ/rel.bats"
   printf 'setup() {\n  [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"\n}\n' >"$w/tests/integ/h/common.bash"
   printf 'printf %%s '"'"'[ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN x"'"'"'\n' >"$w/tests/integ/p.bats"
-  export JOBS_OUT='^fail-before'
+  export JOBS_OUT='^fail-before(-notes)?='
   run jobs_step pull_request 'fix: a' tests/integ/n.bats .local/src/hub-core
   assert_output "$(printf '%s\n' fail-before=true fail-before-notes=true)"
   run jobs_step pull_request 'fix: a' tests/integ/h/via.bats .local/src/hub-core
@@ -262,6 +265,28 @@ print([s for s in steps if s.get("id") == "jobs"][0]["run"])' "$SRC/../.github/w
   assert_output "$(printf '%s\n' fail-before=true fail-before-notes=)"
   run jobs_step pull_request 'feat: a' tests/integ/n.bats .local/src/hub-core
   assert_output "$(printf '%s\n' fail-before= fail-before-notes=)"
+}
+
+@test "the weights job builds the base's fronts only for a fix that touches what they build from (ar-8489)" {
+  export JOBS_OUT='^fail-before-base='
+  STUB_DIFF_RC=1 run jobs_step pull_request 'fix: a' tests/unit/x.bats ''
+  assert_output 'fail-before-base=true'
+  # Negative controls: inputs unchanged, a fix with no test file, a title that is not a fix.
+  run jobs_step pull_request 'fix: a' tests/unit/x.bats ''
+  assert_output 'fail-before-base='
+  STUB_DIFF_RC=1 run jobs_step pull_request 'fix: a' '' ''
+  assert_output 'fail-before-base='
+  STUB_DIFF_RC=1 run jobs_step pull_request 'feat: a' tests/unit/x.bats ''
+  assert_output 'fail-before-base='
+  # A git diff that errors fails the step, never reads as a change or as none.
+  STUB_DIFF_RC=128 run jobs_step pull_request 'fix: a' tests/unit/x.bats ''
+  assert_failure
+  # The base build is fail-before's alone: it waits on weights' flag, and only fail-before needs it.
+  run python3 -I -c 'import sys, yaml
+jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
+print(jobs["queue-bin-base"]["if"])
+print(" ".join(sorted(j for j, v in jobs.items() if "queue-bin-base" in (v.get("needs") or []))))' "$SRC/../.github/workflows/tests.yml"
+  assert_output "$(printf '%s\n' "\${{ !cancelled() && needs.image.result == 'success' && needs.weights.outputs.fail-before-base == 'true' }}" fail-before)"
 }
 
 @test "the weights job runs fail-before for a fix pull request that changes a test, and rust for picked crates" {
@@ -289,12 +314,13 @@ print([s for s in steps if s.get("id") == "jobs"][0]["run"])' "$SRC/../.github/w
   assert_output "$(printf '%s\n' rust= notes= fail-before= 'idle=["rust","notes","fail-before"]')"
   # The three jobs run on exactly those outputs: the gate passes their skip only because weights named
   # them idle, so any other skip condition on them would pass unseen. The bats ones also wait on
-  # queue-bin, whose failure the gate reads itself (it needs queue-bin).
+  # queue-bin, whose failure the gate reads itself (it needs queue-bin); fail-before also waits on
+  # queue-bin-base, whose skip or failure leaves the base's links dangling, which its verdict names.
   run python3 -I -c 'import sys, yaml
 jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
 for j in ("fail-before", "notes", "rust"):
     qb = j != "rust"
     want = "${{ !cancelled() && needs.image.result == \x27success\x27%s && needs.weights.outputs.%s == \x27true\x27 }}" % (" && needs.queue-bin.result == \x27success\x27" if qb else "", j)
-    print(j, jobs[j]["if"] == want, sorted(jobs[j]["needs"]) == ["image"] + (["queue-bin"] if qb else []) + ["weights"])' "$SRC/../.github/workflows/tests.yml"
+    print(j, jobs[j]["if"] == want, sorted(jobs[j]["needs"]) == ["image"] + (["queue-bin"] if qb else []) + (["queue-bin-base"] if j == "fail-before" else []) + ["weights"])' "$SRC/../.github/workflows/tests.yml"
   assert_output "$(printf '%s\n' 'fail-before True True' 'notes True True' 'rust True True')"
 }

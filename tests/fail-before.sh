@@ -97,15 +97,19 @@ git -C "$ROOT" worktree add -q --detach "$tree/base" "$mb" || exit 2
 # A tracked link into a crate's build (.local/bin/agent-queue -> ../src/fleet/target/release/) dangles in
 # a fresh worktree. The base runs its own build of each, never this checkout's, which would run a fix
 # to the crate on the base: FAIL_BEFORE_BASE_BUILD names a directory of the base's binaries by file
-# name (tests.yml's queue-bin job builds it, ar-8489). Without one the links dangle, and a case that
-# runs one fails from a missing piece.
+# name (tests.yml's fail-before job downloads it, ar-8489). Without one the links dangle, the verdict
+# says so, and a case that runs one fails from a missing piece.
 # shellcheck source=../.local/lib/crate-links.sh
 . "$ROOT/.local/lib/crate-links.sh"
+links=$(crate_links "$tree/base")
+if [ -n "$links" ] && [ ! -d "${FAIL_BEFORE_BASE_BUILD:-}" ]; then
+  echo "fail-before: no base build at FAIL_BEFORE_BASE_BUILD (${FAIL_BEFORE_BASE_BUILD:-unset}), so the base's links into a crate's build dangle"
+fi
 while IFS=$'\t' read -r _ t; do
   b=${FAIL_BEFORE_BASE_BUILD:-}/${t##*/}
   [ -n "${FAIL_BEFORE_BASE_BUILD:-}" ] && [ ! -e "$t" ] && [ -f "$b" ] || continue
   mkdir -p "${t%/*}" && cp -p "$b" "$t"
-done < <(crate_links "$tree/base")
+done <<<"$links"
 
 total=0 real=0 ran=0
 while read -r f; do
