@@ -7,7 +7,7 @@
 //! Delivery).
 
 use super::reply::oneline;
-use super::set::{self, locked, Pair};
+use super::set::{self, locked, pair, Pair};
 use super::{exit_of, EX_BAD_CALL, EX_MISSING};
 use crate::clock::{iso_epoch, local_iso};
 use agent_core::asks::{find, Ask};
@@ -41,13 +41,9 @@ fn read(file: &Path) -> io::Result<Ask> {
     fs::read(file).map(|b| Ask::parse(&String::from_utf8_lossy(&b)))
 }
 
-fn pair(k: &str, v: &str) -> Pair {
-    (k.to_string(), v.to_string())
-}
-
-/// Record `by`'s `answer` and any `extra` fields (cmd_answer's delivery claim) in one locked
+/// Record `by`'s `answer` and any `extra` fields (`answer`'s delivery claim) in one locked
 /// rewrite, then tell the boards. The judge and an agent answer a pending ask only, and a hold only
-/// the routed ask it stands for (cmd_released), once: false, writing nothing, when the human or a
+/// the routed ask it stands for (`answer::released`), once: false, writing nothing, when the human or a
 /// cancel got there first.
 pub fn record_answer(
     root: &Path,

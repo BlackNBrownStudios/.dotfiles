@@ -514,10 +514,10 @@ set_file_keys() {
 }
 
 # client_set_guard <set args...> -- `set <slug> project=<p>` moves an item into a project: refused for a
-# client's project as an add is (client_guard).
+# client's project as an add is (`store client-refuse`, src/queue/additem.rs).
 client_set_guard() {
-  local a key
+  local a
   for a in "$@"; do
-    case "$a" in project=?*) key="$(project_lookup "${a#project=}")" || key="${a#project=}"; client_refuse "$key" ;; esac
+    case "$a" in project=?*) aq_store client-refuse --map "$AQ_MAP" --project "${a#project=}" || exit 1 ;; esac
   done
 }

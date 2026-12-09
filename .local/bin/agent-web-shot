@@ -36,7 +36,7 @@ DIR/<host>_<port>_<hash>-<width>[-<scheme>].png. The four-host dev instance
 `--base http://kblab.localhost:8799 --base http://work.localhost:8799 ...`.
 
 --login signs in to the live site as an agent, from any machine on the LAN: it reads the sign-in
-key on the host agent-web runs on (the `fleet-lease holder`, over ssh unless it is this machine),
+key on the host agent-web runs on (the `fleet-lease holder`, reached by `fleet-host-run`),
 minting one there only when none exists, posts it to each base's /login/key for that host's own
 session, and on exit signs each session out and deletes the key only if it minted it. With no
 --base it shoots every host of the site list copy (~/.config/agent-web/sites.json). The agents'
@@ -51,8 +51,6 @@ import contextlib
 import json
 import os
 import re
-import shlex
-import socket
 import subprocess
 import sys
 import urllib.error
@@ -253,17 +251,20 @@ SITES_COPY = 'cat "${XDG_CONFIG_HOME:-$HOME/.config}/agent-web/sites.json"'
 
 
 def on_agent_web_host(script, stdin=""):
-    """Run a sh script on the host agent-web runs on, the fleet lease holder: here when it is this
-    machine, else over ssh. Returns its stdout; exits naming the host when it fails."""
+    """Run a sh script on the host agent-web runs on, the fleet lease holder, through fleet-host-run, the
+    one path to a fleet host (here when it is this machine, else ssh to its roster address). Returns its
+    stdout; exits naming the host when it fails."""
     try:
         host = subprocess.run(["fleet-lease", "holder"], capture_output=True, text=True).stdout.strip()
     except OSError as e:
         sys.exit(f"agent-web-shot: --login: cannot run fleet-lease to find agent-web's host: {e}")
     if not host:
         sys.exit("agent-web-shot: --login: `fleet-lease holder` names no host, so agent-web's host is unknown")
-    here = host in (socket.gethostname(), socket.gethostname().split(".")[0])
-    argv = ["sh", "-c", script] if here else ["ssh", "-o", "BatchMode=yes", host, "sh -c " + shlex.quote(script)]
-    r = subprocess.run(argv, input=stdin, capture_output=True, text=True)
+    env = dict(os.environ, FLEET_SSH_STDIN="1") if stdin else None
+    try:
+        r = subprocess.run(["fleet-host-run", host, "sh", "-c", script], input=stdin, capture_output=True, text=True, env=env)
+    except OSError as e:
+        sys.exit(f"agent-web-shot: --login: cannot run fleet-host-run to reach {host}: {e}")
     if r.returncode != 0:
         sys.exit(f"agent-web-shot: --login: on {host}: {r.stderr.strip() or f'exit {r.returncode}'}")
     return r.stdout

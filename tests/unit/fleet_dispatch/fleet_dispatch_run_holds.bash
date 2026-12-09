@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# The setup and fixtures tests/unit/fleet_dispatch/fleet_dispatch_run_holds.bats and its _part2 to _part6 siblings load, so CI shards can spread them.
+# The setup and fixtures tests/unit/fleet_dispatch/fleet_dispatch_run_holds.bats and its _part2 to _part11 siblings load, so CI shards can spread them.
 
 load 'common'
 

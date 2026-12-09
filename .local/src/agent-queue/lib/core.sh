@@ -282,11 +282,9 @@ project_resolve() {
   [ -n "$name" ] && [ -n "$(project_repo_path "$name")" ] && printf '%s\n' "$name"
 }
 
-project_of_cwd() {
-  local top
-  top="$(main_checkout .)" || return 0
-  [ -f "$AQ_MAP" ] && jq -r --arg r "$top" '.paths[$r] // empty' "$AQ_MAP" 2>/dev/null
-}
+# project_of_cwd -> the project the map registers the working directory's main checkout under, else nothing
+# (src/queue/additem.rs cwd_project).
+project_of_cwd() { aq_store cwd-project --map "$AQ_MAP" || store_rc $?; }
 
 # aq_project_board <project> -> "<board><TAB><profile><TAB><row code>" of the lab sheet the project's rows
 # go on: the project its `owner` names (dotfiles: its work counts on agent-runtime), else its `board`
