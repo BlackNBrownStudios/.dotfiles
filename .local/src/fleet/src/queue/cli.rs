@@ -5,7 +5,7 @@
 //! written); EX_DATAERR one item in two active files; EX_USAGE a call the op does not know;
 //! EX_IOERR a write that failed. A wrapper reads any exit but 1 and EX_TEMPFAIL as fatal.
 
-use super::{admission, asks, gateops, hold, lock, miss, owners, store, tags};
+use super::{admission, admitops, asks, gateops, hold, lock, miss, owners, store, tags};
 use crate::call::Call;
 use crate::clock;
 use std::fs::File;
@@ -611,11 +611,12 @@ pub fn run(args: &[String]) -> i32 {
     };
     let res = Call::parse(args, &SWITCHES).and_then(|c| {
         // lock-miss is a user's verb: it says its own usage.
-        if c.op != "lock-miss" && !gateops::handles(&c.op) {
+        if c.op != "lock-miss" && !gateops::handles(&c.op) && !admitops::handles(&c.op) {
             c.only(own_flags(&c.op))?;
         }
         gate_op(&c)
             .or_else(|| gateops::op(&c))
+            .or_else(|| admitops::op(&c))
             .unwrap_or_else(|| queue_op(&c))
     });
     res.unwrap_or_else(|e| {

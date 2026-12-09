@@ -111,7 +111,7 @@ The caps and switches dispatch and intake read are rows too, so the Settings tab
 | `propose.max` | its row | `agent-propose add`; `AGENT_PROPOSE_MAX` wins |
 | `intake.daily_cap` | its row | `notes` gate (`intake_daily_cap` runs `settings get intake.daily_cap`) |
 | `land.REVIEW_SHARE` | its row | `agent-land` reads it once at start; `AGENT_LAND_REVIEW_SHARE` wins |
-| `queue.AQ_HELD_DAYS` | its row | `agent-queue`'s `aq_held_days` (the admission log's window and `admission`'s `_7d` counts); `AGENT_QUEUE_HELD_DAYS` wins |
+| `queue.AQ_HELD_DAYS` | its row | `agent-queue`'s `held_days_setting` (checked by `src/queue/admit.rs` held_days) (the admission log's window and `admission`'s `_7d` counts); `AGENT_QUEUE_HELD_DAYS` wins |
 | `gh.BUDGET_RESERVE` | its row | the `gh` wrapper, only when a read could wait (the budget is under its reading, no human at a terminal); `GH_BUDGET_RESERVE` wins; an unreadable value defers nothing and says so on stderr |
 | `session.AWAY_AFTER_MIN`, `session.FLEET_IDLE_MIN`, `session.FLEET_IDLE_CLOSE_MIN`, `session.AGENT_BROWSER_CAP` | their rows | `fleet-presence` (`AWAY_AFTER_MIN`), `fleet-sessions` and `fleet-shepherd` (the idle minutes; `fleet-close-diff` follows the version it compares), `fleet-sessions`' browsers lib; each name's env variable wins, and a value that is not a whole number stops the tool, never a default in code |
 

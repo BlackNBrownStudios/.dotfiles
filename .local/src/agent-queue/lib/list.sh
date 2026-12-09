@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# agent-queue lib/list.sh: The read-only listings (list, next, show, mine, mix, ask-holds, human-work, stats and lock-miss) and the index and JSON views they read (queue_index, items_json, item_json, snap_json, collect). The store core (lock, find, states, moves) is Rust, called through lib/core.sh.
+# agent-queue lib/list.sh: The read-only listings (list, next, show, mine, mix, ask-holds, human-work, stats, admission and lock-miss) and the index and JSON views they read (queue_index, items_json, item_json, snap_json, collect). The store core (lock, find, states, moves) is Rust, called through lib/core.sh.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # mix [--json] -> each class of service (AQ_CLASSES, on or off): its share, its `projects` (fleet-dispatch's
@@ -754,4 +754,16 @@ sizing_join() {
       | (if $r.size then .size = $r.size else . end) + (if $r.points then {points: $r.points} else {} end))' <<<"$1" 2>/dev/null)" &&
     [ -n "$joined" ] && { printf '%s\n' "$joined"; return 0; }
   printf '%s\n' "$1"
+}
+
+# admission [--json|--exemptions] -> the queued items that can start now (no hold: one held on its after: or tags
+# counts once that clears), the adds sent to the board (the board-only rule, and those that wait on a board gate)
+# in the last queue.AQ_HELD_DAYS days, each counted once however often its filer retried, and the land steps let in
+# as work under way (underway_7d, land_step): admit.rs counts. --exemptions prints the exemption table
+# (admission.json, the only list of what skips a check, QUEUE.md "Admission") instead.
+cmd_admission() {
+  local r
+  case "${1:-}" in --json | '') ;; --exemptions) aq_store admission-rows || store_rc $?; return ;; *) die "unknown option: $1" ;; esac
+  r="$(snap_json '[.[] | select(.hold == null)] | length' queued)" || die "the queue could not be read"
+  admit_run admission --runnable "$r" --days "$(held_days_setting)" --log "$AQ_ADMISSION_LOG" ${1:+--json}
 }
