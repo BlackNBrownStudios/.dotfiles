@@ -149,12 +149,13 @@ cmd_deliver() {
   return 0
 }
 
-# defer_delivery <file> <stamp> <why>: the claim <stamp> made goes back to the queue for the next pass
-# (fleet-state drains it), the card saying why (delivery_wait). One waiting AGENT_ASK_UNSEEN_MAX seconds
-# (1800) ends failed instead, so a board shows it "not sent": a panel that never reads would otherwise
-# hold the answer unseen with nothing saying so. Returns 2.
+# defer_delivery <file> <stamp> <who>: <who>, a session the delivery acts on, is unseen (live_row status 2),
+# so the claim <stamp> made goes back to the queue for the next pass (fleet-state drains it), trace saying
+# why (delivery_wait). One waiting AGENT_ASK_UNSEEN_MAX seconds (1800) ends failed instead, so a board
+# shows it "not sent": a panel that never reads would otherwise hold the answer with nothing saying so.
+# Returns 2.
 defer_delivery() {
-  local f="$1" stamp="$2" why="$3"
+  local f="$1" stamp="$2" why="agent-panel list failed, so $3 is unseen"
   (
     command -v flock >/dev/null 2>&1 && flock 9
     [ "$(field "$f" delivery)" = delivering ] && [ "$(field "$f" delivery_at)" = "$stamp" ] || exit 0
@@ -216,7 +217,7 @@ deliver_one() {
   # A session the panel could not show is not gone: a row or a resume now would double a live one's
   # work, so the claim goes back and the next pass tries again.
   out="$(waiting_session_rows "$f" "$skip")" ||
-    { defer_delivery "$f" "$stamp" "agent-panel list failed, so a session waiting on it is unseen"; return 2; }
+    { defer_delivery "$f" "$stamp" "a session waiting on it"; return; }
   [ -z "$out" ] || mapfile -t rows <<< "$out"
   row="${rows[0]:-}"
   # An answer that releases queue items held on the ask is their restart (start_held), so it files
@@ -226,11 +227,7 @@ deliver_one() {
   # A waiting item it names whose session ended goes back to the queue the same way (requeue_waiting),
   # before the resume runs, so `reopen` reads it as a holder and does not start that session as well.
   rc=0; [ -n "$beside" ] || requeued="$(requeue_waiting "$f")" || rc=$?
-  if [ "$rc" = 2 ]; then
-    [ -z "$held$requeued" ] || start_held
-    defer_delivery "$f" "$stamp" "agent-panel list failed, so a waiting queue item's session is unseen"
-    return 2
-  fi
+  [ "$rc" != 2 ] || { [ -z "$held$requeued" ] || start_held; defer_delivery "$f" "$stamp" "a waiting queue item's session"; return; }
   # A live asker carries its own work on, so a prompt resume does not run beside it (start_resume); a
   # `run:` one is a script's step and does. took: the asker has the answer (read at post, or typed in),
   # so the resume is spent. A live asker the answer did not reach leaves it unspent, and a row carries it.
@@ -275,7 +272,15 @@ deliver_one() {
   [ -z "$requeued" ] || went+=("waiting item(s) $(paste -sd' ' <<<"$requeued" | sed 's/ /, /g') back in the queue")
   [ -z "$held$requeued" ] || start_held
 
-  # Ends the claim it made only: an answer given meanwhile queued a new delivery, and that one stays.
+  end_delivery "$f" "$stamp" "$beside" "$note" "$(IFS=';'; printf '%s' "${went[*]}" | sed 's/;/; /g')"
+  return 0
+}
+
+# end_delivery <file> <stamp> <beside> <note> <went>: ends the claim <stamp> made, and only it: an answer
+# given meanwhile queued a new delivery, and that one stays. Failed with <note> when there is one, else
+# done with <went>, where the answer went.
+end_delivery() {
+  local f="$1" stamp="$2" beside="$3" note="$4" went="$5"
   (
     command -v flock >/dev/null 2>&1 && flock 9
     [ "$(field "$f" delivery)" = delivering ] && [ "$(field "$f" delivery_at)" = "$stamp" ] || exit 0
@@ -284,14 +289,13 @@ deliver_one() {
     [ -z "$beside" ] || spent=(delivery_answer "")
     [ -z "$(field "$f" delivery_wait_since)" ] || spent+=(delivery_wait "" delivery_wait_since "")
     if [ -n "$note" ]; then
-      echo "agent-ask: $id not delivered: $note" >&2
+      echo "agent-ask: $(field "$f" id) not delivered: $note" >&2
       FM_LOCKED=1 fm_set "$f" delivery failed delivery_at "$(now_iso)" delivery_note "$(oneline "$note")" "${spent[@]}"
     else
-      FM_LOCKED=1 fm_set "$f" delivery done delivery_at "$(now_iso)" delivery_note "$(IFS=';'; printf '%s' "${went[*]}" | sed 's/;/; /g')" "${spent[@]}"
+      FM_LOCKED=1 fm_set "$f" delivery done delivery_at "$(now_iso)" delivery_note "$went" "${spent[@]}"
     fi
-  ) 9>"$lock"
+  ) 9>"$(dirname "$f")/.lock"
   queue_changed
-  return 0
 }
 
 # cmd_delivery_seen <id>: the human read a failed delivery's note on a board; it leaves the boards.
