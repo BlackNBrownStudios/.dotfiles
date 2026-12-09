@@ -434,14 +434,14 @@ wp_wait() {
 : "${WP_ROW_SHARDS:=4}"   # mechanism: how a pass fits its unit's timeout, not a policy; 1 is the serial loop
 # wp_main -> this machine's agent-panel rows, each with its `git` (wp_git) and `wait` (wp_wait); agent-panel's exit.
 wp_main() {
-  local out rc=0 snap dir k
+  local out rc=0 snap dir k pids=()
   out="$(agent-panel list --json)" || rc=$?
   [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ] || return "$rc"
   # One /proc read for every row's wait.
   snap="$(mktemp)" && proc_snapshot "$snap" || snap=""
   if [[ "$WP_ROW_SHARDS" =~ ^[1-9][0-9]*$ ]] && [ "$WP_ROW_SHARDS" -gt 1 ] && dir="$(mktemp -d)"; then
-    for (( k = 0; k < WP_ROW_SHARDS; k++ )); do wp_rows "$dir" "$out" "$snap" & done
-    wait
+    for (( k = 0; k < WP_ROW_SHARDS; k++ )); do wp_rows "$dir" "$out" "$snap" & pids+=("$!"); done
+    wait "${pids[@]}"   # the shards only: a caller's own jobs are not this read's
     cat "$dir"/[0-9]* 2>/dev/null   # zero-padded names: the glob's order is the panel's
     rm -rf "$dir"
   else
@@ -453,7 +453,7 @@ wp_main() {
 
 # wp_rows <dir|-> <agent-panel lines> <snapshot prefix> -> each row with its `git` and `wait` (wp_row), on stdout for -.
 # As one of wp_main's shards, it claims the next row no shard has by mkdir <dir>/.<n> (atomic on any worker, where flock
-# may be missing) and writes it to <dir>/<n, zero-padded>.
+# may be missing) and moves it whole to <dir>/<n, zero-padded>, so a shard that dies mid-row leaves no half row for the join.
 wp_rows() {
   local i=0 row name
   while IFS= read -r row; do
@@ -462,7 +462,7 @@ wp_rows() {
     if [ "$1" = - ]; then wp_row "$row" "$2" "$3"; continue; fi
     mkdir "$1/.$i" 2>/dev/null || continue
     printf -v name '%s/%08d' "$1" "$i"
-    wp_row "$row" "$2" "$3" > "$name"
+    wp_row "$row" "$2" "$3" > "$1/.$i/row" && mv -f "$1/.$i/row" "$name"
   done <<<"$2"
 }
 
