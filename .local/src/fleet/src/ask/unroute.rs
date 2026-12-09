@@ -2,11 +2,10 @@
 //! stands for, since nobody will do the action for it now (ar-8410: hold-age paged 18 such holds on
 //! 2026-12-08). Routing itself is route.rs's.
 
-use super::route;
 use super::state::{self, Said};
 use super::sys::{self, fm_set, Env, Opt};
+use super::{learn, route};
 use crate::json;
-use agent_core::asks::{files, Ask, Scope};
 use std::path::Path;
 
 /// `cancel`, from the CLI or the questions panel's drop: close ask `id` as `status` in one locked
@@ -62,9 +61,8 @@ fn drop_hold(env: &Env, f: &Path) {
 /// The other asks routed onto `hold` (open_action_hold) and not cancelled since, as one line
 /// naming them, or nothing.
 fn joiners(env: &Env, hold: &str, id: &str) -> String {
-    let ids: Vec<String> = files(&env.root, Scope::All)
+    let ids: Vec<String> = learn::all(env)
         .iter()
-        .filter_map(|p| Ask::read(p))
         .filter(|a| a.all("routed_hold").contains(&hold))
         .filter(|a| a.get("id") != id && a.get("routed_cancelled").is_empty())
         .map(|a| a.get("id").to_string())
@@ -82,12 +80,7 @@ fn joiners(env: &Env, hold: &str, id: &str) -> String {
 /// The open board rows gated `#hold/<hold>`: profile, project, lane and id.
 fn gated_rows(board: &json::Value, hold: &str) -> Vec<[String; 4]> {
     let tag = format!("hold/{hold}");
-    let s = |r: &json::Value, k: &str| {
-        r.get(k)
-            .and_then(json::Value::as_str)
-            .unwrap_or("")
-            .to_string()
-    };
+    let s = |r: &json::Value, k: &str| r.at(k).as_str().unwrap_or("").to_string();
     board
         .at("rows")
         .items()
@@ -133,16 +126,7 @@ fn release(env: &Env, id: &str, hold: &str) {
             w.push("--agent");
         }
         w.extend(["tag", "--add", &ask_tag, "--remove", &hold_tag, &rid]);
-        if !sys::run(
-            &w,
-            &Opt {
-                quiet: true,
-                mute: true,
-                ..Opt::default()
-            },
-        )
-        .ok()
-        {
+        if !sys::run(&w, &Opt::silent()).ok() {
             eprintln!("agent-ask: {id} cancelled, but {p} row {rid} could not move from #hold/{hold} to #ask/{id}, so the hold stays: agent-hold release {hold} once it is moved");
             return;
         }
@@ -150,16 +134,7 @@ fn release(env: &Env, id: &str, hold: &str) {
     }
     let mut w = sys::words(env.ctx.s("AGENT_ASK_HOLD_CMD"));
     w.extend(["release", hold]);
-    if sys::run(
-        &w,
-        &Opt {
-            quiet: true,
-            mute: true,
-            ..Opt::default()
-        },
-    )
-    .ok()
-    {
+    if sys::run(&w, &Opt::silent()).ok() {
         eprintln!("agent-ask: released {hold}: ask {id} was cancelled, so nobody does the action");
     } else {
         eprintln!("agent-ask: {id} cancelled, but hold {hold} could not be released: agent-hold release {hold}");

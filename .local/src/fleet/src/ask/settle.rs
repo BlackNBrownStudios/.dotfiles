@@ -1,11 +1,11 @@
 //! What the human typed into a session does to the asks it owns (`settle-session`), an agent's
 //! answer to an ask only the human answers going back to them (`return`), and the sessions waiting
-//! on an ask (`sessions`, `detach`).
+//! on an ask (`sessions`).
 
-use super::answer::{agent_refused, first, named_option, pair, record, review, session_sets};
+use super::answer::{agent_refused, first, named_option, record, review, session_sets};
 use super::due::Out;
 use super::reply::{agrees, not_an_answer, oneline, picked_option};
-use super::set::{self, locked};
+use super::set::{self, locked, pair};
 use super::sys::{self, Env, Opt};
 use super::{judge, state, unroute, EX_BAD_CALL, EX_MISSING};
 use agent_core::asks::{files, named_options, Ask, Scope};
@@ -18,10 +18,12 @@ fn has_line(file: &Path, line: &str) -> bool {
     std::fs::read_to_string(file).is_ok_and(|t| t.lines().any(|l| l == line))
 }
 
-/// A table of prefixes that says a prompt is not the human typing (`harness_text`, `fleet_typed`):
-/// 0 it is one, 1 it is not, else the table could not be read.
-fn typed_by(func: &str, text: &str) -> i32 {
-    sys::bash(&format!("{func} \"$1\""), &[text], &Opt::default()).code
+/// Whether the tables of prefixes say a prompt is not the human typing (`harness_text`, then
+/// `fleet_typed`, in one shell since each sources the whole entry): 0 one says so, 1 neither does,
+/// else a table could not be read.
+fn typed_by_fleet(text: &str) -> i32 {
+    let both = r#"harness_text "$1"; r=$?; [ "$r" -eq 1 ] || exit "$r"; fleet_typed "$1""#;
+    sys::bash(both, &[text], &Opt::default()).code
 }
 
 /// `settle-session <claude_session> answered [text...]`: the human typed into the session (the
@@ -49,12 +51,10 @@ pub fn settle_session(env: &Env, args: &[String]) -> Out {
         return (String::new(), EX_BAD_CALL);
     }
     let raw = args.get(2..).unwrap_or_default().join(" ");
-    for table in ["harness_text", "fleet_typed"] {
-        match typed_by(table, &raw) {
-            0 => return (String::new(), 0),
-            1 => {}
-            _ => return (String::new(), EX_MISSING),
-        }
+    match typed_by_fleet(&raw) {
+        0 => return (String::new(), 0),
+        1 => {}
+        _ => return (String::new(), EX_MISSING),
     }
     let full = oneline(&raw);
     let text = first(&full, 200);
@@ -193,9 +193,8 @@ fn answer_in_session(env: &Env, f: &Path, ask: &Ask, pick: &str, note: &str) -> 
 }
 
 /// `sessions FILE`: every session waiting on the ask, the asker first, one a line.
-pub fn sessions(env: &Env, file: &Path) -> Out {
-    let out = env
-        .sessions(&env.ask(file))
+pub fn sessions(file: &Path) -> Out {
+    let out = sys::sessions(&Ask::read(file).unwrap_or_default())
         .iter()
         .map(|s| format!("{s}\n"))
         .collect();
@@ -205,7 +204,7 @@ pub fn sessions(env: &Env, file: &Path) -> Out {
 /// `detach FILE SID`: the session no longer waits on the ask; when it was the asker, the next
 /// session becomes it. The last session that asked to be reopened leaving clears a resume still set
 /// to the reopen, which would otherwise read as an ask from before the reopen.
-pub fn detach(env: &Env, file: &Path, sid: &str) -> io::Result<()> {
+fn detach(env: &Env, file: &Path, sid: &str) -> io::Result<()> {
     let gone = [format!("claude_session: {sid}"), format!("reopen: {sid}")];
     let reopens = |t: &str| t.lines().any(|l| l.starts_with("reopen: "));
     locked(file, false, || {
@@ -284,9 +283,7 @@ pub fn give_back(env: &Env, args: &[String]) -> Out {
             Ok(Some(row)) => out.push_str(&row),
             Ok(None) => {}
             Err(why) => {
-                if let Some(why) = why {
-                    eprintln!("{why}");
-                }
+                eprintln!("{why}");
                 rc = EX_MISSING;
             }
         }
@@ -304,12 +301,11 @@ fn returnable(a: &Ask) -> bool {
         && !matches!(a.get("delivery"), "queued" | "delivering")
 }
 
-/// One ask of `return`: its row, or None when `--refused` passes it by, or the error (None: one
-/// `--refused` does not say).
-fn return_one(env: &Env, f: &Path, all: bool, dry: bool) -> Result<Option<String>, Option<String>> {
+/// One ask of `return`: its row, or None when `--refused` passes it by, or the error.
+fn return_one(env: &Env, f: &Path, all: bool, dry: bool) -> Result<Option<String>, String> {
     let a = env.ask(f);
     let id = a.get("id");
-    let quiet = |msg: String| if all { Ok(None) } else { Err(Some(msg)) };
+    let quiet = |msg: String| if all { Ok(None) } else { Err(msg) };
     if a.get("status") != "answered" || a.get("answered_by") != "agent" {
         let (st, by) = (a.get("status"), a.get("answered_by"));
         return quiet(format!(
@@ -322,9 +318,9 @@ fn return_one(env: &Env, f: &Path, all: bool, dry: bool) -> Result<Option<String
         ));
     };
     if !returnable(&a) {
-        return Err(Some(format!(
+        return Err(format!(
             "agent-ask: {id}'s answer is still being delivered; return it once that is done"
-        )));
+        ));
     }
     let row = format!("{}\t{id}\t{why}\n", a.get("project"));
     if dry {
@@ -360,9 +356,9 @@ fn return_one(env: &Env, f: &Path, all: bool, dry: bool) -> Result<Option<String
     });
     match done {
         Ok(true) => Ok(Some(row)),
-        _ => Err(Some(format!(
+        _ => Err(format!(
             "agent-ask: {id} changed while it was returned; left as it is"
-        ))),
+        )),
     }
 }
 

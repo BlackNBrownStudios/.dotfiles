@@ -53,6 +53,15 @@ impl<'a> Opt<'a> {
             ..Opt::default()
         }
     }
+
+    /// Stderr and stdout both dropped: a child read only by its exit.
+    pub fn silent() -> Opt<'a> {
+        Opt {
+            quiet: true,
+            mute: true,
+            ..Opt::default()
+        }
+    }
 }
 
 impl Ran {
@@ -165,6 +174,15 @@ pub fn bash_fn(script: &str, args: &[&str]) -> Ran {
 pub fn ok(script: &str, args: &[&str]) -> Option<String> {
     let r = bash(script, args, &Opt::default());
     r.ok().then(|| r.out.trim_end_matches('\n').to_string())
+}
+
+/// The sessions waiting on `ask`, the asker first.
+pub fn sessions(ask: &Ask) -> Vec<String> {
+    ask.all("claude_session")
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 /// `t` as the UTC stamp an ask keeps for a date to come (`now_utc`): `2026-12-07T21:00:05Z`.
@@ -363,11 +381,7 @@ impl Env {
 
     /// The sessions waiting on the ask, the asker first.
     pub fn sessions(&self, ask: &Ask) -> Vec<String> {
-        ask.all("claude_session")
-            .into_iter()
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .collect()
+        sessions(ask)
     }
 }
 

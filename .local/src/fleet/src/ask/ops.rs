@@ -72,11 +72,7 @@ pub fn table(c: &crate::call::Call) -> Result<Out, String> {
 
 /// A verb that says its outcome on stderr: its exit.
 fn told(r: super::state::Said) -> Out {
-    let (code, msg) = r.map_or_else(|e| e, |m| (0, m));
-    if !msg.is_empty() {
-        eprintln!("{msg}");
-    }
-    (String::new(), code)
+    (String::new(), super::cli::said(r))
 }
 
 /// The answer verbs the entry hands over whole (answer.rs, relay.rs, settle.rs), and the ask's
@@ -98,20 +94,7 @@ fn answers(c: &crate::call::Call) -> Result<Out, String> {
         "cancel" => Ok(told(settle::cancel(&env()?, &rest(c)))),
         "released" => Ok(told(answer::released(&env()?, w(0), w(1)))),
         "settle-session" => Ok(settle::settle_session(&env()?, &rest(c))),
-        "sessions" => {
-            let env = env()?;
-            Ok(settle::sessions(&env, Path::new(c.word(0, "a file")?)))
-        }
-        "detach" => {
-            let (file, sid) = (Path::new(c.word(0, "a file")?), c.word(1, "a session")?);
-            Ok(match settle::detach(&env()?, file, sid) {
-                Ok(()) => (String::new(), 0),
-                Err(e) => {
-                    eprintln!("agent-ask: detach: {e}");
-                    (String::new(), 1)
-                }
-            })
-        }
+        "sessions" => Ok(settle::sessions(Path::new(c.word(0, "a file")?))),
         _ => steps(c),
     }
 }

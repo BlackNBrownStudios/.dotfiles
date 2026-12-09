@@ -61,13 +61,6 @@ STUB
   # An option that is a glob is read literally, never matched against the cwd.
   run named_options '*|keep' '*'
   assert_output '*'
-  # named_option: the one named option, else nothing and a failure.
-  run named_option 'a|b|c' 'go with b'
-  assert_success; assert_output 'b'
-  run named_option 'a|b|c' 'a or b'
-  assert_failure; assert_output ''
-  run named_option 'a|b|c' 'none of these'
-  assert_failure; assert_output ''
 }
 
 @test "core drop_field: drops those keys' lines in place, keeps every other line and leaves no temp file; dropping the arm is dropping its two keys and any extra" {

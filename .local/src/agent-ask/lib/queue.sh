@@ -64,15 +64,6 @@ human_floor() {
   else return 1; fi
 }
 
-# ask_set_of <file> <option>: the `key=value` the ask's `set:` names for that option (pipe-aligned
-# with `options:`); nothing when it names none.
-ask_set_of() {
-  local i os=() ss=()
-  IFS='|' read -r -a os <<< "$(field "$1" options)"; IFS='|' read -r -a ss <<< "$(field "$1" set)"
-  for i in "${!os[@]}"; do [ "${os[i]}" = "$2" ] && { printf '%s' "${ss[i]:-}"; return 0; }; done
-  return 0
-}
-
 # ask_sets_words <file>: why only the human answers an ask that carries `set:`, worded to follow
 # "the ask"; fails on none. Only the human's own answer applies its setting (ask/answer.rs setting), so an
 # answer of the judge's, an agent's or a standing order's would close it with nothing applied, and

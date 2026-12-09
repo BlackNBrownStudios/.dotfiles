@@ -3,8 +3,7 @@
 //! the core the bash libs call (the entry's `ask_store`) until the verbs that call it are ported.
 //! `store` is not a user verb; its ops (a bare `--` before the words ends the flags):
 //! - `parked FILE`: exit 0 when FILE's `parked_until` is still ahead, else 1.
-//! - `named-options [--one] OPTIONS TEXT`: each option of `a|b|c` the text names, one a line; with
-//!   `--one`, the option alone and no newline when the text names exactly one, else nothing and exit 1.
+//! - `named-options OPTIONS TEXT`: each option of `a|b|c` the text names, one a line.
 //! - `picks`: `id TAB options TAB answer` rows on stdin -> `id TAB option` for each answer that
 //!   names exactly one option (the judge's scoring reads them in one call, not one per ask).
 //! - `decision-line FILE SAID`: the ask's question, the answer SAID and its option's meaning.
@@ -19,7 +18,8 @@
 //!   `standing`, `batch`, `sweep`, `assume-due`, `expire`, `park`, `unpark`, `recommend`, `line`, and
 //!   the steps post and deliver call (`answer-live`, `judge-record`, `add-reopen`, ...).
 //! - the answer verbs the entry routes here (ops.rs): `answer`, `said`, `return`, `cancel`,
-//!   `released`, `settle-session`, and `answer-by`, `sessions`, `detach` for post's check_settle.
+//!   `released`, `settle-session`; `answer-by` for post's check_settle and `sessions` for deliver's
+//!   `ask_sessions`.
 //!
 //! A call the op does not know exits EX_USAGE; a verb's usage error exits 2, as the bash did.
 
@@ -250,7 +250,7 @@ fn resumable_verb(args: &[String]) -> i32 {
 }
 
 /// A state op's end: its message on stderr, and its exit.
-fn said(r: state::Said) -> i32 {
+pub(super) fn said(r: state::Said) -> i32 {
     let (code, msg) = match r {
         Ok(msg) => (0, msg),
         Err(e) => e,
@@ -294,14 +294,7 @@ fn dispatch(c: &Call) -> Result<Out, String> {
         }
         "named-options" => {
             let (options, text) = (c.word(0, "options")?, c.word(1, "text")?);
-            let named = named_options(options, text);
-            Ok(if c.flag("--one").is_none() {
-                (lines(named), 0)
-            } else if let [one] = named.as_slice() {
-                (one.clone(), 0)
-            } else {
-                (String::new(), 1)
-            })
+            Ok((lines(named_options(options, text)), 0))
         }
         "picks" => {
             let mut rows = String::new();
@@ -403,7 +396,7 @@ fn delivery_op(c: &Call) -> Result<Out, String> {
 }
 
 /// The flags of the `store` ops that take no value.
-const SWITCHES: &[&str] = &["--one", "--held", "--spent"];
+const SWITCHES: &[&str] = &["--held", "--spent"];
 
 pub fn store(args: &[String]) -> i32 {
     match Call::parse(args, SWITCHES).and_then(|c| dispatch(&c)) {
@@ -523,7 +516,7 @@ mod tests {
     }
 
     #[test]
-    fn the_named_options_op_prints_each_or_the_one() {
+    fn the_named_options_op_prints_each_named() {
         assert_eq!(
             run(&["named-options", "--", "a|b|c", "go with b"])
                 .unwrap()
@@ -540,17 +533,6 @@ mod tests {
             run(&["named-options", "--", "a|b", "--b"]).unwrap().0,
             "b\n",
             "a text that opens with -- is a word"
-        );
-        assert_eq!(
-            run(&["named-options", "--one", "--", "x|y", "x or y"]).unwrap(),
-            (String::new(), 1),
-            "not one option: nothing printed and a failure, as the bash named_option was"
-        );
-        assert_eq!(
-            run(&["named-options", "--one", "--", "x|y", "Y"])
-                .unwrap()
-                .0,
-            "y"
         );
     }
 

@@ -6,7 +6,7 @@
 use super::due;
 use super::reply::{oneline, picked_option};
 use super::route;
-use super::set::Pair;
+use super::set::{pair, Pair};
 use super::state::{self, Said};
 use super::sys::{self, Env, Opt};
 use super::{EX_BAD_CALL, EX_MISSING};
@@ -20,10 +20,6 @@ pub const BAD_BY: &str = "agent-ask: --by is human, judge, shepherd or agent";
 
 const USAGE: &str =
     "usage: agent-ask answer [--by human|judge|shepherd|agent] [--quote words] <id> <answer...>";
-
-pub(crate) fn pair(k: &str, v: &str) -> Pair {
-    (k.to_string(), v.to_string())
-}
 
 /// The first `n` characters of `s` (`cut -c1-n`).
 pub(crate) fn first(s: &str, n: usize) -> String {
@@ -104,9 +100,9 @@ pub(crate) fn agent_refused(ask: &Ask, file: &Path, answer: &str) -> Option<Stri
     }
     let text = format!("{} {}", ask.get("question"), ask.get("options"));
     let f = file.to_string_lossy();
-    sys::ok("human_floor \"$1\" \"$2\" \"$3\"", &[&text, &f, answer])
-        .or_else(|| sys::ok("ask_sets_words \"$1\"", &[&f]))
-        .map(|why| format!("it {why}"))
+    // One shell for both readers: each sources the whole entry.
+    let both = r#"if w=$(human_floor "$1" "$2" "$3"); then printf '%s\n' "$w"; else ask_sets_words "$2"; fi"#;
+    sys::ok(both, &[&text, &f, answer]).map(|why| format!("it {why}"))
 }
 
 /// Record `by`'s answer with `extra` fields in one locked rewrite (state.rs); whether it took. A
@@ -308,13 +304,14 @@ pub fn released(env: &Env, id: &str, hold: &str) -> Said {
     let f = env
         .find(id)
         .ok_or((EX_MISSING, format!("agent-ask: no ask '{id}'")))?;
-    if env.ask(&f).get("routed_hold") != hold {
+    let ask = env.ask(&f);
+    if ask.get("routed_hold") != hold {
         return Err((
             EX_MISSING,
             format!("agent-ask: {id} was not routed to hold {hold}"),
         ));
     }
-    if !env.ask(&f).get("routed_cancelled").is_empty() {
+    if !ask.get("routed_cancelled").is_empty() {
         return Err((EX_MISSING, format!("agent-ask: {id} was cancelled after it was routed, so the release of {hold} answers nothing")));
     }
     if !route::hold_free(env, hold) {

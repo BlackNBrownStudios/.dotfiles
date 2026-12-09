@@ -7,7 +7,7 @@
 //! Delivery).
 
 use super::reply::oneline;
-use super::set::{self, locked, Pair};
+use super::set::{self, locked, pair, Pair};
 use super::{exit_of, EX_BAD_CALL, EX_MISSING};
 use crate::clock::{iso_epoch, local_iso};
 use agent_core::asks::{find, Ask};
@@ -35,10 +35,6 @@ pub fn delivery_changed(root: &Path) {
 /// `NotFound`, one it cannot read says why).
 fn read(file: &Path) -> io::Result<Ask> {
     fs::read(file).map(|b| Ask::parse(&String::from_utf8_lossy(&b)))
-}
-
-fn pair(k: &str, v: &str) -> Pair {
-    (k.to_string(), v.to_string())
 }
 
 /// Record `by`'s `answer` and any `extra` fields (cmd_answer's delivery claim) in one locked

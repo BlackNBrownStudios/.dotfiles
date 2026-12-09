@@ -1103,6 +1103,8 @@ pub fn batch(env: &Env, words: &[String]) -> Out {
 /// Answer each pending pick of the batch with its recommendation, as the caller (the `answer`
 /// verb's own guards): the human's take answers as the human, a session's as an agent.
 fn batch_take(env: &Env, file: &str) {
+    // The caller is one for the whole batch: read it once, at the first pick taken.
+    let mut caller = None;
     for id in batch_ids(file) {
         let Some(f) = env.find(&id) else { continue };
         let a = env.ask(&f);
@@ -1119,7 +1121,8 @@ fn batch_take(env: &Env, file: &str) {
             eprintln!("agent-ask batch: {id} has no recommendation; left for its card");
             continue;
         }
-        relay::cli(env, &[id.clone(), rec.to_string()]);
+        let c = caller.get_or_insert_with(relay::Caller::load);
+        relay::cli_as(env, c, &[id.clone(), rec.to_string()]);
     }
     eprintln!("agent-ask batch: took the recommendation on each pending pick");
 }

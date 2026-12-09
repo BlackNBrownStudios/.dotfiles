@@ -27,12 +27,7 @@ impl Caller {
 
     fn parse(out: &str) -> Caller {
         let v = json::parse(out.trim()).unwrap_or(json::Value::Null);
-        let s = |k: &str| {
-            v.get(k)
-                .and_then(json::Value::as_str)
-                .unwrap_or("")
-                .to_string()
-        };
+        let s = |k: &str| v.at(k).as_str().unwrap_or("").to_string();
         let kind = Some(s("kind"))
             .filter(|k| !k.is_empty())
             .unwrap_or_else(|| "unknown".into());
@@ -62,10 +57,12 @@ pub struct Hit {
 
 /// Lowercase (ASCII), blanks run together, none at either end: the match the words are read by.
 fn norm(s: &str) -> String {
-    s.to_ascii_lowercase()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
+    squeeze(&s.to_ascii_lowercase())
+}
+
+/// Blanks run together, none at either end.
+fn squeeze(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// The human's entries in `agent-panel human`'s JSON lines whose words contain `quote`. The quote
@@ -77,11 +74,7 @@ fn hits_of(lines: &str, quote: &str) -> Vec<Hit> {
         .filter_map(|l| json::parse(l.trim()))
         .filter_map(|v| {
             let text = v.get("text").map(json::Value::text)?;
-            let shown = v
-                .get("shown")
-                .and_then(json::Value::as_str)
-                .unwrap_or("")
-                .to_string();
+            let shown = v.at("shown").as_str().unwrap_or("").to_string();
             let t = norm(&text);
             (t.contains(&q) && (q.chars().count() >= 3 || t == q)).then_some(Hit { text, shown })
         })
@@ -232,7 +225,6 @@ fn entries_pick(
 /// that answers several asks a line each), else the whole entry; and the whole entry. Why
 /// (2026-12-07): "jP2iY3 drop" on its own line refused "2cwwjk return".
 fn id_lines(text: &str, id: &str) -> (String, String) {
-    let squeeze = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
     let low = id.to_lowercase();
     let lines: Vec<&str> = text
         .split('\n')
@@ -308,7 +300,11 @@ fn parse<'a>(args: &'a [String], by: &str) -> Args<'a> {
 /// answered_by human with no human answer; a bare `--by human` is still refused, so an agent's own
 /// claim proves nothing.
 pub fn cli(env: &Env, args: &[String]) -> i32 {
-    let c = Caller::load();
+    cli_as(env, &Caller::load(), args)
+}
+
+/// `cli` for caller `c`, read once by a caller that answers many (the due pass's batch).
+pub fn cli_as(env: &Env, c: &Caller, args: &[String]) -> i32 {
     let in_agent = c.in_session();
     // Only the human's own hand answers as the human: a terminal, a board or the hub (kind human, no
     // session). A session, a machine or a caller of unknown kind answers as the agent.
@@ -340,7 +336,7 @@ pub fn cli(env: &Env, args: &[String]) -> i32 {
     };
     if in_agent && by != "agent" {
         if by == "human" && !quote.is_empty() {
-            return relay(env, &c, id, words, quote);
+            return relay(env, c, id, words, quote);
         }
         eprintln!("agent-ask: an agent session answers as agent, not {by}; the human answers from a board or in the session, and an attended session relays their words with --by human --quote '<their words>'");
         return EX_BAD_CALL;
