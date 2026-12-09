@@ -118,7 +118,7 @@ fn stuck() -> Pipeline {
     p
 }
 
-fn build(q: Option<&Queue>, p: Option<Pipeline>, st: &Stages) -> Rail {
+pub(crate) fn build(q: Option<&Queue>, p: Option<Pipeline>, st: &Stages) -> Rail {
     Rail::build(q, p.map(|p| Ok(Some(p))).as_ref(), st, 0)
 }
 

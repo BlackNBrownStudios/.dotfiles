@@ -84,7 +84,7 @@ BRANCH=master
 # shellcheck source=../lib/frontmatter.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/frontmatter.sh"
 # shellcheck source=../lib/chain-event.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/chain-event.sh"; . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/store-sync/feed-pulled.sh"
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/chain-event.sh"; for f in feed-pulled backup-pace; do . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/store-sync/$f.sh"; done
 TRIES=3
 # A sync waits this long for another one on this machine to finish; past it the write stays
 # committed or on disk, and the next sync pushes it.
@@ -148,11 +148,11 @@ track_backup() {
   read -r first paged 2>/dev/null < "$BACKUP_FAILS"
   if [ "$1" = 0 ]; then
     [ -z "$paged" ] || notify normal "The $STORE_NAME store's backup took HEAD again on $HOST_TAG."
-    rm -f "$BACKUP_FAILS"
+    rm -f "$BACKUP_FAILS" "$SYNC_DIR/backup-tried"
     return 0
   fi
   now=$(date +%s)
-  case "$first" in '' | *[!0-9]*) echo "$now" > "$BACKUP_FAILS"; return 0 ;; esac
+  case "$first" in '' | *[!0-9]*) echo "$now" > "$BACKUP_FAILS"; touch "$SYNC_DIR/backup-tried"; return 0 ;; esac
   [ -z "$paged" ] && [ $((now - first)) -ge "$BACKUP_ALERT_AFTER_S" ] || return 0
   notify high "The $STORE_NAME store's backup has not taken a write on $HOST_TAG for $(( (now - first) / 60 )) minutes, so the off-site copy is going stale. See $LOG"
   echo "$first paged" > "$BACKUP_FAILS"
@@ -231,7 +231,7 @@ apply_merge_drivers() {
   # files for 1,143 runs in ten days, and the fleet home's for 02:09-06:48 on 2026-11-30, each time on one
   # of these. A profile's tree (`lab/bnb/projects/...`) holds sheets and `.ids` as the personal one does;
   # a version sheet holds closed rows, merged as `board` with no renumbering, as its ids came from the
-  # sheet; `summary.md` keeps its regenerated AUTO block; the board feeds and a refs `_index.md` are
+  # sheet; `summary.md` keeps its regenerated AUTO block; the board feeds, the status pages (razer-laptop's sync stopped on status/inbox.md, 2026-12-08) and a refs `_index.md` are
   # `generated: true` (kept whole by `derived`); the continuous log gets one `### <day>` block a day; `improvements.md` takes bullets as a lesson file does. A job
   # profile (`employment/jobs/<job>/`) keeps its projects, refs and continuous log under its own root.
   local root
@@ -241,7 +241,7 @@ apply_merge_drivers() {
     [ "$root" = lab ] || agent_attrs+=("$root/projects/*/*/README.md merge=board"
       "$root/projects/*/*/agent/README.md merge=board" "$root/projects/*/*/.ids merge=ids")
   done
-  [ "$STORE_NAME" = notes ] && agent_attrs+=('lab/projects/board.md merge=derived' 'lab/projects/agent-board.md merge=derived'
+  [ "$STORE_NAME" = notes ] && agent_attrs+=('lab/projects/board.md merge=derived' 'lab/projects/agent-board.md merge=derived' 'status/*.md merge=derived'
     'journal/refs/*/_index.md merge=derived' 'journal/summaries/continuous/*.md merge=note'
     'employment/jobs/*/refs/*/_index.md merge=derived' 'employment/jobs/*/summaries/continuous/*.md merge=note')
   for a in 'queue/*/*.md merge=item' 'queue/done/*/*.md merge=item' "${agent_attrs[@]}"; do
@@ -1394,7 +1394,7 @@ cmd_sync() {
       if [ "$r" = backup ] && has_remote origin && [ -z "${down[origin]:-}" ] && ! at_head origin && [ "$round" -lt "$TRIES" ]; then
         again=1; continue
       fi
-      sync_one "$r"; rc=$?
+      sync_paced "$r"; rc=$?
       case "$rc" in
         1) down[$r]=1 why[$r]="$FETCH_ERR" ;;
         2) conflict="merging $r conflicts in ${CONFLICT_FILES:-the same files as last time}"
