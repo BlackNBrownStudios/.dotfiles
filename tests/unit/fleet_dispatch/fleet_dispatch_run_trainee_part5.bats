@@ -40,6 +40,7 @@ load 'fleet_dispatch_run_trainee'
 
 
 @test "trainee floor: a trainee PR's queued lander starts past the pace target, one trainee review live at a time" {
+  export ACCT_FLEET_CAP=1
   trainee_ready
   acct "main:ok"
   export ACCT_FLEET_CAP=6

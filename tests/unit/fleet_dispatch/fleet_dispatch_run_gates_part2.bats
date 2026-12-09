@@ -7,6 +7,7 @@ load 'fleet_dispatch_run_gates'
 
 
 @test "run with the requested class at its min_live, or no min_live, promotes no requested row" {
+  export ACCT_FLEET_CAP=1
   export DISPATCH_LOW_WATER=1
   class_floors 2 0
   project game beta "$SANDBOX/repos/game"
@@ -35,6 +36,7 @@ load 'fleet_dispatch_run_gates'
 
 
 @test "committed rows: over the low water a pass still promotes an agent row whose gates cleared, with no verdict; a pending gate and a plain row do not" {
+  export ACCT_FLEET_CAP=1
   # 2026-11-19: ar-2894 (#at/2026-11-18/1800) sat 10h past its time and #after/ rows past their closed
   # row, as no pass over the low water read the board for committed rows.
   export DISPATCH_LOW_WATER=1

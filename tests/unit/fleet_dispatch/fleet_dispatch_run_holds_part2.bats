@@ -43,6 +43,7 @@ load 'fleet_dispatch_run_holds'
 # ar-8363: a full store-sync holds store-sync's one lock, so a push inside each launch ran a round's worker starts one
 # after another (11 starts of one round recorded over 82 s on 2026-12-08).
 @test "a round's worker starts share one store push before their panes and one after, never one a launch (ar-8363)" {
+  export ACCT_FLEET_CAP=2   # the round holds the two starts; the board's top-up row waits for the next pass
   game_ready
   worker '2.0 16 1 50'
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"

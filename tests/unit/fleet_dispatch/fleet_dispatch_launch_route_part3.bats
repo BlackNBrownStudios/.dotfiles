@@ -49,6 +49,7 @@ load 'main'
 
 
 @test "pass order: a run pass starts the reds first, then fills a short class's gap ahead of a cleanup row" {
+  export ACCT_FLEET_CAP=1
   project game beta "$SANDBOX/repos/game"
   project app beta "$SANDBOX/repos/app"
   agent-queue add --project app --slug r1 --tags 'red cause:a' "fix r1" >/dev/null

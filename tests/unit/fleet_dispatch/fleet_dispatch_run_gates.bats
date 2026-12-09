@@ -47,6 +47,7 @@ load 'fleet_dispatch_run_gates'
 
 
 @test "run at or over DISPATCH_LOW_WATER, with the cleanup floor off, promotes no plain row, and 0 promotes one only for an empty queue" {
+  export ACCT_FLEET_CAP=1
   game_ready
   export DISPATCH_LOW_WATER=2
   agent-queue add --project game --slug one "one"

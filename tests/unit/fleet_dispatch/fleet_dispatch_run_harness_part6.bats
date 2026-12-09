@@ -20,6 +20,7 @@ load 'fleet_dispatch_run_harness_part2'
 # ar-5198, ar-7338: on 2026-12-02 razer-laptop read 0 of 15 while the workstation ran 57, because a pass kept
 # a start here whenever this machine had room and a worker's free share did not beat it. Workers fill first.
 @test "workers first: with room here and on the worker, the worker takes the start, whoever has more free room" {
+  export ACCT_FLEET_CAP=1
   game_ready
   # The worker's share is 92 (its memory room over what the floor leaves): it takes the start while this machine has room.
   worker '0.5 16 1 50'
@@ -115,6 +116,7 @@ load 'fleet_dispatch_run_harness_part2'
 # The class mix as a pass sees it (plan can-we-move-our-mellow-sphinx P4): three features started
 # today, an older feature and the human's newer ask queued. The pass takes agent-queue's order.
 @test "run starts the starved class first while the mix is on: the human's ask over an older feature; off, the older one (plan P4)" {
+  export ACCT_FLEET_CAP=1
   project game beta "$SANDBOX/repos/game"
   export DISPATCH_LOW_WATER=0 AGENT_QUEUE_CLASSES="$SANDBOX/classes.json"
   today="$(date +%F)"

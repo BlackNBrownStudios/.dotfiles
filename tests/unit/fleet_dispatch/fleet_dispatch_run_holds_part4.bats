@@ -8,6 +8,7 @@ load 'fleet_dispatch_run_holds'
 # ar-2550: in an open pass the human floor never runs, so the cap held the human's approved plan phases
 # 7h while the let-go started low board rows, and queued age p90 went past its bound.
 @test "project share: a ready phase of a plan the human approved passes the cap in an open pass" {
+  export ACCT_FLEET_CAP=1
   project game beta "$SANDBOX/repos/game"
   project app beta "$SANDBOX/repos/app"
   share_history 1 1
@@ -34,6 +35,7 @@ load 'fleet_dispatch_run_holds'
 # ar-4436: validate-ar-5194 waited 113m at the share cap (2026-11-24), the review of a PR whose chain
 # the cap had already let start, and tripped chain-lag.
 @test "project share: a high plan phase or validate item behind a closed after: passes the cap; a plain --after follow-up and a low phase wait" {
+  export ACCT_FLEET_CAP=1
   project game beta "$SANDBOX/repos/game"
   project app beta "$SANDBOX/repos/app"
   share_history 1 1
@@ -82,6 +84,7 @@ load 'fleet_dispatch_run_holds'
 }
 
 @test "project share: a canary or an agent's urgent on a capped project waits at the cap, as the human's urgent does not" {
+  export ACCT_FLEET_CAP=1
   project game beta "$SANDBOX/repos/game"
   project app beta "$SANDBOX/repos/app"
   share_history 1 1
@@ -115,6 +118,7 @@ load 'fleet_dispatch_run_holds'
 # ar-5372: one table, each project held at its own cap. The one shared cap it replaces counted every
 # listed project together, so a project under its own share waited while another was over.
 @test "project share: each project is held at its own cap; one under its cap starts while one over its own waits" {
+  export ACCT_FLEET_CAP=1
   two_items
   share_history 1 1
   export DISPATCH_PROJECT_SHARE='game:30 app:60'
@@ -140,6 +144,7 @@ load 'fleet_dispatch_run_holds'
 }
 
 @test "project share: with only capped work to start the cap lets go, and the fill promotes the capped project's rows too" {
+  export ACCT_FLEET_CAP=1
   project game beta "$SANDBOX/repos/game"
   agent-queue add --project game --slug fix-game --priority high "fix the game" >/dev/null
   share_history 1 0

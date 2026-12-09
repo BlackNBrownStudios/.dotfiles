@@ -144,8 +144,9 @@ exec claude-acct-room "$@"'
   # Negative control: a pass waiting on the lock ends the rounds, so the kick runs no round 2 and says so; it
   # picks nothing either, leaving the queue to that pass (kick_yields, ar-8430).
   # The kick is the waiting pid here, exec'd under the mark, so the mark names a live fleet-dispatch.
+  # The cap leaves room for two more, so it is the waiting pass that ends the kick, not the pace target.
   rm -f "$SANDBOX/hold.done"
-  run bash -c 'echo $$ > "$1/.pass-wait"; exec "$2" kick' _ "$FLEET_DISPATCH_DIR" "$REPO_ROOT/.local/bin/fleet-dispatch"
+  ACCT_FLEET_CAP=4 run bash -c 'echo $$ > "$1/.pass-wait"; exec "$2" kick' _ "$FLEET_DISPATCH_DIR" "$REPO_ROOT/.local/bin/fleet-dispatch"
   assert_success
   assert_output --partial 'kick: a pass waits on the lock, it starts the queue'
   refute_output --partial 'a wake landed during the round'   # one outcome line a round (ar-6548)

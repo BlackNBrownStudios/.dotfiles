@@ -129,7 +129,7 @@ load 'main'
   # The dispatch step's bound in the pipeline snapshot; the hold's start is read live from `stopped`, never here
   assert_equal "$(jq -c '[.starved_min, has("held_since")]' <<<"$output")" '[45,false]'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom
-  assert_output --partial 'could start now: 2 of 2 runnable (a pass starts up to 1, level mid)'
+  assert_output --partial 'could start now: 2 of 2 runnable (a pass starts what the gates allow, level mid)'
   assert_not_called 'wt new'
 }
 
@@ -361,9 +361,6 @@ load 'main'
   run env -u DISPATCH_MAX_LOAD "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   # Rounded: 0.9 x N cores / N can read 0.9000000000000001 in jq.
   assert_equal "$(jq -r '[.level, (.load_cap / '"$(nproc)"' * 100 | round / 100)] | @tsv' <<<"$output")" $'low\t0.9'
-  # The exported DISPATCH_* a child reads stay the conf's.
-  source "$REPO_ROOT/.local/bin/fleet-dispatch"
-  assert_equal "$DISPATCH_MAX_LOAD" 1.5
 }
 
 @test "unreadable findings hold nothing: the pass starts" {

@@ -165,6 +165,7 @@ tail --pid="$(cat "$FLEET_DISPATCH_DIR/.beside-open")" -f /dev/null >/dev/null 2
 
 
 @test "a wake re-read keeps to the room, and the wake it could not serve gets beside_reopen's kick (ar-7893)" {
+  export ACCT_FLEET_CAP=1
   close_during_starts
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success

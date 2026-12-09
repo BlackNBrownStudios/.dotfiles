@@ -119,6 +119,7 @@ load 'run'
 
 
 @test "run tops the queue up from the board while fewer than DISPATCH_LOW_WATER items are runnable" {
+  export ACCT_FLEET_CAP=1
   game_ready
   row game human 'second row' "- [ ] second row #high $T"
   verdict game human 'second row' dispatch S 1 other
@@ -136,6 +137,7 @@ load 'run'
 
 
 @test "run over DISPATCH_LOW_WATER queues an open sprint's dispatchable row before the queue pass, which starts it ahead of queued off-sprint items" {
+  export ACCT_FLEET_CAP=1
   export DISPATCH_LOW_WATER=2
   project game beta "$SANDBOX/repos/game"
   row game human gm-9 "- [ ] fix(game): sprint crash #high $T <!-- id:gm-9 -->"
@@ -176,6 +178,7 @@ load 'run'
 
 
 @test "run over DISPATCH_LOW_WATER still tops cleanup rows up to the cleanup min_live, as high, and nothing else" {
+  export ACCT_FLEET_CAP=1
   export DISPATCH_CLEANUP_PROJECTS=game DISPATCH_LOW_WATER=2
   class_floors 0 2
   project game beta "$SANDBOX/repos/game"
@@ -197,6 +200,7 @@ load 'run'
 
 
 @test "run over DISPATCH_LOW_WATER still tops #requested rows up to the requested min_live, on any project, and nothing else" {
+  export ACCT_FLEET_CAP=1
   export DISPATCH_LOW_WATER=2
   class_floors 1 0
   project game beta "$SANDBOX/repos/game"

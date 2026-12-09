@@ -9,6 +9,7 @@ load 'fleet_dispatch_run_holds'
 # ar-4912: every `--want` stamps #requested, a session's wind-down leftovers included, so an item an
 # agent filed (asker=agent) counts under the cap; the human's own (asker=human) still passes it.
 @test "project share: a #requested item an agent filed (asker=agent) waits at the cap; the human's starts" {
+  export ACCT_FLEET_CAP=1
   project game beta "$SANDBOX/repos/game"
   project app beta "$SANDBOX/repos/app"
   share_history 1 1

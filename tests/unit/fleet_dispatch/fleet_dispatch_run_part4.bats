@@ -8,6 +8,7 @@ load 'run'
 # Plan fleet-product-work-first P4: at 14:03 on 2026-11-23 the queue held 34 Unity items and no trader
 # one, so no floor could start trader work; the project class's min_live now reads the board for its rows.
 @test "run over DISPATCH_LOW_WATER still tops a project class under its min_live up from the board, its project's rows only, counting its items of any class" {
+  export ACCT_FLEET_CAP=1
   export DISPATCH_LOW_WATER=2
   project game beta "$SANDBOX/repos/game"
   project app beta "$SANDBOX/repos/app"
@@ -84,6 +85,7 @@ load 'run'
 
 
 @test "run with the cleanup class at its min_live does not read the board, so a fresh cleanup row waits" {
+  export ACCT_FLEET_CAP=1
   export DISPATCH_CLEANUP_PROJECTS=game DISPATCH_LOW_WATER=1
   class_floors 0 2
   project game beta "$SANDBOX/repos/game"

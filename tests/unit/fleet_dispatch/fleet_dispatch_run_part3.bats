@@ -72,6 +72,7 @@ load 'run'
 
 
 @test "a plan item goes to a headless harness only when it resumes; the same item in oneshot mode always may" {
+  export ACCT_FLEET_CAP=1
   route_ready
   srcs codex:ok:1 reserve:ok:20
   harness_set '.harnesses.codex |= del(.resume)'
