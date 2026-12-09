@@ -7,9 +7,6 @@
 # Prometheus query, the sources file, the gateway's /key/info and config yaml, the textfile's lease and its
 # temp file and rename, and each verb's arguments.
 
-# now_s -> the clock a report reads: CLAUDE_ACCT_NOW, else date +%s (the mac-mini bash may predate 5)
-now_s() { printf '%s' "${CLAUDE_ACCT_NOW:-$(date +%s)}"; }
-
 # allowance_text -> the allowance in force and where it comes from, for the fleet line (`store allowance`)
 allowance_text() { acct_store allowance --src "$BURN_OVER_SRC" --pct "$CLAUDE_ACCT_BURN_OVER_PCT"; }
 
@@ -117,8 +114,11 @@ print(json.dumps({"aliases": r.get("model_group_alias") or {}, "fallbacks": fb})
     rm -f "$tmp"
     # One page of 100 keys covers the gateway many times over; a second page fails loudly rather
     # than show a Consumers table with keys missing.
-    if (( rc == 3 )); then echo "claude-acct: gateway: more keys than one page (size=100); $out is unchanged" >&2
-    else echo "claude-acct: gateway: the answer was not the expected JSON; $out is unchanged" >&2; fi
+    case $rc in
+        3) echo "claude-acct: gateway: more keys than one page (size=100); $out is unchanged" >&2 ;;
+        1) echo "claude-acct: gateway: the answer was not the expected JSON; $out is unchanged" >&2 ;;
+        *) echo "claude-acct: gateway: gateway-snapshot failed (exit $rc); $out is unchanged" >&2 ;;
+    esac
     return 1
 }
 

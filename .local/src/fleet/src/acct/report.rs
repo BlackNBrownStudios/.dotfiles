@@ -1,4 +1,5 @@
-//! The read-only reports of claude-acct (`status`, `textfile`, `room`, `check`, `cost`, `gateway`),
+//! The read-only reports of claude-acct (the `store` ops allowance, fleet-line, status, textfile, room,
+//! room-source, check-usage, check-pace, check-underuse, cost, model-ids and gateway-snapshot),
 //! each as the function from usage rows to its output that `lib/report.sh`'s jq programs were. The
 //! rows are the usage model's (usage.rs); a reader of the world (the sources, Prometheus, the
 //! gateway, the files a report writes) stays with the caller, so every function here is pure but
@@ -732,6 +733,10 @@ pub fn cost(answer: &str) -> Option<Value> {
             Value::Num(n) => *n,
             _ => return None,
         };
+        // an increase() over no data is NaN: no cost for that session, as no sample
+        if !dollars.is_finite() {
+            continue;
+        }
         out.put(&id.text(), Value::Num(round_to(dollars, 100.0)));
     }
     Some(out)
@@ -1294,6 +1299,12 @@ mod tests {
             {"metric":{"session_id":"s2"},"value":[1,"0"]}]}}"#;
         assert_eq!(cost(answer).unwrap().to_json(), r#"{"s1":1.24,"s2":0}"#);
         assert_eq!(cost(r#"{"data":{"result":[]}}"#).unwrap().to_json(), "{}");
+        let nan = r#"{"data":{"result":[{"metric":{"session_id":"s1"},"value":[1,"NaN"]}]}}"#;
+        assert_eq!(
+            cost(nan).unwrap().to_json(),
+            "{}",
+            "a NaN sample is no cost"
+        );
         assert!(cost("not json").is_none());
         assert!(cost(r#"{"status":"error"}"#).is_none());
     }
