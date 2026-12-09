@@ -1194,6 +1194,30 @@ fn reopen_argv(mut a: Vec<String>, id: &str, why: &str) -> Result<Vec<String>, S
     Ok(a)
 }
 
+/// The Start of a row: `fleet-dispatch promote`, which moves a human row to the agent lane and
+/// queues it, not a `notes ptask` write.
+fn start_argv(w: &Write, raw: &str) -> Result<Vec<String>, String> {
+    if !is_row(raw) {
+        return Err("that is not a row's line".into());
+    }
+    let mut a: Vec<String> = [
+        "fleet-dispatch",
+        "promote",
+        "--project",
+        &w.project,
+        "--profile",
+        &w.profile,
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
+    if w.lane == "agent" {
+        a.push("--agent".into());
+    }
+    a.extend(["--raw".into(), raw.into()]);
+    Ok(a)
+}
+
 /// `a` (the `notes ptask <project>` head) with the move of the open human row `id` onto the
 /// agent board. `ptask lane` finds the row by its id on either sheet, so the head's `--agent`
 /// would say nothing; a row the page read on the agent board is refused instead.
@@ -1256,27 +1280,7 @@ pub fn argv(w: &Write) -> Result<Vec<String>, String> {
             }
             raw.clone()
         }
-        Verb::Start { raw } => {
-            if !is_row(raw) {
-                return Err("that is not a row's line".into());
-            }
-            let mut a: Vec<String> = [
-                "fleet-dispatch",
-                "promote",
-                "--project",
-                &w.project,
-                "--profile",
-                &w.profile,
-            ]
-            .into_iter()
-            .map(String::from)
-            .collect();
-            if w.lane == "agent" {
-                a.push("--agent".into());
-            }
-            a.extend(["--raw".into(), raw.clone()]);
-            return Ok(a);
-        }
+        Verb::Start { raw } => return start_argv(w, raw),
         Verb::Drop { raw, why, dup } => {
             let (why, dup) = (given(why), given(dup));
             a.extend(["--exact".into(), "drop".into()]);
@@ -1411,6 +1415,8 @@ pub use join::{
 };
 mod sprints;
 pub use sprints::*;
+#[cfg(test)]
+mod lane_tests;
 #[cfg(test)]
 mod parked_tests;
 #[cfg(test)]
