@@ -40,6 +40,9 @@ touch "$SCOUT_FILED"
 
 # The roster as lanes.yaml lists it, each pair with whether `model-lane trainee` admits it now.
 listed=$("$MODEL_LANE" trainee --listed 2>/dev/null) || { echo "ladder-scout: model-lane trainee --listed failed" >&2; scout_report FAILED "model-lane trainee --listed failed"; exit 1; }
+# Which keys are fleet keys is each source's priority in the settings registry; unread, every key would
+# look unlabeled and the run would pass having scouted none.
+settings_keys source >/dev/null || { scout_report FAILED "settings registry unread"; exit 1; }
 
 while read -r source kind _; do
     [[ "$source" == \#* || -z "$source" ]] && continue

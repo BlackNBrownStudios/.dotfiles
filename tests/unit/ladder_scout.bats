@@ -141,6 +141,13 @@ E
   assert_output --partial "nim (nim): 2 models"
 }
 
+@test "an unreadable settings registry fails the run instead of scouting no key" {
+  SETTINGS_REGISTRY="$BATS_TEST_TMPDIR/no-registry.json" run --separate-stderr "$SCOUT"
+  assert_failure 1
+  [[ "$stderr" == *"cannot read the settings registry"* ]] || fail "$stderr"
+  refute_output --partial "nim (nim)"
+}
+
 @test "a source claude-acct does not carry on this host (exit 3) is skipped, not unread" {
   printf '#!/usr/bin/env bash\necho "not here" >&2; exit 3\n' > "$LADDER_SCOUT_ACCT"
   run --separate-stderr "$SCOUT"

@@ -88,9 +88,19 @@ sources() {
         IFS=$'\t' read -r max_live basis < <(cap_of "$name" "$max_live" "$rpm" "$run_rpm")
         printf '%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\n' "$name" "$kind" "${ref/#\~/$HOME}" "$reserve" "$max_live" "$parent" "$alert" "$priority" "$run_usd" "$basis" "$rpd"
     done < "$SRC_CONF"
-    for opt in ${alerts//,/ }; do
-        [[ "$opt" == all || "$opt" == none || " $seen " == *" $opt "* ]] || echo "claude-acct: source.ALERT names $opt, which is no source in $SRC_CONF" >&2
+}
+
+# alert_ready: exit 0 when source.ALERT was read, naming on stderr each name in it that is no source (a
+# typo); exit 1 naming why when unread, so check pace reads unknown instead of a quiet green.
+alert_ready() {
+    [[ -n "$SOURCE_ALERT" ]] || { echo "claude-acct: check pace: source.ALERT is unreadable, so no source can be told over pace" >&2; return 1; }
+    local names name want
+    names=" $(sources | cut -d $'\037' -f1 | tr '\n' ' ')"
+    IFS=, read -ra want <<< "${SOURCE_ALERT// /}"
+    for name in "${want[@]}"; do
+        [[ "$name" == all || "$name" == none || "$names" == *" $name "* ]] || echo "claude-acct: source.ALERT names $name, which is no source in $SRC_CONF" >&2
     done
+    return 0
 }
 
 # cap_of <name> <max_live> <rpm> <run_rpm> -> "max_live TAB basis": the source's live cap, the lower of max_live

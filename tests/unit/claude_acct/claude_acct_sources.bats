@@ -315,6 +315,7 @@ load 'common'
   run --separate-stderr "$ACCT" check pace
   assert_success
   [[ "$stderr" == *"source.ALERT names rse, which is no source in"* ]] || fail "$stderr"
+  [[ "$(grep -c 'source.ALERT names rse' <<< "$stderr")" == 1 ]] || fail "named more than once: $stderr"
   # negative control: listed, res trips inside its reserve
   sed -i 's/^source\.ALERT|.*/source.ALERT|codex,lazer,res|0||test/' "$SETTINGS_OVERRIDES"
   run --separate-stderr "$ACCT" check pace
@@ -335,7 +336,7 @@ load 'common'
   [[ ",$output," != *",lazer,"* && ",$output," != *",all,"* ]] || fail "$output"
 }
 
-@test "check pace: with no source.ALERT readable no source is over pace, and the reason is named" {
+@test "check pace: with no source.ALERT readable the watch reads unknown (2) and names why; room still reads" {
   src_setup
   week main 30 84
   rollout 1 0 84
@@ -344,8 +345,12 @@ load 'common'
   budget sk-res key 5 20
   jq 'del(.settings[] | select(.key == "source.ALERT"))' "$SETTINGS_REGISTRY" > "$SANDBOX/registry.json"
   SETTINGS_REGISTRY="$SANDBOX/registry.json" run --separate-stderr "$ACCT" check pace
-  assert_success
+  assert_failure 2
   [[ "$stderr" == *"source.ALERT is not a setting"* ]] || fail "$stderr"
+  [[ "$stderr" == *"source.ALERT is unreadable"* ]] || fail "$stderr"
+  # dispatch never reads it: room answers as before
+  SETTINGS_REGISTRY="$SANDBOX/registry.json" run --separate-stderr "$ACCT" room --source codex --json
+  assert_success
 }
 
 @test "check pace: a team source source.ALERT names trips inside its reserve, and trips on nothing else" {

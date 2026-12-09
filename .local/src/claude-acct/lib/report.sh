@@ -403,6 +403,7 @@ cmd_check() {
             # claude-acct-usage watch), so it is not named twice. A source source.ALERT leaves out (a test
             # pool) is never over pace here, though an unread one still trips: dispatch keeps to its
             # room either way.
+            alert_ready || return 2
             local now="${CLAUDE_ACCT_NOW:-$(date +%s)}"
             rows=$(all_json nospend | jq -sc --argjson now "$now" "$FLEET_JQ"' (fleet($now) | .runs_out) as $out
                 | {pool: $out, rows: [.[] | {name, unread: (.state == "unread" and .kind != "claude"),
