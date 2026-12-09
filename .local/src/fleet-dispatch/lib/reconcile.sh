@@ -547,6 +547,11 @@ repose_ask() {
   if [[ $new =~ ^hold/human-[A-Za-z0-9_-]+$ ]]; then gate=$new
   elif [[ $new =~ ^[A-Za-z0-9_-]+$ ]] && ask_show "$new" >/dev/null; then gate="ask/$new${g#ask/$aid}"
   else
+    # A cancel in the human's words (fleet-asks' "human <date>: <words>") is the human deciding, not nobody:
+    # posed again, it asked what they had dismissed (8 of 25 re-posts by 2026-12-08: 5gadqT "releases are not
+    # human rows" came back as YykHNN, 7hnD46 "close out the duplicates" as hold human-gzPXc1). The row keeps
+    # its dead gate, so starved (stuck_rows) lists it, as for a re-post cancelled again.
+    [[ ! $rsn =~ ^(the\ )?human[\ :] ]] || return 0
     # An ask filed with no project sits in _unscoped, which post refuses as no canonical project, so the
     # row's project asks it (ar-5747: IFvaqg on ar-3131 failed on every pass of 2026-12-07).
     q=${A[question]} kind=${A[kind]:-question} ap=${A[project]:-$p}

@@ -808,7 +808,8 @@ SETTLE_SKIP_RE='\b(skip|skipped|drop|cancel|cancelled|abandon|scrap|not needed|n
 
 # repose_ask <profile> <project> <row id> <gate> <ask id> <ask file> <closed reason> -- the cancelled
 # ask posed again from its own fields, and the row's gate moved to the new ask with its option, so the
-# human decides (lesson 2026-09-16: a cancel is nobody deciding). Once per cancelled ask: REPOSED/<ask id>
+# human decides (lesson 2026-09-16: a cancel is nobody deciding), unless the cancel gives the human's own
+# words ("human <date>: ..."): that is the human deciding, so it is not posed again. Once per cancelled ask: REPOSED/<ask id>
 # names the new one, so every row gated on it, this pass or a later one (a retag that failed), moves
 # to that same ask and the human gets one question. An ask this posed, cancelled again, is left dead,
 # and starved lists it (stuck_rows). A post that fails leaves the gate for the next pass. A re-post that post
