@@ -632,6 +632,19 @@ deploy_check() {
   assert_output "$(printf '%s\n' deploy "cargo build --release --quiet in $PUB/.local/src/agent-web")"
 }
 
+@test "a deploy that pruned a link deploys again after the builds, even when a build failed (ar-6981)" {
+  rust_tool agent-web agent-web 500
+  touch "$SANDBOX/cargo.fail"
+  printf '#!/bin/sh\necho deploy >>"$NOTES_FIXTURE/calls.log"\n[ -e "$SANDBOX/pruned" ] && exit 0\n: >"$SANDBOX/pruned"\necho "  pruned    ~/.local/bin/q (dangling)"\n' >"$SANDBOX/deploy-stub"
+  chmod +x "$SANDBOX/deploy-stub"
+  export DOTFILES_DEPLOY="$SANDBOX/deploy-stub"
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --partial '~: cargo build of agent-web failed (exit 101)'
+  run grep -E '^(cargo|deploy)' "$NOTES_FIXTURE/calls.log"
+  assert_output "$(printf '%s\n' deploy "cargo build --release --quiet in $PUB/.local/src/agent-web" deploy)"
+}
+
 @test "a failed build still restarts a unit older than the binary on disk, and an empty budget builds nothing" {
   rust_tool agent-web agent-web 2000
   unit agent-web active 1000
