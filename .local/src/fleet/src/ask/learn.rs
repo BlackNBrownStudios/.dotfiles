@@ -136,7 +136,7 @@ fn disagreement<'a>(
         ));
     }
     if a.get("answered_by") == "judge"
-        || !a.all("answered_by").first().is_none_or(|b| *b == "human")
+        || a.all("answered_by").first().is_some_and(|b| *b != "human")
     {
         return None;
     }
