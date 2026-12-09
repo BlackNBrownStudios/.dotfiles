@@ -121,6 +121,29 @@ cargo_keys() { grep -E '^ +key: cargo-target-' "$1"; }
   [ "$(sort -u <<<"$output" | wc -l)" -gt 1 ]
 }
 
+# front_inputs <wf>: the queue-bin job's FRONT_INPUTS, then its cache key's inputs, each sorted on one line
+front_inputs() {
+  python3 -I - "$1" <<'PY'
+import re, sys, yaml
+job = yaml.safe_load(open(sys.argv[1]))["jobs"]["queue-bin"]
+key = next(s for s in job["steps"] if s.get("id") == "bin")["with"]["key"]
+globs = re.findall(r"'([^']+)'", key.split("hashFiles(")[-1])
+print(" ".join(sorted(job["env"]["FRONT_INPUTS"].split())))
+print(" ".join(sorted(g.removesuffix("/**") for g in globs if not g.startswith("!"))))
+PY
+}
+
+@test "queue-bin builds the merge base's fronts from the paths its cache key reads (ar-8489)" {
+  run front_inputs "$WF"
+  assert_success
+  [ "${#lines[@]}" -eq 2 ] && [ -n "${lines[0]}" ] || fail "want two lists: $output"
+  [ "${lines[0]}" = "${lines[1]}" ] || fail "FRONT_INPUTS and the key differ: $output"
+  # Negative control: a path the key reads and FRONT_INPUTS lacks is caught.
+  sed "s# .local/src/project-map # #" "$WF" >"$BATS_TEST_TMPDIR/inputs.yml"
+  run front_inputs "$BATS_TEST_TMPDIR/inputs.yml"
+  [ "${lines[0]}" != "${lines[1]}" ] || fail "a dropped input went unseen: $output"
+}
+
 # rust_job <wf>: the whole rust job's text, to the next job
 rust_job() { sed -n '/^  rust:$/,/^  [a-z][a-z-]*:$/p' "$1"; }
 

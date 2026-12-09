@@ -3,7 +3,7 @@
 # (.local/bin/agent-queue -> ../src/fleet/target/release/agent-queue, the fleet crate's front). Stow
 # serves each like any tracked file, and each dangles until its crate is built, so dotfiles-autopull
 # and the installer build them, dotfiles-deploy keeps the home link into an unbuilt one, fleet-node
-# ready checks them and tests/fail-before.sh borrows them.
+# ready checks them and tests/fail-before.sh fills them in the base's worktree from the base's build.
 # The one place that knows the link's shape. No side effects on source; the installer, which runs
 # before the stow, sources it from the checkout.
 

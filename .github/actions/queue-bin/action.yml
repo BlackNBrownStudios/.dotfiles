@@ -3,13 +3,24 @@ description: >-
   Put the queue-bin job's binaries (agent-queue, claude-acct, agent-ask, fleet-bench) where the tracked .local/bin links
   point (.local/src/fleet/target/release), so a bats file that runs one of those paths reaches the
   bash entry through the front, as a node does. Every job that runs bats uses this after the
-  checkout, and its job needs queue-bin. An artifact drops the mode bits, so the step sets them back.
+  checkout, and its job needs queue-bin. fail-before takes the merge base's build instead
+  (fleet-bin-base) into a directory of its own, which tests/fail-before.sh copies into the base's
+  worktree. An artifact drops the mode bits, so the step sets them back.
+inputs:
+  name:
+    description: the artifact, fleet-bin (this checkout's build) or fleet-bin-base (the merge base's, a pull request only)
+    default: fleet-bin
+  path:
+    description: where the binaries go, relative to the checkout
+    default: .local/src/fleet/target/release
 runs:
   using: composite
   steps:
     - uses: actions/download-artifact@v4
       with:
-        name: fleet-bin
-        path: .local/src/fleet/target/release
+        name: ${{ inputs.name }}
+        path: ${{ inputs.path }}
     - shell: bash
-      run: chmod +x .local/src/fleet/target/release/agent-queue .local/src/fleet/target/release/claude-acct .local/src/fleet/target/release/agent-ask .local/src/fleet/target/release/fleet-bench
+      env:
+        DIR: ${{ inputs.path }}
+      run: chmod +x "$DIR/agent-queue" "$DIR/claude-acct" "$DIR/agent-ask" "$DIR/fleet-bench"

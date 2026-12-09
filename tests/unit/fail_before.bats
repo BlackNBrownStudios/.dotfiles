@@ -97,26 +97,25 @@ fail_before() { env -u BATS_TEST_FILENAME -u BATS_TEST_DIRNAME -u BATS_TEST_NAME
   assert_output --partial '"sum2 adds": fails on base for the bug'
 }
 
-@test "a tracked link into a crate's build runs on base through this checkout's build, which execs the base's own entry" {
-  # The agent-queue shape: .local/bin/q links to a git-ignored build whose front execs the tracked
-  # entry beside it, so a fresh worktree of the base has the link and no build.
-  mkdir -p "$FIX/.local/bin" "$FIX/.local/src/q/target/release"
-  printf '#!/bin/sh\necho $(($1 - $2))\n' >"$FIX/.local/src/q/q.sh"
-  chmod +x "$FIX/.local/src/q/q.sh"
+@test "a tracked link into a crate's build runs on base through the base's own build, never this checkout's (ar-8489)" {
+  # The agent-queue shape: .local/bin/q links to a git-ignored build, so a fresh worktree of the base
+  # has the link and no build. The base's build subtracts, the bug; this checkout's, the fix, adds.
+  mkdir -p "$FIX/.local/bin" "$FIX/.local/src/q/target/release" "$BATS_TEST_TMPDIR/base-build"
   ln -s ../src/q/target/release/q "$FIX/.local/bin/q"
   printf 'target/\n' >>"$FIX/.gitignore"
   commit link
   git -C "$FIX" branch -f base
-  printf '#!/bin/sh\nexec "$(dirname "$(readlink -f "$0")")/../../q.sh" "$@"\n' >"$FIX/.local/src/q/target/release/q"
-  chmod +x "$FIX/.local/src/q/target/release/q"
-  printf '#!/bin/sh\necho $(($1 + $2))\n' >"$FIX/.local/src/q/q.sh"
+  printf '#!/bin/sh\necho $(($1 - $2))\n' >"$BATS_TEST_TMPDIR/base-build/q"
+  printf '#!/bin/sh\necho $(($1 + $2))\n' >"$FIX/.local/src/q/target/release/q"
+  chmod +x "$BATS_TEST_TMPDIR/base-build/q" "$FIX/.local/src/q/target/release/q"
   printf '@test "q adds" {\n  run "$BATS_TEST_DIRNAME/../../.local/bin/q" 1 2\n  [ "$output" = 3 ]\n}\n' >"$FIX/tests/unit/q.bats"
   commit fix
-  run fail_before
+  FAIL_BEFORE_BASE_BUILD=$BATS_TEST_TMPDIR/base-build run fail_before
   assert_success
   assert_output --partial '"q adds": fails on base for the bug'"'"'s reason'
-  # Negative control: with no build here to borrow, the base's link dangles, which does not count.
-  rm "$FIX/.local/src/q/target/release/q"
+  refute_output --partial 'borrows'
+  # Negative control: with no base build named, the base's link dangles even though this checkout
+  # has a build, which does not count.
   run fail_before
   assert_failure 1
   assert_output --partial '"q adds": fails on base from a missing piece, which does not count:'
