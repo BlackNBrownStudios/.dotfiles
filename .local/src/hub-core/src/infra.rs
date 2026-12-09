@@ -27,6 +27,24 @@ const LOCAL_FRESH: &str =
 pub const BENCH_QUERY: &str =
     r#"{__name__=~"agent_bench_(waiting_hours|kpi|kpi_limit|kpi_past|kpi_subject|vital)"}"#;
 
+/// The exporter's GitHub budget: `Infra::github_gap` reads both.
+fn rate_queries() -> [(&'static str, String); 2] {
+    [
+        // Calls GitHub says the exporter's token has left this hour, its emptiest bucket. The
+        // budget is per user, shared with every gh session, so 0 is the usual reason GitHub
+        // stops answering (2026-11-03: repos at 0 from 21:25Z, every job unattributed).
+        (
+            "rate_left",
+            "min(github_runner_exporter_rate_remaining)".into(),
+        ),
+        // When the spent bucket resets (epoch seconds), present only while the exporter backs off.
+        (
+            "rate_reset",
+            "max(github_runner_exporter_rate_reset_timestamp)".into(),
+        ),
+    ]
+}
+
 pub fn instant_queries() -> Vec<(&'static str, String)> {
     let mut q = vec![
         ("cc", r#"{__name__=~"cc:.+",__name__!~"cc:host_instance|cc:host_local_gate|cc:host_core_busy_ratio"}"#.into()),
@@ -54,12 +72,6 @@ pub fn instant_queries() -> Vec<(&'static str, String)> {
         // The exporter's last scrape. 0 or absent means every exporter series went stale, which
         // is a missed scrape, not GitHub down.
         ("exporter_up", r#"max(up{job="github-runner-exporter"})"#.into()),
-        // Calls GitHub says the exporter's token has left this hour, its emptiest bucket. The
-        // budget is per user, shared with every gh session, so 0 is the usual reason GitHub
-        // stops answering (2026-11-03: repos at 0 from 21:25Z, every job unattributed).
-        ("rate_left", "min(github_runner_exporter_rate_remaining)".into()),
-        // When the spent bucket resets (epoch seconds), present only while the exporter backs off.
-        ("rate_reset", "max(github_runner_exporter_rate_reset_timestamp)".into()),
         ("gates", "cc:host_local_gate".into()),
         // Each core's busy share, keyed by host and cpu, so it stays out of `cc` (keyed by host).
         ("cores", "cc:host_core_busy_ratio".into()),
@@ -88,6 +100,7 @@ pub fn instant_queries() -> Vec<(&'static str, String)> {
         // A firing owner runaway by host, class and owner (Space's runaway cell); none is no runaway.
         ("runaway", r#"ALERTS{alertname="HostOwnerRunaway",alertstate="firing"}"#.into()),
     ];
+    q.extend(rate_queries());
     // The CI nodes' pods and resources, as the cluster books them (`jobpods::queries`).
     q.extend(crate::jobpods::queries());
     q

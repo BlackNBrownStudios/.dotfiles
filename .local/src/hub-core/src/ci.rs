@@ -694,6 +694,16 @@ pub struct Glance {
 }
 
 impl Glance {
+    /// The status and the two feed lines, before `glance` fills the counts.
+    fn begin(infra: &Infra, v: &HashMap<String, f64>) -> Glance {
+        Glance {
+            level: Level::of(v.get("cc:domain_status/ci").copied()),
+            feed: infra.ci_feed(),
+            unread: infra.unread(),
+            ..Default::default()
+        }
+    }
+
     /// `waiting for a tree: arc-unity-test (10/10 trees taken); waiting for room: arc-org-light x3
     /// (1.69 cpu 1.2G each)`, each clause only when a pod waits that way; None when every pod
     /// has a node.
@@ -875,12 +885,7 @@ fn machine_busy(infra: &Infra) -> u32 {
 
 pub fn glance(infra: &Infra) -> Glance {
     let v = infra.cc_values();
-    let mut g = Glance {
-        level: Level::of(v.get("cc:domain_status/ci").copied()),
-        feed: infra.ci_feed(),
-        unread: infra.unread(),
-        ..Default::default()
-    };
+    let mut g = Glance::begin(infra, &v);
     for s in infra.get("cc") {
         if s.label("__name__") == "cc:component_status" && s.label("domain") == "ci" {
             g.parts.push(Part {
