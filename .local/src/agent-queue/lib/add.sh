@@ -325,14 +325,13 @@ plan_flags_ok() {
   [ "$5" = oneshot ] && [ -z "$6" ] || die "--plan items are queued oneshot items: no --mode plan or --running"
 }
 
-# add_owners <slug> <tags> <pr> <text> <from>: the owner checks of an add, under the lock: a red's cause, the board
-# row a promote names (`--from board:<board>:<id>`, exit AQ_EX_OWNED), the PR it names (--pr: two sessions on one
-# PR checked it five times while a third fixed it, #2539), and the plan phase its first line names. A --plan
-# phase (AQ_ITEM_PLAN) was checked as a whole by add_plan; a validate item reviews its author's PR and owns none.
+# add_owners <slug> <tags> <pr> <text> <from> [owner-check flags]: the owner checks of an add, under the lock: a
+# red's cause, the board row a promote names (`--from board:<board>:<id>`, exit AQ_EX_OWNED), the PR it names (--pr:
+# two sessions on one PR checked it five times while a third fixed it, #2539), the plan phase its first line names,
+# and what the extra flags add (the story row) in the same queue read. A --plan phase (AQ_ITEM_PLAN) was checked as
+# a whole by add_plan; a validate item reviews its author's PR and owns none.
 add_owners() {
-  local pr="$3"
-  [[ " $2 " != *" validate "* ]] || pr=''
-  owner_check --self "$1" --tags "$2" --from "${5-}" --pr "$pr" --line "$(head -1 <<<"$4")"
+  owner_check --self "$1" --tags "$2" --from "${5-}" --pr "$3" --line "$(head -1 <<<"$4")" "${@:6}"
 }
 
 # link_row <id> <project> -> "<board><TAB><profile><TAB><id>" of an open row on the project's agent board, started
@@ -761,8 +760,7 @@ self_door() {
 add_write() {
   lock
   [ -z "$(find_item "$slug")" ] || die "already in the queue: $slug (added while its row was written${story:+; row $srow on $sboard stays open})"
-  add_owners "$slug" "$tags" "$pr" "$text" "$from"
-  story_owner "$slug" "$sboard" "$srow"
+  add_owners "$slug" "$tags" "$pr" "$text" "$from" --story-board "$sboard" --story-row "$srow" --running "${running:-}"
   mkdir -p "$AQ_DIR/$state"
   local f tmp
   f="$AQ_DIR/$state/$(date +%Y%m%d-%H%M%S)-$slug.md"

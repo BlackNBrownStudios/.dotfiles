@@ -6,6 +6,7 @@
 //! function did; 64 a bad call.
 
 use super::addcheck::{self, Checks};
+use super::admitops::v;
 use super::cli::{read_shared, EX_NO};
 use super::{hold, owners};
 use crate::call::Call;
@@ -39,16 +40,10 @@ const OPS: [(&str, &[&str]); 4] = [
     ("named-row", &["--title"]),
 ];
 
-/// A value flag the wrapper always passes; unset reads empty.
-fn v<'a>(c: &'a Call, name: &str) -> &'a str {
-    c.flag(name).unwrap_or("")
-}
-
 /// row_reopened over the real notes log.
 fn reopened(row: &str, finished: &str, profile: &str) -> i32 {
     addcheck::reopened(row, finished, profile, clock::now(), |args| {
-        let a: Vec<&str> = args.iter().map(String::as_str).collect();
-        hold::run("notes", &a, &[])
+        hold::run("notes", args, &[])
     })
 }
 
@@ -70,15 +65,16 @@ fn op_owner_check(c: &Call) -> Result<i32, String> {
         project: v(c, "--project"),
         area: v(c, "--area"),
     };
-    if !q.any() {
+    let steps = q.steps();
+    if steps.is_empty() {
         return Ok(0);
     }
     let dir = Path::new(c.need("--dir")?);
     let said = match read_shared(c, dir, || owners::active_items(dir))? {
-        Ok(items) => addcheck::check(&items, &q)?,
-        Err(_busy) => addcheck::unread(&q),
+        Ok(items) => addcheck::check(&items, &q, &steps)?,
+        Err(_busy) => addcheck::unread(&q, &steps),
     };
-    for l in &said.err {
+    if let Some(l) = &said.err {
         eprintln!("{l}");
     }
     Ok(said.rc)

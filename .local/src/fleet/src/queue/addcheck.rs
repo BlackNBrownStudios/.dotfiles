@@ -5,12 +5,10 @@
 //! word for word, and the exit it left with; addops.rs runs them as store ops.
 
 use super::owners::{self, Ask, Item};
-use super::store;
-use crate::clock;
+use super::{hold, store};
+use crate::{clock, json};
 use std::path::Path;
 
-/// An add refused for work that already finished ok (AQ_EX_FINISHED).
-pub const EX_FINISHED: i32 = 4; // mechanism: the exit contract agent-queue add's callers read
 /// An add refused for a board row another live item works (AQ_EX_OWNED).
 pub const EX_OWNED: i32 = 8; // mechanism: the exit contract agent-queue add's callers read
 /// die's exit: a refusal the caller reads as a failed command.
@@ -46,22 +44,22 @@ pub struct Checks<'a> {
     pub area: &'a str,
 }
 
-/// What a check says: its lines for stderr and the exit (0 goes on).
-#[derive(Debug, PartialEq)]
+/// What a check says: its line for stderr and the exit (0 goes on).
+#[derive(Debug, Default, PartialEq)]
 pub struct Said {
-    pub err: Vec<String>,
+    pub err: Option<String>,
     pub rc: i32,
 }
 
 fn refuse(rc: i32, line: String) -> Said {
     Said {
-        err: vec![format!("agent-queue: {line}")],
+        err: Some(format!("agent-queue: {line}")),
         rc,
     }
 }
 
 /// One owner check to run, in the order the bash ran them.
-enum Step<'a> {
+pub enum Step<'a> {
     Cause(&'a str),
     From { row: &'a str, id: &'a str },
     Pr(&'a str),
@@ -70,27 +68,11 @@ enum Step<'a> {
     Area,
 }
 
-/// `^[^/[:space:]]+/[^/#[:space:]]+#[0-9]+$`: one PR ref.
-fn pr_ref(r: &str) -> bool {
-    let Some((repo, n)) = r.rsplit_once('#') else {
-        return false;
-    };
-    let Some((owner, name)) = repo.split_once('/') else {
-        return false;
-    };
-    let plain = |s: &str, bad: &[char]| {
-        !s.is_empty() && !s.chars().any(|c| c.is_whitespace() || bad.contains(&c))
-    };
-    plain(owner, &['/'])
-        && plain(name, &['/', '#'])
-        && !n.is_empty()
-        && n.bytes().all(|b| b.is_ascii_digit())
-}
-
 impl<'a> Checks<'a> {
-    /// The steps this call's values ask for. The plan phase comes from --plan, else from --line when
-    /// no plan is being queued as a whole (add_plan checked that one).
-    fn steps(&self) -> Vec<Step<'a>> {
+    /// The steps this call's values ask for, none when no check applies. The plan phase comes from
+    /// --plan, else from --line when no plan is being queued as a whole (add_plan checked that one). A
+    /// validate item reviews its author's PR and owns none.
+    pub fn steps(&self) -> Vec<Step<'a>> {
         let mut out: Vec<Step> = self
             .tags
             .split_whitespace()
@@ -104,7 +86,9 @@ impl<'a> Checks<'a> {
                 out.push(Step::From { row, id });
             }
         }
-        if pr_ref(self.pr) {
+        let validate = self.tags.split_whitespace().any(|t| t == "validate");
+        // `^[^/[:space:]]+/[^/#[:space:]]+#[0-9]+$`: one PR ref.
+        if !validate && !self.pr.contains(char::is_whitespace) && hold::whole_ref(self.pr) {
             out.push(Step::Pr(self.pr));
         }
         let (file, phases) = if !self.plan.is_empty() {
@@ -132,11 +116,6 @@ impl<'a> Checks<'a> {
             out.push(Step::Area);
         }
         out
-    }
-
-    /// Whether any check needs the queue read.
-    pub fn any(&self) -> bool {
-        !self.steps().is_empty()
     }
 }
 
@@ -167,13 +146,13 @@ impl Step<'_> {
                     q.story_row
                 ),
             ),
-            Step::Area => Said {
-                err: vec![format!(
-                    "agent-queue: could not check the queue for another item on area {}",
+            Step::Area => refuse(
+                0,
+                format!(
+                    "could not check the queue for another item on area {}",
                     q.area
-                )],
-                rc: 0,
-            },
+                ),
+            ),
         }
     }
 
@@ -205,10 +184,7 @@ impl Step<'_> {
                 EX_DIE,
                 format!("phase {ph} of {file} is already held by {own}: {claim}"),
             ),
-            Step::Area => Said {
-                err: Vec::new(),
-                rc: 0,
-            },
+            Step::Area => Said::default(),
             Step::Story => {
                 let hint = if q.running.is_empty() {
                     String::new()
@@ -228,7 +204,7 @@ impl Step<'_> {
 }
 
 /// area_held's warning: who else holds the area, or nothing.
-fn area_warning(q: &Checks, held: &[&Item]) -> Option<String> {
+fn area_warning(q: &Checks, held: &[&Item]) -> Said {
     let names: Vec<String> = held
         .iter()
         .map(|it| match it.session.as_str() {
@@ -236,21 +212,25 @@ fn area_warning(q: &Checks, held: &[&Item]) -> Option<String> {
             se => format!("{} ({} in {se})", it.slug, it.state),
         })
         .collect();
-    (!names.is_empty()).then(|| {
+    if names.is_empty() {
+        return Said::default();
+    }
+    refuse(
+        0,
         format!(
-            "agent-queue: area {} on {} is already held by {}; dispatch starts no second session there, so check this is not the same work",
+            "area {} on {} is already held by {}; dispatch starts no second session there, so check this is not the same work",
             q.area,
             q.project,
             names.join(", ")
-        )
-    })
+        ),
+    )
 }
 
-/// The owner checks of one call over the active items: the first refusal, with its exit, or the
-/// area warning (exit 0). A plan phase the calling session's own item holds is no refusal.
-pub fn check(items: &[Item], q: &Checks) -> Result<Said, String> {
-    let mut warn = Vec::new();
-    for step in q.steps() {
+/// The owner checks of one call (`steps`, from `q.steps()`) over the active items: the first refusal,
+/// with its exit, or the area warning (exit 0). A plan phase the calling session's own item holds is
+/// no refusal.
+pub fn check(items: &[Item], q: &Checks, steps: &[Step]) -> Result<Said, String> {
+    for step in steps {
         let (kind, value, me) = step.ask(q);
         let ask = Ask {
             kind,
@@ -260,30 +240,23 @@ pub fn check(items: &[Item], q: &Checks) -> Result<Said, String> {
         };
         let held = owners::owners(items, &ask)?;
         if let Step::Area = step {
-            warn.extend(area_warning(q, &held));
-            continue;
+            return Ok(area_warning(q, &held));
         }
         let mine = |it: &&&Item| matches!(step, Step::Phase { .. }) && it.slug == q.me;
         if let Some(own) = held.iter().find(|it| !mine(it)) {
             return Ok(step.refused(q, &own.slug));
         }
     }
-    Ok(Said { err: warn, rc: 0 })
+    Ok(Said::default())
 }
 
 /// What the call says when the queue stayed locked: the first check's "could not check" line.
-pub fn unread(q: &Checks) -> Said {
-    q.steps().first().map_or(
-        Said {
-            err: Vec::new(),
-            rc: 0,
-        },
-        |s| s.unread(q),
-    )
+pub fn unread(q: &Checks, steps: &[Step]) -> Said {
+    steps.first().map_or_else(Said::default, |s| s.unread(q))
 }
 
 /// The seconds of an ISO time a notes log event or an item header holds, fractional seconds cut.
-pub fn ts_epoch(s: &str) -> Option<i64> {
+fn ts_epoch(s: &str) -> Option<i64> {
     let s = s.trim();
     match s.get(19..) {
         Some(rest) if rest.starts_with('.') => {
@@ -295,16 +268,9 @@ pub fn ts_epoch(s: &str) -> Option<i64> {
 }
 
 /// The `ts` value of each JSON record in `out` (`jq -r .ts` over `notes log --json`'s lines).
-fn log_times(out: &str) -> impl Iterator<Item = &str> {
-    out.lines().filter_map(|l| {
-        let at = l.find("\"ts\"")? + 4;
-        let v = l[at..]
-            .trim_start()
-            .strip_prefix(':')?
-            .trim_start()
-            .strip_prefix('"')?;
-        v.split_once('"').map(|(t, _)| t)
-    })
+fn log_times(out: &str) -> impl Iterator<Item = String> + '_ {
+    out.lines()
+        .filter_map(|l| Some(json::parse(l)?.get("ts")?.as_str()?.to_string()))
 }
 
 /// row_reopened: 0 when the notes log shows `<board>:<key>` reopened at or after `finished`, 1 when it
@@ -316,7 +282,7 @@ pub fn reopened(
     finished: &str,
     profile: &str,
     now: i64,
-    log: impl FnOnce(&[String]) -> (i32, String),
+    log: impl FnOnce(&[&str]) -> (i32, String),
 ) -> i32 {
     let Some(since) = (!finished.is_empty())
         .then(|| clock::iso_epoch(finished))
@@ -326,29 +292,28 @@ pub fn reopened(
     };
     let days = (now - since) / 86400 + 2;
     let (board, key) = row.split_once(':').unwrap_or((row, row));
-    let mut args: Vec<String> = Vec::new();
+    let days = days.to_string();
+    let mut args = Vec::new();
     if !profile.is_empty() {
-        args.extend(["--profile".into(), profile.into()]);
+        args.extend(["--profile", profile]);
     }
-    args.extend(
-        [
-            "log",
-            "--project",
-            board,
-            "--id",
-            key,
-            "--action",
-            "reopened",
-            "--days",
-        ]
-        .map(String::from),
-    );
-    args.extend([days.to_string(), "--json".into()]);
+    args.extend([
+        "log",
+        "--project",
+        board,
+        "--id",
+        key,
+        "--action",
+        "reopened",
+        "--days",
+        &days,
+        "--json",
+    ]);
     let (rc, out) = log(&args);
     if rc != 0 {
         return 2;
     }
-    if log_times(&out).any(|t| ts_epoch(t).unwrap_or(0) >= since) {
+    if log_times(&out).any(|t| ts_epoch(&t).unwrap_or(0) >= since) {
         0
     } else {
         1
@@ -376,8 +341,7 @@ pub fn finished(
     let row = from.strip_prefix("board:").unwrap_or("");
     let h = |f: &Path, k: &str| store::header(f, k).unwrap_or_default();
     if let Some(f) = store::latest_done(dir, slug) {
-        let same =
-            text.is_empty() || super::hold::body(&f).split('\n').next() == text.split('\n').next();
+        let same = text.is_empty() || hold::body(&f).split('\n').next() == text.split('\n').next();
         if h(&f, "status") == "ok"
             && same
             && (row.is_empty() || reopened(row, &h(&f, "finished"), &h(&f, "profile")) != 0)
@@ -418,6 +382,16 @@ fn id_at(s: &str) -> Option<usize> {
     (digits > 0).then_some(letters + 1 + digits)
 }
 
+/// `p<digits>:` after the id and a space: a phase line (`ar-12 p3: ...`), which names no row.
+fn phase_ref(rest: &str) -> bool {
+    let after = rest.trim_start_matches(|c: char| c.is_ascii_whitespace());
+    let Some(a) = after.strip_prefix(['p', 'P']) else {
+        return false;
+    };
+    let d = a.bytes().take_while(u8::is_ascii_digit).count();
+    after.len() < rest.len() && d > 0 && a[d..].starts_with(':')
+}
+
 /// named_row: the one board row id a title names, lower case: a line that opens with it (`ar-12:`,
 /// `ar-12 fix`, `ar-12`), a phase line (`ar-12 p3: ...`) aside, or one it ends with in brackets
 /// (`... (ar-12).`). `None` for no id or two different ones.
@@ -427,18 +401,9 @@ pub fn named_row(title: &str) -> Option<String> {
         let s = line.trim_start_matches(|c: char| c.is_ascii_whitespace());
         if let Some(n) = id_at(s) {
             let rest = &s[n..];
-            let after = rest.trim_start_matches(|c: char| c.is_ascii_whitespace());
-            let phase = after.len() < rest.len()
-                && after
-                    .strip_prefix(['p', 'P'])
-                    .and_then(|a| {
-                        let d = a.bytes().take_while(u8::is_ascii_digit).count();
-                        (d > 0).then(|| &a[d..])
-                    })
-                    .is_some_and(|a| a.starts_with(':'));
             let ends =
                 rest.is_empty() || rest.starts_with(|c: char| c == ':' || c.is_ascii_whitespace());
-            if !phase && ends {
+            if ends && !phase_ref(rest) {
                 ids.push(s[..n].to_ascii_lowercase());
             }
         }
@@ -468,8 +433,8 @@ mod tests {
     }
 
     fn said(items: &[Item], q: &Checks) -> (i32, String) {
-        let s = check(items, q).unwrap();
-        (s.rc, s.err.join("\n"))
+        let s = check(items, q, &q.steps()).unwrap();
+        (s.rc, s.err.unwrap_or_default())
     }
 
     #[test]
@@ -491,6 +456,11 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(said(&items, &pr), (1, "agent-queue: o/r#5 is already recorded by fix-a: work it there, or take it over with agent-queue claim fix-a".into()));
+        let validate = Checks {
+            tags: "validate",
+            ..pr
+        };
+        assert_eq!(said(&items, &validate).0, 0, "a validate item owns no PR");
         let two = Checks {
             pr: "o/r#5 o/r#6",
             ..pr
@@ -582,13 +552,13 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(said(&items, &q), (0, "agent-queue: area ui on game is already held by a (running in s1), b (running); dispatch starts no second session there, so check this is not the same work".into()));
-        assert_eq!(unread(&q).rc, 0);
+        assert_eq!(unread(&q, &q.steps()).rc, 0);
+        let cause = Checks {
+            tags: "cause:x",
+            ..q
+        };
         assert_eq!(
-            unread(&Checks {
-                tags: "cause:x",
-                ..q
-            })
-            .rc,
+            unread(&cause, &cause.steps()).rc,
             1,
             "the first check's line"
         );
@@ -598,12 +568,9 @@ mod tests {
     fn reopened_reads_the_log_since_the_close() {
         let at = clock::iso_epoch("2026-12-01T00:00:00Z").unwrap();
         let log = |out: &'static str, rc: i32| {
-            move |a: &[String]| {
-                assert_eq!(
-                    a[..3],
-                    ["--profile".to_string(), "home".into(), "log".into()]
-                );
-                assert!(a.contains(&"ar-1".to_string()) && a.contains(&"4".to_string()));
+            move |a: &[&str]| {
+                assert_eq!(a[..3], ["--profile", "home", "log"]);
+                assert!(a.contains(&"ar-1") && a.contains(&"4"));
                 (rc, out.to_string())
             }
         };
