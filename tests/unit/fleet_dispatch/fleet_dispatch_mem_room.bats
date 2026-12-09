@@ -101,6 +101,16 @@ HPV_TOTAL=32536540 HPV_AVAIL=17162760 HPV_PODS=12275390 HPV_BOOKED=14980468
   # The room follows that limit: 4.0 less the 20% floor and the 1.0 held is 2.2 GiB, not the host's 60.
   DISPATCH_HOST_MEM_MIN_PCT=20 run mem_room "$output"
   assert_output --regexp '^2 0 .* its slice MemoryMax 4\.0 GiB '
+  # A user slice that reads wins over the root's memory.max.
+  local slice=$cg/user.slice/user-$(id -u).slice
+  mkdir -p "$slice"; echo $(( 3 * 1073741824 )) > "$slice/memory.current"; : > "$slice/memory.stat"; echo 9663676416 > "$slice/memory.max"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" mem
+  assert_line --index 0 'mem 67108864 62914560 - 9437184 3145728 0'
+  rm -r "$cg/user.slice"
+  # An unlimited container (memory.max is "max") reads its use and no limit.
+  echo max > "$cg/memory.max"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" mem
+  assert_line --index 0 'mem 67108864 62914560 - - 1048576 0'
   # NEGATIVE CONTROL: a cgroup root with no memory.max (the host) leaves the slice unread.
   rm "$cg/memory.max" "$cg/memory.current" "$cg/memory.stat"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" mem

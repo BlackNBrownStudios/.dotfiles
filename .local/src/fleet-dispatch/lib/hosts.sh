@@ -132,8 +132,8 @@ cmd_mem() {
   for path in "$cg/kubepods.slice" "$cg/kubepods"; do pods=$(cg_kb "$path") && break; pods=-; done
   # A fleet-agent container has no user.slice: its cgroup namespace root is its own cgroup, so its memory.max is the
   # limit (the host's root cgroup has no memory.max or memory.current, so this reads - there).
-  [ -d "$slice" ] || slice=$cg
-  if sused=$(cg_kb "$slice"); then
+  sused=$(cg_kb "$slice") || { slice=$cg; sused=$(cg_kb "$slice"); }
+  if [ -n "$sused" ]; then
     smax=$(cat "$slice/memory.max" 2>/dev/null); [[ "$smax" =~ ^[0-9]+$ ]] && smax=$(( smax / 1024 )) || smax=-
   else sused=-; fi
   if fleet-lease held >/dev/null 2>&1; then
@@ -255,7 +255,7 @@ session_kb() {
 # mem_room <mem section> [booked kB] [fleet kB] -> "<slots> <young> <share %> <why>": the sessions one machine's memory holds now,
 # from its cmd_mem section. Its room is the lesser of MemAvailable above the DISPATCH_HOST_MEM_MIN_PCT floor of
 # MemTotal less what its k3s pods book but do not use (the booking less the pods' own memory; all of it when that is
-# unread), and its user slice's MemoryMax above the same floor less what the slice holds. From either the young
+# unread), and its user slice's MemoryMax (a fleet-agent container's own cgroup memory.max, which cmd_mem reads in its place) above the same floor less what the slice holds. From either the young
 # sessions (started within WAKE_SETTLE_MIN) are charged the per-session figure (session_kb) less what each holds yet,
 # as pending_load charges a start's CPU, and the reserve (the lease's singletons, room for each to double) comes off.
 # slots is that room over the figure, young how many sessions are young, share the room over its bound's capacity
