@@ -1,12 +1,34 @@
 # shellcheck shell=bash
-# agent-ask lib/answer.sh: Taking an answer in: show, answer, said, return, cancel, answer-names and settle-session, with the relay proof, the audit and the judge review of an answer.
+# agent-ask lib/answer.sh: Taking an answer in: answer, said, return, cancel and settle-session, with the relay proof, the audit and the judge review of an answer.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-cmd_show() {
-  local id="${1:-}"; [ -n "$id" ] || { echo "usage: agent-ask show <id>" >&2; return 2; }
-  local f; f="$(find_ask "$id")"
+# word_in <word> <text> [var]: true when <word> occurs in <text> as a whole word, as `grep -wF`
+# reads it: at some occurrence, the character on each side is not a letter, digit or underscore.
+# With <var>, the caller's variable of that name gets the offset of the first such occurrence
+# (picked_option reads the words before it).
+word_in() {
+  local w="$1" h="$2" v="${3:-}" off=0 rest pre i
+  [ -n "$w" ] || return 1
+  while rest="${h:off}"; [[ "$rest" == *"$w"* ]]; do
+    pre="${rest%%"$w"*}"; i=$((off + ${#pre}))
+    { [ "$i" -eq 0 ] || [[ "${h:i-1:1}" != [[:alnum:]_] ]]; } &&
+      [[ "${h:i+${#w}:1}" != [[:alnum:]_] ]] && { [ -z "$v" ] || printf -v "$v" '%s' "$i"; return 0; }
+    off=$((i + 1))
+  done
+  return 1
+}
+
+# close_ask <status> <id> [reason...]: cancel, from the CLI or the questions panel's drop.
+close_ask() {
+  local to="$1" id="${2:-}"; shift 2 2>/dev/null || shift $#
+  [ -n "$id" ] || { echo "usage: agent-ask cancel <id> [reason...]" >&2; return 2; }
+  local f; f="$(ask_file "$id")"
   [ -n "$f" ] || { echo "agent-ask: no ask '$id'" >&2; return 1; }
-  cat "$f"
+  fm_set "$f" status "$to"
+  fm_set "$f" closed_at "$(now_iso)"
+  [ $# -gt 0 ] && fm_set "$f" closed_reason "$(oneline "$*")"
+  queue_changed
+  echo "$to $id" >&2
 }
 
 # human_words <quote> <since>: the human's own entries in this session's transcript newer than <since>
@@ -68,7 +90,7 @@ quote_picks() {
 # takes it.
 relay_proof() {
   local id="$1" quote="$2" answer="$3" f made hits why rc; RELAY_NOTE=""
-  f="$(find_ask "$id")"; [ -n "$f" ] || { echo "no ask '$id'" >&2; return 1; }
+  f="$(ask_file "$id")"; [ -n "$f" ] || { echo "no ask '$id'" >&2; return 1; }
   id="$(field "$f" id)"; made="$(now_utc "$(field "$f" created)" 2>/dev/null)"
   [ -n "$made" ] || { echo "ask $id has no created time to look after" >&2; return 1; }
   [ -n "$answer" ] || { echo "no answer given, only the words" >&2; return 1; }
@@ -155,7 +177,7 @@ cmd_answer_cli() {
       # no "relayed" note on a pending ask.
       local f id="${1:-}"; shift 2>/dev/null || true
       relay_proof "$id" "$quote" "$(oneline "$*")" || { echo "agent-ask: cannot record this as the human's answer (why: above)" >&2; return 1; }
-      f="$(find_ask "$id")"
+      f="$(ask_file "$id")"
       # An option that sets a who: human key is the human's own pick: a relay would close it with nothing applied.
       local opt; opt="$(named_option "$(field "$f" options)" "$(oneline "$*")")"
       if [ -n "$opt" ] && session_sets "$f" "$opt" >&2; then return 1; fi
@@ -179,7 +201,7 @@ cmd_answer_cli() {
 # stale page on an ask already answered or closed is refused, so no setting moves on a settled question.
 answer_setting() {
   local id="${1:-}" f opt kv st; shift
-  f="$(find_ask "$id")"; [ -n "$f" ] && [ -n "$(field "$f" set)" ] || return 0
+  f="$(ask_file "$id")"; [ -n "$f" ] && [ -n "$(field "$f" set)" ] || return 0
   opt="$(named_option "$(field "$f" options)" "$(oneline "$*")")"
   [ -n "$opt" ] && kv="$(ask_set_of "$f" "$opt")" && [ -n "$kv" ] || return 0
   st="$(field "$f" status)"
@@ -208,7 +230,7 @@ cmd_answer() {
   local id="${1:-}"; shift 2>/dev/null || true
   local answer; answer="$(oneline "$*")"
   [ -n "$id" ] && [ -n "$answer" ] || { echo "usage: agent-ask answer [--by human|judge|shepherd|agent] [--quote words] <id> <answer...>" >&2; return 2; }
-  local f; f="$(find_ask "$id")"
+  local f; f="$(ask_file "$id")"
   [ -n "$f" ] || { echo "agent-ask: no ask '$id'" >&2; return 1; }
   local of; of="$(field "$f" audit_of)"
   if [ -n "$of" ]; then audit_answer "$f" "$of" "$answer" "$by"; return; fi
@@ -294,7 +316,7 @@ cmd_return() {
     mapfile -t files < <(ask_files --all | xargs -r -d '\n' grep -lx 'answered_by: agent' 2>/dev/null)
   fi
   for id in "${ids[@]}"; do
-    f="$(find_ask "$id")"
+    f="$(ask_file "$id")"
     [ -n "$f" ] && files+=("$f") || { echo "agent-ask: no ask '$id'" >&2; rc=1; }
   done
   for f in "${files[@]}"; do
@@ -356,7 +378,7 @@ record_answer() {
 cmd_released() {
   local id="${1:-}" hold="${2:-}" f
   [ -n "$id" ] && [ -n "$hold" ] || { echo "usage: agent-ask released <id> <hold>" >&2; return 2; }
-  f="$(find_ask "$id")"
+  f="$(ask_file "$id")"
   [ -n "$f" ] || { echo "agent-ask: no ask '$id'" >&2; return 1; }
   [ "$(field "$f" routed_hold)" = "$hold" ] || { echo "agent-ask: $id was not routed to hold $hold" >&2; return 1; }
   hold_free "$hold" || { echo "agent-ask: hold $hold still stands (or could not be read); agent-hold release $hold answers $id" >&2; return 1; }
@@ -377,7 +399,7 @@ audit_answer() {
   record_answer "$f" "$by" "$answer" || return 1
   echo "answered $(field "$f" id): $answer" >&2
   [ "$by" = human ] || return 0
-  g="$(find_ask "$of")"
+  g="$(ask_file "$of")"
   [ -n "$g" ] || { echo "agent-ask: ask $of, which this audits, is gone; nothing reviewed" >&2; return 0; }
   before="$(field "$g" judge_override)"
   [ -n "$(named_option "$(field "$g" options)" "$answer")" ] ||
@@ -385,17 +407,6 @@ audit_answer() {
   review_judge_answer "$g" "$answer" audit
   after="$(field "$g" judge_override)"
   case "$after" in "$before"|kept|none) ;; *) cmd_answer "$of" "$after" ;; esac
-}
-
-# answer-names <id>: each option the human's answer to that ask names (named_options), one per line;
-# nothing when it names none, which agent-queue reads as a free-text answer that releases a gate.
-cmd_answer_names() {
-  local f; f="$(find_ask "${1:?usage: agent-ask answer-names <id>}")"
-  [ -n "$f" ] || { echo "agent-ask: no ask '$1'" >&2; return 1; }
-  load_ask "$f"
-  [ -n "${ASK[options]:-}" ] && [ -n "${ASK[answer]:-}" ] || return 0
-  named_options "${ASK[options]}" "${ASK[answer]}"
-  return 0
 }
 
 # not_an_answer <message>: true when a message to the session cannot answer a free-text ask: a

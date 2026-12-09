@@ -50,6 +50,8 @@ pub struct Setting {
     pub scope: Option<String>,
     pub reader: Option<String>,
     pub description: Option<String>,
+    /// Why its default is what it is: the comment block above its line in its conf (`settings why`).
+    pub why: Option<String>,
     /// Who may set it: `human` (the CLI refuses an agent session) or `any`; none on a locked row.
     pub who: Option<String>,
     /// The `rules.jsonl` id that says why it has its `who`, or why it is locked.

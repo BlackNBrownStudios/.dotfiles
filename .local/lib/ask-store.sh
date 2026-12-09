@@ -10,7 +10,7 @@
 #                       always 0, since an empty list and a missing file just mean none open
 #
 # Pending for the human (the Needs you count, `agent-ask list --pending`) is open and not parked:
-# agent-ask is_parked. A reader asking only whether an ask is still filed (a session's own ask, a
+# agent-ask `store parked` (asks.rs `Ask::parked`). A reader asking only whether an ask is still filed (a session's own ask, a
 # reopen on its answer) wants ask_open, since a parked ask is still filed and still gets an answer.
 # agent-core asks.rs `root` is the Rust twin of ask_root.
 

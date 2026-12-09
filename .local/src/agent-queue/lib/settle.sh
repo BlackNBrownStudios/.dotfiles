@@ -34,7 +34,6 @@ cmd_cancel() {
   why="$(cancel_why "$why" "$ask" "$quote")"
   cancel_close "$f" "$why" "$by" "$(dead_cause "$f")" "" "$as"
   unlock
-  front_sync "$slug"
 }
 
 # cancel_close <file> <why> <by> <cause> <end> [<as>] -- close an active item as cancelled: its window or session

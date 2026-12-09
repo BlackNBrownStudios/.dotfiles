@@ -84,7 +84,7 @@ find_item() { aq_store find "$1" ${2:+"$2"} ${AQ_HELD:+--held} || store_rc $?; }
 
 # latest_done <slug> -> the most recently finished item with this slug (by finished, then mtime, then
 # path), empty when there is none. newest_done -> of the done item files on stdin, one a line, the one
-# finished last (row_last_done too).
+# finished last.
 latest_done() { aq_store latest-done "$1" || store_rc $? || return 0; }
 newest_done() { aq_store newest-done || store_rc $? || return 0; }
 
@@ -160,19 +160,20 @@ hand_start() {
 # this_host -> this machine's fleet name, as fleet-hosts.sh reads it.
 this_host() { printf '%s\n' "${FLEET_HOST:-$(uname -n | cut -d. -f1)}"; }
 
-# hand_host -> this machine's fleet name when it is a fleet worker (in the roster) and not the lease holder;
+# hand_host -> this machine's fleet name when it is a fleet worker (in the roster), whoever holds the lease;
 # else nothing. The item's run is on this machine, in a tmux session hand_start records or only as the Claude
-# ids it claims (a hub window, the main checkout), and the holder's fleet-dispatch reap reads an item with no
+# ids it claims (a hub window, the main checkout), and a holder's fleet-dispatch reap reads an item with no
 # `host:` as its own: a live session on a worker read as gone and its item failed (ar-5957, ar-2000-prom-zsh
 # 2026-11-23), and one with no tmux session was read by the holder's own agent-panel and processes, so
 # razer-laptop settled four live workstation sessions on 2026-12-07 and started a second session on one
-# (ar-4935 P3). `fleet-lease held` exit 1 (another machine holds it, or this one never may) says non-holder;
-# 2, no holder known, records none. The roster test keeps a host the reap cannot reach (one not in the
-# roster) off the item, since reap reads an unlisted host as a gone session.
+# (ar-4935 P3). The holder records itself too: the lease moves, and an item its holder started with no `host:`
+# read as the next holder's own, so on 2026-12-08 the workstation, holder from 15:45, failed razer-laptop's
+# live plesa-wlak-me-through-expressive-p16 at 15:51 and 32 reaps in 7 days found no transcript to name an
+# end by (uncaused_close_share). A reader on the machine `host:` names reads it as its own (item_sessions).
+# The roster test keeps a host the reap cannot reach (one not in the roster) off the item, since reap reads an
+# unlisted host as a gone session.
 hand_host() {
-  local rc=0 me
-  fleet-lease held >/dev/null 2>&1 || rc=$?
-  [ "$rc" = 1 ] || return 0
+  local me
   me="$(this_host)"
   # shellcheck source=../lib/fleet-hosts.sh
   declare -F fleet_host >/dev/null || . "${FLEET_HOSTS_LIB:-$AQ_BIN/../lib/fleet-hosts.sh}"
@@ -225,12 +226,11 @@ slugify() {
 }
 
 # memo <key> <cmd...> -> sets MEMO_V to the command's output, cached in LIST_MEMO when the caller
-# (items_json) set LIST_MEMO_ON: a cache that lives for one listing, so a listing asks each hold
-# and each project's weight once. Without one it just runs the command, so a check after a
-# move never reads a stale answer. Sets a variable, not stdout, so the cache survives the call.
-# 8>&-: a check runs gh, rbw, agent-ask or agent-hold under the queue lock, and a daemon one of them
-# starts (rbw-agent) would inherit the lock's fd and hold the lock for its whole life, so every
-# writer timed out (2026-11-16, the first rbw call after a boot).
+# (items_json) set LIST_MEMO_ON: a cache that lives for one listing, so a listing asks each project's
+# weight once (weight_of; the holds have their own, src/queue/hold.rs). Without one it just runs the
+# command. Sets a variable, not stdout, so the cache survives the call. 8>&-: a command run under the
+# queue lock must not hold the lock's fd, or a daemon it starts holds the lock for its whole life
+# (2026-11-16, rbw-agent after a boot).
 memo() {
   local k="$1"; shift
   if [ -z "${LIST_MEMO_ON-}" ]; then MEMO_V="$("$@" 8>&-)"; return; fi
@@ -387,8 +387,8 @@ word_list() {
 }
 
 # pr_list <value> -> word_list with each forge PR URL (https://<host>/<owner>/<repo>/pull/<n>, or Forgejo's
-# /pulls/<n>) written <owner>/<repo>#<n>, the one form `pr:` and `open_pr:` store: front_sync, agent-land
-# and reap read only that, and a URL stored as given left #4530 without ci-front (2026-12-02, ar-7472).
+# /pulls/<n>) written <owner>/<repo>#<n>, the one form `pr:` and `open_pr:` store: agent-land
+# and reap read only that (2026-12-02, ar-7472).
 pr_list() {
   word_list "$(printf '%s' "$1" | tr ',' ' ' | sed -E 's|https?://[^/ ]+/([^/ ]+/[^/ ]+)/pulls?/([0-9]+)[^ ]*|\1#\2|g')"
 }

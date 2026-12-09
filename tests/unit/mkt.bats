@@ -270,3 +270,52 @@ ask_of() { "$MKT" show "$1" | jq -r .ask; }
   assert_equal "$(jq -c '[.metrics, .window.final]' <<<"$output")" '[{"wishlist_adds_7d":3},false]'
   [ "$(ledger | grep -c '"event":"metrics"')" -eq 1 ]
 }
+
+# A minimal marketing lab that keeps every layout rule of docs/operations/mkt.md.
+doctor_layout() {
+  local d="$SANDBOX/docs"
+  mkdir -p "$d/products/dodge" "$d/studio"
+  printf '# Brand\n\n## Voice\n\n- Plain.\n' > "$d/studio/brand.md"
+  printf 'products:\n  dodge:\n    channels: {reddit: draft}\n' > "$d/channels.yaml"
+  printf '# Dodge positioning\n' > "$d/products/dodge/positioning.md"
+  printf 'claims:\n  - {id: c1, text: Four players, status: live, evidence: game.json}\n  - {id: c2, text: Ten dollars, status: pending, evidence: mkt-11}\n' > "$d/products/dodge/claims.yaml"
+  printf 'pitch: {text: A four player arena, claims: [c1]}\nforms:\n  - {id: priced, text: Ten dollars, claims: [c2], held: true}\n' > "$d/products/dodge/messaging.yaml"
+  printf '# Strategies\n\n### Store page `steam-page` `capsule-art`\n' > "$d/strategies.md"
+  printf 'strategies:\n  - {id: steam-page, products: [dodge], mode: agent-human, status: planned}\n  - {id: capsule-art, products: games, mode: human, status: parked, why: spends money}\n' > "$d/strategies.yaml"
+  printf 'series:\n  - {id: dodge-wishlists, product: dodge, metric: wishlists, source: Steamworks, how: dashboard, reader: null, status: waiting on a key}\n' > "$d/metrics.yaml"
+  echo "$d"
+}
+
+@test "doctor passes a layout that keeps every rule, and names each broken one" {
+  local d; d="$(doctor_layout)"
+  run "$MKT" doctor "$d"
+  assert_success
+  assert_output --partial '0 problems'
+  # negative controls: an unheld form on a pending claim, a pitch in channels.yaml, a strategy
+  # with no heading or a bad mode, a metric with no source, a folder with no channels entry, and a
+  # product missing its claims
+  printf '  - {id: short, text: Ten dollars flat, claims: [c2, c9]}\n' >> "$d/products/dodge/messaging.yaml"
+  printf '    pitch: old copy\n' >> "$d/channels.yaml"
+  printf '  - {id: blimp, products: [nope], mode: sometimes, status: planned}\n' >> "$d/strategies.yaml"
+  printf '  - {id: dodge-ccu, product: dodge, metric: players, how: x, reader: null, status: live}\n' >> "$d/metrics.yaml"
+  mkdir "$d/products/orphan"
+  run "$MKT" doctor "$d"
+  assert_failure 1
+  assert_output --partial 'messaging.yaml: short cites c2, which is pending'
+  assert_output --partial 'messaging.yaml: short cites c9, which claims.yaml does not have'
+  refute_output --partial 'priced cites'
+  assert_output --partial 'channels.yaml: dodge has a pitch'
+  assert_output --partial 'strategies.yaml: blimp has no heading'
+  assert_output --partial "strategies.yaml: blimp mode 'sometimes'"
+  assert_output --partial 'strategies.yaml: blimp names product nope'
+  assert_output --partial 'metrics.yaml: dodge-ccu has no source'
+  assert_output --partial 'products/orphan: no entry in channels.yaml'
+  rm "$d/products/dodge/claims.yaml"
+  printf '# Brand\n' > "$d/studio/brand.md"
+  run "$MKT" doctor "$d"
+  assert_failure 1
+  assert_output --partial 'products/dodge/claims.yaml: missing'
+  assert_output --partial 'studio/brand.md: no ## Voice section'
+  run "$MKT" doctor "$SANDBOX/nowhere"
+  assert_failure 2
+}

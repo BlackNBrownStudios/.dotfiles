@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# agent-ask lib/core.sh: the ask-store helpers the verbs share: option naming, field drops, load_ask, ages and wrapping, the queue holds, the human-cancel floor, parking and session lookups.
+# agent-ask lib/store.sh, queue.sh, session.sh and the helpers view.sh, answer.sh and due.sh hold: the ask-store helpers the verbs share: option naming, field drops, load_ask, ages and wrapping, the queue holds, the human-cancel floor, parking and session lookups.
 # Each case sources the lib (and the .local/lib files it reads) into the test; HOME is sandboxed. The setup and helpers are in common.bash beside it.
 # shard-seconds: 6 (an estimate, never measured)
 
@@ -10,8 +10,13 @@ core() {
   local l="$REPO_ROOT/.local/lib"
   # shellcheck source=/dev/null
   . "$l/fmt.sh"; . "$l/frontmatter.sh"; . "$l/ask-store.sh"; . "$l/claude-transcript.sh"
-  # shellcheck source=../../../.local/src/agent-ask/lib/core.sh
-  . "$REPO_ROOT/.local/src/agent-ask/lib/core.sh"
+  # The store helpers call the Rust front by $ASK_BIN, as the entry sets it: the sandbox's bin.
+  ASK_BIN="$SANDBOX/bin"
+  local lib
+  for lib in store queue session view answer due; do
+    # shellcheck source=/dev/null
+    . "$REPO_ROOT/.local/src/agent-ask/lib/$lib.sh"
+  done
   ASKS_ROOT="$(ask_root)"
   mkdir -p "$ASKS_ROOT/demo"
 }
