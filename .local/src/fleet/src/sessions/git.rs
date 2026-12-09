@@ -1,0 +1,387 @@
+//! The git facts a pass asks of a checkout many times: its origin as a file-name-safe key, the
+//! forge remote its default branch lives on, that default branch, and one fetch of it. Each answer
+//! is cached for the pass in the pass dir (`$CACHE`), and the default branch across passes in the
+//! main cache (`$MAIN_CACHE`) for a TTL. The file names are the bash libs' own (`slug_`, `canon_`,
+//! `base_`, `fetched_` and the `.lock` of a fill), so a pass cache a bash step started is read here.
+
+use agent_core::forge::remote::{forge_remote, state_dir, Hosts};
+use std::fs::File;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+/// `git -C dir args`: stdout without the trailing newlines, None when it fails (stderr shut).
+fn git_out(dir: &str, args: &[&str]) -> Option<String> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    out.status.success().then(|| {
+        String::from_utf8_lossy(&out.stdout)
+            .trim_end_matches('\n')
+            .to_string()
+    })
+}
+
+fn git_ok(dir: &str, args: &[&str]) -> bool {
+    Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// A pass cache file of `dir`: `<cache>/<prefix><dir with / as %>`; None with no cache dir.
+fn keyed(cache: &str, prefix: &str, dir: &str) -> Option<PathBuf> {
+    (!cache.is_empty()).then(|| Path::new(cache).join(format!("{prefix}{}", dir.replace('/', "%"))))
+}
+
+fn nonempty(p: &Path) -> bool {
+    std::fs::metadata(p).is_ok_and(|m| m.len() > 0)
+}
+
+/// `body` lands at `file` whole or not at all: written beside it, then renamed. A failed write
+/// leaves no file, so the next call asks again.
+fn land(file: &Path, body: &str) {
+    let tmp = file.with_file_name(format!(
+        "{}.{}",
+        file.file_name().unwrap_or_default().to_string_lossy(),
+        std::process::id()
+    ));
+    if std::fs::write(&tmp, body).is_ok() && std::fs::rename(&tmp, file).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+}
+
+/// `file`'s content, filled by `fill` unless it exists: under a lock (`.<file>.lock` beside it,
+/// which no glob of the cache reads) and checked again under it, so of the callers that miss it at
+/// once, one fills it and the rest wait and read it. A fill that wrote nothing still marks the
+/// file, an empty one. A cache dir that cannot be written to answers `fill`'s, uncached.
+pub fn pass_fill(file: &Path, fill: impl FnOnce() -> String) -> String {
+    if let Ok(s) = std::fs::read_to_string(file) {
+        return s;
+    }
+    let lock_path = file.with_file_name(format!(
+        ".{}.lock",
+        file.file_name().unwrap_or_default().to_string_lossy()
+    ));
+    let lock = File::options()
+        .create(true)
+        .append(true)
+        .open(lock_path)
+        .and_then(|f| f.lock().map(|()| f));
+    let Ok(_held) = lock else {
+        return fill();
+    };
+    if let Ok(s) = std::fs::read_to_string(file) {
+        return s;
+    }
+    let body = fill();
+    land(file, &body);
+    body
+}
+
+/// The origin URL of `dir` as a file-name-safe key: each byte outside `[A-Za-z0-9]` is one `_`. One
+/// answer per directory per pass (`cache`), because a pass asks 700 times. None for no origin.
+pub fn repo_slug(dir: &str, cache: &str) -> Option<String> {
+    let f = keyed(cache, "slug_", dir);
+    if let Some(f) = f.as_ref().filter(|f| nonempty(f)) {
+        let s = std::fs::read_to_string(f).unwrap_or_default();
+        return Some(s.lines().next().unwrap_or_default().to_string());
+    }
+    let url = git_out(dir, &["remote", "get-url", "origin"])?;
+    let slug: String = url
+        .bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() {
+                b as char
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if let Some(f) = f {
+        land(&f, &format!("{slug}\n"));
+    }
+    Some(slug)
+}
+
+/// What `dir` lands on: `<remote> HOST/OWNER/REPO` for a checkout that lands on Forgejo (the one
+/// rule agent-land and `project-map forges` share, agent-core's `forge::remote`), else `origin`.
+/// One answer per directory per pass.
+pub fn forge_of(dir: &str, cache: &str) -> String {
+    let f = keyed(cache, "canon_", dir);
+    if let Some(f) = f.as_ref().filter(|f| nonempty(f)) {
+        let s = std::fs::read_to_string(f).unwrap_or_default();
+        return s.trim_end_matches('\n').to_string();
+    }
+    let r = match forge_remote(dir, &Hosts::from_env(), &state_dir()) {
+        Ok((remote, hostrepo)) => format!("{remote} {hostrepo}"),
+        Err(_) => "origin".to_string(),
+    };
+    if let Some(f) = f {
+        land(&f, &format!("{r}\n"));
+    }
+    r
+}
+
+/// The git remote a checkout's default branch lives on: the Forgejo remote of a Forgejo-canonical
+/// repo (its `origin` is the GitHub mirror, which trails a merge until the mirror runs), else origin.
+pub fn canonical_remote(dir: &str, cache: &str) -> String {
+    let r = forge_of(dir, cache);
+    r.split(' ').next().unwrap_or_default().to_string()
+}
+
+/// The cross-pass cache of a default branch and what asks a forge for it.
+pub struct Base<'a> {
+    pub cache: &'a str,
+    pub main_cache: &'a str,
+    /// Seconds a name in the main cache is reused.
+    pub ttl: u64,
+    /// The shared bash lib that holds `merge_proof_branch`, the one reader of a repo's default
+    /// branch when the forge does not say (fleet-states.md Owners).
+    pub merge_proof_lib: &'a str,
+}
+
+fn age_secs(p: &Path) -> Option<u64> {
+    std::fs::metadata(p)
+        .ok()?
+        .modified()
+        .ok()?
+        .elapsed()
+        .ok()
+        .map(|d| d.as_secs())
+}
+
+/// `<canonical remote>/<default branch>` of `dir`, kept in the main cache for `ttl` seconds across
+/// passes. The cache key names the remote too: clones of one origin URL may not share a forgejo
+/// remote. GitHub's answer wins (a remote's HEAD is set at clone time and goes stale when the
+/// default branch changes); the canonical remote's own default is the offline fallback, and a name
+/// this clone has no remote ref for is unused.
+pub fn default_base(dir: &str, b: &Base) -> String {
+    let Some(slug) = repo_slug(dir, b.cache) else {
+        return "origin/main".to_string();
+    };
+    let rem = canonical_remote(dir, b.cache);
+    let name = format!("base_{slug}_{rem}");
+    let key = Path::new(b.main_cache).join(&name);
+    if nonempty(&key) && age_secs(&key).is_some_and(|a| a < b.ttl) {
+        return std::fs::read_to_string(&key)
+            .unwrap_or_default()
+            .trim_end_matches('\n')
+            .to_string();
+    }
+    let fill = || default_base_fill(dir, &rem, &key, b.merge_proof_lib);
+    let out = if b.cache.is_empty() {
+        fill()
+    } else {
+        pass_fill(&Path::new(b.cache).join(&name), fill)
+    };
+    out.trim_end_matches('\n').to_string()
+}
+
+/// `default_base`'s one read a pass, with its trailing newline (the pass file's content).
+fn default_base_fill(dir: &str, rem: &str, key: &Path, lib: &str) -> String {
+    let gh = Command::new("gh")
+        .args([
+            "repo",
+            "view",
+            "--json",
+            "defaultBranchRef",
+            "-q",
+            ".defaultBranchRef.name",
+        ])
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .trim_end_matches('\n')
+                .to_string()
+        })
+        .unwrap_or_default();
+    let confirmed = !gh.is_empty()
+        && git_ok(
+            dir,
+            &[
+                "rev-parse",
+                "-q",
+                "--verify",
+                &format!("refs/remotes/{rem}/{gh}"),
+            ],
+        );
+    let branch = if confirmed {
+        gh
+    } else {
+        merge_proof_branch(lib, rem, dir)
+    };
+    // Only GitHub's answer outlives the pass: the symref may be the stale one, and a refused call
+    // must not pin it.
+    if confirmed {
+        if let Some(parent) = key.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        land(key, &format!("{rem}/{branch}\n"));
+    }
+    let branch = if branch.is_empty() { "main" } else { &branch };
+    format!("{rem}/{branch}\n")
+}
+
+/// `merge_proof_branch` of the shared bash lib `lib` for `dir` on remote `rem`: the HEAD symref of
+/// the remote, else its develop, main or master. A bridge until that lib is ported; the rule stays
+/// in the one place every bash tool reads it from.
+fn merge_proof_branch(lib: &str, rem: &str, dir: &str) -> String {
+    Command::new("bash")
+        .args([
+            "-c",
+            r#". "$1" && MERGE_PROOF_REMOTE="$2" merge_proof_branch "$3""#,
+            "_",
+            lib,
+            rem,
+            dir,
+        ])
+        .stdin(Stdio::null())
+        .stderr(Stdio::inherit())
+        .output()
+        .ok()
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .trim_end_matches('\n')
+                .to_string()
+        })
+        .unwrap_or_default()
+}
+
+/// One fetch of `dir`'s canonical remote per pass (`fetched_<slug>` marks it), so behind and
+/// conflicts are measured against the remote tip, not the last manual fetch. Worktrees of one
+/// repo share its refs, so one fetch covers them all. Nothing is fetched for a directory with no
+/// origin, or with no pass dir to mark it in.
+pub fn fetch_once(dir: &str, cache: &str) {
+    let Some(slug) = repo_slug(dir, cache) else {
+        return;
+    };
+    if cache.is_empty() {
+        return;
+    }
+    pass_fill(&Path::new(cache).join(format!("fetched_{slug}")), || {
+        let rem = canonical_remote(dir, cache);
+        git_ok(dir, &["fetch", "-q", &rem]);
+        String::new()
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_util::Scratch;
+    use std::cell::Cell;
+
+    fn init(dir: &Path, origin: &str) {
+        let run = |a: &[&str]| {
+            assert!(Command::new("git")
+                .arg("-C")
+                .arg(dir)
+                .args(a)
+                .output()
+                .unwrap()
+                .status
+                .success())
+        };
+        std::fs::create_dir_all(dir).unwrap();
+        run(&["init", "-q"]);
+        run(&["remote", "add", "origin", origin]);
+    }
+
+    #[test]
+    fn a_slug_is_one_letter_or_digit_key_per_byte_and_cached_for_the_pass() {
+        let s = Scratch::new("slug");
+        let cache = s.0.join("pass");
+        std::fs::create_dir_all(&cache).unwrap();
+        let (a, ab) = (s.0.join("a"), s.0.join("a_b"));
+        init(&ab, "git@github.com:o/r-1.git");
+        init(&a, "git@github.com:o/other.git");
+        let c = cache.to_str().unwrap();
+        let ab = ab.to_str().unwrap();
+        assert_eq!(
+            repo_slug(ab, c).as_deref(),
+            Some("git_github_com_o_r_1_git")
+        );
+        let set = Command::new("git")
+            .args([
+                "-C",
+                ab,
+                "remote",
+                "set-url",
+                "origin",
+                "git@github.com:o/changed.git",
+            ])
+            .status()
+            .unwrap();
+        assert!(set.success());
+        assert_eq!(
+            repo_slug(ab, c).as_deref(),
+            Some("git_github_com_o_r_1_git"),
+            "cached for the pass"
+        );
+        assert_eq!(
+            repo_slug(a.to_str().unwrap(), c).as_deref(),
+            Some("git_github_com_o_other_git"),
+            "no two directories share a file"
+        );
+        assert_eq!(repo_slug(s.0.join("none").to_str().unwrap(), c), None);
+        // with no pass dir nothing is cached, and the answer is read each time
+        assert!(repo_slug(ab, "").unwrap().ends_with("changed_git"));
+    }
+
+    #[test]
+    fn a_non_ascii_byte_is_one_underscore_each() {
+        let s = Scratch::new("slug-bytes");
+        init(&s.0.join("w"), "https://h.test/\u{e9}/r.git");
+        assert_eq!(
+            repo_slug(s.0.join("w").to_str().unwrap(), "").as_deref(),
+            Some("https___h_test____r_git"),
+            "the slash, the two bytes of the accent and the slash"
+        );
+    }
+
+    #[test]
+    fn a_pass_fill_runs_once_and_an_empty_fill_still_marks_the_file() {
+        let s = Scratch::new("fill");
+        let f = s.0.join("fetched_x");
+        let n = Cell::new(0);
+        let go = |out: &str| {
+            pass_fill(&f, || {
+                n.set(n.get() + 1);
+                out.to_string()
+            })
+        };
+        assert_eq!(go(""), "");
+        assert_eq!(go("late"), "", "the empty file is the answer");
+        assert_eq!(n.get(), 1);
+        assert!(f.exists() && s.0.join(".fetched_x.lock").exists());
+        // a dir that cannot be written to answers the fill, uncached
+        let gone = s.0.join("no/such/file");
+        assert_eq!(pass_fill(&gone, || "x".into()), "x");
+        assert!(!gone.exists());
+    }
+
+    #[test]
+    fn a_checkout_with_no_forgejo_host_lands_on_origin() {
+        let s = Scratch::new("forge-of");
+        init(&s.0.join("w"), "git@github.com:o/r.git");
+        let d = s.0.join("w");
+        let d = d.to_str().unwrap();
+        assert_eq!(forge_of(d, ""), "origin");
+        assert_eq!(canonical_remote(d, ""), "origin");
+    }
+}

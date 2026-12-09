@@ -1,0 +1,231 @@
+//! `fleet-sessions store <op> ...`: the core the bash libs call (the entry's `sess_store`) until
+//! the verbs that call it are ported. Not a user verb. The two exit codes besides success are the
+//! bash functions' own: 1 for an op that has no answer (`repo-slug` of a directory with no origin,
+//! `queued-in` of a PR not queued), and EX_USAGE for a call the op does not know.
+//!
+//! The flags carry what the bash holds in shell variables (the pass cache, the settings), since
+//! none of them is exported. Each op takes the flags it reads and refuses the rest:
+//! - `browsers-reap --proc P --root R --idle-min N --cap N --grace-min N`: close the agent's idle
+//!   or surplus Playwright browsers, one line each on stderr.
+//! - `repo-slug [--cache C] DIR`, `forge-of [--cache C] DIR`, `canonical-remote [--cache C] DIR`:
+//!   one answer per directory per pass, kept in C.
+//! - `default-base --cache C --main-cache M --ttl S --lib L DIR`: `<remote>/<default branch>`.
+//! - `fetch-once --cache C DIR`: one `git fetch` per repo per pass.
+//! - `train-of --key K --dir DIR PR OID`, `queued-in --key K PR`, `queue-depth --key K`,
+//!   `queue-place --key K PR`: the reads over a pass's PR-store files (K is `prs_key`, may be
+//!   empty).
+//! - `re-quote -- TEXT`: TEXT with the regex metacharacters escaped.
+
+use super::{browsers, git, prs};
+use crate::call::Call;
+use std::io::Write;
+use std::path::Path;
+
+pub use crate::call::EX_USAGE;
+
+/// The op found nothing to say: the bash function it replaced returned 1.
+const NO_ANSWER: i32 = 1;
+
+/// The flags the op was given, refused when one is outside `allowed`.
+fn only(c: &Call, allowed: &[&str]) -> Result<(), String> {
+    match c.flags.iter().find(|(k, _)| !allowed.contains(&k.as_str())) {
+        Some((k, _)) => Err(format!("{}: no flag {k}", c.op)),
+        None => Ok(()),
+    }
+}
+
+fn need<'a>(c: &'a Call, name: &str) -> Result<&'a str, String> {
+    c.flag(name).ok_or(format!("{} needs {name}", c.op))
+}
+
+fn whole(c: &Call, name: &str) -> Result<i64, String> {
+    let v = need(c, name)?;
+    v.parse()
+        .ok()
+        .filter(|n| *n >= 0)
+        .ok_or(format!("{}: {name} {v:?} is not a whole number", c.op))
+}
+
+fn exactly(c: &Call, n: usize) -> Result<(), String> {
+    if c.words.len() == n {
+        Ok(())
+    } else {
+        Err(format!("{} takes {n} word(s), got {}", c.op, c.words.len()))
+    }
+}
+
+fn emit(text: &str) {
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(text.as_bytes());
+    let _ = out.write_all(b"\n");
+}
+
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+/// The op's exit code, or why the call is refused.
+fn dispatch(c: &Call) -> Result<i32, String> {
+    let cache = c.flag("--cache").unwrap_or_default();
+    match c.op.as_str() {
+        "browsers-reap" => {
+            only(
+                c,
+                &["--proc", "--root", "--idle-min", "--cap", "--grace-min"],
+            )?;
+            exactly(c, 0)?;
+            let rule = browsers::Rule {
+                idle_min: whole(c, "--idle-min")?,
+                cap: whole(c, "--cap")?,
+                grace_min: whole(c, "--grace-min")?,
+            };
+            browsers::reap(
+                Path::new(need(c, "--proc")?),
+                need(c, "--root")?,
+                rule,
+                now(),
+            );
+        }
+        "repo-slug" => {
+            only(c, &["--cache"])?;
+            exactly(c, 1)?;
+            match git::repo_slug(&c.words[0], cache) {
+                Some(s) => emit(&s),
+                None => return Ok(NO_ANSWER),
+            }
+        }
+        "forge-of" => {
+            only(c, &["--cache"])?;
+            exactly(c, 1)?;
+            emit(&git::forge_of(&c.words[0], cache));
+        }
+        "canonical-remote" => {
+            only(c, &["--cache"])?;
+            exactly(c, 1)?;
+            emit(&git::canonical_remote(&c.words[0], cache));
+        }
+        "default-base" => {
+            only(c, &["--cache", "--main-cache", "--ttl", "--lib"])?;
+            exactly(c, 1)?;
+            let base = git::Base {
+                cache: need(c, "--cache")?,
+                main_cache: need(c, "--main-cache")?,
+                ttl: whole(c, "--ttl")? as u64,
+                merge_proof_lib: need(c, "--lib")?,
+            };
+            emit(git::default_base(&c.words[0], &base).trim_end_matches('\n'));
+        }
+        "fetch-once" => {
+            only(c, &["--cache"])?;
+            exactly(c, 1)?;
+            git::fetch_once(&c.words[0], cache);
+        }
+        "train-of" => {
+            only(c, &["--key", "--dir"])?;
+            exactly(c, 2)?;
+            if let Some(n) = prs::train_of(
+                need(c, "--key")?,
+                need(c, "--dir")?,
+                &c.words[0],
+                &c.words[1],
+            ) {
+                emit(&n);
+            }
+        }
+        "queued-in" => {
+            only(c, &["--key"])?;
+            exactly(c, 1)?;
+            if !prs::queued_in(need(c, "--key")?, &c.words[0]) {
+                return Ok(NO_ANSWER);
+            }
+        }
+        "queue-depth" => {
+            only(c, &["--key"])?;
+            exactly(c, 0)?;
+            if let Some(n) = prs::queue_depth(need(c, "--key")?) {
+                emit(&n.to_string());
+            }
+        }
+        "queue-place" => {
+            only(c, &["--key"])?;
+            exactly(c, 1)?;
+            emit(&prs::queue_place(need(c, "--key")?, &c.words[0]));
+        }
+        "re-quote" => {
+            only(c, &[])?;
+            exactly(c, 1)?;
+            emit(&prs::re_quote(&c.words[0]));
+        }
+        op => return Err(format!("no op {op}")),
+    }
+    Ok(0)
+}
+
+pub fn run(args: &[String]) -> i32 {
+    match Call::parse(args, &[]).and_then(|c| dispatch(&c)) {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("fleet-sessions: store: {e}");
+            EX_USAGE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run_args(a: &[&str]) -> i32 {
+        run(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn an_unknown_op_a_stray_flag_and_a_missing_value_are_refused() {
+        assert_eq!(run_args(&[]), EX_USAGE);
+        assert_eq!(run_args(&["nope"]), EX_USAGE);
+        assert_eq!(
+            run_args(&["queued-in", "--key", "k", "--cache", "c", "7"]),
+            EX_USAGE
+        );
+        assert_eq!(run_args(&["queued-in", "7"]), EX_USAGE, "no --key");
+        assert_eq!(run_args(&["queued-in", "--key", "k"]), EX_USAGE, "no PR");
+        assert_eq!(
+            run_args(&[
+                "browsers-reap",
+                "--proc",
+                "/p",
+                "--root",
+                "/r",
+                "--idle-min",
+                "x",
+                "--cap",
+                "4",
+                "--grace-min",
+                "1"
+            ]),
+            EX_USAGE
+        );
+    }
+
+    #[test]
+    fn an_op_with_no_answer_exits_one_and_one_with_an_answer_exits_zero() {
+        assert_eq!(run_args(&["queued-in", "--key", "", "7"]), NO_ANSWER);
+        assert_eq!(
+            run_args(&["queue-depth", "--key", ""]),
+            0,
+            "unknown prints nothing and is no fault"
+        );
+        assert_eq!(run_args(&["queue-place", "--key", "", "7"]), 0);
+        assert_eq!(
+            run_args(&["re-quote", "--", "-a.b"]),
+            0,
+            "a text that opens with -- is a word"
+        );
+        assert_eq!(
+            run_args(&["repo-slug", "/nonexistent/fleet-sessions-test"]),
+            NO_ANSWER
+        );
+    }
+}

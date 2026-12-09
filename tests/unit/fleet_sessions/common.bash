@@ -63,7 +63,7 @@ SS
   : > "$SANDBOX/lease-held"
   export FLEET_LEASE="$SANDBOX/bin/fleet-lease"
   # shellcheck source=/dev/null
-  source "$REPO_ROOT/.local/bin/fleet-sessions"
+  source "$REPO_ROOT/.local/src/fleet-sessions/fleet-sessions"
 }
 
 # A test that starts stand-in processes lists them here, so they die even when it fails.

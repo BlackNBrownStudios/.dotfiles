@@ -10,6 +10,7 @@ pub mod forge;
 pub mod hash;
 pub mod json;
 pub mod queue;
+pub mod sessions;
 
 pub mod front {
     use std::path::{Path, PathBuf};
@@ -23,6 +24,7 @@ pub mod front {
             "agent-queue" => Some(env!("FLEET_BASH_HASH_AGENT_QUEUE")),
             "claude-acct" => Some(env!("FLEET_BASH_HASH_CLAUDE_ACCT")),
             "agent-ask" => Some(env!("FLEET_BASH_HASH_AGENT_ASK")),
+            "fleet-sessions" => Some(env!("FLEET_BASH_HASH_FLEET_SESSIONS")),
             _ => None,
         }
     }
@@ -323,6 +325,12 @@ mod tests {
     }
 
     #[test]
+    fn skew_is_none_for_the_fleet_sessions_it_was_built_against() {
+        let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fleet-sessions");
+        assert_eq!(front::skew(&here).unwrap(), None);
+    }
+
+    #[test]
     fn version_line_names_both_hashes() {
         let v = front::version_line("agent-queue");
         assert!(v.starts_with("agent-queue "), "{v}");
@@ -337,6 +345,7 @@ mod tests {
             "one hash a tool"
         );
         assert_ne!(Some(bash), front::bash_hash("agent-ask"));
+        assert_ne!(Some(bash), front::bash_hash("fleet-sessions"));
         assert_eq!(front::bash_hash("agent-land"), None);
     }
 }

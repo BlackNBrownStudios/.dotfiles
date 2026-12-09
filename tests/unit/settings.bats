@@ -925,6 +925,8 @@ ROWS
   assert_equal "$(settings_get session.FLEET_IDLE_MIN)" 20
   assert_equal "$(settings_get session.FLEET_IDLE_CLOSE_MIN)" 60
   assert_equal "$(settings_get session.AGENT_BROWSER_CAP)" 4
+  assert_equal "$(settings_get session.AGENT_BROWSER_IDLE_MIN)" 60
+  assert_equal "$(settings_get session.AGENT_BROWSER_CAP_GRACE_MIN)" 10
   assert_equal "$(settings_get land.REVIEW_SHARE)" 10
   assert_equal "$(settings_get queue.AQ_HELD_DAYS)" 7
   assert_equal "$(settings_get gh.BUDGET_RESERVE)" 1000

@@ -432,8 +432,6 @@
 .local/src/fleet-sessions/fleet-sessions FLEET_SHARED_RED_MIN
 .local/src/fleet-sessions/fleet-sessions FLEET_SHELL_STALE_MIN
 .local/src/fleet-sessions/fleet-sessions FLEET_SUSPECTS_MAX
-.local/src/fleet-sessions/lib/browsers.sh AGENT_BROWSER_CAP_GRACE_MIN
-.local/src/fleet-sessions/lib/browsers.sh AGENT_BROWSER_IDLE_MIN
 .local/src/fleet-sessions/lib/core.sh FLEET_FETCH
 .local/src/fleet-sessions/lib/state.sh FLEET_LABEL_GRACE_H
 .local/src/fleet-sessions/lib/state.sh FLEET_OVERDUE_MIN

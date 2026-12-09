@@ -10,6 +10,7 @@ pub mod agent;
 pub mod asks;
 pub mod caller;
 pub mod dialog;
+pub mod fleet_state;
 pub mod fmt;
 pub mod forge;
 pub mod lines;
