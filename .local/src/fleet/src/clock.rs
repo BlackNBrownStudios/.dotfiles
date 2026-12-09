@@ -196,6 +196,12 @@ pub fn local_hm(t: i64) -> String {
     format!("{day} {:02}:{:02}", tm.hour, tm.min)
 }
 
+/// `date -d @t '+%m-%d %H:%M'` (and jq's `strflocaltime("%m-%d %H:%M")`) in the local zone.
+pub fn local_md_hm(t: i64) -> String {
+    let tm = broken_down(t, true);
+    format!("{:02}-{:02} {:02}:{:02}", tm.mon + 1, tm.mday, tm.hour, tm.min)
+}
+
 /// Days since 1970-01-01 of a `YYYY-MM-DD` (strptime's `%Y-%m-%d`, then timegm, which carries a
 /// day past its month into the next).
 pub fn day_num(s: &str) -> Option<i64> {

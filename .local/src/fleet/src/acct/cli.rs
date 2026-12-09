@@ -22,8 +22,18 @@
 //!   `gateway-refused KEYFILE MODEL KIND` (the spend a budget refuses at), `route-refused KEYFILE
 //!   MODEL`, `route-paced KEYFILE MODEL SOURCE RUN_USD` (why a route takes no start, empty while it
 //!   does) and `route-rpd MODEL RPD` (today's requests on it).
+//! - The report ops (report.rs), each over the usage rows on stdin (a stream or an array) and
+//!   `--now N`, and each printing what the bash verb printed: `status`, `fleet-line` and `allowance`
+//!   (`--allow TEXT`, or `--src` and `--pct`), `textfile`, `room [--json]` (the pick's dir on stdout,
+//!   its sentence on stderr, exit 0, 2 unread, 1 none), `room-source NAME` (one row on stdin, the
+//!   route flags, `--kind --key --model --json`; exit as `room`), `check-usage`, `check-pace` and
+//!   `check-underuse [SOURCE...]` (`--hours --gap`; exit 1 trips), `cost` (Prometheus's answer on
+//!   stdin; exit 2 when it is not one), `model-ids` (a gateway's /v1/models on stdin; exit 1 when it
+//!   is not one) and `gateway-snapshot` (teams, keys, sources and routing as four documents on
+//!   stdin, `--url --conf --at`; exit 3 for a second page of keys, 1 for an answer not JSON).
 
 use super::core;
+use super::report::{self, Refused};
 use super::route::{self, Probe};
 use super::usage::{self, Inputs};
 use crate::call::Call;
@@ -256,6 +266,143 @@ fn route_op(c: &Call) -> Result<i32, String> {
     Ok(0)
 }
 
+/// The rows on stdin and the clock a report op reads.
+fn rows_at(c: &Call) -> Result<(Vec<Value>, i64), String> {
+    Ok((stdin_rows()?, c.number("--now")? as i64))
+}
+
+/// The documents on stdin, one JSON value each, none flattened.
+fn stdin_docs() -> Result<Vec<Value>, String> {
+    let text = stdin_text();
+    json::stream(&text)
+        .map(|v| v.map(|(v, _)| v).map_err(|at| format!("stdin is not JSON at byte {at}")))
+        .collect()
+}
+
+/// A report op: its exit code, 1 (or 2, 3) as the bash verb it replaced exited.
+fn report_op(c: &Call) -> Result<i32, String> {
+    let line = |s: &str| emit(s.as_bytes());
+    match c.op.as_str() {
+        "allowance" => {
+            c.words_at_most(0)?;
+            c.flags_in(&["--src", "--pct"])?;
+            line(&report::allowance_text(&c.text("--src"), &c.text("--pct")));
+        }
+        "fleet-line" => {
+            c.words_at_most(0)?;
+            c.flags_in(&["--now", "--allow"])?;
+            let (rows, now) = rows_at(c)?;
+            let fleet = usage::fleet(&rows, now, usage::over_factor()?);
+            line(&report::fleet_line(&fleet, now, &c.text("--allow")));
+        }
+        "status" => {
+            c.words_at_most(0)?;
+            c.flags_in(&["--now", "--allow"])?;
+            let (rows, now) = rows_at(c)?;
+            let table = report::status_table(&rows, now, usage::over_factor()?, &c.text("--allow"));
+            print!("{table}");
+        }
+        "textfile" => {
+            c.words_at_most(0)?;
+            c.flags_in(&["--now"])?;
+            let (rows, now) = rows_at(c)?;
+            let fleet = usage::fleet(&rows, now, usage::over_factor()?);
+            print!("{}", report::textfile(&rows, &fleet));
+        }
+        "room" => {
+            c.words_at_most(0)?;
+            c.flags_in(&["--now", "--json"])?;
+            let (rows, now) = rows_at(c)?;
+            let pick = report::pick(&rows, now);
+            if c.flag("--json").is_some() {
+                let answer = report::room_json(&rows, &pick, now, usage::over_factor()?);
+                line(&answer.to_pretty());
+            } else if pick.name.is_empty() {
+                eprintln!("claude-acct: {}", pick.why);
+            } else {
+                eprintln!("claude-acct: room on {}", pick.line);
+                line(&pick.dir);
+            }
+            return Ok(match (pick.name.is_empty(), pick.unread) {
+                (false, _) => 0,
+                (true, true) => 2,
+                (true, false) => 1,
+            });
+        }
+        "room-source" => {
+            let w = c.words_of(&["a source name"])?;
+            let own = ["--kind", "--key", "--model", "--json"];
+            c.refuse_unless(|k| COMMON.contains(&k) || ROUTE_FLAGS.contains(&k) || own.contains(&k))?;
+            let mut row = stdin_rows()?.into_iter().next().ok_or("room-source: no row on stdin")?;
+            report::room_source(&mut row, &c.probe()?, w[0], &c.text("--kind"), &c.text("--key"), &c.text("--model"));
+            if c.flag("--json").is_some() {
+                line(&row.to_json());
+            } else {
+                line(&report::room_sentence(&row));
+            }
+            return Ok(report::room_exit(&row));
+        }
+        "check-usage" => {
+            c.words_at_most(0)?;
+            c.flags_in(&[])?;
+            let (msg, rc) = report::check_usage(&stdin_rows()?);
+            line(&msg);
+            return Ok(rc);
+        }
+        "check-pace" => {
+            c.words_at_most(0)?;
+            c.flags_in(&["--now"])?;
+            let (rows, now) = rows_at(c)?;
+            let (msg, rc) = report::check_pace(&rows, now, usage::over_factor()?);
+            line(&msg);
+            return Ok(rc);
+        }
+        "check-underuse" => {
+            c.flags_in(&["--now", "--hours", "--gap"])?;
+            let (rows, now) = rows_at(c)?;
+            let (hours, gap) = (c.number("--hours")?, c.number("--gap")?);
+            let (msg, rc) = report::check_underuse(&rows, now, hours, gap, &c.words);
+            line(&msg);
+            return Ok(rc);
+        }
+        "cost" => {
+            c.words_at_most(0)?;
+            c.flags_in(&[])?;
+            match report::cost(&stdin_text()) {
+                Some(by_session) => line(&by_session.to_json()),
+                None => {
+                    eprintln!("claude-acct: cost: cannot read Prometheus");
+                    return Ok(2);
+                }
+            }
+        }
+        "model-ids" => {
+            c.words_at_most(0)?;
+            c.flags_in(&[])?;
+            match report::model_ids(&stdin_text()) {
+                Some(ids) => ids.iter().for_each(|id| line(id)),
+                None => return Ok(1),
+            }
+        }
+        "gateway-snapshot" => {
+            c.words_at_most(0)?;
+            c.flags_in(&["--url", "--conf", "--at"])?;
+            let docs = stdin_docs()?;
+            let [teams, keys, sources, routing] = docs.as_slice() else {
+                return Err("gateway-snapshot: stdin is teams, keys, sources and routing, four documents".into());
+            };
+            let at = c.number("--at")?;
+            match report::gateway_snapshot(teams, keys, sources, routing, &c.text("--url"), &c.text("--conf"), at) {
+                Ok(snapshot) => line(&snapshot.to_pretty()),
+                Err(Refused::MoreKeys) => return Ok(3),
+                Err(Refused::NotJson) => return Ok(1),
+            }
+        }
+        _ => return route_op(c),
+    }
+    Ok(0)
+}
+
 fn emit(bytes: &[u8]) {
     let mut out = std::io::stdout().lock();
     let _ = out.write_all(bytes);
@@ -315,7 +462,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         "usage-row" => usage_row(c)?,
         "fold" => fold(c)?,
         "fleet" => fleet(c)?,
-        _ => return route_op(c),
+        _ => return report_op(c),
     }
     Ok(0)
 }
@@ -346,7 +493,7 @@ fn fleet(c: &Call) -> Result<(), String> {
 }
 
 pub fn run(args: &[String]) -> i32 {
-    match Call::parse(args, &[]).and_then(|c| dispatch(&c)) {
+    match Call::parse(args, &["--json"]).and_then(|c| dispatch(&c)) {
         Ok(rc) => rc,
         Err(e) => {
             eprintln!("claude-acct: store: {e}");
@@ -467,5 +614,29 @@ mod tests {
         );
         assert_eq!(run_args(&["accounts", "--home", "/no/such"]), 0);
         assert_eq!(run_args(&["accounts-file", "--proc", "/p"]), 0);
+    }
+
+    #[test]
+    fn a_report_call_the_op_does_not_take_is_a_usage_error_before_it_reads_stdin() {
+        for call in [
+            &["status", "extra", "--now", "1"][..],
+            &["status", "--bogus", "1", "--now", "1"],
+            &["fleet-line", "x", "--now", "1"],
+            &["textfile", "--out", "f", "--now", "1"],
+            &["room", "x"],
+            &["room-source"],
+            &["room-source", "a", "b"],
+            &["room-source", "a", "--bogus", "1"],
+            &["check-usage", "x"],
+            &["check-pace", "--hours", "1", "--now", "1"],
+            &["check-underuse", "--bogus", "1"],
+            &["cost", "7d"],
+            &["model-ids", "x"],
+            &["gateway-snapshot", "x"],
+            &["gateway-snapshot", "--bogus", "1"],
+            &["allowance", "x"],
+        ] {
+            assert_eq!(run_args(call), EX_USAGE, "{call:?}");
+        }
     }
 }

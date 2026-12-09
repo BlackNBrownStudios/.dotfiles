@@ -146,9 +146,13 @@ acct_store() { "$ACCT_BIN/claude-acct" store "$1" --proc "$PROC" --home "$HOME" 
 # read-remote, gateway-get, gateway-refused, route-refused, route-paced, route-rpd. It reads the cache, its TTL,
 # harnesses.json, this host's name and the clock from these flags, and Prometheus through prom.sh; the PROM_TIMEOUT
 # prefix exports the guard to the store and its prom.sh bridge only. date +%s, since the mac-mini bash may predate 5.
-acct_route() {
+acct_route() { acct_probe "$1" -- "${@:2}"; }
+# acct_probe <op> [flag value...] [-- word...]: acct_route's flags with the op's own, for an op that takes more than words (room-source).
+# The report ops (src/acct/report.rs: status, textfile, room, room-source, check-*, cost, model-ids, gateway-snapshot, allowance,
+# fleet-line) take the usage rows on stdin and print the verb's answer; lib/report.sh reads the rows and writes the textfile.
+acct_probe() {
     PROM_TIMEOUT=$PROM_TIMEOUT acct_store "$1" --cache "$CACHE" --ttl "$TTL" --harnesses "$HARNESSES" --lib "$ACCT_BIN/../lib" --sources "$SRC_CONF" \
-        --me "${CLAUDE_ACCT_HOST:-${HOSTNAME%%.*}}" --now "${CLAUDE_ACCT_NOW:-$(date +%s)}" -- "${@:2}"
+        --me "${CLAUDE_ACCT_HOST:-${HOSTNAME%%.*}}" --now "${CLAUDE_ACCT_NOW:-$(date +%s)}" "${@:2}"
 }
 # accounts -> "name US dir" per account (US = \037, never collapsed like a tab), dir empty for the main one.
 accounts() { acct_store accounts; }
