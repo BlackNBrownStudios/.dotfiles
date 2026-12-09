@@ -746,53 +746,21 @@ mod tests {
     }
 
     #[test]
-    fn a_week_a_third_gone_and_a_fifth_used_has_room_and_the_row_keeps_jq_key_order() {
-        let r = row(&inputs(week(20.0, 112)));
-        let keys: Vec<&str> = match &r {
-            Value::Obj(kv) => kv.iter().map(|(k, _)| k.as_str()).collect(),
+    fn the_row_keeps_jq_key_order() {
+        let keys: Vec<String> = match row(&inputs(week(20.0, 112))) {
+            Value::Obj(kv) => kv.into_iter().map(|(k, _)| k).collect(),
             _ => vec![],
         };
-        assert_eq!(
-            keys,
-            [
-                "name",
-                "kind",
-                "dir",
-                "email",
-                "state",
-                "paced",
-                "window",
-                "reserve",
-                "plan",
-                "reached",
-                "parent",
-                "alert",
-                "max_live",
-                "max_live_basis",
-                "run_usd",
-                "rpd",
-                "usd_used",
-                "usd_max",
-                "five_hour",
-                "five_hour_resets",
-                "week_used",
-                "week_gone",
-                "resets",
-                "read_at",
-                "live",
-                "working",
-                "working_cost",
-                "burn",
-                "rate",
-                "usd_24h",
-                "sustain",
-                "run_out",
-                "on_pace_idle",
-                "on_pace_burn",
-                "rank",
-                "room"
-            ]
-        );
+        let want = "name kind dir email state paced window reserve plan reached parent alert \
+            max_live max_live_basis run_usd rpd usd_used usd_max five_hour five_hour_resets \
+            week_used week_gone resets read_at live working working_cost burn rate usd_24h \
+            sustain run_out on_pace_idle on_pace_burn rank room";
+        assert_eq!(keys.join(" "), want);
+    }
+
+    #[test]
+    fn a_week_a_third_gone_and_a_fifth_used_has_room() {
+        let r = row(&inputs(week(20.0, 112)));
         // 168 h week, 112 h left: 56 h gone is 33.3333%
         assert_eq!(text(&r, "week_gone"), "33.3333");
         assert_eq!(text(&r, "resets"), (NOW + 112 * 3600).to_string());
