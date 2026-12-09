@@ -285,121 +285,73 @@ mod tests {
         );
     }
 
+    /// `op` with each flag given its value.
+    fn call(op: &str, flags: &[(&str, &str)]) -> i32 {
+        let mut a = vec![op];
+        for (k, v) in flags {
+            a.extend([*k, *v]);
+        }
+        run(&a)
+    }
+
     #[test]
-    fn the_refusals_keep_their_exits() {
-        assert_eq!(
-            run(&[
+    fn the_door_and_the_story_keep_their_exits() {
+        let door = |running| {
+            call(
                 "row-door",
-                "--row",
-                "ar-1",
-                "--running",
-                "",
-                "--board",
-                "b",
-                "--profile",
-                ""
-            ]),
-            admit::EX_HELD
-        );
-        assert_eq!(
-            run(&[
-                "row-door",
-                "--row",
-                "ar-1",
-                "--running",
-                "1",
-                "--board",
-                "b",
-                "--profile",
-                ""
-            ]),
-            0
-        );
-        assert_eq!(
-            run(&["story-refused", "--story", "gated", "--slug", "x"]),
-            admit::EX_GATED
-        );
-        assert_eq!(run(&["story-refused", "--story", "", "--slug", "x"]), 0);
-        assert_eq!(
-            run(&["row-guard", "--row", "x", "--shaped", "", "--from", ""]),
-            64
-        );
-        assert_eq!(
-            run(&[
-                "job-keep-gates",
-                "--mode",
-                "job",
-                "--pulled",
-                "0",
-                "--after-rows",
-                ""
-            ]),
-            64
-        );
-        assert_eq!(
-            run(&[
-                "overflow-say",
-                "--kept",
-                "",
-                "--project",
-                "p",
-                "--name",
-                "x",
-                "--gates",
-                ""
-            ]),
-            EX_NO
-        );
-        assert_eq!(
-            run(&[
-                "overflow-say",
-                "--kept",
-                "gated",
-                "--project",
-                "p",
-                "--name",
-                "x",
-                "--gates",
-                ""
-            ]),
-            admit::EX_GATED
-        );
-        assert_eq!(
-            run(&[
-                "board-hold",
-                "--row",
-                "",
-                "--from",
-                "board:p:p-1",
-                "--slug",
-                "x",
-                "--gates",
-                "",
-                "--board",
-                "",
-                "--lab",
-                ""
-            ]),
-            admit::EX_HELD
-        );
-        assert_eq!(
-            run(&[
-                "board-hold",
-                "--row",
-                "",
-                "--from",
-                "human",
-                "--slug",
-                "x",
-                "--gates",
-                "",
-                "--board",
-                "",
-                "--lab",
-                ""
-            ]),
-            0
-        );
+                &[
+                    ("--row", "ar-1"),
+                    ("--running", running),
+                    ("--board", "b"),
+                    ("--profile", ""),
+                ],
+            )
+        };
+        assert_eq!(door(""), admit::EX_HELD);
+        assert_eq!(door("1"), 0);
+        let story = |s| call("story-refused", &[("--story", s), ("--slug", "x")]);
+        assert_eq!(story("gated"), admit::EX_GATED);
+        assert_eq!(story(""), 0);
+    }
+
+    #[test]
+    fn the_guards_refuse_with_64() {
+        let guard = [("--row", "x"), ("--shaped", ""), ("--from", "")];
+        assert_eq!(call("row-guard", &guard), 64);
+        let keep = [("--mode", "job"), ("--pulled", "0"), ("--after-rows", "")];
+        assert_eq!(call("job-keep-gates", &keep), 64);
         assert_eq!(run(&["row-guard", "--nope", "x"]), 64, "an unknown flag");
+    }
+
+    #[test]
+    fn an_overflow_and_a_board_hold_keep_their_exits() {
+        let say = |kept| {
+            call(
+                "overflow-say",
+                &[
+                    ("--kept", kept),
+                    ("--project", "p"),
+                    ("--name", "x"),
+                    ("--gates", ""),
+                ],
+            )
+        };
+        assert_eq!(say(""), EX_NO);
+        assert_eq!(say("gated"), admit::EX_GATED);
+        let hold = |from| {
+            call(
+                "board-hold",
+                &[
+                    ("--row", ""),
+                    ("--from", from),
+                    ("--slug", "x"),
+                    ("--gates", ""),
+                    ("--board", ""),
+                    ("--lab", ""),
+                ],
+            )
+        };
+        assert_eq!(hold("board:p:p-1"), admit::EX_HELD);
+        assert_eq!(hold("human"), 0);
     }
 }
