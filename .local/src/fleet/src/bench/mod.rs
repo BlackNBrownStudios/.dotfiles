@@ -2,6 +2,7 @@
 //! until the verbs that call them are ported.
 
 pub mod board;
+pub mod chain;
 pub mod cli;
 pub mod flow;
 pub mod kpi;

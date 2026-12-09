@@ -31,6 +31,13 @@
 //! - `forecast-scores --rows FILE --todo FILE --now EPOCH --horizon HOURS`: one compact score a
 //!   line for each frozen forecast in FILE that resolved.
 //!
+//! - `chain-links --now EPOCH --days N --fix EPOCH --grace SECONDS [--items FILE] [--done FILE]
+//!   [--feed FILE] [--projects FILE] [--ci FILE] [--reopens FILE] [--orphans FILE] [--epics FILE]
+//!   [--canary FILE]`: chain_links' ten `key=value` lines over the reads it gathered; a source with
+//!   no flag is one it could not read, so its KPIs print `?`. `--orphans`, `--epics` and `--canary`
+//!   are what the jq home of row_owned, epic_landed and run_mode_is answered (chain.sh asks it).
+//! - `chain-release`: release_kpis' `{overdue, drift}` on stdin as chain_release's two lines.
+//!
 //! - `pipeline-json --now EPOCH --registry FILE --limits FILE --profile P --intake-dir DIR
 //!   --intake-tail N [--ingest FILE] [--conf-dir DIR] [--stopped FILE] [--items FILE] [--done FILE]
 //!   [--feed FILE] [--record FILE] [--verdicts FILE] [--headroom FILE] [--passes FILE] [--cap FILE]
@@ -38,7 +45,7 @@
 //!   gathered; a source with no flag is one it could not read, so its numbers are null. Exits 1
 //!   when the stage registry cannot be read.
 
-use super::{board, flow, kpi, outcomes, pipeline};
+use super::{board, chain, flow, kpi, outcomes, pipeline};
 use crate::call::Call;
 use crate::json;
 use std::io::{Read, Write};
@@ -146,6 +153,11 @@ fn dispatch(c: &Call) -> Result<(), Fail> {
         "vs" => vs_cmd(c)?,
         "forecast-scores" => scores_cmd(c)?,
         "pipeline-json" => pipeline_cmd(c)?,
+        "chain-links" => links_cmd(c)?,
+        "chain-release" => {
+            flags_only(c, &[])?;
+            print_lines(&chain::release_lines(&stdin_value()?))?;
+        }
         op if op.starts_with("kpi-") => kpi_op(c)?,
         op => return Err(Fail::Usage(format!("no op {op}"))),
     }
@@ -350,6 +362,55 @@ fn pipeline_cmd(c: &Call) -> Result<(), Fail> {
         holder: c.flag("--holder").unwrap_or(""),
     };
     print(&(pipeline::json(&src).map_err(Fail::Read)?.to_json() + "\n"))
+}
+
+fn print_lines(lines: &[String]) -> Result<(), Fail> {
+    print(&lines.iter().map(|l| format!("{l}\n")).collect::<String>())
+}
+
+/// chain-links: the link KPIs over the reads chain_links gathered, one `key=value` line each.
+fn links_cmd(c: &Call) -> Result<(), Fail> {
+    const SOURCES: [&str; 7] = [
+        "--items",
+        "--done",
+        "--feed",
+        "--projects",
+        "--ci",
+        "--orphans",
+        "--epics",
+    ];
+    const NUMBERS: [&str; 4] = ["--now", "--days", "--fix", "--grace"];
+    flags_only(
+        c,
+        &[&SOURCES[..], &NUMBERS, &["--reopens", "--canary"]].concat(),
+    )?;
+    let read = |f: &str| -> Result<Option<json::Value>, Fail> {
+        c.flag(f)
+            .map(|p| board::first(Path::new(p)).map_err(Fail::Read))
+            .transpose()
+    };
+    let [items, done, feed, projects, ci, orphans, epics] = SOURCES.map(read);
+    let canary = read("--canary")?;
+    let l = chain::Links {
+        t: whole(c, "--now")?,
+        days: whole(c, "--days")?,
+        fix: whole(c, "--fix")?,
+        grace: whole(c, "--grace")?,
+        items: items?,
+        done: done?,
+        feed: feed?,
+        projects: projects?,
+        ci: ci?,
+        reopens: read("--reopens")?.unwrap_or(json::Value::Obj(vec![])),
+        orphans: orphans?,
+        epics: epics?,
+        canary: canary
+            .iter()
+            .flat_map(|v| v.items())
+            .filter_map(|v| v.as_f64().map(|n| n as usize))
+            .collect(),
+    };
+    print_lines(&chain::lines(&l).map_err(Fail::Read)?)
 }
 
 pub fn run(args: &[String]) -> i32 {
