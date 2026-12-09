@@ -903,16 +903,24 @@ _host_rows() {
   done < <(fleet_peers 2>/dev/null)
 }
 
-# _open_ssh <host> -- ensure a session named <host> in $HOME whose first window runs
-# fleet_host_run's ssh, then switch/attach to it.
+# _open_ssh <host> -- the session named <host> (marked @tmx_ssh) on the current world, else hub, its
+# one window the ssh login in $HOME, then switch/attach to it. The ssh is the window's command, so the
+# session ends with the login and a later pick dials again; a failed one waits for Enter, so its
+# error is read before the window closes.
 _open_ssh() {
-  local host="$1" srv="${TMX_SSH_SERVER:-hub}" loc
+  local host="$1" srv="${TMX_SSH_SERVER:-hub}" loc why=""
   if loc="$(_current_loc)"; then
     srv="${loc%%$'\t'*}"
   fi
   if ! tmux -L "$srv" has-session -t "=$host" 2>/dev/null; then
-    tmux -L "$srv" new-session -d -s "$host" -c "$HOME"
-    tmux -L "$srv" send-keys -t "$host:" "$(printf '%q' "$SELF") ssh $(printf '%q' "$host")" Enter
+    tmux -L "$srv" new-session -d -s "$host" -c "$HOME" \
+      "$(printf '%q ssh %q' "$SELF" "$host") || { printf '\\nssh to %s ended (%s); Enter closes\\n' $(printf '%q' "$host") \$?; read -r _; }"
+    tmux -L "$srv" set-option -t "=$host" @tmx_ssh "$host"
+  elif [ "$(tmux -L "$srv" show-options -qv -t "=$host" @tmx_ssh 2>/dev/null)" != "$host" ]; then
+    why="a session named $host on $srv is not its fleet ssh"
+    [ -n "${TMUX:-}" ] || die "$why"
+    tmux display-message "tmx: $why"
+    return 0
   fi
   _enter "$srv" "$host"
 }

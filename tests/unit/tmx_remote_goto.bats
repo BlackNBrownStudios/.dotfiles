@@ -407,10 +407,29 @@ hop_ssh() {
   chmod +x "$SANDBOX/bin/fzf"
   run cmd_pick
   assert_success
-  assert_called "-L hub new-session -d -s razer -c $HOME"
-  assert_called "-L hub send-keys -t razer:"
-  assert_called "ssh razer"
+  assert_called "-L hub new-session -d -s razer -c $HOME $(printf '%q' "$SELF") ssh razer || {"
+  assert_called "-L hub set-option -t =razer @tmx_ssh razer"
+  assert_not_called "send-keys"
   assert_called "-L hub switch-client -t =razer"
+}
+
+@test "pick on a fleet ssh row refuses a session of that name that is not its ssh" {
+  in_tmux
+  _all_rows() { printf '%s\n' $'ssh:razer\t\t\trazer  (fleet ssh)'; }
+  tmux() {
+    case "${3:-}" in
+      has-session) return 0 ;;
+      show-options) return 0 ;;
+    esac
+    command tmux "$@"
+  }
+  printf '#!/bin/sh\ncat >/dev/null\nprintf "ssh:razer\\t\\t\\t  razer  (fleet ssh)\\t\\n"\n' > "$SANDBOX/bin/fzf"
+  chmod +x "$SANDBOX/bin/fzf"
+  run cmd_pick
+  assert_success
+  assert_called "display-message tmx: a session named razer on hub is not its fleet ssh"
+  assert_not_called "new-session"
+  assert_not_called "switch-client"
 }
 
 @test "cmd_ssh runs fleet_host_run with a tty and a login shell" {

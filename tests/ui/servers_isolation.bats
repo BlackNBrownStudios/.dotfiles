@@ -621,8 +621,10 @@ fleet_state() {
   printf '#!/bin/sh\ncat >/dev/null\nprintf "ssh:razer\\t\\t\\t  razer  (fleet ssh)\\t\\n"\n' > "$SANDBOX/bin/fzf"
   chmod +x "$SANDBOX/bin/fzf"
 
-  run "$TMX" pick   # attach fails (no tty); session creation and send-keys already ran
+  run "$TMX" pick   # attach fails (no tty); the session was made before it
   "${REAL_TMUX}" -L "$SRV_A" has-session -t '=razer'
+  run "${REAL_TMUX}" -L "$SRV_A" show-options -qv -t '=razer' @tmx_ssh
+  assert_output razer
   run bash -c "'${REAL_TMUX}' -L '$SRV_A' display-message -p -t 'razer:' '#{pane_current_path}'"
   assert_output "$HOME"
 
