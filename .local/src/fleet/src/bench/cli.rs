@@ -68,8 +68,22 @@
 //!   JSON; `--check` exits 1 past the threshold, 2 stale or blind.
 //! - `churn <churn> --now EPOCH --days N --run-days K [--json|--check]`: churn's table, or its rows;
 //!   `--check` prints the days and exits 1 when filed exceeded closed K complete days running.
+//!
+//! The queue ops read `agent-queue stats` on stdin.
+//!
+//! - `queue-stats`: the answers that have both tables, compact; exits 1 with none, or with output
+//!   that is not JSON.
+//! - `queue-line --days N` and `queue-section --days N`: the one-line sentence, and the scorecard's
+//!   section after its note.
+//! - `requests-first --since EPOCH`: the epoch the done items are read from, the items on stdin.
+//! - `requests --items FILE [--state FILE] --etas FILE --since EPOCH [--json]`: the human's
+//!   requests, as text or, with `--json`, compact. `--items` holds the live then the done items,
+//!   `--state` the fleet state document (none: no sessions), `--etas` the cell of each target.
 
-use super::{board, churn, findings, kpi, live, outcomes, prom, review, routes, sample, startup};
+use super::{
+    board, churn, findings, kpi, live, outcomes, prom, queue, requests, review, routes, sample,
+    startup,
+};
 use crate::call::Call;
 use crate::json;
 use std::io::{Read, Write};
@@ -288,6 +302,9 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "startup" => return startup_op(c),
         "churn" => return churn_op(c),
+        op if op.starts_with("queue-") => queue_op(c)?,
+        "requests-first" => requests_first(c)?,
+        "requests" => requests_op(c)?,
         _ => return routes_op(c).map(|()| 0),
     }
     Ok(0)
@@ -858,6 +875,76 @@ fn kpi_op(c: &Call) -> Result<(), Fail> {
     }
 }
 
+/// The queue ops over `agent-queue stats`.
+fn queue_op(c: &Call) -> Result<(), Fail> {
+    if c.op == "queue-stats" {
+        flags_only(c, &[])?;
+        let out: String = stdin_values()?
+            .iter()
+            .filter(|v| queue::is_stats(v))
+            .map(|v| v.to_json() + "\n")
+            .collect();
+        if out.is_empty() {
+            return Err(Fail::Read("no stats with both tables".into()));
+        }
+        return print(&out);
+    }
+    flags_only(c, &["--days"])?;
+    let days =
+        json::parse(need(c, "--days")?).ok_or_else(|| format!("{}: --days is a number", c.op))?;
+    let s = stdin_value()?;
+    let text = match c.op.as_str() {
+        "queue-line" => queue::line(&s, &days).map(|l| l + "\n"),
+        "queue-section" => queue::section(&s, &days),
+        op => return Err(Fail::Usage(format!("no op {op}"))),
+    };
+    print(&text.map_err(Fail::Read)?)
+}
+
+/// requests-first: T, or the oldest queued time of an urgent item that waits on another.
+fn requests_first(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--since"])?;
+    let since = whole::<i64>(c, "--since")?;
+    let first = requests::done_from(&stdin_values()?, since).map_err(Fail::Read)?;
+    print(&format!("{first}\n"))
+}
+
+/// The state document's session rows as `.sessions // []` leaves them to `.[]`.
+fn sessions_of(state: &json::Value) -> Option<Vec<json::Value>> {
+    match state.or("sessions", &json::Value::Arr(Vec::new())) {
+        json::Value::Arr(a) => Some(a.clone()),
+        json::Value::Obj(kv) => Some(kv.iter().map(|(_, v)| v.clone()).collect()),
+        _ => None,
+    }
+}
+
+/// requests: the rows, as text or JSON.
+fn requests_op(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--items", "--state", "--etas", "--since", "--json"])?;
+    let since = whole::<i64>(c, "--since")?;
+    let items = board::values(Path::new(need(c, "--items")?)).map_err(Fail::Read)?;
+    let etas = json_flag(c, "--etas")?;
+    // no state file: no sessions; one jq cannot read leaves none to join, which fails a live request
+    let sessions = match c.flag("--state") {
+        None => Some(Vec::new()),
+        Some(f) => board::values(Path::new(f))
+            .ok()
+            .and_then(|v| v.into_iter().next())
+            .and_then(|s| sessions_of(&s)),
+    };
+    let r = requests::Reads {
+        items: &items,
+        sessions: sessions.as_deref(),
+        etas: &etas,
+        since,
+    };
+    let rows = requests::report(&r).map_err(Fail::Read)?;
+    match c.flag("--json") {
+        Some(_) => print(&(rows.to_json() + "\n")),
+        None => print(&requests::text(&rows).map_err(Fail::Read)?),
+    }
+}
+
 const SWITCHES: [&str; 7] = [
     "--phases",
     "--text",
@@ -967,6 +1054,15 @@ mod tests {
             "needs the rows"
         );
         assert_eq!(run_args(&["kpi-table"]), EX_USAGE, "needs --days");
+        assert_eq!(run_args(&["queue-line"]), EX_USAGE, "needs --days");
+        assert_eq!(run_args(&["queue-section", "--days", "x"]), EX_USAGE);
+        assert_eq!(run_args(&["queue-stats", "--days", "7"]), EX_USAGE);
+        assert_eq!(run_args(&["requests-first"]), EX_USAGE, "needs --since");
+        assert_eq!(
+            run_args(&["requests", "--since", "1"]),
+            EX_USAGE,
+            "needs --items"
+        );
     }
 
     #[test]
@@ -1052,7 +1148,7 @@ mod tests {
     fn kpi_trend_and_effect_read_their_rows_and_refuse_a_flag_they_do_not_know() {
         let (_s, e, b) = kpi_scratch("bench-cli-kpi-trend");
         let call = |op: &str, o: &str, more: &[&str]| kpi_call(op, o, &e, more);
-        let window = ["--at", "1765000000", "--days", "2"];
+        let window = ["--at", "1765000000", "--days", "2", "--no-events"];
         assert_eq!(call("kpi-trend", &e, &window), 0);
         assert_eq!(call("kpi-trend", &b, &window), 1, "not JSON");
         let extra = ["--at", "1", "--days", "2", "--live", "{}"];

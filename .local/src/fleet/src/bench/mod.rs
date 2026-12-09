@@ -9,6 +9,8 @@ pub mod kpi;
 pub mod live;
 pub mod outcomes;
 pub mod prom;
+pub mod queue;
+pub mod requests;
 pub mod review;
 pub mod routes;
 pub mod sample;

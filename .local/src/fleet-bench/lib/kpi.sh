@@ -189,33 +189,21 @@ vitals_table() {
 queue_stats() {
   local since
   since=$(date -d "@$(( $1 - BENCH_QUEUE_DAYS * 86400 ))" +%F)
-  $BENCH_QUEUE_STATS_CMD --since "$since" 2>/dev/null | jq -ce 'select(.done and .by_project)' 2>/dev/null
-}
-
-# queue_line < stats: the window in one line (the briefing prints it as is)
-queue_line() {
-  # bounded: a numeric setting
-  jq -r --argjson days "$BENCH_QUEUE_DAYS" '
-    def m($v): if $v == null then "-" elif $v >= 120 then "\($v / 60 | floor)h" else "\($v)m" end;
-    ([.done[]] | add // 0) as $n
-    | "queue \($days)d: \($n) done (\(.done.ok // 0) ok, \(.done.failed // 0) failed, \(.done.cancelled // 0) cancelled), "
-      + "\([.by_project[].prs] | add // 0) with a PR, \($n / $days * 10 | round / 10)/day, "
-      + "wait median \(m(.wait_minutes_median)) p90 \(m(.wait_minutes_p90)) (\(.started_at_once // 0) started at once), "
-      + "to PR median \(m(.to_pr_minutes_median))"
-      + (.sitting | if . == null then "" else "; sitting: \(.runnable) can start, oldest \(m(.oldest_runnable[0].minutes))" end)'
+  $BENCH_QUEUE_STATS_CMD --since "$since" 2>/dev/null | bench_store queue-stats 2>/dev/null
 }
 
 cmd_queue() {
   local s
   case "${1:-}" in ""|--json) ;; *) say "usage: fleet-bench queue [--json]"; return 2 ;; esac
   s=$(queue_stats "$(now)") || { say "agent-queue stats unreadable"; return 1; }
-  if [ "${1:-}" = --json ]; then printf '%s\n' "$s"; else queue_line <<<"$s"; fi
+  if [ "${1:-}" = --json ]; then printf '%s\n' "$s"; else bench_store queue-line --days "$BENCH_QUEUE_DAYS" <<<"$s"; fi
 }
 
 # cmd_requests [--json] [--since T]: the human's requests, from the queue, the fleet state document
-# and the ETAs. T defaults to the last rundown, so a finished request is told once.
+# and the ETAs. T defaults to the last rundown, so a finished request is told once. Rust shapes
+# them (store requests: bench/requests.rs); this gathers.
 cmd_requests() {
-  local json=0 since='' t items first done_items sessions='[]' etas last out
+  local json=0 since='' t items first done_items etas last state=() as=()
   while [ $# -gt 0 ]; do
     case "$1" in
       --json) json=1; shift ;;
@@ -230,15 +218,14 @@ cmd_requests() {
   fi
   items=$(bench_read $BENCH_ITEMS_CMD) || { say "the agent queue is unreadable"; return 1; }
   # Done items go back to the oldest live chain as well as to T: an earlier phase holds its report.
-  first=$(jq -rs --slurpfile s <(printf '%s\n' "$since") '[$s[0]] + [.[] | select(.priority == "urgent" and .after != null) | .queued | fromdateiso8601] | min' <<<"$items")
+  first=$(bench_store requests-first --since "$since" <<<"$items") || return 1
   done_items=$(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$first" +%F)") || { say "the agent queue's done items are unreadable"; return 1; }
-  [ -r "$STATE_FILE" ] && sessions=$(jq -c '.sessions // []' "$STATE_FILE")
+  [ -r "$STATE_FILE" ] && state=(--state "$STATE_FILE")
+  [ "$json" = 1 ] && as=(--json)
   etas=$(live_now | jq -cs "$JQ_LIB"'map(select(.eta != null or .finished)
     | {key: .target, value: (if .finished then "finished" else eta_cell end)}) | from_entries')
-  # bounded: a number, flag or timestamp
-  out=$(printf '%s\n%s\n' "$items" "$done_items" | jq -cs --argjson since "$since" \
-    --slurpfile sessions <(printf '%s\n' "$sessions") --slurpfile etas <(printf '%s\n' "$etas") "$REQUESTS_JQ") || return 1
-  if [ "$json" = 1 ]; then printf '%s\n' "$out"; else jq -r "$JQ_LIB$REQUESTS_TEXT_JQ" <<<"$out"; fi
+  bench_store requests --items <(printf '%s\n%s\n' "$items" "$done_items") --etas <(printf '%s\n' "$etas") \
+    --since "$since" "${state[@]}" "${as[@]}"
 }
 
 # queue_section <now>: the queue line, what is active now, and the outcomes by project and by
@@ -250,18 +237,7 @@ queue_section() {
   s=$(queue_stats "$1") || { echo "- queue ${BENCH_QUEUE_DAYS}d: ? (\`agent-queue stats\` unreadable)"; return 0; }
   echo "Items agent-queue finished in the last ${BENCH_QUEUE_DAYS} days, from its own timestamps (\`agent-queue stats\`). Wait is queued to started; to PR is queued to finished, for items that recorded a PR."
   echo
-  jq -r 'def l: to_entries | map("\(.key) \(.value)") | join(", ") | if . == "" then "none" else . end;
-    "- active now: \(.active | l)", "- per day: \(.per_day | l)"' <<<"$s"
-  queue_line <<<"$s" | sed 's/^/- /'
-  local by
-  for by in project source; do
-    echo
-    echo "| ${by^} | Done | OK | Failed | Cancelled | PRs | Wait median | To PR median |"
-    echo "|---|---|---|---|---|---|---|---|"
-    jq -r --arg k "by_$by" 'def m($v): if $v == null then "-" else "\($v)m" end;
-      .[$k] | to_entries | sort_by(-.value.done, .key)[] | .key as $n | .value
-      | "| \($n) | \(.done) | \(.ok) | \(.failed) | \(.cancelled) | \(.prs) | \(m(.wait_minutes_median)) | \(m(.to_pr_minutes_median)) |"' <<<"$s"
-  done
+  bench_store queue-section --days "$BENCH_QUEUE_DAYS" <<<"$s"
 }
 
 # models_json <now> [by]: per model and run type (run_type: lib/run-types.sh run_type_jq, the run-type profile of the item's agent; the default when unset, unprofiled for a harness no profile takes), the queue items
