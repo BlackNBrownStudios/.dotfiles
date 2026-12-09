@@ -1040,6 +1040,24 @@ test("an opened item carries the row actions its state names in flow.json, and a
   } finally { run("AB.rows = null"); }
 });
 
+// nc-160: Wire to task is on an item with no board row only; agent-queue link refuses one with a row.
+test("an item with no board row offers Wire to task, and one wired to a row does not", () => {
+  const link = { name: "item-link", label: "Wire to task", describe: "wire it", danger: false, confirm: "once", on: "item", params: [P("target"), P("row")] };
+  run(`AB.rows = ${JSON.stringify([...ROWS, link])}`);
+  try {
+    load(answer([item("solo", { state: "running" })], "running"), { sel: "solo" });
+    run(`qfl.data = ${JSON.stringify({ line: rail({ actions: { running: ["item-link", "item-cancel"] } }), grafana: null })}`);
+    assert.match(draw(), /data-abar="item:solo"><button class="btn sm" data-abn="item-link"[^>]*>Wire to task<\/button>/);
+    for (const wired of [{ row: "dotfiles:ar-2" }, { from: "board:dotfiles:ar-2" }]) {
+      load(answer([item("w", { state: "running", ...wired })], "running"), { sel: "w" });
+      run(`qfl.data = ${JSON.stringify({ line: rail({ actions: { running: ["item-link", "item-cancel"] } }), grafana: null })}`);
+      const h = draw();
+      assert.doesNotMatch(h, /data-abn="item-link"/, JSON.stringify(wired));
+      assert.match(h, /data-abn="item-cancel"/, "NEGATIVE CONTROL: the other actions stay");
+    }
+  } finally { run("AB.rows = null"); }
+});
+
 test("the repo hold asks in Flow's words and posts the PR's repo for 4 hours", async () => {
   run(`AB.rows = ${JSON.stringify(ROWS)}`);
   try {

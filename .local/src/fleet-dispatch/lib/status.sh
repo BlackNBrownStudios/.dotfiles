@@ -877,12 +877,24 @@ cmd_idle_cap() {
   return 1
 }
 
-# headroom [--json] -- the window over the limits: how many more queue items a start could take now
+# headroom [--json] [--live] -- the window over the limits: how many more queue items a start could take now
 # (free run units, this machine's plus the workers' as pass_room counts them, while every gate is
 # open, else 0 and the gate that holds), and the margin under
 # the load cap. The human reads it before raising DISPATCH_PER_PASS or a pace target; nothing
-# here raises a limit.
+# here raises a limit. The last pass's (HEADROOM) while it is younger than DISPATCH_KEPT_MIN: a read now asks
+# every session's tmux and every worker, 80 s on the lease holder at load 30 (2026-12-08, ar-7988); --live reads now.
 cmd_headroom() {
+  local a json='' now='' hr
+  for a in "$@"; do case $a in --json) json=1 ;; --live) now=1 ;; esac; done
+  if [ -n "$now" ] || ! hr=$(kept_read "$HEADROOM" "$DISPATCH_KEPT_MIN"); then hr=$(headroom_now) || return; now=1; fi
+  if [ -n "$json" ]; then printf '%s\n' "$hr"; return 0; fi
+  headroom_text <<<"$hr"
+  [ -n "$now" ] || kept_said "$HEADROOM"
+}
+
+# headroom_now -> the headroom read now, one JSON line: the pass writes it to HEADROOM after its starts, in its own
+# process, so the probe it made stands (probe_hosts runs only when none has).
+headroom_now() {
   local runs live hand units_max slots remote load load1 busy cores runnable why could=0 floor_live red_live red_watch starts pend UNITS_FREE HOLDER_FREE
   # One room read for the pace target and the gate: headroom starts nothing, so it cannot go stale.
   local ACCT_ROWS; ACCT_ROWS=$(claude-acct room --json 2>/dev/null)
@@ -939,9 +951,12 @@ cmd_headroom() {
         elif startswith("fleet-assess") then "assess" else "other" end)
     # The load the gate judged when it held on load (over_pace: the pace reading plus what the
     # recent starts will add), so the pause line never prints a lower live reading beside it.
-    | .load_at_hold = (if .held_kind == "load" and .load != null then (.load + .load_pending) * 100 | round / 100 else null end)' |
-    if [ "${1:-}" = --json ]; then cat; else
-      jq -r '"could start now: \(.could_start) of \(.runnable) runnable (a pass starts \(if .per_pass > 0 then "up to \(.per_pass)" else "what the gates allow" end), level \(.level))" +
+    | .load_at_hold = (if .held_kind == "load" and .load != null then (.load + .load_pending) * 100 | round / 100 else null end)'
+}
+
+# headroom_text -> the headroom JSON on stdin as the lines a human reads
+headroom_text() {
+  jq -r '"could start now: \(.could_start) of \(.runnable) runnable (a pass starts \(if .per_pass > 0 then "up to \(.per_pass)" else "what the gates allow" end), level \(.level))" +
         (if .held then ", held: \(.held)" else "" end),
         "  pace:      \(.total_live // "?") of \(.target) live Claude sessions (\(.needs // "?") more wait on the human, not counted), the pace target (the live ones plus the Opus sessions the Claude spend has spare at pace); hand starts count toward it and are never refused",
         "  run units: \(.live_runs)/\(.units_max) used\(if .units_max < .max_live then " (this machine'"'"'s holder cap, DISPATCH_HOLDER_MAX_LIVE)" else "" end), \(.slots_free) free\(if .slots_free < .units_max - .live_runs then " (the holder cap also counts the sessions waiting on the human or their landing turn)" else "" end) (heavy 2, light 1), \(.workers_free) more free on the workers, \(.live_hand) more started by hand",
@@ -954,7 +969,6 @@ cmd_headroom() {
           "    through the cap: \($d.through // {} | line); passed it: \($d.passed // {} | line)\(if $d.unstamped then "; unstamped \($d.unstamped | add) (started before share_door was recorded)" else "" end)",
           "    outside a pass: \($d.outside // {} | line)"),
         (if (.focus | length) > 0 then "  focus:     \(.focus | join(" ")), whose release windows run as sprints; \(.focus_runnable) runnable item(s) of it" else empty end)'
-    fi
 }
 
 # queue_depth -> the queued items no hold stops: what the low water mark measures. An item the fleet
@@ -971,12 +985,27 @@ last_run_start() {
     [.[] | select(.stage == "dispatch" and .action == "started" and ((.why // "") | startswith("origin=run "))) | .ts | epoch] | max // empty'
 }
 
-# headroom_last -> the last pass's headroom, while it is younger than three passes: an old one is no answer
+# headroom_last -> the last pass's headroom, while it is younger than PASS_STALE_MIN: an old one is no answer
 # (null then).
 headroom_last() {
   local hr
-  [ -n "$(find "$HEADROOM" -mmin -45 2>/dev/null)" ] && hr=$(jq -c . "$HEADROOM" 2>/dev/null) || hr=null
+  hr=$(kept_read "$HEADROOM" "$PASS_STALE_MIN") || hr=null
   printf '%s\n' "$hr"
+}
+
+# kept_read <snapshot> <minutes> [jq filter] -> a snapshot the last pass wrote, through the filter, while it is
+# younger than <minutes>: headroom and hosts with no --live (DISPATCH_KEPT_MIN), stats (PASS_STALE_MIN). Status 1
+# when it is older, missing, empty or unreadable, or <minutes> is 0: the caller reads now or has no answer.
+kept_read() {
+  [ "$2" -gt 0 ] && [ -s "$1" ] && [ -n "$(find "$1" -mmin -"$2" 2>/dev/null)" ] || return 1
+  jq -c "${3:-.}" "$1" 2>/dev/null
+}
+
+# kept_said <snapshot> [what a read now adds] -> the line a kept read's text form ends on: which pass it is from
+kept_said() {
+  local m
+  m=$(stat -c %Y -- "$1" 2>/dev/null) || return 0
+  echo "  kept:      from the pass at $(date -d "@$m" +%H:%M), $(( ($(date +%s) - m) / 60 )) min ago; --live reads now${2:-}"
 }
 
 # kick_lag [days] -- stats --kick: how long a wake waited for the session it started (plan dispatch-event-wake,

@@ -185,7 +185,7 @@ upsert_report() {
 # human started keeps its failed state, and its red is that job's caller's, ar-6975). A failed scope
 # is filed: one fails
 # 'resources' when a stop kills its systemd-run before the manager attaches it, and the callers whose
-# work a later run repeats (store-sync, worker_pull_live) pass --collect for that (ar-6516), so a failed
+# work a later run repeats (store-sync, fleet-dispatch pull_one) pass --collect for that (ar-6516), so a failed
 # scope is a start nothing repeats (ask-resume, fleet-shepherd). A detached hand job's failure
 # is dropped on purpose: its owner reads it in the journal, which reset-failed keeps
 # (`journalctl --user -u <unit>`). Only the failed state systemd keeps is left, so triage clears it
