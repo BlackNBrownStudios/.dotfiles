@@ -272,7 +272,7 @@ add_plan_scan() {
   # Each open phase a live item already holds, under any slug (phases_holder), is kept on that item and the
   # rest are queued after it: an add that stopped part way (a lock it timed out on, ar-2922), the calling
   # session's own item, a phase promoted from its board row (ar-8087) and a phase queued again by hand
-  # (p7r). A chain slug in the queue that holds other phases than the plan gives it now refuses the add.
+  # (p7r). A chain slug in the queue whose phases: name other phases than the plan gives it now refuses the add; one that claims no phase is the phase its slug stands for.
   # --phase (picked) queues only the named phases; one that waits on an open phase no item holds and
   # --phase does not name refuses it, as that wait would be on a slug with no item.
   local p before='' deps
@@ -293,7 +293,8 @@ add_plan_scan() {
       # gate: none
       [ "${rowph[${rowof[$s]}]}" = "$ph" ] || die "row ${rowof[$s]} holds phases ${rowph[${rowof[$s]}]} of $planf, which gives $s phases $ph now (nothing was added; keep each filed phase's P<N> label)"
     elif [[ " $taken " == *" $s "* ]]; then
-      die "$s is queued with other phases than $planf gives it now (nothing was added)"
+      plan_claimless_holder "$s" "$ph" || die "$s is queued with other phases than $planf gives it now (nothing was added)"
+      holder[$s]="$s"
     elif phase_picked "$ph"; then
       fresh+=("$s")
       case "$dep" in chain) deps="$before" ;; base) deps='' ;; *) deps=''; for d in ${dep//,/ }; do deps+=" $prefix-p$d"; done ;; esac
@@ -308,6 +309,20 @@ add_plan_scan() {
   [ ${#fresh[@]} -gt 0 ] || die "the phases of $planf${picked:+ named by --phase} are already queued or filed:$( [ ${#holder[@]} = 0 ] || printf ' %s' "$(printf '%s\n' "${holder[@]}" | sort -u | paste -sd' ')")${rowof[*]:+$([ ${#holder[@]} = 0 ] || echo ,) rows $(printf '%s\n' "${rowof[@]}" | sort -V | paste -sd' ')} (nothing was added)"
   for s in "${fresh[@]}"; do [ -z "$(find_item "$s")" ] || die "already in the queue: $s (nothing was added)"; done
   check_after "$after"
+}
+
+# plan_claimless_holder <slug> <phases>: the live item <slug> of add_plan's plan holds the one phase <phases> its slug
+# stands for, though it claims none (ar-8409): no phases: field, and its task names no other phase of the plan. A
+# phases: that names others, a joined group or a task that names another phase refuses (1).
+plan_claimless_holder() {
+  local f b body
+  [[ "$2" != *" "* ]] || return 1
+  f="$(find_item "$1")" && [ -n "$f" ] && [ -z "$(fm_get "$f" phases)" ] || return 1
+  b="$(basename "$planf" | sed 's/[][\\.*^$/]/\\&/g')"
+  body="$(sed '1,/^---$/d' "$f")"
+  # each phase number the task names of this plan: "Phase 4 of the plan <file>", "P4 of <file>", "<file> phase p4"
+  [ -z "$({ grep -oiE "(phases? [0-9]+( and [0-9]+)*|(^|[^[:alnum:]])p[0-9]+) of (the plan )?[^:]*$b" <<<"$body" | sed -E 's/ of .*//'
+    grep -oiE "[^[:space:]]*$b phase p?[0-9]+" <<<"$body" | sed -E 's/.*phase //I'; } | grep -oE '[0-9]+' | grep -vxFm1 "$2")" ]
 }
 
 # phases_holder <phases> -> the live item that holds every one of <phases> (space-separated) of add_plan's

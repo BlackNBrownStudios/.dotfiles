@@ -7,15 +7,20 @@
 # window_stats counts its STALLED minutes as HELD, not as the fleet's stall (ar-5151: the 11-23 Stalled
 # row named dotfiles-agent-14, labelled manual by the human, at 23.7h). A row a failed source fed
 # (fleet-sessions `blind`) is sampled blind: true and counted BLIND, not STALLED (ar-5878).
+# Status 2 when the reader says the state document is stale or missing (its status 1, fleet_state_rows'
+# contract: fleet-state's red to fix), 1 for any other failure: a reader that crashed or could not parse a
+# fresh document, or a step of this sampler. jq's own statuses (2 parse, 5 runtime) are folded into 1.
 sample_rows() {
-  local t="$1" kept
+  local t="$1" kept doc rc=0
   kept="$(grep -v '^#' "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/kept.jq")" || return 1
-  # bounded: a number, flag or timestamp
-  $BENCH_SESSIONS_CMD "$STATE_FILE" "$t" | jq -c --argjson t "$t" "$JQ_LIB$kept"'
+  doc=$($BENCH_SESSIONS_CMD "$STATE_FILE" "$t") || rc=$?
+  case $rc in 0) ;; 1) return 2 ;; *) return 1 ;; esac
+  # bounded: t is an epoch, the argjson lint asks; the rows come on stdin
+  jq -c --argjson t "$t" "$JQ_LIB$kept"'
     select(type == "object" and (.session_id // "") != "" and (.bucket | IN("NIGHTLY", "CHECKOUT", "SHARED") | not))
     | {epoch: $t, at: ($t | iso), session_id, target, project, bucket,
        phases_done, phases_total, next_phase, finished: (.finished // false), idle_min, active_min,
-       context_tokens, nudged, escalated, pr, plan_file, held: kept} + (if .blind == true then {blind: true} else {} end)'
+       context_tokens, nudged, escalated, pr, plan_file, held: kept} + (if .blind == true then {blind: true} else {} end)' <<<"$doc" || return 1
 }
 
 # new_estimates <now> -> an estimate for every live, unfinished session with a phase count
@@ -82,21 +87,36 @@ new_scores() {
 }
 
 cmd_sample() {
-  local t rows est sc rows_ok=1
+  local t rows est sc rows_rc=0 why=
   mkdir -p "$DIR"
   exec 9>"$DIR/.lock"
   flock -n 9 || { say "another sample is running"; return 0; }
   t=$(now)
-  # Unreadable rows (a stale state document) write no progress line; the steps that need none still run.
-  rows=$(sample_rows "$t") || { rows_ok=0; rows=""; say "the session rows are unreadable; no progress line written"; }
+  # Unreadable rows write no progress line; the steps that need none still run. A stale or missing state
+  # document (rc 2) is fleet-state's red, which its unit and the fleet-state-fresh watch report, so this
+  # pass is BLOCKED naming the reader's reason and exits 0, as a fleet-dispatch pass is: failing here
+  # filed a second red against agentctl@fleet-bench (ar-8349). A step of this sampler failing is FAILED.
+  rows=$(sample_rows "$t" 2>"$DIR/sample.err") || rows_rc=$?
+  if [ -s "$DIR/sample.err" ]; then
+    why=$(awk 'NF { l = $0 } END { print l }' "$DIR/sample.err")
+    cat "$DIR/sample.err" >&2
+  fi
+  rm -f "$DIR/sample.err"
+  if [ "$rows_rc" != 0 ]; then
+    rows=""; why=${why:-no reason given}
+    say "the session rows are unreadable ($why); no progress line written"
+  fi
   if [ -z "$rows" ]; then
-    [ "$rows_ok" = 0 ] || say "no live session"
+    [ "$rows_rc" != 0 ] || say "no live session"
     publish_window "$t"
     findings_run "$t"
     epics_step "$t"
     fleet_cost_step
-    [ "$rows_ok" = 1 ] || { report_outcome FAILED "the session rows are unreadable"; return 1; }
-    report_outcome NOOP "no live session"
+    case $rows_rc in
+      0) report_outcome NOOP "no live session" ;;
+      2) report_outcome BLOCKED "the session rows are unreadable: $why" ;;
+      *) report_outcome FAILED "the session rows step failed: $why"; return 1 ;;
+    esac
     return 0
   fi
   progress_append "$rows"

@@ -34,7 +34,9 @@ pub struct Event {
     /// The join key of an intake or row-write event ([`Event::is_intake`]): the line's words folded
     /// ([`agent_core::lines::fold_line`]), stamped once on write ([`append`]), so a capture, its
     /// move and its filing join by one field before the line has a row id. Chain steps join by row
-    /// id or item and carry none. [`Event::line_key`] reads it.
+    /// id or item and carry none. [`Event::line_key`] reads it. An event that closes an outbox
+    /// line (`dropped`, `answered`) sets it from that line's words even where it shows others
+    /// (`outbox::closes`); a `dup` row write is keyed by its twin row and closes no line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
     /// The row id it was filed as, or the open row it joined.
