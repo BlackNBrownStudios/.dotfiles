@@ -60,12 +60,12 @@
 #       bump to urgent never lifts an after: hold; it names the hold and the `set <slug> after=` that does
 #       bump (and set priority=) of an item with a board row retags the row, which the order reads (ar-3011)
 #       place writes pos: on queued items, the human's place (a drag in agent-web's queued table, the action row item-place): the order puts placed items first, after red ones only, by pos; a drop after an unplaced row places the items above it too; --clear takes the place back; a start ends it (ar-8246)
-#   drop <slug> (--dup-of <live item slug> | --done-by <owner/repo#N | pull URL | N>) [--why <text>]    close an item its evidence says needs no run, with no ask:
-#       --dup-of needs the twin live (queued, running, waiting or in review), --done-by a PR gh says merged; it closes as cancelled with cancel_as: duplicate or done
-#       and cancel_why: "duplicate of <twin>" or "done by <PR>", so reap drops its board row (cancel_drop). The proof is the check, so work the human asked for
-#       needs no --ask or --quote (cancel_guard), and agent-ask post refuses an approval whose item has this evidence (ar-8459)
-#   drop-evidence <slug> [--text <words>]    the evidence drop would take for an active item, one line each (`dup-of <slug>`: its overlaps: item or a live slug in the words;
-#       `done-by <owner/repo#N>`: a merged PR the words name); exit 1 when there is none
+#   drop <slug> (--dup-of <live item slug> | --done-by <owner/repo#N | pull URL>) --why <text>    close an item its evidence says needs no run, with no ask:
+#       --dup-of needs the twin live (queued, running, waiting or in review) and of the same project, --done-by a PR gh says merged; --why says what is the same or what the PR did.
+#       It closes as cancelled with cancel_as: duplicate or done and cancel_why: "duplicate of <twin>: <why>" or "done by <PR>: <why>", so reap drops its board row (cancel_drop).
+#       The check is the proof, so work the human asked for needs no --ask or --quote (cancel_guard), and agent-ask post refuses an approval whose item has this evidence (ar-8459)
+#   drop-evidence <slug> [--text <words>]    what the words give for an active item, one line each (`dup-of <slug>`: a live item of the same project the words name;
+#       `done-by <owner/repo#N>`: a merged PR they name); a lead for drop, not proof it is the same work; exit 1 when there is none
 #   reclose <board>:<key>   the row close a done item's move lost: when the row's newest done item closed ok with no PR and the row was not reopened since (row_reopened), close_row_on_item closes it, the item as proof, or un-starts a parent with open children; a row on a plan's rows: line that no item names goes by the newest done ok item on that plan (plan_row_last_done) once nothing of the plan is left to run. Exit 0 when it closed or un-started the row, 1 when it had nothing to close, 2 when the notes log could not be read.
 #   return <slug> --why <text> [--ask <id>] [--gate <tag>]... [--drop]    send an item back to its board: closed cancelled with end_reason: returned, its row un-started
 #       (--drop: dropped), and every queued item after: it (transitively) goes back with it, cancel_cause: "returned with <slug>", never left dead;

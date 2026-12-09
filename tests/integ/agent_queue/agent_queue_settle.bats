@@ -799,18 +799,24 @@ already"
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel mine --why "done by Org/game#8"
   assert_failure; assert_output --partial "mine is work the human asked for"
   # A PR that is open, a twin that is not live, itself, both flags and neither: refused, the item stays.
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine --done-by Org/game#7
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine --done-by Org/game#7 --why x
   assert_failure; assert_output --partial "is OPEN here, not MERGED"
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine --dup-of ghost
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine --dup-of ghost --why x
   assert_failure; assert_output --partial "ghost is not a live item"
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine --dup-of mine
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine --dup-of mine --why x
   assert_failure; assert_output --partial "cannot duplicate itself"
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine --dup-of twin --done-by Org/game#8
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine --dup-of twin --done-by Org/game#8 --why x
   assert_failure; assert_output --partial "not both"
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine
   assert_failure; assert_output --partial "usage: agent-queue drop"
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine --done-by not-a-pr
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine --dup-of twin
+  assert_failure; assert_output --partial "drop needs --why"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine --done-by 8 --why x
   assert_failure; assert_output --partial "takes owner/repo#N"
+  # A twin of another project is no duplicate.
+  "$AQ" add --project app --from human --slug other "another project's item" >/dev/null
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine --dup-of other --why x
+  assert_failure; assert_output --partial "is no duplicate"
   [ -n "$(item queued mine)" ]
   # A merged PR closes it: cancelled, cancel_as: done, and the evidence is the recorded reason.
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine --done-by Org/game#8 --why "its P3 did the change"
@@ -821,11 +827,11 @@ already"
   [ "$(field "$f" cancel_why)" = "done by Org/game#8: its P3 did the change" ]
   [ "$(field "$f" cancelled_by)" = sess-9 ]
   # A live twin closes the other one as a duplicate.
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine2 --dup-of twin
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine2 --dup-of twin --why "same change"
   assert_success
   f="$(ls "$AGENT_QUEUE_DIR"/done/*/*-mine2.md)"
   [ "$(field "$f" cancel_as)" = duplicate ]
-  [ "$(field "$f" cancel_why)" = "duplicate of twin" ]
+  [ "$(field "$f" cancel_why)" = "duplicate of twin: same change" ]
   [ -n "$(item queued twin)" ]
 }
 
@@ -841,10 +847,10 @@ already"
   assert_success; assert_output "dup-of twin-p3"
   run "$AQ" drop-evidence mine-p6 --text "Drop mine-p6: Org/game#8 did it, see https://github.com/Org/game/pull/7"
   assert_success; assert_output "done-by Org/game#8"
-  # The item's own overlaps: twin is evidence with no words; a twin that closed is not.
-  "$AQ" set mine-p6 overlaps=twin-p3
-  run "$AQ" drop-evidence mine-p6
-  assert_success; assert_output "dup-of twin-p3"
+  # A twin of another project, or one that is not live, is no evidence.
+  "$AQ" add --project app --from human --slug app-p1 "another project" >/dev/null
+  run "$AQ" drop-evidence mine-p6 --text "a duplicate of app-p1"
+  assert_failure; assert_output ""
   "$AQ" cancel twin-p3
   run "$AQ" drop-evidence mine-p6 --text "a duplicate of twin-p3"
   assert_failure; assert_output ""

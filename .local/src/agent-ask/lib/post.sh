@@ -28,12 +28,12 @@ human_work_options() {
 
 # drop_evidence_refusal <file> <hits>: an approval to drop a duplicate or already-done item of the human's is no question: agent-queue
 # drop --dup-of <live twin> | --done-by <merged PR> checks that evidence and closes it (ar-8459: 14 of 43 approvals in 7 days). Refuses
-# the post (rc 1, the ask file removed) when its words say duplicate or done and `agent-queue drop-evidence` finds one for a
-# hit; an ask with no such wording, or no evidence, is posted as before.
+# the post (rc 1, the ask file removed) when the QUESTION says duplicate or done and `agent-queue drop-evidence` finds a live twin or
+# merged PR in the ask's words for a hit; an ask whose question has no such wording, or that has no evidence, posts as before.
 drop_evidence_refusal() {
   local text h ev k
+  grep -qiE "$AGENT_ASK_DROP_EVIDENCE_WORDS" <<<"$(field "$1" question)" || return 0
   text="$(for k in question context option_notes recommend_why; do field "$1" "$k"; done)"
-  grep -qiE "$AGENT_ASK_DROP_EVIDENCE_WORDS" <<<"$text" || return 0
   while IFS= read -r h; do
     [[ "$h" =~ ^[A-Za-z0-9._+-]+$ ]] || continue
     ev="$($AGENT_ASK_QUEUE_CMD drop-evidence "$h" --text "$text" 2>/dev/null | awk 'NR == 1')" || true
@@ -43,7 +43,7 @@ drop_evidence_refusal() {
       dup-of\ *) ev="--dup-of ${ev#dup-of }" ;;
       *) ev="--done-by ${ev#done-by }" ;;
     esac
-    echo "agent-ask post: $h has evidence it needs no run, so there is nothing to approve: agent-queue drop $h $ev closes it, and its board row with it" >&2
+    echo "agent-ask post: $h has evidence it needs no run, so there is nothing to approve: agent-queue drop $h $ev --why \"<what is the same>\" closes it, and its board row with it. If it is not that work, say so in the question" >&2
     return 1
   done < <(tr ',' '\n' <<<"$2" | sed 's/^ *//')
   return 0
