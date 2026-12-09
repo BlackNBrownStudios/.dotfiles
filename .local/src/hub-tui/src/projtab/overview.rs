@@ -273,7 +273,7 @@ pub(super) fn activity(c: &Card, pg: &Page, p: Palette, w: usize) -> Vec<Line<'s
 }
 
 /// A doc list as `path  title  day` lines under a head: the first `KNOWLEDGE_SHOWN`, then how
-/// many more the page holds (the CLI caps each list itself).
+/// many more the page holds (the CLI lists every entry).
 pub(super) fn doc_lines(
     head: &str,
     docs: &[hub_core::space::Doc],

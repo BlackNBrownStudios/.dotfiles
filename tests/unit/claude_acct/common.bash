@@ -16,9 +16,15 @@ setup() {
   export CLAUDE_ACCT_PROC="$SANDBOX/proc"
   export CLAUDE_ACCT_CONFIG="$SANDBOX/accounts"
   # the verdicts below are at a week held to its reset, a standing 0 over pace.conf's allowance,
-  # which has its own tests (settings.bats pins the row format)
+  # which has its own tests (settings.bats pins the row format), and every test source alerts over pace
+  # (source.ALERT all: the registry default names the shipped sources, not these)
   export SETTINGS_OVERRIDES="$SANDBOX/overrides" SETTINGS_BIN="$REPO_ROOT/.local/bin/settings"
-  echo 'pace.BURN_OVER_PCT|0|0||test' > "$SETTINGS_OVERRIDES"
+  printf 'pace.BURN_OVER_PCT|0|0||test\nsource.ALERT|all|0||test\n' > "$SETTINGS_OVERRIDES"
+  # the verdicts below are at 5 points of slack and 10 kept back, held in a copy of pace.conf so a
+  # verdict's arithmetic does not move when the shipped numbers do (10 and 7 since 2026-12-08)
+  sed -e 's/^PACE_SLACK_PCT=.*/PACE_SLACK_PCT=5/' -e 's/^RESERVE_PCT=.*/RESERVE_PCT=10/' \
+    "$REPO_ROOT/.config/claude-acct/pace.conf" > "$SANDBOX/pace.conf"
+  export CLAUDE_ACCT_PACE_CONF="$SANDBOX/pace.conf"
   printf 'main -\nalt %s\n' "$ALT" > "$CLAUDE_ACCT_CONFIG"
   printf '#!/usr/bin/env bash\nexit 22\n' > "$SANDBOX/bin/curl"
   printf '#!/usr/bin/env bash\necho "2.1.0 (Claude Code)"\n' > "$SANDBOX/bin/claude"

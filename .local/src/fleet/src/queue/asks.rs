@@ -81,13 +81,14 @@ pub type Names<'a> = &'a dyn Fn(&str) -> Result<String, Unreadable>;
 
 /// Run `<ask_bin> answer-names <id>` with the asks root in `AGENT_ASK_ROOT`.
 pub fn answer_names(ask_bin: &str, root: &Path, id: &str) -> Result<String, Unreadable> {
-    let out = Command::new(ask_bin)
-        .args(["answer-names", id])
-        .env("AGENT_ASK_ROOT", root)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .map_err(|_| Unreadable)?;
+    let out = crate::output(
+        Command::new(ask_bin)
+            .args(["answer-names", id])
+            .env("AGENT_ASK_ROOT", root)
+            .stdin(Stdio::null())
+            .stderr(Stdio::null()),
+    )
+    .map_err(|_| Unreadable)?;
     if !out.status.success() {
         return Err(Unreadable);
     }

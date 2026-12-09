@@ -142,7 +142,6 @@
 .local/src/agent-ask/agent-ask AGENT_ASK_JUDGE_TIMEOUT
 .local/src/agent-ask/agent-ask AGENT_ASK_LIVE_BAR
 .local/src/agent-ask/agent-ask AGENT_ASK_QUESTION_MAX
-.local/src/agent-ask/lib/core.sh CARD_WIDTH
 .local/src/agent-ask/lib/deliver.sh AGENT_ASK_DELIVERY_STALE
 .local/src/agent-ask/lib/deliver.sh AGENT_ASK_WAIT_TIMEOUT
 .local/src/agent-ask/lib/deliver.sh AGENT_ASK_WAIT_TIMEOUT
@@ -780,7 +779,6 @@
 .local/src/notes-cli/src/md/rows.rs FOCUS_DEFAULT_PRIORITY
 .local/src/notes-cli/src/outbox.rs EXIT_NO_PROJECT
 .local/src/notes-cli/src/phone.rs EXIT_NOT_FOUND
-.local/src/notes-cli/src/project_space.rs CAP
 .local/src/notes-cli/src/project_space.rs CHANGELOG_LINES
 .local/src/notes-cli/src/project_tasks/filing.rs EXIT_INBOXED
 .local/src/notes-cli/src/project_tasks/proposed.rs DROPPED_DAYS

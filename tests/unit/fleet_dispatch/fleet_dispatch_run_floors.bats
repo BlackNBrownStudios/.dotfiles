@@ -168,7 +168,7 @@ load 'fleet_dispatch_run_floors'
   plan_queued pa '- [ ] one'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_output --partial 'at 8 live sessions, the away pace target is 6, starting nothing'
+  assert_output --partial 'at 8 live sessions, the pace target is 6, starting nothing'
   assert_not_called 'wt new'
   [ -n "$(qitem queued pa-p1)" ] || fail "pa-p1 left the queue past a full target"
   # Positive control: room under the target and the weekly pace shut, the human floor takes it.
@@ -313,7 +313,7 @@ load 'fleet_dispatch_run_floors'
   assert_success
   assert_output --partial 'started queue item sp-urg on the sprint floor, past the pace target: an urgent row of the open sprint'
   refute_output --partial 'started queue item sp-high'
-  assert_output --partial 'at 8 live sessions, the away pace target is 6, starting nothing'
+  assert_output --partial 'at 8 live sessions, the pace target is 6, starting nothing'
 }
 
 @test "sprint floor: an urgent sprint row still on the board is queued and starts past a full pace target the same pass" {

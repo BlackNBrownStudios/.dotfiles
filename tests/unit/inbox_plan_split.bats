@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # agentctl-inbox-plan plan_row: no plan files an Inbox line as a row at size l (ar-7214); the model's own "needs
-# info" is a decline, not a failed pass (ar-7443); and notes ptask file exit 4 (not ready for the
-# board) is KEPT, not FAILED (ar-7443 escalation). Stub model, controlled notes stub.
+# info" is a decline, not a failed pass (ar-7443); notes ptask file exit 4 (the board's door refused the
+# planned row) is a refusal on the record, and exit 6 (the daily cap) is kept. Stub model, controlled notes stub.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -73,13 +73,11 @@ plan() {
   refute_output --partial 'REFUSED'
 }
 
-@test "notes ptask file exit 4 (not ready for the board) is KEPT, not FAILED (ar-7443)" {
-  # 2026-12-06: file_planned did not handle EXIT_INBOXED (4) from notes ptask file; a #size/l
-  # row passed split_fault but was refused by notes unready_block, causing exit 4 to fall through
-  # to refused() -> rc=1 -> FAILED. Fix: treat exit 4 as KEPT (row stays in Inbox, no refusal
-  # recorded, retried next pass).
+# file_exit <rc> <stderr line>: plan ROW for real (not dry) against a notes stub whose `ptask file`
+# says <stderr line> and exits <rc>, printing the counters plan_row left.
+file_exit() {
   # Match `notes ptask <project> --exact file ...`: $1=ptask $2=project $3=--exact $4=file.
-  printf '#!/usr/bin/env bash\nif [[ "$1" == "ptask" && "$4" == "file" ]]; then\n  echo "not ready for the agent board: feat #size/l (#size/l: split it)" >&2\n  exit 4\nfi\nexit 0\n' \
+  printf '#!/usr/bin/env bash\nif [[ "$1" == "ptask" && "$4" == "file" ]]; then\n  echo "%s" >&2\n  exit %s\nfi\nexit 0\n' "$2" "$1" \
     >"$SANDBOX/bin/notes"; chmod +x "$SANDBOX/bin/notes"
   { echo INBOX-PLAN-START
     printf '{"row":"feat(brand): a brand kit","goal":"g","approach":["a"],"checks":["c"],"size":"l","split":["docs(brand): guide #size/m","feat(brand): logos #size/s"]}\n'
@@ -87,13 +85,36 @@ plan() {
   } >"$MODEL_OUT"
   run bash -c '
     . "$1"
-    refused() { echo "REFUSED: $2"; FAILED=$((FAILED + 1)); }
+    refused() { echo "REFUSED: $2 [from=$1 text=$3]"; FAILED=$((FAILED + 1)); }
     say() { echo "SAY: $*"; }
     proof_why() { :; }
     TYPES="feat fix docs"
-    plan_row "$2" "$3"; echo "rc=$? kept=$KEPT failed=$FAILED"' \
+    plan_row "$2" "$3"; echo "rc=$? kept=$KEPT failed=$FAILED declined=$DECLINED"' \
     _ "$REPO_ROOT/.local/bin/agentctl-inbox-plan" "$ROW" "$BOARD"
-  assert_output --partial 'row not ready for the board, waiting in the Inbox'
-  assert_output --partial 'rc=3 kept=1 failed=0'
+}
+
+@test "notes ptask file exit 4 (the board's door) is a refusal on the record, so no later pass plans the line again" {
+  # 2026-12-06 (ar-7443) made exit 4 KEPT so a later pass would retry, but the door reads only the
+  # planned row's words, so every retry was refused again: on 2026-12-08 three #size/l lines were
+  # planned on each of 299 passes on one worker, none filed. Refused (seen() skips the line until its words
+  # change) and declined (the pass is BLOCKED, not FAILED).
+  file_exit 4 "not ready for the agent board: feat #size/l (#size/l: split it)"
+  assert_output --partial "REFUSED: the board's door: not ready for the agent board: feat #size/l"
+  # seen() keys a refusal on from and text, so those are the line's own, not the planned row's.
+  assert_output --partial '[from=scratch text=a brand kit for the studio]'
+  assert_output --partial 'rc=3 kept=0 failed=1 declined=1'
+}
+
+@test "negative control: an exit 4 the door did not explain (an outbox or earlier inboxing) keeps the line" {
+  file_exit 4 "inboxed earlier: a brand kit for the studio"
+  assert_output --partial 'waiting in the Inbox'
+  assert_output --partial 'rc=3 kept=1 failed=0 declined=0'
+  refute_output --partial 'REFUSED'
+}
+
+@test "negative control: exit 6 (the board's daily cap) keeps the line for a later pass, no refusal" {
+  file_exit 6 "the daily cap of board scratch is full today"
+  assert_output --partial 'waits in the Inbox'
+  assert_output --partial 'rc=3 kept=1 failed=0 declined=0'
   refute_output --partial 'REFUSED'
 }

@@ -108,6 +108,15 @@ fn stop_text(s: &Step) -> String {
 /// How old the snapshot may be before the line says so: three missed 10-minute ticks.
 const STALE_SECS: i64 = 30 * 60;
 
+/// The snapshot's age in words: minutes, then hours, then days; a fresh one is `under 1m`.
+fn snapshot_age(secs: i64) -> String {
+    if secs < 60 {
+        "under 1m".to_string()
+    } else {
+        agent_core::fmt::age(secs)
+    }
+}
+
 /// One thing that went wrong at a step, worded once for both surfaces.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Trouble {
@@ -209,7 +218,7 @@ pub struct Move {
 }
 
 /// One main state.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Node {
     /// The registry's state id.
     pub key: String,
@@ -239,6 +248,8 @@ pub struct Node {
     pub moves: Vec<Move>,
     /// The flow verdict's lines about this state (`queue_verdict`), each with its Do.
     pub said: Vec<Said>,
+    /// The rail's lines under it ([`strip::strip`]): 24h in and out, wait, work held, reasons.
+    pub strip: Vec<String>,
 }
 
 /// One stage between two main states, drawn before the state it feeds.
@@ -357,6 +368,8 @@ pub struct Rail {
     /// problems, else the first.
     pub open: String,
     pub as_of: Option<String>,
+    /// How old the snapshot is, `under 1m` / `10m` / `3h`: every panel line drawn from it says so.
+    pub age: Option<String>,
     /// The snapshot is past `STALE_SECS` old, or says nothing of its age.
     pub stale: bool,
     /// The snapshot has not been read yet.
@@ -932,6 +945,57 @@ fn node_rank(n: &Node, p: Option<&Pipeline>, score: f64) -> Option<Ranked> {
     Some((1, score, head(text, Level::Warn, &n.key)))
 }
 
+/// The entry a step opens: waiting is a part of running (flow.json gives it no chip).
+fn entry_of(step: &str) -> &str {
+    if step == "waiting" {
+        "running"
+    } else {
+        step
+    }
+}
+
+/// The bottleneck by work held (the human, 2026-12-08: "most hours lost"): of the in-flight
+/// steps, the one whose items sat the most minutes in the last 24h (notes-cli `work_min_24h`,
+/// stock times wait), with its share and first reason. Under a red claim, over an amber bound.
+/// None when the snapshot carries no work minutes, so an older snapshot keeps the bound's head.
+/// `Bottleneck: on a PR, 60 items, 412h of work in 24h (41%): land failed, checks: gate (31).`
+fn work_rank(p: Option<&Pipeline>) -> Option<Ranked> {
+    let held = strip::held_work(p?);
+    let whole = held.len() == strip::IN_FLIGHT.len();
+    let total: f64 = held.iter().map(|h| h.2).sum();
+    let (key, s, min) =
+        held.into_iter()
+            .filter(|h| h.2 > 0.0)
+            .fold(None, |b: Option<(&str, &Step, f64)>, h| match b {
+                Some(b) if b.2 >= h.2 => Some(b),
+                _ => Some(h),
+            })?;
+    let mut parts = vec![step_label(key)];
+    parts.extend(s.wip.map(|n| format!("{n} items")));
+    let pct = whole.then(|| format!(" ({}%)", (min / total * 100.0).round()));
+    parts.push(format!(
+        "{} of work in 24h{}",
+        work_time(min),
+        pct.unwrap_or_default()
+    ));
+    let tone = if past_bound(s) {
+        Level::Warn
+    } else {
+        Level::Neutral
+    };
+    let text = bottleneck(&parts.join(", "), first_reason(key, s));
+    Some((1, f64::MAX / 2.0, head(text, tone, entry_of(key))))
+}
+
+/// Work time in whole hours, or whole minutes under an hour so a small pile never reads "0h".
+fn work_time(min: f64) -> String {
+    if min < 60.0 {
+        format!("{}m", min.round())
+    } else {
+        format!("{}h", (min / 60.0).round())
+    }
+}
+
 /// An entry's verdict lines: a red line after a held link and a stopped state, an amber one last.
 fn said_ranks<'a>(
     key: &'a str,
@@ -953,9 +1017,10 @@ fn said_ranks<'a>(
     })
 }
 
-/// The worst by level: red (a held link, a stopped state, a red verdict line) over amber (a paused
-/// link, a state or link past its bound, furthest first, then an amber verdict line); within a
-/// level, in that order and then flow order.
+/// The worst by level: red (a held link, a stopped state, a red verdict line) over amber. Within
+/// amber the in-flight step that held the most work in 24h (`work_rank`) comes first, whether or not
+/// it is past its bound, then a paused link, a state or link past its bound (furthest first), then
+/// an amber verdict line; within a level, in that order and then flow order.
 fn worst(nodes: &[Node], links: &[Link], parts: &[Ranked], p: Option<&Pipeline>) -> Option<Head> {
     let score = |k: &str| {
         p.and_then(|p| p.step(k))
@@ -972,6 +1037,7 @@ fn worst(nodes: &[Node], links: &[Link], parts: &[Ranked], p: Option<&Pipeline>)
         all.extend(said_ranks(&n.key, &n.label, &n.said));
     }
     all.extend(parts.iter().cloned());
+    all.extend(work_rank(p));
     // The first of the highest rank and order wins, so flow order breaks a tie.
     let mut best: Option<Ranked> = None;
     for c in all {
@@ -1065,6 +1131,7 @@ impl Ctx<'_> {
             problems,
             moves: vec![],
             said: vec![],
+            strip: strip::strip(self.p, &st.id),
         }
     }
 
@@ -1337,6 +1404,7 @@ impl Rail {
             head,
             open,
             as_of: p.and_then(|p| p.as_of_label()),
+            age: p.and_then(|p| p.as_of).map(|t| snapshot_age(now - t)),
             stale: p.is_some_and(|p| p.as_of.is_none_or(|t| now - t > STALE_SECS)),
             reading: read.is_none(),
             error: read.and_then(|r| r.as_ref().err()).cloned(),
@@ -1354,4 +1422,12 @@ impl Rail {
 }
 
 #[cfg(test)]
+mod action_tests;
+#[cfg(test)]
+mod age_tests;
+pub mod lanes;
+mod strip;
+#[cfg(test)]
 pub(crate) mod tests;
+#[cfg(test)]
+mod work_tests;

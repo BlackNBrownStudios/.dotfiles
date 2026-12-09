@@ -5,8 +5,11 @@
 # is a queue transition, and a full sync took 7.8 to 16.5s (2026-12-02), so this covers one with room.
 # The sync then gives up on the lock with a SKIP line, never killed mid-merge.
 FRESH_LOCK_WAIT_S=60 # mechanism: a bound on a caller's wait behind one running sync, not an operator choice
+# The same bound for the whole-store form, whose callers cut it off at WORKER_PULL_SECS (60 s): a wait that ends at
+# half of that leaves the merge it then runs room to finish before the caller's timeout can kill it mid-merge.
+FRESH_STORE_LOCK_WAIT_S=30 # mechanism: a bound under the caller's timeout, not an operator choice
 
-# cmd_fresh <slug>: make this clone's copy of queue item <slug> current with origin before a caller
+# cmd_fresh [<slug>]: with no slug, the whole-store read (fresh_store, below); with one, make this clone's copy of queue item <slug> current with origin before a caller
 # decides on it. Fetches origin into a ref of this process's own (refs/store-sync/fresh-<pid>, deleted
 # after), so neither a sync nor another fresh beside it moves the ref it reads, and when origin changed a
 # file of that item since its merge base with HEAD, runs the full foreground sync, waiting at most
@@ -22,13 +25,13 @@ FRESH_LOCK_WAIT_S=60 # mechanism: a bound on a caller's wait behind one running 
 # 12 seconds after origin held the dispatcher's start, 2026-12-03).
 cmd_fresh() {
   local slug="${1:-}" ref base own="refs/store-sync/fresh-$$" err
-  [ $# -eq 1 ] && [ -n "$slug" ] || die "fresh needs one item slug"
-  [ "$STORE_NAME" = agent ] || die "fresh reads queue items, so only the agent store has them"
+  if [ $# -eq 0 ]; then fresh_store; return; fi
+  [ $# -eq 1 ] && [ -n "$slug" ] || die "fresh takes one item slug, or none for the whole store"
+  [ "$STORE_NAME" = agent ] || die "fresh <slug> reads queue items, so only the agent store has them"
   [ -d "$STORE/.git" ] && [ -f "$PEER" ] || return 0
   has_remote origin || return 0
-  if ! err=$(net origin -C "$STORE" fetch -q --refmap= origin "+refs/heads/$BRANCH:$own" 2>&1); then
-    QUIET=1 log "fresh: fetching origin failed ($(printf '%s' "$err" | tail -n 1 | cut -c1-200)); $slug is decided on this clone's copy"
-    g update-ref -d "$own" 2>/dev/null
+  if ! err=$(fresh_fetch "$own"); then
+    QUIET=1 log "fresh: fetching origin failed ($err); $slug is decided on this clone's copy"
     return 0
   fi
   ref=$(g rev-parse -q --verify "$own") || ref=""
@@ -39,6 +42,43 @@ cmd_fresh() {
   [ -z "$base" ] || fresh_item_changed "$base" "$ref" "$slug" || return 0
   LOCK_WAIT_S=$FRESH_LOCK_WAIT_S
   cmd_sync
+}
+
+# fresh_fetch <ref>: fetch origin's branch into <ref>, a ref of the caller's own; on failure prints the
+# last line of git's error and returns 1, leaving no ref behind.
+fresh_fetch() {
+  local err
+  if err=$(net origin -C "$STORE" fetch -q --refmap= origin "+refs/heads/$BRANCH:$1" 2>&1); then return 0; fi
+  g update-ref -d "$1" 2>/dev/null
+  printf '%s' "$err" | tail -n 1 | cut -c1-200
+  return 1
+}
+
+# fresh_store: cmd_fresh with no slug, the read gate of a caller that reads this whole store (fleet-dispatch's
+# fill reads the board and the queue, its reap the queue): exit 0 when this clone holds the origin tip it just
+# fetched, 1 when it cannot say so (origin unreachable, a clone that is not a peer, the sync lost the lock or
+# conflicted). The verdict is that fetched tip being an ancestor of HEAD after, so it reads the clone, never
+# the age of a sync.log line. Origin already in HEAD costs the fetch alone. Otherwise a foreground sync
+# merges it without the backup push (`--no-backup`), whose upload held the lock for minutes and kept every
+# caller waiting on it (2026-12-08: two 160 MB bundles GitHub refused, 33 held fills, ar-8263); the bulk timer
+# keeps backup. The sync runs in a subshell, since it exits.
+fresh_store() {
+  local ref own="refs/store-sync/fresh-$$" err rc=1
+  [ -d "$STORE/.git" ] || return 1
+  if [ "$NEEDS_JOIN" = 1 ] && [ ! -f "$PEER" ]; then QUIET=1 log "fresh: $STORE is not a peer clone yet, so it is not read as current"; return 1; fi
+  has_remote origin || return 1
+  if ! err=$(fresh_fetch "$own"); then
+    QUIET=1 log "fresh: fetching origin failed ($err); this clone is not read as current"
+    return 1
+  fi
+  ref=$(g rev-parse -q --verify "$own") || ref=""
+  [ -n "$ref" ] || return 1
+  if ! g merge-base --is-ancestor "$ref" HEAD 2>/dev/null; then
+    ( LOCK_WAIT_S=$FRESH_STORE_LOCK_WAIT_S; QUIET=1; cmd_sync --no-backup ) >/dev/null 2>&1
+  fi
+  g merge-base --is-ancestor "$ref" HEAD 2>/dev/null && rc=0
+  g update-ref -d "$own" 2>/dev/null
+  return "$rc"
 }
 
 # fresh_item_changed <base> <ref> <slug>: 0 when <ref> changed a queue file of item <slug> since <base>.
