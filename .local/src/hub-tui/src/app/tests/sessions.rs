@@ -1209,3 +1209,44 @@ fn p_on_a_row_toggles_its_focus_through_the_cli_and_an_empty_view_writes_nothing
         "{ran:?}"
     );
 }
+
+#[test]
+fn the_shepherd_stats_run_at_most_once_per_refresh_while_its_ledger_reads_each_time() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut a = with_tx(Tab::Sessions, tx);
+    let fake = Arc::new(Fake::default());
+    a.runner = fake.clone();
+    a.sessions_inner = "shepherd";
+    let stats = |f: &Fake| {
+        f.0.lock()
+            .unwrap()
+            .iter()
+            .filter(|c| *c == "fleet-shepherd stats")
+            .count()
+    };
+    // The worker sends Shepherd when the read ends: wait for that message, not a timer.
+    let refresh = |a: &mut App| {
+        a.handle(Msg::ShepherdFiles);
+        let Ok(Msg::Shepherd(d)) = rx.recv() else {
+            panic!("the refresh reads the shepherd");
+        };
+        a.handle(Msg::Shepherd(d));
+    };
+    refresh(&mut a);
+    refresh(&mut a);
+    assert_eq!(
+        stats(&fake),
+        1,
+        "two refreshes inside the window run the stats once"
+    );
+    assert!(
+        matches!(a.shepherd_pass, Some(Ok(_))),
+        "the second refresh keeps the first card"
+    );
+    // Positive control: once the window has passed, the next refresh runs them again.
+    a.shepherd_pass_at = a
+        .shepherd_pass_at
+        .and_then(|t| t.checked_sub(SHEPHERD_STATS_REFRESH));
+    refresh(&mut a);
+    assert_eq!(stats(&fake), 2);
+}

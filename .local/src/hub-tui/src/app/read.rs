@@ -824,20 +824,30 @@ impl App {
         }
     }
 
-    /// Shepherd reads `fleet-shepherd`'s ledger only while it is shown (dashboards rule 10).
+    /// Shepherd reads `fleet-shepherd`'s ledger only while it is shown (dashboards rule 10), and
+    /// its stats with it at most every `SHEPHERD_STATS_REFRESH`, a failed run too.
     pub fn read_shepherd(&mut self) {
         if self.shepherd_read.want() {
-            let tx = self.tx.clone();
+            let stats = self
+                .shepherd_pass_at
+                .is_none_or(|t| t.elapsed() >= SHEPHERD_STATS_REFRESH);
+            if stats {
+                self.shepherd_pass_at = Some(std::time::Instant::now());
+            }
+            let (tx, runner) = (self.tx.clone(), self.runner.clone());
             let dir = self.files.shepherd.clone();
             std::thread::spawn(move || {
-                let _ = tx.send(Msg::Shepherd(Box::new(shepherd_read(&dir))));
+                let stats = stats.then_some(runner.as_ref() as &dyn Runner);
+                let _ = tx.send(Msg::Shepherd(Box::new(shepherd_read(&dir, stats))));
             });
         }
     }
 
     pub(super) fn took_shepherd(&mut self, (due, pass): ShepherdRead) {
         self.shepherd = Some(due);
-        self.shepherd_pass = pass;
+        if pass.is_some() {
+            self.shepherd_pass = pass;
+        }
         if self.shepherd_read.done() {
             self.read_shepherd();
         }
@@ -887,7 +897,7 @@ impl App {
         match self.sessions_inner {
             "runners" => self.fleet = Some(hub_core::fleet::files(&paths)),
             "shepherd" => {
-                let (due, pass) = shepherd_read(&self.files.shepherd);
+                let (due, pass) = shepherd_read(&self.files.shepherd, Some(self.runner.as_ref()));
                 self.shepherd = Some(due);
                 self.shepherd_pass = pass;
             }

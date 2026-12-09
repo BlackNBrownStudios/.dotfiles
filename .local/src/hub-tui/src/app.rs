@@ -75,6 +75,9 @@ pub const COSTS_REFRESH: Duration = Duration::from_secs(300);
 /// The Trader card's Prometheus read: the paper league marks every few minutes and the broker read
 /// runs hourly, so the tick re-reads it this often while a card page is shown, as agent-web keeps it.
 pub const TRADER_REFRESH: Duration = Duration::from_secs(300);
+/// Shepherd's pass card runs `fleet-shepherd stats` (most of a second) at most this often; its
+/// ledger, a file, is read on every refresh. agent-web keeps the same stats as long (`STATS_SECS`).
+pub const SHEPHERD_STATS_REFRESH: Duration = Duration::from_secs(30);
 /// A Coverage read probes every product's URLs and VictoriaMetrics, and a department's row moves
 /// in days, so showing it again re-reads it only this often; `r` still reads it at once.
 pub const COVERAGE_REFRESH: Duration = Duration::from_secs(300);
@@ -428,11 +431,12 @@ pub type PassCard = Result<hub_core::shepherd::Card, String>;
 /// One shepherd read: the ledger and the pass card.
 pub type ShepherdRead = (boards::Due, Option<PassCard>);
 
-/// The ledger is a file; the pass card is `fleet-shepherd stats`. Blocking, so a caller on the
-/// draw thread (`--once` aside) reads it in a thread.
-fn shepherd_read(dir: &Path) -> ShepherdRead {
-    let pass = hub_core::shepherd::read(&actions::System).map(|v| hub_core::shepherd::Card::of(&v));
-    (boards::due(dir), Some(pass))
+/// The ledger is a file; the pass card is `fleet-shepherd stats`, run only when `stats` is given
+/// (None keeps the last card). Blocking, so a caller on the draw thread (`--once` aside) reads it
+/// in a thread.
+fn shepherd_read(dir: &Path, stats: Option<&dyn Runner>) -> ShepherdRead {
+    let pass = stats.map(|r| hub_core::shepherd::read(r).map(|v| hub_core::shepherd::Card::of(&v)));
+    (boards::due(dir), pass)
 }
 
 pub enum Msg {
@@ -711,6 +715,8 @@ pub struct App {
     /// The pass card beside it: `fleet-shepherd stats` worded by `hub_core::shepherd::Card`, or why
     /// there is none. None until the first read.
     pub shepherd_pass: Option<PassCard>,
+    /// When the pass card's stats were last asked for: the next run waits `SHEPHERD_STATS_REFRESH`.
+    shepherd_pass_at: Option<std::time::Instant>,
     /// The runner whose page is open (Enter on a Runners row, or `hub tab 'fleet <runner>'`);
     /// None is the Runners table.
     pub fleet_page: Option<String>,
@@ -942,6 +948,7 @@ impl App {
             sessions_inner: hub_core::layout::inner_tab(sessions_tab(), None).map_or("", |i| i.id),
             shepherd: None,
             shepherd_pass: None,
+            shepherd_pass_at: None,
             fleet_page: None,
             fleet_runner: None,
             infra_page: None,
