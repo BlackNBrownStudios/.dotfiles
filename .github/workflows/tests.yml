@@ -829,7 +829,7 @@ jobs:
     env:
       TEST_IMAGE_KIND: full  # the toolchain plus the phone harness's chromium
       CARGO_INCREMENTAL: 0   # incremental state only helps a rebuild in place, and it bloats the cache
-      RUST_JOBS: 4           # crates rust.sh gates at once, the runner's vCPU count (tests/rust.sh)
+      # RUST_JOBS (crates rust.sh gates at once) and CARGO_BUILD_JOBS come from tests/cpus.sh in tests/docker.sh, as for every cargo run here
       DOCKER_NETWORK: bridge # every step here fetches: crates, the Tilecast checker (tests/docker.sh)
     steps:
       - uses: actions/checkout@v4
