@@ -1094,8 +1094,7 @@ pub fn trainee_pool(p: &Value) -> Option<String> {
         p.at("eligible").text(),
         p.at("rows").text()
     );
-    if p.at("refused").len() > 0.0 {
-        let top = &p.at("refused").items()[0];
+    if let Some(top) = p.at("refused").items().first() {
         s += &format!(
             ", most turned away: {} ({})",
             top.at("why").text(),
@@ -1231,6 +1230,18 @@ mod tests {
         assert_eq!(alias("claude-4-opus"), "claude-4-opus");
         assert_eq!(alias("claude-opus"), "claude-opus");
         assert_eq!(alias("gpt-5"), "gpt-5");
+    }
+
+    #[test]
+    fn a_refused_that_is_no_array_leaves_the_pool_line_without_its_clause() {
+        let p = json::parse(
+            r#"{"floor":{"state":"open","why":""},"eligible":1,"rows":2,"refused":{"why":"x","count":3}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            trainee_pool(&p).as_deref(),
+            Some("- Pool: 1 of 2 open agent-board rows\n- Floor now: open\n")
+        );
     }
 
     #[test]

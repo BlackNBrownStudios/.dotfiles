@@ -89,7 +89,7 @@ parity_kpi() {
   local min=10
   run_types_ok || { echo '{}'; return 0; }
   [ -r "$KPI_THRESHOLDS" ] && min=$(kpi_lines | sed -n 's/^parity_min_n=\([0-9][0-9]*\)$/\1/p' | tail -1)
-  models_json "$1" "" 2>/dev/null | bench_store parity-kpi --min "${min:-10}" --run-types "$DISPATCH_RUN_TYPES" 2>/dev/null || echo '{}'
+  models_json "$1" "" 2>/dev/null | bench_store parity-kpi --min "${min:-10}" --run-types "$DISPATCH_RUN_TYPES" || echo '{}'
 }
 
 
