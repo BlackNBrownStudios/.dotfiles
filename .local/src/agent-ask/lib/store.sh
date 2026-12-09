@@ -58,9 +58,6 @@ ask_files() {
   fi
 }
 
-# ask_sessions <file>: every session waiting on the ask, the asker first, one per line (store op sessions, ask/settle.rs).
-ask_sessions() { ask_store sessions -- "$1"; }
-
 # is_parked <file>: a pending ask whose parked_until is still ahead (the clock the native core reads).
 # The core says "not parked" with exit 1 and nothing else; any other failure (a front that cannot run)
 # holds the ask as parked, so a sweep leaves alone what it cannot read.
@@ -69,7 +66,3 @@ is_parked() { local rc=0; ask_store parked -- "$1" || rc=$?; [ "$rc" -ne 1 ]; }
 # named_options <options> <text>: each option of `a|b|c` that <text> names, case insensitive, one per
 # line; nothing when it names none. The rule and its cases: agent-core's asks::named_options.
 named_options() { ask_store named-options -- "$1" "$2"; }
-
-# ask_decision_line <file> <answer said>: the ask's question, the answer and the meaning of the option
-# its first word picks, on one line.
-ask_decision_line() { ask_store decision-line -- "$1" "$2"; }

@@ -186,7 +186,7 @@ pub fn route_physical(env: &Env, file: &Path, when: &str) -> bool {
     let ask = env.ask(file);
     let id = ask.get("id");
     let board = board_of(&ask);
-    let q = sys::ok("board_text \"$1\"", &[ask.get("question")]).unwrap_or_default();
+    let q = super::deliver::board_text(ask.get("question"));
     let carried = !ask.get("resume").is_empty() || !ask.get("blocker").is_empty();
     if !carried {
         if let Some(open) = open_action_hold(env, &q, &board) {
@@ -578,7 +578,7 @@ pub fn standing_settle(env: &Env, file: &Path, extra: &str, wait: bool) -> Optio
 }
 
 /// The sessions the answer reopens: each `reopen:` line, else the asker.
-fn reopen_sessions(ask: &Ask) -> Vec<String> {
+pub(crate) fn reopen_sessions(ask: &Ask) -> Vec<String> {
     let lines = ask.all("reopen");
     if !lines.is_empty() {
         return lines

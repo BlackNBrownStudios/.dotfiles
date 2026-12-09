@@ -664,7 +664,7 @@ overlap_settle() {
   fi
   sid="$(fm_get "$f" sessions)"; sid="${sid##* }"
   [ -n "$sid" ] && command -v agent-panel >/dev/null || return 0
-  # A session in a dialog would take the text as its answer (agent-ask deliver.sh, in_dialog).
+  # A session in a dialog would take the text as its answer (agent-ask deliver, fleet ask/deliver.rs, in_dialog).
   pane="$(agent-panel list --json 2>/dev/null | jq -rn --arg s "$sid" '[inputs | select(.session_id == $s and .status != "waiting" and (.host // "") == "") | .pane] | first // empty')"
   [ -n "$pane" ] || return 0
   agent-panel send --wait 0 --pane "$pane" "agent-queue: $slug (a session started by hand) works a row like this item's ($overlap): agent-queue show $slug. Check its work before you build the same thing." >/dev/null 2>&1 ||
