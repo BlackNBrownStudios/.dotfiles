@@ -101,10 +101,7 @@ pub(crate) fn elsewhere(
     let mine = dir(p);
     let one = chrono::Duration::days(1);
     let mut out = vec![];
-    for host in hosts
-        .flatten()
-        .filter(|h| Some(h.path()) != mine)
-    {
+    for host in hosts.flatten().filter(|h| Some(h.path()) != mine) {
         for (path, day) in files(&host.path()) {
             if day < from - one || day > to + one {
                 continue;
@@ -214,10 +211,18 @@ mod tests {
         assert!(!mine.join(day(KEEP_DAYS + 1)).exists());
         assert!(mine.join("notes.txt").exists());
         // NEGATIVE CONTROL: a human-lane row and an event on no board are not ledgered.
-        let mut human = added("gungan", "chore(ci): theirs", &chrono::Local::now().to_rfc3339());
+        let mut human = added(
+            "gungan",
+            "chore(ci): theirs",
+            &chrono::Local::now().to_rfc3339(),
+        );
         human.lane = "human".into();
         note(&p, &human);
-        let mut left = added("gungan", "chore(ci): two", &chrono::Local::now().to_rfc3339());
+        let mut left = added(
+            "gungan",
+            "chore(ci): two",
+            &chrono::Local::now().to_rfc3339(),
+        );
         left.action = "left".into();
         note(&p, &left);
         let kept = std::fs::read_to_string(mine.join(day(0))).unwrap();

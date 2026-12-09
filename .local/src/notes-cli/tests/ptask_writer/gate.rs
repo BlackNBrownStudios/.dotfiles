@@ -125,8 +125,7 @@ fn fill_the_day(h: &Home) {
 }
 
 /// There is no daily quota (the human, 2026-12-08: "remove all caps on inbox ingesting"): a gated
-/// board takes the intake runner's eleventh new row of a day and a session's evidenced fault, where
-/// the cap held both (ar-8272).
+/// board takes the intake runner's eleventh new row of a day and a session's evidenced fault (ar-8272).
 #[test]
 fn a_gated_board_takes_an_eleventh_agent_row_a_day() {
     let h = Home::new("gate-no-cap");

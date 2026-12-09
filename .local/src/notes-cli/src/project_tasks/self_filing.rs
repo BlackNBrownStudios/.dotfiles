@@ -95,7 +95,7 @@ impl Writer {
 
     /// A row triage would file while inbox-triage is off: nothing reads the outbox, so the writer
     /// files it on its board itself, gated and paused as triage gates a follow-up
-    /// ([`Writer::gated`], [`Writer::paused`]), and a claude session's is held to triage's grammar
+    /// ([`Writer::gated`], [`Writer::held_by_pause`]), and a claude session's is held to triage's grammar
     /// ([`Writer::held_to_grammar`]).
     pub(super) fn self_files(&self) -> bool {
         self.triages() && !self.triage.on()

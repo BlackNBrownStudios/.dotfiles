@@ -139,7 +139,7 @@ fn refuse_parent(dir: &Path, id: &str, parent: &str) -> Result<()> {
 /// each row passes what any row on the board passes: no epic on the agent board, no two rows the
 /// same, no twin of an open row other than the parent (exit 3), the grammar, the ready check
 /// ([`unready_block`]: typed, a brief, sized S or M, no `#plan`), an id for every row, and the
-/// pause ([`crate::gate::split_pause_refusal`], exit 6), which passes them while
+/// pause ([`crate::gate::pause_refusal`], exit 6), which passes them while
 /// `notes-pause-split` is on. `Err` is the exit code of a refusal already printed.
 fn checked_block(
     p: &Profile,
@@ -188,10 +188,12 @@ fn checked_block(
     {
         bail!("{name} has no tracker code to id its rows (project-map.json), so the parent could not name them: {row}, and nothing was split");
     }
-    if lane == Lane::Agent {
+    // A split's rows are work already on the board: they pass the pause while `notes-pause-split`
+    // is on.
+    if lane == Lane::Agent && !crate::admission::exempt(crate::admission::PAUSE_SPLIT) {
         let canon = dir.file_name().map_or(name.into(), |n| n.to_string_lossy());
         for row in block.iter().filter(|l| md::is_open_task(l)) {
-            if let Some(why) = crate::gate::split_pause_refusal(p, &canon, row) {
+            if let Some(why) = crate::gate::pause_refusal(p, &canon, row, None) {
                 eprintln!("{why}");
                 return Ok(Err(crate::gate::EXIT_GATED));
             }

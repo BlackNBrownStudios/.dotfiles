@@ -70,9 +70,19 @@ pub(crate) fn carried_origin(text: &str) -> Option<&'static str> {
         .find(|o| tags.iter().any(|t| t.strip_prefix("origin/") == Some(*o)))
 }
 
+/// Whether a carried origin's row passes a paused board, as work already on it: agent-queue's story
+/// row of an item already started (`notes-pause-story`) and a plan's phase (`notes-pause-plan`).
+fn carried_unpaused(origin: Option<&str>) -> bool {
+    match origin {
+        Some(ORIGIN_PLAN) => admission::exempt(admission::PAUSE_PLAN),
+        Some(crate::ingest::ORIGIN_STORY) => admission::exempt(admission::PAUSE_STORY),
+        _ => false,
+    }
+}
+
 /// Refuse a caller's `#origin/plan` or `#origin/agent-queue`: only [`inbox_followup`] writes the
 /// tag, for a writer it vouched, so no line a caller types (`ptask add`, `outbox add`) can forge
-/// the gate and cap skip a carried line gets when triage files it ([`followup_refusal`]).
+/// the gate and pause skip a carried line gets when triage files it ([`followup_refusal`]).
 pub(crate) fn refuse_carried_origin(text: &str) -> Result<()> {
     if carried_origin(text).is_some() {
         bail!("#origin/ is the tag notes writes for a vouched writer's row, never a caller's, so nothing was added");
@@ -124,7 +134,7 @@ const INBOX_PLAN: &str = "inbox-plan";
 /// runs a script of that basename, and `--origin plan` only when that parent is `agent-queue`
 /// filing a plan's phase row (`AQ_ITEM_PLAN` set, its `file_story`). A vouched name sends no
 /// automated row past the outbox: it labels the `added` event, and passes a plan's phase and a
-/// story row by the evidence gate and the pause ([`Writer::gated`], [`Writer::paused`]).
+/// story row by the evidence gate and the pause ([`Writer::gated`], [`Writer::held_by_pause`]).
 pub struct Writer {
     /// A queue item, a session or an agentctl runner is writing (the environment names one).
     pub(super) automated: bool,
@@ -329,12 +339,9 @@ impl Writer {
     /// (`notes-pause-person`), agent-queue's story row of an item already started
     /// (`notes-pause-story`, `ingest::ORIGIN_STORY`) and a plan's phase (`notes-pause-plan`,
     /// [`ORIGIN_PLAN`]), whose plan is already approved.
-    pub(super) fn paused(&self) -> bool {
-        let name = self.name.as_deref();
+    pub(super) fn held_by_pause(&self) -> bool {
         let skipped = (self.person && admission::exempt(admission::PAUSE_PERSON))
-            || (name == Some(crate::ingest::ORIGIN_STORY)
-                && admission::exempt(admission::PAUSE_STORY))
-            || (name == Some(ORIGIN_PLAN) && admission::exempt(admission::PAUSE_PLAN));
+            || carried_unpaused(self.name.as_deref());
         !skipped
     }
 
@@ -432,7 +439,7 @@ pub(super) fn session_line(text: &str) -> bool {
 /// code) when it refuses (printing why), None when the row may be written. The evidence gate comes
 /// first, for the writers that file their own row while triage is off ([`Writer::gated`]). A
 /// paused board holds every writer that files new work on it, the intake runners too
-/// ([`Writer::paused`]); a twin was refused earlier, so only a row that would be new meets it.
+/// ([`Writer::held_by_pause`]); a twin was refused earlier, so only a row that would be new meets it.
 pub(super) fn intake_refusal(
     p: &Profile,
     canon: &str,
@@ -451,11 +458,12 @@ pub(super) fn intake_refusal(
     } else {
         None
     };
-    let why = match gate {
-        Some(why) => Some(why),
-        None if writer.paused() => crate::gate::pause_refusal(p, canon, row, want),
-        None => None,
-    };
+    let why = gate.or_else(|| {
+        writer
+            .held_by_pause()
+            .then(|| crate::gate::pause_refusal(p, canon, row, want))
+            .flatten()
+    });
     Ok(why.map(|why| {
         eprintln!("{why}");
         crate::gate::EXIT_GATED
@@ -477,14 +485,10 @@ pub(super) fn followup_refusal(
     }
     // A plan's phase or a story row waited in the outbox for triage: it passes the gate and the
     // pause by the same rows as when its writer files it while triage is off (`Writer::gated`,
-    // `Writer::paused`).
+    // `Writer::held_by_pause`).
     let carried = carried_origin(&line.text);
     let ungated = carried.is_some() && admission::exempt(admission::GATE_HAND_TOOL);
-    let unpaused = match carried {
-        Some(ORIGIN_PLAN) => admission::exempt(admission::PAUSE_PLAN),
-        Some(_) => admission::exempt(admission::PAUSE_STORY),
-        None => false,
-    };
+    let unpaused = carried_unpaused(carried);
     let canon = dest.file_name().unwrap_or_default().to_string_lossy();
     let rows: Vec<&String> = block.iter().filter(|l| md::is_open_task(l)).collect();
     // Every row meets the gate before any meets the pause: triage keeps a gate refusal as an

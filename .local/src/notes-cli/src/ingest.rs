@@ -404,7 +404,8 @@ fn stamp(l: &str) -> Option<chrono::DateTime<chrono::FixedOffset>> {
 
 /// Every event on `day` (`YYYY-MM-DD`), oldest first. A line that does not parse is skipped.
 /// `ts` is serialized first, so a line from another day is passed over without parsing it:
-/// `notes today` reads this on every shell start.
+/// `notes today` reads this on every shell start. Only tests read it whole.
+#[cfg(test)]
 pub fn on_day(p: &Profile, day: &str) -> Vec<Event> {
     read_day(p, day).0
 }

@@ -26,7 +26,7 @@
 //! or not, from any writer of new work. It passes, each by its `notes-pause-*` row: the person's own
 //! words (`--want` on a human channel, a person at a terminal), a fault happening now (a `#why/` at
 //! level urgent, [`urgent_in`]; one at high still waits), a split of a row already on the board
-//! (`ptask split`), a plan's phases and a story row (`Writer::paused`). There is no daily quota (the
+//! (`ptask split`), a plan's phases and a story row (`Writer::held_by_pause`). There is no daily quota (the
 //! human, 2026-12-08: "remove all caps on inbox ingesting") and no fleet-wide hold (2026-12-07:
 //! "there should be no intake hold"); stopping intake everywhere is the inbox runners' `ENABLED`.
 
@@ -208,8 +208,8 @@ fn checked_epic(text: &str) -> Option<String> {
 /// Whether `row` is the verify of the epic it sits under: `check(epics): verify <epic> ...` with
 /// `#of/<epic>`, the story row of the verify item fleet-dispatch's reconcile_epics queues for a
 /// landed epic. The gate admits it from that runner alone (`Writer::verifies_epic`), and a paused
-/// board still holds it: refused at the gate, no agent-runtime epic got a
-/// verify after 2026-12-02 and landed_unverified only grew (ar-7586).
+/// board still holds it. Refused at the gate, no agent-runtime epic got a verify after 2026-12-02
+/// and landed_unverified only grew (ar-7586).
 pub(crate) fn verify_check(row: &str) -> bool {
     checked_epic(row).is_some_and(|epic| under_epic(row, &epic))
 }
@@ -241,8 +241,8 @@ pub(crate) fn pause_refusal(
     row: &str,
     want: Option<&str>,
 ) -> Option<String> {
-    if !crate::projects::intake_paused(p, project)
-        || asked(admission::table(), admission::PAUSE_WANT, want)
+    if asked(admission::table(), admission::PAUSE_WANT, want)
+        || !crate::projects::intake_paused(p, project)
     {
         return None;
     }
@@ -250,15 +250,6 @@ pub(crate) fn pause_refusal(
     let urgent = admission::exempt(admission::PAUSE_URGENT)
         && reasons::load().is_ok_and(|all| urgent_in(&all, row));
     (!urgent).then(|| paused_why(project))
-}
-
-/// [`pause_refusal`] for a row `ptask split` writes in place of a board row: work already on the
-/// board, so it passes the pause while `notes-pause-split` is on.
-pub(crate) fn split_pause_refusal(p: &Profile, project: &str, row: &str) -> Option<String> {
-    if admission::exempt(admission::PAUSE_SPLIT) {
-        return None;
-    }
-    pause_refusal(p, project, row, None)
 }
 
 /// Whether `row`'s `#why/` is a reason at level urgent in `all`: a fault happening now (an outage,
