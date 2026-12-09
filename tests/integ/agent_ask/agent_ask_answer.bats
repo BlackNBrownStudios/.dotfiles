@@ -589,11 +589,16 @@ relay_fixture() { # <kind> <text> <shown>
   "$AGENT_ASK" answer "$unseen" go 2>/dev/null
   "$AGENT_ASK" deliver --all 2>/dev/null
   assert_equal "$("$AQ" show unseen-item --json | jq -r .state)" waiting
-  # Positive control: with a panel that reads, the item whose session is gone goes back.
+  # The whole delivery waits: no board row and no resume for a session that may be live.
+  grep -qx 'delivery: queued' "$(ask_file "$unseen")"
+  assert_not_called 'chore(ask)'
+  # Positive control: with a panel that reads, both items whose sessions are gone go back.
   rm "$NOTES_FIXTURE/unread"
   "$AGENT_ASK" answer "$gone" go 2>/dev/null
   "$AGENT_ASK" deliver --all 2>/dev/null
   assert_equal "$("$AQ" show gone-item --json | jq -r .state)" queued
+  assert_equal "$("$AQ" show unseen-item --json | jq -r .state)" queued
+  grep -qx 'delivery: done' "$(ask_file "$unseen")"
 }
 
 @test "decision: the human's answer with its meaning, and nothing before that or from the judge" {

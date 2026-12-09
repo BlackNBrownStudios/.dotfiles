@@ -167,11 +167,19 @@ deliver_one() {
   said="$(answer_said "$f" "$answer" "$by")"
   # Every session waiting on the ask: the asker, and each one a shared blocker attached.
   # delivery_skip: the asker read the judge's live answer at post; a later human answer reaches it too.
-  local sid rows=() r skip=""
+  local sid rows=() r rc skip=""
   [ -n "$beside" ] || case "$by" in judge|hold) skip="$(field "$f" delivery_skip)" ;; esac
   while IFS= read -r sid; do
     [ "$sid" != "$skip" ] || continue
-    r="$(live_row "$sid")"; [ -z "$r" ] || rows+=("$r")
+    rc=0; r="$(live_row "$sid")" || rc=$?
+    # A session the panel could not show is not gone: filing a row or running its resume now would
+    # double the work of a live one. The claim goes back and the next pass tries again.
+    if [ "$rc" -eq 2 ]; then
+      fm_set "$f" delivery queued
+      echo "agent-ask: $id: session $sid is unseen (agent-panel list failed); delivery waits for a read that works" >&2
+      return 1
+    fi
+    [ -z "$r" ] || rows+=("$r")
   done < <(ask_sessions "$f")
   row="${rows[0]:-}"
   # An answer that releases queue items held on the ask is their restart (start_held), so it files
