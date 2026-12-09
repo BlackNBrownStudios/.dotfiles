@@ -560,7 +560,15 @@ board() {
   [ ! -e "$F/paged" ]
   [ ! -e "$F/dispatched" ]
   # NEGATIVE CONTROL: the same read failing outright (exit 1) is FAILED, exit 1, and pages.
-  mv "$F/defer.runs" "$F/fail.runs"
+  # A dispatched run gh-run-wait cannot read because gh deferred it: a hold, the run waited on next pass.
+  rm -f "$F/defer.runs" "$AGENTCTL_INBOX/cuts/game@v1.2.0"
+  echo 75 > "$F/runend"
+  RELEASE_CUT_NOW=2026-11-20T22:00 run "$BIN"
+  assert_equal "$status" 75
+  assert_output --partial 'DEFERRED game v1.2.0: cannot read the cut.yml run 99'
+  [ ! -e "$F/paged" ] || ! grep -q cutfailed "$F/paged"
+  rm -f "$F/runend" "$F/dispatched" "$AGENTCTL_INBOX/cuts/game@v1.2.0"
+  touch "$F/fail.runs"
   RELEASE_CUT_NOW=2026-11-20T22:00 run "$BIN"
   assert_failure 1
   assert_output --partial 'FAILED game v1.2.0: no green Tests (all) run on main to cut at'
