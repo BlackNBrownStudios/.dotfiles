@@ -12,6 +12,10 @@ Open a project's Sprint tab, open its current version, and choose Compose wave. 
 
 Selections survive pagination within the version. A refused task stops dispatch, keeps that task and the remaining selection, and shows the reason. Tasks already queued leave the selection. Clear selection lets you discard stale selections after another session moves or edits a task. Compose wave is offered for the open sprint; queued versions become available when they open.
 
+## Send a task to the AI lane, wire an item to its task
+
+On the Board, an open human-lane row with an id offers To AI lane: it runs `notes ptask <project> lane agent -- <id>`, so the row keeps its id and lands on the agent board without being queued (Start also queues it). On the Flow tab, an opened item with no board row offers Wire to task (action-table row `item-link`): give it the row as `<project>:<id>` and it runs `agent-queue link <item> <row>`; the Board then shows that item on the row. An item that already has a row does not offer it, since `agent-queue link` refuses one.
+
 ## How it works
 
 | Piece | Source |
