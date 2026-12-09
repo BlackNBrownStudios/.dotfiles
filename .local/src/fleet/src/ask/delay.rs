@@ -2,7 +2,6 @@
 //! the answer it gives at post. The one reader of DELAY_RULES.
 
 use super::state;
-use super::sys;
 use super::sys::{fm_set, Env};
 use agent_core::asks::Ask;
 use std::collections::HashMap;
@@ -213,14 +212,7 @@ pub fn told_at_post(env: &Env, file: &Path, line: &str) {
     } else {
         "the asking session"
     };
-    sys::bash(
-        "start_resume \"$1\" \"$2\"",
-        &[ask.get("id"), who],
-        &sys::Opt {
-            mute: true,
-            ..sys::Opt::default()
-        },
-    );
+    super::deliver::start_resume(env, ask.get("id"), who);
 }
 
 #[cfg(test)]

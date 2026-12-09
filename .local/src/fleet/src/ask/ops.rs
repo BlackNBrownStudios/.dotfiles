@@ -1,11 +1,11 @@
-//! The `store` ops for the judge, the due pass, the park verbs and the answer verbs (`judge`, `due`,
-//! `route`, `learn`, `answer`, `relay`, `settle`): the verbs the bash entry hands over whole, and the
-//! steps `post.sh` and `deliver.sh` still call. Each op loads the entry's settings once (`Env::load`), then runs the ported step.
+//! The `store` ops for the judge, the due pass, the park verbs, the answer verbs and the delivery
+//! verbs (`judge`, `due`, `route`, `learn`, `answer`, `relay`, `settle`, `deliver`, `reopen`): the
+//! verbs the bash entry hands over whole, and the steps `post.sh` still calls. Each op loads the entry's settings once (`Env::load`), then runs the ported step.
 //! A yes-or-no op answers in its exit (0 yes, 1 no); only a bad call is an `Err`.
 
 use super::due::{self, Out};
 use super::sys::{Env, CONF};
-use super::{answer, delay, judge, learn, relay, route, settle};
+use super::{answer, delay, deliver, judge, learn, relay, reopen, route, settle};
 use std::path::Path;
 
 fn env() -> Result<Env, String> {
@@ -72,8 +72,8 @@ fn told(r: super::state::Said) -> Out {
     (String::new(), super::cli::said(r))
 }
 
-/// The answer verbs the entry hands over whole (answer.rs, relay.rs, settle.rs), and the ask's
-/// sessions.
+/// The answer and delivery verbs the entry hands over whole (answer.rs, relay.rs, settle.rs,
+/// deliver.rs, reopen.rs).
 fn answers(c: &crate::call::Call) -> Result<Out, String> {
     let w = |i: usize| c.words.get(i).map_or("", String::as_str);
     match c.op.as_str() {
@@ -91,7 +91,11 @@ fn answers(c: &crate::call::Call) -> Result<Out, String> {
         "cancel" => Ok(told(settle::cancel(&env()?, &rest(c)))),
         "released" => Ok(told(answer::released(&env()?, w(0), w(1)))),
         "settle-session" => Ok(settle::settle_session(&env()?, &rest(c))),
-        "sessions" => Ok(settle::sessions(Path::new(c.word(0, "a file")?))),
+        "deliver" => Ok((String::new(), deliver::deliver(&env()?, &rest(c)))),
+        "wait-delivered" => Ok(deliver::wait_delivered(&env()?, &rest(c))),
+        "target" => Ok(reopen::target(&env()?, &rest(c))),
+        "reopen" => Ok(reopen::reopen(&env()?, &rest(c))),
+        "reopen-on-answer" => Ok((String::new(), reopen::reopen_on_answer(&env()?, &rest(c)))),
         _ => steps(c),
     }
 }
@@ -121,7 +125,7 @@ fn judge_record(c: &crate::call::Call) -> Result<Out, String> {
     Ok((String::new(), 0))
 }
 
-/// The steps the bash `post.sh` and `deliver.sh` call.
+/// The steps the bash `post.sh` calls.
 fn steps(c: &crate::call::Call) -> Result<Out, String> {
     let file = || c.word(0, "a file").map(Path::new);
     match c.op.as_str() {
@@ -168,20 +172,6 @@ fn steps_state(c: &crate::call::Call, op: &str) -> Result<Out, String> {
         "judge-demote-check" => {
             due::demote_check(&env()?, file()?);
             Ok((String::new(), 0))
-        }
-        "add-reopen" => {
-            let sids: Vec<&str> = c.words[1.min(c.words.len())..]
-                .iter()
-                .map(String::as_str)
-                .collect();
-            let rc = match route::add_reopen(&env()?, file()?, &sids) {
-                Ok(()) => 0,
-                Err(e) => {
-                    eprintln!("agent-ask: add-reopen: {e}");
-                    1
-                }
-            };
-            Ok((String::new(), rc))
         }
         "live-rules" => {
             let env = env()?;
