@@ -339,7 +339,7 @@ deploy_steps() {
     # needs:cluster, as after_merge_add: a live step reaches this machine's services or applies with rbw, SOPS
     # and the fleet ssh, which no worker has; hc-1300 ran an ansible apply on razer-laptop and failed (ar-7354).
     tags=needs:cluster
-    # the at: shape agent-queue's check_tags takes (lib/gates.sh): one it would refuse stays in the step, ungated, so the step is never lost
+    # the at: shape agent-queue's check_tags takes (src/queue/gate.rs check_tags): one it would refuse stays in the step, ungated, so the step is never lost
     if [[ "$step" =~ ^(at:([0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T)?([01][0-9]|2[0-3]):[0-5][0-9])[[:space:]]+(.+)$ ]]; then
       at=${BASH_REMATCH[1]} step=${BASH_REMATCH[6]} tags+=" $at"
     fi
@@ -390,7 +390,7 @@ after_merge_steps() {
     IFS=, read -ra ps <<<"$paths"
     for p in "${ps[@]}"; do
       while IFS= read -r f; do
-        { [[ "$p" == */ && "$f" == "$p"* ]] || [ "$f" = "$p" ]; } && { hit=$f; break 2; }
+        ! role_doc "$p" "$f" && { [[ "$p" == */ && "$f" == "$p"* ]] || [ "$f" = "$p" ]; } && { hit=$f; break 2; }
       done <<<"$files"
     done
     [ -n "$hit" ] || continue
@@ -480,6 +480,12 @@ role_targets() {
        match($0, /  # [^ ]+$/) { print substr($0, RSTART + 4) "\tcmd\t" substr($0, 1, RSTART - 1) }' <<<"$out"
 }
 
+# role_doc <path> <file>: a directory line's file is a role's own markdown (roles/<role>/README.md, or
+# one directly under roles/), which no play reads; files/ and templates/ markdown a task may copy still
+# counts. A merge changing only those adds no step and names no role. Why: a README-only role change
+# queued a no-op apply of every role (ar-6414, hc-1948).
+role_doc() { local f=${2,,}; [[ "$1" == */ && "$f" =~ (^|/)roles/([^/]+/)?[^/]+\.md$ ]]; }
+
 # after_merge_roles <files> <path>... -> the {role} of an after-merge step: the sorted role directories
 # (the name after a path that ends in roles/) the merge changed, or "all" when it changed a file of
 # the line's other paths (an inventory, group_vars: they can reach any role's hosts) or one directly
@@ -490,6 +496,7 @@ after_merge_roles() {
     [ -n "$f" ] || continue
     for p in "$@"; do
       [[ "$f" == "$p"* ]] || [ "$f" = "$p" ] || continue
+      role_doc "$p" "$f" && continue 2
       if [[ "$p" == roles/ || "$p" == */roles/ ]]; then
         rest=${f#"$p"}
         [[ "$rest" == */* ]] || { echo all; return; }

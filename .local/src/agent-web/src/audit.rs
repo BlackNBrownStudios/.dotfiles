@@ -13,7 +13,11 @@ use hub_core::action_table;
 use hub_core::audit::{self, Entry};
 use serde_json::{Map, Value};
 
-use crate::{phone, Shared};
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use crate::{hosts, phone, Shared};
 
 /// The largest body read, and the largest any route takes (`router`'s DefaultBodyLimit): a
 /// note save is up to 1 MB of text.
@@ -414,6 +418,20 @@ fn entry(actor: &str, method: &Method, path: &str, body: &[u8]) -> Entry {
     Entry::new(actor, &format!("{method} {path}"), "", "web")
 }
 
+/// A write from a page the cookie is not sent to (another host, another scheme) has no actor,
+/// and the guards answer it before require_auth: the one refusal the log would miss, so the guard
+/// marks its answer (`hosts::Refused`) and it is recorded here, once a minute per write and origin.
+async fn unsigned(req: Request, next: Next) -> Response {
+    let (method, path) = (req.method().clone(), req.uri().path().to_string());
+    let res = next.run(req).await;
+    if let Some(r) = res.extensions().get::<hosts::Refused>() {
+        if first_refusal(&format!("{method} {path} {}", r.origin)) {
+            record(refused(&method, &path, &r.origin, res.status())).await;
+        }
+    }
+    res
+}
+
 pub async fn layer(State(s): State<Shared>, req: Request, next: Next) -> Response {
     if matches!(*req.method(), Method::GET | Method::HEAD) || req.uri().path() == SIGNIN_KEY {
         return next.run(req).await;
@@ -426,7 +444,7 @@ pub async fn layer(State(s): State<Shared>, req: Request, next: Next) -> Respons
             .then(|| phone::TOKEN_ACTOR.to_string())
     };
     let Some(actor) = crate::signed_in(&s, req.headers()).or_else(keyed) else {
-        return next.run(req).await;
+        return unsigned(req, next).await;
     };
     let (parts, body) = req.into_parts();
     let bytes = match to_bytes(body, BODY_MAX).await {
@@ -464,6 +482,47 @@ pub async fn layer(State(s): State<Shared>, req: Request, next: Next) -> Respons
     ));
     record(e).await;
     Response::from_parts(parts, Body::from(bytes))
+}
+
+/// How long a refusal of one write from one origin is recorded once: anyone who can reach the
+/// port can send a loop of them, and the operator log is the human's.
+const REFUSED_ONCE: Duration = Duration::from_secs(60);
+// mechanism: bounds the memory of the refusals seen; a flood of distinct origins clears it
+const REFUSED_SEEN_MAX: usize = 256;
+
+/// True the first time `key` is seen in `REFUSED_ONCE`.
+pub(crate) fn first_refusal(key: &str) -> bool {
+    static SEEN: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
+    let mut g = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    let seen = g.get_or_insert_with(HashMap::new);
+    let now = Instant::now();
+    if seen.len() >= REFUSED_SEEN_MAX {
+        seen.retain(|_, at| now.duration_since(*at) < REFUSED_ONCE);
+        if seen.len() >= REFUSED_SEEN_MAX {
+            return false;
+        }
+    }
+    match seen.get(key) {
+        Some(at) if now.duration_since(*at) < REFUSED_ONCE => false,
+        _ => {
+            seen.insert(key.to_string(), now);
+            true
+        }
+    }
+}
+
+/// A write refused before any session was known: no actor, the path as the target, and the
+/// origin (or unknown host) it came from.
+pub(crate) fn refused(method: &Method, path: &str, origin: &str, status: StatusCode) -> Entry {
+    let mut e = Entry::new(
+        "unsigned",
+        "write.refused",
+        &format!("{method} {path}"),
+        "web",
+    )
+    .to(serde_json::json!({ "origin": origin }));
+    e.outcome = audit::failed(&status.to_string());
+    e
 }
 
 async fn record(e: Entry) {

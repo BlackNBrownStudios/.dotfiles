@@ -271,6 +271,14 @@ Every pane on it gets SIGHUP, so every conversation there stops. `fleet-dispatch
 | `fleet-dispatch restore` says `no lost server on record` | the server held no conversation at its last record, or a restore already finished (`<server>.restored.json` in `~/.agent/dispatch/panes/`) | one conversation: `fleet-dispatch start --resume`, with its id from `sessions list` |
 | A restored window sits on a mode other than the one it died in | the mode comes from the transcript's last `permissionMode`, so a change with no turn after it is not seen | shift-tab in the window |
 
+#### The ssh agent in a world's panes
+
+On a host with the systemd agent (`.config/environment.d/ssh-agent.conf`), `.tmux.conf` pins `SSH_AUTH_SOCK` to `$XDG_RUNTIME_DIR/ssh-agent.socket` and takes the agent variables out of `update-environment`, so a client that makes or attaches a session cannot change which agent its panes see. A forwarded agent from an ssh login does not reach a pane there; the host's agent does. To use another agent in one session, `tmux set-environment -t <session> SSH_AUTH_SOCK <socket>`: a reload clears only the `-SSH_AUTH_SOCK` marker, never a value. `tests/ui/ssh_agent_env.bats` checks it.
+
+| symptom | cause | fix |
+|---|---|---|
+| An agent session's `ssh -o BatchMode=yes mac-mini true` (or a `git@github.com` fetch) fails with `Permission denied (publickey)` after `Server accepts key`, and `echo $SSH_AUTH_SOCK` is empty | the session's tmux env holds `-SSH_AUTH_SOCK` (`tmux show-environment -t <session> SSH_AUTH_SOCK`), left by an ssh login with no forwarded agent under a config older than the pin, so panes start with no agent and the passphrase key cannot sign (ar-7992) | `tmx reload` clears the marker on every world; a pane started before that keeps its env, so restart its program or open a new window |
+
 ## Projects and worktrees (`Prefix+f`)
 
 `sessionizer.sh` builds its rows from three sources, in this order, deduped:
@@ -360,7 +368,7 @@ breaking all three at once.
 | `wt done [<name>]` | **the cleanup**: kill the session and reap the worktree, in one go |
 | `wt reap [<path>]` | remove ONE worktree - only if clean, landed and with no live session |
 | `wt revive <path> [--branch <b>]` | put a reaped worktree back at its old path, on its branch when it is still here or on origin, else a new branch off the trunk, so `claude --resume` finds its conversation there (agent-ask reopen); refuses a path or session name another tree holds now |
-| `wt archive <path>` | save a `held` tree to a verified bundle under `~/.agent/archive/worktrees/<repo>/`, its uncommitted work (untracked files too, ignored ones not) as one WIP commit, then remove it; refuses a landed, claimed or not-a-worktree tree, a submodule holding work of its own, and a nested git repo that is no submodule (its bundle would save only a bare gitlink) |
+| `wt archive <path>` | save a `held` tree to a verified bundle under `~/.agent/archive/worktrees/<repo>/`, its uncommitted work (untracked files too, ignored ones not) as one WIP commit, then remove it; refuses a landed, claimed or not-a-worktree tree, a submodule holding work of its own, and a nested git repo that is no submodule (its bundle would save only a bare gitlink); keeps a tree whose bundle is over `WT_ARCHIVE_MAX_BYTES` (50 MB, the store's backup refuses a file over 100 MB), so push its branch to save that work |
 | `wt revive <file.bundle>` | put an archived tree back at its old path, on its branch at the archived commit, with its uncommitted work back in the files; the bundle stays |
 | `wt bundle-state <file.bundle>` | whether an archived bundle holds work that is not landed: prints `landed`, or `unlanded<TAB><what><TAB><branch>` (exit 1; what is n commits, uncommitted work, or both), or `unknown<TAB><why>` (exit 2). Landed means every commit is on a remote, in the trunk, or the head of a merged PR (a squash merge leaves the commits unmerged), and the bundle holds no uncommitted files. Reads the bundle into a throwaway ref and removes it; the `gc` runner prunes only bundles that print `landed` |
 | `wt gc [<repo>] [-n] [--tsv]` | reap everything eligible and **name** what it kept, one state word per tree (below) and the reason. `--tsv` prints `state action name path reason` per tree and no total. An orphan daemon (binary in the tree's Library/, parent gone, no Unity editor open) does not hold a tree: it is ended and its pid named |

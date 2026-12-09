@@ -21,10 +21,20 @@ pub(crate) struct Reason {
     pub priority: String,
 }
 
-/// Where the list lives.
+/// Where the list lives. A unit test reads the repo's own copy, as it reads no machine config
+/// (`config.rs` `shared_profiles_path`), so a gated board's test sees the real reasons on any host.
 fn path() -> PathBuf {
+    const REL: &str = ".config/inbox-triage/rules/priority-reasons.tsv";
     std::env::var_os(PATH_ENV).map_or_else(
-        || crate::config::home().join(".config/inbox-triage/rules/priority-reasons.tsv"),
+        || {
+            if cfg!(test) {
+                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../..")
+                    .join(REL)
+            } else {
+                crate::config::home().join(REL)
+            }
+        },
         PathBuf::from,
     )
 }

@@ -421,8 +421,7 @@ queue_index() {
   fi | header_rows
 }
 
-# index_load -> fills the caller's index (items_json declares it) from queue_index: QI_LIVE, the
-# slugs with a live item, and by file QI_AFTER, QI_TAGS and, for an item with no weight line, QI_WMETA
+# index_load -> fills the caller's index (items_json declares it) from queue_index: by file QI_AFTER, QI_TAGS and, for an item with no weight line, QI_WMETA
 # (project, mode and phases). It reads the active states only, so it runs under the shared lock. What
 # of done/ the listing needs it records, for done_side to read once the lock is let go: QI_DONE_WANT,
 # the slugs the listed active items wait on. done/ holds most of the queue (12k files), so reading it
@@ -439,7 +438,7 @@ index_load() { # <listed file>...
 }
 
 # done_side <header_rows lines of the listed done files (item_recs AQ_RECS_TO)> -> the side table entries (item_side) of those files,
-# and QI_ST and QI_FIN for QI_DONE_WANT: each waited-on slug's latest done status and finish, the item
+# and QI_FIN for QI_DONE_WANT: each waited-on slug's latest done finish, the item
 # latest_done picks (finished, then mtime, then path), over the slugs index_load recorded and those the
 # listed done files wait on. The listed files' headers come from their records, so done/ is read once;
 # a listed file's own line carries mtime 0, its line from the slug read the real one. Only those slugs:
@@ -471,7 +470,7 @@ done_side() {
       }')"
   while IFS=$'\x1f' read -r f a p mo ph afin; do
     case "$f" in
-      S) QI_ST[$a]="$p"; QI_FIN[$a]="$mo" ;;
+      S) QI_FIN[$a]="$mo" ;;
       W) item_side "$a" "" "" "" "$p" "$mo" "$ph" "$afin" ;;
       E) printf '%s\x1f\x1f\x1f%s\x1f\x1e' "$a" "$p" ;;
     esac
@@ -479,10 +478,9 @@ done_side() {
 }
 
 index_rows() { # <queue_index active output>
-  local f slug after tags project mode phases w
-  while IFS=$'\x1f' read -r f _ slug _ _ after tags project mode phases w _; do
+  local f after tags project mode phases w
+  while IFS=$'\x1f' read -r f _ _ _ _ after tags project mode phases w _; do
     [ -n "$f" ] || continue
-    [ -z "$slug" ] || QI_LIVE[$slug]=1
     [ -z "$after" ] || QI_AFTER[$f]="$after"
     [ -z "$tags" ] || QI_TAGS[$f]="$tags"
     [ -n "$w" ] || QI_WMETA[$f]="$project"$'\x1f'"$mode"$'\x1f'"$phases"
@@ -529,14 +527,11 @@ item_recs() {
 }
 
 # item_side <file> <after> <tags> <weight> <project> <mode> <phases> <after's finish> -> the file's
-# entry in ITEM_JQ's side table, from its header values: the hold of a queued item, a weight for an
-# item with no weight line, and the finish of its `after:` item; nothing when all three are empty.
+# entry in ITEM_JQ's side table, from its header values: the hold of a queued item (HB_WHY and HB_STACK,
+# which the caller filled for every queued file it lists with one holds_load), a weight for an item with no
+# weight line, and the finish of its `after:` item; nothing when all three are empty.
 item_side() {
-  local d HOLD="" WEIGHT="" HOLD_STACK=""
-  case "$1" in
-    "$AQ_DIR"/done/*) ;;
-    *) d="${1%/*}"; [ "${d##*/}" != queued ] || hold_for "$2" "$3" "$1" ;;
-  esac
+  local HOLD="${HB_WHY[$1]-}" WEIGHT="" HOLD_STACK="${HB_STACK[$1]-}"
   [ -n "$4" ] || weight_of "$5" "$6" "$7"
   [ -z "$HOLD$WEIGHT$8$HOLD_STACK" ] || printf '%s\x1f%s\x1f%s\x1f%s\x1f%s\x1e' "$1" "$HOLD" "$WEIGHT" "$8" "$HOLD_STACK"
 }
@@ -547,8 +542,8 @@ item_side() {
 # --heads <keys> reads the header alone and keeps only those keys (item_recs AQ_KEYS): an item is its keys,
 # state and file, and no ITEM_JQ field is derived, for a count over header keys alone (class_started). ITEM_JQ
 # over a week of done headers cost 0.28 s a listing for fields the count never reads (ar-7521, ar-7868).
-# A listing reads every active header once (index_load) and the listed files once (item_recs), and asks each
-# hold once (memo), never a fork per file or per `after:` slug. The shared lock covers the active states
+# A listing reads every active header once (index_load) and the listed files once (item_recs), and asks every
+# queued item's hold in one call (holds_load), never a fork per file or per `after:` slug. The shared lock covers the active states
 # alone: the done index and the listed done files are read after it is let go (ar-5532).
 items_json() {
   local rows="" keys="" build="$ITEM_JQ" filter f a w p mo ph s afin
@@ -559,8 +554,8 @@ items_json() {
   filter="$1"
   shift
   [ $# -gt 0 ] || { unlock_read; jq -nc "[] | $filter"; return; }
-  local -A LIST_MEMO=() QI_LIVE=() QI_ST=() QI_FIN=() QI_AFTER=() QI_TAGS=() QI_WMETA=()
-  local LIST_MEMO_ON=1 recs listed="" act=() old=() rc
+  local -A LIST_MEMO=() QI_FIN=() QI_AFTER=() QI_TAGS=() QI_WMETA=() HB_WHY=() HB_DEAD=() HB_STACK=()
+  local LIST_MEMO_ON=1 recs listed="" act=() old=() held=() rc
   local -a QI_DONE_WANT=()
   for f in "$@"; do
     case "$f" in "$AQ_DIR"/done/*) old+=("$f") ;; *) act+=("$f") ;; esac
@@ -573,9 +568,12 @@ items_json() {
   if [ ${#old[@]} -eq 0 ]; then :; elif [ -n "$rows" ]; then AQ_KEYS=$keys AQ_RECS_TO="$recs" item_recs "${old[@]}" >/dev/null
   else listed="$(AQ_KEYS=$keys AQ_RECS_TO="$recs" item_recs "${old[@]}")"; fi
   {
-    # done_side first: it sets QI_ST and QI_FIN, which the active items' holds and finishes read.
+    # done_side first: it sets QI_FIN, which the active items' finishes read.
     [ -n "$rows" ] || {
       done_side "$listed"
+      for f in "${act[@]}"; do [[ "$f" != */queued/* ]] || held+=("$f"); done
+      [ ${#held[@]} -eq 0 ] || holds_load "${held[@]}" < <(for f in "${held[@]}"; do
+        printf '%s\x1f%s\x1f%s\x1f\n' "${QI_AFTER[$f]-}" "${QI_TAGS[$f]-}" "$f"; done)
       for f in "${act[@]}"; do
         a="${QI_AFTER[$f]-}" w=1 p="" mo="" ph="" afin=""
         for s in $a; do [[ "${QI_FIN[$s]-}" < "$afin" ]] || afin="${QI_FIN[$s]-}"; done
@@ -598,6 +596,7 @@ items_json() {
 # item derives and whatever it did with the answer (show --points held it through notes board, ar-5532).
 item_json() {
   local f m slug fin st a tags project mode phases w d s fs afin="" recs out
+  local -A HB_WHY=() HB_DEAD=() HB_STACK=()
   IFS=$'\x1f' read -r f m slug fin st a tags project mode phases w _ < <(printf '0\t%s\n' "$1" | header_rows)
   recs="$(item_recs "$1")"
   unlock_read
@@ -606,6 +605,7 @@ item_json() {
     d="$(latest_done "$s")"; [ -n "$d" ] || continue
     fs="$(fm_get "$d" finished)"; [[ "$fs" < "$afin" ]] || afin="$fs"
   done
+  [[ "$1" != */queued/* ]] || holds_load "$1" < <(printf '%s\x1f%s\x1f%s\x1f\n' "$a" "$tags" "$1")
   out="$({ item_side "$1" "$a" "$tags" "$w" "$project" "$mode" "$phases" "$afin"; printf '\x1d%s' "$recs"; } |
     jq -Rsc "$ITEM_JQ | .[]")" || return
   if [ -n "${2-}" ]; then printf -v "$2" '%s' "$out"; else printf '%s\n' "$out"; fi
