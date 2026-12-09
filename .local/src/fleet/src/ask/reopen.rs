@@ -499,3 +499,27 @@ fn reopen_one(env: &Env, ask: &Ask, sid: &str) -> Result<Option<String>, ()> {
     eprintln!("{id}: session {sid} did not reopen, and its queue item {item} could not be queued: agent-queue move {item} queued");
     Err(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_asker_gets_the_bare_slot_and_an_attached_session_its_own() {
+        let a = Ask::parse("id: A1\nclaude_session: s1234567\nclaude_session: t9876543\n");
+        assert_eq!(slot(&a, "s1234567"), "ask-A1");
+        assert_eq!(slot(&a, "t9876543"), "ask-A1-t98765");
+    }
+
+    #[test]
+    fn a_failed_child_says_why_on_its_last_line_stderr_first() {
+        let r = |out: &str, err: &str| sys::Ran {
+            code: 1,
+            out: out.into(),
+            err: err.into(),
+        };
+        assert_eq!(last_line(&r("one\ntwo\n", "")), "two");
+        assert_eq!(last_line(&r("out\n", "first\nwhy\n\n")), "why");
+        assert_eq!(last_line(&r("", "")), "");
+    }
+}
