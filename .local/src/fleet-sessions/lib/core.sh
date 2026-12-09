@@ -35,11 +35,19 @@ pass_fill() {
 # Forgejo-canonical repo (home-config: `forgejo`; its `origin` is the GitHub mirror, which trails a merge until
 # the mirror runs), else origin. The Rust core (src/sessions/git.rs) applies agent-core's forge rule, the one
 # agent-land shares.
-canonical_remote() { sess_store canonical-remote --cache "${CACHE:-}" "$1"; }
+canonical_remote() {
+  local f="${CACHE:+$CACHE/canon_${1//\//%}}" r
+  if [ -n "$f" ] && [ -s "$f" ]; then read -r r < "$f"; printf '%s\n' "${r%% *}"; return; fi
+  sess_store canonical-remote --cache "${CACHE:-}" "$1"
+}
 
 # forge_of <dir> -> "<remote> HOST/OWNER/REPO" for a checkout that lands on Forgejo, else "origin". One answer per
 # directory per pass, for canonical_remote and ledger_repo.
-forge_of() { sess_store forge-of --cache "${CACHE:-}" "$1"; }
+forge_of() {
+  local f="${CACHE:+$CACHE/canon_${1//\//%}}"
+  if [ -n "$f" ] && [ -s "$f" ]; then cat "$f"; return; fi
+  sess_store forge-of --cache "${CACHE:-}" "$1"
+}
 
 # default_base <dir> -> <canonical remote>/<default branch>, kept in MAIN_CACHE for FLEET_BASE_TTL across passes
 # (`store default-base`, src/sessions/git.rs: GitHub's answer wins, merge_proof_branch is the offline fallback).
