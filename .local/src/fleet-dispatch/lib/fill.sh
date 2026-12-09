@@ -373,7 +373,7 @@ promote_held() {
 # #dispatch/off (2026-12-01, ar-7273). Only `start --now` (START_NOW) takes one, logged once the row also
 # passed parent_gate. An epic never gets here: take_epic reads off_project itself.
 row_start_gate() {
-  local off feed under=''
+  local off feed core under=''
   off=$(off_project "$1")
   [ -z "$off" ] || [ -n "${START_NOW:-}" ] || { say "skip $1: $2: $off (only fleet-dispatch start --now takes it)"; return 1; }
   parent_gate "$1" "$2" || return 1
@@ -383,9 +383,9 @@ row_start_gate() {
   if dispatch_off_project "${DISPATCH_CORE_PROJECTS:-}" "$1"; then
     load_kinds; row_kind_set "$3"
     feed=$(promote_feed) && [ -n "$(core_row_ids "$feed" | grep -Fx -- "$2")" ] && under=$2
-    core_off_set "$1" "$KIND" "$under"
-    [ -z "$CORE_OFF" ] || [ -n "${START_NOW:-}" ] || { say "skip $1: $2: $CORE_OFF (only fleet-dispatch start --now takes it)"; return 1; }
-    [ -z "$CORE_OFF" ] || logline "human start past #dispatch/core: $1 $2"
+    core=$(core_off_set "$1" "$KIND" "$under")
+    [ -z "$core" ] || [ -n "${START_NOW:-}" ] || { say "skip $1: $2: $core (only fleet-dispatch start --now takes it)"; return 1; }
+    [ -z "$core" ] || logline "human start past #dispatch/core: $1 $2"
   fi
 }
 

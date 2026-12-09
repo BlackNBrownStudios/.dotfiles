@@ -287,10 +287,7 @@ load_extras() {
     [ -n "$i" ] && PAR[$i]=1
   done < <(jq -r 'if has("open_of") then .open_of | keys[] else "-" end' <<<"$board")
   [ -z "${PAR[-]:-}" ] || say "notes board --json has no open_of, so no parent row is known and no board row starts this pass (an old notes? notes-bootstrap --build-only)"
-  CORE_ROW=()
-  while read -r i; do
-    [ -n "$i" ] && CORE_ROW[$i]=1
-  done < <(core_row_ids "$board")
+  CORE_ROW=$(core_row_ids "$board") || CORE_ROW=
   [ "${#GATE_ST[@]}" -gt 0 ] || return 0
   while IFS=$'\t' read -r p l i t; do
     for g in $t; do
@@ -423,17 +420,22 @@ core_row_ids() {
     | .rows[]? | select((.id // "") != "" and (.parent // "") != "" and (.parent | IN($ce[]))) | .id' <<<"$1" 2>/dev/null
 }
 
-# core_off_set <project> <kind> <under> -> sets CORE_OFF to why a row of a core project (#dispatch/core,
-# DISPATCH_CORE_PROJECTS) is parked, nothing when it may start: its kind is not core in kinds.json, or <under> (its id,
-# from CORE_ROW) says its parent epic is not one core_row_ids reads. The gate the row-state record names core-only.
+# core_off_set <project> <kind> <under> -> says why a row of a core project (#dispatch/core, DISPATCH_CORE_PROJECTS) is
+# parked, nothing when it may start: its kind is not core in kinds.json, or <under> (its id, when core_row_ids lists it)
+# says its parent epic is not one core_row_ids reads. The gate the row-state record names core-only.
 core_off_set() {
-  CORE_OFF=''
   dispatch_off_project "${DISPATCH_CORE_PROJECTS:-}" "$1" || return 0
   if [ "${KIND_CORE[${2:-_}]:-false}" != true ]; then
-    CORE_OFF="core-only: $1 starts core work only, and $([ -n "$2" ] && echo "a $2 row" || echo 'an untyped row') is not core"
+    echo "core-only: $1 starts core work only, and $([ -n "$2" ] && echo "a $2 row" || echo 'an untyped row') is not core"
   elif [ -z "$3" ]; then
-    CORE_OFF="core-only: $1 starts core work only, and the row's parent epic is not a to-standard, stage or #core epic"
+    echo "core-only: $1 starts core work only, and the row's parent epic is not a to-standard, stage or #core epic"
   fi
+}
+
+# core_row_under <id> -> the id when core_row_ids listed it at load_extras (CORE_ROW, one id a line), else nothing.
+core_row_under() {
+  [[ $'\n'$CORE_ROW$'\n' == *$'\n'"$1"$'\n'* ]] && echo "$1"
+  return 0
 }
 
 # row_off_set <project> <key> <text> -> sets OFF to why the row may not dispatch whatever the judge says:
@@ -442,11 +444,11 @@ core_off_set() {
 # open agent row is planned work, so no tier bars one: work never stops while a row is open (the human, 2026-11-23). It leaves KIND set (row_kind_set).
 row_off_set() {
   row_kind_set "$3"; kind_off_set "$KIND"
-  OFF=$KIND_OFF
-  local why='a parent: open rows name it in #of/'
-  [ -z "${PAR[-]:-}" ] || why='no parent is known: the board feed has no open_of'
-  [ -n "$OFF" ] || [ -z "${PAR[$2]:-}${PAR[-]:-}" ] || OFF=$why
-  [ -n "$OFF" ] || { core_off_set "$1" "$KIND" "${CORE_ROW[$2]:-}"; OFF=$CORE_OFF; }
+  local why=$KIND_OFF parent='a parent: open rows name it in #of/'
+  [ -z "${PAR[-]:-}" ] || parent='no parent is known: the board feed has no open_of'
+  [ -n "$why" ] || [ -z "${PAR[$2]:-}${PAR[-]:-}" ] || why=$parent
+  [ -n "$why" ] || why=$(core_off_set "$1" "$KIND" "$(core_row_under "$2")")
+  OFF=$why
   [ -n "$OFF" ] || [ -z "${SCOPE_HOLDS:-}" ] || scope_off_set "$1" "$2" "$3"
 }
 

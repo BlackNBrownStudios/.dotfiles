@@ -424,8 +424,8 @@ PROJECT_MAP_FILE=$DISPATCH_PROJECT_MAP
 # A row with no type, or one the registry lacks, ranks 1, is not cleanup, dispatches
 # and starts /one-shot; with no registry every kind does.
 declare -gA KIND_RANK=() KIND_LABEL=() KIND_ENTRY=() KIND_ON=() KIND_EXIT=() KIND_CLEANUP=() KIND_CORE=()
-# CORE_ROW: the ids of the rows under a core epic (core_row_ids), by id alone as PAR is; load_extras fills it.
-declare -gA CORE_ROW=()
+# CORE_ROW: the ids of the rows under a core epic (core_row_ids), one a line; load_extras fills it, core_row_under reads it.
+CORE_ROW=""
 KINDS_LOADED=0
 
 # row_kind <text> -> the row's type, from the grammar's one home (`notes row parse`); nothing for a
