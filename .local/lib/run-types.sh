@@ -105,7 +105,7 @@ run_type_get() {
 
 # run_type_of_harness <harness> -> the run type of the harness a queue item's .agent names (the default
 # profile for an empty name; the default's own `claude` is listed in its harnesses, though its map entry states
-# only a ready and capabilities). Unknown harness: rc 1 with a message.
+# no run-type facts, ar-6693). Unknown harness: rc 1 with a message.
 run_type_of_harness() {
   local h="${1:-}"
   run_types_ok || return 1
