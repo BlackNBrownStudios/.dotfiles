@@ -723,7 +723,8 @@ mod tests {
             ["lane", "agent", "--", "dm-4"]
         );
         assert!(
-            argv(r#"{"verb":"lane","profile":"bnb","project":"demo","lane":"agent","id":"dm-4"}"#).is_err(),
+            argv(r#"{"verb":"lane","profile":"bnb","project":"demo","lane":"agent","id":"dm-4"}"#)
+                .is_err(),
             "a row on the agent board is on the AI lane already"
         );
     }

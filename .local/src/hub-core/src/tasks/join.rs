@@ -501,7 +501,7 @@ mod tests {
         let solo = item("solo", State::Running, None);
         let before = run(
             &feed(vec![human.clone(), board("ar-2", "open")], vec![]),
-            &[solo.clone()],
+            std::slice::from_ref(&solo),
             &[],
             &[],
         );
