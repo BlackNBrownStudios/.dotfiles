@@ -17,7 +17,7 @@
 # one pass. null when no pass wrote a tag. rc 1 when the record cannot be read.
 prio_origins() {
   [ -r "$BENCH_INGEST" ] || return 1
-  # bounded: PRIO_PASS_GAP is a number of seconds
+  # bounded: the --argjson below is PRIO_PASS_GAP, a number of seconds
   { grep -hE '"action":"(added|filed|rehomed|reopened)"|"by":"inbox-(priority|triage)"' "$BENCH_INGEST" || :; } | jq -Rnc --argjson gap "${PRIO_PASS_GAP:-3600}" "$JQ_LIB"'
     reduce (inputs | fromjson? | objects) as $e ({ids: {}, tags: []};
       if $e.action == "tagged" and ($e.by == "inbox-priority" or ($e.by == "inbox-triage" and (($e.why // "") | test("(^| )[+]#(urgent|high|normal|low)( |$)")))) then
