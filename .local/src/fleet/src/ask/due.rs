@@ -238,6 +238,19 @@ pub fn settle_released(env: &Env) {
     }
 }
 
+/// What an armed answer would take off the human's queue (`human_cancel`), `Err` when the bridge
+/// failed: a dead bridge cannot say the answer is safe, so the arm waits for the next pass.
+fn cancel_floor(id: &str, path: &str, ans: &str) -> Result<Option<String>, ()> {
+    match sys::probe("human_cancel \"$1\" \"$2\"", &[path, ans]) {
+        sys::Probe::Failed => {
+            eprintln!("agent-ask: {id} not assumed: the bash bridge failed, so it waits for the next pass");
+            Err(())
+        }
+        sys::Probe::Yes(f) if !f.is_empty() => Ok(Some(f)),
+        _ => Ok(None),
+    }
+}
+
 /// Fire every armed ask whose wait has passed. The verdict is read again first, and anything that
 /// moved it inside the window drops the arm; a session in a dialog stays armed for the next pass.
 pub fn assume_due(env: &Env) -> Out {
@@ -270,14 +283,8 @@ pub fn assume_due(env: &Env) -> Out {
         // An arm whose answer could take the human's work off the queue is theirs: the next judge
         // pass holds it for them, so it never fires in between.
         let path = f.to_string_lossy();
-        let floor = match sys::probe("human_cancel \"$1\" \"$2\"", &[&path, &ans]) {
-            // A dead bridge cannot say the answer is safe: the arm waits for the next pass.
-            sys::Probe::Failed => {
-                eprintln!("agent-ask: {id} not assumed: the bash bridge failed, so it waits for the next pass");
-                continue;
-            }
-            sys::Probe::Yes(f) if !f.is_empty() => Some(f),
-            _ => None,
+        let Ok(floor) = cancel_floor(&id, &path, &ans) else {
+            continue;
         };
         if let Some(floor) = floor {
             drop_arm(&f, &[]);
