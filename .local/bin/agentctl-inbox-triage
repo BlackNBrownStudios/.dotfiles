@@ -152,7 +152,7 @@ ID_LINE_RE='^(?<id>[a-z][a-z0-9]*-[0-9]+):\s'
 # One pattern for bash (is_session) and jq (`test`): POSIX classes work in both.
 SESSION_RE='(^|[[:space:]])#from/[^[:space:]]'
 # shellcheck source=../lib/board-keys.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/board-keys.sh"   # BOARD_KEY_ERE
+. "$LIB/board-keys.sh"   # BOARD_KEY_ERE
 # KEYED_JQ (jq, needs $key = BOARD_KEY_ERE): the line's title, its leading #tags aside, is a key
 # fleet-bench files a red row by. Such a line is no session's follow-up: triage_retire closes the
 # row by that title once its red clears, so it is filed as written, never retitled by the model
@@ -230,7 +230,7 @@ pass() {
   split_waiting || rc=1
   ob="$(notes outbox list --json 2>/dev/null)" || { say "notes outbox list failed"; proof_why "notes outbox list failed"; return 1; }
   # What the record says was left, held or refused, and the neighbours of a left outbox line (held.sh).
-  cap_load; local rec; rec="$(record_seen "${BASH_SOURCE[0]}" "$TRIAGE_LIB"/{ask,route,backlog,sizelink,intake}.sh)"
+  cap_load; local rec; rec="$(record_seen "${BASH_SOURCE[0]}" "$LIB/board-keys.sh" "$TRIAGE_LIB"/{ask,route,backlog,sizelink,intake}.sh)"
   seen="$(jq -ce .seen <<<"$rec")" && near="$(jq -ce .near <<<"$rec")" || { say "the record's seen map did not read"; proof_why "the record's seen map did not read"; return 1; }
   local fresh='select($seen[.from + "\t" + .text] | not)'
   # An outbox line the human was asked about waits for the answer while `asked` is its newest

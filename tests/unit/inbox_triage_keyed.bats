@@ -35,6 +35,7 @@ setup() {
 
 @test "a keyed red line is filed as written by the typed path, and never reaches the router" {
   run pass
+  assert_success
   run cat "$LOG/typed"
   assert_output $'#agent #from/fleet-bench check(alert): CertExpiringSoon https_//1.1.1.1 firing #size/s #high\n#agent #from/fleet-bench check(watch): triage-coverage tripped since 2026-12-07 #normal'
   run cat "$LOG/routed"
@@ -44,6 +45,7 @@ setup() {
 
 @test "a session line whose title is no key still goes to the router, a key word inside it included" {
   run pass
+  assert_success
   run cat "$LOG/routed"
   assert_output $'#agent #from/ar-1 fix(ci): the check(alert): a b firing words #high\n#agent #from/ar-2 check(security): CertExpiringSoon https_//1.1.1.1 firing #high'
 }
