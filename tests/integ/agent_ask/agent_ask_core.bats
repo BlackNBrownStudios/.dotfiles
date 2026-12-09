@@ -13,7 +13,7 @@ core() {
   # The store helpers call the Rust front by $ASK_BIN, as the entry sets it: the sandbox's bin.
   ASK_BIN="$SANDBOX/bin"
   local lib
-  for lib in store queue session view answer due; do
+  for lib in store queue session view answer; do
     # shellcheck source=/dev/null
     . "$REPO_ROOT/.local/src/agent-ask/lib/$lib.sh"
   done
