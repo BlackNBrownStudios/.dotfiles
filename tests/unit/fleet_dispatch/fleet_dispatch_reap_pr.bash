@@ -54,6 +54,7 @@ fj_list() { printf '[%s]' "$(IFS=,; echo "$*")" > "$NOTES_FIXTURE/fj.list"; }
 
 # fj_pr_json <number> <merged> <state> <head ref> <sha> -- one PR of Forgejo's list
 fj_pr_json() {
+  # bounded: a test fixture value
   jq -cn --argjson n "$1" --argjson m "$2" --arg st "$3" --arg r "$4" --arg s "$5" \
     '{number: $n, merged: $m, state: $st, head: {ref: $r, sha: $s}, base: {repo: {full_name: "o/game"}}}'
 }
