@@ -1397,7 +1397,7 @@ fn listed_tasks(today: &str) -> (Vec<crate::tasks::Row>, Vec<Item>) {
 }
 
 #[test]
-fn a_rail_count_is_its_stage_lists_total_and_done_the_shipped_count() {
+fn a_queue_rail_count_is_its_stage_lists_total_and_the_snapshot_states_one_figure() {
     use crate::table::View;
     use crate::tasks::{self, Row};
     let today = "2026-12-07";
@@ -1417,6 +1417,7 @@ fn a_rail_count_is_its_stage_lists_total_and_done_the_shipped_count() {
         let p = tasks::preset(s, today).unwrap();
         View::new::<Row>(&p, "", "", "").apply(&rows).len()
     };
+    assert_eq!(listed("backlog"), 2, "the human's row is no agent backlog");
     assert!(!rail.nodes.is_empty());
     // Each queue node reads its list; done, inbox and backlog read their one figure (ar-8423).
     for n in (rail.nodes.iter()).filter(|n| !SNAPSHOT_COUNTED.contains(&n.key.as_str())) {

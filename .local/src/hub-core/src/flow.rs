@@ -30,6 +30,7 @@ use crate::queue::{Queue, Recent, State, Stats};
 use crate::reading::NOT_READ;
 use crate::settings_live::HoldRow;
 use crate::stage_switch::Stages;
+use crate::tasks::SNAPSHOT_COUNTED;
 use crate::vocab::Level;
 use agent_core::stages::{MoveDef, StateDef};
 
@@ -1031,10 +1032,6 @@ fn open_key(head: Option<&Head>, nodes: &[Node]) -> String {
     most.or(nodes.first())
         .map_or(String::new(), |n| n.key.clone())
 }
-
-/// The states whose count is one figure every surface reads, never their table's total: done
-/// (`Queue::done_today`) and the inbox and the agent backlog (fleet-bench's snapshot).
-pub const SNAPSHOT_COUNTED: [&str; 3] = ["inbox", "backlog", "done"];
 
 /// What one build reads: the live queue, the snapshot, the registry and its main states.
 struct Ctx<'a> {

@@ -280,8 +280,13 @@ pub const PRESET_STAGES: [&str; 7] = [
     "inbox", "backlog", "queued", "running", "waiting", "review", "done",
 ];
 
+/// The states whose rail count is one figure every surface reads, never their table's total: done
+/// (`Queue::done_today`) and the inbox and the agent backlog (fleet-bench's snapshot). Their lists
+/// move after it, so [`stage_counts`] leaves them out (`flow::Ctx::sourced`, ar-8396, ar-8423).
+pub const SNAPSHOT_COUNTED: [&str; 3] = ["inbox", "backlog", "done"];
+
 /// The query a stage's list is: Flow's table for that state reads `/api/tasks/<stage>`, the rail
-/// counts it ([`stage_counts`], done aside), and the same words typed on the Tasks tab list the same rows.
+/// counts it ([`stage_counts`], the [`SNAPSHOT_COUNTED`] states aside), and the same words typed on the Tasks tab list the same rows.
 /// The backlog is the agent board's (dispatch's candidates); done is what closed on `today`, the
 /// feed's local day. None for an id that is no stage.
 pub fn preset(stage: &str, today: &str) -> Option<String> {
@@ -303,7 +308,7 @@ pub fn stage_counts(rows: &[Row], today: &str) -> std::collections::BTreeMap<Str
     use crate::table::View;
     PRESET_STAGES
         .iter()
-        .filter(|s| !crate::flow::SNAPSHOT_COUNTED.contains(s))
+        .filter(|s| !SNAPSHOT_COUNTED.contains(s))
         .filter_map(|s| {
             let q = preset(s, today)?;
             let n = View::new::<Row>(&q, "", "", "").apply(rows).len();
