@@ -177,6 +177,23 @@ ask_review() {
   printf '%s\n' "$ask"
 }
 
+# auto_sends <project> <channel> <trigger> <has-images 0|1>: the item goes out with no review. A
+# release on a channel in mode "auto" with an adapter does; every other trigger, an item with images
+# (the adapters post text only) and every other mode keep the review ask.
+auto_sends() {
+  [[ "$3" == release:* ]] && [ "$4" = 0 ] && has_adapter "$2" && [ "$(channel_mode "$1" "$2")" = auto ]
+}
+
+# send_auto <project> <id> <channel> <trigger>: record mkt's own post verdict, print the id, then
+# send it. The id is out first, so a refused send still names the item; it stays approved for
+# `mkt post`.
+send_auto() {
+  append "$1" "$(event verdict "$2" '{verdict: "post", reviewed_by: $b, note: $n}' --arg b "$AUTO_BY" \
+    --arg n "auto: $4 on $3, mode \"auto\" in channels.yaml")"
+  printf '%s\n' "$2"
+  cmd_post "$2" >&2
+}
+
 cmd_draft() {
   local project="" channel="" kind="" title="" by="${MKT_BY:-agent}" ask=1 file="" attach=() trigger=""
   while [ $# -gt 0 ]; do
@@ -222,18 +239,7 @@ cmd_draft() {
     --argjson at "$(jq -nc '$ARGS.positional' --args "${copies[@]}")" \
     --arg u "$(utm "$channel" "$kind" "$project" "$id")" --arg b "$by")"
   append "$project" "$ev"
-  # A release on a channel in mode "auto" goes out with no review: mkt records the post verdict
-  # itself and sends it. Every other trigger, an item with images (the adapters post text only)
-  # and --no-ask keep the review ask.
-  if [ "$ask" = 1 ] && [[ "$trigger" == release:* ]] && [ "$images" = 0 ] && has_adapter "$channel" &&
-    [ "$(channel_mode "$project" "$channel")" = auto ]; then
-    append "$project" "$(event verdict "$id" '{verdict: "post", reviewed_by: $b, note: $n}' --arg b "$AUTO_BY" \
-      --arg n "auto: $trigger on $channel, mode \"auto\" in channels.yaml")"
-    printf '%s\n' "$id"
-    # The id is out first, so a refused send still names the item; it stays approved for `mkt post`.
-    cmd_post "$id" >&2
-    return 0
-  fi
+  if [ "$ask" = 1 ] && auto_sends "$project" "$channel" "$trigger" "$images"; then send_auto "$project" "$id" "$channel" "$trigger"; return; fi
   if [ "$ask" = 1 ]; then
     local it; it="$(item "$id")" || exit 1
     ask_review "$it" >/dev/null || exit 1
