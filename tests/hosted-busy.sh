@@ -5,7 +5,9 @@
 #                                   prints one number: the jobs not yet completed, in every running
 #                                   tests.yml run of $GITHUB_REPOSITORY but the skipped one, whose
 #                                   labels name a GitHub-hosted image (ubuntu-*, windows-*, macos-*;
-#                                   a queued one counts: it waits for the same slots); reads the API at $GITHUB_API_URL with
+#                                   a queued one counts: it waits for the same slots), plus the
+#                                   hosted shards a run's weights job planned whose fast jobs do not
+#                                   exist yet (its "hosted shards" notice); reads the API at $GITHUB_API_URL with
 #                                   $GH_TOKEN and says on stderr how much of that token's hourly
 #                                   budget is left; any failed call fails the script, never a guess of 0
 #
@@ -18,10 +20,18 @@
 # hold a hosted slot, and a slot they do hold only queues a shard of ours briefly.
 # Only running tests.yml runs are read: a queued run has started no job, so its shards do not exist
 # yet, and the other workflows run on the pool. Why: the run's token has 1,000 calls an hour for the
-# whole repo, and the count spends one call per running run on every PR run.
-# Limits: it reads 100 runs and 100 jobs per run (a tests.yml run has about 45), and two runs
-# planning in the same minute read the same count, so a burst can overfill hosted by one run's
-# share; those jobs queue on hosted until a slot frees. Each call is capped at 20 s, so a stalled
+# whole repo, and the count spends one call per running run on every PR run, and one more per run
+# that has planned but not yet created its shards.
+# A planned run's shards: fast needs queue-bin, which waits on the job-pod pool, so its jobs are
+# created up to minutes after its weights job counted, and until then the jobs list shows none of
+# them. Its weights job puts its hosted count in a notice annotation, "hosted shards", read here.
+# Why: run 48212092763 (2026-12-09) planned in the same minute as 48212213827, both read 15-16
+# slots free, and 9 of its hosted shards waited over two minutes; when the pool is saturated that
+# window is minutes and holds many runs.
+# Limits: it reads 100 runs and 100 jobs per run (a tests.yml run has about 45), and two weights
+# jobs counting at the same moment (each about 10 s) still read the same count, so a burst can
+# overfill hosted by one run's share; those jobs queue on hosted until a slot frees. A run on a
+# workflow from before the notice plans unseen, as before it. Each call is capped at 20 s, so a stalled
 # API fails the count well inside the weights job's 3 minutes; tests.yml then runs that pick
 # wholly on the pool with a warning.
 set -euo pipefail
@@ -44,17 +54,34 @@ left=$(awk -F': *' 'tolower($1) == "x-ratelimit-remaining" { print $2 + 0 }' "$t
 echo "hosted-busy.sh: ${left:-unknown} calls left this hour on the run's token" >&2
 runs=$(jq -r '.workflow_runs[].id' "$tmp/runs" | awk -v skip="$skip" '$0 != skip')
 
-# One call per run, all at once, so this stays a second or two.
+# count_run <run id>: the hosted slots one run holds, its listed jobs plus, when it planned shards
+# it has not created yet, its weights job's notice. A job's id is its check run's, whose
+# annotations hold the notice.
+count_run() {
+  local r=$1 n ids j a
+  gh_get "actions/runs/$r/jobs?filter=latest&per_page=100" >"$tmp/$r"
+  n=$(jq -e '[.jobs[] | select(.status != "completed" and any(.labels[]; test("^(ubuntu|windows|macos)-")))] | length' "$tmp/$r")
+  # Planned, not created: weights done or still finishing (its notice can be out before the job
+  # ends; none yet reads 0) and no fast job listed, not even fast's skipped one. A list cut at 100
+  # jobs holds fast's, unseen: nothing but fast takes a run that far. The job names are tests.yml's
+  # (tests/unit/hosted_busy.bats pins both names).
+  ids=$(jq -r 'if .total_count > (.jobs | length) or any(.jobs[]; (.name // "") | startswith("fast tier (")) then empty
+    else .jobs[] | select(.name == "shard weights" and (.conclusion == "success" or .status != "completed")) | .id end' "$tmp/$r")
+  for j in $ids; do
+    gh_get "check-runs/$j/annotations?per_page=100" >"$tmp/a$j"
+    a=$(jq -e '[.[] | select(.title == "hosted shards") | .message | tonumber] | last // 0' "$tmp/a$j")
+    n=$((n + a))
+  done
+  echo "$n"
+}
+
+# Each run's calls in one background job, all runs at once, so this stays a second or two.
 pids=()
 for r in $runs; do
-  gh_get "actions/runs/$r/jobs?filter=latest&per_page=100" >"$tmp/$r" &
+  count_run "$r" >"$tmp/n$r" &
   pids+=("$!")
 done
 for p in "${pids[@]}"; do wait "$p"; done
-
 busy=0
-for r in $runs; do
-  n=$(jq -e '[.jobs[] | select(.status != "completed" and any(.labels[]; test("^(ubuntu|windows|macos)-")))] | length' "$tmp/$r")
-  busy=$((busy + n))
-done
+for r in $runs; do busy=$((busy + $(<"$tmp/n$r"))); done
 echo "$busy"

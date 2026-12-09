@@ -773,7 +773,7 @@ fn money_says_one_line_per_store_and_an_unread_one_is_not_zero() {
             }]),
             sales: 2,
             titles: vec!["Shape City".into()],
-            error: None,
+            ..Default::default()
         },
         Source {
             name: "Google Play".into(),
