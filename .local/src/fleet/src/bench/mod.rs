@@ -13,6 +13,7 @@ pub mod outcomes;
 pub mod prom;
 pub mod queue;
 pub mod reds;
+pub mod reds_ops;
 pub mod requests;
 pub mod review;
 pub mod routes;
