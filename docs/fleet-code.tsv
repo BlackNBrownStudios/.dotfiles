@@ -1350,7 +1350,6 @@ fleet-bench	session_time_section	.local/src/fleet-bench/lib/scorecard.sh
 fleet-bench	ledger_section	.local/src/fleet-bench/lib/scorecard.sh
 fleet-bench	wakes_lines	.local/src/fleet-bench/lib/scorecard.sh
 fleet-bench	report_line	.local/src/fleet-bench/lib/scorecard.sh
-fleet-bench	ci_file	.local/src/fleet-bench/lib/review.sh
 fleet-bench	section_cfg	.local/src/fleet-bench/lib/review.sh
 fleet-bench	merged_new	.local/src/fleet-bench/lib/review.sh
 fleet-bench	ci_keep_newest	.local/src/fleet-bench/lib/review.sh
