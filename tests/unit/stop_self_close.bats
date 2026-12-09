@@ -63,7 +63,8 @@ stop_payload() { printf '{"session_id":"%s","stop_hook_active":%s}' "${1:-sid-1}
   ITEM_SESSIONS="old-sid" ITEM_SESSION="lab:dotfiles-agent-5" run bash "$CHECK" <<<"$(stop_payload)"
   assert_success
   [ "$(jq -r .decision <<<"$output")" = block ]
-  ! grep -q "agent-queue claim" "$CALLS"
+  run grep -q "agent-queue claim" "$CALLS"
+  assert_failure
   [ ! -e "$XDG_STATE_HOME/self-close/sid-1" ]
 }
 

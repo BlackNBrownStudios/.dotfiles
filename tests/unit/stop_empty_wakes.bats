@@ -44,13 +44,14 @@ run_check() { run bash "$CHECK" <<<"$(jq -cn --arg t "$TX" '{session_id: "sid-1"
 
 @test "hook.empty-wakes.MODE report: the block is still printed, but no label, page or marker is written" {
   printf 'hook.empty-wakes.MODE|report|0||t\n' > "$SETTINGS_OVERRIDES"
-  user "go"; for _ in 1 2 3 4 5; do wake; done
+  # past twice the limit with a block already given: only the mode keeps the page and label away
+  user "go"; for _ in 1 2 3 4 5 6; do wake; done
+  mkdir -p "$EMPTY_WAKE_STATE"; : > "$EMPTY_WAKE_STATE/sid-1.blocked"
   run_check
   [ "$(jq -r .decision <<<"$output")" = block ]
-  run_check
   [ ! -e "$FLEET_SHEPHERD_DIR/labels/sid-1" ] || ! grep -qxF spinning "$FLEET_SHEPHERD_DIR/labels/sid-1"
   [ ! -e "$SANDBOX/calls" ]
-  [ -z "$(ls -A "$EMPTY_WAKE_STATE" 2>/dev/null)" ]
+  [ ! -e "$EMPTY_WAKE_STATE/sid-1.paged" ]
 }
 
 # A run's first block pages nothing, even past twice the limit: the guard fired first on loops already
