@@ -488,6 +488,25 @@ no_gap() { runs | serve "repos/o/empty/actions/runs?created=$1&per_page=100&page
   refute_output --partial "refiled"
 }
 
+@test "jobs --run reads a moved repo's record archived under its old slug, before a pass refiles it" {
+  mkdir -p "$(dirname "$JOBS")"
+  run_row() { printf '{"forge":"github","repo":"%s","id":%s,"attempt":1,"status":"completed","conclusion":"success","created_at":"2025-11-06T0%s:00:00Z"}\n' "$@"; }
+  rec() { printf '{"forge":"%s","repo":"%s","run_id":%s,"attempt":1,"created_at":"2025-11-06T0%s:00:00Z","source":"exporter","complete":true,"jobs":[]}\n' "$@"; }
+  # run 20 is in the ledger under O/Game and archived under Old/Game; run 22 is Gone/Repo's, a repo that did not move
+  { run_row O/Game 20 1; run_row Gone/Repo 22 3; } > "$LEDGER"
+  { rec github Old/Game 20 1; rec github Gone/Repo 22 3; } > "$JOBS"
+  run "$SUBJECT" jobs o/game --run 20
+  assert_success
+  run jq -c 'map([.repo, .run_id])' <<<"$output"
+  assert_output '[["O/Game",20]]'
+  run "$SUBJECT" jobs o/game --run 20 --since 2025-11-06T02:00:00Z
+  assert_output '[]'
+  run "$SUBJECT" jobs o/game --run 22
+  assert_output '[]'
+  run "$SUBJECT" jobs o/game
+  assert_output '[]'
+}
+
 @test "quarantine: a lane per repo with quarantine.py and quarantine.txt on its base: its report, and the last nightly's KNOWN and now-passing counts" {
   game_files; quarantine_files; nightly_artifacts; nightly_runs
   TZ=UTC run "$SUBJECT"

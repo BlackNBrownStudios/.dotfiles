@@ -1,13 +1,15 @@
 //! The queue item verbs the Flow tab offers on a row, by its state (flow.json `actions`): an
 //! item back to its board row, cancelled, back to queued from review, reopened after a failed
-//! close, and a hold on the repo its PR is in.
+//! close, and a hold on the repo its PR is in. `item-place` is no button: a queued row's drag in
+//! the shared table posts it (ar-8246).
 
 use super::*;
 use crate::settings_live::HoldReq;
 
-/// The five rows.
-pub(super) fn rows() -> [Def; 5] {
+/// The six rows.
+pub(super) fn rows() -> [Def; 6] {
     [
+        item_place(),
         item_return(),
         item_cancel(),
         item_requeue(),
@@ -18,6 +20,42 @@ pub(super) fn rows() -> [Def; 5] {
 
 const AQ: &str = "agent-queue";
 const ON_ITEM_WHY: &[Param] = &[NAME, WHY];
+
+/// The queued item a dropped row goes after: its slug.
+const AFTER: Param = Param {
+    name: "after",
+    kind: Kind::Word,
+    required: false,
+};
+/// `1` when the row was dropped above every other row.
+const FIRST: Param = Param {
+    name: "first",
+    kind: Kind::Flag,
+    required: false,
+};
+
+/// The human's place in the queue: a queued row dragged between two rows of the table. agent-queue
+/// owns the order (its `place` writes `pos:`, ORDER reads it), so the row only names the slug it
+/// goes after, or `first`. A drag is the human's own move and puts back by another drag, so no confirm.
+fn item_place() -> Def {
+    Def {
+        name: "item-place",
+        label: "Place in queue",
+        describe: "set this queued item's place in the queue: after another queued item, or first",
+        danger: false,
+        confirm: Confirm::No,
+        on: Record::Item,
+        noun: "item",
+        verb: "place",
+        params: &[NAME, AFTER, FIRST],
+        cli: &["agent-queue place"],
+        build: Build::Do(|_, a, _| match (a.get("after"), a.get("first")) {
+            (Some(after), None) => Ok(vec![cmd(&[AQ, "place", &a["target"], "--after", after])]),
+            (None, Some(_)) => Ok(vec![cmd(&[AQ, "place", &a["target"], "--first"])]),
+            _ => Err("item-place: name the item it goes after, or first, not both".into()),
+        }),
+    }
+}
 
 fn item_return() -> Def {
     Def {
