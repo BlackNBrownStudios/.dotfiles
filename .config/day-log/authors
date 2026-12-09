@@ -1,0 +1,3 @@
+# day-log: logins whose merged PRs count as the fleet's own, one per line, matched without case, on every forge.
+# The gh login (DAYLOG_AUTHOR) is always counted, and the Forgejo login is the same string; the fleet's workers merge as fleet-worker.
+fleet-worker

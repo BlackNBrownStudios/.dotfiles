@@ -114,7 +114,7 @@ row_task() { jq -r .text <<<"$1" | sed 's/^- \[.\] //'; }
 top_up_fill() {
   local want
   # The pass's own fill already took every row the board offered, and the judge ran once a pass: a second
-  # walk this pass would find the same rows (each promoted one's area is busy now), about 20s for none (ar-7459).
+  # walk this pass would find the same rows (a sibling picks left out for a promoted row's area waits for the next pass), about 20s for none (ar-7459).
   if [ -n "${FILL_DRAINED:-}" ]; then say "top-up: this pass's fill took every row the board offers, so the board is not walked again"; return 0; fi
   want=$(( DISPATCH_LOW_WATER - $(queue_depth) ))
   [ "$want" -gt 0 ] || return 0
@@ -513,7 +513,7 @@ promote() {
   fi
   tags=$(row_item_tags "$tags" "$line")
   ! legal_pr_verdict "$project" "$lane" "$key" || [[ " $tags " == *" legal-pr "* ]] || tags="${tags:+$tags }legal-pr"
-  # A row an open sprint holds is a `sprint` item, whichever path promotes it: the queue order and the sprint floor read the tag.
+  # A row an open sprint holds is a `sprint` item, whichever path promotes it: the queue order reads the tag.
   sprint_rows_ready
   [ "$(row_sprint "$project" "$key")" != 0 ] || [[ " $tags " == *" sprint "* ]] || tags="${tags:+$tags }sprint"
   # The row's words are the item's title: no checkbox, id comment or #tags.

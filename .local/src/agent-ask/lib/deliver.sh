@@ -70,8 +70,11 @@ released_by() {
 # `reopen` deferred to the board row held on it, and ar-5519 sat waiting 11h unstarted.
 # An ask with options tags `ask:<id>=<every option>`: agent-queue refuses a bare `ask:<id>` on one,
 # so every such answer left its item waiting (ar-6520, ask KchbZD).
+# Status 2, moving none, when the panel could not show an item's session (live_row): the caller waits
+# for a read that works, or the item would be stranded with its answer spent. None moves before every
+# one is read, so a retry finds the same items and a deferral never loses one it requeued.
 requeue_waiting() {
-  local f="$1" id task sids items others o slug tags want isids s opts
+  local f="$1" id task sids items others o slug tags want isids s opts row rc unseen="" go=() c
   id="$(field "$f" id)" task="$(field "$f" task)" opts="$(field "$f" options)"
   sids=" $(ask_sessions "$f" | tr '\n' ' ')"
   items="$($AGENT_ASK_QUEUE_CMD list --json --state waiting 2>/dev/null)" || return 0
@@ -85,8 +88,21 @@ requeue_waiting() {
     [ -n "$slug" ] || continue
     [[ "$others" != *" $slug "* ]] || continue
     for s in $isids; do
-      [[ "$others" != *" $s "* ]] && [ -z "$(live_row "$s")" ] || continue 2
+      [[ "$others" != *" $s "* ]] || continue 2
+      # A session the panel could not show (status 2) is not known gone: its item stays waiting.
+      rc=0; row="$(live_row "$s")" || rc=$?
+      [ "$rc" -ne 2 ] || { echo "agent-ask: $id names waiting item $slug, whose session $s is unseen (agent-panel list failed); it stays waiting" >&2; unseen=1; continue 2; }
+      [ -z "$row" ] || continue 2
     done
+    go+=("$slug"$'\x1f'"$tags")
+  done < <(jq -r --arg t "$task" --arg s "$sids" --arg a "$(field "$f" claude_session)" --arg id "$id" '
+    ([(.sessions // "") | splits(" +") | select(. != "")] | last) as $x
+    | select(($t != "" and .slug == $t) or ($x != null and ($s | contains(" " + $x + " ")) and ($t == "" or $x != $a))
+      or (.ask // "") == $id or any((.tags // "") | splits(" +"); . == "ask:" + $id or startswith("ask:" + $id + "=")))
+    | [.slug, (.tags // ""), (.sessions // "")] | join("\u001f")' <<<"$items")
+  [ -z "$unseen" ] || return 2
+  for c in "${go[@]}"; do
+    IFS=$'\x1f' read -r slug tags <<<"$c"
     want="$tags"
     case " $tags " in *" ask:$id "* | *" ask:$id="*) ;; *) want="${tags:+$tags }ask:$id${opts:+=${opts//|/+}}" ;; esac
     if $AGENT_ASK_QUEUE_CMD set "$slug" "tags=$want" >/dev/null 2>&1 &&
@@ -99,11 +115,7 @@ requeue_waiting() {
     [ "$want" = "$tags" ] || $AGENT_ASK_QUEUE_CMD set "$slug" "tags=$tags" >/dev/null 2>&1 ||
       echo "agent-ask: $slug keeps a stray ask:$id tag: agent-queue set $slug tags=$tags" >&2
     echo "agent-ask: $id names waiting item $slug, which did not go back to the queue: agent-queue move $slug queued" >&2
-  done < <(jq -r --arg t "$task" --arg s "$sids" --arg a "$(field "$f" claude_session)" --arg id "$id" '
-    ([(.sessions // "") | splits(" +") | select(. != "")] | last) as $x
-    | select(($t != "" and .slug == $t) or ($x != null and ($s | contains(" " + $x + " ")) and ($t == "" or $x != $a))
-      or (.ask // "") == $id or any((.tags // "") | splits(" +"); . == "ask:" + $id or startswith("ask:" + $id + "=")))
-    | [.slug, (.tags // ""), (.sessions // "")] | join("\u001f")' <<<"$items")
+  done
 }
 
 # start_held: the answer released the queue items held on its ask, and a fleet-dispatch kick starts them
@@ -127,23 +139,57 @@ cmd_deliver() {
   case "${1:-}" in
     "") echo "usage: agent-ask deliver <id> | --all" >&2; return 2 ;;
     --all)
+      # An ask that deferred (deliver_one status 2) waits for the next run, not this run's next pass.
+      local rc deferred=" "
       any=1
       while [ -n "$any" ]; do
         any=""
-        while IFS= read -r f; do deliver_one "$f" && any=1; done < <(delivery_due)
+        while IFS= read -r f; do
+          [[ "$deferred" != *" $f "* ]] || continue
+          rc=0; deliver_one "$f" || rc=$?
+          [ "$rc" != 0 ] || any=1
+          [ "$rc" != 2 ] || deferred+="$f "
+        done < <(delivery_due)
       done
       return 0 ;;
   esac
   f="$(ask_file "$1")"
   [ -n "$f" ] || { echo "agent-ask: no ask '$1'" >&2; return 1; }
-  deliver_one "$f" || { echo "agent-ask: $1 has no delivery waiting" >&2; return 0; }
+  local rc=0; deliver_one "$f" || rc=$?
+  [ "$rc" -ne 1 ] || echo "agent-ask: $1 has no delivery waiting" >&2
+  [ "$rc" -ne 2 ] || echo "agent-ask: $1's delivery waits: $(field "$f" delivery_wait)" >&2
+  return 0
+}
+
+# defer_delivery <file> <stamp> <who>: <who>, a session the delivery acts on, is unseen (live_row status 2),
+# so the claim <stamp> made goes back to the queue for the next pass (fleet-state drains it), trace saying
+# why (delivery_wait). One waiting AGENT_ASK_UNSEEN_MAX seconds (1800) ends failed instead, so a board
+# shows it "not sent" (store op delivery-defer, ask/state.rs). Returns 2.
+defer_delivery() {
+  local failed
+  failed="$(ask_store delivery-defer -- "$1" "$2" "agent-panel list failed, so $3 is unseen")" || return 2
+  [ -z "$failed" ] || echo "agent-ask: $(field "$1" id) not delivered: $failed" >&2
+  return 2
+}
+
+# waiting_session_rows <file> <skip>: the agent-panel row of each live session waiting on the ask, one per line,
+# but <skip>. Status 2, naming the session on stderr, when the panel could not show one (live_row).
+waiting_session_rows() {
+  local sid r rc
+  while IFS= read -r sid; do
+    [ "$sid" != "$2" ] || continue
+    rc=0; r="$(live_row "$sid")" || rc=$?
+    [ "$rc" -ne 2 ] || { echo "agent-ask: $(field "$1" id): session $sid is unseen (agent-panel list failed); delivery waits for a read that works" >&2; return 2; }
+    [ -z "$r" ] || printf '%s\n' "$r"
+  done < <(ask_sessions "$1")
 }
 
 # deliver_one <file>: claim the ask's delivery and run it: typed into its live session, else a
 # board row when no resume or queue item takes it, then its resume and the held items' start.
-# Fails, doing nothing, when there is no delivery to claim.
+# Fails, doing nothing, when there is no delivery to claim; status 2 when a session it would act on
+# is unseen and the claim went back to wait (defer_delivery).
 deliver_one() {
-  local f="$1" stamp id answer by beside="" row said held="" requeued="" note=""
+  local f="$1" stamp id answer by beside="" row said held="" requeued="" note="" rc
   # A queued delivery, or a claim older than AGENT_ASK_DELIVERY_STALE (a dead run's), is claimed by
   # the stamp it is given (store op delivery-claim, ask/state.rs).
   stamp="$(ask_store delivery-claim -- "$f")" || return 1
@@ -155,12 +201,10 @@ deliver_one() {
   said="$(answer_said "$f" "$answer" "$by")"
   # Every session waiting on the ask: the asker, and each one a shared blocker attached.
   # delivery_skip: the asker read the judge's live answer at post; a later human answer reaches it too.
-  local sid rows=() r skip=""
+  local rows=() out skip=""
   [ -n "$beside" ] || case "$by" in judge|hold) skip="$(field "$f" delivery_skip)" ;; esac
-  while IFS= read -r sid; do
-    [ "$sid" != "$skip" ] || continue
-    r="$(live_row "$sid")"; [ -z "$r" ] || rows+=("$r")
-  done < <(ask_sessions "$f")
+  out="$(waiting_session_rows "$f" "$skip")" || { defer_delivery "$f" "$stamp" "a session waiting on it"; return; }
+  [ -z "$out" ] || mapfile -t rows <<< "$out"
   row="${rows[0]:-}"
   # An answer that releases queue items held on the ask is their restart (start_held), so it files
   # no row: the row was a second copy of work the queue already holds. An answer they do not wait for
@@ -168,7 +212,8 @@ deliver_one() {
   held="$(released_by "$id" "$answer")"
   # A waiting item it names whose session ended goes back to the queue the same way (requeue_waiting),
   # before the resume runs, so `reopen` reads it as a holder and does not start that session as well.
-  [ -n "$beside" ] || requeued="$(requeue_waiting "$f")"
+  rc=0; [ -n "$beside" ] || requeued="$(requeue_waiting "$f")" || rc=$?
+  [ "$rc" != 2 ] || { defer_delivery "$f" "$stamp" "a waiting queue item's session"; return; }
   # A live asker carries its own work on, so a prompt resume does not run beside it (start_resume); a
   # `run:` one is a script's step and does. took: the asker has the answer (read at post, or typed in),
   # so the resume is spent. A live asker the answer did not reach leaves it unspent, and a row carries it.
@@ -259,11 +304,12 @@ cmd_target() {
   local reopen=0
   [ "${1:-}" = --reopen ] && { reopen=1; shift; }
   local id="${1:-}"; [ -n "$id" ] || { echo "usage: agent-ask target [--reopen] <id>" >&2; return 2; }
-  local f sid row; f="$(ask_file "$id")"
+  local f sid row rc=0; f="$(ask_file "$id")"
   [ -n "$f" ] || { echo "agent-ask: no ask '$id'" >&2; return 1; }
   sid="$(field "$f" claude_session)"
   [ -n "$sid" ] || { echo "no session is waiting on this ask; answer it here" >&2; return 1; }
-  row="$(live_row "$sid")"
+  row="$(live_row "$sid")" || rc=$?
+  [ "$rc" -ne 2 ] || { echo "agent-panel could not be read, so session $sid is unseen, not ended; try again" >&2; return 1; }
   if [ -z "$row" ]; then
     session_resumable "$sid" || { echo "no Claude conversation $sid to reopen; answer it here" >&2; return 1; }
     [ "$reopen" = 1 ] || { echo "session ended; target --reopen starts it again (claude --resume $sid)" >&2; return 1; }
@@ -331,7 +377,7 @@ cmd_reopen_on_answer() {
   grep -qxF "claude_session: $sid" "$f" || sid="${ASK[claude_session]}"
   (
     command -v flock >/dev/null 2>&1 && flock 9
-    add_reopen "$f" "$sid"
+    ask_store add-reopen -- "$f" "$sid"
   ) 9>"$(dirname "$f")/.lock"
   [ "$r" = "$REOPEN_RESUME" ] && [ "$sid" = "${ASK[claude_session]}" ] && return 0
   echo "$id reopens its session on the answer" >&2
@@ -408,11 +454,13 @@ cmd_reopen() {
   done < <(queue_holders "$id" | cut -f1)
   # Each session that closed over it (one, unless a shared blocker attached others); a failed
   # reopen files one row naming every conversation left to resume.
-  local failed=() item rc
+  local failed=() unseen=() item rc row
   while IFS= read -r sid; do
     [ -n "$sid" ] || continue
     [[ "$covered" != *" $sid "* ]] || { echo "$id: session $sid's queue item holds it; the queue restarts that" >&2; continue; }
-    [ -z "$(live_row "$sid")" ] || { echo "$id: session $sid is live; the answer went to it" >&2; continue; }
+    rc=0; row="$(live_row "$sid")" || rc=$?
+    [ "$rc" -ne 2 ] || { echo "$id: session $sid is unseen (agent-panel list failed), so not reopened as a second copy" >&2; unseen+=("$sid"); continue; }
+    [ -z "$row" ] || { echo "$id: session $sid is live; the answer went to it" >&2; continue; }
     session_resumable "$sid" || { failed+=("$sid"); continue; }
     # A process still holding it outside tmux cannot be reopened, and an item queued for it would start a second worker.
     session_alive "$sid" && { echo "$id: session $sid still runs outside tmux; nothing to go to" >&2; failed+=("$sid"); continue; }
@@ -424,9 +472,13 @@ cmd_reopen() {
     if $AGENT_ASK_QUEUE_CMD move "$item" queued >/dev/null; then echo "$id: session $sid did not reopen; its queue item $item is queued for a fresh session" >&2
     else echo "$id: session $sid did not reopen, and its queue item $item could not be queued: agent-queue move $item queued" >&2; failed+=("$sid"); fi
   done < <(reopen_sessions "$f")
-  [ "${#failed[@]}" -gt 0 ] || return 0
-  local word="its session ended"; [ "${#failed[@]}" -eq 1 ] || word="${#failed[@]} of its sessions ended"
-  answer_row "$f" "$answer" "$by" "$word and did not reopen: $(printf 'claude --resume %s, ' "${failed[@]}" | sed 's/, $//')" >&2
+  # The resume that ran this is spent, so an unseen session's answer is carried by the row too.
+  [ "${#failed[@]}" -gt 0 ] || [ "${#unseen[@]}" -gt 0 ] || return 0
+  local word="its session ended" why=()
+  [ "${#failed[@]}" -eq 1 ] || word="${#failed[@]} of its sessions ended"
+  [ "${#failed[@]}" -eq 0 ] || why+=("$word and did not reopen: $(printf 'claude --resume %s, ' "${failed[@]}" | sed 's/, $//')")
+  [ "${#unseen[@]}" -eq 0 ] || why+=("agent-panel list failed, so ${unseen[*]} went unseen and did not reopen: agent-ask reopen $id once it reads")
+  answer_row "$f" "$answer" "$by" "$(printf '%s; ' "${why[@]}" | sed 's/; $//')" >&2
   return 1
 }
 

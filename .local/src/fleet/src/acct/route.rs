@@ -278,7 +278,7 @@ fn safe(model: &str) -> String {
 }
 
 /// Seconds since `p` was written; `None` when it is not there.
-fn age(p: &Path) -> Option<i64> {
+fn written_ago(p: &Path) -> Option<i64> {
     let m = fs::metadata(p).ok()?.modified().ok()?;
     let at = m
         .duration_since(std::time::UNIX_EPOCH)
@@ -428,7 +428,7 @@ impl Probe {
     fn route_entry(&self, key: &str, model: &str) -> Option<Value> {
         let cache = self.cache.join(format!("route-entry-{}.json", safe(model)));
         let fresh = fs::metadata(&cache).is_ok_and(|m| m.len() > 0)
-            && age(&cache).is_some_and(|a| a < self.ttl);
+            && written_ago(&cache).is_some_and(|a| a < self.ttl);
         if let Some(v) = fresh
             .then(|| fs::read_to_string(&cache).ok())
             .flatten()
@@ -496,7 +496,7 @@ impl Probe {
             .ok()
             .and_then(|t| digits(t.trim_end_matches('\n')))
             .unwrap_or(0);
-        if cache.is_file() && age(&cache).is_some_and(|a| a < self.ttl || now < until) {
+        if cache.is_file() && written_ago(&cache).is_some_and(|a| a < self.ttl || now < until) {
             return String::from_utf8_lossy(&fs::read(&cache).unwrap_or_default()).into_owned();
         }
         let entry = self.route_entry(key, model);
@@ -609,7 +609,7 @@ impl Probe {
     pub fn read_remote(&self, host: &str, name: &str, sources: &str) -> Option<String> {
         let failed = self.cache.join(format!("host-{host}.failed"));
         if failed.is_file() {
-            if let Some(a) = age(&failed).filter(|a| *a < self.ttl) {
+            if let Some(a) = written_ago(&failed).filter(|a| *a < self.ttl) {
                 let rc = fs::read_to_string(&failed).unwrap_or_default();
                 eprintln!(
                     "claude-acct: {name}: its host {host} did not answer {a} s ago (exit {}); asked again after {} s",

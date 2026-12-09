@@ -73,9 +73,8 @@ fn g6(x: f64) -> f64 {
 /// A number held in a field the way jq's `num` read it: a number as it is, a numeric string parsed.
 fn number(v: &Value) -> Option<f64> {
     match v {
-        Value::Num(n) => Some(*n),
         Value::Str(s) => s.trim().parse().ok(),
-        _ => None,
+        other => other.as_f64(),
     }
 }
 
@@ -847,6 +846,15 @@ mod tests {
         assert_eq!(text(b.at("room"), "over_points"), "0");
         assert_eq!(text(b.at("room"), "headroom_points"), "44.5");
         assert_eq!(text(b.at("room"), "ok"), "true");
+    }
+
+    #[test]
+    fn a_utilization_written_with_a_fraction_of_zero_is_still_a_number() {
+        let r = row(&inputs(usage(
+            r#"{"five_hour":null,"seven_day":{"utilization":65.0}}"#,
+        )));
+        assert_eq!(text(&r, "week_used"), "65");
+        assert_eq!(text(r.at("room"), "reason"), "\"pace\"");
     }
 
     #[test]
