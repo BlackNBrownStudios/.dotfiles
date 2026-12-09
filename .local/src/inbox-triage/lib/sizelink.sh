@@ -73,8 +73,7 @@ link_batch() {
   cache="$(link_cache "$p")"
   local -a seen=()
   local feed
-  feed="$(sed -n '/^INBOX-TRIAGE-START$/,/^INBOX-TRIAGE-END$/p' <<<"$OUT" | sed '1d;$d' | jq_feed -rR "$LINK_JQ")" \
-    || { feed_failed "the model's link answers"; return 1; }
+  feed="$(answer_feed "$LINK_JQ")" || { feed_failed "the model's link answers"; return 1; }
   while IFS=$'\x1f' read -r n sys of epic; do
     [ "$n" -ge 1 ] 2>/dev/null && [ "$n" -le "${#raws[@]}" ] || continue
     [ -z "${seen[n]:-}" ] || continue   # one answer per row

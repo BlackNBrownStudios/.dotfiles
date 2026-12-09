@@ -27,6 +27,10 @@ jq_into() {
   rm -f -- "$f"
 }
 
+# answer_feed <jq program>: the model's answer block (OUT, between its markers) through the program with jq -rR,
+# into a new temp file whose path it prints; fails when jq does. The caller removes the file.
+answer_feed() { sed -n '/^INBOX-TRIAGE-START$/,/^INBOX-TRIAGE-END$/p' <<<"$OUT" | sed '1d;$d' | jq_feed -rR "$1"; }
+
 # triage_cache <kind> <project>: the one path of a dry run's kept answers, `<kind>-<project>.jsonl` in
 # the state dir: link_cache and intake_cache (lib/intake.sh) are its kinds.
 triage_cache() { printf '%s/inbox-triage/%s-%s.jsonl' "$INBOX_STATE" "$1" "$2"; }

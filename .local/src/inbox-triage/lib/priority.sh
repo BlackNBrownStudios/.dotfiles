@@ -74,7 +74,7 @@ priority_columns() {
 # level, give it the closest reason). Even under --retag the human lane's lowering is said, never
 # written.
 priority_batch() {
-  local p="$1" lane="$2" batch="$3" again="${4:-}" listing n prio why want levels label
+  local p="$1" lane="$2" batch="$3" again="${4:-}" listing n prio why want levels label feed
   local -a ids raws cur curwhy st redo=()
   priority_columns "$batch" || { feed_failed "$p ($lane) priority batch"; return "$JQ_RC"; }
   levels="$(reason_levels)"
@@ -86,15 +86,12 @@ priority_batch() {
     | (if .value.untriaged then "" else .value.priority // "" end) as $cur
     | "\(.key + 1). [\(.value.id // "-")] " + (if $reasons == 1 and $cur != "" and $cur != $retag then "(keeps #\($cur): \($lv[0][$cur] // "")) "
         elif .value.state == "doing" and $cur == "" then "(started, never below #normal) " else "" end)
-      + .value.text' <<<"$batch")" || { feed_failed "$p ($lane) priority listing"; return "$JQ_RC"; }
-  listing="$(cut -c1-300 <<<"$listing")"
+      + .value.text | .[0:300]' <<<"$batch")" || { feed_failed "$p ($lane) priority listing"; return "$JQ_RC"; }
   label="$p ($lane) priority${again:+, asked again}"
   ask "$PRIORITY_PROMPT" "${#ids[@]}" "$label" "$INBOX_TRIAGE_CMD" "${again:-sized}" || return
   answered "$label" || return 1
   local -a seen=()
-  local feed
-  feed="$(sed -n '/^INBOX-TRIAGE-START$/,/^INBOX-TRIAGE-END$/p' <<<"$OUT" | sed '1d;$d' | jq_feed -rR "$PRIORITY_JQ")" \
-    || { feed_failed "the model's priority answers"; return "$JQ_RC"; }
+  feed="$(answer_feed "$PRIORITY_JQ")" || { feed_failed "the model's priority answers"; return "$JQ_RC"; }
   while IFS=$'\x1f' read -r n prio why; do
     [ "$n" -ge 1 ] 2>/dev/null && [ "$n" -le "${#ids[@]}" ] || continue
     [ -z "${seen[n]:-}" ] || continue   # one answer per row
