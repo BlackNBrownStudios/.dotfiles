@@ -21,8 +21,9 @@ others leave for their own host. A host that lists no tab, or whose page is not 
 stops the run.
 --waterfall (implies --time) prints, under each page's line, the requests it made up to its drawn
 mark, from the browser's resource timing: start, wait (start to first byte: the server's time plus
-the trip) and end, each in ms since the load began, then the path. A request that ended after the
-mark says so. It shows which read holds a tab's drawn mark, so a slower tab is traced to its read
+the trip; 0 for a cached file) and end, each in ms since the load began, then the path. A request
+that ended after the mark says so. It lists finished requests only: one still in flight when the
+page drew is not there. Its lines start with a space, so a reader of the `<ms> <label>` lines skips them. It shows which read holds a tab's drawn mark, so a slower tab is traced to its read
 before anyone guesses (ar-8498).
 --budget exits 1 naming each page over that many ms with its ms, not drawn in time, or drawn as another tab
 (`over_budget`), so a deploy check that runs it says which tab and how long.
@@ -80,7 +81,7 @@ const nav = performance.getEntriesByType("navigation");
 return [...nav, ...performance.getEntriesByType("resource")].map((e) => {
   const u = new URL(e.name, location.href);
   const path = u.origin === location.origin ? u.pathname + u.search : u.href;
-  return [Math.round(e.startTime), Math.round(e.responseStart - e.startTime), Math.round(e.responseEnd), path];
+  return [Math.round(e.startTime), e.responseStart ? Math.max(0, Math.round(e.responseStart - e.startTime)) : 0, Math.round(e.responseEnd), path];
 });
 """
 
@@ -375,8 +376,11 @@ def main():
             if a.time:
                 print(f"{ms if ms is not None else 'none'} {label}", flush=True)
                 if a.waterfall:
-                    rows = m.cmd("WebDriver:ExecuteScript", script=WATERFALL, args=[])["value"]
-                    print("\n".join(waterfall_lines(rows, ms)), flush=True)
+                    try:
+                        rows = m.cmd("WebDriver:ExecuteScript", script=WATERFALL, args=[])["value"]
+                        print("\n".join(waterfall_lines(rows, ms)), flush=True)
+                    except RuntimeError as e:
+                        print(f"agent-web-shot: {label} has no waterfall ({e})", file=sys.stderr)
                 miss = over_budget(label, ms, drew, a.budget) if a.budget is not None else None
                 if miss:
                     over.append(miss)

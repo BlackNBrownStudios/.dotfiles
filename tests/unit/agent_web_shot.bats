@@ -166,6 +166,13 @@ PY
      96     20    116  /api/action"
 }
 
+@test "agent-web-shot --waterfall implies --time, so it needs no --out (ar-8498)" {
+  run python3 -I "$BIN" --waterfall
+  assert_failure
+  assert_output --partial "name a HASH or --every-tab"
+  refute_output --partial "--out is required"
+}
+
 # --login's key on the agent-web host, run here with HOME a scratch dir: no ssh, no server.
 keys() {
   HOME="$BATS_TEST_TMPDIR/home" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/home/.config" python3 -I - "$BIN" "$@" <<'PY'
