@@ -25,6 +25,9 @@ set -uo pipefail
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../.local/lib/settings.sh" || exit 0
 EMPTY_WAKE_MAX="${EMPTY_WAKE_MAX:-$(settings_get hook.empty-wakes.MAX)}"   # the registry row's number
 [[ "$EMPTY_WAKE_MAX" =~ ^[1-9][0-9]*$ ]] || exit 0
+# hook.empty-wakes.MODE report: the block is still printed (pre-stop-checks logs it and lets the Stop through),
+# but the label, the page and the markers are not written.
+MODE=$(hook_mode empty-wakes)
 # Wakes are a few dozen lines each; this many from the end always holds 2 x EMPTY_WAKE_MAX of them.
 TAIL_LINES=4000
 # The last wake is this close to the end: a session whose tail has no expiry skips the full count.
@@ -54,8 +57,10 @@ BLOCKED="$EMPTY_WAKE_STATE/$SID.blocked"
 spinning=0
 shepherd_has_label "$SID" spinning && spinning=1
 end_run() {
-  [ "$spinning" = 1 ] && fleet-sessions label "$SID" -spinning >/dev/null 2>&1
-  rm -f "$PAGED" "$BLOCKED"
+  [ "$MODE" = report ] || {
+    [ "$spinning" = 1 ] && fleet-sessions label "$SID" -spinning >/dev/null 2>&1
+    rm -f "$PAGED" "$BLOCKED"
+  }
   exit 0
 }
 # Most turns are no expiry wake: one cheap look at the end before the count.
@@ -82,8 +87,8 @@ n=$(tail -n "$TAIL_LINES" "$TRANSCRIPT" | grep -a '"type":"user"' | jq -rR '
 
 [ "$n" -ge "$EMPTY_WAKE_MAX" ] || end_run
 
-[ "$spinning" = 1 ] || fleet-sessions label "$SID" +spinning >/dev/null 2>&1
-if [ "$n" -ge $((EMPTY_WAKE_MAX * 2)) ] && [ -e "$BLOCKED" ] && [ ! -e "$PAGED" ] && command -v agent-notify >/dev/null 2>&1; then
+[ "$spinning" = 1 ] || [ "$MODE" = report ] || fleet-sessions label "$SID" +spinning >/dev/null 2>&1
+if [ "$MODE" != report ] && [ "$n" -ge $((EMPTY_WAKE_MAX * 2)) ] && [ -e "$BLOCKED" ] && [ ! -e "$PAGED" ] && command -v agent-notify >/dev/null 2>&1; then
   mkdir -p "$EMPTY_WAKE_STATE" && : > "$PAGED"
   agent-notify -p high -t 'Session spinning on empty watches' \
     "Session ${SID:0:8} ($(basename "$(jq -r '.cwd // empty' <<<"$PAYLOAD" 2>/dev/null)")) woke $n times in a row on a watch that delivered nothing and keeps re-arming it. Close it or tell it what it waits for." \
@@ -92,7 +97,7 @@ fi
 
 coord=false
 shepherd_has_label "$SID" coordinator && coord=true
-mkdir -p "$EMPTY_WAKE_STATE" && : > "$BLOCKED"
+[ "$MODE" = report ] || { mkdir -p "$EMPTY_WAKE_STATE" && : > "$BLOCKED"; }
 # gate: hook-stop-empty-wakes
 # bounded: a number, flag or timestamp
 jq -n --argjson n "$n" --argjson coord "$coord" '{decision: "block", reason: (

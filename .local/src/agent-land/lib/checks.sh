@@ -134,7 +134,7 @@ lost_runner_note() {
   "${LOST_RUNNER_BIN:-$LAND_BIN/ci-lost-runner}" "$repo" "$ids" 2>/dev/null | sed 's/^/; /' | tr -d '\n'
 }
 
-# checks_by_conclusion: after `gh pr checks --watch` times out (rc 124), e.g. on a check run left
+# checks_by_conclusion: after pr_checks_watch times out (rc 124), e.g. on a check run left
 # IN_PROGRESS with a conclusion set (unity-core-playground#3115), judge the PR's statusCheckRollup by
 # each check's conclusion through pr-ci.sh's ci. Returns 0 when green (sets had_checks=yes), 1 to
 # watch again (still pending, a pass held by a re-run not started yet or an unlisted required check,
@@ -487,7 +487,7 @@ head_has_workflows() {
 }
 
 # fj_wait_checks: Forgejo has no watch, and no event a script can await, so the head's statuses are
-# read once per CHECKS_WATCH_INTERVAL while a status is pending, and CHECKS_POLL apart while none is
+# read once per CHECKS_PENDING_POLL while a status is pending, and CHECKS_POLL apart while none is
 # reported yet, through so_forgejo_checks and pr-ci.sh's ci (warning passes, each context by its newest run).
 fj_wait_checks() {
   local try st head deadline=$((SECONDS + CHECKS_WAIT_TIMEOUT))
@@ -511,7 +511,7 @@ fj_wait_checks() {
     FAIL) fail checks "$(jq -r "$CI_JQ"' {statusCheckRollup: .} | [checks[] | select((.conclusion // .state // "") | test(red_re)) | .name] | join(", ")' <<<"$st")" ;;
     PENDING)
       try=0
-      sleep "$CHECKS_WATCH_INTERVAL"
+      sleep "$CHECKS_PENDING_POLL"
       ;;
     *)
       [ "$try" -lt "$CHECKS_TRIES" ] || { first_run_wait "$try" || { no_checks; return 0; }; continue; }

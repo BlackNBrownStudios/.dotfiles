@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # plan-approved.sh - PostToolUse on ExitPlanMode: one line in the approved-plan ledger, so a plan's
-# open phases can reach the queue after its session is gone (fleet-dispatch reap, reconcile_plans).
+# open phases can reach the queue after its session is gone (fleet-dispatch reap, reconcile_plans), and a plan
+# with more than one open phase has its chain filed at once (file_chain below).
 # The event fires only on an approved plan: a rejected one is a failed tool call. filePath is the
 # plan's real path, which differs per account (~/.claude-bnb/plans, ~/.claude/plans).
 # A headless run (`claude -p`) has no human to approve: its ExitPlanMode is answered by the harness,
@@ -42,13 +43,37 @@ trap '[ "${#said[@]}" -eq 0 ] || jq -nc --arg c "plan-approved: ${said[*]}" '"'"
 # An approval grants nothing on a hold: a grant on a hold the human set takes the human's answered
 # ask (agent-hold grant --ask, ar-6046), and approving a plan is no answer about a hold.
 
+# A plan with more than one open phase is a chain (planning.md, Chain:): its phases go to the queue now, at the
+# event that makes them work, so no later scan has to find the plan (ar-8289). A human's own session with no queue
+# item keeps the first open phase: it is filed running under that session (add --plan --keep), so dispatch never
+# starts it and no second item is filed for it. A dispatched or item-carrying session keeps none: its item is
+# its record, and every phase goes to a fresh session. A plan with one open phase files nothing: that work is
+# this session's own. A plan whose `epic: new` is still proposed files whole after the verdict (reconcile_plans),
+# keeping none: its session should not start phase 1 on its own. Re-approving a filed plan files nothing new (add --plan refuses a plan already queued).
+file_chain() {
+  declare -F plan_phase_list >/dev/null || return 0
+  local open count first keep='' out rc=0
+  open=$(plan_phase_list "$plan" | jq -r '[.[] | select(.state == "open" and (.n | type) == "number") | .n] | "\(length) \(first // "")"' 2>/dev/null) || return 0
+  read -r count first <<<"$open"
+  [ "${count:-0}" -gt 1 ] || return 0
+  if declare -F caller_human_session >/dev/null && caller_human_session && [ -z "$(caller_item)" ]; then keep="$first"; fi
+  out=$(AGENT_QUEUE_START=0 agent-queue add --plan "$plan" --project "$project" --from auto:plans ${keep:+--keep "$keep"} 2>&1) || rc=$?
+  case "$rc:$out" in
+    0:*) tell "the chain of $(basename "$plan") is in the queue${keep:+, phase $keep running under this session}." ;;
+    5:*) ;;                                     # held: its epic proposal waits for a verdict, the next add files it
+    *"already queued or filed"*) ;;             # approved again: nothing new
+    *) tell "the chain of $(basename "$plan") was not queued (agent-queue exit $rc): $(tail -n 3 <<<"$out" | tr '\n' ' ' | cut -c1-400). File it with agent-queue add --plan $plan." ;;
+  esac
+}
+
 # An `epic: new` line (plan_epic_new) is proposed once through notes' one intake path (ar-7422): it waits
 # in the outbox while inbox-triage reads it, and `notes ptask add` files it at once while triage is off.
 # The plan reviewed its shortlist at approval (plan-standard.sh, Overlap:). Its tag (plan_epic_tag) is how plan_epic_verdict finds the verdict
 # later. A filed epic's id replaces the line, so every reader sees an ordinary `epic: <id>`.
+# The chain waits behind that proposal (add --plan holds it); a plan with no `epic: new` line files at once.
 declare -F plan_epic_new >/dev/null || exit 0
 title=$(plan_epic_new "$plan")
-[ -n "$title" ] || exit 0
+[ -n "$title" ] || { file_chain; exit 0; }
 case "$(plan_epic_verdict "$plan")" in
   none) ;;
   unknown) tell "epic: new $title was not proposed: notes log --trace could not read whether it already was. Check notes, then file it with notes ptask <board> add."; exit 0 ;;

@@ -274,7 +274,8 @@ cmd_run_log() {
 # cmd_backfill_end [days] -- the items that closed failed in the last <days> (30) with no end_reason, each given the
 # one item_end reads from its harness's record, where a record is still there: the same classifier reap runs, so
 # an item closed before a harness had one (Claude's before ar-5427) holds the cause its run left. A record that
-# is gone, or that says nothing, leaves the item as it is. An item of a run type fleet-bench judges is left out: its
+# is gone (a Claude transcript on another machine, for an item that recorded no host:), or that says nothing,
+# leaves the item as it is. An item of a run type fleet-bench judges is left out: its
 # failure is the oracle's verdict. Prints one line per item it wrote and the count.
 cmd_backfill_end() {
   local days=${1:-30} it slug why mode n=0
@@ -545,16 +546,15 @@ direct_back() {
 }
 
 # harness_end_classifier <harness> -> which classifier reads why its runs ended: its `end_classifier` in the map
-# (codex, opencode, agy or claude); for a harness the map has no entry for (claude is the baseline every bar
-# compares against, so it is not in the map: model-lane no_end_reason) the `end_classifier` of its run type
-# (run-types.json). Nothing when the map names none, or when no run type takes the harness. harness_contract.bats
-# holds the map's key and `reports.end_reason` to each other, fleet_dispatch_run_types.bats the map and the profiles.
+# (codex, opencode, agy or claude), else the `end_classifier` of its run type (run-types.json). The map's claude entry
+# states only its ready and capabilities (ar-6693), so claude's classifier is its profile's; reading the map alone gave
+# every Claude reap and backfill no end_reason from 2026-11-30 to 2026-12-08. Nothing when neither names one.
+# harness_contract.bats holds the map's key and `reports.end_reason` to each other, fleet_dispatch_run_types.bats the
+# map and the profiles.
 harness_end_classifier() {
-  if jq -e --arg h "$1" '.harnesses | has($h)' "$HARNESSES" >/dev/null 2>&1; then
-    jq -r --arg h "$1" '.harnesses[$h].end_classifier // empty' "$HARNESSES" 2>/dev/null || true
-  else
-    run_type_end_classifier "$1" 2>/dev/null | grep -vx none || true
-  fi
+  local c
+  c=$(jq -r --arg h "$1" '.harnesses[$h].end_classifier // empty' "$HARNESSES" 2>/dev/null) || c=''
+  if [ -n "$c" ]; then echo "$c"; else run_type_end_classifier "$1" 2>/dev/null | grep -vx none || true; fi
 }
 
 # item_end <item json> -> why an item's run ended (end_reason), from its harness's own record, by the
@@ -565,10 +565,10 @@ harness_end_classifier() {
 # reason, and such an end rates as before. The item's `sessions:` hold the ids its run claimed; the
 # launcher's timeout tells a timeout from a cut. A run on a fleet worker (`host:`) left its record in
 # the worker's ~/.codex, opencode.db or ~/.claude, so the worker classifies it (cmd_item_end); a worker that does
-# not answer, or an older one without item-end, gives nothing.
+# not answer, or an older one without item-end, gives nothing. A `host:` naming this machine is read here.
 item_end() {
   local agent f t host classifier
-  IFS=$'\t' read -r agent host < <(jq -r '[.agent // "claude", .host // ""] | @tsv' <<<"$1")
+  IFS=$'\t' read -r agent host < <(jq -r --arg me "${FLEET_HOST:-}" '[.agent // "claude", (.host // "" | if . == $me then "" else . end)] | @tsv' <<<"$1")
   classifier=$(harness_end_classifier "$agent")
   [ -n "$classifier" ] || return 0
   if [ -n "$host" ]; then
@@ -591,8 +591,10 @@ item_end() {
 
 # item_claude_end <item json> -> the end_reason of the newest Claude session the item claimed whose transcript
 # is on disk (any account's), when that transcript ends on the CLI's own error line (claude_end): provider for
-# an API error, limit for the plan's usage limit. Nothing for a transcript that ends any other way: an older
-# session's error is not how the run ended.
+# an API error, limit for the plan's usage limit; stopped for a transcript with an assistant message that ends any
+# other way, as the codex, opencode and agy classifiers say of a run that ended with no error (an older session's
+# error is not how the run ended). Nothing when no transcript of the item's sessions is on disk, or the newest has
+# no assistant message (opencode's reader says the same): no record is not a reason.
 # Only an id of one word of [A-Za-z0-9_-] passes: the id names a file.
 item_claude_end() {
   local id t why
@@ -601,7 +603,8 @@ item_claude_end() {
     t=$(compgen -G "$CLAUDE_PROJECTS/*/$id.jsonl" | awk 'NR == 1')
     [ -n "$t" ] || continue
     IFS=$'\t' read -r why _ < <(claude_end "$t") || true
-    [ -z "${why:-}" ] || echo "$why"
+    [ -n "$why" ] || ! grep -qm1 '"type":"assistant"' "$t" || why=stopped
+    [ -z "$why" ] || echo "$why"
     return 0
   done
 }

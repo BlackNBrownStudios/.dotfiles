@@ -7,7 +7,7 @@
 # hover's head and RUNS WAITING table: a run with any job started is in_progress, so a run count misses
 # most of the queue), nothing else, plain like the queue chip; when the queue drains is the hover's, since the bar has no room. A runner or
 # machine down is the health chip's (cc:domain_status{domain="ci"} goes down on a runners-online watch),
-# so this bar neither counts runners nor turns red; its class is ok unless the read itself fails.
+# so this bar neither counts runners nor turns red; its class is ok unless a read fails (critical for hub, warning for GitHub).
 # A job no online runner can take (hub ci's red lines) is the hover's first line under the parts.
 # Hover: the title with each CI node's cells (BAR of them, the fuller of its booked CPU and memory
 # shares, a part cell as an eighth block on the dim colour, the rest dim), then the board's head
@@ -27,7 +27,8 @@
 # (the load chip's own line). Then the job pods no node has room for, the runners that are down, the
 # jobs running long, WAITING (the first waiting jobs, where each fits and about when it starts) and
 # where every runner is listed.
-# A failed read shows `CI: prom down`, never the last numbers.
+# A failed read shows `CI: prom down`, never the last numbers; a failed GitHub read (the glance's
+# unread: rate limit spent, GitHub down, a stale exporter) shows its words in amber, never r:0 q:0.
 
 set -u
 here="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
@@ -191,8 +192,9 @@ jq -c --arg grn "$C_GRN" --arg yel "$C_YEL" --arg red "$C_RED" --arg dim "$C_DIM
     ) as $body
   | ([$ms[] | bbar | select(. != "")] | join(" ")) as $cells
   | {
-      text: (("CI r:" | paint($lc)) + "\($g.busy) " + ("q:" | paint($lc))
-             + "\($g.queued)"),
+      text: (if $g.unread then ("CI: " | paint($lc)) + ($g.unread | esc | paint($yel))
+             else (("CI r:" | paint($lc)) + "\($g.busy) " + ("q:" | paint($lc))
+             + "\($g.queued)") end),
       tooltip: ("<b>CI runners</b>" + (if $cells == "" then "" else "  " + $cells end) + "\n\($head)\nci: \($parts | join(", "))\n"
         + ([$nobody[] | esc | paint($red) | . + "\n"] | join(""))
         + (if ($g.idle // 0) == 0 then ""
@@ -201,6 +203,6 @@ jq -c --arg grn "$C_GRN" --arg yel "$C_YEL" --arg red "$C_RED" --arg dim "$C_DIM
         + (if ($g.hosted // []) == [] then ""
            else "github-hosted running: " + ($g.hosted | map("\(.repo) \(.n)") | join(", ") | esc) + "\n" end)
         + "<tt>\($body | join("\n"))</tt>"),
-      class: "ok"
+      class: (if $g.unread then "warning" else "ok" end)
     }
 ' <<< "$raw" || prom_down "hub ci: unreadable glance"

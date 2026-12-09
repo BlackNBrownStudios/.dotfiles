@@ -296,7 +296,7 @@ trainee_waiting() {
 trainee_fetch() {
   local host slug tmp
   IFS=$'\t' read -r host slug < <(jq -r '[.host // "", .slug] | @tsv' <<<"$1")
-  [ -n "$host" ] || return 1
+  [ -n "$host" ] && [ "$host" != "${FLEET_HOST:-}" ] || return 1
   mkdir -p "$TRAINEE_DIR" || return 1
   tmp="$TRAINEE_DIR/$slug.fetch.$$"
   fleet_host_run "$host" fleet-dispatch trainee-patch "$slug" >"$tmp" 2>/dev/null && [ -s "$tmp" ] &&

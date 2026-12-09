@@ -129,6 +129,10 @@ pub struct Row {
     pub dwell_n: usize,
     pub dwell_p50_min: Option<i64>,
     pub dwell_p90_min: Option<i64>,
+    /// Minutes the subjects that left the step in the window spent in it inside the window (a stay
+    /// begun before it counts from its start). fleet-bench adds the live queue's own stock to it for
+    /// a step's `work_min_24h`, since the record's open count drifts from the queue folders.
+    pub left_work_min_24h: i64,
     /// The queue items the record holds in the step, by slug, so a reader can set each against
     /// the queue folders.
     pub items: Vec<String>,
@@ -308,6 +312,19 @@ fn hold_open(
     }
 }
 
+/// A stay in `r`'s step that ended at `ts` in the window: its whole length to the dwell, and the
+/// part after the window's start `h24` to the step's left work.
+fn left_stay(
+    r: &mut Row,
+    dwell: &mut Vec<i64>,
+    since: DateTime<FixedOffset>,
+    ts: DateTime<FixedOffset>,
+    h24: DateTime<FixedOffset>,
+) {
+    dwell.push((ts - since).num_minutes());
+    r.left_work_min_24h += (ts - since.max(h24)).num_minutes().max(0);
+}
+
 /// Replay `events`, oldest first, over the window (`from`, `to`]: events after `to` are not
 /// read, so open and oldest are the state at `to`. The 1h and 6h figures measure back from `to`
 /// and stop at `from`; the 24h figures, dwell and problems are the whole window.
@@ -368,7 +385,7 @@ pub fn replay(
                 r.out_6h += usize::from(ts > h6);
                 r.out_1h += usize::from(ts > h1);
                 if let Some((_, since)) = was.filter(|_| ts > h24) {
-                    dwell[idx(s)].push((ts - since).num_minutes());
+                    left_stay(r, &mut dwell[idx(s)], since, ts, h24);
                 }
             }
             match m.to {
@@ -613,6 +630,14 @@ mod tests {
 
     fn get<'a>(rows: &'a [Row], s: &str) -> &'a Row {
         rows.iter().find(|r| r.step == s).unwrap()
+    }
+
+    #[test]
+    fn a_stay_begun_before_the_window_leaves_only_its_part_inside_as_work() {
+        let (mut r, mut d) = (Row::default(), vec![]);
+        left_stay(&mut r, &mut d, at("09:00"), at("12:00"), at("11:00"));
+        left_stay(&mut r, &mut d, at("11:30"), at("12:00"), at("11:00"));
+        assert_eq!((d, r.left_work_min_24h), (vec![180, 30], 90));
     }
 
     /// One line from the outbox to a merge, plus a hand-queued item that never had a row.

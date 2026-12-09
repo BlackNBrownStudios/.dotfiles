@@ -11,7 +11,7 @@
 # ($AGENT_QUEUE_ITEM, its item running and naming this session) in a checkout of a pilot repo
 # (AGENT_HANDOFF_REPOS, default unity-core-playground), once the transcript holds hook.long-session-handoff.TURNS (150)
 # main-thread responses or a compaction, while the item has handed off fewer than hook.long-session-handoff.MAX (2)
-# times (registry rows; the AGENT_HANDOFF_* variables win for one run). It tells the session once (a marker per session) how to hand off at its next clean point through
+# times (registry rows; the AGENT_HANDOFF_* variables win for one run), unless hook.long-session-handoff.MODE is off. It tells the session once (a marker per session) how to hand off at its next clean point through
 # `agent-queue handoff`; it never stops the session itself. A hand session has no $AGENT_QUEUE_ITEM and is
 # never told: the human's own work is not cut (repo CLAUDE.md, "Hard limits on budgets").
 #
@@ -44,6 +44,9 @@ n=$(cat "$mark.calls" 2>/dev/null); [[ "$n" =~ ^[0-9]+$ ]] || n=0
 n=$((n + 1))
 echo "$n" >"$mark.calls"
 [ $((n % every)) -eq 0 ] || exit 0
+# hook.long-session-handoff.MODE off stops the telling: read on a counting call only, before the transcript count, so an
+# off hook never pays for that count and the calls between counts pay nothing for the mode
+[ "$(hook_mode long-session-handoff)" != off ] || exit 0
 
 # The repo, not the project: a pilot repo's games resolve to projects of their own, and every worktree
 # of it shares one common dir.
