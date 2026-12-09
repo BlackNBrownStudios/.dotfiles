@@ -448,16 +448,20 @@ STUB
   settle_fixture
   local d="$HOME/.agent/asks/game"
   printf 'id: hum1\nstatus: cancelled\nproject: game\nkind: question\nquestion: Push the v1.14.0 tag?\nclosed_reason: human 2026-12-07: releases are not human rows\n' > "$d/hum1.md"
+  printf 'id: hum3\nstatus: cancelled\nproject: game\nkind: question\nquestion: Is the gate needed?\nclosed_reason: human gate not needed, superseded\n' > "$d/hum3.md"
   printf 'id: hum2\nstatus: cancelled\nproject: game\nkind: question\nquestion: Wake the laptop?\nclosed_reason: the human: same as ask hold1\n' > "$d/hum2.md"
   row game agent gm-31 "- [ ] feat(game): ship the tag $T #ask/hum1/a <!-- id:gm-31 -->"
   row game agent gm-32 "- [ ] feat(game): wake it $T #ask/hum2 <!-- id:gm-32 -->"
   row game agent gm-33 "- [ ] feat(game): superseded $T #ask/gone1 <!-- id:gm-33 -->"
+  row game agent gm-34 "- [ ] feat(game): not the human $T #ask/hum3 <!-- id:gm-34 -->"
   run settle_answered_gates
   assert_success
   local rows; rows=$(cut -f2 "$NOTES_FIXTURE/rows.game.agent")
-  # NEGATIVE CONTROL: before this both were posed again (5gadqT came back as YykHNN, 2026-12-07)
-  run grep -E 'agent-ask post .*(v1\.14\.0|Wake the laptop)' "$NOTES_FIXTURE/calls.log"
-  assert_failure
+  # NEGATIVE CONTROL: before this both were posed again (5gadqT came back as YykHNN, 2026-12-07); only
+  # the agents' cancels are: gone1's "superseded" and hum3's "human gate ..." (no colon: not the human's words)
+  [ -f "$NOTES_FIXTURE/calls.log" ] || fail "no calls.log"
+  assert_equal "$(grep -c '^agent-ask post ' "$NOTES_FIXTURE/calls.log")" 2
+  grep -qF 'ask\ hum3\ was\ cancelled' "$NOTES_FIXTURE/calls.log" || fail "$(cat "$NOTES_FIXTURE/calls.log")"
   [ ! -e "$REPOSED/hum1" ] && [ ! -e "$REPOSED/hum2" ] || fail "a human cancel was recorded as re-posted"
   grep -q '^- \[ \] feat(game): ship the tag .*#ask/hum1/a <!-- id:gm-31 -->' <<<"$rows" || fail "$rows"
   grep -q '^- \[ \] feat(game): wake it .*#ask/hum2 <!-- id:gm-32 -->' <<<"$rows" || fail "$rows"

@@ -390,10 +390,10 @@ settle_answered_gates() {
         # did not answer, so the next pass reads it again. 1: no merged PR, so the work is not done.
         rc=0; land_row "$p" "$id" || rc=$?
         [ "$rc" != 3 ] || { say "settle_answered_gates: could not read the done queue items"; return 0; }
-        [ "$rc" = 1 ] || continue 2
+        [ "$rc" = 1 ] && ! cancelled_by_human "$rsn" || continue 2
         # A cancelled decision sheet is not posed again whole: each of its rows joins the board's next one.
         if [ -n "$sheet" ]; then sheet_rejoin "$prof" "$p" "$id" "$g" "$aid" "$ask" "sheet $aid was cancelled (${rsn:-no reason given})" "$board"
-        elif ! cancelled_by_human "$rsn"; then repose_ask "$prof" "$p" "$id" "$g" "$aid" "$ask" "$rsn"; fi
+        else repose_ask "$prof" "$p" "$id" "$g" "$aid" "$ask" "$rsn"; fi
         continue 2
       else
         [ "$st" = answered ] || continue
@@ -534,12 +534,11 @@ follow_moved_gates() {
   return 0
 }
 
-# cancelled_by_human <closed reason> -- true when the cancel gives the human's words (fleet-asks' "human <date>: <words>"):
-# the human deciding, not nobody, so the ask is not posed again (repose_ask). Posed again, it asked what they had
-# dismissed (8 of 25 re-posts by 2026-12-08: 5gadqT "releases are not human rows" came back as YykHNN, 7hnD46
-# "close out the duplicates" as hold human-gzPXc1). The row keeps its dead gate, so starved (stuck_rows) lists
-# it, as for a re-post cancelled again.
-cancelled_by_human() { [[ $1 =~ ^(the\ )?human[\ :] ]]; }
+# cancelled_by_human <closed reason> -- true when the cancel gives the human's words, "human <date>: <words>"
+# (fleet-asks, "Stuck asks"): the human deciding, not nobody, so neither the ask nor a sheet's rows are posed
+# again. Posed again, it asked what they had dismissed (8 of 25 re-posts by 2026-12-08, 5gadqT came back as
+# YykHNN). The row keeps its dead gate, so starved (stuck_rows) lists it, as for a re-post cancelled again.
+cancelled_by_human() { [[ $1 =~ ^(the\ )?human(\ [0-9]{4}-[0-9]{2}-[0-9]{2}[^:]*)?: ]]; }
 
 repose_ask() {
   local prof=$1 p=$2 id=$3 g=$4 aid=$5 ask=$6 rsn=$7 f q kind ap opts='' n ctx new gate err rc
