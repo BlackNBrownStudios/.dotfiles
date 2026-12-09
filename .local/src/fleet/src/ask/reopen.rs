@@ -210,7 +210,9 @@ fn start(
 /// the answer carries on without the window; the teardown (wind-down.sh fire) and fleet-shepherd's
 /// close run it for each of the closing session's pending asks. Refuses an ask that is not pending or
 /// has no session. An ask that already resumes some other way is left as it is and succeeds:
-/// ask-resume runs any resume headless on the answer, so it carries on without the window too.
+/// ask-resume runs any resume headless on the answer, so it carries on without the window too. A
+/// `reopen:` line that could not be written fails it, so a closer (fleet-shepherd's close) does not
+/// end a session the answer cannot reopen.
 pub fn reopen_on_answer(env: &Env, words: &[String]) -> i32 {
     let id = words.first().map_or("", String::as_str);
     if id.is_empty() {

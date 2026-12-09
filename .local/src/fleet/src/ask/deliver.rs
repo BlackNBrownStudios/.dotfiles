@@ -401,7 +401,8 @@ impl Run<'_> {
     }
 
     /// Type the answer into each live session waiting on the ask (the asker, and each one a shared
-    /// blocker attached): (sessions it went into none of, whether the asker is live and took it).
+    /// blocker attached): (how many sessions it went into none of, whether the asker is live,
+    /// whether the asker took it).
     fn type_into(&mut self, rows: &[Live]) -> (usize, bool, bool) {
         let said = answer_said(&self.ask, &self.answer, &self.by);
         let asker = self.ask.get("claude_session").to_string();
@@ -695,7 +696,8 @@ pub fn wait_delivered(env: &Env, words: &[String]) -> (String, i32) {
 
 /// An `inotifywait -m` on a file's directory (close_write, moved_to), listening before `start`
 /// returns, until `end`. Its lines come through a channel, so a wait on them has a deadline. Dropped,
-/// it kills the watch; a wait killed before that leaves it to die on its next write to the closed pipe.
+/// it kills the watch; a wait killed by a signal (the panel closing) skips Drop, so `timeout` ends
+/// the watch at `end` itself.
 struct Watch {
     child: std::process::Child,
     lines: mpsc::Receiver<String>,
@@ -709,8 +711,20 @@ impl Watch {
     fn start(file: &Path, end: std::time::Instant) -> Option<Watch> {
         let dir = file.parent().unwrap_or(Path::new("."));
         let name = file.file_name()?.to_string_lossy().into_owned();
-        let mut child = Command::new("inotifywait")
-            .args(["-m", "-e", "close_write,moved_to", "--format", "%f"])
+        let secs = end
+            .saturating_duration_since(std::time::Instant::now())
+            .as_secs()
+            + 1;
+        let mut child = Command::new("timeout")
+            .arg(secs.to_string())
+            .args([
+                "inotifywait",
+                "-m",
+                "-e",
+                "close_write,moved_to",
+                "--format",
+                "%f",
+            ])
             .arg(dir)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

@@ -128,7 +128,7 @@ fn judge_record(c: &crate::call::Call) -> Result<Out, String> {
     Ok((String::new(), 0))
 }
 
-/// The steps the bash `post.sh` and `deliver.sh` call.
+/// The steps the bash `post.sh` calls.
 fn steps(c: &crate::call::Call) -> Result<Out, String> {
     let file = || c.word(0, "a file").map(Path::new);
     match c.op.as_str() {
