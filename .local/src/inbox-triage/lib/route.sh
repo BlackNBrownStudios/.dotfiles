@@ -5,19 +5,19 @@
 
 # file_routed <src> <raw> <text> <project> <epic> <n> <row>... <args>...: file_line for one routed
 # line, its n rows (`--as`) under <epic> when it names one. A new epic goes on its sheet before its
-# rows and is dropped again when the intake gate refuses them, so no epic is left with none; on a
-# board with no room today no epic is made, since its rows cannot be filed.
-# notes asks the evidence gate before the daily quota (the board's cap): a line the gate refuses is
-# kept as an improvement, and only a line it admits is held in its inbox by the cap, HELD_WHY set.
-# Returns 0 filed; 2 held, or kept as an improvement (QUEUE.md "Admission"); 3 left in the Inbox by
+# rows and is dropped again when the board refuses them, so no epic is left with none.
+# Exit 6 is the evidence gate or the board's own refusal (a pause), told apart by notes' words:
+# a line the gate refuses is kept as an improvement, and one the board refuses waits in its inbox,
+# LEFT_WHY set (`paused: <board>:` for a pause, which record_seen asks again once the board reopens;
+# `the board refused it:` for any other, asked again the next day).
+# Returns 0 filed; 2 left, or kept as an improvement (QUEUE.md "Admission"); 3 left in the Inbox by
 # the board's door (DOOR_WHY, QUEUE.md "Board contract"); 1 not filed.
 file_routed() {
-  local src="$1" raw="$2" text="$3" p="$4" epic="$5" k="$6" eid='' made='' idf r rc new=0; shift 6
+  local src="$1" raw="$2" text="$3" p="$4" epic="$5" k="$6" eid='' made='' idf r rc words; shift 6
   local -a rows=("${@:1:k}") as=(); shift "$k"
-  HELD_WHY=""
-  agent_new "$raw $text ${rows[*]}" "$@" && new=$((k > 0 ? k : 1))
+  LEFT_WHY=""
   # Only when a row would go under it (a split's rows all carry their own parent).
-  if [ -n "$epic" ] && unparented "${rows[@]}" && ! { [ "$new" -gt 0 ] && cap_full "$p" "$new"; }; then
+  if [ -n "$epic" ] && unparented "${rows[@]}"; then
     # In this shell, not `$(...)`, so EPIC_TWIN reaches here.
     idf="$(mktemp)"
     epic_new "$p" "$(clean 150 <<<"$epic")" >"$idf" && { eid="$(<"$idf")"; [ -n "$EPIC_TWIN" ] || made="$eid"; }
@@ -28,18 +28,17 @@ file_routed() {
     as+=(--as "$r")
   done
   file_line "$src" "$raw" "$text" "$@" "${as[@]}"; rc=$?
-  [ "$rc" != 0 ] || [ "$new" = 0 ] || CAP_TAKEN[$p]=$((${CAP_TAKEN[$p]:-0} + FILED_ROWS))
   [ "$rc" = "$GATE_RC" ] || [ "$rc" = "$DOOR_RC" ] || { [ "$rc" = 0 ]; return; }
-  [ -z "$made" ] || notes ptask "$p" drop --why "$([ -n "$DOOR_WHY" ] && echo "the board door" || echo "intake gate"): its rows were not filed" -- "$made" >/dev/null \
+  [ -z "$made" ] || notes ptask "$p" drop --why "$([ -n "$DOOR_WHY" ] && echo "the board door" || echo "the board's intake"): its rows were not filed" -- "$made" >/dev/null \
     || say "$p: epic $made has no rows, the board refused them"
   [ "$rc" = "$GATE_RC" ] || return 3
-  # Exit 6 is the evidence gate or the board's cap, told apart by notes' own words (gate.rs
-  # `GATE_MARK`, pinned by its test; the gate runs first): the gate's refusal is kept as an
-  # improvement, the cap's holds a critical line. No cap check runs before notes, so a line on a full
-  # board still meets the gate (the human, 2026-12-08: a non-critical line never waits in the inbox).
-  if [ "$new" -gt 0 ] && [[ "${FILE_GATE_WHY:-}" != *"takes a session's row only as an evidenced fault"* ]]; then
-    say "$p: held, the board's daily cap is reached (intake.daily_cap): $raw"
-    hold "$src" "$text" "cap $p: no room today for $new new agent rows past the gate (intake.daily_cap)"; return 2
+  # The gate's words are gate.rs `GATE_MARK`, pinned by its test. Any other exit 6 is the board's
+  # own (a pause) and holds an admitted line in its inbox, never in improvements (ar-6777).
+  if [[ "${FILE_GATE_WHY:-}" != *"takes a session's row only as an evidenced fault"* ]]; then
+    words="$(tail -n 1 <<<"${FILE_GATE_WHY:-exit 6}" | clean 160)"
+    if [[ "${FILE_GATE_WHY:-}" == *"is paused for intake"* ]]; then LEFT_WHY="paused: $p: $words"; else LEFT_WHY="the board refused it: $words"; fi
+    say "$p: left in its inbox, $LEFT_WHY: $raw"
+    left "$src" "$text" "$LEFT_WHY"; return 2
   fi
   # A line filed as one row meets the gate's health check on the line, as improve does (filing.rs
   # followup_refusal); a line both call board work is left here, never kept as an improvement.
@@ -103,11 +102,11 @@ routed_args() {
 }
 
 # unfiled <rc>: a line file_routed did not file, from route's scope (n, from, raw, text, dest,
-# how): one held (2) keeps its project and why for a repeat of it, and one the board's door left
+# how): one left (2) keeps its project and why for a repeat of it, and one the board's door left
 # in the Inbox (3) is left there for the planner, which writes the brief the row lacks.
 unfiled() {
   case $1 in
-    2) line_dest[$n]="${dest:-$from}" line_held[$n]="$HELD_WHY" ;;
+    2) line_dest[$n]="${dest:-$from}" line_left[$n]="$LEFT_WHY" ;;
     3) leave_for_plan "$from" "$raw" "$text" "$dest" agent "the door: $DOOR_WHY; $how" moved && line_dest[$n]="${dest:-$from}" ;;
   esac
   return 0
@@ -242,8 +241,8 @@ route() {
   local -a cv
   local -a args rowv asv
   # The row each filed line wrote (id, project, lane), by n, for a later line that repeats it, and
-  # the project of every line filed or joined, by n, for an outbox line left beside it (or held: its why).
-  local -A line_id=() line_dest=() left_why=() line_held=()
+  # the project of every line filed or joined, by n, for an outbox line left beside it (or left: its why).
+  local -A line_id=() line_dest=() left_why=() line_left=()
   # leave <why>: a line passed over. An outbox one is recorded after the loop, when every line
   # beside it is filed, with their projects (see pass).
   leave() { if [ "$from" = outbox ]; then left_why[$n]="$1"; else left "$from" "$text" "$1"; fi; }
@@ -279,7 +278,7 @@ route() {
           # answers are sorted), so one board read after them holds the row: its project and lane,
           # as for any dup, since the CLI may file on a lane the model did not name (`#agent`).
           id="${line_id[$of]:-}"
-          [ -n "$id" ] || { [ -z "${line_held[$of]:-}" ] || held_count "$from" "$text"; leave "${line_held[$of]:-dup of line $of, which filed no row}"; continue; }
+          [ -n "$id" ] || { leave "${line_left[$of]:-dup of line $of, which filed no row}"; continue; }
           if [ "$DRY" = 1 ]; then
             dest="${line_dest[$of]}"; args=(--dup "$id")
           else

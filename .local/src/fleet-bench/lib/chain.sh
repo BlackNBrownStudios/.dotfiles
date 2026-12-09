@@ -702,10 +702,7 @@ pipeline_json() {
 # join its row's through the event that names both (item-added, promoted). Each gate gets
 # {gate, held, oldest_min, ended_24h, wait_p50_min, wait_p90_min}: held counts the waits still open, oldest_min is
 # the longest of those, and the percentiles cover the waits that ended in the last 24h. The list is sorted by held,
-# then ended_24h. It is [] when nothing was skipped and null when the chain event log cannot be read. The intake
-# stage gets `cap_today`, today's local counts from `notes ingest cap` (BENCH_INTAKE_CMD, the reader the cap KPIs
-# use): {date, admitted, refused, rows: [{project, admitted, refused}]}, most refused first; null when unreadable.
-# Why: plan i-want-the-cleaneast-flickering-wave P4, which moves the cap counts from Settings to the Flow tab.
+# then ended_24h. It is [] when nothing was skipped and null when the chain event log cannot be read.
 # The promote stage gets `promote_24h`, from its own events over the last 24h: {promoted (events), held, refused
 # (distinct rows: a held row is written again on every pass while the hold is on), last_min, by_board: [{project, n}]
 # (top 4), why_top: [{action, why, n}] (the top 3 held and refused reasons, n in distinct rows), low_water
@@ -715,10 +712,9 @@ pipeline_json() {
 # A note on the row (item-set, tagged, edited) is not a move, so it leaves the wait open.
 PIPELINE_GATE_ENDS="skipped|started|running|item-added|item-claimed|promoted|item-moved|item-cancelled|requeued|unstarted|dropped|done|dup|merged|reaped|settled|rehomed"
 pipeline_gates() {
-  local t=$1 snap gates=null cap=null day promo=null lw holder
+  local t=$1 snap gates=null promo=null lw holder
   snap=$(cat) || return 1
-  day=$(date -d "@$t" +%F)
-  # bounded: a number, flag or timestamp
+  # bounded: t is an epoch
   [ -r "$BENCH_INGEST" ] && gates=$({ grep -hE "\"action\":\"($PIPELINE_GATE_ENDS)\"" "$BENCH_INGEST" || :; } \
     | jq -nRc --argjson t "$t" "$JQ_LIB"'
       [inputs | fromjson? | objects] | map(select((.id or .item) and (.action != "skipped" or .stage == "dispatch")) | . + {e: (.ts | epoch)} | select(.e != null and .e <= $t)) | sort_by(.e) as $ev
@@ -734,8 +730,6 @@ pipeline_gates() {
         | {gate: $g, held: ($open | length), oldest_min: ($open | max), ended_24h: ($w | length),
            wait_p50_min: ($w | pct(0.5)), wait_p90_min: ($w | pct(0.9))})
       | map(select(.held > 0 or .ended_24h > 0)) | sort_by(-.held, -.ended_24h, .gate)') || gates=null
-  cap=$($BENCH_INTAKE_CMD 2>/dev/null | jq -sce --arg d "$day" '[.[] | objects | select(.date == $d) | {project, admitted, refused}]
-    | sort_by(-.refused, .project) | {date: $d, admitted: (map(.admitted) | add // 0), refused: (map(.refused) | add // 0), rows: .}') || cap=null
   lw=$($BENCH_SETTINGS_CMD get dispatch.LOW_WATER 2>/dev/null | grep -xE '0|[1-9][0-9]*') || lw=null
   holder=$("${FLEET_LEASE:-fleet-lease}" holder 2>/dev/null) || holder=''
   # bounded: $t is an epoch and $lw a count or null
@@ -752,9 +746,9 @@ pipeline_gates() {
            | group_by([.action, .why]) | map({action: .[0].action, why: .[0].why, n: (map(.id) | unique | length)}) | sort_by(-.n, .action, .why) | .[:3]),
          low_water: $lw, holder: (if $h == "" then null else $h end)}') || promo=null
   # bounded: one row per gate, one per project, and the promote block keeps its top 4 boards and top 3 reasons cut to 80 chars
-  jq -c --argjson g "$gates" --argjson c "$cap" --argjson p "$promo" \
+  jq -c --argjson g "$gates" --argjson p "$promo" \
     '([.steps[]? | select(.step == "queued") | .wip][0]) as $q
-     | .stages |= map(if .stage == "dispatch" then . + {gates: $g} elif .stage == "intake" then . + {cap_today: $c}
+     | .stages |= map(if .stage == "dispatch" then . + {gates: $g}
          elif .stage == "promote" then . + {promote_24h: (if $p == null then null else $p + {queued: $q} end)} else . end)' <<<"$snap"
 }
 
