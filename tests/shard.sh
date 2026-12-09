@@ -405,14 +405,15 @@ matrix() {
         # with hosted full gave integ its 7 pool shards at 452 s predicted each, 13 wanted, and
         # three were cut at 576-581 s (run 48252293052, 2026-12-09); a pool shard ran 1.1 times
         # its predicted seconds there (tail 2.5), a hosted one 0.3, and a hosted shard queued past
-        # the free slots waits outside the guard.
+        # the free slots waits outside the guard. A tier stops at three times its max in all, as
+        # its pool growth does, so a huge pick cannot flood the hosted cap.
         extra=0
-        if [ -z "${SHARD_FORK-}" ] && [ -n "${SHARD_HOSTED_FREE-}${SHARD_POOL_MAX-}" ]; then
-          extra=$(awk -v T="${totals[t]}" -v B="$SHARD_POOL_SECONDS" -v k="$need" -v h="$((ns[t] - ks[t]))" -v s="$speed" \
-            'BEGIN { p = (T / B - k) / s; n = int(p); if (n < p) n++; print (n > h ? n - h : 0) }')
+        if [ -n "${SHARD_HOSTED_FREE-}${SHARD_POOL_MAX-}" ]; then
+          extra=$(awk -v T="${totals[t]}" -v B="$SHARD_POOL_SECONDS" -v k="$need" -v h="$((ns[t] - ks[t]))" -v s="$speed" -v room="$((3 * maxes[t] - ns[t]))" \
+            'BEGIN { p = (T / B - k) / s - 1e-9; n = int(p); if (n < p) n++; e = n > h ? n - h : 0; print (e > room ? (room > 0 ? room : 0) : e) }')
           run=$((run + extra)) ns[t]=$((ns[t] + extra))
         fi
-        echo "shard.sh: ${tiers[t]}: $need pool shards, where $want would keep each at most ${SHARD_POOL_SECONDS}s of ${totals[t]}s predicted, $((ns[t] - ks[t])) hosted at ${speed}x; a full pick's pool seats or three times the max hold it there$( ((extra == 0)) || echo "; $extra more hosted shards take the rest")" >&2
+        echo "shard.sh: ${tiers[t]}: $need pool shards, where $want would keep each at most ${SHARD_POOL_SECONDS}s of ${totals[t]}s predicted, $((ns[t] - ks[t])) hosted at ${speed}x; a full pick's pool seats or three times the max hold it there$( ((extra == 0)) || echo "; hosted shards added for the rest: $extra")" >&2
       fi
     done
   fi
@@ -477,8 +478,9 @@ if [ -n "${SHARD_POOL_SHARDS-}" ]; then
   ((i <= n - 10#$SHARD_POOL_SHARDS)) || where=", a pool shard"
 fi
 # A pool shard over $SHARD_POOL_SECONDS says so and names its heaviest file: --matrix sizes the
-# pool to the budget, so only a file too heavy for any pool shard (or the 3x cap) gets here, and
-# the fix is to split that file.
+# pool to the budget (and adds hosted shards for what the pool ceiling cannot carry), so only a
+# file too heavy for any pool shard, the 3x cap, or a tier with the runner split off gets here; the
+# fix is to split that file.
 budget=
 [ "$where" != ", a pool shard" ] || budget=${SHARD_POOL_SECONDS-}
 out=$(awk -F'\t' -v i="$i" -v tag="$tier $spec" -v unit="$unit" -v where="$where" -v budget="$budget" '
