@@ -52,7 +52,7 @@ setup() {
 }
 
 @test "every line reaches notes and an epic is made for its rows; no count holds either back (the human, 2026-12-08)" {
-  file_line() { printf '%s\n' "$*" >>"$LOG/filed"; FILED_ROWS=1; return 0; }
+  file_line() { printf '%s\n' "$*" >>"$LOG/filed"; return 0; }
   for t in 'fix(x): the board is down #urgent #why/outage #agent' 'chore(x): tidy #agent' 'fix(x): phase #origin/plan #agent'; do
     file_routed outbox "$t" "$t" scratch '' 0 --lane agent --want outbox
   done

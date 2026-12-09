@@ -159,7 +159,7 @@ brief_refused() {
 # board did not take (ar-6670 and ar-6675 said "split: 5 rows" with
 # none under them). Sets SPLIT_WHY, the record's words for it.
 add_splits() {
-  local p="$1" id="$2" lane="$3" r goal check rc n=0 kept=0; shift 3
+  local p="$1" id="$2" lane="$3" r goal check rc n=0 waiting=0; shift 3
   local -a lanes=() after=() brief
   [ "$lane" = agent ] && lanes=(--agent)
   for r; do
@@ -178,7 +178,7 @@ add_splits() {
       say "$p $id: split row not ready for the board, so it waits in the Inbox: $r"
     elif [ "$rc" = 6 ]; then
       # The board's intake did not take it now: the plan's goal stays on the row, and the split row is no fault.
-      say "$p $id: split row not taken by the board's intake now: $r"; after+=(--detail "held split: $r"); kept=$((kept + 1))
+      say "$p $id: split row not taken by the board's intake now: $r"; after+=(--detail "held split: $r"); waiting=$((waiting + 1))
     else
       say "$p $id: split row not added: $r"; FAILED=$((FAILED + 1)); after+=(--detail "held split: $r")
     fi
@@ -190,7 +190,7 @@ add_splits() {
   fi
   SPLIT_WHY=""
   [ "$n" -gt 0 ] && SPLIT_WHY=", split into $n rows"
-  [ "$kept" -gt 0 ] && { SPLIT_WHY="$SPLIT_WHY, $kept held by the board's intake"; proof_why "$p $id: $kept split rows held by the board's intake"; }
+  [ "$waiting" -gt 0 ] && { SPLIT_WHY="$SPLIT_WHY, $waiting held by the board's intake"; proof_why "$p $id: $waiting split rows held by the board's intake"; }
   return 0
 }
 

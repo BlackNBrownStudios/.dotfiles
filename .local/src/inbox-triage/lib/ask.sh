@@ -156,10 +156,9 @@ want_channel() { if [ "$1" = outbox ]; then echo outbox; else echo human; fi; }
 # nothing, sets DOOR_WHY and returns DOOR_RC for the caller to leave the line for the planner.
 file_line() {
   local p="$1" raw="$2" text="$3" out err errf rc; shift 3
-  FILED_ID="" FILED_ROWS=0 DOOR_WHY="" FILE_GATE_WHY=""
+  FILED_ID="" DOOR_WHY="" FILE_GATE_WHY=""
   if [ "$DRY" = 1 ]; then
-    printf 'would file [%s] %s:' "$p" "$raw"; printf ' %q' "$@"; echo; FILED=$((FILED + 1))
-    FILED_ROWS="$(printf '%s\n' "$@" | grep -cx -- --as)"; [ "$FILED_ROWS" -gt 0 ] || FILED_ROWS=1; return 0
+    printf 'would file [%s] %s:' "$p" "$raw"; printf ' %q' "$@"; echo; FILED=$((FILED + 1)); return 0
   fi
   errf="$(mktemp)"
   if out="$(notes ptask "$p" --exact file "$@" -- "$raw" 2>"$errf")"; then
@@ -169,7 +168,6 @@ file_line() {
     FILED_ID="$(sed -n '/^  - \[ \] .*<!-- id:\([a-z][a-z0-9]*-[0-9][0-9]*\).*/{s//\1/p;q;}' <<<"$out")"
     # A row that twinned an open one was joined to it, not written: the open row's id stands for it.
     [ -n "$FILED_ID" ] || FILED_ID="$(sed -n 's/^  twin of open row \([a-z][a-z0-9]*-[0-9][0-9]*\)$/\1/p' <<<"$out")"
-    FILED_ROWS="$(grep -c '^  - \[ \] .*<!-- id:' <<<"$out")"   # the rows written; a twin writes none
     FILED=$((FILED + 1))
     link_item "$p" "$out"
     regate_outbox "$p" "$raw" "$FILED_ID"
