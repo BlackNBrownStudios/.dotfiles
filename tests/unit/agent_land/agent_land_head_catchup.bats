@@ -142,7 +142,7 @@ load 'common'
   assert_line 'landed #42'
   run grep -c '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG"
   assert_output 0
-  run grep -c 'pr checks 42 --watch' "$LOG"
+  run grep -c 'pr checks 42$' "$LOG"
   assert_output 1
 }
 
@@ -312,7 +312,7 @@ QUEUED_RUN='[{"databaseId":3,"status":"queued","conclusion":"","workflowName":"C
   assert_success
   assert_line "fetch: the head's own checks are pending or green; waiting on them before any merge of origin/main"
   assert_line 'landed #42'
-  [ "$(grep -n 'pr checks 42 --watch' "$LOG" | head -1 | cut -d: -f1)" -lt "$(grep -n '^git merge -q --no-edit .*origin/main$' "$LOG" | head -1 | cut -d: -f1)" ]
+  [ "$(grep -n 'pr checks 42$' "$LOG" | head -1 | cut -d: -f1)" -lt "$(grep -n '^git merge -q --no-edit .*origin/main$' "$LOG" | head -1 | cut -d: -f1)" ]
   second_wait
 }
 
@@ -336,7 +336,7 @@ QUEUED_RUN='[{"databaseId":3,"status":"queued","conclusion":"","workflowName":"C
   run "$LAND" 42 --item ship
   assert_failure 3
   assert_output --partial 'merging it conflicts'
-  run grep -c 'pr checks 42 --watch\|pr merge' "$LOG"
+  run grep -c 'pr checks 42$\|pr merge' "$LOG"
   assert_output 0
 }
 
@@ -347,7 +347,7 @@ QUEUED_RUN='[{"databaseId":3,"status":"queued","conclusion":"","workflowName":"C
   run "$LAND" 42 --item ship
   assert_success
   refute_line --partial "the head's own checks are pending or green"
-  [ "$(grep -n '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG" | cut -d: -f1)" -lt "$(grep -n 'pr checks 42 --watch' "$LOG" | head -1 | cut -d: -f1)" ]
+  [ "$(grep -n '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG" | cut -d: -f1)" -lt "$(grep -n 'pr checks 42$' "$LOG" | head -1 | cut -d: -f1)" ]
 }
 
 @test "behind main before the checks and the merge conflicts: exit 3, no checks, no merge" {
@@ -386,7 +386,7 @@ QUEUED_RUN='[{"databaseId":3,"status":"queued","conclusion":"","workflowName":"C
   AGENT_LAND_CHECKS_POLL=0 run "$LAND" 42 --item ship
   assert_success
   assert_output --partial 'checks: lost the connection to the API (1 of 5 retries), reading again'
-  run grep -c 'pr checks 42 --watch' "$LOG"
+  run grep -c 'pr checks 42$' "$LOG"
   assert_output 2
   run grep -c 'pr merge 42' "$LOG"
   assert_output 1
@@ -419,7 +419,7 @@ QUEUED_RUN='[{"databaseId":3,"status":"queued","conclusion":"","workflowName":"C
   run "$LAND" 42 --item ship
   assert_failure 1
   assert_output --partial 'fetch: merged origin/main (1 behind) into the head and pushed it'
-  run grep -c 'pr checks 42 --watch' "$LOG"
+  run grep -c 'pr checks 42$' "$LOG"
   assert_output 2
   run grep -c 'pr merge' "$LOG"
   assert_output 0
@@ -534,7 +534,7 @@ QUEUED_RUN='[{"databaseId":3,"status":"queued","conclusion":"","workflowName":"C
   refute_output --partial 'landing that green head behind it'
   run grep -c '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG"
   assert_output 3
-  run grep -c 'pr checks 42 --watch' "$LOG"
+  run grep -c 'pr checks 42$' "$LOG"
   assert_output 4
   run grep -c 'pr merge' "$LOG"
   assert_output 0
@@ -588,7 +588,7 @@ EOS
   assert_line 'landed #42'
   run grep -c '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG"
   assert_output 0
-  run grep -c 'pr checks 42 --watch' "$LOG"
+  run grep -c 'pr checks 42$' "$LOG"
   assert_output 1
 }
 
@@ -936,7 +936,7 @@ land_method() {
   assert_success
   run grep -c '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG"
   assert_output 2
-  run grep -c 'pr checks 42 --watch' "$LOG"
+  run grep -c 'pr checks 42$' "$LOG"
   assert_output 3
   run grep -c 'branches/main/protection' "$LOG"
   assert_output 1

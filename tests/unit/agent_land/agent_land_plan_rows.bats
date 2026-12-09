@@ -217,7 +217,7 @@ EOF2
   assert_line --index 3 --partial 'workflow: gh api repos/<owner>/<repo>/pulls/42/files  (a PR that changes .github/workflows waits on a second agent'
   assert_line --index 4 --partial 'pin: git diff --raw origin/<base>...HEAD'
   assert_line --index 5 --partial 'shape: shape-grow --body - $(git merge-base HEAD origin/<base>) HEAD, unless a workflow at HEAD runs it'
-  assert_line --index 6 --partial 'checks: gh pr checks 42 --watch'
+  assert_line --index 6 --partial 'checks: gh pr checks 42$'
   assert_line --index 7 --partial 'fetch: git fetch origin'
   assert_line --index 8 --partial 'overlay: on a kblack0610-lab/.dotfiles PR, the suites .github/workflows/queue-doc.yml names, run with the head against private main'
   assert_line --index 9 --partial 'validate: gh api repos/<owner>/<repo>/pulls/42/files | judge_work_level'

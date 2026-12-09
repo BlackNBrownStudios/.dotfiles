@@ -127,9 +127,11 @@ case "$1 $2" in
     if [ -s "$q" ]; then r=$(head -1 "$q"); sed -i 1d "$q"; fi
     case "$r" in 'ERR '*) echo "${r#ERR }" >&2; exit 1 ;; esac
     echo "$r" ;;
-  # checks.seq: one watch result per call (green, or the output of a failed watch), popped as read; then checks.out
+  # checks.seq: one plain read's result per call (green, pending: gh's exit 8, or the output of a failed read), popped as read; then checks.out
   *) q="$NOTES_FIXTURE/checks.seq"
-    if [ -s "$q" ]; then r=$(head -1 "$q"); sed -i 1d "$q"; [ "$r" = green ] || { echo "$r"; exit 1; }; exit 0; fi
+    if [ -s "$q" ]; then r=$(head -1 "$q"); sed -i 1d "$q"
+      case "$r" in green) exit 0 ;; pending) printf 'Checks\tpending\t0\n'; exit 8 ;; *) echo "$r"; exit 1 ;; esac
+    fi
     [ ! -f "$NOTES_FIXTURE/checks.out" ] || { cat "$NOTES_FIXTURE/checks.out"; exit 1; } ;;
   esac ;;
 esac
@@ -304,7 +306,7 @@ second_wait() {
   assert_success
   assert_line 'checks: waiting on them for the pushed head'
   assert_line 'landed #42'
-  run grep -c 'pr checks 42 --watch' "$LOG"
+  run grep -c 'pr checks 42$' "$LOG"
   assert_output 2
   [ "$(grep -n '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG" | cut -d: -f1)" -lt "$(grep -n 'pr checks' "$LOG" | tail -1 | cut -d: -f1)" ]
   [ "$(grep -n 'pr checks' "$LOG" | tail -1 | cut -d: -f1)" -lt "$(grep -n 'gh pr merge 42' "$LOG" | cut -d: -f1)" ]
@@ -325,7 +327,7 @@ moved_again() {
   assert_line 'landed #42'
   run grep -c '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG"
   assert_output "$1"
-  run grep -c 'pr checks 42 --watch' "$LOG"
+  run grep -c 'pr checks 42$' "$LOG"
   assert_output "$2"
 }
 
@@ -351,6 +353,14 @@ EOS
 
 fake_sleep() {
   printf '#!/bin/sh\necho "sleep $1" >>"$NOTES_FIXTURE/calls.log"\n' >"$SANDBOX/bin/sleep"
+  chmod +x "$SANDBOX/bin/sleep"
+}
+
+# clock_sleep: as fake_sleep, and each sleep moves the land's clock (AGENT_LAND_CLOCK, from 0) on by its seconds
+clock_sleep() {
+  echo 0 >"$NOTES_FIXTURE/clock"
+  export AGENT_LAND_CLOCK="$NOTES_FIXTURE/clock"
+  printf '#!/bin/sh\necho "sleep $1" >>"$NOTES_FIXTURE/calls.log"\necho $(($(cat "$AGENT_LAND_CLOCK") + $1)) >"$AGENT_LAND_CLOCK"\n' >"$SANDBOX/bin/sleep"
   chmod +x "$SANDBOX/bin/sleep"
 }
 
