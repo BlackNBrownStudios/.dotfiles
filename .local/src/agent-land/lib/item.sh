@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# agent-land lib/item.sh: The item side of a landing: proving the PR is this item's (own_item, own_merged, supersedes_mine, settle_prior), stamping and linking it, then the after-merge steps: deploy, roles, credit, closing board and plan rows, and the --partial marker.
+# agent-land lib/item.sh: The item side of a landing: proving the PR is this item's (own_item, own_merged, supersedes_mine, canon_item_refs, settle_prior), stamping and linking it, then the after-merge steps: deploy, roles, credit, closing board and plan rows, and the --partial marker.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # once_done -> how a done item takes this PR: "rerun" when it owns row closure (the first PR
@@ -637,6 +637,26 @@ hand_plan() {
 
 # phase_line <plan> <phase>: the whole unchecked line a --phase names (the tick matches it by prefix).
 phase_line() { P="- [ ] $2" awk 'index($0, ENVIRON["P"]) == 1 { print; exit }' "$1"; }
+
+# canon_item_refs: the item's pr:, open_pr: and closing_pr: name a repo by the name it had when they were recorded, and a
+# moved repo (old-owner/repo -> new-owner/repo) answers to both, so every comparison
+# below (once_done, own_item, settle_prior) read the item's own PR as another one. A repo other than this PR's
+# is asked once (gh repo view follows the redirect); one that resolves to this PR's repo is rewritten in $it
+# to the name the forge gives it, so one name is compared and recorded, and a re-read of the item (the record
+# step) is rewritten the same way. A forge that cannot say leaves the ref.
+canon_item_refs() {
+  local want=${pr_ref%#*} r c
+  [ -z "$fj" ] && [[ "$pr_ref" == */*#* ]] || return 0
+  while IFS= read -r r; do
+    [ -n "$r" ] && [ "${r,,}" != "${want,,}" ] || continue
+    c=$(gh repo view "$r" --json nameWithOwner -q .nameWithOwner 2>/dev/null) && [ "${c,,}" = "${want,,}" ] || continue
+    it=$(jq -c --arg f "$r" --arg t "$want" '
+      def fix: (. // "") | split(" ") | map(if (split("#")[0]) == $f then $t + "#" + split("#")[1] else . end) | join(" ");
+      reduce ("pr", "open_pr", "closing_pr") as $k (.; if has($k) then .[$k] |= fix else . end)' <<<"$it")
+    [ -n "${canon_said:-}" ] || echo "item: $r in pr: is $want, which the forge now names it"
+    canon_said=1
+  done < <(jq -r '[.pr, .open_pr, .closing_pr] | map(. // "" | split(" ")[] | select(test("^[^/]+/[^/#]+#[0-9]+$")) | sub("#[0-9]+$"; "")) | unique[]' <<<"$it")
+}
 
 settle_prior() {
   local refs oids i out rc

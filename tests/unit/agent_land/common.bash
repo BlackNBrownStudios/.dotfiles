@@ -61,6 +61,8 @@ case "$1 $2" in
   *statusCheckRollup*) cat "$NOTES_FIXTURE/checks.rollup" 2>/dev/null || echo '{"statusCheckRollup":[]}' ;;
   *) cat "$NOTES_FIXTURE/state" ;;
   esac ;;
+# repo.canon.<owner>_<repo>: the canonical nameWithOwner gh repo view answers for a repo that moved (the call fails when absent)
+'repo view') cat "$NOTES_FIXTURE/repo.canon.${3//\//_}" 2>/dev/null || { echo 'gh: Could not resolve to a Repository' >&2; exit 1; } ;;
 # rules.json: the base's rulesets ([] when absent); rules.fail: the call fails
 'api repos/o/r/rules/branches/'*) [ ! -f "$NOTES_FIXTURE/rules.fail" ] || { echo 'gh: Server Error (HTTP 502)' >&2; exit 1; }
   cat "$NOTES_FIXTURE/rules.json" 2>/dev/null || echo '[]' ;;

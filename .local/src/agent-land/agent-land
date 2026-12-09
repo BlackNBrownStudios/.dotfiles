@@ -399,6 +399,7 @@ read -r state base url head_oid cross head_ref <<<"$info"
 pr_ref=$(sed -E 's#^https?://[^/]+/([^/]+/[^/]+)/pulls?/([0-9]+).*#\1\#\2#' <<<"$url")
 [[ "$pr_ref" =~ ^[^/]+/[^/#]+#[0-9]+$ ]] || pr_ref="$pr"
 done_as=''
+canon_item_refs
 it_pr=$(jq -r '.pr // ""' <<<"$it")
 own_repo
 [ -z "$sup" ] || supersedes_mine
@@ -509,6 +510,7 @@ case "$done_as" in
   # closing_pr owns a failed board step even when it is the second PR in the list.
   it=$(land_item_json) || exit 1
   [ -z "$sup_ref" ] || it=$(drop_sup <<<"$it")
+  canon_item_refs
   read -ra refs <<<"$(jq -r '.pr // ""' <<<"$it")"
   read -ra oids <<<"$(jq -r '.merged // ""' <<<"$it")"
   found=0
@@ -547,6 +549,7 @@ more)
     echo "item: could not record this session on $item: $(lastline "$out")" >&2
   fi
   it=$(land_item_json) || exit 1
+  canon_item_refs
   landed_by
   out=$(aq_retry set "$item" "pr=$(jq -r .pr <<<"$it") $pr_ref" "merged=$(jq -r '.merged // ""' <<<"$it") $merged" "${lb[@]}" 2>&1) ||
     fail item "$(lastline "$out")"
