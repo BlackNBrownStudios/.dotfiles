@@ -387,8 +387,8 @@ word_list() {
 }
 
 # pr_list <value> -> word_list with each forge PR URL (https://<host>/<owner>/<repo>/pull/<n>, or Forgejo's
-# /pulls/<n>) written <owner>/<repo>#<n>, the one form `pr:` and `open_pr:` store: front_sync, agent-land
-# and reap read only that, and a URL stored as given left #4530 without ci-front (2026-12-02, ar-7472).
+# /pulls/<n>) written <owner>/<repo>#<n>, the one form `pr:` and `open_pr:` store: agent-land
+# and reap read only that (2026-12-02, ar-7472).
 pr_list() {
   word_list "$(printf '%s' "$1" | tr ',' ' ' | sed -E 's|https?://[^/ ]+/([^/ ]+/[^/ ]+)/pulls?/([0-9]+)[^ ]*|\1#\2|g')"
 }
