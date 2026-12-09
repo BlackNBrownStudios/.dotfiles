@@ -266,7 +266,7 @@ stock_remote() {
   run grep -c '^over ' "$HOME/.agent/bench/stock.last"
   assert_output 1
   run head -1 "$HOME/.agent/bench/stock.last"
-  assert_output "# night $(date +%Y%m%d) on $(uname -n)"
+  assert_output --regexp "^# scanned [0-9]+ night [0-9]{8} on $(uname -n)\$"
   # a scan that cannot run leaves no stale count behind: the KPI reads ?
   STOCK_RC=2 DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup"
   assert_success

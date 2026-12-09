@@ -1044,13 +1044,20 @@ lead_fixture() {
 @test "chain: copy_stock_over counts the over lines of the last night's stock.last; none reads ?" {
   chain_fixture
   printf '%s\n' copy_stock_over_max=0 >> "$KPI_THRESHOLDS"
-  printf '# night 20261106 on razer-laptop\na_sites=8\nlower b_sites to 2\n' > "$BENCH_STOCK_LAST"
+  printf '# scanned %s night 20261106 on razer-laptop\na_sites=8\nlower b_sites to 2\n' "$BENCH_NOW" > "$BENCH_STOCK_LAST"
   run "$SUBJECT" chain --check
   assert_success
-  printf '# night 20261107 on razer-laptop\na_sites=9\nover a_sites 9 (baseline 8)\n' > "$BENCH_STOCK_LAST"
+  printf '# scanned %s night 20261107 on razer-laptop\na_sites=9\nover a_sites 9 (baseline 8)\n' "$BENCH_NOW" > "$BENCH_STOCK_LAST"
   run "$SUBJECT" chain --check
   assert_failure
   assert_output --partial 'copy_stock_over 1 (max 0)'
+  # a scan past BENCH_STOCK_MAX_AGE_H is a runner that stopped, and one with no scanned line cannot be dated: both ?
+  printf '# scanned %s night 20261104 on razer-laptop\nover a_sites 9 (baseline 8)\n' "$(( BENCH_NOW - 49 * 3600 ))" > "$BENCH_STOCK_LAST"
+  run "$SUBJECT" chain --json
+  assert_equal "$(jq -r '.copy_stock_over["7d"]' <<<"$output")" null
+  printf 'over a_sites 9 (baseline 8)\n' > "$BENCH_STOCK_LAST"
+  run "$SUBJECT" chain --json
+  assert_equal "$(jq -r '.copy_stock_over["7d"]' <<<"$output")" null
   # a scan that could not run removed it: ?, never an older night's count
   rm "$BENCH_STOCK_LAST"
   run "$SUBJECT" chain --json
@@ -1060,15 +1067,15 @@ lead_fixture() {
 @test "chain: fn_over_cap sums the <repo>_fn_over_cap lines of stock.last; a scan with none reads ?" {
   chain_fixture
   printf '%s\n' fn_over_cap_max=10 >> "$KPI_THRESHOLDS"
-  printf 'a_sites=8\na_fn_over_cap=6\nb_fn_over_cap=3\n' > "$BENCH_STOCK_LAST"
+  printf '# scanned %s night 20261106 on h\na_sites=8\na_fn_over_cap=6\nb_fn_over_cap=3\n' "$BENCH_NOW" > "$BENCH_STOCK_LAST"
   run "$SUBJECT" chain --check
   assert_success
-  printf 'a_fn_over_cap=8\nb_fn_over_cap=3\n' > "$BENCH_STOCK_LAST"
+  printf '# scanned %s night 20261106 on h\na_fn_over_cap=8\nb_fn_over_cap=3\n' "$BENCH_NOW" > "$BENCH_STOCK_LAST"
   run "$SUBJECT" chain --check
   assert_failure
   assert_output --partial 'fn_over_cap 11 (max 10)'
   # negative control: a scan from before shape-grow printed the count is ?, never 0
-  printf 'a_sites=8\n' > "$BENCH_STOCK_LAST"
+  printf '# scanned %s night 20261106 on h\na_sites=8\n' "$BENCH_NOW" > "$BENCH_STOCK_LAST"
   run "$SUBJECT" chain --json
   assert_equal "$(jq -r '.fn_over_cap["7d"]' <<<"$output")" null
   rm "$BENCH_STOCK_LAST"
