@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# claude-acct launch (lib/launch.sh): pick starts each session on the account with the most room left, and link, run, scope, tokens and plans-store.
+# claude-acct launch (the binary's own verbs, the fleet crate's src/acct/): pick starts each session on the account with the most room left, and link, run, scope, tokens and plans-store.
 # claude-acct reads no network: usage is seeded as cache files and curl is stubbed. The setup and stubs every claude_acct_*.bats loads are in claude_acct/common.bash.
 # shard-seconds: 79 (measured, PR run 47917843970; tests/shard.sh reads it until main's table lists this file)
 

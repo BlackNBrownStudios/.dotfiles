@@ -418,11 +418,11 @@ load 'common'
 @test "check pace: the pool keeps the machine-mode level's reserve, as each room does" {
   export CLAUDE_ACCT_NOW=$NOW
   session_rates 0.1
-  week main 85 20    # 5 above the mid reserve, 2 above the reserved level's 13
-  week alt 90 100
-  live "" 3          # 0.3 an hour: 5 points last 16.7h, 2 last 6.7h; main resets in 20h
+  week main 82 20    # 8 above mid's 10 kept back, 1 inside the reserved level's 19
+  week alt 85 100
+  live "" 3          # 0.3 an hour: 8 points last 26.7h; main resets in 20h
   live "$ALT" 0
-  echo MACHINE_MODE=full > "$HOME/.agent/machine-mode.env"   # high: 7 kept back, 11 points last 36.7h
+  echo MACHINE_MODE=full > "$HOME/.agent/machine-mode.env"   # full runs mid
   run --separate-stderr "$ACCT" check pace
   assert_success
   echo MACHINE_MODE=reserved > "$HOME/.agent/machine-mode.env"
