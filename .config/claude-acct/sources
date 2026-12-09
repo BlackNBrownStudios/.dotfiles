@@ -21,7 +21,7 @@
 # inside its 15% says dispatch stopped there, codex-core that priority-must work is near the end. `core` is the gateway team lazer-core (priority
 # must: home services, comms, knowledge-engine, lazer-eval) and alerts too: a capped team 429s every key
 # in it, the classifier and knowledge-engine keys among them, so `check pace` warns once it is inside its
-# reserve, before the gateway's hard stop. Its `eval` key alerts on its own budget, which never resets; `lazer` is lazer-pool (priority low: cl --lazer and the rest,
+# reserve, before the gateway's hard stop. Its `eval` key alerts on its own budget, which never resets: the key can spend out while the team has room, so `core` would not warn, and the alert stays until the budget is raised; `lazer` is lazer-pool (priority low: cl --lazer and the rest,
 # the test pool); it reads the team through the claude-lazer key, a lazer-pool member the fleet hosts hold; the opencode-paid file is a hand-use key, absent on the workstation and razer. Gateway teams and key priorities: home-config apps/litellm/README.md.
 # `go` is the gateway key fleet-go on the OpenCode Go flat plan (no team, its own 5h and week budgets; each
 # model route its own 5h deployment budget, $2.85 for glm, kimi and haiku). run_usd=0.55: the mean gateway spend of a
@@ -48,8 +48,8 @@
 # gemini-argon-wtu group (Argon, weekly only) is not read until a lane runs a model in it. The human uses agy
 # by hand too, so each keeps 30% back like codex; max_live=2 while they are a trial (provisional, low
 # confidence, revisit when the first agy canaries show a run's window use). Both are left out of source.ALERT: dispatch rides them
-# at their pace line and one run moves a week by up to 20 points, so over pace flips with each run (12-06 04:00 to 12-08 18:00 PST,
-# agy 20 flips in 62 h, agy-3p 17; codex, lazer, reserve and eval none), which pages and asks nothing; unread still trips. Logged in on the workstation only, so host= names it.
+# at their pace line and one run moves a week by up to 20 points, so over pace flips with each run, which pages and asks
+# nothing (the counts: ar-8287); unread still trips. Logged in on the workstation only, so host= names it.
 # The Claude accounts are in `accounts`; each source is in exactly one of the two. harnesses.json
 # ties a harness to its source with `source`. Each cap token (reserve, max_live, rpm, rpd, run_usd, priority) is
 # the setting source.<name>.<opt>: the token here is its default, a `settings set` override wins over it

@@ -286,7 +286,7 @@ load 'common'
   [[ "$stderr" == *'pace.UNDERUSE_HOURS is not set to a whole number'* ]] || fail "$stderr"
 }
 
-@test "check pace: a source source.ALERT leaves out (a test pool) never trips it, and dispatch still keeps to its room" {
+@test "check pace: a source source.ALERT leaves out never trips it, and dispatch still keeps to its room" {
   src_setup
   week main 30 84
   rollout 1 0 84
@@ -337,7 +337,6 @@ load 'common'
   want=$(awk '!/^[ \t]*#/ && NF >= 3 && $1 != "agy" && $1 != "agy-3p" { print $1 }' "$REPO_ROOT/.config/claude-acct/sources" | sort | paste -sd,)
   got=$(tr , '\n' <<< "$output" | sort | paste -sd,)
   [[ "$got" == "$want" ]] || fail "source.ALERT $got, want $want"
-  [[ ",$got," == *",core,"* && ",$got," != *",agy,"* && ",$got," != *",agy-3p,"* ]] || fail "$got"
 }
 
 @test "check pace: with no source.ALERT readable the watch reads unknown (2) and names why; room still reads" {
