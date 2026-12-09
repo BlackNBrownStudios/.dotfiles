@@ -966,7 +966,7 @@ STUB
   assert_failure 3
 }
 
-@test "no second copy: the pace numbers and the room rule are written once, in pace.conf and the Rust row (usage.rs)" {
+@test "no second copy: the pace numbers and the room rule are written once, in pace.conf and usage_json" {
   # a literal default beside the conf, or a second pace comparison in the verbs, is a second source
   run grep -nE 'SLACK_PCT:-[0-9]|RESERVE_PCT:-[0-9]|SESSION_RATE:-[0-9]' "$(tool_file claude-acct)"
   assert_failure
