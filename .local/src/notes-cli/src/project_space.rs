@@ -17,9 +17,6 @@ use serde_json::{json, Value};
 use crate::config::{self, Profile};
 use crate::projects;
 
-/// The most entries any one list carries: a page, not a dump.
-const CAP: usize = 60;
-
 /// How many lines of the CHANGELOG the page carries.
 const CHANGELOG_LINES: usize = 24;
 
@@ -96,7 +93,6 @@ fn docs(root: &Path, base: &Path, newest: bool) -> Vec<Doc> {
     }
     files
         .into_iter()
-        .take(CAP)
         .map(|f| {
             let text = fs::read_to_string(&f).unwrap_or_default();
             Doc {
@@ -175,7 +171,6 @@ pub(crate) fn knowledge_naming(p: &Profile, name: &str) -> Vec<Note> {
         found.extend(notes_naming(&other, name));
     }
     by_reason(&mut found);
-    found.truncate(CAP);
     found
 }
 
@@ -246,7 +241,6 @@ fn agent_part(name: &str) -> Value {
         }
         files
             .into_iter()
-            .take(CAP)
             .map(|f| {
                 let text = if f.extension().and_then(|x| x.to_str()) == Some("md") {
                     fs::read_to_string(&f).unwrap_or_default()
@@ -432,6 +426,25 @@ mod tests {
             .map(|d| (d.path.as_str(), d.title.as_str()))
             .collect();
         assert_eq!(seen, [("docs/a.md", "Alpha doc"), ("docs/b.md", "b")]);
+    }
+
+    #[test]
+    fn docs_past_sixty_files_are_all_listed() {
+        let t = scratch("many");
+        fs::create_dir_all(t.join("docs")).unwrap();
+        for i in 0..70 {
+            fs::write(t.join(format!("docs/a{i:02}.md")), format!("# Doc {i}")).unwrap();
+        }
+        fs::write(
+            t.join("docs/usage-cleanup-p8-allowance.md"),
+            "# Late report",
+        )
+        .unwrap();
+        let got = docs(&t.join("docs"), &t, false);
+        assert_eq!(got.len(), 71);
+        assert!(got
+            .iter()
+            .any(|d| d.path == "docs/usage-cleanup-p8-allowance.md" && d.title == "Late report"));
     }
 
     #[test]
