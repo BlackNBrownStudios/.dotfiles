@@ -330,6 +330,31 @@ check_fixture() {
   assert_output 1
 }
 
+@test "upsert: a row filed as written with its leading #from/fleet-bench is found by its key, so a pass edits it and files no twin (ar-8618)" {
+  kpi_setup
+  printf 'board.md\t2\t#from/fleet-bench check(watch): triage-coverage tripped since 2026-12-08 #size/s\t- [ ] #from/fleet-bench check(watch): triage-coverage tripped since 2026-12-08 #size/s <!-- id:ar-41 -->\n' >> "$BOARD"
+  rows=$(printf '%s\t%s\t%s\n' 'check(watch): triage-coverage tripped since' 'check(watch): triage-coverage tripped since 2026-12-08, a watch has no route' '#high')
+  up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"; echo "$UPSERT_ADDED"' _ "$SUBJECT_TRIAGE" "$rows" 2>&1; }
+  run up
+  assert_success
+  assert_output --partial '0 added'
+  run grep -c -- '--agent add' "$NLOG"
+  assert_output 0
+  # twice more: still the one open row on the key
+  run up
+  run up
+  run grep -c 'triage-coverage tripped since' "$BOARD"
+  assert_output 1
+  run grep -c -- '--agent add' "$NLOG"
+  assert_output 0
+  # Negative control: with no row on the key the same pass files exactly one
+  : > "$NLOG"
+  rows=$(printf '%s\t%s\t%s\n' 'check(watch): other-watch tripped since' 'check(watch): other-watch tripped since 2026-12-08' '#high')
+  run up
+  run grep -c -- '--agent add' "$NLOG"
+  assert_output 1
+}
+
 @test "upsert: a second filer waits on the board lock, so one key never gets two rows; a held lock files nothing (ar-6078)" {
   kpi_setup
   export BENCH_UPSERT_LOCK="$SANDBOX/upsert.lock" BENCH_UPSERT_LOCK_WAIT=0

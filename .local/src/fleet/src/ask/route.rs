@@ -270,11 +270,7 @@ fn twin_hold(err: &str, q: &str, new: &str) -> Option<String> {
 }
 
 fn quiet() -> Opt<'static> {
-    Opt {
-        quiet: true,
-        mute: true,
-        ..Opt::default()
-    }
+    Opt::silent()
 }
 
 /// Set the resource hold the waiting work checks; `carried`: the hold carries the ask's resume.
@@ -521,7 +517,7 @@ pub fn reroute_action(env: &Env, file: &Path) -> bool {
 }
 
 /// `agent-hold check --no-caller <hold>`'s exit.
-fn hold_exit(env: &Env, hold: &str) -> i32 {
+pub(crate) fn hold_exit(env: &Env, hold: &str) -> i32 {
     let mut w = sys::words(env.ctx.s("AGENT_ASK_HOLD_CMD"));
     w.extend(["check", "--no-caller", hold]);
     sys::run(

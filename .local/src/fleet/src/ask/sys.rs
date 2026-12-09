@@ -62,6 +62,15 @@ impl<'a> Opt<'a> {
             ..Opt::default()
         }
     }
+
+    /// Stderr and stdout both dropped: a child read only by its exit.
+    pub fn silent() -> Opt<'a> {
+        Opt {
+            quiet: true,
+            mute: true,
+            ..Opt::default()
+        }
+    }
 }
 
 impl Ran {
@@ -193,6 +202,27 @@ pub fn probe(script: &str, args: &[&str]) -> Probe {
     } else {
         Probe::No
     }
+}
+
+/// A bash yes-or-no reader (exit 0 with its words, 1 for no): Ok(Some(words)), Ok(None), or the
+/// exit code when it could not answer, which a guard must read as a refusal, never as a no. Stricter
+/// than `probe`, which reads any exit under the bridge's as a no: the human-floor guards need this one.
+pub fn reads(script: &str, args: &[&str]) -> Result<Option<String>, i32> {
+    let r = bash(script, args, &Opt::default());
+    match r.code {
+        0 => Ok(Some(r.out.trim_end_matches('\n').to_string())),
+        1 => Ok(None),
+        c => Err(c),
+    }
+}
+
+/// The sessions waiting on `ask`, the asker first.
+pub fn sessions(ask: &Ask) -> Vec<String> {
+    ask.all("claude_session")
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 /// `t` as the UTC stamp an ask keeps for a date to come (`now_utc`): `2026-12-07T21:00:05Z`.
@@ -391,11 +421,7 @@ impl Env {
 
     /// The sessions waiting on the ask, the asker first.
     pub fn sessions(&self, ask: &Ask) -> Vec<String> {
-        ask.all("claude_session")
-            .into_iter()
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .collect()
+        sessions(ask)
     }
 }
 

@@ -1,11 +1,11 @@
-//! The `store` ops for the judge, the due pass and the park verbs (`judge`, `due`, `route`, `learn`):
-//! the verbs the bash entry hands over whole, and the steps `post.sh`, `answer.sh` and `deliver.sh`
-//! still call. Each op loads the entry's settings once (`Env::load`), then runs the ported step.
+//! The `store` ops for the judge, the due pass, the park verbs and the answer verbs (`judge`, `due`,
+//! `route`, `learn`, `answer`, `relay`, `settle`): the verbs the bash entry hands over whole, and the
+//! steps `post.sh` and `deliver.sh` still call. Each op loads the entry's settings once (`Env::load`), then runs the ported step.
 //! A yes-or-no op answers in its exit (0 yes, 1 no); only a bad call is an `Err`.
 
 use super::due::{self, Out};
 use super::sys::{Env, CONF};
-use super::{delay, judge, learn, route};
+use super::{answer, delay, judge, learn, relay, route, settle};
 use std::path::Path;
 
 fn env() -> Result<Env, String> {
@@ -63,6 +63,35 @@ pub fn table(c: &crate::call::Call) -> Result<Out, String> {
         "unpark" => Ok(due::unpark(&env()?, &rest(c))),
         "recommend" => Ok(due::recommend(&env()?, &rest(c))),
         "line" => Ok(due::line(&env()?, &rest(c))),
+        _ => answers(c),
+    }
+}
+
+/// A verb that says its outcome on stderr: its exit.
+fn told(r: super::state::Said) -> Out {
+    (String::new(), super::cli::said(r))
+}
+
+/// The answer verbs the entry hands over whole (answer.rs, relay.rs, settle.rs), and the ask's
+/// sessions.
+fn answers(c: &crate::call::Call) -> Result<Out, String> {
+    let w = |i: usize| c.words.get(i).map_or("", String::as_str);
+    match c.op.as_str() {
+        "answer" => Ok((String::new(), relay::cli(&env()?, &rest(c)))),
+        // `answer-by BY ID ANSWER...`: the answer with no caller guard, for the judge's own settle.
+        "answer-by" => {
+            let words = c.words.get(2..).unwrap_or_default();
+            Ok((
+                String::new(),
+                answer::answer(&env()?, w(0), w(1), words, false),
+            ))
+        }
+        "said" => Ok((String::new(), relay::said(&rest(c)))),
+        "return" => Ok(settle::give_back(&env()?, &rest(c))),
+        "cancel" => Ok(told(settle::cancel(&env()?, &rest(c)))),
+        "released" => Ok(told(answer::released(&env()?, w(0), w(1)))),
+        "settle-session" => Ok(settle::settle_session(&env()?, &rest(c))),
+        "sessions" => Ok(settle::sessions(Path::new(c.word(0, "a file")?))),
         _ => steps(c),
     }
 }
@@ -92,7 +121,7 @@ fn judge_record(c: &crate::call::Call) -> Result<Out, String> {
     Ok((String::new(), 0))
 }
 
-/// The steps the bash `post.sh`, `answer.sh` and `deliver.sh` call.
+/// The steps the bash `post.sh` and `deliver.sh` call.
 fn steps(c: &crate::call::Call) -> Result<Out, String> {
     let file = || c.word(0, "a file").map(Path::new);
     match c.op.as_str() {
