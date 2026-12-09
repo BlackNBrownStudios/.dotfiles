@@ -147,40 +147,42 @@ pub(crate) fn reopen_session(
             "no world to reopen {cwd} in; resume with claude --resume {sid}"
         ));
     };
-    // A session a shared blocker attached gets its own window: several can reopen in one world session.
+    let win = slot(ask, sid);
+    if !prompt.is_empty() {
+        let agents = sys::run(&["tmux-world", "agents"], &Opt::default()).out;
+        let agents = agents.trim();
+        if !agents.is_empty() && agents != world {
+            world = agents.to_string();
+            sess = format!("{sess}-{win}");
+        }
+    }
+    let at = ["--server", &world, "--session", &sess, "--window", &win];
+    start(ask, &at, &cwd, sid, prompt, item)?;
+    Ok(format!("{world}/{sess}:{win}"))
+}
+
+/// `ask-<id>`, the window a reopened session gets and the slug of its item. A session a shared
+/// blocker attached adds its first 6 characters: several can reopen in one world session.
+fn slot(ask: &Ask, sid: &str) -> String {
     let mut win = format!("ask-{}", ask.get("id"));
     if sid != ask.get("claude_session") {
         win.push_str(&format!("-{}", sid.chars().take(6).collect::<String>()));
     }
-    if !prompt.is_empty() {
-        let agents = sys::run(&["tmux-world", "agents"], &Opt::default())
-            .out
-            .trim()
-            .to_string();
-        if !agents.is_empty() && agents != world {
-            world = agents;
-            sess = format!("{sess}-{win}");
-        }
-    }
-    let project = ask.get("project");
-    let mut w = vec![
-        "fleet-dispatch",
-        "start",
-        "--project",
-        project,
-        "--server",
-        &world,
-    ];
-    w.extend([
-        "--session",
-        &sess,
-        "--window",
-        &win,
-        "--cwd",
-        &cwd,
-        "--resume",
-        sid,
-    ]);
+    win
+}
+
+/// `fleet-dispatch start --resume` of `sid` in `cwd`, at the server, session and window `at` names.
+fn start(
+    ask: &Ask,
+    at: &[&str],
+    cwd: &str,
+    sid: &str,
+    prompt: &str,
+    item: &str,
+) -> Result<(), String> {
+    let mut w = vec!["fleet-dispatch", "start", "--project", ask.get("project")];
+    w.extend(at);
+    w.extend(["--cwd", cwd, "--resume", sid]);
     if !prompt.is_empty() {
         w.extend(["--prompt", prompt]);
     }
@@ -194,18 +196,16 @@ pub(crate) fn reopen_session(
     } else {
         &[("START_ORIGIN", "ask")]
     };
-    let r = sys::run(
-        &w,
-        &Opt {
-            capture_err: true,
-            env: origin,
-            ..Opt::default()
-        },
-    );
+    let o = Opt {
+        capture_err: true,
+        env: origin,
+        ..Opt::default()
+    };
+    let r = sys::run(&w, &o);
     if !r.ok() {
         return Err(format!("could not reopen: {}", last_line(&r)));
     }
-    Ok(format!("{world}/{sess}:{win}"))
+    Ok(())
 }
 
 /// `reopen-on-answer <id>`: a session closing over its own pending ask has the answer reopen it, so
@@ -286,10 +286,7 @@ fn item_state(env: &Env, slug: &str) -> String {
 /// the split, and nothing recorded it.
 fn answer_item(env: &Env, ask: &Ask, sid: &str) -> Item {
     let id = ask.get("id");
-    let mut slug = format!("ask-{id}");
-    if sid != ask.get("claude_session") {
-        slug.push_str(&format!("-{}", sid.chars().take(6).collect::<String>()));
-    }
+    let slug = slot(ask, sid);
     match item_state(env, &slug).as_str() {
         "queued" => return Item::Queued(slug),
         "running" | "waiting" | "review" => return Item::Active(Some(slug)),
