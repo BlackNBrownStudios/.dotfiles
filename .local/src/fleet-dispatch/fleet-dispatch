@@ -149,7 +149,7 @@ DISPATCH_CONF_KEYS=(
   DISPATCH_CLEANUP_PROJECTS
   DISPATCH_ASK_FRESH_H DISPATCH_PREEMPT_REST
   DISPATCH_EPIC_VERIFY DISPATCH_LANE_FLOOR DISPATCH_CANARY_KEEP
-  DISPATCH_REGATE_HOURS
+  DISPATCH_REGATE_HOURS DISPATCH_COMPACT_WINDOW
 )
 # EX_CONFIG and EX_TEMPFAIL: dispatch_conf_load below exits with the first, so this loads before it.
 # shellcheck source=../lib/exit-codes.sh
@@ -468,7 +468,7 @@ def triage_red: (.raw // .text // "") | sub("^- \\[.\\] "; "") | test("^check\\(
 # refilled on 2026-12-03 while the nightly red ar-5746 held its cause, ar-7445). A keyed row no route queues (an
 # unrouted runner red, a lesson guard) the fill may take.
 def triage_queued: .project == $ENV.KPI_BOARD and (triage_red
-  or (((.raw // .text // "") | sub("^- \\[.\\] "; "")) as $t | any(($ARGS.named.triage_queued // [])[]; . == $t)));
+  or (((.raw // .text // "") | sub("^- \\[.\\] "; "")) as $t | any(($ARGS.named.triage_queued[0] // [])[]; . == $t)));
 # bench_keyed: a row fleet-triage triage filed by key (lib/board-keys.sh BOARD_KEY_ERE). The route triage gives it is
 # the one writer of its lane, so no move here takes or drops it (row-state; ar-6265).
 def bench_keyed: (.raw // .text // "") | sub("^- \\[.\\] "; "") | test('"$BOARD_KEY_JQ"');
@@ -694,10 +694,11 @@ SPENDS_GATEWAY_JQ='(.agent // "claude") as $a | ($map[0].harnesses[$a].launcher 
 # would run or grade itself; core.hooksPath is added to these.
 DIRECT_GUARDED='^(\.github|\.forgejo|\.githooks|\.husky)/'
 
-# worker_store_pull <host> <item>... -- push the start of each <item> and have <host>'s store pull them, then
-# check that store reads each running. A pass's round pulls once a worker for all the items it started there
-# (START_PULL, start_round_run): one sync a start, each waiting on the sync lock behind the others, held a round
-# about 30 s a start (2026-12-07, ar-8066). A worker's session closes its item in the worker's own store
+# worker_store_pull <host> <item>... -- push the start of each <item> (store_push) and have <host>'s store pull them,
+# then check that store reads each running (worker_pull): a hand start's. A pass's round runs the two halves itself
+# (START_PULL, start_round_run): one push for all its worker starts (round_push), then one pull a worker. One sync
+# a start, each waiting on the sync lock behind the others, held a round about 30 s a start (2026-12-07, ar-8066;
+# 2026-12-08, ar-8363). A worker's session closes its item in the worker's own store
 # clone, which pulled only on its own writes and its 15-minute timer: a close made before the running
 # move arrived moved the stale queued copy to done while origin moved it to running, a rename/rename
 # that stopped the worker's sync (razer-laptop, 2026-11-18, ar-3439). The pull runs as a transient

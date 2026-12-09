@@ -378,6 +378,7 @@ restoring() {
 cmd_row_tries() {
   [ $# -ge 3 ] || { say "usage: fleet-dispatch row-tries <project> <lane> <key> [<item>]"; return 2; }
   [ -f "$VERDICTS" ] || { echo "$DISPATCH_FIX_TRIES"; return 0; }
+  # bounded: a numeric setting
   jq -rRn --arg p "$1" --arg l "$2" --arg k "$3" --arg it "${4:-}" --argjson tries "$DISPATCH_FIX_TRIES" '
     [inputs | fromjson? | objects | select(.project == $p and .lane == $l and .key == $k)
       | select(.verdict == "failed" or .verdict == "cleared")]
@@ -438,7 +439,7 @@ close_row() {
   # so the other item is told by its file (row_newer_item). A queue that cannot be read leaves the row too.
   local shared
   shared=$(agent-queue list --json --state active 2>/dev/null |
-    jq -s --argjson it "$it" 'any(.[]; (.row // "" | ascii_downcase) == ($it.row // "" | ascii_downcase) and .file != $it.file)') || return 0
+    jq -s --slurpfile it <(printf '%s\n' "$it") 'any(.[]; (.row // "" | ascii_downcase) == ($it[0].row // "" | ascii_downcase) and .file != $it[0].file)') || return 0
   [ "$shared" = false ] || { reap_unstuck "$1"; return 0; }
   # The row closes on the item's first PR: pr: and merged: are lists in step, one PR per repo.
   oid=$(jq -r '.merged // "" | split(" ")[0] // empty' <<<"$it"); pr=$(jq -r '.pr // "" | split(" ")[0] // empty' <<<"$it")
@@ -1052,6 +1053,7 @@ adopt_close_decision() {
   about="#${2##*#}([^0-9]|\$)${slug:+|(^|[^A-Za-z0-9_.-])$slug([^A-Za-z0-9_-]|\$)}"
   raw=$(so_pr_view "$2" "$(so_pr_dir "$2" "$(jq -r '.project // ""' <<<"$1")")" closedAt,comments \
     '{closedAt, comments: [.comments[]? | {body, createdAt}]} | tojson' 2>/dev/null) || return 2
+  # bounded: a numeric setting
   text=$(jq -r --argjson w "$DISPATCH_CLOSE_COMMENT_S" '(.closedAt // empty | fromdateiso8601) as $c
     | [.comments[] | select(.createdAt) | {b: (.body // ""), d: ($c - (.createdAt | fromdateiso8601))} | select(.d >= 0 and .d <= $w)]
     | min_by(.d) // {} | .b // "" | gsub("<!--|-->"; " ") | gsub("[^ -~]"; " ") | gsub("\\s+"; " ")' <<<"$raw" 2>/dev/null) || return 2
@@ -1290,12 +1292,30 @@ cmd_reap() {
   local fd rc=0
   mkdir -p "$DIR" && exec {fd}>"$DIR/.reap" || { say "reap: cannot open $DIR/.reap, so no reap ran"; pass_mark "reap wait"; return 1; }
   flock -w "$REAP_WAIT_S" "$fd" || {
-    exec {fd}>&-; say "reap: another reap held $DIR/.reap past REAP_WAIT_S (${REAP_WAIT_S}s), so this one stood down"; pass_mark "reap wait"; return 0
+    # Closed first: the holder scan's own processes would inherit it and name themselves.
+    local held; exec {fd}>&-; held=$(file_holders "$DIR/.reap")
+    say "reap: another reap held $DIR/.reap past REAP_WAIT_S (${REAP_WAIT_S}s), so this one stood down (held by: ${held:-no process found})"; pass_mark "reap wait"; return 0
   }
   pass_mark "reap wait"
   reap_once || rc=$?
   exec {fd}>&-
   return "$rc"
+}
+
+# file_holders <path> -> "<pid> <comm> (parent <ppid> <comm>)" of each process with <path> open, "; "-joined; the
+# caller closes its own fd on it first. Names, never command lines, which may carry a token into the log. A flock
+# is held by its open file, so a child that inherited the fd holds it after its reap ended: .reap was held past
+# REAP_WAIT_S 10 times by 2026-12-08 with no holder named (ar-8430).
+file_holders() {
+  local pid comm ppid out=''
+  while read -r pid; do
+    # The scan's own subshell and pipeline inherit any fd the caller's parents left open on <path>: skip them.
+    [ "$pid" != "$BASHPID" ] || continue
+    { read -r comm < "/proc/$pid/comm"; } 2>/dev/null || continue   # gone since the scan
+    ppid=$(awk '/^PPid:/ { print $2 }' "/proc/$pid/status" 2>/dev/null)
+    out+="${out:+; }$pid $comm (parent ${ppid:-?} $(cat "/proc/$ppid/comm" 2>/dev/null))"
+  done < <(find -L /proc/[0-9]*/fd -mindepth 1 -maxdepth 1 -samefile "$1" 2>/dev/null | cut -d/ -f3 | sort -un)
+  printf '%s' "$out"
 }
 
 # reap_settle_after -- the guard for queued items a failed close left waiting on it for good (ar-6144): agent-queue
@@ -1312,15 +1332,28 @@ reap_settle_after() {
 }
 
 # reap_done_rows -- the row of a board item cancelled or failed with no session of its own (cancelled
-# while queued, say), today's and yesterday's (settle_row).
+# while queued, say), today's and yesterday's (settle_row). Each board is read once and settle_row runs only for
+# an item whose row is started, the one row it acts on: one settle_row per done item, each a queue read and a
+# whole-board read, took reap rows from 5 s to 101 s as 146 done items piled up on 2026-12-08 (ar-8430).
+# settle_row reads the row again, so a row this read saw started and another item un-started is left alone. A
+# board that reads empty is logged: its items wait for the next reap, where one settle_row each failed alone.
 reap_done_rows() {
-  local s d
-  for d in "$(date +%F)" "$(date -d yesterday +%F 2>/dev/null)"; do
-    [ -n "$d" ] || continue
-    agent-queue list --json --state "done" --date "$d" 2>/dev/null |
-      jq -r 'select((.row // "") != "" and .status != "ok") | .slug' 2>/dev/null |
-      while IFS= read -r s; do settle_row "$s"; done
-  done
+  local d slug row key prof project lane rest board
+  local -A started=()
+  while IFS=$'\t' read -r slug row; do
+    [ -n "$row" ] || continue
+    key=${row##*$'\x1f'}
+    if [ -z "${started[${row%$'\x1f'*}]+x}" ]; then
+      IFS=$'\x1f' read -r prof project lane rest <<<"$row"
+      board=$(rows "$prof" "$project" "$lane" all </dev/null)
+      [ -n "$board" ] || logline "reap rows: the $project $lane board read empty, so its done items wait for the next reap"
+      started[${row%$'\x1f'*}]=$(awk -F'\t' 'substr($0, length($1) + 2) ~ /^- \[\/\]/ { print $1 }' <<<"$board")
+    fi
+    ! grep -qxF -- "$key" <<<"${started[${row%$'\x1f'*}]}" || settle_row "$slug" </dev/null
+  done < <(for d in "$(date +%F)" "$(date -d yesterday +%F 2>/dev/null)"; do
+      [ -n "$d" ] || continue
+      agent-queue list --json --state "done" --date "$d" 2>/dev/null
+    done | jq -r "select((.row // \"\") != \"\" and .status != \"ok\") | [.slug, ($BOARD_ROW_JQ)] | join(\"\t\")" 2>/dev/null)
 }
 
 reap_once() {

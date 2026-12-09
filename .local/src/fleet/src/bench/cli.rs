@@ -9,6 +9,11 @@
 //!   in DIR, as `jq` prints it.
 //! - `board-table --oldest N` and `board-vs --before FILE`: that report, read on stdin, as text.
 //! - `board-tree --feed FILE --items FILE --now EPOCH`: every open row of both lanes as epic trees.
+//! - The red routes (routes.rs), each taking the settings routes.sh passes (`--routes --watches
+//!   --state --skills --system-skills --alert-watch --notes --key-ere --reserved-ere`):
+//!   `watch-row W`, `watch-fault W`, `watch-title W SINCE`,
+//!   `triage-route` (rows on stdin), `triage-lookup KEY...`, `triage-coverage --agents DIR`; and
+//!   with none of them, `watch-key TITLE` and `triage-owned-closed --pairs LINES` (the feed on stdin).
 //! - `finding-limits --defaults JSON --overrides JSON`: the defaults with each override that is a number over them.
 //! - `finding-facts --now EPOCH --every S --prom FILE --merges FILE --progress FILE`: the facts the
 //!   rules read, from the three snapshots, merge_rows' text and the progress samples.
@@ -18,10 +23,27 @@
 //! - `findings-open --now EPOCH --limits JSON --store FILE --pass FILE`: the open findings.
 //! - `loop-episodes --now EPOCH --since EPOCH --limits JSON --findings FILE --responses FILE`.
 //! - `health-rows --parts FILE --tags FILE`: each part joined to the watches that probe it.
+//! - sample.sh's readers, each over the progress, estimates and scores files (a missing estimates
+//!   or scores file reads as empty, a missing progress one fails), one JSON line a value: `new-estimates --now EPOCH --default-min M --basis-min N
+//!   --cal-min-n N --cal-lo X --cal-hi X --progress F --estimates F --scores F`, `new-scores
+//!   --progress F --estimates F --scores F`, `window-stats --since EPOCH --cap SECS --progress F`
+//!   and `live --progress F --estimates F [--phases]` (latest_live with `--phases`, else live_now).
+//! - The textfile lines: `bench-prom --window-h H --vitals SPEC --pipeline F --kpis F --windows F
+//!   --requested F --prio F`, `projects-prom` (hub's projects JSON on stdin) and `after-merge-prom
+//!   --since EPOCH` (queue items on stdin); `vitals --spec SPEC` prints BENCH_VITALS as JSON.
+//! - `review-merged --since EPOCH --cfg JSON --ci FILE --dir DIR [REPO FILE]...`: the merged PRs a
+//!   review counts (TSV), from the outcomes in DIR and each sections REPO's PR store in its FILE.
+//! - `review-keep-newest --ci FILE`: one line per PR left in FILE, the newest.
+//! - `review-row --repo R --number N --session S --cfg JSON --pr FILE --runs FILE --paths FILE`: a
+//!   merged PR's pr-ci.jsonl row from its gh view, its run ledger rows and its changed paths.
+//! - `review-sections --dir DIR --ci FILE --now EPOCH --days N`: the sections report; on stdin,
+//!   `review-sections-table --top N` renders it.
+//! - `review-pr-repos`: the repo names of the PRs on stdin; `review-prs --now EPOCH --prs FILE
+//!   --items FILE --branches FILE --lim JSON --off FILE` classes them and the idle branches.
 //!
 //! The finding ops print one compact JSON value a line, as `jq -c`.
 
-use super::{board, findings, outcomes};
+use super::{board, findings, outcomes, prom, review, routes, sample};
 use crate::call::Call;
 use crate::json;
 use std::io::{Read, Write};
@@ -46,6 +68,11 @@ fn flags_only(c: &Call, known: &[&str]) -> Result<(), String> {
     if let Some(w) = c.words.first() {
         return Err(format!("{}: no word {w}", c.op));
     }
+    known_flags(c, known)
+}
+
+/// Refuses a flag outside `known`.
+fn known_flags(c: &Call, known: &[&str]) -> Result<(), String> {
     match c.flags.iter().find(|(k, _)| !known.contains(&k.as_str())) {
         Some((k, _)) => Err(format!("{}: no flag {k}", c.op)),
         None => Ok(()),
@@ -71,6 +98,108 @@ fn stdin_value() -> Result<json::Value, Fail> {
         .ok_or_else(|| Fail::Read("stdin holds no JSON".into()))
 }
 
+/// Every JSON value on stdin, failing on one that does not parse.
+fn stdin_values() -> Result<Vec<json::Value>, Fail> {
+    board::values_in(&text_of(None)?, "stdin").map_err(Fail::Read)
+}
+
+fn real(c: &Call, flag: &str) -> Result<f64, String> {
+    need(c, flag)?
+        .parse()
+        .map_err(|_| format!("{}: {flag} is a number", c.op))
+}
+
+/// The JSON values of the file a flag names; none when it does not exist.
+fn rows_at(c: &Call, flag: &str) -> Result<Vec<json::Value>, Fail> {
+    sample::rows(Path::new(need(c, flag)?)).map_err(Fail::Read)
+}
+
+fn first_at(c: &Call, flag: &str) -> Result<json::Value, Fail> {
+    board::first(Path::new(need(c, flag)?)).map_err(Fail::Read)
+}
+
+/// A flag's value parsed as JSON (`--argjson`).
+fn json_flag(c: &Call, flag: &str) -> Result<json::Value, Fail> {
+    json::parse(need(c, flag)?).ok_or_else(|| Fail::Usage(format!("{}: {flag} is no JSON", c.op)))
+}
+
+/// The rows of `--ci`; a missing file holds none, as pr-ci.jsonl before its first row.
+fn ci_rows(c: &Call) -> Result<Vec<json::Value>, Fail> {
+    if !Path::new(need(c, "--ci")?).exists() {
+        return Ok(Vec::new());
+    }
+    values_of(c, "--ci")
+}
+
+/// The newest outcome line of each session under `--dir` (only those in `only`), by session id.
+fn newest_rows(
+    c: &Call,
+    only: Option<&std::collections::BTreeSet<String>>,
+) -> Result<std::collections::BTreeMap<String, String>, Fail> {
+    let files = outcomes::files(Path::new(need(c, "--dir")?)).map_err(Fail::Read)?;
+    outcomes::newest(&files, only).map_err(Fail::Read)
+}
+
+/// The newest outcome row of each session under `--dir`, by session id.
+fn newest_outcomes(c: &Call) -> Result<Vec<json::Value>, Fail> {
+    newest_rows(c, None)?
+        .values()
+        .map(|t| {
+            json::parse(t).ok_or_else(|| Fail::Read(format!("an outcome row is no JSON: {t}")))
+        })
+        .collect()
+}
+
+/// The settings every routes op but watch-key and triage-owned-closed reads.
+const ROUTE_FLAGS: [&str; 9] = [
+    "--routes",
+    "--watches",
+    "--state",
+    "--skills",
+    "--system-skills",
+    "--alert-watch",
+    "--notes",
+    "--key-ere",
+    "--reserved-ere",
+];
+
+/// A routes op's settings and its words, exactly `n` of them (any number for `None`); `extra` are
+/// the op's own flags.
+fn routes_ctx<'a>(
+    c: &'a Call,
+    n: Option<usize>,
+    extra: &[&str],
+) -> Result<(routes::Ctx, &'a [String]), String> {
+    let known: Vec<&str> = ROUTE_FLAGS.iter().chain(extra).copied().collect();
+    if let Some((k, _)) = c.flags.iter().find(|(k, _)| !known.contains(&k.as_str())) {
+        return Err(format!("{}: no flag {k}", c.op));
+    }
+    if let Some(n) = n.filter(|&n| n != c.words.len()) {
+        return Err(format!("{} takes {n} words", c.op));
+    }
+    let ctx = routes::Ctx::new(
+        need(c, "--routes")?,
+        need(c, "--watches")?,
+        need(c, "--state")?,
+        need(c, "--skills")?,
+        whole(c, "--system-skills")?,
+        need(c, "--alert-watch")?,
+        need(c, "--notes")?,
+        need(c, "--key-ere")?,
+        need(c, "--reserved-ere")?,
+    );
+    Ok((ctx, &c.words))
+}
+
+/// A line of text, or nothing for none.
+fn line(text: &str) -> String {
+    if text.is_empty() {
+        String::new()
+    } else {
+        format!("{text}\n")
+    }
+}
+
 fn print(text: &str) -> Result<(), Fail> {
     let mut out = std::io::stdout().lock();
     out.write_all(text.as_bytes())
@@ -82,15 +211,11 @@ fn dispatch(c: &Call) -> Result<(), Fail> {
     match c.op.as_str() {
         "outcomes-newest" => {
             flags_only(c, &["--dir", "--rows"])?;
-            let dir = c
-                .flag("--dir")
-                .ok_or_else(|| "outcomes-newest needs --dir".to_string())?;
             let only = match c.flag("--rows") {
                 Some(f) => Some(outcomes::ids(Path::new(f)).map_err(Fail::Read)?),
                 None => None,
             };
-            let files = outcomes::files(Path::new(dir)).map_err(Fail::Read)?;
-            let rows = outcomes::newest(&files, only.as_ref()).map_err(Fail::Read)?;
+            let rows = newest_rows(c, only.as_ref())?;
             let mut out = std::io::BufWriter::new(std::io::stdout().lock());
             for text in rows.values() {
                 let _ = out.write_all(text.as_bytes());
@@ -111,15 +236,17 @@ fn dispatch(c: &Call) -> Result<(), Fail> {
         }
         "board-vs" => {
             flags_only(c, &["--before"])?;
-            let before = board::first(Path::new(need(c, "--before")?)).map_err(Fail::Read)?;
+            let before = first_at(c, "--before")?;
             print(&board::vs(&before, &stdin_value()?))?;
         }
         "board-tree" => {
             flags_only(c, &["--feed", "--items", "--now"])?;
             let t = whole::<i64>(c, "--now")?;
-            let feed = board::first(Path::new(need(c, "--feed")?)).map_err(Fail::Read)?;
-            let items = board::first(Path::new(need(c, "--items")?)).map_err(Fail::Read)?;
-            print(&board::tree(&feed, &items, t))?;
+            print(&board::tree(
+                &first_at(c, "--feed")?,
+                &first_at(c, "--items")?,
+                t,
+            ))?;
         }
         "finding-limits" => op_limits(c)?,
         "finding-facts" => op_facts(c)?,
@@ -129,6 +256,54 @@ fn dispatch(c: &Call) -> Result<(), Fail> {
         "findings-open" => op_open(c)?,
         "loop-episodes" => op_loop(c)?,
         "health-rows" => op_health(c)?,
+        _ if sample_op(c)? => {}
+        _ if prom_op(c)? => {}
+        op if op.starts_with("review-") => return review_op(c),
+        _ => return routes_op(c),
+    }
+    Ok(())
+}
+
+/// The red routes ops (routes.rs). stdin is read as text_of reads it, a bad byte as U+FFFD (as
+/// the route table and jq read one), so one bad row does not fail the batch.
+fn routes_op(c: &Call) -> Result<(), Fail> {
+    match c.op.as_str() {
+        "watch-row" => {
+            let (ctx, w) = routes_ctx(c, Some(1), &[])?;
+            print(&line(&ctx.watch_row(&w[0])))?;
+        }
+        "watch-fault" => {
+            let (ctx, w) = routes_ctx(c, Some(1), &[])?;
+            print(&ctx.watch_fault(&w[0]))?;
+        }
+        "watch-title" => {
+            let (ctx, w) = routes_ctx(c, Some(2), &[])?;
+            print(&line(&ctx.watch_title(&w[0], &w[1])))?;
+        }
+        "watch-key" => {
+            if c.words.len() != 1 || !c.flags.is_empty() {
+                return Err(Fail::Usage("watch-key takes one title".into()));
+            }
+            print(&format!("{}\n", routes::watch_key(&c.words[0])))?;
+        }
+        "triage-route" => {
+            let (mut ctx, _) = routes_ctx(c, Some(0), &[])?;
+            let rows = text_of(None)?;
+            print(&ctx.triage_route(&rows))?;
+        }
+        "triage-lookup" => {
+            let (mut ctx, keys) = routes_ctx(c, None, &[])?;
+            print(&ctx.triage_lookup(keys))?;
+        }
+        "triage-coverage" => {
+            let (mut ctx, _) = routes_ctx(c, Some(0), &["--agents"])?;
+            print(&ctx.triage_coverage(need(c, "--agents")?))?;
+        }
+        "triage-owned-closed" => {
+            flags_only(c, &["--pairs"])?;
+            let pairs = need(c, "--pairs")?;
+            print(&routes::owned_closed(pairs, &text_of(None)?))?;
+        }
         op => return Err(Fail::Usage(format!("no op {op}"))),
     }
     Ok(())
@@ -203,7 +378,7 @@ fn op_stamp(c: &Call) -> Result<(), Fail> {
     flags_only(c, &["--now", "--limits", "--prior"])?;
     let (t, l) = (whole::<i64>(c, "--now")?, limits_of(c)?);
     let prior = values_of(c, "--prior")?;
-    let rows = board::values_in(&text_of(None)?, "stdin").map_err(Fail::Read)?;
+    let rows = stdin_values()?;
     print_lines(&findings::stamp(rows, &prior, t, &l))
 }
 
@@ -241,8 +416,223 @@ fn op_health(c: &Call) -> Result<(), Fail> {
     print(&findings::health_rows(&parts, &tags))
 }
 
+/// sample.sh's readers; false for an op that is not one.
+fn sample_op(c: &Call) -> Result<bool, Fail> {
+    match c.op.as_str() {
+        "new-estimates" => {
+            flags_only(
+                c,
+                &[
+                    "--now",
+                    "--default-min",
+                    "--basis-min",
+                    "--cal-min-n",
+                    "--cal-lo",
+                    "--cal-hi",
+                    "--progress",
+                    "--estimates",
+                    "--scores",
+                ],
+            )?;
+            let pace = sample::Pace {
+                default_min: real(c, "--default-min")?,
+                basis_min: real(c, "--basis-min")?,
+            };
+            let cal = sample::Cal {
+                min_n: real(c, "--cal-min-n")?,
+                lo: real(c, "--cal-lo")?,
+                hi: real(c, "--cal-hi")?,
+            };
+            let t = whole::<i64>(c, "--now")?;
+            // a missing flag is a usage error before a missing progress file is a read error
+            let (e, s) = (rows_at(c, "--estimates")?, rows_at(c, "--scores")?);
+            let p = values_of(c, "--progress")?;
+            print_lines(&sample::estimates(t, &pace, &cal, &p, &e, &s).map_err(Fail::Read)?)?;
+        }
+        "new-scores" => {
+            flags_only(c, &["--progress", "--estimates", "--scores"])?;
+            // a missing flag is a usage error before a missing progress file is a read error
+            let (e, s) = (rows_at(c, "--estimates")?, rows_at(c, "--scores")?);
+            let p = values_of(c, "--progress")?;
+            print_lines(&sample::scores(&p, &e, &s).map_err(Fail::Read)?)?;
+        }
+        "window-stats" => {
+            flags_only(c, &["--since", "--cap", "--progress"])?;
+            let (since, cap) = (real(c, "--since")?, real(c, "--cap")?);
+            print_lines(
+                &sample::window(since, cap, &values_of(c, "--progress")?).map_err(Fail::Read)?,
+            )?;
+        }
+        "live" => {
+            flags_only(c, &["--progress", "--estimates", "--phases"])?;
+            let e = rows_at(c, "--estimates")?;
+            let p = values_of(c, "--progress")?;
+            print_lines(&sample::live(&p, &e, c.flag("--phases").is_some()).map_err(Fail::Read)?)?;
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// The textfile ops; false for an op that is not one.
+fn prom_op(c: &Call) -> Result<bool, Fail> {
+    match c.op.as_str() {
+        "bench-prom" => {
+            let f = [
+                "--window-h",
+                "--vitals",
+                "--pipeline",
+                "--kpis",
+                "--windows",
+                "--requested",
+                "--prio",
+            ];
+            flags_only(c, &f)?;
+            let (pipeline, kpis) = (first_at(c, "--pipeline")?, first_at(c, "--kpis")?);
+            let (windows, requested, prio) = (
+                values_of(c, "--windows")?,
+                values_of(c, "--requested")?,
+                values_of(c, "--prio")?,
+            );
+            let b = prom::Bench {
+                window_h: need(c, "--window-h")?,
+                vitals: need(c, "--vitals")?,
+                pipeline: &pipeline,
+                kpis: &kpis,
+                windows: &windows,
+                requested: &requested,
+                prio: &prio,
+            };
+            print(&prom::bench(&b).map_err(Fail::Read)?)?;
+        }
+        "projects-prom" => {
+            flags_only(c, &[])?;
+            let hub = stdin_value()?;
+            let json::Value::Arr(cards) = hub.at("cards") else {
+                return Err(Fail::Read("the hub projects hold no cards array".into()));
+            };
+            print(&prom::projects(cards))?;
+        }
+        "after-merge-prom" => {
+            flags_only(c, &["--since"])?;
+            let since = whole::<i64>(c, "--since")?;
+            print(&prom::after_merge(&stdin_values()?, since).map_err(Fail::Read)?)?;
+        }
+        "vitals" => {
+            flags_only(c, &["--spec"])?;
+            print(&(prom::vitals(need(c, "--spec")?).to_json() + "\n"))?;
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// review-merged's words: REPO FILE pairs, each repo's PR store read whole.
+fn stores(c: &Call) -> Result<Vec<(String, json::Value)>, Fail> {
+    if c.words.len() % 2 == 1 {
+        return Err(Fail::Usage(format!("{}: a REPO with no FILE", c.op)));
+    }
+    known_flags(c, &["--since", "--cfg", "--ci", "--dir"])?;
+    c.words
+        .chunks(2)
+        .map(|p| {
+            Ok((
+                p[0].clone(),
+                board::first(Path::new(&p[1])).map_err(Fail::Read)?,
+            ))
+        })
+        .collect()
+}
+
+fn review_row(c: &Call) -> Result<String, Fail> {
+    flags_only(
+        c,
+        &[
+            "--repo",
+            "--number",
+            "--session",
+            "--cfg",
+            "--pr",
+            "--runs",
+            "--paths",
+        ],
+    )?;
+    let (cfg, paths) = (json_flag(c, "--cfg")?, text_of(Some(need(c, "--paths")?))?);
+    let id = review::RowIn {
+        repo: need(c, "--repo")?,
+        number: json_flag(c, "--number")?,
+        session: need(c, "--session")?,
+        cfg: &cfg,
+        paths: &paths,
+    };
+    let pr = first_at(c, "--pr")?;
+    let runs = first_at(c, "--runs")?;
+    Ok(review::row(&pr, &runs, &id).map_err(Fail::Read)?.to_json() + "\n")
+}
+
+fn review_prs(c: &Call) -> Result<String, Fail> {
+    flags_only(
+        c,
+        &["--now", "--prs", "--items", "--branches", "--lim", "--off"],
+    )?;
+    let t = whole::<i64>(c, "--now")?;
+    let off = text_of(Some(need(c, "--off")?))?;
+    let r = review::PrsIn {
+        prs: values_of(c, "--prs")?,
+        items: values_of(c, "--items")?,
+        branches: values_of(c, "--branches")?,
+        lim: json_flag(c, "--lim")?,
+        off: off
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(str::to_owned)
+            .collect(),
+    };
+    Ok(review::prs(t, &r).map_err(Fail::Read)?.to_json() + "\n")
+}
+
+/// The review ops: lib/review.sh's jq, its gh, Forgejo and ledger reads left to it.
+fn review_op(c: &Call) -> Result<(), Fail> {
+    let text = match c.op.as_str() {
+        "review-merged" => {
+            let s = stores(c)?;
+            let (since, cfg) = (whole::<i64>(c, "--since")?, json_flag(c, "--cfg")?);
+            let (outs, ci) = (newest_outcomes(c)?, ci_rows(c)?);
+            review::merged(since, &cfg, &s, &outs, &ci).map_err(Fail::Read)?
+        }
+        "review-keep-newest" => {
+            flags_only(c, &["--ci"])?;
+            review::keep_newest(Path::new(need(c, "--ci")?)).map_err(Fail::Read)?;
+            String::new()
+        }
+        "review-row" => review_row(c)?,
+        "review-sections" => {
+            flags_only(c, &["--dir", "--ci", "--now", "--days"])?;
+            let (t, days) = (whole::<i64>(c, "--now")?, whole::<i64>(c, "--days")?);
+            let (outs, ci) = (newest_outcomes(c)?, ci_rows(c)?);
+            review::sections(&outs, &ci, t, days)
+                .map_err(Fail::Read)?
+                .to_json()
+                + "\n"
+        }
+        "review-sections-table" => {
+            flags_only(c, &["--top"])?;
+            let top = whole::<i64>(c, "--top")?;
+            review::sections_table(&stdin_value()?, top)
+        }
+        "review-pr-repos" => {
+            flags_only(c, &[])?;
+            let names = review::pr_repos(&stdin_values()?).map_err(Fail::Read)?;
+            names.iter().map(|n| format!("{n}\n")).collect()
+        }
+        "review-prs" => review_prs(c)?,
+        op => return Err(Fail::Usage(format!("no op {op}"))),
+    };
+    print(&text)
+}
+
 pub fn run(args: &[String]) -> i32 {
-    match Call::parse(args, &[])
+    match Call::parse(args, &["--phases"])
         .map_err(Fail::Usage)
         .and_then(|c| dispatch(&c))
     {
@@ -265,6 +655,31 @@ mod tests {
 
     fn run_args(a: &[&str]) -> i32 {
         run(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn a_routes_op_without_its_settings_or_words_is_a_usage_error() {
+        assert_eq!(run_args(&["watch-key"]), EX_USAGE, "needs a title");
+        assert_eq!(run_args(&["watch-key", "a", "--x", "1"]), EX_USAGE);
+        assert_eq!(
+            run_args(&["watch-row", "w"]),
+            EX_USAGE,
+            "needs the settings"
+        );
+        assert_eq!(
+            run_args(&["triage-owned-closed"]),
+            EX_USAGE,
+            "needs --pairs"
+        );
+        let mut all: Vec<&str> = vec!["watch-row"];
+        for f in ROUTE_FLAGS {
+            all.extend([f, "1"]);
+        }
+        assert_eq!(run_args(&all), EX_USAGE, "watch-row takes one word");
+        all.push("w");
+        assert_eq!(run_args(&all), 0, "a watch with no manifest has no row");
+        all.extend(["--agents", "/d"]);
+        assert_eq!(run_args(&all), EX_USAGE, "watch-row has no --agents");
     }
 
     #[test]
@@ -293,6 +708,81 @@ mod tests {
             "needs --now"
         );
         assert_eq!(run_args(&["board-vs"]), EX_USAGE);
+        assert_eq!(run_args(&["new-scores", "--progress", "/p"]), EX_USAGE);
+        assert_eq!(
+            run_args(&[
+                "window-stats",
+                "--since",
+                "x",
+                "--cap",
+                "1",
+                "--progress",
+                "/p"
+            ]),
+            EX_USAGE
+        );
+        assert_eq!(run_args(&["vitals"]), EX_USAGE);
+        assert_eq!(run_args(&["after-merge-prom", "--since", "1.5"]), EX_USAGE);
+    }
+
+    #[test]
+    fn a_missing_store_reads_empty_and_a_missing_input_exits_1() {
+        let none = ["--progress", "/dev/null", "--estimates", "/no/such"];
+        assert_eq!(run_args(&[&["live", "--phases"][..], &none].concat()), 0);
+        assert_eq!(
+            run_args(&[&["new-scores", "--scores", "/no/such"][..], &none].concat()),
+            0
+        );
+        let lost = ["--progress", "/no/such", "--estimates", "/dev/null"];
+        assert_eq!(run_args(&[&["live"][..], &lost].concat()), 1);
+        let f = [
+            "--window-h",
+            "24",
+            "--vitals",
+            "",
+            "--pipeline",
+            "/no/such",
+            "--kpis",
+            "/no/such",
+        ];
+        let rows = [
+            "--windows",
+            "/no/such",
+            "--requested",
+            "/no/such",
+            "--prio",
+            "/no/such",
+        ];
+        assert_eq!(run_args(&[&["bench-prom"][..], &f, &rows].concat()), 1);
+    }
+
+    #[test]
+    fn a_review_op_without_its_flags_is_a_usage_error() {
+        assert_eq!(run_args(&["review-nope"]), EX_USAGE);
+        assert_eq!(
+            run_args(&["review-merged", "--since", "1", "o/s"]),
+            EX_USAGE,
+            "a REPO with no FILE"
+        );
+        assert_eq!(run_args(&["review-merged", "--keep", "1"]), EX_USAGE);
+        assert_eq!(
+            run_args(&["review-merged", "--since", "x", "--cfg", "{}"]),
+            EX_USAGE
+        );
+        assert_eq!(run_args(&["review-row", "--repo", "o/s"]), EX_USAGE);
+        assert_eq!(
+            run_args(&["review-sections-table"]),
+            EX_USAGE,
+            "needs --top"
+        );
+        assert_eq!(
+            run_args(&["review-keep-newest", "x", "--ci", "/f"]),
+            EX_USAGE
+        );
+        assert_eq!(
+            run_args(&["review-prs", "--now", "1", "--lim", "{"]),
+            EX_USAGE
+        );
     }
 
     #[test]

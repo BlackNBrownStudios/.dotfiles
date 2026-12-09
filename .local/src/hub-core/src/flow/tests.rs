@@ -1440,3 +1440,11 @@ fn a_rail_count_is_its_stage_lists_total_and_done_the_shipped_count() {
     );
     assert_eq!(listed("backlog"), 2, "the human's row is no agent backlog");
 }
+
+#[test]
+fn the_rail_carries_human_in_loop_from_its_stages_and_is_quiet_while_off() {
+    let mut st = stages();
+    assert!(!build(None, None, &st).human_in_loop);
+    st.human_in_loop = true;
+    assert!(build(None, None, &st).human_in_loop);
+}

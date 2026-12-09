@@ -497,11 +497,13 @@ cmd_status() {
     if [ "$tip" = - ]; then out+=("$r: no lease yet")
     elif [ "$e" -le "$t" ]; then out+=("$r: free, $h's lease lapsed at $(hm "$e")")
     else out+=("$r: $h holds it until $(hm "$e")$([ "$h" != "$ME" ] || echo ' (this machine)')"); fi
+    # bounded: a number, flag or timestamp
     json+=("$(jq -nc --arg r "$r" --arg h "$h" --argjson e "$e" --argjson t "$t" \
       '{remote: $r, reached: true, holder: (if $h == "-" then null else $h end), expires: $e, live: ($e > $t)}')")
   done
   if [ "${1:-}" = --json ]; then
-    printf '%s\n' "${json[@]}" | jq -sc --arg me "$ME" --arg lease "$NAME" --argjson held "$(held && echo true || echo false)" --argjson cand "$([ -f "$NOLEASE" ] && echo false || echo true)" '{me: $me, lease: $lease, held: $held, candidate: $cand, remotes: .}'
+    # bounded: the held trainee routes, a handful
+    printf '%s\n' "${json[@]}" | jq -sc --arg me "$ME" --arg lease "$NAME" --argjson held "$(held && echo true || echo false)" --slurpfile cand <(printf '%s\n' "$([ -f "$NOLEASE" ] && echo false || echo true)") '{me: $me, lease: $lease, held: $held, candidate: $cand[0], remotes: .}'
   else
     if held; then echo "this machine ($ME) holds the $NAME lease"
     elif [ -f "$NOLEASE" ]; then echo "this machine ($ME) never holds the $NAME lease ($NOLEASE)"
@@ -520,6 +522,7 @@ cmd_check() {
   j=$(cmd_status --json) || { echo "unreadable: fleet-lease status failed"; exit 2; }
   jq -e '[.remotes[] | select(.reached)] | length > 0' <<<"$j" >/dev/null ||
     { echo "unreadable: no lease remote answered"; exit 2; }
+  # bounded: a number, flag or timestamp; a numeric setting
   faults=$(jq -r --argjson t "$(now)" --argjson m "$MARGIN_S" '
     ([.remotes[] | select(.reached)][0]) as $d
     | (if .held == ($d.holder == .me) then empty

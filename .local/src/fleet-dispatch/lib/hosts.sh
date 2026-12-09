@@ -462,27 +462,37 @@ remote_open() {
   return 1
 }
 
-# host_agent <item json> -> the harness a worker would run the item on, or nothing when the item
-# stays on this machine by design: a red (see below), a cloud-ok or trainee-batch tag, a needs:cluster item when
+# host_agent <item json> -> the harness a start of the item runs (route_unplaced), which a worker must run, or nothing
+# when the item stays on this machine by design: a red (see below), a cloud-ok or trainee-batch tag, a needs:cluster item when
 # this machine holds the cluster login or no machine is known to (fleet_tools_host; host_takers names
 # only the login's machine for one), a thread it resumes here, or
 # a stack on an open PR (stacked_on: only a worktree here builds on it, stack_base, so a --host start refuses it).
 # A heavy item and a plan item go too: a worker runs no Unity editor (tests run on the runner pool),
 # and it reads the plan file from its store peer clone, which carries ~/.agent/plans (ar-2891).
-# host_takers and unplaced both read it, so the gap report never drifts from placement.
+# host_takers and unplaced both read it, so the gap report never drifts from placement. A caller that asks it for one
+# item several times (pick_item, unplaced) sets HOST_AGENT_IT to the item and HOST_AGENT_IS to its answer, read once.
 host_agent() {
+  [ "${HOST_AGENT_IT-}" != "$1" ] || { [ -z "${HOST_AGENT_IS:-}" ] || echo "$HOST_AGENT_IS"; return 0; }
   local agent login=''
   if cluster_login_item "$1"; then login=$(fleet_tools_host) && [ -n "$login" ] || return 0; fi
   # A red stays here, unless it needs the cluster login another machine holds: its session found it cannot
   # fix the red here, and nowhere else may start it (cluster_login_why). Red ar-7312, needs:cluster after its
   # first run found no rbw on razer-laptop, sat 10h unstartable and held queue-age red (ar-4554).
   [ -n "$login" ] || ! is_red "$1" || return 0
-  agent=$(jq -r 'select((.stacked_on // "") == "" and ((" " + (.tags // "") + " ") | (contains(" cloud-ok ") or contains(" trainee-batch ")) | not)) | .agent // "claude"' <<<"$1")
-  [ -n "$agent" ] || return 0
+  jq -e '(.stacked_on // "") == "" and ((" " + (.tags // "") + " ") | (contains(" cloud-ok ") or contains(" trainee-batch ")) | not)' <<<"$1" >/dev/null || return 0
   # A trainee floor start runs on the harness the floor chose for it, so the worker must run that one.
-  [ "${TRAINEE_PASS:-0}" != 1 ] || [ -z "${TRAINEE_HARNESS:-}" ] || agent=$TRAINEE_HARNESS
+  if [ "${TRAINEE_PASS:-0}" = 1 ] && [ -n "${TRAINEE_HARNESS:-}" ]; then agent=$TRAINEE_HARNESS; else agent=$(route_unplaced "$1"); fi
   [ -z "$(resume_thread "$1" "$agent")" ] || return 0
   echo "$agent"
+}
+
+# route_unplaced <item json> -> the harness route picks with no host placed, from the item's cached verdict (lane_cached)
+# and the caller's account room (ACCT_RC, ACCT_ROWS), read now when it read none; the item's own agent when route picks none.
+route_unplaced() {
+  local PLACE_HOST='' ROUTE_HARNESS='' ROUTE_MODEL='' ROUTE_WHY=''
+  local ACCT_RC=${ACCT_RC-} ACCT_ROWS=${ACCT_ROWS-} ACCT_DIR=${ACCT_DIR-} ACCT_WHY=${ACCT_WHY-} ACCT_PAST_PACE=${ACCT_PAST_PACE-}
+  [ -n "$ACCT_RC" ] || { ACCT_RC=0; acct_room || ACCT_RC=$?; }
+  if route "$1" "$(lane_cached "$(jq -r .slug <<<"$1")")"; then echo "$ROUTE_HARNESS"; else jq -r '.agent // "claude"' <<<"$1"; fi
 }
 
 # host_lacks_clone <name> <dir> -- the worker's probe found no checkout at <dir> though the roster lists it
@@ -666,6 +676,7 @@ host_rows() {
   while IFS= read -r h; do
     [ -n "$h" ] || continue
     name=$(jq -r .name <<<"$h")
+    # bounded: one fail count per fleet host, a handful
     jq -c --arg p "${HOST_PROBE[$name]:-}" --arg f "$([ -z "${HOST_ROOM[$name]+x}" ] || host_free "$name")" --arg w "$(host_why "$name")" --arg s "$([ -z "${1:-}" ] || stuck_on "$name" <<<"$1")" \
       --arg hr "${HOST_HARN[$name]:-}" --arg hw "${HOST_HARN_WHY[$name]:-}" --arg k "${HOST_KIT[$name]:-}" --arg ms "${HOST_MISSING[$name]:-}" \
       --arg al "$(host_alerts "$name")" --argjson fl "$fails" \
@@ -828,9 +839,12 @@ unplaced_lacking() {
 # `agent-queue list --json`. After probe_hosts, which host_takers reads.
 unplaced() {
   local it agent dir why roster lacks
+  local HOST_AGENT_IT='' HOST_AGENT_IS='' ACCT_ROWS='' ACCT_DIR='' ACCT_WHY='' ACCT_PAST_PACE=0 ACCT_RC=0
   roster=$(fleet_peer_rows | jq -sc .)
+  acct_room || ACCT_RC=$?   # once for every item's route (host_agent), as a pick reads it
   while IFS= read -r it; do
-    agent=$(host_agent "$it"); [ -n "$agent" ] || continue
+    HOST_AGENT_IT='' HOST_AGENT_IS=$(host_agent "$it"); HOST_AGENT_IT=$it
+    agent=$HOST_AGENT_IS; [ -n "$agent" ] || continue
     [ -z "$(host_takers "$it")" ] || continue
     dir=$(project_repo_path "$(jq -r .project <<<"$it")"); [ -n "$dir" ] || continue
     if ! jq -e --arg d "$dir" 'any(.[]; .repos | index($d))' <<<"$roster" >/dev/null; then

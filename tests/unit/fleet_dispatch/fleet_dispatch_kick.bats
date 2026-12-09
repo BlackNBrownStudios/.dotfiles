@@ -448,15 +448,17 @@ wake_left_unread() {
   refute_output --partial 'rounds used up'
   assert_equal "$(running_n)" 2
   assert_equal "$(queued_n)" 3
-  # Negative control: a pass waiting on the lock ends the rounds, so the kick runs no round 2 and says so.
+  # Negative control: a pass waiting on the lock ends the rounds, so the kick runs no round 2 and says so; it
+  # picks nothing either, leaving the queue to that pass (kick_yields, ar-8430).
   # The kick is the waiting pid here, exec'd under the mark, so the mark names a live fleet-dispatch.
   rm -f "$SANDBOX/hold.done"
   DISPATCH_PER_PASS=1 run bash -c 'echo $$ > "$1/.pass-wait"; exec "$2" kick' _ "$FLEET_DISPATCH_DIR" "$REPO_ROOT/.local/bin/fleet-dispatch"
   assert_success
-  assert_output --partial 'a pass waits on the lock: the pass or the next kick reads it'
-  wake_left_unread   # so the unit's stop starts the next kick for it (ar-7894)
+  assert_output --partial 'kick: a pass waits on the lock, it starts the queue'
+  refute_output --partial 'a wake landed during the round'   # one outcome line a round (ar-6548)
+  wake_left_unread   # so the unit's stop starts the next kick, which starts beside the pass (ar-7894, ar-8430)
   refute_output --partial 'round 2: '
-  assert_equal "$(running_n)" 3
+  assert_equal "$(running_n)" 2
   rm -f "$FLEET_DISPATCH_DIR/.pass-wait"
   # A wake that moves every round runs out the rounds, and the last line says the next kick reads it.
   stub agent-hold "case \"\$*\" in 'check dispatch'*) echo \"\$(date +%s%N) item-moved again\" > '$FLEET_DISPATCH_DIR/.wake';; esac; exit 0"
@@ -464,6 +466,32 @@ wake_left_unread() {
   assert_success
   assert_output --partial 'kick: rounds used up, a wake landed during its last round (KICK_ROUNDS=2)'
   wake_left_unread   # so the unit's stop starts the next kick for it (ar-7894)
+  assert_equal "$(running_n)" 4
+  assert_equal "$(queued_n)" 1
+}
+
+# ar-8430: a kick's start_items runs rounds until its room is used (798 s on 2026-12-08), and the timed pass that
+# waited KICK_WAIT_S on its lock gave up and NOOPed "another pass is running". A kick stops picking once a pass
+# waits, so the pass waits one round's launches at most.
+@test "a kick stops picking when a pass starts waiting on its lock, after the round it launched (ar-8430)" {
+  five_items
+  # The first launch marks a pass waiting on the kick, as pass_wait does: the kick's own pid, written before it
+  # exec'd, so the mark names a live fleet-dispatch that started before it.
+  wt_counted "[ "\$k" != 1 ] || cp '$SANDBOX/kick.pid' '$FLEET_DISPATCH_DIR/.pass-wait'; echo "game-agent-\$k""
+  run bash -c 'echo $$ > "$1"; exec "$2" kick' _ "$SANDBOX/kick.pid" "$REPO_ROOT/.local/bin/fleet-dispatch"
+  assert_success
+  # The first round launches the three it picked (DISPATCH_LAUNCH_FAIL_RUN caps a round before any start worked).
+  assert_equal "$(grep -c 'started queue item' <<<"$output")" 3
+  assert_output --partial 'kick: a pass waits on the lock, the kick stops after 3 started and the pass starts the rest'
+  wake_left_unread   # so the unit's stop starts the next kick for the two left (ar-7894)
+  assert_equal "$(running_n)" 3
+  assert_equal "$(queued_n)" 2
+  # Negative control: with no pass waiting the same kick starts the other two.
+  rm -f "$FLEET_DISPATCH_DIR/.pass-wait" "$SANDBOX/kick.pid"
+  wt_counted 'echo "game-agent-$k"'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  assert_success
+  refute_output --partial 'a pass waits on the lock'
   assert_equal "$(running_n)" 5
   assert_equal "$(queued_n)" 0
 }

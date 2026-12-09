@@ -27,6 +27,7 @@ owners_kpi() { timeout 60 $BENCH_OWNERS_CMD count --json 2>/dev/null | jq -ce 'o
 ask_kpi() {
   local asks
   asks=$($BENCH_ASKS_ALL_CMD 2>/dev/null) || { echo '{}'; return 0; }
+  # bounded: a number, flag or timestamp
   jq -nc --argjson t "$1" --rawfile a <(printf '%s' "$asks") "$JQ_LIB"'
     [$a | split("\n")[] | select(length > 0) | split("\t")
      | {status: .[3], by: (.[17] // ""), c: (.[11] // ""), a: (.[8] // ""), x: (.[13] // ""),
@@ -52,6 +53,7 @@ startup_rows() {
 # process start to the turn-1 context over the starts in the window, all sessions (a headless start
 # is as slow as a human one)
 startup_kpi() {
+  # bounded: a number, flag or timestamp
   jq -nc --argjson t "$1" --slurpfile r <(startup_rows) "$JQ_LIB$STARTUP_JQ"'
     def w($d): [$r | starts[] | select(.epoch > $t - $d * 86400 and .epoch <= $t) | .ready_ms] | median;
     {startup_ready_ms_p50: {"7d": w(7), "28d": w(28)}}'
@@ -63,6 +65,7 @@ startup_kpi() {
 # run makes no call (lib/sandbox.sh records it elsewhere). A raw-harness call has no shell to confine.
 sandbox_kpi() {
   [ -s "$BENCH_CALLS" ] || { echo '{}'; return 0; }
+  # bounded: a number, flag or timestamp
   jq -nc --argjson t "$1" "$JQ_LIB"'
     [inputs | objects | select((.agent // "") != "" and (.harness == "claude" or .harness == "codex") and (.at | type) == "string")
      | {agent, sb: ((.sandbox // "") != ""), e: (.at | epoch)} | select(.e)] as $c
@@ -84,9 +87,9 @@ pool_kpi() {
   q="(sum(cc:pool_busy{pool=~\"$re\"}) / sum(cc:pool_slots{pool=~\"$re\"}))"
   w7=$(vm_map - "avg_over_time(${q}[7d:10m])" "$1") && [ -n "$w7" ] || w7='{}'
   w28=$(vm_map - "avg_over_time(${q}[28d:10m])" "$1") && [ -n "$w28" ] || w28='{}'
-  jq -nc --argjson a "$w7" --argjson b "$w28" '
+  jq -nc --slurpfile a <(printf '%s\n' "$w7") --slurpfile b <(printf '%s\n' "$w28") '
     def v: .["-"] | if type == "number" and (isnan | not) and (isinfinite | not) then (. * 1000 | round) / 1000 else null end;
-    {pool_busy_share: {"7d": ($a | v), "28d": ($b | v)}}' 2>/dev/null || echo '{}'
+    {pool_busy_share: {"7d": ($a[0] | v), "28d": ($b[0] | v)}}' 2>/dev/null || echo '{}'
 }
 
 # close_start_kpi <now> -> {close_to_start_p90_s: {"7d", "28d", n}}: p90 seconds from a close that left a start
@@ -152,6 +155,7 @@ kpi_tokens() {
 parity_kpi() {
   local min=10 rt; rt=$(run_type_jq) || { echo '{}'; return 0; }
   [ -r "$KPI_THRESHOLDS" ] && min=$(kpi_lines | sed -n 's/^parity_min_n=\([0-9][0-9]*\)$/\1/p' | tail -1)
+  # bounded: a number or flag with a null or zero default
   models_json "$1" "" 2>/dev/null | jq -c --argjson min "${min:-10}" "$rt"'
     def share($r): [$r[] | .done] | add as $d | if ($d // 0) == 0 then null else 1 - (([$r[] | .landed] | add) / $d) end;
     (.models | map(select(.run_type == run_type_default))) as $c | share($c) as $cr
@@ -174,19 +178,20 @@ kpi_json() {
   local lim='{}' cm=${3:-}
   [ -r "$KPI_THRESHOLDS" ] && lim=$(kpi_lines | kv_json)
   [ -n "$cm" ] || cm=$(kpi_live "$1")
+  # bounded: a number, flag or timestamp; one threshold per KPI
   jq -n --argjson t "$1" --slurpfile o <(outcomes_newest) --slurpfile c <(ci_claimed) --slurpfile k "$(kpi_canary)" --slurpfile tk <(kpi_tokens) \
-     --argjson pit "$(kv_json <<<"$2")" --argjson lim "$lim" --arg nowkeys "$KPI_NOW" \
-     --slurpfile cmf <(printf '%s\n' "$cm") --arg commskeys "$KPI_COMMS $KPI_JUDGE $KPI_ASKS $KPI_STARTUP $KPI_SANDBOX $KPI_POOL $KPI_CLOSE $KPI_CHURN" --arg ownerkeys "$KPI_OWNERS" "$KPI_DEFS"'
-    $cmf[0] as $cm | win($t; 7) as $w7 | win($t; 28) as $w28
+     --slurpfile pit <(printf '%s\n' "$(kv_json <<<"$2")") --argjson lim "$lim" --arg nowkeys "$KPI_NOW" \
+     --slurpfile cm <(printf '%s\n' "$cm") --arg commskeys "$KPI_COMMS $KPI_JUDGE $KPI_ASKS $KPI_STARTUP $KPI_SANDBOX $KPI_POOL $KPI_CLOSE $KPI_CHURN" --arg ownerkeys "$KPI_OWNERS" "$KPI_DEFS"'
+    win($t; 7) as $w7 | win($t; 28) as $w28
     | [($w7 | keys_unsorted[] | {key: ., value: {"7d": $w7[.], "28d": $w28[.], now: false}}),
-       ((($commskeys | split(" ")) + ([$cm, $lim | keys[] | select(startswith("runner_score_")) | sub("_(min|max)$"; "")] | unique)
-         + ($cm | keys | map(select(startswith("parity_bad_gap_")))))[]
-        | {key: ., value: ({"7d": ((($cm[.] // {})["7d"] | numbers) // null),
-                           "28d": ((($cm[.] // {})["28d"] | numbers) // null), now: false}
-                          + (($cm[.] // {}) | {n, bad_rate, claude_rate} | with_entries(select(.value != null))))}),
-       ($ownerkeys | split(" ")[] | {key: ., value: {"7d": (($cm[.] | numbers) // null), "28d": null, now: true}}),
-       ($nowkeys | split(" ")[] | {key: ., value: ({"7d": (($pit[.] | numbers) // null), "28d": null, now: true}
-          + ((($pit[. + "_short_days"] | numbers) // null) as $d | if $d != null then {short_days: $d} else {} end))})]
+       ((($commskeys | split(" ")) + ([$cm[0], $lim | keys[] | select(startswith("runner_score_")) | sub("_(min|max)$"; "")] | unique)
+         + ($cm[0] | keys | map(select(startswith("parity_bad_gap_")))))[]
+        | {key: ., value: ({"7d": ((($cm[0][.] // {})["7d"] | numbers) // null),
+                           "28d": ((($cm[0][.] // {})["28d"] | numbers) // null), now: false}
+                          + (($cm[0][.] // {}) | {n, bad_rate, claude_rate} | with_entries(select(.value != null))))}),
+       ($ownerkeys | split(" ")[] | {key: ., value: {"7d": (($cm[0][.] | numbers) // null), "28d": null, now: true}}),
+       ($nowkeys | split(" ")[] | {key: ., value: ({"7d": (($pit[0][.] | numbers) // null), "28d": null, now: true}
+          + ((($pit[0][. + "_short_days"] | numbers) // null) as $d | if $d != null then {short_days: $d} else {} end))})]
     | map(.key as $k | (if ($k | startswith("parity_bad_gap_")) then "parity_bad_gap" else $k end) as $lk | .value |= (
         (($lim[$lk + "_max"] | numbers) // null) as $max | (($lim[$lk + "_min"] | numbers) // null) as $min
         | . + {threshold: ($max // $min),
@@ -202,13 +207,15 @@ kpi_json() {
 # day's end}. The outcome rows are the history, so a trend needs no store of its own.
 kpi_trend() {
   local ch; ch=$(churn_rows) || ch=null
-  jq -nc --argjson t "$1" --argjson n "$2" --argjson ch "$ch" --slurpfile o <(outcomes_newest) --slurpfile c <(ci_claimed) --slurpfile k "$(kpi_canary)" --slurpfile tk <(kpi_tokens) "$KPI_DEFS$CHURN_JQ"'
+  # bounded: a number, flag or timestamp
+  jq -nc --argjson t "$1" --argjson n "$2" --slurpfile ch <(printf '%s\n' "$ch") --slurpfile o <(outcomes_newest) --slurpfile c <(ci_claimed) --slurpfile k "$(kpi_canary)" --slurpfile tk <(kpi_tokens) "$KPI_DEFS$CHURN_JQ"'
     range($n - 1; -1; -1) as $i | ($t - $i * 86400) as $at
-    | {date: ($at | strflocaltime("%Y-%m-%d"))} + win($at; 7) + churn_kpis($ch; $at; 7)'
+    | {date: ($at | strflocaltime("%Y-%m-%d"))} + win($at; 7) + churn_kpis($ch[0]; $at; 7)'
 }
 
 # kpi_table <kpi json> -> the markdown table kpi prints and the scorecard carries
 kpi_table() {
+  # bounded: a numeric setting
   jq -r --argjson days "$BENCH_QUEUE_DAYS" '"| KPI | 7d | 28d | threshold | status |", "|---|---|---|---|---|",
     (to_entries[] | .value as $v
      | "| \(.key)\(if $v.now then " (now)" else "" end) | \($v["7d"] // "-")\(if $v.short_days != null and $v["7d"] != null then " (\($v.short_days)d of \($days))" else "" end) | \($v["28d"] // "-") | \(if $v.bound then "\($v.bound) \($v.threshold)" else "-" end) | \($v.status) |")' <<<"$1"
@@ -217,7 +224,10 @@ kpi_table() {
 # vitals_json <kpi json> -> the BENCH_VITALS rows in their order, each with the question it answers. A key
 # kpi_json does not carry stays as a row with no value: a dropped row reads as a healthy one.
 vitals_json() {
-  jq -c --arg v "$BENCH_VITALS" "$VITALS_JQ"'. as $k | [vitals($v)[] | {"7d": null, "28d": null, threshold: null, bound: null, status: "-", now: false} + ($k[.kpi] // {}) + .]' <<<"$1"
+  local vit
+  vit=$(bench_store vitals --spec "$BENCH_VITALS") || return 1
+  # bounded: one {question, kpi} per BENCH_VITALS word, a handful of conf names
+  jq -c --argjson vit "$vit" '. as $k | [$vit[] | {"7d": null, "28d": null, threshold: null, bound: null, status: "-", now: false} + ($k[.kpi] // {}) + .]' <<<"$1"
 }
 
 # vitals_table <kpi json> -> the front page: the scorecard's first table and `kpi --vitals`
@@ -239,6 +249,7 @@ queue_stats() {
 
 # queue_line < stats: the window in one line (the briefing prints it as is)
 queue_line() {
+  # bounded: a numeric setting
   jq -r --argjson days "$BENCH_QUEUE_DAYS" '
     def m($v): if $v == null then "-" elif $v >= 120 then "\($v / 60 | floor)h" else "\($v)m" end;
     ([.done[]] | add // 0) as $n
@@ -274,11 +285,12 @@ cmd_requests() {
   fi
   items=$(bench_read $BENCH_ITEMS_CMD) || { say "the agent queue is unreadable"; return 1; }
   # Done items go back to the oldest live chain as well as to T: an earlier phase holds its report.
-  first=$(jq -rs --argjson s "$since" '[$s] + [.[] | select(.priority == "urgent" and .after != null) | .queued | fromdateiso8601] | min' <<<"$items")
+  first=$(jq -rs --slurpfile s <(printf '%s\n' "$since") '[$s[0]] + [.[] | select(.priority == "urgent" and .after != null) | .queued | fromdateiso8601] | min' <<<"$items")
   done_items=$(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$first" +%F)") || { say "the agent queue's done items are unreadable"; return 1; }
   [ -r "$STATE_FILE" ] && sessions=$(jq -c '.sessions // []' "$STATE_FILE")
   etas=$(live_now | jq -cs "$JQ_LIB"'map(select(.eta != null or .finished)
     | {key: .target, value: (if .finished then "finished" else eta_cell end)}) | from_entries')
+  # bounded: a number, flag or timestamp
   out=$(printf '%s\n%s\n' "$items" "$done_items" | jq -cs --argjson since "$since" \
     --slurpfile sessions <(printf '%s\n' "$sessions") --slurpfile etas <(printf '%s\n' "$etas") "$REQUESTS_JQ") || return 1
   if [ "$json" = 1 ]; then printf '%s\n' "$out"; else jq -r "$JQ_LIB$REQUESTS_TEXT_JQ" <<<"$out"; fi
@@ -354,6 +366,7 @@ lane_runs() {
 
 models_json() {
   local since qday eday by="${2:-}" rt; since=$(( $1 - BENCH_QUEUE_DAYS * 86400 )) eday=$(date -d "@$(( $1 - BENCH_ESCAPE_DAYS * 86400 ))" +%F); qday=$(date -d "@$since" +%F); rt=$(run_type_jq) || return 1
+  # bounded: a numeric setting; a number, flag or timestamp; an epoch second or a count
   jq -cn --arg by "$by" --argjson days "$BENCH_QUEUE_DAYS" --argjson since "$since" --argjson edays "$BENCH_ESCAPE_DAYS" --argjson qday "$(date -d "$qday" +%s)" --argjson eday "$(date -d "$eday" +%s)" \
      --slurpfile items <(bench_read $BENCH_DONE_ITEMS_CMD --since "$([[ $qday < $eday ]] && echo "$qday" || echo "$eday")" 2>/dev/null) \
      --slurpfile outcomes <(outcomes_latest) \
@@ -474,14 +487,41 @@ models_section() {
     | "| '"$lead"'\(.model) | \(.run_type) | \(.done) | \(.canary) | \(.returned) | \(.landed) | \(.no_pr) | \(.unrated) | \(ci_cell(.landed_rate; .landed_ci; .landed_n)) | \(.failed) | '"$redo_c"'\(ci_cell(.first_attempt_rate; .first_attempt_ci; .first_attempt_n)) | \(ci_cell(.escaped_rate; .escaped_ci; .escaped_n)) | \(if .cost_usd == null then "-" else "$\(.cost_usd)" end) | \(if .cost_per_pr == null then "-" else "$\(.cost_per_pr)" end) | \(.source) | \(if .ci_red_per_pr == null then "-" else "\(.ci_red_per_pr) (n \(.ci_prs))" end) | \(ci_cell(.first_pass_share; .first_pass_ci; .first_pass_n)) | \(.points | d) | \(.points_per_pr | d) |"' <<<"$j"
 }
 
+# nearest_promotion_line: the one pair and class of `model-lane score --dry` (BENCH_PROMOTE_CMD) that fails the
+# fewest bars, with each bar as that command words it (one `; ` clause is one failed bar); ties go to the class
+# then the pair. The bars live in model-lane, so this reads its trainee lines (`trainee <class> <pair>: stays:
+# <bar>; <bar>` or `: would promote`) and keeps no figure of its own. A pair with no classed work, a promoted
+# class and a retire have no such line. A harness refusal (`stays: <why>`, every one names harnesses.json) is
+# no bar and no distance: it ranks after every pair failing bars. Lines that name a verdict and match none of
+# this read `?`, never "no pair".
+nearest_promotion_line() {
+  local out
+  out=$($BENCH_PROMOTE_CMD 2>/dev/null) || { echo "- Nearest to promotion: ? (model-lane score --dry unreadable)"; return 0; }
+  jq -Rrs '[split("\n")[] | select(startswith("trainee "))] as $lines
+    | [$lines[] | capture("^trainee (?<cls>[a-z]+/[^ ]+) (?<pair>[^ ]+): (?<v>.*)$")?
+      | select(.v | test("^(stays|would promote)"))
+      | . + {why: (.v | sub("^stays( sent back)?: "; "")), clear: (.v | startswith("would promote"))}
+      | . + {refused: ((.clear | not) and (.why | contains("harnesses.json")))}
+      | . + {holds: (if .clear then 0 else (.why | split("; ") | length) end)}] as $rows
+    | ($lines | map(select(test(": (stays|would promote)") and (test(": stays: no classed trainee work yet$") | not))) | length) as $verdicts
+    | ($rows | sort_by([.refused, .holds, .cls, .pair]) | .[0]) as $n
+    | if $n != null then
+        (if $n.clear then "- Nearest to promotion: \($n.pair) \($n.cls) clears every bar, so the next `model-lane score` promotes it"
+         elif $n.refused then "- Nearest to promotion: none; every pair with classed work is refused (\($n.pair): \($n.why))"
+         else "- Nearest to promotion: \($n.pair) \($n.cls), held by: \($n.why)" end)
+      elif $verdicts > 0 then "- Nearest to promotion: ? (model-lane score --dry trainee lines unreadable)"
+      else "- Nearest to promotion: no trainee pair waits on a promotion bar" end' <<<"$out"
+}
+
 # trainee_section <now>: the trainee ladder in the scorecard. Per pair (lane trainee in model-lane's log,
 # the models table's own join): runs, approved (the batch review's ok), rejected (redo), landed (done ok
-# with a PR, outcome landed). Then the pool and the floor as fleet-dispatch reads them (BENCH_TRAINEE_CMD).
+# with a PR, outcome landed). Then the pool and the floor as fleet-dispatch reads them (BENCH_TRAINEE_CMD),
+# and the pair class nearest to promotion with the bars it still fails (nearest_promotion_line).
 trainee_section() {
   local j p
   echo "## Trainee"
   echo
-  echo "Free-model pairs on easy rows, over the last ${BENCH_QUEUE_DAYS} days: runs logged under lane trainee (a promoted pair's direct runs log there too, with no review), approved and rejected by the batch review or the run's own outcome, landed is done ok with a PR, split by what the review changed first (the item's \`review_fix\`: none, small; a landing the review did not record counts in neither, and a rejected diff is the Rejected column). Pool is the open agent-board rows a trainee takes, with the commonest refusal; floor is whether dispatch starts trainee runs at the time this scorecard ran, and why not (\`fleet-dispatch trainee-pool\`). Promotion bars: \`model-lane score --dry\`."
+  echo "Free-model pairs on easy rows, over the last ${BENCH_QUEUE_DAYS} days: runs logged under lane trainee (a promoted pair's direct runs log there too, with no review), approved and rejected by the batch review or the run's own outcome, landed is done ok with a PR, split by what the review changed first (the item's \`review_fix\`: none, small; a landing the review did not record counts in neither, and a rejected diff is the Rejected column). Pool is the open agent-board rows a trainee takes, with the commonest refusal; floor is whether dispatch starts trainee runs at the time this scorecard ran, and why not (\`fleet-dispatch trainee-pool\`). Nearest to promotion is the pair and class that fails the fewest bars of \`model-lane score --dry\`, with each bar it fails."
   echo
   if p=$($BENCH_TRAINEE_CMD 2>/dev/null) && jq -e '.floor' <<<"$p" >/dev/null 2>&1; then
     jq -r '"- Pool: \(.eligible) of \(.rows) open agent-board rows" + (if (.refused | length) > 0 then ", most turned away: \(.refused[0].why) (\(.refused[0].count))" else "" end)
@@ -489,6 +529,7 @@ trainee_section() {
   else
     echo "- Pool and floor: ? (fleet-dispatch trainee-pool unreadable)"
   fi
+  nearest_promotion_line
   j=$(models_json "$1" lane) || { echo "- Pairs: ? (queue, outcomes or run-type profiles unreadable)"; return 0; }
   echo
   if ! jq -e '.models | map(select(.lane == "trainee")) | length > 0' <<<"$j" >/dev/null; then
@@ -535,7 +576,8 @@ skills_json() {
   reds=$(reds_json "$1") || read=false   # reds_json said why; the reds columns read ?, the rest stands
   names=$(find -L "$BENCH_SKILLS_DIR" -mindepth 2 -maxdepth 2 -name SKILL.md 2>/dev/null \
     | awk -F/ '{print $(NF-1)}' | jq -Rsc 'split("\n") | map(select(. != ""))')
-  jq -cn --argjson days "$BENCH_QUEUE_DAYS" --argjson names "$names" --argjson read "$read" \
+  # bounded: a numeric setting; a number, flag or timestamp
+  jq -cn --argjson days "$BENCH_QUEUE_DAYS" --slurpfile names <(printf '%s\n' "$names") --argjson read "$read" \
      --slurpfile items <(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$since" +%F)" 2>/dev/null) \
      --slurpfile o <(outcomes_by_session '{uses, prs}') \
      --slurpfile reds <(printf '%s\n' "$reds" | jq -cs 'map(select(.slug and (.cleanup | not)) | {key: .slug, value: .outcome}) | from_entries') \
@@ -544,7 +586,7 @@ skills_json() {
     ($o[0] // {}) as $o | ($reds[0] // {}) as $r | ($ci | INDEX(itemkey)) as $cix
     | ($items | map(prkeys as $pk | (sids | map($o[.] // empty)) as $rows
         | {outcome, landed: landed, pk: $pk,
-           skills: ([$rows[] | (.uses.skills // {} | keys[] | bare), (.uses.slash // {} | keys[] | bare | select(IN($names[])))] | unique),
+           skills: ([$rows[] | (.uses.skills // {} | keys[] | bare), (.uses.slash // {} | keys[] | bare | select(IN($names[0][])))] | unique),
            reverted: any($rows[] | .prs // [] | .[]; .reverted == true and (itemkey | IN($pk[]))),
            tried: ((.fix_tries // "") != ""), red: $r[.slug]})) as $done
     | def score($name; $it):
@@ -622,6 +664,7 @@ landed_json() {
     || { say "landed: the queue's done items cannot be read ($BENCH_DONE_ITEMS_CMD)"; return 1; }
   # reds_queue_lines reads the done items by the day they finished, the same days as above
   reds=$(reds_json "$t") || read=false   # reds_json said why; the reds columns read null, the rest stands
+  # bounded: a numeric setting; a number, flag or timestamp
   jq -cn --arg p "$p" --argjson days "$LANDED_DAYS" --argjson read "$read" --argjson since "$since" --argjson t "$t" \
      --slurpfile items <(printf '%s\n' "$items") \
      --slurpfile ev <(landed_events) \
@@ -737,7 +780,8 @@ source_attr() {
   [ "$rows" = null ] || holds=$($BENCH_HOLDS_CMD 2>/dev/null | jq -ce 'objects' 2>/dev/null) || holds=null
   usd=$(vm_map user_email "sum by (user_email) (increase(claude_code_cost_usage_USD_total[${days}d]))" "$t" 2>/dev/null) || usd=null
   hs=$(jq -ce '.harnesses // {} | map_values(.source)' "$BENCH_HARNESSES" 2>/dev/null) || hs='{}'
-  jq -cn --argjson rows "${rows:-null}" --argjson pts "${pts:-null}" --argjson first "${first:-null}" --argjson usd "${usd:-null}" --argjson hs "$hs" --argjson holds "${holds:-null}" \
+  # bounded: a number or flag with a null or zero default; one cost per account; a number, flag or timestamp; a numeric setting
+  jq -cn --argjson rows "${rows:-null}" --argjson pts "${pts:-null}" --argjson first "${first:-null}" --argjson usd "${usd:-null}" --slurpfile hs <(printf '%s\n' "$hs") --argjson holds "${holds:-null}" \
      --argjson since "$since" --argjson t "$t" --argjson days "$days" --argjson step "$BENCH_POINTS_STEP_MIN" \
      --slurpfile o <(outcomes_newest "" '{session_id, updated_epoch, harness, account, tokens_total, cost_usd}') \
      --slurpfile items <(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$since" +%F)" 2>/dev/null) "$JQ_LIB"'
@@ -745,7 +789,7 @@ source_attr() {
     ($rows // []) as $R
     | ([$R[] | select(.kind == "claude") | {key: dirkey, value: .name}, {key: .name, value: .name}] | from_entries) as $acct
     | def acct: (. // "") as $a | $acct[if $a == "default" then "claude" else ($a | sub("/+$"; "") | split("/") | last) // "" | ltrimstr(".") end];
-      def on: (.harness // "claude") as $h | if $h == "claude" then .account | acct else $hs[$h] // (.account | acct) end;
+      def on: (.harness // "claude") as $h | if $h == "claude" then .account | acct else $hs[0][$h] // (.account | acct) end;
       ($o | INDEX(.session_id)) as $os
     | ($o | map(select((.updated_epoch // 0) > $since and .updated_epoch <= $t)
               | {sid: .session_id, src: on, w: (.tokens_total // 0), usd: .cost_usd} | select(.src))) as $ws
@@ -755,7 +799,7 @@ source_attr() {
         points: (if $pts[.src] == null or ($wsum[.src] // 0) == 0 then null else $pts[.src] * .w / $wsum[.src] end)}}) | from_entries) as $sess
     | def item_src: (.agent // "claude") as $h | (.account // "") as $a
         | sids as $ids
-        | if $h != "claude" then $hs[$h] // (.account | acct)
+        | if $h != "claude" then $hs[0][$h] // (.account | acct)
           else (.account | acct) // ([$ids[] | $os[.] // empty | on // empty] | first) end
         | {src: ., why: (if . != null then null elif $a != "" then "unknown_account" elif $ids == [] then "no_session"
                          elif any($ids[]; $os[.] != null) then "no_account" else "no_outcome" end)};
@@ -848,6 +892,7 @@ sizes_json() {
   rows=$(for p in $projects; do
       $BENCH_ROADMAP_CMD "$p" --json 2>/dev/null | jq -c --arg p "$p" 'arrays | .[].rows[]? | {key: "\($p):\(.id)", value: ({size, weight, kind} + if has("pts") then {pts} else {} end)}'
     done | jq -cs 'from_entries')
+  # bounded: a numeric setting; a number, flag or timestamp
   jq -cn --argjson days "$BENCH_SIZES_DAYS" --argjson bdays "$BENCH_BANDS_DAYS" --argjson min "$BENCH_SIZES_MIN" \
      --argjson since "$since" --argjson bsince "$bands_since" \
      --slurpfile items <(printf '%s\n' "$items") --slurpfile rows <(printf '%s\n' "$rows") "$JQ_LIB"'
@@ -1027,6 +1072,7 @@ cmd_inflow() {
   bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce 'select(.rows | arrays)' > "$BENCH_READ_CACHE/inflow.board" && [ -s "$BENCH_READ_CACHE/inflow.board" ] \
     || { say "inflow: the board feed cannot be read"; return 1; }
   inflow_events "$project" > "$BENCH_READ_CACHE/inflow.events" || { say "inflow: the chain event log cannot be read ($BENCH_INGEST)"; return 1; }
+  # bounded: a number, flag or timestamp
   jq -rn --arg p "$project" --argjson days "$days" --argjson t "$(now)" --arg json "$json" \
     --slurpfile e "$BENCH_READ_CACHE/inflow.events" --slurpfile f "$BENCH_READ_CACHE/inflow.board" "$JQ_LIB"'
     def day: .[0:10];
@@ -1095,8 +1141,9 @@ churn_rows() {
 churn_kpi() {
   local ch
   ch=$(churn_rows) || { echo '{}'; return 0; }
-  jq -nc --argjson t "$1" --argjson ch "$ch" "$JQ_LIB$CHURN_JQ"'
-    churn_kpis($ch; $t; 7) as $a | churn_kpis($ch; $t; 28) as $b | $a | with_entries(.value = {"7d": .value, "28d": $b[.key]})'
+  # bounded: a number, flag or timestamp
+  jq -nc --argjson t "$1" --slurpfile ch <(printf '%s\n' "$ch") "$JQ_LIB$CHURN_JQ"'
+    churn_kpis($ch[0]; $t; 7) as $a | churn_kpis($ch[0]; $t; 28) as $b | $a | with_entries(.value = {"7d": .value, "28d": $b[.key]})'
 }
 
 # churn [--days N] [--json|--check] -- agent-runtime's churn a local day, oldest first: N complete days and today so far.
@@ -1115,15 +1162,18 @@ cmd_churn() {
   case "$days" in ""|*[!0-9]*|0) say "churn: --days is a whole number of days"; return 2 ;; esac
   [ "$check" = 0 ] || [ "$days" -ge "$CHURN_RUN_DAYS" ] || days=$CHURN_RUN_DAYS
   ch=$(churn_rows) || { say "churn: the chain event log cannot be read ($BENCH_INGEST)"; [ "$check" = 0 ] && return 1; return 2; }
-  rows=$(jq -nc --argjson t "$(now)" --argjson n "$days" --argjson ch "$ch" '
+  # bounded: a number, flag or timestamp
+  rows=$(jq -nc --argjson t "$(now)" --argjson n "$days" --slurpfile ch <(printf '%s\n' "$ch") '
     ($t | strflocaltime("%Y-%m-%d")) as $today
     | [range($n; -1; -1) | ($t | strflocaltime("%Y-%m-%d") + "T12:00:00Z" | fromdateiso8601) - . * 86400 | strftime("%Y-%m-%d")]
-    | map(. as $d | ($ch.days[$d] // {}) as $r
-        | {date: $d, complete: ($d != $today), merges: (if $ch.merges_known then ($r.merges // 0) else null end),
+    | map(. as $d | ($ch[0].days[$d] // {}) as $r
+        | {date: $d, complete: ($d != $today), merges: (if $ch[0].merges_known then ($r.merges // 0) else null end),
            filed: ($r.filed // 0), closed: ($r.closed // 0), dropped: ($r.dropped // 0), reopened: ($r.reopened // 0), followups: ($r.followups // 0)})') || return 1
   if [ "$check" = 1 ]; then
     # nothing when it holds, the days that tripped it when it does; fewer complete days than CHURN_RUN_DAYS is no trip
+    # bounded: a numeric setting
     jq -e --argjson k "$CHURN_RUN_DAYS" '[.[] | select(.complete)] | .[-$k:] | (length < $k or any(.filed <= .closed))' <<<"$rows" >/dev/null && return 0
+    # bounded: a numeric setting
     jq -r --argjson k "$CHURN_RUN_DAYS" '[.[] | select(.complete)] | .[-$k:][] | "churn \(.date): filed \(.filed), closed \(.closed)"' <<<"$rows"
     echo "churn: filed exceeded closed $CHURN_RUN_DAYS days running"
     return 1
@@ -1143,6 +1193,7 @@ cmd_startup() {
   local lim='{}' json
   case "${1:-}" in ""|--json|--check) ;; *) say "usage: fleet-bench startup [--json|--check]"; return 2 ;; esac
   [ -r "$KPI_THRESHOLDS" ] && lim=$(kpi_lines | kv_json)
+  # bounded: a number, flag or timestamp; one threshold per KPI
   json=$(jq -nc --argjson t "$(now)" --argjson lim "$lim" --slurpfile r <(startup_rows) "$JQ_LIB$STARTUP_JQ"'
     def p50(f): map(f | numbers) | median | if . == null then null else round end;
     def p50by(s): [s] | group_by(.key) | map({key: .[0].key, value: p50(.value)}) | from_entries;
@@ -1218,6 +1269,7 @@ cmd_effect() {
   cmp=$(throughput_epoch "${compare:-$((t - days * 86400))}") || { say "effect: cannot read the compare time ${compare:-T - $days days}"; return 2; }
   # a control split within N days of T would hold the change it is the control for
   [ $(( cmp > t ? cmp - t : t - cmp )) -ge $((days * 86400)) ] || { say "effect: --compare must be $days days or more from the change"; return 2; }
+  # bounded: a number, flag or timestamp; a numeric setting
   out=$(jq -n --argjson t "$t" --argjson cmp "$cmp" --argjson d "$days" --argjson now "$(now)" --argjson flat "$BENCH_EFFECT_FLAT" \
         --arg ref "$ref" --slurpfile o <(outcomes_newest) --slurpfile c <(ci_claimed) --slurpfile k "$(kpi_canary)" --slurpfile tk <(kpi_tokens) "$KPI_DEFS"'
     bots as $bot

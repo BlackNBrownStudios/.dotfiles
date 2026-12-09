@@ -23,6 +23,7 @@ use crate::settings::{at, source_text, text, Row, Setting, Settings};
 /// giant list"). A group listed nowhere is its own section, its id with a capital, after these;
 /// the locked rows are one section whatever their group's.
 pub const SECTIONS: &[(&str, &str, &[&str])] = &[
+    ("human", "Human in loop", &["human"]),
     ("capacity", "Capacity", &["pace", "source", "gh"]),
     ("runners", "Runners", &["runner"]),
     ("hooks", "Hooks", &["hook"]),
@@ -35,7 +36,6 @@ pub const SECTIONS: &[(&str, &str, &[&str])] = &[
     ),
     ("models", "Models and CI", &["model", "ci"]),
     ("kpi", "KPI bars", &["kpi"]),
-    ("intake", "Intake", &["intake"]),
     ("queue", "Queue", &["queue"]),
     ("dispatch", "Dispatch", &["dispatch"]),
     ("classes", "Class mix", &["classes"]),
@@ -44,9 +44,9 @@ pub const SECTIONS: &[(&str, &str, &[&str])] = &[
     ("locked", "Locked", &["locked"]),
 ];
 
-/// The registry groups Flow's intake link draws (the intake and queue settings). agent-web
-/// and hub-tui both read it from `Group::inner`.
-pub const INTAKE_GROUPS: &[&str] = &["intake", "queue"];
+/// The registry groups Flow's intake link draws (the queue settings). agent-web and hub-tui both
+/// read it from `Group::inner`.
+pub const INTAKE_GROUPS: &[&str] = &["queue"];
 
 /// The registry groups Flow's dispatch link draws: what fleet-dispatch reads to pick and start a row
 /// (2026-12-07, the human: dispatch's controls go where intake's went). Every other group is
@@ -791,7 +791,6 @@ mod tests {
         let s: Settings = serde_json::from_str(
             r#"{"now":1795516600,"settings":[
               {"key":"pace.RESERVE_PCT","group":"pace","type":"int","value":10,"default":10,"source":"default"},
-              {"key":"intake.daily_cap","group":"intake","type":"int","value":10,"default":10,"source":"default"},
               {"key":"queue.AQ_HELD_DAYS","group":"queue","type":"int","value":7,"default":7,"source":"default"},
               {"key":"dispatch.LOW_WATER","group":"dispatch","type":"int","value":2,"default":2,"source":"default"},
               {"key":"classes.on","group":"classes","type":"bool","value":true,"default":true,"source":"default"},
@@ -813,7 +812,6 @@ mod tests {
                 ("capacity", "fleet"),
                 ("models", "fleet"),
                 ("kpi", "bars"),
-                ("intake", "intake"),
                 ("queue", "intake"),
                 ("dispatch", "dispatch"),
                 ("classes", "dispatch"),

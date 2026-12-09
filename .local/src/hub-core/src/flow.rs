@@ -381,6 +381,8 @@ pub struct Rail {
     /// The registry's actions on a row in each state (`flow.json` `actions`), by state id, which
     /// the Flow table's opened row draws. Every state with any, `waiting` too, which has no node.
     pub actions: BTreeMap<String, Vec<String>>,
+    /// `human.in_loop` is `on`: every surface that draws the rail says so.
+    pub human_in_loop: bool,
 }
 
 /// One entry of the rail in drawing order.
@@ -1295,6 +1297,14 @@ impl Ctx<'_> {
     }
 }
 
+/// Each state's registry actions (`flow.json` `actions`), by state id; a state with none is left out.
+fn state_actions(stages: &Stages) -> BTreeMap<String, Vec<String>> {
+    (stages.states.iter())
+        .filter(|s| !s.actions.is_empty())
+        .map(|s| (s.id.clone(), s.actions.clone()))
+        .collect()
+}
+
 impl Rail {
     /// Every entry in drawing order: each node with the links that feed it before it, then any
     /// link whose state is not on the rail.
@@ -1381,10 +1391,8 @@ impl Rail {
             error: read.and_then(|r| r.as_ref().err()).cloned(),
             absent: matches!(read, Some(Ok(None))),
             stages_error: stages.error.clone().or(no_chip).or(unseated),
-            actions: (stages.states.iter())
-                .filter(|s| !s.actions.is_empty())
-                .map(|s| (s.id.clone(), s.actions.clone()))
-                .collect(),
+            actions: state_actions(stages),
+            human_in_loop: stages.human_in_loop,
             ..Rail::default()
         };
         rail.order = rail.walk().iter().map(|e| e.key().to_string()).collect();
