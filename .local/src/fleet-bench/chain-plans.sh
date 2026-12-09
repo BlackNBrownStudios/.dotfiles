@@ -12,7 +12,7 @@
 # or, with an orphan, the board cannot be read.
 plans_unfiled() {
   local orphans rows plan epoch
-  orphans=$(plans_orphaned) && orphans=$(jq -r 'select(has("loose") | not) | "\(.epoch // 0)\t\(.plan)"' <<<"$orphans") || return 1
+  orphans=$(plans_orphaned) && orphans=$(jq -r 'select(has("loose") | not) | "\(.epoch // 0 | floor)\t\(.plan)"' <<<"$orphans") || return 1
   [ -n "$orphans" ] || return 0
   rows=$(plan_board_rows "$(bench_read $BENCH_BOARD_CMD 2>/dev/null)" 2>/dev/null) || return 1
   while IFS=$'\t' read -r epoch plan; do
