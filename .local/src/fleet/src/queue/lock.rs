@@ -56,7 +56,7 @@ pub enum Took {
 /// Flock `f` within `secs`. The flock blocks in a thread and this waits on its answer, so the
 /// timeout is the channel's, with no polling. A wait that runs out leaves that thread blocked
 /// until the process exits; the caller exits on Busy.
-fn flock_within(f: File, mode: Mode, secs: u64) -> std::io::Result<Option<File>> {
+pub fn flock_within(f: File, mode: Mode, secs: u64) -> std::io::Result<Option<File>> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let r = match mode {

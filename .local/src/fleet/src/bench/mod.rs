@@ -5,5 +5,7 @@ pub mod board;
 pub mod cli;
 pub mod flow;
 pub mod kpi;
+pub mod notes;
+pub mod orphans;
 pub mod outcomes;
 pub mod pipeline;

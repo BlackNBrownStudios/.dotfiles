@@ -44,7 +44,7 @@ fn put(o: &mut Value, k: &str, v: Value) {
 
 /// fmt.sh's `epoch`: the first 19 characters read as UTC by jq's `fromdateiso8601`, less the
 /// `+hh:mm` offset found after them; None for null, "", a non-string or a time jq cannot read.
-fn epoch(v: &Value) -> Option<i64> {
+pub(crate) fn epoch(v: &Value) -> Option<i64> {
     let s = v.as_str().filter(|s| !s.is_empty())?;
     let head = json::head(s, 19);
     // iso_epoch cuts a `.digits` first (jq's `ep`); `epoch` has no such cut, so strptime refuses it
