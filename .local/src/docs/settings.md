@@ -80,7 +80,7 @@ Each hook, guard and stop script that is not a safety switch has a `hook.<name>.
 
 ## Runners
 
-`runner.<id>.ENABLED` and a runner's `BUDGET_CALL_USD`, `BUDGET_DAY_USD` and `MAX_CALLS_HOUR` are rows of the `runner` group, so the hub and `settings set` change them with no conf edit or PR. The runner's conf stays the default; a row has `conf: runner` when the conf has the line, else its own `default`. An override reaches the code three ways, all reading the one file:
+`runner.<id>.ENABLED` and a runner's `BUDGET_CALL_USD` are rows of the `runner` group, so the hub and `settings set` change them with no conf edit or PR. The day and hour caps have no row: every lane runs on `BUDGET_DEFAULT_DAY_USD` and `BUDGET_DEFAULT_CALLS_HOUR` in `.local/src/agent-run/lib/budget.sh` (1000 and 120, the human's call in ar-4732), `agentctl budget <name> raise` lifts them for a day, and a conf that sets its own `BUDGET_DAY_USD` or `MAX_CALLS_HOUR` needs its row (`settings_registry.bats`). The runner's conf stays the default; a row has `conf: runner` when the conf has the line, else its own `default`. An override reaches the code three ways, all reading the one file:
 
 - `agentctl load_agent` (every verb, `reload` included) lays `runner.<id>.ENABLED` over the conf's `ENABLED`, and `agentctl enable|disable <id>` sets that override (ending it when the conf already says the same) and reloads, so the timer follows. `agentctl enabled <id>` is the unit's start check, so a hand start of an off runner refuses too; fleet-bench's runner counts read it the same way (`settings_runner_enabled`).
 - `agentctl-run`'s `budget_conf` lays an override over the conf's budget lines, so a raise or cut applies to the next call.
