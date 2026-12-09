@@ -12,10 +12,14 @@ use crate::links::Link;
 use crate::reading::NO_DATA;
 
 mod cap;
+mod flow_card;
 mod health;
 mod need_card;
+mod trader_card;
+pub use flow_card::flow;
 pub use health::health;
 pub use need_card::needs;
+pub use trader_card::trader;
 
 /// How many "where to look first" rows a card shows; the rest are on its tab.
 pub const SHOWN_FIRST: usize = 3;
@@ -213,6 +217,8 @@ fn opens(id: &str) -> &str {
         "red" => "ci",
         "done" | "queue" => "flow",
         "health" => "infra",
+        // The paper accounts have no tab of their own: the Agents site's root.
+        "trader" => "agents",
         tab => tab,
     }
 }
@@ -1263,6 +1269,12 @@ pub struct Reads<'a> {
     pub releases: Got<'a, crate::releases::Releases>,
     pub schedules: Got<'a, crate::schedules::Schedules>,
     pub projects: Got<'a, crate::projects::Projects>,
+    /// The Flow rail (`flow::Rail`), the Flow card's parts; None until it is built.
+    pub rail: Option<&'a crate::flow::Rail>,
+    /// Home's Needs you count (`Home::waiting`), the Flow card's big number; None when Home was not read.
+    pub needs: Option<usize>,
+    /// The trader's accounts since local midnight (`money::trader_today`).
+    pub trader: Got<'a, Vec<crate::money::Source>>,
 }
 
 /// Main red: the repos whose nightly on main is red.
@@ -1291,12 +1303,14 @@ pub fn main_red(home: &crate::home::Home) -> Card {
 
 /// The card order on every surface. Needs you and Main red lead the widgets; Home draws only its
 /// site's cards of it (`home`): Needs you, Board and Projects on the web, Board and Projects in
-/// the TUI, whose Needs you is its list. After Needs you and Health the cards follow the work
-/// chain, board to done (`chain.rs`, the Home head's order).
+/// the TUI, whose Needs you is its list. After Needs you and Health, Flow sums the work chain on
+/// one card and the cards follow it, board to done (`chain.rs`, the Home head's order); Trader
+/// sits beside Costs, money in beside money out.
 pub const ORDER: &[&str] = &[
     "needs",
     "red",
     "health",
+    "flow",
     "board",
     "queue",
     "sessions",
@@ -1304,6 +1318,7 @@ pub const ORDER: &[&str] = &[
     "done",
     "alerts",
     "costs",
+    "trader",
     "releases",
     "schedules",
     "projects",
@@ -1317,6 +1332,7 @@ pub const SECTION: &[(&str, &str)] = &[
     ("needs", "work"),
     ("red", "ops"),
     ("health", "ops"),
+    ("flow", "agents"),
     ("board", "work"),
     ("queue", "agents"),
     ("sessions", "agents"),
@@ -1324,6 +1340,7 @@ pub const SECTION: &[(&str, &str)] = &[
     ("done", "agents"),
     ("alerts", "ops"),
     ("costs", "agents"),
+    ("trader", "agents"),
     ("releases", "ops"),
     ("schedules", "ops"),
     ("projects", "work"),
@@ -1442,6 +1459,10 @@ pub fn grid(r: &Reads) -> Vec<Card> {
     };
     vec![
         one(r.infra, "health", "Health", health),
+        match r.rail {
+            None => Card::reading("flow", "Flow"),
+            Some(rail) => flow(rail, r.needs),
+        },
         one(r.board, "board", "Board", board),
         one(r.queue, "queue", "Queue", |q| queue(q, r.pipeline, r.now)),
         one(r.sessions, "sessions", "Sessions", |s| {
@@ -1452,6 +1473,7 @@ pub fn grid(r: &Reads) -> Vec<Card> {
         done_today,
         one(r.alerts, "alerts", "Alerts", alerts),
         one(r.costs, "costs", "Costs", costs),
+        one(r.trader, "trader", "Trader", |t| trader(t)),
         one(r.releases, "releases", "Releases", releases),
         one(r.schedules, "schedules", "Schedules", schedules),
         one(r.projects, "projects", "Projects", projects),

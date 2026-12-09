@@ -118,13 +118,14 @@ DISPATCH_CODEX_SESSIONS='$SANDBOX/worker/codex/sessions' DISPATCH_HARNESSES='$HA
 }
 
 # claude_end_item <session> <transcript line>... -- a plain claude item on a gone session with no PR, its transcript where
-# fleet-dispatch reads it (CLAUDE_PROJECTS), and a model-lane run for it. claude is the baseline, so the map names no classifier for it.
+# fleet-dispatch reads it (CLAUDE_PROJECTS), and a model-lane run for it. Its map's claude entry states only a ready, as the real
+# one does (ar-6693), so the classifier comes from claude's profile.
 claude_end_item() {
   local d="$HOME/.claude-x/projects/-game"
   mkdir -p "$d"
   CLAUDE_PROJECTS="$HOME/.claude*/projects"
   printf '%s\n' "${@:2}" > "$d/$1.jsonl"
-  jq -n '{harnesses: {}}' > "$SANDBOX/harnesses.json"
+  jq -n '{harnesses: {claude: {ready: {signal: "pane-text", text: {bypassPermissions: "bypass permissions on"}}}}}' > "$SANDBOX/harnesses.json"
   HARNESSES="$SANDBOX/harnesses.json"
   stub model-lane 'echo "model-lane $*" >> "$NOTES_FIXTURE/calls.log"'
   project game beta "$SANDBOX/repos/game"
@@ -200,5 +201,17 @@ claude_end_item() {
   assert_line 'backfill-end: 0 item(s) of the last 30d given an end_reason'
   run cmd_backfill_end soon
   assert_failure 2
+}
+
+@test "backfill-end: a failed close whose slug a later item took is left, so its end never lands on the later run (negative control)" {
+  claude_end_item cl-old '{"type":"assistant","timestamp":"2026-11-24T09:01:00.000Z","isApiErrorMessage":true,"message":{"content":[{"type":"text","text":"API Error: 529 overloaded"}]}}'
+  agent-queue move cl done --status failed >/dev/null
+  started_item cl lab:game-agent-3 run
+  agent-queue move cl done --status ok >/dev/null
+  run cmd_backfill_end 30
+  assert_success
+  assert_line 'backfill-end: 0 item(s) of the last 30d given an end_reason'
+  assert_line 'backfill-end: 1 item(s) left as they are: a later item took the slug, and agent-queue set writes that one'
+  for f in "$AGENT_QUEUE_DIR"/done/*/*-cl*.md; do assert_equal "$(qfield "$f" end_reason)" ''; done
 }
 
