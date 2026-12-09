@@ -25,7 +25,7 @@ use hub_core::settings_live::{
 };
 use hub_core::settings_page::{self, Event, Item, Page, ProjectsGroup};
 use hub_core::settings_rows::{DispatchSwitches, IntakeSwitches};
-use hub_core::table::{self, Keys, Row};
+use hub_core::table::{Keys, Row};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -114,10 +114,7 @@ fn cut<R: Row + Serialize>(
     pre: &str,
     section: &str,
 ) -> Value {
-    let k = Keys::of(q, pre);
-    let (mut rows, mut t) = k.view::<R>().summary(rows);
-    table::page(&mut rows, &mut t, k.page(), layout::page_rows(section));
-    json!({ "rows": rows, "table": t })
+    Keys::of(q, pre).page_json(rows, layout::page_rows(section))
 }
 
 /// The projects group as Flow draws it: its rows twice, once per link panel's table, each with its

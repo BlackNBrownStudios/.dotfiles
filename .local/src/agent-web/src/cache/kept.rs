@@ -7,6 +7,7 @@
 //! file that does not parse as this build's type, reads back different, or is older than
 //! `MAX_AGE` is deleted, and that cache starts cold. A failed read is never written.
 
+use agent_core::now_secs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -39,12 +40,6 @@ pub fn save_on_stop() {
     let saves = ON_STOP.lock().unwrap_or_else(|e| e.into_inner());
     let wrote = saves.iter().filter(|save| save()).count();
     eprintln!("agent-web: wrote {wrote} of {} kept reads", saves.len());
-}
-
-fn now_secs() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
 }
 
 /// Where the kept reads live.

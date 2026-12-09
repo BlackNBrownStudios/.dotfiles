@@ -218,7 +218,7 @@ pub async fn rail(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>>
 /// Each stage's count off the list (`tasks::stage_counts`), what the Flow rail draws. With the
 /// board unread, the stages its rows fill (the backlog, done's closed rows) have none, so the rail
 /// says it does not know rather than a short count; the queue's stages still count.
-async fn counts(s: &Shared) -> BTreeMap<String, u64> {
+pub(crate) async fn counts(s: &Shared) -> BTreeMap<String, u64> {
     let got = Got::read(s, false).await;
     let r = got.of();
     counted(&rows_of(&r), &r.feed.today, got.feed.is_ok())

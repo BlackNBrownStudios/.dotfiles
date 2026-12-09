@@ -71,6 +71,18 @@ payload() { jq -nc --arg c "${1:-$WT}" --arg t "$T" --arg a "${2:-}" '{session_i
   [[ "$(jq -r .hookSpecificOutput.additionalContext <<<"$output")" == *"has run 1 responses and 1 compaction."* ]]
 }
 
+@test "hook.long-session-handoff.MODE off tells nothing and marks nothing; back on, the session is told" {
+  transcript 3
+  printf 'hook.long-session-handoff.MODE|off|0||t\n' >"$SETTINGS_OVERRIDES"
+  run bash "$HOOK" <<<"$(payload)"
+  assert_success
+  assert_output ''
+  [ ! -e "$AGENT_HANDOFF_STATE/sid-1.told" ]
+  : >"$SETTINGS_OVERRIDES"
+  run bash "$HOOK" <<<"$(payload)"
+  [[ "$output" == *additionalContext* ]]
+}
+
 @test "under the mark (negative control): nothing, and it is asked again later" {
   transcript 2
   run bash "$HOOK" <<<"$(payload)"

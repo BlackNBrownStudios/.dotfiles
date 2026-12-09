@@ -1,0 +1,36 @@
+name: notes binary
+description: >-
+  The built notes binary the NOTES_BIN bats cases run, at .local/src/notes-cli/target/debug/notes: the
+  Actions cache's copy when the crates it is built from are unchanged, else a cargo build in the rust
+  image (the cargo cache restored first). The tests.yml fail-before job runs it for a fix whose changed
+  test file reads NOTES_BIN, so the case runs on the base instead of skipping (ar-7956). The notes job
+  has the same steps inline and also saves the binary on main; tests/unit/ci_gate.bats checks that the
+  two keys match. The calling job's env TEST_IMAGE_KIND must be rust, the build runs in that stage.
+inputs:
+  registry:
+    description: host:port of the LAN registry (tests.yml passes vars.CI_REGISTRY); empty turns the registry off
+    default: ''
+  registry-password:
+    description: the registry login's password (tests.yml passes secrets.CI_REGISTRY_PASSWORD); empty turns the registry off
+    default: ''
+runs:
+  using: composite
+  steps:
+    - id: bin
+      uses: actions/cache/restore@v4
+      with:
+        path: .local/src/notes-cli/target/debug/notes
+        key: notes-bin-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/Dockerfile') }}-${{ hashFiles('.local/src/agent-core/**', '.local/src/notes-cli/**', '.local/src/project-map/**', '.config/agent-stores/stores.json', '!.local/src/*/target/**') }}
+    - if: steps.bin.outputs.cache-hit != 'true'
+      uses: ./.github/actions/cargo-cache
+      with:
+        key: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh') }}-${{ hashFiles('.local/src/*/Cargo.lock') }}
+        restore-keys: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh') }}-
+        registry: ${{ inputs.registry }}
+        registry-password: ${{ inputs.registry-password }}
+    - if: steps.bin.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        DOCKER_NETWORK: bridge
+        CARGO_INCREMENTAL: 0
+      run: tests/docker.sh --run cargo build --locked --manifest-path .local/src/notes-cli/Cargo.toml --features fixtures
