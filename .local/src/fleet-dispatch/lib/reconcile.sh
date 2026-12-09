@@ -358,7 +358,7 @@ settle_other_answer() {
 }
 
 settle_answered_gates() {
-  local board prof p id t g aid ask st rsn to how rc sheet rh
+  local board prof p id t g aid ask st rsn to how rc sheet
   local -A sheet_of=()
   load_gates
   [ -z "$GATES_FAILED" ] || return 0
@@ -390,12 +390,7 @@ settle_answered_gates() {
         # did not answer, so the next pass reads it again. 1: no merged PR, so the work is not done.
         rc=0; land_row "$p" "$id" || rc=$?
         [ "$rc" != 3 ] || { say "settle_answered_gates: could not read the done queue items"; return 0; }
-        [ "$rc" = 1 ] || continue 2
-        rh=$(sed -n '/^routed_hold: */{s///p;q;}' <<<"$ask")
-        if [ -n "$rh" ]; then
-          settle_routed_gate "$prof" "$p" "$id" "$g" "$aid" "$ask" "$rh" "$rsn" "$t"
-          continue 2
-        fi
+        [ "$rc" = 1 ] && ! settle_routed_gate "$prof" "$p" "$id" "$g" "$aid" "$ask" "$rsn" "$t" || continue 2
         if cancelled_by_human "$rsn"; then
           # Their words close the row only when they say so, dated, and no other gate still holds it; a row
           # left on the dead gate stays for starved, as does one on a cancelled decision sheet (ar-8367).
@@ -577,7 +572,7 @@ drop_cancelled_row() {
   fi
 }
 
-# settle_routed_gate <profile> <project> <row id> <gate> <ask id> <ask> <routed hold> <closed reason> <row tags> -- a
+# settle_routed_gate <profile> <project> <row id> <gate> <ask id> <ask> <closed reason> <row tags> -- a
 # row gated on an ask agent-ask routed to the human's sheet (route_physical: a sheet row plus a hold, the ask closed
 # with `routed_hold:`). That ask is never posed again: a post files a second hold and row for the same act, and with
 # the hold gone a new one each time (18 orphan holds from hc-1712 and hc-1713, 2026-12-08, ar-8410). Its gate follows
@@ -585,9 +580,12 @@ drop_cancelled_row() {
 # replaced "routed at ..."), the act is off: the row keeps its dead gate for starved, dropped only when the human's
 # dated words say close (cancel_closes_row); a joined hold still standing is another ask's, so the row waits on it. Not
 # cancelled since: a standing hold gates the row (#hold/<hold>), and a hold gone means the human did the act, so the
-# dead gate comes off. A hold agent-hold cannot read leaves the row for the next pass.
+# dead gate comes off. A hold agent-hold cannot read leaves the row for the next pass. Returns 1, doing nothing, for an
+# ask never routed, which the caller settles as any cancel.
 settle_routed_gate() {
-  local prof=$1 p=$2 id=$3 g=$4 aid=$5 ask=$6 rh=$7 rsn=$8 t=$9 off='' rc=0
+  local prof=$1 p=$2 id=$3 g=$4 aid=$5 ask=$6 rsn=$7 t=$8 rh off='' rc=0
+  rh=$(sed -n '/^routed_hold: */{s///p;q;}' <<<"$ask")
+  [ -n "$rh" ] || return 1
   if [ -n "$(sed -n '/^routed_cancelled: */{s///p;q;}' <<<"$ask")" ] ||
     [[ $(sed -n '/^closed_reason: */{s///p;q;}' <<<"$ask") != "routed at "* ]]; then off=1; fi
   agent-hold check --no-caller "$rh" </dev/null >/dev/null 2>&1 || rc=$?
