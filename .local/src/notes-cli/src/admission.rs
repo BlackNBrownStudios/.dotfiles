@@ -1,14 +1,12 @@
-//! The reader of `admission.json`, the table of every intake exemption (plan fleet-code P3, QUEUE.md
-//! "Admission"). Each row of its `exemptions` has an id, the layer that applies it, who, its trigger, what it
-//! skips, why and its owner. The code names a row by id (the constants below) at the place it would skip a
-//! check, and asks [`Table::on`]: a row that is absent or `active: false` is no exemption, so the check runs.
-//! With no readable table nothing is exempt and one stderr line says so: a missing table tightens intake,
-//! it never loosens it. The other reader is the fleet crate's `src/queue/admission.rs`; both read the same file:
-//! `$AGENT_ADMISSION_FILE`, else `~/.config/agentctl/admission.json` (the private overlay). A unit test
-//! with no variable set reads the fixture `tests/fixtures/admission/admission.json`; a test that spawns the
-//! binary sets the variable to it.
+//! The notes rows of the admission table (`admission.json`, plan fleet-code P3, QUEUE.md "Admission"):
+//! the ids the code names at the place it would skip a check (the constants below), and the table every
+//! check reads, loaded once. The table type and its one reader are agent-core's
+//! [`admission`](agent_core::admission), which the fleet crate's `src/queue/admission.rs` reads too: a row
+//! that is absent or not `active: true` is no exemption, so the check runs, and with no readable table
+//! nothing is exempt and one stderr line says so. A unit test with no `$AGENT_ADMISSION_FILE` reads the
+//! fixture `tests/fixtures/admission/admission.json`; a test that spawns the binary sets the variable to it.
 
-use std::collections::HashSet;
+pub use agent_core::admission::Table;
 use std::sync::OnceLock;
 
 /// The evidence gate: the person's `--want` on a human channel.
@@ -45,45 +43,13 @@ pub const CAP_EPIC: &str = "notes-cap-epic";
 /// The cap's count: a `--dup` joins an open row.
 pub const CAP_DUP: &str = "notes-cap-dup";
 
-/// The ids of the active rows.
-#[derive(Debug, Default, PartialEq)]
-pub struct Table(HashSet<String>);
-
-impl Table {
-    /// Whether row `id` exists and is active.
-    pub fn on(&self, id: &str) -> bool {
-        self.0.contains(id)
-    }
-
-    /// A table of exactly these active rows.
-    #[cfg(test)]
-    pub fn of(ids: &[&str]) -> Table {
-        Table(ids.iter().map(|s| s.to_string()).collect())
-    }
-
-    /// The fixture's table: every row active.
-    #[cfg(test)]
-    pub fn fixture() -> Table {
-        parse(FIXTURE).expect("the fixture parses")
-    }
-}
-
+/// The fixture's table: every row active.
 #[cfg(test)]
-const FIXTURE: &str = include_str!("../../../../tests/fixtures/admission/admission.json");
-
-/// The active rows of `text`, an `admission.json`: each `exemptions` entry with `active: true`.
-pub fn parse(text: &str) -> Result<Table, serde_json::Error> {
-    let doc: serde_json::Value = serde_json::from_str(text)?;
-    let rows = doc["exemptions"]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or(&[]);
-    Ok(Table(
-        rows.iter()
-            .filter(|r| r["active"] == true)
-            .filter_map(|r| r["id"].as_str().map(str::to_string))
-            .collect(),
+pub fn fixture() -> Table {
+    Table::parse(include_str!(
+        "../../../../tests/fixtures/admission/admission.json"
     ))
+    .expect("the fixture parses")
 }
 
 /// The table every check reads, loaded once: `$AGENT_ADMISSION_FILE`, else the overlay's file. An
@@ -91,27 +57,11 @@ pub fn parse(text: &str) -> Result<Table, serde_json::Error> {
 pub fn table() -> &'static Table {
     static TABLE: OnceLock<Table> = OnceLock::new();
     TABLE.get_or_init(|| {
-        let file = std::env::var("AGENT_ADMISSION_FILE")
-            .ok()
-            .filter(|f| !f.is_empty());
         #[cfg(test)]
-        if file.is_none() {
-            return Table::fixture();
+        if std::env::var_os("AGENT_ADMISSION_FILE").is_none_or(|f| f.is_empty()) {
+            return fixture();
         }
-        let file = file.unwrap_or_else(|| {
-            let home = std::env::var("HOME").unwrap_or_default();
-            format!("{home}/.config/agentctl/admission.json")
-        });
-        match std::fs::read_to_string(&file)
-            .ok()
-            .and_then(|t| parse(&t).ok())
-        {
-            Some(t) => t,
-            None => {
-                eprintln!("admission: {file} is unreadable, so no intake exemption applies (the overlay's .config/agentctl/admission.json)");
-                Table::default()
-            }
-        }
+        Table::load_or_none()
     })
 }
 
@@ -124,31 +74,9 @@ pub fn exempt(id: &str) -> bool {
 mod tests {
     use super::*;
 
-    const DOC: &str = r#"{"exemptions":[
-        {"id":"a","active":true},
-        {"id":"b","active":false},
-        {"id":"c"},
-        {"active":true}
-    ]}"#;
-
-    #[test]
-    fn only_an_active_row_with_an_id_is_an_exemption() {
-        let t = parse(DOC).unwrap();
-        assert!(t.on("a"));
-        assert!(!t.on("b"), "an inactive row skips nothing");
-        assert!(!t.on("c"), "a row with no active flag skips nothing");
-        assert!(!t.on("missing"), "a row that is not there skips nothing");
-    }
-
-    #[test]
-    fn a_document_that_is_not_json_is_an_error_and_one_without_rows_is_empty() {
-        assert!(parse("not json").is_err());
-        assert_eq!(parse("{}").unwrap(), Table::default());
-    }
-
     #[test]
     fn every_row_the_code_names_is_in_the_fixture_and_active() {
-        let t = Table::fixture();
+        let t = fixture();
         for id in [
             GATE_WANT,
             GATE_EPIC,

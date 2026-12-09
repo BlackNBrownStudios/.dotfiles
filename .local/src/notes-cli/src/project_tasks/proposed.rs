@@ -20,7 +20,8 @@ pub(super) fn names_key(text: &str, key: &str) -> bool {
 
 /// Whether the row keyed `key` for project `name` is already proposed: an open outbox line for
 /// `name` carries the key, or triage dropped one within [`DROPPED_DAYS`] (a `dropped` event from
-/// the outbox or `name` whose text holds it). An unkeyed line needs no lookup: `outbox::append`
+/// the outbox or `name` whose text holds it, but not a page edit's), or a sweep left it waiting
+/// in the project's Inbox (a `moved` event with [`INBOXED_WHY`]). An unkeyed line needs no lookup: `outbox::append`
 /// writes an identical line once.
 pub(super) fn proposed_earlier(p: &Profile, name: &str, key: &str) -> Result<bool> {
     let tag = format!("#p:{name}");
@@ -31,12 +32,21 @@ pub(super) fn proposed_earlier(p: &Profile, name: &str, key: &str) -> Result<boo
         return Ok(true);
     }
     let cut = chrono::Local::now() - chrono::Duration::days(DROPPED_DAYS);
-    Ok(crate::ingest::matching(p, |l| l.contains("dropped"))
-        .iter()
-        .any(|e| {
-            e.action == "dropped"
-                && (e.from == name || e.from == "outbox")
-                && names_key(&e.text, key)
-                && chrono::DateTime::parse_from_rfc3339(&e.ts).is_ok_and(|t| t >= cut)
-        }))
+    use crate::outbox::{INBOXED_WHY, PUT_WHY};
+    Ok(
+        crate::ingest::matching(p, |l| l.contains("dropped") || l.contains("moved"))
+            .iter()
+            .any(|e| {
+                let turned_away = match e.action.as_str() {
+                    "dropped" => {
+                        (e.from == name || e.from == "outbox") && e.why.as_deref() != Some(PUT_WHY)
+                    }
+                    "moved" => e.from == "outbox" && e.why.as_deref() == Some(INBOXED_WHY),
+                    _ => false,
+                };
+                turned_away
+                    && names_key(&e.text, key)
+                    && chrono::DateTime::parse_from_rfc3339(&e.ts).is_ok_and(|t| t >= cut)
+            }),
+    )
 }

@@ -40,7 +40,7 @@ load 'fleet_dispatch_run_holds'
   stub fleet-shepherd 'exit 0'
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
   stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; [ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
-  export DISPATCH_RUN_FLOOR=0 DISPATCH_RED_FLOOR=0
+  export DISPATCH_RED_FLOOR=0
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   [ -n "$(qitem queued fix-hc)" ] || fail "fix-hc started; this step needs it held by load"
@@ -171,26 +171,14 @@ chain_phase() {
   assert_not_called 'wt new'
 }
 
-@test "under DISPATCH_RUN_FLOOR a run start goes past the weekly pace, and says so" {
-  game_ready
-  room_on_floor
-  stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
-  export DISPATCH_RUN_FLOOR=2
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_output --partial 'on the run floor (DISPATCH_RUN_FLOOR=2)'
-  assert_called 'CLAUDE_CONFIG_DIR=/home/u/.claude-personal claude --model'
-  assert_equal "$(outcome)" WORKED
-}
-
-# 2026-11-05/06: every account over its pace held dispatch for a day, and each run-floor start
+# 2026-11-05/06: every account over its pace held dispatch for a day, and each floor start
 # cleared the only alarm. The hold is what stopped; a floor start goes past it without ending it.
-# 2026-11-26/27 (ar-4387): 43 run-floor starts went past an account hold over 4h and none ended it, so the
+# 2026-11-26/27 (ar-4387): 43 floor starts went past an account hold over 4h and none ended it, so the
 # Stopped line counted from the first BLOCKED pass of the night. A hold says passes are stopped: a start ends it.
-@test "a run-floor start ends the hold, the next BLOCKED pass starts a new one, and BLOCKED passes alone keep the first" {
+@test "a floor start ends the hold, the next BLOCKED pass starts a new one, and BLOCKED passes alone keep the first" {
   local d="$HOME/.local/state/agentctl/fleet-dispatch" t0
   two_items
-  export DISPATCH_PER_PASS=1 DISPATCH_RUN_FLOOR=0
+  export DISPATCH_PER_PASS=1
   acct "main:pace::5 points over its weekly pace (17% used, 7% of its week gone, 5 points of slack)"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_equal "$(outcome)" BLOCKED
@@ -203,16 +191,15 @@ chain_phase() {
   assert_failure
   assert_output 'Dispatch stopped 13h00m: no account has room; main is the closest, 5 points over its weekly pace. Clears when an account is back under its pace.'
   room_on_floor
-  export DISPATCH_RUN_FLOOR=2
+  agent-queue add --project game --slug hu --priority urgent "human urgent" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'started queue item fix-game on the run floor'
+  assert_output --partial 'started queue item hu on the human floor'
   assert_equal "$(outcome)" WORKED
-  [ ! -e "$d/held_since" ] || fail "a run-floor start left the hold standing"
+  [ ! -e "$d/held_since" ] || fail "a floor start left the hold standing"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
   assert_success
   assert_output ''
   t0=$(date +%s)
-  export DISPATCH_RUN_FLOOR=0
   acct "main:pace::5 points over its weekly pace"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_equal "$(outcome)" BLOCKED
@@ -227,7 +214,7 @@ chain_phase() {
 @test "the pass's fleet-triage triage reports under its own name and leaves the hold standing" {
   local d="$HOME/.local/state/agentctl/fleet-dispatch"
   two_items
-  export AGENTCTL_NAME=fleet-dispatch DISPATCH_PER_PASS=1 DISPATCH_RUN_FLOOR=0
+  export AGENTCTL_NAME=fleet-dispatch DISPATCH_PER_PASS=1
   stub fleet-triage '[ "$1" = triage ] || exit 0; . "$HOME/.local/lib/agent-proof.sh"; proof_outcome "${AGENTCTL_NAME:-fleet-bench}" NOOP "every row already current"'
   acct "main:pace::5 points over its weekly pace"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
@@ -640,7 +627,6 @@ last_pass() { tail -n 1 "$HOME/.local/state/agentctl/fleet-dispatch/passes.jsonl
 @test "pass record: a held pass writes its gate, started 0 and no floor (ar-5022)" {
   local d="$HOME/.local/state/agentctl/fleet-dispatch"
   two_items
-  export DISPATCH_RUN_FLOOR=0
   acct "main:pace::5 points over its weekly pace (17% used, 7% of its week gone, 5 points of slack)"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_equal "$(outcome)" BLOCKED
@@ -681,11 +667,11 @@ last_pass() { tail -n 1 "$HOME/.local/state/agentctl/fleet-dispatch/passes.jsonl
   assert_equal "$(wc -l < "$f")" "$n"
 }
 
-@test "pass record: a start on the run floor writes started 1 and floor true (ar-5022)" {
-  game_ready
+@test "pass record: a start on the human floor writes started 1 and floor true (ar-5022)" {
+  project game beta "$SANDBOX/repos/game"
   room_on_floor
   stub wt 'echo "game-agent-1"'
-  export DISPATCH_RUN_FLOOR=2
+  agent-queue add --project game --slug hu --priority urgent "human urgent" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_equal "$(last_pass)" '{"outcome":"WORKED","gate":"","started":1,"floor":true}'
