@@ -24,9 +24,15 @@ EOF
   PATH="$BATS_TEST_TMPDIR/bin:$PATH"
 }
 
-# fixture_runs <id>...: the running tests.yml runs
+# fixture_runs <id>...: the in_progress tests.yml runs; the queued list starts empty
 fixture_runs() {
   jq -cn '{workflow_runs: [$ARGS.positional[] | {id: tonumber}]}' --args "$@" >"$API/actions_workflows_tests.yml_runs_status_in_progress_per_page_100"
+  fixture_queued
+}
+
+# fixture_queued <id>...: the tests.yml runs GitHub lists as queued
+fixture_queued() {
+  jq -cn '{workflow_runs: [$ARGS.positional[] | {id: tonumber}]}' --args "$@" >"$API/actions_workflows_tests.yml_runs_status_queued_per_page_100"
 }
 
 # fixture_jobs <run id> <status:label,label>...: that run's jobs
@@ -117,6 +123,31 @@ fixture_notice() {
   assert_output 7
   # A failed annotations read fails the count, as any call does.
   rm "$API/check-runs_11_annotations_per_page_100"
+  run --separate-stderr "$SUBJECT"
+  assert_failure
+}
+
+@test "a run GitHub lists as queued between jobs counts its planned hosted shards" {
+  # Run 48226349678 (2026-12-09 04:11Z) read 0 busy while 48226006039, its weights done and its
+  # next jobs waiting on the pool, was listed as queued with 39 hosted shards planned.
+  fixture_runs 1
+  fixture_jobs 1 in_progress:ubuntu-24.04
+  fixture_queued 2 3 1
+  fixture_named 2 "shard weights:completed:success:21" "fleet front binaries:queued::22"
+  fixture_notice 21 39
+  # Run 3 has started no job: it holds nothing.
+  jq -cn '{jobs: []}' >"$API/actions_runs_3_jobs_filter_latest_per_page_100"
+  run --separate-stderr "$SUBJECT"
+  assert_success
+  # Run 1 is in both lists and counts once.
+  assert_output 40
+  # Negative control: off the queued list, run 2 plans unseen.
+  fixture_queued 3
+  run --separate-stderr "$SUBJECT"
+  assert_success
+  assert_output 1
+  # A failed queued list fails the count, as any call does.
+  rm "$API/actions_workflows_tests.yml_runs_status_queued_per_page_100"
   run --separate-stderr "$SUBJECT"
   assert_failure
 }

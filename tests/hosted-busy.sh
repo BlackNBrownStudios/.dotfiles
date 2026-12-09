@@ -2,8 +2,8 @@
 # hosted-busy.sh - how many GitHub-hosted job slots this repo's other runs hold right now.
 #
 #   hosted-busy.sh [<run id to skip>]
-#                                   prints one number: the jobs not yet completed, in every running
-#                                   tests.yml run of $GITHUB_REPOSITORY but the skipped one, whose
+#                                   prints one number: the jobs not yet completed, in every in_progress
+#                                   or queued tests.yml run of $GITHUB_REPOSITORY but the skipped one, whose
 #                                   labels name a GitHub-hosted image (ubuntu-*, windows-*, macos-*;
 #                                   a queued one counts: it waits for the same slots), plus the
 #                                   hosted shards a run's weights job planned whose fast jobs do not
@@ -18,10 +18,13 @@
 # The count is a lower bound: hosted jobs of other workflows (hosted-image.yml's seeder) and of
 # the org's other repos are not read; those repos run on their own home runners, so they rarely
 # hold a hosted slot, and a slot they do hold only queues a shard of ours briefly.
-# Only running tests.yml runs are read: a queued run has started no job, so its shards do not exist
-# yet, and the other workflows run on the pool. Why: the run's token has 1,000 calls an hour for the
-# whole repo, and the count spends one call per running run on every PR run, and one more per run
-# that has planned but not yet created its shards.
+# tests.yml runs GitHub lists as in_progress or as queued are read; the other workflows run on the
+# pool. A run is queued whenever none of its jobs runs, which includes a run between jobs: its
+# weights job done and every next job waiting on a saturated pool. Why: run 48226349678
+# (2026-12-09 04:11Z) read 0 busy while 48226006039 sat queued with 39 hosted shards planned; both
+# sent 39 hosted, and 12 waited over two minutes. The run's token has 1,000 calls an hour for the
+# whole repo, and the count spends two list calls, one call per listed run on every PR run, and one
+# more per run that has planned but not yet created its shards.
 # A planned run's shards: fast needs queue-bin, which waits on the job-pod pool, so its jobs are
 # created up to minutes after its weights job counted, and until then the jobs list shows none of
 # them. Its weights job puts its hosted count in a notice annotation, "hosted shards", read here.
@@ -52,7 +55,8 @@ gh_get() {
 gh_get "actions/workflows/tests.yml/runs?status=in_progress&per_page=100" -D "$tmp/headers" >"$tmp/runs"
 left=$(awk -F': *' 'tolower($1) == "x-ratelimit-remaining" { print $2 + 0 }' "$tmp/headers" 2>/dev/null || true)
 echo "hosted-busy.sh: ${left:-unknown} calls left this hour on the run's token" >&2
-runs=$(jq -r '.workflow_runs[].id' "$tmp/runs" | awk -v skip="$skip" '$0 != skip')
+gh_get "actions/workflows/tests.yml/runs?status=queued&per_page=100" >>"$tmp/runs"
+runs=$(jq -r '.workflow_runs[].id' "$tmp/runs" | awk -v skip="$skip" '$0 != skip && !seen[$0]++')
 
 # count_run <run id>: the hosted slots one run holds, its listed jobs plus, when it planned shards
 # it has not created yet, its weights job's notice. A job's id is its check run's, whose
