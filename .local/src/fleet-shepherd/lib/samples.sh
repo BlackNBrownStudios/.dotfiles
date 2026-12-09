@@ -130,24 +130,26 @@ takeover_blocker() {
 # document shows it on another fact, or active after the page (generated_epoch minus idle_min later than the
 # line's epoch). Without it a session back on the same STALLED fact was never paged again, and its
 # takeover_paged kept freeing its pace slot (ar-8000). A session the document does not show, a blind row,
-# and a line with no epoch (written before ar-8341) are kept: no fact read is no move.
+# a row with no idle_min, and a line with no epoch (written before ar-8341) are kept: no fact read is no move.
 takeover_unpage() {
   local keep
   grep -q '^page' "$TAKEOVERS" 2>/dev/null || return 0
+  # The fact goes through the same @tsv the loop below reads it from, so a backslash in it matches the line.
   keep="$(jq -r --rawfile ledger "$TAKEOVERS" '
     (.generated_epoch // null) as $gen
     | (reduce (.sessions // [])[] as $r ({};
         if ($r.session_id | type) == "string" and (($r.blind // false) | not) then .[$r.session_id] = $r else . end)) as $rows
     | $ledger | split("\n")[] | select(length > 0) | . as $line | split("\t") as $f
-    | if $f[0] != "page" or $rows[$f[1]] == null then $line
+    | if $f[0] != "page" or $rows[$f[1] // ""] == null then $line
       else $rows[$f[1]] as $r
-      | if ((($r.fact // "-") | tostring | gsub("[\t\n]"; " ")) | if . == "" then "-" else . end) != $f[2] then empty
-        elif $gen != null and (($f[3] // "") | test("^[0-9]+$"))
-             and $gen - (($r.idle_min // 0) * 60) > ($f[3] | tonumber) then empty
+      | if ([($r.fact // "-") | tostring | gsub("[\t\n]"; " ") | if . == "" then "-" else . end] | @tsv) != $f[2] then empty
+        elif $gen != null and ($r.idle_min | type) == "number" and (($f[3] // "") | test("^[0-9]+$"))
+             and $gen - ($r.idle_min * 60) > ($f[3] | tonumber) then empty
         else $line end
-      end' "$STATE_FILE" 2>/dev/null)" || return 0
+      end' "$STATE_FILE")" || { echo "fleet-shepherd: takeover_unpage could not read $STATE_FILE or $TAKEOVERS: no page line expires this check" >&2; return 0; }
   [ "$keep" != "$(cat "$TAKEOVERS")" ] || return 0
-  { [ -z "$keep" ] || printf '%s\n' "$keep"; } > "$TAKEOVERS.tmp" && mv "$TAKEOVERS.tmp" "$TAKEOVERS"
+  { { [ -z "$keep" ] || printf '%s\n' "$keep"; } > "$TAKEOVERS.tmp" && mv "$TAKEOVERS.tmp" "$TAKEOVERS"; } ||
+    { rm -f "$TAKEOVERS.tmp"; echo "fleet-shepherd: takeover_unpage could not rewrite $TAKEOVERS" >&2; }
 }
 
 takeover_sample() {

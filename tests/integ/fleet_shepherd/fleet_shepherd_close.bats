@@ -618,11 +618,17 @@ nudge_ago() { printf 'fact: STALLED f-%s\nat: %s\n' "$2" "$(date -Iseconds -d "$
   doc "[$(trow 1 '{"dirty":2}')]"
   STUB_PANE="$IDLE" "$SH" check >/dev/null || true
   [ "$(grep -c 'stalled and not taken over' "$HOME/pages")" = 3 ]
-  # Kept: a line written before ar-8341 (no epoch), and one for a session the document does not show.
-  printf 'page\t1\tSTALLED f-1\npage\tgone\tSTALLED f-gone\t1\n' > "$FLEET_SHEPHERD_DIR/.takeover"
-  doc "[$(trow 1 '{"dirty":2,"idle_min":0}')]"
+  # Kept: a line written before ar-8341 (no epoch), one for a session the document does not show, one for a
+  # row with no idle_min, and a malformed line, which does not stop the others from being read.
+  printf 'page\t1\tSTALLED f-1\npage\tgone\tSTALLED f-gone\t1\npage\t2\tSTALLED f-2\t1\npage\n' > "$FLEET_SHEPHERD_DIR/.takeover"
+  doc "[$(trow 1 '{"dirty":2,"idle_min":0}'), $(trow 2 '{"dirty":2,"idle_min":null}')]"
   STUB_PANE="$IDLE" "$SH" check >/dev/null || true
-  run grep -c '^page' "$FLEET_SHEPHERD_DIR/.takeover"; assert_output 2
+  run grep -c '^page' "$FLEET_SHEPHERD_DIR/.takeover"; assert_output 4
+  # The same ledger with an epoch on the first line: that one goes, the rest stay.
+  printf 'page\t1\tSTALLED f-1\t1\npage\tgone\tSTALLED f-gone\t1\npage\t2\tSTALLED f-2\t1\npage\n' > "$FLEET_SHEPHERD_DIR/.takeover"
+  STUB_PANE="$IDLE" "$SH" check >/dev/null || true
+  run grep -c '^page' "$FLEET_SHEPHERD_DIR/.takeover"; assert_output 3
+  run grep -c '^page.1.STALLED f-1' "$FLEET_SHEPHERD_DIR/.takeover"; assert_output 0
 }
 
 @test "takeover closes a canary eval's window with no branch of its own and dirty, and pages nobody (ar-5878)" {
