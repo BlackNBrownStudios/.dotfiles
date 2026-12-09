@@ -1081,6 +1081,34 @@ nrun() {
   assert_output --partial "(#after/lv-1)"
 }
 
+@test "the human's own high add --after a running item with an open PR starts no session; a plan phase also after a queued item waits on it, and one after the running item alone stacks (ar-8408)" {
+  story_notes; stack_gh
+  "$AQ" add --project level --slug base --from board:level:lv-1 "a" >/dev/null
+  "$AQ" move base running >/dev/null
+  "$AQ" set base pr=Org/game#7 >/dev/null
+  "$AQ" add --project level --slug other --from board:level:lv-2 "b" >/dev/null
+  # The human in their own interactive session: the caller whose add starts at once (caller_at_hand).
+  export AGENT_CALLER_FAKE='{"kind":"human","claude":true}'
+  printf '# P\n' > "$SANDBOX/p.md"
+  : > "$NOTES_FIXTURE/calls.log"
+  # Priority high is the default and the one that starts at add: the hold is what keeps it queued.
+  run "$AQ" add --project level --priority high --after base --slug hand "chore(x): follow base"
+  assert_success
+  assert_equal "$("$AQ" show hand --json | jq -r '"\(.state)|\(.hold)|\(.stacked_on // "")"')" "queued|after base|"
+  # Two live afters: one open PR to stack on is no base for the other, so the phase waits on both.
+  run "$AQ" add --project level --priority high --after "base other" --slug phase "Phase 2 of the plan $SANDBOX/p.md: b"
+  assert_success
+  assert_equal "$("$AQ" show phase --json | jq -r '"\(.state)|\(.hold)|\(.stacked_on // "")"')" "queued|after other|base=Org/game#7"
+  run grep -c "fleet-dispatch start" "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+  # NEGATIVE CONTROL: the same phase after base alone builds on base's PR, so it starts at once (stack, ar-4537): the
+  # start path this test reaches. That is the start phase-79-of-the-plan saw on 2026-12-08, not an add that ignored its after.
+  run "$AQ" add --project level --priority high --after base --slug stacked "Phase 3 of the plan $SANDBOX/p.md: c"
+  assert_success
+  run grep -c "fleet-dispatch start --item stacked" "$NOTES_FIXTURE/calls.log"
+  assert_output 1
+}
+
 # validate-ar-7557-ff81bbf1 reviewed unity-core-playground#3750 after ar-7557 had closed on home-config#2045, so
 # stack_pr read no open PR and dispatch cut its worktree in dotfiles, the item's project repo.
 @test "a validate item stacks on the PR it reviews (add --pr, its review_pr:), whether its author is live or closed ok (ar-7583)" {
