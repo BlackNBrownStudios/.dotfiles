@@ -650,6 +650,7 @@ deploy_check() {
 mkdir -p target/release && printf '#!/bin/sh\necho q runs\n' >target/release/q && chmod +x target/release/q
 STUB
   chmod +x "$SANDBOX/bin/cargo"
+  export SANDBOX
   touch "$SANDBOX/cargo.fail"
   run "$PULL" --now "$PUB"
   assert_success
