@@ -203,10 +203,7 @@ deliver_one() {
   # delivery_skip: the asker read the judge's live answer at post; a later human answer reaches it too.
   local rows=() out skip=""
   [ -n "$beside" ] || case "$by" in judge|hold) skip="$(field "$f" delivery_skip)" ;; esac
-  # A session the panel could not show is not gone: a row or a resume now would double a live one's
-  # work, so the claim goes back and the next pass tries again.
-  out="$(waiting_session_rows "$f" "$skip")" ||
-    { defer_delivery "$f" "$stamp" "a session waiting on it"; return; }
+  out="$(waiting_session_rows "$f" "$skip")" || { defer_delivery "$f" "$stamp" "a session waiting on it"; return; }
   [ -z "$out" ] || mapfile -t rows <<< "$out"
   row="${rows[0]:-}"
   # An answer that releases queue items held on the ask is their restart (start_held), so it files

@@ -29,7 +29,8 @@ session_branch() {
 # session placed on a worker is live there, so its answer is typed in there and it is never
 # reopened here as a second copy.
 # Status 2, with nothing printed: this machine's panel could not be read (`agent-panel list` failed
-# or printed no JSON) and no row was found, so the session is unseen, not gone. A caller that acts on
+# or printed text that is not JSON; an empty list is no sessions) and no row was found, so the
+# session is unseen, not gone. A caller that acts on
 # "gone" (a reroute, a reopen, a requeue) skips on 2 and tries again on its next pass.
 live_row() {
   [ -n "${1:-}" ] || return 0
