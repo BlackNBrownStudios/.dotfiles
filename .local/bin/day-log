@@ -36,6 +36,7 @@ DAYLOG_DIR="${DAYLOG_DIR:-$(store_dir daylog --write)}" || exit 2
 : "${SCHEDULES_SYNC:=schedules-sync}"
 : "${DAYLOG_STATE:=${XDG_STATE_HOME:-$HOME/.local/state}/fleet/state.json}"
 : "${DAYLOG_GROUPS:=$HOME/.config/areas/groups}"
+: "${DAYLOG_AUTHORS:=$HOME/.config/day-log/authors}"   # logins besides the gh one whose merged PRs count (fleet-worker)
 DAYLOG_WATCH_LOG="${DAYLOG_WATCH_LOG:-$(store_dir shepherd)/watch.log}" || exit 2
 : "${DAYLOG_BENCH_CMD:=fleet-bench}"
 # Seconds the Sunday gate-changes report may run: it reads every repo's week over the network (ar-6838), and
@@ -106,19 +107,22 @@ usage_json() {
           cost_usd: $t.usd, cash_usd: $t.cash, burn_usd: $t.burn}]' 2>/dev/null || echo '[]'
 }
 
-# store_prs <out> <from> <to> <prs args...> -> <out>: DAYLOG_AUTHOR's GitHub PRs in the PR store, in the
-# shape the record is built from, merged in [from, to) unless to is 0. No <out> when the store cannot
-# be read; <out>.stale names the repos it is stale for when only some can be (the rest still list,
-# and the record keeps its last copy of the stale repos' PRs).
+# store_prs <out> <from> <to> <prs args...> -> <out>: the fleet's PRs in the PR store, on every forge
+# (GitHub and Forgejo), in the shape the record is built from, merged in [from, to) unless to is 0. The
+# fleet is the gh login and the logins in DAYLOG_AUTHORS (the Forgejo login is the gh one). No <out> when
+# the store or DAYLOG_AUTHORS cannot be read; <out>.stale names the repos it is stale for when only some can
+# be (the rest still list, and the record keeps its last copy of the stale repos' PRs).
 store_prs() {
   local out="$1" from="$2" to="$3" rc=0; shift 3
   : > "$out.stale"
-  [ -n "${DAYLOG_AUTHOR:=$(gh config get -h github.com user 2>/dev/null)}" ] || return 0   # whose PRs: the gh login
+  [ -n "${DAYLOG_AUTHOR:=$(gh config get -h github.com user 2>/dev/null)}" ] || return 0   # the gh login, also the Forgejo one
+  [ -r "$DAYLOG_AUTHORS" ] || return 0   # no fleet logins: the gh login alone would drop the workers' PRs unmarked
+  local authors; authors="$(printf '%s\n' "${DAYLOG_AUTHOR,,}"; tr -d '\r' < "$DAYLOG_AUTHORS" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^\(#\|$\)' | tr 'A-Z' 'a-z')"
   "$SCHEDULES_SYNC" prs all "$@" > "$out.raw" 2> "$out.err" || rc=$?
-  { [ "$rc" = 0 ] || [ "$rc" = 1 ]; } && [ -s "$out.raw" ] && jq --arg a "${DAYLOG_AUTHOR,,}" --argjson from "$from" --argjson to "$to" '
-    [.[] | select(.forge == "github" and ((.author // "") | ascii_downcase) == $a)
-     | select($to == 0 or (((.merged_at // "") | fromdateiso8601? // -1) as $t | $t >= $from and $t < $to))
-     | {number, title, url, repository: {name: (.repo | sub("^[^/]*/"; ""))}, closedAt: .merged_at,
+  { [ "$rc" = 0 ] || [ "$rc" = 1 ]; } && [ -s "$out.raw" ] && jq --arg a "$authors" --slurpfile from <(printf '%s\n' "$from") --slurpfile to <(printf '%s\n' "$to") '
+    [.[] | select(((.author // "") | ascii_downcase) as $u | $a | split("\n") | index($u))
+     | select($to[0] == 0 or (((.merged_at // "") | fromdateiso8601? // -1) as $t | $t >= $from[0] and $t < $to[0]))
+     | {number, title, url, repository: {name: (.repo | sub("^.*/"; ""))}, closedAt: .merged_at,
         createdAt: .created_at, updatedAt: .updated_at, isDraft: .draft}]' "$out.raw" > "$out" || rm -f "$out"
   [ "$rc" != 1 ] || cut -d: -f1 "$out.err" > "$out.stale"   # one stale repo a line, its name first
 }
@@ -149,14 +153,14 @@ gather() {
     # read is left out, never counted from the state document here.
     sessfig='{}'
     for n in headline working need_you stalled ready_to_close chat other; do
-      v="$($DAYLOG_NEEDS_CMD "sessions_$n" 2>/dev/null)" && sessfig="$(jq -c --arg k "$n" --argjson v "$v" '.[$k] = $v' <<< "$sessfig")"
+      v="$($DAYLOG_NEEDS_CMD "sessions_$n" 2>/dev/null)" && sessfig="$(jq -c --arg k "$n" --slurpfile v <(printf '%s\n' "$v") '.[$k] = $v[0]' <<< "$sessfig")"
     done
     echo "$sessfig" > "$tmp/sessions"
     # Shipped and Checks are the Done today card's (queue items closed today), never this tool's
     # merged PRs; one that cannot be read is left out and prints "?".
     donefig='{}'
     for n in shipped checks; do
-      v="$($DAYLOG_NEEDS_CMD "done_$n" 2>/dev/null)" && donefig="$(jq -c --arg k "$n" --argjson v "$v" '.[$k] = $v' <<< "$donefig")"
+      v="$($DAYLOG_NEEDS_CMD "done_$n" 2>/dev/null)" && donefig="$(jq -c --arg k "$n" --slurpfile v <(printf '%s\n' "$v") '.[$k] = $v[0]' <<< "$donefig")"
     done
     echo "$donefig" > "$tmp/done"
   fi
@@ -172,7 +176,7 @@ gather() {
   mapfile -t repos < <(cat "$tmp/merged" "$tmp/open" 2>/dev/null | jq -r '.[]?.repository.name' | sort -u)
   project_of_repos_json "${repos[@]}" > "$tmp/projects" 2>/dev/null || echo '{}' > "$tmp/projects"
 
-  jq -n --arg day "$day" --argjson live "$live" --arg at "$(date -d "@$(now)" +%FT%T%z)" \
+  jq -n --arg day "$day" --slurpfile live <(printf '%s\n' "$live") --arg at "$(date -d "@$(now)" +%FT%T%z)" \
      --slurpfile prev <(cat "$prev" 2>/dev/null || echo '{}') \
      --slurpfile merged <(cat "$tmp/merged" 2>/dev/null || echo null) \
      --slurpfile open <(cat "$tmp/open" 2>/dev/null || echo null) \
@@ -198,15 +202,15 @@ gather() {
     # its last record held
     ($ledger[0] // ([($p.merged // [])[] | select(.by) | {key: "\(.repo)#\(.number)", value: {item: .by}}] | from_entries)) as $by
     | ($merged[0] // null) as $m
-    | {schema: 2, date: $day, live: $live, gathered_at: $at,
+    | {schema: 2, date: $day, live: $live[0], gathered_at: $at,
        unreadable: ([if $m == null then "PR store merged" else empty end,
                      if $stale != "" then "PR store stale: \($stale)" else empty end,
                      if $ledger[0] == null then "queue ledger" else empty end,
-                     if $live and $open[0] == null then "PR store open" else empty end,
-                     if $live and $st == null then "fleet state" else empty end,
-                     if $live and $needq == "?" then "Needs you figure" else empty end,
-                     if $live and (($sessfig[0] // {}) | length) < 7 then "Sessions figure" else empty end,
-                     if $live and (($donefig[0] // {}) | length) < 2 then "Done figure" else empty end,
+                     if $live[0] and $open[0] == null then "PR store open" else empty end,
+                     if $live[0] and $st == null then "fleet state" else empty end,
+                     if $live[0] and $needq == "?" then "Needs you figure" else empty end,
+                     if $live[0] and (($sessfig[0] // {}) | length) < 7 then "Sessions figure" else empty end,
+                     if $live[0] and (($donefig[0] // {}) | length) < 2 then "Done figure" else empty end,
                      if $gates[0] == "FAILED" then "gate register" else empty end]),
        merged: (if $m == null then ($p.merged // [])
          else ($stale | split(",") | map(sub("^.*/"; ""))) as $sb
@@ -216,13 +220,13 @@ gather() {
               group: ($g.scopes[$sc] // $sc), area: ($g.repos[$r] // $r), by: $i.item}]
            + [($p.merged // [])[] | select(.repo as $r | $sb | index($r))]
            | unique_by("\(.repo)#\(.number)") | sort_by(.merged_at) end),
-       open: (if $live and $open[0] != null then
+       open: (if $live[0] and $open[0] != null then
            [$open[0][] | .repository.name as $r | (.number | tostring) as $n
             | ([$st.sessions[]? | select(.pr == $n and ((.cwd // "") | sub(".*/"; "") | . == $r or startswith($r + "-")))] | first) as $x
             | {repo: $r, project: project($r), number, title, url, created_at: .createdAt, updated_at: .updatedAt, draft: .isDraft,
                area: ($g.repos[$r] // $r), ci: ($x.ci // null), by: (if $x then ($x | who($r)) else null end)}] | sort_by(.updated_at) | reverse
          else ($p.open // null) end),
-       next: (if $live and $st != null then
+       next: (if $live[0] and $st != null then
            [$st.sessions[]? | select(.finished != true and (.next_phase // "-") != "-")
             | (.cwd // "" | sub(".*/"; "")) as $b
             | ([$g.repos | keys[] | . as $k | ltrimstr(".") as $r
@@ -230,18 +234,18 @@ gather() {
             | {area: (if $k then $g.repos[$k] else (.project // $b) end), who: (.target | sub("^[^/]*/"; "") | sub(":1$"; "")),
                phase: .next_phase, done: .phases_done, total: .phases_total}]
          else ($p.next // null) end),
-       waiting: (if $live and $st != null then
+       waiting: (if $live[0] and $st != null then
            {main: [$st.main[]? | {repo, reason}],
             needs: [$st.sessions[]? | select(.bucket == "NEEDS") | {who: (.target | sub("^[^/]*/"; "") | sub(":1$"; "")), reason, idle_min}],
             asks: [$st.asks[]? | {id, project, kind, question, created}] | sort_by(.created) | reverse,
             questions: $needq}
          else ($p.waiting // null) end),
-       fleet: (if $live then
+       fleet: (if $live[0] then
            {sessions: ($sessfig[0] // {}),
             holds: ($holds[0] // []), unity_runs: ($unity | tonumber? // 0)}
          else ($p.fleet // null) end),
-       done: (if $live then ($donefig[0] // {}) else ($p.done // null) end),
-       bench: (if $live and $headline[0] != null then {headline: $headline[0], sessions: ($bench[0] // [])}
+       done: (if $live[0] then ($donefig[0] // {}) else ($p.done // null) end),
+       bench: (if $live[0] and $headline[0] != null then {headline: $headline[0], sessions: ($bench[0] // [])}
          else ($p.bench // null) end),
        usage: $usage[0],
        tokens: ($tokens[0] // $p.tokens // null),
@@ -354,7 +358,8 @@ def recent($now; $days): .updated_at != null and ((.updated_at | fromdateiso8601
 markdown() {
   local week
   week=$("$SNAPSHOTS" agents --date "$(jq -r .date "$1")" 2>/dev/null) || week='{}'
-  jq -r --argjson now "$(now)" --argjson days "$DAYLOG_OPEN_DAYS" --argjson week "$week" "$JQ_VIEW"'
+  # bounded: a number, flag or timestamp; a numeric setting
+  jq -r --argjson now "$(now)" --argjson days "$DAYLOG_OPEN_DAYS" --slurpfile week <(printf '%s\n' "$week") "$JQ_VIEW"'
     spend as $u
     | "# Day log, \(.date)", "",
       "\(.merged | length) PRs merged in \(.merged | map(.repo) | unique | length) repos; \(if .done then "\(.done.shipped // "?") shipped and \(.done.checks // "?") checks (queue items, hub-core Done today); " else "" end)\($u | spent). Gathered \(.gathered_at[0:16] | sub("T"; " ")) by `day-log` (deterministic: the PR store, the fleet state document, fleet-bench, agent-usage).", "",
@@ -392,7 +397,7 @@ markdown() {
       (if .bench then "## Sessions", "", .bench.headline, "",
         "| Session | Plan | Phase | Working h | Waiting on you h | PRs merged | CI reds | Cost |", "|---|---|---|---|---|---|---|---|",
         (.bench.sessions[] | "| \(.target) | \(.plan // "-") | \(.phase) | \(.working_h) | \(.waiting_h) | \(.prs_merged // "-") | \(.ci_reds // "-") | \(.cost_usd | money) |"), "" else empty end),
-      (.work.by_agent | if . then agent_table($week), "" else empty end),
+      (.work.by_agent | if . then agent_table($week[0]), "" else empty end),
       (if (.trainee // []) | length > 0 then "### Trainee rows (\(.trainee | length))", "",
         (.trainee[] | "- \(.row): \(.outcome | gsub("_"; " ")) on \(.author)"
           + (if .reviewer then ", reviewed by \(.reviewer)" else "" end)

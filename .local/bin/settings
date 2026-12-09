@@ -18,7 +18,9 @@
 #                                                 ends now; ahead: it is removed); no FROM ends the
 #                                                 standing one. KEY may be one the registry no longer has
 #                                                 while the overrides file holds a row of it
-#   settings history [KEY] [--json]               every set and end of KEY, oldest first; no KEY, of every key
+#   settings history [KEY] [--json]               every set and end of KEY, oldest first; no KEY, of every key.
+#                                                 KEY may be one the registry no longer has while the
+#                                                 history records it
 #   settings stale                                the standing overrides older than stale_days (14), and
 #                                                 each override of a key the registry no longer has: exit 1
 #                                                 when there is one, 0 when none, 2 when it cannot be read
@@ -110,6 +112,12 @@ orphan() {
     ! settings_has "$1" && live_rows | awk -F'|' -v k="$1" '$1 == k {f = 1} END {exit !f}'
 }
 
+# recorded KEY -> exit 0 when the history holds a row of KEY (a set, end or refused); a line that is
+# not JSON is skipped here, so the read that prints the history is the one that reports it
+recorded() {
+    [[ -r "$SETTINGS_HISTORY" ]] && jq -enR --arg k "$1" 'any(inputs | fromjson?; .key == $k)' "$SETTINGS_HISTORY" > /dev/null 2>&1
+}
+
 # list_line KEY [WHY] -> KEY, value, source and default, US-separated, as cmd_list reads them, and with
 # WHY its settings_why, each newline an RS; exit 1 when the value is unreadable. A locked row has no
 # value: it is shown, with its reason and file, never read.
@@ -138,6 +146,7 @@ cmd_list() {
     done < <(settings_keys "$group")
     [[ -n "$lines" ]] || die "no setting${group:+ in group $group} in $SETTINGS_REGISTRY"
     if ((json)); then
+        # bounded: a numeric setting
         jq -Rn --argjson now "$NOW" --argjson stale "$SETTINGS_STALE_DAYS" --slurpfile reg "$SETTINGS_REGISTRY" --arg file "$SETTINGS_OVERRIDES" \
             --arg group "$group" --rawfile rows <(live_rows) '
             def num: if . == "" then null else tonumber? // null end;
@@ -342,7 +351,9 @@ cmd_history() {
         esac
         shift
     done
-    [[ -z "$key" ]] || known "$key"
+    # a key the history records was a setting once, so its past is read even after the registry
+    # dropped it, as end and stale read its override; a key it never recorded must be a setting now
+    [[ -z "$key" ]] || recorded "$key" || known "$key"
     if [[ ! -r "$SETTINGS_HISTORY" ]]; then
         ((json)) && echo '[]' || echo "${key:-settings}: no set or end recorded in $SETTINGS_HISTORY"
         return 0
@@ -401,6 +412,7 @@ cmd_why() {
 # json_value KEY VALUE OLD -> VALUE as compact JSON of KEY's type: a list as an array when OLD (the
 # JSON it replaces) is one, else as a string
 json_value() {
+    # bounded: a number or flag with a null or zero default
     jq -cn --arg v "$2" --arg t "${_ST_TYPE[$1]}" --argjson old "${3:-null}" '
         if $t | IN("int", "float", "bool") then $v | fromjson
         elif ($old | type) == "array" then $v | split(",") else $v end'
@@ -461,7 +473,7 @@ promote_edit() {
             # ARG is a dot path, an array's element named by its `name` (SETTINGS_JQ_PATH); the line is the
             # first to hold the field at or after the step before it: its element's "name", its object's key
             pa=$(jq -c --arg p "$arg" "$SETTINGS_JQ_PATH"' path_of(.; $p)' "$f" 2> /dev/null) || { echo "it is not JSON"; return 1; }
-            old=$(jq -c --argjson p "$pa" 'if $p == null then null else getpath($p) end' "$f")
+            old=$(jq -c --slurpfile p <(printf '%s\n' "$pa") 'if $p[0] == null then null else getpath($p[0]) end' "$f")
             [[ "$old" != null ]] || { echo "it has no value at .$arg"; return 1; }
             jv=$(json_value "$key" "$val" "$old")
             anchor="\"${arg##*.}\":"
@@ -469,10 +481,12 @@ promote_edit() {
                 anchor=${arg%.*}; anchor=${anchor##*.}
                 if [[ "$(jq -r '.[-2] | type' <<< "$pa")" == number ]]; then anchor="\"name\": *\"$anchor\""; else anchor="\"$anchor\":"; fi
             fi
+            # bounded: one setting value
             json_line_edit "$f" "$anchor" "${arg##*.}" "\"${arg##*.}\": $jv" 'setpath($p; $v)' --argjson p "$pa" --argjson v "$jv" ;;
         default)
             old=$(jq -c --arg k "$key" '.settings[] | select(.key == $k) | .default' "$f" 2> /dev/null) || { echo "it is not JSON"; return 1; }
             jv=$(json_value "$key" "$val" "${old:-null}")
+            # bounded: one setting value
             json_line_edit "$f" "\"key\": \"${key//./\\.}\"" default "\"default\": $jv" \
                 '.settings |= map(if .key == $k then .default = $v else . end)' --arg k "$key" --argjson v "$jv" ;;
         conf)

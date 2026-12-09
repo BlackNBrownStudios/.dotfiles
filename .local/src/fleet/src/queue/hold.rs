@@ -246,7 +246,7 @@ fn pr_tag(tag: &str) -> Option<&str> {
 }
 
 /// `^[^/]+/([^/#]+)#[0-9]+$`: a whole PR ref.
-fn whole_ref(r: &str) -> bool {
+pub(super) fn whole_ref(r: &str) -> bool {
     let Some((owner, rest)) = r.split_once('/') else {
         return false;
     };
@@ -479,11 +479,14 @@ impl<'a> Eval<'a> {
 
     /// stack_same_checkout: false when the PR lives in a repo whose checkout is not the project's
     /// own, so the dependent's worktree holds no commit of it (ar-5124). Unresolved reads as the same.
+    /// The answer is the repo's and the project's alone, so it is asked once a repo, not once a PR:
+    /// each ask loads the bash entry, and 13 PRs of one repo cost a listing 3.7 s (ar-8371).
     fn same_checkout(&mut self, r: &str, project: &str) -> bool {
         if !whole_ref(r) || project.is_empty() {
             return true;
         }
-        let key = format!("same:{r}@{project}");
+        let repo = r.split_once('#').map_or(r, |(repo, _)| repo);
+        let key = format!("same:{repo}@{project}");
         self.memo(&key, |e| {
             let (rc, _) = run(&e.w.glue, &["glue", "same-checkout", r, project], &[]);
             if rc == 0 { "1" } else { "" }.to_string()
@@ -983,6 +986,34 @@ mod tests {
         assert_eq!((two.why.as_str(), two.stack.as_str()), ("after a b", ""));
         let check = item(&w, "queued", "c", "plan: /x/plan.md\ntype: check\n");
         assert_eq!(e.hold("a", "", &check, "", false).why, "after a");
+    }
+
+    #[test]
+    fn the_checkout_is_asked_once_a_repo_and_project_not_once_a_pr() {
+        let s = Scratch::new("hold-same");
+        let mut w = world(&s);
+        let log = s.0.join("glue.log");
+        w.glue = script(
+            &s.0.join("bin/glue2"),
+            &format!(
+                "case $2 in pr-state) echo OPEN;; same-checkout) echo \"$3 $4\" >> {}; [ \"$4\" = p ];; esac",
+                log.display()
+            ),
+        );
+        item(&w, "running", "a", "open_pr: o/r#1\n");
+        item(&w, "running", "b", "open_pr: o/r#2\n");
+        let pa = item(&w, "queued", "pa", "plan: /x/plan.md\nproject: p\n");
+        let pb = item(&w, "queued", "pb", "plan: /x/plan.md\nproject: p\n");
+        let other = item(&w, "queued", "pc", "plan: /x/plan.md\nproject: q\n");
+        let mut e = Eval::new(&w);
+        assert_eq!(e.hold("a", "", &pa, "", false).stack, "a=o/r#1");
+        assert_eq!(e.hold("b", "", &pb, "", false).stack, "b=o/r#2");
+        assert_eq!(e.hold("b", "", &other, "", false).why, "after b");
+        assert_eq!(
+            fs::read_to_string(&log).unwrap(),
+            "o/r#1 p\no/r#2 q\n",
+            "one ask for o/r in p, one for o/r in q"
+        );
     }
 
     #[test]

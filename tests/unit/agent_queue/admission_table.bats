@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
-# admission.json (ar-6692, plan fleet-code P3): the one table of every intake exemption. agent-queue reads it
-# through the fleet crate (src/queue/admission.rs, `agent-queue store admission-exempt`) and notes-cli through src/admission.rs; both ask by row id and treat a
+# admission.json (ar-6692, plan fleet-code P3): the one table of every intake exemption, read by agent-core's src/admission.rs alone.
+# agent-queue asks it through the fleet crate (src/queue/admission.rs, `agent-queue store admission-exempt`) and notes-cli through src/admission.rs; both ask by row id and treat a
 # row that is absent or inactive as no exemption. This file pins the table against the code that reads it:
 #   (a) every row has the fields a reader of the table needs, and an id once;
 #   (b) every id the code names is a row, and every row is named by the code: no dead row, no silent skip;

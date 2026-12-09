@@ -80,7 +80,7 @@ SINCE=$((NOW - WINDOW_DAYS * 86400))
 # has no counts, and counts that could not be computed are an error.
 row() {
   if [ -n "$2" ]; then jq -c --arg e "$2" '. + {error: $e}' <<<"$1"
-  elif [ -n "${3:-}" ]; then jq -c --argjson c "$3" '. + $c' <<<"$1"
+  elif [ -n "${3:-}" ]; then jq -c --slurpfile c <(printf '%s\n' "$3") '. + $c[0]' <<<"$1"
   else jq -c '. + {error: "review answer could not be counted"}' <<<"$1"; fi
 }
 http_why() { local d; d="$(store_api_error "$2")"; printf 'HTTP %s%s' "$1" "${d:+: $d}"; }
@@ -100,12 +100,15 @@ steam() {
       *) row "$a" "$(http_why "$code" "$f")"; return ;;
     esac
     # Only the first page carries the lifetime summary.
+    # bounded: a number, flag or timestamp
     jq -e --argjson n "$n" '.success == 1 and ($n > 1 or (.query_summary.total_reviews | type == "number"))' "$f" >/dev/null 2>&1 \
       || { row "$a" "review answer has no query_summary"; return; }
+    # bounded: a numeric setting
     cur="$(jq -r --argjson since "$SINCE" --argjson per "$STEAM_PAGE" \
       'select((.reviews | length) == $per and .reviews[-1].timestamp_created >= $since) | .cursor // empty' "$f" 2>/dev/null)"
     [ -n "$cur" ] || break
   done
+  # bounded: a numeric setting
   row "$a" "" "$(jq -sc --argjson since "$SINCE" '
     .[0].query_summary as $s | [.[].reviews[]? | select(.timestamp_created >= $since)] as $r
     | {listed: true, total: $s.total_reviews, total_positive: $s.total_positive,
@@ -128,6 +131,7 @@ play() {
     tok="$(jq -r '.tokenPagination.nextPageToken // empty' "$f" 2>/dev/null)" || { row "$a" "review answer is not JSON"; return; }
     [ -n "$tok" ] || break
   done
+  # bounded: a numeric setting
   row "$a" "" "$(jq -sc --argjson since "$SINCE" '
     [.[].reviews[]? | .comments[0].userComment // empty | select((.lastModified.seconds | tonumber) >= $since)] as $r
     | {listed: true, recent: ($r | length), recent_positive: ($r | map(select(.starRating >= 4)) | length)}' "$TMP"/play."$2".* 2>/dev/null)"
@@ -146,11 +150,13 @@ app_store() {
     [ "$code" = 200 ] || { row "$a" "$(http_why "$code" "$f")"; return; }
     [ "$n" -gt 1 ] || jq -e '.meta.paging.total | type == "number"' "$f" >/dev/null 2>&1 \
       || { row "$a" "review answer has no paging total"; return; }
+    # bounded: a numeric setting
     url="$(jq -r --argjson since "$SINCE" "$JQ_EPOCH$ASC_AT"'
       select((.data | length) > 0 and (.data[-1].attributes.createdDate | at) >= $since) | .links.next // empty' "$f" 2>/dev/null)" \
       || { row "$a" "review answer could not be counted"; return; }
     [ -n "$url" ] || break
   done
+  # bounded: a numeric setting
   row "$a" "" "$(jq -sc --argjson since "$SINCE" "$JQ_EPOCH$ASC_AT"'
     .[0].meta.paging.total as $t | [.[].data[]?.attributes | select((.createdDate | at) >= $since)] as $r
     | {listed: true, total: $t, recent: ($r | length), recent_positive: ($r | map(select(.rating >= 4)) | length)}' "$TMP"/asc."$2".* 2>/dev/null)"
@@ -174,6 +180,7 @@ for s in steam play app_store; do
 done
 wait
 
+# bounded: a numeric setting
 doc="$(cat "$TMP"/row.* 2>/dev/null | jq -sc --argjson now "$NOW" --argjson w "$WINDOW_DAYS" \
   '{generated_epoch: $now, window_days: $w, apps: sort_by(.project, .store)}')"
 

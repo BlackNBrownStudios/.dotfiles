@@ -521,3 +521,46 @@ EOF
   assert_output --partial 'land-12 not started: its PR o/game#13 already merged; closed done'
   assert_equal "$(agent-queue show land-12 --json | jq -r .state)" done
 }
+
+# 2026-12-08 (ar-8533): shoudl-we-put-some-resilient-dif-p7 went back to the queue while its session sat idle in
+# unity-core-playground agent-19, and a pass started agent-24 on it, which landed #3693: one item, two live sessions.
+# A requeue drops `session:` but keeps `sessions:`, so the start reads the old conversation from there.
+@test "start --item refuses an item a Claude conversation of its own still runs, and leaves it queued; once that ends it starts (ar-8533)" {
+  project game beta "$SANDBOX/repos/game"
+  stub wt 'printf "wt %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-2"'
+  agent-queue add --project game --slug twice "work it once" >/dev/null
+  agent-queue claim twice --sid conv-old >/dev/null
+  mkdir -p "$HOME/.claude/sessions"
+  printf '{"pid":%s,"sessionId":"conv-old"}' "$$" > "$HOME/.claude/sessions/$$.json"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item twice
+  assert_failure 6
+  assert_output --partial 'start: twice is still live in Claude conversation conv-old; it stays queued'
+  assert_not_called 'wt new'
+  [ -n "$(qitem queued twice)" ] || fail "the refused item left the queue"
+  # NEGATIVE CONTROL: once that conversation ends, the same start goes ahead.
+  rm "$HOME/.claude/sessions/$$.json"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item twice
+  assert_success
+  assert_called 'wt new'
+  [ -n "$(qitem running twice)" ] || fail "the start did not move the item to running"
+}
+
+@test "start --resume of one conversation refuses while another conversation of the same item still runs (ar-8533)" {
+  project game beta "$SANDBOX/repos/game"
+  : > "$NOTES_FIXTURE/tmux.sessions.default"
+  CLAUDE_CODE_SESSION_ID=conv-a agent-queue add --project game --running --slug both "both" >/dev/null
+  agent-queue claim both --sid conv-b >/dev/null
+  mkdir -p "$HOME/.claude/sessions"
+  printf '{"pid":%s,"sessionId":"conv-a"}' "$$" > "$HOME/.claude/sessions/$$.json"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --project game --server default --session s1 \
+    --cwd "$SANDBOX/repos/game" --resume conv-b --item both
+  assert_failure
+  assert_output --partial 'start: both is still live in Claude conversation conv-a; end it before resuming conv-b'
+  assert_not_called 'claude --'
+  # NEGATIVE CONTROL: with conv-a ended, the resume goes ahead.
+  rm "$HOME/.claude/sessions/$$.json"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --project game --server default --session s1 \
+    --cwd "$SANDBOX/repos/game" --resume conv-b --item both
+  assert_success
+  assert_called 'AGENT_QUEUE_ITEM=both '
+}

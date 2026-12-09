@@ -6,13 +6,16 @@
 #
 # The files are tests/unit/*.bats and tests/integ/*.bats that HEAD adds or changes against the merge
 # base. The cases are the @test blocks whose lines the diff touches; a file whose diff touches no case
-# but adds or changes a line other than a comment outside them (a setup or helper change) counts every case in it. Each file, as HEAD has it, runs in a worktree of
+# but adds or changes a line other than a comment outside them (a setup or helper change) counts every case in it. Each file, as HEAD has it and until one settles the check, runs in a worktree of
 # the merge base, so the test meets the code before the fix. At least one case must fail there, and
 # not from a structural cause: a failure whose output matches a line of fail-before.patterns (a
 # missing command, file or helper, a syntax error) shows that the base lacks what the test calls,
 # not that it has the bug. A case that passes, skips, or never runs on the base does not count. The
 # limit: a bug whose own symptom is one of those shell errors reads as structural; drive it through a
-# check of the output the fix changes. It reads commits only (HEAD against the base), never the working
+# check of the output the fix changes. The check stops after the first file with a case that fails there for the
+# bug's reason, since that settles it: a fix that
+# changed 13 fleet-dispatch test files ran every case past the job's 10-minute guard (PR #5273).
+# It reads commits only (HEAD against the base), never the working
 # tree, and runs on the host as well as in the test image.
 # A file whose cases need the real notes binary skips without NOTES_BIN ("NOTES_BIN names no built
 # notes"), which counts as skipped. bats inherits the variable, so with NOTES_BIN set to a built notes
@@ -105,8 +108,9 @@ done < <(crate_links "$tree/base")
 git -C "$ROOT" diff --quiet "$mb" HEAD -- .local/src/fleet ||
   echo "fail-before: this change edits .local/src/fleet and the base borrows its build, so the base's agent-queue store calls run this change's code"
 
-total=0 real=0
+total=0 real=0 ran=0
 while read -r f; do
+  ran=$((ran + 1))
   cases "$f" >"$tree/names"
   [ -s "$tree/names" ] || { echo "fail-before: $f: no new or changed case"; continue; }
   mkdir -p "$tree/base/${f%/*}"
@@ -127,6 +131,7 @@ while read -r f; do
     esac
     echo "fail-before: $f: \"$name\": $say"
   done < <(case_verdicts "$tree/names" "$tree/tap")
+  [ "$real" -eq 0 ] || { echo "fail-before: $f settles the check, so the files after it are not run"; break; }
 done <<<"$files"
 
 if [ "$total" -eq 0 ]; then
@@ -134,7 +139,7 @@ if [ "$total" -eq 0 ]; then
   exit 0
 fi
 if [ "$real" -gt 0 ]; then
-  echo "fail-before: ok, $real of $total new or changed tests fail on base $short for the bug's reason"
+  echo "fail-before: ok, $real of $total new or changed tests fail on base $short for the bug's reason ($ran of $(grep -c . <<<"$files") changed file(s) run)"
   exit 0
 fi
 echo "fail-before: none of the $total new or changed tests fails on base $short for the bug's reason: a fix's test must fail without the fix, from the bug, not from a missing command, file or helper (tests/fail-before.sh)"

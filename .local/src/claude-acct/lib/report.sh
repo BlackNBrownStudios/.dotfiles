@@ -68,15 +68,17 @@ allowance_text() {
     esac
 }
 
-# fleet_line <usage rows> -> the Claude accounts in one line (FLEET_JQ): live sessions, burn against
+# fleet_line <usage rows> -> the Claude accounts in one line (`store fleet`): live sessions, burn against
 # what the windows can carry, how many sessions that is at the allowance in force, and when the
 # first one is back on pace, at this burn and with every session stopped.
 fleet_line() {
     local j now="${CLAUDE_ACCT_NOW:-$(date +%s)}"
-    j=$(jq -sc --argjson now "$now" "$FLEET_JQ"' fleet($now)
-        | {live, working, working_cost, rate, burn: (.burn // 0), keeps: (.keeps // 0), spare, runs_out, unread,
+    j=$(acct_store fleet --now "$now" <<< "$1") || return 0
+    # bounded: a number, flag or timestamp
+    j=$(jq -c '{live, working, working_cost, rate, burn: (.burn // 0), keeps: (.keeps // 0), spare, runs_out, unread,
            burn_at: ([.rows[] | select(.on_pace_burn != null) | {name, t: .on_pace_burn}] | min_by(.t)),
-           idle_at: ([.rows[] | select(.on_pace_idle != null) | {name, t: .on_pace_idle}] | min_by(.t))}' <<< "$1") || return 0
+           idle_at: ([.rows[] | select(.on_pace_idle != null) | {name, t: .on_pace_idle}] | min_by(.t))}' <<< "$j") || return 0
+    # bounded: a number, flag or timestamp
     jq -r --argjson now "$now" --arg allow "$(allowance_text)" '
         def at: if .t <= $now then "\(.name) now" else "\(.name) \(.t | strflocaltime("%a %H:%M"))" end;
         "fleet: \(.live) live (\(.working) working"
@@ -105,7 +107,7 @@ fleet_line() {
 # other singletons' textfiles (a fleet worker, with setup tokens only, read every source unread
 # and blanked every Burn row, 2026-11-18), and one that cannot tell leaves it.
 cmd_textfile() {
-    local dir tmp lease=0
+    local dir tmp lease=0 rows fleet
     dir=$(prom_textfile_target "${1:-}") || return 0
     if [[ -z "${1:-}" ]]; then
         # the units' own path (ExecCondition=%h/.local/bin/fleet-lease): a fleet worker's systemd
@@ -115,7 +117,9 @@ cmd_textfile() {
         (( lease == 0 )) || { echo "claude-acct: textfile skipped, fleet-lease cannot tell who holds the lease (exit $lease)" >&2; return 0; }
     fi
     tmp=$(mktemp "$dir/.claude_acct.prom.XXXXXX") || return 1
-    if all_json | jq -rs --argjson now "${CLAUDE_ACCT_NOW:-$(date +%s)}" "$FLEET_JQ"'
+    if rows=$(all_json) && fleet=$(acct_store fleet --now "${CLAUDE_ACCT_NOW:-$(date +%s)}" <<< "$rows") &&
+        # bounded: the fleet pool object, a dozen scalars and the runs_out step
+        jq -rs --argjson fleet "$fleet" '
         # the Anthropic account rides every series as email, so usage history follows the account and
         # not the folder name; a row with no known email (non-Claude kinds, a logged-out dir) has none
         def lbls: "account=\"\(.name)\",kind=\"\(.kind)\"" + (if (.email // "") != "" then ",email=\"\(.email | gsub("\\\\"; "\\\\") | gsub("\""; "\\\"") | gsub("\n"; "\\n"))\"" else "" end);
@@ -143,8 +147,8 @@ cmd_textfile() {
         (rows("claude_account_sustain_points_per_hour"; .sustain)),
         (rows("claude_account_on_pace_idle_timestamp_seconds"; .on_pace_idle)),
         (rows("claude_account_on_pace_burn_timestamp_seconds"; .on_pace_burn)),
-        # the fleet sum (FLEET_JQ); no burn or sustain line when no Claude account was summed
-        (fleet($now) | (.rate // empty | "claude_fleet_session_rate_points_per_hour \(.)"),
+        # the fleet sum (`store fleet`); no burn or sustain line when no Claude account was summed
+        ($fleet | (.rate // empty | "claude_fleet_session_rate_points_per_hour \(.)"),
             "claude_fleet_live_sessions \(.live)",
             (.burn // empty | "claude_fleet_burn_points_per_hour \(.)"),
             (.keeps // empty | "claude_fleet_sustain_points_per_hour \(.)"),
@@ -155,7 +159,7 @@ cmd_textfile() {
             (.runs_out // empty | "claude_fleet_run_out_timestamp_seconds \(.)")),
         (rows("claude_account_cost_24h_usd"; .usd_24h)),
         (rows("claude_account_usd_used"; .usd_used)),
-        (rows("claude_account_usd_budget"; .usd_max))' >> "$tmp" &&
+        (rows("claude_account_usd_budget"; .usd_max))' <<< "$rows" >> "$tmp" &&
         chmod 0644 "$tmp" && mv -f "$tmp" "$dir/claude_acct.prom"; then
         return 0
     fi
@@ -218,15 +222,16 @@ print(json.dumps({"aliases": r.get("model_group_alias") or {}, "fallbacks": fb})
     done | jq -s .)
     mkdir -p "$(dirname "$out")" || return 1
     tmp=$(mktemp "$(dirname "$out")/.gateway.json.XXXXXX") || return 1
-    if jq -n --argjson teams "$teams" --argjson keys "$keys" --argjson srcs "$srcs" --argjson routing "$routing" \
+    # bounded: harness names, one per harness; gateway aliases and fallbacks from one config; a number, flag or timestamp
+    if jq -n --slurpfile teams <(printf '%s\n' "$teams") --slurpfile keys <(printf '%s\n' "$keys") --argjson srcs "$srcs" --argjson routing "$routing" \
         --arg url "$(jq -r .gateway.url "$HARNESSES")" --arg conf "$conf" --argjson at "${CLAUDE_ACCT_NOW:-$(date +%s)}" '
         def budget: {spend, max_budget, blocked: (.blocked // false), budget_duration, budget_reset_at};
-        ($teams | if type == "array" then . else (.teams // .data // []) end) as $t
+        ($teams[0] | if type == "array" then . else (.teams // .data // []) end) as $t
         | ($t | map({(.team_id): .team_alias}) | add // {}) as $alias
         | {at: $at, url: $url, config: (if $conf == "" then null else $conf end),
            teams: [$t[] | {alias: .team_alias, id: .team_id} + budget
                    + {priority: .metadata.priority, note: .metadata.note}],
-           keys: [($keys.keys // [])[] | select(type == "object") | {alias: .key_alias, team: $alias[.team_id // ""]} + budget
+           keys: [($keys[0].keys // [])[] | select(type == "object") | {alias: .key_alias, team: $alias[.team_id // ""]} + budget
                   + {models: (.models // []), consumer: .metadata.consumer, priority: .metadata.priority, note: .metadata.note}],
            sources: $srcs, aliases: $routing.aliases, fallbacks: $routing.fallbacks}' > "$tmp"; then
         mv "$tmp" "$out"
@@ -273,6 +278,7 @@ room_source() {
     rpd=$(jq -r '.rpd // empty' <<< "$row")
     if [[ -n "$model" && -n "$rpd" && "$kind" == litellm-* ]] && jq -e .room.ok <<< "$row" >/dev/null &&
         n=$(route_rpd "$model" "$rpd") && [[ -n "$n" ]]; then
+        # bounded: a number, flag or timestamp
         row=$(jq -c --argjson n "$n" --arg m "$model" '.rpd_used = $n | if $n >= .rpd then .room += {ok: false, reason: "route_rpd",
             reasons: ((.room.reasons // []) + ["route_rpd"]),
             why: "\($n) requests on \($m) since 00:00 UTC, at its rpd of \(.rpd); it takes starts again after midnight UTC"} else . end' <<< "$row")
@@ -294,7 +300,7 @@ room_source() {
 # prints the same answer for readers: {pick (that account's name, or null), why (the refusal
 # sentence, or null), accounts (every account's name, dir, state, rank, live and room), sources (every
 # row of the sources file, the same fields with its kind: fleet-dispatch routes over them), fleet
-# (FLEET_JQ's keeps, rate, burn, working_cost and spare, and carries: the working Opus sessions the
+# (the fleet sum's keeps, rate, burn, working_cost and spare, and carries: the working Opus sessions the
 # accounts sustain at pace, null unread; spare is fleet-dispatch's pace target)}.
 cmd_room() {
     local all rows json=0 pick pdir pline unread closest cwhy within why=''
@@ -314,6 +320,7 @@ cmd_room() {
     # ranks behind every paced one, so naming the closest alone hid why a mostly unused week was
     # refused. Only a committed one carries the week clock, which is what refuses it. \x1f, not a
     # tab: read collapses a run of tabs, so an empty field would shift the rest.
+    # bounded: a number, flag or timestamp
     IFS=$'\x1f' read -r pick pdir pline unread closest cwhy within < <(jq -r --argjson now "${CLAUDE_ACCT_NOW:-$(date +%s)}" '
         def at: if . - $now > 518400 then strflocaltime("%m-%d %H:%M") else strflocaltime("%a %H:%M") end;
         def tail: if .run_out != null then ", runs out \(.run_out | at) at this rate"
@@ -338,10 +345,11 @@ cmd_room() {
         why="no account has room; $closest is the closest, $cwhy$within"
     fi
     if (( json )); then
-        jq --arg p "$pick" --arg w "$why" --argjson now "${CLAUDE_ACCT_NOW:-$(date +%s)}" "$FLEET_JQ"'{pick: (if $p == "" then null else $p end), why: (if $w == "" then null else $w end),
+        # bounded: a number, flag or timestamp
+        jq --arg p "$pick" --arg w "$why" --argjson fleet "$(acct_store fleet --now "${CLAUDE_ACCT_NOW:-$(date +%s)}" <<< "$all")" '{pick: (if $p == "" then null else $p end), why: (if $w == "" then null else $w end),
             accounts: [.[] | select(.kind == "claude") | {name, dir, state, rank, live, week_used, week_gone, five_hour, room}],
             sources: [.[] | select(.kind != "claude") | {name, kind, state, rank, live, max_live, max_live_basis, alert, week_used, week_gone, room}],
-            fleet: (fleet($now) | {keeps, rate, burn, working_cost, spare, carries: (if .keeps != null and (.rate // 0) > 0 then (.keeps / .rate | floor) else null end)})}' <<< "$all"
+            fleet: ($fleet | {keeps, rate, burn, working_cost, spare, carries: (if .keeps != null and (.rate // 0) > 0 then (.keeps / .rate | floor) else null end)})}' <<< "$all"
     elif [[ -n "$pick" ]]; then
         echo "claude-acct: room on $pline" >&2
         printf '%s\n' "$pdir"
@@ -381,6 +389,18 @@ cmd_usage_source() {
 # when this host reads it: fleet-dispatch places a harness on that source there, never here (here_harness_why).
 cmd_source_host() { source_host "${1:?usage: claude-acct source-host <name>}"; }
 
+# check pace's input: {pool, rows}, the Claude pool's runs_out step (`store fleet`) and each row's
+# unread and over-pace reasons. Non-zero when the rows or the pool sum cannot be read, never a quiet null.
+pace_rows() {
+    local now="${CLAUDE_ACCT_NOW:-$(date +%s)}" all fleet pool
+    all=$(all_json nospend) || return 1
+    fleet=$(acct_store fleet --now "$now" <<< "$all") || return 1
+    pool=$(jq -c .runs_out <<< "$fleet") || return 1
+    # bounded: the runs_out step, a few scalars or null
+    jq -sc --argjson out "$pool" '{pool: $out, rows: [.[] | {name, unread: (.state == "unread" and .kind != "claude"),
+            over: (if .alert and .kind != "claude" then [(.room.reasons // [])[] | select(. == "pace" or . == "reserve" or . == "capped")] else [] end)}]}' <<< "$all"
+}
+
 # check usage: can every account be read? A failed read sends every start to the default account
 # without a word, which is how the 2026-10-30 API change went two days unseen. `check tokens` is the
 # binary's own (the fleet crate's src/acct/token.rs) and never reaches here.
@@ -397,7 +417,7 @@ cmd_check() {
             [[ "$(jq 'any(.state == "unread")' <<< "$rows")" == false ]] ;;
         pace)
             # A source past its line is the room verdict's own words (pace, reserve, capped), never a
-            # second formula. The Claude accounts are one pool (FLEET_JQ): one account past its own
+            # second formula. The Claude accounts are one pool (`store fleet`): one account past its own
             # line trips nothing while the pool lasts to the resets, since a session moves and each
             # reset refills it; the pool running into the reserve before then trips. An unread source
             # cannot be told on pace, so it trips too; a Claude account's unread is check usage's (the
@@ -405,10 +425,7 @@ cmd_check() {
             # whose pace line dispatch rides) is never over pace here, though an unread one still trips: dispatch keeps to its
             # room either way.
             alert_ready || return 2
-            local now="${CLAUDE_ACCT_NOW:-$(date +%s)}"
-            rows=$(all_json nospend | jq -sc --argjson now "$now" "$FLEET_JQ"' (fleet($now) | .runs_out) as $out
-                | {pool: $out, rows: [.[] | {name, unread: (.state == "unread" and .kind != "claude"),
-                    over: (if .alert and .kind != "claude" then [(.room.reasons // [])[] | select(. == "pace" or . == "reserve" or . == "capped")] else [] end)}]}')
+            rows=$(pace_rows) || return 2
             jq -r '.pool as $out | .rows | (map(select(.unread) | .name)) as $u | (map(select(.over != [])) | map("\(.name) \(.over | join("+"))")) as $o
                 | if length == 0 then "no sources read"
                   elif $u == [] and $o == [] and $out == null then "every source on pace (\(length) sources)"
@@ -426,6 +443,7 @@ cmd_check() {
             hours=$(settings_get pace.UNDERUSE_HOURS); gap=$(settings_get pace.UNDERUSE_GAP_PCT)
             [[ -n "$hours" && -n "$gap" ]] || return 2
             shift
+            # bounded: a number, flag or timestamp
             rows=$(all_json nospend | jq -s --argjson now "$now" --argjson hours "$hours" --argjson gap "$gap" --args '
                 ($ARGS.positional) as $want
                 | [.[] | select(.kind != "claude" and .paced and (($want == []) or (.name as $n | $want | index($n))))] as $rs

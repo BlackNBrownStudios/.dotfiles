@@ -153,7 +153,7 @@ echo "agent-runtime is paused for intake (#intake/paused): ..." >&2; exit 6
 E
   run "$SCOUT"
   assert_success
-  assert_output --partial "held by the board's intake (daily cap or pause), filed again next run"
+  assert_output --partial "held by the board's intake, filed again next run"
   [ ! -s "$LINT_SCOUT_STATE/filed.tsv" ]
   [ "$(cat "$AGENTCTL_STATE_DIR/lint-scout/last-outcome")" = NOOP ]
 }

@@ -101,7 +101,7 @@ load 'main'
   assert_output --partial 'dispatch is held'
 }
 
-# 2026-11-10: four human urgent items sat 2h behind an account over its weekly pace while run-floor
+# 2026-11-10: four human urgent items sat 2h behind an account over its weekly pace while floor
 # starts kept `starved` silent: a run start in the window cleared everything.
 @test "starved: an urgent item no pass started is named even when a run pass started another item in the window" {
   local old; old=$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)

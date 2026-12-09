@@ -49,6 +49,7 @@ asks_md() {
 # always), and where to see them all. Ids and session targets stay in asks.md; the line is
 # read on a lock screen and in the briefing.
 asks_line() {
+  # bounded: a number, flag or timestamp
   jq -r --argjson k "$2" --argjson max "$3" '
     def age: if . < 48 then "\(floor)h" else "\(. / 24 | floor)d" end;
     # The first sentence is the question; the rest is context. A question is never cut:
@@ -144,6 +145,7 @@ launches_unlisted() {
 # a field that cannot be read.
 board_reading() {
   bench_profile || { echo '? ?'; return; }
+  # bounded: a numeric setting
   bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -er --arg p "$BENCH_PROFILE" --argjson days "$BOARD_SHIP_DAYS" "$JQ_LIB"'
     (.done // []) as $done
     | .rows | if type == "array" then . else error("no rows") end
@@ -240,6 +242,7 @@ ledger_proof() {
 ledger_asks() {
   local rows
   if rows=$(ask_rows 2>/dev/null); then
+    # bounded: a numeric setting
     jq -r --argjson d "$ASK_STALE_DAYS" '"asks_pending=\(length)", "asks_stale=\(map(select(.age_h > $d * 24)) | length)"' <<<"$rows"
   else
     echo "asks_pending=?"; echo "asks_stale=?"
@@ -277,6 +280,7 @@ ledger_local() {
     | if $n > 0 then .held / $n * 100 | round / 100 else "?" end' 2>/dev/null || echo '?')"
   # worktrees_held, worktrees_held_over_7d: trees held with nobody in them, and those idle past 7 days, from
   # the newest worktree-gc row; ? with no row, one older than WORKTREE_GC_STALE_H, or one dated in the future
+  # bounded: a number, flag or timestamp; a numeric setting
   jq -nrR --argjson t "$t" --argjson h "$WORKTREE_GC_STALE_H" '
     ([inputs] | last // "" | try fromjson catch null) as $r
     | if ($r | type) == "object" and ($r.epoch | numbers) != null and $r.epoch > $t - $h * 3600 and $r.epoch <= $t + 3600
@@ -365,26 +369,38 @@ rules_enforcer() {
   if [ $? = 0 ]; then echo ok; else echo dead; fi
 }
 
+# rules_src_tip <top> -> the ref a checkout's tracked sources are read at, empty for its working tree: the
+# HEAD of origin, or of the repo's one remote when it has no origin (home-config's only remote on a worker
+# is forgejo, so forgejo/HEAD); origin wins when it exists, even with no HEAD. The default branch's tip, never the checked-out branch's upstream, so text
+# committed here and not yet merged reads stale (ar-6241). A remote with no HEAD, or several remotes and
+# no origin, says so on stderr and gives the working tree.
+rules_src_tip() {
+  local top=$1 remotes remote=origin
+  remotes=$(git -C "$top" remote) || return 0
+  [ -n "$remotes" ] || return 0
+  if ! grep -qx origin <<<"$remotes"; then
+    # No wc -l: BSD wc pads its count, so the mac-mini would read one remote as several.
+    [[ $remotes != *$'\n'* ]] || { echo "fleet-bench rules: $top has the remotes ${remotes//$'\n'/, } and none is origin, so its working tree is read" >&2; return 0; }
+    remote=$remotes
+  fi
+  if git -C "$top" rev-parse -q --verify "refs/remotes/$remote/HEAD" >/dev/null; then echo "$remote/HEAD"
+  else echo "fleet-bench rules: $top has $remote but no $remote/HEAD, so its working tree is read; git -C $top remote set-head $remote -a fixes it" >&2
+  fi
+}
+
 # rules_source <path> <dir> -> REPLY: the file whose text is <path>'s rule text, empty when there is
 # none (the source is absent, or a directory); REPLY, not stdout, so RULES_SRC_REF outlives the call.
-# A file tracked in a git checkout with an origin/HEAD is that tip's copy, written under <dir>: an
-# empty file when the tip does not have it (gone from origin, or committed here and not yet merged),
+# A file tracked in a git checkout is its tip's copy (rules_src_tip), written under <dir>: an empty
+# file when the tip does not have it (gone from the remote, or committed here and not yet merged),
 # so its anchors read stale until it is. rc 1 when that copy cannot be written. An untracked or
-# ignored file, or one outside a checkout, is itself, and so is any file of a repo with no
-# origin/HEAD, whose origin is named on stderr once (`git remote set-head origin -a` fixes it), as
+# ignored file, or one outside a checkout, is itself, and so is any file of a repo with no tip, as
 # project-stage-check reads one (stages.md). The caller declares RULES_SRC_REF (repo -> ref).
 rules_source() {
   local real top rel ref type=
   REPLY=
   real=$(readlink -f -- "$1" 2>/dev/null) && [ ! -d "$real" ] || return 0
   if top=$(git -C "$(dirname -- "$real")" rev-parse --show-toplevel 2>/dev/null) && [ -n "$top" ]; then
-    if [ -z "${RULES_SRC_REF[$top]+x}" ]; then
-      RULES_SRC_REF[$top]=
-      if git -C "$top" rev-parse -q --verify origin/HEAD >/dev/null; then RULES_SRC_REF[$top]=origin/HEAD
-      elif git -C "$top" remote get-url origin >/dev/null 2>&1; then
-        echo "fleet-bench rules: $top has an origin but no origin/HEAD, so its working tree is read; git -C $top remote set-head origin -a fixes it" >&2
-      fi
-    fi
+    [ -n "${RULES_SRC_REF[$top]+x}" ] || RULES_SRC_REF[$top]=$(rules_src_tip "$top")
     ref=${RULES_SRC_REF[$top]} rel=${real#"$top"/}
     [ -z "$ref" ] || type=$(git -C "$top" cat-file -t "$ref:$rel" 2>/dev/null)
     if [ -n "$ref" ] && { [ "$type" = blob ] || git -C "$top" ls-files --error-unmatch -- "$rel" >/dev/null 2>&1; }; then

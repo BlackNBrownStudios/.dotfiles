@@ -7,9 +7,11 @@ pub mod ask;
 pub mod bench;
 pub mod call;
 pub mod clock;
+pub mod ere;
 pub mod hash;
 pub mod json;
 pub mod queue;
+pub mod sha256;
 
 /// How long a spawn keeps retrying an exec that fails with ETXTBSY, and its first and longest
 /// pause: the busy window is one fork-to-exec of another thread, short unless that thread is
@@ -46,6 +48,11 @@ pub(crate) fn busy_retry<T>(
 /// `cmd.output()` through `busy_retry`.
 pub(crate) fn output(cmd: &mut std::process::Command) -> std::io::Result<std::process::Output> {
     busy_retry(BUSY_BUDGET, || cmd.output())
+}
+
+/// `cmd.spawn()` through `busy_retry`.
+pub(crate) fn spawn(cmd: &mut std::process::Command) -> std::io::Result<std::process::Child> {
+    busy_retry(BUSY_BUDGET, || cmd.spawn())
 }
 
 /// `cmd.status()` through `busy_retry`.
