@@ -2,7 +2,8 @@
 // The Settings tab, in its inner tabs, each drawn and read only while it shows. Fleet is the
 // registry, from /api/settings (hub_core::settings_page, the page the hub TUI draws
 // too): every setting, its value in force, where that came from, and the one place to change it.
-// Each group is a collapsible section holding one table of setting rows (setrow.js `setRow`: the
+// Each section (hub_core::settings_page::SECTIONS, one per system: Capacity, Runners, Hooks, ...) is a
+// collapsible section holding one table of setting rows (setrow.js `setRow`: the
 // input, how long it lasts, Set and End on the row; a click on the label opens its detail). Each
 // write posts /api/settings/set or /end, which audit it as agent-web; the server's own words come
 // back on a refusal. A standing override older than the page's stale days is flagged, and Promote
@@ -19,7 +20,7 @@
 // The overrides file pushes (watcher.rs SETTINGS_EVENT), so the timed re-read (queryTab ms) is only the stale-days clock.
 const SETTINGS_REFRESH_MS = 300e3;
 // The inner tabs each source feeds: the registry, and settings-live.js's switches.
-const SETTINGS_REG = ["fleet"], SETTINGS_LIVE = ["switches", "watches"];
+const SETTINGS_REG = ["fleet", "bars"], SETTINGS_LIVE = ["switches", "watches"];
 const settingsPart = () => innerOf("settings", st.arg)[0];
 const settingsShows = (parts) => st.tab === "settings" && parts.includes(settingsPart());
 
@@ -88,13 +89,13 @@ function settingsRecent() {
   return cfold("settings-recent", secHead("", "Recent changes", r?.rows ? r.rows.length : null, "", "span"), body, sset.open, true);
 }
 
-// Fleet draws the groups whose inner (hub_core::settings_page::inner_of) is fleet, each a section that
-// folds over one table; intake's and dispatch's are Flow's link panels (flow-intake.js, flow-dispatch.js).
-function settingsBody(d) {
-  return settingsTally(d) + d.groups.filter((g) => g.inner === "fleet").map((g) =>
-    cfold("settings-" + g.id, secHead("settings-" + g.id, g.title.text, g.items.length, "", "span"), setTable(g.items, settingsRowOpts()), sset.open, true)).join("") +
-    settingsRecent();
-}
+// Fleet draws the sections whose inner (hub_core::settings_page::inner_of) is fleet, each a section that
+// folds over one table; Bars draws the KPI bars the same way; intake's and dispatch's are Flow's link
+// panels (flow-intake.js, flow-dispatch.js).
+const settingsSections = (d, inner) => d.groups.filter((g) => g.inner === inner).map((g) =>
+  cfold("settings-" + g.id, secHead("settings-" + g.id, g.title.text, g.items.length, "", "span"), setTable(g.items, settingsRowOpts()), sset.open, true)).join("");
+const settingsBody = (d) => settingsTally(d) + settingsSections(d, "fleet") + settingsRecent();
+const settingsBars = (d) => settingsSections(d, "bars");
 
 // The field in use keeps focus through a repaint: a timed re-read or a pushed event redraws the tab.
 const settingsFocus = () => {
@@ -117,6 +118,7 @@ function settingsRender() {
     : stalePanel(sset.err) + (sset.data.error ? errPanel(sset.data.error, { card: true }) : draw(sset.data)));
   const parts = {
     fleet: () => innerWrap("settings", "settings", reg(settingsBody)),
+    bars: () => innerWrap("settings", "bars", reg(settingsBars)),
     switches: () => innerWrap("settings", "switches", settingsLiveBody(settingsSwitches)),
     watches: () => innerWrap("settings", "watches", settingsLiveBody(settingsWatches)),
   };

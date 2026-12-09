@@ -203,3 +203,15 @@ claude_end_item() {
   assert_failure 2
 }
 
+@test "backfill-end: a failed close whose slug a later item took is left, so its end never lands on the later run (negative control)" {
+  claude_end_item cl-old '{"type":"assistant","timestamp":"2026-11-24T09:01:00.000Z","isApiErrorMessage":true,"message":{"content":[{"type":"text","text":"API Error: 529 overloaded"}]}}'
+  agent-queue move cl done --status failed >/dev/null
+  started_item cl lab:game-agent-3 run
+  agent-queue move cl done --status ok >/dev/null
+  run cmd_backfill_end 30
+  assert_success
+  assert_line 'backfill-end: 0 item(s) of the last 30d given an end_reason'
+  assert_line 'backfill-end: 1 item(s) left as they are: a later item took the slug, and agent-queue set writes that one'
+  for f in "$AGENT_QUEUE_DIR"/done/*/*-cl*.md; do assert_equal "$(qfield "$f" end_reason)" ''; done
+}
+

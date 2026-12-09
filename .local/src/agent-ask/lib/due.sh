@@ -2,6 +2,9 @@
 # agent-ask lib/due.sh: Time-driven asks: live answers that land after a delay, rejudging timed-out ones (sweep, assume-due), and park, unpark, expire and recommend.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
+# drop_arm <file>: the ask is not armed any more, and keeps no answer to assume.
+drop_arm() { drop_field "$1" assume_at assume_answer "${@:2}"; }
+
 # delay_rows: the live cells as `<type> <level> <minutes>`, one per line; the one reader of
 # DELAY_RULES (space or comma separated). A hard stop (JUDGE_HARD_STOPS), a row that is not
 # `<type>@<level>=<minutes>`, a level that is none of JUDGE_LEVELS and a second row for one type that does not reach a higher level than its
@@ -325,7 +328,7 @@ cmd_park() {
     esac
   done
   [ -n "$id" ] || { echo "usage: agent-ask park <id> [--until <date>]" >&2; return 2; }
-  f="$(find_ask "$id")"
+  f="$(ask_file "$id")"
   [ -n "$f" ] || { echo "agent-ask: no ask '$id'" >&2; return 1; }
   [ "$(field "$f" status)" = pending ] || { echo "agent-ask: $id is $(field "$f" status); only a pending ask parks" >&2; return 1; }
   if [ -n "$until" ]; then
@@ -347,7 +350,7 @@ cmd_park() {
 cmd_unpark() {
   local id="${1:-}" f
   [ -n "$id" ] || { echo "usage: agent-ask unpark <id>" >&2; return 2; }
-  f="$(find_ask "$id")"
+  f="$(ask_file "$id")"
   [ -n "$f" ] || { echo "agent-ask: no ask '$id'" >&2; return 1; }
   drop_field "$f" parked_until parked_at parked_by
   queue_changed
@@ -520,7 +523,7 @@ cmd_recommend() {
   local id="${1:-}" opt="${2:-}"
   [ -n "$id" ] && [ -n "$opt" ] || { echo "usage: agent-ask recommend <id> <option> [why...]" >&2; return 2; }
   shift 2
-  local f; f="$(find_ask "$id")"
+  local f; f="$(ask_file "$id")"
   [ -n "$f" ] || { echo "agent-ask: no ask '$id'" >&2; return 1; }
   local options; options="$(field "$f" options)"
   case "|$options|" in
@@ -545,7 +548,7 @@ cmd_line() {
   shift
   text="$(oneline "$*")"
   [ -n "$text" ] || { echo "usage: agent-ask line <id> <text...>" >&2; return 2; }
-  f="$(find_ask "$id")"
+  f="$(ask_file "$id")"
   [ -n "$f" ] || { echo "agent-ask: no ask '$id'" >&2; return 1; }
   (
     command -v flock >/dev/null 2>&1 && flock 9
