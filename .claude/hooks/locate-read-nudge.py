@@ -23,15 +23,29 @@ NUDGE = (
 )
 
 
+def transcript(data):
+    """The transcript holding this call: a subagent's own, else the session's.
+
+    A subagent's payload carries agent_id, and its transcript_path names the main session's file,
+    which holds none of the subagent's calls, so the pair was never found there. Subagents made
+    41 to 47% of the fleet's locate pairs on 2026-12-07 and 08 (claude-recall tool-calls).
+    """
+    main, agent = data.get("transcript_path") or "", data.get("agent_id")
+    if not agent or not main.endswith(".jsonl"):
+        return main
+    own = data.get("agent_transcript_path") or os.path.join(main[:-6], "subagents", f"agent-{agent}.jsonl")
+    return own if os.path.isfile(own) else ""
+
+
 def nudge_text(data):
     """The nudge for this call, or None when it reads nothing an earlier grep located."""
     tin = data.get("tool_input") or {}
-    if not data.get("transcript_path") or (data.get("tool_name") == "Read" and not tin.get("limit")):
+    path = transcript(data)
+    if not path or (data.get("tool_name") == "Read" and not tin.get("limit")):
         return None  # a Read with no limit is a whole-file read, never a pair: skip the import
     sys.path.append(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", ".local", "src", "claude-recall"))
     from claude_recall.tool_calls import LOCATE_CONTEXT, locate_pair
-    path = locate_pair(data["transcript_path"], data.get("tool_use_id"), data.get("tool_name"), tin,
-                       data.get("cwd") or os.getcwd())
+    path = locate_pair(path, data.get("tool_use_id"), data.get("tool_name"), tin, data.get("cwd") or os.getcwd())
     return NUDGE.format(path=path, near=LOCATE_CONTEXT) if path else None
 
 
