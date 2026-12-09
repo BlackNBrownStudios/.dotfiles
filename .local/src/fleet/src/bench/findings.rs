@@ -58,15 +58,6 @@ fn units(x: Option<f64>) -> String {
     x.map_or("?".into(), |x| json::num(round1(x)))
 }
 
-/// `dur`: seconds as `1.5h` from an hour, else `25m`.
-fn dur(s: f64) -> String {
-    if s >= 3600.0 {
-        format!("{}h", json::num(round1(s / 3600.0)))
-    } else {
-        format!("{}m", json::num((s / 60.0).round()))
-    }
-}
-
 /// `to_entries[]` of `. // {}`: an object's pairs, none for anything else.
 fn entries(v: &Value) -> &[(String, Value)] {
     match v {
@@ -490,7 +481,7 @@ fn pool_conclusion(p: &Pool, bind: &str, l: &Limits) -> String {
     }
     let mut c = format!(
         "oldest job waited {} with {}/{} slots busy",
-        dur(p.wait),
+        agent_core::fmt::dur_secs(p.wait),
         units(p.k.u),
         units(p.k.s)
     );
