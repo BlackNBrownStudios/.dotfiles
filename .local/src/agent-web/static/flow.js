@@ -184,16 +184,17 @@ function railPanel(e, isLink, open, acts = "", snap = "") {
     (isLink ? "" : railMoves(e.moves)) + railProblems(e, open) + `</div>`;
 }
 
-// The panel's note on where its lines come from: every fact, strip line, move and problem, and a
-// stop the snapshot called, is read from fleet-bench's snapshot, so the panel says how old it is
-// (red past `STALE_SECS`, or when it names no time). A live hold's stop is not the snapshot's, but
-// the note sits over the whole panel and says only what the lines below were last read at.
+// The panel's note on the snapshot's age: its facts, moves, problems and a stop the snapshot called
+// are read from fleet-bench's snapshot (red past `STALE_SECS`, or when it names no time). A link's
+// path, owner and a live hold are current, so the note names the snapshot's figures, not every line.
+// The page head says when the snapshot was written (`railAge`); this says how old that makes the
+// figures under it.
 function railSnap(r) {
   if (!r || r.reading || r.absent || r.error) return "";
-  if (!r.age) return r.stale ? `<div class="rstop rsnap">Lines below are from a snapshot of unknown age</div>` : "";
+  if (!r.age) return r.stale ? `<div class="rstop rsnap">Snapshot figures below are of unknown age</div>` : "";
   const at = r.as_of ? `, as of ${esc(r.as_of)}` : "";
-  return r.stale ? `<div class="rstop rsnap">Lines below are from the snapshot, ${esc(r.age)} old (stale${at})</div>`
-    : `<div class="muted fnote rsnap">Lines below are from the snapshot, ${esc(r.age)} old${at}</div>`;
+  return r.stale ? `<div class="rstop rsnap">Snapshot figures below are ${esc(r.age)} old (stale${at})</div>`
+    : `<div class="muted fnote rsnap">Snapshot figures below are ${esc(r.age)} old${at}</div>`;
 }
 
 // The entry `key` names, with whether it is a link; null when the rail has none.

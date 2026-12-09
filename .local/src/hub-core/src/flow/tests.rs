@@ -5,7 +5,6 @@ use crate::queue::{Item, Stats, LIST_FAILED};
 use crate::queue_verdict::{Line, Verdict};
 use crate::settings_live::Holds;
 
-mod age;
 mod promote;
 pub(crate) mod rail;
 

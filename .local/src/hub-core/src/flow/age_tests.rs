@@ -1,4 +1,5 @@
 //! The snapshot's age on the rail: every panel line drawn from it says how old it is.
+use super::tests::{pipe, stages};
 use super::*;
 
 #[test]
