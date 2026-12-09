@@ -1,5 +1,42 @@
 use super::*;
 
+/// The JSON keys of `hub ci --json`'s glance, in order: readers read them by name.
+const GLANCE_KEYS: &[&str] = &[
+    "alert",
+    "busy",
+    "cpu",
+    "done",
+    "done_1h",
+    "done_5h",
+    "down",
+    "drain",
+    "expected",
+    "feed",
+    "head",
+    "hosted",
+    "idle",
+    "kinds",
+    "level",
+    "long",
+    "machines",
+    "next",
+    "oldest",
+    "parts",
+    "pass",
+    "pass_1h",
+    "pass_5h",
+    "pending",
+    "pending_line",
+    "queued",
+    "runs",
+    "units",
+    "unity",
+    "unread",
+    "up",
+    "waiting",
+    "waiting_more",
+];
+
 /// ar-3326: the glance every surface renders counts each slot once and names what the slots
 /// are doing.
 #[test]
@@ -34,43 +71,7 @@ fn the_glance_counts_each_slot_once() {
     // Readers of `hub ci --json` read these JSON keys by name, so a renamed field shows here first.
     let v = serde_json::to_value(g).unwrap();
     let keys = |v: &Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
-    assert_eq!(
-        keys(&v),
-        [
-            "alert",
-            "busy",
-            "cpu",
-            "done",
-            "done_1h",
-            "done_5h",
-            "down",
-            "drain",
-            "expected",
-            "feed",
-            "head",
-            "hosted",
-            "idle",
-            "kinds",
-            "level",
-            "long",
-            "machines",
-            "next",
-            "oldest",
-            "parts",
-            "pass",
-            "pass_1h",
-            "pass_5h",
-            "pending",
-            "pending_line",
-            "queued",
-            "runs",
-            "units",
-            "unity",
-            "up",
-            "waiting",
-            "waiting_more"
-        ]
-    );
+    assert_eq!(keys(&v), GLANCE_KEYS);
     assert_eq!(
         keys(&v["kinds"][0]),
         ["done", "done_1h", "done_5h", "kind", "oldest", "pass", "running", "usual", "waiting"]
@@ -123,6 +124,11 @@ fn the_day_counts_runs_since_midnight_by_outcome_and_a_cancel_or_skip_is_no_pass
         d.pass,
         Some(6.0 / 9.0),
         "passed of passed and failed; a cancel is neither"
+    );
+    assert_eq!(
+        d.cancelled_share,
+        Some(0.25),
+        "cancelled of all 12 finished runs, beside the pass rate"
     );
     assert_eq!((d.local, d.local_pass, d.read), (2, Some(0.5), true));
     assert_eq!(
@@ -234,7 +240,8 @@ fn a_failed_pod_read_says_so_and_names_no_arc_host_a_machine() {
     // A read that answers puts the runner back on its pod's node.
     let mut ok = clustered();
     ok.derive();
-    assert_eq!(ok.ci.glance.feed, i.feed().map(String::from));
+    assert_eq!(ok.ci.glance.feed, i.feed());
+    assert_eq!(ok.ci.glance.unread, i.unread());
     assert!(ok.ci.glance.units.is_some());
 }
 

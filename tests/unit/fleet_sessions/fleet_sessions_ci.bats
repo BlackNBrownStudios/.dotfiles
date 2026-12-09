@@ -52,6 +52,22 @@ load 'common'
   assert_output ''
 }
 
+@test "main_state passes over a red that failed only in setup: it neither starts nor ends a streak (ar-8046)" {
+  # su <run title> <sha> <minute>: a red the ledger stamped setup_only (2026-11-30: a GnuTLS checkout fetch, run 46504212196)
+  su() { r "$1" failure "$2" "$3" | jq -c '. + {setupOnly: true}'; }
+  run main_state <<<"[$(r Tests success g1 1),$(su Tests s1 2)]"
+  assert_output ''
+  # it does not hide a real red before it, nor end the wait on an open run after a one-run red
+  run main_state <<<"[$(r Tests success g1 1),$(r Tests failure r1 2),$(su Tests s1 3)]"
+  assert_output "$(printf 'Tests\tr1\tg1\t-')"
+  local at4; at4="$(date -ud 2026-10-25T10:04:00Z +%s)"
+  run main_state <<<"[$(r Tests failure r1 2),$(su Tests s1 3),{\"workflowName\":\"Tests\",\"workflowPath\":\"Tests.yml\",\"status\":\"queued\",\"conclusion\":null,\"headSha\":\"n1\",\"createdAt\":\"2026-10-25T10:04:00Z\"}]"
+  assert_output "$(printf 'Tests\tr1\t-\t%s' "$at4")"
+  # NEGATIVE CONTROL: the same red not stamped is a real red
+  run main_state <<<"[$(r Tests success g1 1),$(r Tests failure s1 2)]"
+  assert_output "$(printf 'Tests\ts1\tg1\t-')"
+}
+
 @test "main_state names the start of a later run still open after a one-run red, and nothing after a second red (ar-7198)" {
   # o <name> <status> <sha> <minute> [path]: a run the ledger still holds open
   o() { printf '{"workflowName":"%s","workflowPath":"%s","status":"%s","conclusion":null,"headSha":"%s","createdAt":"2026-10-25T10:%02d:00Z"}' "$1" "${5:-$1.yml}" "$2" "$3" "$4"; }
@@ -168,6 +184,34 @@ load 'common'
   assert_output 'STALLED PR #9 failed validation (validate-s-abc): fix its findings (agent-queue show s) and push'
   run b idle 0 0 0 30 1 0 1 9 OPEN PASS 1 - - - - - - - 'own:s' "validate-s-abc, a second agent's review"
   assert_output "WORKING PR #9 waiting on validate-s-abc, a second agent's review"
+}
+
+@test "end to end: a red that failed only in a checkout fetch raises no NIGHTLY row and no nightly red stall (ar-8046)" {
+  git init -q --bare "$SANDBOX/origin.git"
+  git clone -q "$SANDBOX/origin.git" "$SANDBOX/wt" 2>/dev/null
+  git -C "$SANDBOX/wt" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
+  green="$(git -C "$SANDBOX/wt" rev-parse HEAD)"
+  git -C "$SANDBOX/wt" -c user.email=t@t -c user.name=t commit -q --allow-empty -m 'feat: x (#4187)'
+  red="$(git -C "$SANDBOX/wt" rev-parse HEAD)"
+  git -C "$SANDBOX/wt" push -q origin HEAD:main 2>/dev/null
+  git -C "$SANDBOX/wt" fetch -q origin
+  git -C "$SANDBOX/wt" checkout -q -b feat/x "$red"
+  phases_plan '- [ ] Phase 1: fix main'
+  panel "$SANDBOX/wt" "$SANDBOX/plan.md"
+  gh_script 'exit 1'; printf 'feat/x\t4187\tMERGED\tPASS\t%s\n' "$red" > "$LEDGER_DIR/prs.tsv"
+  printf '#!/usr/bin/env bash\n' > "$SANDBOX/bin/fleet-assess"
+  chmod +x "$SANDBOX/bin/fleet-assess"
+  # 2026-11-30: shell tests run 46504212196 failed only in a GnuTLS checkout fetch; agent-30 was stalled for #4187
+  ledger main "[$(r Tests success "$green" 1),$(r Tests failure "$red" 2 | jq -c '. + {setupOnly: true}')]"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  [ -z "$(jq -c 'select(.bucket == "NIGHTLY")' <<<"$output")" ]
+  refute_output --partial 'nightly red after'
+  # NEGATIVE CONTROL: the same red not stamped setup_only is the nightly red it always was
+  ledger main "[$(r Tests success "$green" 1),$(r Tests failure "$red" 2)]"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json --fresh
+  assert_success
+  [ "$(jq -r 'select(.bucket != "NIGHTLY") | .reason' <<<"$output")" = "nightly red after PR #4187: Tests @${red:0:8} (#4187)" ]
 }
 
 @test "end to end: a nightly red after a merge names the merging session as owner" {

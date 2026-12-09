@@ -41,7 +41,7 @@ const CI_CRON_LATE_S: i64 = 3600;
 const K8S: &str = "k8s";
 
 /// One finished run, newest first on its row.
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
 pub struct Run {
     pub at: Option<i64>,
     pub result: String,
@@ -55,7 +55,7 @@ pub struct Run {
 }
 
 /// One thing that runs on its own.
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
 pub struct Schedule {
     /// `ci`, `agentctl`, `timer` or `k8s`.
     pub kind: String,
@@ -108,16 +108,12 @@ pub struct Schedule {
     /// `streak_text` for a surface that has only the JSON.
     pub streak_word: String,
     /// The service it starts, as a red's `unit <name>` names it.
-    #[serde(skip)]
     unit: String,
     /// The words a watch's `where:` must all name to be about this row.
-    #[serde(skip)]
     words: Vec<String>,
     /// Turned off: a disabled runner, a suspended CronJob.
-    #[serde(skip)]
     off: bool,
     /// Seconds a run may be late past its two intervals before the row reads stale.
-    #[serde(skip)]
     grace: i64,
 }
 
@@ -287,10 +283,11 @@ impl Row for Schedule {
 }
 
 /// Every schedule, exceptions first: failing, stale, never, then no purpose, then by kind and name.
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
 pub struct Schedules {
     pub at: i64,
     /// `41 scheduled: 3 failing, 1 stale, 2 never ran, 4 off, 2 no purpose, CI read 4m ago`.
+    #[serde(deserialize_with = "crate::display::read::sub")]
     pub summary: crate::display::Shown,
     pub rows: Vec<Schedule>,
     /// `<source>: <why>` for each source that could not be read.

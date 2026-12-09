@@ -4,7 +4,7 @@
 //! failed; a median the headline cannot take still fails, as it did.
 
 use super::board::values;
-use super::cli::{flags_only, json_flag, need, print, whole, Fail};
+use super::cli::{first_at, flags_only, need, print, whole, Fail};
 use super::kpi::{median, tot};
 use crate::call::Call;
 use crate::clock;
@@ -952,7 +952,7 @@ fn show_op(c: &Call) -> Result<String, Fail> {
         }
         "session-rows" => {
             flags_only(c, &["--stats", "--outcomes", "--spend", "--ci"])?;
-            let (o, spend) = (json_flag(c, "--outcomes")?, json_flag(c, "--spend")?);
+            let (o, spend) = (first_at(c, "--outcomes")?, first_at(c, "--spend")?);
             session_rows(&rows(c, "--stats")?, &o, &spend, &rows(c, "--ci")?)
         }
         "depth-table" => {
@@ -964,22 +964,22 @@ fn show_op(c: &Call) -> Result<String, Fail> {
             session_time(&rows(c, "--rows")?, whole(c, "--since")?)
         }
         "windows" => {
-            flags_only(c, &["--json"])?;
-            windows(&json_flag(c, "--json")?).map_err(Fail::Read)?
+            flags_only(c, &["--data"])?;
+            windows(&first_at(c, "--data")?).map_err(Fail::Read)?
         }
         "epics" => {
-            flags_only(c, &["--json", "--now", "--win"])?;
+            flags_only(c, &["--data", "--now", "--win"])?;
             let win = f(&arg_json(c, "--win")?);
-            epics(&json_flag(c, "--json")?, whole(c, "--now")?, win)
+            epics(&first_at(c, "--data")?, whole(c, "--now")?, win)
         }
         "forecast-label" => {
             flags_only(c, &["--file", "--now"])?;
             forecast_label(&rows(c, "--file")?, whole(c, "--now")?)
         }
         "wakes" => {
-            flags_only(c, &["--json", "--target", "--win"])?;
+            flags_only(c, &["--data", "--target", "--win"])?;
             let target = arg_json(c, "--target")?;
-            wakes(&json_flag(c, "--json")?, &target, need(c, "--win")?).map_err(Fail::Read)?
+            wakes(&first_at(c, "--data")?, &target, need(c, "--win")?).map_err(Fail::Read)?
         }
         _ => return bottleneck_op(c),
     })
@@ -990,8 +990,8 @@ fn bottleneck_op(c: &Call) -> Result<String, Fail> {
         "bottleneck-json" => {
             flags_only(c, &["--scope", "--stats", "--runs", "--pool", "--low"])?;
             let (pool, low, w) = (
-                json_flag(c, "--pool")?,
-                json_flag(c, "--low")?,
+                first_at(c, "--pool")?,
+                first_at(c, "--low")?,
                 rows(c, "--stats")?,
             );
             let b = Bottleneck {
@@ -1004,18 +1004,18 @@ fn bottleneck_op(c: &Call) -> Result<String, Fail> {
             b.data().to_pretty() + "\n"
         }
         "bottleneck-table" => {
-            flags_only(c, &["--json"])?;
-            bottleneck_table(&json_flag(c, "--json")?)
+            flags_only(c, &["--data"])?;
+            bottleneck_table(&first_at(c, "--data")?)
         }
         "bottleneck-stalled" => {
-            flags_only(c, &["--json", "--max", "--span"])?;
+            flags_only(c, &["--data", "--max", "--span"])?;
             let max = arg_json(c, "--max")?;
-            bottleneck_stalled(&json_flag(c, "--json")?, &max, need(c, "--span")?)
+            bottleneck_stalled(&first_at(c, "--data")?, &max, need(c, "--span")?)
         }
         "bottleneck-pools" => {
-            flags_only(c, &["--json", "--max", "--win"])?;
+            flags_only(c, &["--data", "--max", "--win"])?;
             let max = arg_json(c, "--max")?;
-            bottleneck_pools(&json_flag(c, "--json")?, &max, need(c, "--win")?)
+            bottleneck_pools(&first_at(c, "--data")?, &max, need(c, "--win")?)
                 .map_err(Fail::Read)?
         }
         _ => return time_op(c),
@@ -1026,8 +1026,8 @@ fn time_op(c: &Call) -> Result<String, Fail> {
     let files = ["--spend", "--fig", "--merges", "--stats", "--runs"];
     flags_only(c, &[&files[..], &["--since", "--now"]].concat())?;
     let (spend, fig, w) = (
-        json_flag(c, "--spend")?,
-        json_flag(c, "--fig")?,
+        first_at(c, "--spend")?,
+        first_at(c, "--fig")?,
         rows(c, "--stats")?,
     );
     let merges = raw(c, "--merges")?;

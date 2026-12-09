@@ -2,7 +2,7 @@
 # fleet-dispatch, `fill` and `start` by a brief, a row or a resume, and the model, account and launch line a start gets.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 106 (estimated at 2 s a test; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 110 (estimated at 2 s a test; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -32,13 +32,19 @@ load 'common'
   assert_equal "$(ls "$AGENT_QUEUE_DIR/queued" | wc -l)" 2
 }
 
-@test "a queued board item holds its area against another pick" {
+# A queued item with no work in flight holds no area, so a sibling waits a pass at most, not behind a
+# held item for hours (ar-8361); requeued with an open PR, it holds the area again.
+@test "a pass promotes one row an area; a queued board item with no work in flight frees the sibling for the next fill, one with an open PR holds it" {
   game_ready
   row game human 'fix crash on save' "- [ ] fix crash on save $T"
   verdict game human 'fix crash on save' dispatch S 1 'fix crash on load'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
   assert_success
   assert_equal "$(ls "$AGENT_QUEUE_DIR/queued" | wc -l)" 1
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" fill --dry-run
+  assert_output --partial 'fix crash on save'
+  assert_output --partial 'ready'
+  sed -i '0,/^---$/s//open_pr: o\/game#7\n---/' "$AGENT_QUEUE_DIR"/queued/*.md
   run "$REPO_ROOT/.local/bin/fleet-dispatch" fill --dry-run
   refute_output --partial 'ready'
 }
@@ -217,7 +223,7 @@ load 'common'
   run ask_failed_rows
   assert_success
   assert_equal "$(judged_keys | awk -F'\t' '$4 == "*" { print $3 }')" 'gm-1'
-  grep -q 'ask_failed_rows: game agent row gm-1 did not join its board.s decision sheet' "$FLEET_DISPATCH_DIR/log.md" || fail "no log line"
+  grep -q 'ask_failed_rows: game agent row gm-1 did not join its board.s decision sheet' "$FLEET_DISPATCH_JOURNAL" || fail "no log line"
   # a board that will not take the tag: the new sheet is cancelled, and the hold stays for the next reap to retry
   sheet_asks
   mv "$SANDBOX/bin/notes" "$SANDBOX/bin/notes-real"
@@ -325,6 +331,22 @@ load 'common'
   rm "$NOTES_FIXTURE/wt.fds"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-app
   assert_success
+  [ -s "$NOTES_FIXTURE/wt.fds" ] || fail "wt new never ran: $output"
+  run grep -E '/\.(start/[^/]+\.lock|lock|beside)$' "$NOTES_FIXTURE/wt.fds"
+  assert_failure
+}
+
+# 2026-12-07, razer-laptop: a kick's `wt new` started the lab tmux server inside agentctl@fleet-dispatch-kick.service,
+# so the kick's end killed it and every session on it, again on each restart. Under a unit, wt new runs in a scope.
+@test "under a systemd unit a start's wt new, which may start the tmux server, runs in a scope of its own" {
+  two_items
+  stub systemd-run 'echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"; while [ "${1#--}" != "$1" ]; do shift; done; exec "$@"'
+  stub wt 'echo "wt $*" >> "$NOTES_FIXTURE/calls.log"; for f in /proc/$$/fd/*; do readlink "$f"; done > "$NOTES_FIXTURE/wt.fds"; echo game-agent-1'
+  INVOCATION_ID=kick1 run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-app
+  assert_success
+  assert_called "systemd-run --user --scope --quiet --collect wt new"
+  [ -z "$(qitem queued fix-app)" ] || fail "fix-app should have left queued: $output"
+  # The scope keeps no_inherit's other half: none of the start's lock descriptors.
   [ -s "$NOTES_FIXTURE/wt.fds" ] || fail "wt new never ran: $output"
   run grep -E '/\.(start/[^/]+\.lock|lock|beside)$' "$NOTES_FIXTURE/wt.fds"
   assert_failure
@@ -587,12 +609,12 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --profile bnb --project game --agent --row gm-3 --brief "$SANDBOX/brief.md" --now
   assert_failure
   assert_not_called 'wt new'
-  refute grep -qF 'gm-3' "$FLEET_DISPATCH_DIR/log.md"
+  refute grep -qF 'gm-3' "$FLEET_DISPATCH_JOURNAL"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --profile bnb --project game --agent --row gm-2 --brief "$SANDBOX/brief.md" --now
   assert_success
   [ -n "$(qitem running gm-2)" ] || fail "the gated row's item is not running"
   assert_called 'tag --remove after/gm-1 gm-2'
-  grep -qF 'human start past #after/gm-1: game gm-2' "$FLEET_DISPATCH_DIR/log.md" || fail "the pass past the gate was not logged"
+  grep -qF 'human start past #after/gm-1: game gm-2' "$FLEET_DISPATCH_JOURNAL" || fail "the pass past the gate was not logged"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --project game --item gm-2 --now
   assert_failure 2
   assert_output --partial '--now starts a --row'
@@ -626,7 +648,7 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --profile bnb --project game --agent --row gm-1 --brief "$SANDBOX/brief.md" --now
   assert_success
   [ -n "$(qitem running gm-1)" ] || fail "start --now did not take the parent"
-  grep -qF 'human start past a parent: game gm-1 (1 open child row(s))' "$FLEET_DISPATCH_DIR/log.md" || fail "the start past a parent was not logged"
+  grep -qF 'human start past a parent: game gm-1 (1 open child row(s))' "$FLEET_DISPATCH_JOURNAL" || fail "the start past a parent was not logged"
 }
 
 @test "start --resume opens its own session on the named server running claude --resume, untagged, and leaves the sheet alone" {
@@ -896,6 +918,55 @@ load 'common'
   assert_success
   assert_called 'claude --model haiku --effort high'
   assert_called '--resume abc-123'
+}
+
+@test "DISPATCH_COMPACT_WINDOW puts half the claude starts, by slug, on the earlier window and records each arm; 0 or a window claude ignores runs none" {
+  game_ready
+  stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-$$"'
+  # fix-save's slug cksum is odd (treated), fix-menu's even (control).
+  agent-queue add --project game --slug fix-save --priority high "Fix the save" >/dev/null
+  agent-queue add --project game --slug fix-menu --priority high "Fix the menu" >/dev/null
+  DISPATCH_COMPACT_WINDOW=130000 run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-save
+  assert_success
+  assert_equal "$(grep -c 'CLAUDE_CODE_AUTO_COMPACT_WINDOW=130000 .*claude --model' "$NOTES_FIXTURE/calls.log")" 1
+  assert_equal "$(qfield "$(qitem running fix-save)" compact_window)" 130000
+  DISPATCH_COMPACT_WINDOW=130000 run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu
+  assert_success
+  assert_equal "$(grep -c CLAUDE_CODE_AUTO_COMPACT_WINDOW "$NOTES_FIXTURE/calls.log")" 1
+  assert_equal "$(qfield "$(qitem running fix-menu)" compact_window)" control
+  # A requeue drops the arm: the next start records its own.
+  agent-queue move fix-save queued >/dev/null
+  assert_equal "$(qfield "$(qitem queued fix-save)" compact_window)" ''
+  # Off (the fixture's 0), or under claude's floor: no window on the line and no arm on the item.
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-save
+  assert_success
+  assert_equal "$(grep -c CLAUDE_CODE_AUTO_COMPACT_WINDOW "$NOTES_FIXTURE/calls.log")" 1
+  assert_equal "$(qfield "$(qitem running fix-save)" compact_window)" ''
+  agent-queue move fix-save queued >/dev/null
+  DISPATCH_COMPACT_WINDOW=50000 run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-save
+  assert_success
+  assert_output --partial 'DISPATCH_COMPACT_WINDOW=50000 is neither 0 nor a window of at least 100000 tokens'
+  assert_equal "$(grep -c CLAUDE_CODE_AUTO_COMPACT_WINDOW "$NOTES_FIXTURE/calls.log")" 1
+  assert_equal "$(qfield "$(qitem running fix-save)" compact_window)" ''
+}
+
+@test "start --resume keeps the compaction arm its start recorded, with the knob off" {
+  project game beta "$SANDBOX/repos/game"
+  started_item fix-crash lab:game-agent-9 run
+  agent-queue set fix-crash compact_window=130000 >/dev/null
+  : > "$NOTES_FIXTURE/tmux.sessions.default"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --server default --session fix-crash \
+    --cwd "$SANDBOX/repos/game" --resume abc-123 --item fix-crash
+  assert_success
+  assert_called 'CLAUDE_CODE_AUTO_COMPACT_WINDOW=130000 '
+  started_item fix-load lab:game-agent-8 run
+  agent-queue set fix-load compact_window=control >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --server default --session fix-load \
+    --cwd "$SANDBOX/repos/game" --resume abc-456 --item fix-load
+  assert_success
+  assert_called '--resume abc-456'
+  assert_not_called 'CLAUDE_CODE_AUTO_COMPACT_WINDOW'
 }
 
 @test "start --item waits for the new claude's mode footer, answering a trust prompt, and says when it never shows" {

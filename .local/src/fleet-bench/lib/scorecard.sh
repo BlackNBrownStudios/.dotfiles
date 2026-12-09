@@ -6,6 +6,7 @@
 # <since> (default: the window)
 in_window() {
   [ -s "$1" ] || return 0
+  # bounded: a number, flag or timestamp
   jq -c --arg f "$2" --argjson since "${4:-$(( $3 - BENCH_WINDOW_H * 3600 ))}" 'select(.[$f] >= $since)' "$1"
 }
 
@@ -38,6 +39,7 @@ spend_by_session() {
   [ -z "${BENCH_PROM_TSV:-}" ] || return 1
   local rows='(.by_session // []) | map({key: .sid, value: .usd}) | from_entries'
   if [ "$BENCH_WINDOW_H" = 24 ]; then
+    # bounded: arithmetic, one number
     jq -ce --argjson oldest "$(($1 - BENCH_FLEET_COST_EVERY_MIN * 240))" "select((.as_of_epoch // 0) >= \$oldest) | $rows" \
       "$BENCH_FLEET_COST_FILE" 2>/dev/null
   else
@@ -216,7 +218,7 @@ windows_section() {
   echo
   echo "A window commits its open rows when it opens; a later add waits for the next window unless it comes in by the interrupt lane. Carried is a committed row still open, dropped one closed without shipping. Rules: stages.md, Release windows."
   echo
-  if ! out=$(bench_read $BENCH_PROJECTS_CMD 2>/dev/null | bench_store windows --json /dev/stdin 2>/dev/null); then
+  if ! out=$(bench_read $BENCH_PROJECTS_CMD 2>/dev/null | bench_store windows --data /dev/stdin 2>/dev/null); then
     echo "- ? the projects could not be read ($BENCH_PROJECTS_CMD)"
     return 0
   fi
@@ -236,7 +238,7 @@ epics_section() {
     echo "- ? the epics could not be read (fleet-bench epics)"
     return 0
   fi
-  bench_store epics --json <(printf '%s\n' "$ej") --now "$t" --win "$BENCH_WINDOW_H"
+  bench_store epics --data <(printf '%s\n' "$ej") --now "$t" --win "$BENCH_WINDOW_H"
 }
 
 # bottleneck_data <now> [scope] [since]: the Bottlenecks rows as one JSON object, {rows, branches}, the one
@@ -270,7 +272,7 @@ bottleneck_section() {
   echo
   echo "Hours lost over the last $win, from counts. The units differ, so the order says where to look first and the rows do not add up."
   echo
-  bottleneck_data "$t" | bench_store bottleneck-table --json /dev/stdin
+  bottleneck_data "$t" | bench_store bottleneck-table --data /dev/stdin
 }
 
 # bottleneck_bound <name>: that bound in KPI_THRESHOLDS, nothing when it is unset or not a number.
@@ -292,7 +294,7 @@ bottleneck_check_stalled() {
   [ $((t - ${last:-0})) -le $((BENCH_GAP_CAP_MIN * 60)) ] || { say "bottleneck --check stalled: the newest session sample in $DIR is older than $BENCH_GAP_CAP_MIN minutes"; return 2; }
   since=$((t - BENCH_WINDOW_H * 3600)); span="over the last ${BENCH_WINDOW_H}h"
   if [ "$FIX_SINCE" -gt "$since" ]; then since=$FIX_SINCE; span="since the fix at $(date -d "@$since" '+%F %H:%M')"; fi
-  out=$(bottleneck_data "$t" sessions "$since" | bench_store bottleneck-stalled --json /dev/stdin --max "$max" --span "$span") ||
+  out=$(bottleneck_data "$t" sessions "$since" | bench_store bottleneck-stalled --data /dev/stdin --max "$max" --span "$span") ||
     { say "bottleneck --check stalled: its source cannot be read"; return 2; }
   [ -z "$out" ] || { printf '%s\n' "$out"; return 1; }
 }
@@ -307,7 +309,7 @@ bottleneck_check_pools() {
   data=$(bottleneck_data "$t" pools) || { say "bottleneck --check pools: its source cannot be read"; return 2; }
   # The op's exit 1 is a row with no hours (its input is the data read above); any other failure,
   # a stale build's 78 or a usage 64, keeps its own stderr and names the op, never Prometheus.
-  out=$(bench_store bottleneck-pools --json <(printf '%s\n' "$data") --max "$max" --win "$BENCH_WINDOW_H" 2>&1)
+  out=$(bench_store bottleneck-pools --data <(printf '%s\n' "$data") --max "$max" --win "$BENCH_WINDOW_H" 2>&1)
   rc=$?
   [ "$rc" != 1 ] || { say "bottleneck --check pools: Prometheus gave no pool series"; return 2; }
   [ "$rc" = 0 ] || { say "bottleneck --check pools: fleet-bench store bottleneck-pools failed (exit $rc): $out"; return 2; }
@@ -389,7 +391,7 @@ wakes_lines() {
   local w win="${BENCH_WINDOW_H}h"
   # rc 1 from the op is a reply with no .all
   w=$($BENCH_WAKES_CMD --since "$win" --json 2>/dev/null) &&
-    bench_store wakes --json <(printf '%s\n' "$w") --target "$WAKE_CALLS_TARGET" --win "$win" 2>/dev/null ||
+    bench_store wakes --data <(printf '%s\n' "$w") --target "$WAKE_CALLS_TARGET" --win "$win" 2>/dev/null ||
     { echo "- calls per passing wake ($win): ? (\`agent-usage wakes\` unreadable)"; echo "- calls per wake, all ($win): ?"; return 0; }
 }
 

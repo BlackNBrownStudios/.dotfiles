@@ -5,7 +5,8 @@ waits	row	the row waits on a gate tag (#after/, #pr/, a check) or an area anothe
 human	row	the row waits on the human: an open ask, rbw, or its line on the decision sheet
 shaping	row	the row needs shaping first (#plan, size L or XL, no brief)
 parent	row	the row has open child rows
-project-off	row	the row's project is off for dispatch (DISPATCH_OFF_PROJECTS, #dispatch/off)
+project-off	row	the row's project is off for dispatch (DISPATCH_OFF_PROJECTS, #dispatch/off), or backfill while another board has a row that qualifies (#dispatch/backfill)
+core-only	row	the project is core-only (#dispatch/core) and the row is not core: its kind is a feature kind, or its parent epic is not a to-standard, stage or #core epic
 unlisted	row	dispatch lists no candidate for the row: its project is unlisted, or its kind, tier or worker is off
 hold	item	the dispatch stage is held (agent-hold dispatch)
 restore	item	a restore walk is reopening sessions
@@ -17,6 +18,7 @@ units	item	the item needs more run units than are free
 login	item	the item needs a cluster login where it would be placed
 cluster	item	cluster work waits while the cluster is red or unreadable
 overlap	item	live work overlaps the item's row
+live	item	a run of the item's own is still live (a Claude conversation its sessions: lists, or its codex run), so a second start is refused
 checkout	item	no checkout of the item's repo here, and no fleet worker with one takes it
 harness	item	the item's harness is not logged in here, and no fleet worker that runs it takes it
 sprint	item	a running sprint holds the slots
@@ -24,3 +26,5 @@ share	item	the project's share cap is full
 pace	item	the fleet is at its pace target
 pass-cap	item	the pass started DISPATCH_PER_PASS items, its cap
 no-route	item	no source with room may run the item
+hidden	item	the item's project is a client's work project hidden on this machine
+state	item	the live session count is unreadable (the fleet state document or the run types check), so the pace target cannot be read

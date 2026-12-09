@@ -46,18 +46,17 @@ EOF
   git -C "$T/priv" checkout -q main
 }
 
-# land: overlay_gate as agent-land calls it, from the PR's checkout, on its libs with the forge search stubbed.
+# land: overlay_gate as agent-land calls it, from the PR's checkout, on its libs with the forge search stubbed. It runs
+# in a child bash under agent-land's errexit and pipefail: bats' run ignores set -e in the test's own shell.
 land() {
   cd "$T/pub"
-  # shellcheck source=/dev/null
-  . "$REPO_ROOT/.local/src/agent-land/lib/core.sh"
-  # shellcheck source=/dev/null
-  . "$REPO_ROOT/.local/src/agent-land/lib/gates.sh"
-  # shellcheck source=/dev/null
-  . "$REPO_ROOT/.local/src/agent-land/lib/overlay.sh"
-  pr_open_naming() { cat "$T/hits.json"; }
-  dry=1 pr=42 pr_ref=${1:-o/r#42} item=hc-x remote=origin base=main head=$(git rev-parse HEAD)
-  overlay_gate
+  T=$T bash -c 'set -eo pipefail
+    . "$0/core.sh"
+    . "$0/gates.sh"
+    . "$0/overlay.sh"
+    pr_open_naming() { printf %s "${2-}" >"$T/owner"; cat "$T/hits.json"; }
+    dry=1 pr=42 pr_ref=$1 item=hc-x remote=origin base=main head=$(git rev-parse HEAD)
+    overlay_gate' "$REPO_ROOT/.local/src/agent-land/lib" "${1:-o/r#42}"
 }
 
 # private_pr [N]: the forge search finds the open private PR #N (7) naming the item.
@@ -78,6 +77,27 @@ private_pr() {
   assert_failure 2
   assert_output --partial 'until kblack0610/.dotfiles-private#7 lands'
   assert_output --partial 'agent-land 7 --repo kblack0610/.dotfiles-private --item hc-x --partial'
+}
+
+@test "the private PR is searched under the owner of the private checkout's origin, not the public PR's org" {
+  private_pr
+  git -C "$T/priv" config url."$T/priv.git".insteadOf https://forge.example/kblack0610/.dotfiles-private.git
+  git -C "$T/priv" remote set-url origin https://forge.example/kblack0610/.dotfiles-private.git
+  export AGENT_LAND_OVERLAY_REPO=kblack0610-lab/.dotfiles
+  run land kblack0610-lab/.dotfiles#42
+  assert_failure 2
+  assert_output --partial 'until kblack0610/.dotfiles-private#7 lands'
+  assert_equal "$(cat "$T/owner")" kblack0610
+}
+
+@test "a private checkout whose origin names no owner refuses the search, never the public PR's org" {
+  private_pr
+  git -C "$T/priv" remote set-url origin origin-without-owner
+  git -C "$T/priv" config url."$T/priv.git".insteadOf origin-without-owner
+  export AGENT_LAND_OVERLAY_REPO=kblack0610-lab/.dotfiles
+  run land kblack0610-lab/.dotfiles#42
+  assert_failure
+  assert_output --partial 'names no owner'
 }
 
 @test "a head still red with the private PR applied is refused, naming both" {

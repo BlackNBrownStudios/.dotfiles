@@ -170,6 +170,7 @@ judge_verdicts() {
 # ask's judged_at has a basic offset (-0800, fmt.sh now_iso) that Langfuse's datetime check rejects.
 # Each event carries `epoch` at the top level for the caller's mark; strip it before sending.
 judge_langfuse_events() {
+  # bounded: a number, flag or timestamp
   jq -cn --slurpfile calls <(jq -c 'select(.session_id) | {(.id): .session_id}' "$1" 2>/dev/null) \
     --argjson since "$2" --argjson mark "$3" "$JQ_EPOCH"'
     ($calls | add // {}) as $sid
