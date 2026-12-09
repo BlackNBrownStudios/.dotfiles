@@ -106,9 +106,9 @@ impl Table {
         )
     }
 
-    /// Whether row `id` exists and is active.
+    /// Whether row `id` exists and is active; a row with no id is no exemption of any id.
     pub fn on(&self, id: &str) -> bool {
-        self.0.iter().any(|r| r.active && r.id == id)
+        !id.is_empty() && self.0.iter().any(|r| r.active && r.id == id)
     }
 
     /// The rows, in file order.
