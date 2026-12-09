@@ -121,11 +121,11 @@ fi
 # cannot read (the private repo's ledger.yml holds it only after the merge). A launch and its row
 # land as two PRs: point DOTFILES_PRIVATE at the private worktree that carries the row.
 priv=${DOTFILES_PRIVATE:-$HOME/.dotfiles-private}
-if [ -x .local/bin/fleet-bench ] && [ -r "$priv/.config/agentctl/PIPELINES.md" ] \
+if [ -r "$priv/.config/agentctl/PIPELINES.md" ] \
   && grep -qE '^(\.local|\.config|\.claude/skills)/' <<<"$changed"; then
   step "ledger (launch table: $priv)" env LEDGER_PIPELINES="$priv/.config/agentctl/PIPELINES.md" \
     LEDGER_SRC="$ROOT/.local:$ROOT/.config:$ROOT/.claude/skills:$priv/.local:$priv/.config:$priv/.claude/skills" \
-    .local/bin/fleet-bench ledger --unlisted
+    .local/src/fleet-bench/fleet-bench ledger --unlisted
 fi
 
 if [ "$rc" -ne 0 ]; then

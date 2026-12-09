@@ -171,11 +171,6 @@ declare -A said=()
 [ "$chains_n" = 0 ] || said[chains]="correction chains $chains_n, lessons ${lessons_kb} KB"
 [ "$knowledge_n" = 0 ] || said[knowledge]="knowledge $knowledge_n"
 AREAS="skills docs dups chains knowledge"
-# The reason a pass's row carries for the board's intake gate (QUEUE.md "Admission"), which keeps a runner's row with no
-# #why/ as an improvement, never a row: ar-7919, the knowledge pass sat in improvements.md every night from 12-02. A
-# knowledge page that names a retired host or command as live is a second, stale copy of a fact, which is what `sot`
-# admits. The other areas name none: they stay gated, as the human set it, until someone says what their reason is.
-declare -A why=([knowledge]=sot)
 
 if [ "${#said[@]}" = 0 ]; then
     report NOOP "no drift ($summary)"
@@ -269,7 +264,7 @@ for a in $AREAS; do
     # pulled run (a dispatch caller), queued under $slug. High plus `cleanup` is where the queue orders
     # the fleet's own housekeeping (agent-queue ORDER); a row the add files keeps the priority, not the
     # tag, and an open twin row it lands on takes both, with this brief (agent-queue file_story).
-    out="$(agent-queue add --project dotfiles --from auto:docs-cleanup --slug "$slug" --repeat --priority high --tags cleanup ${why[$a]:+--why "${why[$a]}"} "$task" 2>&1)"
+    out="$(agent-queue add --project dotfiles --from auto:docs-cleanup --slug "$slug" --repeat --priority high --tags cleanup "$task" 2>&1)"
     rc=$?
     printf '%s\n' "$out" >&2
     case "$rc" in

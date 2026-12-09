@@ -203,7 +203,7 @@ E
 }
 
 # The notes-cli gate.rs wording of each exit 6 (2026-12-03, reproduced by hand on the live board).
-GATE_ERR="agent-runtime takes a session's row only as an evidenced fault, source-of-truth work, a plan phase or the person's ask (QUEUE.md \"Admission\"), and it names no reason: ... so nothing was added"
+GATE_ERR="agent-runtime takes a session's row only as an evidenced fault at urgent or high (critical work), a plan phase or the person's ask (QUEUE.md \"Admission\"), and it names no reason: ... so nothing was added"
 CAP_ERR="agent-runtime has taken its 10 new agent rows for today (12 so far, the setting intake.daily_cap, QUEUE.md \"Admission\"): ..."
 
 @test "a row the intake gate refuses (notes exit 6) is kept as an improvement, stamped, and the pass is WORKED (ar-4272)" {

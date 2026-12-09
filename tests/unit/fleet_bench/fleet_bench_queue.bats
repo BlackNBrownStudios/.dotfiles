@@ -34,7 +34,7 @@ qstats_fixture() {
 
 @test "the scorecard's queue section tables outcomes by project and source, and says ? when agent-queue is unreadable" {
   qstats_fixture
-  source "$SUBJECT"
+  source "$SUBJECT_SRC"
   run queue_section "$T0"
   assert_success
   assert_line --index 0 '## Queue'

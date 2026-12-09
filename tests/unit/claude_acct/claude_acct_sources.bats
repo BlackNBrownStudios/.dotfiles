@@ -286,7 +286,7 @@ load 'common'
   [[ "$stderr" == *'pace.UNDERUSE_HOURS is not set to a whole number'* ]] || fail "$stderr"
 }
 
-@test "check pace: a source source.ALERT leaves out (a test pool) never trips it, and dispatch still keeps to its room" {
+@test "check pace: a source source.ALERT leaves out never trips it, and dispatch still keeps to its room" {
   src_setup
   week main 30 84
   rollout 1 0 84
@@ -328,12 +328,15 @@ load 'common'
   [[ "$stderr" == *"res: unknown option 'alert=off'"* ]] || fail "$stderr"
 }
 
-@test "check pace: the shipped source.ALERT alerts on the lazer-core team and mutes the lazer-pool test pool" {
-  # A capped lazer-core team 429s every key in it (the classifier, knowledge-engine), so it must trip.
+@test "check pace: the shipped source.ALERT names every source but the two agy rows, which flip over pace with each run" {
+  # A capped lazer-core team 429s every key in it (the classifier, knowledge-engine), so it must trip; agy and
+  # agy-3p ride their pace line, so they stay out (the sources file says why).
   run env SETTINGS_OVERRIDES=/dev/null "$REPO_ROOT/.local/bin/settings" get source.ALERT
   assert_success
-  [[ ",$output," == *",core,"* ]] || fail "$output"
-  [[ ",$output," != *",lazer,"* && ",$output," != *",all,"* ]] || fail "$output"
+  local want got
+  want=$(awk '!/^[ \t]*#/ && NF >= 3 && $1 != "agy" && $1 != "agy-3p" { print $1 }' "$REPO_ROOT/.config/claude-acct/sources" | sort | paste -sd,)
+  got=$(tr , '\n' <<< "$output" | sort | paste -sd,)
+  [[ "$got" == "$want" ]] || fail "source.ALERT $got, want $want"
 }
 
 @test "check pace: with no source.ALERT readable the watch reads unknown (2) and names why; room still reads" {
@@ -415,11 +418,11 @@ load 'common'
 @test "check pace: the pool keeps the machine-mode level's reserve, as each room does" {
   export CLAUDE_ACCT_NOW=$NOW
   session_rates 0.1
-  week main 85 20    # 5 above the mid reserve, 2 above the reserved level's 13
-  week alt 90 100
-  live "" 3          # 0.3 an hour: 5 points last 16.7h, 2 last 6.7h; main resets in 20h
+  week main 82 20    # 8 above mid's 10 kept back, 1 inside the reserved level's 19
+  week alt 85 100
+  live "" 3          # 0.3 an hour: 8 points last 26.7h; main resets in 20h
   live "$ALT" 0
-  echo MACHINE_MODE=full > "$HOME/.agent/machine-mode.env"   # high: 7 kept back, 11 points last 36.7h
+  echo MACHINE_MODE=full > "$HOME/.agent/machine-mode.env"   # full runs mid
   run --separate-stderr "$ACCT" check pace
   assert_success
   echo MACHINE_MODE=reserved > "$HOME/.agent/machine-mode.env"

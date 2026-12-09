@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# agent-queue lib/add.sh: The add (new) and start verbs: building the item text, landing-after, weight and start-at-add, plus filing, linking and prioritising its story row on the board (file_story, owners, brief), and backfill-briefs.
+# agent-queue lib/add.sh: The add (new) and start verbs: building the item text, landing-after, weight and start-at-add, plus filing, linking and prioritising its story row on the board (file_story, owners, brief), backfill-briefs, and the work-machine and client guards the entry runs before an add.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # gate: aq-finished-ok
@@ -272,6 +272,7 @@ file_story() {
 #   plan  <file>[#<phase>]      an item of the plan (its `plan:` field, or a task naming the file, never a canary's replay:
 #                               PLAN_ITEMS_JQ); with a phase, the item
 #         holding that phase: `phases:` of its `plan:`, else its task's first line ("P4 of <plan>", "Plan: <plan> phase 4")
+#         or a task line opening with add_plan's brief ("Phase 4 of the plan <plan>", a phase promoted from its row)
 # The store op `owners` reads it (fleet src/queue/owners.rs), under the shared lock unless this process holds one.
 # The op never answers no with exit 1, so any failure (a locked queue, a build older than the op, a lock it cannot
 # open) stops the whole command through store_rc, with the op's why on stderr: a check that could not run never
@@ -592,6 +593,7 @@ add_parse_args() {
       --running) running=1; shift ;;
       --session) session="${2:?}"; shift 2 ;;
       --plan) planf="${2:?}"; shift 2 ;;
+      --phase) picked+=" ${2:?}"; shift 2 ;;
       --keep) keep="${2:?}"; [[ "$keep" =~ ^[0-9]+$ ]] || die "--keep is a phase number, not $keep"; shift 2 ;;
       --dry-run|--check) dry=1; [ "$1" = --dry-run ] || check=1; shift ;;
       --repeat) repeat=1; shift ;;
@@ -607,6 +609,11 @@ add_plan_cmd() {
   plan_flags_ok "${#task[@]}" "$want" "$row" "$pr" "$mode" "$running"
   [ -z "$job_run" ] || die "--plan items are queued oneshot items: no --run"
   plan_check_markers "$planf" "$check"
+  # --phase P<n>[,P<m>]: the phases a session split off its own, queued alone (add_plan_scan picks them).
+  local p
+  picked="$(tr ',' ' ' <<<"$picked" | sed -E 's/(^| )[Pp]([0-9])/\1\2/g')"
+  for p in $picked; do [[ "$p" =~ ^[0-9]+$ ]] || die "--phase is a phase number, P<N> or <N>, not $p"; done
+  picked="$(printf '%s\n' $picked | paste -sd' ')"
   # --from board:<project>:<id> is dispatch's promote of a plan row filed before ar-5605 (its brief is
   # plan_row_task's): that row goes on the plan's `rows:` line (add_plan), which agent-land closes with
   # the last phase, so no phase item names it.
@@ -620,12 +627,15 @@ add_plan_cmd() {
     echo "agent-queue: its row $plan_row is left where it is: dispatch promotes it" >&2; exit "$AQ_EX_HELD"
   fi
   plan_add_waiting || return
-  [ -n "$dry" ] || own_plan_pointer "$(realpath "$planf")"
+  # A --phase add from a session that works a phase of this plan is that session splitting its own phase,
+  # which it still works: its plan stays its own.
+  [ -n "$dry" ] || { [ -n "$picked" ] && own_phase_session "$planf"; } || own_plan_pointer "$(realpath "$planf")"
 }
 
 # add_check_args: cmd_add's task text and every option checked, before anything is looked up or written.
 add_check_args() {
   [ -z "$dry" ] || die "--dry-run and --check go with --plan"
+  [ -z "$picked" ] || die "--phase goes with --plan"
   if [ "${#task[@]}" -gt 0 ]; then text="${task[*]}"; elif [ -z "$job_run" ] && [ ! -t 0 ]; then text="$(cat)"; fi
   # A row's `item: <slug>` detail (file_story) is for triage, naming the item that filed it: only a promote's brief (--from board:) drops it.
   case "$from" in board:*) text="$(sed -E '/^item: [a-z0-9][a-z0-9.-]*$/d' <<<"${text:-}")" ;; esac
@@ -908,7 +918,7 @@ overlap_settle() {
 # promote) leaves that row where it is; only one with no row gets an overflow row (add_board_hold).
 cmd_add() {
   local project="" mode=oneshot priority=high tags="" after="" from=human agent=claude slug=""
-  local running="" session="" task=() tag planf="" keep="" dry="" check="" weight="" title="" epic="" repeat="" from_given="" want="" row="" takes="" priority_given="" pr="" job_run="" story_why=""
+  local running="" session="" task=() tag planf="" picked="" keep="" dry="" check="" weight="" title="" epic="" repeat="" from_given="" want="" row="" takes="" priority_given="" pr="" job_run="" story_why=""
   # What the steps below share, declared here so each reads and sets cmd_add's own (bash scope is dynamic).
   local text resolved window host named named_project slug_from_text GATES AFTER_ITEMS AFTER_ROWS ADD_HOLD under_way AQ_ADD_STACKS AQ_ADD_REPEAT AQ_ADD_PROJECT ctype carea parsed ok line ctitle
   local why hold_title state now sid story sboard sprof srow linked_row linked overlap='' intake='' shape_sig=''
@@ -1010,6 +1020,15 @@ own_plan_pointer() {
   echo "agent-queue: $own now points at phase $n of $1 (its text is in $own.queued)" >&2
 }
 
+# own_phase_session <plan>: the calling session's item works a phase of <plan>: its plan: field (own_plan_item),
+# else a task line with add_plan's brief naming that file (a phase promoted from its row, plan_phase_task); running, as own_plan_item.
+own_phase_session() {
+  local f
+  own_plan_item "$1" && return 0
+  [ -n "${AGENT_QUEUE_ITEM:-}" ] && f="$(find_item "$AGENT_QUEUE_ITEM")" && [[ "$f" == */running/* ]] && plan_phase_task "$(fm_body "$f")" &&
+    [ "$(realpath -m -- "${BASH_REMATCH[3]}")" = "$(realpath -m -- "$1")" ]
+}
+
 # own_plan_item <plan>: the calling session's item ($AGENT_QUEUE_ITEM) is running and a phase of that plan (its plan:).
 # cmd_add --plan lets such a session add a line to its own plan (add_plan keeps the filed phases) and file
 # the new phase itself: through overflow_row it is a board row all the same, as a dispatched caller's add is.
@@ -1105,4 +1124,44 @@ cmd_backfill_briefs() {
   fi
   echo " $bare linked only to items that repeat the row; $none never worked by an item; $nob row-less items on a project with no board; $intake whose row intake decides (intake:)$([ "$stamped" = 0 ] || echo ", $stamped more sent to intake now")"
   [ "$failed" -eq 0 ]
+}
+
+# add_writes_work <add args...> -> exit 0 when the add would file work: anything but a --running
+# record or a plan --dry-run/--check, read from the args before any `--`. The guards below read raw add
+# args and the project map through project-name.sh, so they stay bash until cmd_add is native (P66); the
+# entry runs them before cmd_add.
+add_writes_work() {
+  local a
+  for a in "$@"; do
+    case "$a" in --) break ;; --running | --dry-run | --check) return 1 ;; esac
+  done
+  return 0
+}
+
+# work_machine_guard <add args...> -- a work machine queues nothing: no dispatcher runs there and
+# home runners never take work, so an item filed there never starts (project_work_machine).
+work_machine_guard() {
+  add_writes_work "$@" && project_work_machine || return 0
+  die "this is a work machine ($PROJECT_MACHINE_PROFILE): no dispatcher runs here and home runners never take work. Put the follow-up in the project's tracker (ticket), or work it in this session"
+}
+
+# client_guard <add args...> -- a client's work project (its tracker names a `client`) is hidden on every
+# machine but that client's (project_visible), and no add here files work for one: a sweep of stale plans
+# re-queued a client repo's plan on the personal box, and its run pushed and admin-merged a PR in the
+# client's repo overnight (ar-6083). A --running record is a hand session's own record and passes.
+client_guard() {
+  add_writes_work "$@" || return 0
+  local project="" key
+  while [ $# -gt 0 ]; do
+    case "$1" in --) break ;; --project) project="${2-}"; shift 2 || break ;; *) shift ;; esac
+  done
+  [ -n "$project" ] || project="$(project_of_cwd)"
+  [ -n "$project" ] || return 0
+  key="$(project_lookup "$project")" || key="$project"
+  client_refuse "$key"
+}
+
+client_refuse() {
+  project_visible "$1" && return 0
+  die "$1 is a client's work project, hidden on this machine ($PROJECT_MACHINE_PROFILE): no agent here queues or runs work in it. Work it on that client's machine, or by hand"
 }

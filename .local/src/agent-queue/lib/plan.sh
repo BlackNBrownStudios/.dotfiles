@@ -5,16 +5,18 @@
 # plan_landed <plan> -> "<phase>\t<slug>" for each phase of <plan> a done item closed ok, whatever its slug:
 # an item with a plan: field names its phases:, and one queued by hand (no --plan) names the phase in the
 # first line of its task, opening "P6 of <plan>" or "Phase 6 of the plan <plan>", or carrying "Plan:
-# <plan> phase P3" (a follow-up that cites a phase later in its text is not that phase). The plan is the
+# <plan> phase P3", else a task line opening with add_plan's brief, "Phase 6 of the plan <plan>" (a phase
+# promoted from its row: owners.rs holds_phase); a follow-up that cites a phase inside a line is not that phase. The plan is the
 # same file by realpath, never by name alone. finished_ok reads only the chain slug, so a phase landed
 # under another slug with its box left unticked ran again (ar-1613: snuggly-hamster P6, landed by
 # dup-flaky-p6-vocabulary in #1267, queued again by auto:plans on 2026-11-10).
 plan_landed() {
-  local canon f p line path ph bre re1 re2
+  local canon f p line path ph bre re1 re2 re3
   canon="$(realpath -m -- "$1")"
   # The path runs up to the plan's own file name, so a directory with a space in it still reads.
   bre="$(basename "$1")"; bre="${bre//./\\.}"
   re1="^(Phase |P)([0-9]+) of (the plan )?((.*/)?$bre)([.,;:) ]|\$)" re2="Plan: ((.*/)?$bre) phase P?([0-9]+)"
+  re3="^Phases? ([0-9]+( and [0-9]+)*) of the plan ((.*/)?$bre)([.,;:) ]|\$)"
   grep -lF -- "/$(basename "$1")" "$AQ_DIR"/done/*/*.md 2>/dev/null | while IFS= read -r f; do
     [ "$(fm_get "$f" status)" = ok ] || continue
     p="$(fm_get "$f" plan)" ph=''
@@ -23,7 +25,12 @@ plan_landed() {
     else
       line="$(fm_body "$f" | awk 'NR==1')" path=''
       if [[ "$line" =~ $re1 ]]; then ph="${BASH_REMATCH[2]}" path="${BASH_REMATCH[4]}"
-      elif [[ "$line" =~ $re2 ]]; then ph="${BASH_REMATCH[3]}" path="${BASH_REMATCH[1]}"; fi
+      elif [[ "$line" =~ $re2 ]]; then ph="${BASH_REMATCH[3]}" path="${BASH_REMATCH[1]}"
+      else
+        while IFS= read -r line; do
+          [[ "$line" =~ $re3 ]] && { ph="${BASH_REMATCH[1]// and /,}" path="${BASH_REMATCH[3]}"; break; }
+        done < <(fm_body "$f")
+      fi
       [ -n "$path" ] && [ "$(realpath -m -- "${path/#\~/$HOME}")" = "$canon" ] || ph=''
     fi
     for p in ${ph//,/ }; do [[ "$p" =~ ^[0-9]+$ ]] && printf '%s\t%s\n' "$p" "$(fm_get "$f" slug)"; done
@@ -216,16 +223,6 @@ plan_epic_gate() {
   esac
 }
 
-# plan_carrier <phases> -> the slug of a live item of the plan (add_plan's taken, not yet matched in left) whose
-# `phases:` is <phases>, under whatever slug it has: a session's own item that took the phase (--keep, or by hand).
-plan_carrier() {
-  local t
-  for t in $taken; do
-    [[ " $left " == *" $t "* ]] && [ "$(fm_get "$(find_item "$t")" phases)" = "$1" ] && { printf '%s\n' "$t"; return 0; }
-  done
-  return 1
-}
-
 # add_plan's first step: the plan read, its project, its live items and the rows and ranks of its phases, into add_plan's locals.
 add_plan_load() {
   [ -f "$planf" ] || die "--plan $planf: no such file"
@@ -235,8 +232,8 @@ add_plan_load() {
   [ -n "$project" ] || die "no --project, and this directory is not a repo project-map knows"
   project="$(project_resolve "$project")" || die "unknown project: $project (no checkout for it in $AQ_MAP)"
   plan_epic_gate "$planf" "$dry" "$project"
-  # A plan is queued once: by its owner, or by hand. The calling session's own item does not count.
-  # Its items already active are checked against the chain below, once their slugs are known.
+  # Its items already active (the calling session's own not counted): a chain slug among them must hold the
+  # phases the plan gives it now (add_plan_scan).
   taken="$(plan_items_live "$planf")" || exit $?
   # A sub-phase line is no queue item: its number is not an integer, so no item's `phases:` can carry it.
   subs="$(plan_phase_list "$planf" | jq -r '[.[] | select(.state == "open" and (.n | type) == "string") | .n] | join(" ")')"
@@ -272,41 +269,93 @@ add_plan_scan() {
   done <<<"$mid"
   # gate: none
   [ -z "$plain" ] || die "phases of $planf already wait on the board: rows $plain (nothing was added; queue a phase that is not on one with a plain add)"
-  # An add that stopped part way (a lock it timed out on, ar-2922) left the first items of the chain:
-  # this add keeps each under the slug it would give it and queues the rest after them. An item of
-  # the plan under any other slug, or a chain already whole, refuses it. The calling session's own
-  # item (`own`: a phase session adding a line to its plan) and the phases on their rows are kept too.
-  prev="$after" left=" $taken " fresh=() own=''
+  # Each open phase a live item already holds, under any slug (phases_holder), is kept on that item and the
+  # rest are queued after it: an add that stopped part way (a lock it timed out on, ar-2922), the calling
+  # session's own item, a phase promoted from its board row (ar-8087) and a phase queued again by hand
+  # (p7r). A chain slug in the queue that holds other phases than the plan gives it now refuses the add.
+  # --phase (picked) queues only the named phases; one that waits on an open phase no item holds and
+  # --phase does not name refuses it, as that wait would be on a slug with no item.
+  local p before='' deps
+  # The phases another item landed (plan_landed; phases_landed_by names that item): read here, as a picked
+  # phase may wait on one.
+  landed=()
+  [ -n "$repeat" ] || while IFS=$'\t' read -r ln lsl; do landed[$ln]="${landed[$ln]:-$lsl}"; done < <(plan_landed "$planf")
+  local openph
+  openph=" $(cut -f3 <<<"$rows" | paste -sd' ') "
+  for p in $picked; do
+    [[ "$openph" == *" $p "* ]] || die "--phase $p: $planf has no open phase $p (nothing was added)"
+  done
+  prev="$after" fresh=()
   while IFS=$'\t' read -r s dep ph text _; do
-    if [[ " $taken " == *" $s "* ]]; then
-      left="${left/ $s / }"
-      [ "$(fm_get "$(find_item "$s")" phases)" = "$ph" ] || die "$s is queued with other phases than $planf gives it now (nothing was added)"
+    by="$(phases_holder "$ph")" || exit $?
+    if [ -n "$by" ]; then holder[$s]="$by"
     elif [ -n "${rowof[$s]:-}" ]; then
       # gate: none
       [ "${rowph[${rowof[$s]}]}" = "$ph" ] || die "row ${rowof[$s]} holds phases ${rowph[${rowof[$s]}]} of $planf, which gives $s phases $ph now (nothing was added; keep each filed phase's P<N> label)"
-    elif t="$(plan_carrier "$ph")"; then
-      # An active item of the plan carries this phase under another slug: the phase is its, never filed again.
-      left="${left/ $t / }"; carried["$s"]="$t"
-    elif [ "$s" = "${AGENT_QUEUE_ITEM:-}" ] && [ -n "$(find_item "$s")" ]; then
-      [ "$(fm_get "$(find_item "$s")" phases)" = "$ph" ] || die "$s, this session's item, holds other phases than $planf gives it now (nothing was added)"
-      own="$s"
-    else fresh+=("$s"); fi
+    elif [[ " $taken " == *" $s "* ]]; then
+      die "$s is queued with other phases than $planf gives it now (nothing was added)"
+    elif phase_picked "$ph"; then
+      fresh+=("$s")
+      case "$dep" in chain) deps="$before" ;; base) deps='' ;; *) deps=''; for d in ${dep//,/ }; do deps+=" $prefix-p$d"; done ;; esac
+      for d in $deps; do
+        [ -z "${unpicked[$d]:-}" ] || [ -n "$(finished_ok "$d")" ] || phases_landed_by "${unpicked[$d]}" >/dev/null ||
+          die "phase $ph of $planf waits on $d, the item of an open phase no item holds and --phase does not name: name that phase too, or mark the line (independent) or (after N; needs <result>) (nothing was added)"
+      done
+    else unpicked[$s]="$ph"; fi
+    before="$s"
   done <<<"$rows"
   # gate: none
-  [ -z "${left// /}" ] && [ ${#fresh[@]} -gt 0 ] || die "the phases of $planf are already queued or filed: ${taken:-no item}${rowof[*]:+, rows $(printf '%s\n' "${rowof[@]}" | sort -V | paste -sd' ')} (nothing was added)"
+  [ ${#fresh[@]} -gt 0 ] || die "the phases of $planf${picked:+ named by --phase} are already queued or filed:$( [ ${#holder[@]} = 0 ] || printf ' %s' "$(printf '%s\n' "${holder[@]}" | sort -u | paste -sd' ')")${rowof[*]:+$([ ${#holder[@]} = 0 ] || echo ,) rows $(printf '%s\n' "${rowof[@]}" | sort -V | paste -sd' ')} (nothing was added)"
   for s in "${fresh[@]}"; do [ -z "$(find_item "$s")" ] || die "already in the queue: $s (nothing was added)"; done
   check_after "$after"
 }
 
-# add_plan's third step: the phases another item landed, and the plan row put on the plan's rows: line.
+# phases_holder <phases> -> the live item that holds every one of <phases> (space-separated) of add_plan's
+# plan, by its plan: and phases: or its brief (live_owner plan), whatever its slug and the calling session's
+# own included; nothing when no item holds them. Two items holding a group the plan gives as one item now,
+# one holding only part of it, or a holder whose phases: names more (a group the plan has split since)
+# refuses the add.
+phases_holder() {
+  local p own by='' first=1 f
+  for p in $1; do
+    own="$(live_owner plan "$planf#$p" "")" || return $?
+    own="${own%%$'\t'*}"
+    if [ -n "$first" ]; then by="$own" first=''
+    elif [ "$own" != "$by" ]; then die "phases $1 of $planf are one item now, but phase ${1%% *} is held by ${by:-no item} and phase $p by ${own:-no item} (nothing was added)"; fi
+  done
+  if [ -n "$by" ] && f="$(find_item "$by")" && [ -n "$(fm_get "$f" plan)" ] && [ "$(fm_get "$f" phases)" != "$1" ]; then
+    die "$by is queued with other phases than $planf gives it now: $(fm_get "$f" phases), not $1 (nothing was added)"
+  fi
+  printf '%s\n' "$by"
+}
+
+# phase_picked <phases>: add_plan queues the group: no --phase was given, or it names one of <phases>.
+phase_picked() {
+  local p
+  [ -n "$picked" ] || return 0
+  for p in $1; do [[ " $picked " == *" $p "* ]] && return 0; done
+  return 1
+}
+
+# plan_kept_holder <slug> <holder> <phases>: add_plan_queue keeps a phase on the live item that holds it
+# (add_plan_scan's holder) and says which; a kept item queued by an earlier add counts as added while it is
+# queued (kept_queued). Reads and sets add_plan's added and pend.
+plan_kept_holder() {
+  local s="$1" by="$2" ph="$3"
+  if [ "$by" = "${AGENT_QUEUE_ITEM:-}" ]; then echo "agent-queue: kept $by, this session's own item" >&2
+  elif [ "$by" = "$s" ]; then echo "agent-queue: kept $s, queued by an earlier add of $planf" >&2; ! kept_queued "$s" || added+=("$s")
+  elif [[ "$ph" == *" "* ]]; then echo "agent-queue: kept $by, which holds phases ${ph// / and } of $planf under its own slug" >&2
+  else echo "agent-queue: kept $by, which holds phase $ph of $planf under its own slug" >&2; fi
+  [ ${#pend[@]} = 0 ] || echo "agent-queue: $by is an item, not a row, so it is not gated on ${pend[*]}: set its after: by hand if it must wait" >&2
+}
+
+# add_plan's third step: the plan row put on the plan's rows: line (add_plan_scan read the phases another item landed).
 add_plan_landed() {
   # Promoted from its plan row: the row goes on the plan's `rows:` line before any phase is written, so
   # a chain this add leaves short still closes it with its last phase.
   # A plan whose every phase already landed queues nothing, so its row goes on no rows: line (promote
   # hands such a row back with a failed verdict).
-  # A phase another item landed (plan_landed) counts as landed too: phases_landed_by names that item.
-  landed=()
-  [ -n "$repeat" ] || while IFS=$'\t' read -r ln lsl; do landed[$ln]="${landed[$ln]:-$lsl}"; done < <(plan_landed "$planf")
+  # A phase another item landed (plan_landed, read by add_plan_scan) counts as landed too: phases_landed_by names that item.
   if [ -n "${plan_row:-}" ]; then
     open=''
     while IFS=$'\t' read -r s0 _ ph0 _; do
@@ -336,8 +385,11 @@ add_plan_queue() {
     case "$dep" in
       chain) wait="$prev" ;;
       base) wait="$after" ;;
-      *) wait=''; for d in ${dep//,/ }; do wait+="${wait:+,}${key[$prefix-p$d]:-${landed_as[$prefix-p$d]:-$prefix-p$d}}"; done ;;
+      *) wait=''; for d in ${dep//,/ }; do wait+="${wait:+,}${key[$prefix-p$d]:-${holder[$prefix-p$d]:-${landed_as[$prefix-p$d]:-$prefix-p$d}}}"; done ;;
     esac
+    # A phase a live item holds is kept on it, ahead of a landed check: a phase queued again after a partial
+    # landing is still that item's work, and the phases after it wait on it.
+    if [ -n "${holder[$s]:-}" ]; then plan_kept_holder "$s" "${holder[$s]}" "$ph"; pend=(); n=$((n + 1)) prev="${holder[$s]}"; continue; fi
     why='' by=''
     [ -n "$repeat" ] || why="$(finished_ok "$s")"
     [ -n "$why$repeat" ] || ! by="$(phases_landed_by "$ph")" || { why="phase $ph of $(basename "$planf") already landed on item $by"; landed_as[$s]="$by"; }
@@ -351,18 +403,8 @@ add_plan_queue() {
       plan_gate_kept "$s" "${rowof[$s]}" "${pend[@]}"; pend=()
       n=$((n + 1)) prev="${rowof[$s]}"; continue
     fi
-    if [ -n "${carried[$s]:-}" ]; then
-      echo "agent-queue: kept ${carried[$s]} as $s: it already carries phase $ph of $planf" >&2
-      [ ${#pend[@]} = 0 ] || echo "agent-queue: ${carried[$s]} is an item, not a row, so it is not gated on ${pend[*]}: set its after: by hand if it must wait" >&2
-      pend=(); n=$((n + 1)) prev="${carried[$s]}"; continue
-    fi
-    if [[ " $taken " == *" $s "* ]] || [ "$s" = "$own" ]; then
-      if [ "$s" = "$own" ]; then echo "agent-queue: kept $s, this session's own item" >&2
-      else echo "agent-queue: kept $s, queued by an earlier add of $planf" >&2; ! kept_queued "$s" || added+=("$s"); fi
-      [ ${#pend[@]} = 0 ] || echo "agent-queue: $s is an item, not a row, so it is not gated on ${pend[*]}: set its after: by hand if it must wait" >&2
-      pend=()
-      n=$((n + 1)) prev="$s"; continue
-    fi
+    # An open phase --phase does not name, which no item holds: not queued, and nothing picked waits on it (add_plan_scan).
+    if [ -n "${unpicked[$s]:-}" ]; then n=$((n + 1)) prev="$s"; continue; fi
     if [ -n "$dry" ]; then
       printf 'would queue %s\tphases %s\tafter %s%s%s\n  %s\n' "$s" "$ph" "${wait:--}" "$(takes_suffix "$ranked" "$s")" "${at:+$'\t'$at $pprio}" "$text"
       pend+=("$s")
@@ -400,10 +442,10 @@ add_plan_start() {
 
 # add_plan: cmd_add --plan, reading its locals (the markers: plan_groups, above).
 add_plan() {
-  local groups taken subs prefix rows ranked board mid mid_id mid_task re plain s d dep ph text prev wait left fresh own ln lsl s0 ph0 open
+  local groups taken subs prefix rows ranked board mid mid_id mid_task re plain s d dep ph text prev wait fresh ln lsl s0 ph0 open
   local n total why by skipped added out rc held pend at ptags pprio f
-  local -A rowof rowph landed key landed_as carried
-  local t kph kat
+  local -A rowof rowph landed key landed_as holder unpicked
+  local kph kat
   add_plan_load
   add_plan_scan
   add_plan_landed

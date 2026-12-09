@@ -1,5 +1,6 @@
 //! The JSON the queue's logs hold, read and written without a dependency (CI builds offline).
-//! `parse` takes one value, as jq's `fromjson` does; `quote` writes a string as `jq -c` would.
+//! `parse` takes one value, as jq's `fromjson` does; `stream` reads every value in a text, as
+//! jq's `inputs` does; `quote` writes a string as `jq -c` would.
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
@@ -104,6 +105,96 @@ pub fn parse(s: &str) -> Option<Value> {
     let v = p.value()?;
     p.ws();
     (p.i == p.b.len()).then_some(v)
+}
+
+/// `text` (one JSON object) with its top-level `key` set to the JSON value `raw`, every other byte
+/// kept, so a number jq would round or a layout a human chose survives. Each copy of a repeated key
+/// is set; a missing key goes after the last member. `None` when `text` is not one object.
+pub fn set_top_key(text: &str, key: &str, raw: &str) -> Option<String> {
+    if !matches!(parse(text)?, Value::Obj(_)) {
+        return None;
+    }
+    let mut p = Parser {
+        b: text.as_bytes(),
+        i: 0,
+        depth: 0,
+    };
+    p.ws();
+    p.eat("{");
+    let (mut spans, mut last_end) = (Vec::new(), None);
+    let close = loop {
+        p.ws();
+        if p.eat("}") {
+            break p.i - 1;
+        }
+        let k = p.string()?;
+        p.ws();
+        p.eat(":");
+        p.ws();
+        let start = p.i;
+        p.value()?;
+        if k == key {
+            spans.push((start, p.i));
+        }
+        last_end = Some(p.i);
+        p.ws();
+        p.eat(",");
+    };
+    let mut out = text.to_string();
+    if spans.is_empty() {
+        let member = format!("{}: {raw}", quote(key));
+        match last_end {
+            Some(end) => out.insert_str(end, &format!(", {member}")),
+            None => out.insert_str(close, &member),
+        }
+    } else {
+        for (start, end) in spans.into_iter().rev() {
+            out.replace_range(start..end, raw);
+        }
+    }
+    Some(out)
+}
+
+/// Every JSON value in `s`, one after another as jq's `inputs` reads them (any whitespace or none
+/// between), each with the byte range of its text. The first text that is not a value yields
+/// `Err(offset)` and ends the stream.
+pub fn stream(s: &str) -> Stream<'_> {
+    Stream {
+        p: Parser {
+            b: s.as_bytes(),
+            i: 0,
+            depth: 0,
+        },
+        done: false,
+    }
+}
+
+pub struct Stream<'a> {
+    p: Parser<'a>,
+    done: bool,
+}
+
+impl Iterator for Stream<'_> {
+    type Item = Result<(Value, std::ops::Range<usize>), usize>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.done {
+            return None;
+        }
+        self.p.ws();
+        if self.p.i == self.p.b.len() {
+            self.done = true;
+            return None;
+        }
+        let start = self.p.i;
+        Some(match self.p.value() {
+            Some(v) => Ok((v, start..self.p.i)),
+            None => {
+                self.done = true;
+                Err(start)
+            }
+        })
+    }
 }
 
 /// Arrays and objects nested deeper than this are no value: a corrupt line cannot recurse the stack away.
@@ -303,6 +394,51 @@ mod tests {
         assert_eq!(quote("a\"\\\n\u{1}"), r#""a\"\\\n\u0001""#);
         assert_eq!(num(4242.0), "4242");
         assert_eq!(num(2.5), "2.5");
+    }
+
+    #[test]
+    fn set_top_key_keeps_every_other_byte() {
+        assert_eq!(
+            set_top_key("{\"n\": 1.50, \"k\": false}\n", "k", "true").unwrap(),
+            "{\"n\": 1.50, \"k\": true}\n"
+        );
+        assert_eq!(
+            set_top_key(r#"{"n":1}"#, "k", "true").unwrap(),
+            r#"{"n":1, "k": true}"#
+        );
+        assert_eq!(set_top_key("{ }", "k", "true").unwrap(), r#"{ "k": true}"#);
+        assert_eq!(
+            set_top_key(r#"{"k":1,"o":{"k":2},"k":3}"#, "k", "true").unwrap(),
+            r#"{"k":true,"o":{"k":2},"k":true}"#,
+            "every top-level copy, never a nested one"
+        );
+        for bad in ["[1]", "not json", "", "{\"a\":}"] {
+            assert_eq!(set_top_key(bad, "k", "true"), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn stream_reads_values_as_jq_inputs_does_with_their_text() {
+        let s = "{\"a\":1}\n\n [2, 3]{}\"x\" 4\n";
+        let got: Vec<_> = stream(s).map(|r| r.map(|(_, r)| &s[r])).collect();
+        assert_eq!(
+            got,
+            [
+                Ok("{\"a\":1}"),
+                Ok("[2, 3]"),
+                Ok("{}"),
+                Ok("\"x\""),
+                Ok("4")
+            ]
+        );
+        assert_eq!(stream(" \n").count(), 0);
+        let bad: Vec<_> = stream("1\n{\"a\"\n2").collect();
+        assert_eq!(
+            bad.len(),
+            2,
+            "the stream ends at the first text that is no value"
+        );
+        assert_eq!(bad[1], Err(2));
     }
 
     #[test]

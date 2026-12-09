@@ -111,10 +111,10 @@ unknown() { comm -13 <(jobs "$1") <(gate_needs "$1"); }
 # cargo_keys <wf>: the cargo cache key every job restores, one a line
 cargo_keys() { grep -E '^ +key: cargo-target-' "$1"; }
 
-@test "the rust and notes jobs restore the same cargo cache key" {
+@test "the rust, queue-bin and notes jobs restore the same cargo cache key" {
   run cargo_keys "$WF"
   assert_success
-  [ "$(wc -l <<<"$output")" -eq 2 ] || fail "want the rust restore and the notes restore: $output"
+  [ "$(wc -l <<<"$output")" -eq 3 ] || fail "want the rust, queue-bin and notes restores: $output"
   [ "$(sort -u <<<"$output" | wc -l)" -eq 1 ] || fail "the cargo cache keys differ: $output"
   # Negative control: a notes key that drifted is named.
   sed '/^  notes:$/,$ s/cargo-target-\${{ runner.os }}/cargo-target-x-${{ runner.os }}/' "$WF" >"$BATS_TEST_TMPDIR/drift.yml"
@@ -435,7 +435,7 @@ kinds() {
 
 @test "every test-image and cargo-cache step passes the registry address and secret, and the action hardcodes no address" {
   uses=$(grep -cE "uses: \./\.github/actions/(test-image|cargo-cache|notes-bin)\$" "$WF")
-  [ "$(grep -c "uses: \./\.github/actions/cargo-cache\$" "$WF")" -eq 3 ] || fail "want the rust restore and save and the notes restore"
+  [ "$(grep -c "uses: \./\.github/actions/cargo-cache\$" "$WF")" -eq 4 ] || fail "want the rust restore and save, the queue-bin restore and the notes-bin restore"
   [ "$uses" -ge 12 ] || fail "want every job loading the image or the cargo cache counted, got $uses"
   run grep -c '^          registry: \${{ vars\.CI_REGISTRY }}$' "$WF"
   assert_output "$uses"
@@ -513,7 +513,7 @@ unseeded() {
   local v dflt
   dflt=$(sed -nE 's/^TMUX_REF="\$\{TMUX_REF:-([^}]*)\}"$/\1/p' "$BATS_TEST_DIRNAME/../docker.sh")
   [ -n "$dflt" ] || fail "no default TMUX_REF read from docker.sh"
-  for v in $(grep -E "^ +tmux: .*schedule" "$1" | grep -oE '"3\.[0-9a-z]+"' | tr -d '"' | sort -u); do
+  for v in $(grep -E "^ +tmux: .*sweep" "$1" | grep -oE '"3\.[0-9a-z]+"' | tr -d '"' | sort -u); do
     [ "$v" = "$dflt" ] || grep -qF "          tmux: '$v'" "$1" || echo "$v"
   done
 }
@@ -781,6 +781,7 @@ EOF
   printf '%s\n' '#!/bin/bash' 'echo "git $*" >>"$W/calls.log"; exit "${STUB_FETCH_RC:-0}"' >"$d/bin/git"
   printf '%s\n' '#!/bin/bash' 'echo "pick $*" >>"$W/calls.log"; [ "$1" = "${STUB_EMPTY_PICK:-}" ] || echo "$1/a.bats"' >"$d/tests/pick.sh"
   printf '%s\n' '#!/bin/bash' 'echo "[]"' >"$d/tests/shard.sh"
+  printf '%s\n' '#!/bin/bash' 'echo "weights-run" >>"$W/calls.log"; echo "${STUB_WR_OUT:-}"; exit "${STUB_WR_RC:-0}"' >"$d/tests/weights-run.sh"
   chmod +x "$d/bin/"* "$d/tests/"*
   weights_step "$1" base >"$d/base.sh"
   weights_step "$1" "$2" >"$d/step.sh"
@@ -815,7 +816,7 @@ EOF
     run grep -E '^(pick|git|gh) ' "$BATS_TEST_TMPDIR/w/calls.log"
     assert_output "$(printf '%s\n' 'pick unit' 'pick integ')"
   done
-  # The schedule is the only run on main that is not manual (ci.md: a nightly on main runs the full suite).
+  # The schedule is the only run on main that is not manual (ci.md: the full suite runs on main at least every three hours).
   run python3 -I -c 'import sys, yaml
 on = yaml.safe_load(open(sys.argv[1]))[True]
 print(sorted(on))' "$WF"
@@ -861,25 +862,53 @@ needs = [needs] if isinstance(needs, str) else needs
 sys.exit(0 if "weights" in needs and "needs.weights.outputs.ui == '"'"'true'"'"'" in str(job.get("if", "")) else 1)' "$1"
 }
 
-@test "the weights job reads the table main saved to the cache, and with none weighs by @test count" {
-  STUB_TABLE=$(printf '# header\n22.0\tunit/a.bats\n33.0\tunit/b.bats') SAVED=shard-weights-77-1 run run_weights "$WF" table pull_request
+@test "the weights job reads the table main saved as an artifact, and with none weighs by @test count" {
+  STUB_TABLE=$(printf '# header\n22.0\tunit/a.bats\n33.0\tunit/b.bats') SAVED=77 run run_weights "$WF" table pull_request
   assert_success
-  assert_output --partial 'Shard weights: 2 files from the table main saved as shard-weights-77-1'
+  assert_output --partial 'Shard weights: 2 files from the table saved as 77'
   run grep -v '^#' "$BATS_TEST_TMPDIR/w/weights.tsv"
   assert_output "$(printf '22.0\tunit/a.bats\n33.0\tunit/b.bats')"
   run grep -c 'unit/b.bats' "$BATS_TEST_TMPDIR/w/out"
   assert_output 1
-  # A cold cache: a warning, an empty table and no weights file, so the shards weigh by @test count.
+  # No artifact ever saved: a warning, an empty table and no weights file, so the shards weigh by @test count.
   run run_weights "$WF" table pull_request
   assert_success
-  assert_output --partial '::warning::no shard weights table in the Actions cache'
+  assert_output --partial '::warning::no shard-weights artifact'
   [ ! -e "$BATS_TEST_TMPDIR/w/weights.tsv" ] || fail "a cold cache wrote a weights file"
-  # The table comes from a cache restore, never a fixed key (the weights job saves none).
+  # The table comes from the artifact API, which every runner kind reads; the Actions cache is not
+  # used for it (its version hashes the compression, so a hosted runner missed a pool pod's entry,
+  # run 46734186680), and a failed lookup or download fails the job (no continue-on-error).
   run python3 -I -c 'import sys, yaml
 steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["weights"]["steps"]
-r = [s for s in steps if s.get("id") == "restore"][0]
-print(r["uses"], r["with"]["path"], r["with"]["restore-keys"])' "$WF"
-  assert_output 'actions/cache/restore@v4 .shard-weights.tsv shard-weights-'
+uses = [s.get("uses", "") for s in steps if s.get("id") != "bridge"]
+find = [s for s in steps if s.get("id") == "find"][0]
+dl = [s for s in steps if s.get("uses", "").startswith("actions/download-artifact@")][0]
+print(any(u.startswith("actions/cache") for u in uses), "tests/weights-run.sh" in find["run"], dl["with"]["name"], dl.get("continue-on-error", False), find.get("continue-on-error", False))' "$WF"
+  assert_output 'False True shard-weights False False'
+  # The one cache read left is the transition step, only while no artifact exists (ar-8047).
+  run python3 -I -c 'import sys, yaml
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["weights"]["steps"]
+c = [s for s in steps if s.get("uses", "").startswith("actions/cache")]
+print(len(c), c[0]["id"], c[0]["if"])' "$WF"
+  assert_output "1 bridge \${{ steps.find.outputs.run == '' }}"
+  # The gate has the same bridge, so the first main run after this change lays its times over the
+  # cache table instead of saving its few files as the whole artifact (review finding, ar-8047).
+  run python3 -I -c 'import sys, yaml
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["gate"]["steps"]
+c = [s for s in steps if s.get("uses", "").startswith("actions/cache")]
+print(len(c), c[0]["id"], "steps.find.outputs.run == \x27\x27" in c[0]["if"])' "$WF"
+  assert_output "1 bridge True"
+  # A lookup that fails fails the step (an `echo "run=$(...)"` would swallow it); negative control:
+  # that form exits 0 on the same stub.
+  STUB_WR_RC=1 run run_weights "$WF" find pull_request
+  assert_failure
+  sed 's#^          run=\$(tests/weights-run.sh)$#          echo "run=$(tests/weights-run.sh)" >>"$GITHUB_OUTPUT"#; /^          echo "run=\$run" >>"\$GITHUB_OUTPUT"$/d' "$WF" >"$BATS_TEST_TMPDIR/swallow.yml"
+  STUB_WR_RC=1 run run_weights "$BATS_TEST_TMPDIR/swallow.yml" find pull_request
+  assert_success
+  STUB_WR_OUT=77 run run_weights "$WF" find pull_request
+  assert_success
+  run grep '^run=' "$BATS_TEST_TMPDIR/w/out"
+  assert_output 'run=77'
 }
 
 # run_gate_table <wf> <full>: the gate job's table step in a scratch dir, with the real shard.sh,
@@ -915,7 +944,7 @@ print([s for s in steps if s.get("id") == "table"][0]["run"])' "$1" >"$d/step.sh
   assert_success
   run grep -v '^#' "$g/.shard-weights.tsv"
   assert_output "$(printf '9.0\tunit/b.bats\n3.0\tunit/n.bats')"
-  # A cold cache: this run's times alone.
+  # No saved table: this run's times alone.
   STUB_TABLE='' STUB_RUN='n.bats:3' run run_gate_table "$WF" false
   assert_success
   run grep -v '^#' "$g/.shard-weights.tsv"
@@ -927,12 +956,12 @@ print([s for s in steps if s.get("id") == "table"][0]["run"])' "$1" >"$d/step.sh
   run grep -c 'unit/a.bats' "$g/.shard-weights.tsv"
   assert_output 1
   # The table step runs before the one that renames the suites by tier (shard.sh --junit would
-  # read unit/unit/<file>), and the save keys a rerun apart from its first attempt.
+  # read unit/unit/<file>), and the save names the artifact the weights job reads (a rerun overwrites its own).
   run python3 -I -c 'import sys, yaml
 steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["gate"]["steps"]
 ids = [s.get("id") for s in steps]
-print(ids.index("table") < ids.index("tiers"), steps[ids.index("save")]["with"]["key"])' "$WF"
-  assert_output 'True shard-weights-${{ github.run_id }}-${{ github.run_attempt }}'
+print(ids.index("table") < ids.index("tiers"), steps[ids.index("save")]["uses"].split("@")[0], steps[ids.index("save")]["with"]["name"])' "$WF"
+  assert_output 'True actions/upload-artifact shard-weights'
   # Only main saves a table, and only a green full run starts it over: a red one may lack a shard's
   # files, so it merges. A fast tier with a shard past its timeout reads cancelled and
   # still saves the other shards' times: a run that saved nothing then never seeded a cold cache.
@@ -948,9 +977,40 @@ True"
   assert_output 1
 }
 
-@test "main's full suite runs daily, and a manual run cannot cancel the pending schedule run" {
-  run grep -E "^    - cron: '[0-9]+ [0-9]+ \* \* \*'" "$WF"
+# cron_hours <wf>: the UTC hours the schedule fires, one per line, sorted
+cron_hours() {
+  python3 -I -c 'import sys, yaml
+d = yaml.safe_load(open(sys.argv[1]))
+hs = set()
+for e in (d.get(True) or d.get("on"))["schedule"]:
+    m, h, *rest = e["cron"].split()
+    assert rest == ["*", "*", "*"], e
+    hs.update(int(x) for x in h.split(","))
+print("\n".join(str(x) for x in sorted(hs)))' "$1"
+}
+
+@test "main's full suite runs at least every three hours, the drift sweep's run among them, and a manual run cannot cancel the pending schedule run" {
+  # ci.md Tiers: the full suite runs on main at least every three hours.
+  run cron_hours "$WF"
   assert_success
+  gaps=$(printf '%s\n' "$output" | awk 'NR == 1 { first = $1 } NR > 1 && $1 - prev > 3 { bad = 1 } { prev = $1 } END { if (24 - prev + first > 3) bad = 1; print bad + 0 }')
+  [ "$gaps" = 0 ] || fail "a gap of more than three hours between schedule runs: $output"
+  # The cron SWEEP names is one the schedule lists.
+  sweep=$(sed -nE "s/^      SWEEP: .*github\.event\.schedule == '([^']+)'.*/\1/p" "$WF")
+  [ -n "$sweep" ] || fail "no SWEEP cron read from the image job"
+  grep -qF -- "- cron: '$sweep'" "$WF" || fail "SWEEP names cron '$sweep', which no schedule entry lists"
+  # One wire from SWEEP to every reader: the image job's output, its seed steps, the ui matrix,
+  # and the matrix lists the five versions unseeded() reads.
+  grep -qxF '      sweep: ${{ env.SWEEP }}' "$WF" || fail "the image job does not output SWEEP"
+  [ "$(grep -cF "if: \${{ env.SWEEP == 'true' }}" "$WF")" = 4 ] || fail "not every sweep seed step reads SWEEP"
+  [ "$(grep -E "^ +tmux: .*needs\.image\.outputs\.sweep == 'true'" "$WF" | grep -oE '"3\.[0-9a-z]+"' | wc -l)" = 6 ] || fail "the ui matrix does not read the image job's sweep"
+  # The concurrency group keys on the firing cron, so a pending 04:17 sweep is not replaced by the next run.
+  run sed -n '/^concurrency:$/,/^[a-z]/{s/^  group: //p}' "$WF"
+  assert_output --partial '${{ github.event.schedule }}'
+  # Negative control: a schedule left with only the sweep's cron (daily) leaves a gap.
+  python3 -I -c 'import sys, re; s = open(sys.argv[1]).read(); open(sys.argv[2], "w").write(re.sub(r"\n    - cron: (?!." + re.escape(sys.argv[3]) + ").*", "", s))' "$WF" "$BATS_TEST_TMPDIR/daily.yml" "$sweep"
+  run cron_hours "$BATS_TEST_TMPDIR/daily.yml"
+  assert_output 4
   run sed -n '/^concurrency:$/,/^[a-z]/{s/^  group: //p}' "$WF"
   assert_output --partial '${{ github.event_name }}'
   # Negative control: a group without the event, as before, is caught.
@@ -1140,4 +1200,39 @@ needs_editors() {
   printf '@test "x" {\n  nvim --headless -c q\n}\n' >"$BATS_TEST_TMPDIR/t/unit/sneaky.bats"
   run needs_editors "$BATS_TEST_TMPDIR/t"
   assert_output 'unit/sneaky.bats'
+}
+
+# weights_run <json>: tests/weights-run.sh with a stub curl that answers the artifact list with <json>
+# (STUB_CURL_RC, when set, is curl's exit code and prints nothing).
+weights_run() {
+  local d=$BATS_TEST_TMPDIR/wr
+  rm -rf "$d" && mkdir -p "$d/bin"
+  printf '%s\n' '#!/bin/bash' 'echo "curl $*" >>"$W/calls.log"' '[ -z "${STUB_CURL_RC:-}" ] || exit "$STUB_CURL_RC"' 'printf "%s\n" "$STUB_JSON"' >"$d/bin/curl"
+  chmod +x "$d/bin/curl"
+  PATH="$d/bin:$PATH" W=$d STUB_JSON=$1 GH_TOKEN=t GITHUB_REPOSITORY=o/r "$BATS_TEST_DIRNAME/../weights-run.sh"
+}
+
+@test "weights-run.sh names the run of the newest live shard-weights artifact, nothing when none exists, and fails when the API cannot be read" {
+  run weights_run '{"artifacts":[{"created_at":"2026-12-01T01:00:00Z","expired":false,"workflow_run":{"id":11,"head_branch":"main","head_repository_id":7,"repository_id":7}},{"created_at":"2026-12-03T01:00:00Z","expired":false,"workflow_run":{"id":33,"head_branch":"main","head_repository_id":7,"repository_id":7}},{"created_at":"2026-12-05T01:00:00Z","expired":true,"workflow_run":{"id":55,"head_branch":"main","head_repository_id":7,"repository_id":7}},{"created_at":"2026-12-02T01:00:00Z","expired":false,"workflow_run":{"id":22,"head_branch":"main","head_repository_id":7,"repository_id":7}}]}'
+  assert_success
+  assert_output 33
+  run grep -c 'name=shard-weights' "$BATS_TEST_TMPDIR/wr/calls.log"
+  assert_output 1
+  # A newer artifact from a branch run or a fork run is never read: only a main run of this repo.
+  run weights_run '{"artifacts":[{"created_at":"2026-12-01T01:00:00Z","expired":false,"workflow_run":{"id":11,"head_branch":"main","head_repository_id":7,"repository_id":7}},{"created_at":"2026-12-09T01:00:00Z","expired":false,"workflow_run":{"id":99,"head_branch":"feature","head_repository_id":7,"repository_id":7}},{"created_at":"2026-12-09T02:00:00Z","expired":false,"workflow_run":{"id":98,"head_branch":"main","head_repository_id":8,"repository_id":7}}]}'
+  assert_success
+  assert_output 11
+  # Nothing saved yet, or every artifact expired: no output and success, the weights job warns.
+  run weights_run '{"artifacts":[]}'
+  assert_success
+  assert_output ''
+  run weights_run '{"artifacts":[{"created_at":"2026-12-05T01:00:00Z","expired":true,"workflow_run":{"id":55,"head_branch":"main","head_repository_id":7,"repository_id":7}}]}'
+  assert_success
+  assert_output ''
+  # A failed call or an answer that is not the list is a failure, never "no table".
+  STUB_CURL_RC=22 run weights_run '{}'
+  assert_failure
+  assert_output --partial 'could not list the shard-weights artifacts'
+  run weights_run '<html>502</html>'
+  assert_failure
 }
