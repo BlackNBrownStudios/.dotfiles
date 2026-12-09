@@ -126,10 +126,11 @@ EOF2
 {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t2","content":"url: https://github.com/o/r/pull/33"}]}}
 EOF2
   . "$REPO_ROOT/.local/lib/session-outcomes.sh"
-  local f claimed=0
+  local f got claimed=0
   for f in "$TR"/*.jsonl; do
-    assert_equal "$(so_transcript_prs "$f")" "$(so_transcript_metrics "$f" | jq -c '{prs}')"
-    [ "$(so_transcript_prs "$f" | jq '.prs | length')" = 0 ] || claimed=$((claimed + 1))
+    got="$(so_transcript_prs "$f")"
+    assert_equal "$got" "$(so_transcript_metrics "$f" | jq -c '{prs}')"
+    [ "$(jq '.prs | length' <<<"$got")" = 0 ] || claimed=$((claimed + 1))
   done
   assert_equal "$claimed" 4
   assert_equal "$(so_transcript_prs "$TR/t.jsonl" | jq -r '[.prs[].number] | join(",")')" "31,32"

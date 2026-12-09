@@ -493,7 +493,7 @@ collect_emit() {
     "$plj" "${acct:--}" "$islugs" "$irel" "$irow" "$iby" "$(resolve_project_name "$cwd")" "$host" "${act:--}" "$ownask" "$inplan" "$cwin" "${ojob:--}" "$qwait" "$qdepth" "$prun" "$pwq" "$wake" "$(critical_of "$land_wait" "$irow" "$gd" "$pr")" "${shown:-0}" "${mman:-0}" "$(quiet_before "$restored" "$host" "${target%%/*}/$pane" "$since")" "$qrepo" "$qpr" "${mdl:--}" "${harn:--}" "${parkn:-0}" "${icanary:--}"
 }
 
-# plan_gated_fill: the board's gated phases and whole-plan rows (plan_gated_rows, plan_whole_rows), under pass_fill.
+# plan_gated_fill: the board's gated phases and whole-plan rows (plan_gated_rows, plan_whole_rows), for plan_holders_fill.
 plan_gated_fill() { local bf; bf="$(board_feed)"; plan_gated_rows "$bf"; plan_whole_rows "$bf"; }
 
 # plan_holders_fill: the live items ($qjson), gated board rows (plan_gated_fill) and in-flight done items
@@ -501,8 +501,7 @@ plan_gated_fill() { local bf; bf="$(board_feed)"; plan_gated_rows "$bf"; plan_wh
 # scans about a third of the queue (ar-8333). A line jq cannot read leaves one no row's read parses: each row is
 # named unreadable and blind, as when every row read the whole queue.
 plan_holders_fill() {
-  pass_fill "$CACHE/plan_gated" plan_gated_fill
-  { printf '%s\n' "$qjson"; cat "$CACHE/plan_gated"; inflight_done; } \
+  { printf '%s\n' "$qjson"; plan_gated_fill; inflight_done; } \
     | jq -c "$PLAN_ITEMS_JQ"' select(holds_any_plan)' 2>/dev/null || echo unreadable
 }
 

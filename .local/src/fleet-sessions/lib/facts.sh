@@ -388,7 +388,7 @@ pr_holding_head() {
   head="$(GIT_NO_LAZY_FETCH=1 git -C "$d" rev-parse -q --verify "${2:-HEAD}^{commit}" 2>/dev/null)" || return 0
   key="$(prs_key "$d")" || return 0
   prs_for "$d" > /dev/null
-  heads="$(awk -F'\t' '$3 == "OPEN" { print $5 }' "$key" 2>/dev/null \
+  heads="$(awk -F'\t' '$3 == "OPEN" { print $5 }' "$key" \
     | GIT_NO_LAZY_FETCH=1 git -C "$d" cat-file --batch-check='%(objectname) %(objecttype)' 2>/dev/null | awk '$2 == "commit" { print $1 }')"
   [ -n "$heads" ] || return 0
   # shellcheck disable=SC2086  # one sha a word
