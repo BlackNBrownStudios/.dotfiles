@@ -547,7 +547,7 @@ nudge_ago() { printf 'fact: STALLED f-%s\nat: %s\n' "$2" "$(date -Iseconds -d "$
   doc "[$(trow 1 '{"blind":true}')]"
   STUB_PANE="$IDLE" "$SH" check >/dev/null || true
   [ -z "$(closes)" ]
-  ! grep -q 'not taken over' "$HOME/pages"
+  run grep -q 'not taken over' "$HOME/pages"; assert_failure
   doc "[$(trow 1 '{"blind":true}'), $(trow 2 '{"blind":false}')]"
   STUB_PANE="$IDLE" "$SH" check >/dev/null || true
   run closes
