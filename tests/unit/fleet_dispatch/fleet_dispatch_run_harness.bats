@@ -147,10 +147,6 @@ case "$1" in log) echo run-9 ;; classify)
   ls "$SANDBOX"/oc-ocfree/run/srt-ses_*.json >/dev/null || fail 'harness-prep wrote no srt settings'
   assert_called 'srt --settings'
   assert_not_called 'claude-acct link'
-  # The run holds the worker's one session (fleet_max_live 1), though it holds no unit of the Claude target.
-  printf 'game-agent-1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
-  assert_output --partial 'razer-laptop is at its fleet_max_live'
 }
 
 # ar-3020: a worker was placed only when claude was on it, and every item counted claude as there.
@@ -166,7 +162,7 @@ case "$1" in log) echo run-9 ;; classify)
   worker '2.0 16 1 50' true '[]' '[codex]' 'codex'
   printf 'harnesses\ncodex\n' >> "$NOTES_FIXTURE/ssh.probe"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
-  assert_output --partial 'open; has codex; runs codex'
+  assert_output --partial '47 sessions of 1024 MiB; has codex; runs codex'
   # Negative control: route_ready's claude item, fix-menu, is not placed on a worker with no claude.
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   refute_output --partial 'started queue item fix-menu'

@@ -1,5 +1,7 @@
 # shellcheck shell=bash
 # fleet-bench lib/findings.sh: Conclusions over counted facts and what answered them: the findings, respond, loop and health subcommands.
+# The rules, stamps, open list, loop episodes and the health join compute in the binary (bench_store, src/bench/findings.rs);
+# this gathers what they read (Prometheus, merges, progress, Sentinel's watch states) and renders the tables.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # health: the fleet's parts joined to the watches that probe them. The parts list and each watch's
@@ -28,17 +30,8 @@ health_rows() {
     [ "$s" != TRIP ] || ! watch_quarantined "$TRIAGE_WATCH_STATE" "$w" "${BENCH_NOW:-}" || s=TRIP/Q
     printf '%s\t%s\t%s\n' "$w" "$p" "${s:-new}"
   done <<<"$tags")
-  awk -F'\t' -v OFS='\t' '
-    NR == FNR { if ($0 != "") order[++n] = $0; known[$0] = 1; next }
-    { if (!($2 in known)) { stale[++ns] = $1 OFS $2; next }
-      list[$2] = list[$2] (list[$2] == "" ? "" : ", ") $1 "=" $3
-      r = ($3 == "ERROR" || $3 == "STALE") ? 4 : ($3 == "TRIP") ? 3 : ($3 == "TRIP/Q") ? 2 : ($3 == "OK") ? 1 : 0
-      if (r > worst[$2]) worst[$2] = r }
-    END {
-      split("UNCOVERED OK TRIP/Q TRIP ERROR", name, " ")
-      for (i = 1; i <= n; i++) print order[i], name[worst[order[i]] + 1], (order[i] in list ? list[order[i]] : "-")
-      for (i = 1; i <= ns; i++) print "!", stale[i]
-    }' <(printf '%s\n' "$parts") <(printf '%s' "$tags")
+  # The join and each part's worst reading: bench_store health-rows (src/bench/findings.rs).
+  bench_store health-rows --parts <(printf '%s\n' "$parts") --tags <(printf '%s' "$tags")
 }
 
 cmd_health() {
@@ -77,140 +70,50 @@ cmd_health() {
   return 0
 }
 
+# finding_limits -> FINDING_DEFAULTS with each kpi-thresholds finding_<name>=<number> over it, as one object
 finding_limits() {
   local file='{}'
   [ -r "$KPI_THRESHOLDS" ] && file=$(kpi_lines | grep -E '^finding_[a-z_]+=' | kv_json)
-  jq -cn --argjson d "$FINDING_DEFAULTS" --argjson f "$file" '$d + ($f | with_entries(select(.value != null)))'
+  bench_store finding-limits --defaults "$FINDING_DEFAULTS" --overrides "$file"
 }
 
 # finding_facts <now> -> everything the rules read, as one object; a source that could not be read is
-# null. Demand is the time average of live sessions, so a straggler on an empty project is not a full load.
+# null. The bash reads Prometheus, the merges and the progress tail; bench_store finding-facts joins them
+# (src/bench/findings.rs, which says how demand is averaged).
 finding_facts() {
-  local t="$1" s0 s1 s2 merges live=''
+  local t="$1" s0 s1 s2
   s0=$(prom_snapshot "$t" match) && s1=$(prom_snapshot $((t - FINDING_SAMPLE_S))) && s2=$(prom_snapshot $((t - 2 * FINDING_SAMPLE_S))) \
     || s0='null' s1='null' s2='null'
-  merges=$(merge_rows "$t")
-  live=$(jq -c --argjson since $((t - 86400)) --argjson t "$t" \
-    'select(.epoch > $since and .epoch <= $t and (.bucket == "WORKING" or .bucket == "STALLED")) | {epoch, project}' <(progress_cat)) || return 1
-  jq -cn --argjson t "$t" --argjson s0 "$s0" --argjson s1 "$s1" --argjson s2 "$s2" --rawfile m <(printf '%s\n' "$merges") \
-      --argjson every "$FINDING_SAMPLE_S" --slurpfile p <(printf '%s\n' "$live") '
-    def avg_live($span): map(select(.epoch > $t - $span)) | length * $every / $span;
-    ($m | split("\n") | map(select(. != "") | split("\t"))) as $rows
-    | {t: $t, prom: [$s0, $s1, $s2],
-       unfetched: [$rows[] | select(.[0] | startswith("!")) | .[0][1:]],
-       merges: ($rows | map(select(.[0] | startswith("!") | not)) | group_by(.[0]) | map({key: .[0][0], value: map(.[1] | tonumber)}) | from_entries),
-       live: ($p | group_by(.project) | map({key: .[0].project, value: {avg_24h: avg_live(86400), avg_2h: avg_live(7200)}}) | from_entries)}'
+  bench_store finding-facts --now "$t" --every "$FINDING_SAMPLE_S" --prom <(printf '%s\n' "$s0" "$s1" "$s2") \
+    --merges <(merge_rows "$t") --progress <(progress_cat $((t - 86400)))
 }
 
-# A pool whose own cc:pool_slots is 0 is switched off (a scale set at maxRunners 0, Unity off 2026-11-29): no job in it
-# can start, so its starved row is a report that says so, with the pool's own slots, never the fleet slots read as
-# demand (ar-7201: 0/580) and never the human's after the hour (finding_stamp).
-# own_slots: with no matching slots read, a starved pool reads its own slots and the jobs of its kind running. The
-# fleet sum ($fu) counts slots no job of the kind can take (2026-12-01: unity read 22/640 with 12 slots of its own,
-# hc-1457), so it stands in only for a pool with no slots row. A slot runs every kind its caps take, so the kind
-# can fill fewer slots than are taken (ar-3729): finding_rows reads a low share as unread, never as labels.
-FINDING_JQ='def pool_off($n): "pool off, \($n) jobs queued: its scale set max is 0, so none can start; switched off, not short of capacity";
-def own_slots($a; $pool; $fu): ($a["cc:pool_slots"][$pool]) as $s | if $s != null then {u: (($a["cc:pool_busy"][$pool]) // 0), s: $s} else $fu end;'
+# finding_rows <facts> [limits] -> one object per rule firing now. Pure: the same facts give the same rows. The rules
+# (blind, starved and what binds it, host-overload, throughput-drop) and their whys: src/bench/findings.rs.
+finding_rows() { bench_store finding-rows --limits "${2:-$(finding_limits)}" --required "$FINDING_REQUIRED" <<<"$1"; }
 
-# finding_rows <facts> -> one object per rule firing now. Pure: the same facts give the same rows.
-finding_rows() {
-  jq -c --argjson l "$(finding_limits)" --argjson required "$FINDING_REQUIRED" "$JQ_LIB$FINDING_JQ"'
-    def pct: . * 100 | round;
-    def row($rule; $scope; $class; $numbers; $window; $source; $conclusion; $cost):
-      {rule: $rule, scope: $scope, decision_class: $class, evidence: {numbers: $numbers, window: $window, source: $source},
-       conclusion: $conclusion, cost: $cost};
-    def units: if . == null then "?" else round1 end;
-    .t as $t | .prom as $p | .
-    | ( .unfetched[] | row("blind"; "merges:\(.)"; "report"; {}; "now"; "git log";
-          "merges for \(.) unreadable (no mapped repo, or the fetch failed), so throughput-drop is off for it"; "") ),
-      ( if $p[0] == null then row("blind"; "prom"; "report"; {}; "now"; "prometheus";
-          "prometheus unreadable, so starved and host-overload are off"; "") else empty end ),
-      ( select($p[0] != null) | $p[0] as $a | $required[] | select($a[.] == null)
-        | row("blind"; "prom:\(.)"; "report"; {}; "now"; "prometheus"; "\(.) is missing, so the rules that read it are off"; "") ),
-      ( select($p[0] != null) | $p[0] as $a | $p[1] as $b | $p[2] as $c
-        # The fleet slots: the pools cc:pool_slots lists; pool="gates" has a busy row and no slots (ar-1836).
-        | ($a["cc:pool_slots"] // {}) as $ps
-        | (if ($ps | length) > 0 then {u: (($a["cc:pool_busy"] // {}) | del(.gates) | add // 0), s: ($ps | add)} else {u: null, s: null} end) as $fu
-        | ( ($a["cc:pool_oldest_wait_seconds"] // {}) | to_entries[] | .key as $pool | .value as $w
-            | (($a["cc:pool_waiting"][$pool]) // 0) as $n
-            | select($w >= $l.finding_pool_wait_s and $n > 0)
-            | ([($a["cc:pool_waiting_repo"] // {}) | keys[] | select(startswith($pool + "/")) | ltrimstr($pool + "/")]
-               | if length > 0 then . else null end) as $repos
-            # The slots that can take the waiting jobs, when the reader could tell: the other slots of
-            # the pool may lack their labels, so its total busy/slots says nothing about those jobs.
-            | ($a["cc:pool_match_slots"][$pool]) as $ms | ($a["cc:pool_match_busy"][$pool]) as $mu | ($a["cc:pool_match_runners"][$pool]) as $mr
-            | ([($a["cc:pool_match_labels"] // {}) | keys[] | select(startswith($pool + "/")) | ltrimstr($pool + "/")] | first) as $want
-            | ($ms == null and $a["cc:pool_match_unread"] != null) as $unread
-            | ($ps[$pool]) as $s | own_slots($a; $pool; $fu) as $own
-            | ($s == 0) as $off | (if ($off | not) and $ms != null and $mu != null then {u: $mu, s: $ms} else $own end) as $k
-            # A pool or fleet total covers hosts that cannot take the job, so it never decides labels: only the matching slots do.
-            # bind: capacity when the slots that fit are full, labels when slots sit free, none can
-            # take the job, or the jobs carry no pool label (pool "other": pinned to one host, say), so
-            # more sessions add no demand to it. admission when the slots that fit are full but most runners
-            # with the labels are parked or offline: on 2026-11-18 a playground gate waited 4h41m on 3
-            # admitted of about 13 Unity runners, read as demand, and nobody looked at the hosts (ar-3132).
-            | (if $off then "off" elif $pool == "other" or ($ms != null and $k.s == 0 and $mr == 0) or ($ms != null and $mu != null and $k.s > 0 and ($k.u / $k.s) < $l.finding_pool_idle_share)
-               then "labels"
-               elif $ms != null and $mr != null and $mr > 0 and ($ms / $mr) < $l.finding_pool_admitted_share then "admission"
-               else "capacity" end) as $bind
-            # Jobs pinned to a host (a host-<name> label) wait on the slots of that host by choice:
-            # with those all busy, no label or admission is wrong.
-            | ($pool == "other" and $ms != null and $ms > 0 and $mu >= $ms
-               and (($want // "") | split(" | ") | length > 0 and all(.[]; test("(^|,)host-")))) as $pinned
-            | row("starved"; "pool:\($pool)"; (if $off then "report" else "shepherd" end); {waiting: $n, busy: $k.u, slots: $k.s, oldest_s: $w}
-                + (if $ms != null then (if $s == null then {fleet_busy: $own.u, fleet_slots: $own.s} else {pool_busy: $own.u, pool_slots: $own.s} end) + {labels: $want, runners: $mr} elif $unread then {match_unread: 1} else {} end); "now"; "cc:pool_*";
-                (if $off then pool_off($n) else "oldest job waited \($w | dur) with \($k.u | units)/\($k.s | units) slots busy"
-                + (if $unread then " (the slots matching its labels unread)" else "" end)
-                + (if $s == null and $ms == null then " in the fleet (the pool has no slots row)" else "" end)
-                + (if $ms != null then " among those matching its labels (\($want // "?")), \($own.u | units)/\($own.s | units) \(if $s == null then "in the fleet" else "in the pool" end)" else "" end) + ": "
-                + (if $pinned then "the jobs are pinned to a host, so the slots of the pin bind, not the pool" elif $bind == "labels" then "admission or labels bind, not capacity" elif $bind == "admission" then "only \($ms) of the \($mr) runners with its labels take jobs, the rest parked or offline: admission or host health binds, not demand" elif $ms == null and $s != null and $s > 0 and ($k.u / $k.s) < $l.finding_pool_idle_share then "its own jobs hold \($k.u | units) of its \($k.s | units) slots; jobs of other kinds may hold the rest, or labels bind, unread" else "demand is over the \(if $ms != null then "matching slots'"'"'" else "pool'"'"'s" end) capacity" end) end);
-                "\($n) jobs waiting") + {repos: $repos, bind: $bind} ),
-          ( ($a["cc:host_load1"] // {}) | to_entries[] | .key as $h | .value as $v | ($a["cc:host_cores"][$h]) as $n
-            | select($n != null and $n > 0)
-            | [$v, ($b["cc:host_load1"][$h]), ($c["cc:host_load1"][$h])] as $vs
-            | select(($vs | all(. != null and . / $n >= $l.finding_host_load_per_core)))
-            | row("host-overload"; $h; "report"; {load: $v, cores: $n, per_core: ($v / $n | round1)}; "3 samples"; "cc:host_load1, cc:host_cores";
-                "load \($v | round1) on \($n) cores for 20m (\($v / $n | round1)x)"; "") ) ),
-      ( .unfetched as $u | .live as $live | .merges | to_entries[] | .key as $proj | .value as $e
-        | select(($u | index($proj)) == null) | ($live[$proj]) as $d
-        | ($e | map(select(. > $t - 86400 and . <= $t)) | length / 24) as $base
-        | ($e | map(select(. > $t - 7200 and . <= $t)) | length / 2) as $now
-        | select($d != null and $base >= $l.finding_merge_floor_h and $now < $l.finding_merge_ratio * $base
-                 and $d.avg_2h >= $l.finding_live_floor and $d.avg_2h >= $l.finding_demand_ratio * $d.avg_24h)
-        | row("throughput-drop"; $proj; "human"; {merges_h_2h: $now, merges_h_24h: ($base | round1), live_2h: ($d.avg_2h | round1), live_24h: ($d.avg_24h | round1)};
-            "2h against 24h"; "git log --first-parent, progress.jsonl";
-            "merges \($now)/h against \($base | round1)/h with sessions still working (\($d.avg_2h | round1) live, usual \($d.avg_24h | round1)): something between gate and merge binds";
-            "\(($base - $now) * 2 | round) merges behind in 2h") )' <<<"$1"
-}
-
-# finding_stamp <now> -> rows on stdin with their episode. An episode is the time a rule first fired
+# finding_stamp <now> [limits] -> rows on stdin with their episode. An episode is the time a rule first fired
 # for a scope, and it outlives a gap shorter than finding_clear_min, so a rule that flickers is one
 # episode and a recurrence is a new one. The fact is what the ledger pages once.
 finding_stamp() {
-  local t="$1" prior=/dev/null
+  local prior=/dev/null
   [ -s "$FINDINGS" ] && prior=$FINDINGS
-  jq -c --argjson t "$t" --argjson l "$(finding_limits)" --slurpfile p "$prior" "$JQ_LIB"'
-    ($p | map(select(.epoch < $t and .epoch >= $t - $l.finding_clear_min * 60)) | group_by([.rule, .scope])
-     | map(max_by(.epoch) | {key: "\(.rule)/\(.scope)", value: .}) | from_entries) as $last
-    | ($last["\(.rule)/\(.scope)"].episode // $t) as $ep
-    | . + {epoch: $t, at: ($t | iso), episode: $ep, fact: "\(.rule) \(.scope) @\($ep)"}
-    | if (.rule == "starved" or .rule == "host-overload") and .bind != "off" and $t - $ep >= $l.finding_human_after_min * 60
-      then .decision_class = "human" else . end'
+  bench_store finding-stamp --now "$1" --limits "${2:-$(finding_limits)}" --prior "$prior"
 }
 
 # finding_blind <scope> <source> <conclusion> -> one unstamped row, for a source no rule could read
-finding_blind() {
-  jq -cn --arg s "$1" --arg src "$2" --arg c "$3" \
-    '{rule: "blind", scope: $s, decision_class: "report", evidence: {numbers: {}, window: "now", source: $src}, conclusion: $c, cost: ""}'
-}
+finding_blind() { bench_store finding-blind --scope "$1" --source "$2" --conclusion "$3"; }
 
 # findings_run <now>: evaluate and append. Never fails the sample that calls it, and a failed evaluation
-# leaves a row, because no rows is what a healthy pass looks like.
+# leaves a row, because no rows is what a healthy pass looks like. When not even the blind row can be
+# made (the binary is missing or older than these ops), no pass is recorded, so the store reads stale.
 findings_run() {
-  local facts rows
+  local facts rows lim
   mkdir -p "$DIR"
-  { facts=$(finding_facts "$1") && [ -n "$facts" ] && rows=$(finding_rows "$facts" | finding_stamp "$1"); } \
-    || rows=$(finding_blind findings "fleet-bench" "the rules could not be evaluated, so nothing here is a healthy read" | finding_stamp "$1")
+  lim=$(finding_limits) || lim=''
+  { [ -n "$lim" ] && facts=$(finding_facts "$1") && [ -n "$facts" ] && rows=$(finding_rows "$facts" "$lim" | finding_stamp "$1" "$lim"); } \
+    || { rows=$(finding_blind findings "fleet-bench" "the rules could not be evaluated, so nothing here is a healthy read" | finding_stamp "$1" "$lim") && [ -n "$rows" ]; } \
+    || return 0
   [ -z "$rows" ] || printf '%s\n' "$rows" >> "$FINDINGS"
   printf '%s\n' "$1" > "$FINDINGS_PASS"
 }
@@ -218,17 +121,9 @@ findings_run() {
 # findings_open <now> -> the newest row of each finding still inside its episode, worst class first. A
 # store nobody has evaluated lately says so first, because its emptiness is not health.
 findings_open() {
-  local t="$1" limits last store=/dev/null
-  limits=$(finding_limits)
+  local store=/dev/null
   [ -s "$FINDINGS" ] && store=$FINDINGS
-  last=$(cat "$FINDINGS_PASS" 2>/dev/null)
-  if [ $((t - ${last:-0})) -gt "$(jq '.finding_clear_min * 60 | floor' <<<"$limits")" ]; then
-    finding_blind sampler "findings.last" "no evaluation since $(jq -rn --argjson e "${last:-0}" "$JQ_LIB"'$e | if . == 0 then "ever" else hm end'), so this list is not current" | finding_stamp "$t"
-  fi
-  jq -cn --argjson t "$t" --argjson l "$limits" --slurpfile f "$store" '
-    $f | map(select(.epoch <= $t)) | group_by([.rule, .scope]) | map(max_by(.epoch))
-    | map(select($t - .epoch <= $l.finding_clear_min * 60))
-    | sort_by(({human: 0, shepherd: 1, report: 2}[.decision_class]), .episode) | .[]'
+  bench_store findings-open --now "$1" --limits "$(finding_limits)" --store "$store" --pass "$FINDINGS_PASS"
 }
 
 cmd_findings() {
@@ -239,7 +134,7 @@ cmd_findings() {
     *) say "usage: fleet-bench findings [--open|--json|--run]"; return 2 ;;
   esac
   local rows
-  rows=$(findings_open "$(now)")
+  rows=$(findings_open "$(now)") || { say "findings: the store could not be read, so this is no healthy read"; return 1; }
   [ -n "$rows" ] || { echo "findings: none open"; return 0; }
   jq -r "$JQ_LIB"'[.decision_class, .rule, .scope, "since \(.episode | hm)", .conclusion + (if .cost != "" then " (\(.cost))" else "" end)] | @tsv' <<<"$rows" |
     awk -F'\t' '{ printf "%-8s %-15s %-24s %-15s %s\n", $1, $2, $3, $4, $5 }'
@@ -264,18 +159,7 @@ loop_episodes() {
   local f=/dev/null r=/dev/null
   [ -s "$FINDINGS" ] && f=$FINDINGS
   [ -s "$RESPONSES" ] && r=$RESPONSES
-  jq -cn --argjson t "$1" --argjson since "$2" --argjson l "$(finding_limits)" --slurpfile f "$f" --slurpfile r "$r" '
-    ($r | map(select(.epoch <= $t)) | group_by(.fact) | map({key: .[0].fact, value: .}) | from_entries) as $resp
-    | $f | map(select(.decision_class != "report" and .episode >= $since and .epoch <= $t)) | group_by(.fact)[]
-    | select(length > 1)
-    | (map(select(.decision_class == "human")) | min_by(.epoch) | .epoch?) as $human
-    | ($resp[.[0].fact] // []) as $rs
-    | ($rs | map(select(.action != "paged")) | min_by(.epoch) | .epoch?) as $acted
-    | (max_by(.epoch) | .epoch) as $last
-    | {fact: .[0].fact, rule: .[0].rule, scope: .[0].scope, episode: .[0].episode, last: $last,
-       open: ($t - $last <= $l.finding_clear_min * 60), human_at: $human, responses: ($rs | sort_by(.epoch) | map(.action)),
-       first_response_min: (if $acted == null then null else ($acted - .[0].episode) / 60 | round end),
-       dark: ($human != null and $acted == null)}'
+  bench_store loop-episodes --now "$1" --since "$2" --limits "$(finding_limits)" --findings "$f" --responses "$r"
 }
 
 cmd_loop() {

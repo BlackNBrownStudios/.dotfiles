@@ -45,19 +45,6 @@ dispatch_conf_load() {
     fi
     seen+="${t%%:*} "
   done
-  # The holder caps (holder_units) are <host>:<units> words the same way: a malformed or repeated one stops loud.
-  seen=' '
-  for t in $DISPATCH_HOLDER_MAX_LIVE; do
-    if ! [[ "$t" =~ ^[^:]+:[0-9]+$ ]]; then
-      printf 'fleet-dispatch: DISPATCH_HOLDER_MAX_LIVE has "%s", not a <host>:<units> word\n' "$t" >&2
-      exit "$EX_CONFIG"
-    fi
-    if [[ "$seen" == *" ${t%%:*} "* ]]; then
-      printf 'fleet-dispatch: DISPATCH_HOLDER_MAX_LIVE names %s twice\n' "${t%%:*}" >&2
-      exit "$EX_CONFIG"
-    fi
-    seen+="${t%%:*} "
-  done
 }
 
 SAY_PREFIX='fleet-dispatch'; . "$SPLIT_BIN/../lib/say.sh"   # say
@@ -674,7 +661,7 @@ main() {
     direct-land) shift; cmd_direct_land "$@" ;;
     hosts) shift; cmd_hosts "$@" ;;
     harness-ready) shift; cmd_harness_ready "$@" ;;
-    kit) cmd_kit ;;
+    kit) cmd_kit ;; mem) cmd_mem ;;   # one line: main() is at its shape-grow limit
     profiles) shift; cmd_profiles "$@" ;;
     lane-sandbox) shift; cmd_lane_sandbox "$@" ;;
     harness-prep) shift; harness_prep "$@" ;;

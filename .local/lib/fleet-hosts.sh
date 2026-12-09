@@ -129,7 +129,7 @@ fleet_roster_fresh() {
 }
 
 # fleet_hosts -> one JSON object a line per host of the group, in file order:
-#   {name, dest: user@host, port, max_live, place, repos: [dir], first: [class], harnesses: [name]}
+#   {name, dest: user@host, port, place, repos: [dir], first: [class], harnesses: [name]}
 # host is fleet_ssh_host when set, else ansible_host: a cloud worker's ansible_host is an instance
 # id that Ansible reaches through SSM, and fleet_ssh_host its tailnet name. user and port are
 # fleet_ssh_user and fleet_ssh_port over ansible_user and ansible_port the same way: a worker on
@@ -203,7 +203,6 @@ for h in members.get(group, []):
         "name": h,
         "dest": f"{user}@{host}" if user else str(host),
         "port": int(v.get("fleet_ssh_port") or v.get("ansible_port", 22)),
-        "max_live": int(v.get("fleet_max_live", 1)),
         "place": bool(v.get("fleet_place", True)),
         "repos": repos,
         "first": aslist(v.get("fleet_first")),
