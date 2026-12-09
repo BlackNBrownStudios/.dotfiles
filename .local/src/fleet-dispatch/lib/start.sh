@@ -38,19 +38,20 @@ worker_store_pull() {
 # session read it over ssh (other-bugs-literaly-worst-fuzzy-p1..p3, 2026-12-06, ar-8338). The start's push sync
 # has put the plan on origin by now, so a plan missing there is pulled by the worker's store sync, the same call
 # worker_store_pull makes, and one still missing after it refuses the start: the item stays queued and the next pass
-# tries again. Only a plan under this machine's $HOME that exists here is checked, by its $HOME-relative path (the
-# worker's user and home differ). A worker ssh cannot reach (255) is no verdict: wt new says so next.
+# tries again. Only a plan under this machine's ~/.agent/plans that exists here is checked, by its $HOME-relative path
+# (the worker's user and home differ): the store carries nothing else, so a plan elsewhere could never arrive. A worker ssh cannot reach (255) is no verdict: wt new says so next.
 worker_plan_ready() {
-  local host=$1 plan rel rc
+  local host=$1 plan rel rc prc=0 how='after its store sync'
   plan=$(jq -r '.plan // empty' <<<"$2")
-  [ -n "$plan" ] && [ -f "$plan" ] && [[ "$plan" == "$HOME"/* ]] || return 0
+  [ -n "$plan" ] && [ -f "$plan" ] && [[ "$plan" == "$HOME"/.agent/plans/* ]] || return 0
   rel=${plan#"$HOME"/}
   fleet_host_run "$host" sh -c 'test -f "$HOME/$1"' sh "$rel"; rc=$?
   [ "$rc" -ne 1 ] || {
-    fleet_host_run "$host" timeout "$WORKER_PULL_SECS" systemd-run --user --wait --quiet --collect store-sync >/dev/null 2>&1
+    fleet_host_run "$host" timeout "$WORKER_PULL_SECS" systemd-run --user --wait --quiet --collect store-sync >/dev/null 2>&1 || prc=$?
+    [ "$prc" -eq 0 ] || how="after its store sync failed (exit $prc)"
     fleet_host_run "$host" sh -c 'test -f "$HOME/$1"' sh "$rel"; rc=$?
   }
-  [ "$rc" -ne 1 ] || { say "start: $host does not hold the plan $rel after its store sync, so $(jq -r .slug <<<"$2") would start with no plan to read; it stays queued"; return 1; }
+  [ "$rc" -ne 1 ] || { say "start: $host does not hold the plan $rel $how, so $(jq -r .slug <<<"$2") would start with no plan to read; it stays queued"; return 1; }
   return 0
 }
 

@@ -706,4 +706,10 @@ done_on() {
   assert_success
   wtnew=$(grep -n '^wt new --host razer-laptop' "$NOTES_FIXTURE/calls.log" | head -1 | cut -d: -f1)
   [ -n "$wtnew" ] && [ "$(head -n "$wtnew" "$NOTES_FIXTURE/calls.log" | grep -c '^systemd-run ')" = 0 ] || fail "a plan on the worker still pulled before the pane: $(cat "$NOTES_FIXTURE/calls.log")"
+  # A plan outside the store's plans is no store file: the start does not wait on a sync that never carries it.
+  printf '# plan\n' > "$HOME/loose-plan.md"
+  agent-queue add --project game --slug fix-bar --priority high "Fix the bar" >/dev/null
+  sed -i "/^mode:/a plan: $HOME/loose-plan.md" "$(qitem queued fix-bar)"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-bar --host razer-laptop
+  assert_success
 }
