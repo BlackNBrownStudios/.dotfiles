@@ -107,3 +107,27 @@ fn a_repo_hold_is_scoped_to_the_repo_and_refused_while_one_stands() {
         assert!(said.is_empty(), "{said:?}");
     }
 }
+
+/// nc-160: an item wired to its task runs `agent-queue link` with the row as `<project>:<id>`,
+/// after a confirm, and a row in any other form runs nothing.
+#[test]
+fn item_link_wires_an_item_to_its_board_row_and_refuses_another_form() {
+    let kv = &[("target", "a-1"), ("row", "notes-cockpit:nc-160")][..];
+    let (r, said) = ran("item-link", kv, false);
+    assert!(r.is_err() && said.is_empty(), "ran unconfirmed: {said:?}");
+    let (r, said) = ran("item-link", kv, true);
+    assert!(r.is_ok(), "{r:?}");
+    assert_eq!(said, ["agent-queue link a-1 notes-cockpit:nc-160"]);
+    assert_eq!(audit_action(&find("item-link").unwrap()), "item.linked");
+    // Negative controls: no row, a bare id, a flag for a project, an id that is no row id, a flag for a slug.
+    for kv in [
+        &[("target", "a-1")][..],
+        &[("target", "a-1"), ("row", "nc-160")],
+        &[("target", "a-1"), ("row", "--free:nc-160")],
+        &[("target", "a-1"), ("row", "notes-cockpit:nc160")],
+        &[("target", "--all"), ("row", "notes-cockpit:nc-160")],
+    ] {
+        let (r, said) = ran("item-link", kv, true);
+        assert!(r.is_err() && said.is_empty(), "{kv:?} ran: {said:?}");
+    }
+}

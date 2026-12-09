@@ -47,7 +47,7 @@ A singleton writes the shared store, or a fact one writer must own. A file under
 No session is touched: a session needs no lease, and its Stop hook pushes to the store whoever holds it. What pauses is the singleton lanes (dispatch, shepherd, Sentinel, agent-web, briefing, dream, ask delivery, and schedules-sync's PR store half). In the drill the stepping-out holder stops them at once; after a real loss they stop when the lease lapses. Either way the taker starts them within the TTL and a minute.
 
 1. The lease lapses 300 s after the holder's last renew. A lease-ready peer's `fleet-lease.timer` takes it within the next minute, starts agent-web, and `agent-web-record` points the agents Endpoints at it. Dispatch runs its next pass there.
-2. Check: `fleet-lease status` on any peer names the holder; `fleet-dispatch hosts` prints it first and each worker's state; agent-web answers at its record.
+2. Check: `fleet-lease status` on any peer names the holder; `fleet-dispatch hosts --live` prints it first and each worker's state; agent-web answers at its record.
 3. Nobody takes it within about 7 minutes: run `fleet-node peers`. A peer that is not ready names its first lack; fix that on the peer (`fleet-node ready` lists every need, `fleet-node signin` the sign-ins only the human can do). A peer with `no-lease` and `fleet_lease: true` in the home-config inventory means the fleet-worker play has not run there.
 4. Both remotes unreachable: no peer can tell, so none takes it (`fleet-lease` exits 2 and systemd skips the singletons). Restore the store remote first; it is forge-primary, with the GitHub backup.
 5. The machine comes back: it rejoins as a candidate and does not take the lease back while the holder renews. If it comes before the holder in the home order, the holder hands `fleet` back once the machine publishes a ready record ("Where the fleet lease sits").
@@ -73,7 +73,7 @@ The `fleet` lease does not need the workstation: it lives on razer-laptop and fa
 4. The taker writes its own marker and this machine takes the lease back, the second failover.
 5. Any exit removes each marker the script wrote, so a failed drill leaves the lease free to be taken, never held by a peer that cannot hold it.
 
-Run it only when `fleet-dispatch hosts` shows the taker placed and ready and no landing train is mid-merge. Dispatch pauses for about one TTL at each handoff. Record the run's output in the plan's Results.
+Run it only when `fleet-dispatch hosts --live` shows the taker placed and ready and no landing train is mid-merge. Dispatch pauses for about one TTL at each handoff. Record the run's output in the plan's Results.
 
 Negative control: `tests/unit/fleet_node.bats` ("peers trips when a peer's ready check fails") and `tests/unit/fleet_failover_drill.bats` ("a taker that never takes the lease fails the drill") hold both directions in CI. Live, a peer whose ready check fails reads `not ready: <need>` in `fleet-node peers`, and the watch pages.
 
