@@ -178,18 +178,19 @@ rejudge() {
 # YGMLab read "not judged" for 18h (2026-12-07). One ask a pass: each call can take the guard plus its
 # kill wait, inside agent-ask-due.service's TimeoutStartSec, and fleet-state.service starts it every minute.
 # The ask least recently written goes first, and one its call leaves unjudged is touched to the back, so
-# one never holds the rest. One written inside the guard plus its kill wait is skipped: its post's own
-# judge call may still run, and two calls on one ask race.
+# one never holds the rest. One with no verdict written inside the guard plus its kill wait is skipped:
+# its post's own judge call may still run, and two calls on one ask race. A timed-out one's call is over.
 rejudge_missed() {
   local f m why ripe
   # A switched-off judge keeps the verdict it has, so the first such ask would be picked every pass.
   ! ask_runner_off ask-judge || return 0
   ripe=$(($(date +%s) - AGENT_ASK_JUDGE_TIMEOUT - JUDGE_KILL_WAIT))
   while IFS=' ' read -r m f; do
-    ((m < ripe)) || continue
     is_parked "$f" && continue
     why="$(field "$f" judge_reason)"
-    if [ -z "$(field "$f" judge)" ]; then why="$(timed_out_reason)"
+    if [ -z "$(field "$f" judge)" ]; then
+      ((m < ripe)) || continue
+      why="$(timed_out_reason)"
     elif [[ "$why" == "$TIMED_OUT"* && "$why" != *"$AGAIN" ]]; then why="$(timed_out_reason again)"
     else continue; fi
     rejudge "$f" "$why" >/dev/null
