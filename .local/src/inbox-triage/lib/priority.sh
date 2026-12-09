@@ -89,8 +89,7 @@ priority_batch() {
     seen[n]=1
     want="$(reason_priority "$why")"
     # --reasons adds a reason and keeps the priority a row has, whoever set it, unless --retag
-    # names that priority: a reason of that priority is written at it, any other (another level's,
-    # or a slug not in the list, whose want is empty) is asked again, then kept at the row's level.
+    # names that priority: its reason is written at it, any other (an unknown slug too) is asked again.
     if [ "$REASONS" = 1 ] && [ -n "${cur[n - 1]}" ] && [ "${cur[n - 1]}" != "$RETAG" ]; then
       if [ -n "$want" ] && [ "$want" = "${cur[n - 1]}" ]; then
         prio="$want"
