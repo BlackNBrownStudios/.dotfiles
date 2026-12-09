@@ -140,6 +140,23 @@ sig() { field "[s for s in d['signatures'] if '$1' in s['signature']][0]['$2']";
   assert_equal "$(sig 'words N > N' bucket)" "check"
 }
 
+@test "an attempt the archive lacks is read from gh in pages of 30, every page: its red job on page 2 counts and the cache keeps both pages (104, ar-2940)" {
+  jq -c 'select(.run_id == 104) | [.jobs[] | .html_url = .url | del(.url)] | [{total_count: 2, jobs: [.[0] | .id = 1049 | .name = "Lint" | .conclusion = "success"]}, {total_count: 2, jobs: .}]' "$CACHE/jobs.jsonl" > "$GH_FIXTURE/pages"
+  jq -c 'select(.run_id != 104)' "$CACHE/jobs.jsonl" > "$CACHE/j" && mv "$CACHE/j" "$CACHE/jobs.jsonl"
+  gh_script '[ "$*" = "api repos/o/r/actions/runs/104/attempts/1/jobs?per_page=30 --paginate --slurp" ] && { cat "$GH_FIXTURE/pages"; exit 0; }; echo "[]"'
+  run --separate-stderr python3 "$SCRIPT" --repo o/r --cache "$CACHE" --until 2026-11-04T00:00:00Z --days 3 --json
+  assert_success
+  assert_equal "$(python3 -c "import json,sys; d=json.loads(sys.argv[1]); print(d['partial'], d['jobs_from_gh'], d['red_runs'], sorted(d['buckets'].items()))" "$output")" "False 1 5 [('check', 1), ('infra', 2), ('test', 2)]"
+  assert_equal "$(jq -c '[.jobs[].id]' "$CACHE/jobs-104-1.json")" "[1049,1041]"
+}
+
+@test "every reader of an attempt's jobs list pages at schedules-sync's JOBS_PAGE: ci-failures and the hub run page too (ar-2940)" {
+  page=$(sed -n 's/^JOBS_PAGE = \([0-9]*\)$/\1/p' "$REPO_ROOT/.local/src/schedules-sync/schedules_sync/config.py")
+  [ -n "$page" ]
+  assert_equal "$(sed -n 's/^JOBS_PAGE = \([0-9]*\)$/\1/p' "$SCRIPT")" "$page"
+  assert_equal "$(grep -o 'attempts/{}/jobs?per_page=[0-9]*' "$REPO_ROOT/.local/src/hub-core/src/run_page.rs" | cut -d= -f2)" "$page"
+}
+
 @test "negative control: an attempt in neither the archive nor the cache has no jobs, so its red is not read (104)" {
   jq -c 'select(.run_id != 104)' "$CACHE/jobs.jsonl" > "$CACHE/j" && mv "$CACHE/j" "$CACHE/jobs.jsonl"
   assert_equal "$(field "d['red_runs']")" "4"
@@ -170,7 +187,7 @@ SH
 @test "a green attempt's jobs list GitHub will not serve is unserved, not PARTIAL: red counts exact, its green@sha lead missing, not cached (104, 105, ar-4272)" {
   run --separate-stderr unserved_105 success
   assert_success
-  assert_equal "$(python3 -c "import json,sys; d=json.loads(sys.argv[1]); print(d['partial'], d['red_runs'], sorted(d['buckets'].items()), d['unserved'])" "$output")" "False 5 [('check', 1), ('infra', 2), ('test', 2)] ['gh api repos/o/r/actions/runs/105/attempts/1/jobs?per_page=100: gh: Server Error (HTTP 502)']"
+  assert_equal "$(python3 -c "import json,sys; d=json.loads(sys.argv[1]); print(d['partial'], d['red_runs'], sorted(d['buckets'].items()), d['unserved'])" "$output")" "False 5 [('check', 1), ('infra', 2), ('test', 2)] ['gh api repos/o/r/actions/runs/105/attempts/1/jobs?per_page=30 --paginate --slurp: gh: Server Error (HTTP 502)']"
   assert_equal "$(python3 -c "import json,sys; print([s['green_sha'] for s in json.loads(sys.argv[1])['signatures'] if 'words N > N' in s['signature']])" "$output")" "[False]"
   [ ! -e "$CACHE/jobs-105-1.json" ]
 }
@@ -184,7 +201,7 @@ SH
 @test "negative control: a 5xx on a jobs list with the attempt read failing too (Actions down) is PARTIAL, exit 3 (105)" {
   run --separate-stderr unserved_105 down
   assert_failure 3
-  assert_equal "$(python3 -c "import json,sys; d=json.loads(sys.argv[1]); print(d['partial'], d['partial_why'])" "$output")" "True gh api repos/o/r/actions/runs/105/attempts/1/jobs?per_page=100: gh: Server Error (HTTP 502)"
+  assert_equal "$(python3 -c "import json,sys; d=json.loads(sys.argv[1]); print(d['partial'], d['partial_why'])" "$output")" "True gh api repos/o/r/actions/runs/105/attempts/1/jobs?per_page=30 --paginate --slurp: gh: Server Error (HTTP 502)"
 }
 
 # online <gh stderr>: a run that reaches gh, whose `run view` (a job's log) fails with that message

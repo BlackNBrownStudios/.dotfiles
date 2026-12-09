@@ -91,7 +91,9 @@ impl Home {
         fs::write(
             root.join("config.toml"),
             format!(
-                "[profile.personal]\nroot = \"{}\"\n",
+                // `demo` is off the gate list unless a test gates it (`Home::gate`); every board is
+                // gated by default.
+                "intake_gated = [\"agent-runtime\"]\n[profile.personal]\nroot = \"{}\"\n",
                 root.join("notes").display()
             ),
         )
@@ -1370,7 +1372,7 @@ fn any_runner_or_a_session_that_inherited_a_runner_name_is_inboxed() {
 const HAND: (&str, &str) = ("CLAUDE_CODE_SESSION_ID", "abcdef0123456789");
 
 /// inbox-triage switched off (the agentctl stub's answer, `support/caller.rs`): an automated
-/// writer files its own row through the gate and the cap instead of waiting in the outbox.
+/// writer files its own row through the gate and the pause instead of waiting in the outbox.
 const TRIAGE_OFF: (&str, &str) = ("NOTES_TEST_TRIAGE", "1");
 
 /// [`add_as`] on the human lane, where an epic lives.

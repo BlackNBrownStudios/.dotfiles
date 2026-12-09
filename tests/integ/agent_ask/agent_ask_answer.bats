@@ -155,6 +155,23 @@ relay_fixture() { # <kind> <text> <shown>
   relay_fixture answer "don't park them, wait for CI" "Ask $id: park or wait?"
   run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'park them' "$id" park
   assert_failure 1; assert_output --partial "whole message does not pick 'park'"
+  # One message answering several asks a line each is read by the lines naming this id: another
+  # line's option is not this ask's (2026-12-07: "2cwwjk return" sat in a list with "jP2iY3 drop").
+  local m; m="$("$AGENT_ASK" post --project demo --options 'park=park them|wait=wait for CI' 'park or wait, again?')"
+  relay_fixture answer "zzz111 wait"$'\n'"$m park"$'\n'"yyy222 wait" "Ask $m: park or wait, again?"
+  run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote "$m park" "$m" park
+  assert_success
+  run "$AGENT_ASK" show "$m"; assert_line 'answer: park'
+  # Negative control: the line naming the id picks wait, so park is refused.
+  m="$("$AGENT_ASK" post --project demo --options 'park=park them|wait=wait for CI' 'park or wait, once more?')"
+  relay_fixture answer "zzz111 park"$'\n'"$m wait" "Ask $m: park or wait, once more?"
+  run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'zzz111 park' "$m" park
+  assert_failure 1
+  run "$AGENT_ASK" show "$m"; assert_line 'status: pending'
+  # Lines naming the id that name no option are read with the rest: "<id>:" then "wait" is no park.
+  relay_fixture answer "$m:"$'\n'"wait" "Ask $m: park or wait, once more?"
+  run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote "$m:" "$m" park
+  assert_failure 1; assert_output --partial "whole message does not pick 'park'"
   # The option's meaning alone picks it, when its name is not in the words.
   local id2; id2="$("$AGENT_ASK" post --project demo --options 'keep=leave it as is|drop=remove it' 'keep or drop?')"
   relay_fixture answer 'Yes, leave it as is please' "Ask $id2: keep or drop?"
@@ -489,6 +506,17 @@ relay_fixture() { # <kind> <text> <shown>
   "$AGENT_ASK" answer "$c" later 2>/dev/null; "$AGENT_ASK" deliver --all 2>/dev/null
   assert_called "chore(ask): only on go? -> answered: later (ask $c)"
   [ ! -e "$wake" ] || fail "an answer the held item does not wait for wrote a wake"
+}
+
+@test "answer: a dead-end answer on a repo with no sheet of its own files its row on the project_board board" {
+  sandbox_runner_on ask-resume
+  registry
+  printf '%s\n' '{"trackers":{"dotfiles":{"owner":"agent-runtime"},"agent-runtime":{"repo":"dotfiles","lab":"x"}}}' > "$PROJECT_MAP_FILE"
+  local id; id="$("$AGENT_ASK" post --project dotfiles --options 'go=run it|later=wait' 'free?')"
+  "$AGENT_ASK" answer "$id" later 2>/dev/null; "$AGENT_ASK" deliver --all 2>/dev/null
+  assert_called 'notes ptask agent-runtime --agent add'
+  assert_called "chore(ask): free? -> answered: later (ask $id)"
+  refute grep -q 'ptask dotfiles --agent add' "$NOTES_FIXTURE/calls.log"
 }
 
 @test "answer: the judge's answer to an ask queue items hold releases them like the human's" {

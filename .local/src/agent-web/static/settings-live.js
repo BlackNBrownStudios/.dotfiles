@@ -9,7 +9,8 @@
 // mode's goes through `machine-mode undo`, which refuses once the mode has moved since). The machine
 // mode row links Infra and CI, where its pace shows. The holds and the watches are shared tables
 // (hub_core::settings_rows), each with its own view keys. settings.js owns the tab and draws these
-// parts into it; this file reads them only while one of them shows.
+// parts into it; this file reads them only while one of them shows. Every row here is a setrow.js
+// row (`setRowOf`), and the mode pick its `setSeg`.
 
 // The switches are files and a CLI no event follows, so they are read again at the cadence the server keeps them (LIVE_SECS in settings.rs).
 const SETTINGS_LIVE_MS = 15e3;
@@ -114,14 +115,14 @@ function liveRead(what, err) {
   return errPanel(`${NOT_READ}: ${what}: ${err}`, { card: true });
 }
 
-function settingsMode(m) {
-  if (m.error) return liveRead("the machine mode", m.error);
-  const pick = (name, label, on) => `<button class="${on ? "on" : ""}" data-lk="mode" data-la="${esc(name)}" aria-pressed="${on}"${pendingAttrs(livePend("mode", name))}>${esc(label)}</button>`;
-  const modes = m.modes.map((r) => pick(r.name, r.name, m.by === "hand" && r.name === m.mode)).join("") + pick("auto", "auto", m.by !== "hand");
-  const off = m.off_clock ? `<div class="warn">Set by hand: the clock wants ${esc(m.clock_mode)} in the ${esc(m.part)} (${esc(m.window)}). Auto gives it back.</div>` : "";
-  return `<div class="panel set-form"><div class="set-row"><b>Machine mode</b> <span>${esc(m.mode)}</span> <span class="muted">${esc(m.level)} load, ${m.by === "hand" ? "set by hand" : "by the clock"}</span></div>` +
-    `<div class="seg fseg" role="group" aria-label="Machine mode">${modes}</div>${off}${liveMsg("mode")}` +
-    `<div class="muted fold">The same switch as <code>machine-mode</code>; auto returns to the clock. It paces how fast work starts: see <a href="${hrefTo("section", "infra/machines")}">Infra</a> and <a href="${hrefTo("tab", "ci")}">CI</a>.</div></div>`;
+// The machine mode and the fleet lease, two setrow.js rows: the switch, its control, what is in force.
+const LIVE_SWITCH_HEAD = `<tr><th data-role="lead">switch</th><th data-named>set</th><th data-role="glance">in force</th></tr>`;
+function settingsModeRow(m) {
+  if (m.error) return setRowOf("mode", "Machine mode", "", [{ html: liveRead("the machine mode", m.error), cls: "wrap" }, ""]);
+  const c = { a: (w) => `data-lk="mode" data-la="${esc(w)}"`, pend: (w) => pendingAttrs(livePend("mode", w)) };
+  const seg = setSeg(m.by === "hand" ? m.mode : "auto", [...m.modes.map((r) => r.name), "auto"], c, "Machine mode", null, "seg fseg");
+  const sub = `${m.level} load, ${m.by === "hand" ? "set by hand" : "by the clock"}`;
+  return setRowOf("mode", "Machine mode", "", [seg, rec2(`<b>${esc(m.mode)}</b>`, m.mode, esc(sub), sub)]);
 }
 
 // The holds the view keeps; a row's Release sits in its last cell, under its reason.
@@ -129,35 +130,43 @@ function liveHoldsBody(h) {
   if (!h.rows.length) return tblEmpty(h.table, "Nothing is held.", "panel muted");
   const rows = h.rows.map((r) => {
     const act = r.can_release ? liveButton("release", r.resource, "Release") : `<span class="muted">its holder releases it</span>`;
-    return `<tr><td class="n">${esc(r.resource)}</td><td class="muted">${esc(r.kind)}</td><td class="muted">${esc(r.by)}</td><td class="n">${esc(r.since)}</td><td class="n">${esc(r.until)}</td>` +
-      `<td class="wrap"><div${r.level === "warn" ? ' class="warn"' : ""}>${esc(shownFull(r.reason))}</div><div class="cline">${act}</div></td></tr>`;
+    return setRowOf(`hold:${r.resource}`, r.resource, "", [{ html: esc(r.kind), cls: "muted" }, { html: esc(r.by), cls: "muted" }, { html: esc(r.since), cls: "n" }, { html: esc(r.until), cls: "n" },
+      { html: `<div${r.level === "warn" ? ' class="warn"' : ""}>${esc(shownFull(r.reason))}</div><div class="cline">${act}</div>`, cls: "wrap" }]);
   });
-  return tblPanel(tblHead(h.table, LIVE_HOLD_COLS), rows);
+  return tblPanel(tblHead(h.table, LIVE_HOLD_COLS), rows, "setrows");
 }
 
 function settingsHolds(h) {
   if (h.error) return liveRead("the holds", h.error);
   const form = `<div class="set-row"><b>Hold</b><input type="text" data-lf="holdResource" value="${esc(slive.draft.holdResource || "")}" placeholder="resource" maxlength="100" size="14" aria-label="resource to hold"><label class="muted">for <select data-lf="hours">${h.hours.map((n) => `<option value="${n}"${String(n) === slive.draft.hours ? " selected" : ""}>${n} hour${n === 1 ? "" : "s"}</option>`).join("")}</select></label>` +
     `<input type="text" data-lf="holdReason" value="${esc(slive.draft.holdReason)}" placeholder="reason (optional)" maxlength="200">${liveButton("hold", "", "Hold")}</div>`;
-  return `<div class="panel set-form">${form}${liveMsg("hold")}<div class="muted fold">A hold you set here ends on its own and is the same file as <code>agent-hold</code>. A claim is one session's and only it releases it.</div></div>${liveHoldT.html()}`;
+  return `<div class="panel">${form}${liveMsg("hold")}<div class="muted fold">A hold you set here ends on its own and is the same file as <code>agent-hold</code>. A claim is one session's and only it releases it.</div></div>${liveHoldT.html()}`;
 }
 
 // A stage's switch sits on its connector in Flow (flow.js `railSwitch`), and so does its hold:
 // hub-core leaves the stages' holds out of the Holds list (`Holds::on_flow`, ar-7723). Settings
 // keeps the one line that says so and names the held ones.
 function settingsStages(h) {
-  const held = h.on_flow?.length ? ` Held now: ${h.on_flow.map(esc).join(", ")}.` : "";
+  const held = (h.on_flow?.length ? ` Held now: ${h.on_flow.map(esc).join(", ")}.` : "") + (h.human_in_loop ? " Human in loop: on." : "");
   return `<div class="panel muted">Each stage's switch and its hold are on its connector in <a href="${hrefTo("tab", "flow")}">Flow</a>.${held}</div>`;
 }
 
 // The fleet lease: Renew is the action table's `renew` (`fleet-lease renew`, then `fleet-lease
 // status`, whose words show here). fleet-lease.timer renews it every minute on every machine, so
 // this is for a lease that lapsed or a machine that should take it now.
-function settingsLease() {
-  const l = slive.lease;
-  return `<div class="panel set-form"><div class="set-row"><b>Fleet lease</b> <button class="btn" data-renew${pendingAttrs("live:renew")}>Renew lease</button></div>` +
-    (l.out ? `<div class="muted wrap">${l.out.split("\n").map(esc).join("<br>")}</div>` : "") + errPanel(l.err) +
-    `<div class="muted fold">The machine holding it runs the singleton lanes (agent-web, Sentinel, inbox-triage). Renew keeps it when held, takes it when free, and starts or stops the singletons to match: the same verb as <code>fleet-lease renew</code>.</div></div>`;
+function settingsLeaseRow() {
+  const [head = "", ...rest] = slive.lease.out.split("\n"), more = rest.join(", ");
+  return setRowOf("lease", "Fleet lease", "", [`<button class="btn sm" data-renew${pendingAttrs("live:renew")}>Renew lease</button>`,
+    head ? rec2(esc(head), head, esc(more), more) : ""]);
+}
+
+// The two rows, then the mode's warning and either's refusal, and what each switch is.
+function settingsSwitchTable(m) {
+  const off = !m.error && m.off_clock ? `<div class="warn">Set by hand: the clock wants ${esc(m.clock_mode)} in the ${esc(m.part)} (${esc(m.window)}). Auto gives it back.</div>` : "";
+  return setPanel(LIVE_SWITCH_HEAD, [settingsModeRow(m), settingsLeaseRow()]) +
+    `<div class="panel">${off}${liveMsg("mode")}${errPanel(slive.lease.err)}` +
+    `<div class="muted fold">Machine mode is the same switch as <code>machine-mode</code>; auto returns to the clock. It paces how fast work starts: see <a href="${hrefTo("section", "infra/machines")}">Infra</a> and <a href="${hrefTo("tab", "ci")}">CI</a>.</div>` +
+    `<div class="muted fold">The machine holding the fleet lease runs the singleton lanes (agent-web, Sentinel, inbox-triage). Renew keeps it when held, takes it when free, and starts or stops the singletons to match: the same verb as <code>fleet-lease renew</code>.</div></div>`;
 }
 
 async function settingsRenew() {
@@ -175,7 +184,7 @@ function settingsSwitches(d) {
   const warn = d.mode.off_clock || d.holds.held.some((r) => r.level === "warn");
   const bad = [d.mode.error, d.holds.error].some(Boolean);
   const head = secHead("settings-switches", "Switches", null, bad ? "bad" : warn ? "warn" : "");
-  return head + settingsMode(d.mode) + settingsLease() +
+  return head + settingsSwitchTable(d.mode) +
     secHead("settings-stages", "Stages", null, "", "h3") + settingsStages(d.holds) +
     secHead("settings-holds", "Holds", d.holds.error ? null : d.holds.table.total, d.holds.error ? "bad" : "", "h3") + settingsHolds(d.holds);
 }
@@ -198,10 +207,10 @@ function liveWatchesBody(w) {
   const rows = w.rows.map((r) => {
     const act = liveButton(r.paused ? "watch-resume" : "watch-pause", r.name, r.paused ? "Resume" : "Pause");
     const state = r.paused ? `<span class="muted">paused (was ${esc(r.state)})</span>` : `<span class="${levelClass(r.level)}">${esc(r.state)}${r.quarantine ? "/Q" : ""}</span>`;
-    return `<tr><td class="n">${esc(r.name)}</td><td>${state}</td><td class="muted">${esc(r.severity)}</td><td class="muted">${esc(r.system)}</td>` +
-      `<td class="wrap">${esc(shownFull(r.what))}</td><td class="wrap">${watchQuarantine(r, w.hours)} ${act}</td></tr>`;
+    return setRowOf(`watch:${r.name}`, r.name, "", [state, { html: esc(r.severity), cls: "muted" }, { html: esc(r.system), cls: "muted" },
+      { html: esc(shownFull(r.what)), cls: "wrap" }, { html: `${watchQuarantine(r, w.hours)} ${act}`, cls: "wrap" }]);
   });
-  return tblPanel(tblHead(w.table, LIVE_WATCH_COLS), rows);
+  return tblPanel(tblHead(w.table, LIVE_WATCH_COLS), rows, "setrows");
 }
 
 function settingsWatches(d) {

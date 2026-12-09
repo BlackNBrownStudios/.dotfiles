@@ -21,9 +21,16 @@ validate_self_why() {
   fi
 }
 
-worker_store_pull() {
+worker_store_pull() { store_push; worker_pull "$@"; }
+
+# store_push -- this store's full sync to origin, bounded by WORKER_PULL_SECS; rc 0 when it confirmed. A full sync,
+# never `--now` (fleet-dispatch, WORKER_PULL_SECS). It holds store-sync's one lock, so a round pushes once for all its
+# worker starts (start_round_run), never once a start.
+store_push() { timeout "$WORKER_PULL_SECS" store-sync </dev/null >/dev/null 2>&1; }
+
+# worker_pull <host> <item>... -- worker_store_pull past the push: <host>'s store pulls, then reads each <item> running.
+worker_pull() {
   local st host=$1 item; shift
-  timeout "$WORKER_PULL_SECS" store-sync </dev/null >/dev/null 2>&1
   fleet_host_run "$host" timeout "$WORKER_PULL_SECS" systemd-run --user --wait --quiet --collect store-sync >/dev/null 2>&1 ||
     { say "start: $host could not run its store sync, so its store may not hold $* as running; a close there before its next sync conflicts"; return 0; }
   for item; do
@@ -33,7 +40,7 @@ worker_store_pull() {
 }
 
 # stack_base <item json> <project> <slug> [host] -- sets the caller's (cmd_start's) `base` to the head commit of the
-# open PR the item is stacked on (its `after:` item is live with an open PR, agent-queue stack_pr), the base its
+# open PR the item is stacked on (its `after:` item is live with an open PR, agent-queue stack_pr, src/queue/hold.rs), the base its
 # worktree is cut from, so the phase builds on its dependency's code while that PR waits for its checks; and its
 # `cwd` to that PR's checkout when it is another repo, normally only a validate item's (agent-queue holds a phase on
 # such a PR, ar-5124): the head is a commit of the PR's repo, and a validate item lands the PR from its worktree. Leaves both for an item that is not stacked. rc 1, and
@@ -105,6 +112,18 @@ start_harness() { if item_pinned "$1"; then jq -r .agent <<<"$1"; else echo clau
 # route's record cannot make a later hand pin of that harness read as no pin; else the item's own,
 # which start_item sets for a routed start.
 start_routed() { [ "$2" = claude ] || jq -r '.routed // ""' <<<"$1"; }
+
+# run_host <placed host> -> the fleet name of the machine the run is on, for its item's `host:`: the worker it was
+# placed on, else this machine when the roster lists it (agent-queue hand_host's rule), else nothing. A start here
+# that recorded none read as the next lease holder's own run once the lease moved: the workstation, holder from
+# 2026-12-08 15:45, failed razer-laptop's live plesa-wlak-me-through-expressive-p16 at 15:51, and 32 reaps in 7 days
+# looked for a transcript on the wrong machine and named no end (uncaused_close_share). The machine `host:` names
+# reads it as its own (item_sessions, item_end).
+run_host() {
+  [ -z "$1" ] || { printf '%s\n' "$1"; return; }
+  fleet_host "${FLEET_HOST:-}" >/dev/null 2>&1 || return 0
+  printf '%s\n' "$FLEET_HOST"
+}
 
 # start_record <item> <server> <session> <host> <field=value>... -- mark the item a start just launched as
 # running on its session, or close that session and return 1. The move to running is what keeps the next pass
@@ -346,6 +365,7 @@ start_log_lane() {
   # A trainee or direct run logs under lane trainee (one record per pair, which model-lane score and
   # its send-back read), with the class of the verdict that routed it when one did.
   elif [ -n "$5" ]; then
+    # bounded: a number or flag with a null or zero default
     lane_log "$item" "$(item_headline "$it")" "$(jq -cn --argjson v "${verdict:-null}" --arg m "$model" '($v // {}) + {lane: "trainee", by: "rule", model: $m}')" "$model" "$harness"
   # A routed start is not an experiment: it logs under the lane model-lane picked, with its harness.
   elif [ -n "$verdict" ]; then lane_log "$item" "$(item_headline "$it")" "$verdict" "$model" "$harness"
@@ -392,9 +412,9 @@ start_fresh() {
   # A pane on another host reads that host's store clone, and an item missing there is read from origin
   # (agent-queue show): push it to origin before the pane opens, or the session's first show finds it nowhere
   # it can read and adds a second copy. pmp-427 sat unpushed on razer-laptop for 20 minutes and reached
-  # origin only with worker_store_pull, a minute after its pane opened (2026-12-06, ar-8035). A full sync,
-  # never `--now`, for worker_store_pull's reason (fleet-dispatch, WORKER_PULL_SECS).
-  [ -z "$host" ] || { timeout "$WORKER_PULL_SECS" store-sync </dev/null >/dev/null 2>&1 || say "start: this store's sync before the pane on $host did not confirm (exit or timeout), so origin may not hold $item yet; its session reads it once a sync carries it"; start_mark sync; }
+  # origin only with worker_store_pull, a minute after its pane opened (2026-12-06, ar-8035). A round's start
+  # (START_PULL) leaves it to the round's one push before its launches (start_round_run).
+  [ -z "$host" ] || [ -n "${START_PULL:-}" ] || { store_push || say "start: this store's sync before the pane on $host did not confirm (exit or timeout), so origin may not hold $item yet; its session reads it once a sync carries it"; start_mark sync; }
   session=$({ [ -n "$host" ] || cd "$cwd"; } && WT_NEW_CMD="$cmd" no_inherit wt new ${host:+--host "$host"} ${base:+--base "$base"} --server "$server" --detach -c "$cwd" | tail -1)
   [ -n "$session" ] || { say "wt new failed for queue item $item; it stays queued"; exec 8>&-; return 1; }
   start_mark wt
@@ -403,7 +423,8 @@ start_fresh() {
   # marks the row as trained once, counts toward its harness's cap, and its review hand-off reads it;
   # `direct:` marks a direct run the same way, for its landing.
   trn=''; [ -n "$drc" ] || [ "$harness" = claude ] || [ -z "$(harness_sandbox "$harness")" ] || is_canary "$it" || trn="$harness:$model"
-  start_record "$item" "$server" "$session" "$host" "session=$server:$session" "account=$acct" "origin=$origin" "model=$model" "agent=$harness" "routed=$(start_routed "$it" "$harness")" ${size:+"size=$size"} ${host:+"host=$host"} ${trn:+"trainee=$trn"} ${drc:+"direct=$drc"} ${START_SHARE_DOOR:+"share_door=$START_SHARE_DOOR"} ||
+  local run_on; fleet_hosts >/dev/null; run_on=$(run_host "$host")   # the roster read here, so the subshell inherits it
+  start_record "$item" "$server" "$session" "$host" "session=$server:$session" "account=$acct" "origin=$origin" "model=$model" "agent=$harness" "routed=$(start_routed "$it" "$harness")" ${size:+"size=$size"} ${run_on:+"host=$run_on"} ${trn:+"trainee=$trn"} ${drc:+"direct=$drc"} ${START_SHARE_DOOR:+"share_door=$START_SHARE_DOOR"} ||
     { exec 7>&- 8>&-; return 1; }
   start_mark record
   # The id was chosen above, so the claim is made here and not in the session's own start, where
@@ -514,21 +535,22 @@ ask_decisions() {
   return 0
 }
 
-# cause_line <item> <tags>: a `cause` item's brief (fleet-triage triage queues one for a watch whose red came back
-# after TRIAGE_CAUSE_BACKS merged fixes): every fix of its cause merged before it was queued, read from the queue
-# now (fleet-triage triage --backs; a superset of those triage counted to the trip), each PR body holding that fix's
-# probe output before and after (fix-red step 5), and the watch's probe output file when it has one. A queue it
-# cannot read still gets the task, pointing at fleet-bench reds.
+# cause_line <item> <tags>: a `cause` item's brief (fleet-triage triage queues one, the owner, for a red that came
+# back after TRIAGE_CAUSE_BACKS closes of its family): every close of its cause, or of its alert on any host, before
+# it was queued, read from the queue now (fleet-triage triage --backs; a superset of those triage counted to the
+# trip), each merged PR body holding that fix's probe output before and after (fix-red step 5), and the watch's
+# probe output file when it has one. A queue it cannot read still gets the task, pointing at fleet-bench reds.
 cause_line() {
-  local c q w out fixes probe
+  local c q t w out fixes probe rule=
   c=$(grep -oE ' cause:[^ ]+' <<<"$2" | awk 'NR == 1 { print substr($1, 7) }')
   q=$(jq -r '(.queued // "") | sub("\\.[0-9]+"; "") | fromdateiso8601? // empty' <<<"$1")
-  w=$(key_watch "$(jq -r '.title // .task // ""' <<<"$1" | awk 'NR == 1')") || w=
+  t=$(jq -r '.title // .task // ""' <<<"$1" | awk 'NR == 1')
+  if [[ "$t" == 'check(alert): '* ]]; then w=$t rule="; for an alert, its rule's for: duration or threshold"; else w=$(key_watch "$t") || w=; fi
   out=$([ -z "$c" ] || [ -z "$q" ] || fleet-triage triage --backs "$c" "$q" ${w:+"$w"} 2>/dev/null)
-  fixes=$(awk -F'\t' '$1 != "probe" { printf "%s%s (item %s, finished %s)", (n++ ? ", " : ""), $2, $1, $3 }' <<<"$out")
+  fixes=$(awk -F'\t' '$1 != "probe" { printf "%s%s (item %s, finished %s)", (n++ ? ", " : ""), ($2 == "-" ? "no merge, it cleared" : $2), $1, $3 }' <<<"$out")
   probe=$(awk -F'\t' '$1 == "probe" { print $2 }' <<<"$out")
   [ -n "$fixes" ] && fixes=": $fixes" || fixes=" (fleet-bench reds lists them, cause:$c)"
-  echo "Its red came back after each earlier fix merged$fixes. So this is its cause item, the one item for it while it is open: no fresh fix a trip. Each PR body holds that fix's probe output before and after (fix-red step 5)${probe:+; the probe output now is in $probe}. Before any fix, do the root-cause pass of fix-red section 3 across all of them: what they share and why each did not hold, said on the item. If this one does not hold either, triage queues one final root-cause item that starts from what this one found, said on its note."
+  echo "Its red came back after each earlier close$fixes. So this is its cause item, the one owner of the loop: triage queues no other item for it (an alert's other hosts included) while this is open. Each merged PR body holds that fix's probe output before and after (fix-red step 5)${probe:+; the probe output now is in $probe}. Before any fix, do the root-cause pass of fix-red section 3 across all of them: what they share and why each did not hold, said on the item. A red that keeps returning often means the check is wrong (its bound, window or what it counts$rule), not the system: say so on the item when it is. Close it only with that cause fixed; if the red comes back after this closes, triage queues nothing more and asks the human, with what you wrote on the note."
 }
 
 # final_line <slug> <tags>: a `final` item's brief (fleet-bench triage queues one once a red's escalation did not hold):
@@ -909,6 +931,7 @@ job_runner() { local w; read -ra w <<<"$1"; printf '%s' "${w[0]:-}"; }
 job_ledger() {
   local d
   d=$( . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null && proof_state_dir) || return 0
+  # bounded: one since-epoch, an empty one makes jq fail (no finished run) instead of matching every run
   jq -rn --arg n "$1" --argjson s "$2" \
     'first(inputs | select(.name == $n and (.started // 0) >= $s) | (.outcome // "") | if . == "" then "NONE" else . end)' \
     "$d/runs.jsonl" 2>/dev/null || :   # no ledger yet (jq exits 2) is no finished run

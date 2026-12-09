@@ -17,6 +17,28 @@ load 'common'
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)" status)" failed
 }
 
+@test "reap leaves an item started again during its pass to the new session: the ended one does not fail it (ar-8374)" {
+  project game beta "$SANDBOX/repos/game"
+  started_item redo lab:game-agent-1
+  started_item gone lab:game-agent-3
+  printf 'game-agent-2\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
+  # The pass reads its list, then dispatch requeues redo and starts it on game-agent-2 before the loop reaches it.
+  eval "listed_$(declare -f item_sessions)"
+  item_sessions() {
+    local snap; snap=$(listed_item_sessions)
+    sed -i 's/^session: .*/session: lab:game-agent-2/; s/^started: .*/started: 2026-11-03T10:05:00Z/' "$(qitem running redo)"
+    printf '%s\n' "$snap"
+  }
+  run cmd_reap
+  assert_success
+  refute_output --partial 'failed queue item redo'
+  [ -n "$(qitem running redo)" ] || fail "the re-dispatched item left running"
+  assert_equal "$(qfield "$(qitem running redo)" note)" ''
+  grep -qF 'queue item redo left: it was started again during this pass' "$FLEET_DISPATCH_JOURNAL" || fail "no log line: $(cat "$FLEET_DISPATCH_JOURNAL")"
+  # Negative control: an item still on its ended session fails as before.
+  assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-gone.md)" status)" failed
+}
+
 @test "reap leaves a board item its session closed ok, and its row, alone" {
   project game beta "$SANDBOX/repos/game"
   row game human 'fix crash' '- [x] fix crash'
@@ -616,6 +638,26 @@ load 'common'
   [ -z "$(qitem running later)" ] || fail "a lost record held a later item by its recycled lane name"
   [ -n "$(qitem running owed)" ] || fail "reaped an item whose Claude the lost record still owes a reopen"
   [ -n "$(qitem running blind)" ] || fail "an unreadable lost record let reap settle an item that records its Claude"
+}
+
+@test "reap: a lost record holds an item by its newest Claude only, so one restarted after the death is reaped" {
+  project game beta "$SANDBOX/repos/game"
+  export DISPATCH_REAP_CONFIRM=0
+  mkdir -p "$FLEET_DISPATCH_DIR/panes"
+  jq -n '{server: "lab", instance: "1 1", panes: [{session: "game-agent-1", window: "w", cwd: "/x", claude: "conv-old"}]}' \
+    > "$FLEET_DISPATCH_DIR/panes/lab.lost.json"
+  # Dispatch restarted the item after the death: conv-old is on the record, its newer conv-new ended too.
+  started_item moved lab:game-agent-2 run
+  sed -i 's/^agent: claude$/agent: claude\nsessions: conv-old conv-new/' "$AGENT_QUEUE_DIR"/running/*-moved.md
+  # Negative control: an item whose newest Claude is the one on the record stays owed its reopen.
+  started_item owed lab:game-agent-1 run
+  sed -i 's/^agent: claude$/agent: claude\nsessions: conv-older conv-old/' "$AGENT_QUEUE_DIR"/running/*-owed.md
+  stub agent-panel 'echo "{\"target\":\"lab/game-agent-9:1\",\"status\":\"busy\",\"session_id\":\"someone-else\"}"'
+  stub agent-ask 'exit 0'
+  run cmd_reap; run cmd_reap
+  assert_success
+  [ -z "$(qitem running moved)" ] || fail "a lost record held an item by a Claude it had before its restart"
+  [ -n "$(qitem running owed)" ] || fail "reaped an item whose newest Claude the lost record still owes a reopen"
 }
 
 @test "tier3 gate: a cleanup row ranks first and promotes high, a feat or a deps bump merges behind the same gate, an L row is left to route" {

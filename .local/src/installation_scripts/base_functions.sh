@@ -689,9 +689,9 @@ apply_dotfiles() {
 
     cd ~/.dotfiles
 
-    # Remove existing configs
-    [[ -f ~/.bashrc ]] && rm -f ~/.bashrc
-    [[ -f ~/.zshrc ]] && rm -f ~/.zshrc
+    # Remove existing rc files; a physical ~/.zshenv (rustup-init's line, which the tracked one carries) moves aside
+    rm -f ~/.bashrc ~/.zshrc
+    [[ -f ~/.zshenv && ! -L ~/.zshenv ]] && mv -n ~/.zshenv ~/.zshenv.preinstall.bak
 
     # A tree with no git (the fleet-agent image copies one commit's files, not a clone) has no
     # submodules to check out and no hooks to run; the rest applies as it does to a clone.
@@ -820,7 +820,7 @@ setup_dotfiles_private() {
     deploy_skills
 }
 
-# Link ~/.claude/plans to the one plan store, ~/.agent/plans/_live (claude-acct plans_store).
+# Link ~/.claude/plans to the one plan store, ~/.agent/plans/_live (claude-acct plans-store, the fleet crate's src/acct/link.rs).
 # Before store-sync has brought _live it links nothing; the next `cl` links it.
 setup_ai_memory() {
     log_section "Linking the Claude plan store"

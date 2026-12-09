@@ -5,6 +5,7 @@
 //! It also holds [`fmt`], how a number reads on any of those surfaces.
 
 pub mod account;
+pub mod admission;
 pub mod agent;
 pub mod asks;
 pub mod caller;
@@ -14,6 +15,7 @@ pub mod lines;
 pub mod names;
 pub mod parked;
 pub mod paths;
+pub mod priority;
 pub mod procmap;
 pub mod send;
 pub mod session;

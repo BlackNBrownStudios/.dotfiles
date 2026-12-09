@@ -2,13 +2,14 @@
 // The Settings tab, in its inner tabs, each drawn and read only while it shows. Fleet is the
 // registry, from /api/settings (hub_core::settings_page, the page the hub TUI draws
 // too): every setting, its value in force, where that came from, and the one place to change it.
-// Each group is a collapsible section holding one table of setting rows (setrow.js `setRow`: the
+// Each section (hub_core::settings_page::SECTIONS, one per system: Capacity, Runners, Hooks, ...) is a
+// collapsible section holding one table of setting rows (setrow.js `setRow`: the
 // input, how long it lasts, Set and End on the row; a click on the label opens its detail). Each
 // write posts /api/settings/set or /end, which audit it as agent-web; the server's own words come
 // back on a refusal. A standing override older than the page's stale days is flagged, and Promote
 // (the action table's `promote`) opens the PR that makes it the default. Recent changes at the foot
 // is every key's history, read when asked.
-// Intake's gates (the daily cap, the admission window, each project's intake and inbox) are drawn on
+// Intake's gates (the intake and queue settings, each project's intake and inbox) are drawn on
 // Flow's intake link (flow-intake.js), and dispatch's settings with each project's dispatch, share
 // and focus on Flow's dispatch link (flow-dispatch.js), both from this page's read, with these
 // editors; each panel's projects are a shared table with its own view keys, which this read
@@ -19,12 +20,14 @@
 // The overrides file pushes (watcher.rs SETTINGS_EVENT), so the timed re-read (queryTab ms) is only the stale-days clock.
 const SETTINGS_REFRESH_MS = 300e3;
 // The inner tabs each source feeds: the registry, and settings-live.js's switches.
-const SETTINGS_REG = ["fleet"], SETTINGS_LIVE = ["switches", "watches"];
+const SETTINGS_REG = ["fleet", "bars"], SETTINGS_LIVE = ["switches", "watches"];
 const settingsPart = () => innerOf("settings", st.arg)[0];
 const settingsShows = (parts) => st.tab === "settings" && parts.includes(settingsPart());
 
 const sset = {
   data: null, err: null,
+  // Flow's two project tables, read apart from the registry (/api/settings/projects): null, or its answer; `projectsErr` is its last failed read.
+  projects: null, projectsErr: null,
   open: {},
   // Per key: the editor's draft and the last refusal. A key's writes (Set, End, Promote) are mutate's
   // pending under `set:<key>`, a project's switches under `p:<profile/name>` (setPend, projPend).
@@ -56,32 +59,6 @@ function settingsTally(d) {
     `<div class="muted fold">Precedence: a window in force, then the standing override, then the default in the registry. An override can last a span or a window; a standing one lasts until it is ended. <code>settings</code> on the command line is the same store.</div></div>`;
 }
 
-// A project's share: a percent pick; a change posts at once.
-function settingsSwitch(r, field, words) {
-  const key = `${r.profile}/${r.name}`, v = r[field];
-  const pick = `<select data-pp="${esc(key)}" data-pf="${field}"${projPend(key, field)}>${words.map(([w, l]) => `<option value="${w}"${String(v) === w ? " selected" : ""}>${l}</option>`).join("")}</select>`;
-  return `<td>${pick}</td>`;
-}
-// A two-state switch (ui.md rule 7): one button that reads the state in force, warn when it is not
-// the default `[on, off]`, and a click posts the other.
-function settingsToggle(r, field, [on, off]) {
-  const key = `${r.profile}/${r.name}`, v = String(r[field]), to = v === on ? off : on;
-  return `<td><button class="btn sm" data-pp="${esc(key)}" data-pf="${field}" data-pv="${to}" title="${field} ${esc(v)}: click for ${to}"${projPend(key, field)}>${v === on ? esc(v) : `<span class="warn">${esc(v)}</span>`}</button></td>`;
-}
-// A pick of three that posts on its click (ui.md rule 7): a segmented group, the state in force
-// pressed and marked when it is not the default, the first of `words`.
-function settingsSeg(r, field, words) {
-  const key = `${r.profile}/${r.name}`, v = String(r[field]);
-  const b = words.map((w) => `<button${w === v ? ' class="on"' : ""} data-pp="${esc(key)}" data-pf="${field}" data-pv="${esc(w)}" aria-pressed="${w === v}"${projPend(key, field, w)}>` +
-    (w === v && w !== words[0] ? `<span class="warn">${esc(w)}</span>` : esc(w)) + `</button>`).join("");
-  return `<td><div class="seg" role="group" aria-label="${field}">${b}</div></td>`;
-}
-// A project's focus: normal, or focus for a length; a pick posts the Projects tab's own route (/api/projects/prio), which `notes projects --prio` writes. A focus in force reads as its end.
-function settingsPrio(r, hours) {
-  const key = `${r.profile}/${r.name}`, on = r.prio === "focus";
-  const opts = [["normal", "normal"], [on ? "keep" : "focus", on ? `focus until ${r.focus_until || "?"}` : "focus"], ...hours.map((h) => [`focus:${h}`, `focus ${h}h`])];
-  return `<td><select data-pp="${esc(key)}" data-pf="prio"${projPend(key, "prio")}>${opts.map(([w, l]) => `<option value="${w}"${(w === "normal" && !on) || w === "keep" ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></td>`;
-}
 const SETTINGS_SHARES = [["none", "no cap"], ...[10, 20, 25, 30, 40, 50, 60, 70, 75, 80, 90, 100].map((n) => [String(n), `${n}%`])];
 
 // Promote: the action table's `promote` (`settings promote KEY`), which opens a PR; its words (the PR) show on the key.
@@ -112,13 +89,49 @@ function settingsRecent() {
   return cfold("settings-recent", secHead("", "Recent changes", r?.rows ? r.rows.length : null, "", "span"), body, sset.open, true);
 }
 
-// Fleet draws the groups whose inner (hub_core::settings_page::inner_of) is fleet, each a section that
-// folds over one table; intake's and dispatch's are Flow's link panels (flow-intake.js, flow-dispatch.js).
-function settingsBody(d) {
-  return settingsTally(d) + d.groups.filter((g) => g.inner === "fleet").map((g) =>
-    cfold("settings-" + g.id, secHead("settings-" + g.id, g.title.text, g.items.length, "", "span"), setTable(g.items, settingsRowOpts()), sset.open, true)).join("") +
-    settingsRecent();
+// Fleet draws the sections whose inner (hub_core::settings_page::inner_of) is fleet, each a section that
+// folds over one table; Bars draws the KPI bars the same way; intake's and dispatch's are Flow's link
+// panels (flow-intake.js, flow-dispatch.js).
+const settingsSections = (d, inner) => d.groups.filter((g) => g.inner === inner).map((g) => {
+  const runners = g.runners?.length ? g.runners : null;
+  return cfold("settings-" + g.id, secHead("settings-" + g.id, g.title.text, (runners || g.items).length, "", "span"),
+    runners ? settingsRunners(g) : setTable(g.items, settingsRowOpts()), sset.open, true);
+}).join("");
+
+// The Runners section (hub_core::settings_page::runners_of): one row per runner, its switch posting
+// at once as a standing override, its call budget shown; a click on its name opens every key of it
+// as setting rows, where a span, a window or the budget is set.
+const SETRUN_HEAD = `<tr><th data-role="lead">runner</th><th data-named>on</th><th data-named>call budget</th><th data-role="glance">changed</th></tr>`;
+function settingsRunners(g) {
+  const by = new Map(g.items.map((i) => [i.key, i])), named = new Set(g.runners.flatMap((r) => r.keys));
+  // a key of the section no runner names (no runner id in it) keeps its own setting row
+  const rest = g.items.filter((i) => !named.has(i.key));
+  return setPanel(SETRUN_HEAD, g.runners.map((r) => settingsRunner(r, (k) => (k ? by.get(k) : undefined)))) +
+    (rest.length ? setTable(rest, settingsRowOpts()) : "");
 }
+function settingsRunner(r, of) {
+  const its = r.keys.map(of).filter(Boolean), on = of(r.on), budget = of(r.budget), open = !!sset.row[`runner:${r.id}`];
+  const changed = its.filter((i) => i.overridden).length, sub = `${its.length} setting${its.length === 1 ? "" : "s"}`;
+  const lead = rec2(`<button type="button" class="slab" data-so="runner:${esc(r.id)}" aria-expanded="${open}">${esc(r.id)}</button>` +
+    (its.some((i) => i.stale) ? ` ${statePill("stale", "warn")}` : ""), r.id, esc(sub), sub);
+  const sw = (on && settingsRunnerSwitch(r.id, on)) || `<span class="muted">-</span>`;
+  const cells = [sw, budget ? esc(budget.value_text) : `<span class="muted">-</span>`, changed ? `${changed} changed` : `<span class="muted">default</span>`];
+  const row = `<tr class="setrow${its.some((i) => i.level === "bad") ? " bad" : ""}" data-key="runner:${esc(r.id)}"><td>${lead}</td>${cells.map((c) => `<td>${c}</td>`).join("")}</tr>`;
+  const said = on && !open && sset.msg[on.key] ? `<tr class="wdet"><td colspan="4">${errPanel(sset.msg[on.key], { id: `set-msg-${esc(on.key)}` })}</td></tr>` : "";
+  return row + said + (open ? `<tr class="wdet"><td colspan="4"><div class="sdet">${setTable(its, settingsRowOpts())}</div></td></tr>` : "");
+}
+// The switch posts the word that is not in force; the default is drawn plain, any other word marked.
+// Back to the default ends the standing override rather than setting one equal to it. A key with no
+// default or not two words draws none: its row opens to the typed editor.
+function settingsRunnerSwitch(id, on) {
+  const words = on.kind === "bool" ? ["true", "false"] : on.values;
+  if (on.default == null || words.length !== 2) return "";
+  const def = String(on.default), other = words.find((w) => w !== def), k = esc(on.key);
+  const a = (v) => (v === def && on.source === "override" ? `data-end="${k}"` : `data-qk="${k}" data-qv="${esc(v)}"`);
+  return setToggle(String(on.value), [def, other], { a, pend: () => setPend(on.key, on.source === "override" ? "end:" : "set") }, `${id} on`);
+}
+const settingsBody = (d) => settingsTally(d) + settingsSections(d, "fleet") + settingsRecent();
+const settingsBars = (d) => settingsSections(d, "bars");
 
 // The field in use keeps focus through a repaint: a timed re-read or a pushed event redraws the tab.
 const settingsFocus = () => {
@@ -141,6 +154,7 @@ function settingsRender() {
     : stalePanel(sset.err) + (sset.data.error ? errPanel(sset.data.error, { card: true }) : draw(sset.data)));
   const parts = {
     fleet: () => innerWrap("settings", "settings", reg(settingsBody)),
+    bars: () => innerWrap("settings", "bars", reg(settingsBars)),
     switches: () => innerWrap("settings", "switches", settingsLiveBody(settingsSwitches)),
     watches: () => innerWrap("settings", "watches", settingsLiveBody(settingsWatches)),
   };
@@ -148,21 +162,26 @@ function settingsRender() {
   if (f) el.querySelector(f[0])?.focus();
 }
 
-// /api/settings with the views of Flow's two project tables (flow-intake.js, flow-dispatch.js).
+// /api/settings/projects with the views of Flow's two project tables (flow-intake.js, flow-dispatch.js).
 // Their view keys carry these prefixes (gbq, dpq, ...) in the URL and in /api/settings (settings.rs
 // INTAKE_PRE, DISPATCH_PRE). Declared here, not in those scripts: every landing read asks each tab
 // for its reads, and one that lands while the page still fetches a later script would find no name.
 const GATES_PRE = "gb";
 const CONTROLS_PRE = "dp";
-const settingsPath = () => {
+const settingsPath = () => "/api/settings";
+const settingsProjectsPath = () => {
   const p = new URLSearchParams([GATES_PRE, CONTROLS_PRE].flatMap((pre) => [...tblParams(st.views.flow, pre)])).toString();
-  return "/api/settings" + (p ? "?" + p : "");
+  return "/api/settings/projects" + (p ? "?" + p : "");
 };
 
 // Read again now (after a write or a view change), on whichever tab shows the registry (here, or
 // Flow's panels); a reader of the key already out shares the read.
 async function settingsRefresh() {
-  try { sset.data = await queryFresh(settingsPath()); sset.err = null; } catch (e) { sset.err = e.message; }
+  const flow = st.tab === "flow";
+  await Promise.all([
+    queryFresh(settingsPath()).then((d) => { sset.data = d; sset.err = null; }, (e) => { sset.err = e.message; }),
+    flow && queryFresh(settingsProjectsPath()).then((d) => { sset.projects = d; sset.projectsErr = null; }, (e) => { sset.projectsErr = e.message; }),
+  ]);
   settingsRender();
 }
 
@@ -173,6 +192,15 @@ async function settingsRecentLoad() {
   settingsRender();
 }
 
+// One key's fresh item (the answer of a Set or End) put in its place in the read the page holds.
+function settingsPatch(item) {
+  if (!item?.key || !sset.data) return;
+  for (const g of sset.data.groups) {
+    const i = g.items.findIndex((x) => x.key === item.key);
+    if (i >= 0) { g.items[i] = item; return; }
+  }
+}
+
 // A write: pending for its span, then the draft is dropped and the registry is read again (mutate's
 // invalidates: whichever tab shows it, here or Flow's panels), and Recent changes too once it was read.
 async function settingsAct(key, path, body, done, pending = `set:${key}:set`) {
@@ -181,7 +209,13 @@ async function settingsAct(key, path, body, done, pending = `set:${key}:set`) {
   if (document.activeElement) document.activeElement.blur();
   settingsRender();
   let wrote = false;
-  try { await mutate({ route: path, params: body, pending, invalidates: ["/api/settings"], throws: true }); if (done) done(); wrote = true; }
+  try {
+    // The answer is the key's item as the store now holds it: the row shows that at once, and the page is read again behind it.
+    const item = await mutate({ route: path, params: body, pending, invalidates: ["/api/settings"], throws: true });
+    settingsPatch(item);
+    if (done) done();
+    wrote = true;
+  }
   catch (e) { sset.msg[key] = e.message; }
   settingsRender();
   if (wrote && sset.recent) settingsRecentLoad();
@@ -200,8 +234,8 @@ async function settingsProjectSet(key, field, value, pending) {
   sset.msg[sec] = "";
   settingsRender();
   try {
-    if (field === "prio") await mutate({ route: "/api/projects/prio", params: { profile, name, ...settingsPrioBody(value) }, pending, invalidates: ["/api/settings", "/api/projects"], throws: true });
-    else await mutate({ route: "/api/settings/project", params: { profile, name, field, value }, pending, invalidates: ["/api/settings"], throws: true });
+    if (field === "prio") await mutate({ route: "/api/projects/prio", params: { profile, name, ...settingsPrioBody(value) }, pending, invalidates: ["/api/settings/projects", "/api/projects"], throws: true });
+    else await mutate({ route: "/api/settings/project", params: { profile, name, field, value }, pending, invalidates: ["/api/settings/projects"], throws: true });
   } catch (e) { sset.msg[sec] = `${key} ${field}: ${e.message}`; }
   settingsRender();
 }
@@ -244,6 +278,7 @@ function settingsOnClick(e) {
   const t = e.target, b = t.closest?.("button");
   if (!b) return;
   if (b.dataset.pp) settingsProjectSet(b.dataset.pp, b.dataset.pf, b.dataset.pv, b.dataset.pending);
+  else if (b.dataset.qk) settingsAct(b.dataset.qk, "/api/settings/set", { key: b.dataset.qk, value: b.dataset.qv, from: "", until: "" }, null, b.dataset.pending);
   else if (b.dataset.so) { sset.row[b.dataset.so] = !sset.row[b.dataset.so]; settingsRender(); }
   else if (b.dataset.sk && b.dataset.sv) settingsDraftSet(b.dataset.sk, "value", b.dataset.sv, true);
   else if (b.dataset.set) settingsSend(b.dataset.set);

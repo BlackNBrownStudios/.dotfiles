@@ -10,7 +10,7 @@
   },
   "trackers": {
     "default": { "system": "none" },
-    "dotfiles": { "github": "Kblack0610/.dotfiles" },
+    "dotfiles": { "github": "Kblack0610-lab/.dotfiles" },
     "acme-platform": { "client": "acme" },
     "acme_kiosk": { "client": "acme", "lab": "acmework" },
     "globex_bot": { "client": "globex", "lab": "globex" },

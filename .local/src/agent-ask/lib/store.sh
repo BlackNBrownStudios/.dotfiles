@@ -35,7 +35,7 @@ load_ask() {
 # queue_changed: the queue's one change signal. fleet-state.path watches this file, so a post,
 # answer or cancel refreshes the fleet state document (and the phone) within seconds, not at
 # the next 10-minute pass. The asks sit a directory down, where a watch on the root sees nothing.
-# A signal, never a verb's result: a front that cannot touch it says why on stderr, and the next
+# A signal, never a verb's result: a front that cannot touch it says nothing, and the next
 # pass reads the change.
 queue_changed() { ask_store queue-changed || true; }
 

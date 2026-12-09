@@ -7,6 +7,9 @@
 // under it: default, range, readers, scope, who sets it, Promote, and each window of its schedule
 // with its own End. This file only draws; the writes and the one delegated input and click handler
 // per container, keyed by `data-sk`, are settings.js's.
+// A row that is not a registry key (a project's switches, a hold, a watch, the machine mode, the
+// lease) is the same row through `setRowOf`, and its controls that post on their own click or pick
+// (ui.md rule 7) are drawn here too: `setToggle`, `setSeg`, `setPick`.
 
 // Spans a setting may last from now, in seconds; "" is a standing override and "until" opens the from and until fields.
 const SETTINGS_LASTS = [["", "until I end it"], ["3600", "1 hour"], ["14400", "4 hours"], ["86400", "1 day"], ["259200", "3 days"], ["604800", "7 days"], ["until", "from and until..."]];
@@ -59,7 +62,8 @@ function setrowState(it) {
   return rec2(`<b>${esc(it.value_text)}</b> ${pill}`, `${it.value_text} ${it.source_text}`, esc(sub), sub);
 }
 
-// The detail under an opened row: the facts, Promote, the time hint, and the schedule, a window a line.
+// The detail under an opened row: the description and why its default is what it is (settings why),
+// the facts, Promote, the time hint, and the schedule, a window a line.
 function setrowDetail(it, o) {
   const k = esc(it.key);
   if (it.kind === "locked") {
@@ -78,6 +82,7 @@ function setrowDetail(it, o) {
     return `<div class="cline"><b>${esc(r.value)}</b>${when}, by ${esc(r.by)} ${statePill(r.state, r.state === "In force" ? "ok" : "")}${end}</div>`;
   }).join("");
   return (it.description ? `<div>${esc(it.description)}</div>` : "") +
+    kvLine("Why", it.why ? `<span class="why">${esc(it.why)}</span>` : "") +
     (it.note?.text ? `<div class="${levelClass(it.level)}">${esc(shownFull(it.note))}</div>` : "") +
     kvLine("Default", esc(it.default_text)) + kvLine("Range", esc(it.range)) + kvLine("Read by", esc(it.reader)) + kvLine("Scope", esc(it.scope)) +
     (it.who ? kvLine("Who sets it", esc(SETTINGS_WHO[it.who] || it.who) + (it.rule ? ` (rule <code>${esc(it.rule)}</code>)` : "")) : "") +
@@ -108,5 +113,40 @@ function setRow(it, o) {
   return row + detail + msg;
 }
 
+// A fixed list of setting rows under its head, with no view to change: a group's keys, or Switches' machine mode and lease.
+const setPanel = (head, rows) => tblPanel(head, rows, "setrows");
 // A group's settings as one table of rows.
-const setTable = (items, o) => tblPanel(SETROW_HEAD, items.map((it) => setRow(it, o)), "setrows");
+const setTable = (items, o) => setPanel(SETROW_HEAD, items.map((it) => setRow(it, o)));
+
+// A row of a settings surface that is not a registry key: the same row class and key, its lead the
+// name over a muted line when it has one (ui.md rule 9), then its cells, each html or { html, cls }.
+function setRowOf(key, label, sub, cells, cls = "") {
+  const lead = sub ? rec2(esc(label), label, esc(sub), sub) : `<div class="c1" title="${esc(label)}">${esc(label)}</div>`;
+  const td = (c) => (typeof c === "string" ? `<td>${c}</td>` : `<td${c.cls ? ` class="${c.cls}"` : ""}>${c.html}</td>`);
+  return `<tr class="setrow${cls ? ` ${cls}` : ""}" data-key="${esc(key)}"><td>${lead}</td>${cells.map(td).join("")}</tr>`;
+}
+
+// The controls that post on their own click or pick. In `c`: a(v), the control's data attributes for
+// the value it posts (none for a pick, whose value is its own); pend(v), its pendingAttrs.
+// A two-state switch: one button whose label is the state in force, marked off its default `on`; a click posts the other.
+function setToggle(v, [on, off], c, name) {
+  const to = v === on ? off : on;
+  return `<button class="btn sm" ${c.a(to)} title="${esc(name)} ${esc(v)}: click for ${esc(to)}"${c.pend()}>${v === on ? esc(v) : `<span class="warn">${esc(v)}</span>`}</button>`;
+}
+// A pick of three or more as a segmented group: the state in force pressed, and marked when it is not `def` (null: never).
+function setSeg(v, words, c, label, def = words[0], cls = "seg") {
+  const b = words.map((w) => `<button${w === v ? ' class="on"' : ""} ${c.a(w)} aria-pressed="${w === v}"${c.pend(w)}>` +
+    (w === v && def != null && w !== def ? `<span class="warn">${esc(w)}</span>` : esc(w)) + `</button>`).join("");
+  return `<div class="${cls}" role="group" aria-label="${esc(label)}">${b}</div>`;
+}
+// A pick as a select of [value, label] options, `v` selected; a change posts it.
+const setPick = (v, opts, c) => `<select ${c.a()}${c.pend()}>${opts.map(([w, l]) => `<option value="${esc(w)}"${String(v) === w ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
+
+// A project's switch on Flow's intake and dispatch tables: keyed by the project and field, its
+// controls lock on the project (settings.js projPend), and settings.js's settingsProjectSet posts it.
+function setProj(r, field) {
+  const key = `${r.profile}/${r.name}`;
+  return { a: (v) => `data-pp="${esc(key)}" data-pf="${field}"${v == null ? "" : ` data-pv="${esc(v)}"`}`, pend: (v) => projPend(key, field, v) };
+}
+// A project's row: its name over its profile, then the cells.
+const setProjRow = (r, cells) => setRowOf(`p:${r.profile}/${r.name}`, r.name, r.profile, cells);

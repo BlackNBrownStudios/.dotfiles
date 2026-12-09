@@ -1,9 +1,9 @@
 //! The judge verb: score one pending ask by the policy, and record the verdict on it. Shadow
 //! only; what answers on the verdict is `due`'s.
 
+use super::learn;
 use super::reply::oneline;
 use super::sys::{self, fm_drop, fm_set, Env, Opt};
-use super::learn;
 use crate::json;
 use agent_core::asks::Ask;
 use std::path::{Path, PathBuf};
@@ -14,7 +14,11 @@ fn ex_budget(env: &Env) -> i32 {
 }
 
 fn list(env: &Env, key: &str) -> Vec<String> {
-    env.ctx.s(key).split_whitespace().map(str::to_string).collect()
+    env.ctx
+        .s(key)
+        .split_whitespace()
+        .map(str::to_string)
+        .collect()
 }
 
 fn strs(v: &[String]) -> Vec<&str> {
@@ -29,10 +33,17 @@ pub fn open(a: &Ask) -> bool {
 
 /// The ask's words the judge reads, on one line, for the policy's floors.
 pub fn ask_text(a: &Ask) -> String {
-    ["task", "question", "context", "options", "option_notes", "recommend_why"]
-        .iter()
-        .map(|k| format!("{} ", a.get(k)))
-        .collect()
+    [
+        "task",
+        "question",
+        "context",
+        "options",
+        "option_notes",
+        "recommend_why",
+    ]
+    .iter()
+    .map(|k| format!("{} ", a.get(k)))
+    .collect()
 }
 
 /// The ask can take another session's question: pending, not parked, a question or gate (an
@@ -52,7 +63,12 @@ pub fn older_asks(env: &Env, ask: &Ask) -> Vec<String> {
     const CAP: usize = 30; // mechanism: the prompt carries a few dozen lines, not a queue
     let mut rows: Vec<String> = learn::all(env)
         .iter()
-        .filter(|g| open(g) && g.get("id") != ask.get("id") && g.get("created") < ask.get("created") && joinable(env, g))
+        .filter(|g| {
+            open(g)
+                && g.get("id") != ask.get("id")
+                && g.get("created") < ask.get("created")
+                && joinable(env, g)
+        })
         .map(|g| {
             format!(
                 "{}\t- {} ({}): {}",
@@ -201,12 +217,20 @@ fn field(v: &json::Value, key: &str) -> String {
     v.get(key).map(json::Value::text).unwrap_or_default()
 }
 
-/// The floor name an ask names that sends it to the human with no model call, if any: a human
-/// floor (money, secrets, a send), or words that set one.
-pub(crate) fn floor(text: &str, file: &Path) -> Option<String> {
+/// The floor name an ask names that sends it to the human with no model call, if any: the judge's
+/// own authority, or words that set one. One that could take the human's work off the queue is
+/// judged: only an answer that would is held for them (`decide`).
+fn floor(text: &str, file: &Path) -> Option<String> {
     let f = file.to_string_lossy();
-    sys::ok("human_floor \"$1\" \"$2\"", &[text, &f])
-        .or_else(|| sys::ok("ask_sets_words \"$1\"", &[&f]))
+    sys::ok("human_floor \"$1\"", &[text]).or_else(|| sys::ok("ask_sets_words \"$1\"", &[&f]))
+}
+
+/// The queue items of the human's an answer could take off the queue, if any (`human_cancel`).
+fn cancels(file: &Path, answer: &str) -> Option<String> {
+    sys::ok(
+        "human_cancel \"$1\" \"$2\"",
+        &[&file.to_string_lossy(), answer],
+    )
 }
 
 /// `agent-ask judge <id>`: what the answer judge would do with this ask, recorded on it. Runs
@@ -239,14 +263,10 @@ pub fn judge(env: &Env, id: &str, said: Option<String>) -> i32 {
     if said_in.is_empty() && !ask.get("judge_human_said").is_empty() {
         said_in = human_said(env, &ask);
     }
-    let cap = sys::ok("settings_require runner.ask-judge.PRECEDENTS", &[])
-        .and_then(|c| c.trim().parse::<usize>().ok());
-    let created = ask.get("created");
-    let Some(cap) = cap.filter(|_| !created.is_empty()) else {
-        record(env, &f, "error", "", "the precedents could not be read (runner.ask-judge.PRECEDENTS)", "", &[]);
-        return 1;
+    let precedents = match precedents_for(env, &f, &ask) {
+        Ok(p) => p,
+        Err(rc) => return rc,
     };
-    let precedents = learn::precedents(env, created, cap).join("\n");
     // What can settle the ask with no human (policy, Settled already): the older asks still waiting,
     // one of which may be this same question.
     let older = older_asks(env, &ask).join("\n");
@@ -257,17 +277,36 @@ pub fn judge(env: &Env, id: &str, said: Option<String>) -> i32 {
         Err(rc) => return rc,
     };
     let Some(verdict) = derive(&out) else {
-        record(env, &f, "error", "", &format!("the reply had no verdict: {}", head(&out, 200)), &cid, &[]);
+        let why = format!("the reply had no verdict: {}", head(&out, 200));
+        record(env, &f, "error", "", &why, &cid, &[]);
         eprintln!("agent-ask: no judge verdict for {id}");
         return 1;
     };
-    let d = decide(env, &ask, &verdict, &said_in);
+    let d = decide(env, &f, &ask, &verdict, &said_in);
     let more: Vec<(&str, &str)> = d.kv.iter().map(|(k, v)| (*k, v.as_str())).collect();
-    record(env, &f, &d.call, &d.rule, &field(&verdict, "reason"), &cid, &more);
-    if said_in.is_empty() && d.call == "human" && d.kind == "human_fact" {
+    record(env, &f, &d.call, &d.rule, &d.reason, &cid, &more);
+    if ask.get("kind") != "approval"
+        && said_in.is_empty()
+        && d.call == "human"
+        && d.kind == "human_fact"
+    {
         second_look(env, &f, id);
     }
     0
+}
+
+/// The precedents the prompt carries, up to runner.ask-judge.PRECEDENTS; a cap that cannot be
+/// read records an error verdict and ends the call with its exit.
+fn precedents_for(env: &Env, f: &Path, ask: &Ask) -> Result<String, i32> {
+    let cap = sys::ok("settings_require runner.ask-judge.PRECEDENTS", &[])
+        .and_then(|c| c.trim().parse::<usize>().ok());
+    let created = ask.get("created");
+    let Some(cap) = cap.filter(|_| !created.is_empty()) else {
+        let why = "the precedents could not be read (runner.ask-judge.PRECEDENTS)";
+        record(env, f, "error", "", why, "", &[]);
+        return Err(1);
+    };
+    Ok(learn::precedents(env, created, cap).join("\n"))
 }
 
 /// The reply is the schema's one object (SCHEMA in the agent's conf); anything else is no verdict.
@@ -288,21 +327,32 @@ fn derive(out: &str) -> Option<json::Value> {
 /// Its exit when it ended the judge; None after it dropped the old verdict, to go on to the call.
 fn settled_without_call(env: &Env, f: &Path, ask: &Ask, id: &str) -> Option<i32> {
     let verdict_fields = list(env, "VERDICT_FIELDS");
-    if ask.get("kind") == "approval" {
-        fm_drop(f, &strs(&verdict_fields));
-        record(env, f, "human", "gate", "an approval is the human's by rule; not sent to the judge", "", &[]);
+    let approval = ask.get("kind") == "approval";
+    if approval && approval_unscored(env, f, ask) {
         return Some(0);
     }
-    // A question or gate posted before a human_floor rule, judged again, is held to it all the same,
-    // and one that carries set: is the human's too.
+    // An ask naming the judge's own authority is the human's, judged again too, and so is one that
+    // carries set:.
     if let Some(floor) = floor(&ask_text(ask), f) {
         fm_drop(f, &strs(&verdict_fields));
-        record(env, f, "human", "gate", &format!("the ask {floor}; not sent to the judge"), "", &[]);
+        record(
+            env,
+            f,
+            "human",
+            "gate",
+            &format!("the ask {floor}; not sent to the judge"),
+            "",
+            &[],
+        );
         return Some(0);
     }
     // A switched-off judge makes no call: the verdict the ask already has stands, and nothing is
     // dropped. The two rules above need no call and apply either way.
     if env.runner_off("ask-judge") {
+        if approval {
+            approval_judge_off(env, f, ask);
+            return Some(0);
+        }
         eprintln!("agent-ask: judge is off for {id} (runner.ask-judge.ENABLED is not yes); its verdict stands (agentctl enable ask-judge)");
         return Some(ex_budget(env));
     }
@@ -310,7 +360,45 @@ fn settled_without_call(env: &Env, f: &Path, ask: &Ask, id: &str) -> Option<i32>
     None
 }
 
-/// The prompt the judge reads: the ask, then each of the sections that has a body.
+/// An approval that needs no model call: its text does not change, so a level once scored stands
+/// (no call per sweep), and a runner's own promotion ask (judge-eval: the judge's authority) is
+/// never levelled, whatever the policy's floor list says. True when it ended the judge.
+fn approval_unscored(env: &Env, f: &Path, ask: &Ask) -> bool {
+    if !ask.get("judge_level").is_empty() {
+        return true;
+    }
+    if ask.get("agent") != "judge-eval" {
+        return false;
+    }
+    fm_drop(f, &strs(&list(env, "VERDICT_FIELDS")));
+    record(
+        env,
+        f,
+        "human",
+        "gate",
+        "an approval is the human's by rule; the judge's own authority is not levelled",
+        "",
+        &[],
+    );
+    true
+}
+
+/// With the judge off an approval keeps the verdict it has, its level too; one never judged is
+/// recorded human with no level.
+fn approval_judge_off(env: &Env, f: &Path, ask: &Ask) {
+    if ask.get("judge").is_empty() {
+        record(
+            env,
+            f,
+            "human",
+            "gate",
+            "an approval is the human's by rule; the judge is off, so it has no level",
+            "",
+            &[],
+        );
+    }
+}
+
 fn prompt_of(ask: &Ask, precedents: &str, older: &str, said_in: &str) -> String {
     let mut prompt = format!(
         "## The ask\n\nproject: {}\nagent: {}\ntask: {}\nquestion: {}\ncontext: {}\noptions: {}\noption_notes: {}\nrecommend: {}\nrecommend_why: {}\n",
@@ -365,7 +453,15 @@ fn call_model(env: &Env, f: &Path, id: &str, prompt: &str, cid: &str) -> Result<
         return Err(r.code);
     }
     if r.code != 0 {
-        record(env, f, "error", "", &format!("call failed (exit {}): {}", r.code, head(&r.err, 200)), cid, &[]);
+        record(
+            env,
+            f,
+            "error",
+            "",
+            &format!("call failed (exit {}): {}", r.code, head(&r.err, 200)),
+            cid,
+            &[],
+        );
         eprintln!("agent-ask: judge call failed for {id}");
         return Err(1);
     }
@@ -376,62 +472,120 @@ fn call_model(env: &Env, f: &Path, id: &str, prompt: &str, cid: &str) -> Result<
 struct Decided {
     call: String,
     rule: String,
+    reason: String,
     kind: String,
     kv: Vec<(&'static str, String)>,
 }
 
-fn decide(env: &Env, ask: &Ask, verdict: &json::Value, said_in: &str) -> Decided {
-    let v = |k: &str| field(verdict, k);
-    let (mut rule, answer) = (v("rule"), v("answer"));
-    let mut call = "human".to_string();
-    if v("answerable") == "true" {
-        if !answer.is_empty() {
-            call = format!("answer:{}", oneline(&answer));
-        } else if !ask.get("recommend").is_empty() {
-            call = "take-recommend".into();
-        } else {
-            rule = "grounded".into(); // nothing to take: no recommendation and no answer of its own
-        }
+/// The call and the rule the verdict gives before the floor looks at it: an approval is never
+/// answered, only scored, under the gate rule judge-eval leaves out.
+fn first_call(ask: &Ask, v: &dyn Fn(&str) -> String) -> (String, String) {
+    if ask.get("kind") == "approval" {
+        return ("human".into(), "gate".into());
     }
-    let mut kv: Vec<(&'static str, String)> = vec![
-        ("judge_type", oneline(&v("type"))),
-        ("judge_met", oneline(&v("met"))),
-        ("judge_evidence", oneline(&v("evidence"))),
-    ];
-    // The level: the judge's widest rating, raised to fleet by a policy floor name.
-    // judge_level_raised says a floor raised it, which judge-eval counts per cell. judge_human_only
-    // is the human-stop flag beside it (external, or not reversible), never a level.
-    let (mut level, mut lev_ev, mut raised) = (v("level"), v("level_evidence"), false);
+    let (rule, answer) = (v("rule"), v("answer"));
+    if v("answerable") != "true" {
+        return ("human".into(), rule);
+    }
+    if !answer.is_empty() {
+        (format!("answer:{}", oneline(&answer)), rule)
+    } else if !ask.get("recommend").is_empty() {
+        ("take-recommend".into(), rule)
+    } else {
+        // nothing to take: no recommendation and no answer of its own
+        ("human".into(), "grounded".into())
+    }
+}
+
+/// The level: the judge's widest rating, raised to fleet by a policy floor name. The third
+/// field says a floor raised it, which judge-eval counts per cell.
+fn level_of(env: &Env, ask: &Ask, v: &dyn Fn(&str) -> String) -> (String, String, bool) {
+    let (level, lev_ev) = (v("level"), v("level_evidence"));
     if level == "self" || level == "repo" {
         let policy = env.ctx.conf("PROMPT", "");
         if let Some(floor) = sys::ok(
             "judge_floor_hit \"$1\" \"$2\" \"Fleet floor\"",
             &[&policy, &ask_text(ask)],
         ) {
-            level = "fleet".into();
-            lev_ev = format!("the ask names {floor}");
-            raised = true;
+            return ("fleet".into(), format!("the ask names {floor}"), true);
         }
     }
+    (level, lev_ev, false)
+}
+
+/// The human-stop flag beside the level (external, or not reversible), never a level.
+fn human_only_kv(v: &dyn Fn(&str) -> String) -> Vec<(&'static str, String)> {
+    if v("human_only") != "true" {
+        return Vec::new();
+    }
+    vec![
+        ("judge_human_only", "true".into()),
+        (
+            "judge_human_only_evidence",
+            oneline(&v("human_only_evidence")),
+        ),
+    ]
+}
+
+fn decide(env: &Env, f: &Path, ask: &Ask, verdict: &json::Value, said_in: &str) -> Decided {
+    let v = |k: &str| field(verdict, k);
+    let approval = ask.get("kind") == "approval";
+    let (mut call, mut rule) = first_call(ask, &v);
+    let mut reason = v("reason");
+    // The answer the call would give, held for the human when it takes their work off the queue.
+    // judge_held_answer names it, so an agent may still give an answer that drops nothing.
+    let given = match call.as_str() {
+        "take-recommend" => ask.get("recommend").to_string(),
+        c => c.strip_prefix("answer:").unwrap_or("").to_string(),
+    };
+    let mut kv: Vec<(&'static str, String)> = Vec::new();
+    if call != "human" {
+        if let Some(floor) = cancels(f, &given) {
+            call = "human".into();
+            rule = "gate".into();
+            kv.push(("judge_held_answer", oneline(&given)));
+            reason = format!(
+                "its answer {given} could take {floor} off the queue, work the human asked for"
+            );
+        }
+    }
+    kv.extend([
+        ("judge_type", oneline(&v("type"))),
+        ("judge_met", oneline(&v("met"))),
+        ("judge_evidence", oneline(&v("evidence"))),
+    ]);
+    let (level, lev_ev, raised) = level_of(env, ask, &v);
     kv.push(("judge_level", level));
     kv.push(("judge_level_evidence", oneline(&lev_ev)));
     kv.push(("judge_level_raised", raised.to_string()));
-    if v("human_only") == "true" {
-        kv.push(("judge_human_only", "true".into()));
-        kv.push(("judge_human_only_evidence", oneline(&v("human_only_evidence"))));
-    }
-    let settled = v("settled_by");
+    kv.extend(human_only_kv(&v));
+    let settled = if approval {
+        String::new()
+    } else {
+        v("settled_by")
+    };
     if !settled.is_empty() {
         kv.push(("judge_settled_by", oneline(&settled)));
     }
     if !said_in.is_empty() || !ask.get("judge_human_said").is_empty() {
         let n = said_in.lines().filter(|l| l.starts_with("- ")).count();
-        kv.push((
-            "judge_human_said",
-            if said_in.is_empty() { String::new() } else { format!("{n} lines") },
-        ));
+        let said = if said_in.is_empty() {
+            String::new()
+        } else {
+            format!("{n} lines")
+        };
+        kv.push(("judge_human_said", said));
     }
-    Decided { call, rule, kind: v("type"), kv }
+    if approval {
+        reason = format!("an approval is the human's by rule; scored for its level only: {reason}");
+    }
+    Decided {
+        call,
+        rule,
+        reason,
+        kind: v("type"),
+        kv,
+    }
 }
 
 /// A human fact the human may already have told: judged once more with what mem0 and the
@@ -462,13 +616,16 @@ pub fn guarded(env: &Env, file: &Path, reason: &str) -> i32 {
     }
     let id = env.ask(file).get("id").to_string();
     let exe = std::env::current_exe()
-        .map(|p| p.to_string_lossy().trim_end_matches(" (deleted)").to_string())
+        .map(|p| {
+            p.to_string_lossy()
+                .trim_end_matches(" (deleted)")
+                .to_string()
+        })
         .unwrap_or_else(|_| "agent-ask".into());
     let guard = env.ctx.s("AGENT_ASK_JUDGE_TIMEOUT");
+    let kill = format!("--kill-after={}", env.ctx.n("JUDGE_KILL_WAIT", 5));
     let r = sys::run(
-        &[
-            "timeout", "--kill-after=5", guard, &exe, "store", "judge", "--", &id,
-        ],
+        &["timeout", &kill, guard, &exe, "store", "judge", "--", &id],
         &Opt {
             quiet: true,
             mute: true,
@@ -511,6 +668,9 @@ mod tests {
 
     #[test]
     fn the_saved_verdict_file_sits_beside_the_ask() {
-        assert_eq!(first_of(Path::new("/a/b/x.md")), PathBuf::from("/a/b/x.md.first"));
+        assert_eq!(
+            first_of(Path::new("/a/b/x.md")),
+            PathBuf::from("/a/b/x.md.first")
+        );
     }
 }
