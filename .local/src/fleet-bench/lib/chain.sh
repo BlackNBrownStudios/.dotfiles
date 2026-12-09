@@ -298,8 +298,8 @@ orphan_started_json() {
 # queue cannot be read
 orphan_started_rows() {
   local t=$1 board items rows
-  board=$(bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce 'select(.rows | arrays)') || return 1
-  items=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -sc .) || return 1
+  board=$(links_feed) || return 1
+  items=$(links_read $BENCH_ITEMS_CMD) || return 1
   rows=$(orphan_started_json "$items" "$board") || return 1
   orphan_firsts "$t" "$rows" | jq -r --argjson t "$t" --argjson g "$(reap_grace)" 'to_entries[] | select(.value <= $t - $g) | .key'
 }
@@ -324,9 +324,9 @@ links_ci() { ci_claimed | jq -sc .; }
 links_feed() { bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce 'select(.rows | arrays)'; }
 
 # links_rules <run type jq defs> -> adds the answers of the three row rules to chain_links' args: which started rows no owner
-# holds (row_owned), which epics have landed (epic_landed) and which done items are canaries (run_mode_is). Each stays in
+# holds (row_owned), which epics have landed (epic_landed) and which done items are canaries (run_mode_is; only a failed close with no end_reason asks, the one the op reads). Each stays in
 # its jq home (plan-phases.sh, epic-landed.jq, run-types.sh), which fleet-dispatch reads too, so the binary holds no copy;
-# a rule whose sources were read and that cannot answer fails the call, as the jq that held it did.
+# a rule whose sources were read and that cannot answer fails the call, never a KPI counted without it.
 links_rules() {
   local rt=$1
   if [ -s "$d/items" ] && [ -s "$d/feed" ]; then
@@ -338,7 +338,7 @@ links_rules() {
       && args+=(--epics "$d/epics") || return 1
   fi
   if [ -s "$d/done" ]; then
-    jq -c "$JQ_LIB$rt"'[to_entries[] | select(.value | run_mode_is("canary")) | .key]' "$d/done" > "$d/canary" || return 1
+    jq -c "$JQ_LIB$rt"'[to_entries[] | select(.value.status == "failed" and ((.value.end_reason // "") == "") and (.value | run_mode_is("canary"))) | .key]' "$d/done" > "$d/canary" || return 1
     args+=(--canary "$d/canary")
   fi
 }

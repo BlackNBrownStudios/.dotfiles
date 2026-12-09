@@ -3,7 +3,7 @@
 //! (epic_landed) and which done item is a canary (run_mode_is) stay in the shared jq libs
 //! fleet-dispatch reads too (.local/lib plan-phases.sh, epic-landed.jq, run-types.sh): chain.sh
 //! asks them and hands the answers in (`orphans`, `epics`, `canary`), so no second copy of a
-//! rule lives here. Each line prints what the jq it replaced printed.
+//! rule lives here. A source with no input reads `?`.
 
 use crate::clock;
 use crate::json::{self, Value};
@@ -159,11 +159,7 @@ fn itemkey(row: &Value) -> Result<String, String> {
         Value::Str(s) => s.as_str(),
         _ => return Err("chain-links: a CI row's repo is no string".into()),
     };
-    let parts: Vec<&str> = if repo.is_empty() {
-        vec![]
-    } else {
-        repo.split('/').collect()
-    };
+    let parts: Vec<&str> = repo.split('/').collect();
     let last = &parts[parts.len().saturating_sub(2)..];
     Ok(format!(
         "{}#{}",
@@ -416,7 +412,7 @@ fn requested_h(l: &Links) -> Result<Option<String>, String> {
                 }
             })
     };
-    let mut rows: Vec<&Value> = feed
+    let oldest = feed
         .at("rows")
         .items()
         .iter()
@@ -426,16 +422,14 @@ fn requested_h(l: &Links) -> Result<Option<String>, String> {
                 && r.at("state").as_str() == Some("open")
         })
         .filter(|r| r.at("since").as_str().is_some_and(dated))
-        .collect();
-    let key = |r: &Value| {
-        Value::Arr(vec![
-            r.at("since").clone(),
-            r.at("project").clone(),
-            r.at("id").clone(),
-        ])
-    };
-    rows.sort_by(|a, b| json::cmp(&key(a), &key(b)));
-    let Some(r) = rows.first() else {
+        .min_by(|a, b| {
+            ["since", "project", "id"]
+                .iter()
+                .map(|k| json::cmp(a.at(k), b.at(k)))
+                .find(|o| o.is_ne())
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+    let Some(r) = oldest else {
         return Ok(Some("0".into()));
     };
     let since = r.at("since").text();
@@ -476,53 +470,43 @@ fn cost_per_item(l: &Links) -> Option<String> {
     Some(json::num((mean * 100.0).round() / 100.0))
 }
 
-/// The ten link KPIs as `key=value` lines, in the order chain_links printed them.
+/// The ten link KPIs as `key=value` lines, in the order KPI_CHAIN lists them.
 pub fn lines(l: &Links) -> Result<Vec<String>, String> {
     let cov = coverage(l)?;
-    let orphans = match (&l.items, &l.feed, &l.orphans) {
-        (Some(_), Some(_), Some(o)) => o.to_json(),
-        _ => UNREAD.into(),
-    };
-    let mut out = vec![
-        shown(cov.map(|(h, t)| share(h, t))),
-        shown(cov.map(|(h, t)| (t - h).to_string())),
-        orphans,
-        shown(merged_open(l)?.map(|n| n.to_string())),
-        shown(l.items.as_ref().map(|a| {
-            a.items()
-                .iter()
-                .filter(|i| ownerless(i))
-                .count()
-                .to_string()
-        })),
-        shown(epic_linked(l)),
-        shown(
-            l.projects
-                .as_ref()
-                .zip(l.feed.as_ref())
-                .and(l.epics.as_ref())
-                .map(|e| e.items().len().to_string()),
+    let rows = [
+        ("ledger_coverage", shown(cov.map(|(h, t)| share(h, t)))),
+        (
+            "untracked_merged_prs",
+            shown(cov.map(|(h, t)| (t - h).to_string())),
         ),
-        shown(uncaused(l)),
-        shown(requested_h(l)?),
-        shown(cost_per_item(l)),
+        (
+            "board_orphan_started",
+            shown(l.orphans.as_ref().map(Value::to_json)),
+        ),
+        (
+            "merged_open_rows",
+            shown(merged_open(l)?.map(|n| n.to_string())),
+        ),
+        (
+            "ownerless_running",
+            shown(l.items.as_ref().map(|a| {
+                a.items()
+                    .iter()
+                    .filter(|i| ownerless(i))
+                    .count()
+                    .to_string()
+            })),
+        ),
+        ("epic_linked_share", shown(epic_linked(l))),
+        (
+            "landed_unverified",
+            shown(l.epics.as_ref().map(|e| e.items().len().to_string())),
+        ),
+        ("uncaused_close_share", shown(uncaused(l))),
+        ("requested_unstarted_h", shown(requested_h(l)?)),
+        ("cost_per_merged_item", shown(cost_per_item(l))),
     ];
-    const KEYS: [&str; 10] = [
-        "ledger_coverage",
-        "untracked_merged_prs",
-        "board_orphan_started",
-        "merged_open_rows",
-        "ownerless_running",
-        "epic_linked_share",
-        "landed_unverified",
-        "uncaused_close_share",
-        "requested_unstarted_h",
-        "cost_per_merged_item",
-    ];
-    for (k, v) in KEYS.iter().zip(out.iter_mut()) {
-        *v = format!("{k}={v}");
-    }
-    Ok(out)
+    Ok(rows.iter().map(|(k, v)| format!("{k}={v}")).collect())
 }
 
 /// chain_release's two lines from release_kpis' `{overdue, drift}`.
@@ -608,8 +592,9 @@ mod tests {
         let mut l = links();
         l.orphans = Some(v(r#"["dotfiles:ar-1","x:y"]"#));
         assert_eq!(at(&l, "board_orphan_started"), r#"["dotfiles:ar-1","x:y"]"#);
-        l.feed = None;
+        l.orphans = None;
         assert_eq!(at(&l, "board_orphan_started"), "?");
+        l.feed = None;
         assert_eq!(at(&l, "requested_unstarted_h"), "?");
         l.items = None;
         assert_eq!(at(&l, "ownerless_running"), "?");
@@ -736,8 +721,9 @@ mod tests {
         assert_eq!(at(&l, "epic_linked_share"), "0.5");
         l.epics = Some(v(r#"["a","b","c"]"#));
         assert_eq!(at(&l, "landed_unverified"), "3");
-        l.projects = None;
+        l.epics = None;
         assert_eq!(at(&l, "landed_unverified"), "?");
+        l.projects = None;
         assert_eq!(at(&l, "epic_linked_share"), "?");
     }
 

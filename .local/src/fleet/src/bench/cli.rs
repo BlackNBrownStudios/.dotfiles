@@ -370,41 +370,43 @@ fn print_lines(lines: &[String]) -> Result<(), Fail> {
 
 /// chain-links: the link KPIs over the reads chain_links gathered, one `key=value` line each.
 fn links_cmd(c: &Call) -> Result<(), Fail> {
-    const SOURCES: [&str; 7] = [
-        "--items",
-        "--done",
-        "--feed",
-        "--projects",
-        "--ci",
-        "--orphans",
-        "--epics",
-    ];
-    const NUMBERS: [&str; 4] = ["--now", "--days", "--fix", "--grace"];
     flags_only(
         c,
-        &[&SOURCES[..], &NUMBERS, &["--reopens", "--canary"]].concat(),
+        &[
+            "--now",
+            "--days",
+            "--fix",
+            "--grace",
+            "--items",
+            "--done",
+            "--feed",
+            "--projects",
+            "--ci",
+            "--reopens",
+            "--orphans",
+            "--epics",
+            "--canary",
+        ],
     )?;
     let read = |f: &str| -> Result<Option<json::Value>, Fail> {
         c.flag(f)
             .map(|p| board::first(Path::new(p)).map_err(Fail::Read))
             .transpose()
     };
-    let [items, done, feed, projects, ci, orphans, epics] = SOURCES.map(read);
-    let canary = read("--canary")?;
     let l = chain::Links {
         t: whole(c, "--now")?,
         days: whole(c, "--days")?,
         fix: whole(c, "--fix")?,
         grace: whole(c, "--grace")?,
-        items: items?,
-        done: done?,
-        feed: feed?,
-        projects: projects?,
-        ci: ci?,
+        items: read("--items")?,
+        done: read("--done")?,
+        feed: read("--feed")?,
+        projects: read("--projects")?,
+        ci: read("--ci")?,
         reopens: read("--reopens")?.unwrap_or(json::Value::Obj(vec![])),
-        orphans: orphans?,
-        epics: epics?,
-        canary: canary
+        orphans: read("--orphans")?,
+        epics: read("--epics")?,
+        canary: read("--canary")?
             .iter()
             .flat_map(|v| v.items())
             .filter_map(|v| v.as_f64().map(|n| n as usize))
