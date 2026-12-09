@@ -12,15 +12,15 @@
 //! fleet-bench's snapshot (`pipeline`), which folds in the board feed's `inbox.total` and
 //! `totals.backlog` (notes-cli, one count each); a link's count is the snapshot's 24h moves of
 //! its stage. A number its source did not give reads `-`, never 0. agent-web's Flow tab hands its
-//! own counts instead (`Rail::build_counted`): each state's is its table's total, the stage's preset
-//! over the task list (`tasks::stage_counts`).
+//! own counts instead (`Rail::build_counted`): each state's but done's is its table's total, the
+//! stage's preset over the task list (`tasks::stage_counts`); done stays the shipped count every
+//! surface reads, its table listing every close.
 //!
 //! A state shows its stock: one count and the sublines that need action (`past bound`, `N ready`,
 //! `N stuck`, `N waiting`). A link shows its flow: its 24h moves and whether it runs (`on`), a hold
 //! stops it (`held`, red) or a gate paused it with no hold (`paused`, amber). Each loop and exit is
 //! seated on the state it leaves. The head names the one worst thing, red over amber.
 
-use chrono::{Local, TimeZone};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -577,9 +577,7 @@ fn sourced(
         // Agent rows no item has picked up yet (the board feed's `totals.backlog`, in the
         // snapshot): a slice of Board on its `agents` chip.
         "backlog" => (
-            p.and_then(|p| p.step(id))
-                .and_then(|s| s.wip)
-                .map(|n| n.to_string()),
+            backlog_count(p).map(|n| n.to_string()),
             target("projects/all", "agents", ""),
             target(QUEUE, "", "candidates"),
         ),
@@ -608,6 +606,14 @@ fn sourced(
         ),
         _ => (None, None, None),
     }
+}
+
+/// The Board count: the agent rows no item has picked up, the snapshot's `backlog` step. The chain's
+/// Board node, Home, tmux, the phone and the bar's Projects chip all draw this one figure
+/// (`projects::Projects::board_backlog`), so no surface recounts the board. None when the snapshot
+/// is unread or has no count, which every surface draws as `-` or `?`, never 0.
+pub fn backlog_count(p: Option<&Pipeline>) -> Option<u64> {
+    p.and_then(|p| p.step("backlog")).and_then(|s| s.wip)
 }
 
 /// A state's own panel lines past its ages: the inbox's arrivals by source, the backlog's reasons,
@@ -670,7 +676,7 @@ fn clears(s: &Step) -> Option<Fact> {
 
 /// A link's panel lines: what binds it against its bound, why its passes went as they did, and
 /// what clears it. A line that says zero says nothing.
-fn link_facts(key: &str, s: Option<&Step>, review: Option<&Step>, now: i64) -> Vec<Fact> {
+fn link_facts(key: &str, s: Option<&Step>, review: Option<&Step>) -> Vec<Fact> {
     let mut facts = vec![];
     let dur = agent_core::fmt::age_min;
     if let Some(s) = s {
@@ -687,7 +693,6 @@ fn link_facts(key: &str, s: Option<&Step>, review: Option<&Step>, now: i64) -> V
         facts.extend(why_line(key, s));
         match key {
             "dispatch" => facts.extend(gate_lines(s)),
-            "intake" => facts.extend(cap_lines(s, &local_day(now))),
             "promote" => facts.extend(promote_lines(s)),
             _ => {}
         }
@@ -737,35 +742,6 @@ fn gate_lines(s: &Step) -> Vec<Fact> {
         out.push(fact("Gate waits, 24h", ended.join(", ")));
     }
     out
-}
-
-/// The intake cap today, from the snapshot's `cap_today`: `Cap today` / `14 admitted, 84 refused`,
-/// then each board it touched as admitted/refused, the most refused first. A day with no row says
-/// nothing, an unread count says so, and a snapshot from before `today` (local) names its day.
-fn cap_lines(s: &Step, today: &str) -> Vec<Fact> {
-    let Some(c) = s.cap_today.as_ref() else {
-        return vec![fact("Cap today", format!("{NOT_READ} (notes ingest cap)"))];
-    };
-    if c.rows.is_empty() {
-        return vec![];
-    }
-    let day = if c.date == today {
-        "today".to_string()
-    } else {
-        format!("on {}", c.date)
-    };
-    let boards: Vec<String> = c
-        .rows
-        .iter()
-        .map(|r| format!("{} {}/{}", r.project, r.admitted, r.refused))
-        .collect();
-    vec![
-        fact(
-            format!("Cap {day}"),
-            format!("{} admitted, {} refused", c.admitted, c.refused),
-        ),
-        fact("By board, admitted/refused", boards.join(", ")),
-    ]
 }
 
 /// The promote stage over 24h, from the snapshot's `promote_24h`: what it promoted, the rows it held
@@ -826,14 +802,6 @@ fn promote_lines(s: &Step) -> Vec<Fact> {
         fact(format!("{a} {}", w.n), w.why.as_str())
     }));
     facts
-}
-
-/// The local day of `now`, `YYYY-MM-DD`, as `notes ingest cap` dates its lines.
-fn local_day(now: i64) -> String {
-    Local
-        .timestamp_opt(now, 0)
-        .single()
-        .map_or_else(String::new, |d| d.format("%F").to_string())
 }
 
 fn problems(s: Option<&Step>) -> (usize, Vec<Trouble>) {
@@ -1071,17 +1039,20 @@ struct Ctx<'a> {
     mains: Vec<&'a StateDef>,
     now: i64,
     /// Each stage's count off the task list (`tasks::stage_counts`), which wins over the
-    /// queue's and the snapshot's: the rail then says what the list it opens holds.
+    /// queue's and the snapshot's for every state but done: the rail then says what the list it
+    /// opens holds.
     counts: Option<&'a BTreeMap<String, u64>>,
 }
 
 impl Ctx<'_> {
-    /// A state's count and links ([`sourced`]), its count from `counts` when the rail has them.
+    /// A state's count and links ([`sourced`]), its count from `counts` when the rail has them,
+    /// but done's: it is the items shipped today, the bar's, Home's, the hub's and tmux's one
+    /// figure, while its table lists every close (failed, checks, closed rows) (ar-8396).
     fn sourced(&self, id: &str) -> (Option<String>, Option<Target>, Option<Target>) {
         let (count, to, table) = sourced(id, self.queue, self.p, self.now);
         let count = match self.counts {
-            Some(c) => c.get(id).map(u64::to_string),
-            None => count,
+            Some(c) if id != "done" => c.get(id).map(u64::to_string),
+            _ => count,
         };
         (count, to, table)
     }
@@ -1281,7 +1252,7 @@ impl Ctx<'_> {
             held: r.held.clone(),
             hot: s.is_some_and(past_bound),
             question: r.question.clone(),
-            facts: link_facts(&r.stage, s, self.step("review"), self.now),
+            facts: link_facts(&r.stage, s, self.step("review")),
             problems_n,
             problems,
             said: vec![],
@@ -1357,7 +1328,7 @@ impl Rail {
         Rail::build_counted(queue, read, stages, now, None)
     }
 
-    /// [`Rail::build`] with each state's count taken from `counts` (agent-web passes
+    /// [`Rail::build`] with each state's count but done's taken from `counts` (agent-web passes
     /// `tasks::stage_counts` over the list its Flow tables read); a state `counts` lacks has none.
     pub fn build_counted(
         queue: Option<&Queue>,

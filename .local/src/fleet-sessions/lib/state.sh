@@ -614,7 +614,7 @@ held_pr_now() {
 }
 
 # held_item_now <holder row> -> the row without an "its item <slug> is running here" (or "still open with every
-# phase done or queued", or "waits until watch <w> reads OK, ...") blocker whose item this worker's queue already reads closed. agent-land moves the item done
+# phase done or queued", "waits until watch <w> reads OK, ...", or "failed: its PR <refs> closed without merging") blocker whose item this worker's queue already reads closed. agent-land moves the item done
 # here, and the holder reads the queue store only once it has synced, so its row still held the session on the
 # item it had just closed (hc-1550: hc-1547 after home-config#1996). A read that fails, or an item still running,
 # waiting or in review, keeps the blocker.
@@ -625,10 +625,10 @@ held_item_now() {
     [ -n "$slug" ] || continue
     st="$("${AGENT_QUEUE:-agent-queue}" show "$slug" --json 2>/dev/null | jq -r '.state // empty' 2>/dev/null)" || continue
     [ "$st" = "done" ] && done_slugs+=("$slug")
-  done < <(jq -r '(.blockers // [])[] | capture("^its item (?<s>[^ ]+) (is running here|is still open with every phase done or queued|waits until watch [^ ]+ reads OK, every phase done or queued)$").s' <<<"$row" 2>/dev/null)
+  done < <(jq -r '(.blockers // [])[] | capture("^its item (?<s>[^ ]+) (is running here|is still open with every phase done or queued|waits until watch [^ ]+ reads OK, every phase done or queued|failed: its PR [^ ]+ closed without merging)$").s' <<<"$row" 2>/dev/null)
   [ ${#done_slugs[@]} -gt 0 ] || { printf '%s\n' "$row"; return 0; }
   jq -c --args '($ARGS.positional) as $d
-    | .blockers = [(.blockers // [])[] | select((capture("^its item (?<s>[^ ]+) (is running here|is still open with every phase done or queued|waits until watch [^ ]+ reads OK, every phase done or queued)$").s // "") as $s
+    | .blockers = [(.blockers // [])[] | select((capture("^its item (?<s>[^ ]+) (is running here|is still open with every phase done or queued|waits until watch [^ ]+ reads OK, every phase done or queued|failed: its PR [^ ]+ closed without merging)$").s // "") as $s
                      | $s | IN($d[]) | not)]' "${done_slugs[@]}" <<<"$row" 2>/dev/null || printf '%s\n' "$row"
 }
 
@@ -661,13 +661,14 @@ worker_view() {
         else . end)' "$2"
 }
 
-# takeover_pages -> {"<sid>\t<fact>": true} for each page line in $TAKEOVERS (json_rows' takeover_paged). No ledger
+# takeover_pages -> {"<sid>\t<fact>": true} for each page line in $TAKEOVERS (json_rows' takeover_paged), with or
+# without its epoch; the shepherd drops a line once its session works again (takeover_unpage). No ledger
 # is no page; one that cannot be read is named unreadable and read as none, so the pass says what it could not see.
 # The ledger only grows, so json_rows takes this by file (--slurpfile), never as one argument (128 KB cap).
 takeover_pages() {
   local pages
   [ -e "$TAKEOVERS" ] || { echo '{}'; return 0; }
-  pages="$(awk -F'\t' '$1 == "page" && NF == 3 { print $2 "\t" $3 }' "$TAKEOVERS" 2>/dev/null)" \
+  pages="$(awk -F'\t' '$1 == "page" && NF >= 3 { print $2 "\t" $3 }' "$TAKEOVERS" 2>/dev/null)" \
     || { unreadable "takeover ledger $TAKEOVERS"; echo '{}'; return 0; }
   jq -Rn '[inputs | select(length > 0) | {(.): true}] | add // {}' <<<"$pages"
 }

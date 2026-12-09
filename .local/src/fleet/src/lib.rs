@@ -49,6 +49,11 @@ pub(crate) fn output(cmd: &mut std::process::Command) -> std::io::Result<std::pr
     busy_retry(BUSY_BUDGET, || cmd.output())
 }
 
+/// `cmd.spawn()` through `busy_retry`.
+pub(crate) fn spawn(cmd: &mut std::process::Command) -> std::io::Result<std::process::Child> {
+    busy_retry(BUSY_BUDGET, || cmd.spawn())
+}
+
 /// `cmd.status()` through `busy_retry`.
 pub(crate) fn status(cmd: &mut std::process::Command) -> std::io::Result<std::process::ExitStatus> {
     busy_retry(BUSY_BUDGET, || cmd.status())

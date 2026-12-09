@@ -630,6 +630,38 @@ mod tests {
         }
     }
 
+    /// ar-8365: a `chore(plan): finish` row with no reason and no human want is refused. Its `chore`
+    /// type keeps it out of health work, so the first assert fails if that list starts to admit it.
+    #[test]
+    fn a_finish_plan_row_with_no_reason_and_no_want_is_refused() {
+        let t = admission::fixture();
+        let finish = "- [ ] chore(plan): finish 1-pr-4936-is-nifty-hippo: 1 phase left, next: \
+            replace the agent-hold outbox row with the two real gaps (no push on set, no re-check \
+            mid-sweep) #size/s #low";
+        let r = |row: &str, want: Option<&str>| refusal_in(&t, &list(), "agent-runtime", row, want);
+        assert!(
+            crate::improve::health_of(finish).is_none(),
+            "health work passes the gate"
+        );
+        let why = r(finish, None).expect("a finish row with no reason is admitted");
+        assert!(
+            why.contains(GATE_MARK) && why.contains("it names no reason"),
+            "{why}"
+        );
+        // the fleet's own channels are no ask, and a reason below high is no evidence
+        for (row, want) in [
+            (finish.to_string(), Some("outbox")),
+            (finish.to_string(), Some("ask")),
+            (format!("{finish} #why/upkeep"), None),
+        ] {
+            assert!(r(&row, want).is_some(), "admitted: {row} {want:?}");
+        }
+        // NEGATIVE CONTROLS: the same row passes with the person's want or a critical reason
+        assert_eq!(r(finish, Some("human")), None, "the person's want");
+        let evidenced = format!("{finish} #why/runtime-fault #high");
+        assert_eq!(r(&evidenced, None), None, "an evidenced fault");
+    }
+
     #[test]
     fn an_evidenced_fault_a_requested_row_and_an_epic_pass_and_polish_is_refused() {
         let t = admission::fixture();
