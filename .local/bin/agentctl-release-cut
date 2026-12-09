@@ -10,6 +10,7 @@
 # Usage:
 #   agentctl-release-cut [--dry-run] [project]   # --dry-run: print what it would dispatch and file,
 #                                                # change nothing (no dispatch, item, page or marker)
+# Exit: 0 cut, filed or nothing to do; 75 a gh read was deferred (BLOCKED, a hold); 1 a step failed.
 set -uo pipefail
 
 DRY=0 ONE=""
@@ -49,7 +50,21 @@ NOW="${RELEASE_CUT_NOW:-$(date +%Y-%m-%dT%H:%M)}"
 . "${AGENT_PROOF_LIB:-$HOME/.local/lib/agent-proof.sh}" 2>/dev/null || true
 command -v proof_runner_outcome >/dev/null 2>&1 || proof_runner_outcome() { :; }
 
-dispatched=0 filed=0 failed=0 actions=()
+dispatched=0 filed=0 failed=0 deferred=0 held=0 actions=()
+# gh: the wrapper exits 75 when it defers a read (the GitHub App's budget is spent; its stderr names
+# when it returns), a hold, as agentctl-steps and the oneshot unit read 75, never a failure. DEFER
+# marks that the last gh call was deferred and DEFER.pass that one was this pass: files, since most
+# reads run in a $(...) subshell. Why: a spent budget failed the unit on 12-08 and 12-09 (ar-7445).
+DEFER="${TMPDIR:-/tmp}/release-cut.$$.deferred"
+trap 'rm -f "$DEFER" "$DEFER.pass"' EXIT
+gh() {
+  local rc
+  rm -f "$DEFER"
+  command gh "$@"
+  rc=$?
+  [ "$rc" -ne 75 ] || { : > "$DEFER"; : > "$DEFER.pass"; }
+  return "$rc"
+}
 log() {
   [ "$DRY" = 1 ] || { mkdir -p "$STATE"; printf '[%s] release-cut: %s\n' "$(date -Is)" "$*" >> "$STATE/activity.log"; }
   printf '%s\n' "$*"
@@ -57,11 +72,20 @@ log() {
 # say: a steady-state line (waiting, not ready), printed but kept out of activity.log.
 # shellcheck source=../lib/say.sh
 . "$(dirname "$(readlink -f "$0")")/../lib/say.sh"
-fail() { failed=$((failed + 1)); log "FAILED $*"; }
+# fail: a step that could not finish. Right after a deferred gh read it is a hold (held=1), logged
+# DEFERRED and retried next pass, and the notify after it sends nothing.
+fail() {
+  held=0
+  if [ -e "$DEFER" ]; then
+    rm -f "$DEFER"; held=1 deferred=$((deferred + 1)); log "DEFERRED $* (gh deferred the read; the next pass retries it)"
+    return
+  fi
+  failed=$((failed + 1)); log "FAILED $*"
+}
 # notify KEY TITLE MSG: a high page keyed by KEY, so agent-notify's dedupe sends a held or
 # broken cut once per window and not every pass.
 notify() {
-  [ "$DRY" = 0 ] || return 0
+  [ "$DRY" = 0 ] && [ "$held" = 0 ] || return 0
   agent-notify -p high -d "release-cut:$1" -t "$2" "$3" >/dev/null 2>&1 || true
 }
 
@@ -342,6 +366,7 @@ DISPATCH_OFF_PROJECTS="$(dispatch_off_list)" || {
 
 while IFS= read -r name; do
   [ -z "$ONE" ] || [ "$name" = "$ONE" ] || continue
+  rm -f "$DEFER" # a deferred read the last project skipped is not this one's failure
   if dispatch_off_project "$DISPATCH_OFF_PROJECTS" "$name"; then
     say "$name: off (#dispatch/off), no cut and no promotion"
     actions+=("skipped $name: off"); continue
@@ -411,9 +436,12 @@ summary="${actions[*]:-nothing to cut}"
 [ "$DRY" = 0 ] || summary="dry run: $summary"
 if [ "$failed" -gt 0 ]; then
   proof_runner_outcome STALLED "$failed failed; $summary"
+elif [ -e "$DEFER.pass" ]; then
+  proof_runner_outcome BLOCKED "the GitHub App's budget is spent: gh deferred a read, and $deferred step(s) wait for the next pass; $summary"
 elif [ "$((dispatched + filed))" -gt 0 ]; then
   proof_runner_outcome WORKED "$summary"
 else
   proof_runner_outcome NOOP "$summary"
 fi
-[ "$failed" = 0 ]
+[ "$failed" = 0 ] || exit 1
+[ ! -e "$DEFER.pass" ] || exit 75
