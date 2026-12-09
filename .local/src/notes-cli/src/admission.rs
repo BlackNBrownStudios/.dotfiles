@@ -15,7 +15,7 @@ pub const GATE_WANT: &str = "notes-gate-want";
 pub const GATE_EPIC: &str = "notes-gate-epic";
 /// The evidence gate: health work as `notes improve --check` judges it.
 pub const GATE_HEALTH: &str = "notes-gate-health";
-/// The evidence gate: a `#why/<slug>` whose reason is urgent, high or `sot`.
+/// The evidence gate: a `#why/<slug>` whose reason is urgent or high.
 pub const GATE_WHY: &str = "notes-gate-why";
 /// The evidence gate: a plan phase's split pass.
 pub const GATE_SPLIT: &str = "notes-gate-split";

@@ -232,7 +232,7 @@
 # Seams: FLEET_BENCH_DIR, BENCH_NOW, BENCH_SESSIONS_CMD, BENCH_NEEDS_CMD, BENCH_LIB_DIR, BENCH_OUTCOMES_DIR,
 # BENCH_CI_MATCH_CMD, BENCH_NOTES_CMD, BENCH_WAKES_CMD, BENCH_PROM_TSV, BENCH_MERGES_TSV, BENCH_RUNS_TSV, BENCH_PROJECT_MAP, BENCH_QUEUE_CMD,
 # BENCH_ITEMS_CMD, BENCH_MIX_CMD, BENCH_CLASSES, BENCH_LESSONS_CMD, BENCH_DONE_ITEMS_CMD, BENCH_QUEUE_SLOTS, BENCH_DISPATCH_STATS_CMD, BENCH_FORECAST_HORIZON_H,
-# BENCH_QUEUE_STATS_CMD, BENCH_QUEUE_DAYS, BENCH_POINTS_STEP_MIN, BENCH_TRAINEE_CMD, BENCH_LANE_LOG, BENCH_LANE_VOIDS, BENCH_SOURCES_CMD, BENCH_HOLDS_CMD, BENCH_HARNESSES, BENCH_ROOM_CMD, BENCH_CANARY_LANES, BENCH_CANARY_RETRIES, BENCH_BOARD_CMD, BENCH_PROJECTS_CMD, BENCH_HUB_PROJECTS_CMD, BENCH_ROADMAP_CMD, BENCH_ALL_ITEMS_CMD, PLAN_DIRS, BENCH_DUPS_CMD, BENCH_DOCS_CLEANUP_DIR, BENCH_SYSTEMS_CMD, BENCH_DOCTOR_LAST, BENCH_DOCTOR_PROJECTS_CMD, CHAIN_DAYS,
+# BENCH_QUEUE_STATS_CMD, BENCH_QUEUE_DAYS, BENCH_POINTS_STEP_MIN, BENCH_TRAINEE_CMD, BENCH_LANE_LOG, BENCH_LANE_VOIDS, BENCH_SOURCES_CMD, BENCH_HOLDS_CMD, BENCH_HARNESSES, BENCH_ROOM_CMD, BENCH_CANARY_LANES, BENCH_CANARY_RETRIES, BENCH_BOARD_CMD, BENCH_PROJECTS_CMD, BENCH_HUB_PROJECTS_CMD, BENCH_ROADMAP_CMD, BENCH_ALL_ITEMS_CMD, PLAN_DIRS, BENCH_DUPS_CMD, BENCH_STOCK_LAST, BENCH_SYSTEMS_CMD, BENCH_DOCTOR_LAST, BENCH_DOCTOR_PROJECTS_CMD, CHAIN_DAYS,
 # BENCH_DISPATCH_CONF, FLEET_STATE_FILE, FLEET_SHEPHERD_DIR, WORKTREE_GC_LOG, WORKTREE_GC_STALE_H, BENCH_FLEET_COST_CMD, BENCH_FLEET_COST_FILE, BENCH_FLEET_COST_EVERY_MIN, BENCH_FLEET_COST_TIMEOUT, BENCH_HUB_FIGURE_CMD.
 
 # >>> fleet-split: sources this tool's libs (fleet-split regenerates the block; docs/architecture.md "Fleet code")
@@ -363,7 +363,7 @@ BENCH_OUTCOMES_DIR="${BENCH_OUTCOMES_DIR:-$(store_dir outcomes)}" || exit 2
 # one names its register row beside the refusal with `# gate: <id>`; `# gate: none` says an added
 # refusal is a usage error, not a gate. GATE_ROOT is the repo they live in.
 : "${GATE_ROOT:=$(cd "$BENCH_BIN/../.." && pwd)}"
-: "${GATE_TOOLS:=.local/src/agent-ask/agent-ask .local/src/agent-ask/lib/answer.sh .local/src/agent-ask/lib/queue.sh .local/src/agent-ask/lib/session.sh .local/src/agent-ask/lib/store.sh .local/src/agent-ask/lib/deliver.sh .local/src/agent-ask/lib/due.sh .local/src/agent-ask/lib/judge.sh .local/src/agent-ask/lib/post.sh .local/src/agent-ask/lib/view.sh .local/bin/agent-propose .local/src/agent-queue/agent-queue .local/src/agent-queue/lib/add.sh .local/src/agent-queue/lib/admission.sh .local/src/agent-queue/lib/core.sh .local/src/agent-queue/lib/gates.sh .local/src/agent-queue/lib/item.sh .local/src/agent-queue/lib/list.sh .local/src/agent-queue/lib/move.sh .local/src/agent-queue/lib/plan.sh .local/src/agent-queue/lib/set.sh .local/src/agent-queue/lib/settle.sh .local/bin/agent-hold .local/src/agent-land/agent-land .local/src/agent-land/lib/core.sh .local/src/agent-land/lib/checks.sh .local/src/agent-land/lib/gates.sh .local/src/agent-land/lib/item.sh .local/bin/fleet-dispatch}"
+: "${GATE_TOOLS:=.local/src/agent-ask/agent-ask .local/src/agent-ask/lib/answer.sh .local/src/agent-ask/lib/queue.sh .local/src/agent-ask/lib/session.sh .local/src/agent-ask/lib/store.sh .local/src/agent-ask/lib/deliver.sh .local/src/agent-ask/lib/due.sh .local/src/agent-ask/lib/judge.sh .local/src/agent-ask/lib/post.sh .local/src/agent-ask/lib/view.sh .local/bin/agent-propose .local/src/agent-queue/agent-queue .local/src/agent-queue/lib/add.sh .local/src/agent-queue/lib/admission.sh .local/src/agent-queue/lib/core.sh .local/src/agent-queue/lib/holds.sh .local/src/agent-queue/lib/glue.sh .local/src/agent-queue/lib/item.sh .local/src/agent-queue/lib/list.sh .local/src/agent-queue/lib/move.sh .local/src/agent-queue/lib/plan.sh .local/src/agent-queue/lib/set.sh .local/src/agent-queue/lib/settle.sh .local/bin/agent-hold .local/src/agent-land/agent-land .local/src/agent-land/lib/core.sh .local/src/agent-land/lib/checks.sh .local/src/agent-land/lib/gates.sh .local/src/agent-land/lib/item.sh .local/bin/fleet-dispatch}"
 : "${GATE_HOOKS_DIR:=.claude/hooks}"
 : "${GATE_MARKER_ERE:=^[[:space:]]*#[[:space:]]*gate:[[:space:]]*([a-z0-9][a-z0-9-]*)[[:space:]]*$}"   # a line of its own
 : "${GATE_DENY_ERE:=permissionDecision.+deny|\"?decision\"?[: ]+\"block\"|exit 2}"   # a hook file that holds one needs a marker
@@ -471,7 +471,8 @@ BOARD_SHIP_DAYS=7                                    # days of shipped weight bo
 : "${BENCH_HUB_PROJECTS_CMD:=hub projects --json}"   # each project's card: its state and open window, joined once in hub-core
 BENCH_HUB_TIMEOUT_S=30                               # hub projects --json takes about 1 s; past this the sample drops fleet_projects.prom
 : "${BENCH_DUPS_CMD:=timeout 60 skill-drift --dups --json}"   # dup_pairs: the restated pairs over every home, counted now (about 3 s)
-: "${BENCH_DOCS_CLEANUP_DIR:=${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/docs-cleanup}"   # the nightly docs-cleanup baselines, one dated dir each
+BENCH_STOCK_LAST="${BENCH_STOCK_LAST:-$(store_dir bench)/stock.last}" || exit 2   # the last night's copy stock (shape-grow --stock --check), which agentctl-docs-cleanup (a fleet singleton) writes to the synced store
+BENCH_STOCK_MAX_AGE_H=48   # mechanism: the scan is nightly, so one missed night still reads and a second reads ?
 BENCH_DOCTOR_LAST="${BENCH_DOCTOR_LAST:-$(store_dir bench)/doctor.last}" || exit 2   # the nightly notes doctor, which agentctl-project-index (a fleet singleton) writes to the synced store by the same name (ar-6518)
 : "${BENCH_STEPS_CMD:=notes log --steps --json}"   # the record replayed per step: flows, dwell, the items it holds
 : "${BENCH_STOPPED_CMD:=fleet-dispatch stopped --json}"   # why nothing is leaving the queue, when dispatch has stopped
@@ -927,15 +928,16 @@ JQ_LIB+=$(grep -v '^#' "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/epic-landed.jq")   #
 # dup_pairs: instructions two homes restate, counted now (BENCH_DUPS_CMD; no count read is ?), never the nightly dups.json, whose
 # pre-fix count kept a merged fix red and reopened its row (ar-6519); the bound is dup_pairs_max, as skill-drift --dups --check holds.
 # copy_stock_over: the repo copy counts (shape-grow --stock) above their line in copy-stock-baseline, the
-# `over` lines of the newest night's stock.txt; the bound is copy_stock_over_max, the baseline holds the counts.
+# `over` lines of the last night's scan (BENCH_STOCK_LAST); the bound is copy_stock_over_max, the baseline holds the counts.
 # fn_over_cap: functions over their shape-grow cap (size.conf, else 150) summed over the same night's
 # `<repo>_fn_over_cap=N` lines; ? for a night with none. fn_over_cap_max steps down each week, so a count that
 # stops shrinking trips it and improve files the next split.
 # chain_drift, chain_inbox_drift and step_age_p90_<step>: pipeline_json's drift and inbox_drift and each step's age p90 in minutes, 0 for an empty step (its measure; pipeline --json keeps age_p90_min null there).
-# plans_unqueued: approved plans with open phases and no session, item, open row or filing record (plans_orphaned, plan_carried) that reconcile_plans could have filed: a plan it holds on purpose (switched off, or left for another day by its day budget) is left out and named under the chain table (plans_held_note).
+# plans_unqueued: approved plans with open phases and no session, item, open row or filing record (plans_orphaned, plan_carried); one approved before PLAN_CUTOVER_EPOCH, which only a hand add files, counts too and is named under the chain table (plans_old_note).
 # plan_rows_loose: open agent rows an approved plan owns no phase for, an open #of/<its epic> row (only while the plan has an open phase) or one its items filed that no
 # phase takes (plans_loose); the lines under the chain table name each as project:row. reconcile_plans files a `takes` phase only for the
-# rows its items filed, once the plan has no open phase and no live session, so a plan still being worked reads here until it finishes; ? when the board, the chain event log or the queue cannot be read.
+# rows its items filed, once the plan has no open phase and no live session, and only for a plan approved since PLAN_CUTOVER_EPOCH (an older plan's
+# loose rows stay here for the human), so a plan still being worked reads here until it finishes; ? when the board, the chain event log or the queue cannot be read.
 # requested_unstarted_h: hours the oldest #requested agent row has sat open and unstarted.
 # orphan_request_rows, next_up_blocked, stale_urgent_d, urgent_per_board and done_inline_old: the
 # rows the board holds that no step will move, from board_links (which says what each counts).
@@ -980,7 +982,7 @@ KPI_CHAIN="ledger_coverage untracked_merged_prs board_orphan_started merged_open
 # shellcheck source=../src/fleet-bench/landed-target.sh
 . "$BENCH_BIN/../src/fleet-bench/landed-target.sh"   # LANDED_JQ: ask_target, the target a landed item takes from its plan or its filer
 # shellcheck source=../src/fleet-bench/chain-plans.sh
-. "$BENCH_BIN/../src/fleet-bench/chain-plans.sh"   # chain_plans, plans_held_note: the plan KPIs and the plans they leave out
+. "$BENCH_BIN/../src/fleet-bench/chain-plans.sh"   # chain_plans, plans_old_note: the plan KPIs and the old plans they count
 
 # The open PRs the fleet authored, one GraphQL search (paginated, 100 a page) per call: the last
 # commit's check rollup and GitHub's mergeable verdict ride along, so a check costs one request,

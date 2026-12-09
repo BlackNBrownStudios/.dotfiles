@@ -262,13 +262,13 @@ JQ_EVAL="$JQ_EPOCH"'
             ((.why // "") | capture("(^|\\s)\\+#of/(?<p>[A-Za-z0-9_-]+)").p)] | first) as $p
         | select($p != null) | {p: $p, id, e})
       | bykey(.p)) as $kids
-   # A re-tag that only changes the priority is a call of the priority pass, scored on its own lane,
+   # A re-tag that only changes the priority is a call of the priority pass, which is not scored,
    # so it touches nothing the triager or planner wrote.
    | def prios: (.why // "") | split(" ") | map(select(test("^[+-]#(urgent|high|normal|low)$")));
    def prio_only: .action == "tagged" and (((.why // "") | split(" ") | map(select(length > 0))) as $w
        | ($w | length) > 0 and ($w | length) == (prios | length));
    # Likewise a re-tag by a pass or session of only size, why, plan, hold, ask, after, at or nightly words (#pts/N from inbox-size,
-   # #why/<x> filled in with the priority by inbox-priority, #plan #go from dispatch, a hold, an ordering, or dispatch
+   # #why/<x> filled in with the priority by the priority pass, #plan #go from dispatch, a hold, an ordering, or dispatch
    # lifting an #at/ or #nightly/ wait once it is due) is gating,
    # sizing or labelling the row, not a correction of what the triager filed. Only adding a why label is ignored:
    # removing or swapping one changes what the row was filed with.
@@ -278,32 +278,9 @@ JQ_EVAL="$JQ_EPOCH"'
        | ($w | length) > 0 and ($w | all(test("^[+-]#(urgent|high|normal|low|pts/[0-9]+|size/[^ ]+|plan|go|hold/[^ ]+|after/[^ ]+|at/[^ ]+|nightly/[^ ]+|ask/[^ ]+|desk/[^ ]+)$|^\\+#why/[^ ]+$")))));
    # A dup is a later line joined to the row: it repeats the row, so it corrects nothing.
    ($ev | map(select((.action | IN("edited", "dropped", "rehomed", "tagged")) and (pass_only | not))) | bykey(.id)) as $touch
-   # Priority: each priority the priority pass set (`by` inbox-priority, or inbox-triage on a
-   # priority-only re-tag from before the pass named itself), right when nobody else changes the
-   # priority of the row for the settle window. A later pass on the row inside the window supersedes
-   # it, unless someone changed the priority before that pass ran. Pending for the whole window from
-   # the tag, even once superseded: a superseded miss resolved at the next pass filled a young window
-   # with misses alone (runner_score_inbox_priority 0 on an 81% lane, 2026-11-24).
-   # $end only bounds the search for a change; the verdict time is always the tag plus the window.
-   | def prio_pass: .action == "tagged" and ((.by // "") == "inbox-priority" or ((.by // "") == "inbox-triage" and prio_only));
-   ($ev | map(select(.action == "tagged" and (prios | length > 0))) | bykey(.id)) as $prioev
-   | [$ev[] | select(prio_pass) | . as $s
-      | ([prios[] | select(startswith("+")) | ltrimstr("+#")] | last) as $set
-      | select($set != null)
-      | ($prioev[$s.id] // []) as $later
-      | ([$later[] | select(.e > $s.e and prio_pass) | .e] | min) as $next
-      | (if $next != null and $next <= ($s.e + $settle) then $next else $s.e + $settle end) as $end
-      | ([$later[] | select(.e > $s.e and .e <= $end and (prio_pass | not)
-           and (prios | any(. == "-#\($set)" or (startswith("+") and . != "+#\($set)"))))] | first) as $t
-      | select($t != null or $end == $s.e + $settle)
-      | {agent: $by["priority-kept"], id: $s.id, project: (if ($s.to // "") == "" then $s.from else $s.to end),
-         question: ($s.text // ""), rule: $set, kind: "answer", want: $set,
-         human: (if $t == null then "" else ($t.why // "") + (if ($t.by // "") == "" then "" else " by \($t.by)" end) end),
-         reason: "", at: $s.ts, answered_at: (if $t == null then null else $t.ts end), judge_call: "",
-         outcome: (if ($now - $s.e) < $settle then "pending" elif $t != null then "fp" else "tp" end)}] as $priorows
    # A row a runner wrote is right when nothing edits, drops, moves or re-tags it for the settle
    # window, writes by the planner aside; untouched($src) makes the verdict for the lane scored by $src.
-   # Each settle-window verdict here (and the priority and defer ones) stays pending until its window
+   # Each settle-window verdict here (and the defer ones) stays pending until its window
    # ends, wrong or right: a miss known early would fill a young window (a fix watermark) with misses
    # alone, since a right answer needs the whole window (runner-score at 21% on an 87% lane, 2026-11-22).
    # A session line (`#agent ... #from/<writer>`) is filed on the lane its writer tagged, whatever the model says, so a
@@ -320,12 +297,15 @@ JQ_EVAL="$JQ_EPOCH"'
          human: (if $t == null then "" else $t.action + (if ($t.by // "") == "" then "" else " by \($t.by)" end) end), reason: "", at: $f.ts,
          answered_at: (if $t == null then null else $t.ts end), judge_call: "",
          outcome: (if ($now - $f.e) < $settle then "pending" elif $t != null then "fp" else "tp" end)};
-   # Triage: each row the triager filed (`by` its runner name, or no writer on events from before
-   # the record named the runner).
-   [$ev[] | select(.action == "filed" and ((.by // "human") | IN("", "human", "inbox-triage"))) | untouched("triage-untouched")] as $triagerows
    # Ask sweep: each row its model filed, known by the quote it carries (SWEEP_ROW_RE), whoever ran
    # it. Its plan rows carry none, since no model wrote them, and the planner wrote a row split from one.
-   | [$ev[] | select(.action == "added" and ((.text // "") | test($sweepre) and (contains("#of/") | not))) | untouched("sweep-untouched")] as $sweeprows
+   # A row it sends to the outbox comes back as a filed event by inbox-triage (file_row rc 4); the quote
+   # marks it a sweep row, never a triage row (3 of 7 sweep rows in the 28 days to 2026-12-08).
+   def sweep_row: (.text // "") | test($sweepre) and (contains("#of/") | not);
+   # Triage: each row the triager filed (`by` its runner name, or no writer on events from before
+   # the record named the runner).
+   [$ev[] | select(.action == "filed" and ((.by // "human") | IN("", "human", "inbox-triage")) and (sweep_row | not)) | untouched("triage-untouched")] as $triagerows
+   | [$ev[] | select((.action == "added" or .action == "filed") and sweep_row) | untouched("sweep-untouched")] as $sweeprows
    # Plan: each row the planner planned, right when it (or a row split from it in the same run)
    # starts before any re-split: a later plan, or a row split from it by someone else after it.
    | [$plans[] | min_by(.e) as $p
@@ -355,7 +335,7 @@ JQ_EVAL="$JQ_EPOCH"'
               outcome: (if $v.verdict == "skip" then
                   (if ($now - $skip0) < $settle then "pending" elif $hand != null then "fn" else "tn" end)
                 elif $fail or ($st | test("^done/(failed|cancelled)")) then "fp"
-                elif $st == "done/ok" then "tp" else "pending" end)})] + $triagerows + $planrows + $priorows + $sweeprows + $R[0])
+                elif $st == "done/ok" then "tp" else "pending" end)})] + $triagerows + $planrows + $sweeprows + $R[0])
   | map(select(.agent != null) | . + {e: (.at | epoch)}) as $all | ($all | bykey(.agent)) as $lane
 
   | ($all | map(select(.judge_call != "")) | group_by(.judge_call) | map({(.[0].judge_call): length}) | add // {}) as $share
@@ -406,7 +386,7 @@ JQ_EVAL="$JQ_EPOCH"'
   | def inscope($agent): .e as $e
       | ($since == null or ($e != null and $e >= $since))
         and ($any == 1 or current($agent; ($call[.judge_call // ""] // {}).prompt_sha // "")
-             or ((.judge_call // "") == "" and (($src[$agent] // "") | IN("triage-untouched", "plan-dispatched", "priority-kept", "sweep-untouched"))
+             or ((.judge_call // "") == "" and (($src[$agent] // "") | IN("triage-untouched", "plan-dispatched", "sweep-untouched"))
                  and $since_sha[$agent] != null and $e != null and $e >= $since_sha[$agent])
              # A reviewer has no prompt of ours to cut at: every finding counts.
              or ($src[$agent] // "") == "review-fixed");
@@ -419,7 +399,7 @@ JQ_EVAL="$JQ_EPOCH"'
      | (if $sc == "ask-answers" then $live elif $sc == "dispatch-queue" then ["*"] else [] end) as $lv
      # The word a score cell puts after its percent; a lane with no counted outcome has none.
      | ({"ask-answers": "agree", "dispatch-queue": "merged", "triage-untouched": "untouched",
-         "plan-dispatched": "dispatched", "priority-kept": "kept", "sweep-untouched": "untouched",
+         "plan-dispatched": "dispatched", "sweep-untouched": "untouched",
          "review-fixed": "fixed"}[$sc]) as $lb
      | {agent: $ag, prompt_sha: ($shas[$ag] // [] | join(" ")), score: $sc,
         truth: ({"ask-answers": "the human answer to the ask, and the review of a live answer (kept or another option; none is not scored)",
@@ -427,7 +407,6 @@ JQ_EVAL="$JQ_EPOCH"'
                  "triage-untouched": "the chain event log: a filed row is right when nothing edits, drops, moves or re-tags it for \($settle / 3600)h",
                  "plan-dispatched": "the chain event log and the queue: a planned row is right when it starts before anyone re-splits it",
                  "sweep-untouched": "the chain event log: a row the sweep model filed is right when nothing edits, drops, moves or re-tags it for \($settle / 3600)h",
-                 "priority-kept": "the chain event log: a priority the pass set is right when nobody else changes the priority of the row for \($settle / 3600)h",
                  "review-fixed": "the findings record against git: a finding is right when its lines change before the PR merges or a fix or revert commit changes them within the window after; a fix or revert of a line the PR added that no finding flagged is a miss",
                  "unrecorded": "not recorded: the lane leaves no counted outcome, so only its calls show"}[$sc]
                // "unknown SCORE \($sc | tojson): judges.md lists the truth sources"),
@@ -542,7 +521,7 @@ JQ_KPI='
             | {review_precision: (if $tp + $fp >= $min then pct($tp; $tp + $fp) else null end),
                review_recall: (if $tp + $fn >= $min then pct($tp; $tp + $fn) else null end)})
          # A runner lane scores from AGENT_ASK_LIVE_BAR rows: below it a single miss swings the number.
-         + ([.agents[] | select(.score | IN("triage-untouched", "plan-dispatched", "priority-kept", "sweep-untouched"))
+         + ([.agents[] | select(.score | IN("triage-untouched", "plan-dispatched", "sweep-untouched"))
              | {("runner_score_" + (.agent | gsub("-"; "_"))): (if (.total.tp + .total.fp) >= $need then .total.precision else null end)}]
             | add // {});
   (report("7") | k) as $x | (report("28") | k) as $y | $x | keys_unsorted | map({(.): {"7d": $x[.], "28d": $y[.]}}) | add'

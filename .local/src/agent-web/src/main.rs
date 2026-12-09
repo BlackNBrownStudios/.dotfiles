@@ -28,6 +28,7 @@ use departments::get_project as project_departments;
 mod epics;
 mod feed;
 mod fleet;
+mod flow_lanes;
 mod focus;
 mod heap;
 mod hosts;
@@ -361,7 +362,7 @@ fn router(state: Shared) -> Router {
         .route("/api/infra/pool", get(infra_pool))
         .route("/api/fleet", get(fleet_board))
         .route("/api/fleet/runner", get(fleet_runner))
-        .route("/api/flow", get(tasks::rail))
+        .merge(flow_lanes::routes())
         .route("/api/jobs", get(jobs_list))
         .route("/api/jobs/log", get(job_log))
         .route("/api/schedules", get(schedules_list))

@@ -11,8 +11,8 @@ use axum::http::StatusCode;
 use axum::Json;
 use hub_core::boards;
 use hub_core::log_bench::{self, BenchSession};
-use hub_core::table::{self, Keys};
-use serde_json::{json, Value};
+use hub_core::table::Keys;
+use serde_json::Value;
 use tokio::sync::broadcast;
 
 use crate::cache::EventCache;
@@ -45,18 +45,6 @@ impl Cache {
     }
 }
 
-/// The page of sessions the view keeps, one page at `layout::page_rows("bench")`.
-fn shown(ss: &[BenchSession], k: Keys) -> Value {
-    let (mut rows, mut t) = k.view::<BenchSession>().summary(ss);
-    table::page(
-        &mut rows,
-        &mut t,
-        k.page(),
-        hub_core::layout::page_rows("bench"),
-    );
-    json!({ "rows": rows, "table": t })
-}
-
 pub async fn get(
     State(s): State<Shared>,
     Query(q): Query<HashMap<String, String>>,
@@ -66,7 +54,9 @@ pub async fn get(
         return Err(bad(StatusCode::BAD_REQUEST, "date is YYYY-MM-DD"));
     }
     let ss = s.bench.sessions(day).await;
-    Ok(Json(shown(&ss, Keys::of(&q, "b"))))
+    Ok(Json(
+        Keys::of(&q, "b").page_json(&ss, hub_core::layout::page_rows("bench")),
+    ))
 }
 
 #[cfg(test)]
@@ -86,12 +76,16 @@ mod tests {
     fn a_bench_query_returns_only_the_matching_sessions_and_a_summary() {
         let ss = [session("one", "1/2", 0.0), session("two", "2/2", 3.0)];
         let q: HashMap<String, String> = [("bq".to_string(), "two".to_string())].into();
-        let v = shown(&ss, Keys::of(&q, "b"));
+        let v = Keys::of(&q, "b").page_json(&ss, hub_core::layout::page_rows("bench"));
         assert_eq!(v["rows"].as_array().map(Vec::len), Some(1));
         assert_eq!(v["rows"][0]["name"], "two");
         assert_eq!(v["table"]["total"], 2);
         assert_eq!(v["table"]["shown"], 1);
         let q: HashMap<String, String> = [("bs".to_string(), "red".to_string())].into();
-        assert_eq!(shown(&ss, Keys::of(&q, "b"))["rows"][0]["name"], "two");
+        assert_eq!(
+            Keys::of(&q, "b").page_json(&ss, hub_core::layout::page_rows("bench"))["rows"][0]
+                ["name"],
+            "two"
+        );
     }
 }

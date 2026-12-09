@@ -10,7 +10,7 @@
   "trackers": {
     "_comment": "a string, not a tracker",
     "default": { "system": "github" },
-    "dotfiles": { "github": "Kblack0610/.dotfiles", "names": ["waybar"], "testWorkflows": [".github/workflows/tests.yml"] },
+    "dotfiles": { "github": "Kblack0610-lab/.dotfiles", "names": ["waybar"], "testWorkflows": [".github/workflows/tests.yml"] },
     "bnb-platform": { "github": "Studio/platform", "forgejo": "kblack0610/platform", "names": ["monorepo"] },
     "shopapp": { "repo": "bnb-platform", "path": "apps/shopapp", "names": ["shop-app"] },
     "trader": { "github": "Kblack0610/freqtrade_trading_attempt", "names": ["freqtrade"] },

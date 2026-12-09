@@ -106,9 +106,9 @@
       "id": "notes-gate-why",
       "layer": "notes-cli",
       "who": "a session filing its own row while inbox-triage is off, or inbox-triage",
-      "trigger": "a #why/<slug> whose priority-reasons.tsv level is urgent or high (not requested, not quick-fault), or sot",
+      "trigger": "a #why/<slug> whose priority-reasons.tsv level is urgent or high (not requested, not quick-fault)",
       "skips": "gate",
-      "reason": "an evidenced fault or source-of-truth work (the human's scope, delightful-leaf P4)",
+      "reason": "critical work only: an evidenced fault at urgent or high (the human, 2026-12-08)",
       "owner": "human",
       "active": true
     },
