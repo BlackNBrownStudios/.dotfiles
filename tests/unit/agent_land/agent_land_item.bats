@@ -449,25 +449,54 @@ EOF
   assert_output --partial 'gh pr merge 42 -R o/p --squash'
 }
 
-@test "--repo outside a checkout is refused before any gh call or merge (ar-2371)" {
+@test "outside a checkout with no repo known, a landing is refused before any gh call or merge (ar-2371)" {
   touch "$NOTES_FIXTURE/no.checkout"
   printf 'MERGED\n' >"$NOTES_FIXTURE/state"
-  run "$LAND" 42 --repo o/r --item ship
+  run "$LAND" 42 --item ship
   assert_failure 2
   assert_output --partial 'is not a usable git checkout (fatal: not a git repository)'
-  assert_output --partial 'Run it from a checkout of o/r'
+  assert_output --partial 'Run it from a checkout of the PR repo'
   # only the guard's own probe ran: no gh call, no other git call
   run cat "$LOG"
   assert_output 'git rev-parse --show-toplevel'
-  # the repo comes from the item's own pr: when --repo is absent
-  : >"$LOG"
-  agent-queue set ship pr=o/p#42 >/dev/null
-  run "$LAND" 42 --item ship
-  assert_failure 2
-  assert_output --partial 'Run it from a checkout of o/p'
   # a dry run reads no checkout, so it still prints its steps
   run "$LAND" 42 --repo o/r --item ship --dry-run
   assert_success
+}
+
+@test "--repo outside a checkout clones the repo sparse, enters the PR's branch, lands, and removes the clone (ar-8499)" {
+  touch "$NOTES_FIXTURE/no.checkout"
+  export AGENT_LAND_CLONES="$BATS_TEST_TMPDIR/clones"
+  run "$LAND" 42 --repo o/r --item ship
+  assert_success
+  assert_output --partial "clone: no checkout of o/r here; working from $AGENT_LAND_CLONES/o--r-42 on pr-42"
+  assert_line 'landed #42'
+  run grep -E '^git (clone|checkout|-C .* sparse-checkout)' "$LOG"
+  assert_line --index 0 "git clone -q --filter=blob:none --sparse https://github.com/o/r.git $AGENT_LAND_CLONES/o--r-42"
+  assert_line --index 1 "git -C $AGENT_LAND_CLONES/o--r-42 sparse-checkout set .github .agent-land config docs scripts"
+  assert_line --index 2 'git checkout -q -B pr-42 --track origin/pr-42'
+  [ ! -e "$AGENT_LAND_CLONES/o--r-42" ]
+}
+
+@test "a clone that fails refuses the landing, saying why, and leaves no clone dir (ar-8499)" {
+  touch "$NOTES_FIXTURE/no.checkout" "$NOTES_FIXTURE/clone.fail"
+  export AGENT_LAND_CLONES="$BATS_TEST_TMPDIR/clones"
+  run "$LAND" 42 --repo o/r --item ship
+  assert_failure 2
+  assert_output --partial 'is not a usable git checkout'
+  assert_output --partial 'cloning o/r for it failed: fatal: repository not found'
+  [ ! -e "$AGENT_LAND_CLONES/o--r-42" ]
+  run grep -c '^gh pr \(edit\|checks\|merge\)' "$LOG"
+  assert_output 0
+}
+
+@test "every fetch reads the superproject only: fetch.recurseSubmodules is off in the env (ar-8499)" {
+  . "$REPO_ROOT/.local/src/agent-land/lib/core.sh"
+  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=a.b GIT_CONFIG_VALUE_0=c
+  fetch_no_recurse
+  assert_equal "$GIT_CONFIG_COUNT" 2
+  assert_equal "$GIT_CONFIG_KEY_1=$GIT_CONFIG_VALUE_1" 'fetch.recurseSubmodules=false'
+  assert_equal "$GIT_CONFIG_KEY_0=$GIT_CONFIG_VALUE_0" 'a.b=c'
 }
 
 @test "--repo takes <owner>/<repo> only" {

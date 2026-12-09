@@ -682,10 +682,22 @@ stale_pin() { git merge -q --no-edit main && git add sub && git commit -q -m 'st
   assert_output --partial "which does not contain origin/main's ${C2:0:8}"
 }
 
-@test "pin: a moved pin with no submodule checkout to compare it in is refused, naming the init" {
+@test "pin: an uninitialised submodule is initialised, then compared (ar-8499)" {
   sub_fixture
   stale_pin
   git submodule deinit -q -f sub
+  run pins_back
+  assert_failure 1
+  assert_output --partial "pin failed: sub pins ${C1:0:8}, an ancestor of origin/main's ${C2:0:8}"
+  [ -e sub/.git ]
+}
+
+@test "pin: a moved pin whose submodule cannot be initialised is refused, naming the init" {
+  sub_fixture
+  stale_pin
+  git submodule deinit -q -f sub
+  rm -rf .git/modules/sub
+  sed -i "s#url = .*#url = $SANDBOX/missing.git#" .gitmodules
   run pins_back
   assert_failure 1
   assert_output --partial "its checkout cannot compare them (git submodule update --init -- sub)"

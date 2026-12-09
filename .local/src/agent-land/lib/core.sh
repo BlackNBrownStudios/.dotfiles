@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# agent-land lib/core.sh: Shared plumbing: usage, die and fail with the land_failed record, aq_retry, land_item_json, and the network-error retry (net_error, net_retry); the forge calls are in lib/forge.sh.
+# agent-land lib/core.sh: Shared plumbing: usage, die and fail with the land_failed record, aq_retry, land_item_json, the clone it works from outside a checkout (land_clone, land_clone_reap), the superproject-only fetch (fetch_no_recurse), and the network-error retry (net_error, net_retry); the forge calls are in lib/forge.sh.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 usage() {
@@ -68,4 +68,52 @@ net_retry() {
   ((++net <= CHECKS_NET_TRIES)) || fail checks "lost the connection to the API $net times: $(lastline "$1")"
   echo "checks: lost the connection to the API ($net of $CHECKS_NET_TRIES retries), reading again"
   sleep "$CHECKS_POLL"
+}
+
+# fetch_no_recurse: every git fetch below reads the superproject only. A clone that registers a submodule it never
+# populated (a sparse or blobless one) made `git fetch` die with "Could not access submodule" (ar-7889, hp-victus,
+# unity-core-playground); the one place agent-land reads a submodule, pin_gate, fetches inside it itself. Appends to
+# GIT_CONFIG_COUNT, as github_over_https does, so it is set once for every fetch instead of a flag on each.
+fetch_no_recurse() {
+  local n=${GIT_CONFIG_COUNT:-0} # mechanism: git's env-config index, appended to
+  export "GIT_CONFIG_KEY_$n=fetch.recurseSubmodules" "GIT_CONFIG_VALUE_$n=false"
+  export GIT_CONFIG_COUNT=$((n + 1))
+}
+
+# land_clone REPO PR WHY: run outside a checkout, agent-land works from its own clone of REPO, which a worker with
+# none of the PR's repo has (ar-8499: ar-7889's lander on hp-victus built one by hand). GitHub only. Blobless and
+# sparse (the top-level files plus the dirs in AGENT_LAND_CONE, which the gates read), so unity-core-playground costs
+# its history and no large files; its submodules stay unpopulated and pin_gate reads the one a PR moves. One clone
+# for each PR under AGENT_LAND_CLONES (default ~/.cache/agent-land/clones), reused by a re-run and removed by
+# land_clone_reap once the PR lands. Then it enters the PR's own branch, so HEAD is the PR head (own_head). A merged
+# PR whose branch is gone stays on the default branch: its merge proof needs no head. WHY is the refusal for a
+# checkout that cannot be made.
+land_clone() {
+  local repo=$1 pr=$2 why=$3 out ref cone
+  # shellcheck source=../../../lib/origin-repo.sh
+  . "$LAND_BIN/../lib/origin-repo.sh"
+  LAND_CLONE=${AGENT_LAND_CLONES:-${XDG_CACHE_HOME:-$HOME/.cache}/agent-land/clones}/${repo//\//--}-$pr
+  cone=${AGENT_LAND_CONE:-.github .agent-land config docs scripts}
+  if [ ! -e "$LAND_CLONE/.git" ]; then
+    mkdir -p "${LAND_CLONE%/*}" || die "$why; and the clone dir ${LAND_CLONE%/*} cannot be made"
+    out=$(host_creds git clone -q --filter=blob:none --sparse "https://github.com/$repo.git" "$LAND_CLONE" 2>&1) || {
+      rm -rf "$LAND_CLONE"
+      die "$why; and cloning $repo for it failed: $(lastline "$out")"
+    }
+    # shellcheck disable=SC2086  # one dir a word
+    out=$(git -C "$LAND_CLONE" sparse-checkout set $cone 2>&1) || die "$why; and sparse-checkout in the clone failed: $(lastline "$out")"
+  fi
+  cd "$LAND_CLONE" || die "$why; and $LAND_CLONE cannot be entered"
+  ref=$(gh pr view "$pr" -R "$repo" --json headRefName,isCrossRepository -q 'select(.isCrossRepository | not) | .headRefName' 2>/dev/null) || ref=''
+  [ -n "$ref" ] || return 0
+  if host_creds git fetch -q origin "+refs/heads/$ref:refs/remotes/origin/$ref" 2>/dev/null; then
+    out=$(git checkout -q -B "$ref" --track "origin/$ref" 2>&1) || die "$why; and entering $ref in the clone failed: $(lastline "$out")"
+  fi
+  echo "clone: no checkout of $repo here; working from $LAND_CLONE on ${ref}"
+}
+
+# land_clone_reap: remove the clone land_clone made, once the PR is landed and recorded.
+land_clone_reap() {
+  [ -n "${LAND_CLONE:-}" ] || return 0
+  cd "$HOME" && rm -rf "$LAND_CLONE"
 }
