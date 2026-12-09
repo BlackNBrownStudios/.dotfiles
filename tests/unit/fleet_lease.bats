@@ -278,6 +278,21 @@ EOS
   assert_equal "$(jq -r .candidate <<<"$output")" false
 }
 
+@test "renew on a no-lease peer records the live holder, so holder there names it (ar-8503)" {
+  on a fleet-dispatch 2>/dev/null
+  : > "$SANDBOX/b/.sync/no-lease"
+  run -2 on b holder
+  systemctl_stub
+  run on b renew
+  assert_success
+  run on b holder
+  assert_success
+  assert_output a
+  # Still never a holder: its own record does not make it one.
+  run -1 on b held
+  assert_equal "$(holder "$ORIGIN")" a
+}
+
 @test "renew on a machine that is not a peer stops the holder's units it still runs" {
   rm "$SANDBOX/b/.sync/peer"
   systemctl_stub
