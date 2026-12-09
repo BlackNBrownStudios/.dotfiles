@@ -189,8 +189,8 @@ fn group(g: &Group, p: Palette, w: usize) -> Vec<Line<'static>> {
 }
 
 /// The Runners section as agent-web draws it (`settings_page::runners_of`): one row per runner, its
-/// switch, call budget and how many of its keys are off default; under the table each changed key
-/// that is neither, so no change is hidden, and the notes of any that carry one.
+/// switch, call budget, how many of its keys are off default and how many it has; under the table
+/// each changed key with its source, so no change is hidden, and the notes of any that carry one.
 fn runners(g: &Group, p: Palette, w: usize) -> Vec<Line<'static>> {
     let mut out = vec![heading(
         format!(
@@ -205,18 +205,15 @@ fn runners(g: &Group, p: Palette, w: usize) -> Vec<Line<'static>> {
         Table {
             header: vec!["RUNNER", "ON", "CALL BUDGET", "CHANGED", "KEYS"],
             rows: g.runners.iter().map(|r| runner_row(g, r, p)).collect(),
-            keep: vec![0, 1, 2, 3],
+            keep: vec![0, 1, 2, 3, 4],
             right: vec![2, 4],
             ..Default::default()
         }
         .fit(w, p.head()),
     );
-    let inline = |i: &&Item| {
-        g.runners
-            .iter()
-            .any(|r| r.on.as_ref() == Some(&i.key) || r.budget.as_ref() == Some(&i.key))
-    };
-    for i in g.items.iter().filter(|i| i.overridden && !inline(i)) {
+    // every changed key gets a line with its source, the switch and budget too, so a window that
+    // turned a runner off reads apart from a standing override
+    for i in g.items.iter().filter(|i| i.overridden) {
         out.push(clip_line(
             Line::raw(format!("{} = {} ({})", i.key, i.value_text, i.source_text)),
             w,
@@ -244,7 +241,7 @@ fn runner_row(g: &Group, r: &RunnerRow, p: Palette) -> Vec<crate::fit::Cell> {
     vec![
         cell(r.id.clone(), p.head()),
         of(&r.on).map_or_else(|| cell("-", p.dim()), |i| row(i, p).swap_remove(1)),
-        of(&r.budget).map_or_else(|| cell("-", p.dim()), |i| i.value_text.clone().into()),
+        of(&r.budget).map_or_else(|| cell("-", p.dim()), |i| row(i, p).swap_remove(1)),
         if changed > 0 {
             format!("{changed} changed").into()
         } else {
@@ -582,7 +579,7 @@ mod tests {
     }
 
     #[test]
-    fn runners_draws_one_line_per_runner_and_names_only_its_changed_tuning_keys() {
+    fn runners_draws_one_line_per_runner_and_names_each_changed_key() {
         let key = |k: &str, v: &str, changed: bool| item(k, v, changed, "", "ok");
         let mut g = group(
             "runners",
@@ -617,23 +614,30 @@ mod tests {
                 .unwrap_or_default()
                 .to_string()
         };
-        assert!(
-            row("ask-judge").contains("yes")
-                && row("ask-judge").contains("0.5")
-                && row("ask-judge").contains("default"),
+        let cells = |id: &str| {
+            row(id)
+                .split_whitespace()
+                .map(String::from)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            cells("ask-judge"),
+            ["ask-judge", "yes", "0.5", "default", "3"],
+            "{s}"
+        );
+        assert_eq!(
+            cells("shepherd"),
+            ["shepherd", "no", "-", "2", "changed", "2"],
             "{s}"
         );
         assert!(
-            row("shepherd").contains("no") && row("shepherd").contains("2 changed"),
-            "{s}"
+            s.contains("runner.shepherd.FLEET_SHEPHERD_STUCK_MIN = 45 (override)")
+                && s.contains("runner.shepherd.ENABLED = no (override)"),
+            "every changed key names its source: {s}"
         );
+        // the control: an unchanged key, tuning or switch, gets no line of its own
         assert!(
-            s.contains("runner.shepherd.FLEET_SHEPHERD_STUCK_MIN = 45 (override)"),
-            "{s}"
-        );
-        // the control: an unchanged tuning key and the inline switch get no line of their own
-        assert!(
-            !s.contains("runner.ask-judge.PRECEDENTS") && !s.contains("runner.shepherd.ENABLED ="),
+            !s.contains("runner.ask-judge.PRECEDENTS") && !s.contains("runner.ask-judge.ENABLED ="),
             "{s}"
         );
     }
