@@ -107,7 +107,7 @@ bats_require_minimum_version 1.5.0
   # with every chain KPI bounded and none past, it names each one the count could not read (this
   # fixture has no source for several), and only those
   cp "$KPI_THRESHOLDS" "$SANDBOX/thresholds"
-  sed -n 's/^KPI_CHAIN="\(.*\)"$/\1/p' "$SUBJECT" | tr ' ' '\n' > "$SANDBOX/chain.keys"
+  sed -n 's/^KPI_CHAIN="\(.*\)"$/\1/p' "$SUBJECT_SRC" | tr ' ' '\n' > "$SANDBOX/chain.keys"
   sed 's/$/_max=1000000/' "$SANDBOX/chain.keys" > "$KPI_THRESHOLDS"
   printf '%s\n' ledger_coverage_min=0 epic_linked_share_min=0 >> "$KPI_THRESHOLDS"
   run "$SUBJECT" chain --check
@@ -350,7 +350,7 @@ LIB
   assert_success
   assert_line 'prio_default 4'
   # the gauge names the filer, so the front page can say whose default it is
-  source "$SUBJECT"
+  source "$SUBJECT_SRC"
   run bench_prom "$T0" '{"steps": []}'
   assert_line 'agent_bench_kpi_subject{kpi="prio_default",subject="agent-queue"} 1'
   # a row with no event is no filer, so a board that only has those names no subject
