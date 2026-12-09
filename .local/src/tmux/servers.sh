@@ -38,6 +38,7 @@
 #        · popup <cmd> [arg...]
 #        · root <name> · page <name> · goto <name> <session> · open <name> <file> [line]
 #        - goto <host>@<server>/<session>[:<window>]  (a fleet worker's session, over ssh)
+#        - ssh <host>  (interactive login shell on a fleet host via fleet_host_run)
 #        · land <name> <last|root|page|session[:window]> · back · mark
 #        - recent [--list | <session>]  (reopen a session closed in the last 7 days, where it was)
 #        - hop-take <token>  (reads what a world key pressed in a hopped worker session asked for)
@@ -888,6 +889,41 @@ _fleet_load() {
     "$file" 2>/dev/null)
 }
 
+# _host_rows -> _ROWS: one row per peer in fleet-hosts.sh, so Prefix+P can open an ssh
+# session in $HOME without a project dir. Nothing here dials a host.
+_host_rows() {
+  local h
+  _ROWS=""
+  _fleet_lib 2>/dev/null || return 0
+  fleet_hosts >/dev/null 2>/dev/null || return 0
+  while IFS= read -r h; do
+    [ -n "$h" ] || continue
+    _row "ssh:$h" '' '' "$h  (fleet ssh)"
+    _ROWS+="$_ROW"$'\n'
+  done < <(fleet_peers 2>/dev/null)
+}
+
+# _open_ssh <host> -- ensure a session named <host> in $HOME whose first window runs
+# fleet_host_run's ssh, then switch/attach to it.
+_open_ssh() {
+  local host="$1" srv="${TMX_SSH_SERVER:-hub}" loc
+  if loc="$(_current_loc)"; then
+    srv="${loc%%$'\t'*}"
+  fi
+  if ! tmux -L "$srv" has-session -t "=$host" 2>/dev/null; then
+    tmux -L "$srv" new-session -d -s "$host" -c "$HOME"
+    tmux -L "$srv" send-keys -t "$host:" "$(printf '%q' "$SELF") ssh $(printf '%q' "$host")" Enter
+  fi
+  _enter "$srv" "$host"
+}
+
+# ssh <host> -- interactive login shell on a fleet host over fleet_host_run.
+cmd_ssh() {
+  local host="${1:?ssh needs a host name}"
+  _fleet_lib || die "cannot read fleet-hosts.sh"
+  FLEET_SSH_TTY=1 fleet_host_run "$host" sh -c 'exec "${SHELL:-sh}" -l'
+}
+
 # _remote_rows -> _ROWS: a world per fleet worker server (<host>@<server>) and a row per agent
 # on it, from the fleet state, the same rows fleet-sessions read over ssh. Nothing here dials a
 # worker: Enter on a row is the hop (cmd_goto), and the state document is what says it is live.
@@ -1094,6 +1130,7 @@ _all_rows() {
   fi
   printf '%s' "$body"
   if [ "$fleet_ok" = 1 ]; then _remote_rows; printf '%s' "$_ROWS"; fi
+  _host_rows; printf '%s' "$_ROWS"
 }
 
 # pick -- Prefix+P, and a bare `tmx`. The one place to find a world, session or window.
@@ -1135,7 +1172,9 @@ cmd_pick() {
   sess="${choice%%$'\t'*}"; choice="${choice#*$'\t'}"
   win="${choice%%$'\t'*}"
   [ -n "$srv" ] || return 0
-  if [ -z "$sess" ] && [[ "$srv" == *@* ]]; then
+  if [[ "$srv" == ssh:* ]]; then
+    _open_ssh "${srv#ssh:}"
+  elif [ -z "$sess" ] && [[ "$srv" == *@* ]]; then
     _enter "$srv" last             # a fleet worker's world: its most recent session, over ssh
   elif [ -z "$sess" ]; then
     cmd_hop "$srv"                 # a world row: resume where you were on it, starting it if down
@@ -1159,8 +1198,8 @@ _tree_rows() {
     # A world row: a server, no session, display not indented. Ends any stranded block.
     $1 != "" && $2 == "" && $4 !~ /^ / {
       grp = $1
-      if ($4 ~ / not running$/) print $1, "", "", "  " $4, ""
-      else                      print $1, "", "", mark($1) $4, $1
+      if ($4 ~ / not running$/ || $1 ~ /^ssh:/) print $1, "", "", "  " $4, ""
+      else                                     print $1, "", "", mark($1) $4, $1
       next
     }
     $1 == "" && $4 ~ /^STRANDED/ { grp = "STRANDED"; tail[++nt] = "\t\t\t" mark(grp) $4 "\tSTRANDED"; next }
@@ -1211,7 +1250,7 @@ main() {
   # verbs ask for a popup there: the worker's popup closes with the detach.
   case "$verb" in
     # goto stays on the worker: its one key caller is muxpoon, whose sessions are that machine's.
-    ls|list|client|popup|land|mark|ensure|rows|tree-rows|tree-enter|tree-fold|reload|hop-take|goto|-h|--help) ;;
+    ls|list|client|popup|land|mark|ensure|rows|tree-rows|tree-enter|tree-fold|reload|hop-take|goto|ssh|-h|--help) ;;
     pick|sessionize) _hop_redirect popup tmx "$verb" && return 0 ;;
     *)    _hop_redirect "$@" && return 0 ;;
   esac
@@ -1224,6 +1263,7 @@ main() {
     root)         shift; cmd_root "${1:-}" ;;
     page)         shift; cmd_page "${1:-}" ;;
     goto)         shift; cmd_goto "${1:-}" "${2:-}" ;;
+    ssh)          shift; cmd_ssh "${1:-}" ;;
     open)         shift; cmd_open "${1:-}" "${2:-}" "${3:-}" ;;
     land)         shift; cmd_land "${1:-}" "${2:-last}" ;;
     back)         cmd_back ;;

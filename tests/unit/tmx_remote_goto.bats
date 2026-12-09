@@ -392,3 +392,32 @@ hop_ssh() {
   TMX_BACK=hub/daily:0 run cmd_land razer@lab fix-thing:2 </dev/null
   assert_not_called "run-shell"
 }
+
+@test "pick on a fleet ssh row opens a session named after the host in \$HOME running tmx ssh" {
+  in_tmux
+  _all_rows() { printf '%s\n' $'ssh:razer\t\t\trazer  (fleet ssh)'; }
+  tmux() {
+    if [ "$1" = -L ] && [ "$3" = has-session ] && [ "$5" = =razer ] && [ ! -e "$SANDBOX/razer-up" ]; then
+      touch "$SANDBOX/razer-up"
+      return 1
+    fi
+    command tmux "$@"
+  }
+  printf '#!/bin/sh\ncat >/dev/null\nprintf "ssh:razer\\t\\t\\t  razer  (fleet ssh)\\t\\n"\n' > "$SANDBOX/bin/fzf"
+  chmod +x "$SANDBOX/bin/fzf"
+  run cmd_pick
+  assert_success
+  assert_called "-L hub new-session -d -s razer -c $HOME"
+  assert_called "-L hub send-keys -t razer:"
+  assert_called "ssh razer"
+  assert_called "-L hub switch-client -t =razer"
+}
+
+@test "cmd_ssh runs fleet_host_run with a tty and a login shell" {
+  run cmd_ssh razer </dev/null
+  assert_success
+  assert_called "ssh -t -o BatchMode=yes"
+  assert_called "-p 22 192.0.2.40"
+  assert_not_called "ssh -n"
+  assert_not_called "ssh -T"
+}
