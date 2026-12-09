@@ -180,7 +180,7 @@ propose() {
 
 @test "session line: with no twin it files on the agent board without #requested, while a human line beside it still gets it" {
   sheet '- [ ] fix(ui): the pause menu flickers on resume #agent #from/ab12cd34\n- the gun sound is off\n' '- [ ] fix(audio): the volume slider is stuck <!-- id:sc-5 -->\n'
-  answer '{"n": 1, "action": "file", "rows": ["fix(ui): the pause menu flickers on resume #low #size/s"], "lane": "agent"}' \
+  answer '{"n": 1, "action": "file", "rows": ["fix(ui): the pause menu flickers on resume #high #why/runtime-fault #size/s"], "lane": "agent"}' \
     '{"n": 2, "action": "file", "rows": ["fix(audio): the gun sound plays late #high #size/s"], "lane": "agent"}'
   run "$TRIAGE"
   assert_success
@@ -281,7 +281,7 @@ propose() {
 
 @test "session line: the same line with a file verdict still files a row, and no improvements.md appears (negative control)" {
   sheet '- [ ] chore(ui): a nicer empty state for the lobby #agent #from/ab12cd34\n' ''
-  answer '{"n": 1, "action": "file", "rows": ["chore(ui): a nicer empty state for the lobby #low #size/s"], "lane": "agent"}'
+  answer '{"n": 1, "action": "file", "rows": ["chore(ui): a nicer empty state for the lobby #high #why/runtime-fault #size/s"], "lane": "agent"}'
   run "$TRIAGE"
   assert_success
   assert_output --partial 'filed 1'

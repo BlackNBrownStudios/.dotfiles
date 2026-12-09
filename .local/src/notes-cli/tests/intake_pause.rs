@@ -373,15 +373,22 @@ fn on_a_paused_board_a_fault_happening_now_files_and_a_high_reason_still_waits()
         "fix(a1): the board is down #urgent #why/outage #size/s",
     ));
     assert!(h.board().contains("the board is down"), "{}", h.board());
-    // NEGATIVE CONTROLS: a runtime fault at high, and a session's plain improvement, still wait.
-    for held in [
-        "fix(a2): a reaped item restarts #high #why/runtime-fault #size/s",
-        "chore(a3): tidy the chip colours #low #size/s",
+    // NEGATIVE CONTROLS: a runtime fault at high still waits; a session's plain improvement is
+    // refused by the evidence gate, which every board runs before the pause (gate.rs).
+    for (held, why) in [
+        (
+            "fix(a2): a reaped item restarts #high #why/runtime-fault #size/s",
+            "paused for intake",
+        ),
+        (
+            "chore(a3): tidy the chip colours #low #size/s",
+            "only as an evidenced fault",
+        ),
     ] {
         let o = h.add(&SESSION, &[], held);
         let err = String::from_utf8_lossy(&o.stderr);
         assert_eq!(o.status.code(), Some(6), "{held}: {err}");
-        assert!(err.contains("paused for intake"), "{err}");
+        assert!(err.contains(why), "{err}");
     }
     let board = h.board();
     assert!(
