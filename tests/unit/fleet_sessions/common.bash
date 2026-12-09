@@ -62,6 +62,10 @@ SS
   chmod +x "$SANDBOX/bin/fleet-lease"
   : > "$SANDBOX/lease-held"
   export FLEET_LEASE="$SANDBOX/bin/fleet-lease"
+  # This machine is state, as in sandbox_fleet, never the host it runs on: sourced unpinned, fleet-hosts.sh
+  # sets FLEET_HOST to the hostname, so on razer-laptop the fake worker read as this machine (ar-8490).
+  # A test that plays the worker exports FLEET_HOST=razer-laptop itself.
+  export FLEET_HOST=state
   # shellcheck source=/dev/null
   source "$REPO_ROOT/.local/bin/fleet-sessions"
 }
@@ -126,10 +130,8 @@ landed_fixture() {
 
 # worker_ssh: razer-laptop as the one fleet worker, and an ssh that runs the command it was sent here, as
 # a worker would, with the agent-panel the fixture wrote as the worker's (remote-bin, first on PATH).
-# This machine is state, as in sandbox_fleet, unless the test names it: unpinned, FLEET_HOST is the
-# hostname, so on razer-laptop itself the worker read as this machine (ar-8490).
 worker_ssh() {
-  export FLEET_HOST="${FLEET_HOST:-state}" FLEET_INVENTORY="$SANDBOX/inventory.yml"
+  export FLEET_INVENTORY="$SANDBOX/inventory.yml"
   printf 'all:\n  children:\n    fleet_workers:\n      hosts:\n        razer-laptop:\n          ansible_host: 192.0.2.26\n' > "$FLEET_INVENTORY"
   mkdir -p "$SANDBOX/remote-bin"
   cp "$SANDBOX/bin/agent-panel" "$SANDBOX/remote-bin/agent-panel"
