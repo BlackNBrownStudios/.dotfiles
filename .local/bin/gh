@@ -8,9 +8,14 @@
 # --json, workflow list|view, release list|view|download, and `gh api` GETs under repos/<owner>/,
 # when the repo's owner is known (-R, GH_REPO, the api path, or a lone github.com origin). Not
 # routed: writes, @me, --watch, graphql, a caller that set GH_TOKEN, or no App configured.
-# A read the App's token is refused for reruns on the user's.
+# A read the App's token is refused for (a permission gap: 401, 403, not accessible) reruns on the user's.
+# A read the App's budget refuses never does by default: the human's 5000/h is not the App's overflow (it
+# drained that bucket on 2026-12-08 PST). The App's reset goes in GH_CALLS_DIR/app-spent-<owner>-<core|graphql>,
+# and until then a read for that owner and bucket skips the App; only the human at a terminal (stdin and
+# stdout, as defer_read) and a GH_RESERVE_CALLERS caller run it on the user's token, any other exits 75
+# (bucket deferred:app) and says when the App's budget returns.
 # Log: GH_CALLS_DIR/<day>.tsv, epoch, bucket (user | app:<owner> | user:app-error |
-# user:app-denied | env), rc, caller script, $AGENT_QUEUE_ITEM, the command with values
+# user:app-denied | deferred:app | user:deferred | env), rc, caller script, $AGENT_QUEUE_ITEM, the command with values
 # redacted, and last the GH_RESERVE_CALLERS ancestor that let the read through under the reserve
 # ('-' when no reserve check ran or none granted, so a deferred row and an above-reserve row both read
 # '-': tell them apart by bucket; rows before ar-3009 have 6 columns).
@@ -77,6 +82,7 @@ if [ -z "$real" ]; then
   done
 fi
 [ -n "$real" ] || { echo "gh: no gh on PATH besides this wrapper ($self)" >&2; exit 127; }
+calls_dir="${GH_CALLS_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/gh-calls}"
 
 # owner_of <[host/]owner/repo or URL> -> the owner, when the host is github.com.
 owner_of() {
@@ -210,11 +216,11 @@ redact() {
 }
 
 log_call() {
-  local dir="${GH_CALLS_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/gh-calls}" f what
+  local dir="$calls_dir" f what
   umask 077
   f="$dir/$(date +%F).tsv"
   if [ ! -f "$f" ]; then
-    mkdir -p "$dir" && find "$dir" -name '*.tsv' -mtime +7 -delete
+    mkdir -p "$dir" && find "$dir" \( -name '*.tsv' -mtime +7 -o -name 'app-spent-*' -mtime +1 \) -delete
   fi
   what=$(redact "$@")
   what=${what//[$'\t\n']/ } # a tab in an argument would add a field to the row
@@ -250,7 +256,7 @@ is_read() {
 # (rate_limit costs nothing), the rest use the old one. A failed renewal stores "- -" so a dead
 # network is retried once per stale window, not once per call.
 budget_left() {
-  local dir="${GH_CALLS_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/gh-calls}" f rem="-" reset="-" at=0 now line
+  local dir="$calls_dir" f rem="-" reset="-" at=0 now line
   f="$dir/budget"
   now="${EPOCHSECONDS:-$(date +%s)}"
   [ ! -f "$f" ] || read -r rem reset at <"$f" 2>/dev/null || true
@@ -356,7 +362,7 @@ exec_retry() {
     r=$?
     [ "$r" -ne 0 ] || break
     if grep -qE "$GH_RATE_ERR" "$rtmp/err"; then
-      [ -z "$t" ] || break # the App's own budget: the caller reruns it on the user's at once
+      [ -z "$t" ] || break # the App's own budget: app_overflow decides at once who may rerun it
       [ "$rn" -lt "$GH_RATE_TRIES" ] || { why="still rate limited after $rn runs"; break; }
       rate_wait "$rtmp/err" || { why="rate limited, not waited: $rate_why"; break; }
       sleep "$rate_s"
@@ -379,17 +385,66 @@ exec_retry() {
   return "$r"
 }
 
+# app_bucket <gh args> -> the App bucket a routed read spends: pr and issue reads go through GraphQL.
+app_bucket() {
+  case "${1:-} ${2:-}" in 'pr list' | 'pr view' | 'pr checks' | 'issue list' | 'issue view') echo graphql ;; *) echo core ;; esac
+}
+
+# app_spent <owner> <bucket>: that bucket of the App's budget for the owner is out, its reset still ahead
+# (left in spent_reset).
+spent_reset=""
+app_spent() {
+  local reset="" now="${EPOCHSECONDS:-$(date +%s)}"
+  { read -r reset <"$calls_dir/app-spent-$1-$2"; } 2>/dev/null || true
+  [[ "$reset" =~ ^[0-9]+$ ]] && [ "$reset" -gt "$now" ] && spent_reset="$reset"
+}
+
+# mark_app_spent <owner> <bucket> <token>: after a rate-limit refusal, the free rate_limit probe of that
+# bucket on the App's token; at 0 it writes its reset to app-spent-<owner>-<bucket>, so no read tries the
+# App on that bucket again before it. A secondary limit leaves budget, so it writes nothing.
+mark_app_spent() {
+  local line rem="" reset="" f="$calls_dir/app-spent-$1-$2"
+  line=$(GH_TOKEN="$3" timeout 5 "$real" api rate_limit --jq ".resources.$2"' | "\(.remaining) \(.reset)"' 2>/dev/null) || return 0
+  read -r rem reset <<<"$line"
+  [ "$rem" = 0 ] && [[ "$reset" =~ ^[0-9]+$ ]] || return 0
+  spent_reset="$reset"
+  umask 077
+  mkdir -p "$calls_dir" 2>/dev/null && printf '%s\n' "$reset" >"$f.$$" && mv "$f.$$" "$f"
+}
+
+# app_overflow <owner> <gh args>: the App's budget refused this read. The human at a terminal (stdin and
+# stdout, as in defer_read: a dashboard in a pane polls through a pipe) and a GH_RESERVE_CALLERS caller go
+# on to the user's token (returns 0, bucket user:app-denied); any other read exits 75 here, as defer_read's
+# do, and says when the App's budget returns.
+app_overflow() {
+  local o="$1" when="is rate limited"
+  shift
+  if { [ -t 0 ] && [ "$stdout_tty" = 1 ]; } || reserve_caller; then
+    tok="" bucket=user:app-denied
+    return 0
+  fi
+  [ -z "$spent_reset" ] || when="is spent until $(date -d "@$spent_reset" +%H:%M)"
+  echo "gh: the GitHub App's budget for $o $when; $(caller) waits, since only GH_RESERVE_CALLERS and a terminal without a pipe use your token" >&2
+  rc=75 bucket=deferred:app
+  { log_call "$@"; } 2>/dev/null || true
+  exit 75
+}
+
 bucket=user
 tok=""
 if [ -n "${GH_TOKEN:-}${GITHUB_TOKEN:-}" ]; then
   bucket="env"
 elif owner=$(route_owner "$@"); then
-  tok=$(gh-app token "$owner" 2>/dev/null)
-  case $? in
-    0) bucket="app:$owner" ;;
-    2) tok="" ;;
-    *) tok="" bucket=user:app-error ;;
-  esac
+  if app_spent "$owner" "$(app_bucket "$@")"; then
+    app_overflow "$owner" "$@"
+  else
+    tok=$(gh-app token "$owner" 2>/dev/null)
+    case $? in
+      0) bucket="app:$owner" ;;
+      2) tok="" ;;
+      *) tok="" bucket=user:app-error ;;
+    esac
+  fi
 fi
 
 if [ -z "$tok" ] && [ "$bucket" != env ] && defer_read "$@"; then
@@ -415,8 +470,9 @@ if [ "${1:-} ${2:-}" = "run view" ]; then
   done
 fi
 if [ -n "$tok" ]; then
-  # A refused App token (uninstalled, revoked, a missing permission, its own limit spent) must
-  # not fail the read: rerun it on the user. stderr is held so only the answer that counts shows,
+  # A refused App token (uninstalled, revoked, a missing permission) must not fail the read: rerun it
+  # on the user. Its own budget spent is app_overflow's to decide, checked first, as GitHub sends that
+  # as a 403 too. stderr is held so only the answer that counts shows,
   # and so is the stdout of `gh api`, which prints the refusal's JSON body there; a routed `gh api`
   # read therefore arrives whole once gh exits, never streamed. Other commands print errors on
   # stderr only, so their stdout streams as before, except a retryable read, which exec_retry buffers.
@@ -428,7 +484,13 @@ if [ -n "$tok" ]; then
     exec_retry "$tok" "$@" 2>"$err"
   fi
   rc=$?
-  if [ "$rc" -ne 0 ] && grep -qE "HTTP 40[13]|Bad credentials|not accessible by integration|$GH_RATE_ERR" "$err"; then
+  if [ "$rc" -ne 0 ] && grep -qE "$GH_RATE_ERR" "$err"; then
+    if grep -q 'GraphQL:' "$err"; then abkt=graphql; else abkt=$(app_bucket "$@"); fi
+    mark_app_spent "$owner" "$abkt" "$tok"
+    app_overflow "$owner" "$@"
+    exec_retry "" "$@"
+    rc=$?
+  elif [ "$rc" -ne 0 ] && grep -qE "HTTP 40[13]|Bad credentials|not accessible by integration" "$err"; then
     bucket="user:app-denied"
     exec_retry "" "$@"
     rc=$?
