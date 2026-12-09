@@ -469,10 +469,8 @@ fn reopen_one(env: &Env, ask: &Ask, sid: &str) -> Result<Option<String>, ()> {
         }
         Item::Active(item) => item.unwrap_or_default(),
     };
-    let mut prompt = format!(
-        "Answer to ask {id}: {}",
-        answer_said(ask, ask.get("answer"), ask.get("answered_by"))
-    );
+    let said = answer_said(ask, ask.get("answer"), ask.get("answered_by"));
+    let mut prompt = format!("Answer to ask {id}: {said}");
     if !item.is_empty() {
         prompt.push_str(&format!(". Queue item {item} holds the work this answer decides: land what it needs under it, or close it with agent-queue move {item} done --status ok when it needs no change"));
     }
