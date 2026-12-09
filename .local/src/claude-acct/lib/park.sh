@@ -580,10 +580,17 @@ park_flow() {
     unpark_ledger move "$PARKED/$key" "$to" "$name" "$note"
 }
 
-# item_state <slug> -> the queue state of that item; nothing for no slug or one agent-queue cannot read
-item_state() {
-    [[ -n "$1" ]] || return 0
-    agent-queue show "$1" --json 2>/dev/null | jq -r '.state // empty' 2>/dev/null
+# session_gone <verb> <what> <ledger> <server> <cwd> <item> <sid> <resume cmd> -- its tmux session is
+# gone. One that ended while parked whose item has left running (reap settled it, a later start took
+# it, or its PR or ask owns it) has nothing left that resumes it: kept, its ledger failed every
+# dispatch pass's unpark (ar-8403), so it is dropped, its page and audit line carrying the resume
+# command. An item still running, none, or one agent-queue cannot read keeps the ledger and refuses.
+session_gone() {
+    local state=""
+    [[ -z "$6" ]] || state=$(agent-queue show "$6" --json 2>/dev/null | jq -r '.state // empty' 2>/dev/null)
+    [[ -z "$state" || "$state" == running ]] ||
+        { drop_ledger "$1" "$2" "$3" "$8" "its tmux session is gone from server $4 and its item $6 is $state, so nothing resumes session $7" "tmux session gone, item $6 $state; session $7, $8"; return; }
+    refuse "its tmux session is gone from server $4; resume it by hand in $5 with $8"
 }
 
 # drop_ledger <verb> <what> <ledger> <resume cmd> <why> <record note> -- delete a ledger nothing can
@@ -601,7 +608,7 @@ drop_ledger() {
 # A failure keeps the ledger, so `claude-acct unpark` can try again.
 unpark_ledger() {
     local verb="$1" file="$2" what session server pane direct pid sid cwd from status why base item to name note b cmd got scope
-    local created parked pr state
+    local created parked pr
     what="${file##*/}"
     [[ -f "$file" ]] || { refuse "not parked: no $file"; return; }
     session=$(ledger_session "$file")
@@ -628,15 +635,8 @@ unpark_ledger() {
     else
         to="" name=$(name_of "") note="no usage data"
     fi
-    if ! tmux -L "$server" has-session -t "=$session" 2>/dev/null; then
-        # A session that ended while parked whose item has left running (reap settled it, or a later
-        # start took it) has no owner left to resume it: kept, its ledger failed every dispatch pass's
-        # unpark (ar-8403). An item still running, none, or one unread keeps the ledger.
-        state=$(item_state "$item")
-        [[ -z "$state" || "$state" == running ]] ||
-            { drop_ledger "$verb" "$what" "$file" "$base" "its tmux session is gone from server $server and its item $item is $state, so nothing resumes session $sid" "tmux session gone, item $item $state; session $sid, $base"; return; }
-        refuse "its tmux session is gone from server $server; resume it by hand in $cwd with $base"; return
-    fi
+    tmux -L "$server" has-session -t "=$session" 2>/dev/null ||
+        { session_gone "$verb" "$what" "$file" "$server" "$cwd" "$item" "$sid" "$base"; return; }
     # A park keeps its pane, so a pane that is gone, or whose session was made after the park, is a
     # server restart: pane ids restart with it, and resuming into that id would reach a live window
     # (ar-2679; fleet-sessions park_pane_gone is the same test).
