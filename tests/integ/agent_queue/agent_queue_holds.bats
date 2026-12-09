@@ -1102,9 +1102,10 @@ nrun() {
   run grep -c "fleet-dispatch start" "$NOTES_FIXTURE/calls.log"
   assert_output 0
   # NEGATIVE CONTROL: the same phase after base alone builds on base's PR, so it starts at once (stack, ar-4537): the
-  # start path this test reaches. That is the start phase-79-of-the-plan saw on 2026-12-08, not an add that ignored its after.
+  # start path this test reaches.
   run "$AQ" add --project level --priority high --after base --slug stacked "Phase 3 of the plan $SANDBOX/p.md: c"
   assert_success
+  assert_equal "$("$AQ" show stacked --json | jq -r '"\(.hold // "")|\(.stacked_on // "")"')" "|base=Org/game#7"
   run grep -c "fleet-dispatch start --item stacked" "$NOTES_FIXTURE/calls.log"
   assert_output 1
 }
