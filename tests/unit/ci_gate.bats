@@ -1073,16 +1073,20 @@ weights_run() {
 }
 
 @test "weights-run.sh names the run of the newest live shard-weights artifact, nothing when none exists, and fails when the API cannot be read" {
-  run weights_run '{"artifacts":[{"created_at":"2026-12-01T01:00:00Z","expired":false,"workflow_run":{"id":11}},{"created_at":"2026-12-03T01:00:00Z","expired":false,"workflow_run":{"id":33}},{"created_at":"2026-12-05T01:00:00Z","expired":true,"workflow_run":{"id":55}},{"created_at":"2026-12-02T01:00:00Z","expired":false,"workflow_run":{"id":22}}]}'
+  run weights_run '{"artifacts":[{"created_at":"2026-12-01T01:00:00Z","expired":false,"workflow_run":{"id":11,"head_branch":"main","head_repository_id":7,"repository_id":7}},{"created_at":"2026-12-03T01:00:00Z","expired":false,"workflow_run":{"id":33,"head_branch":"main","head_repository_id":7,"repository_id":7}},{"created_at":"2026-12-05T01:00:00Z","expired":true,"workflow_run":{"id":55,"head_branch":"main","head_repository_id":7,"repository_id":7}},{"created_at":"2026-12-02T01:00:00Z","expired":false,"workflow_run":{"id":22,"head_branch":"main","head_repository_id":7,"repository_id":7}}]}'
   assert_success
   assert_output 33
   run grep -c 'name=shard-weights' "$BATS_TEST_TMPDIR/wr/calls.log"
   assert_output 1
+  # A newer artifact from a branch run or a fork run is never read: only a main run of this repo.
+  run weights_run '{"artifacts":[{"created_at":"2026-12-01T01:00:00Z","expired":false,"workflow_run":{"id":11,"head_branch":"main","head_repository_id":7,"repository_id":7}},{"created_at":"2026-12-09T01:00:00Z","expired":false,"workflow_run":{"id":99,"head_branch":"feature","head_repository_id":7,"repository_id":7}},{"created_at":"2026-12-09T02:00:00Z","expired":false,"workflow_run":{"id":98,"head_branch":"main","head_repository_id":8,"repository_id":7}}]}'
+  assert_success
+  assert_output 11
   # Nothing saved yet, or every artifact expired: no output and success, the weights job warns.
   run weights_run '{"artifacts":[]}'
   assert_success
   assert_output ''
-  run weights_run '{"artifacts":[{"created_at":"2026-12-05T01:00:00Z","expired":true,"workflow_run":{"id":55}}]}'
+  run weights_run '{"artifacts":[{"created_at":"2026-12-05T01:00:00Z","expired":true,"workflow_run":{"id":55,"head_branch":"main","head_repository_id":7,"repository_id":7}}]}'
   assert_success
   assert_output ''
   # A failed call or an answer that is not the list is a failure, never "no table".
