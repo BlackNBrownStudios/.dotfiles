@@ -149,12 +149,18 @@ in_repo_dir() {
 
 # pr_fj <item json> <pr ref> -> host/owner/repo when <pr ref> is a Forgejo PR, read as reap reads it (so_ref_forgejo
 # on the ref's checkout, or the project map's forgejo slug with none), else nothing. A brief that names gh for it
-# reads the GitHub mirror, whose same number is another PR (ar-6518).
+# reads the GitHub mirror, whose same number is another PR (ar-6518). A forge it cannot read (so_ref_forgejo past
+# rc 1: an unbuilt fleet-forge, a Forgejo-canonical clone with no listed remote) is that rc, never gh: the brief
+# says so (pr_fj_unread).
 pr_fj() {
-  local fj
+  local fj rc=0
   [[ "$2" == */*#* ]] || return 0
-  fj=$(so_ref_forgejo "$2" "$(so_pr_dir "$2" "$(jq -r '.project // ""' <<<"$1")")" 2>/dev/null) && printf '%s\n' "$fj" || true
+  fj=$(so_ref_forgejo "$2" "$(so_pr_dir "$2" "$(jq -r '.project // ""' <<<"$1")")" 2>/dev/null) || rc=$?
+  case $rc in 0) printf '%s\n' "$fj" ;; 1) ;; *) return "$rc" ;; esac
 }
+
+# pr_fj_unread <rc> -> the brief's checkout words for a PR whose forge pr_fj could not read.
+pr_fj_unread() { printf '%s' "which forge it is on could not be read here (pr_fj rc $1), so find that first (git remote -v of its checkout) and use gh only for a GitHub one: gh reads the GitHub mirror, whose same number is another PR"; }
 
 # The brief wording for a Forgejo PR, <fj> host/owner/repo and <N> its number; the token always reaches curl on
 # its stdin, never its argv, where ps shows it.

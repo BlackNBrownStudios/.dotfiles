@@ -328,4 +328,10 @@ checkout_fixture() {
   assert_line 'ref rc=3'; assert_line 'env rc=127 keys=none'
   assert_output --partial 'fleet-forge is not built at'
   run -127 bash -c '. "$1/origin-repo.sh"; forge_ready' _ "$lib"
+  # host_creds stops on it: git never runs without the Forgejo helper (NEGATIVE CONTROL: built, it runs)
+  local creds='. "$1/origin-repo.sh"; gh_has_token() { return 1; }; FORGEJO_TOKEN_FILE=$2 host_creds echo ran'
+  SO_FORGEJO_HOSTS=git.example.test run bash -c "$creds" _ "$REPO_ROOT/.local/lib" "$BATS_TEST_TMPDIR/token"
+  assert_success; assert_output 'ran'
+  SO_FORGEJO_HOSTS=git.example.test run -127 bash -c "$creds" _ "$lib" "$BATS_TEST_TMPDIR/token"
+  refute_line 'ran'
 }

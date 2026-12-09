@@ -748,13 +748,14 @@ lost_line() {
 # that PR, or after a partial landing makes the rest, never a second PR for the same work.
 pr_line() {
   # `// ""` again: "" splits to [], whose [0] is null, which -r prints as "null" (ar-1583's brief)
-  local pr co fj; pr=$(jq -r '.pr // "" | split(" ")[0] // ""' <<<"$1")
+  local pr co fj frc; pr=$(jq -r '.pr // "" | split(" ")[0] // ""' <<<"$1")
   [ -n "$pr" ] || return 0
   if [ "$(jq -r '.partial // ""' <<<"$1")" = yes ]; then
     echo "An earlier run of this item merged $(jq -r .pr <<<"$1") as a partial landing (agent-land --partial): do the part that is left in the other repo, and land it with agent-land without --partial, which closes the item. If nothing is left, close it that way on $pr."
   else
-    fj=$(pr_fj "$1" "$pr")
+    fj=$(pr_fj "$1" "$pr"); frc=$?
     if [ -n "$fj" ]; then co="it is on Forgejo ($fj), so use no gh for it: $(fj_pr_checkout "$fj" "${pr##*#}")"
+    elif [ "$frc" != 0 ]; then co=$(pr_fj_unread "$frc")
     else co="gh pr checkout ${pr##*#}"; [[ "$pr" != */*#* ]] || co+=" -R ${pr%#*}"; fi
     echo "An earlier run of this item already opened $pr: check out its head branch ($co), continue the work there and push to it. Do not open a second PR."
   fi
@@ -802,10 +803,11 @@ resume_brief() {
 # the PR's own branch. It never merges: the PR goes back to where it was parked, and a green one gets
 # a lander (own_parked_pr, land_brief).
 fix_ci_brief() {
-  local slug pr n head fj co
+  local slug pr n head fj co frc
   IFS=$'\x1f' read -r slug pr n head < <(jq -r '(.fix_tries | split(" ")) as $t | [.slug, .pr, $t[0], ($t[1] // "")] | join("\u001f")' <<<"$1")
-  fj=$(pr_fj "$1" "$pr")
+  fj=$(pr_fj "$1" "$pr"); frc=$?
   if [ -n "$fj" ]; then co="it is on Forgejo ($fj), so use no gh for it (fix-ci, \"A Forgejo repo\"): $(fj_pr_checkout "$fj" "${pr##*#}")"
+  elif [ "$frc" != 0 ]; then co=$(pr_fj_unread "$frc")
   else co="gh pr checkout ${pr##*#}"; [[ "$pr" != */*#* ]] || co+=" -R ${pr%#*}"; co+=" here"; fi
   if headless "$2"; then printf 'Read ~/.claude/skills/fix-ci/SKILL.md and follow it for PR %s.\n' "$pr"
   else printf '/fix-ci %s\n' "$pr"; fi
@@ -821,13 +823,15 @@ fix_ci_brief() {
 # names, and its session ended without merging it (a --pr-only run, fix-ci, or a window closed for takeover). This session decides it as one row of ingest-prs: land it through
 # agent-land, close it with the reason, or ask the human, and only that.
 land_brief() {
-  local slug pr n head why repo='' land_repo='' fj how co close=''
+  local slug pr n head why repo='' land_repo='' fj how co close='' frc
   IFS=$'\x1f' read -r slug pr n head why < <(jq -r '(.land_tries | split(" ")) as $t | [.slug, .pr, $t[0], ($t[1] // ""), ($t[2] // "")] | join("\u001f")' <<<"$1")
   [[ "$pr" != */*#* ]] || { repo=" -R ${pr%#*}"; land_repo=" --repo ${pr%#*}"; }
-  fj=$(pr_fj "$1" "$pr")
+  fj=$(pr_fj "$1" "$pr"); frc=$?
   if [ -n "$fj" ]; then
     how="it is on Forgejo ($fj), not GitHub: gh reads the GitHub mirror, whose #${pr##*#} is another PR, so use no gh for it. Its title, body, branches and head: $(fj_pr_read "$fj" "${pr##*#}"); its checks: the same curl on https://${fj%%/*}/api/v1/repos/${fj#*/}/commits/<sha>/status; its diff: git fetch <remote> <base> <head> && git diff <remote>/<base>...<remote>/<head>, where <remote> is this checkout's remote on ${fj%%/*} (git remote -v)"
     co=$(fj_pr_checkout "$fj" "${pr##*#}") close=" $(fj_pr_close "$fj" "${pr##*#}")"
+  elif [ "$frc" != 0 ]; then
+    how=$(pr_fj_unread "$frc") co="its head branch, once its forge is known"
   else
     how="gh pr view ${pr##*#}$repo, its diff and checks"
     co="gh pr checkout ${pr##*#}$repo"

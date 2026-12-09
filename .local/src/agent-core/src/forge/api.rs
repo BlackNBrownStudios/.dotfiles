@@ -188,14 +188,14 @@ pub struct Client<N: Net> {
     pub gate_wait: Duration,
 }
 
-/// `SO_FORGEJO_GATE_WAIT` in seconds, else [`GATE_WAIT_SECS`].
+/// `SO_FORGEJO_GATE_WAIT` in seconds, else [`GATE_WAIT_SECS`] (also for a value no `Duration` holds:
+/// negative, NaN or past its range, such as 1e300).
 pub fn gate_wait_from_env() -> Duration {
-    let secs = std::env::var("SO_FORGEJO_GATE_WAIT")
+    std::env::var("SO_FORGEJO_GATE_WAIT")
         .ok()
         .and_then(|v| v.trim().parse::<f64>().ok())
-        .filter(|s| s.is_finite() && *s >= 0.0)
-        .unwrap_or(GATE_WAIT_SECS);
-    Duration::from_secs_f64(secs)
+        .and_then(|s| Duration::try_from_secs_f64(s).ok())
+        .unwrap_or_else(|| Duration::from_secs_f64(GATE_WAIT_SECS))
 }
 
 impl<N: Net> Client<N> {

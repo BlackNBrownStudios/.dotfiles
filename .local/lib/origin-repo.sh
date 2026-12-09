@@ -195,7 +195,7 @@ gh_has_token() { command -v gh >/dev/null 2>&1 && gh auth token >/dev/null 2>&1;
 # through this, and so does every checkout (switch, worktree add, restore): in a partial clone
 # (unity-core-playground on the workstation is blob:none) a checkout fetches the blobs it lacks from
 # the promisor remote, and over ssh with no agent the recycle failed (ar-3218, 2026-12-02).
-host_creds() { (! gh_has_token || github_over_https; so_forgejo_git_env; "$@"); }
+host_creds() { (! gh_has_token || github_over_https; so_forgejo_git_env || exit; "$@"); }
 
 # so_forgejo_git_env - on a fleet worker, have this process's git answer each so_forgejo_hosts host
 # with the worker's bot token (forgejo-token), for the clones and fetches a checkout's own config
@@ -206,7 +206,8 @@ host_creds() { (! gh_has_token || github_over_https; so_forgejo_git_env; "$@"); 
 # saved to ~/.git-credentials, the role's own reason. Nothing without the worker's token file: the
 # workstation's store answers, and forgejo-token's rbw fallback is no source for a headless git, so
 # the helper turns it off. Appends to GIT_CONFIG_COUNT, as github_over_https does. Forgejo takes the
-# token whatever the username.
+# token whatever the username. Fails, with so_forgejo_hosts's code, when the hosts cannot be read (an
+# unbuilt fleet-forge), and every caller stops on it: git run without the helper fails a worker's clone.
 so_forgejo_git_env() {
   [ -s "${FORGEJO_TOKEN_FILE:-$HOME/.config/forgejo/token}" ] || return 0
   local n=${GIT_CONFIG_COUNT:-0} host hosts helper bin # mechanism: git's env-config index, appended to

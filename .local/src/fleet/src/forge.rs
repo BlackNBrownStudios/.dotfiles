@@ -16,7 +16,7 @@
 //! stdin when the caller already holds one (fleet_forge sends bash's SO_FORGEJO_TOKEN there, so it is
 //! in no environment), else forgejo-token beside this checkout.
 
-use std::io::{IsTerminal, Read, Write};
+use std::io::{BufRead, IsTerminal, Write};
 use std::path::PathBuf;
 
 use agent_core::forge::api::{self, Client, Curl, Fail};
@@ -56,12 +56,13 @@ fn fail(f: Fail) -> i32 {
     f.rc
 }
 
-/// The token the caller already holds, from stdin (empty when it holds none or stdin is a terminal).
+/// The token the caller already holds, the first line of stdin (empty when it holds none or stdin is
+/// a terminal). One line, never to EOF: a caller's open pipe would hold the call until it closed.
 fn held_token() -> String {
     let mut t = String::new();
     let stdin = std::io::stdin();
     if !stdin.is_terminal() {
-        let _ = stdin.lock().read_to_string(&mut t);
+        let _ = stdin.lock().read_line(&mut t);
     }
     t.trim().to_string()
 }

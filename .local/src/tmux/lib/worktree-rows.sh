@@ -186,7 +186,7 @@ wt_recycle() {
   wt_end_orphans "$path" || return 1
   old="$(wt_branch_of "$path")"
   main=$(wt_main_repo "$path") || return 1
-  branch=$(wt_branch_name "$main" "$2")
+  branch=$(wt_branch_name "$main" "$2") || return 1
   host_creds git -C "$path" switch --quiet -c "$branch" "$base" >&2 || return 1
   # Bring the already-initialised submodules to what <base> records; wt_dirty_count waved
   # through a stale one as idle, so this is where it stops being stale. A failure that leaves a

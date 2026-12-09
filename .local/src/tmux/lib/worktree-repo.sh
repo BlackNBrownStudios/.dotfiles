@@ -104,7 +104,7 @@ wt_branch_of() { git -C "$1" branch --show-current 2>/dev/null; }
 # ar-1121).
 wt_branch_name() {
   local stem b i=1 remote
-  remote=$(wt_trunk_remote "$1")
+  remote=$(wt_trunk_remote "$1") || return
   stem="agent-$2-$(date -u +%y%m%d-%H%M%S)"
   b="$stem"
   while git -C "$1" show-ref --quiet "refs/heads/$b" "refs/remotes/origin/$b" "refs/remotes/$remote/$b"; do
