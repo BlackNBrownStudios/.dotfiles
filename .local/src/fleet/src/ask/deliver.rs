@@ -22,6 +22,11 @@ use std::time::Duration;
 
 /// ssh's own exit: the worker did not answer.
 const SSH_DOWN: i32 = 255; // mechanism: ssh's exit for a connection that failed
+const SIGTERM: i32 = 15; // mechanism: the signal number, the same on Linux and macOS
+
+extern "C" {
+    fn kill(pid: i32, sig: i32) -> i32;
+}
 
 /// A session's agent-panel row while it lives: the JSON line `live_row` printed, and it read.
 pub(crate) struct Live {
@@ -784,8 +789,10 @@ pub fn wait_delivered(env: &Env, words: &[String]) -> (String, i32) {
 
 /// An `inotifywait -m` on a file's directory (close_write, moved_to), listening before `start`
 /// returns, until `end`. Its lines come through a channel, so a wait on them has a deadline. Dropped,
-/// it kills the watch; a wait killed by a signal (the panel closing) skips Drop, so `timeout` ends
-/// the watch at `end` itself.
+/// it sends `timeout` SIGTERM, which timeout passes on to inotifywait (a SIGKILL would end timeout
+/// alone and orphan inotifywait); a wait killed by a signal (the panel closing) skips Drop, so
+/// `timeout` ends the watch at `end` itself. inotifywait's own -t restarts on every event, so it
+/// cannot bound the watch.
 struct Watch {
     child: std::process::Child,
     lines: mpsc::Receiver<String>,
@@ -852,7 +859,10 @@ impl Watch {
 
 impl Drop for Watch {
     fn drop(&mut self) {
-        let _ = self.child.kill();
+        if let Ok(pid) = i32::try_from(self.child.id()) {
+            // SAFETY: kill(2) on our own unreaped child, so the pid names no other process.
+            unsafe { kill(pid, SIGTERM) };
+        }
         let _ = self.child.wait();
     }
 }
