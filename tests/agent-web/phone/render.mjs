@@ -230,7 +230,7 @@ function measure({ width, row: selector }) {
   let widest = null;
   for (const t of document.querySelectorAll("table")) if (shown(t) && (!widest || t.scrollWidth > widest.scrollWidth)) widest = t;
   const row = [...document.querySelectorAll(selector)].find(shown) || null;
-  const marked = row && row.querySelector('td[data-role="lead"]');
+  const marked = row && row.querySelector('[data-role="lead"]');
   const lead = marked || (row && [...row.children].sort((a, b) => b.textContent.trim().length - a.textContent.trim().length)[0]);
   const box = lead && lead.getBoundingClientRect();
   // Every box holding a table, and every .kb-scroll, that is cut sideways must carry web-kit's cue:
