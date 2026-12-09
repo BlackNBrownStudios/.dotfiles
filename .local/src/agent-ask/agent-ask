@@ -216,8 +216,9 @@
 # the conf's DELAY_RULES, at or under that row's impact level, is answered live (`answered_by:
 # judge`, see "live answers" below), at once or after its wait, and the human's messages review
 # those answers; every other rule is shadow, and the human answers. An approval
-# is never sent to the model, and an ask flagged `judge_human_only` is never answered live; both
-# are the human's by rule. With runner.ask-judge.ENABLED no (agentctl disable ask-judge) post skips the
+# is sent to the model for its level only (a levelled one joins the daily Decisions batch), one at
+# the human floor is not sent at all, and an approval or an ask flagged `judge_human_only` is never
+# answered live; all are the human's by rule. With runner.ask-judge.ENABLED no (agentctl disable ask-judge) post skips the
 # call (the test sandbox switches it off), AGENT_ASK_JUDGE_CMD replaces it, and AGENT_ASK_DELAY_RULES
 # replaces the conf's table (tests).
 
@@ -252,9 +253,13 @@ ASK_SELF=${BASH_SOURCE[0]}   # this script's own path, to run it again (judge); 
 # jq: a dollar amount to the cent ("$0.08"), for the card's telemetry line and trace's call line.
 JQ_MONEY='def money: (. * 100 | round) as $c | "$\($c / 100 | floor).\($c % 100 | tostring | if length < 2 then "0" + . else . end)";'
 : "${AGENT_ASK_QUESTION_MAX:=150}"
+# The words that make an approval a question about a duplicate or already-done item (drop_evidence_refusal, post).
+: "${AGENT_ASK_DROP_EVIDENCE_WORDS:=duplicate|dup of|already (done|landed|merged|shipped|built)|done by|landed by}"
 : "${AGENT_ASK_JUDGE_CMD:=agentctl-run --agent ask-judge}"
 # The guard on post's foreground judge call (seconds); past it the ask stays with the human.
 : "${AGENT_ASK_JUDGE_TIMEOUT:=30}"
+# The guard's kill wait past that timeout (judge_guarded), which rejudge_missed also waits out.
+JUDGE_KILL_WAIT=5
 # The scored rows a judge lane's 7-day score and runner KPI need before they show a percent
 # (judge-eval), and the window of live answers a demote counts. A cell goes live on the human's
 # call (ask-judge.conf), weighed by judge-eval promote against the setting
@@ -410,7 +415,7 @@ declare -gA CHECK_RAN=()
 
 # VERDICT_FIELDS: the judge_* fields one verdict writes beside `judge`, dropped before the next
 # verdict (ask/judge.rs judge, check_settle) so none outlives the verdict that wrote it.
-VERDICT_FIELDS='judge_rule judge_type judge_met judge_evidence judge_call judge_level judge_level_evidence judge_level_raised judge_human_only judge_human_only_evidence judge_settled_by judge_settled_answer'
+VERDICT_FIELDS='judge_rule judge_type judge_met judge_evidence judge_call judge_level judge_level_evidence judge_level_raised judge_human_only judge_human_only_evidence judge_settled_by judge_settled_answer judge_held_answer'
 
 # verdict_save <file> / verdict_restore <file> (ask/judge.rs): the ask's verdict keys to and from `<file>.first`,
 # one `key<TAB>value` a line. The restore writes only those keys (fm_set locks), never the whole
@@ -418,7 +423,7 @@ VERDICT_FIELDS='judge_rule judge_type judge_met judge_evidence judge_call judge_
 VERDICT_KEYS="$VERDICT_FIELDS judge judge_reason judged_at judge_human_said"
 
 # timed_out_reason [again] (ask/judge.rs): the judge_reason of a call the guard ended, at post or (again) on the
-# pass that judged it once more (ask/due.rs rejudge_timed_out), which tries only the first, matched up to the
+# pass that judged it once more (ask/due.rs rejudge_missed), which tries only the first, matched up to the
 # guard's seconds so a changed AGENT_ASK_JUDGE_TIMEOUT still finds it.
 TIMED_OUT='the judge call timed out after '
 AGAIN=', at post and again on the next pass'

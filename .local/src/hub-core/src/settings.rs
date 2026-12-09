@@ -27,6 +27,18 @@ pub const NOTE: &str =
 /// The CLI the page runs.
 const CLI: &str = "settings";
 
+/// The one switch for "a person approves before work moves" (`who: human`, `off` by default). Every
+/// view that shows the flow says when it is `on`; the stop itself is another reader's.
+pub const HUMAN_IN_LOOP_KEY: &str = "human.in_loop";
+
+/// Whether `human.in_loop` is `on` (`settings get`, the value in force). A value that cannot be read
+/// is not drawn as on: the switch stays unstated, as it is when off.
+pub fn human_in_loop(runner: &dyn Runner) -> bool {
+    runner
+        .run(&argv_of(&[CLI, "get", HUMAN_IN_LOOP_KEY]))
+        .is_ok_and(|v| v.trim() == "on")
+}
+
 /// One setting as `settings --json` lists it: its registry row plus the value in force.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default)]
@@ -50,6 +62,8 @@ pub struct Setting {
     pub scope: Option<String>,
     pub reader: Option<String>,
     pub description: Option<String>,
+    /// Why its default is what it is: the comment block above its line in its conf (`settings why`).
+    pub why: Option<String>,
     /// Who may set it: `human` (the CLI refuses an agent session) or `any`; none on a locked row.
     pub who: Option<String>,
     /// The `rules.jsonl` id that says why it has its `who`, or why it is locked.
@@ -94,7 +108,15 @@ pub struct Settings {
 /// Read every setting. `settings` exits 1 when a value cannot be read yet still prints the list, so
 /// that list is parsed; a start failure or any other exit is the error.
 pub fn read(runner: &dyn Runner) -> Result<Settings, String> {
-    let argv = argv_of(&[CLI, "--json"]);
+    read_argv(runner, argv_of(&[CLI, "--json"]))
+}
+
+/// [`read`] for one registry group: the CLI reads that group's conf and overrides only.
+pub fn read_group(runner: &dyn Runner, group: &str) -> Result<Settings, String> {
+    read_argv(runner, argv_of(&[CLI, "--json", "--group", group]))
+}
+
+fn read_argv(runner: &dyn Runner, argv: Vec<String>) -> Result<Settings, String> {
     let (code, out) = runner.output(&argv)?;
     if !matches!(code, 0 | 1) {
         return Err(format!("{CLI} exited {code}"));
@@ -414,6 +436,20 @@ mod tests {
                 "ok".into()
             })
         }
+    }
+
+    #[test]
+    fn human_in_loop_reads_the_value_in_force_and_only_on_is_on() {
+        struct Says(Result<String, String>);
+        impl Runner for Says {
+            fn run(&self, argv: &[String]) -> Result<String, String> {
+                assert_eq!(argv, ["settings", "get", "human.in_loop"]);
+                self.0.clone()
+            }
+        }
+        assert!(human_in_loop(&Says(Ok("on\n".into()))));
+        assert!(!human_in_loop(&Says(Ok("off\n".into()))));
+        assert!(!human_in_loop(&Says(Err("settings exited 1".into()))));
     }
 
     const JSON: &str = r#"{"now":1795516600,"window_max_days":7,"overrides":"/x",

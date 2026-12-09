@@ -424,6 +424,24 @@ test("a closed row with an id reopens by its id and why, and nothing else", asyn
   assert.doesNotMatch(read().rows, /data-reopen=/, "negative control: no reopen when hub-core gives none");
 });
 
+// nc-160: an open human row goes to the AI lane by its id, not started; the row reads agent at once.
+test("a human row with an id goes to the AI lane by its id, and an agent row has no such button", async () => {
+  await drawn(list(), "bnb/demo");
+  ctx.input = { human: { ...rows[0], lane: "human", owner: "human", id: "dm-4", actions: ["start", "done", "promote", "demote", "move", "edit", "prio", "tag", "lane", "drop"] } };
+  vm.runInContext(`bst.feed = { ...bst.feed, rows: [input.human] }; bst.sel = null; bst.form = null; bst.msg = ""; bst.render();`, ctx);
+  click("b-root", {}, "0");
+  assert.match(read().rows, /data-lane="0" title="onto the agent board, not started"[^>]*>To AI lane<\/button>/);
+  ctx.sent = [];
+  click("b-root", { lane: "0" });
+  await settle(); await settle();
+  assert.deepEqual(lastWrite(), { verb: "lane", id: "dm-4", profile: "bnb", project: "demo", lane: "human", raw: rows[0].raw });
+  assert.equal(vm.runInContext("bst.feed.rows[0].lane", ctx), "agent", "the patched row reads the agent lane");
+  assert.match(vm.runInContext("bst.msg", ctx), /dm-4 is on the AI lane, not started/);
+  vm.runInContext(`bst.feed = { ...bst.feed, rows: [${JSON.stringify(rows[0])}] }; bst.sel = null; bst.render();`, ctx);
+  click("b-root", {}, "0");
+  assert.doesNotMatch(read().rows, /data-lane=/, "NEGATIVE CONTROL: no lane action from hub-core, no button");
+});
+
 test("an edit sends new text or words to add, and a detail line alone when the text is unchanged", async () => {
   await drawn(list(), "bnb/demo");
   vm.runInContext(`bst.sel = null; bst.form = null; bst.render();`, ctx);
@@ -1218,4 +1236,123 @@ test("a refused board edit keeps its dialog open with what was typed; a done one
   await settle(); await settle();
   assert.equal(vm.runInContext("bst.form", ctx), null);
   assert.doesNotMatch(read().rows, /data-form/, "no form is under the row");
+});
+
+test("compose a version wave with two new tasks, then dispatch exactly those tasks to AI", async () => {
+  await drawn(list(), "bnb/demo");
+  vm.runInContext(`st.views.projects = "q=version%3A%3Dv0.2.0"; renderBoard();`, ctx);
+  assert.equal(vm.runInContext("bst.draft.to", ctx), "v0.2.0");
+  assert.match(box("b-new-body").innerHTML, /id="b-to"[^>]*value="v0.2.0"/);
+  const was = ctx.fetch, tasks = [], posts = [];
+  ctx.fetch = async (u, o) => {
+    if (!o?.body) return was(u, o);
+    const b = JSON.parse(o.body); posts.push(b);
+    if (b.verb === "add") tasks.push({ ...rows[0], ...b, id: `dm-${tasks.length + 1}`, sheet: "demo.md", version: b.to, state: "open", raw: `- [ ] ${b.text} #${b.to}`, title: shown("title", b.text) });
+    return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ ok: true, out: "queued" }) };
+  };
+  try {
+    for (const text of ["feat(ui): menu", "test(ui): menu check"]) {
+      for (const [id, value] of Object.entries({ "b-text": text, "b-proj": "bnb/demo", "b-lane": "human", "b-prio": "normal", "b-to": "v0.2.0" })) box(id).value = value;
+      await vm.runInContext("bAdd()", ctx);
+    }
+    ctx.waveTasks = tasks;
+    vm.runInContext(`bst.feed = { ...bst.feed, rows: waveTasks }; renderBoard(); bWaveSelect(waveTasks[0]); bWaveSelect(waveTasks[1]);`, ctx);
+    assert.match(read().rows, /Wave v0.2.0: 2 selected/);
+    assert.match(read().rows, /data-wave="0"[^>]* checked/);
+    await vm.runInContext("bWaveDispatch()", ctx);
+    assert.deepEqual(posts.map((p) => p.verb), ["add", "add", "start", "start"]);
+    assert.deepEqual(posts.slice(0, 2).map((p) => [p.lane, p.to]), [["human", "v0.2.0"], ["human", "v0.2.0"]]);
+    assert.deepEqual(posts.slice(2).map((p) => [p.profile, p.project, p.lane, p.raw]), tasks.map((r) => ["bnb", "demo", "human", r.raw]));
+    assert.equal(vm.runInContext("bWave.rows.size", ctx), 0);
+    assert.match(read().rows, /Queued 2 tasks for AI in v0.2.0/);
+  } finally { ctx.fetch = was; }
+});
+
+test("a wave keeps unsent tasks after a refusal and retries only those exact lines", async () => {
+  await drawn(list(), "bnb/demo");
+  ctx.waveTasks = [1, 2, 3].map((i) => ({ ...rows[0], id: `dm-${i}`, version: "v0.2.0", raw: `- [ ] task ${i}` }));
+  vm.runInContext(`st.views.projects = "q=version%3A%3Dv0.2.0"; renderBoard(); waveTasks.forEach(bWaveSelect);`, ctx);
+  const was = ctx.fetch, posts = [];
+  let refuse = true;
+  ctx.fetch = async (u, o) => {
+    if (!o?.body) return was(u, o);
+    const b = JSON.parse(o.body); posts.push(b.raw);
+    return b.raw === "- [ ] task 2" && refuse
+      ? { ok: false, status: 409, statusText: "Conflict", headers: { get: () => "text/plain" }, text: async () => "task changed; read again" }
+      : { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ ok: true }) };
+  };
+  try {
+    await vm.runInContext("bWaveDispatch()", ctx);
+    assert.deepEqual(posts, ["- [ ] task 1", "- [ ] task 2"]);
+    assert.equal(vm.runInContext("bWave.rows.size", ctx), 2);
+    assert.match(read().rows, /task changed; read again/);
+    refuse = false;
+    await vm.runInContext("bWaveDispatch()", ctx);
+    assert.deepEqual(posts, ["- [ ] task 1", "- [ ] task 2", "- [ ] task 2", "- [ ] task 3"]);
+  } finally { ctx.fetch = was; }
+});
+
+test("wave selection stays within one version and project and survives another page", async () => {
+  await drawn(list(), "bnb/demo");
+  ctx.waveTask = { ...rows[0], id: "dm-8", version: "v0.2.0" };
+  vm.runInContext(`st.views.projects = "q=version%3A%3Dv0.2.0"; renderBoard();
+    bWaveSelect({ ...waveTask, version: "v0.3.0" }); bWaveSelect({ ...waveTask, project: "other" });
+    bWaveSelect({ ...waveTask, state: "done" }); bWaveSelect({ ...waveTask, type: "epic" });
+    bWaveSelect({ ...waveTask, actions: [] });`, ctx);
+  assert.equal(vm.runInContext("bWave.rows.size", ctx), 0);
+  vm.runInContext(`bWaveSelect(waveTask); st.views.projects += "&pg=2"; renderBoard();`, ctx);
+  assert.equal(vm.runInContext("bWave.rows.size", ctx), 1);
+  vm.runInContext(`st.views.projects = "q=version%3A%3Dv0.3.0"; renderBoard();`, ctx);
+  assert.equal(vm.runInContext("bWave.rows.size", ctx), 0);
+  assert.equal(vm.runInContext("bst.draft.to", ctx), "v0.3.0");
+});
+
+
+test("the open version links to wave composition; queued and closed windows do not", () => {
+  const d = { page: { version: "v0.2.0", state: "open", head: [], errors: [] }, area_table: sprSum(["group"], 0, "group"), area_heads: { group: "AREA" }, table: { total: 0 }, areas: [] };
+  ctx.wavePage = d;
+  const html = vm.runInContext(`pst.open = "bnb/demo"; spgHead(wavePage)`, ctx);
+  assert.match(html, /href="#projects\/bnb%2Fdemo%2Frows\?q=version%3A%3Dv0.2.0">Compose wave<\/a>/);
+  for (const state of ["queued", "closed"]) {
+    d.page.state = state;
+    assert.doesNotMatch(vm.runInContext("spgHead(wavePage)", ctx), /Compose wave/);
+  }
+});
+
+test("a selected task that left the board can be cleared without dispatching it", async () => {
+  await drawn(list(), "bnb/demo");
+  ctx.waveTask = { ...rows[0], id: "dm-8", version: "v0.2.0" };
+  vm.runInContext(`st.views.projects = "q=version%3A%3Dv0.2.0"; renderBoard(); bWaveSelect(waveTask);
+    bst.feed.rows = []; bst.render();`, ctx);
+  assert.match(read().rows, /id="b-wave-clear"[^>]*>Clear selection/);
+  ctx.sent = [];
+  for (const f of box("b-root").on.click) f({ target: { id: "b-wave-clear" } });
+  assert.equal(vm.runInContext("bWave.rows.size", ctx), 0);
+  assert.equal(ctx.sent.filter((x) => x.body).length, 0);
+});
+
+test("dispatch cannot run twice while pending, and navigation hides the previous wave", async () => {
+  await drawn(list(), "bnb/demo");
+  ctx.waveTask = { ...rows[0], id: "dm-8", version: "v0.2.0" };
+  vm.runInContext(`st.views.projects = "q=version%3A%3Dv0.2.0"; renderBoard(); bWaveSelect(waveTask); bWaveSelect({ ...waveTask, id: "dm-9", raw: "- [ ] second task" });`, ctx);
+  const was = ctx.fetch;
+  let answer, posts = 0;
+  ctx.fetch = (u, o) => o?.body ? (posts++, new Promise((resolve) => { answer = resolve; })) : was(u, o);
+  try {
+    const pending = vm.runInContext("bWaveDispatch()", ctx);
+    await vm.runInContext("bWaveDispatch()", ctx);
+    assert.equal(posts, 1);
+    answer({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ ok: true }) });
+    await settle();
+    await vm.runInContext("bWaveDispatch()", ctx);
+    assert.equal(posts, 2, "the next task holds the same pending control");
+    vm.runInContext("bst.render()", ctx);
+    assert.match(read().rows, /id="b-wave-dispatch"[^>]* disabled/);
+    vm.runInContext(`pst.open = "personal/garden"; renderBoard();`, ctx);
+    assert.doesNotMatch(read().rows, /id="b-wave-dispatch"|data-wave=/);
+    answer({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ ok: true }) });
+    await pending;
+    assert.equal(posts, 2);
+    assert.equal(vm.runInContext("bWave.rows.size", ctx), 0);
+  } finally { ctx.fetch = was; }
 });

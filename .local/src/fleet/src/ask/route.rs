@@ -3,6 +3,7 @@
 //! answered by a standing order, or joined to an older ask that asks the same.
 
 use super::judge::{ask_text, joinable};
+use super::reply::oneline;
 use super::sys::{self, fm_set, Env, Opt};
 use super::{delay, learn, set};
 use agent_core::asks::Ask;
@@ -46,7 +47,12 @@ pub fn services(doc: &str) -> Vec<(String, String)> {
         let svc = head.replace('`', "");
         let svc = svc.trim_start_matches(' ');
         let first = svc.split([' ', ':', '(']).next().unwrap_or("");
-        let admin: String = cell(2).replace('`', "").trim_matches(' ').chars().take(200).collect();
+        let admin: String = cell(2)
+            .replace('`', "")
+            .trim_matches(' ')
+            .chars()
+            .take(200)
+            .collect();
         out.push((first.to_string(), admin));
     }
     out
@@ -89,7 +95,10 @@ pub fn held_credential(env: &Env, text: &str, note: bool) -> (i32, String) {
         return (2, String::new());
     }
     for name in listed.out.lines() {
-        let specific = name.chars().count() >= 4 && name.chars().any(|c| "-./_".contains(c) || c.is_ascii_digit());
+        let specific = name.chars().count() >= 4
+            && name
+                .chars()
+                .any(|c| "-./_".contains(c) || c.is_ascii_digit());
         if specific && has_word(text, name) {
             return (0, format!("a credential we hold in rbw: rbw get {name}"));
         }
@@ -139,7 +148,9 @@ pub fn capability_unkeyed(env: &Env, ask: &Ask, keys: &[&str], note: bool) -> Op
     if named.iter().any(|n| keys.contains(&n.as_str())) {
         return None;
     }
-    Some(format!("capability {first} is no key of the human-only table"))
+    Some(format!(
+        "capability {first} is no key of the human-only table"
+    ))
 }
 
 fn keys_of(env: &Env) -> String {
@@ -166,23 +177,43 @@ fn action_routable(env: &Env, ask: &Ask) -> bool {
 /// An action is no decision, so the pending ask becomes a `run(` row at `#high` on the project's
 /// human sheet and a resource hold `human-<id>` the waiting work checks, and is cancelled "routed at
 /// <when>", its `routed_hold:` naming the hold. An ask with a resume or a blocker has work to start
-/// on the answer, so its hold carries it. Fails, filing no hold, when the sheet row cannot be added,
-/// and the ask stays the human's.
+/// on the answer, so its hold carries it. The sheet is `ask_board`'s (dotfiles -> agent-runtime).
+/// Fails, filing no hold, when the sheet row cannot be added, and the ask stays the human's. The
+/// same action already routed to the same sheet, its hold still standing, is joined instead
+/// (`open_action_hold`): the ask is cancelled naming that hold and no second hold or row is filed.
+/// An ask with a resume or a blocker never joins, as the open hold cannot carry a second ask.
 pub fn route_physical(env: &Env, file: &Path, when: &str) -> bool {
     let ask = env.ask(file);
-    let (id, project) = (ask.get("id"), ask.get("project"));
+    let id = ask.get("id");
+    let board = board_of(&ask);
     let q = sys::ok("board_text \"$1\"", &[ask.get("question")]).unwrap_or_default();
-    let hold = format!("human-{id}");
     let carried = !ask.get("resume").is_empty() || !ask.get("blocker").is_empty();
+    if !carried {
+        if let Some(open) = open_action_hold(env, &q, &board) {
+            if !fm_set(file, &[("routed_hold", &open)])
+                || !env.closed(
+                    "cancelled",
+                    id,
+                    &format!("routed at {when}: an action, not a decision, already on the {board} sheet: joined hold {open}"),
+                )
+            {
+                eprintln!("agent-ask {when}: an action already held as {open}, but the ask could not be closed; it stays with the human");
+                return false;
+            }
+            eprintln!("agent-ask {when}: no ask filed: this action is already on the {board} sheet for the human, so no second row or hold was filed. Work that needs it waits on 'agent-hold check {open}', released when the human has done it.");
+            return true;
+        }
+    }
+    let hold = format!("human-{id}");
     // The hold first: work waits on it, and a row the human could not tie to a hold would be a
     // second copy of the ask. A row that fails takes the hold back.
-    if !set_hold(env, &ask, &hold, &q, carried) {
+    if !set_hold(env, &ask, &board, &hold, &q, carried) {
         eprintln!("agent-ask {when}: an action, but hold {hold} could not be set; the ask stays with the human");
         return false;
     }
-    let Some(rid) = add_sheet_row(&ask, &hold, &q) else {
+    let Some(rid) = add_sheet_row(&ask, &board, &hold, &q) else {
         release_hold(env, &hold);
-        eprintln!("agent-ask {when}: an action, but no row could be added to the {project} sheet; the ask stays with the human");
+        eprintln!("agent-ask {when}: an action, but no row could be added to the {board} sheet; the ask stays with the human");
         return false;
     };
     // routed_hold first: it is inert on a pending ask, and an ask cancelled without it would be one
@@ -216,9 +247,11 @@ fn quiet() -> Opt<'static> {
 }
 
 /// Set the resource hold the waiting work checks; `carried`: the hold carries the ask's resume.
-fn set_hold(env: &Env, ask: &Ask, hold: &str, q: &str, carried: bool) -> bool {
-    let (id, project) = (ask.get("id"), ask.get("project"));
-    let said = format!("the human must: {q} (agent-ask {id}, a row on the {project} sheet); release when done");
+fn set_hold(env: &Env, ask: &Ask, board: &str, hold: &str, q: &str, carried: bool) -> bool {
+    let id = ask.get("id");
+    let said = format!(
+        "the human must: {q} (agent-ask {id}, a row on the {board} sheet); release when done"
+    );
     let mut words = sys::words(env.ctx.s("AGENT_ASK_HOLD_CMD"));
     words.extend(["set", hold, "--kind", "resource", "--by", "agent-ask"]);
     if carried {
@@ -237,25 +270,21 @@ fn release_hold(env: &Env, hold: &str) {
 /// The `run(` row on the project's human sheet, at `#high`: what to name it, or None when it could
 /// not be added. Exit 4 is a row waiting in the outbox for inbox-triage: the hold stands and the ask
 /// is routed all the same.
-fn add_sheet_row(ask: &Ask, hold: &str, q: &str) -> Option<String> {
+fn add_sheet_row(ask: &Ask, board: &str, hold: &str, q: &str) -> Option<String> {
     let (id, project) = (ask.get("id"), ask.get("project"));
-    let board = sys::ok(
-        "project_lab_names \"$1\" 2>/dev/null | awk 'NR==1'",
-        &[project],
-    )
-    .unwrap_or_default();
-    let row_text = format!("run({project}): {q} (agent-ask {id}; when done: agent-hold release {hold}) #high");
+    let row_text =
+        format!("run({project}): {q} (agent-ask {id}; when done: agent-hold release {hold}) #high");
     let mut ptask = vec!["notes", "ptask"];
     if !ask.get("profile").is_empty() {
         ptask.extend(["--profile", ask.get("profile")]);
     }
-    ptask.extend([if board.is_empty() { project } else { board.as_str() }, "add", &row_text]);
+    ptask.extend([board, "add", &row_text]);
     let row = sys::run(&ptask, &Opt::quiet());
     if row.code != 0 && row.code != 4 {
         return None;
     }
     if row.code == 4 {
-        return Some(format!("(in the outbox for the {project} sheet)"));
+        return Some(format!("(in the outbox for the {board} sheet)"));
     }
     let rid = row
         .out
@@ -265,7 +294,64 @@ fn add_sheet_row(ask: &Ask, hold: &str, q: &str) -> Option<String> {
             Some(rest.split_once(" -->")?.0.split(' ').next()?.to_string())
         })
         .unwrap_or_default();
-    Some(if rid.is_empty() { format!("on {project}") } else { rid })
+    Some(if rid.is_empty() {
+        format!("on {board}")
+    } else {
+        rid
+    })
+}
+
+/// The notes board an ask's rows go on: `ask_board`'s, the project_board map's (dotfiles ->
+/// agent-runtime), else the project's own name.
+pub fn board_of(ask: &Ask) -> String {
+    let project = ask.get("project");
+    sys::ok("ask_board \"$1\"", &[project])
+        .filter(|b| !b.is_empty())
+        .unwrap_or_else(|| project.to_string())
+}
+
+/// The oldest standing hold `route_physical` set for the same question on the same sheet, read from
+/// its reason: the question squeezed as agent-hold stores it, then ` (agent-ask <id>, a row on the
+/// <board> sheet); release when done` exactly, with a ` (granted: ...)` tail allowed. None when none
+/// stands or `agent-hold list` fails. Why: reposts of one action left 40 holds and 20 rows for one
+/// keyboard test (2026-12-08).
+fn open_action_hold(env: &Env, q: &str, board: &str) -> Option<String> {
+    let mut w = sys::words(env.ctx.s("AGENT_ASK_HOLD_CMD"));
+    w.extend(["list", "--kind", "resource"]);
+    let r = sys::run(&w, &quiet());
+    if !r.ok() {
+        return None;
+    }
+    let pre = format!("the human must: {} (agent-ask ", oneline(q));
+    let post = format!(", a row on the {board} sheet); release when done");
+    let mut found: Vec<(&str, &str)> = r
+        .out
+        .lines()
+        .filter_map(|l| {
+            let c: Vec<&str> = l.split('\t').collect();
+            let (name, at, by, why) = (*c.first()?, *c.get(1)?, *c.get(2)?, *c.get(3)?);
+            if !name.starts_with("human-") || by != "agent-ask" {
+                return None;
+            }
+            let mut rest = why.strip_prefix(pre.as_str())?;
+            if let Some(g) = rest.rfind(" (granted: ") {
+                if rest[g..].ends_with(')') && !rest[g + 11..rest.len() - 1].contains(')') {
+                    rest = &rest[..g];
+                }
+            }
+            let n = rest.find(post.as_str())?;
+            let id = &rest[..n];
+            let tail_is_post = rest[n..] == post;
+            (n > 0
+                && tail_is_post
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'))
+            .then_some((at, name))
+        })
+        .collect();
+    found.sort();
+    found.first().map(|(_, name)| name.to_string())
 }
 
 /// Route a judged knowledge ask away from the human. 2 (the ask cancelled, what was filed or
@@ -281,7 +367,11 @@ pub fn route_knowledge(env: &Env, file: &Path, kind: &str, extra: &str) -> i32 {
         return 1;
     }
     if !extra.is_empty() {
-        return if action_routable(env, &ask) && route_physical(env, file, "post") { 2 } else { 1 };
+        return if action_routable(env, &ask) && route_physical(env, file, "post") {
+            2
+        } else {
+            1
+        };
     }
     let ty = ask.get("judge_type");
     let mut held_rc = 0;
@@ -292,26 +382,20 @@ pub fn route_knowledge(env: &Env, file: &Path, kind: &str, extra: &str) -> i32 {
         held_rc = rc;
         if rc == 0 {
             // A held credential is never a human row: when the close fails the ask stays as it is.
-            if !env.closed("cancelled", ask.get("id"), &format!("refused at post: {held}")) {
+            if !env.closed(
+                "cancelled",
+                ask.get("id"),
+                &format!("refused at post: {held}"),
+            ) {
                 return 1;
             }
             eprintln!("agent-ask post: no ask filed: this asks for {held}. If the credential you need is another service's, name only that one in the ask.");
             return 2;
         }
     }
-    if matches!(ty, "credential_or_account" | "human_physical_action") {
-        let keys = keys_of(env);
-        let list: Vec<&str> = keys.lines().collect();
-        if let Some(held) = capability_unkeyed(env, &ask, &list, true) {
-            if env.closed("cancelled", ask.get("id"), &format!("refused at post: {held}")) {
-                eprintln!(
-                    "agent-ask post: no ask filed: {held}. Any action outside the human-only table of {} is yours: do it by the tool its agent table names. One inside it is asked with a line of its own in --context, after the plain-words first line: capability: <key>, one of: {}.",
-                    env.ctx.s("AGENT_ASK_CAPABILITIES_DOC"),
-                    list.join(" ")
-                );
-                return 2;
-            }
-        }
+    if matches!(ty, "credential_or_account" | "human_physical_action") && refused_unkeyed(env, &ask)
+    {
+        return 2;
     }
     let routed = match ty {
         "human_physical_action" => route_physical(env, file, "post"),
@@ -324,6 +408,26 @@ pub fn route_knowledge(env: &Env, file: &Path, kind: &str, extra: &str) -> i32 {
     } else {
         1
     }
+}
+
+/// Refuse at post an ask for a capability the human-only table does not hold: the ask is closed
+/// and the asker told which key to name. Whether it was refused.
+fn refused_unkeyed(env: &Env, ask: &Ask) -> bool {
+    let keys = keys_of(env);
+    let list: Vec<&str> = keys.lines().collect();
+    let Some(held) = capability_unkeyed(env, ask, &list, true) else {
+        return false;
+    };
+    let why = format!("refused at post: {held}");
+    if !env.closed("cancelled", ask.get("id"), &why) {
+        return false;
+    }
+    eprintln!(
+        "agent-ask post: no ask filed: {held}. Any action outside the human-only table of {} is yours: do it by the tool its agent table names. One inside it is asked with a line of its own in --context, after the plain-words first line: capability: <key>, one of: {}.",
+        env.ctx.s("AGENT_ASK_CAPABILITIES_DOC"),
+        list.join(" ")
+    );
+    true
 }
 
 /// The same route for a pending action ask that post left with the human (the hold or the row
@@ -339,7 +443,10 @@ pub fn reroute_action(env: &Env, file: &Path) -> bool {
     if ask.get("kind") != "question" || !ask.get("audit_of").is_empty() {
         return false;
     }
-    if !matches!(ask.get("judge_type"), "human_physical_action" | "credential_or_account") {
+    if !matches!(
+        ask.get("judge_type"),
+        "human_physical_action" | "credential_or_account"
+    ) {
         return false;
     }
     // A live asker may be waiting on this ask (post --wait), and a sweep cannot hand it the hold name.
@@ -405,27 +512,36 @@ pub fn standing_order_for(env: &Env, ask: &Ask, file: &Path) -> Option<(String, 
         return None;
     }
     let f = file.to_string_lossy();
-    if sys::ok("human_floor \"$1\" \"$2\"", &[&ask_text(ask), &f]).is_some()
+    if sys::ok("human_floor \"$1\"", &[&ask_text(ask)]).is_some()
         || sys::ok("ask_sets_words \"$1\"", &[&f]).is_some()
     {
         return None;
     }
-    let key = format!("{}/{kind}/{}", ask.get("project"), learn::shape(ask.get("question")));
-    let row = orders
-        .iter()
-        .find(|r| r.rsplit_once('=').is_some_and(|(k, _)| k == key) || (!r.contains('=') && **r == key))?;
+    let key = format!(
+        "{}/{kind}/{}",
+        ask.get("project"),
+        learn::shape(ask.get("question"))
+    );
+    let row = orders.iter().find(|r| {
+        r.rsplit_once('=').is_some_and(|(k, _)| k == key) || (!r.contains('=') && **r == key)
+    })?;
     let ans = row.rsplit_once('=').map_or(row.as_str(), |(_, a)| a);
     if ans.is_empty() {
         return None;
     }
-    if ask.get("options").is_empty() {
-        return Some((key, ans.to_string()));
+    let ans = if ask.get("options").is_empty() {
+        ans.to_string()
+    } else {
+        ask.options()
+            .into_iter()
+            .find(|o| o.to_lowercase() == ans.to_lowercase())?
+            .to_string()
+    };
+    // An answer that could take the human's work off the queue is theirs, however often they gave it.
+    if sys::ok("human_cancel \"$1\" \"$2\"", &[&f, &ans]).is_some() {
+        return None;
     }
-    let opt = ask
-        .options()
-        .into_iter()
-        .find(|o| o.to_lowercase() == ans.to_lowercase())?;
-    Some((key, opt.to_string()))
+    Some((key, ans))
 }
 
 /// Answer a freshly judged ask by its standing order, as a live judge answer is at post: recorded
@@ -455,14 +571,25 @@ pub fn standing_settle(env: &Env, file: &Path, extra: &str, wait: bool) -> Optio
         &format!("Answered by a standing order ({key}): {ans}. The human accepted it after answering the same way every time; they can override in this session."),
     );
     let after = env.ask(file);
-    Some(if wait { after.get("answer") } else { after.get("id") }.to_string())
+    Some(
+        if wait {
+            after.get("answer")
+        } else {
+            after.get("id")
+        }
+        .to_string(),
+    )
 }
 
 /// The sessions the answer reopens: each `reopen:` line, else the asker.
 fn reopen_sessions(ask: &Ask) -> Vec<String> {
     let lines = ask.all("reopen");
     if !lines.is_empty() {
-        return lines.into_iter().filter(|s| !s.is_empty()).map(str::to_string).collect();
+        return lines
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect();
     }
     ask.all("claude_session")
         .into_iter()
@@ -574,7 +701,11 @@ pub fn settle_by_verdict(env: &Env, file: &Path) -> Option<String> {
     if !join_ask(env, file, &to) {
         return None;
     }
-    env.closed("cancelled", id, &format!("joined {}: the same question", target.get("id")));
+    env.closed(
+        "cancelled",
+        id,
+        &format!("joined {}: the same question", target.get("id")),
+    );
     Some(format!("joined {}", target.get("id")))
 }
 
@@ -617,7 +748,10 @@ mod tests {
 
     #[test]
     fn the_reopened_sessions_are_the_reopen_lines_else_the_asker() {
-        assert_eq!(reopen_sessions(&Ask::parse("claude_session: a\nclaude_session: b\n")), ["a"]);
+        assert_eq!(
+            reopen_sessions(&Ask::parse("claude_session: a\nclaude_session: b\n")),
+            ["a"]
+        );
         assert_eq!(
             reopen_sessions(&Ask::parse("claude_session: a\nreopen: x\nreopen: y\n")),
             ["x", "y"]

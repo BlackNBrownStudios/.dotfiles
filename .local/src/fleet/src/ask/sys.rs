@@ -81,7 +81,11 @@ pub fn run(words: &[&str], o: &Opt) -> Ran {
         } else {
             Stdio::null()
         })
-        .stdout(if o.mute { Stdio::null() } else { Stdio::piped() })
+        .stdout(if o.mute {
+            Stdio::null()
+        } else {
+            Stdio::piped()
+        })
         .stderr(if o.capture_err {
             Stdio::piped()
         } else if o.quiet {
@@ -226,7 +230,7 @@ pub struct Ctx {
 
 impl Ctx {
     const DUMP: &'static str = r#"
-for v in ASKS_ROOT ASK_SELF ASK_BIN EX_BUDGET VERDICT_FIELDS VERDICT_KEYS TIMED_OUT AGAIN REOPEN_RESUME JUDGE_HARD_STOPS JUDGE_LEVELS $(compgen -A variable -- AGENT_ASK_); do
+for v in ASKS_ROOT ASK_SELF ASK_BIN EX_BUDGET JUDGE_KILL_WAIT VERDICT_FIELDS VERDICT_KEYS TIMED_OUT AGAIN REOPEN_RESUME JUDGE_HARD_STOPS JUDGE_LEVELS $(compgen -A variable -- AGENT_ASK_); do
   printf '%s\0%s\0' "$v" "${!v-}"
 done
 for k in "$@"; do printf '%s\0%s\0' "conf:$k" "$(judge_conf "$k" "")"; done"#;
@@ -234,11 +238,7 @@ for k in "$@"; do printf '%s\0%s\0' "conf:$k" "$(judge_conf "$k" "")"; done"#;
     /// The entry's variables, and ask-judge.conf's `conf` keys (AGENT_ASK_<key> in the
     /// environment first, as `judge_conf` reads them).
     pub fn load(conf: &[&str]) -> Result<Ctx, String> {
-        let r = bash(
-            Self::DUMP,
-            conf,
-            &Opt::quiet(),
-        );
+        let r = bash(Self::DUMP, conf, &Opt::quiet());
         if !r.ok() {
             return Err(format!(
                 "could not read the bash entry's settings (exit {})",
@@ -281,10 +281,7 @@ pub struct Queue {
 
 impl Queue {
     fn load(queue_cmd: &str) -> Queue {
-        let r = run(
-            &with(queue_cmd, &["ask-holds"]),
-            &Opt::quiet(),
-        );
+        let r = run(&with(queue_cmd, &["ask-holds"]), &Opt::quiet());
         let holds = r
             .out
             .lines()
@@ -393,7 +390,10 @@ mod tests {
 
     #[test]
     fn a_command_line_splits_on_blanks_and_takes_more_words() {
-        assert_eq!(with("agent-queue  --x", &["show"]), ["agent-queue", "--x", "show"]);
+        assert_eq!(
+            with("agent-queue  --x", &["show"]),
+            ["agent-queue", "--x", "show"]
+        );
     }
 
     #[test]

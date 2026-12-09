@@ -128,7 +128,7 @@ impl Runner for Fake {
     }
 }
 
-fn w(lane: &str, verb: Verb) -> Write {
+pub(super) fn w(lane: &str, verb: Verb) -> Write {
     Write {
         profile: "bnb".into(),
         project: "demo".into(),
@@ -1346,6 +1346,19 @@ fn the_agents_chip_matches_the_shared_agent_board_fixture() {
         };
         let on = View::new::<Row>("", "agents", "", "").apply(std::slice::from_ref(&row));
         assert_eq!(on.len(), usize::from(want == "1"), "{l}");
+        // The Flow backlog is the board's `totals.backlog`: its open rows no item picked up, so
+        // an open row counts there exactly when the chip counts it. A started row is running's.
+        let listed = Row {
+            stage: "backlog".into(),
+            ..row.clone()
+        };
+        let q = preset("backlog", "2026-12-08").unwrap();
+        let backlog = View::new::<Row>(&q, "", "", "").apply(std::slice::from_ref(&listed));
+        assert_eq!(
+            backlog.len(),
+            usize::from(want == "1" && state == "open"),
+            "backlog: {l}"
+        );
         n += 1;
     }
     assert!(n >= 8, "the fixture lost its rows");

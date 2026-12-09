@@ -194,7 +194,7 @@ fn an_item_links_its_session_project_row_and_each_prs_page_and_ci_runs() {
         project: "dotfiles".into(),
         row: Some("agent-runtime:ar-1726".into()),
         session: Some("lab:dotfiles-agent-21".into()),
-        pr: Some("Kblack0610/.dotfiles#1930 https://github.com/o/r/pull/7 812".into()),
+        pr: Some("Kblack0610-lab/.dotfiles#1930 https://github.com/o/r/pull/7 812".into()),
         ..Item::default()
     };
     let got: Vec<(&str, String, String)> = i
@@ -216,18 +216,28 @@ fn an_item_links_its_session_project_row_and_each_prs_page_and_ci_runs() {
             want(
                 "pr",
                 ".dotfiles#1930",
-                "https://github.com/Kblack0610/.dotfiles/pull/1930"
+                "https://github.com/Kblack0610-lab/.dotfiles/pull/1930"
             ),
             want(
                 "ci",
-                "CI runs of kblack0610/.dotfiles#1930",
-                "#infra/runs?bq=pr:=kblack0610%2F.dotfiles%231930"
+                "CI runs of kblack0610-lab/.dotfiles#1930",
+                "#infra/runs?bq=pr:=kblack0610-lab%2F.dotfiles%231930"
             ),
             want("pr", "#7", "https://github.com/o/r/pull/7"),
             want("ci", "CI runs of o/r#7", "#infra/runs?bq=pr:=o%2Fr%237"),
         ],
         "a bare 812 names no repo: no page, no runs"
     );
+    assert!(Item::default().links().is_empty());
+}
+
+#[test]
+fn a_queue_rows_project_cell_links_and_its_pr_cell_is_drawn_from_the_item() {
+    let i = Item {
+        project: "dotfiles".into(),
+        pr: Some("Kblack0610/.dotfiles#1930".into()),
+        ..Item::default()
+    };
     let row = QueueRow {
         item: &i,
         timing: Timing::default(),
@@ -235,6 +245,7 @@ fn an_item_links_its_session_project_row_and_each_prs_page_and_ci_runs() {
         session: Seen::NotRead,
         stuck: None,
         today: false,
+        pr: None,
     };
     use crate::table::Row;
     assert_eq!(
@@ -246,7 +257,49 @@ fn an_item_links_its_session_project_row_and_each_prs_page_and_ci_runs() {
         None,
         "queue.js draws the PR cell from the item"
     );
-    assert!(Item::default().links().is_empty());
+}
+
+#[test]
+fn a_review_rows_ci_cell_is_its_settled_pr_else_its_sessions_ci_else_the_stores() {
+    use crate::table::{Row, Val};
+    let i = Item {
+        state: State::Review,
+        ..Item::default()
+    };
+    let pr = |state: &str, draft: bool| pr_live::Live {
+        state: state.into(),
+        draft,
+        ci: Some("PASS".into()),
+        ..pr_live::Live::default()
+    };
+    let h = Health {
+        ci: Some("FAIL".into()),
+        ..Health::default()
+    };
+    let cell = |pr: Option<&pr_live::Live>, session: Seen| {
+        let row = QueueRow {
+            item: &i,
+            timing: Timing::default(),
+            start: None,
+            session,
+            stuck: None,
+            today: false,
+            pr,
+        };
+        match row.val("ci") {
+            Val::Text(t) => t,
+            v => panic!("ci cell: {v:?}"),
+        }
+    };
+    let (open, merged, draft) = (pr("OPEN", false), pr("MERGED", false), pr("OPEN", true));
+    assert_eq!(
+        cell(Some(&open), Seen::Own(&h)),
+        "fail",
+        "the session's word is fresher"
+    );
+    assert_eq!(cell(Some(&open), Seen::NotRead), "pass");
+    assert_eq!(cell(Some(&merged), Seen::Own(&h)), "merged");
+    assert_eq!(cell(Some(&draft), Seen::Own(&h)), "draft");
 }
 
 #[test]
@@ -648,7 +701,10 @@ fn an_items_repo_is_its_first_refs_forge_name() {
         pr: Some(p.into()),
         ..Default::default()
     };
-    assert_eq!(pr("Kblack0610/.dotfiles#1225").repo(), Some(".dotfiles"));
+    assert_eq!(
+        pr("Kblack0610-lab/.dotfiles#1225").repo(),
+        Some(".dotfiles")
+    );
     assert_eq!(pr("o/home-config#3 o/game#4").repo(), Some("home-config"));
     assert_eq!(
         pr("7 https://forge.example/o/game/pulls/12").repo(),
@@ -662,13 +718,13 @@ fn an_items_repo_is_its_first_refs_forge_name() {
 fn a_done_item_shows_its_pr_its_cost_and_whether_anything_proves_it() {
     let item = |j: &str| parse(j).remove(0);
     let landed = item(
-        r#"{"slug":"a","state":"done","status":"ok","outcome":"landed","pr":"Kblack0610/.dotfiles#1225","merged":"abc","cost_usd":"6.1","task":"t"}"#,
+        r#"{"slug":"a","state":"done","status":"ok","outcome":"landed","pr":"Kblack0610-lab/.dotfiles#1225","merged":"abc","cost_usd":"6.1","task":"t"}"#,
     );
     assert_eq!(
         landed.pr_link(),
         Some((
             ".dotfiles#1225".into(),
-            Some("https://github.com/Kblack0610/.dotfiles/pull/1225".into())
+            Some("https://github.com/Kblack0610-lab/.dotfiles/pull/1225".into())
         ))
     );
     assert!(landed.merged() && landed.landed() && !landed.unproven());

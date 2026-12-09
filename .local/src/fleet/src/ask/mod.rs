@@ -5,8 +5,8 @@
 
 pub mod cli;
 pub mod delay;
-pub mod due;
 pub mod drop;
+pub mod due;
 pub mod judge;
 pub mod learn;
 pub mod list;

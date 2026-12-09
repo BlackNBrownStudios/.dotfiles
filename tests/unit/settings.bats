@@ -372,6 +372,68 @@ pace.SESSION_RATE|0.09|$SETTINGS_NOW||hand"
   assert_success
 }
 
+@test "an override of a key the registry no longer has is listed by stale and ended by end; an unknown key with no override is still refused" {
+  D=86400
+  printf '%s\n' "queue.gone|100|$((SETTINGS_NOW - 20 * D))||hand" "queue.gone|5|$((SETTINGS_NOW - H))|$((SETTINGS_NOW + H))|hand" \
+    "$K|300|$((SETTINGS_NOW - 20 * D))||hand" > "$SETTINGS_OVERRIDES"
+  run "$ST" stale
+  assert_failure 1
+  assert_output --partial "$K 300: standing since"
+  # an orphan is listed once, with end as its one way out: promote has no default to fold it into
+  assert_output --partial "queue.gone 100: standing since $(date -d "@$((SETTINGS_NOW - 20 * D))" '+%a %d %H:%M'), but queue.gone is not in $SETTINGS_REGISTRY, so nothing reads it; settings end queue.gone drops it"
+  assert_output --partial "queue.gone 5: a window from"
+  assert_output --partial "settings end queue.gone @$((SETTINGS_NOW - H)) drops it"
+  refute_output --partial "settings promote queue.gone"
+  run "$ST" end queue.gone
+  assert_success
+  assert_output "queue.gone: ended; the registry has no such key, so nothing read it"
+  run "$ST" end queue.gone "@$((SETTINGS_NOW - H))"
+  assert_success
+  run cat "$SETTINGS_OVERRIDES"
+  assert_output "$K|300|$((SETTINGS_NOW - 20 * D))||hand"
+  # each end is in the history, as an end of a registry key is
+  run --separate-stderr "$ST" history --json
+  assert_equal "$(jq -c '[.[] | select(.key == "queue.gone") | [.op, .from, .by]]' <<<"$output")" "[[\"end\",null,\"hand\"],[\"end\",$((SETTINGS_NOW - H)),\"hand\"]]"
+  # with no row of it left, it is refused as any key the registry lacks
+  run "$ST" end queue.gone
+  assert_failure 1
+  assert_output --partial "'queue.gone' is not a setting"
+  # with no registry the stale override still prints, and the exit says no orphan could be told
+  SETTINGS_REGISTRY="$SANDBOX/no-registry.json" run "$ST" stale
+  assert_failure 2
+  assert_output --partial "$K 300: standing since"
+  assert_output --partial "cannot read the settings registry $SANDBOX/no-registry.json"
+  # negative control: with the stale one ended too, nothing trips
+  run "$ST" end $K
+  run "$ST" stale
+  assert_success
+  assert_output ''
+}
+
+@test "settings why prints the comment block right above a key's conf line, says where it looked when there is none, and --json carries it" {
+  export CLAUDE_ACCT_PACE_CONF="$SANDBOX/pace.conf"
+  awk '/^BURN_OVER_PCT=/ { print "# an older note, cut off by the line under it"; print "UNRELATED=1"; print "# The human, 2026-12-07 (ask abc): 400 -> 500."; print "#"; print "#   Revisit in a week." } {print}' \
+    "$CONF" > "$CLAUDE_ACCT_PACE_CONF"
+  WHY=$'The human, 2026-12-07 (ask abc): 400 -> 500.\n\n  Revisit in a week.'
+  run "$ST" why $K
+  assert_success
+  assert_output "$WHY"
+  # RESERVE_PCT's line follows another key's, so it has no block of its own; a json conf holds no comment
+  run "$ST" why pace.RESERVE_PCT
+  assert_success
+  assert_output "pace.RESERVE_PCT: no reason recorded in $CLAUDE_ACCT_PACE_CONF"
+  run "$ST" why kinds.fix.enabled
+  assert_success
+  assert_output --regexp '^kinds\.fix\.enabled: no reason recorded in .*kinds\.json$'
+  run "$ST" why pace.NO_SUCH_KEY
+  assert_failure 1
+  assert_output --partial "'pace.NO_SUCH_KEY' is not a setting"
+  run --separate-stderr "$ST" --json
+  assert_success
+  assert_equal "$(jq -r ".settings[] | select(.key == \"$K\") | .why" <<<"$output")" "$WHY"
+  assert_equal "$(jq -c '.settings[] | select(.key == "pace.RESERVE_PCT") | .why' <<<"$output")" null
+}
+
 # git_repo DIR NAME -> DIR, its files already there, as a checkout on main whose origin is the bare
 # $SANDBOX/NAME.git, pushed
 git_repo() {
@@ -630,10 +692,10 @@ ROWS
 }
 
 @test "a prefixed conf outside the repo names its line by prefix" {
-  assert_equal "$(settings_conf_name dispatch.TARGET_PRESENT)" DISPATCH_TARGET_PRESENT
+  assert_equal "$(settings_conf_name dispatch.CHAIN_FLOOR)" DISPATCH_CHAIN_FLOOR
   assert_equal "$(settings_conf_name kinds.feat.enabled)" feat.enabled
-  assert_equal "$(settings_default dispatch.TARGET_PRESENT)" "$(sed -n 's/^DISPATCH_TARGET_PRESENT=//p' "$DISPATCH_CONF")"
-  assert_equal "$(env -u DISPATCH_CONF bash -c ". '$REPO_ROOT/.local/lib/settings.sh'; settings_conf_file dispatch.TARGET_PRESENT")" "$HOME/.config/agentctl/agents/fleet-dispatch.conf"
+  assert_equal "$(settings_default dispatch.CHAIN_FLOOR)" "$(sed -n 's/^DISPATCH_CHAIN_FLOOR=//p' "$DISPATCH_CONF")"
+  assert_equal "$(env -u DISPATCH_CONF bash -c ". '$REPO_ROOT/.local/lib/settings.sh'; settings_conf_file dispatch.CHAIN_FLOOR")" "$HOME/.config/agentctl/agents/fleet-dispatch.conf"
 }
 
 @test "settings promote of a json conf changes its one line, and refuses a layout with no one line to change" {
@@ -670,7 +732,7 @@ ROWS
   git -C "$PR" add -A && git -C "$PR" commit -qm json && git -C "$PR" push -q origin main
   export DISPATCH_CLASSES="$PR/.config/fleet-dispatch/classes.json" DISPATCH_WORKERS="$PR/.config/fleet-dispatch/workers.json"
   local k exp
-  for k in "classes.unity.share 44 (.classes[] | select(.name == \"unity\") | .share) = 44" "workers.board.max_tier 3 .board.max_tier = 3"; do
+  for k in "classes.unity.share 44 (.classes[] | select(.name == \"unity\") | .share) = 44" "workers.board.max_tier 1 .board.max_tier = 1"; do
     set -- $k; exp=${k#* * }
     run "$ST" set "$1" "$2"
     assert_success
@@ -721,7 +783,7 @@ ROWS
 
 @test "an opts conf reads <name>.<opt> from the opt= token on the line named <name>, an override lays over it, and promote refuses it" {
   export CLAUDE_ACCT_SOURCES="$BATS_TEST_TMPDIR/sources"
-  printf '# codex reserve=99 is a comment\ncodex codex ~/x reserve=15 max_live=3\nnim litellm-key ~/y rpm=40 run_rpm=13\n' > "$CLAUDE_ACCT_SOURCES"
+  printf '# codex reserve=99 is a comment\ncodex codex ~/x reserve=15 priority=low\nnim litellm-key ~/y rpm=40 run_rpm=13\n' > "$CLAUDE_ACCT_SOURCES"
   assert_equal "$(settings_conf_name source.codex.reserve)" codex.reserve
   assert_equal "$(settings_conf_file source.codex.reserve)" "$CLAUDE_ACCT_SOURCES"
   assert_equal "$(settings_default source.codex.reserve)" 15
@@ -763,7 +825,7 @@ ROWS
   # the private repo's shape: its origin is on a listed Forgejo host, reached here through an ssh stub
   local fj="$SANDBOX/fj.git" d="$SANDBOX/fjrepo"
   mkdir -p "$d" "$SANDBOX/stubbin"
-  sed 's/^DISPATCH_TARGET_PRESENT=.*/DISPATCH_TARGET_PRESENT="0"  # why/' "$REPO_ROOT/tests/fixtures/fleet-dispatch.conf" > "$d/fleet-dispatch.conf"
+  sed 's/^DISPATCH_CHAIN_FLOOR=.*/DISPATCH_CHAIN_FLOOR="0"  # why/' "$REPO_ROOT/tests/fixtures/fleet-dispatch.conf" > "$d/fleet-dispatch.conf"
   printf '#!/usr/bin/env bash\nc=${!#}; c=${c%%%% *}; exec git "${c#git-}" "%s"\n' "$fj" > "$SANDBOX/stubbin/fj-ssh"
   printf '#!/bin/sh\ncat > /dev/null\nprintf "%%s\\n" "$@" > "%s/curl.args"\necho "{\\"html_url\\": \\"https://forge.test/o/fjrepo/pulls/7\\"}"\n' "$SANDBOX" > "$SANDBOX/stubbin/fj-curl"
   chmod +x "$SANDBOX/stubbin/fj-ssh" "$SANDBOX/stubbin/fj-curl"
@@ -773,19 +835,19 @@ ROWS
   git -C "$d" remote add origin ssh://git@forge.test/o/fjrepo.git
   export GIT_SSH="$SANDBOX/stubbin/fj-ssh" GIT_SSH_VARIANT=simple SO_FORGEJO_HOSTS=forge.test FORGEJO_TOKEN=t SO_CURL="$SANDBOX/stubbin/fj-curl" DISPATCH_CONF="$d/fleet-dispatch.conf"
   git -C "$d" push -q origin main
-  run "$ST" set dispatch.TARGET_PRESENT 9
+  run "$ST" set dispatch.CHAIN_FLOOR 9
   assert_success
-  run "$ST" promote dispatch.TARGET_PRESENT
+  run "$ST" promote dispatch.CHAIN_FLOOR
   assert_success
   assert_output --partial "in 1 PR(s), https://forge.test/o/fjrepo/pulls/7;"
-  wt="$SANDBOX/wts/fjrepo-promote-dispatch-target-present"
-  grep -qx 'DISPATCH_TARGET_PRESENT="9"  # why' "$wt/fleet-dispatch.conf"
-  git -C "$fj" rev-parse --verify -q settings-promote-dispatch-target-present
+  wt="$SANDBOX/wts/fjrepo-promote-dispatch-chain-floor"
+  grep -qx 'DISPATCH_CHAIN_FLOOR="9"  # why' "$wt/fleet-dispatch.conf"
+  git -C "$fj" rev-parse --verify -q settings-promote-dispatch-chain-floor
   # the PR went to the Forgejo pulls API of that repo, with the branch, base and After deploy line
   grep -qx "https://forge.test/api/v1/repos/o/fjrepo/pulls" "$SANDBOX/curl.args"
   body=$(grep -A1 -x -- --data-binary "$SANDBOX/curl.args" | tail -1)
-  assert_equal "$(jq -r '[.head, .base] | join(" ")' <<<"$body")" "settings-promote-dispatch-target-present main"
-  [[ "$(jq -r .body <<<"$body")" == *"After deploy: settings end dispatch.TARGET_PRESENT" ]]
+  assert_equal "$(jq -r '[.head, .base] | join(" ")' <<<"$body")" "settings-promote-dispatch-chain-floor main"
+  [[ "$(jq -r .body <<<"$body")" == *"After deploy: settings end dispatch.CHAIN_FLOOR" ]]
   [ ! -e "$SANDBOX/gh/1" ]
 }
 

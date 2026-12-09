@@ -117,6 +117,43 @@ fn noted(ask: &Ask, option: &str) -> String {
     }
 }
 
+/// What the human disagreed on in one answered ask: (the recommendation or live answer they
+/// overrode, what they chose, when). None for an ask they agreed with or the judge answered.
+fn disagreement<'a>(
+    a: &'a Ask,
+    picks: &'a HashMap<String, String>,
+) -> Option<(String, String, &'a str)> {
+    let over = a.get("judge_override");
+    if !over.is_empty() && over != "none" && over != "kept" {
+        let said = match a.get("assume_answer") {
+            "" => a.get("answer"),
+            s => s,
+        };
+        return Some((
+            said.to_string(),
+            over.to_string(),
+            a.get("judge_override_at"),
+        ));
+    }
+    if a.get("answered_by") == "judge"
+        || a.all("answered_by").first().is_some_and(|b| *b != "human")
+    {
+        return None;
+    }
+    let h = picks
+        .get(a.get("id"))
+        .map_or(a.get("answer"), String::as_str);
+    let named = a.options().contains(&h);
+    if !named || h.to_lowercase() == a.get("recommend").to_lowercase() {
+        return None;
+    }
+    Some((
+        a.get("recommend").to_string(),
+        h.to_string(),
+        a.get("answered_at"),
+    ))
+}
+
 /// The human's disagreements decided before `before` (an ISO time), newest first, at most `cap`,
 /// one line each: an ask they answered with another option than the recommendation, or a live
 /// answer they overrode. Only earlier ones count, so a re-judged ask never reads its own answer.
@@ -136,23 +173,7 @@ pub fn precedents(env: &Env, before: &str, cap: usize) -> Vec<String> {
     let picks = answer_picks(&asks.iter().collect::<Vec<_>>());
     let mut rows: Vec<(i64, String)> = Vec::new();
     for a in &asks {
-        let over = a.get("judge_override");
-        let (said, chose, at) = if !over.is_empty() && over != "none" && over != "kept" {
-            let said = match a.get("assume_answer") {
-                "" => a.get("answer"),
-                s => s,
-            };
-            (said.to_string(), over.to_string(), a.get("judge_override_at"))
-        } else if a.get("answered_by") == "judge" {
-            continue;
-        } else if a.all("answered_by").first().is_none_or(|b| *b == "human") {
-            let h = picks.get(a.get("id")).map_or(a.get("answer"), String::as_str);
-            let named = a.options().iter().any(|o| *o == h);
-            if !named || h.to_lowercase() == a.get("recommend").to_lowercase() {
-                continue;
-            }
-            (a.get("recommend").to_string(), h.to_string(), a.get("answered_at"))
-        } else {
+        let Some((said, chose, at)) = disagreement(a, &picks) else {
             continue;
         };
         let Some(t) = epoch(at).filter(|t| *t < before) else {
@@ -244,7 +265,11 @@ pub fn standing_rows(
             shape,
             answer: last[last.len() - 1].1.clone(),
             n: last.len(),
-            ids: last.iter().map(|r| r.2.as_str()).collect::<Vec<_>>().join(","),
+            ids: last
+                .iter()
+                .map(|r| r.2.as_str())
+                .collect::<Vec<_>>()
+                .join(","),
         });
     }
     out
@@ -336,8 +361,22 @@ fn propose_row(env: &Env, r: &Standing) {
     let arg = format!("feat(asks): add the standing order `{row}` to standing-orders.conf in the private repo, .config/agentctl/agents (the human accepted it after {} same answers: asks {}) #size/s", r.n, r.ids);
     let mut words = sys::words(env.ctx.s("AGENT_ASK_PROPOSE_CMD"));
     words.extend([
-        "add", "--stream", "standing-orders", "--project", "agent-runtime", "--verb", "queue",
-        "--key", &key, "--why", &why, "--evidence", &r.ids, "--arg", &arg, &title,
+        "add",
+        "--stream",
+        "standing-orders",
+        "--project",
+        "agent-runtime",
+        "--verb",
+        "queue",
+        "--key",
+        &key,
+        "--why",
+        &why,
+        "--evidence",
+        &r.ids,
+        "--arg",
+        &arg,
+        &title,
     ]);
     let filed = sys::run(
         &words,
@@ -421,14 +460,23 @@ mod tests {
         let rows = standing_rows(&asks, 3, 60, &[], now);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].shape, "merge pr #N?");
-        assert_eq!((rows[0].answer.as_str(), rows[0].n, rows[0].ids.as_str()), ("yes", 3, "1,2,3"));
+        assert_eq!(
+            (rows[0].answer.as_str(), rows[0].n, rows[0].ids.as_str()),
+            ("yes", 3, "1,2,3")
+        );
         let have = vec!["p/question/merge pr #N?=yes".to_string()];
         assert!(standing_rows(&asks, 3, 60, &have, now).is_empty());
         assert!(standing_rows(&asks, 4, 60, &[], now).is_empty());
-        assert!(standing_rows(&asks, 3, 1, &[], now).is_empty(), "outside the window");
+        assert!(
+            standing_rows(&asks, 3, 1, &[], now).is_empty(),
+            "outside the window"
+        );
         let mut mixed = asks;
         mixed.push(mk("4", "2026-12-04T00:00:00Z", "no"));
-        assert!(standing_rows(&mixed, 3, 60, &[], now).is_empty(), "the last three differ");
+        assert!(
+            standing_rows(&mixed, 3, 60, &[], now).is_empty(),
+            "the last three differ"
+        );
     }
 
     #[test]

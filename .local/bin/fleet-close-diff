@@ -54,14 +54,22 @@ default() {
 
 # verdicts <rev|path>: one {id, target, bucket, v, why} per session in the document.
 verdicts() {
-  local src prog out sid args chat
+  local src prog out sid args chat keep
   src="$(source_of "$1")" || { echo "fleet-close-diff: cannot read fleet-sessions at $1" >&2; return 2; }
   prog="$(close_jq <<<"$src")" || { echo "fleet-close-diff: no CLOSE_JQ in $1" >&2; return 2; }
+  # bounded: a number, flag or timestamp
   args=(--argjson idle_close "$(default "$src" FLEET_IDLE_CLOSE_MIN)") || return 2
   # The chat threshold exists only in a version that sets its default (before 2026-11-18, none);
   # an unused --argjson is harmless, so it is passed whenever there is a value.
   if chat="$(default "$src" FLEET_CHAT_CLOSE_H 2>/dev/null)"; then
+    # bounded: a number, flag or timestamp
     args+=(--argjson chat_close_h "$chat")
+  fi
+  # session.KEEP_HAND_OPEN, in a version whose program reads it: the setting in force now (an older
+  # program does not read it, so the diff shows what the switch changes). An unset one leaves the program's own true.
+  if grep -q 'keep_hand_open' <<<"$prog"; then
+    keep="${FLEET_KEEP_HAND_OPEN:-$("$(dirname "$(readlink -f "$0")")/settings" get session.KEEP_HAND_OPEN 2>/dev/null || true)}"
+    [ -z "$keep" ] || args+=(--arg keep_hand_open "$keep")
   fi
   out='.close = null | '"$prog"' | {id: (.session_id // .target), target, bucket, v: (.close.verdict // "-"), why: (.close.why // "-")}'
   if [ "$self" = 0 ]; then

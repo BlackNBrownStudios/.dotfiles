@@ -39,11 +39,12 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `harness_prep` | branch | agy prepares its srt settings, the others a lane sandbox | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `harness_ready_why` | branch | a worker runs a run type with a ready_probe (its tools, command, timeout and messages are the profile's: codex login, agy usage and its model list), or a sandboxed opencode harness with a config_dir (read from the map) | ready_probe | done |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `here_harness_why` | branch | claude spends an account, not a source, so only another harness's source pins it to the host its login is on (claude-acct source-host) | harnesses | keep |
-| `.local/src/fleet-dispatch/lib/hosts.sh` | `host_agent` | branch | a cloud-ok or trainee-batch item has no agent pin; a trainee pass places on TRAINEE_HARNESS | harnesses | keep |
+| `.local/src/fleet-dispatch/lib/hosts.sh` | `host_agent` | branch | a cloud-ok or trainee-batch item has no agent pin; a trainee pass places on TRAINEE_HARNESS; any other on route's pick (route_unplaced) | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `host_runs` | branch | a worker takes a launcher in its kit, and a non-claude harness by assignment | host_tool | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `host_start_why` | branch | a worker runs an item only when its launcher is in the kit | host_tool | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `host_takers` | branch | classes a host takes: canary and trainee | item_match | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `host_why` | name | the sentence lists the kit: claude, codex | host_tool | keep |
+| `.local/src/fleet-dispatch/lib/hosts.sh` | `route_unplaced` | default | an item route places nowhere keeps its own agent, claude when it names none | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `stuck_on` | branch | a stuck run is a claude one with a session | liveness | keep |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `canary_idle` | name | reads the canary top-up's idle stamp, `$DIR/canary-idle` | item_match | keep |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `canary_top_up` | owner | tops the queue up with canary items for the lanes that have room | item_match | ar-3981 |
@@ -53,7 +54,7 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `cmd_run_log` | branch | reads the opencode log of a gateway run | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `cmd_run_result` | branch | a run's result is the trainee patch when one was left | judged_by | keep |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `direct_why` | name | calls trainee_load for the ladder config of a direct run | item_match | keep |
-| `.local/src/fleet-dispatch/lib/ladder.sh` | `harness_end_classifier` | branch | the map's end_classifier, else the profile's for a harness the map lacks (claude) | end_classifier | done |
+| `.local/src/fleet-dispatch/lib/ladder.sh` | `harness_end_classifier` | branch | the map's end_classifier, else the profile's (claude, whose map entry states none) | end_classifier | done |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `item_agy_end` | owner | reads an agy run's log for why it ended | end_classifier | ar-3981 |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `item_end` | branch | the case over the classifier (opencode, agy, claude, codex): each reads its own record; no case on a harness name | end_classifier | done |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `item_rollout` | branch | finds a Codex rollout, only for a codex launcher | end_classifier | ar-3981 |
@@ -163,8 +164,8 @@ These files read a run type too. Their rows are checked for existence only, so a
 | `.local/src/agent-queue/lib/add.sh` | `add_check_args` | name | --from names canary and trainee as origins | item_match | keep |
 | `.local/src/agent-queue/lib/add.sh` | `add_story` | name | a canary or trainee item needs no story | item_match | keep |
 | `.local/src/agent-queue/lib/add.sh` | `cmd_add` | default | an item's agent defaults to claude | default | keep |
-| `.local/src/agent-queue/lib/admission.sh` | `add_board_hold` | branch | a canary or trainee item waits on no gate | item_match | keep |
-| `.local/src/agent-queue/lib/admission.sh` | `row_guard` | branch | --row refuses a canary or trainee origin | item_match | keep |
+| `.local/src/agent-queue/lib/holds.sh` | `add_board_hold` | branch | a canary or trainee item waits on no gate (the branch is `src/queue/admit.rs` board_hold) | item_match | keep |
+| `.local/src/agent-queue/lib/holds.sh` | `row_guard` | branch | --row refuses a canary or trainee origin (the branch is `src/queue/admit.rs` row_guard) | item_match | keep |
 | `.local/src/agent-queue/lib/move.sh` | `cmd_claim` | branch | a claim by a claude item records its account, another harness's does not | default | keep |
 | `.local/src/agent-queue/lib/move.sh` | `lane_outcome` | branch | a failed canary with no end is unrated: canary-close gives its verdict | judged_by | ar-3981 |
 | `.local/src/agent-run/agentctl-run` | `(top)` | branch | a call context outside claude needs a role | - | keep |

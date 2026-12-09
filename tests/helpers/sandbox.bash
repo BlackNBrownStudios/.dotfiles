@@ -124,6 +124,9 @@ sandbox_tool_files() {
   # publish there as a side effect, and on the workstation it exists. A test that wants the
   # files makes this directory itself.
   export PROM_TEXTFILE_DIR="$SANDBOX/textfile"
+  # fleet-bench answers kpi, rules and ledger from its last run (kept.sh), while a test changes the fixtures between two
+  # reads: every read runs now, and a test of a kept read turns it on for its own case.
+  export BENCH_KEPT_MAX_S=0
   # fleet-dispatch reads its tuning from DISPATCH_CONF and exits 78 on a missing key, holding no
   # default of its own: every suite runs on the fixture conf, and a test changes a key with dispatch_conf.
   export DISPATCH_CONF="$SANDBOX/fleet-dispatch.conf"
@@ -192,7 +195,13 @@ sandbox_split_tool() {
   cp -r "$REPO_ROOT/.local/src/$1" "$SANDBOX/src/$1"
   if [ "$(readlink "$REPO_ROOT/.local/bin/$1" 2>/dev/null)" = "../src/$front" ]; then
     mkdir -p "$SANDBOX/src/${front%/*}"
-    if [ "${2:-}" = shared ]; then
+    if [ "${2:-}" = shared ] && [ ! -x "$REPO_ROOT/.local/src/$front" ]; then
+      # No built front (a run that is not CI's: the overlay gate and queue-doc.yml run registry suites that never call
+      # the tool). Setup must not need the build, a call of it must: the launcher fails loud, never falls back to the bash.
+      rm -f "$SANDBOX/bin/$1"
+      printf '#!/bin/sh\necho "%s: the Rust front is not built (cargo build --release -p fleet, in .local/src/fleet)" >&2\nexit 127\n' "$1" > "$SANDBOX/bin/$1"
+      chmod +x "$SANDBOX/bin/$1"
+    elif [ "${2:-}" = shared ]; then
       # Every sandboxed test runs this (sandbox_stubs) and a binary is about 1 MB, in a /tmp that is memory and
       # keeps each test's directory until the run ends (integ 3/6 ran it out at test 542): one copy a run, hard
       # linked into each sandbox. A hard link shares its inode, so $SANDBOX/bin/<tool> is a launcher of it, not a
@@ -321,7 +330,7 @@ sandbox_stubs() {
   # The REPO's own bins, on PATH. Not stubs -- the real scripts, which is the point:
   # subjects shell out to `agent-ask` by name, and its whole state lives under $HOME
   # (`ASKS_ROOT="$HOME/.agent/asks"`), which is already sandboxed. There is nothing to fake.
-  # `settings` too: the real notes binary reads `settings get intake.daily_cap` by name, on the fixture
+  # `settings` too: the real notes binary runs `settings get` by name (doctor's urgent bars), on the fixture
   # registry (SETTINGS_REGISTRY above) and the sandbox HOME's overrides.
   #
   # Without this a developer's own `~/.local/bin` supplies `agent-ask` on a laptop and

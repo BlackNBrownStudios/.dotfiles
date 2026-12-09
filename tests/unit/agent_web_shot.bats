@@ -147,6 +147,32 @@ agents.example #infra not drawn
 agents.example #infra drew #home (120 ms)"
 }
 
+@test "agent-web-shot --waterfall lists the requests up to the drawn mark in start order and marks one that ended after it (ar-8498)" {
+  run python3 -I - "$BIN" <<'PY'
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("agent_web_shot", sys.argv[1])
+spec = importlib.util.spec_from_loader(loader.name, loader)
+shot = importlib.util.module_from_spec(spec); loader.exec_module(shot)
+rows = [[260, 250, 510, "/api/asks/parked"], [0, 10, 10, "/"], [700, 3, 703, "/api/late"], [96, 20, 116, "/api/action"]]
+print("\n".join(shot.waterfall_lines(rows, 500)))
+print("\n".join(shot.waterfall_lines(rows[3:], None)))
+PY
+  assert_success
+  assert_output "  start   wait    end  path
+      0     10     10  /
+     96     20    116  /api/action
+    260    250    510  /api/asks/parked  (after drawn)
+  start   wait    end  path
+     96     20    116  /api/action"
+}
+
+@test "agent-web-shot --waterfall implies --time, so it needs no --out (ar-8498)" {
+  run python3 -I "$BIN" --waterfall
+  assert_failure
+  assert_output --partial "name a HASH or --every-tab"
+  refute_output --partial "--out is required"
+}
+
 # --login's key on the agent-web host, run here with HOME a scratch dir: no ssh, no server.
 keys() {
   HOME="$BATS_TEST_TMPDIR/home" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/home/.config" python3 -I - "$BIN" "$@" <<'PY'

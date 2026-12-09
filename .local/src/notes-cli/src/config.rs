@@ -72,7 +72,7 @@ struct RawConfig {
     #[serde(default)]
     project_type: HashMap<String, ProjectType>,
     /// The projects whose intake is gated ([`intake_gated`], `gate.rs`). Absent = [`GATED`]; a
-    /// list here replaces it whole, and an empty one turns the gate off.
+    /// list here replaces it whole, `"*"` gates every board, and an empty one turns the gate off.
     #[serde(default)]
     intake_gated: Option<Vec<String>>,
 }
@@ -120,9 +120,13 @@ pub fn sheet_shape() -> SheetShape {
     load_raw().map(|(raw, _)| raw.sheet).unwrap_or_default()
 }
 
-/// The projects a fresh install gates: agent-runtime, which filed about twice what it closed while
-/// its sessions filed their own follow-ups (plan cozy-kahn, 2026-11-24).
-const GATED: [&str; 1] = ["agent-runtime"];
+/// The entry of `intake_gated` that gates every board.
+pub const GATED_ALL: &str = "*";
+
+/// The projects a fresh install gates: every board. The human, 2026-12-08: "what i dont want is any
+/// non critical work going into inbox, should all go to improvements" (agent-runtime alone before,
+/// plan cozy-kahn 2026-11-24, while the other boards took 550 rows on 2026-12-07).
+const GATED: [&str; 1] = [GATED_ALL];
 
 /// `intake_gated`: the projects whose board takes a session's row only as an evidenced fault, a
 /// plan phase or the person's ask (`gate.rs`). The config's own list when it has one, else [`GATED`].
@@ -133,27 +137,9 @@ pub fn intake_gated() -> Vec<String> {
         .unwrap_or_else(|| GATED.iter().map(|s| s.to_string()).collect())
 }
 
-/// `intake.daily_cap`: the most new agent rows any project's board takes in a local day
-/// (`gate.rs`), gated or not; only the human's own words pass it, and 0 takes none. Its default is
-/// its row in the settings registry and a live override lays over it (`settings set
-/// intake.daily_cap N`, the Settings tab), so this asks the one reader, the `settings` CLI
-/// (`.local/src/docs/settings.md`). A value that cannot be read is an error, never a default. Read
-/// once a process: a filing checks it on each row, and the CLI is short-lived.
-pub fn intake_daily_cap() -> Result<u32> {
-    static CAP: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    const KEY: &str = "intake.daily_cap";
-    if let Some(cap) = CAP.get() {
-        return Ok(*cap);
-    }
-    // A unit test reads the fixture registry's default, as admission's table reads its fixture: no
-    // `settings` CLI is on PATH there. A test that spawns the binary puts one on PATH (tests/support/caller.rs).
-    #[cfg(test)]
-    let cap = settings_fixture_default(KEY)
-        .as_u64()
-        .expect("an int default") as u32;
-    #[cfg(not(test))]
-    let cap = settings_cli_int(KEY)?;
-    Ok(*CAP.get_or_init(|| cap))
+/// Whether `project` is in the gated list `gated` ([`intake_gated`]): named, or [`GATED_ALL`].
+pub fn gated_in(gated: &[String], project: &str) -> bool {
+    gated.iter().any(|g| g == project || g == GATED_ALL)
 }
 
 /// `settings get KEY`, trimmed; a value that cannot be read is an error, never a default.
@@ -174,14 +160,6 @@ fn settings_cli_get(key: &str) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
-/// `settings get KEY` as a whole number.
-#[cfg_attr(test, allow(dead_code))]
-fn settings_cli_int(key: &str) -> Result<u32> {
-    let text = settings_cli_get(key)?;
-    text.parse()
-        .with_context(|| format!("`settings get {key}` printed {text:?}, not a whole number"))
-}
-
 /// The two bars `notes doctor` holds a board's urgent rows to: `kpi.urgent_per_board_max` (more
 /// than this and urgent says nothing about what starts first) and `kpi.stale_urgent_d_max` (an urgent
 /// row open longer is not being treated as urgent), each the `kpi-thresholds` line under any live
@@ -200,24 +178,6 @@ pub fn urgent_bars() -> Result<(usize, i64)> {
                 .with_context(|| format!("kpi.stale_urgent_d_max printed {days:?}"))?,
         ))
     }
-}
-
-#[cfg(test)]
-const SETTINGS_FIXTURE: &str = include_str!("../../../../tests/fixtures/settings/settings.json");
-
-/// The `default` of `key`'s row in the fixture registry.
-#[cfg(test)]
-fn settings_fixture_default(key: &str) -> serde_json::Value {
-    let doc: serde_json::Value =
-        serde_json::from_str(SETTINGS_FIXTURE).expect("the fixture parses");
-    let rows = doc["settings"]
-        .as_array()
-        .expect("the fixture has settings");
-    let row = rows
-        .iter()
-        .find(|r| r["key"] == key)
-        .expect("the fixture has the key");
-    row["default"].clone()
 }
 
 /// `[release]`: a project's release cadence by stage (`stages.md`, "Versions"). The defaults
@@ -700,12 +660,18 @@ pub struct Profile {
     pub search_dirs: Vec<PathBuf>,
     pub state_dir: PathBuf,
     pub log_file: PathBuf,
-    /// The daily cap's per-host intake ledger (`gate::ledger_note`): `~/.agent/intake`, in the agent
-    /// store (`$AGENT_STORE_DIR`), which store-sync carries to every host so each counts the fleet's rows.
+    /// The per-host intake ledger (`intake_ledger::note`): `~/.agent/intake`, in the agent store
+    /// (`$AGENT_STORE_DIR`), which store-sync carries to every host so `notes log` shows the fleet's rows.
     pub intake_ledger: PathBuf,
 }
 
 impl Profile {
+    /// The write lock `<state_dir>/<name>.lock`, released when dropped: each file a writer reads,
+    /// changes and writes whole has its own name (`backlog::LOCK`, `project_tasks::LOCK`, `report::LOCK`).
+    pub(crate) fn lock(&self, name: &str) -> Result<crate::md::FileLock> {
+        crate::md::lock_file(&self.state_dir.join(format!("{name}.lock")))
+    }
+
     /// The reports agents file for the human: `<root>/inbox`.
     pub fn inbox(&self) -> PathBuf {
         self.root.join(INBOX_DIR)
@@ -1112,7 +1078,7 @@ pub fn resolve(override_name: Option<&str>) -> Result<Profile> {
     })
 }
 
-/// The daily cap's per-host ledger dir: the `intake` store (`$AGENT_STORE_DIR`, else `~/.agent`).
+/// The per-host intake ledger dir: the `intake` store (`$AGENT_STORE_DIR`, else `~/.agent`).
 fn intake_ledger_dir() -> PathBuf {
     agent_core::store::path("intake")
 }

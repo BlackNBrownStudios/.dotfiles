@@ -709,7 +709,8 @@ impl Home {
         parts.push((ONLY_YOU, w.human));
         parts.push((SESSIONS, w.sessions));
         // Every pending ask is in exactly one of Question (the kind split), Decide or Parked
-        // (a test fails when one is in none or two), so the parts add up to the open asks.
+        // (a test fails when one is in none or two), so the parts add up to the open asks plus
+        // the plans waiting on approval, which Decide also counts (`Need::is_decision`).
         parts.push((DECIDE, self.decisions.len()));
         parts.push((PARKED, self.parked.len()));
         parts

@@ -2,11 +2,11 @@
 //! the answer it gives at post. The one reader of DELAY_RULES.
 
 use super::state;
+use super::sys;
 use super::sys::{fm_set, Env};
+use agent_core::asks::Ask;
 use std::collections::HashMap;
 use std::path::Path;
-use super::sys;
-use agent_core::asks::Ask;
 
 /// One live cell: the judge answers `rule` at `level` after `wait` minutes.
 #[derive(Debug, PartialEq)]
@@ -21,7 +21,9 @@ pub struct Cell {
 fn parse_row<'a>(row: &'a str, hard_stops: &[&str]) -> Result<(&'a str, &'a str, i64), String> {
     let kind = row.split(['@', '=']).next().unwrap_or("");
     if hard_stops.contains(&kind) {
-        return Err(format!("DELAY_RULES refuses {kind}: a hard stop is the human's"));
+        return Err(format!(
+            "DELAY_RULES refuses {kind}: a hard stop is the human's"
+        ));
     }
     let bad = || format!("DELAY_RULES refuses '{row}': a row is <type>@<level>=<minutes>");
     let (kind, rest) = row.split_once('@').ok_or_else(bad)?;
@@ -50,7 +52,10 @@ pub fn cells(
 ) -> Vec<Cell> {
     let mut ceil: HashMap<&str, usize> = HashMap::new();
     let mut out = Vec::new();
-    for row in rules.split([',', ' ', '\t', '\n']).filter(|r| !r.is_empty()) {
+    for row in rules
+        .split([',', ' ', '\t', '\n'])
+        .filter(|r| !r.is_empty())
+    {
         let (kind, level, wait) = match parse_row(row, hard_stops) {
             Ok(r) => r,
             Err(e) => {
@@ -86,7 +91,13 @@ pub fn cells(
 
 /// The cells the judge answers now, read from the entry's settings; each refusal on stderr.
 pub fn live(env: &Env) -> Vec<Cell> {
-    let words = |k: &str| env.ctx.s(k).split_whitespace().map(str::to_string).collect::<Vec<_>>();
+    let words = |k: &str| {
+        env.ctx
+            .s(k)
+            .split_whitespace()
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
     let (levels, stops) = (words("JUDGE_LEVELS"), words("JUDGE_HARD_STOPS"));
     let demoted: Vec<String> = std::fs::read_to_string(env.ctx.s("AGENT_ASK_DEMOTED"))
         .unwrap_or_default()
@@ -222,7 +233,10 @@ mod tests {
         let mut said = Vec::new();
         let d: Vec<String> = demoted.iter().map(|s| s.to_string()).collect();
         let c = cells(rules, LEVELS, &["external"], &d, &mut |e| said.push(e));
-        (c.into_iter().map(|c| (c.rule, c.level, c.wait)).collect(), said)
+        (
+            c.into_iter().map(|c| (c.rule, c.level, c.wait)).collect(),
+            said,
+        )
     }
 
     fn t(a: &str, b: &str, n: i64) -> (String, String, i64) {
@@ -233,7 +247,10 @@ mod tests {
     fn a_row_covers_each_level_band_above_the_last_one_of_its_type() {
         let (c, said) = read("t@repo=0,t@fleet=240", &[]);
         assert!(said.is_empty());
-        assert_eq!(c, [t("t", "self", 0), t("t", "repo", 0), t("t", "fleet", 240)]);
+        assert_eq!(
+            c,
+            [t("t", "self", 0), t("t", "repo", 0), t("t", "fleet", 240)]
+        );
     }
 
     #[test]
@@ -244,7 +261,10 @@ mod tests {
 
     #[test]
     fn a_bad_row_is_refused_with_its_reason_and_the_rest_read() {
-        let (c, said) = read("external@repo=0 x@repo t@nope=1 u@fleet=1 u@repo=2 ok@self=3", &[]);
+        let (c, said) = read(
+            "external@repo=0 x@repo t@nope=1 u@fleet=1 u@repo=2 ok@self=3",
+            &[],
+        );
         assert_eq!(c.len(), 4, "u's three bands and ok: {c:?}");
         assert_eq!(
             said,
@@ -274,8 +294,14 @@ mod tests {
             live("judge: answer:go on\njudge_rule: t\njudge_level: self\n"),
             Some("go on".into())
         );
-        assert_eq!(live("judge: answer:x\njudge_rule: t\njudge_level: fleet\n"), None);
-        assert_eq!(live("judge: human\njudge_rule: t\njudge_level: repo\n"), None);
+        assert_eq!(
+            live("judge: answer:x\njudge_rule: t\njudge_level: fleet\n"),
+            None
+        );
+        assert_eq!(
+            live("judge: human\njudge_rule: t\njudge_level: repo\n"),
+            None
+        );
         assert_eq!(
             live("judge: take-recommend\njudge_rule: t\njudge_level: repo\nrecommend: a\nkind: approval\n"),
             None

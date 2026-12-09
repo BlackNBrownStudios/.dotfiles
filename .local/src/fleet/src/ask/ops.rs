@@ -29,7 +29,9 @@ pub fn table(c: &crate::call::Call) -> Result<Out, String> {
     match c.op.as_str() {
         "judge" => {
             let id = c.word(0, "an id")?;
-            let said = std::env::var("AGENT_ASK_SAID").ok().filter(|s| !s.is_empty());
+            let said = std::env::var("AGENT_ASK_SAID")
+                .ok()
+                .filter(|s| !s.is_empty());
             Ok((String::new(), judge::judge(&env()?, id, said)))
         }
         "precedents" => {
@@ -38,7 +40,9 @@ pub fn table(c: &crate::call::Call) -> Result<Out, String> {
             let cap = super::sys::ok("settings_require runner.ask-judge.PRECEDENTS", &[])
                 .and_then(|v| v.trim().parse::<usize>().ok());
             let Some(cap) = cap else {
-                eprintln!("agent-ask: the precedents could not be read (runner.ask-judge.PRECEDENTS)");
+                eprintln!(
+                    "agent-ask: the precedents could not be read (runner.ask-judge.PRECEDENTS)"
+                );
                 return Ok((String::new(), 1));
             };
             Ok((lines(learn::precedents(&env, before, cap)), 0))
@@ -83,7 +87,10 @@ fn judge_record(c: &crate::call::Call) -> Result<Out, String> {
     if pairs.len() % 2 == 1 {
         return Err("judge-record: a key without a value".into());
     }
-    let more: Vec<(&str, &str)> = pairs.chunks(2).map(|p| (p[0].as_str(), p[1].as_str())).collect();
+    let more: Vec<(&str, &str)> = pairs
+        .chunks(2)
+        .map(|p| (p[0].as_str(), p[1].as_str()))
+        .collect();
     judge::record(&env()?, file, judge_v, rule, reason, call, &more);
     Ok((String::new(), 0))
 }
@@ -103,14 +110,28 @@ fn steps(c: &crate::call::Call) -> Result<Out, String> {
         }
         "settle-by-verdict" => Ok(said(route::settle_by_verdict(&env()?, file()?))),
         "route-knowledge" => {
-            let (kind, extra) = (c.word(1, "a kind")?, c.words.get(2).map_or("", String::as_str));
-            Ok((String::new(), route::route_knowledge(&env()?, file()?, kind, extra)))
+            let (kind, extra) = (
+                c.word(1, "a kind")?,
+                c.words.get(2).map_or("", String::as_str),
+            );
+            Ok((
+                String::new(),
+                route::route_knowledge(&env()?, file()?, kind, extra),
+            ))
         }
         "standing-settle" => {
             let extra = c.words.get(1).map_or("", String::as_str);
             let wait = c.words.get(2).is_some_and(|w| w == "1");
             Ok(said(route::standing_settle(&env()?, file()?, extra, wait)))
         }
+        op => steps_state(c, op),
+    }
+}
+
+/// The steps that read or move an ask's state: routed, holds, reopen, the judge record.
+fn steps_state(c: &crate::call::Call, op: &str) -> Result<Out, String> {
+    let file = || c.word(0, "a file").map(Path::new);
+    match op {
         "is-routed" => yes(env()?.ask(file()?).routed()),
         "routed-hold-stands" => {
             let env = env()?;
@@ -123,7 +144,10 @@ fn steps(c: &crate::call::Call) -> Result<Out, String> {
             Ok((String::new(), 0))
         }
         "add-reopen" => {
-            let sids: Vec<&str> = c.words[1.min(c.words.len())..].iter().map(String::as_str).collect();
+            let sids: Vec<&str> = c.words[1.min(c.words.len())..]
+                .iter()
+                .map(String::as_str)
+                .collect();
             let rc = match route::add_reopen(&env()?, file()?, &sids) {
                 Ok(()) => 0,
                 Err(e) => {
