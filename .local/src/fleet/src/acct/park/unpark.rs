@@ -52,6 +52,15 @@ fn drop_ledger(l: &Ledger, lock: &mut Lock, why: &str, note: &str) -> i32 {
     i32::from(l.verb == "move")
 }
 
+/// A ledger whose worktree or tmux session is gone is dropped or refused; its exit code, or none
+/// while there is something to resume into.
+fn gone(l: &Ledger, lock: &mut Lock) -> Option<i32> {
+    if !Path::new(&l.p.cwd).is_dir() {
+        return Some(drop_gone(l, lock));
+    }
+    (!sys::has_session(&l.p.server, &l.p.tmux_session)).then(|| session_gone(l, lock))
+}
+
 /// The ledger of a worktree that is gone is dropped: claude finds a session by its folder, so
 /// nothing can resume it, and the ledger would only fail every later unpark. Checked before tmux,
 /// since the worktree and its tmux session usually go together (wt done). The message carries the
@@ -219,17 +228,15 @@ pub fn unpark_ledger(
         Ok(p) => p,
         Err(code) => return code,
     };
-    if !Path::new(&p.cwd).is_dir() {
-        return drop_gone(
-            &Ledger {
-                env,
-                verb,
-                what: &what,
-                file,
-                p: &p,
-            },
-            lock,
-        );
+    let l = Ledger {
+        env,
+        verb,
+        what: &what,
+        file,
+        p: &p,
+    };
+    if let Some(code) = gone(&l, lock) {
+        return code;
     }
     let d = given
         .cloned()
@@ -239,18 +246,6 @@ pub fn unpark_ledger(
             note: "no usage data".into(),
             ..Dest::default()
         });
-    if !sys::has_session(&p.server, &p.tmux_session) {
-        return session_gone(
-            &Ledger {
-                env,
-                verb,
-                what: &what,
-                file,
-                p: &p,
-            },
-            lock,
-        );
-    }
     if let Some(why) = pane_gone(&p) {
         return refuse(verb, &what, &why);
     }
