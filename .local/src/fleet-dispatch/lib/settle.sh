@@ -232,7 +232,7 @@ reap_close_ok() {
 # line of notes' own reason (exit 6 is the intake gate or the daily cap, which only that line tells apart), so no caller has to.
 # Each non-empty detail line goes under the row (--detail). An agent row is an item reap or adopt cannot
 # settle, stuck work, so it carries `--why runtime-fault` (notes writes the reason and its #high): a gated
-# board (intake_gated, agent-runtime) refuses a row with no evidenced reason (notes exit 6, ar-7558).
+# board (intake_gated, every board by default) refuses a row with no evidenced reason (notes exit 6, ar-7558).
 # An escalation (escalate: a stuck PR whose fix or land tries are spent) is an agent row the agent board's
 # valve may refuse (exit 6: its daily cap, a paused board), and then it goes to the human sheet, which no
 # valve gates, so it reaches an owner once, not "not filed" every pass (ar-8163: dotfiles#4542, 2026-12-04).
@@ -1260,23 +1260,6 @@ reap_replays() {
   done
 }
 
-# store_fresh -- this machine's store holds origin as of now, once a reap: an item a peer host's session closed ok reads closed here, not running.
-# A worker's session closes its item in its own clone and pushes it; this clone lags that by up to a sync, and a reap that fails the stale running
-# copy makes a second close of the same item, a merge conflict that stops the peer's sync (razer-laptop, 2026-11-20: 5 items closed ok, each failed here 1 to 24 minutes later, ar-4091).
-# It runs a full sync, never `--now`, for board_fresh's reason: a clean `--now` fetches nothing, so the age check passed on the last write's push
-# and a reap requeued the stale running copy of an item razer-laptop had closed two minutes before (after-deploy-3792-ce29a78-dotfiles, 2026-11-27, ar-6542).
-# The check, not store-sync's exit code, is the verdict (worker_store_pull): a SKIP or BACKUP exits 0.
-store_fresh() {
-  if [ -z "${REAP_FRESH:-}" ]; then
-    if timeout "$WORKER_PULL_SECS" store-sync </dev/null >/dev/null 2>&1 && store-sync-age --max-min 2 </dev/null >/dev/null 2>&1; then
-      REAP_FRESH=yes
-    else
-      REAP_FRESH=no
-    fi
-  fi
-  [ "$REAP_FRESH" = yes ]
-}
-
 # cmd_reap -- reap_once under $DIR/.reap, so one reap runs at a time: a pass reaps under its own lock,
 # but the shepherd runs `fleet-dispatch reap` beside it, and two reapers each posed a cancelled ask
 # again before either recorded it (2026-11-23 10:37: rrAFt6, zMcaQs and XqrCXG, two new asks each,
@@ -1321,7 +1304,7 @@ reap_done_rows() {
 
 reap_once() {
   local s slug server sess _by project area state _weight agent started sids host want waits='' seen='' gone live lost active=()
-  unset REAP_PANEL REAP_LOST REAP_FRESH REAP_WATCH_BUSY; REAP_HOST=()
+  unset REAP_PANEL REAP_LOST FRESH_QUEUE REAP_WATCH_BUSY; REAP_HOST=()
   fleet_hosts >/dev/null   # once, so each session_live subshell inherits the roster
   reap_done_rows; pass_mark "reap rows"
   reap_jobs; pass_mark "reap jobs"
@@ -1361,7 +1344,7 @@ reap_once() {
     if [ -n "$gone" ]; then
       # A peer host's item is closed by its session in that host's clone: read origin before reading it
       # as unclosed, or this failed close conflicts with the peer's ok (ar-4091).
-      [ -z "$host" ] || store_fresh || { logline "reaped $sess: queue item $slug left for the next pass: this store could not be brought up to origin"; continue; }
+      [ -z "$host" ] || stores_fresh queue || { logline "reaped $sess: queue item $slug left for the next pass: this store could not be brought up to origin"; continue; }
       settle_item "$slug" "${sess:-${sids##* }}" "$lost"
       settle_row "$slug"
       # Closed, its mark goes at once: an item put back (agent-queue reopen) starts with no miss on record.

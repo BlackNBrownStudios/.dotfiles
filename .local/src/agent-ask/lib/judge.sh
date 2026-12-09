@@ -7,12 +7,7 @@
 # with the recs") or free text typed in a session (its "in session: " stamp dropped). The rest
 # carry no label, and a reader treats such an ask as unscorable rather than comparing its text.
 answer_picks() {
-  local id opts ans
-  while IFS=$'\t' read -r id opts ans; do
-    named_options_into "$opts" "${ans#in session: }"
-    # An if, not &&: an ask with no single pick as the last one would end the loop on 1, a failure under pipefail.
-    if [ "${#NAMED_OPTIONS[@]}" -eq 1 ]; then printf '%s\t%s\n' "$id" "${NAMED_OPTIONS[0]}"; fi
-  done < <(jq -r 'select((.answer // "") != "" and (.options // "") != "")
+  ask_store picks < <(jq -r 'select((.answer // "") != "" and (.options // "") != "")
                   | [.id, .options, (.answer | gsub("[\t\n]"; " "))] | @tsv' <<<"$1") |
     jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {(.[0]): .[1]}) | add // {}'
 }
@@ -56,7 +51,7 @@ cmd_precedents() {
 # the quote behind the rule, and `judge_call` the id of the call's calls.jsonl line.
 cmd_judge() {
   local id="${1:-}"; [ -n "$id" ] || { echo "usage: agent-ask judge <id>" >&2; return 2; }
-  local f; f="$(find_ask "$id")"
+  local f; f="$(ask_file "$id")"
   [ -n "$f" ] || { echo "agent-ask: no ask '$id'" >&2; return 1; }
   # A pending ask is scored every time: a verdict made under an older policy must not pin it.
   # An answered one keeps the verdict judge-eval scores it on.
@@ -284,7 +279,7 @@ post_settle() {
   local f="$1" settled rc=0
   settled="$(settle_by_verdict "$f")" || settled=""
   if [[ "$settled" == joined\ * ]]; then
-    joined_reply "$(find_ask "${settled#joined }")" "This question" "the same question" "$4"
+    joined_reply "$(ask_file "${settled#joined }")" "This question" "the same question" "$4"
     return
   fi
   route_knowledge "$f" "$2" "$3" || rc=$?
@@ -621,7 +616,7 @@ cmd_batch() {
     --take)
       while IFS= read -r id; do
         [ -n "$id" ] || continue
-        f="$(find_ask "$id")"
+        f="$(ask_file "$id")"
         [ -n "$f" ] && [ "$(field "$f" status)" = pending ] || continue
         # An approval is batched, never taken in bulk: it is answered by naming it.
         if [ "$(field "$f" kind)" = approval ]; then echo "agent-ask batch: $id is an approval; answer it by name" >&2; continue; fi
@@ -639,7 +634,7 @@ cmd_batch() {
   fi
   while IFS= read -r id; do
     [ -n "$id" ] || continue
-    f="$(find_ask "$id")"
+    f="$(ask_file "$id")"
     [ -n "$f" ] && [ "$(field "$f" status)" = pending ] || continue
     [[ "$(field "$f" parked_until)" > "$(now_utc)" ]] && continue
     # Once only: back from its batch park, an ask stays in each day's batch until answered.
@@ -652,7 +647,7 @@ cmd_batch() {
   done < <(cut -f2 "$AGENT_ASK_BATCH" 2>/dev/null)
   mkdir -p "$(dirname "$AGENT_ASK_BATCH")" || return 1
   tmp="$(mktemp "$AGENT_ASK_BATCH.XXXXXX")" || return 1
-  cmd_list --all --pending | awk -F'\t' -v day="$today" '
+  "$ASK_BIN/agent-ask" list --all --pending | awk -F'\t' -v day="$today" '
     $33 == "" && ($34 == "self" || $34 == "repo" || $34 == "fleet") {
       q = $6; gsub(/[\t\n]/, " ", q); print day "\t" $1 "\t" $2 "\t" $11 "\t" substr(q, 1, 300) }' > "$tmp" || { rm -f "$tmp"; return 1; }
   mv "$tmp" "$AGENT_ASK_BATCH"
@@ -698,7 +693,7 @@ settle_by_verdict() {
       # Only an ask with sessions to move and no blocker key of its own (a later post on that key
       # looks for this file) joins another.
       [ -n "$(ask_sessions "$f")" ] && [ -z "${ASK[blocker]:-}" ] || return 1
-      local to; to="$(find_ask "${by#ask:}")"
+      local to; to="$(ask_file "${by#ask:}")"
       [ -n "$to" ] && [[ "$(field "$to" created)" < "${ASK[created]:-}" ]] && { load_ask "$to"; joinable; } || return 1
       join_ask "$f" "$to" || return 1
       close_ask cancelled "$id" "joined $(field "$to" id): the same question" 2>/dev/null

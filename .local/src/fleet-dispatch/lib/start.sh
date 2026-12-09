@@ -33,7 +33,7 @@ worker_store_pull() {
 }
 
 # stack_base <item json> <project> <slug> [host] -- sets the caller's (cmd_start's) `base` to the head commit of the
-# open PR the item is stacked on (its `after:` item is live with an open PR, agent-queue stack_pr), the base its
+# open PR the item is stacked on (its `after:` item is live with an open PR, agent-queue stack_pr, src/queue/hold.rs), the base its
 # worktree is cut from, so the phase builds on its dependency's code while that PR waits for its checks; and its
 # `cwd` to that PR's checkout when it is another repo, normally only a validate item's (agent-queue holds a phase on
 # such a PR, ar-5124): the head is a commit of the PR's repo, and a validate item lands the PR from its worktree. Leaves both for an item that is not stacked. rc 1, and

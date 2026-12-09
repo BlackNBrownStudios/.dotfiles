@@ -81,7 +81,7 @@ priority_batch() {
         elif .value.state == "doing" and $cur == "" then "(started, never below #normal) " else "" end)
       + .value.text' <<<"$batch" | cut -c1-300)"
   label="$p ($lane) priority${again:+, asked again}"
-  ask "$PRIORITY_PROMPT" "${#ids[@]}" "$label" "$INBOX_PRIORITY_CMD" "${again:-sized}" || return
+  ask "$PRIORITY_PROMPT" "${#ids[@]}" "$label" "$INBOX_TRIAGE_CMD" "${again:-sized}" || return
   answered "$label" || return 1
   local -a seen=()
   while IFS=$'\x1f' read -r n prio why; do
@@ -107,12 +107,12 @@ priority_batch() {
     fi
     # An untagged started row ranks as normal, so a low answer would lower it too.
     [ "${st[n - 1]}" = open ] || [ "$(prio_sort_rank "$prio")" -le "$(prio_sort_rank "${cur[n - 1]:-normal}")" ] || continue
-    # The chain event log names the writer inbox-priority: judge-eval scores these tags as that lane's
-    # verdicts (SCORE=priority-kept), so the triager's own score must not count them. The pass runs as a
-    # machine (agent-panel caller), so the record carries the runner, not a session or queue item.
+    # The pass runs as a machine (agent-panel caller), so the chain event log names the runner, not a
+    # session or queue item: judge-eval reads a tag by inbox-triage that sets a priority as the pass's, not a
+    # correction of a filed row (pass_only), and fleet-bench's prio_default finds the last pass by it.
     local -a sel=(tag --why "$why" "${ids[n - 1]}")
     [ -z "${raws[n - 1]}" ] || sel=(--exact tag --why "$why" -- "${raws[n - 1]}")
-    AGENTCTL_NAME=inbox-priority \
+    AGENTCTL_NAME=inbox-triage \
       pt "$p" "$lane" "${sel[@]}" && TAGGED=$((TAGGED + 1))
   done < <(sed -n '/^INBOX-TRIAGE-START$/,/^INBOX-TRIAGE-END$/p' <<<"$OUT" | sed '1d;$d' | jq -rR "$PRIORITY_JQ")
   for ((n = 1; n <= ${#ids[@]}; n++)); do [ -n "${seen[n]:-}" ] || KEPT=$((KEPT + 1)); done

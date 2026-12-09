@@ -1,13 +1,16 @@
 #!/usr/bin/env bats
 # mkt-drafts: which product, channel and trigger gets a draft, and that each draft lands in the
-# outbound ledger through `mkt draft` with its approval ask. The model call and release-state are
-# stubs; mkt and agent-ask are the real ones. Today is fixed at Thu 2026-11-19.
+# outbound ledger through `mkt draft` with its approval ask, or is sent with none when it is a
+# release on a channel in mode "auto". The model call, release-state and the providers' curl
+# (helpers/mkt_providers.bash) are stubs; mkt and agent-ask are the real ones. Today is fixed at
+# Thu 2026-11-19.
 
 setup() {
   bats_require_minimum_version 1.5.0
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
+  load '../helpers/mkt_providers'
   sandbox_init basic
   MD="$REPO_ROOT/.local/bin/mkt-drafts"
   MKT="$REPO_ROOT/.local/bin/mkt"
@@ -81,13 +84,13 @@ recurring:
     products: [dodge]
     channels: [steam]
 EOF
-  # release-state: the newest tag is 4 days old (RS_TAG_AGE_DAYS), and a week of merged PRs.
+  # release-state: the newest tag (RS_TAG) is 4 days old (RS_TAG_AGE_DAYS), and a week of merged PRs.
   cat > "$RELEASE_STATE" <<'EOF'
 #!/usr/bin/env bash
 case "$1 $2" in
   "changelog --json")
     at=$(date -u -d "2026-11-19 - ${RS_TAG_AGE_DAYS:-4} days" +%s)
-    jq -nc --arg p "$3" --argjson at "$at" '{project: $p, tag: "\($p)-v1.2.0", at: $at, text: "### Added\n- a new arena"}' ;;
+    jq -nc --arg p "$3" --arg tag "${RS_TAG:-$3-v1.2.0}" --argjson at "$at" '{project: $p, tag: $tag, at: $at, text: "### Added\n- a new arena"}' ;;
   "merged --days")
     printf '%b' "${RS_PRS:-#12 feat(arena): a new map\\n#13 ci: bump the runner\\n}" ;;
   *) exit 2 ;;
@@ -217,4 +220,74 @@ rows() { "$MKT" list --json | jq 'length'; }
   [ "$("$MKT" show "$output" | jq -r .trigger)" = release:x ]
   run "$MKT" draft --project dodge --channel reddit --kind post --no-ask "$SANDBOX/d.md"
   [ "$("$MKT" show "$output" | jq 'has("trigger")')" = false ]
+}
+
+# auto <channel>: dodge posts on that channel in mode "auto", through the stubbed providers.
+auto() {
+  sed -i "s/      $1: \"draft\"/      $1: \"auto\"/" "$MKT_CHANNELS"
+  export XDG_RUNTIME_DIR="$SANDBOX/run"
+  mkdir -p "$XDG_RUNTIME_DIR"
+  mkt_providers
+}
+
+@test "plan: a release on an auto channel with an adapter is auto-send; one with no adapter, and a week or event on it, asks" {
+  auto bluesky
+  sed -i 's/      reddit: "draft"/      reddit: "auto"/' "$MKT_CHANNELS"
+  run --separate-stderr "$MD" plan --json
+  assert_success
+  [ "$(jq -r '.[] | select(.auto_send) | "\(.channel) \(.trigger)"' <<<"$output")" = 'bluesky release:dodge-v1.2.0' ]
+  [ "$(jq -r '[.[] | select(.channel == "reddit")][0].auto_send' <<<"$output")" = false ]
+  [ "$(jq '[.[] | select(.channel == "bluesky")] | length' <<<"$output")" = 4 ]
+  run --separate-stderr "$MD" plan
+  assert_line --partial $'bluesky\tpost\trelease:dodge-v1.2.0\tauto-send'
+  assert_line --partial $'bluesky\tpost\tweek:2026-W47\task'
+  [ ! -e "$CURL_LOG" ]
+}
+
+@test "run: a release on an auto channel is sent by mkt post with no ask; the rest are asked" {
+  auto bluesky
+  run --separate-stderr "$MD" run --max 20
+  assert_success
+  run "$MKT" list --json
+  local rel; rel="$(jq -c '.[] | select(.channel == "bluesky" and .trigger == "release:dodge-v1.2.0")' <<<"$output")"
+  [ "$(jq -r '[.state, .by, .verdict, .reviewed_by, (has("ask") | tostring)] | join(" ")' <<<"$rel")" = 'sent mkt post mkt false' ]
+  [ "$(jq -r .url <<<"$rel")" = https://bsky.app/profile/bnb.bsky.social/post/3kpost ]
+  # the other six are in review, each with its ask, and only the release reached the provider
+  [ "$(jq 'map(select(.state == "review" and .ask)) | length' <<<"$output")" = 6 ]
+  [ "$(grep -c createRecord "$CURL_LOG")" = 1 ]
+  run "$AGENT_ASK" list dodge --pending
+  [ "$(grep -c 'hand|skip' <<<"$output")" = 6 ]
+  [[ "$output" != *'Post for bluesky: release:'* ]]
+}
+
+@test "run: a declined release on an auto channel is a skipped row and sends nothing" {
+  auto bluesky
+  MODEL_DECLINE=1 run "$MD" run --max 20
+  assert_success
+  run "$MKT" list --json
+  [ "$(jq -r 'map(select(.state != "skipped")) | length' <<<"$output")" = 0 ]
+  [ ! -e "$CURL_LOG" ]
+}
+
+@test "run: setting the channel back to approve or off stops auto-sends on the next run" {
+  auto bluesky
+  "$MD" run --max 20
+  [ "$(grep -c createRecord "$CURL_LOG")" = 1 ]
+  # approve: the next release is asked, not sent
+  sed -i 's/      bluesky: "auto"/      bluesky: "approve"/' "$MKT_CHANNELS"
+  export RS_TAG=dodge-v1.3.0
+  run --separate-stderr "$MD" plan --json
+  [ "$(jq '[.[] | select(.auto_send)] | length' <<<"$output")" = 0 ]
+  "$MD" run --max 20
+  run "$MKT" list --json
+  [ "$(jq -r '.[] | select(.channel == "bluesky" and .trigger == "release:dodge-v1.3.0") | .state + " " + (has("ask") | tostring)' <<<"$output")" = 'review true' ]
+  [ "$(grep -c createRecord "$CURL_LOG")" = 1 ]
+  # off: the next release is not drafted at all on that channel
+  sed -i 's/      bluesky: "approve"/      bluesky: "off"/' "$MKT_CHANNELS"
+  export RS_TAG=dodge-v1.4.0
+  "$MD" run --max 20
+  run "$MKT" list --json
+  [ "$(jq '[.[] | select(.channel == "bluesky" and .trigger == "release:dodge-v1.4.0")] | length' <<<"$output")" = 0 ]
+  [ "$(jq '[.[] | select(.trigger == "release:dodge-v1.4.0")] | length' <<<"$output")" = 2 ]
+  [ "$(grep -c createRecord "$CURL_LOG")" = 1 ]
 }

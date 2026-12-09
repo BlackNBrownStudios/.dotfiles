@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# agent-ask lib/view.sh: Rendering and reading asks: render_ask and the story card (card, decision), list, count, the answer route, and trace with its Langfuse lookup.
+# agent-ask lib/view.sh: Rendering asks as the human reads them: render_ask, the story card and its answer route, the judge line, ages and wrapping, and trace.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # judge_line: the loaded ask's (load_ask) judge verdict as one line, worded as agent-web's
@@ -91,115 +91,32 @@ render_ask() {
   return 0
 }
 
-cmd_list() {
-  local key="" want="" since="" undelivered=""
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --pending)  want=pending; shift ;;
-      --undelivered) undelivered=1; shift ;;
-      --parked)   want=parked; shift ;;
-      --open)     want=open; shift ;;
-      --answered) want=answered; shift ;;
-      --since)    since="$2"; shift 2 ;;
-      --all)      key="--all"; shift ;;
-      *)          key="$1"; shift ;;
-    esac
-  done
-  [ -n "$key" ] || key="$(resolve_project)"
-
-  # `--since 7d` -> an ISO cutoff. Ask timestamps are `date +%Y-%m-%dT%H:%M:%S%z`, all
-  # written on this host in one TZ, so a lexical compare on the prefix is a date compare.
-  local cutoff=""
-  if [ -n "$since" ]; then
-    cutoff="$(date -d "-${since%d} days" +%Y-%m-%d 2>/dev/null || true)"
-  fi
-
-  # tsv: id, project, profile, status, kind, question, options, task, answered_at,
-  #      resumed_at, recommend, created, session, closed_at, closed_reason, claude_session,
-  #      judge, answered_by, option_notes, context, recommend_why, judge_rule, judge_reason,
-  #      answer_note, assume_at, resume, parked_until, delivery, delivery_note, answer,
-  #      delivery_answer, previews, audit_of, judge_level  (append new columns at the end only; parked_until is filled only while
-  #      the ask is parked, so no reader compares it with the clock)
-  # --undelivered adds the answered asks whose delivery has not gone out (queued, delivering) or
-  # failed unread, to the rows another filter picks, or alone lists just those.
-  # One awk pass over every file: a field per key per file was two forks each, 2.4 s for
-  # 368 asks. A key's first `key: ` line wins, as in `field`.
-  local files=()
-  mapfile -t files < <(ask_files "$key")
-  [ "${#files[@]}" -gt 0 ] || return 0
-  awk -v want="$want" -v undelivered="$undelivered" -v cutoff="$cutoff" -v now="$(now_utc)" '
-    BEGIN {
-      n = split("id project profile status kind question options task answered_at resumed_at recommend created session closed_at closed_reason claude_session judge answered_by option_notes context recommend_why judge_rule judge_reason answer_note assume_at resume parked_until delivery delivery_note answer delivery_answer previews audit_of judge_level", K, " ")
-    }
-    function flush(   i, d, p, row, parked, und) {
-      if (cur == "") return
-      parked = v["status"] == "pending" && v["parked_until"] > now
-      und = undelivered && v["status"] == "answered" && v["delivery"] ~ /^(queued|delivering|failed)$/
-      if (!und && undelivered && want == "") return
-      if (!und && want == "pending" && (v["status"] != "pending" || parked)) return
-      if (!und && want == "parked" && !parked) return
-      if (!und && want == "open" && v["status"] != "pending") return
-      if (!und && want == "answered" && v["status"] != "answered") return
-      if (!parked) v["parked_until"] = ""
-      if (cutoff != "" && v["answered_at"] != "") {
-        p = index(v["answered_at"], "T"); d = p ? substr(v["answered_at"], 1, p - 1) : v["answered_at"]
-        if (d < cutoff) return
-      }
-      row = v[K[1]]
-      for (i = 2; i <= n; i++) row = row "\t" v[K[i]]
-      print row
-    }
-    FILENAME != cur { flush(); cur = FILENAME; split("", v) }
-    {
-      p = index($0, ": ")
-      if (p > 1) { k = substr($0, 1, p - 1); if (!(k in v)) v[k] = substr($0, p + 2) }
-    }
-    END { flush() }
-  ' "${files[@]}"
+# age_of <iso>: "5m", "3h", "2d" since an ask's `created`; empty when it does not parse.
+age_of() {
+  local c now d; c="$(date -d "$1" +%s 2>/dev/null)" || return 0
+  now="$(date +%s)"; d=$(( now - c )); [ "$d" -lt 0 ] && d=0
+  if [ "$d" -lt 3600 ]; then echo "$((d / 60))m"
+  elif [ "$d" -lt 172800 ]; then echo "$((d / 3600))h"
+  else echo "$((d / 86400))d"; fi
 }
 
-cmd_count() {
-  local key="${1:-}"; [ -n "$key" ] || key="$(resolve_project)"
-  # --all is the fleet figure: Home's Question count (hub-figure), the one every surface shows,
-  # "?" when it cannot be read (ar-4395). One project's count stays its own pending files.
-  if [ "$key" = "--all" ]; then
-    local n; n="$(hub-figure needs_question 2>/dev/null)"; echo "${n:-?}"; return 0
-  fi
-  cmd_list "$key" --pending | grep -c . || true
+# wrap <indent> <text>: word-wrap to the card width, every line indented.
+wrap() {
+  local pad="$1" w; w=$(( ${CARD_WIDTH:-100} - ${#pad} )); [ "$w" -lt 20 ] && w=20   # mechanism: the card layout width when a card sets none, no operator choice
+  printf '%s\n' "$2" | fold -s -w "$w" | sed -e "s/^/$pad/" -e 's/ *$//'
 }
+
+# card_slug <project>: its short name (project-name.sh project_slug), the one the questions
+# panel rows use.
+card_slug() { project_slug "$1"; }
 
 cmd_card() {
   local id="${1:-}"; [ -n "$id" ] || { echo "usage: agent-ask card <id>" >&2; return 2; }
-  local f; f="$(find_ask "$id")"
+  local f; f="$(ask_file "$id")"
   [ -n "$f" ] || { echo "agent-ask: no ask '$id'" >&2; return 1; }
   render_ask "$f"
   answer_route "$f"
   render_story "$f"
-}
-
-# cmd_decision <id>: the human's answer on one line for the brief of the item it released: the
-# question, the answer and that option's meaning. Nothing for an ask the human has not answered.
-cmd_decision() {
-  local id="${1:-}"; [ -n "$id" ] || { echo "usage: agent-ask decision <id>" >&2; return 2; }
-  local f; f="$(find_ask "$id")"
-  [ -n "$f" ] || { echo "agent-ask: no ask '$id'" >&2; return 1; }
-  load_ask "$f"
-  [ "${ASK[status]:-}" = answered ] || return 0
-  case "${ASK[answered_by]:-}" in ""|human) ;; *) return 0 ;; esac
-  decision_line "${ASK[answer]:-}"
-}
-
-# decision_line <answer said>: the loaded ask's question, the answer and the meaning of the option its
-# first word picks, on one line.
-decision_line() {
-  local pick i meaning="" opts notes
-  pick="${1%% *}"; pick="${pick%[.,;:!]}"
-  IFS='|' read -r -a opts <<< "${ASK[options]:-}"
-  IFS='|' read -r -a notes <<< "${ASK[option_notes]:-}"
-  for i in "${!opts[@]}"; do
-    [ "${opts[i],,}" = "${pick,,}" ] && meaning="${notes[i]:-}"
-  done
-  printf '%s Answer: %s%s\n' "${ASK[question]:-}" "$1" "${meaning:+ ($meaning)}"
 }
 
 # answer_route <ask file>: where the answer to a pending ask goes, first match wins: the queue items
@@ -360,7 +277,7 @@ cmd_trace() {
     esac
   done
   [ -n "$id" ] || { echo "usage: agent-ask trace <id> [--json]" >&2; return 2; }
-  local f; f="$(find_ask "$id")"
+  local f; f="$(ask_file "$id")"
   [ -n "$f" ] || { echo "agent-ask: no ask '$id'" >&2; return 1; }
   load_ask "$f"
   local cid="${ASK[judge_call]:-}" call="null" sid lf=""

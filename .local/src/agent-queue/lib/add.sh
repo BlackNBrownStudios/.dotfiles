@@ -273,6 +273,7 @@ file_story() {
 #   plan  <file>[#<phase>]      an item of the plan (its `plan:` field, or a task naming the file, never a canary's replay:
 #                               PLAN_ITEMS_JQ); with a phase, the item
 #         holding that phase: `phases:` of its `plan:`, else its task's first line ("P4 of <plan>", "Plan: <plan> phase 4")
+#         or a task line opening with add_plan's brief ("Phase 4 of the plan <plan>", a phase promoted from its row)
 # The store op `owners` reads it (fleet src/queue/owners.rs), under the shared lock unless this process holds one.
 # The op never answers no with exit 1, so any failure (a locked queue, a build older than the op, a lock it cannot
 # open) stops the whole command through store_rc, with the op's why on stderr: a check that could not run never
@@ -528,7 +529,7 @@ add_row_prio() {
 # files it #low, which ranks last (before ar-4626 the sweep put it on a backlog tier no pass took: ucp-2567, 2568
 # and 2569 sat there for 11 hours, 2026-11-21, ar-4451). Gated on what its item waited on, it is pinned
 # (gate_open) and pull-after starts it when that blocker closes ok. A blocker that closed or died is no
-# gate; one with an open PR still is, since a landing is no plan phase (stack_dependent). Nothing for any other follow-up.
+# gate; one with an open PR still is, since a landing is no plan phase (src/queue/hold.rs stack_dependent). Nothing for any other follow-up.
 landing_after() {
   local f s out=''
   [ -n "$1" ] && ! caller_pull || return 0
@@ -593,6 +594,7 @@ add_parse_args() {
       --running) running=1; shift ;;
       --session) session="${2:?}"; shift 2 ;;
       --plan) planf="${2:?}"; shift 2 ;;
+      --phase) picked+=" ${2:?}"; shift 2 ;;
       --keep) keep="${2:?}"; [[ "$keep" =~ ^[0-9]+$ ]] || die "--keep is a phase number, not $keep"; shift 2 ;;
       --dry-run|--check) dry=1; [ "$1" = --dry-run ] || check=1; shift ;;
       --repeat) repeat=1; shift ;;
@@ -608,6 +610,11 @@ add_plan_cmd() {
   plan_flags_ok "${#task[@]}" "$want" "$row" "$pr" "$mode" "$running"
   [ -z "$job_run" ] || die "--plan items are queued oneshot items: no --run"
   plan_check_markers "$planf" "$check"
+  # --phase P<n>[,P<m>]: the phases a session split off its own, queued alone (add_plan_scan picks them).
+  local p
+  picked="$(tr ',' ' ' <<<"$picked" | sed -E 's/(^| )[Pp]([0-9])/\1\2/g')"
+  for p in $picked; do [[ "$p" =~ ^[0-9]+$ ]] || die "--phase is a phase number, P<N> or <N>, not $p"; done
+  picked="$(printf '%s\n' $picked | paste -sd' ')"
   # --from board:<project>:<id> is dispatch's promote of a plan row filed before ar-5605 (its brief is
   # plan_row_task's): that row goes on the plan's `rows:` line (add_plan), which agent-land closes with
   # the last phase, so no phase item names it.
@@ -621,12 +628,15 @@ add_plan_cmd() {
     echo "agent-queue: its row $plan_row is left where it is: dispatch promotes it" >&2; exit "$AQ_EX_HELD"
   fi
   plan_add_waiting || return
-  [ -n "$dry" ] || own_plan_pointer "$(realpath "$planf")"
+  # A --phase add from a session that works a phase of this plan is that session splitting its own phase,
+  # which it still works: its plan stays its own.
+  [ -n "$dry" ] || { [ -n "$picked" ] && own_phase_session "$planf"; } || own_plan_pointer "$(realpath "$planf")"
 }
 
 # add_check_args: cmd_add's task text and every option checked, before anything is looked up or written.
 add_check_args() {
   [ -z "$dry" ] || die "--dry-run and --check go with --plan"
+  [ -z "$picked" ] || die "--phase goes with --plan"
   if [ "${#task[@]}" -gt 0 ]; then text="${task[*]}"; elif [ -z "$job_run" ] && [ ! -t 0 ]; then text="$(cat)"; fi
   # A row's `item: <slug>` detail (file_story) is for triage, naming the item that filed it: only a promote's brief (--from board:) drops it.
   case "$from" in board:*) text="$(sed -E '/^item: [a-z0-9][a-z0-9.-]*$/d' <<<"${text:-}")" ;; esac
@@ -909,7 +919,7 @@ overlap_settle() {
 # promote) leaves that row where it is; only one with no row gets an overflow row (add_board_hold).
 cmd_add() {
   local project="" mode=oneshot priority=high tags="" after="" from=human agent=claude slug=""
-  local running="" session="" task=() tag planf="" keep="" dry="" check="" weight="" title="" epic="" repeat="" from_given="" want="" row="" takes="" priority_given="" pr="" job_run="" story_why=""
+  local running="" session="" task=() tag planf="" picked="" keep="" dry="" check="" weight="" title="" epic="" repeat="" from_given="" want="" row="" takes="" priority_given="" pr="" job_run="" story_why=""
   # What the steps below share, declared here so each reads and sets cmd_add's own (bash scope is dynamic).
   local text resolved window host named named_project slug_from_text GATES AFTER_ITEMS AFTER_ROWS ADD_HOLD under_way AQ_ADD_STACKS AQ_ADD_REPEAT AQ_ADD_PROJECT ctype carea parsed ok line ctitle
   local why hold_title state now sid story sboard sprof srow linked_row linked overlap='' intake='' shape_sig=''
@@ -947,7 +957,7 @@ cmd_add() {
 start_at_add() {
   local h w
   w="$(waits_turn "$2" "$3")" && { echo "$w"; return 0; }
-  # A free desk resource still goes to its best-ranked waiter first (desk_wait).
+  # A free desk resource still goes to its best-ranked waiter first (src/queue/hold.rs desk_wait).
   h="$(hold_reason "$1")"
   [ -z "$h" ] || { echo "agent-queue: $2 waits its turn ($h), so a dispatch pass starts it"; return 0; }
   w="$(dispatch_held "$2" 2>&1)" && { echo "$w" >&2; return 0; }
@@ -1009,6 +1019,15 @@ own_plan_pointer() {
   printf '# %s: queued as %s\n\nPhase %s of %s\n\nagent-queue add --plan queued this work there (ar-5445): its phases are queue items or its board row. The plan this session wrote is kept as %s.queued.\n\n## Phases\n- [ ] queued: %s\n' \
     "$AGENT_QUEUE_ITEM" "$(basename "$1")" "$n" "$1" "$(basename "$own")" "$name" > "$own"
   echo "agent-queue: $own now points at phase $n of $1 (its text is in $own.queued)" >&2
+}
+
+# own_phase_session <plan>: the calling session's item works a phase of <plan>: its plan: field (own_plan_item),
+# else a task line with add_plan's brief naming that file (a phase promoted from its row, plan_phase_task); running, as own_plan_item.
+own_phase_session() {
+  local f
+  own_plan_item "$1" && return 0
+  [ -n "${AGENT_QUEUE_ITEM:-}" ] && f="$(find_item "$AGENT_QUEUE_ITEM")" && [[ "$f" == */running/* ]] && plan_phase_task "$(fm_body "$f")" &&
+    [ "$(realpath -m -- "${BASH_REMATCH[3]}")" = "$(realpath -m -- "$1")" ]
 }
 
 # own_plan_item <plan>: the calling session's item ($AGENT_QUEUE_ITEM) is running and a phase of that plan (its plan:).

@@ -746,9 +746,8 @@ head_checks_live() {
 # head_run_replaces <none|stale>: prints why a head whose checks read none, or failed or cancelled,
 # still has its run coming: an open run on the head when none is listed, or for each failed or
 # cancelled check a newer run of its workflow open on the head (newer_runs, as wait_checks waits on
-# it). Under a full runner pool that state lasts as long as the queue: a ci-front label cancels the
-# pool run for a hosted one, a re-run drops a failed job's check, and a merge-up here would cancel the
-# queued run for one at the back of the pool. Status 1, the merge-up side as before, when nothing
+# it). Under a full runner pool that state lasts as long as the queue: a re-run drops a failed
+# job's check, and a merge-up here would cancel the queued run for one at the back of the pool. Status 1, the merge-up side as before, when nothing
 # replaces them or a read fails.
 head_run_replaces() {
   local n bad c

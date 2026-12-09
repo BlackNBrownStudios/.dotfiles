@@ -53,31 +53,6 @@ picks_ranked() {
     | rank' <<<"$1"
 }
 
-# board_fresh -- the board and queue this machine reads hold origin as of now, once a process: a fill reads
-# the board to promote a row, so a clone behind origin promotes a row another host just gated (#at/) or
-# started, and the item it makes has none of the gate (ar-5954: five reaps on one host said their store could
-# not be brought up to origin, and its fill a minute later promoted a row gated #at/ a week out). Both
-# stores: ~/.agent holds the queue, ~/.notes the board. A full sync, never `--now`: with nothing dirty and
-# the local origin ref at HEAD, `--now` exits at once with no fetch and no COMPLETE line, so it proves
-# nothing. The two run side by side, each bounded by WORKER_PULL_SECS. The check, not store-sync's exit
-# code, is the verdict (store_fresh): a SKIP or BACKUP exits 0.
-board_fresh() {
-  if [ -z "${BOARD_FRESH:-}" ]; then
-    local pa pn ok=1
-    timeout "$WORKER_PULL_SECS" store-sync </dev/null >/dev/null 2>&1 & pa=$!
-    timeout "$WORKER_PULL_SECS" store-sync --store notes </dev/null >/dev/null 2>&1 & pn=$!
-    wait "$pa" || ok=0
-    wait "$pn" || ok=0
-    if [ "$ok" = 1 ] && store-sync-age --notes --max-min 2 </dev/null >/dev/null 2>&1; then
-      BOARD_FRESH=yes
-    else
-      BOARD_FRESH=no
-      logline "fill held: this store could not be brought up to origin, so its board may be behind"
-    fi
-  fi
-  [ "$BOARD_FRESH" = yes ]
-}
-
 # unjudged_rows ->the open rows no verdict covers yet, tier-3 rows and day candidates, once each. A
 # row both list goes to the judge as its tier-3 copy (tier 3, the highest the gate allows it), so the
 # judge may `dispatch` it at any tier: picks takes a tier 1 or 2 dispatch, t3_ready a tier 3 one.
@@ -172,7 +147,7 @@ fill_day() {
   local filled_projects=''
   FILLED=0 FLOOR_SHORT='' FILL_DRAINED=''
   # The promote hold stops a fill; then a real fill wants its board up to origin, but not the `ask` floor (promote reads its gates).
-  FILL_HELD=$(fill_promote_held) || [ "$DRY" = 1 ] || [[ " ${2:-} " == *" ask "* ]] || board_fresh || FILL_HELD="this store could not be brought up to origin, so no row is promoted from a board that may be behind"
+  FILL_HELD=$(fill_promote_held) || [ "$DRY" = 1 ] || [[ " ${2:-} " == *" ask "* ]] || stores_fresh board 'fill held: this store could not be brought up to origin, so its board may be behind' || FILL_HELD="this store could not be brought up to origin, so no row is promoted from a board that may be behind"
   [ -z "$FILL_HELD" ] || { say "fill: $FILL_HELD"; return 0; }
   # Committed rows alone want no judge: a gated row is never judged (unjudged_rows).
   load_pool_idle   # once, before the judge's and the picks' subshells

@@ -91,7 +91,9 @@ impl Home {
         fs::write(
             root.join("config.toml"),
             format!(
-                "[profile.personal]\nroot = \"{}\"\n",
+                // `demo` is off the gate list unless a test gates it (`Home::gate`); every board is
+                // gated by default.
+                "intake_gated = [\"agent-runtime\"]\n[profile.personal]\nroot = \"{}\"\n",
                 root.join("notes").display()
             ),
         )
