@@ -8,3 +8,6 @@
 typeset -U path PATH
 zsh_tool_path=("$HOME/.local/bin" "$HOME/.cargo/bin")
 path=(${zsh_tool_path:|path} $path)
+# A machine that keeps SOPS-encrypted cloud creds (the workstation's DigitalOcean and Spaces keys) has a
+# loader at this path, outside both repos; every zsh, agent sessions too, gets them from here.
+if [ -f "$HOME/.config/secrets/load-secrets.sh" ]; then . "$HOME/.config/secrets/load-secrets.sh"; fi
