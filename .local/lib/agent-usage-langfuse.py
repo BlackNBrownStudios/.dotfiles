@@ -12,7 +12,8 @@ Code, so summing both counts it twice.
 
 URL and key: SO_LF_URL and SO_LF_KEY_FILE, each else the nightly-measure conf that sets it. The
 key file holds "pk-lf-...:sk-lf-..." and is a file, not an rbw read, so the fleet lease holder reads
-it; `--key-file` prints its path (fleet-node files asks it). Exit 1 with the reason on stderr and
+it; `--key-file` prints its path (fleet-node files asks it). The conf writes the path as ~/...:
+systemd's EnvironmentFile expands no $HOME, and session-outcomes expands the ~ the same way. Exit 1 with the reason on stderr and
 nothing on stdout when Langfuse cannot answer.
 """
 import argparse

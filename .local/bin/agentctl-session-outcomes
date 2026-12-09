@@ -92,7 +92,8 @@ TR_ROOTS="${SO_TRANSCRIPT_ROOTS:-}"   # colon-separated; unset: every ~/.claude*
 # Money as `worst` and `card` print it.
 FMT_DEF='def usd: if . == null then "-" else "$\(. * 100 | round / 100)" end;'
 LF_URL="${SO_LF_URL:-}"   # set by the private runner conf; this repo is public
-LF_KEY_FILE="${SO_LF_KEY_FILE:-}"   # set by the private runner conf, as LF_URL
+LF_KEY_FILE="${SO_LF_KEY_FILE:-}"   # set by the private runner conf, as LF_URL; systemd's EnvironmentFile expands nothing, so the conf writes ~/..., read here as agent-usage langfuse reads it
+LF_KEY_FILE="${LF_KEY_FILE/#\~\//$HOME/}"
 LF_TTL_DAYS=90    # Langfuse keeps traces 90 days; a score on a session older than that has nothing to point at
 SO_VERDICTS="${SO_VERDICTS:-$(store_dir dispatch)/verdicts.jsonl}" || exit 2  # the dispatch judge's
 NAME=session-outcomes
