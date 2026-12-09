@@ -78,7 +78,10 @@ pub async fn get(q: Query, items: (Vec<Item>, Option<String>)) -> String {
         .map_or_else(|e| failed(&["rows"], e), |p| render(&p, &q))
 }
 
-/// The pipeline `q` names, opened; the error is a request that names none.
+/// The pipeline `q` names, opened, with its last runs cut to `view`: `runs` is the page of rows,
+/// `runs_table` the controls that drew them with each row's run page in `links`. At most
+/// `DETAIL_RUNS` come, so the page size (the default) never cuts them. The error is a request that
+/// names none.
 pub async fn detail(
     q: DetailQuery,
     view: View,
@@ -89,29 +92,13 @@ pub async fn detail(
     let s = sources().await?;
     let d = pipelines::detail(&s, &b.rows, &q.repo, &q.file)
         .ok_or_else(|| format!("{} has no pipeline {}", q.repo, q.file))?;
-    detail_view(&d, &view, page)
+    let per = hub_core::layout::page_rows("pipelines");
+    hub_core::table::detail_json(&d, &d.runs, "runs", &view, page, per)
 }
 
 /// The view keys' prefix of an opened pipeline's Last runs (`lrq`, `lrs`, `lrsort`, `lrdir`, `lrpg`):
 /// under Pipelines' `l`, since Infra's runners hold `r`.
 pub const RUNS_PRE: &str = "lr";
-
-/// The opened pipeline with its last runs cut to `view`: `runs` is the page of rows, `runs_table`
-/// the controls that drew them with each row's run page in `links`. At most `DETAIL_RUNS` come, so
-/// the page size (the default) never cuts them.
-fn detail_view(d: &Detail, view: &View, page: usize) -> Result<String, String> {
-    let (mut rows, mut t) = view.summary(&d.runs);
-    hub_core::table::page(
-        &mut rows,
-        &mut t,
-        page,
-        hub_core::layout::page_rows("pipelines"),
-    );
-    let mut v = serde_json::to_value(d).map_err(|e| e.to_string())?;
-    v["runs"] = serde_json::json!(rows);
-    v["runs_table"] = serde_json::json!(t);
-    serde_json::to_string(&v).map_err(|e| e.to_string())
-}
 
 /// A state.json write: the kept sources are answered once more and refreshed behind them.
 pub fn outdate() {
@@ -214,7 +201,15 @@ mod tests {
                 .unwrap();
         let k = hub_core::table::Keys::of(&q, RUNS_PRE);
         let v: serde_json::Value = serde_json::from_str(
-            &detail_view(&d, &k.view::<pipelines::DetailRun>(), k.page()).unwrap(),
+            &hub_core::table::detail_json(
+                &d,
+                &d.runs,
+                "runs",
+                &k.view::<pipelines::DetailRun>(),
+                k.page(),
+                hub_core::layout::page_rows("pipelines"),
+            )
+            .unwrap(),
         )
         .unwrap();
         let runs = v["runs"].as_array().unwrap();
