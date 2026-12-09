@@ -386,17 +386,29 @@ load 'common'
   assert_output --partial 'survives a transient 5xx'
   refute_output --partial 'empty state'
   grep -q 'a nicer empty state' "$PROJ/scratch/improvements.md" || fail "the polish line was not kept as an improvement"
+  ! grep -q 'transient 502' "$PROJ/scratch/improvements.md" || fail "the health line was also kept as an improvement"
   run inbox
   refute_output --partial 'transient 502'
   refute_output --partial 'empty state'
 }
 
-@test "a health-work line split into a fix row and a polish row: each row meets the gate on its own, so the polish row is refused" {
-  sheet '- [ ] fix(ci): the smoke job fails 3 of 23 runs on a transient 502, and a nicer empty state #agent #from/ab12cd34\n' ''
-  answer '{"n": 1, "action": "file", "rows": ["fix(ci): the smoke job survives a transient 5xx #size/s #high #why/red-main", "chore(ui): a nicer empty state #size/s #normal"], "lane": "agent"}'
+@test "a health-work line the model splits files every row, judged on the line as improve judges it (negative control: a polish line split the same way is kept as an improvement)" {
+  sheet '- [ ] fix(ci): the smoke job fails 3 of 23 runs on a transient 502, and a nicer empty state #agent #from/ab12cd34\n- [ ] chore(ui): a nicer empty state and a lobby filter #agent #from/ab12cd34\n' ''
+  answer '{"n": 1, "action": "file", "rows": ["fix(ci): the smoke job survives a transient 5xx #size/s #normal", "chore(ui): a nicer empty state #size/s #normal"], "lane": "agent"}' \
+    '{"n": 2, "action": "file", "rows": ["chore(ui): a nicer empty state #size/s #normal", "feat(ui): a lobby filter #size/s #normal"], "lane": "agent"}'
   run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
   assert_success
-  [ ! -e "$PROJ/scratch/agent/README.md" ] || { run cat "$PROJ/scratch/agent/README.md"; refute_output --partial 'empty state'; }
+  assert_output --partial 'filed 1'
+  assert_output --partial 'improvements 1'
+  assert_output --partial 'left 0'
+  run cat "$PROJ/scratch/agent/README.md"
+  assert_output --partial 'survives a transient 5xx'
+  refute_output --partial 'lobby filter'
+  grep -q 'a nicer empty state and a lobby filter' "$PROJ/scratch/improvements.md" || fail "the polish line was not kept as an improvement"
+  ! grep -q 'transient 502' "$PROJ/scratch/improvements.md" || fail "the health line was also kept as an improvement"
+  run inbox
+  refute_output --partial 'transient 502'
+  refute_output --partial 'lobby filter'
 }
 
 @test "daily cap: a line split into more rows than the board's room is held, and not asked again while the room is short of them (ar-6777)" {

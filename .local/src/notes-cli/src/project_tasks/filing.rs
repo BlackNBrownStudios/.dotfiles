@@ -487,11 +487,10 @@ pub(super) fn followup_refusal(
     };
     let canon = dest.file_name().unwrap_or_default().to_string_lossy();
     let rows: Vec<&String> = block.iter().filter(|l| md::is_open_task(l)).collect();
-    // A line filed as one row is judged as `notes improve` judges the line triage hands it
-    // (improve.rs board_work): health work there passes, so a row that lost the line's number is
-    // not refused by both. A split's rows are each judged on their own.
-    let health = rows.len() == 1
-        && admission::exempt(admission::GATE_HEALTH)
+    // The rows are judged as `notes improve` judges the line triage hands it (improve.rs
+    // board_work): a health line's rows pass, split or not, so no row that lost the line's number
+    // and no split of it is refused by both and left in the inbox.
+    let health = admission::exempt(admission::GATE_HEALTH)
         && crate::improve::health_of(&line.text).is_some();
     // Every row meets the gate before any meets the cap: triage keeps a gate refusal as an
     // improvement and holds a cap refusal in the inbox (route.sh `file_routed`), so a split with one
