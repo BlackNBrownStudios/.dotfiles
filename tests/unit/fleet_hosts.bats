@@ -495,6 +495,39 @@ exit \"\$(cat \"\$NOTES_FIXTURE/panel.rc\" 2>/dev/null || echo 0)\""
   assert_output ''
 }
 
+# ar-8353 (why: WP_ROW_SHARDS). Rows s1 and s2 meet on a fifo as their git is read: each open blocks until the
+# other side's, so they meet only when two rows are built at once (no sleep; timeout bounds the serial case).
+@test "wp_main builds its rows in WP_ROW_SHARDS shards at once, in the panel's order (ar-8353)" {
+  # shellcheck source=/dev/null
+  source "$REPO_ROOT/.local/lib/origin-repo.sh"
+  # shellcheck source=/dev/null
+  source "$REPO_ROOT/.local/lib/agent-merge-proof.sh"
+  # shellcheck source=/dev/null
+  source "$REPO_ROOT/.local/lib/fleet-worker-panel.sh"
+  local i
+  for i in 1 2 3 4 5 6; do printf '{"target":"lab/s%s:1","cwd":"%s/s%s"}\n' "$i" "$SANDBOX" "$i"; done > "$SANDBOX/panel.jsonl"
+  stub agent-panel "cat '$SANDBOX/panel.jsonl'"
+  mkfifo "$SANDBOX/meet"; : > "$SANDBOX/met"
+  wp_git() {
+    case "$1" in
+      */s1) timeout "$MEET_SECS" bash -c 'read -r _ < "$1"' _ "$SANDBOX/meet" && echo met >> "$SANDBOX/met" ;;
+      */s2) timeout "$MEET_SECS" bash -c 'echo go > "$1"' _ "$SANDBOX/meet" && echo met >> "$SANDBOX/met" ;;
+    esac
+    echo '{"in":"gone"}'
+  }
+  MEET_SECS=20 WP_ROW_SHARDS=3 run wp_main
+  assert_success
+  assert_equal "$(jq -r .target <<<"$output" | paste -sd' ')" "lab/s1:1 lab/s2:1 lab/s3:1 lab/s4:1 lab/s5:1 lab/s6:1"
+  assert_equal "$(jq -c .git <<<"$output" | sort -u)" '{"in":"gone"}'
+  assert_equal "$(wc -l < "$SANDBOX/met")" 2
+  # The negative control: one shard builds s1 alone, so it never meets s2.
+  : > "$SANDBOX/met"
+  MEET_SECS=2 WP_ROW_SHARDS=1 run wp_main
+  assert_success
+  assert_equal "$(jq -r .target <<<"$output" | paste -sd' ')" "lab/s1:1 lab/s2:1 lab/s3:1 lab/s4:1 lab/s5:1 lab/s6:1"
+  assert_equal "$(wc -l < "$SANDBOX/met")" 0
+}
+
 @test "wp_wait reads a row's live processes where the session runs: its checkout's and its claude's, alone or shared, and the newest gate log (ar-7461)" {
   # 2026-11-29 razer unity-core-playground-agent-10 read STALLED 1.7h while its gate-and-land.sh ran: no process check read a worker.
   # shellcheck source=/dev/null
