@@ -296,10 +296,15 @@ pub fn reds_spent(file: &Path, stale_min: u64, now: SystemTime) -> String {
 }
 
 /// watch_since: the epoch Sentinel's `<watch>.since` holds, when its first line is all digits;
-/// `Ok(None)` when it is not, `Err` when the file cannot be read.
+/// `Ok(None)` when it is not or the file is missing (a watch that never tripped), `Err` when it
+/// cannot be read.
 pub fn watch_since(watch_state: &Path, watch: &str) -> Result<Option<String>, String> {
     let p = watch_state.join(format!("{watch}.since"));
-    let b = std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+    let b = match std::fs::read(&p) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("{}: {e}", p.display())),
+    };
     let first = b.split(|&c| c == b'\n').next().unwrap_or_default();
     Ok((!first.is_empty() && first.iter().all(u8::is_ascii_digit))
         .then(|| String::from_utf8_lossy(first).into_owned()))
@@ -510,6 +515,8 @@ mod tests {
         assert_eq!(watch_since(&d.0, "b"), Ok(None));
         assert_eq!(watch_since(&d.0, "c"), Ok(None));
         assert_eq!(watch_since(&d.0, "e"), Ok(Some("17".into())));
-        assert!(watch_since(&d.0, "none").is_err());
+        assert_eq!(watch_since(&d.0, "none"), Ok(None));
+        std::fs::create_dir(d.0.join("dir.since")).unwrap();
+        assert!(watch_since(&d.0, "dir").is_err());
     }
 }

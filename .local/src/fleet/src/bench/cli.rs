@@ -58,7 +58,7 @@
 //! - `reds-spent --file FILE --stale-min M`: the reds_spent KPI line; `reds-items`: the queue
 //!   items on stdin, one a line, as one compact array.
 //! - `triage-watch-since --watch-state DIR --watch W`: the epoch W's `.since` holds when its first line
-//!   is all digits, else nothing; exits 1 when the file cannot be read.
+//!   is all digits, else nothing (a missing file too); exits 1 when the file cannot be read.
 //!
 //! The hold ops (hold_reds and hold_streak's math; every merge is `{slug, repo, n, sha, at}`):
 //!
