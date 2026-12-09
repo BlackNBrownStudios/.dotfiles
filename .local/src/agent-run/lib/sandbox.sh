@@ -173,6 +173,7 @@ sandbox_claude_version_ok() { sandbox_version_at_least "$SANDBOX_CLAUDE_MIN" cla
 sandbox_claude_settings() {
   local common own
   common="$(sandbox_git_common)"; own="$(sandbox_git_own)"
+  # bounded: the git paths of one sandbox, a handful
   jq -c --arg home "${HOME%/}" \
     --argjson gitwrite "$(sandbox_git_writes "$common" "$own" | jq -Rsc 'split("\n") | map(select(. != ""))')" \
     --argjson gitdeny "$(sandbox_git_denies "$common" "$own" | jq -Rsc 'split("\n") | map(select(. != ""))')" '
@@ -218,6 +219,7 @@ SANDBOX_CODEX_MIN="${SANDBOX_CODEX_MIN:-0.168.0}"
 sandbox_codex_flags() {
   local common own
   common="$(sandbox_git_common)"; own="$(sandbox_git_own)"
+  # bounded: the git paths of one sandbox, a handful
   jq -r --arg home "${HOME%/}" --arg name "$SANDBOX_CODEX_PERMS" \
     --argjson gitwrite "$(sandbox_git_writes "$common" "$own" | jq -Rsc 'split("\n") | map(select(. != ""))')" \
     --argjson gitdeny "$(sandbox_git_denies "$common" "$own" | jq -Rsc 'split("\n") | map(select(. != ""))')" '
@@ -291,6 +293,7 @@ sandbox_srt_settings() {
   case "$pkg" in */dist/*) pkg=${pkg%/dist/*} ;; *) pkg="" ;; esac
   dotgit="$(git rev-parse --show-toplevel 2>/dev/null || true)"
   [ -n "$dotgit" ] && [ -e "$dotgit/.git" ] && dotgit="$dotgit/.git" || dotgit=""
+  # bounded: the read-only sandbox paths, a handful; the writable sandbox paths, a handful
   jq -c --arg common "$(sandbox_git_common)" --arg pkg "$pkg" --arg dotgit "$dotgit" \
     --argjson ro "$(printf '%s\n' "${ro[@]}" | jq -R . | jq -sc 'map(select(. != ""))')" \
     --argjson rw "$(printf '%s\n' "${rw[@]}" | jq -R . | jq -sc 'map(select(. != ""))')" '

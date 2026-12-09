@@ -666,6 +666,7 @@ host_rows() {
   while IFS= read -r h; do
     [ -n "$h" ] || continue
     name=$(jq -r .name <<<"$h")
+    # bounded: one fail count per fleet host, a handful
     jq -c --arg p "${HOST_PROBE[$name]:-}" --arg f "$([ -z "${HOST_ROOM[$name]+x}" ] || host_free "$name")" --arg w "$(host_why "$name")" --arg s "$([ -z "${1:-}" ] || stuck_on "$name" <<<"$1")" \
       --arg hr "${HOST_HARN[$name]:-}" --arg hw "${HOST_HARN_WHY[$name]:-}" --arg k "${HOST_KIT[$name]:-}" --arg ms "${HOST_MISSING[$name]:-}" \
       --arg al "$(host_alerts "$name")" --argjson fl "$fails" \

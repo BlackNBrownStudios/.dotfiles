@@ -468,7 +468,7 @@ def triage_red: (.raw // .text // "") | sub("^- \\[.\\] "; "") | test("^check\\(
 # refilled on 2026-12-03 while the nightly red ar-5746 held its cause, ar-7445). A keyed row no route queues (an
 # unrouted runner red, a lesson guard) the fill may take.
 def triage_queued: .project == $ENV.KPI_BOARD and (triage_red
-  or (((.raw // .text // "") | sub("^- \\[.\\] "; "")) as $t | any(($ARGS.named.triage_queued // [])[]; . == $t)));
+  or (((.raw // .text // "") | sub("^- \\[.\\] "; "")) as $t | any(($ARGS.named.triage_queued[0] // [])[]; . == $t)));
 # bench_keyed: a row fleet-triage triage filed by key (lib/board-keys.sh BOARD_KEY_ERE). The route triage gives it is
 # the one writer of its lane, so no move here takes or drops it (row-state; ar-6265).
 def bench_keyed: (.raw // .text // "") | sub("^- \\[.\\] "; "") | test('"$BOARD_KEY_JQ"');

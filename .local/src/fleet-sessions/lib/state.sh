@@ -44,8 +44,8 @@ nudge_log() {
   row="$(jq -c --arg s "$1" '[(.sessions // [])[] | select(.session_id == $s)][0] // {}
     | {target, project, bucket}' "$STATE_FILE" 2>/dev/null)" || row=""
   [ -n "$row" ] || row='{"target":null,"project":null,"bucket":null}'
-  jq -nc --arg at "$(date -Iseconds)" --arg sid "$1" --arg kind "$2" --arg fact "$3" --argjson row "$row" \
-    '{at: $at, sid: $sid, kind: $kind, fact: (if $fact == "" then null else $fact end)} + $row' >> "$NUDGES" \
+  jq -nc --arg at "$(date -Iseconds)" --arg sid "$1" --arg kind "$2" --arg fact "$3" --slurpfile row <(printf '%s\n' "$row") \
+    '{at: $at, sid: $sid, kind: $kind, fact: (if $fact == "" then null else $fact end)} + $row[0]' >> "$NUDGES" \
     || echo "fleet-sessions: could not append the $2 for $1 to $NUDGES" >&2
 }
 
@@ -423,6 +423,7 @@ explain() {
   local who="${1:-}"
   [ -n "$who" ] || { echo "usage: fleet-sessions explain <target|session|session id>" >&2; return 2; }
   [ -f "$STATE_FILE" ] || { echo "fleet-sessions: no state document at $STATE_FILE" >&2; return 1; }
+  # bounded: an epoch second or a count
   jq -re --arg w "$who" --argjson now "$(date +%s)" '
     def hrs: if . == null or . == 0 then "0m" elif . < 60 then "\(.)m" else "\((. / 60 + 0.5) | floor)h" end;
     def line($k; $v): "\($k | . + ("         " | .[($k | length):]))\($v)";
@@ -453,6 +454,7 @@ explain() {
 close_view() {
   [ -r "$STATE_FILE" ] || { echo "fleet-sessions: no state document at $STATE_FILE" >&2; return 1; }
   local doc age
+  # bounded: an epoch second or a count
   doc="$(jq -c --argjson now "$(date +%s)" '{age: ($now - (.generated_epoch // 0)),
     rows: ([.sessions[] | select((.labels // []) | index("shepherd") | not)]),
     } | .bare = (.rows | map(select(.close == null)) | length)
@@ -537,11 +539,13 @@ close_self_held() {
   IFS=$'\t' read -r tx started < <("${AGENT_PANEL:-agent-panel}" list --json 2>/dev/null | jq -rn --arg s "$CLOSE_SELF" '
     [inputs | select(.session_id == $s)][0] // {} | [(.transcript // "-"), (.started_at // "-" | tostring)] | @tsv')
   wake="$(pending_wakes "${tx:--}" "${started:--}" "$(date +%s)" | wake_phrase)"
+  # bounded: a number or flag with a null or zero default
   row="$(jq -c --argjson d "${dirty:-0}" --argjson a "${ahead:-0}" --arg w "$wake" '
     .wake = (if $w == "" then .wake else $w end)
     | .blockers = (.blockers // [])
     | .blockers += (if $d > 0 and (.blockers | any(test("dirty file")) | not) then ["\($d) dirty file(s) here since the lease holder last read"] else [] end)
     | .blockers += (if $a > 0 and (.blockers | any(test("not on the default branch")) | not) then ["\($a) file(s) not on the default branch here since the lease holder last read"] else [] end)' <<<"$row")"
+  # bounded: a numeric setting
   close_report "$(jq -c --argjson idle_close "$FLEET_IDLE_CLOSE_MIN" --argjson chat_close_h "$FLEET_CHAT_CLOSE_H" \
     --arg self "$CLOSE_SELF" --arg keep_hand_open "$FLEET_KEEP_HAND_OPEN" "$CLOSE_JQ" <<<"$row")"
 }
@@ -606,6 +610,7 @@ held_pr_now() {
   pr="$line_pr"
   why="$(work_blockers '' idle 0 0 0 30 1 0 0 "$pr" "$s" "${ci:--}" 1 - 1/1 -)"
   # A merge settles the plan-less "nothing merged" reason too (work_blockers' merged); a close without one does not.
+  # bounded: a number, flag or timestamp
   jq -c --arg n "$pr" --arg s "$s" --arg ci "${ci:--}" --arg why "$why" --argjson nopr "$nopr" '
     .pr = $n | .pr_state = $s | .ci = (if $ci == "-" then null else $ci end)
     | .blockers = ([(.blockers // [])[] | select(test("^PR #" + $n + " (open|failed validation)") or ($nopr and test(", no PR$"))
@@ -691,9 +696,10 @@ blind_rows() {
 json_rows() {
   local closed
   closed="$(find "$CLOSED" -mindepth 1 -maxdepth 1 -type f -printf '%f\n' 2>/dev/null | jq -Rn '[inputs | {(.): true}] | add // {}')"
-  jq -cR --argjson idle_close "$FLEET_IDLE_CLOSE_MIN" --argjson chat_close_h "$FLEET_CHAT_CLOSE_H" --argjson closed "$closed" \
+  # bounded: a numeric setting
+  jq -cR --argjson idle_close "$FLEET_IDLE_CLOSE_MIN" --argjson chat_close_h "$FLEET_CHAT_CLOSE_H" --slurpfile closed <(printf '%s\n' "$closed") \
     --slurpfile blind <(blind_rows) --slurpfile paged <(takeover_pages) --arg keep_hand_open "$FLEET_KEEP_HAND_OPEN" ${CLOSE_SELF:+--arg self "$CLOSE_SELF"} 'split("\t") | {bucket: .[0], target: .[1], session_id: .[2],
-      close_sent: ($closed[.[2]] // false), blind: ($blind[0]["*"] or $blind[0][.[2]]), takeover_paged: ($paged[0][.[2] + "\t" + ((.[29] // "") | if . == "" then "-" else . end)] // false),
+      close_sent: ($closed[0][.[2]] // false), blind: ($blind[0]["*"] or $blind[0][.[2]]), takeover_paged: ($paged[0][.[2] + "\t" + ((.[29] // "") | if . == "" then "-" else . end)] // false),
       cwd: .[3], branch: .[4], pr: .[5], idle_min: (.[6] | tonumber), context_tokens: (.[7] | tonumber),
       plan_file: .[8], nudged: (.[9] == "1"), reason: .[10], pane: .[11], escalated: (.[12] == "1"),
       owners: (if .[13] == "-" then [] else .[13] | split(",") end),
@@ -783,6 +789,7 @@ json_rows() {
 # age_min, expected_min, limit_min, escalate_min (how long a nudge waits before it goes to the human:
 # a phase-length, at least the floor), basis, plan_target (the row whose plan it is)}.
 overdue_of() {
+  # bounded: a number, flag or timestamp; a number or flag with a null or zero default
   jq -cn --argjson now "$1" --argjson floor "${FLEET_OVERDUE_MIN:-60}" --slurpfile r "$2" --slurpfile e "$3" '
     ($r | map({key: .session_id, value: .}) | from_entries) as $rows
     | ($r | map(.target | split(":")[0])) as $live
@@ -828,6 +835,7 @@ write_state() {
   # The rows and asks go in by file: 77 sessions came to 136 KB, past the kernel's 128 KB cap on one argument.
   printf '%s' "$json" > "$CACHE/rows" && printf '%s' "$asks" > "$CACHE/asks" || return 1
   overdue_of "$t" "$CACHE/rows" "$CACHE/eta.json" > "$CACHE/overdue" || { unreadable "overdue verdicts"; echo '{}' > "$CACHE/overdue"; }
+  # bounded: a number, flag or timestamp
   if ! jq -n --argjson t "$t" --arg me "${FLEET_HOST:-}" --arg unread "$(sort -u "$CACHE/unreadable" 2>/dev/null)" --arg silent "$(sort -u "$CACHE/silent" 2>/dev/null)" \
        --arg order "$BUCKET_ORDER" --arg finished "$BUCKET_FINISHED" --arg progress "$BUCKET_IN_PROGRESS" --arg idle_line "$FLEET_IDLE_MIN" \
        --rawfile asks "$CACHE/asks" --rawfile rows "$CACHE/rows" --arg stopped "$stopped" --rawfile eta "$CACHE/eta" --slurpfile od "$CACHE/overdue" '

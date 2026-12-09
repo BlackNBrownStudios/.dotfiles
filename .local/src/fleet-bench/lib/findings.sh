@@ -147,6 +147,7 @@ cmd_respond() {
     return 2
   fi
   mkdir -p "$DIR"
+  # bounded: a number, flag or timestamp
   jq -cn --argjson t "$(now)" --arg f "$fact" --arg a "$actor" --arg x "$action" --arg r "$ref" \
     '{epoch: $t, fact: $f, actor: $a, action: $x, ref: $r}' >> "$RESPONSES"
 }
@@ -170,6 +171,7 @@ cmd_loop() {
   if [ "${1:-}" = --json ]; then [ -z "$rows" ] || printf '%s\n' "$rows"; return 0; fi
   # The daily briefing's Needs you line: one sentence per dark episode still firing, nothing when none.
   if [ "${1:-}" = --firing ]; then
+    # bounded: a number, flag or timestamp
     [ -z "$rows" ] || jq -rs --argjson t "$t" 'sort_by(.episode)[] | select(.dark and .open)
       | "Finding \(.fact) has been yours for \((($t - .human_at) / 60) | floor)m and still fires, with nothing done but a page. Run fleet-bench loop."' <<<"$rows"
     return 0
