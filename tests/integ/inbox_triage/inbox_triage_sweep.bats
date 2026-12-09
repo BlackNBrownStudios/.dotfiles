@@ -318,7 +318,7 @@ load 'common'
 @test "daily cap: a line past its board's cap is held in its inbox, a repeat of it with it, asked again only once the board has room (ar-6777)" {
   settings set intake.daily_cap 0 >/dev/null
   sheet '- [ ] chore(ui): a nicer empty state #agent #from/ab12cd34\n- [ ] chore(ui): an empty state that reads nicer #agent #from/ef56ab78\n' ''
-  answer '{"n": 1, "action": "file", "rows": ["chore(ui): a nicer empty state #size/s #normal"], "lane": "agent"}' \
+  answer '{"n": 1, "action": "file", "rows": ["chore(ui): a nicer empty state #size/s #high #why/runtime-fault"], "lane": "agent"}' \
     '{"n": 2, "action": "dup", "line": 1}'
   run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
   assert_success
@@ -349,7 +349,7 @@ load 'common'
 @test "daily cap: a line split into more rows than the board's room is held, and not asked again while the room is short of them (ar-6777)" {
   settings set intake.daily_cap 1 >/dev/null
   sheet '- [ ] chore(ui): a nicer empty state and lobby list #agent #from/ab12cd34\n' ''
-  answer '{"n": 1, "action": "file", "rows": ["chore(ui): a nicer empty state #size/s #normal", "chore(ui): a nicer lobby list #size/s #normal"], "lane": "agent"}'
+  answer '{"n": 1, "action": "file", "rows": ["chore(ui): a nicer empty state #size/s #high #why/runtime-fault", "chore(ui): a nicer lobby list #size/s #high #why/runtime-fault"], "lane": "agent"}'
   run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
   assert_success
   assert_output --partial 'scratch: held, its board has room for 1 new agent rows today (intake.daily_cap)'
@@ -442,8 +442,8 @@ load 'common'
   # only epics, dropped it, so every child landed under its standing epic and the L row stayed unsplit.
   sheet '- [ ] feat(ui): the stage cells on /book #of/sc-3 #pts/3 #size/m #normal #agent #from/ar-5404\n- [ ] feat(ui): the Kelly cell on /book #of/sc-3 #size/s #normal #agent #from/ar-5404\n' \
     '- [ ] epic(ui): the book page #size/xl <!-- id:sc-9 -->\n- [ ] feat(ui): odds per stage on /book #pts/8 #size/l #of/sc-9 #normal <!-- id:sc-3 -->\n'
-  answer '{"n": 1, "action": "file", "rows": ["feat(ui): show the stage cells on /book #size/m #normal"], "lane": "agent"}' \
-    '{"n": 2, "action": "file", "rows": ["feat(ui): show the Kelly cell on /book #size/s #normal #of/sc-9"], "lane": "agent"}'
+  answer '{"n": 1, "action": "file", "rows": ["feat(ui): show the stage cells on /book #size/m #high #why/runtime-fault"], "lane": "agent"}' \
+    '{"n": 2, "action": "file", "rows": ["feat(ui): show the Kelly cell on /book #size/s #high #why/runtime-fault #of/sc-9"], "lane": "agent"}'
   run "$TRIAGE"
   assert_success
   assert_output --partial 'filed 2, left 0, refused 0'
@@ -483,7 +483,7 @@ load 'common'
 @test "a split line's own #of/ files no new epic and never turns an empty row into a bare tag" {
   sheet '- [ ] feat(ui): the stage cells on /book #of/sc-3 #size/m #normal #agent #from/ar-5404\n- [ ] feat(ui): the odds legend on /book #of/sc-3 #size/s #normal #agent #from/ar-5404\n' \
     '- [ ] feat(ui): odds per stage on /book #pts/8 #size/l #normal <!-- id:sc-3 -->\n'
-  answer '{"n": 1, "action": "file", "rows": ["feat(ui): show the stage cells on /book #size/m #normal"], "lane": "agent", "epic": "epic(ui): a book page people can read"}' \
+  answer '{"n": 1, "action": "file", "rows": ["feat(ui): show the stage cells on /book #size/m #high #why/runtime-fault"], "lane": "agent", "epic": "epic(ui): a book page people can read"}' \
     '{"n": 2, "action": "file", "rows": [""], "lane": "agent"}'
   run "$TRIAGE"
   assert_success
