@@ -304,8 +304,6 @@ fn the_ledger_feeds_marketing_and_a_review_waiting_a_week_turns_it_amber() {
             &paths(&root),
             &|_| panic!("nothing to probe"),
         );
-        // agent-web keeps the read across a restart (`warm::kept`): the ledger's items read back.
-        crate::assert_reads_back(&cov);
         let p = &cov.products[0];
         assert_eq!(
             p.dept("analytics").unwrap().cell,

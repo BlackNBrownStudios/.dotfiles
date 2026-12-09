@@ -345,6 +345,12 @@ mod tests {
         );
     }
 
+    /// agent-web keeps Coverage, these items in it, across a restart (`warm::kept`, ar-8373).
+    #[test]
+    fn the_items_read_back_from_a_kept_copy() {
+        crate::assert_reads_back(&fold(&ledger()));
+    }
+
     #[test]
     fn the_tab_shows_open_items_and_the_last_thirty_days_sent_never_a_skip() {
         let items = fold(&ledger());
