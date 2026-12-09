@@ -1362,7 +1362,6 @@ fleet-bench	kpi_live	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	no_stderr	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	pool_reads	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	churn_go	.local/src/fleet-bench/lib/kpi.sh
-fleet-bench	churn_events	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	churn_reads	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	kpi_json	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	kpi_trend	.local/src/fleet-bench/lib/kpi.sh

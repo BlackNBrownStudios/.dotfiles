@@ -89,15 +89,12 @@ pool_reads() {
 }
 
 # churn_go -> starts the churn inputs' sections (store churn, src/bench/churn.rs): events,
-# agent-runtime's chain events (churn_events), and merges, the dotfiles merge dates. par_failed marks each read that failed, so its
+# agent-runtime's chain events (inflow_events), and merges, the dotfiles merge dates. par_failed marks each read that failed, so its
 # KPIs read null, never 0.
 churn_go() {
-  par_go events churn_events
+  par_go events inflow_events agent-runtime
   par_go merges no_stderr $BENCH_CHURN_MERGES_CMD
 }
-
-# churn_events -> agent-runtime's chain events; fails when the event log cannot be read.
-churn_events() { [ -r "$BENCH_INGEST" ] || return 1; inflow_events agent-runtime; return 0; }
 
 # churn_reads <cmd> <arg>... -> cmd with the churn inputs added.
 churn_reads() {
