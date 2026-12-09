@@ -295,10 +295,8 @@ fn session_points(ws: &[Ws], pts: &Option<Value>) -> R<Obj> {
             _ => Value::Null,
         };
         let entry = obj(vec![("source", string(&s.src)), ("points", points)]);
-        match sessions.iter_mut().find(|(k, _)| *k == s.sid) {
-            Some(slot) => slot.1 = entry,
-            None => sessions.push((s.sid.clone(), entry)),
-        }
+        // the ids are the keys of a map, so none repeats
+        sessions.push((s.sid.clone(), entry));
     }
     Ok(sessions)
 }
