@@ -86,6 +86,46 @@ load 'common'
   ! grep -qs "fleet-dispatch" "$NOTES_FIXTURE/calls.log"
 }
 
+@test "add --plan --keep: the kept phase is written running and never started, the rest queue behind it, and a second add or an item carrying a phase files it once (ar-8289)" {
+  story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
+  plan_fixture
+  run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --keep 3
+  assert_failure
+  assert_output --partial "--keep 3: $SANDBOX/my-plan.md has no open phase 3"
+  [ "$(ls "$AGENT_QUEUE_DIR/queued" "$AGENT_QUEUE_DIR/running" 2>/dev/null | grep -c md)" -eq 0 ]
+  run "$AQ" add --project level --keep 2 "one task"
+  assert_failure
+  assert_output --partial "--keep goes with --plan"
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --keep 2
+  assert_success
+  f="$(item running my-plan-p2)"
+  [ "$(field "$f" plan)" = "$SANDBOX/my-plan.md" ]
+  [ "$(field "$f" phases)" = 2 ]
+  # Later phases wait on the kept phase's item; none is a second item for phase 2.
+  assert_equal "$("$AQ" show my-plan-p4 --json | jq -r .hold)" "after my-plan-p2"
+  [ "$(ls "$AGENT_QUEUE_DIR"/*/*my-plan-p2.md | wc -l)" -eq 1 ]
+  ! grep -qs "fleet-dispatch" "$NOTES_FIXTURE/calls.log"
+  # Approved again: the chain is whole, nothing is filed twice.
+  run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --keep 2
+  assert_failure
+  assert_output --partial "already queued or filed"
+  [ "$(ls "$AGENT_QUEUE_DIR"/*/*my-plan-p2.md | wc -l)" -eq 1 ]
+}
+
+@test "add --plan leaves out a phase an active item of the plan already carries under another slug (ar-8289)" {
+  story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
+  plan_fixture
+  "$AQ" add --running --project level --slug mine "Phase 2 of the plan $SANDBOX/my-plan.md: Second thing." >/dev/null
+  "$AQ" set mine "plan=$SANDBOX/my-plan.md" phases=2 >/dev/null
+  AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level
+  assert_success
+  assert_output --partial "kept mine as my-plan-p2: it already carries phase 2"
+  [ ! -e "$AGENT_QUEUE_DIR/queued"/*-my-plan-p2.md ]
+  assert_equal "$("$AQ" show my-plan-p4 --json | jq -r .hold)" "after mine"
+  [ "$(field "$(item queued my-plan-p6)" after)" = my-plan-p4 ]
+}
+
 @test "add --plan: an epic: new proposal holds the chain in triage, refuses it dropped or unproposed, and is written into the plan once filed" {
   story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
   plan_fixture
