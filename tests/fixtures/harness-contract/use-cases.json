@@ -108,13 +108,13 @@
    "modes": {
     "headless": [
      {
-      "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap_settle.bats",
+      "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap_settle_part4.bats",
       "test": "reap closes a queue item whose session ended: ok with a PR, failed without; a closed one is left alone"
      }
     ],
     "interactive": [
      {
-      "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap_settle.bats",
+      "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap_settle_part4.bats",
       "test": "reap closes a queue item whose session ended: ok with a PR, failed without; a closed one is left alone"
      }
     ],

@@ -213,13 +213,41 @@ starved_run() {
   cmd_starved >"$out" || rc=$?
   # A pass clears every branch; a probe that failed (rc 2 and up) leaves the last record as it was.
   [ "$rc" = 1 ] || : >"$starve_marks"
+  # A twin trips whatever else holds or moves the queue: no hold, load or run start clears it, since no
+  # pass can start that item until one copy goes. On a trip it goes before the probe's own lines, whose last
+  # one triage files the red under; on a clean probe it replaces the body, which said nothing starved.
+  local twins
+  twins=$(queue_twins)
+  if [ -n "$twins" ]; then
+    starve_mark twin
+    if [ "$rc" = 0 ]; then
+      rc=1; printf '%s\n' "$twins" >"$out"
+    else
+      printf '%s\n' "$twins" | cat - "$out" >"$out.t" && mv "$out.t" "$out"
+    fi
+  fi
   [ "$rc" -gt 1 ] || starve_record "$starve_marks"
   [ "$rc" != 1 ] || starve_reason "$starve_marks"
   cat "$out"; rm -f "$out" "$starve_marks"
   return "$rc"
 }
 
-# starve_mark <branch>... -- notes each branch cmd_starved prints a trip for (hold, item, unjudged, low, fill, or row:<key>
+# queue_twins -> one line for each slug held in two or more active queue files, which agent-queue refuses every op
+# on ('one item in 2 active files'), so dispatch can never start it; nothing when there is none. Read from the
+# files' headers, as agent-queue's own lookup reads them. Two hosts adding one slug inside one sync gap made one
+# (store-sync slug_twins settles that kind at the merge), and nothing paged for 4h: validate-ar-8107-225b6ad6, 2026-12-08.
+queue_twins() {
+  local q f files=()
+  q=${AGENT_QUEUE_DIR:-$(store_dir queue 2>/dev/null)} || return 0
+  for f in "$q"/{queued,running,waiting,review}/*.md; do [ ! -e "$f" ] || files+=("$f"); done
+  [ "${#files[@]}" -gt 1 ] || return 0
+  awk 'FNR == 1 { fm = 1 } fm && /^---$/ { fm = 0 }
+    fm && sub(/^slug: */, "") { sub(/[ \t\r]+$/, ""); if ($0 != "") { n[$0]++; at[$0] = at[$0] " " FILENAME }; fm = 0 }
+    END { for (s in n) if (n[s] > 1) printf "%s is one item in %d active files:%s; agent-queue refuses every op on it, so no pass starts it: keep the right copy and delete the other\n", s, n[s], at[s] }' \
+    "${files[@]}" | sort
+}
+
+# starve_mark <branch>... -- notes each branch cmd_starved prints a trip for (hold, item, unjudged, low, fill, twin, or row:<key>
 # for each stuck or unowned row) in the marks file of the starved_run that called it; nothing outside one.
 starve_mark() {
   [ -z "${starve_marks:-}" ] || printf '%s\n' "$@" >>"$starve_marks"
@@ -231,7 +259,7 @@ starve_record() {
   local tmp
   mkdir -p "${STARVED_REC%/*}" && tmp=$(mktemp "$STARVED_REC.XXXXXX") || return 0
   jq -cRn '[inputs] as $m | {ts: (now | floor)}
-    + ([("hold", "item", "unjudged", "low", "fill") as $b | {("starve_" + $b): (if any($m[]; . == $b) then 1 else 0 end)}] | add)
+    + ([("hold", "item", "unjudged", "low", "fill", "twin") as $b | {("starve_" + $b): (if any($m[]; . == $b) then 1 else 0 end)}] | add)
     + {starve_rows: ($m | map(select(startswith("row:"))) | unique | length)}' <"$1" >"$tmp" &&
     mv "$tmp" "$STARVED_REC" || rm -f "$tmp"
 }
@@ -247,6 +275,7 @@ starve_reason() {
   ! grep -qx unjudged "$1" || why+=("board rows unjudged, none judged in $DISPATCH_STARVED_MIN min")
   ! grep -qx low "$1" || why+=("up next under the low water with rows to pick and no start")
   ! grep -qx fill "$1" || why+=("the fill held on every pass over $DISPATCH_STARVED_MIN min on a board behind origin, with rows to pick")
+  ! grep -qx twin "$1" || why+=("a queue item in two active files, which no pass can start")
   [ "${#why[@]}" = 0 ] || printf 'reason: %s\n' "$(printf '%s; ' "${why[@]}" | sed 's/; $//')"
 }
 
@@ -1067,7 +1096,7 @@ starve_fresh() {
 # hold has stopped the passes (0 with none, so the series never goes stale; its words are `stopped`'s).
 # The starved verdict is not here: the queue-starved watch publishes it (watch/queue_starved), and
 # recomputing it here made stats take 18s of the publisher's lock (ar-2310). What it tripped on is the record the
-# last `starved` run wrote (STARVED_REC, starve_record): starve_hold, starve_item, starve_unjudged, starve_low and starve_fill as 0/1
+# last `starved` run wrote (STARVED_REC, starve_record): starve_hold, starve_item, starve_twin, starve_unjudged, starve_low and starve_fill as 0/1
 # and starve_rows a count, so the hub's starve line names its branch (queue_verdict.rs); left out when the record is
 # missing, unreadable or older than twice DISPATCH_STARVED_MIN (another host's, or a watch that stopped running).
 # stats --room prints only room_max_live, the pace target the last pass published ({} when stale), read from
