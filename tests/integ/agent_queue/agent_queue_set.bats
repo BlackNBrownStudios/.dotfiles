@@ -36,7 +36,7 @@ load 'common'
   "$AQ" move re done --status failed >/dev/null
   "$AQ" add --project game --running --slug re "re again" >/dev/null
   "$AQ" move re done --status ok >/dev/null
-  "$AQ" add --project game --running --slug re "re a third time" >/dev/null
+  "$AQ" add --project game --running --repeat --slug re "re a third time" >/dev/null
   old="$("$AQ" list --json --state done | jq -r 'select(.slug == "re" and .status == "failed") | .file')"
   ok="$("$AQ" list --json --state done | jq -r 'select(.slug == "re" and .status == "ok") | .file')"
   [ -f "$old" ] && [ -f "$ok" ] && [ "$old" != "$ok" ]
