@@ -19,7 +19,8 @@
 #
 # Exit: 0 success, neutral or skipped; 1 any other conclusion; 2 usage; 3 FIRST_READS reads failed
 # before a good one (wrong repo or id, auth) or MAX_ERRORS later reads failed in a row; 4 still
-# open after MAX_SECS.
+# open after MAX_SECS; 75 the gh wrapper deferred a read (the GitHub App's budget is spent), so the
+# caller waits for its reset instead of spending reads on refusals (ar-7445).
 set -uo pipefail
 
 POLL_SECS=60            # the one cadence: a CI run takes minutes, and every read costs a call
@@ -73,6 +74,7 @@ while :; do
       case "$conclusion" in success | neutral | skipped) exit 0 ;; *) exit 1 ;; esac
     fi
   else
+    [ "$?" != 75 ] || { echo "gh-run-wait: gh deferred the read of run $id (exit 75, its message above)" >&2; exit 75; }
     errors=$((errors + 1))
     if [ -z "$read_ok" ] && [ "$errors" -ge "$FIRST_READS" ]; then
       echo "gh-run-wait: cannot read run $id (the forge's error above; another repo, or a GitHub run of a Forgejo checkout, needs GH_REPO=<owner>/<repo>)" >&2; exit 3
