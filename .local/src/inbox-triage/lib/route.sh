@@ -209,8 +209,9 @@ route_ask() {
   # The system lists of the projects a line can go to: its own, or every one for an outbox line.
   local -a sysp=()
   # bounded: harness names, one per harness; a number, flag or timestamp
-  mapfile -t sysp < <(jq -r --argjson src "$srcs" --argjson wide "$wide" \
-    'if $wide then [.projects[].project] else $src - ["outbox"] end | unique[]' <<<"$board")
+  jq_into sysp lines -r --argjson src "$srcs" --argjson wide "$wide" \
+    'if $wide then [.projects[].project] else $src - ["outbox"] end | unique[]' <<<"$board" \
+    || { feed_failed "the projects to list systems for"; return 1; }
   systems="$(systems_of "${sysp[@]}")"
   # The two paragraphs rules/session.md adds: one when a line is a session's, one when it proposes an epic.
   local session_line="" proposal_line="" t
