@@ -91,7 +91,8 @@ pub struct Holds {
     /// The stage holds in force, left out of `rows`: each is its stage's switch, shown and changed on
     /// the Flow tab's connector, so Settings names them and links there.
     pub on_flow: Vec<String>,
-    /// `human.in_loop` is `on` (`settings::human_in_loop`): a person approves before work moves.
+    /// `human.in_loop` is `on` (`settings::human_in_loop`), set by `read_at` (the Settings switches read)
+    /// and left false by `holds_of`, the pure file read.
     pub human_in_loop: bool,
 }
 

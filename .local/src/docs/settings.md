@@ -222,11 +222,11 @@ A burn passing the allowed rate is red (dispatch holds there), over sustainable 
 
 `human.in_loop` (`off` or `on`; default `off`; `who: human`, so an agent asks with `agent-ask post` and the human sets it on the Settings page) is the one switch for "a person approves before work moves". The row holds the switch and its words only: it adds no hold kind and no approval flow, and it moves no cap or throughput value. The stop it names is the reader of a later row, not this one.
 
-Every view that draws the flow says it while the value in force is `on`, and says nothing while it is `off`:
+The views below say it while the value in force is `on`, and says nothing while it is `off`:
 
 | View | Where it reads |
 | --- | --- |
-| agent-web Settings | the Fleet tab's Human section, with the human pill; the Switches tab's Stages line ends `Human in loop: on.` (`Holds.human_in_loop`) |
+| agent-web Settings | the Fleet tab's Human in loop section (first), with the human pill; the Switches tab's Stages line ends `Human in loop: on.` (`Holds.human_in_loop`) |
 | agent-web Flow | a `Human in loop: on` chip in the page head, left of the snapshot's age (`flow.js` `railAge`, from `Rail.human_in_loop`) |
 | hub Queue and Flow tabs | `FLOW  human in loop: on` heading the rail (`flowline.rs` `header`) |
 
