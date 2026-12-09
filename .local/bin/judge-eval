@@ -145,6 +145,7 @@ eval_jq() {
   local d="$1" want="$2" any="$3" days="$4" prog="$5" src
   shift 5
   src="$(jq -c --arg a "$AGENTS" '. as $m | $a | split(" ") | map({(.): ($m[.] // "")}) | add // {}' <<<"$SCORES")"
+  # bounded: harness names, one per harness; arithmetic, one number; the live policy rules, one line per rule in the policy doc; a number, flag or timestamp; an epoch second or a count; a numeric setting; the unrated end reasons, a handful; the judge levels, a few words
   jq -n --slurpfile A "$d/asks" --slurpfile C "$d/calls" --slurpfile V "$d/verdicts" \
     --slurpfile Q "$d/queue" --slurpfile P "$d/picks" --slurpfile S "$d/shas" \
     --slurpfile I "$d/ingest" --slurpfile R "$d/reviews" --argjson src "$src" --argjson settle "$((SETTLE_H * 3600))" \
@@ -491,6 +492,7 @@ kpi_json() {
   local tmp rc=0
   tmp="$(mktemp -d)" || return 1
   # -c: one line, as fleet-bench and comms-lint kpi print theirs.
+  # bounded: one label per KPI; a numeric setting
   eval_collect "$tmp" && VERDICTS=0 eval_jq "$tmp" "$AGENTS" 1 "" "$JQ_KPI" -c --argjson min "$KPI_LABELS" --argjson need "$AGENT_ASK_LIVE_BAR" || rc=$?
   rm -rf "$tmp"
   return "$rc"
@@ -541,6 +543,7 @@ log() {
     esac
   done
   # Filtered before the limit, so the whole list is read rather than the dashboards' slice.
+  # bounded: a number, flag or timestamp
   out="$(VERDICTS=1000000 eval_json ask-judge 1 "$days" | jq -c --arg f "$said" --arg l "$level" --argjson ho "$ho" --argjson n "$limit" '
     .agents[0].verdicts | map(select($f == "" or (if $f == "wrong" then .score == "wrong"
       else .said == ($f | sub("-"; " ")) end)) | select($l == "" or .level == $l) | select(($ho | not) or .human_only)) | .[0:$n]')" || { say "could not read the sources"; return 1; }
@@ -590,25 +593,26 @@ promote_json() {
   for l in $JUDGE_LEVELS; do
     settings_has "runner.ask-judge.PROMOTE_BAR_${l^^}" || continue
     v="$(settings_require "runner.ask-judge.PROMOTE_BAR_${l^^}")" || return 1
-    bars="$(jq -c --arg l "$l" --argjson v "$v" '. + {($l): $v}' <<<"$bars")"
+    bars="$(jq -c --arg l "$l" --slurpfile v <(printf '%s\n' "$v") '. + {($l): $v[0]}' <<<"$bars")"
   done
   # Demoted: in the demote list and still opened by a row, so deleting the line is all approval takes.
-  ask_cells "$1" "" | jq -c --argjson bars "$bars" --arg hard "$JUDGE_HARD_STOPS" --argjson levels "$LEVELS_JSON" \
+  # bounded: the judge levels, a few words
+  ask_cells "$1" "" | jq -c --slurpfile bars <(printf '%s\n' "$bars") --arg hard "$JUDGE_HARD_STOPS" --argjson levels "$LEVELS_JSON" \
     --arg demoted " $(comm -12 <(cut -f1 "$AGENT_ASK_DEMOTED" 2>/dev/null | sort -u) <(AGENT_ASK_DEMOTED=/dev/null live_rules 2>/dev/null | sort -u) | tr '\n' ' ') " '
     [.[] | select(.type != "" and .level != "")] as $cells
     | ($cells | map({("\(.type)@\(.level)"): .}) | add // {}) as $by
     # A cell under its bar: no bar for its level, no right or wrong answer yet, or a low bound under it.
-    | def under: ($bars[.level]) as $b | $b == null or (.tp + .fp) == 0 or (.precision_lo // 0) < $b;
+    | def under: ($bars[0][.level]) as $b | $b == null or (.tp + .fp) == 0 or (.precision_lo // 0) < $b;
     [$cells[] | select(.live | not) | . as $c
       | ($levels | index($c.level)) as $i
       | [$levels[0:$i][] | $by["\($c.type)@\(.)"] // empty | select((.live | not) and (.tp + .fp) > 0 and under)] as $narrow
-      | {type, level, tp, fp, precision, precision_lo, precision_hi, bar: $bars[.level],
+      | {type, level, tp, fp, precision, precision_lo, precision_hi, bar: $bars[0][.level],
          demoted: ($demoted | contains(" \($c.type)@\($c.level) "))}
       | . + (if ($hard | split(" ") | index($c.type)) then {status: "held", why: "a hard stop: the human answers it by rule"}
              elif .bar == null then {status: "held", why: "no bar for \(.level): only the human promotes it"}
              elif ($c | under) then {status: "below", why: (if .tp + .fp == 0 then "no scored answers yet"
                else "low bound \(.precision_lo)% under the \(.bar)% bar" end)}
-             elif ($narrow | length) > 0 then {status: "held", why: "the row would also open \($narrow | map(if $bars[.level] == null then "\(.level) (no bar)" else "\(.level) (low bound \(.precision_lo)%)" end) | join(", ")), under its bar"}
+             elif ($narrow | length) > 0 then {status: "held", why: "the row would also open \($narrow | map(if $bars[0][.level] == null then "\(.level) (no bar)" else "\(.level) (low bound \(.precision_lo)%)" end) | join(", ")), under its bar"}
              else {status: "candidate", why: "low bound \(.precision_lo)% past the \(.bar)% bar over \(.tp + .fp) scored"} end)]'
 }
 
@@ -647,6 +651,7 @@ promote() {
   out="$(promote_json "$any")" || { say "could not read the sources or a bar"; return 1; }
   if [ "$ask" = 1 ]; then
     # The cells already asked: a promotion ask pending, or answered or closed inside the quiet window.
+    # bounded: arithmetic, one number
     asked="$(judge_ask_docs "$ASKS_ROOT" | jq -r --argjson since "$(( $(date +%s) - PROMOTE_QUIET_DAYS * 86400 ))" "$JQ_EPOCH"'
       select((.task // "") | startswith("promote ask-judge cell "))
       | select(.status == "pending" or (([.answered_at, .closed_at] | map(epoch) | max) // 0) >= $since)

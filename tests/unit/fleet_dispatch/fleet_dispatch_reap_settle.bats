@@ -17,6 +17,28 @@ load 'common'
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)" status)" failed
 }
 
+@test "reap leaves an item started again during its pass to the new session: the ended one does not fail it (ar-8374)" {
+  project game beta "$SANDBOX/repos/game"
+  started_item redo lab:game-agent-1
+  started_item gone lab:game-agent-3
+  printf 'game-agent-2\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
+  # The pass reads its list, then dispatch requeues redo and starts it on game-agent-2 before the loop reaches it.
+  eval "listed_$(declare -f item_sessions)"
+  item_sessions() {
+    local snap; snap=$(listed_item_sessions)
+    sed -i 's/^session: .*/session: lab:game-agent-2/; s/^started: .*/started: 2026-11-03T10:05:00Z/' "$(qitem running redo)"
+    printf '%s\n' "$snap"
+  }
+  run cmd_reap
+  assert_success
+  refute_output --partial 'failed queue item redo'
+  [ -n "$(qitem running redo)" ] || fail "the re-dispatched item left running"
+  assert_equal "$(qfield "$(qitem running redo)" note)" ''
+  grep -qF 'queue item redo left: it was started again during this pass' "$FLEET_DISPATCH_JOURNAL" || fail "no log line: $(cat "$FLEET_DISPATCH_JOURNAL")"
+  # Negative control: an item still on its ended session fails as before.
+  assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-gone.md)" status)" failed
+}
+
 @test "reap leaves a board item its session closed ok, and its row, alone" {
   project game beta "$SANDBOX/repos/game"
   row game human 'fix crash' '- [x] fix crash'

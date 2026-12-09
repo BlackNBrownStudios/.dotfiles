@@ -39,7 +39,11 @@ hold_gate() {
   [ -z "${item:-}" ] || names=$(aq_retry grant-names "$item" 2>/dev/null) || names=$item
   # shellcheck disable=SC2086 # a word list: one --for name each
   out=$(STAGE_HOLD_BIN=$HOLD_BIN stage_held land ${names:+--for $names}) &&
-    fail hold "land is held: ${out#held: }. Nothing merged: wait for agent-hold release land, or ask its setter for agent-hold grant land ${item:-<item>}"
+    fail hold "land is held: ${out#held: }. Nothing merged: $(
+      case $out in
+        *'by human.in_loop:'*) echo "human.in_loop is on, so nothing lands until the human sets it off" ;;
+        *) echo "wait for agent-hold release land, or ask its setter for agent-hold grant land ${item:-<item>}" ;;
+      esac)"
   scopes=$("$HOLD_BIN" scopes 2>&1) || fail hold "agent-hold scopes: $(lastline "$scopes"), so whether a hold locks #$pr's files is unknown; re-run"
   [ -n "$scopes" ] || return 0
   if [[ "$pr_ref" == */*#* ]]; then name=${pr_ref%#*}; elif [ -n "${repo:-}" ]; then name=$repo; else name=$(origin_repo .) || name=''; fi

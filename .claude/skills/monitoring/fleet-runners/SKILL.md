@@ -26,7 +26,7 @@ An agentctl runner is one `.conf` in `~/.config/agentctl/agents/` that becomes a
 - A watch or page says a runner is failed, STALLED or BLOCKED, or `agentctl list` shows it so.
 - You must change a runner's conf (schedule, caps, `ENABLED`) or run one by hand.
 - A `KIND=call` conf (a judge called from a script) misbehaves.
-- A dispatch pass or page says "no account has room", queue items sit queued with free run units, or someone asks which account has headroom, what the run floor is, or what the reserve is ("Account room", below).
+- A dispatch pass or page says "no account has room", queue items sit queued with free run units, or someone asks which account has headroom or what the reserve is ("Account room", below).
 
 Not for a spend alert (`sentinel`), why one queue item is not starting (`fleet-queue`), dispatch selection (`fleet-dispatch`), or machine load and holds (`fleet-pace`).
 
@@ -71,7 +71,7 @@ Automated starts (dispatch, queue sessions, runners) go to a Claude account only
 ### What lifts it
 
 - Time. Pace is a share of the week, so a held account comes back under pace as the week goes by, or when it resets (`RESETS`). Usually that is the only honest fix.
-- The run floor. `DISPATCH_RUN_FLOOR` (conf: 15; script default 0) keeps that many run sessions going: while live run sessions plus starts this pass are under it, an account whose only reason is `pace` may start. It does not lift load, a `fleet-assess` HOLD, the reserve, the 5 hour window, committed burn or `agent-hold`. If the floor is already met (`fleet-dispatch headroom`), a pace refusal is expected. Red items have `DISPATCH_RED_FLOOR` (2), which also lifts load and a HOLD; an urgent `from: human` item has a human floor that lifts the pace reason alone.
+- No run floor: a plain start waits on an account under its weekly pace plus slack (the human, 2026-12-08, deleted `DISPATCH_RUN_FLOOR`), so a pace refusal with every account past its pace is expected. Red items have `DISPATCH_RED_FLOOR` (2), which lifts the pace, load and a HOLD; an urgent `from: human` item or fresh ask has a human floor that lifts the pace reason alone.
 - A hand start (`cl`, `claude-acct pick`) is told which account is closest and is never refused.
 - Another account is a human step: `claude-acct setup-token <name>` mints its token into rbw. There is no /login: renew with `setup-token --renew` (once a year; `claude-acct check tokens` shows expiry), and never edit a credentials file (`docs/operations/claude-acct-tokens.md`).
 - "Not logged in" on a session: its account has no setup token, the token expired, or rbw was locked on a machine with no pushed copy. `claude-acct check tokens` names which (hourly `claude-acct-tokens` watch); the fix is `rbw unlock`, `claude-acct token push <host>`, or the human's `setup-token --renew <name>`, then resume the session.
@@ -79,7 +79,7 @@ Automated starts (dispatch, queue sessions, runners) go to a Claude account only
 
 ## Do NOT
 
-- Do not raise the slack or reserve in `.config/claude-acct/pace.conf`, or `DISPATCH_RUN_FLOOR`, to make a refusal go away: they set how much of the week the fleet may spend, the human's call and a conf PR.
+- Do not raise the slack or reserve in `.config/claude-acct/pace.conf` to make a refusal go away: they set how much of the week the fleet may spend, the human's call and a conf PR.
 - Do not refuse or block `cl`, a hand start or a running session on pace, and do not add a deny or a blanket model downgrade.
 - Do not hand-edit account token files or `budget-raise` files; use `claude-acct` and `agentctl budget`.
 - Do not start a probe session to see if an account works; `claude-acct check usage` reads usage without one. The one probe call is `setup-token`'s verify, which the human runs.

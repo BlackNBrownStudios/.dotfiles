@@ -14,11 +14,12 @@ cmd_mix() {
   q="$(snap_json "$CLASS_JQ $cfg"' as $cfg | class_index($cfg.classes) as $ix | [.[] | select(.hold == null) | class_of($ix)]
     | group_by(.) | map({(.[0]): length}) | add // {}' queued)" || die "the queue could not be read"
   s="$(class_started "$cfg")" || die "the started items could not be read"
-  out="$(jq -nc --argjson cfg "$cfg" --argjson q "$q" --argjson s "$s" '([$s.window[]] | add // 0) as $total
+  # bounded: one config object, a few KB
+  out="$(jq -nc --argjson cfg "$cfg" --slurpfile q <(printf '%s\n' "$q") --slurpfile s <(printf '%s\n' "$s") '([$s[0].window[]] | add // 0) as $total
     | {on: ($cfg.on == true), window_days: ($cfg.window_days // 7), starve_days: ($cfg.starve_days // 3),
        classes: [$cfg.classes[] | .name as $n
-         | {name: $n, share: (.share // 0), projects: (.projects // []), runnable: ($q[$n] // 0), live: ($s.live[$n] // 0), min_live: (.min_live // 0), started: ($s.window[$n] // 0), recent: ($s.recent[$n] // 0),
-            pct: (if $total > 0 then ($s.window[$n] // 0) * 100 / $total | round else null end)}]}
+         | {name: $n, share: (.share // 0), projects: (.projects // []), runnable: ($q[0][$n] // 0), live: ($s[0].live[$n] // 0), min_live: (.min_live // 0), started: ($s[0].window[$n] // 0), recent: ($s[0].recent[$n] // 0),
+            pct: (if $total > 0 then ($s[0].window[$n] // 0) * 100 / $total | round else null end)}]}
     | .starved = [.classes[] | select(.runnable > 0 and .recent == 0) | .name]')"
   [ -z "$json" ] || { printf '%s\n' "$out"; return 0; }
   jq -r 'def r($w): tostring | " " * ($w - length) + .;
@@ -225,19 +226,34 @@ resume_takes() {
   done
 }
 
-# human-work <ask id> -- each active item the human asked for (human_work) that the ask, once answered,
-# could take off the queue past cancel_guard, one slug per line: one its resume command cancels (cancel,
-# move --status cancelled), returns with --drop or returns with no board row (the chain a return takes
-# included), and one the ask names while it offers a cancel or drop option, the answer cancel_guard
-# reads. agent-ask makes such an ask an approval and the judge holds an older one, since only the human
-# drops their own work (ar-5962: the judge answered PVqj0D, whose resume cancelled hc-820, a row the
-# human had requested). The tests are human_work's and cancel_guard's own, so the two cannot drift.
+# answer_spares <ask id> <answer>: the answer drops nothing as cancel_guard reads one: its first word, cut as
+# cancel_guard cuts it, is one of the ask's options and not cancel or drop, and no word of it says cancel or
+# drop (AQ_CANCEL_WORD). Any other answer is held for the human: cancel_guard also takes a worded one
+# through agent-ask answer-names ("dropping it", an option's note), which a word match alone would miss.
+answer_spares() {
+  local a opts
+  read -r a _ <<<"$2"; a="${a%[.,;:!]}"; a="${a,,}"
+  [ -n "$a" ] && ! grep -qxE "$AQ_CANCEL_ANSWERS" <<<"$a" && ! grep -qiE "$AQ_CANCEL_WORD" <<<"$2" || return 1
+  opts="$(ask_options "$1" | sed 's/[=[:space:]].*//; s/[.,;:!]$//' | tr '[:upper:]' '[:lower:]')"
+  grep -qxF -- "$a" <<<"$opts"
+}
+
+# human-work <ask id> [--answer <answer>] -- each active item the human asked for (human_work) that the ask,
+# once answered, could take off the queue past cancel_guard, one slug per line: one its resume command cancels
+# (cancel, move --status cancelled), returns with --drop or returns with no board row (the chain a return takes
+# included), and one the ask names while it offers a cancel or drop option, the answer cancel_guard reads.
+# With --answer, the named ones count unless that answer drops nothing (answer_spares): keep, park or
+# return takes nothing off the queue, so agent-ask lets the judge give it. The resume's count on any
+# answer. Only the human drops their own work (ar-5962: the judge answered PVqj0D, whose resume cancelled
+# hc-820, a row the human had requested). The tests are human_work's and cancel_guard's own, so the two
+# cannot drift.
 cmd_human_work() {
-  local id="${1:-}" f verb slug flag g s FILES=()
+  local id="${1:-}" f verb slug flag g s named=1 FILES=()
   # gate: none
-  [[ "$id" =~ ^[A-Za-z0-9_-]+$ ]] || die "usage: agent-queue human-work <ask id>"
+  [[ "$id" =~ ^[A-Za-z0-9_-]+$ ]] || die "usage: agent-queue human-work <ask id> [--answer <answer>]"
   f="$(compgen -G "$AQ_ASKS/*/$id.md" | awk 'NR == 1')"
   [ -n "$f" ] || die "ask $id: no such ask"
+  if [ "${2:-}" = --answer ] && answer_spares "$id" "${3:-}"; then named=""; fi
   lock_read
   {
     while IFS=$'\t' read -r verb slug flag; do
@@ -249,7 +265,7 @@ cmd_human_work() {
       esac
     done < <(resume_takes "$(sed -n '/^resume: */{s///p;q;}' "$f")") |
       while IFS=$'\t' read -r s g; do human_work "$(fm_get "$g" from)" "$(fm_get "$g" tags)" && printf '%s\n' "$s"; done
-    ask_offers_cancel "$id" && list_files waiting review running queued
+    [ -n "$named" ] && ask_offers_cancel "$id" && list_files waiting review running queued
     if ((${#FILES[@]})); then
       # The header's slug, from and tags lines alone, in one pass, as ask-holds reads them. A tab is IFS
       # whitespace, so an empty from would hand the tags to read as from.
@@ -282,7 +298,7 @@ cmd_stats() {
   [ "$flow" = false ] || flows="$(flow_steps "$since")" || exit 1
   local stats
   # shellcheck disable=SC2086
-  stats="$(snap_json . $ACTIVE done --since "$since" | jq -c --arg since "$since" --argjson flow "$flows" '
+  stats="$(snap_json . $ACTIVE done --since "$since" | jq -c --arg since "$since" --slurpfile flow <(printf '%s\n' "$flows") '
     def mins($a; $b): if $a and $b then ((($b | fromdateiso8601) - ($a | fromdateiso8601)) / 60 | floor) else empty end;
     def median: sort | if length == 0 then null else .[length / 2 | floor] end;
     def p90: sort | if length == 0 then null else .[(length * 0.9 | ceil) - 1] end;
@@ -356,12 +372,13 @@ cmd_stats() {
        to_pr_minutes_median: ($done | to_pr),
        per_day: ($done | count_by((.finished // "")[:10])),
        # Per local day, the day day-log keeps, from the chain record (flow_steps).
-       flow: $flow,
+       flow: $flow[0],
        by_project: ($done | group(.project)),
        by_source: ($done | group(source)),
        by_end: ($done | map(select((.end_reason // "") != "")) | count_by(.end_reason)),
        done_by_tag: ([$done[] | (.tags // "" | split(" ") | map(select(. != ""))[]) as $t | {t: $t}] | count_by(.t))}')" || exit 1
   if [ -n "$json" ]; then printf '%s\n' "$stats"; return 0; fi
+  # bounded: one rank per priority level
   jq -r --argjson rank "$PRIO_RANK_JSON" 'def dur: if . == null then "-" elif . >= 120 then "\(. / 60 | floor)h" else "\(.)m" end;
     def pairs: to_entries | map("\(.key) \(.value)") | join(", ");
     def chain_line: if . == {} then "none" else to_entries | sort_by(.key | $rank[.] // ($rank | length))
