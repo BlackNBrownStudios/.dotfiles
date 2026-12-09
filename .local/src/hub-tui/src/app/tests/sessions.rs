@@ -1250,4 +1250,11 @@ fn the_shepherd_stats_run_at_most_once_per_refresh_while_its_ledger_reads_each_t
         .and_then(|t| t.checked_sub(SHEPHERD_STATS_REFRESH));
     refresh(&mut a);
     assert_eq!(stats(&fake), 2);
+    // `r` runs them now, inside the window.
+    a.reread_sessions_shown();
+    let Ok(Msg::Shepherd(d)) = rx.recv() else {
+        panic!("r reads the shepherd");
+    };
+    a.handle(Msg::Shepherd(d));
+    assert_eq!(stats(&fake), 3);
 }
