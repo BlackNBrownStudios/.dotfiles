@@ -95,8 +95,8 @@ zeta$(sp 24)<span color=\"$D\">parked</span> 1/10 due 11-22
 ship$(sp 24)<span color=\"$R\">late</span> no window
 Not running: done, base</tt>
 
-<b>Board</b>  0 agent, 0 human
-  agent: running 0, queued 0, waiting 0; epics 0"
+<b>Board</b>  0 agent backlog, 0 human
+  open 0: running 0, queued 0, waiting 0; epics 0"
   assert_equal "$(jq -r .tooltip <<< "$output")" "$want"
   # NEGATIVE CONTROL: a project in flow says no state and no window; only the late one with no
   # window says it, as the cause.
@@ -168,7 +168,7 @@ Not running: done, base</tt>
 
 @test "the newest as_of wins over another host's document, and a broken payload hides neither" {
   feed '[]' "$(card web alpha - 5 1 0)"
-  jq -c '.board_open = 7 | .as_of = 99990' "$FX/projects.json" > "$FX/old"
+  jq -c '.board_backlog = 7 | .as_of = 99990' "$FX/projects.json" > "$FX/old"
   printf '{"topic":"agents/razer/summary/projects","doc":%s}\n' "$(cat "$FX/old")" > "$FX/more"
   echo '{"topic":"agents/hp/summary/projects","doc":not json}' >> "$FX/more"
   run "$MODULE"
