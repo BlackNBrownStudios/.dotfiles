@@ -12,6 +12,7 @@ use chrono::{Local, TimeZone};
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::reading::NOT_READ;
 use crate::session_actions::Runner;
 use crate::session_table::{is_live, is_machine, is_unlinked, read_state};
 
@@ -51,7 +52,7 @@ impl Part {
         }
     }
 
-    /// A timer: `on`, `stopped` or `unknown`, then its details (last pass, next start).
+    /// A timer: `on`, `stopped` or `not read`, then its details (last pass, next start).
     fn timer(name: &str, value: &str, details: Vec<String>) -> Part {
         let mut p = Part {
             name: name.to_uppercase(),
@@ -145,7 +146,7 @@ fn timer_part(
 ) -> Part {
     let last: Vec<String> = last.into_iter().collect();
     let Some(timers) = timers else {
-        return Part::timer(name, "unknown", last);
+        return Part::timer(name, NOT_READ, last);
     };
     match timers.get(service).filter(|n| **n > 0) {
         Some(next) => Part::timer(
@@ -409,7 +410,7 @@ mod tests {
     #[test]
     fn timers_that_could_not_be_read_offer_nothing() {
         let c = build(&[], Sources::default());
-        assert_eq!(c.parts[1].text, "dispatch timer unknown");
+        assert_eq!(c.parts[1].text, "dispatch timer not read");
         assert!(c.parts.iter().all(|p| !p.warn && p.action.is_none()));
     }
 
