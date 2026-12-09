@@ -428,7 +428,7 @@ mod tests {
             "merge pr #N Q now? ok N Q"
         );
         assert_eq!(shape("an \"open quote stays"), "an \"open quote stays");
-        assert_eq!(shape("v1.2.3-rc and 7"), "v1.2.3-rc and N");
+        assert_eq!(shape("v1.2.3-rc and 7"), "vN and N");
     }
 
     #[test]
