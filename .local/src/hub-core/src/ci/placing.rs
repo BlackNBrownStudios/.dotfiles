@@ -78,41 +78,45 @@ pub(super) fn queue(infra: &Infra, all: &[Runner]) -> Vec<Queued> {
         })
         .collect();
     for q in &mut out {
-        // GitHub's own runners are not ours to hold: a hosted job waits on GitHub, stuck only
-        // when a label it asks for is none GitHub names (a quoted "ubuntu-24.04", ar-8386).
-        let unheld: Vec<String> = if q.hosted {
-            q.needs
-                .iter()
-                .filter(|n| !github_label(n))
-                .cloned()
-                .collect()
-        } else {
-            vec![]
-        };
-        if !unheld.is_empty() {
-            q.at = String::new();
-        }
-        q.stuck = !unheld.is_empty() || (!q.hosted && q.can.is_empty() && !q.needs.is_empty());
-        if !unheld.is_empty() {
-            q.missing = unheld;
-        } else if q.stuck {
-            // The labels no online runner or pool of its own holds; empty when each is held but
-            // never together.
-            let mine = serving(&pools, &q.forge, &q.owner, &q.repo);
-            q.missing = q
-                .needs
-                .iter()
-                .filter(|n| {
-                    let n = n.to_lowercase();
-                    !online.iter().any(|r| r.labels.contains(&n))
-                        && !mine.iter().any(|p| p.labels.contains(&n))
-                })
-                .cloned()
-                .collect();
-        }
+        mark_stuck(q, &online, &pools);
     }
     out.sort_by(|a, b| b.wait.cmp(&a.wait).then_with(|| a.job.cmp(&b.job)));
     out
+}
+
+/// Sets `stuck` and `missing` on a queued job. GitHub's own runners are not ours to hold: a
+/// hosted job waits on GitHub, stuck only when a label it asks for is none GitHub names (a quoted
+/// "ubuntu-24.04", ar-8386). Any other job is stuck when no online runner holds all its labels;
+/// `missing` is then the labels no online runner or pool of its own holds, empty when each is
+/// held but never together.
+fn mark_stuck(q: &mut Queued, online: &[&Runner], pools: &[Pool]) {
+    if q.hosted {
+        q.missing = q
+            .needs
+            .iter()
+            .filter(|n| !github_label(n))
+            .cloned()
+            .collect();
+        q.stuck = !q.missing.is_empty();
+        if q.stuck {
+            q.at = String::new();
+        }
+        return;
+    }
+    q.stuck = q.can.is_empty() && !q.needs.is_empty();
+    if q.stuck {
+        let mine = serving(pools, &q.forge, &q.owner, &q.repo);
+        q.missing = q
+            .needs
+            .iter()
+            .filter(|n| {
+                let n = n.to_lowercase();
+                !online.iter().any(|r| r.labels.contains(&n))
+                    && !mine.iter().any(|p| p.labels.contains(&n))
+            })
+            .cloned()
+            .collect();
+    }
 }
 
 /// A label GitHub's own runners can hold: `ubuntu-`, `windows-` or `macos-` and a name of
