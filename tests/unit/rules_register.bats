@@ -288,12 +288,40 @@ gh_stub() { gh_script "echo $(printf %q "$1") >&2; exit 1"; }
   assert_success
   # NEGATIVE CONTROL: the working tree still has both dropped anchors, so a working-tree read is all true.
   assert_equal "$(jq -c '[.[] | .anchored]' <<<"$output")" '[false,true,false,true]'
-  # With an origin but no origin/HEAD, the working tree is read and the origin is named once.
+  # With no origin/HEAD, origin's main still is the default branch (merge_proof_ref).
   git -C "$co" remote set-head origin -d
+  run "$SUBJECT" rules --json
+  assert_success
+  assert_equal "$(jq -c '[.[] | .anchored]' <<<"$output")" '[false,true,false,true]'
+  # With no default branch fetched at all, the working tree is read and the checkout is named once.
+  git -C "$co" update-ref -d refs/remotes/origin/main
   run "$SUBJECT" rules --check
   assert_success
   co=$(cd "$co" && pwd -P)
-  assert_output "fleet-bench rules: $co has an origin but no origin/HEAD, so its working tree is read; git -C $co remote set-head origin -a fixes it"
+  assert_output "fleet-bench rules: $co has no default branch fetched from the remote it lands on (merge_proof_landing_ref), so its working tree is read; a git -C $co fetch fixes it"
+}
+
+@test "rules: a checkout with only a forgejo remote is read from that remote's default branch, as home-config's is" {
+  local up="$SANDBOX/up" co="$SANDBOX/co"
+  git init -q -b master "$up"
+  printf -- '- Never force push.\n' > "$up/rules.md"
+  git -C "$up" add -A && git -C "$up" -c user.name=t -c user.email=t@t commit -qm one
+  git clone -q -o forgejo "$up" "$co"
+  printf -- '- Never force push.\n- Keep it under ten.\n' > "$up/rules.md"
+  git -C "$up" -c user.name=t -c user.email=t@t commit -qam two
+  git -C "$co" fetch -q forgejo
+  # Forgejo-canonical, as home-config is: the mirror marker, its remote on a listed Forgejo host.
+  mkdir -p "$co/.forgejo/workflows" && touch "$co/.forgejo/workflows/mirror-to-github.yaml"
+  git -C "$co" remote set-url forgejo https://forge.test/o/co.git
+  export SO_FORGEJO_HOSTS=forge.test FORGE_STATE_DIR="$SANDBOX/forge-state"
+  # NEGATIVE CONTROL: the working tree lacks the anchor the forge's tip added.
+  run grep -q 'under ten' "$co/rules.md"
+  assert_failure
+  jq -nc --arg s "$co/rules.md" '{source: $s, anchor: "under ten", kind: "invariant", enforced_by: env.ENF}' >> "$RULES_REGISTER"
+  run --separate-stderr "$SUBJECT" rules --json
+  assert_success
+  assert_equal "$stderr" ''
+  assert_equal "$(jq -r '.[0].anchored' <<<"$output")" true
 }
 
 @test "rules: a multi-line anchor is stale on its own row and leaves the next row's value alone" {

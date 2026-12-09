@@ -120,6 +120,20 @@ merge_proof_ref() {
   return 1
 }
 
+# merge_proof_landing_ref CHECKOUT -> merge_proof_ref on the remote CHECKOUT lands on
+# (so_forge_remote), else origin, whatever branch the checkout itself is on: home-config's
+# forgejo/master. A clone with only its forgejo remote (razer-laptop's and the workstation's
+# home-config) read as no default branch when its readers asked origin alone. A caller's
+# MERGE_PROOF_* are cleared.
+merge_proof_landing_ref() {
+  local remote
+  declare -F so_forge_remote >/dev/null \
+    || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/origin-repo.sh" || return 1
+  remote=$(so_forge_remote "${1:?merge_proof_landing_ref: checkout required}" 2>/dev/null) \
+    && remote=${remote%% *} || remote=origin
+  MERGE_PROOF_REMOTE=$remote MERGE_PROOF_BRANCH='' merge_proof_ref "$1"
+}
+
 # ── the proof itself ──────────────────────────────────────────────────────────
 
 # merge_proof REPO_DIR REF BRANCH [EVIDENCE_SHA]

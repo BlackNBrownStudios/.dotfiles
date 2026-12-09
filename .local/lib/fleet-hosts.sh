@@ -18,6 +18,8 @@
 }
 
 _fh_lib="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+# shellcheck source=agent-merge-proof.sh
+declare -F merge_proof_landing_ref >/dev/null || . "$_fh_lib/agent-merge-proof.sh"   # the roster's ref, home-config's default branch
 : "${FLEET_HOST:=${HOSTNAME%%.*}}"   # this machine's short name
 : "${FLEET_HOSTS_GROUP:=fleet_workers}"
 : "${FLEET_SSH_TIMEOUT:=5}"   # seconds an ssh to a worker may take to connect, and may go silent
@@ -39,23 +41,11 @@ fleet_inventory_repo() {
   printf '%s' "$hc"
 }
 
-# fleet_roster_ref <checkout> -> its default branch's remote-tracking ref (merge_proof_ref), such as
-# forgejo/master, whatever branch the checkout itself is on, on the remote it lands on (so_forge_remote),
-# else origin. A clone with only its forgejo remote (razer-laptop's home-config) read as no roster when
-# this asked origin alone. Another tool's MERGE_PROOF_* are cleared.
-fleet_roster_ref() {
-  declare -F merge_proof_ref >/dev/null || . "$_fh_lib/agent-merge-proof.sh" || return 1
-  declare -F so_forge_remote >/dev/null || . "$_fh_lib/origin-repo.sh" || return 1
-  local remote
-  remote=$(so_forge_remote "$1" 2>/dev/null) && remote=${remote%% *} || remote=origin
-  MERGE_PROOF_REMOTE=$remote MERGE_PROOF_BRANCH='' merge_proof_ref "$1"
-}
-
 # fleet_inventory -> where the roster is read from: FLEET_INVENTORY, else
 # "<checkout> <ref>:ansible/inventory.yml".
 fleet_inventory() {
   if [ -n "${FLEET_INVENTORY:-}" ]; then printf '%s' "$FLEET_INVENTORY"; return; fi
-  local hc ref; hc=$(fleet_inventory_repo) && ref=$(fleet_roster_ref "$hc") || return 1
+  local hc ref; hc=$(fleet_inventory_repo) && ref=$(merge_proof_landing_ref "$hc") || return 1
   printf '%s %s:ansible/inventory.yml' "$hc" "$ref"
 }
 
@@ -68,7 +58,7 @@ fleet_inventory_text() {
   if [ -n "${FLEET_INVENTORY:-}" ]; then cat "$FLEET_INVENTORY" 2>/dev/null; return; fi
   local hc ref
   hc=$(fleet_inventory_repo) || return 1
-  ref=$(fleet_roster_ref "$hc") || {
+  ref=$(merge_proof_landing_ref "$hc") || {
     echo "fleet-hosts: $hc has no default branch on a remote, so the fleet roster reads as empty" >&2
     return 1
   }
@@ -86,7 +76,7 @@ fleet_inventory_text() {
 # always the last fetch that landed, which fleet_roster_fresh ages.
 fleet_roster_fetch() {
   [ -z "${FLEET_INVENTORY:-}" ] || return 0
-  local hc ref stamp; hc=$(fleet_inventory_repo) && ref=$(fleet_roster_ref "$hc") || return 0
+  local hc ref stamp; hc=$(fleet_inventory_repo) && ref=$(merge_proof_landing_ref "$hc") || return 0
   stamp=$(_fh_stamp "$hc")
   if GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes' timeout "$FLEET_FETCH_SECS" \
     git -C "$hc" -c gc.auto=0 fetch --quiet "${ref%%/*}" "${ref#*/}" 2>/dev/null; then

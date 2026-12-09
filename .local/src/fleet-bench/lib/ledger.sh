@@ -367,11 +367,12 @@ rules_enforcer() {
 
 # rules_source <path> <dir> -> REPLY: the file whose text is <path>'s rule text, empty when there is
 # none (the source is absent, or a directory); REPLY, not stdout, so RULES_SRC_REF outlives the call.
-# A file tracked in a git checkout with an origin/HEAD is that tip's copy, written under <dir>: an
-# empty file when the tip does not have it (gone from origin, or committed here and not yet merged),
-# so its anchors read stale until it is. rc 1 when that copy cannot be written. An untracked or
-# ignored file, or one outside a checkout, is itself, and so is any file of a repo with no
-# origin/HEAD, whose origin is named on stderr once (`git remote set-head origin -a` fixes it), as
+# A file tracked in a git checkout is its default branch's copy on the remote it lands on
+# (merge_proof_landing_ref: origin/HEAD, home-config's forgejo/master), written under <dir>: an
+# empty file when the tip does not have it (gone from the remote, or committed here and not yet
+# merged), so its anchors read stale until it is. rc 1 when that copy cannot be written. An
+# untracked or ignored file, or one outside a checkout, is itself, and so is any file of a repo with
+# no default branch fetched, which is named on stderr once (a fetch fixes it), as
 # project-stage-check reads one (stages.md). The caller declares RULES_SRC_REF (repo -> ref).
 rules_source() {
   local real top rel ref type=
@@ -379,11 +380,11 @@ rules_source() {
   real=$(readlink -f -- "$1" 2>/dev/null) && [ ! -d "$real" ] || return 0
   if top=$(git -C "$(dirname -- "$real")" rev-parse --show-toplevel 2>/dev/null) && [ -n "$top" ]; then
     if [ -z "${RULES_SRC_REF[$top]+x}" ]; then
-      RULES_SRC_REF[$top]=
-      if git -C "$top" rev-parse -q --verify origin/HEAD >/dev/null; then RULES_SRC_REF[$top]=origin/HEAD
-      elif git -C "$top" remote get-url origin >/dev/null 2>&1; then
-        echo "fleet-bench rules: $top has an origin but no origin/HEAD, so its working tree is read; git -C $top remote set-head origin -a fixes it" >&2
-      fi
+      RULES_SRC_REF[$top]=$(merge_proof_landing_ref "$top") || {
+        RULES_SRC_REF[$top]=
+        [ -z "$(git -C "$top" remote)" ] \
+          || echo "fleet-bench rules: $top has no default branch fetched from the remote it lands on (merge_proof_landing_ref), so its working tree is read; a git -C $top fetch fixes it" >&2
+      }
     fi
     ref=${RULES_SRC_REF[$top]} rel=${real#"$top"/}
     [ -z "$ref" ] || type=$(git -C "$top" cat-file -t "$ref:$rel" 2>/dev/null)
