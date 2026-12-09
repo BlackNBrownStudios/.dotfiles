@@ -457,7 +457,7 @@ close_row() {
   if [ -z "$oid" ]; then out='no merged commit'
   elif [ -z "$dir" ]; then out="no checkout of the repo $pr names"
   elif [ "$frc" = 2 ]; then out="$dir is Forgejo-canonical with no remote on a listed Forgejo host"
-  elif [ "$frc" != 1 ]; then out="which remote $dir lands on could not be read (so_forge_remote rc $frc)"
+  elif [ "$frc" -gt 2 ]; then out="which remote $dir lands on could not be read (so_forge_remote rc $frc)"
   elif ! r=$(merge_proof_branch "$dir"); then out="no $MERGE_PROOF_REMOTE branch to prove on in $dir"
   else out=$(merge_proof "$dir" "${pr##*#}" "$r" "$oid" 2>&1); rc=$?
   fi
