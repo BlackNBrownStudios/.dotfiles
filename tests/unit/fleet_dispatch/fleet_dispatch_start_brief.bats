@@ -32,13 +32,19 @@ load 'common'
   assert_equal "$(ls "$AGENT_QUEUE_DIR/queued" | wc -l)" 2
 }
 
-@test "a queued board item holds its area against another pick" {
+# A queued item with no work in flight holds no area, so a sibling waits a pass at most, not behind a
+# held item for hours (ar-8361); requeued with an open PR, it holds the area again.
+@test "a pass promotes one row an area; a queued board item with no work in flight frees the sibling for the next fill, one with an open PR holds it" {
   game_ready
   row game human 'fix crash on save' "- [ ] fix crash on save $T"
   verdict game human 'fix crash on save' dispatch S 1 'fix crash on load'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
   assert_success
   assert_equal "$(ls "$AGENT_QUEUE_DIR/queued" | wc -l)" 1
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" fill --dry-run
+  assert_output --partial 'fix crash on save'
+  assert_output --partial 'ready'
+  sed -i '0,/^---$/s//open_pr: o\/game#7\n---/' "$AGENT_QUEUE_DIR"/queued/*.md
   run "$REPO_ROOT/.local/bin/fleet-dispatch" fill --dry-run
   refute_output --partial 'ready'
 }
