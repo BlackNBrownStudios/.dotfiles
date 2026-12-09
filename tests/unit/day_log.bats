@@ -13,6 +13,7 @@ setup() {
   export DAYLOG_STATE="$SANDBOX/state.json" DAYLOG_WATCH_LOG="$SANDBOX/watch.log"
   export DAYLOG_GROUPS="$SANDBOX/groups" DAYLOG_OUTCOMES_DIR="$HOME/.agent/outcomes"
   export SCHEDULES_SYNC=ss-stub DAYLOG_AUTHOR=Kblack0610 DAYLOG_AUTHORS="$SANDBOX/authors" DAYLOG_BENCH_CMD=bench-stub DAYLOG_USAGE_CMD=usage-stub
+  echo fleet-worker > "$SANDBOX/authors"
   export DAYLOG_HOLD_CMD=hold-stub DAYLOG_UNITY_CMD="echo 2" DAYLOG_NEEDS_CMD=needs-stub
   GHD="$SANDBOX/gh"; mkdir -p "$GHD"
   # ss-stub: the PR store, logging every call; `prs all --state merged` serves $GHD/merged and
@@ -254,7 +255,7 @@ fleet_cost() {
 }
 
 @test "a Forgejo PR by the human or a login in the authors file lists under its bare repo name; an unlisted author's does not" {
-  printf '%s\n' '# fleet logins' '' 'Fleet-Worker' > "$SANDBOX/authors"
+  printf '%s\r\n' '# fleet logins' '' '  Fleet-Worker ' > "$SANDBOX/authors"
   fj() { pr "$1" "$2" "$3" 2026-10-28T20:00:00Z | jq -c --arg a "$4" '. + {forge: "forgejo", repo: "fj.test/o/\(.repository.name)", author: $a}'; }
   { fj .dotfiles-private 1 'feat: by worker' fleet-worker; fj home-config 2 'fix: by human' kblack0610
     fj home-config 3 'fix: by stranger' colleague; pr game 4 'feat: github' 2026-10-28T20:00:00Z; } | merged
@@ -262,6 +263,15 @@ fleet_cost() {
   assert_success
   run rec -c '[.merged | sort_by(.number)[] | [.repo, .number]]' 2026-10-28
   assert_output '[[".dotfiles-private",1],["home-config",2],["game",4]]'
+}
+
+@test "an authors file that cannot be read leaves the PR store unread, never the human's PRs alone" {
+  rm "$SANDBOX/authors"
+  pr game 1 'feat: x' 2026-10-28T20:00:00Z | merged
+  run "$SUBJECT" snapshot --date 2026-10-28
+  assert_success
+  run rec -c '.unreadable[0]' 2026-10-28
+  assert_output '"PR store merged"'
 }
 
 @test "a repo the PR store is stale for is named, keeps the PRs the record had for it, and the rest still list" {

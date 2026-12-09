@@ -109,13 +109,15 @@ usage_json() {
 
 # store_prs <out> <from> <to> <prs args...> -> <out>: the fleet's PRs in the PR store, on every forge
 # (GitHub and Forgejo), in the shape the record is built from, merged in [from, to) unless to is 0. The
-# fleet is the gh login and the logins in DAYLOG_AUTHORS. No <out> when the store cannot be read; <out>.stale names the repos it is stale for when only some can be (the rest still list,
-# and the record keeps its last copy of the stale repos' PRs).
+# fleet is the gh login and the logins in DAYLOG_AUTHORS (the Forgejo login is the gh one). No <out> when
+# the store or DAYLOG_AUTHORS cannot be read; <out>.stale names the repos it is stale for when only some can
+# be (the rest still list, and the record keeps its last copy of the stale repos' PRs).
 store_prs() {
   local out="$1" from="$2" to="$3" rc=0; shift 3
   : > "$out.stale"
   [ -n "${DAYLOG_AUTHOR:=$(gh config get -h github.com user 2>/dev/null)}" ] || return 0   # the gh login, also the Forgejo one
-  local authors; authors="$(printf '%s\n' "${DAYLOG_AUTHOR,,}"; grep -v '^[[:space:]]*\(#\|$\)' "$DAYLOG_AUTHORS" 2>/dev/null | tr 'A-Z' 'a-z')"
+  [ -r "$DAYLOG_AUTHORS" ] || return 0   # no fleet logins: the gh login alone would drop the workers' PRs unmarked
+  local authors; authors="$(printf '%s\n' "${DAYLOG_AUTHOR,,}"; tr -d '\r' < "$DAYLOG_AUTHORS" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^\(#\|$\)' | tr 'A-Z' 'a-z')"
   "$SCHEDULES_SYNC" prs all "$@" > "$out.raw" 2> "$out.err" || rc=$?
   { [ "$rc" = 0 ] || [ "$rc" = 1 ]; } && [ -s "$out.raw" ] && jq --arg a "$authors" --slurpfile from <(printf '%s\n' "$from") --slurpfile to <(printf '%s\n' "$to") '
     [.[] | select(((.author // "") | ascii_downcase) as $u | $a | split("\n") | index($u))
