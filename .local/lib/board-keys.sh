@@ -37,7 +37,7 @@
 #                   so it reads the name from here; exported for jq's $ENV.
 #
 #   board_key_rows <board>   the board's open agent rows on every version (path, line, key, text; the
-#                   version column cut), so a keyed row aimed at a later release is still its key's
+#                   version column cut, and the text's leading #tags, a `#from/<writer>`, cut), so a keyed row aimed at a later release is still its key's
 #                   row. Read without --all it was missing, board_upsert's add of the key was refused
 #                   as its twin, and every triage pass read FAILED (2026-11-29, ar-5747). Fails as the
 #                   read does; ${BENCH_NOTES_CMD:-notes} is the notes command.
@@ -67,5 +67,7 @@ key_watch() {
 board_key_rows() {
   local rows
   rows=$(${BENCH_NOTES_CMD:-notes} ptask "$1" --agent list --all) || return
-  cut -f1-4 <<<"$rows"
+  # A writer's keyed row is filed as written, so its text opens with `#from/fleet-bench` (ar-8344):
+  # the leading #tags are cut from the text column, so a row is found by its key (ar-8618: 11 twins).
+  cut -f1-4 <<<"$rows" | awk -F'\t' -v OFS='\t' '{ sub(/^(#[^ \t]+[ \t]+)+/, "", $3); print }'
 }
