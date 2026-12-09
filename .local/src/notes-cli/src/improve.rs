@@ -8,6 +8,7 @@
 //! ([`IMPROVEMENTS`]) and refuses any other name ([`append`]), so no agent path can write it.
 //! Promoting a line to work stays `notes ptask <project> --agent add`.
 
+use crate::admission;
 use crate::config::Profile;
 use crate::ingest::{self, Event};
 use crate::logging::Logger;
@@ -303,7 +304,7 @@ pub struct Args {
     #[arg(long)]
     check: bool,
     /// The session line the text came from (a backlog row's `was:` line), read only for the
-    /// `#from/<item>` the row's own words may have lost: a verify pass's follow-up is board work
+    /// `#from/<item>` the row's own words may have lost: a verify gap under its epic is board work
     #[arg(long, value_name = "LINE")]
     line: Option<String>,
     #[arg(required = true, num_args = 1..)]
@@ -335,16 +336,21 @@ pub(crate) fn health_of(text: &str) -> Option<&'static str> {
     health(&one_line(text))
 }
 
-/// Why `text` belongs on the board and never in `improvements.md`: health work, or a follow-up of
-/// a verify pass (`gate::verify_epic_of` on `text` or its session `line`, read before [`one_line`]
-/// drops `#from/`). A verify gap shelved leaves its epic landed with its verify spent (ar-6520).
+/// Why `text` belongs on the board and never in `improvements.md`: what the intake gate admits by
+/// its admission row, so a line the gate refuses is always kept here (`gate::refusal`). Health work
+/// while `notes-gate-health` is on, or a verify gap while `notes-gate-verify-gap` is
+/// (`gate::verify_gap_of` on `text` or its session `line`, read before [`one_line`] drops `#from/`).
+/// A verify gap shelved leaves its epic landed with its verify spent (ar-6520).
 fn board_work(p: &Profile, text: &str, line: Option<&str>) -> Option<&'static str> {
-    health_of(text).or_else(|| {
-        std::iter::once(text)
-            .chain(line)
-            .any(|t| crate::gate::verify_epic_of(p, t).is_some())
-            .then_some("a gap a verify pass found in its epic")
-    })
+    admission::exempt(admission::GATE_HEALTH)
+        .then(|| health_of(text))
+        .flatten()
+        .or_else(|| {
+            std::iter::once(text)
+                .chain(line)
+                .any(|t| crate::gate::verify_gap_of(p, t, text))
+                .then_some("a gap a verify pass found in its epic")
+        })
 }
 
 /// Whether `text` names a plan file: a `plans` directory inside a hidden one, as every plan store is
@@ -607,7 +613,7 @@ mod tests {
     }
 
     #[test]
-    fn a_verify_pass_follow_up_is_board_work_on_its_text_or_its_session_line() {
+    fn a_verify_gap_under_its_epic_is_board_work_on_its_text_or_its_session_line() {
         let (root, p, log) = project("verify");
         let mut ev = Event::new(
             "item-added",
@@ -620,10 +626,15 @@ mod tests {
         let mut other = Event::new("item-added", "", "agent-runtime", "fix(views): a row");
         other.item = Some("ar-6520".into());
         ingest::record(&p, &other);
-        let gap = "fix(views): the tab drops its filter #agent #from/verify-ar-4819-2";
+        let gap = "fix(views): the tab drops its filter #of/ar-4819 #agent #from/verify-ar-4819-2";
         assert!(board_work(&p, gap, None).is_some(), "the gap's own #from/");
         assert!(
-            board_work(&p, "fix(views): the tab drops its filter", Some(gap)).is_some(),
+            board_work(
+                &p,
+                "fix(views): the tab drops its filter #of/ar-4819",
+                Some(gap)
+            )
+            .is_some(),
             "a backlog row's words, its #from/ on the was: line"
         );
         assert_eq!(
@@ -632,8 +643,11 @@ mod tests {
         );
         let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
         assert!(!f.exists(), "a refusal writes nothing");
-        // NEGATIVE CONTROLS: a follow-up of an item that is no verify, one in no record, none.
+        // NEGATIVE CONTROLS: a verify pass's follow-up under no epic it verifies (the gate refuses
+        // it too, so it is kept here, never stranded), an item that is no verify, one in no record.
         for (text, line) in [
+            ("a nicer tab #agent #from/verify-ar-4819-2", None),
+            ("a nicer tab #of/ar-1 #agent #from/verify-ar-4819-2", None),
             ("a nicer tab #agent #from/ar-6520", None),
             ("a nicer tab #agent #from/verify-ar-9-9", None),
             ("a nicer tab", Some("a nicer tab #agent #from/ar-6520")),

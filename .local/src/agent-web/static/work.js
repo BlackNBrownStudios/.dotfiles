@@ -1,21 +1,22 @@
 "use strict";
-// Log's Work table: the finished work across every project, live items being Flow's (hub_core::worklog, served
-// by /api/log/work). The server applies the day window and the view, attention first until a
-// header says otherwise; `wday` in Log's URL is the one day parameter (the stepper, the keys and
-// the chart bars write it too), so a filtered view is a link.
+// Log's Work table: the finished work across every project, live items being Flow's (the finished items of
+// hub_core::tasks::finished, served by /api/tasks/work). The server applies the day window and the view,
+// failed first and then the newest until a header says otherwise; `wday` in Log's URL is the one day
+// parameter (the stepper, the keys and the chart bars write it too), so a filtered view is a link.
 
 const WORK_WINDOWS = [["today", "Today"], ["", "7d"], ["30d", "30d"], ["all", "All"]];
-const WORK_COLS = { state: ["state"], when: ["when", "n"], project: ["project"], what: ["what"], plan: ["plan"], kind: ["kind"], ci: ["ci"], pr: ["pr"], cost: ["cost", "n"] };
-const WORK_COLOR = { failed: "var(--b-needs)", open: "var(--b-working)", done: "var(--b-done)", cancelled: "var(--b-parked)" };
+// Cells run in hub-core's tasks::Row COLUMNS order, as tblHead draws them.
+const WORK_COLS = { type: ["kind"], title: ["what"], project: ["project"], pr: ["pr"], status: ["state"], plan: ["plan"], cost: ["cost", "n"], finished: ["when", "n"] };
+const WORK_COLOR = { failed: "var(--b-needs)", done: "var(--b-done)", cancelled: "var(--b-parked)" };
 
 const wrk = tblTab({
-  tab: "log", id: "work", el: "log-work", pre: "w", api: "/api/log/work", wait: "Loading.",
+  tab: "log", id: "work", el: "log-work", pre: "w", api: "/api/tasks/work", wait: "Loading.",
   shown: () => logShows("work"),
-  hint: "search, or project:notes state:done when:2026-11-08",
+  hint: "search, or project:notes status:failed type:fix",
   params: (p) => { if (workDay()) p.set("wday", workDay()); },
   days: () => ({ key: "day", on: workDay(), windows: WORK_WINDOWS, date: true }),
   reset: () => syncDay(),
-  head: (t) => workHead(t), body: (t) => workBody(t.data), tail: (t) => workTail(t.data),
+  head: (t) => workHead(t), body: (t) => workBody(t.data), tail: () => workTail(),
 });
 
 // A time today reads as its clock; an older one keeps its month and day. Today is the server's,
@@ -25,11 +26,15 @@ function workWhen(w, today) {
   return w.startsWith(today) ? w.slice(11) : w.slice(5, 10) + " " + w.slice(11);
 }
 
-const workPr = (r) => (r.unproven ? qProof(r) : !r.pr ? "" : r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.pr)}</a>` : esc(r.pr));
+const workPr = (r) => (r.unproven ? qProof(r) : !r.pr_label ? "" : r.pr_url ? `<a href="${esc(r.pr_url)}" target="_blank" rel="noopener">${esc(r.pr_label)}</a>` : esc(r.pr_label));
 
-const workRow = (r, today) => `<tr><td><span class="chip sm" style="--c:${WORK_COLOR[r.state] || "var(--b-chat)"}">${esc(r.state)}</span></td>` +
-  `<td class="n" title="${esc(r.when || "")}">${esc(workWhen(r.when, today))}</td><td>${esc(r.project)}</td><td class="wrap">${((w) => clamp2(esc(w), w))(shownFull(r.what))}</td>` +
-  `<td class="muted">${r.plan ? clamp2(esc(r.plan), r.plan) : ""}</td><td class="muted">${esc(r.kind || "")}</td><td class="muted">${esc(r.ci || "")}</td><td>${workPr(r)}</td><td class="n">${r.cost == null ? "" : usd(r.cost)}</td></tr>`;
+// A finished item's status is ok, failed or cancelled; ok reads as done.
+const workState = (r) => (r.status === "ok" || !r.status ? "done" : r.status);
+
+const workRow = (r, today) => { const st = workState(r); return `<tr><td class="muted">${esc(r.type || "")}</td><td class="wrap">${((w) => clamp2(esc(w), w))(shownFull(r.title))}</td>` +
+  `<td>${esc(r.project || "")}</td><td>${workPr(r)}</td><td><span class="chip sm" style="--c:${WORK_COLOR[st] || "var(--b-chat)"}">${esc(st)}</span></td>` +
+  `<td class="muted">${r.plan ? clamp2(esc(r.plan), r.plan) : ""}</td><td class="n">${r.cost == null ? "" : usd(r.cost)}</td>` +
+  `<td class="n" title="${esc(r.at || "")}">${esc(workWhen(r.at, today))}</td></tr>`; };
 
 function workHead(t) {
   const d = t.data;
@@ -42,21 +47,10 @@ function workBody(d) {
     : `<div class="empty">${d.table.total ? "No work matches." : "Nothing in this window."}</div>`;
 }
 
-// How far back each source goes, since past that the table cannot say what was not merged.
-function workTail(d) {
-  const from = [d.items_from && `queue items from ${esc(d.items_from)}`, d.prs_from && `merged PRs from ${esc(d.prs_from)}`].filter(Boolean).join(", ");
-  return `<div class="muted small">${from ? from + ". " : ""}Not started yet lives on Projects' <a href="${hrefTo("section", "projects/all")}?s=agents">Board</a>, under agents.</div>`;
+// A live task is Flow's: the tail points at the backlog on the Tasks tab.
+function workTail() {
+  return `<div class="muted small">Not started yet lives on the <a href="#tasks?q=stage:backlog">Tasks</a> tab, under backlog.</div>`;
 }
 
-const workFeed = pushed("log", ["queue", "log"], wrk.refresh, () => logShows("work"));
-LOG_PARTS.push({
-  sec: "work",
-  show() {
-    // A link or Back changed the view since the last read: read it again.
-    const fresh = wrk.read !== st.views.log;
-    wrk.read = st.views.log;
-    wrk.render();
-    workFeed.show(fresh);
-  },
-  onEvent: workFeed.onEvent,
-});
+const workQ = tblReads(wrk, { tab: "log-work", kinds: ["queue", "log"] });
+LOG_PARTS.push({ sec: "work", show: () => workQ.show(), onEvent: workQ.onEvent });

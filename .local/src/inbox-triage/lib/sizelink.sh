@@ -66,7 +66,7 @@ link_batch() {
   listing="$(jq -r 'to_entries[] | "\(.key + 1). [\(.value.id)] \(.value.text)"' <<<"$batch" | cut -c1-300)"
   project_systems="$(systems_of "$p")"
   feature_epics="$(epics_of "$p" "$epics" | grep -viE ' to standard$')"
-  ask "$LINK_PROMPT" "${#raws[@]}" "$p ($lane) link" "$INBOX_PRIORITY_CMD" sized || return
+  ask "$LINK_PROMPT" "${#raws[@]}" "$p ($lane) link" "$INBOX_TRIAGE_CMD" sized || return
   answered "$p ($lane) link" || return 1
   cache="$(link_cache "$p")"
   local -a seen=()
@@ -118,7 +118,7 @@ link_pass() {
       answers_left "$cache" "$p" "$lane" "$total" && continue
       while [ "$off" -lt "$total" ]; do
         size="$(budget_batch "$NAME" "$INBOX_TRIAGE_MAX")"
-        link_batch "$p" "$lane" "$(jq -c --argjson o "$off" --argjson m "$size" '.[$o:$o + $m]' <<<"$mine")" "$epics" "$tsv"; r=$?
+        link_batch "$p" "$lane" "$(jq -c --slurpfile o <(printf '%s\n' "$off") --slurpfile m <(printf '%s\n' "$size") '.[$o[0]:$o[0] + $m[0]]' <<<"$mine")" "$epics" "$tsv"; r=$?
         [ "$r" = "$CALLS_RC_CAPPED" ] && [ "$size" -gt 1 ] && continue
         [ "$r" = "$EX_BUDGET" ] && break 3
         [ "$r" = 0 ] || rc=1

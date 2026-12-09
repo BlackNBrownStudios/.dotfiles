@@ -147,8 +147,8 @@ impl Row for IntakeSwitches {
     fn val(&self, col: &str) -> Val {
         let r = &self.0;
         project_val(r, col).unwrap_or_else(|| match col {
-            "intake" => cell(r.intake),
-            "inbox" => cell(r.inbox),
+            "intake" => cell(&r.intake),
+            "inbox" => cell(&r.inbox),
             _ => Val::None,
         })
     }
@@ -170,18 +170,19 @@ pub struct DispatchSwitches(pub ProjectRow);
 
 impl Row for DispatchSwitches {
     const COLUMNS: &'static [&'static str] = &["project", "stage", "dispatch", "share", "focus"];
-    const STATES: &'static [&'static str] = &["all", "off", "capped", "focus"];
+    const STATES: &'static [&'static str] = &["all", "off", "backfill", "capped", "focus"];
     const FACETS: &'static [&'static str] = &["stage", "dispatch", "focus"];
     const LEAD: &'static str = "project";
     const GLANCE: &'static [&'static str] = &["stage"];
-    const TONES: &'static [(&'static str, Level)] = &[("off", Level::Warn)];
+    const TONES: &'static [(&'static str, Level)] =
+        &[("off", Level::Warn), ("backfill", Level::Warn)];
 
     fn val(&self, col: &str) -> Val {
         let r = &self.0;
         project_val(r, col).unwrap_or_else(|| match col {
-            "dispatch" => cell(r.dispatch),
+            "dispatch" => cell(&r.dispatch),
             "share" => r.share.map(f64::from).into(),
-            "focus" => cell(r.prio),
+            "focus" => cell(&r.prio),
             _ => Val::None,
         })
     }
@@ -189,6 +190,7 @@ impl Row for DispatchSwitches {
     fn in_state(&self, state: &str) -> bool {
         match state {
             "off" => self.0.dispatch == "off",
+            "backfill" => self.0.dispatch == "backfill",
             "capped" => self.0.share.is_some(),
             "focus" => self.0.prio == "focus",
             _ => false,

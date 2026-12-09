@@ -40,7 +40,7 @@ load 'fleet_dispatch_run_holds'
   stub fleet-shepherd 'exit 0'
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
   stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; [ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
-  export DISPATCH_RUN_FLOOR=0 DISPATCH_RED_FLOOR=0
+  export DISPATCH_RED_FLOOR=0
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   [ -n "$(qitem queued fix-hc)" ] || fail "fix-hc started; this step needs it held by load"
@@ -67,7 +67,7 @@ chain_phase() {
 
 @test "chain floor: a fleet past its pace target starts the ready urgent and high plan phases up to DISPATCH_CHAIN_FLOOR, the urgent first; a plain --after follow-up waits" {
   project game beta "$SANDBOX/repos/game"
-  export DISPATCH_TARGET_AWAY=6 DISPATCH_CHAIN_FLOOR=2 DISPATCH_RED_FLOOR=0 DISPATCH_PER_PASS=3
+  export ACCT_FLEET_CAP=6 DISPATCH_CHAIN_FLOOR=2 DISPATCH_RED_FLOOR=0 DISPATCH_PER_PASS=3
   fleet_state 8
   chain_phase pc-p1 high
   chain_phase pd-p1 high
@@ -75,11 +75,11 @@ chain_phase() {
   agent-queue add --project game --slug follow-game --from session --after pc-one "a follow-up" >/dev/null
   # Negative control first: no chain floor, the full fleet starts nothing.
   DISPATCH_CHAIN_FLOOR=0 run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'at 8 live sessions, the away pace target is 6, starting nothing'
+  assert_output --partial 'at 8 live sessions, the pace target is 6, starting nothing'
   assert_not_called 'wt new'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_output --partial 'pace target: 8 live sessions, the away pace target is 6; ready urgent or high plan phases and validate items start on the chain floor (DISPATCH_CHAIN_FLOOR=2)'
+  assert_output --partial 'pace target: 8 live sessions, the pace target is 6; ready urgent or high plan phases and validate items start on the chain floor (DISPATCH_CHAIN_FLOOR=2)'
   assert_output --partial 'on the chain floor, past the pace target: an urgent or high plan phase or validate item'
   # Two slots, the queue's order: the urgent phase first.
   assert_equal "$(grep -c 'started queue item .* on the chain floor' <<<"$output")" 2
@@ -90,14 +90,14 @@ chain_phase() {
 
 @test "chain floor: a live session the floor started takes a slot, and the floor holds at DISPATCH_CHAIN_FLOOR; a low phase waits" {
   project game beta "$SANDBOX/repos/game"
-  export DISPATCH_TARGET_AWAY=6 DISPATCH_CHAIN_FLOOR=1 DISPATCH_RED_FLOOR=0 DISPATCH_PER_PASS=3
+  export ACCT_FLEET_CAP=6 DISPATCH_CHAIN_FLOOR=1 DISPATCH_RED_FLOOR=0 DISPATCH_PER_PASS=3
   fleet_state 8
   started_item l1 "lab:game-agent-l1" run "area-l1"
   sed -i '/^mode:/a share_door: chain floor' "$AGENT_QUEUE_DIR"/running/*-l1.md
   printf 'game-agent-l1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
   chain_phase pc-p1 high
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'at 8 live sessions, the away pace target is 6, starting nothing'
+  assert_output --partial 'at 8 live sessions, the pace target is 6, starting nothing'
   assert_not_called 'wt new'
   # Negative control: the floor's session gone, the slot is free and pc-p1 starts on it.
   : > "$NOTES_FIXTURE/tmux.sessions.lab"
@@ -111,7 +111,7 @@ chain_phase() {
 
 @test "chain floor: a chain session a normal pass started (door gated) takes no slot" {
   project game beta "$SANDBOX/repos/game"
-  export DISPATCH_TARGET_AWAY=6 DISPATCH_CHAIN_FLOOR=1 DISPATCH_RED_FLOOR=0
+  export ACCT_FLEET_CAP=6 DISPATCH_CHAIN_FLOOR=1 DISPATCH_RED_FLOOR=0
   fleet_state 8
   started_item l1 "lab:game-agent-l1" run "area-l1"
   sed -i '/^mode:/a share_door: gated\nafter: lp-one\nplan: /p/lp.md' "$AGENT_QUEUE_DIR"/running/*-l1.md
@@ -123,7 +123,7 @@ chain_phase() {
 
 @test "chain floor: an account refused for its weekly pace alone takes a chain start, one refused for another reason does not" {
   project game beta "$SANDBOX/repos/game"
-  export DISPATCH_TARGET_AWAY=6 DISPATCH_CHAIN_FLOOR=2 DISPATCH_RED_FLOOR=0
+  export ACCT_FLEET_CAP=6 DISPATCH_CHAIN_FLOOR=2 DISPATCH_RED_FLOOR=0
   fleet_state 8
   chain_phase pc-p1 high
   acct alt:reserve:/home/u/.claude-personal
@@ -137,7 +137,7 @@ chain_phase() {
 
 @test "chain floor: DISPATCH_PER_PASS caps the starts of a pass below DISPATCH_CHAIN_FLOOR" {
   project game beta "$SANDBOX/repos/game"
-  export DISPATCH_TARGET_AWAY=6 DISPATCH_CHAIN_FLOOR=2 DISPATCH_RED_FLOOR=0 DISPATCH_PER_PASS=1
+  export ACCT_FLEET_CAP=6 DISPATCH_CHAIN_FLOOR=2 DISPATCH_RED_FLOOR=0 DISPATCH_PER_PASS=1
   fleet_state 8
   chain_phase pc-p1 high
   chain_phase pd-p1 high
@@ -147,13 +147,13 @@ chain_phase() {
 
 @test "chain floor: a validate item behind its author starts past a full target, a high one with no validate tag waits" {
   project game beta "$SANDBOX/repos/game"
-  export DISPATCH_TARGET_AWAY=6 DISPATCH_CHAIN_FLOOR=1 DISPATCH_RED_FLOOR=0
+  export ACCT_FLEET_CAP=6 DISPATCH_CHAIN_FLOOR=1 DISPATCH_RED_FLOOR=0
   fleet_state 8
   agent-queue add --project game --slug au --priority high --from session "author" >/dev/null
   agent-queue move au running >/dev/null; agent-queue move au done --status ok >/dev/null
   agent-queue add --project game --slug plain-high --priority high --from session --after au "plain" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'at 8 live sessions, the away pace target is 6, starting nothing'
+  assert_output --partial 'at 8 live sessions, the pace target is 6, starting nothing'
   agent-queue add --project game --slug validate-au --priority high --tags validate --from auto:validate --after au "check(validate): au" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'started queue item validate-au on the chain floor'
@@ -162,7 +162,7 @@ chain_phase() {
 
 @test "chain floor: the gates hold it: agent-hold stops a chain start past a full target" {
   project game beta "$SANDBOX/repos/game"
-  export DISPATCH_TARGET_AWAY=6 DISPATCH_CHAIN_FLOOR=2 DISPATCH_RED_FLOOR=0
+  export ACCT_FLEET_CAP=6 DISPATCH_CHAIN_FLOOR=2 DISPATCH_RED_FLOOR=0
   fleet_state 8
   chain_phase pc-p1 high
   stub agent-hold 'echo "held: dispatch since now by test: gate"; exit 1'
@@ -171,26 +171,14 @@ chain_phase() {
   assert_not_called 'wt new'
 }
 
-@test "under DISPATCH_RUN_FLOOR a run start goes past the weekly pace, and says so" {
-  game_ready
-  room_on_floor
-  stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
-  export DISPATCH_RUN_FLOOR=2
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_output --partial 'on the run floor (DISPATCH_RUN_FLOOR=2)'
-  assert_called 'CLAUDE_CONFIG_DIR=/home/u/.claude-personal claude --model'
-  assert_equal "$(outcome)" WORKED
-}
-
-# 2026-11-05/06: every account over its pace held dispatch for a day, and each run-floor start
+# 2026-11-05/06: every account over its pace held dispatch for a day, and each floor start
 # cleared the only alarm. The hold is what stopped; a floor start goes past it without ending it.
-# 2026-11-26/27 (ar-4387): 43 run-floor starts went past an account hold over 4h and none ended it, so the
+# 2026-11-26/27 (ar-4387): 43 floor starts went past an account hold over 4h and none ended it, so the
 # Stopped line counted from the first BLOCKED pass of the night. A hold says passes are stopped: a start ends it.
-@test "a run-floor start ends the hold, the next BLOCKED pass starts a new one, and BLOCKED passes alone keep the first" {
+@test "a floor start ends the hold, the next BLOCKED pass starts a new one, and BLOCKED passes alone keep the first" {
   local d="$HOME/.local/state/agentctl/fleet-dispatch" t0
   two_items
-  export DISPATCH_PER_PASS=1 DISPATCH_RUN_FLOOR=0
+  export DISPATCH_PER_PASS=1
   acct "main:pace::5 points over its weekly pace (17% used, 7% of its week gone, 5 points of slack)"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_equal "$(outcome)" BLOCKED
@@ -203,16 +191,15 @@ chain_phase() {
   assert_failure
   assert_output 'Dispatch stopped 13h00m: no account has room; main is the closest, 5 points over its weekly pace. Clears when an account is back under its pace.'
   room_on_floor
-  export DISPATCH_RUN_FLOOR=2
+  agent-queue add --project game --slug hu --priority urgent "human urgent" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'started queue item fix-game on the run floor'
+  assert_output --partial 'started queue item hu on the human floor'
   assert_equal "$(outcome)" WORKED
-  [ ! -e "$d/held_since" ] || fail "a run-floor start left the hold standing"
+  [ ! -e "$d/held_since" ] || fail "a floor start left the hold standing"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
   assert_success
   assert_output ''
   t0=$(date +%s)
-  export DISPATCH_RUN_FLOOR=0
   acct "main:pace::5 points over its weekly pace"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_equal "$(outcome)" BLOCKED
@@ -227,7 +214,7 @@ chain_phase() {
 @test "the pass's fleet-triage triage reports under its own name and leaves the hold standing" {
   local d="$HOME/.local/state/agentctl/fleet-dispatch"
   two_items
-  export AGENTCTL_NAME=fleet-dispatch DISPATCH_PER_PASS=1 DISPATCH_RUN_FLOOR=0
+  export AGENTCTL_NAME=fleet-dispatch DISPATCH_PER_PASS=1
   stub fleet-triage '[ "$1" = triage ] || exit 0; . "$HOME/.local/lib/agent-proof.sh"; proof_outcome "${AGENTCTL_NAME:-fleet-bench}" NOOP "every row already current"'
   acct "main:pace::5 points over its weekly pace"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
@@ -326,7 +313,7 @@ chain_phase() {
   fresh=$(agent-queue list --json --state queued 2>/dev/null | jq -r 'select(.title | test("save")) | .slug')
   [ -n "$old" ] && [ -n "$fresh" ] || fail "the fill queued no item for each row"
   sed -i 's/^queued: .*/queued: 2026-01-01T00:00:00Z/' "$(qitem queued "$old")"
-  export DISPATCH_STARVED_MIN=60 DISPATCH_TARGET_AWAY=0
+  export DISPATCH_STARVED_MIN=60 ACCT_FLEET_CAP=0
   cluster_red game
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
@@ -373,7 +360,7 @@ chain_phase() {
 
 @test "an urgent heavy item that can never fit the run units holds nothing back" {
   project game beta "$SANDBOX/repos/game"
-  export DISPATCH_TARGET_AWAY=1
+  export ACCT_FLEET_CAP=1
   agent-queue add --project game --slug big-urgent --priority urgent --weight heavy "big urgent"
   agent-queue add --project game --slug small-high --priority high --weight light "small high"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
@@ -391,18 +378,18 @@ chain_phase() {
   assert_not_called 'claude-acct park lab/game-agent-l1'
   [ -n "$(qitem running now-one)" ] || fail "the urgent item did not start after the park"
   assert_equal "$(outcome)" WORKED
-  grep -q 'preempted l2 (lab/game-agent-l2) for urgent now-one' "$FLEET_DISPATCH_DIR/log.md" || fail "no preempted log line"
+  grep -q 'preempted l2 (lab/game-agent-l2) for urgent now-one' "$FLEET_DISPATCH_JOURNAL" || fail "no preempted log line"
   [ -f "$FLEET_DISPATCH_DIR/preempted/l2" ] || fail "no preempt marker for l2: the rest window reads it (ar-3470)"
 }
 
 @test "preempt: at the pace target with run units free, an urgent item still parks a runner session and starts; a high one waits" {
   six_of_six_units
-  export DISPATCH_TARGET_AWAY=10
+  export ACCT_FLEET_CAP=10
   fleet_state 10
   agent-queue add --project game --slug later-one --priority high "later one" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_output --partial 'at 10 live sessions, the away pace target is 10, starting nothing'
+  assert_output --partial 'at 10 live sessions, the pace target is 10, starting nothing'
   assert_not_called 'claude-acct park'
   agent-queue add --project game --slug now-one --priority urgent "now one" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
@@ -414,7 +401,7 @@ chain_phase() {
 
 @test "preempt: a heavy urgent item among light sessions parks one a pass, lowest priority first, and starts once two are free" {
   project game beta "$SANDBOX/repos/game"
-  export DISPATCH_TARGET_AWAY=2
+  export ACCT_FLEET_CAP=2
   started_item l1 lab:game-agent-l1 run area-l1
   started_item l2 lab:game-agent-l2 run area-l2
   sed -i 's/^priority: high/priority: low/' "$AGENT_QUEUE_DIR"/running/*-l1.md
@@ -465,7 +452,7 @@ chain_phase() {
 
 @test "preempt: a hand-started session is never a victim, however low its priority" {
   project game beta "$SANDBOX/repos/game"
-  export DISPATCH_TARGET_AWAY=1
+  export ACCT_FLEET_CAP=1
   started_item run1 lab:game-agent-run1 run area-run1
   started_item hand1 lab:game-agent-hand1 hand area-hand1
   sed -i 's/^priority: high/priority: low/' "$AGENT_QUEUE_DIR"/running/*-hand1.md
@@ -492,12 +479,12 @@ chain_phase() {
   assert_called 'claude-acct park lab/game-agent-l2 --why preempt --for new-ask'
   [ -n "$(qitem running new-ask)" ] || fail "the fresh ask did not start after the park"
   [ -n "$(qitem queued old-ask)" ] || fail "the old ask started on the units the park freed"
-  grep -q 'preempted l2 (lab/game-agent-l2) for ask new-ask' "$FLEET_DISPATCH_DIR/log.md" || fail "no preempted log line"
+  grep -q 'preempted l2 (lab/game-agent-l2) for ask new-ask' "$FLEET_DISPATCH_JOURNAL" || fail "no preempted log line"
 }
 
 @test "preempt: a session running a fresh ask is never a victim, nor one preempted under DISPATCH_PREEMPT_REST ago" {
   project game beta "$SANDBOX/repos/game"
-  export DISPATCH_TARGET_AWAY=2
+  export ACCT_FLEET_CAP=2
   started_item a1 lab:game-agent-a1 run area-a1
   sed -i 's/^priority: high/priority: low/' "$AGENT_QUEUE_DIR"/running/*-a1.md
   agent-queue set a1 "asked=$(date +%F)" tags=requested >/dev/null
@@ -522,7 +509,7 @@ chain_phase() {
 
 @test "preempt: with only urgent runner sessions live, nothing is parked and the pass says no runner session" {
   project game beta "$SANDBOX/repos/game"
-  export DISPATCH_TARGET_AWAY=1
+  export ACCT_FLEET_CAP=1
   started_item u1 lab:game-agent-u1 run area-u1
   sed -i 's/^priority: high/priority: urgent/' "$AGENT_QUEUE_DIR"/running/*-u1.md
   echo game-agent-u1 > "$NOTES_FIXTURE/tmux.sessions.lab"
@@ -614,15 +601,26 @@ chain_phase() {
   # moves running to done instead of a stale queued copy (a rename/rename that stopped razer-laptop's
   # sync, ar-3439). The push is a full sync in the foreground: a --now one leaves its write to a sync
   # already waiting and returns before origin has it (cachyos-x8664-main, 2026-12-02).
-  local push pull check
+  local push pull check prepush
   ! grep -qx 'store-sync --now' "$NOTES_FIXTURE/calls.log" || fail "the start pushed with a --now sync, which can return before origin has the move"
-  # The first bare sync after wt new is the start's own push.
+  # The item reaches origin before the pane opens, so the worker's session reads it from its first command
+  # (ar-8035): the round's one full sync before its launches, none inside the launch (ar-8363).
+  assert_output --regexp 'start: store push for fix-menu before their panes: [0-9]+s'
+  prepush=$(awk -v l="$link" -v w="$wtnew" 'NR > l && NR < w && /^store-sync *$/ { print NR; exit }' "$NOTES_FIXTURE/calls.log")
+  [ -z "$prepush" ] || fail "the launch ran its own sync between its account link and wt new; the round pushes for it (link=$link wt=$wtnew)"
+  assert_equal "$(awk -v l="$link" 'NR < l && /^store-sync *$/' "$NOTES_FIXTURE/calls.log" | wc -l)" 1   # the round's push: this pass fills after its starts
+  # The first bare sync after wt new is the round's push of its starts.
+  assert_output --regexp 'start: store push for fix-menu after their starts: [0-9]+s'
   push=$(awk -v w="$wtnew" 'NR > w && /^store-sync *$/ { print NR; exit }' "$NOTES_FIXTURE/calls.log")
   pull=$(grep -n '^systemd-run --user --wait --quiet --collect store-sync$' "$NOTES_FIXTURE/calls.log" | head -1 | cut -d: -f1)
   check=$(grep -nF "exec env 'agent-queue' 'show' 'fix-menu'" "$NOTES_FIXTURE/calls.log" | head -1 | cut -d: -f1)
   [ -n "$push" ] && [ -n "$pull" ] && [ -n "$check" ] && [ "$wtnew" -lt "$push" ] && [ "$push" -lt "$pull" ] && [ "$pull" -lt "$check" ] ||
     fail "the start was not pushed, pulled on the worker and read back there in that order (wt=$wtnew push=$push pull=$pull check=$check)"
   refute_output --partial 'a close there before its next sync conflicts'
+  # The start says each step's seconds, so a slow start names its slow step; the round's push and pull are not its steps (ar-8066).
+  assert_output --regexp 'start steps for fix-menu: lock [0-9]+s, load [0-9]+s, checks [0-9]+s, brief [0-9]+s, link [0-9]+s, wt [0-9]+s, record [0-9]+s, events [0-9]+s'
+  refute_output --regexp 'start steps for fix-menu: [a-z0-9, ]*(sync|pull)'
+  assert_output --regexp 'start: store pull on razer-laptop for fix-menu: [0-9]+s'
 }
 
 # ar-5022: each pass ends in one passes.jsonl line, {ts, outcome, gate, started, floor}, so fleet-bench never
@@ -632,7 +630,6 @@ last_pass() { tail -n 1 "$HOME/.local/state/agentctl/fleet-dispatch/passes.jsonl
 @test "pass record: a held pass writes its gate, started 0 and no floor (ar-5022)" {
   local d="$HOME/.local/state/agentctl/fleet-dispatch"
   two_items
-  export DISPATCH_RUN_FLOOR=0
   acct "main:pace::5 points over its weekly pace (17% used, 7% of its week gone, 5 points of slack)"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_equal "$(outcome)" BLOCKED
@@ -646,7 +643,7 @@ last_pass() { tail -n 1 "$HOME/.local/state/agentctl/fleet-dispatch/passes.jsonl
 
 @test "pass record: a pass at the pace target writes the gate 'at the pace target' (ar-5022)" {
   six_of_six_units
-  export DISPATCH_TARGET_AWAY=10
+  export ACCT_FLEET_CAP=10
   fleet_state 10
   agent-queue add --project game --slug later-one --priority high "later one" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
@@ -654,11 +651,30 @@ last_pass() { tail -n 1 "$HOME/.local/state/agentctl/fleet-dispatch/passes.jsonl
   assert_equal "$(last_pass | jq -r '[.gate, .started, .floor] | @tsv')" "$(printf 'at the pace target\t0\tfalse')"
 }
 
-@test "pass record: a start on the run floor writes started 1 and floor true (ar-5022)" {
-  game_ready
+# ar-8065: each real room read leaves one room.jsonl line beside passes.jsonl, {ts, runnable, room, live, target, wake},
+# which fleet-bench close_to_start_p90_s joins to the queue's closes and starts.
+@test "room record: a pass writes the runnable items it saw, its room, live and the target; a held item is not runnable and a dry run writes none (ar-8065)" {
+  local f="$HOME/.local/state/agentctl/fleet-dispatch/room.jsonl"
+  six_of_six_units
+  export ACCT_FLEET_CAP=10
+  fleet_state 10
+  agent-queue add --project game --slug later-one --priority high "later one" >/dev/null
+  agent-queue add --project game --slug held-one --tags "at:2099-01-01T00:00" "held one" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  [ -s "$f" ] || fail "no room record"
+  assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room, .live >= .target, .wake, (.ts | test("^20[0-9]{2}-"))]')" '[1,0,true,null,true]'
+  local n; n=$(wc -l < "$f")
+  # NEGATIVE CONTROL: a dry run reads the room but writes no record
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
+  assert_equal "$(wc -l < "$f")" "$n"
+}
+
+@test "pass record: a start on the human floor writes started 1 and floor true (ar-5022)" {
+  project game beta "$SANDBOX/repos/game"
   room_on_floor
   stub wt 'echo "game-agent-1"'
-  export DISPATCH_RUN_FLOOR=2
+  agent-queue add --project game --slug hu --priority urgent "human urgent" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_equal "$(last_pass)" '{"outcome":"WORKED","gate":"","started":1,"floor":true}'

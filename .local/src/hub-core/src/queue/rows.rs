@@ -18,6 +18,9 @@ pub struct QueueRow<'a> {
     pub stuck: Option<Stuck>,
     /// It finished since local midnight: the `done` chip is done today, on every surface.
     pub today: bool,
+    /// A review row's PR as the PR store has it now (`pr_live`); None for any other row, or when
+    /// the store was not read or holds none of its refs.
+    pub pr: Option<&'a pr_live::Live>,
 }
 
 /// A running or review row that needs a look: the state cell's amber words.
@@ -124,6 +127,7 @@ impl Queue {
                     today: item
                         .finished_at()
                         .is_some_and(|f| f.timestamp() >= midnight),
+                    pr: self.prs.as_ref().and_then(|p| p.of(item)),
                 }
             })
             .collect();
@@ -272,10 +276,17 @@ impl crate::table::Row for QueueRow<'_> {
             "acct" => text(said(&i.account)),
             "mode" => text(Some(i.mode.trim()).filter(|m| !m.is_empty())),
             "pr" => text(said(&i.pr)),
+            // A review row's PR when it is merged, closed or a draft; else its own session's CI
+            // word, fresher than the store's (a 10-minute sync), which is the fallback.
             "ci" => text(
-                self.own()
-                    .and_then(|h| h.ci.as_deref())
-                    .map(str::to_lowercase)
+                self.pr
+                    .and_then(pr_live::Live::settled)
+                    .or_else(|| {
+                        self.own()
+                            .and_then(|h| h.ci.as_deref())
+                            .map(str::to_lowercase)
+                    })
+                    .or_else(|| self.pr.and_then(pr_live::Live::ci_word))
                     .as_deref(),
             ),
             "session" => text(
@@ -309,10 +320,9 @@ impl crate::table::Row for QueueRow<'_> {
             "#" => self.start.map_or(Val::None, |n| Val::Num(-(n as f64))),
             "priority" => match self.item.priority.trim() {
                 "" => Val::None,
-                p => Val::Num(
-                    crate::priority::rank(p)
-                        .map_or(0.5, |i| (crate::priority::words().len() - 1 - i) as f64),
-                ),
+                p => Val::Num(agent_core::priority::rank(p).map_or(0.5, |i| {
+                    (agent_core::priority::words().len() - 1 - i) as f64
+                })),
             },
             c => self.val(c),
         }
