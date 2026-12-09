@@ -372,7 +372,7 @@ load 'main'
   ACCT_RC=1
   route "$it" "$v" || fail "the codex trial pick was refused with Claude full ($ROUTE_WHY)"
   assert_equal "$ROUTE_HARNESS $ROUTE_MODEL" 'codex sol'
-  # Negative control: the Codex source out of room (its reserve, max_live or pace) sends the item to claude, never past the source's own cap.
+  # Negative control: the Codex source out of room (its reserve, rpm cap or pace) sends the item to claude, never past the source's own cap.
   ACCT_RC=0
   ACCT_ROWS='{"accounts":[{"dir":"/home/u/.claude-personal","rank":1}],"sources":[{"name":"codex","rank":1,"room":{"ok":false,"reasons":["reserve"],"why":"inside its reserve"}}]}'
   route "$it" "$v" || fail "claude with room did not take it when codex was full ($ROUTE_WHY)"
@@ -444,7 +444,7 @@ load 'main'
   worker '2.0 16 1 50'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts --json
   assert_success
-  assert_equal "$(jq -r '"\(.name) \(.dest) \(.free) \(.why)"' <<<"$output")" 'razer-laptop kb@192.0.2.26 1 '
+  assert_equal "$(jq -r '"\(.name) \(.dest) \(.free) \(.why)"' <<<"$output")" 'razer-laptop kb@192.0.2.26 47 '
   assert_called 'ssh -n -T -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2 -p 22 kb@192.0.2.26'
 }
 
@@ -693,7 +693,7 @@ load 'main'
   project game beta "$SANDBOX/repos/game"
   project app beta "$SANDBOX/repos/app"
   acct alt:pace:/home/u/.claude-personal
-  export DISPATCH_RUN_FLOOR=0 DISPATCH_RED_FLOOR=0 DISPATCH_PER_PASS=3
+  export DISPATCH_RED_FLOOR=0 DISPATCH_PER_PASS=3
   stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
   agent-queue add --project app --slug p --priority high "plain p" >/dev/null
   agent-queue add --project game --slug g1 --priority low "game g1" >/dev/null
@@ -713,7 +713,7 @@ load 'main'
 
 @test "pass order: the class floor lifts the pace reason alone: the reserve, the 5h window, committed burn and load still hold" {
   project game beta "$SANDBOX/repos/game"
-  export DISPATCH_RUN_FLOOR=0 DISPATCH_RED_FLOOR=0
+  export DISPATCH_RED_FLOOR=0
   short_game_classes 1
   agent-queue add --project game --slug g1 --priority low "game g1" >/dev/null
   for r in pace,five_hour pace,committed reserve,pace; do

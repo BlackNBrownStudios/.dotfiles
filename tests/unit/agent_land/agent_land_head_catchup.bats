@@ -142,7 +142,7 @@ load 'common'
   assert_line 'landed #42'
   run grep -c '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG"
   assert_output 0
-  run grep -c 'pr checks 42 --watch' "$LOG"
+  run grep -c 'pr checks 42$' "$LOG"
   assert_output 1
 }
 
@@ -155,7 +155,7 @@ no_merge_up() {
   assert_output 0
 }
 
-# A cancelled check (a ci-front label moved the pool run to a hosted one) and the newer run of its workflow, queued on the head
+# A cancelled check (a newer run replaced it) and the newer run of its workflow, queued on the head
 SUPERSEDED='[{"name":"Checks","bucket":"cancel","workflow":"Checks","event":"pull_request","completedAt":"2026-11-27T18:00:00Z","link":"https://github.com/o/r/actions/runs/1/job/2"}]'
 QUEUED_RUN='[{"databaseId":3,"status":"queued","conclusion":"","workflowName":"Checks","event":"pull_request","createdAt":"2026-11-27T18:01:00Z","startedAt":""}]'
 
@@ -238,12 +238,49 @@ QUEUED_RUN='[{"databaseId":3,"status":"queued","conclusion":"","workflowName":"C
   assert_output 0
 }
 
-@test "no strict checks, behind main before the checks and the head has a red check: merged up, since the move may carry the fix (ar-6492)" {
+@test "no strict checks, behind main before the checks with a red head and none of it can affect a picked test: no merge-up, the red is reported and nothing merged (ar-7175)" {
   pick_fixture
+  echo stale >"$NOTES_FIXTURE/checks.live"
   printf '2\n0\n' >"$NOTES_FIXTURE/behind.seq"
   printf '%s\n' unit/b.bats >"$PICKDIR/theirs.unit"
   echo true >"$NOTES_FIXTURE/checks.red"
+  printf 'Checks\tfail\t1m\n' >"$NOTES_FIXTURE/checks.seq"
+  echo Checks >"$NOTES_FIXTURE/checks.failed"
   run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_line "fetch: origin/main moved on by 2 and none of it can affect a test the head's own run picks; pushing no catch-up head (no strict checks on main)"
+  run grep -c '^git push -q origin HEAD:refs/heads/pr-42$\|^git merge -q --no-edit origin/main$\|pr merge' "$LOG"
+  assert_output 0
+}
+
+@test "no strict checks, behind main before the checks with a red head and its new files pick only a broad test: merged up, since the red may be main's and the move its fix (ar-7175)" {
+  pick_fixture
+  echo stale >"$NOTES_FIXTURE/checks.live"
+  echo true >"$NOTES_FIXTURE/checks.red"
+  printf '2\n0\n' >"$NOTES_FIXTURE/behind.seq"
+  printf '%s\n' unit/smoke.bats >"$PICKDIR/theirs.unit"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'fetch: merged origin/main (2 behind) into the head and pushed it'
+}
+
+@test "no strict checks, behind main before the checks with a green head and its new files pick only a broad test: no catch-up head is pushed (ar-7175)" {
+  pick_fixture
+  printf '2\n0\n' >"$NOTES_FIXTURE/behind.seq"
+  printf '%s\n' unit/smoke.bats >"$PICKDIR/theirs.unit"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "fetch: origin/main moved on by 2 and none of it can affect a test the head's own run picks; pushing no catch-up head (no strict checks on main)"
+}
+
+@test "no strict checks, behind main before the checks with a red head and its new files pick a test the head's run picks: merged up before the gate, as before (ar-7175)" {
+  pick_fixture
+  echo stale >"$NOTES_FIXTURE/checks.live"
+  echo true >"$NOTES_FIXTURE/checks.red"
+  printf '2\n0\n' >"$NOTES_FIXTURE/behind.seq"
+  printf '%s\n' unit/a.bats >"$PICKDIR/theirs.unit"
+  run "$LAND" 42 --item ship
+  assert_success
   assert_line 'fetch: merged origin/main (2 behind) into the head and pushed it'
 }
 
@@ -275,7 +312,7 @@ QUEUED_RUN='[{"databaseId":3,"status":"queued","conclusion":"","workflowName":"C
   assert_success
   assert_line "fetch: the head's own checks are pending or green; waiting on them before any merge of origin/main"
   assert_line 'landed #42'
-  [ "$(grep -n 'pr checks 42 --watch' "$LOG" | head -1 | cut -d: -f1)" -lt "$(grep -n '^git merge -q --no-edit .*origin/main$' "$LOG" | head -1 | cut -d: -f1)" ]
+  [ "$(grep -n 'pr checks 42$' "$LOG" | head -1 | cut -d: -f1)" -lt "$(grep -n '^git merge -q --no-edit .*origin/main$' "$LOG" | head -1 | cut -d: -f1)" ]
   second_wait
 }
 
@@ -299,7 +336,7 @@ QUEUED_RUN='[{"databaseId":3,"status":"queued","conclusion":"","workflowName":"C
   run "$LAND" 42 --item ship
   assert_failure 3
   assert_output --partial 'merging it conflicts'
-  run grep -c 'pr checks 42 --watch\|pr merge' "$LOG"
+  run grep -c 'pr checks 42$\|pr merge' "$LOG"
   assert_output 0
 }
 
@@ -310,7 +347,7 @@ QUEUED_RUN='[{"databaseId":3,"status":"queued","conclusion":"","workflowName":"C
   run "$LAND" 42 --item ship
   assert_success
   refute_line --partial "the head's own checks are pending or green"
-  [ "$(grep -n '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG" | cut -d: -f1)" -lt "$(grep -n 'pr checks 42 --watch' "$LOG" | head -1 | cut -d: -f1)" ]
+  [ "$(grep -n '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG" | cut -d: -f1)" -lt "$(grep -n 'pr checks 42$' "$LOG" | head -1 | cut -d: -f1)" ]
 }
 
 @test "behind main before the checks and the merge conflicts: exit 3, no checks, no merge" {
@@ -349,7 +386,7 @@ QUEUED_RUN='[{"databaseId":3,"status":"queued","conclusion":"","workflowName":"C
   AGENT_LAND_CHECKS_POLL=0 run "$LAND" 42 --item ship
   assert_success
   assert_output --partial 'checks: lost the connection to the API (1 of 5 retries), reading again'
-  run grep -c 'pr checks 42 --watch' "$LOG"
+  run grep -c 'pr checks 42$' "$LOG"
   assert_output 2
   run grep -c 'pr merge 42' "$LOG"
   assert_output 1
@@ -382,7 +419,7 @@ QUEUED_RUN='[{"databaseId":3,"status":"queued","conclusion":"","workflowName":"C
   run "$LAND" 42 --item ship
   assert_failure 1
   assert_output --partial 'fetch: merged origin/main (1 behind) into the head and pushed it'
-  run grep -c 'pr checks 42 --watch' "$LOG"
+  run grep -c 'pr checks 42$' "$LOG"
   assert_output 2
   run grep -c 'pr merge' "$LOG"
   assert_output 0
@@ -497,7 +534,7 @@ QUEUED_RUN='[{"databaseId":3,"status":"queued","conclusion":"","workflowName":"C
   refute_output --partial 'landing that green head behind it'
   run grep -c '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG"
   assert_output 3
-  run grep -c 'pr checks 42 --watch' "$LOG"
+  run grep -c 'pr checks 42$' "$LOG"
   assert_output 4
   run grep -c 'pr merge' "$LOG"
   assert_output 0
@@ -551,7 +588,7 @@ EOS
   assert_line 'landed #42'
   run grep -c '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG"
   assert_output 0
-  run grep -c 'pr checks 42 --watch' "$LOG"
+  run grep -c 'pr checks 42$' "$LOG"
   assert_output 1
 }
 
@@ -899,7 +936,7 @@ land_method() {
   assert_success
   run grep -c '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG"
   assert_output 2
-  run grep -c 'pr checks 42 --watch' "$LOG"
+  run grep -c 'pr checks 42$' "$LOG"
   assert_output 3
   run grep -c 'branches/main/protection' "$LOG"
   assert_output 1

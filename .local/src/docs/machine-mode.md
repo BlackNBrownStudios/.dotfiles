@@ -5,22 +5,22 @@ How much of this workstation background work may use. Four modes on one scale, n
 | | reserved | shared | open (default) | full |
 |---|---|---|---|---|
 | New agent sessions from fleet-dispatch | as today, at the low level | as today | as today | as today |
-| Level | low | mid | mid | high |
+| Level | low | mid | mid | mid |
 
 "As today" means board rows wait for you to be away and queued items do not. No mode stops dispatch: reserved slows it with the low level, and `agent-hold set dispatch` is the full stop. A session started by hand (`fleet-dispatch start`) works in every mode. The numbers live in `.config/machine-mode/modes`.
 
 ## Level
 
-The level says how fast the fleet starts work. `mid` is the confs' own numbers. Each level multiplies five limits where they are read, by the factors in `.config/machine-mode/levels`:
+The level says how fast the fleet starts work. `mid` is the confs' own numbers, and every mode but reserved runs it: the human, 2026-12-08, "it should be on high at all times and other caps should be there", so the confs took the old `high` level's slack and reserve, and that level is gone. The load line stayed at 0.9, because the human asked not to overload machines (2026-12-08). So open, shared and full start work at the same rate; full still differs in that the clock sets it for the night part. Each level multiplies four limits where they are read, by the factors in `.config/machine-mode/levels`:
 
-| Limit | Read by | low | mid | high |
-|---|---|---|---|---|
-| `DISPATCH_PER_PASS` | fleet-dispatch | no cap | no cap | no cap |
-| `DISPATCH_MAX_LOAD`, a core | fleet-dispatch | 0.54 | 0.9 | 0.99 |
-| `CLAUDE_ACCT_PACE_SLACK_PCT`, points past pace | claude-acct room | 1 | 5 | 10 |
-| `CLAUDE_ACCT_RESERVE_PCT`, kept for you | claude-acct room | 13 | 10 | 7 |
+| Limit | Read by | low | mid |
+|---|---|---|---|
+| `DISPATCH_PER_PASS` | fleet-dispatch | no cap | no cap |
+| `DISPATCH_MAX_LOAD`, a core | fleet-dispatch | 0.54 | 0.9 |
+| `CLAUDE_ACCT_PACE_SLACK_PCT`, points past pace | claude-acct room | 1 | 10 |
+| `CLAUDE_ACCT_RESERVE_PCT`, kept for you | claude-acct room | 13 | 7 |
 
-The numbers here are today's conf values. `DISPATCH_PER_PASS` is unset, and 0 is no cap at every level, so the scaled load limit is what bounds a pass; set it above 0 and the level scales it again (the two claude-acct rows come from `.config/claude-acct/pace.conf`; their names are the levels file's column keys, not env vars, so exporting one changes nothing). The conf is the baseline: change it there and every level follows. Nothing is written when you switch, so the next dispatch pass and the next `claude-acct room` read the new level. `cl`, `claude-acct pick` and hand starts are never refused by it: pick's rank ignores the level, and only its stderr hint about an automatic start follows it. The pace targets (`DISPATCH_TARGET_PRESENT`, `DISPATCH_TARGET_AWAY`), budgets, and the thermal, memory and GitHub gates are not scaled. `fleet-dispatch headroom` prints the level next to the limits it is applying now.
+The numbers here are today's conf values. `DISPATCH_PER_PASS` is unset, and 0 is no cap at every level, so the scaled load limit is what bounds a pass; set it above 0 and the level scales it again (the two claude-acct rows come from `.config/claude-acct/pace.conf`; their names are the levels file's column keys, not env vars, so exporting one changes nothing). The conf is the baseline: change it there and every level follows. Nothing is written when you switch, so the next dispatch pass and the next `claude-acct room` read the new level. `cl`, `claude-acct pick` and hand starts are never refused by it: pick's rank ignores the level, and only its stderr hint about an automatic start follows it. The pace target, budgets, and the thermal, memory and GitHub gates are not scaled. `fleet-dispatch headroom` prints the level next to the limits it is applying now.
 
 ## Use
 
@@ -60,7 +60,7 @@ The system's clock hours live in one file, `.config/machine-mode/hours`: each ro
 | Part | Window | Mode | For |
 |---|---|---|---|
 | day | 06:00-01:00 | open | your hours: board rows wait until you are away, queued items start |
-| night | 01:00-06:00 | full | unattended: nightly builds and tests, twice the starts |
+| night | 01:00-06:00 | full | unattended: nightly builds and tests |
 
 - The systemd timer `machine-clock.timer` runs `machine-mode clock` at 01:00 and 06:00, the start of each part (`Persistent=true`, so a boundary missed while the machine was off applies at the next boot). It switches to that part's mode once; inside a part nothing runs, so a mode you set by hand stands until the next part begins.
 - A mode you set by hand holds past a boundary while `fleet-presence` says you are here, so going to `reserved` at 00:30 to play a build is not undone at 01:00. The tick then exits 75 and the unit retries every 15 minutes, so the part's mode applies at the first retry after you are away, as the old runner's tick did. If you are still here at the next boundary, that boundary's own tick takes over.

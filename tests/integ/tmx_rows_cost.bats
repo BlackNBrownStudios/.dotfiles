@@ -63,3 +63,13 @@ world_calls() { grep -c -- "^tmux -L $1 " "$NOTES_FIXTURE/calls.log"; }
   assert_success
   assert_output "$TMUX_SERVERS_DIR/work.conf"
 }
+
+@test "rows lists the fleet hosts from fleet-hosts.sh, skipping this machine" {
+  sandbox_fleet --self razer
+  run "$TMX" rows
+  assert_success
+  assert_line $'ssh:idle-worker\t\t\tidle-worker  (fleet ssh)'
+  assert_line $'ssh:razer\t\t\trazer  (fleet ssh)'
+  refute_line --partial 'ssh:state'
+  assert_not_called "ssh "
+}

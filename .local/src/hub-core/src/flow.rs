@@ -11,14 +11,16 @@
 //! the items shipped since local midnight (`Queue::done_today`); inbox and the agent backlog are
 //! fleet-bench's snapshot (`pipeline`), which folds in the board feed's `inbox.total` and
 //! `totals.backlog` (notes-cli, one count each); a link's count is the snapshot's 24h moves of
-//! its stage. A number its source did not give reads `-`, never 0.
+//! its stage. A number its source did not give reads `-`, never 0. agent-web's Flow tab hands its
+//! own counts instead (`Rail::build_counted`): each state's but done's is its table's total, the
+//! stage's preset over the task list (`tasks::stage_counts`); done stays the shipped count every
+//! surface reads, its table listing every close.
 //!
 //! A state shows its stock: one count and the sublines that need action (`past bound`, `N ready`,
 //! `N stuck`, `N waiting`). A link shows its flow: its 24h moves and whether it runs (`on`), a hold
 //! stops it (`held`, red) or a gate paused it with no hold (`paused`, amber). Each loop and exit is
 //! seated on the state it leaves. The head names the one worst thing, red over amber.
 
-use chrono::{Local, TimeZone};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -105,6 +107,15 @@ fn stop_text(s: &Step) -> String {
 
 /// How old the snapshot may be before the line says so: three missed 10-minute ticks.
 const STALE_SECS: i64 = 30 * 60;
+
+/// The snapshot's age in words: minutes, then hours, then days; a fresh one is `under 1m`.
+fn snapshot_age(secs: i64) -> String {
+    if secs < 60 {
+        "under 1m".to_string()
+    } else {
+        agent_core::fmt::age(secs)
+    }
+}
 
 /// One thing that went wrong at a step, worded once for both surfaces.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -207,7 +218,7 @@ pub struct Move {
 }
 
 /// One main state.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Node {
     /// The registry's state id.
     pub key: String,
@@ -237,6 +248,8 @@ pub struct Node {
     pub moves: Vec<Move>,
     /// The flow verdict's lines about this state (`queue_verdict`), each with its Do.
     pub said: Vec<Said>,
+    /// The rail's lines under it ([`strip::strip`]): 24h in and out, wait, work held, reasons.
+    pub strip: Vec<String>,
 }
 
 /// One stage between two main states, drawn before the state it feeds.
@@ -258,7 +271,7 @@ pub struct Link {
     /// The snapshot's 24h moves; None reads `-`.
     pub count: Option<u64>,
     pub state: LinkState,
-    /// The agent-hold resource its switch writes (`hold-set`, `hold-release`).
+    /// The agent-hold resource its switch writes (`hold-set`, `hold-release`); empty when it has no switch.
     pub hold: String,
     /// What a click on its switch does.
     pub switch: Toggle,
@@ -297,9 +310,9 @@ impl LinkState {
     }
 }
 
-/// A link's switch: `hold` while it runs, `release` while a hold the human may lift stops it,
-/// `locked` while a session's claim stops it (its holder releases it), and `none` while a gate
-/// paused it or its holds cannot be read, since a hold would change nothing it shows.
+/// A link's switch: `hold` while it runs or a gate paused it (the gate lifts on its own, a hold
+/// stops the stage until released), `release` while a hold the human may lift stops it, `locked`
+/// while a session's claim stops it (its holder releases it), and `none` while its holds cannot be read or it names no hold.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Toggle {
@@ -355,6 +368,8 @@ pub struct Rail {
     /// problems, else the first.
     pub open: String,
     pub as_of: Option<String>,
+    /// How old the snapshot is, `under 1m` / `10m` / `3h`: every panel line drawn from it says so.
+    pub age: Option<String>,
     /// The snapshot is past `STALE_SECS` old, or says nothing of its age.
     pub stale: bool,
     /// The snapshot has not been read yet.
@@ -366,6 +381,8 @@ pub struct Rail {
     /// The registry's actions on a row in each state (`flow.json` `actions`), by state id, which
     /// the Flow table's opened row draws. Every state with any, `waiting` too, which has no node.
     pub actions: BTreeMap<String, Vec<String>>,
+    /// `human.in_loop` is `on`: every surface that draws the rail says so.
+    pub human_in_loop: bool,
 }
 
 /// One entry of the rail in drawing order.
@@ -562,9 +579,7 @@ fn sourced(
         // Agent rows no item has picked up yet (the board feed's `totals.backlog`, in the
         // snapshot): a slice of Board on its `agents` chip.
         "backlog" => (
-            p.and_then(|p| p.step(id))
-                .and_then(|s| s.wip)
-                .map(|n| n.to_string()),
+            backlog_count(p).map(|n| n.to_string()),
             target("projects/all", "agents", ""),
             target(QUEUE, "", "candidates"),
         ),
@@ -593,6 +608,14 @@ fn sourced(
         ),
         _ => (None, None, None),
     }
+}
+
+/// The Board count: the agent rows no item has picked up, the snapshot's `backlog` step. The chain's
+/// Board node, Home, tmux, the phone and the bar's Projects chip all draw this one figure
+/// (`projects::Projects::board_backlog`), so no surface recounts the board. None when the snapshot
+/// is unread or has no count, which every surface draws as `-` or `?`, never 0.
+pub fn backlog_count(p: Option<&Pipeline>) -> Option<u64> {
+    p.and_then(|p| p.step("backlog")).and_then(|s| s.wip)
 }
 
 /// A state's own panel lines past its ages: the inbox's arrivals by source, the backlog's reasons,
@@ -655,7 +678,7 @@ fn clears(s: &Step) -> Option<Fact> {
 
 /// A link's panel lines: what binds it against its bound, why its passes went as they did, and
 /// what clears it. A line that says zero says nothing.
-fn link_facts(key: &str, s: Option<&Step>, review: Option<&Step>, now: i64) -> Vec<Fact> {
+fn link_facts(key: &str, s: Option<&Step>, review: Option<&Step>) -> Vec<Fact> {
     let mut facts = vec![];
     let dur = agent_core::fmt::age_min;
     if let Some(s) = s {
@@ -672,7 +695,6 @@ fn link_facts(key: &str, s: Option<&Step>, review: Option<&Step>, now: i64) -> V
         facts.extend(why_line(key, s));
         match key {
             "dispatch" => facts.extend(gate_lines(s)),
-            "intake" => facts.extend(cap_lines(s, &local_day(now))),
             "promote" => facts.extend(promote_lines(s)),
             _ => {}
         }
@@ -722,35 +744,6 @@ fn gate_lines(s: &Step) -> Vec<Fact> {
         out.push(fact("Gate waits, 24h", ended.join(", ")));
     }
     out
-}
-
-/// The intake cap today, from the snapshot's `cap_today`: `Cap today` / `14 admitted, 84 refused`,
-/// then each board it touched as admitted/refused, the most refused first. A day with no row says
-/// nothing, an unread count says so, and a snapshot from before `today` (local) names its day.
-fn cap_lines(s: &Step, today: &str) -> Vec<Fact> {
-    let Some(c) = s.cap_today.as_ref() else {
-        return vec![fact("Cap today", format!("{NOT_READ} (notes ingest cap)"))];
-    };
-    if c.rows.is_empty() {
-        return vec![];
-    }
-    let day = if c.date == today {
-        "today".to_string()
-    } else {
-        format!("on {}", c.date)
-    };
-    let boards: Vec<String> = c
-        .rows
-        .iter()
-        .map(|r| format!("{} {}/{}", r.project, r.admitted, r.refused))
-        .collect();
-    vec![
-        fact(
-            format!("Cap {day}"),
-            format!("{} admitted, {} refused", c.admitted, c.refused),
-        ),
-        fact("By board, admitted/refused", boards.join(", ")),
-    ]
 }
 
 /// The promote stage over 24h, from the snapshot's `promote_24h`: what it promoted, the rows it held
@@ -811,14 +804,6 @@ fn promote_lines(s: &Step) -> Vec<Fact> {
         fact(format!("{a} {}", w.n), w.why.as_str())
     }));
     facts
-}
-
-/// The local day of `now`, `YYYY-MM-DD`, as `notes ingest cap` dates its lines.
-fn local_day(now: i64) -> String {
-    Local
-        .timestamp_opt(now, 0)
-        .single()
-        .map_or_else(String::new, |d| d.format("%F").to_string())
 }
 
 fn problems(s: Option<&Step>) -> (usize, Vec<Trouble>) {
@@ -930,6 +915,57 @@ fn node_rank(n: &Node, p: Option<&Pipeline>, score: f64) -> Option<Ranked> {
     Some((1, score, head(text, Level::Warn, &n.key)))
 }
 
+/// The entry a step opens: waiting is a part of running (flow.json gives it no chip).
+fn entry_of(step: &str) -> &str {
+    if step == "waiting" {
+        "running"
+    } else {
+        step
+    }
+}
+
+/// The bottleneck by work held (the human, 2026-12-08: "most hours lost"): of the in-flight
+/// steps, the one whose items sat the most minutes in the last 24h (notes-cli `work_min_24h`,
+/// stock times wait), with its share and first reason. Under a red claim, over an amber bound.
+/// None when the snapshot carries no work minutes, so an older snapshot keeps the bound's head.
+/// `Bottleneck: on a PR, 60 items, 412h of work in 24h (41%): land failed, checks: gate (31).`
+fn work_rank(p: Option<&Pipeline>) -> Option<Ranked> {
+    let held = strip::held_work(p?);
+    let whole = held.len() == strip::IN_FLIGHT.len();
+    let total: f64 = held.iter().map(|h| h.2).sum();
+    let (key, s, min) =
+        held.into_iter()
+            .filter(|h| h.2 > 0.0)
+            .fold(None, |b: Option<(&str, &Step, f64)>, h| match b {
+                Some(b) if b.2 >= h.2 => Some(b),
+                _ => Some(h),
+            })?;
+    let mut parts = vec![step_label(key)];
+    parts.extend(s.wip.map(|n| format!("{n} items")));
+    let pct = whole.then(|| format!(" ({}%)", (min / total * 100.0).round()));
+    parts.push(format!(
+        "{} of work in 24h{}",
+        work_time(min),
+        pct.unwrap_or_default()
+    ));
+    let tone = if past_bound(s) {
+        Level::Warn
+    } else {
+        Level::Neutral
+    };
+    let text = bottleneck(&parts.join(", "), first_reason(key, s));
+    Some((1, f64::MAX / 2.0, head(text, tone, entry_of(key))))
+}
+
+/// Work time in whole hours, or whole minutes under an hour so a small pile never reads "0h".
+fn work_time(min: f64) -> String {
+    if min < 60.0 {
+        format!("{}m", min.round())
+    } else {
+        format!("{}h", (min / 60.0).round())
+    }
+}
+
 /// An entry's verdict lines: a red line after a held link and a stopped state, an amber one last.
 fn said_ranks<'a>(
     key: &'a str,
@@ -951,9 +987,10 @@ fn said_ranks<'a>(
     })
 }
 
-/// The worst by level: red (a held link, a stopped state, a red verdict line) over amber (a paused
-/// link, a state or link past its bound, furthest first, then an amber verdict line); within a
-/// level, in that order and then flow order.
+/// The worst by level: red (a held link, a stopped state, a red verdict line) over amber. Within
+/// amber the in-flight step that held the most work in 24h (`work_rank`) comes first, whether or not
+/// it is past its bound, then a paused link, a state or link past its bound (furthest first), then
+/// an amber verdict line; within a level, in that order and then flow order.
 fn worst(nodes: &[Node], links: &[Link], parts: &[Ranked], p: Option<&Pipeline>) -> Option<Head> {
     let score = |k: &str| {
         p.and_then(|p| p.step(k))
@@ -970,6 +1007,7 @@ fn worst(nodes: &[Node], links: &[Link], parts: &[Ranked], p: Option<&Pipeline>)
         all.extend(said_ranks(&n.key, &n.label, &n.said));
     }
     all.extend(parts.iter().cloned());
+    all.extend(work_rank(p));
     // The first of the highest rank and order wins, so flow order breaks a tie.
     let mut best: Option<Ranked> = None;
     for c in all {
@@ -1002,9 +1040,25 @@ struct Ctx<'a> {
     stages: &'a Stages,
     mains: Vec<&'a StateDef>,
     now: i64,
+    /// Each stage's count off the task list (`tasks::stage_counts`), which wins over the
+    /// queue's and the snapshot's for every state but done: the rail then says what the list it
+    /// opens holds.
+    counts: Option<&'a BTreeMap<String, u64>>,
 }
 
 impl Ctx<'_> {
+    /// A state's count and links ([`sourced`]), its count from `counts` when the rail has them,
+    /// but done's: it is the items shipped today, the bar's, Home's, the hub's and tmux's one
+    /// figure, while its table lists every close (failed, checks, closed rows) (ar-8396).
+    fn sourced(&self, id: &str) -> (Option<String>, Option<Target>, Option<Target>) {
+        let (count, to, table) = sourced(id, self.queue, self.p, self.now);
+        let count = match self.counts {
+            Some(c) if id != "done" => c.get(id).map(u64::to_string),
+            _ => count,
+        };
+        (count, to, table)
+    }
+
     fn step(&self, k: &str) -> Option<&Step> {
         self.p.and_then(|p| p.step(k))
     }
@@ -1023,7 +1077,7 @@ impl Ctx<'_> {
 
     fn node(&self, st: &StateDef, is_first: bool) -> Node {
         let s = self.step(&st.id);
-        let (count, to, table) = sourced(&st.id, self.queue, self.p, self.now);
+        let (count, to, table) = self.sourced(&st.id);
         // The loops that bring work back into this state, for its arrivals.
         let feeds = |m: &&MoveDef| {
             m.to.as_ref()
@@ -1050,6 +1104,7 @@ impl Ctx<'_> {
             problems,
             moves: vec![],
             said: vec![],
+            strip: strip::strip(self.p, &st.id),
         }
     }
 
@@ -1099,7 +1154,7 @@ impl Ctx<'_> {
                 continue;
             };
             let s = self.step(&st.id);
-            let (count, to, _) = sourced(&st.id, self.queue, self.p, self.now);
+            let (count, to, _) = self.sourced(&st.id);
             let hot = s.is_some_and(past_bound);
             if let Some(c) = count.filter(|c| c != "0") {
                 let text = format!("{c} {}", st.label);
@@ -1176,7 +1231,8 @@ impl Ctx<'_> {
             false => r.from.clone(),
         };
         let switch = match (&self.stages.error, &r.held, state) {
-            (Some(_), _, _) | (None, None, LinkState::Paused) => Toggle::None,
+            _ if r.hold.is_empty() => Toggle::None,
+            (Some(_), _, _) => Toggle::None,
             (None, Some(h), _) if h.can_release => Toggle::Release,
             (None, Some(_), _) => Toggle::Locked,
             _ => Toggle::Hold,
@@ -1198,7 +1254,7 @@ impl Ctx<'_> {
             held: r.held.clone(),
             hot: s.is_some_and(past_bound),
             question: r.question.clone(),
-            facts: link_facts(&r.stage, s, self.step("review"), self.now),
+            facts: link_facts(&r.stage, s, self.step("review")),
             problems_n,
             problems,
             said: vec![],
@@ -1241,6 +1297,14 @@ impl Ctx<'_> {
     }
 }
 
+/// Each state's registry actions (`flow.json` `actions`), by state id; a state with none is left out.
+fn state_actions(stages: &Stages) -> BTreeMap<String, Vec<String>> {
+    (stages.states.iter())
+        .filter(|s| !s.actions.is_empty())
+        .map(|s| (s.id.clone(), s.actions.clone()))
+        .collect()
+}
+
 impl Rail {
     /// Every entry in drawing order: each node with the links that feed it before it, then any
     /// link whose state is not on the rail.
@@ -1271,6 +1335,18 @@ impl Rail {
         stages: &Stages,
         now: i64,
     ) -> Rail {
+        Rail::build_counted(queue, read, stages, now, None)
+    }
+
+    /// [`Rail::build`] with each state's count but done's taken from `counts` (agent-web passes
+    /// `tasks::stage_counts` over the list its Flow tables read); a state `counts` lacks has none.
+    pub fn build_counted(
+        queue: Option<&Queue>,
+        read: Option<&Result<Option<Pipeline>, String>>,
+        stages: &Stages,
+        now: i64,
+        counts: Option<&BTreeMap<String, u64>>,
+    ) -> Rail {
         let p = read.and_then(|r| r.as_ref().ok()).and_then(|o| o.as_ref());
         let cx = Ctx {
             queue,
@@ -1278,6 +1354,7 @@ impl Rail {
             stages,
             mains: mains(stages),
             now,
+            counts,
         };
         let mut nodes: Vec<Node> = (cx.mains.iter().enumerate())
             .map(|(i, st)| cx.node(st, i == 0))
@@ -1308,15 +1385,14 @@ impl Rail {
             head,
             open,
             as_of: p.and_then(|p| p.as_of_label()),
+            age: p.and_then(|p| p.as_of).map(|t| snapshot_age(now - t)),
             stale: p.is_some_and(|p| p.as_of.is_none_or(|t| now - t > STALE_SECS)),
             reading: read.is_none(),
             error: read.and_then(|r| r.as_ref().err()).cloned(),
             absent: matches!(read, Some(Ok(None))),
             stages_error: stages.error.clone().or(no_chip).or(unseated),
-            actions: (stages.states.iter())
-                .filter(|s| !s.actions.is_empty())
-                .map(|s| (s.id.clone(), s.actions.clone()))
-                .collect(),
+            actions: state_actions(stages),
+            human_in_loop: stages.human_in_loop,
             ..Rail::default()
         };
         rail.order = rail.walk().iter().map(|e| e.key().to_string()).collect();
@@ -1325,4 +1401,12 @@ impl Rail {
 }
 
 #[cfg(test)]
+mod action_tests;
+#[cfg(test)]
+mod age_tests;
+pub mod lanes;
+mod strip;
+#[cfg(test)]
 pub(crate) mod tests;
+#[cfg(test)]
+mod work_tests;

@@ -96,7 +96,7 @@ Pick the one that fits the whole ask, or the main decision of a bundle. A type s
 
 ## Gates
 
-- (gate) Not scored: an approval is the human's by rule and never reaches you.
+- (gate) An approval is the human's by rule: you are asked for its impact level only, and your call is never an answer.
 
 ## Answer
 

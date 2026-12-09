@@ -54,6 +54,14 @@ setup() {
   [[ -z "$bad" ]] || fail "a locked row names a file this repo does not have: $bad"
 }
 
+@test "human.in_loop is one who: human off/on row, off by default, with its reason (ar-8563)" {
+  run jq -r '.settings[] | select(.key == "human.in_loop") | [.type, (.values | join("/")), .who, .default, .rule, (.description | test("Why it is human only"))] | join(" ")' "$REG"
+  assert_success
+  assert_output 'enum off/on human off settings-who-human true'
+  run jq -r '[.settings[] | select(.key | startswith("human."))] | length' "$REG"
+  assert_output 1
+}
+
 @test "every pace.conf line has a pace.* row and every pace.* row a pace.conf line" {
   local conf="$REPO_ROOT/$(jq -r '.confs.pace.path' "$REG")"
   run diff <(sed -n 's/^\([A-Z][A-Z0-9_]*\)=.*/pace.\1/p' "$conf" | sort) \
@@ -68,7 +76,7 @@ setup() {
 # The dispatch group: its conf is the stowed fleet-dispatch.conf (private), whose test copy is the fixture the sandbox
 # points DISPATCH_CONF at; the private repo's CI checks the real one. The five space-separated word lists have no
 # registry type, so they stay conf lines with no row.
-DISPATCH_CONF_ONLY='DISPATCH_CLEANUP_PROJECTS DISPATCH_HOLDER_MAX_LIVE DISPATCH_PROFILES DISPATCH_ROLLUP_BOARD DISPATCH_ROLLUP_TAGS'
+DISPATCH_CONF_ONLY='DISPATCH_CLEANUP_PROJECTS DISPATCH_PROFILES DISPATCH_ROLLUP_BOARD DISPATCH_ROLLUP_TAGS'
 
 dispatch_lines() { grep -oE '^DISPATCH_[A-Z0-9_]+' "$1" | grep -vxF -f <(tr ' ' '\n' <<<"$DISPATCH_CONF_ONLY") | sed 's/^DISPATCH_/dispatch./' | sort -u; }
 

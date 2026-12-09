@@ -212,6 +212,7 @@ merge_rows() {
     ref=$(merge_proof_ref "$path") || ref=origin/main
     if ! timeout 30 git -C "$path" fetch -q "${ref%%/*}" "${ref#*/}" 2>/dev/null; then printf '!%s\n' "$p"; continue; fi
     git -C "$path" log "$ref" --first-parent --since="$since" --until="$until" --format=%ct | sed "s/^/$p\t/"
+  # bounded: a number, flag or timestamp; one entry per canonical project
   done < <(jq -rn --argjson since "$since" --slurpfile m "$BENCH_PROJECT_MAP" \
       --argjson idx "$(PROJECT_MAP_FILE="$BENCH_PROJECT_MAP" project_index_json)" '
     ($m[0].paths | to_entries | map({key: .value, value: .key}) | from_entries) as $path
@@ -276,10 +277,10 @@ main() {
     review) shift; cmd_review "$@" ;;
     sections) shift; cmd_sections "$@" ;;
     asks) shift; cmd_asks "$@" ;;
-    ledger) shift; cmd_ledger "$@" ;;
-    rules) shift; cmd_rules "$@" ;;
+    ledger) shift; kept ledger "$@" ;;
+    rules) shift; kept rules "$@" ;;
     gates) shift; cmd_gates "$@" ;;
-    kpi) shift; cmd_kpi "$@" ;;
+    kpi) shift; kept kpi "$@" ;;
     chain) shift; cmd_chain "$@" ;;
     prio-defaults) shift; cmd_prio_defaults "$@" ;;
     inflow) shift; cmd_inflow "$@" ;;

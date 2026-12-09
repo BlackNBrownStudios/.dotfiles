@@ -338,10 +338,14 @@ wp_git() {
 # activity (gate_log_idle, ar-42). Here so a worker reads the same list (wp_wait).
 : "${FLEET_GATE_LOGS:=Logs/gate.txt Logs/gate-and-land.out}"
 
-# proc_snapshot <prefix>: every process's "pid<TAB>ppid" in <prefix>.ppid and "pid<TAB>cwd" in <prefix>.cwd.
+# proc_snapshot <prefix>: every process's "pid<TAB>ppid" in <prefix>.ppid and "pid<TAB>cwd" in <prefix>.cwd, each
+# moved into place whole and .cwd last, so a reader that sees .cwd (wp_procs, in another row shard) sees both.
 proc_snapshot() {
-  ps -e -o pid=,ppid= 2>/dev/null | awk '{ print $1 "\t" $2 }' > "$1.ppid"
-  ls -l /proc/[0-9]*/cwd 2>/dev/null | sed -nE 's|^.* /proc/([0-9]+)/cwd -> (.*)$|\1\t\2|p' > "$1.cwd" || :   # ls fails on a process that exits mid-read, whatever it listed
+  local t="$1.$BASHPID"   # expanded here: a pipeline's redirection expands in its own process
+  ps -e -o pid=,ppid= 2>/dev/null | awk '{ print $1 "\t" $2 }' > "$t.ppid"
+  mv -f "$t.ppid" "$1.ppid"
+  ls -l /proc/[0-9]*/cwd 2>/dev/null | sed -nE 's|^.* /proc/([0-9]+)/cwd -> (.*)$|\1\t\2|p' > "$t.cwd" || :   # ls fails on a process that exits mid-read, whatever it listed
+  mv -f "$t.cwd" "$1.cwd"
 }
 
 # wp_procs <snapshot prefix|""> <cwd> [<claude pid>] -> "pid<TAB>command line" of each process running in <cwd> or
@@ -419,6 +423,7 @@ wp_wait() {
   # "pid<TAB>age<TAB>cmd": one ps for the ages; a process gone since the snapshot drops out.
   [ -z "$pids" ] || lines="$(awk -F'\t' 'FILENAME == ARGV[1] { split($0, a, " "); age[a[1]] = a[2]; next }
       ($1 in age) { print $1 "\t" age[$1] "\t" substr($2, 1, 500) }' <(ps -o pid=,etimes= -p "$pids" 2>/dev/null) - <<<"$lines")"
+  # bounded: a number, flag or timestamp
   jq -Rsc --argjson alone "$alone" --arg log "$([ -z "$root" ] || gate_log_min "$root")" '
     {procs: (split("\n") | map(select(. != "") | split("\t") | [(.[0] | tonumber), (.[1] | tonumber), (.[2:] | join("\t"))])),
      alone: $alone, log_min: ($log | tonumber? // null)}' <<<"$lines"
@@ -438,6 +443,7 @@ wp_main() {
     mapfile -t f < <(jq -r '.cwd // "", (.pid // 0 | tostring), .target // "", (.edited_files // [])[]' <<<"$row" 2>/dev/null)
     g="$(wp_git "${f[0]:-}" "$(printf '%s\n' "${f[@]:3}")")"
     w="$(wp_wait "${f[0]:-}" "${f[1]:-0}" "${f[2]:-}" "$out" "$snap")" || w=null
+    # bounded: a number, flag or timestamp; a number or flag with a null or zero default
     jq -c --argjson g "$g" --argjson w "${w:-null}" '. + {git: $g, wait: $w}' <<<"$row" 2>/dev/null || printf '%s\n' "$row"
   done <<<"$out"
   [ -z "$snap" ] || rm -f "$snap" "$snap".*

@@ -9,6 +9,7 @@
 cmd_due() {
   [ -r "$STATE_FILE" ] || die "no state document at $STATE_FILE"
   local out
+  # bounded: one entry per shared item, a handful; the held sessions, a handful; a numeric setting
   out="$(jq -r --argjson items "$(shared_items)" --argjson off "$(nudge_held_off)" --argjson needs_min "$FLEET_SHEPHERD_NEEDS_NUDGE_MIN" \
     "$FIN_JQ$KEPT_JQ$CLOSE_NUDGE_JQ$PANE_TAG_JQ$SAY_JQ$ASK_WAIT_JQ$HELD_JQ$NEEDS_NUDGE_JQ"'
     ( (.main // [])[] | select((.escalated | not) and (.owners // []) == [] and (.wait_until // 0) <= now)
@@ -187,6 +188,7 @@ overdue_due() {
 # line (ar-2525). A kept session is the human's, as in overdue_due. The line is keyed by its project
 # alone (due_key): a skip holds while the queue stays slow, not until the head waiter changes.
 landing_due() {
+  # bounded: a numeric setting
   jq -r --argjson min "$FLEET_SHEPHERD_LANDING_WAIT_MIN" "$KEPT_JQ$PANE_TAG_JQ"'
     [(.sessions // [])[] | select(.bucket != "PARKED" and .wait_min != null
                                   and (kept | not))]
@@ -213,6 +215,7 @@ landing_due() {
 # at #H, since its own landing cannot move until #H lets go. A kept session is the human's. Keyed by target and PR (due_key),
 # so the line holds while its place moves.
 critical_due() {
+  # bounded: a numeric setting
   jq -r --argjson min "$FLEET_SHEPHERD_CRITICAL_MIN" "$KEPT_JQ$PANE_TAG_JQ"'
     (.sessions // [])[] | select(.critical != null and .bucket != "PARKED" and (kept | not))
     | (.wait_min // .idle_min // 0) as $w | select($w >= $min)
@@ -245,9 +248,9 @@ limit_due() {
     + (if any((.sources // [])[]; .kind == "litellm-team" and .room.capped) then ["gateway"] else [] end)' <<<"${rows:-null}" 2>/dev/null)" || capped='[]'
   room_name="$(jq -r '.pick // empty' <<<"${rows:-null}" 2>/dev/null)"
   if [ "${capped:-[]}" != '[]' ]; then
-    jq -r --argjson capped "$capped" --arg room "$room_name" "$KEPT_JQ$PANE_TAG_JQ"'
+    jq -r --slurpfile capped <(printf '%s\n' "$capped") --arg room "$room_name" "$KEPT_JQ$PANE_TAG_JQ"'
       (.sessions // []) | map((.account // "") as $a
-        | select((kept | not) and ($capped | index($a)) != null))
+        | select((kept | not) and ($capped[0] | index($a)) != null))
       | (.[] | select(.activity == "idle" and $room != "")
              | "limit: \(.target)\(ptag) idle on \(.account), out of usage; then: claude-acct move \(.target) --to \($room)"),
         (.[] | select(.activity == "waiting")
@@ -268,9 +271,10 @@ limit_due() {
     else
       echo "limit: $target [$pane] stopped on the usage limit"
     fi
-  done < <(jq -r --argjson idle "$FLEET_SHEPHERD_LIMIT_IDLE" --argjson capped "${capped:-[]}" "$KEPT_JQ$ASK_WAIT_JQ"'(.sessions // [])[]
+  # bounded: a numeric setting
+  done < <(jq -r --argjson idle "$FLEET_SHEPHERD_LIMIT_IDLE" --slurpfile capped <(printf '%s\n' "${capped:-[]}") "$KEPT_JQ$ASK_WAIT_JQ"'(.sessions // [])[]
     | select(kept | not)
-    | select((.account // "") as $a | ($capped | index($a)) == null)
+    | select((.account // "") as $a | ($capped[0] | index($a)) == null)
     | select(((.idle_min // 0) | tonumber? // 0) >= $idle and (.escalated | not) and (ask_wait | not) and (.pane // "") != "")
     | [.target, .pane, (.account // "")] | @tsv' "$STATE_FILE" 2>/dev/null)
 }

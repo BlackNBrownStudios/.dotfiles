@@ -1,6 +1,6 @@
 //! fleet-bench's live KPIs (lib/kpi.sh kpi_live): the ask, startup, sandbox, pool and churn
-//! windows, merged in kpi_live's order with the objects the comms, judge, owners and parity
-//! readers print. Each prints what the jq it replaced printed, byte for byte.
+//! windows, merged in kpi_live's order with the objects the comms, judge, close-to-start, owners
+//! and parity readers print. Each prints what the jq it replaced printed, byte for byte.
 
 use super::churn::{self, Churn};
 use super::kpi::{in_win, median, put, round_to, Obj};
@@ -13,18 +13,14 @@ use std::path::Path;
 
 /// fmt.sh JQ_EPOCH's `epoch` on a string: `fromdateiso8601` of its first 19 characters and a `Z`,
 /// less the first `+hh:mm` or `-hhmm` offset after them; `None` for "" or a head that does not
-/// parse. iso_epoch cuts a `.digits`, which `epoch` does not, so a head holding one is `None`.
+/// parse, a `.digits` in it included.
 pub(super) fn epoch(s: &str) -> Option<i64> {
     if s.is_empty() {
         return None;
     }
     let head: String = s.chars().take(19).chain(['Z']).collect();
-    let b = head.as_bytes();
-    if b.windows(2).any(|w| w[0] == b'.' && w[1].is_ascii_digit()) {
-        return None;
-    }
     let rest: Vec<char> = s.chars().skip(19).collect();
-    Some(clock::iso_epoch(&head)? - offset(&rest))
+    Some(clock::from_utc_iso(&head).ok()? - offset(&rest))
 }
 
 /// `capture("(?<s>[+-])(?<h>[0-9]{2}):?(?<m>[0-9]{2})")` on `r`, as seconds east; 0 with no match.
@@ -219,6 +215,7 @@ pub struct Inputs {
     pub starts: Vec<Value>,
     pub calls: Option<Vec<Value>>,
     pub pool: Option<Vec<Value>>,
+    pub close: Vec<Value>,
     pub churn: Option<Churn>,
     pub owners: Vec<Value>,
     pub parity: Vec<Value>,
@@ -236,8 +233,8 @@ fn merge(o: &mut Obj, vals: &[Value], numbers_only: bool) {
     }
 }
 
-/// kpi_live: the comms, judge, ask, startup, sandbox, pool, churn, owners and parity KPIs as one
-/// object. owners keeps its number values (owner_debt, unowned), counted now.
+/// kpi_live: the comms, judge, ask, startup, sandbox, pool, close-to-start, churn, owners and
+/// parity KPIs as one object. owners keeps its number values (owner_debt, unowned), counted now.
 pub fn report(i: &Inputs, t: i64) -> Value {
     let mut o = Obj::new();
     merge(&mut o, &i.comms, false);
@@ -250,9 +247,12 @@ pub fn report(i: &Inputs, t: i64) -> Value {
             .map(|c| sandbox(c, t))
             .unwrap_or_default(),
         i.pool.as_deref().map(pool).unwrap_or_default(),
-        churn::live(i.churn.as_ref(), t),
     ];
     for (k, v) in parts.into_iter().flatten() {
+        put(&mut o, &k, v);
+    }
+    merge(&mut o, &i.close, false);
+    for (k, v) in churn::live(i.churn.as_ref(), t) {
         put(&mut o, &k, v);
     }
     merge(&mut o, &i.owners, true);
@@ -337,13 +337,14 @@ mod tests {
             starts: vec![],
             calls: None,
             pool: Some(vec![obj(r#"{"-":0.12345}"#), obj("{}")]),
+            close: vec![obj(r#"{"close_to_start_p90_s":{"7d":40,"28d":null}}"#)],
             churn: None,
             owners: vec![obj(r#"{"owner_debt":2,"note":"x"}"#)],
             parity: vec![obj(r#"{"comms_x":3}"#)],
         };
         assert_eq!(
             report(&i, 0).to_json(),
-            r#"{"comms_x":3,"startup_ready_ms_p50":{"7d":null,"28d":null},"pool_busy_share":{"7d":0.123,"28d":null},"owner_debt":2}"#
+            r#"{"comms_x":3,"startup_ready_ms_p50":{"7d":null,"28d":null},"pool_busy_share":{"7d":0.123,"28d":null},"close_to_start_p90_s":{"7d":40,"28d":null},"owner_debt":2}"#
         );
     }
 }

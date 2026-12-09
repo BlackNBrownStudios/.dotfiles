@@ -147,7 +147,7 @@ batch_ask() {
   printf '%s' "$id"
 }
 
-@test "batch lists only self, repo and fleet asks that are not approvals or audits" {
+@test "batch lists only self, repo and fleet asks that are not audits: a levelled approval too" {
   export AGENT_ASK_BATCH="$BATS_TEST_TMPDIR/batch" AGENT_ASK_PARK_CONF="$BATS_TEST_TMPDIR/park.conf"
   printf 'PARK_DAYS="urgent=1 high=3 normal=7 low=14"\n' > "$AGENT_ASK_PARK_CONF"
   local a b c d
@@ -156,12 +156,39 @@ batch_ask() {
   c="$(post demo 'unlevelled?')"
   d="$("$AGENT_ASK" post --project demo --kind approval 'approve d?')"
   printf 'judge_level: repo\n' >> "$(ask_file "$d")"
+  local e f g
+  e="$("$AGENT_ASK" post --project demo --kind approval 'approve e?')"
+  printf 'judge_level: critical\n' >> "$(ask_file "$e")"
+  f="$("$AGENT_ASK" post --project demo --kind approval 'approve f?')"
+  g="$(batch_ask demo fleet 'audit g?' yes)"
+  printf 'audit_of: %s\n' "$a" >> "$(ask_file "$g")"
   run "$AGENT_ASK" batch
   assert_success
   assert_output --partial "$a"
+  assert_output --partial "$d"
   refute_output --partial "$b"
   refute_output --partial "$c"
-  refute_output --partial "$d"
+  refute_output --partial "$e"
+  refute_output --partial "$f"
+  refute_output --partial "$g"
+}
+
+@test "batch --take leaves a batched approval pending, as an agent or as the human, and answers the questions beside it" {
+  export AGENT_ASK_BATCH="$BATS_TEST_TMPDIR/batch" AGENT_ASK_PARK_CONF="$BATS_TEST_TMPDIR/park.conf"
+  printf 'PARK_DAYS="urgent=1 high=3 normal=7 low=14"\n' > "$AGENT_ASK_PARK_CONF"
+  local a q
+  a="$("$AGENT_ASK" post --project demo --kind approval --recommend approve 'approve a?')"
+  printf 'judge_level: fleet\n' >> "$(ask_file "$a")"
+  q="$(batch_ask demo repo 'pick q?' yes)"
+  run "$AGENT_ASK" batch
+  assert_output --partial "$a"
+  run env AGENT_QUEUE_ITEM=ar-1 "$AGENT_ASK" batch --take
+  assert_success
+  assert_equal "$("$AGENT_ASK" show "$a" | sed -n 's/^status: //p')" pending
+  run "$AGENT_ASK" batch --take
+  assert_success
+  assert_equal "$("$AGENT_ASK" show "$a" | sed -n 's/^status: //p')" pending
+  assert_equal "$("$AGENT_ASK" show "$q" | sed -n 's/^status: //p')" answered
 }
 
 @test "batch parks what the last batch listed and nobody answered, and is idempotent within a day" {
@@ -182,6 +209,46 @@ batch_ask() {
   run bash -c '"$AGENT_ASK" batch 2>/dev/null | cut -f1'
   assert_output "$new"
   assert_equal "$("$AGENT_ASK" show "$late" | sed -n 's/^parked_until: //p')" ''
+}
+
+@test "batch parks a decision once: back from its batch park it stays in the batch; a hand park does not use up the batch's" {
+  export AGENT_ASK_BATCH="$BATS_TEST_TMPDIR/batch" AGENT_ASK_PARK_CONF="$BATS_TEST_TMPDIR/park.conf"
+  printf 'PARK_DAYS="urgent=1 high=3 normal=7 low=14"\n' > "$AGENT_ASK_PARK_CONF"
+  local back hand
+  back="$(batch_ask demo repo 'back?' yes)"
+  printf '2000-01-01\t%s\tdemo\tyes\tback?\n' "$back" > "$AGENT_ASK_BATCH"
+  "$AGENT_ASK" batch >/dev/null 2>&1
+  local stamp; stamp="$("$AGENT_ASK" show "$back" | sed -n 's/^batch_parked: //p')"
+  [ -n "$stamp" ]
+  # an unpark and a park by hand leave the stamp: the batch's one park is spent
+  "$AGENT_ASK" unpark "$back" 2>/dev/null
+  "$AGENT_ASK" park "$back" 2>/dev/null
+  assert_equal "$("$AGENT_ASK" show "$back" | sed -n 's/^batch_parked: //p')" "$stamp"
+  # its park runs out, and a later batch still lists it from yesterday
+  sed -i 's/^parked_until: .*/parked_until: 2000-01-02T00:00:00Z/' "$(ask_file "$back")"
+  # negative control: an ask parked by hand, now back, has its one batch park still to come
+  hand="$(batch_ask demo repo 'hand?' yes)"
+  "$AGENT_ASK" park "$hand" 2>/dev/null
+  sed -i 's/^parked_until: .*/parked_until: 2000-01-02T00:00:00Z/' "$(ask_file "$hand")"
+  printf '2000-01-03\t%s\tdemo\tyes\tback?\n2000-01-03\t%s\tdemo\tyes\thand?\n' "$back" "$hand" > "$AGENT_ASK_BATCH"
+  run bash -c '"$AGENT_ASK" batch 2>/dev/null | cut -f1'
+  assert_success
+  assert_output "$back"
+  assert_equal "$("$AGENT_ASK" show "$back" | sed -n 's/^parked_until: //p')" 2000-01-02T00:00:00Z
+  [[ "$("$AGENT_ASK" show "$hand" | sed -n 's/^parked_until: //p')" > "$(date -u +%Y-%m-%dT%H:%M:%SZ)" ]]
+  [ -n "$("$AGENT_ASK" show "$hand" | sed -n 's/^batch_parked: //p')" ]
+}
+
+@test "batch: a park that fails drops the stamp, so the next batch still has its one park" {
+  export AGENT_ASK_BATCH="$BATS_TEST_TMPDIR/batch" AGENT_ASK_PARK_CONF="$BATS_TEST_TMPDIR/park.conf"
+  printf 'PARK_DAYS="urgent=x high=x normal=x low=x"\n' > "$AGENT_ASK_PARK_CONF"
+  local id; id="$(batch_ask demo repo 'fails?' yes)"
+  printf '2000-01-01\t%s\tdemo\tyes\tfails?\n' "$id" > "$AGENT_ASK_BATCH"
+  run bash -c '"$AGENT_ASK" batch 2>&1 >/dev/null'
+  assert_success
+  assert_output --partial "could not park $id"
+  assert_equal "$("$AGENT_ASK" show "$id" | sed -n 's/^batch_parked: //p')" ''
+  assert_equal "$("$AGENT_ASK" show "$id" | sed -n 's/^parked_until: //p')" ''
 }
 
 @test "batch --take answers each pending pick with its recommendation and skips an ask with none" {
