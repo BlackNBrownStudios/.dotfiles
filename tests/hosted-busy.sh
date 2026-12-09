@@ -4,8 +4,8 @@
 #   hosted-busy.sh [<run id to skip>]
 #                                   prints one number: the jobs not yet completed, in every running
 #                                   tests.yml run of $GITHUB_REPOSITORY but the skipped one, whose
-#                                   labels do not name self-hosted (so a queued hosted job counts: it
-#                                   waits for the same slots); reads the API at $GITHUB_API_URL with
+#                                   labels name a GitHub-hosted image (ubuntu-*, windows-*, macos-*;
+#                                   a queued one counts: it waits for the same slots); reads the API at $GITHUB_API_URL with
 #                                   $GH_TOKEN and says on stderr how much of that token's hourly
 #                                   budget is left; any failed call fails the script, never a guess of 0
 #
@@ -13,7 +13,9 @@
 # the account, so a run that sized its hosted shards as if it were alone queued behind the others:
 # 2026-12-07 18:47Z, 227 jobs waiting on hosted with the home pool 84% free. tests.yml's weights job
 # takes this from its cap and hands the rest to tests/shard.sh --matrix as SHARD_HOSTED_FREE.
-# Runs of the account's other repos are not counted: they run on their own home runners.
+# The count is a lower bound: hosted jobs of other workflows (hosted-image.yml's seeder) and of
+# the org's other repos are not read; those repos run on their own home runners, so they rarely
+# hold a hosted slot, and a slot they do hold only queues a shard of ours briefly.
 # Only running tests.yml runs are read: a queued run has started no job, so its shards do not exist
 # yet, and the other workflows run on the pool. Why: the run's token has 1,000 calls an hour for the
 # whole repo, and the count spends one call per running run on every PR run.
@@ -52,7 +54,7 @@ for p in "${pids[@]}"; do wait "$p"; done
 
 busy=0
 for r in $runs; do
-  n=$(jq -e '[.jobs[] | select(.status != "completed" and ((.labels | index("self-hosted")) | not))] | length' "$tmp/$r")
+  n=$(jq -e '[.jobs[] | select(.status != "completed" and any(.labels[]; test("^(ubuntu|windows|macos)-")))] | length' "$tmp/$r")
   busy=$((busy + n))
 done
 echo "$busy"

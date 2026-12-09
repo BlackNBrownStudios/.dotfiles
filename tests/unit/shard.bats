@@ -215,6 +215,30 @@ pools() { jq -r 'map(.pool_shards) | join(" ")' <<<"$1"; }
   [[ $stderr == *"hosted has 3 slots free; this pick has 5 shards, 3 hosted and 2 on the pool"* ]] || fail "stderr: $stderr"
 }
 
+@test "--matrix with a live hosted count and no SHARD_POOL_MAX grows pool shards no further than a full pick (the pod quota, ar-6373)" {
+  export SHARD_SECONDS=100 SHARD_HOSTED_SPEED=2
+  local list="$BATS_TEST_TMPDIR/list" i
+  : >"$SHARD_WEIGHTS"
+  : >"$list"
+  for i in $(seq 1 12); do
+    fixture "unit/f$i.bats" "t$i"
+    printf '20\tunit/f%s.bats\n' "$i" >>"$SHARD_WEIGHTS"
+    printf 'unit/f%s.bats\n' "$i" >>"$list"
+  done
+  fixture integ/x.bats tx
+  printf '10\tinteg/x.bats\n' >>"$SHARD_WEIGHTS"
+  echo integ/x.bats >>"$list"
+  # Hosted full: unit's 3 shards (240 s) and integ's 1 all go to the pool. At 30 s unit wants
+  # 240/30 = 8 pool shards, but a full pick is 5, so it grows to 4 and the run holds 5.
+  SHARD_HOSTED_FREE=0 SHARD_POOL_SECONDS=30 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+  assert_success
+  assert_equal "$(whole "$output" | tr '\n' ' ')" "integ 1 unit 4 "
+  assert_equal "$(runners "$output")" "pool pool pool pool pool"
+  # Negative control: with hosted free for all of it, nothing goes to the pool and nothing grows.
+  SHARD_HOSTED_FREE=9 SHARD_POOL_SECONDS=30 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+  assert_equal "$(runners "$output")" "hosted hosted hosted hosted"
+}
+
 @test "--matrix with SHARD_POOL_SECONDS adds pool shards past a tier's max until each carries the budget, within SHARD_POOL_MAX and three times the max" {
   export SHARD_SECONDS=100 SHARD_POOL_MAX=2 SHARD_HOSTED_SPEED=2
   for f in a b c; do fixture "unit/$f.bats" "t$f"; done

@@ -355,8 +355,14 @@ matrix() {
     if ! [[ $speed =~ ^[0-9]+(\.[0-9]+)?$ ]] || ! awk -v v="$speed" 'BEGIN { exit !(v > 0) }'; then
       die "SHARD_HOSTED_SPEED '$speed' is not a number above 0"
     fi
+    # With a live hosted count and no N, the ceiling is a full pick: hosted full puts every shard
+    # on the pool, and growth must not take it past the pod quota (ar-6373).
     if [ -n "${SHARD_POOL_MAX-}" ]; then
       left=$((10#$SHARD_POOL_MAX < full ? 10#$SHARD_POOL_MAX : full))
+    elif [ -n "${SHARD_HOSTED_FREE-}" ]; then
+      left=$full
+    fi
+    if ((left >= 0)); then
       for t in "${!tiers[@]}"; do left=$((left - ks[t])); done
     fi
     for t in "${!tiers[@]}"; do

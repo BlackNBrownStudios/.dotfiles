@@ -249,9 +249,9 @@ jobs:
       # run's Summary page. The base is a pull request's first parent. No base (the schedule, a
       # manual run) runs the full tier. A file the picker misses stays untested on main until the
       # daily schedule runs every file: that run is the net.
-      # The hosted slots free: the cap less every other run's hosted jobs, queued ones too. A failed
-      # count fails this job, never a guess: a guess of 0 sends all to hosted's queue, of the cap
-      # all to the pool.
+      # The hosted slots free: the cap less every other run's hosted jobs, queued ones too. A count
+      # that fails (rate limit, stall) never turns the gate red: it puts this run wholly on the pool
+      # with a warning in the run's annotations.
       - name: Pick the files and size the matrix
         id: plan
         env:
