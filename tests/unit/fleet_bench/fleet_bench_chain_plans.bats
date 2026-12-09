@@ -143,66 +143,33 @@ bats_require_minimum_version 1.5.0
   assert_equal "$(jq -r '.plans_unqueued["7d"]' <<<"$output")" null
 }
 
-@test "chain: plans_unqueued leaves out every plan while reconcile_plans is switched off, and the table names them (ar-6523)" {
+# 2026-12-08: reconcile_plans lost its switch and day cap, so nothing it holds on purpose is left out (merry-wondering-gizmo P9).
+@test "chain: plans_unqueued counts a plan approved before the cutover too, and the table names it as the human's pick" {
   chain_fixture
-  export PLAN_LEDGER="$SANDBOX/approved.jsonl" BENCH_DISPATCH_CONF="$SANDBOX/fleet-dispatch.conf"
+  export PLAN_LEDGER="$SANDBOX/approved.jsonl" FLEET_DISPATCH_DIR="$SANDBOX/dispatch" BENCH_DISPATCH_CONF="$SANDBOX/fleet-dispatch.conf"
+  export PLAN_CUTOVER_EPOCH=$(( $(date +%s) - 3600 ))
   printf '%s\n' plans_unqueued_max=0 >> "$KPI_THRESHOLDS"
-  printf '## Phases\n\n- [x] one\n- [ ] two\n' > "$SANDBOX/open.md"
-  jq -nc --arg p "$SANDBOX/open.md" --argjson e "$(date +%s)" '{epoch: $e, plan: $p, project: "game", session: "gone"}' >> "$PLAN_LEDGER"
+  printf '## Phases\n\n- [x] one\n- [ ] two\n' > "$SANDBOX/old.md"
+  printf '## Phases\n\n- [ ] one\n- [ ] two\n' > "$SANDBOX/new.md"
+  jq -nc --arg p "$SANDBOX/old.md" --argjson e "$(( PLAN_CUTOVER_EPOCH - 60 ))" '{epoch: $e, plan: $p, project: "game", session: "gone"}' >> "$PLAN_LEDGER"
+  jq -nc --arg p "$SANDBOX/new.md" --argjson e "$(date +%s)" '{epoch: $e, plan: $p, project: "game", session: "gone"}' >> "$PLAN_LEDGER"
   printf '#!/usr/bin/env bash\necho some-other-session\n' > "$SANDBOX/bin/agent-ask"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/agent-queue"
   chmod +x "$SANDBOX/bin/agent-ask" "$SANDBOX/bin/agent-queue"
-  printf '# off while intake is held\nDISPATCH_PLAN_RECONCILE=0\n' > "$BENCH_DISPATCH_CONF"
-  run "$SUBJECT" chain --check --kpi plans_unqueued
-  assert_success
-  run "$SUBJECT" chain
-  assert_line "plans_unqueued: leaves out 1 plans while reconcile_plans is off (DISPATCH_PLAN_RECONCILE=0 in fleet-dispatch.conf); turning it back on is the human's call: open.md"
-  # reconcile_plans runs only on 1, so any other value is off
-  printf "DISPATCH_PLAN_RECONCILE='no'\n" > "$BENCH_DISPATCH_CONF"
-  rm -f "$FLEET_BENCH_DIR"/chain.*.counts
-  run "$SUBJECT" chain --check --kpi plans_unqueued
-  assert_success
-  # NEGATIVE CONTROL: with reconcile_plans on, a plan it did not file is a link that broke: counted, no plan left out;
-  # the first line of a repeated key is the one dispatch runs with (dispatch_conf_load), so a later 0 is not read
-  printf 'DISPATCH_PLAN_RECONCILE=1\nDISPATCH_PLAN_RECONCILE=0\n' > "$BENCH_DISPATCH_CONF"
-  rm -f "$FLEET_BENCH_DIR"/chain.*.counts
-  run "$SUBJECT" chain --check --kpi plans_unqueued
-  assert_failure 1
-  assert_output 'plans_unqueued 1 (max 0)'
-  run "$SUBJECT" chain
-  refute_output --partial 'leaves out'
-}
-
-@test "chain: plans_unqueued leaves out a plan reconcile_plans left for another day, and names it; a record older than yesterday holds nothing (ar-6523)" {
-  chain_fixture
-  export PLAN_LEDGER="$SANDBOX/approved.jsonl" BENCH_DISPATCH_CONF="$SANDBOX/fleet-dispatch.conf" FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
-  printf '%s\n' plans_unqueued_max=0 >> "$KPI_THRESHOLDS"
-  printf 'DISPATCH_PLAN_RECONCILE=1\n' > "$BENCH_DISPATCH_CONF"
-  for p in waits huge; do
-    printf '## Phases\n\n- [ ] one\n- [ ] two\n' > "$SANDBOX/$p.md"
-    jq -nc --arg p "$SANDBOX/$p.md" --argjson e "$(date +%s)" '{epoch: $e, plan: $p, project: "game", session: "gone"}' >> "$PLAN_LEDGER"
-  done
-  printf '#!/usr/bin/env bash\necho some-other-session\n' > "$SANDBOX/bin/agent-ask"
-  printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/agent-queue"
-  chmod +x "$SANDBOX/bin/agent-ask" "$SANDBOX/bin/agent-queue"
+  # what the retired switch and day cap left on disk holds nothing now: an off conf line and today's plans-held record
+  printf 'DISPATCH_PLAN_RECONCILE=0\n' > "$BENCH_DISPATCH_CONF"
   mkdir -p "$FLEET_DISPATCH_DIR"
-  printf '%s\t%s\tday\n%s\t%s\tbig\n' "$HOME/.claude/plans/waits.md" "$(date +%F)" "$SANDBOX/huge.md" "$(date +%F)" > "$FLEET_DISPATCH_DIR/plans-held"
-  run "$SUBJECT" chain --check --kpi plans_unqueued
-  assert_success
-  run "$SUBJECT" chain
-  assert_line "plans_unqueued: leaves out 1 plans reconcile_plans left for another day (DISPATCH_PLAN_RECONCILE_DAY): waits.md"
-  assert_line "plans_unqueued: leaves out 1 plans with more open phases than a whole DISPATCH_PLAN_RECONCILE_DAY, which file only by hand (agent-queue add --plan): huge.md"
-  # yesterday's record holds until the new day's first pass rewrites it, so midnight trips nothing
-  sed -i "s/\t$(date +%F)\t/\t$(date -d yesterday +%F)\t/" "$FLEET_DISPATCH_DIR/plans-held"
-  rm -f "$FLEET_BENCH_DIR"/chain.*.counts
-  run "$SUBJECT" chain --check --kpi plans_unqueued
-  assert_success
-  # NEGATIVE CONTROL: an older record holds nothing, so both count
-  sed -i "s/\t$(date -d yesterday +%F)\t/\t2000-01-01\t/" "$FLEET_DISPATCH_DIR/plans-held"
-  rm -f "$FLEET_BENCH_DIR"/chain.*.counts
+  printf '%s\t%s\tday\n%s\t%s\tbig\n' "$SANDBOX/old.md" "$(date +%F)" "$SANDBOX/new.md" "$(date +%F)" > "$FLEET_DISPATCH_DIR/plans-held"
   run "$SUBJECT" chain --check --kpi plans_unqueued
   assert_failure 1
   assert_output 'plans_unqueued 2 (max 0)'
+  run "$SUBJECT" chain
+  assert_line "plans_unqueued: 1 plans approved before $(date -d "@$PLAN_CUTOVER_EPOCH" +%F) wait on the human, who files each (agent-queue add --plan) or drops its phases (- [-]); an agent files none: old.md"
+  refute_output --partial 'leaves out'
+  # NEGATIVE CONTROL: with the cutover before both approvals, no plan is old and no line names one
+  PLAN_CUTOVER_EPOCH=$(( PLAN_CUTOVER_EPOCH - 120 )) run "$SUBJECT" chain
+  assert_success
+  refute_output --partial 'approved before'
 }
 
 @test "chain: plans_unqueued counts every orphaned plan, since no daily cap holds a plan's phases" {
