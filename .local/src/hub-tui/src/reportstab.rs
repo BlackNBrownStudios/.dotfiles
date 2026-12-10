@@ -3,25 +3,20 @@
 //! the day's digests and the human's own captures, one line each; Archive is every other day.
 //! Read-only: `notes report read` is agent-web's open, so the terminal never marks a report read.
 
-use hub_core::layout::{self, Tab};
 use hub_core::outbox::clock;
 use hub_core::reports::{Row, Section, View};
 use ratatui::text::{Line, Span};
 
 use crate::fit::{clip_line, len};
 use crate::fmt::Palette;
-
-/// Reports' layout entry: its sections and its Today and Archive inner tabs.
-pub fn tab() -> &'static Tab {
-    layout::resolve("reports").expect("reports is a layout tab")
-}
+use crate::innertabs;
 
 /// The inner tab a request's word names: `archive`, or a date that is not today's (a day's
 /// reports, which only Archive lists); else Today.
 pub fn inner_of(word: &str, today: &str) -> &'static str {
     let w = word.trim();
     let is_date = w.len() == 10 && w.as_bytes()[4] == b'-' && w.as_bytes()[7] == b'-';
-    match crate::innertabs::named(tab(), w) {
+    match crate::innertabs::named(innertabs::of("reports"), w) {
         Some(id) => id,
         None if is_date && w != today => "archive",
         None => "today",
@@ -32,7 +27,7 @@ pub fn inner_of(word: &str, today: &str) -> &'static str {
 /// `needs` flags Today when something needs the human.
 pub fn strip(inner: &str, needs: bool, p: Palette, w: usize) -> Line<'static> {
     let flagged: &[&str] = if needs { &["reports"] } else { &[] };
-    crate::innertabs::strip(tab(), inner, flagged, p, w)
+    crate::innertabs::strip(innertabs::of("reports"), inner, flagged, p, w)
 }
 
 /// Every report agents filed, read-only (agent-web marks one read): the strip with the loading

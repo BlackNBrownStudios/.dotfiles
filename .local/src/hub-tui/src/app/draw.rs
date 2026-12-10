@@ -1123,7 +1123,8 @@ impl App {
         let on = self.rv.on();
         let w = area.width as usize;
         let flagged = releases::flagged(s);
-        let strip = crate::innertabs::strip(releases::tab(), on, &flagged, self.p, w);
+        let strip =
+            crate::innertabs::strip(crate::innertabs::of("releases"), on, &flagged, self.p, w);
         if on == "flags" {
             let lines = releases::flags_page(strip, self.p, w);
             f.render_widget(Paragraph::new(lines), area);

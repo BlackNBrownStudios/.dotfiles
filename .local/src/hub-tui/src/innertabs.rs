@@ -8,6 +8,11 @@ use ratatui::text::{Line, Span};
 use crate::fit::clip_line;
 use crate::fmt::Palette;
 
+/// A tab's layout entry by id: its sections and inner tabs. The id is one of `hub_core::layout`'s.
+pub fn of(id: &str) -> &'static Tab {
+    layout::resolve(id).unwrap_or_else(|| panic!("{id} is a layout tab"))
+}
+
 /// The inner tab a word names strictly: an inner id, or a section id for the one holding it.
 pub fn named(tab: &Tab, word: &str) -> Option<&'static str> {
     let w = word.trim().to_ascii_lowercase();

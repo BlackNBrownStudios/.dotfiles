@@ -23,7 +23,7 @@ use ratatui::text::{Line, Span};
 
 use crate::datatable::{DataTable, Took};
 use crate::fit::{cell, clip_line, wrap, Cell, Table};
-use crate::fmt::{dash, Palette};
+use crate::fmt::{dash, rows_beyond, Palette};
 use crate::tasktab::TaskView;
 
 mod sprint;
@@ -1143,12 +1143,7 @@ fn deliverables(
                 }
                 out.append(&mut t);
                 let (before, after) = (top, shown.len() - top - seen.len());
-                if before + after > 0 {
-                    out.push(Line::styled(
-                        format!("  {before} above, {after} below"),
-                        p.dim(),
-                    ));
-                }
+                out.extend(rows_beyond(before, after, p));
             }
             out.push(clip_line(
                 Line::styled(format!("{}; {}", d.coverage_says, d.legend), p.dim()),

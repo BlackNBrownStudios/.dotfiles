@@ -942,7 +942,7 @@ impl App {
             (Tab::Stack, Some(q)) => {
                 let q = q.trim();
                 let (name, rest) = q.split_once(char::is_whitespace).unwrap_or((q, ""));
-                if let Some(id) = crate::innertabs::named(crate::stacktab::tab(), name) {
+                if let Some(id) = crate::innertabs::named(crate::innertabs::of("stack"), name) {
                     match rest.trim() {
                         "" => self.stv.inner = id,
                         words => self.stv.open_query(id, words),
@@ -958,17 +958,20 @@ impl App {
             },
             // An inner tab's or a section's name shows that inner tab, `flow` with the project
             // and window after it (`flow trader 24h`); any other word is the query.
-            (Tab::Releases, Some(q)) => match crate::innertabs::named(releases::tab(), &q) {
-                Some(id) => self.rv.show(id),
-                None => match q.trim().split_once(' ') {
-                    Some((w, rest))
-                        if crate::innertabs::named(releases::tab(), w) == Some("flow") =>
-                    {
-                        self.rv.flow_ask(rest)
-                    }
-                    _ => self.rv.open_view(q),
-                },
-            },
+            (Tab::Releases, Some(q)) => {
+                match crate::innertabs::named(crate::innertabs::of("releases"), &q) {
+                    Some(id) => self.rv.show(id),
+                    None => match q.trim().split_once(' ') {
+                        Some((w, rest))
+                            if crate::innertabs::named(crate::innertabs::of("releases"), w)
+                                == Some("flow") =>
+                        {
+                            self.rv.flow_ask(rest)
+                        }
+                        _ => self.rv.open_view(q),
+                    },
+                }
+            }
             (_, q) => self.open_project(q),
         }
     }
@@ -1041,7 +1044,7 @@ impl App {
             }
         }
         if self.tab == Tab::Alerts {
-            if let Some(id) = crate::innertabs::named(alertstab::tab(), sec) {
+            if let Some(id) = crate::innertabs::named(crate::innertabs::of("alerts"), sec) {
                 self.av.inner = id;
             }
         }
