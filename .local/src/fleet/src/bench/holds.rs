@@ -4,7 +4,8 @@
 //! probe's reach. A value jq could not have read the same way fails the call, as it failed the jq.
 
 use super::kpi::{put, split};
-use super::reds::{each, ep, key, s, tagged};
+use super::reds::{each, ep, key, tagged};
+use super::vals::s;
 use super::R;
 use crate::json::{head, Value};
 

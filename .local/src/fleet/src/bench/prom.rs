@@ -4,6 +4,7 @@
 //! prom-textfile.sh `gauge` jq printed: HELP, TYPE, then one line per series, a null value
 //! dropping its series and a boolean written 1 or 0.
 
+use super::vals::items;
 use crate::clock;
 use crate::json::{self, Value};
 
@@ -40,11 +41,7 @@ fn gauge(out: &mut String, name: &str, help: &str, series: Vec<Series>) {
 
 /// `.[]` on a value: an array's items or an object's values; anything else fails, as jq does.
 fn each<'a>(v: &'a Value, what: &str) -> Result<Vec<&'a Value>, String> {
-    match v {
-        Value::Arr(a) => Ok(a.iter().collect()),
-        Value::Obj(o) => Ok(o.iter().map(|(_, v)| v).collect()),
-        v => Err(format!("cannot iterate over {what} {}", v.to_json())),
-    }
+    items(v).ok_or_else(|| format!("cannot iterate over {what} {}", v.to_json()))
 }
 
 /// `.[$k]` on a value: null of null, a field of an object; anything else fails, as jq does.

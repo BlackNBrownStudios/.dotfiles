@@ -28,6 +28,7 @@ pub mod sample;
 pub mod scorecard;
 pub mod startup;
 pub mod triage;
+pub mod vals;
 pub mod wants;
 
 /// A reader's result: its value, or why jq would have failed.
