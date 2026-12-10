@@ -392,25 +392,28 @@ startup_mark git
 # per project: a marker beside lessons-shown (tmpfs, so a reboot re-arms it), written only when the
 # block reaches the context. No record, an unreadable one or no row: no block.
 YESTERDAY_BUDGET=900
-SEC_YESTERDAY="" YESTERDAY_MARK=""
-if [ "$HOOK_SOURCE" = startup ] && [ -z "${AGENT_QUEUE_ITEM:-}" ] && [ -n "${XDG_RUNTIME_DIR:-}" ] &&
-   command -v jq >/dev/null 2>&1; then
-  TODAY=$(date +%F)
+SEC_YESTERDAY=""
+if [ "$HOOK_SOURCE" = startup ] && [ -z "${AGENT_QUEUE_ITEM:-}" ] && [ -n "${XDG_RUNTIME_DIR:-}" ]; then
+  printf -v TODAY '%(%F)T' -1
   YESTERDAY_MARK="$XDG_RUNTIME_DIR/yesterday-shown/${PROJECT_NAME//[^A-Za-z0-9_.-]/_}.$TODAY"
-  DAYLOG=""
+  DAYLOG="" DAYLOG_DAY=""
   if [ ! -e "$YESTERDAY_MARK" ]; then
-    for f in "$(store daylog)"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].json; do
-      if [ -f "$f" ] && [[ "$(basename "$f" .json)" < "$TODAY" ]]; then DAYLOG="$f"; fi
+    # The glob sorts by date, so walk it newest first and stop at the first day before today.
+    daylogs=("$(store daylog)"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].json)
+    for ((i = ${#daylogs[@]} - 1; i >= 0; i--)); do
+      d=${daylogs[i]##*/} d=${d%.json}
+      if [[ "$d" < "$TODAY" ]] && [ -f "${daylogs[i]}" ]; then DAYLOG=${daylogs[i]} DAYLOG_DAY=$d; break; fi
     done
   fi
   # bounded: a fixed byte cap
   [ -z "$DAYLOG" ] || SEC_YESTERDAY=$(jq -r --arg p "$PROJECT_NAME" \
-    --arg day "$(basename "$DAYLOG" .json)" --argjson cap "$YESTERDAY_BUDGET" '
-    [.next[]? | objects | select(.project == $p)
-     | select((.total | type) == "number" and ((.done // 0) | type) == "number" and (.done // 0) < .total)
-     | "  \(.who): \(.phase // "" | tostring | gsub("\\s+"; " ")) (\(.done // 0)/\(.total))" | .[:162]][:5] as $rows
+    --arg day "$DAYLOG_DAY" --argjson cap "$YESTERDAY_BUDGET" '
+    def mine: objects | select(.project == $p);
+    [.next[]? | mine | (.done // 0) as $d
+     | select((.total | type) == "number" and ($d | type) == "number" and $d < .total)
+     | "  \(.who): \(.phase // "" | tostring | gsub("\\s+"; " ")) (\($d)/\(.total))" | .[:162]][:5] as $rows
     | select($rows | length > 0)
-    | ([.open[]? | objects | select(.project == $p)] | length) as $n
+    | ([.open[]? | mine] | length) as $n
     | ["Yesterday (day-log \($day)), unfinished on \($p):"] + $rows
       + (if $n > 0 then ["\($n) PRs open: gh pr list"] else [] end)
     | reduce .[] as $l (""; if (. + $l + "\n" | utf8bytelength) <= $cap then . + $l + "\n" else . end)
