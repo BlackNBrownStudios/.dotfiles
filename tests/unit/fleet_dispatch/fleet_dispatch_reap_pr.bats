@@ -204,7 +204,7 @@ OUT
   f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)
   assert_equal "$(qfield "$f" status)" failed
   assert_equal "$(qfield "$f" end_reason)" stopped
-  assert_equal "$(qfield "$f" note)" 'PR o/game#12 closed unmerged; session lab:game-agent-1 ended (end_reason: stopped)'
+  assert_equal "$(qfield "$f" note)" 'PR o/game#12 closed unmerged; session game-agent-1 ended (end_reason: stopped)'
 }
 
 @test "reap: a Forgejo PR open parks its item in review, then its red check gets a fix-ci owner; closed fails it" {
