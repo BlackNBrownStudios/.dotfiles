@@ -1428,11 +1428,13 @@ mod join;
 #[cfg(test)]
 mod one_type;
 pub use join::{
-    all, finished, preset, stage_counts, stage_of, with_queue, Sources, LABELS, PRESET_STAGES,
-    SNAPSHOT_COUNTED,
+    all, finished, preset, stage_counts, stage_of, with_queue, Sources, ACTIVE, LABELS,
+    PRESET_STAGES, SNAPSHOT_COUNTED,
 };
 mod sprints;
 pub use sprints::*;
+#[cfg(test)]
+mod active_tests;
 #[cfg(test)]
 mod lane_tests;
 #[cfg(test)]

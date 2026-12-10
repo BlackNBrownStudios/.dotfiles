@@ -64,10 +64,14 @@ const qst = tblTab({
 // a link to one (`#flow/state?s=running`, `#flow/candidates`, `#flow/inbox`) scrolls there, never
 // names an item.
 const Q_SECS = ["flow", "state", "inbox", "candidates", "gates", "controls"];
-// The states the one table lists, by their chip, each with the flow.json state id its read is
-// under (`/api/tasks/<stage>`), and back. Waiting is running's part (`only=waiting`); the keys are
-// one per stage, since query.js keys a read by its path.
-const Q_STAGE = { ready: "queued", running: "running", "on a PR": "review", done: "done" };
+// The states the one table lists, by their chip, each with the stage its read is under
+// (`/api/tasks/<stage>`), and back. Waiting is running's part (`only=waiting`); the keys are one per
+// stage, since query.js keys a read by its path. Active is every in-progress stage together
+// (hub-core `tasks::ACTIVE`), no flow.json state, so no rail node: its chip sits under the rail.
+const Q_STAGE = { ready: "queued", running: "running", "on a PR": "review", done: "done", active: "active" };
+const Q_ACTIVE = "active";
+// The active chip as a rail entry, so a pick, the URL and the panel treat it as a state's.
+const qActive = () => ({ key: Q_ACTIVE, label: "active", table: { tab: "flow", section: "state", state: Q_ACTIVE } });
 const Q_PICKS = Object.keys(Q_STAGE);
 const Q_CHIP = Object.fromEntries(Object.entries(Q_STAGE).map(([c, s]) => [s, c]));
 // An old `s=stuck` is running with its filter on.
@@ -175,10 +179,14 @@ function qPicked() {
   const r = qfl.data?.line;
   if (qfl.node !== null || !r) return qfl.node ?? "";
   const chip = qUrlState() || (qst.sel && qst.state);
+  if (chip === Q_ACTIVE) return Q_ACTIVE;
   const byChip = chip && r.nodes.find((n) => qChipOf(n) === chip);
   return byChip ? byChip.key : r.open || "";
 }
-const qPick = () => { const r = qfl.data?.line; return r ? railEntry(r, qPicked()) : null; };
+const qPick = () => {
+  const r = qfl.data?.line, key = qPicked();
+  return !r ? null : key === Q_ACTIVE ? [qActive(), false] : railEntry(r, key);
+};
 
 // The rail's own pick (its `open`) names a state of the table that the read did not serve: the URL
 // takes that chip and the table is read under it, once.
@@ -310,7 +318,10 @@ const Q_COLS = {
   waiting: { title: ["title"], project: ["project"], hold: ["waiting on"], in: ["waited", "n"] },
   "on a PR": { title: ["title"], project: ["project"], hold: ["waiting on"], in: ["age", "n"], pr: ["pr"], ci: ["ci"] },
   done: { title: ["title"], project: ["project"], status: ["closed"], pr: ["pr"], run: ["run", "n"] },
+  active: { title: ["title"], project: ["project"], stage: ["stage"], run: ["run", "n"], hold: ["waiting on"], in: ["in state", "n"], pr: ["pr"], ci: ["ci"] },
 };
+// The stage cell's words: the rail node's label (flow.json's), a stage with no node by its id.
+const qStageWord = (s) => qfl.data?.line?.nodes.find((n) => n.key === s)?.label || s;
 // The columns the picked state draws; running's waiting part draws its own.
 const qColSet = () => Q_COLS[qst.only === "waiting" ? "waiting" : qst.state] || Q_COLS.ready;
 const qCols = (t) => t.columns.filter((c) => qColSet()[c.key]);
@@ -354,6 +365,7 @@ function qCell(key, i, links) {
     case "project": return `<td>${tblLink(links.project, i.project)}</td>`;
     case "priority": return `<td${i.priority === "urgent" ? ` class="warn"` : ""}>${i.priority ? esc(i.priority) : "-"}</td>`;
     case "hold": return qHoldCell(i);
+    case "stage": return `<td>${esc(qStageWord(i._row.stage) || "-")}</td>`;
     case "status": return i.state === "done" ? `<td${i.status === "failed" ? ` class="bad"` : ""}>${esc(i.status || "ok")}</td>` : `<td>${esc(i.state_word || i.state)}</td>`;
     case "in": return `<td class="n">${qMin(t.in_state)}</td>`;
     case "run": return `<td class="n">${qMin(t.run)}</td>`;
@@ -550,7 +562,7 @@ function renderQueue() {
 function qFlow() {
   const r = qfl.data?.line;
   const rail = r ? railHtml(r, qPicked()) : `<div class="flow muted">${qfl.err ? esc(qfl.err) : "reading"}</div>`;
-  return `<div>${railHeadLine(r)}${rail}</div>` + `<div id="flow-lanes">${lanesFold(qst.open)}</div>` + qPanelHead();
+  return `<div>${railHeadLine(r)}${rail}${qActiveChip()}</div>` + `<div id="flow-lanes">${lanesFold(qst.open)}</div>` + qPanelHead();
 }
 
 function qPanelHead() {
@@ -558,7 +570,20 @@ function qPanelHead() {
   if (!p) return "";
   const [e, isLink] = p, chip = qChipOf(e);
   const acts = e.key === "dispatch" ? actBar("dispatch", ["dispatch-reap", "dispatch-restore"], {}, refreshQueue) : "";
-  return railPanel(e, isLink, qst.open, acts, railSnap(qfl.data?.line)) + (chip && chip !== "ready" ? qOnlyChips() : "");
+  const head = e.key === Q_ACTIVE ? qActiveHead() : railPanel(e, isLink, qst.open, acts, railSnap(qfl.data?.line));
+  return head + (chip && chip !== "ready" ? qOnlyChips() : "");
+}
+
+// The active chip under the rail: picked like a rail node (qRailPick), the same again shuts it.
+function qActiveChip() {
+  const on = qPicked() === Q_ACTIVE;
+  return `<div class="flow seg"><button${on ? ' class="on"' : ""} data-qactive aria-pressed="${on}">active</button></div>`;
+}
+// Its panel head: the label and the table's total, what it lists, no rail facts (it is no state).
+function qActiveHead() {
+  const n = qst.state === Q_ACTIVE ? qst.all ?? "-" : "-";
+  return `<div id="sec-state" class="spanel kb-card"><div class="fhead rhead"><div class="ftitle">${secHead("", "active", n, "", "h3")}</div>` +
+    `<div class="muted fq">Every task in progress: up next, running, waiting and on a PR.</div></div></div>`;
 }
 
 // Running and on a PR filter to their stuck rows, and running to its waiting part:
@@ -759,7 +784,7 @@ tblDrag($("flow"), qPlace);
 // A rail entry picked: one whose view is a state of the table sets that chip in the URL (the
 // stuck filter and page drop) and reads it; any other opens its panel; the open one again shuts.
 function qRailPick(key) {
-  const r = qfl.data?.line, e = r && railEntry(r, key)?.[0];
+  const r = qfl.data?.line, e = r && (key === Q_ACTIVE ? qActive() : railEntry(r, key)?.[0]);
   if (!e) return;
   if (qPicked() === key) { qfl.node = ""; qcd.data = null; qst.render(); return; }
   const chip = qChipOf(e);
@@ -774,6 +799,7 @@ function qRailPick(key) {
 $("flow").addEventListener("click", (e) => {
   const t = e.target;
   if (railClick(t, qfl.data?.line, () => qst.render())) return;
+  if (t.closest("[data-qactive]")) { qRailPick(Q_ACTIVE); return; }
   const point = t.closest("[data-rail]");
   if (point) { qRailPick(point.dataset.rail); return; }
   const only = t.closest("[data-qonly]");

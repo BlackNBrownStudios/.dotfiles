@@ -325,8 +325,8 @@ const running = [
   item("s1", { state: "running", stuck: true, state_word: "stalled", state_why: "STALLED 42m idle: PR #7 CI red", timing: { run: 130 } }),
 ];
 // Each chip's stage (queue.js Q_STAGE), and the chip a served stage shows (Q_CHIP).
-const STAGE = { ready: "queued", running: "running", "on a PR": "review", done: "done" };
-const CHIP = { queued: "ready", running: "running", waiting: "running", review: "on a PR", done: "done" };
+const STAGE = { ready: "queued", running: "running", "on a PR": "review", done: "done", active: "active" };
+const CHIP = { queued: "ready", running: "running", waiting: "running", review: "on a PR", done: "done", active: "active" };
 // What /api/tasks/<stage> sends: the served stage's page of tasks rows, each item's view its
 // `detail`, and its counts.
 const answer = (list, st = "ready", o = {}) => ({ at: 1793942700, stage: STAGE[st], table: tab(list.length, o.table),
@@ -1435,4 +1435,40 @@ test("the ready table's rows drag only in its own order on its first page, and a
   fire("drop", dropEv("q2", 9));
   await settle();
   assert.deepEqual(posted, [`/api/action/item-place ${JSON.stringify({ target: "q1", after: "q2" })}`], "q1 dropped under q2 follows q2");
+});
+
+test("the active chip lists up next, running, waiting and on a PR in the one table, read from /api/tasks/active", async () => {
+  load();
+  let h = draw();
+  assert.match(h, /<div class="flow seg"><button data-qactive aria-pressed="false">active<\/button>/, "the chip sits under the rail, off");
+  const flow = drawStrip(rail());
+  assert.deepEqual([...flow.matchAll(/data-rail="([^"]+)"/g)].map((m) => m[1]), ORDER, "no rail node for it: active is no flow.json state");
+  const rows = [
+    item("q1", { timing: { in_state: 10 } }),
+    item("r1", { state: "running", pr: "o/r#7", pr_label: "r#7", pr_url: "https://github.com/o/r/pull/7", ci: "pass", ci_tone: "ok", timing: { in_state: 42, run: 42 } }),
+    item("w1", { state: "waiting", waits_for: "ask A1", timing: { in_state: 30 } }),
+    item("p1", { state: "review", waits_for: "merge of o/r#9", timing: { in_state: 75 } }),
+  ];
+  const stages = ["queued", "running", "waiting", "review"];
+  const got = answer(rows, "active");
+  got.rows.forEach((r, n) => { r.stage = stages[n]; });
+  asked = [];
+  reply = got;
+  try {
+    fire("click", { target: { id: "", dataset: {}, closest: (q) => (q === "[data-qactive]" ? {} : null) } });
+    await settle(); await settle();
+    assert.equal(run("st.views.flow"), "s=active");
+    assert.ok(asked.includes("/api/tasks/active"), asked.join(" "));
+    h = parts["q-list"].innerHTML;
+    assert.match(h, /<button class="on" data-qactive aria-pressed="true">active</, "the chip is on");
+    assert.match(h, /<div id="sec-state" class="spanel kb-card"><div class="fhead rhead"><div class="ftitle"><h3 class="sec">active <span class="n">4<\/span><\/h3><\/div>/, "its panel heads the table with the total");
+    assert.equal((h.match(/<table/g) || []).length, 1, "the shared table, one");
+    assert.equal((h.match(/id="qt-q"/g) || []).length, 1, "its search");
+    assert.deepEqual(heads(h), ["title", "project", "stage", "in state", "run", "waiting on", "pr", "ci"]);
+    assert.deepEqual([...h.matchAll(/data-slug="(\w+)"[^]*?<\/td><td>[^<]*<\/td><td>([^<]+)<\/td>/g)].map((m) => [m[1], m[2]]),
+      [["q1", "up next"], ["r1", "running"], ["w1", "waiting"], ["p1", "on a PR"]], "each row says its stage in the chips' words");
+    // NEGATIVE CONTROL: another chip draws no stage column.
+    load();
+    assert.ok(!heads(draw()).includes("stage"));
+  } finally { reply = {}; }
 });
