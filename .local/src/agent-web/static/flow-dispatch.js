@@ -28,7 +28,7 @@ function controlsBody(g) {
   if (!t.rows.length) return tblEmpty(t.table, "No project is set up.", "panel muted");
   const rows = t.rows.map((r) => {
     const shares = r.share == null || SETTINGS_SHARES.some(([w]) => w === String(r.share)) ? SETTINGS_SHARES : [...SETTINGS_SHARES, [String(r.share), `${r.share}%`]];
-    return setProjRow(r, [{ html: esc(r.stage || "-"), cls: "muted" }, setSeg(String(r.dispatch), g.dispatch_words, setProj(r, "dispatch"), "dispatch"),
+    return setProjRow(r, [{ html: esc(r.stage || "-"), cls: "muted" }, setSeg(String(r.dispatch), g.dispatch_words || [], setProj(r, "dispatch"), "dispatch"),
       setPick(r.share == null ? "none" : r.share, shares, setProj(r, "share")), setPick(r.prio === "focus" ? "keep" : "normal", controlsFocus(r, g.focus_hours || []), setProj(r, "prio"))]);
   });
   return tblPanel(tblHead(t.table, CONTROLS_COLS), rows, "setrows");

@@ -24,6 +24,10 @@ use crate::table::Val;
 use crate::tasks::Feed;
 use crate::vocab::Level;
 
+mod switches;
+use switches::switch_value_ok;
+pub use switches::{dispatch_words, SWITCHES};
+
 /// The open version's rows and closes, as notes-cli counts them (`Progress` there).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -322,8 +326,7 @@ pub fn set_prio(
 /// project's switches (`SWITCHES`), each a tag on its page. A paused intake takes no new agent row
 /// but the person's own words; `inbox off` leaves its inbox lines waiting; `dispatch off` starts
 /// none of its rows, `dispatch core` only its core rows, `dispatch backfill` only once no other
-/// board has a row that qualifies; a
-/// `share` caps its part of the starts.
+/// board has a row that qualifies; a `share` caps its part of the starts.
 pub fn set_switch(
     runner: &dyn Runner,
     profile: &str,
@@ -1476,10 +1479,6 @@ pub fn to_json(p: &Projects) -> Value {
     }
     v
 }
-
-mod switches;
-use switches::switch_value_ok;
-pub use switches::{dispatch_words, SWITCHES};
 
 #[cfg(test)]
 mod tests;

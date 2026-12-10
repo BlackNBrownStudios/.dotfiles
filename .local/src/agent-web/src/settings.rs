@@ -447,6 +447,10 @@ mod tests {
             g.get("rows").is_none(),
             "the one list is gone, each panel draws its own table"
         );
+        assert_eq!(
+            g["dispatch_words"],
+            serde_json::json!(["on", "core", "backfill", "off"])
+        );
         assert_eq!(names(&g["intake"], "name"), ["home-config"]);
         assert_eq!(names(&g["dispatch"], "name"), ["dotfiles"]);
         assert_eq!(g["intake"]["table"]["total"], 2);
