@@ -61,7 +61,9 @@
 #      link stow ignores (an enable into /usr/lib) is kept as it is; any other
 #      tracked path stow ignores blocks it. Only a full --apply does it, never --missing. See unfold.
 #   7. A STALE link (dangling, into a repo) is removed; --missing does that too. A checkout
-#      mid-rebase, merge or checkout, detached or off its default branch holds it (HELD).
+#      mid-rebase, merge or checkout, detached or off its default branch holds it (HELD). A
+#      link into a tracked crate link that is not built yet (crate_links: agent-queue) is no
+#      STALE link: it resolves once the crate builds, and pruned, a failed build lost the command.
 #   8. A RUNTIME directory (a link to a checkout directory no repo tracks) moves out of the
 #      checkout whole, under a full --apply only.
 #
@@ -105,10 +107,19 @@ set -uo pipefail
 
 # shellcheck source=../lib/dotfiles-repos.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/dotfiles-repos.sh"
+# shellcheck source=../lib/machine-role.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/machine-role.sh"
+# A work machine carries only work-machine/manifest, which work-deploy links (docs/operations/work-machine.md).
+if is_work_machine; then
+  echo "dotfiles-deploy: this is a work machine; work-deploy deploys it" >&2
+  exit 2
+fi
 # shellcheck source=../lib/stat.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/stat.sh"
 # shellcheck source=../lib/agent-merge-proof.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-merge-proof.sh"
+# shellcheck source=../lib/crate-links.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/crate-links.sh"
 # Anchored to $HOME, deliberately NOT to $XDG_STATE_HOME. This tool's whole subject is one
 # particular $HOME, so its backups have to land in the same one it is rewriting. Honouring
 # XDG_STATE_HOME would let a run pointed at $HOME=X drop the only surviving copy of X's
@@ -224,13 +235,17 @@ declare -A OWNER_OF=()
 declare -A HOLDS_IGNORED=()
 # REPO_NAME maps each repo dir that enumerated to its name (public, private).
 declare -A REPO_NAME=()
+# UNBUILT maps each tracked crate link (lib/crate-links.sh) that dangles until its crate is built, and
+# whose crate is there to build, to its repo dir: no deploy path, and the home link into it is kept,
+# not pruned as STALE (ar-8362).
+declare -A UNBUILT=()
 MANIFEST=()
 CONFLICTS=()
 SKIPPED_REPOS=()
 
 # add_repo <name> <dir>
 add_repo() {
-  local name="$1" dir="$2" mode rest path up n=0
+  local name="$1" dir="$2" mode rest path up crate n=0
   if ! is_repo_root "$dir"; then
     SKIPPED_REPOS+=("$name${SEP}$dir")
     return 0
@@ -250,9 +265,15 @@ add_repo() {
       done
       continue
     fi
-    # A tracked symlink that dangles in its own repo (a submodule not checked out) has nothing
-    # to attach, so it is no deploy path.
-    [ "$mode" = 120000 ] && [ ! -e "$dir/$path" ] && continue
+    # A tracked symlink that dangles in its own repo (a submodule not checked out, a crate not
+    # built yet) has nothing to attach, so it is no deploy path.
+    if [ "$mode" = 120000 ] && [ ! -e "$dir/$path" ]; then
+      if is_crate_link "$dir" "$path"; then
+        crate="$(readlink -- "$dir/$path")"; crate="${crate#../src/}"
+        [ -f "$dir/.local/src/${crate%%/*}/Cargo.toml" ] && UNBUILT["$path"]="$dir"
+      fi
+      continue
+    fi
     if [ -n "${OWNER_OF[$path]:-}" ]; then
       CONFLICTS+=("$path${SEP}${OWNER_OF[$path]}${SEP}$name")
       continue
@@ -467,6 +488,16 @@ repo_of_target() {
   return 0
 }
 
+# links_to <link> <path> - true when <link>'s text names <path> (its directory compared physically),
+# whether or not <path> resolves any further.
+links_to() {
+  local text d
+  text="$(readlink -- "$1")" || return 1
+  case "$text" in /*) d="$text" ;; *) d="$(dirname -- "$1")/$text" ;; esac
+  [ "${d##*/}" = "${2##*/}" ] || return 1
+  [ "$(cd -P -- "${d%/*}" 2>/dev/null && pwd -P)" = "$(cd -P -- "${2%/*}" 2>/dev/null && pwd -P)" ]
+}
+
 # tracked_anywhere <rel> - true when any repo tracks a path at or under <rel>.
 tracked_anywhere() {
   local r
@@ -535,8 +566,10 @@ link_findings() {
       done
       continue
     fi
-    # A deploy path that dangles is MISSING, and its repair replaces the link.
+    # A deploy path that dangles is MISSING, and its repair replaces the link. One into a crate
+    # link not built yet resolves when the build lands, so it stays.
     [ -n "${deploys[$rel]:-}" ] && continue
+    [ -n "${UNBUILT[$rel]:-}" ] && links_to "$l" "${UNBUILT[$rel]}/$rel" && continue
     r="$(repo_of_target "$l")"
     [ -n "$r" ] || continue
     [ -n "${why[$r]+set}" ] || why["$r"]="$(unsettled "$r")"

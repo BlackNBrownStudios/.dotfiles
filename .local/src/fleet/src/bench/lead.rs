@@ -26,7 +26,7 @@ fn ep(v: &Value) -> Result<Option<i64>, String> {
     match v {
         Value::Null => Ok(None),
         Value::Str(s) if s.is_empty() => Ok(None),
-        Value::Str(s) => Ok(clock::iso_epoch(s)),
+        Value::Str(s) => Ok(clock::jq_epoch(s)),
         _ => Err(format!("{} is not a time", v.to_json())),
     }
 }

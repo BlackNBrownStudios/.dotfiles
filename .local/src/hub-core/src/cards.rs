@@ -12,8 +12,17 @@ use crate::links::Link;
 use crate::reading::NO_DATA;
 
 mod cap;
+mod ci_unread;
+mod flow_card;
+mod groups;
 mod health;
+mod need_card;
+mod trader_card;
+pub use flow_card::flow;
+pub use groups::{groups, Group, GROUPS};
 pub use health::health;
+pub use need_card::needs;
+pub use trader_card::trader;
 
 /// How many "where to look first" rows a card shows; the rest are on its tab.
 pub const SHOWN_FIRST: usize = 3;
@@ -211,6 +220,8 @@ fn opens(id: &str) -> &str {
         "red" => "ci",
         "done" | "queue" => "flow",
         "health" => "infra",
+        // The paper accounts have no tab of their own: the widget's tap opens the Agents root.
+        "trader" => "agents",
         tab => tab,
     }
 }
@@ -793,7 +804,8 @@ pub fn ci(i: &crate::infra::Infra) -> Card {
     const COUNTED: &str = "CI running is the jobs on a runner now, Queued the jobs waiting and \
          Runners up the runners up of the roster, all from the CI glance; No runner is the \
          queued jobs no online runner can take and Stuck the runs Alerts lists; only a runner \
-         down, a job with no runner or a stuck run turns the card red";
+         down, a job with no runner or a stuck run turns the card red, and a failed GitHub read shows \
+         NOT READ in amber in place of the counts";
     if !i.ok {
         return Card::failed(
             "ci",
@@ -824,8 +836,7 @@ pub fn ci(i: &crate::infra::Infra) -> Card {
     if down.len() + runs.len() + i.ci.red.len() > 0 {
         c.level = Level::Red;
     }
-    c.big = g.busy.to_string();
-    c.unit = "CI running".into();
+    c = ci_unread::headline(c, g);
     let red =
         i.ci.red
             .iter()
@@ -846,7 +857,7 @@ pub fn ci(i: &crate::infra::Infra) -> Card {
             None,
         )
     });
-    let oldest = g.next.first().map(|q| {
+    let oldest = g.next.first().filter(|_| g.unread.is_none()).map(|q| {
         row(
             format!("{} {}", q.repo, q.job).trim().to_string(),
             format!("oldest queued, {} x{}", agent_core::fmt::age(q.wait), q.n),
@@ -864,7 +875,7 @@ pub fn ci(i: &crate::infra::Infra) -> Card {
 
 /// Costs: the fleet's 24h figure, this month's bill and the burn pace.
 pub fn costs(k: &crate::costs::Costs) -> Card {
-    let burn = match k.burn.level {
+    let burn = match &*k.burn.level {
         "bad" => Level::Red,
         "warn" => Level::Warn,
         "ok" => Level::Ok,
@@ -899,8 +910,14 @@ pub fn costs(k: &crate::costs::Costs) -> Card {
         .needs
         .iter()
         .map(|n| row(n.clone(), "budget", Level::Warn, None));
-    let head = (!k.burn.head.is_empty())
-        .then(|| row(k.burn.head.clone(), k.burn.stale.unwrap_or(""), burn, None));
+    let head = (!k.burn.head.is_empty()).then(|| {
+        row(
+            k.burn.head.clone(),
+            k.burn.stale.as_deref().unwrap_or(""),
+            burn,
+            None,
+        )
+    });
     c.error = costs_error(k, fc);
     // A cost that could not be read is no data, and a partial read is never green.
     if fc.why.is_some() {
@@ -1255,38 +1272,12 @@ pub struct Reads<'a> {
     pub releases: Got<'a, crate::releases::Releases>,
     pub schedules: Got<'a, crate::schedules::Schedules>,
     pub projects: Got<'a, crate::projects::Projects>,
-}
-
-/// Needs you: a count of Home's Needs you, which stays the one list of asks: the card links
-/// there and lists no copy. The count and the kind split are Home's own (`Home::waiting`,
-/// `Home::split`), the same numbers the phone, the badge and the briefing show.
-pub fn needs(home: &crate::home::Home) -> Card {
-    let count = home.waiting().count;
-    let mut c = Card::new(
-        "needs",
-        "Needs you",
-        "Home's Needs you: what only the human can do; agent work is routed, not listed",
-    );
-    c.big = count.to_string();
-    c.unit = "waiting on you".into();
-    for (label, n) in home.parts() {
-        c = if label == crate::home::ONLY_YOU || label == crate::home::SESSIONS {
-            // Not a kind, so no list to filter to: a count of the rows already listed.
-            c.part(label, n, Level::Nodata)
-        } else {
-            let to = Link::to(crate::links::Kind::Needs, label);
-            c.part_to(label, n, lvl(n, Level::Warn), Some(to))
-        };
-    }
-    // Nothing waiting is a green zero, never no data: Home answered.
-    c.level = lvl(count, Level::Warn);
-    if !home.errors.is_empty() {
-        c.error = Some(home.errors.join("; "));
-        if c.level == Level::Ok {
-            c.level = Level::Warn;
-        }
-    }
-    c
+    /// The Flow rail (`flow::Rail`), the Flow card's parts; None until it is built.
+    pub rail: Option<&'a crate::flow::Rail>,
+    /// Home's Needs you count (`Home::waiting`), the Flow card's big number; None when Home was not read.
+    pub needs: Option<usize>,
+    /// The trader's accounts since local midnight (`money::trader_today`).
+    pub trader: Got<'a, Vec<crate::money::Source>>,
 }
 
 /// Main red: the repos whose nightly on main is red.
@@ -1315,12 +1306,14 @@ pub fn main_red(home: &crate::home::Home) -> Card {
 
 /// The card order on every surface. Needs you and Main red lead the widgets; Home draws only its
 /// site's cards of it (`home`): Needs you, Board and Projects on the web, Board and Projects in
-/// the TUI, whose Needs you is its list. After Needs you and Health the cards follow the work
-/// chain, board to done (`chain.rs`, the Home head's order).
+/// the TUI, whose Needs you is its list. After Needs you and Health, Flow sums the work chain on
+/// one card and the cards follow it, board to done (`chain.rs`, the Home head's order); Trader
+/// sits beside Costs, money in beside money out.
 pub const ORDER: &[&str] = &[
     "needs",
     "red",
     "health",
+    "flow",
     "board",
     "queue",
     "sessions",
@@ -1328,6 +1321,7 @@ pub const ORDER: &[&str] = &[
     "done",
     "alerts",
     "costs",
+    "trader",
     "releases",
     "schedules",
     "projects",
@@ -1336,11 +1330,12 @@ pub const ORDER: &[&str] = &[
 /// The Overview section each card sits in, a site id from `layout::SITES` (the Overview shows each
 /// site's headline cards as that site's section, linking down to it). One row per `ORDER` card,
 /// so a section is a filter of the one order and never a second list; the hostnames stay in
-/// home-config `config/sites.yaml`.
+/// home-config `config/sites.yaml`. A `WIDGET_ONLY` card has no row.
 pub const SECTION: &[(&str, &str)] = &[
     ("needs", "work"),
     ("red", "ops"),
     ("health", "ops"),
+    ("flow", "agents"),
     ("board", "work"),
     ("queue", "agents"),
     ("sessions", "agents"),
@@ -1352,6 +1347,11 @@ pub const SECTION: &[(&str, &str)] = &[
     ("schedules", "ops"),
     ("projects", "work"),
 ];
+
+/// The `ORDER` cards only the phone widget draws (`?cards=`), on no site page and not on the
+/// Overview: the trader's paper P&L is a trading fact with no site of its own, and ar-7320 P4
+/// took the sales and P&L figure off the Overview.
+pub const WIDGET_ONLY: &[&str] = &["trader"];
 
 /// The Overview section `card` sits in, or none for an id no card has.
 pub fn section(card: &str) -> Option<&'static str> {
@@ -1373,12 +1373,14 @@ pub fn in_section(site: &str) -> impl Iterator<Item = &'static str> + '_ {
 /// card opening its tab on its own host.
 pub const OVERVIEW: [&str; 3] = ["work", "agents", "ops"];
 
-/// One Overview section: its site id from `layout::SITES`, its title, and its cards.
+/// One Overview section: its site id from `layout::SITES`, its title, its cards, and its root
+/// page's category headings over them (`groups`, empty for a root drawn as one run).
 #[derive(Clone, Debug, Serialize)]
 pub struct Section {
     pub site: &'static str,
     pub title: &'static str,
     pub cards: Vec<Card>,
+    pub groups: Vec<Group>,
 }
 
 /// The Overview's sections over `all` (every card, any order): each `OVERVIEW` site's cards
@@ -1386,10 +1388,14 @@ pub struct Section {
 pub fn overview(all: Vec<Card>) -> Vec<Section> {
     OVERVIEW
         .iter()
-        .map(|id| Section {
-            site: id,
-            title: crate::layout::site(id).map_or(id, |s| s.title),
-            cards: site(&all, id),
+        .map(|id| {
+            let cards = site(&all, id);
+            Section {
+                site: id,
+                title: crate::layout::site(id).map_or(id, |s| s.title),
+                groups: groups(&cards, id),
+                cards,
+            }
         })
         .collect()
 }
@@ -1397,8 +1403,9 @@ pub fn overview(all: Vec<Card>) -> Vec<Section> {
 /// The headline cards of the site `id` from `all` (every card, any order): its Overview section's
 /// cards (`SECTION`), red first, then amber and no data, then green (dashboards rule 4), `ORDER`
 /// within a level. A site's root page draws these (Home, the Agents and Ops roots) and the
-/// Overview draws each as that site's section, so the two never disagree. A card `all` lacks is
-/// left out, never drawn empty.
+/// Overview draws each as that site's section, so the two hold the same cards in the same order;
+/// a root may add category headings over them (`groups`). A card `all` lacks is left out, never
+/// drawn empty.
 pub fn site(all: &[Card], id: &str) -> Vec<Card> {
     let rank = |l: &Level| match l {
         Level::Red => 0,
@@ -1466,6 +1473,10 @@ pub fn grid(r: &Reads) -> Vec<Card> {
     };
     vec![
         one(r.infra, "health", "Health", health),
+        match r.rail {
+            None => Card::reading("flow", "Flow"),
+            Some(rail) => flow(rail, r.needs),
+        },
         one(r.board, "board", "Board", board),
         one(r.queue, "queue", "Queue", |q| queue(q, r.pipeline, r.now)),
         one(r.sessions, "sessions", "Sessions", |s| {
@@ -1476,6 +1487,7 @@ pub fn grid(r: &Reads) -> Vec<Card> {
         done_today,
         one(r.alerts, "alerts", "Alerts", alerts),
         one(r.costs, "costs", "Costs", costs),
+        one(r.trader, "trader", "Trader", |t| trader(t)),
         one(r.releases, "releases", "Releases", releases),
         one(r.schedules, "schedules", "Schedules", schedules),
         one(r.projects, "projects", "Projects", projects),

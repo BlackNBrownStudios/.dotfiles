@@ -154,7 +154,7 @@ pub fn oldest(feeds: &[Value], t: i64) -> Result<Vec<Value>, String> {
         open.sort_by(|a, b| cmp(&key(a), &key(b)));
         let Some(row) = open.first() else { continue };
         let since = row.at("since").text();
-        let day = clock::iso_epoch(&format!("{since}T00:00:00Z"))
+        let day = clock::jq_epoch(&format!("{since}T00:00:00Z"))
             .ok_or_else(|| format!("{since} is not a date"))?;
         out.push(Value::Obj(vec![
             ("project".into(), row.at("project").clone()),
@@ -268,7 +268,7 @@ mod tests {
             ]
             .join(",")
         );
-        let t = clock::iso_epoch("2026-12-08T12:00:00Z").unwrap();
+        let t = clock::jq_epoch("2026-12-08T12:00:00Z").unwrap();
         let out = oldest(&feed(&rows), t).unwrap();
         assert_eq!(
             out[0].to_json(),

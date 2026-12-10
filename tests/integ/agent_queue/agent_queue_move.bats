@@ -385,6 +385,58 @@ notes ptask game --agent run gm-7"
   assert_failure; assert_output --partial "no finished item"
 }
 
+# ar-8222: reap returns the item of a session that ended on an ask to its row behind that ask (ask_home), and
+# the ask's resume lands under it with agent-land --item, which reopens it; a plain cancel stays refused.
+@test "reopen puts back an item returned behind an answered ask, its cancel stamps off; a closed row, a gate still waiting, no ask or another live item on the row is refused" {
+  cat > "$SANDBOX/bin/notes" <<'STUB'
+#!/usr/bin/env bash
+echo "notes $*" >> "$NOTES_FIXTURE/calls.log"
+case " $* " in *" board --json "*) cat "$NOTES_FIXTURE/board.json" ;; esac
+STUB
+  chmod +x "$SANDBOX/bin/notes"
+  row() { printf '{"rows":[{"project":"game","id":"gm-8","state":"open","tags_cased":[%s]}]}' "$1" > "$NOTES_FIXTURE/board.json"; }
+  export AGENT_ASK_ROOT="$SANDBOX/asks"; mkdir -p "$AGENT_ASK_ROOT/game"
+  printf 'id: OtPvmy\nstatus: pending\n' > "$AGENT_ASK_ROOT/game/OtPvmy.md"
+  row '"ask/OtPvmy"'
+  "$AQ" add --project game --running --slug park "approve the look" >/dev/null
+  "$AQ" set park "session=lab:game-agent-2" "row=game:gm-8" >/dev/null
+  "$AQ" claim park --sid c7cdc5f5 >/dev/null
+  CLAUDE_CODE_SESSION_ID=reap-1 "$AQ" return park --why "session lab:game-agent-2 ended on ask OtPvmy: its board row waits on that ask" >/dev/null
+  [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-park.md)" end_reason)" = returned ] || fail "the return did not close it returned"
+  # The ask is still pending: the row waits on the human, not on a reopen.
+  run "$AQ" reopen park
+  assert_failure; assert_output --partial "behind gates that still wait: agent-queue gate ask/OtPvmy"
+  printf 'id: OtPvmy\nstatus: answered\nanswer: yes\nanswered_by: human\n' > "$AGENT_ASK_ROOT/game/OtPvmy.md"
+  # NEGATIVE CONTROL: a return behind no ask (settle-after's after/, a hand return) is left to its row's gates.
+  row '"after/gm-1"'
+  run "$AQ" reopen park
+  assert_failure; assert_output --partial "behind no ask (gates: after/gm-1)"
+  # The row was closed meanwhile: nothing to reopen, and the item stays done.
+  echo '{"rows":[]}' > "$NOTES_FIXTURE/board.json"
+  run "$AQ" reopen park
+  assert_failure; assert_output --partial "which is no longer open (closed or dropped)"
+  [ -n "$(ls "$AGENT_QUEUE_DIR"/done/*/*-park.md)" ] || fail "a refused reopen moved the item"
+  # Another live item works the row now (a promote after the answer): land under that one.
+  row '"ask/OtPvmy"'
+  "$AQ" add --project game --running --slug promoted "approve the look again" >/dev/null
+  "$AQ" set promoted row=game:gm-8 >/dev/null
+  run "$AQ" reopen park
+  assert_failure; assert_output --partial "promoted works that row now: land under it (agent-land <N> --item promoted)"
+  # The caller's own item on the row (an ask-resume run's item shares it) is no other worker.
+  : > "$NOTES_FIXTURE/calls.log"
+  AGENT_QUEUE_ITEM=promoted run "$AQ" reopen park --why "agent-land #3361 lands it"
+  assert_success; assert_output --partial "park: done -> running (reopened, was returned)"
+  f="$(item running park)"
+  for k in status finished end_reason cancelled_by cancel_why; do
+    [ -z "$(field "$f" "$k")" ] || fail "$k: survived the reopen"
+  done
+  [ "$(field "$f" sessions)" = c7cdc5f5 ] || fail "sessions: was lost"
+  [[ "$(field "$f" note)" == "reopened from done (returned"*"): agent-land #3361 lands it" ]] || fail "note: $(field "$f" note)"
+  run grep ' ptask ' "$NOTES_FIXTURE/calls.log"
+  assert_output "notes ptask game --agent start gm-8
+notes ptask game --agent run gm-8"
+}
+
 # ar-1031: agent-land closed shape-city-steam-console and its row on dotfiles-private#652, a side PR.
 @test "reopen --unland takes a false ok close's PR off the item and reopens its row; a PR it does not record is refused" {
   printf '#!/usr/bin/env bash\necho "notes $*" >> "$NOTES_FIXTURE/calls.log"\n' > "$SANDBOX/bin/notes"
@@ -792,6 +844,33 @@ notes --profile bnb ptask game --agent run gm-9"
   rm -f "$wake"
   "$AQ" cancel w3 --why "not wanted"
   grep -q 'w3' "$wake" || fail "a cancel wrote no wake"
+}
+
+# ar-8320: a worker's own wake reaches no kick (the kick runs on the lease holder), so its close waited for the
+# holder's minute record import, 31 to 111 s for 22 of 441 closes on 2026-12-06.
+@test "a close on a worker wakes the lease holder's kick through a transient unit, marked after its record line; an add and a close on the holder do not (ar-8320)" {
+  export FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
+  local runs="$NOTES_FIXTURE/systemd-run.log"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\n' "$runs" > "$SANDBOX/bin/systemd-run"
+  : > "$runs"   # present and empty: a close that sends no wake fails on the output, the bug, not on a missing file
+  # The record line's instant: the notes stub keeps no ingest line, so this wrapper notes when it was written.
+  mv "$SANDBOX/bin/notes" "$SANDBOX/bin/notes-real"
+  printf '#!/usr/bin/env bash\n[ "${1:-} ${2:-} ${6:-}" != "ingest record item-moved" ] || date +%%s%%N >> "%s"\nexec "%s" "$@"\n' \
+    "$NOTES_FIXTURE/recorded" "$SANDBOX/bin/notes-real" > "$SANDBOX/bin/notes"
+  chmod +x "$SANDBOX/bin/systemd-run" "$SANDBOX/bin/notes"
+  # Negative control: on the holder (the sandbox's fleet-lease stub) a close's own wake is the kick's.
+  "$AQ" add --project game --slug h1 "h1"
+  "$AQ" move h1 done --status ok
+  [ ! -s "$runs" ] || fail "a close on the holder went over ssh: $(cat "$runs")"
+  export FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=hub FLEET_HOST=wk
+  "$AQ" add --project game --slug w1 "w1"
+  [ ! -s "$runs" ] || fail "an add went to the holder before its store has it: $(cat "$runs")"
+  "$AQ" move w1 done --status ok
+  run cat "$runs"
+  assert_output --regexp '^--user --quiet --collect --no-block -p RuntimeMaxSec=60 .*/fleet-host-run hub bash -c .*dispatch_wake_worker.* dispatch-wake wk [0-9]+ wk: item-moved w1$'
+  local at
+  at=$(awk '{ print $(NF - 3) }' "$runs")
+  [ "$at" -ge "$(tail -n 1 "$NOTES_FIXTURE/recorded")" ] || fail "the mark $at is before the close's record line"
 }
 
 # watch_fixture <slug> <tags> <title>: a running item, and a watch-companion-loop stub that logs each call,

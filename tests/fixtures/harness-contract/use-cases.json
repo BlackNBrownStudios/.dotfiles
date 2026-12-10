@@ -108,13 +108,13 @@
    "modes": {
     "headless": [
      {
-      "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap_settle.bats",
+      "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap_settle_part4.bats",
       "test": "reap closes a queue item whose session ended: ok with a PR, failed without; a closed one is left alone"
      }
     ],
     "interactive": [
      {
-      "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap_settle.bats",
+      "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap_settle_part4.bats",
       "test": "reap closes a queue item whose session ended: ok with a PR, failed without; a closed one is left alone"
      }
     ],
@@ -132,14 +132,14 @@
    "modes": {
     "headless": [
      {
-      "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap_restore.bats",
+      "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap_restore_part2.bats",
       "test": "reap: a Codex run that hit its usage limit with its PR open goes back to the queue, not to review, and keeps the PR",
       "launchers": [
        "codex"
       ]
      },
      {
-      "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap_restore.bats",
+      "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap_restore_part2.bats",
       "test": "reap: an opencode run's last assistant row is classified: a quota end is provider, unrated and requeued behind its source's hold, DISPATCH_FIX_TRIES times; a key refusal is refused",
       "launchers": [
        "opencode"
@@ -164,14 +164,14 @@
    "modes": {
     "headless": [
      {
-      "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap_restore.bats",
+      "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap_restore_part2.bats",
       "test": "reap: a Codex run that ended its turn clean and never closed is stopped, still failed, and still reported to model-lane (negative control)",
       "launchers": [
        "codex"
       ]
      },
      {
-      "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap_restore.bats",
+      "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap_restore_part3.bats",
       "test": "reap: an opencode run that finished its turn and never closed is stopped, failed and still reported to model-lane (negative control)",
       "launchers": [
        "opencode"
@@ -202,7 +202,7 @@
    "modes": {
     "headless": [
      {
-      "file": "tests/unit/fleet_dispatch/fleet_dispatch_run_part2.bats",
+      "file": "tests/unit/fleet_dispatch/fleet_dispatch_run_part3.bats",
       "test": "a plan item goes to a headless harness only when it resumes; the same item in oneshot mode always may"
      }
     ],

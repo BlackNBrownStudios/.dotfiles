@@ -49,13 +49,18 @@ bench_read() {
 }
 
 # Concurrent sections, inside with_reads: par_open (after `local PAR PAR_PIDS`) makes the caller's
-# dir, par_go <name> <cmd...> starts one section with its stdout in $PAR/<name>, par_wait waits for
-# them all. The caller prints the files in its own order, so the output is the serial one.
+# dir, par_go <name> <cmd...> starts one section with its stdout in $PAR/<name> and its exit status
+# in $PAR/<name>.rc, par_wait waits for them all, par_failed names the ones that failed. The caller
+# prints the files in its own order, so the output is the serial one.
 par_open() { PAR=$(mktemp -d "$BENCH_READ_CACHE/par.XXXXXX") && PAR_PIDS=(); }
 
-par_go() { local n=$1; shift; "$@" >"$PAR/$n" & PAR_PIDS+=("$!"); }
+par_go() { local n=$1; shift; { "$@" >"$PAR/$n"; echo "$?" >"$PAR/$n.rc"; } & PAR_PIDS+=("$!"); }
 
 par_wait() { wait "${PAR_PIDS[@]}"; }
+
+# par_failed <name>... -> --no-<name>, one a line, for each named section that did not exit 0, after
+# par_wait: the switch a store op reads as "that input is unknown", never as empty.
+par_failed() { local n; for n; do [ "$(cat "$PAR/$n.rc" 2>/dev/null)" = 0 ] || echo "--no-$n"; done; }
 
 # bench_store <op> ... -> the fleet-bench binary's native reader (.local/src/fleet/src/bench/cli.rs lists the ops).
 bench_store() { "$SPLIT_BIN/fleet-bench" store "$@"; }
@@ -207,6 +212,7 @@ merge_rows() {
     ref=$(merge_proof_ref "$path") || ref=origin/main
     if ! timeout 30 git -C "$path" fetch -q "${ref%%/*}" "${ref#*/}" 2>/dev/null; then printf '!%s\n' "$p"; continue; fi
     git -C "$path" log "$ref" --first-parent --since="$since" --until="$until" --format=%ct | sed "s/^/$p\t/"
+  # bounded: a number, flag or timestamp; one entry per canonical project
   done < <(jq -rn --argjson since "$since" --slurpfile m "$BENCH_PROJECT_MAP" \
       --argjson idx "$(PROJECT_MAP_FILE="$BENCH_PROJECT_MAP" project_index_json)" '
     ($m[0].paths | to_entries | map({key: .value, value: .key}) | from_entries) as $path
@@ -271,10 +277,10 @@ main() {
     review) shift; cmd_review "$@" ;;
     sections) shift; cmd_sections "$@" ;;
     asks) shift; cmd_asks "$@" ;;
-    ledger) shift; cmd_ledger "$@" ;;
-    rules) shift; cmd_rules "$@" ;;
+    ledger) shift; kept ledger "$@" ;;
+    rules) shift; kept rules "$@" ;;
     gates) shift; cmd_gates "$@" ;;
-    kpi) shift; cmd_kpi "$@" ;;
+    kpi) shift; kept kpi "$@" ;;
     chain) shift; cmd_chain "$@" ;;
     prio-defaults) shift; cmd_prio_defaults "$@" ;;
     inflow) shift; cmd_inflow "$@" ;;

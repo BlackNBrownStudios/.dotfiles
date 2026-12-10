@@ -21,10 +21,11 @@ cmd_throughput() {
   # The exporter's own quantiles over the jobs finished in 24h; a recorded fixture has none.
   [ -n "${BENCH_PROM_TSV:-}" ] || queue=$(prom_q github_job_queue_seconds "$to" | jq -r '.data.result[] | [.metric.pool, .metric.quantile, .value[1]] | @tsv')
   # Merges and the snapshot grow with the window and the fleet, so they go by file, never --arg (128 KB each).
-  jq -rn --argjson a "$from" --argjson b "$to" --slurpfile sf <(printf '%s\n' "$snap") --rawfile m <(printf '%s\n' "$merges") \
+  # bounded: a number, flag or timestamp
+  jq -rn --slurpfile a <(printf '%s\n' "$from") --slurpfile b <(printf '%s\n' "$to") --slurpfile sf <(printf '%s\n' "$snap") --rawfile m <(printf '%s\n' "$merges") \
       --arg q "$queue" --arg at "$at" --argjson rdead "$([ -f "$BENCH_RUNS_TSV" ] && [ -r "$BENCH_RUNS_TSV" ] && echo false || echo true)" \
       --rawfile r <(runs_between "$from" "$to") "$JQ_LIB"'
-    $sf[0] as $s | (($b - $a) / 3600) as $h | (if $at == "" then "at \($b | hm)" else $at end) as $at
+    $sf[0] as $s | (($b[0] - $a[0]) / 3600) as $h | (if $at == "" then "at \($b[0] | hm)" else $at end) as $at
     | ($q | split("\n") | map(select(. != "") | split("\t")) | reduce .[] as $x ({}; .[$x[0]][$x[1]] = ($x[2] | tonumber))) as $wait
     # A pool line for every pool the cc:pool_* rules name: one with slots, one with jobs waiting or running
     # now, or one that ran jobs in 24h. The hosted pool has no slot row, so reading slots alone left its live
@@ -36,14 +37,14 @@ cmd_throughput() {
         (.["cc:pool_done_24h"] // {} | to_entries[] | select(.value > 0) | .key)] | unique) as $pools
     | ($r | run_rows) as $runs
     | ($runs | map(select(.res != "pass"))) as $bad
-    | "window: \($a | hm) -> \($b | hm) (\($h | round1)h)",
+    | "window: \($a[0] | hm) -> \($b[0] | hm) (\($h | round1)h)",
       # a host with no run ledger (no playground runs there) is unread, never zero failed runs
       (if $rdead then "local runs unread: the run ledger is missing on this host"
        elif ($runs | length) == 0 then "local runs: none recorded"
        else "local runs: \($runs | length / $h | round1)/h, \($bad | length * 100 / ($runs | length) | round)% not passed, editor \(($runs | map(.s) | add) / 3600 | round1)h, of which on runs not passed \((($bad | map(.s) | add) // 0) / 3600 | round1)h" end),
       ($m | split("\n") | map(select(. != "") | split("\t"))
        | (map(select(.[0] | startswith("!")) | .[0][1:]) | unique) as $unread
-       | (map(select((.[0] | startswith("!") | not) and (.[1] | tonumber) > $a and (.[1] | tonumber) <= $b)) | group_by(.[0])
+       | (map(select((.[0] | startswith("!") | not) and (.[1] | tonumber) > $a[0] and (.[1] | tonumber) <= $b[0])) | group_by(.[0])
           | if length > 0 then "merges/h: " + (map("\(.[0][0]) \(length / $h | round1)") | join(", "))
             elif ($unread | length) > 0 then "merges: none in the repos read"
             else "merges: none" end),
@@ -69,7 +70,7 @@ cmd_throughput() {
 
 # queue_slots -> how many sessions fleet-dispatch keeps live: BENCH_QUEUE_SLOTS, else the pace target its
 # last pass published (stats room_max_live, the `target` of `headroom --json`: what the Claude accounts
-# carry, at most DISPATCH_TARGET_PRESENT or _AWAY). Unreadable or stale (stats drops it after 45 min)
+# carry: the live count plus their spare). Unreadable or stale (stats drops it after 45 min)
 # fails. One source, read, never restated.
 queue_slots() {
   local n="${BENCH_QUEUE_SLOTS:-}"
@@ -118,12 +119,13 @@ forecast_json() {
     | while IFS=$'\t' read -r slug pf; do
         printf '{"%s":%s}\n' "$slug" "$(plan_session_phases "$pf" | jq 'map(select(.state == "open")) | length')"
       done | jq -cs 'add // {}')
+  # bounded: a number, flag or timestamp; a numeric setting
   jq -cn --argjson t "$t" --argjson win "$BENCH_WINDOW_H" --slurpfile nm <(printf '%s\n' "$names") --rawfile queue <(printf '%s' "$queue") \
-     --rawfile items <(printf '%s' "$items") --slurpfile ipf <(printf '%s\n' "${iphases:-"{}"}") --arg slots "$slots" --slurpfile fl <(printf '%s\n' "$f") \
+     --rawfile items <(printf '%s' "$items") --slurpfile ip <(printf '%s\n' "${iphases:-"{}"}") --arg slots "$slots" --slurpfile fl <(printf '%s\n' "$f") \
      --argjson def "$BENCH_DEFAULT_PHASE_MIN" --argjson minb "$BENCH_BASIS_MIN_N" "${CAL_ARGS[@]}" --slurpfile map "$map" \
      --slurpfile live <(printf '%s\n' "$live") --slurpfile pace <(bench_read progress_pace) \
      --slurpfile s "$sc" "$JQ_LIB"'
-    $nm[0] as $names | $fl[0] as $f | $ipf[0] as $ip
+    $nm[0] as $names | $fl[0] as $f
     | ($s | map(select(.done_epoch >= $t - $win * 3600) | .ratio // empty) | median) as $r24
     | ($live | schedule($t; $r24 // 1; $names)) as $sch
     | ($sch | map(.left) | add // 0) as $open
@@ -161,7 +163,7 @@ forecast_json() {
               | ($prp[$repo] // $flp) as $pp
               | (.hold // "") as $h | ($h | sub("^after "; "") | sub(" closed .*$"; "") | split(" ")) as $pars
               | {slug, project, state, mode,
-                 phases: ((.phases // "" | [splits(" +")] | map(select(. != "")) | length | select(. > 0)) // $ip[.slug] // (if .mode == "plan" then ($ppp // 1) else 1 end)),
+                 phases: ((.phases // "" | [splits(" +")] | map(select(. != "")) | length | select(. > 0)) // $ip[0][.slug] // (if .mode == "plan" then ($ppp // 1) else 1 end)),
                  P: $pp.P, S: $pp.S, basis: $pp.basis,
                  start: ((.started // .queued) | fromdateiso8601? // $t),
                  live: (if .state == "running" then $onsch[(.session // "") | if test(":") then sub(":"; "/") else "lab/" + . end] else null end),
@@ -314,9 +316,10 @@ epic_projects() {
         [ -f "$f" ] && jq -cn --arg f "$f" --arg e "$(brief_epic "$f")" '{file: $f, epic: $e}'
       done | jq -cs .)
     # the roadmap goes in on stdin: a big project's is past the length of one argument
+    # bounded: a number, flag or timestamp
     $BENCH_ROADMAP_CMD "$name" --json 2>/dev/null \
-      | jq -ce --arg n "$name" --arg p "$profile" --arg d "$dir" --argjson i "$ideas" --argjson b "$briefs" \
-          'arrays | {name: $n, profile: $p, dir: $d, rm: ., ideas: $i, briefs: $b}' \
+      | jq -ce --arg n "$name" --arg p "$profile" --arg d "$dir" --argjson i "$ideas" --slurpfile b <(printf '%s\n' "$briefs") \
+          'arrays | {name: $n, profile: $p, dir: $d, rm: ., ideas: $i, briefs: $b[0]}' \
       || say "epics: no roadmap for $name"
   done < <(jq -r '.[] | [.name, .profile // "", .dir // ""] | @tsv' <<<"$stats")
 }
@@ -391,6 +394,7 @@ epics_json() {
   fc=$(<"$PAR/fc")
   [ -r "$BENCH_PROJECT_MAP" ] && map=$BENCH_PROJECT_MAP
   # the big inputs go in as files: the projects alone are past the length of one argument
+  # bounded: a number, flag or timestamp
   jq -cn --argjson t "$t" --slurpfile pj <(printf '%s\n' "$pj") --slurpfile items <(printf '%s\n' "$items") \
      --slurpfile plans <(printf '%s\n' "$plans") \
      --slurpfile fc <(printf '%s\n' "${fc:-null}") --slurpfile map "$map" --slurpfile base <(cat "$EPIC_BASELINES" 2>/dev/null) \
@@ -473,6 +477,7 @@ epics_json() {
 # yet (first seen: an epic is filed only on a human yes) or whose total moved since its newest
 # (scope: a story added or dropped, or resized)
 epic_freeze() {
+  # bounded: a number, flag or timestamp
   jq -c --argjson t "$2" '.projects[] | .project as $p | .epics[]
     | select(.eta != null and (.baseline == null or .baseline.total != (.open + .done)
                                or .baseline.total_weight != (.open_weight + .done_weight)))
@@ -485,6 +490,7 @@ epic_freeze() {
 # whose leaves have all landed (or that closed): actual against frozen, raw, as vs scores a
 # forecast. Landing is seen by the sample, so it is as exact as the sample cadence.
 epic_score() {
+  # bounded: a number, flag or timestamp
   jq -c --argjson t "$2" "$JQ_LIB"'.projects[] | .project as $p | .epics[]
     | select(.baseline != null and (.step == "landed" or .step == "verified")
              and (.score == null or .score.made_epoch != .baseline.made_epoch))

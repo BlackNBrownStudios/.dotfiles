@@ -1,6 +1,6 @@
 //! The lists on one runner's page (`#sessions/runners/<name>`) as shared tables: its activity, its
 //! calls, a judge's per-rule eval and the answer judge's cells. Its runs are `Job` rows
-//! (`jobs::Job`'s table). agent-web serves each under its own view keys (its `RUNNER_TABLES`).
+//! (`jobs::Job`'s table) and an ingest runner's intake steps are `outbox::Step` rows. agent-web serves each under its own view keys (its `RUNNER_TABLES`).
 
 use super::{Call, Cell, Outcome, Score};
 use crate::table::{Row, Val};

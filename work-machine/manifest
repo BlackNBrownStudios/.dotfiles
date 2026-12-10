@@ -1,0 +1,58 @@
+# work-machine/manifest: everything a work machine (DOTFILES_ROLE=work) carries from this repo.
+# work-deploy links these rows and removes every other dotfiles link; nothing from the private
+# overlay and nothing of the agent fleet. A tool is off a work machine until a row here lists it.
+# Row forms (work-deploy --help): <path>, <dir>/ (each tracked file), <path> -> <dest>.
+
+# Shell
+.ai-rc
+.bashrc
+.commonrc
+.zprofile
+.zshrc
+.shellcheckrc
+.local/src/fzf/
+
+# Git: global config and the hook dispatcher core.hooksPath names
+.gitconfig
+.config/git/
+
+# Terminal, editor, desktop
+.tmux.conf
+.local/src/tmux/
+.local/bin/tmx
+.local/bin/wt
+.local/bin/keys
+.local/bin/tmux-tags
+.config/kitty/
+.config/nvim/
+.config/aerospace/
+.config/karabiner/
+.config/sketchybar/
+.local/bin/bose-audio
+.config/bose-audio/
+.config/yazi/
+.config/fzf/
+.config/k9s/
+.config/lazydocker/
+
+# Keeping this machine current: autopull pulls the public repo and runs work-deploy
+.local/bin/dotfiles-autopull
+.local/bin/work-deploy
+
+# Claude Code: the core rules and settings, no fleet hooks, and the generic skills
+.claude/core/CLAUDE.md -> .claude/CLAUDE.md
+.claude/core/settings.json -> .claude/settings.json
+.claude/hooks/hooklib.py
+.claude/hooks/large-read-guard.py
+.claude/skills/ops/debug -> .claude/skills/debug
+.claude/skills/ops/gh-workflows -> .claude/skills/gh-workflows
+.claude/skills/workstreams/final-pass -> .claude/skills/final-pass
+.claude/skills/workstreams/code-hygiene -> .claude/skills/code-hygiene
+.claude/skills/workstreams/rigor -> .claude/skills/rigor
+.claude/skills/workstreams/discuss -> .claude/skills/discuss
+.claude/skills/authoring/docs-write -> .claude/skills/docs-write
+.claude/skills/authoring/svg-diagram -> .claude/skills/svg-diagram
+.claude/skills/authoring/marp-slide -> .claude/skills/marp-slide
+.claude/skills/authoring/one-pager -> .claude/skills/one-pager
+.claude/skills/authoring/figma-use -> .claude/skills/figma-use
+.claude/skills/messaging/work-comms -> .claude/skills/work-comms
