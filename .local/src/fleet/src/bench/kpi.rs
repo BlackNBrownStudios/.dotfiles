@@ -17,6 +17,7 @@
 //! after their merge. A candidate is a lead, not a defect.
 
 use super::board::{values, values_with};
+use super::vals::cnt;
 use crate::clock;
 use crate::json::{self, Value};
 use std::cmp::Ordering;
@@ -72,10 +73,6 @@ pub(super) fn put(o: &mut Obj, k: &str, v: Value) {
 /// jq's `split(" ")` on a key list: none for an empty one, an empty key between two spaces.
 pub(super) fn split(s: &str) -> impl Iterator<Item = &str> {
     s.split(' ').filter(move |_| !s.is_empty())
-}
-
-fn n(x: usize) -> Value {
-    Value::Num(x as f64)
 }
 
 /// `.a.b` on a row.
@@ -396,8 +393,8 @@ impl Rows {
         let first = ran.iter().filter(|r| r.at("gate_red") == &zero).count();
         let gate = |k: &str| tot(&s, &["plan_gate", k]);
         vec![
-            ("sessions".into(), n(s.len())),
-            ("merged_prs".into(), n(prs_seen.len())),
+            ("sessions".into(), cnt(s.len())),
+            ("merged_prs".into(), cnt(prs_seen.len())),
             ("revert_rate".into(), ratio(tot(&s, &["reverted_7d"]), prs)),
             (
                 "interrupts_per_day".into(),
@@ -431,7 +428,7 @@ impl Rows {
             .collect();
         let per_task = |a: f64| ratio(a, ks.len() as f64);
         vec![
-            ("canary_runs".into(), n(kw.len())),
+            ("canary_runs".into(), cnt(kw.len())),
             (
                 "canary_pass_rate".into(),
                 ratio(passed as f64, kw.len() as f64),

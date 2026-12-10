@@ -1195,23 +1195,30 @@ fn the_sprints_tab_lists_every_open_and_queued_window_then_each_projects_last_sc
 }
 
 fn past_pg() -> Page {
+    use agent_core::board_feed;
     use hub_core::project_sprints::Past;
     let mut pg = a_page();
     pg.sprint_past = vec![
         Past {
-            version: "v0.2.0".into(),
-            committed: 5,
-            delivered: 4,
-            carried: 1,
-            timing: Some("1d late".into()),
-            line: "delivered 4 of 5".into(),
-            ..Default::default()
+            window: board_feed::Past {
+                version: "v0.2.0".into(),
+                committed: 5,
+                delivered: 4,
+                carried: 1,
+                timing: Some("1d late".into()),
+                line: "delivered 4 of 5".into(),
+                ..Default::default()
+            },
+            link: None,
         },
         Past {
-            version: "v0.1.0".into(),
-            committed: 3,
-            delivered: 3,
-            ..Default::default()
+            window: board_feed::Past {
+                version: "v0.1.0".into(),
+                committed: 3,
+                delivered: 3,
+                ..Default::default()
+            },
+            link: None,
         },
     ];
     pg
@@ -1305,7 +1312,7 @@ fn the_sprint_tab_ends_on_by_area_across_sprints_oldest_first() {
     let body: Vec<String> = t[at + 1..]
         .iter()
         .take(4)
-        .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+        .map(|l| agent_core::lines::one_line(l))
         .collect();
     assert_eq!(
             body,

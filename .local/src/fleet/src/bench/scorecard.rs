@@ -6,6 +6,7 @@
 use super::board::values;
 use super::cli::{first_at, flags_only, need, print, whole, Fail};
 use super::kpi::{median, tot};
+use super::vals::{round1, round2, s};
 use crate::call::Call;
 use crate::clock;
 use crate::json::{self, Value};
@@ -13,30 +14,14 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::path::Path;
 
-fn obj(kv: Vec<(&str, Value)>) -> Value {
-    Value::Obj(kv.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
-}
-
-fn s(x: &str) -> Value {
-    Value::Str(x.into())
-}
-
 /// A number for arithmetic; one a row lacks reads 0.
 fn f(v: &Value) -> f64 {
     v.as_f64().unwrap_or(0.0)
 }
 
-fn round1(x: f64) -> f64 {
-    (x * 10.0).round() / 10.0
-}
-
 /// `round1` as jq prints it.
 fn num1(x: f64) -> String {
     json::num(round1(x))
-}
-
-fn round2(x: f64) -> f64 {
-    (x * 100.0).round() / 100.0
 }
 
 /// The sections' `h`: minutes as hours, one place, rounded down.
@@ -177,7 +162,7 @@ fn session_row(r: &Value, o: &Value, spend: &Value, red: &HashMap<String, Value>
     let hours = |k: &str| Value::Num(h(f(r.at(k))));
     let cost = x.at("cost_usd");
     let day = spend.at(&id);
-    obj(vec![
+    Value::obj(vec![
         ("session_id", pass("session_id")),
         ("target", pass("target")),
         ("plan", pass("plan")),
@@ -559,13 +544,13 @@ impl Bottleneck<'_> {
             .collect();
         let top = (top.iter())
             .map(|r| {
-                obj(vec![
+                Value::obj(vec![
                     ("target", r.at("target").clone()),
                     ("h", Value::Num(f(r.at(k)) / 60.0)),
                 ])
             })
             .collect();
-        obj(vec![
+        Value::obj(vec![
             ("key", s(key)),
             ("what", s(what)),
             ("h", Value::Num(tot(&self.w, &[k]) / 60.0)),
@@ -576,7 +561,7 @@ impl Bottleneck<'_> {
     }
 
     fn row(key: &str, what: &str, h: Value, unit: &str, detail: &str) -> Value {
-        obj(vec![
+        Value::obj(vec![
             ("key", s(key)),
             ("what", s(what)),
             ("h", h),
@@ -668,14 +653,14 @@ impl Bottleneck<'_> {
         });
         let branches = (branches.into_iter())
             .map(|(b, n, h)| {
-                obj(vec![
+                Value::obj(vec![
                     ("branch", b),
                     ("not_passed", Value::Num(n as f64)),
                     ("h", Value::Num(h)),
                 ])
             })
             .collect();
-        obj(vec![
+        Value::obj(vec![
             ("rows", Value::Arr(rows)),
             ("branches", Value::Arr(branches)),
         ])

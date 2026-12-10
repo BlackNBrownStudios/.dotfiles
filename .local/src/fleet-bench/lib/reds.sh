@@ -2,60 +2,27 @@
 # fleet-bench lib/reds.sh: What is red now, read only: watch, alert, failed-unit, log and red-item rows, the cleanup holds, reds_json and the reds subcommand; fleet-triage sources it for its rows.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# watch_sev <name> -> the level of its trip now, else the severity in its manifest (sentinel-watch.sh
-# watch_trip_level): a probe's `page:` level (alertmanager-fleet) outranks the manifest's fallback. It
-# sets a row's priority only; the patience below stays the manifest's severity (watch_severity).
-# watch_rank <level> <var> sets the caller's <var> to the level's rank, with no fork: a watch level is its own scale on the priority words
-# (priorities.json), so it takes the level's rank, capped at high (a red is never urgent on its own),
-# and low's for a level that is no word.
-# watch_after <severity> -> seconds it must stay at TRIP before it is a red: the short wait at high.
-# watch_pri <level> -> the `#<word>` a red row at that watch level files at.
-watch_sev() { watch_trip_level "$TRIAGE_WATCHES/$1.yaml" "$TRIAGE_WATCH_STATE"; }
-
-watch_rank() {
-  local -n _watch_rank=$2
-  local i hit='' high='' low=''
-  for i in "${!PRIO_WORDS[@]}"; do
-    case ${PRIO_WORDS[i]} in high) high=$i ;; low) low=$i ;; esac
-    [ "${PRIO_WORDS[i]}" != "$1" ] || hit=$i
-  done
-  _watch_rank=${hit:-$low}
-  [ "$_watch_rank" -ge "$high" ] || _watch_rank=$high
+# reds_watch <op> ... -> that watch-reds op (fleet-bench store, src/bench/triage.rs WatchReds), given
+# what it reads beside the routes settings: the quarantine store (watch_quarantine_dir), the off
+# projects (dispatch_off_list; none passed when they cannot be read, and a watch with a project then
+# says so and files as on), the priority words a watch level ranks on (priority.sh PRIO_WORDS: capped at
+# high, low's rank for a level that is no word), the patience at TRIP (TRIAGE_WATCH_AFTER,
+# TRIAGE_WATCH_HIGH_AFTER at high and urgent) and the alerts the aggregate watch lists (triage_alerts).
+# A paused (`<name>.yaml.paused`), off or stale watch is no live red: Sentinel stopped polling a stale
+# one (razer-laptop's frozen 11-19 home-k3s-kubeconfig-cert trip filed #high hc-1376 on 11-30 while the
+# lease holder read OK), and the human turned an off one's project off (ar-7109).
+reds_watch() {
+  local op=$1 q list off=(); shift
+  q=$(watch_quarantine_dir) || q=
+  ! list=$(dispatch_off_list) || off=(--off "$list")
+  routes_store "$op" --quarantine "$q" "${off[@]}" --prio "${PRIO_WORDS[*]}" --after "$TRIAGE_WATCH_AFTER" \
+    --high-after "$TRIAGE_WATCH_HIGH_AFTER" --alerts <(triage_alerts) "$@"
 }
-
-watch_after() {
-  local rank
-  watch_rank "$1" rank
-  if [ "${PRIO_WORDS[rank]}" = high ]; then echo "$TRIAGE_WATCH_HIGH_AFTER"; else echo "$TRIAGE_WATCH_AFTER"; fi
-}
-
-watch_pri() { local rank; watch_rank "$1" rank; echo "#${PRIO_WORDS[rank]}"; }
 
 # watch_paused <name> -> 0 when the watch is paused (`<name>.yaml.paused`). Its state is kept for when
 # it resumes, but it is no live red: `watch-companion-loop list` shows it PAUSED, and triage neither
 # files nor keeps a row for it.
-watch_paused() { [ -e "$TRIAGE_WATCHES/$1.yaml.paused" ]; }
-
-# watch_off <name> -> 0 when the watch's `project:` is one the human turned off (dispatch_off_list). Like a
-# paused watch it is no live red: triage files no row for it and retires the one it had (ar-7109). An
-# unreadable switch is said and reads as on, so the red still files.
-watch_off() {
-  local p off
-  p=$(watch_field "$TRIAGE_WATCHES/$1.yaml" project) && [ -n "$p" ] || return 1
-  off=$(dispatch_off_list) || { warn "watch $1: the off projects (#dispatch/off) cannot be read, so it files as on"; return 1; }
-  dispatch_off_project "$off" "$p"
-}
-
-# watch_tripped_since <name> <now> -> when the watch tripped, once it is past triage's patience; never for a paused
-# or an off watch (watch_off). A stale TRIP (watch_is_stale: this host's Sentinel stopped polling it) is no current red: razer-laptop's frozen 11-19 home-k3s-kubeconfig-cert trip filed #high hc-1376 on 11-30 while the lease holder read OK.
-watch_tripped_since() {
-  local since
-  ! watch_paused "$1" || return 1
-  [ "$(cat "$TRIAGE_WATCH_STATE/$1.state" 2>/dev/null)" = TRIP ] && ! watch_is_stale "$TRIAGE_WATCHES/$1.yaml" "$(cat "$TRIAGE_WATCH_STATE/$1.lastrun" 2>/dev/null)" "$2" && ! watch_off "$1" || return 1
-  since=$(cat "$TRIAGE_WATCH_STATE/$1.since" 2>/dev/null) || return 1
-  [[ "$since" =~ ^[0-9]+$ ]] && [ $(($2 - since)) -ge "$(watch_after "$(watch_severity "$TRIAGE_WATCHES/$1.yaml")")" ] || return 1
-  printf '%s\n' "$since"
-}
+watch_paused() { bench_store watch-paused "$1" --watches "$TRIAGE_WATCHES"; }
 
 # failed_units -> "<unit> TAB <Result> TAB <LoadState> TAB <Transient>" for each failed user unit.
 # Status 1 when systemctl cannot list them, so a reader can tell "none failed" from "could not read".
@@ -70,72 +37,31 @@ failed_units() {
   done
 }
 
-# triage_alert_rows <since epoch> <severity> -> key, text and priority for each alert the aggregate
-# watch lists, so each firing alert (name and host) has a row, a cause and
-# a red item of its own, and the row closes when that alert clears (triage_retire). Rc 1 when the
-# evidence lists no alert: the watch's own row then stands, so unreadable evidence hides nothing.
-triage_alert_rows() {
-  local alerts name id pri
-  alerts=$(triage_alerts)
-  [ -n "$alerts" ] || return 1
-  pri=$(watch_pri "$2")
-  while IFS=$'\t' read -r name id; do
-    printf 'check(alert): %s %s firing\tcheck(alert): %s %s firing, %s tripped since %s, expected: no fleet=fix alert, evidence: watch-companion-loop list --long %s\t%s\n' \
-      "$name" "$id" "$name" "$id" "$TRIAGE_ALERT_WATCH" "$(date -d "@$1" +%Y-%m-%d)" "$TRIAGE_ALERT_WATCH" "$pri"
-  done <<<"$alerts"
-  return 0
-}
-
 # triage_rows -> key, text and priority (tab-separated) for each runtime fault that persists: a
 # scheduled runner whose last-outcome is FAILED or STALLED (triage_runner_rows), a failed user unit, and a Sentinel
 # watch held at TRIP past TRIAGE_WATCH_AFTER, or TRIAGE_WATCH_HIGH_AFTER when high or urgent.
 # FAILED, a failed unit and a high or urgent watch are #high. Sentinel stays observe-only: this
-# reads its state files.
+# reads its state files. The watch rows are the binary's (triage-watch-rows): a quarantine
+# (`watch-companion-loop quarantine`) files no row until its UNTIL unless the probe names a red it was
+# not taken on (ar-3916), and the aggregate Alertmanager watch files one row a firing alert.
 triage_rows() {
-  local f n since sev what why t unc qowner title
+  local t
   t=$(now)
   triage_runner_rows
   # less a unit triage_reset_gone cleared (or, on a dry run, would): it is no fault
   failed_units | bench_store triage-unit-rows --gone <(printf '%s\n' "${TRIAGE_GONE:-}")
-  for f in "$TRIAGE_WATCH_STATE"/*.state; do
-    [ -e "$f" ] || continue
-    n=$(basename "$f" .state)
-    since=$(watch_tripped_since "$n" "$t") || continue
-    # A quarantine (`watch-companion-loop quarantine`, a line `UNTIL OWNER AT WHY` in the store's
-    # watch_quarantine_dir, one record whichever machine holds the lease) names the red's owner and
-    # expiry, so it files no row until UNTIL; then it is filed like any other red. It covers only the
-    # reds it was taken on: one the probe names since is filed now, as the why (ar-3916).
-    unc=
-    if watch_quarantine_open "$n" "$t"; then
-      unc=$(watch_uncovered "$TRIAGE_WATCH_STATE" "$n" | awk 'NR == 1')
-      [ -n "$unc" ] || continue
-      read -r _ qowner _ < "$(watch_quarantine_dir)/$n.quarantine"
-    fi
-    sev=$(watch_sev "$n")
-    # The aggregate Alertmanager watch files one row a firing alert instead of its own.
-    if [ "$n" = "$TRIAGE_ALERT_WATCH" ] && triage_alert_rows "$since" "$sev"; then continue; fi
-    # `what:` is one line or a folded block whose first sentence is the healthy state
-    what=$(awk '/^what:/ { sub(/^what:[[:space:]]*(>-?|\|-?)?[[:space:]]*/, ""); on = 1; if ($0 != "") print; next }
-                on && /^[[:space:]]/ { sub(/^[[:space:]]+/, ""); print; next } on { exit }' "$TRIAGE_WATCHES/$n.yaml" 2>/dev/null \
-      | tr '\n' ' ' | sed -E 's/\. .*/./; s/[[:space:]]+$//' | cut -c1-100)
-    # The why is the first red line of the redacted evidence (sentinel-watch.sh watch_red_lines),
-    # normalized, so a new pid or timestamp in it does not edit the row every pass.
-    why=$({ [ -n "$unc" ] && printf '%s\n' "$unc" || watch_red_lines "$TRIAGE_WATCH_STATE/$n.out"; } | awk 'NR == 1' | log_norm | tr -d '#' | cut -c1-100)
-    [ -z "$unc" ] || why+=" (not covered by the quarantine $qowner holds)"
-    title=$(watch_title "$n" "$since")
-    printf '%s\t%s, expected: %s%s\t%s\n' "$(watch_key "$title")" "$title" "${what:-no manifest}" \
-      "${why:+, why: $why, evidence: watch-companion-loop list --long $n}" \
-      "$(watch_pri "$sev")"
-  done
+  reds_watch triage-watch-rows --now "$t"
 }
 
 # log_lines -> each readable run of the last TRIAGE_LOG_HOURS, oldest first, as "<name> TAB <err
 # start>", then one "<name> TAB <err start> TAB <normalized> TAB <line>" per error line it logged.
 # Each run's bytes come from its runs.jsonl err range; a range past the end of the log was rotated
-# away and is no run. rc 1 when runs.jsonl cannot be read. In a triage pass (TRIAGE_LOG_READ set) it
-# answers from the one read triage_snap kept, which triage_log_rows and log_recent then share.
+# away and is no run. An error line is one TRIAGE_ERR_RE matches, case folded, and its normalized form
+# is log_norm's (the binary's triage-log-lines). rc 1 when runs.jsonl cannot be read. In a triage
+# pass (TRIAGE_LOG_READ set) it answers from the one read triage_snap kept, which triage_log_rows and
+# log_recent then share.
 log_lines() {
-  local sd name a b f
+  local sd
   if [ -n "${TRIAGE_LOG_READ:-}" ]; then
     [ "$TRIAGE_LOG_READ" = 1 ] || return 1
     [ -z "$TRIAGE_LOG_LINES" ] || printf '%s\n' "$TRIAGE_LOG_LINES"
@@ -143,23 +69,7 @@ log_lines() {
   fi
   proof_lib && sd=$(proof_state_dir)
   [ -n "$sd" ] && [ -r "$sd/runs.jsonl" ] || return 1
-  # bounded: arithmetic, one number
-  jq -rs --argjson s $(($(now) - TRIAGE_LOG_HOURS * 3600)) \
-    'map(select((.finished // 0) >= $s and (.err[0] | type) == "number" and (.err[1] | type) == "number"
-      and .err[1] >= .err[0])) | sort_by(.finished)[] | [.name, .err[0], .err[1]] | @tsv' "$sd/runs.jsonl" 2>/dev/null |
-  while IFS=$'\t' read -r name a b; do
-    f="$sd/$name.stderr.log"
-    [ -n "$name" ] && [ -r "$f" ] && [ "$(stat -c %s "$f")" -ge "$b" ] || continue
-    printf '%s\t%s\n' "$name" "$a"
-    [ "$b" -gt "$a" ] || continue
-    # one dd reads the range: `tail | head -c` cut the pipe early, and under systemd (SIGPIPE
-    # ignored) tail logged a Broken pipe per range into the very logs this reads
-    dd if="$f" iflag=skip_bytes,count_bytes skip="$a" count=$((b - a)) status=none |
-      grep -aiE -- "$TRIAGE_ERR_RE" | tr -d '\t\r' |
-      while IFS= read -r line; do printf '%s\t%s\t%s\t%s\n' "$name" "$a" "$(log_norm <<<"$line")" "$line"; done
-  done
-  # a run with no error line ends the loop on grep's 1, which is no failure to read
-  return 0
+  bench_store triage-log-lines --state-dir "$sd" --since $(($(now) - TRIAGE_LOG_HOURS * 3600)) --err-re "$TRIAGE_ERR_RE"
 }
 
 # triage_log_rows -> one row per runner stderr error signature seen in BENCH_GUARD_RECUR or more
@@ -382,7 +292,7 @@ hold_reds() {
   merges=$(bench_store hold-merges <<<"$2") || return 1
   [ -n "$merges" ] || return 0
   merges=$(hold_moved "$merges") || return 1
-  if since=$(watch_tripped_since "$w" "$t"); then
+  if since=$(reds_watch triage-watch-tripped "$w" --now "$t"); then
     near=$(bench_store hold-trip-near --since "$since" --hold-s "$h" <<<"$merges") || { near=''; unread=1; }
     if [ -n "$near" ]; then
       reach=$(liveness_reach) || { say "hold: cannot read the fleet-liveness probe output"; unread=1; }
@@ -433,20 +343,10 @@ reds_live() {
 # number, and status 1 when it cannot be read
 watch_since() { bench_store triage-watch-since --watch-state "$TRIAGE_WATCH_STATE" --watch "$1"; }
 
-# watch_keys <state> -> the row key of every watch in that Sentinel state, one a line (watch_title), less a paused or off one
-watch_keys() {
-  local f since
-  for f in "$TRIAGE_WATCH_STATE"/*.state; do
-    [ -e "$f" ] && [ "$(cat "$f")" = "$1" ] || continue
-    f=${f##*/}
-    if watch_paused "${f%.state}" || watch_off "${f%.state}"; then continue; fi
-    # its alerts are its rows (triage_alert_rows), so its own row is no live red while they are listed
-    [ "$1" = TRIP ] && [ "${f%.state}" = "$TRIAGE_ALERT_WATCH" ] && [ -n "$(triage_alerts)" ] && continue
-    # a row: watch's key carries its trip day; triage_retire keeps the row of one with no readable since
-    since=$(watch_since "${f%.state}")
-    watch_key "$(watch_title "${f%.state}" "${since:-0}")"
-  done
-}
+# watch_keys <state> -> the row key of every watch in that Sentinel state, one a line (watch_title, its
+# trip day from `.since`, else 1970-01-01), less a paused or off one; at TRIP less the aggregate alert
+# watch while it lists alerts, as its alerts are its rows
+watch_keys() { reds_watch triage-watch-keys "$1"; }
 
 # red_titles <titles> -> `notes row parse`'s line for each title (reds-titles' lines, in order),
 # which reds-json joins to its title (the grammar's home is notes-cli); nothing for no title. Fails,
@@ -457,17 +357,13 @@ red_titles() {
 }
 
 # routed_titles <titles> -> "<route> TAB <title>" for each title a TRIAGE_ROUTES line matches
-# (triage_line). reds-json reads alert as "alert route" (its owner item files the human's part as one
+# (fleet-bench's triage-routed). reds-json reads alert as "alert route" (its owner item files the human's part as one
 # ask and fixes what is not theirs) and owned:<row> as "owned" (that row is the red's owner, as
 # triage reads both, triage.sh cause_tries), so no merge alone clears it.
 # A closed owner row is routes_unresolved's to flag, as triage still reads the route as owned.
 routed_titles() {
-  local title re route skill fix tags
   [ -n "$1" ] || return 0
-  while IFS= read -r title; do
-    triage_line "$title" && printf '%s\t%s\n' "$route" "$title"
-  done <<<"$1"
-  return 0
+  bench_store triage-routed --routes "$TRIAGE_ROUTES" <<<"$1"
 }
 
 # quarantined_watches <now> -> "<taken epoch> TAB <watch>" for each watch a live quarantine holds at

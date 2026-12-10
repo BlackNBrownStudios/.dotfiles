@@ -758,7 +758,11 @@ pub fn named_with(
     let s = stats_of(runner, name)?;
     let mut p = read_with(runner, name, &s.stage, now, chain);
     for w in &mut p.sprint_past {
-        w.link = Some(crate::sprint_page::link(&s.profile, name, &w.version));
+        w.link = Some(crate::sprint_page::link(
+            &s.profile,
+            name,
+            &w.window.version,
+        ));
     }
     Ok(p)
 }

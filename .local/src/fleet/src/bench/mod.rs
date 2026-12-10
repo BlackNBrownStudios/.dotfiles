@@ -28,7 +28,9 @@ pub mod sample;
 pub mod scorecard;
 pub mod startup;
 pub mod triage;
+pub mod vals;
 pub mod wants;
+pub mod watch;
 
 /// A reader's result: its value, or why jq would have failed.
 pub(crate) type R<T> = Result<T, String>;

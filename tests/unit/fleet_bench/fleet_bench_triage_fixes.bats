@@ -78,7 +78,7 @@ load 'common'
   refute_output --partial 'none'
 }
 
-@test "triage: a quoted or commented severity files with the patience and tag watch_severity gives" {
+@test "triage: a quoted or commented severity files with the patience and tag its manifest severity gives" {
   triage_setup
   watch quoted TRIP -1000 '"high"'
   watch commented TRIP -1000 "'urgent' # page on-call"

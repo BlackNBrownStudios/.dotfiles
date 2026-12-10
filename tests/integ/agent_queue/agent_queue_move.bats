@@ -184,6 +184,27 @@ load 'common'
   assert_failure 3; assert_output --partial '"state":"dead"'
 }
 
+# 2026-12-08: about 18 land-train closes carried no end_reason, so fleet-bench counted them uncaused (ar-8501).
+@test "a failed close of a merge train's item records end_reason stopped; another filer's, an ok close and an explicit --end are left as given" {
+  "$AQ" add --running --project game --from auto:train --slug land-train-9 "land train #9: #1" >/dev/null
+  run "$AQ" move land-train-9 done --status failed
+  assert_success
+  assert_equal "$(field "$(done_item land-train-9)" end_reason)" stopped
+  "$AQ" add --running --project game --from auto:train --slug land-train-10 "land train #10: #2" >/dev/null
+  "$AQ" set land-train-10 pr=o/game#10 merged=abc123 >/dev/null
+  run "$AQ" move land-train-10 done --status ok
+  assert_success
+  assert_equal "$(field "$(done_item land-train-10)" end_reason)" ""
+  "$AQ" add --running --project game --from auto:train --slug land-train-11 "land train #11: #3" >/dev/null
+  run "$AQ" move land-train-11 done --status failed --end provider
+  assert_success
+  assert_equal "$(field "$(done_item land-train-11)" end_reason)" provider
+  "$AQ" add --running --project game --from session --slug other "other" >/dev/null
+  run "$AQ" move other done --status failed
+  assert_success
+  assert_equal "$(field "$(done_item other)" end_reason)" ""
+}
+
 @test "requeue --hold puts a started item back in queued/ behind the resource, row or none, and is not a model redo (ar-613)" {
   export AGENT_HOLD_DIR="$SANDBOX/holds"
   printf '#!/usr/bin/env bash\necho "model-lane $*" >> "$NOTES_FIXTURE/calls.log"\n' > "$SANDBOX/bin/model-lane"

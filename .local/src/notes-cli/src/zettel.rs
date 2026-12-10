@@ -2,7 +2,7 @@
 //! timestamp id and link-ready frontmatter.
 
 use crate::config::Profile;
-use crate::logging::Logger;
+use agent_core::cli::Logger;
 use anyhow::{bail, Result};
 use chrono::{DateTime, Local};
 use std::fs;

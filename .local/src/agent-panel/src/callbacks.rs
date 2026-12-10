@@ -41,7 +41,7 @@ pub(crate) fn write_rows(
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let mut agents = dispatched::saved().filter(agents);
+    let mut agents = dispatched::saved_view().filter(agents);
     agent::with_last_active(&mut agents);
     let agents = &agents[..];
     let (rows, map_lines) = render::build(agents, sort, now);

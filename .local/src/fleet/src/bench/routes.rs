@@ -5,6 +5,7 @@
 //! matched them (crate::ere). Each fn keeps the name of the bash function it replaced in
 //! `lib/routes.sh`, which now calls it through `fleet-bench store` (cli).
 
+use super::watch::red_lines;
 use crate::ere::{collate, Ere};
 use crate::json::Value;
 use std::collections::HashMap;
@@ -15,12 +16,12 @@ use std::process::{Command, Stdio};
 const SHAPE_SINCE: i64 = 1_767_268_800; // mechanism: the same day the alert shape names
 
 /// awk's `[[:space:]]`.
-fn is_space(c: char) -> bool {
+pub(crate) fn is_space(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n' | '\x0b' | '\x0c' | '\r')
 }
 
 /// bash's default IFS, which an unquoted expansion splits on.
-fn is_ifs(c: char) -> bool {
+pub(crate) fn is_ifs(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n')
 }
 
@@ -54,7 +55,7 @@ pub fn tab_read(line: &str, n: usize) -> Vec<String> {
 
 /// A file's lines as awk and grep read them (a last line with no newline included); a missing or
 /// unreadable file has none.
-fn lines_of(path: &str) -> Vec<String> {
+pub(crate) fn lines_of(path: &str) -> Vec<String> {
     match std::fs::read(path) {
         Ok(b) if !b.is_empty() => {
             let s = String::from_utf8_lossy(&b);
@@ -67,7 +68,7 @@ fn lines_of(path: &str) -> Vec<String> {
 
 /// The rest of a manifest's first line opening `<key>:`, the leading space dropped (each awk reader's
 /// `/^key:/ { sub(/^key:[[:space:]]*/, "") ... exit }`).
-fn manifest_value(path: &str, key: &str) -> Option<String> {
+pub(crate) fn manifest_value(path: &str, key: &str) -> Option<String> {
     let head = format!("{key}:");
     lines_of(path)
         .into_iter()
@@ -76,7 +77,7 @@ fn manifest_value(path: &str, key: &str) -> Option<String> {
 }
 
 /// awk's `sub(/[[:space:]]+#.*/, "")`: from the space run before the first `#` that follows a space.
-fn cut_comment(s: &str) -> &str {
+pub(crate) fn cut_comment(s: &str) -> &str {
     let b = s.as_bytes();
     for (i, &c) in b.iter().enumerate() {
         if c == b'#' && i > 0 && is_space(b[i - 1] as char) {
@@ -90,41 +91,6 @@ fn cut_comment(s: &str) -> &str {
     s
 }
 
-/// watch_red_lines' first line: the first `RED` line of a watch's probe output, else its best-ranked
-/// credential line (any EXPIRED or NO_CREDS before LOW, no `gap:` line, its detail dropped), else
-/// its last non-blank line; empty for no output.
-fn first_red_line(path: &str) -> String {
-    let lines = lines_of(path);
-    if let Some(l) = lines.iter().find(|l| {
-        l.strip_prefix("RED")
-            .and_then(|r| r.chars().next())
-            .is_some_and(is_space)
-    }) {
-        return l.clone();
-    }
-    let cred = Ere::new("^[^[:space:]]+ (EXPIRED|NO_CREDS|LOW) probe=");
-    let mut best: Option<(u8, String)> = None;
-    for l in &lines {
-        if !cred.is_match(l) || l.contains(" gap: ") {
-            continue;
-        }
-        let row = l.find(" detail=").map_or(l.as_str(), |i| &l[..i]);
-        let rank = u8::from(row.split_whitespace().nth(1) == Some("LOW"));
-        if best.as_ref().is_none_or(|(r, _)| rank < *r) {
-            best = Some((rank, row.to_string()));
-        }
-    }
-    if let Some((_, row)) = best {
-        return row;
-    }
-    lines
-        .iter()
-        .rev()
-        .find(|l| !l.chars().all(is_space))
-        .cloned()
-        .unwrap_or_default()
-}
-
 /// One route table line: `ERE TAB route TAB skill TAB fix TAB tags`.
 pub struct Line {
     pub re: String,
@@ -133,6 +99,52 @@ pub struct Line {
     pub skill: String,
     pub fix: String,
     pub tags: String,
+}
+
+/// The route table's lines as triage_line reads them: only newline-ended lines (`while read`),
+/// none with an empty or `#` ERE or an empty fix. An unreadable table has none.
+pub fn table_of(path: &str) -> Vec<Line> {
+    let text = std::fs::read(path)
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .unwrap_or_default();
+    let lines: Vec<&str> = match text.rfind('\n') {
+        Some(i) => text[..i].split('\n').collect(),
+        None => Vec::new(),
+    };
+    lines
+        .iter()
+        .filter_map(|l| {
+            let f = tab_read(l, 5);
+            if f[0].is_empty() || f[0].starts_with('#') || f[3].is_empty() {
+                return None;
+            }
+            Some(Line {
+                ere: Ere::new(&f[0]),
+                re: f[0].clone(),
+                route: f[1].clone(),
+                skill: f[2].clone(),
+                fix: f[3].clone(),
+                tags: f[4].clone(),
+            })
+        })
+        .collect()
+}
+
+/// triage_line over many texts: `<route> TAB <text>` for each non-empty line of `texts` the
+/// table's first matching line routes, else `<unrouted> TAB <text>` when one is given (routed_titles
+/// leaves an unrouted title out, triage_queued_rows reads it as route `-`).
+pub fn routed(table: &[Line], texts: &str, unrouted: Option<&str>) -> String {
+    let mut out = String::new();
+    for t in texts.split('\n').filter(|t| !t.is_empty()) {
+        let route = table
+            .iter()
+            .find(|l| l.ere.is_match(t))
+            .map(|l| l.route.as_str());
+        if let Some(r) = route.or(unrouted) {
+            out.push_str(&format!("{r}\t{t}\n"));
+        }
+    }
+    out
 }
 
 /// What every routes op reads: the paths and settings the bash took from fleet-bench's globals.
@@ -178,35 +190,9 @@ impl Ctx {
         }
     }
 
-    /// The route table's lines as triage_line reads them: only newline-ended lines (`while read`),
-    /// none with an empty or `#` ERE or an empty fix. An unreadable table has none.
     fn table(&mut self) -> &[Line] {
         if self.table.is_none() {
-            let text = std::fs::read(&self.routes)
-                .map(|b| String::from_utf8_lossy(&b).into_owned())
-                .unwrap_or_default();
-            let lines: Vec<&str> = match text.rfind('\n') {
-                Some(i) => text[..i].split('\n').collect(),
-                None => Vec::new(),
-            };
-            let parsed = lines
-                .iter()
-                .filter_map(|l| {
-                    let f = tab_read(l, 5);
-                    if f[0].is_empty() || f[0].starts_with('#') || f[3].is_empty() {
-                        return None;
-                    }
-                    Some(Line {
-                        ere: Ere::new(&f[0]),
-                        re: f[0].clone(),
-                        route: f[1].clone(),
-                        skill: f[2].clone(),
-                        fix: f[3].clone(),
-                        tags: f[4].clone(),
-                    })
-                })
-                .collect();
-            self.table = Some(parsed);
+            self.table = Some(table_of(&self.routes));
         }
         self.table.as_deref().unwrap_or_default()
     }
@@ -299,7 +285,10 @@ impl Ctx {
         if re.is_empty() {
             return String::new();
         }
-        let line = first_red_line(&format!("{}/{watch}.out", self.state));
+        let line = red_lines(&format!("{}/{watch}.out", self.state))
+            .into_iter()
+            .next()
+            .unwrap_or_default();
         Ere::new(&re)
             .group(&line, 1)
             .chars()
@@ -655,7 +644,7 @@ fn split_tags(tags: &str) -> (String, String) {
 
 /// `<dir>/*<ext>` as bash globs it: no dot-names, in the locale's order, each with its name less
 /// `ext`; an entry that does not exist (a dangling link) is skipped, as `[ -e ]` skips it.
-fn listed(dir: &str, ext: &str) -> Vec<(String, String)> {
+pub(crate) fn listed(dir: &str, ext: &str) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = std::fs::read_dir(dir)
         .map(|rd| {
             rd.filter_map(Result::ok)
@@ -782,23 +771,25 @@ mod tests {
     }
 
     #[test]
-    fn the_first_red_line_is_red_then_a_credential_then_the_last_line() {
-        let s = Scratch::new("routes-red");
-        let p = s.0.join("w.out").display().to_string();
-        write(&s.0.join("w.out"), "TRIP x\nRED one\nRED two\n");
-        assert_eq!(first_red_line(&p), "RED one");
-        write(
-            &s.0.join("w.out"),
-            "a LOW probe=1 detail=x\nb EXPIRED probe=2 gap: y\nc NO_CREDS probe=3 detail=z\n",
+    fn routed_texts_take_the_first_matching_line() {
+        let s = Scratch::new("routes-routed");
+        routes(
+            &s,
+            &[
+                "# comment\tx\ty\tz",
+                "^fix\\(a\tagent\t-\tfix-a",
+                "a\thuman:k\t-\tfix-b",
+                "nofix\tagent\t-\t",
+            ],
         );
+        let t = table_of(&s.0.join("routes").display().to_string());
+        assert_eq!(t.len(), 2, "a comment and an empty fix are no lines");
         assert_eq!(
-            first_red_line(&p),
-            "c NO_CREDS probe=3",
-            "LOW ranks below, gap lines go"
+            routed(&t, "fix(a): x\nbare a\n\nnone\n", None),
+            "agent\tfix(a): x\nhuman:k\tbare a\n"
         );
-        write(&s.0.join("w.out"), "first\nlast\n  \n");
-        assert_eq!(first_red_line(&p), "last");
-        assert_eq!(first_red_line("/no/such/file"), "");
+        assert_eq!(routed(&t, "none", Some("-")), "-\tnone\n");
+        assert!(table_of("/no/such").is_empty());
     }
 
     #[test]
