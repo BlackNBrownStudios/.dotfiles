@@ -4,14 +4,11 @@
 //! runs the other tools; these compute over them and print what the jq and awk they replaced
 //! printed, byte for byte.
 
+use super::vals::{opt, round1};
 use crate::clock;
 use crate::json::{self, Value};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
-
-fn opt(x: Option<f64>) -> Value {
-    x.map_or(Value::Null, Value::Num)
-}
 
 fn num_of(v: &Value) -> Option<f64> {
     match v {
@@ -31,11 +28,6 @@ fn tonum(s: &str) -> Option<f64> {
         .then(|| s.parse::<f64>().ok())
         .flatten()
         .filter(|x| !x.is_nan())
-}
-
-/// `round1`: one decimal, a half away from zero as jq's `round`.
-fn round1(x: f64) -> f64 {
-    (x * 10.0).round() / 10.0
 }
 
 /// `units`: `?` for null, else `round1`.

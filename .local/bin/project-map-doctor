@@ -597,7 +597,6 @@ fi
 # closed set, every such entry has its directory under that profile, and every directory
 # under a profile's projects says that profile. A dir moved between profiles with the
 # registry left behind fails here instead of reading the wrong org's state.
-TYPES="game app infra"
 profiles=""
 command -v notes >/dev/null 2>&1 && profiles="$(notes config --profiles 2>/dev/null || true)"
 n=0; bad=0
@@ -605,14 +604,14 @@ while IFS=$'\037' read -r name lab type; do
   [ -n "$name" ] || continue
   n=$((n + 1))
   if [ -n "$type" ]; then
-    case " $TYPES " in
+    case " $PROJECT_TYPES " in
       *" $type "*) ;;
-      *) fail "trackers.$name has type \"$type\" (one of: $TYPES)"; bad=$((bad + 1)) ;;
+      *) fail "trackers.$name has type \"$type\" (one of: $PROJECT_TYPES)"; bad=$((bad + 1)) ;;
     esac
   fi
   [ -n "$lab" ] || continue
   if [ -z "$type" ]; then
-    fail "trackers.$name has lab \"$lab\" but no type (one of: $TYPES)"
+    fail "trackers.$name has lab \"$lab\" but no type (one of: $PROJECT_TYPES)"
     bad=$((bad + 1))
   fi
   [ -n "$profiles" ] || continue

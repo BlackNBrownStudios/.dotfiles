@@ -354,7 +354,7 @@ pub fn read(runner: &dyn Runner) -> Live {
 }
 
 fn reason_of(raw: &str) -> Result<String, String> {
-    let r = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let r = agent_core::lines::one_line(raw);
     if r.chars().count() > REASON_MAX {
         return Err(format!("the reason is at most {REASON_MAX} characters"));
     }
@@ -553,7 +553,7 @@ pub fn quarantine_argv(w: &Watches, req: &QuarantineReq, now: i64) -> Result<Vec
             QUARANTINE_HOURS.map(|h| h.to_string()).join(", ")
         ));
     }
-    let why = req.why.split_whitespace().collect::<Vec<_>>().join(" ");
+    let why = agent_core::lines::one_line(&req.why);
     if why.is_empty() {
         return Err("say what the red waits on".into());
     }

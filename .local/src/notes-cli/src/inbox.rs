@@ -10,7 +10,7 @@
 //!   so the active view only ever shows what still needs processing.
 
 use crate::config::Profile;
-use crate::logging::Logger;
+use agent_core::cli::Logger;
 use anyhow::{bail, Context, Result};
 use chrono::{Local, NaiveDate};
 use std::fs;
