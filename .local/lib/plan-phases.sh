@@ -4,7 +4,7 @@
 
 # The plan store: `_live/` holds every session's plan (`~/.claude/plans` links there), `<project>/` each project's.
 # shellcheck source=agent-store.sh
-[[ -n ${_AGENT_STORE_LIB-} ]] || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
+declare -F store_dir >/dev/null || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
 # plan_store_ready -> PLAN_STORE and _PP_DISPATCH set, or 2, naming why. Tried quietly at load (once a load,
 # not per plan: plan_carried runs once each plan in a reconcile pass) and loudly by each
 # reader: fleet-dispatch's worker verbs load this on an ssh PATH with no jq (the fleet-agent image smoke).

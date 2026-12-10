@@ -16,9 +16,9 @@
 # hand under that skill, which no script resolves for writing. caller.sh says what kind of process
 # runs (human, session, dispatch), not which file asks, so it cannot answer this.
 
-# Loaded once a shell: a lib that needs this one sources it only while _AGENT_STORE_LIB is empty, so a tool that
+# Loaded once a shell: a lib that needs this one sources it only while store_dir is undefined, so a tool that
 # loads six libs reads it and the registry once, not six times (each load was two forks and a jq; ar-8600).
-[[ -z ${_AGENT_STORE_LIB-} ]] || return 0
+declare -F store_dir >/dev/null && return 0
 
 # _as_real <path> -> _AS_REAL, the physical path of a file, with no exec: only a symlinked file costs a
 # readlink, a directory is resolved by a subshell's cd -P. Set, not printed, so a caller pays one fork, not two.
@@ -26,7 +26,7 @@ _as_real() {
   local p=$1 d
   if [[ -L $p ]]; then _AS_REAL=$(readlink -f -- "$p"); return 0; fi
   [[ $p == */* ]] || p=./$p
-  d=$(cd -P -- "${p%/*}" 2>/dev/null && pwd -P) || { _AS_REAL=$1; return 0; }
+  d=$(cd -P -- "${p%/*}/" 2>/dev/null && pwd -P) || { _AS_REAL=$1; return 0; }
   _AS_REAL="${d%/}/${p##*/}"
 }
 _as_real "${BASH_SOURCE[0]}"
@@ -34,19 +34,20 @@ _AGENT_STORE_LIB=${_AS_REAL%/*}
 
 # store_registry -> the registry's path: $AGENT_STORES_REGISTRY (tests), else the one in the repo
 # this file sits in, which is also what stow links at ~/.config/agent-stores/stores.json.
-store_registry() {
-  printf '%s\n' "${AGENT_STORES_REGISTRY:-$_AGENT_STORE_LIB/../../.config/agent-stores/stores.json}"
-}
+store_registry() { _as_registry; printf '%s\n' "$_AS_REGPATH"; }
+# _as_registry -> _AS_REGPATH, the same path store_registry prints, with no fork for a caller inside a function
+_as_registry() { _AS_REGPATH=${AGENT_STORES_REGISTRY:-$_AGENT_STORE_LIB/../../.config/agent-stores/stores.json}; }
 
 # store_prime -- read the registry once, in the shell that sources this file, so each store_dir inside a
 # $(...) finds its store's writers in the inherited table instead of forking a jq of its own: a tool that
-# loads settings, plans, machine-mode and asks asked it five times. The table holds the registry path it was
+# loads settings, plans, machine-mode and asks asked it five times. The table is per process, as settings.sh's is; it holds the registry path it was
 # read from; a registry named later (a test's AGENT_STORES_REGISTRY), a store the table lacks or a missing jq
 # fall back to store_dir's own read, so a priming that finds nothing changes nothing.
 declare -gA _AS_WRITERS=()
 _AS_REG=''
 store_prime() {
-  local reg=${AGENT_STORES_REGISTRY:-$_AGENT_STORE_LIB/../../.config/agent-stores/stores.json} out line name rest
+  local reg out line name rest
+  _as_registry; reg=$_AS_REGPATH
   _AS_WRITERS=() _AS_REG=''
   command -v jq >/dev/null && [[ -r $reg ]] || return 0
   out=$(jq -r '.stores | to_entries[] | select(.value != null and .value != false)
@@ -66,7 +67,7 @@ store_dir() {
   local name="${1-}" mode="${2-}" reg writers caller w
   [ -n "$name" ] || { echo "store_dir: usage: store_dir <name> [--write]" >&2; return 2; }
   case "$mode" in '' | --write) ;; *) echo "store_dir: unknown flag '$mode'" >&2; return 2 ;; esac
-  reg=${AGENT_STORES_REGISTRY:-$_AGENT_STORE_LIB/../../.config/agent-stores/stores.json}
+  _as_registry; reg=$_AS_REGPATH
   command -v jq >/dev/null || { echo "store_dir: jq is not installed, so the registry cannot be read" >&2; return 2; }
   [ -r "$reg" ] || { echo "store_dir: cannot read the registry $reg" >&2; return 2; }
   # One line `known`, then the writers one a line; nothing when the registry has no such store.

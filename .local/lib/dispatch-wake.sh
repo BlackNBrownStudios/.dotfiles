@@ -26,7 +26,7 @@
 #
 # Never fails and never waits: a wake that is not written is read by the next timed pass.
 # shellcheck source=agent-store.sh
-[[ -n ${_AGENT_STORE_LIB-} ]] || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
+declare -F store_dir >/dev/null || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
 dispatch_wake() {
   local d
   d="${FLEET_DISPATCH_DIR:-$(store_dir dispatch --write 2>/dev/null)}" || return 0

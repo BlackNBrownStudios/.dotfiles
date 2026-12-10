@@ -11,7 +11,7 @@
 # Usage and troubleshooting: .local/src/docs/settings.md.
 SETTINGS_REGISTRY="${SETTINGS_REGISTRY:-$HOME/.config/agentctl/settings.json}"
 # shellcheck source=agent-store.sh
-[[ -n ${_AGENT_STORE_LIB-} ]] || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
+declare -F store_dir >/dev/null || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
 # settings_paths -> SETTINGS_OVERRIDES, SETTINGS_HISTORY and SETTINGS_HOOK_REPORT set, or 2, naming why,
 # when the store registry cannot say where they live. Tried quietly at load, as _settings_ready is, and
 # again loudly by each reader and writer: a sourcer that touches no override (skill-drift --lint, from

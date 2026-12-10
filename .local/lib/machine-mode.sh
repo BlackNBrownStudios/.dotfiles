@@ -13,7 +13,7 @@
 # troubleshooting: .local/src/docs/machine-mode.md
 
 # shellcheck source=agent-store.sh
-[[ -n ${_AGENT_STORE_LIB-} ]] || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
+declare -F store_dir >/dev/null || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
 _as_real "${BASH_SOURCE[0]}"
 _mm_conf="${_AS_REAL%/*}/../../.config/machine-mode"
 : "${MACHINE_MODE_MODES:=$_mm_conf/modes}"
