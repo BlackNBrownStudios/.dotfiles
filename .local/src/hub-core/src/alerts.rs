@@ -337,10 +337,11 @@ pub struct Alerts {
     /// alert firing, the open fixes, the watches tripped or failing. History carries none.
     pub strip: BTreeMap<&'static str, usize>,
     /// One line per source that could not be read, `<source>: <why>`.
-    pub errors: Vec<String>,
-    /// The pages and clears ntfy has not taken yet, oldest first (`with_pending`); empty until a
-    /// surface reads them.
-    pub pending: Vec<Pending>,
+    pub errors: Vec<Shown>,
+    /// The live sessions and their buckets (`Infra::sessions`, fleet-state's document), for the
+    /// agents line of `pulse`; none when that document is stale or unread.
+    #[serde(skip)]
+    pub sessions: Option<crate::session_table::Count>,
 }
 
 /// One page or clear waiting in agent-notify's spool for ntfy, as `agent-notify pending` lists it.
@@ -411,15 +412,123 @@ pub fn pending(r: &dyn crate::session_actions::Runner) -> Result<Vec<Pending>, S
         .map_err(|e| format!("agent-notify pending: {e}"))
 }
 
-/// Add a `pending` read; a failed one is one more error line.
-pub fn with_pending(a: &mut Alerts, read: Result<Vec<Pending>, String>) {
-    match read {
-        Ok(p) => a.pending = p,
-        Err(e) => a.errors.push(e),
+/// Pages waiting this long or longer turn the ntfy line red: ntfy is not taking them.
+// mechanism: Sentinel flushes the spool every 60s tick, so 15 minutes is ~15 failed flushes, not a pass yet to run
+pub const PENDING_RED_MIN: i64 = 15;
+
+/// One line of Health's head: a source, its level and the one phrase that says why.
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct PulseLine {
+    pub name: &'static str,
+    #[serde(flatten, serialize_with = "crate::home::toned")]
+    pub level: Level,
+    pub why: Shown,
+}
+
+/// Health's three lines, in this order: ntfy (the pages it has not taken, from `pending`, the
+/// caller's `agent-notify pending` read, aged at `now`), agents (the agents chip and the session
+/// count) and ci (the ci chip and the machinery reds, the list the CI card counts). Pure over what
+/// `a` holds.
+pub fn pulse(a: &Alerts, pending: Result<&[Pending], &str>, now: i64) -> Vec<PulseLine> {
+    vec![
+        ntfy_line(pending, now),
+        chip_line(a, "agents", Some(agents_why(a))),
+        ci_line(a),
+    ]
+}
+
+fn pulse_line(name: &'static str, level: Level, why: &str) -> PulseLine {
+    PulseLine {
+        name,
+        level,
+        why: Shown::sub(why),
     }
 }
 
+/// Ok on an empty spool, amber while the oldest page or clear is younger than `PENDING_RED_MIN`,
+/// red at or past it; a failed read is no data with its error.
+fn ntfy_line(pending: Result<&[Pending], &str>, now: i64) -> PulseLine {
+    let p = match pending {
+        Err(e) => return pulse_line("ntfy", Level::Nodata, e),
+        Ok([]) => return pulse_line("ntfy", Level::Ok, "no pages waiting"),
+        Ok(p) => p,
+    };
+    let age = p
+        .iter()
+        .filter_map(|p| crate::fleet::ts(&p.at))
+        .min()
+        .map(|t| (now - t).max(0));
+    let level = match age {
+        Some(s) if s >= PENDING_RED_MIN * 60 => Level::Red,
+        _ => Level::Warn,
+    };
+    let clears = p.iter().filter(|p| p.clear()).count();
+    let what = [("page", p.len() - clears), ("clear", clears)]
+        .into_iter()
+        .filter(|(_, n)| *n > 0)
+        .map(|(w, n)| agent_core::fmt::counted(n, w))
+        .collect::<Vec<_>>()
+        .join(" and ");
+    let when = age.map_or("of unknown age".into(), agent_core::fmt::age);
+    let line = format!("{what} waiting, oldest {when}");
+    pulse_line("ntfy", level, &line)
+}
+
+/// A domain's line: its chip's level and `why`, or no data when it has no chip, saying why and
+/// keeping `why` when it comes from a read of its own.
+fn chip_line(a: &Alerts, name: &'static str, why: Option<String>) -> PulseLine {
+    let missing = match a.health.iter().find(|c| c.name == name) {
+        Some(c) => return pulse_line(name, c.level, why.as_deref().unwrap_or_default()),
+        None if a.health.is_empty() => "no status: Prometheus did not answer".to_string(),
+        None => format!("no {name} status in Prometheus"),
+    };
+    let line = [Some(missing), why].into_iter().flatten();
+    pulse_line(name, Level::Nodata, &line.collect::<Vec<_>>().join("; "))
+}
+
+/// The ci chip's level, raised to red by a machinery red (a runner down, a job no runner takes,
+/// a stuck run: `machinery`, which turns the CI card red too), the first named and the rest
+/// counted; with none, a chip that is not green names its rollup.
+fn ci_line(a: &Alerts) -> PulseLine {
+    let reds: Vec<&Alert> = a.firing.iter().filter(|r| r.source == "infra").collect();
+    let mut l = chip_line(a, "ci", None);
+    if l.level == Level::Nodata {
+        return l;
+    }
+    let why = match reds.as_slice() {
+        [] if l.level == Level::Ok => "no runner down or stuck run".to_string(),
+        [] => format!(
+            "ci rollup {}, no runner down or stuck run",
+            l.level.word().to_lowercase()
+        ),
+        [r] => r.what.full().to_string(),
+        [r, rest @ ..] => format!("{}, +{} more", r.what.full(), rest.len()),
+    };
+    if !reds.is_empty() {
+        l.level = Level::Red;
+    }
+    l.why = Shown::sub(&why);
+    l
+}
+
+/// The open and stalled sessions, and the hosts the fleet pass could not read.
+fn agents_why(a: &Alerts) -> String {
+    let Some(c) = &a.sessions else {
+        return "sessions unread: fleet state stale or missing".into();
+    };
+    let mut w = format!("{} open, {} stalled", c.total, c.bucket("STALLED"));
+    if !c.unread.is_empty() {
+        w.push_str(&format!(", {} unread", c.unread.join(", ")));
+    }
+    w
+}
+
 impl Alerts {
+    /// The error line that says `source` (by the line's prefix) was not read, if one does.
+    pub fn unread(&self, source: &str) -> Option<&Shown> {
+        self.errors.iter().find(|e| e.full().starts_with(source))
+    }
+
     /// Every firing alert, one a place: a rule's row is its alerts. A machine's page matches
     /// these, since a rule's row names no one place.
     pub fn pages(&self) -> impl Iterator<Item = &Alert> {
@@ -975,8 +1084,8 @@ pub fn join(
         watches,
         counts,
         strip,
-        errors,
-        pending: vec![],
+        errors: Shown::notes(errors),
+        sessions: infra.sessions.clone(),
     }
 }
 

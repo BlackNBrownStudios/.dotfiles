@@ -226,7 +226,7 @@ details.csec > summary h2.sec { display: inline-flex; gap: 6px; margin: 12px 0 8
 .ract { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 6px; }
 .spanel .rstop { margin: 0 0 8px; }
 .rfacts { margin: 0 0 10px; }
-.rmoves { display: grid; grid-template-columns: max-content max-content minmax(12ch, 1fr) max-content; gap: 2px 16px; font-size: var(--fs-xs); margin: 0 0 10px; }
+.rmoves { display: grid; grid-template-columns: repeat(4, max-content); justify-content: start; gap: 2px 24px; font-size: var(--fs-xs); margin: 0 0 10px; }
 .rmh { color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--line); padding-bottom: 2px; } .rmn { text-align: right; font-family: var(--mono); }
 .spanel details.cfold > summary { font-weight: 600; } .spanel details.cfold > summary .n { color: var(--muted); font-weight: 400; }
 .rprobs { display: grid; gap: 1px; margin-top: 4px; }

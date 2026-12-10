@@ -29,11 +29,10 @@
 
 set -u
 
-CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/waybar"
-REGISTRY="$CONF_DIR/modules.registry"
+# shellcheck source=paths.sh
+. "${BASH_SOURCE[0]%/*}/paths.sh"   # CONF_DIR, REGISTRY, PIN_SHOWN: a source is no fork, so the gate stays cheap
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/waybar"
 OFF="$STATE_DIR/modules.off"
-PIN_SHOWN="${XDG_RUNTIME_DIR:-/tmp}/waybar-pin.shown"
 
 # --- gate ---------------------------------------------------------------------
 # The hot path: waybar runs this once per module every couple of seconds, so it

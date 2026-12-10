@@ -1,0 +1,183 @@
+//! The chain ops read what chain.sh gathered:
+//!
+//! - `chain-links --now EPOCH --days N --fix EPOCH --grace SECONDS [--items FILE] [--done FILE]
+//!   [--feed FILE] [--projects FILE] [--ci FILE] [--reopens FILE] [--orphans FILE] [--epics FILE]
+//!   [--canary FILE]`: chain_links' ten `key=value` lines over the reads it gathered; a source with
+//!   no flag is one it could not read, so its KPIs print `?`. `--orphans`, `--epics` and `--canary`
+//!   are what the jq home of row_owned, epic_landed and run_mode_is answered (chain.sh asks it).
+//! - `chain-release`: release_kpis' `{overdue, drift}` on stdin as chain_release's two lines.
+//! - `row-last --ingest FILE --actions A|B`: `{"<from>:<id>": <epoch of its newest event>}`, compact,
+//!   over the record's events of those actions (literal words); `{}` when the record cannot be read.
+//! - `orphan-held --dir DIR --now EPOCH --gap SECS --grace SECS --rows JSON [--wait SECS] [--count]`:
+//!   the rows of the JSON array first seen orphaned `grace` or more before now, one a line, or with
+//!   `--count` how many, from `DIR/chain.orphans.tsv`; with `--wait` the file is rewritten to hold just
+//!   these rows, under its lock, waiting that long for it. Exits 1 when it cannot be.
+//! - `chain-notes --days N --lead-days N --ingest-path FILE [--orphans FILE] [--behind TEXT]
+//!   [--oldest FILE] [--links FILE] [--plans-old FILE] [--loose FILE] [--prio FILE] [--release FILE]
+//!   [--held TEXT] [--lead FILE] [--stats FILE]`: the lines under the chain table; a source with no
+//!   flag is one that could not be read.
+
+use super::{flags_only, need, print, stdin_value, whole, Fail};
+use crate::bench::{board, chain, notes, orphans};
+use crate::call::Call;
+use crate::json;
+use std::path::Path;
+
+/// The chain ops (orphans.rs, notes.rs); false for an op that is none of them.
+pub(super) fn op(c: &Call) -> Result<bool, Fail> {
+    match c.op.as_str() {
+        "chain-links" => links_cmd(c)?,
+        "chain-release" => {
+            flags_only(c, &[])?;
+            print_strs(&chain::release_lines(&stdin_value()?))?;
+        }
+        "row-last" => row_last_cmd(c)?,
+        "orphan-held" => orphan_cmd(c)?,
+        "chain-notes" => notes_cmd(c)?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+fn print_strs(lines: &[String]) -> Result<(), Fail> {
+    print(&lines.iter().map(|l| format!("{l}\n")).collect::<String>())
+}
+
+/// chain-links: the link KPIs over the reads chain_links gathered, one `key=value` line each.
+fn links_cmd(c: &Call) -> Result<(), Fail> {
+    flags_only(
+        c,
+        &[
+            "--now",
+            "--days",
+            "--fix",
+            "--grace",
+            "--items",
+            "--done",
+            "--feed",
+            "--projects",
+            "--ci",
+            "--reopens",
+            "--orphans",
+            "--epics",
+            "--canary",
+        ],
+    )?;
+    let read = |f: &str| -> Result<Option<json::Value>, Fail> {
+        c.flag(f)
+            .map(|p| board::first(Path::new(p)).map_err(Fail::Read))
+            .transpose()
+    };
+    let l = chain::Links {
+        t: whole(c, "--now")?,
+        days: whole(c, "--days")?,
+        fix: whole(c, "--fix")?,
+        grace: whole(c, "--grace")?,
+        items: read("--items")?,
+        done: read("--done")?,
+        feed: read("--feed")?,
+        projects: read("--projects")?,
+        ci: read("--ci")?,
+        reopens: read("--reopens")?.unwrap_or(json::Value::Obj(vec![])),
+        orphans: read("--orphans")?,
+        epics: read("--epics")?,
+        canary: read("--canary")?
+            .iter()
+            .flat_map(|v| v.items())
+            .filter_map(|v| v.as_f64().map(|n| n as usize))
+            .collect(),
+    };
+    print_strs(&chain::lines(&l).map_err(Fail::Read)?)
+}
+
+/// row-last: each row's newest event of the actions, over the ingest record.
+fn row_last_cmd(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--ingest", "--actions"])?;
+    let actions: Vec<&str> = need(c, "--actions")?.split('|').collect();
+    print(&(orphans::row_last(Path::new(need(c, "--ingest")?), &actions) + "\n"))
+}
+
+/// orphan-held: the orphaned rows held past the reap's grace, and the sightings file behind them.
+fn orphan_cmd(c: &Call) -> Result<(), Fail> {
+    flags_only(
+        c,
+        &[
+            "--dir", "--now", "--gap", "--grace", "--rows", "--wait", "--count",
+        ],
+    )?;
+    let rows = json::parse(need(c, "--rows")?)
+        .ok_or_else(|| "orphan-held: --rows is a JSON array".to_string())?;
+    if !matches!(rows, json::Value::Arr(_)) {
+        return Err("orphan-held: --rows is a JSON array".to_string().into());
+    }
+    let rows: Option<Vec<String>> = rows
+        .items()
+        .iter()
+        .map(|r| r.as_str().map(String::from))
+        .collect();
+    let rows = rows.ok_or_else(|| "orphan-held: --rows holds strings".to_string())?;
+    let s = orphans::Sight {
+        dir: Path::new(need(c, "--dir")?),
+        now: whole(c, "--now")?,
+        gap: whole(c, "--gap")?,
+        grace: whole(c, "--grace")?,
+    };
+    let wait = match c.flag("--wait") {
+        Some(_) => Some(whole::<u64>(c, "--wait")?),
+        None => None,
+    };
+    let held = orphans::held(&s, &rows, wait).map_err(Fail::Read)?;
+    if c.flag("--count").is_some() {
+        return print(&format!("{}\n", held.len()));
+    }
+    print(&held.iter().map(|r| format!("{r}\n")).collect::<String>())
+}
+
+/// chain-notes: the lines under the chain table, over the sources chain.sh gathered.
+fn notes_cmd(c: &Call) -> Result<(), Fail> {
+    const KNOWN: [&str; 14] = [
+        "--days",
+        "--lead-days",
+        "--ingest-path",
+        "--orphans",
+        "--behind",
+        "--oldest",
+        "--links",
+        "--plans-old",
+        "--loose",
+        "--prio",
+        "--release",
+        "--held",
+        "--lead",
+        "--stats",
+    ];
+    flags_only(c, &KNOWN)?;
+    let text = |f: &str| c.flag(f).and_then(|p| std::fs::read(p).ok());
+    let text = |f: &str| text(f).map(|b| String::from_utf8_lossy(&b).into_owned());
+    let value = |f: &str| text(f).and_then(|t| json::parse(t.trim()));
+    let orphans = text("--orphans");
+    let (held_note, loose) = (text("--plans-old"), text("--loose"));
+    let loose = loose.and_then(|t| {
+        json::stream(&t)
+            .map(|r| r.map(|(v, _)| v))
+            .collect::<Result<Vec<_>, _>>()
+            .ok()
+    });
+    let n = notes::Notes {
+        orphans: orphans.as_deref(),
+        behind: c.flag("--behind").unwrap_or(""),
+        oldest: value("--oldest"),
+        links: value("--links"),
+        plans_old: held_note.as_deref().unwrap_or(""),
+        loose,
+        prio: value("--prio"),
+        release: value("--release"),
+        held: c.flag("--held").unwrap_or(""),
+        lead: value("--lead"),
+        stats: value("--stats"),
+        ingest: need(c, "--ingest-path")?,
+        days: need(c, "--days")?,
+        lead_days: need(c, "--lead-days")?,
+    };
+    print(&notes::lines(&n))
+}

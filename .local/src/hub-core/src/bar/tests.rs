@@ -280,7 +280,7 @@ fn each_machine_counts_its_sessions_by_space_and_model_with_a_workers_slots() {
     assert!(
         old.errors
             .iter()
-            .any(|e| e.contains("workers' slots are not shown")),
+            .any(|e| e.full().contains("workers' slots are not shown")),
         "{:?}",
         old.errors
     );
@@ -445,7 +445,7 @@ fn a_stale_state_document_sends_no_sessions_and_says_so() {
     assert!(
         bar.errors
             .iter()
-            .any(|e| e.contains("fleet state stopped reporting")),
+            .any(|e| e.full().contains("fleet state stopped reporting")),
         "{:?}",
         bar.errors
     );
@@ -465,7 +465,7 @@ fn a_silent_worker_is_named_beside_the_rows_that_remain() {
         NOW,
     );
     assert_eq!(bar.sessions.len(), 1);
-    assert!(bar.errors.iter().any(|e| e.contains("razer-laptop")));
+    assert!(bar.errors.iter().any(|e| e.full().contains("razer-laptop")));
 }
 
 #[test]
@@ -551,7 +551,7 @@ fn a_stale_candidates_snapshot_is_named_and_its_rows_are_not_shown() {
     assert!(
         old.errors
             .iter()
-            .any(|e| e.contains("snapshot was written")),
+            .any(|e| e.full().contains("snapshot was written")),
         "{:?}",
         old.errors
     );
@@ -578,7 +578,9 @@ fn a_source_that_failed_is_named_and_leaves_its_part_empty() {
     assert!(bar.drain.is_none());
     assert_eq!(bar.errors.len(), 4, "{:?}", bar.errors);
     assert!(
-        bar.errors.iter().any(|e| e.starts_with("dispatch hosts:")),
+        bar.errors
+            .iter()
+            .any(|e| e.full().starts_with("dispatch hosts:")),
         "{:?}",
         bar.errors
     );
@@ -682,7 +684,7 @@ fn lease(held: i32, sub: (i32, &str)) -> Lease {
 fn here() -> Bar {
     Bar {
         as_of: NOW,
-        errors: vec!["built here".into()],
+        errors: vec![Shown::note("built here")],
         ..Bar::default()
     }
 }

@@ -70,15 +70,6 @@ failed_units() {
   done
 }
 
-# unit_reset_why <unit> <LoadState> <Transient> -> why a failed unit has nothing left to fix but its
-# failed state, rc 1 when it has a cause to fix (triage_reset_gone). A transient service is a
-# systemd-run job of any name, auto (run-u<N>) or --unit (hd-proof-ucp-3449, ar-6975).
-unit_reset_why() {
-  if [ "$2" = not-found ]; then echo 'the unit file is gone'
-  elif [[ $1 == *.service && $3 == yes ]]; then echo 'a hand systemd-run with no --collect'
-  else return 1; fi
-}
-
 # triage_alert_rows <since epoch> <severity> -> key, text and priority for each alert the aggregate
 # watch lists, so each firing alert (name and host) has a row, a cause and
 # a red item of its own, and the row closes when that alert clears (triage_retire). Rc 1 when the
@@ -101,15 +92,11 @@ triage_alert_rows() {
 # FAILED, a failed unit and a high or urgent watch are #high. Sentinel stays observe-only: this
 # reads its state files.
 triage_rows() {
-  local u res load trans f n since sev what why t unc qowner title
+  local f n since sev what why t unc qowner title
   t=$(now)
   triage_runner_rows
-  failed_units | while IFS=$'\t' read -r u res load trans; do
-    # a unit triage_reset_gone cleared (or, on a dry run, would) is no fault
-    grep -qxF -- "$u" <<<"${TRIAGE_GONE:-}" && continue
-    printf 'fix(unit): %s failed\tfix(unit): %s failed: %s%s\t#high\n' "$u" "$u" "${res:-unknown}" \
-      "$(why=$(unit_reset_why "$u" "$load" "$trans") && echo ", $why")"
-  done
+  # less a unit triage_reset_gone cleared (or, on a dry run, would): it is no fault
+  failed_units | bench_store triage-unit-rows --gone <(printf '%s\n' "${TRIAGE_GONE:-}")
   for f in "$TRIAGE_WATCH_STATE"/*.state; do
     [ -e "$f" ] || continue
     n=$(basename "$f" .state)
@@ -175,30 +162,13 @@ log_lines() {
   return 0
 }
 
-# log_sig <runner> <normalized line> -> the 8-hex signature a fix(logs) row key carries
-log_sig() { printf '%s\t%s' "$1" "$2" | sha1sum | cut -c1-8; }
-
 # triage_log_rows -> one row per runner stderr error signature seen in BENCH_GUARD_RECUR or more
 # runs of the last TRIAGE_LOG_HOURS, one of them among the runner's newest BENCH_GUARD_RECUR readable
 # runs: a cause fixed earlier in the window is not red now, and cause_tries would count its merged
 # fix as one that did not hold. That many runs outlast a dispatch pass for the fastest runner, so an
-# intermittent error is still seen. #high at twice the recurrence.
-triage_log_rows() {
-  local name norm n sample sig
-  log_lines |
-  awk -F'\t' -v min="$BENCH_GUARD_RECUR" '
-    NF == 2 { run[$1, ++runs[$1]] = $2; next }
-    { k = $1 FS $3; r[k] = $1; if (!((k, $2) in seen)) { seen[k, $2] = 1; n[k]++ } if (!(k in s)) s[k] = $4 }
-    END { for (k in n) if (n[k] >= min) for (j = runs[r[k]]; j > 0 && j > runs[r[k]] - min; j--)
-            if ((k, run[r[k], j]) in seen) { print k FS n[k] FS s[k]; break } }' |
-  while IFS=$'\t' read -r name norm n sample; do
-    sig=$(log_sig "$name" "$norm")
-    # a # would read as a tag on the board
-    sample=$(sed -E 's/^\[[^]]*\][[:space:]]*//; s/#/no./g' <<<"$sample" | cut -c1-80)
-    printf 'fix(logs): %s error %s:\tfix(logs): %s error %s: %s\t%s\n' "$name" "$sig" "$name" "$sig" "$sample" \
-      "$( [ "$n" -ge $((BENCH_GUARD_RECUR * 2)) ] && echo '#high' || echo '#low')"
-  done | sort
-}
+# intermittent error is still seen. #high at twice the recurrence. The math and each row's 8-hex
+# signature are the binary's (triage-log-rows).
+triage_log_rows() { log_lines | bench_store triage-log-rows --recur "$BENCH_GUARD_RECUR"; }
 
 # bench_red_items <epoch> -> the cc:red_now items red now and TRIAGE_WATCH_AFTER ago, the same patience a
 # watch gets, because the rule has no "since" to read.
@@ -207,24 +177,14 @@ bench_red_items() {
 }
 
 # triage_red_rows -> a row for each cc:red_now item with no state on this machine: reds another host
-# watches, such as the voice pucks. A watch or runner with local state already has its own row.
+# watches, such as the voice pucks. A watch or runner with local state already has its own row
+# (the binary's triage-red-rows reads both).
 triage_red_rows() {
-  local item n
-  $TRIAGE_RED_CMD "$(now)" | while IFS= read -r item; do
-    [ -n "$item" ] || continue
-    n=${item#* }; n=${n//_/-}
-    [ -e "$TRIAGE_WATCH_STATE/$n.state" ] || [ -e "$LEDGER_CONF_DIR/$n.conf" ] && continue
-    printf 'check(red): %s is red\tcheck(red): %s is red\t#low\n' "$item" "$item"
-  done
+  $TRIAGE_RED_CMD "$(now)" | bench_store triage-red-rows --watch-state "$TRIAGE_WATCH_STATE" --conf-dir "$LEDGER_CONF_DIR"
 }
-
 
 # reds_spent -> the count of TRIAGE_SPENT_FILE, ? when no triage pass wrote it in TRIAGE_SPENT_STALE_MIN
-reds_spent() {
-  if [ -n "$(find "$TRIAGE_SPENT_FILE" -mmin "-$TRIAGE_SPENT_STALE_MIN" 2>/dev/null)" ]; then
-    echo "reds_spent=$(grep -c . "$TRIAGE_SPENT_FILE")"
-  else echo "reds_spent=?"; fi
-}
+reds_spent() { bench_store reds-spent --file "$TRIAGE_SPENT_FILE" --stale-min "$TRIAGE_SPENT_STALE_MIN"; }
 
 # hold_ledger <owner/repo> -> "<ledger name> <base branch>" from `schedules-sync repos`, the one
 # list of watched repos: a GitHub repo as listed, else a Forgejo one as forgejo:owner/repo (the
@@ -237,7 +197,7 @@ hold_ledger() {
       // (on("prs-only") | "prs-only \(.base)") // $fallback'
 }
 
-# hold_moved <merges> -> the merges, each GitHub repo the run ledger does not list renamed to the slug
+# hold_moved <merges, one a line> -> the merges, one a line, each GitHub repo the run ledger does not list renamed to the slug
 # GitHub answers for it. A merge is recorded under its repo's slug at the time, and a moved repo's
 # old slug is in no list: Kblack0610/.dotfiles became kblack0610-lab/.dotfiles on 2026-12-08, and
 # its merges from before then read "not in the run ledger" and were held against nothing. A repo
@@ -261,9 +221,9 @@ hold_moved() {
     jq -e --arg r "${to,,}" 'index($r)' <<<"$listed" >/dev/null || continue
     moved=$(jq -c --arg f "$repo" --arg t "$to" '. + {($f): $t}' <<<"$moved")
   # bounded: listed is the ledger's repo list (tens of slugs), moved one pair per moved repo
-  done < <(jq -r --argjson l "$listed" 'map(.repo) | unique[] | select(ascii_downcase | IN($l[]) | not)' <<<"$1")
+  done < <(jq -rn --argjson l "$listed" '[inputs.repo] | unique[] | select(ascii_downcase | IN($l[]) | not)' <<<"$1")
   # bounded: one old -> new slug pair per moved repo
-  jq -c --argjson m "$moved" 'map(.repo = ($m[.repo] // .repo))' <<<"$1"
+  jq -c --argjson m "$moved" '.repo = ($m[.repo] // .repo)' <<<"$1"
 }
 
 # hold_moved_to <owner/repo> -> the slug GitHub answers for it; rc 1 when that is the same slug, so hold_memo
@@ -323,16 +283,14 @@ hold_test() {
 # against a merge: one landed at or before the first red and within HOLD_HOURS of it. A merge's time
 # is its own run's, since the item finishes after the push. The failed bats files narrow that to the
 # merges whose area they are, the ones the Stop hook would pick for what each changed; a red that names none (lint, rust, a timeout) leaves only the merges
-# in last green..first red. The runs reach jq by file, since main's push runs pass the 128 KB
-# one-argument limit (ar-1619).
+# in last green..first red. The window, the hits since green and the record are the binary's
+# (hold-streak-near, -hits, -record); the runs reach it by file, since main's push runs pass the
+# 128 KB one-argument limit (ar-1619).
 hold_streak() {
   local repo=$1 streak=$2 near id failed sha msha m f paths hits unread=0
   local -A body
-  # bounded: arithmetic, one number
-  near=$(jq -c --arg repo "$repo" --slurpfile s <(printf '%s\n' "$streak") --slurpfile runs <(printf '%s\n' "$3") --argjson h "$((HOLD_HOURS * 3600))" "$JQ_LIB"'
-    ($s[0].red.createdAt | ep) as $red | .[] | select(.repo == $repo)
-    | . as $m | .at = (([$runs[0][] | select(.workflowPath == $s[0].red.workflowPath and .headSha == $m.sha) | .createdAt | ep] | first) // $m.at)
-    | select(.at <= $red and $red - .at <= $h)' <<<"$4")
+  near=$(bench_store hold-streak-near --repo "$repo" --streak <(printf '%s\n' "$streak") --runs <(printf '%s\n' "$3") \
+    --hold-s "$((HOLD_HOURS * 3600))" <<<"$4") || return 1
   [ -n "$near" ] || return 0
   id=$(jq -r .red.id <<<"$streak")
   failed=$(hold_memo "failed_${repo//\//_}_$id" hold_failed "$repo" "$id") ||
@@ -352,13 +310,10 @@ hold_streak() {
       done
     done <<<"$near"; exit "$rc") || unread=1
   else
-    hits=$(jq -c --slurpfile s <(printf '%s\n' "$streak") "$JQ_LIB"'select(.at > ($s[0].green.createdAt | ep))' <<<"$near")
+    hits=$(bench_store hold-streak-hits --streak <(printf '%s\n' "$streak") <<<"$near") || return 1
   fi
   [ -n "$hits" ] || return "$unread"
-  jq -cs --slurpfile s <(printf '%s\n' "$streak") --arg failed "$failed" '
-    {name: "ci-\($s[0].red.headSha[0:8])-\($s[0].workflow | ascii_downcase | gsub("[^a-z0-9]+"; "-"))",
-     what: "\($s[0].workflow) red at \($s[0].red.headSha[0:8])\(if $failed == "" then ", no bats file named" else ": " + ($failed | split("\n") | join(", ")) end)",
-     merges: .}' <<<"$hits"
+  bench_store hold-streak-record --streak <(printf '%s\n' "$streak") --failed "$failed" <<<"$hits" || return 1
   return "$unread"
 }
 
@@ -397,8 +352,8 @@ liveness_reach() {
   done
 }
 
-# hold_reaching <merges> <reach> -> each merge, a line, that changed a file of the reach in its repo;
-# rc 1 when a merge's files cannot be read
+# hold_reaching <merges, one a line> <reach> -> each merge, a line, that changed a file of the
+# reach in its repo; rc 1 when a merge's files cannot be read
 hold_reaching() {
   local m repo msha paths rc=0
   [ -n "$2" ] || return 0
@@ -409,7 +364,7 @@ hold_reaching() {
       { say "hold: cannot read the files of $repo ${msha:0:8}"; rc=1; continue; }
     awk -F'\t' -v r="${repo,,}" 'NR == FNR { if ($1 == r) want[$2]; next } $0 in want { f = 1; exit } END { exit !f }' \
       <(printf '%s\n' "$2") <(printf '%s\n' "$paths") && printf '%s\n' "$m"
-  done < <(jq -c '.[]' <<<"$1")
+  done <<<"$1"
   return "$rc"
 }
 
@@ -419,24 +374,21 @@ hold_reaching() {
 # A repo or run that cannot be read, or that the run ledger does not hold, says so and
 # counts as nothing, and the return is 1 so a caller that needs "not red" can tell that from "unknown".
 # A repo the ledger lists for its PRs alone (prs-only) has no main to guard: it is skipped quietly.
+# The merges, one a line, the trip's window and the record are the binary's (hold-merges,
+# hold-trip-near, hold-trip-record).
 hold_reds() {
   local t=$1 merges repo runs rc streak since near hits='' reach w=fleet-liveness h=$((HOLD_HOURS * 3600)) unread=0
   # pr: and merged: are lists in step, one PR per repo (agent-land)
-  merges=$(jq -c "$JQ_LIB"'[.[] | select(tagged("cleanup") and (.merged // "") != "" and (.finished | ep) != null)
-    | . as $i | [(.pr | tostring | split(" ")), (.merged | tostring | split(" "))] | transpose[]
-    | select((.[0] // "" | test("^[^/# ]+/[^/# ]+#[0-9]+$")) and .[1] != null)
-    | {slug: $i.slug, repo: (.[0] | split("#")[0]), n: (.[0] | split("#")[1]), sha: .[1], at: ($i.finished | ep)}]' <<<"$2") || return 1
-  [ "$merges" != '[]' ] || return 0
+  merges=$(bench_store hold-merges <<<"$2") || return 1
+  [ -n "$merges" ] || return 0
   merges=$(hold_moved "$merges") || return 1
   if since=$(watch_tripped_since "$w" "$t"); then
-    # bounded: a number, flag or timestamp
-    near=$(jq -c --slurpfile s <(printf '%s\n' "$since") --argjson h "$h" 'map(select(.at <= $s[0] and $s[0] - .at <= $h))' <<<"$merges")
-    if [ "$near" != '[]' ]; then
+    near=$(bench_store hold-trip-near --since "$since" --hold-s "$h" <<<"$merges") || { near=''; unread=1; }
+    if [ -n "$near" ]; then
       reach=$(liveness_reach) || { say "hold: cannot read the fleet-liveness probe output"; unread=1; }
       hits=$(hold_reaching "$near" "$reach") || unread=1
     fi
-    [ -z "$hits" ] || jq -cs --slurpfile s <(printf '%s\n' "$since") --arg w "$w" \
-      '{name: "liveness-\($s[0])", what: "\($w) tripped, evidence: watch-companion-loop list --long \($w)", merges: .}' <<<"$hits"
+    [ -z "$hits" ] || bench_store hold-trip-record --since "$since" --watch "$w" <<<"$hits" || unread=1
   fi
   while IFS= read -r repo; do
     rc=0; runs=$(hold_runs "$repo") || rc=$?
@@ -447,7 +399,7 @@ hold_reds() {
     while IFS= read -r streak; do
       hold_streak "$repo" "$streak" "$runs" "$merges" || unread=1
     done < <(jq -c "$MAIN_LIVE | $MAIN_STREAKS"' | select(.green)' <<<"$runs")
-  done < <(jq -r 'map(.repo) | unique[]' <<<"$merges")
+  done < <(jq -r .repo <<<"$merges" | LC_ALL=C sort -u)
   return "$unread"
 }
 
@@ -458,9 +410,7 @@ reds_queue_lines() {
 
 # reds_items <now> -> the queue items of the last REDS_DAYS as one array; rc 1 when unreadable.
 # fleet-triage reads row holds from every item, so this one keeps them all.
-reds_items() {
-  reds_queue_lines "$1" | jq -cs .
-}
+reds_items() { reds_queue_lines "$1" | bench_store reds-items; }
 
 # red_cleanup_items <now> -> the red and cleanup items of the last REDS_DAYS as one array, the only
 # ones reds_json and its readers look at; rc 1 when unreadable. The rest are kept out as the lines
@@ -479,8 +429,9 @@ reds_live() {
   watch_keys TRIP
 }
 
-# watch_since <watch> -> the epoch Sentinel's <watch>.since holds; nothing when it is missing or not a number
-watch_since() { sed -n '1{/^[0-9][0-9]*$/p}' "$TRIAGE_WATCH_STATE/$1.since" 2>/dev/null; }
+# watch_since <watch> -> the epoch Sentinel's <watch>.since holds; nothing when it is missing or not a
+# number, and status 1 when it cannot be read
+watch_since() { bench_store triage-watch-since --watch-state "$TRIAGE_WATCH_STATE" --watch "$1"; }
 
 # watch_keys <state> -> the row key of every watch in that Sentinel state, one a line (watch_title), less a paused or off one
 watch_keys() {
@@ -497,43 +448,32 @@ watch_keys() {
   done
 }
 
-# red_titles <items> -> {<title>: {area, name}} for each red item whose title parses as
-# `type(area): <name> ...` with a name word, from one `notes row parse` (the grammar's home); fails, saying so,
-# when the verb fails or answers short. A newline in a title reads as a space, as in reds_json.
+# red_titles <titles> -> `notes row parse`'s line for each title (reds-titles' lines, in order),
+# which reds-json joins to its title (the grammar's home is notes-cli); nothing for no title. Fails,
+# saying so, when the verb fails; reds-json fails when it answers short.
 red_titles() {
-  local titles parsed
-  titles=$(jq -c "$JQ_LIB"'[.[] | select(tagged("red")) | .title // .task // "" | gsub("\n"; " ")] | unique' <<<"$1") || return 1
-  [ "$titles" != '[]' ] || { echo '{}'; return 0; }
-  parsed=$(jq -r '.[]' <<<"$titles" | notes row parse) ||
-    { say "reds: notes row parse failed (an old notes? notes-bootstrap --build-only)"; return 1; }
-  # titles grows with the queue, past the 128 KB one argument can carry (reds_json): it comes in as a file
-  jq -cRn --slurpfile t <(printf '%s\n' "$titles") '$t[0] as $t | [inputs | split("\t")] as $p
-      | if ($p | length) != ($t | length) then error("short") else . end
-      | [range($t | length) as $i | select($p[$i][3] == "1")
-         | {key: $t[$i], value: {area: $p[$i][1], name: ([$p[$i][2] | capture("^(?<n>[^ ,;]+)").n][0])}}
-         | select(.value.name != null)] | from_entries' <<<"$parsed" ||
-    { say "reds: notes row parse answered short, or jq failed (its error is above)"; return 1; }
+  [ -n "$1" ] || return 0
+  notes row parse <<<"$1" || { say "reds: notes row parse failed (an old notes? notes-bootstrap --build-only)"; return 1; }
 }
 
-# routed_titles <items> -> {<title>: <outcome>} for each red item whose row TRIAGE_ROUTES sends to
-# alert ("alert route": its owner item files the human's part as one ask and fixes what is not
-# theirs) or to owned:<row> ("owned": that row is the red's owner, as triage reads both, triage.sh
-# cause_tries), so no merge alone clears it.
+# routed_titles <titles> -> "<route> TAB <title>" for each title a TRIAGE_ROUTES line matches
+# (triage_line). reds-json reads alert as "alert route" (its owner item files the human's part as one
+# ask and fixes what is not theirs) and owned:<row> as "owned" (that row is the red's owner, as
+# triage reads both, triage.sh cause_tries), so no merge alone clears it.
 # A closed owner row is routes_unresolved's to flag, as triage still reads the route as owned.
 routed_titles() {
-  jq -r "$JQ_LIB"'.[] | select(tagged("red")) | .title // .task // "" | gsub("\n"; " ")' <<<"$1" | sort -u |
-    while IFS= read -r title; do
-      triage_line "$title" || continue
-      case "$route" in
-        alert) jq -cn --arg k "$title" '{($k): "alert route"}' ;;
-        owned:?*) jq -cn --arg k "$title" '{($k): "owned"}' ;;
-      esac
-    done | jq -cs 'add // {}'
+  local title re route skill fix tags
+  [ -n "$1" ] || return 0
+  while IFS= read -r title; do
+    triage_line "$title" && printf '%s\t%s\n' "$route" "$title"
+  done <<<"$1"
+  return 0
 }
 
-# quarantined_watches <now> -> {<watch>: <taken epoch>} for each watch a live quarantine holds at <now>
-# (watch_quarantined: open, and covering every red line): its red waits on the owner the quarantine
-# names. The taken epoch is the quarantine's AT field, so a fix that merged after it still counts.
+# quarantined_watches <now> -> "<taken epoch> TAB <watch>" for each watch a live quarantine holds at
+# <now> (watch_quarantined: open, and covering every red line): its red waits on the owner the
+# quarantine names. The taken epoch is the quarantine's AT field, so a fix that merged after it still counts;
+# reds-json keeps only an all-digit one.
 quarantined_watches() {
   local f n at
   for f in "$(watch_quarantine_dir)"/*.quarantine; do
@@ -541,33 +481,16 @@ quarantined_watches() {
     n=${f##*/} n=${n%.quarantine}
     watch_quarantined "$TRIAGE_WATCH_STATE" "$n" "$1" || continue
     read -r _ _ at _ < "$f"
-    # bounded: a number, flag or timestamp
-    [[ "$at" =~ ^[0-9]+$ ]] && jq -cn --arg n "$n" --argjson at "$at" '{($n): $at}'
-  done | jq -cs 'add // {}'
-}
-
-# watch_trips -> {<watch>: <epoch>}: when each watch last tripped, from its .since file (0 when unreadable)
-watch_trips() {
-  local f n watches='{}'
-  for f in "$TRIAGE_WATCH_STATE"/*.since; do
-    [ -e "$f" ] || continue
-    n=${f##*/} n=${n%.since}
-    watches=$(jq -c --arg n "$n" --arg s "$(cat "$f")" '. + {($n): ($s | tonumber? // 0)}' <<<"$watches")
+    printf '%s\t%s\n' "$at" "$n"
   done
-  printf '%s\n' "$watches"
+  return 0
 }
-
-# came_back: over reds_json's rows, a "fixed" one the same red was queued again after reads "came back", whether or
-# not it is red at this moment (the loop that left fleet-bottleneck 9 "fixed" merges in 7 days, 2026-12-07).
-REDS_CAME_BACK_JQ='def came_back: . as $all | map(((.finished | ep) // 0) as $f | . as $i
-  | if .outcome == "fixed" and $f > 0 and any($all[]; .red == $i.red and ((.queued | ep) // 0) > $f)
-    then .outcome = "came back" else . end);'
 
 # reds_json <now> -> one JSON object a line per red queue item queued in the last REDS_DAYS, then
 # per merged cleanup item (cleanup: true, its outcome the hold: the reds line of the usage above): what
 # was red, its cause, when it was queued and finished, its PR and merge, and its outcome. A merged
 # fix is "fixed" only while nothing it was queued for is red now and no later item was queued for the same red
-# (came_back); either is "came back", red the whole time is "still red", red now with its row routed
+# (came_back in src/bench/reds.rs; the loop that left fleet-bottleneck 9 "fixed" merges in 7 days, 2026-12-07); either is "came back", red the whole time is "still red", red now with its row routed
 # to alert is "alert route" (its owner item files the ask and fixes the rest, so a merge alone does not clear it), and
 # red now with its row routed to owned:<row>, or its watch held by a live quarantine taken after the
 # merge, is "owned" (its owner is that row or the quarantine's, so no merge of this item clears it).
@@ -576,62 +499,21 @@ REDS_CAME_BACK_JQ='def came_back: . as $all | map(((.finished | ep) // 0) as $f 
 # Returns 3 after its rows when a cleanup hold could not be read (hold_reds said which): a red that
 # hold should key may be missing from live, so a fix can read fixed while its red is not gone.
 reds_json() {
-  local t="$1" items holds live watches parsed alerted quarantined partial=0
+  local t="$1" items titles holds live parsed routed quarantined partial=0
   items=$(red_cleanup_items "$t") || { say "reds: cannot read the queue ($TRIAGE_ITEMS_CMD)"; return 1; }
-  parsed=$(red_titles "$items") || return 1
-  alerted=$(routed_titles "$items") || return 1
-  quarantined=$(quarantined_watches "$t") || return 1
-  holds=$(hold_reds "$t" "$items" | jq -cs .) || partial=3
-  live=$(reds_live "$(jq -c '.[]' <<<"$holds")" | sort -u | jq -Rsc 'split("\n") | map(select(. != ""))')
-  watches=$(watch_trips)
-  # bounded: a number, flag or timestamp; arithmetic, one number; a numeric setting
-  jq -c --slurpfile live <(printf '%s\n' "$live") --slurpfile w <(printf '%s\n' "$watches") \
-    --slurpfile holds <(printf '%s\n' "$holds") --argjson clock "$t" \
-    --slurpfile parsed <(printf '%s\n' "$parsed") --slurpfile alerted <(printf '%s\n' "$alerted") \
-    --slurpfile quarantined <(printf '%s\n' "$quarantined") \
-    --argjson h "$((HOLD_HOURS * 3600))" --argjson n "$REDS_ETA_SAMPLES" "$JQ_LIB"'
-    # each grows with the queue or the watches, past the 128 KB one argument can carry: they come in as files
-    $live[0] as $live | $w[0] as $w | $holds[0] as $holds | $parsed[0] as $parsed | $alerted[0] as $alerted | $quarantined[0] as $quarantined
-    | def title: .title // .task // "";
-    # the board row the item works as, its id alone (ar-5133): its row:, else the row it was promoted from (agent-queue item_row)
-    def rowid: (.row // "") as $r | (.from // "") as $f
-        | (if $r != "" then $r elif ($f | startswith("board:")) then ($f | ltrimstr("board:")) else "" end)
-        | (split(":") | last // "") | if . == "" then null else . end;
-    ([$holds[].merges[].slug]) as $went
-    | ([.[] | select(tagged("red")) | title | select(startswith("fix(hold): "))]) as $held
-    | ([.[] | select(tagged("cleanup") and (tagged("red") | not) and (.merged // "") != "")
-        | {slug, row: rowid, project: (.project // ""), red: ("cleanup " + (title[0:60])), cause: null, state, queued, finished, pr, merged,
-           fix_min: null, cleanup: true,
-           outcome: (.slug as $s | if $s | IN($went[]) then "went red"
-                     elif any($held[]; contains(" \($s) (")) then "recovered"
-                     elif $clock - ((.finished | ep) // 0) < $h then "holding" else "held" end)}]) as $cleanups
-    | [.[] | select(tagged("red")) | title as $t
-    | ($parsed[$t | gsub("\n"; " ")] // {}) as $r
-    | ((" " + (.tags // "") + " ") | capture(" cause:(?<c>[^ ]+) ").c // null) as $cause
-    | ([$live[] as $k | select($t | startswith($k))] | length > 0) as $red
-    | (.finished | ep) as $fin
-    | {slug, row: rowid, project: (.project // ""), red: (if $r.name then "\($r.area) \($r.name)" else $t[0:60] end), cause: $cause, state,
-       session, queued, finished, pr, merged,
-       fix_min: (if .merged != null and $fin != null and (.queued | ep) != null then ((($fin - (.queued | ep)) / 60) | floor) else null end),
-       outcome: (
-         if .state == "queued" then "queued"
-         elif .state != "done" then "fixing"
-         elif .merged != null then
-           (if $red | not then "fixed"
-            elif $alerted[$t | gsub("\n"; " ")] != null then $alerted[$t | gsub("\n"; " ")]
-            elif $r.area == "watch" and $fin != null and ($quarantined[$r.name] // 0) > $fin then "owned"
-            elif $r.area == "watch" and $fin != null and ($w[$r.name] // 0) > $fin then "came back"
-            else "still red" end)
-         elif .status == "cancelled" then "cancelled"
-         elif .pr != null then "needs merge"
-         elif .status == "ok" then "cleared"
-         else "no fix" end)}] | '"$REDS_CAME_BACK_JQ"' came_back as $reds
-    # A fix in hand is due once it has taken as long as 9 in 10 of the window'"'"'s merged fixes did
-    # (nearest rank), counted from when it was queued; fewer than $n merged fixes give no due time.
-    | ([$reds[] | .fix_min // empty] | sort) as $m
-    | (if ($m | length) >= $n then $m[((($m | length) * 0.9) | ceil) - 1] else null end) as $p90
-    | ($reds[] | . + {due: (if $p90 != null and (.outcome == "queued" or .outcome == "fixing") and (.queued | ep) != null
-                             then (.queued | ep) + $p90 * 60 else null end)}), $cleanups[]' <<<"$items" || return 1
+  titles=$(bench_store reds-titles <<<"$items") || return 1
+  parsed=$(red_titles "$titles") || return 1
+  routed=$(routed_titles "$titles")
+  quarantined=$(quarantined_watches "$t")
+  holds=$(hold_reds "$t" "$items") || partial=3
+  live=$(reds_live "$holds" | sort -u)
+  # the math is the binary's (src/bench/reds.rs), and it reads each watch's last trip from
+  # Sentinel's state dir; each input grows with the queue or the watches, past the 128 KB one
+  # argument can carry, so they go in as files
+  bench_store reds-json --live <(printf '%s\n' "$live") --watch-state "$TRIAGE_WATCH_STATE" \
+    --holds <(printf '%s\n' "$holds") --parsed <(printf '%s\n' "$parsed") --routed <(printf '%s\n' "$routed") \
+    --quarantined <(printf '%s\n' "$quarantined") --now "$t" --hold-s "$((HOLD_HOURS * 3600))" \
+    --samples "$REDS_ETA_SAMPLES" <<<"$items" || return 1
   return "$partial"
 }
 
@@ -640,12 +522,9 @@ reds_json() {
 # reds_unfixed alone is ? when a cleanup hold cannot be (reds_json returns 3), since it reads what is red now
 reds_counts() {
   local rows rc=0
-  rows=$(reds_json "$1" | jq -cs .) || rc=$?
+  rows=$(reds_json "$1") || rc=$?
   [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ] || { echo "reds_unfixed=?"; echo "red_fix_min_p50=?"; return 0; }
-  # bounded: a numeric setting; a number, flag or timestamp
-  jq -r --argjson fix "$FIX_SINCE" --argjson part "$rc" "$JQ_LIB"'"reds_unfixed=\(if $part != 0 then "?" else [.[] | select((.outcome == "still red" or .outcome == "came back")
-      and ((.finished | ep) // $fix) >= $fix)] | length end)",
-    "red_fix_min_p50=\([.[] | .fix_min // empty] | sort | if length == 0 then "?" else .[(length - 1) / 2 | floor] end)"' <<<"$rows"
+  bench_store reds-counts --fix "$FIX_SINCE" --partial "$rc" <<<"$rows"
 }
 
 cmd_reds() {
@@ -671,16 +550,5 @@ cmd_reds() {
   [ -n "$rows" ] || { echo "no red fix queued in the last $REDS_DAYS days"; return 0; }
   # looping: a red queued again after TRIAGE_CAUSE_BACKS or more of its items closed ok (no cancelled, no-fix or
   # unmerged-PR close, which cause_backs does not count either), the loop triage gives one owner
-  # bounded: a count setting
-  jq -rs --arg d "$REDS_DAYS" --argjson b "$TRIAGE_CAUSE_BACKS" "$JQ_LIB"'
-    def words: group_by(.outcome) | map("\(length) \(.[0].outcome)") | join(", ");
-    map(select(.cleanup | not)) as $f | map(select(.cleanup)) as $c
-    | ([$f | group_by(.red)[] | . as $g
-        | select([.[] | ((.finished | ep) // 0) as $e | select(.state == "done" and (.outcome | IN("cancelled", "no fix", "needs merge") | not) and $e > 0 and any($g[]; ((.queued | ep) // 0) > $e))] | length >= $b)
-        | "\(.[0].red) \(length)"] | sort_by(split(" ") | last | -tonumber)) as $loops
-    | (if $f == [] then empty else "\($f | length) red fix\(if ($f | length) == 1 then "" else "es" end) in \($d)d: \($f | words)" end),
-    (if $loops == [] then empty else "looping (queued again after \($b) or more closes): \($loops | join(", "))" end),
-    (if $c == [] then empty else "\($c | length) cleanup merge\(if ($c | length) == 1 then "" else "s" end) in \($d)d: \($c | words)" end),
-    "", "| item | red | outcome | queued | fix min | PR |", "|---|---|---|---|---|---|",
-    (.[] | "| \(.slug) | \(.red) | \(.outcome) | \(.queued // "-" | .[0:16]) | \(.fix_min // "-") | \(.pr // "-") |")' <<<"$rows"
+  bench_store reds-table --days "$REDS_DAYS" --backs "$TRIAGE_CAUSE_BACKS" <<<"$rows"
 }

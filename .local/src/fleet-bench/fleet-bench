@@ -365,7 +365,7 @@ BENCH_OUTCOMES_DIR="${BENCH_OUTCOMES_DIR:-$(store_dir outcomes)}" || exit 2
 # one names its register row beside the refusal with `# gate: <id>`; `# gate: none` says an added
 # refusal is a usage error, not a gate. GATE_ROOT is the repo they live in.
 : "${GATE_ROOT:=$(cd "$BENCH_BIN/../.." && pwd)}"
-: "${GATE_TOOLS:=.local/src/agent-ask/agent-ask .local/src/agent-ask/lib/queue.sh .local/src/agent-ask/lib/session.sh .local/src/agent-ask/lib/store.sh .local/src/agent-ask/lib/post.sh .local/src/agent-ask/lib/view.sh .local/bin/agent-propose .local/src/agent-queue/agent-queue .local/src/agent-queue/lib/add.sh .local/src/agent-queue/lib/core.sh .local/src/agent-queue/lib/holds.sh .local/src/agent-queue/lib/glue.sh .local/src/agent-queue/lib/item.sh .local/src/agent-queue/lib/list.sh .local/src/agent-queue/lib/move.sh .local/src/agent-queue/lib/plan.sh .local/src/agent-queue/lib/set.sh .local/src/agent-queue/lib/settle.sh .local/bin/agent-hold .local/src/agent-land/agent-land .local/src/agent-land/lib/core.sh .local/src/agent-land/lib/checks.sh .local/src/agent-land/lib/gates.sh .local/src/agent-land/lib/item.sh .local/bin/fleet-dispatch}"
+: "${GATE_TOOLS:=.local/src/agent-ask/agent-ask .local/src/agent-ask/lib/queue.sh .local/src/agent-ask/lib/session.sh .local/src/agent-ask/lib/store.sh .local/bin/agent-propose .local/src/agent-queue/agent-queue .local/src/agent-queue/lib/add.sh .local/src/agent-queue/lib/core.sh .local/src/agent-queue/lib/holds.sh .local/src/agent-queue/lib/glue.sh .local/src/agent-queue/lib/item.sh .local/src/agent-queue/lib/list.sh .local/src/agent-queue/lib/move.sh .local/src/agent-queue/lib/plan.sh .local/src/agent-queue/lib/set.sh .local/src/agent-queue/lib/settle.sh .local/bin/agent-hold .local/src/agent-land/agent-land .local/src/agent-land/lib/core.sh .local/src/agent-land/lib/checks.sh .local/src/agent-land/lib/gates.sh .local/src/agent-land/lib/item.sh .local/bin/fleet-dispatch}"
 : "${GATE_HOOKS_DIR:=.claude/hooks}"
 : "${GATE_MARKER_ERE:=^[[:space:]]*#[[:space:]]*gate:[[:space:]]*([a-z0-9][a-z0-9-]*)[[:space:]]*$}"   # a line of its own
 : "${GATE_DENY_ERE:=permissionDecision.+deny|\"?decision\"?[: ]+\"block\"|exit 2}"   # a hook file that holds one needs a marker
@@ -490,7 +490,7 @@ BENCH_RECORD_TAIL=5000   # lines of the dispatch record pipeline_json reads: mor
 : "${CHAIN_DAYS:=7}"                 # the merged PRs ledger_coverage counts
 CHAIN_SNAPSHOT_MAX_S=3300            # how old a chain count `chain --kpi` reuses: under the chain-<key> watches' 1h interval
 CHAIN_LOCK_WAIT_S=${CHAIN_LOCK_WAIT_S:-600}   # how long a `chain --kpi` probe waits on another probe's count before it reads unreadable
-CHAIN_ORPHAN_GAP_S=$(( 2 * CHAIN_SNAPSHOT_MAX_S ))   # a board_orphan_started sighting written this long before a count restarts there (orphan_firsts)
+CHAIN_ORPHAN_GAP_S=$(( 2 * CHAIN_SNAPSHOT_MAX_S ))   # a board_orphan_started sighting written this long before a count restarts there (the orphan-held store op)
 CHAIN_FIX_KEYS="ledger_coverage untracked_merged_prs merged_open_rows wants_unstamped reds_unfixed"   # the chain KPIs whose count reads FIX_SINCE: only these read a count per watermark, of the sections that read it (chain_fix_counts, chain_snapshot); a new FIX_SINCE reader fails fleet_bench_chain.bats until it is named here
 # A Sentinel probe's fix watermark (SENTINEL_SINCE, set by watch-companion-loop resolve), an epoch, 0 for
 # none. The CHAIN_FIX_KEYS chain KPIs and bottleneck --check stalled count from the later of their
@@ -542,8 +542,8 @@ NAME="${AGENTCTL_NAME:-fleet-bench}"   # each agentctl runner publishes under it
 SAY_PREFIX='fleet-bench'; . "$BENCH_BIN/../lib/say.sh"   # say
 # shellcheck source=../src/fleet-bench/progress.sh
 . "$BENCH_BIN/../src/fleet-bench/progress.sh"   # has_progress, progress_cat, progress_since, progress_append
-# bounded: a numeric setting; a number, flag or timestamp
-CAL_ARGS=(--argjson minn "$BENCH_CAL_MIN_N" --argjson lo "$BENCH_CAL_MIN" --argjson hi "$BENCH_CAL_MAX")
+# the calibration settings of the store ops that calibrate an ETA (estimates, accuracy, forecast)
+CAL_FLAGS=(--cal-min-n "$BENCH_CAL_MIN_N" --cal-lo "$BENCH_CAL_MIN" --cal-hi "$BENCH_CAL_MAX")
 
 # jq helpers shared by every verb. JQ_LIB opens with fmt.sh JQ_EPOCH, the epoch of an ISO time with any offset.
 JQ_LIB="$JQ_EPOCH"'
@@ -661,97 +661,9 @@ def claimed: (.session_id // "") != "";
 def ran_gate: (.gate_runs // 0) > 0;
 def first_try: .gate_red == 0;
 def kind: sub("\\(.*"; "");
-# the ETA an estimate publishes and how it was made: calibrated when a factor was applied;
-# null for no estimate
-def shown_eta: if . == null then null else .cal_eta_epoch // .eta_epoch end;
-# the ETA column of a live row: the time, or how late it is once that time has passed
-def eta_cell: if .late_min != null then "late \(.late_min * 60 | dur)" else (.eta | shown_eta | hm) end;
-# the one arithmetic of a session ETA, on an estimate (a sample.sh new_estimates line): the seconds a
-# phase takes as the estimate shows it (calibrated when a factor was applied) and as measured (raw),
-# both read off its own eta_epoch, so cmd_eta and schedule never rebuild it from the floored
-# per_phase_min. An estimate with no phases left has no pace: its phase_s is 0
-def phase_s: (shown_eta - .made_epoch) / ([.phases_total - .phases_done, 1] | max);
-def phase_raw_s: (.eta_epoch - .made_epoch) / ([.phases_total - .phases_done, 1] | max);
-# the pace of the first candidate [label, per-phase minutes] with $minb or more measured phases, else
-# the default: {m, basis}. One rule for a session (session, then project) and an agent-queue item
-# (project, then fleet).
-def pace_pick($minb; $def; $cands):
-  (first($cands[] | {label: .[0], v: .[1]} | .n = (.v | length) | if .n >= $minb then . else empty end) // null) as $c
-  | if $c == null then {m: $def, basis: "default"}
-    else {m: ($c.v | median), basis: "\($c.label)(\($c.n))"} end;
-def basis_label: if . == null then null
-  else .basis + (if .factor != null then " x\(.factor) (n=\(.factor_n))" else "" end) end;
-# scores in -> one object per basis kind: how far its raw ETAs ran, and the calibration factor
-# a new estimate of that kind gets (null below $minn scores with a ratio). Scores are raw, so
-# the factor is made from raw ratios only.
-def accuracy($minn; $lo; $hi):
-  group_by(.basis | kind) | map(
-    (map(.ratio // empty) | median | if . == null then null else (. * 100 | round) / 100 end) as $mr
-    | (map(.ratio // empty) | length) as $nr
-    | {basis: (.[0].basis | kind), n: length, n_ratio: $nr, median_ratio: $mr,
-       median_error_min: (map(.error_min) | median),
-       median_abs_error_min: (map(.error_min | fabs) | median),
-       factor: (if $nr < $minn then null else [[$mr, $lo] | max, $hi] | min end)});
-# per-phase minutes for each phase whose start and end were both sampled
-def phase_minutes:
-  sort_by(.epoch)
-  | reduce .[] as $r ({prev: null, starts: []};
-      if .prev != null and $r.phases_done != null and .prev.phases_done != null
-         and $r.phases_done > .prev.phases_done
-      then .starts += [{epoch: $r.epoch, from: .prev.phases_done, to: $r.phases_done}]
-      else . end
-      | .prev = $r)
-  | .starts as $s
-  | [range(1; $s | length) | ($s[.].epoch - $s[. - 1].epoch) / 60 / ($s[.].to - $s[.].from)];
-def pct($q): sort | if length == 0 then null else .[((length - 1) * $q) | floor] end;
-# live rows (live_now: no phase history, so neither phase_since_epoch nor phase_active_base) in -> each session with phases left and a measured pace, every open
-# phase given a p50 end (phase_s of its estimate) and a slow end (phase_raw_s x $slow, the
-# last window scored ratio), in plan order. A session past its ETA has its current phase due
-# now and the rest after it. $names maps session_id to the open phase names of its plan.
-def schedule($t; $slow; $names):
-  map(select((.finished | not) and .phases_total != null and .phases_done != null and .eta != null)
-    | (.phases_total - .phases_done) as $left | select($left > 0)
-    | . as $r | ($r.eta | phase_s) as $P | (($r.eta | phase_raw_s) * $slow) as $S
-    | ([$r.eta.made_epoch + $P, $t] | max) as $p1 | ([$r.eta.made_epoch + $S, $t] | max) as $s1
-    | ($names[$r.session_id] // []) as $nm
-    | {session_id, target, project, bucket, phases_done, phases_total, left: $left, late_min,
-       basis: ($r.eta | basis_label),
-       phases: [range(0; $left) | {name: ($nm[.] // "phase \($r.phases_done + . + 1)"),
-                                   p50: ($p1 + . * $P | round), slow: ($s1 + . * $S | round)}]}
-    | . + {finish_p50: .phases[-1].p50, finish_slow: .phases[-1].slow});
-def fleet_finish: {median_p50: (map(.finish_p50) | median | if . == null then null else floor end),
-  p90_p50: (map(.finish_p50) | pct(0.9)), last_p50: (map(.finish_p50) | max),
-  median_slow: (map(.finish_slow) | median | if . == null then null else floor end),
-  p90_slow: (map(.finish_slow) | pct(0.9)), last_slow: (map(.finish_slow) | max)};
-# queue items in (enriched by forecast_json: phases, P and S seconds a phase, start, live, after,
-# why) -> each item placed on $K dispatcher slots on track $k ("P" or "S"). Running items hold a
-# slot until they end (the finish of its live session when that is on the schedule). Each time
-# the earliest slot frees, it goes to the first queued item in queue order whose after: parents
-# have all ended by then, or else to the one ready soonest: fleet-dispatch starts the runnable head.
-# Items with a why, and those behind one, stay unplaced.
-def qplace($t; $K; $k):
-  (map(select(.state == "running")
-       | . + {end: (if .live != null then .live[$k] else ([.start + .phases * .[$k], $t] | max | floor) end)})) as $run
-  | ($run | map(.end)) as $busy
-  | {done: ($run | map({key: .slug, value: .end}) | from_entries),
-     free: ($busy + [range(0; [$K - ($busy | length), 0] | max) | $t] | sort),
-     placed: ($run | map({slug, start, end})),
-     todo: map(select(.state == "queued" and .why == null)), stuck: false}
-  | until((.todo | length) == 0 or .stuck;
-      . as $s
-      | ($s.free[0] // $t) as $slot
-      | [$s.todo | to_entries[] | (.value.after // []) as $par | select(all($par[]; $s.done[.] != null))
-         | . + {ready: ([$par[] | $s.done[.]] + [$t] | max)}] as $can
-      | (($can | map(select(.ready <= $slot)) | first) // ($can | min_by(.ready))) as $pick
-      | if $pick == null then .stuck = true
-        else $pick.value as $it
-          | ([$pick.ready, $slot] | max) as $start
-          | ($start + $it.phases * $it[$k] | floor) as $end
-          | .free = (.free[1:] + [$end] | sort) | .done[$it.slug] = $end
-          | .placed += [{slug: $it.slug, start: $start, end: $end}]
-          | .todo = (.todo | del(.[$pick.key]))
-        end)
-  | {placed: (.placed | INDEX(.slug)), behind: (.todo | map(.slug))};
+def pct($q): sort | if length == 0 then null else .[((length - 1) * $q) | floor] end;   # pipeline_gates
+# the ETA helpers (shown_eta, phase_s, basis_label, accuracy, pace_pick, phase_minutes) are
+# fleet/src/bench/sample.rs, the forecast schedule (schedule, fleet_finish, qplace) forecast.rs: store ops
 '
 JQ_LIB+=$(grep -v '^#' "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/epic-landed.jq")   # leaves_landed, kidsof, epic_landed
 
@@ -770,9 +682,9 @@ JQ_LIB+=$(grep -v '^#' "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/epic-landed.jq")   #
 # (requested_unstarted_h, next_up_blocked) has no bar in kpi-thresholds, so it prints but never trips --check. ledger_coverage and
 # untracked_merged_prs: of the PRs merged in the last CHAIN_DAYS (pr-ci.jsonl), how many an item
 # names (owner/repo#N, a forge URL, or a bare N by number). board_orphan_started: started agent rows
-# no active item owns (row_owned, the orphan pass's rule), each seen so on every count for the orphan pass's grace (orphans_held). merged_open_rows: done items, not cancelled, with merge proof whose row is still open and
+# no active item owns (row_owned, the orphan pass's rule), each seen so on every count for the orphan pass's grace (orphan_held). merged_open_rows: done items, not cancelled, with merge proof whose row is still open and
 # was not reopened after the item finished (the row's reopened: marker token, or the chain event log's newest reopened
-# event, row_last, which holds only this host's writes): a
+# event, store row-last, which holds only this host's writes): a
 # watch row triage reopens on a new trip, or a closed row a human reopens, is a new open, not a close
 # the landing lost (ar-6521). A cancelled item hands its row back open, whatever it merged. A row another open
 # item works or takes, in any state, is that item's to close: agent-land leaves it open for that landing (row_worker), so it counts once that item ends (ar-6521). A row an
@@ -971,6 +883,9 @@ def gap: (.threshold | fabs | if . == 0 then 1 else . end) as $d
 #   10:41Z, triage re-filed lab-sync's 10:20Z STALLED at 11:18Z, and its After-deploy run read WORKED at 11:20Z;
 # - merged and before its proves_at, the time its fixer said the probe can first read it (a CronJob
 #   alert clears only on its next run), at most TRIAGE_PROVES_MAX after it closed (ar-4215);
+# - closed ok with no merge but a proves_at (a fix with no PR, such as an after-merge ansible apply), held
+#   as a merged one is: the proves_at is its fixer's claim that the fix is in place. 2026-12-02 (ar-8336):
+#   after-merge-928dc4d-1973 applied at 13:43Z, ConvergenceDrift cleared 13:59Z, and a retry was queued 14:01Z;
 # - on an alert or owned route, closed ok since the trip (its job was the ask or the owner, not the red, so a PR it
 # merged fixed something beside the red; the watch re-pages on its own). Else how many tries the
 # cause had: given the epoch its watch tripped at, the items queued at or after it, so each trip gets

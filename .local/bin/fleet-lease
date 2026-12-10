@@ -269,12 +269,15 @@ take() {
 # none is: a handover waits for a gap, so a dispatch pass never runs on two machines at once. A unit in
 # its gate (ExecCondition) is activating, so it counts as running too.
 busy() {
-  local n
-  while IFS= read -r n; do
+  local n names
+  # The whole list first: an early return would close lanes' pipe while it still writes (Broken pipe).
+  mapfile -t names < <(lanes oneshot)
+  [ "${#names[@]}" -gt 0 ] || return 0
+  for n in "${names[@]}"; do
     case "$(systemctl --user is-active "agentctl@$n.service" 2>/dev/null)" in
       active | activating | deactivating | reloading | refreshing) echo "$n"; return 0 ;;
     esac
-  done < <(lanes oneshot)
+  done
   return 0
 }
 

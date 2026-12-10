@@ -39,7 +39,7 @@
 #   fleet-dispatch trainee-pool [--json]  the board rows a trainee takes, how many each refusal turns away, and the floor open or shut
 #   fleet-dispatch trainee-review SLUG  a trainee run's tail, in its worktree: its diff to a patch that waits for a batch review
 #   fleet-dispatch trainee-reject SLUG [--cause C | --end E] --why TEXT  send a trainee's row back to the normal queue, on claude
-#   fleet-dispatch validate SLUG --pr OWNER/REPO#N --head SHA --why TEXT  queue a second agent's review of an item's PR: critical, gate-change or a tier-3 sample (agent-land)
+#   fleet-dispatch validate SLUG --pr OWNER/REPO#N --head SHA --why TEXT [--partial]  queue a second agent's review of an item's PR: critical, gate-change or a tier-3 sample (agent-land)
 #   fleet-dispatch adopt-prs [--dry-run]  queue an owner item for each stranded PR no queue item names (run calls it once a pr-stranded probe)
 #   fleet-dispatch rollup [--dry]  each cause of a run that did not land (a trainee reject, a failed or no-PR item, a model-lane demote or retire) seen DISPATCH_ROLLUP_MIN times in DISPATCH_ROLLUP_DAYS: one fix row on the board, joined night to night by its cause (nightly-measure runs it)
 #   fleet-dispatch direct-land SLUG [--rc N]  a direct run's tail, in its worktree: a clean run's diff committed, a PR opened and landed on CI
@@ -715,6 +715,9 @@ DIRECT_GUARDED='^(\.github|\.forgejo|\.githooks|\.husky)/'
 # its write to that one and exits at once, so the worker pulled before the running move reached
 # origin, and its session moved the stale queued copy to review (cachyos-x8664-main, 2026-12-02, ar-3439).
 WORKER_PULL_SECS=60
+# A pass's worker calls are bounded on the worker by 60 s at most (WORKER_PULL_SECS, claude-acct trust's poll), so
+# a call still open past that and the connect is a wedged worker, ended here (fleet_ssh_bound).
+SSH_DEADLINE=$((WORKER_PULL_SECS + 30))   # mechanism: derived from the longest bound a worker call carries
 
 # --- the pane record: what a world's server held, and the one way to reopen it --------------
 
@@ -729,6 +732,7 @@ PANES="$DIR/panes"   # <server>.json the live record, <server>.lost.json a dead 
 # this record lacks, row writes too (tr-550, ar-6525), word for word once. A worker that does not answer keeps its
 # lines for the next read. Always rc 0: the record is best effort, as every chain_event is.
 : "${WORKER_RECORD_SECS:=20}"   # one worker's read; ssh answers or the next minute asks again
+: "${WORKER_CALL_SECS:=50}"   # mechanism: the longest local end of each worker call of a record's fan-out (cmd_record); a tighter FLEET_SSH_DEADLINE wins
 
 RESTORE_BY='fleet-dispatch restore'
 RESTORE_OWED_FILE="$PANES/.restore-owed"   # a walk left wakes owed: restore_tick walks again
@@ -811,7 +815,7 @@ declare -gA HOST_PROBE=() HOST_TAKEN=() HOST_ROOM=() HOST_HARN=() HOST_HARN_WHY=
 # done queue item on the row whose PR merged closes it on merge proof (land_row), and otherwise
 # the ask is posed again (repose_ask) and the row gated on the new one; a cancelled decision sheet's
 # rows join the board's next sheet instead (sheet_rejoin). An ask routed to the human's sheet as an action
-# (`routed_hold:`) is never posed again: its row follows the hold (settle_routed_gate, ar-8410).
+# (`routed_row:`, or `routed_hold:` before the row replaced the hold) is never posed again: its row keeps its #ask gate until the sheet row closes, and a row an earlier pass put on #hold/human-<id> goes back to #ask/<id> (settle_routed_gate, regate_human_holds, ar-8410, ar-8574).
 SETTLE_SKIP_RE='\b(skip|skipped|drop|cancel|cancelled|abandon|scrap|not needed|no longer needed)\b'
 
 # repose_ask <profile> <project> <row id> <gate> <ask id> <ask file> <closed reason> -- the cancelled
@@ -820,8 +824,8 @@ SETTLE_SKIP_RE='\b(skip|skipped|drop|cancel|cancelled|abandon|scrap|not needed|n
 # names the new one, so every row gated on it, this pass or a later one (a retag that failed), moves
 # to that same ask and the human gets one question. An ask this posed, cancelled again, is left dead,
 # and starved lists it (stuck_rows). A post that fails leaves the gate for the next pass. A re-post that post
-# routes as an action (a human-sheet row plus a hold, no ask) gates the row #hold/human-<id> instead, and
-# REPOSED names that gate, so it is routed once. An ask filed under _unscoped is posed in the row's project.
+# routes as an action (a human-sheet row, no ask) gates the row #ask/<id> of the ask that stands for the act
+# instead, and REPOSED names it, so it is routed once. An ask filed under _unscoped is posed in the row's project.
 REPOSED_MARK='Re-posed by fleet-dispatch:'
 REPOSED="$DIR/reposed"
 
@@ -871,5 +875,8 @@ KICK_ROUNDS=${KICK_ROUNDS:-3}
 
 # Sourceable for tests; runs main only when executed.
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  # The unattended verbs and the hosts read end every worker call by a deadline (fleet_ssh_bound), so a wedged
+  # worker reads as one that did not answer instead of holding the pass (ar-8767).
+  case "${1:-}" in run | kick | hosts | record) fleet_ssh_bound "$SSH_DEADLINE" ;; esac
   main "$@"
 fi

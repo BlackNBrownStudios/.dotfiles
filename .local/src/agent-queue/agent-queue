@@ -108,6 +108,7 @@
 #       move <slug> running of a queued item is refused while its hold is pending (after:, a tag gate), as add --running --after is
 #       --end records why a run ended (end_reason:), one of END_REASONS (lib/end-reasons.sh). An
 #       UNRATED_ENDS one is not the model's doing, so the run's model-lane outcome is filed unrated, that end its cause.
+#       A failed close of an `auto:train` item with no --end records `stopped`: its runner has no session to classify (ar-8501).
 #       --cause (a requeue) tells the run's outcome why it went back, one of MOVE_CAUSES (lib/end-reasons.sh); an
 #       UNRATED_CAUSES one (a green PR handed to a lander, a lost host) files it unrated. Every outcome carries a cause.
 #       A close stamps the item's landing verdict, outcome: landed, no-pr, unrated, failed or cancelled (OUTCOME_JQ),
@@ -657,51 +658,6 @@ OUTCOME_JQ='def outcome($exits; $unrated):
   elif ($exits[.type // ""] // "pr") == "pr" then "no-pr"
   else "unrated" end;'
 
-# backfill-briefs [--dry-run | --check]: the board row is the task's one record and holds its brief (plan
-# holding-194-can-start-merry-whisper P3). A row whose details are empty, or only `full:`/`was:`
-# lines, gets the brief of the item that worked it: the newest open item first, else the newest done
-# one. A body is cut at the dispatch template (`Promoted by fleet-dispatch`: the run's instructions,
-# not the task's), its markers are stripped, and a first line that is the row's own words is dropped.
-# A body that adds 20 characters or fewer to the row is skipped: measured 2026-11-18, each such body
-# was the row's earlier wording before the triager re-typed it, not a brief. Only a body's new lines
-# count, and they must add more than 20 characters: a line already on the row (its words, a `was:` or
-# `full:` detail) or any `was:`/`full:` line is the row's own history, as in a dispatch promotion's body,
-# which copies the row (ar-5817), and is never written to it again. An open item with no row
-# (canary, trainee, auto:epics verify and ask: items excepted: their config, epic or ask is their brief) gets a story row,
-# unless it records `intake:`: its add's row went to the outbox (file_story, exit 4), so intake decides its row. Triage
-# files it and links the item (link_item, ar-7103), joins it to an open row, keeps it as an improvement or drops it; a
-# second row would copy the first or undo intake's call (61 items, 2026-12-08: improvements and drops counted as owed).
-# Rows are written through `notes ptask` alone, matched by their exact line, so a row that changed
-# since the read is not written. --dry-run lists each row and its source; --check prints one doctor
-# line and fails when any row would be written, which after P2 is a writer losing a brief again.
-BRIEF_JQ='def norm: gsub("<!--.*?-->"; "") | gsub("<!--.*$"; "") | gsub("(^|\\s)#[A-Za-z][A-Za-z0-9_/:.-]*"; " ")
-    | gsub("^\\s*- \\[.\\]\\s*"; "") | gsub("\\s+"; " ") | ascii_downcase | ltrimstr(" ") | rtrimstr(" ");
-  def held: norm | sub("^(full|was): ?"; "");
-  def novel($on): map(select((norm | test("^(full|was):")) or (held as $l | any($on[]; . == $l)) | not))
-    | until(length == 0 or (.[0] | test("\\S")); .[1:]) | until(length == 0 or (.[-1] | test("\\S")); .[:-1]);
-  def body: .task | split("\n") | (map(startswith("Promoted by fleet-dispatch")) | index(true)) as $c
-    | (if $c then .[:$c] else . end) | map(gsub("\\s*<!--.*?-->"; "") | gsub("\\s*<!--.*$"; "")) | until(length == 0 or (.[-1] | test("\\S")); .[:-1]);
-  def stamp: "(\(.state), queued \((.queued // "-") | split("T")[0]))";
-  def out: [.kind, .key, .prof // "", .proj // "", .text // "", .slug // "", .stamp // "", .brief // "", .prio // ""]
-    | map(tostring + "\u0000") | add;
-  ($items | map(select(.row) | (body) as $b | . + {open: (.state != "done"), lines: $b, n: ($b | join("\n") | norm)})
-    | group_by(.row) | map({key: .[0].row, value: .}) | from_entries) as $by
-  | (($board.rows[] | select(.lane == "agent" and (.owner // "agent") == "agent" and all(.details[]; test("^(full|was):"))))
-      | (.raw | norm) as $t | ([.raw, .details[]] | map(held | select(. != ""))) as $on | (.project + ":" + .id) as $key | ($by[$key] // []) as $all
-      | ($all | map(select(.n != $t and (. as $i | $t | contains($i.n) | not) and (.n | length) > ($t | length) + 20
-            and (.lines | novel($on) | join("\n") | norm | length) > 20))
-          | sort_by(if .open then 0 else 1 end, (.queued // "0" | explode | map(-.)))) as $good
-      | if $good[0] then {kind: "row", key: $key, prof: .profile, proj: .project, text: .raw, slug: $good[0].slug,
-            stamp: ($good[0] | stamp), brief: (.details + ["from item \($good[0].slug) \($good[0] | stamp)"]
-              + ($good[0].lines | novel($on)) | join("\n"))}
-        else {kind: (if $all[0] then "bare" else "none" end), key: $key} end),
-    ($items[] | select(.state != "done" and (.row | not)
-        and ((.from // "") | startswith("board:") or startswith("ask:") or IN("auto:epics", "canary", "trainee") | not)
-        and ((.tags // "") | test("(^| )canary( |$)") | not))
-      | if (.intake // "") != "" then {kind: "intake", key: .slug}
-        else {kind: "new", key: .slug, proj: .project, slug: .slug, stamp: stamp, brief: (body | join("\n")), prio: .priority} end)
-  | out'
-
 [[ "${BASH_SOURCE[0]}" != "$0" ]] && return 0
 
 # The store hook (store_hook, lib/core.sh) is armed for every verb but AQ_READ_VERBS: they take no
@@ -743,7 +699,7 @@ case "${1:-}" in
   outbox-filed) shift; cmd_outbox_filed "$@" ;;
   settle-after) shift; cmd_settle_after "$@" ;;
   phases-resolve) shift; cmd_phases_resolve "$@" ;;
-  backfill-briefs) shift; cmd_backfill_briefs "$@" ;;
+  backfill-briefs) shift; aq_store backfill-briefs --entry "$0" --map "$AQ_MAP" --in-session "$(caller_in_session && echo 1)" -- "$@" ;;
   backfill-outcome) shift; cmd_backfill_outcome "$@" ;;
   -h | --help | '') sed -n '2,/^# >>> fleet-split/p' "$0" | sed '$d; s/^# \{0,1\}//' ;;
   *) die "unknown verb: $1 (try --help)" ;;

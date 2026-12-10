@@ -56,3 +56,14 @@ crate_borrow() {
   done < <(crate_links "$2")
   return "$rc"
 }
+
+# crate_links_at <checkout> <rev> -> crate_links' lines for the links <rev> tracks, whatever is
+# checked out (dotfiles-autopull builds an incoming head's links before it moves the checkout)
+crate_links_at() {
+  local meta path t
+  git -C "$1" ls-tree "$2" -- .local/bin/ 2>/dev/null | while IFS=$'\t' read -r meta path; do
+    [ "${meta%% *}" = 120000 ] || continue
+    t=$(git -C "$1" cat-file blob "${meta##* }" 2>/dev/null) || continue
+    case $t in ../src/*/target/release/*) printf '%s\t%s\n' "${path##*/}" "$1/.local/${t#../}" ;; esac
+  done
+}

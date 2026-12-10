@@ -28,6 +28,7 @@
 //!   --cal-min-n N --cal-lo X --cal-hi X --progress F --estimates F --scores F`, `new-scores
 //!   --progress F --estimates F --scores F`, `window-stats --since EPOCH --cap SECS --progress F`
 //!   and `live --progress F --estimates F [--phases]` (latest_live with `--phases`, else live_now).
+//! - The ETA readers `eta` and `accuracy`, and `forecast` and `forecast-text`: cli/eta.rs.
 //! - The textfile lines: `bench-prom --window-h H --vitals SPEC --pipeline F --kpis F --windows F
 //!   --requested F --prio F`, `projects-prom` (hub's projects JSON on stdin) and `after-merge-prom
 //!   --since EPOCH` (queue items on stdin); `vitals --spec SPEC` prints BENCH_VITALS as JSON.
@@ -99,14 +100,19 @@
 //!   gathered; a source with no flag is one it could not read, so its numbers are null. Exits 1
 //!   when the stage registry cannot be read.
 
+mod eta;
+
 use super::{
-    board, churn, findings, flow, kpi, live, outcomes, pipeline, prom, queue, requests, review,
-    routes, sample, startup,
+    board, churn, findings, flow, forecast, kpi, live, outcomes, pipeline, prom, queue, requests,
+    review, routes, sample, startup,
 };
 use crate::call::Call;
 use crate::json;
 use std::io::{Read, Write};
 use std::path::Path;
+
+mod chain;
+mod leadops;
 
 pub use crate::call::EX_USAGE;
 
@@ -149,7 +155,7 @@ pub(super) fn whole<T: std::str::FromStr>(c: &Call, flag: &str) -> Result<T, Str
 }
 
 /// The one JSON value on stdin (a board report).
-fn stdin_value() -> Result<json::Value, Fail> {
+pub(super) fn stdin_value() -> Result<json::Value, Fail> {
     json::stream(&text_of(None)?)
         .next()
         .and_then(Result::ok)
@@ -158,7 +164,7 @@ fn stdin_value() -> Result<json::Value, Fail> {
 }
 
 /// Every JSON value on stdin, failing on one that does not parse.
-fn stdin_values() -> Result<Vec<json::Value>, Fail> {
+pub(super) fn stdin_values() -> Result<Vec<json::Value>, Fail> {
     board::values_in(&text_of(None)?, "stdin").map_err(Fail::Read)
 }
 
@@ -259,11 +265,19 @@ fn line(text: &str) -> String {
     }
 }
 
-pub(super) fn print(text: &str) -> Result<(), Fail> {
+pub(super) fn print<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<(), Fail> {
     let mut out = std::io::stdout().lock();
-    out.write_all(text.as_bytes())
+    out.write_all(text.as_ref())
         .and_then(|()| out.flush())
         .map_err(|e| Fail::Read(format!("stdout: {e}")))
+}
+
+/// stdin's bytes, as awk and sed read a log that need not be UTF-8.
+pub(super) fn stdin_bytes() -> Result<Vec<u8>, Fail> {
+    let (mut b, mut stdin) = (Vec::new(), std::io::stdin());
+    let read = stdin.read_to_end(&mut b);
+    read.map(|_| b)
+        .map_err(|e| Fail::Read(format!("stdin: {e}")))
 }
 
 fn dispatch(c: &Call) -> Result<i32, Fail> {
@@ -315,13 +329,13 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         "findings-open" => op_open(c)?,
         "loop-episodes" => op_loop(c)?,
         "health-rows" => op_health(c)?,
-        _ if sample_op(c)? => {}
-        _ if prom_op(c)? => {}
+        _ if sample_op(c)? || eta::op(c)? => {}
+        _ if prom_op(c)? || super::reds_ops::op(c)? => {}
         op if op.starts_with("review-") => review_op(c)?,
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "startup" => return startup_op(c),
         "churn" => return churn_op(c),
-        _ if queue_requests_op(c)? || flow_op(c)? || super::scorecard::op(c)? => {}
+        _ if queue_requests_op(c)? || flow_op(c)? || chain::op(c)? || super::scorecard::op(c)? => {}
         _ => return routes_op(c).map(|()| 0),
     }
     Ok(0)
@@ -374,16 +388,10 @@ fn routes_op(c: &Call) -> Result<(), Fail> {
 
 /// The whole text of stdin, or of the file a flag names.
 /// A bad byte reads as U+FFFD, as jq reads it.
-fn text_of(path: Option<&str>) -> Result<String, Fail> {
+pub(super) fn text_of(path: Option<&str>) -> Result<String, Fail> {
     match path {
         Some(p) => outcomes::read(Path::new(p)).map_err(Fail::Read),
-        None => {
-            let mut b = Vec::new();
-            std::io::stdin()
-                .read_to_end(&mut b)
-                .map_err(|e| Fail::Read(format!("stdin: {e}")))?;
-            Ok(String::from_utf8_lossy(&b).into_owned())
-        }
+        None => Ok(String::from_utf8_lossy(&stdin_bytes()?).into_owned()),
     }
 }
 
@@ -501,11 +509,7 @@ fn sample_op(c: &Call) -> Result<bool, Fail> {
                 default_min: real(c, "--default-min")?,
                 basis_min: real(c, "--basis-min")?,
             };
-            let cal = sample::Cal {
-                min_n: real(c, "--cal-min-n")?,
-                lo: real(c, "--cal-lo")?,
-                hi: real(c, "--cal-hi")?,
-            };
+            let cal = eta::cal_of(c)?;
             let t = whole::<i64>(c, "--now")?;
             // a missing flag is a usage error before a missing progress file is a read error
             let (e, s) = (rows_at(c, "--estimates")?, rows_at(c, "--scores")?);
@@ -974,7 +978,7 @@ fn requests_op(c: &Call) -> Result<(), Fail> {
 }
 
 /// A finite number of at least 0, as `--argjson` took it (it refused nan and inf).
-fn number(c: &Call, flag: &str) -> Result<f64, String> {
+pub(super) fn number(c: &Call, flag: &str) -> Result<f64, String> {
     need(c, flag)?
         .parse()
         .ok()
@@ -990,14 +994,14 @@ fn render(c: &Call, v: &json::Value, text: fn(&json::Value) -> String) -> Result
     })
 }
 
-/// The flow ops (flow.rs) and pipeline-json (pipeline/); false for an op that is none of them.
+/// The flow ops (flow.rs), pipeline-json (pipeline/) and the lead-time and wants ops (cli/leadops.rs); false for an op that is none of them.
 fn flow_op(c: &Call) -> Result<bool, Fail> {
     match c.op.as_str() {
         "flow" => flow_cmd(c)?,
         "vs" => vs_cmd(c)?,
         "forecast-scores" => scores_cmd(c)?,
         "pipeline-json" => pipeline_cmd(c)?,
-        _ => return Ok(false),
+        _ => return leadops::op(c),
     }
     Ok(true)
 }
@@ -1093,7 +1097,10 @@ fn pipeline_cmd(c: &Call) -> Result<(), Fail> {
     print(&(pipeline::json(&src).map_err(Fail::Read)?.to_json() + "\n"))
 }
 
-const SWITCHES: [&str; 8] = [
+const SWITCHES: [&str; 12] = [
+    "--no-items",
+    "--cells",
+    "--report",
     "--phases",
     "--hourly",
     "--text",
@@ -1102,6 +1109,7 @@ const SWITCHES: [&str; 8] = [
     "--no-asks",
     "--no-events",
     "--no-merges",
+    "--count",
 ];
 
 pub fn run(args: &[String]) -> i32 {

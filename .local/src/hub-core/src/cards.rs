@@ -7,6 +7,7 @@ use std::collections::HashSet;
 
 use serde::Serialize;
 
+use crate::display::Shown;
 use crate::home::Level;
 use crate::links::Link;
 use crate::reading::NO_DATA;
@@ -612,7 +613,7 @@ fn room(mut c: Card, v: &crate::queue_verdict::Verdict) -> Card {
 /// A count, or `reading::NOT_READ` when the join's errors say its source (by the error's prefix)
 /// was not read.
 fn read_or(a: &crate::alerts::Alerts, source: &str, n: usize) -> String {
-    if a.errors.iter().any(|e| e.starts_with(source)) {
+    if a.unread(source).is_some() {
         crate::reading::NOT_READ.to_string()
     } else {
         n.to_string()
@@ -668,7 +669,7 @@ pub fn alerts(a: &crate::alerts::Alerts) -> Card {
         }];
     }
     if !a.errors.is_empty() {
-        c.error = Some(a.errors.join("; "));
+        c.error = Some(Shown::joined(&a.errors, "; "));
     }
     // The rows that need the human lead, in the tab's order; a row being fixed says by whom.
     let mut rows: Vec<_> = a.firing.iter().collect();
@@ -909,7 +910,7 @@ pub fn costs(k: &crate::costs::Costs) -> Card {
         .budget
         .needs
         .iter()
-        .map(|n| row(n.clone(), "budget", Level::Warn, None));
+        .map(|n| row(n.full(), "budget", Level::Warn, None));
     let head = (!k.burn.head.is_empty()).then(|| {
         row(
             k.burn.head.clone(),
@@ -941,8 +942,8 @@ fn costs_error(k: &crate::costs::Costs, fc: &crate::fleet_cost::FleetCost) -> Op
     let errors: Vec<_> = k
         .card_errors
         .iter()
-        .chain(&fc.why)
-        .map(String::as_str)
+        .map(Shown::full)
+        .chain(fc.why.as_deref())
         .collect();
     (!errors.is_empty()).then(|| errors.join("; "))
 }
@@ -957,11 +958,12 @@ fn top_session(k: &crate::costs::Costs) -> Option<First> {
         .iter()
         .filter(|s| s.usd > 0.0)
         .max_by(|a, b| a.usd.total_cmp(&b.usd))?;
-    let name = [&s.title, &s.item, &s.project]
+    let title = s.title.as_ref().map(|t| t.full());
+    let name = [title, s.item.as_deref(), s.project.as_deref()]
         .into_iter()
         .flatten()
         .find(|t| !t.is_empty())
-        .map_or(s.sid.as_str(), |t| t.as_str());
+        .unwrap_or(s.sid.as_str());
     Some(row(
         format!("${:.2} {}", s.usd, crate::text::cap(name, 40)),
         "top session of the last 24h",
@@ -1293,7 +1295,7 @@ pub fn main_red(home: &crate::home::Home) -> Card {
     c.level = lvl(red.len(), Level::Red);
     // Home's nightly reds come from reads that can fail: a zero then is unknown, never green.
     if !home.errors.is_empty() {
-        c.error = Some(home.errors.join("; "));
+        c.error = Some(Shown::joined(&home.errors, "; "));
         if c.level == Level::Ok {
             c.level = Level::Warn;
         }

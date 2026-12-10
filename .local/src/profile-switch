@@ -9,9 +9,8 @@
 
 set -euo pipefail
 
-# Profile directory locations
-PROFILE_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/profile"
-PROFILES_DIR="$PROFILE_DIR/profiles"
+# shellcheck source=../lib/profile-dir.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/profile-dir.sh"   # PROFILE_DIR, PROFILES_DIR
 CURRENT_LINK="$PROFILE_DIR/current"
 
 # Getty autologin configuration
@@ -19,7 +18,6 @@ GETTY_OVERRIDE_DIR="/etc/systemd/system/getty@tty1.service.d"
 GETTY_OVERRIDE_FILE="$GETTY_OVERRIDE_DIR/autologin.conf"
 
 # Colors
-GREEN='\033[0;32m'
 CYAN='\033[0;36m'
 BOLD='\033[1m'
 NC='\033[0m'
@@ -80,7 +78,7 @@ list_profiles() {
 
             # Format output
             if [[ "$name" == "$current_name" ]]; then
-                echo -e "  ${GREEN}*${NC} ${BOLD}$name${NC} ${GREEN}(current)${NC}"
+                echo -e "  ${BOLD}*${NC} ${BOLD}$name${NC} ${BOLD}(current)${NC}"
             else
                 echo -e "    ${BOLD}$name${NC}"
             fi
@@ -97,7 +95,7 @@ show_current() {
         name=$(basename "$(readlink -f "$CURRENT_LINK")")
 
         source "$CURRENT_LINK"
-        echo -e "${BOLD}Current Profile:${NC} ${GREEN}$name${NC}"
+        echo -e "${BOLD}Current Profile:${NC} ${BOLD}$name${NC}"
         echo -e "  ${PROFILE_DESCRIPTION:-No description}"
         echo ""
         echo -e "  Auto-login:  ${CYAN}${PROFILE_AUTOLOGIN:-false}${NC}"
@@ -211,7 +209,7 @@ switch_profile() {
     # Load profile settings
     source "$profile_path"
 
-    echo -e "${BOLD}Switching to profile:${NC} ${GREEN}$profile_name${NC}"
+    echo -e "${BOLD}Switching to profile:${NC} ${BOLD}$profile_name${NC}"
     echo -e "  ${PROFILE_DESCRIPTION:-No description}"
     echo ""
 

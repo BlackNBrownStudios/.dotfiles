@@ -50,6 +50,12 @@ SO_PR_JQ='
                  (scan("https?://([^/\\s\"]+)/([^/\\s\"]+)/([^/\\s\"]+)/pulls/([0-9]+)") | select(.[0] != "github.com")
                   | {repo: "\(.[0])/\(.[1])/\(.[2])", number: (.[3] | tonumber)}) ] | unique;
 '
+# SO_PR_LINES: an ERE (grep -E, LC_ALL=C) for the raw transcript lines a PR claim can come from, a superset of what
+# so_transcript_metrics' prs reads: a `gh ... pr` call (pr_cmd's gh form and looked_at; the space between may be
+# JSON-escaped or non-ASCII), `/pull` (pr_refs' URLs, pr_cmd's curl form), "merged pull request" (pr_refs) and a
+# pr-link record. A claim read from any other text must widen it, or so_transcript_prs drops that claim;
+# session_outcomes_prs.bats compares the two readers on every PR fixture.
+SO_PR_LINES='gh([[:space:]]|\\[a-z]|\\u[0-9a-fA-F]{4}|[^ -~])+pr|/pull|erged pull request|pr-link'
 
 # time_use_class: which command is a test run (`test`), a CI poll (`gate`: every gate line, so agent-land
 # and `gh pr view` count too) or a build, by the gate, test and build lines of time-use.conf
@@ -322,6 +328,14 @@ so_transcript_metrics() {
   ' < "$1") || return 1
   so_wrapper_adjust <<<"$m"
 }
+
+# so_transcript_prs FILE - so_transcript_metrics' {prs} alone, from only the lines SO_PR_LINES keeps. The whole
+# reduce costs about 50 ms per MB of transcript, and fleet-sessions read every row's on every tick (ar-8333).
+# A grep that matches nothing (exit 1) is no claim; one that cannot read the file (exit 2) fails the call. -a: a NUL byte in the file never swaps its lines for grep's "Binary file matches".
+so_transcript_prs() (
+  set -o pipefail
+  { LC_ALL=C grep -aE -- "$SO_PR_LINES" "$1" || [ $? -eq 1 ]; } | so_transcript_metrics /dev/stdin | jq -c '{prs}'
+)
 
 # so_wrapper_adjust - stdin: so_transcript_metrics' object with its `wrap` (script paths of the commands that
 # named no gate or test line, counted per command). stdout: the object without it, a command whose script's
@@ -964,12 +978,17 @@ so_session_links() {
 }
 
 # so_session_metrics TRANSCRIPT [SIGS] - so_transcript_metrics of a session's transcript, with its prs joined by
-# the PRs its subagents made (so_subagent_prs over TRANSCRIPT's <sid>/subagents/). Every reader of a session's
-# PRs calls this one: the nightly outcomes run and the fleet-sessions board. Fails when either read fails.
-so_session_metrics() {
-  local m sub
-  sub=$(so_subagent_prs "${1%.jsonl}/subagents") || return 1
-  m=$(so_transcript_metrics "$1" "${2:-}") || return 1
+# the PRs its subagents made (so_subagent_prs over TRANSCRIPT's <sid>/subagents/): the nightly outcomes run.
+# so_session_prs TRANSCRIPT - the same .prs alone, the parent read by so_transcript_prs: the fleet-sessions board,
+# which reads every row on every tick (ar-8333). Both fail when either read fails.
+so_session_metrics() { so_with_subagent_prs "$1" so_transcript_metrics "$1" "${2:-}"; }
+so_session_prs() { so_with_subagent_prs "$1" so_transcript_prs "$1"; }
+# so_with_subagent_prs TRANSCRIPT CMD... - the object CMD prints, its prs joined by so_subagent_prs over TRANSCRIPT's subagents.
+so_with_subagent_prs() {
+  local tr="$1" m sub
+  shift
+  sub=$(so_subagent_prs "${tr%.jsonl}/subagents") || return 1
+  m=$("$@") || return 1
   jq -c --slurpfile sub <(printf '%s\n' "$sub") '.prs = ((.prs + $sub[0]) | unique)' <<<"$m"
 }
 

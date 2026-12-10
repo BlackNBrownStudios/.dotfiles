@@ -10,11 +10,10 @@
 //!   caller holds the project's lock already.
 //! - `queue-changed`: touch the store's `.changed` marker.
 //! - the judge, the due pass and the park verbs (ops.rs, which lists them): `judge`, `precedents`,
-//!   `standing`, `batch`, `sweep`, `assume-due`, `expire`, `park`, `unpark`, `recommend`, `line`, and
-//!   the steps post calls (`answer-live`, `judge-record`, ...).
-//! - the answer and delivery verbs the entry routes here (ops.rs): `answer`, `said`, `return`,
-//!   `cancel`, `released`, `settle-session`, `deliver`, `wait-delivered`, `target`, `reopen`,
-//!   `reopen-on-answer`; `answer-by` for post's check_settle.
+//!   `standing`, `batch`, `sweep`, `assume-due`, `expire`, `park`, `unpark`, `recommend`, `line`.
+//! - the verbs the entry routes here whole (ops.rs): `post`, `check`, `card`, `trace`, `answer`,
+//!   `said`, `return`, `cancel`, `released`, `settle-session`, `deliver`, `wait-delivered`,
+//!   `target`, `reopen`, `reopen-on-answer`.
 //!
 //! A call the op does not know exits EX_USAGE; a verb's usage error exits 2, as the bash did.
 

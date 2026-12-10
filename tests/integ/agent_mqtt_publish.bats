@@ -525,6 +525,30 @@ sessions_figures() {
   grep -qxF "agents/testhost/runner/alpha"$'\t' "$PUBLOG"
 }
 
+# A --runner run is agentctl's hook inside a runner unit: behind a whole snapshot's lock (30-60s on
+# --full) it gives up within 2s rather than spend the hook's 5s budget, and leaves its runner in
+# pending/ for the next run that holds the lock (ar-8477).
+@test "--runner behind a held lock gives up within 2s; the next locked run sends that runner" {
+  "$PUB" --quiet
+  : > "$PUBLOG"
+  seed_status alpha error '' '' 1789700300
+  exec {held}>"$HOME/.local/state/agent-mqtt/lock"
+  flock "$held"
+  local t0=$SECONDS
+  run "$PUB" --runner alpha
+  exec {held}>&-
+  assert_success
+  assert_output --partial "lock busy"
+  [ $((SECONDS - t0)) -lt 5 ] # under agentctl's 5s publish budget
+  [ ! -s "$PUBLOG" ]
+  [ -e "$HOME/.local/state/agent-mqtt/pending/alpha" ]
+  # A --bar run reads no runner of its own, so alpha goes out only through pending/.
+  run "$PUB" --quiet --bar
+  assert_success
+  assert_equal "$(jq -r .state <<< "$(payload agents/testhost/runner/alpha)")" error
+  [ ! -e "$HOME/.local/state/agent-mqtt/pending/alpha" ]
+}
+
 @test "--runner: a runner with no conf sends nothing; a name that is not one is refused" {
   "$PUB" --quiet
   : > "$PUBLOG"
