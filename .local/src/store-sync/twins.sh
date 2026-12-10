@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# store-sync's queue twins, sourced by .local/bin/store-sync at start: the copies of one item a clean merge
+# store-sync's queue twins, sourced by .local/bin/store-sync at start: the copies of one item a clean or settled merge
 # leaves in two places, found (open_twins, slug_twins) and dropped from the merge commit (drop_twins). sync_one
 # calls them; they use its g and log.
 
