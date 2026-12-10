@@ -264,6 +264,7 @@ mod tests {
             name: name.into(),
             intake: intake.into(),
             inbox: "on".into(),
+            dispatch: "on".into(),
             ..ProjectRow::default()
         }
     }
