@@ -456,24 +456,28 @@ pub async fn run(s: Shared) {
         if sent.sent > 0 {
             last_key = Some(key);
         }
-        if let Some(why) = &sent.error {
-            eprintln!(
-                "agent-web: push failed to {} of {}: {why}{}",
-                sent.failed,
-                sent.endpoints,
-                if sent.throttled {
-                    format!(", next try in {} s", wait.as_secs())
-                } else {
-                    String::new()
-                }
-            );
-        }
-        let value = serde_json::to_value(&sent).unwrap_or_default();
-        let wrote =
-            tokio::task::spawn_blocking(move || widget::record(&result_file(), &value)).await;
-        if let Ok(Err(e)) = wrote {
-            eprintln!("agent-web: push result not recorded: {e}");
-        }
+        report(&sent, wait).await;
+    }
+}
+
+/// Logs a send that failed anywhere and records its result for the push watch (`result_file`).
+async fn report(sent: &Sent, wait: Duration) {
+    if let Some(why) = &sent.error {
+        eprintln!(
+            "agent-web: push failed to {} of {}: {why}{}",
+            sent.failed,
+            sent.endpoints,
+            if sent.throttled {
+                format!(", next try in {} s", wait.as_secs())
+            } else {
+                String::new()
+            }
+        );
+    }
+    let value = serde_json::to_value(sent).unwrap_or_default();
+    let wrote = tokio::task::spawn_blocking(move || widget::record(&result_file(), &value)).await;
+    if let Ok(Err(e)) = wrote {
+        eprintln!("agent-web: push result not recorded: {e}");
     }
 }
 
