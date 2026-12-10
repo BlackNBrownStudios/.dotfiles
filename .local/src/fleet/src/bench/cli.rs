@@ -237,10 +237,7 @@ pub(super) fn routes_ctx<'a>(
     n: Option<usize>,
     extra: &[&str],
 ) -> Result<(routes::Ctx, &'a [String]), String> {
-    known_flags(
-        c,
-        &ROUTE_FLAGS.iter().chain(extra).copied().collect::<Vec<_>>(),
-    )?;
+    known_flags(c, &[ROUTE_FLAGS.as_slice(), extra].concat())?;
     if let Some(n) = n.filter(|&n| n != c.words.len()) {
         return Err(format!("{} takes {n} words", c.op));
     }

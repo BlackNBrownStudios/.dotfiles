@@ -104,7 +104,7 @@ fn unique_vals(mut v: Vec<Value>) -> Vec<Value> {
 }
 
 /// One `@tsv` cell.
-fn tsv(v: &Value) -> Result<String, String> {
+pub(super) fn tsv(v: &Value) -> Result<String, String> {
     Ok(match v {
         Value::Null => String::new(),
         Value::Str(s) => s
