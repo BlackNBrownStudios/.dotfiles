@@ -40,7 +40,7 @@ fn gauge(out: &mut String, name: &str, help: &str, series: Vec<Series>) {
 }
 
 /// `.[]` on a value: an array's items or an object's values; anything else fails, as jq does.
-fn each<'a>(v: &'a Value, what: &str) -> Result<Vec<&'a Value>, String> {
+fn each_of<'a>(v: &'a Value, what: &str) -> Result<Vec<&'a Value>, String> {
     items(v).ok_or_else(|| format!("cannot iterate over {what} {}", v.to_json()))
 }
 
@@ -170,7 +170,7 @@ fn subjects(b: &Bench) -> Result<Vec<Series>, String> {
         })
         .collect();
     for p in b.prio {
-        let origins = each(&field(p, "origins")?, "origins")?
+        let origins = each_of(&field(p, "origins")?, "origins")?
             .into_iter()
             .cloned()
             .collect::<Vec<_>>();
@@ -197,7 +197,7 @@ fn chain<'a>(pl: &'a Value, key: &str, soft: bool) -> Result<Vec<&'a Value>, Str
         _ if soft => return Ok(Vec::new()),
         v => return Err(format!("cannot index {} with {key}", v.to_json())),
     };
-    match each(v, key) {
+    match each_of(v, key) {
         Err(_) if soft => Ok(Vec::new()),
         r => r,
     }
