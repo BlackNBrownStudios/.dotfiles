@@ -686,6 +686,46 @@ STUB
   assert_output 'q runs'
 }
 
+@test "a crate link a pull adds is built from the upstream before the fast-forward, so it never dangles; a built one is not rebuilt early (ar-8495)" {
+  export DOTFILES_DEPLOY="$REPO_ROOT/.local/bin/dotfiles-deploy"
+  rm -rf "$PRIV"
+  local up="$SANDBOX/pub-up"
+  mkdir -p "$up/.local/bin" "$up/.local/src/fleet"
+  : >"$up/.local/src/fleet/Cargo.toml"
+  ln -s ../src/fleet/target/release/q "$up/.local/bin/q"
+  git -C "$up" add .local && git -C "$up" commit -qm 'q front' && git -C "$up" push -q origin HEAD:main
+  # cargo honors CARGO_TARGET_DIR, as the real one does, and logs whether the checkout had moved yet.
+  cat >"$SANDBOX/bin/cargo" <<'STUB'
+#!/bin/sh
+t=${CARGO_TARGET_DIR:-$PWD/target}
+[ -L "$PUB/.local/bin/q" ] && s=moved || s=unmoved
+printf 'cargo in %s into %s, checkout %s\n' "$PWD" "$t" "$s" >>"$NOTES_FIXTURE/calls.log"
+mkdir -p "$t/release" && printf '#!/bin/sh\necho q runs\n' >"$t/release/q" && chmod +x "$t/release/q"
+STUB
+  chmod +x "$SANDBOX/bin/cargo"
+  export PUB
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --index 0 --regexp '^~: built q from [0-9a-f]{8} before the fast-forward, so it never dangles$'
+  assert_line --index 1 --regexp '^~/\.dotfiles: fast-forwarded main '
+  run grep -c '^cargo' "$NOTES_FIXTURE/calls.log"
+  assert_output 2
+  run awk '/^cargo/ { print; exit }' "$NOTES_FIXTURE/calls.log"
+  assert_output "cargo in $XDG_CACHE_HOME/dotfiles-autopull/prebuild/.local/src/fleet into $PUB/.local/src/fleet/target, checkout unmoved"
+  [ ! -e "$XDG_CACHE_HOME/dotfiles-autopull/prebuild" ] || fail 'the export was left behind'
+  run "$HOME/.local/bin/q"
+  assert_success
+  assert_output 'q runs'
+  # Negative control: the next merge finds q built, so only attach_rust's build runs.
+  : >"$NOTES_FIXTURE/calls.log"
+  merge pub v2
+  run "$PULL" --now "$PUB"
+  assert_success
+  refute_output --partial 'before the fast-forward'
+  run grep '^cargo' "$NOTES_FIXTURE/calls.log"
+  assert_output "cargo in $PUB/.local/src/fleet into $PUB/.local/src/fleet/target, checkout moved"
+}
+
 @test "a failed build still restarts a unit older than the binary on disk, and an empty budget builds nothing" {
   rust_tool agent-web agent-web 2000
   unit agent-web active 1000
