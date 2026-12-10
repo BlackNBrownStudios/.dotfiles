@@ -258,7 +258,7 @@ where
             if wrote {
                 read_before_write();
             }
-            let settled = k.settled && k.cleared == now_cleared;
+            let settled = k.settled && !wrote;
             let wait = if is_fresh(settled, no_event, age, ttl, self.floor) {
                 (!no_event).then(|| self.floor.saturating_sub(age))
             } else {
@@ -271,9 +271,7 @@ where
                     tokio::spawn(async move {
                         let cleared = after_floor(&i, wait, now_cleared).await;
                         // A write this server made is what the page just did: read at once, in no slot.
-                        let slots = (!wrote && cleared == now_cleared)
-                            .then(|| SLOTS.get())
-                            .flatten();
+                        let slots = SLOTS.get().filter(|_| !wrote && cleared == now_cleared);
                         // Not polled until it has its slot, so its slow-read timing starts there.
                         let refresh = refresh(i, name, key, now_as_of, cleared, read, keep);
                         in_slot(slots, refresh).await;

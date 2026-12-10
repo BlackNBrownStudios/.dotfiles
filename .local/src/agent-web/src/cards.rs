@@ -115,24 +115,23 @@ const READ_EVERY: i64 = 300;
 /// The widget takes all of it whole; the Overview and the site roots take it drawn
 /// (`Card::drawn`), each site's own (`cards::site`). Home reads only Work's (`get`).
 /// Each read is kept with its time (`last`), for a reader that answers in a bounded time, and a
-/// read within `READ_EVERY` of the last one answers that one.
+/// read within `READ_EVERY` of the last one answers that one. One runs at a time (`FLIGHT`), so
+/// the warm-up, the push and the widget behind one in flight take its answer instead of each
+/// starting another.
 pub(crate) async fn read(s: &Shared) -> (Vec<Card>, i64) {
+    let _one = FLIGHT.lock().await;
     let started = hub_core::jobs::now();
-    if let Some(kept) = recent(
-        LAST.lock().unwrap_or_else(|p| p.into_inner()).as_ref(),
-        started,
-    ) {
+    let kept = LAST.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    if let Some(kept) = recent(kept.as_ref(), started) {
         return kept;
     }
     let all = every(s, None).await;
-    let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
-    // Reads overlap (push, warm-up, widget, Overview): one that started earlier and landed later
-    // does not replace a newer one.
-    if last.as_ref().is_none_or(|(_, at)| *at <= started) {
-        *last = Some((all.clone(), started));
-    }
+    *LAST.lock().unwrap_or_else(|p| p.into_inner()) = Some((all.clone(), started));
     (all, started)
 }
+
+/// Held by the full card read in flight (`read`).
+static FLIGHT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// The kept full read when it started less than `READ_EVERY` before `now`. A clock set back
 /// past it reads again rather than keep it until the clock catches up.
