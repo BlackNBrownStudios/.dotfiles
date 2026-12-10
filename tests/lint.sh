@@ -22,7 +22,7 @@
 #   info     141
 #   style    9
 # Re-measure before each notch down:
-#   docker run --rm -v "$PWD:/work" -w /work <img> shellcheck -x $(tests/lint-files.sh)
+#   docker run --rm -v "$PWD:/work" -w /work <img> sh -c 'tests/lint-files.sh | xargs -n 25 shellcheck -x'
 #
 # This flag CANNOT live in .shellcheckrc: `severity=` is not a supported directive there and
 # is silently ignored. See the comment at the top of .shellcheckrc.
@@ -259,7 +259,7 @@ ran+=("retired-names")
 if [ "${#FILES[@]}" -eq 0 ]; then
   echo "shellcheck: no shell file to check (--only or --changed named none)"
 elif command -v "$SHELLCHECK" >/dev/null 2>&1; then
-  # xargs exits nonzero (123) when any batch did, and no -P: batches never overlap.
+  # xargs exits nonzero (123) when any batch did, and no -P: batches never overlap. It stops early only on exit 255 or a signal, which shellcheck does not use; the run is still FAILED then.
   if printf '%s\0' "${FILES[@]}" | xargs -0 -n "$SHELLCHECK_BATCH" "$SHELLCHECK" --severity="$SEVERITY" -x; then
     echo "shellcheck: clean at severity=$SEVERITY (${#FILES[@]} files)"
     ran+=("shellcheck")
