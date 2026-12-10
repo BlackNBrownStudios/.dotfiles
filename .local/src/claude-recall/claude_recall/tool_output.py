@@ -233,6 +233,16 @@ def tool_output_file(path, since, until, emit, skills=False):
 SESSION_KINDS = ("hand", "dispatched", "runner", "subagent")  # --kind: classify.session_kind's values
 
 
+def add_kind_json(parser):
+    """The last two tool-output options: --kind (a session-kind cut, before every --by cut) and --json."""
+    parser.add_argument("--kind", choices=SESSION_KINDS,
+                        help="keep one session kind before every cut, totals included: hand, dispatched "
+                             "(one-shot), runner or subagent. A subagent thread counts with its parent's "
+                             "kind, so --kind hand holds a hand session's subagents; --kind subagent keeps "
+                             "only those threads. (--by kind is the other cut: main or subagent.)")
+    parser.add_argument("--json", action="store_true")
+
+
 @functools.cache
 def _main_kind(path):
     """A main transcript's session kind, from its first typed (non-meta, not a tool result) user record;
