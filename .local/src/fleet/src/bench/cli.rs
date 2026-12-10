@@ -98,28 +98,17 @@
 //!   [--low-water N] [--holder HOST]`: chain.sh's pipeline snapshot, compact, over the reads it
 //!   gathered; a source with no flag is one it could not read, so its numbers are null. Exits 1
 //!   when the stage registry cannot be read.
-//!
-//! The chain ops read what chain.sh gathered:
-//!
-//! - `row-last --ingest FILE --actions A|B`: `{"<from>:<id>": <epoch of its newest event>}`, compact,
-//!   over the record's events of those actions (literal words); `{}` when the record cannot be read.
-//! - `orphan-held --dir DIR --now EPOCH --gap SECS --grace SECS --rows JSON [--wait SECS] [--count]`:
-//!   the rows of the JSON array first seen orphaned `grace` or more before now, one a line, or with
-//!   `--count` how many, from `DIR/chain.orphans.tsv`; with `--wait` the file is rewritten to hold just
-//!   these rows, under its lock, waiting that long for it. Exits 1 when it cannot be.
-//! - `chain-notes --days N --lead-days N --ingest-path FILE [--orphans FILE] [--behind TEXT]
-//!   [--oldest FILE] [--links FILE] [--plans-old FILE] [--loose FILE] [--prio FILE] [--release FILE]
-//!   [--held TEXT] [--lead FILE] [--stats FILE]`: the lines under the chain table; a source with no
-//!   flag is one that could not be read.
 
 use super::{
-    board, churn, findings, flow, kpi, live, notes, orphans, outcomes, pipeline, prom, queue,
-    requests, review, routes, sample, startup,
+    board, churn, findings, flow, kpi, live, outcomes, pipeline, prom, queue, requests, review,
+    routes, sample, startup,
 };
 use crate::call::Call;
 use crate::json;
 use std::io::{Read, Write};
 use std::path::Path;
+
+mod chain;
 
 pub use crate::call::EX_USAGE;
 
@@ -334,7 +323,7 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "startup" => return startup_op(c),
         "churn" => return churn_op(c),
-        _ if queue_requests_op(c)? || flow_op(c)? || chain_op(c)? || super::scorecard::op(c)? => {}
+        _ if queue_requests_op(c)? || flow_op(c)? || chain::op(c)? || super::scorecard::op(c)? => {}
         _ => return routes_op(c).map(|()| 0),
     }
     Ok(0)
@@ -1015,17 +1004,6 @@ fn flow_op(c: &Call) -> Result<bool, Fail> {
     Ok(true)
 }
 
-/// The chain ops (orphans.rs, notes.rs); false for an op that is none of them.
-fn chain_op(c: &Call) -> Result<bool, Fail> {
-    match c.op.as_str() {
-        "row-last" => row_last_cmd(c)?,
-        "orphan-held" => orphan_cmd(c)?,
-        "chain-notes" => notes_cmd(c)?,
-        _ => return Ok(false),
-    }
-    Ok(true)
-}
-
 /// flow: what came in and went out between --from and --to over the samples in --rows.
 fn flow_cmd(c: &Call) -> Result<(), Fail> {
     flags_only(c, &["--rows", "--from", "--to", "--hourly", "--text"])?;
@@ -1115,98 +1093,6 @@ fn pipeline_cmd(c: &Call) -> Result<(), Fail> {
         holder: c.flag("--holder").unwrap_or(""),
     };
     print(&(pipeline::json(&src).map_err(Fail::Read)?.to_json() + "\n"))
-}
-
-/// row-last: each row's newest event of the actions, over the ingest record.
-fn row_last_cmd(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--ingest", "--actions"])?;
-    let actions: Vec<&str> = need(c, "--actions")?.split('|').collect();
-    print(&(orphans::row_last(Path::new(need(c, "--ingest")?), &actions) + "\n"))
-}
-
-/// orphan-held: the orphaned rows held past the reap's grace, and the sightings file behind them.
-fn orphan_cmd(c: &Call) -> Result<(), Fail> {
-    flags_only(
-        c,
-        &[
-            "--dir", "--now", "--gap", "--grace", "--rows", "--wait", "--count",
-        ],
-    )?;
-    let rows = json::parse(need(c, "--rows")?)
-        .ok_or_else(|| "orphan-held: --rows is a JSON array".to_string())?;
-    if !matches!(rows, json::Value::Arr(_)) {
-        return Err("orphan-held: --rows is a JSON array".to_string().into());
-    }
-    let rows: Option<Vec<String>> = rows
-        .items()
-        .iter()
-        .map(|r| r.as_str().map(String::from))
-        .collect();
-    let rows = rows.ok_or_else(|| "orphan-held: --rows holds strings".to_string())?;
-    let s = orphans::Sight {
-        dir: Path::new(need(c, "--dir")?),
-        now: whole(c, "--now")?,
-        gap: whole(c, "--gap")?,
-        grace: whole(c, "--grace")?,
-    };
-    let wait = match c.flag("--wait") {
-        Some(_) => Some(whole::<u64>(c, "--wait")?),
-        None => None,
-    };
-    let held = orphans::held(&s, &rows, wait).map_err(Fail::Read)?;
-    if c.flag("--count").is_some() {
-        return print(&format!("{}\n", held.len()));
-    }
-    print(&held.iter().map(|r| format!("{r}\n")).collect::<String>())
-}
-
-/// chain-notes: the lines under the chain table, over the sources chain.sh gathered.
-fn notes_cmd(c: &Call) -> Result<(), Fail> {
-    const KNOWN: [&str; 14] = [
-        "--days",
-        "--lead-days",
-        "--ingest-path",
-        "--orphans",
-        "--behind",
-        "--oldest",
-        "--links",
-        "--plans-old",
-        "--loose",
-        "--prio",
-        "--release",
-        "--held",
-        "--lead",
-        "--stats",
-    ];
-    flags_only(c, &KNOWN)?;
-    let text = |f: &str| c.flag(f).and_then(|p| std::fs::read(p).ok());
-    let text = |f: &str| text(f).map(|b| String::from_utf8_lossy(&b).into_owned());
-    let value = |f: &str| text(f).and_then(|t| json::parse(t.trim()));
-    let orphans = text("--orphans");
-    let (held_note, loose) = (text("--plans-old"), text("--loose"));
-    let loose = loose.and_then(|t| {
-        json::stream(&t)
-            .map(|r| r.map(|(v, _)| v))
-            .collect::<Result<Vec<_>, _>>()
-            .ok()
-    });
-    let n = notes::Notes {
-        orphans: orphans.as_deref(),
-        behind: c.flag("--behind").unwrap_or(""),
-        oldest: value("--oldest"),
-        links: value("--links"),
-        plans_old: held_note.as_deref().unwrap_or(""),
-        loose,
-        prio: value("--prio"),
-        release: value("--release"),
-        held: c.flag("--held").unwrap_or(""),
-        lead: value("--lead"),
-        stats: value("--stats"),
-        ingest: need(c, "--ingest-path")?,
-        days: need(c, "--days")?,
-        lead_days: need(c, "--lead-days")?,
-    };
-    print(&notes::lines(&n))
 }
 
 const SWITCHES: [&str; 9] = [
