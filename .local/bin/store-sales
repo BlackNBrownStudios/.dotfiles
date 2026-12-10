@@ -30,7 +30,6 @@ PROBE_TIMEOUT="${STORE_SALES_TIMEOUT:-15}" # mechanism: a guard on each external
 RBW_ASC=store_sales_asc
 RBW_PLAY=store_sales_play
 RBW_STEAM=store_sales_steam
-ASC_API=https://api.appstoreconnect.apple.com/v1
 GCS_API=https://storage.googleapis.com/storage/v1
 GCS_SCOPE=https://www.googleapis.com/auth/devstorage.read_only
 STEAM_FIN_API=https://partner.steam-api.com/IPartnerFinancialsService
@@ -65,9 +64,7 @@ case "${1:-}" in
   "") DAY="$(date -d yesterday +%F)" ;;
   *) [[ "$1" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && date -d "$1" >/dev/null 2>&1 || usage; DAY="$1" ;;
 esac
-
-TMP="$(mktemp -d)" || die "cannot make a scratch dir"
-trap 'rm -rf "$TMP"' EXIT
+prom_tool_scratch
 
 # The report parser: <asc|play|steam> <day> <file> -> {made: [{currency, amount}], sales, titles,
 # apps}. made sums by currency (an App Store or Steam refund subtracts; Play counts charges only,

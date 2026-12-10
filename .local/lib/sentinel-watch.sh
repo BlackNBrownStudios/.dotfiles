@@ -14,6 +14,9 @@
 # watch (fleet.sh, fleet-triage triage and health, agent-mqtt-publish ->
 # Prometheus) asks this file instead of keeping its own copy of the rule.
 
+# The dir every reader reads the verdicts from (above); a test points it at a sandbox.
+WATCH_STATE_DIR="${WATCH_STATE_DIR:-$HOME/.local/state/watch-companion}"
+
 # The rules (interval grammar, staleness, trip level, red lines, quarantine cover) are fleet-bench's
 # (src/bench/watch.rs); each function here is one call, by the binary beside this lib, so a reader
 # on any machine runs the one build dotfiles-autopull keeps. A test's false is status 1; a call that
