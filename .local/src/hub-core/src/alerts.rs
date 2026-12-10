@@ -466,7 +466,7 @@ fn ntfy_line(pending: Result<&[Pending], &str>, now: i64) -> PulseLine {
     let what = [("page", p.len() - clears), ("clear", clears)]
         .into_iter()
         .filter(|(_, n)| *n > 0)
-        .map(|(w, n)| format!("{n} {w}{}", if n == 1 { "" } else { "s" }))
+        .map(|(w, n)| agent_core::fmt::counted(n, w))
         .collect::<Vec<_>>()
         .join(" and ");
     let when = age.map_or("of unknown age".into(), agent_core::fmt::age);
