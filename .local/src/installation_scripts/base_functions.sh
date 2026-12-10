@@ -1117,21 +1117,21 @@ run_install() {
 
 # The steps every installer starts with, in order. An OS with a step of its own among them defines the
 # hook for that point after sourcing this file: pre_update_steps, post_basics_steps, post_zsh_steps.
-pre_update_steps() { :; }
-post_basics_steps() { :; }
-post_zsh_steps() { :; }
+run_hook() {
+    if declare -F "$1" >/dev/null; then "$1"; fi
+}
 install_core_steps() {
     step base       create_directories
-    pre_update_steps
+    run_hook pre_update_steps
     step base       update_system
     step base       install_basics
-    post_basics_steps
+    run_hook post_basics_steps
     step dev        install_tools
     step shell      install_terminal
     step base       install_runtime
 
     step shell      install_zsh
-    post_zsh_steps
+    run_hook post_zsh_steps
     step shell      install_oh_my_zsh
     step shell      install_starship
 
@@ -1168,7 +1168,7 @@ install_all() {
 # Export all functions for overriding
 export -f log_info log_ok log_error log_warn log_section
 export -f create_directories update_system
-export -f install_core_steps pre_update_steps post_basics_steps post_zsh_steps
+export -f install_core_steps run_hook
 export -f use_pacman detect_gpu_type configure_sunshine_host
 export -f install_catalog install_pacman_package
 export -f install_basics install_tools install_terminal install_gui install_runtime
