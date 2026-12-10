@@ -603,6 +603,35 @@ fn story_telemetry(env: &Env, sid: &str) -> String {
     parts.join(" . ")
 }
 
+/// From the transcript, through `agent-panel said`: the session's request (its first typed prompt),
+/// the prompt the asking turn answered, and that turn's own words; empty when it cannot be read.
+fn said_turn(a: &Ask, transcript: &str) -> (String, String, String) {
+    let none = (String::new(), String::new(), String::new());
+    if transcript.is_empty() {
+        return none;
+    }
+    let r = run(
+        &["agent-panel", "said", transcript, "--around", a.get("id")],
+        &Opt::quiet(),
+    );
+    let Some(said) = r.ok().then(|| json::parse(r.out.trim())).flatten() else {
+        return none;
+    };
+    let s = |k: &str| {
+        if !said.at(k).truthy() {
+            return String::new();
+        }
+        said.at(k)
+            .as_str()
+            .map_or_else(|| said.at(k).text(), String::from)
+    };
+    (
+        s("first"),
+        s("prompt"),
+        story_words(a.get("question"), &said),
+    )
+}
+
 /// What a panel's card adds under the ask, one labelled block per line of story, each only with
 /// data: where the ask came from, the request that started the session, the prompt the asking
 /// turn answered, the agent's newest words in that turn, and the session's nightly telemetry.
@@ -633,39 +662,8 @@ fn render_story(env: &Env, a: &Ask, k: &Look, f: &Facts) -> String {
     if sid.is_empty() {
         return out;
     }
-    // The registry's title names the session. The transcript gives the request (its first typed
-    // prompt), the prompt the asking turn answered, and that turn's own words.
-    let (mut first, mut prompt, mut words) = (String::new(), String::new(), String::new());
-    if !f.transcript.is_empty() {
-        let r = run(
-            &[
-                "agent-panel",
-                "said",
-                &f.transcript,
-                "--around",
-                a.get("id"),
-            ],
-            &Opt::quiet(),
-        );
-        if let Some(said) = r.ok().then(|| json::parse(r.out.trim())).flatten() {
-            let s = |k: &str| {
-                said.at(k)
-                    .as_str()
-                    .map_or_else(|| said.at(k).text(), String::from)
-            };
-            first = if said.at("first").truthy() {
-                s("first")
-            } else {
-                String::new()
-            };
-            prompt = if said.at("prompt").truthy() {
-                s("prompt")
-            } else {
-                String::new()
-            };
-            words = story_words(a.get("question"), &said);
-        }
-    }
+    // The registry's title names the session; the transcript tells the rest.
+    let (first, mut prompt, words) = said_turn(a, &f.transcript);
     if prompt == first {
         prompt.clear();
     }
