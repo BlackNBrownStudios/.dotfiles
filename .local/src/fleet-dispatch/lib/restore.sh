@@ -114,11 +114,14 @@ worker_records() {
 
 # worker_record_one <worker> <cursor dir> -- one worker's read. A worker that does not answer (ssh
 # 255, or no record yet) is quiet, its lines wait for the next read; a failed `notes ingest import`
-# is said, since it is the fault that would leave the drift where it was.
+# is said, since it is the fault that would leave the drift where it was. The read's `timeout` runs on
+# the worker, where a wedged one (hp-victus, sshd up and the command never returned, 2026-12-10) never
+# starts it, so the call has its own local deadline of twice that bound (fleet-hosts.sh _fh_ssh): past it
+# the worker reads as one that did not answer, whoever runs the record, and no run holds this read open.
 worker_record_one() {
   local name=$1 dir=$2 cur at lines
   cur=$(cat "$dir/$name" 2>/dev/null)
-  lines=$(fleet_host_run "$name" timeout "$WORKER_RECORD_SECS" sh -c \
+  lines=$(FLEET_SSH_DEADLINE=$((WORKER_RECORD_SECS * 2)) fleet_host_run "$name" timeout "$WORKER_RECORD_SECS" sh -c \
     'f="$HOME/.local/state/notes/ingest.jsonl"; [ -r "$f" ] && awk -v c="$1" '\''substr($0, 8, length(c)) >= c'\'' "$f"' _ "$cur" 2>/dev/null) || return 0
   at=$(notes ingest import <<<"$lines" 2>/dev/null) || { say "record: $name: notes ingest import failed"; return 0; }
   [ -z "$at" ] || printf '%s\n' "$at" > "$dir/$name"
