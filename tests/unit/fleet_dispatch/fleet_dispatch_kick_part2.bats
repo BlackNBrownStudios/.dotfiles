@@ -28,12 +28,12 @@ load 'fleet_dispatch_kick'
   stub agent-hold "case \"\$*\" in 'check dispatch'*) echo \"\$*\" >> '$SANDBOX/hold.calls'; [ -e '$SANDBOX/hold.done' ] || { : > '$SANDBOX/hold.done'; echo mid-run > '$FLEET_DISPATCH_DIR/.wake'; };; esac; exit 0"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
   assert_success
-  # Round one starts the item (its start reads the hold again), the wake is read beside its launch (ar-8458) and
-  # left unread, so round two reads it again and finds the queue empty.
+  # Round one starts the item (its start reads the hold again), round two finds the queue empty. The wake landed
+  # before round one's queue read, which holds it, so no serve reads it again beside the launch (ar-8458).
   assert_output --partial 'kick: started queue item'
-  assert_output --partial "reading it beside them [wake mid-run]"
+  refute_output --partial 'reading it beside them'
   assert_output --partial 'kick: nothing queued to start'
-  assert_equal "$(grep -c 'check dispatch' "$SANDBOX/hold.calls")" 4
+  assert_equal "$(grep -c 'check dispatch' "$SANDBOX/hold.calls")" 3
   [ -n "$(qitem running mine)" ] || fail "the item did not start"
 }
 

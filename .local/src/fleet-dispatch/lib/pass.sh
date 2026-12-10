@@ -423,6 +423,8 @@ kick_start() {
     else settle NOOP "kick: at the pace target ($TOTAL_LIVE of $TARGET live), starting nothing"; fi
     return 0
   fi
+  # The wake file as this queue read finds it: round_wait serves only a wake after it (ar-8458).
+  local queue_seen; queue_seen=$(dispatch_wake_mtime "$DIR")
   local items; items=$(next_items --points); pass_mark queue
   [ -n "$items" ] || { settle NOOP "kick: nothing queued to start"; return 0; }
   SETTLED=''; run_queue "$items" "$room"; local rc=$?
@@ -444,7 +446,7 @@ kick_serves() {
   [ "${FLOOR_QUIET:-0}" != 1 ] || return 1   # mechanism: a floor's own mark (start_items), never a setting
   (( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 501 )) || return 1   # round_wait's wait -n -p is bash 5.1
   command -v inotifywait >/dev/null 2>&1 && return 0
-  # inotify-tools is provisioned (installation_scripts/packages.conf), so a host without it is said each round.
+  # inotify-tools is provisioned (.local/src/installation_scripts/packages.conf), so a host without it is said each round.
   say "kick: no inotifywait (inotify-tools): a wake during a round's launches waits for the round"
   return 1
 }
@@ -468,21 +470,23 @@ kick_serve() {
   local live room gap items i words why   # live, gap: pass_room's, kept out of the round's own
   # A launch of the round that failed before the serve gives its units back only once round_wait returns
   # (start_round_one), so the serve takes them again from the fresh read (round_wait's rcs).
-  local slugs='' KICK_SERVING=1 LAUNCHING='' LAUNCHING_ACCT='' LAUNCHING_N=${#left[@]} p
+  local slugs='' KICK_SERVING=1 LAUNCHING_ACCT='' LAUNCHING_N=${#left[@]} p
   local -A going=()
-  local KICK_ROUND="beside the round's launches: "
+  local round_of=${KICK_ROUND:-} KICK_ROUND="beside the round's launches: "   # round_of: the round it serves beside
   # The round's own per-pass state (pass_reset) is its, not the serve's.
   local HUMAN_PASS=0 RUN_GATED=0 QUEUE_HELD='' SHARE_HELD='' NO_ROOM=''
   local -a NO_ROUTE=()
   ! pass_waiting || return 1
   ! stage_held dispatch >/dev/null || return 1
+  # The round's launches until this wake, so the serve's own marks time only its reads and starts.
+  pass_mark "${round_of}launches until a wake"
   words=$(head -n 1 "$DIR/.wake" 2>/dev/null | cut -c1-160)
   say "kick: a wake landed during the round's launches, $LAUNCHING_N still launching: reading it beside them${words:+ [wake $words]}"
   # The serve's own outcome lines name the wake it served (settle), so stats --kick times its starts from it.
   local KICK_WAKE=$words
   for p in "${!left[@]}"; do going[${left[$p]}]=1; done
   for i in "${!r_it[@]}"; do
-    [ -z "${going[$i]:-}" ] || LAUNCHING+="${r_it[i]}"$'\n' LAUNCHING_ACCT+="${r_harness[i]}"$'\t'"${r_acct[i]}"$'\n'
+    [ -z "${going[$i]:-}" ] || LAUNCHING_ACCT+="${r_harness[i]}"$'\t'"${r_acct[i]}"$'\n'
   done
   for i in "${!r_slug[@]}"; do slugs+=" ${r_slug[i]}"; done
   unpark_pr_waits; pass_mark "${KICK_ROUND}pr waits"

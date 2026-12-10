@@ -172,8 +172,9 @@ start_round_pick() {
     fi
     if ! pick_item "$items"; then
       # A pick that fails with launches pending launches them first: the next round picks against what they
-      # freed or took. A park (preempt_pick) reads the live units, which a pending launch is not in yet.
-      [ "$START_PENDING" -eq 0 ] || return 0
+      # freed or took. A park (preempt_pick) reads the live units, which a pending launch is not in yet, nor a
+      # round's launch still running beside a kick's serve (LAUNCHING_N).
+      [ $(( START_PENDING + ${LAUNCHING_N:-0} )) -eq 0 ] || return 0   # mechanism: no serve is none launching
       preempt_pick || { pick_stop; return 1; }
     fi
     items=$(jq -c --arg s "$(jq -r .slug <<<"$PICKED")" 'select(.slug != $s)' <<<"$items")
@@ -256,7 +257,8 @@ round_wait() {
     for p in "${!left[@]}"; do wait "$p"; rcs[${left[$p]}]=$?; done
     return 0
   fi
-  served=$KICK_SEEN   # a kick's (cmd_kick), as kick_serves says this is
+  # The wake file as the round's queue read found it (kick_start's queue_seen): a wake before that read is in it.
+  served=${queue_seen-$KICK_SEEN}   # a kick's (cmd_kick), as kick_serves says this is
   while [ "${#left[@]}" -gt 0 ]; do
     [ "$serve" = 0 ] || [ -n "$w" ] || round_watch "$d/wake.fifo" || {
       serve=0; say "kick: cannot watch $DIR/.wake (inotifywait did not start): a wake during this round's launches waits for the round"
