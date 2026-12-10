@@ -390,7 +390,7 @@ _fh_stdin() { [ "${FLEET_SSH_STDIN:-0}" = 1 ] || _fh_tty; }
 # one run owns (fleet-state.service's RuntimeDirectory), that host is skipped by every later call in
 # the run, so a wedged worker costs one deadline of wall time a run, not one a phase.
 _fh_ssh() {
-  local dest="$1" opts=() n=-n tty=-T lim=() wedged='' start rc=0 deadline=${FLEET_SSH_DEADLINE:-0}   # mechanism: 0 is no deadline; the unit that needs one sets it (fleet-state.service)
+  local dest="$1" opts=() n=-n tty=-T lim=() wedged='' start rc=0 deadline=${FLEET_SSH_DEADLINE:-0}   # mechanism: 0 is no deadline; a unit (fleet-state.service) or a tool's fleet_ssh_bound sets one
   shift
   while [ $# -gt 0 ] && [ "$1" != -- ]; do opts+=("$1"); shift; done
   shift
@@ -424,6 +424,19 @@ _fh_ssh() {
     return 255
   fi
   return "$rc"
+}
+
+# fleet_ssh_bound <secs> -- give this process and every child a FLEET_SSH_DEADLINE of <secs> and a wedged
+# dir of their own (_fh_ssh), each unless the caller set it, as fleet-state.service does. The dir goes at
+# exit. For a tool that calls the workers unattended and must return: fleet-dispatch run, kick, hosts and
+# record ran with no deadline outside fleet-state's tick and hung on a wedged worker (ar-8767).
+fleet_ssh_bound() {
+  : "${FLEET_SSH_DEADLINE:=$1}"
+  export FLEET_SSH_DEADLINE
+  [ -z "${FLEET_SSH_WEDGED_DIR:-}" ] || return 0
+  FLEET_SSH_WEDGED_DIR=$(mktemp -d "${TMPDIR:-/tmp}/fleet-ssh-wedged.XXXXXX") || { unset FLEET_SSH_WEDGED_DIR; return 0; }
+  export FLEET_SSH_WEDGED_DIR
+  trap 'rm -rf "$FLEET_SSH_WEDGED_DIR"' EXIT
 }
 
 # _fh_here <command> [args...] -- fleet_host_run's call on this machine, run as _fh_ssh runs it on a

@@ -715,6 +715,9 @@ DIRECT_GUARDED='^(\.github|\.forgejo|\.githooks|\.husky)/'
 # its write to that one and exits at once, so the worker pulled before the running move reached
 # origin, and its session moved the stale queued copy to review (cachyos-x8664-main, 2026-12-02, ar-3439).
 WORKER_PULL_SECS=60
+# A pass's worker calls are bounded on the worker by 60 s at most (WORKER_PULL_SECS, claude-acct trust's poll), so
+# a call still open past that and the connect is a wedged worker, ended here (fleet_ssh_bound).
+SSH_DEADLINE=$((WORKER_PULL_SECS + 30))   # mechanism: derived from the longest bound a worker call carries
 
 # --- the pane record: what a world's server held, and the one way to reopen it --------------
 
@@ -871,5 +874,8 @@ KICK_ROUNDS=${KICK_ROUNDS:-3}
 
 # Sourceable for tests; runs main only when executed.
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  # The unattended verbs and the hosts read end every worker call by a deadline (fleet_ssh_bound), so a wedged
+  # worker reads as one that did not answer instead of holding the pass (ar-8767).
+  case "${1:-}" in run | kick | hosts | record) fleet_ssh_bound "$SSH_DEADLINE" ;; esac
   main "$@"
 fi
