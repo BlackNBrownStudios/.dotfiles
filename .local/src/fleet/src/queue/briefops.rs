@@ -266,6 +266,13 @@ fn new_row(
         in_session,
         ..Filing::default()
     })?;
+    link(s, &r.slug, said, t, log);
+    Ok(())
+}
+
+/// Link the row file_story filed (its first line: board, profile, row) to the item, or stamp
+/// intake: when the row went to the outbox.
+fn link(s: &dyn Side, slug: &str, said: Said, t: &mut Tally, log: &mut Log) {
     for e in said.err {
         log.err(e);
     }
@@ -276,7 +283,6 @@ fn new_row(
         f.next().unwrap_or_default(),
         f.next().unwrap_or_default(),
     );
-    let slug = &r.slug;
     if srow.is_empty() {
         // A row that went to the outbox (`intake`) is intake's to decide, as for an add, so the
         // item records intake:; else the filing failed.
@@ -289,7 +295,7 @@ fn new_row(
             t.failed += 1;
             log.err(format!("agent-queue: {slug}: its row went to the outbox but intake: was not set; agent-queue set {slug} intake=<now>"));
         }
-        return Ok(());
+        return;
     }
     let row = format!("{board}:{srow}");
     let pairs = [
@@ -303,7 +309,6 @@ fn new_row(
         t.failed += 1;
         log.err(format!("agent-queue: {slug}: row {row} filed but not linked; link it with agent-queue set {slug} row={row}"));
     }
-    Ok(())
 }
 
 /// The closing line and the exit.
