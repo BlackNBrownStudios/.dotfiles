@@ -1292,6 +1292,35 @@ mod tests {
     }
 
     #[test]
+    fn a_live_wait_0_verdict_left_pending_is_picked_and_nothing_else() {
+        let cell = |level: &str, wait| delay::Cell {
+            rule: "t".into(),
+            level: level.into(),
+            wait,
+        };
+        let cells = [cell("repo", 0), cell("fleet", 30)];
+        let ask = |extra: &str| {
+            Ask::parse(&format!(
+                "status: pending\njudge: take-recommend\njudge_rule: t\njudge_level: repo\nrecommend: a\n{extra}"
+            ))
+        };
+        assert!(left_live(&cells, &ask("")));
+        assert!(!left_live(&cells, &Ask::parse("status: pending\njudge: take-recommend\njudge_rule: t\njudge_level: fleet\nrecommend: a\n")));
+        assert!(!left_live(
+            &cells,
+            &ask("assume_at: 2026-12-09T10:00:00-0800\n")
+        ));
+        assert!(!left_live(&cells, &ask("judge_human_only: true\n")));
+        assert!(!left_live(&cells, &Ask::parse("status: answered\njudge: take-recommend\njudge_rule: t\njudge_level: repo\nrecommend: a\n")));
+        assert!(!left_live(
+            &cells,
+            &Ask::parse(
+                "status: pending\njudge: human\njudge_rule: t\njudge_level: repo\nrecommend: a\n"
+            )
+        ));
+    }
+
+    #[test]
     fn park_days_falls_back_to_normal_then_seven() {
         assert_eq!(park_days("high=2 normal=5", "high"), "2");
         assert_eq!(park_days("high=2 normal=5", "low"), "5");
