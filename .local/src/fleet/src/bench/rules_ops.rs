@@ -16,6 +16,11 @@ use super::rules;
 use crate::call::Call;
 use crate::json;
 
+/// Whether op is one of the ops here.
+pub(super) fn owns(op: &str) -> bool {
+    op.starts_with("rules-") || op.starts_with("ledger-")
+}
+
 /// Runs a rules-* or ledger-* op, giving its exit code.
 pub(super) fn op(c: &Call) -> Result<i32, Fail> {
     match c.op.as_str() {
