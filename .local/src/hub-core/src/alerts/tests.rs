@@ -1091,20 +1091,18 @@ fn spooled(mins: i64) -> Pending {
     }
 }
 
-/// Prometheus answering with the agents domain amber and a stuck run, seven sessions, two stalled.
-fn pulse_alerts() -> Alerts {
+/// Prometheus answering with the agents domain amber, seven sessions, two stalled; `stuck` adds
+/// a stuck run, a machinery red.
+fn pulse_alerts(stuck: bool) -> Alerts {
     let mut i = infra(&[]);
     i.instant.get_mut("cc").unwrap().push(series(
         &[("__name__", "cc:domain_status"), ("domain", "agents")],
         1.0,
     ));
-    i.instant.insert(
-        "waiting",
-        vec![series(
-            &[("repo", "app"), ("branch", "main"), ("stuck", "true")],
-            7200.0,
-        )],
-    );
+    if stuck {
+        let run = [("repo", "app"), ("branch", "main"), ("stuck", "true")];
+        i.instant.insert("waiting", vec![series(&run, 7200.0)]);
+    }
     i.sessions = Some(crate::session_table::Count {
         total: 7,
         by_bucket: BTreeMap::from([("WORKING".into(), 5), ("STALLED".into(), 2)]),
@@ -1122,7 +1120,7 @@ fn pulse_alerts() -> Alerts {
 }
 
 fn says(a: &Alerts, p: Result<&[Pending], &str>) -> Vec<(&'static str, Level, String)> {
-    pulse(a, p)
+    pulse(a, p, NOW)
         .into_iter()
         .map(|l| (l.name, l.level, l.why.full().to_string()))
         .collect()
@@ -1130,15 +1128,21 @@ fn says(a: &Alerts, p: Result<&[Pending], &str>) -> Vec<(&'static str, Level, St
 
 #[test]
 fn the_ntfy_line_is_amber_young_red_old_ok_empty_and_no_data_unread() {
-    let a = pulse_alerts();
+    let a = pulse_alerts(false);
     let young = [spooled(3)];
     let warn = ("ntfy", Level::Warn, "1 page waiting, oldest 3m".to_string());
     assert_eq!(says(&a, Ok(&young))[0], warn);
-    let old = [spooled(3), spooled(20)];
+    let mut clear = spooled(20);
+    clear.priority = "-".into();
+    let old = [spooled(3), spooled(20), clear];
     assert_eq!(
         says(&a, Ok(&old))[0],
-        ("ntfy", Level::Red, "2 pages waiting, oldest 20m".into()),
-        "the oldest page decides, at or over PENDING_RED_MIN"
+        (
+            "ntfy",
+            Level::Red,
+            "2 pages and 1 clear waiting, oldest 20m".into()
+        ),
+        "the oldest decides, at or over PENDING_RED_MIN; a clear is not a page"
     );
     let ok = ("ntfy", Level::Ok, "no pages waiting".to_string());
     assert_eq!(says(&a, Ok(&[]))[0], ok);
@@ -1152,7 +1156,7 @@ fn the_ntfy_line_is_amber_young_red_old_ok_empty_and_no_data_unread() {
 
 #[test]
 fn health_opens_on_ntfy_agents_and_ci_and_the_last_two_carry_their_chips_level() {
-    let a = pulse_alerts();
+    let a = pulse_alerts(false);
     let lines = says(&a, Ok(&[]));
     let names: Vec<&str> = lines.iter().map(|l| l.0).collect();
     assert_eq!(
@@ -1165,10 +1169,15 @@ fn health_opens_on_ntfy_agents_and_ci_and_the_last_two_carry_their_chips_level()
     assert_eq!((chip("agents"), chip("ci")), (Level::Warn, Level::Ok));
     let agents = ("agents", chip("agents"), "7 open, 2 stalled".to_string());
     assert_eq!(lines[1], agents);
-    let stuck = "stuck run: app main, 2h, no jobs".to_string();
-    assert_eq!(lines[2], ("ci", chip("ci"), stuck));
+    let ci = ("ci", chip("ci"), "no runner down or stuck run".to_string());
+    assert_eq!(lines[2], ci);
 
-    // Prometheus down: no chip to take a level from, so both say no data and why.
+    // A machinery red turns the ci line red, as it turns the CI card, and names itself.
+    let stuck = says(&pulse_alerts(true), Ok(&[]));
+    let red = ("ci", Level::Red, "stuck run: app main, 2h, no jobs".into());
+    assert_eq!(stuck[2], red);
+
+    // Prometheus down: no chip, so both say no data and why; agents keeps its own read.
     let ok = || Ok(String::new());
     let down = join(
         &Infra::default(),
@@ -1178,10 +1187,11 @@ fn health_opens_on_ntfy_agents_and_ci_and_the_last_two_carry_their_chips_level()
         Ok(vec![]),
         NOW,
     );
-    for l in &pulse(&down, Ok(&[]))[1..] {
-        assert_eq!(l.level, Level::Nodata, "{l:?}");
-        assert_eq!(l.why.full(), "no status: Prometheus did not answer");
-    }
+    let lines = says(&down, Ok(&[]));
+    let gone = "no status: Prometheus did not answer";
+    let unread = format!("{gone}; sessions unread: fleet state stale or missing");
+    assert_eq!(lines[1], ("agents", Level::Nodata, unread));
+    assert_eq!(lines[2], ("ci", Level::Nodata, gone.into()));
 }
 
 #[test]

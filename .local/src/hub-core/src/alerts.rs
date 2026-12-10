@@ -426,13 +426,14 @@ pub struct PulseLine {
 }
 
 /// Health's three lines, in this order: ntfy (the pages it has not taken, from `pending`, the
-/// caller's `agent-notify pending` read), agents (the agents chip and the session count) and ci
-/// (the ci chip and the machinery reds, the list the CI card counts). Pure over what `a` holds.
-pub fn pulse(a: &Alerts, pending: Result<&[Pending], &str>) -> Vec<PulseLine> {
+/// caller's `agent-notify pending` read, aged at `now`), agents (the agents chip and the session
+/// count) and ci (the ci chip and the machinery reds, the list the CI card counts). Pure over what
+/// `a` holds.
+pub fn pulse(a: &Alerts, pending: Result<&[Pending], &str>, now: i64) -> Vec<PulseLine> {
     vec![
-        ntfy_line(pending, a.at),
-        chip_line(a, "agents", agents_why(a)),
-        chip_line(a, "ci", ci_why(a)),
+        ntfy_line(pending, now),
+        chip_line(a, "agents", Some(agents_why(a))),
+        ci_line(a),
     ]
 }
 
@@ -444,8 +445,8 @@ fn pulse_line(name: &'static str, level: Level, why: &str) -> PulseLine {
     }
 }
 
-/// Ok on an empty spool, amber while the oldest page is younger than `PENDING_RED_MIN`, red at
-/// or past it; a failed read is no data with its error.
+/// Ok on an empty spool, amber while the oldest page or clear is younger than `PENDING_RED_MIN`,
+/// red at or past it; a failed read is no data with its error.
 fn ntfy_line(pending: Result<&[Pending], &str>, now: i64) -> PulseLine {
     let p = match pending {
         Err(e) => return pulse_line("ntfy", Level::Nodata, e),
@@ -461,29 +462,53 @@ fn ntfy_line(pending: Result<&[Pending], &str>, now: i64) -> PulseLine {
         Some(s) if s >= PENDING_RED_MIN * 60 => Level::Red,
         _ => Level::Warn,
     };
-    let n = p.len();
+    let clears = p.iter().filter(|p| p.clear()).count();
+    let what = [("page", p.len() - clears), ("clear", clears)]
+        .into_iter()
+        .filter(|(_, n)| *n > 0)
+        .map(|(w, n)| format!("{n} {w}{}", if n == 1 { "" } else { "s" }))
+        .collect::<Vec<_>>()
+        .join(" and ");
     let when = age.map_or("of unknown age".into(), agent_core::fmt::age);
-    let s = if n == 1 { "" } else { "s" };
-    pulse_line(
-        "ntfy",
-        level,
-        &format!("{n} page{s} waiting, oldest {when}"),
-    )
+    let line = format!("{what} waiting, oldest {when}");
+    pulse_line("ntfy", level, &line)
 }
 
-/// A domain's line: its chip's level and `why`, or no data and why when it has no chip.
-fn chip_line(a: &Alerts, name: &'static str, why: String) -> PulseLine {
-    match a.health.iter().find(|c| c.name == name) {
-        Some(c) => pulse_line(name, c.level, &why),
-        None if a.health.is_empty() => {
-            pulse_line(name, Level::Nodata, "no status: Prometheus did not answer")
-        }
-        None => pulse_line(
-            name,
-            Level::Nodata,
-            &format!("no {name} status in Prometheus"),
-        ),
+/// A domain's line: its chip's level and `why`, or no data when it has no chip, saying why and
+/// keeping `why` when it comes from a read of its own.
+fn chip_line(a: &Alerts, name: &'static str, why: Option<String>) -> PulseLine {
+    let missing = match a.health.iter().find(|c| c.name == name) {
+        Some(c) => return pulse_line(name, c.level, why.as_deref().unwrap_or_default()),
+        None if a.health.is_empty() => "no status: Prometheus did not answer".to_string(),
+        None => format!("no {name} status in Prometheus"),
+    };
+    let line = [Some(missing), why].into_iter().flatten();
+    pulse_line(name, Level::Nodata, &line.collect::<Vec<_>>().join("; "))
+}
+
+/// The ci chip's level, raised to red by a machinery red (a runner down, a job no runner takes,
+/// a stuck run: `machinery`, which turns the CI card red too), the first named and the rest
+/// counted; with none, a chip that is not green names its rollup.
+fn ci_line(a: &Alerts) -> PulseLine {
+    let reds: Vec<&Alert> = a.firing.iter().filter(|r| r.source == "infra").collect();
+    let mut l = chip_line(a, "ci", None);
+    if l.level == Level::Nodata {
+        return l;
     }
+    let why = match reds.as_slice() {
+        [] if l.level == Level::Ok => "no runner down or stuck run".to_string(),
+        [] => format!(
+            "ci rollup {}, no runner down or stuck run",
+            l.level.word().to_lowercase()
+        ),
+        [r] => r.what.full().to_string(),
+        [r, rest @ ..] => format!("{}, +{} more", r.what.full(), rest.len()),
+    };
+    if !reds.is_empty() {
+        l.level = Level::Red;
+    }
+    l.why = Shown::sub(&why);
+    l
 }
 
 /// The open and stalled sessions, and the hosts the fleet pass could not read.
@@ -496,17 +521,6 @@ fn agents_why(a: &Alerts) -> String {
         w.push_str(&format!(", {} unread", c.unread.join(", ")));
     }
     w
-}
-
-/// The machinery reds (`machinery`, the CI card's runners down, jobs with no runner and stuck
-/// runs): the first named, the rest counted.
-fn ci_why(a: &Alerts) -> String {
-    let reds: Vec<&Alert> = a.firing.iter().filter(|r| r.source == "infra").collect();
-    match reds.as_slice() {
-        [] => "no red runs".into(),
-        [r] => r.what.full().to_string(),
-        [r, rest @ ..] => format!("{}, +{} more", r.what.full(), rest.len()),
-    }
 }
 
 impl Alerts {

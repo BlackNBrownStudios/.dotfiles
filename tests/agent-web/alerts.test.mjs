@@ -259,6 +259,7 @@ test("health opens on one line each for ntfy, agents and ci, each its level and 
   assert.match(h, /<h2 class="sec bad">Health <span class="n">1<\/span><\/h2>/, "a red line tones the head though every chip is green");
   const none = show(data({ pulse: [{ name: "ntfy", level: "nodata", tone: "neutral", why: why("agent-notify pending: timed out") }], health: [] }));
   assert.match(none, /data-pulse="ntfy"><span class="cchip ">ntfy no data<\/span>/, "no data, never ok, even with Prometheus down");
+  assert.match(none, /<h2 class="sec">Health<\/h2>/, "a no data line is a fact in the box, not an amber head");
   assert.match(none, /No health: Prometheus did not answer\./);
 });
 

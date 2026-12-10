@@ -73,8 +73,9 @@ function alertsHead(d) {
   const tone = d.tone || "neutral";
   let html = innerStrip("alerts", [], d.strip) + pageHead("", "Alerts", null, cchip(toneClass(tone), ALERT_WORD[tone]), tone);
   html += abErr() + errPanels(d.errors);
-  const chips = d.health || [], tones = [...chips, ...(d.pulse || [])];
-  const worst = tones.some((c) => c.tone === "bad") ? "bad" : tones.some((c) => c.tone !== "ok") ? "warn" : "";
+  // A pulse line raises the head only when it is amber or red: its no data is a fact in the box.
+  const chips = d.health || [], lines = d.pulse || [], is = (t) => (c) => c.tone === t;
+  const worst = chips.some(is("bad")) || lines.some(is("bad")) ? "bad" : chips.some((c) => c.tone !== "ok") || lines.some(is("warn")) ? "warn" : "";
   return html + innerWrap("alerts", "health", alertsFold("health", "Health", chips.length || null, worst, alertsHealthChips(d)));
 }
 

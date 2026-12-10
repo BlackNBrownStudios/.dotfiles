@@ -459,7 +459,11 @@ fn render(
         at: a.at,
         level: a.level,
         health: &a.health,
-        pulse: alerts::pulse(a, err.map_or(Ok(spooled), Err)),
+        pulse: alerts::pulse(
+            a,
+            err.map_or(Ok(spooled), Err),
+            chrono::Utc::now().timestamp(),
+        ),
         fixes: Reds {
             summary: a.fixes.summary.clone(),
             ..Default::default()
