@@ -8,6 +8,7 @@ pub mod cli;
 pub mod findings;
 pub mod flow;
 pub mod forecast;
+pub mod holds;
 pub mod kpi;
 pub mod lead;
 pub mod ledger;

@@ -4,6 +4,7 @@
 //! A value jq could not have read the same way (a title or tags that are not text, a time that is
 //! not a string) fails the call, as it failed the jq.
 
+use super::kpi::put;
 use super::R;
 use crate::clock;
 use crate::json::{self, head, Value};
@@ -42,7 +43,7 @@ pub fn ep(v: &Value) -> R<Option<f64>> {
 }
 
 /// `.key` where jq could index: an object's value, null's null; anything else fails.
-fn key<'a>(v: &'a Value, k: &str) -> R<&'a Value> {
+pub(super) fn key<'a>(v: &'a Value, k: &str) -> R<&'a Value> {
     match v {
         Value::Obj(_) | Value::Null => Ok(v.at(k)),
         other => Err(format!("cannot index {} with {k}", other.to_json())),
@@ -63,7 +64,7 @@ fn lookup<'a>(obj: &'a Value, k: &Value) -> R<&'a Value> {
 }
 
 /// `.[]` of an array; anything else fails.
-fn each(v: &Value) -> R<&[Value]> {
+pub(super) fn each(v: &Value) -> R<&[Value]> {
     match v {
         Value::Arr(a) => Ok(a),
         other => Err(format!("cannot iterate over {}", other.to_json())),
@@ -80,7 +81,7 @@ fn text_or_empty<'a>(item: &'a Value, k: &str) -> R<&'a str> {
 }
 
 /// JQ_LIB's `tagged($t)`: the item's space-separated tags hold `t`.
-fn tagged(item: &Value, t: &str) -> R<bool> {
+pub(super) fn tagged(item: &Value, t: &str) -> R<bool> {
     Ok(format!(" {} ", text_or_empty(item, "tags")?).contains(&format!(" {t} ")))
 }
 
@@ -138,7 +139,7 @@ fn pick(item: &Value, keys: &[&str]) -> Vec<(String, Value)> {
         .collect()
 }
 
-fn s(t: &str) -> Value {
+pub(super) fn s(t: &str) -> Value {
     Value::Str(t.into())
 }
 
@@ -490,6 +491,143 @@ pub fn table(rows: &[Value], days: &str, backs: f64) -> R<String> {
     Ok(out)
 }
 
+/// The text of each red item's title, a newline read as a space, unique and in jq's order: the
+/// lines `notes row parse` and triage_line read (red_titles, routed_titles). An empty title is
+/// left out: it parses as no row and no route reads it, and as the one line a shell `$(...)`
+/// would drop it, so its parse would answer short.
+pub fn titles(items: &Value) -> R<Vec<String>> {
+    let mut out = Vec::new();
+    for it in each(items)? {
+        if tagged(it, "red")? {
+            let t = title(it)?.replace('\n', " ");
+            if !t.is_empty() {
+                out.push(t);
+            }
+        }
+    }
+    out.sort();
+    out.dedup();
+    Ok(out)
+}
+
+/// `{<title>: {area, name}}` for each of `titles` whose `notes row parse` line (`parse`, one a
+/// title, in step) reads as `type(area): <name> ...` with a name word. A parse that answers short
+/// fails, as does a line with no text field.
+pub fn parsed(titles: &[String], parse: &str) -> R<Value> {
+    let body = parse.strip_suffix('\n').unwrap_or(parse);
+    let lines: Vec<&str> = if body.is_empty() {
+        Vec::new()
+    } else {
+        body.split('\n').collect()
+    };
+    if lines.len() != titles.len() {
+        return Err(format!(
+            "notes row parse answered {} lines for {} titles",
+            lines.len(),
+            titles.len()
+        ));
+    }
+    let mut kv = Vec::new();
+    for (t, l) in titles.iter().zip(lines) {
+        let f: Vec<&str> = l.split('\t').collect();
+        if f.get(3) != Some(&"1") {
+            continue;
+        }
+        let rest = f
+            .get(2)
+            .ok_or_else(|| format!("notes row parse line {l:?} has no text"))?;
+        let name = rest.split([' ', ',', ';']).next().unwrap_or("");
+        if name.is_empty() {
+            continue;
+        }
+        let area = f.get(1).map_or(Value::Null, |a| s(a));
+        kv.push((
+            t.clone(),
+            Value::Obj(vec![("area".into(), area), ("name".into(), s(name))]),
+        ));
+    }
+    Ok(Value::Obj(kv))
+}
+
+/// `{<title>: <outcome>}` from routed_titles' `<route> TAB <title>` lines: a row routed to alert
+/// reads "alert route" (its owner item files the human's part and fixes the rest) and one routed
+/// to owned:<row> reads "owned" (that row owns the red), so no merge alone clears either. Any
+/// other route is no outcome.
+pub fn routed(lines: &[String]) -> Value {
+    pairs(lines, |route| match route {
+        "alert" => Some(s("alert route")),
+        r if r.strip_prefix("owned:").is_some_and(|o| !o.is_empty()) => Some(s("owned")),
+        _ => None,
+    })
+}
+
+/// `{<watch>: <taken epoch>}` from quarantined_watches' `<epoch> TAB <watch>` lines: each watch
+/// a live quarantine holds, with when it was taken.
+pub fn quarantined(lines: &[String]) -> Value {
+    pairs(lines, |at| {
+        (!at.is_empty() && at.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| at.parse().ok().map(Value::Num))
+            .flatten()
+    })
+}
+
+/// An object from `<value> TAB <key>` lines, each value read by `read` (a line it reads as none
+/// is left out); a repeated key keeps its first place and its last value, as jq's `add` does.
+fn pairs(lines: &[String], read: impl Fn(&str) -> Option<Value>) -> Value {
+    let mut kv: Vec<(String, Value)> = Vec::new();
+    for l in lines {
+        let Some((v, k)) = l.split_once('\t') else {
+            continue;
+        };
+        let Some(v) = read(v) else { continue };
+        put(&mut kv, k, v);
+    }
+    Value::Obj(kv)
+}
+
+/// jq's `tonumber? // 0` on a `.since` file's text: a decimal number, else 0 (Sentinel writes
+/// `date +%s`).
+fn since_number(t: &str) -> Value {
+    let plain = !t.is_empty()
+        && t.bytes()
+            .all(|b| b.is_ascii_digit() || b"+-.eE".contains(&b));
+    Value::Num(
+        plain
+            .then(|| t.parse::<f64>().ok().filter(|x| x.is_finite()))
+            .flatten()
+            .unwrap_or(0.0),
+    )
+}
+
+/// `{<watch>: <epoch>}`: when each watch in Sentinel's state dir last tripped, from its
+/// `<watch>.since` (0 when it cannot be read or is no number). A dir that cannot be listed has
+/// none, as the glob found none; a name starting with a dot is not one, as the glob skipped it.
+pub fn watch_trips(dir: &std::path::Path) -> Value {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return Value::Obj(Vec::new());
+    };
+    let mut names: Vec<String> = rd
+        .filter_map(|e| e.ok())
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| !n.starts_with('.') && n.ends_with(".since"))
+        .collect();
+    names.sort();
+    let mut kv = Vec::new();
+    for n in names {
+        let p = dir.join(&n);
+        if !p.exists() {
+            continue;
+        }
+        // as `$(cat f)` read it: NULs dropped, trailing newlines cut
+        let text = std::fs::read(&p)
+            .map(|b| String::from_utf8_lossy(&b).replace('\0', ""))
+            .unwrap_or_default();
+        let w = n.strip_suffix(".since").unwrap_or(&n).to_string();
+        kv.push((w, since_number(text.trim_end_matches('\n'))));
+    }
+    Value::Obj(kv)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -670,5 +808,83 @@ mod tests {
              | b | r b | fixed | - | 10 | - |\n\
              | c | cleanup c | held | - | - | - |\n"
         );
+    }
+
+    #[test]
+    fn titles_are_the_red_ones_flattened_unique_and_sorted_and_join_their_parse_lines() {
+        let items = v(r#"[
+          {"tags":"red","title":"fix(watch): w1 down\nagain"},
+          {"tags":"red","task":"check(red): b is red"},
+          {"tags":"red"},
+          {"tags":"red","title":"fix(watch): w1 down\nagain"},
+          {"tags":"cleanup","title":"not red"}
+        ]"#);
+        let ts = titles(&items).unwrap();
+        assert_eq!(ts, ["check(red): b is red", "fix(watch): w1 down again"]);
+        assert!(titles(&v(r#"[{"tags":"red","title":5}]"#)).is_err());
+        let p = parsed(
+            &ts,
+            "check\tred\tb is red\t1\nfix\twatch\tw1, down again\t1\n",
+        )
+        .unwrap();
+        assert_eq!(
+            p.to_json(),
+            r#"{"check(red): b is red":{"area":"red","name":"b"},"fix(watch): w1 down again":{"area":"watch","name":"w1"}}"#
+        );
+        let none = parsed(&ts, "x\t\t\t0\nfix\twatch\t ,lead\t1").unwrap();
+        assert_eq!(
+            none.to_json(),
+            "{}",
+            "not a row, and a text with no name word"
+        );
+        assert!(parsed(&ts, "a\tb\tc\t1\n").is_err(), "short");
+        assert!(
+            parsed(&ts, "a\tb\tc\t1\nx\ty\n").is_ok(),
+            "a line not parsed needs no text"
+        );
+        assert!(parsed(&[], "\n").unwrap().to_json() == "{}");
+    }
+
+    #[test]
+    fn routes_and_quarantines_read_their_value_key_lines() {
+        let l = |xs: &[&str]| xs.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            routed(&l(&[
+                "alert\tt1",
+                "owned:ar-1\tt2",
+                "owned:\tt3",
+                "agent\tt4",
+                "bare"
+            ]))
+            .to_json(),
+            r#"{"t1":"alert route","t2":"owned"}"#
+        );
+        assert_eq!(
+            quarantined(&l(&["100\tw1", "x\tw2", "200\tw1", "300\tw\t3"])).to_json(),
+            r#"{"w1":200,"w\t3":300}"#
+        );
+    }
+
+    #[test]
+    fn watch_trips_read_each_since_file_as_jq_tonumber_did() {
+        let d = crate::test_util::Scratch::new("reds-watch-trips");
+        for (n, body) in [
+            ("a.since", "1796741527\n"),
+            ("b.since", "soon"),
+            ("c.since", ""),
+            (".h.since", "5"),
+            ("d.state", "TRIP"),
+            ("e.since", "12 "),
+        ] {
+            crate::test_util::write(&d.0.join(n), body);
+        }
+        std::fs::create_dir(d.0.join("f.since")).unwrap();
+        assert_eq!(
+            watch_trips(&d.0).to_json(),
+            r#"{"a":1796741527,"b":0,"c":0,"e":0,"f":0}"#
+        );
+        assert_eq!(watch_trips(&d.0.join("none")).to_json(), "{}");
+        assert_eq!(since_number("+5").to_json(), "5");
+        assert_eq!(since_number("nan").to_json(), "0");
     }
 }
