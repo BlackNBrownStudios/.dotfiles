@@ -513,8 +513,22 @@ prebuild() {
 # pull <checkout> -> one line on stdout saying what happened, after prebuild's line and one line per
 # file restore_no_work restored; every outcome but "already current" is logged, so the silent shell pass leaves a trace of a checkout it could not move.
 pull() {
-  local repo=$1 name branch head up out files creds PREBUILT_NEW='' dir
+  local repo=$1 name branch head up out files creds PREBUILT_NEW='' dir cfg when
   name=${repo/#"$HOME"/\~}
+  # core.bare=true in a checkout's own config. cargo's libgit2 refuses the repo, so every crate build
+  # fails, while git ignores the key once .git/commondir exists (agent-run's sandbox makes one), so no
+  # git command shows it. A checkout here always has a work tree: read the file itself, set it back,
+  # and log when the config last changed: the flag was written then or before (2026-12-07, ar-8496).
+  # --bool, not --type=bool: git before 2.18 (an old macOS one) knows only --bool.
+  cfg="$repo/.git/config"
+  if [ "$(git config --file "$cfg" --bool --get core.bare 2>/dev/null)" = true ]; then
+    when=$(date -r "$cfg" '+%Y-%m-%d %H:%M:%S' 2>/dev/null)
+    if git config --file "$cfg" core.bare false 2>/dev/null; then
+      announce "$name: core.bare was true in .git/config (file last changed ${when:-at an unknown time}), set back to false"
+    else
+      announce "$name: core.bare is true in .git/config and could not be set back, so a crate build there fails"
+    fi
+  fi
   if git -C "$repo" rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1 ||
     [ -d "$repo/.git/rebase-merge" ] || [ -d "$repo/.git/rebase-apply" ]; then
     announce "$name: mid-merge or mid-rebase, left alone"
