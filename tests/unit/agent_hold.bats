@@ -22,10 +22,11 @@ setup() {
 }
 
 @test "a write pushes the holds at once with store-sync --now --bg, a read pushes nothing (ar-8390)" {
-  printf '#!/usr/bin/env bash\necho "store-sync $*" >> "%s"\n' "$SANDBOX/sync.log" > "$SANDBOX/bin/store-sync"
+  printf '#!/usr/bin/env bash\necho "store-sync $* hook=$AGENT_STORE_HOOK" >> "%s"\n' "$SANDBOX/sync.log" > "$SANDBOX/bin/store-sync"
   chmod +x "$SANDBOX/bin/store-sync"
   "$HOLD" set arc-pod-docker --kind resource --by fleet-dispatch "pod docker"
-  assert_equal "$(cat "$SANDBOX/sync.log")" "store-sync --now --bg"
+  # The hook's own sync runs with AGENT_STORE_HOOK set, so a write it makes starts no second sync.
+  assert_equal "$(cat "$SANDBOX/sync.log")" "store-sync --now --bg hook=1"
   "$HOLD" check arc-pod-docker || true
   "$HOLD" list >/dev/null
   assert_equal "$(wc -l < "$SANDBOX/sync.log")" 1

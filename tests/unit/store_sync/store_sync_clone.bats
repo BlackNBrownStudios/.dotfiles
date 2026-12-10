@@ -540,9 +540,14 @@ EOF
   peer a; peer b
   mkdir -p "$SANDBOX/a/holds"
   printf 'by: fleet-dispatch\nreason: pod docker\n' > "$SANDBOX/a/holds/arc-pod-docker"
+  # A write in flight: agent-hold and fm_set write a temp beside the hold and rename it over.
+  echo 'by: half' > "$SANDBOX/a/holds/.arc-pod-docker.Ab12Cd"
   run on a --now
   assert_success
   assert_equal "$(show "$ORIGIN" holds/arc-pod-docker)" "$(printf 'by: fleet-dispatch\nreason: pod docker')"
+  run git -C "$ORIGIN" cat-file -e master:holds/.arc-pod-docker.Ab12Cd
+  assert_failure
+  rm "$SANDBOX/a/holds/.arc-pod-docker.Ab12Cd"
   # b is the lease holder: its own next write hook pulls what a pushed.
   echo 'state: queued' > "$SANDBOX/b/queue/one.md"
   run on b --now
