@@ -233,17 +233,17 @@ impl HostSpace {
     /// classes other's column holds beside other itself. A class with no series is `-` (none) on
     /// a machine with a split and `no data` on one without, whose classes nothing measures.
     fn fill(&mut self, columns: &[&'static str], folded: &[&'static str]) {
-        let none = if self.split { "-" } else { NO_DATA };
-        let dash = || none.to_string();
+        let unread = if self.split { "-" } else { NO_DATA };
+        let blank = || unread.to_string();
         let mut cells = BTreeMap::new();
         let mut vals = BTreeMap::new();
         cells.insert("machine", self.host.clone());
-        cells.insert("cores", self.cores.map_or_else(dash, whole));
+        cells.insert("cores", self.cores.map_or_else(blank, whole));
         let mut put = |key: &'static str, v: Option<f64>| {
             if let Some(v) = v {
                 vals.insert(key, v);
             }
-            cells.insert(key, v.map_or_else(dash, short));
+            cells.insert(key, v.map_or_else(blank, short));
         };
         put("free", self.class(FREE).and_then(|u| u.cores));
         for (key, class) in SLOTS.iter().zip(columns) {
