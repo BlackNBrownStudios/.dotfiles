@@ -107,7 +107,7 @@
 //!   when the stage registry cannot be read.
 
 use super::{
-    board, chain, churn, findings, flow, kpi, live, outcomes, pipeline, prom, queue, requests, review,
+    board, churn, findings, flow, kpi, live, outcomes, pipeline, prom, queue, requests, review,
     routes, sample, startup,
 };
 use crate::call::Call;
@@ -156,7 +156,7 @@ pub(super) fn whole<T: std::str::FromStr>(c: &Call, flag: &str) -> Result<T, Str
 }
 
 /// The one JSON value on stdin (a board report).
-fn stdin_value() -> Result<json::Value, Fail> {
+pub(super) fn stdin_value() -> Result<json::Value, Fail> {
     json::stream(&text_of(None)?)
         .next()
         .and_then(Result::ok)
@@ -325,15 +325,13 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         _ if sample_op(c)? => {}
         _ if prom_op(c)? => {}
         op if op.starts_with("review-") => review_op(c)?,
-        "chain-links" => links_cmd(c)?,
-        "chain-release" => {
-            flags_only(c, &[])?;
-            print_strs(&chain::release_lines(&stdin_value()?))?;
-        }
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "startup" => return startup_op(c),
         "churn" => return churn_op(c),
-        _ if queue_requests_op(c)? || flow_op(c)? || super::scorecard::op(c)? => {}
+        _ if queue_requests_op(c)?
+            || flow_op(c)?
+            || super::scorecard::op(c)?
+            || super::chain_cli::op(c)? => {}
         _ => return routes_op(c).map(|()| 0),
     }
     Ok(0)
@@ -1115,57 +1113,6 @@ const SWITCHES: [&str; 8] = [
     "--no-events",
     "--no-merges",
 ];
-
-fn print_strs(lines: &[String]) -> Result<(), Fail> {
-    print(&lines.iter().map(|l| format!("{l}\n")).collect::<String>())
-}
-
-/// chain-links: the link KPIs over the reads chain_links gathered, one `key=value` line each.
-fn links_cmd(c: &Call) -> Result<(), Fail> {
-    flags_only(
-        c,
-        &[
-            "--now",
-            "--days",
-            "--fix",
-            "--grace",
-            "--items",
-            "--done",
-            "--feed",
-            "--projects",
-            "--ci",
-            "--reopens",
-            "--orphans",
-            "--epics",
-            "--canary",
-        ],
-    )?;
-    let read = |f: &str| -> Result<Option<json::Value>, Fail> {
-        c.flag(f)
-            .map(|p| board::first(Path::new(p)).map_err(Fail::Read))
-            .transpose()
-    };
-    let l = chain::Links {
-        t: whole(c, "--now")?,
-        days: whole(c, "--days")?,
-        fix: whole(c, "--fix")?,
-        grace: whole(c, "--grace")?,
-        items: read("--items")?,
-        done: read("--done")?,
-        feed: read("--feed")?,
-        projects: read("--projects")?,
-        ci: read("--ci")?,
-        reopens: read("--reopens")?.unwrap_or(json::Value::Obj(vec![])),
-        orphans: read("--orphans")?,
-        epics: read("--epics")?,
-        canary: read("--canary")?
-            .iter()
-            .flat_map(|v| v.items())
-            .filter_map(|v| v.as_f64().map(|n| n as usize))
-            .collect(),
-    };
-    print_strs(&chain::lines(&l).map_err(Fail::Read)?)
-}
 
 pub fn run(args: &[String]) -> i32 {
     match Call::parse(args, &SWITCHES)

@@ -3,6 +3,7 @@
 
 pub mod board;
 pub mod chain;
+pub mod chain_cli;
 pub mod churn;
 pub mod cli;
 pub mod findings;
