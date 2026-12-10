@@ -20,7 +20,9 @@
 //! string's start only, `$` its end or the place before a final newline, `.` any char but a newline,
 //! `\s` `char::is_whitespace`, and ascii_downcase ASCII only.
 
+use super::story::tag_end;
 use crate::json::{self, Value};
+use std::collections::{HashMap, HashSet};
 
 /// The words of `<!--`, `-->` and the dispatch template a body is cut at.
 const OPEN: &str = "<!--";
@@ -109,25 +111,14 @@ fn cut_open(s: &str, lead: bool) -> String {
 /// `gsub("(^|\\s)#[A-Za-z][A-Za-z0-9_/:.-]*"; " ")`: each tag, and the whitespace char before it, one space.
 fn cut_tags(s: &str) -> String {
     let cs: Vec<char> = s.chars().collect();
-    let tag_char = |c: char| c.is_ascii_alphanumeric() || "_/:.-".contains(c);
-    let tag_at =
-        |h: usize| cs.get(h) == Some(&'#') && cs.get(h + 1).is_some_and(char::is_ascii_alphabetic);
     let mut out = String::new();
     let mut p = 0;
     while p < cs.len() {
-        let hash = if p == 0 && tag_at(0) {
-            Some(0)
-        } else if ws(cs[p]) && tag_at(p + 1) {
-            Some(p + 1)
-        } else {
-            None
-        };
-        match hash {
-            Some(h) => {
-                p = h + 2;
-                while p < cs.len() && tag_char(cs[p]) {
-                    p += 1;
-                }
+        let end = if p == 0 { tag_end(&cs, 0) } else { None }
+            .or_else(|| ws(cs[p]).then(|| tag_end(&cs, p + 1)).flatten());
+        match end {
+            Some(e) => {
+                p = e;
                 out.push(' ');
             }
             None => {
@@ -177,25 +168,25 @@ fn squeeze(s: &str) -> String {
 /// space, lower case, its ends trimmed.
 pub fn norm(s: &str) -> String {
     let s = cut_tags(&cut_open(&cut_closed(s, false), false));
-    let s = squeeze(cut_checkbox(&s)).to_ascii_lowercase();
-    let s = s.strip_prefix(' ').unwrap_or(&s);
-    s.strip_suffix(' ').unwrap_or(s).to_string()
+    squeeze(cut_checkbox(&s))
+        .to_ascii_lowercase()
+        .trim_matches(' ')
+        .to_string()
+}
+
+/// A normed line without its `full:` or `was:` lead, and whether it had one (the row's history).
+fn unlead(n: &str) -> (bool, &str) {
+    for lead in ["full:", "was:"] {
+        if let Some(r) = n.strip_prefix(lead) {
+            return (true, r.strip_prefix(' ').unwrap_or(r));
+        }
+    }
+    (false, n)
 }
 
 /// `held`: a line's words as a row holds them, a `full:` or `was:` lead off.
 pub fn held(s: &str) -> String {
-    let n = norm(s);
-    for lead in ["full:", "was:"] {
-        if let Some(r) = n.strip_prefix(lead) {
-            return r.strip_prefix(' ').unwrap_or(r).to_string();
-        }
-    }
-    n
-}
-
-fn history(s: &str) -> bool {
-    let n = norm(s);
-    n.starts_with("full:") || n.starts_with("was:")
+    unlead(&norm(s)).1.to_string()
 }
 
 fn blank(s: &str) -> bool {
@@ -213,7 +204,11 @@ fn trim_blank(lines: &[String]) -> &[String] {
 pub fn novel(lines: &[String], on: &[String]) -> Vec<String> {
     let kept: Vec<String> = lines
         .iter()
-        .filter(|l| !(history(l) || on.contains(&held(l))))
+        .filter(|l| {
+            let n = norm(l);
+            let (history, h) = unlead(&n);
+            !(history || on.iter().any(|o| o == h))
+        })
         .cloned()
         .collect();
     trim_blank(&kept).to_vec()
@@ -270,10 +265,15 @@ struct Worked<'a> {
     n: String,
 }
 
-/// `$by`: the items that name a row, by that row, each group in the queue's order.
-fn by_row(items: &[Value]) -> Vec<(String, Vec<Worked<'_>>)> {
-    let mut by: Vec<(String, Vec<Worked>)> = Vec::new();
+/// `$by`: the items that name one of `keys` (the rows the backfill may write), by that row, each
+/// group in the queue's order. Other rows are never looked up, so their items are not read.
+fn by_row<'a>(items: &'a [Value], keys: &HashSet<String>) -> HashMap<String, Vec<Worked<'a>>> {
+    let mut by: HashMap<String, Vec<Worked>> = HashMap::new();
     for i in items.iter().filter(|i| i.at("row").truthy()) {
+        let row = i.at("row").text();
+        if !keys.contains(&row) {
+            continue;
+        }
         let lines = body(i);
         let w = Worked {
             item: i,
@@ -281,13 +281,14 @@ fn by_row(items: &[Value]) -> Vec<(String, Vec<Worked<'_>>)> {
             n: norm(&lines.join("\n")),
             lines,
         };
-        let row = i.at("row").text();
-        match by.iter_mut().find(|(r, _)| *r == row) {
-            Some((_, g)) => g.push(w),
-            None => by.push((row, vec![w])),
-        }
+        by.entry(row).or_default().push(w);
     }
     by
+}
+
+/// A row's `project:id`, as an item's `row` names it.
+fn row_key(r: &Value) -> String {
+    format!("{}:{}", r.at("project").text(), r.at("id").text())
 }
 
 /// A row the backfill may write: an agent's, with no detail but `full:`/`was:` lines.
@@ -312,7 +313,7 @@ fn newest(w: &Worked) -> (u8, Vec<i64>) {
     )
 }
 
-fn row_record(r: &Value, by: &[(String, Vec<Worked>)]) -> Record {
+fn row_record(r: &Value, by: &HashMap<String, Vec<Worked>>) -> Record {
     let raw = r.at("raw").as_str().unwrap_or_default();
     let t = norm(raw);
     let details: Vec<String> = r
@@ -326,20 +327,19 @@ fn row_record(r: &Value, by: &[(String, Vec<Worked>)]) -> Record {
         .map(|l| held(&l))
         .filter(|l| !l.is_empty())
         .collect();
-    let key = format!("{}:{}", r.at("project").text(), r.at("id").text());
-    let all: &[Worked] = by.iter().find(|(k, _)| *k == key).map_or(&[], |(_, g)| g);
+    let key = row_key(r);
+    let all: &[Worked] = by.get(&key).map_or(&[], Vec::as_slice);
     let tlen = t.chars().count();
-    let mut good: Vec<&Worked> = all
+    // The first of the open-first, newest-queued order, as jq's stable sort_by then first.
+    let best = all
         .iter()
-        .filter(|w| {
-            w.n != t
-                && !t.contains(&w.n)
-                && w.n.chars().count() > tlen + MIN_NEW
-                && norm(&novel(&w.lines, &on).join("\n")).chars().count() > MIN_NEW
+        .filter(|w| w.n != t && !t.contains(&w.n) && w.n.chars().count() > tlen + MIN_NEW)
+        .filter_map(|w| {
+            let nv = novel(&w.lines, &on);
+            (norm(&nv.join("\n")).chars().count() > MIN_NEW).then_some((w, nv))
         })
-        .collect();
-    good.sort_by_key(|w| newest(w));
-    let Some(w) = good.first() else {
+        .min_by_key(|(w, _)| newest(w));
+    let Some((w, nv)) = best else {
         return Record {
             kind: if all.is_empty() { "none" } else { "bare" },
             key,
@@ -349,7 +349,7 @@ fn row_record(r: &Value, by: &[(String, Vec<Worked>)]) -> Record {
     let st = stamp(w.item);
     let mut brief = details;
     brief.push(format!("from item {} {st}", w.item.at("slug").text()));
-    brief.extend(novel(&w.lines, &on));
+    brief.extend(nv);
     Record {
         kind: "row",
         key,
@@ -394,7 +394,6 @@ fn new_record(i: &Value) -> Record {
         slug: key.clone(),
         key,
         proj: field(i.at("project")),
-        stamp: stamp(i),
         brief: body(i).join("\n"),
         prio: field(i.at("priority")),
         ..Record::default()
@@ -403,9 +402,14 @@ fn new_record(i: &Value) -> Record {
 
 /// Every record, the board's rows first in its order, then the row-less items in the queue's.
 pub fn records(items: &[Value], board: &Value) -> Vec<Record> {
-    let by = by_row(items);
-    let rows = board.at("rows").items().iter().filter(|r| bare_row(r));
-    let mut out: Vec<Record> = rows.map(|r| row_record(r, &by)).collect();
+    let rows: Vec<&Value> = board
+        .at("rows")
+        .items()
+        .iter()
+        .filter(|r| bare_row(r))
+        .collect();
+    let by = by_row(items, &rows.iter().map(|r| row_key(r)).collect());
+    let mut out: Vec<Record> = rows.iter().map(|r| row_record(r, &by)).collect();
     out.extend(items.iter().filter(|i| rowless(i)).map(new_record));
     out
 }

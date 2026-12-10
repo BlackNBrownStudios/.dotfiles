@@ -7,7 +7,7 @@
 
 use super::admitops::v;
 use super::brief::{self, Record};
-use super::cli::{read_shared, EX_NO};
+use super::cli::{active_checked, twins, EX_NO};
 use super::story::{self, Notes, Real, Said};
 use super::storyfile::Filing;
 use super::{store, storyops};
@@ -15,7 +15,7 @@ use crate::call::Call;
 use crate::clock;
 use crate::json::Value;
 use project_map::Registry;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 const OWN: [&str; 3] = ["--entry", "--map", "--in-session"];
@@ -96,22 +96,12 @@ impl Side for Live<'_> {
     }
 
     fn find(&self, slug: &str) -> Result<Option<PathBuf>, String> {
-        let dir = &self.dir;
-        let mut copies = store::active_copies(dir, slug);
-        // Two copies seen with no lock held may be one move caught mid-rename (op_find).
+        // A lock that stayed busy skips the item; twins stop the verb, as store_rc stopped it.
+        let Ok(mut copies) = active_checked(self.c, &self.dir, slug)? else {
+            return Ok(None);
+        };
         if copies.len() > 1 {
-            match read_shared(self.c, dir, || store::active_copies(dir, slug))? {
-                Ok(again) => copies = again,
-                Err(_) => return Ok(None),
-            }
-        }
-        if copies.len() > 1 {
-            let list: Vec<String> = copies.iter().map(|p| p.display().to_string()).collect();
-            return Err(format!(
-                "{slug} is one item in {} active files: {}; nothing was written. Keep the copy that is right and delete the other, then run the command again",
-                copies.len(),
-                list.join(" ")
-            ));
+            return Err(twins(slug, &copies));
         }
         Ok(copies.pop())
     }
@@ -133,9 +123,7 @@ impl Side for Live<'_> {
     fn set(&self, slug: &str, pairs: &[String]) -> bool {
         let mut cmd = self.entry(&["set", slug]);
         cmd.args(pairs).stdout(Stdio::null());
-        crate::spawn(&mut cmd)
-            .and_then(|mut ch| ch.wait())
-            .is_ok_and(|s| s.success())
+        crate::status(&mut cmd).is_ok_and(|s| s.success())
     }
 }
 
@@ -370,7 +358,7 @@ fn verb(c: &Call) -> Result<i32, String> {
         c,
         dir: c.need("--dir")?.into(),
         entry: c.need("--entry")?,
-        reg: Registry::from_path(Path::new(v(c, "--map"))),
+        reg: storyops::registry(c),
     };
     let (log, rc) = backfill(&live, mode, !v(c, "--in-session").is_empty());
     for (err, l) in log.0 {
