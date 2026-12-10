@@ -47,7 +47,7 @@ done
 [ -n "$ref" ] && [ -n "$log" ] && [[ "$runs" =~ ^[1-9][0-9]*$ ]] || usage
 mkdir -p "$(dirname "$log")" && touch "$log" || exit 2
 
-note() { echo "$*" >> "$log"; echo "gh-run-chain: $*"; }
+chain_log() { echo "$*" >> "$log"; echo "gh-run-chain: $*"; }
 
 exec 9>"$log.lock"
 flock -n 9 || { echo "gh-run-chain: another chain holds $log" >&2; exit 2; }
@@ -77,7 +77,7 @@ wait_run() { # <i> <id> <url> -> logs its conclusion; 0 success, 1 any other con
     *) echo "gh-run-chain: could not read run $id (gh-run-wait exit $rc); start the chain again on $log to resume" >&2; return 3 ;;
   esac
   conclusion="$(awk -v id="$id" '{ for (f = 1; f < NF; f++) if ($f == id) { print $(f + 1); exit } }' <<<"$out")"
-  note "$i ${conclusion:-unknown} $id $url"
+  chain_log "$i ${conclusion:-unknown} $id $url"
   [ "$conclusion" = success ]
 }
 
@@ -85,7 +85,7 @@ i=$((greens + 1))
 if [ -n "$pending" ]; then
   read -r id url <<<"$pending"
   wait_run "$i" "$id" "$url"; rc=$?
-  [ "$rc" = 0 ] || { [ "$rc" = 1 ] && note "red at run $i"; exit "$rc"; }
+  [ "$rc" = 0 ] || { [ "$rc" = 1 ] && chain_log "red at run $i"; exit "$rc"; }
   i=$((i + 1))
 fi
 for (( ; i <= runs; i++)); do
@@ -100,8 +100,8 @@ for (( ; i <= runs; i++)); do
   id="$(grep -m 1 -oE '/actions/runs/[0-9]+' <<<"$out" | cut -d/ -f4)"
   [ -n "$id" ] || { echo "gh-run-chain: started run $i of $wf on $ref but gh printed no run URL ($out); find it with gh run list, log it as '$i started <id> <url>' and start the chain again" >&2; exit 3; }
   url="$(grep -m 1 -oE 'https://[^ ]*/actions/runs/[0-9]+' <<<"$out")"
-  note "$i started $id $url"
+  chain_log "$i started $id $url"
   wait_run "$i" "$id" "$url"; rc=$?
-  [ "$rc" = 0 ] || { [ "$rc" = 1 ] && note "red at run $i"; exit "$rc"; }
+  [ "$rc" = 0 ] || { [ "$rc" = 1 ] && chain_log "red at run $i"; exit "$rc"; }
 done
-note "all $runs green"
+chain_log "all $runs green"
