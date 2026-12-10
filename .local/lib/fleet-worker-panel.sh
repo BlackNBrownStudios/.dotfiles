@@ -7,7 +7,7 @@
 # script a pass runs there is always the workstation's.
 #
 # wp_main prints the worker's `agent-panel list --json` rows, each with `git`, its checkout's facts, and
-# `wait`, its live processes (wp_wait), in the same ssh call. fleet-sessions turns them into the row's git
+# `wait`, its live processes (wp_wait), and `end`, how its transcript ended (claude_end), in the same ssh call. fleet-sessions turns them into the row's git
 # facts (worker_git_facts) and live waits (live_wait, detached_gate, gate_log_idle) and looks its PR up in
 # this machine's PR store. Its exit is agent-panel's: 3 is a read with a gap, whose rows still
 # print; any other failure prints nothing. A row jq cannot read goes through as it came.
@@ -467,14 +467,16 @@ wp_rows() {
   done <<<"$2"
 }
 
-# wp_row <row> <agent-panel lines> <snapshot prefix> -> the row with its `git` (wp_git) and `wait` (wp_wait).
+# wp_row <row> <agent-panel lines> <snapshot prefix> -> the row with its `git` (wp_git), `wait` (wp_wait) and `end` (claude_end's line).
 wp_row() {
-  local row="$1" f g w
-  # One jq: the cwd, the claude pid, the target, then each edited file on its own line. A row it cannot read reads as
+  local row="$1" f g w e=""
+  # One jq: the cwd, the claude pid, the target, the transcript, then each edited file on its own line. A row it cannot read reads as
   # gone, and the merge below passes it through as it came.
-  mapfile -t f < <(jq -r '.cwd // "", (.pid // 0 | tostring), .target // "", (.edited_files // [])[]' <<<"$row" 2>/dev/null)
-  g="$(wp_git "${f[0]:-}" "$(printf '%s\n' "${f[@]:3}")")"
+  mapfile -t f < <(jq -r '.cwd // "", (.pid // 0 | tostring), .target // "", .transcript // "", (.edited_files // [])[]' <<<"$row" 2>/dev/null)
+  g="$(wp_git "${f[0]:-}" "$(printf '%s\n' "${f[@]:4}")")"
   w="$(wp_wait "${f[0]:-}" "${f[1]:-0}" "${f[2]:-}" "$2" "$3")" || w=null
-  jq -c --slurpfile g <(printf '%s\n' "$g") --slurpfile w <(printf '%s\n' "${w:-null}") \
-    '. + {git: $g[0], wait: $w[0]}' <<<"$row" 2>/dev/null || printf '%s\n' "$row"
+  # `end`: how the transcript ended (claude_end, sent with this file), for the one fact only the worker can read: the transcript is there.
+  if declare -F claude_end >/dev/null; then e="$(claude_end "${f[3]:-}")" || e=""; fi
+  jq -c --slurpfile g <(printf '%s\n' "$g") --slurpfile w <(printf '%s\n' "${w:-null}") --arg e "$e" \
+    '. + {git: $g[0], wait: $w[0], end: $e}' <<<"$row" 2>/dev/null || printf '%s\n' "$row"
 }
