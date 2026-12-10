@@ -15,10 +15,13 @@ WAS_RE='[(]was [a-z][a-z0-9]*-[0-9]+[,)]'
 # mark each `(was <id>)` line untyped, so the model and not the typed path takes it; the rest of the
 # sweep goes to ROWREF_REST.
 leave_row_refs() {
-  local from text r
+  local from text r feed
+  feed="$(jq_feed -j --arg re "$ROW_REF_RE" '.[] | select(.from != "outbox" and (.text | test($re))) | .from, "\u001f", .text, "\u001f", (.text | capture($re).id), "\u0000"' <<<"$1")" \
+    || { feed_failed "the lines naming a row"; return 1; }
   while IFS=$'\x1f' read -r -d '' from text r; do
     left "$from" "$text" "names its row $r, returned for you to look at: notes ptask $from reopen --why <why> $r takes it back"
-  done < <(jq -j --arg re "$ROW_REF_RE" '.[] | select(.from != "outbox" and (.text | test($re))) | .from, "\u001f", .text, "\u001f", (.text | capture($re).id), "\u0000"' <<<"$1")
+  done <"$feed"
+  rm -f -- "$feed"
   ROWREF_REST="$(jq -c --arg re "$ROW_REF_RE" --arg was "$WAS_RE" '[.[] | select(.from == "outbox" or (.text | test($re) | not)) | if (.text | test($was)) then .typed = false else . end]' <<<"$1")" ||
     { say "cannot leave the returned rows"; proof_why "cannot leave the returned rows"; return 1; }
 }

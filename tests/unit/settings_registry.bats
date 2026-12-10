@@ -190,6 +190,10 @@ classes_keys() {
   [ "$(settings_keys | wc -l)" -eq "$(jq '.settings | length' "$REG")" ]
 }
 
+@test "session.KEEP_HAND_OPEN defaults to false: a stay or chat session closes once its work is queued (ar-8545)" {
+  [ "$(settings_default session.KEEP_HAND_OPEN)" = false ]
+}
+
 @test "the fixture is the private registry, byte for byte" {
   [[ -n "${SETTINGS_PRIVATE_REPO:-}" ]] || skip "needs the private checkout (SETTINGS_PRIVATE_REPO; queue-doc.yml runs it)"
   run cmp "$REG" "$SETTINGS_PRIVATE_REPO/.config/agentctl/settings.json"

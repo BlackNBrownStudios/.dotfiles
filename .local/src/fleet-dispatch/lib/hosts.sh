@@ -283,8 +283,8 @@ mem_room() {
 
 # cpu_slots <load> <agent cores> <booked cpu> <young> -> the sessions the pace (MAX_LOAD) holds on a worker now, each start
 # charged DISPATCH_START_LOAD and each young session (mem_room) counted as one not yet in its load, as pending_load does
-# here; nothing when DISPATCH_START_LOAD is 0, so memory alone bounds it. DISPATCH_PER_PASS is 0, so nothing else
-# bounds a burst onto one worker.
+# here; nothing when DISPATCH_START_LOAD is 0, so memory alone bounds it, and nothing else bounds a burst
+# onto one worker.
 cpu_slots() {
   awk -v l="$1" -v c="$2" -v b="$3" -v y="$4" -v m="$MAX_LOAD" -v s="$DISPATCH_START_LOAD" 'BEGIN {
     if (s + 0 <= 0) exit; k = (m * c - l - b - y * s) / s; printf "%d\n", (k > 0 ? k : 0) }'

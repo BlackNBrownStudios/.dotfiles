@@ -62,6 +62,10 @@ SS
   chmod +x "$SANDBOX/bin/fleet-lease"
   : > "$SANDBOX/lease-held"
   export FLEET_LEASE="$SANDBOX/bin/fleet-lease"
+  # This machine is state, as in sandbox_fleet, never the host it runs on: sourced unpinned, fleet-hosts.sh
+  # sets FLEET_HOST to the hostname, so on razer-laptop the fake worker read as this machine (ar-8490).
+  # A test that plays the worker exports FLEET_HOST=razer-laptop itself.
+  export FLEET_HOST=state
   # shellcheck source=/dev/null
   source "$REPO_ROOT/.local/bin/fleet-sessions"
 }
@@ -81,7 +85,7 @@ r() { printf '{"workflowName":"%s","workflowPath":"%s","status":"completed","con
 # ledger <branch> <main_runs rows>: those rows as `schedules-sync runs` answers them on that branch (a row's setupOnly
 # is the ledger's setup_only)
 ledger() {
-  jq -c --arg b "$1" 'to_entries | map(.value as $r | {id: (.key + 1), event: ($r.event // "push"), workflow: $r.workflowName, path: $r.workflowPath, branch: $b,
+  jq -c --arg b "$1" 'to_entries | map(.value as $r | {id: ($r.id // (.key + 1)), attempt: ($r.attempt // 1), event: ($r.event // "push"), workflow: $r.workflowName, path: $r.workflowPath, branch: $b,
     status: $r.status, conclusion: $r.conclusion, sha: $r.headSha, created_at: $r.createdAt}
     + (if $r.setupOnly then {setup_only: true} else {} end))' <<<"$2" > "$LEDGER_DIR/${1//\//_}.json"
 }
@@ -384,7 +388,8 @@ main_change() {
 
 # verdict <row json>: the row's close verdict as "<verdict>: <why>" (CLOSE_JQ, the close flow in
 # fleet-states.md). base is a lab session, finished, quiet 90 minutes against a 60 minute timer,
-# nothing open. SELF names the session asking about itself (close --self).
+# nothing open. SELF names the session asking about itself (close --self). KEEP_HAND_OPEN is the
+# session.KEEP_HAND_OPEN switch, true here (the registry default is false) so the stay and chat cases hold until a test turns it off.
 verdict() {
   jq -nr --argjson idle_close 60 --argjson chat_close_h 24 --arg keep_hand_open "${KEEP_HAND_OPEN:-true}" --arg self "${SELF:-}" \
     '{bucket: "DONE", target: "lab/x-agent-1:1", idle_min: 90, age_min: 300, finished: true, own_asks: 0,

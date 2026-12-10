@@ -96,7 +96,7 @@ pr_merge() {
 # 0), or its entry is gone with no auto-merge left to re-enter it on two reads in a row (GitHub clears
 # auto-merge as it enqueues, and isInMergeQueue can lag it): the queue removed it, and status 1 with
 # the removal's reason (only from an event at or after SINCE, the enqueue: an older one is an earlier
-# entry's) and the failed jobs of the PR's newest merge_group run, so the lander fixes that red. A PR
+# entry's) and the failed jobs of the PR's newest merge_group run, so the lander fixes that red; with no such event it says the PR never entered the queue. A PR
 # closed while queued says so. A read lost to the network is read again; the wait is capped by CHECKS_WAIT_TIMEOUT. Progress
 # goes to fd 3, the caller's stderr, since pr_merge's own output is captured until it returns.
 pr_queue_wait() {
@@ -115,7 +115,10 @@ pr_queue_wait() {
         [ $((reads % 10)) -ne 0 ] || echo "merge: #$pr still in $base's merge queue after $((reads * QUEUE_POLL))s" >&3 ;;
       REMOVED) gone=$((gone + 1))
         [ "$gone" -ge 2 ] || { sleep "$QUEUE_POLL"; continue; }
-        why=$(jq -r --arg s "$since" '[.data.repository.pullRequest.timelineItems.nodes[] | select((.createdAt // $s) >= $s)][-1].reason // "no removal event since the enqueue"' <<<"$out")
+        why=$(jq -r --arg s "$since" '[.data.repository.pullRequest.timelineItems.nodes[] | select((.createdAt // $s) >= $s)][-1].reason // empty' <<<"$out")
+        # No removal event since the enqueue: GitHub cleared the auto-merge before the PR ever entered
+        # the queue (a conflict with the base, a failed requirement), so there is no queue run to read.
+        [ -n "$why" ] || { echo "#$pr never entered $base's merge queue: GitHub cleared its auto-merge with no removal event (a conflict with $base or an unmet requirement); merge $base in, push, then re-run" >&2; return 1; }
         jobs='its merge_group run is not found'
         if runs=$(gh run list "${R[@]}" --event merge_group --limit 200 --json databaseId,headBranch,conclusion 2>&1) &&
           run=$(jq -r --arg p "gh-readonly-queue/$base/pr-$pr-" '[.[] | select(.headBranch | startswith($p))][0].databaseId // empty' <<<"$runs") && [ -n "$run" ]; then

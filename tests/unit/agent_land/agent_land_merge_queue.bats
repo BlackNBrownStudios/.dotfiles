@@ -113,3 +113,17 @@ REMOVED='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timelin
   run grep -c '^gh pr merge' "$LOG"
   assert_output 0
 }
+
+@test "a PR whose auto-merge GitHub cleared with no removal event never entered the queue, and the land says so, reading no merge_group run" {
+  queue_base
+  printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
+  cleared='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timelineItems":{"nodes":[{"reason":"failed status checks","createdAt":"2020-01-01T00:00:00Z"}]}}'
+  printf '%s\n' "$cleared" "$cleared" >"$NOTES_FIXTURE/queue.seq"
+  fake_sleep
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial "#42 never entered main's merge queue: GitHub cleared its auto-merge with no removal event"
+  refute_output --partial 'left main'
+  run grep -c '^gh run list.*merge_group' "$LOG"
+  assert_output 0
+}

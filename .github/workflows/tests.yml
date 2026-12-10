@@ -113,12 +113,14 @@ env:
 # job container and loads the test image from the Actions cache, as a fork does.
 jobs:
   # A merge queue run carries no pull_request.head.repo for &pool to send a fork's code to a hosted
-  # runner, so it would run that code on the home pool. This job reads the queue (no checkout, no
+  # runner, so it would run that code on the home pool. This job reads the group (no checkout, no
   # code of the run's) and fails when the PR the run is for, or any entry ahead of it whose code the
-  # group's ref holds, has its head on a fork, or when the PR is not in the queue at all. The root
+  # group's ref holds, has its head on a fork, or when the group cannot be read whole. The root
   # jobs (weights, image, skills) need it, so on a failure none starts, weights reads skipped and
   # the gate is red. Every other event skips it, and the root jobs run past a skip.
   # agent-land never enqueues a fork PR either (pr_merge); this covers one enqueued by hand.
+  # It reads REST with contents and pull-requests read: an Actions token has no merge-queues
+  # permission, so a GraphQL mergeQueue read would answer FORBIDDEN and dequeue every PR.
   queue-guard:
     name: merge queue fork guard
     if: github.event_name == 'merge_group'
@@ -129,30 +131,51 @@ jobs:
       contents: read
       pull-requests: read
     steps:
+      # The group's commits are its head's commits not on the base, one squash commit an entry, oldest
+      # first, each the head of that entry's queue ref gh-readonly-queue/<base>/pr-<n>-<sha>. The refs
+      # are read before the compare, so an entry ahead that merges between the two reads is on the base
+      # by the compare and none goes unplaced. A commit no queue ref heads (a rebuilt group's stale
+      # run, a queue that does not squash) fails closed: its PR is unknown.
       - name: No entry up to this one has a fork head
         id: guard
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_REF: ${{ github.event.merge_group.head_ref }}
+          HEAD_SHA: ${{ github.event.merge_group.head_sha }}
           BASE_REF: ${{ github.event.merge_group.base_ref }}
         run: |
-          n=${HEAD_REF##*/pr-} n=${n%%-*} b=${BASE_REF#refs/heads/}
-          [[ "$n" =~ ^[0-9]+$ ]] || { echo "::error::no PR number in the queue ref $HEAD_REF"; exit 1; }
+          n=${HEAD_REF##*/pr-} n=${n%%-*} b=${BASE_REF#refs/heads/} api=repos/$GITHUB_REPOSITORY
+          # The gate reads only "weights: skipped" after a refusal, so the reason goes on the run's Summary page too.
+          fail() { echo "merge queue fork guard: $1" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"; echo "::error::$1"; exit 1; }
           # Three tries, 5 then 10 s apart: a red guard dequeues an innocent PR, so a transient API
           # fault is read again, and one that persists says so, never reads as a fork.
-          for try in 1 2 3; do
-            q=$(gh api graphql -f o="${GITHUB_REPOSITORY%/*}" -f r="${GITHUB_REPOSITORY#*/}" -f b="$b" -f query='query($o: String!, $r: String!, $b: String!) {
-              repository(owner: $o, name: $r) { mergeQueue(branch: $b) { entries(first: 100) { nodes { position pullRequest { number isCrossRepository } } } } } }') && break
-            [ "$try" -lt 3 ] || { echo "::error::the merge queue API read failed 3 times, not a fork: re-run this job"; exit 1; }
-            sleep $((try * 5))
-          done
-          jq -r --argjson n "$n" '[.data.repository.mergeQueue.entries.nodes[]?] as $e
-            | ([$e[] | select(.pullRequest.number == $n)][0].position // null) as $mine
-            | if $mine == null then "#\($n) is not in the merge queue"
-              else ([$e[] | select(.position <= $mine and .pullRequest.isCrossRepository) | "#\(.pullRequest.number)"] | if length > 0 then "fork head in the group: \(join(", "))" else empty end) end' <<<"$q" >"$RUNNER_TEMP/why"
-          # The gate reads only "weights: skipped" after a refusal, so the reason goes on the run's Summary page too.
-          [ ! -s "$RUNNER_TEMP/why" ] || { echo "merge queue fork guard: $(<"$RUNNER_TEMP/why")" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
-            echo "::error::$(<"$RUNNER_TEMP/why"); a fork's code never runs on the home pool"; exit 1; }
+          read_api() {
+            local try out
+            for try in 1 2 3; do
+              out=$(gh api "$@") && { printf '%s\n' "$out"; return 0; }
+              [ "$try" -lt 3 ] || return 1
+              sleep $((try * 5))
+            done
+          }
+          [[ "$n" =~ ^[0-9]+$ ]] || fail "no PR number in the queue ref $HEAD_REF"
+          refs=$(read_api --paginate "$api/git/matching-refs/heads/gh-readonly-queue/$b/") || fail "the queue refs API read failed 3 times, not a fork: re-run this job"
+          cmp=$(read_api "$api/compare/$b...$HEAD_SHA") || fail "the compare API read failed 3 times, not a fork: re-run this job"
+          read -r status total listed < <(jq -r '"\(.status) \(.total_commits) \(.commits | length)"' <<<"$cmp")
+          [ "$status" = ahead ] || fail "the group's head ${HEAD_SHA:0:8} is $status of $b, so its entries cannot be read"
+          [ "$listed" = "$total" ] || fail "the compare listed $listed of the group's $total commits"
+          prs=$(jq -rn --slurpfile r <(printf '%s\n' "$refs") --slurpfile c <(printf '%s\n' "$cmp") '
+            ([$r[][] | {key: .object.sha, value: ((.ref | capture("/pr-(?<n>[0-9]+)-") | .n) // "-")}] | from_entries) as $m
+            | $c[0].commits[].sha | "\(.) \($m[.] // "-")"')
+          own= forks=
+          while read -r sha p; do
+            [ "$p" != - ] || fail "commit ${sha:0:8} in the group heads no queue ref, so its PR is unknown"
+            [ "$p" != "$n" ] || own=yes
+            pull=$(read_api "$api/pulls/$p") || fail "the pull request API read of #$p failed 3 times, not a fork: re-run this job"
+            h=$(jq -r '.head.repo.full_name // "a deleted repo"' <<<"$pull")
+            [ "$h" = "$GITHUB_REPOSITORY" ] || forks="$forks #$p ($h)"
+          done <<<"$prs"
+          [ -n "$own" ] || fail "#$n has no commit in the group its run tests"
+          [ -z "$forks" ] || fail "fork head in the group:$forks; a fork's code never runs on the home pool"
           echo "merge queue: #$n and the entries ahead of it are this repo's branches"
 
   # The PR budget is a p90 of 9.5 minutes of gate work (~/.local/src/docs/ci.md), re-set from 5 on
@@ -332,40 +355,6 @@ jobs:
               echo "merge queue: every file, since two PRs in a group can break main in files neither touched" >>"$GITHUB_STEP_SUMMARY" ;;
             *) echo PICK_BASE= ;;
           esac >>"$GITHUB_ENV"
-      # The pick line ("picked N of M" or "full: <why>") and each tier's shard count go on the
-      # run's Summary page. A file the picker misses stays untested on main until the
-      # three-hourly schedule runs every file: that run is the net.
-      # The hosted slots free: the cap less every other run's hosted jobs, queued ones too. A count
-      # that fails (rate limit, stall) never turns the gate red: it puts this run wholly on the pool
-      # with a warning in the run's annotations.
-      - name: Pick the files and size the matrix
-        id: plan
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          base=$PICK_BASE
-          [ ! -s "$RUNNER_TEMP/weights.tsv" ] || export SHARD_WEIGHTS=$RUNNER_TEMP/weights.tsv
-          if [ -n "$HOSTED_CAP" ] && [ -z "$SHARD_FORK" ]; then
-            [[ $HOSTED_CAP =~ ^[0-9]+$ ]] || { echo "::error::CI_HOSTED_CAP '$HOSTED_CAP' is not a whole number of jobs"; exit 1; }
-            cap=$((10#$HOSTED_CAP))
-            if busy=$(tests/hosted-busy.sh "$GITHUB_RUN_ID"); then
-              export SHARD_HOSTED_FREE=$((cap > busy ? cap - busy : 0))
-              echo "Hosted: $busy of the cap $cap in other runs, so $SHARD_HOSTED_FREE free" | tee -a "$GITHUB_STEP_SUMMARY"
-            else
-              # The pool is the default and hosted the overflow, so an unread count sends nothing hosted.
-              export SHARD_HOSTED_FREE=0
-              echo "::warning::tests/hosted-busy.sh could not read the hosted load (above), so every shard of this run is on the pool"
-            fi
-          fi
-          { tests/pick.sh unit $base && tests/pick.sh integ $base; } >"$RUNNER_TEMP/picked" 2>"$RUNNER_TEMP/why" &&
-            matrix=$(tests/shard.sh --matrix "$RUNNER_TEMP/picked" $FAST_SHARDS 2>>"$RUNNER_TEMP/why") ||
-            { cat "$RUNNER_TEMP/why"; exit 1; }
-          tee -a "$GITHUB_STEP_SUMMARY" <"$RUNNER_TEMP/why"
-          # Other runs' tests/hosted-busy.sh count these until this run's fast jobs exist.
-          hosted=$(jq '[.[] | select(.runner == "hosted")] | length' <<<"$matrix")
-          echo "::notice title=hosted shards::$hosted"
-          echo "matrix=$matrix" >>"$GITHUB_OUTPUT"
-          { echo 'picked<<EOF_PICKED'; cat "$RUNNER_TEMP/picked"; echo EOF_PICKED; } >>"$GITHUB_OUTPUT"
       # The rust, notes, ui and fail-before jobs take a pod only when they have work (ar-7070). At the
       # 2026-11-30 peak 74 of 143 rust runs and 92 of 143 fail-before runs picked nothing and ended
       # within 45 s, each a pod the shared quota arc-repo-room counted while shards waited for room.
@@ -425,6 +414,46 @@ jobs:
             echo "fail-before=$([ -z "$fix" ] || echo true)"
             echo "fail-before-notes=$([ -z "$fixnotes" ] || echo true)"
             echo "idle=$(jq -cn '$ARGS.positional' --args "${idle[@]}")"; } >>"$GITHUB_OUTPUT"
+      # The pick line ("picked N of M" or "full: <why>") and each tier's shard count go on the
+      # run's Summary page. The base is the pick base step's (PICK_BASE). A file the picker misses
+      # stays untested on main until the three-hourly schedule runs every file: that run is the net.
+      # The hosted slots free: the cap less every other run's hosted jobs, queued ones too. A count
+      # that fails (rate limit, stall) never turns the gate red: it puts this run wholly on the pool
+      # with a warning in the run's annotations.
+      # The count is read after the pick and this is the job's last step, so the "hosted shards"
+      # notice, which other runs read only once this job ends, follows the count by seconds. Why: the
+      # count ran before the pick (about 50 s), then the jobs step; on 2026-12-09 run 48355239007
+      # read 0 busy at 16:56:16, while 48354855326 had planned 39 hosted at 16:55:31 and its job
+      # ended at 16:56:20, so 75 went hosted against the cap of 60 and 29 waited up to 293 s.
+      - name: Pick the files and size the matrix
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          base=$PICK_BASE
+          [ ! -s "$RUNNER_TEMP/weights.tsv" ] || export SHARD_WEIGHTS=$RUNNER_TEMP/weights.tsv
+          { tests/pick.sh unit $base && tests/pick.sh integ $base; } >"$RUNNER_TEMP/picked" 2>"$RUNNER_TEMP/why" ||
+            { cat "$RUNNER_TEMP/why"; exit 1; }
+          if [ -n "$HOSTED_CAP" ] && [ -z "$SHARD_FORK" ]; then
+            [[ $HOSTED_CAP =~ ^[0-9]+$ ]] || { echo "::error::CI_HOSTED_CAP '$HOSTED_CAP' is not a whole number of jobs"; exit 1; }
+            cap=$((10#$HOSTED_CAP))
+            if busy=$(tests/hosted-busy.sh "$GITHUB_RUN_ID"); then
+              export SHARD_HOSTED_FREE=$((cap > busy ? cap - busy : 0))
+              echo "Hosted: $busy of the cap $cap in other runs, so $SHARD_HOSTED_FREE free" | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              # The pool is the default and hosted the overflow, so an unread count sends nothing hosted.
+              export SHARD_HOSTED_FREE=0
+              echo "::warning::tests/hosted-busy.sh could not read the hosted load (above), so every shard of this run is on the pool"
+            fi
+          fi
+          matrix=$(tests/shard.sh --matrix "$RUNNER_TEMP/picked" $FAST_SHARDS 2>>"$RUNNER_TEMP/why") ||
+            { cat "$RUNNER_TEMP/why"; exit 1; }
+          tee -a "$GITHUB_STEP_SUMMARY" <"$RUNNER_TEMP/why"
+          # Other runs' tests/hosted-busy.sh count these until this run's fast jobs exist.
+          hosted=$(jq '[.[] | select(.runner == "hosted")] | length' <<<"$matrix")
+          echo "::notice title=hosted shards::$hosted"
+          echo "matrix=$matrix" >>"$GITHUB_OUTPUT"
+          { echo 'picked<<EOF_PICKED'; cat "$RUNNER_TEMP/picked"; echo EOF_PICKED; } >>"$GITHUB_OUTPUT"
 
   # One pod per run holds the registry's copy of the image current, so the jobs behind it only pull.
   # On a tag the registry has (every run but the first after a Dockerfile change or a new ISO week)

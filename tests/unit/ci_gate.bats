@@ -197,6 +197,18 @@ hosted_faults() {
   grep -qE "^      SHARD_FORK: .*head\.repo\.full_name != github\.repository" "$1" || echo "weights: no fork test on SHARD_FORK"
   grep -qxF '      HOSTED_CAP: ${{ vars.CI_HOSTED_CAP }}' "$1" || echo "weights: HOSTED_CAP is not the CI_HOSTED_CAP variable"
   grep -qF 'busy=$(tests/hosted-busy.sh "$GITHUB_RUN_ID")' "$1" || echo "weights: the hosted-free count does not read the live hosted load"
+  # Other runs read this run's "hosted shards" notice only once its job ends, so the count follows
+  # the slow pick and no step follows the notice (run 48355239007, 2026-12-09: 29 waited up to 293 s).
+  awk '/tests\/pick\.sh unit \$base/ && !p { p = NR }
+    /busy=\$\(tests\/hosted-busy\.sh/ && !c { c = NR }
+    /::notice title=hosted shards::/ { k++; if (!n) n = NR }
+    n && NR > n && /^      - / && !s { s = NR }
+    n && NR > n && /^  [A-Za-z0-9_-]+:$/ && !e { e = NR }
+    END {
+      if (k != 1) print "weights: not one hosted shards notice"
+      if (!(p && c && p < c)) print "weights: the hosted-free count is read before the pick"
+      if (s && (!e || s < e)) print "weights: a step follows the hosted shards notice"
+    }' "$1"
 }
 
 @test "a fast shard the matrix names hosted runs on ubuntu-24.04 with no job container, and a fork's shards all do" {
@@ -219,6 +231,15 @@ hosted_faults() {
   sed '/tests\/hosted-busy.sh/d' "$WF" >"$BATS_TEST_TMPDIR/nolive.yml"
   run hosted_faults "$BATS_TEST_TMPDIR/nolive.yml"
   assert_output --partial "weights: the hosted-free count does not read the live hosted load"
+  sed '/tests\/pick\.sh unit \$base/{h;d}; /::notice title=hosted shards::/G' "$WF" >"$BATS_TEST_TMPDIR/early.yml"
+  run hosted_faults "$BATS_TEST_TMPDIR/early.yml"
+  assert_output --partial "weights: the hosted-free count is read before the pick"
+  sed '/EOF_PICKED; } >>"\$GITHUB_OUTPUT"/a\      - run: echo late' "$WF" >"$BATS_TEST_TMPDIR/late.yml"
+  run hosted_faults "$BATS_TEST_TMPDIR/late.yml"
+  assert_output --partial "weights: a step follows the hosted shards notice"
+  sed '/::notice title=hosted shards::/p' "$WF" >"$BATS_TEST_TMPDIR/twice.yml"
+  run hosted_faults "$BATS_TEST_TMPDIR/twice.yml"
+  assert_output --partial "weights: not one hosted shards notice"
 }
 
 # route_faults <wf>: a same-repo PR job that a label can send to GitHub-hosted, or a label event that re-runs the
@@ -1055,22 +1076,41 @@ queue_safe() {
   ! grep -h "github.event_name != 'pull_request'" "$@" | grep -E '^ +(- )?if:' | grep -vF "github.event_name != 'merge_group'"
 }
 
-# run_queue_guard <wf> <entries json> [fails]: queue-guard's step for the queue ref of PR 42 on main, under
-# a stub gh that fails its first [fails] reads (0) and then answers the merge queue's entries with
-# <entries json> ([{position, number, fork}]); sleep is a no-op that logs its seconds.
+# run_queue_guard <wf> <queue json> [fails]: queue-guard's step for the queue ref of PR 42 on main, under
+# a stub gh that fails its first [fails] reads (0) and then answers from <queue json>, the queue in order
+# ([{number, repo}], repo null for a deleted one): each entry's ref gh-readonly-queue/main/pr-<n>-base
+# heads commit c<n>, the compare of main to c42 lists c<n> for each entry up to #42 (c42 itself when #42
+# has no ref) with status QG_STATUS (ahead), and pulls/<n> has head.repo.full_name <repo>. sleep logs its seconds.
 run_queue_guard() {
   local d=$BATS_TEST_TMPDIR/qg
   rm -rf "$d" && mkdir -p "$d/bin"
   python3 -I -c 'import sys, yaml
 steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["queue-guard"]["steps"]
 print([s for s in steps if s.get("id") == "guard"][0]["run"])' "$1" >"$d/step.sh"
-  jq -c '{data: {repository: {mergeQueue: {entries: {nodes: [.[] | {position, pullRequest: {number, isCrossRepository: .fork}}]}}}}}' <<<"$2" >"$d/answer.json"
+  jq -c '[.[] | {ref: "refs/heads/gh-readonly-queue/main/pr-\(.number)-base", object: {sha: "c\(.number)"}}]' <<<"$2" >"$d/refs.json"
+  jq -c --arg st "${QG_STATUS:-ahead}" '(map(.number) | index(42)) as $i
+    | [if $i == null then .[].number, 42 else .[:$i + 1][].number end | {sha: "c\(.)"}]
+    | {status: $st, total_commits: length, commits: .}' <<<"$2" >"$d/compare.json"
+  jq -c '.[]' <<<"$2" | while read -r e; do
+    jq -c '{head: {repo: (if .repo == null then null else {full_name: .repo} end)}}' <<<"$e" >"$d/pull-$(jq -r .number <<<"$e").json"
+  done
   echo "${3:-0}" >"$d/fails"
-  printf '%s\n' '#!/bin/bash' "f=\$(<'$d/fails')" "[ \"\$f\" -eq 0 ] || { echo \$((f - 1)) >'$d/fails'; echo 'HTTP 502' >&2; exit 1; }" "cat '$d/answer.json'" >"$d/bin/gh"
+  cat >"$d/bin/gh" <<EOF
+#!/bin/bash
+f=\$(<'$d/fails')
+[ "\$f" -eq 0 ] || { echo \$((f - 1)) >'$d/fails'; echo 'HTTP 502' >&2; exit 1; }
+echo "gh \$*" >>'$d/calls'
+case \$* in
+  *'--paginate repos/o/r/git/matching-refs/heads/gh-readonly-queue/main/') cat '$d/refs.json' ;;
+  *'repos/o/r/compare/main...c42') cat '$d/compare.json' ;;
+  *repos/o/r/pulls/*) p=\${@: -1}; cat "$d/pull-\${p##*/}.json" ;;
+  *) echo "unexpected gh \$*" >&2; exit 1 ;;
+esac
+EOF
   printf '%s\n' '#!/bin/bash' "echo \"sleep \$1\" >&2" >"$d/bin/sleep"
   chmod +x "$d/bin/gh" "$d/bin/sleep"
   (cd "$d" && PATH="$d/bin:$PATH" GITHUB_REPOSITORY=o/r RUNNER_TEMP=$d HEAD_REF=refs/heads/gh-readonly-queue/main/pr-42-abc123 \
-    BASE_REF=refs/heads/main bash -e step.sh)
+    HEAD_SHA=c42 BASE_REF=refs/heads/main bash -e step.sh)
 }
 
 # guarded_roots <wf>: each root job of tests.yml (one with no needs but queue-guard) needs queue-guard
@@ -1086,28 +1126,39 @@ assert not bad, "root jobs not behind queue-guard: %s" % bad' "$1"
 
 @test "a merge queue run refuses a fork head in its group before any job of the run's code starts (toasty-spindle P4)" {
   local wf="$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml"
-  run run_queue_guard "$wf" '[{"position":1,"number":41,"fork":false},{"position":2,"number":42,"fork":false},{"position":3,"number":43,"fork":true}]'
+  # A fork behind #42 is not in its group's code.
+  run run_queue_guard "$wf" '[{"number":41,"repo":"o/r"},{"number":42,"repo":"o/r"},{"number":43,"repo":"f/r"}]'
   assert_success
   assert_output 'merge queue: #42 and the entries ahead of it are this repo'"'"'s branches'
-  run run_queue_guard "$wf" '[{"position":1,"number":41,"fork":true},{"position":2,"number":42,"fork":false}]'
+  # The guard reads REST only, never the GraphQL mergeQueue field an Actions token is refused.
+  run grep -c graphql "$BATS_TEST_TMPDIR/qg/calls"
+  assert_output 0
+  run run_queue_guard "$wf" '[{"number":41,"repo":"f/r"},{"number":42,"repo":"o/r"}]'
   assert_failure
-  assert_output --partial 'fork head in the group: #41'
-  run run_queue_guard "$wf" '[{"position":1,"number":42,"fork":true}]'
+  assert_output --partial 'fork head in the group: #41 (f/r)'
+  run run_queue_guard "$wf" '[{"number":42,"repo":"f/r"}]'
   assert_failure
-  assert_output --partial 'fork head in the group: #42'
-  # Fail closed: a run whose PR the queue does not list runs nothing.
-  run run_queue_guard "$wf" '[{"position":1,"number":41,"fork":false}]'
+  assert_output --partial 'fork head in the group: #42 (f/r)'
+  run run_queue_guard "$wf" '[{"number":41,"repo":null},{"number":42,"repo":"o/r"}]'
   assert_failure
-  assert_output --partial '#42 is not in the merge queue'
+  assert_output --partial 'fork head in the group: #41 (a deleted repo)'
+  # Fail closed: a commit in the group that no queue ref heads (here #42's own) runs nothing.
+  run run_queue_guard "$wf" '[{"number":41,"repo":"o/r"}]'
+  assert_failure
+  assert_output --partial 'commit c42 in the group heads no queue ref'
+  # A head not ahead of the base (a rebuilt group's stale run) runs nothing either.
+  QG_STATUS=diverged run run_queue_guard "$wf" '[{"number":42,"repo":"o/r"}]'
+  assert_failure
+  assert_output --partial 'is diverged of main, so its entries cannot be read'
   # A transient API fault is read again; one that persists fails saying so, never as a fork.
-  run run_queue_guard "$wf" '[{"position":1,"number":42,"fork":false}]' 2
+  run run_queue_guard "$wf" '[{"number":42,"repo":"o/r"}]' 2
   assert_success
   assert_line 'sleep 5'
   assert_line 'sleep 10'
   assert_line --partial 'merge queue: #42 and the entries ahead'
-  run run_queue_guard "$wf" '[{"position":1,"number":42,"fork":false}]' 3
+  run run_queue_guard "$wf" '[{"number":42,"repo":"o/r"}]' 3
   assert_failure
-  assert_output --partial 'the merge queue API read failed 3 times, not a fork'
+  assert_output --partial 'the queue refs API read failed 3 times, not a fork'
   refute_output --partial 'fork head'
   run guarded_roots "$wf"
   assert_success
