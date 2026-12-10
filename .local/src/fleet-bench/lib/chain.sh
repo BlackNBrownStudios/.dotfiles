@@ -246,86 +246,77 @@ orphans_unless_behind() {
   printf '%s\n' "$links"
 }
 
-# orphan_started_rows <now> -> "<project>:<id>" of each row board_orphan_started counts, one a line: orphaned now and
-# first seen orphaned reap_grace or more before <now> ($DIR/chain.orphans.tsv, read only); rc 1 when the board or the
-# queue cannot be read
+# orphan_started_json <items json array> <board feed json> -> the rows board_orphan_started counts before its grace, as a JSON array of "<project>:<id>": the started agent rows no active item or gated row owns. The rule is row_owned (its one home, plan-phases.sh), so jq asks it; the binary gets the answer (chain-links --orphans).
+orphan_started_json() {
+  jq -c --slurpfile a <(printf '%s' "$1") --slurpfile g <(plan_gated_rows "$2") "$JQ_LIB$ROW_OWNED_JQ$ORPHAN_STARTED_JQ"'
+     .rows | orphan_started($a[0]; $g) | map("\(.project):\(.id)")' <<<"$2"
+}
+
+# orphan_started_rows <now> -> "<project>:<id>" of each row board_orphan_started counts, one a line: orphaned now and first seen orphaned reap_grace or more before <now> ($DIR/chain.orphans.tsv, read only); rc 1 when the board or the queue cannot be read
 orphan_started_rows() {
   local t=$1 board items rows
-  board=$(bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce 'select(.rows | arrays)') || return 1
-  items=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -sc .) || return 1
-  rows=$(jq -c --slurpfile a <(printf '%s' "$items") --slurpfile g <(plan_gated_rows "$board") "$JQ_LIB$ROW_OWNED_JQ$ORPHAN_STARTED_JQ"'
-     .rows | orphan_started($a[0]; $g) | map("\(.project):\(.id)")' <<<"$board") || return 1
+  board=$(links_feed) || return 1
+  items=$(links_read $BENCH_ITEMS_CMD) || return 1
+  rows=$(orphan_started_json "$items" "$board") || return 1
   orphan_held "$t" "$rows"
 }
 
-# chain_links <now> -> the link KPIs read from the queue, the board, the projects and the CI rows
+# projects_rollup -> the projects rollup (an array), nothing when it is not one
+projects_rollup() { bench_read $BENCH_PROJECTS_CMD 2>/dev/null | jq -ce 'arrays'; }
+
+# links_src <flag> <cmd...> -> adds <flag> <file> to chain_links' args (its d and args), the file holding the command's output, only when the command answered with something: a flag left out is a source the KPIs read as ?
+links_src() {
+  local f=$1; shift
+  "$@" > "$d/${f#--}" 2>/dev/null && [ -s "$d/${f#--}" ] && args+=("$f" "$d/${f#--}")
+}
+
+# links_read <cmd...> -> the command's output slurped into one JSON array, and its status
+links_read() { bench_read "$@" 2>/dev/null | jq -sc .; }
+
+# links_ci -> the claimed merges (ci_claimed) in one array; the binary keeps those in the window
+links_ci() { ci_claimed | jq -sc .; }
+
+# links_feed -> the board feed (.rows, open_of, done), nothing when it has no rows
+links_feed() { bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce 'select(.rows | arrays)'; }
+
+# links_rules <run type jq defs> -> adds the answers of the three row rules to chain_links' args: which started rows no owner holds (row_owned), which epics have landed (epic_landed) and which done items are canaries (run_mode_is; only a failed close with no end_reason, finished in the window, asks: the ones the op reads). Each stays in its jq home (plan-phases.sh, epic-landed.jq, run-types.sh), which fleet-dispatch reads too, so the binary holds no copy; a rule whose sources were read and that cannot answer fails the call, never a KPI counted without it.
+links_rules() {
+  local rt=$1
+  if [ -s "$d/items" ] && [ -s "$d/feed" ]; then
+    orphan_started_json "$(<"$d/items")" "$(<"$d/feed")" > "$d/orphans" && args+=(--orphans "$d/orphans") || return 1
+  fi
+  if [ -s "$d/projects" ] && [ -s "$d/feed" ]; then
+    jq -nc --slurpfile b "$d/feed" --slurpfile p "$d/projects" --slurpfile map <(jq -c . "$BENCH_PROJECT_MAP" 2>/dev/null || echo '{}') "$JQ_LIB"'
+      ($b[0].rows | kidsof) as $kidsof | [$p[0] | landed_epics($kidsof; $map[0] | epic_homes) | .id]' > "$d/epics" \
+      && args+=(--epics "$d/epics") || return 1
+  fi
+  if [ -s "$d/done" ]; then
+    jq -c --argjson t "$t" --argjson days "$CHAIN_DAYS" "$JQ_LIB$rt"'[to_entries[] | select((.value.finished // "" | fromdateiso8601? // 0) > $t - $days * 86400 and .value.status == "failed" and ((.value.end_reason // "") == "") and (.value | run_mode_is("canary"))) | .key]' "$d/done" > "$d/canary" || return 1 # bounded: a day count and an epoch
+    args+=(--canary "$d/canary")
+  fi
+}
+
+# chain_links <now> -> the link KPIs read from the queue, the board, the projects and the CI rows: each source into a file of one read cache, and the binary counts them (bench_store chain-links, src/bench/chain.rs)
 chain_links() {
-  local t=$1 since active done board projects ci links reopens rt; rt=$(run_type_jq) || { printf '%s=?\n' ledger_coverage untracked_merged_prs board_orphan_started merged_open_rows ownerless_running epic_linked_share landed_unverified uncaused_close_share requested_unstarted_h cost_per_merged_item; return 0; }
+  [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads chain_links "$@"; return; }
+  local t=$1 since d args=() links rt; rt=$(run_type_jq) || { printf '%s=?\n' ledger_coverage untracked_merged_prs board_orphan_started merged_open_rows ownerless_running epic_linked_share landed_unverified uncaused_close_share requested_unstarted_h cost_per_merged_item; return 0; }
   since=$(date -d "@$((t - (CHAIN_DAYS + 1) * 86400))" +%F) || return 1
-  active=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -sc .) || active=null
-  done=$(bench_read $BENCH_DONE_ITEMS_CMD --since "$since" 2>/dev/null | jq -sc .) || done=null
-  board=$(bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce 'select(.rows | arrays)') || board=null   # the feed: .rows and open_of
-  projects=$(bench_read $BENCH_PROJECTS_CMD 2>/dev/null | jq -ce 'arrays') || projects=null
-  reopens=$(bench_store row-last --ingest "$BENCH_INGEST" --actions reopened) || reopens='{}'
-  ci=null; [ -r "$CI" ] && ci=$(ci_claimed | jq -sc --argjson t "$t" --argjson d "$CHAIN_DAYS" --argjson fix "$FIX_SINCE" \
-    'map(select(.merged_epoch > ([$t - $d * 86400, $fix] | max) and .merged_epoch <= $t))')
-  # bounded: a number, flag or timestamp; a numeric setting
-  links=$(jq -rn --argjson t "$t" --argjson days "$CHAIN_DAYS" --slurpfile a <(printf '%s' "$active") --slurpfile d <(printf '%s' "$done") \
-     --slurpfile b <(printf '%s' "$board") --slurpfile p <(printf '%s' "$projects") --slurpfile map <(jq -c . "$BENCH_PROJECT_MAP" 2>/dev/null || echo '{}') \
-     --slurpfile c <(printf '%s' "$ci") --slurpfile r <(printf '%s' "$reopens") --argjson fix "$FIX_SINCE" --argjson grace "$(reap_grace)" --slurpfile g <(plan_gated_rows "$board") "$JQ_LIB$ROW_OWNED_JQ$ORPHAN_STARTED_JQ$rt"'
-    # ? is a source it could not read; - is a share over nothing (an empty window), read but empty
-    def n($v): if $v == null then "?" else $v end;
-    def share($a; $b): ratio($a; $b) // "-";
-    # a row'"'"'s reopened:<UTC second> marker token, which notes ptask reopen stamps in the shared store; 0 if none
-    def reopened_at: ((.marker // "") | capture("reopened:(?<t>[^ ]+)") | .t | strptime("%Y-%m-%dT%H:%M:%SZ") | mktime)? // 0;
-    ($b[0].open_of? // null) as $parents | $r[0] as $reopens
-    # a parent id -> the newest day a child of it was done in the window (the feed'"'"'s done rows; a dup close took no work)
-    | (reduce (($b[0].done? | arrays) // [] | .[] | select(.state == "done" and .dup == null) | .closed as $c
-        | (.tags // [])[] | strings | select(startswith("of/")) | [ltrimstr("of/") | ascii_downcase, $c]) as [$k, $c]
-        ({}; .[$k] |= ([., $c] | max))) as $kidclosed
-    | $a[0] as $a | $d[0] as $d | ($b[0] | .rows?) as $b | $p[0] as $p | $c[0] as $c
-    | (if $a == null or $d == null or $c == null then null
-       else (($a + $d) | map(prkeys[]) | INDEX(.)) as $refs
-         | {total: ($c | length),
-            hit: ($c | map(select($refs[itemkey])) | length)} end) as $cov
-    | ($b // [] | map(select(.lane == "agent"))) as $agent
-    | ($b // [] | INDEX("\(.project):\(.id)")) as $open
-    | ($agent | map(select(.automation != false and .type != "epic"))) as $linkable
-    | ($b // [] | kidsof) as $kidsof
-    | "ledger_coverage=\(n(if $cov == null then null else share($cov.hit; $cov.total) end))",
-      "untracked_merged_prs=\(n(if $cov == null then null else $cov.total - $cov.hit end))",
-      # the rows, which orphans_held turns into the count of those held past the grace
-      "board_orphan_started=\(if $a == null or $b == null then "?" else $agent | orphan_started($a; $g) | map("\(.project):\(.id)") | tojson end)",
-      "merged_open_rows=\(n(if $a == null or $d == null or $b == null or ($parents | type) != "object" then null
-        else ($a | map((rowkey | strings), ((.takes // "") | split(" ")[] | select(. != ""))) | map(ascii_downcase) | INDEX(.)) as $worked
-          | $d | map(select(landed)
-            | ((.finished // "") | fromdateiso8601? // null) as $f
-            | select($f == null or ($f >= $fix and $f <= $t - $grace))
-            | select(any(rowkey | strings; $open[.] != null and $worked[ascii_downcase] == null and $parents[split(":")[-1] | ascii_downcase] == null
-                and ($f == null or (([$reopens[.] // 0, ($open[.] | reopened_at)] | max) <= $f
-                  and ($open[.].requested != true
-                    or ($kidclosed[split(":")[-1] | ascii_downcase] // "") < ($f | strflocaltime("%F")))))))) | length end))",
-      "ownerless_running=\(n(if $a == null then null
-        else $a | map(ownerless) | length end))",
-      "epic_linked_share=\(n(if $b == null or $p == null then null
-        else share($linkable | map(select(.tags | any(startswith("of/")))) | length; $linkable | length) end))",
-      "landed_unverified=\(n(if $p == null or $b == null then null
-        else [$p | landed_epics($kidsof; $map[0] | epic_homes)] | length end))",
-      "uncaused_close_share=\(n(if $d == null then null
-        else [$d[] | select((.finished // "" | fromdateiso8601? // 0) > $t - $days * 86400)] as $w
-          | share($w | map(select(.status == "failed" and ((.end_reason // "") == "") and (run_mode_is("canary") | not))) | length; $w | length) end))",
-      "requested_unstarted_h=\(n(if $b == null then null else [$b | oldest_request($t) | .h] | first // 0 end))",
-      "cost_per_merged_item=\(n(if $d == null then null else [$d[] | select(landed and (.finished // "" | fromdateiso8601? // 0) > $t - $days * 86400)
-        | [.cost_usd, .gateway_cost_usd] | map(tonumber? // empty) | select(length > 0) | add]
-        | if length == 0 then null else add / length * 100 | round / 100 end end))"')
+  d=$(mktemp -d "$BENCH_READ_CACHE/links.XXXXXX") || return 1
+  links_src --items links_read $BENCH_ITEMS_CMD
+  links_src --done links_read $BENCH_DONE_ITEMS_CMD --since "$since"
+  links_src --feed links_feed
+  links_src --projects projects_rollup
+  bench_store row-last --ingest "$BENCH_INGEST" --actions reopened > "$d/reopens" && args+=(--reopens "$d/reopens")
+  [ -r "$CI" ] && links_src --ci links_ci
+  links_rules "$rt" || return 1
+  links=$(bench_store chain-links --now "$t" --days "$CHAIN_DAYS" --fix "$FIX_SINCE" --grace "$(reap_grace)" "${args[@]}") || return 1
   [ -n "$links" ] && orphans_held "$t" <<<"$links" | orphans_unless_behind
 }
 
 # chain_release <now> -> release_overdue and version_tag_drift
 chain_release() {
   local projects rel
-  if projects=$(bench_read $BENCH_PROJECTS_CMD 2>/dev/null | jq -ce 'arrays') && rel=$(release_kpis "$1" "$projects"); then
-    jq -r '"release_overdue=\(.overdue | length)", "version_tag_drift=\(.drift | length)"' <<<"$rel"
+  if projects=$(projects_rollup) && rel=$(release_kpis "$1" "$projects") && bench_store chain-release <<<"$rel"; then :
   else printf '%s=?\n' release_overdue version_tag_drift; fi
 }
 

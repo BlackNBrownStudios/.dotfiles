@@ -1203,7 +1203,14 @@ fleet-bench	orphan_held	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	orphans_held	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	stores_behind	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	orphans_unless_behind	.local/src/fleet-bench/lib/chain.sh
+fleet-bench	orphan_started_json	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	orphan_started_rows	.local/src/fleet-bench/lib/chain.sh
+fleet-bench	projects_rollup	.local/src/fleet-bench/lib/chain.sh
+fleet-bench	links_src	.local/src/fleet-bench/lib/chain.sh
+fleet-bench	links_read	.local/src/fleet-bench/lib/chain.sh
+fleet-bench	links_ci	.local/src/fleet-bench/lib/chain.sh
+fleet-bench	links_feed	.local/src/fleet-bench/lib/chain.sh
+fleet-bench	links_rules	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	chain_links	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	chain_release	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	chain_board	.local/src/fleet-bench/lib/chain.sh
