@@ -248,18 +248,18 @@ limit_due() {
     + (if any((.sources // [])[]; .kind == "litellm-team" and .room.capped) then ["gateway"] else [] end)' <<<"${rows:-null}" 2>/dev/null)" || capped='[]'
   room_name="$(jq -r '.pick // empty' <<<"${rows:-null}" 2>/dev/null)"
   if [ "${capped:-[]}" != '[]' ]; then
-    jq -r --slurpfile capped <(printf '%s\n' "$capped") --arg room "$room_name" "$KEPT_JQ$PANE_TAG_JQ"'
+    jq -r --slurpfile capped <(printf '%s\n' "$capped") --arg room "$room_name" "$KEPT_JQ$PANE_TAG_JQ$MOVE_JQ"'
       (.sessions // []) | map((.account // "") as $a
         | select((kept | not) and ($capped[0] | index($a)) != null))
       | (.[] | select(.activity == "idle" and $room != "")
-             | "limit: \(.target)\(ptag) idle on \(.account), out of usage; then: claude-acct move \(.target) --to \($room)"),
+             | "limit: \(.target)\(ptag) idle on \(.account), out of usage; then: \(move_cmd) --to \($room)"),
         (.[] | select(.activity == "waiting")
              | "limit: \(.target)\(ptag) on \(.account), out of usage, is in a dialog; then: list it for the human, and fleet-shepherd skip it"),
         (if $room == "" then group_by(.account)[] | select(any(.activity == "idle"))
            | "limit: \(.[0].account) is out of usage and no account has room; then: tell the human once (\(length) live on it), and fleet-shepherd skip it"
          else empty end)' "$STATE_FILE" 2>/dev/null
   fi
-  while IFS=$'\t' read -r target pane account; do
+  while IFS=$'\t' read -r target pane move account; do
     server=''
     re="$LIMIT_RE"
     [ "$account" = gateway ] && re="$re|$GATEWAY_LIMIT_RE"
@@ -267,16 +267,16 @@ limit_due() {
     tmux ${server:+-L "$server"} capture-pane -p -t "$pane" 2>/dev/null \
       | grep -v '^[[:space:]]*$' | tail -n 6 | grep -qiE "$re" || continue
     if [ "$account" = gateway ] && [ -n "$room_name" ]; then
-      echo "limit: $target [$pane] stopped on its gateway budget; then: claude-acct move $target --to $room_name"
+      echo "limit: $target [$pane] stopped on its gateway budget; then: $move --to $room_name"
     else
       echo "limit: $target [$pane] stopped on the usage limit"
     fi
   # bounded: a numeric setting
-  done < <(jq -r --argjson idle "$FLEET_SHEPHERD_LIMIT_IDLE" --slurpfile capped <(printf '%s\n' "${capped:-[]}") "$KEPT_JQ$ASK_WAIT_JQ"'(.sessions // [])[]
+  done < <(jq -r --argjson idle "$FLEET_SHEPHERD_LIMIT_IDLE" --slurpfile capped <(printf '%s\n' "${capped:-[]}") "$KEPT_JQ$ASK_WAIT_JQ$MOVE_JQ"'(.sessions // [])[]
     | select(kept | not)
     | select((.account // "") as $a | ($capped[0] | index($a)) == null)
     | select(((.idle_min // 0) | tonumber? // 0) >= $idle and (.escalated | not) and (ask_wait | not) and (.pane // "") != "")
-    | [.target, .pane, (.account // "")] | @tsv' "$STATE_FILE" 2>/dev/null)
+    | [.target, .pane, move_cmd, (.account // "")] | @tsv' "$STATE_FILE" 2>/dev/null)
 }
 
 # blocked_sample: rotate the blocked rows, so each pass compares itself with the one before.
