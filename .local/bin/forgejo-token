@@ -6,7 +6,24 @@
 #   3. rbw get forgejo_repo_admin (FORGEJO_TOKEN_ENTRY; FORGEJO_TOKEN_RBW is the rbw binary, a seam)
 # Exit 1 with one stderr line naming all three when none answers. Readers: session-outcomes.sh
 # so_forgejo_auth (agent-land, the PR scans) and schedules-sync.
+# It takes no arguments: -h/--help prints usage (rc 0), any other argument prints usage on stderr
+# (rc 2), and neither reads a source, so a `--help` never puts the token in a transcript.
 set -uo pipefail
+
+usage() {
+  cat <<'EOF'
+usage: forgejo-token
+Print the Forgejo API token on stdout, from FORGEJO_TOKEN, else the first line of
+~/.config/forgejo/token (FORGEJO_TOKEN_FILE), else rbw get forgejo_repo_admin (FORGEJO_TOKEN_ENTRY).
+Takes no arguments. Exit 1 when no source answers.
+EOF
+}
+if [ $# -gt 0 ]; then
+  case "$1" in
+    -h|--help) usage; exit 0 ;;
+    *) echo "forgejo-token: takes no arguments (got: $1)" >&2; usage >&2; exit 2 ;;
+  esac
+fi
 
 file="${FORGEJO_TOKEN_FILE:-$HOME/.config/forgejo/token}"
 entry="${FORGEJO_TOKEN_ENTRY:-forgejo_repo_admin}"

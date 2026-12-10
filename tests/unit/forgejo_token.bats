@@ -52,3 +52,29 @@ setup() {
   run "$T"
   assert_success; assert_output file-tok
 }
+
+# Every source holds a marked secret, so any leak of any of them shows in the output.
+leak_setup() {
+  echo SECRET-file > "$HOME/.config/forgejo/token"; touch "$SANDBOX/rbw-has-forgejo_repo_admin"
+  export FORGEJO_TOKEN=SECRET-env
+}
+no_leak() { [[ "$1" != *SECRET-* && "$1" != *rbw-forgejo* ]] || fail "token leaked: $1"; }
+
+@test "--help and -h print usage, never the token, even with every source set" {
+  leak_setup
+  for a in --help -h; do
+    run --separate-stderr "$T" "$a"
+    assert_success; assert_output --partial "usage: forgejo-token"
+    no_leak "$output"; no_leak "$stderr"
+  done
+}
+
+@test "any other argument prints usage on stderr with rc 2, never the token" {
+  leak_setup
+  for a in x --token ""; do
+    run --separate-stderr "$T" "$a" more
+    assert_failure 2; assert_output ''
+    [[ "$stderr" == *"usage: forgejo-token"* ]] || fail "$a stderr: $stderr"
+    no_leak "$stderr"
+  done
+}
