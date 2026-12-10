@@ -57,6 +57,9 @@ project_map_file() {
   printf '%s' "${PROJECT_MAP_FILE:-$HOME/.config/shared-hooks/project-map.json}"
 }
 
+# PROJECT_TYPES: the closed set of types a map entry may declare; project-map add checks it, project-map-doctor checks the map against it.
+PROJECT_TYPES="game app infra"
+
 # --- the name index: any spelling of a project -> its key ---
 #
 # A key names itself; then, per tracker sorted by key, each of its `names` and each `/`-suffix of

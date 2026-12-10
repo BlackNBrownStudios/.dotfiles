@@ -12,9 +12,9 @@
 use crate::admission;
 use crate::config::Profile;
 use crate::ingest::{self, Event};
-use crate::logging::Logger;
 use crate::md;
 use crate::projects;
+use agent_core::cli::Logger;
 use anyhow::{bail, Context, Result};
 use std::fs;
 use std::io::Write;

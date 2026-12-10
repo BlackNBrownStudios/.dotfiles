@@ -28,6 +28,7 @@ pub mod sample;
 pub mod scorecard;
 pub mod startup;
 pub mod triage;
+pub mod vals;
 pub mod wants;
 pub mod watch;
 

@@ -25,7 +25,6 @@ mod remote;
 pub(crate) mod systemd;
 
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
@@ -334,12 +333,8 @@ impl Default for Opts {
     }
 }
 
-pub fn now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
-}
+/// Epoch seconds now: agent-core's one clock.
+pub use agent_core::now;
 
 /// agentctl's runs that finished since `since` plus its running units, each run with its
 /// next timer start: the Jobs tab's agentctl source, unfolded.
