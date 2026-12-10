@@ -509,7 +509,7 @@ fn the_daily_tab_reads_today_then_steps_a_day_with_its_keys() {
     let note = hub_core::focus::Note {
         exists: true,
         date: Some("2026-11-05".into()),
-        prev: Some("2026-11-04".into()),
+        prev_target: Some("2026-11-04".into()),
         markdown: "## Focus\n### Urgent\n- [ ] fix the menu\n".into(),
         ..Default::default()
     };
@@ -727,13 +727,13 @@ fn sessions_inner_tabs_step_and_each_reads_only_while_shown() {
     let mut a = app(Tab::Sessions);
     a.forecast_read.busy = true;
     a.fleet_read.busy = true;
-    a.shepherd_read.busy = true;
+    a.shepherd_pass.read.busy = true;
     assert_eq!(a.sessions_inner, "sessions");
     assert!(screen(&mut a, 160, 20).contains("[Sessions]"));
     // Negative control: on the Sessions inner tab an agentctl or ledger event reads nothing.
     a.handle(Msg::Files);
     a.handle(Msg::ShepherdFiles);
-    assert!(!a.fleet_read.again && !a.shepherd_read.again);
+    assert!(!a.fleet_read.again && !a.shepherd_pass.read.again);
     press(&mut a, KeyCode::Right);
     assert_eq!(a.sessions_inner, "runners");
     assert!(a.fleet_read.again, "showing Runners reads the fleet");
@@ -744,16 +744,19 @@ fn sessions_inner_tabs_step_and_each_reads_only_while_shown() {
         "an agentctl event re-reads it while shown"
     );
     a.handle(Msg::ShepherdFiles);
-    assert!(!a.shepherd_read.again, "Shepherd is not shown");
+    assert!(!a.shepherd_pass.read.again, "Shepherd is not shown");
     press(&mut a, KeyCode::Right);
     assert_eq!(a.sessions_inner, "shepherd");
-    assert!(a.shepherd_read.again, "showing Shepherd reads its ledger");
+    assert!(
+        a.shepherd_pass.read.again,
+        "showing Shepherd reads its ledger"
+    );
     a.fleet_read.again = false;
-    a.shepherd_read.again = false;
+    a.shepherd_pass.read.again = false;
     a.handle(Msg::Files);
     assert!(!a.fleet_read.again, "Runners is not shown");
     a.handle(Msg::ShepherdFiles);
-    assert!(a.shepherd_read.again);
+    assert!(a.shepherd_pass.read.again);
     a.handle(Msg::Shepherd(Box::default()));
     let s = screen(&mut a, 160, 20);
     assert!(
@@ -779,7 +782,7 @@ fn left_and_right_switch_inner_tabs_only_from_a_list() {
     let mut a = app(Tab::Sessions);
     a.forecast_read.busy = true;
     a.fleet_read.busy = true;
-    a.shepherd_read.busy = true;
+    a.shepherd_pass.read.busy = true;
     // A session's detail open: the arrows stay on it.
     a.controls.open = true;
     press(&mut a, KeyCode::Right);

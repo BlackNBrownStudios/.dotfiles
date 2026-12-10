@@ -19,6 +19,7 @@
 #                                    an urgent one from the human even under a dispatch hold or load,
 #                                    or board rows no pass has judged in that time (the human here or away; not at a full fleet),
 #                                    or a queue under the low water (DISPATCH_LOW_WATER) with rows to pick and no start in twice that,
+#                                    or any slug in two active queue files (queue_twins), which nothing else clears,
 #                                    or a fill held on a board behind origin on every pass for that long with rows to pick, starts or not,
 #                                    (a trainee pool dry that long is printed, and trips nothing); a trip leads with a
 #                                    `reason:` line naming its branches, and each run records them for stats (STARVED_REC)
@@ -135,21 +136,21 @@ set -uo pipefail
 # matching vocabulary the judge policy names, and switches whose empty value is off.
 : "${DISPATCH_CONF:=$HOME/.config/agentctl/agents/fleet-dispatch.conf}"
 DISPATCH_CONF_KEYS=(
-  DISPATCH_PROFILES DISPATCH_PER_PASS DISPATCH_LOW_WATER DISPATCH_ORPHAN_HOURS
+  DISPATCH_PROFILES DISPATCH_LOW_WATER DISPATCH_ORPHAN_HOURS DISPATCH_ORPHAN_ROW_HOURS
   DISPATCH_MAX_LOAD
   DISPATCH_HOST_MEM_MIN_PCT DISPATCH_START_LOAD
-  DISPATCH_RED_FLOOR DISPATCH_CHAIN_FLOOR DISPATCH_PLAN_LOAD_FLOOR DISPATCH_FIX_TRIES DISPATCH_SKIP_TTL_HOURS DISPATCH_TRAINEE_REVIEW_HOURS
+  DISPATCH_FIX_TRIES DISPATCH_SKIP_TTL_HOURS DISPATCH_TRAINEE_REVIEW_HOURS
   DISPATCH_PROJECT_SHARE_H
   DISPATCH_ROLLUP_DAYS DISPATCH_ROLLUP_MIN DISPATCH_ROLLUP_BOARD
   DISPATCH_ROLLUP_TAGS DISPATCH_PROVIDER_HOLD_MIN
-  DISPATCH_SPRINT_FLOOR DISPATCH_STARVED_MIN
+  DISPATCH_STARVED_MIN
   DISPATCH_FLAP_MOVES DISPATCH_JUDGE_MAX
   DISPATCH_DETAIL_CHARS DISPATCH_EXIT_MAX DISPATCH_START_WAIT
   DISPATCH_REAP_GRACE DISPATCH_REAP_CONFIRM DISPATCH_HOST_DEAD DISPATCH_PREEMPT
   DISPATCH_CLEANUP_PROJECTS
   DISPATCH_ASK_FRESH_H DISPATCH_PREEMPT_REST
   DISPATCH_EPIC_VERIFY DISPATCH_LANE_FLOOR DISPATCH_CANARY_KEEP
-  DISPATCH_REGATE_HOURS
+  DISPATCH_REGATE_HOURS DISPATCH_COMPACT_WINDOW
 )
 # EX_CONFIG and EX_TEMPFAIL: dispatch_conf_load below exits with the first, so this loads before it.
 # shellcheck source=../lib/exit-codes.sh
@@ -251,7 +252,7 @@ PARKED_DIR="${PARKED_DIR:-${CLAUDE_ACCT_PARKED_DIR:-$(store_dir parked)}}" || ex
 # shellcheck source=../lib/fleet-live.sh
 . "$HERE/../lib/fleet-live.sh"   # WAITS_JQ, LIVE_JQ: what pace_target counts as live
 # shellcheck source=../lib/dispatch-wake.sh
-. "$HERE/../lib/dispatch-wake.sh"   # dispatch_wake: record wakes a kick for a worker's close (worker_wake)
+. "$HERE/../lib/dispatch-wake.sh"   # dispatch_wake, and dispatch_wake_worker: record wakes a kick for a worker's event (worker_wake)
 # The settle window is the start-load window too (pending_load): settings_get names a bad value and prints
 # nothing, which would count every start in the log, so a window that is not whole minutes stops here. A
 # worker verb reads no load, and a node without the private registry (the fleet-agent image) still answers it.
@@ -260,7 +261,7 @@ PARKED_DIR="${PARKED_DIR:-${CLAUDE_ACCT_PARKED_DIR:-$(store_dir parked)}}" || ex
 # here (a worker verb loads no conf and reads no verdict).
 [ -n "$DISPATCH_WORKER_VERB" ] || [[ "$DISPATCH_SKIP_TTL_HOURS" =~ ^(0|[1-9][0-9]*)$ ]] || { echo "fleet-dispatch: DISPATCH_SKIP_TTL_HOURS is not a whole number of hours ($DISPATCH_CONF)" >&2; exit "$EX_CONFIG"; }
 LEVEL=$(machine_level)
-[ -n "$DISPATCH_WORKER_VERB" ] || read -r PER_PASS MAX_LOAD < <(level_scale DISPATCH_PER_PASS "$DISPATCH_PER_PASS" DISPATCH_MAX_LOAD "$DISPATCH_MAX_LOAD")
+[ -n "$DISPATCH_WORKER_VERB" ] || read -r MAX_LOAD < <(level_scale DISPATCH_MAX_LOAD "$DISPATCH_MAX_LOAD")
 # The tier-3 and cleanup regexes (human-merge list, observer rows, shared-infrastructure words) are policy data in classes.json `tier3`.
 [ -n "$DISPATCH_WORKER_VERB" ] || load_tier3_policy   # a worker verb (kit, harness-ready, ...) reads none of them
 DIR="${FLEET_DISPATCH_DIR:-$(store_dir dispatch)}" || exit 2
@@ -293,7 +294,7 @@ PASS_STALE_MIN=45   # a pass's headroom older than this is no answer for stats (
 CANDIDATES="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/candidates.jsonl"   # the last real pass's `suggest --json`, which the hub Candidates fold reads (hub_core::queue::candidates); derived, so out of the autocommitted agent store
 ROW_STATE="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/row-state.json"   # the last real pass's `row-state --dry-run --json` (row_state_write), which starved reads and route moves rows from
 ROW_STATE_PREV="${ROW_STATE%.json}.prev.json"   # the pass before's, so starved names a row unowned on two passes in a row
-STARVED_REC="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/starved.json"   # the last `starved` run's branches, {ts, starve_hold, starve_item, starve_rows, starve_unjudged, starve_low, starve_fill}, each 0 unless that run tripped on it (starve_rows: how many rows) (starve_record), which stats publishes for the hub's starve line
+STARVED_REC="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/starved.json"   # the last `starved` run's branches, {ts, starve_hold, starve_item, starve_twin, starve_rows, starve_unjudged, starve_low, starve_fill}, each 0 unless that run tripped on it (starve_rows: how many rows) (starve_record), which stats publishes for the hub's starve line
 FILL_HELD_REC="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/fill-held"   # `<passes> <first epoch> <last epoch>`: how many real passes in a row held their fill on a board behind origin, since when, and when the last pass wrote it (fill_held_record), which starved reads (fill_held_streak); this machine's, as the passes are the lease holder's
 ITEM_SKIPS="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/item-skips.tsv"   # <slug> TAB <gate id> TAB <epoch>: the gate each held queue item last had a skipped event for (item_skip); derived, so out of the autocommitted agent store
 HOSTS_SNAP="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/hosts.json"   # the last real pass's `hosts --json` as one array (hosts_write), which the hub bar's Machines roll-up reads (hub_core::bar)
@@ -468,7 +469,7 @@ def triage_red: (.raw // .text // "") | sub("^- \\[.\\] "; "") | test("^check\\(
 # refilled on 2026-12-03 while the nightly red ar-5746 held its cause, ar-7445). A keyed row no route queues (an
 # unrouted runner red, a lesson guard) the fill may take.
 def triage_queued: .project == $ENV.KPI_BOARD and (triage_red
-  or (((.raw // .text // "") | sub("^- \\[.\\] "; "")) as $t | any(($ARGS.named.triage_queued // [])[]; . == $t)));
+  or (((.raw // .text // "") | sub("^- \\[.\\] "; "")) as $t | any(($ARGS.named.triage_queued[0] // [])[]; . == $t)));
 # bench_keyed: a row fleet-triage triage filed by key (lib/board-keys.sh BOARD_KEY_ERE). The route triage gives it is
 # the one writer of its lane, so no move here takes or drops it (row-state; ar-6265).
 def bench_keyed: (.raw // .text // "") | sub("^- \\[.\\] "; "") | test('"$BOARD_KEY_JQ"');
@@ -488,7 +489,7 @@ def eff_size($d): if (.row_size // "") != "" then .row_size else ($d.size // "")
 # names before the trailing comment, else the area verdict $d named, lowercased; "" with neither.
 def row_area($d; $games): ((.text // "") | split("<!--") | .[0] // "" | ascii_downcase) as $t
   | (first(($games[.project] // [])[] | select(. as $g | $t | test("\\b\($g)\\b"))) // (if ($d.area | type) == "string" then $d.area | ascii_downcase else "" end));
-# area_held($busy): the one-session-an-area rule: the row'"'"'s area (.area, row_area) is one an active queue item holds
+# area_held($busy): the one-session-an-area rule: the row'"'"'s area (.area, row_area) is one a started queue item holds
 # ($busy, busy_areas). picks, suggest, trainee_rows and row-state all read it, so fill promotes what row-state calls
 # ready (plan why-is-rest-of-floating-cascade P7, ar-7854); each caller first leaves out the rows no area holds.
 def area_held($busy): (.area // "") != "" and ("\(.project | ascii_downcase)/\(.area)" as $a | $busy | index($a)) != null;
@@ -512,7 +513,7 @@ triage_queued_json() {
 # mid-sprint ranks as sprint at once, after the committed ones (row_sprint_set's UNCOMMITTED), with no relock. While only
 # the snapshot counted, 20 open v0.5.5 rows waited on a human relock (2026-11-21, ar-4331).
 # SPRINT_PROJECT[<project>]: a project one of whose open sprint's rows nobody has started yet (`open` or
-# `uncommitted`, not `doing`), the projects the sprint floor's board scan reads (sprint_top_up).
+# `uncommitted`, not `doing`), the projects the sprint board scan reads (sprint_top_up).
 # SPRINT_SLOTS[<project>]: the slots its open sprint was locked with (`notes projects --commit --hours H --slots N`,
 # the feed's `slots`): how many of its sprint items may run at once (sprint_slots_why). A sprint locked without
 # them has none, and its items start as before.
@@ -557,8 +558,9 @@ declare -gA REAP_HOST=()
 # an `agent-queue add --running` record (no origin), and a dispatch start that passed the cap. Each
 # dispatch start records the door it went through as `share_door` (start_item, share_door_at), and
 # headroom splits each capped project's n by it (share_doors): `gated`, judged by the cap and under it;
-# `let-go`, held but let go as nothing else could start (pick_item); `sprint`, `human floor`, `chain floor` and
-# `trainee`, the floors share_why skips (share_floor); and share_exempt's doors, which pass a full share.
+# `let-go`, held but let go as nothing else could start (pick_item); `human floor` and `trainee`, the floors
+# share_why skips (share_floor; `sprint` and `chain floor` on starts from before those floors went, plan
+# floors-obey-load P1); and share_exempt's doors, which pass a full share.
 # A start from before the record reads `unstamped` (share_doors).
 # What the cap holds, share_held($s), $s being SHARE_STATE: a `gated` item of a project whose share is full
 # (SHARE_STATE .projects[<project>].full). share_exempt is every other door, first match:
@@ -694,10 +696,11 @@ SPENDS_GATEWAY_JQ='(.agent // "claude") as $a | ($map[0].harnesses[$a].launcher 
 # would run or grade itself; core.hooksPath is added to these.
 DIRECT_GUARDED='^(\.github|\.forgejo|\.githooks|\.husky)/'
 
-# worker_store_pull <host> <item>... -- push the start of each <item> and have <host>'s store pull them, then
-# check that store reads each running. A pass's round pulls once a worker for all the items it started there
-# (START_PULL, start_round_run): one sync a start, each waiting on the sync lock behind the others, held a round
-# about 30 s a start (2026-12-07, ar-8066). A worker's session closes its item in the worker's own store
+# worker_store_pull <host> <item>... -- push the start of each <item> (store_push) and have <host>'s store pull them,
+# then check that store reads each running (worker_pull): a hand start's. A pass's round runs the two halves itself
+# (START_PULL, start_round_run): one push for all its worker starts (round_push), then one pull a worker. One sync
+# a start, each waiting on the sync lock behind the others, held a round about 30 s a start (2026-12-07, ar-8066;
+# 2026-12-08, ar-8363). A worker's session closes its item in the worker's own store
 # clone, which pulled only on its own writes and its 15-minute timer: a close made before the running
 # move arrived moved the stale queued copy to done while origin moved it to running, a rename/rename
 # that stopped the worker's sync (razer-laptop, 2026-11-18, ar-3439). The pull runs as a transient
@@ -808,7 +811,7 @@ declare -gA HOST_PROBE=() HOST_TAKEN=() HOST_ROOM=() HOST_HARN=() HOST_HARN_WHY=
 # done queue item on the row whose PR merged closes it on merge proof (land_row), and otherwise
 # the ask is posed again (repose_ask) and the row gated on the new one; a cancelled decision sheet's
 # rows join the board's next sheet instead (sheet_rejoin). An ask routed to the human's sheet as an action
-# (`routed_hold:`) is never posed again: its row follows the hold (settle_routed_gate, ar-8410).
+# (`routed_row:`, or `routed_hold:` before the row replaced the hold) is never posed again: its row keeps its #ask gate until the sheet row closes, and a row an earlier pass put on #hold/human-<id> goes back to #ask/<id> (settle_routed_gate, regate_human_holds, ar-8410, ar-8574).
 SETTLE_SKIP_RE='\b(skip|skipped|drop|cancel|cancelled|abandon|scrap|not needed|no longer needed)\b'
 
 # repose_ask <profile> <project> <row id> <gate> <ask id> <ask file> <closed reason> -- the cancelled
@@ -817,8 +820,8 @@ SETTLE_SKIP_RE='\b(skip|skipped|drop|cancel|cancelled|abandon|scrap|not needed|n
 # names the new one, so every row gated on it, this pass or a later one (a retag that failed), moves
 # to that same ask and the human gets one question. An ask this posed, cancelled again, is left dead,
 # and starved lists it (stuck_rows). A post that fails leaves the gate for the next pass. A re-post that post
-# routes as an action (a human-sheet row plus a hold, no ask) gates the row #hold/human-<id> instead, and
-# REPOSED names that gate, so it is routed once. An ask filed under _unscoped is posed in the row's project.
+# routes as an action (a human-sheet row, no ask) gates the row #ask/<id> of the ask that stands for the act
+# instead, and REPOSED names it, so it is routed once. An ask filed under _unscoped is posed in the row's project.
 REPOSED_MARK='Re-posed by fleet-dispatch:'
 REPOSED="$DIR/reposed"
 

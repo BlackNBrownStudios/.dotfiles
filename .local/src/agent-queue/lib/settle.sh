@@ -13,13 +13,13 @@ close_on() {
 }
 
 cmd_cancel() {
-  local slug="${1:?usage: agent-queue cancel <slug> [--why <text>] [--as done|duplicate] [--ask <id> | --quote <words>]}" f why="" ask="" quote="" as="" by
+  local slug="${1:?usage: agent-queue cancel <slug> [--why <text>] [--as done|duplicate|moot] [--ask <id> | --quote <words>]}" f why="" ask="" quote="" as="" by
   shift
   while [ $# -gt 0 ]; do
     case "$1" in
       --why | --ask | --as) cancel_opt "$1" "${2-}"; shift 2 ;;
       --quote) quote="$(oneline "${2:?--quote needs words the human typed}")"; shift 2 ;;
-      *) die "usage: agent-queue cancel <slug> [--why <text>] [--as done|duplicate] [--ask <id> | --quote <words>]" ;;
+      *) die "usage: agent-queue cancel <slug> [--why <text>] [--as done|duplicate|moot] [--ask <id> | --quote <words>]" ;;
     esac
   done
   [ -z "$ask" ] || [ -z "$quote" ] || die "cancel takes --ask or --quote, not both"
@@ -31,9 +31,94 @@ cmd_cancel() {
   f="$(find_item "$slug")"; [ -n "$f" ] || { [ -z "$as" ] || echo "agent-queue: $slug has no item file, so --as $as is recorded nowhere and reap drops no row: notes ptask <project> drop <row id> --why \"$why\"" >&2
     cancel_record_only "$slug" "$why" "$by"; return; }
   cancel_guard "$f" "$ask" "$quote"
+  cancel_row_check "$f" "$as" "$ask$quote"
   why="$(cancel_why "$why" "$ask" "$quote")"
   cancel_close "$f" "$why" "$by" "$(dead_cause "$f")" "" "$as"
   unlock
+}
+
+# drop <slug> (--dup-of <twin> | --done-by <PR>) --why <text> -- close an item whose evidence says it needs no run:
+# <twin> is another live item (queued, running, waiting or in review) of the same project, or <PR> (owner/repo#N or a
+# GitHub pull URL) is merged. The check is the proof, so work the human asked for closes with no ask and no --quote,
+# which cancel_guard asks of any other cancel: 14 of 43 approvals in 7 days asked only whether to drop such an item
+# (ar-8459). --why is required and names what is the same or what the PR did: the evidence proves the twin is live or
+# the PR merged, never that it is this work, so the claim is the caller's and stays on the item as cancel_why:.
+# It closes as cancelled with cancel_as: duplicate or done, so fleet-dispatch reap drops the board row with it
+# (cancel_drop). agent-ask post refuses an approval for an item drop-evidence finds evidence for.
+cmd_drop() {
+  local usage="usage: agent-queue drop <slug> (--dup-of <live item slug> | --done-by <owner/repo#N>) --why <what is the same, or what the PR did>"
+  local slug="${1:?$usage}" f tf why="" twin="" pr="" as note st
+  shift
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --dup-of) twin="${2:?--dup-of needs the live item it duplicates}"; shift 2 ;;
+      --done-by) pr="$(drop_pr "${2:?--done-by needs the merged PR}")" || exit 1; shift 2 ;;
+      --why) why="${2:?--why needs a reason}"; shift 2 ;;
+      *) die "$usage" ;;
+    esac
+  done
+  [ -n "$twin$pr" ] || die "$usage"
+  [ -z "$twin" ] || [ -z "$pr" ] || die "drop takes --dup-of or --done-by, not both"
+  [ -n "$why" ] || die "drop needs --why: the evidence shows the twin is live or the PR merged, so say what is the same work or what the PR did"
+  case "$why" in *$'\n'*) die "--why is one line" ;; esac
+  if [ -n "$twin" ]; then
+    [ "$twin" != "$slug" ] || die "$slug cannot duplicate itself"
+    as=duplicate note="duplicate of $twin: $why"
+  else
+    st="$(pr_state "$pr" || true)"
+    [ "$st" = MERGED ] || die "$slug: --done-by $pr: that PR is ${st:-not readable} here, not MERGED: drop it once the PR merged"
+    as=done note="done by $pr: $why"
+  fi
+  lock
+  f="$(find_item "$slug" || true)"; [ -n "$f" ] || die "nothing active with slug $slug"
+  if [ -n "$twin" ]; then
+    # Under the lock, so a twin that closed since the argument was read is not the proof.
+    tf="$(find_item "$twin" || true)"
+    [ -n "$tf" ] || die "$slug: --dup-of $twin: $twin is not a live item (queued, running, waiting or in review), so it proves nothing: another item's PR that merged is --done-by"
+    [ "$(fm_get "$tf" project)" = "$(fm_get "$f" project)" ] \
+      || die "$slug: --dup-of $twin: $twin is a $(fm_get "$tf" project) item and $slug a $(fm_get "$f" project) one, so it is no duplicate"
+  fi
+  cancel_close "$f" "$note" "$(cancel_who)" "$(dead_cause "$f")" "" "$as"
+  unlock
+}
+
+# drop_pr <ref> -> owner/repo#N for a PR named as owner/repo#N or a GitHub pull URL. A bare number names no repo, so it is refused.
+drop_pr() {
+  local ref="$1"
+  case "$ref" in
+    *://*/pull/*) ref="$(sed -E 's#.*://[^/]+/([^/]+/[^/]+)/pull/([0-9]+).*#\1\#\2#' <<<"$ref")" ;;
+  esac
+  [[ "$ref" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$ ]] || die "--done-by takes owner/repo#N or a GitHub pull URL, not $1"
+  printf '%s' "$ref"
+}
+
+# drop-evidence <slug> [--text <words>] -- what the words give for the active item, one line each: `dup-of <slug>` (a word
+# that is another live item's slug of the same project) and `done-by <owner/repo#N>` (a merged PR they name, as owner/repo#N or
+# a GitHub pull URL). The words are the ask's, so this is a lead for drop, never the proof it is the same work. Exit 1 when there
+# is none or the item is not active. agent-ask post reads it to refuse an approval that drop already settles.
+cmd_drop_evidence() {
+  local slug="${1:?usage: agent-queue drop-evidence <slug> [--text <words>]}" f g text="" t found=1 proj have=""
+  shift
+  [ "${1:-}" != --text ] || text="${2-}"
+  # The shared lock covers the item reads only: the PR states below ask gh, which the lock is never held across (lock_read).
+  lock_read
+  f="$(find_item "$slug" || true)"
+  if [ -n "$f" ]; then
+    have=1 proj="$(fm_get "$f" project)"
+    while IFS= read -r t; do
+      t="${t%.}"
+      [ "$t" != "$slug" ] || continue
+      g="$(find_item "$t" || true)"
+      [ -n "$g" ] && [ "$(fm_get "$g" project)" = "$proj" ] && { echo "dup-of $t"; found=0; }
+    done < <(grep -oE '[A-Za-z0-9][A-Za-z0-9_.+-]*[-0-9][A-Za-z0-9_.+-]*' <<<"$text" | sort -u | awk 'NR <= 40')
+  fi
+  unlock_read
+  [ -n "$have" ] || return 1
+  while IFS= read -r t; do
+    [ "$(pr_state "$t" || true)" = MERGED ] && { echo "done-by $t"; found=0; }
+  done < <({ grep -oE '[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+' <<<"$text"
+             grep -oE '://[^/ ]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[0-9]+' <<<"$text" | sed -E 's#://[^/]+/([^/]+/[^/]+)/pull/([0-9]+)#\1\#\2#'; } | sort -u | awk 'NR <= 10')
+  return "$found"
 }
 
 # cancel_close <file> <why> <by> <cause> <end> [<as>] -- close an active item as cancelled: its window or session
@@ -680,6 +765,18 @@ cancel_check() {
   [ -n "$1" ] || [ -z "$(cancel_who)" ] || die "a cancel from a session or script needs --why \"<reason>\": who cancelled it and why stay on the item"
 }
 
+# cancel_row_check <file> <as> <human words> -> die when a session or script cancels an item with a board row and
+# says nothing that ends the row: no --as, and no --ask or --quote (the human's words, which fleet-dispatch reap
+# also drops the row on, cancel_drop). Reap reads such a cancel as a failed run, un-starts the row and the next
+# fill starts it again while the work is moot or owned elsewhere (ar-8161: validate items cancelled for a moved
+# head, owned-by and moot cancels, re-promoted 11-28 to 12-05). The human at a terminal or the Queue tab is not held.
+cancel_row_check() {
+  local row
+  [ -z "$2$3" ] && [ -n "$(cancel_who)" ] || return 0
+  row="$(item_row "$1")"; [ -n "$row" ] || return 0
+  die "$(fm_get "$1" slug) works board row $row, and a plain cancel hands that row back to run again: --as done|duplicate|moot --why \"<what did it, what it duplicates, or why it is no longer needed>\" drops the row; to hand it back behind what holds it, agent-queue return $(fm_get "$1" slug) --why \"<why>\" --gate <tag> (owned by another item: --gate after/<that item's row id>)"
+}
+
 # ask_offers_cancel <id> -> whether the ask offers a cancel or drop option (AQ_CANCEL_ANSWERS), the only
 # answer that takes the human's work off the queue (cancel_guard, human-work).
 ask_offers_cancel() {
@@ -739,7 +836,7 @@ cancel_guard() {
   # --quote, checked by quote_check before the lock: the human's own words are the decision. One quote
   # cancels one item (quote_claim), so a loop cannot spend one "cancel" on every item the human asked for.
   if [ -n "${3:-}" ]; then quote_claim "$slug" "$3"; return 0; fi
-  die "$slug is work the human asked for: a session or script cancels it only with --ask <id>, an ask naming it that the human or the judge answered cancel or drop (agent-ask post --options 'drop|keep'), cancel --quote '<the human's words>' that say cancel in this session, or the human cancels it from a terminal or the Queue tab"
+  die "$slug is work the human asked for: a session or script cancels it only with --ask <id>, an ask naming it that the human or the judge answered cancel or drop (agent-ask post --options 'drop|keep'), drop --dup-of <live twin> or --done-by <merged PR> --why <what is the same> when it is a duplicate or already done (no ask), cancel --quote '<the human's words>' that say cancel in this session, or the human cancels it from a terminal or the Queue tab"
 }
 
 # quote_check <slug> <quote> -> die unless the quote is the human's words asking for a cancel: two words or
@@ -786,14 +883,14 @@ cancel_stamp() {
 }
 
 # cancel_opt <flag> <value> -- one of cancel's options into the caller's why, ask or as (cmd_cancel, cmd_move).
-# --as says the work needs no run: done (other work did it) or duplicate (another item or row is the same
-# work). fleet-dispatch reap drops the row of such a cancel with its cancel_why instead of handing it back
+# --as says the work needs no run: done (other work did it), duplicate (another item or row is the same
+# work) or moot (nothing needs doing any more: obsolete, superseded, overtaken by a change). fleet-dispatch reap drops the row of such a cancel with its cancel_why instead of handing it back
 # (cancel_drop), so a session's duplicate never sits open on the board (ar-7884).
 cancel_opt() {
   case "$1" in
     --why) why="${2:?--why needs a reason}" ;;
     --ask) ask="${2:?--ask needs an ask id}" ;;
-    --as) as="${2:?--as needs done or duplicate}"
-      case "$as" in done | duplicate) ;; *) die "--as is done or duplicate, not $as" ;; esac ;;
+    --as) as="${2:?--as needs done, duplicate or moot}"
+      case "$as" in done | duplicate | moot) ;; *) die "--as is done, duplicate or moot, not $as" ;; esac ;;
   esac
 }

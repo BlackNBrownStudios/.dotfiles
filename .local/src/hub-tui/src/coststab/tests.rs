@@ -197,7 +197,7 @@ fn the_spend_table_opens_on_the_live_day_by_who_and_g_v_and_the_day_keys_drive_i
         measured: usd,
         origin: Some(origin.into()),
         project: Some(project.into()),
-        title: Some(format!("title {sid}")),
+        title: Some(hub_core::display::Shown::name(&format!("title {sid}"))),
         ..Sess::default()
     };
     let snap = Day {
@@ -566,7 +566,7 @@ fn spend_charts_the_days_and_ranks_the_picked_days_sessions_by_session_within_80
         usd,
         measured: usd,
         origin: Some("runner".into()),
-        title: Some(title.into()),
+        title: Some(hub_core::display::Shown::name(title)),
         ..Sess::default()
     };
     let days = vec![

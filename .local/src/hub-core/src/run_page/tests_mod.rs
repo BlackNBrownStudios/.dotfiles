@@ -50,7 +50,7 @@ fn the_scanner_reads_needs_names_and_the_upstream_workflows() {
             (
                 j.id.as_str(),
                 j.name.as_deref(),
-                j.needs.iter().map(String::as_str).collect(),
+                j.deps.iter().map(String::as_str).collect(),
             )
         })
         .collect();
@@ -452,7 +452,7 @@ fn a_needs_list_level_with_its_key_is_read() {
         "jobs:\n  a:\n    runs-on: x\n  b:\n    needs:\n    - a\n    - c\n  c:\n    runs-on: x\n",
     );
     let b = w.jobs.iter().find(|j| j.id == "b").unwrap();
-    assert_eq!(b.needs, vec!["a".to_string(), "c".to_string()]);
+    assert_eq!(b.deps, vec!["a".to_string(), "c".to_string()]);
     assert_eq!(w.jobs.len(), 3);
 }
 

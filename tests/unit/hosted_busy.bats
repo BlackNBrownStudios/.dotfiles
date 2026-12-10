@@ -12,16 +12,53 @@ setup() {
   API="$BATS_TEST_TMPDIR/api"
   mkdir -p "$API" "$BATS_TEST_TMPDIR/bin"
   # The stub: the last argument is the URL; its path past /repos/o/r/, with / and ? and & as _,
-  # names the fixture. A missing fixture is an HTTP error, as curl -f gives one.
+  # names the fixture. A missing fixture is an HTTP 404 (the body goes to -o, the status to -w, as
+  # the script asks for them). A file flaky/<fixture> lists the answers to give first, one per line:
+  # an HTTP status, or exitN for a curl that fails with exit N. Every call is logged to calls.
+  mkdir -p "$API/flaky"
   cat >"$BATS_TEST_TMPDIR/bin/curl" <<EOF
 #!/usr/bin/env bash
 url=\${!#}
-f=$API/\$(sed 's|^http://api.test/repos/o/r/||; s|[/?&=]|_|g' <<<"\$url")
-[ -r "\$f" ] || { echo "curl: (22) 404 \$url" >&2; exit 22; }
-cat "\$f"
+out=/dev/stdout
+while [ \$# -gt 1 ]; do
+  [ "\$1" != -o ] || out=\$2
+  shift
+done
+name=\$(sed 's|^http://api.test/repos/o/r/||; s|[/?&=]|_|g' <<<"\$url")
+echo "\$name" >>"$BATS_TEST_TMPDIR/calls"
+flaky=$API/flaky/\$name
+if [ -s "\$flaky" ]; then
+  answer=\$(head -n 1 "\$flaky")
+  sed -i 1d "\$flaky"
+  if [[ \$answer == exit* ]]; then
+    echo "curl: (\${answer#exit}) failed" >&2
+    exit "\${answer#exit}"
+  fi
+  echo '{"message":"Server Error"}' >"\$out"
+  printf %s "\$answer"
+  exit 0
+fi
+f=$API/\$name
+if [ -r "\$f" ]; then
+  cat "\$f" >"\$out"
+  printf 200
+else
+  echo '{"message":"Not Found"}' >"\$out"
+  printf 404
+fi
 EOF
   chmod +x "$BATS_TEST_TMPDIR/bin/curl"
+  # sleep only logs its argument: the backoff is asserted, not waited for.
+  printf '#!/usr/bin/env bash\necho "$1" >>"%s/sleeps"\n' "$BATS_TEST_TMPDIR" >"$BATS_TEST_TMPDIR/bin/sleep"
+  chmod +x "$BATS_TEST_TMPDIR/bin/sleep"
   PATH="$BATS_TEST_TMPDIR/bin:$PATH"
+}
+
+# flaky <fixture name> <answer>...: that call answers each of these first (a status, or exitN)
+flaky() {
+  local name=$1
+  shift
+  printf '%s\n' "$@" >>"$API/flaky/$name"
 }
 
 # fixture_runs <id>...: the in_progress tests.yml runs; it resets the queued list to empty, so call
@@ -80,6 +117,65 @@ fixture_jobs() {
   rm "$API/actions_workflows_tests.yml_runs_status_in_progress_per_page_100"
   run --separate-stderr "$SUBJECT"
   assert_failure
+}
+
+@test "a transient 5xx on a call is retried with doubling backoff, and the count is still right" {
+  fixture_runs 1 2
+  fixture_jobs 1 in_progress:ubuntu-24.04
+  fixture_jobs 2 queued:ubuntu-24.04 queued:ubuntu-24.04
+  # The 35 s outage of 2026-12-09: the run list answers 502 four times (2+4+8+16 = 30 s of waits),
+  # run 2's jobs a 503, a 429 and a curl timeout (exit 28), the queued list a dropped connection.
+  flaky actions_workflows_tests.yml_runs_status_in_progress_per_page_100 502 502 502 502
+  flaky actions_runs_2_jobs_filter_latest_per_page_100 503 429 exit28
+  flaky actions_workflows_tests.yml_runs_status_queued_per_page_100 exit56
+  run --separate-stderr "$SUBJECT"
+  assert_success
+  assert_output 3
+  [[ $stderr == *"retrying in 2s"* ]]
+  # The waits of the three calls, 4 + 3 + 1 of them, each walk the doubling schedule from 2 s.
+  [ "$(sort -n "$BATS_TEST_TMPDIR/sleeps" | uniq -c | awk '{printf "%s:%s ", $2, $1}')" = "2:3 4:2 8:2 16:1 " ] || fail "waits: $(paste -sd, "$BATS_TEST_TMPDIR/sleeps")"
+  [ "$(grep -c '^actions_workflows_tests.yml_runs_status_in_progress' "$BATS_TEST_TMPDIR/calls")" = 5 ]
+}
+
+@test "a 5xx that outlasts the schedule fails the count after the five waits, 2 4 8 16 32" {
+  fixture_runs 1
+  fixture_jobs 1 in_progress:ubuntu-24.04
+  flaky actions_workflows_tests.yml_runs_status_in_progress_per_page_100 502 502 502 502 502 502 502
+  run --separate-stderr "$SUBJECT"
+  assert_failure
+  assert_output ''
+  [ "$(paste -sd, "$BATS_TEST_TMPDIR/sleeps")" = 2,4,8,16,32 ]
+  [[ $stderr == *"giving up"* ]]
+}
+
+@test "a status that is not transient fails at once, with no wait" {
+  fixture_runs 1
+  fixture_jobs 1 in_progress:ubuntu-24.04
+  flaky actions_workflows_tests.yml_runs_status_in_progress_per_page_100 403
+  run --separate-stderr "$SUBJECT"
+  assert_failure
+  [ ! -e "$BATS_TEST_TMPDIR/sleeps" ]
+  [ "$(wc -l <"$BATS_TEST_TMPDIR/calls")" = 1 ]
+  # The API's own message is in the log, so a 403 for a lost permission reads as one.
+  [[ $stderr == *"returned 403: Server Error"* ]]
+}
+
+@test "a curl failure that is not a network one (a bad certificate) fails at once, with no wait" {
+  fixture_runs 1
+  flaky actions_workflows_tests.yml_runs_status_in_progress_per_page_100 exit60
+  run --separate-stderr "$SUBJECT"
+  assert_failure
+  [ ! -e "$BATS_TEST_TMPDIR/sleeps" ]
+  [[ $stderr == *"curl exit 60, not retried"* ]]
+}
+
+@test "no retry starts past the deadline" {
+  fixture_runs 1
+  fixture_jobs 1 in_progress:ubuntu-24.04
+  flaky actions_workflows_tests.yml_runs_status_in_progress_per_page_100 502
+  HOSTED_BUSY_DEADLINE_S=1 run --separate-stderr "$SUBJECT"
+  assert_failure
+  [ ! -e "$BATS_TEST_TMPDIR/sleeps" ]
 }
 
 # fixture_named <run id> <name:status:conclusion:id>...: that run's jobs by name, on the pool

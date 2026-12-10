@@ -127,6 +127,7 @@ so_canon_init() {
 # the token goes.
 so_canon_claims() {
   [ -n "${SO_CANON_ALIASES+set}" ] || so_canon_init "$1" || return 1
+  # bounded: the forge host aliases, a few words
   jq -c --arg store "$SO_CANON_STORE" --argjson al "$SO_CANON_ALIASES" '
     def canon: if $store != "" and type == "string" and test("^[^/]+/[^/]+/[^/]+$") and (split("/")[0] | ascii_downcase | IN($al[]))
                then ([$store] + split("/")[1:]) | join("/") else . end;
@@ -172,7 +173,9 @@ so_mapped_repos() {
 # A PR counts when a PR call's own result printed it (SO_PR_JQ), so a PR merely
 # viewed or pasted is not claimed, or when Claude Code wrote a pr-link record for it: that
 # record is how a PR made in a subagent, or whose output was persisted to a file, reaches
-# this transcript, since neither prints its URL in a tool result here. Claude Code also writes
+# this transcript, since neither prints its URL in a tool result here. A subagent's PR the parent
+# then viewed loses its pr-link to the looked-at filter below, so so_session_metrics also reads
+# the subagents' own transcripts (so_subagent_prs). Claude Code also writes
 # a pr-link for a PR URL it only saw printed (a test's fixture o/r#99, session 5642f5f8), so `run`
 # drops a claim in a repo gh cannot resolve.
 # Claude Code also rewrites the record every turn after a `gh pr view` or `gh pr comment` of a
@@ -202,7 +205,7 @@ so_mapped_repos() {
 # the human rejecting a plan is `denied` under hard_errors, not a gate denial.
 so_transcript_metrics() {
   local m
-  m=$(jq -nR --argjson sigs "${2:-[]}" "$CLAUDE_END_JQ$SO_PR_JQ"'
+  m=$(jq -nR --slurpfile sigs <(printf '%s\n' "${2:-[]}") "$CLAUDE_END_JQ$SO_PR_JQ"'
     def text_of: if type == "string" then .
                  elif type == "array" then ([.[]? | .text? // empty] | join("\n"))
                  else "" end;
@@ -259,7 +262,7 @@ so_transcript_metrics() {
               | (if ($c | pr_cmd) then .pr_ids[$u.id] = true else . end)
               | reduce ($c | looked_at)[] as $l (.; .looked["\($l.repo)#\($l.number)"] = true)
               | (if ($c | test("(>>|tee\\s+-a)\\s*\\S*\\.agent/lessons/")) then .lesson_ids[$u.id] = true else . end)
-              | reduce ($sigs[] | select((($r.timestamp // "") | .[0:10]) > .since)
+              | reduce ($sigs[0][] | select((($r.timestamp // "") | .[0:10]) > .since)
                         | select(.sig as $re | try ($c | test($re)) catch false)) as $s (.;
                   .lesson_hits[$s.sig] += 1)
               | (if ($c | test("\\bnotes\\s+ptask\\b.*\\sdone\\b")) then
@@ -353,10 +356,10 @@ so_wrapper_adjust() {
       classes=$(jq -nR "$SO_PR_JQ"'reduce inputs as $l ({}; .[input_filename] += $l + "\n") | map_values(time_use_class)' "${files[@]}") || classes='{}'
     fi
   fi
-  jq --argjson cls "$classes" '
+  jq --slurpfile cls <(printf '%s\n' "$classes") '
     def rank: {gate: 3, test: 2, build: 1}[.] // 0;
     reduce ((.wrap // {}) | to_entries[]) as $e (.;
-      (($e.key | fromjson) | map($cls[.] // "jobs") | max_by(rank) // "jobs") as $k
+      (($e.key | fromjson) | map($cls[0][.] // "jobs") | max_by(rank) // "jobs") as $k
       | if $k == "test" then .activity.test_runs += $e.value
         elif $k == "gate" then .activity.ci_polls += $e.value
         else . end)
@@ -437,6 +440,7 @@ so_codex_rows() {
   local prog
   prog="$(cat "$SO_LIB/codex-session.jq")" && [ -n "$prog" ] || { echo "so_codex_rows: $SO_LIB/codex-session.jq missing or empty" >&2; return 1; }
   find "$dir" -name 'rollout-*.jsonl' -type f | while IFS= read -r f; do
+    # bounded: one price table, a model per key
     jq -cs --argjson prices "$pj" --arg file "$f" "$SO_PR_JQ$prog" "$f" || echo "so_codex_rows: unreadable $f" >&2
   done > "$work/cx.rows.jsonl"
   jq -r '.cwd // empty' "$work/cx.rows.jsonl" | so_dir_projects > "$work/cx.projects.json" || return 1
@@ -478,6 +482,7 @@ so_agy_rows() {
   [ -d "$dir" ] || return 0
   for f in "$dir"/agy_*.jsonl; do
     [ -f "$f" ] || continue
+    # bounded: an epoch second or a count
     jq -cnR --arg id "$(basename "$f" .jsonl)" --argjson mtime "$(stat -c %Y "$f")" "$SO_PR_JQ"'
       [inputs | fromjson? | objects] as $ev
       | ($ev | map(select(.event == "init")) | first) as $i
@@ -645,6 +650,7 @@ so_pr_view() {
     so_forgejo_auth "$repo" && pr=$(so_forgejo_pr "$repo" "$n" 2>/dev/null) || return 1
     [[ ",$3," == *,statusCheckRollup,* ]] || { jq -r "$4" <<<"$pr"; return; }
     ci=$(so_forgejo_checks "$repo" "$(jq -r .headRefOid <<<"$pr")" 2>/dev/null) || return 1
+    # bounded: one PR check summary
     jq -r --argjson ci "$ci" ".statusCheckRollup = \$ci | $4" <<<"$pr"
   elif [[ "$1" == */*#* ]]; then so_gh_pr_view "$(so_repo_here "$2" "${1%#*}" && echo 1)" "$n" "$3" "$4" -R "${1%#*}"
   else [ -n "$2" ] && (cd "$2" && so_gh_pr_view 1 "$n" "$3" "$4")
@@ -845,6 +851,7 @@ so_forgejo_get() {
 # before `#N` ("Reverts #240", `Revert "x (#5)"`), or says "This reverts commit <sha>" of
 # this PR's merge commit (schedules-sync revert_of). A revert pushed without a PR is not seen.
 so_pr_index() {
+  # bounded: a number, flag or timestamp
   jq -c --argjson days "$1" '
     [ .[] | select(.state == "MERGED" and .revert != null and .merged_at != null)
       | {number, at: (.merged_at | fromdateiso8601), title: .revert.title, refs: .revert.prs, shas: .revert.shas} ] as $rev
@@ -899,6 +906,7 @@ so_rework_fixes() {
         git -C "$dir" blame --root -s -l $ranges "$sha^" -- "$path" 2>/dev/null | awk '{ sub(/^\^/, "", $1); print $1 }'
       done | sort -u)
     [ -n "$intros" ] || continue
+    # bounded: a number, flag or timestamp
     jq -nc --arg fix "$sha" --argjson at "$at" --arg msg "$msg" --arg i "$intros" \
       '{fix: $fix, at: $at, msg: $msg, intros: ($i | split("\n") | map(select(length > 0 and . != $fix)))}'
   done
@@ -915,6 +923,7 @@ so_rework_index() {
   # An empty --stdin would log HEAD.
   [ -n "$shas" ] || { printf '{}\n'; return 0; }
   so_rework_commits "$dir" --no-walk=unsorted --stdin <<<"$shas" |
+    # bounded: a numeric setting
     jq -cn --slurpfile fixes <(printf '%s\n' "$fixes") --argjson vd "$SO_REWORK_VERIFY_DAYS" '
       ([inputs] | INDEX(.sha)) as $c
       | [ $fixes[0][] | . as $f | .intros[] | ($c[.] // empty)
@@ -966,6 +975,39 @@ so_session_links() {
   grep -rhoE --include='*.jsonl' '\{"type":"remote_session_change","url":"https://claude\.ai/code/session_[A-Za-z0-9]+' "${paths[@]}" 2>/dev/null |
     sed 's|.*/code/||' | sort -u
   [ "${PIPESTATUS[0]}" -le 1 ]
+}
+
+# so_session_metrics TRANSCRIPT [SIGS] - so_transcript_metrics of a session's transcript, with its prs joined by
+# the PRs its subagents made (so_subagent_prs over TRANSCRIPT's <sid>/subagents/): the nightly outcomes run.
+# so_session_prs TRANSCRIPT - the same .prs alone, the parent read by so_transcript_prs: the fleet-sessions board,
+# which reads every row on every tick (ar-8333). Both fail when either read fails.
+so_session_metrics() { so_with_subagent_prs "$1" so_transcript_metrics "$1" "${2:-}"; }
+so_session_prs() { so_with_subagent_prs "$1" so_transcript_prs "$1"; }
+# so_with_subagent_prs TRANSCRIPT CMD... - the object CMD prints, its prs joined by so_subagent_prs over TRANSCRIPT's subagents.
+so_with_subagent_prs() {
+  local tr="$1" m sub
+  shift
+  sub=$(so_subagent_prs "${tr%.jsonl}/subagents") || return 1
+  m=$("$@") || return 1
+  jq -c --slurpfile sub <(printf '%s\n' "$sub") '.prs = ((.prs + $sub[0]) | unique)' <<<"$m"
+}
+
+# so_subagent_prs DIR - the PRs the subagent transcripts under DIR made, as one JSON array of {repo, number},
+# by so_transcript_metrics' rule. A coordinator's subagent opens and merges the PR and the coordinator then
+# views it, which drops the parent's pr-link (2c053b1c, 2026-12-08). SO_PR_HINT is only a necessary
+# condition of a claim (a pr_cmd's words, or a pr-link record), so a read-only subagent's file skips the
+# full pass, which the board pays on every live session each pass (ce7a85bc's 50 files: 3.0 s -> 2.2 s).
+# A missing DIR is []; a file that cannot be read fails it, named on stderr.
+SO_PR_HINT='gh(\s|\\[nt])+pr(\s|\\[nt])+(create|merge)|/pulls|"type":"pr-link"'
+so_subagent_prs() {
+  local f hits out rc
+  [ -d "$1" ] || { echo '[]'; return 0; }
+  hits=$(grep -rlE --include='*.jsonl' "$SO_PR_HINT" "$1"); rc=$?
+  [ "$rc" -le 1 ] || { echo "so_subagent_prs: $1: unreadable" >&2; return 1; }
+  out=$(while IFS= read -r f; do
+          [ -z "$f" ] || so_transcript_metrics "$f" || { echo "so_subagent_prs: $f: unreadable" >&2; exit 1; }
+        done <<<"$hits") || return 1
+  jq -cs 'map(.prs // []) | add // [] | unique' <<<"$out"
 }
 
 # so_newest - stdin: outcome rows. stdout: the newest observation of each session, one JSON line

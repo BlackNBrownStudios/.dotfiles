@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# fleet-bench lib/sample.sh: One sampler pass and the live ETA readers: the sample, eta, report and accuracy subcommands, new estimates and scores, and the fleet_bench.prom and fleet_projects.prom window publish.
+# fleet-bench lib/sample.sh: One sampler pass and the live ETA readers: the sample, eta, report and accuracy subcommands and the window publish. The estimates, scores, window, live join and the fleet_bench, fleet_projects and fleet_after_merge prom lines are `fleet-bench store` ops (src/fleet/src/bench/sample.rs, prom.rs); this file keeps the steps, the state files and the pushes.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # sample_rows -> the live session rows as progress lines (NIGHTLY, CHECKOUT and SHARED rows have no session)
@@ -28,61 +28,16 @@ sample_rows() {
 # what gets scored; the calibration factor is the median raw ratio of that basis kind's past
 # scores, kept in its own fields, so it never feeds back into the ratios it is made from.
 new_estimates() {
-  local t="$1" est="$ESTIMATES" sc="$SCORES"
-  [ -s "$est" ] || est=/dev/null
-  [ -s "$sc" ] || sc=/dev/null
-  jq -cn --argjson t "$t" --argjson def "$BENCH_DEFAULT_PHASE_MIN" --argjson minb "$BENCH_BASIS_MIN_N" \
-     "${CAL_ARGS[@]}" --slurpfile p <(progress_cat) --slurpfile e "$est" --slurpfile s "$sc" "$JQ_LIB"'
-    ($p | group_by(.session_id) | map({key: .[0].session_id,
-          value: (group_by(.plan_file) | map(phase_minutes) | add // [])}) | from_entries) as $bys
-    | ($p | group_by(.project) | map({key: .[0].project,
-          value: (group_by([.session_id, .plan_file]) | map(phase_minutes) | add // [])}) | from_entries) as $byp
-    | ($e | map("\(.session_id)/\(.phases_done)/\(.phases_total)") | INDEX(.)) as $have
-    | ($s | accuracy($minn; $lo; $hi) | INDEX(.basis)) as $acc
-    | $p | map(select(.epoch == $t)) | .[]
-    | select(.finished | not) | select(.phases_total != null and .phases_done != null)
-    | select($have["\(.session_id)/\(.phases_done)/\(.phases_total)"] | not)
-    | ($bys[.session_id] // []) as $s | ($byp[.project] // []) as $j
-    | pace_pick($minb; $def; [["session-median", $s], ["project-median", $j]]) as $pp
-    | ($t + (((.phases_total - .phases_done) * $pp.m * 60) | floor)) as $eta
-    | ($acc[$pp.basis | kind].factor // null) as $f
-    | {made_epoch: $t, made_at: ($t | iso), session_id, target, project, phases_done,
-       phases_total, per_phase_min: ($pp.m | floor), eta_epoch: $eta, eta: ($eta | iso),
-       basis: $pp.basis}
-      + (if $f == null then {} else
-           ($t + (($eta - $t) * $f | floor)) as $cal
-           | {factor: $f, factor_n: $acc[$pp.basis | kind].n_ratio, cal_eta_epoch: $cal, cal_eta: ($cal | iso)} end)'
+  bench_store new-estimates --now "$1" --default-min "$BENCH_DEFAULT_PHASE_MIN" --basis-min "$BENCH_BASIS_MIN_N" \
+    "${CAL_FLAGS[@]}" \
+    --progress <(progress_cat) --estimates "$ESTIMATES" --scores "$SCORES"
 }
 
 # new_scores -> a score for every estimate whose session has since finished. The finish is
 # the first sample that read finished; when that was the session's first sample at all, the
 # real finish was earlier and done_bound says "upper".
 new_scores() {
-  local sc="$SCORES"
-  [ -s "$sc" ] || sc=/dev/null
-  [ -s "$ESTIMATES" ] || return 0
-  jq -cn --slurpfile p <(progress_cat) --slurpfile e "$ESTIMATES" --slurpfile s "$sc" '
-    ($p | group_by(.session_id) | map(sort_by(.epoch)
-          | {key: .[0].session_id,
-             value: {first: .[0].epoch,
-                     done: (map(select(.finished)) | .[0].epoch // null)}})
-        | from_entries) as $f
-    | ($s | map("\(.session_id)/\(.made_epoch)") | INDEX(.)) as $have
-    | $e[] | . as $x | ($f[.session_id] // null) as $d
-    | select($d != null and $d.done != null and $d.done > .made_epoch)
-    | select($have["\(.session_id)/\(.made_epoch)"] | not)
-    | {session_id, target, project, basis, made_epoch, eta_epoch, done_epoch: $d.done,
-       done_bound: (if $d.done == $d.first then "upper" else "sampled" end),
-       horizon_min: ((.eta_epoch - .made_epoch) / 60 | floor),
-       error_min: (($d.done - .eta_epoch) / 60 | floor),
-       ratio: (if .eta_epoch > .made_epoch
-               then (($d.done - .made_epoch) / (.eta_epoch - .made_epoch) * 100 | floor) / 100
-               else null end)}
-      + (if .cal_eta_epoch == null then {} else
-           {factor, cal_eta_epoch, cal_error_min: (($d.done - .cal_eta_epoch) / 60 | floor),
-            cal_ratio: (if .cal_eta_epoch > .made_epoch
-                        then (($d.done - .made_epoch) / (.cal_eta_epoch - .made_epoch) * 100 | floor) / 100
-                        else null end)} end)'
+  bench_store new-scores --progress <(progress_cat) --estimates "$ESTIMATES" --scores "$SCORES"
 }
 
 cmd_sample() {
@@ -174,56 +129,22 @@ epics_step() {
 # the session's active_min (fleet-sessions' work time) at the first sample in that phase that has one,
 # which fleet-sessions' overdue_of subtracts so a phase ages by work, not wall clock.
 latest_live() {
-  # shellcheck disable=SC2016  # literal jq
-  _live_join progress_cat '
-    # keyed by tojson, not IN($live[]): a scan of every live session per row was 2s of the 160k rows (ar-1140)
-    ($p | map(select(.epoch == $last) | {key: (.session_id | tojson), value: true}) | from_entries) as $live
-    | ($p | map(select($live[.session_id | tojson])) | group_by(.session_id)
-        | map({key: .[0].session_id, value: map({epoch, phases_done, active_min})}) | from_entries) as $hist
-    | $p[] | select(.epoch == $last)
-    | . as $r
-    | ([$hist[$r.session_id][] | select(.phases_done != $r.phases_done) | .epoch] | max) as $moved
-    | [$hist[$r.session_id][] | select($moved == null or .epoch > $moved)] as $phase
-    | . + {phase_since_epoch: ($phase | map(.epoch) | min),
-           phase_active_base: ($phase | map(select(.active_min != null)) | min_by(.epoch) | .active_min // null)}'
+  has_progress || return 0
+  bench_store live --phases --progress <(progress_cat) --estimates "$ESTIMATES"
 }
 
 # live_now -> latest_live without the phase history (phase_since_epoch, phase_active_base): the newest
 # sample alone (progress_newest), for a reader of where each session stands now (the forecast, requests)
 live_now() {
-  # shellcheck disable=SC2016  # literal jq
-  _live_join progress_newest '$p[] | select(.epoch == $last)'
-}
-
-# _live_join <rows reader> <jq>: the frame of latest_live and live_now. The jq sees the reader's rows as $p,
-# the newest sample's epoch as $last and each session's newest estimate as $eta, and yields that sample's rows,
-# which each gain eta (none once finished) and late_min when the ETA it shows is already behind that sample.
-_live_join() {
   has_progress || return 0
-  local est="$ESTIMATES"
-  [ -s "$est" ] || est=/dev/null
-  jq -cn --slurpfile p <("$1") --slurpfile e "$est" "$JQ_LIB"'
-    ($p | max_by(.epoch) | .epoch) as $last
-    | ($e | group_by(.session_id) | map(max_by(.made_epoch) | {key: .session_id, value: .}) | from_entries) as $eta
-    | '"$2"' | . + {eta: (if .finished then null else $eta[.session_id] end)}
-    | . + {late_min: ((.eta | shown_eta) as $s | if $s != null and $s < $last then (($last - $s) / 60 | floor) else null end)}'
+  bench_store live --progress <(progress_newest) --estimates "$ESTIMATES"
 }
 
 cmd_eta() {
-  if [ "${1:-}" = --json ]; then
-    latest_live | jq -c "$JQ_LIB"'{target, session_id, phases_done, phases_total, finished,
-      eta: (.eta.cal_eta // .eta.eta // null), eta_epoch: (.eta | shown_eta),
-      raw_eta_epoch: (.eta.eta_epoch // null), factor: (.eta.factor // null), late_min,
-      phase_since_epoch, phase_active_base,
-      phase_min: (if .eta == null then null
-                  elif .eta.phases_total > .eta.phases_done then (.eta | phase_s | round) / 60 | floor
-                  else .eta.per_phase_min end),
-      basis: (.eta | basis_label)}'
-    return
-  fi
-  latest_live | jq -r "$JQ_LIB"'[.target, "\(.phases_done // "-")/\(.phases_total // "-")",
-      (if .finished then "finished" else eta_cell end), (.eta | basis_label // "-")] | @tsv' |
-    awk -F'\t' '{ printf "%-42s %-6s %-10s %s\n", $1, $2, $3, $4 }'
+  case "${1:-}" in
+    --json) latest_live | bench_store eta --json ;;
+    *) latest_live | bench_store eta ;;
+  esac
 }
 
 cmd_report() {
@@ -232,20 +153,17 @@ cmd_report() {
   last=$(jq -rs "$JQ_LIB"'max_by(.epoch) | .epoch | hm' <(progress_cat))
   echo "Live sessions (sampled $last; ETA from measured phase times, x the basis's measured ratio once it has $BENCH_CAL_MIN_N scores)"
   printf '%-42s %-6s %-8s %-10s %s\n' SESSION PHASE BUCKET ETA BASIS
-  latest_live | jq -r "$JQ_LIB"'[.target, "\(.phases_done // "-")/\(.phases_total // "-")", .bucket,
-      (if .finished then "finished" else eta_cell end), (.eta | basis_label // "-")] | @tsv' |
-    awk -F'\t' '{ printf "%-42s %-6s %-8s %-10s %s\n", $1, $2, $3, $4, $5 }'
+  latest_live | bench_store eta --report
   echo
   echo "ETA accuracy (error = actual finish - predicted; ratio = actual/predicted duration)"
   if [ ! -s "$SCORES" ]; then
     echo "  nothing scored yet: an ETA is scored when its session finishes"
   else
-    jq -rs "${CAL_ARGS[@]}" "$JQ_LIB"'
+    bench_store accuracy --scores "$SCORES" --text "${CAL_FLAGS[@]}"
+    jq -rs "$JQ_LIB"'
       def line($label; err; rat): if length == 0 then empty else
         "  \($label): \(length) scored, median error \(map(err) | median) min, median |error| \(map(err | fabs) | median) min, median ratio \(map(rat // empty) | median // "-")" end;
       def line($label): line($label; .error_min; .ratio);
-      (accuracy($minn; $lo; $hi) | .[]
-        | "  \(.basis): \(.n) scored, median error \(.median_error_min) min, median |error| \(.median_abs_error_min) min, median ratio \(.median_ratio // "-")"),
       (map(select(.cal_eta_epoch != null)) | group_by(.basis | kind) | .[]
         | line("\(.[0].basis | kind) calibrated"; .cal_error_min; .cal_ratio)),
       (map(select(.horizon_min < 120)) | line("horizon under 2h")),
@@ -275,7 +193,7 @@ cmd_report() {
 cmd_accuracy() {
   [ "${1:-}" = --json ] || { echo "usage: fleet-bench accuracy --json" >&2; return 2; }
   [ -s "$SCORES" ] || return 0
-  jq -cs "${CAL_ARGS[@]}" "$JQ_LIB"'accuracy($minn; $lo; $hi) | .[]' "$SCORES"
+  bench_store accuracy --scores "$SCORES" "${CAL_FLAGS[@]}"
 }
 
 # window_stats <now> [since] -> one JSON object per session seen since <since> (default: the
@@ -284,60 +202,17 @@ cmd_accuracy() {
 # blind: true, BLIND, never stalled_min),
 # nudges and escalations (a flag turning on), peak context, first and last sample.
 window_stats() {
-  local t="$1"
-  jq -cn --argjson since "${2:-$(( t - BENCH_WINDOW_H * 3600 ))}" --argjson cap $(( BENCH_GAP_CAP_MIN * 60 )) \
-     --slurpfile p <(progress_cat) '
-    $p | map(select(.epoch >= $since)) | group_by(.session_id) | .[] | sort_by(.epoch) | . as $r
-    | [range(0; length - 1) | {b: (if $r[.].bucket != "STALLED" then $r[.].bucket elif $r[.].held == true then "HELD"
-           elif $r[.].blind == true then "BLIND" else "STALLED" end),
-         m: (([($r[. + 1].epoch - $r[.].epoch), $cap] | min) / 60)}] as $gaps
-    | ($gaps | group_by(.b) | map({key: .[0].b, value: (map(.m) | add | floor)}) | from_entries) as $minutes
-    | {session_id: .[0].session_id, target: (last.target), project: (last.project),
-     plan: (last.plan_file // "" | sub(".*/"; "") | sub("\\.md$"; "")),
-     phase: "\(last.phases_done // "-")/\(last.phases_total // "-")",
-     ticked: (group_by(.plan_file) | map((last.phases_done // 0) - (map(.phases_done // 0) | min)) | add),
-     working_min: ($minutes.WORKING // 0), waiting_min: ($minutes.NEEDS // 0), stalled_min: ($minutes.STALLED // 0),
-     minutes: $minutes,
-     nudges: ([range(1; length) | select($r[.].nudged == true and $r[. - 1].nudged != true)] | length),
-     escalations: ([range(1; length) | select($r[.].escalated == true and $r[. - 1].escalated != true)] | length),
-     peak_context: (map(.context_tokens // 0) | max), first_epoch: (.[0].epoch), last_epoch: (last.epoch)}'
+  local since=${2:-$(( $1 - BENCH_WINDOW_H * 3600 ))}
+  bench_store window-stats --since "$since" --cap $(( BENCH_GAP_CAP_MIN * 60 )) --progress <(progress_cat "$since")
 }
 
 # bench_prom <now> -> the fleet_bench.prom lines: the scorecard's window per project, waiting and
 # stalled hours summed over the project's sessions. The KPIs ride along so a reader never runs `kpi`.
 bench_prom() {
-  local t="$1" pl="$2" kpis
+  local t="$1" kpis
   kpis=$(kpi_now "$t") || kpis='{}'
-  jq -rn --arg win "$BENCH_WINDOW_H" --argjson pl "$pl" --slurpfile w <(window_stats "$t") --argjson k "$kpis" \
-     --slurpfile or <(oldest_requested "$t") --slurpfile pd <(prio_defaults) --arg vitals "$BENCH_VITALS" "$JQ_LIB$PROM_JQ$VITALS_JQ"'
-    def h: . / 60 * 100 | round / 100;
-    gauge("agent_bench_waiting_hours"; "Hours sessions sat in NEEDS over the last \($win)h.";
-        $w | group_by(.project)[] | [{project: .[0].project}, (map(.waiting_min) | add | h)]),
-      gauge("agent_bench_stalled_hours"; "Hours sessions sat in STALLED over the last \($win)h.";
-        $w | group_by(.project)[] | [{project: .[0].project}, (map(.stalled_min) | add | h)]),
-      gauge("agent_bench_kpi"; "The KPIs `fleet-bench kpi` prints, by window.";
-        $k | to_entries[] | .key as $n | .value as $v | ("7d", "28d") as $d | [{kpi: $n, window: $d}, $v[$d]]),
-      gauge("agent_bench_kpi_limit"; "Each KPI'"'"'s threshold from kpi-thresholds.";
-        $k | to_entries[] | [{kpi: .key}, .value.threshold]),
-      gauge("agent_bench_kpi_past"; "1 when a KPI is past its threshold, as fleet-bench judged it.";
-        $k | to_entries[] | select(.value.status != "-") | [{kpi: .key}, (if .value.status == "past" then 1 else 0 end)]),
-      gauge("agent_bench_kpi_subject"; "The row behind a KPI that names one, as project:id; the value is always 1.";
-        ($or[] | [{kpi: "requested_unstarted_h", subject: "\(.project):\(.id)"}, 1]),
-        ($pd[] | ([.origins[] | select(.origin != "unrecorded")] | first) as $o | select($o != null) | [{kpi: "prio_default", subject: $o.origin}, 1])),
-      gauge("agent_bench_vital"; "The front-page KPIs from BENCH_VITALS, by the question each answers; the value is its row. Read each one from agent_bench_kpi.";
-        vitals($vitals) | to_entries[] | [{question: .value.question, kpi: .value.kpi}, .key]),
-      gauge("agent_chain_wip"; "Items at each step (a stage-registry state) of the work chain now, from the state files, and at each stage that counts one: dispatch what could start.";
-        ($pl.steps[] | [{step}, .wip]), ($pl.stages[]? | [{stage}, .wip])),
-      gauge("agent_chain_age_ratio"; "Each step'"'"'s age p90 over its bound in kpi-thresholds; past 1 is a bottleneck.";
-        $pl.steps[] | [{step}, .ratio]),
-      gauge("agent_chain_score"; "Each step'"'"'s or stage'"'"'s measure over its bound (fleet-bench pipeline): a step'"'"'s age p90 or the minutes dispatch has been held; 1 or more is over.";
-        ($pl.steps[] | [{step}, .score]), ($pl.stages[]? | [{stage}, .score])),
-      gauge("agent_chain_moves"; "Items each step took in and let out over the last hour, from the record.";
-        $pl.steps[] | {step} as $l | (["in", .in_1h], ["out", .out_1h]) | [$l + {dir: .[0]}, .[1]]),
-      gauge("agent_chain_drift"; "Queue items the record and the queue folders place at different steps.";
-        [{}, $pl.drift]),
-      gauge("agent_chain_inbox_drift"; "Lines the record holds in the inbox step against the lines the outbox and every ## Inbox hold, apart.";
-        [{}, $pl.inbox_drift])'
+  bench_store bench-prom --window-h "$BENCH_WINDOW_H" --vitals "$BENCH_VITALS" --pipeline <(printf '%s\n' "$2") \
+    --kpis <(printf '%s\n' "$kpis") --windows <(window_stats "$t") --requested <(oldest_requested "$t") --prio <(prio_defaults)
 }
 
 # projects_prom -> the fleet_projects.prom lines: each project's state and its open release window,
@@ -345,17 +220,8 @@ bench_prom() {
 # still open, the card's `open`, which the cut counts as carried. A closed window has no series of
 # its own: its say/do is the last sample of its version. An unstated card ("") has no state series.
 projects_prom() {
-  local cards
-  cards=$(timeout "$BENCH_HUB_TIMEOUT_S" $BENCH_HUB_PROJECTS_CMD 2>/dev/null | jq -ce '.cards | arrays') || return 1
-  jq -rn --argjson c "$cards" "$PROM_JQ"'
-    gauge("agent_project_state"; "Each project'"'"'s state from hub_core::projects::state (stages.md, Project state); the value is always 1.";
-      $c[] | select((.state // "") != "") | [{project: .name, state: .state}, 1]),
-    gauge("agent_project_window_rows"; "Rows of each project'"'"'s open release window by kind: committed at open, delivered, carried (committed and still open), dropped, interrupted.";
-      $c[] | select(.window != null) | .window as $w | {project: .name, version: $w.version} as $l
-      | (["committed", $w.committed], ["delivered", $w.delivered], ["carried", $w.open], ["dropped", $w.dropped], ["interrupted", $w.interrupted])
-      | [$l + {kind: .[0]}, .[1]]),
-    gauge("agent_project_window_days_left"; "Days until the open window'"'"'s due day; negative once it has passed, no series when it has no due day.";
-      $c[] | select(.window != null) | [{project: .name, version: .window.version}, .window.days_left])'
+  # shellcheck disable=SC2086  # the command is words
+  timeout "$BENCH_HUB_TIMEOUT_S" $BENCH_HUB_PROJECTS_CMD 2>/dev/null | bench_store projects-prom
 }
 
 # after_merge_prom <now> -> the fleet_after_merge.prom lines: the hosts each after-merge apply item
@@ -365,17 +231,10 @@ projects_prom() {
 # ConvergenceDrift skips a host's drift either owns (prometheus-rules-jobs.yaml): the gap between a
 # role merge and its apply (hc-1724). The label is inventory_host, as the workstation scrape sets host.
 after_merge_prom() {
-  local since=$(($1 - AFTER_MERGE_DAYS * 86400)) items
-  # the queue is thousands of items: filter them on stdin, never as an argument
-  items=$(bench_read $BENCH_ALL_ITEMS_CMD --since "$(date -ud "@$since" +%F)" 2>/dev/null \
-    | jq -cs 'map(select((.task // "") | test("(?m)^Roles: ")))') || return 1
-  jq -rn --argjson am "$items" --argjson since "$since" "$PROM_JQ"'
-    def hosts: ((.task // "") | [splits("\n") | select(startswith("Command: "))][0] // "" | capture("--limit (?<h>[^ ]+)").h // "all") | split(",")[];
-    gauge("agent_after_merge_open_since_seconds"; "Epoch an open after-merge apply item was queued, per host its --limit names (all: every host); the drift it will apply is not ConvergenceDrift.";
-        $am[] | select(.state != "done" and .queued != null) | {project, item: .slug} as $l | (.queued | fromdateiso8601) as $v | hosts | [$l + {inventory_host: .}, $v]),
-      gauge("agent_after_merge_applied_seconds"; "Epoch an after-merge apply item closed ok, per host its --limit names (all: every host); a dry run older than it read the host before the apply.";
-        $am[] | select(.state == "done" and .status == "ok" and .finished != null) | (.finished | fromdateiso8601) as $v | select($v >= $since)
-        | {project, item: .slug} as $l | hosts | [$l + {inventory_host: .}, $v])'
+  local since=$(($1 - AFTER_MERGE_DAYS * 86400))
+  # the queue is thousands of items: they go on stdin, never as an argument
+  # shellcheck disable=SC2086  # the command is words
+  bench_read $BENCH_ALL_ITEMS_CMD --since "$(date -ud "@$since" +%F)" 2>/dev/null | bench_store after-merge-prom --since "$since"
 }
 
 # pipeline_snapshot <json>: the file the pipeline line reads, renamed into place so no reader

@@ -159,7 +159,7 @@ mod tests {
             waiting: vec![Queued {
                 job: "Tests".into(),
                 pool: "unity".into(),
-                needs: vec!["unity".into()],
+                labels: vec!["unity".into()],
                 stuck: true,
                 ..Default::default()
             }],

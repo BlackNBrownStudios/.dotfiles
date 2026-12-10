@@ -440,7 +440,7 @@ after_merge_add() {
   [ -z "$4" ] || task+=$'\n'"Roles: $4"
   [ -z "$5" ] || task+=$'\n'"Command: $5"$'\n'"($ROLE_TARGETS_FILE at ${merged:0:12} printed it; run it with --check --diff first, and again at the base's tip if site.yml or the inventory moved since)"
   merge_step_add after-merge "$slug" needs:cluster "$step" "chore(deploy): $step (left by $pr_ref)" \
-    "$task"$'\n'"Run it at the base's tip when you start, so it carries every merge since, and prove what it changed."
+    "$task"$'\n'"Run it at the base's tip when you start, so it carries every merge since, and prove what it changed."$'\n'"If it carries a cause: tag (a red handed to it), close it ok only after \`agent-queue set $1 proves_at=<UTC the red's probe next reads the hosts>\`, or triage queues a retry first (ar-8336)."
 }
 
 # merge_step_add <label> <slug> <tags> <step> <title> <body>: one item a merge leaves behind (an After deploy:

@@ -142,7 +142,7 @@ ROW_OWNED_JQ="$PLAN_ITEMS_JQ"'def row_plan: (.details // []) | if type == "array
 # phase (a `plan:` line or a phase brief, agent-queue's PHASE_BRIEF_RE) or a `validate` item, the jq form of
 # agent-queue's stack_dependent (src/queue/hold.rs). It is the next step of work already started, and chain-lag times its handoff
 # (chain_handoff_p90_max). Read by agent-queue's ORDER (first in its tier) and fleet-dispatch's SHARE_JQ (the
-# `chain` share door, the chain floor), so the order and the gates agree on which items they are (ar-4436).
+# `chain` share door) and fleet-dispatch pass_order, so the order and the gates agree on which items they are (ar-4436).
 # shellcheck disable=SC2016,SC2034  # literal jq; read by the scripts that source this file
 CHAIN_JQ='def chain_high: (.after // "") != "" and ((.priority // "") | test("^(urgent|high)$"))
   and ((.plan // "") != "" or ((.tags // "") | if type == "array" then join(" ") else tostring end | " \(.) " | contains(" validate "))
@@ -204,6 +204,7 @@ plan_session_phases() {
   local tgt n
   IFS=$'\t' read -r tgt n < <(plan_pointer "$1") || true
   if [ -z "${tgt:-}" ]; then plan_phase_list "$1"; return; fi
+  # bounded: a number, flag or timestamp
   plan_phase_list "$tgt" | jq -c --argjson n "$n" 'if $n < 1 then [] else [first(.[] | select(.n == $n)) // empty] end'
 }
 
@@ -298,14 +299,16 @@ plan_epic_verdict() { plan_epic_verdicts "$1" | cut -f2-; }
 # inbox-triage filed on another (ar-8334: razer ruled a plan a dup of ar-8003 and the workstation read pending
 # for 25 minutes from its own log). An open epic wins over a closed one, then the last in sheet order. A closed epic
 # the sweep already rolled into versions/ is not in the feed, and a board that cannot be read prints nothing:
-# the caller then reads the log.
+# the caller then reads the log. One pass over the epics' words indexes the asked tags, the later epic
+# overwriting: a scan of every epic per tag was 0.8 s of each fleet-bench epics read over 35 tags (ar-8371).
 plan_epic_board() {
   # shellcheck disable=SC2016  # literal jq
   notes board --json 2>/dev/null | jq -r --args '
-    ((.done // []) + (.rows // [])) | map(select(.type == "epic" and (.id // "") != "")) as $e
-    | $ARGS.positional[] as $t
-    | ($e | map(select(([.text // ""] + [(.details // [])[] | strings | select(startswith("was: "))]) | any(.[]; any(splits("\\s+"); . == $t)))) | last) as $r
-    | select($r != null) | "\($t)\t\($r.id)"' "$@" 2>/dev/null
+    ($ARGS.positional | map({key: ., value: true}) | from_entries) as $want
+    | reduce (((.done // []) + (.rows // []))[] | select(.type == "epic" and (.id // "") != "")) as $r ({};
+        reduce ([$r.text // "", (($r.details // [])[] | strings | select(startswith("was: ")))][] | splits("\\s+")
+                | select($want[.])) as $t (.; .[$t] = $r.id))
+    | . as $hit | $ARGS.positional[] | select($hit[.] != null) | "\(.)\t\($hit[.])"' "$@" 2>/dev/null
 }
 
 # plan_epic_verdicts <plan file>... -> "file \t verdict" (plan_epic_verdict) for each plan with an `epic: new`
@@ -400,13 +403,15 @@ plan_epic_propose() {
 # list (PHASE_LIST_JQ); an `epic: new` plan takes its verdict from one record read (plan_epic_verdicts).
 # Five forks a plan, chunked side by side, was 4.7 s over 655 plans (ar-1737, ar-7871).
 epic_plans() {
-  local d f seen=" " dirs files=() noid=() tmp rc=0
+  # seen is a map, not a string matched by glob: the glob grew with every name, 1.1 s over 3551 plans (ar-8371)
+  local d f dirs files=() noid=() tmp rc=0
+  local -A seen=()
   IFS=: read -ra dirs <<<"$PLAN_DIRS"
   for d in "${dirs[@]}"; do
     [ -d "$d" ] || continue
     while IFS= read -r f; do
-      case "$seen" in *" ${f##*/} "*) continue ;; esac
-      seen+="${f##*/} "
+      [ -z "${seen["${f##*/}"]+x}" ] || continue
+      seen["${f##*/}"]=1
       files+=("$f")
     done < <(grep -rl --include='*.md' '^epic:' "$d" 2>/dev/null | sort)
   done
@@ -496,8 +501,8 @@ plan_loose_rows() {
   for id in $filed; do ids+=(--id "$id"); done
   board="$(notes board --json "${ids[@]}" 2>/dev/null)" && [ -n "$board" ] || return 1
   taken="$(plan_taken_rows "$1" | jq -Rsc 'split("\n") | map(select(. != ""))')"
-  jq -r --arg own "${3:-}" --arg phase_re "$_PLAN_PHASE_ROW_RE" --argjson taken "$taken" '.rows[]?
-    | select(.state == "open" and (.lane // "agent") == "agent" and .id != $own and (.id | IN($taken[]) | not))
+  jq -r --arg own "${3:-}" --arg phase_re "$_PLAN_PHASE_ROW_RE" --slurpfile taken <(printf '%s\n' "$taken") '.rows[]?
+    | select(.state == "open" and (.lane // "agent") == "agent" and .id != $own and (.id | IN($taken[0][]) | not))
     | select((.details // []) | if type == "array" then join("\n") else tostring end
         | test($phase_re) | not)
     | .id' <<<"$board"
@@ -604,6 +609,7 @@ _plans_loose() {
   if [ $# -gt 0 ]; then printf '%s\n' "$1" > "$tmp/files"
   else
     [ -s "$ledger" ] || return 0
+    # bounded: arithmetic, one number
     jq -sr --argjson since "$(( $(date +%s) - PLAN_LEDGER_DAYS * 86400 ))" 'map(select(.epoch >= $since))
       | group_by(.plan | split("/") | last) | map(max_by(.epoch)) | sort_by(-.epoch) | .[].plan' "$ledger" > "$tmp/files" || return 1
   fi
@@ -624,6 +630,7 @@ _plans_loose() {
     # a finished plan (plan_open's one test) owns no row of its epic: the epic's later rows are its own work, already
     # on the board (2026-12-08: one-change plans with Results held 58 of 113 loose rows)
     open=true; plan_open "$p" || open=false
+    # bounded: a flag
     jq -nc --arg p "$p" --arg b "$base" --arg e "$epic" --argjson o "$open" '{plan: $p, base: $b, epic: $e, open: $o}' >> "$tmp/plans"
   done < "$tmp/files"
   [ -s "$tmp/plans" ] || return 0
@@ -653,7 +660,7 @@ _plans_loose() {
   # a row any of these plans takes is owned, whichever plan found it loose
   : > "$tmp/taken"
   while IFS= read -r p; do
-    jq -nc --argjson t "$(plan_taken_rows "$p" | jq -Rsc 'split("\n") | map(select(. != ""))')" '$t' >> "$tmp/taken"
+    plan_taken_rows "$p" | jq -Rsc 'split("\n") | map(select(. != ""))' >> "$tmp/taken"
   done < <(jq -r .plan "$tmp/cand" | awk '!seen[$0]++')
   jq -c --slurpfile t "$tmp/taken" '($t | add // []) as $taken | select(.row | IN($taken[]) | not)' "$tmp/cand" |
     jq -c -s 'reduce .[] as $c ({seen: {}, out: []}; if .seen[$c.row] then . else .seen[$c.row] = 1 | .out += [$c] end) | .out[]'
@@ -845,7 +852,8 @@ plans_orphaned() {
       mine="$(jq -sc --arg b "${plan##*/}" 'map(select((.plan | split("/") | last) == $b) | {row, project, title})' <<<"$loose")"
       [ "$mine" != "[]" ] || continue
     fi
-    if [ -n "$mine" ]; then jq -c --argjson l "$mine" '. + {loose: $l}' <<<"$line"; else printf '%s\n' "$line"; fi
+    if [ -n "$mine" ]; then jq -c --slurpfile l <(printf '%s\n' "$mine") '. + {loose: $l[0]}' <<<"$line"; else printf '%s\n' "$line"; fi
+  # bounded: arithmetic, one number
   done < <(jq -sc --arg live "$live" --slurpfile items "$items" \
     --argjson since "$(( $(date +%s) - PLAN_LEDGER_DAYS * 86400 ))" "$PLAN_ITEMS_JQ"'
     ($live | split("\n")) as $live

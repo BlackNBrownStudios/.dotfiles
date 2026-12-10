@@ -226,7 +226,7 @@ fn card_number(clause: &str) -> Option<(usize, String)> {
 
 /// A value on one line: tabs and line breaks become spaces, runs of spaces one, and no space at
 /// either end (fmt.sh `oneline`).
-fn oneline(s: &str) -> String {
+pub(crate) fn oneline(s: &str) -> String {
     s.replace(['\n', '\t'], " ")
         .split(' ')
         .filter(|w| !w.is_empty())

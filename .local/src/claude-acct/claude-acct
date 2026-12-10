@@ -46,7 +46,7 @@
 #                        # exit 1 when the gateway cannot be read, 3 when the source is none or not a litellm-key row
 #   claude-acct usage-source <name>
 #                        # one source row's usage JSON, read on this host; exit 3 when no row has the name. Another
-#                        # host's claude-acct asks the host a row's host= names for it (read_remote)
+#                        # host's claude-acct asks the host a row's host= names for it (store read-remote)
 #   claude-acct source-host <name>
 #                        # the host that reads the source when its host= names others than this one, else nothing
 #   claude-acct check tokens # a line per token that is missing, expired or inside TOKEN_WARN_DAYS (pace.conf; token-expiry reads them), exit 1, 2 when rbw cannot be read
@@ -94,15 +94,15 @@
 #
 # Accounts: ~/.config/claude-acct/accounts, one `name dir` per line (`-` = default).
 # Sources: ~/.config/claude-acct/sources, one `name kind ref [reserve=N] [rpm=N run_rpm=N] [run_usd=N] [rpd=N] [parent=name] [priority=must|low] [host=a,b]`
-# per line (host: the hosts that read the row, by hostname, CLAUDE_ACCT_HOST overriding it; any other host asks the first of them, read_remote), for every source that is not a Claude account (read by this script only; cl and
+# per line (host: the hosts that read the row, by hostname, CLAUDE_ACCT_HOST overriding it; any other host asks the first of them, store read-remote), for every source that is not a Claude account (read by this script only; cl and
 # agent-panel read accounts). Kinds: codex (ref: the Codex sessions dir; the plan's rate limits come
 # from the newest rollout), agy (ref: an AI Pro quota group's bucket stem; its windows from
 # `agy -p /usage`), litellm-key (ref: a key file; its budget from /key/info), litellm-team
 # (ref: a key file of a member; the team's budget from /team/info). reserve overrides RESERVE_PCT,
 # rpm (the provider's request limit) over run_rpm (what one run draws) caps the running queue items on the
 # source, the one count cap a source has (no hand-set count, ar-8419); run_usd (what one run costs) paces
-# a route with a deployment budget to the runs that budget carries a window (route_paced); rpd (requests a UTC day) refuses a
-# --model route once its requests since 00:00 UTC reach it (route_rpd); parent names a pool the source spends inside:
+# a route with a deployment budget to the runs that budget carries a window (store route-paced); rpd (requests a UTC day) refuses a
+# --model route once its requests since 00:00 UTC reach it (store route-rpd); parent names a pool the source spends inside:
 # a source has room only when its parent does. A harness is tied to its source by `source` in
 # harnesses.json. Every kind is normalized to the one usage row, so room, status and the textfile
 # treat all sources alike. Each source is in exactly one of the two files. Each cap token (not run_rpm,
@@ -128,21 +128,43 @@ set -uo pipefail
 # .local/bin: where the sibling tools and ../lib are. A split tool folder gets it from SPLIT_BIN (fleet-split).
 ACCT_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 
-# shellcheck source=../lib/accounts.sh
-. "$ACCT_BIN/../lib/accounts.sh"   # ACCOUNTS_FILE, accounts, name_of, dir_of
-SRC_CONF="${CLAUDE_ACCT_SOURCES:-$(dirname "$ACCOUNTS_FILE")/sources}"
 # The gateway's url and the harness -> source map (harnesses.json `source`).
 HARNESSES="${CLAUDE_ACCT_HARNESSES:-${XDG_CONFIG_HOME:-$HOME/.config}/agentctl/harnesses.json}"
 CACHE="${CLAUDE_ACCT_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/claude-acct}"
 TTL="${CLAUDE_ACCT_TTL:-300}"
-NUM_RE='^[0-9]*\.?[0-9]+$'   # a sources-file number: rpm, run_rpm, run_usd, and a route's max_budget
+NUM_RE='^[0-9]*\.?[0-9]+$'   # a sources-file number: rpm, run_rpm, run_usd
 MAIN_DIR="$HOME/.claude"
 usage() { sed -n '3,/^$/s/^# \{0,1\}//p' "$0"; }
+PROC="${CLAUDE_ACCT_PROC:-/proc}"
 # acct_store <op> [word...] -> `claude-acct store <op>`, the Rust core (the fleet crate's src/acct/): which
-# account a pid runs under (config-dir, gateway), the live claudes (live), an account's email and a dir as
-# accounts() spells it (norm-dir). The front serves it natively and never checks skew; its failure is the
-# caller's (the unbuilt front: cargo build --release --locked --manifest-path .local/src/fleet/Cargo.toml).
+# account a pid runs under (config-dir, gateway), the live claudes (live), an account's email, a dir as
+# accounts() spells it (norm-dir), and the accounts file (accounts, accounts-file: agent-core's account.rs
+# is its one reader). The front serves it natively and never checks skew; its failure is the caller's
+# (the unbuilt front: cargo build --release --locked --manifest-path .local/src/fleet/Cargo.toml).
 acct_store() { "$ACCT_BIN/claude-acct" store "$1" --proc "$PROC" --home "$HOME" "${@:2}"; }
+# now_s -> the clock a report reads: CLAUDE_ACCT_NOW, else date +%s (the mac-mini bash may predate 5)
+now_s() { printf '%s' "${CLAUDE_ACCT_NOW:-$(date +%s)}"; }
+# acct_route <op> [word...] -> a gateway or route probe in the Rust core (src/acct/route.rs): source-host,
+# read-remote, gateway-get, gateway-refused, route-refused, route-paced, route-rpd. It reads the cache, its TTL,
+# harnesses.json, this host's name and the clock from these flags, and Prometheus through prom.sh; the PROM_TIMEOUT
+# prefix exports the guard to the store and its prom.sh bridge only. date +%s, since the mac-mini bash may predate 5.
+acct_route() { acct_probe "$1" -- "${@:2}"; }
+# acct_probe <op> [flag value...] [-- word...]: acct_route's flags with the op's own, for an op that takes more than words (room-source).
+# The report ops (src/acct/report.rs: status, textfile, room, room-source, check-*, cost, model-ids, gateway-snapshot, allowance,
+# fleet-line) take the usage rows on stdin and print the verb's answer; lib/report.sh reads the rows and writes the textfile.
+acct_probe() {
+    PROM_TIMEOUT=$PROM_TIMEOUT acct_store "$1" --cache "$CACHE" --ttl "$TTL" --harnesses "$HARNESSES" --lib "$ACCT_BIN/../lib" --sources "$SRC_CONF" \
+        --me "${CLAUDE_ACCT_HOST:-${HOSTNAME%%.*}}" --now "$(now_s)" "${@:2}"
+}
+# accounts -> "name US dir" per account (US = \037, never collapsed like a tab), dir empty for the main one.
+accounts() { acct_store accounts; }
+# A front that cannot say it (unbuilt, or built before the op) stops every verb here, not later as an
+# empty account list and a sources file read from the cwd.
+ACCOUNTS_FILE=$(acct_store accounts-file) && [[ -n "$ACCOUNTS_FILE" ]] || {
+    echo "claude-acct: the front did not name the accounts file; rebuild it: cargo build --release --locked --manifest-path ${ACCT_BIN}/../src/fleet/Cargo.toml" >&2
+    exit 78
+}
+SRC_CONF="${CLAUDE_ACCT_SOURCES:-$(dirname "$ACCOUNTS_FILE")/sources}"
 MESSAGES_URL="https://api.anthropic.com/v1/messages"
 
 # --- source readers -------------------------------------------------------------------
@@ -178,7 +200,7 @@ case "${1:-}" in
     CLAUDE_SESSION_RATE="$(settings_get pace.CLAUDE_SESSION_RATE)"
     ACTIVE_MIN="$(settings_get pace.ACTIVE_MIN)"
     # The allowance in force: a window or standing override set by `settings`, else the line in pace.conf
-    # (settings_get reads all three). Exported for jq: room and FLEET_JQ read it in OVER_JQ.
+    # (settings_get reads all three). Exported for the core: usage.rs's over_factor reads it for room and the fleet sum.
     export CLAUDE_ACCT_BURN_OVER_PCT="$(settings_get pace.BURN_OVER_PCT)"
     BURN_OVER_SRC="$(settings_source pace.BURN_OVER_PCT)"
     [[ -n "$PACE_SLACK_PCT" && -n "$RESERVE_PCT" && -n "$SESSION_RATE" && -n "$CLAUDE_SESSION_RATE" && -n "$MODEL_WEIGHT_SONNET" && -n "$MODEL_WEIGHT_HAIKU" && -n "$ACTIVE_MIN" && -n "$CLAUDE_ACCT_BURN_OVER_PCT" ]] || exit 1
@@ -189,12 +211,6 @@ case "${1:-}" in
     SOURCE_ALERT="$(settings_get source.ALERT)"
     ;;
 esac
-# shellcheck source=../lib/fmt.sh
-. "$ACCT_BIN/../lib/fmt.sh"   # JQ_EPOCH: usage reads five_hour.resets_at with its offset
-# BURN_OVER_PCT as a factor: how far past what the week sustains the working sessions may burn
-# before room calls an account committed, and the allowance dispatch's spare reads. The one jq
-# prefix room and FLEET_JQ share.
-OVER_JQ='def over: 1 + ($ENV.CLAUDE_ACCT_BURN_OVER_PCT // "0" | tonumber) / 100;'
 RATE_TTL="${CLAUDE_ACCT_RATE_TTL:-3600}"
 # The one bash Prometheus reader (prom_q, PROM_URL from the hub's own env file). A dead endpoint
 # costs a start 5s at most, and only the spend paths ask.
@@ -204,54 +220,14 @@ PROM_TIMEOUT="${PROM_TIMEOUT:-5}" # mechanism: a guard on a dead endpoint
 # shellcheck source=../lib/prom-textfile.sh
 . "$ACCT_BIN/../lib/prom-textfile.sh"
 
-# The Claude fleet sum, one definition for the fleet line, check pace and the textfile's
-# claude_fleet_* series (hub-core burn.rs reads those and does not re-sum the rows). Claude accounts
-# only: the session rate is theirs, and a codex or Lazer point is a different budget. Burn sums the
-# readable paced rows; null when there is none, so an unread fleet publishes no figure rather than a
-# quiet one. `rows` is those rows, for the back-on-pace times; `rate` is the points one working Opus
-# session burns an hour, and `working_cost` the working sessions in Opus-equivalents (weight_of).
-# `unread` is each Claude account that could not be read, with its live sessions and when it was last
-# read: those sessions are in no burn figure, so the fleet line names it instead of reading low (bnb
-# was unread five hours on 2026-11-18, and the sum counted 3 of 4 weeks without a word).
-# The accounts are one pool, since a session moves to any of them (claude-acct move), and each one's
-# reset refills it. A step is the moment just before an account's reset: what the pool holds then is
-# every account's points left above its reserve (scaled by the machine-mode level, as in its room),
-# plus a full week (less the reserve) for each account that reset before it. `keeps` is the steadiest
-# burn the pool carries without going into the reserve: the lowest of each step's points over its
-# hours from now, and of what the weeks give an hour for good, the reserve kept. `runs_out` is when this burn empties the pool into the reserve, null when it
-# lasts to the last account's reset (the horizon: past it every week is fresh, and keeps says whether
-# the burn fits). `spare` is how many more working Opus sessions the pool carries on top of this
-# burn at the allowance ((keeps x over - burn) / rate, below 0 when the burn is past it):
-# fleet-dispatch's pace target, so a Sonnet or Haiku session, burning less, leaves room for more
-# (ar-3230). 2026-11-10: keeps was each account's points left over its own reset, which read 1.9/h
-# with no reset counted, while the four weeks carried 2.1/h (ar-1529).
-FLEET_JQ="$OVER_JQ"'
-def fleet($now): [.[] | select(.kind == "claude")] as $c
-    | [$c[] | select(.state == "ok" and .week_used != null and .paced)] as $a
-    | ([$a[] | select(.resets != null)
-        | ((.resets - $now) / 3600) as $at | (.window / 3600) as $h | (100 - .reserve) as $w
-        # a cached read from before its reset: the week is fresh, and the next reset a window on
-        | if $at > 0 then {left: ([$w - .week_used, 0] | max), week: $w, at: $at, hours: $h}
-          else {left: $w, week: $w, at: ($at + $h), hours: $h} end] | sort_by(.at)) as $p
-    | (if $a == [] then null else [$a[].burn] | add end) as $burn
-    | ([$p[].left] | add // 0) as $left
-    | [range(0; $p | length) as $k | {at: $p[$k].at, has: ($left + ([$p[0:$k][].week] | add // 0))}] as $steps
-    | (if $p == [] then null
-       else ([[$p[] | .week / .hours] | add] + [$steps[] | select(.at > 0) | .has / .at]) | min end) as $keeps
-    | ($c[0].rate // null) as $rate
-    | {live: ([$c[].live] | add // 0), working: ([$c[].working] | add // 0), working_cost: ([$c[].working_cost] | add // 0),
-       rows: $a, rate: $rate, burn: $burn, keeps: $keeps,
-       unread: [$c[] | select(.state == "unread") | {name, working, since: .read_at}],
-       allowed: (if $keeps == null then null else $keeps * over end),
-       spare: (if $keeps == null or $burn == null or ($rate // 0) <= 0 then null else ($keeps * over - $burn) / $rate | floor end),
-       runs_out: (if $p == [] or $burn == null or $burn <= 0 then null
-                  else first($steps[] | select(.has / $burn < .at) | $now + .has / $burn * 3600 | floor) // null end)};'
+# The Claude fleet sum (live, burn, keeps, spare, runs_out) is `store fleet` (acct/usage.rs, which
+# documents it): one definition for the fleet line, check pace, room --json and the textfile's
+# claude_fleet_* series (hub-core burn.rs reads those and does not re-sum the rows).
 
 # --- the process facts usage.sh reads ---------------------------------------------------
 # Park, unpark, move, cancel-ci and trust are the binary's own (.local/src/fleet/src/acct/park/),
 # and never reach this entry.
 
-PROC="${CLAUDE_ACCT_PROC:-/proc}"
 REGISTRY="$MAIN_DIR/sessions"
 
 # Sourceable for tests; the dispatch runs only when executed.

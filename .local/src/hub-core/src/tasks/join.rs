@@ -210,7 +210,7 @@ fn line_row(l: &Line) -> Row {
         source: Some(l.source.to_string()),
         since: day,
         hold: l.held.clone(),
-        answer: l.says.clone(),
+        answer: l.says.as_ref().map(|s| s.full().to_string()),
         title: Shown::title(&l.text),
         ..Row::default()
     }

@@ -2,17 +2,43 @@
 //! `parse` takes one value, as jq's `fromjson` does; `stream` reads every value in a text, as
 //! jq's `inputs` does; `quote` writes a string as `jq -c` would.
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub enum Value {
     Null,
     Bool(bool),
     Num(f64),
+    /// A number read from text whose written form is not the one `num` prints (`4.0`, `0.10`):
+    /// jq 1.7 and later print such a literal as written until arithmetic touches it, so a value
+    /// passed through unchanged keeps its text. Only the parser makes one; read it with `as_f64`.
+    Lit(f64, Box<str>),
     Str(String),
     Arr(Vec<Value>),
     Obj(Vec<(String, Value)>),
 }
 
+/// jq's equality: numbers by value, whatever their written form.
+impl PartialEq for Value {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Value::Null, Value::Null) => true,
+            (Value::Bool(a), Value::Bool(b)) => a == b,
+            (Value::Str(a), Value::Str(b)) => a == b,
+            (Value::Arr(a), Value::Arr(b)) => a == b,
+            (Value::Obj(a), Value::Obj(b)) => a == b,
+            (a, b) => matches!((a.as_f64(), b.as_f64()), (Some(x), Some(y)) if x == y),
+        }
+    }
+}
+
 impl Value {
+    /// A number's value, whatever its written form; `None` for any other value (jq's `numbers`).
+    pub fn as_f64(&self) -> Option<f64> {
+        match self {
+            Value::Num(n) | Value::Lit(n, _) => Some(*n),
+            _ => None,
+        }
+    }
+
     /// The value of `key` in an object; `None` for a missing key or a non-object.
     pub fn get(&self, key: &str) -> Option<&Value> {
         match self {
@@ -49,6 +75,7 @@ impl Value {
             Value::Null => "null".into(),
             Value::Bool(b) => b.to_string(),
             Value::Num(n) => num(*n),
+            Value::Lit(_, text) => text.to_string(),
             Value::Str(s) => quote(s),
             Value::Arr(a) => format!(
                 "[{}]",
@@ -96,7 +123,7 @@ impl Value {
             Value::Arr(a) => a.len() as f64,
             Value::Obj(kv) => kv.len() as f64,
             Value::Str(s) => s.chars().count() as f64,
-            Value::Num(n) => n.abs(),
+            Value::Num(n) | Value::Lit(n, _) => n.abs(),
             Value::Null | Value::Bool(_) => 0.0,
         }
     }
@@ -139,6 +166,55 @@ impl Value {
     }
 }
 
+impl Value {
+    /// An object of these keys in this order, as a jq object literal builds it.
+    pub fn obj(kv: Vec<(&str, Value)>) -> Value {
+        Value::Obj(kv.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
+    }
+
+    /// jq's `. + {key: v}` on an object: an existing key keeps its place and takes the value,
+    /// a new one goes last. A non-object is left as it is.
+    pub fn put(&mut self, key: &str, v: Value) {
+        if let Value::Obj(kv) = self {
+            match kv.iter_mut().find(|(k, _)| k == key) {
+                Some(slot) => slot.1 = v,
+                None => kv.push((key.to_string(), v)),
+            }
+        }
+    }
+
+    /// The number a value holds; anything else reads 0 (jq's arithmetic on the fields read here,
+    /// which are always numbers when present).
+    pub fn f(&self) -> f64 {
+        self.as_f64().unwrap_or(0.0)
+    }
+}
+
+/// jq's `sort_by(f)`: a stable sort by jq's order of each item's key.
+pub fn sort_by<T>(items: Vec<T>, f: impl Fn(&T) -> Value) -> Vec<T> {
+    let mut keyed: Vec<(Value, T)> = items.into_iter().map(|x| (f(&x), x)).collect();
+    keyed.sort_by(|a, b| cmp(&a.0, &b.0));
+    keyed.into_iter().map(|(_, x)| x).collect()
+}
+
+/// jq's `group_by(f)`: `sort_by(f)`, then each run of equal keys as one group, in key order.
+pub fn group_by<T>(items: Vec<T>, f: impl Fn(&T) -> Value) -> Vec<Vec<T>> {
+    let mut keyed: Vec<(Value, T)> = items.into_iter().map(|x| (f(&x), x)).collect();
+    keyed.sort_by(|a, b| cmp(&a.0, &b.0));
+    let mut out: Vec<Vec<T>> = Vec::new();
+    let mut last: Option<Value> = None;
+    for (k, x) in keyed {
+        match (&last, out.last_mut()) {
+            (Some(l), Some(g)) if cmp(l, &k).is_eq() => g.push(x),
+            _ => {
+                out.push(vec![x]);
+                last = Some(k);
+            }
+        }
+    }
+    out
+}
+
 /// jq's order of values: null, false, true, numbers, strings (by bytes), arrays (element by
 /// element), objects (by their sorted keys, then those keys' values).
 pub fn cmp(a: &Value, b: &Value) -> std::cmp::Ordering {
@@ -147,13 +223,15 @@ pub fn cmp(a: &Value, b: &Value) -> std::cmp::Ordering {
         Value::Null => 0,
         Value::Bool(false) => 1,
         Value::Bool(true) => 2,
-        Value::Num(_) => 3,
+        Value::Num(_) | Value::Lit(..) => 3,
         Value::Str(_) => 4,
         Value::Arr(_) => 5,
         Value::Obj(_) => 6,
     };
     match (a, b) {
-        (Value::Num(x), Value::Num(y)) => x.partial_cmp(y).unwrap_or(Ordering::Equal),
+        (Value::Num(x) | Value::Lit(x, _), Value::Num(y) | Value::Lit(y, _)) => {
+            x.partial_cmp(y).unwrap_or(Ordering::Equal)
+        }
         (Value::Str(x), Value::Str(y)) => x.as_bytes().cmp(y.as_bytes()),
         (Value::Arr(x), Value::Arr(y)) => x
             .iter()
@@ -180,6 +258,11 @@ pub fn cmp(a: &Value, b: &Value) -> std::cmp::Ordering {
     }
 }
 
+/// The first `n` codepoints of `s` (jq's `.[0:n]` on a string).
+pub fn head(s: &str, n: usize) -> &str {
+    s.char_indices().nth(n).map_or(s, |(i, _)| &s[..i])
+}
+
 /// A number as jq prints it: whole numbers without a fraction, an infinity as the largest
 /// double, NaN as null.
 pub fn num(n: f64) -> String {
@@ -197,6 +280,15 @@ pub fn num(n: f64) -> String {
     } else {
         format!("{n}")
     }
+}
+
+/// `-?(0|[1-9][0-9]*)(\.[0-9]+)?`: a literal jq prints as written. One with an exponent jq
+/// rewrites in decNumber's form (`1e2` as `1E+2`), which `num` does not copy; it reads as its value.
+pub(crate) fn plain_decimal(t: &str) -> bool {
+    let t = t.strip_prefix('-').unwrap_or(t);
+    let (int, frac) = t.split_once('.').unwrap_or((t, "1"));
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());
+    digits(int) && (int == "0" || !int.starts_with('0')) && digits(frac)
 }
 
 /// `s` as a JSON string literal.
@@ -423,7 +515,12 @@ impl Parser<'_> {
             self.i += 1;
         }
         let text = std::str::from_utf8(&self.b[start..self.i]).ok()?;
-        text.parse::<f64>().ok().map(Value::Num)
+        let n = text.parse::<f64>().ok()?;
+        Some(if plain_decimal(text) && text != num(n) {
+            Value::Lit(n, text.into())
+        } else {
+            Value::Num(n)
+        })
     }
 
     fn string(&mut self) -> Option<String> {
@@ -592,5 +689,15 @@ mod tests {
             .collect();
         assert_eq!(got, ["x", "3", "[1]"]);
         assert_eq!(v.get("missing"), None);
+    }
+
+    #[test]
+    fn a_number_keeps_its_written_form_and_compares_by_value() {
+        let v = parse(r#"[4.0,0.10,-0,1.5,1e2,4]"#).unwrap();
+        assert_eq!(v.to_json(), "[4.0,0.10,-0,1.5,100,4]");
+        let a = v.items();
+        assert_eq!(a[0], a[5], "4.0 is 4");
+        assert_eq!(a[0].as_f64(), Some(4.0));
+        assert_eq!(cmp(&a[1], &a[3]), std::cmp::Ordering::Less);
     }
 }

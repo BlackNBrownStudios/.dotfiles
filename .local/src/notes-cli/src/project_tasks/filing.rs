@@ -491,11 +491,10 @@ pub(super) fn followup_refusal(
     let unpaused = carried_unpaused(carried);
     let canon = dest.file_name().unwrap_or_default().to_string_lossy();
     let rows: Vec<&String> = block.iter().filter(|l| md::is_open_task(l)).collect();
-    // A line filed as one row is judged as `notes improve` judges the line triage hands it
-    // (improve.rs board_work): health work there passes, so a row that lost the line's number is
-    // not refused by both. A split's rows are each judged on their own.
-    let health = rows.len() == 1
-        && admission::exempt(admission::GATE_HEALTH)
+    // The rows are judged as `notes improve` judges the line triage hands it (improve.rs
+    // board_work): a health line's rows pass, split or not, so no row that lost the line's number
+    // and no split of it is refused by both and left in the inbox.
+    let health = admission::exempt(admission::GATE_HEALTH)
         && crate::improve::health_of(&line.text).is_some();
     // Every row meets the gate before any meets the pause: triage keeps a gate refusal as an
     // improvement and leaves a paused board's line in the inbox (route.sh `file_routed`), so a split
@@ -823,12 +822,39 @@ pub(crate) enum How {
     Skip,
 }
 
-/// The inbox line `pick` names: by words in its text, or byte for byte with `--exact`.
-pub(super) fn inbox_hit(pick: &Pick, l: &sheet::InboxLine) -> bool {
+/// The 1-based sheet line of the inbox line `pick` names: the first whose text holds its words,
+/// or with `--exact` the one [`exact_line`] names.
+fn inbox_line(pick: &Pick, content: &str) -> Result<Option<usize>> {
+    let lines = sheet::lines_in(content, sheet::INBOX);
     match pick {
-        Pick::Words(q) | Pick::Id(q) => l.text.to_lowercase().contains(q.as_str()),
-        Pick::Exact(raw) => l.raw == *raw,
+        Pick::Words(q) | Pick::Id(q) => Ok(lines
+            .iter()
+            .find(|l| l.text.to_lowercase().contains(q.as_str()))
+            .map(|l| l.line)),
+        Pick::Exact(whole) => exact_line(&lines, whole),
     }
+}
+
+/// The inbox line `--exact` names: the first whose whole line (`raw`) is `whole`, else the one
+/// open line whose whole words (`text`, as `ptask inbox` prints them) are. Words match no ticked or
+/// started line, and words two open lines share are refused, so an edited line matches nothing.
+fn exact_line(lines: &[sheet::InboxLine], whole: &str) -> Result<Option<usize>> {
+    if let Some(l) = lines.iter().find(|l| l.raw == whole) {
+        return Ok(Some(l.line));
+    }
+    let open = |l: &&sheet::InboxLine| {
+        !["- [x]", "- [X]", "- [/]"]
+            .iter()
+            .any(|b| l.raw.starts_with(b))
+    };
+    let mut by_words = lines.iter().filter(open).filter(|l| l.text == whole);
+    let Some(first) = by_words.next() else {
+        return Ok(None);
+    };
+    if by_words.next().is_some() {
+        bail!("more than one open inbox line reads '{whole}', so nothing was written: pass the whole line (`raw` of `ptask inbox --json`)");
+    }
+    Ok(Some(first.line))
 }
 
 /// `notes ptask <name> file <query> (--as "<type(area): title>"... | --dup <id>)` - take the
@@ -896,7 +922,8 @@ pub(super) fn file_via(
     let Some((src, content)) = sheet_and_content(p, name, lane)? else {
         bail!("'{name}' has no task sheet, so no inbox");
     };
-    let Some((rest, line)) = sheet::take_inbox(&content, |l| inbox_hit(pick, l)) else {
+    let at = inbox_line(pick, &content)?;
+    let Some((rest, line)) = at.and_then(|n| sheet::take_inbox(&content, |l| l.line == n)) else {
         eprintln!("no inbox line matches '{pick}' in {name}");
         return Ok(1);
     };

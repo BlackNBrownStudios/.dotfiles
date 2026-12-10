@@ -274,6 +274,7 @@ load_extras() {
     [ "$rd" = - ] || RLD["$p"$'\t'"$l"$'\t'"$i"]=$rd
     [ "$t" = 1 ] && PLN["$p"$'\t'"$l"$'\t'"$i"]=1
     [ "$r" = - ] || RNK["$p"$'\t'"$l"$'\t'"$i"]=$r
+  # bounded: a numeric setting
   done < <(jq -r --argjson n "$DISPATCH_DETAIL_CHARS" "$ROW_JQ"'
     .rows[]? | select(.id != null)
     | "\(.project)\t\(.lane)\t\(.id)\t\(.rank // "-")\t\(.release_due // "-")\t\(if plan_tagged then 1 else 0 end)\t\(if planned then 1 else 0 end)\t\(details_json($n))"' <<<"$board")
@@ -313,6 +314,7 @@ load_sprints() {
        (.uncommitted[]? | "\($p)\t\(.)\tuncommitted"),
        (.slots | select(type == "number" and . >= 1) | "\($p)\t\(.)\tslots"))' <<<"$1" 2>/dev/null)
   # A share read before the sprints were takes their slots now (share_slotted).
+  # bounded: the sprint slot names, a handful
   [ -z "${SHARE_STATE:-}" ] || share_set "$(jq -c --argjson sl "$(slotted_json)" '.slotted = $sl' <<<"$SHARE_STATE")"
 }
 
@@ -383,9 +385,10 @@ load_pool_idle() {
   idle=$(PROM_TIMEOUT=5 prom_q "cc:pool_busy{pool=~\"$re\"} / cc:pool_slots{pool=~\"$re\"} < $below") &&
     wf=$(PROM_TIMEOUT=5 prom_q "count by (pool, repo) (github_pool_workflow{pool=~\"$re\"})") ||
     { say "idle pool: prometheus did not answer, so no row ranks for an idle pool"; return 0; }
-  while IFS=$'\t' read -r r p; do [ -z "$r" ] || POOL_IDLE[$r]=$p; done < <(jq -rn --argjson i "$idle" --argjson w "$wf" '
+  # bounded: a number, flag or timestamp
+  while IFS=$'\t' read -r r p; do [ -z "$r" ] || POOL_IDLE[$r]=$p; done < <(jq -rn --argjson i "$idle" --slurpfile w <(printf '%s\n' "$wf") '
     ($i.data.result | map(.metric.pool)) as $idle
-    | [$w.data.result[] | .metric | select(.repo and .pool and (.pool as $p | $idle | index($p)))]
+    | [$w[0].data.result[] | .metric | select(.repo and .pool and (.pool as $p | $idle | index($p)))]
     | unique_by(.repo) | .[] | "\(.repo)\t\(.pool)"' 2>/dev/null)
 }
 
@@ -512,9 +515,10 @@ asker_map() {
 row_asker() { asker_map; jq -r --arg k "$1" '.[$k] // empty' <<<"$ASKER_MAP"; }
 
 # queue_areas -> "<project>/<area>" for every active queue item that names an area. An item holds
-# its area from start until reap closes it, so a session that ended unreaped still holds it, except a
-# red item reap holds in review for its watch (watch_wait: reap read its session gone, its PR merged, and
-# the close waits on the watch reading OK): one in review whose every pr: has its merged: commit, no
+# its area from start until reap closes it, so a session that ended unreaped still holds it. A queued
+# item with no work in flight (no branch:, pr: or open_pr:; one requeued with a PR still holds) holds none:
+# hc-1865, queued on a codex provider hold, kept its sibling hc-1864 off for 11h (ar-8361). Nor does a red item reap holds in review for its watch (watch_wait: reap read its
+# session gone, its PR merged, and the close waits on the watch reading OK): one in review whose every pr: has its merged: commit, no
 # partial landing left, whose marker was written since its started:, so a --repeat rerun's live session
 # is not read by an old run's marker. It works no area. Why: ar-3447 and ar-4665 held agent-runtime/watch
 # for days, and db-519 and ucp-3391 kept 35 dodginballs and playground rows 'area held by a queue item' (ar-8064).
@@ -526,9 +530,10 @@ queue_areas() {
   agent-queue list --json --state active 2>/dev/null | jq -r '
     def words: [(. // "" | tostring) | splits("\\s+") | select(. != "")];
     def landed: (.pr | words | length) as $n | $n > 0 and (.merged | words | length) >= $n;
+    def in_flight: any(.branch, .pr, .open_pr; words | length > 0);
     def marked($m): $m[.slug] as $t | $t != null and $t >= (.started // "" | tostring | try fromdateiso8601 catch 0);
     ($ARGS.positional | [range(0; length; 2) as $i | {key: .[$i], value: (.[$i + 1] | tonumber)}] | from_entries) as $m
-    | select(.area)
+    | select((.area // "") != "" and (.state != "queued" or in_flight))
     | select((.state == "review" and (.partial // "" | tostring) != "yes" and landed and marked($m)) | not)
     | "\(.project)/\(.area)"' --args ${gone[@]+"${gone[@]}"} 2>/dev/null
   return 0
@@ -573,6 +578,7 @@ row_priority() { row_priority_set "$@"; echo "$PRIORITY"; }
 # A malformed line is skipped, never the end of the read.
 judged_keys() {
   [ -f "$VERDICTS" ] || return 0
+  # bounded: one line per policy rule; a numeric setting
   jq -rRn --arg sig "$(policy_sig)" --argjson rules "$(policy_rules)" --argjson tries "$DISPATCH_FIX_TRIES" --arg cut "$(skip_cut)" "$ROW_JQ$IN_FORCE_JQ"'
     [inputs | fromjson? | objects] | group_by([.project, .lane, .key])[] | in_force($tries; $cut)[]
     | if .verdict == "failed" then [.project, .lane, .key, "*", "*"]
@@ -668,7 +674,7 @@ cmd_candidates() {
         done <<<"$board"
         [ -z "$recs" ] || jq -Rsc --arg profile "$prof" --arg project "$name" --arg stage "$stage" \
           --arg lane "$lane" --arg repo "$repo" --arg today "$today" \
-          --argjson active "$active" --arg pidle "$pidle" "$RANK_JQ$ROW_RECS_JQ"'rows_recs(
+          --slurpfile active <(printf '%s\n' "$active") --arg pidle "$pidle" "$RANK_JQ$ROW_RECS_JQ"'rows_recs(
             .[0] as $key | .[1] as $text | (.[2] | fromjson) as $details | .[3] as $dsig
             | (.[4] | fromjson) as $planned | (.[5] | fromjson) as $plan | .[6] as $line | (.[7] | fromjson) as $prio
             | .[8] as $priority | (.[9] | fromjson) as $tier | .[10] as $worker | (.[11] | fromjson) as $wrank
@@ -684,7 +690,7 @@ cmd_candidates() {
               + (if $rdue != "" then {release_due: $rdue} else {} end)
               + (if $pidle != "" then {pool_idle: $pidle} else {} end)
               + (if $gwait != "" then {gate_wait: $gwait} elif $gates != "" and $owner == "agent" then {gated: true, gates: $gates} else {} end)
-              + (if $nobody != "" then {nobody: $nobody, active: $active} else {} end) | rank_fields($today))' <<<"$recs"
+              + (if $nobody != "" then {nobody: $nobody, active: $active[0]} else {} end) | rank_fields($today))' <<<"$recs"
       done
     done < <(notes --profile "$prof" projects 2>/dev/null)
   done
@@ -696,7 +702,7 @@ floor_pass() { [ -n "${CLEANUP_ONLY:-}${REQUESTED_ONLY:-}${GATED_ONLY:-}${SPRINT
 
 # floor_project <project> -> 0 for a project a floor pass may find a row in: any under the requested or
 # gated floor, one of DISPATCH_CLEANUP_PROJECTS under the cleanup floor, one of FLOOR_PROJECTS under its
-# project floor, one with an unstarted open sprint row (SPRINT_PROJECT) under the sprint floor.
+# project floor, one with an unstarted open sprint row (SPRINT_PROJECT) under the sprint top-up.
 floor_project() {
   [ -n "${REQUESTED_ONLY:-}${GATED_ONLY:-}${ASK_ONLY:-}" ] && return 0
   [ -n "${CLEANUP_ONLY:-}" ] && [[ " $DISPATCH_CLEANUP_PROJECTS " == *" $1 "* ]] && return 0

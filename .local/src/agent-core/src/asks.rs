@@ -94,6 +94,15 @@ impl Ask {
         crate::transcript::iso_epoch(self.get("parked_until")).is_some_and(|until| until > now)
     }
 
+    /// Routed to the human's sheet (agent-ask `route_physical`, the bash `is_routed`): cancelled,
+    /// with the sheet row it stands for named (`routed_row:`, the id of the ask whose id the row
+    /// carries), or, on an ask routed before the row replaced the hold, the hold (`routed_hold:`). The
+    /// row's close answers it (ask::answer in the fleet crate).
+    pub fn routed(&self) -> bool {
+        self.get("status") == "cancelled"
+            && !(self.get("routed_row").is_empty() && self.get("routed_hold").is_empty())
+    }
+
     /// The ask's `id:`, else the file name's stem.
     pub fn id_or<'a>(&'a self, path: &'a Path) -> &'a str {
         let id = self.get("id");

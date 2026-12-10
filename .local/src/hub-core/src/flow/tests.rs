@@ -1440,3 +1440,52 @@ fn a_rail_count_is_its_stage_lists_total_and_done_the_shipped_count() {
     );
     assert_eq!(listed("backlog"), 2, "the human's row is no agent backlog");
 }
+
+#[test]
+fn the_rail_carries_human_in_loop_from_its_stages_and_is_quiet_while_off() {
+    let mut st = stages();
+    assert!(!build(None, None, &st).human_in_loop);
+    st.human_in_loop = true;
+    assert!(build(None, None, &st).human_in_loop);
+}
+
+#[test]
+fn human_in_loop_holds_every_link_with_a_switch_and_reads_as_its_own_switch_not_a_hold_to_release()
+{
+    let mut st = stages();
+    let at = |r: &Rail, k: &str| {
+        let l = link_at(r, k);
+        (l.state, l.switch, l.stop.clone())
+    };
+    let off = build(None, None, &st);
+    assert_eq!(at(&off, "promote").0, LinkState::On, "off changes nothing");
+    st.human_in_loop = true;
+    let on = build(None, None, &st);
+    for k in ["promote", "dispatch", "land"] {
+        assert_eq!(
+            at(&on, k),
+            (
+                LinkState::Held,
+                Toggle::HumanInLoop,
+                Some("human in loop".to_string())
+            ),
+            "{k}"
+        );
+    }
+    // Intake has no switch to stop.
+    assert_eq!(at(&on, "intake").1, Toggle::None);
+    assert_eq!(
+        serde_json::to_value(link_at(&on, "promote")).unwrap()["switch"],
+        "human-in-loop"
+    );
+    // A move its stage governs reads held too.
+    assert!(on
+        .nodes
+        .iter()
+        .flat_map(|n| n.moves.iter())
+        .filter(|m| matches!(m.switch.as_deref(), Some("promote" | "dispatch" | "land")))
+        .all(|m| m.held));
+    // A hold of its own keeps its release: the human lifts it, and the setting still stops the stage.
+    let held = switched();
+    assert_eq!(link_at(&held, "promote").switch, Toggle::Release);
+}

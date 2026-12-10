@@ -216,6 +216,10 @@ async fn read_page(name: String) -> Read {
         }
         let cov = rt.block_on(coverage).ok();
         p.with_department_needs(cov.as_ref().and_then(|c| c.product(&name)));
+        // Today's day record, the one the Log tab reads: the page holds this project's row of it.
+        let today = chrono::Local::now().date_naive().to_string();
+        let day = hub_core::boards::record(&hub_core::boards::daylog_dir(), Some(&today));
+        p.with_merges_today(day.as_ref(), &chrono::Local);
         Ok::<_, String>(p)
     })
     .await

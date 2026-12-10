@@ -632,17 +632,114 @@ deploy_check() {
   assert_output "$(printf '%s\n' deploy "cargo build --release --quiet in $PUB/.local/src/agent-web")"
 }
 
-@test "a deploy that pruned a link deploys again after the builds, even when a build failed (ar-6981)" {
-  rust_tool agent-web agent-web 500
+@test "a failed crate build keeps the home link into the checkout's crate link, which runs once the crate is built (ar-8362)" {
+  export DOTFILES_DEPLOY="$REPO_ROOT/.local/bin/dotfiles-deploy"
+  rm -rf "$PRIV" # both fixtures track f; one repo keeps the manifest free of dual ownership
+  # agent-queue's shape, pulled before its crate was ever built: ~/.local/bin/q -> the checkout's
+  # .local/bin/q -> ../src/fleet/target/release/q, which dangles until the build.
+  local up="$SANDBOX/pub-up"
+  mkdir -p "$up/.local/bin" "$up/.local/src/fleet" "$HOME/.local/bin"
+  : >"$up/.local/src/fleet/Cargo.toml"
+  printf 'tool\n' >"$up/.local/bin/other"
+  ln -s ../src/fleet/target/release/q "$up/.local/bin/q"
+  git -C "$up" add .local && git -C "$up" commit -qm 'q front' && git -C "$up" push -q origin HEAD:main
+  ln -s ../../.dotfiles/.local/bin/q "$HOME/.local/bin/q"
+  cat >"$SANDBOX/bin/cargo" <<'STUB'
+#!/bin/sh
+[ -e "$SANDBOX/cargo.fail" ] && { echo 'error: stub'; exit 101; }
+mkdir -p target/release && printf '#!/bin/sh\necho q runs\n' >target/release/q && chmod +x target/release/q
+STUB
+  chmod +x "$SANDBOX/bin/cargo"
+  export SANDBOX
   touch "$SANDBOX/cargo.fail"
-  printf '#!/bin/sh\necho deploy >>"$NOTES_FIXTURE/calls.log"\n[ -e "$SANDBOX/pruned" ] && exit 0\n: >"$SANDBOX/pruned"\necho "  pruned    ~/.local/bin/q (dangling)"\n' >"$SANDBOX/deploy-stub"
-  chmod +x "$SANDBOX/deploy-stub"
-  export DOTFILES_DEPLOY="$SANDBOX/deploy-stub"
   run "$PULL" --now "$PUB"
   assert_success
-  assert_line --partial '~: cargo build of agent-web failed (exit 101)'
-  run grep -E '^(cargo|deploy)' "$NOTES_FIXTURE/calls.log"
-  assert_output "$(printf '%s\n' deploy "cargo build --release --quiet in $PUB/.local/src/agent-web" deploy)"
+  assert_line --partial '~: cargo build of q failed (exit 101)'
+  refute_output --partial 'pruned'
+  [ -L "$HOME/.local/bin/q" ] || fail 'the failed build lost the home link'
+  # Any later build (the next pass, the installer, one by hand) puts q back on PATH with no deploy.
+  rm "$SANDBOX/cargo.fail"
+  (cd "$PUB/.local/src/fleet" && cargo build --release)
+  run "$HOME/.local/bin/q"
+  assert_success
+  assert_output 'q runs'
+}
+
+@test "a crate link a pull added is linked into \$HOME in the pass whose build resolves it" {
+  export DOTFILES_DEPLOY="$REPO_ROOT/.local/bin/dotfiles-deploy"
+  rm -rf "$PRIV"
+  local up="$SANDBOX/pub-up"
+  mkdir -p "$up/.local/bin" "$up/.local/src/fleet"
+  : >"$up/.local/src/fleet/Cargo.toml"
+  ln -s ../src/fleet/target/release/q "$up/.local/bin/q"
+  git -C "$up" add .local && git -C "$up" commit -qm 'q front' && git -C "$up" push -q origin HEAD:main
+  cat >"$SANDBOX/bin/cargo" <<'STUB'
+#!/bin/sh
+mkdir -p target/release && printf '#!/bin/sh\necho q runs\n' >target/release/q && chmod +x target/release/q
+STUB
+  chmod +x "$SANDBOX/bin/cargo"
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line '~: rebuilt q (cargo build --release)'
+  run "$HOME/.local/bin/q"
+  assert_success
+  assert_output 'q runs'
+}
+
+# q_upstream -> origin's main adds the crate fleet and its front .local/bin/q, and cargo is a stub that
+# honors CARGO_TARGET_DIR, as the real one does, and logs whether the checkout had moved yet.
+q_upstream() {
+  export DOTFILES_DEPLOY="$REPO_ROOT/.local/bin/dotfiles-deploy" PUB
+  rm -rf "$PRIV"
+  local up="$SANDBOX/pub-up"
+  mkdir -p "$up/.local/bin" "$up/.local/src/fleet"
+  : >"$up/.local/src/fleet/Cargo.toml"
+  ln -s ../src/fleet/target/release/q "$up/.local/bin/q"
+  git -C "$up" add .local && git -C "$up" commit -qm 'q front' && git -C "$up" push -q origin HEAD:main
+  cat >"$SANDBOX/bin/cargo" <<'STUB'
+#!/bin/sh
+t=${CARGO_TARGET_DIR:-$PWD/target}
+[ -L "$PUB/.local/bin/q" ] && s=moved || s=unmoved
+printf 'cargo in %s into %s, checkout %s\n' "$PWD" "$t" "$s" >>"$NOTES_FIXTURE/calls.log"
+mkdir -p "$t/release" && printf '#!/bin/sh\necho q runs\n' >"$t/release/q" && chmod +x "$t/release/q"
+STUB
+  chmod +x "$SANDBOX/bin/cargo"
+}
+
+@test "a crate link a pull adds is built from the upstream before the fast-forward, so it never dangles; a built one is not rebuilt early (ar-8495)" {
+  q_upstream
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --index 0 --regexp '^~: built q from [0-9a-f]{8} before the fast-forward, so it never dangles$'
+  assert_line --index 1 --regexp '^~/\.dotfiles: fast-forwarded main '
+  run grep -c '^cargo' "$NOTES_FIXTURE/calls.log"
+  assert_output 2
+  run awk '/^cargo/ { print; exit }' "$NOTES_FIXTURE/calls.log"
+  assert_output "cargo in $XDG_CACHE_HOME/dotfiles-autopull/prebuild/.local/src/fleet into $PUB/.local/src/fleet/target, checkout unmoved"
+  [ ! -e "$XDG_CACHE_HOME/dotfiles-autopull/prebuild" ] || fail 'the export was left behind'
+  run "$HOME/.local/bin/q"
+  assert_success
+  assert_output 'q runs'
+  # Negative control: the next merge finds q built, so only attach_rust's build runs.
+  : >"$NOTES_FIXTURE/calls.log"
+  merge pub v2
+  run "$PULL" --now "$PUB"
+  assert_success
+  refute_output --partial 'before the fast-forward'
+  run grep '^cargo' "$NOTES_FIXTURE/calls.log"
+  assert_output "cargo in $PUB/.local/src/fleet into $PUB/.local/src/fleet/target, checkout moved"
+}
+
+@test "negative control: a refused merge removes the target dir its early build made for a crate new to the checkout (ar-8495)" {
+  q_upstream
+  merge pub v2
+  printf 'local edit\n' >"$PUB/f"
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --regexp '^~/\.dotfiles: not fast-forwarded, main stays at [0-9a-f]{8}: local files in the way: f$'
+  run grep -c '^cargo' "$NOTES_FIXTURE/calls.log"
+  assert_output 1
+  [ ! -e "$PUB/.local/src/fleet" ] || fail 'the early build tree of a crate the merge never brought was left behind'
 }
 
 @test "a failed build still restarts a unit older than the binary on disk, and an empty budget builds nothing" {
