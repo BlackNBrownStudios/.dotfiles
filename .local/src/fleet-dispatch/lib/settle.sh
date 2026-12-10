@@ -636,8 +636,8 @@ settle_partial() {
   local cleared='' merged='' since head v a
   # Its final landing waits on a live validate item (agent-land validate_gate), whose session lands it:
   # a requeue starts a session with nothing to do, and a second end files a stuck row (ar-5237, ar-5334).
-  v=$(jq -r '.validate // ""' <<<"$it")
-  if [ -n "$v" ] && [[ "$(item_state "$v")" =~ ^(queued|running|waiting|review)$ ]]; then
+  v=$(live_validate "$1" "$it")
+  if [ -n "$v" ]; then
     [ "$st" != review ] || return 0
     agent-queue move "$1" review --if "$st" >/dev/null || return 0
     note_add "$1" "$it" "session $2 ended; $v lands its final landing"

@@ -480,6 +480,16 @@ harness_sandbox() { jq -r --arg h "$1" '.harnesses[$h].sandbox // empty' "$HARNE
 
 item_state() { agent-queue show "$1" --json 2>/dev/null | jq -r '.state // empty'; }
 
+# live_validate <author slug> <author item json>: a live validate item of the author, printed. Its one validate:
+# field names the latest filed, and a split item (two PRs) files one per PR (agent-land own_validate), so the
+# field's item may be closed while the other PR's is live: any validate item after the author counts (ar-8740).
+live_validate() {
+  local v; v=$(jq -r '.validate // ""' <<<"${2:-null}")
+  if [ -n "$v" ] && [[ "$(item_state "$v")" =~ ^(queued|running|waiting|review)$ ]]; then printf '%s\n' "$v"; return 0; fi
+  agent-queue list --json --state active 2>/dev/null | jq -rs --arg a "$1" \
+    'map(select(((.tags // "") | split(" ") | index("validate")) and .after == $a)) | (first // {}).slug // empty'
+}
+
 # note_add <slug> <item json> <text> -- the item's note becomes this text, with the note it had kept
 # after "; was: ", so what the session itself wrote there is not lost. Only the oldest "was:" is kept,
 # so a run requeued again and again does not grow a chain.

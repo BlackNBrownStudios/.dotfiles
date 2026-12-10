@@ -325,6 +325,59 @@ EOF
   assert_equal "$(jq -r .note <<<"$output")" 'read the diff, tests green'
 }
 
+# ar-8740: a split item (public plus private, two PRs) files one validate item per PR, and its one validate: field
+# names the latest filed. Seen on have-we-finsiehdh-all-scalable-e-p3: each PR's run cancelled the other PR's live item.
+@test "validate: a split item's run for one PR leaves the other PR's live validate item alone, files its own with --partial, and waits on it" {
+  item crit
+  fm crit 'sessions: s-author' 'validate: validate-crit-89abcdef'
+  # fm's sed takes the value between slashes, so the slash in a PR ref is escaped
+  vitem validate-crit-89abcdef crit 'review_pr: o\/r#43'
+  printf '%s\n' README.md .local/lib/judge.sh >"$NOTES_FIXTURE/files"
+  run "$LAND" 42 --item crit --partial
+  assert_failure 5
+  assert_output --partial 'queued validate-crit-01234567'
+  refute_output --partial 'could not cancel'
+  # #43's live item is neither cancelled nor replaced; #42 got its own, whose brief lands it --partial.
+  assert_equal "$(agent-queue show validate-crit-89abcdef --json | jq -r '"\(.state) \(.status // "")"')" 'running '
+  run agent-queue show validate-crit-01234567 --json
+  assert_equal "$(jq -r .review_pr <<<"$output")" 'o/r#42'
+  assert_equal "$(jq -r .task <<<"$output" | grep -c 'agent-land 42 --repo o/r --item crit --partial --verdict')" 1
+  # The validate: field names the latest filed; #42's re-run still finds its own by review_pr, not #43's.
+  run agent-queue show crit --json
+  assert_equal "$(jq -r .validate <<<"$output")" validate-crit-01234567
+  agent-queue set crit validate=validate-crit-89abcdef >/dev/null
+  run "$LAND" 42 --item crit --partial
+  assert_failure 5
+  assert_output --partial 'so it waits on validate-crit-01234567'
+  assert_equal "$(agent-queue show validate-crit-89abcdef --json | jq -r .state)" running
+  assert_equal "$(ls "$AGENT_QUEUE_DIR"/*/*-validate-crit-* | wc -l)" 2
+}
+
+# NEGATIVE CONTROL for the above: a lone PR (no --partial) files the bare brief.
+@test "validate: a PR run without --partial files a validate brief without it" {
+  item crit
+  printf '%s\n' README.md .local/lib/judge.sh >"$NOTES_FIXTURE/files"
+  run "$LAND" 42 --item crit
+  assert_failure 5
+  assert_output --partial 'queued validate-crit-01234567'
+  run agent-queue show validate-crit-01234567 --json
+  assert_equal "$(jq -r .task <<<"$output" | grep -c 'agent-land 42 --repo o/r --item crit --verdict')" 1
+  assert_equal "$(jq -r .task <<<"$output" | grep -c -e ' --partial')" 0
+}
+
+@test "validate: --verdict from the validate item's session lands its PR when the item's validate: field names the other PR's item" {
+  item crit
+  fm crit 'sessions: s-author' 'validate: validate-crit-89abcdef'
+  vitem validate-crit-89abcdef crit 'review_pr: o\/r#43'
+  vitem validate-crit-01234567 crit 'sessions: s-validator' 'review_pr: o\/r#42'
+  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-01234567 run "$LAND" 42 --item crit --verdict pass --note 'read the diff, tests green'
+  assert_success
+  assert_line 'validate: posted review pass on 01234567 for validate-crit-01234567'
+  assert_line --partial 'validate: pass from validate-crit-01234567 on 01234567'
+  assert_equal "$(agent-queue show validate-crit-89abcdef --json | jq -r .state)" running
+}
+
 @test "validate: a long item's validate item is filed under the name its validate: records, and that session's pass lands it (ar-6952)" {
   local long=red-arc-org-light-no-data-the-home-healt v=validate-red-arc-org-lig-fd5f28-01234567
   item "$long"
