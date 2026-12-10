@@ -122,8 +122,35 @@ REMOVED='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timelin
   fake_sleep
   run "$LAND" 42 --item ship
   assert_failure 1
-  assert_output --partial "#42 never entered main's merge queue: GitHub cleared its auto-merge with no removal event"
+  assert_output --partial "#42 never entered main's merge queue: GitHub cleared its auto-merge with no removal event and no merge_group run"
   refute_output --partial 'left main'
-  run grep -c '^gh run list.*merge_group' "$LOG"
+  run grep -c '^gh run view' "$LOG"
   assert_output 0
+}
+
+@test "negative control: a removal event with no reason, or one dated before the enqueue beside a merge_group run, still names the run's failed jobs, never 'never entered'" {
+  queue_base
+  printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
+  noreason='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timelineItems":{"nodes":[{"reason":null}]}}'
+  printf '%s\n' "$noreason" "$noreason" >"$NOTES_FIXTURE/queue.seq"
+  echo '[{"databaseId":9,"headBranch":"gh-readonly-queue/main/pr-42-bbbb","conclusion":"failure"}]' >"$NOTES_FIXTURE/queue.runs"
+  echo 'fast (unit, 3)' >"$NOTES_FIXTURE/queue.jobs"
+  fake_sleep
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial "#42 left main's merge queue unmerged (no reason given; run 9, failed: fast (unit, 3))"
+  refute_output --partial 'never entered'
+}
+
+@test "negative control: a removal event dated before the enqueue, beside a merge_group run of this enqueue, still names the run's failed jobs" {
+  queue_base
+  printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
+  echo '[{"databaseId":9,"headBranch":"gh-readonly-queue/main/pr-42-bbbb","conclusion":"failure"}]' >"$NOTES_FIXTURE/queue.runs"
+  echo 'fast (unit, 3)' >"$NOTES_FIXTURE/queue.jobs"
+  fake_sleep
+  old='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timelineItems":{"nodes":[{"reason":"failed status checks","createdAt":"2020-01-01T00:00:00Z"}]}}'
+  printf '%s\n' "$old" "$old" >"$NOTES_FIXTURE/queue.seq"
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial "#42 left main's merge queue unmerged (no removal event since the enqueue; run 9, failed: fast (unit, 3))"
 }

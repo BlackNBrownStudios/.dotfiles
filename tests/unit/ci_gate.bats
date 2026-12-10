@@ -1149,7 +1149,7 @@ assert not bad, "root jobs not behind queue-guard: %s" % bad' "$1"
   # A head not ahead of the base (a rebuilt group's stale run) runs nothing either.
   QG_STATUS=diverged run run_queue_guard "$wf" '[{"number":42,"repo":"o/r"}]'
   assert_failure
-  assert_output --partial 'is diverged of main, so its entries cannot be read'
+  assert_output --partial 'is diverged of main (the base moved outside the queue, or the group was rebuilt)'
   # A transient API fault is read again; one that persists fails saying so, never as a fork.
   run run_queue_guard "$wf" '[{"number":42,"repo":"o/r"}]' 2
   assert_success

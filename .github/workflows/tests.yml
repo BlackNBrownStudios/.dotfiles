@@ -160,8 +160,11 @@ jobs:
           [[ "$n" =~ ^[0-9]+$ ]] || fail "no PR number in the queue ref $HEAD_REF"
           refs=$(read_api --paginate "$api/git/matching-refs/heads/gh-readonly-queue/$b/") || fail "the queue refs API read failed 3 times, not a fork: re-run this job"
           cmp=$(read_api "$api/compare/$b...$HEAD_SHA") || fail "the compare API read failed 3 times, not a fork: re-run this job"
-          read -r status total listed < <(jq -r '"\(.status) \(.total_commits) \(.commits | length)"' <<<"$cmp")
-          [ "$status" = ahead ] || fail "the group's head ${HEAD_SHA:0:8} is $status of $b, so its entries cannot be read"
+          read -r status total listed < <(jq -r '"\(.status) \(.total_commits) \(.commits | length)"' <<<"$cmp") ||
+            fail "the compare answer is not JSON, not a fork: re-run this job"
+          # Not ahead: the base moved outside the queue (a direct or admin push) or the queue rebuilt this
+          # group, so its entries cannot be read; the queue's rebuilt group gets a run of its own.
+          [ "$status" = ahead ] || fail "the group's head ${HEAD_SHA:0:8} is $status of $b (the base moved outside the queue, or the group was rebuilt), so its entries cannot be read"
           [ "$listed" = "$total" ] || fail "the compare listed $listed of the group's $total commits"
           prs=$(jq -rn --slurpfile r <(printf '%s\n' "$refs") --slurpfile c <(printf '%s\n' "$cmp") '
             ([$r[][] | {key: .object.sha, value: ((.ref | capture("/pr-(?<n>[0-9]+)-") | .n) // "-")}] | from_entries) as $m
