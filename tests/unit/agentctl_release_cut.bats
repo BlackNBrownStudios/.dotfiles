@@ -646,7 +646,7 @@ board() {
   grep -q 'nogreen-game@v1.2.0' "$F/paged"
 }
 
-@test "a project whose checkout lands on Forgejo is cut through its API: the green run, the dispatch's run_number, the wait to its tag; promote is skipped (ar-8699)" {
+@test "a project whose checkout lands on Forgejo is cut through its API: the green run, the dispatch's run_number, the wait to its tag, a re-send; promote is skipped (ar-8699)" {
   git -C "$F/repo" remote set-url origin https://git.example.test/o/game.git
   cat > "$F/conf.json" <<'JSON'
 {"game": {"cut_workflow": "cut.yml", "cut_hour": "22:00", "tests": {"workflow": "ci.yml", "tested": "head"},
@@ -659,9 +659,11 @@ a=("$@"); url="${a[-1]}"; d=""
 for i in "${!a[@]}"; do [ "${a[$i]}" = -d ] && d="${a[$((i + 1))]}"; done
 echo "$url" >> "$FX/fj.urls"
 case "$url" in
-  */tags/v1.2.0) [ "$(cat "$FX/tag")" = 1 ] && { printf 200; exit 0; }; printf 404; exit 22 ;;
+  */tags/v1.2.0) [ "$(cat "$FX/tag")" = 1 ] && { echo '{"name":"v1.2.0"}'; exit 0; }
+    echo '{"message":"The target couldn'"'"'t be found."}'; echo 'curl: (22) The requested URL returned error: 404' >&2; exit 22 ;;
   *"actions/runs?workflow_id=ci.yml&status=success&ref=refs/heads/main"*) echo '{"workflow_runs":[{"title":"CI","commit_sha":"fff","status":"success"}]}' ;;
-  *"actions/runs?workflow_id=cut.yml"*) echo '{"workflow_runs":[]}' ;;
+  *"actions/runs?workflow_id=cut.yml"*) cat "$FX/fjcutruns" 2>/dev/null || echo '{"workflow_runs":[]}' ;;
+  */compare/fff...main) cat "$FX/fjcompare" ;;
   *"raw/config/ci/ci-budgets.json?ref=main") cat "$FX/budgets" ;;
   */actions/workflows/cut.yml/dispatches) echo "$d" >> "$FX/fjdispatched"; echo '{"id":5,"run_number":12}' ;;
   *) echo '{"message":"not found"}'; exit 22 ;;
@@ -671,10 +673,24 @@ SH
   chmod +x "$SANDBOX/bin/curl-fj" "$SANDBOX/bin/rbw-fj"
   export SO_CURL=curl-fj SO_RBW=rbw-fj SO_FORGEJO_HOSTS=git.example.test
   board - g-1:done
+  # A failed run is sent again at the same commit once main changes .forgejo/workflows/cut.yml.
+  echo 1 > "$F/runend"
+  run "$BIN"
+  assert_failure
+  echo '{"workflow_runs":[{"workflow_id":"other.yml","status":"running","index_in_repo":13},{"workflow_id":"cut.yml","status":"failure","commit_sha":"fff","index_in_repo":12}]}' > "$F/fjcutruns"
+  # NEGATIVE CONTROL: the GitHub path of the same file is not what a Forgejo cut reads.
+  echo '{"total_commits":1,"files":[{"filename":".github/workflows/cut.yml","status":"modified"}]}' > "$F/fjcompare"
+  run "$BIN"
+  assert_failure
+  assert_output --partial 'FAILED game v1.2.0: the cut.yml run dispatched at fff ended failure with no tag'
+  echo '{"total_commits":1,"files":[{"filename":".forgejo/workflows/cut.yml","status":"modified"}]}' > "$F/fjcompare"
+  echo 0 > "$F/runend"
   run "$BIN"
   assert_success
-  assert_equal "$(cat "$F/fjdispatched")" '{"ref":"main","inputs":{"version":"1.2.0","sha":"fff"},"return_run_info":true}'
-  assert_equal "$(cat "$F/waited")" 'git.example.test/o/game 12 cut.yml game v1.2.0'
+  assert_output --partial 'main changed .forgejo/workflows/cut.yml since that run, so the cut is sent again at fff'
+  assert_equal "$(sort -u "$F/fjdispatched")" '{"ref":"main","inputs":{"version":"1.2.0","sha":"fff"},"return_run_info":true}'
+  assert_equal "$(wc -l < "$F/fjdispatched")" 2
+  assert_equal "$(tail -n 1 "$F/waited")" 'git.example.test/o/game 12 cut.yml game v1.2.0'
   assert_output --partial 'the cut.yml run 12 for game v1.2.0 succeeded; the roll follows its tag'
   assert_output --partial 'game: Forgejo has no deployments API, so promote.deployment_suffix is skipped'
   grep -qx 'https://git.example.test/api/v1/repos/o/game/tags/v1.2.0' "$F/fj.urls"

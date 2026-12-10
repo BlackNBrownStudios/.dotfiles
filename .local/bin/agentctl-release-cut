@@ -123,8 +123,8 @@ green_sha() {
     [ "$(jq -r '.tests.tested // empty' <<<"$3")" = head ] ||
       { echo "release-cut: $1: a Forgejo repo has no tested-sha store, so its tests need \"tested\": \"head\"" >&2; return 1; }
     runs="$(so_forgejo_get "$2" "actions/runs?workflow_id=$(jq -r '.tests.workflow' <<<"$3")&status=success&ref=refs/heads/$BRANCH&limit=50")" || return 1
-    jq -r --arg t "$(jq -r '.tests.title // empty' <<<"$3")" \
-      'first(.workflow_runs[]? | select($t == "" or .title == $t)) | .commit_sha // empty' <<<"$runs" || return 1
+    jq -r --arg t "$(jq -r '.tests.title // empty' <<<"$3")" --arg w "$(jq -r '.tests.workflow' <<<"$3")" \
+      'first(.workflow_runs[]? | select((.workflow_id // $w) == $w and ($t == "" or .title == $t))) | .commit_sha // empty' <<<"$runs" || return 1
     return 0
   fi
   runs="$(gh run list -R "$2" --workflow "$(jq -r '.tests.workflow' <<<"$3")" --branch "$BRANCH" --status success -L 40 \
@@ -146,8 +146,10 @@ green_sha() {
 tag_on_origin() {
   local n
   if fj "$1"; then
-    n="$(so_forgejo_get "$1" "tags/$2" -o /dev/null -w '%{http_code}' 2>/dev/null)"
-    case "$n" in 200) return 0 ;; 404) return 1 ;; *) return 2 ;; esac
+    # curl's own error line carries the status; the body stays so_forgejo_get's, for its proxy retry.
+    n="$(so_forgejo_get "$1" "tags/$2" 2>&1 >/dev/null)" && return 0
+    [[ "$n" == *"returned error: 404"* ]] && return 1
+    return 2
   fi
   n="$(gh api "repos/$1/git/matching-refs/tags/$2" --jq "[.[] | select(.ref == \"refs/tags/$2\")] | length")" || { [ "$?" != 75 ] || return 75; return 2; }
   [ "$n" -gt 0 ]
@@ -259,7 +261,7 @@ cut_runs() {
   local out
   if fj "$1"; then
     out="$(so_forgejo_get "$1" "actions/runs?workflow_id=$2&limit=20")" || return 1
-    jq -r "$FJ_DONE"' .workflow_runs // [] | (.[0] // {}) as $n
+    jq -r --arg w "$2" "$FJ_DONE"' [.workflow_runs[]? | select((.workflow_id // $w) == $w)] | (.[0] // {}) as $n
       | "\([.[] | select(done | not)] | length) \((first(.[] | select(done | not)) | .index_in_repo) // 0) \($n.commit_sha // "-") \(if ($n | done) then $n.status else "" end)"' <<<"$out" || return 1
     return 0
   fi
@@ -356,7 +358,9 @@ dispatch_cut() {
   if fj "$1"; then
     out="$(so_forgejo_get "$1" "actions/workflows/$2/dispatches" -X POST -H 'Content-Type: application/json' \
       -d "$(jq -nc --arg r "$BRANCH" --arg v "${3#v}" --arg s "$4" '{ref: $r, inputs: {version: $v, sha: $s}, return_run_info: true}')")"; rc=$?
-    jq -r "if $rc == 0 then .run_number else .message end // empty" <<<"$out" 2>/dev/null
+    # A failed POST names its cause: Forgejo's message, else the body's first line (a proxy page).
+    jq -r "if $rc == 0 then .run_number else .message end // empty" <<<"$out" 2>/dev/null ||
+      { [ "$rc" = 0 ] || head -n 1 <<<"$out"; }
     return "$rc"
   fi
   out="$(gh workflow run "$2" -R "$1" --ref "$BRANCH" -f version="${3#v}" -f sha="$4")" || return
@@ -373,13 +377,13 @@ patch_ready() {
   for fix in $5; do
     if fj "$repo"; then
       # Forgejo's compare has no status: the green commit has the fix when the fix adds no commit to it.
-      st="$(so_forgejo_get "$repo" "compare/$sha...${fix#*=}" 2>/dev/null |
+      st="$(so_forgejo_get "$repo" "compare/$sha...${fix#*=}" |
         jq -er '.total_commits | numbers | if . == 0 then "identical" else "behind" end')" \
         || { fail "$name $ver: cannot compare #urgent fix ${fix%%=*} (${fix#*=}) with green ${sha:0:10}"; return 1; }
     else
-    # ahead or identical: the green commit has the fix; behind or diverged: not yet.
-    st="$(gh api "repos/$repo/compare/${fix#*=}...$sha" --jq '.status')" \
-      || { fail_rc "$?" "$name $ver: cannot compare #urgent fix ${fix%%=*} (${fix#*=}) with green ${sha:0:10}"; return 1; }
+      # ahead or identical: the green commit has the fix; behind or diverged: not yet.
+      st="$(gh api "repos/$repo/compare/${fix#*=}...$sha" --jq '.status')" \
+        || { fail_rc "$?" "$name $ver: cannot compare #urgent fix ${fix%%=*} (${fix#*=}) with green ${sha:0:10}"; return 1; }
     fi
     case "$st" in
       ahead | identical) ;;
