@@ -270,7 +270,7 @@ fetch_tags() {
 
 # pinned <project> <target-json> <deploys-json> <release-tag> -> {value, source, error}
 pinned() {
-  local proj="$1" t="$2" d="$3" tag="$4" repo path key image branch dir blob v="" deployed
+  local proj="$1" t="$2" d="$3" tag="$4" repo path key image branch dir v="" deployed
   deployed="$(jq -r '.pinned.deployed // false' <<<"$t")"
   if [ "$deployed" = manual ]; then
     # A channel moved by hand (Steam's public branch is set in Steamworks): nothing records a
@@ -311,7 +311,6 @@ pinned() {
   ref="$(branch_ref "$dir" "$branch")"
   at_pin=(--arg s "$repo:$ref:$path" --arg r "$repo" --arg p "$path")
   fetch_branch "$dir" "$branch" || { jq -nc "${at_pin[@]}" '{value: null, source: $s, repo: $r, path: $p, error: "fetch failed"}'; return; }
-  local pick=()
   v="$(pin_at "$dir" "$ref" "$path" "$image" "${key:-tag}")" \
     || { jq -nc "${at_pin[@]}" '{value: null, source: $s, repo: $r, path: $p, error: "file not on branch"}'; return; }
   if [ -z "$v" ]; then
@@ -324,8 +323,8 @@ pinned() {
   # -S also hits a commit that moved another pin holding the same string (two images in one
   # file), so the newest hit whose parent pinned something else for THIS key is the one.
   # A gitlink has no text to pickaxe: every commit on its path moved it.
+  local hit at="" was="" pick=()
   [ "$(git -C "$dir" ls-tree "$ref" -- "$path" 2>/dev/null | cut -c1-6)" = 160000 ] || pick=(-S"$v")
-  local hit at="" was=""
   while read -r hit; do
     was="$(pin_at "$dir" "${hit%% *}^" "$path" "$image" "${key:-tag}")" || was=""
     [ "$was" = "$v" ] && continue
