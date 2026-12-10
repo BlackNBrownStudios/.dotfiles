@@ -811,7 +811,7 @@ declare -gA HOST_PROBE=() HOST_TAKEN=() HOST_ROOM=() HOST_HARN=() HOST_HARN_WHY=
 # done queue item on the row whose PR merged closes it on merge proof (land_row), and otherwise
 # the ask is posed again (repose_ask) and the row gated on the new one; a cancelled decision sheet's
 # rows join the board's next sheet instead (sheet_rejoin). An ask routed to the human's sheet as an action
-# (`routed_row:`, or `routed_hold:` before the row replaced the hold) is never posed again: its row keeps its gate until the sheet row closes (settle_routed_gate, ar-8410).
+# (`routed_row:`, or `routed_hold:` before the row replaced the hold) is never posed again: its row keeps its #ask gate until the sheet row closes, and a row an earlier pass put on #hold/human-<id> goes back to #ask/<id> (settle_routed_gate, regate_human_holds, ar-8410, ar-8574).
 SETTLE_SKIP_RE='\b(skip|skipped|drop|cancel|cancelled|abandon|scrap|not needed|no longer needed)\b'
 
 # repose_ask <profile> <project> <row id> <gate> <ask id> <ask file> <closed reason> -- the cancelled
@@ -821,7 +821,7 @@ SETTLE_SKIP_RE='\b(skip|skipped|drop|cancel|cancelled|abandon|scrap|not needed|n
 # to that same ask and the human gets one question. An ask this posed, cancelled again, is left dead,
 # and starved lists it (stuck_rows). A post that fails leaves the gate for the next pass. A re-post that post
 # routes as an action (a human-sheet row, no ask) gates the row #ask/<id> of the ask that stands for the act
-# instead (a record of an earlier post names #hold/human-<id>), and REPOSED names it, so it is routed once. An ask filed under _unscoped is posed in the row's project.
+# instead, and REPOSED names it, so it is routed once. An ask filed under _unscoped is posed in the row's project.
 REPOSED_MARK='Re-posed by fleet-dispatch:'
 REPOSED="$DIR/reposed"
 
