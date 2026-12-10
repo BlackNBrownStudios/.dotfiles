@@ -3,13 +3,14 @@
 
 pub mod board;
 pub mod chain;
-pub mod chain_cli;
 pub mod churn;
 pub mod cli;
 pub mod findings;
 pub mod flow;
 pub mod kpi;
 pub mod live;
+pub mod notes;
+pub mod orphans;
 pub mod outcomes;
 pub mod pipeline;
 pub mod prom;

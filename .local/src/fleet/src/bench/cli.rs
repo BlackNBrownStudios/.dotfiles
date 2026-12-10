@@ -92,8 +92,6 @@
 //! - `forecast-scores --rows FILE --todo FILE --now EPOCH --horizon HOURS`: one compact score a
 //!   line for each frozen forecast in FILE that resolved.
 //!
-//! - `chain-links` and `chain-release`: chain_cli.rs.
-//!
 //! - `pipeline-json --now EPOCH --registry FILE --limits FILE --profile P --intake-dir DIR
 //!   --intake-tail N [--ingest FILE] [--conf-dir DIR] [--stopped FILE] [--items FILE] [--done FILE]
 //!   [--feed FILE] [--record FILE] [--verdicts FILE] [--headroom FILE] [--passes FILE]
@@ -102,13 +100,15 @@
 //!   when the stage registry cannot be read.
 
 use super::{
-    board, chain_cli, churn, findings, flow, kpi, live, outcomes, pipeline, prom, queue, requests,
-    review, routes, sample, scorecard, startup,
+    board, churn, findings, flow, kpi, live, outcomes, pipeline, prom, queue, requests, review,
+    routes, sample, startup,
 };
 use crate::call::Call;
 use crate::json;
 use std::io::{Read, Write};
 use std::path::Path;
+
+mod chain;
 
 pub use crate::call::EX_USAGE;
 
@@ -151,7 +151,7 @@ pub(super) fn whole<T: std::str::FromStr>(c: &Call, flag: &str) -> Result<T, Str
 }
 
 /// The one JSON value on stdin (a board report).
-pub(super) fn stdin_value() -> Result<json::Value, Fail> {
+fn stdin_value() -> Result<json::Value, Fail> {
     json::stream(&text_of(None)?)
         .next()
         .and_then(Result::ok)
@@ -323,7 +323,7 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "startup" => return startup_op(c),
         "churn" => return churn_op(c),
-        _ if queue_requests_op(c)? || flow_op(c)? || scorecard::op(c)? || chain_cli::op(c)? => {}
+        _ if queue_requests_op(c)? || flow_op(c)? || chain::op(c)? || super::scorecard::op(c)? => {}
         _ => return routes_op(c).map(|()| 0),
     }
     Ok(0)
@@ -1095,7 +1095,7 @@ fn pipeline_cmd(c: &Call) -> Result<(), Fail> {
     print(&(pipeline::json(&src).map_err(Fail::Read)?.to_json() + "\n"))
 }
 
-const SWITCHES: [&str; 8] = [
+const SWITCHES: [&str; 9] = [
     "--phases",
     "--hourly",
     "--text",
@@ -1104,6 +1104,7 @@ const SWITCHES: [&str; 8] = [
     "--no-asks",
     "--no-events",
     "--no-merges",
+    "--count",
 ];
 
 pub fn run(args: &[String]) -> i32 {
