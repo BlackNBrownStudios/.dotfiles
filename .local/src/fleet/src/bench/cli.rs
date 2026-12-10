@@ -108,6 +108,8 @@ use crate::json;
 use std::io::{Read, Write};
 use std::path::Path;
 
+mod chain;
+
 pub use crate::call::EX_USAGE;
 
 pub(super) enum Fail {
@@ -321,7 +323,7 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "startup" => return startup_op(c),
         "churn" => return churn_op(c),
-        _ if queue_requests_op(c)? || flow_op(c)? || super::scorecard::op(c)? => {}
+        _ if queue_requests_op(c)? || flow_op(c)? || chain::op(c)? || super::scorecard::op(c)? => {}
         _ => return routes_op(c).map(|()| 0),
     }
     Ok(0)
@@ -1093,7 +1095,7 @@ fn pipeline_cmd(c: &Call) -> Result<(), Fail> {
     print(&(pipeline::json(&src).map_err(Fail::Read)?.to_json() + "\n"))
 }
 
-const SWITCHES: [&str; 8] = [
+const SWITCHES: [&str; 9] = [
     "--phases",
     "--hourly",
     "--text",
@@ -1102,6 +1104,7 @@ const SWITCHES: [&str; 8] = [
     "--no-asks",
     "--no-events",
     "--no-merges",
+    "--count",
 ];
 
 pub fn run(args: &[String]) -> i32 {
