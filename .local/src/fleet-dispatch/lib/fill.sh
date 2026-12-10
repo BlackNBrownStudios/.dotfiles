@@ -399,7 +399,8 @@ promote_refused() {
   promote_event refused "$project" "${title:-$key}" --id "$id" --why "${out#agent-queue: }"
   # The row's own item already finished ok, so its work landed and the row escaped closing. An agent
   # row stays started: the orphan pass closes it on that item's merge proof (land_orphan), on the ok
-  # item itself when it has no PR (agent-queue reclose), or hands it back after DISPATCH_ORPHAN_HOURS.
+  # item itself when it has no PR (agent-queue reclose), or hands it back after DISPATCH_ORPHAN_ROW_HOURS (a PR still
+  # open holds it first, for DISPATCH_ORPHAN_HOURS plus a day).
   # A human row goes back now with a failed verdict naming why, marked `hold` since a retry cannot
   # change it (in_force), so neither is queued again every pass. The human's own Start (cmd_promote)
   # passes --repeat instead.
@@ -513,7 +514,7 @@ promote() {
   fi
   tags=$(row_item_tags "$tags" "$line")
   ! legal_pr_verdict "$project" "$lane" "$key" || [[ " $tags " == *" legal-pr "* ]] || tags="${tags:+$tags }legal-pr"
-  # A row an open sprint holds is a `sprint` item, whichever path promotes it: the queue order and the sprint floor read the tag.
+  # A row an open sprint holds is a `sprint` item, whichever path promotes it: the queue order reads the tag.
   sprint_rows_ready
   [ "$(row_sprint "$project" "$key")" != 0 ] || [[ " $tags " == *" sprint "* ]] || tags="${tags:+$tags }sprint"
   # The row's words are the item's title: no checkbox, id comment or #tags.
@@ -752,7 +753,7 @@ take_approved_rows() {
   done 3<<<"$rows"
 }
 
-# cmd_fill [--dry-run] [--json] -- by hand: promote up to DISPATCH_PER_PASS picks (DISPATCH_LOW_WATER at 0) into the queue, no
+# cmd_fill [--dry-run] [--json] -- by hand: promote up to DISPATCH_LOW_WATER picks into the queue, no
 # gate. --dry-run is the order a pass would promote rows in, with no judge call and no write:
 # `ready` rows are day_picks (cached verdicts only, a live area skipped, tier-3 rows included), then
 # `unjudged` rows, which no current verdict covers and the next pass judges first.
@@ -766,7 +767,7 @@ cmd_fill() {
   if [ "$dry" = 0 ]; then
     DRY=0; mkdir -p "$DIR"; exec 9>"$DIR/.lock"
     flock -n 9 || { say "fill: another pass is running"; return 0; }
-    fill_now "$(( PER_PASS > 0 ? PER_PASS : DISPATCH_LOW_WATER ))"; return
+    fill_now "$DISPATCH_LOW_WATER"; return
   fi
   ready=$(day_picks 999)
   unj=$(unjudged_rows)

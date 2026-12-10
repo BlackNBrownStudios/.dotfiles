@@ -92,7 +92,7 @@ pass_record() {
 
 # room_record <active items json> <room> -- one line in room.jsonl beside passes.jsonl a real room read (pass_room):
 # {ts, runnable, room, live, target, wake}. runnable counts the queued items nothing holds (RUNNABLE_JQ), room the
-# starts that fit a runnable item (room_fits: free units and workers, up to the target, before PER_PASS), live and target are the pace's
+# starts that fit a runnable item (room_fits: free units and workers, up to the target), live and target are the pace's
 # (TOTAL_LIVE, TARGET), wake the epoch of the wake a kick round serves (KICK_WAKE), else
 # null. fleet-bench close_to_start_p90_s reads it: was a start owed after a close (ar-8065). Past twice
 # DISPATCH_ROOM_KEEP lines a timed pass keeps the newest DISPATCH_ROOM_KEEP. A dry run or an unread queue writes nothing.
@@ -166,14 +166,14 @@ pass_mark() { PASS_TIMES+="${PASS_TIMES:+, }$1 $(( SECONDS - ${PASS_MARK:-0} ))s
 
 # pass_reset -- the per-pass state a `run` pass and a `kick` start from.
 pass_reset() {
-  HUMAN_PASS=0 SPRINT_PASS=0 PLAN_PASS=0 PLAN_STARTED=0 PLANS_STARTED=''
-  QUEUE_HELD='' SHARE_HELD='' SHARE_STATE='' PREEMPTED=0 STARTED=0 RED_STARTED=0 RED_PASS=0 CHAIN_STARTED=0 CHAIN_PASS=0 RUN_GATED=0 FLOOR_GATE='' GATEWAY_READ=0 JUDGE_RC= JUDGE_WHY= TRIAGE_FAILED= NO_ROOM=
-  NO_ROUTE=(); unset NEXT_QUEUED   # set once a pass has read the queue (trainee or sprint floor), even to nothing
+  HUMAN_PASS=0 PLANS_STARTED=''
+  QUEUE_HELD='' SHARE_HELD='' SHARE_STATE='' PREEMPTED=0 STARTED=0 RUN_GATED=0 GATEWAY_READ=0 JUDGE_RC= JUDGE_WHY= TRIAGE_FAILED= NO_ROOM=
+  NO_ROUTE=(); unset NEXT_QUEUED   # set once a pass has read the queue (the trainee floor), even to nothing
 }
 
 # pass_room -- how many sessions a pass may start now. Sets the caller's locals live (this machine's
-# run units), gap (the pace target less every live session) and room (the starts that fit, per-pass cap
-# included); also UNITS_FREE, HOLDER_FREE (own_room). Read after pace_target. Every count in it shares one queue read
+# run units), gap (the pace target less every live session) and room (the starts that fit);
+# also UNITS_FREE, HOLDER_FREE (own_room). Read after pace_target. Every count in it shares one queue read
 # (ACTIVE_SNAP, active_items) and one answer per worker session (SESSION_SNAP, room_sessions): each count read its
 # own, 6 or 7 queue reads of about 0.85 s and an ssh per worker session per count, 10 to 19 s of every kick round
 # (ar-7539). Both are its locals, so no start reads them; a failed queue read leaves each count to read its own.
@@ -186,8 +186,6 @@ pass_room() {
   runs=$(live_runs)
   live=$(units_on '' <<<"$runs")
   probe_hosts
-  RED_LIVE=$(live_reds | grep -c . || true) RED_WATCH=$(watch_reds) PLAN_LIVE=$(live_plans | grep -c . || true)
-  CHAIN_LIVE=0; [ "${DISPATCH_CHAIN_FLOOR:-0}" -gt 0 ] 2>/dev/null && CHAIN_LIVE=$(live_chains | grep -c . || true)
   # The target counts every live session, hand starts too. At it no unit is free, so only an urgent item or
   # fresh ask that parks a runner session for itself starts (preempt_pick): the total stays where it is.
   gap=$(( TARGET - TOTAL_LIVE )); [ "$gap" -gt 0 ] || gap=0
@@ -199,9 +197,6 @@ pass_room() {
   [ "$room" -le "$gap" ] || room=$gap
   [ "$DRY" = 1 ] || [ -z "${ACTIVE_SNAP:-}" ] || [ -z "${TOTAL_LIVE:-}" ] || [ -z "${TARGET:-}" ] ||
     room_record "$ACTIVE_SNAP" "$(room_fits "$ACTIVE_SNAP" "$room")"
-  # Read once, here: floors and the queue take starts off room before a later start_items, so its own room says nothing about the cap.
-  PASS_AT_CAP=0; [ "$PER_PASS" -gt 0 ] && [ "$room" -ge "$PER_PASS" ] && PASS_AT_CAP=1
-  [ "$PER_PASS" -gt 0 ] && [ "$room" -gt "$PER_PASS" ] && room=$PER_PASS
   return 0
 }
 
@@ -364,7 +359,7 @@ beside_shut() {
 # pass_wake_room <started> -- a pass's main start loop (start_items under its wake_loop, a local of cmd_run) that
 # has used its room reads it again when .wake moved past the read this pass noted (dispatch_wake_note, at
 # beside_shut), as the kick that stood down would have: the pace target, the sessions started since the fleet
-# state document (its own included) and the run units, at most DISPATCH_PER_PASS a pass. A re-read that starts one notes it; one that fits nothing leaves the wake to beside_reopen's kick. Not
+# state document (its own included) and the run units. A re-read that starts one notes it; one that fits nothing leaves the wake to beside_reopen's kick. Not
 # under a gate (RUN_GATED: its floors start past it) and not in a kick, which reads its own wakes. Sets the
 # caller's room to <started> plus what fits now; rc 0 when that is more than <started>. With the room read once
 # at the shut, a close during the starts and fill (33 to 324 s of a pass) waited for the next pass: from
@@ -372,14 +367,12 @@ beside_shut() {
 # 12-06 (ar-7893).
 pass_wake_room() {
   [ "${wake_loop:-}" = 1 ] && [ "${KICK:-}" != 1 ] && [ "$DRY" != 1 ] && [ "${RUN_GATED:-}" != 1 ] && dispatch_wake_unread "$DIR" "${INVOCATION_ID:--}" || return 1
-  (( PER_PASS <= 0 || STARTED < PER_PASS )) || return 1
   local words live gap seen
   seen=$(dispatch_wake_mtime "$DIR"); words=$(head -n 1 "$DIR/.wake" 2>/dev/null | cut -c1-160)
   pace_target
   [ -n "$TOTAL_LIVE" ] || return 1
   fresh_starts
   pass_room
-  if (( PER_PASS > 0 && room > PER_PASS - STARTED )); then room=$(( PER_PASS - STARTED )); fi
   [ "$room" -gt 0 ] || { room=$1; return 1; }
   dispatch_wake_note "$DIR" "$seen"
   say "a wake landed during the pass's starts ($words): $room more fit ($TOTAL_LIVE of $TARGET live)"
@@ -490,8 +483,8 @@ cmd_run() {
   # A full fleet is working, not blocked: NOOP, unless an urgent item or fresh ask may preempt a runner session
   # (preempt_pick); then the pass, past the gate, picks among those (preempt_items) and starts at most one.
   local urgent=''; [ "$room" -gt 0 ] || urgent=$(preempt_items)
-  # An urgent item or fresh ask that waits on run units alone, with no runner session to park for it, goes on to
-  # the red floor: returning there held every red for a day behind three heavy urgent items (11-13).
+  # An urgent item or fresh ask that waits on run units alone, with no runner session to park for it, goes on
+  # through the pass: returning there held every red for a day behind three heavy urgent items (11-13).
   # A start, a park, a hold or an error ends the pass here as before.
   if [ -n "$urgent" ] && [ -z "$(gate)" ]; then
     local before=${STARTED:-0} sf=${START_FAILED:-} urc; PREEMPT_PARKED=0; start_items "$urgent" 1; urc=$?
@@ -500,48 +493,26 @@ cmd_run() {
   sprint_top_up "$room" || JUDGE_RC=$SPRINT_JUDGE_RC JUDGE_WHY=$SPRINT_JUDGE_WHY
   # Canaries are queued here (canary_top_up) and start in queue order like any item.
   canary_top_up; pass_mark top-ups
-  # The side floors start past the target, in this order, before the queue order buries what they hold: each
-  # trainee's row and a due batch review (trainee_floor_start, queued or promoted from the board in the same
-  # step) and the urgent rows of an open sprint (sprint_floor_start). With room, each start takes one of it,
-  # so the pass starts no more than before; a park, a hold or an error ends the pass here.
-  local floor_fn frc fbefore
-  for floor_fn in trainee_floor_start sprint_floor_start; do
-    fbefore=${STARTED:-0}; "$floor_fn"; frc=$?
-    case "$frc" in 0 | "$FLOOR_SHUT") ;; *) return "$frc" ;; esac
-    if [ "${STARTED:-0}" -gt "$fbefore" ]; then
-      unset NEXT_QUEUED; room=$(( room - STARTED + fbefore )); [ "$room" -ge 0 ] || room=0
-    fi
-  done; pass_mark floors
+  # The trainee floor starts past the target before the queue order buries what it holds: each trainee's row
+  # and a due batch review (trainee_floor_start, queued or promoted from the board in the same step). With room,
+  # each start takes one of it, so the pass starts no more than before; a park, a hold or an error ends the pass
+  # here. An open sprint's urgent rows, reds and chain successors start first in pass_order, through the full gate.
+  local frc fbefore=${STARTED:-0}
+  trainee_floor_start; frc=$?
+  case "$frc" in 0 | "$FLOOR_SHUT") ;; *) return "$frc" ;; esac
+  if [ "${STARTED:-0}" -gt "$fbefore" ]; then
+    unset NEXT_QUEUED; room=$(( room - STARTED + fbefore )); [ "$room" -ge 0 ] || room=0
+  fi
+  pass_mark floors
   if [ "$room" -le 0 ]; then
     local full="$live of $TARGET run units (this machine's memory room ${HOLDER_FREE:-unread})${HOST_ROOM[*]:+, every fleet worker full}"
     [ "$gap" -gt 0 ] || full="$TOTAL_LIVE live sessions, the pace target is $TARGET$NEEDS_NOTE"
-    # The red floor goes past a full fleet as it goes past load and the weekly pace: from 11-12 11:40
-    # a fleet over its target started no red for 21h while 20 watch reds waited (ar-1531 wants an
-    # owner on each the hour it trips). Its own bound, DISPATCH_RED_FLOOR plus one per tripped watch
-    # (red_floor_open, read again each start), caps what starts; the run units it lifts here.
-    local reds queued='' slots; slots=$(red_floor_slots)
-    [ "$PER_PASS" -gt 0 ] && [ "$slots" -gt "$PER_PASS" ] && slots=$PER_PASS
-    if [ "$slots" -gt 0 ]; then queued=${NEXT_QUEUED-$(next_items --points)}; reds=$(red_items "$queued"); fi
-    if [ "$slots" -gt 0 ] && red_floor_due "$reds"; then
-      local rbefore=${STARTED:-0} rsf=${START_FAILED:-} rrc
-      UNITS_FREE=$(( slots * 2 )) red_floor_start "$reds" "$slots" "pace target: $full"; rrc=$?
-      [ "$rrc" = 0 ] && launch_failed_only "$rbefore" "$rsf" || return "$rrc"
-    fi
-    # The chain floor is the one other interrupt of a full target (ask wkvV3B): a ready urgent or high plan phase
-    # or validate item is the next step of work already started, and chain-lag times its handoff. Canaries, a
-    # plan's first phase and idle projects wait their turn in the class mix (plan vast-soaring-prism P3).
-    local cslots; cslots=$(chain_floor_slots)
-    if [ "$cslots" -gt 0 ]; then
-      local cbefore=${STARTED:-0} crc
-      [ -n "$queued" ] || queued=${NEXT_QUEUED-$(next_items --points)}
-      chain_floor_start "$queued" "$cslots" "pace target: $full"; crc=$?
-      case "$crc" in 0 | "$FLOOR_SHUT") ;; *) return "$crc" ;; esac
-      [ "${STARTED:-0}" -eq "$cbefore" ] || return 0
-    fi
-    local before=${STARTED:-0} prc
+    # No red, chain or sprint floor goes past a full fleet: their items start first once room frees (pass_order),
+    # through the same load, memory and weekly pace gates as any start (plan floors-obey-load P1).
+    local queued='' before=${STARTED:-0} prc
     # The pace target is Claude's: an item that routes to another source with room starts past it.
     if [ "$gap" -le 0 ]; then
-      [ -n "$queued" ] || queued=${NEXT_QUEUED-$(next_items --points)}
+      queued=${NEXT_QUEUED-$(next_items --points)}
       other_source_start "$queued" "pace target: $full"; prc=$?
       case "$prc" in 0 | "$FLOOR_SHUT") ;; *) return "$prc" ;; esac
       [ "${STARTED:-0}" -eq "$before" ] || return 0

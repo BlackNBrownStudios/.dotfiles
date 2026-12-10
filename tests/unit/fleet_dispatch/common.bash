@@ -128,7 +128,6 @@ setup() {
   export DISPATCH_FEED_TTL=0 DISPATCH_FEED_CACHE="$SANDBOX/promote-feed.json"   # promote reads the board every time unless a test is about promote_feed
   export DISPATCH_KEPT_MIN=0   # headroom and hosts read now unless a test is about kept_read, as a test changes the fixtures after a pass
   export DISPATCH_START_LOAD=0   # a start adds no pending load unless a test is about it, whatever the runner's cores
-  export DISPATCH_PER_PASS=1   # one start a pass unless a test is about it; the shipped default, 0, is no cap
   printf '%s\n' 'policy' '- (fits) dispatch' '- (unclear) not clear' > "$DISPATCH_POLICY"
   mkdir -p "$SANDBOX/repos/game" "$SANDBOX/repos/app" "$SANDBOX/sheets"
   : > "$NOTES_FIXTURE/tmux.sessions.lab"
@@ -593,14 +592,13 @@ room_on_floor() {
   acct alt:pace:/home/u/.claude-personal
 }
 
-# 2026-11-06: reds sat queued behind a machine held by Unity CI (load 1.4x, 96.5 C), which no floor then
-# lifted. The human chose a floor of red starts of its own.
+# red_held_machine -- a machine held by fleet-assess and load, the account past its weekly pace alone: as
+# Unity CI held reds on 2026-11-06 (load 1.4x, 96.5 C). No floor lifts it (plan floors-obey-load P1).
 red_held_machine() {
   project game beta "$SANDBOX/repos/game"
   room_on_floor
   stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; [ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
-  export DISPATCH_PER_PASS=3 DISPATCH_RED_FLOOR=2
 }
 
 # finding <rule> <scope> [repos json] [bind] -- one finding row fleet-bench reports as firing now

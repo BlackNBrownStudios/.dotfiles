@@ -1356,3 +1356,29 @@ test("dispatch cannot run twice while pending, and navigation hides the previous
     assert.equal(vm.runInContext("bWave.rows.size", ctx), 0);
   } finally { ctx.fetch = was; }
 });
+
+test("an opened project's head shows its state pill and its merged PRs by hour, none of another project's", async () => {
+  const merges = (o) => ({ ...page, merges_today: o });
+  const open = async (m) => {
+    ctx.answers = { "/api/projects/demo/page": merges(m), "/api/projects/demo/lists/systems": plist(P_SYS_COLS, page.systems) };
+    draw(list([card({ state: "at risk", state_level: "warn" })]), "bnb/demo");
+    await settle();
+    return read().head;
+  };
+  // hub_core::boards::project_hours as sent: the grid's hours, this project's counts in them.
+  let head = await open({ hours: [16, 17, 18], counts: [2, 0, 1], total: 3 });
+  assert.match(head, /<span class="cchip state warn">At risk<\/span>/, "the state pill");
+  assert.match(head, /<div class="cline">merged today: 3<\/div>/);
+  assert.match(head, /data-key="h16" data-tip="16:00 2 merged"/);
+  assert.match(head, /data-key="h17" data-tip="17:00 0 merged"/);
+  assert.match(head, /data-key="h18" data-tip="18:00 1 merged"/);
+  assert.match(head, /data-key="h9" data-tip="09:00 0 merged"/, "an hour outside the span is a zero column");
+  // A project that merged nothing today says so, and draws no strip.
+  head = await open({ hours: [], counts: [], total: 0 });
+  assert.match(head, /merged today: nothing yet/);
+  assert.doesNotMatch(head, /data-key="h16"/);
+  // NEGATIVE CONTROL: no day record for today reads as not read, never as nothing merged.
+  head = await open(null);
+  assert.match(head, /merged today: not read/);
+  assert.doesNotMatch(head, /nothing yet/);
+});

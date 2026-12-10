@@ -160,9 +160,8 @@ cmd_starved() {
   [ -n "$stopped$items$board$low" ] || { starved_side "$dead" "$kpi" "$fill"; return; }
   # A full fleet is working, not blocked (cmd_run): at its pace target no pass starts a high item,
   # so one waits on sessions finishing, and no pass reaches the fill there, so unjudged board rows
-  # wait too (board_starved is not read). Only that case holds: an urgent item or fresh ask may preempt a runner session there, and the red
-  # and human floors go past the target, so a red item, a standing
-  # hold or low water still trips. On 11-11 this tripped 4h at 42 of 25 live sessions. Once the
+  # wait too (board_starved is not read). Only that case holds: an urgent item, a red (urgent at add) or a fresh
+  # ask may preempt a runner session there, so one of those, a standing hold or low water still trips. On 11-11 this tripped 4h at 42 of 25 live sessions. Once the
   # fleet is under its target, a waiting item trips it at once.
   if [ -n "$TOTAL_LIVE" ] && [ "$TOTAL_LIVE" -ge "$TARGET" ] && [ "$TARGET_BY" != unread ] && [ -z "$stopped$low" ] &&
     ! grep -qE '\(urgent, |, (red|ask), ' <<<"$items"; then
@@ -176,16 +175,10 @@ cmd_starved() {
   why=$(gate)
   if [ -n "$why" ] && ! sed 's/; /\n/g' <<<"$why" | grep -qvE '^(fleet-assess says HOLD|load )' &&
     [ "$room" = 0 ]; then
-    # How many approved plan phases wait on load, beside the plan load floor that lets some past it. With
-    # that floor full they wait on the human's own bound (DISPATCH_PLAN_LOAD_FLOOR): not starved.
-    local live_pl note
-    live_pl=$(live_plans | grep -c . || true)
-    note="$(jq -s '[.[] | select((.plan // "") != "")] | length' <<<"$mine") approved plan phase(s) wait on load; the plan load floor has $live_pl of DISPATCH_PLAN_LOAD_FLOOR=$DISPATCH_PLAN_LOAD_FLOOR live"
-    if [ "${DISPATCH_PLAN_LOAD_FLOOR:-0}" -gt 0 ] 2>/dev/null && [ "$live_pl" -ge "$DISPATCH_PLAN_LOAD_FLOOR" ]; then
-      human=$(jq -r 'select((.plan // "") == "") | '"$fmt" <<<"$mine")
-    fi
-    [ -n "$human" ] || { echo "held by load ($why), so nothing is starved ($note)"; starved_side "$dead" "$kpi" "$fill"; return; }
-    starve_mark item; echo "held by load ($why), and the human's urgent items wait on it ($note):"
+    # Load holds every start, approved plan phases too (no plan load floor, plan floors-obey-load P1), so the
+    # human's urgent items waiting on it are named: the human sees load is what holds their work.
+    [ -n "$human" ] || { echo "held by load ($why), so nothing is starved"; starved_side "$dead" "$kpi" "$fill"; return; }
+    starve_mark item; echo "held by load ($why), and the human's urgent items wait on it:"
     sed 's/^/  /' <<<"$human"
   fi
   # shellcheck source=/dev/null
@@ -213,13 +206,41 @@ starved_run() {
   cmd_starved >"$out" || rc=$?
   # A pass clears every branch; a probe that failed (rc 2 and up) leaves the last record as it was.
   [ "$rc" = 1 ] || : >"$starve_marks"
+  # A twin trips whatever else holds or moves the queue: no hold, load or run start clears it, since no
+  # pass can start that item until one copy goes. On a trip it goes before the probe's own lines, whose last
+  # one triage files the red under; on a clean probe it replaces the body, which said nothing starved.
+  local twins
+  twins=$(queue_twins)
+  if [ -n "$twins" ]; then
+    starve_mark twin
+    if [ "$rc" = 0 ]; then
+      rc=1; printf '%s\n' "$twins" >"$out"
+    else
+      printf '%s\n' "$twins" | cat - "$out" >"$out.t" && mv "$out.t" "$out"
+    fi
+  fi
   [ "$rc" -gt 1 ] || starve_record "$starve_marks"
   [ "$rc" != 1 ] || starve_reason "$starve_marks"
   cat "$out"; rm -f "$out" "$starve_marks"
   return "$rc"
 }
 
-# starve_mark <branch>... -- notes each branch cmd_starved prints a trip for (hold, item, unjudged, low, fill, or row:<key>
+# queue_twins -> one line for each slug held in two or more active queue files, which agent-queue refuses every op
+# on ('one item in 2 active files'), so dispatch can never start it; nothing when there is none. Read from the
+# files' headers, as agent-queue's own lookup reads them. Two hosts adding one slug inside one sync gap made one
+# (store-sync slug_twins settles that kind at the merge), and nothing paged for 4h: validate-ar-8107-225b6ad6, 2026-12-08.
+queue_twins() {
+  local q f files=()
+  q=${AGENT_QUEUE_DIR:-$(store_dir queue 2>/dev/null)} || return 0
+  for f in "$q"/{queued,running,waiting,review}/*.md; do [ ! -e "$f" ] || files+=("$f"); done
+  [ "${#files[@]}" -gt 1 ] || return 0
+  awk 'FNR == 1 { fm = 1 } fm && /^---$/ { fm = 0 }
+    fm && sub(/^slug: */, "") { sub(/[ \t\r]+$/, ""); if ($0 != "") { n[$0]++; at[$0] = at[$0] " " FILENAME }; fm = 0 }
+    END { for (s in n) if (n[s] > 1) printf "%s is one item in %d active files:%s; agent-queue refuses every op on it, so no pass starts it: keep the right copy and delete the other\n", s, n[s], at[s] }' \
+    "${files[@]}" | sort
+}
+
+# starve_mark <branch>... -- notes each branch cmd_starved prints a trip for (hold, item, unjudged, low, fill, twin, or row:<key>
 # for each stuck or unowned row) in the marks file of the starved_run that called it; nothing outside one.
 starve_mark() {
   [ -z "${starve_marks:-}" ] || printf '%s\n' "$@" >>"$starve_marks"
@@ -231,7 +252,7 @@ starve_record() {
   local tmp
   mkdir -p "${STARVED_REC%/*}" && tmp=$(mktemp "$STARVED_REC.XXXXXX") || return 0
   jq -cRn '[inputs] as $m | {ts: (now | floor)}
-    + ([("hold", "item", "unjudged", "low", "fill") as $b | {("starve_" + $b): (if any($m[]; . == $b) then 1 else 0 end)}] | add)
+    + ([("hold", "item", "unjudged", "low", "fill", "twin") as $b | {("starve_" + $b): (if any($m[]; . == $b) then 1 else 0 end)}] | add)
     + {starve_rows: ($m | map(select(startswith("row:"))) | unique | length)}' <"$1" >"$tmp" &&
     mv "$tmp" "$STARVED_REC" || rm -f "$tmp"
 }
@@ -247,6 +268,7 @@ starve_reason() {
   ! grep -qx unjudged "$1" || why+=("board rows unjudged, none judged in $DISPATCH_STARVED_MIN min")
   ! grep -qx low "$1" || why+=("up next under the low water with rows to pick and no start")
   ! grep -qx fill "$1" || why+=("the fill held on every pass over $DISPATCH_STARVED_MIN min on a board behind origin, with rows to pick")
+  ! grep -qx twin "$1" || why+=("a queue item in two active files, which no pass can start")
   [ "${#why[@]}" = 0 ] || printf 'reason: %s\n' "$(printf '%s; ' "${why[@]}" | sed 's/; $//')"
 }
 
@@ -872,7 +894,7 @@ row_state_facts() {
 # headroom [--json] [--live] -- the window over the limits: how many more queue items a start could take now
 # (free run units, this machine's plus the workers' as pass_room counts them, while every gate is
 # open, else 0 and the gate that holds), and the margin under
-# the load cap. The human reads it before raising DISPATCH_PER_PASS or a pace target; nothing
+# the load cap. The human reads it before raising a pace target; nothing
 # here raises a limit. The last pass's (HEADROOM) while it is younger than DISPATCH_KEPT_MIN: a read now asks
 # every session's tmux and every worker, 80 s on the lease holder at load 30 (2026-12-08, ar-7988); --live reads now.
 cmd_headroom() {
@@ -887,7 +909,7 @@ cmd_headroom() {
 # headroom_now -> the headroom read now, one JSON line: the pass writes it to HEADROOM after its starts, in its own
 # process, so the probe it made stands (probe_hosts runs only when none has).
 headroom_now() {
-  local runs live hand units_max slots remote load load1 busy cores runnable why could=0 red_live red_watch starts pend UNITS_FREE HOLDER_FREE room
+  local runs live hand units_max slots remote load load1 busy cores runnable why could=0 starts pend UNITS_FREE HOLDER_FREE room
   # One room read for the pace target and the gate: headroom starts nothing, so it cannot go stale.
   local ACCT_ROWS; ACCT_ROWS=$(claude-acct room --json 2>/dev/null)
   pace_target
@@ -895,7 +917,6 @@ headroom_now() {
   # the workers: the gate's machine pace lifts while a worker is open, so read them as a pass does (after a pass, its own reading stands).
   runs=$(live_runs); live=$(units_on '' <<<"$runs")
   [ ${#HOST_PROBE[@]} -gt 0 ] || probe_hosts
-  red_live=$(live_reds | grep -c . || true) red_watch=$(watch_reds)
   hand=$(live_hand | grep -c . || true)
   remote=$(workers_free); room=$(holder_room); own_room "$live" "" "$room"; units_max=$(( live + (UNITS_FREE > 0 ? UNITS_FREE : 0) )); slots=$(( (UNITS_FREE > 0 ? UNITS_FREE : 0) + remote ))
   # The fleet's room under the target bounds the units a pass may fill; unknown, it is none.
@@ -911,19 +932,18 @@ headroom_now() {
   local focus_runnable=0; load_focus; share_state
   [ -z "$FOCUS_PROJECTS" ] || focus_runnable=$(jq -s <<<"$items" --arg f " $FOCUS_PROJECTS " '[.[] | select(.project as $p | $f | contains(" \($p) "))] | length')
   # bounded: every --argjson here is one count, flag or number
-  jq -cn --argjson red_floor "${DISPATCH_RED_FLOOR:-0}" --argjson red_live "$red_live" --argjson red_watch "${red_watch:-0}" --argjson runnable "$runnable" --argjson live "$live" --argjson hand "$hand" --argjson max_live "$TARGET" --argjson units_max "$units_max" --argjson workers_free "$remote" --argjson own_free "$UNITS_FREE" --arg room_why "${room#* }" --argjson hosts "$(host_sizes)" \
+  jq -cn --argjson runnable "$runnable" --argjson live "$live" --argjson hand "$hand" --argjson max_live "$TARGET" --argjson units_max "$units_max" --argjson workers_free "$remote" --argjson own_free "$UNITS_FREE" --arg room_why "${room#* }" --argjson hosts "$(host_sizes)" \
     --arg total_live "${TOTAL_LIVE:-}" --arg needs "${NEEDS_LIVE:-}" --arg working "${WORKING_LIVE:-}" \
-    --argjson per_pass "$PER_PASS" --arg level "$LEVEL" --argjson could "$could" --argjson cores "$cores" \
+    --arg level "$LEVEL" --argjson could "$could" --argjson cores "$cores" \
     --arg load "${load:-}" --arg load1 "${load1#-}" --arg busy "${busy#-}" --argjson starts "$starts" --argjson pend "$pend" --arg max_load "$MAX_LOAD" --arg held "$why" \
     --arg focus "$FOCUS_PROJECTS" --argjson focus_runnable "${focus_runnable:-0}" --argjson share "$SHARE_STATE" --argjson share_h "$DISPATCH_PROJECT_SHARE_H" \
     --argjson starved_min "$DISPATCH_STARVED_MIN" '
     def num: if . == "" then null else tonumber end;
-    {could_start: $could, per_pass: $per_pass, level: $level, per_pass_limited: ($per_pass > 0 and $could > $per_pass),
+    {could_start: $could, level: $level,
      runnable: $runnable, live_runs: $live, live_hand: $hand, max_live: $max_live, units_max: $units_max, slots_free: $own_free, room_why: $room_why, workers_free: $workers_free, hosts: $hosts,
      target: $max_live, total_live: ($total_live | num), needs: ($needs | num), working: ($working | num),
      load: ($load | num), load1: ($load1 | num), cpu_busy: ($busy | num), starting: $starts, load_pending: $pend, load_cap: (($max_load | tonumber) * $cores * 100 | round / 100),
      load_room: (if $load == "" then null else ((($max_load | tonumber) * $cores) - ($load | tonumber) - $pend) * 100 | round / 100 end),
-     red_floor: $red_floor, red_watch: $red_watch, red_live: $red_live,
      focus: ($focus | split(" ") | map(select(. != ""))), focus_runnable: $focus_runnable,
      project_share: ($share | .hours = $share_h | .total as $t
        | .projects |= map_values(.pct = (if $t > 0 then .n * 100 / $t | round else null end))),
@@ -947,12 +967,11 @@ headroom_now() {
 
 # headroom_text -> the headroom JSON on stdin as the lines a human reads
 headroom_text() {
-  jq -r '"could start now: \(.could_start) of \(.runnable) runnable (a pass starts \(if .per_pass > 0 then "up to \(.per_pass)" else "what the gates allow" end), level \(.level))" +
+  jq -r '"could start now: \(.could_start) of \(.runnable) runnable (a pass starts what the gates allow, level \(.level))" +
         (if .held then ", held: \(.held)" else "" end),
         "  pace:      \(.total_live // "?") of \(.target) live Claude sessions (\(.needs // "?") more wait on the human, not counted), the pace target (the live ones plus the Opus sessions the Claude spend has spare at pace); hand starts count toward it and are never refused",
         "  run units: \(.live_runs)/\(.units_max) used\(if .units_max < .max_live then " (this machine'"'"'s memory: \(if .room_why == "" then "unread" else .room_why end))" else "" end), \(.slots_free) free (heavy 2, light 1), \(.workers_free) more free on the workers, \(.live_hand) more started by hand",
         "  load:      \(.load // "?")\(if .cpu_busy != null then " (1-min load \(.load1), \(.cpu_busy) cores busy; the pace reads the lower)" else "" end)\(if .starting > 0 then " plus \(.load_pending) for \(.starting) started in the last '"$WAKE_SETTLE_MIN"' min" else "" end) of a \(.load_cap) cap, \(.load_room // "?") room",
-        "  red floor: \(.red_live) of \(if .red_floor > 0 then .red_floor + .red_watch else 0 end) red sessions live (\(.red_floor), plus \(.red_watch) for tripped watches); under it the pace target, weekly pace, load and fleet-assess do not hold a red",
         (def line: to_entries | map("\(.key) \(.value)") | join(", ") | if . == "" then "none" else . end;
           .project_share as $s | $s.projects | to_entries[] | (.value.doors // {}) as $d
           | "  project share: \(.key) \(.value.n) of \($s.total) items started in \($s.hours)h, \(.value.pct // 0)% against a \(.value.cap)% cap\(if .value.full then ": full, so only the doors that pass it start its items until nothing else can" else "" end)",
@@ -1067,7 +1086,7 @@ starve_fresh() {
 # hold has stopped the passes (0 with none, so the series never goes stale; its words are `stopped`'s).
 # The starved verdict is not here: the queue-starved watch publishes it (watch/queue_starved), and
 # recomputing it here made stats take 18s of the publisher's lock (ar-2310). What it tripped on is the record the
-# last `starved` run wrote (STARVED_REC, starve_record): starve_hold, starve_item, starve_unjudged, starve_low and starve_fill as 0/1
+# last `starved` run wrote (STARVED_REC, starve_record): starve_hold, starve_item, starve_twin, starve_unjudged, starve_low and starve_fill as 0/1
 # and starve_rows a count, so the hub's starve line names its branch (queue_verdict.rs); left out when the record is
 # missing, unreadable or older than twice DISPATCH_STARVED_MIN (another host's, or a watch that stopped running).
 # stats --room prints only room_max_live, the pace target the last pass published ({} when stale), read from

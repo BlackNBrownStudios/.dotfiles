@@ -413,6 +413,7 @@ const RUNNER_COLS = {
   recent_calls: [["when", "took", "model", "cost", "tokens", "ok", "trace"], ["all", "ok", "error"]],
   rules: [["rule", "calls", "scored", "precision", "false_defer", "live"], ["all", "live", "off"]],
   cells: [["type", "level", "verdicts", "scored", "precision", "pending", "live", "audited", "raised"], ["all", "live", "off"]],
+  steps: [["when", "action", "project", "id", "line", "why", "lane", "by"], ["all", "filed", "dup", "planned", "left", "asked", "refused"]],
 };
 const runnerList = (list, [cols, states]) => {
   const t = table(list.length, cols, states), pages = Math.ceil(list.length / RUNNER_ROWS);
@@ -421,9 +422,10 @@ const runnerList = (list, [cols, states]) => {
 function runnerPage(name, o) {
   const { runs, activity, ...p } = runnerRecord(name, o);
   const { recent, ...calls } = p.calls;
-  const lists = { runs, activity, recent_calls: recent, rules: p.registry.eval?.rules || [], cells: p.extras.judge?.cells || [] };
+  const lists = { runs, activity, recent_calls: recent, rules: p.registry.eval?.rules || [], cells: p.extras.judge?.cells || [], steps: p.extras.steps || [] };
   if (p.registry.eval) { const { rules, ...e } = p.registry.eval; p.registry = { ...p.registry, eval: e }; }
   if (p.extras.judge) { const { cells, ...j } = p.extras.judge; p.extras = { ...p.extras, judge: j }; }
+  if (p.extras.steps) { const { steps, ...x } = p.extras; p.extras = x; }
   return { ...p, calls, tables: Object.fromEntries(Object.entries(lists).map(([k, l]) => [k, runnerList(l, RUNNER_COLS[k])])) };
 }
 const runnerRecord = (name, { running, runs, older, calls, conf, rules = 0, extras = { kind: "none" }, instructed = false }) => ({

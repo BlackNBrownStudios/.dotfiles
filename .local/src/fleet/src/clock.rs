@@ -56,12 +56,11 @@ fn broken_down(t: i64, local: bool) -> Tm {
     tm
 }
 
-/// `date -u -Is` for `t`: `2026-12-07T21:00:05+00:00`. UTC, so lines from every host and either
-/// side of a DST change compare as strings.
-pub fn utc_iso(t: i64) -> String {
-    let tm = broken_down(t, false);
+/// `%Y-%m-%dT%H:%M:%S` for `t`, in the local zone or UTC: the one layout every stamp below cuts.
+fn iso(t: i64, local: bool) -> String {
+    let tm = broken_down(t, local);
     format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}+00:00",
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}",
         tm.year + 1900,
         tm.mon + 1,
         tm.mday,
@@ -71,29 +70,31 @@ pub fn utc_iso(t: i64) -> String {
     )
 }
 
+/// `date -u -Is` for `t`: `2026-12-07T21:00:05+00:00`. UTC, so lines from every host and either
+/// side of a DST change compare as strings.
+pub fn utc_iso(t: i64) -> String {
+    format!("{}+00:00", iso(t, false))
+}
+
 /// `date -u +%Y-%m-%dT%H:%M:%SZ` for `t` (fmt.sh `now_utc`): the stamp the admission log keeps and
 /// compares as a string.
 pub fn utc_z(t: i64) -> String {
-    format!("{}Z", &utc_iso(t)[..19])
+    format!("{}Z", iso(t, false))
 }
 
 /// `date +%F` for `t`, in the local zone: the day a done item is filed under.
 pub fn local_day(t: i64) -> String {
-    let tm = broken_down(t, true);
-    format!("{:04}-{:02}-{:02}", tm.year + 1900, tm.mon + 1, tm.mday)
+    iso(t, true)[..10].to_string()
 }
 
 /// `printf '%(%Y-%m-%dT%H:%M)T'` for `t`, in the local zone: the minute the hold tags compare against.
 pub fn local_minute(t: i64) -> String {
-    let tm = broken_down(t, true);
-    format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}",
-        tm.year + 1900,
-        tm.mon + 1,
-        tm.mday,
-        tm.hour,
-        tm.min
-    )
+    iso(t, true)[..16].to_string()
+}
+
+/// `date +%Y%m%d-%H%M%S` for `t`, in the local zone: the stamp an item's file name opens with.
+pub fn local_stamp(t: i64) -> String {
+    iso(t, true).replace(['-', ':'], "").replace('T', "-")
 }
 
 /// The numbers of `s` in order, split on any other character: `2026-12-08T17:05` is 2026 12 8 17 5.
@@ -168,6 +169,21 @@ pub fn iso_epoch(s: &str) -> Option<i64> {
     Some(days * 86_400 + n[3] * 3600 + n[4] * 60 + n[5] - off)
 }
 
+/// Epoch seconds of a stamp `YYYY-MM-DDTHH:MM:SS`, an optional fraction, then `Z`, `+HHMM` or
+/// `+HH:MM` (`local_iso`, `utc_iso` and `date -Is` all write one): `iso_epoch` that wants a zone and
+/// takes a fraction. Anything else is None.
+pub fn stamp_epoch(s: &str) -> Option<i64> {
+    let (civil, rest) = (s.get(..19)?, s.get(19..)?);
+    let rest = match rest.strip_prefix('.') {
+        Some(r) => r.trim_start_matches(|c: char| c.is_ascii_digit()),
+        None => rest,
+    };
+    if rest.is_empty() || civil.as_bytes()[10] != b'T' {
+        return None;
+    }
+    iso_epoch(&format!("{civil}{rest}"))
+}
+
 /// jq's `strflocaltime("%Y-%m-%dT%H:%M:%S%z")` for `t`: `2026-12-07T13:00:05-0800`, also the stamp
 /// fmt.sh `now_iso` writes into an ask.
 pub fn local_iso(t: i64) -> String {
@@ -195,6 +211,18 @@ pub fn local_hm(t: i64) -> String {
     let tm = broken_down(t, true);
     let day = DAYS.get(tm.wday as usize).copied().unwrap_or("?");
     format!("{day} {:02}:{:02}", tm.hour, tm.min)
+}
+
+/// `date -d @t '+%m-%d %H:%M'` (and jq's `strflocaltime("%m-%d %H:%M")`) in the local zone.
+pub fn local_md_hm(t: i64) -> String {
+    let tm = broken_down(t, true);
+    format!(
+        "{:02}-{:02} {:02}:{:02}",
+        tm.mon + 1,
+        tm.mday,
+        tm.hour,
+        tm.min
+    )
 }
 
 /// Days since 1970-01-01 of a `YYYY-MM-DD` (strptime's `%Y-%m-%d`, then timegm, which carries a
@@ -351,6 +379,15 @@ mod tests {
     }
 
     #[test]
+    fn local_stamp_is_the_local_minute_and_second_without_separators() {
+        let t = 1_733_605_205;
+        let (st, min) = (local_stamp(t), local_minute(t));
+        assert_eq!(st.len(), 15, "{st}");
+        assert_eq!(&st[..13], min.replace(['-', ':'], "").replace('T', "-"));
+        assert_eq!(&st[13..], "05", "{st}");
+    }
+
+    #[test]
     fn local_iso_reads_back_as_the_same_second() {
         for t in [0, 1_733_605_205, now()] {
             let s = local_iso(t);
@@ -423,6 +460,30 @@ mod tests {
         assert_eq!(from_utc_iso("1960-01-01T00:00:00Z"), Ok(-315_619_200));
         assert!(from_utc_iso("1969-12-31T23:59:59Z").is_err());
         assert!(from_utc_iso("1969-12-31T23:59:58Z").is_err());
+    }
+
+    #[test]
+    fn stamp_epoch_takes_each_zone_form_and_nothing_else() {
+        let t = 1_733_605_205;
+        for s in [
+            "2024-12-07T21:00:05Z",
+            "2024-12-07T21:00:05+00:00",
+            "2024-12-07T13:00:05-0800",
+            "2024-12-07T13:00:05-08:00",
+            "2024-12-08T02:30:05+0530",
+            "2024-12-07T21:00:05.360Z",
+        ] {
+            assert_eq!(stamp_epoch(s), Some(t), "{s}");
+        }
+        for s in [
+            "",
+            "2024-12-07T21:00:05",
+            "2024-12-07 21:00:05Z",
+            "2024-12-07T21:00:05+8",
+            "soon",
+        ] {
+            assert_eq!(stamp_epoch(s), None, "{s}");
+        }
     }
 
     #[test]

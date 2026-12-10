@@ -10,16 +10,19 @@ load 'fleet_dispatch_run_holds'
   red_held_machine
   worker '2.0 16 1 50'
   agent-queue add --project game --slug red-vault --priority urgent --tags 'red watch cause:ab12' "check(watch): vault tripped" >/dev/null
-  # Held here with no red floor, the red waits for this machine with a worker open.
-  DISPATCH_RED_FLOOR=0 run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  # Held here, the red waits for this machine with a worker open: no floor starts it past the hold.
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --partial 'red-vault (fleet-assess says HOLD'
   assert_output --partial 'and no fleet worker takes it)'
   assert_not_called 'wt new'
-  # The red floor open, the red starts here, past the hold, and still not on the worker.
+  # The machine clear and the account under its pace, the red starts here, still not on the worker.
+  echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
+  stub fleet-assess '[ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
+  acct alt:ok:/home/u/.claude-personal
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_output --partial 'started queue item red-vault on the red floor'
+  assert_output --partial 'started queue item red-vault'
   assert_called "wt new --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=red-vault"
   assert_not_called 'wt new --host'
 }
@@ -40,12 +43,13 @@ load 'fleet_dispatch_run_holds'
 # ar-8363: a full store-sync holds store-sync's one lock, so a push inside each launch ran a round's worker starts one
 # after another (11 starts of one round recorded over 82 s on 2026-12-08).
 @test "a round's worker starts share one store push before their panes and one after, never one a launch (ar-8363)" {
+  export ACCT_FLEET_CAP=2   # the round holds the two starts; the board's top-up row waits for the next pass
   game_ready
   worker '2.0 16 1 50'
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
   agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
   agent-queue add --project game --slug fix-sound --priority high "Fix the sound" >/dev/null
-  DISPATCH_PER_PASS=2 run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=fix-menu"
   assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=fix-sound"

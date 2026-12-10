@@ -43,6 +43,8 @@
 //!   `review-sections-table --top N` renders it.
 //! - `review-pr-repos`: the repo names of the PRs on stdin; `review-prs --now EPOCH --prs FILE
 //!   --items FILE --branches FILE --lim JSON --off FILE` classes them and the idle branches.
+//! - The scorecard's sections and the verbs that print one (`scorecard::OPS`): each op's flags are
+//!   in `scorecard::show_op`, its inputs the files scorecard.sh gathers.
 //!
 //! The kpi ops read the rows kpi_json slurped: `--outcomes`, `--ci`, `--canary` and `--tokens`, each a
 //! file of JSON values.
@@ -96,12 +98,19 @@
 //!   --flow F --default-min M --basis-min N --cal-min-n N --cal-lo X --cal-hi X --map F --live F
 //!   --pace F --scores F`: forecast_json's document, the schedule, band, drain and placed queue items
 //!   (forecast.rs); `forecast-text` prints that document, on stdin, as cmd_forecast's lines.
+//!
+//! - `pipeline-json --now EPOCH --registry FILE --limits FILE --profile P --intake-dir DIR
+//!   --intake-tail N [--ingest FILE] [--conf-dir DIR] [--stopped FILE] [--items FILE] [--done FILE]
+//!   [--feed FILE] [--record FILE] [--verdicts FILE] [--headroom FILE] [--passes FILE]
+//!   [--low-water N] [--holder HOST]`: chain.sh's pipeline snapshot, compact, over the reads it
+//!   gathered; a source with no flag is one it could not read, so its numbers are null. Exits 1
+//!   when the stage registry cannot be read.
 
 mod eta;
 
 use super::{
-    board, churn, findings, flow, forecast, kpi, live, outcomes, prom, queue, requests, review,
-    routes, sample, startup,
+    board, churn, findings, flow, forecast, kpi, live, outcomes, pipeline, prom, queue, requests,
+    review, routes, sample, startup,
 };
 use crate::call::Call;
 use crate::json;
@@ -110,7 +119,7 @@ use std::path::Path;
 
 pub use crate::call::EX_USAGE;
 
-enum Fail {
+pub(super) enum Fail {
     Usage(String),
     Read(String),
 }
@@ -123,7 +132,7 @@ impl From<String> for Fail {
 
 /// Refuses a word, or a flag outside `known` (a free function: `Call`'s methods are one namespace
 /// across every tool's cli).
-fn flags_only(c: &Call, known: &[&str]) -> Result<(), String> {
+pub(super) fn flags_only(c: &Call, known: &[&str]) -> Result<(), String> {
     if let Some(w) = c.words.first() {
         return Err(format!("{}: no word {w}", c.op));
     }
@@ -138,11 +147,11 @@ fn known_flags(c: &Call, known: &[&str]) -> Result<(), String> {
     }
 }
 
-fn need<'a>(c: &'a Call, flag: &str) -> Result<&'a str, String> {
+pub(super) fn need<'a>(c: &'a Call, flag: &str) -> Result<&'a str, String> {
     c.flag(flag).ok_or_else(|| format!("{} needs {flag}", c.op))
 }
 
-fn whole<T: std::str::FromStr>(c: &Call, flag: &str) -> Result<T, String> {
+pub(super) fn whole<T: std::str::FromStr>(c: &Call, flag: &str) -> Result<T, String> {
     need(c, flag)?
         .parse()
         .map_err(|_| format!("{}: {flag} is a whole number", c.op))
@@ -173,7 +182,7 @@ fn rows_at(c: &Call, flag: &str) -> Result<Vec<json::Value>, Fail> {
     sample::rows(Path::new(need(c, flag)?)).map_err(Fail::Read)
 }
 
-fn first_at(c: &Call, flag: &str) -> Result<json::Value, Fail> {
+pub(super) fn first_at(c: &Call, flag: &str) -> Result<json::Value, Fail> {
     board::first(Path::new(need(c, flag)?)).map_err(Fail::Read)
 }
 
@@ -259,7 +268,7 @@ fn line(text: &str) -> String {
     }
 }
 
-fn print(text: &str) -> Result<(), Fail> {
+pub(super) fn print(text: &str) -> Result<(), Fail> {
     let mut out = std::io::stdout().lock();
     out.write_all(text.as_bytes())
         .and_then(|()| out.flush())
@@ -321,7 +330,7 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "startup" => return startup_op(c),
         "churn" => return churn_op(c),
-        _ if queue_requests_op(c)? || flow_op(c)? => {}
+        _ if queue_requests_op(c)? || flow_op(c)? || super::scorecard::op(c)? => {}
         _ => return routes_op(c).map(|()| 0),
     }
     Ok(0)
@@ -994,12 +1003,13 @@ fn render(c: &Call, v: &json::Value, text: fn(&json::Value) -> String) -> Result
     })
 }
 
-/// The flow ops (flow.rs); false for an op that is none of them.
+/// The flow ops (flow.rs) and pipeline-json (pipeline/); false for an op that is none of them.
 fn flow_op(c: &Call) -> Result<bool, Fail> {
     match c.op.as_str() {
         "flow" => flow_cmd(c)?,
         "vs" => vs_cmd(c)?,
         "forecast-scores" => scores_cmd(c)?,
+        "pipeline-json" => pipeline_cmd(c)?,
         _ => return Ok(false),
     }
     Ok(true)
@@ -1041,6 +1051,59 @@ fn scores_cmd(c: &Call) -> Result<(), Fail> {
         }
     }
     print(&out)
+}
+
+/// pipeline-json: the pipeline snapshot over the sources chain.sh gathered.
+fn pipeline_cmd(c: &Call) -> Result<(), Fail> {
+    const OPTIONAL: [&str; 13] = [
+        "--ingest",
+        "--conf-dir",
+        "--stopped",
+        "--items",
+        "--done",
+        "--feed",
+        "--record",
+        "--verdicts",
+        "--headroom",
+        "--passes",
+        "--low-water",
+        "--holder",
+        "--intake-dir",
+    ];
+    let required = [
+        "--now",
+        "--registry",
+        "--limits",
+        "--profile",
+        "--intake-tail",
+    ];
+    flags_only(c, &[&OPTIONAL[..], &required].concat())?;
+    let path = |f: &str| c.flag(f).map(Path::new);
+    let low_water = match c.flag("--low-water") {
+        Some(_) => Some(whole::<f64>(c, "--low-water")?),
+        None => None,
+    };
+    let src = pipeline::Sources {
+        t: whole(c, "--now")?,
+        registry: Path::new(need(c, "--registry")?),
+        limits: Path::new(need(c, "--limits")?),
+        profile: need(c, "--profile")?,
+        ingest: path("--ingest"),
+        conf_dir: path("--conf-dir"),
+        intake_dir: c.flag("--intake-dir"),
+        intake_tail: whole(c, "--intake-tail")?,
+        stopped: path("--stopped"),
+        items: path("--items"),
+        done: path("--done"),
+        feed: path("--feed"),
+        record: path("--record"),
+        verdicts: path("--verdicts"),
+        headroom: path("--headroom"),
+        passes: path("--passes"),
+        low_water,
+        holder: c.flag("--holder").unwrap_or(""),
+    };
+    print(&(pipeline::json(&src).map_err(Fail::Read)?.to_json() + "\n"))
 }
 
 const SWITCHES: [&str; 11] = [

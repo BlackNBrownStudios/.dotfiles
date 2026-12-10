@@ -333,6 +333,22 @@ post_write_ask() {
   } > "$1"
 }
 
+# post_settle <file> <kind> <extra> <wait>: what settles a judged ask before any answer of the
+# judge's own. An older ask on the same question settles it, and a joined ask prints the one it
+# joined, as a shared blocker does (joined_reply); then a knowledge route and a standing order
+# (ask/route.rs). Returns 10 when neither settled it and post goes on, else the status post returns.
+post_settle() {
+  local f="$1" settled rc=0
+  settled="$(ask_store settle-by-verdict -- "$f")" || settled=""
+  if [[ "$settled" == joined\ * ]]; then
+    joined_reply "$(ask_file "${settled#joined }")" "This question" "the same question" "$4"
+    return
+  fi
+  ask_store route-knowledge -- "$f" "$2" "$3" || rc=$?
+  [ "$rc" -eq 1 ] || return "$rc"
+  ask_store standing-settle -- "$f" "$3" "$4" || return 10
+}
+
 # post_judge_step <file> <id> <kind> <settle key> <wait> -> returns 10 to go on filing, else the status cmd_post returns
 # The judge runs before the asker is told anything: a type it answers live comes back as the
 # answer, and the asker goes on. The timeout is a guard on an external model call (a stuck one
@@ -340,12 +356,12 @@ post_write_ask() {
 # a wait for an event.
 post_judge_step() {
   ask_runner_off ask-judge && return 10
-  judge_guarded "$1" "$(timed_out_reason)"
+  ask_store judge-guarded -- "$1" "$(ask_store timed-out-reason)"
   # A same-question ask or a knowledge route settles it before any answer of the judge's own.
   local rc=0
   post_settle "$1" "$3" "$4" "$5" || rc=$?
   [ "$rc" -eq 10 ] || return "$rc"
-  if answer_live "$1"; then
+  if ask_store answer-live -- "$1"; then
     if [ "$5" -eq 1 ]; then field "$1" answer; else printf '%s\n' "$2"; fi
     return 0
   fi
@@ -373,7 +389,7 @@ post_deliver() {
 }
 
 # cmd_post: a queue item's session asks for its item, so `task:` is $AGENT_QUEUE_ITEM unless --task names one:
-# requeue_waiting and ask-resume (the resume item takes that item's row) find it without the session. The
+# deliver (requeue_waiting, fleet ask/deliver.rs) and ask-resume (the resume item takes that item's row) find it without the session. The
 # floor check reads only the poster's own words, never that default.
 cmd_post() {
   local project="" profile="" session="" agent="" task="" kind="question" \
@@ -483,14 +499,11 @@ blocker_ask() {
   local f
   while IFS= read -r f; do
     load_ask "$f"
-    [ "${ASK[status]:-}" = pending ] || routed_hold_stands "$f" || continue
+    [ "${ASK[status]:-}" = pending ] || ask_store routed-hold-stands -- "$f" || continue
     [ -z "${ASK[resume]:-}" ] || [ "${ASK[resume]}" = "$REOPEN_RESUME" ] || continue
     printf '%s\t%s\n' "${ASK[created]:-}" "$f"
   done < <(grep -lxF "blocker: $1" "$ASKS_ROOT"/*/*.md 2>/dev/null) | sort | awk -F'\t' 'NR == 1 { print $2 }'
 }
-
-# ask_sessions <file>: every session waiting on the ask, the asker first, one per line.
-ask_sessions() { sed -n 's/^claude_session: \(..*\)$/\1/p' "$1" 2>/dev/null; }
 
 # attach_session <file> <sid>: one more session waits on the ask, once. Fails, writing nothing, when
 # the ask was answered or cancelled since it was found; a routed one stays open while its hold stands
@@ -498,7 +511,7 @@ ask_sessions() { sed -n 's/^claude_session: \(..*\)$/\1/p' "$1" 2>/dev/null; }
 attach_session() {
   (
     command -v flock >/dev/null 2>&1 && flock 9
-    [ "$(field "$1" status)" = pending ] || routed_hold_stands "$1" || exit 1
+    [ "$(field "$1" status)" = pending ] || ask_store routed-hold-stands -- "$1" || exit 1
     grep -qxF "claude_session: $2" "$1" || printf 'claude_session: %s\n' "$2" >> "$1"
   ) 9>"$(dirname "$1")/.lock" || return 1
   queue_changed
@@ -510,7 +523,7 @@ attach_session() {
 # for: the session waits on that hold, told on its release, and post exits 2 as a routed post does.
 joined_reply() {
   local id; id="$(basename "$1" .md)"
-  if is_routed "$1"; then
+  if ask_store is-routed -- "$1"; then
     echo "agent-ask post: no ask filed: $3 is already an action on the human's sheet (ask $id); work that needs it waits on 'agent-hold check $(field "$1" routed_hold)', and its release tells this session." >&2
     return 2
   fi
@@ -552,22 +565,6 @@ add_context() {
 join_blocker() {
   { [ -z "$2" ] || attach_session "$1" "$2"; } || return 1
   add_context "$1" "$3" || true # the card's list is best-effort: a failed write never files a second ask
-}
-
-# detach_session <file> <sid>: the session no longer waits on the ask; when it was the asker, the
-# next session becomes it.
-detach_session() {
-  (
-    command -v flock >/dev/null 2>&1 && flock 9
-    local tmp had; tmp="$(mktemp)"; had="$(grep -c '^reopen: ' "$1")"
-    grep -vxF -e "claude_session: $2" -e "reopen: $2" "$1" > "$tmp" && mv "$tmp" "$1"
-    # The last session that asked to be reopened left: nothing is left to reopen, and a resume still
-    # set would read as an ask from before the reopen: lines and reopen whichever session is first.
-    if [ "$had" -gt 0 ] && ! grep -q '^reopen: ' "$1" && [ "$(field "$1" resume)" = "$REOPEN_RESUME" ]; then
-      FM_LOCKED=1 fm_set "$1" resume ""
-    fi
-  ) 9>"$(dirname "$1")/.lock"
-  queue_changed
 }
 
 # gh_login_ask <question> <blocker>: whether the ask says gh is signed out: a `<host>/gh:auth` blocker,
@@ -621,8 +618,8 @@ check_settle() {
   ! human_floor "$(field "$f" question) $(field "$f" options)" "$f" "$ans" >/dev/null || return 1
   # shellcheck disable=SC2086 # a word list
   drop_field "$f" $VERDICT_FIELDS
-  judge_record "$f" "answer:$ans" check "its check passed on $host at $(date +%H:%M): $cmd" ""
-  cmd_answer --by judge "$(field "$f" id)" "$ans"
+  ask_store judge-record -- "$f" "answer:$ans" check "its check passed on $host at $(date +%H:%M): $cmd" ""
+  ask_store answer-by -- judge "$(field "$f" id)" "$ans"
 }
 
 # cmd_check <id> '<command>': give a pending ask the command that proves what it asks for is done,

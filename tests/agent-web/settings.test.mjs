@@ -325,13 +325,15 @@ test("End posts the window's start, or no start for the standing override, and a
 test("Recent changes at the foot is every key's history, read when asked, newest first as the server words it, and read again after a write", async () => {
   show(page([item()]));
   assert.match(box.innerHTML, /<details class="cfold" data-k="settings-recent" open><summary><span class="sec">Recent changes<\/span><\/summary><div class="panel"><button type="button" class="btn sm" data-recent="">Read recent changes<\/button>/);
-  answer = (url) => (url === "/api/settings/history" ? json([{ when: 2, at: "Tue 10:00", key: KEY, op: "set", by: "agent-web", what: shown("set 12") }, { when: 1, at: "Mon 09:00", key: "pace.RESERVE_PCT", op: "end", by: "hand", what: shown("ended the standing override") }]) : done);
+  answer = (url) => (url === "/api/settings/history" ? json(cut([{ when: 2, at: "Tue 10:00", key: KEY, op: "set", by: "agent-web", what: shown("set 12") }, { when: 1, at: "Mon 09:00", key: "pace.RESERVE_PCT", op: "end", by: "hand", what: shown("ended the standing override") }], ["when", "setting", "by", "what"], { set: 1, end: 1 })) : done);
   asked = [];
   click({ recent: "" });
   await tick(); await tick(); await tick();
   assert.equal(asked[0][0], "/api/settings/history", "no key: every key's");
   const h = box.innerHTML;
   assert.match(h, /Recent changes <span class="n">2<\/span>/);
+  assert.match(h, /<div data-tbl="ch">/, "the changes are the shared table under the ch view keys");
+  assert.match(h, /id="set-recent-q"/, "with its search bar");
   assert.match(h, /<td class="n">Tue 10:00<\/td><td>pace\.PACE_SLACK_PCT<\/td><td class="muted">agent-web<\/td><td class="wrap">set 12<\/td>/);
   assert.ok(h.indexOf("set 12") < h.indexOf("ended the standing override"));
   asked = [];
@@ -339,7 +341,7 @@ test("Recent changes at the foot is every key's history, read when asked, newest
   await tick(); await tick(); await tick(); await tick();
   assert.ok(asked.some(([u]) => u === "/api/settings/history"), "a write reads the changes again once they were read");
   answer = () => refuse("settings: cannot read the history");
-  run("sset.recent = null");
+  run("sset.recent = null; recentT.data = null");
   click({ recent: "" });
   await tick(); await tick(); await tick();
   assert.match(box.innerHTML, /cannot read the history/);
