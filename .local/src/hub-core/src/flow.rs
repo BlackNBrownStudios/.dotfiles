@@ -1347,8 +1347,10 @@ impl Rail {
         Rail::build_counted(queue, read, stages, now, None)
     }
 
-    /// [`Rail::build`] with each queue state's count (not done's, the inbox's or the backlog's) taken from `counts` (agent-web passes
-    /// `tasks::stage_counts` over the list its Flow tables read); a state `counts` lacks has none.
+    /// [`Rail::build`] with each queue state's count taken from `counts` (agent-web passes
+    /// `tasks::stage_counts` over the list its Flow tables read); a queue state `counts` lacks
+    /// has none. Done, the inbox and the backlog ignore `counts` and keep their sourced figure
+    /// (`tasks::SNAPSHOT_COUNTED`).
     pub fn build_counted(
         queue: Option<&Queue>,
         read: Option<&Result<Option<Pipeline>, String>>,

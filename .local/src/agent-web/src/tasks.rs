@@ -703,7 +703,7 @@ mod tests {
         // A landed item, a close with no merge, a retried item with two runs and an old close: the
         // table lists every close today with its total on the `all` tile (ar-8225: 96 against a
         // table of 238); the rail's done node is the shipped count the bar reads, whatever the
-        // list's count (ar-8396, hub-core flow `a_rail_count_is_its_stage_lists_total_and_done_the_shipped_count`).
+        // list's count (ar-8396, hub-core flow `a_queue_rail_count_is_its_stage_lists_total_and_the_snapshot_states_one_figure`).
         let queue = concat!(
             r#"{"slug":"d1","state":"done","status":"ok","outcome":"landed","project":"dotfiles","finished":"2026-12-07T10:00:00Z","task":"fix(a): landed"}"#,
             "\n",
