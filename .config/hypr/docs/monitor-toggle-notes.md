@@ -63,6 +63,9 @@ hyprctl dispatch 'hl.dsp.dpms({ monitor = "DP-4", action = "off" })'   # go dark
 hyprctl dispatch 'hl.dsp.dpms({ monitor = "DP-4", action = "on" })'    # wake
 ```
 
+## Now (2026-12-09)
+`scripts/display-mode.sh` (Super+P) saves the rules it applies to `~/.local/state/hypr/display-mode.lua`, and `conf/monitors.lua` loads that file after the catch-all. A named-output `disabled = true` rule beats the catch-all, so a reload (each pull into the main checkout, the theme timers) or a re-announce keeps the screen off. Extend deletes the file and reloads. If the screen left on is unplugged, monitors.lua deletes the file and reloads, so the screen that was turned off comes back on.
+
 ## History
 - `bcb60ef` added monitor toggle
 - `1aef052` hardened it (guards, single-monitor rescue, wake-panel-on-enable)

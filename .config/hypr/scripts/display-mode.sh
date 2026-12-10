@@ -18,8 +18,10 @@ fi
 PRIMARY="${MONITORS[0]}"
 SECONDARY="${MONITORS[1]:-}"
 
-# mon <output> [field=value ...]: one hl.monitor() call. A live override, like the old
-# `hyprctl keyword monitor`: the next config reload restores conf/monitors.lua.
+# The picked mode's rules, saved here for conf/monitors.lua to load on every reload.
+STATE="${XDG_STATE_HOME:-$HOME/.local/state}/hypr/display-mode.lua"
+
+# mon <output> [field=value ...]: one hl.monitor() call.
 mon() {
     local out="$1" kv fields=""
     shift
@@ -28,30 +30,39 @@ mon() {
 }
 ON=('mode = "preferred"' 'scale = 1')
 
+# set_mode <lua>: save the rules, then apply them live.
+set_mode() {
+    mkdir -p "${STATE%/*}"
+    printf '%s\n' "$1" >"$STATE.tmp"
+    mv -f "$STATE.tmp" "$STATE"
+    hyprctl eval "$1" >/dev/null
+}
+
 apply() {
     local mode="$1"
     case "$mode" in
         mirror)
             [[ -z "$SECONDARY" ]] && { err "Mirror needs 2 displays"; exit 2; }
-            hyprctl eval "$(mon "$PRIMARY" "${ON[@]}" 'position = "auto"')
+            set_mode "$(mon "$PRIMARY" "${ON[@]}" 'position = "auto"')
 $(mon "$SECONDARY" "${ON[@]}" 'position = "auto"' "mirror = \"$PRIMARY\"")"
             ;;
         extend)
-            [[ -z "$SECONDARY" ]] && { err "Extend needs 2 displays"; exit 2; }
-            hyprctl eval "$(mon "$PRIMARY" "${ON[@]}" 'position = "0x0"')
-$(mon "$SECONDARY" "${ON[@]}" 'position = "auto-right"')"
+            # Both screens is the config's own layout: drop the saved mode and reload, the only
+            # way to wake an output a live rule disabled.
+            rm -f "$STATE"
+            hyprctl reload >/dev/null
             ;;
         primary-only)
             if [[ -n "$SECONDARY" ]]; then
-                hyprctl eval "$(mon "$PRIMARY" "${ON[@]}" 'position = "auto"')
+                set_mode "$(mon "$PRIMARY" "${ON[@]}" 'position = "auto"')
 $(mon "$SECONDARY" 'disabled = true')"
             else
-                hyprctl eval "$(mon "$PRIMARY" "${ON[@]}" 'position = "auto"')"
+                set_mode "$(mon "$PRIMARY" "${ON[@]}" 'position = "auto"')"
             fi
             ;;
         secondary-only)
             [[ -z "$SECONDARY" ]] && { err "Secondary-only needs 2 displays"; exit 2; }
-            hyprctl eval "$(mon "$SECONDARY" "${ON[@]}" 'position = "auto"')
+            set_mode "$(mon "$SECONDARY" "${ON[@]}" 'position = "auto"')
 $(mon "$PRIMARY" 'disabled = true')"
             ;;
         *)
