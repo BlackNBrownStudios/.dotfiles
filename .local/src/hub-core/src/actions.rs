@@ -24,7 +24,7 @@ use std::path::PathBuf;
 use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, TimeZone};
 use serde::Serialize;
 
-use crate::display::Shown;
+use crate::display::{Notes, Shown};
 use crate::jobs::read_or_empty;
 use crate::links::{Kind, Link};
 use crate::queue::Item;
@@ -250,10 +250,10 @@ pub fn triaged(g: &mut Gathered, reds: Option<Result<Vec<Red>, String>>, items: 
     let reds = reds.unwrap_or_else(|| all_reds(crate::reds::read(runner)));
     let routes = crate::reds::routes(runner, keys);
     if let Err(e) = &reds {
-        g.errors.push(Shown::note(e));
+        g.errors.note(e);
     }
     if let Err(e) = &routes {
-        g.errors.push(Shown::note(&format!("triage routes: {e}")));
+        g.errors.note(format!("triage routes: {e}"));
     }
     triage(
         &mut g.actions,

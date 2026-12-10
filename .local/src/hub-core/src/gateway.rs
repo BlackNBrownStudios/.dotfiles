@@ -16,7 +16,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::burn::{Account, Burn};
-use crate::display::Shown;
+use crate::display::{Notes, Shown};
 use crate::session_actions::Runner;
 use crate::table::{Keys, Row, Summary, Val};
 use agent_core::fmt::usd;
@@ -581,9 +581,9 @@ pub fn build(r: &Read, burn: &Burn, now: i64, k: Keys) -> Consumers {
         )
     });
     if c.snap.is_some_and(|s| s.aliases.is_none()) {
-        errors.push(Shown::note(
+        errors.note(
             "the gateway config was not read: fallbacks unknown (gateway.config in harnesses.json)",
-        ));
+        );
     }
     let mismatches = rows.iter().filter(|x| x.mismatch).count();
     let level = if rows.iter().any(|x| x.level == "bad") {

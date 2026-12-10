@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::burn::{self, Burn};
-use crate::display::Shown;
+use crate::display::{Notes, Shown};
 use crate::fleet_cost::FleetCost;
 use crate::queue;
 use crate::sections::{self, Sections};
@@ -306,22 +306,16 @@ pub fn read(runner: &dyn Runner, paths: &Paths, now: i64) -> Costs {
                 c.evals = e.models;
                 c.eval_days = e.days;
             }
-            Err(e) => c
-                .errors
-                .push(Shown::note(&format!("fleet-bench models: {e}"))),
+            Err(e) => c.errors.note(format!("fleet-bench models: {e}")),
         },
-        Err(e) => c
-            .errors
-            .push(Shown::note(&format!("fleet-bench models: {e}"))),
+        Err(e) => c.errors.note(format!("fleet-bench models: {e}")),
     }
     match runner
         .run(&argv(&["fleet-bench", "sections", "--json"]))
         .and_then(|out| sections::parse(&out))
     {
         Ok(s) => c.sections = s,
-        Err(e) => c
-            .errors
-            .push(Shown::note(&format!("fleet-bench sections: {e}"))),
+        Err(e) => c.errors.note(format!("fleet-bench sections: {e}")),
     }
     read_files(&mut c, paths, now);
     // The one `settings --json` run feeds the Burn headline's allowance and the Limits sections.

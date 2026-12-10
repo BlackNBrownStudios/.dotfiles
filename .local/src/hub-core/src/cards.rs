@@ -669,13 +669,7 @@ pub fn alerts(a: &crate::alerts::Alerts) -> Card {
         }];
     }
     if !a.errors.is_empty() {
-        c.error = Some(
-            a.errors
-                .iter()
-                .map(Shown::full)
-                .collect::<Vec<_>>()
-                .join("; "),
-        );
+        c.error = Some(Shown::joined(&a.errors, "; "));
     }
     // The rows that need the human lead, in the tab's order; a row being fixed says by whom.
     let mut rows: Vec<_> = a.firing.iter().collect();
@@ -1300,13 +1294,7 @@ pub fn main_red(home: &crate::home::Home) -> Card {
     c.level = lvl(red.len(), Level::Red);
     // Home's nightly reds come from reads that can fail: a zero then is unknown, never green.
     if !home.errors.is_empty() {
-        c.error = Some(
-            home.errors
-                .iter()
-                .map(Shown::full)
-                .collect::<Vec<_>>()
-                .join("; "),
-        );
+        c.error = Some(Shown::joined(&home.errors, "; "));
         if c.level == Level::Ok {
             c.level = Level::Warn;
         }

@@ -88,7 +88,7 @@ struct Body<'a> {
     watches: Vec<WatchRow<'a>>,
     counts: &'a alerts::Counts,
     strip: &'a std::collections::BTreeMap<&'static str, usize>,
-    errors: Vec<hub_core::display::Shown>,
+    errors: Vec<Shown>,
     pending: Vec<&'a Pending>,
     rows: Vec<FiringRow<'a>>,
     table: Summary,
@@ -476,7 +476,7 @@ fn render(
             .errors
             .iter()
             .cloned()
-            .chain(err.map(hub_core::display::Shown::note))
+            .chain(err.map(Shown::note))
             .collect(),
         pending,
         rows: rows.into_iter().map(FiringRow::of).collect(),

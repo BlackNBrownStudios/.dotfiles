@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::boards;
-use crate::display::Shown;
+use crate::display::{Notes, Shown};
 use crate::fleet::ts;
 use crate::infra::Infra;
 use crate::proposals::Proposal;
@@ -1145,8 +1145,7 @@ impl Home {
             }
             Err(e) => {
                 self.proposals_failed = true;
-                self.errors
-                    .push(Shown::note(&format!("{e}, so no proposals are shown")));
+                self.errors.note(format!("{e}, so no proposals are shown"));
             }
         }
     }
@@ -1213,12 +1212,12 @@ pub fn build(
         Value::Null => Reading::Never,
         _ => Reading::of_age(s["generated_epoch"].as_i64(), now, FLEET_STATE_STALE_SECS),
     }) {
-        None => h.errors.push(Shown::note("fleet state: reading")),
+        None => h.errors.note("fleet state: reading"),
         Some(Reading::Live) => {}
-        Some(r) => h.errors.push(Shown::note(&format!(
+        Some(r) => h.errors.note(format!(
             "{} (fleet-state.timer writes it every minute)",
             r.words("fleet state")
-        ))),
+        )),
     }
     let state = state.unwrap_or(&Value::Null);
     for u in state["unreadable"]
@@ -1234,13 +1233,11 @@ pub fn build(
             "holds" => "no standing holds are shown",
             _ => continue,
         };
-        h.errors
-            .push(Shown::note(&format!("{u} could not be read, so {what}")));
+        h.errors.note(format!("{u} could not be read, so {what}"));
     }
     if let Some(Err(e)) = board {
-        h.errors.push(Shown::note(&format!(
-            "{e}, so no human-sheet rows are shown"
-        )));
+        h.errors
+            .note(format!("{e}, so no human-sheet rows are shown"));
     }
     let (human, routed) = by_owner(needs(
         state,
@@ -1255,11 +1252,11 @@ pub fn build(
     }
 
     match infra {
-        None => h.errors.push(Shown::note("Prometheus: reading")),
-        Some(i) if !i.ok => h.errors.push(Shown::note(&format!(
+        None => h.errors.note("Prometheus: reading"),
+        Some(i) if !i.ok => h.errors.note(format!(
             "Prometheus: {}",
             i.error.as_deref().unwrap_or("did not answer")
-        ))),
+        )),
         Some(i) => {
             h.health = i.health();
             h.vitals = crate::vitals::read(i);

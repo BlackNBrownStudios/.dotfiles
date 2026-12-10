@@ -22,7 +22,7 @@ use serde_json::Value;
 use crate::burn::Account;
 use crate::capacity::clock;
 use crate::costs::Call;
-use crate::display::{Role, Shown};
+use crate::display::{Notes, Role, Shown};
 use crate::fleet::runner::Watch;
 use crate::home::{self, Home, Kind, Need};
 use crate::jobs::{self, Job};
@@ -1334,7 +1334,7 @@ pub fn gather(since: i64, now: i64) -> Inputs {
             i.sales = m.sales.ok();
             i.trader = Some(m.trader);
         }
-        Err(_) => i.errors.push(Shown::note("money: panicked")),
+        Err(_) => i.errors.note("money: panicked"),
     }
     i
 }

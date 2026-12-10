@@ -26,7 +26,7 @@ use std::collections::{BTreeMap, HashMap};
 use serde::Serialize;
 
 use crate::cases::{MASS_RED_SHARE, MIN_CLASSES_FOR_SHARE};
-use crate::display::Shown;
+use crate::display::{Notes, Shown};
 use crate::junit::{Loaded, PickRun, Suite};
 
 /// How many nights each lane reads when none is asked for.
@@ -328,14 +328,12 @@ pub fn read(
         let mut no_results = vec![];
         for run in newest_first.iter().rev() {
             match load(run) {
-                Err(e) => report
-                    .errors
-                    .push(Shown::note(&format!("{workflow} {}: {e}", run.id))),
-                Ok(l) if !l.errors.is_empty() => report.errors.push(Shown::note(&format!(
-                    "{workflow} {}: {}",
-                    run.id,
-                    l.errors.join("; ")
-                ))),
+                Err(e) => report.errors.note(format!("{workflow} {}: {e}", run.id)),
+                Ok(l) if !l.errors.is_empty() => {
+                    report
+                        .errors
+                        .note(format!("{workflow} {}: {}", run.id, l.errors.join("; ")))
+                }
                 Ok(l) if l.suites.is_empty() => no_results.push(run.id),
                 Ok(l) => got.push((
                     Night {

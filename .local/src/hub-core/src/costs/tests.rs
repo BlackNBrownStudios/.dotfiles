@@ -121,9 +121,7 @@ fn the_amber_sections_are_the_ones_that_need_a_look() {
     c.burn.level = "bad".into();
     assert_eq!(amber_of(&c), ["burn"]);
     // A Consumers input that could not be read needs a look on its own.
-    c.consumers
-        .errors
-        .push(Shown::note("agentctl list --json: not found"));
+    c.consumers.errors.note("agentctl list --json: not found");
     assert_eq!(amber_of(&c), ["burn", "consumers"]);
 }
 

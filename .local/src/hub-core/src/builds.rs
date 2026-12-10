@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::display::Shown;
+use crate::display::{Notes, Shown};
 use crate::jobs::{self, LogRef};
 use crate::links::{Kind, Link};
 use crate::quarantine;
@@ -651,16 +651,14 @@ pub fn read(paths: &Paths, join: Option<Join>, now: i64) -> Builds {
     match read_ledger(&paths.ledger, now) {
         Ok((rows, bad)) => {
             if bad > 0 {
-                out.errors.push(Shown::note(&format!(
-                    "runs.jsonl: {bad} unreadable line(s) skipped"
-                )));
+                out.errors
+                    .note(format!("runs.jsonl: {bad} unreadable line(s) skipped"));
             }
             out.rows = rows;
         }
         Err(e) => {
             out.unread = true;
-            out.errors
-                .push(Shown::note(&format!("{e} (schedules-sync writes it)")));
+            out.errors.note(format!("{e} (schedules-sync writes it)"));
         }
     }
     match read_text(&paths.sync).and_then(|t| synced(&t)) {
@@ -668,7 +666,7 @@ pub fn read(paths: &Paths, join: Option<Join>, now: i64) -> Builds {
             out.at = at;
             out.errors.extend(Shown::notes(errors));
         }
-        Err(e) => out.errors.push(Shown::note(&e)),
+        Err(e) => out.errors.note(&e),
     }
     // The fleet's state is the owner column's first source; without it the section says so
     // rather than claiming no run has an owner.
@@ -677,7 +675,7 @@ pub fn read(paths: &Paths, join: Option<Join>, now: i64) -> Builds {
     }) {
         Ok(state) => crate::release_graph::live(&state),
         Err(e) => {
-            out.errors.push(Shown::note(&format!("owner session: {e}")));
+            out.errors.note(format!("owner session: {e}"));
             HashMap::new()
         }
     };
@@ -689,7 +687,7 @@ pub fn read(paths: &Paths, join: Option<Join>, now: i64) -> Builds {
             // No snapshot yet is a host release-state never refreshed on: no run has a release.
             Err(e) if e.contains("no snapshot yet") => (vec![], HashMap::new()),
             Err(e) => {
-                out.errors.push(Shown::note(&format!("run release: {e}")));
+                out.errors.note(format!("run release: {e}"));
                 (vec![], HashMap::new())
             }
         },

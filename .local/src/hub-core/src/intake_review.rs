@@ -15,7 +15,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
 
-use crate::display::Shown;
+use crate::display::{Notes, Shown};
 use crate::gateway::Conf;
 use crate::intake::{json, run, RUNNERS};
 use crate::intake_trace::{self, DAYS_MAX};
@@ -267,23 +267,22 @@ pub fn read(runner: &dyn Runner) -> Review {
     let off = run(runner, SWITCHES)
         .map(|o| inbox_off(&o))
         .unwrap_or_else(|e| {
-            r.errors
-                .push(Shown::note(&format!("{}: {e}", SWITCHES.join(" "))));
+            r.errors.note(format!("{}: {e}", SWITCHES.join(" ")));
             BTreeSet::new()
         });
     if let Err(e) = board(runner, &off, &mut r) {
-        r.errors.push(Shown::note(&e));
+        r.errors.note(&e);
     }
     let trace = intake_trace::read(runner, DAYS_MAX);
     r.errors.extend(trace.errors);
     traced(&mut r.lines, &trace.lines);
     match run(runner, REPORT).and_then(|o| json::<Vec<Kept>>(REPORT, &o)) {
         Ok(kept) => join(&mut r.lines, kept),
-        Err(e) => r.errors.push(Shown::note(&e)),
+        Err(e) => r.errors.note(&e),
     }
     match run(runner, RUNNERS).and_then(|o| json::<Vec<Conf>>(RUNNERS, &o)) {
         Ok(confs) => r.runner_on = confs.iter().find(|c| c.name == RUNNER).map(|c| c.enabled),
-        Err(e) => r.errors.push(Shown::note(&e)),
+        Err(e) => r.errors.note(&e),
     }
     r
 }

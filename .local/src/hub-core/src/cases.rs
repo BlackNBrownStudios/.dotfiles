@@ -33,7 +33,7 @@ use std::process::{Command, Stdio};
 
 use serde_json::Value;
 
-use crate::display::Shown;
+use crate::display::{Notes, Shown};
 use crate::junit::{self, PickRun};
 
 /// The ledger's columns, in order. A reader skips lines that start with `#`.
@@ -709,7 +709,7 @@ pub fn ingest(
                 break;
             }
             Err(e) => {
-                rep.errors.push(Shown::note(&format!("{tag}: {e}")));
+                rep.errors.note(format!("{tag}: {e}"));
                 continue;
             }
         };
@@ -739,7 +739,7 @@ pub fn ingest(
             Outcome::None => Ok(()),
         };
         if let Err(e) = wrote {
-            rep.errors.push(Shown::note(&format!("{tag}: {e}")));
+            rep.errors.note(format!("{tag}: {e}"));
         }
     }
     rep.pruned = prune(root, now);

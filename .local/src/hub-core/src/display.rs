@@ -142,6 +142,11 @@ impl Shown {
         raw.into_iter().map(|s| Shown::note(s.as_ref())).collect()
     }
 
+    /// The whole words of each, joined by `sep` (a card's one error line).
+    pub fn joined(v: &[Shown], sep: &str) -> String {
+        v.iter().map(Shown::full).collect::<Vec<_>>().join(sep)
+    }
+
     fn plain(role: Role, raw: &str) -> Shown {
         let whole = one_line(&text::clean(raw).shown());
         Shown::fit(role, &whole, &whole)
@@ -235,6 +240,17 @@ impl PartialEq<&str> for Shown {
 /// read off MQTT.
 pub fn as_text<S: serde::Serializer>(s: &Shown, ser: S) -> Result<S::Ok, S::Error> {
     ser.serialize_str(s.full())
+}
+
+/// A page's `errors`: `note` pushes one line as a [`Shown::note`].
+pub trait Notes {
+    fn note(&mut self, raw: impl AsRef<str>);
+}
+
+impl Notes for Vec<Shown> {
+    fn note(&mut self, raw: impl AsRef<str>) {
+        self.push(Shown::note(raw.as_ref()));
+    }
 }
 
 /// [`as_text`] for a list: each [`Shown`] sent as its whole text (the bar's `errors`, which

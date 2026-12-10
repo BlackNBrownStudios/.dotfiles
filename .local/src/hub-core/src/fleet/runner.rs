@@ -15,7 +15,7 @@
 //! A runner with no run in the window is an empty `runs`, not an error; an unknown name is.
 
 use super::*;
-use crate::display::Shown;
+use crate::display::{Notes, Shown};
 use crate::outbox::Step;
 
 /// How far back the runs go.
@@ -225,7 +225,7 @@ pub fn read_with(
 ) -> Result<Runner, String> {
     let mut errors = vec![];
     let timers = jobs::timer_starts().unwrap_or_else(|e| {
-        errors.push(Shown::note(&format!("timers: {e}")));
+        errors.note(format!("timers: {e}"));
         HashMap::new()
     });
     let mut r = runner_with(paths, name, jobs::now(), &timers, judge_eval)?;
