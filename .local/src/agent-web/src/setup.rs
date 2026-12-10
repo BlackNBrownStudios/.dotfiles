@@ -21,6 +21,7 @@ pub(crate) const PATH: &str = "/widget/setup";
 /// `?cards=` lists (`hub_core::cards::ORDER`), drawn in that order (`cards::pick`). A new view is a
 /// row here; a new domain is a card in `hub_core::cards` first.
 const WIDGETS: &[(&str, &str)] = &[
+    ("Bar", "bar"),
     ("Flow", "flow,board"),
     ("Ops", "red,ci,alerts,health"),
     ("Trader", "trader"),
@@ -156,6 +157,9 @@ mod tests {
         let r = show(true, BASE, &file);
         assert_eq!(r.status(), StatusCode::OK);
         let html = body(r).await;
+        assert!(html.contains(
+            "widget.json%3Fcards%3Dbar&amp;auth=bearer&amp;key=k3y%2B%2F\">Add Bar widget</a>"
+        ));
         assert!(html.contains(
             r#"href="tilecast://add?url=https%3A%2F%2Fagents.example%2Fwidget.json&amp;auth=bearer&amp;key=k3y%2B%2F""#
         ));

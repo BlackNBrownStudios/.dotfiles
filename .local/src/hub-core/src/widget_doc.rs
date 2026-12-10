@@ -642,6 +642,7 @@ mod tests {
         let home = crate::home::Home::default();
         let mut all = vec![cards::needs(&home), cards::main_red(&home)];
         all.extend(cards::grid(&reads));
+        let mut all = cards::with_bar(all);
         all.push(Card::reading("health", "Health"));
         assert_eq!(all.len(), cards::ORDER.len() + 1);
         let d = document(&all, &[], 0, None);

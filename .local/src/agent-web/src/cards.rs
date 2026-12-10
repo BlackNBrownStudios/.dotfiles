@@ -119,7 +119,7 @@ pub(crate) async fn read(s: &Shared) -> Vec<Card> {
 
 /// Every card, each source waited on at most `wait` (`source`), the kept draw over them (`drawn`).
 async fn every(s: &Shared, wait: Option<Duration>) -> Vec<Card> {
-    (*drawn(&CARDS, sources(s, wait).await).await).clone()
+    cards::with_bar((*drawn(&CARDS, sources(s, wait).await).await).clone())
 }
 
 /// The newest `read` that landed and when it started: the push, the warm-up and the widget each
@@ -143,7 +143,7 @@ fn reading(now: i64) -> Vec<Card> {
         now,
         ..Default::default()
     }));
-    all
+    cards::with_bar(all)
 }
 
 /// The two cards Home's read draws, as (tab, title).
@@ -549,6 +549,7 @@ mod tests {
     fn home_draws_work_cards_and_the_widget_every_card() {
         let mut all = home_cards(Some(Ok(&hub_core::home::Home::default())));
         all.extend(cards::grid(&Default::default()));
+        let all = cards::with_bar(all);
         let tabs: Vec<_> = all.iter().map(|c| c.tab).collect();
         assert_eq!(tabs, cards::ORDER, "the widget reads every card");
         let drawn: Vec<_> = cards::site(&all, "work").iter().map(|c| c.tab).collect();
@@ -577,7 +578,15 @@ mod tests {
         let all = reading(0);
         let tabs: Vec<_> = all.iter().map(|c| c.tab).collect();
         assert_eq!(tabs, cards::ORDER);
-        assert!(all.iter().all(|c| c.unit == "reading"));
+        assert!(all
+            .iter()
+            .filter(|c| c.tab != "bar")
+            .all(|c| c.unit == "reading"));
+        let bar = all.iter().find(|c| c.tab == "bar").unwrap();
+        assert!(bar
+            .parts
+            .iter()
+            .all(|p| p.level != hub_core::home::Level::Ok));
     }
 
     fn cold() -> Sources {

@@ -328,6 +328,10 @@ pub(crate) fn record(f: &Path, hit: &serde_json::Value) -> std::io::Result<()> {
 }
 
 #[cfg(test)]
+#[path = "widget_bar_tests.rs"]
+mod bar_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
