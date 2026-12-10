@@ -131,6 +131,7 @@ pub struct Queued {
     /// Seconds the oldest has waited.
     pub wait: i64,
     /// The labels it needs, less `COMMON`: runner labels, no words.
+    #[serde(rename = "needs")]
     pub labels: Vec<String>,
     /// Hosts with an online runner holding every label, and the pools holding them, free ones
     /// first. Empty: nobody can.
