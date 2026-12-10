@@ -28,9 +28,7 @@
 //!   --cal-min-n N --cal-lo X --cal-hi X --progress F --estimates F --scores F`, `new-scores
 //!   --progress F --estimates F --scores F`, `window-stats --since EPOCH --cap SECS --progress F`
 //!   and `live --progress F --estimates F [--phases]` (latest_live with `--phases`, else live_now).
-//! - The ETA readers over live rows on stdin: `eta [--json|--cells|--report]` (cmd_eta's table,
-//!   its JSON lines, the kpi cells, or report's table with each bucket) and `accuracy --scores F
-//!   --cal-min-n N --cal-lo X --cal-hi X [--text]` (one object a basis kind, or report's lines).
+//! - The ETA readers `eta` and `accuracy`, and `forecast` and `forecast-text`: cli/eta.rs.
 //! - The textfile lines: `bench-prom --window-h H --vitals SPEC --pipeline F --kpis F --windows F
 //!   --requested F --prio F`, `projects-prom` (hub's projects JSON on stdin) and `after-merge-prom
 //!   --since EPOCH` (queue items on stdin); `vitals --spec SPEC` prints BENCH_VITALS as JSON.
@@ -94,10 +92,6 @@
 //!   what the fleet did since, compact JSON or with `--text` its lines.
 //! - `forecast-scores --rows FILE --todo FILE --now EPOCH --horizon HOURS`: one compact score a
 //!   line for each frozen forecast in FILE that resolved.
-//! - `forecast --now EPOCH --win H --names F --queue F (--items F|--no-items) --iphases F --slots N
-//!   --flow F --default-min M --basis-min N --cal-min-n N --cal-lo X --cal-hi X --map F --live F
-//!   --pace F --scores F`: forecast_json's document, the schedule, band, drain and placed queue items
-//!   (forecast.rs); `forecast-text` prints that document, on stdin, as cmd_forecast's lines.
 //!
 //! - `pipeline-json --now EPOCH --registry FILE --limits FILE --profile P --intake-dir DIR
 //!   --intake-tail N [--ingest FILE] [--conf-dir DIR] [--stopped FILE] [--items FILE] [--done FILE]
@@ -510,7 +504,7 @@ fn sample_op(c: &Call) -> Result<bool, Fail> {
                 default_min: real(c, "--default-min")?,
                 basis_min: real(c, "--basis-min")?,
             };
-            let cal = cal_of(c)?;
+            let cal = eta::cal_of(c)?;
             let t = whole::<i64>(c, "--now")?;
             // a missing flag is a usage error before a missing progress file is a read error
             let (e, s) = (rows_at(c, "--estimates")?, rows_at(c, "--scores")?);
@@ -540,14 +534,6 @@ fn sample_op(c: &Call) -> Result<bool, Fail> {
         _ => return Ok(false),
     }
     Ok(true)
-}
-
-fn cal_of(c: &Call) -> Result<sample::Cal, String> {
-    Ok(sample::Cal {
-        min_n: real(c, "--cal-min-n")?,
-        lo: real(c, "--cal-lo")?,
-        hi: real(c, "--cal-hi")?,
-    })
 }
 
 /// The textfile ops; false for an op that is not one.

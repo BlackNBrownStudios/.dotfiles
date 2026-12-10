@@ -1,10 +1,25 @@
-//! The ETA and forecast ops: `eta` and `accuracy` over sample.rs, `forecast` and
-//! `forecast-text` over forecast.rs (their flags: the op list atop cli.rs).
+//! The ETA and forecast ops, over sample.rs and forecast.rs:
+//!
+//! - The ETA readers over live rows on stdin: `eta [--json|--cells|--report]` (cmd_eta's table,
+//!   its JSON lines, the kpi cells, or report's table with each bucket) and `accuracy --scores F
+//!   --cal-min-n N --cal-lo X --cal-hi X [--text]` (one object a basis kind, or report's lines).
+//! - `forecast --now EPOCH --win H --names F --queue F (--items F|--no-items) --iphases F --slots N
+//!   --flow F --default-min M --basis-min N --cal-min-n N --cal-lo X --cal-hi X --map F --live F
+//!   --pace F --scores F`: forecast_json's document, the schedule, band, drain and placed queue items
+//!   (forecast.rs); `forecast-text` prints that document, on stdin, as cmd_forecast's lines.
 
 use super::{
-    cal_of, first_at, flags_only, forecast, need, number, print, print_lines, real, rows_at,
-    sample, stdin_value, stdin_values, text_of, values_of, whole, Call, Fail,
+    first_at, flags_only, forecast, need, number, print, print_lines, real, rows_at, sample,
+    stdin_value, stdin_values, text_of, values_of, whole, Call, Fail,
 };
+
+pub(super) fn cal_of(c: &Call) -> Result<sample::Cal, String> {
+    Ok(sample::Cal {
+        min_n: real(c, "--cal-min-n")?,
+        lo: real(c, "--cal-lo")?,
+        hi: real(c, "--cal-hi")?,
+    })
+}
 
 /// The ETA and forecast ops; false for an op that is not one.
 pub(super) fn op(c: &Call) -> Result<bool, Fail> {
