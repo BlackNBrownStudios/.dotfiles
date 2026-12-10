@@ -403,8 +403,8 @@ async fn review_prs(
     read.await.map_err(|e| format!("the read died: {e}"))?
 }
 
-/// Whether a stage's table reads the PR store: only on a PR's `ci` cell is a PR's, and `active`
-/// lists those rows too, so another stage never waits on the store.
+/// Whether a stage's table reads the PR store: an on-a-PR row's `ci` cell is its PR, and `active`
+/// lists those rows too; another stage never waits on the store.
 fn reads_prs(asked: &str) -> bool {
     [tasks::stage_of(hub_queue::State::Review), "active"].contains(&asked)
 }
