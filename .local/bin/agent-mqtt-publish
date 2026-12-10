@@ -5,7 +5,7 @@
 #   agent-mqtt-publish --full     republish everything (the timer; refreshes expire_after)
 #   agent-mqtt-publish --bar      only summary/bar, read now (agent-mqtt-bar.timer, every minute)
 #   agent-mqtt-publish --dry-run  print `topic<TAB>payload` lines, touch nothing
-#   agent-mqtt-publish --runner <name>  that runner's entity and the feed line, deleting nothing (agentctl's skip report)
+#   agent-mqtt-publish --runner <name>  that runner's entity and the feed line, deleting nothing (agentctl's status hook)
 #
 # Three topics are not HA entities: agents/<host>/summary/bar, the lease holder's `hub bar --json` for the chip
 # hovers, agents/<host>/summary/projects, its `hub projects --json` for the projects chip (projects_lines), and
@@ -16,7 +16,7 @@
 # number beside it: runner updated_epoch, duration_s (the main process of the last run, null
 # while one runs) and outcome_code (0 ok: WORKED, NOOP; 1 warn: BLOCKED, PENDING; 2 fail:
 # FAILED, STALLED; null when none is recorded), and watch since_epoch.
-# Triggers: agentctl after every status write (--runner after a skipped start), sentinel on a watch state change,
+# Triggers: agentctl after every status write (--runner, that runner alone), sentinel on a watch state change,
 # agent-mqtt-publish.timer (--full, every 5 minutes) and agent-mqtt-bar.timer (--bar, every minute: the chain
 # chips read summary/bar as stale past three missed minutes, and one `hub bar --json` is about 0.25s).
 # Broker comes from ~/.config/agent-mqtt.env (private overlay); with none set this is a no-op.
@@ -70,9 +70,9 @@ PUB_BACKOFF="${AGENT_MQTT_BACKOFF:-1}" # mechanism: retry backoff
 # asleep turns its sensors `unavailable` instead of leaving them stale-but-green.
 EXPIRE_AFTER=900
 
-# runner: --runner's name. The whole snapshot costs about 10s of CPU (every runner, watch and summary
-# reader); a skipped start changes one runner's status, and agentctl's stop hook paid that on every
-# lease-skipped tick of every singleton (ar-7541).
+# runner: --runner's name. The whole snapshot costs about 23s of CPU and 176M (every runner, watch and
+# summary reader; 2026-12-10, load 3); a status write changes one runner's status, and agentctl's hook
+# paid that inside every runner unit (ar-7541, ar-8477).
 mode=diff quiet=0 runner=''
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -370,9 +370,9 @@ projects_lines() {
 
 # holder_readers: start the lease holder's hub readers into snapshot's bfd (summary/bar) and pfd
 # (summary/projects). Only a --full run (the 5-min timer, 60s to run) or a --dry-run reads `hub projects
-# --json`, about 9 CPU-s, a failing call included (once per tick); a diff run repeats the last send while it is younger than EXPIRE_AFTER. Why: agentctl's status
-# hook cuts a diff run at 5s (AGENTCTL_MQTT_BUDGET), before any read lands, and when a diff run stamped a
-# try that stamp held every --full run off hub: the chip showed one document for 30m (2026-12-06).
+# --json`, about 9 CPU-s, a failing call included (once per tick); a diff run (sentinel's) repeats the last send while it is younger than EXPIRE_AFTER.
+# Why: a diff run is a hook that must not pay a 9 CPU-s read, and when a diff run cut short stamped a try,
+# that stamp held every --full run off hub: the chip showed one document for 30m (2026-12-06).
 holder_readers() {
     slow_reader bfd summary/bar hub bar --json
     local sent; sent="$(tfile "agents/$HOST_ID/summary/projects")"
@@ -661,30 +661,10 @@ snapshot_lines() {
     feed_lines
 }
 
-main() {
-    local snap topic payload f
-    # The watch states' sender (watches_here), read only by the whole snapshot and its deletions.
-    WATCH_RC=0; [ -n "$runner" ] || [ "$mode" = bar ] || watches_here || WATCH_RC=$?
-
-    if [ "$mode" = dry ]; then
-        snapshot_lines
-        return 0
-    fi
-
-    command -v mosquitto_pub >/dev/null 2>&1 || { say "mosquitto_pub not installed"; return 1; }
-    mkdir -p "$CACHE/sent" "$CACHE/read"
-
-    # One run at a time, so two hooks firing together cannot interleave cache writes. Each
-    # waiter re-reads the state after it gets the lock, so the last writer always wins. A
-    # waiter behind a slow --full run gives up after 20s and exits 0: the 5-minute --full run
-    # republishes everything, and the next fleet-state pass any change.
-    exec 9>"$CACHE/lock"
-    flock -w 20 9 || { say "lock busy"; return 0; }
-    MQTT_ADDR="$(broker_addr "$MQTT_HOST")" || { say "cannot resolve broker $MQTT_HOST"; return 1; }
-    snap="$(snapshot_lines)"
-
-    local -A want=()
-    local sent=0 reloaded=0
+# send_lines: publish the `topic<TAB>payload` lines on stdin, in a diff run only the changed ones, caching
+# each send. Marks each topic in main's want and counts into its sent; rc 1 at the first failed publish.
+send_lines() {
+    local topic payload f reloaded=0
     while IFS=$'\t' read -r topic payload; do
         [ -n "$topic" ] || continue
         want["$topic"]=1
@@ -701,7 +681,39 @@ main() {
         publish "$topic" "$payload" || { say "publish failed ($MQTT_HOST:$MQTT_PORT)"; return 1; }
         printf '%s' "$payload" > "$f"
         sent=$((sent + 1))
-    done <<< "$snap"
+    done
+}
+
+main() {
+    local snap topic payload f
+    # The watch states' sender (watches_here), read only by the whole snapshot and its deletions.
+    WATCH_RC=0; [ -n "$runner" ] || [ "$mode" = bar ] || watches_here || WATCH_RC=$?
+
+    if [ "$mode" = dry ]; then
+        snapshot_lines
+        return 0
+    fi
+
+    command -v mosquitto_pub >/dev/null 2>&1 || { say "mosquitto_pub not installed"; return 1; }
+    mkdir -p "$CACHE/sent" "$CACHE/read" "$CACHE/pending"
+
+    # One run at a time, so two hooks firing together cannot interleave cache writes. Each
+    # waiter re-reads the state after it gets the lock, so the last writer always wins. A
+    # waiter behind a slow --full run gives up and exits 0: the 5-minute --full run
+    # republishes everything. A --runner run (agentctl's hook, about 0.2s) waits out another
+    # --runner run but not a whole snapshot, which holds the lock 30-60s: the hook runs inside a
+    # runner unit, and a kick that starts nothing waited out its 5s budget here (ar-8477). It
+    # leaves its name in pending/ instead, and the holder sends that runner before it lets go.
+    local lock_wait=20 # mechanism: under the --full unit's TimeoutStartSec, with the snapshot after it
+    [ -n "$runner" ] && lock_wait=2 # mechanism: two --runner runs back to back, well under agentctl's 5s budget
+    exec 9>"$CACHE/lock"
+    flock -w "$lock_wait" 9 || { [ -z "$runner" ] || : > "$CACHE/pending/$runner"; say "lock busy"; return 0; }
+    MQTT_ADDR="$(broker_addr "$MQTT_HOST")" || { say "cannot resolve broker $MQTT_HOST"; return 1; }
+    snap="$(snapshot_lines)"
+
+    local -A want=()
+    local sent=0
+    send_lines <<< "$snap" || return 1
 
     # Deletions: an empty retained payload removes both the HA entity (config topic) and
     # the broker's retained state. A --runner or --bar run saw one part, so every other topic is not gone.
@@ -713,6 +725,17 @@ main() {
         publish "$topic" "" || { say "publish failed ($MQTT_HOST:$MQTT_PORT)"; return 1; }
         rm -f "$f"
         sent=$((sent + 1))
+    done
+
+    # The runners a --runner run left in pending/ (it found the lock busy): sent after this run's
+    # snapshot, which may have read their status before the write. A name left after this loop
+    # waits for the next run that holds the lock (agent-mqtt-bar.timer, every minute).
+    local name
+    for f in "$CACHE/pending/"*; do
+        [ -f "$f" ] || continue
+        name="${f##*/}"; rm -f "$f"
+        [ -f "$CONFIG_DIR/$name.conf" ] || continue
+        send_lines < <(runner_lines "$CONFIG_DIR/$name.conf") || return 1
     done
 
     say "$mode: $sent message(s) sent"
