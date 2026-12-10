@@ -596,11 +596,12 @@ prs_cell() {
 # the slot holder refused (slot_refuser, ar-3596): when that refusal alone turns its FAIL to PENDING (no gate on its head
 # runs), the holder goes in <prs_key>.refused for pr_wait. A red whose jobs ran no steps is NOSTART.
 # A checkout that lands on Forgejo (forge_of) has Forgejo task ids in <red>, which are not Actions jobs: its red is a
-# check that is not a job (-), a real red, so no Actions read is tried. The mirror clone's gh reads GitHub, where the
-# task id is no job, and that failed read made close --self wait on "could not read" forever (home-config#2308, ar-8760).
+# check that is not a job (-), a real red, so no Actions read is tried and its gate-line and NOSTART readings, which need
+# a job's steps, are off. The mirror clone's gh reads GitHub, where the task id is no job, and that failed read made
+# close --self wait on "could not read" forever (home-config#2308, ar-8760).
 open_pr_ci() {
   local d="$1" prb="$2" pr="$3" oid="$4" ci="$5" red="$6" shell="$7" chain="${8:-}" h key
-  [ "$(forge_of "$d")" = origin ] || red=-
+  [ "${red:--}" = - ] || [ "$(forge_of "$d")" = origin ] || red=-
   [ -z "$FLEET_QUEUE_LABEL" ] || ! queued_in "$d" "$pr" || shell=queue
   [ -z "$chain" ] || [ "$shell" = gate ] || shell=queue
   ci="$(gate_ci "$d" "$prb" "$oid" "$ci" "$red" "$shell")"
