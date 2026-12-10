@@ -21,6 +21,22 @@ setup() {
   assert_output ''
 }
 
+@test "a write pushes the holds at once with store-sync --now --bg, a read pushes nothing (ar-8390)" {
+  printf '#!/usr/bin/env bash\necho "store-sync $*" >> "%s"\n' "$SANDBOX/sync.log" > "$SANDBOX/bin/store-sync"
+  chmod +x "$SANDBOX/bin/store-sync"
+  "$HOLD" set arc-pod-docker --kind resource --by fleet-dispatch "pod docker"
+  assert_equal "$(cat "$SANDBOX/sync.log")" "store-sync --now --bg"
+  "$HOLD" check arc-pod-docker || true
+  "$HOLD" list >/dev/null
+  assert_equal "$(wc -l < "$SANDBOX/sync.log")" 1
+  "$HOLD" release arc-pod-docker --by fleet-dispatch
+  assert_equal "$(wc -l < "$SANDBOX/sync.log")" 2
+  # Under the hook's own sync, and for holds outside the store, a write starts none.
+  AGENT_STORE_HOOK=1 "$HOLD" set a --by x "r"
+  AGENT_HOLD_DIR="$SANDBOX/elsewhere" "$HOLD" set b --by x "r"
+  assert_equal "$(wc -l < "$SANDBOX/sync.log")" 2
+}
+
 @test "set then check reports the hold and exits 1" {
   run "$HOLD" set unity-tests --by coordinator "96 C, too many editors"
   assert_success

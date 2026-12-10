@@ -943,6 +943,16 @@ cmd_classes() { printf '%s\n' "$DESK_CLASSES"; }
 usage() { awk 'NR == 1 { next } $0 == "#" && ++b == 2 { exit } { sub(/^# ?/, ""); print }' "$0"; }
 
 verb="${1:-}"; shift || true
+# A write here reaches the other machines at once: store-sync pushes the holds as agent-hold exits (it
+# does nothing when they are clean, or when these holds are not the store's). Before this a release sat
+# uncommitted until the bulk pass, which --now traffic starved for an hour on 2026-12-08, so hold-age
+# stayed red on the lease holder (ar-8390). AGENT_STORE_HOOK: as in agent-queue, a write under the hook's
+# own sync starts none. 9>&-: the sync must not inherit the hold lock.
+case "$verb" in
+  set | claim | grant | lower | release)
+    [[ "$HOLD_ROOT/" != "$(store_root)/"* ]] || [ -n "${AGENT_STORE_HOOK:-}" ] ||
+      trap 'AGENT_STORE_HOOK=1 store-sync --now --bg 9>&- 2>/dev/null' EXIT ;;
+esac
 case "$verb" in
   set)     cmd_set "$@" ;;
   claim)   cmd_claim "$@" ;;
