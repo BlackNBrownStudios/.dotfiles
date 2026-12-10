@@ -22,8 +22,8 @@
 use crate::config::Profile;
 use crate::daily;
 use crate::focus_sweep;
-use crate::logging::Logger;
 use crate::md::{self, FOCUS};
+use agent_core::cli::Logger;
 use anyhow::{bail, Result};
 use chrono::Local;
 use std::collections::{HashMap, HashSet};

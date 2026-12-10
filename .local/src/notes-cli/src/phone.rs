@@ -19,8 +19,8 @@
 
 use crate::config::Profile;
 use crate::daily;
-use crate::logging::Logger;
 use crate::md;
+use agent_core::cli::Logger;
 use agent_core::lines::one_line;
 use anyhow::{bail, Result};
 use chrono::Local;

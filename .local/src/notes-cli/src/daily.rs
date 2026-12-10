@@ -34,10 +34,10 @@
 //! quick links, which the Board's per-project headings and the project index both carry).
 
 use crate::config::{self, Profile};
-use crate::logging::Logger;
 use crate::md;
 use crate::status;
 use crate::sweep;
+use agent_core::cli::Logger;
 use anyhow::{Context, Result};
 use chrono::{Local, NaiveDate};
 use std::fs;

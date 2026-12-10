@@ -12,8 +12,8 @@
 use crate::agent_sheet::EXPORT_DIR;
 use crate::config::Profile;
 use crate::knowledge_registry::{self as registry, Domain, Kind, Registry, INDEX};
-use crate::logging::Logger;
 use crate::md;
+use agent_core::cli::Logger;
 use anyhow::Result;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

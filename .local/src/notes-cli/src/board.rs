@@ -27,12 +27,12 @@
 use crate::agent_sheet::Lane;
 use crate::config::{self, Profile};
 use crate::daily;
-use crate::logging::Logger;
 use crate::md;
 use crate::project_sweep;
 use crate::project_tasks;
 use crate::sheet::{self, V};
 use agent_core::board_feed::{self, ProfileTotal, Totals};
+use agent_core::cli::Logger;
 use anyhow::{Context, Result};
 use chrono::Local;
 use std::fs;

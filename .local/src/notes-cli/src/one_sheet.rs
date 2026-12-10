@@ -6,8 +6,8 @@
 
 use crate::agent_sheet::{self, Lane};
 use crate::config::Profile;
-use crate::logging::Logger;
 use crate::{epics, md, project_tasks, projects, sheet};
+use agent_core::cli::Logger;
 use anyhow::{bail, Result};
 use std::collections::HashSet;
 use std::fs;

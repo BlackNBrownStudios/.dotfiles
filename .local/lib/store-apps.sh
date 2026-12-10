@@ -7,9 +7,8 @@
 # Each product's store targets (`trackers.<p>.targets[].live`: steam.app, play.package,
 # testflight.app), the list release-state probes. store-reviews and store-sales read their
 # stores for exactly these apps. A product not visible on this machine's profile is left out.
-PROJECT_NAME_LIB="${PROJECT_NAME_LIB:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../.config/shared-hooks/project-name.sh}"
 # shellcheck source=../../.config/shared-hooks/project-name.sh
-. "$PROJECT_NAME_LIB"
+. "${PROJECT_NAME_LIB:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../.config/shared-hooks/project-name.sh}"
 
 store_apps() {
   local map

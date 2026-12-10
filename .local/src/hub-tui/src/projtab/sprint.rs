@@ -264,12 +264,7 @@ pub(super) fn sprint_open(so: &SprintOpen, p: Palette, w: usize) -> OpenLines {
     }
     out.append(&mut t);
     let (before, after) = (top, shown.len() - top - seen.len());
-    if before + after > 0 {
-        out.push(Line::styled(
-            format!("  {before} above, {after} below"),
-            p.dim(),
-        ));
-    }
+    out.extend(rows_beyond(before, after, p));
     (out, Some(at))
 }
 

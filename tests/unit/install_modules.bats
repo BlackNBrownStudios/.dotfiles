@@ -446,6 +446,8 @@ SH
     "$dir"/mac/install_mac.sh "$dir"/android/install_android.sh; do
     helper=$(sed -n 's/^PKG_INSTALL=\([a-z_]*\) .*/\1/p' "$f")
     os=$(sed -n 's/^PKG_INSTALL=.* PKG_OS=\([a-z]*\)$/\1/p' "$f")
+    # use_pacman (base_functions.sh) is the pacman pair; Arch and Arch-on-WSL call it rather than spell it out.
+    if grep -qE '^use_pacman$' "$f"; then helper=install_pacman_package os=arch; fi
     [ -n "$helper" ] && [ -n "$os" ] || { echo "$f sets no PKG_INSTALL and PKG_OS"; return 1; }
     grep -qE "^$helper\(\) \{" "$f" "$dir/base_functions.sh" || { echo "$f: no $helper()"; return 1; }
     if grep -qE '^ *step +[a-z]+ +setup_theme$' "$f"; then
