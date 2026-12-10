@@ -137,6 +137,18 @@ $MEM"
   assert_output --partial 'restates an instruction'
 }
 
+@test "a docs file is in the dups corpus, so a doc restating another doc warns too (ar-6519)" {
+  dups_fixture
+  DOC="$HOME/repo/docs/operations/a.md"
+  mkdir -p "${DOC%/*}"
+  printf '# a\n%s\n' "$RULE" > "$DOC"
+  export DRIFT_DOCS="$CLAUDE_MD
+$DOC"
+  run bash "$HOOK" <<< "$(write_payload "$DOC" "$RULE")"
+  assert_failure 2
+  assert_output --partial 'restates global'
+}
+
 @test "no scorer, or a scorer that cannot run, never blocks a write" {
   dups_fixture
   printf '# lessons\n%s\n' "$RULE" > "$LESSON"
