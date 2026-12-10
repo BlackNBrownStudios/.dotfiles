@@ -311,9 +311,9 @@ pinned() {
   ref="$(branch_ref "$dir" "$branch")"
   at_pin=(--arg s "$repo:$ref:$path" --arg r "$repo" --arg p "$path")
   fetch_branch "$dir" "$branch" || { jq -nc "${at_pin[@]}" '{value: null, source: $s, repo: $r, path: $p, error: "fetch failed"}'; return; }
-  blob="$(git -C "$dir" show "$ref:$path" 2>/dev/null)" \
+  local pick=()
+  v="$(pin_at "$dir" "$ref" "$path" "$image" "${key:-tag}")" \
     || { jq -nc "${at_pin[@]}" '{value: null, source: $s, repo: $r, path: $p, error: "file not on branch"}'; return; }
-  v="$(pin_value "$blob" "$image" "${key:-tag}")"
   if [ -z "$v" ]; then
     jq -nc "${at_pin[@]}" --arg k "${image:-${key:-tag}}" '{value: null, source: $s, repo: $r, path: $p, error: "no \($k) in file"}'
     return
@@ -323,17 +323,33 @@ pinned() {
   # gitops PR merged, not the moment the cluster applied it.
   # -S also hits a commit that moved another pin holding the same string (two images in one
   # file), so the newest hit whose parent pinned something else for THIS key is the one.
+  # A gitlink has no text to pickaxe: every commit on its path moved it.
+  [ "$(git -C "$dir" ls-tree "$ref" -- "$path" 2>/dev/null | cut -c1-6)" = 160000 ] || pick=(-S"$v")
   local hit at="" was=""
   while read -r hit; do
-    blob="$(git -C "$dir" show "${hit%% *}^:$path" 2>/dev/null)" || blob=""
-    was="$(pin_value "$blob" "$image" "${key:-tag}")"
+    was="$(pin_at "$dir" "${hit%% *}^" "$path" "$image" "${key:-tag}")" || was=""
     [ "$was" = "$v" ] && continue
     at="${hit#* }"
     break
-  done < <(git -C "$dir" log --format='%H %ct' -S"$v" "$ref" -- "$path" 2>/dev/null)
+  done < <(git -C "$dir" log --format='%H %ct' "${pick[@]}" "$ref" -- "$path" 2>/dev/null)
   [ -n "$at" ] || was=""
   jq -nc --arg v "$v" "${at_pin[@]}" --arg at "$at" --arg was "$was" --arg pr "$(value_provenance "$proj" "$v")" \
     '{value: $v, source: $s, repo: $r, path: $p, at: ($at | tonumber? // null), prev: (if $was == "" then null else $was end), provenance: $pr}'
+}
+
+# pin_at <dir> <rev> <path> <image> <key> -> the version the path pins at rev; fails when the
+# path is not there. A submodule (mode 160000) pins the commit its gitlink records: git show
+# reads no object for it, as that commit lives in the submodule's own repo.
+pin_at() {
+  local entry blob
+  entry="$(git -C "$1" ls-tree "$2" -- "$3" 2>/dev/null)" && [ -n "$entry" ] || return 1
+  if [ "${entry%% *}" = 160000 ]; then
+    entry="${entry%%$'\t'*}"
+    printf '%s' "${entry##* }"
+    return 0
+  fi
+  blob="$(git -C "$1" show "$2:$3" 2>/dev/null)" || return 1
+  pin_value "$blob" "$4" "$5"
 }
 
 # pin_value <file-text> <image> <key> -> the version a gitops file pins, or "".
