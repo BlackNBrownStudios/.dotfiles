@@ -156,6 +156,43 @@ stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "
   assert_not_called ssh
 }
 
+@test "a call past FLEET_SSH_DEADLINE reads as a host that did not answer, and the run skips that host after it (ar-646)" {
+  # hp-victus out of memory: its sshd kept the link up and the command never returned. The stub's
+  # sleep is that hang; the deadline is what ends it.
+  stub ssh 'echo "ssh $*" >> "$NOTES_FIXTURE/calls.log"; exec sleep 5'
+  export FLEET_SSH_DEADLINE=1 FLEET_SSH_WEDGED_DIR="$BATS_TEST_TMPDIR/wedged"
+  SECONDS=0
+  run -255 fleet_host_run hp-victus fleet-dispatch record --here
+  [ "$SECONDS" -lt 5 ]
+  assert_output --partial 'kb@192.0.2.30 did not finish in 1s'
+  assert_equal "$(grep -c '^ssh ' "$NOTES_FIXTURE/calls.log")" 1
+  run -255 fleet_host_run hp-victus true
+  assert_output --partial 'skipped: a call to it ran past 1s earlier in this run'
+  assert_equal "$(grep -c '^ssh ' "$NOTES_FIXTURE/calls.log")" 1
+}
+
+@test "under a deadline a worker's own exit, its own timeout's 124 included, comes back as it was and marks nothing" {
+  export FLEET_SSH_DEADLINE=30 FLEET_SSH_WEDGED_DIR="$BATS_TEST_TMPDIR/wedged"
+  echo 124 > "$NOTES_FIXTURE/ssh.rc"
+  run -124 fleet_host_run hp-victus timeout 20 true
+  echo 0 > "$NOTES_FIXTURE/ssh.rc"
+  run fleet_host_run hp-victus true
+  assert_success
+  [ ! -e "$FLEET_SSH_WEDGED_DIR/kb@192.0.2.30" ]
+}
+
+@test "an interactive call never gets the deadline, and a call with none set runs ssh bare" {
+  stub timeout 'echo "local-timeout $*" >> "$NOTES_FIXTURE/calls.log"; exit 99'
+  FLEET_SSH_DEADLINE=1 FLEET_SSH_TTY=1 run fleet_host_run hp-victus tmux attach
+  assert_success
+  run fleet_host_run hp-victus true
+  assert_success
+  assert_not_called local-timeout
+  assert_equal "$(grep -c '^ssh ' "$NOTES_FIXTURE/calls.log")" 2
+  FLEET_SSH_DEADLINE=1 run fleet_host_run hp-victus true
+  assert_failure 99
+}
+
 @test "a worker whose login shell is zsh, sh or bash reads every argument back literally, a leading = included" {
   # razer-laptop's login shell is zsh, where a bare =word is the path of a command: printf %q left
   # `has-session -t =<name>` bare, it exited 1 there, and reap read every session on it as gone.
@@ -493,6 +530,39 @@ exit \"\$(cat \"\$NOTES_FIXTURE/panel.rc\" 2>/dev/null || echo 0)\""
   run wp_main
   assert_failure 1
   assert_output ''
+}
+
+# ar-8353 (why: WP_ROW_SHARDS). Rows s1 and s2 meet on a fifo as their git is read: each open blocks until the
+# other side's, so they meet only when two rows are built at once (no sleep; timeout bounds the serial case).
+@test "wp_main builds its rows in WP_ROW_SHARDS shards at once, in the panel's order (ar-8353)" {
+  # shellcheck source=/dev/null
+  source "$REPO_ROOT/.local/lib/origin-repo.sh"
+  # shellcheck source=/dev/null
+  source "$REPO_ROOT/.local/lib/agent-merge-proof.sh"
+  # shellcheck source=/dev/null
+  source "$REPO_ROOT/.local/lib/fleet-worker-panel.sh"
+  local i
+  for i in 1 2 3 4 5 6; do printf '{"target":"lab/s%s:1","cwd":"%s/s%s"}\n' "$i" "$SANDBOX" "$i"; done > "$SANDBOX/panel.jsonl"
+  stub agent-panel "cat '$SANDBOX/panel.jsonl'"
+  mkfifo "$SANDBOX/meet"; : > "$SANDBOX/met"
+  wp_git() {
+    case "$1" in
+      */s1) timeout "$MEET_SECS" bash -c 'read -r _ < "$1"' _ "$SANDBOX/meet" && echo met >> "$SANDBOX/met" ;;
+      */s2) timeout "$MEET_SECS" bash -c 'echo go > "$1"' _ "$SANDBOX/meet" && echo met >> "$SANDBOX/met" ;;
+    esac
+    echo '{"in":"gone"}'
+  }
+  MEET_SECS=20 WP_ROW_SHARDS=3 run wp_main
+  assert_success
+  assert_equal "$(jq -r .target <<<"$output" | paste -sd' ')" "lab/s1:1 lab/s2:1 lab/s3:1 lab/s4:1 lab/s5:1 lab/s6:1"
+  assert_equal "$(jq -c .git <<<"$output" | sort -u)" '{"in":"gone"}'
+  assert_equal "$(wc -l < "$SANDBOX/met")" 2
+  # The negative control: one shard builds s1 alone, so it never meets s2.
+  : > "$SANDBOX/met"
+  MEET_SECS=2 WP_ROW_SHARDS=1 run wp_main
+  assert_success
+  assert_equal "$(jq -r .target <<<"$output" | paste -sd' ')" "lab/s1:1 lab/s2:1 lab/s3:1 lab/s4:1 lab/s5:1 lab/s6:1"
+  assert_equal "$(wc -l < "$SANDBOX/met")" 0
 }
 
 @test "wp_wait reads a row's live processes where the session runs: its checkout's and its claude's, alone or shared, and the newest gate log (ar-7461)" {

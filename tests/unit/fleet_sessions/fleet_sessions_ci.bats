@@ -729,6 +729,56 @@ load 'common'
   [ "$(jq -r .reason <<<"$output")" = 'PR #9 CI red' ]
 }
 
+@test "end to end: a gate red the ledger stamped setup_only decides nothing, and a red job of such a run is gate-line only (ar-8346)" {
+  landed_fixture
+  local oid; oid="$(git -C "$SANDBOX/wt" rev-parse HEAD)"
+  export FLEET_MAIN_TTL=0 MAIN_CACHE="$SANDBOX/cache"
+  su() { jq -c '. + {setupOnly: true}'; }
+  # gate_ci: a red dispatched gate that failed only in setup is not CI red, as MAIN_STREAKS passes over it
+  ledger feat/x "[$(gate 'Tests (affected)' completed failure "$oid" 5 | su)]"
+  open_pr PASS
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .reason <<<"$output")" = 'PR #9 green, not merged' ]
+  # it does not hide an older real red of its workflow's file: that one decides
+  ledger feat/x "[$(gate 'Tests (affected)' completed failure "$oid" 1),$(gate 'Tests (affected)' completed failure "$oid" 5 | su)]"
+  open_pr PASS
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .reason <<<"$output")" = 'PR #9 CI red' ]
+  # NEGATIVE CONTROL: the same red not stamped is CI red
+  ledger feat/x "[$(gate 'Tests (affected)' completed failure "$oid" 5)]"
+  open_pr PASS
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .reason <<<"$output")" = 'PR #9 CI red' ]
+
+  # gate_line_only: run 1 is the PR's Checks run, red in a checkout step only, while the gate (run 2) runs on the head
+  job 90 'Run actions/checkout@v4:failure' 'Harness tests:skipped'
+  jq '. + {conclusion: "failure", run_id: 1}' "$SANDBOX/job_90.json" > "$SANDBOX/j" && mv "$SANDBOX/j" "$SANDBOX/job_90.json"
+  ledger feat/x "[$(gate Checks completed failure "$oid" 4 pull_request | su),$(gate 'Tests (affected)' in_progress - "$oid" 5)]"; open_pr FAIL 90
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .reason <<<"$output")" = 'PR #9 CI running' ]
+  # NEGATIVE CONTROLS: the run not stamped, a cancelled job of the stamped run, or the ledger naming another run
+  ledger feat/x "[$(gate Checks completed failure "$oid" 4 pull_request),$(gate 'Tests (affected)' in_progress - "$oid" 5)]"; open_pr FAIL 90
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .reason <<<"$output")" = 'PR #9 CI red' ]
+  ledger feat/x "[$(gate Checks completed failure "$oid" 4 pull_request | su),$(gate 'Tests (affected)' in_progress - "$oid" 5)]"; open_pr FAIL 91
+  job 91 'Run actions/checkout@v4:cancelled'
+  jq '. + {conclusion: "cancelled", run_id: 1}' "$SANDBOX/job_91.json" > "$SANDBOX/j" && mv "$SANDBOX/j" "$SANDBOX/job_91.json"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .reason <<<"$output")" = 'PR #9 CI red' ]
+  ledger feat/x "[$(gate Checks completed failure "$oid" 4 pull_request),$(gate 'Tests (affected)' in_progress - "$oid" 5),$(gate Shots completed failure "$oid" 6 | su)]"; open_pr FAIL 90
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .reason <<<"$output")" = 'PR #9 CI red' ]
+  # a re-run is its own attempt: attempt 1 failed in setup, the job being read is attempt 2's
+  ledger feat/x "[$(gate Checks completed failure "$oid" 4 pull_request | su | jq -c '. + {id: 1, attempt: 1}'),$(gate 'Tests (affected)' in_progress - "$oid" 5 | jq -c '. + {id: 2}')]"; open_pr FAIL 90
+  jq '. + {run_attempt: 2}' "$SANDBOX/job_90.json" > "$SANDBOX/j" && mv "$SANDBOX/j" "$SANDBOX/job_90.json"
+  rm -rf "$SANDBOX/cache"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .reason <<<"$output")" = 'PR #9 CI red' ]
+  ledger feat/x "[$(gate Checks completed failure "$oid" 4 pull_request | su | jq -c '. + {id: 1, attempt: 2}'),$(gate 'Tests (affected)' in_progress - "$oid" 5 | jq -c '. + {id: 2}')]"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .reason <<<"$output")" = 'PR #9 CI running' ]
+}
+
 @test "end to end: a red gate line is CI running while its item is after: an open item, red once that item is done (ar-4314)" {
   # 2026-11-21 unity-core-playground #3076 and #3083 read STALLED CI red: each item was stacked on an open
   # item, so agent-land held it (exit 4) before a gate was dispatched and Checks' Merge gate line stayed red.

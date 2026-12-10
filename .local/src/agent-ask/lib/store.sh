@@ -9,6 +9,19 @@
 # cargo build --release --locked --manifest-path .local/src/fleet/Cargo.toml).
 ask_store() { local op="$1"; shift; "$ASK_BIN/agent-ask" store "$op" "$@"; }
 
+# answer_picks <ask json lines>: {ask id: option} for each answer to an ask with options that names
+# exactly one of them: the option itself, one with a note ("a (human: ...)", "b: go with the recs")
+# or free text typed in a session (its "in session: " stamp dropped). The rest carry no label, and a
+# reader treats such an ask as unscorable rather than comparing its text. judge-eval reads it.
+answer_picks() {
+  ask_store picks < <(jq -r 'select((.answer // "") != "" and (.options // "") != "")
+                  | [.id, .options, (.answer | gsub("[\t\n]"; " "))] | @tsv' <<<"$1") |
+    jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {(.[0]): .[1]}) | add // {}'
+}
+
+# live_rules: the cells the judge answers now, `<type>@<level>`, one per line. judge-eval reads it.
+live_rules() { ask_store live-rules; }
+
 load_ask() {
   ASK=()
   local line k
@@ -32,9 +45,6 @@ queue_changed() { ask_store queue-changed || true; }
 # leave cut short.
 drop_field() { ask_store drop -- "$@"; }
 
-# drop_lines <file> <key>...: drop_field's rewrite, for a caller that already holds the project's lock.
-drop_lines() { ask_store drop --held -- "$@"; }
-
 # ask_files <project|--all>: the ask files, one path a line.
 ask_files() {
   # $1 = project | --all  -> newline list of ask file paths
@@ -53,24 +63,3 @@ is_parked() { local rc=0; ask_store parked -- "$1" || rc=$?; [ "$rc" -ne 1 ]; }
 # named_options <options> <text>: each option of `a|b|c` that <text> names, case insensitive, one per
 # line; nothing when it names none. The rule and its cases: agent-core's asks::named_options.
 named_options() { ask_store named-options -- "$1" "$2"; }
-
-# named_option <options> <text>: the one option <text> names; nothing when it names none or more than one.
-named_option() { ask_store named-options --one -- "$1" "$2"; }
-
-# ask_decision_line <file> <answer said>: the ask's question, the answer and the meaning of the option
-# its first word picks, on one line.
-ask_decision_line() { ask_store decision-line -- "$1" "$2"; }
-
-# The reply readers (fleet src/ask/reply.rs, where each rule and its history live): settle-session,
-# the judge review and the relay proof read the human's reply through them.
-# not_an_answer <message>: true when the message cannot answer a free-text ask (a slash command or
-# a question). A store failure reads as no answer, so the message is never recorded as one.
-not_an_answer() { local rc=0; ask_store not-an-answer -- "$1" || rc=$?; [ "$rc" -ne 1 ]; }
-# agrees <message>: true when the reply agrees with a recommendation; a store failure agrees with nothing.
-agrees() { ask_store agrees -- "$1"; }
-# picked_option <options> <message>: the one option the message picks, else nothing.
-picked_option() { ask_store picked -- "$1" "$2"; }
-# quote_picks <ask file> <option> <quote>: true when the human's words pick <option>; else prints
-# why, rc 1 when they name another option, 2 when they name none and miss its note; any other rc is
-# a store error, said on stderr.
-quote_picks() { ask_store quote-picks -- "$1" "$2" "$3"; }

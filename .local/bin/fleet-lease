@@ -218,8 +218,9 @@ held() {
   [ "$h" = "$ME" ] && [[ "$e" =~ ^[0-9]+$ ]] && [ "$e" -gt $(( $(now) + ${1:-0} )) ]
 }
 
-# observe: record who holds the lease, writing nothing, on a machine that may not take it. Without
-# it `held` there says no holder is known (exit 2), which liveness and the stop hook read as a fault.
+# observe: record who holds the lease, writing nothing, on a machine that may not take it (no-lease, or
+# lacking what it needs). Without it `held` there says no holder is known (exit 2), which liveness and
+# the stop hook read as a fault, and `holder` names none.
 observe() {
   local r tip h e
   load_conf
@@ -268,12 +269,15 @@ take() {
 # none is: a handover waits for a gap, so a dispatch pass never runs on two machines at once. A unit in
 # its gate (ExecCondition) is activating, so it counts as running too.
 busy() {
-  local n
-  while IFS= read -r n; do
+  local n names
+  # The whole list first: an early return would close lanes' pipe while it still writes (Broken pipe).
+  mapfile -t names < <(lanes oneshot)
+  [ "${#names[@]}" -gt 0 ] || return 0
+  for n in "${names[@]}"; do
     case "$(systemctl --user is-active "agentctl@$n.service" 2>/dev/null)" in
       active | activating | deactivating | reloading | refreshing) echo "$n"; return 0 ;;
     esac
-  done < <(lanes oneshot)
+  done
   return 0
 }
 
@@ -408,8 +412,10 @@ unpublish() {
 # units started or stopped to match.
 renew_one() {
   local rc h=0
-  # Not a peer, or never a holder: this machine runs none of the holder's units.
-  [ -f "$PEER" ] && [ ! -f "$NOLEASE" ] || { follow 0; unpublish; return; }
+  # Not a peer, or never a holder: this machine runs none of the holder's units. A no-lease peer still
+  # reads who holds it, so `holder` there names the machine agent-web runs on (agent-web-shot --login).
+  [ -f "$PEER" ] || { follow 0; unpublish; return; }
+  [ ! -f "$NOLEASE" ] || { observe; follow 0; unpublish; return; }
   if held $(( TTL_S / 2 )); then h=1
   # A holder keeps renewing what it holds even if a tool lapsed (a locked rbw): only a machine that
   # lacks what the lease needs does not take it, so the lanes there never start and fail.

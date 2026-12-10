@@ -49,13 +49,18 @@ bench_read() {
 }
 
 # Concurrent sections, inside with_reads: par_open (after `local PAR PAR_PIDS`) makes the caller's
-# dir, par_go <name> <cmd...> starts one section with its stdout in $PAR/<name>, par_wait waits for
-# them all. The caller prints the files in its own order, so the output is the serial one.
+# dir, par_go <name> <cmd...> starts one section with its stdout in $PAR/<name> and its exit status
+# in $PAR/<name>.rc, par_wait waits for them all, par_failed names the ones that failed. The caller
+# prints the files in its own order, so the output is the serial one.
 par_open() { PAR=$(mktemp -d "$BENCH_READ_CACHE/par.XXXXXX") && PAR_PIDS=(); }
 
-par_go() { local n=$1; shift; "$@" >"$PAR/$n" & PAR_PIDS+=("$!"); }
+par_go() { local n=$1; shift; { "$@" >"$PAR/$n"; echo "$?" >"$PAR/$n.rc"; } & PAR_PIDS+=("$!"); }
 
 par_wait() { wait "${PAR_PIDS[@]}"; }
+
+# par_failed <name>... -> --no-<name>, one a line, for each named section that did not exit 0, after
+# par_wait: the switch a store op reads as "that input is unknown", never as empty.
+par_failed() { local n; for n; do [ "$(cat "$PAR/$n.rc" 2>/dev/null)" = 0 ] || echo "--no-$n"; done; }
 
 # bench_store <op> ... -> the fleet-bench binary's native reader (.local/src/fleet/src/bench/cli.rs lists the ops).
 bench_store() { "$SPLIT_BIN/fleet-bench" store "$@"; }
@@ -76,12 +81,13 @@ outcomes_by_session() {
   (set -o pipefail; bench_store outcomes-newest --dir "$BENCH_OUTCOMES_DIR" | jq -cn 'reduce (inputs | [.session_id, ('"$1"')]) as [$k, $v] ({}; .[$k] = $v)')
 }
 
-# outcomes_latest -> {session_id: the newest outcome row, slimmed}. prs keeps each PR's escape facts as
-# session-outcomes recorded them: reverted (so_pr_index), fixed (rework.verified: a later fix that rewrote
-# its lines and names it), state (MERGED is a PR those facts were read for) and final (the row's, read
-# once the session was SO_FINAL_DAYS old, so past the window a revert is looked for in).
+# outcomes_latest -> {session_id: the newest outcome row, cut to what models_json reads}. prs keeps each PR's
+# escape facts as session-outcomes recorded them: reverted (so_pr_index), fixed (rework.verified: a later fix
+# that rewrote its lines and names it), state (MERGED is a PR those facts were read for) and final (the row's,
+# read once the session was SO_FINAL_DAYS old, so past the window a revert is looked for in). A field only one
+# other reader needs is that reader's own keep: carried here, activity alone added 64 MB to the models slurp (ar-8478).
 outcomes_latest() {
-  outcomes_by_session '{prs_merged, reverted_7d, harness, cost_usd, cost_by_model, models, edits, activity, class, system, tool_errors: .hard_errors.tool_errors,
+  outcomes_by_session '{harness, cost_usd, cost_by_model, models, class, system,
     prs: ((.final == true) as $f | .prs // [] | map({repo, number, state, final: $f, reverted: (.reverted == true), fixed: (.rework.verified == true)}))}'
 }
 

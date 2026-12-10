@@ -44,6 +44,15 @@ load 'common'
   assert_output "nudge STALLED: b f-b"
 }
 
+@test "due gives a blind STALLED row no nudge (its facts are missing, not stalled), a sighted one is nudged (ar-8381)" {
+  doc "[$(row a STALLED false false | jq -c '. + {blind: true}'), $(row b STALLED false false | jq -c '. + {blind: false}'), $(row c STALLED false false)]"
+  run "$SH" due
+  assert_success
+  refute_output --partial 'f-a'
+  assert_line 'nudge STALLED: b f-b'
+  assert_line 'nudge STALLED: c f-c'
+}
+
 @test "due gives a pass no close line: a session holding its own open ask is left alone, a close-now one is close_sample's" {
   own="$(row a DONE false false '[]' after | jq -c '. + {own_asks: 1}')"
   doc "[$own, $(row b LANDED false false | jq -c '. + {own_asks: 2}'), $(row c STALLED false false | jq -c '. + {own_asks: 1}'), $(row d DONE false false),

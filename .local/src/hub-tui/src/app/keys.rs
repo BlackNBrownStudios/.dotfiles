@@ -608,8 +608,8 @@ impl App {
             _ => None,
         };
         let day = match k.code {
-            KeyCode::Char('[') => note.and_then(|n| n.prev.clone()),
-            KeyCode::Char(']') => note.and_then(|n| n.next.clone()),
+            KeyCode::Char('[') => note.and_then(|n| n.prev_target.clone()),
+            KeyCode::Char(']') => note.and_then(|n| n.next_target.clone()),
             KeyCode::Char('t') if self.focus_day.is_some() => None,
             _ => return false,
         };

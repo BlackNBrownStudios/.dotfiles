@@ -87,8 +87,8 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet-dispatch/lib/pace.sh` | `live_runs` | branch | counts panel runs, or with --gateway the runs that are not claude, per worker | holds_claude_room | ar-3981 |
 | `.local/src/fleet-dispatch/lib/pace.sh` | `other_source_start` | branch | a trainee candidate other than claude takes the free source's room first | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/pace.sh` | `share_floor` | branch | a trainee pass names its own share floor | item_match | keep |
-| `.local/src/fleet-dispatch/lib/pass.sh` | `cmd_run` | branch | a pass tops up the canary lane, then runs the trainee floor before the sprint floor | item_match | keep |
-| `.local/src/fleet-dispatch/lib/pass.sh` | `pass_reset` | name | clears the NO_ROUTE list a trainee or sprint floor sets | item_match | keep |
+| `.local/src/fleet-dispatch/lib/pass.sh` | `cmd_run` | branch | a pass tops up the canary lane, then runs the trainee floor | item_match | keep |
+| `.local/src/fleet-dispatch/lib/pass.sh` | `pass_reset` | name | clears the NO_ROUTE list a trainee floor sets | item_match | keep |
 | `.local/src/fleet-dispatch/lib/queue.sh` | `pick_item` | branch | a trainee or batch pass names the trainee floor in its wait text and skips the machine read | item_match | keep |
 | `.local/src/fleet-dispatch/lib/queue.sh` | `preempt_victims` | branch | only a claude run is preempted | holds_claude_room | keep |
 | `.local/src/fleet-dispatch/lib/queue.sh` | `prep_floor` | branch | names the floor a start runs on: the claude floors, a trainee run on a sandboxed harness, the trainee and batch passes | item_match | keep |
@@ -137,7 +137,7 @@ These files read a run type too. Their rows are checked for existence only, so a
 | `.local/bin/agentctl-session-outcomes` | `queue_join` | branch | opencode, codex and agy rows take the PR of their queue item | harnesses | ar-3981 |
 | `.local/src/fleet-bench/fleet-bench` | `(top)` | name | canary paths, the harness-projects lib and the canary config repos | item_match | open |
 | `.local/src/fleet-bench/lib/canary.sh` | `canary_*` | owner | the canary run type: its tasks, queue, lanes, scoring, matrix and retirement, all for replays of a merged PR | item_match | open |
-| `.local/src/fleet-bench/lib/chain.sh` | `chain_links` | branch | a failed run with no end counts unless it is a canary (`run_mode_is`) | item_match | done |
+| `.local/src/fleet-bench/lib/chain.sh` | `links_rules` | branch | a failed run with no end counts unless it is a canary (`run_mode_is`) | item_match | done |
 | `.local/src/fleet-bench/lib/canary.sh` | `cmd_canary` | owner | the canary verbs: start, score, verdict, queue and the lanes | judged_by | keep |
 | `.local/src/fleet-bench/lib/kpi.sh` | `cmd_effect` | name | passes the canary file to the effect jq | item_match | open |
 | `.local/src/fleet-bench/lib/scorecard.sh` | `cmd_scorecard` | name | prints the trainee section | judged_by | open |
@@ -152,10 +152,10 @@ These files read a run type too. Their rows are checked for existence only, so a
 | `.local/src/fleet-bench/lib/core.sh` | `par_wait` | branch | the canary base: a claude run with no effort | default | open |
 | `.local/src/fleet-bench/lib/kpi.sh` | `parity_kpi` | branch | parity compares the default run type's models with the rest, one KPI per run type and model | default | done |
 | `.local/src/fleet-bench/lib/ledger.sh` | `rules_changed` | name | the canary config repos | item_match | open |
-| `.local/src/fleet-bench/lib/kpi.sh` | `sandbox_kpi` | branch | the sandbox KPI covers claude and codex runs | default | open |
 | `.local/src/fleet-bench/lib/kpi.sh` | `source_attr` | branch | attributes a run to a claude account by its config dir | default | open |
 | `.local/src/fleet-bench/lib/kpi.sh` | `sources_section` | name | the text names the claude-acct sources | default | open |
 | `.local/src/fleet-bench/lib/kpi.sh` | `trainee_section` | owner | the trainee section of the scorecard, its pairs keyed by run type and model | judged_by | done |
+| `.local/src/fleet/src/bench/live.rs` | `sandbox` | branch | the sandbox KPI covers claude and codex runs | default | open |
 | `.local/lib/fleet-live.sh` | `(top)` | branch | a live account that is codex or opencode is no claude session | holds_claude_room | open |
 | `.local/lib/harness-projects.sh` | `harness_run_dbs` | owner | the opencode.db of each lane-sandboxed harness | end_classifier | ar-3981 |
 | `.local/lib/session-outcomes.sh` | `so_agy_rows` | owner | the outcome rows of agy runs | end_classifier | ar-3981 |

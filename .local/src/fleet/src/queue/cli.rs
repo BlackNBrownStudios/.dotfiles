@@ -10,7 +10,8 @@
 //! coupling): `name US dir` a line, and the name of DIR (the dir itself, `default` for none).
 
 use super::{
-    addops, admission, admitops, asks, gateops, hold, lock, miss, owners, store, storyops, tags,
+    addops, admission, admitops, asks, briefops, gateops, hold, lock, miss, owners, store,
+    storyops, tags,
 };
 use crate::call::Call;
 use crate::clock;
@@ -61,14 +62,7 @@ pub(crate) fn only_world(c: &Call, own: &[&str]) -> Result<(), String> {
 impl Call {
     /// Refuse a flag that is neither common nor one of `own`.
     pub(crate) fn only(&self, own: &[&str]) -> Result<(), String> {
-        match self
-            .flags
-            .iter()
-            .find(|(k, _)| !COMMON.contains(&k.as_str()) && !own.contains(&k.as_str()))
-        {
-            Some((k, _)) => Err(format!("{}: no flag {k}", self.op)),
-            None => Ok(()),
-        }
+        self.refuse_unless(|k| COMMON.contains(&k) || own.contains(&k))
     }
 
     pub(crate) fn need(&self, name: &str) -> Result<&str, String> {
@@ -170,26 +164,42 @@ pub(crate) fn read_shared<T>(
     )
 }
 
+/// The active copies of `slug`. Two seen with no lock held may be one move caught mid-rename, so it
+/// looks again under the shared lock; `Err(rc)` when that lock stayed busy.
+pub(super) fn active_checked(
+    c: &Call,
+    dir: &Path,
+    slug: &str,
+) -> Result<Result<Vec<PathBuf>, i32>, String> {
+    let copies = store::active_copies(dir, slug);
+    if copies.len() > 1 {
+        return read_shared(c, dir, || store::active_copies(dir, slug));
+    }
+    Ok(Ok(copies))
+}
+
+/// What stops a command that finds one item in more than one active file.
+pub(super) fn twins(slug: &str, copies: &[PathBuf]) -> String {
+    let list: Vec<String> = copies.iter().map(|p| p.display().to_string()).collect();
+    format!(
+        "{slug} is one item in {} active files: {}; nothing was written. Keep the copy that is right and delete the other, then run the command again",
+        copies.len(),
+        list.join(" ")
+    )
+}
+
 /// `find <slug> [any] [--held]`: the active item, or with `any` the latest done one. Two active
 /// copies seen with no lock held may be one move caught mid-rename, so it looks again under the
 /// shared lock before it calls them twins.
 fn op_find(c: &Call) -> Result<i32, String> {
     let dir: PathBuf = c.need("--dir")?.into();
     let slug = c.word(0, "a slug")?;
-    let mut copies = store::active_copies(&dir, slug);
+    let copies = match active_checked(c, &dir, slug)? {
+        Ok(copies) => copies,
+        Err(busy) => return Ok(busy),
+    };
     if copies.len() > 1 {
-        match read_shared(c, &dir, || store::active_copies(&dir, slug))? {
-            Ok(again) => copies = again,
-            Err(busy) => return Ok(busy),
-        }
-    }
-    if copies.len() > 1 {
-        let list: Vec<String> = copies.iter().map(|p| p.display().to_string()).collect();
-        eprintln!(
-            "agent-queue: {slug} is one item in {} active files: {}; nothing was written. Keep the copy that is right and delete the other, then run the command again",
-            copies.len(),
-            list.join(" ")
-        );
+        eprintln!("agent-queue: {}", twins(slug, &copies));
         return Ok(EX_DATAERR);
     }
     if copies.is_empty() && c.words.get(1).map(String::as_str) == Some("any") {
@@ -622,6 +632,7 @@ pub fn run(args: &[String]) -> i32 {
             .or_else(|| admitops::op(&c))
             .or_else(|| addops::op(&c))
             .or_else(|| storyops::op(&c))
+            .or_else(|| briefops::op(&c))
         {
             return r;
         }

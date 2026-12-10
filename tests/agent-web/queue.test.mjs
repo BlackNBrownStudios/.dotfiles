@@ -926,7 +926,7 @@ test("the badge counts everything waiting on the human, whatever the view keeps"
 
 test("the title cell is one line where nothing helps under it, the whole on hover", () => {
   const long = "x".repeat(400);
-  load(answer([item("u1", { title: { role: "title", text: long }, note: "held for the release" }), item("u2", { title: undefined })]));
+  load(answer([item("u1", { title: { role: "title", text: long }, note: { role: "note", text: "held for the release" } }), item("u2", { title: undefined })]));
   let h = draw();
   assert.match(h, new RegExp(`<td class="btitle"><div class="c12" title="${long}"><span class="bt">${long}</span></div></td>`));
   assert.match(h, /data-slug="u2">.*?<div class="c12" title="u2"><span class="bt">u2<\/span><\/div>/, "the slug stands for a title that is not there");
@@ -1035,6 +1035,24 @@ test("an opened waiting item draws its Needs you rows' answer cards, Answer and 
     load(answer(running, "running"), { sel: "r1" });
     assert.doesNotMatch(draw(), /Waiting on you|kb-card need/, "an item that is not waiting says nothing of it");
   } finally { reply = {}; run("st.agents = []; st.waiting = undefined"); }
+});
+
+test("an opened running item draws its session's Next phase on one line, the whole words on hover", () => {
+  const whole = "P4 move the 10 Option<String> prose fields to Option<Shown>, Phases.next first, and every reader of them";
+  run(`st.agents = [{ target: "lab:w-2", session: "sid-2", items: ["w2"], short: "agent-2", phases: { done: 3, total: 6, next: { role: "next", text: "P4 move the 10 Option<String>...", full: ${JSON.stringify(whole)} } } }]`);
+  try {
+    opened(item("w2", { state: "running", session: "lab:w-2" }));
+    const h = draw();
+    assert.match(h, /<div class="qnext"><div class="c12" title="Next: P4 move the 10 Option&lt;String&gt; prose fields to Option&lt;Shown&gt;, Phases\.next first, and every reader of them">Next: P4 move the 10 Option&lt;String&gt;\.\.\.<\/div><\/div>/);
+    // NEGATIVE CONTROL: a session with no next phase draws no Next line.
+    run(`st.agents[0].phases.next = null`);
+    assert.doesNotMatch(draw(), /qnext/);
+    // An empty Shown (a next phase or note with no words) is no line either.
+    run(`st.agents[0].phases.next = { role: "next", text: "" }`);
+    assert.doesNotMatch(draw(), /qnext/);
+    opened(item("w2", { state: "running", session: "lab:w-2", note: { role: "note", text: "" } }));
+    assert.doesNotMatch(draw(), /qhold/);
+  } finally { run("st.agents = []"); }
 });
 
 // What GET /api/action serves for the rows the queue states name, and one session row.

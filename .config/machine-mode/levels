@@ -2,7 +2,7 @@
 # The first row names the conf key each column scales; a key not named here is never scaled.
 # A factor of 1 leaves the conf's value as it is, so mid is the confs' own numbers. An integer stays an
 # integer, and no factor takes a nonzero limit to 0, so no level turns a gate off.
-#   DISPATCH_PER_PASS, DISPATCH_MAX_LOAD   fleet-dispatch's start limits
+#   DISPATCH_MAX_LOAD   fleet-dispatch's start limit
 #   CLAUDE_ACCT_PACE_SLACK_PCT, CLAUDE_ACCT_RESERVE_PCT         claude-acct room, automatic starts only:
 #     column keys for pace.conf's PACE_SLACK_PCT and RESERVE_PCT; no env var of that name is read
 # The human, 2026-12-08: "it should be on high at all times and other caps should be there". So every mode
@@ -12,6 +12,6 @@
 # Its slack and reserve factors are tuned to pace.conf's 10 and 7: change either there and reserved moves
 # too, so retune them here (machine_level.bats pins reserved's numbers on the shipped pace.conf).
 
-level|DISPATCH_PER_PASS|DISPATCH_MAX_LOAD|CLAUDE_ACCT_PACE_SLACK_PCT|CLAUDE_ACCT_RESERVE_PCT
-low|0.34|0.6|0.1|1.86
-mid|1|1|1|1
+level|DISPATCH_MAX_LOAD|CLAUDE_ACCT_PACE_SLACK_PCT|CLAUDE_ACCT_RESERVE_PCT
+low|0.6|0.1|1.86
+mid|1|1|1

@@ -21,9 +21,7 @@ pub fn main(args: &[OsString]) -> Option<i32> {
     let (verb, rest) = words.split_first()?;
     let first = rest.first().map_or("", String::as_str);
     let ctx = || -> Option<(Ctx, PathBuf)> {
-        let exe = std::env::current_exe()
-            .and_then(|p| p.canonicalize())
-            .ok()?;
+        let exe = crate::front::own_exe().ok()?;
         let c = Ctx::new(&crate::front::bash_dir(&exe, "claude-acct").ok()?);
         Some((c, exe))
     };
@@ -92,9 +90,10 @@ pub(crate) fn best(rows: &[Value]) -> Option<&Value> {
 /// `5h <p>, 7d <p>`: each window's percent rounded down, `-` when unread.
 pub(crate) fn note(r: &Value) -> String {
     let p = |k: &str| match r.get(k) {
-        Some(Value::Num(n)) => format!("{}%", json::num(n.floor())),
         Some(Value::Null) | None => "-".into(),
-        Some(v) => v.text(),
+        Some(v) => v
+            .as_f64()
+            .map_or_else(|| v.text(), |n| format!("{}%", json::num(n.floor()))),
     };
     format!("5h {}, 7d {}", p("five_hour"), p("week_used"))
 }
@@ -447,5 +446,11 @@ mod tests {
             let os: Vec<OsString> = args.iter().map(OsString::from).collect();
             assert_eq!(main(&os), None, "{args:?}");
         }
+    }
+
+    #[test]
+    fn note_floors_a_literal_written_with_a_fraction() {
+        let r = json::parse(r#"{"five_hour":null,"week_used":32.0}"#).unwrap();
+        assert_eq!(note(&r), "5h -, 7d 32%");
     }
 }

@@ -382,21 +382,48 @@ _fh_stdin() { [ "${FLEET_SSH_STDIN:-0}" = 1 ] || _fh_tty; }
 
 # _fh_ssh <dest> [ssh options...] -- <command> [args...] -- the one ssh call to a worker. An
 # interactive one (_fh_tty) gets a tty and the terminal's stdin.
+# FLEET_SSH_DEADLINE (seconds; unset or 0 is none, and a tty call never has one) ends the whole call
+# here: ConnectTimeout bounds the connect, banner and key exchange and ServerAlive a dead link, but
+# hp-victus, out of memory, kept the link up while its command never returned, and held calls 2 to 50
+# min (2026-12-10, ar-646); a caller's `timeout N` runs on the worker, where it never started. A call
+# past the deadline reads as a host that did not answer (255). With FLEET_SSH_WEDGED_DIR, a directory
+# one run owns (fleet-state.service's RuntimeDirectory), that host is skipped by every later call in
+# the run, so a wedged worker costs one deadline of wall time a run, not one a phase.
 _fh_ssh() {
-  local dest="$1" opts=() n=-n tty=-T
+  local dest="$1" opts=() n=-n tty=-T lim=() wedged='' start rc=0 deadline=${FLEET_SSH_DEADLINE:-0}   # mechanism: 0 is no deadline; the unit that needs one sets it (fleet-state.service)
   shift
   while [ $# -gt 0 ] && [ "$1" != -- ]; do opts+=("$1"); shift; done
   shift
   ! _fh_stdin || n=''
-  ! _fh_tty || tty=-t
+  if _fh_tty; then tty=-t; deadline=0; fi
+  [[ $deadline =~ ^[0-9]+$ ]] || deadline=0
+  if [ "$deadline" -gt 0 ]; then
+    # --foreground: a FLEET_SSH_STDIN call from a terminal keeps it, and Ctrl-C still reaches ssh.
+    lim=(timeout --foreground -k 5 "$deadline")
+    [ -z "${FLEET_SSH_WEDGED_DIR:-}" ] || wedged="$FLEET_SSH_WEDGED_DIR/$dest"
+    if [ -n "$wedged" ] && [ -e "$wedged" ]; then
+      echo "fleet-hosts: $dest skipped: a call to it ran past ${deadline}s earlier in this run" >&2
+      return 255
+    fi
+  fi
+  start=${EPOCHREALTIME/./}
   # -T: a worker call never wants a tty; a `RequestTTY yes` in ssh_config otherwise puts a
   # "Pseudo-terminal will not be allocated" line into every call's output.
   # ServerAlive ends a link that went half-open mid-command (a laptop asleep) in about two timeouts.
   # LANG: a tmux client with no UTF-8 locale prints a -F format's tabs as `_`, so agent-panel parsed
   # no pane and the worker panel read razer-laptop as empty, and an attach draws every glyph as `_`.
   # shellcheck disable=SC2016 # $HOME, $PATH and $LANG are the remote shell's
-  ssh $n $tty -o BatchMode=yes -o ConnectTimeout="$FLEET_SSH_TIMEOUT" -o ServerAliveInterval="$FLEET_SSH_TIMEOUT" -o ServerAliveCountMax=2 "${opts[@]}" "$dest" \
-    'PATH="$HOME/.local/bin:$PATH" LANG="${LANG:-C.UTF-8}" exec env' "$(_fh_identity "$1")$(_fh_sq "$@")"
+  "${lim[@]}" ssh $n $tty -o BatchMode=yes -o ConnectTimeout="$FLEET_SSH_TIMEOUT" -o ServerAliveInterval="$FLEET_SSH_TIMEOUT" -o ServerAliveCountMax=2 "${opts[@]}" "$dest" \
+    'PATH="$HOME/.local/bin:$PATH" LANG="${LANG:-C.UTF-8}" exec env' "$(_fh_identity "$1")$(_fh_sq "$@")" || rc=$?
+  # timeout's 124 (137 after -k) is also what a worker's own `timeout`, or its OOM killer, exits with. No
+  # call outlives the deadline without ours firing, so on a microsecond clock one at or past it is ours.
+  if [ "$deadline" -gt 0 ] && { [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; } &&
+     [ $(( ${EPOCHREALTIME/./} - start )) -ge $(( deadline * 1000000 )) ]; then
+    echo "fleet-hosts: $dest did not finish in ${deadline}s" >&2
+    [ -z "$wedged" ] || { mkdir -p "$FLEET_SSH_WEDGED_DIR" && : > "$wedged"; } 2>/dev/null || :
+    return 255
+  fi
+  return "$rc"
 }
 
 # _fh_here <command> [args...] -- fleet_host_run's call on this machine, run as _fh_ssh runs it on a

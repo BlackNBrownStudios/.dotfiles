@@ -16,7 +16,7 @@
 //! whole window: sessions that ended the lag before the window, counting only PRs observed that long
 //! after their merge. A candidate is a lead, not a defect.
 
-use super::board::values;
+use super::board::{values, values_with};
 use crate::clock;
 use crate::json::{self, Value};
 use std::cmp::Ordering;
@@ -59,10 +59,10 @@ const BETTER: [(&str, i8); 26] = [
     ("rework_verified_30d", -1),
 ];
 
-type Obj = Vec<(String, Value)>;
+pub(super) type Obj = Vec<(String, Value)>;
 
 /// jq's `. + {k: v}` on an object: a key it has keeps its place and takes the new value.
-fn put(o: &mut Obj, k: &str, v: Value) {
+pub(super) fn put(o: &mut Obj, k: &str, v: Value) {
     match o.iter_mut().find(|(x, _)| x == k) {
         Some(slot) => slot.1 = v,
         None => o.push((k.to_string(), v)),
@@ -84,24 +84,30 @@ fn dig<'a>(v: &'a Value, path: &[&str]) -> &'a Value {
 }
 
 /// The entry's `total(f)`: `map(f // 0) | add // 0`.
-fn tot(rows: &[&Value], path: &[&str]) -> f64 {
+pub(super) fn tot(rows: &[&Value], path: &[&str]) -> f64 {
     rows.iter()
         .map(|r| dig(r, path).as_f64().unwrap_or(0.0))
         .fold(0.0, |a, b| a + b)
 }
 
 /// The entry's `ratio($a; $b)`: 3 places, null over none.
-fn ratio(a: f64, b: f64) -> Value {
+pub(super) fn ratio(a: f64, b: f64) -> Value {
     if b == 0.0 {
         Value::Null
     } else {
-        Value::Num((a / b * 1000.0).round() / 1000.0)
+        round_to(a / b, 3)
     }
+}
+
+/// `x` rounded to `places` decimals, as the jq `* 1000 | round / 1000` idiom does.
+pub(super) fn round_to(x: f64, places: i32) -> Value {
+    let k = 10f64.powi(places);
+    Value::Num((x * k).round() / k)
 }
 
 /// The entry's `median`: the middle value in jq's order, as it was written, or the mean of the two
 /// middle numbers (null when either is not one, where the jq failed).
-fn median(mut v: Vec<&Value>) -> Value {
+pub(super) fn median(mut v: Vec<&Value>) -> Value {
     v.sort_by(|a, b| json::cmp(a, b));
     let len = v.len();
     match (len, len % 2) {
@@ -115,7 +121,7 @@ fn median(mut v: Vec<&Value>) -> Value {
 }
 
 /// `. > $since and . <= $t` in jq's order of values, so only a number in the window passes.
-fn in_win(v: &Value, since: i64, t: i64) -> bool {
+pub(super) fn in_win(v: &Value, since: i64, t: i64) -> bool {
     json::cmp(v, &Value::Num(since as f64)) == Ordering::Greater
         && json::cmp(v, &Value::Num(t as f64)) != Ordering::Greater
 }
@@ -218,12 +224,80 @@ pub struct Rows {
     by_session: HashMap<String, usize>,
 }
 
+/// What of a value a reader keeps: all of it, the named keys of an object (each cut to its own
+/// keep), or each item of an array cut to one keep. Anything else keeps the value whole, so `at`
+/// and `items` read the slim row as they read the full one.
+enum Keep {
+    All,
+    Keys(&'static [(&'static str, Keep)]),
+    Each(&'static Keep),
+}
+
+/// The fields of an outcome row the KPIs read (`humans`, `outcome` and what reads them), kept as
+/// each row is read: held whole, the newest row of every session is most of the kpi ops' memory. A
+/// KPI that reads a new outcome field adds it here.
+const OUTCOME: Keep = Keep::Keys(&[
+    ("session_id", Keep::All),
+    ("runner", Keep::All),
+    ("project", Keep::All),
+    ("updated_epoch", Keep::All),
+    ("prs_merged", Keep::All),
+    ("reverted_7d", Keep::All),
+    ("cost_usd", Keep::All),
+    ("duration_s", Keep::All),
+    ("corrections", Keep::Keys(&[("interrupts", Keep::All)])),
+    (
+        "plan_gate",
+        Keep::Keys(&[("denied", Keep::All), ("exits", Keep::All)]),
+    ),
+    ("activity", Keep::Keys(&[("api_messages", Keep::All)])),
+    (
+        "prs",
+        Keep::Each(&Keep::Keys(&[(
+            "rework",
+            Keep::Keys(&[
+                ("seen_days", Keep::All),
+                ("candidate", Keep::All),
+                ("verified", Keep::All),
+            ]),
+        )])),
+    ),
+]);
+
+/// `v` cut to `k`, into a buffer of its own: a `collect` would reuse the row's, sized for every
+/// field it had.
+fn slim(v: Value, k: &Keep) -> Value {
+    match (k, v) {
+        (Keep::Keys(ks), Value::Obj(kv)) => {
+            let mut kept = Obj::with_capacity(ks.len());
+            for (n, v) in kv {
+                if let Some((_, sub)) = ks.iter().find(|(x, _)| *x == n) {
+                    kept.push((n, slim(v, sub)));
+                }
+            }
+            Value::Obj(kept)
+        }
+        (Keep::Each(sub), Value::Arr(a)) => {
+            Value::Arr(a.into_iter().map(|v| slim(v, sub)).collect())
+        }
+        (_, v) => v,
+    }
+}
+
 impl Rows {
     pub fn load(o: &Path, c: &Path, k: &Path, tk: &Path) -> Result<Rows, String> {
-        Ok(Rows::new(values(o)?, values(c)?, values(k)?, values(tk)?))
+        let o = values_with(o, |v| slim(v, &OUTCOME))?;
+        Ok(Rows::of_slim(o, values(c)?, values(k)?, values(tk)?))
     }
 
+    /// The tests' rows, slimmed as `load` slims them, so a KPI that reads a field `OUTCOME` drops
+    /// fails its own test.
+    #[cfg(test)]
     pub fn new(o: Vec<Value>, c: Vec<Value>, k: Vec<Value>, tk: Vec<Value>) -> Rows {
+        Rows::of_slim(o.into_iter().map(|v| slim(v, &OUTCOME)).collect(), c, k, tk)
+    }
+
+    fn of_slim(o: Vec<Value>, c: Vec<Value>, k: Vec<Value>, tk: Vec<Value>) -> Rows {
         let runner = |r: &&Value| {
             r.at("runner") == &Value::Bool(true) || r.at("project").as_str() == Some("_runner")
         };
@@ -626,17 +700,16 @@ pub fn table(kpis: &Value, days: i64) -> String {
 }
 
 /// kpi --trend: one row a day, oldest first, each its date, the 7d windows as of that day's end
-/// and `at`, that end, which the bash reads the churn KPIs at and drops.
-pub fn trend(rows: &Rows, t: i64, days: i64) -> Vec<Value> {
+/// and then `tail` of that end (the churn KPIs).
+pub fn trend(rows: &Rows, t: i64, days: i64, tail: impl Fn(i64) -> Obj) -> Vec<Value> {
     (0..days)
         .rev()
         .map(|i| {
             let at = t - i * 86400;
             let mut o: Obj = vec![("date".into(), Value::Str(clock::local_day(at)))];
-            for (k, v) in rows.win(at, 7) {
+            for (k, v) in rows.win(at, 7).into_iter().chain(tail(at)) {
                 put(&mut o, &k, v);
             }
-            put(&mut o, "at", Value::Num(at as f64));
             Value::Obj(o)
         })
         .collect()
@@ -871,6 +944,42 @@ mod tests {
     }
 
     #[test]
+    fn an_outcome_row_slims_to_what_the_windows_read_and_they_read_the_same() {
+        let o = vs(&[
+            r#"{"session_id":"h1","title":"t","updated_epoch":1764999000,"prs_merged":2,"cost_usd":3,"reverted_7d":1,"corrections":{"interrupts":4,"x":1},"plan_gate":{"denied":1,"exits":2,"y":3},"activity":{"api_messages":9,"tokens":5},"prs":[{"repo":"a/b","rework":{"seen_days":40,"candidate":true,"verified":true,"lines":7}}]}"#,
+            r#"{"session_id":"h2","updated_epoch":1764998000,"prs":[{"rework":{"seen_days":40,"candidate":false}},7],"corrections":3}"#,
+            r#"{"session_id":"r1","runner":true,"project":"_runner","updated_epoch":1764999000,"prs_merged":5}"#,
+            r#"{"session_id":"k1","updated_epoch":1764999000,"cost_usd":0.5,"duration_s":120,"activity":{"api_messages":4}}"#,
+        ]);
+        let cut: Vec<Value> = o.iter().map(|r| slim(r.clone(), &OUTCOME)).collect();
+        assert_eq!(
+            cut[0].to_json(),
+            r#"{"session_id":"h1","updated_epoch":1764999000,"prs_merged":2,"cost_usd":3,"reverted_7d":1,"corrections":{"interrupts":4},"plan_gate":{"denied":1,"exits":2},"activity":{"api_messages":9},"prs":[{"rework":{"seen_days":40,"candidate":true,"verified":true}}]}"#
+        );
+        assert_eq!(
+            cut[1].to_json(),
+            r#"{"session_id":"h2","updated_epoch":1764998000,"prs":[{"rework":{"seen_days":40,"candidate":false}},7],"corrections":3}"#,
+            "a value of another shape is kept whole"
+        );
+        let k = vs(&[r#"{"session_id":"k1","pass":true,"epoch":1764999000}"#]);
+        let (full, kept) = (
+            Rows::of_slim(o.clone(), Vec::new(), k.clone(), Vec::new()),
+            Rows::new(o, Vec::new(), k, Vec::new()),
+        );
+        for t in [T, T + 8 * 86400, T + 31 * 86400] {
+            for d in [7, 28] {
+                assert_eq!(full.win(t, d), kept.win(t, d), "win({t}, {d})");
+            }
+        }
+        let w = kept.win(T + 8 * 86400, 7);
+        assert_eq!(
+            key(&w, "rework_candidate_7d"),
+            &v("0.5"),
+            "a read field is kept"
+        );
+    }
+
+    #[test]
     fn a_median_keeps_the_middle_value_as_written() {
         let (a, b, c) = (v("4.0"), v("1"), v("2.50"));
         assert_eq!(median(vec![&a, &b, &c]).to_json(), "2.50");
@@ -979,13 +1088,15 @@ mod tests {
     }
 
     #[test]
-    fn a_trend_is_one_row_a_day_oldest_first_ending_in_at() {
+    fn a_trend_is_one_row_a_day_oldest_first_ending_in_its_tail() {
         let rows = Rows::new(Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        let t = trend(&rows, T, 3);
+        let t = trend(&rows, T, 3, |at| {
+            vec![("end".into(), Value::Num(at as f64))]
+        });
         assert_eq!(t.len(), 3);
-        assert_eq!(t[0].at("at"), &Value::Num((T - 2 * 86400) as f64));
+        assert_eq!(t[0].at("end"), &Value::Num((T - 2 * 86400) as f64));
         let Value::Obj(kv) = &t[2] else { panic!() };
         assert_eq!(kv[0].0, "date");
-        assert_eq!(kv.last().map(|x| x.0.as_str()), Some("at"));
+        assert_eq!(kv.last().map(|x| x.0.as_str()), Some("end"));
     }
 }

@@ -19,6 +19,7 @@ What lives in this repo's `docs/` tree. Cross-repo rules (CI, plans, skills, UI,
 
 [operations/](operations/) holds the runbooks and the reference for each operated tool:
 
+- [operations/app-visibility.md](operations/app-visibility.md): where each app shows on the hub TUI, agent-web, the phone and the waybar, and what each surface lacks.
 - [operations/boot-cause.md](operations/boot-cause.md): how each boot records how the one before it ended.
 - [operations/claude-acct-tokens.md](operations/claude-acct-tokens.md): the long-lived token each Claude account holds.
 - [operations/claude-acct-usage.md](operations/claude-acct-usage.md): adding a `claude-acct` usage source, such as a LiteLLM route plus a `litellm-key` row.
@@ -29,6 +30,7 @@ What lives in this repo's `docs/` tree. Cross-repo rules (CI, plans, skills, UI,
 - [operations/github-app.md](operations/github-app.md): the GitHub App behind the fleet's `gh` reads.
 - [operations/local-llm.md](operations/local-llm.md): the local Qwen and d1-2B models on the workstation.
 - [operations/mkt.md](operations/mkt.md): `mkt`, the outbound ledger.
+- [operations/ops-visibility.md](operations/ops-visibility.md): every fact the ops site gathers, the hub TUI and agent-web view that draws it, and the facts no view shows.
 - [operations/release-state.md](operations/release-state.md): what is pinned and live on each deploy channel.
 - [operations/store-reviews.md](operations/store-reviews.md): store reviews and Sentry issues.
 - [operations/store-sales.md](operations/store-sales.md): yesterday's store and Steam sales.

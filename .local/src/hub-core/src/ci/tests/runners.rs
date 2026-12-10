@@ -91,7 +91,7 @@ fn a_light_job_on_a_unity_slot_reads_light_and_is_judged_by_lights_usual() {
 fn a_queued_job_names_the_hosts_that_can_take_it_free_ones_first() {
     let ci = build(&board());
     let soak = ci.queue.iter().find(|q| q.job == "Soak").unwrap();
-    assert_eq!(soak.needs, ["unity-full", "lan"]);
+    assert_eq!(soak.labels, ["unity-full", "lan"]);
     assert_eq!(
         soak.can,
         [Fit {
