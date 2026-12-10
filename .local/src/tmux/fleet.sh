@@ -43,11 +43,10 @@ SELF="$(realpath "$0")"
 AGENTCTL_STATE_DIR="${AGENTCTL_STATE_DIR:-${AGENTCTL_STATE:-$HOME/.local/state/agentctl}}"
 # Staleness is judged once, in the shared lib, so this view and the MQTT/Prometheus
 # publisher cannot disagree about which watches are stale.
-_WATCH_LIB="${SENTINEL_WATCH_LIB:-$HOME/.local/lib/sentinel-watch.sh}"
-[ -r "$_WATCH_LIB" ] || _WATCH_LIB="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../lib/sentinel-watch.sh"
+# The lib beside this script, so the two always come from one checkout.
+_WATCH_LIB="${SENTINEL_WATCH_LIB:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../lib/sentinel-watch.sh}"
 # shellcheck source=/dev/null
-. "$_WATCH_LIB"
-WATCH_STATE_DIR="${WATCH_STATE_DIR:-$HOME/.local/state/watch-companion}"
+. "$_WATCH_LIB"   # WATCH_STATE_DIR too
 
 # Same palette as panel-lib.sh so the surfaces read as one system.
 C_HEAD=$'\033[1;37m' # section header (bold white)
