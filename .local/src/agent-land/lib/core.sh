@@ -33,6 +33,21 @@ fail() {
 
 lastline() { printf '%s' "$1" | tail -n 1; }
 
+# push_refused <git push output>: a refused push (a pre-push hook's failing check, a remote rejection).
+# Git's own last line is only "error: failed to push some refs", so print the output under it (its
+# last PUSH_SHOW lines) and fail on the first line that reads as an error, else the last line that is
+# not git's boilerplate: that line is what the land-failed record keeps (ar-8482, #4899).
+PUSH_SHOW=40
+push_refused() {
+  local rest why
+  rest=$(printf '%s\n' "$1" | grep -Ev '^(error: failed to push some refs|hint: |To [^ ]+[:/]|[[:space:]]*$)' || true)
+  why=$(printf '%s\n' "$rest" | grep -Ei -m1 'error|fatal|rejected|denied|fail' || true)
+  [ -n "$why" ] || why=$(printf '%s\n' "$rest" | tail -n 1)
+  printf 'agent-land: git push output (last %s lines):\n' "$PUSH_SHOW" >&2
+  printf '%s\n' "$1" | tail -n "$PUSH_SHOW" | sed 's/^/  /' >&2
+  fail push "${why:-$(lastline "$1")}"
+}
+
 aq_retry() {
   local n=1 rc err
   while :; do
