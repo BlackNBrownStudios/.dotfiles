@@ -12,12 +12,13 @@
 # the levels file; the confs keep their own numbers as the mid baseline. Usage and
 # troubleshooting: .local/src/docs/machine-mode.md
 
-_mm_conf="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../.config/machine-mode"
+# shellcheck source=agent-store.sh
+[[ -n ${_AGENT_STORE_LIB-} ]] || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
+_as_real "${BASH_SOURCE[0]}"
+_mm_conf="${_AS_REAL%/*}/../../.config/machine-mode"
 : "${MACHINE_MODE_MODES:=$_mm_conf/modes}"
 : "${MACHINE_MODE_LEVELS:=$_mm_conf/levels}"
 : "${MACHINE_MODE_HOURS:=$_mm_conf/hours}"
-# shellcheck source=agent-store.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
 # Tried quietly at load and loudly by state_value and the machine-mode CLI: fleet-dispatch's worker verbs
 # load this on an ssh PATH with no jq (the fleet-agent image smoke), where machine_level must still be defined.
 MACHINE_MODE_STATE="${MACHINE_MODE_STATE:-$(store_dir machine-mode.env 2>/dev/null)}"

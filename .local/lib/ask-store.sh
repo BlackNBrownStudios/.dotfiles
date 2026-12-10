@@ -15,7 +15,7 @@
 # agent-core asks.rs `root` is the Rust twin of ask_root.
 
 # shellcheck source=agent-store.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
+[[ -n ${_AGENT_STORE_LIB-} ]] || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
 # Resolved once a process, since ask_file runs per lookup; rc 2 and no path when the registry cannot say.
 _ASK_STORE="$(store_dir asks)"
 ask_root() { local r="${AGENT_ASK_ROOT:-$_ASK_STORE}"; [ -n "$r" ] || return 2; printf '%s\n' "$r"; }
