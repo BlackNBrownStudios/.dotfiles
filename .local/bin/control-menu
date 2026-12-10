@@ -25,12 +25,11 @@
 
 set -u
 
-CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/waybar"
-HUB="${HUB:-$HOME/.local/bin/hub}"
-REGISTRY="$CONF_DIR/modules.registry"
 SELF="$(realpath "${BASH_SOURCE[0]}")"
+# shellcheck source=../../.config/waybar/paths.sh
+. "$(dirname "$SELF")/../../.config/waybar/paths.sh"   # CONF_DIR, REGISTRY
 # shellcheck source=../../.config/waybar/pango.sh
-. "$CONF_DIR/pango.sh"
+. "$CONF_DIR/pango.sh"   # HUB, the hub binary
 
 # shellcheck source=../lib/waybar-config.sh
 . "$(dirname "$SELF")/../lib/waybar-config.sh"
