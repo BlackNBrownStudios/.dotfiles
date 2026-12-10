@@ -9,7 +9,8 @@
 //! The classes are the series' own `class` labels, so a class home-config's owner map adds shows
 //! up with no change here. Every class has a measured `used` and, where something reserves, a
 //! declared `reserved`. A reading a host lacks is `reading::NO_DATA` or a dash, never 0: a host
-//! with no node inventory (Windows, AWS, the routers) has no split and is named under the table.
+//! with no node inventory (Windows, AWS, the routers) has no split, reads `no data` in each class
+//! cell and is named under the table, as is one with a split but no owner reading (the mac-mini).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Mutex, OnceLock};
