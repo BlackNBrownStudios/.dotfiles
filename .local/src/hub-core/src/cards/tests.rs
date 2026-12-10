@@ -1062,7 +1062,7 @@ fn costs_amber_when_the_budget_needs_a_look_even_with_burn_ok() {
     let mut k = crate::costs::Costs::default();
     k.burn.level = "ok".into();
     k.fleet_cost.usd = "$573".into();
-    k.budget.needs = vec!["projected over cap".into()];
+    k.budget.needs = vec![crate::display::Shown::next("projected over cap")];
     let c = costs(&k);
     assert_eq!((c.big.as_str(), c.level), ("$573", Level::Warn));
     // The big is the figure alone, so the 4x2 tile shows it whole; the unit says estimate.
@@ -1199,7 +1199,7 @@ fn costs_names_the_top_session_of_the_live_24h() {
         sid: id.into(),
         usd,
         project: Some("p".into()),
-        title: Some(id.into()),
+        title: Some(crate::display::Shown::name(id)),
         ..Default::default()
     };
     let mut k = crate::costs::Costs::default();
@@ -1221,7 +1221,10 @@ fn costs_names_the_top_session_of_the_live_24h() {
     );
     // A budget need outranks it: with three rows to show, the need stays and the session goes.
     k.burn.head = "burning 2x".into();
-    k.budget.needs = vec!["over cap".into(), "projected over".into()];
+    k.budget.needs = vec![
+        crate::display::Shown::next("over cap"),
+        crate::display::Shown::next("projected over"),
+    ];
     let rows: Vec<_> = costs(&k)
         .lists
         .remove(0)

@@ -983,7 +983,9 @@ impl From<outcomes::Ran> for SkillRun {
     fn from(r: outcomes::Ran) -> SkillRun {
         SkillRun {
             link: Link::to(Kind::Session, &r.session_id),
-            title: Shown::title(&crate::text::headline(r.title.as_deref().unwrap_or("")).0),
+            title: Shown::title(
+                &crate::text::headline(r.title.as_ref().map_or("", |t| t.full())).0,
+            ),
             updated: r.updated.unwrap_or_default(),
             session_id: r.session_id,
             project: r.project,

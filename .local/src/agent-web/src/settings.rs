@@ -126,6 +126,7 @@ fn projects_shown(g: &ProjectsGroup, q: &HashMap<String, String>) -> Value {
     json!({
         "error": g.error,
         "focus_hours": g.focus_hours,
+        "dispatch_words": projects::dispatch_words(),
         "intake": cut(&intake, q, INTAKE_PRE, "flow/gates"),
         "dispatch": cut(&dispatch, q, DISPATCH_PRE, "flow/controls"),
     })
@@ -445,6 +446,10 @@ mod tests {
         assert!(
             g.get("rows").is_none(),
             "the one list is gone, each panel draws its own table"
+        );
+        assert_eq!(
+            g["dispatch_words"],
+            serde_json::json!(["on", "core", "backfill", "off"])
         );
         assert_eq!(names(&g["intake"], "name"), ["home-config"]);
         assert_eq!(names(&g["dispatch"], "name"), ["dotfiles"]);

@@ -1082,7 +1082,7 @@ fn a_game_shows_nine_department_tabs_infra_two_and_an_untyped_project_none_at_80
     );
     // A Coverage read without this product says why, too.
     let none = Coverage {
-        says: vec!["catalog not read".into()],
+        says: vec![hub_core::display::Shown::note("catalog not read")],
         ..Default::default()
     };
     let t = lines(&open_lines(&pr.cards[0], Some(&pg), Some(&none), None, &pv, p, 80).0);

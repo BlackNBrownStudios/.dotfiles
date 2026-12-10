@@ -325,6 +325,11 @@ PANE_TAG_JQ='def ptag: if (.pane // "") != "" then " [\(.pane)]" else "" end;'
 # own tail, with the --fact its ledger key needs.
 SAY_JQ='def say_ref: if (.pane // "") != "" then "\(.target | split("/")[0])/\(.pane)" else .target end;
   def say_tail: if (.host // "") == "" then "" else "; then: fleet-shepherd say \(say_ref) \"<the nudge>\"" end;'
+# MOVE_JQ: move_cmd -> the claude-acct move limit_due prints for a row, without its --to. A fleet worker's row
+# (`host` set) moves on the worker, over fleet-host-run (the one ssh path say uses too), aimed at <server>/<session>:
+# its target <host>@<server>/... names no tmux server here, so the workstation's move refused it (ar-8762).
+MOVE_JQ='def move_cmd: if (.host // "") == "" then "claude-acct move \(.target)"
+  else "fleet-host-run \(.host) claude-acct move \(.target | sub("^[^/]*@"; ""))" end;'
 # ASK_WAIT_JQ: ask_wait -> true for a NEEDS row waiting on its own pending ask (fleet-sessions' reason `N pending
 # ask(s)`, carrying on or not). Keyed on the reason, as CLOSE_JQ's dialog step is, not on own_asks: a session
 # held in a dialog or plan approval can hold an ask too, and the dialog is still the human's to hear about. The

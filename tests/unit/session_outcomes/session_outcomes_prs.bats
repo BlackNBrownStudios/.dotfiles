@@ -115,6 +115,59 @@ EOF2
   assert_equal "$(field a '[.prs[].number] | join(",")')" 10
 }
 
+@test "so_transcript_prs: the same .prs as so_transcript_metrics on every PR fixture, from the lines SO_PR_LINES keeps (ar-8333)" {
+  fj_setup
+  # gh and pr apart by an escaped tab, a pr-link record with no gh call, a PR only viewed
+  cat > "$TR/t.jsonl" <<'EOF2'
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"cd /x &&\tgh\tpr create --fill"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"https://github.com/o/r/pull/31\n"}]}}
+{"type":"pr-link","sessionId":"sess-t","prNumber":32,"prUrl":"https://github.com/o/r/pull/32","prRepository":"o/r"}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t2","name":"Bash","input":{"command":"gh pr view 33 -R o/r"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t2","content":"url: https://github.com/o/r/pull/33"}]}}
+EOF2
+  . "$REPO_ROOT/.local/lib/session-outcomes.sh"
+  local f got claimed=0
+  for f in "$TR"/*.jsonl; do
+    got="$(so_transcript_prs "$f")"
+    assert_equal "$got" "$(so_transcript_metrics "$f" | jq -c '{prs}')"
+    [ "$(jq '.prs | length' <<<"$got")" = 0 ] || claimed=$((claimed + 1))
+  done
+  assert_equal "$claimed" 4
+  assert_equal "$(so_transcript_prs "$TR/t.jsonl" | jq -r '[.prs[].number] | join(",")')" "31,32"
+}
+
+@test "so_transcript_prs: a transcript grep cannot read fails the call, so session_prs names it unreadable (ar-8333)" {
+  # shellcheck source=/dev/null
+  . "$REPO_ROOT/.local/lib/session-outcomes.sh"
+  run so_transcript_prs "$TR/missing.jsonl"
+  [ "$status" -ne 0 ]
+  : > "$TR/empty.jsonl"
+  run so_transcript_prs "$TR/empty.jsonl"
+  [ "$status" -eq 0 ]
+  [ "$output" = '{"prs":[]}' ]
+  # a raw NUL in the file: grep without -a would print "Binary file matches" in place of the claim
+  { printf '{"type":"user","message":{"content":"x\0y"}}\n'
+    printf '%s\n' '{"type":"pr-link","sessionId":"sess-n","prNumber":51,"prUrl":"https://github.com/o/r/pull/51","prRepository":"o/r"}'; } > "$TR/nul.jsonl"
+  assert_equal "$(so_transcript_prs "$TR/nul.jsonl" | jq -r '[.prs[].number] | join(",")')" 51
+}
+
+@test "so_session_prs: the same .prs as so_session_metrics, a subagent's PR included (ar-8333 on P1 ar-5419)" {
+  # shellcheck source=/dev/null
+  . "$REPO_ROOT/.local/lib/session-outcomes.sh"
+  printf '%s\n' '{"type":"pr-link","sessionId":"sess-s","prNumber":41,"prUrl":"https://github.com/o/r/pull/41","prRepository":"o/r"}' > "$TR/s.jsonl"
+  mkdir -p "$TR/s/subagents"
+  cat > "$TR/s/subagents/agent-1.jsonl" <<'EOF2'
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"g1","name":"Bash","input":{"command":"gh pr create --title 'feat: s' --body x"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"g1","content":"https://github.com/o/r/pull/42\n"}]}}
+EOF2
+  assert_equal "$(so_session_prs "$TR/s.jsonl" | jq -r '[.prs[].number] | join(",")')" "41,42"
+  assert_equal "$(so_session_prs "$TR/s.jsonl")" "$(so_session_metrics "$TR/s.jsonl" | jq -c '{prs}')"
+  chmod 000 "$TR/s/subagents/agent-1.jsonl"
+  run so_session_prs "$TR/s.jsonl"
+  chmod 644 "$TR/s/subagents/agent-1.jsonl"
+  [ "$status" -ne 0 ]
+}
+
 @test "a PR a subagent opened is the session's even when the parent then viewed it; a session with no subagents is unchanged (P1 ar-5419)" {
   # NEGATIVE CONTROL: before this a coordinator whose subagent opened a PR, and which then ran
   # `gh pr view` on it, dropped the PR (the view filter ate its pr-link).

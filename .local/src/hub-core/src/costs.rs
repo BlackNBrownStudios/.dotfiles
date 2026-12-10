@@ -602,9 +602,9 @@ pub fn slices(days: &[&crate::spend_history::Day]) -> Vec<Slice> {
         for (model, frac) in shares(s) {
             out.push(Slice {
                 session: s.sid.clone(),
-                title: crate::display::Shown::name(
-                    s.title.as_deref().or(s.item.as_deref()).unwrap_or_default(),
-                ),
+                title: s.title.clone().unwrap_or_else(|| {
+                    crate::display::Shown::name(s.item.as_deref().unwrap_or_default())
+                }),
                 project: some(&s.project),
                 harness: queue::harness_of(
                     s.harness.as_deref().unwrap_or(""),
@@ -640,7 +640,7 @@ pub fn slices(days: &[&crate::spend_history::Day]) -> Vec<Slice> {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Line {
     pub session: Option<String>,
-    pub title: Option<String>,
+    pub title: Option<crate::display::Shown>,
     pub tool: Option<String>,
     pub skill: Option<String>,
     pub kind: Option<String>,
@@ -678,7 +678,10 @@ impl Row for Line {
         let int = |n: Option<u64>| n.map_or(Val::None, |n| Val::Num(n as f64));
         match col {
             "session" => text(&self.session),
-            "title" => text(&self.title),
+            "title" => self
+                .title
+                .as_ref()
+                .map_or(Val::None, |t| Val::Text(t.full().to_string())),
             "tool" => text(&self.tool),
             "skill" => text(&self.skill),
             "kind" => text(&self.kind),
@@ -819,7 +822,7 @@ fn outcome_lines(cut: &str, kept: &[&Slice], evals: &[Eval]) -> Vec<Line> {
         "session" => group(kept, |s| {
             let l = Line {
                 session: of(&s.session),
-                title: of(s.title.full()),
+                title: Some(s.title.clone()).filter(|t| !t.is_empty()),
                 project: of(&s.project),
                 harness: of(&s.harness),
                 runner: of(&s.runner),

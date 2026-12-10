@@ -421,12 +421,15 @@ EOS
   f="$REPO_ROOT/.config/systemd/user/schedules-sync.service"
   run grep -c '^ExecCondition=' "$f"
   assert_output 0
-  grep -qF 'if %h/.local/bin/fleet-lease schedules-sync; then touch "$$RUNTIME_DIRECTORY/holder"; exec %h/.local/bin/schedules-sync; fi;' "$f" &&
+  grep -qF 'if %h/.local/bin/fleet-lease schedules-sync; then exec %h/.local/bin/schedules-sync; fi;' "$f" &&
     grep -q "^ExecStart=.*exec %h/.local/bin/schedules-sync sync --local'$" "$f" ||
     fail "schedules-sync.service runs no --local pass off the lease holder"
-  # hub-cases after the holder's pass only, each step its own ExecStartPost and so its own timeout
-  run grep -cF "ExecStartPost=-/bin/sh -c '[ -e \"\$\$RUNTIME_DIRECTORY/holder\" ] || exit 0; exec %h/.local/bin/hub-cases " "$f"
+  # hub-cases after every machine's pass, each step its own ExecStartPost and so its own timeout; no
+  # holder mark gates them, or a peer's flake.json freezes at its last tenure (ar-8391)
+  run grep -cF "ExecStartPost=-%h/.local/bin/hub-cases " "$f"
   assert_output 2
+  run bash -c "grep -v '^#' \"$f\" | grep -cE 'holder|RUNTIME_DIRECTORY|RuntimeDirectory'"
+  assert_output 0
   run grep -rlE 'fleet-is-home|AGENT_STATE_LOCAL|AGENT_STATE_HOST' "$REPO_ROOT/.config/systemd/user"
   assert_output ''
 }

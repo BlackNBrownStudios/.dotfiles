@@ -55,7 +55,8 @@ pub struct Team {
     pub budget_duration: Option<String>,
     pub budget_reset_at: Option<String>,
     pub priority: Option<String>,
-    pub note: Option<String>,
+    #[serde(deserialize_with = "crate::display::read::note_opt")]
+    pub note: Option<crate::display::Shown>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

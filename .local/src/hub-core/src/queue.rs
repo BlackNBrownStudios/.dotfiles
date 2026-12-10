@@ -174,8 +174,12 @@ pub struct Item {
     /// `yes` while an item that landed one PR still has its final landing to make.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub partial: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub note: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::display::read::note_opt"
+    )]
+    pub note: Option<crate::display::Shown>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queued: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -666,7 +670,7 @@ impl Item {
             State::Review => Wait::Merge,
             State::Waiting if self.extra_str("ask").is_some() => Wait::Ask,
             State::Waiting if self.extra_str("report").is_some() => Wait::Report,
-            State::Waiting if said(&self.note).is_some() => Wait::Parked,
+            State::Waiting if self.note.as_ref().is_some_and(|n| !n.is_empty()) => Wait::Parked,
             State::Waiting => Wait::Question,
             _ => return None,
         })

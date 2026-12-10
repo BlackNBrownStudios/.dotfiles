@@ -61,7 +61,7 @@ const triPend = (id, off = false) => pendingAttrs(`tri:${id}`, { lock: "tri", of
 const triFrom = (l) => (triOutbox(l) ? `<span class="muted">outbox</span>` : `<a class="wl" href="${hrefTo("project", l.from)}">${esc(l.from)}</a>`);
 
 function triLine(l, i, opts, cols = Object.keys(TRI_COLS)) {
-  const says = l.off ? `${l.held || "inbox off"}: no sweep reads it` : l.says || "no kept answer yet: Propose keeps one";
+  const says = l.off ? `${l.held || "inbox off"}: no sweep reads it` : shownFull(l.says) || "no kept answer yet: Propose keeps one";
   const can = !l.off;
   const kept = can && l.hash;
   const at = (t, on) => triPend(`${t}:${l.hash || l.raw}`, !on);

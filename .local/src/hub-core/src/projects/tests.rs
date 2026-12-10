@@ -423,6 +423,7 @@ fn the_other_switches_take_their_own_words_and_a_share_a_percent() {
         ("inbox", "off"),
         ("dispatch", "on"),
         ("dispatch", "backfill"),
+        ("dispatch", "core"),
         ("share", "30"),
         ("share", "none"),
     ] {
@@ -1433,7 +1434,7 @@ fn a_built_page_reads_back_the_same_so_a_restart_can_load_it() {
     c.running[0].phases = Some(crate::boards::Phases {
         done: 2,
         total: 4,
-        next: Some("P3 the cut".into()),
+        next: Some(crate::display::Shown::next("P3 the cut")),
         eta: Some("21:40 p50".into()),
         eta_epoch: Some(1_794_002_400),
         overdue: None,
