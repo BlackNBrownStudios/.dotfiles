@@ -230,16 +230,16 @@ impl Row for Schedule {
             "name" => Val::dash(&self.name),
             "state" => Val::dash(self.state.word()),
             "schedule" => Val::dash(&self.schedule),
-            "last" => Val::whole(self.last),
-            "took" => Val::whole(self.took),
-            "passed" => Val::whole(self.ok_at),
-            "failed" => Val::whole(self.fail_at),
+            "last" => Val::int(self.last),
+            "took" => Val::int(self.took),
+            "passed" => Val::int(self.ok_at),
+            "failed" => Val::int(self.fail_at),
             "result" => Val::dash(&self.result),
             // Negated, so a header's first click (biggest first) puts the longest red on top.
             "streak" if self.streak != 0 => Val::Num(-f64::from(self.streak)),
             "triage" => Val::dash(&self.triage),
             "repo" => Val::dash(&self.repo),
-            "next" => Val::whole(self.next),
+            "next" => Val::int(self.next),
             _ => Val::None,
         }
     }

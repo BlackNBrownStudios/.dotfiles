@@ -268,6 +268,11 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_block_with_no_file_says_nothing_read_and_why() {
+        assert_eq!(nothing_read("no such file"), "nothing read: no such file");
+    }
+
+    #[test]
     fn absence_is_never_a_verdict() {
         // no reading is Never, an old one Stale, and neither is green nor empty words
         for s in [

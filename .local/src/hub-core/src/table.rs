@@ -48,7 +48,7 @@ impl Val {
     }
 
     /// A count or an epoch as a cell; none is no value.
-    pub fn whole(v: Option<i64>) -> Val {
+    pub fn int(v: Option<i64>) -> Val {
         v.map_or(Val::None, |v| Val::Num(v as f64))
     }
 
