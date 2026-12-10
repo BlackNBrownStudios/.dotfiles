@@ -102,11 +102,7 @@ git -C "$ROOT" worktree add -q --detach "$tree/base" "$mb" || exit 2
 # The fix is a base build from the queue-bin job (outbox, from plesa-wlak-me-through-expressive-p4).
 # shellcheck source=../.local/lib/crate-links.sh
 . "$ROOT/.local/lib/crate-links.sh"
-while IFS=$'\t' read -r _ t; do
-  t=${t#"$tree/base/"}
-  [ ! -e "$tree/base/$t" ] && [ -f "$ROOT/$t" ] || continue
-  mkdir -p "$tree/base/${t%/*}" && cp -p "$ROOT/$t" "$tree/base/$t"
-done < <(crate_links "$tree/base")
+crate_borrow "$ROOT" "$tree/base" || { echo "fail-before: could not copy this checkout's crate builds into the base tree" >&2; exit 2; }
 git -C "$ROOT" diff --quiet "$mb" HEAD -- .local/src/fleet ||
   echo "fail-before: this change edits .local/src/fleet and the base borrows its build, so the base's agent-queue store calls run this change's code"
 
