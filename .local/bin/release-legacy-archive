@@ -103,6 +103,7 @@ done
 while IFS= read -r r; do
   b="$(jq -r '.branch // ""' <<<"$r")"
   if t="$(jq -c --arg b "$b" '.[$b] // empty' "$tmp/tagmap")" && [ -n "$t" ]; then
+    # bounded: a number, flag or timestamp
     jq -c --argjson t "$t" '. + {tag: $t.tag, project: $t.project, provenance: $t.provenance}' <<<"$r"
   elif [ -n "$b" ] && git -C "$repo" rev-parse -q --verify "refs/tags/$b" >/dev/null; then
     continue
@@ -119,20 +120,23 @@ gh_pages "repos/$slug/deployments?per_page=$GH_PAGE" \
   '.[] | {id, environment, ref, description, creator: .creator.login, created_at,
           build: ((.payload // "") | if type == "string" then (fromjson? // {}) else . end | if type == "object" then .build // null else null end | if . == null then null else tostring end)}' \
   >"$tmp/deploys.raw" 2>/dev/null || die "could not list the Deployments of $slug"
-jq -c --arg k "$repo_key" --slurpfile tm "$tmp/tagmap" --argjson own "$(jq -c '
-  [.trackers | to_entries[] | select(.value | type == "object") | .key as $p | .value.targets[]? | {(.id): $p}] | add // {}' "$MAP")" '
+jq -c --arg k "$repo_key" --slurpfile tm "$tmp/tagmap" --slurpfile own <(printf '%s\n' "$(jq -c '
+  [.trackers | to_entries[] | select(.value | type == "object") | .key as $p | .value.targets[]? | {(.id): $p}] | add // {}' "$MAP")") '
   (if (.description // "") != "" then .description else .ref end) as $v
-  | . + {version: $v, project: ($own[.environment] // $tm[0][$v].project // $k)}' "$tmp/deploys.raw" >"$tmp/deploys"
+  | . + {version: $v, project: ($own[0][.environment] // $tm[0][$v].project // $k)}' "$tmp/deploys.raw" >"$tmp/deploys"
 : >"$tmp/dprov"
 for p in $(jq -r .project "$tmp/deploys" | sort -u); do
-  mapfile -t vs < <(jq -r --arg p "$p" 'select(.project == $p) | .version' "$tmp/deploys" | sort -u)
-  "$RELEASE_STATE" provenance "$p" "${vs[@]}" 2>/dev/null | jq -c --arg p "$p" '. + {project: $p}' >>"$tmp/dprov" \
+  # Each (version, recorded) pair: release-state places a version with no x.y.z by its date.
+  mapfile -t vs < <(jq -rs --arg p "$p" '[.[] | select(.project == $p and (.version | tostring | test("^[^\t\n]+$")))
+    | [(.version | tostring), (.created_at | fromdate)]] | unique[][]' "$tmp/deploys")
+  "$RELEASE_STATE" provenance --dated "$p" "${vs[@]}" 2>/dev/null | jq -c --arg p "$p" '. + {project: $p}' >>"$tmp/dprov" \
     || die "release-state provenance $p failed"
 done
 jq -s --slurpfile pv "$tmp/dprov" '
-  ($pv | map({("\(.project)\t\(.value)"): .provenance}) | add // {}) as $pm
-  | map(. + {provenance: ($pm["\(.project)\t\(.version)"] // "legacy")})
-  | map(select(.provenance == "legacy")) | sort_by(.created_at) | reverse' "$tmp/deploys" >"$tmp/legacy-deploys"
+  ($pv | map({("\(.project)\t\(.value)\t\(.at)"): .provenance}) | add // {}) as $pm
+  | map(. + {provenance: ($pm["\(.project)\t\(.version)\t\(.created_at | fromdate)"] // "legacy")})
+  | map(select(.provenance == "legacy")) | sort_by(.created_at) | reverse' "$tmp/deploys" >"$tmp/legacy-deploys" \
+  || die "could not hold the Deployments of $slug to their provenance"
 
 # Each legacy Deployment's newest status, one call each.
 while IFS= read -r d; do

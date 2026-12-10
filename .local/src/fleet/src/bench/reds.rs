@@ -37,7 +37,7 @@ pub fn ep(v: &Value) -> R<Option<f64>> {
     match v {
         Value::Null => Ok(None),
         Value::Str(s) if s.is_empty() => Ok(None),
-        Value::Str(s) => Ok(clock::iso_epoch(s).map(|t| t as f64)),
+        Value::Str(s) => Ok(clock::jq_epoch(s).map(|t| t as f64)),
         other => Err(format!("{} is not a time", other.to_json())),
     }
 }
@@ -286,6 +286,38 @@ fn p90(reds: &[Value], samples: f64) -> Option<f64> {
     m.get(((n * 0.9).ceil() - 1.0) as usize).copied()
 }
 
+/// `(.k | ep) // 0`: an epoch, 0 for no time.
+fn ep0(row: &Value, k: &str) -> R<f64> {
+    Ok(ep(row.at(k))?.unwrap_or(0.0))
+}
+
+/// REDS_CAME_BACK_JQ's `came_back`: a fixed red the same red was queued again after reads came
+/// back, whether or not it is red at this moment (#4907).
+fn came_back(reds: &mut [Value]) -> R<()> {
+    let mut back = Vec::with_capacity(reds.len());
+    for i in reds.iter() {
+        let f = ep0(i, "finished")?;
+        let mut again = false;
+        if *i.at("outcome") == s("fixed") && f > 0.0 {
+            for j in reds.iter() {
+                if j.at("red") == i.at("red") && ep0(j, "queued")? > f {
+                    again = true;
+                    break;
+                }
+            }
+        }
+        back.push(again);
+    }
+    for (r, again) in reds.iter_mut().zip(back) {
+        if let (true, Value::Obj(kv)) = (again, r) {
+            if let Some((_, o)) = kv.iter_mut().find(|(k, _)| k == "outcome") {
+                *o = s("came back");
+            }
+        }
+    }
+    Ok(())
+}
+
 /// reds_json's rows: each red fix's (with its due time: a fix in hand is due once it has taken
 /// as long as 9 in 10 of the window's merged fixes did, counted from when it was queued), then
 /// each merged cleanup's.
@@ -313,10 +345,11 @@ pub fn rows(items: &Value, f: &Facts) -> R<Vec<Value>> {
         .into_iter()
         .map(|it| cleanup_row(it, &went, &held, f))
         .collect::<R<Vec<_>>>()?;
-    let reds = reds
+    let mut reds = reds
         .into_iter()
         .map(|it| red_row(it, f))
         .collect::<R<Vec<_>>>()?;
+    came_back(&mut reds)?;
     let p90 = p90(&reds, f.samples);
     let mut out = Vec::with_capacity(reds.len() + cleanups.len());
     for mut r in reds {
@@ -383,15 +416,56 @@ fn words(rows: &[&Value]) -> String {
     parts.join(", ")
 }
 
-/// cmd_reds' text over `rows`: a count of red fixes and of cleanup merges in `days`, each by
-/// outcome, then a row a line.
-pub fn table(rows: &[Value], days: &str) -> R<String> {
+/// The reds queued again after `backs` or more of their items closed ok (no cancelled, no-fix or
+/// unmerged-PR close), each with its item count, most items first: `red n`.
+fn loops(fixes: &[&Value], backs: f64) -> R<Vec<String>> {
+    let mut by: Vec<&Value> = fixes.to_vec();
+    by.sort_by(|a, b| json::cmp(a.at("red"), b.at("red")));
+    let mut out: Vec<(usize, String)> = Vec::new();
+    for g in by.chunk_by(|a, b| a.at("red") == b.at("red")) {
+        let mut closes = 0;
+        for r in g {
+            let e = ep0(r, "finished")?;
+            let closed_ok = *r.at("state") == s("done")
+                && !["cancelled", "no fix", "needs merge"]
+                    .iter()
+                    .any(|o| *r.at("outcome") == s(o))
+                && e > 0.0;
+            if closed_ok {
+                for q in g {
+                    if ep0(q, "queued")? > e {
+                        closes += 1;
+                        break;
+                    }
+                }
+            }
+        }
+        if closes as f64 >= backs {
+            out.push((g.len(), g[0].at("red").text()));
+        }
+    }
+    out.sort_by_key(|a| std::cmp::Reverse(a.0));
+    Ok(out
+        .into_iter()
+        .map(|(n, red)| format!("{red} {n}"))
+        .collect())
+}
+
+/// cmd_reds' text over `rows`: a count of red fixes in `days` by outcome, the reds looping past
+/// `backs` closes, the cleanup merges by outcome, then a row a line.
+pub fn table(rows: &[Value], days: &str, backs: f64) -> R<String> {
     let (c, f): (Vec<&Value>, Vec<&Value>) = rows.iter().partition(|r| r.at("cleanup").truthy());
     let mut out = String::new();
     let plural = |n: usize, one: &str, many: &str| if n == 1 { one } else { many }.to_string();
     if !f.is_empty() {
         let fix = plural(f.len(), "fix", "fixes");
         out += &format!("{} red {fix} in {days}d: {}\n", f.len(), words(&f));
+    }
+    let looping = loops(&f, backs)?;
+    if !looping.is_empty() {
+        let b = Value::Num(backs).to_json();
+        let l = looping.join(", ");
+        out += &format!("looping (queued again after {b} or more closes): {l}\n");
     }
     if !c.is_empty() {
         let merge = plural(c.len(), "merge", "merges");
@@ -672,6 +746,40 @@ mod tests {
     }
 
     #[test]
+    fn a_fixed_red_queued_again_reads_came_back() {
+        let items = v(r#"[
+          {"slug":"a","tags":"red","title":"same","state":"done","merged":"m","queued":"2026-12-08T10:00:00Z","finished":"2026-12-08T11:00:00Z"},
+          {"slug":"b","tags":"red","title":"same","state":"queued","queued":"2026-12-08T12:00:00Z"},
+          {"slug":"c","tags":"red","title":"other","state":"done","merged":"m","queued":"2026-12-08T10:00:00Z","finished":"2026-12-08T11:00:00Z"}]"#);
+        let got = rows(&items, &facts(&[], "{}")).unwrap();
+        let outcomes: Vec<String> = got.iter().map(|r| r.at("outcome").text()).collect();
+        assert_eq!(outcomes, ["came back", "queued", "fixed"]);
+    }
+
+    #[test]
+    fn the_table_names_a_red_queued_again_after_backs_closes() {
+        let row = |slug: &str, red: &str, outcome: &str, q: &str, f: &str| {
+            v(&format!(
+                r#"{{"slug":"{slug}","red":"{red}","state":"done","outcome":"{outcome}","queued":"2026-12-08T{q}:00:00Z","finished":"2026-12-08T{f}:00:00Z"}}"#
+            ))
+        };
+        let rows = [
+            row("a1", "loop", "fixed", "01", "02"),
+            row("a2", "loop", "came back", "03", "04"),
+            row("a3", "loop", "fixed", "05", "06"),
+            row("b1", "twice", "fixed", "01", "02"),
+            row("b2", "twice", "cancelled", "03", "04"),
+            row("b3", "twice", "fixed", "05", "06"),
+        ];
+        let t = table(&rows, "7", 2.0).unwrap();
+        assert!(
+            t.contains("\nlooping (queued again after 2 or more closes): loop 3\n"),
+            "{t}"
+        );
+        assert!(!table(&rows, "7", 3.0).unwrap().contains("looping"));
+    }
+
+    #[test]
     fn counts_and_table_read_the_rows() {
         let rows = [
             v(
@@ -693,7 +801,7 @@ mod tests {
             "reds_unfixed=0\nred_fix_min_p50=?\n"
         );
         assert_eq!(
-            table(&rows, "7").unwrap(),
+            table(&rows, "7", 2.0).unwrap(),
             "2 red fixes in 7d: 1 fixed, 1 still red\n1 cleanup merge in 7d: 1 held\n\n\
              | item | red | outcome | queued | fix min | PR |\n|---|---|---|---|---|---|\n\
              | a | r a | still red | 2026-12-08T10:00 | 60 | o/r#1 |\n\

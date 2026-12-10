@@ -14,6 +14,35 @@
 //!   `watch-row W`, `watch-fault W`, `watch-title W SINCE`,
 //!   `triage-route` (rows on stdin), `triage-lookup KEY...`, `triage-coverage --agents DIR`; and
 //!   with none of them, `watch-key TITLE` and `triage-owned-closed --pairs LINES` (the feed on stdin).
+//! - `finding-limits --defaults JSON --overrides JSON`: the defaults with each override that is a number over them.
+//! - `finding-facts --now EPOCH --every S --prom FILE --merges FILE --progress FILE`: the facts the
+//!   rules read, from the three snapshots, merge_rows' text and the progress samples.
+//! - `finding-rows --limits JSON --required JSON`: the rows firing over the facts on stdin.
+//! - `finding-stamp --now EPOCH --limits JSON --prior FILE`: the rows on stdin with their episodes.
+//! - `finding-blind --scope S --source S --conclusion S`: one unstamped blind row.
+//! - `findings-open --now EPOCH --limits JSON --store FILE --pass FILE`: the open findings.
+//! - `loop-episodes --now EPOCH --since EPOCH --limits JSON --findings FILE --responses FILE`.
+//! - `health-rows --parts FILE --tags FILE`: each part joined to the watches that probe it.
+//! - sample.sh's readers, each over the progress, estimates and scores files (a missing estimates
+//!   or scores file reads as empty, a missing progress one fails), one JSON line a value: `new-estimates --now EPOCH --default-min M --basis-min N
+//!   --cal-min-n N --cal-lo X --cal-hi X --progress F --estimates F --scores F`, `new-scores
+//!   --progress F --estimates F --scores F`, `window-stats --since EPOCH --cap SECS --progress F`
+//!   and `live --progress F --estimates F [--phases]` (latest_live with `--phases`, else live_now).
+//! - The ETA readers `eta` and `accuracy`, and `forecast` and `forecast-text`: cli/eta.rs.
+//! - The textfile lines: `bench-prom --window-h H --vitals SPEC --pipeline F --kpis F --windows F
+//!   --requested F --prio F`, `projects-prom` (hub's projects JSON on stdin) and `after-merge-prom
+//!   --since EPOCH` (queue items on stdin); `vitals --spec SPEC` prints BENCH_VITALS as JSON.
+//! - `review-merged --since EPOCH --cfg JSON --ci FILE --dir DIR [REPO FILE]...`: the merged PRs a
+//!   review counts (TSV), from the outcomes in DIR and each sections REPO's PR store in its FILE.
+//! - `review-keep-newest --ci FILE`: one line per PR left in FILE, the newest.
+//! - `review-row --repo R --number N --session S --cfg JSON --pr FILE --runs FILE --paths FILE`: a
+//!   merged PR's pr-ci.jsonl row from its gh view, its run ledger rows and its changed paths.
+//! - `review-sections --dir DIR --ci FILE --now EPOCH --days N`: the sections report; on stdin,
+//!   `review-sections-table --top N` renders it.
+//! - `review-pr-repos`: the repo names of the PRs on stdin; `review-prs --now EPOCH --prs FILE
+//!   --items FILE --branches FILE --lim JSON --off FILE` classes them and the idle branches.
+//! - The scorecard's sections and the verbs that print one (`scorecard::OPS`): each op's flags are
+//!   in `scorecard::show_op`, its inputs the files scorecard.sh gathers.
 //!
 //! The kpi ops read the rows kpi_json slurped: `--outcomes`, `--ci`, `--canary` and `--tokens`, each a
 //! file of JSON values.
@@ -22,9 +51,37 @@
 //!   --owner-keys LIST --counted-keys LIST`: kpi_json's object, as `jq` prints it, from the ledger
 //!   counts, the thresholds and the live KPIs, each a JSON object in its file.
 //! - `kpi-table --days N`: that object, read on stdin, as kpi's table.
-//! - `kpi-trend <rows> --at EPOCH --days N`: one compact row a day, each ending in `at`.
+//! - `kpi-trend <rows> <churn> --at EPOCH --days N`: one compact row a day, each ending in the
+//!   churn KPIs as of that day's end.
 //! - `kpi-effect <rows> --at EPOCH --compare EPOCH --days N --now EPOCH --flat X --ref TEXT
 //!   [--text]`: effect's JSON, compact, or with `--text` its table.
+//!
+//! The finding ops print one compact JSON value a line, as `jq -c`.
+//!
+//! `<churn>` is `--events FILE`, agent-runtime's chain events (inflow_events), and `--merges FILE`,
+//! the dotfiles merge dates; `--no-events` or `--no-merges` says that input could not be read, which
+//! leaves its KPIs null.
+//!
+//! - `kpi-live <churn> --at EPOCH --comms FILE --judge FILE --owners FILE --parity FILE --close FILE
+//!   --asks FILE [--no-asks] --starts FILE --calls FILE --pool FILE`: kpi_live's object, compact.
+//!   comms, judge, owners, parity and close are what those readers printed, asks `agent-ask list --all`'s
+//!   lines, starts the SessionStart log, calls calls.jsonl, pool the 7d then the 28d
+//!   VictoriaMetrics answer (nothing with no pool knob).
+//! - `startup --now EPOCH --limits FILE --starts FILE [--json|--check]`: startup's line, or its
+//!   JSON; `--check` exits 1 past the threshold, 2 stale or blind.
+//! - `churn <churn> --now EPOCH --days N --run-days K [--json|--check]`: churn's table, or its rows;
+//!   `--check` prints the days and exits 1 when filed exceeded closed K complete days running.
+//!
+//! The queue ops read `agent-queue stats` on stdin.
+//!
+//! - `queue-stats`: the answers that have both tables, compact; exits 1 with none, or with output
+//!   that is not JSON.
+//! - `queue-line --days N` and `queue-section --days N`: the one-line sentence, and the scorecard's
+//!   section after its note.
+//! - `requests-first --since EPOCH`: the epoch the done items are read from, the items on stdin.
+//! - `requests --items FILE [--state FILE] --etas FILE --since EPOCH [--json]`: the human's
+//!   requests, as text or, with `--json`, compact. `--items` holds the live then the done items,
+//!   `--state` the fleet state document (none: no sessions), `--etas` the cell of each target.
 //!
 //! The flow ops read the session samples (`--rows`, a file of progress rows, as progress_cat
 //! prints them):
@@ -36,84 +93,30 @@
 //! - `forecast-scores --rows FILE --todo FILE --now EPOCH --horizon HOURS`: one compact score a
 //!   line for each frozen forecast in FILE that resolved.
 //!
-//! The reds ops (reds.sh's math over what it gathered):
-//!
-//! - `reds-titles`: each red title of the queue items' array on stdin, a newline read as a space,
-//!   unique and sorted, one a line: what red_titles hands `notes row parse` and routed_titles
-//!   hands `triage-routed`.
-//! - `reds-json --live FILE --watch-state DIR --holds FILE --parsed FILE --routed FILE
-//!   --quarantined FILE --now EPOCH --hold-s SECONDS --samples N`: reds_json's rows, one compact
-//!   row a line, from the queue items' array on stdin. `--live` is a file of keys, one a line;
-//!   `--holds` the hold records, one a line; `--parsed` `notes row parse`'s line for each title, in
-//!   reds-titles' order; `--routed` `<route> TAB <title>` lines and `--quarantined` `<epoch> TAB
-//!   <watch>` lines; each watch's last trip is read from its `.since` in DIR.
-//! - `reds-counts --fix EPOCH --partial RC` and `reds-table --days N`: those rows, read on stdin,
-//!   as the reds KPI lines (`?` for reds_unfixed when RC is not 0) and as cmd_reds' text.
-//!
-//! The triage ops (reds.sh's helpers fleet-triage calls, src/bench/triage.rs):
-//!
-//! - `triage-log-rows --recur N` and `triage-log-recent --recur N`: of log_lines' lines on stdin,
-//!   triage_log_rows' rows (each signature in N or more runs, one of them among its runner's newest
-//!   N) and log_recent's keys (`runner <name>` and each signature its newest N runs logged).
-//! - `triage-unit-rows --gone FILE`: of failed_units' lines on stdin, triage_rows' unit rows, less
-//!   the units FILE lists, one a line; `triage-unit-gone`: `<unit> TAB <Result> TAB <why>` for each
-//!   unit with nothing left to fix but its failed state.
-//! - `triage-red-rows --watch-state DIR --conf-dir DIR`: of the cc:red_now items on stdin, one a
-//!   line, a row for each with no watch state in the one DIR and no runner conf in the other.
-//! - `reds-spent --file FILE --stale-min M`: the reds_spent KPI line; `reds-items`: the queue
-//!   items on stdin, one a line, as one compact array.
-//! - `triage-watch-since --watch-state DIR --watch W`: the epoch W's `.since` holds when its first line
-//!   is all digits, else nothing (a missing file too); exits 1 when the file cannot be read.
-//! - `triage-log-lines --state-dir DIR --since EPOCH --err-re ERE`: log_lines' lines from the proof
-//!   runs in DIR (each run's range, then each line ERE matches, case folded, with its log_norm);
-//!   exits 1 when DIR/runs.jsonl cannot be read.
-//! - `triage-routed [--routes FILE] [--unrouted R]`: `<route> TAB <text>` for each text on stdin, one
-//!   a line, the first FILE line whose ERE matches routes (triage_line), else R, else none; no FILE
-//!   is the TRIAGE_ROUTES setting.
-//! - `triage-settings`: `: "${NAME:=default}"` for each triage setting (routes::SETTINGS), the
-//!   defaults fleet-bench evals.
-//! - The watch half of the reds, each taking the routes settings plus `--quarantine DIR --prio
-//!   WORDS --after S --high-after S --alerts FILE [--off LIST]` (no `--off`: the off projects could
-//!   not be read): `triage-watch-rows --now EPOCH` (triage_rows' watch rows), `triage-watch-keys
-//!   STATE` (the row key of each watch in STATE) and `triage-watch-tripped W --now EPOCH` (W's trip
-//!   epoch once past its patience, else exit 1).
-//!
-//! The watch reader ops (sentinel-watch.sh's rules, src/bench/watch.rs); a test exits 0 or 1:
-//!
-//! - `watch-level MANIFEST STATE_DIR`: the trip's level, no newline; `watch-stale MANIFEST
-//!   [LASTRUN [NOW]]`: stale past three intervals; `watch-paused W --watches DIR`.
-//! - `watch-uncovered STATE_DIR W --quarantine DIR`: each red line no quarantine cover has;
-//!   `watch-quarantined STATE_DIR W [NOW] --quarantine DIR`: an open quarantine covers every red.
-//!
-//! The hold ops (hold_reds and hold_streak's math; every merge is `{slug, repo, n, sha, at}`):
-//!
-//! - `hold-merges`: the merged cleanups' PRs of the queue items' array on stdin, one a line.
-//! - `hold-trip-near --since EPOCH --hold-s SECONDS`: of the merges on stdin, the ones a
-//!   fleet-liveness trip at EPOCH counts against, one a line.
-//! - `hold-trip-record --since EPOCH --watch W`: the trip's hold record over the merges on stdin.
-//! - `hold-streak-near --repo R --streak FILE --runs FILE --hold-s SECONDS`: of the merges on
-//!   stdin, the ones main's red streak in FILE counts against, each at its push run in `--runs`.
-//! - `hold-streak-hits --streak FILE`: of the merges on stdin, those after the streak's last green.
-//! - `hold-streak-record --streak FILE --failed TEXT`: the streak's hold record over the merges
-//!   on stdin.
-//!
-//! Each reads its flags before stdin, so a wrong call fails at once.
-//!
-//! The asks ops read ask_rows' array on stdin:
-//!
-//! - `asks-page --last TEXT`: the digest page, the sessions sampled at TEXT.
-//! - `asks-line --top K --max N`: the one plain line, the first K asks that fit in N codepoints.
-//! - `asks-counts --stale-days D`: the ledger's asks_pending and asks_stale lines.
+//! - `pipeline-json --now EPOCH --registry FILE --limits FILE --profile P --intake-dir DIR
+//!   --intake-tail N [--ingest FILE] [--conf-dir DIR] [--stopped FILE] [--items FILE] [--done FILE]
+//!   [--feed FILE] [--record FILE] [--verdicts FILE] [--headroom FILE] [--passes FILE]
+//!   [--low-water N] [--holder HOST]`: chain.sh's pipeline snapshot, compact, over the reads it
+//!   gathered; a source with no flag is one it could not read, so its numbers are null. Exits 1
+//!   when the stage registry cannot be read.
 
-use super::{board, flow, holds, kpi, ledger, outcomes, reds, routes, triage, watch};
+mod eta;
+
+use super::{
+    board, churn, findings, flow, forecast, kpi, live, outcomes, pipeline, prom, queue, requests,
+    review, routes, sample, startup,
+};
 use crate::call::Call;
 use crate::json;
 use std::io::{Read, Write};
 use std::path::Path;
 
+mod chain;
+mod leadops;
+
 pub use crate::call::EX_USAGE;
 
-enum Fail {
+pub(super) enum Fail {
     Usage(String),
     Read(String),
     /// A test op's false: exit 1, saying nothing (sentinel-watch.sh's predicates).
@@ -128,51 +131,90 @@ impl From<String> for Fail {
 
 /// Refuses a word, or a flag outside `known` (a free function: `Call`'s methods are one namespace
 /// across every tool's cli).
-fn flags_only(c: &Call, known: &[&str]) -> Result<(), String> {
+pub(super) fn flags_only(c: &Call, known: &[&str]) -> Result<(), String> {
     if let Some(w) = c.words.first() {
         return Err(format!("{}: no word {w}", c.op));
     }
-    no_flag(c, known)
+    known_flags(c, known)
 }
 
 /// Refuses a flag outside `known`.
-fn no_flag(c: &Call, known: &[&str]) -> Result<(), String> {
+pub(super) fn known_flags(c: &Call, known: &[&str]) -> Result<(), String> {
     match c.flags.iter().find(|(k, _)| !known.contains(&k.as_str())) {
         Some((k, _)) => Err(format!("{}: no flag {k}", c.op)),
         None => Ok(()),
     }
 }
 
-fn need<'a>(c: &'a Call, flag: &str) -> Result<&'a str, String> {
+pub(super) fn need<'a>(c: &'a Call, flag: &str) -> Result<&'a str, String> {
     c.flag(flag).ok_or_else(|| format!("{} needs {flag}", c.op))
 }
 
-fn whole<T: std::str::FromStr>(c: &Call, flag: &str) -> Result<T, String> {
+pub(super) fn whole<T: std::str::FromStr>(c: &Call, flag: &str) -> Result<T, String> {
     need(c, flag)?
         .parse()
         .map_err(|_| format!("{}: {flag} is a whole number", c.op))
 }
 
-/// stdin's text, a bad byte read as U+FFFD, as jq reads it.
-fn stdin_text() -> Result<String, Fail> {
-    Ok(String::from_utf8_lossy(&stdin_bytes()?).into_owned())
-}
-
 /// The one JSON value on stdin (a board report).
-fn stdin_value() -> Result<json::Value, Fail> {
-    json::stream(&stdin_text()?)
+pub(super) fn stdin_value() -> Result<json::Value, Fail> {
+    json::stream(&text_of(None)?)
         .next()
         .and_then(Result::ok)
         .map(|(v, _)| v)
         .ok_or_else(|| Fail::Read("stdin holds no JSON".into()))
 }
 
-/// Every JSON value on stdin, as `jq -s` slurps them.
-fn stdin_values() -> Result<Vec<json::Value>, Fail> {
-    json::stream(&stdin_text()?)
-        .map(|r| r.map(|(v, _)| v))
-        .collect::<Result<_, _>>()
-        .map_err(|_| Fail::Read("stdin is not JSON".into()))
+/// Every JSON value on stdin, failing on one that does not parse.
+pub(super) fn stdin_values() -> Result<Vec<json::Value>, Fail> {
+    board::values_in(&text_of(None)?, "stdin").map_err(Fail::Read)
+}
+
+fn real(c: &Call, flag: &str) -> Result<f64, String> {
+    need(c, flag)?
+        .parse()
+        .map_err(|_| format!("{}: {flag} is a number", c.op))
+}
+
+/// The JSON values of the file a flag names; none when it does not exist.
+fn rows_at(c: &Call, flag: &str) -> Result<Vec<json::Value>, Fail> {
+    sample::rows(Path::new(need(c, flag)?)).map_err(Fail::Read)
+}
+
+pub(super) fn first_at(c: &Call, flag: &str) -> Result<json::Value, Fail> {
+    board::first(Path::new(need(c, flag)?)).map_err(Fail::Read)
+}
+
+/// A flag's value parsed as JSON (`--argjson`).
+fn json_flag(c: &Call, flag: &str) -> Result<json::Value, Fail> {
+    json::parse(need(c, flag)?).ok_or_else(|| Fail::Usage(format!("{}: {flag} is no JSON", c.op)))
+}
+
+/// The rows of `--ci`; a missing file holds none, as pr-ci.jsonl before its first row.
+fn ci_rows(c: &Call) -> Result<Vec<json::Value>, Fail> {
+    if !Path::new(need(c, "--ci")?).exists() {
+        return Ok(Vec::new());
+    }
+    values_of(c, "--ci")
+}
+
+/// The newest outcome line of each session under `--dir` (only those in `only`), by session id.
+fn newest_rows(
+    c: &Call,
+    only: Option<&std::collections::BTreeSet<String>>,
+) -> Result<std::collections::BTreeMap<String, String>, Fail> {
+    let files = outcomes::files(Path::new(need(c, "--dir")?)).map_err(Fail::Read)?;
+    outcomes::newest(&files, only).map_err(Fail::Read)
+}
+
+/// The newest outcome row of each session under `--dir`, by session id.
+fn newest_outcomes(c: &Call) -> Result<Vec<json::Value>, Fail> {
+    newest_rows(c, None)?
+        .values()
+        .map(|t| {
+            json::parse(t).ok_or_else(|| Fail::Read(format!("an outcome row is no JSON: {t}")))
+        })
+        .collect()
 }
 
 /// The settings every routes op but watch-key and triage-owned-closed reads.
@@ -190,15 +232,12 @@ const ROUTE_FLAGS: [&str; 9] = [
 
 /// A routes op's settings and its words, exactly `n` of them (any number for `None`); `extra` are
 /// the op's own flags.
-fn routes_ctx<'a>(
+pub(super) fn routes_ctx<'a>(
     c: &'a Call,
     n: Option<usize>,
     extra: &[&str],
 ) -> Result<(routes::Ctx, &'a [String]), String> {
-    no_flag(
-        c,
-        &ROUTE_FLAGS.iter().chain(extra).copied().collect::<Vec<_>>(),
-    )?;
+    known_flags(c, &[ROUTE_FLAGS.as_slice(), extra].concat())?;
     if let Some(n) = n.filter(|&n| n != c.words.len()) {
         return Err(format!("{} takes {n} words", c.op));
     }
@@ -216,68 +255,6 @@ fn routes_ctx<'a>(
     Ok((ctx, &c.words))
 }
 
-/// The op's words, `min` to `max` of them, after refusing a flag outside `known`.
-fn words<'a>(c: &'a Call, min: usize, max: usize, known: &[&str]) -> Result<&'a [String], String> {
-    no_flag(c, known)?;
-    if c.words.len() < min || c.words.len() > max {
-        return Err(format!("{} takes {min} to {max} words", c.op));
-    }
-    Ok(&c.words)
-}
-
-/// An epoch word, now for an empty or missing one (`${3:-$(date +%s)}`).
-fn now_word(c: &Call, i: usize) -> Result<i64, String> {
-    match c.words.get(i).map(String::as_str) {
-        None | Some("") => Ok(crate::clock::now()),
-        Some(w) => w.parse().map_err(|_| format!("{}: {w} is no epoch", c.op)),
-    }
-}
-
-/// A test op's answer as its exit status.
-fn status(yes: bool) -> Result<(), Fail> {
-    if yes {
-        Ok(())
-    } else {
-        Err(Fail::No)
-    }
-}
-
-/// The settings the watch half of the reds reads beside the routes ones (reds.sh reds_watch).
-const WATCH_REDS_FLAGS: [&str; 6] = [
-    "--quarantine",
-    "--off",
-    "--prio",
-    "--after",
-    "--high-after",
-    "--alerts",
-];
-
-/// A watch-reds op's settings and its words, exactly `n` of them; `extra` are the op's own flags.
-/// With no `--off` the off projects could not be read.
-fn watch_reds<'a>(
-    c: &'a Call,
-    n: usize,
-    extra: &[&str],
-) -> Result<(triage::WatchReds, &'a [String]), Fail> {
-    let known: Vec<&str> = WATCH_REDS_FLAGS.iter().chain(extra).copied().collect();
-    let (ctx, w) = routes_ctx(c, Some(n), &known)?;
-    let alerts = need(c, "--alerts")?;
-    let alerts = std::fs::read(alerts).map_err(|e| Fail::Read(format!("{alerts}: {e}")))?;
-    let reds = triage::WatchReds {
-        ctx,
-        quarantine: need(c, "--quarantine")?.to_string(),
-        off: c.flag("--off").map(str::to_string),
-        prio: need(c, "--prio")?
-            .split_whitespace()
-            .map(str::to_string)
-            .collect(),
-        after: whole(c, "--after")?,
-        high_after: whole(c, "--high-after")?,
-        alerts: String::from_utf8_lossy(&alerts).into_owned(),
-    };
-    Ok((reds, w))
-}
-
 /// A line of text, or nothing for none.
 fn line(text: &str) -> String {
     if text.is_empty() {
@@ -287,39 +264,30 @@ fn line(text: &str) -> String {
     }
 }
 
-fn print(text: &str) -> Result<(), Fail> {
-    print_bytes(text.as_bytes())
-}
-
-fn print_bytes(bytes: &[u8]) -> Result<(), Fail> {
+pub(super) fn print<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<(), Fail> {
     let mut out = std::io::stdout().lock();
-    out.write_all(bytes)
+    out.write_all(text.as_ref())
         .and_then(|()| out.flush())
         .map_err(|e| Fail::Read(format!("stdout: {e}")))
 }
 
 /// stdin's bytes, as awk and sed read a log that need not be UTF-8.
-fn stdin_bytes() -> Result<Vec<u8>, Fail> {
-    let mut b = Vec::new();
-    std::io::stdin()
-        .read_to_end(&mut b)
-        .map_err(|e| Fail::Read(format!("stdin: {e}")))?;
-    Ok(b)
+pub(super) fn stdin_bytes() -> Result<Vec<u8>, Fail> {
+    let (mut b, mut stdin) = (Vec::new(), std::io::stdin());
+    let read = stdin.read_to_end(&mut b);
+    read.map(|_| b)
+        .map_err(|e| Fail::Read(format!("stdin: {e}")))
 }
 
-fn dispatch(c: &Call) -> Result<(), Fail> {
+fn dispatch(c: &Call) -> Result<i32, Fail> {
     match c.op.as_str() {
         "outcomes-newest" => {
             flags_only(c, &["--dir", "--rows"])?;
-            let dir = c
-                .flag("--dir")
-                .ok_or_else(|| "outcomes-newest needs --dir".to_string())?;
             let only = match c.flag("--rows") {
                 Some(f) => Some(outcomes::ids(Path::new(f)).map_err(Fail::Read)?),
                 None => None,
             };
-            let files = outcomes::files(Path::new(dir)).map_err(Fail::Read)?;
-            let rows = outcomes::newest(&files, only.as_ref()).map_err(Fail::Read)?;
+            let rows = newest_rows(c, only.as_ref())?;
             let mut out = std::io::BufWriter::new(std::io::stdout().lock());
             for text in rows.values() {
                 let _ = out.write_all(text.as_bytes());
@@ -340,28 +308,393 @@ fn dispatch(c: &Call) -> Result<(), Fail> {
         }
         "board-vs" => {
             flags_only(c, &["--before"])?;
-            let before = board::first(Path::new(need(c, "--before")?)).map_err(Fail::Read)?;
+            let before = first_at(c, "--before")?;
             print(&board::vs(&before, &stdin_value()?))?;
         }
         "board-tree" => {
             flags_only(c, &["--feed", "--items", "--now"])?;
             let t = whole::<i64>(c, "--now")?;
-            let feed = board::first(Path::new(need(c, "--feed")?)).map_err(Fail::Read)?;
-            let items = board::first(Path::new(need(c, "--items")?)).map_err(Fail::Read)?;
-            print(&board::tree(&feed, &items, t))?;
+            print(&board::tree(
+                &first_at(c, "--feed")?,
+                &first_at(c, "--items")?,
+                t,
+            ))?;
         }
-        "flow" => flow_cmd(c)?,
-        "vs" => vs_cmd(c)?,
-        "forecast-scores" => scores_cmd(c)?,
+        "finding-limits" => op_limits(c)?,
+        "finding-facts" => op_facts(c)?,
+        "finding-rows" => op_rows(c)?,
+        "finding-stamp" => op_stamp(c)?,
+        "finding-blind" => op_blind(c)?,
+        "findings-open" => op_open(c)?,
+        "loop-episodes" => op_loop(c)?,
+        "health-rows" => op_health(c)?,
+        _ if sample_op(c)? || eta::op(c)? => {}
+        _ if prom_op(c)? || super::reds_ops::op(c)? => {}
+        op if op.starts_with("review-") => review_op(c)?,
         op if op.starts_with("kpi-") => kpi_op(c)?,
-        op if op.starts_with("reds-") => reds_op(c)?,
-        op if op.starts_with("asks-") => asks_op(c)?,
-        op if op.starts_with("hold-") => hold_op(c)?,
-        op if op.starts_with("triage-") => triage_op(c)?,
-        op if op.starts_with("watch-") => watch_op(c)?,
+        "startup" => return startup_op(c),
+        "churn" => return churn_op(c),
+        _ if queue_requests_op(c)? || flow_op(c)? || chain::op(c)? || super::scorecard::op(c)? => {}
+        _ => return routes_op(c).map(|()| 0),
+    }
+    Ok(0)
+}
+
+/// The red routes ops (routes.rs). stdin is read as text_of reads it, a bad byte as U+FFFD (as
+/// the route table and jq read one), so one bad row does not fail the batch.
+fn routes_op(c: &Call) -> Result<(), Fail> {
+    match c.op.as_str() {
+        "watch-row" => {
+            let (ctx, w) = routes_ctx(c, Some(1), &[])?;
+            print(&line(&ctx.watch_row(&w[0])))?;
+        }
+        "watch-fault" => {
+            let (ctx, w) = routes_ctx(c, Some(1), &[])?;
+            print(&ctx.watch_fault(&w[0]))?;
+        }
+        "watch-title" => {
+            let (ctx, w) = routes_ctx(c, Some(2), &[])?;
+            print(&line(&ctx.watch_title(&w[0], &w[1])))?;
+        }
+        "watch-key" => {
+            if c.words.len() != 1 || !c.flags.is_empty() {
+                return Err(Fail::Usage("watch-key takes one title".into()));
+            }
+            print(&format!("{}\n", routes::watch_key(&c.words[0])))?;
+        }
+        "triage-route" => {
+            let (mut ctx, _) = routes_ctx(c, Some(0), &[])?;
+            let rows = text_of(None)?;
+            print(&ctx.triage_route(&rows))?;
+        }
+        "triage-lookup" => {
+            let (mut ctx, keys) = routes_ctx(c, None, &[])?;
+            print(&ctx.triage_lookup(keys))?;
+        }
+        "triage-coverage" => {
+            let (mut ctx, _) = routes_ctx(c, Some(0), &["--agents"])?;
+            print(&ctx.triage_coverage(need(c, "--agents")?))?;
+        }
+        "triage-owned-closed" => {
+            flags_only(c, &["--pairs"])?;
+            let pairs = need(c, "--pairs")?;
+            print(&routes::owned_closed(pairs, &text_of(None)?))?;
+        }
         op => return Err(Fail::Usage(format!("no op {op}"))),
     }
     Ok(())
+}
+
+/// The whole text of stdin, or of the file a flag names.
+/// A bad byte reads as U+FFFD, as jq reads it.
+pub(super) fn text_of(path: Option<&str>) -> Result<String, Fail> {
+    match path {
+        Some(p) => outcomes::read(Path::new(p)).map_err(Fail::Read),
+        None => Ok(String::from_utf8_lossy(&stdin_bytes()?).into_owned()),
+    }
+}
+
+/// Every JSON value in the file a flag names.
+fn values_of(c: &Call, flag: &str) -> Result<Vec<json::Value>, Fail> {
+    board::values(Path::new(need(c, flag)?)).map_err(Fail::Read)
+}
+
+fn limits_of(c: &Call) -> Result<findings::Limits, Fail> {
+    findings::Limits::parse(need(c, "--limits")?).map_err(Fail::Read)
+}
+
+/// One compact value a line.
+fn print_lines(vs: &[json::Value]) -> Result<(), Fail> {
+    print(&vs.iter().map(|v| v.to_json() + "\n").collect::<String>())
+}
+
+/// finding-limits: the defaults with each override that is a number over them.
+fn op_limits(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--defaults", "--overrides"])?;
+    let json_of = |flag: &str| -> Result<json::Value, Fail> {
+        let text = need(c, flag)?;
+        json::parse(text).ok_or_else(|| Fail::Read(format!("finding-limits: {flag} is not JSON")))
+    };
+    let (d, o) = (json_of("--defaults")?, json_of("--overrides")?);
+    print_lines(&[findings::limits(&d, &o).map_err(Fail::Read)?])
+}
+
+fn op_facts(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--now", "--every", "--prom", "--merges", "--progress"])?;
+    let (t, every) = (whole::<i64>(c, "--now")?, whole::<i64>(c, "--every")?);
+    let merges = text_of(Some(need(c, "--merges")?))?;
+    let (prom, progress) = (
+        values_of(c, "--prom")?,
+        text_of(Some(need(c, "--progress")?))?,
+    );
+    // parsed row by row and dropped unless live: a day of samples is tens of thousands of rows
+    let rows = json::stream(&progress).map(|r| {
+        r.map(|(v, _)| v)
+            .map_err(|_| "--progress: not JSON".to_string())
+    });
+    let f = findings::facts(t, every as f64, prom, &merges, rows).map_err(Fail::Read)?;
+    print_lines(&[f])
+}
+
+fn op_rows(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--limits", "--required"])?;
+    let req = json::parse(need(c, "--required")?)
+        .ok_or("finding-rows: --required is not JSON".to_string())?;
+    let l = limits_of(c)?;
+    print_lines(&findings::rows(&stdin_value()?, &l, &req))
+}
+
+fn op_stamp(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--now", "--limits", "--prior"])?;
+    let (t, l) = (whole::<i64>(c, "--now")?, limits_of(c)?);
+    let prior = values_of(c, "--prior")?;
+    let rows = stdin_values()?;
+    print_lines(&findings::stamp(rows, &prior, t, &l))
+}
+
+fn op_blind(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--scope", "--source", "--conclusion"])?;
+    let (scope, source) = (need(c, "--scope")?, need(c, "--source")?);
+    print_lines(&[findings::blind(scope, source, need(c, "--conclusion")?)])
+}
+
+fn op_open(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--now", "--limits", "--store", "--pass"])?;
+    let t = whole::<i64>(c, "--now")?;
+    // findings.last as `$((t - ${last:-0}))` read it: missing or no number is never
+    let last = std::fs::read_to_string(need(c, "--pass")?).ok();
+    let last = last.and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+    let store = values_of(c, "--store")?;
+    print_lines(&findings::open(&store, t, last, &limits_of(c)?))
+}
+
+fn op_loop(c: &Call) -> Result<(), Fail> {
+    flags_only(
+        c,
+        &["--now", "--since", "--limits", "--findings", "--responses"],
+    )?;
+    let (t, since) = (whole::<i64>(c, "--now")?, whole::<i64>(c, "--since")?);
+    let (f, r) = (values_of(c, "--findings")?, values_of(c, "--responses")?);
+    let eps = findings::loop_episodes(&f, &r, t, since, &limits_of(c)?).map_err(Fail::Read)?;
+    print_lines(&eps)
+}
+
+fn op_health(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--parts", "--tags"])?;
+    let (parts, tags) = (need(c, "--parts")?, need(c, "--tags")?);
+    let (parts, tags) = (text_of(Some(parts))?, text_of(Some(tags))?);
+    print(&findings::health_rows(&parts, &tags))
+}
+
+/// sample.sh's readers; false for an op that is not one.
+fn sample_op(c: &Call) -> Result<bool, Fail> {
+    match c.op.as_str() {
+        "new-estimates" => {
+            flags_only(
+                c,
+                &[
+                    "--now",
+                    "--default-min",
+                    "--basis-min",
+                    "--cal-min-n",
+                    "--cal-lo",
+                    "--cal-hi",
+                    "--progress",
+                    "--estimates",
+                    "--scores",
+                ],
+            )?;
+            let pace = sample::Pace {
+                default_min: real(c, "--default-min")?,
+                basis_min: real(c, "--basis-min")?,
+            };
+            let cal = eta::cal_of(c)?;
+            let t = whole::<i64>(c, "--now")?;
+            // a missing flag is a usage error before a missing progress file is a read error
+            let (e, s) = (rows_at(c, "--estimates")?, rows_at(c, "--scores")?);
+            let p = values_of(c, "--progress")?;
+            print_lines(&sample::estimates(t, &pace, &cal, &p, &e, &s).map_err(Fail::Read)?)?;
+        }
+        "new-scores" => {
+            flags_only(c, &["--progress", "--estimates", "--scores"])?;
+            // a missing flag is a usage error before a missing progress file is a read error
+            let (e, s) = (rows_at(c, "--estimates")?, rows_at(c, "--scores")?);
+            let p = values_of(c, "--progress")?;
+            print_lines(&sample::scores(&p, &e, &s).map_err(Fail::Read)?)?;
+        }
+        "window-stats" => {
+            flags_only(c, &["--since", "--cap", "--progress"])?;
+            let (since, cap) = (real(c, "--since")?, real(c, "--cap")?);
+            print_lines(
+                &sample::window(since, cap, &values_of(c, "--progress")?).map_err(Fail::Read)?,
+            )?;
+        }
+        "live" => {
+            flags_only(c, &["--progress", "--estimates", "--phases"])?;
+            let e = rows_at(c, "--estimates")?;
+            let p = values_of(c, "--progress")?;
+            print_lines(&sample::live(&p, &e, c.flag("--phases").is_some()).map_err(Fail::Read)?)?;
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// The textfile ops; false for an op that is not one.
+fn prom_op(c: &Call) -> Result<bool, Fail> {
+    match c.op.as_str() {
+        "bench-prom" => {
+            let f = [
+                "--window-h",
+                "--vitals",
+                "--pipeline",
+                "--kpis",
+                "--windows",
+                "--requested",
+                "--prio",
+            ];
+            flags_only(c, &f)?;
+            let (pipeline, kpis) = (first_at(c, "--pipeline")?, first_at(c, "--kpis")?);
+            let (windows, requested, prio) = (
+                values_of(c, "--windows")?,
+                values_of(c, "--requested")?,
+                values_of(c, "--prio")?,
+            );
+            let b = prom::Bench {
+                window_h: need(c, "--window-h")?,
+                vitals: need(c, "--vitals")?,
+                pipeline: &pipeline,
+                kpis: &kpis,
+                windows: &windows,
+                requested: &requested,
+                prio: &prio,
+            };
+            print(&prom::bench(&b).map_err(Fail::Read)?)?;
+        }
+        "projects-prom" => {
+            flags_only(c, &[])?;
+            let hub = stdin_value()?;
+            let json::Value::Arr(cards) = hub.at("cards") else {
+                return Err(Fail::Read("the hub projects hold no cards array".into()));
+            };
+            print(&prom::projects(cards))?;
+        }
+        "after-merge-prom" => {
+            flags_only(c, &["--since"])?;
+            let since = whole::<i64>(c, "--since")?;
+            print(&prom::after_merge(&stdin_values()?, since).map_err(Fail::Read)?)?;
+        }
+        "vitals" => {
+            flags_only(c, &["--spec"])?;
+            print(&(prom::vitals(need(c, "--spec")?).to_json() + "\n"))?;
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// review-merged's words: REPO FILE pairs, each repo's PR store read whole.
+fn stores(c: &Call) -> Result<Vec<(String, json::Value)>, Fail> {
+    if c.words.len() % 2 == 1 {
+        return Err(Fail::Usage(format!("{}: a REPO with no FILE", c.op)));
+    }
+    known_flags(c, &["--since", "--cfg", "--ci", "--dir"])?;
+    c.words
+        .chunks(2)
+        .map(|p| {
+            Ok((
+                p[0].clone(),
+                board::first(Path::new(&p[1])).map_err(Fail::Read)?,
+            ))
+        })
+        .collect()
+}
+
+fn review_row(c: &Call) -> Result<String, Fail> {
+    flags_only(
+        c,
+        &[
+            "--repo",
+            "--number",
+            "--session",
+            "--cfg",
+            "--pr",
+            "--runs",
+            "--paths",
+        ],
+    )?;
+    let (cfg, paths) = (json_flag(c, "--cfg")?, text_of(Some(need(c, "--paths")?))?);
+    let id = review::RowIn {
+        repo: need(c, "--repo")?,
+        number: json_flag(c, "--number")?,
+        session: need(c, "--session")?,
+        cfg: &cfg,
+        paths: &paths,
+    };
+    let pr = first_at(c, "--pr")?;
+    let runs = first_at(c, "--runs")?;
+    Ok(review::row(&pr, &runs, &id).map_err(Fail::Read)?.to_json() + "\n")
+}
+
+fn review_prs(c: &Call) -> Result<String, Fail> {
+    flags_only(
+        c,
+        &["--now", "--prs", "--items", "--branches", "--lim", "--off"],
+    )?;
+    let t = whole::<i64>(c, "--now")?;
+    let off = text_of(Some(need(c, "--off")?))?;
+    let r = review::PrsIn {
+        prs: values_of(c, "--prs")?,
+        items: values_of(c, "--items")?,
+        branches: values_of(c, "--branches")?,
+        lim: json_flag(c, "--lim")?,
+        off: off
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(str::to_owned)
+            .collect(),
+    };
+    Ok(review::prs(t, &r).map_err(Fail::Read)?.to_json() + "\n")
+}
+
+/// The review ops: lib/review.sh's jq, its gh, Forgejo and ledger reads left to it.
+fn review_op(c: &Call) -> Result<(), Fail> {
+    let text = match c.op.as_str() {
+        "review-merged" => {
+            let s = stores(c)?;
+            let (since, cfg) = (whole::<i64>(c, "--since")?, json_flag(c, "--cfg")?);
+            let (outs, ci) = (newest_outcomes(c)?, ci_rows(c)?);
+            review::merged(since, &cfg, &s, &outs, &ci).map_err(Fail::Read)?
+        }
+        "review-keep-newest" => {
+            flags_only(c, &["--ci"])?;
+            review::keep_newest(Path::new(need(c, "--ci")?)).map_err(Fail::Read)?;
+            String::new()
+        }
+        "review-row" => review_row(c)?,
+        "review-sections" => {
+            flags_only(c, &["--dir", "--ci", "--now", "--days"])?;
+            let (t, days) = (whole::<i64>(c, "--now")?, whole::<i64>(c, "--days")?);
+            let (outs, ci) = (newest_outcomes(c)?, ci_rows(c)?);
+            review::sections(&outs, &ci, t, days)
+                .map_err(Fail::Read)?
+                .to_json()
+                + "\n"
+        }
+        "review-sections-table" => {
+            flags_only(c, &["--top"])?;
+            let top = whole::<i64>(c, "--top")?;
+            review::sections_table(&stdin_value()?, top)
+        }
+        "review-pr-repos" => {
+            flags_only(c, &[])?;
+            let names = review::pr_repos(&stdin_values()?).map_err(Fail::Read)?;
+            names.iter().map(|n| format!("{n}\n")).collect()
+        }
+        "review-prs" => review_prs(c)?,
+        op => return Err(Fail::Usage(format!("no op {op}"))),
+    };
+    print(&text)
 }
 
 const ROWS: [&str; 4] = ["--outcomes", "--ci", "--canary", "--tokens"];
@@ -373,11 +706,6 @@ fn kpi_rows(c: &Call, known: &[&str]) -> Result<kpi::Rows, Fail> {
     kpi::Rows::load(o?, ci?, k?, tk?).map_err(Fail::Read)
 }
 
-/// The first JSON value of the file a flag names (a value too big for one argv entry).
-fn json_flag(c: &Call, flag: &str) -> Result<json::Value, Fail> {
-    board::first(Path::new(need(c, flag)?)).map_err(Fail::Read)
-}
-
 /// kpi-json: the windows graded against the live object, the thresholds and the counted-now keys.
 fn kpi_json(c: &Call) -> Result<(), Fail> {
     let keys = ["--live-keys", "--owner-keys", "--counted-keys"];
@@ -386,7 +714,7 @@ fn kpi_json(c: &Call) -> Result<(), Fail> {
     let t = whole(c, "--at")?;
     let [live_keys, owner_keys, counted_keys] = keys.map(|k| need(c, k).map(String::from));
     let (live_keys, owner_keys, counted_keys) = (live_keys?, owner_keys?, counted_keys?);
-    let [counts, limits, live] = files.map(|f| json_flag(c, f));
+    let [counts, limits, live] = files.map(|f| first_at(c, f));
     let g = kpi::Grade {
         live: live?,
         limits: limits?,
@@ -417,8 +745,7 @@ fn kpi_effect(c: &Call) -> Result<(), Fail> {
         compare: whole(c, "--compare")?,
         days: whole(c, "--days")?,
         now: whole(c, "--now")?,
-        flat: (need(c, "--flat")?.parse::<f64>())
-            .map_err(|_| format!("{}: --flat is a number", c.op))?,
+        flat: real(c, "--flat")?,
     };
     let r = e.report(&rows);
     let text = match c.flag("--text") {
@@ -426,6 +753,122 @@ fn kpi_effect(c: &Call) -> Result<(), Fail> {
         None => r.to_json() + "\n",
     };
     print(&text)
+}
+
+const CHURN: [&str; 4] = ["--events", "--merges", "--no-events", "--no-merges"];
+
+/// A file's text, or `None` when its `--no-` switch says its reader failed.
+fn text_flag(c: &Call, flag: &str) -> Result<Option<String>, Fail> {
+    if c.flag(&format!("--no-{}", &flag[2..])).is_some() {
+        return Ok(None);
+    }
+    let text = outcomes::read(Path::new(need(c, flag)?)).map_err(Fail::Read)?;
+    Ok(Some(text))
+}
+
+/// The churn record over the `<churn>` flags; `None` with `--no-events`, or where churn_rows' jq
+/// failed on the events.
+fn churn_in(c: &Call) -> Result<Option<churn::Churn>, Fail> {
+    if c.flag("--no-events").is_some() {
+        return Ok(None);
+    }
+    let Ok(ev) = board::values(Path::new(need(c, "--events")?)) else {
+        return Ok(None);
+    };
+    let merges = text_flag(c, "--merges")?.and_then(|t| churn::merges(&t));
+    Ok(churn::rows(&ev, merges))
+}
+
+/// The objects a reader printed before its output stopped parsing.
+fn objects_flag(c: &Call, flag: &str) -> Result<Vec<json::Value>, Fail> {
+    let p = live::prefix(Path::new(need(c, flag)?));
+    Ok(p.into_iter()
+        .filter(|v| matches!(v, json::Value::Obj(_)))
+        .collect())
+}
+
+/// kpi-live: kpi_live's object over what its readers gathered.
+fn kpi_live(c: &Call) -> Result<(), Fail> {
+    let files = [
+        "--comms", "--judge", "--owners", "--parity", "--asks", "--starts", "--calls", "--pool",
+        "--close",
+    ];
+    flags_only(c, &[&files[..], &CHURN, &["--at", "--no-asks"]].concat())?;
+    let t = whole(c, "--at")?;
+    // sandbox_kpi reads no calls from an empty file, nor from one jq cannot read whole
+    let calls = Path::new(need(c, "--calls")?);
+    let calls = (std::fs::metadata(calls).is_ok_and(|m| m.len() > 0))
+        .then(|| board::values(calls).ok())
+        .flatten();
+    let i = live::Inputs {
+        comms: objects_flag(c, "--comms")?,
+        judge: objects_flag(c, "--judge")?,
+        asks: text_flag(c, "--asks")?,
+        starts: objects_flag(c, "--starts")?,
+        calls,
+        pool: board::values(Path::new(need(c, "--pool")?)).ok(),
+        close: objects_flag(c, "--close")?,
+        churn: churn_in(c)?,
+        owners: objects_flag(c, "--owners")?,
+        parity: objects_flag(c, "--parity")?,
+    };
+    print(&(live::report(&i, t).to_json() + "\n"))
+}
+
+/// startup: its line, or with `--json` its JSON; `--check` exits on its status.
+fn startup_op(c: &Call) -> Result<i32, Fail> {
+    flags_only(c, &["--now", "--limits", "--starts", "--json", "--check"])?;
+    let t = whole(c, "--now")?;
+    let lim = first_at(c, "--limits")?;
+    let j = startup::report(&objects_flag(c, "--starts")?, &lim, t)
+        .ok_or_else(|| Fail::Read("startup: a limit or an MCP name is not one jq reads".into()))?;
+    if c.flag("--json").is_some() {
+        print(&(j.to_json() + "\n"))?;
+        return Ok(0);
+    }
+    match startup::text(&j) {
+        Some(line) => print(&line)?,
+        None => eprintln!("fleet-bench startup: a hook phase has no p50, so there is no line"),
+    }
+    Ok(if c.flag("--check").is_some() {
+        startup::code(&j)
+    } else {
+        0
+    })
+}
+
+/// churn: its table, or with `--json` its rows; `--check` prints only a trip, and exits 1 on one.
+fn churn_op(c: &Call) -> Result<i32, Fail> {
+    flags_only(
+        c,
+        &[
+            &CHURN[..],
+            &["--now", "--days", "--run-days", "--json", "--check"],
+        ]
+        .concat(),
+    )?;
+    let (t, days, k) = (
+        whole::<i64>(c, "--now")?,
+        whole::<i64>(c, "--days")?,
+        whole::<usize>(c, "--run-days")?,
+    );
+    let check = c.flag("--check").is_some();
+    let Some(ch) = churn_in(c)? else {
+        eprintln!("churn: the chain event log cannot be read");
+        return Ok(if check { 2 } else { 1 });
+    };
+    let rows = churn::table_rows(&ch, t, days);
+    if check {
+        return match churn::check(&rows, k) {
+            None => Ok(0),
+            Some(trip) => print(&trip).map(|()| 1),
+        };
+    }
+    let out = match c.flag("--json") {
+        Some(_) => rows.iter().map(|r| r.to_json() + "\n").collect(),
+        None => churn::table(&rows),
+    };
+    print(&out).map(|()| 0)
 }
 
 fn kpi_op(c: &Call) -> Result<(), Fail> {
@@ -437,30 +880,109 @@ fn kpi_op(c: &Call) -> Result<(), Fail> {
             print(&kpi::table(&stdin_value()?, days))
         }
         "kpi-trend" => {
-            let rows = kpi_rows(c, &["--at", "--days"])?;
+            let rows = kpi_rows(c, &[&CHURN[..], &["--at", "--days"]].concat())?;
             let (t, days) = (whole(c, "--at")?, whole(c, "--days")?);
-            let out: String = (kpi::trend(&rows, t, days).iter())
-                .map(|r| r.to_json() + "\n")
-                .collect();
+            let ch = churn_in(c)?;
+            let out: String = (kpi::trend(&rows, t, days, |at| churn::kpis(ch.as_ref(), at, 7))
+                .iter())
+            .map(|r| r.to_json() + "\n")
+            .collect();
             print(&out)
         }
+        "kpi-live" => kpi_live(c),
         "kpi-effect" => kpi_effect(c),
         op => Err(Fail::Usage(format!("no op {op}"))),
     }
 }
 
+/// The queue ops over `agent-queue stats`.
+fn queue_op(c: &Call) -> Result<(), Fail> {
+    if c.op == "queue-stats" {
+        flags_only(c, &[])?;
+        // the one answer agent-queue stats gives: queue-line and queue-section read one value too
+        let all = stdin_values()?;
+        let Some(stats) = all.iter().find(|v| queue::is_stats(v)) else {
+            return Err(Fail::Read("no stats with both tables".into()));
+        };
+        return print(&(stats.to_json() + "\n"));
+    }
+    flags_only(c, &["--days"])?;
+    let days =
+        json::parse(need(c, "--days")?).ok_or_else(|| format!("{}: --days is a number", c.op))?;
+    let s = stdin_value()?;
+    let text = match c.op.as_str() {
+        "queue-line" => queue::line(&s, &days).map(|l| l + "\n"),
+        "queue-section" => queue::section(&s, &days),
+        op => return Err(Fail::Usage(format!("no op {op}"))),
+    };
+    print(&text.map_err(Fail::Read)?)
+}
+
+/// The queue and requests ops; false for an op that is neither.
+fn queue_requests_op(c: &Call) -> Result<bool, Fail> {
+    match c.op.as_str() {
+        "queue-stats" | "queue-line" | "queue-section" => queue_op(c)?,
+        "requests-first" => requests_first(c)?,
+        "requests" => requests_op(c)?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// requests-first: T, or the oldest queued time of an urgent item that waits on another.
+fn requests_first(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--since"])?;
+    let since = whole::<i64>(c, "--since")?;
+    let first = requests::done_from(&stdin_values()?, since).map_err(Fail::Read)?;
+    print(&format!("{first}\n"))
+}
+
+/// The state document's session rows as `.sessions // []` leaves them to `.[]`.
+fn sessions_of(state: &json::Value) -> Option<Vec<json::Value>> {
+    if !matches!(state, json::Value::Obj(_)) {
+        return None;
+    }
+    match state.or("sessions", &json::Value::Arr(Vec::new())) {
+        json::Value::Arr(a) => Some(a.clone()),
+        json::Value::Obj(kv) => Some(kv.iter().map(|(_, v)| v.clone()).collect()),
+        _ => None,
+    }
+}
+
+/// requests: the rows, as text or JSON.
+fn requests_op(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--items", "--state", "--etas", "--since", "--json"])?;
+    let since = whole::<i64>(c, "--since")?;
+    let items = board::values(Path::new(need(c, "--items")?)).map_err(Fail::Read)?;
+    let etas = first_at(c, "--etas")?;
+    // no state file: no sessions; one jq cannot read leaves none to join, which fails a live request
+    let sessions = match c.flag("--state") {
+        None => Some(Vec::new()),
+        Some(f) => board::values(Path::new(f))
+            .ok()
+            .and_then(|v| v.into_iter().next())
+            .and_then(|s| sessions_of(&s)),
+    };
+    let r = requests::Reads {
+        items: &items,
+        sessions: sessions.as_deref(),
+        etas: &etas,
+        since,
+    };
+    let rows = requests::report(&r).map_err(Fail::Read)?;
+    match c.flag("--json") {
+        Some(_) => print(&(rows.to_json() + "\n")),
+        None => print(&requests::text(&rows).map_err(Fail::Read)?),
+    }
+}
+
 /// A finite number of at least 0, as `--argjson` took it (it refused nan and inf).
-fn number(c: &Call, flag: &str) -> Result<f64, String> {
+pub(super) fn number(c: &Call, flag: &str) -> Result<f64, String> {
     need(c, flag)?
         .parse()
         .ok()
         .filter(|x: &f64| x.is_finite() && *x >= 0.0)
         .ok_or_else(|| format!("{}: {flag} is a number of at least 0", c.op))
-}
-
-/// Every JSON value of the file a flag names, in order.
-fn values_flag(c: &Call, flag: &str) -> Result<Vec<json::Value>, Fail> {
-    board::values(Path::new(need(c, flag)?)).map_err(Fail::Read)
 }
 
 /// `v` as compact JSON, or as its text with --text.
@@ -471,11 +993,23 @@ fn render(c: &Call, v: &json::Value, text: fn(&json::Value) -> String) -> Result
     })
 }
 
+/// The flow ops (flow.rs), pipeline-json (pipeline/) and the lead-time and wants ops (cli/leadops.rs); false for an op that is none of them.
+fn flow_op(c: &Call) -> Result<bool, Fail> {
+    match c.op.as_str() {
+        "flow" => flow_cmd(c)?,
+        "vs" => vs_cmd(c)?,
+        "forecast-scores" => scores_cmd(c)?,
+        "pipeline-json" => pipeline_cmd(c)?,
+        _ => return leadops::op(c),
+    }
+    Ok(true)
+}
+
 /// flow: what came in and went out between --from and --to over the samples in --rows.
 fn flow_cmd(c: &Call) -> Result<(), Fail> {
     flags_only(c, &["--rows", "--from", "--to", "--hourly", "--text"])?;
     let (a, b) = (whole::<i64>(c, "--from")?, whole::<i64>(c, "--to")?);
-    let rows = values_flag(c, "--rows")?;
+    let rows = values_of(c, "--rows")?;
     let mut f = flow::flow(&flow::Log::new(&rows), a as f64, b as f64);
     if c.flag("--hourly").is_none() {
         f.retain(|(k, _)| k != "hourly");
@@ -487,8 +1021,8 @@ fn flow_cmd(c: &Call) -> Result<(), Fail> {
 fn vs_cmd(c: &Call) -> Result<(), Fail> {
     flags_only(c, &["--rows", "--baseline", "--now", "--text"])?;
     let t = whole::<i64>(c, "--now")?;
-    let b = json_flag(c, "--baseline")?;
-    let rows = values_flag(c, "--rows")?;
+    let b = first_at(c, "--baseline")?;
+    let rows = values_of(c, "--rows")?;
     let v = flow::vs(&flow::Log::new(&rows), &b, t as f64).map_err(Fail::Read)?;
     render(c, &v, flow::vs_text)
 }
@@ -497,8 +1031,8 @@ fn vs_cmd(c: &Call) -> Result<(), Fail> {
 fn scores_cmd(c: &Call) -> Result<(), Fail> {
     flags_only(c, &["--rows", "--todo", "--now", "--horizon"])?;
     let (t, hz) = (whole::<i64>(c, "--now")?, number(c, "--horizon")?);
-    let todo = values_flag(c, "--todo")?;
-    let rows = values_flag(c, "--rows")?;
+    let todo = values_of(c, "--todo")?;
+    let rows = values_of(c, "--rows")?;
     let log = flow::Log::new(&rows);
     let mut out = String::new();
     for b in &todo {
@@ -509,326 +1043,80 @@ fn scores_cmd(c: &Call) -> Result<(), Fail> {
     print(&out)
 }
 
-/// The lines of the file a flag names, empty ones left out (`jq -Rs 'split("\n")'` less "").
-fn lines_flag(c: &Call, flag: &str) -> Result<Vec<String>, Fail> {
-    let f = need(c, flag)?;
-    let b = std::fs::read(f).map_err(|e| Fail::Read(format!("{f}: {e}")))?;
-    let text = String::from_utf8_lossy(&b);
-    Ok(text
-        .split('\n')
-        .filter(|l| !l.is_empty())
-        .map(str::to_owned)
-        .collect())
-}
-
-/// reds-json: reds_json's rows from the items on stdin and what reds.sh gathered.
-fn reds_json(c: &Call) -> Result<(), Fail> {
-    flags_only(
-        c,
-        &[
-            "--live",
-            "--watch-state",
-            "--holds",
-            "--parsed",
-            "--routed",
-            "--quarantined",
-            "--now",
-            "--hold-s",
-            "--samples",
-        ],
-    )?;
-    let (now, hold_s, samples) = (
-        whole::<i64>(c, "--now")?,
-        number(c, "--hold-s")?,
-        number(c, "--samples")?,
-    );
-    // the files before stdin, so a wrong path fails before the queue is read; --parsed whole,
-    // not by lines_flag, as its lines go with the titles by place
-    let parse =
-        std::fs::read(need(c, "--parsed")?).map_err(|e| Fail::Read(format!("--parsed: {e}")))?;
-    let (live, holds) = (lines_flag(c, "--live")?, values_flag(c, "--holds")?);
-    let (routed, quarantined) = (lines_flag(c, "--routed")?, lines_flag(c, "--quarantined")?);
-    let watches = reds::watch_trips(Path::new(need(c, "--watch-state")?));
-    let items = stdin_value()?;
-    let titles = reds::titles(&items).map_err(Fail::Read)?;
-    let f = reds::Facts {
-        live,
-        watches,
-        holds: json::Value::Arr(holds),
-        parsed: reds::parsed(&titles, &String::from_utf8_lossy(&parse)).map_err(Fail::Read)?,
-        alerted: reds::routed(&routed),
-        quarantined: reds::quarantined(&quarantined),
-        now: now as f64,
-        hold_s,
-        samples,
+/// pipeline-json: the pipeline snapshot over the sources chain.sh gathered.
+fn pipeline_cmd(c: &Call) -> Result<(), Fail> {
+    const OPTIONAL: [&str; 13] = [
+        "--ingest",
+        "--conf-dir",
+        "--stopped",
+        "--items",
+        "--done",
+        "--feed",
+        "--record",
+        "--verdicts",
+        "--headroom",
+        "--passes",
+        "--low-water",
+        "--holder",
+        "--intake-dir",
+    ];
+    let required = [
+        "--now",
+        "--registry",
+        "--limits",
+        "--profile",
+        "--intake-tail",
+    ];
+    flags_only(c, &[&OPTIONAL[..], &required].concat())?;
+    let path = |f: &str| c.flag(f).map(Path::new);
+    let low_water = match c.flag("--low-water") {
+        Some(_) => Some(whole::<f64>(c, "--low-water")?),
+        None => None,
     };
-    let rows = reds::rows(&items, &f).map_err(Fail::Read)?;
-    print(&lines_of(&rows))
-}
-
-fn reds_op(c: &Call) -> Result<(), Fail> {
-    let text = match c.op.as_str() {
-        "reds-json" => return reds_json(c),
-        "reds-titles" => {
-            flags_only(c, &[])?;
-            reds::titles(&stdin_value()?).map(|ts| ts.iter().map(|t| t.clone() + "\n").collect())
-        }
-        "reds-spent" => {
-            flags_only(c, &["--file", "--stale-min"])?;
-            let (file, m) = (need(c, "--file")?, whole::<u64>(c, "--stale-min")?);
-            Ok(triage::reds_spent(
-                Path::new(file),
-                m,
-                std::time::SystemTime::now(),
-            ))
-        }
-        "reds-items" => {
-            flags_only(c, &[])?;
-            Ok(json::Value::Arr(stdin_values()?).to_json() + "\n")
-        }
-        "reds-counts" => {
-            flags_only(c, &["--fix", "--partial"])?;
-            let (fix, rc) = (whole::<i64>(c, "--fix")?, whole::<i32>(c, "--partial")?);
-            reds::counts(&stdin_values()?, fix as f64, rc != 0)
-        }
-        "reds-table" => {
-            flags_only(c, &["--days"])?;
-            // printed only, as the jq's --arg was: cmd_reds checked it is a whole number
-            reds::table(&stdin_values()?, need(c, "--days")?)
-        }
-        op => return Err(Fail::Usage(format!("no op {op}"))),
+    let src = pipeline::Sources {
+        t: whole(c, "--now")?,
+        registry: Path::new(need(c, "--registry")?),
+        limits: Path::new(need(c, "--limits")?),
+        profile: need(c, "--profile")?,
+        ingest: path("--ingest"),
+        conf_dir: path("--conf-dir"),
+        intake_dir: c.flag("--intake-dir"),
+        intake_tail: whole(c, "--intake-tail")?,
+        stopped: path("--stopped"),
+        items: path("--items"),
+        done: path("--done"),
+        feed: path("--feed"),
+        record: path("--record"),
+        verdicts: path("--verdicts"),
+        headroom: path("--headroom"),
+        passes: path("--passes"),
+        low_water,
+        holder: c.flag("--holder").unwrap_or(""),
     };
-    print(&text.map_err(Fail::Read)?)
+    print(&(pipeline::json(&src).map_err(Fail::Read)?.to_json() + "\n"))
 }
 
-fn asks_op(c: &Call) -> Result<(), Fail> {
-    let text = match c.op.as_str() {
-        "asks-page" => {
-            flags_only(c, &["--last"])?;
-            let last = need(c, "--last")?;
-            ledger::page(&stdin_value()?, last)
-        }
-        "asks-line" => {
-            flags_only(c, &["--top", "--max"])?;
-            let (top, max) = (whole::<usize>(c, "--top")?, number(c, "--max")?);
-            ledger::line(&stdin_value()?, top, max)
-        }
-        "asks-counts" => {
-            flags_only(c, &["--stale-days"])?;
-            let d = number(c, "--stale-days")?;
-            ledger::counts(&stdin_value()?, d)
-        }
-        op => return Err(Fail::Usage(format!("no op {op}"))),
-    };
-    print(&text.map_err(Fail::Read)?)
-}
-
-/// One compact value a line.
-fn lines_of(vs: &[json::Value]) -> String {
-    vs.iter().map(|v| v.to_json() + "\n").collect()
-}
-
-fn hold_op(c: &Call) -> Result<(), Fail> {
-    let text = match c.op.as_str() {
-        "hold-merges" => {
-            flags_only(c, &[])?;
-            holds::merges(&stdin_value()?).map(|ms| lines_of(&ms))
-        }
-        "hold-trip-near" => {
-            flags_only(c, &["--since", "--hold-s"])?;
-            let (since, h) = (whole::<i64>(c, "--since")?, number(c, "--hold-s")?);
-            holds::near_trip(&stdin_values()?, since as f64, h).map(|vs| lines_of(&vs))
-        }
-        "hold-trip-record" => {
-            flags_only(c, &["--since", "--watch"])?;
-            let (since, watch) = (whole::<i64>(c, "--since")?, need(c, "--watch")?);
-            Ok(holds::trip_record(since, watch, stdin_values()?).to_json() + "\n")
-        }
-        "hold-streak-near" => {
-            flags_only(c, &["--repo", "--streak", "--runs", "--hold-s"])?;
-            let (repo, h) = (need(c, "--repo")?, number(c, "--hold-s")?);
-            let (streak, runs) = (json_flag(c, "--streak")?, json_flag(c, "--runs")?);
-            holds::near_streak(&stdin_values()?, &streak, &runs, repo, h).map(|vs| lines_of(&vs))
-        }
-        "hold-streak-hits" => {
-            flags_only(c, &["--streak"])?;
-            let streak = json_flag(c, "--streak")?;
-            holds::since_green(&stdin_values()?, &streak).map(|vs| lines_of(&vs))
-        }
-        "hold-streak-record" => {
-            flags_only(c, &["--streak", "--failed"])?;
-            let failed = need(c, "--failed")?;
-            let streak = json_flag(c, "--streak")?;
-            holds::streak_record(&streak, failed, stdin_values()?).map(|v| v.to_json() + "\n")
-        }
-        op => return Err(Fail::Usage(format!("no op {op}"))),
-    };
-    print(&text.map_err(Fail::Read)?)
-}
-
-fn triage_op(c: &Call) -> Result<(), Fail> {
-    let text = match c.op.as_str() {
-        op @ ("triage-log-rows" | "triage-log-recent") => {
-            flags_only(c, &["--recur"])?;
-            let recur = whole::<usize>(c, "--recur")?;
-            let logs = triage::logs(&stdin_bytes()?, recur);
-            return print_bytes(&if op == "triage-log-rows" {
-                logs.rows(recur)
-            } else {
-                logs.recent(recur)
-            });
-        }
-        "triage-unit-rows" => {
-            flags_only(c, &["--gone"])?;
-            let gone = lines_flag(c, "--gone")?;
-            triage::unit_rows(&stdin_text()?, &gone.iter().map(String::as_str).collect())
-        }
-        "triage-unit-gone" => {
-            flags_only(c, &[])?;
-            triage::units_gone(&stdin_text()?)
-        }
-        "triage-red-rows" => {
-            flags_only(c, &["--watch-state", "--conf-dir"])?;
-            let (state, confs) = (need(c, "--watch-state")?, need(c, "--conf-dir")?);
-            triage::red_rows(&stdin_text()?, Path::new(state), Path::new(confs))
-        }
-        "triage-watch-since" => {
-            flags_only(c, &["--watch-state", "--watch"])?;
-            let (state, w) = (need(c, "--watch-state")?, need(c, "--watch")?);
-            let since = triage::watch_since(Path::new(state), w).map_err(Fail::Read)?;
-            since.map_or(String::new(), |s| s + "\n")
-        }
-        op if op.starts_with("triage-watch-") => return watch_reds_op(c),
-        "triage-log-lines" => {
-            flags_only(c, &["--state-dir", "--since", "--err-re"])?;
-            let (sd, since, re) = (
-                need(c, "--state-dir")?,
-                whole(c, "--since")?,
-                need(c, "--err-re")?,
-            );
-            return print_bytes(&triage::log_lines(Path::new(sd), since, re).map_err(Fail::Read)?);
-        }
-        "triage-routed" => {
-            flags_only(c, &["--routes", "--unrouted"])?;
-            let table = routes::table_at(c.flag("--routes"))?;
-            routes::routed(&table, &stdin_text()?, c.flag("--unrouted"))
-        }
-        "triage-settings" => {
-            flags_only(c, &[])?;
-            routes::settings_sh()
-        }
-        _ => return routes_op(c),
-    };
-    print(&text)
-}
-
-/// The watch half of the reds (triage.rs WatchReds).
-fn watch_reds_op(c: &Call) -> Result<(), Fail> {
-    let text = match c.op.as_str() {
-        "triage-watch-rows" => {
-            let (reds, _) = watch_reds(c, 0, &["--now"])?;
-            reds.rows(whole(c, "--now")?)
-        }
-        "triage-watch-keys" => {
-            let (reds, w) = watch_reds(c, 1, &[])?;
-            reds.keys(&w[0])
-        }
-        "triage-watch-tripped" => {
-            let (reds, w) = watch_reds(c, 1, &["--now"])?;
-            let since = reds
-                .tripped_since(&w[0], whole(c, "--now")?)
-                .ok_or(Fail::No)?;
-            since + "\n"
-        }
-        op => return Err(Fail::Usage(format!("no op {op}"))),
-    };
-    print(&text)
-}
-
-/// The watch reader ops (watch.rs): sentinel-watch.sh's rules, each a function there.
-fn watch_op(c: &Call) -> Result<(), Fail> {
-    match c.op.as_str() {
-        "watch-level" => {
-            let w = words(c, 2, 2, &[])?;
-            print(&watch::trip_level(&w[0], &w[1]))
-        }
-        "watch-stale" => {
-            let w = words(c, 1, 3, &[])?;
-            let lastrun = w.get(1).map_or("", String::as_str);
-            status(watch::is_stale(&w[0], lastrun, now_word(c, 2)?))
-        }
-        "watch-uncovered" => {
-            let w = words(c, 2, 2, &["--quarantine"])?;
-            let lines = watch::uncovered(need(c, "--quarantine")?, &w[0], &w[1]);
-            print(&lines.iter().map(|l| format!("{l}\n")).collect::<String>())
-        }
-        "watch-quarantined" => {
-            let w = words(c, 2, 3, &["--quarantine"])?;
-            status(watch::quarantined(
-                need(c, "--quarantine")?,
-                &w[0],
-                &w[1],
-                now_word(c, 2)?,
-            ))
-        }
-        "watch-paused" => {
-            let w = words(c, 1, 1, &["--watches"])?;
-            status(watch::paused(need(c, "--watches")?, &w[0]))
-        }
-        _ => routes_op(c),
-    }
-}
-
-/// The red routes ops (routes.rs).
-fn routes_op(c: &Call) -> Result<(), Fail> {
-    match c.op.as_str() {
-        "watch-row" => {
-            let (ctx, w) = routes_ctx(c, Some(1), &[])?;
-            print(&line(&ctx.watch_row(&w[0])))?;
-        }
-        "watch-fault" => {
-            let (ctx, w) = routes_ctx(c, Some(1), &[])?;
-            print(&ctx.watch_fault(&w[0]))?;
-        }
-        "watch-title" => {
-            let (ctx, w) = routes_ctx(c, Some(2), &[])?;
-            print(&line(&ctx.watch_title(&w[0], &w[1])))?;
-        }
-        "watch-key" => {
-            if c.words.len() != 1 || !c.flags.is_empty() {
-                return Err(Fail::Usage("watch-key takes one title".into()));
-            }
-            print(&format!("{}\n", routes::watch_key(&c.words[0])))?;
-        }
-        "triage-route" => {
-            let (mut ctx, _) = routes_ctx(c, Some(0), &[])?;
-            let rows = stdin_text()?;
-            print(&ctx.triage_route(&rows))?;
-        }
-        "triage-lookup" => {
-            let (mut ctx, keys) = routes_ctx(c, None, &[])?;
-            print(&ctx.triage_lookup(keys))?;
-        }
-        "triage-coverage" => {
-            let (mut ctx, _) = routes_ctx(c, Some(0), &["--agents"])?;
-            print(&ctx.triage_coverage(need(c, "--agents")?))?;
-        }
-        "triage-owned-closed" => {
-            flags_only(c, &["--pairs"])?;
-            let pairs = need(c, "--pairs")?;
-            print(&routes::owned_closed(pairs, &stdin_text()?))?;
-        }
-        op => return Err(Fail::Usage(format!("no op {op}"))),
-    }
-    Ok(())
-}
+const SWITCHES: [&str; 12] = [
+    "--no-items",
+    "--cells",
+    "--report",
+    "--phases",
+    "--hourly",
+    "--text",
+    "--json",
+    "--check",
+    "--no-asks",
+    "--no-events",
+    "--no-merges",
+    "--count",
+];
 
 pub fn run(args: &[String]) -> i32 {
-    match Call::parse(args, &["--text", "--hourly"])
+    match Call::parse(args, &SWITCHES)
         .map_err(Fail::Usage)
         .and_then(|c| dispatch(&c))
     {
-        Ok(()) => 0,
+        Ok(code) => code,
         Err(Fail::Usage(e)) => {
             eprintln!("fleet-bench: store: {e}");
             EX_USAGE
@@ -848,6 +1136,31 @@ mod tests {
 
     fn run_args(a: &[&str]) -> i32 {
         run(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn a_routes_op_without_its_settings_or_words_is_a_usage_error() {
+        assert_eq!(run_args(&["watch-key"]), EX_USAGE, "needs a title");
+        assert_eq!(run_args(&["watch-key", "a", "--x", "1"]), EX_USAGE);
+        assert_eq!(
+            run_args(&["watch-row", "w"]),
+            EX_USAGE,
+            "needs the settings"
+        );
+        assert_eq!(
+            run_args(&["triage-owned-closed"]),
+            EX_USAGE,
+            "needs --pairs"
+        );
+        let mut all: Vec<&str> = vec!["watch-row"];
+        for f in ROUTE_FLAGS {
+            all.extend([f, "1"]);
+        }
+        assert_eq!(run_args(&all), EX_USAGE, "watch-row takes one word");
+        all.push("w");
+        assert_eq!(run_args(&all), 0, "a watch with no manifest has no row");
+        all.extend(["--agents", "/d"]);
+        assert_eq!(run_args(&all), EX_USAGE, "watch-row has no --agents");
     }
 
     #[test]
@@ -876,6 +1189,21 @@ mod tests {
             "needs --now"
         );
         assert_eq!(run_args(&["board-vs"]), EX_USAGE);
+        assert_eq!(run_args(&["new-scores", "--progress", "/p"]), EX_USAGE);
+        assert_eq!(
+            run_args(&[
+                "window-stats",
+                "--since",
+                "x",
+                "--cap",
+                "1",
+                "--progress",
+                "/p"
+            ]),
+            EX_USAGE
+        );
+        assert_eq!(run_args(&["vitals"]), EX_USAGE);
+        assert_eq!(run_args(&["after-merge-prom", "--since", "1.5"]), EX_USAGE);
         assert_eq!(run_args(&["kpi-nope"]), EX_USAGE);
         assert_eq!(
             run_args(&["kpi-trend", "--at", "1", "--days", "2"]),
@@ -883,58 +1211,74 @@ mod tests {
             "needs the rows"
         );
         assert_eq!(run_args(&["kpi-table"]), EX_USAGE, "needs --days");
-        assert_eq!(run_args(&["reds-titles", "x"]), EX_USAGE);
-        assert_eq!(run_args(&["watch-key"]), EX_USAGE, "needs a title");
-        assert_eq!(run_args(&["watch-key", "a", "--x", "1"]), EX_USAGE);
+        assert_eq!(run_args(&["queue-line"]), EX_USAGE, "needs --days");
+        assert_eq!(run_args(&["queue-section", "--days", "x"]), EX_USAGE);
+        assert_eq!(run_args(&["queue-stats", "--days", "7"]), EX_USAGE);
+        assert_eq!(run_args(&["requests-first"]), EX_USAGE, "needs --since");
         assert_eq!(
-            run_args(&["watch-row", "w"]),
+            run_args(&["requests", "--since", "1"]),
             EX_USAGE,
-            "needs the settings"
+            "needs --items"
         );
-        assert_eq!(
-            run_args(&["triage-owned-closed"]),
-            EX_USAGE,
-            "needs --pairs"
-        );
-        let mut all: Vec<&str> = vec!["watch-row"];
-        for f in ROUTE_FLAGS {
-            all.extend([f, "1"]);
-        }
-        assert_eq!(run_args(&all), EX_USAGE, "watch-row takes one word");
-        all.push("w");
-        assert_eq!(run_args(&all), 0, "a watch with no manifest has no row");
-        all.extend(["--agents", "/d"]);
-        assert_eq!(run_args(&all), EX_USAGE, "watch-row has no --agents");
     }
 
     #[test]
-    fn a_hold_op_checks_its_flags_before_it_reads_stdin() {
-        assert_eq!(run_args(&["hold-merges", "x"]), EX_USAGE);
-        let trip = ["hold-trip-near", "--since", "1"];
-        assert_eq!(run_args(&trip), EX_USAGE, "needs --hold-s");
+    fn a_missing_store_reads_empty_and_a_missing_input_exits_1() {
+        let none = ["--progress", "/dev/null", "--estimates", "/no/such"];
+        assert_eq!(run_args(&[&["live", "--phases"][..], &none].concat()), 0);
         assert_eq!(
-            run_args(&[&trip[..], &["--hold-s", "1", "--repo", "r"]].concat()),
+            run_args(&[&["new-scores", "--scores", "/no/such"][..], &none].concat()),
+            0
+        );
+        let lost = ["--progress", "/no/such", "--estimates", "/dev/null"];
+        assert_eq!(run_args(&[&["live"][..], &lost].concat()), 1);
+        let f = [
+            "--window-h",
+            "24",
+            "--vitals",
+            "",
+            "--pipeline",
+            "/no/such",
+            "--kpis",
+            "/no/such",
+        ];
+        let rows = [
+            "--windows",
+            "/no/such",
+            "--requested",
+            "/no/such",
+            "--prio",
+            "/no/such",
+        ];
+        assert_eq!(run_args(&[&["bench-prom"][..], &f, &rows].concat()), 1);
+    }
+
+    #[test]
+    fn a_review_op_without_its_flags_is_a_usage_error() {
+        assert_eq!(run_args(&["review-nope"]), EX_USAGE);
+        assert_eq!(
+            run_args(&["review-merged", "--since", "1", "o/s"]),
+            EX_USAGE,
+            "a REPO with no FILE"
+        );
+        assert_eq!(run_args(&["review-merged", "--keep", "1"]), EX_USAGE);
+        assert_eq!(
+            run_args(&["review-merged", "--since", "x", "--cfg", "{}"]),
+            EX_USAGE
+        );
+        assert_eq!(run_args(&["review-row", "--repo", "o/s"]), EX_USAGE);
+        assert_eq!(
+            run_args(&["review-sections-table"]),
+            EX_USAGE,
+            "needs --top"
+        );
+        assert_eq!(
+            run_args(&["review-keep-newest", "x", "--ci", "/f"]),
             EX_USAGE
         );
         assert_eq!(
-            run_args(&["hold-trip-record", "--since", "x", "--watch", "w"]),
+            run_args(&["review-prs", "--now", "1", "--lim", "{"]),
             EX_USAGE
-        );
-        assert_eq!(
-            run_args(&["hold-trip-record", "--since", "1"]),
-            EX_USAGE,
-            "needs --watch"
-        );
-        assert_eq!(
-            run_args(&["hold-streak-near", "--hold-s", "1"]),
-            EX_USAGE,
-            "needs --repo"
-        );
-        assert_eq!(run_args(&["hold-streak-hits"]), EX_USAGE, "needs --streak");
-        assert_eq!(
-            run_args(&["hold-streak-record", "--streak", "/s"]),
-            EX_USAGE,
-            "needs --failed"
         );
     }
 
@@ -961,7 +1305,7 @@ mod tests {
     fn kpi_trend_and_effect_read_their_rows_and_refuse_a_flag_they_do_not_know() {
         let (_s, e, b) = kpi_scratch("bench-cli-kpi-trend");
         let call = |op: &str, o: &str, more: &[&str]| kpi_call(op, o, &e, more);
-        let window = ["--at", "1765000000", "--days", "2"];
+        let window = ["--at", "1765000000", "--days", "2", "--no-events"];
         assert_eq!(call("kpi-trend", &e, &window), 0);
         assert_eq!(call("kpi-trend", &b, &window), 1, "not JSON");
         let extra = ["--at", "1", "--days", "2", "--live", "{}"];
@@ -976,6 +1320,19 @@ mod tests {
             EX_USAGE,
             "--flat is a number"
         );
+    }
+
+    #[test]
+    fn requests_and_startup_read_their_json_from_files_an_empty_one_reads_null() {
+        let (s, e, _) = kpi_scratch("bench-cli-requests-files");
+        write(&s.0.join("etas"), "{\"a\":\"1h\"}\n");
+        let etas = s.0.join("etas").display().to_string();
+        for f in [&e, &etas] {
+            let args = ["requests", "--items", &e, "--etas", f, "--since", "1"];
+            assert_eq!(run_args(&args), 0, "{f}");
+        }
+        let a = ["startup", "--now", "1", "--limits", &etas, "--starts", &e];
+        assert_eq!(run_args(&a), 0);
     }
 
     #[test]
@@ -1093,62 +1450,51 @@ mod tests {
     }
 
     #[test]
-    fn the_watch_tests_answer_by_status_and_refuse_a_wrong_call() {
-        let s = Scratch::new("cli-watch-ops");
-        let d = s.0.display().to_string();
-        write(&s.0.join("w/a.yaml.paused"), "");
+    fn a_finding_op_without_its_flags_is_a_usage_error_and_a_bad_file_exits_1() {
+        assert_eq!(run_args(&["finding-blind", "--scope", "s"]), EX_USAGE);
+        assert_eq!(run_args(&["finding-rows", "--required", "[]"]), EX_USAGE);
+        assert_eq!(run_args(&["finding-stamp", "--now", "x"]), EX_USAGE);
         assert_eq!(
-            run_args(&["watch-paused", "a", "--watches", &format!("{d}/w")]),
-            0
-        );
-        assert_eq!(
-            run_args(&["watch-paused", "b", "--watches", &format!("{d}/w")]),
-            1
-        );
-        assert_eq!(
-            run_args(&["watch-paused", "a"]),
-            EX_USAGE,
-            "needs --watches"
-        );
-        assert_eq!(
-            run_args(&["watch-paused", "a", "b", "--watches", "/w"]),
+            run_args(&["findings-open", "--now", "1", "--extra", "1"]),
             EX_USAGE
         );
-        write(&s.0.join("w/s.yaml"), "interval: 1m\n");
-        let m = format!("{d}/w/s.yaml");
-        assert_eq!(run_args(&["watch-stale", &m, "1000", "1181"]), 0);
-        assert_eq!(run_args(&["watch-stale", &m, "1000", "1180"]), 1);
+        assert_eq!(run_args(&["loop-episodes", "--now", "1"]), EX_USAGE);
+        assert_eq!(run_args(&["health-rows", "--parts", "/p"]), EX_USAGE);
+        let s = Scratch::new("bench-cli-findings");
+        write(&s.0.join("bad.jsonl"), "{\"epoch\":\n");
+        let bad = s.0.join("bad.jsonl").display().to_string();
+        let lim = r#"{"finding_clear_min":60}"#;
         assert_eq!(
-            run_args(&["watch-stale", &m, ""]),
+            run_args(&[
+                "findings-open",
+                "--now",
+                "1",
+                "--limits",
+                lim,
+                "--store",
+                &bad,
+                "--pass",
+                &bad
+            ]),
             1,
-            "never polled is not stale"
+            "a limits object short of a bar"
         );
-        assert_eq!(run_args(&["watch-stale", &m, "1000", "soon"]), EX_USAGE);
+        let missing = s.0.join("none").display().to_string();
         assert_eq!(
-            run_args(&["watch-quarantined", "/st", "a", "--quarantine", "/none"]),
+            run_args(&["health-rows", "--parts", &missing, "--tags", &missing]),
             1
-        );
-        assert_eq!(
-            run_args(&["watch-level", &m]),
-            EX_USAGE,
-            "needs the state dir"
-        );
-        assert_eq!(run_args(&["triage-watch-keys", "TRIP"]), EX_USAGE);
-        assert_eq!(
-            run_args(&["triage-log-lines", "--state-dir", &d, "--since", "0"]),
-            EX_USAGE
         );
         assert_eq!(
             run_args(&[
-                "triage-log-lines",
-                "--state-dir",
-                &d,
-                "--since",
-                "0",
-                "--err-re",
-                "x"
+                "finding-blind",
+                "--scope",
+                "s",
+                "--source",
+                "x",
+                "--conclusion",
+                "c"
             ]),
-            1
+            0
         );
     }
 }

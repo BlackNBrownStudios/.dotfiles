@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::Serialize;
 
+use crate::display::Shown;
 use crate::kube_proxy::label;
 use crate::links::{Kind, Link};
 use crate::prom::{self, Series};
@@ -112,7 +113,7 @@ pub struct AppStatus {
     pub incidents: Vec<Incident>,
     /// Gatus itself (`CC_GATUS_URL`, a board setting), for a reader who wants its own page.
     pub monitor: Option<Link>,
-    pub errors: Vec<String>,
+    pub errors: Vec<Shown>,
     pub at: i64,
 }
 
@@ -517,7 +518,7 @@ pub fn build(
         checks,
         incidents: incidents_all,
         monitor: None,
-        errors,
+        errors: Shown::notes(errors),
         at: now,
     }
 }

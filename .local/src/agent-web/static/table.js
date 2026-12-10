@@ -128,13 +128,22 @@ function tblBar(id, t, hint, tiles = "", days = "") {
     `<span class="tqf" id="${id}-facets">${tblFacets(t)}${days}</span></div>`;
 }
 
+// The columns `labels` draws, in the summary's order: the ones tblHead draws, so a row's cells
+// follow them.
+const tblCols = (t, labels) => t.columns.filter((c) => labels[c.key]);
+
+// A table drawn inside its page's own render: the bar flush on its rows and its pager under them,
+// in the block whose prefix `pre` routes its events.
+const tblBlock = (pre, id, t, hint, rows) =>
+  `<div data-tbl="${pre}">${tblBar(id, t, hint)}<div id="${id}-body" class="tbl-body">${tblPaged(t, rows)}</div></div>`;
+
 // The header row. `labels` maps a column key to [text, class, named]; a column it leaves out is not
 // drawn, and a named one is worded with its label on a phone row ("pass 84%"). A second table on a
 // tab sorts apart from the first through its block's data-tbl (tblOf), not through these buttons.
 // `fixed` is the head of a list that has no view to change (a project page's In flight): plain
 // labels, no sort button and no filter row.
 function tblHead(t, labels, fixed = false) {
-  const cols = t.columns.filter((c) => labels[c.key]);
+  const cols = tblCols(t, labels);
   const th = (c, extra, inner) => {
     const [label, cls, named] = labels[c.key];
     return `<th${cls ? ` class="${cls}"` : ""}${extra} data-role="${c.role || ""}" data-label="${esc(label)}"${named ? " data-named" : ""}>${inner(label)}</th>`;
@@ -246,8 +255,9 @@ const tblDropdown = (el) => el?.dataset?.tsv !== undefined || (el?.dataset?.twin
 //   el     the id of the element it draws into (id), and `on` the one its listener sits on (el);
 //          scroller: the scrolling parent whose scrollTop a whole draw keeps
 //   pre    the view keys' prefix (tblParams), for a tab's second table; its block carries data-tbl
-//   api    the path read with the view keys, plus what params(p, t) adds; with no api the tab reads
-//          itself and `refresh` is that read
+//   api    the path read through query.js with the view keys, plus what params(p, t) adds (a function
+//          gives it at read time, and that table is not a key tblReads subscribes to); with no
+//          api the tab reads itself and `refresh` is that read. tblReads makes its tab's reads
 //   hint   the search box's placeholder; wait: what shows before the first read, under lead(), the
 //          html that leads the tab on that path too (an inner strip); tiles(t): the tab's own
 //          tiles after the state tiles; days(t): what tblDays draws in the bar
@@ -279,30 +289,35 @@ function tblTab(o) {
     if (o.tail) paint($(id + "-tail"), o.tail(t), open());
   };
   const qs = () => { const p = tblParams(st.views[o.tab], pre); if (o.params) o.params(p, t); return p.toString(); };
-  // The path the URL's view reads (o.api), and an answer taken from query.js (queryPeek's shape):
-  // a failed re-read keeps the last rows and says why above them.
-  t.path = () => { const q = qs(); return o.api + (q ? "?" + q : ""); };
+  // The path the URL's view reads (o.api), null with none, and an answer taken from query.js
+  // (queryPeek's shape): a failed re-read keeps the last rows and says why above them. `q` is the
+  // view the rows were read under.
+  // `api` may be a function (a table whose path names what is open): it gives the path at read time,
+  // and the table is no key tblReads subscribes to.
+  const base = () => (typeof o.api === "function" ? o.api() : o.api);
+  t.path = () => { const a = base(); if (!a) return null; const q = qs(); return a + (q ? "?" + q : ""); };
   t.take = (p) => {
     if (!p) return;
-    if (p.data !== undefined) t.data = p.data;
+    // The view comes from the answer's own path: `base()` may name another page by now.
+    if (p.data !== undefined) { t.data = p.data; t.from = p.path; t.q = p.path.slice(p.path.indexOf("?") + 1 || p.path.length); }
     t.err = p.err;
     if (p.data !== undefined && !p.err && o.got) o.got(t);
   };
-  t.refresh = o.refresh || (o.query ? async () => {
-    // A table on the read layer (query.js): read again whatever its age, then draw what it holds.
+  t.tab = o.tab;
+  t.api = typeof o.api === "function" ? null : o.api;
+  t.shown = shown;
+  t.after = () => { if (o.after) o.after(t); };
+  // Read again whatever its age (a view change, a write), then draw what it holds when it was read
+  // at this path. A read already out began before the mark, so it lands stale and is read once
+  // more (the write's answer); once, so two readers of the key never loop.
+  t.refresh = o.refresh || (async () => {
     const path = t.path();
-    t.q = qs();
-    queryStale(path);
-    await query(path, { stale: 0 }).catch(() => null);
-    t.take(queryPeek(path));
+    await queryFresh(path).catch(() => null);
+    const p = queryPeek(path);
+    if (p && (p.path === path || p.errPath === path)) t.take(p);
     t.render();
-    if (o.after) o.after(t);
-  } : coalesce(async () => {
-    const q = t.q = qs();
-    try { t.data = await api(o.api + (q ? "?" + q : "")); t.err = null; if (o.got) o.got(t); } catch (e) { t.err = e.message; }
-    t.render();
-    if (o.after) o.after(t);
-  }));
+    t.after();
+  });
   // Whether the URL's view is not the one last read: a link changed it while the table sat unread.
   t.moved = () => qs() !== t.q;
   // A refresh must not take the search box or an open dropdown from under the human: with focus
@@ -336,7 +351,7 @@ function tblTab(o) {
     // A fold just opened is in the page and not yet in the map the html is built from: record it first.
     if (m) el.querySelectorAll("details[data-k]").forEach((d) => { m[d.dataset.k] = d.open; });
     if (!table()) {
-      const why = t.err || (t.data?.errors || [])[0];
+      const why = t.err || errText((t.data?.errors || [])[0]);
       // A failed read looks like one, never like an empty table.
       paint(el, (o.lead ? o.lead() : "") + (why ? errPanel(why, { card: true }) : `<div class="empty">${o.wait || "Loading..."}</div>`));
       return;
@@ -377,6 +392,30 @@ function tblTab(o) {
     t.view(v);
   });
   return t;
+}
+
+// A tab, or a part of one, whose reads include shared tables: queryTab (query.js) over them. Each
+// table in `tables` takes its key's answer when it was read at the path the table asks for now
+// (another view's, kept from an earlier search or read by another tab's table on the same key, is
+// not its); o.got hears every other key. o is queryTab's: reads defaults to the tables' paths and
+// draw to each table's render then its after; tab and shown are the first table's unless o names
+// them. Returns queryTab's handle.
+function tblReads(tables, o = {}) {
+  const ts = [].concat(tables), first = ts[0];
+  const own = ts.filter((t) => t.api), mine = (key) => own.find((t) => queryKey(t.api) === key);
+  return queryTab(o.tab || first.tab, {
+    ...o,
+    shown: o.shown || first.shown,
+    reads: o.reads || (() => own.map((t) => t.path())),
+    keys: [...new Set([...own.map((t) => queryKey(t.api)), ...(o.keys || [])])],
+    got(p, path) {
+      const t = mine(p.key);
+      if (!t) { if (o.got) o.got(p, path); return; }
+      const want = t.path();
+      if (p.path === want || p.errPath === want) t.take(p);
+    },
+    draw: o.draw || (() => { for (const t of ts) { t.render(); t.after(); } }),
+  });
 }
 
 // A phone row: lead, glance (unless it is empty), the rest on a tap. tblHead wrote each column's role on its header; each
@@ -520,3 +559,50 @@ if (typeof MutationObserver !== "undefined") {
 
 // A table's count for its section head: the total, or "shown of total" while a query narrows it.
 const tblCount = (t) => (t.shown === t.total ? t.total : `${t.shown} of ${t.total}`);
+
+// Row drag (ar-8246): a row drawn with tblDragRow(id) can be dragged between the other rows of its
+// table. tblDrag(root, onDrop) calls onDrop(id, at) for a drop, `at` being { after: <id of the row
+// it now sits under> } or { first: true } when it went to the top; a drop that leaves the row
+// where it is calls nothing. What the drop writes is the tab's, never this file's.
+const tblDragRow = (id) => ` draggable="true" data-drag="${esc(id)}"`;
+
+// Where a row dropped on `over`, above it when `before`, goes among `ids` (the table's row ids in
+// order): the row it follows, or first; null when that is the place it already has.
+function tblDropAt(ids, drag, over, before) {
+  if (drag === over || !ids.includes(drag) || !ids.includes(over)) return null;
+  const rest = ids.filter((x) => x !== drag), at = rest.indexOf(over) + (before ? 0 : 1);
+  if (at === ids.indexOf(drag)) return null;
+  return at === 0 ? { first: true } : { after: rest[at - 1] };
+}
+
+function tblDrag(root, onDrop) {
+  let drag = "";
+  const rowOf = (e) => e.target.closest?.("tr[data-drag]");
+  const above = (e, tr) => { const r = tr.getBoundingClientRect(); return e.clientY < r.top + r.height / 2; };
+  const clear = () => root.querySelectorAll("tr.drop-above, tr.drop-below").forEach((r) => r.classList.remove("drop-above", "drop-below"));
+  root.addEventListener("dragstart", (e) => {
+    const tr = rowOf(e);
+    if (!tr || e.target !== tr) return; // a link or a selection dragged inside the row is not the row
+    drag = tr.dataset.drag;
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", drag);
+  });
+  root.addEventListener("dragover", (e) => {
+    const tr = rowOf(e);
+    if (!drag || !tr) return;
+    e.preventDefault();
+    clear();
+    if (tr.dataset.drag !== drag) tr.classList.add(above(e, tr) ? "drop-above" : "drop-below");
+  });
+  root.addEventListener("drop", (e) => {
+    const tr = rowOf(e);
+    if (!drag || !tr) return;
+    e.preventDefault();
+    const id = drag, ids = [...tr.closest("table").querySelectorAll("tr[data-drag]")].map((r) => r.dataset.drag);
+    const at = tblDropAt(ids, id, tr.dataset.drag, above(e, tr));
+    clear();
+    drag = "";
+    if (at) onDrop(id, at);
+  });
+  root.addEventListener("dragend", () => { clear(); drag = ""; });
+}

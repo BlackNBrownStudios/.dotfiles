@@ -422,6 +422,8 @@ fn the_other_switches_take_their_own_words_and_a_share_a_percent() {
     for (field, value) in [
         ("inbox", "off"),
         ("dispatch", "on"),
+        ("dispatch", "backfill"),
+        ("dispatch", "core"),
         ("share", "30"),
         ("share", "none"),
     ] {
@@ -621,7 +623,7 @@ fn with_target(c: &Card, target_on: &str, on_time: &'static str) -> Card {
     let mut c = c.clone();
     c.on_time = Some(OnTime {
         target_on: target_on.into(),
-        state: on_time,
+        state: on_time.into(),
         ..OnTime::default()
     });
     c
@@ -717,13 +719,13 @@ fn each_state_row_matches_first_and_the_backlog_never_sets_one() {
     assert_eq!(state_level(PARKED), None, "parked draws grey");
     assert_eq!(state_level(FLOW), None, "flow is no warning");
     let short = Card {
-        state: AT_RISK,
+        state: AT_RISK.into(),
         ..short
     };
     assert_eq!(state_says(&short), "at risk, 16/20 due 11-22");
     // A target past with no window keeps the cause; a flowing card says its state alone.
     let late = Card {
-        state: LATE,
+        state: LATE.into(),
         window: None,
         ..short
     };
@@ -763,7 +765,9 @@ fn an_unread_queue_states_no_card() {
     };
     let at = chrono::Utc::now();
     let state_with = |q: Option<&Queue>| {
-        build(std::slice::from_ref(&s), None, &Value::Null, q, at).cards[0].state
+        build(std::slice::from_ref(&s), None, &Value::Null, q, at).cards[0]
+            .state
+            .clone()
     };
     assert_eq!(state_with(None), "");
     let broken = Queue {
@@ -786,7 +790,7 @@ fn the_backlog_sets_no_state_and_a_flowing_card_says_flow_alone() {
     let no_window = state_card("alpha", None, 0, TEN_DAYS_AGO);
     let j = to_json(&Projects {
         cards: vec![Card {
-            state: state(&no_window, state_today()),
+            state: state(&no_window, state_today()).into(),
             ..no_window
         }],
         ..Projects::default()
@@ -1071,6 +1075,35 @@ fn the_summary_line_says_the_window_or_that_there_is_none() {
 }
 
 #[test]
+fn the_summary_line_is_cut_at_the_sub_cap() {
+    let c = Card {
+        version: Some("v0.0.1".into()),
+        last_window: Some(LastWindow {
+            version: "v0.0.0".into(),
+            line: "delivered 3 of 4 rows and the rest moved to the next window by hand after the review of the cut".into(),
+        }),
+        progress: prog(276, 314, 239),
+        ..Card::default()
+    };
+    let cap = crate::display::Role::Sub.caps().chars;
+    let s = summary(&c);
+    assert!(s.chars().count() <= cap, "{} chars: {s}", s.chars().count());
+    assert!(s.contains("(last v0.0.0: delivered 3 of 4 rows"), "{s}");
+    assert!(s.contains("..."), "{s}");
+    assert!(
+        s.ends_with("; no target"),
+        "the verdict survives the cut: {s}"
+    );
+    assert_eq!(
+        to_json(&Projects {
+            cards: vec![c],
+            ..Projects::default()
+        })["cards"][0]["summary"],
+        s
+    );
+}
+
+#[test]
 fn the_version_eta_nets_out_scope_growth() {
     // 276 open, 239 closed and 99 filed in 28 days: 140 net, so 55.2 days, rounded up.
     assert_eq!(net_eta(276, 239, 99), Some(56));
@@ -1114,7 +1147,7 @@ fn a_target_reads_on_track_late_never_or_no_target() {
     let late = card(&targeted("2026-12-07", 28, 40, 12));
     assert_eq!(
         (
-            late.on_time.as_ref().unwrap().state,
+            &*late.on_time.as_ref().unwrap().state,
             late.on_time.as_ref().unwrap().late_days
         ),
         ("late", 9)
@@ -1332,4 +1365,111 @@ fn the_board_splits_into_running_queued_and_waiting_with_epics_apart() {
         (None, None, None, None, None)
     );
     assert_eq!((p.board_human, p.board_profiles.len()), (None, 0));
+}
+
+#[test]
+fn the_projects_board_count_is_the_chains_board_node_from_one_snapshot() {
+    use crate::flow::tests::{pipe, queue, stages};
+    use crate::flow::Rail;
+    let read = Ok(Some(pipe(0.5)));
+    let st = stages();
+    let chain = crate::chain::Chain::strip(
+        &Rail::build(Some(&queue()), Some(&read), &st, 1_794_000_000),
+        &st,
+        &queue(),
+        1_794_000_000,
+    );
+    let node = chain
+        .nodes
+        .iter()
+        .find(|n| n.key == "backlog")
+        .expect("backlog node");
+    let mut p = Projects::default();
+    p.set_backlog(read.as_ref().ok().and_then(|o| o.as_ref()));
+    let j = serde_json::to_value(&p).unwrap();
+    assert_eq!(
+        j["board_backlog"].as_u64().map(|n| n.to_string()),
+        node.count,
+        "the chip's agent count and the chain's Board node are one figure"
+    );
+    assert_eq!(p.board_backlog, Some(312));
+    // The open rows are the board's other number and never the chip's: running and queued rows
+    // add to them, so a totals feed that says 616 leaves the Board count at the snapshot's.
+    p.set_board(Some(crate::tasks::Totals {
+        agent: 616,
+        agent_running: 100,
+        agent_queued: 138,
+        ..Default::default()
+    }));
+    assert_eq!((p.board_open, p.board_backlog), (Some(616), Some(312)));
+    // NEGATIVE CONTROL: an unread snapshot, or one with no backlog step, is no count, never 0.
+    p.set_backlog(None);
+    assert_eq!(p.board_backlog, None);
+}
+
+#[test]
+fn a_built_page_reads_back_the_same_so_a_restart_can_load_it() {
+    let mut stats: Stats = serde_json::from_value(json!({
+        "profile": "personal",
+        "name": "trader",
+        "version": "v0.2.0",
+        "status": "Waves are landing, and the long headline goes on past what a note role holds in one line of the card.",
+        "status_parts": {"done": "AI skins (#412).", "doing": "the meter", "next": "", "needs": "nothing."},
+        "epics": [{"id": "g-1", "title": "pause menu", "system": "ui", "version": "v0.3.0", "open_weight": 8, "done_weight": 2}],
+    }))
+    .unwrap();
+    stats.window = Some(state_window("2026-11-30", 4));
+    stats.target_version = targeted("2026-12-16", 28, 40, 12).target_version;
+    stats.target_on = Some("2026-12-16".into());
+    stats.target_work = targeted("2026-12-16", 28, 40, 12).target_work;
+    let q = Queue {
+        items: vec![item("a", State::Running, "trader", Some("trader:tr-1"))],
+        ..Queue::default()
+    };
+    let mut p = build(&[stats], None, &json!({}), Some(&q), chrono::Utc::now());
+    let c = &mut p.cards[0];
+    assert!(c.window.as_ref().unwrap().days_left.is_some() && c.on_time.is_some());
+    assert!(c.status.headline.is_some() && !c.status.rows.is_empty() && !c.versions.is_empty());
+    c.dept_tabs = vec!["engineering".into(), "ops".into()];
+    c.running[0].phases = Some(crate::boards::Phases {
+        done: 2,
+        total: 4,
+        next: Some(crate::display::Shown::next("P3 the cut")),
+        eta: Some("21:40 p50".into()),
+        eta_epoch: Some(1_794_002_400),
+        overdue: None,
+    });
+    c.board_7d = Some(crate::board_flow::BoardFlow {
+        opened: 5,
+        done: 3,
+        dropped: 1,
+        net: 1,
+    });
+    p.board_profiles = vec![crate::tasks::ProfileTotal {
+        profile: "personal".into(),
+        agent: 4,
+        human: 1,
+    }];
+    crate::assert_reads_back(&p);
+}
+
+/// agent-web keeps the board's `notes projects --stats` read across a restart: a written row
+/// loads back whole, its epics' titles and STATUS parts included.
+#[test]
+fn stats_read_back_whole() {
+    let rows: Vec<Stats> = serde_json::from_value(serde_json::json!([{
+        "profile": "personal", "name": "db", "stage": "beta", "prio": "focus",
+        "share": 40, "focus_until": "2026-12-09 10:00", "version": "v1.2.0", "goal": "ship",
+        "progress": {"open": 3, "done": 5, "open_weight": 4, "done_weight": 6, "last_closed": "2026-12-07"},
+        "status": "On track", "status_date": "2026-12-07",
+        "status_parts": {"done": "AI skins (#412).", "needs": "nothing."},
+        "epics": [{"id": "db-1", "title": "feat(data): /book passes the gate", "system": "data",
+            "open": 2, "done": 1, "open_weight": 3, "done_weight": 1}],
+        "target_version": "v1.3.0", "target_on": "2026-12-20",
+        "target_work": {"open_weight": 9, "closed_weight_28d": 4, "filed_weight_28d": 2},
+        "window": {"version": "v1.2.0", "opened": "2026-12-01", "committed": 5},
+        "last_window": {"version": "v1.1.0", "line": "4 of 5"}, "idle_days": 7
+    }]))
+    .unwrap();
+    crate::assert_reads_back(&rows);
 }

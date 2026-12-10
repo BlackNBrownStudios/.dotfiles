@@ -44,6 +44,15 @@ load 'common'
   assert_output "nudge STALLED: b f-b"
 }
 
+@test "due gives a blind STALLED row no nudge (its facts are missing, not stalled), a sighted one is nudged (ar-8381)" {
+  doc "[$(row a STALLED false false | jq -c '. + {blind: true}'), $(row b STALLED false false | jq -c '. + {blind: false}'), $(row c STALLED false false)]"
+  run "$SH" due
+  assert_success
+  refute_output --partial 'f-a'
+  assert_line 'nudge STALLED: b f-b'
+  assert_line 'nudge STALLED: c f-c'
+}
+
 @test "due gives a pass no close line: a session holding its own open ask is left alone, a close-now one is close_sample's" {
   own="$(row a DONE false false '[]' after | jq -c '. + {own_asks: 1}')"
   doc "[$own, $(row b LANDED false false | jq -c '. + {own_asks: 2}'), $(row c STALLED false false | jq -c '. + {own_asks: 1}'), $(row d DONE false false),
@@ -677,6 +686,27 @@ gw_accts() {
   # Negative control: the team has budget, and a key's own row is not the team's
   STUB_ACCTS="$(gw_accts false)" run "$SH" due
   assert_failure
+}
+
+@test "a fleet worker's session out of usage moves on its worker over fleet-host-run, aimed at its own server (ar-8762)" {
+  doc "[$(acct_row hp-victus@lab/agent-55:1 %5 idle main | jq -c '.host = "hp-victus"'), $(acct_row hub/dotfiles:2 %27 idle main)]"
+  STUB_ACCTS="$(accts true 100 40)" run "$SH" due
+  assert_success
+  # The worker's move names server lab, which the worker's tmux has; hp-victus@lab is no server anywhere.
+  assert_output 'limit: hp-victus@lab/agent-55:1 [%5] idle on main, out of usage; then: fleet-host-run hp-victus claude-acct move lab/agent-55:1 --to alt
+limit: hub/dotfiles:2 [%27] idle on main, out of usage; then: claude-acct move hub/dotfiles:2 --to alt'
+  refute_output --partial 'claude-acct move hp-victus@'
+}
+
+@test "a fleet worker's session stopped on its gateway budget is read on its worker and moves there (ar-8762)" {
+  printf '%s\n' 'fleet_hosts() { :; }' 'fleet_host_run() { local h="$1"; shift; echo "$h $*" >> "$HOME/ssh.calls"; "$@"; }' > "$SANDBOX/fleet-hosts.sh"
+  export FLEET_HOSTS_LIB="$SANDBOX/fleet-hosts.sh"
+  doc "[$(acct_row hp-victus@lab/agent-55:1 %5 idle gateway | jq -c '.host = "hp-victus" | .idle_min = 9')]"
+  STUB_ACCTS="$(gw_accts false)" STUB_PANE='API Error: 429 Budget has been exceeded! Team=t1 Current cost: 380, Max budget: 250\n' run "$SH" due
+  assert_success
+  assert_output 'limit: hp-victus@lab/agent-55:1 [%5] stopped on its gateway budget; then: fleet-host-run hp-victus claude-acct move lab/agent-55:1 --to alt'
+  # read over the worker's ssh path, on its own server lab
+  grep -qx 'hp-victus tmux -L lab capture-pane -p -t %5' "$HOME/ssh.calls"
 }
 
 @test "a gateway session stopped on a 429 names the move; an account session showing that text gets no line" {

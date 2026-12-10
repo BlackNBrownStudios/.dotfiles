@@ -26,8 +26,9 @@
 #                   read a red's watch through it;
 #                   fleet-bench's routes.rs reads WATCH_KEY_ERE from here, group 2 else 3, as it does.
 #
-# Readers: fleet-bench; and fleet-dispatch, whose skip exits leave a keyed row's lane to
-# fleet-triage triage's route (ar-6265). A new key shape in fleet-bench is added here;
+# Readers: fleet-bench; fleet-dispatch, whose skip exits leave a keyed row's lane to
+# fleet-triage triage's route (ar-6265); and agentctl-inbox-triage, which files a keyed line as
+# written so the model never retitles its key (ar-8344). A new key shape in fleet-bench is added here;
 # tests/unit/fleet_bench/fleet_bench_triage_rows.bats checks each shape's key. The ERE is POSIX for bash =~ and also valid
 # for jq's test().
 #
@@ -35,9 +36,10 @@
 #                   from. fleet-dispatch's fill leaves a red row there to triage (ROW_JQ triage_queued),
 #                   so it reads the name from here; exported for jq's $ENV.
 #
-#   board_key_rows <board>   the board's open agent rows on every version (path, line, key, text; the
-#                   version column cut), so a keyed row aimed at a later release is still its key's
-#                   row. Read without --all it was missing, board_upsert's add of the key was refused
+#   board_key_rows <board>   the board's open agent rows on every version (path, line, text, raw; the
+#                   version column cut, and the text's leading #tags, as a writer's `#from/<writer>`,
+#                   cut so the key is the text's prefix), so a keyed row aimed at a later release is
+#                   still its key's row. Read without --all it was missing, board_upsert's add of the key was refused
 #                   as its twin, and every triage pass read FAILED (2026-11-29, ar-5747). Fails as the
 #                   read does; ${BENCH_NOTES_CMD:-notes} is the notes command.
 
@@ -66,5 +68,7 @@ key_watch() {
 board_key_rows() {
   local rows
   rows=$(${BENCH_NOTES_CMD:-notes} ptask "$1" --agent list --all) || return
-  cut -f1-4 <<<"$rows"
+  # A writer's keyed row is filed as written, so its text opens with `#from/fleet-bench` (ar-8344):
+  # the leading #tags are cut from the text column, so a row is found by its key (ar-8618: 11 twins).
+  cut -f1-4 <<<"$rows" | awk -F'\t' -v OFS='\t' '{ sub(/^(#[^ \t]+[ \t]+)+/, "", $3); print }'
 }

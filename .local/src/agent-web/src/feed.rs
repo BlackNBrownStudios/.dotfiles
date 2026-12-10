@@ -68,7 +68,8 @@ fn read(
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
     let mut g = actions::window(&actions::Paths::from_env(), now - span, &items);
-    g.errors.extend(err);
+    g.errors
+        .extend(err.map(|e| hub_core::display::Shown::note(&e)));
     actions::triaged(&mut g, Some(reds), &items);
     g
 }
@@ -91,7 +92,7 @@ impl Cache {
             .await
             .unwrap_or_else(|e| {
                 Arc::new(Gathered {
-                    errors: vec![e],
+                    errors: vec![hub_core::display::Shown::note(&e)],
                     ..Gathered::default()
                 })
             })
@@ -125,7 +126,8 @@ mod tests {
         assert_eq!(window(Some(10_000)), 168 * 3600);
     }
 
-    #[tokio::test]
+    // Paused: the refresh an event starts waits out the cache's floor, which the clock skips.
+    #[tokio::test(start_paused = true)]
     async fn a_read_is_kept_until_an_event_says_a_ledger_changed() {
         let (tx, rx) = broadcast::channel(8);
         let c = Cache::new(rx);

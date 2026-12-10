@@ -65,6 +65,30 @@ EOF2
   assert_output --regexp 'PASS +alpha +A cell with a \| pipe'
 }
 
+@test "a HUMAN or TODO row links the lab evidence naming its stage and exact text; a PASS row and a near miss do not" {
+  mkdir -p "$LAB/docs/evidence"
+  printf '# drill\n\nStage: alpha\nRequirement: Plays start to finish\n' > "$LAB/docs/evidence/play.md"
+  printf 'Stage: alpha\nRequirement: A deploy workflow\n' > "$LAB/docs/evidence/deploy.md"
+  printf 'Stage: alpha\nRequirement: Plays start to finish\n' > "$LAB/docs/evidence/play-2.md"
+  printf 'Stage: beta\nRequirement: Plays start to finish\n' > "$LAB/docs/evidence/wrong-stage.md"
+  printf 'Stage: alpha\nRequirement: Plays start\n' > "$LAB/docs/evidence/prefix.md"
+  printf 'Stage: alpha\nRequirement: A cell with a | pipe\n' > "$LAB/docs/evidence/pass.md"
+  run "$CHECK" shooter --stage alpha
+  assert_success
+  assert_output --regexp 'HUMAN alpha +Plays start to finish \(evidence: .*/docs/evidence/play-2\.md, .*/docs/evidence/play\.md\)'
+  assert_output --regexp 'TODO +alpha +A deploy workflow \(not yet: needs the forge API\) \(evidence: .*/deploy\.md\)'
+  refute_output --partial 'pass.md'
+  refute_output --partial 'wrong-stage'
+  refute_output --partial 'prefix.md'
+  run "$CHECK" shooter --stage alpha --json
+  assert_success
+  assert_equal "$(jq -c '[.requirements[] | .evidence // [] | map(sub(".*/"; ""))]' <<<"$output")" '[[],[],[],["play-2.md","play.md"],["deploy.md"],[]]'
+  assert_equal "$(jq -c '[.met, .human, .todo]' <<<"$output")" '[4,1,1]'
+  run "$CHECK" shooter --stage alpha --by-dept
+  assert_success
+  assert_output --regexp '  HUMAN alpha +Plays start to finish \(evidence: '
+}
+
 @test "before the Enforced from date a failing row reports and exits 0" {
   run "$CHECK" shooter --stage beta
   assert_success
@@ -621,4 +645,32 @@ stage_row_real() {
   rm -r "$REPO/app/src/test"
   run "$CHECK" shooter
   assert_output --regexp 'FAIL +dev +Typecheck, lint and unit tests'
+}
+
+@test "a project's docs key moves the doc helpers off its code folder: repo root, on origin and in the working tree" {
+  origin_repo
+  # The docs sit at the repo root, the game folder holds none: the shape of a playground game.
+  git -C "$REPO" rm -rq Assets/Games/Shooter/docs
+  mkdir -p "$REPO/docs"
+  printf '# x\n## Rollback\n' > "$REPO/docs/x.md"
+  git -C "$REPO" add docs && git -C "$REPO" -c user.name=t -c user.email=t@t commit -qm rootdocs
+  git -C "$REPO" push -q origin HEAD:main
+  git -C "$REPO" fetch -q origin
+  run "$CHECK" shooter
+  assert_line --regexp '^FAIL +dev +A doc on origin$'
+  jq '.trackers.shooter.docs = "."' "$PROJECT_MAP_FILE" > "$HOME/map.tmp" && mv "$HOME/map.tmp" "$PROJECT_MAP_FILE"
+  run "$CHECK" shooter
+  assert_line --regexp '^PASS +dev +A doc on origin$'
+  assert_line --regexp '^PASS +dev +Its text on origin$'
+  assert_line --regexp '^PASS +dev +Its path on origin$'
+  assert_line --regexp '^PASS +dev +A grep on origin$'
+  # NEGATIVE CONTROL: the key moves only where docs are read; a missing doc still fails.
+  assert_line --regexp '^FAIL +dev +A doc nowhere$'
+  # The same rows read the working tree with no origin.
+  git -C "$REPO" remote remove origin
+  run "$CHECK" shooter
+  assert_line --regexp '^PASS +dev +A doc on origin$'
+  assert_line --regexp '^PASS +dev +Its path on origin$'
+  assert_line --regexp '^PASS +dev +A grep on origin$'
+  assert_line --regexp '^FAIL +dev +A doc nowhere$'
 }

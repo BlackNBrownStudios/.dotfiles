@@ -12,6 +12,7 @@ use std::collections::HashSet;
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::display::Shown;
 use crate::flow;
 use crate::home::FLEET_STATE_STALE_SECS;
 use crate::queue::{self, Candidates, Queue, Stats};
@@ -27,6 +28,12 @@ pub const READY_SENT: usize = 12;
 /// measured), so an hour of silence is a stopped dispatch, not a quiet one; revisit when a held
 /// dispatch shows this line wrongly.
 pub const SNAPSHOT_STALE_SECS: i64 = 3600;
+
+/// How old a machine's probe (its row's `probed`) may be before the bar names its reason's age: one
+/// dispatch pass interval (fleet-dispatch.conf SCHEDULE `*:12/15`). A pass or a kick probes each
+/// worker, so a reason older than this is one no probe has re-read since (ar-7915).
+// mechanism: the pass cadence the snapshot is written on, which SCHEDULE sets, not a choice here
+pub const PROBE_STALE_SECS: i64 = 900;
 
 /// The bucket a session is stuck in, which the Machines line counts per host.
 const STUCK: &str = "STALLED";
@@ -186,7 +193,7 @@ pub struct BarHost {
     /// Why it takes no session, when it last booted, the alerts firing with its name, its 7-day
     /// failure rate: in `--json` only, since the Running chip's Machines line is one line per machine
     /// (`chain::machine_line`). None when the snapshot has nothing to say of it, or is stale or unread.
-    pub note: Option<String>,
+    pub note: Option<crate::display::Shown>,
 }
 
 /// One worker, or the lease holder, as the last dispatch pass wrote it (`fleet-dispatch` `host_rows`,
@@ -200,6 +207,8 @@ pub struct Slot {
     pub why: String,
     /// Epoch seconds of its last boot, from the probe.
     pub boot: Option<i64>,
+    /// Epoch seconds its probe ended (the holder's: its headroom's write), which `why` is as old as.
+    pub probed: Option<i64>,
     /// Alerts firing with its name as their label.
     pub alerts: Vec<String>,
     /// Sessions that ended `failed`, and that ended at all, on it in the last 7 days.
@@ -231,7 +240,14 @@ impl Slot {
             parts.push(format!("booted {} ago", agent_core::fmt::age(now - b)));
         }
         if !self.why.is_empty() {
-            parts.push(self.why.clone());
+            match self.probed.filter(|p| now - p > PROBE_STALE_SECS) {
+                Some(p) => parts.push(format!(
+                    "{} (read {} ago)",
+                    self.why,
+                    agent_core::fmt::age(now - p)
+                )),
+                None => parts.push(self.why.clone()),
+            }
         }
         (!parts.is_empty()).then(|| parts.join(", "))
     }
@@ -261,6 +277,7 @@ impl Workers {
                     free: h["free"].as_i64(),
                     why: h["why"].as_str().unwrap_or("").to_string(),
                     boot: h["boot"].as_i64(),
+                    probed: h["probed"].as_i64(),
                     alerts: h["alerts"]
                         .as_array()
                         .map(|a| {
@@ -329,8 +346,10 @@ pub struct Bar {
     /// what the six stage chips, tmux and the phone read.
     pub chain: crate::chain::Chain,
     /// `<source>: <why>` for each source that could not be read or is stale: a reader shows
-    /// the rows it has and says what is missing (dashboards.md rule 6).
-    pub errors: Vec<String>,
+    /// the rows it has and says what is missing (dashboards.md rule 6). Sent as plain strings:
+    /// waybar's chain.sh and a reader of the lease holder's bar read them so.
+    #[serde(serialize_with = "crate::display::as_texts")]
+    pub errors: Vec<Shown>,
 }
 
 /// The document from what was read. `state` is fleet-sessions' state document (Null when it
@@ -352,7 +371,7 @@ pub fn build(
         ..Bar::default()
     };
     let queue = Queue::from_reads(items, stats);
-    bar.errors.extend(queue.errors.iter().cloned());
+    let mut errors = queue.errors.clone();
     bar.drain = queue
         .stats
         .as_ref()
@@ -370,13 +389,14 @@ pub fn build(
             let all_read = session_table::silent_hosts(state).is_empty();
             bar.unheld = all_read.then(|| unheld(&queue, &bar.sessions));
         }
-        other => bar.errors.push(other.words("fleet state")),
+        other => errors.push(other.words("fleet state")),
     }
-    bar.errors.extend(session_table::silent(state));
+    errors.extend(session_table::silent(state));
 
     bar.ready = ready(&queue, now);
-    bar.candidates = candidates_of(candidates, now, &mut bar.errors);
-    let slots = slots_of(workers, now, &mut bar.errors);
+    bar.candidates = candidates_of(candidates, now, &mut errors);
+    let slots = slots_of(workers, now, &mut errors);
+    bar.errors = Shown::notes(errors);
     bar.hosts = hosts(&bar.sessions, &slots, now);
     bar.chain = chain_of(&bar, &queue, reads, now);
     bar
@@ -422,7 +442,7 @@ fn candidates_of(
                 project: r.project.clone(),
                 key: r.key.clone(),
                 priority: r.priority.clone(),
-                title: crate::display::Shown::name(&r.title()),
+                title: Shown::name(&r.title()),
             })
             .collect(),
         Err(e) => {
@@ -522,7 +542,9 @@ fn hosts(sessions: &[BarSession], slots: &[Slot], now: i64) -> Vec<BarHost> {
                 stuck: on.iter().filter(|s| s.bucket == STUCK).count(),
                 max_live: slot.and_then(|s| s.max_live),
                 free: slot.and_then(|s| s.free),
-                note: slot.and_then(|s| s.note(now)),
+                note: slot
+                    .and_then(|s| s.note(now))
+                    .map(|n| crate::display::Shown::note(&n)),
             }
         })
         .collect();
@@ -607,7 +629,7 @@ pub fn ready(queue: &Queue, now: i64) -> Ready {
                     priority: i.priority.trim().to_string(),
                     kind: i.kind.clone().or(said.kind).unwrap_or_default(),
                     area: i.area.clone().or(said.area).unwrap_or_default(),
-                    title: crate::display::Shown::name(&i.title()),
+                    title: Shown::name(&i.title()),
                     ready_min: i.ready_min(at),
                 }
             })
@@ -676,7 +698,8 @@ fn document_with(
         }
         Err(e) => {
             let mut bar = local();
-            bar.errors.insert(0, format!("lease holder's bar: {e}"));
+            bar.errors
+                .insert(0, Shown::note(&format!("lease holder's bar: {e}")));
             serde_json::to_value(bar).unwrap_or_default()
         }
     }

@@ -30,7 +30,7 @@ const VERDICTS_PRE = "v";
 
 // The runner page's lists, each a table under its own view keys in the Sessions URL beside
 // Runners' `r` and the verdicts' `v` (agent-web fleet.rs RUNNER_TABLES, which writes this line).
-const RUNNER_TABLES = { runs: "ur", activity: "ua", recent_calls: "uc", rules: "ue", cells: "uj" };
+const RUNNER_TABLES = { runs: "ur", activity: "ua", recent_calls: "uc", rules: "ue", cells: "uj", steps: "us" };
 
 // The open runner page: whose, what it read, the run whose log is shown, whether its conf's
 // "+N more" was pressed, and which folds are open (by data-k, kept on toggle).
@@ -44,18 +44,15 @@ const moreButton = (n, key, word = "more") => (n > 0 ? `<button class="btn sm" d
 const pageMore = (list, key) => moreButton(list.length - pageRows(list, key).length, key);
 const onLog = (href, n) => `<div class="muted more"><a href="${esc(href)}">all${n == null ? "" : " " + n} on Log</a></div>`;
 
-const refreshRunner = coalesce(async () => {
+// The open runner page's path, with its verdict view (the Sessions URL's `v` keys); null on the table.
+function runnerPath() {
   const name = runnerName();
-  if (!name) return;
+  if (!name) return null;
   const v = tblViews(st.views.sessions, [...Object.values(RUNNER_TABLES), VERDICTS_PRE]);
-  try { rst.data = await api("/api/fleet/runner?name=" + encodeURIComponent(name) + (v ? "&" + v : "")); rst.err = null; } catch (e) { rst.data = null; rst.err = e.message; }
-  if (runnerName() === name) renderRunners();
-});
-
-// The rows re-read on their own events (runnersEvent); while Runners shows, they also re-read on
-// Infra's cadence, so the ages and a runner page's status move with no event. The timer lives
-// only while Runners shows (ui.js poll), so another inner tab has no tick to mark it behind.
-const pollFleet = poll("sessions", () => (runnerName() ? refreshRunner() : fst.refresh()), INFRA_REFRESH_MS, runnersShown);
+  return "/api/fleet/runner?name=" + encodeURIComponent(name) + (v ? "&" + v : "");
+}
+// Read again (after an action on the page, a verdict tile picked).
+const refreshRunner = () => fleetQ.refresh();
 
 const cut = (s, n = FLEET_CLIP) => (s.length > n ? `<span title="${esc(s)}">${esc(s.slice(0, n - 2))}..</span>` : esc(s));
 
@@ -220,6 +217,18 @@ const runAttrs = (j, i) => ` class="jr rr${jobKey(j) === rst.sel ? " sel" : ""}$
 // Its activity log, newest first (hub_core::fleet::Outcome).
 const ACT_COLS = { when: ["when", "n"], outcome: ["outcome"], text: ["text"] };
 const ACT_CELLS = { when: (a) => td("n", when(a.at)), outcome: (a) => `<td class="${okClass(a.ok)}">${esc(a.word)}</td>`, text: (a) => `<td class="wrap muted">${esc(a.text || "")}</td>` };
+// Its intake steps (hub_core::outbox::Step), the week's: the project column shows where the line
+// came from and went, a left or refused step is the warm row.
+const STEP_COLS = { when: ["when", "n"], action: ["action"], project: ["from -> to"], line: ["line"], why: ["why"], by: ["by"] };
+const STEP_CELLS = {
+  when: (t) => td("n", when(t.ts)),
+  action: (t) => td("", `${esc(t.action)}${t.id ? ` <span class="muted">${esc(t.id)}</span>` : ""}`),
+  project: (t) => td("muted", `${esc(t.from)}${t.to && t.to !== t.from ? ` -&gt; ${esc(t.to)}` : ""}`),
+  by: (t) => td("muted", esc(t.by || "-")),
+  line: (t) => td("wrap", `${cut(t.text)}${t.row && t.row !== t.text ? `<div class="muted">=&gt; ${cut(t.row)}</div>` : ""}`),
+  why: (t) => td("wrap muted", cut(t.why || "")),
+};
+const stepAttrs = (t) => (t.action === "left" || t.action === "refused" ? ' class="warn"' : "");
 // Each list's columns, cells, what it says with no row on its view, and its rows' attributes.
 const RUNNER_LISTS = {
   runs: [RUNS_COLS, RUNS_CELLS, "No run in 14 days.", runAttrs],
@@ -227,6 +236,7 @@ const RUNNER_LISTS = {
   recent_calls: [CALL_COLS, CALL_CELLS, "No call in the tail read."],
   rules: [EVAL_COLS, EVAL_CELLS, "No verdicts under its current prompt."],
   cells: [CELL_COLS, CELL_CELLS, "No verdicts under its current prompt."],
+  steps: [STEP_COLS, STEP_CELLS, "No intake step in 7 days.", stepAttrs],
 };
 // The runner page's tables, read and drawn with the page (refreshRunner, renderRunner).
 const RUNNER_T = Object.fromEntries(Object.entries(RUNNER_LISTS).map(([name, [cols, cells, empty, attrs]]) => {
@@ -260,12 +270,11 @@ function runnerExtras(x) {
     case "ingest": {
       const kinds = Object.keys(x.counts_7d).sort();
       const tiles = kinds.map((k) => tile(k, x.counts_7d[k], "var(--c1)", `in 7d${x.partial ? "+" : ""}`)).join("");
-      const rows = firstRows(x.steps, rst.data.shown).map((t) => `<tr><td class="n">${when(t.ts)}</td><td>${esc(t.action)}${t.id ? ` <span class="muted">${esc(t.id)}</span>` : ""}</td><td class="muted">${esc(t.from)}${t.to && t.to !== t.from ? ` -&gt; ${esc(t.to)}` : ""}</td><td class="muted">${esc(t.by || "-")}</td><td class="wrap">${cut(t.text)}${t.row && t.row !== t.text ? `<div class="muted">=&gt; ${cut(t.row)}</div>` : ""}</td><td class="wrap muted">${cut(t.why || "")}</td></tr>`).join("");
+      const n = rst.data.tables.steps.table.total;
+      const steps = n ? cfold("steps", `Intake steps in 7 days (${n})`, runnerList(rst.data, "steps"), rst.folds) : `<div class="panel kb-scroll"><div class="empty">No intake step in 7 days.</div></div>`;
       return secHead("", "Intake") +
-        (tiles ? `<div class="kb-tiles">${tiles}</div>` : "") +
-        (rows ? tblPanel('<tr><th class="n" data-role="glance">when</th><th data-role="glance">action</th><th data-role="glance">from -&gt; to</th><th>by</th><th data-role="lead">line</th><th>why</th></tr>', rows)
-          : `<div class="panel kb-scroll"><div class="empty">No intake step in 7 days.</div></div>`) +
-        (x.steps.length > rst.data.shown ? onLog(withQuery(hrefTo("section", "log/actions"), "q=source:ingest&hours=168")) : "");
+        (tiles ? `<div class="kb-tiles">${tiles}</div>` : "") + steps +
+        (rst.data.tables.steps.table.total > rst.data.shown ? onLog(withQuery(hrefTo("section", "log/actions"), "q=source:ingest&hours=168")) : "");
     }
     case "sentinel-watches": {
       // Every watch, its state and owner are on Alerts; Runners keeps the count, and a tripped one
@@ -290,7 +299,7 @@ function renderRunner(el) {
   if (!r) { paint(el, `<div class="bhead"><span>${esc(runnerName())}</span>${back}</div>${readPanel(rst.err, "Loading...")}`, rst.folds); return; }
   const g = r.registry, day = r.calls.day, week = r.calls.week;
   let h = `<div class="bhead"><span>${esc(r.name)} <span class="muted">${esc(r.lane || "no lane")}</span></span>${back}</div>`;
-  h += errPanels(r.errors);
+  h += stalePanel(rst.err) + errPanels(r.errors);
   if (r.description) h += `<div class="muted">${esc(r.description)}</div>`;
   // A KIND=call conf runs only when its caller calls it, so it has no pass to start or stop.
   const verbs = ["oneshot", "persistent"].includes(g.kind || "oneshot") ? ["runner-run", "runner-stop", "runner-restart"] : [];
@@ -393,18 +402,35 @@ $("scroll").addEventListener("click", (e) => {
   if (row) location.hash = row.dataset.href;
 });
 
-const logFleetFeed = pushed("log", ["fleet", "asks", "sessions"], vst.refresh, () => logShows("verdicts"));
-LOG_PARTS.push({ sec: "verdicts", show() { vst.render(); dspT.render(); logFleetFeed.show(!vst.data || vst.moved()); }, onEvent: logFleetFeed.onEvent });
+// Log's verdicts read while their section shows, again on a fleet, ask or session event.
+const verdQ = tblReads([vst, dspT], { shown: () => logShows("verdicts"), kinds: ["fleet", "asks", "sessions"] });
+LOG_PARTS.push({ sec: "verdicts", show: verdQ.show, onEvent: verdQ.onEvent });
+
+// Runners reads the table, or the runner page open, while it shows: again on their events, and on
+// Infra's cadence so the ages and a runner page's status move with no event (the tick lives only
+// while Runners shows). A failed re-read keeps the last page under why.
+const fleetQ = tblReads(fst, {
+  shown: runnersShown,
+  reads: () => [runnerName() ? runnerPath() : fst.path()],
+  keys: ["/api/fleet/runner"],
+  got(p) {
+    const want = runnerPath();
+    if (!want || (p.path !== want && p.errPath !== want)) return;
+    if (p.data !== undefined && p.path === want) rst.data = p.data;
+    rst.err = p.errPath === want ? p.err : null;
+  },
+  draw: renderRunners,
+  kinds: ["fleet", "asks", "sessions"],
+  ms: INFRA_REFRESH_MS,
+});
 // TABS.sessions (sessions.js) calls these for the Runners inner tab.
 function runnersShow() {
   const name = runnerName();
   if (rst.name !== name) Object.assign(rst, { name, data: null, err: null, log: null, sel: "", open: new Set(), folds: {} });
-  renderRunners();
-  pollFleet();
+  return fleetQ.show();
 }
 function runnersEvent(ev) {
-  if (!runnersShown()) return;
-  if (["fleet", "asks", "sessions", "resync"].includes(ev.kind)) (runnerName() ? refreshRunner() : fst.refresh());
+  fleetQ.onEvent(ev);
   // The chain event log pushes as the outbox's kind; only a runner page with the ingest table reads it.
-  else if (ev.kind === "outbox" && rst.data?.extras?.kind === "ingest") refreshRunner();
+  if (ev.kind === "outbox" && rst.data?.extras?.kind === "ingest") queryStale("/api/fleet/runner");
 }

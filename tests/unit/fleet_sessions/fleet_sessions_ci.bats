@@ -52,6 +52,22 @@ load 'common'
   assert_output ''
 }
 
+@test "main_state passes over a red that failed only in setup: it neither starts nor ends a streak (ar-8046)" {
+  # su <run title> <sha> <minute>: a red the ledger stamped setup_only (2026-11-30: a GnuTLS checkout fetch, run 46504212196)
+  su() { r "$1" failure "$2" "$3" | jq -c '. + {setupOnly: true}'; }
+  run main_state <<<"[$(r Tests success g1 1),$(su Tests s1 2)]"
+  assert_output ''
+  # it does not hide a real red before it, nor end the wait on an open run after a one-run red
+  run main_state <<<"[$(r Tests success g1 1),$(r Tests failure r1 2),$(su Tests s1 3)]"
+  assert_output "$(printf 'Tests\tr1\tg1\t-')"
+  local at4; at4="$(date -ud 2026-10-25T10:04:00Z +%s)"
+  run main_state <<<"[$(r Tests failure r1 2),$(su Tests s1 3),{\"workflowName\":\"Tests\",\"workflowPath\":\"Tests.yml\",\"status\":\"queued\",\"conclusion\":null,\"headSha\":\"n1\",\"createdAt\":\"2026-10-25T10:04:00Z\"}]"
+  assert_output "$(printf 'Tests\tr1\t-\t%s' "$at4")"
+  # NEGATIVE CONTROL: the same red not stamped is a real red
+  run main_state <<<"[$(r Tests success g1 1),$(r Tests failure s1 2)]"
+  assert_output "$(printf 'Tests\ts1\tg1\t-')"
+}
+
 @test "main_state names the start of a later run still open after a one-run red, and nothing after a second red (ar-7198)" {
   # o <name> <status> <sha> <minute> [path]: a run the ledger still holds open
   o() { printf '{"workflowName":"%s","workflowPath":"%s","status":"%s","conclusion":null,"headSha":"%s","createdAt":"2026-10-25T10:%02d:00Z"}' "$1" "${5:-$1.yml}" "$2" "$3" "$4"; }
@@ -168,6 +184,34 @@ load 'common'
   assert_output 'STALLED PR #9 failed validation (validate-s-abc): fix its findings (agent-queue show s) and push'
   run b idle 0 0 0 30 1 0 1 9 OPEN PASS 1 - - - - - - - 'own:s' "validate-s-abc, a second agent's review"
   assert_output "WORKING PR #9 waiting on validate-s-abc, a second agent's review"
+}
+
+@test "end to end: a red that failed only in a checkout fetch raises no NIGHTLY row and no nightly red stall (ar-8046)" {
+  git init -q --bare "$SANDBOX/origin.git"
+  git clone -q "$SANDBOX/origin.git" "$SANDBOX/wt" 2>/dev/null
+  git -C "$SANDBOX/wt" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
+  green="$(git -C "$SANDBOX/wt" rev-parse HEAD)"
+  git -C "$SANDBOX/wt" -c user.email=t@t -c user.name=t commit -q --allow-empty -m 'feat: x (#4187)'
+  red="$(git -C "$SANDBOX/wt" rev-parse HEAD)"
+  git -C "$SANDBOX/wt" push -q origin HEAD:main 2>/dev/null
+  git -C "$SANDBOX/wt" fetch -q origin
+  git -C "$SANDBOX/wt" checkout -q -b feat/x "$red"
+  phases_plan '- [ ] Phase 1: fix main'
+  panel "$SANDBOX/wt" "$SANDBOX/plan.md"
+  gh_script 'exit 1'; printf 'feat/x\t4187\tMERGED\tPASS\t%s\n' "$red" > "$LEDGER_DIR/prs.tsv"
+  printf '#!/usr/bin/env bash\n' > "$SANDBOX/bin/fleet-assess"
+  chmod +x "$SANDBOX/bin/fleet-assess"
+  # 2026-11-30: shell tests run 46504212196 failed only in a GnuTLS checkout fetch; agent-30 was stalled for #4187
+  ledger main "[$(r Tests success "$green" 1),$(r Tests failure "$red" 2 | jq -c '. + {setupOnly: true}')]"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  [ -z "$(jq -c 'select(.bucket == "NIGHTLY")' <<<"$output")" ]
+  refute_output --partial 'nightly red after'
+  # NEGATIVE CONTROL: the same red not stamped setup_only is the nightly red it always was
+  ledger main "[$(r Tests success "$green" 1),$(r Tests failure "$red" 2)]"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json --fresh
+  assert_success
+  [ "$(jq -r 'select(.bucket != "NIGHTLY") | .reason' <<<"$output")" = "nightly red after PR #4187: Tests @${red:0:8} (#4187)" ]
 }
 
 @test "end to end: a nightly red after a merge names the merging session as owner" {
@@ -683,6 +727,56 @@ load 'common'
   ledger feat/x "[$(gate 'Tests (affected)' in_progress - "$oid" 5)]"; open_pr FAIL 77
   FLEET_GATE_LINE_STEPS='' run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .reason <<<"$output")" = 'PR #9 CI red' ]
+}
+
+@test "end to end: a gate red the ledger stamped setup_only decides nothing, and a red job of such a run is gate-line only (ar-8346)" {
+  landed_fixture
+  local oid; oid="$(git -C "$SANDBOX/wt" rev-parse HEAD)"
+  export FLEET_MAIN_TTL=0 MAIN_CACHE="$SANDBOX/cache"
+  su() { jq -c '. + {setupOnly: true}'; }
+  # gate_ci: a red dispatched gate that failed only in setup is not CI red, as MAIN_STREAKS passes over it
+  ledger feat/x "[$(gate 'Tests (affected)' completed failure "$oid" 5 | su)]"
+  open_pr PASS
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .reason <<<"$output")" = 'PR #9 green, not merged' ]
+  # it does not hide an older real red of its workflow's file: that one decides
+  ledger feat/x "[$(gate 'Tests (affected)' completed failure "$oid" 1),$(gate 'Tests (affected)' completed failure "$oid" 5 | su)]"
+  open_pr PASS
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .reason <<<"$output")" = 'PR #9 CI red' ]
+  # NEGATIVE CONTROL: the same red not stamped is CI red
+  ledger feat/x "[$(gate 'Tests (affected)' completed failure "$oid" 5)]"
+  open_pr PASS
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .reason <<<"$output")" = 'PR #9 CI red' ]
+
+  # gate_line_only: run 1 is the PR's Checks run, red in a checkout step only, while the gate (run 2) runs on the head
+  job 90 'Run actions/checkout@v4:failure' 'Harness tests:skipped'
+  jq '. + {conclusion: "failure", run_id: 1}' "$SANDBOX/job_90.json" > "$SANDBOX/j" && mv "$SANDBOX/j" "$SANDBOX/job_90.json"
+  ledger feat/x "[$(gate Checks completed failure "$oid" 4 pull_request | su),$(gate 'Tests (affected)' in_progress - "$oid" 5)]"; open_pr FAIL 90
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .reason <<<"$output")" = 'PR #9 CI running' ]
+  # NEGATIVE CONTROLS: the run not stamped, a cancelled job of the stamped run, or the ledger naming another run
+  ledger feat/x "[$(gate Checks completed failure "$oid" 4 pull_request),$(gate 'Tests (affected)' in_progress - "$oid" 5)]"; open_pr FAIL 90
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .reason <<<"$output")" = 'PR #9 CI red' ]
+  ledger feat/x "[$(gate Checks completed failure "$oid" 4 pull_request | su),$(gate 'Tests (affected)' in_progress - "$oid" 5)]"; open_pr FAIL 91
+  job 91 'Run actions/checkout@v4:cancelled'
+  jq '. + {conclusion: "cancelled", run_id: 1}' "$SANDBOX/job_91.json" > "$SANDBOX/j" && mv "$SANDBOX/j" "$SANDBOX/job_91.json"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .reason <<<"$output")" = 'PR #9 CI red' ]
+  ledger feat/x "[$(gate Checks completed failure "$oid" 4 pull_request),$(gate 'Tests (affected)' in_progress - "$oid" 5),$(gate Shots completed failure "$oid" 6 | su)]"; open_pr FAIL 90
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .reason <<<"$output")" = 'PR #9 CI red' ]
+  # a re-run is its own attempt: attempt 1 failed in setup, the job being read is attempt 2's
+  ledger feat/x "[$(gate Checks completed failure "$oid" 4 pull_request | su | jq -c '. + {id: 1, attempt: 1}'),$(gate 'Tests (affected)' in_progress - "$oid" 5 | jq -c '. + {id: 2}')]"; open_pr FAIL 90
+  jq '. + {run_attempt: 2}' "$SANDBOX/job_90.json" > "$SANDBOX/j" && mv "$SANDBOX/j" "$SANDBOX/job_90.json"
+  rm -rf "$SANDBOX/cache"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .reason <<<"$output")" = 'PR #9 CI red' ]
+  ledger feat/x "[$(gate Checks completed failure "$oid" 4 pull_request | su | jq -c '. + {id: 1, attempt: 2}'),$(gate 'Tests (affected)' in_progress - "$oid" 5 | jq -c '. + {id: 2}')]"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .reason <<<"$output")" = 'PR #9 CI running' ]
 }
 
 @test "end to end: a red gate line is CI running while its item is after: an open item, red once that item is done (ar-4314)" {
@@ -1243,4 +1337,45 @@ GH
     [ "$(jq -r .bucket <<<"$output")" = STALLED ]
     [ "$(jq -r .reason <<<"$output")" = 'PR #9 CI red' ]
   done
+}
+
+@test "end to end: a Forgejo checkout's red task id is a red check, read with no Actions call, so a parked session closes (ar-8760)" {
+  # 2026-12-09 home-config #2308, red Forgejo task 70254: open_pr_ci read the task id as a GitHub Actions job, the mirror
+  # clone's gh failed it, the row went blind and close --self said "after: this pass could not read" until killed.
+  bats_require_minimum_version 1.5.0
+  landed_fixture
+  export FLEET_MAIN_TTL=0 MAIN_CACHE="$SANDBOX/cache" SO_FORGEJO_HOSTS=fj.example
+  phases_plan '- [x] Phase 1: fix'
+  ledger feat/x '[]'
+  local g=(git -C "$SANDBOX/wt" -c user.email=t@t -c user.name=t)
+  "${g[@]}" remote add forgejo https://fj.example/o/r.git
+  mkdir -p "$SANDBOX/wt/.forgejo/workflows"; touch "$SANDBOX/wt/.forgejo/workflows/mirror-to-github.yaml"
+  "${g[@]}" add .forgejo; "${g[@]}" commit -q -m mirror
+  # open_pr, with every gh call logged and failed: an Actions read of the task id fails, as gh did on the mirror clone
+  red_pr() { open_pr FAIL 70254; gh_script 'echo "$*" >> "$GH_FIXTURE/gh.calls"; exit 1'; }
+  red_pr
+  # the one-shot parked its item in review with the PR, as its blocked mode does
+  mkdir -p "$HOME/.agent/queue/review"
+  printf 'slug: ar-8760\nproject: dotfiles\nmode: oneshot\npriority: high\nfrom: human\nagent: claude\nqueued: 2026-12-09T10:00:00Z\nsession: lab:s1\nsessions: sid-9\npr: fj.example/o/r#9\n---\nfix\n' \
+    > "$HOME/.agent/queue/review/20261209-100000-ar-8760.md"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  [ "$(jq -c '[.ci, .bucket, .close.verdict]' <<<"$output")" = '["FAIL","DONE","now"]' ]
+  [ "$(jq -r .reason <<<"$output")" = 'PR #9 parked for review, its item ar-8760 owns it' ]
+  touch "$GH_FIXTURE/gh.calls"
+  run -1 grep -q 'actions/jobs/70254' "$GH_FIXTURE/gh.calls"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" close --self sid-9
+  assert_success
+  assert_output --regexp '^now: '
+  refute_output --partial 'could not read'
+
+  # NEGATIVE CONTROL: without the mirror marker and the Forgejo remote the checkout lands on GitHub, so the same red is
+  # an Actions job id, read through gh: that read fails here, and the session waits on it
+  "${g[@]}" rm -q -r .forgejo; "${g[@]}" commit -q -m unmirror; "${g[@]}" remote remove forgejo
+  red_pr
+  rm -rf "$MAIN_CACHE"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" close --self sid-9
+  assert_failure 1
+  assert_output --partial 'could not read'
+  grep -q 'actions/jobs/70254' "$GH_FIXTURE/gh.calls"
 }

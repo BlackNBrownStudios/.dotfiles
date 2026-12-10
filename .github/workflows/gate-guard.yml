@@ -6,20 +6,24 @@ name: gate guard
 # 2026-11-29. Adding --hold to the check below makes it fail again until the human's gate-change label. The rules are .local/bin/gate-guard's header.
 #
 # The one definition. This repo runs it on its own pull requests; the private overlay and the
-# BNB repos call it from a thin .github/workflows/gate-guard.yml of their own. Every caller
-# triggers on pull_request_target, so the workflow, the caller and the checker all run from the
-# base branch and main: a PR cannot loosen the check that judges it. No step runs the PR's code;
-# the checkout of its head is read with git alone. overlay: true (the private repo) adds the two
-# checks that need both dotfiles trees at once: fact-owners over the private bin, and the rules
-# register's enforcer and prose-count check. Plan everything-should-wondrous-snail P3.
+# BNB repos call it from a thin .github/workflows/gate-guard.yml of their own. Those callers are
+# private and trigger on pull_request_target, so the workflow, the caller and the checker all run
+# from the base branch and main: a PR cannot loosen the check that judges it. This repo is public,
+# and GitHub blocks pull_request_target on a public repo by default from 2026-12-02 (every run here
+# ended startup_failure with 0 jobs), so here it runs on pull_request: the checker still comes from
+# main, the token stays read-only, and a PR that edits this file merges only past a second agent's
+# review (agent-land workflow_gate; ar-7916). No step runs the PR's code; the checkout of its head is read with git
+# alone. overlay: true (the private repo) adds the two checks that need both dotfiles trees at
+# once: fact-owners over the private bin, and the rules register's enforcer and prose-count check.
+# Plan everything-should-wondrous-snail P3.
 on:
-  pull_request_target:
+  pull_request:
     # edited: the docs check reads the PR body, so adding a `Docs: none, <why>` line re-runs it.
     types: [opened, synchronize, reopened, labeled, unlabeled, edited]
   workflow_call:
     inputs:
       runs-on:
-        description: "one runner label, or a JSON label list such as a BNB repo's LINUX_RUNNER_LIGHT; the private repo passes [\"self-hosted\",\"light\"], since GitHub bills hosted minutes there"
+        description: "one runner label, a JSON string, or a JSON label list such as a BNB repo's LINUX_RUNNER_LIGHT; the private repo passes [\"self-hosted\",\"light\"], since GitHub bills hosted minutes there"
         type: string
         default: ubuntu-24.04
       overlay:
@@ -34,15 +38,17 @@ jobs:
   guard:
     name: gate guard
     # A new push, label or unlabel on the same PR cancels its older guard run. The group is the PR
-    # number, not github.ref: on pull_request_target the ref is the base branch, so a ref group would
-    # make every PR's guard cancel every other's. Job level, so a repo that calls this workflow keeps
+    # number, not github.ref: a caller on pull_request_target gets the base branch as its ref, so a ref
+    # group would make every PR's guard cancel every other's. Job level, so a repo that calls this workflow keeps
     # its own workflow-level group. A guard run reads the PR's current labels, so the newest run
     # is the only one whose verdict counts (ar-6899).
     concurrency:
       group: gate-guard-${{ github.repository }}-${{ github.event.pull_request.number || github.run_id }}
       cancel-in-progress: true
     if: github.event.pull_request
-    runs-on: ${{ fromJSON(startsWith(inputs.runs-on || 'ubuntu-24.04', '[') && inputs.runs-on || toJSON(inputs.runs-on || 'ubuntu-24.04')) }}
+    # A caller names its runner; this repo's own run takes the home pool, as tests.yml's &pool does
+    # (a fork PR alone goes hosted; only tests.yml's fast shards fill hosted first).
+    runs-on: ${{ fromJSON(inputs.runs-on && ((startsWith(inputs.runs-on, '[') || startsWith(inputs.runs-on, '"')) && inputs.runs-on || toJSON(inputs.runs-on)) || (github.event.pull_request.head.repo.full_name == github.repository && vars.LINUX_RUNNER_LIGHT || '"ubuntu-24.04"')) }}
     timeout-minutes: 5
     steps:
       - name: Fresh workspace
@@ -61,9 +67,10 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: ${{ inputs.overlay && '/*' || '/.github/' }}
       # The checker from dotfiles main, never the PR's copy.
+      # The public dotfiles repo: kblack0610-lab/.dotfiles on GitHub; its Forgejo mirror, where the private overlay calls this workflow, keeps the old name.
       - uses: actions/checkout@v4
         with:
-          repository: Kblack0610/.dotfiles
+          repository: ${{ github.server_url == 'https://github.com' && 'kblack0610-lab/.dotfiles' || 'Kblack0610/.dotfiles' }}
           ref: main
           path: guard
           persist-credentials: false

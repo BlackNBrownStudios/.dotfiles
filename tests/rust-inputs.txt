@@ -1,5 +1,5 @@
 # Files outside a crate's directory that its build or its tests read: <crate dir> <path or dir/>.
-# tests/pick.sh rust picks the crate when a pull request touches one. unit/pick.bats fails when a
+# tests/pick.sh rust picks the crate when a pull request touches one. unit/pick_part3.bats fails when a
 # crate source names an outside path (include_str!, include_bytes!, CARGO_MANIFEST_DIR) not listed.
 .local/src/agent-core  .config/agent-panel/time-use.conf
 .local/src/agent-core  .config/agent-panel/typed-prefixes.conf
@@ -15,7 +15,7 @@
 .local/src/hub-core    .config/fleet-sessions/state.conf
 .local/src/hub-core    .config/fleet-dispatch/kinds.json
 .local/src/hub-core    .local/lib/agent-proof.sh
-.local/src/hub-core    .config/priority/priorities.json
+.local/src/agent-core  .config/priority/priorities.json
 .local/src/hub-core    .config/comms-lint/
 .local/src/hub-core    .config/areas/groups
 .local/src/hub-core    .local/bin/comms-lint
@@ -43,6 +43,7 @@
 .local/src/hub-core    .config/areas/groups
 .local/src/fleet       .local/src/agent-queue/
 .local/src/fleet       .local/src/claude-acct/
+.local/src/fleet       .local/src/agent-ask/
 .local/src/fleet       .local/src/fleet-bench/
 .local/src/fleet       .local/lib/board-keys.sh
 .local/src/project-map .config/shared-hooks/project-name.sh

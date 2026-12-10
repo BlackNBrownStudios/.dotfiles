@@ -17,10 +17,12 @@ const box = (id) => (boxes[id] ||= Object.assign(el(), { innerHTML: "", scrollTo
 const doc = { getElementById: box, addEventListener() {}, createElement: el, body: el(), querySelector: el, querySelectorAll: () => [] };
 // The split pane's media query (sessions.js SPLIT): narrow unless a test widens it.
 const mq = { matches: false, addEventListener() {} };
+// The phone width (ui.js PHONE_WIDTH) is its own query: narrow unless a test shrinks it.
+const mqPhone = { matches: false, addEventListener() {} };
 const store = new Map();
 const ctx = vm.createContext({
   console,
-  matchMedia: () => mq,
+  matchMedia: (q) => (/max-width/.test(q) ? mqPhone : mq),
   URLSearchParams,
   document: doc,
   window: { addEventListener() {} },
@@ -29,7 +31,7 @@ const ctx = vm.createContext({
   fetch: async () => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => [] }),
   localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "watch.js", "actions.js", "shepherd.js", "sessions.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "waiting.js", "watch.js", "actions.js", "shepherd.js", "sessions.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 
 const agent = (target, o) => ({ target, session: target + "-id", status: "idle", summary: { text: "" }, project: "dotfiles", ...o });
 const state = (target, bucket, o) => ({ target, session_id: target + "-id", bucket, topic: `task of ${target}`, idle_min: 5, ...o });
@@ -56,9 +58,9 @@ const ROWS = [
 const TABLE = { q: "", state: "", shown: 3, total: 3, facets: [{ key: "project", clear: "", on: [], values: [{ q: "project:dotfiles", value: "dotfiles", n: 3, pct: 50, on: false }] }],
   states: [{ name: "live", n: 2 }, { name: "running", n: 0 }, { name: "needs you", n: 1, tone: "bad" }, { name: "stalled", n: 1, tone: "warn" }, { name: "ended today", n: 1, tone: "ok", means: "ended today" }, { name: "all", n: 3 }],
   columns: ["bucket", "project", "task", "by", "pr", "phases", "idle", "ctx", "acct", "harness", "close", "item", "source", "session", "machine"].map((key) => ({ key, sort: "", next_sort: key, next_dir: "asc" })) };
-const CAP = { parts: [{ text: "38 live: 14 hand, 18 dispatched (0/40 run units, 3 per pass), 6 other", warn: false, action: null, confirm: "" },
-  { text: "dispatch on, next 13:01", warn: false, action: null, confirm: "" },
-  { text: "shepherd timer stopped", warn: true, action: "runners-reload", confirm: "Reload the runners?" }], live: 38, unlinked: 21, errors: ["fleet-dispatch headroom: exit 1"] };
+const CAP = { parts: [{ name: "LIVE", value: "38", sub: "14 hand, 18 dispatched (0/40 run units, 3 per pass), 6 other", text: "38 live: 14 hand, 18 dispatched (0/40 run units, 3 per pass), 6 other", warn: false, action: null, confirm: "" },
+  { name: "DISPATCH", value: "on", sub: "next 13:01", text: "dispatch on, next 13:01", warn: false, action: null, confirm: "" },
+  { name: "SHEPHERD", value: "stopped", sub: "", text: "shepherd timer stopped", warn: true, action: "runners-reload", confirm: "Reload the runners?" }], live: 38, unlinked: 21, errors: ["fleet-dispatch headroom: exit 1"] };
 // GET /api/action's rows the tests press (hub-core action_table::table, serialized).
 const ROWS_ACT = [
   { name: "runners-reload", label: "Reload", describe: "re-arm the timers", danger: false, confirm: "once", on: "runners", params: [] },
@@ -68,7 +70,8 @@ const ROWS_ACT = [
 
 function setup() {
   mq.matches = false;
-  run(`st.tab = "sessions"; st.sel = null; st.view = "page"; st.views = {}; st.arg = ""; api = __api; AB.rows = __d.act; AB.armed = {}; AB.msg = {}; AB.vals = {}; AB.busy = {};
+  run("QUERY.clear()"); // each test reads afresh, as on a new page
+  run(`st.tab = "sessions"; st.sel = null; st.view = "page"; st.views = {}; st.arg = ""; api = __api; AB.rows = __d.act; AB.armed = {}; AB.msg = {}; AB.vals = {};
     st.agents = __d.agents; wst.data = __d.watch; shst.data = __d.shep; sst.data = __d.table; sst.cap = __d.cap; sst.snap = null; sst.snapErr = null;`, {
     act: ROWS_ACT,
     table: { rows: ROWS, errors: [], table: TABLE },
@@ -78,14 +81,19 @@ function setup() {
       lanes: { t0: 0, until: 86400000, lanes: [{ target: "a:1", gone: false, segs: [{ a: 0, b: 86400000, key: "WORKING", span: "00:00-00:00" }] }, { target: "old:2", gone: true, segs: [] }] } },
     shep: { target: "hub/shep:1", status: "idle", pass: { flags: [], why: "", now: "pass 0123abcd running, 4m:", attach: "tmux attach -t sh", last: "no verdict on record", totals: "last 24h: 1 passes, 0 nudges, 0 escalations, 0 skips; 2 due, 0 skipped, 0 paged" }, ledger: { due: [{}, {}] }, rundowns: [] },
   });
+  // The page already holds these answers (query.js), so a show reads only what is stale or missing.
+  run(`querySet("/api/watch", wst.data); querySet("/api/sessions/capacity", sst.cap); querySet(sst.path(), sst.data)`);
 }
 
-test("the header is hub-core's parts: a stopped timer is amber with a Reload, and nothing runs until confirmed", async () => {
+test("the header is hub-core's parts as typed tiles: a stopped timer is amber with a Reload, and nothing runs until confirmed", async () => {
   setup();
   run("sst.render()");
   let html = boxes["ov-sessions"].innerHTML;
-  assert.match(html, /38 live: 14 hand, 18 dispatched \(0\/40 run units, 3 per pass\), 6 other<\/span> \| <span class="">dispatch on, next 13:01/);
-  assert.match(html, /<span class="capwarn">shepherd timer stopped<\/span> <span class="abar" data-abar="cap:2"><button class="btn sm" data-abn="runners-reload"[^>]*>Reload<\/button>/);
+  assert.match(html, /<div class="kb-tiles roomy stats">/);
+  assert.match(html, /<div class="kb-tile" style="--c:var\(--b-working\)"><span class="tl">LIVE<\/span><span class="tv">38<\/span><span class="ts1">14 hand, 18 dispatched \(0\/40 run units, 3 per pass\), 6 other<\/span><\/div>/);
+  assert.match(html, /<span class="tl">DISPATCH<\/span><span class="tv">on<\/span><span class="ts1">next 13:01<\/span>/);
+  assert.doesNotMatch(html, / \| /, "no run-on line of parts");
+  assert.match(html, /<div class="kb-tile" style="--c:var\(--b-stalled\)"><span class="tl">SHEPHERD<\/span><span class="tv">stopped<\/span><span class="ts1"> <span class="abar" data-abar="cap:2"><button class="btn sm" data-abn="runners-reload"[^>]*>Reload<\/button>/);
   assert.equal(html.match(/data-abn/g).length, 1, "a running timer has no button");
   assert.match(html, /21 of 38 live sessions have no queue item <button class="btn sm" data-unlinked>Show/);
   assert.match(html, /fleet-dispatch headroom: exit 1/, "what could not be read says so");
@@ -96,7 +104,7 @@ test("the header is hub-core's parts: a stopped timer is amber with a Reload, an
     run(`abPress("cap:2", { abn: "runners-reload" })`);
     run("sst.render()");
     html = boxes["ov-sessions"].innerHTML;
-    assert.match(html, /Reload the runners\? <button class="btn sm" data-abgo >Yes, reload<\/button>/, "the part's own confirm words");
+    assert.match(html, /Reload the runners\? <button class="btn sm" data-abgo data-pending="ab:[^"]*">Yes, reload<\/button>/, "the part's own confirm words");
     assert.doesNotMatch(html, /data-abn=/);
     assert.deepEqual(sent.filter(([p]) => p.startsWith("/api/action")), [], "arming runs nothing");
     await run(`abPress("cap:2", { abgo: "" })`);
@@ -295,15 +303,18 @@ test("a fleet worker's session opens on its screen, with no conversation to read
 test("from 900px an open session lists the table's rows beside it, the open one marked; narrower, none", async () => {
   setup();
   mq.matches = true;
+  await new Promise(setImmediate); // an earlier test's read in flight lands first, so it cannot fire a read in this one
   run(`__load = load; load = () => {}; __asked = []; api = async (u) => { __asked.push(u); return { rows: [], table: TABLE }; }`);
   await run(`openSession("hub/b:1-id")`);
   const html = boxes.side.innerHTML;
   assert.equal((html.match(/class="srow/g) || []).length, 3, "every row of the table's page");
   assert.match(html, /<button class="srow on" data-key="hub\/b:1">/, "the open session is marked");
   assert.match(html, /data-ts=/, "the state chips filter it");
-  assert.equal(run("__asked.length"), 0, "a read table is not read again to draw it");
+  assert.deepEqual(plain(run("__asked")), [], "a read table that holds the open session is not read again to draw it");
+  await new Promise(setImmediate);
+  run(`__asked.length = 0`);
   run(`sst.data = null`);
-  run(`refreshSessions()`);
+  run(`sessQ.onEvent({ kind: "queue" })`);
   await new Promise(setImmediate);
   assert.match(run("__asked.join()"), /^\/api\/sessions\/table/, "an open session keeps the list fresh");
   mq.matches = false;
@@ -325,10 +336,12 @@ test("every row is a link to its page, keeping the table's view for Back", () =>
 });
 
 test("a transcript that answers after the view moved back to the page does not cover it", async () => {
+  run("QUERY.clear()");
   await run(`(async () => {
     let answer; api = () => new Promise((r) => { answer = r; });
     st.sel = { target: "hub/a:1" }; st.view = "transcript"; $("scroll").innerHTML = "the page";
     const loading = load();
+    for (let i = 0; !answer && i < 20; i++) await null; // query() asks api() a few ticks in
     st.view = "page"; answer({ start: 0, end: 1, events: [] });
     await loading;
   })()`);
@@ -380,7 +393,8 @@ test("a page that cannot be read says why, and one for a session left since is n
   assert.match(boxes.scroll.innerHTML, /no such session/);
   boxes.scroll.innerHTML = "kept";
   ctx.PAGE_STUB = PAGE;
-  run(`api = async () => { st.sel = { target: "other", session: "other", actions: [] }; return PAGE_STUB; }; st.sel = { target: "a", session: "a", actions: [] }`);
+  // The page of the session opened since is read too and fails: only the first one's answer is the page.
+  run(`api = async (u) => { if (!u.endsWith("t=a")) throw new Error("not this one"); st.sel = { target: "other", session: "other", actions: [] }; return PAGE_STUB; }; st.sel = { target: "a", session: "a", actions: [] }`);
   await run(`loadPage()`);
   await new Promise(setImmediate);
   assert.doesNotMatch(boxes.scroll.innerHTML, /ucp-394 \(done/, "the first session's page does not land on the second");
@@ -389,13 +403,13 @@ test("a page that cannot be read says why, and one for a session left since is n
 test("a page refreshes with the feed, the transcript is not read for it, and the table stays unread", async () => {
   setup();
   ctx.PAGE_STUB = PAGE;
-  run(`__asked = []; api = async (u) => { __asked.push(u); return PAGE_STUB; }; st.sel = { target: "s9", session: "s9", actions: [] }`);
-  run(`refreshSessions()`);
+  run(`__asked = []; api = async (u) => { __asked.push(u); return u === "/api/watch" ? wst.data : PAGE_STUB; }; st.sel = { target: "s9", session: "s9", actions: [] }`);
+  run(`sessQ.onEvent({ kind: "watch" })`);
   await new Promise(setImmediate);
-  assert.equal(run("__asked.join()"), "/api/sessions/page?t=s9");
-  run(`st.view = "transcript"; __asked.length = 0; refreshSessions()`);
+  assert.deepEqual(plain(run("__asked")).sort(), ["/api/sessions/page?t=s9", "/api/watch"], "the feed and the page, no table");
+  run(`st.view = "transcript"; __asked.length = 0; sessQ.onEvent({ kind: "watch" })`);
   await new Promise(setImmediate);
-  assert.equal(run("__asked.length"), 0);
+  assert.deepEqual(plain(run("__asked")), ["/api/watch"], "on the transcript the page is not read");
 });
 
 test("the table and the side list draw the page the server sends, with its pager and no more button", () => {
@@ -426,6 +440,49 @@ test("a session opened off the side list's page reads the page holding it; a pag
   assert.equal(run("__asked.join()"), "/api/sessions/table?pg=3");
   mq.matches = false;
   run(`load = __load; st.sel = null; st.views = {}`);
+});
+
+test("under 900px an open session opens the list as a drawer, read only while open, and a row tap switches and closes it", async () => {
+  setup();
+  await new Promise(setImmediate);
+  run(`__load = load; load = () => {}; __asked = []; api = async (u) => { __asked.push(u); return { rows: [], table: TABLE }; }`);
+  run(`st.tab = "sessions"; st.arg = "sessions"; st.page = "sessions/k0"; st.sel = { target: "hub/b:1", session: "hub/b:1-id" }; sst.data = __d`, { rows: ROWS, errors: [], table: TABLE });
+  run("renderSide()");
+  assert.equal(boxes.side.innerHTML, "", "closed: nothing drawn");
+  run(`sessQ.onEvent({ kind: "queue" })`);
+  await new Promise(setImmediate);
+  assert.doesNotMatch(run("__asked.join()"), /sessions\/table/, "closed: the table is not read");
+  run("__asked.length = 0");
+  run("sideDrawer(true)");
+  assert.equal(run("side.drawer"), true);
+  assert.equal((boxes.side.innerHTML.match(/class="srow/g) || []).length, 3, "open: the table's rows, compact");
+  await new Promise(setImmediate);
+  assert.match(run("__asked.join()"), /^\/api\/sessions\/table\?sel=hub%2Fb%3A1-id/, "opening reads the page holding the open session, so the rows are live");
+  run("__asked.length = 0");
+  run(`sessQ.onEvent({ kind: "queue" })`);
+  await new Promise(setImmediate);
+  assert.match(run("__asked.join()"), /sessions\/table/, "open: an event reads the table again");
+  run(`sideDrawer(false)`);
+  assert.equal(run("side.drawer"), false);
+  assert.equal(boxes.side.innerHTML, "", "closed again: nothing drawn");
+  run(`sideDrawer(true); st.sel = null; renderSide()`);
+  assert.equal(run("side.drawer"), false, "leaving the session closes it");
+  mq.matches = true;
+  run(`st.sel = { target: "k0" }; sideDrawer(true)`);
+  assert.equal(run("side.drawer"), false, "from 900px the split pane stands and no drawer opens");
+  mq.matches = false;
+  run(`load = __load; api = __api; st.sel = null; st.tab = ""; st.arg = ""; st.page = ""`);
+});
+
+test("on a phone the Sessions tab draws the compact rows in place of the table, 900px and up the table", () => {
+  setup();
+  const body = () => run("sessionsBody(sst.data)");
+  assert.match(body(), /<tr class="click"/, "wide: the table");
+  mqPhone.matches = true;
+  const h = body();
+  assert.equal((h.match(/class="srow/g) || []).length, 3, "phone: one compact row each");
+  assert.doesNotMatch(h, /<table|<tr/, "phone: no wide table");
+  mqPhone.matches = false;
 });
 
 const VOCAB = ["NEEDS", "STALLED", "DONE", "LANDED", "CHAT", "WORKING", "PARKED"];
@@ -512,7 +569,7 @@ test("each inner tab reads only its own feed while shown", async () => {
   await new Promise(setImmediate);
   assert.equal(run("__asked.join()"), "/api/shepherd");
   // A queue event while Shepherd shows reads no table; it marks the table to read when it shows.
-  run(`__asked.length = 0; st.tab = "sessions"; tableFeed.onEvent({ kind: "queue" })`);
+  run(`__asked.length = 0; st.tab = "sessions"; sessQ.onEvent({ kind: "queue" })`);
   await new Promise(setImmediate);
   assert.doesNotMatch(run("__asked.join()"), /\/api\/sessions\/table/, "off its inner tab the table is not read");
   run(`__asked.length = 0; st.arg = "sessions"; TABS.sessions.inner("sessions")`);
@@ -589,8 +646,8 @@ test("an open session's facts are one line linking to the page, which shows the 
 
 test("Log's Rundowns draw the page the server sent under its pager, every card shut until opened, and ask for the URL's page", async () => {
   const shst = vm.runInContext("shst", ctx), per = 30;
-  Object.assign(shst, { data: null, err: null, read: null });
-  run('st.tab = "log"; st.views.log = "rdpg=2"');
+  Object.assign(shst, { data: null, err: null });
+  run('st.tab = "log"; st.arg = homeOf("log", "rundowns")[0]; st.views.log = "rdpg=2"');
   ctx.renderLogRundowns();
   assert.match(boxes["log-rundowns"].innerHTML, /Loading/, "the first render, before any data, says Loading");
   const rundowns = Array.from({ length: 3 }, (_, i) => ({ file: `r${per + i}.md`, title: { role: "title", text: `rundown-${per + i}` }, stamp: "2026-11-12 12:00 UTC", body: "a long sum-up" }));
@@ -607,8 +664,8 @@ test("Log's Rundowns draw the page the server sent under its pager, every card s
   assert.match(h, /33 newest/);
   assert.match(h, /data-tbl="rd"[\s\S]*class="tpager"[\s\S]*rows 31-33 of 33/);
   assert.doesNotMatch(h, /data-all|older</);
-  Object.assign(shst, { data: null, read: null });
-  run('st.tab = "sessions"; st.views.log = ""');
+  Object.assign(shst, { data: null });
+  run('st.tab = "sessions"; st.arg = ""; st.views.log = ""');
 });
 
 test("a session opened here that wrote since carries the accent dot; the one in view and one never opened have none", () => {

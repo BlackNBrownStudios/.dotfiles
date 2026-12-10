@@ -7,6 +7,7 @@
 //! sentinel-watch.sh. The log lines are bytes, as the awk and sed read them: a stderr log need
 //! not be UTF-8, and its sample is cut at a byte, as `cut -c` cuts.
 
+use super::review::tsv;
 use super::routes::{is_space, lines_of, listed, tab_read, watch_key, Ctx};
 use super::watch::{self, Sed};
 use crate::clock::c_space;
@@ -92,7 +93,7 @@ fn row_key(runner: &[u8], norm: &[u8]) -> Vec<u8> {
 fn joined(lines: Vec<Vec<u8>>) -> Vec<u8> {
     lines
         .into_iter()
-        .flat_map(|l| l.into_iter().chain([b'\n']))
+        .flat_map(|l| l.into_iter().chain(*b"\n"))
         .collect()
 }
 
@@ -386,21 +387,16 @@ fn log_runs(ledger: &str, since: i64) -> Vec<(String, String, String)> {
         }
     }
     kept.sort_by(|a, b| json::cmp(a.at("finished"), b.at("finished")));
-    let tsv = |v: &Value| match v {
-        Value::Null => String::new(),
-        Value::Str(s) => s
-            .replace('\\', "\\\\")
-            .replace('\t', "\\t")
-            .replace('\n', "\\n")
-            .replace('\r', "\\r"),
-        v => v.to_json(),
-    };
-    kept.iter()
-        .map(|r| {
-            let err = r.at("err").items();
-            (tsv(r.at("name")), tsv(&err[0]), tsv(&err[1]))
-        })
-        .collect()
+    // jq's @tsv stops the stream at a name it cannot write, keeping the lines before it
+    let mut rows = Vec::new();
+    for r in kept {
+        let err = r.at("err").items();
+        let (Ok(name), Ok(a), Ok(b)) = (tsv(r.at("name")), tsv(&err[0]), tsv(&err[1])) else {
+            break;
+        };
+        rows.push((name, a, b));
+    }
+    rows
 }
 
 /// The `len` bytes of `file` from `start`, each line `re` matches (`grep -aiE`) with tabs, CRs and

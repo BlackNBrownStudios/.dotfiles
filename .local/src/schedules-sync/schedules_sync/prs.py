@@ -14,7 +14,7 @@ from datetime import timezone
 from .base import GhDeferred, GhError, iso, older, parse_iso, past_stale, read_sync, when, write_json
 from .config import FAILED, FJ_PAGE, JOBS_LEDGER, LIB_DIR, OVERLAP, PER_PAGE, PRS_ONLY, STALE, WAKE_LIB
 from .forge import fj, gh, gh_page
-from .ledger import job_key, newest_attempts, read_ledger, stale_why, write_ledger
+from .ledger import job_key, newest_attempts, read_ledger, run_id_pick, stale_why, write_ledger
 from .workflows import has_prs, read_repos
 
 
@@ -34,9 +34,8 @@ PR_ROW = 3
 PR_STATES = ("open", "merged", "closed", "all")
 PR_OPTS = {"--state", "--since", "--branch"}
 RED = FAILED + ("cancelled", "action_required", "startup_failure")  # pr-ci.sh's red_re
-# pr_checks' raw-line picks: every sha and run id a ledger line names, nested ones too, so the pick is a superset.
+# pr_checks' raw-line pick: every sha a ledger line names, nested ones too, so the pick is a superset.
 SHA_RE = re.compile(r'"sha":\s*"([^"]+)"')
-RUN_ID_RE = re.compile(r'"run_id":\s*"?(\d+)')
 # so_pr_index's revert word: "revert-safe" is not one, and "reverted in #N" names the reverter.
 REVERT_RE = r"(?i)\brevert(s|ed|ing)?(?![-\w])(?!\s+(in|by)\b)"
 
@@ -359,7 +358,7 @@ def pr_checks_all(groups):
                 failed_of[g, i] = failed
     ids = {str(r["id"]) for runs in failed_of.values() for r in runs}
     jobs = (read_ledger(only, JOBS_LEDGER, job_key,
-                        pick=lambda line: any(i in ids for i in RUN_ID_RE.findall(line)))[0] or {}) if ids else {}
+                        pick=run_id_pick(ids))[0] or {}) if ids else {}
     for g, (forge, repo, rows) in enumerate(groups):
         for i, p in enumerate(rows):
             red = []
