@@ -298,7 +298,7 @@ pub(super) fn agentctl(paths: &Paths, since: i64, at: i64) -> Got {
 }
 
 /// One invocation's journald records, folded.
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Inv {
     unit: String,
     started: Option<i64>,
@@ -338,8 +338,8 @@ fn fold_journal(invs: &mut HashMap<String, Inv>, l: &str, units: &HashSet<String
 }
 
 /// The finished runs among the folded invocations.
-fn journal_jobs(invs: HashMap<String, Inv>) -> Vec<Job> {
-    invs.into_iter()
+fn journal_jobs(invs: &HashMap<String, Inv>) -> Vec<Job> {
+    invs.iter()
         .filter_map(|(id, i)| {
             // A start with no end is either running (listed from systemd) or cut off by the
             // journal's own retention; neither is a finished run.
@@ -362,7 +362,9 @@ fn journal_jobs(invs: HashMap<String, Inv>) -> Vec<Job> {
             j.started = i.started;
             j.finished = Some(fin);
             j.secs = i.started.map(|s| fin - s);
-            j.log = Some(LogRef::Journal { invocation: id });
+            j.log = Some(LogRef::Journal {
+                invocation: id.clone(),
+            });
             Some(j)
         })
         .collect()
@@ -389,6 +391,44 @@ fn journal_args(since: i64, units: &HashSet<String>) -> Vec<String> {
     args
 }
 
+/// How far before the last read the next one starts, so a record journald wrote while that read
+/// ran is not missed. Re-read records fold to the same invocation, so the overlap costs nothing.
+const JOURNAL_OVERLAP_SECS: i64 = 30;
+
+/// The folded runs of the last journald read. A read of 24h of the timer units' records cost 14
+/// of 90 CPU-s in a 60 s window of the hub (every run marker write re-read the window), so the
+/// next read asks journald only for what is new since this one and folds it in.
+struct JournalCache {
+    units: HashSet<String>,
+    /// The earliest record time the cache covers: the `since` of the read that began it.
+    from: i64,
+    /// When the last read began: the records written before it are all in `invs`.
+    read_at: i64,
+    invs: HashMap<String, Inv>,
+}
+
+impl JournalCache {
+    /// The cache when it covers `units` from `since` on, else none: a full read starts one.
+    fn usable(cache: Option<JournalCache>, since: i64, units: &HashSet<String>) -> Option<Self> {
+        cache.filter(|c| &c.units == units && c.from <= since)
+    }
+
+    /// Where the next journald read starts.
+    fn read_from(&self) -> i64 {
+        self.read_at - JOURNAL_OVERLAP_SECS
+    }
+
+    /// Forget the runs that ended (or, unfinished, began) before `since`.
+    fn prune(&mut self, since: i64) {
+        self.invs
+            .retain(|_, i| i.finished.or(i.started).is_none_or(|t| t >= since));
+    }
+}
+
+/// The cache between reads. A read takes it, so a second concurrent read does a full one rather
+/// than waiting, and a failed read leaves none behind.
+static JOURNAL: std::sync::Mutex<Option<JournalCache>> = std::sync::Mutex::new(None);
+
 pub(super) fn timers(since: i64, at: i64) -> Got {
     let next = match timers_next() {
         Ok(n) => n,
@@ -400,17 +440,36 @@ pub(super) fn timers(since: i64, at: i64) -> Got {
         .filter(|u| !u.starts_with(AGENTCTL_PREFIX))
         .collect();
     let mut errors = vec![];
-    let mut invs = HashMap::new();
-    let args = journal_args(since, &units);
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut jobs = vec![];
     // With no unit to match, journalctl would read every unit's records and keep none.
     if !units.is_empty() {
-        if let Err(e) = run_lines("journalctl", &args, |l| fold_journal(&mut invs, l, &units)) {
-            errors.push(e);
-            invs.clear();
+        let prior = JournalCache::usable(
+            JOURNAL.lock().unwrap_or_else(|p| p.into_inner()).take(),
+            since,
+            &units,
+        );
+        let (from, read_from) = match &prior {
+            Some(c) => (c.from, c.read_from()),
+            None => (since, since),
+        };
+        let mut invs = prior.map(|c| c.invs).unwrap_or_default();
+        let args = journal_args(read_from, &units);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        match run_lines("journalctl", &args, |l| fold_journal(&mut invs, l, &units)) {
+            Ok(()) => {
+                let mut c = JournalCache {
+                    units: units.clone(),
+                    from,
+                    read_at: at,
+                    invs,
+                };
+                c.prune(since);
+                jobs = journal_jobs(&c.invs);
+                *JOURNAL.lock().unwrap_or_else(|p| p.into_inner()) = Some(c);
+            }
+            Err(e) => errors.push(e),
         }
     }
-    let mut jobs = journal_jobs(invs);
     let patterns: Vec<&str> = units.iter().map(String::as_str).collect();
     if !patterns.is_empty() {
         match live(&patterns) {
@@ -442,7 +501,76 @@ mod tests {
         for l in text.lines() {
             fold_journal(&mut invs, l, units);
         }
-        journal_jobs(invs)
+        journal_jobs(&invs)
+    }
+
+    fn inv(started: Option<i64>, finished: Option<i64>) -> Inv {
+        Inv {
+            unit: "a.service".into(),
+            started,
+            finished,
+            ..Default::default()
+        }
+    }
+
+    fn cache(from: i64, read_at: i64, units: &[&str]) -> JournalCache {
+        JournalCache {
+            units: units.iter().map(|u| u.to_string()).collect(),
+            from,
+            read_at,
+            invs: HashMap::new(),
+        }
+    }
+
+    #[test]
+    fn a_cache_is_used_only_for_the_same_units_and_a_window_it_covers() {
+        let set = |u: &[&str]| -> HashSet<String> { u.iter().map(|u| u.to_string()).collect() };
+        let c = || Some(cache(100, 500, &["a.service"]));
+        let ok = JournalCache::usable(c(), 200, &set(&["a.service"])).unwrap();
+        assert_eq!(ok.read_from(), 500 - JOURNAL_OVERLAP_SECS);
+        assert!(JournalCache::usable(c(), 100, &set(&["a.service"])).is_some());
+        assert!(
+            JournalCache::usable(c(), 50, &set(&["a.service"])).is_none(),
+            "earlier than covered"
+        );
+        assert!(JournalCache::usable(c(), 200, &set(&["a.service", "b.service"])).is_none());
+        assert!(JournalCache::usable(None, 200, &set(&["a.service"])).is_none());
+    }
+
+    #[test]
+    fn a_later_read_folds_the_end_of_a_run_the_cache_saw_start() {
+        let units: HashSet<String> = ["a.service".to_string()].into();
+        let line = |msg: &str, ts: i64| {
+            format!(
+                r#"{{"MESSAGE_ID":"{msg}","USER_UNIT":"a.service","USER_INVOCATION_ID":"i1","JOB_RESULT":"done","__REALTIME_TIMESTAMP":"{}"}}"#,
+                ts * 1_000_000
+            )
+        };
+        let mut c = cache(0, 1000, &["a.service"]);
+        fold_journal(&mut c.invs, &line(MSG_STARTING, 990), &units);
+        assert!(
+            journal_jobs(&c.invs).is_empty(),
+            "a start with no end is not a finished run"
+        );
+        // The next read starts before the cached one began, so it re-reads the start too.
+        fold_journal(&mut c.invs, &line(MSG_STARTING, 990), &units);
+        fold_journal(&mut c.invs, &line(MSG_FINISHED, 1010), &units);
+        let jobs = journal_jobs(&c.invs);
+        assert_eq!(jobs.len(), 1, "the overlap does not double a run");
+        assert_eq!(jobs[0].secs, Some(20));
+    }
+
+    #[test]
+    fn prune_drops_runs_that_left_the_window_and_keeps_unfinished_ones_inside_it() {
+        let mut c = cache(0, 1000, &["a.service"]);
+        c.invs.insert("old".into(), inv(Some(10), Some(20)));
+        c.invs.insert("old-start".into(), inv(Some(10), None));
+        c.invs.insert("new".into(), inv(Some(90), Some(95)));
+        c.invs.insert("open".into(), inv(Some(99), None));
+        c.prune(50);
+        let mut keys: Vec<_> = c.invs.keys().cloned().collect();
+        keys.sort();
+        assert_eq!(keys, ["new", "open"]);
     }
 
     #[test]
