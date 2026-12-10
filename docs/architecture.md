@@ -21,10 +21,11 @@ This is a stow repo: its tree mirrors `$HOME`, so the table documents the home t
 | `.github/` | CI workflows |
 | `containers/` | Container image definitions (the fleet agent) |
 | `etc/` | System files copied to `/etc` by provisioning |
+| `work-machine/` | The work-machine kit, left out of stow: `manifest` lists every path `work-deploy` links on a work machine ([operations/work-machine.md](operations/work-machine.md)) |
 | `Media/` | Wallpapers and images |
 | `docs/` | These docs |
 | `tests/` | The bats suites, their fixtures and helpers, one tier per folder |
-| `.bashrc`, `.zshrc`, `.zprofile`, `.commonrc`, `.tmux.conf`, `.gitconfig`, `.shellcheckrc`, `.ai-rc` | Shell and tool rc files deployed to `$HOME` |
+| `.bashrc`, `.zshrc`, `.zshenv`, `.zprofile`, `.commonrc`, `.tmux.conf`, `.gitconfig`, `.shellcheckrc`, `.ai-rc` | Shell and tool rc files deployed to `$HOME` |
 | `.gitattributes`, `.gitignore`, `.gitmodules`, `.stow-local-ignore` | Git and stow control files |
 | `README.md`, `CHANGELOG.md`, `AGENTS.md`, `CLAUDE.md` | Front-door docs; `AGENTS.md` (the repo rules every CLI reads) and `CLAUDE.md` (imports it) are excluded from stow |
 
