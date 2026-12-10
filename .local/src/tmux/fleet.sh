@@ -37,7 +37,8 @@
 set -uo pipefail
 SELF="$(realpath "$0")"
 
-AGENTCTL_CONF_DIR="${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}"
+# shellcheck source=../../lib/settings.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../lib/settings.sh"   # AGENTCTL_CONF_DIR
 # Both names, same precedence as .local/bin/agentctl - see the note there.
 AGENTCTL_STATE_DIR="${AGENTCTL_STATE_DIR:-${AGENTCTL_STATE:-$HOME/.local/state/agentctl}}"
 # Staleness is judged once, in the shared lib, so this view and the MQTT/Prometheus

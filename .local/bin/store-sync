@@ -105,7 +105,6 @@ EXIT_NO_COMMIT=3
 ADD_TRIES=3
 HOST_TAG="$(uname -n | cut -d. -f1)"
 LOG="$SYNC_DIR/sync.log"
-PEER="$SYNC_DIR/peer"
 # "<HEAD> <remote ref>" of the last merge that conflicted: retrying that pair cannot succeed.
 CONFLICT="$SYNC_DIR/conflict"
 BACKUP_FAILS="$SYNC_DIR/backup-failures"
@@ -1290,7 +1289,7 @@ cmd_sync() {
     esac
   done
   # A write hook on a machine that is not a peer yet does nothing; the timer logs why.
-  if [ ! -d "$STORE/.git" ] || { [ "$NEEDS_JOIN" = 1 ] && [ ! -f "$PEER" ]; }; then
+  if [ ! -d "$STORE/.git" ] || { [ "$NEEDS_JOIN" = 1 ] && [ ! -f "$(store_peer_file)" ]; }; then
     [ "$bg" = 1 ] && exit 0
     if [ ! -d "$STORE/.git" ]; then
       [ "$NEEDS_JOIN" = 0 ] && { log "ERROR: $STORE is not a git clone (notes-bootstrap sets it up)"; exit 1; }
@@ -1422,7 +1421,7 @@ cmd_join() {
     if [ "$ahead" = 0 ] && { [ "$keep" = 1 ] || [ -z "$(g status --porcelain)" ]; }; then
       g merge -q --ff-only "refs/remotes/origin/$BRANCH" >/dev/null 2>&1 \
         || die "a dirty file here is also changed on origin; commit or move it, then join again"
-      mkdir -p "$SYNC_DIR"; printf 'joined %s in place\n' "$(date -Is)" > "$PEER"
+      mkdir -p "$SYNC_DIR"; printf 'joined %s in place\n' "$(date -Is)" > "$(store_peer_file)"
       log "JOIN: $STORE is a peer clone in place at $(g rev-parse --short HEAD)"
       return 0
     fi
@@ -1450,7 +1449,7 @@ cmd_join() {
   fi
   mv "$new" "$STORE" || die "could not move the clone into $STORE"
   apply_remotes
-  mkdir -p "$SYNC_DIR"; printf 'joined %s by a fresh clone\n' "$(date -Is)" > "$PEER"
+  mkdir -p "$SYNC_DIR"; printf 'joined %s by a fresh clone\n' "$(date -Is)" > "$(store_peer_file)"
   log "JOIN: $STORE is a fresh peer clone at $(g rev-parse --short HEAD)${moved:+; the old store is kept at $moved}"
 }
 
