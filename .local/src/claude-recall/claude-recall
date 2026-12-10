@@ -24,6 +24,7 @@ Usage:
   claude-recall answer-lag [--days N | --since DATE|ISO] [--over N] [--project P] [--json]
   claude-recall tool-output [--days N | --since DATE|ISO]
                             [--by tool|command|filetype|kind|day|week|project]...
+                            [--kind hand|dispatched|runner|subagent]
                             [--top K] [--json]
 
 Examples:
@@ -34,6 +35,7 @@ Examples:
   claude-recall stats --kind prompt --origin interactive --min 3   # skill candidates
   claude-recall stats --kind agent --by week
   claude-recall tool-output --by command          # which Bash commands fill the context, and their wall time
+  claude-recall tool-output --kind hand --by command   # the same, for hand sessions only
   claude-recall tool-output --by filetype         # which kinds of file reads fill it
   claude-recall tool-output --by skill            # the tokens each skill's spans spent
 
@@ -61,7 +63,7 @@ from claude_recall.search import cmd_search
 from claude_recall.sessions import cmd_cards, cmd_list, cmd_roots, cmd_show
 from claude_recall.stats import DEFAULT_KINDS, STATS_KINDS, cmd_stats
 from claude_recall.tool_calls import cmd_tool_calls
-from claude_recall.tool_output import LONG_TURNS, cmd_tool_output, tool_output_by
+from claude_recall.tool_output import LONG_TURNS, SESSION_KINDS, cmd_tool_output, tool_output_by
 
 
 def main():
@@ -138,6 +140,11 @@ def main():
                          "scan (default tool); --json then maps each cut to its rows")
     to.add_argument("--top", type=int, default=25, help="rows for tool/command/project (0 = all)")
     to.add_argument("--project", "-p", help="substring match on repo")
+    to.add_argument("--kind", choices=SESSION_KINDS,
+                    help="keep one session kind before every cut, totals included: hand, dispatched "
+                         "(one-shot), runner or subagent. A subagent thread counts with its parent's "
+                         "kind, so --kind hand holds a hand session's subagents; --kind subagent keeps "
+                         "only those threads. (--by kind is the other cut: main or subagent.)")
     to.add_argument("--json", action="store_true")
     to.set_defaults(func=cmd_tool_output)
 

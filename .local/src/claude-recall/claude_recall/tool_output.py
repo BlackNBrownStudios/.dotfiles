@@ -4,6 +4,7 @@ A part of claude-recall (entry: .local/src/claude-recall/claude-recall, which ke
 """
 
 import argparse
+import functools
 import json
 import re
 from datetime import datetime
@@ -12,7 +13,7 @@ from types import SimpleNamespace
 
 from .base import BOLD, c, days_ago, DIM, iter_files, parse_line, project_of, result_text, window_bound
 from .commands import bash_head, read_target, USAGE_FIELDS
-from .classify import BODY_RE, human_prompt, stats_repo, user_text
+from .classify import BODY_RE, human_prompt, session_kind, stats_repo, user_text
 
 
 # A stretch of this many responses with no compaction is a long run: every tool result in it is
@@ -227,6 +228,41 @@ def tool_output_file(path, since, until, emit, skills=False):
     settle(False)
     if in_win and kind == "main":
         emit("session", {"project": project or "?", "turns": in_win})
+
+
+SESSION_KINDS = ("hand", "dispatched", "runner", "subagent")  # --kind: classify.session_kind's values
+
+
+@functools.cache
+def _main_kind(path):
+    """A main transcript's session kind, from its first typed (non-meta, not a tool result) user record;
+    a transcript with none reads as hand; None when the file cannot be read."""
+    entry = prompt = None
+    try:
+        with path.open(errors="replace") as fh:
+            for line in fh:
+                if '"type":"user"' not in line:
+                    continue
+                rec = parse_line(line)
+                if rec and rec.get("type") == "user" and not rec.get("isMeta") and user_text(rec) is not None:
+                    entry, prompt = rec.get("entrypoint"), user_text(rec)
+                    break
+    except OSError:
+        return None
+    return session_kind(path, entry, prompt)
+
+
+def keeps_kind(path, want):
+    """Whether a transcript is in a --kind cut. Each is classed once (cached by path); a subagent
+    thread has the kind of the session that pays for it, its parent's transcript, unless want is
+    "subagent", which keeps only those threads. A subagent whose parent transcript is gone matches
+    no session kind."""
+    if "subagents" not in path.parts:
+        return want != "subagent" and _main_kind(path) == want
+    if want == "subagent":
+        return True
+    parent = path.parent.parent.with_suffix(".jsonl")
+    return parent.is_file() and _main_kind(parent) == want
 
 
 def response_tokens(r):
@@ -488,6 +524,8 @@ def cmd_tool_output(a):
                 continue
         except OSError:
             continue
+        if a.kind and not keeps_kind(real, a.kind):
+            continue
         seen.add(real)
         files += 1
         tool_output_file(real, since, until, partial(_tally, st, a.project), st.skills)
@@ -497,13 +535,15 @@ def cmd_tool_output(a):
     if a.json:
         # One cut keeps the flat shape; several make `by` a list and `rows` a map from each cut.
         one = len(st.cuts) == 1
-        print(json.dumps({"since": since, "until": a.until and until,
+        print(json.dumps({"since": since, "until": a.until and until, "kind": a.kind,
                           "by": st.cuts[0]["by"] if one else list(orders),
                           "transcripts": files, "totals": st.totals,
                           "rows": orders[st.cuts[0]["by"]] if one else orders,
                           "long_runs": long_runs, "cache_write_by_cause": st.cw_by_cause,
                           "context_split": st.split, "sessions": sessions, "hook_turns": st.hooks}, indent=1))
         return 0
+    if a.kind:
+        print(c(DIM, f"only {a.kind} sessions' transcripts (a subagent's counts with its parent's kind)"))
     _print_tool_output_head(st, since, files, sessions, long, a.long_turns)
     for i, (by, order) in enumerate(orders.items()):
         if i:
