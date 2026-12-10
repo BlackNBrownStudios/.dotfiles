@@ -16,6 +16,8 @@
 
 # A watch whose last poll is older than this many intervals is stale.
 WATCH_STALE_FACTOR=3
+# The dir every reader reads the verdicts from (above); a test points it at a sandbox.
+WATCH_STATE_DIR="${WATCH_STATE_DIR:-$HOME/.local/state/watch-companion}"
 
 # watch_interval_secs <manifest> -> the poll interval in seconds. Same grammar and
 # 300s default as watch-companion-loop's to_secs.
