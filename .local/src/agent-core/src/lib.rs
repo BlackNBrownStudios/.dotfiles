@@ -10,6 +10,7 @@ pub mod admission;
 pub mod agent;
 pub mod asks;
 pub mod caller;
+pub mod conf;
 pub mod dialog;
 pub mod fmt;
 pub mod heap;

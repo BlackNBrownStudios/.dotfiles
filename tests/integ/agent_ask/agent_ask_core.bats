@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# agent-ask lib/store.sh, queue.sh, session.sh and the helpers view.sh holds: the ask-store helpers the verbs share: option naming, field drops, load_ask, ages and wrapping, the queue holds, the human-cancel floor, parking and session lookups.
+# agent-ask lib/store.sh, queue.sh and session.sh: the ask-store helpers the verbs share: option naming, field drops, load_ask, the queue holds, the human-cancel floor, parking and session lookups.
 # Each case sources the lib (and the .local/lib files it reads) into the test; HOME is sandboxed. The setup and helpers are in common.bash beside it.
 # shard-seconds: 6 (an estimate, never measured)
 
@@ -13,7 +13,7 @@ core() {
   # The store helpers call the Rust front by $ASK_BIN, as the entry sets it: the sandbox's bin.
   ASK_BIN="$SANDBOX/bin"
   local lib
-  for lib in store queue session view; do
+  for lib in store queue session; do
     # shellcheck source=/dev/null
     . "$REPO_ROOT/.local/src/agent-ask/lib/$lib.sh"
   done
@@ -88,27 +88,6 @@ STUB
   assert_equal "${ASK[options]}" 'a|b'
   assert_equal "${ASK[last]}" 'no newline'
   assert_equal "${#ASK[@]}" 5
-}
-
-@test "core age_of and wrap: minutes under an hour, hours under two days, then days; unparseable is empty; wrap indents every line to the card width" {
-  core
-  assert_equal "$(age_of "$(date -d '-5 minutes' +%FT%T%z)")" 5m
-  assert_equal "$(age_of "$(date -d '-90 minutes' +%FT%T%z)")" 1h
-  assert_equal "$(age_of "$(date -d '-47 hours' +%FT%T%z)")" 47h
-  assert_equal "$(age_of "$(date -d '-80 hours' +%FT%T%z)")" 3d
-  assert_equal "$(age_of "$(date -d '+2 hours' +%FT%T%z)")" 0m
-  run age_of 'not a date'
-  assert_success; assert_output ''
-  CARD_WIDTH=24 run wrap '  ' 'one two three four five six seven eight'
-  assert_success
-  for l in "${lines[@]}"; do
-    [[ "$l" == '  '[!\ ]* && "${#l}" -le 24 && "$l" != *' ' ]] || { echo "bad line: '$l'" >&2; return 1; }
-  done
-  read -ra words <<<"${lines[*]}"
-  assert_equal "${words[*]}" 'one two three four five six seven eight'
-  # A width under 20 wraps at 20, never narrower.
-  CARD_WIDTH=5 run wrap '' 'aaaa bbbb cccc dddd eeee ffff'
-  assert_line --index 0 'aaaa bbbb cccc dddd'
 }
 
 @test "core queue_waits and queue_holders: from one ask-holds read, by whole id; an unreadable queue holds nothing and says so in QUEUE_READ" {
