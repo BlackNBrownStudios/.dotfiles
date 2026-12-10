@@ -148,7 +148,7 @@ function budgetSection(d) {
     `${b.stale ? "" : `, <b>as of</b> ${when(b.as_of)}`}</div>`;
   const level = b.stale || b.needs.length || b.partial.length ? "warn" : null;
   const partial = b.partial.length ? `<div class="warn">partial, not counted: ${esc(b.partial.join(", "))}</div>` : "";
-  const needs = b.needs.length ? `<h3 class="warn">Needs a look ${b.needs.length}</h3>` + b.needs.map((n) => `<div class="warn">${esc(n)}</div>`).join("") : "";
+  const needs = b.needs.length ? `<h3 class="warn">Needs a look ${b.needs.length}</h3>` + b.needs.map((n) => `<div class="warn">${esc(shownFull(n))}</div>`).join("") : "";
   const shares = (xs) => xs.map((x) => `${esc(x.name)} ${esc(x.usd)}`).join(", ");
   // Our cash in each group (agents, CI, infra), so far and by month end.
   const groups = `<div><b>By group</b> ${b.groups.map((g) => `${esc(g.name)} ${esc(g.spent)} so far, ${esc(g.month)} by month end`).join("; ")}</div>`;
