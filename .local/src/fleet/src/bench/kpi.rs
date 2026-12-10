@@ -70,7 +70,7 @@ pub(super) fn put(o: &mut Obj, k: &str, v: Value) {
 }
 
 /// jq's `split(" ")` on a key list: none for an empty one, an empty key between two spaces.
-fn split(s: &str) -> impl Iterator<Item = &str> {
+pub(super) fn split(s: &str) -> impl Iterator<Item = &str> {
     s.split(' ').filter(move |_| !s.is_empty())
 }
 

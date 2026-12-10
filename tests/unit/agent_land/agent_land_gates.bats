@@ -414,6 +414,37 @@ EOF
   assert_equal "$(jq -r .note <<<"$output")" 'validation failed on #42 at 01234567 (validate-crit-01234567): judge_conf drops an empty override'
 }
 
+@test "validate: a requeued item whose validate: names the old head's item is pointed at the new head's, and its verdict posts (ar-8632)" {
+  item crit
+  fm crit 'sessions: s-author' 'validate: validate-crit-aaaaaaaa'
+  vitem validate-crit-aaaaaaaa crit 'sessions: s-old'
+  mkdir -p "$AGENT_QUEUE_DIR/done"
+  mv "$AGENT_QUEUE_DIR"/running/*-validate-crit-aaaaaaaa.md "$AGENT_QUEUE_DIR/done/"
+  vitem validate-crit-01234567 crit 'sessions: s-validator'
+  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-01234567 run "$LAND" 42 --item crit --verdict fail --note 'a stale cap'
+  assert_failure 1
+  assert_output --partial "validate: crit's validate: named validate-crit-aaaaaaaa, now validate-crit-01234567"
+  assert_output --partial 'validate failed: validate-crit-01234567 failed #42 on 01234567'
+  assert_equal "$(jq -r '.[0] | "\(.state) \(.description)"' "$NOTES_FIXTURE/review.json")" 'failure validate-crit-01234567: a stale cap'
+  run agent-queue show crit --json
+  assert_equal "$(jq -r '"\(.state) \(.validate)"' <<<"$output")" 'queued validate-crit-01234567'
+}
+
+@test "validate: a live validate item for an older head does not take validate: from the new head's (ar-8632)" {
+  item crit
+  fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
+  vitem validate-crit-01234567 crit 'sessions: s-validator'
+  vitem validate-crit-aaaaaaaa crit 'sessions: s-old'
+  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  touch "$NOTES_FIXTURE/head.foreign"
+  CLAUDE_CODE_SESSION_ID=s-old AGENT_QUEUE_ITEM=validate-crit-aaaaaaaa run "$LAND" 42 --item crit --verdict fail --note old
+  assert_failure 2
+  assert_output --partial "--verdict comes from the session of crit's validate item (validate-crit-01234567)"
+  run agent-queue show crit --json
+  assert_equal "$(jq -r .validate <<<"$output")" validate-crit-01234567
+}
+
 @test "validate: --verdict fail skips the landing-only gates: a plan with a skipped phase and an open sibling PR on the item (ar-8034)" {
   # NEGATIVE CONTROL: before ar-8034 the validate prompt's full flags failed twice on #4776: --plan refused a
   # "- [-]" phase line, and a sibling PR naming the item demanded --partial, so the fail verdict never posted.
