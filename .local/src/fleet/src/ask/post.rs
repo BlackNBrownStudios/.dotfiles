@@ -462,7 +462,11 @@ fn kind_floor(kind: &str, text: &str) -> Res<String> {
             Ok("approval".into())
         }
         Ok(None) => Ok(kind.into()),
-        Err(rc) => no(&format!("agent-ask post: the check for work the human asked for could not run (exit {rc}), so nothing was filed"), EX_MISSING),
+        // post.sh read a failed human_floor as no floor; the ask still goes to the judge.
+        Err(rc) => {
+            eprintln!("agent-ask post: the human_floor check failed (exit {rc}), so the ask keeps its kind");
+            Ok(kind.into())
+        }
     }
 }
 
@@ -916,9 +920,12 @@ fn human_work_options(env: &Env, file: &Path) -> Res<()> {
     let floor = match sys::reads("human_cancel \"$1\"", &[&file.to_string_lossy()]) {
         Ok(None) => return Ok(()),
         Ok(Some(f)) => f,
+        // post.sh read a failed human_cancel as no floor (`|| return 0`).
         Err(rc) => {
-            let _ = fs::remove_file(file);
-            return no(&format!("agent-ask post: the check for work the human asked for could not run (exit {rc}), so nothing was filed"), EX_BAD_CALL);
+            eprintln!(
+                "agent-ask post: the human_cancel check failed (exit {rc}), so the options stay"
+            );
+            return Ok(());
         }
     };
     drop_evidence_refusal(env, file, &floor)?;

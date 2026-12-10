@@ -70,8 +70,8 @@ fn delivery(a: &Ask) -> (&'static str, String) {
         }
         "queued" => ("queued", "waiting for agent-ask deliver".into()),
         "delivering" => ("sending", "agent-ask deliver is running it".into()),
-        "done" => ("delivered", note.unwrap_or(delivery).to_string()),
-        "failed" => ("not sent", note.unwrap_or(delivery).to_string()),
+        "done" => ("delivered", note.unwrap_or("").to_string()),
+        "failed" => ("not sent", note.unwrap_or("").to_string()),
         "seen" => (
             "not sent",
             format!("{}; the human read it", note.unwrap_or("")),
@@ -222,13 +222,8 @@ fn call_line(call: &Value) -> String {
         let sha: String = call.at("prompt_sha").text().chars().take(7).collect();
         parts.push(format!("prompt {sha}"));
     }
-    let exit = call.at("exit");
-    let exit = if matches!(exit, Value::Null) {
-        "?".into()
-    } else {
-        exit.text()
-    };
-    parts.push(format!("exit {exit}"));
+    let unknown = Value::Str("?".into());
+    parts.push(format!("exit {}", call.or("exit", &unknown).text()));
     format!("call      {}", parts.join("  "))
 }
 
