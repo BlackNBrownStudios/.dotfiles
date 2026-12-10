@@ -210,12 +210,17 @@ worked_item() {
 # repoint_validate: the item's validate: names another head's validate item, and this session is the live validate
 # item filed for this item (its slug is validate_item_slug's, it is tagged validate and `after:` this item): a
 # requeued item whose new head's validate item was filed while validate: kept the old name (ar-8356, ar-8632).
-# validate: is pointed at it, so the verdict posts; any other session leaves validate: as it is.
+# validate: is pointed at it, so the verdict posts, when it reviews the head now in the PR and its session did not work
+# the item; any other session leaves validate: as it is.
 repoint_validate() {
-  local vit vs
-  vs=${AGENT_QUEUE_ITEM:-}
+  local vit vs head
+  vs=${AGENT_QUEUE_ITEM:-} head=$(git rev-parse HEAD)
   [ -n "$vs" ] && [ "$vs" = "$(validate_item_slug "$item" "${vs##*-}")" ] || return 0
-  vit=$(aq_retry show "$vs" --json 2>/dev/null) || return 0
+  # Only the item for the head now in the PR: an older head's live item must not take the pointer from the newer one.
+  covers "${vs##*-}" || return 0
+  # A session that worked the item is refused by review_verdict, which must not have moved the pointer first.
+  [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && ! worked_item "$CLAUDE_CODE_SESSION_ID" >/dev/null || return 0
+  vit=$(aq_retry show "$vs" --json 2>/dev/null) || { echo "validate: could not read $vs, so $item's validate: is not checked against it" >&2; return 0; }
   jq -e --arg i "$item" '((.tags // "") | split(" ") | index("validate")) != null and ((.after // "") | split(" ") | index($i)) != null
     and (.state | test("^(queued|running|waiting|review)$"))' <<<"$vit" >/dev/null || return 0
   echo "validate: $item's validate: named $(jq -r '.validate // "no item"' <<<"$it"), now $vs, the validate item filed for this head"

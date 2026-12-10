@@ -378,6 +378,20 @@ EOF
   assert_equal "$(jq -r '"\(.state) \(.validate)"' <<<"$output")" 'queued validate-crit-01234567'
 }
 
+@test "validate: a live validate item for an older head does not take validate: from the new head's (ar-8632)" {
+  item crit
+  fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
+  vitem validate-crit-01234567 crit 'sessions: s-validator'
+  vitem validate-crit-aaaaaaaa crit 'sessions: s-old'
+  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  touch "$NOTES_FIXTURE/head.foreign"
+  CLAUDE_CODE_SESSION_ID=s-old AGENT_QUEUE_ITEM=validate-crit-aaaaaaaa run "$LAND" 42 --item crit --verdict fail --note old
+  assert_failure 2
+  assert_output --partial "--verdict comes from the session of crit's validate item (validate-crit-01234567)"
+  run agent-queue show crit --json
+  assert_equal "$(jq -r .validate <<<"$output")" validate-crit-01234567
+}
+
 @test "validate: --verdict fail skips the landing-only gates: a plan with a skipped phase and an open sibling PR on the item (ar-8034)" {
   # NEGATIVE CONTROL: before ar-8034 the validate prompt's full flags failed twice on #4776: --plan refused a
   # "- [-]" phase line, and a sibling PR naming the item demanded --partial, so the fail verdict never posted.
