@@ -430,7 +430,7 @@ trainee_floor_log() { say "trainee floor: $1"; [ "$DRY" = 1 ] || logline "traine
 # is (trainee_floor_log): a silent starved floor goes unseen. Rc FLOOR_SHUT when nothing started.
 # Off with lanes.yaml trainee `candidates: []`.
 trainee_floor_start() {
-  local before=${STARTED:-0} why h hs=() shut=() dry=() queued board='' bread=0 bfail=0 it c key rc slug sb nr sf
+  local before=${STARTED:-0} why h hs=() shut=() dry=() queued board='' bread=0 bfail=0 it c key rc
   trainee_load
   mapfile -t hs < <(trainee_harnesses)
   trainee_floor_why; why=$FLOOR_WHY
@@ -477,18 +477,8 @@ trainee_floor_start() {
       it=$(agent-queue show "$PROMOTED" --json --points)
       say "trainee floor: promoted row $key to queue item $PROMOTED for $h"
     fi
-    slug=$(jq -r .slug <<<"$it") sb=${STARTED:-0} nr=${#NO_ROUTE[@]} sf=${START_FAILED:-}   # mechanism: no start counted yet is none
-    TRAINEE_PASS=1 TRAINEE_HARNESS=$h FLOOR_QUIET=1 UNITS_FREE=2 start_items "$it" 1; rc=$?
-    [ "$rc" = 0 ] || { rm -f "$refused"; trainee_floor_log "$h: the start of $slug ended the pass (rc $rc)"; return "$rc"; }
-    # start_items said why it did not start the pick; the floor's line names it too, so no harness goes unexplained.
-    if [ "${STARTED:-0}" -eq "$sb" ] && [ "$DRY" != 1 ]; then   # mechanism: no start counted yet is none
-      if [ "${#NO_ROUTE[@]}" -gt "$nr" ]; then why="no source with room: ${NO_ROUTE[-1]}"
-      elif [ "${START_FAILED:-}" != "$sf" ]; then why=${START_FAILED_WHY:-its launch failed}
-      elif [ -n "${PICK_WHY:-}" ]; then why=$PICK_WHY
-      else why="its start went no further (another start took it, its project is hidden here, or account usage is unreadable)"; fi
-      shut+=("$h: $slug did not start, $why")
-    fi
-    queued=$(jq -c --arg s "$slug" 'select(.slug != $s)' <<<"$queued")
+    trainee_start_one "$h" "$it" || { rc=$?; rm -f "$refused"; return "$rc"; }
+    queued=$(jq -c --arg s "$(jq -r .slug <<<"$it")" 'select(.slug != $s)' <<<"$queued")
   done
   rm -f "$refused"
   [ "${#shut[@]}" -eq 0 ] || { why=$(printf '%s; ' "${shut[@]}"); trainee_floor_log "${why%; }"; }
@@ -498,6 +488,22 @@ trainee_floor_start() {
   # 2026-11-23 it ran dry at 06:21 with free slots on go and ocfree, and nothing said so (ar-4739).
   [ "$DRY" = 1 ] || [ "$bfail" = 1 ] || trainee_dry_mark "${dry[@]}"
   [ "${STARTED:-0}" -gt "$before" ] || return "$FLOOR_SHUT"
+}
+
+# trainee_start_one <harness> <item json> -- start the harness's pick (start_items); a pick that did not start adds
+# why to the caller's shut list, which start_items said on stdout alone. Rc start_items', its floor line written
+# first when that ends the pass.
+trainee_start_one() {
+  local t_slug t_sb=${STARTED:-0} t_nr=${#NO_ROUTE[@]} t_sf=${START_FAILED:-} rc why   # mechanism: no start counted yet is none
+  t_slug=$(jq -r .slug <<<"$2")
+  TRAINEE_PASS=1 TRAINEE_HARNESS=$1 FLOOR_QUIET=1 UNITS_FREE=2 start_items "$2" 1; rc=$?
+  [ "$rc" = 0 ] || { trainee_floor_log "$1: the start of $t_slug ended the pass (rc $rc)"; return "$rc"; }
+  [ "${STARTED:-0}" -eq "$t_sb" ] && [ "$DRY" != 1 ] || return 0   # mechanism: no start counted yet is none
+  if [ "${#NO_ROUTE[@]}" -gt "$t_nr" ]; then why="no source with room: ${NO_ROUTE[-1]}"
+  elif [ "${START_FAILED:-}" != "$t_sf" ]; then why=${START_FAILED_WHY:-its launch failed}
+  elif [ -n "${PICK_WHY:-}" ]; then why=$PICK_WHY
+  else why="its start went no further (another start took it, its project is hidden here, or account usage is unreadable)"; fi
+  shut+=("$1: $t_slug did not start, $why")
 }
 
 # trainee_dry_mark <harness>... -- TRAINEE_DRY holds one "<harness> TAB <epoch>" line for each harness
