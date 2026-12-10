@@ -275,7 +275,8 @@ fn render(r: &Read, q: &Query) -> String {
             )),
             (_, loaded) => loaded
                 .as_ref()
-                .and_then(|a| a.note.as_ref().map(|n| n.full().to_string())),
+                .and_then(|a| a.note.as_ref())
+                .map(|n| n.full().into()),
         };
         let shown = LaneShown {
             workflow: l.workflow,
