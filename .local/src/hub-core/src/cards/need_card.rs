@@ -44,7 +44,13 @@ pub fn needs(home: &crate::home::Home) -> Card {
     // Nothing waiting is a green zero, never no data: Home answered.
     c.level = lvl(count, Level::Warn);
     if !home.errors.is_empty() {
-        c.error = Some(home.errors.join("; "));
+        c.error = Some(
+            home.errors
+                .iter()
+                .map(Shown::full)
+                .collect::<Vec<_>>()
+                .join("; "),
+        );
         if c.level == Level::Ok {
             c.level = Level::Warn;
         }

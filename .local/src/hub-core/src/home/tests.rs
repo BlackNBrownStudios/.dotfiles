@@ -191,7 +191,7 @@ fn an_unreadable_signal_source_is_said_not_shown_as_nothing() {
             "agentctl could not be read, so no budget stops are shown",
         ]
     );
-    assert!(!h.errors.iter().any(|e| e.contains("something-else")));
+    assert!(!h.errors.iter().any(|e| e.full().contains("something-else")));
 }
 
 #[test]
@@ -790,9 +790,9 @@ fn an_unreadable_agent_ask_is_said_not_shown_as_no_asks() {
     st["asks"] = json!([]);
     st["unreadable"] = json!(["agent-ask"]);
     let h = build(Some(&st), None, None, None, NOW);
-    assert!(h.errors.iter().any(|e| e.contains("agent-ask")));
+    assert!(h.errors.iter().any(|e| e.full().contains("agent-ask")));
     let ok = build(Some(&state()), None, None, None, NOW);
-    assert!(!ok.errors.iter().any(|e| e.contains("agent-ask")));
+    assert!(!ok.errors.iter().any(|e| e.full().contains("agent-ask")));
 }
 
 fn score(n: &Need) -> (bool, bool, u64, u64, i64, i64) {
@@ -1188,7 +1188,7 @@ fn an_ask_whose_task_is_the_row_stands_for_it_and_a_failed_board_read_is_said() 
     assert!(h
         .errors
         .iter()
-        .any(|e| e.starts_with("notes board --json: boom")));
+        .any(|e| e.full().starts_with("notes board --json: boom")));
     assert!(h.needs.iter().all(|n| n.kind != Kind::Sheet));
 }
 
@@ -1216,7 +1216,7 @@ fn health_keeps_the_known_domains_and_red_now_items_are_needs() {
     assert_eq!(h.exceptions().count(), 3);
     let red: Vec<&str> = h.needs.iter().map(|n| n.text.as_str()).collect();
     assert_eq!(red, ["watch:a", "watch:b"]);
-    assert!(h.errors[0].starts_with("no fleet state"));
+    assert!(h.errors[0].full().starts_with("no fleet state"));
 }
 
 #[test]
@@ -1370,7 +1370,7 @@ fn an_old_or_missing_fleet_state_says_so_and_a_fresh_one_says_nothing() {
         build(Some(st), None, None, None, NOW)
             .errors
             .into_iter()
-            .filter(|e| e.contains("fleet state"))
+            .filter(|e| e.full().contains("fleet state"))
             .collect::<Vec<_>>()
     };
     assert!(said(&state()).is_empty());
@@ -1382,17 +1382,14 @@ fn an_old_or_missing_fleet_state_says_so_and_a_fresh_one_says_nothing() {
     old["generated_epoch"] = json!(NOW - FLEET_STATE_STALE_SECS - 1);
     let e = said(&old);
     assert!(
-        e.len() == 1 && e[0].starts_with("fleet state stopped reporting at "),
+        e.len() == 1 && e[0].full().starts_with("fleet state stopped reporting at "),
         "{e:?}"
     );
     // a read still on its way is reading, never "no fleet state yet" (ar-919)
     let errs = build(None, None, None, None, NOW).errors;
+    assert!(errs.iter().any(|e| e == "fleet state: reading"), "{errs:?}");
     assert!(
-        errs.contains(&"fleet state: reading".to_string()),
-        "{errs:?}"
-    );
-    assert!(
-        !errs.iter().any(|e| e.contains("no fleet state")),
+        !errs.iter().any(|e| e.full().contains("no fleet state")),
         "{errs:?}"
     );
     // a state with no time at all cannot be judged fresh

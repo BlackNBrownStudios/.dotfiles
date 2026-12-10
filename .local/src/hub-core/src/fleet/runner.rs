@@ -47,7 +47,7 @@ pub struct Runner {
     pub at: i64,
     pub name: String,
     /// `<part>: <why>` for each part that could not be read; the rest still show.
-    pub errors: Vec<String>,
+    pub errors: Vec<Shown>,
     pub lane: String,
     pub description: String,
     pub enabled: bool,
@@ -225,7 +225,7 @@ pub fn read_with(
 ) -> Result<Runner, String> {
     let mut errors = vec![];
     let timers = jobs::timer_starts().unwrap_or_else(|e| {
-        errors.push(format!("timers: {e}"));
+        errors.push(Shown::note(&format!("timers: {e}")));
         HashMap::new()
     });
     let mut r = runner_with(paths, name, jobs::now(), &timers, judge_eval)?;
@@ -378,7 +378,7 @@ fn runner_with(
     Ok(Runner {
         at,
         name: name.to_string(),
-        errors,
+        errors: Shown::notes(errors),
         state: match (running_since, c.enabled) {
             (Some(_), _) => "running",
             (None, true) => "idle",
@@ -956,10 +956,10 @@ mod tests {
         let st = &paths.jobs.agentctl;
         assert_eq!(
             r.errors,
-            vec![format!(
+            vec![Shown::note(&format!(
                 "runs: 1 unreadable line(s) in {} skipped",
                 st.join("runs.jsonl").display()
-            )]
+            ))]
         );
         assert_eq!((r.lane.as_str(), r.state.as_str()), ("maintain", "running"));
         assert_eq!(r.running_since, Some(T - 120));
@@ -1282,13 +1282,15 @@ mod tests {
             format!("instructions for lane from {}\n", paths.agents.display()),
             "judge-eval is asked about the confs this page reads"
         );
-        assert_eq!(r.errors, Vec::<String>::new());
+        assert_eq!(r.errors, Vec::<Shown>::new());
 
         // SCORE alone makes a lane too (its judges read fails here: the stand-in only does prompts).
         let r = page(&paths, "scored");
         assert!(r.instructions.starts_with("instructions for scored"));
         assert!(
-            !r.errors.iter().any(|e| e.starts_with("instructions")),
+            !r.errors
+                .iter()
+                .any(|e| e.full().starts_with("instructions")),
             "{:?}",
             r.errors
         );
@@ -1307,8 +1309,8 @@ mod tests {
         assert_eq!(r.instructions, "");
         assert_eq!(r.errors.len(), 1);
         assert!(
-            r.errors[0].starts_with("instructions: ")
-                && r.errors[0].contains("prompts silent exited"),
+            r.errors[0].full().starts_with("instructions: ")
+                && r.errors[0].full().contains("prompts silent exited"),
             "{:?}",
             r.errors
         );
@@ -1317,7 +1319,9 @@ mod tests {
         let r = page(&paths, "lane");
         assert_eq!(r.instructions, "");
         assert!(
-            r.errors[0].starts_with(&format!("instructions: {}: ", paths.judge_eval)),
+            r.errors[0]
+                .full()
+                .starts_with(&format!("instructions: {}: ", paths.judge_eval)),
             "{:?}",
             r.errors
         );

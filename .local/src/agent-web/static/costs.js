@@ -356,7 +356,7 @@ function costsConsumers(d) {
   const c = d.consumers;
   if (!c || !c.table) return "";
   const open = secOpen(cost.open, "consumers");
-  const notes = [c.stale, ...c.errors].filter(Boolean).map((e) => `<div class="warn">${esc(e)}</div>`).join("");
+  const notes = [c.stale, ...c.errors].map(errText).filter(Boolean).map((e) => `<div class="warn">${esc(e)}</div>`).join("");
   return fold("csec", secHead("", "Consumers", tblCount(c.table), c.level === "ok" ? null : c.level),
     (notes ? `<div class="panel">${notes}</div>` : "") +
     tblBlock("c", "costs-cons", c.table, "search, or priority:low -status:ok", () => consumerRows(c)) +

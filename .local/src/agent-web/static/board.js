@@ -230,7 +230,7 @@ function bBody() {
   const parts = [esc(bst.feed.count || ""), esc(bst.feed.tiers || ""), waiting ? `${waiting} waiting in inboxes` : "", daily].filter(Boolean);
   const said = bst.msg ? (bst.bad ? errPanel(bst.msg, { id: "b-msg" }) : `<div class="cline muted" id="b-msg">${esc(bst.msg)}</div>`) : "";
   return said + `<div class="muted qstats">${parts.join(" | ")}</div>` +
-    errPanels((bst.feed.errors || []).map((e) => `no forecast or queue state: ${e}`)) +
+    errPanels((bst.feed.errors || []).map((e) => `no forecast or queue state: ${errText(e)}`)) +
     (rows.length
       ? bEpics() && bEpicGap(t)
         ? errPanel(`The board feed has no ${bEpicGap(t)} column: restart agent-web to match this page.`, { card: true })

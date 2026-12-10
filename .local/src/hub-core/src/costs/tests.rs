@@ -72,26 +72,28 @@ fn the_card_read_runs_no_fleet_bench_and_names_only_the_cards_errors() {
     let ran = spy.0.borrow().clone();
     assert!(ran.iter().all(|a| !a.starts_with("fleet-bench")), "{ran:?}");
     assert!(
-        c.errors.iter().all(|e| !e.starts_with("fleet-bench")),
+        c.errors
+            .iter()
+            .all(|e| !e.full().starts_with("fleet-bench")),
         "{:?}",
         c.errors
     );
     // Every error the card read raised is a card error, and the files only the tab draws are not
     // read: calls.jsonl is missing here and names nothing.
     assert_eq!(c.errors, c.card_errors);
-    assert!(c.errors.iter().all(|e| !e.contains("calls.jsonl")));
+    assert!(c.errors.iter().all(|e| !e.full().contains("calls.jsonl")));
     // Negative control: the full read names the missing calls ledger, and fleet-bench's failure,
     // under `errors` only.
     let full = read(&spy, &paths, NOW);
     assert!(full
         .errors
         .iter()
-        .any(|e| e.starts_with("fleet-bench models")));
-    assert!(full.errors.iter().any(|e| e.contains("calls.jsonl")));
+        .any(|e| e.full().starts_with("fleet-bench models")));
+    assert!(full.errors.iter().any(|e| e.full().contains("calls.jsonl")));
     assert!(full
         .card_errors
         .iter()
-        .all(|e| !e.starts_with("fleet-bench")));
+        .all(|e| !e.full().starts_with("fleet-bench")));
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -121,7 +123,7 @@ fn the_amber_sections_are_the_ones_that_need_a_look() {
     // A Consumers input that could not be read needs a look on its own.
     c.consumers
         .errors
-        .push("agentctl list --json: not found".into());
+        .push(Shown::note("agentctl list --json: not found"));
     assert_eq!(amber_of(&c), ["burn", "consumers"]);
 }
 
@@ -363,7 +365,7 @@ fn costs() -> Costs {
 fn a_whole_read_reads_back_for_a_restart() {
     let mut c = costs();
     c.tokens = crate::tokens::from_snapshots(&c.snapshots, NOW);
-    c.errors = vec!["prometheus: down".into()];
+    c.errors = vec![Shown::note("prometheus: down")];
     c.card_errors = c.errors.clone();
     assert!(c.tokens.is_some() && c.live.is_some() && !c.spend_days.is_empty());
     crate::assert_reads_back(&c);

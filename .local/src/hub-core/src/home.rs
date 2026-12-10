@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::boards;
+use crate::display::Shown;
 use crate::fleet::ts;
 use crate::infra::Infra;
 use crate::proposals::Proposal;
@@ -618,7 +619,7 @@ pub struct Home {
     /// them on Alerts.
     pub health: Vec<Chip>,
     /// What could not be read, so a short list never reads as an all-clear.
-    pub errors: Vec<String>,
+    pub errors: Vec<Shown>,
     /// The tmux targets of the sessions the Sessions card counts: live (`session_table::is_live`)
     /// and nobody's fleet session (`session_table::is_machine`). `waiting_sessions` keeps only
     /// these, so the Needs you card's Sessions part counts the set the Sessions card does.
@@ -1144,7 +1145,8 @@ impl Home {
             }
             Err(e) => {
                 self.proposals_failed = true;
-                self.errors.push(format!("{e}, so no proposals are shown"));
+                self.errors
+                    .push(Shown::note(&format!("{e}, so no proposals are shown")));
             }
         }
     }
@@ -1211,12 +1213,12 @@ pub fn build(
         Value::Null => Reading::Never,
         _ => Reading::of_age(s["generated_epoch"].as_i64(), now, FLEET_STATE_STALE_SECS),
     }) {
-        None => h.errors.push("fleet state: reading".into()),
+        None => h.errors.push(Shown::note("fleet state: reading")),
         Some(Reading::Live) => {}
-        Some(r) => h.errors.push(format!(
+        Some(r) => h.errors.push(Shown::note(&format!(
             "{} (fleet-state.timer writes it every minute)",
             r.words("fleet state")
-        )),
+        ))),
     }
     let state = state.unwrap_or(&Value::Null);
     for u in state["unreadable"]
@@ -1232,11 +1234,13 @@ pub fn build(
             "holds" => "no standing holds are shown",
             _ => continue,
         };
-        h.errors.push(format!("{u} could not be read, so {what}"));
+        h.errors
+            .push(Shown::note(&format!("{u} could not be read, so {what}")));
     }
     if let Some(Err(e)) = board {
-        h.errors
-            .push(format!("{e}, so no human-sheet rows are shown"));
+        h.errors.push(Shown::note(&format!(
+            "{e}, so no human-sheet rows are shown"
+        )));
     }
     let (human, routed) = by_owner(needs(
         state,
@@ -1247,15 +1251,15 @@ pub fn build(
     (h.needs, h.decisions) = by_decision(human);
     h.routed = routed;
     if let Some(q) = queue {
-        h.errors.extend(q.errors.iter().cloned());
+        h.errors.extend(Shown::notes(&q.errors));
     }
 
     match infra {
-        None => h.errors.push("Prometheus: reading".into()),
-        Some(i) if !i.ok => h.errors.push(format!(
+        None => h.errors.push(Shown::note("Prometheus: reading")),
+        Some(i) if !i.ok => h.errors.push(Shown::note(&format!(
             "Prometheus: {}",
             i.error.as_deref().unwrap_or("did not answer")
-        )),
+        ))),
         Some(i) => {
             h.health = i.health();
             h.vitals = crate::vitals::read(i);

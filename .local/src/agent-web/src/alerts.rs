@@ -88,7 +88,7 @@ struct Body<'a> {
     watches: Vec<WatchRow<'a>>,
     counts: &'a alerts::Counts,
     strip: &'a std::collections::BTreeMap<&'static str, usize>,
-    errors: Vec<&'a str>,
+    errors: Vec<hub_core::display::Shown>,
     pending: Vec<&'a Pending>,
     rows: Vec<FiringRow<'a>>,
     table: Summary,
@@ -472,7 +472,12 @@ fn render(
         watches: watches.into_iter().map(WatchRow::of).collect(),
         counts: &a.counts,
         strip: &a.strip,
-        errors: a.errors.iter().map(String::as_str).chain(err).collect(),
+        errors: a
+            .errors
+            .iter()
+            .cloned()
+            .chain(err.map(hub_core::display::Shown::note))
+            .collect(),
         pending,
         rows: rows.into_iter().map(FiringRow::of).collect(),
         table,
@@ -715,7 +720,7 @@ mod tests {
         let v: serde_json::Value =
             serde_json::from_str(&render(&a, Err(&down), &query(&[]))).unwrap();
         assert_eq!(v["pending"], serde_json::json!([]));
-        assert_eq!(v["errors"], serde_json::json!([down]));
+        assert_eq!(v["errors"][0]["text"], serde_json::json!(down));
         assert_eq!(v["pulse"][0]["name"], "ntfy");
         assert_eq!(v["pulse"][0]["tone"], "neutral", "no data, never ok");
         assert_eq!(v["pulse"][0]["why"]["text"], down.as_str());

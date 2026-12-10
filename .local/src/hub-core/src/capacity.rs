@@ -12,6 +12,7 @@ use chrono::{Local, TimeZone};
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::display::Shown;
 use crate::reading::NOT_READ;
 use crate::session_actions::Runner;
 use crate::session_table::{is_live, is_machine, is_unlinked, read_state};
@@ -87,7 +88,7 @@ pub struct Capacity {
     pub live: usize,
     pub unlinked: usize,
     /// `<source>: <why>` for each source that could not be read.
-    pub errors: Vec<String>,
+    pub errors: Vec<Shown>,
     /// The last pass's `headroom.json` as read, for the dispatch block (`dispatch_now`): one read
     /// serves the header and the block. Not part of the header's JSON.
     #[serde(skip)]
@@ -192,7 +193,7 @@ pub fn build(sessions: &[Value], src: Sources) -> Capacity {
         parts: vec![live_p, dispatch, shepherd],
         live,
         unlinked,
-        errors: src.errors,
+        errors: Shown::notes(src.errors),
         headroom: src.headroom,
     }
 }
@@ -506,7 +507,13 @@ mod tests {
         );
         std::fs::remove_dir_all(&d).unwrap();
         assert!(c.parts[0].text.contains("run units unknown"));
-        assert!(c.errors.iter().any(|e| e.starts_with("headroom.json: ")));
-        assert!(c.errors.iter().any(|e| e.starts_with("fleet-shepherd: ")));
+        assert!(c
+            .errors
+            .iter()
+            .any(|e| e.full().starts_with("headroom.json: ")));
+        assert!(c
+            .errors
+            .iter()
+            .any(|e| e.full().starts_with("fleet-shepherd: ")));
     }
 }

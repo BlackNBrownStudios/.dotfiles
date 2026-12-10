@@ -7,6 +7,7 @@ use std::collections::HashSet;
 
 use serde::Serialize;
 
+use crate::display::Shown;
 use crate::home::Level;
 use crate::links::Link;
 use crate::reading::NO_DATA;
@@ -612,7 +613,7 @@ fn room(mut c: Card, v: &crate::queue_verdict::Verdict) -> Card {
 /// A count, or `reading::NOT_READ` when the join's errors say its source (by the error's prefix)
 /// was not read.
 fn read_or(a: &crate::alerts::Alerts, source: &str, n: usize) -> String {
-    if a.errors.iter().any(|e| e.starts_with(source)) {
+    if a.errors.iter().any(|e| e.full().starts_with(source)) {
         crate::reading::NOT_READ.to_string()
     } else {
         n.to_string()
@@ -668,7 +669,13 @@ pub fn alerts(a: &crate::alerts::Alerts) -> Card {
         }];
     }
     if !a.errors.is_empty() {
-        c.error = Some(a.errors.join("; "));
+        c.error = Some(
+            a.errors
+                .iter()
+                .map(Shown::full)
+                .collect::<Vec<_>>()
+                .join("; "),
+        );
     }
     // The rows that need the human lead, in the tab's order; a row being fixed says by whom.
     let mut rows: Vec<_> = a.firing.iter().collect();
@@ -941,8 +948,8 @@ fn costs_error(k: &crate::costs::Costs, fc: &crate::fleet_cost::FleetCost) -> Op
     let errors: Vec<_> = k
         .card_errors
         .iter()
-        .chain(&fc.why)
-        .map(String::as_str)
+        .map(Shown::full)
+        .chain(fc.why.as_deref())
         .collect();
     (!errors.is_empty()).then(|| errors.join("; "))
 }
@@ -1293,7 +1300,13 @@ pub fn main_red(home: &crate::home::Home) -> Card {
     c.level = lvl(red.len(), Level::Red);
     // Home's nightly reds come from reads that can fail: a zero then is unknown, never green.
     if !home.errors.is_empty() {
-        c.error = Some(home.errors.join("; "));
+        c.error = Some(
+            home.errors
+                .iter()
+                .map(Shown::full)
+                .collect::<Vec<_>>()
+                .join("; "),
+        );
         if c.level == Level::Ok {
             c.level = Level::Warn;
         }

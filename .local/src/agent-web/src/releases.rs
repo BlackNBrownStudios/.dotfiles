@@ -231,7 +231,7 @@ pub async fn lanes(q: LanesQuery, (items, queue_error): (Vec<Item>, Option<Strin
         rel.errors.extend(queue_error);
         let b = runs.unwrap_or_else(|e| {
             Arc::new(hub_core::builds::Builds {
-                errors: vec![format!("build runs: {e}")],
+                errors: vec![hub_core::display::Shown::note(&format!("build runs: {e}"))],
                 ..Default::default()
             })
         });
@@ -265,11 +265,11 @@ fn page_reads(
     errors.extend(queue_error);
     let b = runs.unwrap_or_else(|e| {
         Arc::new(hub_core::builds::Builds {
-            errors: vec![format!("build runs: {e}")],
+            errors: vec![hub_core::display::Shown::note(&format!("build runs: {e}"))],
             ..Default::default()
         })
     });
-    errors.extend(b.errors.iter().cloned());
+    errors.extend(b.errors.iter().map(|e| e.full().to_string()));
     (rel, b, errors)
 }
 

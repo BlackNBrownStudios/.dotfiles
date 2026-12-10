@@ -25,6 +25,7 @@ use std::sync::OnceLock;
 use chrono::{DateTime, Local, TimeZone};
 use serde::{Deserialize, Serialize};
 
+use crate::display::Shown;
 use crate::jobs::systemd::AGENTCTL_PREFIX;
 use crate::jobs::{self, Job, State};
 use crate::table::{Row, Summary, Val, View};
@@ -96,7 +97,7 @@ pub struct Fleet {
     /// When the files were read, unix seconds.
     pub at: i64,
     /// `<part>: <why>` for each part that could not be read; the rest still show.
-    pub errors: Vec<String>,
+    pub errors: Vec<Shown>,
     pub workers: Vec<Worker>,
     /// Sessions' Runners table: the runners by tier (`who`).
     pub who: Vec<who::Who>,
@@ -653,7 +654,7 @@ pub fn files_with(paths: &Paths, judge_eval: Result<String, String>) -> Fleet {
     let dispatch = read_dispatch(paths, at, &mut errors);
     Fleet {
         at,
-        errors,
+        errors: Shown::notes(errors),
         workers,
         who,
         unled,

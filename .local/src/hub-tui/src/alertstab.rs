@@ -443,7 +443,11 @@ pub fn fixes(a: &Alerts, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
             Span::styled(format!("  {rest}"), style),
         ])
     };
-    if let Some(e) = a.errors.iter().find(|e| e.starts_with("fleet-bench reds:")) {
+    if let Some(e) = a
+        .errors
+        .iter()
+        .find(|e| e.full().starts_with("fleet-bench reds:"))
+    {
         return vec![
             head("read failed".into(), p.bad()),
             clip_line(Line::styled(format!("  {e}"), p.bad()), w),

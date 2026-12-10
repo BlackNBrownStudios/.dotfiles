@@ -180,7 +180,6 @@ key workflows
 
 open action_table/sessions.rs text 1
 open actions.rs actor 1
-open actions.rs errors 1
 open actions.rs reference 1
 open actions.rs reject 1
 open actions.rs text 2
@@ -192,7 +191,6 @@ open alertmanager.rs receivers 1
 open alertmanager.rs runbook 1
 open alerts.rs about 1
 open alerts.rs action 1
-open alerts.rs errors 1
 open alerts.rs evidence 1
 open alerts.rs fixing_by 1
 open alerts.rs place 1
@@ -206,7 +204,6 @@ open app_flags.rs text 1
 open app_flags.rs value 2
 open app_status.rs banner 1
 open app_status.rs check 1
-open app_status.rs errors 1
 open app_status.rs group 1
 open app_status.rs groups 1
 open app_status.rs latency_text 1
@@ -222,7 +219,6 @@ open audit.rs via 1
 open bar.rs activity 1
 open bar.rs alerts 1
 open bar.rs drain 1
-open bar.rs errors 1
 open bar.rs item 1
 open bar.rs name 3
 open bar.rs note 1
@@ -262,7 +258,6 @@ open briefing.rs builds 1
 open briefing.rs by_project 1
 open briefing.rs decisions 1
 open briefing.rs details 1
-open briefing.rs errors 3
 open briefing.rs landed 1
 open briefing.rs mail_stats 1
 open briefing.rs money 1
@@ -286,7 +281,6 @@ open budget.rs spent 3
 open budget.rs usd 1
 open budget.rs why 1
 open builds.rs conclusion 1
-open builds.rs errors 1
 open builds.rs event 1
 open builds.rs name 1
 open builds.rs quarantine_error 1
@@ -302,7 +296,6 @@ open burn.rs text 1
 open burn.rs used_text 1
 open burn.rs word 1
 open capacity.rs confirm 1
-open capacity.rs errors 2
 open capacity.rs name 1
 open capacity.rs sub 1
 open capacity.rs text 1
@@ -316,7 +309,6 @@ open cards.rs sub 1
 open cards.rs text 1
 open cards.rs value 1
 open cases.rs bundle 1
-open cases.rs errors 1
 open cases.rs event 1
 open cases.rs frame_ms 1
 open cases.rs infra 1
@@ -348,10 +340,7 @@ open ci.rs why 1
 open ci/pool_match.rs labels 1
 open ci/pools.rs labels 2
 open ci/pools.rs name 1
-open class_history.rs errors 1
 open class_history.rs strip 1
-open costs.rs card_errors 1
-open costs.rs errors 2
 open costs.rs langfuse_error 1
 open costs.rs run_type 1
 open costs.rs src 1
@@ -420,7 +409,6 @@ open fleet.rs caps 1
 open fleet.rs description 2
 open fleet.rs detail 2
 open fleet.rs effect 2
-open fleet.rs errors 1
 open fleet.rs evidence 1
 open fleet.rs held_why 1
 open fleet.rs judge 1
@@ -445,7 +433,6 @@ open fleet.rs word 1
 open fleet.rs you 1
 open fleet/runner.rs action 1
 open fleet/runner.rs description 1
-open fleet/runner.rs errors 1
 open fleet/runner.rs evidence 1
 open fleet/runner.rs instructions 1
 open fleet/runner.rs name 2
@@ -498,7 +485,6 @@ open focus.rs text 1
 open gateway.rs budget 1
 open gateway.rs budget_duration 2
 open gateway.rs consumer 2
-open gateway.rs errors 2
 open gateway.rs fallback 1
 open gateway.rs head 1
 open gateway.rs models 1
@@ -512,7 +498,6 @@ open gateway.rs team 1
 open gateway.rs who 1
 open holds.rs reason 1
 open holds.rs resource 1
-open home.rs errors 1
 open home.rs item 1
 open home.rs name 1
 open home.rs proposals_head 1
@@ -523,7 +508,6 @@ open home.rs text 1
 open home/score.rs holds 1
 open host_history.rs cause 1
 open host_history.rs down_unread 1
-open host_history.rs errors 1
 open host_history.rs why 1
 open host_now.rs chip 1
 open host_now.rs device 1
@@ -535,12 +519,10 @@ open infra.rs detail 1
 open infra.rs error 1
 open infra.rs sub 1
 open infra.rs value 1
-open intake_review.rs errors 1
 open intake_review.rs held 1
 open intake_review.rs raw 1
 open intake_review.rs says 1
 open intake_review.rs text 1
-open intake_trace.rs errors 1
 open intake_trace.rs line 1
 open intake_trace.rs stopped 1
 open intake_trace.rs why 1

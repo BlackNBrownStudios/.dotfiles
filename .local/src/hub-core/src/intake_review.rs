@@ -15,6 +15,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
 
+use crate::display::Shown;
 use crate::gateway::Conf;
 use crate::intake::{json, run, RUNNERS};
 use crate::intake_trace::{self, DAYS_MAX};
@@ -128,7 +129,8 @@ pub struct Review {
     pub projects: Vec<String>,
     /// Each project inbox with its `#inbox/off` switch.
     pub inboxes: Vec<Inbox>,
-    pub errors: Vec<String>,
+    #[serde(deserialize_with = "crate::display::read::notes")]
+    pub errors: Vec<Shown>,
 }
 
 /// The projects at `inbox off` in `notes projects --switches` (`<project> TAB <switch> TAB <value>`).
@@ -265,22 +267,23 @@ pub fn read(runner: &dyn Runner) -> Review {
     let off = run(runner, SWITCHES)
         .map(|o| inbox_off(&o))
         .unwrap_or_else(|e| {
-            r.errors.push(format!("{}: {e}", SWITCHES.join(" ")));
+            r.errors
+                .push(Shown::note(&format!("{}: {e}", SWITCHES.join(" "))));
             BTreeSet::new()
         });
     if let Err(e) = board(runner, &off, &mut r) {
-        r.errors.push(e);
+        r.errors.push(Shown::note(&e));
     }
     let trace = intake_trace::read(runner, DAYS_MAX);
     r.errors.extend(trace.errors);
     traced(&mut r.lines, &trace.lines);
     match run(runner, REPORT).and_then(|o| json::<Vec<Kept>>(REPORT, &o)) {
         Ok(kept) => join(&mut r.lines, kept),
-        Err(e) => r.errors.push(e),
+        Err(e) => r.errors.push(Shown::note(&e)),
     }
     match run(runner, RUNNERS).and_then(|o| json::<Vec<Conf>>(RUNNERS, &o)) {
         Ok(confs) => r.runner_on = confs.iter().find(|c| c.name == RUNNER).map(|c| c.enabled),
-        Err(e) => r.errors.push(e),
+        Err(e) => r.errors.push(Shown::note(&e)),
     }
     r
 }
@@ -298,7 +301,7 @@ pub fn render(r: &Review) -> String {
         "inbox-triage {runner}; {} lines waiting, {kept} with a kept answer",
         r.lines.len()
     )];
-    out.extend(r.errors.iter().map(|e| format!("{NOT_READ}: {e}")));
+    out.extend(r.errors.iter().map(|e| format!("{NOT_READ}: {}", e.full())));
     for l in &r.lines {
         let hash = l.hash.as_deref().unwrap_or("-");
         let held = l.held.as_ref().map_or(String::new(), |h| format!(" ({h})"));
@@ -390,7 +393,7 @@ mod tests {
         let r = read(&fake(&all_readers(Ok(KEPT))));
         // agent-web keeps the review across a restart, so it reads back whole.
         crate::assert_reads_back(&r);
-        assert_eq!(r.errors, Vec::<String>::new());
+        assert_eq!(r.errors, Vec::<Shown>::new());
         assert_eq!(r.runner_on, Some(false));
         assert_eq!(
             r.projects,
@@ -521,7 +524,7 @@ mod tests {
         let mut readers = all_readers(Ok("[]"));
         readers[1].1 = Ok(&empty);
         let r = read(&fake(&readers));
-        assert_eq!(r.errors, Vec::<String>::new());
+        assert_eq!(r.errors, Vec::<Shown>::new());
         assert!(r.lines.is_empty());
         assert_eq!(
             r.inboxes.len(),

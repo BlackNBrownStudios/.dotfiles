@@ -377,7 +377,7 @@ impl Controls {
     /// sessions with no queue item, and the chips.
     fn head(&self, p: Palette, w: usize) -> Vec<Line<'static>> {
         let mut out = vec![];
-        let warn = |e: &String| clip_line(Line::styled(e.clone(), p.warn()), w);
+        let warn = |e: &str| clip_line(Line::styled(e.to_string(), p.warn()), w);
         if let Some(c) = &self.capacity {
             let span = |x: &Part| {
                 let hint = if x.action.is_some() {
@@ -402,7 +402,7 @@ impl Controls {
             } else {
                 out.extend(spans.into_iter().map(|s| clip_line(Line::from(s), w)));
             }
-            out.extend(c.errors.iter().map(warn));
+            out.extend(c.errors.iter().map(|e| warn(e.text())));
             if c.unlinked > 0 {
                 let t = format!(
                     "{} of {} live sessions have no queue item (/item:none)",
@@ -411,7 +411,7 @@ impl Controls {
                 out.push(clip_line(Line::styled(t, p.dim()), w));
             }
         }
-        out.extend(self.feed.errors.iter().chain(&self.silent).map(warn));
+        out.extend(self.feed.errors.iter().chain(&self.silent).map(|e| warn(e)));
         let chips = self.table.status(&self.all, p);
         out.push(clip_line(Line::from(chips), w));
         out

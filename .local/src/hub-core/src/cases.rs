@@ -33,6 +33,7 @@ use std::process::{Command, Stdio};
 
 use serde_json::Value;
 
+use crate::display::Shown;
 use crate::junit::{self, PickRun};
 
 /// The ledger's columns, in order. A reader skips lines that start with `#`.
@@ -628,7 +629,7 @@ pub struct Report {
     pub refused: Vec<String>,
     pub none: usize,
     pub left: usize,
-    pub errors: Vec<String>,
+    pub errors: Vec<Shown>,
     /// Runs still to read when the cap or the budget stopped the pass.
     pub pending: usize,
     /// The gh wrapper held a read for the budget's reset.
@@ -708,7 +709,7 @@ pub fn ingest(
                 break;
             }
             Err(e) => {
-                rep.errors.push(format!("{tag}: {e}"));
+                rep.errors.push(Shown::note(&format!("{tag}: {e}")));
                 continue;
             }
         };
@@ -738,7 +739,7 @@ pub fn ingest(
             Outcome::None => Ok(()),
         };
         if let Err(e) = wrote {
-            rep.errors.push(format!("{tag}: {e}"));
+            rep.errors.push(Shown::note(&format!("{tag}: {e}")));
         }
     }
     rep.pruned = prune(root, now);

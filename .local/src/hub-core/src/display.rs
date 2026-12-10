@@ -137,6 +137,11 @@ impl Shown {
         Shown::plain(Role::Note, raw)
     }
 
+    /// [`Shown::note`] over each line of a list (a page's `errors`).
+    pub fn notes<S: AsRef<str>>(raw: impl IntoIterator<Item = S>) -> Vec<Shown> {
+        raw.into_iter().map(|s| Shown::note(s.as_ref())).collect()
+    }
+
     fn plain(role: Role, raw: &str) -> Shown {
         let whole = one_line(&text::clean(raw).shown());
         Shown::fit(role, &whole, &whole)
@@ -232,6 +237,12 @@ pub fn as_text<S: serde::Serializer>(s: &Shown, ser: S) -> Result<S::Ok, S::Erro
     ser.serialize_str(s.full())
 }
 
+/// [`as_text`] for a list: each [`Shown`] sent as its whole text (the bar's `errors`, which
+/// waybar's chain.sh reads as strings).
+pub fn as_texts<S: serde::Serializer>(v: &[Shown], ser: S) -> Result<S::Ok, S::Error> {
+    ser.collect_seq(v.iter().map(Shown::full))
+}
+
 /// A string a record is read from, made a [`Shown`] by its role constructor as it is read
 /// (`#[serde(deserialize_with = "display::read::title")]`), so a record parsed from another
 /// tool's JSON never holds a prose `String`.
@@ -313,6 +324,15 @@ pub mod read {
     /// [`note`] for an optional field: null or absent reads None (with `#[serde(default)]`).
     pub fn note_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Shown>, D::Error> {
         Ok(Option::<Raw>::deserialize(d)?.map(|r| r.shown(Role::Note, Shown::note)))
+    }
+
+    /// [`note`] for a list (a page's `errors`): a kept read written before the field was a
+    /// [`Shown`] holds plain strings, a newer one the written form.
+    pub fn notes<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Shown>, D::Error> {
+        Ok(Vec::<Raw>::deserialize(d)?
+            .into_iter()
+            .map(|r| r.shown(Role::Note, Shown::note))
+            .collect())
     }
 }
 
@@ -820,7 +840,9 @@ mod tests {
                 title: Shown::title(PHASE_ROW),
                 ..Default::default()
             }],
-            errors: vec!["Could not read the queue. Reload, or check agent-web's log.".into()],
+            errors: vec![Shown::note(
+                "Could not read the queue. Reload, or check agent-web's log.",
+            )],
             ..Default::default()
         };
         vec![

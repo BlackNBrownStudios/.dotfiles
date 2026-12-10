@@ -128,7 +128,8 @@ impl Got {
             crate::queue::read_candidates()
         );
         let feed = feed.unwrap_or_else(|e| std::sync::Arc::new(Err(e)));
-        let mut errors: Vec<String> = items_err.into_iter().chain(inbox.errors.clone()).collect();
+        let inbox_errors = inbox.errors.iter().map(|e| e.full().to_string());
+        let mut errors: Vec<String> = items_err.into_iter().chain(inbox_errors).collect();
         if let Err(e) = feed.as_ref() {
             errors.push(format!("board: {e}"));
         }
