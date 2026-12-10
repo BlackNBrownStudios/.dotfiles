@@ -387,7 +387,7 @@ _fh_stdin() { [ "${FLEET_SSH_STDIN:-0}" = 1 ] || _fh_tty; }
 # hp-victus, out of memory, kept the link up while its command never returned, and held calls 2 to 50
 # min (2026-12-10, ar-646); a caller's `timeout N` runs on the worker, where it never started. A call
 # past the deadline reads as a host that did not answer (255). With FLEET_SSH_WEDGED_DIR, a directory
-# one run owns (fleet-state.service's RuntimeDirectory), that host is skipped by every later call in
+# one run owns (fleet-state.service's RuntimeDirectory, or fleet_ssh_bound's), that host is skipped by every later call in
 # the run, so a wedged worker costs one deadline of wall time a run, not one a phase.
 _fh_ssh() {
   local dest="$1" opts=() n=-n tty=-T lim=() wedged='' start rc=0 deadline=${FLEET_SSH_DEADLINE:-0}   # mechanism: 0 is no deadline; a unit (fleet-state.service) or a tool's fleet_ssh_bound sets one

@@ -348,7 +348,9 @@ no_inherit() {
       unset RUNTIME_DIRECTORY
     fi
     [ -z "${INVOCATION_ID:-}" ] || set -- systemd-run --user --scope --quiet --collect "$@"
-    unset FLEET_SSH_DEADLINE FLEET_SSH_WEDGED_DIR   # this pass's bound (fleet_ssh_bound), never a server's sessions'
+    # This pass's bound (fleet_ssh_bound) never reaches a local server's sessions. A --host call keeps it: its
+    # server is the worker's, over ssh (which forwards no env), and that ssh is the call a wedged worker hangs.
+    case " $* " in *" --host "*) ;; *) unset FLEET_SSH_DEADLINE FLEET_SSH_WEDGED_DIR ;; esac
     exec "$@"
   )
 }

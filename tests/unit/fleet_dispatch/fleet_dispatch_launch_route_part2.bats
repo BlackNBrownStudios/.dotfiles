@@ -186,6 +186,22 @@ bats_require_minimum_version 1.5.0
 }
 
 
+@test "a start's wt new on a worker keeps the ssh deadline, and one here, whose tmux server outlives the start, drops it" {
+  two_items
+  worker '2.0 16 1 50' true '[]' '[]'
+  stub wt 'echo "wt $* deadline=${FLEET_SSH_DEADLINE:-none}" >> "$NOTES_FIXTURE/calls.log"; echo game-agent-1'
+  FLEET_SSH_DEADLINE=7 run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-game --host razer-laptop
+  assert_success
+  assert_called 'deadline=7'
+  run grep -c 'wt new --host razer-laptop .* deadline=7$' "$NOTES_FIXTURE/calls.log"
+  assert_output 1
+  # Negative control: the start here hands its wt new no deadline.
+  FLEET_SSH_DEADLINE=7 run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-app
+  assert_success
+  assert_called 'deadline=none'
+}
+
+
 @test "hosts names the queued items no worker could take, heavy and plan ones too, and why" {
   # 2026-11-19: Razer sat idle while the board's work was in repos it had not cloned. A heavy
   # item and a plan item are placeable since ar-2891, so a repo no worker clones is their gap too.
