@@ -1,6 +1,25 @@
-//! The JSON the queue's logs hold, read and written without a dependency (CI builds offline).
+//! The fleet crate's one JSON value model: `Value`, with the jq behaviour every port copies (jq's
+//! ordering, `//`, `length`, `sort_by`, `group_by`, `tonumber`, pretty print and number printing).
 //! `parse` takes one value, as jq's `fromjson` does; `stream` reads every value in a text, as
 //! jq's `inputs` does; `quote` writes a string as `jq -c` would.
+//!
+//! Why this is not `serde_json::Value`, which agent-core brings into the build. Each point was
+//! measured on serde_json 1.0.154 (the lock's), and each changes what a fleet tool prints:
+//! - Keys: a `Map` is a BTreeMap, so `{"b":1,"a":2}` prints `{"a":2,"b":1}`. jq keeps the input
+//!   order. The `preserve_order` feature restores it, as one new lock entry (indexmap).
+//! - Numbers: `1e2` prints `100.0` and `4.0` is a float, where jq 1.8 prints `1E+2` and `4.0`.
+//!   The `arbitrary_precision` feature keeps the written text, but cargo unifies a feature across
+//!   the build, so it would also reach agent-core's own use of serde_json.
+//! - NaN: no `Number` holds one, and `Value::from(f64::NAN)` is `null`. jq sorts nan below every
+//!   number but above null, which `cmp` keeps with `Value::Num(NAN)`.
+//! - Sites: about 1,200 matches on this enum's variants in 70 files would each change, and the
+//!   ports' parity tests run only in CI, so a miss shows after the push.
+//!
+//! So this stays the one jq-compatible layer, never a second model beside serde_json's: no fleet
+//! code names `serde_json` (agent-core's records are serde structs, read through their own types),
+//! and `fleet_names_no_other_json_model` fails the build when one does. A move onto serde_json
+//! starts by dropping those three reasons: the features above, a nan stand-in, and its own diff
+//! against the jq outputs the ports' tests pin.
 
 #[derive(Debug, Clone)]
 pub enum Value {
@@ -699,6 +718,38 @@ impl Parser<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fleet_names_no_other_json_model() {
+        fn rs(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    rs(&p, out);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    out.push(p);
+                }
+            }
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut files = Vec::new();
+        rs(&root.join("src"), &mut files);
+        assert!(files.len() > 20, "the walk found {} files", files.len());
+        let json_rs = root.join("src/json.rs");
+        for f in files.iter().filter(|f| **f != json_rs) {
+            let text = std::fs::read_to_string(f).unwrap();
+            assert!(
+                !text.contains("serde_json"),
+                "{} names serde_json: use json::Value (see json.rs's header)",
+                f.display()
+            );
+        }
+        let manifest = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
+        assert!(
+            !manifest.contains("serde_json"),
+            "Cargo.toml names serde_json"
+        );
+    }
 
     #[test]
     fn parses_what_jq_c_writes_and_writes_it_back() {
