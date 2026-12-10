@@ -718,6 +718,25 @@ renew_until() {
   assert_equal "$(holder "$ORIGIN")" b
 }
 
+sigpipe_ignored() { trap '' PIPE; "$@"; }
+
+@test "busy reads every oneshot lane before it answers, so a running first lane leaves no Broken pipe (ar-8536)" {
+  systemctl_stub
+  printf 'KIND=oneshot\nSCOPE=singleton\n' > "$AGENTCTL_CONF_DIR/aaa-first.conf"
+  printf 'KIND=oneshot\nSCOPE=singleton\n' > "$AGENTCTL_CONF_DIR/zzz-last.conf"
+  record a b true 10
+  on a renew >/dev/null
+  homes b a
+  record a b true 2000
+  touch "$SANDBOX/active.a.agentctl@aaa-first.service"
+  export FLEET_LEASE_NOW=$((T0 + 2460))
+  # A systemd unit ignores SIGPIPE (IgnoreSIGPIPE=yes), so a write to a closed pipe is reported, not fatal.
+  run --separate-stderr sigpipe_ignored on a renew
+  refute_output --partial handed
+  refute_regex "$stderr" 'Broken pipe'
+  assert_equal "$(holder "$ORIGIN")" a
+}
+
 @test "a holder that retakes its own lapsed lease keeps its tenure; a lease taken from another, or handed over, starts one" {
   systemctl_stub
   homes a
