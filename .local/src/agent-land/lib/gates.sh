@@ -117,8 +117,27 @@ stack_gate() {
   done
 }
 
+# own_validate <the item's validate: slug>: the validate item that reviews THIS PR. The item's one
+# validate: field names the latest filed, and a split item (public plus private, two PRs) files one per
+# PR, so the field can name the other PR's. That one is no duplicate of ours: leave it live. When the
+# named item reviews another PR, look for ours by review_pr among the item's validate items, any state
+# (a pass or fail of ours is done by then), the newest filed; none prints nothing.
+# A named item with no review_pr (filed before it was recorded) or one that cannot be read stays as named.
+own_validate() {
+  local named=$1 vit rp
+  [ -n "$named" ] || return 0
+  vit=$(aq_retry show "$named" --json 2>/dev/null) || { printf '%s\n' "$named"; return 0; }
+  rp=$(jq -r '(.review_pr // "") | ascii_downcase' <<<"$vit")
+  if [ -z "$rp" ] || [ "$rp" = "${pr_ref,,}" ]; then printf '%s\n' "$named"; return 0; fi
+  aq_retry list --json --state all 2>/dev/null | jq -rs --arg p "$(validate_item_slug "$item")" --arg r "${pr_ref,,}" \
+    'map(select((.slug | startswith($p)) and ((.review_pr // "") | ascii_downcase) == $r)) | sort_by(.queued // "") | (last // {}).slug // empty'
+}
+
 validate_gate() {
-  local files lv ev why vslug vhead vit vsha st desc vses s out cov=0
+  local files lv ev why vslug vhead vit vsha st desc vses s out cov=0 pa=''
+  # While this run is partial another open PR names the item (split_gate refuses a full landing then),
+  # so its validate session lands its PR partial too.
+  [ "$partial" -eq 0 ] || pa=1
   files=$(pr_files 2>&1) || fail validate "could not read #$pr's changed files ($(lastline "$files")), so whether its work is critical is unknown; re-run"
   PR_FILES=$files
   out=$(judge_work_level "$(judge_conf PROMPT "$LAND_BIN/../../.config/agent-ask/policy.md")" \
@@ -137,7 +156,7 @@ validate_gate() {
     aq_retry claim "$item" >/dev/null 2>&1 || echo "validate: could not record this session on $item" >&2
     it=$(aq_retry show "$item" --json 2>/dev/null) || fail validate "could not re-read $item"
   fi
-  vslug=$(jq -r '.validate // ""' <<<"$it") vhead=${vslug##*-}
+  vslug=$(own_validate "$(jq -r '.validate // ""' <<<"$it")") vhead=${vslug##*-}
   vit=''; [ -z "$vslug" ] || vit=$(aq_retry show "$vslug" --json 2>/dev/null) || vit=''
   st=''
   if [ -n "$vit" ] && covers "$vhead"; then
@@ -165,7 +184,7 @@ validate_gate() {
       echo "validate: could not cancel $vslug, which reviews an older head of #$pr" >&2
   fi
   vslug=$(validate_item_slug "$item" "$head")
-  out=$("$LAND_BIN/fleet-dispatch" validate "$item" --pr "$pr_ref" --head "$head" --why "$why" ${fj:+--forgejo "$fj"} 2>&1) &&
+  out=$("$LAND_BIN/fleet-dispatch" validate "$item" --pr "$pr_ref" --head "$head" --why "$why" ${fj:+--forgejo "$fj"} ${pa:+--partial} 2>&1) &&
     out=$(aq_retry set "$item" "validate=$vslug" 2>&1) || fail validate "#$pr needs a second agent's review ($why), and its validate item could not be filed: $(lastline "$out")"
   printf 'agent-land: #%s needs a second agent'"'"'s review (%s), so it merges only on a pass: queued %s, whose session reviews it and lands it on a pass\n' "$pr" "$why" "$vslug" >&2
   exit "$VALIDATE_WAIT"
@@ -217,7 +236,7 @@ worked_item() {
 review_verdict() {
   [ -n "$verdict" ] || return 0
   local vslug vhead sha head state desc out
-  vslug=$(jq -r '.validate // ""' <<<"$it")
+  vslug=$(own_validate "$(jq -r '.validate // ""' <<<"$it")")
   [ -n "$vslug" ] && [ "${AGENT_QUEUE_ITEM:-}" = "$vslug" ] ||
     die "--verdict comes from the session of $item's validate item (${vslug:-none filed}), not ${AGENT_QUEUE_ITEM:-a session with no queue item}"
   # A verdict names its session, so validate_gate can tell it from the author's; with none it could be anyone's.

@@ -431,6 +431,19 @@ EOF
   assert_output --partial 'agent-land 12 --repo o/game --item fix-crash --verdict <pass|fail>'
 }
 
+# ar-8740: a PR of a split item (another open PR names the item) lands --partial, so its validate brief must too.
+@test "a validate brief for a partial PR of a split item lands it with agent-land --partial" {
+  started_item fix-crash lab:game-agent-9 run
+  run validate_task validate-fix-crash-01234567 fix-crash o/game#12 0123456789ab critical '' partial
+  assert_output --partial 'agent-land 12 --repo o/game --item fix-crash --partial --verdict <pass|fail>'
+  run validate_task validate-fix-crash-01234567 fix-crash o/game#12 0123456789ab critical git.example/o/game partial
+  assert_output --partial 'agent-land 12 --repo o/game --item fix-crash --partial --verdict <pass|fail>'
+  # NEGATIVE CONTROL: no 7th arg, or any other word, is the full landing.
+  run validate_task validate-fix-crash-01234567 fix-crash o/game#12 0123456789ab critical
+  assert_output --partial 'agent-land 12 --repo o/game --item fix-crash --verdict <pass|fail>'
+  refute_output --partial 'item fix-crash --partial'
+}
+
 # validate-ar-6542-8475223e read .dotfiles-private#5 with gh, which is the GitHub mirror's old #5, and failed a right PR.
 @test "a validate brief for a Forgejo PR reads it with git and the Forgejo API, never gh" {
   started_item fix-crash lab:game-agent-9 run

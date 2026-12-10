@@ -2,15 +2,16 @@
 # fleet-dispatch lib/adopt.sh: Owns parked and stranded PRs: CI reruns, regate waits, PR waits, owner items for stranded PRs and second-agent reviews (adopt-prs, validate).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# cmd_validate <slug> --pr <owner>/<repo>#<N> --head <sha> --why <text> [--forgejo <host/owner/repo>]: agent-land's hand-off of a
+# cmd_validate <slug> --pr <owner>/<repo>#<N> --head <sha> --why <text> [--forgejo <host/owner/repo>] [--partial]: agent-land's hand-off of a
 # landing that needs a second agent (validate_gate: critical, gate-change or a tier-3 sample). It files
 # validate_item_slug's name (pr-slug.sh), a second agent's review of that head, whose session posts its verdict as
 # the `review` commit status by agent-land --verdict, which lands the PR on a pass. It is `after:` the author
 # item and records that PR (--pr, its review_pr:), so while the PR is open its worktree is cut from the PR's head
 # in the PR's repo (hold_for, stack_base), even once the author closed on another PR. From
-# auto:validate, so admission never holds it. One already filed for the head is left as it is.
+# auto:validate, so admission never holds it. One already filed for the head is left as it is. --partial is a PR of a
+# split item (another open PR names the item): the brief's agent-land lands it with --partial (validate_task).
 cmd_validate() {
-  local slug="${1:?validate: needs a slug}" ref='' head='' why='' fj='' vslug it out rc=0
+  local slug="${1:?validate: needs a slug}" ref='' head='' why='' fj='' part='' vslug it out rc=0
   shift
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -18,6 +19,7 @@ cmd_validate() {
       --head) head=${2:-} ;;
       --why) why=${2:-} ;;
       --forgejo) fj=${2:-} ;;
+      --partial) part=partial; shift; continue ;;
       *) say "validate: unknown argument: $1"; return 2 ;;
     esac
     shift 2 || { say "validate: $1 needs a value"; return 2; }
@@ -28,7 +30,7 @@ cmd_validate() {
   vslug=$(validate_item_slug "$slug" "$head")
   # A live one is filed already; one closed with no verdict (its session died) is filed again.
   [[ ! "$(item_state "$vslug")" =~ ^(queued|running|waiting|review)$ ]] || { say "validate: $vslug is filed already"; return 0; }
-  out=$(validate_task "$vslug" "$slug" "$ref" "$head" "$why" "$fj" | AGENT_QUEUE_START=0 agent-queue add \
+  out=$(validate_task "$vslug" "$slug" "$ref" "$head" "$why" "$fj" "$part" | AGENT_QUEUE_START=0 agent-queue add \
     --project "$(jq -r .project <<<"$it")" --slug "$vslug" --after "$slug" --pr "$ref" --priority high --tags validate --from auto:validate \
     --title "check(validate): $slug, ${ref##*/}" 2>&1) || rc=$?
   [ "$rc" -eq 0 ] || { say "validate: could not queue $vslug: ${out##*$'\n'}"; return 1; }
