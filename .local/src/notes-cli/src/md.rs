@@ -116,7 +116,10 @@ pub(crate) fn lock_file(path: &Path) -> Result<FileLock> {
 /// into this note's Focus overnight, and `summarize` would fold them into the append-only
 /// continuous log permanently. Both read through `capture`, so both are fixed here rather
 /// than at each call site.
-pub const ROLLUP_START: &str = "<!-- rollup:start -->";
+pub use agent_core::lines::ROLLUP_START;
+
+/// The daily note's active-task section, which the focus verbs and the ClickUp bridge edit.
+pub const FOCUS: &str = "Focus";
 
 /// 0-based `[start, end)` line indices of the AUTHORED region under `## heading`: the
 /// lines after the heading, up to the next `## ` H2, a [`ROLLUP_START`] sentinel, the
@@ -323,8 +326,14 @@ pub fn is_empty_unchecked(line: &str) -> bool {
 /// same-day signal: `stamp_line` drops any trailing comment on the overnight carry, so the
 /// bridge re-attaches it (matching on `task_key` derived from the ClickUp title) each day.
 pub fn cu_marker(line: &str) -> Option<String> {
-    let marker = "<!-- cu:";
-    let i = line.find(marker)?;
+    comment_marker(line, "cu")
+}
+
+/// The id of a `<!-- {name}:ID -->` marker on a line (`cu`, the ClickUp bridge's; `session`, an
+/// inbox line's writer), `None` when the line has none or it is empty.
+pub fn comment_marker(line: &str, name: &str) -> Option<String> {
+    let marker = format!("<!-- {name}:");
+    let i = line.find(&marker)?;
     let after = &line[i + marker.len()..];
     let end = after.find("-->")?;
     let id = after[..end].trim();

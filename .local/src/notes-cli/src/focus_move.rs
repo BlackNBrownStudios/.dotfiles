@@ -107,37 +107,15 @@ fn retag(text: &str, tag: Option<&str>) -> String {
 /// Remove the first OPEN `## Focus` task `pick` names (words its normalised text contains,
 /// or its whole line),
 /// returning `(content_without_it, the_removed_line)`. Only the authored region is
-/// scanned — the walk stops at the next H2 or [`md::ROLLUP_START`], so a mirrored job
-/// task is never moved out from under its owning profile.
+/// scanned ([`md::section_span`]: it ends at the next H2, [`md::ROLLUP_START`] or the footer),
+/// so a mirrored job task is never moved out from under its owning profile.
 fn take_first(content: &str, pick: &Pick) -> Option<(String, String)> {
-    let mut out: Vec<String> = Vec::new();
-    let mut in_focus = false;
-    let mut taken: Option<String> = None;
-    for line in content.lines() {
-        if taken.is_none() {
-            if let Some(rest) = line.strip_prefix("## ") {
-                in_focus = rest.trim().eq_ignore_ascii_case("Focus");
-            } else if in_focus && line.trim() == md::ROLLUP_START {
-                in_focus = false;
-            } else if in_focus
-                && md::is_task(line)
-                && !md::is_checked(line)
-                && !md::is_empty_unchecked(line)
-                && pick.hits(line)
-            {
-                taken = Some(line.to_string());
-                continue;
-            }
-        }
-        out.push(line.to_string());
-    }
-    taken.map(|line| {
-        let mut joined = out.join("\n");
-        if content.ends_with('\n') && !joined.ends_with('\n') {
-            joined.push('\n');
-        }
-        (joined, line)
-    })
+    md::edit_first_in_section(
+        content,
+        md::FOCUS,
+        |l| md::is_open_task(l) && pick.hits(l),
+        |_| None,
+    )
 }
 
 /// The line a moved task lands as: retagged, re-stamped from its ORIGINAL origin date so the
@@ -200,7 +178,7 @@ pub fn mv(
             }
             let dcontent = fs::read_to_string(&dnote)?;
             let dnew =
-                md::insert_under_heading(&dcontent, "Focus", std::slice::from_ref(&new_line));
+                md::insert_under_heading(&dcontent, md::FOCUS, std::slice::from_ref(&new_line));
             fs::write(&dnote, crate::focus_sweep::filed(dnew))?;
             fs::write(&src_note, src_without)?;
             log.info("focus", &format!("moved to {d}: {}", new_line.trim()));
@@ -213,7 +191,7 @@ pub fn mv(
         // same profile: a re-tag in place
         _ => {
             let updated =
-                md::insert_under_heading(&src_without, "Focus", std::slice::from_ref(&new_line));
+                md::insert_under_heading(&src_without, md::FOCUS, std::slice::from_ref(&new_line));
             fs::write(&src_note, crate::focus_sweep::filed(updated))?;
             log.info("focus", &format!("retagged in {}", src_note.display()));
             crate::ingest::record(

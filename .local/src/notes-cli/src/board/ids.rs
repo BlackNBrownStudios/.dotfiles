@@ -229,10 +229,10 @@ fn waiting_of(projects: &[FeedProject]) -> crate::waiting::Waiting {
         }
     }
     for fp in projects {
-        let dir = std::path::Path::new(&fp.dir);
+        let dir = std::path::Path::new(&fp.wire.dir);
         for &lane in Lane::sheets(dir) {
             let lines = crate::waiting::sheet_lines(dir, lane);
-            w.add_sheet((&fp.profile, &fp.project), lane, lines);
+            w.add_sheet((&fp.wire.profile, &fp.wire.project), lane, lines);
         }
     }
     w

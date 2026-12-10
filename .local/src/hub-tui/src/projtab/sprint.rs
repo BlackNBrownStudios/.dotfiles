@@ -83,6 +83,7 @@ pub(super) fn sprint(
         .sprint_past
         .iter()
         .map(|s| {
+            let s = &s.window;
             vec![
                 s.version.clone().into(),
                 dash(&s.opened).into(),
@@ -116,7 +117,10 @@ pub(super) fn sprint(
     pick(
         &mut out,
         from,
-        pg.sprint_past.iter().map(|s| s.version.as_str()).collect(),
+        pg.sprint_past
+            .iter()
+            .map(|s| s.window.version.as_str())
+            .collect(),
     );
     out.extend(across_section(pv, p, w));
     (out, at)

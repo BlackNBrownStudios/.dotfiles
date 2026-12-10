@@ -970,7 +970,7 @@ fn inbox_captures(p: &Profile, today: &str) -> Vec<String> {
         .filter(|l| l.trim_start().starts_with("- "))
         .filter_map(|line| {
             let core = inbox_core(line)?;
-            let suffix = inbox_session(line)
+            let suffix = md::comment_marker(line, "session")
                 .map(|id| format!(" (sess {})", id.split('-').next().unwrap_or(&id)))
                 .unwrap_or_default();
             Some(format!("captured: {core}{suffix}"))
@@ -1239,23 +1239,10 @@ const SHEET_ACTIONS_SHOWN: usize = 10;
 /// session's new row on a human sheet, is not told twice here.
 fn sheet_actions(events: &[crate::ingest::Event]) -> Vec<String> {
     // A sweep wrote no sheet itself: its summary is on Log, a stopped one on the pipeline line.
-    const INTAKE: [&str; 13] = [
-        "split",
-        "joined",
-        "moved",
-        "filed",
-        "dup",
-        "planned",
-        "left",
-        "asked",
-        "dropped",
-        "refused",
-        "answered",
-        "sweep",
-        "sweep-stopped",
-    ];
+    // An inbox line dropped is intake too.
     let told_above = |i: usize, e: &crate::ingest::Event| {
-        INTAKE.contains(&e.action.as_str())
+        agent_core::lines::INTAKE_STEPS.contains(&e.action.as_str())
+            || e.action == "dropped"
             || session_intake(e)
             || (e.action == "added"
                 && (e.from == "outbox"
@@ -1354,20 +1341,6 @@ fn inbox_core(line: &str) -> Option<String> {
         None
     } else {
         Some(rest.to_string())
-    }
-}
-
-/// Extract the full session id from a `<!-- session:ID -->` marker on a line, if present.
-fn inbox_session(line: &str) -> Option<String> {
-    let marker = "<!-- session:";
-    let i = line.find(marker)?;
-    let after = &line[i + marker.len()..];
-    let end = after.find("-->")?;
-    let id = after[..end].trim();
-    if id.is_empty() {
-        None
-    } else {
-        Some(id.to_string())
     }
 }
 

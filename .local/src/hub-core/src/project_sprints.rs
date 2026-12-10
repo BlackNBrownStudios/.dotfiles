@@ -4,6 +4,7 @@
 //! ([`crate::tasks::Feed::sprint_rows`]); this module is the part a feed does not hold, what
 //! `notes projects --sprints <p> --json` lists (one `sprints/vX.Y.Z.md` per window).
 
+use agent_core::board_feed;
 use serde::{Deserialize, Serialize};
 
 use crate::links::{Kind, Link};
@@ -11,40 +12,16 @@ use crate::projects::Card;
 use crate::session_actions::Runner;
 use crate::table::{Row, Val};
 
-/// One scored window, as notes-cli's `window::Past` lists it.
+/// One scored window as notes-cli lists it (agent-core [`board_feed::Past`]), with its page link.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Past {
-    pub version: String,
-    /// The day the window opened, `YYYY-MM-DD`.
-    pub opened: Option<String>,
-    /// The day the cut ran, `YYYY-MM-DD`.
-    pub cut: Option<String>,
-    pub committed: usize,
-    pub delivered: usize,
-    pub carried: usize,
-    pub dropped: usize,
-    pub interrupted: usize,
-    /// `on time` or `late by N days`; None for a window with no due day.
-    pub timing: Option<String>,
-    /// The whole `## Score` line.
-    pub line: String,
+    #[serde(flatten)]
+    pub window: board_feed::Past,
     /// The window's page (`crate::sprint_page::link`), set by the page read that knows the
     /// project's profile; a row of the table links to it.
     #[serde(skip_deserializing)]
     pub link: Option<Link>,
-}
-
-impl Past {
-    /// The sprint file this window's score is in, under the project's directory.
-    pub fn file(&self) -> String {
-        format!("sprints/{}.md", self.version)
-    }
-
-    /// `26/26`, delivered of committed.
-    pub fn score(&self) -> String {
-        format!("{}/{}", self.delivered, self.committed)
-    }
 }
 
 /// A project's scored windows, newest first (notes lists them oldest first).
@@ -100,40 +77,42 @@ impl Row for Past {
     const GLANCE: &'static [&'static str] = &["delivered", "timing"];
 
     fn val(&self, col: &str) -> Val {
+        let w = &self.window;
         let opt = |s: &Option<String>| s.as_deref().map_or(Val::None, Val::word);
         let n = |v: usize| Val::Num(v as f64);
         match col {
-            "version" => Val::word(&self.version),
-            "opened" => opt(&self.opened),
-            "cut" => opt(&self.cut),
-            "committed" => n(self.committed),
-            "delivered" => n(self.delivered),
-            "carried" => n(self.carried),
-            "dropped" => n(self.dropped),
-            "interrupted" => n(self.interrupted),
-            "timing" => opt(&self.timing),
+            "version" => Val::word(&w.version),
+            "opened" => opt(&w.opened),
+            "cut" => opt(&w.cut),
+            "committed" => n(w.committed),
+            "delivered" => n(w.delivered),
+            "carried" => n(w.carried),
+            "dropped" => n(w.dropped),
+            "interrupted" => n(w.interrupted),
+            "timing" => opt(&w.timing),
             _ => Val::None,
         }
     }
     /// A version sorts by its release number, so v0.10 comes after v0.9.
     fn rank(&self, col: &str) -> Val {
         match col {
-            "version" => Val::Text(crate::tasks::release_order(&self.version)),
+            "version" => Val::Text(crate::tasks::release_order(&self.window.version)),
             _ => self.val(col),
         }
     }
     /// The score line is searched too: it is what the window delivered, in words.
     fn text(&self) -> String {
+        let w = &self.window;
         [
-            self.version.as_str(),
-            self.timing.as_deref().unwrap_or(""),
-            &self.line,
+            w.version.as_str(),
+            w.timing.as_deref().unwrap_or(""),
+            &w.line,
         ]
         .join("\n")
         .to_lowercase()
     }
     fn in_state(&self, s: &str) -> bool {
-        match (s, self.timing.as_deref()) {
+        match (s, self.window.timing.as_deref()) {
             ("on time", Some(t)) => t == "on time",
             ("late", Some(t)) => t.starts_with("late"),
             _ => false,
@@ -246,11 +225,11 @@ mod tests {
             {"version":"v0.5.4","opened":null,"cut":null,"committed":4,"delivered":4,
              "carried":0,"dropped":0,"interrupted":0,"timing":null,"line":"b"}]"#;
         let got = past(&Says(json), "game").unwrap();
-        let order: Vec<&str> = got.iter().map(|p| p.version.as_str()).collect();
+        let order: Vec<&str> = got.iter().map(|p| p.window.version.as_str()).collect();
         assert_eq!(order, ["v0.5.4", "v0.5.3"]);
-        assert_eq!(got[1].score(), "8/10");
-        assert_eq!(got[1].file(), "sprints/v0.5.3.md");
-        assert_eq!(got[0].timing, None);
+        assert_eq!(got[1].window.score(), "8/10");
+        assert_eq!(got[1].window.file(), "sprints/v0.5.3.md");
+        assert_eq!(got[0].window.timing, None);
     }
 
     #[test]
@@ -262,10 +241,13 @@ mod tests {
 
     fn window(version: &str, timing: Option<&str>, line: &str) -> Past {
         Past {
-            version: version.into(),
-            timing: timing.map(str::to_string),
-            line: line.into(),
-            ..Default::default()
+            window: board_feed::Past {
+                version: version.into(),
+                timing: timing.map(str::to_string),
+                line: line.into(),
+                ..Default::default()
+            },
+            link: None,
         }
     }
 
@@ -281,7 +263,7 @@ mod tests {
             v.summary(&rows)
                 .0
                 .iter()
-                .map(|p| p.version.clone())
+                .map(|p| p.window.version.clone())
                 .collect()
         };
         assert_eq!(versions(View::new::<Past>("", "late", "", "")), ["v0.5.4"]);
@@ -304,7 +286,7 @@ mod tests {
         use crate::table::View;
         let rows = [window("v0.9.0", None, ""), window("v0.10.0", None, "")];
         let (kept, _) = View::new::<Past>("", "", "version", "asc").summary(&rows);
-        let order: Vec<&str> = kept.iter().map(|p| p.version.as_str()).collect();
+        let order: Vec<&str> = kept.iter().map(|p| p.window.version.as_str()).collect();
         assert_eq!(order, ["v0.9.0", "v0.10.0"]);
     }
 

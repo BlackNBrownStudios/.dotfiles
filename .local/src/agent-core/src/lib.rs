@@ -9,6 +9,7 @@ pub mod account;
 pub mod admission;
 pub mod agent;
 pub mod asks;
+pub mod board_feed;
 pub mod caller;
 pub mod conf;
 pub mod dialog;

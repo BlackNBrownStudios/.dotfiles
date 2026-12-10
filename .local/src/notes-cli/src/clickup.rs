@@ -23,16 +23,13 @@ use crate::config::Profile;
 use crate::daily;
 use crate::focus_sweep;
 use crate::logging::Logger;
-use crate::md;
+use crate::md::{self, FOCUS};
 use anyhow::{bail, Result};
 use chrono::Local;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
-
-/// The section the bridge writes into (the daily cockpit's active-task lane).
-const FOCUS: &str = "Focus";
 
 /// The fetch helper, resolved on PATH (installed at `~/.dotfiles/.local/bin`). It owns the
 /// ClickUp REST call + keychain token; this module never speaks HTTP, so the public notes

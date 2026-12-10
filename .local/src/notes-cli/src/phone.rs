@@ -21,6 +21,7 @@ use crate::config::Profile;
 use crate::daily;
 use crate::logging::Logger;
 use crate::md;
+use agent_core::lines::one_line;
 use anyhow::{bail, Result};
 use chrono::Local;
 use clap::Subcommand;
@@ -152,17 +153,12 @@ pub(crate) fn doctor_findings(content: &str, heading: &str) -> Vec<String> {
     out
 }
 
-/// A one-line item: whitespace runs collapsed, so a pasted newline cannot add a second line.
-fn one_line(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
 /// Where a new `## heading` section goes: above `## Focus` (the daily note's last section, which
 /// the backlog footer follows), else above the footer rule, else at the end.
 fn new_section_at(lines: &[&str]) -> usize {
     let focus = lines.iter().position(|l| {
         l.strip_prefix("## ")
-            .is_some_and(|r| r.trim().eq_ignore_ascii_case("Focus"))
+            .is_some_and(|r| r.trim().eq_ignore_ascii_case(md::FOCUS))
     });
     focus
         .or_else(|| (0..lines.len()).find(|&i| md::is_footer_rule(lines, i)))

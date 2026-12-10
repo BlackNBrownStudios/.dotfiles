@@ -39,7 +39,7 @@ fn a_focus_project_or_a_running_lock_shows_sprints() {
         let t = Totals::of(&rows, std::slice::from_ref(&proj));
         let v: Vec<String> = sprint_lines(&[proj], (&rows, &[]), at)
             .into_iter()
-            .map(|s| s.version)
+            .map(|s| s.wire.version)
             .collect();
         (v, t.sprint.committed)
     };
@@ -64,7 +64,8 @@ fn a_focus_project_or_a_running_lock_shows_sprints() {
     );
     // Its own tiers line keeps the window: the sweep still tiers its agent board by it.
     let (proj, _) = feed_for_dir("bnb", "demo", &cut, past.date());
-    assert!(proj.tiers.starts_with("Sprint "), "{}", proj.tiers);
+    let tiers = proj.wire.tiers.unwrap_or_default();
+    assert!(tiers.starts_with("Sprint "), "{tiers}");
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&cut);
 }
@@ -79,11 +80,11 @@ fn the_open_window_is_listed_for_the_cut_focus_or_not() {
         let (proj, rows) = feed_for_dir("bnb", "demo", dir, at.date());
         let s: Vec<String> = sprint_lines(std::slice::from_ref(&proj), (&rows, &[]), at)
             .into_iter()
-            .map(|s| s.version)
+            .map(|s| s.wire.version)
             .collect();
         let w: Vec<(String, bool)> = open_window(&proj, (&rows, &[]), at)
             .into_iter()
-            .map(|s| (s.version, !s.tasks.is_empty()))
+            .map(|s| (s.wire.version, !s.tasks.is_empty()))
             .collect();
         (s, w)
     };

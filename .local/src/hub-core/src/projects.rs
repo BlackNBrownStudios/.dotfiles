@@ -1120,7 +1120,7 @@ pub fn build(
                 .find(|c| c.name == p.project && c.profile == p.profile)
             {
                 c.inbox = p.inbox;
-                c.agent_tiers = Some(p.agent_tiers());
+                c.agent_tiers = Some(crate::tasks::Tiers::of(p));
             }
         }
         for r in &f.rows {
