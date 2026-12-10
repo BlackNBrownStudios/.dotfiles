@@ -29,6 +29,8 @@ FAKE
   chmod +x "$T/bin/docker"
   export DOCKER="$T/bin/docker"
   # The copy plays a host's docker.sh, so not the in-image one a job-pod job runs (ar-6016).
+  # A host that is itself cgroup-limited must not shape the count tests/cpus.sh gives.
+  export CGROUP_CPU_MAX="$BATS_TEST_TMPDIR/no-cpu-max"
   unset CI CI_CPU_MILLI CARGO_BUILD_JOBS RUST_JOBS COCKPIT_TEST_IMAGE TEST_IMAGE_KIND TMUX_REF TMUX_STOCK FZF_REF COCKPIT_TEST_DISPOSABLE GITHUB_ACTIONS
 }
 
@@ -159,33 +161,55 @@ FAKE
 }
 
 # A runner pod books 370m and sees the host's cores, so cargo's own default ran nproc rustc in it (ar-8475).
-@test "on CI cargo's job counts are the CPUs tests/cpus.sh gives, passed into the container" {
+@test "on CI the crate gate's job counts are the CPUs tests/cpus.sh gives, passed into the container" {
   touch "$BATS_TEST_TMPDIR/present"
   printf '#!/bin/sh\necho 32\n' >"$T/bin/nproc"
   chmod +x "$T/bin/nproc"
-  PATH="$T/bin:$PATH" CI=true CI_CPU_MILLI=370 run "$T/tests/docker.sh" --run x y
+  PATH="$T/bin:$PATH" CI=true CI_CPU_MILLI=370 run "$T/tests/docker.sh" test-rust
   assert_success
-  run grep -cE '^run .*--env CARGO_BUILD_JOBS .*--env RUST_JOBS|^run .*--env RUST_JOBS .*--env CARGO_BUILD_JOBS' "$LOG"
+  run grep -cE '^run .*--env RUST_JOBS .*--env CARGO_BUILD_JOBS|^run .*--env CARGO_BUILD_JOBS .*--env RUST_JOBS' "$LOG"
   assert_output 1
   run grep -vxF '1/1' "$LOG.jobs"
   assert_failure
 }
 
-@test "on CI a caller's CARGO_BUILD_JOBS and RUST_JOBS stay, and off CI neither is set" {
+@test "on CI a caller's positive counts stay, a zero, a leading zero or a word is replaced, and off CI neither is set" {
   touch "$BATS_TEST_TMPDIR/present"
-  CI=true CARGO_BUILD_JOBS=3 RUST_JOBS=2 run "$T/tests/docker.sh" --run x y
+  printf '#!/bin/sh\necho 4\n' >"$T/bin/nproc"
+  chmod +x "$T/bin/nproc"
+  CI=true CARGO_BUILD_JOBS=3 RUST_JOBS=2 run "$T/tests/docker.sh" test-rust
   assert_success
   run grep -vxF '3/2' "$LOG.jobs"
   assert_failure
   rm -f "$LOG.jobs"
-  run "$T/tests/docker.sh" --run x y
+  PATH="$T/bin:$PATH" CI=true CARGO_BUILD_JOBS=08 RUST_JOBS=x run "$T/tests/docker.sh" test-rust
+  assert_success
+  run grep -vxF '1/4' "$LOG.jobs"
+  assert_failure
+  rm -f "$LOG.jobs"
+  run "$T/tests/docker.sh" test-rust
   assert_success
   run grep -vxF '/' "$LOG.jobs"
   assert_failure
   [ -s "$LOG.jobs" ]
 }
 
-@test "on CI the crate gate splits the CPUs between crates and rustc, and a --run gives one cargo all of them" {
+@test "on CI a --run is one cargo with all the CPUs and no RUST_JOBS, so a bats target run through it sees the gate's default" {
+  touch "$BATS_TEST_TMPDIR/present"
+  printf '#!/bin/sh\necho 4\n' >"$T/bin/nproc"
+  chmod +x "$T/bin/nproc"
+  PATH="$T/bin:$PATH" CI=true run "$T/tests/docker.sh" --run x y
+  assert_success
+  run grep -vxF '4/' "$LOG.jobs"
+  assert_failure
+  rm -f "$LOG.jobs"
+  PATH="$T/bin:$PATH" CI=true CARGO_BUILD_JOBS=0 RUST_JOBS=3 run "$T/tests/docker.sh" --run x y
+  assert_success
+  run grep -vxF '4/3' "$LOG.jobs"
+  assert_failure
+}
+
+@test "on CI the crate gate splits the CPUs between crates and rustc" {
   touch "$BATS_TEST_TMPDIR/present"
   printf '#!/bin/sh\necho 4\n' >"$T/bin/nproc"
   chmod +x "$T/bin/nproc"
@@ -194,9 +218,9 @@ FAKE
   run grep -vxF '1/4' "$LOG.jobs"
   assert_failure
   rm -f "$LOG.jobs"
-  PATH="$T/bin:$PATH" CI=true CARGO_BUILD_JOBS=0 run "$T/tests/docker.sh" --run x y
+  PATH="$T/bin:$PATH" CI=true RUST_JOBS=2 run "$T/tests/docker.sh" test-rust
   assert_success
-  run grep -vxF '4/4' "$LOG.jobs"
+  run grep -vxF '2/2' "$LOG.jobs"
   assert_failure
 }
 

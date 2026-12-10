@@ -80,20 +80,22 @@ fi
 
 # On CI every cargo run here takes the CPUs the run may use (tests/cpus.sh), not nproc: a runner
 # pod books 370m and sees the host's 24-32 cores, so cargo's own default ran 24-32 rustc in it
-# (ar-5586 for bats, ar-8475 for cargo). RUST_JOBS is the crates tests/rust.sh gates at once and
-# CARGO_BUILD_JOBS the rustc jobs of one cargo, so the crate gate (test-rust) splits the CPUs
-# between the two and a --run is one cargo with all of them. Set before the in-place branch below,
-# which passes nothing through. A caller's own value stays, if it is a positive integer.
-# Only those two reach cargo: a bats shard that inherited RUST_JOBS would run tests/rust.sh's own
-# pool tests (rust_gate.bats) on a pool of N where they expect the default, 1.
+# (ar-5586 for bats, ar-8475 for cargo). CARGO_BUILD_JOBS is the rustc jobs of one cargo and
+# RUST_JOBS the crates tests/rust.sh gates at once, so the crate gate (test-rust) splits the CPUs
+# between the two and a --run is one cargo with all of them (and no RUST_JOBS: tests.yml's
+# fail-before step runs bats through --run, and rust_gate.bats expects the default pool of 1).
+# Set before the in-place branch below, which passes nothing through. A caller's own value stays,
+# if it is a positive integer without a leading zero (the shell reads 08 as octal).
 if [ -n "${CI:-}" ] && { [ "${1:-}" = "--run" ] || [ "${1:-}" = "test-rust" ]; }; then
   cpus="$("$HERE/cpus.sh")"
-  case "${RUST_JOBS:-}" in '' | *[!0-9]* | 0) RUST_JOBS="$cpus" ;; esac
-  case "${CARGO_BUILD_JOBS:-}" in
-    '' | *[!0-9]* | 0)
-      if [ "${1:-}" = "--run" ]; then CARGO_BUILD_JOBS="$cpus"; else CARGO_BUILD_JOBS=$(((cpus + RUST_JOBS - 1) / RUST_JOBS)); fi ;;
-  esac
-  export CARGO_BUILD_JOBS RUST_JOBS
+  if [ "$1" = "test-rust" ]; then
+    [[ "${RUST_JOBS:-}" =~ ^[1-9][0-9]*$ ]] || RUST_JOBS="$cpus"
+    [[ "${CARGO_BUILD_JOBS:-}" =~ ^[1-9][0-9]*$ ]] || CARGO_BUILD_JOBS=$(((cpus + RUST_JOBS - 1) / RUST_JOBS))
+    export RUST_JOBS
+  else
+    [[ "${CARGO_BUILD_JOBS:-}" =~ ^[1-9][0-9]*$ ]] || CARGO_BUILD_JOBS="$cpus"
+  fi
+  export CARGO_BUILD_JOBS
 fi
 
 # Already inside the image (its ENV sets COCKPIT_TEST_DISPOSABLE): a tests.yml job whose job
