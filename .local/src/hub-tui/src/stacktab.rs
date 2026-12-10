@@ -149,7 +149,7 @@ impl StackView {
         let typing = self.typing();
         if matches!(k.code, KeyCode::Left | KeyCode::Right) && !typing {
             self.inner =
-                crate::innertabs::step(innertabs::of("stack"), self.on(), k.code == KeyCode::Left);
+                innertabs::step(innertabs::of("stack"), self.on(), k.code == KeyCode::Left);
             self.open = false;
             self.down = 0;
             return true;
@@ -208,7 +208,7 @@ impl StackView {
     /// The strip, each inner tab with its count of rows needing a look (`Stack::strip`).
     pub fn strip(&self, s: Option<&Stack>, p: Palette, w: usize) -> Line<'static> {
         let count = |i: &Inner| s.and_then(|s| s.strip.get(i.id).copied()).unwrap_or(0);
-        crate::innertabs::strip_of(innertabs::of("stack").inner, self.on(), count, p, w)
+        innertabs::strip_of(innertabs::of("stack").inner, self.on(), count, p, w)
     }
 
     /// The open table's status lines: what was read, the view's chips, and what could not be

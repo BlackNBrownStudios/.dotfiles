@@ -1,7 +1,6 @@
 //! Message handling, key dispatch and the open_* views.
 
 use super::*;
-use crate::innertabs;
 
 impl App {
     pub fn handle(&mut self, m: Msg) {
@@ -908,10 +907,13 @@ impl App {
                     hub_core::layout::resolve(self.tab.title()).map_or(&[][..], |t| t.sections);
                 if let Some(sec) = secs.iter().find(|s| s.eq_ignore_ascii_case(q.trim())) {
                     self.open_section(sec);
-                } else if let (Tab::Log, Some(id)) = (self.tab, innertabs::named(log_tab(), &q)) {
+                } else if let (Tab::Log, Some(id)) =
+                    (self.tab, innertabs::named(innertabs::of("log"), &q))
+                {
                     // `hub --tab 'log judges'`: an inner tab's own name opens it at its top.
                     self.log_go(id);
-                } else if let (Tab::Infra, Some(id)) = (self.tab, innertabs::named(infra_tab(), &q))
+                } else if let (Tab::Infra, Some(id)) =
+                    (self.tab, innertabs::named(innertabs::of("infra"), &q))
                 {
                     // `hub --tab 'infra reds'`: an inner tab's own name opens it at its top.
                     self.infra_inner = id;
@@ -950,7 +952,7 @@ impl App {
             (Tab::Flow, Some(q)) => self.open_queue(&q),
             // An inner tab's or a section's name (`runners`, `fleet`, `shepherd`) shows that inner
             // tab; any other word is a session to open.
-            (Tab::Sessions, Some(q)) => match innertabs::named(sessions_tab(), &q) {
+            (Tab::Sessions, Some(q)) => match innertabs::named(innertabs::of("sessions"), &q) {
                 Some(id) => self.sessions_go(id),
                 None => self.open_session(q.trim()),
             },
@@ -1034,7 +1036,7 @@ impl App {
         };
         // A section on another inner tab switches to it.
         if self.tab == Tab::Infra {
-            if let Some(id) = innertabs::named(infra_tab(), sec) {
+            if let Some(id) = innertabs::named(innertabs::of("infra"), sec) {
                 self.infra_inner = id;
             }
         }
@@ -1044,7 +1046,7 @@ impl App {
             }
         }
         if self.tab == Tab::Log {
-            if let Some(id) = innertabs::named(log_tab(), sec) {
+            if let Some(id) = innertabs::named(innertabs::of("log"), sec) {
                 self.log_go(id);
             }
         }

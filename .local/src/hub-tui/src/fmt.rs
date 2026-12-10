@@ -205,6 +205,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn rows_beyond_says_nothing_for_a_window_that_shows_every_row() {
+        let p = Palette::default();
+        assert!(rows_beyond(0, 0, p).is_none());
+        let line = rows_beyond(2, 3, p).expect("rows lie outside the window");
+        assert_eq!(line.to_string(), "  2 above, 3 below");
+    }
+
+    #[test]
+    fn history_head_adds_the_no_data_line_only_for_an_empty_window() {
+        let p = Palette::default();
+        let day = 86_400;
+        let full = history_head((0, 3 * day), 7, "cpu by hour", false, 3 * day as i64, p);
+        assert_eq!(full.len(), 1);
+        assert!(full[0].to_string().starts_with("3 DAYS"), "{}", full[0]);
+        let empty = history_head((0, 3 * day), 0, "cpu by hour", true, 3 * day as i64, p);
+        assert_eq!(empty.len(), 2);
+        assert!(empty[1].to_string().contains("in the window"));
+    }
+
+    #[test]
     fn every_chip_is_black_text_on_its_colour() {
         // A theme may map red and green to light shades, so the text never takes the colour.
         let p = Palette::default();

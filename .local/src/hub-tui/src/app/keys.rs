@@ -1,7 +1,6 @@
 //! Navigation and the per-tab key handlers.
 
 use super::*;
-use crate::innertabs;
 
 impl App {
     pub(super) fn go(&mut self, t: Tab) {
@@ -377,7 +376,11 @@ impl App {
             && !armed(&self.controls)
             && matches!(k.code, KeyCode::Left | KeyCode::Right)
         {
-            let to = innertabs::step(sessions_tab(), self.sessions_inner, k.code == KeyCode::Left);
+            let to = innertabs::step(
+                innertabs::of("sessions"),
+                self.sessions_inner,
+                k.code == KeyCode::Left,
+            );
             self.sessions_go(to);
             return true;
         }
@@ -471,7 +474,11 @@ impl App {
         }
         match k.code {
             KeyCode::Left | KeyCode::Right => {
-                let to = innertabs::step(log_tab(), self.log_inner, k.code == KeyCode::Left);
+                let to = innertabs::step(
+                    innertabs::of("log"),
+                    self.log_inner,
+                    k.code == KeyCode::Left,
+                );
                 self.log_go(to);
             }
             // `W` and `A` open Work's or Actions' inner tab and give its table the keys.
@@ -505,7 +512,7 @@ impl App {
                 let Some(&(name, ..)) = FOLDS.iter().find(|f| f.1 == c) else {
                     return true;
                 };
-                if let Some(id) = innertabs::named(log_tab(), name) {
+                if let Some(id) = innertabs::named(innertabs::of("log"), name) {
                     self.log_go(id);
                     self.seek = Some(name);
                 }
@@ -969,8 +976,11 @@ impl App {
             }
             match k.code {
                 KeyCode::Left | KeyCode::Right => {
-                    self.infra_inner =
-                        innertabs::step(infra_tab(), self.infra_inner, k.code == KeyCode::Left);
+                    self.infra_inner = innertabs::step(
+                        innertabs::of("infra"),
+                        self.infra_inner,
+                        k.code == KeyCode::Left,
+                    );
                     // Another inner tab is another page: it opens at its top.
                     self.scroll = 0;
                 }

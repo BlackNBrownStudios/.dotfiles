@@ -1,7 +1,6 @@
 //! Drawing: the tab bar, hints and each tab body.
 
 use super::*;
-use crate::innertabs;
 
 impl App {
     pub fn draw(&mut self, f: &mut Frame) {
@@ -752,7 +751,7 @@ impl App {
         w: usize,
     ) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
         let strip = innertabs::strip(
-            infra_tab(),
+            innertabs::of("infra"),
             self.infra_inner,
             &self.infra_flagged(self.infra.as_ref()),
             self.p,
@@ -767,7 +766,7 @@ impl App {
 
     /// Infra before Prometheus is read: the strip over the reading line.
     fn infra_reading(&self, w: usize) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
-        let tab = infra_tab();
+        let tab = innertabs::of("infra");
         let strip = innertabs::strip(tab, self.infra_inner, &self.infra_flagged(None), self.p, w);
         let (mut l, at) = self.reading("Prometheus");
         l.insert(0, strip);
@@ -782,7 +781,7 @@ impl App {
         now: i64,
         w: usize,
     ) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
-        let tab = infra_tab();
+        let tab = innertabs::of("infra");
         let shown = if self.infra_all {
             tab.sections
         } else {
@@ -935,9 +934,15 @@ impl App {
         w: usize,
     ) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
         let head = |t: String| crate::fit::clip_line(Line::styled(t, self.p.head()), w);
-        let mut l = vec![innertabs::strip(log_tab(), self.log_inner, &[], self.p, w)];
+        let mut l = vec![innertabs::strip(
+            innertabs::of("log"),
+            self.log_inner,
+            &[],
+            self.p,
+            w,
+        )];
         let mut at: Vec<(&'static str, usize)> = vec![];
-        let shown = hub_core::layout::inner_tab(log_tab(), Some(self.log_inner));
+        let shown = hub_core::layout::inner_tab(innertabs::of("log"), Some(self.log_inner));
         for name in shown.map_or(&[][..], |i| i.sections) {
             l.push(Line::raw(""));
             at.push((name, l.len()));

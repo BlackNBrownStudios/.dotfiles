@@ -16,7 +16,7 @@ use crate::innertabs;
 pub fn inner_of(word: &str, today: &str) -> &'static str {
     let w = word.trim();
     let is_date = w.len() == 10 && w.as_bytes()[4] == b'-' && w.as_bytes()[7] == b'-';
-    match crate::innertabs::named(innertabs::of("reports"), w) {
+    match innertabs::named(innertabs::of("reports"), w) {
         Some(id) => id,
         None if is_date && w != today => "archive",
         None => "today",
@@ -27,7 +27,7 @@ pub fn inner_of(word: &str, today: &str) -> &'static str {
 /// `needs` flags Today when something needs the human.
 pub fn strip(inner: &str, needs: bool, p: Palette, w: usize) -> Line<'static> {
     let flagged: &[&str] = if needs { &["reports"] } else { &[] };
-    crate::innertabs::strip(innertabs::of("reports"), inner, flagged, p, w)
+    innertabs::strip(innertabs::of("reports"), inner, flagged, p, w)
 }
 
 /// Every report agents filed, read-only (agent-web marks one read): the strip with the loading

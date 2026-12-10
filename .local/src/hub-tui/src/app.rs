@@ -45,7 +45,9 @@ use crate::releases::{self, ReleasesView};
 use crate::schedules::{self, SchedulesView};
 use crate::stacktab::StackView;
 use crate::tasktab::{self, TaskView};
-use crate::{board, day, fleet, fleettab, focustab, hometab, logtab, outboxtab, reportstab};
+use crate::{
+    board, day, fleet, fleettab, focustab, hometab, innertabs, logtab, outboxtab, reportstab,
+};
 
 /// How often Prometheus is read again, and the job sources with no file to watch (CI, k8s,
 /// timers in the journal). A genuine UI cadence: Prometheus has no push, and its rules
@@ -278,16 +280,6 @@ const WORK_FOCUSED_ROWS: usize = 200;
 /// Lines an opened run's log keeps under its detail, however many jobs the detail lists.
 const BUILD_LOG_MIN: usize = 6;
 
-/// Infra's layout entry: its sections and inner tabs.
-fn infra_tab() -> &'static hub_core::layout::Tab {
-    hub_core::layout::resolve("infra").expect("infra is a tab")
-}
-fn log_tab() -> &'static hub_core::layout::Tab {
-    hub_core::layout::resolve("log").expect("log is a tab")
-}
-pub(crate) fn sessions_tab() -> &'static hub_core::layout::Tab {
-    hub_core::layout::resolve("sessions").expect("sessions is a tab")
-}
 /// The tabs that read the CI runs ledger: Infra's Runs, and Releases for its Release runs count.
 fn reads_runs(t: Tab) -> bool {
     matches!(t, Tab::Releases | Tab::Infra)
@@ -935,7 +927,8 @@ impl App {
             daily_outbox: false,
             fleet_table: DataTable::default(),
             fleet_follow: false,
-            sessions_inner: hub_core::layout::inner_tab(sessions_tab(), None).map_or("", |i| i.id),
+            sessions_inner: hub_core::layout::inner_tab(innertabs::of("sessions"), None)
+                .map_or("", |i| i.id),
             shepherd: None,
             shepherd_pass: Polled::default(),
             fleet_page: None,
@@ -966,7 +959,7 @@ impl App {
             day: None,
             log_days: false,
             hist_sel: 0,
-            log_inner: hub_core::layout::inner_tab(log_tab(), None).map_or("", |i| i.id),
+            log_inner: hub_core::layout::inner_tab(innertabs::of("log"), None).map_or("", |i| i.id),
             ask_filter: 0,
             actions: None,
             actions_table: DataTable::default(),
@@ -978,7 +971,8 @@ impl App {
             sections: vec![],
             seek: None,
             infra_open: None,
-            infra_inner: hub_core::layout::inner_tab(infra_tab(), None).map_or("", |i| i.id),
+            infra_inner: hub_core::layout::inner_tab(innertabs::of("infra"), None)
+                .map_or("", |i| i.id),
             infra_all: false,
             scroll: 0,
             quit: false,
