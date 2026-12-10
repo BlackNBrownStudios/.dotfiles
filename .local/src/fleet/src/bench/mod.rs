@@ -7,6 +7,7 @@ pub mod churn;
 pub mod cli;
 pub mod findings;
 pub mod flow;
+pub mod forecast;
 pub mod kpi;
 pub mod live;
 pub mod notes;

@@ -28,6 +28,7 @@
 //!   --cal-min-n N --cal-lo X --cal-hi X --progress F --estimates F --scores F`, `new-scores
 //!   --progress F --estimates F --scores F`, `window-stats --since EPOCH --cap SECS --progress F`
 //!   and `live --progress F --estimates F [--phases]` (latest_live with `--phases`, else live_now).
+//! - The ETA readers `eta` and `accuracy`, and `forecast` and `forecast-text`: cli/eta.rs.
 //! - The textfile lines: `bench-prom --window-h H --vitals SPEC --pipeline F --kpis F --windows F
 //!   --requested F --prio F`, `projects-prom` (hub's projects JSON on stdin) and `after-merge-prom
 //!   --since EPOCH` (queue items on stdin); `vitals --spec SPEC` prints BENCH_VITALS as JSON.
@@ -99,9 +100,11 @@
 //!   gathered; a source with no flag is one it could not read, so its numbers are null. Exits 1
 //!   when the stage registry cannot be read.
 
+mod eta;
+
 use super::{
-    board, churn, findings, flow, kpi, live, outcomes, pipeline, prom, queue, requests, review,
-    routes, sample, startup,
+    board, churn, findings, flow, forecast, kpi, live, outcomes, pipeline, prom, queue, requests,
+    review, routes, sample, startup,
 };
 use crate::call::Call;
 use crate::json;
@@ -317,7 +320,7 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         "findings-open" => op_open(c)?,
         "loop-episodes" => op_loop(c)?,
         "health-rows" => op_health(c)?,
-        _ if sample_op(c)? => {}
+        _ if sample_op(c)? || eta::op(c)? => {}
         _ if prom_op(c)? => {}
         op if op.starts_with("review-") => review_op(c)?,
         op if op.starts_with("kpi-") => kpi_op(c)?,
@@ -503,11 +506,7 @@ fn sample_op(c: &Call) -> Result<bool, Fail> {
                 default_min: real(c, "--default-min")?,
                 basis_min: real(c, "--basis-min")?,
             };
-            let cal = sample::Cal {
-                min_n: real(c, "--cal-min-n")?,
-                lo: real(c, "--cal-lo")?,
-                hi: real(c, "--cal-hi")?,
-            };
+            let cal = eta::cal_of(c)?;
             let t = whole::<i64>(c, "--now")?;
             // a missing flag is a usage error before a missing progress file is a read error
             let (e, s) = (rows_at(c, "--estimates")?, rows_at(c, "--scores")?);
@@ -1095,7 +1094,10 @@ fn pipeline_cmd(c: &Call) -> Result<(), Fail> {
     print(&(pipeline::json(&src).map_err(Fail::Read)?.to_json() + "\n"))
 }
 
-const SWITCHES: [&str; 9] = [
+const SWITCHES: [&str; 12] = [
+    "--no-items",
+    "--cells",
+    "--report",
     "--phases",
     "--hourly",
     "--text",
