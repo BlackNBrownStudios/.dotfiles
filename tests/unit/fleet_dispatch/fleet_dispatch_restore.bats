@@ -472,6 +472,27 @@ case "${@: -1}" in *awk*) eval "${@: -1}" ;; *) echo "did its own" ;; esac'
   [ ! -s "$NOTES_FIXTURE/imported.log" ] || fail "read a worker's record without the lease"
 }
 
+@test "record on the lease holder ends every call to a worker that never returns at a local deadline, skips it after, and keeps its cursor (ar-8759)" {
+  record_setup
+  world '10 1000' "$PANE1"
+  sandbox_fleet --self hp 0
+  # hp's sshd answers and its commands hang, as hp-victus did: the read and its own record call both.
+  stub ssh 'echo "ssh $*" >> "$NOTES_FIXTURE/calls.log"; [[ "$*" == *192.0.2.40* ]] || exit 255; exec sleep 30'
+  stub notes 'cat >/dev/null; echo "notes $*" >> "$NOTES_FIXTURE/calls.log"; echo 2026-11-23T12:05:00.000000000-08:00'
+  export WORKER_RECORD_DIR="$SANDBOX/cursors" WORKER_CALL_SECS=2 FLEET_SSH_WEDGED_DIR="$SANDBOX/wedged"
+  unset FLEET_SSH_DEADLINE
+  mkdir -p "$WORKER_RECORD_DIR"
+  echo 2026-11-23T12:00:00.000000000-08:00 > "$WORKER_RECORD_DIR/hp"
+  SECONDS=0
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" record
+  [ "$SECONDS" -lt 15 ] || fail "the record took ${SECONDS}s past a worker that never returned"
+  assert_success
+  assert_equal "$(cat "$WORKER_RECORD_DIR/hp")" "2026-11-23T12:00:00.000000000-08:00"
+  # One call reached the worker; the wedge mark skipped the record call after it.
+  assert_equal "$(grep -c '^ssh .*192.0.2.40' "$NOTES_FIXTURE/calls.log")" 1
+  compgen -G "$FLEET_SSH_WEDGED_DIR/*" >/dev/null || fail "a call past its deadline left no wedge mark"
+}
+
 # ar-6548: a worker's close wakes only its own dispatch dir, where no kick runs; 18 of the 91 closes no kick read
 # within 60 s on 2026-11-28 were razer-laptop's. The holder's minute record carries them to a wake here.
 @test "record on the lease holder wakes a kick for a worker's close or add, once each, and never for a start (ar-6548)" {
