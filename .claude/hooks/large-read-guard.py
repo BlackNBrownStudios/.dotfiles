@@ -14,7 +14,6 @@ dumpers (`sed p`, `tail -n +1`, `echo "$(cat f)"`) and a cwd changed by anything
 `cd <dir>` earlier in the command. Fail-open on any error.
 """
 import os
-import re
 import shlex
 
 import hooklib

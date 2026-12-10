@@ -22,7 +22,6 @@ def load(name):
     """The sibling hook file `<name>.py` (e.g. "forge-guard"), loaded as a module."""
     spec = importlib.util.spec_from_file_location(name.replace("-", "_"), os.path.join(HERE, name + ".py"))
     mod = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = mod  # so the hook's own sys.modules[__name__] finds it (forge_reason)
     spec.loader.exec_module(mod)
     return mod
 
@@ -42,10 +41,10 @@ def cwd_of(data):
 
 
 def forge_reason(guard, cmd, data):
-    """forge-guard's walk of cmd through guard's check. Loads forge-guard into guard.FORGE the first
-    time: walker-guards.py sets it before decide, a hook run alone does not."""
-    guard.FORGE = guard.FORGE or load("forge-guard")
-    return guard.FORGE.reason(cmd, cwd_of(data), guard.check)
+    """forge-guard's walk of cmd through the guard's check. A guard passes its own globals(); FORGE
+    there is loaded the first time: walker-guards.py sets it before decide, a hook run alone does not."""
+    guard["FORGE"] = guard["FORGE"] or load("forge-guard")
+    return guard["FORGE"].reason(cmd, cwd_of(data), guard["check"])
 
 
 def deny(reason):

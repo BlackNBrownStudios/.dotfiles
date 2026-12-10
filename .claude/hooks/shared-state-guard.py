@@ -41,7 +41,7 @@ UNIT_MSG = (
 )
 
 
-FORGE = None  # forge-guard, set by walker-guards.py before decide
+FORGE = None  # loaded past decide's prefilter, or set by walker-guards.py: it runs on every Bash call
 
 
 def named(args):
@@ -121,5 +121,5 @@ def check(head, argv, env, cwd):
 def decide(data):
     """The deny reason for one PreToolUse payload, or None. walker-guards.py calls this."""
     cmd = hooklib.bash_command(data, ("stash", "agentctl"))
-    return None if cmd is None else FORGE.reason(cmd, hooklib.cwd_of(data), check)
+    return None if cmd is None else hooklib.forge_reason(globals(), cmd, data)
 

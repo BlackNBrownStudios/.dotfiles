@@ -35,7 +35,6 @@ bypass by hand when one is meant. It walks the command with forge-guard's walker
 error allows the command.
 """
 import os
-import sys
 
 import hooklib
 
@@ -342,7 +341,7 @@ def decide(data):
     # gate: hook-skip-guard
     """The deny reason for one PreToolUse payload, or None. walker-guards.py calls this."""
     cmd = hooklib.bash_command(data, ("git", "gh"))
-    return None if cmd is None else hooklib.forge_reason(sys.modules[__name__], cmd, data)
+    return None if cmd is None else hooklib.forge_reason(globals(), cmd, data)
 
 
 if __name__ == "__main__":

@@ -51,9 +51,11 @@ payload() {
   assert_output '0|{"session_id":"s"}'
 }
 
-@test "hook_payload returns 1 for no payload or a Stop a hook already drove" {
+@test "hook_payload returns 1 for no payload, one jq cannot read, or a Stop a hook already drove" {
   run payload "$LIB" ''
   assert_output '1|'
+  run payload "$LIB" 'not json'
+  assert_output '1|not json'
   run payload "$LIB" '{"session_id":"s","stop_hook_active":true}'
   assert_output '1|{"session_id":"s","stop_hook_active":true}'
 }

@@ -16,7 +16,6 @@ Fail-open: any error allows the command.
 """
 import os
 import subprocess
-import sys
 
 import hooklib
 
@@ -99,7 +98,7 @@ def decide(data):
     # gate: hook-checkout-guard
     """The deny reason for one PreToolUse payload, or None. walker-guards.py calls this."""
     cmd = hooklib.bash_command(data, ("checkout", "switch"))
-    return None if cmd is None else hooklib.forge_reason(sys.modules[__name__], cmd, data)
+    return None if cmd is None else hooklib.forge_reason(globals(), cmd, data)
 
 
 if __name__ == "__main__":

@@ -33,7 +33,6 @@ import os
 import re
 import shlex
 import subprocess
-import sys
 import urllib.parse
 
 import hooklib
@@ -371,7 +370,7 @@ def decide(data):
     """The deny reason for one PreToolUse payload, or None. walker-guards.py calls this."""
     cmd = hooklib.bash_command(data, ("tag", "push", "workflow", "release", "publish", "ship.sh", "api", "rulesets",
                                       "environments", "keys", "deploy-key", "secret", "variable", OVERRIDE_ENV))
-    return None if cmd is None else hooklib.forge_reason(sys.modules[__name__], cmd, data)
+    return None if cmd is None else hooklib.forge_reason(globals(), cmd, data)
 
 
 if __name__ == "__main__":

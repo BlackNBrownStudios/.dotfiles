@@ -26,7 +26,6 @@ deny every rm -rf of an absolute path, a session's own scratch included (ucp-734
 import glob
 import os
 import re
-import sys
 
 import hooklib
 
@@ -185,7 +184,7 @@ def decide(data):
     if cmd is None or not re.search(r"(?<![\w.-])rm(?![\w.-])", cmd):
         return None
     STATE["me"] = data.get("session_id") or os.environ.get("CLAUDE_CODE_SESSION_ID") or os.environ.get("CODEX_THREAD_ID")
-    return hooklib.forge_reason(sys.modules[__name__], cmd, data)
+    return hooklib.forge_reason(globals(), cmd, data)
 
 
 if __name__ == "__main__":
