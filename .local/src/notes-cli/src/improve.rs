@@ -314,7 +314,9 @@ pub struct Args {
     #[arg(long, value_name = "TEXT", requires = "proof", conflicts_with_all = ["why", "check", "line", "text"])]
     close: Option<String>,
     /// What closes the line: `pr:<owner/repo#N>`, `row:<id>`, `commit:<sha>` or `note:<why stale>`
-    #[arg(long, value_name = "REF", requires = "close")]
+    // clap skips a missing `requires` target that conflicts with a present arg (`close` conflicts
+    // with `text`), so `--proof` names `text` itself
+    #[arg(long, value_name = "REF", requires = "close", conflicts_with = "text")]
     proof: Option<String>,
     #[arg(required_unless_present = "close", num_args = 1..)]
     text: Vec<String>,
