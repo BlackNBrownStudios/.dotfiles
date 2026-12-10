@@ -217,15 +217,16 @@ pub fn settle_released(env: &Env) {
             continue;
         }
         let (id, row, hold) = (a.get("id"), a.get("routed_row"), a.get("routed_hold"));
-        if row.is_empty() {
-            if a.get("resume").is_empty() && a.get("blocker").is_empty() {
-                continue;
-            }
-            if answer::released(env, id, hold).is_ok() {
-                eprintln!("agent-ask: {id} answered done: its hold {hold} is gone");
-            }
-        } else if answer::released(env, id, "").is_ok() {
-            eprintln!("agent-ask: {id} answered done: its sheet row of ask {row} is closed");
+        if row.is_empty() && a.get("resume").is_empty() && a.get("blocker").is_empty() {
+            continue;
+        }
+        if answer::released(env, id, hold).is_ok() {
+            let by = if row.is_empty() {
+                format!("its hold {hold} is gone")
+            } else {
+                format!("its sheet row of ask {row} is closed")
+            };
+            eprintln!("agent-ask: {id} answered done: {by}");
         }
     }
 }

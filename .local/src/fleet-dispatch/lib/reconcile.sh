@@ -651,13 +651,12 @@ repose_ask() {
     # stands for it" (pinned in agent_ask_post.bats). The row waits on that ask until the human closes the sheet row.
     # Why: read as a failed post, it was posed again every pass, 28 holds and sheet rows for 13uTud (ar-5747).
     if [ "$rc" = 2 ] && [[ $(<"$err") =~ [Aa]sk\ ([A-Za-z0-9_-]+)\ stands\ for\ it ]]; then
-      new=${BASH_REMATCH[1]} gate="ask/$new${g#ask/$aid}"
-    elif [[ $new =~ ^[A-Za-z0-9_-]+$ ]] && ask_show "$new" >/dev/null; then
-      gate="ask/$new${g#ask/$aid}"
-    else
+      new=${BASH_REMATCH[1]}
+    elif ! { [[ $new =~ ^[A-Za-z0-9_-]+$ ]] && ask_show "$new" >/dev/null; }; then
       say "settle_answered_gates: could not pose cancelled ask $aid again for $p row $id ($(tr -cd ' -~' <"$err" | cut -c1-200))"
       rm -f "$err"; return 0
     fi
+    gate="ask/$new${g#ask/$aid}"
     rm -f "$err"
     mkdir -p "$REPOSED" && printf '%s\n' "$new" > "$REPOSED/$aid" ||
       say "settle_answered_gates: could not record $new as the re-post of $aid"

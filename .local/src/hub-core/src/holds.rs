@@ -159,8 +159,7 @@ pub fn read(dir: &Path) -> Result<Vec<Hold>, String> {
             .map_err(|err| format!("{}: {err}", e.path().display()))?;
         let mut h = Hold::parse(&name, &text);
         if h.by == CHORE_SETTER {
-            let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
-            h.chore_open = chore_open(&home.join(".notes"), &h.resource);
+            h.chore_open = chore_open(&agent_core::sheet_rows::notes_dir(), &h.resource);
         }
         out.push(h);
     }

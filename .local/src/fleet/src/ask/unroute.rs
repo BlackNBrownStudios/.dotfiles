@@ -78,7 +78,7 @@ fn drop_hold(env: &Env, f: &Path) {
     }
 }
 
-/// The other asks routed onto `hold` (open_action_hold) and not cancelled since, as one line
+/// The other asks routed onto `hold` and not cancelled since, as one line
 /// naming them, or nothing.
 fn joiners(env: &Env, hold: &str, id: &str) -> String {
     let ids: Vec<String> = learn::all(env)

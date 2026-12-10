@@ -6,16 +6,16 @@
 
 use std::path::Path;
 
-/// True while an open row (not ticked `[x]`) of a lab sheet or the outbox has a line, its own or
-/// its indented `was:` line, for which `has` holds. A row is `- [c]` then a space or the line's end.
+/// What `find` returns for the first line, of an open row (not ticked `[x]`) of a lab sheet or the
+/// outbox, its own or its indented `was:` line, that it answers `Some` for. A row is `- [c]` then a space or the line's end.
 /// The `was:` line carries the open mark of the row above: inbox-triage retitles a row and keeps the
 /// original there. A blank, whitespace-only or unindented line ends the row; other detail lines
 /// keep it. A file that cannot be read has no open row: a caller that must not read a closed row from
 /// a failure checks `sheets_readable` first.
-pub fn open_row_has(notes: &Path, has: &dyn Fn(&str) -> bool) -> bool {
+pub fn find_open_row<T>(notes: &Path, find: &dyn Fn(&str) -> Option<T>) -> Option<T> {
     let open_row = |text: &str| {
         let mut open = false;
-        text.lines().any(|l| {
+        text.lines().find_map(|l| {
             let t = l.trim_start();
             let mark = t.strip_prefix("- [").and_then(|r| {
                 let mut c = r.chars();
@@ -24,18 +24,22 @@ pub fn open_row_has(notes: &Path, has: &dyn Fn(&str) -> bool) -> bool {
             });
             if let Some(m) = mark {
                 open = !matches!(m, 'x' | 'X');
-                return open && has(t);
+                return if open { find(t) } else { None };
             }
             if t.is_empty() || t.len() == l.len() {
                 open = false;
-                return false;
+                return None;
             }
-            open && t.starts_with("was: ") && has(t)
+            if open && t.starts_with("was: ") {
+                find(t)
+            } else {
+                None
+            }
         })
     };
-    let read = |p: &Path| std::fs::read_to_string(p).is_ok_and(|t| open_row(&t));
-    if read(&notes.join("outbox.md")) {
-        return true;
+    let read = |p: &Path| std::fs::read_to_string(p).ok().and_then(|t| open_row(&t));
+    if let Some(hit) = read(&notes.join("outbox.md")) {
+        return Some(hit);
     }
     let mut stack = vec![notes.join("lab")];
     while let Some(d) = stack.pop() {
@@ -46,12 +50,19 @@ pub fn open_row_has(notes: &Path, has: &dyn Fn(&str) -> bool) -> bool {
             let p = e.path();
             if p.is_dir() {
                 stack.push(p);
-            } else if e.file_name() == "README.md" && read(&p) {
-                return true;
+            } else if e.file_name() == "README.md" {
+                if let Some(hit) = read(&p) {
+                    return Some(hit);
+                }
             }
         }
     }
-    false
+    None
+}
+
+/// `find_open_row` for a test that needs no value: true while some open row line satisfies `has`.
+pub fn open_row_has(notes: &Path, has: &dyn Fn(&str) -> bool) -> bool {
+    find_open_row(notes, &|t| has(t).then_some(())).is_some()
 }
 
 /// The sheets' directory reads, so a row not found is a row closed or gone, never one unread.
@@ -85,16 +96,7 @@ pub fn ask_named(line: &str, lead: &str) -> Option<String> {
 
 /// The ask an open row names after `lead` (`ask_named`): the first open row found, for the join of a repost of the same action.
 pub fn open_row_ask(notes: &Path, lead: &str) -> Option<String> {
-    let found = std::cell::RefCell::new(None);
-    open_row_has(notes, &|t| {
-        let id = ask_named(t, lead);
-        let hit = id.is_some();
-        if hit {
-            *found.borrow_mut() = id;
-        }
-        hit
-    });
-    found.into_inner()
+    find_open_row(notes, &|t| ask_named(t, lead))
 }
 
 #[cfg(test)]
@@ -127,11 +129,20 @@ mod tests {
         // is not a twin, and a doc quoting the open row is no record of it.
         std::fs::write(&sheet, row("x", "Ab12")).unwrap();
         assert!(!ask_row_open(&n, "Ab12"));
-        assert_eq!(open_row_ask(&n, "run(demo): plug in the drive? (agent-ask "), None);
+        assert_eq!(
+            open_row_ask(&n, "run(demo): plug in the drive? (agent-ask "),
+            None
+        );
         std::fs::write(&sheet, row(" ", "Ab123")).unwrap();
         assert!(!ask_row_open(&n, "Ab12"));
-        assert_eq!(open_row_ask(&n, "run(demo): plug in the cable? (agent-ask "), None);
-        assert_eq!(open_row_ask(&n, "run(other): plug in the drive? (agent-ask "), None);
+        assert_eq!(
+            open_row_ask(&n, "run(demo): plug in the cable? (agent-ask "),
+            None
+        );
+        assert_eq!(
+            open_row_ask(&n, "run(other): plug in the drive? (agent-ask "),
+            None
+        );
         std::fs::write(&sheet, "").unwrap();
         std::fs::write(sheet.with_file_name("improvements.md"), row(" ", "Ab12")).unwrap();
         assert!(!ask_row_open(&n, "Ab12"));
