@@ -1185,6 +1185,11 @@ fn feed_for_dir(
         .map_or((None, Vec::new()), |(t, u)| (Some(t), u));
     let sprint = tasks.as_deref().map(crate::window::sprint_of);
     let agent_open = rows.iter().filter(|r| r.on_agent_board()).count();
+    let tiers_line = tiers(
+        sprint.unwrap_or_default(),
+        agent_open,
+        (epic_open, epic_backlog),
+    );
     let proj = FeedProject {
         wire: board_feed::Project {
             profile: profile.to_string(),
@@ -1197,11 +1202,7 @@ fn feed_for_dir(
             epic_open,
             epic_backlog,
             inbox,
-            tiers: Some(tiers(
-                sprint.unwrap_or_default(),
-                agent_open,
-                (epic_open, epic_backlog),
-            )),
+            tiers: Some(tiers_line),
             sprint,
         },
         done_old,

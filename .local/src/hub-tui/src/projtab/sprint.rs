@@ -78,27 +78,10 @@ pub(super) fn sprint(
         out.extend(across_section(pv, p, w));
         return (out, at);
     }
-    let dash = opt_dash;
     let cells = pg
         .sprint_past
         .iter()
-        .map(|s| {
-            let s = &s.window;
-            vec![
-                s.version.clone().into(),
-                dash(&s.opened).into(),
-                dash(&s.cut).into(),
-                s.committed.to_string().into(),
-                s.delivered.to_string().into(),
-                s.carried.to_string().into(),
-                s.dropped.to_string().into(),
-                s.interrupted.to_string().into(),
-                cell(
-                    dash(&s.timing),
-                    warn_if(s.timing.as_deref().is_some_and(|t| t != "on time"), p),
-                ),
-            ]
-        })
+        .map(|s| past_cells(&s.window, p))
         .collect();
     let from = out.len();
     out.extend(
@@ -119,7 +102,7 @@ pub(super) fn sprint(
         from,
         pg.sprint_past
             .iter()
-            .map(|s| s.window.version.as_str())
+            .map(|s| &s.window.version[..])
             .collect(),
     );
     out.extend(across_section(pv, p, w));
@@ -324,4 +307,23 @@ pub(super) fn sprints(
         ));
     }
     out
+}
+
+/// A scored window's cells in the PAST table, its timing warned when it was not on time.
+fn past_cells(s: &agent_core::board_feed::Past, p: Palette) -> Vec<crate::fit::Cell> {
+    let dash = opt_dash;
+    vec![
+        s.version.clone().into(),
+        dash(&s.opened).into(),
+        dash(&s.cut).into(),
+        s.committed.to_string().into(),
+        s.delivered.to_string().into(),
+        s.carried.to_string().into(),
+        s.dropped.to_string().into(),
+        s.interrupted.to_string().into(),
+        cell(
+            dash(&s.timing),
+            warn_if(s.timing.as_deref().is_some_and(|t| t != "on time"), p),
+        ),
+    ]
 }
