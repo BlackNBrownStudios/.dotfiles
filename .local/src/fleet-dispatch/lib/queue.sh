@@ -9,8 +9,10 @@ runs_now() {
 }
 
 # pass_order <item json lines> -> the order a pass tries them in: every red (a tripped watch's first), then the
-# human's urgent items and fresh asks that are not red (runs_now; an open sprint's urgent rows among them), then the
-# ready urgent or high chain successors (chain_high: a plan's next phase, a validate item), then the short items
+# items the human placed (`agent-queue place`, a `pos:` number, in pos order: the order agent-queue's own puts them in,
+# so a drag or a move up or down is what a pass follows, ar-8544), then the human's urgent items and fresh asks that
+# are not red (runs_now; an open sprint's urgent rows among them), then the ready urgent or high chain successors
+# (chain_high: a plan's next phase, a validate item), then the short items
 # (short_item), then the rest in agent-queue's order. Each start still reads the full gate (load, memory, weekly
 # pace, reserve, budget, holds): the red, chain, plan-load and sprint floors that started these past it are gone,
 # so the order is all they keep (plan floors-obey-load P1, the human 2026-12-08). A short item ahead of the rest
@@ -22,13 +24,16 @@ pass_order() {
   jq -sc --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ$CHAIN_JQ"'
     def has($t): (" " + (.tags // "") + " ") | contains(" \($t) ");
     def first_of(f): [.[] | select(f)];
+    def placed: ((.pos // "") | tostring | test("^[0-9]+$"));
     ([.[] | select(has("red"))] | sort_by(has("watch") | not)) as $reds
-    | [.[] | select(has("red") | not)] as $rest
+    | [.[] | select(has("red") | not)] as $unred
+    | ([$unred[] | select(placed)] | sort_by(.pos | tonumber)) as $placed
+    | [$unred[] | select(placed | not)] as $rest
     | ($rest | first_of(runs_now($now; $h))) as $human
     | [$rest[] | select(runs_now($now; $h) | not)] as $rest
     | ($rest | first_of(chain_high)) as $chain
     | [$rest[] | select(chain_high | not)] as $rest
-    | ($reds + $human + $chain + [$rest[] | select(.short == true)] + [$rest[] | select(.short != true)])[]' <<<"$1" \
+    | ($reds + $placed + $human + $chain + [$rest[] | select(.short == true)] + [$rest[] | select(.short != true)])[]' <<<"$1" \
     || { say "pass_order: jq could not read the queue items, so they start in queue order"; printf '%s\n' "$1"; }
 }
 
