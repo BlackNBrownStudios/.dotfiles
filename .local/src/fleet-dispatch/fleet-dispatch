@@ -732,7 +732,7 @@ PANES="$DIR/panes"   # <server>.json the live record, <server>.lost.json a dead 
 # this record lacks, row writes too (tr-550, ar-6525), word for word once. A worker that does not answer keeps its
 # lines for the next read. Always rc 0: the record is best effort, as every chain_event is.
 : "${WORKER_RECORD_SECS:=20}"   # one worker's read; ssh answers or the next minute asks again
-: "${WORKER_CALL_SECS:=50}"   # mechanism: the local end of each worker call of a record's fan-out when the caller set no FLEET_SSH_DEADLINE; fleet-state.service sets the same 50
+: "${WORKER_CALL_SECS:=50}"   # mechanism: the local end of each worker call `record` makes (fleet_ssh_bound) when the caller set no FLEET_SSH_DEADLINE; fleet-state.service sets the same 50
 
 RESTORE_BY='fleet-dispatch restore'
 RESTORE_OWED_FILE="$PANES/.restore-owed"   # a walk left wakes owed: restore_tick walks again
@@ -877,6 +877,7 @@ KICK_ROUNDS=${KICK_ROUNDS:-3}
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   # The unattended verbs and the hosts read end every worker call by a deadline (fleet_ssh_bound), so a wedged
   # worker reads as one that did not answer instead of holding the pass (ar-8767).
-  case "${1:-}" in run | kick | hosts | record) fleet_ssh_bound "$SSH_DEADLINE" ;; esac
+  # record keeps its own tighter bound, the one fleet-state.service sets for the same verb.
+  case "${1:-}" in run | kick | hosts) fleet_ssh_bound "$SSH_DEADLINE" ;; record) fleet_ssh_bound "$WORKER_CALL_SECS" ;; esac
   main "$@"
 fi

@@ -246,8 +246,7 @@ cmd_record() {
   [ -n "$here" ] || ! fans_out || {
     # The `timeout` inside a worker call runs on the worker, where a wedged one (hp-victus, sshd up and
     # the command never returned, 2026-12-10, ar-8759) never starts it, so every worker call of this fan-out
-    # ends locally at a deadline (fleet-hosts.sh _fh_ssh), whoever runs the record; fleet-state.service's own wins.
-    local -x FLEET_SSH_DEADLINE=${FLEET_SSH_DEADLINE:-$WORKER_CALL_SECS}
+    # ends locally at WORKER_CALL_SECS, the bound the entry gives `record` (fleet_ssh_bound); fleet-state.service's own wins.
     worker_records; on_workers --quiet record
   }
 }
