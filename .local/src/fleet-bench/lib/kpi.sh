@@ -222,8 +222,7 @@ cmd_requests() {
   done_items=$(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$first" +%F)") || { say "the agent queue's done items are unreadable"; return 1; }
   [ -r "$STATE_FILE" ] && state=(--state "$STATE_FILE")
   [ "$json" = 1 ] && as=(--json)
-  etas=$(live_now | jq -cs "$JQ_LIB"'map(select(.eta != null or .finished)
-    | {key: .target, value: (if .finished then "finished" else eta_cell end)}) | from_entries')
+  etas=$(live_now | bench_store eta --cells)
   bench_store requests --items <(printf '%s\n%s\n' "$items" "$done_items") --etas <(printf '%s\n' "$etas") \
     --since "$since" "${state[@]}" "${as[@]}"
 }

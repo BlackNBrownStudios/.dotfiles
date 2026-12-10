@@ -298,7 +298,7 @@ fn parse<'a>(args: &'a [String], by: &str) -> Args<'a> {
 /// accepted only as a relay with proof: `--by human --quote` from an attended session passes
 /// relay_proof, and the ask records the human, `relayed_by` the session and their words in
 /// `answer_note`. A session may not answer as `judge` or `shepherd` (the judge and the sweeps
-/// answer through `answer-by`), and a dispatched session never relays. 2026-11-20 ask 5ZRfWB read
+/// answer in-process, through `answer::answer`), and a dispatched session never relays. 2026-11-20 ask 5ZRfWB read
 /// answered_by human with no human answer; a bare `--by human` is still refused, so an agent's own
 /// claim proves nothing.
 pub fn cli(env: &Env, args: &[String]) -> i32 {

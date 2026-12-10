@@ -245,7 +245,9 @@ fn requirements_with_no_departments_table_say_so_and_never_draw_a_blank_grid() {
     });
     let cov = build(&i, &paths(&root), &|_| Ok(200));
     assert!(
-        cov.says.iter().any(|s| s.contains("no Departments table")),
+        cov.says
+            .iter()
+            .any(|s| s.text().contains("no Departments table")),
         "{:?}",
         cov.says
     );
@@ -468,7 +470,10 @@ fn a_due_department_with_nothing_of_its_own_is_red_and_numbers_feed_it() {
         cov.products[0].dept("analytics").unwrap().numbers_says,
         reading::NOT_READ
     );
-    assert!(cov.says.iter().any(|s| s.contains("VictoriaMetrics down")));
+    assert!(cov
+        .says
+        .iter()
+        .any(|s| s.text().contains("VictoriaMetrics down")));
     let _ = std::fs::remove_dir_all(&root);
 }
 

@@ -909,7 +909,7 @@ pub fn costs(k: &crate::costs::Costs) -> Card {
         .budget
         .needs
         .iter()
-        .map(|n| row(n.clone(), "budget", Level::Warn, None));
+        .map(|n| row(n.full(), "budget", Level::Warn, None));
     let head = (!k.burn.head.is_empty()).then(|| {
         row(
             k.burn.head.clone(),
@@ -957,11 +957,12 @@ fn top_session(k: &crate::costs::Costs) -> Option<First> {
         .iter()
         .filter(|s| s.usd > 0.0)
         .max_by(|a, b| a.usd.total_cmp(&b.usd))?;
-    let name = [&s.title, &s.item, &s.project]
+    let title = s.title.as_ref().map(|t| t.full());
+    let name = [title, s.item.as_deref(), s.project.as_deref()]
         .into_iter()
         .flatten()
         .find(|t| !t.is_empty())
-        .map_or(s.sid.as_str(), |t| t.as_str());
+        .unwrap_or(s.sid.as_str());
     Some(row(
         format!("${:.2} {}", s.usd, crate::text::cap(name, 40)),
         "top session of the last 24h",

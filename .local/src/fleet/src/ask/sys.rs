@@ -301,7 +301,7 @@ pub struct Ctx {
 
 impl Ctx {
     const DUMP: &'static str = r#"
-for v in ASKS_ROOT ASK_SELF ASK_BIN EX_BUDGET JUDGE_KILL_WAIT VERDICT_FIELDS VERDICT_KEYS TIMED_OUT AGAIN REOPEN_RESUME JUDGE_HARD_STOPS JUDGE_LEVELS $(compgen -A variable -- AGENT_ASK_); do
+for v in ASKS_ROOT ASK_SELF ASK_BIN EX_BUDGET JUDGE_KILL_WAIT VERDICT_FIELDS VERDICT_KEYS TIMED_OUT AGAIN REOPEN_RESUME JUDGE_HARD_STOPS JUDGE_LEVELS FLEET_HOST GH_CHECK AGENTCTL_CALLS C_BOLD C_DIM C_INP C_SEL C_ERR C_OFF $(compgen -A variable -- AGENT_ASK_); do
   printf '%s\0%s\0' "$v" "${!v-}"
 done
 for k in "$@"; do printf '%s\0%s\0' "conf:$k" "$(judge_conf "$k" "")"; done"#;
