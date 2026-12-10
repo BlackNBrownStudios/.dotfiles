@@ -12,15 +12,15 @@
 //! fleet-bench's snapshot (`pipeline`), which folds in the board feed's `inbox.total` and
 //! `totals.backlog` (notes-cli, one count each); a link's count is the snapshot's 24h moves of
 //! its stage. A number its source did not give reads `-`, never 0. agent-web's Flow tab hands its
-//! own counts instead (`Rail::build_counted`): each state's is its table's total, the stage's preset
-//! over the task list (`tasks::stage_counts`).
+//! own counts instead (`Rail::build_counted`): each state's but done's is its table's total, the
+//! stage's preset over the task list (`tasks::stage_counts`); done stays the shipped count every
+//! surface reads, its table listing every close.
 //!
 //! A state shows its stock: one count and the sublines that need action (`past bound`, `N ready`,
 //! `N stuck`, `N waiting`). A link shows its flow: its 24h moves and whether it runs (`on`), a hold
 //! stops it (`held`, red) or a gate paused it with no hold (`paused`, amber). Each loop and exit is
 //! seated on the state it leaves. The head names the one worst thing, red over amber.
 
-use chrono::{Local, TimeZone};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -312,7 +312,9 @@ impl LinkState {
 
 /// A link's switch: `hold` while it runs or a gate paused it (the gate lifts on its own, a hold
 /// stops the stage until released), `release` while a hold the human may lift stops it, `locked`
-/// while a session's claim stops it (its holder releases it), and `none` while its holds cannot be read or it names no hold.
+/// while a session's claim stops it (its holder releases it), `human-in-loop` while `human.in_loop`
+/// stops it with no hold of its own (the human's setting, not a hold anyone could release), and `none`
+/// while its holds cannot be read or it names no hold.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Toggle {
@@ -320,6 +322,8 @@ pub enum Toggle {
     Hold,
     Release,
     Locked,
+    #[serde(rename = "human-in-loop")]
+    HumanInLoop,
     None,
 }
 
@@ -381,6 +385,8 @@ pub struct Rail {
     /// The registry's actions on a row in each state (`flow.json` `actions`), by state id, which
     /// the Flow table's opened row draws. Every state with any, `waiting` too, which has no node.
     pub actions: BTreeMap<String, Vec<String>>,
+    /// `human.in_loop` is `on`: every surface that draws the rail says so.
+    pub human_in_loop: bool,
 }
 
 /// One entry of the rail in drawing order.
@@ -577,9 +583,7 @@ fn sourced(
         // Agent rows no item has picked up yet (the board feed's `totals.backlog`, in the
         // snapshot): a slice of Board on its `agents` chip.
         "backlog" => (
-            p.and_then(|p| p.step(id))
-                .and_then(|s| s.wip)
-                .map(|n| n.to_string()),
+            backlog_count(p).map(|n| n.to_string()),
             target("projects/all", "agents", ""),
             target(QUEUE, "", "candidates"),
         ),
@@ -608,6 +612,14 @@ fn sourced(
         ),
         _ => (None, None, None),
     }
+}
+
+/// The Board count: the agent rows no item has picked up, the snapshot's `backlog` step. The chain's
+/// Board node, Home, tmux, the phone and the bar's Projects chip all draw this one figure
+/// (`projects::Projects::board_backlog`), so no surface recounts the board. None when the snapshot
+/// is unread or has no count, which every surface draws as `-` or `?`, never 0.
+pub fn backlog_count(p: Option<&Pipeline>) -> Option<u64> {
+    p.and_then(|p| p.step("backlog")).and_then(|s| s.wip)
 }
 
 /// A state's own panel lines past its ages: the inbox's arrivals by source, the backlog's reasons,
@@ -670,7 +682,7 @@ fn clears(s: &Step) -> Option<Fact> {
 
 /// A link's panel lines: what binds it against its bound, why its passes went as they did, and
 /// what clears it. A line that says zero says nothing.
-fn link_facts(key: &str, s: Option<&Step>, review: Option<&Step>, now: i64) -> Vec<Fact> {
+fn link_facts(key: &str, s: Option<&Step>, review: Option<&Step>) -> Vec<Fact> {
     let mut facts = vec![];
     let dur = agent_core::fmt::age_min;
     if let Some(s) = s {
@@ -687,7 +699,6 @@ fn link_facts(key: &str, s: Option<&Step>, review: Option<&Step>, now: i64) -> V
         facts.extend(why_line(key, s));
         match key {
             "dispatch" => facts.extend(gate_lines(s)),
-            "intake" => facts.extend(cap_lines(s, &local_day(now))),
             "promote" => facts.extend(promote_lines(s)),
             _ => {}
         }
@@ -737,35 +748,6 @@ fn gate_lines(s: &Step) -> Vec<Fact> {
         out.push(fact("Gate waits, 24h", ended.join(", ")));
     }
     out
-}
-
-/// The intake cap today, from the snapshot's `cap_today`: `Cap today` / `14 admitted, 84 refused`,
-/// then each board it touched as admitted/refused, the most refused first. A day with no row says
-/// nothing, an unread count says so, and a snapshot from before `today` (local) names its day.
-fn cap_lines(s: &Step, today: &str) -> Vec<Fact> {
-    let Some(c) = s.cap_today.as_ref() else {
-        return vec![fact("Cap today", format!("{NOT_READ} (notes ingest cap)"))];
-    };
-    if c.rows.is_empty() {
-        return vec![];
-    }
-    let day = if c.date == today {
-        "today".to_string()
-    } else {
-        format!("on {}", c.date)
-    };
-    let boards: Vec<String> = c
-        .rows
-        .iter()
-        .map(|r| format!("{} {}/{}", r.project, r.admitted, r.refused))
-        .collect();
-    vec![
-        fact(
-            format!("Cap {day}"),
-            format!("{} admitted, {} refused", c.admitted, c.refused),
-        ),
-        fact("By board, admitted/refused", boards.join(", ")),
-    ]
 }
 
 /// The promote stage over 24h, from the snapshot's `promote_24h`: what it promoted, the rows it held
@@ -826,14 +808,6 @@ fn promote_lines(s: &Step) -> Vec<Fact> {
         fact(format!("{a} {}", w.n), w.why.as_str())
     }));
     facts
-}
-
-/// The local day of `now`, `YYYY-MM-DD`, as `notes ingest cap` dates its lines.
-fn local_day(now: i64) -> String {
-    Local
-        .timestamp_opt(now, 0)
-        .single()
-        .map_or_else(String::new, |d| d.format("%F").to_string())
 }
 
 fn problems(s: Option<&Step>) -> (usize, Vec<Trouble>) {
@@ -1071,17 +1045,20 @@ struct Ctx<'a> {
     mains: Vec<&'a StateDef>,
     now: i64,
     /// Each stage's count off the task list (`tasks::stage_counts`), which wins over the
-    /// queue's and the snapshot's: the rail then says what the list it opens holds.
+    /// queue's and the snapshot's for every state but done: the rail then says what the list it
+    /// opens holds.
     counts: Option<&'a BTreeMap<String, u64>>,
 }
 
 impl Ctx<'_> {
-    /// A state's count and links ([`sourced`]), its count from `counts` when the rail has them.
+    /// A state's count and links ([`sourced`]), its count from `counts` when the rail has them,
+    /// but done's: it is the items shipped today, the bar's, Home's, the hub's and tmux's one
+    /// figure, while its table lists every close (failed, checks, closed rows) (ar-8396).
     fn sourced(&self, id: &str) -> (Option<String>, Option<Target>, Option<Target>) {
         let (count, to, table) = sourced(id, self.queue, self.p, self.now);
         let count = match self.counts {
-            Some(c) => c.get(id).map(u64::to_string),
-            None => count,
+            Some(c) if id != "done" => c.get(id).map(u64::to_string),
+            _ => count,
         };
         (count, to, table)
     }
@@ -1262,6 +1239,7 @@ impl Ctx<'_> {
             (Some(_), _, _) => Toggle::None,
             (None, Some(h), _) if h.can_release => Toggle::Release,
             (None, Some(_), _) => Toggle::Locked,
+            (None, None, _) if self.stages.human_in_loop => Toggle::HumanInLoop,
             _ => Toggle::Hold,
         };
         let (problems_n, problems) = problems(s);
@@ -1281,7 +1259,7 @@ impl Ctx<'_> {
             held: r.held.clone(),
             hot: s.is_some_and(past_bound),
             question: r.question.clone(),
-            facts: link_facts(&r.stage, s, self.step("review"), self.now),
+            facts: link_facts(&r.stage, s, self.step("review")),
             problems_n,
             problems,
             said: vec![],
@@ -1324,6 +1302,14 @@ impl Ctx<'_> {
     }
 }
 
+/// Each state's registry actions (`flow.json` `actions`), by state id; a state with none is left out.
+fn state_actions(stages: &Stages) -> BTreeMap<String, Vec<String>> {
+    (stages.states.iter())
+        .filter(|s| !s.actions.is_empty())
+        .map(|s| (s.id.clone(), s.actions.clone()))
+        .collect()
+}
+
 impl Rail {
     /// Every entry in drawing order: each node with the links that feed it before it, then any
     /// link whose state is not on the rail.
@@ -1357,7 +1343,7 @@ impl Rail {
         Rail::build_counted(queue, read, stages, now, None)
     }
 
-    /// [`Rail::build`] with each state's count taken from `counts` (agent-web passes
+    /// [`Rail::build`] with each state's count but done's taken from `counts` (agent-web passes
     /// `tasks::stage_counts` over the list its Flow tables read); a state `counts` lacks has none.
     pub fn build_counted(
         queue: Option<&Queue>,
@@ -1410,10 +1396,8 @@ impl Rail {
             error: read.and_then(|r| r.as_ref().err()).cloned(),
             absent: matches!(read, Some(Ok(None))),
             stages_error: stages.error.clone().or(no_chip).or(unseated),
-            actions: (stages.states.iter())
-                .filter(|s| !s.actions.is_empty())
-                .map(|s| (s.id.clone(), s.actions.clone()))
-                .collect(),
+            actions: state_actions(stages),
+            human_in_loop: stages.human_in_loop,
             ..Rail::default()
         };
         rail.order = rail.walk().iter().map(|e| e.key().to_string()).collect();
@@ -1421,6 +1405,8 @@ impl Rail {
     }
 }
 
+#[cfg(test)]
+mod action_tests;
 #[cfg(test)]
 mod age_tests;
 pub mod lanes;

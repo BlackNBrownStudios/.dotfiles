@@ -39,7 +39,11 @@ hold_gate() {
   [ -z "${item:-}" ] || names=$(aq_retry grant-names "$item" 2>/dev/null) || names=$item
   # shellcheck disable=SC2086 # a word list: one --for name each
   out=$(STAGE_HOLD_BIN=$HOLD_BIN stage_held land ${names:+--for $names}) &&
-    fail hold "land is held: ${out#held: }. Nothing merged: wait for agent-hold release land, or ask its setter for agent-hold grant land ${item:-<item>}"
+    fail hold "land is held: ${out#held: }. Nothing merged: $(
+      case $out in
+        *'by human.in_loop:'*) echo "human.in_loop is on, so nothing lands until the human sets it off" ;;
+        *) echo "wait for agent-hold release land, or ask its setter for agent-hold grant land ${item:-<item>}" ;;
+      esac)"
   scopes=$("$HOLD_BIN" scopes 2>&1) || fail hold "agent-hold scopes: $(lastline "$scopes"), so whether a hold locks #$pr's files is unknown; re-run"
   [ -n "$scopes" ] || return 0
   if [[ "$pr_ref" == */*#* ]]; then name=${pr_ref%#*}; elif [ -n "${repo:-}" ]; then name=$repo; else name=$(origin_repo .) || name=''; fi
@@ -157,7 +161,7 @@ validate_gate() {
       printf 'agent-land: #%s needs a second agent'"'"'s review (%s), so it waits on %s; that session lands it on a pass\n' "$pr" "$why" "$vslug" >&2
       exit "$VALIDATE_WAIT"
     fi
-    aq_retry cancel "$vslug" --why "#$pr moved on to ${head:0:8}, which a new validate item reviews" >/dev/null 2>&1 ||
+    aq_retry cancel "$vslug" --as duplicate --why "#$pr moved on to ${head:0:8}, which a new validate item reviews" >/dev/null 2>&1 ||
       echo "validate: could not cancel $vslug, which reviews an older head of #$pr" >&2
   fi
   vslug=$(validate_item_slug "$item" "$head")
@@ -258,13 +262,13 @@ covers() {
 # pin_gate: a PR whose submodule pin does not contain its base's pin stops before the checks, since merged
 # it would take back the submodule commits the base landed (submodule_pins_back, which says why: #4432).
 # gate-guard skips gitlinks and submodule_follow reads pins only after a merge, so nothing else reads
-# this. A pin the checkout cannot compare, or a diff it cannot read, stops too, so an unread pin never passes.
+# this. In agent-land's own clone (clone_dir) the submodule a moved pin names is initialised first; a checkout of someone's own is never changed. A pin the checkout cannot compare, or a diff it cannot read, stops too, so an unread pin never passes.
 # It runs before the checks and again on the head that merges, since a catch-up can move it. To undo submodule
 # work on purpose, revert it inside the submodule and pin that commit, a forward move.
 # gate: al-pin-gate
 pin_gate() {
   local out verdict h b path why=''
-  out=$(submodule_pins_back "$remote/$base" HEAD 2>&1) || fail pin "$(lastline "$out"). Nothing merged: git fetch $remote, then re-run"
+  out=$(submodule_pins_back "$remote/$base" HEAD "${clone_dir:+init}" 2>&1) || fail pin "$(lastline "$out"). Nothing merged: git fetch $remote, then re-run"
   [ -n "$out" ] || return 0
   while read -r verdict h b path; do
     case $verdict in

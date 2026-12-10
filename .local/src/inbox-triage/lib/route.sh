@@ -5,19 +5,19 @@
 
 # file_routed <src> <raw> <text> <project> <epic> <n> <row>... <args>...: file_line for one routed
 # line, its n rows (`--as`) under <epic> when it names one. A new epic goes on its sheet before its
-# rows and is dropped again when the intake gate refuses them, so no epic is left with none; on a
-# board with no room today no epic is made, since its rows cannot be filed.
-# notes asks the evidence gate before the daily quota (the board's cap): a line the gate refuses is
-# kept as an improvement, and only a line it admits is held in its inbox by the cap, HELD_WHY set.
-# Returns 0 filed; 2 held, or kept as an improvement (QUEUE.md "Admission"); 3 left in the Inbox by
+# rows and is dropped again when the board refuses them, so no epic is left with none.
+# Exit 6 is the evidence gate or the board's own refusal (a pause), told apart by notes' words:
+# a line the gate refuses is kept as an improvement, and one the board refuses waits in its inbox,
+# LEFT_WHY set (`paused: <board>:` for a pause, which record_seen asks again once the board reopens;
+# `the board refused it:` for any other, asked again the next day).
+# Returns 0 filed; 2 left, or kept as an improvement (QUEUE.md "Admission"); 3 left in the Inbox by
 # the board's door (DOOR_WHY, QUEUE.md "Board contract"); 1 not filed.
 file_routed() {
-  local src="$1" raw="$2" text="$3" p="$4" epic="$5" k="$6" eid='' made='' idf r rc new=0; shift 6
+  local src="$1" raw="$2" text="$3" p="$4" epic="$5" k="$6" eid='' made='' idf r rc words; shift 6
   local -a rows=("${@:1:k}") as=(); shift "$k"
-  HELD_WHY=""
-  agent_new "$raw $text ${rows[*]}" "$@" && new=$((k > 0 ? k : 1))
+  LEFT_WHY=""
   # Only when a row would go under it (a split's rows all carry their own parent).
-  if [ -n "$epic" ] && unparented "${rows[@]}" && ! { [ "$new" -gt 0 ] && cap_full "$p" "$new"; }; then
+  if [ -n "$epic" ] && unparented "${rows[@]}"; then
     # In this shell, not `$(...)`, so EPIC_TWIN reaches here.
     idf="$(mktemp)"
     epic_new "$p" "$(clean 150 <<<"$epic")" >"$idf" && { eid="$(<"$idf")"; [ -n "$EPIC_TWIN" ] || made="$eid"; }
@@ -28,19 +28,20 @@ file_routed() {
     as+=(--as "$r")
   done
   file_line "$src" "$raw" "$text" "$@" "${as[@]}"; rc=$?
-  [ "$rc" != 0 ] || [ "$new" = 0 ] || CAP_TAKEN[$p]=$((${CAP_TAKEN[$p]:-0} + FILED_ROWS))
   [ "$rc" = "$GATE_RC" ] || [ "$rc" = "$DOOR_RC" ] || { [ "$rc" = 0 ]; return; }
-  [ -z "$made" ] || notes ptask "$p" drop --why "$([ -n "$DOOR_WHY" ] && echo "the board door" || echo "intake gate"): its rows were not filed" -- "$made" >/dev/null \
+  [ -z "$made" ] || notes ptask "$p" drop --why "$([ -n "$DOOR_WHY" ] && echo "the board door" || echo "the board's intake"): its rows were not filed" -- "$made" >/dev/null \
     || say "$p: epic $made has no rows, the board refused them"
   [ "$rc" = "$GATE_RC" ] || return 3
-  # Exit 6 is the evidence gate or the board's cap, told apart by notes' own words (gate.rs
-  # `GATE_MARK`, pinned by its test; the gate runs first): the gate's refusal is kept as an
-  # improvement, the cap's holds a critical line. No cap check runs before notes, so a line on a full
-  # board still meets the gate (the human, 2026-12-08: a non-critical line never waits in the inbox).
-  if [ "$new" -gt 0 ] && [[ "${FILE_GATE_WHY:-}" != *"takes a session's row only as an evidenced fault"* ]]; then
-    say "$p: held, the board's daily cap is reached (intake.daily_cap): $raw"
-    hold "$src" "$text" "cap $p: no room today for $new new agent rows past the gate (intake.daily_cap)"; return 2
+  # The gate's words are gate.rs `GATE_MARK`, pinned by its test. Any other exit 6 is the board's
+  # own (a pause) and holds an admitted line in its inbox, never in improvements (ar-6777).
+  if [[ "${FILE_GATE_WHY:-}" != *"takes a session's row only as an evidenced fault"* ]]; then
+    words="$(tail -n 1 <<<"${FILE_GATE_WHY:-exit 6}" | clean 160)"
+    if [[ "${FILE_GATE_WHY:-}" == *"is paused for intake"* ]]; then LEFT_WHY="paused: $p: $words"; else LEFT_WHY="the board refused it: $words"; fi
+    say "$p: left in its inbox, $LEFT_WHY: $raw"
+    left "$src" "$text" "$LEFT_WHY"; return 2
   fi
+  # A line filed as one row meets the gate's health check on the line, as improve does (filing.rs
+  # followup_refusal); a line both call board work is left here, never kept as an improvement.
   improve_line "$src" "$raw" "$text" "$p" "intake gate: no evidenced fault, plan phase or ask" && return 2
   return 1
 }
@@ -101,11 +102,11 @@ routed_args() {
 }
 
 # unfiled <rc>: a line file_routed did not file, from route's scope (n, from, raw, text, dest,
-# how): one held (2) keeps its project and why for a repeat of it, and one the board's door left
+# how): one left (2) keeps its project and why for a repeat of it, and one the board's door left
 # in the Inbox (3) is left there for the planner, which writes the brief the row lacks.
 unfiled() {
   case $1 in
-    2) line_dest[$n]="${dest:-$from}" line_held[$n]="$HELD_WHY" ;;
+    2) line_dest[$n]="${dest:-$from}" line_left[$n]="$LEFT_WHY" ;;
     3) leave_for_plan "$from" "$raw" "$text" "$dest" agent "the door: $DOOR_WHY; $how" moved && line_dest[$n]="${dest:-$from}" ;;
   esac
   return 0
@@ -192,6 +193,7 @@ route_ask() {
   # An outbox line can go anywhere, so with one in the batch each project shows its newest rows.
   # A project's inbox line is shown only its closest rows (below), never its whole board, which
   # on a board of a thousand rows costs more than the sweep's day budget allows.
+  # bounded: a number, flag or timestamp
   open="$(jq -r --argjson wide "$wide" '
     [.rows[] | select($wide and .project != null and .state != "done" and .id != null)] | group_by(.project)[]
     | sort_by(.since // "") | reverse | .[:8][]
@@ -206,8 +208,10 @@ route_ask() {
   closest="$(sed '/^$/d' <<<"$closest" | cut -c1-200)"
   # The system lists of the projects a line can go to: its own, or every one for an outbox line.
   local -a sysp=()
-  mapfile -t sysp < <(jq -r --argjson src "$srcs" --argjson wide "$wide" \
-    'if $wide then [.projects[].project] else $src - ["outbox"] end | unique[]' <<<"$board")
+  # bounded: harness names, one per harness; a number, flag or timestamp
+  jq_into sysp lines -r --argjson src "$srcs" --argjson wide "$wide" \
+    'if $wide then [.projects[].project] else $src - ["outbox"] end | unique[]' <<<"$board" \
+    || { feed_failed "the projects to list systems for"; return 1; }
   systems="$(systems_of "${sysp[@]}")"
   # The two paragraphs rules/session.md adds: one when a line is a session's, one when it proposes an epic.
   local session_line="" proposal_line="" t
@@ -222,29 +226,40 @@ route_ask() {
   [ "$DRY" = 0 ] || intake_keep "$lines" "$out"
 }
 
+# route_lines <lines json>: route's froms, raws, texts and nears (route declares them), one entry a
+# line; fails when one did not read in full, since a jq that failed reads as no lines and every line
+# would count left with nothing filed (ar-8323).
+route_lines() {
+  local n
+  mapfile -d '' -t froms < <(jq -j '.[] | .from, "\u0000"' <<<"$1")
+  mapfile -d '' -t raws < <(jq -j '.[] | .raw, "\u0000"' <<<"$1")
+  mapfile -d '' -t texts < <(jq -j '.[] | .text, "\u0000"' <<<"$1")
+  mapfile -d '' -t nears < <(jq -j '.[] | ((.near // []) | join(",")), "\u0000"' <<<"$1")
+  n="$(jq -e length <<<"$1")" && [ "${#froms[@]}" = "$n" ] && [ "${#raws[@]}" = "$n" ] && [ "${#texts[@]}" = "$n" ] && [ "${#nears[@]}" = "$n" ] \
+    || { feed_failed "the lines to route"; return 1; }
+}
+
 # route <lines json> <board json> [<answer lines>]: a sweep's untyped lines, each {from, raw,
 # text, details}, `from` being `outbox` or the project whose inbox holds it, filed by the one model
 # call's answers, or by the answers given (a dry run's kept ones, intake_replayed).
 route() {
-  local lines="$1" board="$2" epics out
+  local lines="$1" board="$2" epics out feed
   local -a froms=() raws=() texts=() nears=()
-  mapfile -d '' -t froms < <(jq -j '.[] | .from, "\u0000"' <<<"$lines")
-  mapfile -d '' -t raws < <(jq -j '.[] | .raw, "\u0000"' <<<"$lines")
-  mapfile -d '' -t texts < <(jq -j '.[] | .text, "\u0000"' <<<"$lines")
-  mapfile -d '' -t nears < <(jq -j '.[] | ((.near // []) | join(",")), "\u0000"' <<<"$lines")
+  route_lines "$lines" || return 1
   epics="$(epics_open "$board")"
   if [ $# -ge 3 ]; then out="$3"; else route_ask "$lines" "$board" || return; fi
   local n action id of dest lane plan why how epic rows cands by goal check r from raw text src ctx k near
   local -a cv
   local -a args rowv asv
   # The row each filed line wrote (id, project, lane), by n, for a later line that repeats it, and
-  # the project of every line filed or joined, by n, for an outbox line left beside it (or held: its why).
-  local -A line_id=() line_dest=() left_why=() line_held=()
+  # the project of every line filed or joined, by n, for an outbox line left beside it (or left: its why).
+  local -A line_id=() line_dest=() left_why=() line_left=()
   # leave <why>: a line passed over. An outbox one is recorded after the loop, when every line
   # beside it is filed, with their projects (see pass).
   leave() { if [ "$from" = outbox ]; then left_why[$n]="$1"; else left "$from" "$text" "$1"; fi; }
   local filed_board=""
   local own rw
+  feed="$(jq_feed -rR "$ANSWER_JQ" <<<"$out")" || { feed_failed "the model's answers"; return 1; }
   while IFS=$'\x1f' read -r n action id of dest lane plan why epic own rows cands by goal check; do
     [ "$n" -ge 1 ] 2>/dev/null && [ "$n" -le "${#raws[@]}" ] || continue
     raw="${raws[n - 1]}" from="${froms[n - 1]}" text="${texts[n - 1]}"
@@ -275,7 +290,7 @@ route() {
           # answers are sorted), so one board read after them holds the row: its project and lane,
           # as for any dup, since the CLI may file on a lane the model did not name (`#agent`).
           id="${line_id[$of]:-}"
-          [ -n "$id" ] || { [ -z "${line_held[$of]:-}" ] || held_count "$from" "$text"; leave "${line_held[$of]:-dup of line $of, which filed no row}"; continue; }
+          [ -n "$id" ] || { leave "${line_left[$of]:-dup of line $of, which filed no row}"; continue; }
           if [ "$DRY" = 1 ]; then
             dest="${line_dest[$of]}"; args=(--dup "$id")
           else
@@ -349,7 +364,8 @@ route() {
       *) leave "${why:-skipped}" ;;
     esac
   # A repeat of a line above (field 4, line) sorts after every other answer, so the row it joins is filed first.
-  done < <(jq -rR "$ANSWER_JQ" <<<"$out" | LC_ALL=C sort -s -t $'\x1f' -k4,4n)
+  done < <(LC_ALL=C sort -s -t $'\x1f' -k4,4n "$feed")
+  rm -f -- "$feed"
   # A left outbox line names the projects of the nearest outbox lines filed above and below it.
   # One asked again keeps what its first sweep named, since its neighbours then were the person's.
   local m up down

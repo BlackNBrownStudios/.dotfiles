@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # agentctl-inbox-plan plan_row: no plan files an Inbox line as a row at size l (ar-7214); the model's own "needs
 # info" is a decline, not a failed pass (ar-7443); notes ptask file exit 4 (the board's door refused the
-# planned row) is a refusal on the record, and exit 6 (the daily cap) is kept. Stub model, controlled notes stub.
+# planned row) is a refusal on the record, and exit 6 (the board's intake, not the gate) is kept. Stub model, controlled notes stub.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -112,8 +112,8 @@ file_exit() {
   refute_output --partial 'REFUSED'
 }
 
-@test "negative control: exit 6 (the board's daily cap) keeps the line for a later pass, no refusal" {
-  file_exit 6 "the daily cap of board scratch is full today"
+@test "negative control: exit 6 (a paused board) keeps the line for a later pass, no refusal" {
+  file_exit 6 "scratch is paused for intake"
   assert_output --partial 'waits in the Inbox'
   assert_output --partial 'rc=3 kept=1 failed=0 declined=0'
   refute_output --partial 'REFUSED'

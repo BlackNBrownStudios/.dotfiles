@@ -2,21 +2,26 @@
 //! with no UI. The agent panel (the Prefix+g chooser), hub-core (and through it the hub TUI) and
 //! agent-web all read sessions through this crate, so no view re-implements session discovery,
 //! transcript rules or the `list --json` contract and drifts.
-//! It also holds [`fmt`], how a number reads on any of those surfaces.
+//! It also holds [`fmt`], how a number reads on any of those surfaces, and [`heap`], the malloc
+//! arena cap the long-running views set before their first thread.
 
 pub mod account;
+pub mod admission;
 pub mod agent;
 pub mod asks;
 pub mod caller;
 pub mod dialog;
 pub mod fmt;
+pub mod heap;
 pub mod lines;
 pub mod names;
 pub mod parked;
 pub mod paths;
+pub mod priority;
 pub mod procmap;
 pub mod send;
 pub mod session;
+pub mod sheet_rows;
 pub mod stages;
 pub mod store;
 pub mod tmux;

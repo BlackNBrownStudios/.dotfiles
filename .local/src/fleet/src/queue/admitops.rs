@@ -64,7 +64,7 @@ const OPS: [(&str, bool, &[&str]); 11] = [
 ];
 
 /// A value flag the wrapper always passes; unset reads empty.
-fn v<'a>(c: &'a Call, name: &str) -> &'a str {
+pub(super) fn v<'a>(c: &'a Call, name: &str) -> &'a str {
     c.flag(name).unwrap_or("")
 }
 

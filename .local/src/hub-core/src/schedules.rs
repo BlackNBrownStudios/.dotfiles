@@ -597,7 +597,9 @@ pub struct CiWorkflow {
 pub struct CiJob {
     pub id: String,
     pub name: Option<String>,
-    pub needs: Vec<String>,
+    /// The ids of the jobs it waits on.
+    #[serde(rename = "needs")]
+    pub deps: Vec<String>,
 }
 
 #[derive(Deserialize, Default, Debug, Clone)]
@@ -630,7 +632,7 @@ pub fn layers(jobs: &[CiJob]) -> String {
     for _ in 0..jobs.len() {
         for j in jobs {
             let d = j
-                .needs
+                .deps
                 .iter()
                 .filter_map(|n| depth.get(n.as_str()))
                 .map(|d| d + 1)

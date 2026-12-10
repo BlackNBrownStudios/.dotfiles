@@ -722,7 +722,7 @@ impl App {
             self.read_pipeline();
         }
         if self.tab == Tab::Sessions {
-            self.read_sessions_shown();
+            self.reread_sessions_shown();
         }
         if self.tab == Tab::Log {
             self.read_log_tab();

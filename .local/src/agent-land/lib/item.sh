@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# agent-land lib/item.sh: The item side of a landing: proving the PR is this item's (own_item, own_merged, supersedes_mine, settle_prior), stamping and linking it, then the after-merge steps: deploy, roles, credit, closing board and plan rows, and the --partial marker.
+# agent-land lib/item.sh: The item side of a landing: proving the PR is this item's (own_item, own_merged, supersedes_mine, canon_item_refs, settle_prior), stamping and linking it, then the after-merge steps: deploy, roles, credit, closing board and plan rows, and the --partial marker.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # same_pr <ref>: a ref an item records names the PR this run lands: the same owner/repo#N, or the same
@@ -457,7 +457,7 @@ after_merge_add() {
   [ -z "$4" ] || task+=$'\n'"Roles: $4"
   [ -z "$5" ] || task+=$'\n'"Command: $5"$'\n'"($ROLE_TARGETS_FILE at ${merged:0:12} printed it; run it with --check --diff first, and again at the base's tip if site.yml or the inventory moved since)"
   merge_step_add after-merge "$slug" needs:cluster "$step" "chore(deploy): $step (left by $pr_ref)" \
-    "$task"$'\n'"Run it at the base's tip when you start, so it carries every merge since, and prove what it changed."
+    "$task"$'\n'"Run it at the base's tip when you start, so it carries every merge since, and prove what it changed."$'\n'"If it carries a cause: tag (a red handed to it), close it ok only after \`agent-queue set $1 proves_at=<UTC the red's probe next reads the hosts>\`, or triage queues a retry first (ar-8336)."
 }
 
 # merge_step_add <label> <slug> <tags> <step> <title> <body>: one item a merge leaves behind (an After deploy:
@@ -598,7 +598,8 @@ row_closed() {
 }
 
 # close_rows <id>...: each row still open on a board closes with this PR as proof, as the item's own row
-# does, unless another open item works it. The PR is merged by now, so a row it cannot close is a line
+# does, unless another open item works it. A row notes refuses for open children is un-started, as the
+# item's own row is (row_parent_unstart). The PR is merged by now, so a row it cannot close is a line
 # with the command, never a failed landing.
 close_rows() {
   local ids feed id hit prof proj lane out flag other
@@ -618,6 +619,8 @@ close_rows() {
     fi
     if out=$(notes --profile "$prof" ptask "$proj" "${flag[@]}" done "$id" --proof "pr:${pr_ref:-$pr}${merged:+ commit:${merged:0:12}}" 2>&1); then
       echo "rows: closed $id on $proj"
+    elif row_parent_unstart "${item:-rows}" "$id" "$out" --profile "$prof" ptask "$proj" "${flag[@]}"; then
+      :   # refused for open children: un-started, it closes with the last of them (ar-8343, as the board step since ar-7955)
     else
       echo "rows: $id not closed ($(lastline "$out")): notes --profile $prof ptask $proj ${flag[*]:+${flag[*]} }done $id --proof pr:${pr_ref:-$pr}"
     fi
@@ -637,8 +640,49 @@ close_plan_rows() {
   esac
 }
 
+# hand_plan: an item that names no plan, landed with no --plan, ticks the one approved plan its board row has (plan_for_row)
+# when that plan has exactly one open phase: a hand session's plan, whose item no chain carries, read overdue and then
+# orphaned (ar-7074, plans_unqueued). Sets plan and phase for the one tick below; files no row.
+hand_plan() {
+  local key f open
+  [ -z "$plan$phase" ] && [ "$partial" -eq 0 ] && [ "$failing" -eq 0 ] || return 0
+  [ -z "$(jq -r '.plan // ""' <<<"$it")" ] || return 0
+  key=$(jq -r '(.row // "") | split(":")[1:] | join(":")' <<<"$it")
+  f=$(plan_for_row "$key" "$item") && [ -n "$f" ] || return 0
+  open=$(awk -v mode=list -v sup=0 "$_PLAN_PHASES_AWK" "$f" | awk -F'\t' '$1 == "open" { print $2 }')
+  [ -n "$open" ] && [ "$(grep -c . <<<"$open")" = 1 ] || return 0
+  plan=$f phase=$open
+  echo "plan: no plan named, $f is the approved plan for ${key:-$item}; its one open phase is ticked"
+}
+
 # phase_line <plan> <phase>: the whole unchecked line a --phase names (the tick matches it by prefix).
 phase_line() { P="- [ ] $2" awk 'index($0, ENVIRON["P"]) == 1 { print; exit }' "$1"; }
+
+# canon_item_refs: the item's pr:, open_pr: and closing_pr: name a repo by the name it had when they were recorded, and a
+# moved repo (old-owner/repo -> new-owner/repo) answers to both, so every comparison below (once_done, own_item,
+# settle_prior) read the item's own PR as another one. A repo other than this PR's is asked once per run (gh repo view
+# follows the redirect; canon_seen keeps the answer, so the record step's re-read of the item is rewritten the same way
+# even if gh then fails); one that resolves to this PR's repo, or differs from it only by case, is rewritten in $it to the
+# forge's name. GitHub only: a Forgejo landing, or a ref the forge cannot resolve, keeps its ref.
+declare -A canon_seen=()
+canon_item_refs() {
+  local want=${pr_ref%#*} r c
+  [ -z "$fj" ] && [[ "$pr_ref" == */*#* ]] || return 0
+  while IFS= read -r r; do
+    [ -n "$r" ] && [ "$r" != "$want" ] || continue
+    if [ -z "${canon_seen[$r]+x}" ]; then
+      if [ "${r,,}" = "${want,,}" ]; then c=$want
+      else c=$(timeout 30 gh repo view "$r" --json nameWithOwner -q .nameWithOwner 2>/dev/null) || c=''
+      fi
+      canon_seen[$r]=$c
+      [ "${c,,}" != "${want,,}" ] || echo "item: $r in the item's refs is $want, which the forge now names it"
+    fi
+    [ "${canon_seen[$r],,}" = "${want,,}" ] || continue
+    it=$(jq -c --arg f "$r" --arg t "$want" '
+      def fix: (. // "") | split(" ") | map(if (split("#")[0]) == $f then $t + "#" + split("#")[1] else . end) | join(" ");
+      reduce ("pr", "open_pr", "closing_pr") as $k (.; if has($k) then .[$k] |= fix else . end)' <<<"$it")
+  done < <(jq -r '[.pr, .open_pr, .closing_pr] | map(. // "" | split(" ")[] | select(test("^[^/]+/[^/#]+#[0-9]+$")) | sub("#[0-9]+$"; "")) | unique[]' <<<"$it")
+}
 
 settle_prior() {
   local refs oids i out rc
