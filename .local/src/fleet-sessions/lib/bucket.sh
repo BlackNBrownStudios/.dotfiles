@@ -530,6 +530,7 @@ stopped_bucket() {
     STALLED*) [ "$3" = - ] || return 0 ;;
     *) return 0 ;;
   esac
+  [ "$1" != - ] || return 0 # a worker's row carries only the API Error stop; its transcript is not here
   IFS=$'\t' read -r k at < <(resume_killed_gate "$1")
   [ -z "${k:-}" ] || printf 'STALLED resume killed its background %s (%s) before it finished\t%s\n' "${k%% *}" "${k#* }" "$at"
 }

@@ -1298,7 +1298,7 @@ exec %q "$@"
   assert_success
   [ "$(jq -r .bucket <<<"$output")" = STALLED ]
   [ "$(jq -r .reason <<<"$output")" = 'turn ended on API Error 403' ]
-  [ "$(jq -r .fact <<<"$output")" = 'STALLED turn ended on API Error 403 at 2026-11-13T09:51' ]
+  [ "$(jq -r .fact <<<"$output")" = 'STALLED turn ended on API Error 403 @feat/x at 2026-11-13T09:51' ]
   # Negative controls: a later message (the nudge worked), just stopped (under the grace), a busy
   # row, and prose that quotes the text without the CLI's marker.
   api_error_transcript "$SANDBOX/t.jsonl" after
