@@ -396,11 +396,11 @@ fn journal_args(since: i64, units: &HashSet<String>) -> Vec<String> {
 
 /// How far before the last read the next one starts, so a record journald wrote while that read
 /// ran is not missed. Re-read records fold to the same invocation, so the overlap costs nothing.
-const JOURNAL_OVERLAP_SECS: i64 = 30;
+const JOURNAL_OVERLAP_SECS: i64 = 30; // mechanism: journald's write lag, no operator choice
 
 /// How long the cache lives before a full read rebuilds it, so a record the incremental reads
 /// missed (a clock step, a late write) does not stay missing.
-const JOURNAL_REBUILD_SECS: i64 = 3600;
+const JOURNAL_REBUILD_SECS: i64 = 3600; // mechanism: the self-heal period of a cache, no operator choice
 
 /// The folded runs of the last journald reads. A read of 24h of the timer units' records cost 14
 /// of 90 CPU-s in a 60 s window of the hub (every run marker write re-read the window), so the
