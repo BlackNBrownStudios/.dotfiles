@@ -39,7 +39,7 @@ fn gauge(out: &mut String, name: &str, help: &str, series: Vec<Series>) {
     }
 }
 
-/// `.[]` on a value: an array's items or an object's values; anything else fails, as jq does.
+/// `vals::each` with the error naming what was iterated.
 fn each_of<'a>(v: &'a Value, what: &str) -> Result<Vec<&'a Value>, String> {
     items(v).ok_or_else(|| format!("cannot iterate over {what} {}", v.to_json()))
 }

@@ -12,20 +12,9 @@ mod steps;
 
 pub use load::{json, Sources};
 
+use crate::bench::vals::{n as num, opt as or_null, s as st};
 use crate::json::{self, Value};
 use std::cmp::Ordering;
-
-fn num(x: f64) -> Value {
-    Value::Num(x)
-}
-
-fn st(x: &str) -> Value {
-    Value::Str(x.to_string())
-}
-
-fn or_null(x: Option<f64>) -> Value {
-    x.map_or(Value::Null, Value::Num)
-}
 
 /// fmt.sh's `epoch` (live.rs) on a value: None for null or a non-string.
 pub(super) fn epoch(v: &Value) -> Option<i64> {

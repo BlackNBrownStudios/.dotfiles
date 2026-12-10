@@ -30,15 +30,17 @@ pub(crate) fn ep(v: &Value) -> Result<Option<i64>, String> {
     }
 }
 
+/// A number value.
 pub(crate) fn n(x: f64) -> Value {
     Value::Num(x)
 }
 
-/// A count as a number value.
+/// A count as a number value (`n` takes a float).
 pub(crate) fn cnt(x: usize) -> Value {
     Value::Num(x as f64)
 }
 
+/// A string value.
 pub(crate) fn s(t: &str) -> Value {
     Value::Str(t.into())
 }
@@ -53,6 +55,7 @@ pub(crate) fn round1(x: f64) -> f64 {
     (x * 10.0).round() / 10.0
 }
 
+/// Two decimals, a half away from zero as jq's `round`.
 pub(crate) fn round2(x: f64) -> f64 {
     (x * 100.0).round() / 100.0
 }
