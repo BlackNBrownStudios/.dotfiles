@@ -263,11 +263,13 @@ ledger_systems() {
 # (ours to say); a missing or non-numeric value fails the count (`[ "" -gt 8 ]` errors and reads as not grown).
 ledger_check() {
   [ -r "$LEDGER_BASELINE" ] || { say "no ledger baseline at $LEDGER_BASELINE"; return 2; }
-  local line bad=0
+  local line out bad=0
+  # a store that cannot run or read is a failed check (2), never an empty pass
+  out=$(bench_store ledger-check --baseline "$LEDGER_BASELINE" --keys "$LEDGER_GATED" <<<"$1") || return 2
   while IFS= read -r line; do
     case $line in "s "*) say "${line#s }" ;; *) echo "${line#o }" ;; esac
     bad=1
-  done < <(bench_store ledger-check --baseline "$LEDGER_BASELINE" --keys "$LEDGER_GATED" <<<"$1")
+  done < <([ -z "$out" ] || printf '%s\n' "$out")
   launches_unlisted
   case $? in 0) ;; 1) bad=1 ;; *) return 2 ;; esac
   return "$bad"
@@ -574,12 +576,14 @@ rules_gates() {
 }
 
 cmd_rules() {
-  local states problems
+  local states problems prose
   [ "${1:-}" != --changed ] || { rules_changed "${2:?rules --changed needs a since time}"; return; }
   [ "${1:-}" != --new ] || { shift; rules_new "$@"; return; }
   [ "${1:-}" != --gates ] || { rules_gates "${2:-}"; return; }
   states=$(rules_states) || { say "rules: the register's sources could not be read"; return 2; }
-  problems=$(rules_problems "$states"; rules_prose_problems "$states"; rules_lesson_problems)
+  # each store read's own status: a register it could not read fails --check (2), never an empty pass
+  problems=$(rules_problems "$states") && prose=$(rules_prose_problems "$states") || { say "rules: the register's problems could not be read"; return 2; }
+  problems=$(printf '%s\n' "$problems" "$prose" "$(rules_lesson_problems)" | grep -v '^$')
   case "${1:-}" in
     --json) echo "$states" ;;
     --check) [ -z "$problems" ] || { echo "$problems"; return 1; } ;;
