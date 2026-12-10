@@ -699,7 +699,8 @@ pub struct Projects {
     pub cards: Vec<Card>,
     /// Active queue items no card could claim, as `project: title`.
     pub unlinked: Vec<String>,
-    pub errors: Vec<String>,
+    #[serde(deserialize_with = "crate::display::read::notes")]
+    pub errors: Vec<Shown>,
     /// The agent board's rows, `notes board --json` `totals.agent`, so the Projects strip shows
     /// the Board its tiers line names without reading the rows. `None` when the feed failed.
     pub board_open: Option<usize>,
@@ -1371,7 +1372,7 @@ fn gather_read<R: Runner + Sync>(
             p
         }
         Err(e) => Projects {
-            errors: vec![e],
+            errors: vec![crate::display::Shown::note(&e)],
             ..Default::default()
         },
     }

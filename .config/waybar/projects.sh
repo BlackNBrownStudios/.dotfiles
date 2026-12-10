@@ -81,7 +81,7 @@ body="$(jq -r --arg g "$C_GRN" --arg y "$C_YEL" --arg r "$C_RED" --arg d "$C_DIM
     | if ($rest | length) > 0
       then "Not running: " + ($rest[:4] | join(", ")) + (if ($rest | length) > 4 then ", +\(($rest | length) - 4)" else "" end)
       else empty end,
-    (.errors[]? | "error: \(esc)" | paint($y))
+    (.errors[]? | (.full? // .) | "error: \(esc)" | paint($y))
 ' <<< "$raw")"
 
 # Running sprints (a sprint lock holds the open window, hub's `sprint_says`): one line each, above

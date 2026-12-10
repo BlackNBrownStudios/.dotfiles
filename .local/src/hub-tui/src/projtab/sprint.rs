@@ -146,7 +146,7 @@ pub(super) fn across_lines(a: &sprint_page::Across, p: Palette, w: usize) -> Vec
     let mut out: Vec<Line<'static>> = a
         .errors
         .iter()
-        .flat_map(|e| wrapped("  ", e, p.warn(), p, w))
+        .flat_map(|e| wrapped("  ", e.full(), p.warn(), p, w))
         .collect();
     if a.lines.is_empty() {
         out.push(Line::styled("  No window has a row yet.", p.dim()));
@@ -204,7 +204,7 @@ pub(super) fn sprint_open(so: &SprintOpen, p: Palette, w: usize) -> OpenLines {
         out.extend(wrapped("  ", l, Default::default(), p, w));
     }
     for e in &pg.errors {
-        out.extend(wrapped("  ", e, p.warn(), p, w));
+        out.extend(wrapped("  ", e.full(), p.warn(), p, w));
     }
     out.push(Line::raw(""));
     out.push(sec_head("BY AREA", &pg.by_area.len().to_string(), "", p, w));

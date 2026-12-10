@@ -118,7 +118,9 @@ fn a_page() -> Page {
             older: 3,
             notes: vec!["PRs: the origin is not GitHub".into()],
         }),
-        errors: vec!["project-stage-check --systems: exited 2".into()],
+        errors: vec![hub_core::display::Shown::note(
+            "project-stage-check --systems: exited 2",
+        )],
         ..Default::default()
     }
 }
@@ -1295,7 +1297,9 @@ fn the_sprint_tab_ends_on_by_area_across_sprints_oldest_first() {
         "personal",
         "garden",
     );
-    a.errors.push("v0.0.9: no sprints/v0.0.9.md".into());
+    a.errors.push(hub_core::display::Shown::note(
+        "v0.0.9: no sprints/v0.0.9.md",
+    ));
     pv.across.as_mut().unwrap().table = Some(a);
     let t = draw(&pv);
     let at = t

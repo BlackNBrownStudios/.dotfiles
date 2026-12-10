@@ -267,7 +267,11 @@ fn render(r: &Read, q: &Query) -> String {
         // the bar draws the facets once, over every lane
         table.facets.clear();
         let mut errors = l.errors.clone();
-        errors.extend(l.loaded.iter().flat_map(|a| a.errors.clone()));
+        errors.extend(
+            l.loaded
+                .iter()
+                .flat_map(|a| a.errors.iter().map(|e| e.full().to_string())),
+        );
         let note = match (l.run, &l.loaded) {
             (None, _) => Some(format!(
                 "{}: no finished run in the ledger (a cancelled or skipped run is not listed)",

@@ -77,7 +77,7 @@ pub struct SessionPage {
     /// The outcome card or `NO_CARD`; empty while the session lives.
     pub outcome: String,
     /// `<source>: <why>` for each source that could not be read.
-    pub errors: Vec<String>,
+    pub errors: Vec<crate::display::Shown>,
     /// What the page's session actions read from the fleet state, flat beside the rest.
     #[serde(flatten)]
     pub now: Now,
@@ -245,7 +245,7 @@ pub fn read(
         idle: idle(&row),
         parts,
         outcome,
-        errors,
+        errors: crate::display::Shown::notes(errors),
         now: Now::of(live),
     })
 }
@@ -805,7 +805,10 @@ mod tests {
         let p = read(&tools(), &no_ledger(), SID, &[row], &[], &gone).unwrap();
         assert_eq!(text(&p, "Skills"), "could not be read");
         assert!(p.parts.iter().any(|x| x.label == "Model" && x.warn));
-        assert!(p.errors.iter().any(|e| e.starts_with("transcript: ")));
+        assert!(p
+            .errors
+            .iter()
+            .any(|e| e.full().starts_with("transcript: ")));
 
         // A session with no lane or account reads as a dash.
         let p = read(
@@ -1006,7 +1009,10 @@ mod tests {
         )]);
         let p = read(&t, &no_ledger(), SID, &[row], &[], &no_registry()).unwrap();
         assert_eq!(p.outcome, "could not be read");
-        assert!(p.errors.iter().any(|e| e.starts_with("outcome card: ")));
+        assert!(p
+            .errors
+            .iter()
+            .any(|e| e.full().starts_with("outcome card: ")));
     }
 
     #[test]
@@ -1101,8 +1107,16 @@ mod tests {
             "/w/dotfiles-agent-6  branch feat/x, 2 ahead"
         );
         assert_eq!(p.errors.len(), 2, "{:?}", p.errors);
-        assert!(p.errors[0].starts_with("agent-queue: "), "{:?}", p.errors);
-        assert!(p.errors[1].starts_with("agent-ask: "), "{:?}", p.errors);
+        assert!(
+            p.errors[0].full().starts_with("agent-queue: "),
+            "{:?}",
+            p.errors
+        );
+        assert!(
+            p.errors[1].full().starts_with("agent-ask: "),
+            "{:?}",
+            p.errors
+        );
     }
 
     #[test]

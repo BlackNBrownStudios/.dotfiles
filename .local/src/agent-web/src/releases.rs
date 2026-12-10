@@ -131,7 +131,7 @@ struct Shown<'a> {
     /// `Releases::state`: whether the snapshot is older than the collector's cadence.
     reading: hub_core::reading::State,
     rows: Vec<&'a App>,
-    errors: &'a [String],
+    errors: &'a [hub_core::display::Shown],
     /// `Releases::needs_look`: the count on the Apps inner tab.
     look: bool,
     table: Summary,
@@ -191,7 +191,8 @@ pub async fn get(q: Query, (items, queue_error): (Vec<Item>, Option<String>)) ->
     let runs = crate::builds::current((items.clone(), None)).await;
     let read = move || {
         let mut r = releases::read(&System, &items);
-        r.errors.extend(queue_error);
+        r.errors
+            .extend(queue_error.map(|e| hub_core::display::Shown::note(&e)));
         r.with_checks(&tab_checks(&r.check_groups()));
         match runs {
             Ok(b) => {
@@ -199,7 +200,8 @@ pub async fn get(q: Query, (items, queue_error): (Vec<Item>, Option<String>)) ->
                 r.release_runs = Some(b.release_line());
             }
             Err(e) => {
-                r.errors.push(format!("build runs: {e}"));
+                r.errors
+                    .push(hub_core::display::Shown::note(&format!("build runs: {e}")));
                 r.release_runs = Some(hub_core::count_line::CountLine::unread(
                     "Release runs",
                     hub_core::links::Link::to(hub_core::links::Kind::ReleaseRuns, ""),
@@ -228,7 +230,8 @@ pub async fn lanes(q: LanesQuery, (items, queue_error): (Vec<Item>, Option<Strin
     let runs = crate::builds::current((items.clone(), None)).await;
     let read = move || {
         let mut rel = releases::read(&System, &items);
-        rel.errors.extend(queue_error);
+        rel.errors
+            .extend(queue_error.map(|e| hub_core::display::Shown::note(&e)));
         let b = runs.unwrap_or_else(|e| {
             Arc::new(hub_core::builds::Builds {
                 errors: vec![hub_core::display::Shown::note(&format!("build runs: {e}"))],
@@ -247,7 +250,7 @@ pub async fn lanes(q: LanesQuery, (items, queue_error): (Vec<Item>, Option<Strin
 /// shape it cannot read.
 fn flow_failed(e: String) -> String {
     let flow = hub_core::lanes::Flow {
-        errors: vec![e],
+        errors: vec![hub_core::display::Shown::note(&e)],
         ..Default::default()
     };
     serde_json::to_string(&flow).unwrap_or_default()
@@ -261,7 +264,7 @@ fn page_reads(
     runs: Result<Arc<hub_core::builds::Builds>, String>,
 ) -> (Releases, Arc<hub_core::builds::Builds>, Vec<String>) {
     let rel = releases::read(&System, items);
-    let mut errors: Vec<String> = rel.errors.clone();
+    let mut errors: Vec<String> = rel.errors.iter().map(|e| e.full().to_string()).collect();
     errors.extend(queue_error);
     let b = runs.unwrap_or_else(|e| {
         Arc::new(hub_core::builds::Builds {

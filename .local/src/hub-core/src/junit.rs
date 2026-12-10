@@ -39,6 +39,7 @@ use serde::Serialize;
 
 use crate::artifact_store;
 use crate::builds::{Builds, Run};
+use crate::display::Notes;
 use crate::releases::Level;
 use crate::session_actions::Runner;
 use crate::table::{Row, Summary, Val, View};
@@ -525,7 +526,7 @@ pub fn fold<'a>(view: &View, rows: Vec<&'a Suite>, t: &Totals) -> (Vec<&'a Suite
 pub struct Loaded {
     pub suites: Vec<Suite>,
     /// A report that could not be read; the rest still list.
-    pub errors: Vec<String>,
+    pub errors: Vec<crate::display::Shown>,
     /// Why there is nothing to list when that is not a fault.
     pub note: Option<String>,
 }
@@ -841,7 +842,7 @@ pub fn load(cache: &Path, run: &PickRun, runner: &dyn Runner) -> Result<Loaded, 
                 .and_then(|x| parse(&x, &tier));
             match parsed {
                 Ok(s) => out.suites.extend(s),
-                Err(e) => out.errors.push(format!("{name}: {e}")),
+                Err(e) => out.errors.note(format!("{name}: {e}")),
             }
         }
     }

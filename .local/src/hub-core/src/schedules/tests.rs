@@ -821,7 +821,7 @@ fn the_tab_reads_back_the_same_so_a_restart_can_load_it() {
         at: AT,
         summary: Shown::sub(&summary(&rows, Some(AT - 600), AT)),
         rows,
-        errors: vec!["k8s: kubectl not found".into()],
+        errors: vec![crate::display::Shown::note("k8s: kubectl not found")],
     };
     crate::assert_reads_back(&s);
 }

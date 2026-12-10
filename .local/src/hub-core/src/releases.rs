@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use crate::builds::{self, Run};
+use crate::display::Notes;
 use crate::pipeline::{dated, stamp};
 
 use crate::layout;
@@ -485,7 +486,7 @@ impl Releases {
             a.checks = check_badge(read, &a.project);
         }
         if let Err(e) = read {
-            self.errors.push(format!("app checks: {e}"));
+            self.errors.note(format!("app checks: {e}"));
         }
     }
 
@@ -806,7 +807,7 @@ pub struct Releases {
     /// project's Releases tab lists (`project_releases`).
     #[serde(skip)]
     pub versions: HashMap<String, release_graph::Versions>,
-    pub errors: Vec<String>,
+    pub errors: Vec<crate::display::Shown>,
 }
 
 impl Releases {
@@ -1283,7 +1284,7 @@ pub fn read(runner: &dyn Runner, items: &[Item]) -> Releases {
                 versions,
                 errors: s
                     .stages_error
-                    .map(|e| format!("release-state stages: {e}"))
+                    .map(|e| crate::display::Shown::note(&format!("release-state stages: {e}")))
                     .into_iter()
                     .collect(),
             }
@@ -1291,7 +1292,7 @@ pub fn read(runner: &dyn Runner, items: &[Item]) -> Releases {
         Err(e) => Releases {
             question,
             summary: crate::display::Shown::sub(NOT_READ),
-            errors: vec![e],
+            errors: vec![crate::display::Shown::note(&e)],
             ..Default::default()
         },
     }

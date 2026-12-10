@@ -82,7 +82,7 @@ pub struct Tab {
     /// The Legacy fold's head: `8 versions, 2 apps from before the release line`.
     pub legacy_says: String,
     pub elsewhere: Vec<Elsewhere>,
-    pub errors: Vec<String>,
+    pub errors: Vec<crate::display::Shown>,
 }
 
 /// Everything known of one version before it is said.
@@ -222,7 +222,9 @@ pub fn build(project: &str, rel: &Releases, labs: &[String], roadmap: Option<&Va
             .cloned()
             .chain(labs.iter().filter_map(|l| {
                 let e = rel.versions.get(l)?.error.as_ref()?;
-                Some(format!("{l} lab versions: {e}"))
+                Some(crate::display::Shown::note(&format!(
+                    "{l} lab versions: {e}"
+                )))
             }))
             .collect(),
     }

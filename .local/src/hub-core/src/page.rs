@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, HashMap};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::display::Notes;
 use crate::epics::{self, Chain, Epic};
 use crate::projects::Card;
 use crate::session_actions::Runner;
@@ -168,7 +169,7 @@ pub struct Page {
     /// ([`crate::boards::project_hours`]); None when there is no record for today, so the page
     /// says it was not read rather than that nothing merged.
     pub merges_today: Option<crate::boards::ProjectHours>,
-    pub errors: Vec<String>,
+    pub errors: Vec<crate::display::Shown>,
 }
 
 impl Page {
@@ -214,7 +215,7 @@ impl Page {
     /// The checks badge from a [`crate::app_status::badges`] read; a failed one is named.
     pub fn with_checks(&mut self, read: &Result<HashMap<String, crate::releases::Badge>, String>) {
         if let Err(e) = read {
-            self.errors.push(format!("app checks: {e}"));
+            self.errors.note(format!("app checks: {e}"));
         }
         self.checks = Some(crate::releases::check_badge(read, &self.project));
     }
@@ -612,17 +613,17 @@ pub fn read_with(
         ..Default::default()
     };
     if !crate::projects::safe_name(name) {
-        p.errors.push(format!("refusing project name {name:?}"));
+        p.errors.note(format!("refusing project name {name:?}"));
         return p;
     }
     let own = own_reads(runner, name, stage, now);
     let criteria = own.criteria.unwrap_or_else(|e| {
-        p.errors.push(format!("project-stage-check --systems: {e}"));
+        p.errors.note(format!("project-stage-check --systems: {e}"));
         vec![]
     });
-    let roadmap = own.roadmap.map_err(|e| p.errors.push(e)).ok();
+    let roadmap = own.roadmap.map_err(|e| p.errors.note(e)).ok();
     p.ladder = own.ladder.unwrap_or_else(|e| {
-        p.errors.push(format!("notes projects --stages: {e}"));
+        p.errors.note(format!("notes projects --stages: {e}"));
         vec![]
     });
     // NO_NEXT only for the ladder's last stage: an unread ladder, or a stage it lacks, is unread.
@@ -631,7 +632,7 @@ pub fn read_with(
     } else {
         if !p.ladder.is_empty() {
             p.errors
-                .push(format!("notes projects --stages: no stage {stage}"));
+                .note(format!("notes projects --stages: no stage {stage}"));
         }
         "next stage  not read".into()
     };
@@ -656,7 +657,7 @@ pub fn read_with(
             }
             Err(e) => p
                 .errors
-                .push(format!("project-stage-check --stage {next}: {e}")),
+                .note(format!("project-stage-check --stage {next}: {e}")),
         }
     }
     if let Some(v) = &roadmap {
@@ -679,16 +680,17 @@ pub fn read_with(
     );
     p.sprint_past = own
         .sprints
-        .map_err(|e| p.errors.push(e))
+        .map_err(|e| p.errors.note(e))
         .unwrap_or_default();
     p.alerts = crate::alerts::project_badge_here(name);
     if !channels.is_empty() {
         p.check_groups = crate::app_status::groups(name, &channels);
     }
     p.timeline = timeline;
-    p.errors.extend(timeline_errors);
-    p.space = own.space.map_err(|e| p.errors.push(e)).ok();
-    let chain = chain().map_err(|e| p.errors.push(e)).ok();
+    p.errors
+        .extend(crate::display::Shown::notes(timeline_errors));
+    p.space = own.space.map_err(|e| p.errors.note(e)).ok();
+    let chain = chain().map_err(|e| p.errors.note(e)).ok();
     if let Some(c) = &chain {
         p.flow_line = Some(epics::flow_line(&c.flow));
         p.need_groups = need_groups(c);
@@ -842,7 +844,7 @@ fn status_in(
     let (s, p) = staged(runner, name, now)?;
     let next_unread = p.gate.is_none() && p.next_says != NO_NEXT;
     if p.flow_line.is_none() || next_unread {
-        return Err(p.errors.join("; "));
+        return Err(crate::display::Shown::joined(&p.errors, "; "));
     }
     let feed = crate::tasks::feed(runner)?;
     // The state counts what is in flight, so the queue joins in the way the Projects tab joins
@@ -851,7 +853,7 @@ fn status_in(
     let queue =
         crate::queue::Queue::from_reads(crate::queue::list(runner, "all"), Ok(Default::default()));
     if !queue.errors.is_empty() {
-        return Err(queue.errors.join("; "));
+        return Err(crate::display::Shown::joined(&queue.errors, "; "));
     }
     let at = chrono::DateTime::from_timestamp(now, 0).ok_or_else(|| format!("bad time {now}"))?;
     let today = crate::sheet_view::today_of(&feed);
@@ -1232,7 +1234,7 @@ mod tests {
         );
         assert_eq!(p.systems.len(), 2);
         assert_eq!(p.errors.len(), 2, "{:?}", p.errors);
-        assert!(p.errors.iter().all(|e| e.contains("exited 2")));
+        assert!(p.errors.iter().all(|e| e.full().contains("exited 2")));
         assert!(
             p.flow_line.is_some(),
             "one failed source leaves the rest of the page"
@@ -1257,7 +1259,7 @@ mod tests {
         let p = read(&f, "game", "draft", NOW);
         assert!(p.flow_line.is_none());
         assert!(
-            p.errors.iter().any(|e| e.contains("fleet-bench")),
+            p.errors.iter().any(|e| e.full().contains("fleet-bench")),
             "{:?}",
             p.errors
         );

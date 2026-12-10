@@ -94,7 +94,10 @@ impl JobsView {
         out.extend(DataTable::legend::<Job>(p, 0));
         if !jobs.errors.is_empty() {
             out.push(Line::styled(
-                format!("unread: {}", jobs.errors.join("; ")),
+                format!(
+                    "unread: {}",
+                    hub_core::display::Shown::joined(&jobs.errors, "; ")
+                ),
                 p.warn(),
             ));
         }
@@ -261,7 +264,7 @@ mod tests {
                 dream,
                 job(Source::Unity, "editmode", State::Done, Some(false)),
             ],
-            errors: vec!["k8s: prometheus down".into()],
+            errors: vec![hub_core::display::Shown::note("k8s: prometheus down")],
             ci: None,
         }
     }

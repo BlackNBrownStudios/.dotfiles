@@ -291,7 +291,8 @@ pub struct Schedules {
     pub summary: crate::display::Shown,
     pub rows: Vec<Schedule>,
     /// `<source>: <why>` for each source that could not be read.
-    pub errors: Vec<String>,
+    #[serde(deserialize_with = "crate::display::read::notes")]
+    pub errors: Vec<Shown>,
 }
 
 /// The newest-first runs' streak and, when red, when it began. A run that neither passed nor
@@ -1477,7 +1478,7 @@ pub fn read_with(
         at,
         summary: Shown::sub(&summary(&rows, ci_at, at)),
         rows,
-        errors,
+        errors: crate::display::Shown::notes(errors),
     }
 }
 

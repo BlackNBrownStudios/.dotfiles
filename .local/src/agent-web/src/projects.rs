@@ -247,7 +247,7 @@ mod tests {
         Projects {
             cards: vec![card("garden", "alpha", 1), card("demo", "beta", 0)],
             unlinked: vec!["dotfiles: tidy".into()],
-            errors: vec!["notes projects failed".into()],
+            errors: vec![hub_core::display::Shown::note("notes projects failed")],
             board_open: Some(7),
             board_running: Some(2),
             board_queued: Some(1),

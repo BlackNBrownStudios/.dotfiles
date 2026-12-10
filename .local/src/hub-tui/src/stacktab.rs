@@ -250,7 +250,10 @@ impl StackView {
         status.push(Line::from(spans));
         if !s.errors.is_empty() {
             status.push(Line::styled(
-                format!("unread: {}", s.errors.join("; ")),
+                format!(
+                    "unread: {}",
+                    hub_core::display::Shown::joined(&s.errors, "; ")
+                ),
                 p.warn(),
             ));
         }

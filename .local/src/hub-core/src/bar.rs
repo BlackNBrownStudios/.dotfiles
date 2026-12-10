@@ -371,7 +371,7 @@ pub fn build(
         ..Bar::default()
     };
     let queue = Queue::from_reads(items, stats);
-    let mut errors = queue.errors.clone();
+    let mut errors: Vec<String> = queue.errors.iter().map(|e| e.full().to_string()).collect();
     bar.drain = queue
         .stats
         .as_ref()
