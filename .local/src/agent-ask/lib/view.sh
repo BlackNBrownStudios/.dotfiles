@@ -229,6 +229,7 @@ story_words() {
   said="$(cat)"
   n="$(jq -r '.said | if type == "array" then length else 0 end' <<<"$said" 2>/dev/null)" || return 0
   for (( i = n - 1; i >= 0; i-- )); do
+    # bounded: a number, flag or timestamp
     words="$(jq -r --argjson i "$i" '.said[$i]' <<<"$said" | agent-panel plain --width 0 | awk -v q="$q" '
       function norm(s) { gsub(/[*_`#>]/, "", s); gsub(/^[ \t]+|[ \t]+$/, "", s); return tolower(s) }
       BEGIN { nq = norm(q) }
@@ -287,6 +288,7 @@ cmd_trace() {
   sid="$(jq -r '.session_id // ""' <<<"$call")"
   [ -n "$sid" ] && lf="$(langfuse_sessions)" && [ -n "$lf" ] && lf+="$sid"
   local doc
+  # bounded: a number, flag or timestamp
   doc="$(jq -cRn --argjson call "$call" --arg lf "$lf" --arg judge "$(judge_line)" '
     [inputs | capture("^(?<k>[a-z_]+): (?<v>.*)$")? | {(.k): .v}] | reverse | add // {} | . as $a
     | def ev($at; $event; $detail): if ($at // "") == "" then empty else {at: $at, event: $event, detail: $detail} end;
@@ -304,7 +306,7 @@ cmd_trace() {
                                       + (if ($a.answer_note // "") != "" then " (\($a.answer_note))" else "" end)),
        ev($a.judge_override_at; (if $a.judge_override == "kept" then "kept" else "overridden" end); ($a.judge_override // "") + (if ($a.judge_override_note // "") != "" then " (\($a.judge_override_note))" else "" end)),
        ev($a.delivery_at; ({queued: "queued", delivering: "sending", done: "delivered", failed: "not sent", seen: "not sent"}[$a.delivery // ""] // "delivery");
-          ({queued: "waiting for agent-ask deliver", delivering: "agent-ask deliver is running it",
+          ({queued: (if ($a.delivery_wait // "") != "" then "waits: \($a.delivery_wait)" else "waiting for agent-ask deliver" end), delivering: "agent-ask deliver is running it",
             done: $a.delivery_note, failed: $a.delivery_note,
             seen: "\($a.delivery_note // ""); the human read it"}[$a.delivery // ""] // $a.delivery)),
        ev($a.resumed_at; "resumed"; $a.resume // ""),

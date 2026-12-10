@@ -423,8 +423,8 @@ function qDetail(i) {
   return `<div class="kb-card qitem ${esc(i.state)}">${cardHead(shownFull(i.title) || i.slug, [prio])}` +
     cardLine([esc(i.project), i.harness && `<span title="harness">${esc(i.harness)}</span>`, p ? `phase ${p.done}/${p.total}` : "", active ? etaText(p) : "", qPr(i), qCost(i), qProof(i)]) + qLinks(i) +
     (line ? `<div class="cline">${line}</div>` : "") +
-    (i.note ? `<div class="qhold">${esc(i.note)}</div>` : "") +
-    (active ? qNeeds(i) : "") + (active && p && p.next ? `<div class="qnext">Next: ${esc(p.next)}</div>` : "") +
+    (shownFull(i.note) ? `<div class="qhold">${esc(shownFull(i.note))}</div>` : "") +
+    (active ? qNeeds(i) : "") + (active && p && shownFull(p.next) ? `<div class="qnext">${clamp1(`Next: ${esc(p.next.text)}`, `Next: ${shownFull(p.next)}`)}</div>` : "") +
     cfold(`task:${i.slug}`, "Full task and details", facts([
       ["state", i.state === "done" ? `done, ${i.status || "ok"}` : i.state], ["in state", qMin(t.in_state)], ["wait", qMin(t.wait)], ["run", qMin(t.run)],
       ["project", i.project], ["row", i.row_id], ["hold", i.waits_for], ["kind", i.type], ["size", i.size], ["points", i.points], ["acct", i.account], ["pr", i.pr_label || i.pr],
@@ -440,9 +440,12 @@ const qActs = (state) => qfl.data?.line?.actions?.[state] || [];
 // An opened row's actions, each on its record: an item row on the slug, the repo hold on the
 // repo its PR is in, for 4 hours. A session row is the agent's (approveButtons, Open session).
 // A done item reopens only from a failed close: agent-queue refuses an ok one without the PR
-// that was not its work (--unland), which is no button's call.
+// that was not its work (--unland), which is no button's call. Wire to task is offered only on an
+// item with no board row (its `row:`, a `board:` origin, or the row the task list joined it to):
+// agent-queue link refuses one that has a row.
+const qWired = (i) => !!(i.row || /^board:[^:]+:./.test(i.from || "") || i._row?.id);
 function qBars(i) {
-  const names = qActs(i.state).filter((n) => n !== "item-reopen" || i.status === "failed");
+  const names = qActs(i.state).filter((n) => (n !== "item-reopen" || i.status === "failed") && (n !== "item-link" || !qWired(i)));
   if (!names.length) return "";
   // Each bar keeps its own record's rows as they are read (actbar.js opts.on), so a detail drawn
   // before /api/action answers fills in when it does.
@@ -657,12 +660,19 @@ function qCandPaint() {
 }
 
 // A row is found by its address (`qCandId`) in the panel's rows, as the board finds it. `body` is
-// the verb and its own fields; the row's address is added here, as board.js sends it.
+// the verb and its own fields; the row's address is added here, as board.js sends it. A priority
+// shows at once and holds over the re-read the board's cache answers from before the write; its
+// raw carries the priority, so the row's raw becomes the one the server answers (`row`), the
+// address a second pick sends before that re-read lands.
 async function qBoard(k, body, pending) {
   const c = (qcd.data?.rows || []).find((r) => qCandId(r) === k);
   if (!c) return;
+  const at = (d, f) => { const x = d?.rows?.find((r) => qCandId(r) === k); return x ? (f(x), d) : undefined; };
+  const prio = body.verb === "priority";
   const run = mutate({
     route: "/api/board", params: { ...body, profile: c.profile, project: c.project, lane: c.lane, raw: c.raw }, pending,
+    patch: prio ? { [Q_CANDS]: (d) => at(d, (x) => { x.priority = body.priority; }) } : null,
+    into: prio ? { [Q_CANDS]: (d, a) => (a.row ? at(d, (x) => { x.raw = a.row; }) : undefined) } : null,
     invalidates: [Q_CANDS, ...Q_KEYS, "/api/board"], say: (m) => { qcd.msg = m; },
   });
   qcd.msg = ""; qcd.dropping = null; qcd.why = "";

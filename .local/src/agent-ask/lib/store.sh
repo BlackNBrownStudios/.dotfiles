@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# agent-ask lib/store.sh: The ask store as the verbs read it: load_ask into ASK, the field drops, the parked check and option naming through the native core (`agent-ask store`), the file listing, and the change signal.
+# agent-ask lib/store.sh: The ask store as the verbs read it: load_ask into ASK, the field drops, the parked check, option naming and the reply readers through the native core (`agent-ask store`), the file listing, and the change signal.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # ask_store <op> [flags] -- [words]: the native core, agent-core's Ask (`agent-ask store`, the Rust
@@ -8,6 +8,19 @@
 # word that opens with `--` is a word. The front's failure is the caller's (the unbuilt front:
 # cargo build --release --locked --manifest-path .local/src/fleet/Cargo.toml).
 ask_store() { local op="$1"; shift; "$ASK_BIN/agent-ask" store "$op" "$@"; }
+
+# answer_picks <ask json lines>: {ask id: option} for each answer to an ask with options that names
+# exactly one of them: the option itself, one with a note ("a (human: ...)", "b: go with the recs")
+# or free text typed in a session (its "in session: " stamp dropped). The rest carry no label, and a
+# reader treats such an ask as unscorable rather than comparing its text. judge-eval reads it.
+answer_picks() {
+  ask_store picks < <(jq -r 'select((.answer // "") != "" and (.options // "") != "")
+                  | [.id, .options, (.answer | gsub("[\t\n]"; " "))] | @tsv' <<<"$1") |
+    jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {(.[0]): .[1]}) | add // {}'
+}
+
+# live_rules: the cells the judge answers now, `<type>@<level>`, one per line. judge-eval reads it.
+live_rules() { ask_store live-rules; }
 
 load_ask() {
   ASK=()
@@ -22,7 +35,9 @@ load_ask() {
 # queue_changed: the queue's one change signal. fleet-state.path watches this file, so a post,
 # answer or cancel refreshes the fleet state document (and the phone) within seconds, not at
 # the next 10-minute pass. The asks sit a directory down, where a watch on the root sees nothing.
-queue_changed() { : > "$ASKS_ROOT/.changed" 2>/dev/null || true; }
+# A signal, never a verb's result: a front that cannot touch it says nothing, and the next
+# pass reads the change.
+queue_changed() { ask_store queue-changed || true; }
 
 # drop_field <file> <key>...: remove those keys' lines in one locked rewrite, so a stale value
 # cannot outlive its verdict. The temp file sits beside the ask (ask_files reads only `*.md`), so
@@ -51,14 +66,3 @@ is_parked() { local rc=0; ask_store parked -- "$1" || rc=$?; [ "$rc" -ne 1 ]; }
 # named_options <options> <text>: each option of `a|b|c` that <text> names, case insensitive, one per
 # line; nothing when it names none. The rule and its cases: agent-core's asks::named_options.
 named_options() { ask_store named-options -- "$1" "$2"; }
-
-# named_options_into <options> <text>: named_options into the array NAMED_OPTIONS.
-# shellcheck disable=SC2034  # NAMED_OPTIONS is read by the callers, in answer.sh and judge.sh
-named_options_into() { mapfile -t NAMED_OPTIONS < <(named_options "$1" "$2"); }
-
-# named_option <options> <text>: the one option <text> names; nothing when it names none or more than one.
-named_option() { ask_store named-options --one -- "$1" "$2"; }
-
-# ask_decision_line <file> <answer said>: the ask's question, the answer and the meaning of the option
-# its first word picks, on one line.
-ask_decision_line() { ask_store decision-line -- "$1" "$2"; }

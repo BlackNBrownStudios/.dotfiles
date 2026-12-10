@@ -8,8 +8,8 @@ set -eu
 ws=$(hyprctl activeworkspace -j | jq -r '.id')
 mapfile -t addrs < <(
     hyprctl clients -j |
-        jq -r --argjson ws "$ws" \
-            '.[] | select(.workspace.id == $ws and .floating == false) | .address'
+        jq -r --slurpfile ws <(printf '%s\n' "$ws") \
+            '.[] | select(.workspace.id == $ws[0] and .floating == false) | .address'
 )
 ((${#addrs[@]} < 2)) && exit 0
 

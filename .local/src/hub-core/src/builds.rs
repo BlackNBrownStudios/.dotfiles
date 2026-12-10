@@ -129,6 +129,11 @@ pub struct Run {
     /// Their price at `[rate]`; none until then, and none for a run with a kind that has no rate:
     /// unknown, never $0.
     pub cost_usd: Option<f64>,
+    /// It failed and every failed step of its complete job record is a setup step (a checkout
+    /// fetch, a runner hook: `.config/ci/run-classes.toml` `[setup]`), so no code of the branch's
+    /// is red; stamped by `schedules-sync`, false until then. A reader of a branch's state passes
+    /// over it as over a cancelled run (ar-8046).
+    pub setup_only: bool,
     /// The PRs it ran for (`release_graph::Graph::run_prs`): joined on read, never stored.
     pub prs: Vec<u64>,
     /// The session working on the branch, else the one whose item landed its PR (several are

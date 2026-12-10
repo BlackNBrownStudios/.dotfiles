@@ -362,6 +362,42 @@ impl Row for HostSpace {
     }
 }
 
+/// One figure of the Space head, typed: agent-web draws it as a tile (`name`, `value`, `sub`), the
+/// hub as the words `Stat::words` builds from the same three, so they never differ. `warn` is amber.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Stat {
+    pub name: &'static str,
+    pub value: String,
+    pub sub: String,
+    pub warn: bool,
+}
+
+impl Stat {
+    fn new(name: &'static str, value: String, sub: &str) -> Stat {
+        Stat {
+            name,
+            value,
+            sub: sub.into(),
+            warn: false,
+        }
+    }
+
+    /// A figure with no reading: `no data` and no unit.
+    fn unread(name: &'static str) -> Stat {
+        Stat::new(name, NO_DATA.into(), "")
+    }
+
+    /// `cores 54 of 236 busy`: the name, the value, then its unit.
+    fn words(&self) -> String {
+        let name = self.name.to_lowercase();
+        [name.as_str(), &self.value, &self.sub]
+            .into_iter()
+            .filter(|w| !w.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+}
+
 /// The cluster's Space: its total, its class columns, one row per machine and who has no split.
 #[derive(Serialize, Default, Clone, Debug, PartialEq)]
 pub struct Space {
@@ -397,10 +433,15 @@ pub struct Space {
     /// Jobs finished in 24h, a badge: what got done lives on the Job kinds table it links to.
     pub done: u32,
     pub done_link: Option<Link>,
-    /// The header, other's share (amber at `OTHER_HIGH`), the no-split note and the line of
-    /// column notes as both surfaces say them (`Space::words`).
+    /// The header and other's share (amber at `OTHER_HIGH`) as the hub's one line, built from `stats`
+    /// (`Space::words`), so the web does not get them; and the no-split note and the line of column notes.
+    #[serde(skip)]
     pub head: String,
+    /// The head as typed figures: cores, memory, disk, the machines read and other's share.
+    pub stats: Vec<Stat>,
+    #[serde(skip)]
     pub other_line: String,
+    #[serde(skip)]
     pub other_warn: bool,
     pub no_split_note: String,
     pub notes: String,
@@ -431,10 +472,22 @@ impl Space {
     /// machines read` (`no data` for each reading it lacks), `other 12% of busy`, `no split:
     /// mac-mini, windows-media-ci (no node inventory there)` or empty, and the column notes.
     fn words(&mut self) {
-        self.head = self.head_line();
+        let [cores, mem, disk, read] = self.head_stats();
+        self.head = format!(
+            "{}, {}, {}, {} {} read",
+            cores.words(),
+            mem.words(),
+            disk.words(),
+            read.value,
+            read.sub
+        );
+        self.stats = vec![cores, mem, disk, read];
         if let Some(s) = self.other_share {
-            self.other_line = format!("other {}% of busy", whole(s * 100.0));
-            self.other_warn = s >= OTHER_HIGH;
+            let mut other = Stat::new("OTHER", format!("{}%", whole(s * 100.0)), "of busy");
+            other.warn = s >= OTHER_HIGH;
+            self.other_line = other.words();
+            self.other_warn = other.warn;
+            self.stats.push(other);
         }
         self.no_split_note = if self.no_split.is_empty() {
             String::new()
@@ -453,23 +506,24 @@ impl Space {
             .join("; ");
     }
 
-    fn head_line(&self) -> String {
+    /// Cores busy, memory, disk free and the machines read, each `no data` without its reading.
+    fn head_stats(&self) -> [Stat; 4] {
         let cores = match (self.cores_busy, self.cores) {
-            (Some(b), Some(c)) => format!("cores {} of {} busy", short(b), whole(c)),
-            _ => format!("cores {NO_DATA}"),
+            (Some(b), Some(c)) => {
+                Stat::new("CORES", format!("{} of {}", short(b), whole(c)), "busy")
+            }
+            _ => Stat::unread("CORES"),
         };
         let mem = match (self.mem_used, self.mem_total) {
-            (Some(u), Some(t)) => format!("mem {}", pair(u, t, " of ")),
-            _ => format!("mem {NO_DATA}"),
+            (Some(u), Some(t)) => Stat::new("MEM", pair(u, t, " of "), ""),
+            _ => Stat::unread("MEM"),
         };
         let disk = match (self.disk_avail, self.disk_size) {
-            (Some(a), Some(s)) => format!("disk {} free", pair(a, s, " of ")),
-            _ => format!("disk {NO_DATA}"),
+            (Some(a), Some(s)) => Stat::new("DISK", pair(a, s, " of "), "free"),
+            _ => Stat::unread("DISK"),
         };
-        format!(
-            "{cores}, {mem}, {disk}, {} of {} machines read",
-            self.read, self.of
-        )
+        let read = Stat::new("READ", format!("{} of {}", self.read, self.of), "machines");
+        [cores, mem, disk, read]
     }
 }
 
@@ -893,6 +947,21 @@ mod tests {
             "cores 4.8 of 48 busy, mem 8.0 of 32G, disk no data, 2 of 3 machines read"
         );
         assert_eq!(s.no_split_note, "no split: mini (no node inventory there)");
+        // The head is also typed figures, which the web draws as tiles and the line above is built from.
+        let tiles: Vec<(&str, &str, &str)> = s
+            .stats
+            .iter()
+            .map(|t| (t.name, t.value.as_str(), t.sub.as_str()))
+            .collect();
+        assert_eq!(
+            tiles[..4],
+            [
+                ("CORES", "4.8 of 48", "busy"),
+                ("MEM", "8.0 of 32G", ""),
+                ("DISK", "no data", ""),
+                ("READ", "2 of 3", "machines"),
+            ]
+        );
     }
 
     #[test]
@@ -1009,6 +1078,11 @@ mod tests {
         assert!((s.other_share.unwrap() - 0.5 / 1.8).abs() < 1e-9);
         assert_eq!(s.other_line, "other 28% of busy");
         assert!(s.other_warn);
+        let other = s.stats.last().unwrap();
+        assert_eq!(
+            (other.name, other.value.as_str(), other.warn),
+            ("OTHER", "28%", true)
+        );
         let mut r = rows();
         r.push(cc("cc:host_class_cores", "victus", "apps", 9.0));
         let low = space_of(infra_of(r));

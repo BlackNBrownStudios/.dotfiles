@@ -11,7 +11,7 @@ use super::*;
 /// Who writes decides only where the row goes ([`Writer`]): the person or an intake runner files
 /// now; any other writer's row, on either lane and an epic too, waits in
 /// the outbox as `[#agent] #p:<name> #from/<writer> [#want/<channel>] <text>` and the command
-/// exits [`EXIT_INBOXED`] while inbox-triage reads it, and is filed here at once, gated and capped
+/// exits [`EXIT_INBOXED`] while inbox-triage reads it, and is filed here at once, gated and paused
 /// as triage would, while it is off ([`Writer::self_files`]). That switch is the only branch.
 /// Twin refusals (exit 3) come first; a self-filing writer's or triage's epic names a system, and
 /// a row like one a live queue item holds is reported as `overlaps <slug>`, never refused.

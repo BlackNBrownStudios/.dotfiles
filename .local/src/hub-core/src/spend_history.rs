@@ -61,7 +61,8 @@ pub struct Sess {
     pub agent: Option<String>,
     pub account: Option<String>,
     pub project: Option<String>,
-    pub title: Option<String>,
+    #[serde(deserialize_with = "crate::display::read::name_opt")]
+    pub title: Option<crate::display::Shown>,
     pub item: Option<String>,
     /// Its dollars by model; empty on a row written before the rows carried it.
     pub models: std::collections::BTreeMap<String, f64>,
@@ -758,12 +759,16 @@ fn opened_series(all: &[Day], d: &Day, sid: &str, newest: &str) -> Option<Series
 
 /// A session's name in the table: its title, else its queue item, else its agent, else its id.
 fn name(s: &Sess) -> String {
-    [&s.title, &s.item, &s.agent]
-        .into_iter()
-        .flatten()
-        .find(|t| !t.is_empty())
-        .cloned()
-        .unwrap_or_else(|| s.sid.chars().take(8).collect())
+    [
+        s.title.as_ref().map(|t| t.full()),
+        s.item.as_deref(),
+        s.agent.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .find(|t| !t.is_empty())
+    .map(str::to_string)
+    .unwrap_or_else(|| s.sid.chars().take(8).collect())
 }
 
 /// `YYYY-MM-DD` for a `day_number`.

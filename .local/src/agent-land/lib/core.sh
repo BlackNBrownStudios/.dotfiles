@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# agent-land lib/core.sh: Shared plumbing: usage, die and fail with the land_failed record, aq_retry, land_item_json, and the network-error retry (net_error, net_retry); the forge calls are in lib/forge.sh.
+# agent-land lib/core.sh: Shared plumbing: usage, die and fail with the land_failed record, aq_retry, land_item_json, the clone it works from outside a checkout (land_clone, land_clone_reap), and the network-error retry (net_error, net_retry); the forge calls are in lib/forge.sh.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 usage() {
@@ -44,6 +44,21 @@ checkout_origin_owner() {
   sed -nE 's#^.*[/:]([^/:]+)/[^/]+$#\1#p' <<<"$url"
 }
 
+# push_refused <git push output>: a refused push (a pre-push hook's failing check, a remote rejection).
+# Git's own last line is only "error: failed to push some refs", so print the output under it (its
+# last PUSH_SHOW lines) and fail on the first line that reads as an error, else the last line that is
+# not git's boilerplate: that line is what the land-failed record keeps (ar-8482, #4899).
+PUSH_SHOW=40
+push_refused() {
+  local rest why
+  rest=$(printf '%s\n' "$1" | grep -Ev '^(error: failed to push some refs|hint: |To [^ ]+[:/]|[[:space:]]*$)' || true)
+  why=$(printf '%s\n' "$rest" | grep -Ei -m1 'error|fatal|rejected|denied|fail' || true)
+  [ -n "$why" ] || why=$(printf '%s\n' "$rest" | tail -n 1)
+  printf 'agent-land: git push output (last %s lines):\n' "$PUSH_SHOW" >&2
+  printf '%s\n' "$1" | tail -n "$PUSH_SHOW" | sed 's/^/  /' >&2
+  fail push "${why:-$(lastline "$1")}"
+}
+
 aq_retry() {
   local n=1 rc err
   while :; do
@@ -79,4 +94,56 @@ net_retry() {
   ((++net <= CHECKS_NET_TRIES)) || fail checks "lost the connection to the API $net times: $(lastline "$1")"
   echo "checks: lost the connection to the API ($net of $CHECKS_NET_TRIES retries), reading again"
   sleep "$CHECKS_POLL"
+}
+
+# land_clone REPO PR WHY: run outside a checkout, agent-land works from its own clone of REPO, which a worker with
+# none of the PR's repo has (ar-8499: ar-7889's lander on hp-victus built one by hand). GitHub only: a repo the
+# project map puts on Forgejo is refused, since a GitHub clone of it is its mirror. Blobless and sparse (the
+# top-level files plus the dirs in AGENT_LAND_CONE, which the gates read: tests/pick.sh, the workflows, the repo's
+# CI docs), so unity-core-playground costs its history and no large files; its submodules stay unpopulated and
+# pin_gate initialises the one a PR moves (clone_dir set). One clone for each PR under AGENT_LAND_CLONES (default
+# ~/.cache/agent-land/clones), reused by a re-run and removed by land_clone_reap once the PR lands; one untouched
+# for CLONE_KEEP_DAYS days is swept, so a PR that never lands leaves nothing for good. Then it enters the PR's own
+# branch, so HEAD is the PR head (own_head). A merged PR whose branch is gone stays on the default branch: its
+# merge proof needs no head. WHY is the refusal for a checkout that cannot be made.
+CLONE_KEEP_DAYS=7
+land_clone() {
+  local repo=$1 pr=$2 why=$3 out ref cone root
+  # shellcheck source=../../../lib/session-outcomes.sh
+  . "$LAND_BIN/../lib/session-outcomes.sh"
+  # shellcheck source=../../../../.config/shared-hooks/project-name.sh
+  . "${PROJECT_NAME_LIB:-$LAND_BIN/../../.config/shared-hooks/project-name.sh}"
+  ! so_map_forgejo "$repo" >/dev/null 2>&1 || die "$why; and $repo lands on Forgejo, which agent-land does not clone: run it from a checkout of $repo"
+  root=${AGENT_LAND_CLONES:-${XDG_CACHE_HOME:-$HOME/.cache}/agent-land/clones}
+  clone_dir=$root/${repo//\//--}-$pr
+  cone=${AGENT_LAND_CONE:-.github .agent-land config docs scripts tests}
+  mkdir -p "$root" || die "$why; and the clone dir $root cannot be made"
+  find "$root" -mindepth 1 -maxdepth 1 -type d -mtime "+$CLONE_KEEP_DAYS" ! -path "$clone_dir" -exec rm -rf {} + 2>/dev/null || true
+  if [ ! -e "$clone_dir/.git" ]; then
+    out=$(host_creds git clone -q --filter=blob:none --sparse "https://github.com/$repo.git" "$clone_dir" 2>&1) || {
+      rm -rf "$clone_dir"
+      die "$why; and cloning $repo for it failed: $(lastline "$out")"
+    }
+  fi
+  # Every run, so a clone cut short between the clone and this line gets its cone on the re-run.
+  # shellcheck disable=SC2086  # one dir a word
+  out=$(git -C "$clone_dir" sparse-checkout set $cone 2>&1) || die "$why; and sparse-checkout in the clone failed: $(lastline "$out")"
+  cd "$clone_dir" || die "$why; and $clone_dir cannot be entered"
+  ref=$(gh pr view "$pr" -R "$repo" --json baseRefName,headRefName,isCrossRepository -q 'select(.isCrossRepository | not) | .headRefName' 2>/dev/null) || ref=''
+  if [ -z "$ref" ]; then
+    echo "clone: no checkout of $repo here; working from $clone_dir on its default branch (the PR has no same-repo branch to enter)"
+    return 0
+  fi
+  out=$(host_creds git fetch -q origin "+refs/heads/$ref:refs/remotes/origin/$ref" 2>&1) || {
+    echo "clone: no checkout of $repo here; working from $clone_dir on its default branch: fetching $ref failed ($(lastline "$out"))"
+    return 0
+  }
+  out=$(git checkout -q -B "$ref" --track "origin/$ref" 2>&1) || die "$why; and entering $ref in the clone failed: $(lastline "$out")"
+  echo "clone: no checkout of $repo here; working from $clone_dir on $ref"
+}
+
+# land_clone_reap: remove the clone land_clone made, once the PR is landed and recorded.
+land_clone_reap() {
+  [ -n "${clone_dir:-}" ] || return 0
+  cd "$HOME" && rm -rf "$clone_dir"
 }

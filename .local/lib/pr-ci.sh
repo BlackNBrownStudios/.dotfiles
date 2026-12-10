@@ -29,6 +29,8 @@
 # A FAILURE that carries stepCount 0 (pr_ci_steps adds it; the rollup itself has no steps) is a cut too:
 # GitHub failed the job having run no step, most often a runner lost before the job began (ar-8164); a
 # container or services image that cannot start looks the same and costs its head's one rerun first.
+# no_step is that reading, the one home of the rule; job_unstarted applies it to an Actions job's own facts
+# ({conclusion, steps}, as fleet-sessions' job_facts keeps them), which carry no rollup stepCount.
 # red_runs -> the Actions run ids of the red checks, comma-separated, - for none (what a rerun reruns).
 # PR_CI_NO_VERDICT: an ERE over workflow names whose checks say nothing about the PR's own branch, left
 # out of ci and red; empty: off. unity-core-playground's Drop closed gates runs on a PR's close or
@@ -109,8 +111,10 @@ CI_JQ='def red_re: "FAIL|ERROR|CANCEL|TIMED_OUT|ACTION_REQUIRED";
   def red: [checks | .[] | select((.conclusion // .state // "") | test(red_re))
             | ((.detailsUrl // "") | capture("/job/(?<j>[0-9]+)") | .j) // "-"]
           | if length == 0 then "-" else join(",") end;
+  def no_step: (.conclusion // .state // "") == "FAILURE" and .stepCount == 0;
+  def job_unstarted: {conclusion: ((.conclusion // "") | ascii_upcase), stepCount: ((.steps // []) | length)} | no_step;
   def infra: ci == "FAIL" and ([checks[] | . + {_run: run_of, _c: (.conclusion // .state // "")} | select(._c | test(red_re))
-      | ._cut = ((._c | test("CANCEL|TIMED_OUT")) or (._c == "FAILURE" and .stepCount == 0))] as $r
+      | ._cut = ((._c | test("CANCEL|TIMED_OUT")) or no_step)] as $r
     | ($r | map(select(._cut))) as $cut
     | ($cut | length) > 0
       and all($r[] | select(._cut | not); . as $f

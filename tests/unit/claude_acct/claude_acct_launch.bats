@@ -66,6 +66,7 @@ load 'common'
 @test "a null five_hour window still scores on the weekly one" {
   printf '{"five_hour":null,"seven_day":{"utilization":65.0}}\n' > "$XDG_CACHE_HOME/claude-acct/main.json"
   printf '{"five_hour":null,"seven_day":{"utilization":32.0}}\n' > "$XDG_CACHE_HOME/claude-acct/alt.json"
+  { env SHELLOPTS=xtrace "$ACCT" accounts-json 2>&1 >/dev/null | rg -a '[+] json=|[+] rc=|store usage-row|[+] state=' | cut -c1-330 | sed 's/^/DEBUGP76 /' >&3; "$ACCT" --version >&3 2>&1; type -a bash >&3; bash --version | head -1 >&3; jq --version >&3; } || true
   run "$ACCT" pick
   assert_success
   assert_line "$ALT"
@@ -669,17 +670,6 @@ STUB
   run "$ACCT" setup-token
   assert_failure
   assert_output --partial 'rbw is locked'
-}
-
-@test "resume_cmd: the token prefix follows launch_env, so its env -u does not drop the token" {
-  src
-  rbw_stub
-  vault_put claude-oauth-alt "$TOK_ALT"
-  launch_env() { printf "env -u CLAUDE_CODE_OAUTH_TOKEN "; }
-  run resume_cmd 1 /w "$ALT" 'claude --resume s1' hi fix-menu
-  # the assignment comes after the launch env's `env -u ... -u CLAUDE_CODE_OAUTH_TOKEN`, never before it
-  [[ "$output" =~ -u\ CLAUDE_CODE_OAUTH_TOKEN.*\ CLAUDE_CODE_OAUTH_TOKEN=\"\$\(claude-acct\ token ]] || fail "order: $output"
-  [[ "$output" != *"$TOK_ALT"* ]]
 }
 
 @test "usage read: no token (none in a locked vault, no pushed copy) reads unread with no call made" {

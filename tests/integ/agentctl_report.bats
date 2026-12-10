@@ -437,9 +437,9 @@ line() { sed -n "${1}p" "$AGENTCTL_STATE_DIR/runs.jsonl"; }
   assert_equal "$(field state)" 'idle'
 }
 
-# A skipped start mirrors only its own runner: the whole snapshot cost about 9s of CPU on every
-# lease-skipped tick of every singleton (ar-7541). A run's stop still publishes the whole diff.
-@test "a skipped start publishes only that runner's entity; a run's stop publishes the whole diff (ar-7541)" {
+# A status write mirrors only its own runner: the whole snapshot cost about 9s of CPU on every
+# lease-skipped tick of every singleton (ar-7541), and 5s and up to 1G inside every runner unit (ar-8477).
+@test "every status write publishes only that runner's entity (ar-7541, ar-8477)" {
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s/publish.args"\n' "$SANDBOX" \
     > "$SANDBOX/bin/agent-mqtt-publish"
   chmod +x "$SANDBOX/bin/agent-mqtt-publish"
@@ -450,7 +450,9 @@ line() { sed -n "${1}p" "$AGENTCTL_STATE_DIR/runs.jsonl"; }
   # Another machine's lease skip changes no status, so it publishes nothing (ar-7982).
   FLEET_LEASE_STUB_RC=1 SERVICE_RESULT=exec-condition run "$AGENTCTL_BIN" report --name alpha --lifecycle stop
   assert_success
-  assert_equal "$(cat "$SANDBOX/publish.args")" $'--quiet --runner alpha\n--quiet'
+  run "$AGENTCTL_BIN" report --name beta state=working
+  assert_success
+  assert_equal "$(cat "$SANDBOX/publish.args")" $'--quiet --runner alpha\n--quiet --runner alpha\n--quiet --runner beta'
 }
 
 # The start report publishes in the background: ExecStartPost's 15s timeout is shared with the
@@ -462,7 +464,7 @@ line() { sed -n "${1}p" "$AGENTCTL_STATE_DIR/runs.jsonl"; }
 @test "a start report does not wait for the publisher" {
   mkfifo "$SANDBOX/ran"
   exec 7<>"$SANDBOX/ran"
-  printf '#!/usr/bin/env bash\necho up > "%s/ran"\nsleep 30\n' "$SANDBOX" \
+  printf '#!/usr/bin/env bash\necho "$*" > "%s/ran"\nsleep 30\n' "$SANDBOX" \
     > "$SANDBOX/bin/agent-mqtt-publish"
   chmod +x "$SANDBOX/bin/agent-mqtt-publish"
   local t0=$SECONDS
@@ -472,5 +474,6 @@ line() { sed -n "${1}p" "$AGENTCTL_STATE_DIR/runs.jsonl"; }
   assert_equal "$(field state)" 'working'
   read -r -t 10 -u 7 line
   exec 7>&-
-  assert_equal "$line" up
+  # It publishes this runner alone, as every status write does (ar-8477).
+  assert_equal "$line" '--quiet --runner alpha'
 }

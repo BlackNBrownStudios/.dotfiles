@@ -536,6 +536,34 @@ EOF
   assert_equal "$(show "$ORIGIN" bench/progress.jsonl)" '{"x":1}'
 }
 
+@test "a hold set and released on one machine reaches the other with each --now push, with no bulk pass (ar-8390)" {
+  peer a; peer b
+  mkdir -p "$SANDBOX/a/holds"
+  printf 'by: fleet-dispatch\nreason: pod docker\n' > "$SANDBOX/a/holds/arc-pod-docker"
+  # A write in flight: agent-hold and fm_set write a temp beside the hold and rename it over.
+  echo 'by: half' > "$SANDBOX/a/holds/.arc-pod-docker.Ab12Cd"
+  run on a --now
+  assert_success
+  assert_equal "$(show "$ORIGIN" holds/arc-pod-docker)" "$(printf 'by: fleet-dispatch\nreason: pod docker')"
+  run git -C "$ORIGIN" cat-file -e master:holds/.arc-pod-docker.Ab12Cd
+  assert_failure
+  rm "$SANDBOX/a/holds/.arc-pod-docker.Ab12Cd"
+  # b is the lease holder: its own next write hook pulls what a pushed.
+  echo 'state: queued' > "$SANDBOX/b/queue/one.md"
+  run on b --now
+  assert_success
+  [ -f "$SANDBOX/b/holds/arc-pod-docker" ]
+  rm "$SANDBOX/a/holds/arc-pod-docker"
+  run on a --now
+  assert_success
+  run git -C "$ORIGIN" cat-file -e master:holds/arc-pod-docker
+  assert_failure
+  echo 'state: running' > "$SANDBOX/b/queue/one.md"
+  run on b --now
+  assert_success
+  [ ! -e "$SANDBOX/b/holds/arc-pod-docker" ]
+}
+
 @test "the write hook does nothing when the coordination paths are clean" {
   peer a
   echo '{"x":1}' > "$SANDBOX/a/bench/progress.jsonl"

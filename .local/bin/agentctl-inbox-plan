@@ -16,7 +16,7 @@
 # refusal is in the chain event log, so later passes skip the line until its words change; the model's
 # own "needs info" refusal and the board door's refusal of the planned row leave the pass BLOCKED, not
 # FAILED (ar-7443), a malformed plan fails it. A
-# line the board's intake gate or daily cap does not take now waits in the Inbox for a later pass.
+# line the board's intake does not take now (not the gate's refusal) waits in the Inbox for a later pass.
 # `--kick` starts this runner's unit, without waiting, when a line waits and its budget has room for
 # the call; the inbox sweep calls it after each sweep. How it all fits: notes-cli README, "Intake".
 #
@@ -68,18 +68,12 @@ PLAN_PROMPT="$HERE/../../.config/inbox-plan/prompt.md"
 # shellcheck source=../../.config/shared-hooks/project-name.sh
 . "$HERE/../../.config/shared-hooks/project-name.sh"
 
-DRY=0; ONLY=""; KICK=0; BACKFILL=0; MAX=""; PLANNED=0; SPLIT=0; FAILED=0; HELD=0; KEPT=0; GATED=0; DECLINED=0; RECORD=""; FEED=""; ROWS=""
+DRY=0; ONLY=""; KICK=0; BACKFILL=0; MAX=""; PLANNED=0; SPLIT=0; FAILED=0; HELD=0; KEPT=0; IMPROVED=0; GATED=0; DECLINED=0; RECORD=""; FEED=""; ROWS=""
 SAY_PREFIX='inbox-plan'
-GATE_RC=6       # `ptask file` and `add`: the board's intake gate or its daily cap (QUEUE.md "Admission") did not take the row
+GATE_RC=6       # `ptask file` and `add`: the board's intake (QUEUE.md "Admission") did not take the row
 INBOXED_RC=4    # `ptask file` and `ptask add`: the row stays in the Inbox, mostly the door's "not ready for the agent board" (e.g. #size/l)
 # shellcheck source=../lib/say.sh
 . "$HERE/../lib/say.sh"
-# The board's daily cap as inbox-triage reads it (cap_load, cap_full), so a line its board has no
-# room for today costs no model call. CAP_TAKEN: the rows this pass filed, by board.
-declare -A CAP_TAKEN=()
-REASONS_TSV="$HERE/../../.config/inbox-triage/rules/priority-reasons.tsv"   # the reason list urgent_rows reads, as triage's
-# shellcheck source=../src/inbox-triage/lib/held.sh
-. "$HERE/../src/inbox-triage/lib/held.sh"
 clean() { md_ascii | tr -cd ' -~' | cut -c1-"$1"; }
 
 # The record's lines left for the planner (inbox-triage leave_for_plan), by the project whose Inbox
@@ -129,6 +123,7 @@ REVIEWS_JQ='[.[] | select(.mode == "plan" and ((.tags // "") | test("(^| )#?requ
 # picked (ar-7449, as release-cut's stats in ar-7445).
 seen() {
   [ -s "$RECORD" ] || { echo '{}'; return; }
+  # bounded: a numeric setting
   jq -cn --argjson bf "$BACKFILL" '[inputs | select(.action == "refused") | (.why // "") as $w
     | if $bf == 1 then ($w | capture("^backfill: .* \\(details (?<s>[0-9]+/[0-9]+)\\)$").s) as $s
         | {key: (.from + "\t" + .text + "\t" + $s), value: true}
@@ -159,18 +154,21 @@ brief_refused() {
   DECLINED=$((DECLINED + 1)); return 3
 }
 
-# add_splits <project> <id> <lane> <split row>...: add each split row (a SPLIT_JQ line, its brief
-# as its goal and check detail lines, which the agent board's door asks for) under <id>, then write the
+# add_splits <project> <id> <lane> <line> <split row>...: add each split row (a SPLIT_JQ line, its brief
+# as its goal and check detail lines, which the agent board's door asks for) under <id>, with <line>'s
+# #why/ reason and #after/ gates as the planned row has them (line_words; the intake gate refuses a
+# critical row that names no reason, ar-8462) but not its #pts/, which sizes the whole line; then write the
 # plan's `split:` line, counting only the rows added, and a `held split:` line for each row the
 # board did not take (ar-6670 and ar-6675 said "split: 5 rows" with
 # none under them). Sets SPLIT_WHY, the record's words for it.
 add_splits() {
-  local p="$1" id="$2" lane="$3" r goal check rc n=0 capped=0; shift 3
+  local p="$1" id="$2" lane="$3" line="$4" r goal check rc n=0 waiting=0; shift 4
   local -a lanes=() after=() brief
   [ "$lane" = agent ] && lanes=(--agent)
   for r; do
     IFS=$'\x1f' read -r r goal check <<<"$r"
     r="$(clean 150 <<<"$r")"; [ -n "$r" ] || continue
+    r="$(line_words "$r" "$line" 0)"
     brief=()
     [ -z "$goal" ] || [ -z "$check" ] || brief=(--detail "goal: $(clean 200 <<<"$goal")" --detail "check: $(clean 200 <<<"$check")")
     notes ptask "$p" "${lanes[@]}" add "${brief[@]}" -- "$r #of/$id" >/dev/null 2>&1
@@ -183,8 +181,8 @@ add_splits() {
       # Exit 4 (INBOXED_RC): notes put the split row in the project's Inbox because it is not ready for the board.
       say "$p $id: split row not ready for the board, so it waits in the Inbox: $r"
     elif [ "$rc" = 6 ]; then
-      # The board's daily cap (intake.daily_cap): the plan's goal stays on the row, and the split row is no fault.
-      say "$p $id: split row held by the board's daily cap: $r"; after+=(--detail "held split: $r"); capped=$((capped + 1))
+      # The board's intake did not take it now: the plan's goal stays on the row, and the split row is no fault.
+      say "$p $id: split row not taken by the board's intake now: $r"; after+=(--detail "held split: $r"); waiting=$((waiting + 1))
     else
       say "$p $id: split row not added: $r"; FAILED=$((FAILED + 1)); after+=(--detail "held split: $r")
     fi
@@ -196,7 +194,7 @@ add_splits() {
   fi
   SPLIT_WHY=""
   [ "$n" -gt 0 ] && SPLIT_WHY=", split into $n rows"
-  [ "$capped" -gt 0 ] && { SPLIT_WHY="$SPLIT_WHY, $capped held by the daily cap"; proof_why "$p $id: $capped split rows held by the board's daily cap"; }
+  [ "$waiting" -gt 0 ] && { SPLIT_WHY="$SPLIT_WHY, $waiting held by the board's intake"; proof_why "$p $id: $waiting split rows held by the board's intake"; }
   return 0
 }
 
@@ -248,6 +246,7 @@ plan_brief() {
 # returns 1 when it appended none.
 brief_lines() {
   local d n=0
+  # bounded: a number, flag or timestamp
   while IFS= read -r d; do d="$(clean 200 <<<"$d")"; [ -n "$d" ] && { dets+=(--detail "$2: $d"); n=$((n + 1)); }; done \
     < <(jq -r --arg k "$1" --argjson n "$3" '[.[$k][]? | strings] | .[:$n][]' <<<"$ans")
   [ "$n" -gt 0 ]
@@ -359,7 +358,7 @@ SPLIT_JQ='def s: (. // "") | tostring | gsub("[[:cntrl:]]"; " ");
 # planned row (`ptask file --as`), its plan in the caller's dets, sized, under its parent, its split
 # rows under it; a held line (the person's #plan, no #go) is not split, and its row goes to a
 # plan-mode session for their review (hold_row). Returns 3 when the board's door refused the row,
-# the gate or the daily cap kept the line in the Inbox, or a held row waits on a gate.
+# the board's intake kept the line in the Inbox, or a held row waits on a gate.
 file_planned() {
   local row="$1" ans="$2" board="$3" epics="$4" p from lane text raw size as parent hold why out err errf rc id
   local -a rows=() args=()
@@ -392,7 +391,7 @@ file_planned() {
   out="$(notes ptask "$from" --exact file "${args[@]}" -- "$raw" 2>"$errf")"; rc=$?
   err="$(<"$errf")"; rm -f -- "$errf"
   [ "$rc" != "$INBOXED_RC" ] || { door_refused "$from" "$text" "$err"; return; }
-  [ "$rc" != "$GATE_RC" ] || { gate_kept "$from" "$text" "$err"; return; }
+  [ "$rc" != "$GATE_RC" ] || { gate_kept "$from" "$text" "$err" "$raw" "$p"; return; }
   [ "$rc" = 0 ] || { refused "$from" "$(tail -n 1 <<<"${err:-not filed}" | clean 160)" "$text"; return 1; }
   # A written row's marker, or the open row a twin joined: then the work is already on the board.
   id="$(sed -n '/^  - \[ \] .*<!-- id:\([a-z][a-z0-9]*-[0-9][0-9]*\).*/{s//\1/p;q;}' <<<"$out")"
@@ -404,8 +403,7 @@ file_planned() {
     return 0
   fi
   PLANNED=$((PLANNED + 1))
-  [ "$lane" != agent ] || [ "$(jq -r .requested <<<"$row")" = true ] || CAP_TAKEN[$p]=$((${CAP_TAKEN[$p]:-0} + 1))
-  add_splits "$p" "$id" "$lane" "${rows[@]}"
+  add_splits "$p" "$id" "$lane" "$text" "${rows[@]}"
   why="$why$SPLIT_WHY"
   notes ingest record --action planned --from "$from" --id "$id" --why "$why" -- "$text" >/dev/null \
     || say "$from $id: not recorded as planned"
@@ -432,16 +430,29 @@ door_refused() {
   DECLINED=$((DECLINED + 1)); return 3
 }
 
-# gate_kept <from> <text> <stderr>: a filing the board held (exit GATE_RC). The gate's own rule (a
-# session's row with no evidence, notes gate.rs `refusal`) holds these words for good, so they are
-# refused and no later pass plans them again; the daily cap or a paused board clear,
-# so the line waits in the Inbox. No verdict on the plan either way: returns 3.
+# gate_kept <from> <text> <stderr> <raw> <project>: a filing the board held (exit GATE_RC). The
+# gate's own rule (a session's row with no evidence, notes gate.rs `refusal`) holds these words for
+# good, so the line is kept as an improvement of <project> and leaves the Inbox, as triage keeps a
+# gate refusal (route.sh file_routed; the human, 2026-12-08: a non-critical line never waits in the
+# inbox). A line `notes improve` refuses too (board work, exit 3) is refused, and no later pass plans
+# it again. Any other failure, of the write or of the skip after it, records nothing, so the next pass
+# tries again (the write first, as triage's improve_line: a kept line is found kept). A paused board
+# clears, so the line waits in the Inbox. Returns 3, or 1 on a failure.
 gate_kept() {
   if [[ "$3" == *"takes a session's row only as"* ]]; then
+    local rc=0
+    notes improve "$5" --why "intake gate: no evidenced fault, plan phase or ask" -- "$2" >/dev/null 2>&1 || rc=$?
+    if [ "$rc" = 0 ] && notes ptask "$1" --exact file --skip --why "improvement: kept in $5 improvements.md" -- "$4" >/dev/null; then
+      say "$1: kept as an improvement of $5, the intake gate refused its row: $2"
+      IMPROVED=$((IMPROVED + 1)); return 3
+    elif [ "$rc" != 3 ]; then
+      say "$1: not kept as an improvement of $5 (notes improve exit $rc, or the skip failed); the next pass tries again: $2"
+      FAILED=$((FAILED + 1)); return 1
+    fi
     refused "$1" "intake gate: $(tail -n 1 <<<"$3" | clean 160)" "$2"
     DECLINED=$((DECLINED + 1)); return 3
   fi
-  say "$1: not filed now, the board's daily cap or intake pause holds it; it waits in the Inbox: $2"
+  say "$1: not filed now, the board's intake holds it ($(tail -n 1 <<<"${3:-exit 6}" | clean 120)); it waits in the Inbox: $2"
   KEPT=$((KEPT + 1)); return 3
 }
 
@@ -515,8 +526,8 @@ waiting_lines() {
 }
 
 # load_rows <board json>: the rows this pass plans into ROWS: the open rows a --backfill briefs, else
-# the Inbox lines left for the planner (waiting_lines), with the daily cap read (cap_load) for a pass
-# that plans them. Fails when an Inbox that holds one could not be read.
+# the Inbox lines left for the planner (waiting_lines). Fails when an Inbox that holds one could not
+# be read.
 load_rows() {
   local rc=0
   if [ "$BACKFILL" = 1 ]; then
@@ -524,37 +535,19 @@ load_rows() {
     return 0
   fi
   ROWS="$(waiting_lines "$1")" || rc=1
-  [ -z "$ROWS" ] || cap_load
   return "$rc"
 }
 
-# cap_blocked <line json>: its new agent row has no room under its board's daily cap today; a fault
-# happening now (urgent_rows) always has room.
-cap_blocked() {
-  [ "$BACKFILL" != 1 ] && jq -e '.lane == "agent" and (.requested | not)' >/dev/null <<<"$1" \
-    && ! urgent_rows "$(jq -r .text <<<"$1")" && cap_full "$(jq -r .project <<<"$1")" 1
-}
-
-# kick_wants <rows> <blind> <slots>: whether a pass has work: a line its board's daily cap has room
-# for, or a held line with a review slot (or the queue unread, which that pass reports).
+# kick_wants <rows> <blind> <slots>: whether a pass has work: a line to plan, or a held line with a
+# review slot (or the queue unread, which that pass reports).
 kick_wants() {
   local row
   while IFS= read -r row; do
     [ -n "$row" ] || continue
-    if [ "$(jq -r .hold <<<"$row")" = true ]; then
-      { [ -n "$2" ] || [ "$3" -gt 0 ]; } && return 0
-    else
-      cap_blocked "$row" || return 0
-    fi
+    [ "$(jq -r .hold <<<"$row")" = true ] || return 0
+    { [ -n "$2" ] || [ "$3" -gt 0 ]; } && return 0
   done <<<"$1"
   return 1
-}
-
-# cap_waits <line json>: a line cap_blocked waits in the Inbox (KEPT) and costs no call.
-cap_waits() {
-  cap_blocked "$1" || return 1
-  say "$(jq -r '.from + ": the daily cap of board " + .project + " is full today; it waits in the Inbox: " + .text' <<<"$1")"
-  KEPT=$((KEPT + 1))
 }
 
 # parse_args <arg>...: the flags into DRY, ONLY, KICK, BACKFILL (and FEED) and INBOX_PLAN_MAX; returns 2 on a
@@ -596,8 +589,8 @@ main() {
       blind=1
     fi
   fi
-  # The unit by name, not $NAME: a caller's AGENTCTL_NAME is its own. Held lines past the cap are no
-  # work, so they start no pass; a queue that cannot be read does, and that pass reports it. Every
+  # The unit by name, not $NAME: a caller's AGENTCTL_NAME is its own. Held lines past the review cap
+  # are no work, so they start no pass; a queue that cannot be read does, and that pass reports it. Every
   # line needs a model call (a held one too: its row is planned before the session opens on it), so
   # at the conf's budget it starts none (budget_skip): kicks come after every triage pass, and each
   # would be a pass that plans nothing.
@@ -631,7 +624,6 @@ main() {
     # A held line past the cap of open plan items waits in the Inbox, and costs no call.
     if [ "$hold" = true ] && [ "$holds" -ge "$slots" ]; then KEPT=$((KEPT + 1)); continue; fi
     [ "$tries" -lt "$INBOX_PLAN_MAX" ] || continue
-    ! cap_waits "$row" || continue
     tries=$((tries + 1))
     # A start that fails takes its slot too, so a broken start is tried once a pass, not per line.
     [ "$hold" = true ] && holds=$((holds + 1))
@@ -652,14 +644,14 @@ main() {
   [ "$BACKFILL" = 1 ] && summary="$([ "$DRY" = 1 ] && echo would brief || echo briefed) $PLANNED, refused $FAILED"
   [ "$HELD" = 0 ] || summary="$summary, held $HELD for review"
   # Kept: past the review cap ($INBOX_PLAN_REVIEW_MAX open plan items, or the queue unread), or a
-  # board's daily cap or intake gate; each line waits in its Inbox for a later pass.
+  # board's intake; each line waits in its Inbox for a later pass.
   [ "$KEPT" = 0 ] || summary="$summary, $KEPT waiting in the Inbox$([ -z "$blind" ] || echo " (queue unread)")"
   [ "$GATED" = 0 ] || summary="$summary, $GATED gated"
   say "$summary"
   # A hand backfill leaves the runner's outcome as it was.
   [ "$DRY$BACKFILL" = 00 ] || return "$rc"
   verdict=NOOP
-  [ "$PLANNED" -gt 0 ] || [ "$HELD" -gt 0 ] && verdict=WORKED
+  [ "$PLANNED" -gt 0 ] || [ "$HELD" -gt 0 ] || [ "$IMPROVED" -gt 0 ] && verdict=WORKED
   # A refusal is work the pass could not do, not an error: BLOCKED, with the refusal as its why
   # (only a BLOCKED line carries one), even when another row was planned or held.
   [ "$DECLINED" -gt 0 ] && verdict=BLOCKED

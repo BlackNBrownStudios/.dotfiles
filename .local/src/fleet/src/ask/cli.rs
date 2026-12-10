@@ -1,19 +1,24 @@
 //! agent-ask's native surface. The read verbs (`list`, `count`, `show`, `decision`,
-//! `answer-names`) run here on agent-core's `Ask`, the one reader of an ask file; `store <op>` is
+//! `answer-names`, `resumable`) run here on agent-core's `Ask`, the one reader of an ask file; `store <op>` is
 //! the core the bash libs call (the entry's `ask_store`) until the verbs that call it are ported.
 //! `store` is not a user verb; its ops (a bare `--` before the words ends the flags):
 //! - `parked FILE`: exit 0 when FILE's `parked_until` is still ahead, else 1.
-//! - `named-options [--one] OPTIONS TEXT`: each option of `a|b|c` the text names, one a line; with
-//!   `--one`, the option alone and no newline when the text names exactly one, else nothing and exit 1.
+//! - `named-options OPTIONS TEXT`: each option of `a|b|c` the text names, one a line.
 //! - `picks`: `id TAB options TAB answer` rows on stdin -> `id TAB option` for each answer that
 //!   names exactly one option (the judge's scoring reads them in one call, not one per ask).
-//! - `decision-line FILE SAID`: the ask's question, the answer SAID and its option's meaning.
 //! - `drop [--held] FILE KEY...`: remove those keys' lines in one locked rewrite; `--held`: the
 //!   caller holds the project's lock already.
+//! - `queue-changed`: touch the store's `.changed` marker.
+//! - the judge, the due pass and the park verbs (ops.rs, which lists them): `judge`, `precedents`,
+//!   `standing`, `batch`, `sweep`, `assume-due`, `expire`, `park`, `unpark`, `recommend`, `line`, and
+//!   the steps post calls (`answer-live`, `judge-record`, ...).
+//! - the answer and delivery verbs the entry routes here (ops.rs): `answer`, `said`, `return`,
+//!   `cancel`, `released`, `settle-session`, `deliver`, `wait-delivered`, `target`, `reopen`,
+//!   `reopen-on-answer`; `answer-by` for post's check_settle.
 //!
 //! A call the op does not know exits EX_USAGE; a verb's usage error exits 2, as the bash did.
 
-use super::{drop, list};
+use super::{drop, list, state, EX_BAD_CALL, EX_MISSING};
 use crate::call::{Call, EX_USAGE};
 use crate::clock;
 use agent_core::asks::{self, find, named_options, Ask, Scope};
@@ -28,10 +33,8 @@ pub const VERBS: &[(&str, crate::front::Verb)] = &[
     ("show", show_verb),
     ("decision", decision_verb),
     ("answer-names", answer_names_verb),
+    ("resumable", resumable_verb),
 ];
-
-const EX_BAD_CALL: i32 = 2; // mechanism: the exit the bash verbs gave a call with no id
-const EX_MISSING: i32 = 1; // mechanism: the exit the bash verbs gave for no such ask
 
 /// The project the current directory belongs to: what a call with no project names.
 fn here() -> String {
@@ -203,9 +206,59 @@ fn answer_names_verb(args: &[String]) -> i32 {
     finish(answer_names_in(&asks::root(), args))
 }
 
+/// `id TAB project TAB resume TAB answer` for each answered ask of the project `args[0]` names
+/// (`--all`: every project; none: the caller's) whose `resume` has not run yet: the queue a
+/// headless producer drains, the only thing that turns an answer into an action. All three are
+/// needed: `status: answered` (not cancelled or pending), a `resume` (an ask with nothing to re-run
+/// is a question, not a gate) and no `resumed_at` (`mark-resumed` stamps it; an ask written before
+/// that key existed reads as not yet run, which is why this verb exists).
+fn resumable_in(root: &Path, args: &[String], here: impl Fn() -> String) -> String {
+    let key = args
+        .first()
+        .filter(|k| !k.is_empty())
+        .cloned()
+        .unwrap_or_else(here);
+    asks::files(root, scope_of(&key))
+        .iter()
+        .filter_map(|p| Ask::read(p))
+        .filter(|a| {
+            a.get("status") == "answered"
+                && !a.get("resume").is_empty()
+                && a.get("resumed_at").is_empty()
+        })
+        .map(|a| {
+            let f = |k| a.get(k);
+            format!(
+                "{}\t{}\t{}\t{}\n",
+                f("id"),
+                f("project"),
+                f("resume"),
+                f("answer")
+            )
+        })
+        .collect()
+}
+
+fn resumable_verb(args: &[String]) -> i32 {
+    print(&resumable_in(&asks::root(), args, here));
+    0
+}
+
+/// A state op's end: its message on stderr, and its exit.
+pub(super) fn said(r: state::Said) -> i32 {
+    let (code, msg) = match r {
+        Ok(msg) => (0, msg),
+        Err(e) => e,
+    };
+    if !msg.is_empty() {
+        eprintln!("{msg}");
+    }
+    code
+}
+
 /// `id TAB option` for each row of `id TAB options TAB answer` whose answer names exactly one of
 /// the options (an answer typed in a session has its `in session: ` stamp dropped first).
-fn picks(rows: &str) -> String {
+pub(super) fn picks(rows: &str) -> String {
     let mut out = String::new();
     for row in rows.lines() {
         let mut cells = row.splitn(3, '\t');
@@ -236,14 +289,7 @@ fn dispatch(c: &Call) -> Result<Out, String> {
         }
         "named-options" => {
             let (options, text) = (c.word(0, "options")?, c.word(1, "text")?);
-            let named = named_options(options, text);
-            Ok(if c.flag("--one").is_none() {
-                (lines(named), 0)
-            } else if let [one] = named.as_slice() {
-                (one.clone(), 0)
-            } else {
-                (String::new(), 1)
-            })
+            Ok((lines(named_options(options, text)), 0))
         }
         "picks" => {
             let mut rows = String::new();
@@ -251,11 +297,6 @@ fn dispatch(c: &Call) -> Result<Out, String> {
                 .read_to_string(&mut rows)
                 .map_err(|e| format!("picks: stdin: {e}"))?;
             Ok((picks(&rows), 0))
-        }
-        "decision-line" => {
-            let (file, said) = (c.word(0, "a file")?, c.word(1, "the answer")?);
-            let ask = Ask::read(Path::new(file)).ok_or(format!("no ask file {file}"))?;
-            Ok((format!("{}\n", ask.decision_line(said)), 0))
         }
         "drop" => {
             let file = c.word(0, "a file")?;
@@ -269,12 +310,40 @@ fn dispatch(c: &Call) -> Result<Out, String> {
                 }
             })
         }
-        op => Err(format!("no op {op}")),
+        // The answer and delivery state have their own tables; the last owns the error for an
+        // unknown op.
+        _ => state_op(c),
     }
 }
 
+/// The op's first word, an ask id; empty when none was given (the op says its usage).
+fn id_word(c: &Call) -> &str {
+    c.words.first().map_or("", String::as_str)
+}
+
+/// The ops that write an ask's answer state (state.rs).
+fn state_op(c: &Call) -> Result<Out, String> {
+    let root = asks::root();
+    let now = clock::now();
+    match c.op.as_str() {
+        "mark-resumed" => Ok((
+            String::new(),
+            said(state::mark_resumed(&root, id_word(c), now)),
+        )),
+        "delivery-seen" => Ok((String::new(), said(state::delivery_seen(&root, id_word(c))))),
+        "queue-changed" => {
+            state::queue_changed(&root);
+            Ok((String::new(), 0))
+        }
+        _ => super::ops::table(c),
+    }
+}
+
+/// The flags of the `store` ops that take no value.
+const SWITCHES: &[&str] = &["--held"];
+
 pub fn store(args: &[String]) -> i32 {
-    match Call::parse(args, &["--one", "--held"]).and_then(|c| dispatch(&c)) {
+    match Call::parse(args, SWITCHES).and_then(|c| dispatch(&c)) {
         Ok((out, code)) => {
             print(&out);
             code
@@ -387,11 +456,11 @@ mod tests {
     }
 
     fn run(a: &[&str]) -> Result<Out, String> {
-        Call::parse(&args(a), &["--one", "--held"]).and_then(|c| dispatch(&c))
+        Call::parse(&args(a), SWITCHES).and_then(|c| dispatch(&c))
     }
 
     #[test]
-    fn the_named_options_op_prints_each_or_the_one() {
+    fn the_named_options_op_prints_each_named() {
         assert_eq!(
             run(&["named-options", "--", "a|b|c", "go with b"])
                 .unwrap()
@@ -409,21 +478,10 @@ mod tests {
             "b\n",
             "a text that opens with -- is a word"
         );
-        assert_eq!(
-            run(&["named-options", "--one", "--", "x|y", "x or y"]).unwrap(),
-            (String::new(), 1),
-            "not one option: nothing printed and a failure, as the bash named_option was"
-        );
-        assert_eq!(
-            run(&["named-options", "--one", "--", "x|y", "Y"])
-                .unwrap()
-                .0,
-            "y"
-        );
     }
 
     #[test]
-    fn the_parked_decision_line_and_drop_ops() {
+    fn the_parked_and_drop_ops() {
         let s = Scratch::new("ask-store");
         let root = seed(&s);
         let r = root.to_string_lossy().into_owned();
@@ -432,10 +490,6 @@ mod tests {
         assert_eq!(run(&["parked", &format!("{r}/demo/A1.md")]).unwrap().1, 1);
         assert_eq!(run(&["parked", "/no/such"]).unwrap().1, 1);
         let a2 = format!("{r}/demo/A2.md");
-        assert_eq!(
-            run(&["decision-line", "--", &a2, "hold please"]).unwrap().0,
-            "go? Answer: hold please (wait)\n"
-        );
         assert_eq!(
             run(&["drop", "--", &a2, "answer", "answered_by"])
                 .unwrap()
@@ -456,7 +510,6 @@ mod tests {
             1
         );
         assert!(run(&["nope"]).is_err());
-        assert!(run(&["decision-line", &a2]).is_err(), "needs the answer");
     }
 
     #[test]
@@ -464,6 +517,37 @@ mod tests {
         let rows = "A\ta|b\tgo with b\nB\ta|b\ta or b\nC\tyes|no\tin session: No.\nD\tyes|no\tmaybe\nbad row\n";
         assert_eq!(picks(rows), "A\tb\nC\tno\n");
         assert_eq!(picks(""), "");
+    }
+
+    #[test]
+    fn resumable_lists_answered_asks_whose_resume_has_not_run() {
+        let s = Scratch::new("ask-resumable");
+        let root = s.0.join("asks");
+        let ask = |p: &str, body: &str| write(&root.join(p), body);
+        ask(
+            "alpha/R1.md",
+            "id: R1\nproject: alpha\nstatus: answered\nresume: run: x\nanswer: go\n",
+        );
+        ask("alpha/R2.md", "id: R2\nproject: alpha\nstatus: answered\nresume: run: y\nresumed_at: 2026-12-08T00:00:00Z\n");
+        ask(
+            "alpha/R3.md",
+            "id: R3\nproject: alpha\nstatus: pending\nresume: run: z\n",
+        );
+        ask(
+            "alpha/R4.md",
+            "id: R4\nproject: alpha\nstatus: answered\nanswer: go\n",
+        );
+        ask(
+            "beta/R5.md",
+            "id: R5\nproject: beta\nstatus: answered\nresume: run: w\nanswer: b\n",
+        );
+        let go = |a: &[&str]| resumable_in(&root, &args(a), || "alpha".into());
+        assert_eq!(go(&["alpha"]), "R1\talpha\trun: x\tgo\n");
+        assert_eq!(go(&[]), go(&["alpha"]), "no key: the caller's project");
+        let mut all: Vec<_> = ids(&go(&["--all"])).iter().map(|s| s.to_string()).collect();
+        all.sort();
+        assert_eq!(all, ["R1", "R5"]);
+        assert_eq!(go(&["nobody"]), "");
     }
 
     #[test]
