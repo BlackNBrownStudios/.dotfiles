@@ -122,6 +122,11 @@ fj_json() { printf '{"workflow_runs":[{"id":900,"index_in_repo":42,"status":"%s"
   replies "$(run_json completed failure)"
   run "$WAIT" --started 42
   assert_success
+  # A status outside the queued set counts as started, so the caller's budget bounds it.
+  replies "$(run_json pending)" "$(run_json action_required)"
+  run "$WAIT" --started 42
+  assert_success
+  assert_output --partial 'started (action_required)'
   # Forgejo's running is started; its waiting is still queued.
   replies "$(fj_json waiting)" "$(fj_json running)"
   GH_REPO=git.example/o/r run "$WAIT" --started 42

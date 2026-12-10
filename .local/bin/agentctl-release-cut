@@ -30,11 +30,15 @@ STATE="${AGENTCTL_INBOX:-$HOME/.local/state/agentctl/release-cut}"
 BUDGETS=config/ci/ci-budgets.json
 # The wait on one cut run is this many times its budget, the hang guard ci.md gives timeout-minutes.
 # Like timeout-minutes, its clock starts when the run leaves the queue (a runner takes its first
-# job): the wait for a runner before that is bounded only by what STEP_TIMEOUT leaves after
-# CUT_HEADROOM and this wait, at least QUEUE_FLOOR. Why: binks v1.13.2's green 17 s cut queued 9 min
-# for a runner and read FAILED, so the release-window pass went STALLED (2026-12-07, ar-8613).
+# job; a run already started when a pass finds it gets the wait from then): the wait for a runner
+# before that is bounded only by what STEP_TIMEOUT leaves after CUT_HEADROOM and this wait, at least
+# QUEUE_FLOOR (one read, taken from CUT_HEADROOM). A run still queued there is waited on next pass,
+# and FAILED once CUT_QUEUED_PASSES passes in a row found it queued, so a dead runner pool still
+# reads STALLED. Why: binks v1.13.2's green 17 s cut queued 9 min for a runner and read FAILED, so
+# the release-window pass went STALLED (2026-12-07, ar-8613).
 CUT_WAIT_FACTOR=3
 QUEUE_FLOOR=60
+CUT_QUEUED_PASSES=2
 # Seconds of STEP_TIMEOUT kept free after that wait: timeout's 30 s kill grace, then promote and any
 # project after this one.
 CUT_HEADROOM=300
@@ -151,10 +155,11 @@ bound_wait() {
 
 # await_cut NAME VER REPO WF ID WHY: wait on the WF run ID through gh-run-wait (the one run waiter),
 # so the wave-roll step after this one sees its tag: first until it leaves the queue (the bound in
-# CUT_WAIT_FACTOR's comment; still queued there is no failure, the next pass waits on it), then up to
-# `cutwait` seconds. 0 only when the run succeeded and VER's tag is on origin.
+# CUT_WAIT_FACTOR's comment; STATE/queued/NAME@VER counts the passes in a row that found run ID
+# still queued), then up to `cutwait` seconds. 0 only when the run succeeded and VER's tag is on origin.
 await_cut() {
-  local name="$1" ver="$2" repo="$3" wf="$4" id="$5" why="$6" rc left queued=() start=$SECONDS
+  local name="$1" ver="$2" repo="$3" wf="$4" id="$5" why="$6" rc left queued=() start=$SECONDS n
+  local qmark="$STATE/queued/$name@$ver"
   if [ -n "${STEP_TIMEOUT:-}" ]; then
     left=$((STEP_TIMEOUT - SECONDS - CUT_HEADROOM - cutwait))
     queued=(timeout -k 30 "$((left > QUEUE_FLOOR ? left : QUEUE_FLOOR))")
@@ -162,11 +167,19 @@ await_cut() {
   GH_REPO="$repo" "${queued[@]}" gh-run-wait --started "$id" "$wf $name $ver"
   rc=$?
   case "$rc" in
-    0) GH_REPO="$repo" timeout -k 30 "$cutwait" gh-run-wait "$id" "$wf $name $ver"
+    0) rm -f "$qmark"
+       GH_REPO="$repo" timeout -k 30 "$cutwait" gh-run-wait "$id" "$wf $name $ver"
        rc=$? ;;
     124 | 137 | 4)
-       actions+=("$name $ver queued")
-       log "$name $ver: the $wf run $id still queued after $(((SECONDS - start) / 60)) min, waiting for a runner; the next pass waits on it ($why)"
+       n=1
+       [ "$(cut -f1 "$qmark" 2>/dev/null)" != "$id" ] || n=$(($(cut -f2 "$qmark") + 1))
+       mkdir -p "${qmark%/*}" && printf '%s\t%s\n' "$id" "$n" > "$qmark"
+       if [ "$n" -ge "$CUT_QUEUED_PASSES" ]; then
+         fail "$name $ver: the $wf run $id is still queued, waiting for a runner, on $n passes in a row; is its runner pool up? ($why)"
+       else
+         actions+=("$name $ver queued")
+         log "$name $ver: the $wf run $id still queued after $(((SECONDS - start) / 60)) min, waiting for a runner; the next pass waits on it ($why)"
+       fi
        return 1 ;;
   esac
   case "$rc" in
@@ -180,7 +193,7 @@ await_cut() {
        notify "cutfailed-$name@$ver" "release cut failed: $name $ver" "the $wf run $id for $name $ver ended without success and made no tag; the next green run retries it." ;;
     75) fail_rc 75 "$name $ver: cannot read the $wf run $id; the next pass waits on it in flight ($why)" ;;
     # timeout's 124, its KILL after the grace (137), or gh-run-wait's own guard (4), all once the run started.
-    124 | 137 | 4) fail "$name $ver: the $wf run $id still runs $((cutwait / 60)) min after it started, $CUT_WAIT_FACTOR times its budget; the next pass waits on it ($why)" ;;
+    124 | 137 | 4) fail "$name $ver: the $wf run $id still runs $((cutwait / 60)) min after this pass saw it start, $CUT_WAIT_FACTOR times its budget; the next pass waits on it ($why)" ;;
     *) fail "$name $ver: cannot read the $wf run $id (gh-run-wait exit $rc) ($why)" ;;
   esac
   return 1

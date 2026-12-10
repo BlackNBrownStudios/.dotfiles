@@ -73,8 +73,9 @@ while :; do
   if out="$(run_read)"; then
     errors=0 read_ok=1
     read -r status url conclusion <<<"$out"   # an open run's conclusion is "", so it goes last
-    # Started: GitHub's in_progress, Forgejo's running; every other open status still waits for a runner.
-    if [ "$STARTED" = 1 ] && [[ "$status" =~ ^(in_progress|running|completed)$ ]]; then
+    # Still queued: GitHub's queued, waiting, pending and requested, Forgejo's waiting and blocked. Any
+    # other status has started, so one the forge adds starts the caller's budget, not an endless queue.
+    if [ "$STARTED" = 1 ] && [[ ! "$status" =~ ^(queued|waiting|pending|requested|blocked)$ ]]; then
       echo "$label: run $id started ($status) $url"
       exit 0
     fi

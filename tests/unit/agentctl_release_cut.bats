@@ -263,7 +263,7 @@ board() {
   echo 124 > "$F/runend"
   run "$BIN"
   assert_failure
-  assert_output --partial 'still runs 21 min after it started, 3 times its budget; the next pass waits on it'
+  assert_output --partial 'still runs 21 min after this pass saw it start, 3 times its budget; the next pass waits on it'
   run grep -c -- "-p high" "$F/paged"; assert_output 0
   # A green run that left no tag for this version is not a cut.
   rm -rf "$AGENTCTL_INBOX"
@@ -302,8 +302,25 @@ board() {
   assert_output --partial 'game v1.2.0: the cut.yml run 99 still queued after 0 min, waiting for a runner; the next pass waits on it'
   [ ! -e "$F/waited" ]
   run grep -c -- "-p high" "$F/paged"; assert_output 0
+  # The next pass finds the same run still queued: a dead runner pool reads FAILED (STALLED), not silence.
+  echo '[{"status":"queued","databaseId":99}]' > "$F/cutruns"
+  STEP_TIMEOUT=3600 run "$BIN"
+  assert_failure
+  assert_output --partial 'FAILED game v1.2.0: the cut.yml run 99 is still queued, waiting for a runner, on 2 passes in a row'
+  # Once it starts, the count clears and the run is waited on as usual.
+  rm "$F/queueend"
+  STEP_TIMEOUT=3600 run "$BIN"
+  assert_success
+  assert_output --partial 'the cut.yml run 99 for game v1.2.0 succeeded'
+  [ ! -e "$AGENTCTL_INBOX/queued/game@v1.2.0" ]
+  rm "$F/cutruns"
+  # STEP_TIMEOUT tight enough that the cutwait barely fits: the queue wait is QUEUE_FLOOR's one read.
+  rm -rf "$AGENTCTL_INBOX" "$F/bounds"; echo 0 > "$F/tag"
+  STEP_TIMEOUT=1600 run "$BIN"
+  assert_success
+  assert_equal "$(head -n 1 "$F/bounds")" '-k 30 60 gh-run-wait --started 99 cut.yml game v1.2.0'
   # With no STEP_TIMEOUT the queue wait has no timeout of its own (gh-run-wait's guard bounds it).
-  rm -rf "$AGENTCTL_INBOX" "$F/bounds" "$F/queueend"
+  rm -rf "$AGENTCTL_INBOX" "$F/bounds" "$F/started"; echo 0 > "$F/tag"
   run "$BIN"
   assert_success
   assert_equal "$(cat "$F/bounds")" '-k 30 1260 gh-run-wait 99 cut.yml game v1.2.0'
@@ -313,7 +330,7 @@ board() {
   echo 0 > "$F/tag"; echo 124 > "$F/runend"
   STEP_TIMEOUT=3600 run "$BIN"
   assert_failure
-  assert_output --partial 'FAILED game v1.2.0: the cut.yml run 99 still runs 21 min after it started'
+  assert_output --partial 'FAILED game v1.2.0: the cut.yml run 99 still runs 21 min after this pass saw it start'
 }
 
 @test "no budget row, or a wait past STEP_TIMEOUT, refuses the dispatch; a dry run names the missing row" {
