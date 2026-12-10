@@ -577,7 +577,7 @@ function qPanelHead() {
 // The active chip under the rail: picked like a rail node (qRailPick), the same again shuts it.
 function qActiveChip() {
   const on = qPicked() === Q_ACTIVE;
-  return `<div class="flow"><button class="btn sm${on ? " primary" : ""}" data-qactive aria-pressed="${on}">active</button></div>`;
+  return `<div class="flow seg"><button${on ? ' class="on"' : ""} data-qactive aria-pressed="${on}">active</button></div>`;
 }
 // Its panel head: the label and the table's total, what it lists, no rail facts (it is no state).
 function qActiveHead() {

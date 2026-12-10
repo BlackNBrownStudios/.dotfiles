@@ -1440,7 +1440,7 @@ test("the ready table's rows drag only in its own order on its first page, and a
 test("the active chip lists up next, running, waiting and on a PR in the one table, read from /api/tasks/active", async () => {
   load();
   let h = draw();
-  assert.match(h, /<button class="btn sm" data-qactive aria-pressed="false">active<\/button>/, "the chip sits under the rail, off");
+  assert.match(h, /<div class="flow seg"><button data-qactive aria-pressed="false">active<\/button>/, "the chip sits under the rail, off");
   const flow = drawStrip(rail());
   assert.deepEqual([...flow.matchAll(/data-rail="([^"]+)"/g)].map((m) => m[1]), ORDER, "no rail node for it: active is no flow.json state");
   const rows = [
@@ -1460,7 +1460,7 @@ test("the active chip lists up next, running, waiting and on a PR in the one tab
     assert.equal(run("st.views.flow"), "s=active");
     assert.ok(asked.includes("/api/tasks/active"), asked.join(" "));
     h = parts["q-list"].innerHTML;
-    assert.match(h, /data-qactive aria-pressed="true">active</, "the chip is on");
+    assert.match(h, /<button class="on" data-qactive aria-pressed="true">active</, "the chip is on");
     assert.match(h, /<div id="sec-state" class="spanel kb-card"><div class="fhead rhead"><div class="ftitle"><h3 class="sec">active <span class="n">4<\/span><\/h3><\/div>/, "its panel heads the table with the total");
     assert.equal((h.match(/<table/g) || []).length, 1, "the shared table, one");
     assert.equal((h.match(/id="qt-q"/g) || []).length, 1, "its search");
