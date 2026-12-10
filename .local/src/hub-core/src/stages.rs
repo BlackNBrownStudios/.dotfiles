@@ -215,8 +215,7 @@ pub struct Requirement {
     pub skills: Vec<String>,
     /// The Dept cell: the id of the Departments row this requirement belongs to.
     pub dept: String,
-    /// The printed kind (`test`, `human`, `not yet`, a state word) and the stage's rank, set
-    /// after the read like `Project`'s.
+    /// The printed kind (`test`, `human` or `not yet`), set after the read from `kind`.
     pub check_kind: Cow<'static, str>,
     pub stage_rank: Option<usize>,
 }

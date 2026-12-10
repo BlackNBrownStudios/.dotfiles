@@ -303,7 +303,8 @@ const BURN_COLS = {
 
 function burnRow(a, cols) {
   // a row with no figures: its name, then its note across the rest
-  if (shownFull(a.note)) return `<tr><td>${esc(a.name)}</td><td colspan="${cols.length - 1}" class="${levelClass(a.note_level)}">${esc(shownFull(a.note))}</td></tr>`;
+  const note = shownFull(a.note);
+  if (note) return `<tr><td>${esc(a.name)}</td><td colspan="${cols.length - 1}" class="${levelClass(a.note_level)}">${esc(note)}</td></tr>`;
   const pc = (v) => (v == null ? "-" : Math.floor(v) + "%");
   const rate = (v) => (v == null || a.unpaced ? "-" : v.toFixed(2));
   const cells = {

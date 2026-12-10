@@ -245,11 +245,11 @@ pub struct Title {
 pub fn title(text: &str) -> Title {
     let c = clean(text);
     let line = c.text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let (title, mut summary) = clause(&line);
-    if title.is_empty() {
+    let (head, mut rest) = clause(&line);
+    if head.is_empty() {
         return Title {
             head: c.ids.join(", "),
-            rest: summary,
+            rest,
             kind: c.kind,
             area: c.area,
             ids: c.ids,
@@ -258,15 +258,15 @@ pub fn title(text: &str) -> Title {
     // The ids the title lost stay readable in the summary, never in the title.
     if !c.ids.is_empty() {
         let refs = c.ids.join(", ");
-        summary = if summary.is_empty() {
+        rest = if rest.is_empty() {
             refs
         } else {
-            format!("{summary} ({refs})")
+            format!("{rest} ({refs})")
         };
     }
     Title {
-        head: title,
-        rest: summary,
+        head,
+        rest,
         kind: c.kind,
         area: c.area,
         ids: c.ids,
