@@ -333,40 +333,35 @@ cut_release() {
     actions+=("would cut $name $ver")
     return 0
   fi
-  out="$(dispatch_cut "$repo" "$wf" "$ver" "$sha")"; rc=$?
+  id="$(dispatch_cut "$repo" "$wf" "$ver" "$sha")"; rc=$?
   if [ "$rc" = 0 ]; then
     mkdir -p "$STATE/cuts" && printf '%s\t%s\t%s\n' "$sha" "$NOW" "$resends" > "$mark"
     dispatched=$((dispatched + 1)); actions+=("cut $name $ver")
     log "dispatched $wf for $name $ver at ${sha:0:10} ($why)"
     agent-notify -t "release cut: $name $ver" "$wf dispatched at ${sha:0:10}: $why." >/dev/null 2>&1 || true
-    # gh prints the run it created, Forgejo returns its number; with none to follow, the next pass
-    # waits on it in flight.
-    if fj "$repo"; then
-      id="$(jq -r '.run_number // empty' <<<"$out" 2>/dev/null)"
-      [ -n "$id" ] || { fail "$name $ver: Forgejo returned no run_number for the $wf dispatch, so this pass cannot wait on it ($why)"; return 1; }
-    else
-      id="$(grep -m 1 -oE '/actions/runs/[0-9]+' <<<"$out")"
-      [ -n "$id" ] || { fail "$name $ver: gh printed no run URL for the $wf dispatch, so this pass cannot wait on it ($why)"; return 1; }
-    fi
-    await_cut "$name" "$ver" "$repo" "$wf" "${id##*/}" "$why"
-  elif fj "$repo"; then
-    fail "$name $ver: the Forgejo dispatch of $wf failed: $(jq -r '.message // empty' <<<"$out" 2>/dev/null) ($why)"
-    return 1
+    # The forge names the run it created; with none to follow, the next pass waits on it in flight.
+    [ -n "$id" ] || { fail "$name $ver: $(fj "$repo" && echo 'Forgejo returned no run_number' || echo 'gh printed no run URL') for the $wf dispatch, so this pass cannot wait on it ($why)"; return 1; }
+    await_cut "$name" "$ver" "$repo" "$wf" "$id" "$why"
   else
-    fail_rc "$rc" "$name $ver: gh workflow run $wf failed ($why)"
+    fail_rc "$rc" "$name $ver: $(fj "$repo" && echo "the Forgejo dispatch of $wf failed: $id" || echo "gh workflow run $wf failed") ($why)"
     return 1
   fi
 }
 
-# dispatch_cut REPO WF VER SHA: send WF on BRANCH with inputs version and sha. Prints what the forge
-# answered: gh's line with the run URL, or Forgejo's {id, run_number} (return_run_info).
+# dispatch_cut REPO WF VER SHA: send WF on BRANCH with inputs version and sha, and print the id of
+# the run it created (gh's run URL; Forgejo's run_number, from return_run_info), empty when the forge
+# named none. On a failure the forge's exit, and Forgejo's message on stdout.
 dispatch_cut() {
+  local out rc
   if fj "$1"; then
-    so_forgejo_get "$1" "actions/workflows/$2/dispatches" -X POST -H 'Content-Type: application/json' \
-      -d "$(jq -nc --arg r "$BRANCH" --arg v "${3#v}" --arg s "$4" '{ref: $r, inputs: {version: $v, sha: $s}, return_run_info: true}')"
-  else
-    gh workflow run "$2" -R "$1" --ref "$BRANCH" -f version="${3#v}" -f sha="$4"
+    out="$(so_forgejo_get "$1" "actions/workflows/$2/dispatches" -X POST -H 'Content-Type: application/json' \
+      -d "$(jq -nc --arg r "$BRANCH" --arg v "${3#v}" --arg s "$4" '{ref: $r, inputs: {version: $v, sha: $s}, return_run_info: true}')")"; rc=$?
+    jq -r "if $rc == 0 then .run_number else .message end // empty" <<<"$out" 2>/dev/null
+    return "$rc"
   fi
+  out="$(gh workflow run "$2" -R "$1" --ref "$BRANCH" -f version="${3#v}" -f sha="$4")" || return
+  out="$(grep -m 1 -oE '/actions/runs/[0-9]+' <<<"$out")"
+  printf '%s\n' "${out##*/}"
 }
 
 # patch_ready NAME VER REPO CFG FIXES: 0 when the newest green full run on BRANCH contains every
