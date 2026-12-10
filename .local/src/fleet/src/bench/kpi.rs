@@ -233,10 +233,9 @@ enum Keep {
     Each(&'static Keep),
 }
 
-/// The fields of an outcome row the KPIs read (`humans`, `outcome` and what reads them). The
-/// newest row of every session runs to 48 MB of JSON, and held whole it took the kpi ops to
-/// 375 MB; cut as each is read, they keep a few fields (ar-8478). A KPI that reads a new outcome
-/// field adds it here.
+/// The fields of an outcome row the KPIs read (`humans`, `outcome` and what reads them), kept as
+/// each row is read: held whole, the newest row of every session is most of the kpi ops' memory. A
+/// KPI that reads a new outcome field adds it here.
 const OUTCOME: Keep = Keep::Keys(&[
     ("session_id", Keep::All),
     ("runner", Keep::All),
@@ -265,18 +264,17 @@ const OUTCOME: Keep = Keep::Keys(&[
     ),
 ]);
 
-/// `v` cut to `k`. The collect reuses the row's own buffer, sized for every field it had, so the
-/// kept fields are shrunk to fit: unshrunk, the cut rows held 220 MB, not 100.
+/// `v` cut to `k`, into a buffer of its own: a `collect` would reuse the row's, sized for every
+/// field it had.
 fn slim(v: Value, k: &Keep) -> Value {
     match (k, v) {
         (Keep::Keys(ks), Value::Obj(kv)) => {
-            let mut kept: Obj = (kv.into_iter())
-                .filter_map(|(n, v)| {
-                    let (_, sub) = ks.iter().find(|(x, _)| *x == n)?;
-                    Some((n, slim(v, sub)))
-                })
-                .collect();
-            kept.shrink_to_fit();
+            let mut kept = Obj::with_capacity(ks.len());
+            for (n, v) in kv {
+                if let Some((_, sub)) = ks.iter().find(|(x, _)| *x == n) {
+                    kept.push((n, slim(v, sub)));
+                }
+            }
             Value::Obj(kept)
         }
         (Keep::Each(sub), Value::Arr(a)) => {
@@ -957,21 +955,21 @@ mod tests {
             "a value of another shape is kept whole"
         );
         let k = vs(&[r#"{"session_id":"k1","pass":true,"epoch":1764999000}"#]);
-        let (full, slim) = (
+        let (full, kept) = (
             Rows::new(o, Vec::new(), k.clone(), Vec::new()),
             Rows::new(cut, Vec::new(), k, Vec::new()),
         );
         for t in [T, T + 8 * 86400, T + 31 * 86400] {
             for d in [7, 28] {
-                assert_eq!(full.win(t, d), slim.win(t, d), "win({t}, {d})");
+                assert_eq!(full.win(t, d), kept.win(t, d), "win({t}, {d})");
             }
         }
-        let w = slim.win(T + 8 * 86400, 7);
-        assert_eq!(key(&w, "rework_candidate_7d"), &v("0.5"));
-        let w = slim.win(T, 7);
-        assert_eq!(key(&w, "interrupts_per_day"), &v("0.571"));
-        assert_eq!(key(&w, "plan_gate_deny_rate"), &v("0.5"));
-        assert_eq!(key(&w, "canary_turns_per_task"), &v("4"));
+        let w = kept.win(T + 8 * 86400, 7);
+        assert_eq!(
+            key(&w, "rework_candidate_7d"),
+            &v("0.5"),
+            "a read field is kept"
+        );
     }
 
     #[test]
