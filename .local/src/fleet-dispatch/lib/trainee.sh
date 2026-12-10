@@ -416,6 +416,10 @@ trainee_floor_why() {
   TRAINEE_GATE=1 floor_gate
 }
 
+# trainee_floor_log <why> -- a line on why the trainee floor started no trainee run, or none on some harness: said,
+# and to the journal (logline) but on a dry run. Said alone, 2026-12-02 (0 trainee runs) and 12-06 named no cause (ar-8512).
+trainee_floor_log() { say "trainee floor: $1"; [ "$DRY" = 1 ] || logline "trainee floor: $1"; }
+
 # trainee_floor_start -- keep the trainee slots busy (each source's room, lanes.yaml max_waiting) past the
 # pace target: the free keys sat at 0% on 11-18 while every pass ran over it. First the owner of a
 # trainee's PR (trainee_land_start), else the batch review (trainee_batch_start), one trainee review
@@ -423,15 +427,15 @@ trainee_floor_why() {
 # row it takes (trainee_queued_pick), else the top-ranked board row it takes (trainee_board_pick),
 # promoted and started in the same step, so no promoted row waits in the queue. The gate still holds
 # it, route still needs the trainee's source room, and each pass says why the floor is shut when it
-# is: a silent starved floor goes unseen. Rc FLOOR_SHUT when nothing started.
+# is (trainee_floor_log): a silent starved floor goes unseen. Rc FLOOR_SHUT when nothing started.
 # Off with lanes.yaml trainee `candidates: []`.
 trainee_floor_start() {
-  local before=${STARTED:-0} why h hs=() shut=() dry=() queued board='' bread=0 bfail=0 it c key rc
+  local before=${STARTED:-0} why h hs=() shut=() dry=() queued board='' bread=0 bfail=0 it c key rc slug sb nr sf
   trainee_load
   mapfile -t hs < <(trainee_harnesses)
   trainee_floor_why; why=$FLOOR_WHY
   # A shut floor is no dry pool: its hold or gate is what starved and the Stopped line name.
-  [ -z "$why" ] || { rm -f "$TRAINEE_DRY"; say "trainee floor: shut, $why"; return "$FLOOR_SHUT"; }
+  [ -z "$why" ] || { rm -f "$TRAINEE_DRY"; trainee_floor_log "shut, $why"; return "$FLOOR_SHUT"; }
   # The batch review and a trainee PR's owner run on claude, which this machine's load (machine_here_why)
   # and unreadable account usage hold, and the trainee's own gate skips: start_item would settle the
   # whole pass BLOCKED on it. With no account room the owner waits in route and the batch review goes
@@ -454,7 +458,7 @@ trainee_floor_start() {
     why=$(trainee_pass_why "$h") || { shut+=("$why"); continue; }
     it=$(trainee_queued_pick "$h" "$queued")
     if [ -z "$it" ]; then
-      [ "$bread" = 1 ] || { board=$(trainee_rows) || { say "trainee floor: the board read failed"; bfail=1; }; bread=1; }
+      [ "$bread" = 1 ] || { board=$(trainee_rows) || { trainee_floor_log "the board read failed"; bfail=1; }; bread=1; }
       : >"$refused"
       c=$(trainee_board_pick "$h" "$board" "$refused")
       if [ -s "$refused" ]; then
@@ -473,12 +477,21 @@ trainee_floor_start() {
       it=$(agent-queue show "$PROMOTED" --json --points)
       say "trainee floor: promoted row $key to queue item $PROMOTED for $h"
     fi
+    slug=$(jq -r .slug <<<"$it") sb=${STARTED:-0} nr=${#NO_ROUTE[@]} sf=${START_FAILED:-}   # mechanism: no start counted yet is none
     TRAINEE_PASS=1 TRAINEE_HARNESS=$h FLOOR_QUIET=1 UNITS_FREE=2 start_items "$it" 1; rc=$?
-    [ "$rc" = 0 ] || { rm -f "$refused"; return "$rc"; }
-    queued=$(jq -c --arg s "$(jq -r .slug <<<"$it")" 'select(.slug != $s)' <<<"$queued")
+    [ "$rc" = 0 ] || { rm -f "$refused"; trainee_floor_log "$h: the start of $slug ended the pass (rc $rc)"; return "$rc"; }
+    # start_items said why it did not start the pick; the floor's line names it too, so no harness goes unexplained.
+    if [ "${STARTED:-0}" -eq "$sb" ] && [ "$DRY" != 1 ]; then   # mechanism: no start counted yet is none
+      if [ "${#NO_ROUTE[@]}" -gt "$nr" ]; then why="no source with room: ${NO_ROUTE[-1]}"
+      elif [ "${START_FAILED:-}" != "$sf" ]; then why=${START_FAILED_WHY:-its launch failed}
+      elif [ -n "${PICK_WHY:-}" ]; then why=$PICK_WHY
+      else why="its start went no further (another start took it, its project is hidden here, or account usage is unreadable)"; fi
+      shut+=("$h: $slug did not start, $why")
+    fi
+    queued=$(jq -c --arg s "$slug" 'select(.slug != $s)' <<<"$queued")
   done
   rm -f "$refused"
-  [ "${#shut[@]}" -eq 0 ] || { why=$(printf '%s; ' "${shut[@]}"); say "trainee floor: ${why%; }"; }
+  [ "${#shut[@]}" -eq 0 ] || { why=$(printf '%s; ' "${shut[@]}"); trainee_floor_log "${why%; }"; }
   # Each harness with a slot and no row it takes is dry since the first pass that found it so, one line
   # a harness; a harness that started or was shut for another reason drops its line. starved reads the
   # ages. A failed board read says nothing about the pool, so it leaves the marks as they were. On
