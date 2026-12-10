@@ -51,11 +51,12 @@ while [ $# -gt 0 ]; do
   esac
 done
 set -- "${args[@]+"${args[@]}"}"
+# shellcheck source=../lib/agent-store.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"   # store_root, notes_root
 # What differs between the two stores is only here.
 case "$STORE_NAME" in
   agent)
-    # shellcheck source=../lib/agent-store.sh
-    . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"; STORE="$(store_root)"
+    STORE="$(store_root)"
     CONF="${STORE_SYNC_CONF:-$HOME/.config/agentctl/store.env}"
     SSH_KEY="${STORE_SYNC_SSH_KEY:-$HOME/.ssh/id_agent_sync}"
     SYNC_DIR="$STORE/.sync"
@@ -64,7 +65,7 @@ case "$STORE_NAME" in
     # A clone pushes only once `store-sync join` made it a peer of the shared store.
     NEEDS_JOIN=1 ;;
   notes)
-    STORE="${NOTES_DIR:-$HOME/.notes}"
+    STORE="$(notes_root)"
     # No conf: the remotes are the clone's own, set by notes-sync-bootstrap.sh.
     CONF=""
     SSH_KEY="${STORE_SYNC_SSH_KEY:-$HOME/.ssh/id_notes_sync}"

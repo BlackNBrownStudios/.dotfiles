@@ -39,9 +39,6 @@ IFS=: read -r -a ROOTS <<< "${SESSIONIZER_ROOTS:-$HOME/dev:$HOME/bin:$HOME/src:$
 IFS=: read -r -a PRUNE <<< "${SESSIONIZER_PRUNE:-.git:.github:.claude:node_modules:vendor:.venv:venv:__pycache__:build:dist:target:out:.next:.cache:.npm:.cargo:.pytest_cache:.idea:.vscode:.vs:.DS_Store:.tmp:.temp}"
 # How deep to look FOR A REPO under a root, not how deep a row may be.
 SESSIONIZER_DEPTH="${SESSIONIZER_DEPTH:-4}"
-# Shared with worktree.sh, which owns worktrees and puts them here. Same env key, so pointing
-# one at a fixture points both.
-WT_ROOT="${WT_ROOT:-$HOME/.worktrees}"
 # session_name <dir> -- the session this directory lands in. panel-lib owns the rule
 # (leading dot stripped, interior dots folded); this is the `--name` verb's front door.
 session_name() { panel_session_name "$1"; }

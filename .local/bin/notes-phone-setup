@@ -28,7 +28,9 @@ set -uo pipefail
 
 # shellcheck source=../lib/dotfiles-repos.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/dotfiles-repos.sh"
-NOTES_DIR="${NOTES_DIR:-$HOME/.notes}"
+# shellcheck source=../lib/agent-store.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"   # notes_root
+NOTES_DIR="$(notes_root)"
 NOTES_VAULT="${NOTES_VAULT:-}"
 BIN="$HOME/.local/bin"
 GITUSER="${NOTES_GIT_USER:-kblack0610}"
