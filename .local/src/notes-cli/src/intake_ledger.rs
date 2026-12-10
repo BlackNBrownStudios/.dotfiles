@@ -132,7 +132,7 @@ pub(crate) fn elsewhere(
     from: chrono::NaiveDate,
     to: chrono::NaiveDate,
 ) -> Vec<(String, Event)> {
-    let mut rows = others(p, from, to, |_| true);
+    let mut rows = for_trace(p, from, to);
     rows.retain(|(_, e)| !board_of(e).is_empty());
     rows
 }

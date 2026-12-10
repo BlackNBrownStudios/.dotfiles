@@ -583,8 +583,8 @@ pub(crate) fn log_events(
     (events, rejects)
 }
 
-/// Add to `events`, this machine's record of `from..=to`, `more`, another host's ledger lines of
-/// those days, keeping them oldest first.
+/// Add `more`, the other hosts' ledger lines of `from..=to`, to `events`, this machine's record,
+/// skipping each line the record already holds, and sort the result oldest first.
 fn add_elsewhere(
     p: &Profile,
     events: &mut Vec<Event>,
@@ -597,8 +597,10 @@ fn add_elsewhere(
     }
     // `import` copies a worker's record into this one word for word, and its ledger line
     // is that same line, so a row import already delivered is held and not added again.
-    // Only the span's lines are hashed: the record keeps a week.
-    let (lo, hi) = (from.to_string(), to.to_string());
+    // Only the span's lines are hashed (the record keeps a week), a day wider each side: a line's
+    // `ts` is its writer's zone and the ledger picks it by its local day (`intake_ledger::others`).
+    let one = chrono::Duration::days(1);
+    let (lo, hi) = ((from - one).to_string(), (to + one).to_string());
     let text = fs::read_to_string(path(p)).unwrap_or_default();
     let held: std::collections::HashSet<&str> = text
         .lines()
@@ -665,7 +667,10 @@ pub fn log(
 pub fn trace(p: &Profile, words: &str, json: bool) -> anyhow::Result<i32> {
     let hits = trace_events(p, words);
     if hits.is_empty() {
-        eprintln!("no event in the record matches '{words}' (it keeps {KEEP_DAYS} days)");
+        eprintln!(
+            "no event matches '{words}' in this record ({KEEP_DAYS} days) or the other hosts' intake ledgers ({} days)",
+            crate::intake_ledger::KEEP_DAYS
+        );
         return Ok(1);
     }
     print(&hits, json)?;
