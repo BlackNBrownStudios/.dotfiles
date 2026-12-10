@@ -254,7 +254,7 @@ def _main_kind(path):
                 if '"type":"user"' not in line:
                     continue
                 rec = parse_line(line)
-                if rec and rec.get("type") == "user" and not rec.get("isMeta") and user_text(rec) is not None:
+                if rec and rec.get("type") == "user" and not rec.get("isMeta") and user_text(rec):
                     entry, prompt = rec.get("entrypoint"), user_text(rec)
                     break
     except OSError:

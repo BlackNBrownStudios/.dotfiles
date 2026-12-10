@@ -300,7 +300,7 @@ kind_fixture() {
   run jq -c '[.totals.chars, .transcripts]' <<<"$(out --kind subagent)"
   assert_output '[18,2]'
   run jq -c '[.totals.chars, .transcripts, .kind]' <<<"$(out)"
-  assert_output '[729,5,null]'
+  assert_output '[718,5,null]'
 }
 
 @test "--kind: the by-kind cut keeps its meaning (main or subagent) inside a session kind" {
