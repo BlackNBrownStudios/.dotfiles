@@ -272,6 +272,7 @@ busy() {
   local n names
   # The whole list first: an early return would close lanes' pipe while it still writes (Broken pipe).
   mapfile -t names < <(lanes oneshot)
+  [ "${#names[@]}" -gt 0 ] || return 0
   for n in "${names[@]}"; do
     case "$(systemctl --user is-active "agentctl@$n.service" 2>/dev/null)" in
       active | activating | deactivating | reloading | refreshing) echo "$n"; return 0 ;;
