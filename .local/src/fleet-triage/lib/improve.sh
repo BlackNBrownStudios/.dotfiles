@@ -153,25 +153,36 @@ improve_list() {
 # improve_check: retro's read of each live claim. A row closed with a PR, or an item moved to done
 # with one, BENCH_EFFECT_DAYS or more ago gets a verdict from the KPI's 7d value now against the
 # claim's (move, the bound gives the direction); one closed with no PR, dropped, a dup or cancelled
-# is unproven; one still open stays live. Regressed files one #high revert row and claims it; flat
-# and unproven end the claim, so the pick names the KPI again. Leaves IMPROVE_LINE (the outcome
+# is unproven; one still open stays live. Regressed files one #high find-the-cause row and claims it;
+# flat and unproven end the claim, so the pick names the KPI again. Leaves IMPROVE_LINE (the outcome
 # part), IMPROVE_WHY (when nothing was checked) and IMPROVE_FAIL.
+# A row close's marker holds a bare `pr:N`, so the verdict's pr is the done queue item that landed
+# the row (its `row` and its one `<owner/repo>#N` in `pr`) when one does; else it stays N, and the
+# row says "PR N (repo unknown)". Why: a bare "revert 1765" named no repo and no proof the PR moved
+# the KPI, and #1765 was the drain for landed_unverified, not its cause (ar-8315).
 improve_check() {
-  local claims log json v line verdict id n=0 imp=0 flt=0 reg=0 unp=0
+  local claims log json since v line verdict id n=0 imp=0 flt=0 reg=0 unp=0
   IMPROVE_LINE='' IMPROVE_WHY='' IMPROVE_FAIL=''
   claims=$(effect_lines | jq -sc "$IMPROVE_JQ"'live') || { IMPROVE_FAIL="effect ledger unreadable"; return 1; }
   if [ "$claims" = "[]" ]; then IMPROVE_WHY="no live improvement claim"; return 0; fi
   log=$(improve_closes "$claims") || { IMPROVE_FAIL="notes log unreadable"; return 1; }
   json=$(kpi_now "$(now)") || { IMPROVE_FAIL="kpi unreadable"; return 1; }
-  # bounded: a number, flag or timestamp; a numeric setting; one number per KPI, a fixed set
+  # bounded: a number, flag or timestamp
+  since=$(date -d "@$(jq -r --argjson now "$(now)" 'map(.at) | min // $now' <<<"$claims")" +%F)
+  # bounded: a number, flag or timestamp; a numeric setting; one number per KPI, a fixed set; the done items since the oldest live claim
   v=$(jq -c --argjson now "$(now)" --argjson d "$BENCH_EFFECT_DAYS" --argjson flat "$BENCH_EFFECT_FLAT" \
-      --argjson k "$json" --slurpfile log <(printf '%s\n' "$log") "$JQ_LIB"'
+      --argjson k "$json" --slurpfile log <(printf '%s\n' "$log") \
+      --slurpfile items <(bench_read $BENCH_DONE_ITEMS_CMD --since "$since" 2>/dev/null | jq -c 'if type == "array" then .[] else . end' 2>/dev/null) "$JQ_LIB"'
     .[] | . as $c | ($c.subject | ltrimstr("item:")) as $slug | ($c.subject | startswith("item:")) as $item
     | [$log[] | select(if $item then .item == $slug and ((.action == "item-moved" and .to == "done") or .action == "item-cancelled")
                        else .id == $c.subject and (.action | IN("done", "dropped", "dup")) end)
        | {at: (.ts | epoch),
           pr: (if $item then .pr else first((.why // "") | capture("pr:(?<p>[^ ;]+)") | .p) end // null)}]
     | (sort_by(.at) | last) as $close
+    | (if $close == null or $item or (($close.pr // "") | tostring | test("^[0-9]+$") | not) then $close
+       else ([$items[] | select(((.row // "") | split(":") | last) == $c.subject) | (.pr // "") | tostring | split(" ")[]
+              | select(endswith("#\($close.pr)"))] | unique) as $named
+         | if ($named | length) == 1 then $close + {pr: $named[0]} else $close end end) as $close
     | if $close == null then empty
       elif $close.pr == null then {verdict: "unproven", after: null}
       elif $now < $close.at + $d * 86400 then empty
@@ -185,12 +196,13 @@ improve_check() {
     verdict=$(jq -r .verdict <<<"$line") id=''
     if [ "$verdict" = regressed ]; then
       local rc=0 text
-      text=$(jq -r '"fix(kpi): revert \(.pr), \(.kpi) went from \(.from) to \(.after) #kpi/\(.kpi) #high #size/s"' <<<"$line")
+      text=$(jq -r '(.pr | tostring | if contains("#") then . else "PR \(.) (repo unknown)" end) as $p
+        | "fix(kpi): find why \(.kpi) went from \(.from) to \(.after) after \($p); revert it only if it is the cause #kpi/\(.kpi) #high #size/s"' <<<"$line")
       # bounded: a numeric setting
       id=$(improve_add "$text" "$(jq -r --argjson d "$BENCH_EFFECT_DAYS" \
         '"check: kpi \(.kpi) from \(.after) (\(.bound) \(.threshold)), read \($d)d after the PR lands; kpi-thresholds is not edited"' <<<"$line")" runtime-fault) || rc=$?
-      # 4: the revert waits in the outbox with no id to claim, so its verdict stays unrecorded and a later pass reads it again.
-      case $rc in 0|3) ;; 4) continue ;; *) IMPROVE_FAIL="the revert row for $(jq -r .subject <<<"$line") failed"; return 1 ;; esac
+      # 4: the row waits in the outbox with no id to claim, so its verdict stays unrecorded and a later pass reads it again.
+      case $rc in 0|3) ;; 4) continue ;; *) IMPROVE_FAIL="the find-the-cause row for $(jq -r .subject <<<"$line") failed"; return 1 ;; esac
     fi
     printf '%s\n' "$line" >> "$EFFECT"
     [ -z "$id" ] || improve_claim_write "$id" "$(jq -c '{kpi, value: .after, threshold, bound}' <<<"$line")"
