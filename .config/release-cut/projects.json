@@ -21,5 +21,11 @@
     "tag_prefix": "bnb-studios-",
     "cut_hour": "22:00",
     "tests": { "workflow": "ci.yml", "tested": "head" }
+  },
+  "black-dev": {
+    "cut_workflow": "cut-black-dev.yml",
+    "tag_prefix": "black-dev-",
+    "cut_hour": "22:00",
+    "tests": { "workflow": "ci.yml", "tested": "head" }
   }
 }
