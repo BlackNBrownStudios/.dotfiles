@@ -46,7 +46,7 @@ pub struct Run {
     pub at: Option<i64>,
     pub result: String,
     pub ok: Option<bool>,
-    /// A CI run's failed jobs.
+    /// A CI run's failed jobs; empty while they are not known yet.
     pub failed: Vec<String>,
     /// Where the run opens; empty when it has no page.
     pub url: String,
@@ -610,7 +610,8 @@ pub struct CiRun {
     pub ended_at: Option<String>,
     pub status: String,
     pub conclusion: Option<String>,
-    pub failed_jobs: Vec<String>,
+    /// None while the job archive lacks the run's attempt (schedules-sync writes null: unknown).
+    pub failed_jobs: Option<Vec<String>>,
 }
 
 /// state.json's text parsed, or why it did not.
@@ -702,7 +703,7 @@ fn ci_rows(text: &str, at: i64, off: i32) -> Result<CiRead, String> {
                         took: start.zip(end).map(|(s, e)| e - s).filter(|t| *t >= 0),
                         ok: jobs::conclusion_ok(&c),
                         result: c,
-                        failed: r.failed_jobs,
+                        failed: r.failed_jobs.unwrap_or_default(),
                         url: r.url,
                     }
                 })
