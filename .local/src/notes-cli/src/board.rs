@@ -1178,11 +1178,7 @@ fn feed_for_dir(
         }
     }
     let (epic_open, epic_backlog) = crate::epics::strip_counts(dir);
-    let (tasks, uncommitted) = version
-        .as_deref()
-        .and_then(crate::projects::parse_version)
-        .and_then(|v| crate::window::open_window(dir, v))
-        .map_or((None, Vec::new()), |(t, u)| (Some(t), u));
+    let (tasks, uncommitted) = window_rows(dir, version.as_deref());
     let sprint = tasks.as_deref().map(crate::window::sprint_of);
     let agent_open = rows.iter().filter(|r| r.on_agent_board()).count();
     let tiers_line = tiers(
@@ -1212,6 +1208,18 @@ fn feed_for_dir(
         uncommitted,
     };
     (proj, rows)
+}
+
+/// The rows project `dir`'s open window holds (`None` with no window), and the open version's
+/// rows it did not commit ([`crate::window::open_window`]).
+fn window_rows(
+    dir: &std::path::Path,
+    version: Option<&str>,
+) -> (Option<Vec<crate::window::Task>>, Vec<String>) {
+    version
+        .and_then(crate::projects::parse_version)
+        .and_then(|v| crate::window::open_window(dir, v))
+        .map_or((None, Vec::new()), |(t, u)| (Some(t), u))
 }
 
 /// The weight the agent rows of project `dir` closed with a PR in the last `days` days: its
