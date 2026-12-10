@@ -255,38 +255,19 @@ ledger_systems() {
   echo "systems_no_skill=$($BENCH_SYSTEMS_CMD 2>/dev/null | jq -er '.no_skill | arrays | length' 2>/dev/null || echo '?')"
 }
 
-# ledger_base <key> -> the baseline count for <key>: its last `key=N` line plus each `key+=N` or
-# `key-=N` line after it (format: the baseline's header). The file is merge=union, so two PRs that
-# each add a line keep both, and a delta must carry its date and name so no two read alike for union
-# to fold into one; two PRs that each rewrote `runners=34` to 35 conflicted (ar-4471). Prints the raw value when the absolute line is not a number, and `bad delta: <line>`
-# for a delta with no date, so the caller fails either.
-ledger_base() {
-  awk -v k="$1" '
-    index($0, k "=") == 1 { base = substr($0, length(k) + 2); sum = 0; next }
-    $0 ~ ("^" k "[+-]=") {
-      if ($0 !~ ("^" k "[+-]=[0-9]+ [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] [^ ]")) { print "bad delta: " $0; bad = 1; exit }
-      n = substr($1, length(k) + 3) + 0
-      sum += (substr($1, length(k) + 1, 1) == "+") ? n : -n
-    }
-    END { if (bad) exit; if (base ~ /^[0-9]+$/) print base + sum; else print base }' "$LEDGER_BASELINE"
-}
-
 # ledger_check <counts> -> one line per gated count over the baseline, then launches_unlisted's
-# lines; exit 1 if any, 2 if no baseline or no launch table
+# lines; exit 1 if any, 2 if no baseline or no launch table. The baseline's format is in its header: each
+# key's last `key=N` line plus each `key+=N` or `key-=N` line after it (the file is merge=union, so a delta
+# carries its date and name so no two read alike for union to fold into one; two PRs that each rewrote
+# `runners=34` to 35 conflicted, ar-4471). The binary tags each line it prints `o ` (ours to echo) or `s `
+# (ours to say); a missing or non-numeric value fails the count (`[ "" -gt 8 ]` errors and reads as not grown).
 ledger_check() {
-  local k cur base bad=0
   [ -r "$LEDGER_BASELINE" ] || { say "no ledger baseline at $LEDGER_BASELINE"; return 2; }
-  for k in $LEDGER_GATED; do
-    cur=$(sed -n "s/^$k=//p" <<<"$1"); cur=${cur//[[:blank:]]/}   # BSD wc pads its count
-    base=$(ledger_base "$k")
-    # A missing or non-numeric value fails: `[ "" -gt 8 ]` errors and reads as not grown.
-    [[ $base =~ ^[0-9]+$ ]] || { say "baseline has no number for $k: '$base'"; bad=1; continue; }
-    [[ $cur =~ ^[0-9]+$ ]] || { say "no single count for $k: '$cur'"; bad=1; continue; }
-    if [ "$cur" -gt "$base" ]; then
-      echo "$k grew: $cur > baseline $base"
-      bad=1
-    fi
-  done
+  local line bad=0
+  while IFS= read -r line; do
+    case $line in "s "*) say "${line#s }" ;; *) echo "${line#o }" ;; esac
+    bad=1
+  done < <(bench_store ledger-check --baseline "$LEDGER_BASELINE" --keys "$LEDGER_GATED" <<<"$1")
   launches_unlisted
   case $? in 0) ;; 1) bad=1 ;; *) return 2 ;; esac
   return "$bad"
@@ -301,7 +282,7 @@ cmd_ledger() {
   esac
   counts=$(ledger_counts)
   case "${1:-}" in
-    --json) jq -Rn '[inputs | split("=") | {key: .[0], value: (.[1] | tonumber? // .)}] | from_entries' <<<"$counts" ;;
+    --json) bench_store ledger-json <<<"$counts" ;;
     "") echo "$counts" ;;
     *) say "ledger: unknown option $1"; return 2 ;;
   esac
@@ -409,9 +390,10 @@ rules_measure() {
   return "$rc"
 }
 
-# rules_states -> each register row, one JSON object a line, with form, anchored, value, limited, err, holds, moved, dead, restates, state.
+# rules_states -> the register's rows as a JSON array, each with form, anchored, value, limited, err, holds, moved, dead, restates, state.
+# The loop gathers what a row needs the disk for; the binary derives the rest (.local/src/fleet/src/bench/rules.rs).
 rules_states() {
-  [ -s "$RULES_REGISTER" ] || return 0
+  [ -s "$RULES_REGISTER" ] || { echo '[]'; return 0; }
   local src anchor cmd enf value anchored limited err enforcer why rc text srcs shared_read=
   local -A RULES_SRC_REF=() texts=() shared=() heads=()
   err=$(mktemp) || return 1
@@ -443,90 +425,19 @@ rules_states() {
     enforcer=$(rules_enforcer "$enf")
     printf '%s\x1f%s\x1f%s\x1f%s\x1f%s\n' "$anchored" "$value" "$limited" "$enforcer" "$why"
   done < <(jq -r '[.source, .anchor, (.measure // ""), (.enforced_by // "")] | map(gsub("\n"; " ")) | join("\u001f")' "$RULES_REGISTER") |
-    jq -cRn --slurpfile rows "$RULES_REGISTER" --arg globals "$RULES_GLOBAL_SOURCES" '
-      def norm: ascii_downcase | gsub("[^a-z0-9]+"; " ") | gsub("^ +| +$"; "");
-      def home: sub("^~"; env.HOME);
-      ($globals | split(":") | map(select(. != "") | home)) as $gl
-      | ([$rows[] | select((.source // "" | home) | IN($gl[])) | (.anchor // "" | norm) | select(length >= 20)]) as $ganchors
-      | [inputs | split("\u001f")] as $seen
-      | range($rows | length) as $i
-      | $rows[$i] + {anchored: ($seen[$i][0] | fromjson), value: ($seen[$i][1] | tonumber? // null), limited: ($seen[$i][2] == "true"), enforcer: $seen[$i][3], err: ($seen[$i][4] // "")}
-      | (.max != null or .min != null) as $bounded
-      | (.source // "") as $raw | ($raw | sub("^~"; env.HOME)) as $src
-      | .form = (.form // (if ($raw | test("\\.md$")) then "rule" else "mechanism" end))
-      | .enforcer = (if .enforcer == "none" and .form == "mechanism" then "self" else .enforcer end)
-      | .enforcer = (if .enforcer == "none" then "missing" else .enforcer end)
-      | .limited = (.limited and .value == null)
-      | .dead = (.measure != null and .value == null and (.limited | not))
-      | .err = (if .dead then .err else "" end)
-      | ((.measure // "") | gsub("\\$\\{HOME\\}|\\$HOME"; "~") | gsub("~"; env.HOME)) as $reads
-      | .restates = ($bounded and $raw != "" and .measure != null
-          and (.measure | test("\\bwc\\b|grep -c|\\bstat\\b|\\bfind\\b") | not) and ($reads | contains($src)))
-      | .layer = (if ($src | IN($gl[])) then
-            (if .applies == "all" then ""
-             elif (.applies | type) == "array" then
-               (if (.applies | unique | length) >= 2 and all(.applies[]; type == "string" and . != "") then ""
-                else "applies lists \(.applies | unique | length) distinct repo(s); a rule for fewer than 2 belongs in that repo'"'"'s own file" end)
-             else "names no applies: give \"all\" or the repos that need it" end)
-          elif .form == "rule" and ((.layer_waiver // "") == "") and ((.anchor // "" | norm) as $a | ($a | length) >= 20 and any($ganchors[]; . as $g | ($a | contains($g)) or ($g | contains($a))))
-          then "restates a global row; keep the global one and link to it, or give layer_waiver the reason this file must stand alone"
-          else "" end)
-      | .holds = (if $bounded and .value != null
-          then ((.max == null or .value <= .max) and (.min == null or .value >= .min)) else null end)
-      | .moved = (.holds != null and .holds != (.confidence != "low"))
-      | .state = (if .anchored == false then "stale" elif .anchored == null or .limited then "absent"
-          elif .dead then "dead" elif .restates then "restates" elif .moved then "moved"
-          elif .layer != "" then "layer"
-          elif .enforcer | IN("missing", "bad", "dead") then "enforcer" else "ok" end)'
+    bench_store rules-states --register "$RULES_REGISTER" --globals "$RULES_GLOBAL_SOURCES"
   local rc=$?
   rm -rf "$err" "$srcs"
   return "$rc"
 }
 
 # rules_problems <states array> -> one line per row --check fails on: its `state`, which Stack shows too.
-rules_problems() {
-  jq -r 'def rules_gate_problem:
-      (.id) as $id
-      | if ((.asked_by // "") | test("^(ask:[A-Za-z0-9_-]+|human:.{8,}|agent:.{2,})$") | not)
-        then "gate asked_by: \($id): \(.asked_by // "missing") is not ask:<id>, human:<their words or the rule that says it> or agent:<PR or incident>"
-        elif .routes == "human" and (.asked_by | startswith("agent:")) then
-          if (.remove_item // "") == "" or (.remove_by // "") == "" then
-            "agent route: \($id): it routes work to the human and an agent added it; remove it, get the human'"'"'s ask, or name the item that removes it (remove_item, remove_by)"
-          elif .remove_by < $today then "agent route: \($id): its removal by \(.remove_item) was due \(.remove_by); delete the gate"
-          else empty end
-        else empty end,
-      (if (.added // "") | (try (strptime("%Y-%m-%d") | mktime | strftime("%Y-%m-%d")) catch "") as $d | $d == "" or . != $d
-        then "gate added: \($id): \(.added // "missing") is not the YYYY-MM-DD the gate first merged, which rules --new reads" else empty end);
-    .[] | (.source | split("/") | last) as $f
-    | if .state == "stale" then "stale: \($f): \(.anchor)"
-      elif .state == "dead" then "dead measure: \($f): \(.anchor)\(if .err != "" then " (\(.err))" else "" end)"
-      elif .state == "restates" then "restates: \($f): \(.anchor): its bound is a copy of the number its measure reads from \($f); drop max/min, the reading is the number"
-      elif .state == "moved" then "moved: \($f): \(.anchor): \(.value) against \(if .max != null then "max \(.max)" else "min \(.min)" end), recorded \(.confidence)"
-      elif .state == "layer" then "layer: \($f): \(.anchor): \(.layer)"
-      else empty end,
-    (select(.enforcer | IN("missing", "bad", "dead")) | select(.anchored != null) | "enforcer: \($f): \(.anchor): " + (
-      if .enforcer == "missing" then "names no enforced_by; give test:<path>, hook:<path>, ci:<path>, or review when only a reader holds it"
-      elif .enforcer == "bad" then "enforced_by \(.enforced_by) is not review, test:<path>[::<test name>], hook:<path> or ci:<path>"
-      else "enforced_by \(.enforced_by) does not resolve: no such file, or the test name is not in it" end)),
-    (select(.form | IN("rule", "mechanism") | not) | "form: \($f): \(.anchor): \(.form) is neither rule nor mechanism"),
-    (select(.id != null) | rules_gate_problem)' --arg today "$(date -u +%F)" <<<"$1"
-}
+rules_problems() { bench_store rules-problems --today "$(date -u +%F)" <<<"$1"; }
 
 # rules_prose_problems <states array> -> the line --check fails on when the rule rows that name no check
 # but `review` are not exactly the RULES_PROSE_BASELINE count: more means a rule landed with no check, fewer
 # means the baseline is slack and the next prose row would hide in it, so it is lowered with the row.
-rules_prose_problems() {
-  local n base
-  n=$(jq 'map(select(.form == "rule" and .enforced_by == "review")) | length' <<<"$1")
-  base=$(sed -n 's/^review=\([0-9][0-9]*\)$/\1/p' "$RULES_PROSE_BASELINE" 2>/dev/null | tail -1)
-  if [ -z "$base" ]; then
-    [ "$n" -eq 0 ] || echo "prose-only: $n rule rows name no check but review, and $RULES_PROSE_BASELINE has no review=N line"
-  elif [ "$n" -gt "$base" ]; then
-    echo "prose-only: $n rule rows name no check but review, over the baseline $base; give the new row a test, hook or ci enforcer"
-  elif [ "$n" -lt "$base" ]; then
-    echo "prose-only: $n rule rows name no check but review, under the baseline $base; lower review= in $RULES_PROSE_BASELINE to $n"
-  fi
-}
+rules_prose_problems() { bench_store rules-prose-problems --baseline "$RULES_PROSE_BASELINE" <<<"$1"; }
 
 # rules_lesson_problems -> one line per lesson the dream sweep found RULES_LESSON_SEEN times or more whose
 # enforced_by marker is neither a test, hook or ci that resolves nor an explicit `review` (a lesson no check can
@@ -543,28 +454,12 @@ rules_lesson_problems() {
 }
 
 # rules_summary <states array> -> the counts, key=value.
-rules_summary() {
-  jq -r 'def n($k; $v): map(select(.[$k] == $v)) | length;
-    ["rules=\(length)", "invariant=\(n("kind"; "invariant"))", "provisional=\(n("kind"; "provisional"))",
-     "confidence_high=\(n("confidence"; "high"))", "confidence_med=\(n("confidence"; "med"))", "confidence_low=\(n("confidence"; "low"))",
-     "keep=\(n("action"; "keep"))", "rewrite=\(n("action"; "rewrite"))", "drop=\(n("action"; "drop"))",
-     "measured=\(map(select(.holds != null)) | length)", "holds=\(n("holds"; true))", "past=\(n("holds"; false))",
-     "mechanisms=\(n("form"; "mechanism"))",
-     "prose_only=\(map(select(.form == "rule" and .enforced_by == "review")) | length)",
-     "limited=\(map(select(.limited)) | length)",
-     "scenarios=\(map(select((.scenario // "") != "")) | length)"] | .[]' <<<"$1"
-}
+rules_summary() { bench_store rules-summary <<<"$1"; }
 
 # rules_scenarios <states array> -> one line per hard scenario: ok, stale or absent (source not here),
 # the source file, the scenario, and the anchor that must stay.
 # One line per scenario, with its full source (three files here are called CLAUDE.md); 1 when any is stale.
-rules_scenarios() {
-  local out
-  out=$(jq -r '.[] | select((.scenario // "") != "")
-    | "\(if .anchored == true then "ok" elif .anchored == false then "stale" else "absent" end)\t\(.source)\t\(.scenario)\t\(.anchor)"' <<<"$1")
-  [ -z "$out" ] || printf '%s\n' "$out"
-  ! grep -q '^stale' <<<"$out"
-}
+rules_scenarios() { bench_store rules-scenarios <<<"$1"; }
 
 # rules_changed <since> -> one tab-separated line per rule line a PR merged since <since> added or
 # removed: repo, PR number, PR title, file, + or -, the line. A rule written from one session's own
@@ -683,7 +578,7 @@ cmd_rules() {
   [ "${1:-}" != --changed ] || { rules_changed "${2:?rules --changed needs a since time}"; return; }
   [ "${1:-}" != --new ] || { shift; rules_new "$@"; return; }
   [ "${1:-}" != --gates ] || { rules_gates "${2:-}"; return; }
-  states=$(rules_states | jq -s .) || { say "rules: the register's sources could not be read"; return 2; }
+  states=$(rules_states) || { say "rules: the register's sources could not be read"; return 2; }
   problems=$(rules_problems "$states"; rules_prose_problems "$states"; rules_lesson_problems)
   case "${1:-}" in
     --json) echo "$states" ;;

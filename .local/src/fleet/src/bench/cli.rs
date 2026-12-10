@@ -327,6 +327,9 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "startup" => return startup_op(c),
         "churn" => return churn_op(c),
+        op if op.starts_with("rules-") || op.starts_with("ledger-") => {
+            return super::rules_ops::op(c)
+        }
         _ if queue_requests_op(c)? || flow_op(c)? || chain::op(c)? || super::scorecard::op(c)? => {}
         _ => return routes_op(c).map(|()| 0),
     }
@@ -380,7 +383,7 @@ fn routes_op(c: &Call) -> Result<(), Fail> {
 
 /// The whole text of stdin, or of the file a flag names.
 /// A bad byte reads as U+FFFD, as jq reads it.
-fn text_of(path: Option<&str>) -> Result<String, Fail> {
+pub(super) fn text_of(path: Option<&str>) -> Result<String, Fail> {
     match path {
         Some(p) => outcomes::read(Path::new(p)).map_err(Fail::Read),
         None => {
@@ -394,7 +397,7 @@ fn text_of(path: Option<&str>) -> Result<String, Fail> {
 }
 
 /// Every JSON value in the file a flag names.
-fn values_of(c: &Call, flag: &str) -> Result<Vec<json::Value>, Fail> {
+pub(super) fn values_of(c: &Call, flag: &str) -> Result<Vec<json::Value>, Fail> {
     board::values(Path::new(need(c, flag)?)).map_err(Fail::Read)
 }
 

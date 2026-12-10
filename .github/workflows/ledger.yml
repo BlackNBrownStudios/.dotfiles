@@ -21,7 +21,7 @@ jobs:
   ledger:
     name: ledger check
     runs-on: ${{ fromJSON((startsWith(inputs.runs-on, '[') || startsWith(inputs.runs-on, '"')) && inputs.runs-on || toJSON(inputs.runs-on)) }}
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       # No token is left in either checkout: the second runs public main's fleet-bench.
       - uses: actions/checkout@v4
@@ -37,6 +37,12 @@ jobs:
           ref: main
           path: public
           persist-credentials: false
+      # `ledger --check` counts and compares in the fleet-bench Rust binary (`store ledger-*`), which
+      # .local/bin/fleet-bench links to under target/release and a bare checkout lacks: build it from
+      # public main in the CI image, as tests.yml's queue-bin job does. The first run on a pool host
+      # builds that image, hence the timeout.
+      - name: Build the fleet binary
+        run: TEST_IMAGE_KIND=rust public/tests/docker.sh --run cargo build --release --locked --manifest-path .local/src/fleet/Cargo.toml --bins
       - name: Ledger check
         run: |
           export LEDGER_CONF_DIR="$PWD/private/.config/agentctl/agents"

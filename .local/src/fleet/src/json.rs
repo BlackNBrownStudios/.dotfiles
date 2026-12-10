@@ -229,8 +229,15 @@ pub fn cmp(a: &Value, b: &Value) -> std::cmp::Ordering {
         Value::Obj(_) => 6,
     };
     match (a, b) {
+        // nan sorts below every number, itself included (`nan < nan`, `nan <= 5`, not `nan >= 5`)
         (Value::Num(x) | Value::Lit(x, _), Value::Num(y) | Value::Lit(y, _)) => {
-            x.partial_cmp(y).unwrap_or(Ordering::Equal)
+            if x.is_nan() {
+                Ordering::Less
+            } else if y.is_nan() {
+                Ordering::Greater
+            } else {
+                x.partial_cmp(y).unwrap_or(Ordering::Equal)
+            }
         }
         (Value::Str(x), Value::Str(y)) => x.as_bytes().cmp(y.as_bytes()),
         (Value::Arr(x), Value::Arr(y)) => x
@@ -263,23 +270,128 @@ pub fn head(s: &str, n: usize) -> &str {
     s.char_indices().nth(n).map_or(s, |(i, _)| &s[..i])
 }
 
-/// A number as jq prints it: whole numbers without a fraction, an infinity as the largest
-/// double, NaN as null.
+/// jq's largest double, which it prints for infinity.
+const BIGGEST: &str = "1.7976931348623157e+308";
+
+/// A number as jq prints it: whole numbers without a fraction; nan as `null`, infinity as the
+/// largest double.
 pub fn num(n: f64) -> String {
     if n.is_nan() {
         "null".into()
     } else if n.is_infinite() {
-        let max = "1.7976931348623157e+308";
-        if n < 0.0 {
-            format!("-{max}")
-        } else {
-            max.into()
-        }
+        format!("{}{BIGGEST}", if n < 0.0 { "-" } else { "" })
     } else if n.fract() == 0.0 && n.abs() < 1e17 {
         format!("{}", n as i64)
     } else {
         format!("{n}")
     }
+}
+
+/// jq 1.8's `tonumber` on a string: `None` where jq fails. A decimal keeps its written digits and
+/// scale, printed as decNumber's scientific string (`1.0` as `1.0`, `1e2` as `1E+2`, `007` as `7`,
+/// `0.0000001` as `1E-7`); `nan` and `snan` (any case, signed) read as nan, `inf` and `infinity`
+/// as the largest double. Past decNumber's exponent range (an adjusted exponent over 999999999,
+/// or a scale under -1147483646) it reads as jq does: infinity, or a zero of that scale.
+pub fn tonumber(s: &str) -> Option<Value> {
+    let (neg, body) = match s.as_bytes().first() {
+        Some(b'-') => (true, &s[1..]),
+        Some(b'+') => (false, &s[1..]),
+        _ => (false, s),
+    };
+    let sign = if neg { "-" } else { "" };
+    match body.to_ascii_lowercase().as_str() {
+        "nan" | "snan" => Some(Value::Num(f64::NAN)),
+        "inf" | "infinity" => Some(biggest(neg)),
+        _ => decimal(body, sign),
+    }
+}
+
+/// The largest double, signed, as jq prints an infinity.
+fn biggest(neg: bool) -> Value {
+    let big = if neg { f64::MIN } else { f64::MAX };
+    Value::Lit(
+        big,
+        format!("{}{BIGGEST}", if neg { "-" } else { "" }).into(),
+    )
+}
+
+/// An exponent's digits, signed, saturating well past decNumber's range: `None` where not digits.
+fn exponent(x: &str) -> Option<i64> {
+    let (eneg, x) = match x.as_bytes().first() {
+        Some(b'-') => (true, &x[1..]),
+        Some(b'+') => (false, &x[1..]),
+        _ => (false, x),
+    };
+    if x.is_empty() || !x.bytes().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let mag = x.bytes().fold(0i64, |a, c| {
+        a.saturating_mul(10)
+            .saturating_add(i64::from(c - b'0'))
+            .min(1 << 60)
+    });
+    Some(if eneg { -mag } else { mag })
+}
+
+/// A signed decimal's body (digits, a point, an exponent) as decNumber prints it.
+fn decimal(body: &str, sign: &str) -> Option<Value> {
+    let (mantissa, exp) = match body.find(['e', 'E']) {
+        Some(i) => (&body[..i], Some(&body[i + 1..])),
+        None => (body, None),
+    };
+    let (int, frac) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let digits = |t: &str| t.bytes().all(|c| c.is_ascii_digit());
+    if !digits(int) || !digits(frac) || int.len() + frac.len() == 0 {
+        return None;
+    }
+    let e = exp.map_or(Some(0), exponent)? - frac.len() as i64;
+    let all = format!("{int}{frac}");
+    let coef = match all.trim_start_matches('0') {
+        "" => "0",
+        c => c,
+    };
+    let zero = coef == "0";
+    let adjusted = e.saturating_add(coef.len() as i64 - 1);
+    if !zero && adjusted > 999_999_999 {
+        return Some(biggest(sign == "-"));
+    }
+    let (coef, e) = if zero {
+        (coef, e.clamp(-1_147_483_646, 999_999_999))
+    } else if e < -1_147_483_646 {
+        ("0", -1_147_483_646)
+    } else {
+        (coef, e)
+    };
+    let text = format!("{sign}{}", scientific(coef, e));
+    let n = text.parse::<f64>().unwrap_or(0.0);
+    Some(Value::Lit(n, text.into()))
+}
+
+/// decNumber's to-scientific-string of `coef` (digits, no leading zero but a lone 0) times 10^`e`.
+fn scientific(coef: &str, e: i64) -> String {
+    let n = coef.len() as i64;
+    let adjusted = e + n - 1;
+    if e <= 0 && adjusted >= -6 {
+        let point = n + e;
+        return if e == 0 {
+            coef.to_string()
+        } else if point > 0 {
+            format!("{}.{}", &coef[..point as usize], &coef[point as usize..])
+        } else {
+            format!("0.{}{coef}", "0".repeat((-point) as usize))
+        };
+    }
+    let rest = if n > 1 {
+        format!(".{}", &coef[1..])
+    } else {
+        String::new()
+    };
+    let (sign, mag) = if adjusted < 0 {
+        ('-', -adjusted)
+    } else {
+        ('+', adjusted)
+    };
+    format!("{}{rest}E{sign}{mag}", &coef[..1])
 }
 
 /// `-?(0|[1-9][0-9]*)(\.[0-9]+)?`: a literal jq prints as written. One with an exponent jq
@@ -516,7 +628,10 @@ impl Parser<'_> {
         }
         let text = std::str::from_utf8(&self.b[start..self.i]).ok()?;
         let n = text.parse::<f64>().ok()?;
-        Some(if plain_decimal(text) && text != num(n) {
+        // a form decNumber already prints (`1E+2`, `1E-7`) is kept as written, as jq keeps it
+        let kept =
+            plain_decimal(text) || matches!(tonumber(text), Some(Value::Lit(_, t)) if *t == *text);
+        Some(if kept && text != num(n) {
             Value::Lit(n, text.into())
         } else {
             Value::Num(n)
@@ -689,6 +804,62 @@ mod tests {
             .collect();
         assert_eq!(got, ["x", "3", "[1]"]);
         assert_eq!(v.get("missing"), None);
+    }
+
+    #[test]
+    fn tonumber_prints_the_decnumber_form_jq_does() {
+        let t = |s: &str| tonumber(s).map(|v| v.to_json());
+        let want = [
+            ("1e2", "1E+2"),
+            ("1.0", "1.0"),
+            ("007", "7"),
+            ("0.0000001", "1E-7"),
+            ("0.000001", "0.000001"),
+            ("1.5e3", "1.5E+3"),
+            ("-0", "-0"),
+            ("-0.0", "-0.0"),
+            ("1e-2", "0.01"),
+            ("1e1000", "1E+1000"),
+            ("nan", "null"),
+            ("-NaN", "null"),
+            ("infinity", "1.7976931348623157e+308"),
+            ("-inf", "-1.7976931348623157e+308"),
+            ("0e5", "0E+5"),
+            ("0.00e3", "0E+1"),
+            (".5", "0.5"),
+            ("5.", "5"),
+            ("+5", "5"),
+        ];
+        for (from, to) in want {
+            assert_eq!(t(from).as_deref(), Some(to), "{from}");
+        }
+        for bad in [
+            "", "0x10", " 5", "5 ", "1e", "1e+", "-", ".", "1.2.3", "--5",
+        ] {
+            assert_eq!(t(bad), None, "{bad:?}");
+        }
+        assert_eq!(
+            cmp(&Value::Num(f64::NAN), &Value::Num(f64::NAN)),
+            std::cmp::Ordering::Less
+        );
+        assert_eq!(
+            cmp(&Value::Num(f64::NAN), &Value::Num(-1e300)),
+            std::cmp::Ordering::Less
+        );
+        assert_eq!(
+            cmp(&Value::Num(0.0), &Value::Num(f64::NAN)),
+            std::cmp::Ordering::Greater
+        );
+        assert_eq!(num(f64::NAN), "null");
+        assert_eq!(num(f64::NEG_INFINITY), "-1.7976931348623157e+308");
+    }
+
+    #[test]
+    fn a_number_already_in_decnumber_form_keeps_it() {
+        assert_eq!(
+            parse("[1E+2,1e2,1E-7]").unwrap().to_json(),
+            "[1E+2,100,1E-7]"
+        );
     }
 
     #[test]
