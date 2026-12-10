@@ -163,9 +163,9 @@ fn steps_state(c: &crate::call::Call, op: &str) -> Result<Out, String> {
     let file = || c.word(0, "a file").map(Path::new);
     match op {
         "is-routed" => yes(env()?.ask(file()?).routed()),
-        "routed-hold-stands" => {
+        "routed-stands" => {
             let env = env()?;
-            yes(route::routed_hold_stands(&env, &env.ask(file()?)))
+            yes(route::routed_stands(&env, &env.ask(file()?)))
         }
         "hold-free" => yes(route::hold_free(&env()?, c.word(0, "a hold")?)),
         "judge-record" => judge_record(c),

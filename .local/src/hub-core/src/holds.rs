@@ -131,54 +131,12 @@ pub fn dir() -> PathBuf {
 /// The `by:` of a hold agent-ask set for an action, with a sheet row the human closes.
 pub const CHORE_SETTER: &str = "agent-ask";
 
-/// True while a row not ticked `[x]` carries `agent-hold release <resource>)` on a lab sheet (a
-/// `README.md` under `<notes>/lab`) or in `<notes>/outbox.md`, where a row waits for inbox-triage.
-/// Only those files: a doc quoting the row is no record of it. agent-hold's `chore_row_open` is the
-/// same test for the `hold-age` watch.
+/// True while a row not ticked `[x]` carries `agent-hold release <resource>)` on a lab sheet or in
+/// the outbox (agent-core's `sheet_rows`, which says what counts as a row). agent-hold's
+/// `chore_row_open` is the same test for the `hold-age` watch.
 pub fn chore_open(notes: &Path, resource: &str) -> bool {
     let needle = format!("agent-hold release {resource})");
-    // A row is `- [c]` then a space or the line's end. Its indented `was:` line carries the open
-    // mark of the row above: inbox-triage retitles a row and keeps the original, hold and all, there.
-    // A blank, whitespace-only or unindented line ends the row; other detail lines keep it.
-    let open_row = |text: &str| {
-        let mut open = false;
-        text.lines().any(|l| {
-            let t = l.trim_start();
-            let mark = t.strip_prefix("- [").and_then(|r| {
-                let mut c = r.chars();
-                let m = c.next()?;
-                (c.next()? == ']' && matches!(c.next(), None | Some(' '))).then_some(m)
-            });
-            if let Some(m) = mark {
-                open = !matches!(m, 'x' | 'X');
-                return open && t.contains(&needle);
-            }
-            if t.is_empty() || t.len() == l.len() {
-                open = false;
-                return false;
-            }
-            open && t.starts_with("was: ") && t.contains(&needle)
-        })
-    };
-    let read = |p: &Path| std::fs::read_to_string(p).is_ok_and(|t| open_row(&t));
-    if read(&notes.join("outbox.md")) {
-        return true;
-    }
-    let mut stack = vec![notes.join("lab")];
-    while let Some(d) = stack.pop() {
-        let Ok(rd) = std::fs::read_dir(&d) else {
-            continue;
-        };
-        for e in rd.flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                stack.push(p);
-            } else if e.file_name() == "README.md" && read(&p) {
-                return true;
-            }
-        }
-    }
-    false
+    agent_core::sheet_rows::open_row_has(notes, &|t| t.contains(&needle))
 }
 
 /// Every hold in `dir`, by resource. No directory is no hold (`agent-hold` makes it on the first

@@ -493,25 +493,25 @@ derive_blocker() {
 }
 
 # blocker_ask <key>: the oldest pending ask on that blocker that can take another session: one with
-# no resume of its own command. One routed to the human's sheet whose hold still stands counts as
-# pending (routed_hold_stands): a second post would file a second row for the same act.
+# no resume of its own command. One routed to the human's sheet whose row is still open counts as
+# pending (routed_stands): a second post would file a second row for the same act.
 blocker_ask() {
   local f
   while IFS= read -r f; do
     load_ask "$f"
-    [ "${ASK[status]:-}" = pending ] || ask_store routed-hold-stands -- "$f" || continue
+    [ "${ASK[status]:-}" = pending ] || ask_store routed-stands -- "$f" || continue
     [ -z "${ASK[resume]:-}" ] || [ "${ASK[resume]}" = "$REOPEN_RESUME" ] || continue
     printf '%s\t%s\n' "${ASK[created]:-}" "$f"
   done < <(grep -lxF "blocker: $1" "$ASKS_ROOT"/*/*.md 2>/dev/null) | sort | awk -F'\t' 'NR == 1 { print $2 }'
 }
 
 # attach_session <file> <sid>: one more session waits on the ask, once. Fails, writing nothing, when
-# the ask was answered or cancelled since it was found; a routed one stays open while its hold stands
-# (routed_hold_stands).
+# the ask was answered or cancelled since it was found; a routed one stays open while its row is open
+# (routed_stands).
 attach_session() {
   (
     command -v flock >/dev/null 2>&1 && flock 9
-    [ "$(field "$1" status)" = pending ] || ask_store routed-hold-stands -- "$1" || exit 1
+    [ "$(field "$1" status)" = pending ] || ask_store routed-stands -- "$1" || exit 1
     grep -qxF "claude_session: $2" "$1" || printf 'claude_session: %s\n' "$2" >> "$1"
   ) 9>"$(dirname "$1")/.lock" || return 1
   queue_changed
@@ -519,12 +519,13 @@ attach_session() {
 
 # joined_reply <ask file> <attended subject> <headless subject> <wait>: a post that joined an
 # existing ask (a shared blocker, or the same question) says so, then prints that ask's id or,
-# with --wait, its answer. One routed to the human's sheet (`routed_hold:`) has no answer to wait
-# for: the session waits on that hold, told on its release, and post exits 2 as a routed post does.
+# with --wait, its answer. One routed to the human's sheet (`routed_row:`, or `routed_hold:` on one
+# routed before the row replaced the hold) has no answer to wait for: the session waits on that ask,
+# told when the row is closed, and post exits 2 as a routed post does.
 joined_reply() {
   local id; id="$(basename "$1" .md)"
   if ask_store is-routed -- "$1"; then
-    echo "agent-ask post: no ask filed: $3 is already an action on the human's sheet (ask $id); work that needs it waits on 'agent-hold check $(field "$1" routed_hold)', and its release tells this session." >&2
+    echo "agent-ask post: no ask filed: $3 is already an action on the human's sheet; ask $id stands for it while the row is open, and closing the row answers it and tells this session." >&2
     return 2
   fi
   if [ "${CLAUDE_CODE_SESSION_ATTENDED:-0}" = 1 ]; then

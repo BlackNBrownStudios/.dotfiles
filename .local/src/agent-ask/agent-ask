@@ -26,12 +26,13 @@
 #                       agent-web from its page); the judge, an agent and a relay leave it to them
 #     A knowledge ask is routed at post, once the judge names its type (see "KNOWLEDGE ASKS"):
 #     a credential we hold is refused (exit 2, the mint path on stderr), and an action (a
-#     physical one, or a credential we do not hold) becomes a hold plus a `run(` human-sheet row
-#     at #high, with no ask (exit 2, the hold on stderr). sweep routes one post left pending. One
-#     with a resume or a blocker routes too: its hold carries it, and a later post on that blocker
-#     joins it (exit 2).
-#   agent-ask released <id> <hold>      a routed ask's hold was released: answer it `done`, once, so
-#                                       its resume runs (agent-hold release calls it)
+#     physical one, or a credential we do not hold) becomes a `run(` human-sheet row at #high and
+#     no hold: the ask stands for the act while the row is open (exit 2, "ask <id> stands for it" on
+#     stderr). sweep routes one post left pending. One with a resume or a blocker routes too, and
+#     a later post on that blocker or of the same question joins it (exit 2).
+#   agent-ask released <id> [<hold>]    a routed ask's sheet row is closed (or, with a <hold>, its hold
+#                                       was released): answer it `done`, once, so its resume runs
+#                                       (assume-due runs it; agent-hold release calls the hold form)
 #   agent-ask decision <id>             the human's answer on one line: question, answer, its meaning
 #   agent-ask answer-names <id>         each option the human's answer names, one per line; none: free text
 #   agent-ask capability-keys           the keys of capabilities.md's human-only table, one per line
@@ -117,8 +118,8 @@
 #   agent-ask assume-due                answer every armed ask whose wait has passed, once it
 #                                       re-checks, and every ask whose check passes on its
 #                                       host; judge once more one ask whose judge
-#                                       call post's guard ended; answer each routed ask whose hold
-#                                       is gone (ask/due.rs settle_released); run `expire`; put an agent-answered ask
+#                                       call post's guard ended; answer each routed ask whose sheet row
+#                                       is closed or hold gone (ask/due.rs settle_released); run `expire`; put an agent-answered ask
 #                                       something still holds back to pending (agent-ask-due.service,
 #                                       which fleet-state.service starts each pass)
 #   agent-ask expire [--dry-run]        cancel each ask on a board row the human answered since it
