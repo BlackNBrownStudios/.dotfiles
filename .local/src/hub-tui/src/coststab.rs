@@ -670,7 +670,7 @@ fn allowance(v: &settings::View, b: &Burn, p: Palette, w: usize) -> Vec<Line<'st
     } else {
         wrote
     };
-    for l in wrap(&[format!("{lag}."), a.note.to_string()], " ", w) {
+    for l in wrap(&[format!("{lag}."), a.note.full().to_string()], " ", w) {
         out.push(clip_line(Line::styled(l, p.dim()), w));
     }
     out.push(clip_line(

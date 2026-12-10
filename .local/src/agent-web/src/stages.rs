@@ -144,7 +144,7 @@ mod tests {
             projects: vec![p("busy", "failing"), p("calm", "met")],
             requirements: vec![Requirement {
                 stage: "dev".into(),
-                says: "test".into(),
+                check_kind: "test".into(),
                 ..Default::default()
             }],
             gate_says: "report only".into(),

@@ -916,11 +916,11 @@ fn row_title(home: &str, text: &str) -> (String, String) {
         return (words, summary);
     }
     let t = crate::text::title(text);
-    let title = match t.title.is_empty() {
+    let title = match t.head.is_empty() {
         true => text.trim().to_string(),
-        false => t.title,
+        false => t.head,
     };
-    (title, t.summary)
+    (title, t.rest)
 }
 
 pub fn feed(runner: &dyn Runner) -> Result<Feed, String> {
