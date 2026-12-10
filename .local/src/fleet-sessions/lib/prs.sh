@@ -380,7 +380,7 @@ jobs_unstarted() {
   [ "${2:--}" != - ] || return 1
   for id in ${2//,/ }; do
     [ "$id" != - ] || return 1
-    job_facts "$1" "$id" | jq -e '.conclusion == "failure" and (.steps | length) == 0' >/dev/null || return 1
+    job_facts "$1" "$id" | jq -e "$CI_JQ"' job_unstarted' >/dev/null || return 1
   done
 }
 
