@@ -153,7 +153,7 @@ load 'agent_land_head_catchup'
   assert_failure 1
   assert_output --partial 'pre-push: cargo check'
   assert_output --partial 'error[E0432]: unresolved import `crate::forge`'
-  assert_output --partial 'agent-land: push failed: --> src/lib.rs:3:5'
+  assert_output --partial 'agent-land: push failed: error[E0432]: unresolved import `crate::forge`'
   refute_output --partial 'push failed: error: failed to push some refs'
   run grep -c 'pr merge' "$LOG"
   assert_output 0
