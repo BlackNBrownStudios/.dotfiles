@@ -330,7 +330,8 @@ EOF
 @test "validate: a split item's run for one PR leaves the other PR's live validate item alone, files its own with --partial, and waits on it" {
   item crit
   fm crit 'sessions: s-author' 'validate: validate-crit-89abcdef'
-  vitem validate-crit-89abcdef crit 'review_pr: o/r#43'
+  # fm's sed takes the value between slashes, so the slash in a PR ref is escaped
+  vitem validate-crit-89abcdef crit 'review_pr: o\/r#43'
   printf '%s\n' README.md .local/lib/judge.sh >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item crit --partial
   assert_failure 5
@@ -367,8 +368,8 @@ EOF
 @test "validate: --verdict from the validate item's session lands its PR when the item's validate: field names the other PR's item" {
   item crit
   fm crit 'sessions: s-author' 'validate: validate-crit-89abcdef'
-  vitem validate-crit-89abcdef crit 'review_pr: o/r#43'
-  vitem validate-crit-01234567 crit 'sessions: s-validator' 'review_pr: o/r#42'
+  vitem validate-crit-89abcdef crit 'review_pr: o\/r#43'
+  vitem validate-crit-01234567 crit 'sessions: s-validator' 'review_pr: o\/r#42'
   printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
   CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-01234567 run "$LAND" 42 --item crit --verdict pass --note 'read the diff, tests green'
   assert_success
