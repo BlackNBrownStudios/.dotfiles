@@ -429,6 +429,38 @@ impl JournalCache {
 /// than waiting, and a failed read leaves none behind.
 static JOURNAL: std::sync::Mutex<Option<JournalCache>> = std::sync::Mutex::new(None);
 
+/// The finished runs of `units` since `since`, from the cache plus what journald holds since the
+/// last read.
+fn finished_runs(since: i64, at: i64, units: &HashSet<String>) -> Result<Vec<Job>, String> {
+    // With no unit to match, journalctl would read every unit's records and keep none.
+    if units.is_empty() {
+        return Ok(vec![]);
+    }
+    let prior = JournalCache::usable(
+        JOURNAL.lock().unwrap_or_else(|p| p.into_inner()).take(),
+        since,
+        units,
+    );
+    let (from, read_from) = match &prior {
+        Some(c) => (c.from, c.read_from()),
+        None => (since, since),
+    };
+    let mut invs = prior.map(|c| c.invs).unwrap_or_default();
+    let args = journal_args(read_from, units);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    run_lines("journalctl", &args, |l| fold_journal(&mut invs, l, units))?;
+    let mut c = JournalCache {
+        units: units.clone(),
+        from,
+        read_at: at,
+        invs,
+    };
+    c.prune(since);
+    let jobs = journal_jobs(&c.invs);
+    *JOURNAL.lock().unwrap_or_else(|p| p.into_inner()) = Some(c);
+    Ok(jobs)
+}
+
 pub(super) fn timers(since: i64, at: i64) -> Got {
     let next = match timers_next() {
         Ok(n) => n,
@@ -441,34 +473,9 @@ pub(super) fn timers(since: i64, at: i64) -> Got {
         .collect();
     let mut errors = vec![];
     let mut jobs = vec![];
-    // With no unit to match, journalctl would read every unit's records and keep none.
-    if !units.is_empty() {
-        let prior = JournalCache::usable(
-            JOURNAL.lock().unwrap_or_else(|p| p.into_inner()).take(),
-            since,
-            &units,
-        );
-        let (from, read_from) = match &prior {
-            Some(c) => (c.from, c.read_from()),
-            None => (since, since),
-        };
-        let mut invs = prior.map(|c| c.invs).unwrap_or_default();
-        let args = journal_args(read_from, &units);
-        let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        match run_lines("journalctl", &args, |l| fold_journal(&mut invs, l, &units)) {
-            Ok(()) => {
-                let mut c = JournalCache {
-                    units: units.clone(),
-                    from,
-                    read_at: at,
-                    invs,
-                };
-                c.prune(since);
-                jobs = journal_jobs(&c.invs);
-                *JOURNAL.lock().unwrap_or_else(|p| p.into_inner()) = Some(c);
-            }
-            Err(e) => errors.push(e),
-        }
+    match finished_runs(since, at, &units) {
+        Ok(j) => jobs = j,
+        Err(e) => errors.push(e),
     }
     let patterns: Vec<&str> = units.iter().map(String::as_str).collect();
     if !patterns.is_empty() {
