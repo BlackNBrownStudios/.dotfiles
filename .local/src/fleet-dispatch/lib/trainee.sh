@@ -416,8 +416,8 @@ trainee_floor_why() {
   TRAINEE_GATE=1 floor_gate
 }
 
-# trainee_floor_log <why> -- a line on why the trainee floor started no trainee run, or none on some harness: said,
-# and to the journal (logline) but on a dry run. Said alone, 2026-12-02 (0 trainee runs) and 12-06 named no cause (ar-8512).
+# trainee_floor_log <why> -- a line on why the trainee floor started no trainee run, or none on some harness: said, and
+# written to the journal (logline) except on a dry run. Said alone, the lines of 2026-12-02 (0 trainee runs) and 12-06 were lost (ar-8512).
 trainee_floor_log() { say "trainee floor: $1"; [ "$DRY" = 1 ] || logline "trainee floor: $1"; }
 
 # trainee_floor_start -- keep the trainee slots busy (each source's room, lanes.yaml max_waiting) past the
@@ -495,11 +495,12 @@ trainee_floor_start() {
 # first when that ends the pass.
 trainee_start_one() {
   local t_slug t_sb=${STARTED:-0} t_nr=${#NO_ROUTE[@]} t_sf=${START_FAILED:-} rc why   # mechanism: no start counted yet is none
+  local PICK_WHY=''   # this start's own pick_item sets it; an earlier pick's why is not this pick's
   t_slug=$(jq -r .slug <<<"$2")
   TRAINEE_PASS=1 TRAINEE_HARNESS=$1 FLOOR_QUIET=1 UNITS_FREE=2 start_items "$2" 1; rc=$?
   [ "$rc" = 0 ] || { trainee_floor_log "$1: the start of $t_slug ended the pass (rc $rc)"; return "$rc"; }
   [ "${STARTED:-0}" -eq "$t_sb" ] && [ "$DRY" != 1 ] || return 0   # mechanism: no start counted yet is none
-  if [ "${#NO_ROUTE[@]}" -gt "$t_nr" ]; then why="no source with room: ${NO_ROUTE[-1]}"
+  if [ "${#NO_ROUTE[@]}" -gt "$t_nr" ]; then why="no source with room: ${ROUTE_WHY:-${NO_ROUTE[-1]}}"
   elif [ "${START_FAILED:-}" != "$t_sf" ]; then why=${START_FAILED_WHY:-its launch failed}
   elif [ -n "${PICK_WHY:-}" ]; then why=$PICK_WHY
   else why="its start went no further (another start took it, its project is hidden here, or account usage is unreadable)"; fi
