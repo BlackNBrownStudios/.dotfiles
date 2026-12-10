@@ -793,13 +793,23 @@ hosts_write() {
   rm -f "$HOSTS_SNAP.$$"; say "hosts snapshot: the rows did not build, the last one is left as it was"; return 1
 }
 
+# hosts_probe_write -- the pass's write of the hosts snapshot right after its probe (cmd_run). Written only at the
+# pass's end, a pass the unit killed at its RuntimeMaxSec or still in its judge wrote none, and the bar dropped every
+# worker's slot for an hour (2026-12-10, ar-8793). Its holder row is the last pass's headroom until the end write. The
+# snapshot's mtime goes to $HOSTS_SNAP.pass, which tells the end write whether a kick wrote since.
+hosts_probe_write() {
+  rm -f "$HOSTS_SNAP.pass"
+  hosts_write && stat -c %.9Y "$HOSTS_SNAP" > "$HOSTS_SNAP.pass" 2>/dev/null
+}
+
 # hosts_end_write -- the pass's end write of the hosts snapshot (main): this pass's headroom in the holder row and the
-# starts' slots taken, on the failure rates its write after the probe read (cmd_run, HOSTS_WRITTEN). Left when a kick
-# beside the pass wrote since: its probe is newer, and this one would put the pass's older reasons back (ar-8793). A
-# pass whose write after the probe did not land writes it whole.
+# starts' slots taken, on the failure rates its probe write read (hosts_probe_write). Left when a kick beside the pass
+# wrote since: its probe is newer, and this one would put the pass's older reasons back (ar-8793). A pass whose probe
+# write did not land writes it whole.
 hosts_end_write() {
-  [ -z "${HOSTS_WRITTEN:-}" ] || [ "$(stat -c %.9Y "$HOSTS_SNAP" 2>/dev/null)" = "$HOSTS_WRITTEN" ] || return 0
-  hosts_write ${HOSTS_WRITTEN:+--kick}
+  local at; at=$(cat "$HOSTS_SNAP.pass" 2>/dev/null); rm -f "$HOSTS_SNAP.pass"
+  [ -z "$at" ] || [ "$(stat -c %.9Y "$HOSTS_SNAP" 2>/dev/null)" = "$at" ] || return 0
+  hosts_write ${at:+--kick}
 }
 
 # cmd_hosts [--json] [--live] -- who holds the fleet lease (fleet-lease status), then each worker in the

@@ -863,6 +863,7 @@ fleet-dispatch	holder_row	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	host_rows	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	hosts_write	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	hosts_end_write	.local/src/fleet-dispatch/lib/hosts.sh
+fleet-dispatch	hosts_probe_write	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	cmd_hosts	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	unplaced_lacking	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	unplaced	.local/src/fleet-dispatch/lib/hosts.sh
