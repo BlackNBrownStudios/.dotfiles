@@ -190,13 +190,12 @@ upsert_report() {
 # is dropped on purpose: its owner reads it in the journal, which reset-failed keeps
 # (`journalctl --user -u <unit>`). Only the failed state systemd keeps is left, so triage clears it
 # rather than filing a row; a reset that fails is not printed, so triage_rows files it, with
-# unit_reset_why as its suffix. Each reset is said with its Result and why.
+# the reset why as its suffix. Each reset is said with its Result and why.
 triage_reset_gone() {
-  local u res load trans why
-  failed_units | while IFS=$'\t' read -r u res load trans; do
-    why=$(unit_reset_why "$u" "$load" "$trans") || continue
+  local u res why
+  failed_units | bench_store triage-unit-gone | while IFS=$'\t' read -r u res why; do
     if [ "$1" = 1 ] || $TRIAGE_SYSTEMCTL --user reset-failed "$u" >/dev/null 2>&1; then
-      say "reset: $u failed: ${res:-unknown}, $why$([ "$1" = 1 ] && echo '; dry run, not reset')"
+      say "reset: $u failed: $res, $why$([ "$1" = 1 ] && echo '; dry run, not reset')"
       printf '%s\n' "$u"
     else
       say "reset: could not reset-failed $u"
@@ -208,18 +207,7 @@ triage_reset_gone() {
 # window, and the row key of each signature any of a runner's newest BENCH_GUARD_RECUR readable runs
 # logged, lowercased as board keys are. A log row is recovered when its runner is listed and its key
 # is not: the error is gone from as many newest runs as filing needs to see it. rc 1 when unread.
-log_recent() {
-  local kind name norm
-  log_lines | awk -F'\t' -v min="$BENCH_GUARD_RECUR" '
-    NF == 2 { run[$1, ++runs[$1]] = $2; next }
-    { k = $1 FS $3; r[k] = $1; seen[k, $2] = 1 }
-    END { for (n in runs) if (runs[n] >= min) print "runner" FS n
-          for (k in r) for (j = runs[r[k]]; j > 0 && j > runs[r[k]] - min; j--)
-            if ((k, run[r[k], j]) in seen) { print "sig" FS k; break } }' |
-  while IFS=$'\t' read -r kind name norm; do
-    if [ "$kind" = runner ]; then echo "runner $name"; else echo "fix(logs): $name error $(log_sig "$name" "$norm"):"; fi
-  done | tr '[:upper:]' '[:lower:]'
-}
+log_recent() { log_lines | bench_store triage-log-recent --recur "$BENCH_GUARD_RECUR"; }
 
 # triage_filed <rows> -> the rows for the agent board: every one triage_queues, and an unrouted or
 # script row; triage_queues takes a tripped watch on an alert or owned route, so it has a row its item works. Any

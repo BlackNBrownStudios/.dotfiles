@@ -70,15 +70,6 @@ failed_units() {
   done
 }
 
-# unit_reset_why <unit> <LoadState> <Transient> -> why a failed unit has nothing left to fix but its
-# failed state, rc 1 when it has a cause to fix (triage_reset_gone). A transient service is a
-# systemd-run job of any name, auto (run-u<N>) or --unit (hd-proof-ucp-3449, ar-6975).
-unit_reset_why() {
-  if [ "$2" = not-found ]; then echo 'the unit file is gone'
-  elif [[ $1 == *.service && $3 == yes ]]; then echo 'a hand systemd-run with no --collect'
-  else return 1; fi
-}
-
 # triage_alert_rows <since epoch> <severity> -> key, text and priority for each alert the aggregate
 # watch lists, so each firing alert (name and host) has a row, a cause and
 # a red item of its own, and the row closes when that alert clears (triage_retire). Rc 1 when the
@@ -101,15 +92,11 @@ triage_alert_rows() {
 # FAILED, a failed unit and a high or urgent watch are #high. Sentinel stays observe-only: this
 # reads its state files.
 triage_rows() {
-  local u res load trans f n since sev what why t unc qowner title
+  local f n since sev what why t unc qowner title
   t=$(now)
   triage_runner_rows
-  failed_units | while IFS=$'\t' read -r u res load trans; do
-    # a unit triage_reset_gone cleared (or, on a dry run, would) is no fault
-    grep -qxF -- "$u" <<<"${TRIAGE_GONE:-}" && continue
-    printf 'fix(unit): %s failed\tfix(unit): %s failed: %s%s\t#high\n' "$u" "$u" "${res:-unknown}" \
-      "$(why=$(unit_reset_why "$u" "$load" "$trans") && echo ", $why")"
-  done
+  # less a unit triage_reset_gone cleared (or, on a dry run, would): it is no fault
+  failed_units | bench_store triage-unit-rows --gone <(printf '%s\n' "${TRIAGE_GONE:-}")
   for f in "$TRIAGE_WATCH_STATE"/*.state; do
     [ -e "$f" ] || continue
     n=$(basename "$f" .state)
@@ -175,30 +162,13 @@ log_lines() {
   return 0
 }
 
-# log_sig <runner> <normalized line> -> the 8-hex signature a fix(logs) row key carries
-log_sig() { printf '%s\t%s' "$1" "$2" | sha1sum | cut -c1-8; }
-
 # triage_log_rows -> one row per runner stderr error signature seen in BENCH_GUARD_RECUR or more
 # runs of the last TRIAGE_LOG_HOURS, one of them among the runner's newest BENCH_GUARD_RECUR readable
 # runs: a cause fixed earlier in the window is not red now, and cause_tries would count its merged
 # fix as one that did not hold. That many runs outlast a dispatch pass for the fastest runner, so an
-# intermittent error is still seen. #high at twice the recurrence.
-triage_log_rows() {
-  local name norm n sample sig
-  log_lines |
-  awk -F'\t' -v min="$BENCH_GUARD_RECUR" '
-    NF == 2 { run[$1, ++runs[$1]] = $2; next }
-    { k = $1 FS $3; r[k] = $1; if (!((k, $2) in seen)) { seen[k, $2] = 1; n[k]++ } if (!(k in s)) s[k] = $4 }
-    END { for (k in n) if (n[k] >= min) for (j = runs[r[k]]; j > 0 && j > runs[r[k]] - min; j--)
-            if ((k, run[r[k], j]) in seen) { print k FS n[k] FS s[k]; break } }' |
-  while IFS=$'\t' read -r name norm n sample; do
-    sig=$(log_sig "$name" "$norm")
-    # a # would read as a tag on the board
-    sample=$(sed -E 's/^\[[^]]*\][[:space:]]*//; s/#/no./g' <<<"$sample" | cut -c1-80)
-    printf 'fix(logs): %s error %s:\tfix(logs): %s error %s: %s\t%s\n' "$name" "$sig" "$name" "$sig" "$sample" \
-      "$( [ "$n" -ge $((BENCH_GUARD_RECUR * 2)) ] && echo '#high' || echo '#low')"
-  done | sort
-}
+# intermittent error is still seen. #high at twice the recurrence. The math and each row's 8-hex
+# signature are the binary's (triage-log-rows).
+triage_log_rows() { log_lines | bench_store triage-log-rows --recur "$BENCH_GUARD_RECUR"; }
 
 # bench_red_items <epoch> -> the cc:red_now items red now and TRIAGE_WATCH_AFTER ago, the same patience a
 # watch gets, because the rule has no "since" to read.
@@ -207,24 +177,14 @@ bench_red_items() {
 }
 
 # triage_red_rows -> a row for each cc:red_now item with no state on this machine: reds another host
-# watches, such as the voice pucks. A watch or runner with local state already has its own row.
+# watches, such as the voice pucks. A watch or runner with local state already has its own row
+# (the binary's triage-red-rows reads both).
 triage_red_rows() {
-  local item n
-  $TRIAGE_RED_CMD "$(now)" | while IFS= read -r item; do
-    [ -n "$item" ] || continue
-    n=${item#* }; n=${n//_/-}
-    [ -e "$TRIAGE_WATCH_STATE/$n.state" ] || [ -e "$LEDGER_CONF_DIR/$n.conf" ] && continue
-    printf 'check(red): %s is red\tcheck(red): %s is red\t#low\n' "$item" "$item"
-  done
+  $TRIAGE_RED_CMD "$(now)" | bench_store triage-red-rows --watch-state "$TRIAGE_WATCH_STATE" --conf-dir "$LEDGER_CONF_DIR"
 }
-
 
 # reds_spent -> the count of TRIAGE_SPENT_FILE, ? when no triage pass wrote it in TRIAGE_SPENT_STALE_MIN
-reds_spent() {
-  if [ -n "$(find "$TRIAGE_SPENT_FILE" -mmin "-$TRIAGE_SPENT_STALE_MIN" 2>/dev/null)" ]; then
-    echo "reds_spent=$(grep -c . "$TRIAGE_SPENT_FILE")"
-  else echo "reds_spent=?"; fi
-}
+reds_spent() { bench_store reds-spent --file "$TRIAGE_SPENT_FILE" --stale-min "$TRIAGE_SPENT_STALE_MIN"; }
 
 # hold_ledger <owner/repo> -> "<ledger name> <base branch>" from `schedules-sync repos`, the one
 # list of watched repos: a GitHub repo as listed, else a Forgejo one as forgejo:owner/repo (the
@@ -450,9 +410,7 @@ reds_queue_lines() {
 
 # reds_items <now> -> the queue items of the last REDS_DAYS as one array; rc 1 when unreadable.
 # fleet-triage reads row holds from every item, so this one keeps them all.
-reds_items() {
-  reds_queue_lines "$1" | jq -cs .
-}
+reds_items() { reds_queue_lines "$1" | bench_store reds-items; }
 
 # red_cleanup_items <now> -> the red and cleanup items of the last REDS_DAYS as one array, the only
 # ones reds_json and its readers look at; rc 1 when unreadable. The rest are kept out as the lines
@@ -471,8 +429,9 @@ reds_live() {
   watch_keys TRIP
 }
 
-# watch_since <watch> -> the epoch Sentinel's <watch>.since holds; nothing when it is missing or not a number
-watch_since() { sed -n '1{/^[0-9][0-9]*$/p}' "$TRIAGE_WATCH_STATE/$1.since" 2>/dev/null; }
+# watch_since <watch> -> the epoch Sentinel's <watch>.since holds; nothing when it is missing or not a
+# number, and status 1 when it cannot be read
+watch_since() { bench_store triage-watch-since --watch-state "$TRIAGE_WATCH_STATE" --watch "$1"; }
 
 # watch_keys <state> -> the row key of every watch in that Sentinel state, one a line (watch_title), less a paused or off one
 watch_keys() {

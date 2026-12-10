@@ -265,11 +265,19 @@ fn line(text: &str) -> String {
     }
 }
 
-pub(super) fn print(text: &str) -> Result<(), Fail> {
+pub(super) fn print<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<(), Fail> {
     let mut out = std::io::stdout().lock();
-    out.write_all(text.as_bytes())
+    out.write_all(text.as_ref())
         .and_then(|()| out.flush())
         .map_err(|e| Fail::Read(format!("stdout: {e}")))
+}
+
+/// stdin's bytes, as awk and sed read a log that need not be UTF-8.
+pub(super) fn stdin_bytes() -> Result<Vec<u8>, Fail> {
+    let (mut b, mut stdin) = (Vec::new(), std::io::stdin());
+    let read = stdin.read_to_end(&mut b);
+    read.map(|_| b)
+        .map_err(|e| Fail::Read(format!("stdin: {e}")))
 }
 
 fn dispatch(c: &Call) -> Result<i32, Fail> {
@@ -380,16 +388,10 @@ fn routes_op(c: &Call) -> Result<(), Fail> {
 
 /// The whole text of stdin, or of the file a flag names.
 /// A bad byte reads as U+FFFD, as jq reads it.
-fn text_of(path: Option<&str>) -> Result<String, Fail> {
+pub(super) fn text_of(path: Option<&str>) -> Result<String, Fail> {
     match path {
         Some(p) => outcomes::read(Path::new(p)).map_err(Fail::Read),
-        None => {
-            let mut b = Vec::new();
-            std::io::stdin()
-                .read_to_end(&mut b)
-                .map_err(|e| Fail::Read(format!("stdin: {e}")))?;
-            Ok(String::from_utf8_lossy(&b).into_owned())
-        }
+        None => Ok(String::from_utf8_lossy(&stdin_bytes()?).into_owned()),
     }
 }
 
