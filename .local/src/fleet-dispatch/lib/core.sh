@@ -348,6 +348,9 @@ no_inherit() {
       unset RUNTIME_DIRECTORY
     fi
     [ -z "${INVOCATION_ID:-}" ] || set -- systemd-run --user --scope --quiet --collect "$@"
+    # This pass's bound (fleet_ssh_bound) never reaches a local server's sessions. A --host call keeps it: its
+    # server is the worker's, over ssh (which forwards no env), and that ssh is the call a wedged worker hangs.
+    case " $* " in *" --host "*) ;; *) unset FLEET_SSH_DEADLINE FLEET_SSH_WEDGED_DIR ;; esac
     exec "$@"
   )
 }
@@ -545,7 +548,9 @@ holder_hop() {
     say "$1: no fleet lease holder known (fleet-lease status), so its numbers cannot be read" >&2
     return 2
   fi
-  fleet_host_run "$holder" env FLEET_DISPATCH_HOP=1 fleet-dispatch "$@"
+  # Twice the deadline: the holder's own verb ends its worker calls by one (fleet_ssh_bound), so a wedged
+  # worker there reads as that worker, never as the holder.
+  FLEET_SSH_DEADLINE=$(( ${FLEET_SSH_DEADLINE:-0} * 2 )) fleet_host_run "$holder" env FLEET_DISPATCH_HOP=1 fleet-dispatch "$@"   # mechanism: derived from the verb's own bound
 }
 
 # item_repo <project> -> the repo name its code is pushed to, the runner exporter's `repo` label
