@@ -221,27 +221,25 @@ wait_handoff() {
 }
 
 # handoff_note: what the next session reads: the landing to re-run, as this one was started. A repo with its own
-# landing wrapper (REPO_LAND_WRAPPER, unity-core-playground's gate-and-land.sh) is re-run through it: a bare
-# agent-land never takes that repo's landing-queue seat, so the resumed run starved on the Landing lane (ar-8795).
-# The wrapper takes no PR number and needs a title, so only the flags it knows are carried over.
+# landing wrapper (REPO_LAND_WRAPPER) is re-run through it: a bare agent-land never takes that repo's landing-queue
+# seat, so the resumed run starved on the Landing lane (ar-8795). The wrapper lands this checkout's own PR and takes
+# a title, --item, --plan, --phase and --partial only, so a landing it cannot express (a verdict, another repo, a
+# superseded PR, a merge commit, an admin or outage merge) keeps the bare agent-land argv. The flags come from the
+# values the main parser already read, so no flag's value is mistaken for one.
 REPO_LAND_WRAPPER=scripts/test/gate-and-land.sh
 handoff_note() {
-  local a argv='' wflags='' top cmd how i=0
-  for a in "${LAND_ARGV[@]}"; do
-    argv+=" $(printf '%q' "$a")"
-    case "$a" in
-      --item | --plan | --phase) wflags+=" $a $(printf '%q' "${LAND_ARGV[i + 1]:-}")" ;;
-      --partial) wflags+=" $a" ;;
-    esac
-    i=$((i + 1))
-  done
+  local a argv='' wflags='' top cmd how
+  for a in "${LAND_ARGV[@]}"; do argv+=" $(printf '%q' "$a")"; done
   cmd="agent-land$argv"
   how="the landing it was running"
   top=$(git rev-parse --show-toplevel 2>/dev/null) || top=$PWD
-  if [ -f "$top/$REPO_LAND_WRAPPER" ]; then
-    [[ " $wflags" == *" --item "* ]] || wflags=" --item $item$wflags"
-    cmd="$REPO_LAND_WRAPPER --title '<the PR title>'$wflags"
-    how="the landing through this repo's own wrapper, $REPO_LAND_WRAPPER (a bare agent-land never takes its landing-queue seat, so it would starve on the Landing lane); it reads the PR body from Logs/pr-body.md"
+  if [ -f "$top/$REPO_LAND_WRAPPER" ] && [ -z "$verdict$sup$repo_from${admin[*]:-}" ] && [ "$method" = --squash ]; then
+    wflags=" --item $(printf '%q' "$item")"
+    [ -z "$plan" ] || wflags+=" --plan $(printf '%q' "$plan")"
+    [ -z "$phase" ] || wflags+=" --phase $(printf '%q' "$phase")"
+    [ "$partial" -eq 0 ] || wflags+=" --partial"
+    cmd="$top/$REPO_LAND_WRAPPER --title <the PR title, used only if no PR is open>$wflags"
+    how="the landing through this repo's own wrapper (a bare agent-land never takes its landing-queue seat, so it would starve on the Landing lane); it reads the PR body from Logs/pr-body.md"
   fi
   cat <<EOT
 # $item: landing #$pr (${pr_ref}) handed off while its checks ran

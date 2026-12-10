@@ -735,9 +735,23 @@ pending_checks() {
   AGENT_QUEUE_ITEM=ship AGENT_LAND_HANDOFF_AFTER=1 run "$LAND" 42 --item ship --plan "$PLAN" --phase 'the phase'
   assert_failure 6
   run cat "$HOME/.agent/handoffs/ship-land-o-r-42.md"
-  assert_output --partial "scripts/test/gate-and-land.sh --title '<the PR title>' --item ship --plan $PLAN --phase the\\ phase"
+  assert_output --partial "$BATS_TEST_TMPDIR/repo/scripts/test/gate-and-land.sh --title <the PR title, used only if no PR is open> --item ship --plan $PLAN --phase the\\ phase"
   refute_output --partial 'agent-land 42'
   refute_output --partial '    agent-land'
+}
+
+@test "a landing the wrapper cannot express (a --repo, --supersedes or --admin landing) keeps the bare agent-land argv even in a repo with the wrapper (ar-8795)" {
+  item ship
+  handoff_stub 0
+  pending_checks
+  mkdir -p "$BATS_TEST_TMPDIR/repo/scripts/test"
+  : >"$BATS_TEST_TMPDIR/repo/scripts/test/gate-and-land.sh"
+  printf '%s\n' "$BATS_TEST_TMPDIR/repo" >"$NOTES_FIXTURE/toplevel"
+  AGENT_QUEUE_ITEM=ship AGENT_LAND_HANDOFF_AFTER=1 run "$LAND" 42 --item ship --admin
+  assert_failure 6
+  run cat "$HOME/.agent/handoffs/ship-land-o-r-42.md"
+  assert_output --partial '    agent-land 42 --item ship --admin'
+  refute_output --partial 'gate-and-land'
 }
 
 @test "NEGATIVE CONTROL: the handoff note of a repo with no landing wrapper keeps the bare agent-land argv (ar-8795)" {
