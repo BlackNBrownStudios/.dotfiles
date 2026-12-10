@@ -92,6 +92,39 @@ pub(crate) fn blocker_key(raw: &str) -> String {
     k
 }
 
+/// The `Post` field a flag that takes one plain value fills; none for any other flag.
+fn slot<'a>(p: &'a mut Post, flag: &str) -> Option<&'a mut String> {
+    Some(match flag {
+        "--project" => &mut p.project,
+        "--profile" => &mut p.profile,
+        "--session" => &mut p.session,
+        "--agent" => &mut p.agent,
+        "--task" => &mut p.task,
+        "--kind" => &mut p.kind,
+        "--options" => &mut p.options,
+        "--recommend" => &mut p.recommend,
+        "--why" => &mut p.why,
+        "--resume" => &mut p.resume,
+        "--context" => &mut p.context,
+        "--audit-of" => &mut p.audit_of,
+        "--check" => &mut p.check,
+        "--set" => &mut p.sets,
+        _ => return None,
+    })
+}
+
+/// A `--preview` file's real path: it must exist, and its path may not hold a `|`, tab or newline
+/// (the field joins paths with `|`).
+fn preview(f: &str) -> Res<String> {
+    let real = (!f.contains(['|', '\t', '\n']) && Path::new(f).is_file())
+        .then(|| fs::canonicalize(f).ok())
+        .flatten();
+    match real {
+        Some(r) => Ok(r.to_string_lossy().into_owned()),
+        None => no(&format!("agent-ask post: no preview file {f} (or its path has a |, tab or newline)"), EX_BAD_CALL),
+    }
+}
+
 fn parse(words: &[String]) -> Res<Post> {
     let mut p = Post { kind: "question".into(), ..Post::default() };
     let mut i = 0;
@@ -101,24 +134,7 @@ fn parse(words: &[String]) -> Res<Post> {
             Some(v) => Ok(v.clone()),
             None => no(&format!("agent-ask post: {flag} needs a value"), EX_BAD_CALL),
         };
-        let slot = match flag {
-            "--project" => Some(&mut p.project),
-            "--profile" => Some(&mut p.profile),
-            "--session" => Some(&mut p.session),
-            "--agent" => Some(&mut p.agent),
-            "--task" => Some(&mut p.task),
-            "--kind" => Some(&mut p.kind),
-            "--options" => Some(&mut p.options),
-            "--recommend" => Some(&mut p.recommend),
-            "--why" => Some(&mut p.why),
-            "--resume" => Some(&mut p.resume),
-            "--context" => Some(&mut p.context),
-            "--audit-of" => Some(&mut p.audit_of),
-            "--check" => Some(&mut p.check),
-            "--set" => Some(&mut p.sets),
-            _ => None,
-        };
-        if let Some(slot) = slot {
+        if let Some(slot) = slot(&mut p, flag) {
             *slot = value()?;
             i += 2;
             continue;
@@ -132,17 +148,11 @@ fn parse(words: &[String]) -> Res<Post> {
                 i += 2;
             }
             "--preview" => {
-                let f = words.get(i + 1).map_or("", String::as_str);
-                let real = (!f.contains(['|', '\t', '\n']) && Path::new(f).is_file())
-                    .then(|| fs::canonicalize(f).ok())
-                    .flatten();
-                let Some(real) = real else {
-                    return no(&format!("agent-ask post: no preview file {f} (or its path has a |, tab or newline)"), EX_BAD_CALL);
-                };
+                let real = preview(words.get(i + 1).map_or("", String::as_str))?;
                 if !p.previews.is_empty() {
                     p.previews.push('|');
                 }
-                p.previews.push_str(&real.to_string_lossy());
+                p.previews.push_str(&real);
                 i += 2;
             }
             "--wait" => {

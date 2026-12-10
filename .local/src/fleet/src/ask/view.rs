@@ -267,15 +267,12 @@ fn where_of(a: &Ask, slug: &str) -> String {
     }
 }
 
-/// The ask block of the card, in the asking session's pane (post) and the questions panel (card).
-/// `slug`: the project's short name, read when the session is an agent's ([`Facts`]).
-pub fn render_ask(env: &Env, a: &Ask, k: &Look, slug: &str) -> String {
+/// The card's first line: what it is asking (the kind when not a question, the state once it is
+/// no longer pending, or parked), then one quiet line of where it came from, its age and id.
+fn title(env: &Env, a: &Ask, k: &Look, slug: &str) -> String {
     let (b, d, x) = (&k.b, &k.d, &k.x);
     let st = a.get("status");
     let kind = a.get("kind");
-    let rec = a.get("recommend");
-    // One quiet line of where it came from, then the question on its own. The kind only shows
-    // when it is not a question.
     let mut whr = where_of(a, slug);
     let age = age_of(env, a.get("created"));
     if !age.is_empty() {
@@ -297,37 +294,55 @@ pub fn render_ask(env: &Env, a: &Ask, k: &Look, slug: &str) -> String {
         head = format!("parked until {at}");
         hc = d;
     }
-    let mut out = format!("{b}{hc}{head}{x}  {d}{whr}{x}\n\n");
-    out.push_str(&format!("{b}{}{x}", wrap(k.width, "", a.get("question"))));
+    format!("{b}{hc}{head}{x}  {d}{whr}{x}\n\n")
+}
+
+/// The numbered options, each with its note, the recommended one marked with its reason.
+fn option_lines(a: &Ask, k: &Look) -> String {
+    let (b, x) = (&k.b, &k.x);
+    let rec = a.get("recommend");
     let opts = a.options();
     let notes = agent_core::asks::pipe_fields(a.get("option_notes"));
-    if !opts.is_empty() {
-        out.push('\n');
-        let w = opts.iter().map(|o| o.chars().count()).max().unwrap_or(0);
-        for (i, opt) in opts.iter().enumerate() {
-            let n = i + 1;
-            let mut note = notes.get(i).copied().unwrap_or("").to_string();
-            if *opt == rec {
-                if !note.is_empty() {
-                    note.push_str("  ");
-                }
-                note.push_str(&format!("{}(recommended){x}", k.g));
+    let mut out = String::new();
+    if opts.is_empty() {
+        return out;
+    }
+    out.push('\n');
+    let w = opts.iter().map(|o| o.chars().count()).max().unwrap_or(0);
+    for (i, opt) in opts.iter().enumerate() {
+        let n = i + 1;
+        let mut note = notes.get(i).copied().unwrap_or("").to_string();
+        if *opt == rec {
+            if !note.is_empty() {
+                note.push_str("  ");
             }
-            // A long meaning wraps under itself, so the numbers and slugs stay a clean column.
-            if note.is_empty() {
-                out.push_str(&format!("  {b}{n}{x}  {opt}\n"));
-            } else {
-                let pad = " ".repeat(w + 7);
-                out.push_str(&format!("  {b}{n}{x}  {opt:<w$}  "));
-                out.push_str(&hang(k.width, &pad, &note));
-            }
-            let why = a.get("recommend_why");
-            if *opt == rec && !why.is_empty() {
-                let because = wrap(k.width, "     ", &format!("because: {why}"));
-                out.push_str(&format!("{}{because}{x}", k.g));
-            }
+            note.push_str(&format!("{}(recommended){x}", k.g));
+        }
+        // A long meaning wraps under itself, so the numbers and slugs stay a clean column.
+        if note.is_empty() {
+            out.push_str(&format!("  {b}{n}{x}  {opt}\n"));
+        } else {
+            let pad = " ".repeat(w + 7);
+            out.push_str(&format!("  {b}{n}{x}  {opt:<w$}  "));
+            out.push_str(&hang(k.width, &pad, &note));
+        }
+        let why = a.get("recommend_why");
+        if *opt == rec && !why.is_empty() {
+            let because = wrap(k.width, "     ", &format!("because: {why}"));
+            out.push_str(&format!("{}{because}{x}", k.g));
         }
     }
+    out
+}
+
+/// The ask block of the card, in the asking session's pane (post) and the questions panel (card).
+/// `slug`: the project's short name, read when the session is an agent's ([`Facts`]).
+pub fn render_ask(env: &Env, a: &Ask, k: &Look, slug: &str) -> String {
+    let (b, d, x) = (&k.b, &k.d, &k.x);
+    let st = a.get("status");
+    let mut out = title(env, a, k, slug);
+    out.push_str(&format!("{b}{}{x}", wrap(k.width, "", a.get("question"))));
+    out.push_str(&option_lines(a, k));
     // The tail, under one blank line: the asker's background, the answer once there is one, and
     // always the judge's verdict last, a deferral included (why it left the ask to you).
     out.push('\n');
@@ -343,6 +358,28 @@ pub fn render_ask(env: &Env, a: &Ask, k: &Look, slug: &str) -> String {
     }
     let j = hang(k.width, "       ", &judge_line(a));
     out.push_str(&format!("{d}{j}{x}"));
+    out
+}
+
+/// The queue items an answer releases, one line per hold spec (`a+b` reads "on a or b").
+fn releases(held: &[&(String, String, String)]) -> String {
+    let mut specs: Vec<&str> = held.iter().map(|(_, _, s)| s.as_str()).collect();
+    specs.sort_unstable();
+    specs.dedup();
+    let mut out = String::new();
+    for spec in specs {
+        let items: Vec<&str> = held
+            .iter()
+            .filter(|(_, _, s)| s == spec)
+            .map(|(slug, _, _)| slug.as_str())
+            .collect();
+        let on = if spec.is_empty() {
+            String::new()
+        } else {
+            format!(" (on {})", spec.replace('+', " or "))
+        };
+        out.push_str(&format!("  answer releases: {}{on}\n", items.join(", ")));
+    }
     out
 }
 
@@ -365,23 +402,7 @@ fn answer_route(env: &Env, a: &Ask, f: &Facts) -> String {
     let resume = a.get("resume");
     let mut out = String::new();
     if !held.is_empty() {
-        let mut specs: Vec<&str> = held.iter().map(|(_, _, s)| s.as_str()).collect();
-        specs.sort_unstable();
-        specs.dedup();
-        for spec in specs {
-            let items: Vec<&str> = held
-                .iter()
-                .filter(|(_, _, s)| s == spec)
-                .map(|(slug, _, _)| slug.as_str())
-                .collect();
-            let on = spec.replace('+', " or ");
-            let on = if on.is_empty() {
-                String::new()
-            } else {
-                format!(" (on {on})")
-            };
-            out.push_str(&format!("  answer releases: {}{on}\n", items.join(", ")));
-        }
+        out.push_str(&releases(&held));
     } else if resume == env.ctx.s("REOPEN_RESUME") {
         out.push_str(&if alive {
             "  the answer goes to the asking session\n".to_string()

@@ -33,37 +33,40 @@ fn paren(note: &str) -> String {
     }
 }
 
-/// The ask's events, oldest field first as the ask's own life runs.
-fn events(a: &Ask, judge: &str) -> Vec<Value> {
-    let g = |k: &str| a.get(k);
-    let by = [g("session"), g("agent")]
+/// The posted event's detail: who asked, and the kind when it is not a plain question.
+fn posted(a: &Ask) -> String {
+    let by = [a.get("session"), a.get("agent")]
         .into_iter()
         .find(|s| !s.is_empty())
         .unwrap_or("a headless run");
-    let kind = g("kind");
-    let posted = if kind.is_empty() || kind == "question" {
-        format!("by {by}")
-    } else {
-        format!("by {by}, {kind}")
-    };
+    match a.get("kind") {
+        "" | "question" => format!("by {by}"),
+        kind => format!("by {by}, {kind}"),
+    }
+}
+
+/// The judged event's detail: the judge line without its label, then the level and human-only.
+fn judged(a: &Ask, judge: &str) -> String {
     let mut judged = judge.strip_prefix("Judge: ").unwrap_or(judge).to_string();
-    if !g("judge_level").is_empty() {
-        judged.push_str(&format!("; level {}", g("judge_level")));
-        if g("judge_level_raised") == "true" {
+    if !a.get("judge_level").is_empty() {
+        judged.push_str(&format!("; level {}", a.get("judge_level")));
+        if a.get("judge_level_raised") == "true" {
             judged.push_str(" (raised by a floor name)");
         }
     }
-    if g("judge_human_only") == "true" {
+    if a.get("judge_human_only") == "true" {
         judged.push_str("; human-only");
     }
-    let assume = g("assume_answer");
-    let who = if g("answered_by").is_empty() { "human" } else { g("answered_by") };
-    let ov = g("judge_override");
-    let delivery = g("delivery");
+    judged
+}
+
+/// The delivery event's name and detail, by the ask's `delivery` state.
+fn delivery(a: &Ask) -> (&'static str, String) {
+    let delivery = a.get("delivery");
     let note = a.all("delivery_note").first().copied();
-    let (dev, detail) = match delivery {
-        "queued" if !g("delivery_wait").is_empty() => {
-            ("queued", format!("waits: {}", g("delivery_wait")))
+    match delivery {
+        "queued" if !a.get("delivery_wait").is_empty() => {
+            ("queued", format!("waits: {}", a.get("delivery_wait")))
         }
         "queued" => ("queued", "waiting for agent-ask deliver".into()),
         "delivering" => ("sending", "agent-ask deliver is running it".into()),
@@ -71,10 +74,19 @@ fn events(a: &Ask, judge: &str) -> Vec<Value> {
         "failed" => ("not sent", note.unwrap_or(delivery).to_string()),
         "seen" => ("not sent", format!("{}; the human read it", note.unwrap_or(""))),
         _ => ("delivery", delivery.to_string()),
-    };
+    }
+}
+
+/// The ask's events, oldest field first as the ask's own life runs.
+fn events(a: &Ask, judge: &str) -> Vec<Value> {
+    let g = |k: &str| a.get(k);
+    let assume = g("assume_answer");
+    let who = if g("answered_by").is_empty() { "human" } else { g("answered_by") };
+    let ov = g("judge_override");
+    let (dev, detail) = delivery(a);
     [
-        ev(g("created"), "posted", posted),
-        ev(g("judged_at"), "judged", judged),
+        ev(g("created"), "posted", posted(a)),
+        ev(g("judged_at"), "judged", judged(a, judge)),
         ev(
             g("assume_at"),
             "armed",
@@ -201,32 +213,9 @@ fn call_line(call: &Value) -> String {
     format!("call      {}", parts.join("  "))
 }
 
-pub fn trace(env: &Env, words: &[String]) -> Out {
-    let bad = |m: &str, rc: i32| {
-        eprintln!("{m}");
-        (String::new(), rc)
-    };
-    let (mut id, mut as_json) = ("", false);
-    for w in words {
-        match w.as_str() {
-            "--json" => as_json = true,
-            f if f.starts_with('-') => return bad(USAGE, EX_BAD_CALL),
-            w => id = w,
-        }
-    }
-    if id.is_empty() {
-        return bad(USAGE, EX_BAD_CALL);
-    }
-    let Some(file) = env.find(id) else {
-        return bad(&format!("agent-ask: no ask '{id}'"), EX_MISSING);
-    };
-    let a = env.ask(&file);
-    let cid = a.get("judge_call");
-    let calls = env.ctx.s("AGENTCTL_CALLS");
-    let call = call_of(calls, cid);
-    let sid = call
-        .as_ref()
-        .map_or(String::new(), |c| c.at("session_id").as_str().unwrap_or("").to_string());
+/// The judge call's session id and its Langfuse link (empty when there is no call or no link).
+fn session_of(call: Option<&Value>) -> (String, String) {
+    let sid = call.map_or(String::new(), |c| c.at("session_id").as_str().unwrap_or("").to_string());
     let mut lf = String::new();
     if !sid.is_empty() {
         lf = langfuse_sessions();
@@ -234,6 +223,83 @@ pub fn trace(env: &Env, words: &[String]) -> Out {
             lf.push_str(&sid);
         }
     }
+    (sid, lf)
+}
+
+/// The text trace's tail: the call line, its Langfuse link or session, and the raw reply.
+fn call_part(call: Option<&Value>, cid: &str, calls: &str, sid: &str, lf: &str) -> String {
+    let Some(call) = call else {
+        let why = if cid.is_empty() {
+            String::new()
+        } else {
+            format!(" (judge_call {cid} has no line in {calls})")
+        };
+        return format!("\ncall      none{why}\n");
+    };
+    let mut out = format!("\n{}\n", call_line(call));
+    if !lf.is_empty() {
+        out.push_str(&format!("langfuse  {lf}\n"));
+    } else if !sid.is_empty() {
+        out.push_str(&format!("session   {sid} (no Langfuse link: SO_LF_URL and SO_LF_PROJECT in nightly-measure.conf)\n"));
+    }
+    let raw = call.at("raw");
+    if raw.truthy() {
+        out.push_str("raw\n");
+        out.push_str(&wrap(RAW_WIDTH, "  ", &raw.text()));
+    }
+    out
+}
+
+/// The text trace's head: the ask's line, its question, then one line an event.
+fn head(a: &Ask, evs: &[Value]) -> String {
+    let mut out = format!(
+        "ask {}  {}  {}\n{}\n\n",
+        a.get("id"),
+        a.get("project"),
+        a.get("status"),
+        a.get("question")
+    );
+    for e in evs {
+        let at = e.at("at").text();
+        let slice = |from: usize, n: usize| at.chars().skip(from).take(n).collect::<String>();
+        out.push_str(&format!(
+            "  {} {}  {:<10}  {}\n",
+            slice(5, 5),
+            slice(11, 8),
+            e.at("event").text(),
+            e.at("detail").text()
+        ));
+    }
+    out
+}
+
+/// `[--json] <id>`: the words, or the usage error.
+fn args(words: &[String]) -> Option<(&str, bool)> {
+    let (mut id, mut as_json) = ("", false);
+    for w in words {
+        match w.as_str() {
+            "--json" => as_json = true,
+            f if f.starts_with('-') => return None,
+            w => id = w,
+        }
+    }
+    (!id.is_empty()).then_some((id, as_json))
+}
+
+pub fn trace(env: &Env, words: &[String]) -> Out {
+    let Some((id, as_json)) = args(words) else {
+        eprintln!("{USAGE}");
+        return (String::new(), EX_BAD_CALL);
+    };
+    let Some(file) = env.find(id) else {
+        eprintln!("agent-ask: no ask '{id}'");
+        return (String::new(), EX_MISSING);
+    };
+    let a = env.ask(&file);
+    let cid = a.get("judge_call");
+    let calls = env.ctx.s("AGENTCTL_CALLS");
+    let call = call_of(calls, cid);
+    let (sid, lf) = session_of(call.as_ref());
     let judge = judge_line(&a);
     let evs = events(&a, &judge);
     if as_json {
@@ -249,47 +315,7 @@ pub fn trace(env: &Env, words: &[String]) -> Out {
         ]);
         return (format!("{}\n", doc.to_json()), 0);
     }
-    let mut out = format!(
-        "ask {}  {}  {}\n{}\n\n",
-        a.get("id"),
-        a.get("project"),
-        a.get("status"),
-        a.get("question")
-    );
-    for e in &evs {
-        let at = e.at("at").text();
-        let slice = |from: usize, n: usize| at.chars().skip(from).take(n).collect::<String>();
-        out.push_str(&format!(
-            "  {} {}  {:<10}  {}\n",
-            slice(5, 5),
-            slice(11, 8),
-            e.at("event").text(),
-            e.at("detail").text()
-        ));
-    }
-    let Some(call) = call else {
-        let why = if cid.is_empty() {
-            String::new()
-        } else {
-            format!(" (judge_call {cid} has no line in {calls})")
-        };
-        out.push_str(&format!("\ncall      none{why}\n"));
-        return (out, 0);
-    };
-    out.push('\n');
-    out.push_str(&call_line(&call));
-    out.push('\n');
-    if !lf.is_empty() {
-        out.push_str(&format!("langfuse  {lf}\n"));
-    } else if !sid.is_empty() {
-        out.push_str(&format!("session   {sid} (no Langfuse link: SO_LF_URL and SO_LF_PROJECT in nightly-measure.conf)\n"));
-    }
-    let raw = call.at("raw");
-    let raw = if raw.truthy() { raw.text() } else { String::new() };
-    if !raw.is_empty() {
-        out.push_str("raw\n");
-        out.push_str(&wrap(RAW_WIDTH, "  ", &raw));
-    }
+    let out = head(&a, &evs) + &call_part(call.as_ref(), cid, calls, &sid, &lf);
     (out, 0)
 }
 
