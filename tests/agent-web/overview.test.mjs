@@ -171,6 +171,17 @@ test("the Ops root draws only its cards, no vitals, keeping the last read under 
   assert.match(await drawRoot("ops", answer(vitals()), [{ site: "ops", title: "Ops", cards: [] }]), /<div class="empty">no data<\/div>/);
 });
 
+test("the Ops root lists Infra above Alerts, each under its own heading, red first", async () => {
+  const ops = { site: "ops", title: "Ops", cards: [card("alerts", "Alerts", { tone: "bad" }), card("health", "Health"), card("ci", "CI", { tone: "bad" }), card("releases", "Releases")],
+    groups: [{ title: "Infra", cards: ["ci", "health"] }, { title: "Alerts", cards: ["alerts"] }, { title: "Delivery", cards: ["releases"] }] };
+  const h = await drawRoot("ops", answer(vitals()), [ops]);
+  const at = (t) => h.indexOf(`>${t}</h2>`);
+  assert.ok(at("Infra") > 0 && at("Infra") < at("Alerts") && at("Alerts") < at("Delivery"), "Infra, Alerts, then Delivery");
+  assert.ok(h.indexOf('href="#ci"') < h.indexOf('href="#health"'), "the red card leads its heading");
+  assert.ok(h.indexOf('href="#health"') < at("Alerts") && at("Alerts") < h.indexOf('href="#alerts"'), "each card under its heading");
+  assert.match(h, /<h2 class="sec bad" id="sec-ops-infra">Infra<\/h2>/, "a red card marks its heading");
+});
+
 test("the Directory comes last: one table of every system, its section a facet, each opening in a new tab", async () => {
   const h = await draw(answer(vitals()), sections(), directory());
   assert.ok(reads.includes("/api/directory"), reads.join(" "));

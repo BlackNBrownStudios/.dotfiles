@@ -14,10 +14,12 @@ use crate::reading::NO_DATA;
 mod cap;
 mod ci_unread;
 mod flow_card;
+mod groups;
 mod health;
 mod need_card;
 mod trader_card;
 pub use flow_card::flow;
+pub use groups::{groups, Group, GROUPS};
 pub use health::health;
 pub use need_card::needs;
 pub use trader_card::trader;
@@ -1371,12 +1373,14 @@ pub fn in_section(site: &str) -> impl Iterator<Item = &'static str> + '_ {
 /// card opening its tab on its own host.
 pub const OVERVIEW: [&str; 3] = ["work", "agents", "ops"];
 
-/// One Overview section: its site id from `layout::SITES`, its title, and its cards.
+/// One Overview section: its site id from `layout::SITES`, its title, its cards, and its root
+/// page's category headings over them (`groups`, empty for a root drawn as one run).
 #[derive(Clone, Debug, Serialize)]
 pub struct Section {
     pub site: &'static str,
     pub title: &'static str,
     pub cards: Vec<Card>,
+    pub groups: Vec<Group>,
 }
 
 /// The Overview's sections over `all` (every card, any order): each `OVERVIEW` site's cards
@@ -1384,10 +1388,14 @@ pub struct Section {
 pub fn overview(all: Vec<Card>) -> Vec<Section> {
     OVERVIEW
         .iter()
-        .map(|id| Section {
-            site: id,
-            title: crate::layout::site(id).map_or(id, |s| s.title),
-            cards: site(&all, id),
+        .map(|id| {
+            let cards = site(&all, id);
+            Section {
+                site: id,
+                title: crate::layout::site(id).map_or(id, |s| s.title),
+                groups: groups(&cards, id),
+                cards,
+            }
         })
         .collect()
 }
@@ -1395,8 +1403,9 @@ pub fn overview(all: Vec<Card>) -> Vec<Section> {
 /// The headline cards of the site `id` from `all` (every card, any order): its Overview section's
 /// cards (`SECTION`), red first, then amber and no data, then green (dashboards rule 4), `ORDER`
 /// within a level. A site's root page draws these (Home, the Agents and Ops roots) and the
-/// Overview draws each as that site's section, so the two never disagree. A card `all` lacks is
-/// left out, never drawn empty.
+/// Overview draws each as that site's section, so the two hold the same cards in the same order;
+/// a root may add category headings over them (`groups`). A card `all` lacks is left out, never
+/// drawn empty.
 pub fn site(all: &[Card], id: &str) -> Vec<Card> {
     let rank = |l: &Level| match l {
         Level::Red => 0,
