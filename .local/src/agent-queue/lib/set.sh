@@ -25,6 +25,20 @@ cmd_bump() {
   esac
 }
 
+# place_step_target <slug> (--up | --down) -> the slug to drop it after, or @first, @stay (already at the end) or @red
+# (a red keeps its own place). The slugs a red does not head, in queue order: a step never passes a red.
+place_step_target() {
+  local snap
+  snap="$(collect queued)" || die "could not read the queue"
+  jq -e --arg s "$1" 'any(.[]; .slug == $s)' <<<"$snap" >/dev/null || die "nothing queued with slug $1"
+  jq -r --arg x "$1" --arg m "$2" '
+    [.[] | select(((.tags // "") | if type == "array" then join(" ") else tostring end | [splits("\\s+")] | index(["red"])) == null) | .slug] as $o
+    | ($o | index($x)) as $i
+    | if $i == null then "@red"
+      elif $m == "--up" then (if $i == 0 then "@stay" elif $i == 1 then "@first" else $o[$i - 2] end)
+      else (if $i == ($o | length) - 1 then "@stay" else $o[$i + 1] end) end' <<<"$snap" || die "could not work out the place"
+}
+
 # place <slug> (--after <slug> | --first | --up | --down | --clear): the human's place in the queue, a `pos:` number on a queued item.
 # ORDER sorts every placed item first, after the reds only, by pos, so a place beats urgent and the computed order of
 # the rest follows. A placed item sorts before every unplaced one, so a drop after an unplaced row pins each queued
@@ -32,8 +46,8 @@ cmd_bump() {
 # pos is renumbered 1..n over the placed items, only the ones whose number changes are written. --first puts the item
 # ahead of every placed one; --clear drops its place. --up and --down move the item one step in the queue order, over the
 # items a red does not head (--up at the head and --down at the tail change nothing; ar-8544). fleet-dispatch's pass_order
-# starts placed items in pos order, ahead of urgent, chain and short items (queue.sh). The order is read before the lock (it asks notes), the writes
-# take it, and an item that left queued in between is skipped. A start and a return to queued delete the pos
+# starts placed items in pos order, ahead of urgent, chain and short items (queue.sh). The order is read before the lock
+# (it asks notes), the writes take it, and an item that left queued in between is skipped. A start and a return to queued delete the pos
 # (move.sh), and ORDER reads it on a queued item only. A red item keeps the place the reds give it: it takes none.
 cmd_place() {
   local usage="usage: agent-queue place <slug> (--after <slug> | --first | --up | --down | --clear)" slug="${1:?$usage}" mode="${2:-}" target="${3:-}"
@@ -41,15 +55,7 @@ cmd_place() {
   case "$mode" in
     --up | --down)
       [ -z "$target" ] || die "$mode takes no slug: $usage"
-      snap="$(collect queued)" || die "could not read the queue"
-      jq -e --arg s "$slug" 'any(.[]; .slug == $s)' <<<"$snap" >/dev/null || die "nothing queued with slug $slug"
-      # The slugs a red does not head, in queue order: a red keeps its own place, so a step never passes one.
-      target="$(jq -r --arg x "$slug" --arg m "$mode" '
-        [.[] | select(((.tags // "") | if type == "array" then join(" ") else tostring end | [splits("\\s+")] | index(["red"])) == null) | .slug] as $o
-        | ($o | index($x)) as $i
-        | if $i == null then "@red"
-          elif $m == "--up" then (if $i == 0 then "@stay" elif $i == 1 then "@first" else $o[$i - 2] end)
-          else (if $i == ($o | length) - 1 then "@stay" else $o[$i + 1] end) end' <<<"$snap")" || die "could not work out the place"
+      target="$(place_step_target "$slug" "$mode")" || exit 1
       case "$target" in
         @red) die "$slug is red: a red item keeps its own place" ;;
         @stay) echo "$slug -> already at the $([ "$mode" = --up ] && echo head || echo tail) of the queue"; return 0 ;;
