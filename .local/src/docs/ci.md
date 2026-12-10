@@ -89,7 +89,7 @@ One decision list. Walk it top to bottom for every red.
 | unity-core-harness | none yet | fleet default 10 | GitHub ruleset requires `EditMode Tests`; push, weekly and manual runs | none yet | pre-push |
 | dotfiles-private | none yet | fleet default 10 | Forgejo-primary (GitHub is a mirror); requires `skill lint` and `ledger check`; `tests.yml` runs on a push, path-filtered, and is not required | none yet | pre-push, gate-guard |
 | home-config | none yet | fleet default 10 | Forgejo-primary; requires `checks / *`; `checks.yaml` runs on a push to master | none yet | pre-push |
-| personal-sites | none yet | fleet default 10 | Forgejo; no required check (`enable_status_check` off); `ci.yml` runs on a push | none yet | pre-push |
+| personal-sites | none yet | fleet default 10 | Forgejo; requires `CI / Lint, typecheck, test, build` (the `ci.yml` check job, jscpd included); `ci.yml` runs on a push | none yet | pre-push |
 | bnb-game-servers | none yet | fleet default 10 | Forgejo-primary; requires `go-test` and `copies`; `registry.yaml` runs on a push | none yet | none |
 | binks-agent-orchestrator, crypto-indexer | none yet | fleet default 10 | no branch protection; CI on a push | none yet | none |
 | dodginballs | archived on GitHub | - | - | - | - |
