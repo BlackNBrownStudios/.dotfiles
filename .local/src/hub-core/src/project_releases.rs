@@ -15,6 +15,7 @@ use std::collections::HashMap;
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::display::Shown;
 use crate::links::{Kind, Link};
 use crate::release_graph::Shipment;
 use crate::release_page::{core, cut_of};
@@ -82,7 +83,7 @@ pub struct Tab {
     /// The Legacy fold's head: `8 versions, 2 apps from before the release line`.
     pub legacy_says: String,
     pub elsewhere: Vec<Elsewhere>,
-    pub errors: Vec<crate::display::Shown>,
+    pub errors: Vec<Shown>,
 }
 
 /// Everything known of one version before it is said.
@@ -222,9 +223,7 @@ pub fn build(project: &str, rel: &Releases, labs: &[String], roadmap: Option<&Va
             .cloned()
             .chain(labs.iter().filter_map(|l| {
                 let e = rel.versions.get(l)?.error.as_ref()?;
-                Some(crate::display::Shown::note(&format!(
-                    "{l} lab versions: {e}"
-                )))
+                Some(Shown::note(&format!("{l} lab versions: {e}")))
             }))
             .collect(),
     }

@@ -687,8 +687,7 @@ pub fn read_with(
         p.check_groups = crate::app_status::groups(name, &channels);
     }
     p.timeline = timeline;
-    p.errors
-        .extend(crate::display::Shown::notes(timeline_errors));
+    timeline_errors.into_iter().for_each(|e| p.errors.note(e));
     p.space = own.space.map_err(|e| p.errors.note(e)).ok();
     let chain = chain().map_err(|e| p.errors.note(e)).ok();
     if let Some(c) = &chain {

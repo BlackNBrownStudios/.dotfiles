@@ -517,17 +517,12 @@ pub fn queue(
     c = c.rows("Flow", flow);
     // A pipeline that could not be read is said, so it never reads as no bottleneck.
     let pipe_err = match read {
-        Some(Err(e)) => Some(format!("pipeline: {e}")),
+        Some(Err(e)) => Some(Shown::note(&format!("pipeline: {e}"))),
         _ => None,
     };
-    let errors: Vec<String> = q
-        .errors
-        .iter()
-        .map(|e| e.full().to_string())
-        .chain(pipe_err)
-        .collect();
+    let errors: Vec<_> = q.errors.iter().cloned().chain(pipe_err).collect();
     if !errors.is_empty() {
-        c.error = Some(errors.join("; "));
+        c.error = Some(Shown::joined(&errors, "; "));
     }
     c
 }
