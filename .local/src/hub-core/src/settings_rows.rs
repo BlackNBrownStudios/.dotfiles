@@ -1,13 +1,14 @@
 //! The Settings and Flow switch lists on the shared table (docs/dashboards.md rule 7): the holds
 //! in force and the Sentinel watches (`settings_live`), and each project's intake, inbox and
-//! dispatch switches (`settings_page::ProjectRow`), which Flow lists twice, once per link panel.
+//! dispatch switches (`settings_page::ProjectRow`), which Flow lists twice, once per link panel,
+//! and the history of every key (`settings_page::Event`, Settings' Recent changes).
 //! The readers stay in those files; this one only says what each table's columns, chips and
 //! facets are, so search, filters and sort work the same as on every other table.
 
 use serde::Serialize;
 
 use crate::settings_live::{HoldRow, WatchRow};
-use crate::settings_page::ProjectRow;
+use crate::settings_page::{Event, ProjectRow};
 use crate::table::{Row, Val};
 use crate::vocab::Level;
 
@@ -116,6 +117,39 @@ impl Row for WatchRow {
         ]
         .join("\n")
         .to_lowercase()
+    }
+}
+
+/// Settings' Recent changes: one row per set, end or refusal in the every-key history. The chips
+/// are the op, and `when` sorts by the epoch second it names, not the `Tue 10:00` it shows.
+impl Row for Event {
+    const COLUMNS: &'static [&'static str] = &["when", "setting", "by", "what"];
+    const STATES: &'static [&'static str] = &["all", "set", "end", "refused"];
+    const FACETS: &'static [&'static str] = &["setting", "by"];
+    const HIDE_EMPTY: bool = true;
+    const LEAD: &'static str = "setting";
+    const GLANCE: &'static [&'static str] = &["when", "by", "what"];
+    const TONES: &'static [(&'static str, Level)] = &[("refused", Level::Warn)];
+
+    fn val(&self, col: &str) -> Val {
+        match col {
+            "when" => cell(&self.at),
+            "setting" => cell(&self.key),
+            "by" => cell(&self.by),
+            "what" => cell(self.what.full()),
+            _ => Val::None,
+        }
+    }
+
+    fn rank(&self, col: &str) -> Val {
+        match col {
+            "when" => Val::from(Some(self.when as f64)),
+            col => self.val(col),
+        }
+    }
+
+    fn in_state(&self, state: &str) -> bool {
+        self.op == state
     }
 }
 

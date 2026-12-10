@@ -1368,6 +1368,46 @@ fn the_board_splits_into_running_queued_and_waiting_with_epics_apart() {
 }
 
 #[test]
+fn the_projects_board_count_is_the_chains_board_node_from_one_snapshot() {
+    use crate::flow::tests::{pipe, queue, stages};
+    use crate::flow::Rail;
+    let read = Ok(Some(pipe(0.5)));
+    let st = stages();
+    let chain = crate::chain::Chain::strip(
+        &Rail::build(Some(&queue()), Some(&read), &st, 1_794_000_000),
+        &st,
+        &queue(),
+        1_794_000_000,
+    );
+    let node = chain
+        .nodes
+        .iter()
+        .find(|n| n.key == "backlog")
+        .expect("backlog node");
+    let mut p = Projects::default();
+    p.set_backlog(read.as_ref().ok().and_then(|o| o.as_ref()));
+    let j = serde_json::to_value(&p).unwrap();
+    assert_eq!(
+        j["board_backlog"].as_u64().map(|n| n.to_string()),
+        node.count,
+        "the chip's agent count and the chain's Board node are one figure"
+    );
+    assert_eq!(p.board_backlog, Some(312));
+    // The open rows are the board's other number and never the chip's: running and queued rows
+    // add to them, so a totals feed that says 616 leaves the Board count at the snapshot's.
+    p.set_board(Some(crate::tasks::Totals {
+        agent: 616,
+        agent_running: 100,
+        agent_queued: 138,
+        ..Default::default()
+    }));
+    assert_eq!((p.board_open, p.board_backlog), (Some(616), Some(312)));
+    // NEGATIVE CONTROL: an unread snapshot, or one with no backlog step, is no count, never 0.
+    p.set_backlog(None);
+    assert_eq!(p.board_backlog, None);
+}
+
+#[test]
 fn a_built_page_reads_back_the_same_so_a_restart_can_load_it() {
     let mut stats: Stats = serde_json::from_value(json!({
         "profile": "personal",
@@ -1394,7 +1434,7 @@ fn a_built_page_reads_back_the_same_so_a_restart_can_load_it() {
     c.running[0].phases = Some(crate::boards::Phases {
         done: 2,
         total: 4,
-        next: Some("P3 the cut".into()),
+        next: Some(crate::display::Shown::next("P3 the cut")),
         eta: Some("21:40 p50".into()),
         eta_epoch: Some(1_794_002_400),
         overdue: None,

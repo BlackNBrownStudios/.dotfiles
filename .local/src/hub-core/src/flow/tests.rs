@@ -7,6 +7,7 @@ use crate::settings_live::Holds;
 
 mod promote;
 pub(crate) mod rail;
+mod snapshot_counts;
 
 /// The fixture registry with nothing held.
 pub(crate) fn stages() -> Stages {
@@ -1281,19 +1282,14 @@ fn a_planted_table_and_action_that_exist_nowhere_are_reported() {
     assert_eq!(home_problems(&reg), vec!["arrows is no list of steps"]);
 }
 
-/// A rail whose dispatch stage carries `gates` and whose intake stage carries `cap` (P4, plan
-/// i-want-the-cleaneast-flickering-wave), and the facts it draws on `key`'s link.
-fn gate_cap_facts(
-    gates: Option<Vec<crate::pipeline::GateWait>>,
-    cap: Option<crate::pipeline::CapToday>,
-    key: &str,
-) -> Vec<String> {
+/// A rail whose dispatch stage carries `gates` (P4, plan i-want-the-cleaneast-flickering-wave), and
+/// the facts it draws on `key`'s link.
+fn gate_facts(gates: Option<Vec<crate::pipeline::GateWait>>, key: &str) -> Vec<String> {
     let mut p = pipe(0.5);
     let d = p.stages.iter_mut().find(|s| s.step == "dispatch").unwrap();
     d.gates = gates;
     let mut i = p.stages[0].clone();
     i.step = "intake".into();
-    i.cap_today = cap;
     p.stages.push(i);
     lines(&link_at(&build(Some(&queue()), Some(p), &stages()), key).facts)
 }
@@ -1310,13 +1306,12 @@ fn dispatch_says_what_each_gate_holds_and_how_long_its_waits_took() {
         wait_p50_min: p50,
         wait_p90_min: p90,
     };
-    let facts = gate_cap_facts(
+    let facts = gate_facts(
         Some(vec![
             gate("judge", 2, Some(180.0), 0, None, None),
             gate("load", 1, Some(20.0), 3, Some(12.0), Some(65.0)),
             gate("hold", 0, None, 5, Some(30.0), Some(40.0)),
         ]),
-        None,
         "dispatch",
     );
     let has = |f: &str| facts.iter().any(|x| x == f);
@@ -1329,7 +1324,7 @@ fn dispatch_says_what_each_gate_holds_and_how_long_its_waits_took() {
         "{facts:?}"
     );
     // An unread log says so; NEGATIVE CONTROL: an empty gate list says nothing.
-    let facts = gate_cap_facts(None, None, "dispatch");
+    let facts = gate_facts(None, "dispatch");
     assert!(
         facts
             .iter()
@@ -1337,7 +1332,7 @@ fn dispatch_says_what_each_gate_holds_and_how_long_its_waits_took() {
         "{facts:?}"
     );
     {
-        let facts = gate_cap_facts(Some(vec![]), None, "dispatch");
+        let facts = gate_facts(Some(vec![]), "dispatch");
         assert!(
             !facts
                 .iter()
@@ -1347,61 +1342,18 @@ fn dispatch_says_what_each_gate_holds_and_how_long_its_waits_took() {
     }
 }
 
-/// P4: the intake link carries today's cap counts, which Settings used to show.
+/// P2 (no daily cap): the intake link says nothing about a cap, read or not.
 #[test]
-fn intake_says_what_its_cap_admitted_and_refused_today_by_board() {
-    use crate::pipeline::{CapRow, CapToday};
-    let row = |project: &str, admitted, refused| CapRow {
-        project: project.into(),
-        admitted,
-        refused,
-    };
-    let cap = CapToday {
-        date: local_day(0),
-        admitted: 11,
-        refused: 4,
-        rows: vec![row("apo", 1, 3), row("game", 10, 1)],
-    };
-    let stale = CapToday {
-        date: "1969-01-01".into(),
-        ..cap.clone()
-    };
-    let facts = gate_cap_facts(None, Some(cap), "intake");
-    let has = |f: &str| facts.iter().any(|x| x == f);
-    assert!(has("Cap today: 11 admitted, 4 refused"), "{facts:?}");
+fn intake_says_nothing_about_a_daily_cap() {
+    let facts = gate_facts(None, "intake");
     assert!(
-        has("By board, admitted/refused: apo 1/3, game 10/1"),
+        !facts.iter().any(|f| f.to_lowercase().contains("cap")),
         "{facts:?}"
     );
-    // A snapshot from another day names it, and an unread count says so.
-    let facts = gate_cap_facts(None, Some(stale), "intake");
-    assert!(
-        facts
-            .iter()
-            .any(|f| f == "Cap on 1969-01-01: 11 admitted, 4 refused"),
-        "{facts:?}"
-    );
-    let facts = gate_cap_facts(None, None, "intake");
-    assert!(
-        facts
-            .iter()
-            .any(|f| f == "Cap today: not read (notes ingest cap)"),
-        "{facts:?}"
-    );
-    // NEGATIVE CONTROL: a day with no row says nothing.
-    {
-        let facts = gate_cap_facts(None, Some(CapToday::default()), "intake");
-        assert!(
-            !facts
-                .iter()
-                .any(|f| f.starts_with("Cap today") || f.starts_with("By board")),
-            "{facts:?}"
-        );
-    }
 }
 
-/// The rail's count of each state is the row count of the list that state opens: the task list
-/// under the stage's preset (`tasks::preset`), with the waiting part said under running.
+/// The rail's count of each state but done is the row count of the list that state opens: the
+/// task list under the stage's preset (`tasks::preset`), with the waiting part said under running.
 /// Two agent backlog rows, a human one, one closed today and an item in each live queue state.
 fn listed_tasks(today: &str) -> (Vec<crate::tasks::Row>, Vec<Item>) {
     use crate::tasks::{self, Feed, Row, Sources};
@@ -1446,25 +1398,42 @@ fn listed_tasks(today: &str) -> (Vec<crate::tasks::Row>, Vec<Item>) {
 }
 
 #[test]
-fn a_rail_count_is_its_stage_lists_total() {
+fn a_queue_rail_count_is_its_stage_lists_total_and_the_snapshot_states_one_figure() {
     use crate::table::View;
     use crate::tasks::{self, Row};
     let today = "2026-12-07";
     let (rows, items) = listed_tasks(today);
-    let counts = tasks::stage_counts(&rows, today);
-    let q = Queue {
-        items,
-        ..Queue::default()
-    };
+    let mut counts = tasks::stage_counts(&rows, today);
+    // Done's list (217 closes on 2026-12-08) is not its count: the bar's 127 shipped is (ar-8396).
+    counts.insert("done".into(), 217);
+    let q = shipped(
+        Queue {
+            items,
+            ..Queue::default()
+        },
+        0,
+    );
     let rail = Rail::build_counted(Some(&q), None, &stages(), 0, Some(&counts));
     let listed = |s: &str| {
         let p = tasks::preset(s, today).unwrap();
         View::new::<Row>(&p, "", "", "").apply(&rows).len()
     };
+    assert_eq!(listed("backlog"), 2, "the human's row is no agent backlog");
     assert!(!rail.nodes.is_empty());
-    for n in &rail.nodes {
+    // Each queue node reads its list; done, inbox and backlog read their one figure (ar-8423).
+    for n in (rail.nodes.iter()).filter(|n| !SNAPSHOT_COUNTED.contains(&n.key.as_str())) {
         assert_eq!(n.count, Some(listed(&n.key).to_string()), "{}", n.key);
     }
+    let shipped_today = q.done_today(0).unwrap().shipped.to_string();
+    assert_eq!(shipped_today, "1", "the fixture ships one item");
+    assert_eq!(
+        node_at(&rail, "done").count,
+        Some(shipped_today),
+        "the bar's shipped count, not the 217 its table lists"
+    );
+    // The control: with the queue unread, done says it does not know, never the list's 217.
+    let unread = Rail::build_counted(None, None, &stages(), 0, Some(&counts));
+    assert_eq!(node_at(&unread, "done").count, None);
     let running = rail.nodes.iter().find(|n| n.key == "running").unwrap();
     let waiting = format!("{} waiting", listed("waiting"));
     assert!(
@@ -1472,5 +1441,53 @@ fn a_rail_count_is_its_stage_lists_total() {
         "{:?}",
         running.subs
     );
-    assert_eq!(listed("backlog"), 2, "the human's row is no agent backlog");
+}
+
+#[test]
+fn the_rail_carries_human_in_loop_from_its_stages_and_is_quiet_while_off() {
+    let mut st = stages();
+    assert!(!build(None, None, &st).human_in_loop);
+    st.human_in_loop = true;
+    assert!(build(None, None, &st).human_in_loop);
+}
+
+#[test]
+fn human_in_loop_holds_every_link_with_a_switch_and_reads_as_its_own_switch_not_a_hold_to_release()
+{
+    let mut st = stages();
+    let at = |r: &Rail, k: &str| {
+        let l = link_at(r, k);
+        (l.state, l.switch, l.stop.clone())
+    };
+    let off = build(None, None, &st);
+    assert_eq!(at(&off, "promote").0, LinkState::On, "off changes nothing");
+    st.human_in_loop = true;
+    let on = build(None, None, &st);
+    for k in ["promote", "dispatch", "land"] {
+        assert_eq!(
+            at(&on, k),
+            (
+                LinkState::Held,
+                Toggle::HumanInLoop,
+                Some("human in loop".to_string())
+            ),
+            "{k}"
+        );
+    }
+    // Intake has no switch to stop.
+    assert_eq!(at(&on, "intake").1, Toggle::None);
+    assert_eq!(
+        serde_json::to_value(link_at(&on, "promote")).unwrap()["switch"],
+        "human-in-loop"
+    );
+    // A move its stage governs reads held too.
+    assert!(on
+        .nodes
+        .iter()
+        .flat_map(|n| n.moves.iter())
+        .filter(|m| matches!(m.switch.as_deref(), Some("promote" | "dispatch" | "land")))
+        .all(|m| m.held));
+    // A hold of its own keeps its release: the human lifts it, and the setting still stops the stage.
+    let held = switched();
+    assert_eq!(link_at(&held, "promote").switch, Toggle::Release);
 }

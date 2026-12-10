@@ -455,7 +455,7 @@ pub fn build(b: &Builds, rel: &Releases, project: &str, window_name: &str, now: 
         format!("nothing tagged, built or deployed in {window}")
     };
     // Both reads carry the queue's error when the queue would not read: say it once.
-    let mut errors = b.errors.clone();
+    let mut errors: Vec<String> = b.errors.iter().map(|e| e.full().to_string()).collect();
     for e in &rel.errors {
         if !errors.contains(e) {
             errors.push(e.clone());

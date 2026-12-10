@@ -481,7 +481,9 @@ mod tests {
         k.fleet_cost.usd = "$573".into();
         k.fleet_cost.cash = "$12".into();
         k.fleet_cost.burn = "$561".into();
-        k.errors = vec!["fleet-bench models: invalid type: null, expected f64".into()];
+        k.errors = vec![Shown::note(
+            "fleet-bench models: invalid type: null, expected f64",
+        )];
         let f = figures(&[crate::cards::costs(&k)]);
         assert_eq!(
             [
@@ -492,7 +494,7 @@ mod tests {
             [Some(&573), Some(&12), Some(&561)]
         );
         // Negative control: an error of a source the card draws still drops its figures.
-        k.card_errors = vec!["Prometheus: timed out".into()];
+        k.card_errors = vec![Shown::note("Prometheus: timed out")];
         assert!(figures(&[crate::cards::costs(&k)]).is_empty());
     }
 

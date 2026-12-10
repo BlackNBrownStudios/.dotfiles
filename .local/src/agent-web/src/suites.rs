@@ -273,7 +273,7 @@ fn render(r: &Read, q: &Query) -> String {
                 "{}: no finished run in the ledger (a cancelled or skipped run is not listed)",
                 l.workflow
             )),
-            (_, loaded) => loaded.as_ref().and_then(|a| a.note.clone()),
+            (_, loaded) => loaded.as_ref().and_then(|a| a.note_words()),
         };
         let shown = LaneShown {
             workflow: l.workflow,

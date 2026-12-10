@@ -94,6 +94,15 @@ impl Ask {
         crate::transcript::iso_epoch(self.get("parked_until")).is_some_and(|until| until > now)
     }
 
+    /// Routed to the human's sheet (agent-ask `route_physical`, the bash `is_routed`): cancelled,
+    /// with the sheet row it stands for named (`routed_row:`, the id of the ask whose id the row
+    /// carries), or, on an ask routed before the row replaced the hold, the hold (`routed_hold:`). The
+    /// row's close answers it (ask::answer in the fleet crate).
+    pub fn routed(&self) -> bool {
+        self.get("status") == "cancelled"
+            && !(self.get("routed_row").is_empty() && self.get("routed_hold").is_empty())
+    }
+
     /// The ask's `id:`, else the file name's stem.
     pub fn id_or<'a>(&'a self, path: &'a Path) -> &'a str {
         let id = self.get("id");
@@ -176,15 +185,22 @@ pub fn files(root: &Path, scope: Scope) -> Vec<PathBuf> {
     }
 }
 
-/// The path of ask `id` under `root`, whichever project holds it; None when there is none.
+/// The path of ask `id` under `root`, whichever project holds it; None when there is none. Two
+/// projects holding the id resolve as the shell glob `<root>/*/<id>.md` of `ask_file` did: the
+/// first project directory by name, dot directories skipped.
 pub fn find(root: &Path, id: &str) -> Option<PathBuf> {
     if id.is_empty() || id.contains('/') {
         return None;
     }
-    fs::read_dir(root)
+    let mut dirs: Vec<PathBuf> = fs::read_dir(root)
         .ok()?
         .flatten()
-        .map(|p| p.path().join(format!("{id}.md")))
+        .filter(|e| !e.file_name().as_encoded_bytes().starts_with(b"."))
+        .map(|e| e.path())
+        .collect();
+    dirs.sort();
+    dirs.into_iter()
+        .map(|d| d.join(format!("{id}.md")))
         .find(|p| p.is_file())
 }
 
@@ -525,6 +541,20 @@ mod tests {
         assert_eq!(all, [root.join("demo/P1.md"), root.join("other/O1.md")]);
         assert_eq!(one, [root.join("demo/P1.md")]);
         assert_eq!(got, (Some(root.join("other/O1.md")), None, None, None));
+    }
+
+    #[test]
+    fn find_takes_the_first_project_by_name_and_skips_dot_dirs() {
+        let root = std::env::temp_dir().join(format!("agent-core-ask-find-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        for d in ["b", "a", ".hidden"] {
+            fs::create_dir_all(root.join(d)).unwrap();
+            fs::write(root.join(d).join("X1.md"), d).unwrap();
+        }
+        fs::write(root.join(".hidden").join("H1.md"), "h").unwrap();
+        let got = (find(&root, "X1"), find(&root, "H1"));
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(got, (Some(root.join("a/X1.md")), None));
     }
 
     #[test]

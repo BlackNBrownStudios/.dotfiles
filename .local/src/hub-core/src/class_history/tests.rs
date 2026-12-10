@@ -264,7 +264,7 @@ fn read_drops_a_night_with_no_results_and_reports_a_run_it_could_not_read() {
             ..Default::default()
         }),
     });
-    assert_eq!(report.errors, [format!("{WF} 3: store down")]);
+    assert_eq!(report.errors, [format!("{WF} 3: store down").as_str()]);
     let l = &report.lanes[0];
     assert_eq!(
         (l.window, l.nights.len(), l.no_results.clone()),

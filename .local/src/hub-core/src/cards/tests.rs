@@ -1,6 +1,7 @@
 use super::*;
 use crate::session_table::{SessionRow, Source};
 
+mod ci_unread;
 mod flow_trader;
 mod need_you;
 
@@ -702,7 +703,7 @@ fn health_publishes_the_machines_up_and_total_its_big_shows() {
 fn alerts_wear_the_tab_level_and_a_read_error_shows() {
     let mut a = crate::alerts::Alerts {
         level: Level::Nodata,
-        errors: vec!["reds: no answer".into()],
+        errors: vec![Shown::note("reds: no answer")],
         ..Default::default()
     };
     let c = alerts(&a);
@@ -727,7 +728,7 @@ fn alerts_wear_the_tab_level_and_a_read_error_shows() {
         "0",
         "a reds read failure is not Prometheus's"
     );
-    a.errors = vec!["prometheus: timeout".into(), "watches: gone".into()];
+    a.errors = Shown::notes(["prometheus: timeout", "watches: gone"]);
     assert_eq!(says(&a, "Red now"), crate::reading::NOT_READ);
     assert_eq!(says(&a, "Watches tripped"), crate::reading::NOT_READ);
     a.level = Level::Ok;
@@ -1061,7 +1062,7 @@ fn costs_amber_when_the_budget_needs_a_look_even_with_burn_ok() {
     let mut k = crate::costs::Costs::default();
     k.burn.level = "ok".into();
     k.fleet_cost.usd = "$573".into();
-    k.budget.needs = vec!["projected over cap".into()];
+    k.budget.needs = vec![crate::display::Shown::next("projected over cap")];
     let c = costs(&k);
     assert_eq!((c.big.as_str(), c.level), ("$573", Level::Warn));
     // The big is the figure alone, so the 4x2 tile shows it whole; the unit says estimate.
@@ -1075,13 +1076,13 @@ fn costs_amber_when_the_budget_needs_a_look_even_with_burn_ok() {
     assert!(c.bar.is_empty());
     k.fleet_cost.why = None;
     k.budget.needs.clear();
-    k.card_errors = vec!["Prometheus: timed out".into()];
+    k.card_errors = vec![Shown::note("Prometheus: timed out")];
     let c = costs(&k);
     assert_eq!(c.level, Level::Warn);
     assert_eq!(c.error.as_deref(), Some("Prometheus: timed out"));
     // Negative control: an error of a source only the tab draws neither ambers nor names the card.
     k.card_errors.clear();
-    k.errors = vec!["fleet-bench models: invalid type: null, expected f64".into()];
+    k.errors = Shown::notes(["fleet-bench models: invalid type: null, expected f64"]);
     let c = costs(&k);
     assert_eq!((c.level, c.error), (Level::Ok, None));
 }
@@ -1155,7 +1156,7 @@ fn needs_counts_home_and_links_to_it_without_a_copy() {
     // Negative control: nothing waiting is a green zero, and an unread Home is never green.
     let mut empty = Home::default();
     assert_eq!(needs(&empty).level, Level::Ok);
-    empty.errors = vec!["asks: timed out".into()];
+    empty.errors = vec![Shown::note("asks: timed out")];
     assert_eq!(needs(&empty).level, Level::Warn);
 }
 
@@ -1185,7 +1186,7 @@ fn main_red_names_the_red_repos() {
     assert_eq!(main_red(&Home::default()).level, Level::Ok);
     // Negative control: a Home whose reads failed is no all-clear on main.
     let unread = Home {
-        errors: vec!["Prometheus: timed out".into()],
+        errors: vec![Shown::note("Prometheus: timed out")],
         ..Home::default()
     };
     assert_eq!(main_red(&unread).level, Level::Warn);
@@ -1198,7 +1199,7 @@ fn costs_names_the_top_session_of_the_live_24h() {
         sid: id.into(),
         usd,
         project: Some("p".into()),
-        title: Some(id.into()),
+        title: Some(crate::display::Shown::name(id)),
         ..Default::default()
     };
     let mut k = crate::costs::Costs::default();
@@ -1220,7 +1221,10 @@ fn costs_names_the_top_session_of_the_live_24h() {
     );
     // A budget need outranks it: with three rows to show, the need stays and the session goes.
     k.burn.head = "burning 2x".into();
-    k.budget.needs = vec!["over cap".into(), "projected over".into()];
+    k.budget.needs = vec![
+        crate::display::Shown::next("over cap"),
+        crate::display::Shown::next("projected over"),
+    ];
     let rows: Vec<_> = costs(&k)
         .lists
         .remove(0)
@@ -1357,9 +1361,14 @@ fn the_done_card_is_the_items_shipped_with_prs_and_deploys_as_detail() {
 
 #[test]
 fn every_card_sits_in_exactly_one_overview_section() {
-    // One row per ORDER card, in ORDER, so a section filters the one order.
+    // One row per ORDER card but the widget-only ones, in ORDER: a new card fails here until it
+    // has a site or is marked widget-only.
     let ids: Vec<&str> = SECTION.iter().map(|(c, _)| *c).collect();
-    assert_eq!(ids, ORDER);
+    let sited = ORDER.iter().filter(|c| !WIDGET_ONLY.contains(c));
+    assert_eq!(ids, sited.copied().collect::<Vec<_>>());
+    assert!(WIDGET_ONLY
+        .iter()
+        .all(|c| ORDER.contains(c) && crate::layout::resolve(opens(c)).is_some()));
     for (card, site) in SECTION {
         let s = crate::layout::site(site).unwrap_or_else(|| panic!("{card}: no site {site}"));
         assert_ne!(s.id, "kblab", "{card}: the Overview does not hold itself");
@@ -1374,7 +1383,7 @@ fn every_card_sits_in_exactly_one_overview_section() {
         .iter()
         .map(|s| in_section(s).count())
         .sum();
-    assert_eq!(all, ORDER.len());
+    assert_eq!(all, ORDER.len() - WIDGET_ONLY.len());
     assert_eq!(in_section("ops").next(), Some("red"));
 }
 
@@ -1397,10 +1406,7 @@ fn the_overview_is_work_agents_then_ops_red_first() {
         "{:?}",
         ids(0)
     );
-    assert_eq!(
-        ids(1),
-        ["flow", "queue", "sessions", "done", "costs", "trader"]
-    );
+    assert_eq!(ids(1), ["flow", "queue", "sessions", "done", "costs"]);
     assert_eq!(ids(2)[0], "ci", "the red card leads its section");
     assert!(
         !ids(2).contains(&"red"),

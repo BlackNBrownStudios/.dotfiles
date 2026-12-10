@@ -24,6 +24,7 @@ use std::path::PathBuf;
 use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, TimeZone};
 use serde::Serialize;
 
+use crate::display::{Notes, Shown};
 use crate::jobs::read_or_empty;
 use crate::links::{Kind, Link};
 use crate::queue::Item;
@@ -203,7 +204,7 @@ pub struct Gathered {
     /// Every action in the window, not only the ones sent.
     pub counts: Counts,
     /// A ledger that could not be read. A missing one is just empty.
-    pub errors: Vec<String>,
+    pub errors: Vec<Shown>,
     /// Lines in a readable ledger that its parser could not read, newest first.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub rejects: Vec<Reject>,
@@ -224,7 +225,7 @@ pub fn queue_items() -> (Vec<Item>, Option<String>) {
 pub fn read(since: i64, reds: Option<Result<Vec<Red>, String>>) -> Gathered {
     let (items, err) = queue_items();
     let mut g = gather(&Paths::from_env(), since, &items);
-    g.errors.extend(err);
+    g.errors.extend(err.map(|e| Shown::note(&e)));
     triaged(&mut g, reds, &items);
     g
 }
@@ -249,10 +250,10 @@ pub fn triaged(g: &mut Gathered, reds: Option<Result<Vec<Red>, String>>, items: 
     let reds = reds.unwrap_or_else(|| all_reds(crate::reds::read(runner)));
     let routes = crate::reds::routes(runner, keys);
     if let Err(e) = &reds {
-        g.errors.push(e.clone());
+        g.errors.note(e);
     }
     if let Err(e) = &routes {
-        g.errors.push(format!("triage routes: {e}"));
+        g.errors.note(format!("triage routes: {e}"));
     }
     triage(
         &mut g.actions,
@@ -378,7 +379,7 @@ pub fn window(paths: &Paths, since: i64, items: &[Item]) -> Gathered {
     Gathered {
         actions: all,
         counts,
-        errors,
+        errors: Shown::notes(errors),
         rejects,
     }
 }
@@ -843,7 +844,7 @@ where
         out.push_str(&format!("- {hm} {} {}: {text}\n", a.actor, a.verb));
     }
     for e in &g.errors {
-        out.push_str(&format!("unread: {e}\n"));
+        out.push_str(&format!("unread: {}\n", e.full()));
     }
     out
 }

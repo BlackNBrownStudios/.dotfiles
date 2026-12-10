@@ -143,7 +143,7 @@ mod tests {
     #[test]
     fn a_read_that_found_no_spend_is_not_kept() {
         let failed = Costs {
-            errors: vec!["fleet-cost.json: missing".into()],
+            errors: vec![hub_core::display::Shown::note("fleet-cost.json: missing")],
             ..Costs::default()
         };
         assert!(!kept(&failed));

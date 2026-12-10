@@ -105,10 +105,10 @@ src_setup() {
   echo sk-lazer > "$SRC/lazer.key"
   echo sk-res > "$SRC/res.key"
   cat > "$SANDBOX/sources" <<EOS
-# name kind ref [reserve=N] [max_live=N] [parent=name]
+# name kind ref [reserve=N] [rpm=N run_rpm=N] [parent=name]
 codex   codex         $SRC/codex  reserve=5
 lazer   litellm-team  $SRC/lazer.key
-res     litellm-key   $SRC/res.key   parent=lazer max_live=2
+res     litellm-key   $SRC/res.key   parent=lazer
 EOS
   cat > "$SANDBOX/bin/curl" <<'EOS'
 #!/usr/bin/env bash
@@ -124,7 +124,7 @@ case "$url" in
   */v1/model/info) cat "$SANDBOX/gw/model-info.json" 2>/dev/null || exit 22 ;;
   */v1/chat/completions) if [[ -f "$SANDBOX/gw/route-spent" ]]; then cat "$SANDBOX/gw/route-spent"; else echo '{"choices":[{"message":{"content":"x"}}]}'; fi ;;
   query=*litellm_deployment_state*) cat "$SANDBOX/gw/shed.json" 2>/dev/null || exit 22 ;;
-  # route_rpd passes time= last, so its query is matched in the whole argv
+  # store route-rpd (prom_q) passes time= last, so its query is matched in the whole argv
   *) [[ "$*" == *litellm_proxy_total_requests* ]] && { cat "$SANDBOX/gw/rpd.json" 2>/dev/null || exit 22; exit 0; }; exit 22 ;;
 esac
 EOS

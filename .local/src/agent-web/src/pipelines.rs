@@ -71,7 +71,8 @@ pub async fn get(q: Query, items: (Vec<Item>, Option<String>)) -> String {
         let b = builds::current(items).await?;
         let s = sources().await?;
         let mut p = pipelines::pipelines(&s, &b.rows);
-        p.errors.extend(b.errors.iter().cloned());
+        p.errors
+            .extend(b.errors.iter().map(|e| e.full().to_string()));
         Ok::<_, String>(p)
     };
     read.await

@@ -19,7 +19,7 @@ setup() {
   cat > "$LADDER_SCOUT_SOURCES" <<'E'
 # name kind ref
 nim   litellm-key  /x/nim.key  rpm=40 priority=low
-reserve litellm-key /x/reserve.key max_live=2
+reserve litellm-key /x/reserve.key parent=lazer
 agy   agy          gemini
 codex codex        /x/codex
 E
@@ -204,7 +204,7 @@ E
 
 # The notes-cli gate.rs wording of each exit 6 (2026-12-03, reproduced by hand on the live board).
 GATE_ERR="agent-runtime takes a session's row only as an evidenced fault at urgent or high (critical work), a plan phase or the person's ask (QUEUE.md \"Admission\"), and it names no reason: ... so nothing was added"
-CAP_ERR="agent-runtime has taken its 10 new agent rows for today (12 so far, the setting intake.daily_cap, QUEUE.md \"Admission\"): ..."
+PAUSE_ERR="agent-runtime is paused for intake (#intake/paused on its project page): ..."
 
 @test "a row the intake gate refuses (notes exit 6) is kept as an improvement, stamped, and the pass is WORKED (ar-4272)" {
   echo 'free-gpt-oss (gpt-oss-120b)' >> "$BATS_TEST_TMPDIR/catalog.nim"
@@ -226,12 +226,12 @@ CAP_ERR="agent-runtime has taken its 10 new agent rows for today (12 so far, the
   [ ! -s "$LADDER_SCOUT_STATE/filed.tsv" ]
 }
 
-@test "a row the daily cap holds (notes exit 6) is no failure and is not stamped, so the next run files it (ar-4272)" {
+@test "a row the board's intake holds (notes exit 6, a pause) is no failure and is not stamped, so the next run files it (ar-4272)" {
   echo 'free-gpt-oss (gpt-oss-120b)' >> "$BATS_TEST_TMPDIR/catalog.nim"
   export AGENTCTL_NAME=ladder-scout
-  FAKE_NOTES_RC=6 FAKE_NOTES_ERR="$CAP_ERR" run "$SCOUT"
+  FAKE_NOTES_RC=6 FAKE_NOTES_ERR="$PAUSE_ERR" run "$SCOUT"
   assert_success
-  assert_output --partial "held by the board's intake (daily cap or pause), filed again next run"
+  assert_output --partial "held by the board's intake, filed again next run"
   refute_output --partial "kept as an improvement"
   [ ! -s "$LADDER_SCOUT_STATE/filed.tsv" ]
   [ "$(cat "$AGENTCTL_STATE_DIR/ladder-scout/last-outcome")" = NOOP ] || fail "$(cat "$AGENTCTL_STATE_DIR/ladder-scout/last-outcome")"

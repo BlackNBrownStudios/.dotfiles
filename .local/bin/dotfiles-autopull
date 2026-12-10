@@ -21,8 +21,9 @@
 # line when it changed a link or failed). A merged Rust change is live only once its binary is rebuilt,
 # so every pass also runs `cargo build --release` for each Rust tool linked into ~/.local/bin or by a
 # link the checkout tracks (agent-queue), after the deploy, and deploys once more when a build changed
-# a binary, since the deploy prunes a home link into a link that dangles until its crate is built,
-# and restarts a running unit named after one whose binary is newer
+# a binary, which links a crate link the pull added (the deploy keeps a home link into one that dangles
+# until its crate is built, so a failed build loses no command), and restarts a running unit named
+# after one whose binary is newer
 # than the unit (agent-web), then runs the crate's deploy-check when it ships one (deploy_check:
 # agent-web times every tab); notes, a
 # published copy, is rebuilt and republished through notes-bootstrap --build-only. A
@@ -30,6 +31,8 @@
 # every pass also restarts a running one whose script is newer than its unit (inbox-triage). A
 # scheduled runner fires only once `agentctl reload` writes its timer, so every pass runs one when a
 # timer lags its conf (missing, older, or left with no scheduled conf).
+# A crate link the upstream tracks whose binary the checkout lacks is built before the merge, from an
+# export of the upstream, so a pull never leaves it dangling (prebuild).
 # `git merge --ff-only` refuses rather than overwrite a dirty or untracked file, so local work is
 # never touched; a refused or diverged checkout stays put and says why (logged too). A file whose
 # bytes already equal the upstream's, or that differs from HEAD only in JSON key order or spacing,
@@ -68,6 +71,8 @@ SKILL_DEPLOY="${DOTFILES_SKILL_DEPLOY:-${REPOS[0]}/.local/bin/skill-deploy}"
 DEPLOY_SECS="${DOTFILES_AUTOPULL_DEPLOY_SECS:-120}" # mechanism: a guard on a hung deploy
 FETCH_SECS="${DOTFILES_AUTOPULL_FETCH_SECS:-60}" # mechanism: a guard on a hung fetch
 BUILD_SECS="${DOTFILES_AUTOPULL_BUILD_SECS:-900}" # all builds of one pass; agent-web from clean takes minutes
+# One deadline for every build of a pass, the pre-merge one included, fixed when the pass takes the lock.
+BUILD_DEADLINE=''
 CHECK_SECS="${DOTFILES_AUTOPULL_CHECK_SECS:-600}" # mechanism: a guard on a hung deploy check
 BIN_DIR="${DOTFILES_AUTOPULL_BIN:-$HOME/.local/bin}"
 CONF_DIR="${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}"
@@ -105,8 +110,7 @@ log_report() {
 # attach_missing -> one line when it linked or pruned anything or failed, nothing otherwise. A move can add a
 # tracked file and stow never runs on pull, so link every deploy path (both checkouts) that resolves
 # to nothing. Runs every pass, moved or not, before the builds, and again after them when they
-# changed a binary or this run pruned a link (PRUNED), which may have been into a crate link that
-# dangled until its build (attach_all). A failure's report goes to the log.
+# changed a binary (attach_all). A failure's report goes to the log.
 attach_missing() {
   local out rc n m what
   [ -x "$DEPLOY" ] || return 0
@@ -116,7 +120,7 @@ attach_missing() {
   m=$(printf '%s\n' "$out" | grep -c '^  pruned ')
   what=""
   [ "$n" -gt 0 ] && what="linked $n missing file(s) into \$HOME"
-  [ "$m" -gt 0 ] && what="${what:+$what, }pruned $m dangling link(s)" && PRUNED=1
+  [ "$m" -gt 0 ] && what="${what:+$what, }pruned $m dangling link(s)"
   if [ "$rc" -ne 0 ]; then
     log_report 'dotfiles-deploy --apply --missing' "$rc" "$out"
     announce "~: linked $n missing file(s), then dotfiles-deploy --apply --missing failed (exit $rc); report in ${LOG/#"$HOME"/\~}"
@@ -225,9 +229,9 @@ rust_targets() {
 
 # attach_rust -> one line per tool it rebuilt or could not build, and per unit it restarted, for each
 # of rust_targets, setting REBUILT when a build changed a binary. dotfiles-deploy takes a tracked link
-# that dangles for no deploy path and prunes the home link into it as STALE, so attach_all deploys
-# again after a rebuild or a prune, or a pull that changed the tracked link to a crate's build would
-# lose the command until the next pass. cargo follows path
+# that dangles for no deploy path: it keeps a home link into one (so a failed build loses no command)
+# but links no new one, so attach_all deploys again after a rebuild, or a crate link the pull added
+# would stay off PATH until the next pass. cargo follows path
 # dependencies (hub-core), so it rebuilds a tool whatever crate the move touched, and is a no-op of about 0.1s per tool when
 # nothing changed; so this runs every pass, moved or not, and a hand pull heals too. All builds share
 # one BUILD_SECS budget, since agent-land waits on them. A failed build leaves the binary on disk in
@@ -236,7 +240,7 @@ rust_targets() {
 # check's time is added back to the deadline, so it never comes out of the build budget.
 attach_rust() {
   local target crate bin before out rc left deadline at
-  deadline=$(($(date +%s) + BUILD_SECS))
+  deadline=${BUILD_DEADLINE:-$(($(date +%s) + BUILD_SECS))}
   # A runner's or a unit's PATH often lacks rustup's bin dir.
   command -v cargo >/dev/null 2>&1 || PATH="$HOME/.cargo/bin:$PATH"
   while IFS= read -r target; do
@@ -314,8 +318,9 @@ attach_notes() {
 # expanded, links followed). A pull that changes that script leaves the running process on the old
 # functions, so a merged fix to the runner is not live until its restart: the route prompt of #1815
 # filed with the old one for hours (ar-1633). Like a Rust unit, one that is not running stays down.
-# Only the script itself is compared: a change to a library it sources goes live at its next start
-# (`agentctl restart <name>`). The conf is read as text, not sourced: the last KIND and COMMAND win,
+# Only the script itself is compared: a change to a library it sources reaches a runner that checks
+# its own files (.local/src/inbox-triage/lib/self-reload.sh, agentctl-inbox-triage watch_fresh) at its next pass, and
+# any other at its next start (`agentctl restart <name>`). The conf is read as text, not sourced: the last KIND and COMMAND win,
 # as `source` would have them.
 attach_runners() {
   local conf cmd script
@@ -360,10 +365,10 @@ attach_all() {
     attach_work
     return
   fi
-  local REBUILT='' PRUNED=''
+  local REBUILT=''
   attach_missing
   attach_rust
-  [ -z "$REBUILT$PRUNED" ] || attach_missing
+  [ -z "$REBUILT" ] || attach_missing
   attach_skills
   attach_runners
   attach_timers
@@ -458,10 +463,56 @@ restore_no_work() {
   done
 }
 
-# pull <checkout> -> one line on stdout saying what happened, after one line per file
-# restore_no_work restored; every outcome but "already current" is logged, so the silent shell pass leaves a trace of a checkout it could not move.
+# prebuild <checkout> <upstream sha> -> one line when it built a crate link of the incoming head
+# before the fast-forward, nothing otherwise. A merge that adds a crate link (agent-queue, #4929), or
+# reaches a checkout whose crate was never built, would leave the command dangling from the merge
+# until attach_rust's build ends: razer's reap failed 4x in that 2.5 min gap (2026-12-07, ar-8495).
+# So each crate link of the upstream whose binary the checkout lacks is built from an export of the
+# upstream into the checkout's own target dir, and the merge moves onto a built binary. A link already
+# built costs nothing; a failed build is logged and the merge goes on as before (attach_rust retries).
+# The merge waits for this build by design: until then the checkout stays whole on the old head, where a
+# merge first would serve a command that does not run. It shares the pass's BUILD_DEADLINE.
+# Public checkout only, outside work mode: the only one with crates and the one attach_rust builds.
+prebuild() {
+  local repo=$1 up=$2 src="$CACHE_DIR/prebuild" todo crate rel out rc deadline left bins
+  [ "$repo" = "${REPOS[0]}" ] && [ -z "$WORK" ] || return 0
+  todo=$(crate_links_at "$repo" "$up" | while IFS=$'\t' read -r _ target; do
+    [ -e "$target" ] || printf '%s\t%s\n' "${target%/target/release/*}" "${target##*/}"
+  done)
+  [ -n "$todo" ] || return 0
+  command -v cargo >/dev/null 2>&1 || PATH="$HOME/.cargo/bin:$PATH"
+  command -v cargo >/dev/null 2>&1 || return 0
+  rm -rf "$src" "$src.tar" && mkdir -p "$src" || return 0
+  if ! { out=$(git -C "$repo" archive -o "$src.tar" "$up" 2>&1) && out=$(tar -x -f "$src.tar" -C "$src" 2>&1); }; then
+    log_report "the export of ${up:0:8} to build before the fast-forward" 1 "$out"
+    rm -rf "$src" "$src.tar"
+    return 0
+  fi
+  rm -f "$src.tar"
+  deadline=${BUILD_DEADLINE:-$(($(date +%s) + BUILD_SECS))}
+  while IFS= read -r crate; do
+    rel=${crate#"$repo"/}
+    [ -f "$src/$rel/Cargo.toml" ] || continue
+    # A crate new to the checkout gets its target dir before the merge brings its sources; a refused
+    # merge removes it (pull), so no untracked build tree is left behind.
+    [ -d "$crate" ] || PREBUILT_NEW="$PREBUILT_NEW$crate"$'\n'
+    left=$((deadline - $(date +%s)))
+    [ "$left" -gt 0 ] || break
+    out=$(cd "$src/$rel" && capped "$left" env CARGO_TARGET_DIR="$crate/target" cargo build --release --quiet 2>&1)
+    rc=$?
+    [ "$rc" -eq 0 ] || log_report "cargo build --release (${rel##*/}, before the fast-forward)" "$rc" "$out"
+  done < <(printf '%s\n' "$todo" | cut -f1 | awk '!seen[$0]++')
+  rm -rf "$src"
+  bins=$(printf '%s\n' "$todo" | while IFS=$'\t' read -r crate bin; do
+    [ ! -e "$crate/target/release/$bin" ] || printf '%s ' "$bin"
+  done)
+  [ -z "$bins" ] || announce "~: built ${bins% } from ${up:0:8} before the fast-forward, so it never dangles"
+}
+
+# pull <checkout> -> one line on stdout saying what happened, after prebuild's line and one line per
+# file restore_no_work restored; every outcome but "already current" is logged, so the silent shell pass leaves a trace of a checkout it could not move.
 pull() {
-  local repo=$1 name branch head up out files creds
+  local repo=$1 name branch head up out files creds PREBUILT_NEW='' dir
   name=${repo/#"$HOME"/\~}
   if git -C "$repo" rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1 ||
     [ -d "$repo/.git/rebase-merge" ] || [ -d "$repo/.git/rebase-apply" ]; then
@@ -490,6 +541,7 @@ pull() {
     echo "$name: $branch already current at ${head:0:8}"
     return
   fi
+  ! git -C "$repo" merge-base --is-ancestor HEAD '@{u}' 2>/dev/null || prebuild "$repo" "$up"
   if ! git -C "$repo" merge-base --is-ancestor HEAD '@{u}' 2>/dev/null; then
     announce "$name: not fast-forwarded, $branch has local commits its upstream lacks"
   elif out=$(git -C "$repo" merge --ff-only '@{u}' 2>&1) ||
@@ -500,6 +552,7 @@ pull() {
     capped 120 git -C "$repo" -c url."https://github.com/".insteadOf="git@github.com:" \
       submodule update --init --recursive --quiet >/dev/null 2>&1 || true
   else
+    while IFS= read -r dir; do [ -z "$dir" ] || rm -rf "$dir"; done <<<"$PREBUILT_NEW"
     # git lists each file it refused to overwrite, dirty or untracked, on its own tab-indented line.
     files=$(printf '%s\n' "$out" | awk 'sub(/^\t/, "")' | paste -sd ' ' -)
     if [ -n "$files" ]; then
@@ -530,10 +583,11 @@ if [ "${1:-}" = --now ]; then
     fi
     set -- --now "$2"
     run_locked -w "$LOCK_SECS" -- "$@"
+    BUILD_DEADLINE=$(($(date +%s) + BUILD_SECS))
     line=$(pull "$repo")
     echo "$line"
     attach_all
-    [ -z "${DOTFILES_AUTOPULL_BG:-}" ] || log "--now $2 (background): done; $line"
+    [ -z "${DOTFILES_AUTOPULL_BG:-}" ] || log "--now $2 (background): done; ${line##*$'\n'}"
     exit 0
   done
   exit 0
@@ -548,6 +602,7 @@ if [ -f "$STAMP" ]; then
 fi
 # Backgrounded from every shell start: skip while a pass runs, and leave the stamp for the next shell.
 run_locked -n -- "$@"
+BUILD_DEADLINE=$(($(date +%s) + BUILD_SECS))
 mkdir -p "$CACHE_DIR"
 echo "$now" >"$STAMP"
 

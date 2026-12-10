@@ -533,7 +533,7 @@ impl CostsView {
         out.push(clip_line(Line::from(direct(b, p)), w));
         out.push(clip_line(Line::from(sources(b, p)), w));
         for e in &b.errors {
-            out.push(clip_line(Line::styled(e.clone(), p.warn()), w));
+            out.push(clip_line(Line::styled(e.text().to_string(), p.warn()), w));
         }
         if let Some(note) = b.unpriced {
             out.push(clip_line(Line::styled(note, p.warn()), w));
@@ -1008,7 +1008,7 @@ fn budget(b: &hub_core::budget::Budget, p: Palette, now: i64, w: usize) -> Vec<L
             w,
         ));
         for n in &b.needs {
-            let words: Vec<&str> = n.split(' ').collect();
+            let words: Vec<&str> = n.full().split(' ').collect();
             for l in wrap(&words, " ", w.saturating_sub(2)) {
                 out.push(clip_line(Line::styled(format!("  {l}"), p.warn()), w));
             }

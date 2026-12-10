@@ -7,6 +7,11 @@
 # Trailing slash matters: scopes to the directory tree.
 [includeIf "gitdir:~/dev/"]
 	path = ~/.gitconfig-work
+# A submodule gitdir of unity-core-playground's asset library shares one LFS store; the file is
+# written by that repo's scripts/setup/asset-library.sh (absent until it runs, which git ignores).
+# Without it a new worktree's module made ~28.8k empty lfs/objects dirs of its own.
+[includeIf "gitdir:**/modules/External/asset-library/"]
+	path = ~/.config/git/asset-library-lfs.inc
 # The macOS keychain, on macOS only. Elsewhere there is no git-credential-osxkeychain, and
 # naming it printed "'credential-osxkeychain' is not a git command" on every https fetch.
 [credential]

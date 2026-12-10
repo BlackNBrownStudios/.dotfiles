@@ -120,7 +120,7 @@ pub fn page(
         out[0].spans[0].style = p.bad();
     }
     for s in &c.says {
-        out.extend(wrapped("", s, p.warn(), p, w));
+        out.extend(wrapped("", s.full(), p.warn(), p, w));
     }
     let rows: Vec<Vec<Cell>> = shown.iter().map(|r| row(r, p)).collect();
     let none = if c.products.is_empty() {
@@ -163,7 +163,7 @@ pub fn dept(c: Option<&Coverage>, key: &str, id: &str, p: Palette, w: usize) -> 
         let mut out: Vec<Line<'static>> = c
             .says
             .iter()
-            .flat_map(|s| wrapped("  ", s, p.warn(), p, w))
+            .flat_map(|s| wrapped("  ", s.full(), p.warn(), p, w))
             .collect();
         out.push(Line::styled(
             format!("  {key} has no {id} row in Coverage."),
@@ -228,7 +228,7 @@ fn outbound(out: &mut Vec<Line<'static>>, d: &Dept, p: Palette, w: usize) {
             .outbound
             .iter()
             .map(|i| {
-                let style = match i.state {
+                let style = match i.state.as_ref() {
                     "sent" => Style::default(),
                     "review" => p.warn(),
                     _ => p.dim(),
@@ -248,7 +248,7 @@ fn outbound(out: &mut Vec<Line<'static>>, d: &Dept, p: Palette, w: usize) {
                     i.channel.clone().into(),
                     i.title.text().into(),
                     dash(&review).into(),
-                    cell(i.state, style),
+                    cell(i.state.as_ref(), style),
                     dash(&i.results).into(),
                     dash(&i.url).into(),
                 ]
@@ -285,14 +285,14 @@ fn checklist(out: &mut Vec<Line<'static>>, d: &Dept, p: Palette, w: usize) {
         .checks
         .iter()
         .map(|c| {
-            let style = match c.state {
+            let style = match c.state.as_ref() {
                 GAP => tone(c.level, p),
                 NOT_YET => p.dim(),
                 _ => Style::default(),
             };
             vec![
-                c.item.into(),
-                cell(c.state, style),
+                c.item.as_ref().into(),
+                cell(c.state.as_ref(), style),
                 dash(c.says.text()).into(),
                 dash(&c.evidence).into(),
             ]
@@ -424,6 +424,8 @@ pub(crate) mod tests {
         }
     }
 
+    const NO_NUMBERS: &str = "Not read: kb_project_number: no VictoriaMetrics";
+
     /// garden, a beta game whose Legal is red; demo, an app nothing feeds.
     pub fn coverage() -> Coverage {
         let mut legal = row_of("legal", DCell::Red);
@@ -441,15 +443,15 @@ pub(crate) mod tests {
         ];
         legal.checks = vec![
             Check {
-                item: "Privacy policy",
-                state: GAP,
+                item: "Privacy policy".into(),
+                state: GAP.into(),
                 says: Shown::note("answers 404"),
                 evidence: "https://example.com/privacy".into(),
                 level: Level::Bad,
             },
             Check {
-                item: "Content rating",
-                state: NOT_YET,
+                item: "Content rating".into(),
+                state: NOT_YET.into(),
                 says: Shown::note("no check yet"),
                 evidence: String::new(),
                 ..Default::default()
@@ -484,7 +486,7 @@ pub(crate) mod tests {
                 id: "261115-aaaaaa".into(),
                 channel: "reddit".into(),
                 title: hub_core::display::Shown::name("devlog"),
-                state: "review",
+                state: "review".into(),
                 created: Some(1_794_700_000),
                 ..Default::default()
             },
@@ -496,7 +498,7 @@ pub(crate) mod tests {
                 reviewed_by: "human".into(),
                 url: "https://bsky.app/x".into(),
                 results: "9 wishlist adds 7d".into(),
-                state: "sent",
+                state: "sent".into(),
                 sent: Some(1_794_650_000),
                 ..Default::default()
             },
@@ -532,7 +534,7 @@ pub(crate) mod tests {
             amber: 1,
             off: 7,
             departments: departments(),
-            says: vec!["Not read: kb_project_number: no VictoriaMetrics".into()],
+            says: vec![Shown::note(NO_NUMBERS)],
         }
     }
 

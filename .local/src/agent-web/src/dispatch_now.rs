@@ -14,11 +14,12 @@ use crate::cache::off;
 use crate::{ApiResult, Shared};
 
 /// Why the headroom file is not there, in the header read's own words.
-fn headroom_error(errors: &[String]) -> String {
+fn headroom_error(errors: &[hub_core::display::Shown]) -> String {
     errors
         .iter()
+        .map(hub_core::display::Shown::full)
         .find(|e| e.starts_with("headroom.json: "))
-        .cloned()
+        .map(String::from)
         .unwrap_or_else(|| "headroom.json: not read".into())
 }
 

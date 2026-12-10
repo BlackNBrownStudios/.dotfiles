@@ -168,8 +168,8 @@
   <text class="elabel" x="353" y="1378">no</text>
   <text class="step" x="36" y="1409">held</text>
   <rect class="decision" x="130" y="1386" width="430" height="46" rx="6"/>
-  <text class="label sm" x="345" y="1401">its own queue item still running here, or a nightly red after its</text>
-  <text class="label sm" x="345" y="1417">merged PR</text>
+  <text class="label sm" x="345" y="1401">its own queue item still running here, one whose recorded PR closed</text>
+  <text class="label sm" x="345" y="1417">without merging, or a nightly red after its merged PR</text>
   <path class="edge" d="M560,1409 H598"/>
   <text class="elabel" x="569" y="1403">yes</text>
   <rect class="keep" x="600" y="1386" width="250" height="46" rx="20"/>

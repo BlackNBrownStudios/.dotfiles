@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# agent-ask lib/store.sh, queue.sh, session.sh and the helpers view.sh, answer.sh and due.sh hold: the ask-store helpers the verbs share: option naming, field drops, load_ask, ages and wrapping, the queue holds, the human-cancel floor, parking and session lookups.
+# agent-ask lib/store.sh, queue.sh and session.sh: the ask-store helpers the verbs share: option naming, field drops, load_ask, the queue holds, the human-cancel floor, parking and session lookups.
 # Each case sources the lib (and the .local/lib files it reads) into the test; HOME is sandboxed. The setup and helpers are in common.bash beside it.
 # shard-seconds: 6 (an estimate, never measured)
 
@@ -13,7 +13,7 @@ core() {
   # The store helpers call the Rust front by $ASK_BIN, as the entry sets it: the sandbox's bin.
   ASK_BIN="$SANDBOX/bin"
   local lib
-  for lib in store queue session view answer due; do
+  for lib in store queue session; do
     # shellcheck source=/dev/null
     . "$REPO_ROOT/.local/src/agent-ask/lib/$lib.sh"
   done
@@ -61,23 +61,16 @@ STUB
   # An option that is a glob is read literally, never matched against the cwd.
   run named_options '*|keep' '*'
   assert_output '*'
-  # named_option: the one named option, else nothing and a failure.
-  run named_option 'a|b|c' 'go with b'
-  assert_success; assert_output 'b'
-  run named_option 'a|b|c' 'a or b'
-  assert_failure; assert_output ''
-  run named_option 'a|b|c' 'none of these'
-  assert_failure; assert_output ''
 }
 
-@test "core drop_field: drops those keys' lines in place, keeps every other line and leaves no temp file; drop_arm drops the arm and any extra key" {
+@test "core drop_field: drops those keys' lines in place, keeps every other line and leaves no temp file; dropping the arm is dropping its two keys and any extra" {
   core
   f="$ASKS_ROOT/demo/A1.md"
   printf '%s\n' 'id: A1' 'status: pending' 'assume_at: 2026-12-05T10:00:00Z' 'assume_answer: yes' \
     'verdict: hold' 'note: keeps assume_at: inside a value' 'assume_at:no-space' > "$f"
   drop_field "$f" verdict
   assert_equal "$(cat "$f")" "$(printf '%s\n' 'id: A1' 'status: pending' 'assume_at: 2026-12-05T10:00:00Z' 'assume_answer: yes' 'note: keeps assume_at: inside a value' 'assume_at:no-space')"
-  drop_arm "$f" status
+  drop_field "$f" assume_at assume_answer status
   assert_equal "$(cat "$f")" "$(printf '%s\n' 'id: A1' 'note: keeps assume_at: inside a value' 'assume_at:no-space')"
   run compgen -G "$f.*"
   assert_failure
@@ -95,27 +88,6 @@ STUB
   assert_equal "${ASK[options]}" 'a|b'
   assert_equal "${ASK[last]}" 'no newline'
   assert_equal "${#ASK[@]}" 5
-}
-
-@test "core age_of and wrap: minutes under an hour, hours under two days, then days; unparseable is empty; wrap indents every line to the card width" {
-  core
-  assert_equal "$(age_of "$(date -d '-5 minutes' +%FT%T%z)")" 5m
-  assert_equal "$(age_of "$(date -d '-90 minutes' +%FT%T%z)")" 1h
-  assert_equal "$(age_of "$(date -d '-47 hours' +%FT%T%z)")" 47h
-  assert_equal "$(age_of "$(date -d '-80 hours' +%FT%T%z)")" 3d
-  assert_equal "$(age_of "$(date -d '+2 hours' +%FT%T%z)")" 0m
-  run age_of 'not a date'
-  assert_success; assert_output ''
-  CARD_WIDTH=24 run wrap '  ' 'one two three four five six seven eight'
-  assert_success
-  for l in "${lines[@]}"; do
-    [[ "$l" == '  '[!\ ]* && "${#l}" -le 24 && "$l" != *' ' ]] || { echo "bad line: '$l'" >&2; return 1; }
-  done
-  read -ra words <<<"${lines[*]}"
-  assert_equal "${words[*]}" 'one two three four five six seven eight'
-  # A width under 20 wraps at 20, never narrower.
-  CARD_WIDTH=5 run wrap '' 'aaaa bbbb cccc dddd eeee ffff'
-  assert_line --index 0 'aaaa bbbb cccc dddd'
 }
 
 @test "core queue_waits and queue_holders: from one ask-holds read, by whole id; an unreadable queue holds nothing and says so in QUEUE_READ" {
@@ -142,6 +114,9 @@ STUB
   run human_cancel "$f"
   assert_success; assert_output 'hc-820, hc-821'
   assert_equal "$(tail -1 "$BATS_TEST_TMPDIR/aq.log")" 'human-work H1'
+  # Given the answer, the queue is asked about that answer.
+  run human_cancel "$f" keep
+  assert_equal "$(tail -1 "$BATS_TEST_TMPDIR/aq.log")" 'human-work H1 --answer keep'
   holds_stub 0 ''
   run human_cancel "$f"
   assert_failure; assert_output ''

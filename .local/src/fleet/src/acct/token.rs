@@ -84,17 +84,23 @@ pub fn token(c: &Ctx, arg: &str) -> i32 {
 /// without one starts signed out (check tokens trips on it). The pane's shell reads the token again
 /// at launch, so it is never in a pane's command line.
 pub fn token_prefix(c: &Ctx, arg: &str) -> i32 {
-    let Some(name) = c.acct_name(arg) else {
-        return 0;
-    };
-    if acct_token(c, &name, true).is_some() {
-        let word = if arg.is_empty() { "-" } else { arg };
-        print!(
-            "CLAUDE_CODE_OAUTH_TOKEN=\"$(claude-acct token {})\" ",
-            shell_quote(word)
-        );
-    }
+    print!("{}", token_prefix_text(c, arg));
     0
+}
+
+/// What `token_prefix` prints: the prefix, or nothing.
+pub fn token_prefix_text(c: &Ctx, arg: &str) -> String {
+    let Some(name) = c.acct_name(arg) else {
+        return String::new();
+    };
+    if acct_token(c, &name, true).is_none() {
+        return String::new();
+    }
+    let word = if arg.is_empty() { "-" } else { arg };
+    format!(
+        "CLAUDE_CODE_OAUTH_TOKEN=\"$(claude-acct token {})\" ",
+        shell_quote(word)
+    )
 }
 
 /// The token dir on the far host, expanded there.
@@ -110,7 +116,11 @@ fn push_cmd(n: &str, sum: &str) -> String {
 }
 
 /// `cmd` with `input` on its stdin; true when it ran and exited 0.
-fn run_with_stdin(cmd: &mut Command, input: &[u8], stdout: Stdio) -> Option<(bool, Vec<u8>)> {
+pub(crate) fn run_with_stdin(
+    cmd: &mut Command,
+    input: &[u8],
+    stdout: Stdio,
+) -> Option<(bool, Vec<u8>)> {
     let mut child = cmd.stdin(Stdio::piped()).stdout(stdout).spawn().ok()?;
     let mut pipe = child.stdin.take()?;
     let wrote = pipe.write_all(input).is_ok();

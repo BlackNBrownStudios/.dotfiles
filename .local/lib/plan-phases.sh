@@ -114,7 +114,9 @@ PLAN_ITEMS_JQ='def replay: (.from // "") == "canary";
   def holds_plan($p): ($p | split("/") | last) as $b
   | (((.plan // "") | split("/") | last) == $b)
     or ((replay | not) and ([(.task // "") | match("(?i)\\bphases? [^\\s:,]+(?: and [^\\s:,]+)* of (the plan )?([~/][^\\n]*)"; "g").captures[1].string
-         | (index("/" + $b)) as $i | select($i != null and (.[:$i] | test("[:;] |\\.md ") | not))] | length > 0));'
+         | (index("/" + $b)) as $i | select($i != null and (.[:$i] | test("[:;] |\\.md ") | not))] | length > 0));
+  def holds_any_plan: ((.plan // "") != "")
+    or ((replay | not) and ((.task // "") | test("(?i)\\bphases? [^\\s:,]+(?: and [^\\s:,]+)* of (the plan )?[~/]")));'
 # A jq def, the one rule for who owns a started board row, read by fleet-dispatch's orphan pass and fleet-bench's
 # board_orphan_started so the two agree (ar-6517): an item of $items (active items plus plan_gated_rows) on its lane
 # names it as its `row` or the board:<project>:<id> it came from, or in its `takes` (either lane); or it is a plan
@@ -132,12 +134,15 @@ ROW_OWNED_JQ="$PLAN_ITEMS_JQ"'def row_plan: (.details // []) | if type == "array
 # mentions a phase elsewhere in its text, holds none: 2026-11-05 hub/dotfiles:5 read DONE with P7a and
 # P7c open because such an item cited its plan (ar-288). The plural ("Phases 2 and 3 of
 # the plan ...") is a phase promoted from its row, add_plan's brief under the row title (owners.rs holds_phase).
+# holds_any_plan: true of every item holds_plan is true of for some plan (its test without the file name), so
+# fleet-sessions keeps only those once a pass and runs holds_plan per row on them alone (ar-8333). A prefilter
+# with no Rust copy: widen it with holds_plan.
 
 # A jq def, the one test of an urgent or high chain successor: a queue item with an `after:` key that is a plan
 # phase (a `plan:` line or a phase brief, agent-queue's PHASE_BRIEF_RE) or a `validate` item, the jq form of
 # agent-queue's stack_dependent (src/queue/hold.rs). It is the next step of work already started, and chain-lag times its handoff
 # (chain_handoff_p90_max). Read by agent-queue's ORDER (first in its tier) and fleet-dispatch's SHARE_JQ (the
-# `chain` share door, the chain floor), so the order and the gates agree on which items they are (ar-4436).
+# `chain` share door) and fleet-dispatch pass_order, so the order and the gates agree on which items they are (ar-4436).
 # shellcheck disable=SC2016,SC2034  # literal jq; read by the scripts that source this file
 CHAIN_JQ='def chain_high: (.after // "") != "" and ((.priority // "") | test("^(urgent|high)$"))
   and ((.plan // "") != "" or ((.tags // "") | if type == "array" then join(" ") else tostring end | " \(.) " | contains(" validate "))
@@ -199,6 +204,7 @@ plan_session_phases() {
   local tgt n
   IFS=$'\t' read -r tgt n < <(plan_pointer "$1") || true
   if [ -z "${tgt:-}" ]; then plan_phase_list "$1"; return; fi
+  # bounded: a number, flag or timestamp
   plan_phase_list "$tgt" | jq -c --argjson n "$n" 'if $n < 1 then [] else [first(.[] | select(.n == $n)) // empty] end'
 }
 
@@ -279,32 +285,57 @@ plan_project() {
 # plan_epic_verdict finds its verdict by.
 plan_epic_tag() { printf '#plan/%s\n' "$(basename "$1" .md)"; }
 
-# plan_epic_verdict <plan file> -> where its `epic: new` proposal stands, from the chain event log of the
-# tag the approval put on it (`notes log --trace '#plan/<slug>'`, plan-approved.sh), its newest verdict
-# first: "epic <id>" once filed (a hand session's own add, or inbox-triage's dup that joins the line to
-# the epic it filed or found), "dropped <why>" once triage dropped it, "pending" while its line waits,
-# "none" when nothing was proposed, "unknown" when the record could not be read (notes missing or
-# failing: it exits 1 with "no event in the record matches" only when nothing matched). Nothing for a
-# plan with no `epic: new` line.
+# plan_epic_verdict <plan file> -> where its `epic: new` proposal stands, newest verdict first: "epic <id>" once
+# the epic is filed or joined (read from the board, see plan_epic_board), "dropped <why>" once triage dropped it,
+# "pending" while its line waits, "none" when nothing was proposed, "unknown" when the record could not be read
+# (notes missing or failing: it exits 1 with "no event in the record matches" only when nothing matched). The
+# last three come from the chain event log of the tag the approval put on it (`notes log --trace '#plan/<slug>'`,
+# plan-approved.sh), which only the machine that ran inbox-triage holds. Nothing for a plan with no `epic: new` line.
 plan_epic_verdict() { plan_epic_verdicts "$1" | cut -f2-; }
 
+# plan_epic_board <tag>... -> "tag \t id" for each plan tag that an epic row of the board names: the epic's own
+# text, or a `was:` detail line (triage's file and dup verdicts keep the proposal's words there, so the row holds
+# its `#plan/<slug>`). The board is the synced notes vault, so a plan approved on one machine reads the epic that
+# inbox-triage filed on another (ar-8334: razer ruled a plan a dup of ar-8003 and the workstation read pending
+# for 25 minutes from its own log). An open epic wins over a closed one, then the last in sheet order. A closed epic
+# the sweep already rolled into versions/ is not in the feed, and a board that cannot be read prints nothing:
+# the caller then reads the log. One pass over the epics' words indexes the asked tags, the later epic
+# overwriting: a scan of every epic per tag was 0.8 s of each fleet-bench epics read over 35 tags (ar-8371).
+plan_epic_board() {
+  # shellcheck disable=SC2016  # literal jq
+  notes board --json 2>/dev/null | jq -r --args '
+    ($ARGS.positional | map({key: ., value: true}) | from_entries) as $want
+    | reduce (((.done // []) + (.rows // []))[] | select(.type == "epic" and (.id // "") != "")) as $r ({};
+        reduce ([$r.text // "", (($r.details // [])[] | strings | select(startswith("was: ")))][] | splits("\\s+")
+                | select($want[.])) as $t (.; .[$t] = $r.id))
+    | . as $hit | $ARGS.positional[] | select($hit[.] != null) | "\(.)\t\($hit[.])"' "$@" 2>/dev/null
+}
+
 # plan_epic_verdicts <plan file>... -> "file \t verdict" (plan_epic_verdict) for each plan with an `epic: new`
-# line, from one read of the record: many plans trace the tags' shared prefix `#plan/`, whose events hold
-# every one of theirs, and each verdict reads only the events whose words hold its own tag. A trace per
-# plan was 0.47 s each, ten of them on every fleet-bench epics read (ar-7871).
+# line. One board read settles every plan whose epic is filed; the rest read the record once: many plans trace
+# the tags' shared prefix `#plan/`, whose events hold every one of theirs, and each verdict reads only the
+# events whose words hold its own tag. A trace per plan was 0.47 s each, ten of them on every fleet-bench epics
+# read (ar-7871).
 plan_epic_verdicts() {
-  local f files=() tags=() trace log rc v
+  local f files=() tags=() rest=() restags=() trace log rc v i t id
+  local -A filed=()
   for f; do
     [ -n "$(plan_epic_new "$f")" ] || continue
     files+=("$f"); tags+=("$(plan_epic_tag "$f")")
   done
   [ "${#files[@]}" -gt 0 ] || return 0
-  if [ "${#files[@]}" -eq 1 ]; then trace=${tags[0]}; else trace='#plan/'; fi
+  while IFS=$'\t' read -r t id; do filed[$t]=$id; done < <(plan_epic_board "${tags[@]}")
+  for i in "${!files[@]}"; do
+    if [ -n "${filed[${tags[i]}]:-}" ]; then printf '%s\tepic %s\n' "${files[i]}" "${filed[${tags[i]}]}"
+    else rest+=("${files[i]}"); restags+=("${tags[i]}"); fi
+  done
+  [ "${#rest[@]}" -gt 0 ] || return 0
+  if [ "${#rest[@]}" -eq 1 ]; then trace=${restags[0]}; else trace='#plan/'; fi
   log=$(notes log --trace "$trace" --json 2>&1)
   rc=$?
   if [ "$rc" -ne 0 ]; then
     if [ "$rc" -eq 1 ] && [[ "$log" == "no event in the record matches"* ]]; then v=none; else v=unknown; fi
-    for f in "${files[@]}"; do printf '%s\t%s\n' "$f" "$v"; done
+    for f in "${rest[@]}"; do printf '%s\t%s\n' "$f" "$v"; done
     return 0
   fi
   # shellcheck disable=SC2016  # literal jq
@@ -318,8 +349,8 @@ plan_epic_verdicts() {
             else "epic \($v.id)" end
         end;
     $ARGS.positional as $a | ($a | length / 2) as $n
-    | range(0; $n) as $i | "\($a[$i])\t" + verdict($a[$n + $i])' "${files[@]}" "${tags[@]}" <<<"$log" 2>/dev/null \
-    || for f in "${files[@]}"; do printf '%s\tunknown\n' "$f"; done
+    | range(0; $n) as $i | "\($a[$i])\t" + verdict($a[$n + $i])' "${rest[@]}" "${restags[@]}" <<<"$log" 2>/dev/null \
+    || for f in "${rest[@]}"; do printf '%s\tunknown\n' "$f"; done
 }
 
 # plan_epic_settle <plan file> <id>: the plan's `epic: new` line becomes `epic: <id>`, so the epic reads
@@ -372,13 +403,15 @@ plan_epic_propose() {
 # list (PHASE_LIST_JQ); an `epic: new` plan takes its verdict from one record read (plan_epic_verdicts).
 # Five forks a plan, chunked side by side, was 4.7 s over 655 plans (ar-1737, ar-7871).
 epic_plans() {
-  local d f seen=" " dirs files=() noid=() tmp rc=0
+  # seen is a map, not a string matched by glob: the glob grew with every name, 1.1 s over 3551 plans (ar-8371)
+  local d f dirs files=() noid=() tmp rc=0
+  local -A seen=()
   IFS=: read -ra dirs <<<"$PLAN_DIRS"
   for d in "${dirs[@]}"; do
     [ -d "$d" ] || continue
     while IFS= read -r f; do
-      case "$seen" in *" ${f##*/} "*) continue ;; esac
-      seen+="${f##*/} "
+      [ -z "${seen["${f##*/}"]+x}" ] || continue
+      seen["${f##*/}"]=1
       files+=("$f")
     done < <(grep -rl --include='*.md' '^epic:' "$d" 2>/dev/null | sort)
   done
@@ -468,8 +501,8 @@ plan_loose_rows() {
   for id in $filed; do ids+=(--id "$id"); done
   board="$(notes board --json "${ids[@]}" 2>/dev/null)" && [ -n "$board" ] || return 1
   taken="$(plan_taken_rows "$1" | jq -Rsc 'split("\n") | map(select(. != ""))')"
-  jq -r --arg own "${3:-}" --arg phase_re "$_PLAN_PHASE_ROW_RE" --argjson taken "$taken" '.rows[]?
-    | select(.state == "open" and (.lane // "agent") == "agent" and .id != $own and (.id | IN($taken[]) | not))
+  jq -r --arg own "${3:-}" --arg phase_re "$_PLAN_PHASE_ROW_RE" --slurpfile taken <(printf '%s\n' "$taken") '.rows[]?
+    | select(.state == "open" and (.lane // "agent") == "agent" and .id != $own and (.id | IN($taken[0][]) | not))
     | select((.details // []) | if type == "array" then join("\n") else tostring end
         | test($phase_re) | not)
     | .id' <<<"$board"
@@ -576,6 +609,7 @@ _plans_loose() {
   if [ $# -gt 0 ]; then printf '%s\n' "$1" > "$tmp/files"
   else
     [ -s "$ledger" ] || return 0
+    # bounded: arithmetic, one number
     jq -sr --argjson since "$(( $(date +%s) - PLAN_LEDGER_DAYS * 86400 ))" 'map(select(.epoch >= $since))
       | group_by(.plan | split("/") | last) | map(max_by(.epoch)) | sort_by(-.epoch) | .[].plan' "$ledger" > "$tmp/files" || return 1
   fi
@@ -596,6 +630,7 @@ _plans_loose() {
     # a finished plan (plan_open's one test) owns no row of its epic: the epic's later rows are its own work, already
     # on the board (2026-12-08: one-change plans with Results held 58 of 113 loose rows)
     open=true; plan_open "$p" || open=false
+    # bounded: a flag
     jq -nc --arg p "$p" --arg b "$base" --arg e "$epic" --argjson o "$open" '{plan: $p, base: $b, epic: $e, open: $o}' >> "$tmp/plans"
   done < "$tmp/files"
   [ -s "$tmp/plans" ] || return 0
@@ -625,7 +660,7 @@ _plans_loose() {
   # a row any of these plans takes is owned, whichever plan found it loose
   : > "$tmp/taken"
   while IFS= read -r p; do
-    jq -nc --argjson t "$(plan_taken_rows "$p" | jq -Rsc 'split("\n") | map(select(. != ""))')" '$t' >> "$tmp/taken"
+    plan_taken_rows "$p" | jq -Rsc 'split("\n") | map(select(. != ""))' >> "$tmp/taken"
   done < <(jq -r .plan "$tmp/cand" | awk '!seen[$0]++')
   jq -c --slurpfile t "$tmp/taken" '($t | add // []) as $taken | select(.row | IN($taken[]) | not)' "$tmp/cand" |
     jq -c -s 'reduce .[] as $c ({seen: {}, out: []}; if .seen[$c.row] then . else .seen[$c.row] = 1 | .out += [$c] end) | .out[]'
@@ -817,7 +852,8 @@ plans_orphaned() {
       mine="$(jq -sc --arg b "${plan##*/}" 'map(select((.plan | split("/") | last) == $b) | {row, project, title})' <<<"$loose")"
       [ "$mine" != "[]" ] || continue
     fi
-    if [ -n "$mine" ]; then jq -c --argjson l "$mine" '. + {loose: $l}' <<<"$line"; else printf '%s\n' "$line"; fi
+    if [ -n "$mine" ]; then jq -c --slurpfile l <(printf '%s\n' "$mine") '. + {loose: $l[0]}' <<<"$line"; else printf '%s\n' "$line"; fi
+  # bounded: arithmetic, one number
   done < <(jq -sc --arg live "$live" --slurpfile items "$items" \
     --argjson since "$(( $(date +%s) - PLAN_LEDGER_DAYS * 86400 ))" "$PLAN_ITEMS_JQ"'
     ($live | split("\n")) as $live
