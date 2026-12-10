@@ -796,6 +796,8 @@ pub struct ProjectHours {
 /// `project`'s row of `grid`, read out of the one grid `merges_by_hour` built, so a project's own
 /// page buckets nothing itself.
 pub fn project_hours(grid: &HourGrid, project: &str) -> ProjectHours {
+    // The grid's rows are keyed by `pr_project`, through the name index; look up the same way.
+    let project = project_map::canonical(project);
     grid.rows
         .iter()
         .find(|r| r.project == project)

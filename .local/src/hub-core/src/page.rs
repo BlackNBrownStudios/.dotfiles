@@ -1482,6 +1482,9 @@ mod tests {
             ..Default::default()
         };
         p.with_merges_today(Some(&rec), &chrono::Utc);
-        assert_eq!(to_json(&p)["merges_today"]["counts"], serde_json::json!([2, 0, 1]));
+        assert_eq!(
+            to_json(&p)["merges_today"]["counts"],
+            serde_json::json!([2, 0, 1])
+        );
     }
 }

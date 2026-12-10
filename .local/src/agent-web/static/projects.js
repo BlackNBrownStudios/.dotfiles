@@ -261,9 +261,6 @@ const pTimeline = (t) => pLines(t.notes, "muted") + t.lines.map((l) => {
 // in full (the badge's `link`, a hub_core::links address), hued by its level.
 const badgeLine = (label, b) => (b ? `<div class="cline">${label}: ${b.link ? `<a class="${b.level === "ok" ? "" : b.level}" href="${esc(b.link)}">${esc(shownFull(b.says))}</a>` : esc(shownFull(b.says))}</div>` : "");
 
-// The opened project's header: the card, its goal, one epics line per version, Flow, releases, checks, alerts and the next stage's
-// gate (a link to Stage), then the inner tab strip, the count on Overview being what needs the
-// human and on Stage the failing checks.
 // The project's merged PRs today by local hour: its row of the day record's grid
 // (hub_core::boards::project_hours, served as page.merges_today), placed into the 24 hours as the
 // Log tab's byHour places the all-project grid. Null is no record for today yet.
@@ -278,6 +275,9 @@ function pMerges(m) {
   return `<div class="cline">merged today: ${m.total}</div>${columns(cols, { height: 60 })}`;
 }
 
+// The opened project's header: the card, its goal, one epics line per version, Flow, releases, checks, alerts and the next stage's
+// gate (a link to Stage), then the inner tab strip, the count on Overview being what needs the
+// human and on Stage the failing checks.
 function pOpened(c) {
   let html = `<div class="kb-card qitem pcard">` + pTop(c, [c.state && statePill(c.state, c.state_level), cchip("", esc(c.stage || "no stage"))]) +
     `<div class="pgoal">${c.goal ? esc(c.goal) : `<span class="muted">no goal set</span>`}</div>` +
