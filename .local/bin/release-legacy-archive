@@ -126,23 +126,15 @@ jq -c --arg k "$repo_key" --slurpfile tm "$tmp/tagmap" --slurpfile own <(printf 
   | . + {version: $v, project: ($own[0][.environment] // $tm[0][$v].project // $k)}' "$tmp/deploys.raw" >"$tmp/deploys"
 : >"$tmp/dprov"
 for p in $(jq -r .project "$tmp/deploys" | sort -u); do
-  mapfile -t vs < <(jq -r --arg p "$p" 'select(.project == $p) | .version' "$tmp/deploys" | sort -u)
-  "$RELEASE_STATE" provenance "$p" "${vs[@]}" 2>/dev/null | jq -c --arg p "$p" '. + {project: $p}' >>"$tmp/dprov" \
+  # Each (version, recorded) pair: release-state places a version with no x.y.z by its date.
+  mapfile -t vs < <(jq -rs --arg p "$p" '[.[] | select(.project == $p and (.version | tostring | test("^[^\t\n]+$")))
+    | [(.version | tostring), (.created_at | fromdate)]] | unique[][]' "$tmp/deploys")
+  "$RELEASE_STATE" provenance --dated "$p" "${vs[@]}" 2>/dev/null | jq -c --arg p "$p" '. + {project: $p}' >>"$tmp/dprov" \
     || die "release-state provenance $p failed"
 done
-# A version with no x.y.z (a sha, `latest`) has no place on a line, so provenance reads it outside
-# once its project has one; recorded before that project's oldest flow tag it is legacy, held to
-# its date as a run with no tag is. Only a covered project's start is known here: one with no
-# tags read keeps provenance's verdict.
-jq -s 'group_by(.project) | map({(.[0].project): ([.[] | select(.provenance == "flow") | .at | numbers] | min)})
-  | add // {}' "$tmp/tags" >"$tmp/starts"
-jq -s --slurpfile pv "$tmp/dprov" --slurpfile st "$tmp/starts" '
-  ($pv | map({("\(.project)\t\(.value)"): .provenance}) | add // {}) as $pm
-  | map(. + {provenance: ($pm["\(.project)\t\(.version)"] // "legacy")})
-  | map(.project as $p
-        | if .provenance == "outside" and (.version | test("[0-9]+\\.[0-9]+\\.[0-9]+") | not)
-             and ($st[0] | has($p)) and (.created_at | fromdate) < ($st[0][$p] // infinite)
-          then .provenance = "legacy" else . end)
+jq -s --slurpfile pv "$tmp/dprov" '
+  ($pv | map({("\(.project)\t\(.value)\t\(.at)"): .provenance}) | add // {}) as $pm
+  | map(. + {provenance: ($pm["\(.project)\t\(.version)\t\(.created_at | fromdate)"] // "legacy")})
   | map(select(.provenance == "legacy")) | sort_by(.created_at) | reverse' "$tmp/deploys" >"$tmp/legacy-deploys" \
   || die "could not hold the Deployments of $slug to their provenance"
 
