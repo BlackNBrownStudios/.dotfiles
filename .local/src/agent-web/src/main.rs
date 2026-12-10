@@ -389,7 +389,7 @@ fn router(state: Shared) -> Router {
         .route("/api/sprints/page", get(sprints::page))
         .route("/api/sprints/across", get(sprints::across))
         .route("/api/deliverables", get(deliverables::get))
-        .route("/api/stages", get(stages::get))
+        .route("/api/stages", get(stages::get_projects))
         .route("/api/stages/requirements", get(stages::get_requirements))
         .route("/api/projects", get(projects::get))
         .route("/api/projects/prio", post(projects::set_prio))

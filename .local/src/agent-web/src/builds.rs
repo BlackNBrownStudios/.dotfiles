@@ -123,11 +123,6 @@ async fn shown(
     cache.body(key, &["rows"], move || draw(&b, &q)).await
 }
 
-/// A ledger append: the kept read is answered once more and refreshed behind it.
-pub fn outdate() {
-    READ.outdate();
-}
-
 /// The log tail of the run `key` names. The outer error is a request that names no run; the
 /// inner one, a log that could not be fetched.
 pub async fn log(key: RunKey) -> Result<String, String> {

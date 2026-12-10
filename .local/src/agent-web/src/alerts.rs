@@ -52,8 +52,8 @@ const REDS_SECS: u64 = 120;
 /// fix filed shows inside a minute (agent-web-bug-bash-1207).
 // mechanism: a bound on how often a costly read reruns, no operator choice
 const REDS_EVERY: Duration = Duration::from_secs(60);
-/// A fix item filed, started or finished outdates the fixes and every owner.
-const KINDS: [&str; 1] = ["queue"];
+// A fix item filed, started or finished outdates the fixes and every owner: the queue's kinds.
+use crate::queue::KINDS;
 /// A page spooled or resent is a line in agent-notify's ledger, which the watcher names `actions`.
 /// A flush that writes no ledger line shows inside this.
 const PENDING_SECS: u64 = 60; // mechanism: a backstop; the actions event outdates it

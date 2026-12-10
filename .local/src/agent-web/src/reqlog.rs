@@ -15,9 +15,9 @@ use axum::response::Response;
 
 pub const SLOW: Duration = Duration::from_secs(2);
 
-/// The largest failed answer whose body is read into the log line: an error body is one line. A
-/// larger one, or one of unknown length, is passed on untouched and logged without its words.
-const ERROR_BODY_MAX: u64 = 64 * 1024;
+/// A failed answer larger than `ERROR_BODY_MAX`, or of unknown length, is passed on untouched and
+/// logged without its words: an error body is one line.
+use crate::audit::ERROR_BODY_MAX;
 
 /// What one request's line says, or None when it answered in time.
 fn verdict(status: Option<StatusCode>, took: Duration) -> Option<&'static str> {
@@ -71,12 +71,12 @@ pub async fn log(req: Request, next: Next) -> Response {
         .headers()
         .get(header::CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok()?.parse::<u64>().ok())
-        .is_some_and(|n| n <= ERROR_BODY_MAX);
+        .is_some_and(|n| n <= ERROR_BODY_MAX as u64);
     if !res.status().is_server_error() || !small {
         return res;
     }
     let (parts, body) = res.into_parts();
-    match to_bytes(body, ERROR_BODY_MAX as usize).await {
+    match to_bytes(body, ERROR_BODY_MAX).await {
         Ok(bytes) => {
             seen.said = format!(": {}", String::from_utf8_lossy(&bytes).trim());
             Response::from_parts(parts, Body::from(bytes))

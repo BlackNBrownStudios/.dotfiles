@@ -225,7 +225,6 @@
 .local/src/agent-web/src/queue.rs QUEUE_SECS
 .local/src/agent-web/src/releases.rs CHECKS_SECS
 .local/src/agent-web/src/reports.rs CACHE_SECS
-.local/src/agent-web/src/reqlog.rs ERROR_BODY_MAX
 .local/src/agent-web/src/schedules.rs CACHE_SECS
 .local/src/agent-web/src/sessions.rs CACHE_SECS
 .local/src/agent-web/src/sessions.rs CAPACITY_SECS
