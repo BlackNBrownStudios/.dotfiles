@@ -1,8 +1,7 @@
 //! Which rows of the human's sheets are still open: the one reader of the lab sheets
 //! (`<notes>/lab/**/README.md`), the work profiles' sheets (`<notes>/employment/**/README.md`) and
 //! the outbox (`<notes>/outbox.md`, where a row waits for inbox-triage). agent-ask asks it whether
-//! the row an action ask filed is still open (its answer is the row's close), hub-core's
-//! `chore_open` whether a chore hold's row is. Only those files: a doc quoting a row is no record
+//! the row an action ask filed is still open (its answer is the row's close). Only those files: a doc quoting a row is no record
 //! of it.
 
 use std::path::Path;

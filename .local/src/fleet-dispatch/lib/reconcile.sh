@@ -365,6 +365,8 @@ settle_answered_gates() {
   [ -z "$GATES_FAILED" ] || return 0
   board=$(notes board --json 2>/dev/null) || return 0
   while IFS=$'\x1f' read -r prof p id t; do
+    # shellcheck disable=SC2086  # $t is a space-separated tag list
+    regate_human_holds "$prof" "$p" "$id" $t
     for g in $t; do
       [[ $g == ask/?* && $g != ask/*/left ]] && [ "${GATE_ST[$g]:-}" = dead ] || continue
       aid=${g#ask/}; aid=${aid%%/*}
@@ -579,36 +581,35 @@ drop_cancelled_row() {
 # post files a second row for the same act (18 orphan holds from hc-1712 and hc-1713, 2026-12-08, ar-8410). Cancelled
 # after it was routed (agent-ask marks `routed_cancelled:`, or a later cancel's reason replaced "routed at ..."), the
 # act is off whatever its row or hold says, own or joined: the row keeps its dead gate for starved, dropped only when
-# the human's dated words say close (cancel_closes_row). Otherwise a row-routed ask stands for the act and its gate
-# stays: the human closing the sheet row answers the ask, and the answered gate comes off as any does. A hold-routed
-# one follows its hold: a standing hold gates the row (#hold/<hold>), and a hold gone means the human did the act, so
-# the dead gate comes off; a hold agent-hold cannot read leaves the row for the next pass. Returns 1, doing nothing,
-# for an ask never routed, which the caller settles as any cancel.
+# the human's dated words say close (cancel_closes_row). Otherwise the ask stands for the act and the row keeps its
+# #ask gate: the human closing the sheet row (or releasing a legacy hold) answers the ask (agent-ask's settle_released),
+# and the answered gate comes off as any does. No hold is read or joined: the wait shows as the ask, never as a hold the
+# human could release (ar-8574). Returns 1, doing nothing, for an ask never routed, which the caller settles as any cancel.
 settle_routed_gate() {
-  local prof=$1 p=$2 id=$3 g=$4 aid=$5 ask=$6 rsn=$7 t=$8 rh rr rc=0
-  rh=$(sed -n '/^routed_hold: */{s///p;q;}' <<<"$ask")
-  rr=$(sed -n '/^routed_row: */{s///p;q;}' <<<"$ask")
-  [ -n "$rh$rr" ] || return 1
+  local prof=$1 p=$2 id=$3 g=$4 aid=$5 ask=$6 rsn=$7 t=$8
+  [ -n "$(sed -n '/^routed_\(hold\|row\): */{s///p;q;}' <<<"$ask")" ] || return 1
   if [ -n "$(sed -n '/^routed_cancelled: */{s///p;q;}' <<<"$ask")" ] ||
     [[ $(sed -n '/^closed_reason: */{s///p;q;}' <<<"$ask") != "routed at "* ]]; then
     cancelled_by_human "$rsn" && cancel_closes_row "$rsn" "$t" "$g" && drop_cancelled_row "$prof" "$p" "$id" "$g" "$aid" "$rsn"
-    return 0
-  fi
-  [ -z "$rr" ] || return 0
-  agent-hold check --no-caller "$rh" </dev/null >/dev/null 2>&1 || rc=$?
-  case "$rc" in 0|1) ;; *) say "settle_answered_gates: hold $rh of routed ask $aid could not be read ($p row $id)"; return 0 ;; esac
-  if [ "$rc" = 1 ]; then
-    if np "$prof" ptask "$p" --agent tag --add "hold/$rh" --remove "$g" "$id" </dev/null >/dev/null 2>&1; then
-      logline "moved $p row $id from #$g to #hold/$rh: ask $aid was routed to the human's sheet as that hold"
-    else
-      say "settle_answered_gates: could not retag $p row $id from #$g to #hold/$rh"
-    fi
-  elif np "$prof" ptask "$p" --agent tag --remove "$g" "$id" </dev/null >/dev/null 2>&1; then
-    logline "took #$g off $p row $id: ask $aid was routed as hold $rh, which the human released"
-  else
-    say "settle_answered_gates: could not take #$g off $p row $id"
   fi
   return 0
+}
+
+# regate_human_holds <profile> <project> <row id> <tag>... -- a row an earlier pass moved onto `#hold/human-<id>`
+# (the hold agent-ask set for an action ask, before ar-8573) goes back to `#ask/<id>`, the ask that stands for the
+# act, once: the wait reads as the ask, not a hold the human could release. A hold named for no ask on file is left.
+regate_human_holds() {
+  local prof=$1 p=$2 id=$3 g aid; shift 3
+  for g in "$@"; do
+    [[ $g == hold/human-?* ]] || continue
+    aid=${g#hold/human-}
+    ask_show "$aid" >/dev/null || continue
+    if np "$prof" ptask "$p" --agent tag --add "ask/$aid" --remove "$g" "$id" </dev/null >/dev/null 2>&1; then
+      logline "moved $p row $id from #$g back to #ask/$aid: the ask stands for the act, no hold is joined"
+    else
+      say "settle_answered_gates: could not retag $p row $id from #$g to #ask/$aid"
+    fi
+  done
 }
 
 repose_ask() {
@@ -620,9 +621,8 @@ repose_ask() {
   ctx=${A[context]}
   [[ $ctx != "$REPOSED_MARK"* ]] || return 0
   new=$(cat "$REPOSED/$aid" 2>/dev/null)
-  # The record is the new ask's id, or hold/<name> when post routed the re-post to a hold (below).
-  if [[ $new =~ ^hold/human-[A-Za-z0-9_-]+$ ]]; then gate=$new
-  elif [[ $new =~ ^[A-Za-z0-9_-]+$ ]] && ask_show "$new" >/dev/null; then gate="ask/$new${g#ask/$aid}"
+  # The record is the new ask's id.
+  if [[ $new =~ ^[A-Za-z0-9_-]+$ ]] && ask_show "$new" >/dev/null; then gate="ask/$new${g#ask/$aid}"
   else
     # An ask filed with no project sits in _unscoped, which post refuses as no canonical project, so the
     # row's project asks it (ar-5747: IFvaqg on ar-3131 failed on every pass of 2026-12-07).
