@@ -145,6 +145,10 @@ EOF2
   run so_transcript_prs "$TR/empty.jsonl"
   [ "$status" -eq 0 ]
   [ "$output" = '{"prs":[]}' ]
+  # a raw NUL in the file: grep without -a would print "Binary file matches" in place of the claim
+  { printf '{"type":"user","message":{"content":"x\0y"}}\n'
+    printf '%s\n' '{"type":"pr-link","sessionId":"sess-n","prNumber":51,"prUrl":"https://github.com/o/r/pull/51","prRepository":"o/r"}'; } > "$TR/nul.jsonl"
+  assert_equal "$(so_transcript_prs "$TR/nul.jsonl" | jq -r '[.prs[].number] | join(",")')" 51
 }
 
 @test "so_session_prs: the same .prs as so_session_metrics, a subagent's PR included (ar-8333 on P1 ar-5419)" {
