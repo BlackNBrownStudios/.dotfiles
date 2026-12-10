@@ -274,12 +274,6 @@ fn said(v: &Option<String>) -> Option<&str> {
     v.as_deref().map(str::trim).filter(|v| !v.is_empty())
 }
 
-fn said_shown(v: &Option<crate::display::Shown>) -> Option<&str> {
-    v.as_ref()
-        .map(|s| s.full().trim())
-        .filter(|v| !v.is_empty())
-}
-
 /// One of the ledger's UTC stamps (`2026-11-03T10:00:00Z`, or an older `2026-11-03T10:00`).
 fn stamp(s: &str) -> Option<chrono::DateTime<chrono::Utc>> {
     chrono::DateTime::parse_from_rfc3339(s.trim())
@@ -675,7 +669,7 @@ impl Item {
             State::Review => Wait::Merge,
             State::Waiting if self.extra_str("ask").is_some() => Wait::Ask,
             State::Waiting if self.extra_str("report").is_some() => Wait::Report,
-            State::Waiting if said_shown(&self.note).is_some() => Wait::Parked,
+            State::Waiting if self.note.as_ref().is_some_and(|n| !n.is_empty()) => Wait::Parked,
             State::Waiting => Wait::Question,
             _ => return None,
         })

@@ -1047,6 +1047,11 @@ test("an opened running item draws its session's Next phase on one line, the who
     // NEGATIVE CONTROL: a session with no next phase draws no Next line.
     run(`st.agents[0].phases.next = null`);
     assert.doesNotMatch(draw(), /qnext/);
+    // An empty Shown (a next phase or note with no words) is no line either.
+    run(`st.agents[0].phases.next = { role: "next", text: "" }`);
+    assert.doesNotMatch(draw(), /qnext/);
+    opened(item("w2", { state: "running", session: "lab:w-2", note: { role: "note", text: "" } }));
+    assert.doesNotMatch(draw(), /qhold/);
   } finally { run("st.agents = []"); }
 });
 

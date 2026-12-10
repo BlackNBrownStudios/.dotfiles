@@ -531,6 +531,11 @@ pub struct Loaded {
 }
 
 impl Loaded {
+    /// The note's whole words, for a page that draws them as a plain line.
+    pub fn note_words(&self) -> Option<String> {
+        self.note.as_ref().map(|n| n.full().to_string())
+    }
+
     /// These results with each failure of a test in `held` (a quarantine's names) marked
     /// `quarantined`. Applied per read, so the cached results never go stale on a quarantine change.
     pub fn quarantined(&self, held: &HashSet<&str>) -> Loaded {

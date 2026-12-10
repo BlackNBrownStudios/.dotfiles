@@ -596,13 +596,9 @@ pub fn slices(days: &[&crate::spend_history::Day]) -> Vec<Slice> {
         for (model, frac) in shares(s) {
             out.push(Slice {
                 session: s.sid.clone(),
-                title: crate::display::Shown::name(
-                    s.title
-                        .as_ref()
-                        .map(|t| t.full())
-                        .or(s.item.as_deref())
-                        .unwrap_or_default(),
-                ),
+                title: s.title.clone().unwrap_or_else(|| {
+                    crate::display::Shown::name(s.item.as_deref().unwrap_or_default())
+                }),
                 project: some(&s.project),
                 harness: queue::harness_of(
                     s.harness.as_deref().unwrap_or(""),
@@ -820,7 +816,7 @@ fn outcome_lines(cut: &str, kept: &[&Slice], evals: &[Eval]) -> Vec<Line> {
         "session" => group(kept, |s| {
             let l = Line {
                 session: of(&s.session),
-                title: Some(crate::display::Shown::name(s.title.full())).filter(|t| !t.is_empty()),
+                title: Some(s.title.clone()).filter(|t| !t.is_empty()),
                 project: of(&s.project),
                 harness: of(&s.harness),
                 runner: of(&s.runner),
