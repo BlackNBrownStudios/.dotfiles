@@ -189,7 +189,8 @@ pub async fn get(State(s): State<Shared>, Query(q): Query<TasksQuery>) -> ApiRes
 }
 
 /// The flow rail (hub_core::flow::Rail) over the live queue, fleet-bench's snapshot, the stage
-/// registry with its holds, and each stage list's total.
+/// registry with its holds, and the queue states' list totals (the inbox, backlog and done nodes
+/// read the snapshot and the shipped count instead).
 pub async fn rail(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>> {
     // The flow verdict's lines are drawn under the node each names, so the line reads it with the queue.
     // A queue node's count is its stage list's total (`tasks::counts`), the rows its table
