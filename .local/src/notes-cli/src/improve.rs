@@ -310,7 +310,7 @@ pub struct Args {
     line: Option<String>,
     /// Close the one line with this text (its `(YYYY-MM-DD)` stamp ignored): remove it from
     /// `improvements.md` and log `improvement-closed` with `--proof`. Exit 1, nothing written,
-    /// when no line or more than one matches
+    /// when no line or more than one matches, or the proof is not one of the four kinds
     #[arg(long, value_name = "TEXT", requires = "proof", conflicts_with_all = ["why", "check", "line", "text"])]
     close: Option<String>,
     /// What closes the line: `pr:<owner/repo#N>`, `row:<id>`, `commit:<sha>` or `note:<why stale>`
@@ -321,9 +321,8 @@ pub struct Args {
 }
 
 /// `notes improve`: print `improved <project>: <text>` and record it (`--close` removes a line
-/// instead, [`close`]). Exit 1 on an empty text,
-/// exit 3 (nothing written) on board work, which stays on the board; a project that is not one
-/// is an error naming it.
+/// instead, [`close`]). Exit 1 on an empty text, exit 3 (nothing written) on board work, which
+/// stays on the board; a project that is not one is an error naming it.
 pub fn run(p: &Profile, log: &Logger, a: Args) -> Result<i32> {
     if let (Some(text), Some(proof)) = (a.close.as_deref(), a.proof.as_deref()) {
         return close(p, log, &a.project, text, proof);
@@ -436,32 +435,37 @@ fn save(
     Ok(0)
 }
 
-/// A `--proof` value as `kind:value`, or why it is not one. `pr:` takes `owner/repo#N` (a bare
-/// number is no PR across repos), `commit:` a hex sha, `row:` and `note:` any words.
-fn check_proof(proof: &str) -> Result<&str, &'static str> {
-    let proof = proof.trim();
-    let Some((kind, val)) = proof.split_once(':') else {
+/// A `--proof` value normalized to `kind:value`, or why it is not one. `pr:` takes `owner/repo#N`
+/// (a bare number is no PR across repos), `commit:` a hex sha, `row:` and `note:` any words.
+fn check_proof(proof: &str) -> Result<String, &'static str> {
+    let Some((kind, val)) = proof.trim().split_once(':') else {
         return Err("the proof is not <kind>:<value>");
     };
-    let val = val.trim();
+    let (kind, val) = (kind.trim(), val.trim());
     if val.is_empty() {
         return Err("the proof has no value after the colon");
     }
     match kind {
-        "row" | "note" => Ok(proof),
+        "row" | "note" => {}
         "pr" => {
-            let slug = val.split_once('#').filter(|(repo, n)| {
+            let ok = val.split_once('#').is_some_and(|(repo, n)| {
                 repo.split_once('/')
                     .is_some_and(|(o, r)| !o.is_empty() && !r.is_empty())
                     && !n.is_empty()
                     && n.chars().all(|c| c.is_ascii_digit())
             });
-            slug.map(|_| proof).ok_or("a pr proof is owner/repo#N")
+            if !ok {
+                return Err("a pr proof is owner/repo#N");
+            }
         }
-        "commit" if val.len() >= 7 && val.chars().all(|c| c.is_ascii_hexdigit()) => Ok(proof),
-        "commit" => Err("a commit proof is a hex sha of 7 or more digits"),
-        _ => Err("the proof kind is not pr, row, commit or note"),
+        "commit" => {
+            if val.len() < 7 || !val.chars().all(|c| c.is_ascii_hexdigit()) {
+                return Err("a commit proof is a hex sha of 7 or more digits");
+            }
+        }
+        _ => return Err("the proof kind is not pr, row, commit or note"),
     }
+    Ok(format!("{kind}:{val}"))
 }
 
 /// The index of the one line of `have` that `want` names, else why none does. A line is `- text`
@@ -469,7 +473,9 @@ fn check_proof(proof: &str) -> Result<&str, &'static str> {
 /// line whose words contain another's is still closed by its own; with no whole match, a text
 /// found inside exactly one line names it. Two lines either way is ambiguous.
 fn pick_line(have: &str, want: &str) -> Result<usize, String> {
-    let want = want.to_lowercase();
+    // A line copied from the file keeps its `- ` and stamp; neither counts.
+    let want = want.trim();
+    let want = strip_stamp(want.strip_prefix("- ").unwrap_or(want)).to_lowercase();
     let texts: Vec<(usize, String)> = have
         .lines()
         .enumerate()
@@ -541,8 +547,12 @@ fn close(p: &Profile, log: &Logger, project: &str, text: &str, proof: &str) -> R
     }
     md::write_atomic(&path, &kept)?;
     let words = strip_stamp(closed.strip_prefix("- ").unwrap_or(closed)).to_string();
-    let mut ev = Event::new("improvement-closed", "", project, &words).proof(proof);
-    ev.why = Some(proof.to_string());
+    let mut ev = Event::new("improvement-closed", "", project, &words);
+    // Only a pr or commit proof names a delivery; a row or note stays in `why`.
+    if proof.starts_with("pr:") || proof.starts_with("commit:") {
+        ev = ev.proof(&proof);
+    }
+    ev.why = Some(proof.clone());
     ingest::record(p, &ev);
     log.info(
         "improve",
@@ -937,6 +947,7 @@ mod tests {
             ("polish the inbox page", "whatever"),
             ("polish the inbox page", "commit:xyz"),
             ("polish the inbox page", "note:"),
+            ("polish the inbox page", "pr: owner/repo"),
         ] {
             assert_eq!(
                 close(&p, &log, "demo", text, proof).unwrap(),
@@ -946,11 +957,62 @@ mod tests {
         }
         assert_eq!(fs::read_to_string(&f).unwrap(), before);
         assert_eq!(fs::read_to_string(ingest::path(&p)).unwrap(), events);
-        assert_eq!(check_proof("commit:0123abc"), Ok("commit:0123abc"));
         assert_eq!(
-            check_proof(" note:stale, shipped "),
+            check_proof("commit:0123abc").as_deref(),
+            Ok("commit:0123abc")
+        );
+        assert_eq!(
+            check_proof(" note:stale, shipped ").as_deref(),
             Ok("note:stale, shipped")
         );
+        assert_eq!(
+            check_proof("pr: owner/repo#12").as_deref(),
+            Ok("pr:owner/repo#12")
+        );
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_line_copied_with_its_stamp_closes_and_a_note_proof_fills_no_pr_or_sha() {
+        let (root, p, log) = project("close-copy");
+        let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
+        assert_eq!(save(&p, &log, "demo", None, "dark mode", None).unwrap(), 0);
+        let stamped = fs::read_to_string(&f)
+            .unwrap()
+            .lines()
+            .find(|l| l.starts_with("- dark mode"))
+            .unwrap()
+            .to_string();
+        let proof = "note:stale, fixed in commit:abc1234 earlier";
+        assert_eq!(close(&p, &log, "demo", &stamped, proof).unwrap(), 0);
+        assert!(!fs::read_to_string(&f).unwrap().contains("dark mode"));
+        let rec = fs::read_to_string(ingest::path(&p)).unwrap();
+        let ev = rec
+            .lines()
+            .find(|l| l.contains("improvement-closed"))
+            .unwrap();
+        assert!(!ev.contains("\"sha\"") && !ev.contains("\"pr\""), "{ev}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_close_flags_parse_together_and_alone_they_do_not() {
+        use clap::Parser;
+        #[derive(Parser)]
+        struct Cli {
+            #[command(flatten)]
+            a: Args,
+        }
+        let ok = Cli::try_parse_from(["x", "demo", "--close", "dark mode", "--proof", "row:ar-1"]);
+        assert!(ok.is_ok());
+        for bad in [
+            vec!["x", "demo", "--close", "dark mode"],
+            vec!["x", "demo", "--proof", "row:ar-1", "polish"],
+            vec!["x", "demo", "--close", "a", "--proof", "row:1", "extra"],
+            vec!["x", "demo", "--close", "a", "--proof", "row:1", "--check"],
+        ] {
+            assert!(Cli::try_parse_from(bad.clone()).is_err(), "{bad:?}");
+        }
+        assert!(Cli::try_parse_from(["x", "demo", "--", "a nicety"]).is_ok());
     }
 }
