@@ -42,7 +42,7 @@ fn put(o: &mut Value, k: &str, v: Value) {
 }
 
 /// fmt.sh's `epoch` (live.rs) on a value: None for null or a non-string.
-fn epoch(v: &Value) -> Option<i64> {
+pub(super) fn epoch(v: &Value) -> Option<i64> {
     v.as_str().and_then(super::live::epoch)
 }
 
