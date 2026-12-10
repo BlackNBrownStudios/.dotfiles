@@ -39,18 +39,7 @@ fn block(h: &mut [u32; 5], b: &[u8; 64]) {
 
 /// The digest of `data` as `sha1sum` prints it: 40 lowercase hex digits.
 pub fn hex(data: &[u8]) -> String {
-    let mut h = H0;
-    let mut msg = data.to_vec();
-    let bits = (data.len() as u64).wrapping_mul(8);
-    msg.push(0x80);
-    while msg.len() % 64 != 56 {
-        msg.push(0);
-    }
-    msg.extend_from_slice(&bits.to_be_bytes());
-    for b in msg.as_chunks::<64>().0 {
-        block(&mut h, b);
-    }
-    h.iter().map(|x| format!("{x:08x}")).collect()
+    crate::sha256::digest_hex(data, H0, block)
 }
 
 #[cfg(test)]
