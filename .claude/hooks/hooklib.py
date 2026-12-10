@@ -14,6 +14,8 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+# a heredoc opener: `<<WORD`, `<<-'WORD'`, never a `<<<` here-string
+HEREDOC = re.compile(r"(?<!<)<<(?!<)-?\s*(['\"]?)([A-Za-z_]\w*)\1")
 
 
 def load(name):
@@ -22,6 +24,20 @@ def load(name):
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+def bash_command(data, words=()):
+    """The Bash command of one PreToolUse payload, or None when the tool is not Bash or, given words,
+    when the command holds none of them (the cheap prefilter every guard runs before its parse)."""
+    if data.get("tool_name", "Bash") != "Bash":
+        return None
+    cmd = (data.get("tool_input") or {}).get("command") or ""
+    return cmd if not words or any(w in cmd for w in words) else None
+
+
+def cwd_of(data):
+    """The directory the payload's command runs in."""
+    return data.get("cwd") or os.getcwd()
 
 
 def deny(reason):

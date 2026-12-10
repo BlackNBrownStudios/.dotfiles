@@ -16,12 +16,9 @@ set -uo pipefail
 [ "${CLAUDE_CODE_SESSION_ATTENDED:-0}" = 1 ] || exit 0
 command -v jq >/dev/null 2>&1 || exit 0
 
-PAYLOAD=""
-[ ! -t 0 ] && PAYLOAD=$(cat 2>/dev/null || true)
-[ -n "$PAYLOAD" ] || exit 0
-[ "$(jq -r '.stop_hook_active // false' <<<"$PAYLOAD" 2>/dev/null)" = true ] && exit 0
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../.local/lib/stop-hook-context.sh" ||
   { echo "89-coord-watch: cannot source stop-hook-context.sh, so the hook did not run" >&2; exit 0; }
+hook_payload || exit 0
 hook_context "$PAYLOAD"
 case "$SID" in ''|*/*|.|..) exit 0 ;; esac
 

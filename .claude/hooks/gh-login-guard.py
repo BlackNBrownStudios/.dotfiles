@@ -168,13 +168,11 @@ def decide(data):
     # gate: hook-gh-login-guard
     """The deny reason for one PreToolUse payload, or None. walker-guards.py calls this."""
     global FORGE
-    if data.get("tool_name", "Bash") != "Bash":
-        return None
-    cmd = (data.get("tool_input") or {}).get("command") or ""
-    if not (re.search(PREFILTER, cmd) or any(d in cmd for d in gh_dir_list())):
+    cmd = hooklib.bash_command(data)
+    if cmd is None or not (re.search(PREFILTER, cmd) or any(d in cmd for d in gh_dir_list())):
         return None
     FORGE = FORGE or hooklib.load("forge-guard")
-    cwd = data.get("cwd") or os.getcwd()
+    cwd = hooklib.cwd_of(data)
     r = FORGE.reason(cmd, cwd, check)
     try:
         r = r or redirects(FORGE._strip_heredocs()(cmd), cwd)
