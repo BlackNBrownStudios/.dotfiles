@@ -275,8 +275,8 @@ board() {
 
 @test "the budget clock starts when the cut run leaves the queue: a long wait for a runner is no FAILED, a run past its budget once started is (ar-8613)" {
   board - g-1:done
-  # timeout logs its bound and the command it wraps, then runs the real one.
-  printf '#!/usr/bin/env bash\necho "$*" >> "$FX/bounds"\nexec %q "$@"\n' "$(command -v timeout)" > "$SANDBOX/bin/timeout"
+  # timeout logs its bound and the gh-run-wait it wraps (not the store's lister), then runs the real one.
+  printf '#!/usr/bin/env bash\ncase "$*" in *gh-run-wait*) echo "$*" >> "$FX/bounds" ;; esac\nexec %q "$@"\n' "$(command -v timeout)" > "$SANDBOX/bin/timeout"
   chmod +x "$SANDBOX/bin/timeout"
   # Queued past the 1260 s cutwait, then done inside it: the queue wait is bounded by what
   # STEP_TIMEOUT=3600 leaves after the 300 s headroom and the cutwait, the run itself by the cutwait.
