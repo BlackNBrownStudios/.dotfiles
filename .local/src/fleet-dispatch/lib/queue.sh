@@ -127,8 +127,9 @@ start_items() {
   [ "$n" -gt 0 ] || [ "$taken" -eq 0 ] || [ "${TRAINEE_PASS:-0}${BATCH_PASS:-0}${OTHER_PASS:-0}" != 000 ] || settle NOOP "another start took the $taken queue item(s) this pass picked"
   [ "$n" -gt 0 ] && [ -n "$items" ] || return 0
   # A limit, not the machine, stopped the pass: say which, so the human can raise it (headroom).
-  # Not on a floor past a full fleet: the pace target already holds the rest, by design.
-  [ "${FLOOR_QUIET:-0}" = 0 ] || return 0
+  # Not on a floor past a full fleet: the pace target already holds the rest, by design. Not in a kick's serve
+  # (kick_serve), whose room counted its round's launches whole: the round's own read says what is left.
+  [ "${FLOOR_QUIET:-0}" = 0 ] && [ -z "${KICK_SERVING:-}" ] || return 0
   why=$(gate)
   [ -z "$why" ] || return 0
   local limit="the pace target $TARGET"
@@ -159,18 +160,21 @@ start_units() {
 # (pick_stop said or settled why).
 start_round_pick() {
   local START_PENDING=0 rc i
-  local -x CLAUDE_ACCT_PENDING=''
+  # A kick's serve beside its round's launches (kick_serve): each launch still running is a pick of this round on
+  # its account (LAUNCHING_ACCT) and to the load gate (LAUNCHING_N, pending_load); pass_room took it off the room.
+  local -x CLAUDE_ACCT_PENDING=${LAUNCHING_ACCT:-}
   r_it=() r_host=() r_note=() r_slug=() r_harness=() r_floor=() r_verdict=() r_acct=() r_model=() r_door=()
   while [ -n "$items" ] && [ $(( n + START_PENDING )) -lt "$cap" ]; do
     ! kick_yields || { yielded=1; return 0; }
-    if [ $(( n + START_PENDING )) -gt 0 ]; then
+    if [ $(( n + START_PENDING + ${LAUNCHING_N:-0} )) -gt 0 ]; then   # mechanism: no serve is none launching
       why=$(gate)
       [ -z "$why" ] || { gated=$why; return 0; }
     fi
     if ! pick_item "$items"; then
       # A pick that fails with launches pending launches them first: the next round picks against what they
-      # freed or took. A park (preempt_pick) reads the live units, which a pending launch is not in yet.
-      [ "$START_PENDING" -eq 0 ] || return 0
+      # freed or took. A park (preempt_pick) reads the live units, which a pending launch is not in yet, nor a
+      # round's launch still running beside a kick's serve (LAUNCHING_N).
+      [ $(( START_PENDING + ${LAUNCHING_N:-0} )) -eq 0 ] || return 0   # mechanism: no serve is none launching
       preempt_pick || { pick_stop; return 1; }
     fi
     items=$(jq -c --arg s "$(jq -r .slug <<<"$PICKED")" 'select(.slug != $s)' <<<"$items")
@@ -210,8 +214,8 @@ pick_stop() {
 # takes minutes to close).
 start_round_run() {
   local d i rc stop=0 h post=''
-  local -a pids pre=()
-  local -A pull=()
+  local -a pids rcs pre=()
+  local -A pull=() left=()
   if ! d=$(mktemp -d "${TMPDIR:-/tmp}/fleet-dispatch-starts.XXXXXX"); then
     say "start: no temp dir for the round's launches"
     for i in "${!r_it[@]}"; do start_units "${r_it[i]}" "${r_host[i]}" 1; share_count "${r_it[i]}" -1; done
@@ -221,10 +225,11 @@ start_round_run() {
   [ "$DRY" = 1 ] || [ "${#pre[@]}" -eq 0 ] || round_push "before their panes" "${pre[*]}" "each session reads its item once a sync carries it"
   for i in "${!r_it[@]}"; do
     start_item_launch "$i" "$d" &
-    pids[i]=$!
+    left[$!]=$i
   done
+  round_wait
   for i in "${!r_it[@]}"; do
-    wait "${pids[i]}"; rc=$?
+    rc=${rcs[i]}
     cat "$d/$i.out" 2>/dev/null; cat "$d/$i.err" >&2 2>/dev/null
     start_round_one "$i" "$rc" "$(cat "$d/$i.cause" 2>/dev/null)" || stop=1
     [ "$rc" -ne 0 ] || [ "$DRY" = 1 ] || [ -z "${r_host[i]}" ] || { pull[${r_host[i]}]+=" ${r_slug[i]}"; post+=" ${r_slug[i]}"; }
@@ -235,6 +240,87 @@ start_round_run() {
   for h in "${!pull[@]}"; do round_pull "$h" "${pull[$h]}" & pids+=("$!"); done
   [ "${#pids[@]}" -eq 0 ] || wait "${pids[@]}"
   [ "$stop" = 0 ]
+}
+
+# round_wait -- wait for each launch of start_round_run (its left: pid -> round index) into its rcs, in the order they
+# end. In a kick (kick_serves), .wake is watched beside them (inotifywait), and a wake that lands before the last
+# launch ends is read at once (kick_serve) with the launches still running counted as its own picks: waiting on each
+# in turn, a close during the launches (15 to 60 s, a failed one about 120 s on the queue lock) waited for the slowest
+# and then the next round's reads, p50 91 s, 86 of 441 closes on 2026-12-06 (ar-8458). A wake that lands while the
+# watch arms is caught when the next launch ends, else by cmd_kick's next round. A serve leaves the wake unread
+# (kick_serve), so cmd_kick's next round reads it again once the launches are done; round_wait serves each wake
+# once (served: the .wake mtime it served). A watch that cannot arm (no inotifywait, no inotify room) ends the
+# watching for the round, said once.
+round_wait() {
+  local p w='' rc fin serve=1 started served now serve_started=''
+  if ! kick_serves; then
+    for p in "${!left[@]}"; do wait "$p"; rcs[${left[$p]}]=$?; done
+    return 0
+  fi
+  # The wake file as the round's queue read found it (kick_start's queue_seen): a wake before that read is in it.
+  served=${queue_seen-$KICK_SEEN}   # a kick's (cmd_kick), as kick_serves says this is
+  while [ "${#left[@]}" -gt 0 ]; do
+    [ "$serve" = 0 ] || [ -n "$w" ] || round_watch "$d/wake.fifo" || {
+      serve=0; say "kick: cannot watch $DIR/.wake (inotifywait did not start): a wake during this round's launches waits for the round"
+    }
+    # Checked once the watch listens, so a wake before it is read here, not lost.
+    now=$(dispatch_wake_mtime "$DIR")
+    if [ "$serve" = 1 ] && [ "$now" != "$served" ]; then
+      served=$now
+      # start_items' room (this round's caller) was read before the serve's starts, so they come off it.
+      started=${STARTED:-0}   # mechanism: no start counted yet is none
+      kick_serve; rc=$?
+      [ "$rc" = 0 ] || { serve=0; round_unwatch; }
+      [ "$rc" != 2 ] || stop=1   # start_round_run's: the serve's launches failed a run, so the round ends the pass too
+      # The serve's starts and failures leave the queue the round picks from next (start_items' items).
+      [ -z "$serve_started${START_FAILED:-}" ] || items=$(jq -c --arg s "$serve_started ${START_FAILED:-}" 'select(.slug as $x | ($s | split(" ") | index($x)) == null)' <<<"$items")
+      room=$(( room - ${STARTED:-0} + started ))   # mechanism: no start counted yet is none
+    fi
+    fin=''
+    wait -n -p fin "${!left[@]}" ${w:+"$w"}; rc=$?
+    if [ -z "$fin" ]; then   # wait -n named none: wait on each launch left by its pid, which keeps its own rc
+      for p in "${!left[@]}"; do wait "$p"; rcs[${left[$p]}]=$?; done
+      break
+    elif [ "$fin" = "$w" ]; then
+      w=''
+      [ "$rc" = 0 ] || { serve=0; say "kick: the watch on $DIR/.wake ended (inotifywait exit $rc): a wake during this round's launches waits for the round"; }
+    else
+      rcs[${left[$fin]}]=$rc; unset "left[$fin]"
+    fi
+  done
+  round_unwatch
+}
+
+# round_watch <fifo> -- start inotifywait on $DIR/.wake for round_wait and return once it listens (it says "Watches
+# established." on stderr, read here through <fifo>), 10 s at most; sets round_wait's w to its pid. It exits 0 on the
+# first write. This shell's end of the fifo is closed once it listens, so the launches a serve starts inherit no fd
+# of it. rc 1 when it did not start, died, or did not listen in time.
+round_watch() {
+  local fd line tick ticks=10   # 1 s ticks: the 10 s an arming watch gets
+  [ -p "$1" ] || mkfifo "$1" 2>/dev/null || return 1
+  # Not the kick's lock fds (9, beside_fd): a watch a killed kick orphans would hold the lock until the next wake.
+  # No create event: a new .wake's write is a close_write, and the create before it would serve an empty file.
+  ( [ -z "${beside_fd:-}" ] || exec {beside_fd}>&-
+    exec inotifywait -e close_write -e moved_to --include '/\.wake$' "$DIR" ) >/dev/null 2>"$1" 9>&- &
+  w=$!
+  exec {fd}<>"$1"   # read-write: never blocks on the open, whether or not the watch got as far as its own
+  # Sampled: a fifo this shell holds read-write never reads EOF, so a watch that died (no inotify room) says
+  # nothing, and its pid is the only sign; each tick is a 1 s read of its stderr.
+  for ((tick = 0; tick < ticks; tick++)); do
+    if IFS= read -r -t 1 -u "$fd" line; then
+      [ "$line" != "Watches established." ] || { exec {fd}<&-; return 0; }
+    fi
+    kill -0 "$w" 2>/dev/null || break
+  done
+  exec {fd}<&-
+  round_unwatch
+  return 1
+}
+
+# round_unwatch -- stop round_wait's watch, if one runs.
+round_unwatch() {
+  [ -n "$w" ] || return 0
+  kill "$w" 2>/dev/null; wait "$w" 2>/dev/null; w=''
 }
 
 # round_push <when> <slugs> <then> -- the one store_push of a round's worker starts on its side <when> of their
@@ -271,6 +357,7 @@ start_round_one() {
     [ "$fails" -lt "$fail_run" ]; return
   fi
   fails=0 STARTED=$(( ${STARTED:-0} + 1 )) n=$((n + 1))
+  [ -z "${KICK_SERVING:-}" ] || serve_started+=" ${r_slug[i]}"   # round_wait's: the round it serves beside skips these
   if [ "${HUMAN_PASS:-0}" = 1 ]; then
     local plan; plan=$(jq -r '.plan // ""' <<<"$PICKED")
     [ -z "$plan" ] || PLANS_STARTED="${PLANS_STARTED:+$PLANS_STARTED$'\n'}$plan"
