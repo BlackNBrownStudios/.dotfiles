@@ -383,6 +383,41 @@ if [ -n "$PROJECT_PATHFILTER" ] && git -C "$PROJECT_DIR" rev-parse --git-dir >/d
 fi
 startup_mark git
 
+# Yesterday: on the first hand startup of this project in a local day, the phases the newest
+# earlier day-log record left unfinished here and the count of the project's open PRs, so a morning
+# session resumes without being told. The record, not the wind-down notes (hundreds of sections a
+# day, unordered). A dispatched session has its brief, and a resume or compaction has its context.
+# A row is this project's by its `project`, the session row's (resolve_project_name of its cwd, as
+# here); a record written before day-log carried it has none, so it shows nothing. Once a day
+# per project: a marker beside lessons-shown (tmpfs, so a reboot re-arms it), written only when the
+# block reaches the context. No record, an unreadable one or no row: no block.
+YESTERDAY_BUDGET=900
+SEC_YESTERDAY="" YESTERDAY_MARK=""
+if [ "$HOOK_SOURCE" = startup ] && [ -z "${AGENT_QUEUE_ITEM:-}" ] && [ -n "${XDG_RUNTIME_DIR:-}" ] &&
+   command -v jq >/dev/null 2>&1; then
+  TODAY=$(date +%F)
+  YESTERDAY_MARK="$XDG_RUNTIME_DIR/yesterday-shown/${PROJECT_NAME//[^A-Za-z0-9_.-]/_}.$TODAY"
+  DAYLOG=""
+  if [ ! -e "$YESTERDAY_MARK" ]; then
+    for f in "$(store daylog)"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].json; do
+      if [ -f "$f" ] && [[ "$(basename "$f" .json)" < "$TODAY" ]]; then DAYLOG="$f"; fi
+    done
+  fi
+  # bounded: a fixed byte cap
+  [ -z "$DAYLOG" ] || SEC_YESTERDAY=$(jq -r --arg p "$PROJECT_NAME" \
+    --arg day "$(basename "$DAYLOG" .json)" --argjson cap "$YESTERDAY_BUDGET" '
+    [.next[]? | objects | select(.project == $p)
+     | select((.total | type) == "number" and ((.done // 0) | type) == "number" and (.done // 0) < .total)
+     | "  \(.who): \(.phase // "" | tostring | gsub("\\s+"; " ")) (\(.done // 0)/\(.total))" | .[:162]][:5] as $rows
+    | select($rows | length > 0)
+    | ([.open[]? | objects | select(.project == $p)] | length) as $n
+    | ["Yesterday (day-log \($day)), unfinished on \($p):"] + $rows
+      + (if $n > 0 then ["\($n) PRs open: gh pr list"] else [] end)
+    | reduce .[] as $l (""; if (. + $l + "\n" | utf8bytelength) <= $cap then . + $l + "\n" else . end)
+    ' "$DAYLOG" 2>/dev/null) || SEC_YESTERDAY=""
+fi
+startup_mark yesterday
+
 # One size budget, here and nowhere else. Past Claude Code's ~10 KB hook-output cap the
 # whole preflight is saved to a file and the model gets a 2 KB preview, which on
 # 2026-11-02 was the anchor header and one decisions entry: board, focus, lessons,
@@ -419,6 +454,11 @@ fi
 add_section "plans" "$PLAN_DIR/" "$SEC_PLANS"
 add_section "open sessions" "fleet-sessions" "$SEC_OPEN"
 add_section "commits" "git log" "$SEC_COMMITS"
+# Last, so the budget cuts it first; marked shown only once it is in the context.
+add_section "yesterday" "day-log show --date <day>" "$SEC_YESTERDAY"
+if [ -n "$SEC_YESTERDAY" ] && [[ ", $OMITTED" != *", yesterday ("* ]]; then
+  { mkdir -p "${YESTERDAY_MARK%/*}" && : > "$YESTERDAY_MARK"; } 2>/dev/null || true
+fi
 [ -n "$OMITTED" ] && CONTEXT+=$'\n\n'"+ omitted to fit the ${PREFLIGHT_BUDGET} B turn-1 budget: $OMITTED"
 CONTEXT+=$'\n'"==="
 

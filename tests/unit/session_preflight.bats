@@ -270,3 +270,89 @@ EOF
   assert_output --partial '## Blockers / known issues'
   assert_output --partial 'the registry is down until Friday'
 }
+
+# -- yesterday (nc-162) --------------------------------------------------------------------
+
+context_as() { # <source>
+  printf '{"source":"%s","session_id":"me-0000-0000"}' "$1" \
+    | bash "$DEPLOY/session-preflight.sh" 2>/dev/null \
+    | jq -r '.hookSpecificOutput.additionalContext // empty' 2>/dev/null
+}
+
+seed_daylog() {
+  mkdir -p "$HOME/.agent/daylog"
+  cat > "$HOME/.agent/daylog/$(date -d yesterday +%F).json" <<'JSON'
+{"next": [
+  {"area": "Tools", "project": "toolrepo", "who": "toolrepo:2", "phase": "P2 unfinished yesterday", "done": 2, "total": 3},
+  {"area": "Tools", "project": "toolrepo", "who": "toolrepo", "phase": "P3 all phases done", "done": 3, "total": 3},
+  {"area": "Other", "project": "otherproj", "who": "otherproj:1", "phase": "P1 another project", "done": 1, "total": 2},
+  {"area": "Tools", "project": "toolrepo", "who": "tools-agent-4", "phase": "P5 a sibling worktree", "done": 0, "total": 1},
+  {"area": "Tools", "who": "toolrepo:6", "phase": "P6 no project, an older record", "done": 0, "total": 1}
+ ],
+ "open": [{"project": "toolrepo", "number": 1}, {"project": "toolrepo", "number": 2}, {"project": "otherproj", "number": 3}]}
+JSON
+  # Today's record is not yesterday's: the newest one dated before today is read.
+  printf '{"next": [{"project": "toolrepo", "who": "toolrepo:9", "phase": "P9 today", "done": 0, "total": 1}]}\n' \
+    > "$HOME/.agent/daylog/$(date +%F).json"
+}
+
+@test "the first hand startup of the day gets yesterday's unfinished phases for this project, once" {
+  seed_daylog
+  run context_as startup
+  assert_success
+  assert_output --partial "Yesterday (day-log $(date -d yesterday +%F)), unfinished on toolrepo:"
+  assert_output --partial 'toolrepo:2: P2 unfinished yesterday (2/3)'
+  assert_output --partial 'tools-agent-4: P5 a sibling worktree (0/1)'
+  assert_output --partial '2 PRs open: gh pr list'
+  refute_output --partial 'P3 all phases done'
+  refute_output --partial 'P1 another project'
+  refute_output --partial 'P9 today'
+  refute_output --partial 'P6 no project'
+  # The same day's second startup of the project prints none.
+  run context_as startup
+  assert_success
+  assert_output --partial 'Session Preflight: toolrepo'
+  refute_output --partial 'Yesterday'
+}
+
+@test "the yesterday block stays inside 900 B and 5 rows" {
+  mkdir -p "$HOME/.agent/daylog"
+  jq -n '{next: [range(8) | {project: "toolrepo", who: "toolrepo:\(.)", phase: ("long phase \(.) " * 30), done: 0, total: 2}], open: []}' \
+    > "$HOME/.agent/daylog/$(date -d yesterday +%F).json"
+  run context_as startup
+  assert_success
+  block=$(sed -n '/^Yesterday (/,/^===$/p' <<<"$output" | sed '$d')
+  [ -n "$block" ]
+  [ "$(LC_ALL=C; printf '%s' "$block" | wc -c)" -le 900 ]
+  [ "$(grep -c '^  toolrepo:' <<<"$block")" -le 5 ]
+  while IFS= read -r l; do [ "${#l}" -le 162 ]; done <<<"$block"
+}
+
+@test "no yesterday block on a resume, in a dispatched session, or with no day-log record" {
+  seed_daylog
+  run context_as resume
+  assert_success
+  refute_output --partial 'Yesterday'
+
+  export AGENT_QUEUE_ITEM=my-item
+  item_stub "narrow the preflight"
+  run context_as startup
+  assert_success
+  refute_output --partial 'Yesterday'
+  unset AGENT_QUEUE_ITEM
+
+  rm -rf "$HOME/.agent/daylog"
+  run context_as startup
+  assert_success
+  assert_output --partial 'Session Preflight: toolrepo'
+  refute_output --partial 'Yesterday'
+}
+
+@test "an unreadable day-log record prints no block and no error" {
+  mkdir -p "$HOME/.agent/daylog"
+  echo '{not json' > "$HOME/.agent/daylog/$(date -d yesterday +%F).json"
+  run context_as startup
+  assert_success
+  assert_output --partial 'Session Preflight: toolrepo'
+  refute_output --partial 'Yesterday'
+}
