@@ -124,13 +124,16 @@ stack_gate() {
 # (a pass or fail of ours is done by then), the newest filed; none prints nothing.
 # A named item with no review_pr (filed before it was recorded) or one that cannot be read stays as named.
 own_validate() {
-  local named=$1 vit rp
+  local named=$1 vit rp all
   [ -n "$named" ] || return 0
   vit=$(aq_retry show "$named" --json 2>/dev/null) || { printf '%s\n' "$named"; return 0; }
   rp=$(jq -r '(.review_pr // "") | ascii_downcase' <<<"$vit")
   if [ -z "$rp" ] || [ "$rp" = "${pr_ref,,}" ]; then printf '%s\n' "$named"; return 0; fi
-  aq_retry list --json --state all 2>/dev/null | jq -rs --arg p "$(validate_item_slug "$item")" --arg r "${pr_ref,,}" \
-    'map(select((.slug | startswith($p)) and ((.review_pr // "") | ascii_downcase) == $r)) | sort_by(.queued // "") | (last // {}).slug // empty'
+  # A list that cannot be read is no "none filed": the caller would file a second item beside a live one.
+  all=$(aq_retry list --json --state all 2>/dev/null) || return 1
+  # A bare PR number (pr_ref has no repo) matches by number.
+  jq -rs --arg p "$(validate_item_slug "$item")" --arg r "${pr_ref,,}" \
+    'map(select((.slug | startswith($p)) and (((.review_pr // "") | ascii_downcase) as $v | $v == $r or ($r | test("^[0-9]+$") and ($v | endswith("#" + $r)))))) | sort_by(.queued // "") | (last // {}).slug // empty' <<<"$all"
 }
 
 validate_gate() {
@@ -156,7 +159,8 @@ validate_gate() {
     aq_retry claim "$item" >/dev/null 2>&1 || echo "validate: could not record this session on $item" >&2
     it=$(aq_retry show "$item" --json 2>/dev/null) || fail validate "could not re-read $item"
   fi
-  vslug=$(own_validate "$(jq -r '.validate // ""' <<<"$it")") vhead=${vslug##*-}
+  vslug=$(own_validate "$(jq -r '.validate // ""' <<<"$it")") || fail validate "could not read $item's validate items, so whether #$pr has one live is unknown; re-run"
+  vhead=${vslug##*-}
   vit=''; [ -z "$vslug" ] || vit=$(aq_retry show "$vslug" --json 2>/dev/null) || vit=''
   st=''
   if [ -n "$vit" ] && covers "$vhead"; then
@@ -236,7 +240,7 @@ worked_item() {
 review_verdict() {
   [ -n "$verdict" ] || return 0
   local vslug vhead sha head state desc out
-  vslug=$(own_validate "$(jq -r '.validate // ""' <<<"$it")")
+  vslug=$(own_validate "$(jq -r '.validate // ""' <<<"$it")") || die "could not read $item's validate items, so whether ${AGENT_QUEUE_ITEM:-this session} is #$pr's is unknown; re-run"
   [ -n "$vslug" ] && [ "${AGENT_QUEUE_ITEM:-}" = "$vslug" ] ||
     die "--verdict comes from the session of $item's validate item (${vslug:-none filed}), not ${AGENT_QUEUE_ITEM:-a session with no queue item}"
   # A verdict names its session, so validate_gate can tell it from the author's; with none it could be anyone's.

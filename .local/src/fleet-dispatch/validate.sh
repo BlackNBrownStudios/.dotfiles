@@ -31,9 +31,10 @@ plan_land_args() {
 # open PR naming the item: split_gate refuses its full landing, so the pass lands it with `agent-land --partial`.
 validate_task() {
   local n=${3##*#} repo=${3%#*} land part=''
-  [ "${7:-}" != partial ] || part=' --partial'
   # An author holding one open phase of a plan: the pass lands that phase, so agent-land ticks its box.
   land=$(plan_land_args "$(agent-queue show "$2" --json 2>/dev/null)")
+  # agent-land refuses --partial with --plan/--phase (a partial landing finishes no phase), so a partial brief has neither.
+  [ "${7:-}" != partial ] || { part=' --partial'; land=''; }
   cat <<EOF
 This is agent-queue item $1: a review by a second agent of PR $3, the work of queue item $2, before it lands. It needs one ($5), so agent-land merges it only on your pass, posted as the \`review\` commit status on its head. You did not write it: review it as a stranger, and do not fix it yourself; the author makes any fix.
 

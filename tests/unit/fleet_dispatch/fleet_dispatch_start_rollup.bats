@@ -438,6 +438,16 @@ EOF
   assert_output --partial 'agent-land 12 --repo o/game --item fix-crash --partial --verdict <pass|fail>'
   run validate_task validate-fix-crash-01234567 fix-crash o/game#12 0123456789ab critical git.example/o/game partial
   assert_output --partial 'agent-land 12 --repo o/game --item fix-crash --partial --verdict <pass|fail>'
+  # agent-land refuses --partial beside --plan/--phase, so an author holding one open phase gets neither on a partial brief.
+  printf '# p\n\n## Phases\n\n- [ ] P1 only\n' > "$SANDBOX/plan.md"
+  agent-queue set fix-crash "plan=$SANDBOX/plan.md" phases=1 >/dev/null
+  run validate_task validate-fix-crash-01234567 fix-crash o/game#12 0123456789ab critical '' partial
+  assert_output --partial 'agent-land 12 --repo o/game --item fix-crash --partial --verdict <pass|fail>'
+  refute_output --partial '--phase'
+  # NEGATIVE CONTROL: the same author on a full landing keeps its plan and phase.
+  run validate_task validate-fix-crash-01234567 fix-crash o/game#12 0123456789ab critical
+  assert_output --partial "--item fix-crash --plan $SANDBOX/plan.md --phase 'P1 only' --verdict"
+  agent-queue set fix-crash plan= phases= >/dev/null
   # NEGATIVE CONTROL: no 7th arg, or any other word, is the full landing.
   run validate_task validate-fix-crash-01234567 fix-crash o/game#12 0123456789ab critical
   assert_output --partial 'agent-land 12 --repo o/game --item fix-crash --verdict <pass|fail>'
