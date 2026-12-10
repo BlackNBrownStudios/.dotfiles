@@ -474,16 +474,10 @@ impl CostsView {
         w: usize,
     ) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
         let b = self.board(c);
-        let mut out = vec![innertabs::strip(
-            innertabs::of("costs"),
-            self.inner,
-            &b.amber,
-            p,
-            w,
-        )];
+        let tab = innertabs::of("costs");
+        let mut out = vec![innertabs::strip(tab, self.inner, &b.amber, p, w)];
         let mut at: Vec<(&'static str, usize)> = vec![];
-        let shown = layout::inner_tab(innertabs::of("costs"), Some(self.inner))
-            .map_or(&[][..], |i| i.sections);
+        let shown = layout::inner_tab(tab, Some(self.inner)).map_or(&[][..], |i| i.sections);
         for sec in shown {
             at.push((*sec, out.len()));
             match *sec {
