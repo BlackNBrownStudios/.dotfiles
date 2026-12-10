@@ -155,7 +155,7 @@ load 'common'
 # root reads dead to a follower left behind, so an asking item with followers waits in waiting/ and moves alone.
 @test "reap: a gone session's item on its own ask with queued items after it waits in waiting/ and returns none of them" {
   project game beta "$SANDBOX/repos/game"
-  started_item p lab:game-agent-1 '' '' human waiting
+  started_item p lab:game-agent-1 '' '' human
   id=$(agent-ask post --project game --options 'yes=ship it|no=hold it' 'ship it?')
   agent-queue set p ask="$id" row=game:gm-4 >/dev/null
   for f in f1 f2; do agent-queue add --project game --slug "$f" --after p "follows p" >/dev/null; agent-queue set "$f" row=game:gm-1${f#f} >/dev/null; done
