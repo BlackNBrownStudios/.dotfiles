@@ -282,7 +282,11 @@ pub fn parse_routes(out: &str) -> HashMap<String, Route> {
 /// process through the fleet crate, its settings read from this process's environment.
 pub fn routes(keys: Vec<String>) -> Result<HashMap<String, Route>, String> {
     let watches = agent_core::store::path("watches");
-    routes_in(&|k| std::env::var(k).ok(), &watches.to_string_lossy(), keys)
+    routes_in(
+        &fleet_tools::bench::routes::process_env,
+        &watches.to_string_lossy(),
+        keys,
+    )
 }
 
 /// `routes` with the environment `var` reads and the watch folder TRIAGE_WATCHES falls back to.
@@ -297,8 +301,7 @@ pub fn routes_in(
         return Ok(HashMap::new());
     }
     let mut ctx = fleet_tools::bench::routes::Ctx::from_env(var, watches)?;
-    // An unreadable table is a failed read, not a table with no route for any key (as `--route`).
-    std::fs::File::open(&ctx.routes).map_err(|e| format!("cannot read {}: {e}", ctx.routes))?;
+    ctx.load_table()?;
     Ok(parse_routes(&ctx.triage_lookup(&keys)))
 }
 
@@ -586,12 +589,18 @@ mod tests {
             }
         };
         let watches = format!("{root}/watches");
-        let keys = vec!["runner dream".into(), "runner other".into(), "runner dream".into()];
+        let keys = vec![
+            "runner dream".into(),
+            "runner other".into(),
+            "runner dream".into(),
+        ];
         let got = routes_in(&var("routes"), &watches, keys.clone()).unwrap();
         assert_eq!(got.len(), 1, "a key no line routes is left out: {got:?}");
         assert_eq!(got["runner dream"].word(), "agent fix-red");
         assert_eq!(got["runner dream"].tags, "#size/s");
-        assert!(routes_in(&var("routes"), &watches, vec![]).unwrap().is_empty());
+        assert!(routes_in(&var("routes"), &watches, vec![])
+            .unwrap()
+            .is_empty());
         let err = routes_in(&var("missing"), &watches, keys).unwrap_err();
         assert!(err.starts_with("cannot read "), "{err}");
         let _ = std::fs::remove_dir_all(&d);

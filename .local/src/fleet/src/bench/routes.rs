@@ -104,14 +104,18 @@ pub struct Line {
 /// The route table's lines as triage_line reads them: only newline-ended lines (`while read`),
 /// none with an empty or `#` ERE or an empty fix. An unreadable table has none.
 pub fn table_of(path: &str) -> Vec<Line> {
-    let text = std::fs::read(path)
-        .map(|b| String::from_utf8_lossy(&b).into_owned())
-        .unwrap_or_default();
+    read_table(path).unwrap_or_default()
+}
+
+/// table_of, or why the table cannot be read (fleet-triage's `[ -r "$TRIAGE_ROUTES" ]`).
+pub fn read_table(path: &str) -> Result<Vec<Line>, String> {
+    let b = std::fs::read(path).map_err(|e| format!("cannot read {path}: {e}"))?;
+    let text = String::from_utf8_lossy(&b);
     let lines: Vec<&str> = match text.rfind('\n') {
         Some(i) => text[..i].split('\n').collect(),
         None => Vec::new(),
     };
-    lines
+    Ok(lines
         .iter()
         .filter_map(|l| {
             let f = tab_read(l, 5);
@@ -127,7 +131,7 @@ pub fn table_of(path: &str) -> Vec<Line> {
                 tags: f[4].clone(),
             })
         })
-        .collect()
+        .collect())
 }
 
 /// triage_line over many texts: `<route> TAB <text>` for each non-empty line of `texts` the
@@ -171,10 +175,20 @@ pub fn settings_sh() -> String {
         .collect()
 }
 
+/// This process's environment, as the `var` that setting and Ctx::from_env read.
+pub fn process_env(name: &str) -> Option<String> {
+    std::env::var(name).ok()
+}
+
+/// `var(name)` when set and not empty, as bash's `${NAME:-...}` reads it.
+fn nonempty(var: &dyn Fn(&str) -> Option<String>, name: &str) -> Option<String> {
+    var(name).filter(|v| !v.is_empty())
+}
+
 /// A setting as bash's `${NAME:-default}` reads it: `var(NAME)` when set and not empty, else its
 /// SETTINGS default with `$HOME` from `var`.
 pub fn setting(name: &str, var: &dyn Fn(&str) -> Option<String>) -> Result<String, String> {
-    if let Some(v) = var(name).filter(|v| !v.is_empty()) {
+    if let Some(v) = nonempty(var, name) {
         return Ok(v);
     }
     let d = SETTINGS
@@ -184,7 +198,7 @@ pub fn setting(name: &str, var: &dyn Fn(&str) -> Option<String>) -> Result<Strin
         .ok_or_else(|| format!("{name} is no triage setting"))?;
     match d.strip_prefix("$HOME/") {
         None => Ok(d.into()),
-        Some(rest) => match var("HOME").filter(|h| !h.is_empty()) {
+        Some(rest) => match nonempty(var, "HOME") {
             Some(h) => Ok(format!("{h}/{rest}")),
             None => Err(format!("{name} is unset and HOME is not set")),
         },
@@ -242,9 +256,7 @@ impl Ctx {
         let system_skills = skills
             .parse()
             .map_err(|_| format!("TRIAGE_SYSTEM_SKILLS is not a whole number: {skills}"))?;
-        let watches = var("TRIAGE_WATCHES")
-            .filter(|w| !w.is_empty())
-            .unwrap_or_else(|| watches.into());
+        let watches = nonempty(var, "TRIAGE_WATCHES").unwrap_or_else(|| watches.into());
         Ok(Ctx::new(
             &s("TRIAGE_ROUTES")?,
             &watches,
@@ -256,6 +268,13 @@ impl Ctx {
             WATCH_KEY_ERE,
             WATCH_ROW_RESERVED_ERE,
         ))
+    }
+
+    /// Reads the route table now, failing on an unreadable one (as `triage --route` does) rather
+    /// than finding no line for any key.
+    pub fn load_table(&mut self) -> Result<(), String> {
+        self.table = Some(read_table(&self.routes)?);
+        Ok(())
     }
 
     fn table(&mut self) -> &[Line] {
@@ -853,7 +872,10 @@ mod tests {
         assert_eq!(sh.lines().count(), SETTINGS.len());
         assert!(sh.starts_with(": \"${TRIAGE_ROUTES:=$HOME/.config/agentctl/triage-routes}\"\n"));
         for (k, v) in SETTINGS {
-            assert!(k.bytes().all(|b| b.is_ascii_uppercase() || b == b'_'), "{k}");
+            assert!(
+                k.bytes().all(|b| b.is_ascii_uppercase() || b == b'_'),
+                "{k}"
+            );
             let rest = v.strip_prefix("$HOME/").unwrap_or(v);
             assert!(
                 !rest.contains(['$', '"', '`', '\\', '}', '\n']),
@@ -865,9 +887,13 @@ mod tests {
     #[test]
     fn the_built_in_eres_read_board_keys() {
         let c = Ctx::from_env(&|k: &str| (k == "HOME").then(|| "/h".to_string()), "/s").unwrap();
-        assert_eq!(c.key_watch("check(watch): spend tripped").as_deref(), Some("spend"));
         assert_eq!(
-            c.key_watch("fix(x): deploy flipped red 2026-01-01").as_deref(),
+            c.key_watch("check(watch): spend tripped").as_deref(),
+            Some("spend")
+        );
+        assert_eq!(
+            c.key_watch("fix(x): deploy flipped red 2026-01-01")
+                .as_deref(),
             Some("deploy")
         );
         assert_eq!(c.key_watch("fix(x): deploy failed"), None);

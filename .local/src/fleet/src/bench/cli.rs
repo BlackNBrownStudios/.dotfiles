@@ -712,9 +712,13 @@ fn triage_op(c: &Call) -> Result<(), Fail> {
             flags_only(c, &["--routes", "--unrouted"])?;
             let path = match c.flag("--routes") {
                 Some(p) => p.to_string(),
-                None => routes::setting("TRIAGE_ROUTES", &|k| std::env::var(k).ok())?,
+                None => routes::setting("TRIAGE_ROUTES", &routes::process_env)?,
             };
-            routes::routed(&routes::table_of(&path), &stdin_text()?, c.flag("--unrouted"))
+            routes::routed(
+                &routes::table_of(&path),
+                &stdin_text()?,
+                c.flag("--unrouted"),
+            )
         }
         "triage-settings" => {
             flags_only(c, &[])?;
