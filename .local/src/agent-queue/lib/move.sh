@@ -166,8 +166,11 @@ cmd_move() {
       esac ;;
     waiting) fm_set "$f" waiting "$(now_utc)" ;;
     review) fm_set "$f" review "$(now_utc)" ;;
+    # A merge train's own item (auto:train, closed by its runner, which has no session to classify) that closes failed
+    # says why: the runner stopped on it (ar-8501: 18 closes with no reason counted uncaused by fleet-bench).
     # A landed or cancelled run has no end to report (a reason left from a wait on its PR goes), but landed_by_other stays: settle_landed.
-    done) fm_set "$f" status "$status"; fm_set "$f" finished "$(now_utc)"
+    done) [ "$status:$end:$(fm_get "$f" from)" != failed::auto:train ] || end=stopped
+      fm_set "$f" status "$status"; fm_set "$f" finished "$(now_utc)"
       [ "$status" != cancelled ] || cancel_stamp "$f" "$why" "$as"
       case "$status:$end" in ok:landed_by_other) ;; ok:* | cancelled:*) header_del "$f" end_reason; end="" ;; esac ;;
   esac
