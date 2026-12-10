@@ -23,8 +23,8 @@ payload=$(cat)
 # Cheap exit for the common case: every Edit/Write in every session runs this.
 [[ $payload == *MEMORY.md* || $payload == *CLAUDE.md* || $payload == *AGENTS.md* ||
   $payload == */.agent/lessons/* || $payload == */memory/* || $payload == *SKILL.md* ||
-  $payload == */docs/* || $payload == */.claude/rules/* || $payload == */.agent/anchors/* ||
-  $payload == */agentctl/* ]] || exit 0
+  $payload == *dotfiles*/docs/* || $payload == */.local/src/docs/* || $payload == */.claude/rules/* ||
+  $payload == */.agent/anchors/* || $payload == */agentctl/* ]] || exit 0
 
 path=$(jq -r '.tool_input.file_path // empty' <<<"$payload" 2>/dev/null)
 [[ -n $path && -f $path ]] || exit 0
@@ -50,8 +50,8 @@ elif [[ $path == */memory/MEMORY.md ]]; then
   max_bytes="$CONTEXT_BUDGET_MEMORY"
 else
   [[ $path == */memory/*.md || ${path##*/} == SKILL.md || ( ${path%/*} == */.agent/lessons && $path == *.md ) ||
-    $path == */docs/*.md || $path == */.claude/rules/*.md || $path == */.agent/anchors/*.md ||
-    $path == */agentctl/*.md || $path == */agentctl/roles/*.role ]] || exit 0
+    $path == *dotfiles*/docs/*.md || $path == */.local/src/docs/*.md || $path == *dotfiles*/.claude/rules/*.md ||
+    $path == */.agent/anchors/*.md || $path == */agentctl/*.md || $path == */agentctl/roles/*.role ]] || exit 0
   kind=""
 fi
 
