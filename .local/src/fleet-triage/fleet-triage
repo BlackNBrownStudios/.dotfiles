@@ -8,7 +8,7 @@
 #                                check and claims it, claim records a row or item that owns it (a
 #                                row may claim each KPI its lever moves; the cap holds pick and file)
 #   fleet-triage retro            a verdict on each claim whose PR landed BENCH_EFFECT_DAYS ago (a
-#                                regression files a find-the-cause row naming its <owner/repo>#N), and one agent-board row per lesson
+#                                regression files a find-the-cause row), and one agent-board row per lesson
 #                                that recurred in BENCH_GUARD_RECUR sessions or that dream found
 #                                again in BENCH_GUARD_SEEN sweeps (a guard row), and
 #                                retires earlier weeks' queued canaries and queues the week's canary run: the claude lane, then each lane in

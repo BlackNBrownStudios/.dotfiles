@@ -157,22 +157,24 @@ improve_list() {
 # flat and unproven end the claim, so the pick names the KPI again. Leaves IMPROVE_LINE (the outcome
 # part), IMPROVE_WHY (when nothing was checked) and IMPROVE_FAIL.
 # A row close's marker holds a bare `pr:N`, so the verdict's pr is the done queue item that landed
-# the row (its `row` and its one `<owner/repo>#N` in `pr`) when one does; else it stays N, and the
+# the row (its `row` and each `<owner/repo>#N` in `pr` ending in #N, joined by "or") when one does; else it stays N, and the
 # row says "PR N (repo unknown)". Why: a bare "revert 1765" named no repo and no proof the PR moved
 # the KPI, and #1765 was the drain for landed_unverified, not its cause (ar-8315).
 improve_check() {
-  local claims log json since v line verdict id n=0 imp=0 flt=0 reg=0 unp=0
+  local claims log json since items v line verdict id n=0 imp=0 flt=0 reg=0 unp=0
   IMPROVE_LINE='' IMPROVE_WHY='' IMPROVE_FAIL=''
   claims=$(effect_lines | jq -sc "$IMPROVE_JQ"'live') || { IMPROVE_FAIL="effect ledger unreadable"; return 1; }
   if [ "$claims" = "[]" ]; then IMPROVE_WHY="no live improvement claim"; return 0; fi
   log=$(improve_closes "$claims") || { IMPROVE_FAIL="notes log unreadable"; return 1; }
   json=$(kpi_now "$(now)") || { IMPROVE_FAIL="kpi unreadable"; return 1; }
+  # The done items from a day before the oldest live claim: a claim made at landing may follow its item's close.
   # bounded: a number, flag or timestamp
-  since=$(date -d "@$(jq -r --argjson now "$(now)" 'map(.at) | min // $now' <<<"$claims")" +%F)
-  # bounded: a number, flag or timestamp; a numeric setting; one number per KPI, a fixed set; the done items since the oldest live claim
+  since=$(date -d "@$(jq -r --argjson now "$(now)" '(map(.at) | min // $now) - 86400' <<<"$claims")" +%F)
+  items=$(bench_read $BENCH_DONE_ITEMS_CMD --since "$since" 2>/dev/null | jq -c 'if type == "array" then .[] else . end') ||
+    { say "retro: the queue's done items are unreadable, so a row close's PR keeps its bare number"; items=''; }
+  # bounded: a number, flag or timestamp; a numeric setting; one number per KPI, a fixed set
   v=$(jq -c --argjson now "$(now)" --argjson d "$BENCH_EFFECT_DAYS" --argjson flat "$BENCH_EFFECT_FLAT" \
-      --argjson k "$json" --slurpfile log <(printf '%s\n' "$log") \
-      --slurpfile items <(bench_read $BENCH_DONE_ITEMS_CMD --since "$since" 2>/dev/null | jq -c 'if type == "array" then .[] else . end' 2>/dev/null) "$JQ_LIB"'
+      --argjson k "$json" --slurpfile log <(printf '%s\n' "$log") --slurpfile items <(printf '%s\n' "$items") "$JQ_LIB"'
     .[] | . as $c | ($c.subject | ltrimstr("item:")) as $slug | ($c.subject | startswith("item:")) as $item
     | [$log[] | select(if $item then .item == $slug and ((.action == "item-moved" and .to == "done") or .action == "item-cancelled")
                        else .id == $c.subject and (.action | IN("done", "dropped", "dup")) end)
@@ -182,7 +184,7 @@ improve_check() {
     | (if $close == null or $item or (($close.pr // "") | tostring | test("^[0-9]+$") | not) then $close
        else ([$items[] | select(((.row // "") | split(":") | last) == $c.subject) | (.pr // "") | tostring | split(" ")[]
               | select(endswith("#\($close.pr)"))] | unique) as $named
-         | if ($named | length) == 1 then $close + {pr: $named[0]} else $close end end) as $close
+         | if $named == [] then $close else $close + {pr: ($named | join(" or "))} end end) as $close
     | if $close == null then empty
       elif $close.pr == null then {verdict: "unproven", after: null}
       elif $now < $close.at + $d * 86400 then empty
