@@ -58,7 +58,7 @@ cmd_place() {
       target="$(place_step_target "$slug" "$mode")" || exit 1
       case "$target" in
         @red) die "$slug is red: a red item keeps its own place" ;;
-        @stay) echo "$slug -> already at the $([ "$mode" = --up ] && echo head || echo tail) of the queue"; return 0 ;;
+        @stay) echo "$slug -> already at the $([ "$mode" = --up ] && echo head || echo tail) of the order"; return 0 ;;
         @first) mode=--first target='' ;;
         *) mode=--after ;;
       esac ;;

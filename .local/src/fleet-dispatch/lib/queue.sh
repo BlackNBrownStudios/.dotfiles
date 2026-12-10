@@ -9,8 +9,8 @@ runs_now() {
 }
 
 # pass_order <item json lines> -> the order a pass tries them in: every red (a tripped watch's first), then the
-# items the human placed (`agent-queue place`, a `pos:` number, in pos order: the order agent-queue's own puts them in,
-# so a drag or a move up or down is what a pass follows, ar-8544), then the human's urgent items and fresh asks that
+# items the human placed (`agent-queue place`, a `pos:` number, in pos order, as agent-queue's own order puts them,
+# so a drag or a move up or down is what a pass's starts follow, ar-8544), then the human's urgent items and fresh asks that
 # are not red (runs_now; an open sprint's urgent rows among them), then the ready urgent or high chain successors
 # (chain_high: a plan's next phase, a validate item), then the short items
 # (short_item), then the rest in agent-queue's order. Each start still reads the full gate (load, memory, weekly
