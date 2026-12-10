@@ -436,7 +436,7 @@ pub fn pulse(a: &Alerts, pending: Result<&[Pending], &str>) -> Vec<PulseLine> {
     ]
 }
 
-fn line(name: &'static str, level: Level, why: &str) -> PulseLine {
+fn pulse_line(name: &'static str, level: Level, why: &str) -> PulseLine {
     PulseLine {
         name,
         level,
@@ -448,8 +448,8 @@ fn line(name: &'static str, level: Level, why: &str) -> PulseLine {
 /// or past it; a failed read is no data with its error.
 fn ntfy_line(pending: Result<&[Pending], &str>, now: i64) -> PulseLine {
     let p = match pending {
-        Err(e) => return line("ntfy", Level::Nodata, e),
-        Ok([]) => return line("ntfy", Level::Ok, "no pages waiting"),
+        Err(e) => return pulse_line("ntfy", Level::Nodata, e),
+        Ok([]) => return pulse_line("ntfy", Level::Ok, "no pages waiting"),
         Ok(p) => p,
     };
     let age = p
@@ -464,7 +464,7 @@ fn ntfy_line(pending: Result<&[Pending], &str>, now: i64) -> PulseLine {
     let n = p.len();
     let when = age.map_or("of unknown age".into(), agent_core::fmt::age);
     let s = if n == 1 { "" } else { "s" };
-    line(
+    pulse_line(
         "ntfy",
         level,
         &format!("{n} page{s} waiting, oldest {when}"),
@@ -474,11 +474,11 @@ fn ntfy_line(pending: Result<&[Pending], &str>, now: i64) -> PulseLine {
 /// A domain's line: its chip's level and `why`, or no data and why when it has no chip.
 fn chip_line(a: &Alerts, name: &'static str, why: String) -> PulseLine {
     match a.health.iter().find(|c| c.name == name) {
-        Some(c) => line(name, c.level, &why),
+        Some(c) => pulse_line(name, c.level, &why),
         None if a.health.is_empty() => {
-            line(name, Level::Nodata, "no status: Prometheus did not answer")
+            pulse_line(name, Level::Nodata, "no status: Prometheus did not answer")
         }
-        None => line(
+        None => pulse_line(
             name,
             Level::Nodata,
             &format!("no {name} status in Prometheus"),
