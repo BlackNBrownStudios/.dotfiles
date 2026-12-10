@@ -58,7 +58,7 @@ fn upper_first(s: &str) -> String {
 }
 
 /// The worst of `levels`: red, then amber, then no data, then green; no data when there are none.
-fn worst_of(levels: &[Level]) -> Level {
+pub(super) fn worst_of(levels: &[Level]) -> Level {
     let rank = |l: &Level| match l {
         Level::Red => 0,
         Level::Warn => 1,

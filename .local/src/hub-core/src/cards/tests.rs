@@ -1,6 +1,7 @@
 use super::*;
 use crate::session_table::{SessionRow, Source};
 
+mod bar;
 mod ci_unread;
 mod flow_trader;
 mod need_you;
@@ -178,7 +179,10 @@ fn the_grid_is_a_card_per_tab_reading_until_answered_and_no_data_on_error() {
         costs: Some(Err("prometheus: timeout")),
         ..Default::default()
     });
-    assert_eq!(g.iter().map(|c| c.tab).collect::<Vec<_>>(), ORDER[2..]);
+    assert_eq!(
+        g.iter().map(|c| c.tab).collect::<Vec<_>>(),
+        ORDER[2..ORDER.len() - 1]
+    );
     // Done answers once the queue is read: the shipped count is its headline, and with no day-log
     // record the PRs merged are a dash, never 0.
     assert_eq!((g[6].tab, g[6].big.as_str()), ("done", "0"));

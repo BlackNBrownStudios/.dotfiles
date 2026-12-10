@@ -1,0 +1,86 @@
+use super::*;
+
+fn fixture() -> Vec<Card> {
+    let mut cards = vec![
+        Card::reading("trader", "Trader"),
+        Card::reading("ci", "CI"),
+        Card::reading("projects", "Projects"),
+        Card::reading("needs", "Needs you"),
+        Card::reading("health", "Health"),
+    ];
+    for (i, card) in cards.iter_mut().enumerate() {
+        card.big = i.to_string();
+        card.level = [Level::Ok, Level::Red, Level::Warn, Level::Nodata, Level::Ok][i];
+    }
+    cards.push(crate::cards::flow(
+        &crate::flow::tests::rail::fixture(),
+        Some(0),
+    ));
+    cards
+}
+
+#[test]
+fn bar_pills_follow_waybar_order_and_keep_the_source_values_and_levels() {
+    let cards = fixture();
+    let bar = crate::cards::bar(&cards);
+    let flow = cards.iter().find(|c| c.tab == "flow").unwrap();
+    let sources = [
+        ("Health", "4", Level::Ok),
+        ("Needs you", "3", Level::Nodata),
+        ("Inbox", flow.parts[0].value.as_str(), flow.parts[0].level),
+        ("Projects", "2", Level::Warn),
+        ("Up next", flow.parts[2].value.as_str(), flow.parts[2].level),
+        ("Running", flow.parts[3].value.as_str(), flow.parts[3].level),
+        ("CI", "1", Level::Red),
+        (
+            "Done today",
+            flow.parts[5].value.as_str(),
+            flow.parts[5].level,
+        ),
+        ("Trader", "0", Level::Ok),
+    ];
+    let pills: Vec<_> = bar
+        .parts
+        .iter()
+        .map(|p| (p.label.as_str(), p.value.as_str(), p.level))
+        .collect();
+    assert_eq!(pills, sources);
+    assert_eq!(bar.level, Level::Red);
+    assert!(bar.big.is_empty() && bar.bar.is_empty() && bar.lists.is_empty());
+    assert!(bar.error.is_none());
+    let all = with_bar(cards);
+    assert_eq!(all.last().unwrap(), &bar);
+    assert!(site(&all, "agents").iter().all(|c| c.tab != "bar"));
+}
+
+#[test]
+fn an_errored_bar_source_is_question_mark_at_warn_including_each_flow_stage() {
+    for tab in ["health", "needs", "flow", "projects", "ci", "trader"] {
+        let mut cards = fixture();
+        let source = cards.iter_mut().find(|c| c.tab == tab).unwrap();
+        source.error = Some("source did not answer".into());
+        source.level = Level::Ok;
+        let title = source.title;
+        let bar = crate::cards::bar(&cards);
+        let labels: &[&str] = match tab {
+            "flow" => &["Inbox", "Up next", "Running", "Done today"],
+            _ => &[title],
+        };
+        for label in labels {
+            let p = bar.parts.iter().find(|p| p.label == *label).unwrap();
+            assert_eq!((p.value.as_str(), p.level), ("?", Level::Warn), "{tab}");
+        }
+    }
+}
+
+#[test]
+fn bar_keeps_every_pill_when_sources_are_still_reading() {
+    let mut cards = fixture();
+    *cards.last_mut().unwrap() = Card::reading("flow", "Flow");
+    let bar = crate::cards::bar(&cards);
+    assert_eq!(bar.parts.len(), 9);
+    for label in ["Inbox", "Up next", "Running", "Done today"] {
+        let p = bar.parts.iter().find(|p| p.label == label).unwrap();
+        assert_eq!((p.value.as_str(), p.level), ("?", Level::Warn));
+    }
+}
