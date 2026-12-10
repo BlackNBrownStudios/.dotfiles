@@ -735,7 +735,7 @@ mod tests {
             .skip(1)
             .filter_map(|v| v.split('"').nth(1))
             .collect();
-        assert_eq!(stages.len(), 4, "four chips: {line}");
+        assert_eq!(stages.len(), 5, "five chips: {line}");
         for s in stages {
             assert!(
                 hub_core::tasks::PRESET_STAGES.contains(&s),
