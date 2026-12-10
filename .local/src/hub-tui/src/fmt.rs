@@ -129,9 +129,100 @@ pub fn heading(title: &str, rest: impl Into<String>, p: Palette) -> ratatui::tex
     ])
 }
 
+/// A running action's `Running <what>...`, else the last one's answer in good or bad; blank before any.
+pub fn run_said(
+    running: Option<&str>,
+    said: Option<&Result<String, String>>,
+    p: Palette,
+) -> ratatui::text::Line<'static> {
+    use ratatui::text::Line;
+    match (running, said) {
+        (Some(r), _) => Line::styled(format!("Running {r}..."), p.dim()),
+        (None, Some(Ok(s))) => Line::styled(s.clone(), p.good()),
+        (None, Some(Err(e))) => Line::styled(e.clone(), p.bad()),
+        (None, None) => Line::raw(""),
+    }
+}
+
+/// The line under a windowed table that says how many rows lie above and below it; None when the
+/// window shows them all.
+pub fn rows_beyond(
+    before: usize,
+    after: usize,
+    p: Palette,
+) -> Option<ratatui::text::Line<'static>> {
+    (before + after > 0)
+        .then(|| ratatui::text::Line::styled(format!("  {before} above, {after} below"), p.dim()))
+}
+
+/// A machine or pool page's top line: its name as the head, then what it says, when it was read
+/// and its own keys, dimmed.
+pub fn page_head(
+    name: &str,
+    says: &str,
+    at: i64,
+    keys: &str,
+    now: i64,
+    p: Palette,
+) -> ratatui::text::Line<'static> {
+    heading(
+        &name.to_uppercase(),
+        format!("  {says}  read {}  {keys}", clock(at, now)),
+        p,
+    )
+}
+
+/// A history's heading (`<days> DAYS`, then `what` over the window and its reading count) and, for
+/// a window with no hours, the line that says so; the caller stops there when `empty`.
+pub fn history_head(
+    window: (u64, u64),
+    readings: usize,
+    what: &str,
+    empty: bool,
+    now: i64,
+    p: Palette,
+) -> Vec<ratatui::text::Line<'static>> {
+    let days = (window.1.saturating_sub(window.0) / 86_400).max(1);
+    let mut out = vec![heading(
+        &format!("{days} DAYS"),
+        format!(
+            "  {what} from {}, {readings} readings",
+            clock(window.0 as i64, now)
+        ),
+        p,
+    )];
+    if empty {
+        out.push(ratatui::text::Line::styled(
+            format!("  {} in the window", hub_core::reading::NO_DATA),
+            p.dim(),
+        ));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rows_beyond_says_nothing_for_a_window_that_shows_every_row() {
+        let p = Palette::default();
+        assert!(rows_beyond(0, 0, p).is_none());
+        let line = rows_beyond(2, 3, p).expect("rows lie outside the window");
+        assert_eq!(line.to_string(), "  2 above, 3 below");
+    }
+
+    #[test]
+    fn history_head_adds_the_no_data_line_only_for_an_empty_window() {
+        let p = Palette::default();
+        let day = 86_400;
+        let full = history_head((0, 3 * day), 7, "cpu by hour", false, 3 * day as i64, p);
+        assert_eq!(full.len(), 1);
+        assert!(full[0].to_string().starts_with("3 DAYS"), "{}", full[0]);
+        let empty = history_head((0, 3 * day), 0, "cpu by hour", true, 3 * day as i64, p);
+        assert_eq!(empty.len(), 2);
+        assert!(empty[1].to_string().contains("in the window"));
+    }
 
     #[test]
     fn every_chip_is_black_text_on_its_colour() {

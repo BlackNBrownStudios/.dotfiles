@@ -153,14 +153,7 @@ impl InfraTables {
         if !Self::picks(inner) {
             return false;
         }
-        if !matches!(
-            k.code,
-            KeyCode::Char('j' | 'k' | 'g' | 'G')
-                | KeyCode::Up
-                | KeyCode::Down
-                | KeyCode::Home
-                | KeyCode::End
-        ) {
+        if !DataTable::is_row_key(k.code) {
             return false;
         }
         let n = self.shown_len(infra, i);
