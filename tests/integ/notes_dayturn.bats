@@ -3,7 +3,8 @@
 # today's daily on FocusGained or BufEnter when unmodified, and raises an ERROR when modified;
 # any past daily carries a winbar marker. Drives require('notes').setup() in a real headless
 # nvim with os.date stubbed; a `notes` stub that always fails puts the daily dir on the
-# ~/.notes fallback under a temp HOME. The live hub nvim is never touched.
+# ~/.notes fallback under a temp HOME, where the next day's daily is made up front. The live
+# hub nvim is never touched.
 #
 # Skips where nvim is absent; the test image pins it (tests/Dockerfile, NVIM_VERSION).
 
@@ -18,6 +19,7 @@ setup() {
   mkdir -p "$DAILY" "$BATS_TEST_TMPDIR/bin"
   printf '# 12-07\n' > "$DAILY/2026-12-07.md"
   printf '# 12-05\n' > "$DAILY/2026-12-05.md"
+  printf '# 12-08\n' > "$DAILY/2026-12-08.md"
   printf '#!/bin/sh\nexit 1\n' > "$BATS_TEST_TMPDIR/bin/notes"
   chmod +x "$BATS_TEST_TMPDIR/bin/notes"
   export PATH="$BATS_TEST_TMPDIR/bin:$PATH"
@@ -72,12 +74,24 @@ day() {
 
 @test "a modified stale daily is not swapped: ERROR notify and the past-day winbar" {
   run day "vim.cmd.edit(DAILY .. '2026-12-07.md'); vim.api.nvim_buf_set_lines(0, 0, 0, false, { 'x' })
-           tick(); vim.cmd('doautocmd FocusGained'); flush()"
+           tick(); vim.cmd('doautocmd FocusGained'); flush(); vim.cmd('doautocmd FocusGained'); flush()"
   assert_success
   assert_line 'buf=2026-12-07.md'
   assert_line --partial 'PAST DAY 2026-12-07 (today 2026-12-08)'
   assert_line --partial 'notify=4:This is 2026-12-07, a past day (today is 2026-12-08)'
+  assert_equal "$(grep -c '^notify=' <<<"$output")" 1
   refute_line --partial 'Day turned'
+}
+
+@test "when today's daily cannot be made, the stale one stays, marked, with one ERROR" {
+  rm "$DAILY/2026-12-08.md"
+  run day "vim.cmd.edit(DAILY .. '2026-12-07.md'); tick(); vim.cmd('doautocmd FocusGained'); flush()
+           vim.cmd('doautocmd FocusGained'); flush()"
+  assert_success
+  assert_line 'buf=2026-12-07.md'
+  assert_line --partial 'PAST DAY 2026-12-07 (today 2026-12-08)'
+  assert_line --partial 'could not be created'
+  assert_equal "$(grep -c '^notify=' <<<"$output")" 1
 }
 
 @test "a past daily opened on purpose is marked, never swapped" {

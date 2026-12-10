@@ -318,27 +318,31 @@ local daily_dir
 local function daily_date(file)
   local date = vim.fn.fnamemodify(file, ":t"):match("^(%d%d%d%d%-%d%d%-%d%d)%.md$")
   if not date then return nil end
-  daily_dir = daily_dir or vim.fn.fnamemodify(get_today_journal(), ":h")
-  if vim.fn.fnamemodify(file, ":p:h") ~= daily_dir then return nil end
+  -- Resolved on both sides, so a symlinked ~/.notes still matches.
+  daily_dir = daily_dir or vim.fn.resolve(vim.fn.fnamemodify(get_today_journal(), ":h"))
+  if vim.fn.resolve(vim.fn.fnamemodify(file, ":p:h")) ~= daily_dir then return nil end
   return date
 end
 
 -- A past daily in the current window gets a winbar marker, so one opened on purpose is
--- still obvious; the marker goes when the window shows anything else.
+-- still obvious; when the window shows anything else, its own winbar comes back.
 local function mark_past_day(date, today)
   local win = vim.api.nvim_get_current_win()
   if date and date < today then
+    if not vim.w[win].notes_past_day then vim.w[win].notes_prev_winbar = vim.wo[win].winbar end
     vim.wo[win].winbar = ("%%#ErrorMsg# PAST DAY %s (today %s) "):format(date, today)
     vim.w[win].notes_past_day = true
   elseif vim.w[win].notes_past_day then
-    vim.wo[win].winbar = ""
+    vim.wo[win].winbar = vim.w[win].notes_prev_winbar or ""
     vim.w[win].notes_past_day = nil
+    vim.w[win].notes_prev_winbar = nil
   end
 end
 
 -- A daily that was today when opened and is not any more: swap it for today's daily when it
--- is unmodified (the swap's BufEnter re-pins harpoon slot 1), say so loudly when it is not.
--- A past daily opened on purpose never had the flag, so it is never swapped.
+-- is unmodified (the swap's BufEnter re-pins harpoon slot 1), raise an ERROR once when it is
+-- not; the winbar marker stays. The flag goes with the swap, so going back to the old day
+-- stays there, and a past daily opened on purpose never had it.
 local function check_day_turn()
   local buf = vim.api.nvim_get_current_buf()
   local date = daily_date(vim.api.nvim_buf_get_name(buf))
@@ -347,6 +351,8 @@ local function check_day_turn()
   mark_past_day(date, today)
   if not date or date == today or not vim.b[buf].notes_opened_as_today then return end
   if vim.bo[buf].modified then
+    if vim.b[buf].notes_past_warned == today then return end
+    vim.b[buf].notes_past_warned = today
     vim.notify(("This is %s, a past day (today is %s): save it, then open today's daily"):format(date, today),
       vim.log.levels.ERROR)
     return
@@ -355,7 +361,13 @@ local function check_day_turn()
     if vim.api.nvim_get_current_buf() ~= buf or vim.bo[buf].modified then return end
     vim.b[buf].notes_opened_as_today = nil
     create_daily_journal()
-    vim.cmd("edit " .. vim.fn.fnameescape(get_today_journal()))
+    local target = get_today_journal()
+    if not file_exists(target) then
+      vim.notify(("This is %s, a past day, and today's daily %s could not be created"):format(date, target),
+        vim.log.levels.ERROR)
+      return
+    end
+    vim.cmd("edit " .. vim.fn.fnameescape(target))
     vim.notify(("Day turned: left %s, now on %s"):format(date, today), vim.log.levels.WARN)
   end)
 end
