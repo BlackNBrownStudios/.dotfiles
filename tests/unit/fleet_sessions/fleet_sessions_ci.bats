@@ -1338,3 +1338,44 @@ GH
     [ "$(jq -r .reason <<<"$output")" = 'PR #9 CI red' ]
   done
 }
+
+@test "end to end: a Forgejo checkout's red task id is a red check, read with no Actions call, so a parked session closes (ar-8760)" {
+  # 2026-12-09 home-config #2308, red Forgejo task 70254: open_pr_ci read the task id as a GitHub Actions job, the mirror
+  # clone's gh failed it, the row went blind and close --self said "after: this pass could not read" until killed.
+  bats_require_minimum_version 1.5.0
+  landed_fixture
+  export FLEET_MAIN_TTL=0 MAIN_CACHE="$SANDBOX/cache" SO_FORGEJO_HOSTS=fj.example
+  phases_plan '- [x] Phase 1: fix'
+  ledger feat/x '[]'
+  local g=(git -C "$SANDBOX/wt" -c user.email=t@t -c user.name=t)
+  "${g[@]}" remote add forgejo https://fj.example/o/r.git
+  mkdir -p "$SANDBOX/wt/.forgejo/workflows"; touch "$SANDBOX/wt/.forgejo/workflows/mirror-to-github.yaml"
+  "${g[@]}" add .forgejo; "${g[@]}" commit -q -m mirror
+  # open_pr, with every gh call logged and failed: an Actions read of the task id fails, as gh did on the mirror clone
+  red_pr() { open_pr FAIL 70254; gh_script 'echo "$*" >> "$GH_FIXTURE/gh.calls"; exit 1'; }
+  red_pr
+  # the one-shot parked its item in review with the PR, as its blocked mode does
+  mkdir -p "$HOME/.agent/queue/review"
+  printf 'slug: ar-8760\nproject: dotfiles\nmode: oneshot\npriority: high\nfrom: human\nagent: claude\nqueued: 2026-12-09T10:00:00Z\nsession: lab:s1\nsessions: sid-9\npr: fj.example/o/r#9\n---\nfix\n' \
+    > "$HOME/.agent/queue/review/20261209-100000-ar-8760.md"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  [ "$(jq -c '[.ci, .bucket, .close.verdict]' <<<"$output")" = '["FAIL","DONE","now"]' ]
+  [ "$(jq -r .reason <<<"$output")" = 'PR #9 parked for review, its item ar-8760 owns it' ]
+  touch "$GH_FIXTURE/gh.calls"
+  run -1 grep -q 'actions/jobs/70254' "$GH_FIXTURE/gh.calls"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" close --self sid-9
+  assert_success
+  assert_output --regexp '^now: '
+  refute_output --partial 'could not read'
+
+  # NEGATIVE CONTROL: without the mirror marker and the Forgejo remote the checkout lands on GitHub, so the same red is
+  # an Actions job id, read through gh: that read fails here, and the session waits on it
+  "${g[@]}" rm -q -r .forgejo; "${g[@]}" commit -q -m unmirror; "${g[@]}" remote remove forgejo
+  red_pr
+  rm -rf "$MAIN_CACHE"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" close --self sid-9
+  assert_failure 1
+  assert_output --partial 'could not read'
+  grep -q 'actions/jobs/70254' "$GH_FIXTURE/gh.calls"
+}
