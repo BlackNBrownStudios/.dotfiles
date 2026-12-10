@@ -378,8 +378,8 @@ fn release_proof(
 /// The human did the action a routed ask stood for: the ask is answered `done` and delivered as any
 /// answer is, once. `released <id>` is for an ask routed to a sheet row, closed now
 /// (`routed_row:`); `released <id> <hold>` for one routed before the row replaced the hold
-/// (`routed_hold:`), whose release agent-hold announces. Refused unless the row is closed (or
-/// agent-hold reads the hold free), and for an ask cancelled after it was routed.
+/// (`routed_hold:`), which `settle_released` calls once that hold is gone. Refused unless the row
+/// is closed (or agent-hold reads the hold free), and for an ask cancelled after it was routed.
 pub fn released(env: &Env, id: &str, hold: &str) -> Said {
     if id.is_empty() {
         return Err((
