@@ -276,7 +276,7 @@ pub fn note_line(c: &Card, w: usize) -> String {
         return head;
     };
     let room = w.saturating_sub(head.chars().count() + 2);
-    let words = h.full().split_whitespace().collect::<Vec<_>>().join(" ");
+    let words = agent_core::lines::one_line(h.full());
     let shown = if words.chars().count() <= room {
         words
     } else if room > 3 {
@@ -1120,7 +1120,7 @@ pub fn build(
                 .find(|c| c.name == p.project && c.profile == p.profile)
             {
                 c.inbox = p.inbox;
-                c.agent_tiers = Some(p.agent_tiers());
+                c.agent_tiers = Some(crate::tasks::Tiers::of(p));
             }
         }
         for r in &f.rows {

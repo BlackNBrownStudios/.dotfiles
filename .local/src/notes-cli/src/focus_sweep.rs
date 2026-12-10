@@ -40,7 +40,7 @@ use std::fs;
 /// The lane model itself lives in `sweep`, shared with the project-sheet sweep. Focus
 /// offers all three lanes.
 pub(crate) fn sweep_content(content: &str) -> Option<String> {
-    sweep::sweep_section(content, |h| h.eq_ignore_ascii_case("Focus"))
+    sweep::sweep_section(content, |h| h.eq_ignore_ascii_case(md::FOCUS))
 }
 
 /// `content` with its `## Focus` filed: what a writer puts on disk, so a row it adds under the
@@ -59,40 +59,21 @@ pub fn start(p: &Profile, log: &Logger, pick: &Pick) -> Result<i32> {
         bail!("no daily note yet — run: notes today");
     }
     let content = fs::read_to_string(&note)?;
-    let mut out: Vec<String> = Vec::new();
-    let mut in_focus = false;
-    let mut toggled = false;
-    for line in content.lines() {
-        if !toggled {
-            if let Some(rest) = line.strip_prefix("## ") {
-                in_focus = rest.trim().eq_ignore_ascii_case("Focus");
-            } else if in_focus && line.trim() == md::ROLLUP_START {
-                in_focus = false;
-            } else if in_focus
-                && md::is_task(line)
-                && !md::is_checked(line)
-                && !md::is_empty_unchecked(line)
-                && pick.hits(line)
-            {
-                let flipped = if line.trim_start().starts_with("- [/]") {
-                    line.replacen("- [/]", "- [ ]", 1)
-                } else {
-                    line.replacen("- [ ]", "- [/]", 1)
-                };
-                out.push(flipped);
-                toggled = true;
-                continue;
-            }
-        }
-        out.push(line.to_string());
-    }
-    if !toggled {
+    let flip = |line: &str| {
+        Some(if md::is_in_progress(line) {
+            line.replacen("- [/]", "- [ ]", 1)
+        } else {
+            line.replacen("- [ ]", "- [/]", 1)
+        })
+    };
+    let Some((joined, _)) = md::edit_first_in_section(
+        &content,
+        md::FOCUS,
+        |l| md::is_open_task(l) && pick.hits(l),
+        flip,
+    ) else {
         bail!("no open focus item matches '{pick}'");
-    }
-    let mut joined = out.join("\n");
-    if content.ends_with('\n') && !joined.ends_with('\n') {
-        joined.push('\n');
-    }
+    };
     fs::write(&note, joined)?;
     log.info("focus", "toggled in-progress");
     crate::ingest::record(

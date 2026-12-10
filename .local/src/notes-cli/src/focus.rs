@@ -13,15 +13,12 @@
 
 use crate::config::{self, Profile};
 use crate::daily;
-use crate::md::{self, is_match};
+use crate::md::{self, is_match, FOCUS};
 use crate::project_tasks::Pick;
 use agent_core::cli::Logger;
 use anyhow::{bail, Result};
 use chrono::Local;
 use std::fs;
-
-/// The section every verb in this module operates on.
-const FOCUS: &str = "Focus";
 
 /// Open Focus tasks in `content` (prose, `---` rules, checked items and the empty `- [ ]`
 /// placeholder excluded). [`md::section_lines`] resolves the authored region via
@@ -129,7 +126,7 @@ pub fn add(p: &Profile, log: &Logger, text: &str) -> Result<i32> {
         daily::run(p, log)?; // create today's note + `## Focus` (carry-forward, refs, etc.)
     }
     let content = fs::read_to_string(&note)?;
-    if md::section_lines(&content, "Focus").is_none() {
+    if md::section_lines(&content, FOCUS).is_none() {
         bail!(
             "no `## Focus` section in {} — refusing to append (it would land below the \
              backlog footer and be truncated by tomorrow's carry). Run `notes today` first.",
@@ -140,7 +137,7 @@ pub fn add(p: &Profile, log: &Logger, text: &str) -> Result<i32> {
     // Born with a priority, so it is never briefly unranked. A task the user typed a tag
     // into keeps that tag; only an untagged one takes the default.
     let line = md::with_focus_priority(&md::stamp_line(&format!("- [ ] {text}"), today, today));
-    let new_content = md::insert_under_heading(&content, "Focus", std::slice::from_ref(&line));
+    let new_content = md::insert_under_heading(&content, FOCUS, std::slice::from_ref(&line));
     md::write_atomic(&note, &crate::focus_sweep::filed(new_content))?;
     log.info("focus", &format!("added to {}", note.display()));
     crate::ingest::record(

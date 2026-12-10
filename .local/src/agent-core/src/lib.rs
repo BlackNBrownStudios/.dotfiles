@@ -10,6 +10,7 @@ pub mod account;
 pub mod admission;
 pub mod agent;
 pub mod asks;
+pub mod board_feed;
 pub mod caller;
 #[cfg(feature = "cli")]
 pub mod cli;

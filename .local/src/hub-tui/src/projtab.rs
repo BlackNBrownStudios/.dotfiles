@@ -847,8 +847,8 @@ fn pickable(project: Option<&(String, String)>, pg: &Page, feed: Option<&Feed>) 
     let (open, queued) = windows(feed, project);
     let mut out: Vec<String> = open.into_iter().chain(queued).map(|r| r.version).collect();
     for s in &pg.sprint_past {
-        if !out.contains(&s.version) {
-            out.push(s.version.clone());
+        if !out.contains(&s.window.version) {
+            out.push(s.window.version.clone());
         }
     }
     out

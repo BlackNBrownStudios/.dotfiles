@@ -31,6 +31,7 @@ use crate::md;
 use crate::project_sweep;
 use crate::project_tasks;
 use crate::sheet::{self, V};
+use agent_core::board_feed::{self, ProfileTotal, Totals};
 use agent_core::cli::Logger;
 use anyhow::{Context, Result};
 use chrono::Local;
@@ -139,11 +140,11 @@ fn lane_tasks(dir: &std::path::Path, lane: Lane) -> Option<(String, Vec<String>)
 fn counts(open: &[String], lane: Lane, name: &str, dir: &std::path::Path) -> String {
     match lane {
         Lane::Human => format!("{} open", open.len()),
-        Lane::Agent => {
-            feed_for_dir("", name, dir, chrono::Local::now().date_naive())
-                .0
-                .tiers
-        }
+        Lane::Agent => feed_for_dir("", name, dir, chrono::Local::now().date_naive())
+            .0
+            .wire
+            .tiers
+            .expect("feed_for_dir always sets tiers"),
     }
 }
 
@@ -179,7 +180,7 @@ pub(crate) fn agent_tiers(p: &config::Profile) -> String {
         projects.push(proj);
         rows.extend(r);
     }
-    Totals::of(&rows, &projects).tiers()
+    totals_tiers(&totals_of(&rows, &projects))
 }
 
 /// One line per agent board (project) that holds more than `max` open `#urgent` rows (a board
@@ -501,25 +502,21 @@ fn write_one(log: &Logger, path: &std::path::Path, lane: Lane) -> Result<PathBuf
 /// An empty `projects` filter means every project, so a caller that cannot resolve the
 /// join still gets the whole lane rather than silence.
 pub fn print_agent(projects: &[String]) -> Result<i32> {
-    let wanted: Vec<String> = projects.iter().map(|p| p.to_lowercase()).collect();
-
-    for name in config::all_profile_names()? {
-        let Ok(p) = config::resolve(Some(&name)) else {
-            continue;
-        };
-        for (proj, summary) in daily::discover_project_dirs(&p) {
-            if !wanted.is_empty() && !wanted.contains(&proj.to_lowercase()) {
-                continue;
-            }
-            let Some(dir) = summary.parent() else {
-                continue;
-            };
-            for row in agent_rows_for_dir(&proj, dir) {
-                println!("{row}");
-            }
+    for (_, proj, dir) in project_dirs(projects)? {
+        for row in agent_rows_for_dir(&proj, &dir) {
+            println!("{row}");
         }
     }
     Ok(0)
+}
+
+/// Every project of every profile as `(profile, project, dir)`, in profile order, kept to the
+/// names in `projects` (any case) unless it is empty: what `--agent` and `--version` walk.
+fn project_dirs(projects: &[String]) -> Result<Vec<(String, String, std::path::PathBuf)>> {
+    let wanted: Vec<String> = projects.iter().map(|p| p.to_lowercase()).collect();
+    let mut all = daily::profile_project_dirs()?;
+    all.retain(|(_, proj, _)| wanted.is_empty() || wanted.contains(&proj.to_lowercase()));
+    Ok(all)
 }
 
 /// The per-project half of `print_agent`, split out so it is testable without a configured
@@ -646,42 +643,23 @@ struct FeedRow {
     dup: Option<String>,
 }
 
-/// One project in the feed, rows or not: a UI needs every project to offer `add` on it.
+/// One project in the feed, rows or not: a UI needs every project to offer `add` on it. The
+/// fields hub-core reads are agent-core's [`board_feed::Project`]; the rest are the CLI's own.
 #[derive(Debug, serde::Serialize)]
 struct FeedProject {
-    profile: String,
-    project: String,
-    dir: String,
-    version: Option<String>,
-    /// Its maturity stage, the sheet's `Version:` tag ([`crate::projects::stage_of`]); a picker
-    /// that files work leaves a `draft` out, whose rows dispatch never starts (stages.md).
-    stage: Option<String>,
-    open: usize,
-    /// The agent rows on the board ([`FeedRow::on_agent_board`]): the tiers line's Today.
-    agent_open: usize,
-    /// Open feature epics on the human sheet aimed at a release (`#vX.Y.Z`), and the untagged
-    /// ones not yet aimed at any ([`crate::epics::strip_counts`]).
-    epic_open: usize,
-    epic_backlog: usize,
-    /// Lines waiting in the project's `## Inbox` sections, both lanes ([`crate::waiting`]).
-    inbox: usize,
-    /// Its window, agent board and feature epics in [`tiers`]'s words, which every surface shows.
-    tiers: String,
+    #[serde(flatten)]
+    wire: board_feed::Project,
     /// Closed rows past the Done window on both sheets, which the next sweep rolls off:
     /// `fleet-bench chain`'s `done_inline_old`.
     done_old: usize,
     /// The profile's `automation` key (see [`FeedRow::automation`]).
     automation: bool,
     /// Whether its windows are sprints ([`crate::window::runs_sprints`]), read once: only then
-    /// does it list in `.sprints` and count in [`Totals`]'s Sprint.
+    /// does it list in `.sprints` and count in [`Totals`]' Sprint.
     #[serde(skip)]
     runs_sprints: bool,
-    /// The open version's release window counted ([`crate::window::Sprint::of`]), `None` when it has none:
-    /// then its agent board is the rolling Today tier alone. Kept for every project, since the
-    /// sweep tiers its agent board by that window either way.
-    sprint: Option<crate::window::Sprint>,
-    /// The rows that window holds ([`crate::window::tasks`]), which `sprint` counts; carried on
-    /// the project's [`FeedSprint`], not here.
+    /// The rows the open window holds ([`crate::window::tasks`]), which `wire.sprint` counts;
+    /// carried on the project's [`FeedSprint`], not here.
     #[serde(skip)]
     tasks: Vec<crate::window::Task>,
     /// The open version's rows that window did not commit ([`crate::window::open_window`]),
@@ -690,101 +668,62 @@ struct FeedProject {
     uncommitted: Vec<String>,
 }
 
-/// The board's one count: every open task (open or doing) on the human and agent sheets of
-/// every profile, never an epic (the epics chip's), a Focus or a closed row, nor a held one (an open row whose
-/// `#at/` date is ahead counts from that date), nor a parked agent row: `open == agent + human`
-/// ([`FeedRow::on_board`]). Home's Board card and the waybar
-/// hover's `all lanes` line show `open`; the tiers line's Today, waybar's `T` and the hub and
-/// agent-web Projects strip show `agent`, the agent board dispatch pulls from
-/// ([`FeedRow::on_agent_board`]: no held row, the AGENTS chip's count), so none counts
-/// for itself. `sprint` is the windows of the projects that run sprints summed (the tiers line's Sprint and
-/// waybar's `S`), and `epic_open` and `epic_backlog` every project's feature epics
-/// ([`tiers`]: `Sprint O/C | Today N | Release epics E | Epic backlog B`).
-#[derive(Debug, Default, serde::Serialize, PartialEq)]
-struct Totals {
-    open: usize,
-    doing: usize,
-    /// `doing` split by `run:` in the row's marker ([`running`]): `running + queued == doing`; `queued` is a
-    /// `doing` row without `run:`, on any lane.
-    running: usize,
-    queued: usize,
-    /// The same split over the agent board (`agent`), whose rest is open rows still waiting.
-    agent_running: usize,
-    agent_queued: usize,
-    /// The agent board's open rows no item has picked up: `agent - agent_running - agent_queued`.
-    /// The Flow rail's backlog node and the Candidates table's total equal this count: hub-core's
-    /// `tasks::preset("backlog")` keeps the same rows, pinned by the shared agent-board fixture.
-    backlog: usize,
-    human: usize,
-    agent: usize,
-    epic_open: usize,
-    epic_backlog: usize,
-    sprint: crate::window::Sprint,
-    /// `agent` and `human` per profile (org), by the same rules, in feed order: the Projects
-    /// dropdown's per-org split.
-    profiles: Vec<ProfileTotal>,
+/// The board's one count ([`Totals`], agent-core's, which hub-core reads), counted here: every
+/// open task (open or doing) on the human and agent sheets of every profile, never an epic, a
+/// Focus or a closed row, nor a held or parked one ([`FeedRow::on_board`]); `agent` is the agent
+/// board dispatch pulls from ([`FeedRow::on_agent_board`]), and `sprint` the windows of the
+/// projects that run sprints summed ([`tiers`]: `Sprint O/C | Today N | Release epics E | Epic
+/// backlog B`).
+fn totals_of(rows: &[FeedRow], projects: &[FeedProject]) -> Totals {
+    let mut t = Totals {
+        epic_open: projects.iter().map(|p| p.wire.epic_open).sum(),
+        epic_backlog: projects.iter().map(|p| p.wire.epic_backlog).sum(),
+        agent: rows.iter().filter(|r| r.on_agent_board()).count(),
+        ..Totals::default()
+    };
+    for r in rows.iter().filter(|r| r.on_agent_board()) {
+        profile_total(&mut t, &r.profile).agent += 1;
+    }
+    for s in projects
+        .iter()
+        .filter(|p| p.runs_sprints)
+        .filter_map(|p| p.wire.sprint)
+    {
+        t.sprint += s;
+    }
+    // `open` is `agent + human` by one rule each ([`FeedRow::on_board`]): a row held to a
+    // future `#at/` date, a parked one and an epic are in the feed (their chips list them)
+    // and in no count.
+    for r in rows.iter().filter(|r| r.on_board()) {
+        if r.lane == "human" {
+            t.human += 1;
+            profile_total(&mut t, &r.profile).human += 1;
+        }
+        t.open += 1;
+        t.doing += usize::from(r.state == "doing");
+    }
+    running::count_running(&mut t, rows);
+    t
 }
 
-/// One profile's share of [`Totals`]' `agent` and `human`.
-#[derive(Debug, Default, serde::Serialize, PartialEq)]
-struct ProfileTotal {
-    profile: String,
-    agent: usize,
-    human: usize,
+/// The totals in [`tiers`]'s words.
+fn totals_tiers(t: &Totals) -> String {
+    tiers(t.sprint, t.agent, (t.epic_open, t.epic_backlog))
 }
 
-impl Totals {
-    /// The profile's entry, added in feed order the first time it is seen.
-    fn profile(&mut self, name: &str) -> &mut ProfileTotal {
-        let i = match self.profiles.iter().position(|p| p.profile == name) {
-            Some(i) => i,
-            None => {
-                self.profiles.push(ProfileTotal {
-                    profile: name.to_string(),
-                    ..ProfileTotal::default()
-                });
-                self.profiles.len() - 1
-            }
-        };
-        &mut self.profiles[i]
-    }
-
-    /// The totals in [`tiers`]'s words.
-    fn tiers(&self) -> String {
-        tiers(self.sprint, self.agent, (self.epic_open, self.epic_backlog))
-    }
-
-    fn of(rows: &[FeedRow], projects: &[FeedProject]) -> Totals {
-        let mut t = Totals {
-            epic_open: projects.iter().map(|p| p.epic_open).sum(),
-            epic_backlog: projects.iter().map(|p| p.epic_backlog).sum(),
-            agent: rows.iter().filter(|r| r.on_agent_board()).count(),
-            ..Totals::default()
-        };
-        for r in rows.iter().filter(|r| r.on_agent_board()) {
-            t.profile(&r.profile).agent += 1;
+/// `t`'s entry for profile `name`, added in feed order the first time it is seen.
+fn profile_total<'a>(t: &'a mut Totals, name: &str) -> &'a mut ProfileTotal {
+    let i = match t.profiles.iter().position(|p| p.profile == name) {
+        Some(i) => i,
+        None => {
+            t.profiles.push(ProfileTotal {
+                profile: name.to_string(),
+                ..ProfileTotal::default()
+            });
+            t.profiles.len() - 1
         }
-        for s in projects
-            .iter()
-            .filter(|p| p.runs_sprints)
-            .filter_map(|p| p.sprint)
-        {
-            t.sprint += s;
-        }
-        // `open` is `agent + human` by one rule each ([`FeedRow::on_board`]): a row held to a
-        // future `#at/` date, a parked one and an epic are in the feed (their chips list them)
-        // and in no count.
-        for r in rows.iter().filter(|r| r.on_board()) {
-            if r.lane == "human" {
-                t.human += 1;
-                t.profile(&r.profile).human += 1;
-            }
-            t.open += 1;
-            t.doing += usize::from(r.state == "doing");
-        }
-        t.count_running(rows);
-        t
-    }
+    };
+    &mut t.profiles[i]
 }
 
 #[derive(Default, serde::Serialize)]
@@ -823,33 +762,12 @@ struct Feed {
     inbox: crate::waiting::Waiting,
 }
 
-/// One focus window as the feed carries it: its counts and cut for a reader that sorts or
-/// colours, and `line`, the one formatter's words ([`crate::window::sprint_line`]) for every
-/// reader that shows it.
+/// One focus window as the feed carries it: agent-core's [`board_feed::SprintLine`], which
+/// hub-core reads, and the rows dispatch ranks by.
 #[derive(Debug, PartialEq, serde::Serialize)]
 struct FeedSprint {
-    profile: String,
-    project: String,
-    version: String,
-    done: usize,
-    committed: usize,
-    /// The window's due day, `YYYY-MM-DD`.
-    due: Option<String>,
-    /// The cut row's moment, `YYYY-MM-DDTHH:MM`, when one names the project.
-    cut: Option<String>,
-    build: crate::window::Build,
-    /// What the last cut carried into this window, `None` before any cut was scored.
-    carried: Option<usize>,
-    line: String,
-    /// The day the window opened, `YYYY-MM-DD`.
-    opened: String,
-    /// When a sprint lock was taken, `YYYY-MM-DDTHH:MM`; `None` for a window recorded at a cut.
-    locked: Option<String>,
-    /// A sprint locked behind the open one, at any depth in the chain ([`crate::window::queue_sprint`]):
-    /// it has not started.
-    queued: bool,
-    /// When a queued sprint starts, `YYYY-MM-DDTHH:MM`: the cut of the window before it.
-    start: Option<String>,
+    #[serde(flatten)]
+    wire: board_feed::SprintLine,
     /// The sessions dispatch may run its rows in at once (`--slots`, [`crate::window::set_slots`]);
     /// `None` when it was locked without them.
     slots: Option<u32>,
@@ -859,11 +777,6 @@ struct FeedSprint {
     /// ([`crate::window::open_window`]): dispatch ranks them as the sprint's after `tasks`, so a
     /// row that unblocks mid-sprint moves with no relock. Not scored; empty for a queued sprint.
     uncommitted: Vec<String>,
-    /// The weight of the tasks still open or in progress.
-    remaining_weight: u32,
-    /// The agent lane's shipped weight per hour over the budget window
-    /// ([`crate::window::rate_per_hour`]); 0.0 with no shipping history.
-    rate_per_hour: f64,
 }
 
 /// How many days past a window's due day its cut row may be gated and still be its cut: a late
@@ -893,14 +806,14 @@ fn cut_of<'a>(
     now: chrono::NaiveDateTime,
 ) -> Option<crate::window::Cut> {
     use crate::window::{Build, Cut};
-    let name = fp.project.to_lowercase();
+    let name = fp.wire.project.to_lowercase();
     let named = |r: &FeedRow| {
-        r.project.as_deref() == Some(fp.project.as_str())
+        r.project.as_deref() == Some(fp.wire.project.as_str())
             || names_word(&r.text.to_lowercase(), &name)
     };
     let found = |r: &'a FeedRow| {
         let at = crate::at_gate::dated(&r.raw)?;
-        (r.profile == fp.profile
+        (r.profile == fp.wire.profile
             && r.r#type.as_deref() == Some("release")
             && named(r)
             && at.date() > frame.opened
@@ -939,8 +852,9 @@ fn sprint_lines(
         .iter()
         .filter(|fp| fp.runs_sprints)
         .flat_map(|fp| {
-            let dir = std::path::Path::new(&fp.dir);
+            let dir = std::path::Path::new(&fp.wire.dir);
             let queued = fp
+                .wire
                 .version
                 .as_deref()
                 .and_then(crate::projects::parse_version)
@@ -950,7 +864,7 @@ fn sprint_lines(
                 .filter_map(|next| {
                     let f = crate::window::frame(dir, next)?;
                     let tasks = crate::window::tasks(dir, next)?;
-                    let s = crate::window::Sprint::of(&tasks);
+                    let s = crate::window::sprint_of(&tasks);
                     Some(feed_sprint(fp, (next, s, &f, (&tasks, &[])), rows, now))
                 });
             open_window(fp, rows, now)
@@ -969,11 +883,12 @@ fn open_window(
     now: chrono::NaiveDateTime,
 ) -> Option<FeedSprint> {
     let cur = fp
+        .wire
         .version
         .as_deref()
         .and_then(crate::projects::parse_version)?;
-    let f = crate::window::frame(std::path::Path::new(&fp.dir), cur)?;
-    let s = fp.sprint?;
+    let f = crate::window::frame(std::path::Path::new(&fp.wire.dir), cur)?;
+    let s = fp.wire.sprint?;
     Some(feed_sprint(
         fp,
         (cur, s, &f, (&fp.tasks, &fp.uncommitted)),
@@ -1002,27 +917,33 @@ fn feed_sprint(
         at,
         build: crate::window::Build::None,
     }));
-    let line = crate::window::sprint_line(&fp.project, &version, sprint, (frame, cut), now.date());
+    let line =
+        crate::window::sprint_line(&fp.wire.project, &version, sprint, (frame, cut), now.date());
     FeedSprint {
-        profile: fp.profile.clone(),
-        project: fp.project.clone(),
-        version,
-        done: sprint.committed.saturating_sub(sprint.open),
-        committed: sprint.committed,
-        due: frame.due.map(|d| d.to_string()),
-        cut: cut.map(|c| moment(c.at)),
-        build: cut.map_or(crate::window::Build::None, |c| c.build),
-        carried: frame.carried,
-        line,
-        opened: frame.opened.to_string(),
-        locked: frame.locked.map(moment),
-        queued: frame.queued,
-        start: frame.start.map(moment),
+        wire: board_feed::SprintLine {
+            profile: fp.wire.profile.clone(),
+            project: fp.wire.project.clone(),
+            version,
+            done: sprint.committed.saturating_sub(sprint.open),
+            committed: sprint.committed,
+            due: frame.due.map(|d| d.to_string()),
+            cut: cut.map(|c| moment(c.at)),
+            build: cut
+                .map_or(crate::window::Build::None, |c| c.build)
+                .name()
+                .to_string(),
+            carried: frame.carried,
+            line,
+            opened: frame.opened.to_string(),
+            locked: frame.locked.map(moment),
+            queued: frame.queued,
+            start: frame.start.map(moment),
+            remaining_weight: tasks.iter().filter(|t| t.is_open()).map(|t| t.weight).sum(),
+            rate_per_hour: crate::window::rate_per_hour(std::path::Path::new(&fp.wire.dir)),
+        },
         slots: frame.slots,
-        remaining_weight: tasks.iter().filter(|t| t.is_open()).map(|t| t.weight).sum(),
         tasks: tasks.to_vec(),
         uncommitted: uncommitted.to_vec(),
-        rate_per_hour: crate::window::rate_per_hour(std::path::Path::new(&fp.dir)),
     }
 }
 
@@ -1253,37 +1174,48 @@ fn feed_for_dir(
         }
     }
     let (epic_open, epic_backlog) = crate::epics::strip_counts(dir);
-    let (tasks, uncommitted) = version
-        .as_deref()
-        .and_then(crate::projects::parse_version)
-        .and_then(|v| crate::window::open_window(dir, v))
-        .map_or((None, Vec::new()), |(t, u)| (Some(t), u));
-    let sprint = tasks.as_deref().map(crate::window::Sprint::of);
+    let (tasks, uncommitted) = window_rows(dir, version.as_deref());
+    let sprint = tasks.as_deref().map(crate::window::sprint_of);
     let agent_open = rows.iter().filter(|r| r.on_agent_board()).count();
-    let proj = FeedProject {
-        runs_sprints: crate::window::runs_sprints(dir),
-        tiers: tiers(
-            sprint.unwrap_or_default(),
-            agent_open,
-            (epic_open, epic_backlog),
-        ),
-        sprint,
-        tasks: tasks.unwrap_or_default(),
-        uncommitted,
-        profile: profile.to_string(),
-        project: project.to_string(),
-        dir: dir.display().to_string(),
-        stage: crate::projects::stage_of(dir),
-        version,
-        open,
+    let tiers_line = tiers(
+        sprint.unwrap_or_default(),
         agent_open,
-        epic_open,
-        epic_backlog,
-        inbox,
+        (epic_open, epic_backlog),
+    );
+    let proj = FeedProject {
+        wire: board_feed::Project {
+            profile: profile.to_string(),
+            project: project.to_string(),
+            dir: dir.display().to_string(),
+            version,
+            stage: crate::projects::stage_of(dir),
+            open,
+            agent_open,
+            epic_open,
+            epic_backlog,
+            inbox,
+            tiers: Some(tiers_line),
+            sprint,
+        },
         done_old,
         automation: true,
+        runs_sprints: crate::window::runs_sprints(dir),
+        tasks: tasks.unwrap_or_default(),
+        uncommitted,
     };
     (proj, rows)
+}
+
+/// The rows project `dir`'s open window holds (`None` with no window), and the open version's
+/// rows it did not commit ([`crate::window::open_window`]).
+fn window_rows(
+    dir: &std::path::Path,
+    version: Option<&str>,
+) -> (Option<Vec<crate::window::Task>>, Vec<String>) {
+    version
+        .and_then(crate::projects::parse_version)
+        .and_then(|v| crate::window::open_window(dir, v))
+        .map_or((None, Vec::new()), |(t, u)| (Some(t), u))
 }
 
 /// The weight the agent rows of project `dir` closed with a PR in the last `days` days: its
