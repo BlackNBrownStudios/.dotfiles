@@ -84,7 +84,7 @@ SESSIONS_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 . "$SESSIONS_BIN/../lib/prom-textfile.sh"
 # shellcheck source=/dev/null
 . "$SESSIONS_BIN/../lib/fleet-state-doc.sh"   # state_stale_secs
-# The board counts a session's PRs the way the nightly outcomes do (so_transcript_metrics).
+# The board counts a session's PRs the way the nightly outcomes do (so_session_metrics).
 # shellcheck source=/dev/null
 . "$SESSIONS_BIN/../lib/session-outcomes.sh"
 # session-outcomes.sh brings edit-tools.sh. activity_line's "editing": a busy pane in one of these tools.
@@ -145,6 +145,14 @@ CANARY_SLUG_RE='^canary-[a-z0-9-]+-20[0-9]{2}w[0-9]{2}(-[a-z0-9-]+)?$'
 # asked for 24h on a chat and 60m on everything else, hand-opened sessions included; revisit if a
 # chat closes while the human still means to come back to it, or chats pile up overnight).
 : "${FLEET_CHAT_CLOSE_H:=24}"
+# session.KEEP_HAND_OPEN (who: human, default false): false releases a stay or chat label once the row is DONE
+# (every plan phase ticked or queued, or its work landed) with no open ask, so the quiet timer closes it.
+# Any failed read stops the tool, as for the thresholds.
+: "${FLEET_KEEP_HAND_OPEN:=$(settings_get session.KEEP_HAND_OPEN 2>&1)}"
+case "$FLEET_KEEP_HAND_OPEN" in
+  true|false) ;;
+  *) echo "fleet-sessions: FLEET_KEEP_HAND_OPEN is not true or false (the session.KEEP_HAND_OPEN setting, else the env): $FLEET_KEEP_HAND_OPEN" >&2; exit 1 ;;
+esac
 for _t in FLEET_IDLE_MIN FLEET_IDLE_CLOSE_MIN AGENT_BROWSER_CAP; do
   [[ "${!_t}" =~ ^[0-9]+$ ]] || { echo "fleet-sessions: $_t is not a whole number (the session.$_t setting, else the $_t env)" >&2; exit 1; }
 done
@@ -329,13 +337,14 @@ declare -A PARK_PANES=()
 # close flow of .local/src/docs/fleet-states.md, each branch tagged `# step:<id>` with the Step
 # of its table row (tests/unit/fleet_states_doc.bats keeps the two in order): a session stays
 # only while closing it would lose something (its claude is elsewhere, the human labelled it
-# manual, or it is stay or chat and quiet under FLEET_CHAT_CLOSE_H, a prompt in its pane, a turn under way, unlanded
+# manual, or it is stay or chat and quiet under FLEET_CHAT_CLOSE_H (unless session.KEEP_HAND_OPEN is off and the
+# row is DONE with no open ask, which releases both labels to the rest of the chain), a prompt in its pane, a turn under way, unlanded
 # work) or until one named step (close its item); otherwise it closes once quiet FLEET_IDLE_CLOSE_MIN.
 # The three work-left steps also set `left`, the blocker that holds the session, which fleet-shepherd
 # nudges a DONE or LANDED row on; only-item names a park in review, not a close, for an item watch_wait_text
 # reads as waiting on its watch, since agent-land and move done refuse it while the watch trips.
 # Open plan phases hold nothing: once the window is gone,
-# fleet-dispatch reap files them (reconcile_plans), the one filer of a plan. A manual row always
+# plan-approved.sh filed them at approval, and fleet-dispatch reap (reconcile_plans) files what it missed. A manual row always
 # keeps, `--self` too: the human set it and only the human ends it (asked 2026-11-20, ar-4124). A stay
 # row asked by `--self` reads quiet 0 mid-turn and keeps, so past the timer the shepherd's typed close
 # is declined and its window is closed by close_sample an hour later, never by the session itself.
@@ -353,18 +362,20 @@ CLOSE_JQ='
     | ((.blockers // []) | map(select(test("^(open ask |[0-9]+ open ask)") | not))) as $other
     | ($other | map(select(test("dirty file|not on the default branch|(^|: )PR ([^ /]+/[^ /]+)?#[0-9]+ open|commits after merged PR")))[0])
       as $unlanded
-    | ($other | map(select(test("is running here$|^nightly red after PR")))[0]) as $held
+    | ($other | map(select(test("is running here$|^nightly red after PR|^its item [^ ]+ failed: ")))[0]) as $held
     | ([$other[] | capture("^its item (?<s>[^ ]+) is still open with every phase done or queued$").s]) as $close_items
     | [$other[] | capture("^its item (?<s>[^ ]+) waits until watch (?<w>[^ ]+) reads OK, every phase done or queued$")] as $probe_items
     | ($close_items + [$probe_items[].s]) as $open_items
     | (($open_items | length) > 0 and ($open_items | length) == ($other | length)) as $only_item
     | (if .bucket == "PARKED" then (.idle_min // 0) else $quiet end) as $quiet
+    | (($ARGS.named.keep_hand_open // "false") == "false" and .bucket == "DONE" and ((.own_asks // 0) == 0)
+        and ((.blockers // []) | any(test("^(open ask |[0-9]+ open ask)")) | not)) as $hand_released
     | if .bucket == "PARKED" and ($unlanded or $held or ((.blockers // []) | any(test("^(open ask |[0-9]+ open ask)")))) then {verdict: "keep", why: "parked: its claude is gone, work is left here"} # step:parked
       elif .activity == "done" then {verdict: "keep", why: "headless run: fleet-dispatch reap closes its replay once its item leaves review"} # step:headless
       elif ((.labels // []) | index("manual")) or .in_manual_mode then {verdict: "keep", why: "manual: the human keeps it"} # step:manual
-      elif ((.labels // []) | index("stay")) and $quiet < $chat_close_h * 60 # step:stay
+      elif ((.labels // []) | index("stay")) and ($hand_released | not) and $quiet < $chat_close_h * 60 # step:stay
         then {verdict: "keep", why: "stay: kept open as the human asked, quiet \($quiet)m of \($chat_close_h)h"}
-      elif ((.labels // []) | index("chat")) and ($me | not) and $quiet < $chat_close_h * 60 # step:chat
+      elif ((.labels // []) | index("chat")) and ($me | not) and ($hand_released | not) and $quiet < $chat_close_h * 60 # step:chat
         then {verdict: "keep", why: "chat: quiet \($quiet)m of \($chat_close_h)h"}
       elif .in_plan_mode then {verdict: "keep", why: "plan mode: the human approves or ends it"} # step:plan-mode
       elif .bucket == "NEEDS" and ((.reason // "") | test("pending ask") | not) then {verdict: "keep", why: "a dialog waits on the human"} # step:dialog

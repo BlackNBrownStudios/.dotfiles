@@ -17,6 +17,7 @@ acct() {
   for spec in "$@"; do
     IFS=: read -r name reasons dir why <<<"$spec"
     rank=$((rank + 1))
+    # bounded: a test fixture value
     rows=$(jq -c --arg n "$name" --arg r "$reasons" --arg d "$dir" --arg w "$why" --argjson k "$rank" '
       ($r | split(",") | map(select(. != "ok"))) as $no
       | {pace: "1 point over its weekly pace", reserve: "90% of its week used, inside the last 15% kept for the human",
@@ -28,7 +29,7 @@ acct() {
   done
   jq -c '([.[] | select(.room.ok)] | first | .name) as $p
     | ([.[] | select(.state != "unread")] | first) as $c
-    | {pick: $p, accounts: .,
+    | {fleet: {spare: 100}, pick: $p, accounts: .,
        why: (if $p then null elif any(.[]; .state == "unread") then "no account has room and one cannot be read"
              elif $c == null then "no account has room under its weekly pace and after its live sessions"
              else "no account has room; \($c.name) is the closest, \($c.room.why)" end)}' <<<"$rows" > "$NOTES_FIXTURE/acct.json"
@@ -39,6 +40,7 @@ acct() {
   # --json: the row, its why the src.<name> text past "<name>: ", and live.<name> (a JSON object) merged in.
   if [ "${4:-}" = --json ]; then
     w=$(cat "$NOTES_FIXTURE/src.$3" 2>/dev/null) && ok=false || ok=true
+    # bounded: a test fixture value
     jq -nc --arg n "$3" --arg w "${w#"$3: "}" --argjson ok "$ok" --argjson x "$(cat "$NOTES_FIXTURE/live.$3" 2>/dev/null || echo {})" \
       '"'"'{name: $n, live: 0, max_live: 2, room: {ok: $ok, why: (if $ok then "it has room" else $w end)}} + $x'"'"'
     [ "$ok" = true ]; exit
@@ -52,7 +54,8 @@ fi
 [ "$1 ${2:-}" = "room --json" ] || exit 0
 n=$(cat "$NOTES_FIXTURE/room.n" 2>/dev/null || echo 0); echo $((n + 1)) > "$NOTES_FIXTURE/room.n"
 f="$NOTES_FIXTURE/acct.json"; [ ! -e "$NOTES_FIXTURE/acct.$n.json" ] || f="$NOTES_FIXTURE/acct.$n.json"
-jq -c --slurpfile s <(cat "$NOTES_FIXTURE/sources.json" 2>/dev/null || echo "[]") ".sources = \$s[0]" "$f"
+jq -c --slurpfile s <(cat "$NOTES_FIXTURE/sources.json" 2>/dev/null || echo "[]") ".sources = \$s[0]" "$f" |
+  if [ -n "${ACCT_FLEET_CAP:-}" ]; then . "$REPO_ROOT/.local/lib/fleet-live.sh"; l=$(fleet_live_count "$FLEET_STATE_FILE"); [ -z "$l" ] || jq -c --argjson c "$ACCT_FLEET_CAP" --argjson l "$l" ".fleet.spare = (\$c - \$l)"; else cat; fi  # bounded: a cap and a session count
 # room.rc: the exit the real one gives with its answer whole (1: no account to pick).
 [ ! -e "$NOTES_FIXTURE/room.rc" ] || exit "$(cat "$NOTES_FIXTURE/room.rc")"'
 }
@@ -64,6 +67,7 @@ srcs() {
   local spec name reasons rank rows='[]'
   for spec in "$@"; do
     IFS=: read -r name reasons rank <<<"$spec"
+    # bounded: a test fixture value
     rows=$(jq -c --arg n "$name" --arg r "$reasons" --argjson k "$rank" '. + [{name: $n, kind: "x", state: "ok", rank: $k, live: 0,
       room: {ok: ($r == "ok"), reason: $r, reasons: (if $r == "ok" then [] else [$r] end),
              why: (if $r == "ok" then "it has room" else "inside its \($r)" end)}}]' <<<"$rows")
@@ -92,11 +96,12 @@ setup() {
   sandbox_init basic
   agent_conf_seed
   export FLEET_DISPATCH_DIR="$HOME/.agent/dispatch"
+  export PLAN_CUTOVER_EPOCH=0   # every approval is after the cutover unless a test is about it, so no test reads the wall clock against the shipped moment (merry-wondering-gizmo P9)
   sandbox_worlds
   export DISPATCH_PROFILES=bnb
   # The tuning these cases are written against: the code defaults of the keys the agentctl conf sets
   # hold every start ("a key the conf sets gets a neutral default"), and the sandbox has no conf.
-  export DISPATCH_TARGET_PRESENT=50 DISPATCH_TARGET_AWAY=25 DISPATCH_MAX_LOAD=0.7 DISPATCH_LOW_WATER=3
+  export ACCT_FLEET_CAP=25 DISPATCH_MAX_LOAD=0.7 DISPATCH_LOW_WATER=3
   export DISPATCH_PROJECT_MAP="$SANDBOX/map.json"
   export DISPATCH_POLICY="$SANDBOX/policy.md"
   export DISPATCH_WORKERS="$SANDBOX/workers.json"
@@ -109,6 +114,9 @@ setup() {
   export DISPATCH_T3_SKIP DISPATCH_T3_OBSERVER DISPATCH_CLEANUP_NOT
   echo '{"fleet": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
   export DISPATCH_LOADAVG="$SANDBOX/loadavg"
+  # This machine's memory as cmd_mem reads it: 64 GiB, 60 available, no cgroups (no k3s pods, no slice cap, no sessions).
+  export DISPATCH_MEMINFO="$SANDBOX/meminfo" DISPATCH_CGROUP="$SANDBOX/cgroup"
+  printf 'MemTotal: 67108864 kB\nMemAvailable: 62914560 kB\n' > "$DISPATCH_MEMINFO"
   export DISPATCH_JUDGE_CMD=judge-stub   # on PATH: the command is a word list, and the sandbox path has a space
   echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
   # No CPU sample unless a test is about it (cpu_busy), so the pace reads load average alone, as the
@@ -118,8 +126,8 @@ setup() {
   export DISPATCH_CANARY_KEEP=0   # off unless a test is about it ("canary top-up:"), so no pass asks fleet-bench for canaries
   export DISPATCH_CANARY_IDLE_MIN=0   # every pass asks unless a test is about canary_idle, so one run's stamp holds no later run
   export DISPATCH_FEED_TTL=0 DISPATCH_FEED_CACHE="$SANDBOX/promote-feed.json"   # promote reads the board every time unless a test is about promote_feed
+  export DISPATCH_KEPT_MIN=0   # headroom and hosts read now unless a test is about kept_read, as a test changes the fixtures after a pass
   export DISPATCH_START_LOAD=0   # a start adds no pending load unless a test is about it, whatever the runner's cores
-  export DISPATCH_PER_PASS=1   # one start a pass unless a test is about it; the shipped default, 0, is no cap
   printf '%s\n' 'policy' '- (fits) dispatch' '- (unclear) not clear' > "$DISPATCH_POLICY"
   mkdir -p "$SANDBOX/repos/game" "$SANDBOX/repos/app" "$SANDBOX/sheets"
   : > "$NOTES_FIXTURE/tmux.sessions.lab"
@@ -129,7 +137,7 @@ setup() {
   export FLEET_DISPATCH_JOURNAL="$SANDBOX/journal"
   stub logger 'printf "%s\n" "${@: -1}" >> "$FLEET_DISPATCH_JOURNAL"'
   stub agent-hold 'exit 0'
-  stub store-sync 'exit 0'   # reap reads a peer host's items from origin (store_fresh); this one is current
+  stub store-sync 'exit 0'   # reap reads a peer host's items from origin (stores_fresh); this one is current
   stub store-sync-age 'exit 0'
   stub fleet-assess '[ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
   stub fleet-presence 'echo "away 45 tmux"'
@@ -177,6 +185,7 @@ cat "$NOTES_FIXTURE/hub.booked" 2>/dev/null || echo "{}"'
 # `game` project class). A case that never calls it has no mix, so no floor.
 class_floors() {
   export AGENT_QUEUE_CLASSES="$SANDBOX/classes.json"
+  # bounded: a test fixture value
   jq -n --argjson r "$1" --argjson c "$2" --argjson g "${3:-null}" '{on: true, window_days: 7, classes: [
     {name: "requested", share: 60, tags: ["requested"], min_live: $r},
     {name: "cleanup", share: 10, tags: ["cleanup"], min_live: $c},
@@ -274,7 +283,9 @@ case "${args[0]}" in
         else jq -c --arg later "$(cat "$F/later.version")" '.rows |= map(select(.tags | index($later) | not))'; fi
     fi; } | if [ -f "$F/board.no_open_of" ]; then jq -c 'del(.open_of)'; else cat; fi | if [ -f "$F/board.sprints" ]; then jq -c --slurpfile s "$F/board.sprints" '. + {sprints: $s[0]}'; else jq -c '. + {sprints: (.sprints // [])}'; fi |
     # `projects`: each project with an $F/inbox.<project> file, its profile ($F/profile.<project>, else none) and its Inbox count
+    # bounded: a test fixture value
     jq -c --argjson pj "$(for i in "$F"/inbox.*; do [ -f "$i" ] || continue; q=${i#"$F/inbox."}
+        # bounded: a test fixture value
         jq -n --arg p "$q" --arg pf "$(cat "$F/profile.$q" 2>/dev/null)" --argjson n "$(grep -c . "$i")" '{project: $p, profile: $pf, inbox: $n}'
       done | jq -sc .)" '. + {projects: $pj}' |
     # --id <ID>...: `{today, rows}` of every row, open or closed, with one of those ids, as the real lookup.
@@ -464,6 +475,7 @@ sheet_answer() { sed -i "s/^status: .*/status: answered/; \$a answer: $2\nanswer
 # board_row <project> <lane> <id> <tags json> <details json> [rank] -- that fixture row as `notes board
 # --json` gives it (its raw line from rows.<project>.<lane>), with tags, details and its feed rank (null by default)
 board_row() {
+  # bounded: a test fixture value
   jq -cn --arg p "$1" --arg l "$2" --arg i "$3" --argjson t "$4" --argjson d "$5" --argjson r "${6:-null}" \
     --arg raw "$(awk -F'\t' -v k="$3" '$1 == k { print $2; exit }' "$NOTES_FIXTURE/rows.$1.$2")" \
     '{profile: "bnb", project: $p, lane: $l, id: $i, state: "open", tags: $t, details: $d, raw: $raw, text: $raw, rank: $r}' \
@@ -495,6 +507,7 @@ line_of() {
 # verdict <project> <lane> <key> <verdict> [size] [tier] [area] -- made under the current policy for the row's current text
 verdict() {
   mkdir -p "$FLEET_DISPATCH_DIR"
+  # bounded: a test fixture value
   jq -cn --arg p "$1" --arg l "$2" --arg k "$3" --arg v "$4" --arg s "${5:-S}" --argjson t "${6:-1}" \
     --arg sig "$(policy_sig)" --arg line "$(line_of "$1" "$2" "$3")" --arg a "${7-$3}" \
     '{project: $p, lane: $l, key: $k, verdict: $v, size: $s, tier: $t, area: $a, clear: true, agent_only: true, capability: "",
@@ -538,6 +551,7 @@ board_workers() {
 }
 
 # c_area <key> <feed rank>: a candidate on project game
+# bounded: a test fixture value
 c_area() { jq -cn --arg k "$1" --argjson fr "$2" '{profile: "bnb", project: "game", stage: "beta", lane: "agent", key: $k, frank: $fr, tier: 2, line: ""}'; }
 
 # kinds_match <kinds.json> -- its keys are notes-cli's ROW_TYPES, no more and no fewer, and every
@@ -578,17 +592,17 @@ room_on_floor() {
   acct alt:pace:/home/u/.claude-personal
 }
 
-# 2026-11-06: reds sat queued behind a machine held by Unity CI (load 1.4x, 96.5 C), which the run
-# floor does not lift. The human chose a floor of red starts of its own.
+# red_held_machine -- a machine held by fleet-assess and load, the account past its weekly pace alone: as
+# Unity CI held reds on 2026-11-06 (load 1.4x, 96.5 C). No floor lifts it (plan floors-obey-load P1).
 red_held_machine() {
   project game beta "$SANDBOX/repos/game"
   room_on_floor
   stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; [ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
-  export DISPATCH_RUN_FLOOR=0 DISPATCH_PER_PASS=3 DISPATCH_RED_FLOOR=2
 }
 
 # finding <rule> <scope> [repos json] [bind] -- one finding row fleet-bench reports as firing now
+# bounded: a test fixture value
 finding() { jq -cn --arg r "$1" --arg s "$2" --argjson repos "${3:-null}" --arg b "${4:-}" --argjson e "$(date +%s)" '{rule: $r, scope: $s, repos: $repos, epoch: $e} + (if $b == "" then {} else {bind: $b} end)'; }
 # findings <row>... -- fleet-bench reports exactly those rows
 findings() { printf '%s\n' "$@" > "$SANDBOX/findings.out"; stub fleet-bench "cat '$SANDBOX/findings.out'"; }
@@ -622,6 +636,7 @@ held_game_app_row() {
 # holding that many live sessions, written that long ago. On top sit a parked, a finished, the
 # shepherd's session and a codex and an opencode run, which the pace target never counts.
 fleet_state() {
+  # bounded: a test fixture value
   jq -cn --argjson n "$1" --argjson at "$(( $(date +%s) - ${2:-0} * 60 ))" \
     '{generated_epoch: $at, vocab: {finished: ["DONE", "LANDED"]},
       sessions: ([range($n) | {target: "hub/s:\(.)", bucket: "WORKING"}]
@@ -633,6 +648,7 @@ fleet_state() {
 # background shell is a gate waiting its landing turn (open_job queue, fleet-sessions live_wait).
 line_state() {
   fleet_state "$1"
+  # bounded: a test fixture value
   jq -c --argjson q "$2" --arg p "$3" '.sessions += [range($q) | {target: "lab/q:\(.)", bucket: "WORKING", project: $p, open_job: "queue"}]' \
     "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
 }
@@ -644,7 +660,7 @@ outcome() { cat "$HOME/.local/state/agentctl/fleet-dispatch/last-outcome" 2>/dev
 # 5 of 6 run units held by two heavy and one light live session, as the tests around it do.
 five_of_six_units() {
   project game beta "$SANDBOX/repos/game"
-  export DISPATCH_TARGET_AWAY=6
+  export ACCT_FLEET_CAP=6
   local s
   for s in h1 h2 l1; do started_item "$s" "lab:game-agent-$s" run "area-$s"; done
   sed -i '/^mode:/a weight: heavy' "$AGENT_QUEUE_DIR"/running/*-h1.md "$AGENT_QUEUE_DIR"/running/*-h2.md
@@ -689,6 +705,7 @@ ledger() {
 approved_plan() {
   export PLAN_LEDGER="$SANDBOX/approved.jsonl"
   printf '# Plan\n\n## Phases\n\n%b\n' "${3:-- [x] one\n- [ ] two\n- [ ] three}" > "$SANDBOX/$1.md"
+  # bounded: a test fixture value
   jq -nc --arg p "$SANDBOX/$1.md" --arg s "$2" --argjson e "$(date +%s)" \
     '{epoch: $e, plan: $p, project: "game", session: $s, cwd: "/x"}' >> "$PLAN_LEDGER"
 }
@@ -716,6 +733,7 @@ pr_lane_ready() {
 # row's text: a dispatch, the tier-3 gate's to take, or with fits false an unclear skip
 pr_lane_verdict() {
   mkdir -p "$FLEET_DISPATCH_DIR"
+  # bounded: a test fixture value
   jq -cn --arg p "${5:-agent-runtime}" --arg k "$1" --arg a "${2-$1}" --argjson fits "${3:-true}" --arg s "${4:-S}" --arg sig "$(policy_sig)" \
     --arg line "$(line_of "${5:-agent-runtime}" agent "$1")" \
     '{project: $p, lane: "agent", key: $k, verdict: (if $fits then "dispatch" else "skip" end), size: $s, tier: 3, area: $a,
@@ -838,6 +856,7 @@ codex_end_item() {
   CODEX_SESSIONS="$HOME/.codex/sessions"; CODEX_ROLLOUT_JQ="$HOME/.local/lib/codex-rollout.jq"
   jq -n '{harnesses: {codex: {source: "codex", end_classifier: "codex", headless: true, resume: true, timeout_min: 120, models: {sol: "gpt-6.1-sol"}}}}' > "$SANDBOX/harnesses.json"
   HARNESSES="$SANDBOX/harnesses.json"
+  # bounded: a test fixture value
   jq -cn --argjson e "$2" --arg first "$(date -u -d @1794200000 +%FT%T.000Z)" --arg last "$(date -u -d "@$((1794200000 + ${3:-60}))" +%FT%T.000Z)" \
     '{timestamp: $first, type: "event_msg", payload: {type: "task_started"}},
      {timestamp: $last, type: "event_msg", payload: {type: "token_count"}},
@@ -991,6 +1010,7 @@ harness_ready() {
   game_ready
   printf 'sk-test\n' > "$SANDBOX/eval.key"
   printf 'sk-paid\n' > "$SANDBOX/paid.key"
+  # bounded: a test fixture value
   jq -n --argjson tui "$READY_TUI" --argjson none "$READY_NONE" --arg k "$SANDBOX/eval.key" --arg c "$SANDBOX/eval.json" --arg gk "$SANDBOX/paid.key" --arg gc "$SANDBOX/eval-paid.json" '{
     gateway: {url: "https://gw.test", key_file: $k},
     capabilities: {code_review: {why: "the red-fix gate needs /code-review"}, lane_sandbox: {mode: "lane-sandbox", why: "no launcher applies a lane profile"},
@@ -1117,6 +1137,8 @@ case "$1" in log) echo run-9 ;; trainee) printf "%s\n" "${TRAINEE_LANE:-}" ;; cl
 # ssh.rc, when present, is ssh's own exit (255: the worker did not answer).
 # first is its fleet_first, a YAML list such as "[canary]"; harnesses its fleet_harnesses, such as "[ocfree]";
 # kit its `fleet-dispatch kit` line, default every launcher and srt ("" is an older worker with no kit verb).
+# WORKER_MEM is its `fleet-dispatch mem` section, default 64 GiB with 60 available and no session (about 47 sessions of
+# the 1 GiB guess); mem_slots <n> writes one with room for n; "" is an older worker with no mem verb.
 # WORKER_LOCAL=1 makes it the workstation (ansible_connection: local), a worker while this machine holds the lease.
 # A test writes the dirs the worker has no checkout of, one a line, to $NOTES_FIXTURE/ssh.missing: the probe's "missing" section.
 worker() {
@@ -1135,7 +1157,6 @@ all:
           ${WORKER_LOCAL:+ansible_connection: local}
     fleet_workers:
       vars:
-        fleet_max_live: ${WORKER_MAX_LIVE:-1}
         fleet_place: ${2:-true}
       hosts:
         razer-laptop:
@@ -1147,21 +1168,26 @@ all:
               repo: game
 EOF
   printf '%s\n' "${5-claude codex opencode srt}" > "$NOTES_FIXTURE/ssh.kit"
-  { tr ' ' '\n' <<<"$1"; echo kit; cat "$NOTES_FIXTURE/ssh.kit"; echo missing; } > "$NOTES_FIXTURE/ssh.probe"
+  { tr ' ' '\n' <<<"$1"; echo mem; printf '%s\n' "${WORKER_MEM-mem 67108864 62914560 - - - 0}"; echo kit; cat "$NOTES_FIXTURE/ssh.kit"; echo missing; } > "$NOTES_FIXTURE/ssh.probe"
   stub ssh 'echo "ssh $*" >> "$NOTES_FIXTURE/calls.log"
 [ ! -e "$NOTES_FIXTURE/ssh.rc" ] || exit "$(cat "$NOTES_FIXTURE/ssh.rc")"
 eval "set -- ${*: -1}"
 [ "$1 ${2%%=*}" != "env FLEET_PROBE_REPOS" ] || shift 2   # the probe runs as `env FLEET_PROBE_REPOS=<dirs> sh -c ...`
-case "$1 ${2:-}" in "sh -c") cat "$NOTES_FIXTURE/ssh.probe"; cat "$NOTES_FIXTURE/ssh.missing" 2>/dev/null || : ;; "fleet-dispatch kit") cat "$NOTES_FIXTURE/ssh.kit" ;; *) "$@" ;; esac'
+case "$1 ${2:-}" in "sh -c") cat "$NOTES_FIXTURE/ssh.probe"; cat "$NOTES_FIXTURE/ssh.missing" 2>/dev/null || : ;; "fleet-dispatch kit") cat "$NOTES_FIXTURE/ssh.kit" ;; *) export HOME="${WORKER_HOME:-$HOME}"; "$@" ;; esac'
   # The worker's fleet-dispatch is this checkout's, never the one deployed on this machine's PATH.
   stub fleet-dispatch "exec '$REPO_ROOT/.local/bin/fleet-dispatch' \"\$@\""
   stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
   # The start's push here and the worker's pull (systemd-run, run here by the ssh stub);
-  # systemd-run.rc, when present, is the pull's exit.
+  # systemd-run.rc, when present, is the pull's exit. WORKER_HOME, when set, is the worker's home: a command
+  # the ssh stub runs sees it as $HOME, so the worker's store clone is a directory apart from this one's.
   stub store-sync 'echo "store-sync $*" >> "$NOTES_FIXTURE/calls.log"'
   stub systemd-run 'echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"; exit "$(cat "$NOTES_FIXTURE/systemd-run.rc" 2>/dev/null || echo 0)"'
   unset FLEET_HOSTS_JSON
 }
+
+# mem_slots <n> -> a cmd_mem section with room for n sessions of the 1 GiB guess (none settled to measure): 10 GiB, the
+# 20% floor's 2 GiB, then n GiB and a half free.
+mem_slots() { echo "mem 10485760 $(( 2097152 + $1 * 1048576 + 524288 )) - - - 0"; }
 
 # remote_item <slug> -- a started item on lab:game-agent-1 at razer-laptop.
 remote_item() {

@@ -261,10 +261,11 @@ GATEWAY_LIMIT_RE='Budget has been exceeded'                 # the gateway's 429,
 # the fleet-states.md bucket table and the row's close verdict (`close`, the close flow there): a
 # kept row (KEPT_JQ: manual label or mode, or stay) is not nudged (its close verdict keeps manual for good and stay until quiet FLEET_CHAT_CLOSE_H, then close_sample owns it); a row whose close verdict is now is close_sample's alone (it types the
 # close; a pass sends none), and a row holding an open ask it filed is otherwise left alone, its window
-# being where the question waits; a STALLED row not yet closable gets its bucket nudge once, and so
+# being where the question waits; a STALLED row not yet closable gets its bucket nudge once (a blind one, whose facts
+# a failed source left missing, gets none and no takeover: ar-8381), and so
 # does a DONE or LANDED row the close flow keeps for work left here (`close.left`: its own item still
-# running or never closed); any other LANDED one closes on the quiet timer, and fleet-dispatch reap
-# files its open phases; a
+# running or never closed); any other LANDED one closes on the quiet timer, its open phases filed at
+# approval (plan-approved.sh) or by fleet-dispatch reap; a
 # NEEDS row on a dialog or plan approval is escalated once, and one on its own pending ask is not: the ask is the
 # human's on the asks board, and a line the shepherd cannot clear came back every check and counted as due (ar-2763);
 # a STALLED row whose nudge survived is taken over (takeover_sample), a DONE, LANDED or CHAT one closes (close_sample). A test red on several
@@ -274,7 +275,7 @@ GATEWAY_LIMIT_RE='Budget has been exceeded'                 # the gateway's 429,
 # FIN_JQ: finished -> true for a session row whose bucket the state document's vocab.finished lists
 # (fleet-sessions BUCKET_FINISHED, the one home of that set). It binds the document first, so every
 # program that uses the defs below starts with it, on the state document as its input.
-FIN_JQ='(.vocab.finished // []) as $fin | def finished: .bucket as $b | any($fin[]; . == $b);'
+FIN_JQ='(.vocab.finished // []) as $fin | def finished: .bucket as $b | any($fin[]; . == $b); def sighted: (.blind // false) | not;'
 # CLOSE_NUDGE_JQ: close_nudge -> CLOSE, DONE, CHAT or PARKED for a session row a close is owed to (its close
 # verdict now, its close not yet sent (a manual row never reads now, a stay row only once quiet FLEET_CHAT_CLOSE_H); CLOSE when it holds an open ask it filed; PARKED when
 # its claude is gone and nothing is left to land, so there is nothing to type into), null
@@ -305,9 +306,10 @@ KEPT_JQ="$(grep -v '^#' "$SHEPHERD_BIN/../lib/kept.jq")" || exit 1
 # TAKEOVER_JQ (after the two above): takeover_row -> true for a STALLED row whose nudge survived and that
 # is not the human's (kept, plan mode, an open ask) and not already on the close path above, on this
 # machine or a fleet worker (takeover_sample reaches a worker's over ssh: a worker's row left out sat
-# STALLED for days holding one of its fleet_max_live, ar-4973). takeover_sample reads it.
+# STALLED for days holding one of its session slots, ar-4973). A blind row (a source its facts read failed this pass,
+# fleet-states.md) reads STALLED on missing facts, so it is nudged and taken over by no pass (ar-8381). takeover_sample reads it.
 TAKEOVER_JQ="$KEPT_JQ"'def takeover_row:
-  .bucket == "STALLED" and .nudged and (kept | not)
+  .bucket == "STALLED" and sighted and .nudged and (kept | not)
   and ((.in_plan_mode // false) | not) and (.own_asks // 0) == 0
   and close_nudge == null and (close_refused | not);'
 

@@ -101,7 +101,7 @@ load 'main'
   assert_output --partial 'dispatch is held'
 }
 
-# 2026-11-10: four human urgent items sat 2h behind an account over its weekly pace while run-floor
+# 2026-11-10: four human urgent items sat 2h behind an account over its weekly pace while floor
 # starts kept `starved` silent: a run start in the window cleared everything.
 @test "starved: an urgent item no pass started is named even when a run pass started another item in the window" {
   local old; old=$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)
@@ -221,11 +221,11 @@ load 'main'
   local old; old=$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)
   queued_item stuck high "$old"
   acct main:pace
-  export DISPATCH_TARGET_PRESENT=3 DISPATCH_TARGET_AWAY=3
+  export ACCT_FLEET_CAP=3
   fleet_state 3
   run cmd_starved
   assert_success
-  assert_output --partial 'held by a full fleet (3 live sessions, the away pace target is 3)'
+  assert_output --partial 'held by a full fleet (3 live sessions, the pace target is 3)'
   # Negative control: one under the target the account gate binds, and the item starves.
   fleet_state 2
   run cmd_starved
@@ -236,7 +236,7 @@ load 'main'
   run cmd_starved
   assert_failure
   assert_output --partial 'stuck (high'
-  # A red item behind a full fleet starves: the red floor goes past the pace target.
+  # A red item behind a full fleet starves: no floor starts it there, so its wait pages.
   queued_item stuck-red high "$old" 'red cause:ab'
   run cmd_starved
   assert_failure
@@ -419,7 +419,7 @@ load 'main'
   done
   # A fleet at its pace target never reaches the fill, so the rows wait on sessions finishing.
   acct main:pace
-  export DISPATCH_TARGET_PRESENT=3 DISPATCH_TARGET_AWAY=3
+  export ACCT_FLEET_CAP=3
   fleet_state 3
   run cmd_starved
   assert_success
@@ -470,6 +470,59 @@ load 'main'
   assert_success
   sed -i '/"stage":"dispatch"/d' "$NOTES_FIXTURE/log.jsonl"
   # Nothing a pass would pick: the row was judged a skip.
+  verdict game human 'fix crash on load' skip
+  run cmd_starved
+  assert_success
+}
+
+# 2026-12-08: 33 passes in a row held their fill on a board behind origin while the queue's own items still started,
+# so the low water branch never tripped and the queue drained to 5 (plan why-th-fuck-is-polymorphic-llama P2).
+@test "starved: a fill held on every pass over the limit with a row to pick trips it, run starts or not; a shorter or old run of held passes, or nothing to pick, does not" {
+  local now lim n first last
+  now=$(date +%s) lim=$(( DISPATCH_STARVED_MIN * 60 ))
+  game_ready
+  stub fleet-presence 'echo "here 0 tmux"'
+  # A run start in the window clears the item and low water branches, so only the fill can trip.
+  dispatch_started '-5 min' x run
+  run cmd_starved
+  assert_success
+  # Each held pass adds one and keeps the run's first time; a fresh pass ends the run.
+  FRESH_BOARD=no fill_held_record; FRESH_BOARD=no fill_held_record
+  read -r n first last < "$FILL_HELD_REC"
+  assert_equal "$n" 2
+  [ "$first" -le "$last" ] || fail "the run's first pass is after its last: $first $last"
+  # Held only since inside the limit: not yet.
+  run cmd_starved
+  assert_success
+  # Held since before the limit, the last pass now: it trips, run start or not.
+  echo "5 $(( now - lim - 60 )) $now" > "$FILL_HELD_REC"
+  run starved_run
+  assert_failure
+  assert_line --index 0 "reason: the fill held on every pass over $DISPATCH_STARVED_MIN min on a board behind origin, with rows to pick"
+  assert_output --partial 'the fill held on 5 passes in a row since'
+  assert_output --partial '1 board row(s) a pass would pick wait unpromoted'
+  assert_equal "$(jq -c '[.starve_fill, .starve_low, .starve_item]' "$STARVED_REC")" '[1,0,0]'
+  # A held pass carries that run on.
+  FRESH_BOARD=no fill_held_record
+  read -r n first last < "$FILL_HELD_REC"
+  assert_equal "$n $first" "6 $(( now - lim - 60 ))"
+  # A pass that read no board (a promote hold) leaves the run as it is; one whose board was fresh ends it.
+  FRESH_BOARD='' fill_held_record
+  assert_equal "$(cut -d' ' -f1-2 "$FILL_HELD_REC")" "6 $(( now - lim - 60 ))"
+  FRESH_BOARD=yes fill_held_record
+  assert_equal "$(cut -d' ' -f1 "$FILL_HELD_REC")" 0
+  run cmd_starved
+  assert_success
+  # A run whose last pass is over the limit old neither trips nor carries on: the next held pass is the first.
+  echo "9 $(( now - 3 * lim )) $(( now - lim - 60 ))" > "$FILL_HELD_REC"
+  run cmd_starved
+  assert_success
+  FRESH_BOARD=no fill_held_record
+  assert_equal "$(cut -d' ' -f1 "$FILL_HELD_REC")" 1
+  # NEGATIVE CONTROL: held long enough, but nothing to pick (the row was judged a skip).
+  echo "5 $(( now - lim - 60 )) $now" > "$FILL_HELD_REC"
+  run cmd_starved
+  assert_failure
   verdict game human 'fix crash on load' skip
   run cmd_starved
   assert_success
@@ -701,10 +754,10 @@ load 'main'
   assert_output '{"error":"agent-queue unreadable"}'
 }
 
-@test "stats and starved off the fleet lease holder answer from the holder in one hop; a holder named for this machine says no holder is known; the hop, the holder and no holder known answer here" {
+@test "stats, starved, headroom and hosts off the fleet lease holder answer from the holder in one hop; a holder named for this machine says no holder is known; the hop, the holder and no holder known answer here" {
   sandbox_fleet razer-laptop 3
   local verb
-  for verb in 'stats --room' starved; do
+  for verb in 'stats --room' starved 'headroom --json' 'hosts --live'; do
     # shellcheck disable=SC2086 # the verb and its flag are two words
     FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" $verb
     assert_failure 3
@@ -713,6 +766,8 @@ load 'main'
   run cat "$NOTES_FIXTURE/calls.log"
   assert_line --index 0 --partial "'env' 'FLEET_DISPATCH_HOP=1' 'fleet-dispatch' 'stats' '--room'"
   assert_line --index 1 --partial "'env' 'FLEET_DISPATCH_HOP=1' 'fleet-dispatch' 'starved'"
+  assert_line --index 2 --partial "'env' 'FLEET_DISPATCH_HOP=1' 'fleet-dispatch' 'headroom' '--json'"
+  assert_line --index 3 --partial "'env' 'FLEET_DISPATCH_HOP=1' 'fleet-dispatch' 'hosts' '--live'"
   FLEET_HOST=box FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=box run "$REPO_ROOT/.local/bin/fleet-dispatch" starved
   assert_failure 2
   assert_output --partial 'starved: no fleet lease holder known'
@@ -724,5 +779,35 @@ load 'main'
   assert_success
   run "$REPO_ROOT/.local/bin/fleet-dispatch" stats --room
   assert_success
-  [ "$(wc -l < "$NOTES_FIXTURE/calls.log")" = 2 ] || fail "an answer here called a peer: $(cat "$NOTES_FIXTURE/calls.log")"
+  [ "$(wc -l < "$NOTES_FIXTURE/calls.log")" = 4 ] || fail "an answer here called a peer: $(cat "$NOTES_FIXTURE/calls.log")"
+}
+
+# validate-ar-8107-225b6ad6 sat in two queued files for 4h on 2026-12-08: agent-queue refused every op on it, so no
+# pass could start it, and starved read the queue as moving since passes started other items (fix-queue-twin-item-write).
+@test "starved: a slug in two active queue files trips, names both files and records starve_twin, under a dispatch hold too" {
+  queued_item ok-one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
+  run starved_run
+  assert_success
+  jq -e '.starve_twin == 0' "$STARVED_REC"
+  queued_item twin high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
+  mkdir -p "$AGENT_QUEUE_DIR/running"
+  cp "$AGENT_QUEUE_DIR/queued/20261103-100000-twin.md" "$AGENT_QUEUE_DIR/running/20261103-100040-twin.md"
+  run starved_run
+  assert_failure
+  assert_line --index 0 --regexp '^reason: .*a queue item in two active files, which no pass can start'
+  assert_output --partial "twin is one item in 2 active files: $AGENT_QUEUE_DIR/queued/20261103-100000-twin.md $AGENT_QUEUE_DIR/running/20261103-100040-twin.md"
+  refute_output --partial 'ok-one is one item'
+  jq -e '.starve_twin == 1 and .starve_item == 0' "$STARVED_REC"
+  # A dispatch hold clears no twin: no pass starts it once the hold lifts either.
+  stub agent-hold 'exit 1'
+  run starved_run
+  assert_failure
+  # The probe alone said nothing starved, so the twin replaces that body and is the last line triage files under.
+  refute_output --partial 'so nothing is starved'
+  [[ "${lines[-1]}" == 'twin is one item in 2 active files'* ]]
+  # Negative control: one copy gone, nothing trips.
+  rm "$AGENT_QUEUE_DIR/running/20261103-100040-twin.md"
+  run starved_run
+  assert_success
+  jq -e '.starve_twin == 0' "$STARVED_REC"
 }

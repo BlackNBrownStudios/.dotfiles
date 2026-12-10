@@ -207,15 +207,6 @@ fn row(
     }
 }
 
-/// The red floor as `fleet-dispatch headroom` words it: the floor plus the tripped watches, and
-/// no floor at all while the floor is 0.
-fn red_cap(h: &Value) -> i64 {
-    match h["red_floor"].as_i64().unwrap_or(0) {
-        0 => 0,
-        floor => floor + h["red_watch"].as_i64().unwrap_or(0),
-    }
-}
-
 /// The limits every pass judges.
 fn fixed_limits(h: &Value) -> Vec<Limit> {
     vec![
@@ -223,11 +214,7 @@ fn fixed_limits(h: &Value) -> Vec<Limit> {
             "pace",
             "Pace",
             format!("{} live", num(&h["total_live"])),
-            format!(
-                "{} ({} target)",
-                num(&h["target"]),
-                h["target_when"].as_str().unwrap_or("?")
-            ),
+            num(&h["target"]),
             None,
             "live Claude sessions against the target",
         ),
@@ -247,45 +234,7 @@ fn fixed_limits(h: &Value) -> Vec<Limit> {
             h["load_room"].as_f64().map(|_| num(&h["load_room"])),
             "the pace reads the lower of the 1-minute load and the busy cores",
         ),
-        row(
-            "floor",
-            "Run floor",
-            num(&h["floor_live"]),
-            num(&h["run_floor"]),
-            None,
-            "under it a start passes the weekly pace",
-        ),
-        row(
-            "red",
-            "Red floor",
-            num(&h["red_live"]),
-            red_cap(h).to_string(),
-            None,
-            "under it a red passes the pace, load and fleet-assess",
-        ),
     ]
-}
-
-/// The per-pass cap, when the conf sets one (0 is none).
-fn per_pass_limit(h: &Value) -> Option<Limit> {
-    let cap = h["per_pass"].as_i64().filter(|n| *n > 0)?;
-    // headroom works out what could start only while nothing holds the pass.
-    let held = h["held"].as_str().is_some_and(|s| !s.is_empty());
-    let now = if held {
-        "-".to_string()
-    } else {
-        num(&h["could_start"])
-    };
-    let mut l = row(
-        "per_pass",
-        "Per pass",
-        now,
-        cap.to_string(),
-        None,
-        "starts one pass may take",
-    );
-    l.binding = h["per_pass_limited"] == true;
-    Some(l)
 }
 
 /// One row per project the share cap counts.
@@ -323,7 +272,6 @@ pub fn limits(h: &Value) -> Vec<Limit> {
     for l in &mut out {
         l.binding = bound == Some(l.key.as_str());
     }
-    out.extend(per_pass_limit(h));
     out.extend(share_limits(h));
     if bound == Some("gate") {
         let mut l = row(
@@ -408,9 +356,8 @@ mod tests {
     use serde_json::json;
 
     fn headroom(held: Value, kind: Value) -> Value {
-        json!({"total_live":28,"target":50,"target_when":"away","live_runs":6,"units_max":6,"slots_free":0,
-            "load":12.0,"load_cap":12.6,"load_room":0.6,"floor_live":45,"run_floor":50,"red_live":0,"red_floor":2,
-            "red_watch":0,"per_pass":0,"could_start":0,"per_pass_limited":false,
+        json!({"total_live":28,"target":50,"live_runs":6,"units_max":6,"slots_free":0,
+            "load":12.0,"load_cap":12.6,"load_room":0.6,"could_start":0,
             "project_share":{"total":738,"hours":24,"projects":{"home-config":{"cap":30,"n":91,"full":false}}},
             "held":held,"held_kind":kind})
     }
@@ -441,7 +388,7 @@ mod tests {
     #[test]
     fn the_pace_target_and_the_load_bind_apart() {
         let pace = limits(&headroom(
-            json!("pace target: 50 live sessions, the away target is 50"),
+            json!("pace target: 50 live sessions, the pace target is 50"),
             json!("slots"),
         ));
         assert_eq!(
@@ -486,11 +433,9 @@ mod tests {
     }
 
     #[test]
-    fn a_full_share_and_a_capped_pass_are_marked_without_a_hold() {
+    fn a_full_share_is_marked_without_a_hold() {
         let mut h = headroom(Value::Null, Value::Null);
         h["project_share"]["projects"]["home-config"]["full"] = json!(true);
-        h["per_pass"] = json!(3);
-        h["per_pass_limited"] = json!(true);
         h["could_start"] = json!(5);
         let l = limits(&h);
         let bound: Vec<_> = l
@@ -498,7 +443,7 @@ mod tests {
             .filter(|l| l.binding)
             .map(|l| l.key.as_str())
             .collect();
-        assert_eq!(bound, ["per_pass", "share"]);
+        assert_eq!(bound, ["share"]);
     }
 
     #[test]
@@ -575,26 +520,12 @@ mod tests {
     }
 
     #[test]
-    fn the_red_cap_is_zero_without_a_floor_and_a_held_pass_has_no_per_pass_figure() {
-        let mut h = headroom(Value::Null, Value::Null);
-        h["red_floor"] = json!(0);
-        h["red_watch"] = json!(2);
-        let red = limits(&h).into_iter().find(|l| l.key == "red").unwrap();
-        assert_eq!(
-            red.cap, "0",
-            "headroom words the cap 0 while the floor is 0"
+    fn no_red_floor_row() {
+        let h = headroom(Value::Null, Value::Null);
+        assert!(
+            limits(&h).iter().all(|l| l.key != "red"),
+            "no floor starts a red past the gates, so there is no red floor to show"
         );
-        h["red_floor"] = json!(2);
-        let red = limits(&h).into_iter().find(|l| l.key == "red").unwrap();
-        assert_eq!(red.cap, "4");
-        h["per_pass"] = json!(3);
-        h["held"] = json!("load 19.4 over the 12.6 cap");
-        h["held_kind"] = json!("load");
-        let per = limits(&h)
-            .into_iter()
-            .find(|l| l.key == "per_pass")
-            .unwrap();
-        assert_eq!((per.now.as_str(), per.cap.as_str()), ("-", "3"));
     }
 
     #[test]

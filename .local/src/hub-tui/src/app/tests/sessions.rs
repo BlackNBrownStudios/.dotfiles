@@ -1035,7 +1035,7 @@ fn four_opens_the_queue_tab_and_the_overview_counts_the_queue() {
     let s = screen(&mut a, 140, 50);
     let lines: Vec<&str> = s.lines().collect();
     assert!(
-        lines[0].contains("1  2 Home  3  4  5  6  7  8  9  0  Alerts  Infra  Releases  Schedules"),
+        lines[0].contains("1  2 Home  3  4  5  6  7  8  9  0  Infra  Alerts  Releases  Schedules"),
         "{s}"
     );
     // Home draws the work site's cards only (`cards::site`); the Queue card is the Overview's.
@@ -1208,4 +1208,53 @@ fn p_on_a_row_toggles_its_focus_through_the_cli_and_an_empty_view_writes_nothing
             .any(|c| c == "notes projects --prio demo --profile bnb --set normal"),
         "{ran:?}"
     );
+}
+
+#[test]
+fn the_shepherd_stats_run_at_most_once_per_refresh_while_its_ledger_reads_each_time() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut a = with_tx(Tab::Sessions, tx);
+    let fake = Arc::new(Fake::default());
+    a.runner = fake.clone();
+    a.sessions_inner = "shepherd";
+    let stats = |f: &Fake| {
+        f.0.lock()
+            .unwrap()
+            .iter()
+            .filter(|c| *c == "fleet-shepherd stats")
+            .count()
+    };
+    // The worker sends Shepherd when the read ends: wait for that message, not a timer.
+    let refresh = |a: &mut App| {
+        a.handle(Msg::ShepherdFiles);
+        let Ok(Msg::Shepherd(d)) = rx.recv() else {
+            panic!("the refresh reads the shepherd");
+        };
+        a.handle(Msg::Shepherd(d));
+    };
+    refresh(&mut a);
+    refresh(&mut a);
+    assert_eq!(
+        stats(&fake),
+        1,
+        "two refreshes inside the window run the stats once"
+    );
+    assert!(
+        matches!(a.shepherd_pass.data, Some(Ok(_))),
+        "the second refresh keeps the first card"
+    );
+    // Positive control: once the window has passed, the next refresh runs them again.
+    a.shepherd_pass.at = a
+        .shepherd_pass
+        .at
+        .and_then(|t| t.checked_sub(SHEPHERD_STATS_REFRESH));
+    refresh(&mut a);
+    assert_eq!(stats(&fake), 2);
+    // `r` runs them now, inside the window.
+    a.reread_sessions_shown();
+    let Ok(Msg::Shepherd(d)) = rx.recv() else {
+        panic!("r reads the shepherd");
+    };
+    a.handle(Msg::Shepherd(d));
+    assert_eq!(stats(&fake), 3);
 }

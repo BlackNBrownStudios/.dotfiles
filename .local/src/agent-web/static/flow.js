@@ -27,21 +27,25 @@ const railSub = (s) => `<span class="rsub${s.hot ? " hot" : ""}">${esc(s.text)}<
 const railTone = (e) => (e.stopped || e.state === "held" ? "bad" : e.hot || e.state === "paused" ? "warn" : null);
 const railCls = (e) => ({ bad: " stopped", warn: " hot" })[railTone(e)] || "";
 
+// A state: its count and label, its sublines, then its strip (hub-core `strip`): 24h in and out,
+// wait p50 and p90, work held, top reasons.
 function railNode(n, open) {
   const cls = "rnode" + railCls(n) + (open ? " sel" : "");
   return `<button class="${cls}" data-rail="${esc(n.key)}" aria-pressed="${open}"><span class="rdot"></span>` +
     `<span class="rcount">${esc(n.count ?? "-")}</span><span class="rlabel">${esc(n.label)}</span>` +
-    n.subs.map(railSub).join("") + `</button>`;
+    n.subs.map(railSub).join("") + (n.strip || []).map((t) => `<span class="rsub">${esc(t)}</span>`).join("") + `</button>`;
 }
 
 // A link's switch (hub-core `Toggle`): `on` (or `paused`, a gate's) holds it, `held` releases it,
-// a session's claim is `held` with no button (its holder releases it), and unread holds draw only
+// a session's claim and `human.in_loop` are `held` with no button (its holder releases the claim, the
+// human sets the setting off), and unread holds draw only
 // the state word.
 function railSwitch(l) {
   const a = ` data-switch="${esc(l.key)}"${railPend(l.key)}`;
   if (l.switch === "hold") return `<button class="rsw"${a} aria-label="${esc(l.label)} is ${esc(l.state)}: hold it">${esc(l.state)}</button>`;
   if (l.switch === "release") return `<button class="rsw held"${a} aria-label="${esc(l.label)} is held: release it">held</button>`;
   if (l.switch === "locked") return `<span class="rsw held" title="its holder releases it">held</span>`;
+  if (l.switch === "human-in-loop") return `<span class="rsw held" title="human.in_loop is on: the human sets it off in Settings">held</span>`;
   return l.state !== "on" ? `<span class="rsub">${esc(l.state)}</span>` : "";
 }
 
@@ -150,7 +154,8 @@ const railCap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 function railStop(e, isLink) {
   if (!e.stop) return "";
   const text = !isLink ? `Stopped: ${e.stop}` : e.state === "held" ? railCap(e.stop) : `Paused: ${e.stop}`;
-  return `<div class="rstop">${esc(text)}</div>` + (isLink && e.switch === "locked" ? `<div class="muted">A session's claim: its holder releases it.</div>` : "");
+  return `<div class="rstop">${esc(text)}</div>` + (isLink && e.switch === "locked" ? `<div class="muted">A session's claim: its holder releases it.</div>` : "") +
+    (isLink && e.switch === "human-in-loop" ? `<div class="muted">The human sets human.in_loop off in Settings; no hold stands to release.</div>` : "");
 }
 
 // The picked entry's state as its head's pill: a link's own word (on, held, paused), a state's
@@ -167,7 +172,7 @@ function railPill(e, isLink) {
 // facts as a name/value grid (a link's path, owner and what passes while held first), its moves
 // and its problems. A view on the Flow tab itself is the table under the panel, so only another
 // page's gets an `open` link.
-function railPanel(e, isLink, open, acts = "") {
+function railPanel(e, isLink, open, acts = "", snap = "") {
   const off = e.table && !(e.table.tab === "flow" && e.table.section);
   const until = isLink && e.switch === "hold"
     ? `<button class="btn sm" data-switch="${esc(e.key)}" data-until="${RAIL_UNTIL}"${railPend(e.key, ":until")}>Hold until released</button>` : "";
@@ -178,8 +183,21 @@ function railPanel(e, isLink, open, acts = "") {
     (bar.length ? `<div class="ract">${bar.join("")}</div>` : "") + `</div>`;
   const where = isLink ? [["Path", e.path], ["Owner", e.owner], ["While held, gets through", e.passes]] : [];
   const grid = facts([...where, ...e.facts.map((f) => [f.label, f.value])]);
-  return `<div id="sec-state" class="spanel kb-card">${head}${railStop(e, isLink)}` + (grid ? `<div class="rfacts">${grid}</div>` : "") +
+  return `<div id="sec-state" class="spanel kb-card">${head}${snap}${railStop(e, isLink)}` + (grid ? `<div class="rfacts">${grid}</div>` : "") +
     (isLink ? "" : railMoves(e.moves)) + railProblems(e, open) + `</div>`;
+}
+
+// The panel's note on the snapshot's age: its facts, moves, problems and a stop the snapshot called
+// are read from fleet-bench's snapshot (red past `STALE_SECS`, or when it names no time). A link's
+// path, owner and a live hold are current, so the note names the snapshot's figures, not every line.
+// The page head says when the snapshot was written (`railAge`); this says how old that makes the
+// figures under it.
+function railSnap(r) {
+  if (!r || r.reading || r.absent || r.error) return "";
+  if (!r.age) return r.stale ? `<div class="rstop rsnap">Snapshot figures below are of unknown age</div>` : "";
+  const at = r.as_of ? `, as of ${esc(r.as_of)}` : "";
+  return r.stale ? `<div class="rstop rsnap">Snapshot figures below are ${esc(r.age)} old (stale${at})</div>`
+    : `<div class="muted fnote rsnap">Snapshot figures below are ${esc(r.age)} old${at}</div>`;
 }
 
 // The entry `key` names, with whether it is a link; null when the rail has none.
@@ -235,8 +253,9 @@ function railHtml(r, picked) {
 
 // The page head's right side: the snapshot's age (red when stale) and the graph of it.
 function railAge(r, grafana) {
+  const loop = r?.human_in_loop ? `${statePill("human in loop: on", "warn")} ` : "";
   const age = r?.as_of ? (r.stale ? `<span class="rstop">as of ${esc(r.as_of)} (stale)</span>` : `as of ${esc(r.as_of)}`)
     : r?.stale ? `<span class="rstop">age unknown</span>` : r?.reading ? "reading" : "";
   const graph = grafana ? ` <a class="glink" href="${esc(grafana)}/d/kb-agents-overview" target="_blank" rel="noopener">graph</a>` : "";
-  return age || graph ? `<span class="muted fnote">${age}${graph}</span>` : "";
+  return loop || age || graph ? `<span class="muted fnote">${loop}${age}${graph}</span>` : "";
 }

@@ -36,7 +36,14 @@ pub(super) fn dept_note(pv: &ProjView, cov: Option<&Coverage>, key: &str) -> Opt
     Some(match cov {
         None => "departments: reading...".into(),
         Some(c) if c.says.is_empty() => format!("departments not read: {key} is not in Coverage"),
-        Some(c) => format!("departments not read: {}", c.says.join(" ")),
+        Some(c) => format!(
+            "departments not read: {}",
+            c.says
+                .iter()
+                .map(hub_core::display::Shown::full)
+                .collect::<Vec<_>>()
+                .join(" ")
+        ),
     })
 }
 
@@ -273,7 +280,7 @@ pub(super) fn activity(c: &Card, pg: &Page, p: Palette, w: usize) -> Vec<Line<'s
 }
 
 /// A doc list as `path  title  day` lines under a head: the first `KNOWLEDGE_SHOWN`, then how
-/// many more the page holds (the CLI caps each list itself).
+/// many more the page holds (the CLI lists every entry).
 pub(super) fn doc_lines(
     head: &str,
     docs: &[hub_core::space::Doc],

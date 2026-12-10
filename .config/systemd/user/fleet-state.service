@@ -38,3 +38,9 @@ CPUWeight=1000
 # had left 158 MB in /tmp, which is RAM (nc-42).
 RuntimeDirectory=fleet-state
 Environment=TMPDIR=%t/fleet-state
+# Every worker call of the pass ends here after 50 s (past fleet_host_panel's 45 s bound on the worker),
+# and a worker that ran past it is skipped for the rest of this run (fleet-hosts.sh _fh_ssh): hp-victus,
+# out of memory, kept its ssh link up while `fleet-dispatch record`'s calls never returned, and every
+# start timed out for two hours (2026-12-10, ar-646).
+Environment=FLEET_SSH_DEADLINE=50
+Environment=FLEET_SSH_WEDGED_DIR=%t/fleet-state/ssh-wedged

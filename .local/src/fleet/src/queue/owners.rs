@@ -1,5 +1,5 @@
 //! Who already holds a piece of work: the one reader of the queue for "is this taken" (the bash
-//! `live_owner`, `cmd_overlaps`, `task_plan_phase` and `row_last_done`). An add, a set, a plan's
+//! `live_owner`, `cmd_overlaps` and `row_last_done`, and the plan phase a task names). An add, a set, a plan's
 //! queueing and notes' overlap report all ask it, so one red, one row, one PR and one plan phase
 //! each have one live item. It reads the active item files as `collect_rows` listed them (the
 //! header's last value of a key wins, `row` as ITEM_JQ derives it), under the shared lock the store op
@@ -106,19 +106,19 @@ impl Item {
     }
 
     /// live_owner's `holds_phase`: the item holds phase `n` of `file`: `phases:` of its `plan:`,
-    /// else its task's first line, "P4 of <plan>" or "Plan: <plan> phase 4".
+    /// else its task's first line, "P4 of <plan>" or "Plan: <plan> phase 4", or a line of its task
+    /// that opens with add_plan's brief, "Phase 4 of the plan <plan>" (a phase promoted from its
+    /// board row carries the row's title first and the brief below it: ar-8087 held P13 so).
     fn holds_phase(&self, file: &str, n: &str) -> bool {
         if !self.plan.is_empty() {
             return words(&self.phases).iter().any(|w| w == n) && self.names_plan(file);
         }
         let b = base(file).to_ascii_lowercase();
-        let first = self
-            .task
-            .split('\n')
-            .next()
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        phase_of_plan(&first, n, &b) || plan_phase(&first, n, &b)
+        let task = self.task.to_ascii_lowercase();
+        let first = task.split('\n').next().unwrap_or("");
+        phase_of_plan(first, n, &b)
+            || plan_phase(first, n, &b)
+            || task.split('\n').any(|l| brief_phase(l, n, &b))
     }
 }
 
@@ -167,6 +167,23 @@ fn phase_of_plan(line: &str, n: &str, b: &str) -> bool {
         maybe(rest, "the plan ")
             .any(|r| path_starts(r).any(|i| r[i..].strip_prefix(b).is_some_and(ends_ref)))
     })
+}
+
+/// add_plan's brief, `^phases? <n>( and <m>)* of the plan (\S*/)?<b>([.,;:) ]|$)` on a lowercased
+/// line, `n` one of its numbers.
+fn brief_phase(line: &str, n: &str, b: &str) -> bool {
+    let Some((nums, rest)) = ["phases ", "phase "]
+        .iter()
+        .find_map(|lead| line.strip_prefix(lead))
+        .and_then(|r| r.split_once(" of the plan "))
+    else {
+        return false;
+    };
+    let mut ns = nums.split(" and ");
+    ns.clone()
+        .all(|x| !x.is_empty() && x.bytes().all(|c| c.is_ascii_digit()))
+        && ns.any(|x| x == n)
+        && path_starts(rest).any(|i| rest[i..].strip_prefix(b).is_some_and(ends_ref))
 }
 
 /// `plan: (\S*/)?<b> phase p?<n>\b` anywhere in a lowercased line.
@@ -504,6 +521,14 @@ mod tests {
             item("slug: inline", "Work on it. Plan: ~/p/own.md phase p6 now"),
             item("slug: canary\nfrom: canary", "P7 of /p/own.md"),
             item("slug: other", "P8 of /p/own.mdx"),
+            item(
+                "slug: ar-9\nfrom: board:lv:ar-9",
+                "feat(x): the row title (P9)\nwas: #agent P9\nPhase 9 of the plan /p/own.md: brief",
+            ),
+            item(
+                "slug: two",
+                "row title\nPhases 10 and 11 of the plan /p/own.md: brief\nsee Phase 12 of the plan /p/own.md",
+            ),
         ];
         assert_eq!(slugs(&items, "plan", "/q/own.md#1", "", ""), ["own-p1"]);
         assert_eq!(slugs(&items, "plan", "/q/own.md#3", "", ""), ["own-p1"]);
@@ -521,8 +546,19 @@ mod tests {
         assert!(slugs(&items, "plan", "/p/own.md#8", "", "").is_empty());
         assert!(slugs(&items, "plan", "/p/own.md#40", "", "").is_empty());
         assert_eq!(
+            slugs(&items, "plan", "/p/own.md#9", "", ""),
+            ["ar-9"],
+            "a promoted row holds the phase its brief line names, below the row's title"
+        );
+        assert_eq!(slugs(&items, "plan", "/p/own.md#10", "", ""), ["two"]);
+        assert_eq!(slugs(&items, "plan", "/p/own.md#11", "", ""), ["two"]);
+        assert!(
+            slugs(&items, "plan", "/p/own.md#12", "", "").is_empty(),
+            "a brief holds a phase only on a line it opens"
+        );
+        assert_eq!(
             slugs(&items, "plan", "/p/own.md", "", ""),
-            ["own-p1", "hand", "named", "inline", "other"],
+            ["own-p1", "hand", "named", "inline", "other", "ar-9", "two"],
             "with no phase, every item naming the file"
         );
         assert_eq!(
@@ -550,6 +586,20 @@ mod tests {
         assert!(!plan_phase("plan: own.md phase 45", "4", b));
         assert!(!plan_phase("plan: own.md phase 4x", "4", b));
         assert!(!plan_phase("plan: a b/own.md phase 4", "4", b));
+        assert!(brief_phase("phase 4 of the plan /x/own.md: do it", "4", b));
+        assert!(brief_phase(
+            "phases 3 and 4 of the plan /x/own.md: do",
+            "4",
+            b
+        ));
+        assert!(!brief_phase(
+            "phases 3 and 44 of the plan /x/own.md:",
+            "4",
+            b
+        ));
+        assert!(!brief_phase("phase 4 of /x/own.md:", "4", b));
+        assert!(!brief_phase("phase 4 of the plan /x/own.mdx:", "4", b));
+        assert!(!brief_phase("see phase 4 of the plan /x/own.md:", "4", b));
     }
 
     #[test]

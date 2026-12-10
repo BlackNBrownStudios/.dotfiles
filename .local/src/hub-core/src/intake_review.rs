@@ -100,7 +100,8 @@ pub struct Line {
     /// The kept answer's hash, which `--change` and `apply --only` take; none until a dry run.
     pub hash: Option<String>,
     /// The kept answer in the triager's words.
-    pub says: Option<String>,
+    #[serde(default, deserialize_with = "crate::display::read::note_opt")]
+    pub says: Option<crate::display::Shown>,
     /// No dry run or apply reads it: its project is switched `#inbox/off`, or it waits on an
     /// agent sheet (`UNREAD_LANE`); `held` says which.
     pub off: bool,
@@ -121,7 +122,8 @@ pub struct Inbox {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Review {
     pub lines: Vec<Line>,
-    /// The inbox-triage runner's switch, none when `agentctl list` could not be read.
+    /// The inbox-triage runner's live switch (`agentctl list --json`: the settings override over its
+    /// conf), none when that could not be read.
     pub runner_on: Option<bool>,
     /// The projects a line may move to, the board's own.
     pub projects: Vec<String>,
@@ -152,7 +154,7 @@ fn join(lines: &mut [Line], kept: Vec<Kept>) {
             .find(|l| l.hash.is_none() && l.from == k.from && l.raw == k.raw)
         {
             l.hash = Some(k.hash);
-            l.says = Some(k.says);
+            l.says = Some(crate::display::Shown::note(&k.says));
         }
     }
 }
@@ -306,7 +308,7 @@ pub fn render(r: &Review) -> String {
             l.source, l.from, l.text
         ));
         if let Some(s) = &l.says {
-            out.push(format!("{:<39}{s}", ""));
+            out.push(format!("{:<39}{}", "", s.full()));
         }
     }
     out.join("\n")

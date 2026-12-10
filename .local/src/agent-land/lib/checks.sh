@@ -12,9 +12,9 @@
 newer_runs() {
   local runs
   runs=$(pr_runs) || { printf '%s' "$runs"; return 1; }
-  jq -r --argjson c "$1" 'def run_id: ((.link // "") | capture("/actions/runs/(?<id>[0-9]+)") | .id | tonumber) // 0;
+  jq -r --slurpfile c <(printf '%s\n' "$1") 'def run_id: ((.link // "") | capture("/actions/runs/(?<id>[0-9]+)") | .id | tonumber) // 0;
     [.[] | select(.status != "completed" and (.conclusion // "") == "") | . as $r
-    | select($c | any(.workflow == $r.workflowName and (.bucket != "fail" or
+    | select($c[0] | any(.workflow == $r.workflowName and (.bucket != "fail" or
         (((.event // "") == "" or .event == $r.event) and (([$r.createdAt, $r.startedAt] | map(. // "") | max) > (.completedAt // "~")
           or (run_id > 0 and ($r.databaseId // 0) > run_id))))))] | length' <<<"$runs"
 }
@@ -34,8 +34,8 @@ rerun_pending() {
   local runs open
   head_runs_read runs || return 0
   ! rerun_stuck "$runs" || return 0
-  open=$(jq -r --argjson c "$1" '[.[] | select(.status != "completed" and .status != "waiting" and (.conclusion // "") == "")
-    | select((.attempt // 1) > 1 or (.workflowName as $w | $c | any(.workflow == $w) | not))] | length' <<<"$runs" 2>/dev/null) &&
+  open=$(jq -r --slurpfile c <(printf '%s\n' "$1") '[.[] | select(.status != "completed" and .status != "waiting" and (.conclusion // "") == "")
+    | select((.attempt // 1) > 1 or (.workflowName as $w | $c[0] | any(.workflow == $w) | not))] | length' <<<"$runs" 2>/dev/null) &&
     [[ $open =~ ^[0-9]+$ ]] || fail checks "reading the runs on the head: not a run list: $(lastline "$runs")"
   [ "$open" -ne 0 ] || return 1
   echo "checks: green so far, but a run on the head has no check for its jobs yet (a re-run, or a workflow with none listed); waiting on it"
@@ -63,9 +63,9 @@ rerun_stuck() {
   local run jobs age id wf att failed what cap="$((RERUN_START_BUDGET / 60)).$((RERUN_START_BUDGET % 60 / 6))m"
   IFS=$'\t' read -r age id wf att failed < <(while IFS= read -r run; do
     gh_read jobs run view "$(jq -r .databaseId <<<"$run")" "${R[@]}" --json jobs </dev/null || continue
-    jq -r --argjson r "$run" '(.jobs // []) as $j
-      | select(($j | length) > 0 and all($j[]; .status == "completed") and ($r.startedAt // "") > ([$j[].completedAt // ""] | max))
-      | [((now - ($r.startedAt | fromdateiso8601)) | floor), $r.databaseId, $r.workflowName, ($r.attempt // 1),
+    jq -r --slurpfile r <(printf '%s\n' "$run") '(.jobs // []) as $j
+      | select(($j | length) > 0 and all($j[]; .status == "completed") and ($r[0].startedAt // "") > ([$j[].completedAt // ""] | max))
+      | [((now - ($r[0].startedAt | fromdateiso8601)) | floor), $r[0].databaseId, $r[0].workflowName, ($r[0].attempt // 1),
          ([$j[] | select(.conclusion | IN("success", "skipped", "neutral") | not) | .name] | join(", "))] | @tsv' <<<"$jobs" 2>/dev/null || true
   done < <(jq -c '.[] | select((.status | IN("queued", "requested", "pending")) and (.databaseId // 0) > 0)' <<<"$1" 2>/dev/null) | sort -rn | awk 'NR == 1') || return 1
   what="the re-run of $wf run $id, asked for $(since "$age") ago"
@@ -99,6 +99,7 @@ dead_required() {
       return 1
     }
   fi
+  # bounded: a number, flag or timestamp
   jq -e --argjson n "$1" 'length > 0 and ([.[].statusCheckRollup[]? | (.name // .context)] as $s | all($n[]; . as $m | any($s[]; . == $m) | not))' <<<"$dead_seen" >/dev/null 2>&1
 }
 
@@ -106,9 +107,11 @@ required_unlisted() {
   local missing
   checks_policy
   [ -n "$required_names" ] && [ "$required_names" != '[]' ] || return 1
+  # bounded: a number, flag or timestamp
   missing=$(jq -r --argjson n "$required_names" '[.[].name] as $l | $n - $l | join(", ")' <<<"$1" 2>/dev/null) || fail checks "reading the checks after the watch: not a check list: $(lastline "$1")"
   [ -n "$missing" ] || return 1
   # unlisted > 0: one poll has passed with every listed check done, so a late-registering workflow had its chance
+  # bounded: a number, flag or timestamp
   if [ "${#admin[@]}" -gt 0 ] && [ "$unlisted" -gt 0 ] && dead_required "$(jq -c --argjson n "$required_names" '$n - [.[].name]' <<<"$1")"; then
     echo "checks: $remote/$base requires $missing, which none of its last $CHECKS_DEAD_PRS merged PRs reported (a removed app); --admin merges past it"
     return 1
@@ -131,7 +134,7 @@ lost_runner_note() {
   "${LOST_RUNNER_BIN:-$LAND_BIN/ci-lost-runner}" "$repo" "$ids" 2>/dev/null | sed 's/^/; /' | tr -d '\n'
 }
 
-# checks_by_conclusion: after `gh pr checks --watch` times out (rc 124), e.g. on a check run left
+# checks_by_conclusion: after pr_checks_watch times out (rc 124), e.g. on a check run left
 # IN_PROGRESS with a conclusion set (unity-core-playground#3115), judge the PR's statusCheckRollup by
 # each check's conclusion through pr-ci.sh's ci. Returns 0 when green (sets had_checks=yes), 1 to
 # watch again (still pending, a pass held by a re-run not started yet or an unlisted required check,
@@ -284,7 +287,7 @@ wait_checks() {
       # drops it (dotfiles#2437, ar-3095). Green only when the rollup lists every cancelled name; a lost
       # connection reads again, and any other failed read leaves the cancelled check as the verdict.
       if pr_rollup_read rollup; then
-        if [ "$(jq -r --argjson c "$cancelled" "$CI_JQ"' if ([.statusCheckRollup[]?.name] as $n | $c | all(.name as $k | $n | index([$k])))
+        if [ "$(jq -r --slurpfile c <(printf '%s\n' "$cancelled") "$CI_JQ"' if ([.statusCheckRollup[]?.name] as $n | $c[0] | all(.name as $k | $n | index([$k])))
             then ci else "MISSING" end' <<<"$rollup" 2>/dev/null)" = PASS ]; then
           ! green_held "$listed" || { try=0; continue; }
           echo "checks: green (cancelled: $names, a matrix job of an older run of its workflow on the head)"
@@ -484,7 +487,7 @@ head_has_workflows() {
 }
 
 # fj_wait_checks: Forgejo has no watch, and no event a script can await, so the head's statuses are
-# read once per CHECKS_WATCH_INTERVAL while a status is pending, and CHECKS_POLL apart while none is
+# read once per CHECKS_PENDING_POLL while a status is pending, and CHECKS_POLL apart while none is
 # reported yet, through so_forgejo_checks and pr-ci.sh's ci (warning passes, each context by its newest run).
 fj_wait_checks() {
   local try st head deadline=$((SECONDS + CHECKS_WAIT_TIMEOUT))
@@ -508,7 +511,7 @@ fj_wait_checks() {
     FAIL) fail checks "$(jq -r "$CI_JQ"' {statusCheckRollup: .} | [checks[] | select((.conclusion // .state // "") | test(red_re)) | .name] | join(", ")' <<<"$st")" ;;
     PENDING)
       try=0
-      sleep "$CHECKS_WATCH_INTERVAL"
+      sleep "$CHECKS_PENDING_POLL"
       ;;
     *)
       [ "$try" -lt "$CHECKS_TRIES" ] || { first_run_wait "$try" || { no_checks; return 0; }; continue; }
@@ -743,9 +746,8 @@ head_checks_live() {
 # head_run_replaces <none|stale>: prints why a head whose checks read none, or failed or cancelled,
 # still has its run coming: an open run on the head when none is listed, or for each failed or
 # cancelled check a newer run of its workflow open on the head (newer_runs, as wait_checks waits on
-# it). Under a full runner pool that state lasts as long as the queue: a ci-front label cancels the
-# pool run for a hosted one, a re-run drops a failed job's check, and a merge-up here would cancel the
-# queued run for one at the back of the pool. Status 1, the merge-up side as before, when nothing
+# it). Under a full runner pool that state lasts as long as the queue: a re-run drops a failed
+# job's check, and a merge-up here would cancel the queued run for one at the back of the pool. Status 1, the merge-up side as before, when nothing
 # replaces them or a read fails.
 head_run_replaces() {
   local n bad c
@@ -833,7 +835,7 @@ catch_up() {
   # Push HEAD to the PR's own head branch: a bare `git push` under push.default=simple refuses when
   # the local branch name differs from its upstream (agent-11 -> feat/x, PR #1252), and the upstream
   # itself can be the base (a worktree cut from origin/main tracks it).
-  out=$(git push -q "$remote" "HEAD:refs/heads/$head_ref" 2>&1) || fail push "$(lastline "$out")"
+  out=$(git push -q "$remote" "HEAD:refs/heads/$head_ref" 2>&1) || push_refused "$out"
   echo "fetch: merged $remote/$base ($behind behind) into the head and pushed it"
   [ -z "$subs" ] || printf '%s\n' "$subs"
   pr_await_mergeable

@@ -38,8 +38,8 @@ red_family() {
 # firing on 5 hosts) share one ask, each red joining it as a line of its context. An ask the human closed is
 # not posted again while the cause stays: its answer went to a board row, its owner. A cause that clears
 # leaves the file, so its next spell of red is asked again, unless its last ask still holds it (ar-6233).
-# An ask agent-ask cannot show is kept, never posted twice. A post agent-ask routes instead of filing (a
-# action becomes a hold and a sheet row) keeps the id its hold names, so no pass routes it twice.
+# An ask agent-ask cannot show is kept, never posted twice. A post agent-ask routes instead of filing (an
+# action becomes a sheet row) keeps the id "ask <id> stands for it" names, so no pass routes it twice.
 triage_spent_ask() {
   local id ask fam err q
   id=$(awk -F'\t' -v c="$1" '$1 == c && $3 != "" { print $3; exit }' "$TRIAGE_SPENT_FILE" 2>/dev/null)
@@ -74,7 +74,7 @@ What $6 found: $7" \
         --recommend 'do' --why "$6 found the cause, and only you can take its step ($5)" \
         "$q a step only you can take ($5): do it, wait or drop?" 2>"$err" </dev/null | tail -n 1)
     fi
-    [[ "$id" =~ ^[A-Za-z0-9]+$ ]] || id=$(sed -nE '/hold human-[A-Za-z0-9]+/{s/.*hold human-([A-Za-z0-9]+).*/\1/p;q;}' "$err")
+    [[ "$id" =~ ^[A-Za-z0-9]+$ ]] || id=$(sed -nE '/[Aa]sk [A-Za-z0-9]+ stands for it/{s/.*[Aa]sk ([A-Za-z0-9]+) stands for it.*/\1/p;q;}' "$err")
     rm -f "$err"
     [[ "$id" =~ ^[A-Za-z0-9]+$ ]] || { say "triage: could not ask about the spent red $2"; id=''; }
   fi
