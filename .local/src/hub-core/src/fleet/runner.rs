@@ -754,6 +754,11 @@ mod tests {
 
     const T: i64 = 1_762_200_000; // 2025-11-03T12:00:00-08:00
 
+    /// Each error line of a runner page, whole.
+    fn errors(r: &Runner) -> Vec<&str> {
+        r.errors.iter().map(Shown::full).collect()
+    }
+
     /// A throwaway state tree under the system temp dir, removed on drop.
     struct Fixture(PathBuf);
     impl Drop for Fixture {
@@ -1288,9 +1293,7 @@ mod tests {
         let r = page(&paths, "scored");
         assert!(r.instructions.starts_with("instructions for scored"));
         assert!(
-            !r.errors
-                .iter()
-                .any(|e| e.full().starts_with("instructions")),
+            !errors(&r).iter().any(|e| e.starts_with("instructions")),
             "{:?}",
             r.errors
         );
@@ -1309,8 +1312,8 @@ mod tests {
         assert_eq!(r.instructions, "");
         assert_eq!(r.errors.len(), 1);
         assert!(
-            r.errors[0].full().starts_with("instructions: ")
-                && r.errors[0].full().contains("prompts silent exited"),
+            errors(&r)[0].starts_with("instructions: ")
+                && errors(&r)[0].contains("prompts silent exited"),
             "{:?}",
             r.errors
         );
@@ -1319,9 +1322,7 @@ mod tests {
         let r = page(&paths, "lane");
         assert_eq!(r.instructions, "");
         assert!(
-            r.errors[0]
-                .full()
-                .starts_with(&format!("instructions: {}: ", paths.judge_eval)),
+            errors(&r)[0].starts_with(&format!("instructions: {}: ", paths.judge_eval)),
             "{:?}",
             r.errors
         );

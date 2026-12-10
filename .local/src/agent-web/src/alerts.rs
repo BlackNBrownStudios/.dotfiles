@@ -472,12 +472,7 @@ fn render(
         watches: watches.into_iter().map(WatchRow::of).collect(),
         counts: &a.counts,
         strip: &a.strip,
-        errors: a
-            .errors
-            .iter()
-            .cloned()
-            .chain(err.map(Shown::note))
-            .collect(),
+        errors: [&a.errors[..], &Shown::notes(err)].concat(),
         pending,
         rows: rows.into_iter().map(FiringRow::of).collect(),
         table,

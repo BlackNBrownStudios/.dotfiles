@@ -613,7 +613,7 @@ fn room(mut c: Card, v: &crate::queue_verdict::Verdict) -> Card {
 /// A count, or `reading::NOT_READ` when the join's errors say its source (by the error's prefix)
 /// was not read.
 fn read_or(a: &crate::alerts::Alerts, source: &str, n: usize) -> String {
-    if a.errors.iter().any(|e| e.full().starts_with(source)) {
+    if a.unread(source).is_some() {
         crate::reading::NOT_READ.to_string()
     } else {
         n.to_string()

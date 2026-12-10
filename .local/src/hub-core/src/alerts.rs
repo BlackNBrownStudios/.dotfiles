@@ -524,6 +524,11 @@ fn agents_why(a: &Alerts) -> String {
 }
 
 impl Alerts {
+    /// The error line that says `source` (by the line's prefix) was not read, if one does.
+    pub fn unread(&self, source: &str) -> Option<&Shown> {
+        self.errors.iter().find(|e| e.full().starts_with(source))
+    }
+
     /// Every firing alert, one a place: a rule's row is its alerts. A machine's page matches
     /// these, since a rule's row names no one place.
     pub fn pages(&self) -> impl Iterator<Item = &Alert> {

@@ -728,10 +728,7 @@ fn alerts_wear_the_tab_level_and_a_read_error_shows() {
         "0",
         "a reds read failure is not Prometheus's"
     );
-    a.errors = vec![
-        Shown::note("prometheus: timeout"),
-        Shown::note("watches: gone"),
-    ];
+    a.errors = Shown::notes(["prometheus: timeout", "watches: gone"]);
     assert_eq!(says(&a, "Red now"), crate::reading::NOT_READ);
     assert_eq!(says(&a, "Watches tripped"), crate::reading::NOT_READ);
     a.level = Level::Ok;
@@ -1085,9 +1082,7 @@ fn costs_amber_when_the_budget_needs_a_look_even_with_burn_ok() {
     assert_eq!(c.error.as_deref(), Some("Prometheus: timed out"));
     // Negative control: an error of a source only the tab draws neither ambers nor names the card.
     k.card_errors.clear();
-    k.errors = vec![Shown::note(
-        "fleet-bench models: invalid type: null, expected f64",
-    )];
+    k.errors = Shown::notes(["fleet-bench models: invalid type: null, expected f64"]);
     let c = costs(&k);
     assert_eq!((c.level, c.error), (Level::Ok, None));
 }

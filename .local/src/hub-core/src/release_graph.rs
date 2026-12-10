@@ -1185,8 +1185,7 @@ pub fn audit(runner: &dyn Runner, now: i64) -> (Vec<String>, Vec<String>) {
     let synced = read_sync(&dir).map_err(|e| errors.push(e)).ok();
     let ledger = builds::read(&builds::Paths::from_env(), None, now);
     // The ledger's read reads the PR store too: one line per fault.
-    for e in ledger.errors {
-        let e = e.full().to_string();
+    for e in ledger.errors.iter().map(|e| e.full().to_string()) {
         if !errors.contains(&e) {
             errors.push(e);
         }

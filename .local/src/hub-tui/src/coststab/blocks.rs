@@ -246,10 +246,9 @@ pub(super) fn consumers(c: &Consumers, open: bool, p: Palette, w: usize) -> Vec<
         out.push(Line::raw(""));
         return out;
     }
-    let errors = c.errors.iter().map(hub_core::display::Shown::text);
-    for e in c.stale.iter().map(String::as_str).chain(errors) {
-        out.push(clip_line(Line::styled(e.to_string(), p.warn()), w));
-    }
+    let errors = c.errors.iter().map(ToString::to_string);
+    let warn = |e: String| clip_line(Line::styled(e, p.warn()), w);
+    out.extend(c.stale.iter().cloned().chain(errors).map(warn));
     let rows = c
         .rows
         .iter()
