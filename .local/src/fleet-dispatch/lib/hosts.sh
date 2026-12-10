@@ -807,7 +807,7 @@ hosts_probe_write() {
 # wrote since: its probe is newer, and this one would put the pass's older reasons back (ar-8793). A pass whose probe
 # write did not land writes it whole.
 hosts_end_write() {
-  local at; at=$(cat "$HOSTS_SNAP.pass" 2>/dev/null); rm -f "$HOSTS_SNAP.pass"
+  local at; at=$(cat "$HOSTS_SNAP.pass" 2>/dev/null) || at=; rm -f "$HOSTS_SNAP.pass"
   [ -z "$at" ] || [ "$(stat -c %.9Y "$HOSTS_SNAP" 2>/dev/null)" = "$at" ] || return 0
   hosts_write ${at:+--kick}
 }
