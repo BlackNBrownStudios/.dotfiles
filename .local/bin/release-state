@@ -324,7 +324,7 @@ pinned() {
   # file), so the newest hit whose parent pinned something else for THIS key is the one.
   # A gitlink has no text to pickaxe: every commit on its path moved it.
   local hit at="" was="" pick=()
-  [ "$(git -C "$dir" ls-tree "$ref" -- "$path" 2>/dev/null | cut -c1-6)" = 160000 ] || pick=(-S"$v")
+  gitlink_at "$dir" "$ref" "$path" >/dev/null || pick=(-S"$v")
   while read -r hit; do
     was="$(pin_at "$dir" "${hit%% *}^" "$path" "$image" "${key:-tag}")" || was=""
     [ "$was" = "$v" ] && continue
@@ -336,17 +336,21 @@ pinned() {
     '{value: $v, source: $s, repo: $r, path: $p, at: ($at | tonumber? // null), prev: (if $was == "" then null else $was end), provenance: $pr}'
 }
 
-# pin_at <dir> <rev> <path> <image> <key> -> the version the path pins at rev; fails when the
-# path is not there. A submodule (mode 160000) pins the commit its gitlink records: git show
-# reads no object for it, as that commit lives in the submodule's own repo.
+# gitlink_at <dir> <rev> <path> -> the commit a submodule path (mode 160000) records at rev;
+# fails for any other path. git show reads no object for it: the commit lives in the submodule.
+gitlink_at() {
+  local entry
+  entry="$(git -C "$1" ls-tree "$2" -- "$3" 2>/dev/null)"
+  [ "${entry%% *}" = 160000 ] || return 1
+  entry="${entry%%$'\t'*}"
+  printf '%s' "${entry##* }"
+}
+
+# pin_at <dir> <rev> <path> <image> <key> -> the version the path pins at rev (a submodule's
+# gitlink commit, else the file's pin); fails when the path is not there.
 pin_at() {
-  local entry blob
-  entry="$(git -C "$1" ls-tree "$2" -- "$3" 2>/dev/null)" && [ -n "$entry" ] || return 1
-  if [ "${entry%% *}" = 160000 ]; then
-    entry="${entry%%$'\t'*}"
-    printf '%s' "${entry##* }"
-    return 0
-  fi
+  local blob
+  gitlink_at "$1" "$2" "$3" && return 0
   blob="$(git -C "$1" show "$2:$3" 2>/dev/null)" || return 1
   pin_value "$blob" "$4" "$5"
 }
