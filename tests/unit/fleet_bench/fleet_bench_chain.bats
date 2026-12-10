@@ -1175,3 +1175,23 @@ counts_one() {
   kid_closed g-2 2026-11-01 true '"g-8"'
   counts_one
 }
+
+@test "chain: store chain-links reads a source it was not handed as ?, each KPI on its own flags" {
+  run "$SUBJECT" store chain-links --now 1800000000 --days 7 --fix 20260101 --grace 0
+  assert_success
+  assert_equal "$(grep -c '=?$' <<<"$output")" 10
+  printf '[]\n' > "$SANDBOX/done.json"
+  run "$SUBJECT" store chain-links --now 1800000000 --days 7 --fix 20260101 --grace 0 --done "$SANDBOX/done.json"
+  assert_success
+  assert_line 'uncaused_close_share=-'
+  assert_line 'cost_per_merged_item=?'
+  assert_equal "$(grep -c '=?$' <<<"$output")" 9
+  run "$SUBJECT" store chain-links --now 1800000000 --days 7 --fix 20260101 --grace 0 --nope x
+  assert_failure 64
+}
+
+@test "chain: store chain-release prints the two release KPIs from the release rollup on stdin" {
+  run "$SUBJECT" store chain-release <<<'{}'
+  assert_success
+  assert_output $'release_overdue=0\nversion_tag_drift=0'
+}

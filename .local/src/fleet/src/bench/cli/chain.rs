@@ -1,5 +1,11 @@
 //! The chain ops read what chain.sh gathered:
 //!
+//! - `chain-links --now EPOCH --days N --fix EPOCH --grace SECONDS [--items FILE] [--done FILE]
+//!   [--feed FILE] [--projects FILE] [--ci FILE] [--reopens FILE] [--orphans FILE] [--epics FILE]
+//!   [--canary FILE]`: chain_links' ten `key=value` lines over the reads it gathered; a source with
+//!   no flag is one it could not read, so its KPIs print `?`. `--orphans`, `--epics` and `--canary`
+//!   are what the jq home of row_owned, epic_landed and run_mode_is answered (chain.sh asks it).
+//! - `chain-release`: release_kpis' `{overdue, drift}` on stdin as chain_release's two lines.
 //! - `row-last --ingest FILE --actions A|B`: `{"<from>:<id>": <epoch of its newest event>}`, compact,
 //!   over the record's events of those actions (literal words); `{}` when the record cannot be read.
 //! - `orphan-held --dir DIR --now EPOCH --gap SECS --grace SECS --rows JSON [--wait SECS] [--count]`:
@@ -11,8 +17,8 @@
 //!   [--held TEXT] [--lead FILE] [--stats FILE]`: the lines under the chain table; a source with no
 //!   flag is one that could not be read.
 
-use super::{flags_only, need, print, whole, Fail};
-use crate::bench::{notes, orphans};
+use super::{flags_only, need, print, stdin_value, whole, Fail};
+use crate::bench::{board, chain, notes, orphans};
 use crate::call::Call;
 use crate::json;
 use std::path::Path;
@@ -20,12 +26,68 @@ use std::path::Path;
 /// The chain ops (orphans.rs, notes.rs); false for an op that is none of them.
 pub(super) fn op(c: &Call) -> Result<bool, Fail> {
     match c.op.as_str() {
+        "chain-links" => links_cmd(c)?,
+        "chain-release" => {
+            flags_only(c, &[])?;
+            print_strs(&chain::release_lines(&stdin_value()?))?;
+        }
         "row-last" => row_last_cmd(c)?,
         "orphan-held" => orphan_cmd(c)?,
         "chain-notes" => notes_cmd(c)?,
         _ => return Ok(false),
     }
     Ok(true)
+}
+
+fn print_strs(lines: &[String]) -> Result<(), Fail> {
+    print(&lines.iter().map(|l| format!("{l}\n")).collect::<String>())
+}
+
+/// chain-links: the link KPIs over the reads chain_links gathered, one `key=value` line each.
+fn links_cmd(c: &Call) -> Result<(), Fail> {
+    flags_only(
+        c,
+        &[
+            "--now",
+            "--days",
+            "--fix",
+            "--grace",
+            "--items",
+            "--done",
+            "--feed",
+            "--projects",
+            "--ci",
+            "--reopens",
+            "--orphans",
+            "--epics",
+            "--canary",
+        ],
+    )?;
+    let read = |f: &str| -> Result<Option<json::Value>, Fail> {
+        c.flag(f)
+            .map(|p| board::first(Path::new(p)).map_err(Fail::Read))
+            .transpose()
+    };
+    let l = chain::Links {
+        t: whole(c, "--now")?,
+        days: whole(c, "--days")?,
+        fix: whole(c, "--fix")?,
+        grace: whole(c, "--grace")?,
+        items: read("--items")?,
+        done: read("--done")?,
+        feed: read("--feed")?,
+        projects: read("--projects")?,
+        ci: read("--ci")?,
+        reopens: read("--reopens")?.unwrap_or(json::Value::Obj(vec![])),
+        orphans: read("--orphans")?,
+        epics: read("--epics")?,
+        canary: read("--canary")?
+            .iter()
+            .flat_map(|v| v.items())
+            .filter_map(|v| v.as_f64().map(|n| n as usize))
+            .collect(),
+    };
+    print_strs(&chain::lines(&l).map_err(Fail::Read)?)
 }
 
 /// row-last: each row's newest event of the actions, over the ingest record.
