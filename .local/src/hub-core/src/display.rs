@@ -863,14 +863,49 @@ mod tests {
     }
 
     /// The `pub <name>: <type>,` fields of `code` (a source file above its tests) that are raw
-    /// text: a `String`, `Option<String>`, `Vec<String>` or `Option<Vec<String>>`.
+    /// text: a `String`, `Cow<'static, str>`, or an `Option` or `Vec` of one. A `pub(crate)` or
+    /// `pub(super)` field counts, and a trailing `//` comment is ignored.
     fn raw_text_fields(code: &str) -> Vec<(&str, &str)> {
+        const RAW: [&str; 7] = [
+            "String",
+            "Option<String>",
+            "Vec<String>",
+            "Option<Vec<String>>",
+            "Cow<'static, str>",
+            "Option<Cow<'static, str>>",
+            "Vec<Cow<'static, str>>",
+        ];
         code.lines()
-            .filter_map(|l| l.trim().strip_prefix("pub "))
-            .filter_map(|l| l.split_once(": "))
-            .filter_map(|(name, ty)| Some((name, ty.strip_suffix(',')?)))
-            .filter(|(_, ty)| matches!(*ty, "String" | "Option<String>" | "Vec<String>" | "Option<Vec<String>>"))
+            .filter_map(|l| {
+                let rest = l.split("//").next()?.trim().strip_prefix("pub")?;
+                let rest = match rest.strip_prefix('(') {
+                    Some(r) => r.split_once(')')?.1,
+                    None => rest,
+                };
+                let (name, ty) = rest.strip_prefix(' ')?.split_once(": ")?;
+                let ident = name
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || c == '_' || c == '#');
+                let ty = ty.trim().strip_suffix(',')?;
+                (ident && RAW.contains(&ty)).then_some((name, ty))
+            })
             .collect()
+    }
+
+    /// `src` above its tests module: the first `#[cfg(test)]` line that is followed by `mod tests`.
+    fn code_above_tests(src: &str) -> String {
+        let mut out = String::new();
+        let mut cfg_test = false;
+        for l in src.lines() {
+            let t = l.trim();
+            if cfg_test && t.starts_with("mod tests") {
+                break;
+            }
+            out.push_str(l);
+            out.push('\n');
+            cfg_test = t == "#[cfg(test)]";
+        }
+        out
     }
 
     /// The guard's data: the names that are keys, and the raw fields still open per file.
@@ -880,14 +915,35 @@ mod tests {
     }
 
     fn parse_prose_list(list: &str) -> ProseList {
-        let mut out = ProseList { keys: Vec::new(), open: HashMap::new() };
-        for l in list.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        let mut out = ProseList {
+            keys: Vec::new(),
+            open: HashMap::new(),
+        };
+        for l in list
+            .lines()
+            .map(|l| {
+                if l.trim().starts_with('#') {
+                    ""
+                } else {
+                    l.split(" #").next().unwrap_or("").trim()
+                }
+            })
+            .filter(|l| !l.is_empty())
+        {
             let w: Vec<&str> = l.split_whitespace().collect();
             match w.as_slice() {
                 ["key", name] => out.keys.push((*name).to_string()),
                 ["open", file, name, n] => {
-                    let n = n.parse().unwrap_or_else(|_| panic!("prose-fields.txt: bad count in {l:?}"));
-                    out.open.insert(((*file).to_string(), (*name).to_string()), n);
+                    let n = n
+                        .parse()
+                        .unwrap_or_else(|_| panic!("prose-fields.txt: bad count in {l:?}"));
+                    let dup = out
+                        .open
+                        .insert(((*file).to_string(), (*name).to_string()), n);
+                    assert!(
+                        dup.is_none(),
+                        "prose-fields.txt: {file} {name} is listed twice"
+                    );
                 }
                 _ => panic!("prose-fields.txt: unreadable line {l:?}"),
             }
@@ -909,7 +965,11 @@ mod tests {
         }
         let mut out = Vec::new();
         for ((rel, name), n) in &found {
-            let open = list.open.get(&(rel.clone(), name.clone())).copied().unwrap_or(0);
+            let open = list
+                .open
+                .get(&(rel.clone(), name.clone()))
+                .copied()
+                .unwrap_or(0);
             if *n > open {
                 out.push(format!(
                     "{rel}: `{name}` is raw text ({n} found, {open} listed): send a display::Shown, or a Count, When or Block; \
@@ -918,7 +978,10 @@ mod tests {
             }
         }
         for ((rel, name), open) in &list.open {
-            let n = found.get(&(rel.clone(), name.clone())).copied().unwrap_or(0);
+            let n = found
+                .get(&(rel.clone(), name.clone()))
+                .copied()
+                .unwrap_or(0);
             if n < *open {
                 out.push(format!("{rel}: `{name}` lists {open} raw fields but holds {n}: lower or remove the entry in prose-fields.txt"));
             }
@@ -946,15 +1009,22 @@ mod tests {
             .iter()
             .map(|p| {
                 let src = std::fs::read_to_string(p).unwrap();
-                // Only the code above the module's tests.
-                let code = src.split("#[cfg(test)]").next().unwrap_or(&src).to_string();
-                (p.strip_prefix(&dir).unwrap().to_string_lossy().into_owned(), code)
+                let code = code_above_tests(&src);
+                (
+                    p.strip_prefix(&dir).unwrap().to_string_lossy().into_owned(),
+                    code,
+                )
             })
             .collect()
     }
 
     fn prose_list() -> ProseList {
-        parse_prose_list(&std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("prose-fields.txt")).unwrap())
+        parse_prose_list(
+            &std::fs::read_to_string(
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("prose-fields.txt"),
+            )
+            .unwrap(),
+        )
     }
 
     #[test]
@@ -967,15 +1037,20 @@ mod tests {
     fn a_field_role_name_is_never_a_key() {
         let list = prose_list();
         for (name, _) in FIELD_ROLES {
-            assert!(!list.keys.iter().any(|k| k == name), "`{name}` is a FIELD_ROLES name, not a key");
+            assert!(
+                !list.keys.iter().any(|k| k == name),
+                "`{name}` is a FIELD_ROLES name, not a key"
+            );
         }
     }
 
     /// The briefing `Area` as it was before its `line` and `details` moved to `Shown`: a `line` and a
     /// `Vec<String>` of details, names the old guard never read as a `Vec` or outside FIELD_ROLES.
-    const AREA_BEFORE: &str = "pub struct Area {\n    pub name: &'static str,\n    pub level: Level,\n    \
+    const AREA_BEFORE: &str =
+        "pub struct Area {\n    pub name: &'static str,\n    pub level: Level,\n    \
         pub line: String,\n    pub details: Vec<String>,\n    pub link: &'static str,\n}\n";
-    const AREA_AFTER: &str = "pub struct Area {\n    pub name: &'static str,\n    pub level: Level,\n    \
+    const AREA_AFTER: &str =
+        "pub struct Area {\n    pub name: &'static str,\n    pub level: Level,\n    \
         pub line: Shown,\n    pub details: Vec<Shown>,\n    pub link: &'static str,\n}\n";
 
     #[test]
@@ -983,14 +1058,27 @@ mod tests {
         let list = parse_prose_list("key id\nkey level\n");
         let before = prose_field_problems(&[("briefing.rs".into(), AREA_BEFORE.into())], &list);
         assert_eq!(before.len(), 2, "{before:?}");
-        assert!(before[0].contains("`details`") && before[1].contains("`line`"), "{before:?}");
-        assert!(prose_field_problems(&[("briefing.rs".into(), AREA_AFTER.into())], &list).is_empty());
+        assert!(
+            before[0].contains("`details`") && before[1].contains("`line`"),
+            "{before:?}"
+        );
+        assert!(
+            prose_field_problems(&[("briefing.rs".into(), AREA_AFTER.into())], &list).is_empty()
+        );
     }
 
     #[test]
     fn negative_control_every_raw_text_type_fails_under_any_name() {
         let list = parse_prose_list("key id\n");
-        for ty in ["String", "Option<String>", "Vec<String>", "Option<Vec<String>>"] {
+        for ty in [
+            "String",
+            "Option<String>",
+            "Vec<String>",
+            "Option<Vec<String>>",
+            "Cow<'static, str>",
+            "Option<Cow<'static, str>>",
+            "Vec<Cow<'static, str>>",
+        ] {
             let code = format!("pub struct S {{\n    pub blurb: {ty},\n    pub id: {ty},\n}}\n");
             let bad = prose_field_problems(&[("s.rs".into(), code)], &list);
             assert_eq!(bad.len(), 1, "{ty}: {bad:?}");
@@ -1002,18 +1090,67 @@ mod tests {
     }
 
     #[test]
+    fn negative_control_a_restricted_or_commented_field_still_fails() {
+        let list = parse_prose_list("key id\n");
+        let code = "pub struct S {\n    pub(crate) title: String,\n    pub(super) hint: Vec<String>, // shown on the card\n    \
+            pub id: String,\n}\n";
+        let bad = prose_field_problems(&[("s.rs".into(), code.into())], &list);
+        assert_eq!(bad.len(), 2, "{bad:?}");
+        assert!(
+            bad[0].contains("`hint`") && bad[1].contains("`title`"),
+            "{bad:?}"
+        );
+        // A fn signature and a field typed by a struct are not raw text.
+        let ok = "impl S {\n    pub fn f(a: String) -> String {\n    }\n}\npub struct T {\n    pub v: Vec<Shown>,\n}\n";
+        assert!(prose_field_problems(&[("s.rs".into(), ok.into())], &list).is_empty());
+    }
+
+    #[test]
+    fn the_scan_stops_at_the_tests_module_not_at_a_cfg_test_helper() {
+        let src = "#[cfg(test)]\nuse x;\npub struct S {\n    pub blurb: String,\n}\n#[cfg(test)]\nmod tests {\n    pub t: String,\n}\n";
+        let code = code_above_tests(src);
+        assert_eq!(raw_text_fields(&code), vec![("blurb", "String")]);
+    }
+
+    #[test]
+    fn a_comment_ends_a_list_line_and_a_duplicate_entry_is_refused() {
+        let list = parse_prose_list("# a note\nkey id # why\nopen s.rs r#ref 1\n");
+        assert_eq!(list.keys, vec!["id".to_string()]);
+        assert_eq!(
+            list.open.get(&("s.rs".to_string(), "r#ref".to_string())),
+            Some(&1)
+        );
+        assert!(
+            std::panic::catch_unwind(|| parse_prose_list("open s.rs a 1\nopen s.rs a 2\n"))
+                .is_err()
+        );
+    }
+
+    #[test]
     fn the_open_list_only_shrinks() {
         let code = "pub struct S {\n    pub blurb: String,\n}\n";
         let files = [("s.rs".to_string(), code.to_string())];
         // Listed: allowed. Listed for more than the file holds, or for a field that moved: a stale entry.
         assert!(prose_field_problems(&files, &parse_prose_list("open s.rs blurb 1\n")).is_empty());
         let stale = prose_field_problems(&files, &parse_prose_list("open s.rs blurb 2\n"));
-        assert!(stale.iter().any(|p| p.contains("lower or remove")), "{stale:?}");
-        let moved = prose_field_problems(&[("s.rs".into(), "pub struct S {}\n".into())], &parse_prose_list("open s.rs blurb 1\n"));
-        assert!(moved.iter().any(|p| p.contains("lower or remove")), "{moved:?}");
+        assert!(
+            stale.iter().any(|p| p.contains("lower or remove")),
+            "{stale:?}"
+        );
+        let moved = prose_field_problems(
+            &[("s.rs".into(), "pub struct S {}\n".into())],
+            &parse_prose_list("open s.rs blurb 1\n"),
+        );
+        assert!(
+            moved.iter().any(|p| p.contains("lower or remove")),
+            "{moved:?}"
+        );
         // A second raw field of the same name is new.
         let two = format!("{code}pub struct T {{\n    pub blurb: String,\n}}\n");
-        let grew = prose_field_problems(&[("s.rs".into(), two)], &parse_prose_list("open s.rs blurb 1\n"));
+        let grew = prose_field_problems(
+            &[("s.rs".into(), two)],
+            &parse_prose_list("open s.rs blurb 1\n"),
+        );
         assert!(grew.iter().any(|p| p.contains("is raw text")), "{grew:?}");
     }
 }

@@ -1,15 +1,16 @@
 # The prose-field guard's data (display.rs, `no_prose_field_is_a_string`). A `pub` field of type
-# String, Option<String>, Vec<String> or Option<Vec<String>> in a hub-core source file is refused
-# unless it is listed here. A text a person reads is a display::Shown, Count, When or Block.
+# String, Cow<'static, str>, or an Option or Vec of one, in a hub-core source file above its tests
+# module, is refused unless it is listed here. A text a person reads is a display::Shown, Count,
+# When or Block. A line is a whole-line comment or ends in ` # comment`.
 #
 # key <name>: a field name that carries an id, path, key, state or time, never words a person reads,
 #   allowed in every file. A name in display::FIELD_ROLES is never a key.
-# open <file> <field> <n>: n fields of that name in that file, still raw. The list only shrinks: the
-#   guard fails on a field not listed, and on an entry that counts more than the file holds.
+# open <file> <field> <n>: n fields of that name in that file (counted per file, not per struct),
+#   still raw. The list only shrinks: the guard fails on a field not listed, on an entry that counts
+#   more than the file holds, and on a name listed twice.
 
 key account
 key accounts
-key action
 key alias
 key app
 key app_href
@@ -23,10 +24,8 @@ key branch
 key bucket
 key budget_reset_at
 key by
-key case
 key channel
 key channels
-key check
 key ci
 key ci_url
 key class
@@ -66,7 +65,6 @@ key git_ref
 key github
 key glob
 key grafana
-key group
 key harness
 key harnesses
 key hash
@@ -76,8 +74,6 @@ key href
 key id
 key ids
 key image
-key in_group
-key item
 key job
 key key
 key keys
@@ -99,7 +95,6 @@ key namespace
 key next_sort
 key node
 key number
-key op
 key opened
 key owner
 key owner_href
@@ -153,7 +148,6 @@ key started_at
 key state
 key status
 key status_date
-key step
 key suite
 key synced_at
 key system
@@ -166,8 +160,6 @@ key tier
 key tiers
 key tmux_session
 key to
-key tool
-key tools
 key total
 key track
 key ts
@@ -178,7 +170,6 @@ key updated
 key updated_at
 key url
 key urls
-key verb
 key version
 key version_href
 key weight
@@ -193,12 +184,14 @@ open actions.rs errors 1
 open actions.rs reference 1
 open actions.rs reject 1
 open actions.rs text 2
+open actions.rs verb 1
 open actions.rs word 1
 open alertmanager.rs description 1
 open alertmanager.rs name 1
 open alertmanager.rs receivers 1
 open alertmanager.rs runbook 1
 open alerts.rs about 1
+open alerts.rs action 1
 open alerts.rs errors 1
 open alerts.rs evidence 1
 open alerts.rs fixing_by 1
@@ -212,13 +205,16 @@ open app_flags.rs rollout 1
 open app_flags.rs text 1
 open app_flags.rs value 2
 open app_status.rs banner 1
+open app_status.rs check 1
 open app_status.rs errors 1
+open app_status.rs group 1
 open app_status.rs groups 1
 open app_status.rs latency_text 1
 open app_status.rs name 1
 open app_status.rs text 2
 open app_status.rs unchecked 1
 open artifact_store.rs name 1
+open audit.rs action 1
 open audit.rs actor 1
 open audit.rs outcome 1
 open audit.rs target 1
@@ -227,6 +223,7 @@ open bar.rs activity 1
 open bar.rs alerts 1
 open bar.rs drain 1
 open bar.rs errors 1
+open bar.rs item 1
 open bar.rs name 3
 open bar.rs note 1
 open bar.rs reason 1
@@ -279,6 +276,8 @@ open briefing.rs task 1
 open budget.rs by_lane 1
 open budget.rs cap 1
 open budget.rs caps 1
+open budget.rs foot 1
+open budget.rs group 1
 open budget.rs name 3
 open budget.rs needs 1
 open budget.rs partial 1
@@ -296,9 +295,12 @@ open burn.rs head 2
 open burn.rs held 1
 open burn.rs name 1
 open burn.rs no_data 1
+open burn.rs note 1
 open burn.rs reasons 1
+open burn.rs stale 1
 open burn.rs text 1
 open burn.rs used_text 1
+open burn.rs word 1
 open capacity.rs confirm 1
 open capacity.rs errors 2
 open capacity.rs name 1
@@ -344,6 +346,7 @@ open ci.rs slot 1
 open ci.rs unread 1
 open ci.rs why 1
 open ci/pool_match.rs labels 1
+open ci/pools.rs labels 2
 open ci/pools.rs name 1
 open class_history.rs errors 1
 open class_history.rs strip 1
@@ -354,12 +357,16 @@ open costs.rs run_type 1
 open costs.rs src 1
 open costs.rs through 1
 open costs.rs title 1
+open costs.rs tool 2
 open deliverables.rs brief_says 1
 open deliverables.rs coverage_says 1
 open deliverables.rs done_says 1
 open deliverables.rs none 1
 open deliverables.rs plan_says 1
+open deliverables.rs step 1
 open departments.rs evidence 1
+open departments.rs found 1
+open departments.rs item 1
 open departments.rs last_says 1
 open departments.rs name 1
 open departments.rs numbers_says 1
@@ -390,14 +397,17 @@ open epics.rs plans 1
 open epics.rs proof 1
 open epics.rs row 1
 open epics.rs rows 1
+open epics.rs step 1
 open fix_owner.rs fixing_by 1
 open flake.rs arm 1
 open flake.rs budget_from 1
+open flake.rs case 1
 open flake.rs cause 1
 open flake.rs causes_from 1
 open flake.rs lift_bound_from 1
 open flake.rs name 1
 open flake_read.rs bound 1
+open flake_read.rs case 1
 open flake_read.rs cause 1
 open flake_read.rs error 1
 open flake_read.rs fails 1
@@ -433,6 +443,7 @@ open fleet.rs unled 1
 open fleet.rs verdict 1
 open fleet.rs word 1
 open fleet.rs you 1
+open fleet/runner.rs action 1
 open fleet/runner.rs description 1
 open fleet/runner.rs errors 1
 open fleet/runner.rs evidence 1
@@ -447,12 +458,14 @@ open fleet/who.rs who 1
 open fleet_cost.rs burn 1
 open fleet_cost.rs cash 1
 open fleet_cost.rs coverage 1
+open fleet_cost.rs foot 1
 open fleet_cost.rs unpriced 1
 open fleet_cost.rs usd 1
 open fleet_cost.rs why 1
 open flow.rs age 1
 open flow.rs error 1
 open flow.rs hold 1
+open flow.rs item 1
 open flow.rs label 4
 open flow.rs line 1
 open flow.rs moves_note 1
@@ -471,6 +484,7 @@ open flow.rs value 1
 open flow.rs why 1
 open flow/lanes.rs cols 1
 open flow/lanes.rs label 1
+open flow/lanes.rs step 1
 open focus.rs brief 1
 open focus.rs label 1
 open focus.rs markdown 3
@@ -499,6 +513,7 @@ open gateway.rs who 1
 open holds.rs reason 1
 open holds.rs resource 1
 open home.rs errors 1
+open home.rs item 1
 open home.rs name 1
 open home.rs proposals_head 1
 open home.rs recommend 1
@@ -512,6 +527,7 @@ open host_history.rs errors 1
 open host_history.rs why 1
 open host_now.rs chip 1
 open host_now.rs device 1
+open host_now.rs item 1
 open host_now.rs name 1
 open host_now.rs services 1
 open host_now.rs tests 1
@@ -540,6 +556,10 @@ open jobs/mod.rs detail 1
 open jobs/mod.rs errors 1
 open jobs/mod.rs name 2
 open jobs/mod.rs result 1
+open jobs/systemd.rs exit 1
+open jobs/systemd.rs name 1
+open jobs/systemd.rs outcome 1
+open jobs/systemd.rs result 1
 open junit.rs artifacts 1
 open junit.rs errors 1
 open junit.rs event 1
@@ -582,6 +602,7 @@ open outbound.rs results 1
 open outbound.rs reviewed_by 1
 open outbound.rs utm 1
 open outbound.rs verdict 1
+open outbox.rs action 1
 open outbox.rs counts 1
 open outbox.rs does 1
 open outbox.rs row 1
@@ -607,12 +628,15 @@ open pager.rs paged 1
 open pager.rs reference 1
 open pager.rs text 1
 open phone.rs text 1
+open pipeline.rs action 1
 open pipeline.rs clears 1
 open pipeline.rs gate 1
 open pipeline.rs held 1
 open pipeline.rs held_kind 1
 open pipeline.rs holder 1
+open pipeline.rs item 1
 open pipeline.rs reason 1
+open pipeline.rs step 3
 open pipeline.rs subject 1
 open pipeline.rs text 1
 open pipeline.rs verdict 2
@@ -644,6 +668,7 @@ open project_releases.rs text 1
 open project_sprints.rs cut 1
 open project_sprints.rs line 2
 open project_sprints.rs timing 1
+open projects.rs dept_tabs 1
 open projects.rs dispatch 1
 open projects.rs errors 1
 open projects.rs goal 2
@@ -658,6 +683,7 @@ open proposals.rs does 1
 open proposals.rs error 1
 open proposals.rs evidence 1
 open proposals.rs stream 2
+open proposals.rs verb 1
 open proposals.rs why 1
 open providers.rs error 1
 open providers.rs impact 1
@@ -848,6 +874,7 @@ open session_page.rs text 1
 open session_table.rs activity 1
 open session_table.rs close 1
 open session_table.rs errors 1
+open session_table.rs item 1
 open session_table.rs reason 1
 open session_table.rs target 1
 open session_table.rs task 1
@@ -860,8 +887,10 @@ open session_table/live.rs target 2
 open settings.rs default 1
 open settings.rs description 1
 open settings.rs error 1
+open settings.rs group 1
 open settings.rs in_force 1
 open settings.rs label 1
+open settings.rs note 1
 open settings.rs reader 1
 open settings.rs reason 1
 open settings.rs rule 1
@@ -880,11 +909,16 @@ open settings_live.rs why 1
 open settings_page.rs budget 1
 open settings_page.rs default_text 1
 open settings_page.rs description 1
+open settings_page.rs dispatch 1
 open settings_page.rs error 2
+open settings_page.rs inbox 1
+open settings_page.rs inner 1
+open settings_page.rs intake 1
 open settings_page.rs label 1
 open settings_page.rs name 1
 open settings_page.rs next_end_text 1
 open settings_page.rs on 1
+open settings_page.rs op 1
 open settings_page.rs range 1
 open settings_page.rs reader 1
 open settings_page.rs reason 1
@@ -917,9 +951,13 @@ open space.rs root 1
 open space.rs why 1
 open spend_history.rs agent 1
 open spend_history.rs est 1
+open spend_history.rs group 1
 open spend_history.rs head 1
+open spend_history.rs in_group 1
+open spend_history.rs item 1
 open spend_history.rs label 1
 open spend_history.rs name 1
+open spend_history.rs note 1
 open spend_history.rs origin 1
 open spend_history.rs outside 1
 open spend_history.rs per_day 1
@@ -933,6 +971,7 @@ open spend_history.rs who 1
 open spend_history.rs why 2
 open sprint_page.rs cut 1
 open sprint_page.rs errors 2
+open sprint_page.rs group 3
 open sprint_page.rs head 1
 open sprint_page.rs locked 1
 open sprint_page.rs name 1
@@ -950,6 +989,7 @@ open stack.rs errors 1
 open stack.rs event 1
 open stack.rs flow 1
 open stack.rs form 1
+open stack.rs item 1
 open stack.rs name 3
 open stack.rs picture 1
 open stack.rs question 1
@@ -958,12 +998,14 @@ open stack.rs rule 1
 open stack.rs runners 1
 open stack.rs script 1
 open stack.rs today 1
+open stack.rs tools 1
 open stack.rs why 2
 open stage_switch.rs error 1
 open stage_switch.rs hold 1
 open stage_switch.rs passes 1
 open stage_switch.rs question 1
 open stages.rs applies 1
+open stages.rs check 1
 open stages.rs enforced_from 1
 open stages.rs error 1
 open stages.rs filed_says 1
@@ -978,9 +1020,12 @@ open stages.rs projects_says 1
 open stages.rs question 1
 open stages.rs requirement 1
 open stages.rs requirements_says 1
+open stages.rs says 1
 open stages.rs skills 1
 open table.rs clear 1
 open table.rs legend 1
+open table.rs means 1
+open table.rs name 1
 open table.rs on 1
 open table.rs q 3
 open table.rs value 1
@@ -990,6 +1035,7 @@ open tasks.rs errors 1
 open tasks.rs filed 1
 open tasks.rs forecast 1
 open tasks.rs hold 1
+open tasks.rs item 1
 open tasks.rs pr_label 1
 open tasks.rs queue 1
 open tasks.rs r#type 1
@@ -1013,13 +1059,16 @@ open tasks/sprints.rs left 1
 open tasks/sprints.rs line 1
 open tasks/sprints.rs locked 1
 open tasks/sprints.rs start 1
+open text.rs summary 1
 open text.rs text 1
+open text.rs title 1
 open timeline.rs errors 1
 open timeline.rs line 1
 open timeline.rs notes 2
 open timeline.rs subject 1
 open tokens.rs gateway_error_line 1
 open tokens.rs name 2
+open tokens.rs tool 1
 open tokens.rs tool_error_line 1
 open tokens.rs why 1
 open transcript.rs name 1
