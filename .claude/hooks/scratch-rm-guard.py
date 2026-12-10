@@ -26,6 +26,7 @@ deny every rm -rf of an absolute path, a session's own scratch included (ucp-734
 import glob
 import os
 import re
+import sys
 
 import hooklib
 
@@ -180,13 +181,11 @@ def check(head, argv, env, cwd):
 def decide(data):
     # gate: hook-scratch-rm-guard
     """The deny reason for one PreToolUse payload, or None. walker-guards.py calls this."""
-    global FORGE
     cmd = hooklib.bash_command(data)
     if cmd is None or not re.search(r"(?<![\w.-])rm(?![\w.-])", cmd):
         return None
-    FORGE = FORGE or hooklib.load("forge-guard")
     STATE["me"] = data.get("session_id") or os.environ.get("CLAUDE_CODE_SESSION_ID") or os.environ.get("CODEX_THREAD_ID")
-    return FORGE.reason(cmd, hooklib.cwd_of(data), check)
+    return hooklib.forge_reason(sys.modules[__name__], cmd, data)
 
 
 if __name__ == "__main__":
