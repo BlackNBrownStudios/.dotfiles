@@ -322,14 +322,11 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         "loop-episodes" => op_loop(c)?,
         "health-rows" => op_health(c)?,
         _ if sample_op(c)? || eta::op(c)? => {}
-        _ if prom_op(c)? || super::reds_ops::op(c)? => {}
+        _ if prom_op(c)? || super::reds_ops::op(c)? || super::rules_ops::op(c)? => {}
         op if op.starts_with("review-") => review_op(c)?,
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "startup" => return startup_op(c),
         "churn" => return churn_op(c),
-        op if op.starts_with("rules-") || op.starts_with("ledger-") => {
-            return super::rules_ops::op(c)
-        }
         _ if queue_requests_op(c)? || flow_op(c)? || chain::op(c)? || super::scorecard::op(c)? => {}
         _ => return routes_op(c).map(|()| 0),
     }

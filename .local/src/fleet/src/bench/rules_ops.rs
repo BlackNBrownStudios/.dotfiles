@@ -6,8 +6,8 @@
 //! - `rules-states --register FILE --globals LIST`: the register's rows with their facts and
 //!   derived fields, as a pretty array, from the facts on stdin (a line a row: anchored, value,
 //!   limited, enforcer and why, joined by U+001F).
-//! - `rules-problems --today DATE`, `rules-summary`, `rules-scenarios` (exit 1 when a scenario is
-//!   stale) and `rules-prose-problems --baseline FILE`: that array, read on stdin, as the lines
+//! - `rules-problems --today DATE`, `rules-summary`, `rules-scenarios` (exit 1, said on stderr, when
+//!   a scenario is stale) and `rules-prose-problems --baseline FILE`: that array, read on stdin, as the lines
 //!   `rules --check` and `rules` print.
 //! - `ledger-json`: the counts on stdin as `ledger --json`'s object.
 //! - `ledger-check --baseline FILE --keys LIST`: the counts on stdin over the baseline, a line a
@@ -18,9 +18,11 @@ use super::rules;
 use crate::call::Call;
 use crate::json;
 
-/// Runs a rules-* or ledger-* op; its exit code.
-pub(super) fn op(c: &Call) -> Result<i32, Fail> {
+/// Runs a rules-* or ledger-* op; false for any other op. A stale scenario is the op's failure,
+/// after its lines are printed.
+pub(super) fn op(c: &Call) -> Result<bool, Fail> {
     match c.op.as_str() {
+        op if !op.starts_with("rules-") && !op.starts_with("ledger-") => return Ok(false),
         "rules-states" => {
             flags_only(c, &["--register", "--globals"])?;
             let globals = need(c, "--globals")?;
@@ -44,7 +46,9 @@ pub(super) fn op(c: &Call) -> Result<i32, Fail> {
             flags_only(c, &[])?;
             let (out, ok) = rules::scenarios(&stdin_states()?);
             print(&lines(&out))?;
-            return Ok(i32::from(!ok));
+            if !ok {
+                return Err(Fail::Read("rules-scenarios: a scenario is stale".into()));
+            }
         }
         "rules-prose-problems" => {
             flags_only(c, &["--baseline"])?;
@@ -71,7 +75,7 @@ pub(super) fn op(c: &Call) -> Result<i32, Fail> {
         }
         op => return Err(Fail::Usage(format!("no op {op}"))),
     }
-    Ok(0)
+    Ok(true)
 }
 
 /// The rows rules-states printed, read from stdin.
