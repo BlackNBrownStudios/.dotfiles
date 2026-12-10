@@ -276,7 +276,7 @@ pub fn lead_time(
         .map(|(l, at, q)| (l, round1((at - q as f64) / 3600.0)))
         .collect();
     let live_n = |k| live.iter().filter(|(l, _)| l.kind == k).count() as f64;
-    let n = |k| leads.iter().filter(|l| l.kind == k).count() as f64;
+    let n = |k| leads.iter().filter(|l| k == l.kind).count() as f64;
     let hours: Vec<f64> = live.iter().map(|(_, h)| *h).collect();
     let field = |k: &str, v: Value| (k.to_string(), v);
     Ok(Value::Obj(vec![
