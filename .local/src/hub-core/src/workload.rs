@@ -426,8 +426,10 @@ pub struct Space {
     /// The machines that report but have no split (no node inventory), sorted.
     pub no_split: Vec<String>,
     /// The machines with a split but no owner reading (`cc:host_owner_cores`), sorted: their
-    /// other is every busy core no class claims, with no process named behind it.
-    pub no_owner: Vec<String>,
+    /// other is every busy core no class claims, with no process named behind it. Read only
+    /// here: the web and the hub get `no_owner_note`.
+    #[serde(skip)]
+    no_owner: Vec<String>,
     /// The table's class columns: the named classes busiest first, at most `CLASS_COLUMNS`,
     /// then other with the rest folded in.
     pub columns: Vec<Column>,
@@ -460,7 +462,8 @@ pub struct Space {
     #[serde(skip)]
     pub other_warn: bool,
     pub no_split_note: String,
-    pub no_owner_note: String,
+    #[serde(serialize_with = "crate::display::as_text")]
+    pub no_owner_note: Shown,
     pub notes: String,
 }
 
@@ -512,11 +515,11 @@ impl Space {
             _ => format!("{name}: {} ({why})", hosts.join(", ")),
         };
         self.no_split_note = note(&self.no_split, "no split", "no node inventory there");
-        self.no_owner_note = note(
+        self.no_owner_note = Shown::note(&note(
             &self.no_owner,
             "no owner reading",
             "other names no process there",
-        );
+        ));
         self.notes = self
             .columns
             .iter()
@@ -1224,7 +1227,7 @@ mod tests {
     #[test]
     fn a_split_with_no_owner_reading_is_named_on_its_own_note() {
         let s = space();
-        assert!(s.no_owner.is_empty() && s.no_owner_note.is_empty());
+        assert!(s.no_owner.is_empty() && s.no_owner_note.text().is_empty());
         let drop = |host: &'static str| {
             let mut i = infra();
             let cc = i.instant.get_mut("cc").unwrap();
@@ -1238,12 +1241,12 @@ mod tests {
         assert_eq!(s.no_owner, ["victus"]);
         assert_eq!(s.no_split_note, "no split: mini (no node inventory there)");
         assert_eq!(
-            s.no_owner_note,
+            s.no_owner_note.text(),
             "no owner reading: victus (other names no process there)"
         );
         // No owner series on any machine is the rule not loaded: nobody is named.
         let s = drop("");
-        assert!(s.no_owner.is_empty() && s.no_owner_note.is_empty());
+        assert!(s.no_owner.is_empty() && s.no_owner_note.text().is_empty());
     }
 
     #[test]

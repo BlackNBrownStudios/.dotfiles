@@ -75,7 +75,7 @@ impl<'a> Board<'a> {
     /// other holds past the cap), the machines with no split and those with no owner reading, dim.
     pub fn space_notes(&self) -> Vec<Line<'static>> {
         let sp = &self.infra.space;
-        [&sp.notes, &sp.no_split_note, &sp.no_owner_note]
+        [&*sp.notes, &*sp.no_split_note, sp.no_owner_note.text()]
             .into_iter()
             .filter(|t| !t.is_empty())
             .map(|t| self.dim(format!("  {t}")))
