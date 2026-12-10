@@ -328,7 +328,28 @@ JSON
   while IFS= read -r l; do [ "${#l}" -le 162 ]; done <<<"$block"
 }
 
-@test "no yesterday block on a resume, in a dispatched session, or with a missing or unreadable record" {
+@test "a record with no next rows (a day no session was live) is skipped for the one before it" {
+  mkdir -p "$HOME/.agent/daylog"
+  older=$(date -d '3 days ago' +%F)
+  printf '{"next": [{"project": "toolrepo", "who": "toolrepo:2", "phase": "P2 from before the gap", "done": 1, "total": 3}]}\n' \
+    > "$HOME/.agent/daylog/$older.json"
+  printf '{"next": [], "open": []}\n' > "$HOME/.agent/daylog/$YDAY.json"
+  run context
+  assert_success
+  assert_output --partial "Yesterday (day-log $older), unfinished on toolrepo:"
+  assert_output --partial 'toolrepo:2: P2 from before the gap (1/3)'
+}
+
+@test "a record with rows for other projects only shows nothing, not an older day's rows" {
+  mkdir -p "$HOME/.agent/daylog"
+  printf '{"next": [{"project": "toolrepo", "who": "toolrepo:2", "phase": "P2 two days ago", "done": 1, "total": 3}]}\n' \
+    > "$HOME/.agent/daylog/$(date -d '2 days ago' +%F).json"
+  printf '{"next": [{"project": "otherproj", "who": "otherproj:1", "phase": "P1 another project", "done": 0, "total": 2}]}\n' \
+    > "$HOME/.agent/daylog/$YDAY.json"
+  refute_yesterday
+}
+
+@test "no yesterday block on a resume, in a dispatched session, a claude -p run, or with a missing or unreadable record" {
   seed_daylog
   refute_yesterday resume
 
@@ -338,6 +359,10 @@ JSON
   assert_success
   refute_output --partial 'Yesterday'
   unset AGENT_QUEUE_ITEM
+
+  CLAUDE_CODE_ENTRYPOINT=sdk-cli run context
+  assert_success
+  refute_output --partial 'Yesterday'
 
   echo '{not json' > "$HOME/.agent/daylog/$YDAY.json"
   refute_yesterday

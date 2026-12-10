@@ -386,38 +386,45 @@ startup_mark git
 # Yesterday: on the first hand startup of this project in a local day, the phases the newest
 # earlier day-log record left unfinished here and the count of the project's open PRs, so a morning
 # session resumes without being told. The record, not the wind-down notes (hundreds of sections a
-# day, unordered). A dispatched session has its brief, and a resume or compaction has its context.
-# A row is this project's by its `project`, the session row's (resolve_project_name of its cwd, as
-# here); a record written before day-log carried it has none, so it shows nothing. Once a day
-# per project: a marker beside lessons-shown (tmpfs, so a reboot re-arms it), written only when the
-# block reaches the context. No record, an unreadable one or no row: no block.
+# day, unordered). A dispatched session has its brief, a resume or compaction has its context, and a
+# `claude -p` run (CLAUDE_CODE_ENTRYPOINT sdk-*) is no hand session, so it must not use the day's turn.
+# "Newest earlier" skips a record with no next rows at all (a day no session was live), up to a week
+# back. A row is this project's by its `project`, the session row's (resolve_project_name of its cwd,
+# as here); a record written before day-log carried it has none, so it shows nothing. Once a day per
+# project: a marker beside lessons-shown (tmpfs, so a reboot re-arms it), written once the check ran,
+# unless the budget cut the block. No record, an unreadable one or no row: no block.
 YESTERDAY_BUDGET=900
-SEC_YESTERDAY=""
-if [ "$HOOK_SOURCE" = startup ] && [ -z "${AGENT_QUEUE_ITEM:-}" ] && [ -n "${XDG_RUNTIME_DIR:-}" ]; then
+SEC_YESTERDAY="" YESTERDAY_MARK=""
+if [ "$HOOK_SOURCE" = startup ] && [ -z "${AGENT_QUEUE_ITEM:-}" ] && [ -n "${XDG_RUNTIME_DIR:-}" ] &&
+   [ "${CLAUDE_CODE_ENTRYPOINT:-cli}" = cli ]; then
   printf -v TODAY '%(%F)T' -1
   YESTERDAY_MARK="$XDG_RUNTIME_DIR/yesterday-shown/${PROJECT_NAME//[^A-Za-z0-9_.-]/_}.$TODAY"
-  DAYLOG="" DAYLOG_DAY=""
-  if [ ! -e "$YESTERDAY_MARK" ]; then
-    # The glob sorts by date, so walk it newest first and stop at the first day before today.
-    daylogs=("$(store daylog)"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].json)
-    for ((i = ${#daylogs[@]} - 1; i >= 0; i--)); do
-      d=${daylogs[i]##*/} d=${d%.json}
-      if [[ "$d" < "$TODAY" ]] && [ -f "${daylogs[i]}" ]; then DAYLOG=${daylogs[i]} DAYLOG_DAY=$d; break; fi
+  if [ -e "$YESTERDAY_MARK" ]; then
+    YESTERDAY_MARK=""
+  else
+    # The glob sorts by date: the newest 7 records before today, newest first.
+    daylogs=("$(store daylog)"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].json) earlier=()
+    for ((i = ${#daylogs[@]} - 1; i >= 0 && ${#earlier[@]} < 7; i--)); do
+      d=${daylogs[i]##*/}
+      if [[ "${d%.json}" < "$TODAY" ]] && [ -f "${daylogs[i]}" ]; then earlier+=("${daylogs[i]}"); fi
     done
+    # bounded: a fixed byte cap
+    [ ${#earlier[@]} -eq 0 ] || SEC_YESTERDAY=$(jq -rn --arg p "$PROJECT_NAME" --argjson cap "$YESTERDAY_BUDGET" '
+      def mine: objects | select(.project == $p);
+      first(inputs | select([.next[]? | objects] | length > 0) | [., input_filename]) as [$r, $f]
+        | ($f | split("/")[-1] | rtrimstr(".json")) as $day
+        | [$r.next[] | mine | (.done // 0) as $d
+           | select((.total | type) == "number" and ($d | type) == "number" and $d < .total)
+           | "  \(.who // "?"): \(.phase // "" | tostring | gsub("\\s+"; " ")) (\($d)/\(.total))" | .[:162]][:5] as $rows
+        | select($rows | length > 0)
+        | ([$r.open[]? | mine] | length) as $n
+        | ["Yesterday (day-log \($day)), unfinished on \($p):"] + $rows
+          + (if $n > 0 then ["\($n) PRs open: gh pr list"] else [] end)
+        | reduce .[] as $l ({s: "", full: false};
+            if .full then . elif (.s + $l + "\n" | utf8bytelength) <= $cap then .s += $l + "\n" else .full = true end)
+        | .s
+      ' "${earlier[@]}" 2>/dev/null) || SEC_YESTERDAY=""
   fi
-  # bounded: a fixed byte cap
-  [ -z "$DAYLOG" ] || SEC_YESTERDAY=$(jq -r --arg p "$PROJECT_NAME" \
-    --arg day "$DAYLOG_DAY" --argjson cap "$YESTERDAY_BUDGET" '
-    def mine: objects | select(.project == $p);
-    [.next[]? | mine | (.done // 0) as $d
-     | select((.total | type) == "number" and ($d | type) == "number" and $d < .total)
-     | "  \(.who): \(.phase // "" | tostring | gsub("\\s+"; " ")) (\($d)/\(.total))" | .[:162]][:5] as $rows
-    | select($rows | length > 0)
-    | ([.open[]? | mine] | length) as $n
-    | ["Yesterday (day-log \($day)), unfinished on \($p):"] + $rows
-      + (if $n > 0 then ["\($n) PRs open: gh pr list"] else [] end)
-    | reduce .[] as $l (""; if (. + $l + "\n" | utf8bytelength) <= $cap then . + $l + "\n" else . end)
-    ' "$DAYLOG" 2>/dev/null) || SEC_YESTERDAY=""
 fi
 startup_mark yesterday
 
@@ -457,9 +464,9 @@ fi
 add_section "plans" "$PLAN_DIR/" "$SEC_PLANS"
 add_section "open sessions" "fleet-sessions" "$SEC_OPEN"
 add_section "commits" "git log" "$SEC_COMMITS"
-# Last, so the budget cuts it first; marked shown only once it is in the context.
+# Last, so the budget cuts it first; marked done unless the budget cut it.
 add_section "yesterday" "day-log show --date <day>" "$SEC_YESTERDAY"
-if [ -n "$SEC_YESTERDAY" ] && [[ ", $OMITTED" != *", yesterday ("* ]]; then
+if [ -n "$YESTERDAY_MARK" ] && [[ ", $OMITTED" != *", yesterday ("* ]]; then
   { mkdir -p "${YESTERDAY_MARK%/*}" && : > "$YESTERDAY_MARK"; } 2>/dev/null || true
 fi
 [ -n "$OMITTED" ] && CONTEXT+=$'\n\n'"+ omitted to fit the ${PREFLIGHT_BUDGET} B turn-1 budget: $OMITTED"
