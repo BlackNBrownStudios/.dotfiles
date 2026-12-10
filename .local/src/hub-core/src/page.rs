@@ -164,10 +164,26 @@ pub struct Page {
     /// The Knowledge tab: the project's docs, plans, lessons, notes, asks and queue items in one
     /// place (`crate::space`); None when `notes projects <name> --json` could not be read.
     pub space: Option<crate::space::Space>,
+    /// The project's merged PRs by local hour today, its row of the day record's grid
+    /// ([`crate::boards::project_hours`]); None when there is no record for today, so the page
+    /// says it was not read rather than that nothing merged.
+    pub merges_today: Option<crate::boards::ProjectHours>,
     pub errors: Vec<String>,
 }
 
 impl Page {
+    /// Sets `merges_today` from `rec`, the day record for today (the one the Log tab reads), with
+    /// its hours in `tz`; `None` leaves it unread.
+    pub fn with_merges_today<Tz: chrono::TimeZone>(
+        &mut self,
+        rec: Option<&serde_json::Value>,
+        tz: &Tz,
+    ) {
+        self.merges_today = rec.map(|r| {
+            crate::boards::project_hours(&crate::boards::merges_by_hour(r, tz), &self.project)
+        });
+    }
+
     /// The checks badge from the app's Gatus groups, a VictoriaMetrics read kept out of [`read`]
     /// as the Releases tab keeps it out of its own; a project with no channels costs no read.
     pub fn read_checks(&mut self, runner: &(dyn Runner + Sync), now: i64) {
@@ -1432,5 +1448,43 @@ mod tests {
         p.with_checks(&Err("vm: refused".into()));
         assert_eq!(p.checks.unwrap().says, "not read");
         assert_eq!(p.errors.last().unwrap(), "app checks: vm: refused");
+    }
+    #[test]
+    fn a_page_holds_its_own_projects_merges_by_hour_and_no_other() {
+        let rec = serde_json::json!({"merged": [
+            {"repo": ".dotfiles", "project": "dotfiles", "merged_at": "2026-11-05T16:10:00Z"},
+            {"repo": ".dotfiles", "project": "dotfiles", "merged_at": "2026-11-05T16:50:00Z"},
+            {"repo": ".dotfiles", "project": "dotfiles", "merged_at": "2026-11-05T18:05:00Z"},
+            {"repo": "x", "project": "trader", "merged_at": "2026-11-05T17:00:00Z"},
+            {"repo": "x", "project": "trader", "merged_at": "2026-11-05T17:30:00Z"},
+        ]});
+        let mine = |name: &str, rec: Option<&serde_json::Value>| {
+            let mut p = Page {
+                project: name.into(),
+                ..Default::default()
+            };
+            p.with_merges_today(rec, &chrono::Utc);
+            p.merges_today
+        };
+        let got = mine("dotfiles", Some(&rec)).unwrap();
+        assert_eq!(got.hours, vec![16, 17, 18]);
+        assert_eq!(got.counts, vec![2, 0, 1], "its own hours, none of trader's");
+        assert_eq!(got.total, 3);
+        let got = mine("trader", Some(&rec)).unwrap();
+        assert_eq!((got.counts, got.total), (vec![0, 2, 0], 2));
+        // A project that merged nothing today has an empty strip, not another's.
+        let none = mine("garden", Some(&rec)).unwrap();
+        assert_eq!((none.total, none.counts.len()), (0, 0));
+        // NEGATIVE CONTROL: with no record for today the page says unread, never 0 merges.
+        assert_eq!(mine("dotfiles", None), None);
+        let mut p = Page {
+            project: "dotfiles".into(),
+            ..Default::default()
+        };
+        p.with_merges_today(Some(&rec), &chrono::Utc);
+        assert_eq!(
+            to_json(&p)["merges_today"]["counts"],
+            serde_json::json!([2, 0, 1])
+        );
     }
 }
