@@ -9,10 +9,10 @@
 
 use crate::config::{self, Profile, ProjectType};
 use crate::daily;
-use crate::logging::Logger;
 use crate::md;
 use crate::project_tasks;
 use crate::sheet::{self, V};
+use agent_core::cli::Logger;
 use anyhow::{bail, Result};
 use project_map::Registry;
 use std::collections::HashMap;

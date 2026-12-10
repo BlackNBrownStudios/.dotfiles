@@ -13,9 +13,9 @@
 
 use crate::config::{self, Profile};
 use crate::daily;
-use crate::logging::Logger;
 use crate::md::{self, is_match};
 use crate::project_tasks::Pick;
+use agent_core::cli::Logger;
 use anyhow::{bail, Result};
 use chrono::Local;
 use std::fs;

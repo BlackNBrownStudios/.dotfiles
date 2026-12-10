@@ -23,10 +23,10 @@
 
 use crate::config::Profile;
 use crate::daily;
-use crate::logging::Logger;
 use crate::md;
 use crate::project_tasks::Pick;
 use crate::sweep;
+use agent_core::cli::Logger;
 use anyhow::{bail, Result};
 use std::fs;
 

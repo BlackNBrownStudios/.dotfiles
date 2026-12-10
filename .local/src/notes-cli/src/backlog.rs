@@ -6,8 +6,8 @@
 //! back to Focus at `#low` once it has sat there [`MAX_DAYS`], so a someday list cannot bury it.
 
 use crate::config::Profile;
-use crate::logging::Logger;
 use crate::md;
+use agent_core::cli::Logger;
 use anyhow::{bail, Result};
 use chrono::{Local, NaiveDate};
 use std::collections::HashSet;
