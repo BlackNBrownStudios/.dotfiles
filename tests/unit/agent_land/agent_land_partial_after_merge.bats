@@ -180,7 +180,7 @@ EOS
   [ ! -e "$SANDBOX/aq.add" ]
   printf '%s\n' apps/x.yaml ansible/roles/ci-host/tasks/main.yml ansible/inventory.yml >"$NOTES_FIXTURE/files"
   # another project's queued item for the same step text does not carry this repo's merge
-  "$SANDBOX/bin/agent-queue.real" add --project other --slug "after-merge-$sha-40-other" 'chore(after-merge): theirs' >/dev/null
+  "$SANDBOX/bin/agent-queue.real" add --project other --slug "after-merge-$sha-40-other" 'chore(deploy): theirs' >/dev/null
   run "$LAND" 42 --item ship
   assert_success
   assert_line "after-merge: added $s: $step"
@@ -188,17 +188,29 @@ EOS
   assert_line 'landed #42'
   run cat "$SANDBOX/aq.add"
   # hc-1337: an apply needs rbw, SOPS and the hosts' keys, which only this machine holds, so its item never goes to a worker
-  assert_output "add --project r --priority high --from item:ship --slug $s --tags needs:cluster chore(after-merge): $step (left by o/r#42)"
+  assert_output "add --project r --priority high --from item:ship --slug $s --tags needs:cluster chore(deploy): $step (left by o/r#42)"
   # ar-5865: without agent-land's pull the add went board-only to the outbox, and no apply ran
   run cat "$SANDBOX/aq.pull"
   assert_output land
   # a step whose item from an earlier merge is still queued is not added again: it applies the base it starts on
-  "$SANDBOX/bin/agent-queue.real" add --project r --slug "after-merge-$sha-41-r" 'chore(after-merge): earlier' >/dev/null
+  "$SANDBOX/bin/agent-queue.real" add --project r --slug "after-merge-$sha-41-r" 'chore(deploy): earlier' >/dev/null
   run "$LAND" 42 --item ship
   assert_success
   assert_line "after-merge: after-merge-$sha-41-r is still queued and carries #42 too: $step"
   run grep -c . "$SANDBOX/aq.add"
   assert_output 1
+  # hc-1875: one queued again after a start (an apply waiting on an ask) resumes that run, so it carries no later merge
+  : >"$SANDBOX/aq.add" >"$SANDBOX/aq.slugs"
+  "$SANDBOX/bin/agent-queue.real" move "after-merge-$sha-41-r" running >/dev/null
+  "$SANDBOX/bin/agent-queue.real" move "after-merge-$sha-41-r" queued >/dev/null
+  run "$LAND" 42 --item ship
+  assert_success
+  refute_line --partial "is still queued"
+  assert_line "after-merge: added $s: $step"
+  # a second landing of the same merge adds nothing more
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "after-merge: $s already queued: $step"
 }
 
 # ar-5918: the item named no role, and one queued for a role swallowed a later merge of another.
@@ -224,8 +236,14 @@ EOS
   assert_success
   refute_output --partial 'after-merge: added'
   [ ! -e "$SANDBOX/aq.add" ]
-  # two roles changed in one PR file two items, one each, each task naming its role and its command
-  printf '%s\n' ansible/roles/time-sync/tasks/main.yml apps/x.yaml ansible/roles/ci-host/tasks/main.yml ansible/roles/ci-host/defaults/main.yml ansible/roles/ghost/tasks/main.yml >"$NOTES_FIXTURE/files"
+  # hc-1948: a role's markdown is read by no play, so a README-only role change adds nothing either
+  printf '%s\n' ansible/roles/ci-host/README.md ansible/roles/README.md >"$NOTES_FIXTURE/files"
+  run "$LAND" 42 --item ship
+  assert_success
+  refute_output --partial 'after-merge: added'
+  [ ! -e "$SANDBOX/aq.add" ]
+  # two roles changed in one PR file two items, one each, each task naming its role and its command; a third whose README alone changed names none
+  printf '%s\n' ansible/roles/time-sync/tasks/main.yml apps/x.yaml ansible/roles/ci-host/tasks/main.yml ansible/roles/ci-host/defaults/main.yml ansible/roles/ghost/tasks/main.yml ansible/roles/fleet-worker/README.md >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item ship
   assert_success
   assert_line "after-merge: added $(s ci-host): apply ansible role ci-host"
@@ -233,8 +251,8 @@ EOS
   # a role no play runs files no item: there is nothing to apply
   assert_line "after-merge: ghost reaches no host (no site.yml play applies it to an inventory host), so #42 adds no item for it"
   run cat "$SANDBOX/aq.add"
-  assert_output "add --project r --priority high --from item:ship --slug $(s ci-host) --tags needs:cluster chore(after-merge): apply ansible role ci-host (left by o/r#42)
-add --project r --priority high --from item:ship --slug $(s time-sync) --tags needs:cluster chore(after-merge): apply ansible role time-sync (left by o/r#42)"
+  assert_output "add --project r --priority high --from item:ship --slug $(s ci-host) --tags needs:cluster chore(deploy): apply ansible role ci-host (left by o/r#42)
+add --project r --priority high --from item:ship --slug $(s time-sync) --tags needs:cluster chore(deploy): apply ansible role time-sync (left by o/r#42)"
   for r in ci-host time-sync; do
     run grep -cx "Roles: $r" "$SANDBOX/aq.task"
     assert_output 1
@@ -261,12 +279,20 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   rm "$NOTES_FIXTURE/role-targets"
   # a queued item naming both roles carries the next merge of either
   : >"$SANDBOX/aq.add" >"$SANDBOX/aq.slugs"
-  "$SANDBOX/bin/agent-queue.real" add --project r --slug "after-merge-$sha-41-r" $'chore(after-merge): earlier\n\nRoles: ci-host time-sync' >/dev/null
+  "$SANDBOX/bin/agent-queue.real" add --project r --slug "after-merge-$sha-41-r" $'chore(deploy): earlier\n\nRoles: ci-host time-sync' >/dev/null
   printf '%s\n' ansible/roles/ci-host/handlers/main.yml >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item ship
   assert_success
   assert_line "after-merge: after-merge-$sha-41-r still queued, applying ci-host, so it carries #42 too: apply ansible role ci-host"
   [ ! -s "$SANDBOX/aq.add" ]
+  # hc-1875: queued again after a start, it covers no role: the merge gets its own item
+  "$SANDBOX/bin/agent-queue.real" move "after-merge-$sha-41-r" running >/dev/null
+  "$SANDBOX/bin/agent-queue.real" move "after-merge-$sha-41-r" queued >/dev/null
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "after-merge: added $(s ci-host): apply ansible role ci-host"
+  : >"$SANDBOX/aq.add" >"$SANDBOX/aq.slugs"
+  "$SANDBOX/bin/agent-queue.real" add --project r --slug "after-merge-$sha-39-r" $'chore(deploy): earlier\n\nRoles: ci-host time-sync' >/dev/null
   # a role it does not name gets its own item naming only that role
   printf '%s\n' ansible/roles/ci-host/tasks/main.yml ansible/roles/fleet-worker/tasks/main.yml >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item ship
@@ -284,7 +310,7 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   assert_output 1
   # a queued item with no Roles line (one filed by hand) covers no role, so the merge still gets its item
   : >"$SANDBOX/aq.add" >"$SANDBOX/aq.slugs"
-  "$SANDBOX/bin/agent-queue.real" add --project r --slug "after-merge-$sha-40-r" 'chore(after-merge): by hand' >/dev/null
+  "$SANDBOX/bin/agent-queue.real" add --project r --slug "after-merge-$sha-40-r" 'chore(deploy): by hand' >/dev/null
   printf '%s\n' ansible/roles/fleet-worker/tasks/main.yml >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item ship
   assert_success
@@ -297,6 +323,31 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   assert_success
   assert_line --partial "after-merge: added after-merge-"
   assert_line --partial ": apply ansible role it's"
+}
+
+@test "after-merge: a role's own markdown names no role, its files/ markdown does, and beside another path the step still fires (hc-1948)" {
+  local tpl='apply ansible role {role}' sha
+  sha=$(printf '%s' "$tpl" | sha1sum | cut -c1-7)
+  s() { printf 'after-merge-%s-%s-%s-r' "$sha" "${2:-42}" "$(printf '%s' "$1" | sha1sum | cut -c1-5)"; }
+  printf '%s\n' "ansible/roles/,ansible/inventory.yml $tpl" 'ansible/ check ansible' >"$NOTES_FIXTURE/after-merge"
+  aq_add_stub
+  # NEGATIVE CONTROL: a README in any case, under either line's directory, adds neither step
+  printf '%s\n' ansible/roles/ci-host/README.MD ansible/roles/README.md >"$NOTES_FIXTURE/files"
+  run "$LAND" 42 --item ship
+  assert_success
+  refute_output --partial 'after-merge: added'
+  [ ! -e "$SANDBOX/aq.add" ]
+  # markdown a task may copy (files/) is applied with its role
+  printf '%s\n' ansible/roles/ci-host/README.md ansible/roles/ci-host/files/motd.md >"$NOTES_FIXTURE/files"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "after-merge: added $(s ci-host): apply ansible role ci-host"
+  # a README beside the inventory still reaches every role
+  : >"$SANDBOX/aq.add" >"$SANDBOX/aq.slugs"
+  printf '%s\n' ansible/roles/fleet-worker/README.md ansible/inventory.yml >"$NOTES_FIXTURE/files"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "after-merge: added after-merge-$sha-42-r: apply ansible role all"
 }
 
 @test "partial landing holds after items and the board until the other repo lands" {
@@ -455,6 +506,96 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   run "$LAND" 42 --item ship
   assert_success
   assert_line 'item: ship done with pr:o/r#42'
+}
+
+@test "a public dotfiles landing also searches the private repo's Forgejo owner, so its open private PR refuses a full landing (ar-8414)" {
+  # NEGATIVE CONTROL: before ar-8414 the split search read only the PR's own owner, the public repo's GitHub org,
+  # so public #5212 and #5221 closed merry-wondering-gizmo P4 and P6 while private #332 and #333, held by the
+  # Forgejo user, were open (2026-12-08).
+  forgejo
+  echo git@github.com:org/.dotfiles.git >"$NOTES_FIXTURE/origin.of.pub"
+  echo https://forgejo.example/me/.dotfiles-private.git >"$NOTES_FIXTURE/origin.of.priv"
+  export DOTFILES="$BATS_TEST_TMPDIR/pub" DOTFILES_PRIVATE="$BATS_TEST_TMPDIR/priv"
+  echo https://github.com/org/.dotfiles/pull/42 >"$NOTES_FIXTURE/url"
+  echo git@github.com:org/.dotfiles.git >"$NOTES_FIXTURE/origin.url"
+  printf '%s' '[{"number":332,"repository":{"full_name":"me/.dotfiles-private"},"body":"Rows.\nItem: ship\n"}]' >"$NOTES_FIXTURE/fj.search.json"
+  run "$LAND" 42 --item ship
+  assert_failure 2
+  assert_output --partial 'me/.dotfiles-private#332 is open and names ship, which a full landing would close'
+  run grep -c '^curl GET issues/search?type=pulls&state=open&owner=me&limit=50&page=1$' "$LOG"
+  assert_output 1
+  run grep -e '^gh pr merge' -e '^gh pr edit' "$LOG"
+  assert_failure
+}
+
+@test "a private dotfiles landing also searches the public repo's GitHub owner, so its open public PR refuses a full landing (ar-8414)" {
+  forgejo
+  echo git@github.com:org/.dotfiles.git >"$NOTES_FIXTURE/origin.of.pub"
+  echo https://forgejo.example/me/.dotfiles-private.git >"$NOTES_FIXTURE/origin.of.priv"
+  export DOTFILES="$BATS_TEST_TMPDIR/pub" DOTFILES_PRIVATE="$BATS_TEST_TMPDIR/priv"
+  echo https://github.com/me/.dotfiles-private/pull/42 >"$NOTES_FIXTURE/url"
+  echo git@github.com:me/.dotfiles-private.git >"$NOTES_FIXTURE/origin.url"
+  printf '%s' '[{"number":5212,"repository":{"nameWithOwner":"org/.dotfiles"},"body":"Item: ship"}]' >"$NOTES_FIXTURE/search.json"
+  run "$LAND" 42 --item ship
+  assert_failure 2
+  assert_output --partial 'org/.dotfiles#5212 is open and names ship, which a full landing would close'
+  run grep -c '^gh search prs --owner org ' "$LOG"
+  assert_output 1
+  run grep -e '^gh pr merge' -e '^gh pr edit' "$LOG"
+  assert_failure
+}
+
+@test "the pair search lists a PR found under both owners once, and skips a checkout whose origin is the other forge's mirror (ar-8414)" {
+  forgejo
+  echo git@github.com:mirror/.dotfiles-private.git >"$NOTES_FIXTURE/origin.of.priv"
+  echo git@github.com:org/.dotfiles.git >"$NOTES_FIXTURE/origin.of.pub"
+  export DOTFILES="$BATS_TEST_TMPDIR/pub" DOTFILES_PRIVATE="$BATS_TEST_TMPDIR/priv"
+  echo https://github.com/org/.dotfiles/pull/42 >"$NOTES_FIXTURE/url"
+  echo git@github.com:org/.dotfiles.git >"$NOTES_FIXTURE/origin.url"
+  printf '%s' '[{"number":5300,"repository":{"nameWithOwner":"ORG/.dotfiles"},"body":"Item: ship"},{"number":5300,"repository":{"nameWithOwner":"org/.dotfiles"},"body":"Item: ship"}]' >"$NOTES_FIXTURE/search.json"
+  run "$LAND" 42 --item ship
+  assert_failure 2
+  assert_output --partial 'ORG/.dotfiles#5300 is open and names ship'
+  refute_output --partial '#5300 org/.dotfiles#5300'
+  run grep -c 'owner=mirror' "$LOG"
+  assert_output 0
+}
+
+@test "a private dotfiles landing's plan naming an open public PR in the pair's GitHub owner refuses a full landing (ar-8465)" {
+  # NEGATIVE CONTROL: before ar-8465 pr_open_listed listed only the PR's own owner, so the plan gate never saw
+  # org/.dotfiles#5212, named in the plan with no Item: line, and the private landing closed the item (ar-8414 review).
+  forgejo
+  echo git@github.com:org/.dotfiles.git >"$NOTES_FIXTURE/origin.of.pub"
+  echo https://forgejo.example/me/.dotfiles-private.git >"$NOTES_FIXTURE/origin.of.priv"
+  export DOTFILES="$BATS_TEST_TMPDIR/pub" DOTFILES_PRIVATE="$BATS_TEST_TMPDIR/priv"
+  echo https://github.com/me/.dotfiles-private/pull/42 >"$NOTES_FIXTURE/url"
+  echo git@github.com:me/.dotfiles-private.git >"$NOTES_FIXTURE/origin.url"
+  printf '%s' '[{"number":5212,"repository":{"nameWithOwner":"org/.dotfiles"},"body":"No item line."}]' >"$NOTES_FIXTURE/search.owner.org.json"
+  mkdir -p "$HOME/.agent/plans/_live"
+  printf '%s\n' '# ship' '' 'Waits on org/.dotfiles#5212.' '' '## Phases' '' '- [ ] land it' >"$HOME/.agent/plans/_live/ship.md"
+  run "$LAND" 42 --item ship
+  assert_failure 2
+  assert_output --partial "org/.dotfiles#5212 is open and named by the plan $HOME/.agent/plans/_live/ship.md"
+  run grep -c '^gh search prs --owner org .*--limit 1000' "$LOG"
+  assert_output 1
+  run grep -e '^gh pr merge' -e '^gh pr edit' "$LOG"
+  assert_failure
+}
+
+@test "the plan gate lists a PR found under both GitHub owners once (ar-8465)" {
+  forgejo
+  echo git@github.com:org/.dotfiles.git >"$NOTES_FIXTURE/origin.of.pub"
+  echo https://forgejo.example/me/.dotfiles-private.git >"$NOTES_FIXTURE/origin.of.priv"
+  export DOTFILES="$BATS_TEST_TMPDIR/pub" DOTFILES_PRIVATE="$BATS_TEST_TMPDIR/priv"
+  echo https://github.com/me/.dotfiles-private/pull/42 >"$NOTES_FIXTURE/url"
+  echo git@github.com:me/.dotfiles-private.git >"$NOTES_FIXTURE/origin.url"
+  printf '%s' '[{"number":5212,"repository":{"nameWithOwner":"org/.dotfiles"},"body":"No item line."}]' >"$NOTES_FIXTURE/search.json"
+  mkdir -p "$HOME/.agent/plans/_live"
+  printf 'Waits on org/.dotfiles#5212.\n' >"$HOME/.agent/plans/_live/ship.md"
+  run "$LAND" 42 --item ship
+  assert_failure 2
+  assert_output --partial 'org/.dotfiles#5212 is open and named by the plan'
+  refute_output --partial 'org/.dotfiles#5212 org/.dotfiles#5212'
 }
 
 @test "a full page of open Forgejo PRs with long bodies is read past ARG_MAX, and the PR naming the item still refuses" {

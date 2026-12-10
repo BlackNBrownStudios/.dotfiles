@@ -149,6 +149,69 @@ origin_file() { git -C "$ORIGIN" show "master:$1"; }
   assert_line "- [ ] from b"
 }
 
+# consume_vs_append <consumer> <appender>: both hosts hold two outbox lines; the consumer takes them out, as
+# triage does, and syncs first, while the appender adds a line right after them and syncs second.
+consume_vs_append() {
+  printf -- '- [ ] story one\n- [ ] story two\n' >> "$SANDBOX/a/outbox.md"
+  sync_on a >/dev/null && sync_on b >/dev/null
+  grep -v '^- \[ \] story' "$SANDBOX/$1/outbox.md" > "$SANDBOX/$1/outbox.n" && mv "$SANDBOX/$1/outbox.n" "$SANDBOX/$1/outbox.md"
+  printf -- '- [ ] later\n' >> "$SANDBOX/$2/outbox.md"
+  sync_on "$1" >/dev/null
+}
+
+@test "outbox lines a host consumed stay consumed when the other host appended beside them (ar-8531)" {
+  consume_vs_append a b
+  run sync_on b
+  assert_success
+  assert_output --partial "COMPLETE: origin at"
+  run origin_file outbox.md
+  refute_line --partial "story"
+  assert_line "- [ ] first"
+  assert_line "- [ ] later"
+}
+
+@test "outbox lines the other host consumed stay consumed when this host appended beside them (ar-8531)" {
+  consume_vs_append b a
+  run sync_on a
+  assert_success
+  run origin_file outbox.md
+  refute_line --partial "story"
+  assert_line "- [ ] first"
+  assert_line "- [ ] later"
+}
+
+@test "a sheet row one host archived stays gone when the other host filed a row beside it (ar-8531)" {
+  sed -i '/<!-- id:ar-6700 -->/d' "$SANDBOX/a/$BOARD"
+  printf -- '- [ ] b tail <!-- id:ar-6819 -->\n' >> "$SANDBOX/b/$BOARD"
+  sync_on a >/dev/null
+  run sync_on b
+  assert_success
+  run origin_file "$BOARD"
+  refute_line --partial "id:ar-6700"
+  assert_line "- [ ] b tail <!-- id:ar-6819 -->"
+  assert_line --partial "<!-- id:ar-6818 -->"
+}
+
+@test "a row one host archived takes its note along when the other host edited the note, either way round (ar-8531)" {
+  local m o
+  for m in a b; do
+    [ "$m" = a ] && o=b || o=a
+    sed -i '/<!-- id:ar-6818 -->/,/^  its note/d' "$SANDBOX/$m/$BOARD"
+    sed -i 's/^  its note$/  its note, edited/' "$SANDBOX/$o/$BOARD"
+    sync_on "$m" >/dev/null
+    run sync_on "$o"
+    assert_success
+    run origin_file "$BOARD"
+    refute_line --partial "id:ar-6818"
+    refute_line --partial "its note"
+    assert_line --partial "<!-- id:ar-6700 -->"
+    # Put the row back for the second round, the other host archiving it.
+    sync_on "$m" >/dev/null
+    printf -- '- [ ] base row #c1 <!-- id:ar-6818 -->\n  its note\n' >> "$SANDBOX/$m/$BOARD"
+    sync_on "$m" >/dev/null && sync_on "$o" >/dev/null
+  done
+}
+
 @test "two hosts appending to a project's improvements.md keep both bullets, in the personal, an org and a job tree" {
   local f t
   for t in "$P" lab/bnb/projects/current/unity-core-playground employment/jobs/acme/projects/current/site; do

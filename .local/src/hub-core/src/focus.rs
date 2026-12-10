@@ -36,8 +36,11 @@ pub struct Note {
     pub title: crate::display::Shown,
     pub exists: bool,
     pub date: Option<String>,
-    pub prev: Option<String>,
-    pub next: Option<String>,
+    #[serde(rename = "prev")]
+    pub prev_target: Option<String>,
+    /// The next day's note as a link target: an address, not words.
+    #[serde(rename = "next")]
+    pub next_target: Option<String>,
     /// The base `notes put --base` takes to save over this read.
     pub hash: String,
     pub markdown: String,

@@ -174,6 +174,7 @@ apply_dotfiles() {
 
     [[ -f ~/.bashrc && ! -L ~/.bashrc ]] && mv -n ~/.bashrc ~/.bashrc.preinstall.bak
     [[ -f ~/.zshrc  && ! -L ~/.zshrc  ]] && mv -n ~/.zshrc  ~/.zshrc.preinstall.bak
+    [[ -f ~/.zshenv && ! -L ~/.zshenv ]] && mv -n ~/.zshenv ~/.zshenv.preinstall.bak
 
     mkdir -p ~/.config
 

@@ -19,6 +19,7 @@ echo "$*" >> "$BATS_TEST_TMPDIR/gh.log"
 n=$(( $(cat "$BATS_TEST_TMPDIR/n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$BATS_TEST_TMPDIR/n"
 line=$(sed -n "${n}p" "$BATS_TEST_TMPDIR/replies"); [ -n "$line" ] || line=$(tail -n 1 "$BATS_TEST_TMPDIR/replies")
 [ "$line" = fail ] && { echo "HTTP 502" >&2; exit 1; }
+[ "$line" = defer ] && { echo "gh: the GitHub App's budget for acme is spent until 08:43" >&2; exit 75; }
 while [ $# -gt 0 ] && [ "$1" != --jq ]; do shift; done
 jq -r "$2" <<<"$line"
 SH
@@ -91,6 +92,14 @@ fj_json() { printf '{"workflow_runs":[{"id":900,"index_in_repo":42,"status":"%s"
   assert_failure 3
   assert_output --partial 'reads of run 9 failed in a row'
   assert_equal "$(grep -c . "$BATS_TEST_TMPDIR/sleep.log")" 15
+}
+
+@test "a read gh deferred (exit 75, the App's budget spent) exits 75 at once, with no more reads (ar-7445)" {
+  replies "$(run_json in_progress)" defer "$(run_json completed success)"
+  run "$WAIT" 9
+  assert_failure 75
+  assert_output --partial 'gh deferred the read of run 9'
+  assert_equal "$(grep -c . "$BATS_TEST_TMPDIR/gh.log")" 2
 }
 
 @test "a run still open at the guard exits 4; one that completes on that read does not" {

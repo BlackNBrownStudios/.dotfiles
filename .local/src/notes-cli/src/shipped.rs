@@ -4,6 +4,7 @@
 //! never under whatever version was open when the row closed (`stages.md`, "Versions"). A row
 //! with no `commit:` reads the merge of the PR it names from `--merges` (the PR store's).
 
+use crate::history::git;
 use crate::md;
 use crate::sheet::V;
 use anyhow::{Context, Result};
@@ -32,18 +33,6 @@ pub(crate) enum Shipped {
     Elsewhere,
 }
 
-fn git(repo: &Path, args: &[&str]) -> Option<String> {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .args(args)
-        .stderr(std::process::Stdio::null())
-        .output()
-        .ok()
-        .filter(|o| o.status.success())?;
-    Some(String::from_utf8_lossy(&out.stdout).into_owned())
-}
-
 /// The last path segment of a repo URL or `owner/repo`, lowercase and without `.git`.
 fn repo_name(s: &str) -> String {
     let s = s.trim().trim_end_matches('/').trim_end_matches(".git");
@@ -55,9 +44,9 @@ impl Family {
     /// checkout `repo`, which must be a git work tree; and `merges`, one `<PR number><TAB><merge
     /// SHA>` line per merged PR of the repo.
     pub(crate) fn load(repo: &Path, file: &Path, merges: Option<&Path>) -> Result<Self> {
-        git(repo, &["rev-parse", "--git-dir"])
+        git(repo, &["rev-parse", "--git-dir"], &[])
             .with_context(|| format!("--checkout {} is not a git checkout", repo.display()))?;
-        let name = git(repo, &["remote", "get-url", "origin"])
+        let name = git(repo, &["remote", "get-url", "origin"], &[])
             .map(|u| repo_name(&u))
             .unwrap_or_else(|| repo_name(&repo.to_string_lossy()));
         let text = std::fs::read_to_string(file)
@@ -110,7 +99,7 @@ impl Family {
         if pr_repo.is_some_and(|r| repo_name(r) != self.name) {
             return Shipped::Elsewhere;
         }
-        let Some(names) = git(&self.repo, &["tag", "--contains", commit]) else {
+        let Some(names) = git(&self.repo, &["tag", "--contains", commit], &[]) else {
             return Shipped::Untagged;
         };
         let names: Vec<&str> = names.lines().map(str::trim).collect();

@@ -478,3 +478,24 @@ fn an_unused_skill_is_shown_but_not_counted_as_drift() {
     s.drift.push(f("deadpath"));
     assert!(s.drifts());
 }
+
+/// agent-web keeps the stack read across a restart, so a read written to JSON loads back whole:
+/// every table, a skill's runs with their links, and the flow files the doc and picture routes open.
+#[test]
+fn a_read_writes_and_reads_back_whole() {
+    let p = fixture("kept");
+    let ran = r#"{"skill":"shepherd","calls":3,"session_id":"6f296b73-b7a5","project":"dotfiles","title":"fix(ci): the gate reads /book passes","updated":"2026-11-18"}"#;
+    let s = read(&p, &ByArgv(Ok(ran.into())), 100);
+    assert!(s.skills.iter().any(|k| !k.ran.is_empty()), "a skill ran");
+    assert!(!s.hooks.is_empty() && !s.rules.is_empty() && !s.agents.is_empty());
+    assert!(
+        s.flows
+            .iter()
+            .any(|f| f.svg.is_some() && !f.anchor.is_empty()),
+        "a flow with its files"
+    );
+    // A hook's path is matched inside `read` and is neither sent nor kept.
+    let mut s = s;
+    s.hooks.iter_mut().for_each(|h| h.path = None);
+    crate::assert_reads_back(&s);
+}

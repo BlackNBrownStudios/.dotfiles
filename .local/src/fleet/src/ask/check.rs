@@ -1,0 +1,174 @@
+//! `agent-ask check <id> '<command>'` and the settle the due pass runs on each ask with a check: an
+//! ask whose check passes on its host is answered as the judge (rule `check`), so the proof a step
+//! is done stands in for the human's word. Left to the human: an approval, an audit, an ask the
+//! judge marked human-only, one whose answer could take the human's work off the queue
+//! (`human_floor`), and one whose answer would not release every queue item held on it.
+
+use super::answer;
+use super::due::Out;
+use super::judge;
+use super::sys::{self, fm_drop, fm_set, Env, Opt};
+use super::{EX_BAD_CALL, EX_MISSING};
+use crate::clock;
+use agent_core::asks::Ask;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::Path;
+
+const USAGE: &str = "usage: agent-ask check <id> '<command>' (one quoted line, run with bash -c)";
+
+thread_local! {
+    /// One run of each `(host, command)` per process: a due pass over many asks with one check
+    /// runs it once.
+    static RAN: RefCell<HashMap<(String, String), bool>> = RefCell::new(HashMap::new());
+}
+
+/// Whether `cmd` exits 0 on `host` (`fleet_host_run` runs it here when it names this machine),
+/// cut at AGENT_ASK_CHECK_TIMEOUT seconds, its output dropped.
+pub(super) fn passes(env: &Env, host: &str, cmd: &str) -> bool {
+    let key = (host.to_string(), cmd.to_string());
+    if let Some(ok) = RAN.with(|r| r.borrow().get(&key).copied()) {
+        return ok;
+    }
+    let secs = env.ctx.n("AGENT_ASK_CHECK_TIMEOUT", 10).to_string();
+    let ok = sys::bash(
+        "fleet_host_run \"$@\"",
+        &[host, "timeout", &secs, "bash", "-c", cmd],
+        &Opt::silent(),
+    )
+    .ok();
+    RAN.with(|r| r.borrow_mut().insert(key, ok));
+    ok
+}
+
+/// What a passing check answers: the recommendation of an ask with options, else a line saying it
+/// is done (the gh check has always answered so). None when the answer would not release every
+/// queue item held on the ask (its `ask:<id>=<options>` tag names others).
+fn answer_of(env: &Env, a: &Ask) -> Option<String> {
+    let rec = a.get("recommend");
+    let ans = if !a.get("options").is_empty() && !rec.is_empty() {
+        rec.to_string()
+    } else {
+        format!(
+            "done: its check passed on {} at {} ({}). Rerun the step that needed it.",
+            a.get("host"),
+            clock::local_clock(env.now()),
+            a.get("check")
+        )
+    };
+    let id = a.get("id");
+    let lc = format!("+{}+", ans.to_lowercase());
+    let releases = env
+        .queue()
+        .holds
+        .iter()
+        .filter(|(_, ask, want)| ask == id && !want.is_empty())
+        .all(|(_, _, want)| format!("+{}+", want.to_lowercase()).contains(&lc));
+    releases.then_some(ans)
+}
+
+/// The floor the ask's words name, with the answer when there is one (`human_floor`); a bridge that
+/// failed reads as a floor, so the ask stays with the human.
+fn floor(a: &Ask, file: &Path, ans: Option<&str>) -> Option<String> {
+    let text = format!("{} {}", a.get("question"), a.get("options"));
+    let path = file.to_string_lossy();
+    let r = match ans {
+        Some(ans) => sys::reads("human_floor \"$1\" \"$2\" \"$3\"", &[&text, &path, ans]),
+        None => sys::reads("human_floor \"$1\"", &[&text]),
+    };
+    match r {
+        Ok(Some(f)) => Some(f.trim_end().to_string()),
+        Ok(None) => None,
+        Err(_) => Some("names a check that could not run (the bash bridge failed)".into()),
+    }
+}
+
+/// Answer the pending ask in `file` as the judge when its check passes on its host, a parked one
+/// too, since what it waits on is done; whether it did. The answer delivers to every waiting
+/// session and releases the queue items held on the ask. The verdict replaces the judge's whole
+/// cell, so an override of this answer counts against no type. `keep_err`: what the answer says
+/// is shown.
+pub fn settle(env: &Env, file: &Path, keep_err: bool) -> bool {
+    let a = env.ask(file);
+    let (cmd, host) = (a.get("check"), a.get("host"));
+    if a.get("status") != "pending" || cmd.is_empty() || host.is_empty() {
+        return false;
+    }
+    if a.get("kind") == "approval"
+        || !a.get("audit_of").is_empty()
+        || a.get("judge_human_only") == "true"
+    {
+        return false;
+    }
+    let Some(ans) = answer_of(env, &a) else {
+        return false;
+    };
+    if !passes(env, host, cmd) || floor(&a, file, Some(&ans)).is_some() {
+        return false;
+    }
+    let fields = env.ctx.s("VERDICT_FIELDS");
+    fm_drop(file, &fields.split_whitespace().collect::<Vec<_>>());
+    let reason = format!(
+        "its check passed on {host} at {}: {cmd}",
+        clock::local_clock(env.now())
+    );
+    judge::record(
+        env,
+        file,
+        &format!("answer:{ans}"),
+        "check",
+        &reason,
+        "",
+        &[],
+    );
+    answer::answer(env, "judge", a.get("id"), &[ans], !keep_err) == 0
+}
+
+/// `agent-ask check <id> '<command>'`: give a pending ask the command that proves what it asks for
+/// is done, run on this machine, and settle it at once when it passes; assume-due runs it each pass
+/// after. The asker that finds the act done gives the proof, not a claim (`recommend` records a
+/// claim, which leaves an ask the judge sent to the human waiting on them).
+pub fn check(env: &Env, words: &[String]) -> Out {
+    let bad = |m: &str, rc: i32| {
+        eprintln!("{m}");
+        (String::new(), rc)
+    };
+    let [id, cmd] = words else {
+        return bad(USAGE, EX_BAD_CALL);
+    };
+    if id.is_empty() || cmd.is_empty() || cmd.contains('\n') {
+        return bad(USAGE, EX_BAD_CALL);
+    }
+    let Some(f) = env.find(id) else {
+        return bad(&format!("agent-ask: no ask '{id}'"), EX_MISSING);
+    };
+    let a = env.ask(&f);
+    let status = a.get("status");
+    if status != "pending" {
+        return bad(
+            &format!("agent-ask check: {id} is {status}; only a pending ask takes a check"),
+            EX_MISSING,
+        );
+    }
+    if a.get("kind") == "approval" || !a.get("audit_of").is_empty() {
+        return bad(
+            &format!("agent-ask check: {id} is an approval or an audit, the human's own review; a check settles a question or gate"),
+            EX_BAD_CALL,
+        );
+    }
+    if let Some(floor) = floor(&a, &f, None) {
+        return bad(
+            &format!("agent-ask check: {id} {floor}, so only the human answers it"),
+            EX_BAD_CALL,
+        );
+    }
+    fm_set(&f, &[("check", cmd), ("host", env.ctx.s("FLEET_HOST"))]);
+    env.changed();
+    if settle(env, &f, true) {
+        return (String::new(), 0);
+    }
+    if env.ask(&f).get("status") == "pending" {
+        eprintln!("agent-ask check: {id} keeps its check ({cmd}); it does not settle it now, so assume-due runs it each pass and answers once it passes");
+    }
+    (String::new(), 0)
+}

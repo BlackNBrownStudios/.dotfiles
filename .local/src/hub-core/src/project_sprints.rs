@@ -6,8 +6,10 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::links::{Kind, Link};
 use crate::projects::Card;
 use crate::session_actions::Runner;
+use crate::table::{Row, Val};
 
 /// One scored window, as notes-cli's `window::Past` lists it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -30,7 +32,7 @@ pub struct Past {
     /// The window's page (`crate::sprint_page::link`), set by the page read that knows the
     /// project's profile; a row of the table links to it.
     #[serde(skip_deserializing)]
-    pub link: Option<crate::links::Link>,
+    pub link: Option<Link>,
 }
 
 impl Past {
@@ -77,6 +79,71 @@ pub const PAST_HEADS: [(&str, &str); 9] = [
     ("timing", "TIMING"),
 ];
 
+/// The Past table on both surfaces: a project's scored windows, newest first, each linking to
+/// its page; a chip splits the ones cut on time from the late.
+impl Row for Past {
+    const COLUMNS: &'static [&'static str] = &[
+        "version",
+        "opened",
+        "cut",
+        "committed",
+        "delivered",
+        "carried",
+        "dropped",
+        "interrupted",
+        "timing",
+    ];
+    const STATES: &'static [&'static str] = &["all", "on time", "late"];
+    const FACETS: &'static [&'static str] = &[];
+    const HIDE_EMPTY: bool = true;
+    const LEAD: &'static str = "version";
+    const GLANCE: &'static [&'static str] = &["delivered", "timing"];
+
+    fn val(&self, col: &str) -> Val {
+        let opt = |s: &Option<String>| s.as_deref().map_or(Val::None, Val::word);
+        let n = |v: usize| Val::Num(v as f64);
+        match col {
+            "version" => Val::word(&self.version),
+            "opened" => opt(&self.opened),
+            "cut" => opt(&self.cut),
+            "committed" => n(self.committed),
+            "delivered" => n(self.delivered),
+            "carried" => n(self.carried),
+            "dropped" => n(self.dropped),
+            "interrupted" => n(self.interrupted),
+            "timing" => opt(&self.timing),
+            _ => Val::None,
+        }
+    }
+    /// A version sorts by its release number, so v0.10 comes after v0.9.
+    fn rank(&self, col: &str) -> Val {
+        match col {
+            "version" => Val::Text(crate::tasks::release_order(&self.version)),
+            _ => self.val(col),
+        }
+    }
+    /// The score line is searched too: it is what the window delivered, in words.
+    fn text(&self) -> String {
+        [
+            self.version.as_str(),
+            self.timing.as_deref().unwrap_or(""),
+            &self.line,
+        ]
+        .join("\n")
+        .to_lowercase()
+    }
+    fn in_state(&self, s: &str) -> bool {
+        match (s, self.timing.as_deref()) {
+            ("on time", Some(t)) => t == "on time",
+            ("late", Some(t)) => t.starts_with("late"),
+            _ => false,
+        }
+    }
+    fn link(&self, col: &str) -> Option<Link> {
+        (col == "version").then(|| self.link.clone()).flatten()
+    }
+}
+
 /// The Last score table's columns, `(key, head)` by [`LastScore`] field: `/api/sprints` sends
 /// them as `last_heads` (the TUI's list has no header line).
 pub const LAST_HEADS: [(&str, &str); 3] = [
@@ -93,6 +160,49 @@ pub struct LastScore {
     pub version: String,
     /// The `## Score` line.
     pub line: String,
+}
+
+/// Projects' Last score table: one row per project with a scored window, its version linking to
+/// that window's page and its name to the project.
+impl Row for LastScore {
+    const COLUMNS: &'static [&'static str] = &["project", "version", "line"];
+    const STATES: &'static [&'static str] = &["all"];
+    const FACETS: &'static [&'static str] = &[];
+    const LEAD: &'static str = "project";
+    const GLANCE: &'static [&'static str] = &["version", "line"];
+
+    fn val(&self, col: &str) -> Val {
+        match col {
+            "project" => Val::word(&self.project),
+            "version" => Val::word(&self.version),
+            "line" => Val::word(&self.line),
+            _ => Val::None,
+        }
+    }
+    /// A version sorts by its release number, so v0.10 comes after v0.9.
+    fn rank(&self, col: &str) -> Val {
+        match col {
+            "version" => Val::Text(crate::tasks::release_order(&self.version)),
+            _ => self.val(col),
+        }
+    }
+    fn in_state(&self, _: &str) -> bool {
+        false
+    }
+    fn link(&self, col: &str) -> Option<Link> {
+        match col {
+            "version" => Some(crate::sprint_page::link(
+                &self.profile,
+                &self.project,
+                &self.version,
+            )),
+            "project" => Some(Link::to(
+                Kind::Project,
+                format!("{}/{}", self.profile, self.project),
+            )),
+            _ => None,
+        }
+    }
 }
 
 /// Every card's last score, in the cards' order; a card whose last cut had no snapshot has none.
@@ -148,6 +258,75 @@ mod tests {
         assert!(past(&Says("not json"), "game").is_err());
         assert!(past(&Says("[]"), "../x").is_err());
         assert_eq!(past(&Says("[]"), "game").unwrap(), vec![]);
+    }
+
+    fn window(version: &str, timing: Option<&str>, line: &str) -> Past {
+        Past {
+            version: version.into(),
+            timing: timing.map(str::to_string),
+            line: line.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_past_table_splits_on_time_from_late_and_finds_a_window_by_its_score() {
+        use crate::table::View;
+        let rows = [
+            window("v0.5.4", Some("late by 2 days"), "4/4 delivered"),
+            window("v0.5.3", Some("on time"), "8/10 delivered, 2 carried"),
+            window("v0.5.2", None, "3/3 delivered"),
+        ];
+        let versions = |v: View| -> Vec<String> {
+            v.summary(&rows)
+                .0
+                .iter()
+                .map(|p| p.version.clone())
+                .collect()
+        };
+        assert_eq!(versions(View::new::<Past>("", "late", "", "")), ["v0.5.4"]);
+        assert_eq!(
+            versions(View::new::<Past>("", "on time", "", "")),
+            ["v0.5.3"]
+        );
+        assert_eq!(
+            versions(View::new::<Past>("version:v0.5.2", "", "", "")),
+            ["v0.5.2"]
+        );
+        assert_eq!(
+            versions(View::new::<Past>("carried", "", "", "")),
+            ["v0.5.3"]
+        );
+    }
+
+    #[test]
+    fn the_past_table_sorts_versions_by_release_number() {
+        use crate::table::View;
+        let rows = [window("v0.9.0", None, ""), window("v0.10.0", None, "")];
+        let (kept, _) = View::new::<Past>("", "", "version", "asc").summary(&rows);
+        let order: Vec<&str> = kept.iter().map(|p| p.version.as_str()).collect();
+        assert_eq!(order, ["v0.9.0", "v0.10.0"]);
+    }
+
+    #[test]
+    fn the_last_score_table_finds_a_project_and_links_its_window() {
+        use crate::table::View;
+        let row = |project: &str| LastScore {
+            profile: "bnb".into(),
+            project: project.into(),
+            version: "v0.5.6".into(),
+            line: "score".into(),
+        };
+        let rows = [row("game"), row("tool")];
+        let (kept, table) = View::new::<LastScore>("project:tool", "", "", "").summary(&rows);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(table.total, 2);
+        let (kept, _) = View::new::<LastScore>("game", "", "", "").summary(&rows);
+        assert_eq!(kept[0].project, "game", "a bare word finds a project");
+        assert!(
+            rows[0].link("version").is_some(),
+            "a version opens its page"
+        );
     }
 
     #[test]

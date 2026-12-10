@@ -33,7 +33,7 @@ const ctx = vm.createContext({
   history: { url: "", replaceState(a, b, u) { this.url = u; } },
   fetch: async (url) => { asked.push(url); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => body }; },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "log.js", "table.js", "infra.js", "actions.js", "jobs.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "log.js", "infra.js", "actions.js", "jobs.js", "ci.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
 const jst = run("jst");
 
@@ -125,13 +125,14 @@ test("a view change lands in the URL and the API asks the server for it", async 
   fire({ type: "click", target: target({ ts: "failed" }) });
   await new Promise((r) => setImmediate(r));
   assert.equal(ctx.history.url, "#infra?q=source%3Aci&sort=started&s=failed");
-  assert.equal(asked.at(-1), "/api/jobs?q=source%3Aci&s=failed&sort=started");
+  const jobs = () => asked.filter((x) => x.startsWith("/api/jobs")).at(-1);
+  assert.equal(jobs(), "/api/jobs?q=source%3Aci&s=failed&sort=started");
   fire({ type: "click", target: target({ tsort: "", tdir: "desc" }) });
   await new Promise((r) => setImmediate(r));
   assert.equal(ctx.history.url, "#infra?q=source%3Aci&s=failed", "the plain sort is a bare URL");
   run('st.tab = "infra"; st.page = "jobs/dream"; jst.refresh()');
   await new Promise((r) => setImmediate(r));
-  assert.equal(asked.at(-1), "/api/jobs?q=source%3Aci&s=failed&name=dream", "a history keeps the view");
+  assert.equal(jobs(), "/api/jobs?q=source%3Aci&s=failed&name=dream", "a history keeps the view");
   run('st.page = ""');
 });
 
@@ -158,9 +159,9 @@ test("a failed collection says why instead of drawing an empty table", () => {
 test("a job's page is its URL: every run of it is read by name, and its host cell opens the machine", async () => {
   asked = [];
   body = { ...data, table: { ...table, links: [{ name: "#infra/jobs/gate", history: "#infra/jobs/gate", host: "#infra/machines/workstation" }] }, jobs: [job("gate", { source: "unity", runs: 4, host: "workstation" })] };
-  run('st.tab = "infra"; st.views.infra = ""; st.page = "jobs/gate"; showJobs()');
-  await new Promise((r) => setImmediate(r));
-  assert.equal(asked.at(-1), "/api/jobs?name=gate");
+  run('st.tab = "infra"; st.arg = "jobs"; st.views.infra = ""; st.page = "jobs/gate"');
+  await run("TABS.infra.show()");
+  assert.deepEqual(asked.filter((x) => x !== "/api/infra"), ["/api/jobs?name=gate"], "the Jobs inner tab reads its own list and Infra's header, nothing else");
   const h = box.innerHTML;
   assert.match(h, /<h2 class="sec" id="sec-jobs">Jobs <span class="n">2 of 3<\/span><\/h2>/);
   assert.match(h, /<div class="cline">Every run of <b>gate<\/b> <a class="btn sm" href="#infra\/jobs">All jobs<\/a><\/div>/, "a job's page keeps its way back to every job");

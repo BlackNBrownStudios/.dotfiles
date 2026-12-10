@@ -28,3 +28,6 @@ row_size_default() { local -n _row_text=$1; local TAG; tag_of "$_row_text" size;
 # Who does the row, as notes-cli reads it (agent_sheet::owner_of, the `owner` of `notes board --json`): the first `#owner/` tag, a word
 # that is no owner read as none, else the lane of the sheet the row sits on. Tag and word in any case, as notes-cli lowercases both.
 row_owner_set() { tag_of "${1,,}" owner; OWNER=$TAG; case "$OWNER" in human | agent) ;; *) OWNER=${2:-} ;; esac; }
+
+# row_human_owned <text> -- 0 when the row is tagged #owner/human: the human's on any sheet (ar-7683). Sets OWNER.
+row_human_owned() { row_owner_set "$1"; [ "$OWNER" = human ]; }

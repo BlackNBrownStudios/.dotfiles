@@ -10,6 +10,7 @@
 improve_closes() {
   local days log feed='{"rows":[]}' i
   local -a ids=()
+  # bounded: a number, flag or timestamp
   days=$(jq -r --argjson now "$(now)" 'if length == 0 then 1 else ($now - (map(.at) | min)) / 86400 | floor + 2 end' <<<"$1") || return 1
   log=$($BENCH_LOG_CMD --days "$days") || return 1
   while IFS= read -r i; do ids+=(--id "$i"); done < <(jq -r '[.[].subject | select(startswith("item:") | not)] | unique | .[]' <<<"$1")
@@ -41,6 +42,7 @@ improve_live_closes() {
 # The churn_* rows are report-only too: a row filed to bring runtime merges down is itself runtime churn,
 # and the runtime-churn watch is what reports them.
 improve_pick() {
+  # bounded: a numeric setting
   jq -c --slurpfile e <(effect_lines) --slurpfile c <(improve_live_closes) --argjson max "$BENCH_IMPROVE_MAX" "$IMPROVE_JQ"'
     ($e | live) as $live | ($live | map(.kpi)) as $owned
     | if ($e | open_live($c) | length) >= $max then empty else
@@ -56,6 +58,7 @@ improve_pick() {
 # hold it, and one subject may claim each KPI its lever moves.
 improve_target() {
   local why
+  # bounded: a numeric setting
   why=$(jq -r --arg k "$2" --arg s "${3:-}" --slurpfile e <(effect_lines) --slurpfile c <(improve_live_closes) --argjson max "$BENCH_IMPROVE_MAX" "$IMPROVE_JQ"'
     ($e | live) as $live | ($e | open_live($c)) as $open | .[$k] as $v
     | if $v == null then "no KPI named \($k)"
@@ -70,6 +73,7 @@ improve_target() {
 # improve_claim_write <subject> <{kpi, value, threshold, bound}>: append the claim, its baseline
 improve_claim_write() {
   mkdir -p "$DIR"
+  # bounded: a number, flag or timestamp
   jq -c --argjson at "$(now)" --arg s "$1" \
     '{type: "claim", at: $at, kpi, subject: $s, from: .value, bound, threshold}' <<<"$2" >> "$EFFECT"
 }
@@ -107,6 +111,7 @@ improve_file() {
   t=$(improve_target "$json" "$1") || return 1
   text="$2 #kpi/$1"
   row_size_default text
+  # bounded: a numeric setting
   id=$(improve_add "$text" "$(jq -r --argjson d "$BENCH_EFFECT_DAYS" \
     '"check: kpi \(.kpi) from \(.value) (\(.bound) \(.threshold)), read \($d)d after the PR lands; kpi-thresholds is not edited"' <<<"$t")" runtime-fault) || rc=$?
   case $rc in
@@ -133,11 +138,13 @@ improve_claim() {
 # improve list [--json]: the live claims with their age, and the newest verdicts
 improve_list() {
   local rows
+  # bounded: a number, flag or timestamp
   rows=$(effect_lines | jq -sc --argjson now "$(now)" --slurpfile c <(improve_live_closes) "$IMPROVE_JQ"'
     (open_live($c) | map(.subject)) as $open
     | {live: (live | map(. + {age_d: (($now - .at) / 86400 | floor), open: (.subject | IN($open[]))})), open_n: ($open | length),
      verdicts: (map(select(.type == "verdict")) | sort_by(.at) | reverse | .[:20])}') || return 1
   if [ "$1" = --json ]; then printf '%s\n' "$rows"; return 0; fi
+  # bounded: a numeric setting
   jq -r --argjson max "$BENCH_IMPROVE_MAX" '"live claims: \(.live | length), \(.open_n) on open work of \($max)",
     (.live[] | "  \(.subject) \(.kpi) from \(.from) (\(.bound) \(.threshold)), \(.age_d)d\(if .open then "" else ", closed: waits for its verdict" end)"),
     "verdicts:", (.verdicts[] | "  \(.subject) \(.kpi) \(.verdict) \(.from) -> \(.after // "-")\(if .pr then " (pr:\(.pr))" else "" end)")' <<<"$rows"
@@ -156,6 +163,7 @@ improve_check() {
   if [ "$claims" = "[]" ]; then IMPROVE_WHY="no live improvement claim"; return 0; fi
   log=$(improve_closes "$claims") || { IMPROVE_FAIL="notes log unreadable"; return 1; }
   json=$(kpi_now "$(now)") || { IMPROVE_FAIL="kpi unreadable"; return 1; }
+  # bounded: a number, flag or timestamp; a numeric setting; one number per KPI, a fixed set
   v=$(jq -c --argjson now "$(now)" --argjson d "$BENCH_EFFECT_DAYS" --argjson flat "$BENCH_EFFECT_FLAT" \
       --argjson k "$json" --slurpfile log <(printf '%s\n' "$log") "$JQ_LIB"'
     .[] | . as $c | ($c.subject | ltrimstr("item:")) as $slug | ($c.subject | startswith("item:")) as $item
@@ -178,6 +186,7 @@ improve_check() {
     if [ "$verdict" = regressed ]; then
       local rc=0 text
       text=$(jq -r '"fix(kpi): revert \(.pr), \(.kpi) went from \(.from) to \(.after) #kpi/\(.kpi) #high #size/s"' <<<"$line")
+      # bounded: a numeric setting
       id=$(improve_add "$text" "$(jq -r --argjson d "$BENCH_EFFECT_DAYS" \
         '"check: kpi \(.kpi) from \(.after) (\(.bound) \(.threshold)), read \($d)d after the PR lands; kpi-thresholds is not edited"' <<<"$line")" runtime-fault) || rc=$?
       # 4: the revert waits in the outbox with no id to claim, so its verdict stays unrecorded and a later pass reads it again.
@@ -217,14 +226,16 @@ retro_guard_rows() {
   . "$BENCH_SO_LIB" || return 1
   sigs=$(so_lesson_sigs) || return 1
   seen=$(so_lesson_seen) || return 1
-  jq -r --argjson min "$BENCH_GUARD_SEEN" --argjson sigs "$sigs" '.[] | select(.seen >= $min)
-    | select(.claim as $c | all($sigs[]; .claim != $c)) | [.title, .claim, .file, .last, .seen] | @tsv' <<<"$seen" |
+  # bounded: a numeric setting
+  jq -r --argjson min "$BENCH_GUARD_SEEN" --slurpfile sigs <(printf '%s\n' "$sigs") '.[] | select(.seen >= $min)
+    | select(.claim as $c | all($sigs[0][]; .claim != $c)) | [.title, .claim, .file, .last, .seen] | @tsv' <<<"$seen" |
   while IFS=$'\t' read -r title claim file last n; do
     h=$(printf '%s %s' "$file" "$title" | sha1sum | cut -c1-8)
     key="check(lesson): guard $h:"
     printf '%s\t%s lesson "%s" was found again in %s dream sweeps, from %s, last %s; make it a hook, test or lint, then delete the lesson\t%s\n' \
       "$key" "$key" "${claim//, /; }" "$n" "$file" "$last" "$( [ "$n" -ge $((BENCH_GUARD_SEEN * 2)) ] && echo '#high' || echo '#low')"
   done
+  # bounded: a numeric setting
   jq -r --argjson min "$BENCH_GUARD_RECUR" --slurpfile o <(outcomes_newest) '
     .[] as $s | ([$o[] | select(((.lesson_hits // {})[$s.sig] // 0) > 0)] | length) as $n
     | select($n >= $min) | [$s.sig, $s.claim, $s.since, $s.file, $n] | @tsv' <<<"$sigs" |

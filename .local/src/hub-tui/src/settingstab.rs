@@ -1,16 +1,17 @@
 //! The Settings tab: every operator-tunable value the fleet reads at run time
 //! (`hub_core::settings_page`, the one read agent-web draws too) and the live switches
-//! (`hub_core::settings_live`), under the same three inner tabs as agent-web's Settings
+//! (`hub_core::settings_live`), under the same four inner tabs as agent-web's Settings
 //! (`hub_core::layout`), one shown at a time and stepped with Left and Right. Fleet: the tally and
-//! the registry groups but intake's and dispatch's, which the Flow tab's link panels draw
-//! (`flowgates`, with each project's switches).
+//! the registry's sections (`settings_page::SECTIONS`, one per system) but the KPI bars, which
+//! Bars draws, and intake's and dispatch's, which the Flow tab's link panels draw (`flowgates`,
+//! with each project's switches).
 //! Switches: the machine mode and the holds (the `runners` hold stops the runners); each stage's switch is on the Flow tab, which this names. Watches: the Sentinel watches.
 //! Read-only here: a value is set, ended and its history read in agent-web's Settings or with the
 //! `settings` CLI (the one writer); a switch is changed in agent-web or by its own CLI.
 
 use hub_core::layout::{self, Tab};
 use hub_core::settings_live::Live;
-use hub_core::settings_page::{Group, Item, Page};
+use hub_core::settings_page::{Group, Item, Page, RunnerRow};
 use ratatui::text::{Line, Span};
 
 use crate::fit::{cell, clip_line, wrap, Table};
@@ -83,7 +84,7 @@ fn tally(page: &Page, p: Palette, w: usize) -> Line<'static> {
 }
 
 fn row(i: &Item, p: Palette) -> Vec<crate::fit::Cell> {
-    let level = match i.level {
+    let level = match &*i.level {
         "bad" => p.bad(),
         "warn" => p.warn(),
         _ => ratatui::style::Style::new(),
@@ -113,6 +114,7 @@ pub fn lines(read: Option<&Read>, on: &str, p: Palette, w: usize) -> Vec<Line<'s
     out.extend(match on {
         "switches" => switches(&read.live, p, w),
         "watches" => watches(&read.live, p, w),
+        "bars" => bars(&read.page, p, w),
         _ => registry(&read.page, p, w),
     });
     out
@@ -133,6 +135,20 @@ fn registry(page: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
     out
 }
 
+/// Bars: the scorecard's bars, the registry's KPI section, set as Fleet's rows are.
+fn bars(page: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
+    if let Some(why) = &page.error {
+        return vec![failed(why, p, w)];
+    }
+    let mut out = groups(page, "bars", p, w);
+    out.extend(hint(
+        "Only the human moves a bar: in agent-web's Settings, or with `settings set`.",
+        p,
+        w,
+    ));
+    out
+}
+
 /// The registry groups the `inner` panel draws (`fleet`, or Flow's `intake` or `dispatch`), by
 /// `Group::inner` (`settings_page::inner_of`), as agent-web splits them: each one's heading, table
 /// and the notes of the settings that carry one (a stale override, an unreadable value).
@@ -145,6 +161,9 @@ pub(crate) fn groups(page: &Page, inner: &str, p: Palette, w: usize) -> Vec<Line
 }
 
 fn group(g: &Group, p: Palette, w: usize) -> Vec<Line<'static>> {
+    if !g.runners.is_empty() {
+        return runners(g, p, w);
+    }
     let mut out = vec![heading(
         format!(
             "{}  {} settings",
@@ -164,13 +183,83 @@ fn group(g: &Group, p: Palette, w: usize) -> Vec<Line<'static>> {
         }
         .fit(w, p.head()),
     );
-    for i in g.items.iter().filter(|i| !i.note.is_empty()) {
+    out.extend(notes(&g.items, p, w));
+    out.push(Line::raw(""));
+    out
+}
+
+/// The Runners section as agent-web draws it (`settings_page::runners_of`): one row per runner, its
+/// switch, call budget, how many of its keys are off default and how many it has; under the table
+/// each changed key with its source, so no change is hidden, and the notes of any that carry one.
+fn runners(g: &Group, p: Palette, w: usize) -> Vec<Line<'static>> {
+    let mut out = vec![heading(
+        format!(
+            "{}  {} runners",
+            g.title.text().to_uppercase(),
+            g.runners.len()
+        ),
+        p,
+        w,
+    )];
+    out.extend(
+        Table {
+            header: vec!["RUNNER", "ON", "CALL BUDGET", "CHANGED", "KEYS"],
+            rows: g.runners.iter().map(|r| runner_row(g, r, p)).collect(),
+            keep: vec![0, 1, 2, 3, 4],
+            right: vec![2, 4],
+            ..Default::default()
+        }
+        .fit(w, p.head()),
+    );
+    // every changed key gets a line with its source, the switch and budget too, so a window that
+    // turned a runner off reads apart from a standing override
+    for i in g.items.iter().filter(|i| i.overridden) {
+        out.push(clip_line(
+            Line::raw(format!("{} = {} ({})", i.key, i.value_text, i.source_text)),
+            w,
+        ));
+    }
+    out.extend(notes(&g.items, p, w));
+    out.extend(hint(
+        "A runner's other keys: open its row in agent-web's Settings, or run `settings`.",
+        p,
+        w,
+    ));
+    out.push(Line::raw(""));
+    out
+}
+
+/// One runner's row: its id, its switch as the value cell draws it, its call budget, how many of
+/// its keys are changed and how many it has.
+fn runner_row(g: &Group, r: &RunnerRow, p: Palette) -> Vec<crate::fit::Cell> {
+    let of = |k: &Option<String>| {
+        k.as_ref()
+            .and_then(|k| g.items.iter().find(|i| &i.key == k))
+    };
+    let its: Vec<&Item> = g.items.iter().filter(|i| r.keys.contains(&i.key)).collect();
+    let changed = its.iter().filter(|i| i.overridden).count();
+    vec![
+        cell(r.id.clone(), p.head()),
+        of(&r.on).map_or_else(|| cell("-", p.dim()), |i| row(i, p).swap_remove(1)),
+        of(&r.budget).map_or_else(|| cell("-", p.dim()), |i| row(i, p).swap_remove(1)),
+        if changed > 0 {
+            format!("{changed} changed").into()
+        } else {
+            cell("default", p.dim())
+        },
+        cell(its.len().to_string(), p.dim()),
+    ]
+}
+
+/// The note under each setting that carries one (a stale override, an unreadable value).
+fn notes(items: &[Item], p: Palette, w: usize) -> Vec<Line<'static>> {
+    let mut out = vec![];
+    for i in items.iter().filter(|i| !i.note.is_empty()) {
         let style = if i.level == "bad" { p.bad() } else { p.warn() };
         for l in wrap(&[format!("{}: {}", i.key, i.note.full())], " ", w) {
             out.push(clip_line(Line::styled(l, style), w));
         }
     }
-    out.push(Line::raw(""));
     out
 }
 
@@ -376,8 +465,18 @@ mod tests {
             range: "0 to 1000".into(),
             overridden,
             note: Shown::note(note),
-            level,
+            level: level.into(),
             ..Item::default()
+        }
+    }
+
+    fn group(id: &str, title: &str, inner: &'static str, items: Vec<Item>) -> Group {
+        Group {
+            id: id.into(),
+            title: Shown::name(title),
+            inner: inner.into(),
+            items,
+            runners: vec![],
         }
     }
 
@@ -391,11 +490,12 @@ mod tests {
                 stale: 1,
                 ..Tally::default()
             },
-            groups: vec![Group {
-                id: "pace".into(),
-                title: Shown::name("Pace"),
-                inner: "fleet",
-                items: vec![
+            groups: vec![
+                group(
+                    "pace",
+                    "Pace",
+                    "fleet",
+                    vec![
                     item(
                         "pace.BURN_OVER_PCT",
                         "400",
@@ -404,33 +504,31 @@ mod tests {
                         "warn",
                     ),
                     item("pace.RESERVE_PCT", "10", false, "", "ok"),
-                ],
-            }, Group {
-                id: "dispatch".into(),
-                title: Shown::name("Dispatch"),
-                inner: "dispatch",
-                items: vec![item("dispatch.FILL_MAX", "4", false, "", "ok")],
-            }],
+                    ],
+                ),
+                group("dispatch", "Dispatch", "dispatch", vec![item("dispatch.FILL_MAX", "4", false, "", "ok")]),
+                group("kpi", "KPI bars", "bars", vec![item("kpi.judge_precision_min", "90", false, "", "ok")]),
+            ],
             projects: ProjectsGroup {
                 error: None,
                 rows: vec![
                     ProjectRow {
                         profile: "bnb".into(),
                         name: "shape-city".into(),
-                        intake: "paused",
-                        inbox: "on",
-                        dispatch: "off",
+                        intake: "paused".into(),
+                        inbox: "on".into(),
+                        dispatch: "off".into(),
                         share: Some(30),
-                        prio: "focus",
+                        prio: "focus".into(),
                         focus_until: "12-01 14:30".into(),
                         ..ProjectRow::default()
                     },
                     ProjectRow {
                         profile: "bnb".into(),
                         name: "demo".into(),
-                        intake: "open",
-                        inbox: "on",
-                        dispatch: "on",
+                        intake: "open".into(),
+                        inbox: "on".into(),
+                        dispatch: "on".into(),
                         ..ProjectRow::default()
                     },
                 ],
@@ -478,6 +576,63 @@ mod tests {
         // Flow's dispatch panel draws the dispatch group, not Fleet
         assert!(!s.contains("dispatch.FILL_MAX"), "{s}");
         assert!(!s.contains("MACHINE MODE") && !s.contains("WATCHES"), "{s}");
+    }
+
+    #[test]
+    fn runners_draws_one_line_per_runner_and_names_each_changed_key() {
+        let key = |k: &str, v: &str, changed: bool| item(k, v, changed, "", "ok");
+        let mut g = group(
+            "runners",
+            "Runners",
+            "fleet",
+            vec![
+                key("runner.ask-judge.ENABLED", "yes", false),
+                key("runner.ask-judge.BUDGET_CALL_USD", "0.5", false),
+                key("runner.ask-judge.PRECEDENTS", "5", false),
+                key("runner.shepherd.ENABLED", "no", true),
+                key("runner.shepherd.FLEET_SHEPHERD_STUCK_MIN", "45", true),
+            ],
+        );
+        g.runners = hub_core::settings_page::runners_of(&g.items);
+        let page = Page {
+            groups: vec![g],
+            ..Page::default()
+        };
+        let s = text(&lines(Some(&read_of(page)), "", Palette::default(), 100));
+        assert!(s.lines().all(|l| l.chars().count() <= 100), "{s}");
+        assert!(s.contains("RUNNERS  2 runners"), "{s}");
+        let row = |id: &str| {
+            s.lines()
+                .find(|l| l.trim_start().starts_with(id))
+                .unwrap_or_default()
+                .to_string()
+        };
+        let cells = |id: &str| {
+            row(id)
+                .split_whitespace()
+                .map(String::from)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            cells("ask-judge"),
+            ["ask-judge", "yes", "0.5", "default", "3"],
+            "{s}"
+        );
+        assert_eq!(
+            cells("shepherd"),
+            ["shepherd", "no", "-", "2", "changed", "2"],
+            "{s}"
+        );
+        assert!(
+            s.contains("runner.shepherd.FLEET_SHEPHERD_STUCK_MIN = 45 (override)")
+                && s.contains("runner.shepherd.ENABLED = no (override)"),
+            "every changed key names its source: {s}"
+        );
+        // the control: an unchanged key, tuning or switch, gets no line of its own
+        assert!(
+            !s.contains("runner.ask-judge.PRECEDENTS") && !s.contains("runner.ask-judge.ENABLED ="),
+            "{s}"
+        );
     }
 
     #[test]
@@ -594,8 +749,31 @@ mod tests {
     }
 
     #[test]
+    fn bars_draws_the_kpi_bars_and_fleet_does_not() {
+        let fleet = text(&lines(Some(&read_of(page())), "", Palette::default(), 100));
+        assert!(!fleet.contains("kpi.judge_precision_min"), "{fleet}");
+        let bars = text(&lines(
+            Some(&read_of(page())),
+            "bars",
+            Palette::default(),
+            100,
+        ));
+        assert!(bars.lines().next().unwrap().contains("[Bars]"), "{bars}");
+        assert!(
+            bars.contains("KPI BARS") || bars.contains("KPI bars"),
+            "{bars}"
+        );
+        assert!(bars.contains("kpi.judge_precision_min"), "{bars}");
+        assert!(
+            !bars.contains("pace.RESERVE_PCT"),
+            "Bars draws only the bars: {bars}"
+        );
+    }
+
+    #[test]
     fn a_word_names_its_inner_tab_and_anything_else_is_fleet() {
         assert_eq!(shown("watches"), "watches");
+        assert_eq!(shown("bars"), "bars");
         assert_eq!(shown("set-apps"), "fleet", "Apps is Releases' Flags now");
         assert_eq!(shown("apps"), "fleet");
         assert_eq!(

@@ -207,7 +207,7 @@ impl Watch {
 }
 
 /// Where a status word sorts: worst first, one the reader does not know last.
-fn rank(status: &str) -> usize {
+pub(crate) fn rank(status: &str) -> usize {
     STATUSES
         .iter()
         .position(|(s, _)| *s == status)
@@ -373,6 +373,9 @@ pub struct App {
     /// none, `none declared` with no tag glob, `not read` when git failed, `not recorded` when
     /// the glob matched none. While a build runs it adds `; building <tag> (<workflow> <elapsed>)`.
     pub released_text: String,
+    /// What the release branch holds past the newest tag, `v1.1.2 waiting to cut (3 commits)`
+    /// (`release_graph::Ahead::text`), empty when nothing waits; the RELEASED cell ends with it.
+    pub waiting_text: String,
     /// The RELEASED cell's word with no tag, kept for [`Releases::with_builds`].
     #[serde(skip)]
     pub no_release: &'static str,
@@ -406,25 +409,32 @@ pub struct AppBuild {
     pub tag: String,
     /// The workflow with its tag or run id folded out (`Release builds`, `Steam (dodginballs)`).
     pub workflow: String,
-    /// `queued 2m`, `in progress 14m`, `success`, `failed`, `cancelled`.
+    /// `queued`, `in progress`, `success`, `failed`, `cancelled`: what the state facet matches.
+    pub state: String,
+    /// The state with how long a live run has gone: `queued 2m`, `in progress 14m`.
     pub state_text: String,
     pub level: Level,
     /// Queued or in progress.
     pub live: bool,
-    /// When it started (queued: when it was created), with the date.
+    /// When it started (queued: when it was created), what the table sorts `started` by.
+    pub started: i64,
     pub started_text: String,
+    /// When it finished, none while it runs; what the table sorts `ended` by.
+    pub ended: Option<i64>,
     /// When it finished, with the date; `-` while it runs.
     pub ended_text: String,
     pub url: String,
 }
 
 /// The RELEASED cell: the newest tag with when it was made, a release line's tag as its version
-/// (`v1.19.0`), a build tag as its own name; and the build running now, if one is.
+/// (`v1.19.0`), a build tag as its own name; the build running now, if one is; and what waits to
+/// be cut ([`App::waiting_text`]).
 fn released_text(
     line: Option<&str>,
     history: &[Shipment],
     builds: &[AppBuild],
     none: &str,
+    waiting: &str,
 ) -> String {
     let made = history.first().map(|h| {
         let tag = if line == Some("release") && !h.version.is_empty() {
@@ -441,9 +451,15 @@ fn released_text(
             .unwrap_or(&b.state_text);
         format!("building {} ({} {took})", b.tag, b.workflow)
     });
-    match (made, building) {
+    // A running build is the cut that ships what waited; the count is stale until the next refresh.
+    let waiting = Some(waiting).filter(|w| !w.is_empty() && building.is_none());
+    let text = match (made, building) {
         (Some(m), Some(b)) => format!("{m}; {b}"),
         (m, b) => m.or(b).unwrap_or_else(|| none.into()),
+    };
+    match waiting {
+        Some(w) => format!("{text}; {w}"),
+        None => text,
     }
 }
 
@@ -505,32 +521,41 @@ impl Releases {
                 .map(|(r, rel)| app_build(r, &rel.tag))
                 .collect();
             let line = Some(a.line.as_str());
-            a.released_text = released_text(line, &a.history, &a.builds, a.no_release);
+            a.released_text =
+                released_text(line, &a.history, &a.builds, a.no_release, &a.waiting_text);
         }
     }
 }
 
 fn app_build(r: &Run, tag: &str) -> AppBuild {
     let took = crate::run_detail::took_text(r.took);
-    let state_text = match (r.state.as_str(), r.conclusion.as_deref()) {
-        ("queued", _) => format!("queued {took}"),
-        ("running", _) => format!("in progress {took}"),
+    let state = match (r.state.as_str(), r.conclusion.as_deref()) {
+        ("queued", _) => "queued".into(),
+        ("running", _) => "in progress".into(),
         (_, Some("failure" | "startup_failure")) => "failed".into(),
         (_, Some("timed_out")) => "timed out".into(),
         (_, Some(c)) if !c.is_empty() => c.replace('_', " "),
         (s, _) => s.to_string(),
     };
     let live = matches!(r.state.as_str(), "queued" | "running");
+    let state_text = if live {
+        format!("{state} {took}")
+    } else {
+        state.clone()
+    };
     let ended = (!live)
         .then(|| r.ended_at.as_deref().and_then(crate::fleet::ts))
         .flatten();
     AppBuild {
         tag: tag.to_string(),
         workflow: builds::timed_as(&r.workflow, &r.path),
+        state,
         state_text,
         level: r.level,
         live,
+        started: r.started,
         started_text: dated(r.started),
+        ended,
         ended_text: ended.map_or("-".into(), dated),
         url: r.url.clone(),
     }
@@ -940,6 +965,20 @@ fn no_release(line: Option<&Line>) -> &'static str {
     }
 }
 
+/// What LAST DEPLOY says when no channel recorded one: all pinned by hand, none declared, a
+/// deploy history not read, or nothing recorded.
+fn no_deploy_word(channels: &[Release]) -> &'static str {
+    if channels.iter().all(|r| r.pinned.source == "manual") {
+        "manual"
+    } else if channels.iter().all(|r| r.no_deploy() == "none declared") {
+        "none declared"
+    } else if channels.iter().any(|r| r.deploys.error.is_some()) {
+        NOT_READ
+    } else {
+        "not recorded"
+    }
+}
+
 /// One project's settled channels as its app, with its tag history joined to them.
 fn app(
     project: &str,
@@ -1047,16 +1086,10 @@ fn app(
     } else {
         format!(" ({undeployed})")
     };
-    let no_deploy = if channels.iter().all(|r| r.pinned.source == "manual") {
-        "manual"
-    } else if channels.iter().all(|r| r.no_deploy() == "none declared") {
-        "none declared"
-    } else if channels.iter().any(|r| r.deploys.error.is_some()) {
-        NOT_READ
-    } else {
-        "not recorded"
-    };
+    let no_deploy = no_deploy_word(&channels);
     let no_release = no_release(line);
+    let waiting_text = line.map(Line::waiting_text).unwrap_or_default();
+    let kind = line.map(|l| l.line.as_str());
     App {
         project: project.to_string(),
         status_text: shown(&status).to_string(),
@@ -1069,7 +1102,8 @@ fn app(
         deploy_level: last.map_or(Level::Ok, |r| r.deploy_level),
         others_text: others.join("; "),
         lead,
-        released_text: released_text(line.map(|l| l.line.as_str()), &history, &[], no_release),
+        released_text: released_text(kind, &history, &[], no_release, &waiting_text),
+        waiting_text,
         line: line.map_or("none".into(), |l| l.line.clone()),
         repo: line.and_then(|l| l.repo.clone()).unwrap_or_default(),
         release_from: line.and_then(|l| l.from.clone()).unwrap_or_default(),

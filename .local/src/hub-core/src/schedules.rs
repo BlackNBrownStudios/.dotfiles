@@ -41,12 +41,12 @@ const CI_CRON_LATE_S: i64 = 3600;
 const K8S: &str = "k8s";
 
 /// One finished run, newest first on its row.
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
 pub struct Run {
     pub at: Option<i64>,
     pub result: String,
     pub ok: Option<bool>,
-    /// A CI run's failed jobs.
+    /// A CI run's failed jobs; empty while they are not known yet.
     pub failed: Vec<String>,
     /// Where the run opens; empty when it has no page.
     pub url: String,
@@ -55,7 +55,7 @@ pub struct Run {
 }
 
 /// One thing that runs on its own.
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
 pub struct Schedule {
     /// `ci`, `agentctl`, `timer` or `k8s`.
     pub kind: String,
@@ -108,16 +108,12 @@ pub struct Schedule {
     /// `streak_text` for a surface that has only the JSON.
     pub streak_word: String,
     /// The service it starts, as a red's `unit <name>` names it.
-    #[serde(skip)]
     unit: String,
     /// The words a watch's `where:` must all name to be about this row.
-    #[serde(skip)]
     words: Vec<String>,
     /// Turned off: a disabled runner, a suspended CronJob.
-    #[serde(skip)]
     off: bool,
     /// Seconds a run may be late past its two intervals before the row reads stale.
-    #[serde(skip)]
     grace: i64,
 }
 
@@ -287,10 +283,11 @@ impl Row for Schedule {
 }
 
 /// Every schedule, exceptions first: failing, stale, never, then no purpose, then by kind and name.
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
 pub struct Schedules {
     pub at: i64,
     /// `41 scheduled: 3 failing, 1 stale, 2 never ran, 4 off, 2 no purpose, CI read 4m ago`.
+    #[serde(deserialize_with = "crate::display::read::sub")]
     pub summary: crate::display::Shown,
     pub rows: Vec<Schedule>,
     /// `<source>: <why>` for each source that could not be read.
@@ -600,7 +597,9 @@ pub struct CiWorkflow {
 pub struct CiJob {
     pub id: String,
     pub name: Option<String>,
-    pub needs: Vec<String>,
+    /// The ids of the jobs it waits on.
+    #[serde(rename = "needs")]
+    pub deps: Vec<String>,
 }
 
 #[derive(Deserialize, Default, Debug, Clone)]
@@ -611,7 +610,8 @@ pub struct CiRun {
     pub ended_at: Option<String>,
     pub status: String,
     pub conclusion: Option<String>,
-    pub failed_jobs: Vec<String>,
+    /// None while the job archive lacks the run's attempt (schedules-sync writes null: unknown).
+    pub failed_jobs: Option<Vec<String>>,
 }
 
 /// state.json's text parsed, or why it did not.
@@ -633,7 +633,7 @@ pub fn layers(jobs: &[CiJob]) -> String {
     for _ in 0..jobs.len() {
         for j in jobs {
             let d = j
-                .needs
+                .deps
                 .iter()
                 .filter_map(|n| depth.get(n.as_str()))
                 .map(|d| d + 1)
@@ -703,7 +703,7 @@ fn ci_rows(text: &str, at: i64, off: i32) -> Result<CiRead, String> {
                         took: start.zip(end).map(|(s, e)| e - s).filter(|t| *t >= 0),
                         ok: jobs::conclusion_ok(&c),
                         result: c,
-                        failed: r.failed_jobs,
+                        failed: r.failed_jobs.unwrap_or_default(),
                         url: r.url,
                     }
                 })

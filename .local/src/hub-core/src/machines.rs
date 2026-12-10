@@ -67,6 +67,8 @@ pub struct Machine {
     /// (`Infra::runners_down`, filled by `Infra::derive`).
     pub busy: u32,
     pub slots: u32,
+    /// Its fixed slots running a job, `busy` less the job pods (`slot_units`).
+    pub slot_busy: u32,
     pub off: u32,
     pub cpu: Option<f64>,
     pub cpu6h: Option<f64>,
@@ -145,6 +147,34 @@ impl Machine {
     /// It is a CI node, has a fixed slot, or runs a job.
     pub fn carries_ci(&self) -> bool {
         self.booked.is_some() || self.slots > 0 || !self.running.is_empty()
+    }
+
+    /// UNITS, TAKEN and FREE of a machine outside the pod pool with fixed slots (the mac-mini's
+    /// macOS runners): 1 slot is 1 unit, so 1 job takes 1 (`1`, `1 100%`, `0 slot`). They are no
+    /// part of the pool, whose unit is a CI core (`jobpods::Units`). None for a CI node, whose
+    /// cells are its `booked`, and for a machine with no slot.
+    pub fn slot_units(&self) -> Option<SlotUnits> {
+        if self.slots == 0 || self.booked.is_some_and(|b| b.on_ci()) {
+            return None;
+        }
+        let taken = self.slot_busy.min(self.slots);
+        let share = f64::from(taken) / f64::from(self.slots);
+        Some(SlotUnits {
+            units: self.slots.to_string(),
+            taken: format!("{taken} {}", crate::jobpods::percent(share)),
+            free: format!("{} slot", self.slots - taken),
+            share,
+        })
+    }
+
+    /// The share of its CI units taken: a CI node's fuller of CPU and memory (`Booked::share`), a
+    /// slot machine's busy slots (`slot_units`), 0 for neither. The CI MACHINES table sorts on it
+    /// and marks FREE amber at 1.
+    pub fn ci_share(&self) -> f64 {
+        match self.booked.filter(|b| b.on_ci()) {
+            Some(b) => b.share(),
+            None => self.slot_units().map_or(0.0, |s| s.share),
+        }
     }
 
     /// Memory used of its total and free disk, short: `33/123G 482G free`, `1.5T free`. A
@@ -250,6 +280,16 @@ impl Pool {
     pub fn hosts(&self) -> impl Iterator<Item = &str> {
         self.machines.iter().map(|s| s.host.as_str())
     }
+}
+
+/// The CI MACHINES cells of a machine outside the pod pool (`Machine::slot_units`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SlotUnits {
+    pub units: String,
+    pub taken: String,
+    pub free: String,
+    /// Busy slots of its slots.
+    pub share: f64,
 }
 
 /// The machines table on both surfaces.
@@ -413,7 +453,7 @@ pub fn build(infra: &Infra) -> (Vec<Machine>, Vec<Pool>) {
     }
     for (h, (b, n)) in crate::ci::slots_by_host(infra) {
         let mm = at(&mut by, h);
-        (mm.busy, mm.slots) = (b, n);
+        (mm.busy, mm.slot_busy, mm.slots) = (b, b, n);
     }
     for (h, b) in crate::jobpods::booked(infra, &infra.pods) {
         at(&mut by, h).booked = Some(b);
@@ -741,6 +781,38 @@ pub(crate) mod tests {
     use super::*;
     use crate::table::View;
     use serde_json::{json, Value};
+
+    /// The mac-mini's macOS slots read as units, 1 job = 1, and only its slot jobs take one; a
+    /// CI node keeps its cores, and a machine with no slot has none (hc-1843).
+    #[test]
+    fn slot_units_count_one_unit_per_slot() {
+        let mini = |busy, slot_busy, slots| Machine {
+            host: "mac-mini".into(),
+            busy,
+            slot_busy,
+            slots,
+            ..Default::default()
+        };
+        let cells = |m: Machine| m.slot_units().map(|s| (s.units, s.taken, s.free, s.share));
+        let row = |a: &str, b: &str, c: &str, s: f64| -> Option<(String, String, String, f64)> {
+            Some((a.into(), b.into(), c.into(), s))
+        };
+        assert_eq!(cells(mini(1, 1, 1)), row("1", "1 100%", "0 slot", 1.0));
+        assert_eq!(cells(mini(0, 0, 2)), row("2", "0 0%", "2 slot", 0.0));
+        assert_eq!(cells(mini(3, 1, 2)), row("2", "1 50%", "1 slot", 0.5));
+        assert_eq!(cells(mini(0, 0, 0)), None);
+        assert_eq!(mini(1, 1, 1).ci_share(), 1.0);
+        let node = Machine {
+            booked: Some(crate::jobpods::Booked {
+                cpu: 2.0,
+                cpu_alloc: 8.0,
+                ..Default::default()
+            }),
+            ..mini(1, 1, 1)
+        };
+        assert_eq!(node.slot_units(), None);
+        assert_eq!(node.ci_share(), 0.25);
+    }
 
     /// `super::build` as `Infra::derive` calls it: after the CI board, whose rows say what runs.
     fn build(infra: &Infra) -> (Vec<Machine>, Vec<Pool>) {

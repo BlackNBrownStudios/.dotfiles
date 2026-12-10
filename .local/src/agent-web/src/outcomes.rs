@@ -9,9 +9,9 @@ use axum::http::StatusCode;
 use axum::Json;
 use hub_core::outcomes::{self, Ranked};
 use hub_core::session_actions::System;
-use hub_core::table::{self, Keys};
+use hub_core::table::Keys;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -29,22 +29,10 @@ pub async fn kept() -> Result<Arc<Vec<Ranked>>, String> {
         .await
 }
 
-/// The page of sessions the view keeps and the controls that drew them: `{rows, table}`.
-fn shown(all: &[Ranked], k: Keys) -> Value {
-    let (mut rows, mut t) = k.view::<Ranked>().summary(all);
-    table::page(
-        &mut rows,
-        &mut t,
-        k.page(),
-        hub_core::layout::page_rows("log/ranked"),
-    );
-    json!({ "rows": rows, "table": t })
-}
-
 pub async fn ranked(Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
     kept()
         .await
-        .map(|r| Json(shown(&r, Keys::of(&q, "k"))))
+        .map(|r| Json(Keys::of(&q, "k").page_json(&r, hub_core::layout::page_rows("log/ranked"))))
         .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))
 }
 
@@ -89,13 +77,11 @@ mod tests {
             row("bb", "hub", 5),
             row("cc", "dotfiles", 2),
         ];
-        let v = shown(
-            &all,
-            Keys {
-                q: "project:dotfiles",
-                ..Keys::default()
-            },
-        );
+        let v = Keys {
+            q: "project:dotfiles",
+            ..Keys::default()
+        }
+        .page_json(&all, hub_core::layout::page_rows("log/ranked"));
         let rows = v["rows"].as_array().unwrap();
         assert_eq!(rows.len(), 2);
         assert_eq!(

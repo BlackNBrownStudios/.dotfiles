@@ -2,7 +2,7 @@
   "id": "origin-repo-lib",
   "project": "dotfiles",
   "stack": "shell",
-  "pr": "Kblack0610/.dotfiles#1440",
+  "pr": "kblack0610-lab/.dotfiles#1440",
   "base": "d2ea8cf8b000f6dc03321d24ca342f4472ef3434",
   "merge": "6a96c35430760053e56c8cefe5670fd8e56948af",
   "task": "refactor(lib): one origin_repo for every origin URL -> owner/repo parse (ar-890)",

@@ -145,7 +145,7 @@ fn a_paused_board_takes_no_new_agent_row_and_reopens_in_one_flip() {
     ok(&h.run(&["projects", "--intake", "demo", "--set", "paused"], &[]));
     assert_eq!(h.intake(), "paused");
     assert!(h.sheet().contains("#intake/paused"), "{}", h.sheet());
-    // The daily cap is nowhere near: the pause alone holds the row, names itself, writes nothing.
+    // The pause holds the row, names itself, writes nothing.
     let o = h.add(&MACHINE, &[], ROW);
     let err = String::from_utf8_lossy(&o.stderr);
     assert_eq!(o.status.code(), Some(6), "{err}");
@@ -160,7 +160,7 @@ fn a_paused_board_takes_no_new_agent_row_and_reopens_in_one_flip() {
         &["--want", "human"],
         "feat(w1): a json flag the person asked for #high #size/s",
     ));
-    // NEGATIVE CONTROL: reopened, the same row from the same writer goes in under the cap.
+    // NEGATIVE CONTROL: reopened, the same row from the same writer goes in.
     ok(&h.run(&["projects", "--intake", "demo", "--set", "open"], &[]));
     assert_eq!(h.intake(), "open");
     assert!(!h.sheet().contains("#intake/paused"), "{}", h.sheet());
@@ -172,39 +172,25 @@ fn a_paused_board_takes_no_new_agent_row_and_reopens_in_one_flip() {
 }
 
 #[test]
-fn the_fleet_switch_closes_every_board_at_once_and_one_flip_reopens_them() {
+fn an_intake_hold_closes_no_board_and_a_paused_board_still_refuses() {
     let h = Home::new();
-    // `agent-hold set intake`, as its store holds it: one flat `key: value` file the stage registry names.
-    let holds = h.0.join(".agent/holds");
-    fs::create_dir_all(&holds).unwrap();
-    fs::write(
-        holds.join("intake"),
-        "resource: intake\nkind: resource\nsince: 2026-12-01T09:00:00Z\nby: test\nreason: board audit\n",
-    )
-    .unwrap();
-    // The project's own tag is open and the cap is untouched: the fleet switch alone holds the row.
+    // `agent-hold set intake` on this HOME: no intake check reads it, so the row is filed.
+    h.hold();
     assert_eq!(h.intake(), "open");
-    let o = h.add(&MACHINE, &[], ROW);
-    let err = String::from_utf8_lossy(&o.stderr);
-    assert_eq!(o.status.code(), Some(6), "{err}");
-    assert!(
-        err.contains("intake is closed for every board")
-            && err.contains("agent-hold release intake")
-            && err.contains("board audit")
-            && err.contains("--want human"),
-        "{err}"
-    );
-    assert!(!h.board().contains("export stalls"), "{}", h.board());
-    // The person's own words still pass, from a session filing its own row while triage is off.
-    ok(&h.add(
-        &[("CLAUDE_CODE_SESSION_ID", "abcdef0123456789"), TRIAGE_OFF],
-        &["--want", "human"],
-        "feat(w1): a json flag the person asked for #high #size/s",
-    ));
-    // NEGATIVE CONTROL: the hold released, the same row from the same writer goes in.
-    fs::remove_file(holds.join("intake")).unwrap();
     ok(&h.add(&MACHINE, &[], ROW));
     assert!(h.board().contains("export stalls"), "{}", h.board());
+    // NEGATIVE CONTROL: the per-project pause still refuses a new agent row, hold or not.
+    h.pause();
+    let o = h.add(
+        &MACHINE,
+        &[],
+        "fix(a2): the import drops the last row #size/s",
+    );
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(6), "{err}");
+    assert!(err.contains("paused for intake"), "{err}");
+    assert!(!err.contains("intake hold"), "{err}");
+    assert!(!h.board().contains("import drops"), "{}", h.board());
 }
 
 #[test]
@@ -279,6 +265,41 @@ fn inbox_dispatch_and_share_are_head_tags_with_one_read_for_every_consumer() {
 }
 
 #[test]
+fn dispatch_takes_on_backfill_and_off_and_each_set_replaces_the_last() {
+    let h = Home::new();
+    let read = || {
+        let o = h.run(&["projects", "--dispatch", "demo"], &[]);
+        String::from_utf8_lossy(&o.stdout).trim().to_string()
+    };
+    let switches = || {
+        let o = h.run(&["projects", "--switches"], &[]);
+        String::from_utf8_lossy(&o.stdout).to_string()
+    };
+    ok(&h.run(
+        &["projects", "--dispatch", "demo", "--set", "backfill"],
+        &[],
+    ));
+    assert_eq!(read(), "backfill");
+    assert!(h.sheet().contains("#dispatch/backfill"), "{}", h.sheet());
+    assert_eq!(switches(), "demo\tdispatch\tbackfill\n");
+    // off replaces backfill, never stacks beside it
+    ok(&h.run(&["projects", "--dispatch", "demo", "--set", "off"], &[]));
+    assert_eq!(read(), "off");
+    assert!(!h.sheet().contains("#dispatch/backfill"), "{}", h.sheet());
+    assert_eq!(switches(), "demo\tdispatch\toff\n");
+    ok(&h.run(
+        &["projects", "--dispatch", "demo", "--set", "backfill"],
+        &[],
+    ));
+    assert!(!h.sheet().contains("#dispatch/off"), "{}", h.sheet());
+    // on drops it
+    ok(&h.run(&["projects", "--dispatch", "demo", "--set", "on"], &[]));
+    assert_eq!(read(), "on");
+    assert_eq!(switches(), "");
+    assert!(!h.sheet().contains("#dispatch"), "{}", h.sheet());
+}
+
+#[test]
 fn a_switch_refuses_a_word_it_does_not_know() {
     let h = Home::new();
     for args in [
@@ -298,7 +319,7 @@ fn a_switch_refuses_a_word_it_does_not_know() {
 }
 
 impl Home {
-    /// `agent-hold set intake`, as its store holds it.
+    /// `agent-hold set intake`, as its store holds it: one flat `key: value` file.
     fn hold(&self) {
         let holds = self.0.join(".agent/holds");
         fs::create_dir_all(&holds).unwrap();
@@ -307,6 +328,11 @@ impl Home {
             "resource: intake\nkind: resource\nsince: 2026-12-01T09:00:00Z\nby: test\nreason: board audit\n",
         )
         .unwrap();
+    }
+
+    /// `#intake/paused` on demo's project page (`notes projects --intake demo --set paused`).
+    fn pause(&self) {
+        ok(&self.run(&["projects", "--intake", "demo", "--set", "paused"], &[]));
     }
 
     /// An agent board holding one big open row, `dm-2`, under the epic `dm-1` on the human sheet.
@@ -338,24 +364,31 @@ const EXPORT: &str = "fix(a1): the export stalls #high #size/s\n  goal: the expo
 const MENU: &str = "fix(a2): the menu fails on resume #high #size/s\n  goal: the menu opens after resume\n  check: resume twice, the menu opens";
 
 #[test]
-fn with_intake_held_a_fault_happening_now_files_and_a_high_reason_still_waits() {
+fn on_a_paused_board_a_fault_happening_now_files_and_a_high_reason_still_waits() {
     let h = Home::new();
-    h.hold();
+    h.pause();
     ok(&h.add(
         &SESSION,
         &[],
         "fix(a1): the board is down #urgent #why/outage #size/s",
     ));
     assert!(h.board().contains("the board is down"), "{}", h.board());
-    // NEGATIVE CONTROLS: a runtime fault at high, and a session's plain improvement, still wait.
-    for held in [
-        "fix(a2): a reaped item restarts #high #why/runtime-fault #size/s",
-        "chore(a3): tidy the chip colours #low #size/s",
+    // NEGATIVE CONTROLS: a runtime fault at high still waits; a session's plain improvement is
+    // refused by the evidence gate, which every board runs before the pause (gate.rs).
+    for (held, why) in [
+        (
+            "fix(a2): a reaped item restarts #high #why/runtime-fault #size/s",
+            "paused for intake",
+        ),
+        (
+            "chore(a3): tidy the chip colours #low #size/s",
+            "only as an evidenced fault",
+        ),
     ] {
         let o = h.add(&SESSION, &[], held);
         let err = String::from_utf8_lossy(&o.stderr);
         assert_eq!(o.status.code(), Some(6), "{held}: {err}");
-        assert!(err.contains("intake is closed for every board"), "{err}");
+        assert!(err.contains(why), "{err}");
     }
     let board = h.board();
     assert!(
@@ -365,10 +398,10 @@ fn with_intake_held_a_fault_happening_now_files_and_a_high_reason_still_waits() 
 }
 
 #[test]
-fn with_intake_held_a_split_files_its_children_and_closes_the_parent_in_one_write() {
+fn on_a_paused_board_a_split_files_its_children_and_closes_the_parent_in_one_write() {
     let h = Home::new();
     h.big_row();
-    h.hold();
+    h.pause();
     // A `#from/` typed on a row is the caller's, and the split's own replaces it.
     let menu = MENU.replacen("#size/s", "#size/s #from/zz-9", 1);
     ok(&h.split(&SESSION, &[EXPORT, &menu]));
@@ -409,13 +442,8 @@ fn with_intake_held_a_split_files_its_children_and_closes_the_parent_in_one_writ
         board.contains("goal: the menu opens after resume"),
         "{board}"
     );
-    // Each child the hold would have refused is on the record as a pass, and the split as one event.
+    // The split is on the record as one event.
     let record = fs::read_to_string(h.0.join(".local/state/notes/ingest.jsonl")).unwrap();
-    let passed = record
-        .lines()
-        .filter(|l| l.contains(r#""action":"passed""#))
-        .count();
-    assert_eq!(passed, 2, "{record}");
     assert!(record.contains(r#""action":"split""#), "{record}");
 }
 
@@ -424,13 +452,13 @@ fn a_split_whose_rows_are_not_each_new_and_ready_writes_nothing() {
     // NEGATIVE CONTROL: two --as rows that are the same row write nothing.
     let h = Home::new();
     h.big_row();
-    h.hold();
+    h.pause();
     assert!(!h.split(&SESSION, &[EXPORT, EXPORT]).status.success());
     assert!(!h.board().contains("dm-3"), "{}", h.board());
     // NEGATIVE CONTROL: a row with no brief is not ready, so nothing is written, the parent stays open.
     let h = Home::new();
     h.big_row();
-    h.hold();
+    h.pause();
     let o = h.split(
         &SESSION,
         &[EXPORT, "fix(a2): the menu fails on resume #high #size/s"],
@@ -445,10 +473,10 @@ fn a_split_whose_rows_are_not_each_new_and_ready_writes_nothing() {
 }
 
 #[test]
-fn a_split_with_its_admission_row_off_waits_on_the_hold_like_any_new_row() {
+fn a_split_with_its_admission_row_off_waits_on_the_pause_like_any_new_row() {
     let h = Home::new();
     h.big_row();
-    h.hold();
+    h.pause();
     let fixture = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../../tests/fixtures/admission/admission.json"
@@ -458,7 +486,7 @@ fn a_split_with_its_admission_row_off_waits_on_the_hold_like_any_new_row() {
     let mut table = table;
     let rows = table["exemptions"].as_array_mut().expect("admission rows");
     for r in rows.iter_mut() {
-        if r["id"] == "notes-cap-split" {
+        if r["id"] == "notes-pause-split" {
             r["active"] = serde_json::Value::Bool(false);
         }
     }
@@ -479,4 +507,20 @@ fn a_split_with_its_admission_row_off_waits_on_the_hold_like_any_new_row() {
         "{}",
         h.board()
     );
+}
+
+#[test]
+fn dispatch_core_replaces_off_and_reads_back_through_both_reads() {
+    let h = Home::new();
+    ok(&h.run(&["projects", "--dispatch", "demo", "--set", "off"], &[]));
+    ok(&h.run(&["projects", "--dispatch", "demo", "--set", "core"], &[]));
+    let sheet = h.sheet();
+    assert!(
+        sheet.contains("#dispatch/core") && !sheet.contains("#dispatch/off"),
+        "{sheet}"
+    );
+    let o = h.run(&["projects", "--dispatch", "demo"], &[]);
+    assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), "core");
+    let o = h.run(&["projects", "--switches"], &[]);
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "demo\tdispatch\tcore\n");
 }

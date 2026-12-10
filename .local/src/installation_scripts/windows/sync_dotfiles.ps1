@@ -7,7 +7,7 @@ param()
 
 $ErrorActionPreference = 'Stop'
 
-$DotfilesUrl = 'https://github.com/Kblack0610/.dotfiles.git'
+$DotfilesUrl = 'https://github.com/kblack0610-lab/.dotfiles.git'
 $DotfilesDir = Join-Path $env:USERPROFILE '.dotfiles'
 
 function Write-Step($msg) { Write-Host "==> $msg" -ForegroundColor Cyan }

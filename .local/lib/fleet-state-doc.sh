@@ -16,7 +16,8 @@ state_stale_secs() {
 }
 
 # fleet_state_rows <file> <now epoch>: the document's session rows, one a line. A document older than
-# state_stale_secs, or none, prints why to stderr, names fleet-state.timer and fails, printing no row.
+# state_stale_secs, or none, prints why to stderr, names fleet-state.timer and fails with status 1, printing
+# no row; any other status is a failed read of a fresh document (jq: 2 or 5). fleet-bench sample tells the two apart.
 fleet_state_rows() {
   local f=$1 epoch age max
   max="$(state_stale_secs)"

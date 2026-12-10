@@ -152,13 +152,13 @@ _pass() { mkdir -p "$AGENTCTL_STATE_DIR/$1"; printf PENDING > "$AGENTCTL_STATE_D
   assert_equal "$(cat "$d/bad_streak")" 1
 }
 
-# 2026-11-26/27 (ar-4387): run-floor starts kept the hold, so a 9h Stopped line stood over 43 starts.
+# 2026-11-26/27 (ar-4387): floor starts kept the hold, so a 9h Stopped line stood over 43 starts.
 @test "a WORKED pass ends the hold even past a closed gate, and the next BLOCKED pass starts a new one" {
   export AGENTCTL_STATE_DIR="$SANDBOX/state"
   local d="$AGENTCTL_STATE_DIR/demo-runner"
   proof_outcome demo-runner BLOCKED "no account has room"
   echo 1000 > "$d/held_since"
-  PROOF_HELD_KEEP=1 proof_report demo-runner WORKED "started on the run floor"
+  PROOF_HELD_KEEP=1 proof_report demo-runner WORKED "started on the red floor"
   assert [ ! -e "$d/held_since" ]
   assert [ ! -e "$d/held_why" ]
   proof_outcome demo-runner BLOCKED "no account has room"

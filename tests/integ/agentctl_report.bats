@@ -159,10 +159,16 @@ field() { awk -F= -v k="$1" '$1 == k { sub(/^[^=]*=/, ""); print; exit }' "$STAT
   assert_output --partial 'exit=2'
 }
 
-@test "--lifecycle stop on a skipped start says whether the runners hold or the fleet lease skipped it" {
+@test "--lifecycle stop on a skipped start says whether the runners hold skipped it; another lease holder's skip leaves the status as the last run left it" {
+  # The last run here, an hour old. A fresh `updated` over it read as current off the holder (ar-7982).
+  mkdir -p "${STATUS%/*}"
+  printf 'state=working\nproject=p\nitem=old\ndetail=\nnext=\nupdated=%s\n' "$(( $(date +%s) - 3600 ))" > "$STATUS"
+  touch -d '1 hour ago' "$STATUS"
+  cp -p "$STATUS" "$SANDBOX/status.before"
   FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_OUT='fleet-lease: b holds the fleet lease until 10:00 (on origin)' SERVICE_RESULT=exec-condition run "$AGENTCTL_BIN" report --name alpha --lifecycle stop
-  assert_equal "$(field state)" 'idle'
-  assert_equal "$(field detail)" 'b holds the fleet lease until 10:00 (on origin)'
+  assert_success
+  cmp "$STATUS" "$SANDBOX/status.before"
+  [ "$(stat -c %Y "$STATUS")" = "$(stat -c %Y "$SANDBOX/status.before")" ]
   # The fire was the holder's run: liveness here reads lease_skip, and a start here ends it.
   assert_equal "$(cat "$AGENTCTL_STATE_DIR/alpha/lease_skip")" 'b holds the fleet lease until 10:00 (on origin)'
   "$AGENTCTL_BIN" report --name alpha --lifecycle start
@@ -431,17 +437,22 @@ line() { sed -n "${1}p" "$AGENTCTL_STATE_DIR/runs.jsonl"; }
   assert_equal "$(field state)" 'idle'
 }
 
-# A skipped start mirrors only its own runner: the whole snapshot cost about 9s of CPU on every
-# lease-skipped tick of every singleton (ar-7541). A run's stop still publishes the whole diff.
-@test "a skipped start publishes only that runner's entity; a run's stop publishes the whole diff (ar-7541)" {
+# A status write mirrors only its own runner: the whole snapshot cost about 9s of CPU on every
+# lease-skipped tick of every singleton (ar-7541), and 5s and up to 1G inside every runner unit (ar-8477).
+@test "every status write publishes only that runner's entity (ar-7541, ar-8477)" {
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s/publish.args"\n' "$SANDBOX" \
     > "$SANDBOX/bin/agent-mqtt-publish"
   chmod +x "$SANDBOX/bin/agent-mqtt-publish"
-  FLEET_LEASE_STUB_RC=1 SERVICE_RESULT=exec-condition run "$AGENTCTL_BIN" report --name alpha --lifecycle stop
+  SERVICE_RESULT=exec-condition run "$AGENTCTL_BIN" report --name alpha --lifecycle stop
   assert_success
   SERVICE_RESULT=success run "$AGENTCTL_BIN" report --name alpha --lifecycle stop
   assert_success
-  assert_equal "$(cat "$SANDBOX/publish.args")" $'--quiet --runner alpha\n--quiet'
+  # Another machine's lease skip changes no status, so it publishes nothing (ar-7982).
+  FLEET_LEASE_STUB_RC=1 SERVICE_RESULT=exec-condition run "$AGENTCTL_BIN" report --name alpha --lifecycle stop
+  assert_success
+  run "$AGENTCTL_BIN" report --name beta state=working
+  assert_success
+  assert_equal "$(cat "$SANDBOX/publish.args")" $'--quiet --runner alpha\n--quiet --runner alpha\n--quiet --runner beta'
 }
 
 # The start report publishes in the background: ExecStartPost's 15s timeout is shared with the
@@ -453,7 +464,7 @@ line() { sed -n "${1}p" "$AGENTCTL_STATE_DIR/runs.jsonl"; }
 @test "a start report does not wait for the publisher" {
   mkfifo "$SANDBOX/ran"
   exec 7<>"$SANDBOX/ran"
-  printf '#!/usr/bin/env bash\necho up > "%s/ran"\nsleep 30\n' "$SANDBOX" \
+  printf '#!/usr/bin/env bash\necho "$*" > "%s/ran"\nsleep 30\n' "$SANDBOX" \
     > "$SANDBOX/bin/agent-mqtt-publish"
   chmod +x "$SANDBOX/bin/agent-mqtt-publish"
   local t0=$SECONDS
@@ -463,5 +474,6 @@ line() { sed -n "${1}p" "$AGENTCTL_STATE_DIR/runs.jsonl"; }
   assert_equal "$(field state)" 'working'
   read -r -t 10 -u 7 line
   exec 7>&-
-  assert_equal "$line" up
+  # It publishes this runner alone, as every status write does (ar-8477).
+  assert_equal "$line" '--quiet --runner alpha'
 }

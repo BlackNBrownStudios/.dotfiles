@@ -44,7 +44,7 @@ echo "claude-acct $*" >> "$NOTES_FIXTURE/calls.log"; rm -f "$HOME/.agent/parked/
   pr_ledger s1 pr o/r; run pr_event "$f"; assert_output wait
 }
 
-@test "unpark_pr_waits: a why=pr ledger resumes on its PR's merge or red head, the event in the resume and the log" {
+@test "unpark_pr_waits: a why=pr ledger resumes on its PR's merge or red head, the event in the resume and its output" {
   acct_unpark
   pr_ledger s1 pr o/r#7
   pr_store MERGED
@@ -52,7 +52,6 @@ echo "claude-acct $*" >> "$NOTES_FIXTURE/calls.log"; rm -f "$HOME/.agent/parked/
   assert_success
   assert_called 'claude-acct unpark s1 --event merged'
   assert_output --partial 'unparked s1: PR o/r#7 merged'
-  grep -q 'unparked s1: PR o/r#7 merged' "$LOG" || fail "the run log names no PR event"
   [ ! -e "$HOME/.agent/parked/s1" ] || fail "the resumed ledger is still there"
   pr_ledger s2 pr o/r#7
   pr_store OPEN FAIL

@@ -11,6 +11,8 @@
 # skill, assert the specific finding. The two positive tests at the end guard the
 # other direction (a valid corpus must pass, and an EMPTY corpus must NOT).
 
+bats_require_minimum_version 1.5.0
+
 setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
@@ -805,6 +807,9 @@ project() { run "$DRIFT" --lint "$REPO" --profile project; }
 {"type":"user","turnOrigin":"human","cwd":"/p",$ts,"message":{"role":"user","content":"<command-name>/by-slash</command-name>"}}
 {"type":"assistant","cwd":"/p",$ts,"message":{"content":[{"type":"tool_use","name":"Skill","input":{"skill":"by-tool"}}]}}
 JSONL
+  # A file last written before the window: the corpus reaches back over all 90d, so UNUSED is judged.
+  : > "$HOME/empty/tx/-p/old.jsonl"
+  touch -d '120 days ago' "$HOME/empty/tx/-p/old.jsonl"
   CLAUDE_SKILLS="$HOME/empty/skills" DOTFILES="$HOME/empty/pub" \
   DOTFILES_PRIVATE="$HOME/empty/priv" \
   CLAUDE_MD="$HOME/empty/CLAUDE.md" CLAUDE_TRANSCRIPTS="$HOME/empty/tx" \
@@ -830,7 +835,8 @@ mkdeployed() {
   } > "$d/SKILL.md"
 }
 
-# listing_report <budget>: a deployed tree in the sandbox and nothing else.
+# listing_report <budget>: a deployed tree in the sandbox and nothing else. Its empty transcripts
+# cover no window, so the report notes that on stderr; $output is the report alone.
 listing_report() {
   mkdir -p "$HOME/empty/skills" "$HOME/empty/pub" "$HOME/empty/priv" "$HOME/empty/tx" "$HOME/empty/commands"
   : > "$HOME/empty/CLAUDE.md"
@@ -838,7 +844,7 @@ listing_report() {
   DOTFILES="$HOME/empty/pub" DOTFILES_PRIVATE="$HOME/empty/priv" \
   CLAUDE_MD="$HOME/empty/CLAUDE.md" CLAUDE_TRANSCRIPTS="$HOME/empty/tx" \
   SKILL_LISTING_MAX="$1" \
-    run "$DRIFT" "${@:2}"
+    run --separate-stderr "$DRIFT" "${@:2}"
 }
 
 @test "LISTBUDGET: a listing over the budget reports its size" {

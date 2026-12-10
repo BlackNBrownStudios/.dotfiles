@@ -15,6 +15,9 @@ use chrono::{DateTime, Duration, FixedOffset};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
+mod lanes;
+pub use lanes::Lane;
+
 /// The chain's steps, in order: the stage registry's states (`flow.json`, [`crate::stages`]). `done` is
 /// terminal: it counts arrivals, never what sits in it. Empty when the registry is unreadable, which
 /// [`print`] refuses before any replay.
@@ -61,7 +64,11 @@ fn moves(e: &Event) -> Vec<Move> {
             v.extend(id.map(|i| mv(Key::Row(i), Some("backlog"), None)));
             v
         }
-        "dup" => vec![mv(line_key(e), None, Some("inbox"))],
+        // A `dup` row write (an add that joined an open row, `similar.rs`) is keyed by that row's
+        // words and closes no inbox line.
+        "dup" if e.stage.as_deref() != Some("backlog") => {
+            vec![mv(line_key(e), None, Some("inbox"))]
+        }
         "answered" if e.from == "outbox" => vec![mv(line_key(e), None, Some("inbox"))],
         "added" => id
             .map(|i| vec![mv(Key::Row(i), Some("backlog"), None)])
@@ -129,6 +136,10 @@ pub struct Row {
     pub dwell_n: usize,
     pub dwell_p50_min: Option<i64>,
     pub dwell_p90_min: Option<i64>,
+    /// Minutes the subjects that left the step in the window spent in it inside the window (a stay
+    /// begun before it counts from its start). fleet-bench adds the live queue's own stock to it for
+    /// a step's `work_min_24h`, since the record's open count drifts from the queue folders.
+    pub left_work_min_24h: i64,
     /// The queue items the record holds in the step, by slug, so a reader can set each against
     /// the queue folders.
     pub items: Vec<String>,
@@ -315,10 +326,10 @@ pub fn replay(
     events: &[Event],
     from: DateTime<FixedOffset>,
     to: DateTime<FixedOffset>,
-) -> Vec<Row> {
+) -> (Vec<Row>, Vec<Lane>) {
     let mut at: HashMap<Key, (&'static str, DateTime<FixedOffset>)> = HashMap::new();
     let mut rows = blank_rows();
-    let mut dwell: Vec<Vec<i64>> = vec![vec![]; steps().len()];
+    let mut stays = lanes::Stays::new(steps().len());
     let idx = |s: &str| steps().iter().position(|x| *x == s).unwrap_or(0);
     let back = |h| (to - Duration::hours(h)).max(from);
     let (h1, h6, h24) = (back(1), back(6), from);
@@ -368,7 +379,7 @@ pub fn replay(
                 r.out_6h += usize::from(ts > h6);
                 r.out_1h += usize::from(ts > h1);
                 if let Some((_, since)) = was.filter(|_| ts > h24) {
-                    dwell[idx(s)].push((ts - since).num_minutes());
+                    stays.left(r, idx(s), &m.key, (since, ts, h24));
                 }
             }
             match m.to {
@@ -394,7 +405,7 @@ pub fn replay(
         }
     }
     hold_open(&mut rows, &at, to);
-    for (r, d) in rows.iter_mut().zip(dwell.iter_mut()) {
+    for (r, d) in rows.iter_mut().zip(stays.dwell.iter_mut()) {
         r.items.sort_unstable();
         d.sort_unstable();
         r.dwell_n = d.len();
@@ -408,7 +419,7 @@ pub fn replay(
         r.lead_p50_min = pct(&lead, 50);
         r.lead_p90_min = pct(&lead, 90);
     }
-    rows
+    (rows, stays.lanes(&at, h24, to))
 }
 
 fn cell(v: Option<i64>) -> String {
@@ -484,7 +495,7 @@ pub fn print(p: &crate::config::Profile, json: bool, w: Window) -> anyhow::Resul
         return Ok(2);
     }
     let events = crate::ingest::all(p);
-    let rows = replay(&events, from, to);
+    let (rows, lanes) = replay(&events, from, to);
     if json {
         println!(
             "{}",
@@ -493,7 +504,7 @@ pub fn print(p: &crate::config::Profile, json: bool, w: Window) -> anyhow::Resul
                 "items_since": since(&events, true),
                 "from": from.to_rfc3339(),
                 "to": to.to_rfc3339(),
-                "steps": rows
+                "steps": rows, "lanes": lanes
             })
         );
         return Ok(0);
@@ -604,7 +615,7 @@ mod tests {
 
     /// The default window: the 24 hours before `now()`.
     fn run(events: &[Event]) -> Vec<Row> {
-        replay(events, now() - Duration::hours(24), now())
+        replay(events, now() - Duration::hours(24), now()).0
     }
 
     fn at(ts: &str) -> DateTime<FixedOffset> {
@@ -775,6 +786,48 @@ mod tests {
         let rows = run(&events);
         let inbox = get(&rows, "inbox");
         assert_eq!((inbox.open, inbox.out_24h), (0, 2));
+    }
+
+    /// A closer joins the line it closes by its key, whatever words it shows: a `filed` that shows
+    /// the row's reworded text closes the line it carries the key of, and one with no key does not.
+    #[test]
+    fn a_closer_with_the_key_of_its_line_closes_it_whatever_words_it_shows() {
+        let mut filed = ev(
+            "10:05",
+            "filed",
+            "ar",
+            "ar",
+            "fix the gate, reworded as a row",
+        );
+        let open = |e: &Event| {
+            let events = vec![
+                ev("10:00", "added", "outbox", "", "fix the gate #p:ar"),
+                e.clone(),
+            ];
+            get(&run(&events), "inbox").open
+        };
+        assert_eq!(open(&filed), 1, "no key: the reworded words match no line");
+        filed.key = Some(agent_core::lines::fold_line("fix the gate #p:ar"));
+        assert_eq!(open(&filed), 0);
+    }
+
+    /// A `dup` row write (an add that joined an open row, `similar.rs`) is keyed by the twin row's
+    /// words and closes no inbox line; the `dup` of a filing does. Negative control: with the
+    /// stage test off, the first line closes.
+    #[test]
+    fn a_dup_row_write_closes_no_inbox_line() {
+        let mut dup = ev("10:05", "dup", "ar", "", "one");
+        dup.stage = Some("backlog".into());
+        let open = |e: &Event| {
+            get(
+                &run(&[ev("10:00", "added", "outbox", "", "one"), e.clone()]),
+                "inbox",
+            )
+            .open
+        };
+        assert_eq!(open(&dup), 1);
+        dup.stage = Some("intake".into());
+        assert_eq!(open(&dup), 0);
     }
 
     /// A line of tags alone has no words to key on, so it keys on its text: two such lines are two.
@@ -1082,7 +1135,7 @@ mod tests {
 
     #[test]
     fn a_window_in_the_past_counts_its_events_and_holds_the_state_at_its_end() {
-        let rows = replay(&window_events(), at("09:30"), at("11:00"));
+        let rows = replay(&window_events(), at("09:30"), at("11:00")).0;
         let (queued, running) = (get(&rows, "queued"), get(&rows, "running"));
         // Only the 10:00 move is in the window; b's 12:00 add and 12:30 move are later.
         assert_eq!((queued.in_24h, queued.out_24h), (0, 1));
@@ -1097,13 +1150,13 @@ mod tests {
     #[test]
     fn the_hour_figures_measure_back_from_the_end_and_stop_at_the_start() {
         let events = window_events();
-        let rows = replay(&events, at("00:00"), at("13:00"));
+        let rows = replay(&events, at("00:00"), at("13:00")).0;
         let running = get(&rows, "running");
         assert_eq!((running.in_1h, running.in_6h, running.in_24h), (1, 2, 2));
         let queued = get(&rows, "queued");
         assert_eq!((queued.in_1h, queued.in_6h, queued.in_24h), (0, 2, 2));
         // A window of two hours clamps the 6h figure to it.
-        let rows = replay(&events, at("11:00"), at("13:00"));
+        let rows = replay(&events, at("11:00"), at("13:00")).0;
         let queued = get(&rows, "queued");
         assert_eq!((queued.in_6h, queued.in_24h), (1, 1));
     }
@@ -1124,7 +1177,7 @@ mod tests {
             done("13:00", "b", "running -> done (failed)"),
             done("14:00", "c", "running -> done (ok)"),
         ];
-        let rows = replay(&events, at("10:00"), at("13:30"));
+        let rows = replay(&events, at("10:00"), at("13:30")).0;
         let d = get(&rows, "done");
         assert_eq!((d.done_ok, d.done_failed, d.in_24h), (Some(1), Some(1), 2));
         assert_eq!(get(&rows, "queued").done_ok, None);

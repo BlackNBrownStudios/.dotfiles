@@ -3,7 +3,7 @@
 # `hub bar --json` .chain on the retained agents/<host>/summary/bar (plan jsut-vectorized-crown P3).
 # What these pin: each node's text, class and tooltip come from the document and nothing is counted
 # here; a count over 999 is shortened; a `N stuck` sub shows as xN; an unread count is a red `-`;
-# no document, one older than LATE_SECS, or one with no node for the state reads `<word> ?` in amber;
+# no document, one older than STALE_SECS (three missed minute sends), or one with no node for the state reads `<word> ?` in amber;
 # a node's summary lines (the Running node's one per machine) sit above its rows; the summary and
 # rows are capped to the bar channel's lines with +N more; what hub-core could not read shows in
 # amber; the chain chips share one broker read; the modules are gated and registered.
@@ -135,14 +135,30 @@ send() {
   run "$MODULE" inbox
   assert_equal "$(text)" "<span color='$Y'>In ?</span>"
   assert_equal "$(class)" warn
-  assert_output --partial "no summary/bar on broker.test"
+  assert_output --partial "no host sent a summary/bar on agents/+/summary/bar"
+  rm -f "$CHAIN_CACHE"
+  MQTT_SUB_FIXTURE="$FX/none" MQTT_SUB_RC=1 run "$MODULE" inbox
+  assert_equal "$(text)" "<span color='$Y'>In ?</span>"
+  assert_output --partial "cannot reach the broker broker.test:1883"
   rm -f "$CHAIN_CACHE"
   send main 99000 '[]' "$(mknode inbox In '"5"' "" ok "" 0)"
   run "$MODULE" inbox
   assert_equal "$(text)" "<span color='$Y'>In ?</span>"
-  assert_output --partial "summary/bar is 16m old"
+  assert_output --partial "the newest summary/bar is 16m old (from main)"
   run "$MODULE" queued
   assert_equal "$(text)" "<span color='$Y'>queued ?</span>"
+}
+
+@test "a document three minutes old still draws its count, one second older reads ?" {
+  send main 99820 '[]' "$(mknode done Done '"7"' "" ok "" 0)"
+  run "$MODULE" done
+  assert_equal "$(text)" "<span color='$D'>Done</span> 7"
+  rm -f "$CHAIN_CACHE"
+  : > "$FX/msgs"
+  send main 99819 '[]' "$(mknode done Done '"7"' "" ok "" 0)"
+  run "$MODULE" done
+  assert_equal "$(text)" "<span color='$Y'>Done ?</span>"
+  assert_output --partial "summary/bar is 3m old"
 }
 
 @test "the newest document wins over a former lease holder's retained copy" {

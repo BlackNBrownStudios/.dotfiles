@@ -202,6 +202,16 @@ link_fixture() {
   report | grep -q 'langfuse: no URL (SO_LF_URL)'
 }
 
+@test "langfuse: a key file written ~/... (systemd's EnvironmentFile expands nothing) reads from HOME (ar-8569)" {
+  lf_setup
+  mkdir -p "$HOME/.local/state/agentctl"
+  cp "$SO_LF_KEY_FILE" "$HOME/.local/state/agentctl/langfuse-api.key"
+  export SO_LF_KEY_FILE='~/.local/state/agentctl/langfuse-api.key'
+  run "$SUBJECT" run
+  assert_success
+  report | grep -q 'langfuse: 38 score(s) for 4 session(s)'
+}
+
 @test "langfuse: with no key file the run still works and says it skipped the push, naming the file" {
   export SO_LF_URL=http://langfuse.test SO_LF_KEY_FILE="$BATS_TEST_TMPDIR/none.key"
   run "$SUBJECT" run

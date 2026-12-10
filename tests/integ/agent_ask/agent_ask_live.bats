@@ -35,8 +35,8 @@ load 'common'
   run "$AGENT_ASK" show "$id"; assert_line 'status: pending'
   export AGENT_ASK_DELAY_RULES=ship_deploy@repo=0
   id="$("$AGENT_ASK" post --project demo --kind approval 'merge #4?')"
-  assert [ "$(grep -c 'merge #4' "$BATS_TEST_TMPDIR/judge.calls")" = 0 ]
-  run "$AGENT_ASK" show "$id"; assert_line 'status: pending'
+  # The judge scores its level, and an answerable verdict at a live cell still leaves it the human's.
+  run "$AGENT_ASK" show "$id"; assert_line 'status: pending'; assert_line 'judge: human'; assert_line 'judge_level: self'
   fake_judge "$(score knowledge)"
   id="$(live_post sid-c 'human call?')"
   run "$AGENT_ASK" show "$id"; assert_line 'status: pending'
@@ -161,14 +161,14 @@ load 'common'
   fake_judge "$(SCORE_LEVEL=repo score knowledge)"
   id="$(CLAUDE_CODE_SESSION_ID=sid-g3 "$AGENT_ASK" post "${gate[@]}" 'merge #7?' 2>/dev/null)"
   run "$AGENT_ASK" show "$id"; assert_line 'status: pending'; assert_line 'judge_rule: knowledge'
-  # Negative control: the same repo verdict on an approval never reaches the model.
+  # Negative control: the same repo verdict on an approval is scored for its level and never answers it.
   fake_judge "$(SCORE_LEVEL=repo score ship_deploy)"
   rm -f "$BATS_TEST_TMPDIR/judge.calls"
   local approval=(--project demo --kind approval --options 'approve=merge the PR|hold=leave it open' --recommend approve
     --context 'the PR is the change under test')
   id="$(CLAUDE_CODE_SESSION_ID=sid-g4 "$AGENT_ASK" post "${approval[@]}" 'merge #8?' 2>/dev/null)"
-  assert [ ! -e "$BATS_TEST_TMPDIR/judge.calls" ]
   run "$AGENT_ASK" show "$id"; assert_line 'kind: approval'; assert_line 'status: pending'; assert_line 'judge_rule: gate'
+  assert_line 'judge: human'; assert_line 'judge_level: repo'
 }
 
 # judged_ask <id> <level>: a pending ship_deploy ask the judge would answer `fix`, at <level>.
@@ -254,6 +254,9 @@ audit_of() {
   export AGENT_ASK_DELAY_RULES=ship_deploy@repo=0 AGENT_ASK_JUDGE_TIMEOUT=1
   mkfifo "$BATS_TEST_TMPDIR/never"
   stuck_judge() {
+    # A 1s guard on a loaded runner can end the stub before its first line logs: the file exists
+    # for the count either way (run 48376257955).
+    : >> "$BATS_TEST_TMPDIR/stuck.calls"
     printf '#!/usr/bin/env bash\necho call >> "%s"\nread -r _ < "%s"\n' \
       "$BATS_TEST_TMPDIR/stuck.calls" "$BATS_TEST_TMPDIR/never" > "$BATS_TEST_TMPDIR/judge"
     chmod +x "$BATS_TEST_TMPDIR/judge"; export AGENT_ASK_JUDGE_CMD="$BATS_TEST_TMPDIR/judge"

@@ -1056,7 +1056,8 @@ mod tests {
     fn the_chips_split_the_rows() {
         let r = rows(&state(), &vocab(), &feed(), &[]);
         let v = View::new::<SessionRow>("", "", "", "");
-        let n: Vec<(&str, usize)> = v.states(&r).iter().map(|c| (c.name, c.n)).collect();
+        let chips = v.states(&r);
+        let n: Vec<(&str, usize)> = chips.iter().map(|c| (&*c.name, c.n)).collect();
         assert_eq!(
             n,
             [

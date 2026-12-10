@@ -37,7 +37,7 @@ load 'common'
   AGENT_LAND_CHECKS_POLL=0 AGENT_LAND_CHECKS_TRIES=3 AGENT_LAND_CHECKS_FIRST_RUN_TRIES=5 run "$LAND" 42 --item ship
   assert_success
   assert_line --index 2 'checks: none reported'
-  run grep -c 'pr checks 42 --watch' "$LOG"
+  run grep -c 'pr checks 42$' "$LOG"
   assert_output 3
 }
 
@@ -51,7 +51,7 @@ load 'common'
   assert_success
   assert_line 'checks: none reported yet, which this land would refuse; waiting up to 5 x 7s for the head'"'"'s first run'
   assert_line 'landed #42'
-  run grep -c 'pr checks 42 --watch' "$LOG"
+  run grep -c 'pr checks 42$' "$LOG"
   assert_output 5
   # One CHECKS_POLL sleep inside CHECKS_TRIES, then the queued cadence.
   run grep '^sleep' "$LOG"
@@ -64,7 +64,7 @@ load 'common'
   AGENT_LAND_CHECKS_POLL=0 AGENT_LAND_CHECKS_QUEUED_POLL=7 AGENT_LAND_CHECKS_TRIES=2 AGENT_LAND_CHECKS_FIRST_RUN_TRIES=3 run "$LAND" 42 --item ship --ran-checks
   assert_failure 1
   assert_output --partial 'checks failed: none reported, and --ran-checks lands only on checks that ran green'
-  run grep -c 'pr checks 42 --watch' "$LOG"
+  run grep -c 'pr checks 42$' "$LOG"
   assert_output 5
   run grep -c 'pr merge' "$LOG"
   assert_output 0
@@ -90,7 +90,7 @@ load 'common'
   assert_failure 1
   assert_output --partial 'checks failed: none reported, and --ran-checks lands only on checks that ran green'
   refute_output --partial 'none reported yet'
-  run grep -c 'pr checks 42 --watch' "$LOG"
+  run grep -c 'pr checks 42$' "$LOG"
   assert_output 2
 }
 
@@ -207,7 +207,7 @@ fj_runs() {   # <run> <status> posted first, then <run> <status> posted last, fo
   AGENT_LAND_CHECKS_POLL=0 AGENT_LAND_CHECKS_TRIES=2 run "$LAND" 42 --item ship
   assert_success
   # 3 polls see a queued run (the bound never counts), then 2 more see none
-  run grep -c 'pr checks 42 --watch' "$LOG"
+  run grep -c 'pr checks 42$' "$LOG"
   assert_output 5
   # a queued run is re-read a minute apart, not at the no-checks cadence (ar-1345)
   run grep '^sleep' "$LOG"
@@ -223,7 +223,7 @@ fj_runs() {   # <run> <status> posted first, then <run> <status> posted last, fo
   assert_line 'checks: cancelled: Checks; waiting on the newer run of its workflow on the head'
   assert_line 'checks: green'
   assert_line 'landed #42'
-  run grep -c 'pr checks 42 --watch' "$LOG"
+  run grep -c 'pr checks 42$' "$LOG"
   assert_output 2
   run grep '^sleep' "$LOG"
   assert_output 'sleep 60'
@@ -238,7 +238,7 @@ fj_runs() {   # <run> <status> posted first, then <run> <status> posted last, fo
   assert_failure 1
   assert_output --partial 'checks failed: cancelled: Checks, and no run of its workflow is left on the head to replace it'
   refute_line 'checks: green'
-  run grep -c 'pr checks 42 --watch' "$LOG"
+  run grep -c 'pr checks 42$' "$LOG"
   assert_output 2
   run grep -c 'pr merge' "$LOG"
   assert_output 0
@@ -266,11 +266,11 @@ RERUN_GAP='[{"name":"shard weights","bucket":"pass","workflow":"shell tests"},{"
   assert_success
   assert_line 'checks: green so far, but a run on the head has no check for its jobs yet (a re-run, or a workflow with none listed); waiting on it'
   assert_line 'landed #42'
-  run grep -c 'pr checks 42 --watch' "$LOG"
+  run grep -c 'pr checks 42$' "$LOG"
   assert_output 2
   run grep '^sleep' "$LOG"
   assert_output 'sleep 60'
-  [ "$(grep -n 'pr checks 42 --watch' "$LOG" | tail -1 | cut -d: -f1)" -lt "$(grep -n 'gh pr merge 42' "$LOG" | cut -d: -f1)" ]
+  [ "$(grep -n 'pr checks 42$' "$LOG" | tail -1 | cut -d: -f1)" -lt "$(grep -n 'gh pr merge 42' "$LOG" | cut -d: -f1)" ]
 }
 
 @test "a green watch while a run of a workflow no check lists is pending: it waits, then lands (ar-6084)" {
@@ -281,7 +281,7 @@ RERUN_GAP='[{"name":"shard weights","bucket":"pass","workflow":"shell tests"},{"
   assert_success
   assert_line 'checks: green so far, but a run on the head has no check for its jobs yet (a re-run, or a workflow with none listed); waiting on it'
   assert_line 'landed #42'
-  run grep -c 'pr checks 42 --watch' "$LOG"
+  run grep -c 'pr checks 42$' "$LOG"
   assert_output 2
 }
 
@@ -299,11 +299,11 @@ GATE_LISTED='[{"name":"gate guard","bucket":"pass","workflow":"gate guard"},{"na
   assert_success
   assert_line 'checks: green so far, but origin/main requires gate, which the head has not registered yet; waiting on it'
   assert_line 'landed #42'
-  run grep -c 'pr checks 42 --watch' "$LOG"
+  run grep -c 'pr checks 42$' "$LOG"
   assert_output 3
   run grep -c '^sleep 60$' "$LOG"
   assert_output 2
-  [ "$(grep -n 'pr checks 42 --watch' "$LOG" | tail -1 | cut -d: -f1)" -lt "$(grep -n 'gh pr merge 42' "$LOG" | cut -d: -f1)" ]
+  [ "$(grep -n 'pr checks 42$' "$LOG" | tail -1 | cut -d: -f1)" -lt "$(grep -n 'gh pr merge 42' "$LOG" | cut -d: -f1)" ]
 }
 
 @test "a green watch that lists no check branch protection requires: it waits the same (ar-6328)" {
@@ -344,7 +344,7 @@ GATE_LISTED='[{"name":"gate guard","bucket":"pass","workflow":"gate guard"},{"na
   run "$LAND" 42 --item ship
   assert_success
   refute_output --partial 'has not registered yet'
-  run grep -c 'pr checks 42 --watch' "$LOG"
+  run grep -c 'pr checks 42$' "$LOG"
   assert_output 1
 }
 
@@ -354,9 +354,9 @@ GATE_LISTED='[{"name":"gate guard","bucket":"pass","workflow":"gate guard"},{"na
   run "$LAND" 42 --item ship
   assert_success
   assert_line 'landed #42'
-  run grep -c 'pr checks 42 --watch' "$LOG"
+  run grep -c 'pr checks 42$' "$LOG"
   assert_output 2
-  [ "$(grep -n 'pr checks 42 --watch' "$LOG" | tail -1 | cut -d: -f1)" -lt "$(grep -n 'gh pr merge 42' "$LOG" | cut -d: -f1)" ]
+  [ "$(grep -n 'pr checks 42$' "$LOG" | tail -1 | cut -d: -f1)" -lt "$(grep -n 'gh pr merge 42' "$LOG" | cut -d: -f1)" ]
 }
 
 @test "a green watch beside a first attempt of its own workflow or a run waiting on approval lands at once; a failed runs read is never green (ar-6084)" {
@@ -389,7 +389,7 @@ GATE_LISTED='[{"name":"gate guard","bucket":"pass","workflow":"gate guard"},{"na
   assert_success
   assert_line 'checks: green (cancelled: fast tier (${{ matrix.tier }} ${{ matrix.shard }}), a matrix job of an older run of its workflow on the head)'
   assert_line 'landed #42'
-  run grep -c 'pr checks 42 --watch' "$LOG"
+  run grep -c 'pr checks 42$' "$LOG"
   assert_output 1
   run grep -c '^sleep' "$LOG"
   assert_output 0
@@ -463,7 +463,7 @@ GATE_LISTED='[{"name":"gate guard","bucket":"pass","workflow":"gate guard"},{"na
   assert_success
   assert_line 'checks: failed: Checks; waiting on the newer run of its workflow on the head'
   assert_line 'landed #42'
-  run grep -c 'pr checks 42 --watch' "$LOG"
+  run grep -c 'pr checks 42$' "$LOG"
   assert_output 2
   run grep '^sleep' "$LOG"
   assert_output 'sleep 60'
@@ -480,7 +480,7 @@ GATE_LISTED='[{"name":"gate guard","bucket":"pass","workflow":"gate guard"},{"na
   assert_success
   assert_line 'checks: failed: Checks; waiting on the newer run of its workflow on the head'
   assert_line 'landed #42'
-  run grep -c 'pr checks 42 --watch' "$LOG"
+  run grep -c 'pr checks 42$' "$LOG"
   assert_output 2
 }
 
@@ -520,7 +520,7 @@ GATE_LISTED='[{"name":"gate guard","bucket":"pass","workflow":"gate guard"},{"na
   assert_failure 1
   assert_output --partial 'checks failed: Checks'
   refute_output --partial 'waiting on the newer run'
-  run grep -c 'pr checks 42 --watch' "$LOG"
+  run grep -c 'pr checks 42$' "$LOG"
   assert_output 1
   run grep -c 'pr merge' "$LOG"
   assert_output 0
@@ -605,7 +605,7 @@ GATE_LISTED='[{"name":"gate guard","bucket":"pass","workflow":"gate guard"},{"na
   assert_line 'checks: only skipping reported; waiting'
   assert_line 'checks: green'
   assert_line 'landed #42'
-  run grep -c 'pr checks 42 --watch' "$LOG"
+  run grep -c 'pr checks 42$' "$LOG"
   assert_output 2
   run grep '^sleep' "$LOG"
   assert_output 'sleep 60'
@@ -754,5 +754,52 @@ pending_checks() {
   assert_output --partial 'wait: not handed off (agent-queue: ship has handed off 2 times'
   assert_output --partial 'checks failed: timed out waiting for checks after 3s'
   run grep -c . "$SANDBOX/handoff.log"
+  assert_output 1
+}
+
+# The checks wait is a plain `gh pr checks`, which the gh wrapper routes to the App, every 60s while one is
+# pending: a `gh pr checks --watch` is never routed and spent 4 GraphQL calls per 30s of the human's budget.
+@test "checks pending for two reads, then green: read every 60s, never with --watch, and it lands" {
+  printf '%s\n' pending pending green >"$NOTES_FIXTURE/checks.seq"
+  clock_sleep
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'checks: green'
+  assert_line 'landed #42'
+  run grep -c 'pr checks 42$' "$LOG"
+  assert_output 3
+  run grep -c -- '--watch' "$LOG"
+  assert_output 0
+  run grep '^sleep' "$LOG"
+  assert_output $'sleep 60\nsleep 60'
+}
+
+@test "a check that fails while others are pending stops at checks at that read, naming it" {
+  printf '%s\n' pending $'Checks\tfail\t1m' >"$NOTES_FIXTURE/checks.seq"
+  printf 'Checks\n' >"$NOTES_FIXTURE/checks.failed"
+  clock_sleep
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'checks failed: Checks'
+  run grep -c 'pr checks 42$' "$LOG"
+  assert_output 2
+  run grep -c 'pr merge' "$LOG"
+  assert_output 0
+}
+
+@test "checks still pending at CHECKS_WATCH_TIMEOUT end the wait at the bound (124), then the rollup's conclusion decides" {
+  printf 'pending\n%.0s' 1 2 3 4 5 >"$NOTES_FIXTURE/checks.seq"
+  printf '%s\n' '{"statusCheckRollup":[{"name":"Checks (docs)","workflowName":"Checks","status":"COMPLETED","completedAt":"2026-11-22T10:00:00Z","conclusion":"SUCCESS","detailsUrl":"https://github.com/o/r/actions/runs/1/job/137130856490"}]}' >"$NOTES_FIXTURE/checks.rollup"
+  clock_sleep
+  AGENT_LAND_CHECKS_WATCH_TIMEOUT=150 run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'checks: green'
+  assert_line 'landed #42'
+  # 150s: reads at 0, 60 and 120, the last sleep cut to the 30s left, then the bound
+  run grep -c 'pr checks 42$' "$LOG"
+  assert_output 3
+  run grep '^sleep' "$LOG"
+  assert_output $'sleep 60\nsleep 60\nsleep 30'
+  run grep -c 'pr view 42 --json statusCheckRollup' "$LOG"
   assert_output 1
 }

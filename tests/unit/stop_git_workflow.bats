@@ -107,6 +107,16 @@ item_session() {
   grep -qxF "store-sync --now" "$SANDBOX/calls.log"
 }
 
+@test "hook.git-workflow.MODE report: a queue item's session is blocked as unpushed, and nothing is pushed or recorded" {
+  item_session
+  printf 'hook.git-workflow.MODE|report|0||t\n' > "$SETTINGS_OVERRIDES"
+  check "$S1"
+  assert_failure 2
+  [[ "$stderr" == *"FAILED: Branch 'feat/x' has 1 unpushed commit(s)"* ]]
+  [ "$(git -C "$SANDBOX/origin.git" rev-parse feat/x)" != "$(git -C "$REPO" rev-parse HEAD)" ]
+  [ ! -s "$SANDBOX/calls.log" ]
+}
+
 @test "a queue item's branch with no upstream is pushed to origin under its own name and tracks it" {
   item_session
   git -C "$REPO" checkout -q -b feat/y

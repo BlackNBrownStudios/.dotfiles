@@ -407,6 +407,38 @@ notes ptask shooter --agent drop sh-8 --dup sh-7"
   assert_not_called 'done'
 }
 
+# one_sheet <rows>: the project on one sheet (plan ar-7683-p4): the marker in its head, every row
+# on its own sheet, and no agent sheet.
+one_sheet() { rm -rf "$LAB/agent"; printf '# shooter\nVersion: v0.1.0 #dev\nSheet: one\n\n## Tasks\n%s\n' "$1" > "$LAB/README.md"; }
+
+@test "file: on one sheet an #owner/agent rollup is the agent's, its list read in place, so a rerun writes nothing (ar-8201)" {
+  license_row
+  epics '[{"id":"sh-1","system":"stage","title":"beta for shooter"}]'
+  one_sheet "$(rollup sh-7 beta low "$CL" "$LI" | sed '1s/ <!--/ #owner\/agent <!--/')"
+  run "$CHECK" shooter --file
+  assert_success
+  assert_line 'file: shooter #beta: 2 failing, 2 listed on sh-7 (0 new), 0 held by their own row, 0 closed or dropped, 0 met and closed'
+  assert_not_called 'ptask'
+  # NEGATIVE CONTROL: the same rollup untagged is the human's, so the agent files its own.
+  one_sheet "$(rollup sh-7 beta low "$CL" "$LI")"
+  run "$CHECK" shooter --file
+  assert_called 'notes ptask shooter --agent add chore(stage): meet the beta stage standard'
+}
+
+@test "file: on one sheet a passing #owner/agent twin closes by its id, and the human's twin stays (ar-8201)" {
+  epics '[{"id":"sh-1","system":"stage","title":"beta for shooter"}]'
+  printf '# log\n' > "$REPO/Assets/Games/Shooter/CHANGELOG.md"
+  one_sheet $'- [ ] chore(beta): A changelog #of/sh-1 #size/s #owner/agent <!-- id:sh-2 -->\n- [ ] chore(beta): A changelog #owner/human <!-- id:sh-3 -->'
+  parses '- [ ] chore(beta): A changelog #of/sh-1 #size/s #owner/agent <!-- id:sh-2 -->'
+  parses '- [ ] chore(beta): A changelog #owner/human <!-- id:sh-3 -->'
+  run "$CHECK" shooter --file
+  assert_success
+  assert_line --regexp '^met +sh-2 +A changelog$'
+  assert_called "notes ptask shooter --agent done sh-2 --proof check:project-stage-check shooter PASS $(date +%F)"
+  # NEGATIVE CONTROL: the human-owned twin is never closed.
+  assert_not_called 'done sh-3'
+}
+
 @test "file: --json reads a board past the kernel's 128 KB argument limit, not a quiet error" {
   epics '[{"id":"sh-1","system":"stage","title":"beta for shooter"}]'
   board_row '- [ ] chore(beta): A changelog #of/sh-1 #size/s <!-- id:sh-2 -->'

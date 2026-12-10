@@ -189,7 +189,7 @@ pub(super) fn watch(tx: broadcast::Sender<String>, off: WatchOff) -> Result<()> 
         boards::fleet_state().parent().map(Path::to_path_buf),
         Some(boards::shepherd_dir()),
         Some(boards::daylog_dir()),
-        // Sessions' Runners run ledger, and fleet-dispatch's verdicts and log.
+        // Sessions' Runners run ledger, and fleet-dispatch's verdicts.
         Some(hub_core::jobs::Paths::from_env().agentctl),
         Some(boards::dispatch_dir()),
         // agent-notify's ledger, for Log's Actions section.
@@ -366,8 +366,10 @@ pub(super) const RESYNC_EVENT: &str = r#"{"kind":"resync"}"#;
 pub(super) const COSTS_EVENT: &str = r#"{"kind":"costs"}"#;
 /// Events whose kept read is dropped before the page is told: a refresh that raced ahead would
 /// get the old snapshot back.
-const CACHED_EVENTS: [&str; 7] = [
+const CACHED_EVENTS: [&str; 9] = [
     COSTS_EVENT,
+    QUEUE_EVENT,
+    OUTBOX_EVENT,
     BUILDS_EVENT,
     PIPELINES_EVENT,
     STAGES_EVENT,
@@ -382,6 +384,11 @@ fn outdate_for(msg: &str) {
         BUILDS_EVENT => builds::outdate(),
         PIPELINES_EVENT => pipelines::outdate(),
         STAGES_EVENT => stages::outdate(),
+        QUEUE_EVENT => {
+            sprints::outdate();
+            board::outdate();
+        }
+        OUTBOX_EVENT => board::outdate(),
         SETTINGS_EVENT => {
             settings::outdate();
             costs::outdate();
@@ -398,6 +405,11 @@ pub(super) const PROPOSALS_EVENT: &str = r#"{"kind":"proposals"}"#;
 pub(super) const RELEASES_EVENT: &str = r#"{"kind":"releases"}"#;
 
 pub(super) const BUILDS_EVENT: &str = r#"{"kind":"builds"}"#;
+/// A queue item changed: the windows' state, the sprint pages' rows and the board feed read it.
+pub(super) const QUEUE_EVENT: &str = r#"{"kind":"queue"}"#;
+/// The outbox or notes' ingest log moved, which `notes` appends each row write to: the board
+/// feed and its stats read afresh.
+pub(super) const OUTBOX_EVENT: &str = r#"{"kind":"outbox"}"#;
 /// `settings` wrote the overrides file: the Settings tab and Costs' allowance line read afresh.
 pub(super) const SETTINGS_EVENT: &str = r#"{"kind":"settings"}"#;
 /// schedules-sync wrote state.json: the Pipelines section reads afresh.
@@ -480,8 +492,8 @@ pub(super) fn classify(p: &Path) -> Option<String> {
         return Some(r#"{"kind":"shepherd"}"#.to_string());
     }
     // Log's Actions section's own ledgers: the shepherd's log, agent-notify's (which has no
-    // extension) and the audit log. The dispatch log, the run ledger and the queue reach it as
-    // their own kinds.
+    // extension) and the audit log. Dispatch's events (the chain record), the run ledger and the queue
+    // reach it as their own kinds.
     if (parent == "shepherd" && name == "log.md")
         || (parent == "agent-notify" && name == "log")
         || (parent == "audit" && name == "actions.jsonl")
@@ -491,11 +503,11 @@ pub(super) fn classify(p: &Path) -> Option<String> {
     // Daily's outbox: the doc and the chain event log of what intake did with its lines. Before
     // `ext`, which reads any other `.jsonl` as a transcript.
     if name == "outbox.md" || (parent == "notes" && name == "ingest.jsonl") {
-        return Some(r#"{"kind":"outbox"}"#.to_string());
+        return Some(OUTBOX_EVENT.to_string());
     }
     let ext = p.extension()?.to_str()?;
     if (parent == "agentctl" && name == "runs.jsonl")
-        || (parent == "dispatch" && matches!(name, "verdicts.jsonl" | "log.md"))
+        || (parent == "dispatch" && name == "verdicts.jsonl")
     {
         return Some(r#"{"kind":"fleet"}"#.to_string());
     }
@@ -504,9 +516,7 @@ pub(super) fn classify(p: &Path) -> Option<String> {
         JSON if boards::is_proposal_file(&boards::proposals_dir(), p) => {
             Some(PROPOSALS_EVENT.to_string())
         }
-        MD if p.starts_with(hub_core::queue::store_dir()) => {
-            Some(r#"{"kind":"queue"}"#.to_string())
-        }
+        MD if p.starts_with(hub_core::queue::store_dir()) => Some(QUEUE_EVENT.to_string()),
         MD if p.starts_with(boards::asks_dir()) => Some(r#"{"kind":"asks"}"#.to_string()),
         MD if parent == "rundowns" => Some(r#"{"kind":"shepherd"}"#.to_string()),
         JSONL => {

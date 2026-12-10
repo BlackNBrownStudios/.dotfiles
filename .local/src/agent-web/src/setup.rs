@@ -1,8 +1,8 @@
 //! `/widget/setup`: hands a phone the widget key with no adb and no typing. Behind the session
 //! sign-in, never the widget key: an "Add to Tilecast" link (`tilecast://add?url=<base>/widget.json
-//! &auth=bearer&key=<key>`) and the same link as a QR for setting up from a computer. It never
-//! writes the key: home-config's ansible gives every host that can serve this page the same one. The
-//! key is only ever in this page's body.
+//! &auth=bearer&key=<key>`) and the same link as a QR for setting up from a computer, then one link
+//! per `WIDGETS` view, its `?cards=` in the URL. It never writes the key: home-config's ansible
+//! gives every host that can serve this page the same one. The key is only ever in this page's body.
 
 use std::fmt::Write;
 use std::path::Path;
@@ -16,6 +16,15 @@ use crate::{auth, Shared};
 
 const PAGE: &str = include_str!("setup.html");
 pub(crate) const PATH: &str = "/widget/setup";
+
+/// The one-view widgets the page offers beside the every-card one: a name and the card ids its
+/// `?cards=` lists (`hub_core::cards::ORDER`), drawn in that order (`cards::pick`). A new view is a
+/// row here; a new domain is a card in `hub_core::cards` first.
+const WIDGETS: &[(&str, &str)] = &[
+    ("Flow", "flow,board"),
+    ("Ops", "red,ci,alerts,health"),
+    ("Trader", "trader"),
+];
 
 pub async fn page(State(s): State<Shared>, headers: HeaderMap) -> Response {
     let signed_in = crate::signed_in(&s, &headers).is_some();
@@ -35,15 +44,23 @@ fn show(signed_in: bool, base: &str, key_file: &Path) -> Response {
     }
     let body = match auth::read_token(key_file) {
         Some(key) => {
-            let link = add_link(base, &key);
+            let link = add_link(base, &key, "");
             let qr = match qr_svg(&link) {
                 Some(svg) => format!(
                     r#"{svg}<p class="cap">Setting up from a computer? Scan this with the phone.</p>"#
                 ),
                 None => r#"<p class="err">The link is too long for a QR code.</p>"#.into(),
             };
+            let mut views = String::new();
+            for (name, cards) in WIDGETS {
+                let _ = write!(
+                    views,
+                    r#"<a class="btn" href="{}">Add {name} widget</a>"#,
+                    escape(&add_link(base, &key, cards))
+                );
+            }
             format!(
-                r#"<a class="btn" href="{}">Add to Tilecast</a>{qr}"#,
+                r#"<a class="btn" href="{}">Add to Tilecast</a>{qr}<p class="cap">Or one widget per view:</p>{views}"#,
                 escape(&link)
             )
         }
@@ -55,11 +72,16 @@ fn show(signed_in: bool, base: &str, key_file: &Path) -> Response {
     ([crate::widget::NO_STORE], Html(page)).into_response()
 }
 
-/// The link the Tilecast app's `tilecast://add` handler reads.
-fn add_link(base: &str, key: &str) -> String {
+/// The link the Tilecast app's `tilecast://add` handler reads, for the cards `cards` lists (every
+/// card when empty).
+fn add_link(base: &str, key: &str, cards: &str) -> String {
+    let url = match cards {
+        "" => format!("{base}/widget.json"),
+        c => format!("{base}/widget.json?cards={c}"),
+    };
     format!(
         "tilecast://add?url={}&auth=bearer&key={}",
-        auth::pct_encode(&format!("{base}/widget.json")),
+        auth::pct_encode(&url),
         auth::pct_encode(key)
     )
 }
@@ -138,6 +160,9 @@ mod tests {
             r#"href="tilecast://add?url=https%3A%2F%2Fagents.example%2Fwidget.json&amp;auth=bearer&amp;key=k3y%2B%2F""#
         ));
         assert!(html.contains(r#"<svg class="qr""#));
+        assert!(html.contains(
+            r#"href="tilecast://add?url=https%3A%2F%2Fagents.example%2Fwidget.json%3Fcards%3Dflow%2Cboard&amp;auth=bearer&amp;key=k3y%2B%2F">Add Flow widget</a>"#
+        ));
         assert!(!html.contains("{{"));
         // Negative control: with no key file the page has no link and says so.
         std::fs::remove_file(&file).unwrap();
@@ -145,5 +170,15 @@ mod tests {
         assert!(!html.contains("tilecast://") && !html.contains("<svg"));
         assert!(html.contains("This server has no widget key"));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn every_widget_view_names_cards_that_exist() {
+        for (name, cards) in WIDGETS {
+            for c in cards.split(',') {
+                let id = hub_core::cards::id(c);
+                assert!(hub_core::cards::ORDER.contains(&id), "{name}: no card {c}");
+            }
+        }
     }
 }

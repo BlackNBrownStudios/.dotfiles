@@ -533,6 +533,11 @@ fn the_release_footer_counts_what_infra_runs_lists_with_the_release_facet() {
         });
     }
     b.released = Counts::of(b.rows_in(Scope::Release), NOW);
+    // agent-web keeps the read across a restart: every joined and worded field reads back.
+    b.rows[1].prs = vec![7];
+    b.rows[1].owner = "s1".into();
+    assert!(b.rows[1].usual.is_some() && !b.class_totals.is_empty());
+    crate::assert_reads_back(&b);
     // The Runs table's own query, as the footer's link carries it.
     let view = crate::table::View::new::<Run>("release:*", "", "", "");
     let (listed, _) = view.summary(&b.rows);
@@ -669,7 +674,7 @@ fn the_pass_rate_counts_each_finished_attempt_and_leaves_out_runs_that_said_neit
     );
     let main = pass_by_repo(&rows, NOW - 86400, NOW, Some("main"));
     assert_eq!(
-        main["github:Org/app"].all,
+        main["github:Org/app"].all.counted,
         Pass {
             runs: 1,
             green: 1,
@@ -682,6 +687,38 @@ fn the_pass_rate_counts_each_finished_attempt_and_leaves_out_runs_that_said_neit
     // The startup failure counts as red but is not timed: 6 of the 7 have a time.
     assert_eq!(tests.runs, 6);
     assert_eq!(verdict(None), None);
+}
+
+#[test]
+fn a_cancel_is_left_out_of_the_rate_and_shown_as_its_share_beside_it() {
+    let lines: Vec<String> = [
+        (1, "Tests", "success"),
+        (2, "Tests", "failure"),
+        (3, "Tests", "cancelled"),
+        (4, "Tests", "cancelled"),
+        (5, "Lint", "success"),
+    ]
+    .iter()
+    .map(|(i, w, c)| timed(*i, w, c, 60))
+    .collect();
+    let (rows, _) = timed_rows(&lines);
+    let app = &pass_by_repo(&rows, NOW - 86400, NOW, None)["github:Org/app"];
+    // 2 of 5 finished runs were cancelled; the rate stays 2 of the 3 that said pass or fail.
+    assert_eq!((app.all.cancelled, app.all.cancelled_share), (2, Some(0.4)));
+    assert_eq!((app.all.runs, app.all.green), (3, 2));
+    let tests = &app.workflows["Tests"];
+    assert_eq!((tests.cancelled, tests.cancelled_share), (2, Some(0.5)));
+    assert_eq!((tests.runs, tests.green), (2, 1));
+    // The control: a workflow with no cancel has a share of zero, not none.
+    assert_eq!(app.workflows["Lint"].cancelled_share, Some(0.0));
+    // A workflow whose only runs were skipped has no share at all, not zero.
+    let mut lines = lines;
+    lines.push(timed(6, "Docs", "skipped", 60));
+    let (rows, _) = timed_rows(&lines);
+    let app = &pass_by_repo(&rows, NOW - 86400, NOW, None)["github:Org/app"];
+    assert_eq!(app.workflows["Docs"].cancelled_share, None);
+    let none = pass_by_repo(&rows, NOW + 1, NOW + 2, None);
+    assert!(none.is_empty(), "no run in the window, no repo row");
 }
 
 #[test]
@@ -828,6 +865,15 @@ fn a_run_id_in_the_name_and_dependabots_updates_pool_under_one_name() {
         "Deploy v2",
         "a tag folds only after of"
     );
+    assert_eq!(
+        timed_as(
+            "Cut v0.5.8 at 5ea684e11e97ff430e709e6268ec1169e43f065a",
+            "x"
+        ),
+        "Cut"
+    );
+    assert_eq!(timed_as("Cut v0.5.9", "x"), "Cut");
+    assert_eq!(timed_as("Cut", "x"), "Cut");
     assert_eq!(
         timed_as(
             "github_actions in / for actions/checkout - Update #1687367140",

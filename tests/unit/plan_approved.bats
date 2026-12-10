@@ -193,3 +193,66 @@ answering() { # $1=the ask's answer
   [ ! -e "$PLAN_LEDGER" ]
   grep -q '^epic: new' "$HOME/plans/p.md"
 }
+
+# A plan with more than one open phase is a chain: its phases go to the queue at approval (ar-8289).
+# chaining <caller json>: a stub agent-panel answers as that caller, a stub agent-queue records its argv and answers $AQ_RC/$AQ_OUT.
+chaining() {
+  export CALLS="$BATS_TEST_TMPDIR/calls" AQ_RC=0 AQ_OUT='queued 2 items'
+  : > "$CALLS"
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  printf '#!/bin/sh\necho %s\n' "'$1'" > "$BATS_TEST_TMPDIR/bin/agent-panel"
+  printf '#!/usr/bin/env bash\necho "agent-queue $*" >> "$CALLS"\necho "$AQ_OUT"\nexit "$AQ_RC"\n' > "$BATS_TEST_TMPDIR/bin/agent-queue"
+  chmod +x "$BATS_TEST_TMPDIR/bin/agent-panel" "$BATS_TEST_TMPDIR/bin/agent-queue"
+  export PATH="$BATS_TEST_TMPDIR/bin:$PATH"
+  printf '# P\n\nepic: ag-1\n\n## Phases\n\n- [ ] P1 one\n- [ ] P2 two\n' > "$HOME/plans/p.md"
+}
+HUMAN='{"kind":"human","claude":true,"headless":false}'
+
+@test "a human's own session files the chain at approval and keeps the first open phase running" {
+  chaining "$HUMAN"
+  run bash "$HOOK" <<<"$(payload "$HOME/plans/p.md")"
+  assert_success
+  assert_output --partial 'is in the queue, phase 1 running under this session'
+  run cat "$CALLS"
+  assert_output "agent-queue add --plan $HOME/plans/p.md --project agame --from auto:plans --keep 1"
+}
+
+@test "a session that works a queue item keeps no phase: every phase goes to a fresh session" {
+  chaining '{"kind":"session","item":"x-p1","claude":true,"headless":false}'
+  run bash "$HOOK" <<<"$(payload "$HOME/plans/p.md")"
+  assert_success
+  run cat "$CALLS"
+  assert_output "agent-queue add --plan $HOME/plans/p.md --project agame --from auto:plans"
+}
+
+@test "a plan with one open phase files nothing" {
+  chaining "$HUMAN"
+  printf '# P\n\nepic: ag-1\n\n## Phases\n\n- [x] P1 one (#1)\n- [ ] P2 two\n' > "$HOME/plans/p.md"
+  run bash "$HOOK" <<<"$(payload "$HOME/plans/p.md")"
+  assert_success
+  [ ! -s "$CALLS" ] || fail "agent-queue called: $(cat "$CALLS")"
+}
+
+@test "a plan already queued says nothing on a second approval; a held or failed add is told only when it failed" {
+  chaining "$HUMAN"
+  AQ_RC=1 AQ_OUT='agent-queue: the phases of p.md are already queued or filed: x-p1 (nothing was added)' run bash "$HOOK" <<<"$(payload "$HOME/plans/p.md")"
+  assert_success
+  assert_output ''
+  AQ_RC=5 AQ_OUT='held: epic waits' run bash "$HOOK" <<<"$(payload "$HOME/plans/p.md")"
+  assert_output ''
+  AQ_RC=1 AQ_OUT='agent-queue: unknown project: agame' run bash "$HOOK" <<<"$(payload "$HOME/plans/p.md")"
+  assert_success
+  assert_output --partial 'was not queued (agent-queue exit 1)'
+  assert_output --partial 'File it with agent-queue add --plan'
+}
+
+@test "an epic: new plan is proposed and its chain waits behind the proposal: no add" {
+  chaining "$HUMAN"
+  proposing 0 '- [ ] epic(ui): a lobby #plan/p <!-- id:ag-9 -->'
+  printf '# P\n\nepic: new epic(ui): a lobby\n\n## Reviewed\n\n- Overlap: ag-1 and ag-2 are other work.\n- Standards: none\n\n## Phases\n\n- [ ] P1 one\n- [ ] P2 two\n' > "$HOME/plans/p.md"
+  printf '#!/usr/bin/env bash\necho "agent-queue $*" >> "$CALLS"\n' > "$BATS_TEST_TMPDIR/bin/agent-queue"
+  run bash "$HOOK" <<<"$(payload "$HOME/plans/p.md")"
+  assert_success
+  run grep -c 'agent-queue' "$CALLS"
+  assert_output 0
+}

@@ -381,6 +381,27 @@ fn a_worker_row_reads_its_why_boot_alerts_and_failure_rate() {
     assert_eq!(old.rows[0].note(5000), None);
 }
 
+// ar-7915: a reason read 40 minutes ago, in a snapshot under SNAPSHOT_STALE_SECS, says how old it is.
+#[test]
+fn a_reason_from_a_probe_older_than_a_pass_names_its_age() {
+    const { assert!(40 * 60 > PROBE_STALE_SECS && 40 * 60 < SNAPSHOT_STALE_SECS) };
+    let now = 10_000;
+    let w = Workers::parse(&format!(
+        r#"[{{"name":"r","why":"r: store conflict","probed":{}}},{{"name":"q","why":"q: load","probed":{}}},
+            {{"name":"o","why":"o: load"}}]"#,
+        now - 40 * 60,
+        now - 5 * 60
+    ))
+    .unwrap();
+    assert_eq!(
+        w.rows[0].note(now).unwrap(),
+        "r: store conflict (read 40m ago)"
+    );
+    // Negative controls: a probe inside one pass interval, and a row from before `probed`, name no age.
+    assert_eq!(w.rows[1].note(now).unwrap(), "q: load");
+    assert_eq!(w.rows[2].note(now).unwrap(), "o: load");
+}
+
 // ar-7611: the lease holder's row counts its rate from its tenure, so the line names that age, not 7d.
 #[test]
 fn a_holder_rate_since_its_tenure_names_that_age() {

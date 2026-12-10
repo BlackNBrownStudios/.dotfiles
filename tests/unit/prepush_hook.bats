@@ -105,7 +105,7 @@ hook() { (cd "$W" && .githooks/pre-push </dev/null); }
 
 @test "ledger: a launch with no row in the private launch table refuses the push; no overlay or no scanned path skips it" {
   mkrepo; stubs
-  stub .local/bin/fleet-bench 'echo "fleet-bench $* $LEDGER_PIPELINES" >>"$CALLS"; echo "launch with no PIPELINES.md row: x"; exit 1'
+  stub .local/src/fleet-bench/fleet-bench 'echo "fleet-bench $* $LEDGER_PIPELINES" >>"$CALLS"; echo "launch with no PIPELINES.md row: x"; exit 1'
   export DOTFILES_PRIVATE="$BATS_TEST_TMPDIR/priv"
   PREPUSH_CHANGED=README run --separate-stderr hook
   assert_success

@@ -128,7 +128,49 @@ PY
 cookie __Host-agent_web s1d True
 nav about:blank
 nav https://site.example/#releases/apps
-12 False"
+12 None"
+}
+
+@test "agent-web-shot --budget names each page that missed it with its ms, so a deploy check says which tab and how long" {
+  run python3 -I - "$BIN" <<'PY'
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("agent_web_shot", sys.argv[1])
+spec = importlib.util.spec_from_loader(loader.name, loader)
+shot = importlib.util.module_from_spec(spec); loader.exec_module(shot)
+for ms, drew in ((1834, None), (1000, None), (None, None), (120, "home")):
+    print(shot.over_budget("agents.example #infra", ms, drew, 1000))
+PY
+  assert_success
+  assert_output "agents.example #infra 1834 ms
+None
+agents.example #infra not drawn
+agents.example #infra drew #home (120 ms)"
+}
+
+@test "agent-web-shot --waterfall lists the requests up to the drawn mark in start order and marks one that ended after it (ar-8498)" {
+  run python3 -I - "$BIN" <<'PY'
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("agent_web_shot", sys.argv[1])
+spec = importlib.util.spec_from_loader(loader.name, loader)
+shot = importlib.util.module_from_spec(spec); loader.exec_module(shot)
+rows = [[260, 250, 510, "/api/asks/parked"], [0, 10, 10, "/"], [700, 3, 703, "/api/late"], [96, 20, 116, "/api/action"]]
+print("\n".join(shot.waterfall_lines(rows, 500)))
+print("\n".join(shot.waterfall_lines(rows[3:], None)))
+PY
+  assert_success
+  assert_output "  start   wait    end  path
+      0     10     10  /
+     96     20    116  /api/action
+    260    250    510  /api/asks/parked  (after drawn)
+  start   wait    end  path
+     96     20    116  /api/action"
+}
+
+@test "agent-web-shot --waterfall implies --time, so it needs no --out (ar-8498)" {
+  run python3 -I "$BIN" --waterfall
+  assert_failure
+  assert_output --partial "name a HASH or --every-tab"
+  refute_output --partial "--out is required"
 }
 
 # --login's key on the agent-web host, run here with HOME a scratch dir: no ssh, no server.
@@ -200,4 +242,28 @@ PY
   assert_failure
   assert_line --index 0 "https://site.example https://agents.site.example"
   assert_output --partial "name each --base"
+}
+
+@test "agent-web-shot --login runs its script on the lease holder through fleet-host-run, passing stdin only when it has some" {
+  stub="$BATS_TEST_TMPDIR/bin"; mkdir -p "$stub"
+  printf '#!/bin/sh\necho ws\n' >"$stub/fleet-lease"
+  # Records the host, the command and FLEET_SSH_STDIN, then runs the command as fleet_host_run would.
+  printf '#!/bin/sh\nh=$1; shift; echo "host=$h stdin=${FLEET_SSH_STDIN:-unset} argv=$1 $2" >>"%s/calls"\nexec "$@"\n' "$BATS_TEST_TMPDIR" >"$stub/fleet-host-run"
+  chmod +x "$stub"/*
+  PATH="$stub:$PATH" run python3 -I - "$BIN" <<'PY'
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("agent_web_shot", sys.argv[1])
+spec = importlib.util.spec_from_loader(loader.name, loader)
+shot = importlib.util.module_from_spec(spec); loader.exec_module(shot)
+print(shot.on_agent_web_host("echo out"), end="")
+print(shot.on_agent_web_host("cat", stdin="the-key\n"), end="")
+shot.on_agent_web_host("echo no >&2; exit 3")
+PY
+  assert_failure
+  assert_line --index 0 out
+  assert_line --index 1 the-key
+  assert_line --index 2 "agent-web-shot: --login: on ws: no"
+  assert_equal "$(cat "$BATS_TEST_TMPDIR/calls")" "host=ws stdin=unset argv=sh -c
+host=ws stdin=1 argv=sh -c
+host=ws stdin=unset argv=sh -c"
 }

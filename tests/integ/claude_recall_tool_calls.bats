@@ -197,6 +197,45 @@ EOF
   assert_output --partial '["no notification",1,'
 }
 
+@test "hook denials: per guard, in hand sessions only, with the sessions each guard denied in" {
+  rm -r "$D"/projects/p/s*
+  # hand s1: block-poll twice and checkout-guard once, plus one failure no guard made
+  cat > "$D/projects/p/s1.jsonl" <<EOF
+{"type":"user",$cwd,"timestamp":"2026-10-20T10:00:00Z","message":{"content":"fix the thing"}}
+$(A d1 100 01 "$(B toolu_d1 'tail -n 5 /tmp/x/tasks/b1.output')")
+$(R toolu_d1 'PreToolUse:Bash hook error: block-poll: still running' true)
+$(A d2 200 02 "$(B toolu_d2 'tail -n 5 /tmp/x/tasks/b1.output')")
+$(R toolu_d2 'PreToolUse:Bash hook error: block-poll: still running' true)
+$(A d3 300 03 "$(B toolu_d3 'echo hi')")
+$(R toolu_d3 'PreToolUse:Bash hook error: checkout-guard: not here' true)
+$(A d4 400 04 "$(B toolu_d4 'ls missing*')")
+$(R toolu_d4 'Exit code 1\n(eval):1: no matches found: missing*' true)
+$(A d5 500 05 '')
+EOF
+  # hand s2: one block-poll and one guard with no name
+  cat > "$D/projects/p/s2.jsonl" <<EOF
+{"type":"user",$cwd,"timestamp":"2026-10-20T11:00:00Z","message":{"content":"look"}}
+$(A e1 100 01 "$(B toolu_e1 'cat /tmp/x/tasks/b2.output')")
+$(R toolu_e1 'PreToolUse:Bash hook error: block-poll: still running' true)
+$(A e2 200 02 "$(B toolu_e2 'pip install x')")
+$(R toolu_e2 'PreToolUse:Bash hook error: Use uv add instead' true)
+$(A e3 300 03 '')
+EOF
+  # a dispatched session's denial is not a hand one
+  cat > "$D/projects/p/s3.jsonl" <<EOF
+{"type":"user",$cwd,"timestamp":"2026-10-20T12:00:00Z","message":{"content":"<command-message>one-shot</command-message>"}}
+$(A f1 100 01 "$(B toolu_f1 'echo hi')")
+$(R toolu_f1 'PreToolUse:Bash hook error: checkout-guard: not here' true)
+$(A f2 200 02 '')
+EOF
+  run jq -c '[.guards["kind:hand"] | .denials, .sessions, [.rows[] | [.key,.denials,.sessions,.ctx]]]' <<<"$(out)"
+  assert_output '[5,2,[["block-poll",3,2,700],["an unnamed guard",1,1,300],["checkout-guard",1,1,400]]]'
+  run jq -c '[.guards["kind:dispatched"].rows[] | [.key,.denials,.sessions]]' <<<"$(out)"
+  assert_output '[["checkout-guard",1,1]]'
+  run "$RECALL" tool-calls --since 2026-10-01
+  assert_output --partial 'hook denials in hand sessions: 5 in 2 sessions, by guard'
+}
+
 @test "mcp calls group by server, and ToolSearch loads count" {
   run group mcp
   assert_output '[["playwright",1,1900]]'

@@ -214,12 +214,12 @@ EOF2
   assert_line --index 0 --partial 'item-line: gh pr view 42 --json body, then gh pr edit 42 --body-file -'
   assert_line --index 1 --partial 'head: git rev-parse HEAD must equal the PR'
   assert_line --index 2 --partial 'review: fleet-dispatch item-tier ship'
-  assert_line --index 3 --partial 'workflow: gh api repos/<owner>/<repo>/pulls/42/files  (a PR that changes .github/workflows: its workflow patches (jq .patch) are read'
+  assert_line --index 3 --partial 'workflow: gh api repos/<owner>/<repo>/pulls/42/files  (a PR that changes .github/workflows waits on a second agent'
   assert_line --index 4 --partial 'pin: git diff --raw origin/<base>...HEAD'
   assert_line --index 5 --partial 'shape: shape-grow --body - $(git merge-base HEAD origin/<base>) HEAD, unless a workflow at HEAD runs it'
-  assert_line --index 6 --partial 'checks: gh pr checks 42 --watch'
+  assert_line --index 6 --partial 'checks: gh pr checks 42, every 60s while one is pending'
   assert_line --index 7 --partial 'fetch: git fetch origin'
-  assert_line --index 8 --partial 'overlay: on a kblack0610/.dotfiles PR, the suites .github/workflows/queue-doc.yml names, run with the head against private main'
+  assert_line --index 8 --partial 'overlay: on a kblack0610-lab/.dotfiles PR, the suites .github/workflows/queue-doc.yml names, run with the head against private main'
   assert_line --index 9 --partial 'validate: gh api repos/<owner>/<repo>/pulls/42/files | judge_work_level'
   assert_line --index 10 --partial 'merge: gh pr merge 42 --squash --match-head-commit'
   assert_line --index 11 --partial 'body: gh pr view 42 --json body | comms-lint --channel pr-body -'
@@ -462,7 +462,7 @@ EOF2
 @test "end to end: a promoted row closes by id after its text was edited" {
   [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"
   ln -sf "$NOTES_BIN" "$SANDBOX/bin/notes"
-  ln -sf "$REPO_ROOT/.local/bin/agent-hold" "$SANDBOX/bin/agent-hold"   # the real notes runs `agent-hold check intake` by name, on the sandbox HOME
+  ln -sf "$REPO_ROOT/.local/bin/agent-hold" "$SANDBOX/bin/agent-hold"   # the tools this drives ask `agent-hold` by name (stage and runners holds), on the sandbox HOME; notes reads none
   sheet="$HOME/.notes/lab/projects/current/game/README.md"
   mkdir -p "${sheet%/*}" "$HOME/.config/notes"
   : >"${sheet%/*}/summary.md"
@@ -682,11 +682,33 @@ stale_pin() { git merge -q --no-edit main && git add sub && git commit -q -m 'st
   assert_output --partial "which does not contain origin/main's ${C2:0:8}"
 }
 
-@test "pin: a moved pin with no submodule checkout to compare it in is refused, naming the init" {
+@test "pin: a moved pin with no submodule checkout to compare it in is refused, naming the init, and the checkout is left as it was" {
   sub_fixture
   stale_pin
   git submodule deinit -q -f sub
   run pins_back
+  assert_failure 1
+  assert_output --partial "its checkout cannot compare them (git submodule update --init -- sub)"
+  [ ! -e sub/.git ]
+}
+
+@test "pin: in agent-land's own clone an uninitialised submodule is initialised, then compared (ar-8499)" {
+  sub_fixture
+  stale_pin
+  git submodule deinit -q -f sub
+  clone_dir=$SANDBOX/clone run pins_back
+  assert_failure 1
+  assert_output --partial "pin failed: sub pins ${C1:0:8}, an ancestor of origin/main's ${C2:0:8}"
+  [ -e sub/.git ]
+}
+
+@test "pin: in agent-land's own clone a submodule that cannot be initialised is refused, naming the init" {
+  sub_fixture
+  stale_pin
+  git submodule deinit -q -f sub
+  rm -rf .git/modules/sub
+  sed -i "s#url = .*#url = $SANDBOX/missing.git#" .gitmodules
+  clone_dir=$SANDBOX/clone run pins_back
   assert_failure 1
   assert_output --partial "its checkout cannot compare them (git submodule update --init -- sub)"
 }
@@ -759,4 +781,115 @@ EOF2
   refute_output --partial 'was already closed'
   assert_line 'plan: ticked "6. agent-land"'
   assert_line --index -1 'landed #42'
+}
+
+# hand_plan (ar-8335): an item that names no plan, landed with no --plan, ticks the one approved plan its board row has.
+hand_plan_fixture() {
+  HP_STORE="$HOME/.agent/plans"
+  mkdir -p "$HP_STORE/_live"
+  : >"$HP_STORE/approved.jsonl"
+  item hand 'board:dotfiles:ar-7074' agent
+}
+
+@test "hand_plan: a plan named for the row, with one open phase, is ticked with the PR (ar-8335)" {
+  hand_plan_fixture
+  printf '%s\n' '# the work' '' '## Phases' '' '- [ ] 1. only phase' >"$HP_STORE/_live/ar-7074.md"
+  run "$LAND" 42 --item hand
+  assert_success
+  assert_line --partial "is the approved plan for ar-7074; its one open phase is ticked"
+  assert_line 'plan: ticked "1. only phase"'
+  run grep -F -- '- [x] 1. only phase (#42)' "$HP_STORE/_live/ar-7074.md"
+  assert_success
+}
+
+@test "hand_plan: an approved plan whose title names the row is ticked; a ledger plan that does not is left (ar-8335)" {
+  hand_plan_fixture
+  printf '%s\n' '# ar-7074: the notes job' '' '## Phases' '' '- [ ] 1. build it' >"$HP_STORE/_live/some-slug.md"
+  printf '%s\n' '# ar-70741: another' '' '## Phases' '' '- [ ] 1. other' >"$HP_STORE/_live/other-slug.md"
+  printf '%s\n' '{"epoch":1,"plan":"/x/.claude/plans/some-slug.md"}' '{"epoch":2,"plan":"/y/.claude/plans/other-slug.md"}' >"$HP_STORE/approved.jsonl"
+  run "$LAND" 42 --item hand
+  assert_success
+  assert_line 'plan: ticked "1. build it"'
+  run grep -c '(#42)' "$HP_STORE/_live/other-slug.md"
+  assert_output 0
+}
+
+@test "hand_plan: no tick when it is not plain: a plan not in the ledger, two open phases, a superseded plan, two plans, --partial, an item that names a plan (ar-8335)" {
+  hand_plan_fixture
+  # a title naming the row in a plan the ledger never approved
+  printf '%s\n' '# ar-7074 draft' '' '## Phases' '' '- [ ] 1. only' >"$HP_STORE/_live/draft.md"
+  run "$LAND" 42 --item hand --dry-run
+  assert_success
+  refute_output --partial 'approved plan for'
+  # NEGATIVE CONTROL: the same plan, approved, is found.
+  printf '%s\n' '{"epoch":1,"plan":"/x/draft.md"}' >"$HP_STORE/approved.jsonl"
+  run "$LAND" 42 --item hand --dry-run
+  assert_line --partial "draft.md is the approved plan for ar-7074"
+  # a title that only mentions the row, and a finished plan that opens with it
+  printf '%s\n' '# Follow-up to ar-7074' '' '## Phases' '' '- [ ] 1. other' >"$HP_STORE/_live/draft.md"
+  run "$LAND" 42 --item hand --dry-run
+  refute_output --partial 'approved plan for'
+  printf '%s\n' '# ar-7074 part 1' '' '## Phases' '' '- [x] 1. done (#9)' >"$HP_STORE/_live/draft.md"
+  run "$LAND" 42 --item hand --dry-run
+  refute_output --partial 'approved plan for'
+  # two open phases: the PR may be either
+  printf '%s\n' '# ar-7074' '' '## Phases' '' '- [ ] 1. a' '- [ ] 2. b' >"$HP_STORE/_live/ar-7074.md"
+  rm "$HP_STORE/_live/draft.md"
+  run "$LAND" 42 --item hand --dry-run
+  refute_output --partial 'approved plan for'
+  # superseded
+  printf '%s\n' '# ar-7074' '' 'Superseded by other.md' '' '## Phases' '' '- [ ] 1. a' >"$HP_STORE/_live/ar-7074.md"
+  run "$LAND" 42 --item hand --dry-run
+  refute_output --partial 'approved plan for'
+  # two different plans: the file named for the row and a ledger plan naming it
+  printf '%s\n' '# ar-7074' '' '## Phases' '' '- [ ] 1. a' >"$HP_STORE/_live/ar-7074.md"
+  printf '%s\n' '# ar-7074 too' '' '## Phases' '' '- [ ] 1. b' >"$HP_STORE/_live/two.md"
+  printf '%s\n' '{"epoch":1,"plan":"/x/two.md"}' >"$HP_STORE/approved.jsonl"
+  run "$LAND" 42 --item hand --dry-run
+  refute_output --partial 'approved plan for'
+  # --partial finishes no phase
+  rm "$HP_STORE/_live/two.md"; : >"$HP_STORE/approved.jsonl"
+  run "$LAND" 42 --item hand --partial --dry-run
+  refute_output --partial 'approved plan for'
+  # NEGATIVE CONTROL: with none of those, the dry run names the tick.
+  run "$LAND" 42 --item hand --dry-run
+  assert_line --partial 'ar-7074.md is the approved plan for ar-7074'
+  assert_line --partial 'plan: tick "- [ ] 1. a"'
+  # an item that names a plan of its own keeps it
+  "$SANDBOX/bin/agent-queue" set hand "plan=$PLAN" >/dev/null
+  run "$LAND" 42 --item hand --dry-run
+  refute_output --partial 'approved plan for'
+}
+
+@test "a plan or taken row notes refuses for open children is un-started, not left started or failed (ar-8343)" {
+  printf '%s\n' '# plan' 'rows: ar-9' '' '## Phases' '' '- [ ] 1. only' >"$PLAN"
+  jq -n '{rows: [{profile: "personal", project: "agent-runtime", lane: "agent", id: "ar-9", state: "doing"}]}' >"$NOTES_FIXTURE/board.json"
+  mv "$SANDBOX/bin/notes" "$SANDBOX/notes.ok"
+  printf '#!/usr/bin/env bash\ncase "$*" in *" done ar-9 "*) printf "notes %%s\\n" "$*" >>"$NOTES_FIXTURE/calls.log"; echo "ar-9 has 2 open child row(s) (ar-10 ar-11); a parent is not closed over open children" >&2; exit 1 ;; esac\nexec bash "$REPO_ROOT/tests/helpers/stubs/notes" "$@"\n' >"$SANDBOX/bin/notes"
+  chmod +x "$SANDBOX/bin/notes"
+  run "$LAND" 42 --item ship --plan "$PLAN" --phase "1. only"
+  mv "$SANDBOX/notes.ok" "$SANDBOX/bin/notes"
+  assert_success
+  assert_line 'ship: board row ar-9 un-started, it closes with its open children (ar-10 ar-11)'
+  refute_output --partial 'rows: ar-9 not closed'
+  assert_line --index -1 'landed #42'
+  run grep -E ' (done|unstart) ar-9' "$LOG"
+  assert_output - <<'EOF2'
+notes --profile personal ptask agent-runtime --agent done ar-9 --proof pr:o/r#42 commit:fedcba987654
+notes --profile personal ptask agent-runtime --agent unstart ar-9
+EOF2
+}
+
+@test "a close notes refuses for another reason is still a line with the command, never an un-start (ar-8343)" {
+  printf '%s\n' '# plan' 'rows: ar-9' '' '## Phases' '' '- [ ] 1. only' >"$PLAN"
+  jq -n '{rows: [{profile: "personal", project: "agent-runtime", lane: "agent", id: "ar-9", state: "doing"}]}' >"$NOTES_FIXTURE/board.json"
+  mv "$SANDBOX/bin/notes" "$SANDBOX/notes.ok"
+  printf '#!/usr/bin/env bash\ncase "$*" in *" done ar-9 "*) echo "board locked" >&2; exit 1 ;; esac\nexec bash "$REPO_ROOT/tests/helpers/stubs/notes" "$@"\n' >"$SANDBOX/bin/notes"
+  chmod +x "$SANDBOX/bin/notes"
+  run "$LAND" 42 --item ship --plan "$PLAN" --phase "1. only"
+  mv "$SANDBOX/notes.ok" "$SANDBOX/bin/notes"
+  assert_success
+  assert_line 'rows: ar-9 not closed (board locked): notes --profile personal ptask agent-runtime --agent done ar-9 --proof pr:o/r#42'
+  run grep -c ' unstart ' "$LOG"
+  assert_output 0
 }

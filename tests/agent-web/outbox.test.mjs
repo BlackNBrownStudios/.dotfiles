@@ -19,11 +19,13 @@ const box = (id) => (id === "o-doc" ? area : (boxes[id] ||= Object.assign(el(), 
 const doc = { getElementById: box, addEventListener() {}, createElement: el, body: el(), querySelector: el, querySelectorAll: () => [], activeElement: null };
 const ctx = vm.createContext({
   console, document: doc, window: { addEventListener() {} }, location: { reload() {} },
-  setTimeout: () => 0, clearTimeout() {},
+  setTimeout: () => 0, clearTimeout() {}, URLSearchParams,
   fetch: async () => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => [] }),
 });
 for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "app.js", "table.js", "outbox.js", "triage.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (code, input) => { ctx.input = input; return JSON.parse(vm.runInContext(`JSON.stringify(${code})`, ctx)); };
+
+const okRes = (status, body) => ({ ok: status < 300, status, headers: { get: () => "application/json" }, json: async () => body, text: async () => "" });
 
 test("a line the sweep took leaves, a line typed since stays, a line an agent added arrives", () => {
   const m = run("mergeLines(input.base, input.theirs, input.mine)", {
@@ -52,7 +54,7 @@ test("the line under the cursor is held back while new, sent once the cursor lea
 test("a 409 merges the sweep's doc and saves again against its hash; the typed line survives", async () => {
   const puts = [];
   const docs = {
-    read: { doc: { path: "/n/outbox.md", hash: "aa", text: "one\ntwo", waiting: 2 }, handled: [], counts: "" },
+    read: { doc: { path: "/n/outbox.md", hash: "aa", text: "one\ntwo", waiting: 2 } },
     swept: { path: "/n/outbox.md", hash: "bb", text: "two", waiting: 1 },
   };
   ctx.fetch = async (path, opts) => {
@@ -77,7 +79,7 @@ test("Send sends the line under the cursor that typing holds back", async () => 
   const puts = [];
   ctx.fetch = async (path, opts) => {
     const ok = (status, body) => ({ ok: status < 300, status, headers: { get: () => "application/json" }, json: async () => body, text: async () => "" });
-    if (!opts || !opts.method) return ok(200, { doc: { path: "/n/outbox.md", hash: "aa", text: "one", waiting: 1 }, handled: [], counts: "" });
+    if (!opts || !opts.method) return ok(200, { doc: { path: "/n/outbox.md", hash: "aa", text: "one", waiting: 1 } });
     const b = JSON.parse(opts.body);
     puts.push(b);
     return ok(200, { path: "/n/outbox.md", hash: "h" + puts.length, text: b.text, waiting: 2 });
@@ -96,18 +98,40 @@ test("Send sends the line under the cursor that typing holds back", async () => 
   doc.activeElement = null;
 });
 
-test("Handled today says what was done to each line, newest first, and left lines stand out", () => {
-  const h = run("handledHtml(input)", {
-    counts: "1 filed, 1 left",
-    handled: [
-      { ts: "2026-11-05T13:40:00-08:00", action: "left", to: "", text: "maybe tidy <stuff>", why: "too vague" },
-      { ts: "2026-11-05T14:01:00-08:00", action: "filed", to: "dodginballs", text: "fix(audio): gun shot late", id: "db-51" },
+test("Handled today is the shared table: each step says what was done, left lines stand out, and the project is a link", () => {
+  const col = (key) => ({ key, sort: "", next_sort: key, next_dir: "desc", role: key === "line" ? "lead" : "" });
+  const table = {
+    q: "", state: "", sort: "", dir: "", total: 2, shown: 2,
+    states: [{ name: "all", n: 2 }, { name: "filed", n: 1 }, { name: "left", n: 1, tone: "warn" }],
+    columns: ["when", "action", "project", "id", "line", "why", "lane", "by"].map(col),
+    facets: [],
+    links: [{}, { project: "#projects/dodginballs" }],
+  };
+  const h = run("handledBody(input)", {
+    table,
+    rows: [
+      { ts: "2026-11-05T13:40:00-08:00", action: "left", to: "", text: "maybe tidy <stuff>", why: "too vague", lane: "", by: "inbox-triage" },
+      { ts: "2026-11-05T14:01:00-08:00", action: "filed", to: "dodginballs", text: "fix(audio): gun shot late", id: "db-51", lane: "agent", by: "human" },
     ],
   });
-  assert.match(h, /^<h2 class="sec">Handled today <span class="n">2<\/span><\/h2>/, "the head counts the steps; each row says what was done");
-  assert.match(h, /<tr class="warn"><td><span class="muted">13:40<\/span><\/td><td>left: maybe tidy &lt;stuff&gt; <span class="muted">\(why: too vague\)/);
-  assert.match(h, /14:01<\/span><\/td><td>filed db-51 in <a class="wl" href="#projects\/dodginballs">dodginballs<\/a>: fix\(audio\)/);
-  assert.match(run("handledHtml(input)", { counts: "", handled: [] }), /^<h2 class="sec">Handled today<\/h2><div class="muted">Nothing handled yet today\./);
+  assert.match(h, /<tr class="warn"><td class="n muted">13:40<\/td><td>left<\/td>/, "a left step is the warm row");
+  assert.match(h, /maybe tidy &lt;stuff&gt;<\/td><td class="muted">too vague<\/td>/);
+  assert.match(h, /14:01<\/td><td>filed<\/td><td><a class="tl" href="#projects\/dodginballs">dodginballs<\/a><\/td><td class="muted">db-51<\/td>/);
+  assert.match(run("handledBody(input)", { rows: [], table: { ...table, total: 0, shown: 0 } }), /Nothing handled yet today\./);
+  assert.match(run("handledBody(input)", { rows: [], table: { ...table, total: 2, shown: 0, q: "zzz" } }), /No row on all matches &quot;zzz&quot;\./);
+});
+
+test("Handled today reads its own route under the h view keys, never the doc's", async () => {
+  const asked = [];
+  ctx.fetch = async (path, opts) => {
+    asked.push(path);
+    return okRes(200, path.startsWith("/api/outbox/handled") ? { rows: [], table: { total: 0, shown: 0, states: [], columns: [], facets: [] } } : { doc: { path: "/n/outbox.md", hash: "aa", text: "one", waiting: 1 } });
+  };
+  vm.runInContext(`st.tab = "daily"; st.arg = "outbox"; st.views.daily = "hq=left&hsort=when&q=ignored"; obx.view = null; obx.wantRead = true; OUTBOX.show();`, ctx);
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.ok(asked.includes("/api/outbox"), "the doc is read apart");
+  assert.ok(asked.includes("/api/outbox/handled?hq=left&hsort=when"), `only the h keys travel: ${asked}`);
 });
 
 test("the tag legend is drawn from the doc's tags, escaped, and nothing when the CLI sends none", () => {
@@ -120,7 +144,6 @@ test("the tag legend is drawn from the doc's tags, escaped, and nothing when the
 });
 
 const reset = () => vm.runInContext(`obx.view = null; obx.base = ""; obx.baseText = ""; obx.err = null; obx.savedAt = null; obx.wantRead = true; obx.flush = false;`, ctx);
-const okRes = (status, body) => ({ ok: status < 300, status, headers: { get: () => "application/json" }, json: async () => body, text: async () => "" });
 
 test("text typed while the first read is in flight is kept after the doc it read, and saved", async () => {
   reset();
@@ -129,7 +152,7 @@ test("text typed while the first read is in flight is kept after the doc it read
   let release;
   const gate = new Promise((r) => { release = r; });
   ctx.fetch = async (path, opts) => {
-    if (!opts || !opts.method) { await gate; return okRes(200, { doc: { path: "/n/outbox.md", hash: "aa", text: "one", waiting: 1 }, handled: [], counts: "" }); }
+    if (!opts || !opts.method) { await gate; return okRes(200, { doc: { path: "/n/outbox.md", hash: "aa", text: "one", waiting: 1 } }); }
     const b = JSON.parse(opts.body);
     puts.push(b);
     return okRes(200, { path: "/n/outbox.md", hash: "bb", text: b.text, waiting: 2 });
@@ -143,7 +166,7 @@ test("text typed while the first read is in flight is kept after the doc it read
   // NEGATIVE CONTROL: an empty box simply takes the doc.
   reset();
   area.value = "";
-  ctx.fetch = async (path, opts) => (opts && opts.method ? okRes(200, {}) : okRes(200, { doc: { path: "/n/outbox.md", hash: "aa", text: "one", waiting: 1 }, handled: [], counts: "" }));
+  ctx.fetch = async (path, opts) => (opts && opts.method ? okRes(200, {}) : okRes(200, { doc: { path: "/n/outbox.md", hash: "aa", text: "one", waiting: 1 } }));
   await vm.runInContext(`sync()`, ctx);
   assert.equal(area.value, "one");
 });
@@ -153,7 +176,7 @@ test("an outbox that keeps changing under three saves says so, and the text stay
   area.value = "";
   let n = 0;
   ctx.fetch = async (path, opts) => {
-    if (!opts || !opts.method) return okRes(200, { doc: { path: "/n/outbox.md", hash: "aa", text: "one", waiting: 1 }, handled: [], counts: "" });
+    if (!opts || !opts.method) return okRes(200, { doc: { path: "/n/outbox.md", hash: "aa", text: "one", waiting: 1 } });
     n += 1;
     return okRes(409, { path: "/n/outbox.md", hash: `h${n}`, text: "one", waiting: 1 });
   };

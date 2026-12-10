@@ -93,6 +93,15 @@ pub fn hours_min(m: i64) -> String {
     }
 }
 
+/// Seconds as hours to one place from an hour up (`1.5h`, `2h`), else whole minutes (`45m`):
+/// how late a finish is, as fleet-bench's eta and forecast print it.
+pub fn tenth_hours(secs: f64) -> String {
+    match secs >= 3600.0 {
+        true => format!("{}h", (secs / 3600.0 * 10.0).round() / 10.0),
+        false => format!("{}m", (secs / 60.0).round()),
+    }
+}
+
 /// An age at a glance: minutes, then hours, then days.
 pub fn age(secs: i64) -> String {
     match secs.max(0) {
@@ -156,6 +165,9 @@ mod tests {
         assert_eq!(age(300), "5m");
         assert_eq!(age(7200), "2h");
         assert_eq!(age(3 * 86400), "3d");
+        assert_eq!(tenth_hours(5400.0), "1.5h");
+        assert_eq!(tenth_hours(7200.0), "2h");
+        assert_eq!(tenth_hours(2670.0), "45m");
     }
 
     /// The reading the web page's `ui.js` is held to by `tests/agent-web/fmt.test.mjs`: one file, two languages.

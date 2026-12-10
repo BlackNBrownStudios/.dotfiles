@@ -17,6 +17,7 @@ was="$("$mm" --json 2>/dev/null)"
 now="$("$mm" --json 2>/dev/null)" || exit 0
 at="$(jq -r .undo_at <<< "$now")"
 
+# bounded: a number or flag with a null or zero default
 body="$(jq -rn --argjson was "${was:-null}" \
   '"was \($was.mode // "?"), set \(if $was.by == "hand" then "by hand" else "by the clock" end)"')"
 act="$("$desk" notify show machine-mode -a "Machine mode" -t "$TOAST_MS" -w \

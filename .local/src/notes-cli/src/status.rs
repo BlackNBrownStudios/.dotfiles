@@ -153,10 +153,12 @@ fn link(root: &Path, target: &Path, label: &str) -> String {
 
 /// Render a page. Pure, and takes paths rather than a `Profile` so the link rule is testable
 /// without a configured vault - the split `board::link_for` already uses.
+/// A page is `generated: true`, as the board feeds are: every host renders its own, so store-sync's
+/// `derived` driver keeps one side's copy whole instead of stopping the sync on a text conflict.
 pub fn render(root: &Path, daily_dir: &Path, page: &Page) -> String {
     let feed = page.feed;
     let mut s = format!(
-        "---\nid: status-{}\ntags: [status]\n---\n\n# {}\n\n",
+        "---\nid: status-{}\ngenerated: true\ntags: [status]\n---\n\n# {}\n\n",
         feed.slug(),
         feed.title()
     );
@@ -393,7 +395,7 @@ mod tests {
         };
         let out = render(&root(), &daily(), &page);
         assert!(
-            out.starts_with("---\nid: status-comms\ntags: [status]\n---\n"),
+            out.starts_with("---\nid: status-comms\ngenerated: true\ntags: [status]\n---\n"),
             "{out}"
         );
         assert_eq!(

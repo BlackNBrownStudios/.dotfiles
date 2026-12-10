@@ -32,9 +32,9 @@ setup() {
 @test "project_keys: the personal fleet lists no work project; the work machine lists its own" {
   PROJECT_MACHINE_PROFILE=personal run project_keys
   assert_success
-  assert_output "$(printf '%s\n' dotfiles finance)"
+  assert_output "$(printf '%s\n' dotfiles false-client finance)"
   PROJECT_MACHINE_PROFILE=acmework run project_keys
-  assert_output "$(printf '%s\n' acme-platform acme_kiosk dotfiles finance)"
+  assert_output "$(printf '%s\n' acme-platform acme_kiosk dotfiles false-client finance)"
 }
 
 @test "project_all_keys lists work projects on every machine; project_keys filters it" {

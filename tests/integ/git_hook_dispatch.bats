@@ -69,6 +69,15 @@ push() { git -C "$T/repo" push -q bare HEAD:refs/heads/x 2>&1; }
   assert_output --partial "committed pre-push"
 }
 
+@test "our org's origin (kblack0610-lab, where the public dotfiles moved) runs it" {
+  git remote add origin git@github.com:kblack0610-lab/.dotfiles.git
+  committed_hook pre-push
+  run push
+  assert_success
+  run cat "$RAN"
+  assert_output --partial "committed pre-push"
+}
+
 @test "an owner from owners.private matches, in any case" {
   git remote add origin git@github.com:acme-private/p.git
   committed_hook pre-push

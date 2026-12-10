@@ -797,7 +797,7 @@ fn infra_leads_with_its_strip_and_left_right_switch() {
     let s = screen(&mut a, 160, 200);
     let bar = s.lines().next().unwrap();
     assert!(
-        bar.contains("Alerts  Infra") && !bar.contains("Machines"),
+        bar.contains("Infra  Alerts") && !bar.contains("Machines"),
         "{s}"
     );
     assert!(
@@ -1076,7 +1076,7 @@ fn a_narrow_tab_bar_keeps_every_digit_and_the_open_tab_s_title() {
         .map(|s| s.content.as_ref())
         .collect();
     assert!(
-        bar.starts_with(" HUB  1  2  3  4  5  6  7  8  9  0  Alerts  Infra  Releases  Schedules "),
+        bar.starts_with(" HUB  1  2  3  4  5  6  7  8  9  0  Infra  Alerts  Releases  Schedules "),
         "{bar:?}"
     );
     let wide: String = a
@@ -1244,7 +1244,7 @@ fn an_open_log_shows_its_tail_and_scrolls_back() {
 }
 
 /// Tab and Shift-Tab step every tab in layout order, so the off-bar roots are a key away: from
-/// Projects, Tab opens Agents; from Alerts, Shift-Tab opens Ops.
+/// Projects, Tab opens Agents; from Alerts, Tab opens Ops.
 #[test]
 fn tab_reaches_the_off_bar_site_roots() {
     let mut a = app(Tab::Projects);
@@ -1254,6 +1254,10 @@ fn tab_reaches_the_off_bar_site_roots() {
     assert_eq!(a.tab, Tab::Flow);
     let mut a = app(Tab::Alerts);
     a.handle(arrow(KeyCode::BackTab));
+    assert_eq!(a.tab, Tab::Infra);
+    a.handle(arrow(KeyCode::Tab));
+    assert_eq!(a.tab, Tab::Alerts);
+    a.handle(arrow(KeyCode::Tab));
     assert_eq!(a.tab, Tab::Ops);
     assert!(a.boards_shown(), "a root draws cards over the boards read");
 }

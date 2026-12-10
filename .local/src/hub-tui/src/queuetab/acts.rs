@@ -306,9 +306,9 @@ fn line(r: &Review, l: &Line) -> Vec<Entry> {
     out
 }
 
-/// A rail stage's switch, as agent-web's rail flips it: a running one holds for `HOLD_HOURS` or
-/// until released, a held one the human may lift releases. A claim's lock and a paused gate have
-/// no switch, and say why.
+/// A rail stage's switch, as agent-web's rail flips it: a running or gate-paused one holds for
+/// `HOLD_HOURS` or until released, a held one the human may lift releases. A claim's lock has no
+/// switch, and says why.
 pub fn link(l: &Link) -> Result<Menu, String> {
     let ask = |mut e: Entry, label: String| {
         e.label = label;
@@ -352,6 +352,12 @@ pub fn link(l: &Link) -> Result<Menu, String> {
                 l.label
             ))
         }
+        Toggle::HumanInLoop => {
+            return Err(format!(
+                "{}: human in loop, which the human sets off in Settings (human.in_loop)",
+                l.label
+            ))
+        }
         Toggle::None => {
             return Err(format!(
                 "{}: no switch, {}",
@@ -387,7 +393,7 @@ mod tests {
 
     #[test]
     fn an_items_menu_is_its_states_flow_json_rows_on_their_records() {
-        let i = item_in(State::Review, None, Some("Kblack0610/.dotfiles#12"));
+        let i = item_in(State::Review, None, Some("Kblack0610-lab/.dotfiles#12"));
         let m = item(&i, &acts(&["item-requeue", "hold-repo"]));
         assert_eq!(names(&m), ["Back to queue", "Hold .dotfiles 4h"]);
         let Run::Table { args, .. } = &m.entries[1].run else {
@@ -474,7 +480,7 @@ mod tests {
             lane: lane.map(Into::into),
             raw: "- raw".into(),
             text: "a want".into(),
-            source: "human",
+            source: "human".into(),
             since: None,
             held: None,
             hash: hash.map(Into::into),
@@ -576,5 +582,7 @@ mod tests {
         assert_eq!(names(&link(&l).unwrap()), ["Release"]);
         l.switch = Toggle::Locked;
         assert!(link(&l).is_err());
+        l.switch = Toggle::HumanInLoop;
+        assert!(link(&l).unwrap_err().contains("human.in_loop"));
     }
 }

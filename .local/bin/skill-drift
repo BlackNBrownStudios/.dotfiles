@@ -86,17 +86,22 @@
 #              which git already answers - last VERIFIED against reality.
 #   UNUSED     no use in USAGE_DAYS of transcripts, by any of the six signals
 #              `claude-recall stats` counts (USE_KINDS below). A skill nothing calls
-#              still spends its description tokens in every session. This is a
-#              SIGNAL, not a verdict: a release runbook fires per release and is
-#              supposed to look idle.
+#              still spends its description tokens in every session, so a skill the
+#              listing carries no description for (`paths:`, model-disabled, or name-only
+#              by the toggle) is not reported. This is a SIGNAL, not a verdict: a release
+#              runbook fires per release and is supposed to look idle. Neither UNUSED nor
+#              RETIRE is judged while the transcripts start inside the window (stats
+#              covered_from); the report says so on stderr.
 #   RETIRE     UNUSED, and the skill declares metadata.replaces and nobody typed any of
-#              those forms either: nobody does the work at all. Reported instead of UNUSED.
+#              those forms either: nobody does the work at all. Reported instead of UNUSED,
+#              listed or not.
 #   PROMOTE    a `status: draft` skill used in more than TOGGLE_MAX sessions in TOGGLE_DAYS:
 #              the counterpart of the toggle's demote, over the same window and bar. A
 #              signal for a human, who lifts `status` and `disable-model-invocation`
 #              (the lifecycle is in skills.md).
 #   BYPASSED   sessions typed a form the skill's metadata.replaces names without using the
-#              skill (claude-recall's bypass kind; the rows are hand_methods.py's).
+#              skill (claude-recall's bypass kind; the rows are hand_methods.py's), counted
+#              from the commit that gave the row's match its current form.
 #   LISTBUDGET every listed skill and command together are over the shared listing
 #              budget, so the last ones arrive as a bare name. A skill with `paths:`
 #              or `disable-model-invocation: true` is not listed. Needs both repos
@@ -383,7 +388,7 @@ declare -A LINE_COUNT=()
 # A SIGNAL, not a verdict. A release runbook is supposed to look idle between
 # releases; what this is for is finding the ones that are idle because the router
 # never picks them, which is the overlap problem docs-cleanup audits.
-declare -A USED=() BYPASS=() BYPASS_COVERED=() DENIED=() REPLACES=()
+declare -A USED=() BYPASS=() BYPASS_COVERED=() DENIED=() PREROW=() REPLACES=() NAMEONLY=()
 # The window start and the time every transcript root reaches back to, from the last load_usage.
 USAGE_SINCE="" USAGE_COVERED=""
 
@@ -404,9 +409,8 @@ if [ "$MODE" = overrides ]; then
   cur=$(jq -c '.skillOverrides // {}' "$SETTINGS") || { echo "skill-drift --overrides: $SETTINGS does not parse" >&2; exit 2; }
   load_usage "$TOGGLE_DAYS"
   [ ${#USED[@]} -gt 0 ] || { echo "skill-drift --overrides: no use counted in ${TOGGLE_DAYS}d of transcripts, which is not the same as nothing used" >&2; exit 2; }
-  # Both are UTC in one format, so they compare as strings.
-  if [ -z "$USAGE_SINCE" ] || [ -z "$USAGE_COVERED" ] || [[ "$USAGE_COVERED" > "$USAGE_SINCE" ]]; then
-    echo "skill-drift --overrides: the transcripts are covered from ${USAGE_COVERED:-nothing}, not the ${TOGGLE_DAYS}d window from ${USAGE_SINCE:-an unknown start}, so a skill used before then would read as unused" >&2
+  if ! usage_covered; then
+    echo "skill-drift --overrides: $(usage_note "$TOGGLE_DAYS" "a skill used before then would read as unused")" >&2
     exit 3
   fi
   # Where a reader or a runner is sent to a skill. Not lessons, anchors or memory: they are history, and a skill named in prose there is not routed.
@@ -414,8 +418,7 @@ if [ "$MODE" = overrides ]; then
   mapfile -t ROUTE_DOCS < <(for f in "$CLAUDE_MD" "$PUB/CLAUDE.md" "$PRIV/AGENTS.md" "$SKILLS"/*/SKILL.md "$HOME"/.local/src/docs/*.md "$AC"/*.md "$AC"/triage-routes "$AC"/agents/*.conf "$AC"/roles/* "$AC"/prompts/* "$PRIV"/.config/rulesync-global/.rulesync/rules/*.md; do [ -f "$f" ] && printf '%s\n' "$f"; done)
   declare -A STATE=()
   while IFS=$'\t' read -r s v; do STATE[$s]=$v; done < <(jq -r 'to_entries[] | "\(.key)\t\(.value)"' <<<"$cur")
-  # A paths-scoped or model-disabled skill has its own listing rule; the toggle leaves it alone.
-  pinned() { [ -f "$1" ] && fm_has "$1" '^paths:|^disable-model-invocation:[[:space:]]*true'; }
+  # A paths-scoped or model-disabled skill (pinned) has its own listing rule; the toggle leaves it alone.
   hide=() restore=()
   while IFS= read -r s; do
     f="$SKILLS/$s/SKILL.md" state=${STATE[$s]:-listed}
@@ -429,6 +432,7 @@ if [ "$MODE" = overrides ]; then
              for s in "${!STATE[@]}"; do [ "${STATE[$s]}" = name-only ] && echo "$s"; done; } | sort -u)
   if [ "$DOCS_JSON" = 1 ]; then
     # Skill names are directory names with no spaces, so each list travels as one string.
+    # bounded: a numeric setting
     jq -cS --argjson d "$TOGGLE_DAYS" --argjson m "$TOGGLE_MAX" --arg h "${hide[*]}" --arg r "${restore[*]}" '
       ($h | split(" ") - [""]) as $h | ($r | split(" ") - [""]) as $r
       | {days: $d, max: $m, hide: $h, restore: $r, skillOverrides: (reduce $h[] as $s (del(.[$r[]]); .[$s] = "name-only"))}' <<<"$cur"
@@ -473,6 +477,7 @@ if [ "$MODE" = docs ]; then
   [ "$ndocs" -gt 0 ] || { echo "skill-drift --docs: no docs found - refusing to report success" >&2; exit 2; }
   n=${#FINDINGS[@]}
   if [ "$DOCS_JSON" = 1 ]; then
+    # bounded: a number, flag or timestamp
     printf '%s\n' ${FINDINGS[@]+"${FINDINGS[@]}"} | jq -Rnc --argjson docs "$ndocs" \
       '[inputs | select(. != "") | split("|") | {type: .[0], doc: .[1], item: .[2], detail: (.[3:] | join("|"))}]
        | {docs: $docs, drift: length, findings: .}'
@@ -711,7 +716,9 @@ else
   run_entries "$PUB" "$PRIV"
 
   load_usage "$USAGE_DAYS" bypass
+  usage_covered || echo "skill-drift: $(usage_note "$USAGE_DAYS" "UNUSED and RETIRE are not judged")" >&2
   load_replaces
+  load_nameonly
   for d in "$SKILLS"/*/; do
     [ -e "$d/SKILL.md" ] || continue
     s="$(basename "$d")"

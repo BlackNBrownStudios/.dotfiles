@@ -84,8 +84,4 @@ $("schedules").addEventListener("click", (e) => {
   schst.render();
 });
 
-const pollSchedules = poll("schedules", schst.refresh, SCHEDULES_REFRESH_MS);
-TABS.schedules = {
-  show() { schst.render(); pollSchedules(); },
-  onEvent(ev) { if (ev.kind === "resync" && st.tab === "schedules") schst.refresh(); },
-};
+TABS.schedules = tblReads(schst, { ms: SCHEDULES_REFRESH_MS });

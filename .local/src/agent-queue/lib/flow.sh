@@ -14,6 +14,7 @@ flow_steps() {
   while [[ ! "$d" > "$today" ]]; do
     next=$(date -d "$d +1 day" +%F)
     days+=$(notes log --steps --from "$d" --to "$next" --json 2>/dev/null |
+      # bounded: an epoch second or a count
       jq -ce --arg d "$d" --argjson end "$(date -d "$next" +%s)" 'if (.steps | type) != "array" then error
         elif .items_since == null or (.items_since | fromdateiso8601) >= $end then {} else
         (.steps | INDEX(.step)) as $s

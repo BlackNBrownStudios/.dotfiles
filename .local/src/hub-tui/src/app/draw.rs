@@ -368,7 +368,7 @@ impl App {
             Tab::Flow => format!(
                 "j/k PgUp/PgDn ^d/^u pick  Enter detail  [ ] entry  {{ }} problem  H stage hold  / f s S x table  a actions  c cancel  +/- priority  C candidates  p promote  I inbox  m approve  ? legend  o Grafana  r refresh  {tabs} tabs  q quit"
             ),
-            Tab::Projects => self.projects_hint(),
+            Tab::Projects | Tab::Tasks => self.projects_hint(),
             Tab::Overview | Tab::Agents | Tab::Ops => self.root_hint(tabs),
             Tab::Home => self.home_hint(tabs),
         }
@@ -502,7 +502,13 @@ impl App {
                 let (mut l, at) = match &self.shepherd {
                     None => self.reading("the shepherd's ledger"),
                     Some(d) => (
-                        fleettab::shepherd_page(d, self.shepherd_pass.as_ref(), self.p, now, w),
+                        fleettab::shepherd_page(
+                            d,
+                            self.shepherd_pass.data.as_ref(),
+                            self.p,
+                            now,
+                            w,
+                        ),
                         vec![("shepherd", 1)],
                     ),
                 };

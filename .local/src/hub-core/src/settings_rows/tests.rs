@@ -122,11 +122,15 @@ fn project(
         profile: "personal".into(),
         name: name.into(),
         stage: "beta".into(),
-        intake,
-        inbox,
-        dispatch,
+        intake: intake.into(),
+        inbox: inbox.into(),
+        dispatch: dispatch.into(),
         share,
-        prio: if name == "game" { "focus" } else { "normal" },
+        prio: if name == "game" {
+            "focus".into()
+        } else {
+            "normal".into()
+        },
         ..ProjectRow::default()
     }
 }
@@ -136,6 +140,7 @@ fn projects() -> Vec<ProjectRow> {
         project("dotfiles", "open", "on", "on", None),
         project("game", "paused", "on", "on", Some(40)),
         project("notes", "open", "off", "off", None),
+        project("unity", "open", "on", "backfill", None),
     ]
 }
 
@@ -148,7 +153,7 @@ fn the_intake_chips_keep_a_paused_board_and_an_inbox_off() {
     let v = View::new::<IntakeSwitches>("", "inbox off", "", "");
     assert_eq!(names(&v, &rows, name), ["notes"]);
     let v = View::new::<IntakeSwitches>("inbox:on", "", "", "");
-    assert_eq!(names(&v, &rows, name), ["dotfiles", "game"]);
+    assert_eq!(names(&v, &rows, name), ["dotfiles", "game", "unity"]);
     let v = View::new::<IntakeSwitches>("note", "", "", "");
     assert_eq!(
         names(&v, &rows, name),
@@ -163,6 +168,8 @@ fn the_dispatch_chips_keep_an_off_a_capped_and_a_focused_project() {
     let name = |r: &DispatchSwitches| r.0.name.clone();
     let v = View::new::<DispatchSwitches>("", "off", "", "");
     assert_eq!(names(&v, &rows, name), ["notes"]);
+    let v = View::new::<DispatchSwitches>("", "backfill", "", "");
+    assert_eq!(names(&v, &rows, name), ["unity"]);
     let v = View::new::<DispatchSwitches>("", "capped", "", "");
     assert_eq!(names(&v, &rows, name), ["game"]);
     let v = View::new::<DispatchSwitches>("focus:focus", "", "", "");
@@ -201,4 +208,48 @@ fn since_and_until_sort_by_the_time_they_name_not_the_weekday() {
     assert_eq!(names(&v, &rows, res), ["fri", "mon", "none"]);
     let v = View::new::<HoldRow>("", "", "since", "desc");
     assert_eq!(names(&v, &rows, res), ["mon", "fri", "none"]);
+}
+
+fn event(when: i64, at: &str, key: &str, op: &str, by: &str) -> Event {
+    Event {
+        when,
+        at: at.into(),
+        key: key.into(),
+        op: op.into(),
+        by: by.into(),
+        what: Shown::note(&format!("{op} {key}")),
+    }
+}
+
+fn events() -> Vec<Event> {
+    vec![
+        event(300, "Fri 09:00", "pace.A", "set", "human"),
+        event(100, "Tue 10:00", "pace.B", "end", "agent-web"),
+        event(200, "Wed 11:00", "pace.A", "refused", "CLAUDECODE=1"),
+    ]
+}
+
+#[test]
+fn a_recent_change_chip_is_its_op_and_a_setting_term_finds_its_key() {
+    let key = |e: &Event| e.key.clone();
+    let v = View::new::<Event>("", "refused", "", "");
+    assert_eq!(names(&v, &events(), key), ["pace.A"]);
+    let v = View::new::<Event>("setting:pace.A", "", "", "");
+    assert_eq!(names(&v, &events(), key).len(), 2);
+    let (_, t) = View::new::<Event>("", "", "", "").summary(&events());
+    assert_eq!(t.total, 3);
+    assert!(
+        t.states.iter().all(|c| c.n > 0),
+        "an op with no row is hidden"
+    );
+}
+
+#[test]
+fn recent_changes_sort_by_the_second_not_the_weekday_they_show() {
+    let at = |e: &Event| e.at.clone();
+    let v = View::new::<Event>("", "", "when", "asc");
+    assert_eq!(
+        names(&v, &events(), at),
+        ["Tue 10:00", "Wed 11:00", "Fri 09:00"]
+    );
 }

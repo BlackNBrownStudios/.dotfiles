@@ -180,10 +180,11 @@ pub(super) fn session_grammar(row: &str) -> Result<()> {
 }
 
 /// Each lane's sheet text, human first (empty with no sheet): what [`shortlist`] reads.
+/// On one sheet that is the one file, read once ([`Lane::sheets`]).
 pub(super) fn both_lanes(p: &Profile, name: &str) -> Result<Vec<(Lane, String)>> {
-    [Lane::Human, Lane::Agent]
-        .into_iter()
-        .map(|l| {
+    Lane::sheets(&projects::project_dir(p, name)?)
+        .iter()
+        .map(|&l| {
             let c = sheet_and_content(p, name, l)?.map(|(_, c)| c);
             Ok((l, c.unwrap_or_default()))
         })

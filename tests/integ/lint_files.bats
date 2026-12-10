@@ -47,7 +47,7 @@ setup() {
   assert_line '.local/bin/dotfiles-deploy'
   assert_line '.local/bin/dotfiles-drift'
   assert_line '.local/bin/sessions'
-  assert_line '.local/bin/agent-ask'
+  assert_line '.local/src/agent-ask/agent-ask'   # the entry: .local/bin/agent-ask now links to the Rust front, a binary
   assert_line '.local/bin/tmx'
   assert_line '.local/bin/skill-deploy'
   assert_line '.local/bin/ask-resume'

@@ -169,7 +169,10 @@ fn registry() -> Registry {
 #[test]
 fn refs_and_repos_read_one_key_whatever_the_form() {
     assert_eq!(repo_key("git.example.com/acme/infra"), "acme/infra");
-    assert_eq!(repo_key("Kblack0610/.dotfiles"), "kblack0610/.dotfiles");
+    assert_eq!(
+        repo_key("Kblack0610-lab/.dotfiles"),
+        "kblack0610-lab/.dotfiles"
+    );
     assert_eq!(pr_ref("Acme/app#12"), Some((Some("acme/app".into()), 12)));
     assert_eq!(
         pr_ref("https://git.example.com/acme/infra/pulls/7"),
@@ -498,6 +501,79 @@ fn a_run_joins_the_tag_its_title_or_log_names_and_an_upload_the_run_it_uploads()
 }
 
 #[test]
+fn a_cut_run_name_names_the_tag_the_cut_makes() {
+    assert_eq!(cut_version("Cut v0.5.8 at 5ea684e1"), Some("0.5.8"));
+    assert_eq!(cut_version("Cut v0.0.0-test"), Some("0.0.0-test"));
+    assert_eq!(cut_version("Cut"), None, "a cut from before the run name");
+    assert_eq!(cut_version("Cut vv0.5.5"), None, "a version not X.Y.Z");
+    assert_eq!(cut_version("Cut views"), None);
+    assert_eq!(cut_version("Cut v2 rollout"), None, "a word, not a version");
+    assert_eq!(cut_version("Cut v0.5"), None);
+}
+
+/// cut.yml's run name (`Cut v<version>[ at <sha>]`, ucp#3567) joins the tag the cut made; a cut
+/// that made none (it failed) joins that tag of its repo's one release line, and none in a repo
+/// with several, where the line is unknown.
+#[test]
+fn a_cut_run_joins_the_tag_its_name_makes_even_when_it_failed_to_make_it() {
+    let line = |p: &str, kind: &str, repo: &str, t: Option<&str>| {
+        let tags = t.map(|t| tag(t, &t[1..], 100)).into_iter().collect();
+        let l = Line {
+            line: kind.into(),
+            repo: Some(repo.into()),
+            tags,
+            ..Default::default()
+        };
+        (p.to_string(), l)
+    };
+    let lines = HashMap::from([
+        line("ucp", "release", "Acme/app", Some("v0.5.8")),
+        line("game", "build", "Acme/app", Some("v0.5.8-game1")),
+        line("web", "release", "Acme/mono", None),
+        line("site", "release", "Acme/mono", None),
+    ]);
+    let live = HashMap::new();
+    let g = Graph::new(Inputs {
+        lines: &lines,
+        channels: &[],
+        items: &[],
+        prs: &[],
+        live: &live,
+        registry: None,
+        since: 0,
+        run_tags: &[],
+    });
+    let cut = |repo: &str, id, name: &str| Run {
+        workflow: name.into(),
+        ..run(repo, id, "main", "x", "")
+    };
+    let mut runs = vec![
+        cut(
+            "Acme/app",
+            1,
+            "Cut v0.5.8 at 5ea684e11e97ff430e709e6268ec1169e43f065a",
+        ),
+        cut("Acme/app", 2, "Cut v0.5.9"),
+        cut("Acme/mono", 3, "Cut v1.0.0"),
+        cut("Acme/app", 4, "Cut"),
+    ];
+    g.join(&mut runs);
+    let got: Vec<Option<String>> = runs
+        .iter()
+        .map(|r| {
+            r.release
+                .as_ref()
+                .map(|x| format!("{} {}", x.project, x.tag))
+        })
+        .collect();
+    let want = |s: &str| Some(s.to_string());
+    assert_eq!(
+        got,
+        vec![want("ucp v0.5.8"), want("ucp v0.5.9"), None, None]
+    );
+}
+
+#[test]
 fn the_run_tags_file_reads_what_it_can_and_says_what_it_could_not() {
     let dir = std::env::temp_dir().join(format!("hub-run-tags-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -511,7 +587,8 @@ fn the_run_tags_file_reads_what_it_can_and_says_what_it_could_not() {
     let (tags, errors) = read_run_tags(&f);
     assert_eq!(tags.len(), 1);
     assert_eq!(tags[0].tag.as_deref(), Some("v1"));
-    assert!(errors[0].contains("2 unreadable"), "{errors:?}");
+    // id 6 is a log that named no tag (kept so it is read once): no tag, and not unreadable
+    assert!(errors[0].contains("1 unreadable"), "{errors:?}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

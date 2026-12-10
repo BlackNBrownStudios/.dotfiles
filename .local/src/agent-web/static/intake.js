@@ -49,13 +49,5 @@ function intakeBody(d) {
 }
 
 // The chain event log is the watcher's `outbox` kind.
-const intakeFeed = pushed("log", ["outbox"], intakeTab.refresh, () => logShows("intake"));
-LOG_PARTS.push({
-  sec: "intake",
-  show() {
-    // A link or Back changed the view since the last read: read it again.
-    intakeTab.render();
-    intakeFeed.show(!intakeTab.data || intakeTab.moved());
-  },
-  onEvent: intakeFeed.onEvent,
-});
+const intakeQ = tblReads(intakeTab, { tab: "log-intake", kinds: ["outbox"] });
+LOG_PARTS.push({ sec: "intake", show: () => intakeQ.show(), onEvent: intakeQ.onEvent });

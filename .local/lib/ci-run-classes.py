@@ -11,7 +11,8 @@ ClassRules, and the pass exits 2 before it writes a row.
 A job takes a runner `kind` from the first `[[kind]]` rule whose keys match: `forge`, `label` (any
 label of the job) and `runner` (the runner's name), globs as above; none matching is `unknown`. Its
 `billed_min` is the minutes GitHub bills (start to end, each job rounded up to a whole minute; 0 for a
-job that never started, none known for a job with no end time), and `cost_usd` is `billed_min` times the
+job no runner took, none known for a job with no end time; on GitHub, a skipped or cancelled job whose record
+names no runner and holds an empty step list, since the jobs API stamps `started_at` on a queued job), and `cost_usd` is `billed_min` times the
 kind's `[rate]` (USD a minute, list price: an upper bound, as a public repo's hosted minutes are free
 and a larger runner has its own rate), none when the minutes are unknown. A kind and its rate must be
 declared together, or the pass exits 2. A rate is
@@ -21,6 +22,13 @@ A run row carries `cost_min` and `cost_usd`, the sums of `billed_min` and `cost_
 complete job record. Both are none while the run is not completed, its job record is missing, not
 complete or empty, or any one job of it has no minutes (or, for the dollars, no price): a partial sum would read
 as a whole one.
+
+A run row also carries `setup_only`: true when the run failed and its complete job record shows every
+failed or cancelled step of every failed job in the file's `[setup]` lists, at least one of them a `steps` glob (a
+checkout fetch, a runner or container hook) and the rest `verdict` globs (a job that only restates
+other jobs' results). A cancelled step outside them (a test step a job timeout ended) keeps the run red. Such a run says nothing about the code, so a reader of a branch's state passes over
+it as it does a cancelled run (main-state.sh, ar-8046). A failed job with no failed step, a step no
+glob names, or a record that is not the whole run reads false: a real red is never hidden.
 """
 import fnmatch
 import math
@@ -31,6 +39,8 @@ from datetime import datetime
 UNCLASSED = "unclassed"
 RULE_KEYS = ("repo", "file", "workflow", "event")  # what a rule may match on
 KIND_KEYS = ("forge", "label", "runner")  # what a [[kind]] rule may match on
+SETUP_KEYS = ("steps", "verdict")  # the [setup] lists of step names
+FAILED = ("failure", "timed_out", "startup_failure")  # a run or job conclusion that is red
 NO_KIND = "unknown"
 
 
@@ -72,9 +82,24 @@ def read_kinds(doc, path):
     return kinds, rates
 
 
+def read_setup(doc, path):
+    """-> {steps: [glob], verdict: [glob]} of the file's [setup], lowercase, naming what is wrong."""
+    setup = doc.get("setup") or {}
+    if not isinstance(setup, dict) or set(setup) - set(SETUP_KEYS):
+        raise ClassRules(f"{path}: [setup] takes only {', '.join(SETUP_KEYS)}")
+    out = {}
+    for k in SETUP_KEYS:
+        v = setup.get(k, [])
+        v = [v] if isinstance(v, str) else v
+        if not isinstance(v, list) or not all(isinstance(g, str) and g for g in v):
+            raise ClassRules(f"{path}: [setup] {k} must be a glob or a list of globs")
+        out[k] = [g.lower() for g in v]
+    return out
+
+
 def read_class_rules(path):
-    """-> ([(class, {key: [lowercase glob]})] in file order, the kind rules, the rates), naming the rule
-    that is wrong."""
+    """-> ([(class, {key: [lowercase glob]})] in file order, the kind rules, the rates, the [setup]
+    lists), naming the rule that is wrong."""
     try:
         with open(path, "rb") as f:
             doc = tomllib.load(f)
@@ -92,15 +117,20 @@ def read_class_rules(path):
         if extra:
             raise ClassRules(f"{where}: unknown key {sorted(extra)[0]} (match on {', '.join(RULE_KEYS)})")
         rules.append((rule["class"], globs(where, rule, RULE_KEYS)))
-    return rules, *read_kinds(doc, path)
+    return rules, *read_kinds(doc, path), read_setup(doc, path)
 
 
-def seconds(job):
-    """-> the job's run time in seconds; 0 for a job skipped or cancelled before it started; None when
-    unknown: no start on a job not skipped, no end, or a time that does not parse (a bad row prices
-    as unknown, it never stops the pass)."""
+def seconds(job, forge=None):
+    """-> the job's run time in seconds; 0 for a job skipped or cancelled before a runner took it; None
+    when unknown: no start on a job not skipped, no end, or a time that does not parse (a bad row prices
+    as unknown, it never stops the pass). GitHub stamps `started_at` on a job still queued, so there a
+    skipped or cancelled job with no runner and no step never ran: its span is queue wait, which was
+    403 of 626 "cancelled" shell-test hours on 2026-12-09 (ar-8357). A Forgejo record names no runner."""
+    stop = job.get("conclusion") in ("skipped", "cancelled")
+    if stop and forge == "github" and not job.get("runner_name") and job.get("steps") == []:
+        return 0
     if not job.get("started_at"):
-        return 0 if job.get("conclusion") in ("skipped", "cancelled") else None
+        return 0 if stop else None
     if not job.get("completed_at"):
         return None
     try:
@@ -112,7 +142,7 @@ def seconds(job):
 
 class RunClasses:
     def __init__(self, path):
-        (self.rules, self.kinds, self.rates), self.memo, self.kmemo = read_class_rules(path), {}, {}
+        (self.rules, self.kinds, self.rates, self.setup), self.memo, self.kmemo = read_class_rules(path), {}, {}
 
     def of(self, row):
         """The class of a run row (or anything with repo, path, workflow and event). Memoised on the
@@ -141,7 +171,7 @@ class RunClasses:
         """Put kind, billed_min and cost_usd on every job of a job record -> whether any changed."""
         changed = False
         for j in rec.get("jobs") or []:
-            kind, secs = self.kind(rec, j), seconds(j)
+            kind, secs = self.kind(rec, j), seconds(j, rec.get("forge"))
             mins = None if secs is None else math.ceil(secs / 60)
             rate = self.rates.get(kind)
             new = {"kind": kind, "billed_min": mins, "cost_usd": None if mins is None or rate is None else round(mins * rate, 4)}
@@ -157,12 +187,37 @@ class RunClasses:
         usd = total("cost_usd")
         return {"cost_min": total("billed_min"), "cost_usd": None if usd is None else round(usd, 4)}
 
+    def setup_only(self, run, rec):
+        """-> whether a failed run failed only in setup (the module docstring), from its job record."""
+        if run.get("status") != "completed" or run.get("conclusion") not in FAILED or not rec or not rec.get("complete"):
+            return False
+        hit = lambda name, k: any(fnmatch.fnmatchcase((name or "").lower(), g) for g in self.setup[k])
+        setup = False
+        for j in rec.get("jobs") or []:
+            if j.get("conclusion") not in FAILED:
+                continue
+            # A step that ended red or cancelled; a cancelled test step (a job timeout) is a real red,
+            # whatever setup step failed after it for want of its output.
+            ended = [(s.get("name"), s.get("conclusion")) for s in j.get("steps") or [] if s.get("conclusion") in (*FAILED, "cancelled")]
+            if not any(c in FAILED for _, c in ended):  # red with no failed step to read: the job's own verdict stands
+                return False
+            for n, c in ended:
+                if hit(n, "steps"):
+                    setup |= c in FAILED
+                elif not hit(n, "verdict"):
+                    return False
+        return setup
+
+    def facts(self, run, rec):
+        """-> what schedules-sync stamps on a run row from its job record: its cost and setup_only."""
+        return {**self.cost(run, rec), "setup_only": self.setup_only(run, rec)}
+
     def price_runs(self, runs, jlast, key):
-        """-> the rows of `runs` whose cost differs from the one they hold, each a new dict with its cost
-        from its job record in `jlast` (by `key`); a row with no cost keys yet differs."""
+        """-> the rows of `runs` whose facts (cost, setup_only) differ from the ones they hold, each a new
+        dict with them from its job record in `jlast` (by `key`); a row with no such keys yet differs."""
         out = []
         for r in runs:
-            new = {**r, **self.cost(r, jlast.get(key({**r, "run_id": r["id"]})))}
+            new = {**r, **self.facts(r, jlast.get(key({**r, "run_id": r["id"]})))}
             if new != r:
                 out.append(new)
         return out
@@ -194,7 +249,7 @@ class RunClasses:
             j["class"] = c
             changed |= self.price(j)
         for r in last.values():
-            new = self.cost(r, jlast.get(key({**r, "run_id": r["id"]})))
+            new = self.facts(r, jlast.get(key({**r, "run_id": r["id"]})))
             changed |= any(k not in r or r[k] != v for k, v in new.items())
             r.update(new)
         return changed

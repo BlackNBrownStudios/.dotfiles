@@ -6,12 +6,13 @@
 //! its stage requires) or `off` (nothing feeds it, nothing due). Only the product's own
 //! sources count: a `*` catalog row serves every product, so it is listed, never counted.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use crate::display::Shown;
 use project_map::Registry;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::links::{Kind, Link};
@@ -49,7 +50,7 @@ const DASHBOARD: &str = "kb-project";
 const PROBE_SECS: &str = "5";
 
 /// A cell of the grid, worst first.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Cell {
     Red,
@@ -167,7 +168,7 @@ pub fn catalog(text: &str) -> Vec<Source> {
 }
 
 /// One pipeline feeding a department, as its tab lists it.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Pipe {
     pub source: String,
     pub kind: String,
@@ -175,7 +176,7 @@ pub struct Pipe {
     /// A `*` row: it serves every product, so it is listed but counts as no product's feed.
     pub shared: bool,
     /// `ok`, `missing` or `not cloned` on this machine.
-    pub found: &'static str,
+    pub found: Cow<'static, str>,
     /// When it last ran (a runner or a scheduled workflow) or last changed (a file).
     pub last: Option<i64>,
     pub last_says: String,
@@ -185,11 +186,12 @@ pub struct Pipe {
 }
 
 /// One item of a product's Legal checklist, with its evidence: a file or a probed URL.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Check {
-    pub item: &'static str,
+    pub item: Cow<'static, str>,
     /// `ok`, `gap` or `not yet`.
-    pub state: &'static str,
+    pub state: Cow<'static, str>,
+    #[serde(deserialize_with = "crate::display::read::note")]
     pub says: Shown,
     pub evidence: String,
     /// A gap's tone: bad once the stage requires Legal, warn before; ok otherwise.
@@ -197,24 +199,27 @@ pub struct Check {
 }
 
 /// One number from `kb_project_number`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Number {
     pub metric: String,
     pub value: f64,
+    #[serde(deserialize_with = "crate::display::read::note")]
     pub says: Shown,
 }
 
 /// One line of what needs the human, worst first.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Need {
     pub level: Level,
+    #[serde(deserialize_with = "crate::display::read::note")]
     pub says: Shown,
 }
 
 /// One department of one product.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Dept {
     pub id: String,
+    #[serde(deserialize_with = "crate::display::read::title")]
     pub title: Shown,
     pub question: String,
     pub cell: Cell,
@@ -239,7 +244,7 @@ pub struct Dept {
 
 /// One project with department tabs (a product, or infra with engineering and ops): a Coverage
 /// row and its tabs.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Product {
     pub profile: String,
     pub name: String,
@@ -393,7 +398,7 @@ impl Row for Product {
 }
 
 /// The grid and every product's tabs.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Coverage {
     pub products: Vec<Product>,
     /// stages.md's Departments table, in its order: the grid's cell columns and each tab's words.
@@ -403,7 +408,8 @@ pub struct Coverage {
     pub amber: usize,
     pub off: usize,
     /// Why the grid is partial or empty (a store not read), one sentence per store.
-    pub says: Vec<String>,
+    #[serde(deserialize_with = "crate::display::read::notes")]
+    pub says: Vec<Shown>,
 }
 
 impl Coverage {
@@ -524,6 +530,11 @@ fn probed(code: &Result<u16, String>) -> (bool, String) {
     }
 }
 
+/// One line of `Coverage::says`: the store `what` was not read, and why.
+fn unread(why: &str, what: &str) -> Shown {
+    Shown::note(&State::NotRead(why.into()).sentence(what))
+}
+
 /// The grid from what each store answered.
 pub fn build(
     inputs: &Inputs,
@@ -532,38 +543,34 @@ pub fn build(
 ) -> Coverage {
     let mut out = Coverage::default();
     let Some(reg) = inputs.registry else {
-        out.says
-            .push(State::NotRead("project-map.json".into()).sentence("project map"));
+        out.says.push(unread("project-map.json", "project map"));
         return out;
     };
     let cards = match &inputs.cards {
         Ok(c) => c,
         Err(e) => {
-            out.says
-                .push(State::NotRead(e.clone()).sentence("projects"));
+            out.says.push(unread(e, "projects"));
             return out;
         }
     };
     let rows = match &inputs.catalog {
         Ok(t) => catalog(t),
         Err(e) => {
-            out.says.push(State::NotRead(e.clone()).sentence("catalog"));
+            out.says.push(unread(e, "catalog"));
             vec![]
         }
     };
     match &inputs.requirements {
-        Err(e) => out
-            .says
-            .push(State::NotRead(e.clone()).sentence("requirements")),
+        Err(e) => out.says.push(unread(e, "requirements")),
         // An older project-stage-check sends no Departments table: say so, never a blank grid.
-        Ok(r) if r.departments.is_empty() => out.says.push(
-            State::NotRead("project-stage-check sent no Departments table".into())
-                .sentence("departments"),
-        ),
+        Ok(r) if r.departments.is_empty() => out.says.push(unread(
+            "project-stage-check sent no Departments table",
+            "departments",
+        )),
         Ok(_) => {}
     }
     if let Err(e) = &inputs.numbers {
-        out.says.push(State::NotRead(e.clone()).sentence("numbers"));
+        out.says.push(unread(e, "numbers"));
     }
 
     // The projects with department tabs, in the lab's own order: every typed one.
@@ -805,7 +812,7 @@ fn ledger_needs(items: &[Item], now: i64) -> Vec<Need> {
     let mut out = vec![];
     for i in items {
         let what = format!("{} \"{}\" on {}", i.kind, i.title.full(), i.channel);
-        match (i.state, i.waited_days(now)) {
+        match (i.state.as_ref(), i.waited_days(now)) {
             ("review", Some(w)) if w >= outbound::STALE_DAYS => out.push(Need {
                 level: Level::Warn,
                 says: Shown::note(&format!(
@@ -872,7 +879,7 @@ fn pipe(r: &Source, f: &Found) -> Pipe {
         kind: r.kind.clone(),
         record: r.record.clone(),
         shared: r.project == "*",
-        found: f.found,
+        found: f.found.into(),
         last: f.last,
         last_says: match (f.found, f.last) {
             (FOUND, Some(t)) if r.kind == "file" => format!("changed {}", reading::hm(t)),
@@ -1074,8 +1081,8 @@ impl Pending {
                     .get(&url)
                     .map_or((false, reading::NOT_READ.to_string()), probed);
                 Check {
-                    item,
-                    state: if ok { MET } else { GAP },
+                    item: item.into(),
+                    state: if ok { MET } else { GAP }.into(),
                     says: Shown::note(&says),
                     evidence: url,
                     ..Default::default()
@@ -1087,8 +1094,8 @@ impl Pending {
 
 fn settled(item: &'static str, state: &'static str, says: &str, evidence: &str) -> Pending {
     Pending::Done(Check {
-        item,
-        state,
+        item: item.into(),
+        state: state.into(),
         says: Shown::note(says),
         evidence: evidence.to_string(),
         ..Default::default()

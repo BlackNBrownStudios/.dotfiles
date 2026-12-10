@@ -68,10 +68,10 @@ for ((hop = 0; hop <= DUP_HOPS && ${#want[@]}; hop++)); do
     echo "unreadable: notes board --json --id: $got"
     exit 2
   fi
-  found="$(jq -c --argjson more "$got" '. + $more' <<<"$found")"
+  found="$(jq -c --slurpfile more <(printf '%s\n' "$got") '. + $more[0]' <<<"$found")"
   asked="$(jq -c '. + $ARGS.positional' --args "${want[@]}" <<<"$asked")"
-  mapfile -t want < <(jq -r --argjson asked "$asked" "$FWD"' [.[] | select(.state == "done") | (.dup // empty), (select(.dup == null) | fwd[])
-      | select(. as $d | $asked | index([$d]) | not)] | unique[]' <<<"$found")
+  mapfile -t want < <(jq -r --slurpfile asked <(printf '%s\n' "$asked") "$FWD"' [.[] | select(.state == "done") | (.dup // empty), (select(.dup == null) | fwd[])
+      | select(. as $d | $asked[0] | index([$d]) | not)] | unique[]' <<<"$found")
 done
 # moved[<id>]: the open human row the retired skip exits sent a closed owner to (no dup, and no row its drop
 # names is on a sheet). They dropped the agent row and filed its copy on the same project's
@@ -87,10 +87,10 @@ if [ "$dropped" != '[]' ]; then
     echo "unreadable: notes board --json: ${board:0:200}"
     exit 2
   fi
-  moved="$(jq -c --argjson d "$dropped" '[.rows[] | select(.lane == "human" and .state == "open" and .id != null) as $r
-      | $d[] | .id as $i | select($i != $r.id and .project == $r.project and (($r.raw // "") | contains("(agent row \($i))")))
+  moved="$(jq -c --slurpfile d <(printf '%s\n' "$dropped") '[.rows[] | select(.lane == "human" and .state == "open" and .id != null) as $r
+      | $d[0][] | .id as $i | select($i != $r.id and .project == $r.project and (($r.raw // "") | contains("(agent row \($i))")))
       | {key: .id, value: $r}] | unique_by(.key) | from_entries' <<<"$board")"
-  found="$(jq -c --argjson m "$moved" '. + [$m[]]' <<<"$found")"
+  found="$(jq -c --slurpfile m <(printf '%s\n' "$moved") '. + [$m[0][]]' <<<"$found")"
 fi
 # The row that owns $id's entries: {id, row, via, moved, named}, id the last one looked up, row its
 # feed row (null when no sheet has it), via the closed ids passed on the way, moved those of them
@@ -99,13 +99,14 @@ fi
 # none is open), else, when no sheet has any row it names, to its sheet copy. An open copy wins over
 # a closed one: a reopened row's old close is still in its version note.
 resolve() {
-  jq -c --arg id "$1" --argjson hops "$DUP_HOPS" --argjson m "$moved" "$FWD"'
+  # bounded: a numeric setting
+  jq -c --arg id "$1" --argjson hops "$DUP_HOPS" --slurpfile m <(printf '%s\n' "$moved") "$FWD"'
     . as $rows
     | def pick($i): first($rows[] | select(.id == $i and .state != "done")) // first($rows[] | select(.id == $i)) // null;
       def follow($i; $via; $mv; $nm): pick($i) as $r
         | (if $r == null then [] else $r | fwd end) as $f
         | (if $r == null or $r.state != "done" then null elif $r.dup != null then $r.dup
-           else first($f[] | select(pick(.) | . != null and .state != "done")) // first($f[] | select(pick(.) != null)) // $m[$i].id end) as $to
+           else first($f[] | select(pick(.) | . != null and .state != "done")) // first($f[] | select(pick(.) != null)) // $m[0][$i].id end) as $to
         | ($r != null and $r.dup == null and ($f | index([$to]))) as $named
         | if $to != null and ($via | length) < $hops and (($via + [$i]) | index([$to]) | not)
           then follow($to; $via + [$i]; $mv + (if $r.dup == null and ($named | not) then [$i] else [] end);

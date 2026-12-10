@@ -17,7 +17,7 @@ use crate::cache::{off, ReadCache};
 
 /// A strip click and the two tables' reads share one run of `project-stage-check --requirements`.
 const CACHE_SECS: u64 = 10;
-static READ: ReadCache<Ladder, CACHE_SECS> = ReadCache::new("stages");
+pub(crate) static READ: ReadCache<Ladder, CACHE_SECS> = ReadCache::new("stages");
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
@@ -137,14 +137,14 @@ mod tests {
         let p = |name: &str, state: &'static str| Project {
             name: name.into(),
             profile: "bnb".into(),
-            state,
+            state: state.into(),
             ..Default::default()
         };
         Ladder {
             projects: vec![p("busy", "failing"), p("calm", "met")],
             requirements: vec![Requirement {
                 stage: "dev".into(),
-                says: "test",
+                says: "test".into(),
                 ..Default::default()
             }],
             gate_says: "report only".into(),

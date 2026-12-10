@@ -170,7 +170,7 @@ prs_stub() {
   assert_success
   refute_output --partial 'adopted'
   [ -z "$(item_state pr-o-game-1)" ]
-  run grep -c 'adopt-prs: PR o/game#1 is stranded, but no worker covers game' "$LOG"
+  run grep -c 'adopt-prs: PR o/game#1 is stranded, but no worker covers game' "$FLEET_DISPATCH_JOURNAL"
   assert_output 1
   # Negative control: back on, the same PR is adopted.
   DISPATCH_OFF_PROJECTS='' run cmd_adopt_prs
@@ -256,7 +256,7 @@ case "$*" in *"--json closedAt,comments"*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.c
   refute_output --partial 'failed queue item'
   refute_output --partial 'dropped'
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" running
-  grep -q 'queue item fix-crash left: could not read the close comment of PR o/game#12' "$FLEET_DISPATCH_DIR"/log.md || fail "no reason logged"
+  grep -q 'queue item fix-crash left: could not read the close comment of PR o/game#12' "$FLEET_DISPATCH_JOURNAL" || fail "no reason logged"
   # ar-7876 review: the pass's read of the closed PR cleared this wait each time, so it never filed its row.
   # Held DISPATCH_ORPHAN_HOURS, it files one agent row, logged once, then nothing more.
   sed -i "1s/^[0-9]*/$(( $(date +%s) - DISPATCH_ORPHAN_HOURS * 3600 ))/" "$FLEET_DISPATCH_DIR/stuck/fix-crash"
@@ -264,7 +264,7 @@ case "$*" in *"--json closedAt,comments"*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.c
   assert_output --partial 'agent row for queue item fix-crash'
   run cmd_reap
   refute_output --partial 'agent row'
-  assert_equal "$(grep -c 'could not read the close comment of PR o/game#12' "$FLEET_DISPATCH_DIR/log.md")" 1
+  assert_equal "$(grep -c 'could not read the close comment of PR o/game#12' "$FLEET_DISPATCH_JOURNAL")" 1
   assert_equal "$(grep -c 'ptask game --agent add chore(review): reap has not read the close comment of PR o/game#12' "$NOTES_FIXTURE/calls.log")" 1
   # read again, it settles and its wait ends
   gh_script 'case "$*" in *"--json closedAt,comments"*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.close.json" ;; *) cat "$NOTES_FIXTURE/pr.state" ;; esac'

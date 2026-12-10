@@ -686,8 +686,8 @@ def fault_errors(path, doc):
     """--strict only: `fault:`, when present, is an ERE bash compiles, with a capture group, that
     fleet-triage reads as YAML does.
 
-    fleet-triage reads the line with awk (routes.sh watch_fault: the rest of the line, a single-quoted
-    value unquoted), so a double-quoted value or a trailing comment would give it another ERE; and one
+    fleet-triage reads the line as an awk would (fleet-bench store watch-fault, src/bench/routes.rs: the
+    rest of the line, a single-quoted value unquoted), so a double-quoted value or a trailing comment would give it another ERE; and one
     that does not compile or has no group keys the red by its watch alone, the bug the field exists to
     fix (ar-7122). Only this lint would name either.
     """
@@ -865,6 +865,27 @@ def lease_errors(doc):
     ]
 
 
+# The machines a check can run on: the lease homes, the workstation and the words for "here". `where:`
+# names the thing read, never one of these, because the lease picks the host and a moved lease turns the
+# text into a lie (ar-7985). A machine that is the thing watched (the mac-mini, the asus forge host) is fine.
+# A bare word match: a `where` naming a file or URL that contains one of these words reads as a host, so
+# name that thing another way.
+CHECK_HOST = re.compile(
+    r"(?<![\w-])(work-?stations?|razer(?:-laptop)?|cachyos[\w-]*|localhost|7900X)(?![\w-])", re.I
+)
+
+
+def where_host_errors(doc):
+    """--strict only: `where:` names no machine the check can run on."""
+    hosts = sorted({m.group(1).lower() for m in CHECK_HOST.finditer(scalar(doc.get("where")))})
+    if not hosts:
+        return []
+    return [
+        f"where names {', '.join(hosts)}, a machine the check can run on; the lease picks the host, so say "
+        "what is read (a file, a unit, a service), or `the machine that runs the check`"
+    ]
+
+
 # A loopback address in a probe names whatever runs on the machine the probe runs on: 127/8, 0.0.0.0
 # (curl reaches the local host), localhost and ::1. A trailing dot (`localhost.`) still counts.
 LOOPBACK = re.compile(
@@ -905,7 +926,7 @@ def cmd_validate(path, strict=False):
     if strict:
         errors.extend(legibility_errors(doc))
         errors.extend(expiry_errors(path, doc) + fault_errors(path, doc) + route_errors(path))
-        for check in (row_errors, pagination_errors, prom_series_errors, flows_name_errors, lease_errors, loopback_errors):
+        for check in (row_errors, pagination_errors, prom_series_errors, flows_name_errors, lease_errors, loopback_errors, where_host_errors):
             errors.extend(check(doc))
         if not system_shape_errors(doc):
             errors.extend(system_name_errors(doc))

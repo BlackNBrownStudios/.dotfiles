@@ -2,7 +2,7 @@
 # Stop-post: link the plans THIS session wrote into ~/.agent/plans/{project}/, so the
 # next session's preflight injects them. The plan itself lives once, in
 # ~/.agent/plans/_live/ (store-sync versions it and carries it to peers); ~/.claude/plans
-# is a link to that dir (claude-acct plans_store), and each project entry is a relative
+# is a link to that dir (claude-acct plans-store), and each project entry is a relative
 # link ../_live/<name>, which resolves on every peer. settings.json also runs it as
 # PostToolUse(Write|Edit|MultiEdit), so a plan is linked when it is written, Stop or not.
 #

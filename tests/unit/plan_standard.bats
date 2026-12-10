@@ -488,6 +488,38 @@ SH
   assert_output ''
 }
 
+@test "plan mode on a board shows the Overlap shortlist before any denial, and says nothing when there is none (ar-8073)" {
+  epic_new '[{"id":"lb-1","percent":90,"kind":"row","lane":"agent","text":"fix a lobby"},{"id":"lb-7","percent":12,"kind":"epic"}]'
+  prompt_text() { jq -nc --arg c "$HOME/work/labbed" --arg p "$1" '{hook_event_name: "UserPromptSubmit", permission_mode: "plan", cwd: $c, prompt: $p}' | bash "$HOOK"; }
+  run prompt_text 'build a lobby the player can open'
+  assert_output --partial 'closest to this prompt'
+  assert_output --partial 'lb-1 (agent, 90%): fix a lobby'
+  assert_output --partial 'lb-7 (epic, 12%)'
+  NO_SIMILAR=1 run prompt_text 'build a lobby'
+  assert_output --partial 'Plan standard for labbed'
+  refute_output --partial 'closest to this prompt'
+  # more than 8 rows are cut to 8; an empty id is dropped and a missing percent prints 0
+  epic_new "$(jq -nc '[range(12) | {id: "lb-\(. + 10)", percent: 50, kind: "row"}]')"
+  run prompt_text 'build a lobby'
+  assert_output --partial 'lb-17 ('
+  refute_output --partial 'lb-18 ('
+  epic_new '[{"id":"","percent":5},{"id":"lb-99","kind":"plan"}]'
+  run prompt_text 'build a lobby'
+  assert_output --partial 'lb-99 (plan, 0%)'
+  refute_output --partial '-  ('
+  # a session that already has the plan standard in its transcript gets nothing
+  epic_new '[{"id":"lb-1","percent":90,"kind":"row"}]'
+  tp="$BATS_TEST_TMPDIR/t.jsonl"
+  echo 'Plan standard for labbed.' > "$tp"
+  run bash -c "jq -nc --arg c '$HOME/work/labbed' --arg t '$tp' '{hook_event_name: \"UserPromptSubmit\", permission_mode: \"plan\", cwd: \$c, transcript_path: \$t, prompt: \"x lobby\"}' | bash '$HOOK'"
+  assert_output ''
+  epic_new '[]'
+  run prompt_text 'build a lobby'
+  refute_output --partial 'closest to this prompt'
+  run prompt_text ''
+  refute_output --partial 'closest to this prompt'
+}
+
 @test "other modes get nothing" {
   run prompt aninfra default
   assert_output ''

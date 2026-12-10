@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 
 use chrono::{Local, TimeZone};
 use regex::Regex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::vocab::Level;
 
@@ -94,7 +94,7 @@ impl State {
 /// A scheduled job's state, most urgent first (the Schedules tab). The precedence is off, then
 /// never, then failing, then stale, then ok: a job turned off says so whatever its last run did,
 /// and one that has never run cannot have failed or gone quiet.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum JobState {
     /// Its last finished run failed.

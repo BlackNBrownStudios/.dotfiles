@@ -2,7 +2,7 @@
   "id": "fleet-sessions-table-reason",
   "project": "dotfiles",
   "stack": "shell",
-  "pr": "Kblack0610/.dotfiles#478",
+  "pr": "kblack0610-lab/.dotfiles#478",
   "base": "fe3b3493d2708cce56d487e5d61adff1e56fa5c0",
   "merge": "43aa31e32aee2da46840e25ccc76cecfa1feea6c",
   "task": "fix(fleet-sessions): table read the pane column into the reason",

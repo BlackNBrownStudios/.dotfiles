@@ -310,6 +310,54 @@ load 'common'
   [ "$output" = - ]
 }
 
+@test "an open PR its returned item's gated board row names was handed back to that row: DONE naming it, close --self now (ar-8167)" {
+  # 2026-12-03: agent-20 handed unity-core#1271 back to row db-527 behind at/2026-12-04/0600 and read keep forever
+  CACHE="$SANDBOX/pass"; mkdir -p "$CACHE"
+  git init -q "$SANDBOX/c"; git -C "$SANDBOX/c" remote add origin 'git@github.com:O/c.git'
+  local q m='moved:db-527 moved on (cancelled)' h='handed:row:db-527 pr 9'
+  q="$(jq -nc '{slug: "db-527", state: "done", from: "board:dodginballs:db-527"}')"
+  board() {
+    jq -n --arg t "$1" --argjson g "$2" '{rows: [{project: "dodginballs", id: "db-527", state: "open", tags: $g, text: "feat(gameplay): dive", details: [$t]},
+      {project: "dodginballs", id: "db-9", state: "open", tags: ["after/x"], text: "follow-up from o/c#9"}]}' > "$CACHE/board.json"
+  }
+  board 'land the branch and C#9 once the gate clears' '["at/2026-12-04/0600"]'
+  run handed_item "$m" moved OPEN "$q" "$SANDBOX/c" - 9 0 1 - sid-9 lab:s1 dodginballs:db-527
+  assert_output "$h"
+  run b idle 0 0 0 30 1 0 2 9 OPEN FAIL 1 - - - - - - - "$h"
+  assert_output 'DONE PR #9 handed back to board row db-527, which owns it'
+  session_finished idle 0 0 0 30 1 0 2 9 OPEN PASS 1 - - - - - - - "$h"
+  [ -z "$(work_blockers '' idle 0 0 0 30 1 0 2 9 OPEN PASS 1 - - - - - - - "$h")" ]
+  [ "$(SELF=s1 verdict '{session_id: "s1", bucket: "DONE", idle_min: 30, reason: "PR #9 handed back to board row db-527, which owns it"}' | cut -d: -f1)" = now ]
+  # a full name or a pull URL names it; an open item that names it outranks the row
+  board 'land o/c#9' '["hold/gpu"]'
+  run gated_row_owner dodginballs:db-527 o/c 9
+  assert_output 'row:db-527'
+  board 'see https://github.com/O/C/pull/9' '["ask/abc"]'
+  run gated_row_owner dodginballs:db-527 o/c 9
+  assert_output 'row:db-527'
+  run handed_item "$m" moved OPEN "$(jq -nc '{slug: "ucp-3413", state: "queued", pr: "o/c#9"}')" "$SANDBOX/c" - 9 0 1 - sid-9 lab:s1 dodginballs:db-527
+  assert_output 'handed:ucp-3413 pr 9'
+  # no new owner, so the PR stays the session's: a session with no item (another row naming the PR is no hand-back),
+  # an item with no row, or its row with no gate, gated on the PR itself, naming another repo or number, or closed
+  run handed_item - - OPEN "$q" "$SANDBOX/c" - 9 0 1 - sid-9 lab:s1 dodginballs:db-9
+  [ "$output" = - ]
+  run handed_item "$m" moved OPEN "$q" "$SANDBOX/c" - 9 0 1 - sid-9 lab:s1 -
+  assert_output "$m"
+  local t
+  for t in 'land o/c#9|["size/s"]' 'land o/c#9 #pr/o/c/9|["pr/o/c/9"]' 'land other/c#9, c-d#9 and c#90|["after/x"]'; do
+    board "${t%|*}" "${t#*|}"
+    run handed_item "$m" moved OPEN "$q" "$SANDBOX/c" - 9 0 1 - sid-9 lab:s1 dodginballs:db-527
+    assert_output "$m"
+  done
+  board 'land o/c#9' '["after/x"]'; jq '.rows[0].state = "done"' "$CACHE/board.json" > "$CACHE/b" && mv "$CACHE/b" "$CACHE/board.json"
+  run gated_row_owner dodginballs:db-527 o/c 9
+  assert_output ''
+  # handed back but with work outside the PR: still the session's
+  board 'land o/c#9' '["after/x"]'
+  run handed_item "$m" moved OPEN "$q" "$SANDBOX/c" - 9 2 1 - sid-9 lab:s1 dodginballs:db-527
+  assert_output "$m"
+}
+
 @test "item_of: sessions: matches by Claude session, session: only for a lone claude, a done one only after it started" {
   local start=1000 t=$'\t'
   qi() { printf '%s\n' "$@"; }

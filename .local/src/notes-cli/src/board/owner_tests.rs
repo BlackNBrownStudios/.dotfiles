@@ -1,8 +1,8 @@
 use super::tests::{sheet, write_agent_sheet};
 use super::*;
 
-// An `#owner/` tag is the feed's `owner`, null on a row with none. `lane`, the section, the agent
-// count and `unbriefed` stay the sheet's: readers write back through the lane until P4.
+// An `#owner/` tag is the feed's `owner`, null on a row with none. `lane`, the section and the agent
+// count stay the sheet's: readers write back through the lane until P4. `unbriefed` is the owner's.
 #[test]
 fn the_feed_owner_is_the_rows_owner_tag_and_its_lane_stays_the_sheet() {
     let dir = sheet(
@@ -31,8 +31,9 @@ fn the_feed_owner_is_the_rows_owner_tag_and_its_lane_stays_the_sheet() {
     assert!(rows
         .iter()
         .all(|r| !r.tags.iter().any(|t| t.starts_with("owner/"))));
-    // Only the row on the agent sheet counts there and is asked for a brief, whoever owns it.
+    // Only the row on the agent sheet counts there; the agent-owned row is asked for a brief,
+    // whichever sheet holds it, and the human-owned one on the agent sheet is not (ar-7683 P2).
     assert_eq!(proj.agent_open, 1);
-    assert!(!rows[0].unbriefed && rows[2].unbriefed);
+    assert!(rows[0].unbriefed && !rows[1].unbriefed && !rows[2].unbriefed);
     let _ = std::fs::remove_dir_all(&dir);
 }

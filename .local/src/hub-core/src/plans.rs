@@ -104,6 +104,13 @@ pub fn legacy(title: &str) -> Option<(&str, &str, &str)> {
     (plain && numbered).then_some((base, tag, words.trim_start()))
 }
 
+/// `title` without the `<plan-file> P4: ` a [`legacy`] title leads with, whether or not the plan file
+/// exists; any other title as it is. The board's `Shown::title` and the Projects card's running
+/// rows read a hand-typed phase title by it.
+pub fn words(title: &str) -> &str {
+    legacy(title).map_or(title, |(.., w)| w)
+}
+
 /// A plan phase's title as every view says it: (`<plan name> P5`, `<phase words>`), the plan
 /// by its heading ([`named`]) in place of the file name `agent-queue add --plan` titles it with,
 /// the words [`clean`] and capped at [`TITLE_MAX`]. `plan` is the plan file and phase numbers

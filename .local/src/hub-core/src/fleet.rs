@@ -10,7 +10,7 @@
 //! | who          | the workers with no timer and the leads, one row each, tiered (a scheduled runner is a Schedules row); a lead counts the `state.json` live sessions it oversees (`who::build`) |
 //! | legend       | `~/.config/agentctl/lanes.tsv`, each row kind (lead, a lane) to what it means (`who::legend`) |
 //! | registry     | each conf's KIND, ROLE, MODEL, PROMPT and EFFECT, its role's `roles/<role>.role`, the tail of agentctl-run's `calls.jsonl`, and nightly-measure.conf's Langfuse project for the call links |
-//! | dispatch     | the tail of fleet-dispatch's `verdicts.jsonl` and `log.md`                |
+//! | dispatch     | the tail of fleet-dispatch's `verdicts.jsonl`, and its day on the chain record (`ingest.jsonl`) |
 //! | judges       | `judge-eval --all --json`, the one scorer (`~/.local/src/docs/judges.md`): the answer judge's tiles and each judge's per-rule table |
 //!
 //! One runner's page (`#sessions/runners/<name>`, read only when opened) is `runner::read`.
@@ -18,12 +18,14 @@
 //! Every part is a file read, fresh each time (judge-eval takes seconds, so agent-web keeps the read).
 
 use std::collections::{BTreeMap, HashMap};
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{BufRead, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use chrono::{DateTime, Local, TimeZone};
 use serde::{Deserialize, Serialize};
+
+use agent_core::conf::{assignments, kv, langfuse_sessions};
 
 use crate::jobs::systemd::AGENTCTL_PREFIX;
 use crate::jobs::{self, Job, State};
@@ -40,7 +42,6 @@ const RECENT_VERDICTS: usize = 30;
 /// How much of the end of each append-only log is read. verdicts.jsonl grows about 400 bytes a
 /// verdict, so 1 MiB is several weeks; a tail that still starts inside the week says so.
 const VERDICT_TAIL: u64 = 1 << 20;
-pub(crate) const LOG_TAIL: u64 = 256 << 10;
 pub(crate) const ACTIVITY_TAIL: u64 = 16 << 10;
 /// calls.jsonl holds up to 4 KB of raw reply a line; the busiest lane (dispatch-judge, about 100
 /// calls a day) writes well under 1 MiB a day.
@@ -351,7 +352,8 @@ pub struct Dispatch {
     pub counts_7d: BTreeMap<String, u32>,
     /// The read tail starts inside the week, so `counts_7d` is a floor.
     pub partial: bool,
-    /// log.md's lines in the last day, by verb: started, reaped, filled, settled.
+    /// Dispatch's events on the chain record in the last day, by verb: started, reaped, filled, settled
+    /// (`dispatch_counts`).
     pub log_24h: BTreeMap<String, u32>,
 }
 
@@ -650,7 +652,7 @@ pub fn files_with(paths: &Paths, judge_eval: Result<String, String>) -> Fleet {
     let unled = who::unled(&workers, &sessions);
     let mut legend = who::legend(&paths.lanes);
     legend.push(crate::fleet_cost::FLEET_LEGEND.into());
-    let dispatch = read_dispatch(&paths.dispatch, at, &mut errors);
+    let dispatch = read_dispatch(paths, at, &mut errors);
     Fleet {
         at,
         errors,
@@ -663,18 +665,18 @@ pub fn files_with(paths: &Paths, judge_eval: Result<String, String>) -> Fleet {
     }
 }
 
-/// fleet-dispatch's verdicts and log.md counts, for the runner page.
-fn read_dispatch(dir: &Path, at: i64, errors: &mut Vec<String>) -> Dispatch {
-    let mut dispatch = match tail(&dir.join("verdicts.jsonl"), VERDICT_TAIL) {
+/// fleet-dispatch's verdicts and its day on the chain record, for the runner page.
+pub(crate) fn read_dispatch(paths: &Paths, at: i64, errors: &mut Vec<String>) -> Dispatch {
+    let mut dispatch = match tail(&paths.dispatch.join("verdicts.jsonl"), VERDICT_TAIL) {
         Ok((text, cut)) => verdicts(&text, cut, at),
         Err(e) => {
             errors.push(format!("dispatch: {e}"));
             Dispatch::default()
         }
     };
-    match tail(&dir.join("log.md"), LOG_TAIL) {
-        Ok((text, _)) => dispatch.log_24h = log_counts(&text, &local_minute(at - DAY)),
-        Err(e) => errors.push(format!("dispatch log: {e}")),
+    match record_day(&paths.notes_state) {
+        Ok(text) => dispatch.log_24h = dispatch_counts(&text, at - DAY),
+        Err(e) => errors.push(format!("chain record: {e}")),
     }
     dispatch
 }
@@ -708,42 +710,6 @@ impl Conf {
     pub fn instructed(&self) -> bool {
         !self.score.is_empty() || !self.prompt.is_empty()
     }
-}
-
-/// A conf's (or a role's) `KEY=value` lines as agentctl sources them, in file order. Quotes are
-/// stripped and `$HOME` expanded; nothing fancier is. A comment or a line whose left side is not
-/// a shell name is skipped.
-fn assignments(text: &str, home: &str) -> Vec<(String, String)> {
-    let mut out = vec![];
-    for l in text.lines() {
-        let l = l.trim();
-        let l = l.strip_prefix("export ").unwrap_or(l);
-        let Some((k, v)) = l.split_once('=') else {
-            continue;
-        };
-        if k.is_empty() || !k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-            continue;
-        }
-        let v = v.trim();
-        let v = v
-            .strip_prefix('"')
-            .and_then(|x| x.strip_suffix('"'))
-            .or_else(|| v.strip_prefix('\'').and_then(|x| x.strip_suffix('\'')))
-            .unwrap_or(v);
-        out.push((
-            k.to_string(),
-            v.replace("${HOME}", home).replace("$HOME", home),
-        ));
-    }
-    out
-}
-
-/// The `assignments` for the keys asked for; a later line wins, as in the shell.
-fn kv(text: &str, keys: &[&str], home: &str) -> HashMap<String, String> {
-    assignments(text, home)
-        .into_iter()
-        .filter(|(k, _)| keys.contains(&k.as_str()))
-        .collect()
 }
 
 /// One runner's conf, for the keys the tab shows.
@@ -870,20 +836,6 @@ fn registry(
         prompt: c.prompt.clone(),
         calls: calls.get(&c.name).cloned().unwrap_or_default(),
         eval: evals.get(&c.name).cloned(),
-    }
-}
-
-/// `<SO_LF_URL>/project/<SO_LF_PROJECT>/sessions/` from nightly-measure.conf, as agent-ask's
-/// trace builds it; empty when either is unset.
-fn langfuse_sessions(conf: &Path) -> String {
-    let home = std::env::var("HOME").unwrap_or_default();
-    let text = std::fs::read_to_string(conf).unwrap_or_default();
-    let kv = kv(&text, &["SO_LF_URL", "SO_LF_PROJECT"], &home);
-    match (kv.get("SO_LF_URL"), kv.get("SO_LF_PROJECT")) {
-        (Some(u), Some(p)) if !u.is_empty() && !p.is_empty() => {
-            format!("{}/project/{p}/sessions/", u.trim_end_matches('/'))
-        }
-        _ => String::new(),
     }
 }
 
@@ -1175,18 +1127,82 @@ pub fn verdicts(text: &str, cut: bool, at: i64) -> Dispatch {
     d
 }
 
-/// log.md lines (`- YYYY-MM-DD HH:MM <verb> ...`, local time) at or after `since`, by verb.
-/// The fixed-width stamp compares as text.
-pub fn log_counts(text: &str, since: &str) -> BTreeMap<String, u32> {
+/// Enough of the chain record for a day: notes-cli keeps a day to 14 MB (`ingest.rs` DAY_BYTES).
+const RECORD_DAY_TAIL: u64 = 16 << 20; // mechanism: sized to notes-cli's DAY_BYTES, not an operator choice
+
+/// The stages whose events `dispatch_counts` reads, as the notes CLI writes them (compact JSON).
+const DISPATCH_STAGES: [&str; 3] = [
+    r#""stage":"dispatch""#,
+    r#""stage":"promote""#,
+    r#""stage":"land""#,
+];
+
+/// The dispatch, promote and land lines of the last day or so of the chain record (`ingest.jsonl`), read line
+/// by line so the rest of the day is never held. It is this machine's: the fleet lease holder's holds every
+/// dispatch event, since dispatch runs there and imports its workers' lines.
+pub(crate) fn record_day(notes_state: &Path) -> Result<String, String> {
+    let p = notes_state.join("ingest.jsonl");
+    let err = |e: std::io::Error| format!("{}: {e}", p.display());
+    let mut f = match std::fs::File::open(&p) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
+        Err(e) => return Err(err(e)),
+    };
+    let from = f
+        .metadata()
+        .map_err(err)?
+        .len()
+        .saturating_sub(RECORD_DAY_TAIL);
+    f.seek(SeekFrom::Start(from)).map_err(err)?;
+    let mut r = std::io::BufReader::new(f);
+    let mut line = vec![];
+    if from > 0 {
+        r.read_until(b'\n', &mut line).map_err(err)?; // the cut line's tail
+    }
+    let mut out = String::new();
+    loop {
+        line.clear();
+        if r.read_until(b'\n', &mut line).map_err(err)? == 0 {
+            return Ok(out);
+        }
+        if DISPATCH_STAGES
+            .iter()
+            .any(|s| line.windows(s.len()).any(|w| w == s.as_bytes()))
+        {
+            out.push_str(&String::from_utf8_lossy(&line));
+        }
+    }
+}
+
+/// Dispatch's events on the chain record at or after `since` (unix seconds), by verb: `started` and `reaped`
+/// (dispatch's own), `filled` (a promote `promoted`, board to queue) and `settled` (a land `settled`). The notes
+/// CLI writes the record compact, so a line of no such stage is passed over before it is parsed.
+pub fn dispatch_counts(text: &str, since: i64) -> BTreeMap<String, u32> {
+    #[derive(Deserialize)]
+    struct Event {
+        #[serde(default)]
+        ts: String,
+        #[serde(default)]
+        stage: String,
+        #[serde(default)]
+        action: String,
+    }
     let mut out = BTreeMap::new();
-    for l in text.lines() {
-        let Some(rest) = l.strip_prefix("- ") else {
+    for l in text
+        .lines()
+        .filter(|l| DISPATCH_STAGES.iter().any(|s| l.contains(s)))
+    {
+        let Ok(e) = serde_json::from_str::<Event>(l) else {
             continue;
         };
-        if rest.len() < 17 || !rest.is_char_boundary(16) || &rest[..16] < since {
-            continue;
-        }
-        if let Some(verb) = rest[16..].split_whitespace().next() {
+        let verb = match (e.stage.as_str(), e.action.as_str()) {
+            ("dispatch", "started") => "started",
+            ("dispatch", "reaped") => "reaped",
+            ("promote", "promoted") => "filled",
+            ("land", "settled") => "settled",
+            _ => continue,
+        };
+        if ts(&e.ts).is_some_and(|t| t >= since) {
             *out.entry(verb.to_string()).or_default() += 1;
         }
     }

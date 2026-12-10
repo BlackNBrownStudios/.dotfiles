@@ -1,13 +1,14 @@
 # Who gets this workstation, read by .local/lib/machine-mode.sh.
 # Format:  mode|level
 #   mode         the word you type and the chip shows
-#   level        how fast the fleet starts work, a row of the levels file; mid is the confs' own numbers.
+#   level        how fast the fleet starts work, a row of the levels file; mid is the confs' own numbers, and every mode
+#                but reserved runs it (the human, 2026-12-08: "on high at all times").
 #                No mode pauses dispatch; `agent-hold set dispatch` is the one full stop.
 #
 # File order is the order `machine-mode next` and the chip's click walk. The last row is the
 # mode with nothing set, so it must stay what the machine does with no mode at all.
 
-full|high
+full|mid
 reserved|low
 shared|mid
 open|mid

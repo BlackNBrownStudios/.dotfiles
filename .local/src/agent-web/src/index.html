@@ -23,11 +23,14 @@
 {{nav}}    <form class="kb-foot" method="post" action="/logout"><a class="foot-link" href="/widget/setup">Phone widget</a><button class="signout" title="Sign out">Sign out</button></form>
   </nav>
 </kb-shell>
+<div class="cline warn" id="write-off" role="alert" hidden></div>
 <main id="main" class="kb-main">
   <aside id="side" aria-label="Sessions"></aside>
+  <div id="side-scrim"></div>
   <section id="detail">
     <div class="bar">
       <button class="btn" id="back">Back</button>
+      <button class="btn" id="side-open">Sessions</button>
       <span class="dot" id="d-dot"></span>
       <span class="name" id="d-name">Pick an agent</span>
       <div class="seg" id="v-seg">
@@ -70,6 +73,7 @@
   <section id="alerts" class="board" hidden></section>
   <section id="infra" class="board" hidden><div id="infra-main"></div><div id="ci-runs"></div><div id="ci-pipelines"></div><div id="ci-tests"></div><div id="jobs"></div></section>
   <section id="schedules" class="board" hidden></section>
+  <section id="tasks" class="board" hidden></section>
   <section id="costs" class="board" hidden></section>
   <section id="stack" class="board" hidden></section>
   <section id="settings" class="board" hidden></section>
@@ -100,6 +104,7 @@
 <script src="/static/schedules.js?v={{v}}"></script>
 <script src="/static/queue.js?v={{v}}"></script>
 <script src="/static/board.js?v={{v}}"></script>
+<script src="/static/tasks.js?v={{v}}"></script>
 <script src="/static/ladder.js?v={{v}}"></script>
 <script src="/static/departments.js?v={{v}}"></script>
 <script src="/static/projects.js?v={{v}}"></script>
@@ -113,6 +118,7 @@
 <script src="/static/costs.js?v={{v}}"></script>
 <script src="/static/stack.js?v={{v}}"></script>
 <script src="/static/settings-live.js?v={{v}}"></script>
+<script src="/static/setrow.js?v={{v}}"></script>
 <script src="/static/settings.js?v={{v}}"></script>
 <script src="/static/flow-intake.js?v={{v}}"></script>
 <script src="/static/flow-dispatch.js?v={{v}}"></script>

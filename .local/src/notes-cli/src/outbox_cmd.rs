@@ -56,7 +56,7 @@ pub(crate) enum OutboxCmd {
     },
     /// While inbox-triage is off, file each automated line waiting (`#p:` plus `#from/` or
     /// `#agent`, a typed row) on its board through `ptask add`'s path, dropping each line once its
-    /// row is on the board or joined a twin; a line the gate, the cap or the add refuses stays,
+    /// row is on the board or joined a twin; a line the gate, the pause or the add refuses stays,
     /// and so do the human's own words
     File {
         /// Print each line it would file, writing nothing

@@ -340,7 +340,7 @@ label = "ubuntu-*"'
   # The negative control: a rerun attempt that passes leaves the head green, and wakes nothing.
   runs "$(gh_run 41 .github/workflows/checks.yml 2025-11-06T11:30:00Z completed failure 1 pull_request 9)" \
        "$(gh_run 41 .github/workflows/checks.yml 2025-11-06T11:40:00Z completed success 2 pull_request 9)" | page1
-  echo '{"jobs":[]}' | serve 'repos/o/game/actions/runs/41/attempts/2/jobs?per_page=100'
+  echo '{"jobs":[]}' | serve 'repos/o/game/actions/runs/41/attempts/2/jobs?per_page=30'
   SCHEDULES_NOW=1762432200 run "$SUBJECT"
   [ ! -e "$wake" ] || fail "a green rerun woke dispatch: $(cat "$wake")"
 }
@@ -587,7 +587,7 @@ EOF
   assert_output --partial '7: log not read'
   assert_output --partial '8: the log names no tag'
   run jq -sc 'map([.id, .tag, .of])' "$XDG_STATE_HOME/ci/run-tags.jsonl"
-  assert_output '[[1,"v1-a",null],[2,null,1],[8,null,null],[9,"v1-d",null]]'
+  assert_output '[[9,"v1-d",null],[8,null,null],[2,null,1],[1,"v1-a",null]]'
   run grep -c '/logs$' "$GHD/calls"
   assert_output 5
   # a second call asks only the log it could not read, and the ledger was never rewritten
@@ -599,6 +599,59 @@ EOF
   [ "$(md5sum < "$LEDGER")" = "$before" ]
   run "$SUBJECT" run-tags o/game
   assert_failure 2
+}
+
+@test "run-tags in the pass (ar-8054): a release workflow's untagged dispatched runs are read once, within the budget, stopped by a shared cause; other files and repos are not" {
+  runs "$(gh_run 1 .github/workflows/release.yml 2025-11-06T10:00:00Z completed success 1 workflow_dispatch)" \
+    "$(gh_run 2 .github/workflows/steam.yml 2025-11-06T10:01:00Z completed success 1 workflow_dispatch)" \
+    "$(gh_run 3 .github/workflows/shots.yml 2025-11-06T10:02:00Z completed success 1 workflow_dispatch)" \
+    "$(gh_run 4 .github/workflows/release.yml 2025-11-06T10:03:00Z completed success 1 push)" \
+    "$(gh_run 5 .github/workflows/test.yml 2025-11-06T10:04:00Z completed success 1 workflow_dispatch)" | page1
+  for r in 1 3 4 5; do logzip "$r" "TAG: v1-a"; done
+  logzip 2 "RUN_ID: 1"
+  # negative control: a tracker that names no release workflow has no log read
+  run "$SUBJECT"
+  assert_success
+  run grep -c '/logs$' "$GHD/calls"
+  assert_output 0
+  [ ! -e "$XDG_STATE_HOME/ci/run-tags.jsonl" ]
+  jq '.trackers.game += {"buildWorkflows": [".github/workflows/release.yml"],
+    "deployWorkflows": {".github/workflows/steam.yml": ["game-steam"], ".github/workflows/shots.yml": "screenshots, not a deploy"}}' \
+    "$PROJECT_MAP" > "$SANDBOX/map" && mv "$SANDBOX/map" "$PROJECT_MAP"
+  # a spent budget leaves the logs to the next pass
+  : > "$GHD/calls"
+  SCHEDULES_PASS_BUDGET_S=0 run "$SUBJECT"
+  assert_success
+  run grep -c '/logs$' "$GHD/calls"
+  assert_output 0
+  [ ! -e "$XDG_STATE_HOME/ci/run-tags.jsonl" ]
+  # a shared cause (the REST reserve) stops the reads at the first: one call, nothing written
+  touch "$GHD/defer"; : > "$GHD/calls"
+  run "$SUBJECT"
+  run grep -c '/logs$' "$GHD/calls"
+  assert_output 1
+  [ ! -e "$XDG_STATE_HOME/ci/run-tags.jsonl" ]
+  rm "$GHD/defer"
+  # a log that fails is skipped, the pass stays green, and the next pass asks it alone
+  touch "$GHD/$(key repos/o/game/actions/runs/2/logs).fail"
+  run "$SUBJECT"
+  assert_success
+  assert_output --partial 'o/game run tags: 2: log not read'
+  assert_output --partial 'o/game run tags: 1: tag v1-a'
+  rm "$GHD/$(key repos/o/game/actions/runs/2/logs).fail"
+  : > "$GHD/calls"
+  run "$SUBJECT"
+  assert_success
+  run grep -c '/logs$' "$GHD/calls"
+  assert_output 1
+  run jq -sc 'map([.id, .tag, .of])' "$XDG_STATE_HOME/ci/run-tags.jsonl"
+  assert_output '[[1,"v1-a",null],[2,null,1]]'
+  # each log is read once: the next pass asks none
+  : > "$GHD/calls"
+  run "$SUBJECT"
+  assert_success
+  run grep -c '/logs$' "$GHD/calls"
+  assert_output 0
 }
 
 @test "the service unit sends stderr to the journal, so a failed pass names its repo" {
@@ -783,6 +836,15 @@ cases = [
     ("github", job(["ubuntu-24.04"], end=None), ("hosted-linux", None, None)),
     ("forgejo", job([], end=None), ("forgejo", None, None)),
     ("github", job(["some-other"]), ("unknown", 2, None)),
+    # ar-8357: GitHub stamps started_at on a queued job; cancelled or skipped with no runner and no step, it never ran
+    ("github", {**job(["ubuntu-24.04"], end="2025-11-06T10:03:00Z"), "conclusion": "cancelled", "runner_name": "", "steps": []}, ("hosted-linux", 0, 0)),
+    ("github", {**job(["ubuntu-24.04"]), "conclusion": "skipped", "runner_name": None, "steps": []}, ("hosted-linux", 0, 0)),
+    # NEGATIVE CONTROLS: a cancelled job a runner took, or one with a step, a finished job with no runner, a Forgejo one
+    ("github", {**job(["ubuntu-24.04"]), "conclusion": "cancelled", "runner_name": "GitHub Actions 1", "steps": []}, ("hosted-linux", 2, 0.016)),
+    ("github", {**job(["ubuntu-24.04"]), "conclusion": "cancelled", "runner_name": "", "steps": [{"name": "Set up job"}]}, ("hosted-linux", 2, 0.016)),
+    ("github", {**job(["ubuntu-24.04"]), "conclusion": "success", "runner_name": "", "steps": []}, ("hosted-linux", 2, 0.016)),
+    ("github", {**job(["ubuntu-24.04"]), "conclusion": "cancelled", "runner_name": ""}, ("hosted-linux", 2, 0.016)),  # a record with no step list says nothing
+    ("forgejo", {**job([]), "conclusion": "cancelled"}, ("forgejo", 2, 0)),
 ]
 for forge, j, want in cases:
     r = rec(forge, j)
@@ -841,15 +903,75 @@ assert c.cost(run, rec(job(["ubuntu-24.04"]), complete=False)) == {"cost_min": N
 assert c.cost(run, None) == {"cost_min": None, "cost_usd": None}
 assert c.cost({**run, "status": "in_progress"}, two) == {"cost_min": None, "cost_usd": None}
 assert c.cost(run, rec()) == {"cost_min": None, "cost_usd": None}  # a complete record with no jobs is no answer
+# ar-8357: a job queued and cancelled before a runner took it adds nothing to its run's minutes
+queued = {**job(["ubuntu-24.04"], end="2025-11-06T10:09:00Z"), "conclusion": "cancelled", "runner_name": "", "steps": []}
+assert c.cost(run, rec(job(["ubuntu-24.04"]), queued)) == {"cost_min": 3, "cost_usd": 0.024}, c.cost(run, rec(job(["ubuntu-24.04"]), queued))
 # price_runs returns a row only when its cost changes: one with no cost keys yet, then none once it has them
 got = c.price_runs([run], {key(two): two}, key)
-assert got == [{**run, "cost_min": 7, "cost_usd": 0.032}], got
+assert got == [{**run, "cost_min": 7, "cost_usd": 0.032, "setup_only": False}], got
 assert c.price_runs(got, {key(two): two}, key) == []
-assert c.price_runs(got, {}, key) == [{**run, "cost_min": None, "cost_usd": None}]
+assert c.price_runs(got, {}, key) == [{**run, "cost_min": None, "cost_usd": None, "setup_only": False}]
 print("ok")
 PY
   assert_success
   assert_output ok
+}
+
+@test "setup_only: a failed run whose every failed step is a [setup] step (verdict steps aside) is true, any other red false (ar-8046)" {
+  run python3 -I - "$REPO_ROOT/.local/lib/ci-run-classes.py" "$REPO_ROOT/.config/ci/run-classes.toml" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("c", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+c = m.RunClasses(sys.argv[2])
+def job(*failed, conclusion="failure"):
+    return {"conclusion": conclusion, "steps": [{"name": "Set up job", "conclusion": "success"}, *({"name": n, "conclusion": "failure"} for n in failed)]}
+rec = lambda *jobs, complete=True: {"complete": complete, "jobs": [job(conclusion="success"), *jobs]}
+run = {"status": "completed", "conclusion": "failure"}
+# 2026-11-30, run 46504212196: a GnuTLS fetch in one shard's checkout, and the gate job that restates it
+assert c.setup_only(run, rec(job("Run actions/checkout@v4"), job("Every gating job passed")))
+# run 46507473803: a container-hook TypeError in the post-checkout and artifact steps
+assert c.setup_only(run, rec(job("Upload JUnit", "Post Run actions/checkout@v4"), job("Every gating job passed")))
+assert c.setup_only(run, rec(job("Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1")))
+assert c.setup_only({**run, "conclusion": "timed_out"}, rec(job("Initialize containers")))
+# NEGATIVE CONTROLS: a test step, a verdict alone, a red job with no failed step, a mixed run, a
+# record that is not whole, a run that is not red or not done: none is setup only
+assert not c.setup_only(run, rec(job("Fast tier shard")))
+assert not c.setup_only(run, rec(job("Run actions/checkout@v4"), job("Fast tier shard")))
+assert not c.setup_only(run, rec(job("Run actions/checkout@v4", "Fast tier shard")))
+assert not c.setup_only(run, rec(job("Every gating job passed")))
+# a test step a job timeout cancelled, then an artifact step that failed for want of its output
+timed = job("Upload JUnit"); timed["steps"].insert(1, {"name": "Fast tier shard", "conclusion": "cancelled"})
+assert not c.setup_only(run, rec(timed))
+# a cancelled setup step beside a failed one is still setup
+post = job("Run actions/checkout@v4"); post["steps"].append({"name": "Post Run actions/checkout@v4", "conclusion": "cancelled"})
+assert c.setup_only(run, rec(post))
+assert not c.setup_only(run, rec(job("Run actions/checkout@v4"), job()))
+assert not c.setup_only(run, rec(job("Run actions/checkout@v4"), complete=False))
+assert not c.setup_only(run, None)
+assert not c.setup_only({**run, "conclusion": "success"}, rec(job("Run actions/checkout@v4")))
+assert not c.setup_only({**run, "conclusion": "cancelled"}, rec(job("Run actions/checkout@v4")))
+assert not c.setup_only({**run, "status": "in_progress"}, rec(job("Run actions/checkout@v4")))
+assert c.facts(run, rec(job("Run actions/checkout@v4")))["setup_only"] is True
+print("ok")
+PY
+  assert_success
+  assert_output ok
+}
+
+@test "class: a bad [setup] is exit 2 naming it (ar-8046)" {
+  for bad in "$RULES
+$KINDS
+[setup]
+step = [\"x\"]" "$RULES
+$KINDS
+[setup]
+steps = [1]" "setup = \"x\"
+$RULES
+$KINDS"; do
+    rules "$bad"
+    run "$SUBJECT"
+    assert_failure 2
+    assert_output --partial '[setup]'
+  done
 }
 
 @test "class: a kind with no rate, or a rate for no kind, is exit 2 naming it" {

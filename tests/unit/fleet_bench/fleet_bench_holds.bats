@@ -93,6 +93,42 @@ cleanup() {
   assert_output --partial 'fix(hold): ci-aaa11111-shell-tests went red after cleanup merge hit'
 }
 
+@test "hold: a merge recorded under a moved repo's old slug is held against the main the ledger lists" {
+  hold_setup
+  echo '[{"forge":"github","repo":"n/r","base":"main","host":null,"clone":null}]' > "$GHD/repos"
+  # the ledger reads only the new slug; GitHub answers the old one with it, and its commits are read there
+  sed -i 's|^\[ "$1 $3 $4" = "runs --branch main" \]|[ "$2" = n/r ] \|\| exit 3\n&|' "$SS_FIXTURE/ss.script"
+  sed -i 's|^case "\$\*" in$|&\n  "api repos/o/r --jq .full_name") echo n/r ;;\n  *repos/n/r/commits/*) s=$*; s=${s##*commits/}; cat "$D/files.${s%%\\?*}" ;;|' "${GH_FIXTURE:-$NOTES_FIXTURE}/gh.script"
+  # both stubs took the patch, so a fixture change fails here and not as a misleading hold line
+  grep -q '= n/r ]' "$SS_FIXTURE/ss.script"
+  grep -q 'repos/o/r --jq .full_name' "${GH_FIXTURE:-$NOTES_FIXTURE}/gh.script"
+  cleanup hit -7200 5 aaa11111 .local/bin/tool
+  ci 1 success zzz00000 -7300; ci 2 failure aaa11111 -7201
+  echo 'lint failed' > "$GHD/log.2"
+  run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_success
+  refute_output --partial 'is not in the run ledger'
+  assert_output --partial 'fix(hold): ci-aaa11111-shell-tests went red after cleanup merge hit'
+}
+
+@test "hold: a repo that moved twice is followed through the kept answer of its first move to the main the ledger lists" {
+  hold_setup
+  echo '[{"forge":"github","repo":"n/r","base":"main","host":null,"clone":null}]' > "$GHD/repos"
+  # o/r's first move was kept as m/r (hold_memo); m/r has since moved to n/r, the slug the ledger lists
+  mkdir -p "$XDG_CACHE_HOME/fleet"; echo m/r > "$XDG_CACHE_HOME/fleet/hold_moved_o_r"
+  sed -i 's|^\[ "$1 $3 $4" = "runs --branch main" \]|[ "$2" = n/r ] \|\| exit 3\n&|' "$SS_FIXTURE/ss.script"
+  sed -i 's|^case "\$\*" in$|&\n  "api repos/m/r --jq .full_name") echo n/r ;;\n  *repos/n/r/commits/*) s=$*; s=${s##*commits/}; cat "$D/files.${s%%\\?*}" ;;|' "${GH_FIXTURE:-$NOTES_FIXTURE}/gh.script"
+  grep -q '= n/r ]' "$SS_FIXTURE/ss.script"
+  grep -q 'repos/m/r --jq .full_name' "${GH_FIXTURE:-$NOTES_FIXTURE}/gh.script"
+  cleanup hit -7200 5 aaa11111 .local/bin/tool
+  ci 1 success zzz00000 -7300; ci 2 failure aaa11111 -7201
+  echo 'lint failed' > "$GHD/log.2"
+  run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_success
+  refute_output --partial 'is not in the run ledger'
+  assert_output --partial 'fix(hold): ci-aaa11111-shell-tests went red after cleanup merge hit'
+}
+
 @test "hold: a prs-only repo is skipped quietly, so hold rows still retire" {
   hold_setup
   echo '[{"forge":"prs-only","repo":"O/R","base":"main","host":null,"clone":null}]' > "$GHD/repos"

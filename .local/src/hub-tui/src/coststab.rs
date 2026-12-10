@@ -632,7 +632,7 @@ fn allowance(v: &settings::View, b: &Burn, p: Palette, w: usize) -> Vec<Line<'st
         ];
     };
     let rate = |n: Option<f64>| n.map_or("-".to_string(), |n| format!("{n:.2}"));
-    let style = match a.level {
+    let style = match &*a.level {
         "bad" => p.bad(),
         "warn" => p.warn(),
         _ => p.good(),
@@ -1008,7 +1008,7 @@ fn budget(b: &hub_core::budget::Budget, p: Palette, now: i64, w: usize) -> Vec<L
             w,
         ));
         for n in &b.needs {
-            let words: Vec<&str> = n.split(' ').collect();
+            let words: Vec<&str> = n.full().split(' ').collect();
             for l in wrap(&words, " ", w.saturating_sub(2)) {
                 out.push(clip_line(Line::styled(format!("  {l}"), p.warn()), w));
             }

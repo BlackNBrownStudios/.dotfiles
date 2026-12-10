@@ -1,0 +1,258 @@
+#!/usr/bin/env bats
+# A part of fleet_dispatch_reap_pr.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
+# shard-seconds: 185 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
+
+load 'fleet_dispatch_reap_pr'
+
+
+# ar-3741: a PR in conflict with its base runs no checks, so it read NONE and sat in review with no owner.
+@test "reap: takeover: a PR in conflict with its base gets a lander told to merge the base in, whatever its checks read" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  stub model-lane 'echo "model-lane $*" >> "$NOTES_FIXTURE/calls.log"; echo "{\"dispatch_model\":\"opus\"}"'
+  run cmd_reap
+  # mergeable, checks not finished: still parked, no owner
+  fix_ended "$h1" "NONE MERGEABLE"
+  run cmd_reap
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  fix_ended "$h1" "NONE CONFLICTING"
+  agent-queue set fix-crash lane_run=r-cfl >/dev/null
+  run cmd_reap
+  assert_success
+  assert_output --partial "land queue item fix-crash (PR o/game#12 in conflict with its base at ${h1:0:12}, try 1 of 2)"
+  # A conflict is the run's own: it rates redo, with its cause (ar-4725).
+  assert_called 'model-lane outcome r-cfl redo --cause conflict'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .pr_owner, .land_tries] | join("|")')" "queued|land|1 $h1 conflict"
+  run item_brief "$(agent-queue show fix-crash --json)"
+  assert_line --index 0 --partial 'Its PR o/game#12 is open and in conflict with its base at 111111111111'
+  assert_output --partial 'merge its base into its branch and resolve the conflicts'
+  assert_output --partial 'agent-land 12 --repo o/game --item fix-crash'
+  refute_output --partial 'open and green'
+  # red and in conflict: the conflict first, on the lander's count
+  fix_ended "$h1" "FAIL CONFLICTING"
+  run cmd_reap
+  assert_output --partial "land queue item fix-crash (PR o/game#12 in conflict with its base at ${h1:0:12}, try 2 of 2)"
+  fix_ended "$h1" "FAIL CONFLICTING"
+  run cmd_reap
+  assert_output --partial 'agent row for queue item fix-crash (PR o/game#12 in conflict with its base after 2 land tries'
+  assert_called "notes --profile bnb ptask game --agent add chore(review): PR o/game#12 is in conflict with its base at ${h1:0:12} after 2 land tries; land it"
+}
+
+
+@test "reap: takeover: an item with no PR whose session pushed work its trunk lacks is requeued from that branch twice, then fails" {
+  takeover_item
+  stub model-lane 'echo "model-lane $*" >> "$NOTES_FIXTURE/calls.log"; echo "{\"dispatch_model\":\"opus\"}"'
+  agent-queue set tk lane_run=r-tk >/dev/null
+  run cmd_reap
+  assert_success
+  assert_output --partial "takeover queue item tk (branch work at ${WORK:0:12}, try 1 of 2)"
+  assert_called 'model-lane outcome r-tk redo --cause takeover'
+  assert_equal "$(agent-queue show tk --json | jq -r '[.state, .salvage, .takeover_tries] | join("|")')" "queued|work@$WORK|1"
+  assert_equal "$(agent-queue show tk --json | jq -r .note)" "session game-agent-1 ended with its work on branch work at ${WORK:0:12}, not on origin/main; requeued from it (takeover 1 of 2)"
+  run item_brief "$(agent-queue show tk --json)"
+  assert_output --partial "left its unfinished work on branch work at $WORK on origin"
+  # the taker ended too without closing it: the second try, then it fails as before
+  for _ in 2 3; do
+    agent-queue move tk running >/dev/null
+    agent-queue set tk session=lab:game-agent-1 >/dev/null
+    run cmd_reap
+  done
+  assert_output --partial 'failed queue item tk'
+  assert_equal "$(agent-queue show tk --json | jq -r .takeover_tries)" 2
+  grep -q "queue item tk requeued from branch work at ${WORK:0:12} (takeover 2 of 2)" "$FLEET_DISPATCH_JOURNAL" || fail "second takeover not logged"
+}
+
+
+@test "reap: takeover: a branch with nothing to land, or one its checkout cannot fetch, fails the item as before" {
+  takeover_item
+  agent-queue set tk "branch=work@$BASE" >/dev/null
+  started_item gone lab:game-agent-2
+  agent-queue set gone "branch=gone@0123456789abcdef0123456789abcdef01234567" >/dev/null
+  run cmd_reap
+  assert_success
+  assert_output --partial 'failed queue item tk'
+  assert_output --partial 'failed queue item gone'
+  refute_output --partial 'takeover queue item'
+}
+
+
+@test "reap: a session that opened a PR from its pushed branch and never recorded it settles by that PR, not by a takeover" {
+  branch_item OPEN
+  run cmd_reap
+  assert_success
+  assert_output --partial 'review queue item tk (PR o/game#7 open'
+  refute_output --partial 'takeover queue item'
+  assert_equal "$(agent-queue show tk --json | jq -r '[.state, .pr] | join("|")')" "review|o/game#7"
+  grep -qF "its branch's PR o/game#7 recorded" "$FLEET_DISPATCH_JOURNAL" || fail "recorded PR not logged"
+  assert_equal "$(grep -c 'action reaped --from game --item tk' "$NOTES_FIXTURE/calls.log")" 1
+}
+
+
+@test "reap: the branch's merged PR closes the item ok with merged:" {
+  branch_item MERGED
+  git -C "$SANDBOX/repos/game" push -q origin "$WORK:refs/heads/main"
+  run cmd_reap
+  assert_equal "$(agent-queue show tk --json | jq -r '[.state, .status, .pr, .merged] | join("|")')" "done|ok|o/game#7|$WORK"
+}
+
+
+@test "reap: a PR at an older head than the branch's pushed work is no proof for it: the work is taken over" {
+  branch_item MERGED 0123456789abcdef0123456789abcdef01234567
+  run cmd_reap
+  assert_output --partial "takeover queue item tk (branch work at ${WORK:0:12}"
+  assert_equal "$(agent-queue show tk --json | jq -r '.pr // ""')" ""
+}
+
+
+@test "reap: a PR closed unmerged is no proof for the branch's work either: it is taken over, not failed" {
+  branch_item CLOSED
+  run cmd_reap
+  assert_output --partial "takeover queue item tk (branch work at ${WORK:0:12}"
+  assert_equal "$(agent-queue show tk --json | jq -r '.pr // ""')" ""
+}
+
+
+@test "reap: a branch no PR was opened from still takes over, and a Forgejo checkout is not read through gh" {
+  branch_item OPEN
+  stub gh 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; echo "[]"'
+  run cmd_reap
+  assert_output --partial "takeover queue item tk (branch work at ${WORK:0:12}"
+  assert_equal "$(agent-queue show tk --json | jq -r '.pr // ""')" ""
+  mkdir -p "$SANDBOX/repos/game/.forgejo/workflows"; : > "$SANDBOX/repos/game/.forgejo/workflows/mirror-to-github.yaml"
+  : > "$NOTES_FIXTURE/calls.log"
+  run branch_pr "$(agent-queue show tk --json)"
+  assert_failure
+  assert_not_called 'gh pr list'
+}
+
+
+@test "reap: a Forgejo checkout's branch PR is read from the forge's API through so_branch_prs, not gh (ar-6862)" {
+  fj_branch_item
+  fj_list "$(fj_pr_json 3 false closed work "$WORK")" "$(fj_pr_json 7 true closed work "$WORK")" "$(fj_pr_json 8 false open other "$WORK")"
+  run branch_pr "$(agent-queue show tk --json)"
+  assert_success
+  assert_output "o/game#7"
+  assert_not_called 'gh pr list'
+  grep -q 'git.example.test/api/v1/repos/o/game/pulls?state=all' "$NOTES_FIXTURE/fj.urls" || fail "the forge's PR list was not read"
+}
+
+
+@test "reap: branch_pr finds no PR (none, closed only, an older head) and says so by failing, never a PR called null#null (ar-6862)" {
+  fj_branch_item
+  fj_list "$(fj_pr_json 3 false closed work "$WORK")" "$(fj_pr_json 4 false open work 0123456789abcdef0123456789abcdef01234567)"
+  run branch_pr "$(agent-queue show tk --json)"
+  assert_failure
+  assert_output ""
+  fj_list
+  run branch_pr "$(agent-queue show tk --json)"
+  assert_failure
+  assert_output ""
+  stub gh 'echo "[]"'
+  rm -rf "$SANDBOX/repos/game/.forgejo"
+  run branch_pr "$(agent-queue show tk --json)"
+  assert_failure
+  assert_output ""
+}
+
+
+@test "reap: a Forgejo PR whose branch was deleted after the merge reads head.ref as refs/pull/N/head and still matches by its head sha (ar-6862)" {
+  fj_branch_item
+  fj_list "$(fj_pr_json 7 true closed refs/pull/7/head "$WORK")"
+  run branch_pr "$(agent-queue show tk --json)"
+  assert_success
+  assert_output "o/game#7"
+}
+
+
+@test "reap: a green PR parked in review whose validate item is live gets no lander; that item's session lands it (ar-1689)" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  run cmd_reap
+  started_item validate-fix-crash-11111111 "" "" "" auto:validate queued
+  agent-queue set fix-crash validate=validate-fix-crash-11111111 >/dev/null
+  fix_ended "$h1" PASS
+  run cmd_reap
+  assert_success
+  refute_output --partial 'land queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  # once it is done, a green PR with nobody on it gets its lander again
+  agent-queue cancel validate-fix-crash-11111111 --why test >/dev/null
+  fix_ended "$h1" PASS
+  run cmd_reap
+  assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
+}
+
+
+@test "reap: a stacked PR parked in review gets no lander while its after: item is live, a red one still gets fix-ci, and the lander starts once that item closes ok (ar-5878)" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  run cmd_reap
+  started_item dep lab:game-agent-2 "" "" human review
+  agent-queue set fix-crash after=dep >/dev/null
+  fix_ended "$h1" PASS
+  run cmd_reap
+  assert_success
+  refute_output --partial 'land queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '"\(.state) \(.note)"')" 'review PR o/game#12 green, stacked: its lander starts once dep closes ok'
+  # in conflict with its base: still no lander, since agent-land would exit 4 all the same
+  fix_ended "$h1" PASS CONFLICTING
+  run cmd_reap
+  refute_output --partial 'land queue item fix-crash'
+  # red: fix-ci owns it while it waits, so it is green when dep lands
+  fix_ended "$h1" FAIL
+  run cmd_reap
+  assert_output --partial 'fix-ci queue item fix-crash'
+  # NEGATIVE CONTROL: once dep closed ok, the same green PR gets its lander on the next pass
+  agent-queue set fix-crash fix_tries= pr_owner= >/dev/null
+  agent-queue move dep done --status ok >/dev/null
+  fix_ended "$h1" PASS
+  run cmd_reap
+  assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
+}
+
+
+@test "reap: a legal-pr item's PR never gets a lander, green or in conflict, whatever its pr_owner reads; a red one still gets fix-ci (ar-7194)" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  run cmd_reap
+  agent-queue set fix-crash tags=legal-pr pr_owner=fix >/dev/null
+  fix_ended "$h1" PASS
+  run cmd_reap
+  assert_success
+  refute_output --partial 'land queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  fix_ended "$h1" PASS CONFLICTING
+  run cmd_reap
+  refute_output --partial 'land queue item fix-crash'
+  fix_ended "$h1" FAIL
+  run cmd_reap
+  assert_output --partial 'fix-ci queue item fix-crash'
+}
+
+
+@test "reap: negative control for legal-pr: the same green PR with pr_owner fix and no legal-pr tag gets its lander (ar-7194)" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  run cmd_reap
+  agent-queue set fix-crash pr_owner=fix >/dev/null
+  fix_ended "$h1" PASS
+  run cmd_reap
+  assert_output --partial "land queue item fix-crash"
+}
+
+
+@test "reap: a green PR parked in review with pr_owner human gets no lander, a red one still gets fix-ci (ar-6896)" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  run cmd_reap
+  agent-queue set fix-crash pr_owner=human >/dev/null
+  fix_ended "$h1" PASS
+  run cmd_reap
+  assert_success
+  refute_output --partial 'land queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  # red: fix-ci owns it, and its own landing parks it for the human again (agent-land workflow_gate)
+  fix_ended "$h1" FAIL
+  run cmd_reap
+  assert_output --partial 'fix-ci queue item fix-crash'
+}

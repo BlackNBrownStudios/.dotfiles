@@ -29,6 +29,7 @@ pub mod costs;
 pub mod count_line;
 pub mod deliverables;
 pub mod departments;
+pub mod dispatch_now;
 pub mod display;
 pub mod epics;
 pub mod fix_owner;
@@ -57,6 +58,7 @@ pub mod kube_proxy;
 pub mod lanes;
 pub mod layout;
 pub mod links;
+pub mod log_bench;
 pub mod machine_page;
 pub mod machines;
 pub mod money;
@@ -71,7 +73,7 @@ pub mod pipeline;
 pub mod pipelines;
 pub mod plans;
 pub mod pool_page;
-pub mod priority;
+pub mod project_lists;
 pub mod project_releases;
 pub mod project_sprints;
 pub mod projects;
@@ -84,6 +86,7 @@ pub mod queue_verdict;
 pub mod reading;
 pub mod reds;
 pub mod release_graph;
+pub mod release_lists;
 pub mod release_page;
 pub mod releases;
 pub mod reports;
@@ -120,6 +123,21 @@ pub mod vocab;
 pub mod widget_doc;
 pub mod workload;
 pub mod worklog;
+
+/// `v` writes, reads back equal to itself and writes the same JSON: what agent-web needs of a
+/// cache it loads after a restart (`agent-web/src/cache/kept.rs` refuses one that reads back
+/// different). The equality catches a field the JSON leaves out, which the JSON check cannot.
+#[cfg(test)]
+pub(crate) fn assert_reads_back<T>(v: &T)
+where
+    T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug,
+{
+    let wrote = serde_json::to_value(v).expect("writes");
+    let back: T =
+        serde_json::from_value(wrote.clone()).unwrap_or_else(|e| panic!("reads back: {e}"));
+    assert_eq!(serde_json::to_value(&back).expect("writes again"), wrote);
+    assert_eq!(&back, v, "reads back whole");
+}
 
 #[cfg(test)]
 mod readme {

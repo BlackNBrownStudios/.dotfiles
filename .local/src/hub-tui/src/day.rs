@@ -8,14 +8,10 @@ use ratatui::text::{Line, Span};
 use serde_json::Value;
 
 use crate::fit::{clip_line, wrap, Cell, Table};
-use crate::fmt::{dash, Palette};
+use crate::fmt::{dash, str_at, Palette};
 
 /// Open PRs touched within this many days are listed; older ones are counted (`DAYLOG_OPEN_DAYS`).
 pub const OPEN_DAYS: i64 = 7;
-
-fn s<'a>(v: &'a Value, k: &str) -> &'a str {
-    v[k].as_str().unwrap_or("")
-}
 
 /// A bench session's plan by its heading (`plans::named`), as the web Log's bench says it.
 fn plan_name(plan: &str) -> String {
@@ -41,7 +37,7 @@ fn hm(ts: &str) -> String {
 
 /// Touched within OPEN_DAYS of `now`.
 fn recent(pr: &Value, now: i64) -> bool {
-    DateTime::parse_from_rfc3339(s(pr, "updated_at"))
+    DateTime::parse_from_rfc3339(str_at(pr, "updated_at"))
         .is_ok_and(|t| t.timestamp() >= now - OPEN_DAYS * 86400)
 }
 
@@ -237,11 +233,11 @@ fn day_section(out: &mut Vec<Line<'static>>, sections: &mut Vec<usize>, title: S
 
 /// The day's headline: its date, whether it is live and when it was gathered, what was unreadable.
 fn today_head(rec: &Value, p: Palette, now: i64, w: usize) -> Line<'static> {
-    let date = s(rec, "date");
+    let date = str_at(rec, "date");
     let day = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
         .map_or(date.to_string(), |d| d.format("%a %Y-%m-%d").to_string());
     let live = rec["live"].as_bool().unwrap_or(false);
-    let gathered = s(rec, "gathered_at");
+    let gathered = str_at(rec, "gathered_at");
     let mut head = vec![Span::styled(format!("DAY  {day}  "), p.head())];
     head.push(if live {
         let old = local(gathered).map_or(0, |t| now - t.timestamp());
@@ -308,9 +304,9 @@ fn today_summary(rec: &Value, now: i64) -> Vec<String> {
         {
             items.push(format!(
                 "HOLD {} since {} by {}",
-                s(h, "resource"),
-                hm(s(h, "since")),
-                s(h, "by")
+                str_at(h, "resource"),
+                hm(str_at(h, "since")),
+                str_at(h, "by")
             ));
         }
     }
@@ -346,12 +342,12 @@ fn bench_body(
             rows: ss
                 .iter()
                 .map(|x| {
-                    let t = s(x, "target");
+                    let t = str_at(x, "target");
                     let t = t.split_once('/').map_or(t, |(_, r)| r);
                     vec![
                         t.strip_suffix(":1").unwrap_or(t).to_string().into(),
-                        dash(plan_name(s(x, "plan"))).into(),
-                        dash(s(x, "phase")).into(),
+                        dash(plan_name(str_at(x, "plan"))).into(),
+                        dash(str_at(x, "phase")).into(),
                         num(&x["working_h"]).into(),
                         num(&x["waiting_h"]).into(),
                         num(&x["prs_merged"]).into(),

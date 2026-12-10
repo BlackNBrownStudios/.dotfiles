@@ -134,8 +134,9 @@ row_checked() {
   printf '%s\n' "$r"
 }
 
-# line_words <row> <line> [<rows>]: <row> with the line's #after/ gates, and its #pts/ in place of the
-# row's own when the line files as <rows> 1 (the default): a model writing the row drops both.
+# line_words <row> <line> [<rows>]: <row> with the line's #after/ gates, its #why/ reason when the row
+# names none (the intake gate reads the row's, gate.rs refusal_in), and its #pts/ in place of the row's
+# own when the line files as <rows> 1 (the default): a model writing the row drops all three.
 line_words() {
   local r="$1" t
   local -a words
@@ -143,6 +144,7 @@ line_words() {
   for t in "${words[@]}"; do
     case "$t" in
       '#after/'?*) [[ " $r " == *" $t "* ]] || r="$r $t" ;;
+      '#why/'?*) [[ " $r" == *" #why/"* ]] || r="$r $t" ;;
       '#pts/'?*) [ "${3:-1}" = 1 ] && r="$(sed -E 's/(^|[[:space:]])#pts\/[^[:space:]]*//g' <<<"$r") $t" ;;
     esac
   done

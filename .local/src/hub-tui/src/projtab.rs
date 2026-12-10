@@ -171,7 +171,12 @@ impl ProjView {
         tv.said = None;
         self.open = true;
         self.inner = OVERVIEW;
-        self.tabs = c.map(|c| c.dept_tabs.clone()).unwrap_or_default();
+        // The card's tabs as layout's own ids, which the tab bar holds as `&'static str`.
+        self.tabs = c.map_or_else(Vec::new, |c| {
+            layout::dept_tab_ids()
+                .filter(|id| c.dept_tabs.iter().any(|t| t == id))
+                .collect()
+        });
         self.dept = self.tabs.first().copied().unwrap_or("");
         self.needs = false;
         self.legacy = false;
@@ -690,7 +695,7 @@ fn state_style(c: &Card, p: Palette) -> ratatui::style::Style {
     if c.state == projects::FLOW {
         return ratatui::style::Style::default();
     }
-    projects::state_level(c.state).map_or_else(|| p.dim(), |l| crate::releases::level(l, p))
+    projects::state_level(&c.state).map_or_else(|| p.dim(), |l| crate::releases::level(l, p))
 }
 
 /// The opened card's first line, a breadcrumb: `Projects > name`, its state in its hue (none
@@ -1030,7 +1035,7 @@ fn row(c: &Card, p: Palette) -> Vec<Cell> {
     };
     vec![
         c.name.clone().into(),
-        cell(dash(c.state), state_style(c, p)),
+        cell(dash(&*c.state), state_style(c, p)),
         c.profile.clone().into(),
         dash(&c.stage).into(),
         dash(c.version.as_deref().unwrap_or_default()).into(),

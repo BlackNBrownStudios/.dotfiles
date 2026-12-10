@@ -622,3 +622,31 @@ stage_row_real() {
   run "$CHECK" shooter
   assert_output --regexp 'FAIL +dev +Typecheck, lint and unit tests'
 }
+
+@test "a project's docs key moves the doc helpers off its code folder: repo root, on origin and in the working tree" {
+  origin_repo
+  # The docs sit at the repo root, the game folder holds none: the shape of a playground game.
+  git -C "$REPO" rm -rq Assets/Games/Shooter/docs
+  mkdir -p "$REPO/docs"
+  printf '# x\n## Rollback\n' > "$REPO/docs/x.md"
+  git -C "$REPO" add docs && git -C "$REPO" -c user.name=t -c user.email=t@t commit -qm rootdocs
+  git -C "$REPO" push -q origin HEAD:main
+  git -C "$REPO" fetch -q origin
+  run "$CHECK" shooter
+  assert_line --regexp '^FAIL +dev +A doc on origin$'
+  jq '.trackers.shooter.docs = "."' "$PROJECT_MAP_FILE" > "$HOME/map.tmp" && mv "$HOME/map.tmp" "$PROJECT_MAP_FILE"
+  run "$CHECK" shooter
+  assert_line --regexp '^PASS +dev +A doc on origin$'
+  assert_line --regexp '^PASS +dev +Its text on origin$'
+  assert_line --regexp '^PASS +dev +Its path on origin$'
+  assert_line --regexp '^PASS +dev +A grep on origin$'
+  # NEGATIVE CONTROL: the key moves only where docs are read; a missing doc still fails.
+  assert_line --regexp '^FAIL +dev +A doc nowhere$'
+  # The same rows read the working tree with no origin.
+  git -C "$REPO" remote remove origin
+  run "$CHECK" shooter
+  assert_line --regexp '^PASS +dev +A doc on origin$'
+  assert_line --regexp '^PASS +dev +Its path on origin$'
+  assert_line --regexp '^PASS +dev +A grep on origin$'
+  assert_line --regexp '^FAIL +dev +A doc nowhere$'
+}

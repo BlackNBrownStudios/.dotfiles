@@ -251,13 +251,21 @@ fn verdicts_count_by_window() {
 }
 
 #[test]
-fn log_lines_count_by_verb_since_a_minute() {
-    let text = "# fleet-dispatch\n- 2026-11-02 10:39 started a\n- 2026-11-03 09:00 started b\n- 2026-11-03 09:00 reaped c: gone\n- 2026-11-03 16:09 filled 3 rows\nfree text\n";
+fn dispatch_events_count_by_verb_since_a_time() {
+    let text = r#"{"ts":"2026-11-02T10:39:00-08:00","action":"started","from":"a","stage":"dispatch"}
+{"ts":"2026-11-03T09:00:00-08:00","action":"started","from":"b","stage":"dispatch"}
+{"ts":"2026-11-03T09:00:00-08:00","action":"reaped","from":"c","stage":"dispatch"}
+{"ts":"2026-11-03T09:01:00-08:00","action":"skipped","from":"c","stage":"dispatch"}
+{"ts":"2026-11-03T16:09:00-08:00","action":"promoted","from":"d","stage":"promote"}
+{"ts":"2026-11-03T16:10:00-08:00","action":"settled","from":"d","stage":"land"}
+{"ts":"2026-11-03T16:11:00-08:00","action":"item-moved","from":"d","stage":"queue"}
+free text"#;
     assert_eq!(
-        log_counts(text, "2026-11-03 09:00"),
+        dispatch_counts(text, ts("2026-11-03T09:00:00-08:00").unwrap()),
         BTreeMap::from([
             ("filled".into(), 1),
             ("reaped".into(), 1),
+            ("settled".into(), 1),
             ("started".into(), 1)
         ])
     );

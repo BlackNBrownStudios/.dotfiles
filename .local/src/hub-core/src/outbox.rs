@@ -3,7 +3,10 @@
 //! chain event log `status/inbox.md` is drawn from). The writer is `notes outbox put --base`, run
 //! by agent-web, which this reader never calls: a read cannot change the file.
 
+use crate::links::{Kind, Link};
 use crate::session_actions::Runner;
+use crate::table::{Row, Val};
+use crate::vocab::Level;
 use serde::{Deserialize, Serialize};
 
 /// The intake steps "Handled today" lists. `moved` (outbox -> an inbox) is left out: the same
@@ -52,6 +55,53 @@ pub struct Step {
     pub by: String,
 }
 
+/// Handled today is a table on the shared table (docs/dashboards.md rule 7): the chip is the
+/// step's action, and a bare word searches the line, its why and who wrote it. A `left` or
+/// `refused` step is the warm one, the lines a person has to look at.
+impl Row for Step {
+    const COLUMNS: &'static [&'static str] = &[
+        "when", "action", "project", "id", "line", "why", "lane", "by",
+    ];
+    const STATES: &'static [&'static str] =
+        &["all", "filed", "dup", "planned", "left", "asked", "refused"];
+    const FACETS: &'static [&'static str] = &["project", "lane", "by"];
+    const HIDE_EMPTY: bool = true;
+    const LEAD: &'static str = "line";
+    const GLANCE: &'static [&'static str] = &["action", "when"];
+    const LEGEND: &'static [(&'static str, &'static str)] = &[
+        ("filed", "the line became a row on a board"),
+        ("dup", "the line matched a row already filed"),
+        ("planned", "the line went into a plan"),
+        ("left", "the sweep left the line in place, and says why"),
+        ("asked", "the sweep asked the human about the line"),
+        ("refused", "the line was turned away, and says why"),
+    ];
+    const TONES: &'static [(&'static str, Level)] =
+        &[("left", Level::Warn), ("refused", Level::Warn)];
+
+    fn val(&self, col: &str) -> Val {
+        match col {
+            "when" => Val::word(&self.ts),
+            "action" => Val::word(&self.action),
+            "project" => Val::word(&self.to),
+            "id" => self.id.as_deref().map_or(Val::None, Val::word),
+            "line" => Val::word(&self.text),
+            "why" => self.why.as_deref().map_or(Val::None, Val::word),
+            "lane" => Val::word(&self.lane),
+            "by" => Val::word(&self.by),
+            _ => Val::None,
+        }
+    }
+
+    fn in_state(&self, state: &str) -> bool {
+        self.action == state
+    }
+
+    fn link(&self, col: &str) -> Option<Link> {
+        (col == "project" && !self.to.is_empty()).then(|| Link::to(Kind::Project, &self.to))
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct View {
     pub doc: Doc,
@@ -74,20 +124,31 @@ pub fn parse_doc(json: &str) -> Result<Doc, String> {
 
 pub fn read(runner: &dyn Runner, today: &str) -> Result<View, String> {
     let doc = doc(runner)?;
-    let argv = ["notes", "log", "--day", today, "--json"].map(String::from);
-    // A day with no record yet is an empty log, not an error for the page.
-    let log = runner.run(&argv).unwrap_or_default();
-    Ok(build(doc, &log))
+    Ok(build(doc, &log(runner, today)))
 }
 
-/// The view from the doc and the record's JSON lines; a line that does not parse is skipped.
-pub fn build(doc: Doc, log: &str) -> View {
+/// The day's record as `notes log --day --json` prints it. A day with no record yet is an empty
+/// log, not an error for the page.
+pub fn log(runner: &dyn Runner, today: &str) -> String {
+    let argv = ["notes", "log", "--day", today, "--json"].map(String::from);
+    runner.run(&argv).unwrap_or_default()
+}
+
+/// The intake steps of the record's JSON lines, newest first; a line that does not parse, and a
+/// step the page does not list, is skipped.
+pub fn steps(log: &str) -> Vec<Step> {
     let mut handled: Vec<Step> = log
         .lines()
         .filter_map(|l| serde_json::from_str::<Step>(l).ok())
         .filter(|s| HANDLED.contains(&s.action.as_str()))
         .collect();
     handled.reverse();
+    handled
+}
+
+/// The view from the doc and the record's JSON lines.
+pub fn build(doc: Doc, log: &str) -> View {
+    let handled = steps(log);
     let counts = HANDLED
         .iter()
         .filter_map(|a| {

@@ -19,6 +19,16 @@ setup() {
   [[ "$HOME" == *" "* ]]
 }
 
+@test "bats skips its stack capture in repo code and keeps it in the tests" {
+  local p hit=
+  for p in "${BATS_DEBUG_EXCLUDE_PATHS[@]}"; do
+    [ "$p" = "$REPO_ROOT/.local/" ] && hit=1
+    # Negative control: the tests themselves stay traced, or a red would name no test line.
+    [[ "$TESTS_DIR/unit/" == "$p"* ]] && fail "the tests are excluded by $p"
+  done
+  [ -n "$hit" ] || fail "$REPO_ROOT/.local/ is not in BATS_DEBUG_EXCLUDE_PATHS: ${BATS_DEBUG_EXCLUDE_PATHS[*]}"
+}
+
 @test "every in-repo symlink in .local/bin resolves" {
   # A dangling dispatch alias is a SILENT no-op, which is the failure class this repo keeps
   # getting bitten by. `.local/bin/wt` shipped pointing at `../../.dotfiles/.local/src/...`

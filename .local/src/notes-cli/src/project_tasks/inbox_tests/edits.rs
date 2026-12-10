@@ -595,17 +595,17 @@ fn the_humans_own_session_takes_the_one_path_whatever_it_runs_and_a_person_files
 }
 
 #[test]
-fn the_daily_cap_holds_every_writer_of_new_work_and_passes_work_already_on_the_board() {
+fn the_pause_holds_every_writer_of_new_work_and_passes_work_already_on_the_board() {
     let run = |name: &str| Writer::of(None, None, Some(name.to_string()), None, &[], false);
     assert!(
-        !Writer::of(None, None, None, None, &[], false).capped(),
+        !Writer::of(None, None, None, None, &[], false).held_by_pause(),
         "a person"
     );
     // NEGATIVE CONTROLS: the intake runners, another runner and a hand session file new work, so
-    // they stay under the cap.
-    assert!(run("inbox-triage").capped());
-    assert!(run("fleet-bench").capped());
-    assert!(Writer::of(None, Some("c1".into()), None, None, &[], false).capped());
+    // a paused board holds them.
+    assert!(run("inbox-triage").held_by_pause());
+    assert!(run("fleet-bench").held_by_pause());
+    assert!(Writer::of(None, Some("c1".into()), None, None, &[], false).held_by_pause());
     let parent = ["bash".to_string(), "/x/agent-queue".to_string()];
     let plan = Writer::of(
         None,
@@ -617,7 +617,7 @@ fn the_daily_cap_holds_every_writer_of_new_work_and_passes_work_already_on_the_b
     );
     assert_eq!(plan.name.as_deref(), Some(ORIGIN_PLAN));
     assert!(
-        !plan.capped(),
+        !plan.held_by_pause(),
         "a plan's phase is work already on the board"
     );
 }
@@ -1014,5 +1014,67 @@ fn a_skipped_inbox_line_leaves_and_is_recorded_dropped_with_its_why() {
     assert_eq!(
         file(&v.p, &v.log, "scratch", &pick, &skip, Lane::Human).unwrap(),
         1
+    );
+}
+
+#[test]
+fn an_exact_skip_takes_the_line_by_its_raw_line_or_its_whole_words() {
+    // two answered asks as `ptask inbox` prints them: their words, no `- [ ] `
+    let asked = "chore(ask): Click Merge on PR 3718 (agents cannot merge a workflow permissions change); done? -> answered: merged (ask Oa4OaW) #size/s #agent";
+    let sheet = "chore(ask): Decision sheet: file, drop or leave each older Inbox line below (213 lines, P3)? -> answered: recs (ask Av8bzF) #size/s #agent";
+    let v = vault(
+        "exact-skip",
+        &format!(
+            "- [ ] {sheet}\n- [ ] {asked}\n- [ ] fix(look): measure the cost #agent\n- [x] chore: ticked\n- [ ] chore: twin\n- chore: twin\n"
+        ),
+        "- [ ] fix(ui): menu <!-- id:sc-4 -->\n",
+    );
+    let skip = Filing {
+        project: None,
+        lane: Lane::Human,
+        want: None,
+        why: Some("answered".into()),
+        how: How::Skip,
+    };
+    let run = |whole: &str| {
+        file(
+            &v.p,
+            &v.log,
+            "scratch",
+            &Pick::Exact(whole.into()),
+            &skip,
+            Lane::Human,
+        )
+    };
+    assert_eq!(run(sheet).unwrap(), 0, "by its words");
+    assert_eq!(
+        run(&format!("- [ ] {asked}")).unwrap(),
+        0,
+        "by its raw line"
+    );
+    let s = v.read();
+    assert!(!s.contains("chore(ask)"), "both asks leave:\n{s}");
+    assert!(
+        s.contains("- [ ] fix(look): measure the cost #agent"),
+        "{s}"
+    );
+    // an edited line, part of one, or a ticked one matches nothing (negative control)
+    for stale in [
+        "fix(look): measure the cost",
+        "- [ ] fix(look): measure the cost #agent #low",
+        "chore: ticked",
+    ] {
+        assert_eq!(run(stale).unwrap(), 1, "{stale}");
+    }
+    // words two lines share name neither, so nothing is written; the raw line names one
+    assert!(run("chore: twin").is_err());
+    assert_eq!(v.read().matches("chore: twin").count(), 2);
+    assert_eq!(run("- chore: twin").unwrap(), 0);
+    let s = v.read();
+    assert!(
+        s.contains("- [ ] chore: twin")
+            && s.contains("fix(look): measure the cost #agent")
+            && s.contains("- [x] chore: ticked"),
+        "{s}"
     );
 }

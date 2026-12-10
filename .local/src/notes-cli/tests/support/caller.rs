@@ -8,21 +8,22 @@ pub const ADMISSION_FILE: &str = concat!(
     "/../../../tests/fixtures/admission/admission.json"
 );
 
-/// The settings registry every cap is read from: the public fixture, never the live overlay's copy.
+/// The settings registry every setting is read from: the public fixture, never the live overlay's copy.
 pub const SETTINGS_REGISTRY: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../../tests/fixtures/settings/settings.json"
 );
 
-/// The stage registry the intake hold's name is read from: the public fixture, never the overlay's.
+/// The stage registry the ledger checks a write against: the public fixture, never the overlay's.
 pub const STAGES_FILE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../../tests/fixtures/flow/flow.json"
 );
 
 /// A dir holding only links to this checkout's `settings` and `agent-hold` CLIs, so the binary reads
-/// the daily cap (`intake.daily_cap`) and the intake hold through the worktree's readers and nothing
-/// else of `.local/bin` shadows a stub. `agent-hold` reads the test HOME's `.agent/holds`.
+/// its settings (`notes doctor`'s urgent bars) through the worktree's reader and nothing else of `.local/bin`
+/// shadows a stub. `agent-hold` reads the test HOME's `.agent/holds`, so a test that sets an `intake`
+/// hold there proves notes reads none (the human, 2026-12-07: "there should be no intake hold").
 fn settings_bin() -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("settings-bin");
     for name in ["settings", "agent-hold"] {
@@ -82,8 +83,8 @@ pub fn fake_caller(env: &[(&str, &str)]) -> String {
 /// `c` run as the writer `env` describes: those variables, the caller derived from them, the fixture
 /// admission table (or the one `env` names in `AGENT_ADMISSION_FILE`) in place of the overlay's, and the settings CLI on the fixture registry. Its
 /// overrides are the test HOME's `.agent/settings/overrides` (empty until a test writes a row), so a
-/// cap is the registry's default unless the test sets one; its holds are the test HOME's
-/// `.agent/holds`, on the fixture stage registry, so intake is open unless the test holds it.
+/// setting is the registry's default unless the test sets one; its holds are the test HOME's
+/// `.agent/holds`, which no intake check reads.
 pub fn as_writer(c: &mut Command, env: &[(&str, &str)]) {
     for k in [
         "AGENT_QUEUE_ITEM",

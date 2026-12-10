@@ -84,7 +84,7 @@ find_item() { aq_store find "$1" ${2:+"$2"} ${AQ_HELD:+--held} || store_rc $?; }
 
 # latest_done <slug> -> the most recently finished item with this slug (by finished, then mtime, then
 # path), empty when there is none. newest_done -> of the done item files on stdin, one a line, the one
-# finished last (row_last_done too).
+# finished last.
 latest_done() { aq_store latest-done "$1" || store_rc $? || return 0; }
 newest_done() { aq_store newest-done || store_rc $? || return 0; }
 
@@ -115,11 +115,9 @@ own_session() {
 claude_sid() { [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && printf '%s\n' "$CLAUDE_CODE_SESSION_ID"; }
 
 # The caller's Claude account as fleet-dispatch start records it: its name in the accounts file
-# (name_of, .local/lib/accounts.sh). fleet-bench sources puts a landed item on a source by its `account:`, and a hand
+# (`store account-name`, agent-core's account.rs). fleet-bench sources puts a landed item on a source by its `account:`, and a hand
 # session's outcome row, the other way to one, lands only when the session ends.
-# shellcheck source=../../../lib/accounts.sh
-. "$SPLIT_BIN/../lib/accounts.sh"
-claude_account() { name_of "${CLAUDE_CONFIG_DIR:-}"; }
+claude_account() { aq_store account-name "${CLAUDE_CONFIG_DIR:-}" || store_rc $?; }
 
 # The caller's worktree session (`<repo>-agent-N`) on any world, else nothing, so a hand start on
 # hub or work records itself as it does on lab. An item's session is what cancel and the reap act
@@ -160,19 +158,20 @@ hand_start() {
 # this_host -> this machine's fleet name, as fleet-hosts.sh reads it.
 this_host() { printf '%s\n' "${FLEET_HOST:-$(uname -n | cut -d. -f1)}"; }
 
-# hand_host <session> -- this machine's fleet name when a session was recorded here, this machine is a
-# fleet worker (in the roster) and not the lease holder; else nothing. The session hand_start records
-# lives in this machine's tmux, and the holder's fleet-dispatch reap checks a session on its own tmux
-# unless the item says `host:` (as a dispatched item on a worker does): without it a live session on a
-# worker read as gone and its item failed (ar-5957, ar-2000-prom-zsh 2026-11-23). `fleet-lease held`
-# exit 1 (another machine holds it, or this one never may) says non-holder; 2, no holder known, records
-# none. The roster test keeps a host the reap cannot reach (one not in the roster) off the item, since
-# reap reads an unlisted host as a gone session.
+# hand_host -> this machine's fleet name when it is a fleet worker (in the roster), whoever holds the lease;
+# else nothing. The item's run is on this machine, in a tmux session hand_start records or only as the Claude
+# ids it claims (a hub window, the main checkout), and a holder's fleet-dispatch reap reads an item with no
+# `host:` as its own: a live session on a worker read as gone and its item failed (ar-5957, ar-2000-prom-zsh
+# 2026-11-23), and one with no tmux session was read by the holder's own agent-panel and processes, so
+# razer-laptop settled four live workstation sessions on 2026-12-07 and started a second session on one
+# (ar-4935 P3). The holder records itself too: the lease moves, and an item its holder started with no `host:`
+# read as the next holder's own, so on 2026-12-08 the workstation, holder from 15:45, failed razer-laptop's
+# live plesa-wlak-me-through-expressive-p16 at 15:51 and 32 reaps in 7 days found no transcript to name an
+# end by (uncaused_close_share). A reader on the machine `host:` names reads it as its own (item_sessions).
+# The roster test keeps a host the reap cannot reach (one not in the roster) off the item, since reap reads an
+# unlisted host as a gone session.
 hand_host() {
-  local rc=0 me
-  [ -n "${1:-}" ] || return 0
-  fleet-lease held >/dev/null 2>&1 || rc=$?
-  [ "$rc" = 1 ] || return 0
+  local me
   me="$(this_host)"
   # shellcheck source=../lib/fleet-hosts.sh
   declare -F fleet_host >/dev/null || . "${FLEET_HOSTS_LIB:-$AQ_BIN/../lib/fleet-hosts.sh}"
@@ -207,10 +206,16 @@ item_event() {
   local -a rec=("$@")
   for ((i = 0; i + 1 < ${#rec[@]}; i++)); do [ "${rec[i]}" = --to ] && to=${rec[i + 1]}; done
   case "$action:$to" in item-added:queued | *:done) dispatch_wake "$action $(fm_get "$f" slug)" ;; esac
+  local rc=0
   row="$(item_row "$f")" title="$(fm_get "$f" title)"
   chain_event queue "$action" "$(fm_get "$f" project)" "${title:-$(fm_body "$f" | awk 'NR==1')}" \
     --item "$(fm_get "$f" slug)" --id "${row:+${row#*:}}" --pr "$(fm_get "$f" pr)" \
-    --sha "$(fm_get "$f" merged)" "$@"
+    --sha "$(fm_get "$f" merged)" "$@" || rc=$?
+  # On a worker that wake reaches no kick; this one reaches the lease holder's, marked after the record line
+  # so the holder's minute import of that line wakes nothing more (dispatch_wake_worker). An add waits for the
+  # holder's store to pull it (store-sync's wake_on_pull), so only a close goes.
+  [ "$to" != done ] || dispatch_wake_holder "$action $(fm_get "$f" slug)"
+  return "$rc"
 }
 
 # An explicit --slug is a join key a caller looks up by, so it is cut only at a filename-safe length.
@@ -225,12 +230,11 @@ slugify() {
 }
 
 # memo <key> <cmd...> -> sets MEMO_V to the command's output, cached in LIST_MEMO when the caller
-# (items_json) set LIST_MEMO_ON: a cache that lives for one listing, so a listing asks each hold
-# and each project's weight once. Without one it just runs the command, so a check after a
-# move never reads a stale answer. Sets a variable, not stdout, so the cache survives the call.
-# 8>&-: a check runs gh, rbw, agent-ask or agent-hold under the queue lock, and a daemon one of them
-# starts (rbw-agent) would inherit the lock's fd and hold the lock for its whole life, so every
-# writer timed out (2026-11-16, the first rbw call after a boot).
+# (items_json) set LIST_MEMO_ON: a cache that lives for one listing, so a listing asks each project's
+# weight once (weight_of; the holds have their own, src/queue/hold.rs). Without one it just runs the
+# command. Sets a variable, not stdout, so the cache survives the call. 8>&-: a command run under the
+# queue lock must not hold the lock's fd, or a daemon it starts holds the lock for its whole life
+# (2026-11-16, rbw-agent after a boot).
 memo() {
   local k="$1"; shift
   if [ -z "${LIST_MEMO_ON-}" ]; then MEMO_V="$("$@" 8>&-)"; return; fi
@@ -278,23 +282,15 @@ project_resolve() {
   [ -n "$name" ] && [ -n "$(project_repo_path "$name")" ] && printf '%s\n' "$name"
 }
 
-project_of_cwd() {
-  local top
-  top="$(main_checkout .)" || return 0
-  [ -f "$AQ_MAP" ] && jq -r --arg r "$top" '.paths[$r] // empty' "$AQ_MAP" 2>/dev/null
-}
+# project_of_cwd -> the project the map registers the working directory's main checkout under, else nothing
+# (src/queue/additem.rs cwd_project).
+project_of_cwd() { aq_store cwd-project --map "$AQ_MAP" || store_rc $?; }
 
 # aq_project_board <project> -> "<board><TAB><profile><TAB><row code>" of the lab sheet the project's rows
 # go on: the project its `owner` names (dotfiles: its work counts on agent-runtime), else its `board`
 # (dotfiles-private -> agent-runtime), else its own, the order project_board in project-name.sh uses (named apart: the same name would let that file replace this one).
-# Profile and code are empty when that board has no sheet.
-aq_project_board() {
-  jq -r --arg p "$1" '((.trackers[$p] | objects | (.owner // .board)) // $p) as $b
-    | (.trackers[$b] | objects) // {} | [$b, .lab // "", .code // ""] | @tsv' "$AQ_MAP" 2>/dev/null
-}
-
-# bare_words < text -> each line without markers or #tags: a row's words, as the board compares them.
-bare_words() { sed -E 's/<!--[^>]*-->//g; s/(^| )#[A-Za-z][A-Za-z0-9_/:.-]*//g; s/ +/ /g; s/^ //; s/ $//'; }
+# Profile and code are empty when that board has no sheet. The store op project-board is the one reader (fleet src/queue/story.rs).
+aq_project_board() { aq_store project-board --project "$1" --map "$AQ_MAP" || store_rc $?; }
 
 # notes runs with 8>&- wherever it is called, since much of it runs under a queue lock (item_event, mark_row,
 # the row edits): a board write spawns a detached lab-refresh (notes-cli lab_refresh::kick) that would hold .lock
@@ -387,8 +383,8 @@ word_list() {
 }
 
 # pr_list <value> -> word_list with each forge PR URL (https://<host>/<owner>/<repo>/pull/<n>, or Forgejo's
-# /pulls/<n>) written <owner>/<repo>#<n>, the one form `pr:` and `open_pr:` store: front_sync, agent-land
-# and reap read only that, and a URL stored as given left #4530 without ci-front (2026-12-02, ar-7472).
+# /pulls/<n>) written <owner>/<repo>#<n>, the one form `pr:` and `open_pr:` store: agent-land
+# and reap read only that (2026-12-02, ar-7472).
 pr_list() {
   word_list "$(printf '%s' "$1" | tr ',' ' ' | sed -E 's|https?://[^/ ]+/([^/ ]+/[^/ ]+)/pulls?/([0-9]+)[^ ]*|\1#\2|g')"
 }
@@ -404,4 +400,14 @@ pr_list() {
 store_hook() {
   [[ "$AQ_DIR/" != "$(store_root)/"* ]] || [ -n "${AGENT_STORE_HOOK:-}" ] ||
     trap 'AGENT_STORE_HOOK=1 store-sync --now --bg 8>&- 2>/dev/null' EXIT
+}
+
+# fresh_item <slug>: bring this clone's copy of item <slug> up to origin (store-sync fresh) before a caller
+# decides on it. Run outside the queue lock: fresh can run a full sync, whose merges call agent-queue.
+# Same guards as store_hook, and a slug that is not a word reads nothing. Fresh bounds its own wait on
+# the sync lock, so it is never killed mid-merge. Callers: each transition (the entry point) and a show
+# that finds no item (cmd_show).
+fresh_item() {
+  [[ "$AQ_DIR/" != "$(store_root)/"* ]] || [ -n "${AGENT_STORE_HOOK:-}" ] || [[ "${1:-}" != [A-Za-z0-9]* ]] ||
+    AGENT_STORE_HOOK=1 store-sync fresh "$1" 8>&- </dev/null >/dev/null 2>&1 || true
 }

@@ -112,6 +112,22 @@ load 'main'
   assert_equal "$(jq -r .key <<<"$output")" k
 }
 
+@test "picks: a queued item with no work in flight holds no area, so its sibling starts at once; started, or requeued with a PR, it holds (ar-8361)" {
+  verdict game agent k dispatch S 1 wilds
+  started_item queued-work '' '' wilds '' queued
+  started_item requeued-pr '' '' combat '' queued
+  sed -i '/^---$/i open_pr: o/game#21' "$AGENT_QUEUE_DIR"/queued/*-requeued-pr.md
+  run busy_areas
+  assert_equal "$output" '["game/combat"]'
+  run picks "$(c_area k 1)" 1
+  assert_equal "$(jq -r .key <<<"$output")" k
+  agent-queue move queued-work running >/dev/null
+  run busy_areas
+  assert_equal "$(jq -c sort <<<"$output")" '["game/combat","game/wilds"]'
+  run picks "$(c_area k 1)" 1
+  assert_output ''
+}
+
 @test "picks: a row that names a game holds that game, not the system word of its prefix" {
   project game beta "$SANDBOX/repos/game"
   mkdir -p "$SANDBOX/repos/game/Assets/Games/ShapeCity" "$SANDBOX/repos/game/Assets/Games/DodginBalls" "$SANDBOX/repos/game/Assets/Games/Vehicles3D"
@@ -155,6 +171,29 @@ load 'main'
   verdict game agent theask dispatch S 1 wilds
   run picks "$cands" 2
   assert_equal "$(jq -r .key <<<"$output" | paste -sd' ')" theask
+}
+
+@test "busy_areas: a red item reap holds in review for its watch, every PR merged, holds no area; any other still does (ar-8064)" {
+  # review_item <slug> <area> <pr> <merged> [partial] [marker title] [state] [marker date] -- the marker is reap's $DIR/stuck/<slug>
+  review_item() {
+    started_item "$1" "lab:game-$1" run "$2" '' "${7:-review}"
+    sed -i -e "/^---\$/i pr: $3" -e "/^---\$/i merged: $4" -e "/^---\$/i partial: ${5:-}" "$AGENT_QUEUE_DIR/${7:-review}"/*-"$1".md
+    [ -z "${6:-}" ] || { mkdir -p "$FLEET_DISPATCH_DIR/stuck"; printf '1 0\n%s\n' "$6" > "$FLEET_DISPATCH_DIR/stuck/$1"; }
+    [ -z "${8:-}" ] || touch -d "$8" "$FLEET_DISPATCH_DIR/stuck/$1"
+  }
+  local red='fix(red): PR o/game#12 merged but the watch of red item still trips after 72h'
+  review_item gone-merged watch 'o/game#12 o/core#3' 'aaa111 bbb222' '' "$red"
+  review_item gone-half combat 'o/game#13 o/core#4' 'ccc333' '' "$red"
+  review_item gone-partial tests 'o/game#14' 'ddd444' yes "$red"
+  review_item live-merged audio 'o/game#15' 'eee555'
+  review_item gone-nopr ui '' '' '' "$red"
+  review_item other-marker net 'o/game#16' 'fff666' '' 'chore(review): reap has not read agent-ask for 72h'
+  review_item running-red anim 'o/game#17' 'abc777' '' "$red" running
+  # A --repeat rerun keeps its slug: the old run's marker, older than this run's start, says nothing of it.
+  review_item rerun-red perf 'o/game#18' 'abc888' '' "$red" review 2026-11-01
+  run busy_areas
+  assert_success
+  assert_equal "$(jq -c sort <<<"$output")" '["game/anim","game/audio","game/combat","game/net","game/perf","game/tests","game/ui"]'
 }
 
 @test "suggest: every open agent row and each human row a worker takes, auto or not, with its verdict and held area; it never judges" {

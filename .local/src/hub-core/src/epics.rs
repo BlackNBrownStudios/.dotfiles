@@ -4,12 +4,12 @@
 //! owns the join and derives every step; this module only types it and says the flow line, so
 //! agent-web and the hub TUI print the same words and compute nothing.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::session_actions::Runner;
 
 /// How many of each artifact the project has, in chain order.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Flow {
     pub ideas: u32,
@@ -22,7 +22,7 @@ pub struct Flow {
 }
 
 /// Open rows with no epic above them, and active queue items whose plan names no epic.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Unlinked {
     pub rows: Vec<String>,
@@ -31,7 +31,7 @@ pub struct Unlinked {
 
 /// A plan whose `epic:` line names the epic: its phases ticked of total, the open ones by name,
 /// and how many of those an active queue item carries.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Plan {
     pub file: String,
@@ -42,7 +42,7 @@ pub struct Plan {
 }
 
 /// A leaf row under the epic (through `#of/`, up to three levels).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Row {
     pub id: String,
@@ -55,7 +55,7 @@ pub struct Row {
 }
 
 /// A queue item made from one of the epic's rows.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Item {
     pub slug: String,
@@ -65,7 +65,7 @@ pub struct Item {
 }
 
 /// The epic's finish estimate, epoch seconds; `cal_p50` once its basis has scored epics.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Eta {
     pub p50: i64,
@@ -74,7 +74,7 @@ pub struct Eta {
     pub cal_p50: Option<i64>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Epic {
     pub id: String,
@@ -106,7 +106,7 @@ pub struct Epic {
 }
 
 /// One project's chain.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Chain {
     pub project: String,
@@ -200,6 +200,8 @@ mod tests {
     fn the_chain_reads_one_project_from_fleet_bench_and_types_its_join() {
         let r = Fixed(OUT, Default::default());
         let c = chain(&r, "agent-runtime").unwrap();
+        // agent-web keeps every chain across a restart, so a chain reads back whole.
+        crate::assert_reads_back(&c);
         assert_eq!(
             *r.1.borrow(),
             [

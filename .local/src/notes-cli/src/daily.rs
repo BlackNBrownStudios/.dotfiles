@@ -206,7 +206,7 @@ fn create_note(p: &Profile, log: &Logger, today: NaiveDate, note: &Path) -> Resu
     focus_keep.extend(unseen(promoted, &mut focus_keys));
 
     // The BACKLOG returns what sat there `MAX_DAYS`, at #low, so a someday list cannot bury a task.
-    let _backlog_lock = crate::backlog::lock(p)?;
+    let _backlog_lock = p.lock(crate::backlog::LOCK)?;
     let backlog_before = fs::read_to_string(&p.backlog).unwrap_or_default();
     let (returned, backlog_after) = crate::backlog::stale(&backlog_before, today);
     let n_returned = returned.iter().filter(|l| md::is_task(l)).count();
@@ -891,7 +891,7 @@ fn inbox_sheets(dirs: &[(String, PathBuf)]) -> std::collections::HashMap<(String
     let mut sheets = std::collections::HashMap::new();
     let mut seen = std::collections::HashSet::new();
     for (n, d) in dirs.iter().filter(|(n, _)| seen.insert(n.as_str())) {
-        for lane in [Lane::Human, Lane::Agent] {
+        for &lane in Lane::sheets(d) {
             if let Some(s) = crate::project_tasks::task_sheet(&lane.dir(d)) {
                 sheets.insert((n.clone(), lane == Lane::Agent), s);
             }
@@ -997,7 +997,7 @@ fn collect_inbox(p: &Profile, dirs: &[(String, PathBuf)]) -> InboxDay {
     // Each sheet's `## Inbox` that holds lines, both lanes.
     let mut inboxes: Vec<(String, bool, usize)> = Vec::new();
     for (n, d) in dirs {
-        for lane in [Lane::Human, Lane::Agent] {
+        for &lane in Lane::sheets(d) {
             let count = crate::waiting::sheet_lines(d, lane).len();
             if count > 0 {
                 inboxes.push((n.clone(), lane == Lane::Agent, count));
@@ -1163,7 +1163,7 @@ fn decisions(dirs: &[(String, PathBuf)], name: &dyn Fn(&str, &str) -> String) ->
     // (priority rank, since, id, project, line)
     let mut found: Vec<(usize, NaiveDate, String, &str, String)> = Vec::new();
     for (n, d) in dirs {
-        for lane in [Lane::Human, Lane::Agent] {
+        for &lane in Lane::sheets(d) {
             let Some(open) = crate::project_tasks::current_rows_for_dir(&lane.dir(d)) else {
                 continue;
             };
@@ -1189,7 +1189,7 @@ fn decisions(dirs: &[(String, PathBuf)], name: &dyn Fn(&str, &str) -> String) ->
                     .split_whitespace()
                     .filter(|w| !tags.contains(&w.to_lowercase()))
                     .collect();
-                let board = if lane == Lane::Agent {
+                let board = if crate::agent_sheet::lane_at(l, lane, d) == Lane::Agent {
                     " (agent board)"
                 } else {
                     ""

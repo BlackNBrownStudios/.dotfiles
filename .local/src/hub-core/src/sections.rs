@@ -101,7 +101,7 @@ impl Section {
 }
 
 /// One read of `fleet-bench sections --json`, in fleet-bench's order (the most gate hours first).
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Sections {
     pub days: u32,
     pub all: Section,
@@ -215,6 +215,7 @@ mod tests {
     #[test]
     fn all_prs_is_named_and_the_rows_keep_fleet_benchs_order() {
         let s = parse(JSON).unwrap();
+        crate::assert_reads_back(&s);
         assert_eq!(s.all.section, ALL);
         let b = board(&s, Keys::default());
         assert_eq!(names(&b), ["Assets/A", "docs", "other"]);

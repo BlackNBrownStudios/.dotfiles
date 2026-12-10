@@ -126,6 +126,12 @@ impl App {
                     self.read_settings();
                 }
             }
+            Msg::Trader(t) => {
+                self.polls.trader.got(t);
+                if self.polls.trader.read.done() && self.tab.cards() {
+                    self.read_trader();
+                }
+            }
             _ => {}
         }
     }
@@ -161,7 +167,7 @@ impl App {
                     self.read_costs();
                 }
             }
-            m @ (Msg::Stack(_) | Msg::Settings(_)) => self.handle_polled(m),
+            m @ (Msg::Stack(_) | Msg::Settings(_) | Msg::Trader(_)) => self.handle_polled(m),
             Msg::Schedules(s) => {
                 let id = self.selected_schedule().map(schedules::row_id);
                 self.schedules = Some(*s);
@@ -716,7 +722,7 @@ impl App {
             self.read_pipeline();
         }
         if self.tab == Tab::Sessions {
-            self.read_sessions_shown();
+            self.reread_sessions_shown();
         }
         if self.tab == Tab::Log {
             self.read_log_tab();

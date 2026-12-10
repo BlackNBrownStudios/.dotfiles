@@ -24,19 +24,24 @@ const el = () => new Proxy({}, {
   set: (t, k, v) => { t[k] = v; return true; },
 });
 
-// One page load of `url`: returns the URL it navigated to, or null when it stayed.
-async function load(url) {
+// The elements the last page load asked for by id: the write-off banner is read from here.
+let page = {};
+
+// One page load of `url`, as the site `as` (the host's own by default): returns the URL it
+// navigated to, or null when it stayed.
+async function load(url, as) {
   const u = new URL(url);
   let went = null;
   const heard = {};
   const store = new Map();
+  page = {};
   const location = {
     origin: u.origin, host: u.host, hash: u.hash, pathname: u.pathname, search: u.search, href: u.href,
     assign(to) { went ??= String(to); }, replace(to) { went ??= String(to); }, reload() { went ??= u.href; },
   };
-  const meta = { content: JSON.stringify({ [SITE_KEY]: siteOf(u.origin), origins: ORIGINS, stale: false }) };
+  const meta = { content: JSON.stringify({ [SITE_KEY]: as ?? siteOf(u.origin), origins: ORIGINS, stale: false }) };
   const doc = {
-    getElementById: () => el(), addEventListener(ev, f) { (heard[ev] ??= []).push(f); },
+    getElementById: (id) => (page[id] ??= id === "write-off" ? { hidden: true, innerHTML: "" } : el()), addEventListener(ev, f) { (heard[ev] ??= []).push(f); },
     querySelector: (q) => (q === 'meta[name="kb-site"]' ? meta : el()), querySelectorAll: () => [],
     createElement: () => Object.assign(el(), { innerHTML: "" }), body: el(), documentElement: el(), hidden: false,
   };
@@ -94,3 +99,14 @@ for (const hash of ["#flow", "#sessions", "#kblab", "#home", "#reports", "#infra
     });
   }
 }
+
+// A write is accepted only from the origin the server builds for the host (hosts.rs same_origin):
+// a page at another address says so at the top and links the one that works.
+test("a page at an address the server refuses writes from says so, and the host's own address does not", async () => {
+  await load("http://10.0.0.5:8799/", "agents");
+  assert.equal(page["write-off"].hidden, false);
+  assert.match(page["write-off"].innerHTML, /http:\/\/10\.0\.0\.5:8799 are refused/);
+  assert.match(page["write-off"].innerHTML, /href="https:\/\/agents\.kblab\.test\//);
+  await load(ORIGINS.agents + "/");
+  assert.equal(page["write-off"].hidden, true, "no banner on the address writes come from");
+});

@@ -7,7 +7,7 @@ setup() {
   load '../vendor/bats-assert/load'
   T="$BATS_TEST_TMPDIR/repo"
   mkdir -p "$T/tests/vendor/bats-core/bin" "$T/.local/src/tmux/patched" "$T/bin"
-  cp "$BATS_TEST_DIRNAME/../docker.sh" "$T/tests/docker.sh"
+  cp "$BATS_TEST_DIRNAME/../docker.sh" "$BATS_TEST_DIRNAME/../cpus.sh" "$T/tests/"
   echo 'FROM scratch' > "$T/tests/Dockerfile"
   echo 1.99.1 > "$T/tests/rust-toolchain"
   echo 'patch' > "$T/.local/src/tmux/patched/a.patch"
@@ -19,6 +19,7 @@ setup() {
   cat > "$T/bin/docker" <<FAKE
 #!/bin/sh
 echo "\$*" >> "$LOG"
+echo "\$CARGO_BUILD_JOBS/\$RUST_JOBS" >> "$LOG.jobs"
 [ "\$1 \$2" = "image inspect" ] && { [ -e "$BATS_TEST_TMPDIR/present" ]; exit; }
 [ "\$1 \$2" = "image ls" ] && { cat "$BATS_TEST_TMPDIR/images" 2>/dev/null; exit 0; }
 [ "\$1 \$2" = "run -d" ] && { echo cid1; exit 0; }
@@ -28,7 +29,9 @@ FAKE
   chmod +x "$T/bin/docker"
   export DOCKER="$T/bin/docker"
   # The copy plays a host's docker.sh, so not the in-image one a job-pod job runs (ar-6016).
-  unset COCKPIT_TEST_IMAGE TEST_IMAGE_KIND TMUX_REF TMUX_STOCK FZF_REF COCKPIT_TEST_DISPOSABLE GITHUB_ACTIONS
+  # A host that is itself cgroup-limited must not shape the count tests/cpus.sh gives.
+  export CGROUP_CPU_MAX="$BATS_TEST_TMPDIR/no-cpu-max"
+  unset CI CI_CPU_MILLI CARGO_BUILD_JOBS RUST_JOBS COCKPIT_TEST_IMAGE TEST_IMAGE_KIND TMUX_REF TMUX_STOCK FZF_REF COCKPIT_TEST_DISPOSABLE GITHUB_ACTIONS
 }
 
 @test "the tag changes when the Dockerfile, the context or a build arg changes" {
@@ -155,4 +158,76 @@ FAKE
   assert_output 1
   run grep -cE '^(exec|run -d) ' "$LOG"
   assert_output 0
+}
+
+# A runner pod books 370m and sees the host's cores, so cargo's own default ran nproc rustc in it (ar-8475).
+@test "on CI the crate gate's job counts are the CPUs tests/cpus.sh gives, passed into the container" {
+  touch "$BATS_TEST_TMPDIR/present"
+  printf '#!/bin/sh\necho 32\n' >"$T/bin/nproc"
+  chmod +x "$T/bin/nproc"
+  PATH="$T/bin:$PATH" CI=true CI_CPU_MILLI=370 run "$T/tests/docker.sh" test-rust
+  assert_success
+  run grep -cE '^run .*--env RUST_JOBS .*--env CARGO_BUILD_JOBS|^run .*--env CARGO_BUILD_JOBS .*--env RUST_JOBS' "$LOG"
+  assert_output 1
+  run grep -vxF '1/1' "$LOG.jobs"
+  assert_failure
+}
+
+@test "on CI a caller's positive counts stay, a zero, a leading zero or a word is replaced, and off CI neither is set" {
+  touch "$BATS_TEST_TMPDIR/present"
+  printf '#!/bin/sh\necho 4\n' >"$T/bin/nproc"
+  chmod +x "$T/bin/nproc"
+  CI=true CARGO_BUILD_JOBS=3 RUST_JOBS=2 run "$T/tests/docker.sh" test-rust
+  assert_success
+  run grep -vxF '3/2' "$LOG.jobs"
+  assert_failure
+  rm -f "$LOG.jobs"
+  PATH="$T/bin:$PATH" CI=true CARGO_BUILD_JOBS=08 RUST_JOBS=x run "$T/tests/docker.sh" test-rust
+  assert_success
+  run grep -vxF '1/4' "$LOG.jobs"
+  assert_failure
+  rm -f "$LOG.jobs"
+  run "$T/tests/docker.sh" test-rust
+  assert_success
+  run grep -vxF '/' "$LOG.jobs"
+  assert_failure
+  [ -s "$LOG.jobs" ]
+}
+
+@test "on CI a --run is one cargo with all the CPUs and no RUST_JOBS, so a bats target run through it sees the gate's default" {
+  touch "$BATS_TEST_TMPDIR/present"
+  printf '#!/bin/sh\necho 4\n' >"$T/bin/nproc"
+  chmod +x "$T/bin/nproc"
+  PATH="$T/bin:$PATH" CI=true run "$T/tests/docker.sh" --run x y
+  assert_success
+  run grep -vxF '4/' "$LOG.jobs"
+  assert_failure
+  rm -f "$LOG.jobs"
+  PATH="$T/bin:$PATH" CI=true CARGO_BUILD_JOBS=0 RUST_JOBS=3 run "$T/tests/docker.sh" --run x y
+  assert_success
+  run grep -vxF '4/3' "$LOG.jobs"
+  assert_failure
+}
+
+@test "on CI the crate gate splits the CPUs between crates and rustc" {
+  touch "$BATS_TEST_TMPDIR/present"
+  printf '#!/bin/sh\necho 4\n' >"$T/bin/nproc"
+  chmod +x "$T/bin/nproc"
+  PATH="$T/bin:$PATH" CI=true run "$T/tests/docker.sh" test-rust
+  assert_success
+  run grep -vxF '1/4' "$LOG.jobs"
+  assert_failure
+  rm -f "$LOG.jobs"
+  PATH="$T/bin:$PATH" CI=true RUST_JOBS=2 run "$T/tests/docker.sh" test-rust
+  assert_success
+  run grep -vxF '2/2' "$LOG.jobs"
+  assert_failure
+}
+
+@test "on CI a bats target gets neither job count, so the rust gate's own tests see its defaults" {
+  touch "$BATS_TEST_TMPDIR/present"
+  CI=true CI_CPU_MILLI=370 run "$T/tests/docker.sh" test-files
+  assert_success
+  run grep -vxF '/' "$LOG.jobs"
+  assert_failure
 }

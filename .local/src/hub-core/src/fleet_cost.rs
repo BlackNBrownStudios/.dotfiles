@@ -6,6 +6,7 @@
 use crate::display::Count;
 use agent_core::fmt::usd_est;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -96,7 +97,7 @@ pub fn load(path: &Path) -> Result<File, String> {
 }
 
 /// The block both surfaces draw. `why` is set when there is nothing to show.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct FleetCost {
     pub why: Option<String>,
     /// The total as a figure alone (`$1,533`): a list-price estimate, so each surface says so in
@@ -110,7 +111,7 @@ pub struct FleetCost {
     pub coverage: String,
     /// Models with no fitted rate, whose tokens are not in the total.
     pub unpriced: Vec<String>,
-    pub foot: &'static str,
+    pub foot: Cow<'static, str>,
 }
 
 /// The block from the file.
@@ -147,7 +148,7 @@ pub fn build(f: &File, now: i64) -> FleetCost {
                 )
             })
             .collect(),
-        foot: FOOT,
+        foot: FOOT.into(),
     }
 }
 
@@ -181,6 +182,7 @@ mod tests {
     fn the_tile_reads_the_figure_and_the_file_keeps_its_session_rows() {
         let f = file();
         let b = build(&f, NOW);
+        crate::assert_reads_back(&b);
         assert_eq!(
             (b.usd.as_str(), b.cash.as_str(), b.burn.as_str()),
             ("$200", "$30", "$170")

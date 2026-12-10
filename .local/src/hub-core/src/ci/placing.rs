@@ -35,7 +35,7 @@ pub(super) fn queue(infra: &Infra, all: &[Runner]) -> Vec<Queued> {
                         owner: owner_of(s.label("url")).into(),
                         forge: s.label("forge").into(),
                         hosted: s.label("hosted") == "true",
-                        needs: needs_of(s.label("labels")),
+                        labels: needs_of(s.label("labels")),
                         ..Default::default()
                     },
                     vec![],
@@ -78,26 +78,60 @@ pub(super) fn queue(infra: &Infra, all: &[Runner]) -> Vec<Queued> {
         })
         .collect();
     for q in &mut out {
-        // GitHub's own runners are not ours to hold: a hosted job waits on GitHub, never stuck.
-        q.stuck = !q.hosted && q.can.is_empty() && !q.needs.is_empty();
-        if q.stuck {
-            // The labels no online runner or pool of its own holds; empty when each is held but
-            // never together.
-            let mine = serving(&pools, &q.forge, &q.owner, &q.repo);
-            q.missing = q
-                .needs
-                .iter()
-                .filter(|n| {
-                    let n = n.to_lowercase();
-                    !online.iter().any(|r| r.labels.contains(&n))
-                        && !mine.iter().any(|p| p.labels.contains(&n))
-                })
-                .cloned()
-                .collect();
-        }
+        mark_stuck(q, &online, &pools);
     }
     out.sort_by(|a, b| b.wait.cmp(&a.wait).then_with(|| a.job.cmp(&b.job)));
     out
+}
+
+/// Sets `stuck` and `missing` on a queued job. GitHub's own runners are not ours to hold: a
+/// hosted job waits on GitHub, stuck only when a label it asks for is none GitHub names (a quoted
+/// "ubuntu-24.04", ar-8386). Any other job is stuck when no online runner holds all its labels;
+/// `missing` is then the labels no online runner or pool of its own holds, empty when each is
+/// held but never together.
+fn mark_stuck(q: &mut Queued, online: &[&Runner], pools: &[Pool]) {
+    if q.hosted {
+        q.missing = q
+            .labels
+            .iter()
+            .filter(|n| !github_label(n))
+            .cloned()
+            .collect();
+        q.stuck = !q.missing.is_empty();
+        if q.stuck {
+            // No runner of GitHub's takes it, so it is nobody's: every reader of `hosted`
+            // (the TUI and agent-web CAN column) then says nobody.
+            q.hosted = false;
+            q.at = String::new();
+        }
+        return;
+    }
+    q.stuck = q.can.is_empty() && !q.labels.is_empty();
+    if q.stuck {
+        let mine = serving(pools, &q.forge, &q.owner, &q.repo);
+        q.missing = q
+            .labels
+            .iter()
+            .filter(|n| {
+                let n = n.to_lowercase();
+                !online.iter().any(|r| r.labels.contains(&n))
+                    && !mine.iter().any(|p| p.labels.contains(&n))
+            })
+            .cloned()
+            .collect();
+    }
+}
+
+/// A label GitHub's own runners can hold, as far as its spelling says: letters, digits, `.`, `-`
+/// and `_`. A quote, a space or any other mark in it (the literal quotes of `"ubuntu-24.04"`) is
+/// one no runner holds, so a job asking for it never starts. A well-formed name no runner holds
+/// (`ubuntu-24.4`) is not caught: only the spelling is checked, so a larger runner's own name
+/// stays GitHub's.
+fn github_label(label: &str) -> bool {
+    !label.is_empty()
+        && label
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
 }
 
 /// Where a job holding `need` starts first and in how many seconds: an idle fitting slot now,

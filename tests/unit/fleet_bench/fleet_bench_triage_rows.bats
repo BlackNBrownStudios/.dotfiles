@@ -496,6 +496,19 @@ closed_feed() {
   assert_output 2
 }
 
+@test "triage: a closed row filed as written with its leading #from/fleet-bench is still its key's row, so a red again reopens it (ar-8618)" {
+  triage_setup
+  watch spend TRIP -25200 urgent
+  closed_feed 'personal agent-runtime ar-77 2026-11-14 #from/fleet-bench check(watch): spend tripped since 2026-11-13, expected: old'
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  assert_output --partial '1 reopened'
+  run grep -c -- '^ptask agent-runtime reopen ar-77 ' "$NLOG"
+  assert_output 1
+  run grep -c -- '--agent add check(watch): spend' "$NLOG"
+  assert_output 0
+}
+
 @test "triage: a reopen that fails is said and the cause is filed as a new row" {
   triage_setup
   watch spend TRIP -25200 urgent

@@ -254,8 +254,8 @@ pub fn runner(
 }
 
 /// The dispatch judge's extras: its counts and the newest `PAGE_ROWS` verdicts.
-fn dispatch_extras(dir: &Path, at: i64, errors: &mut Vec<String>) -> Extras {
-    let mut dispatch = read_dispatch(dir, at, errors);
+fn dispatch_extras(paths: &Paths, at: i64, errors: &mut Vec<String>) -> Extras {
+    let mut dispatch = read_dispatch(paths, at, errors);
     dispatch.recent.truncate(PAGE_ROWS);
     Extras::DispatchVerdicts {
         dispatch: Box::new(dispatch),
@@ -338,7 +338,7 @@ fn runner_with(
 
     let extras = match detail.as_str() {
         "" => Extras::None,
-        "dispatch-verdicts" => dispatch_extras(&paths.dispatch, at, &mut errors),
+        "dispatch-verdicts" => dispatch_extras(paths, at, &mut errors),
         "ask-judge" => Extras::AskJudge {
             judge: Box::new(judge),
         },

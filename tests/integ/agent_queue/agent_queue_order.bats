@@ -20,6 +20,118 @@ load 'common'
   [ "$(jq -r .slug <<<"$output")" = d-red-low ]
 }
 
+# queued_order: the queued slugs, in the order list gives
+queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' | tr '\n' ' '; }
+
+@test "ar-8246: a place outranks urgent and not red; two placed items keep the dragged order; the rest keep the computed one" {
+  "$AQ" add --project game --slug a-high "a"
+  "$AQ" add --project game --slug b-high "b"
+  "$AQ" add --project game --slug c-high "c"
+  "$AQ" add --project game --slug d-high "d"
+  "$AQ" add --project game --slug u-urgent --priority urgent "u"
+  "$AQ" add --project game --slug r-red --priority low --tags "red cause:x" "r"
+  assert_equal "$(queued_order)" 'r-red u-urgent a-high b-high c-high d-high '
+  # NEGATIVE CONTROL above: nothing placed, the computed order. A first place beats the urgent item, not the red one.
+  run "$AQ" place b-high --first
+  assert_success
+  assert_equal "$(queued_order)" 'r-red b-high u-urgent a-high c-high d-high '
+  run "$AQ" place a-high --after b-high
+  assert_success
+  assert_equal "$(queued_order)" 'r-red b-high a-high u-urgent c-high d-high '
+  assert_equal "$(field "$(item queued b-high)" pos)" 1
+  assert_equal "$(field "$(item queued a-high)" pos)" 2
+  # A drop after a row that was never placed pins the rows above it, so it lands between u-urgent and c-high.
+  run "$AQ" place d-high --after u-urgent
+  assert_success
+  assert_equal "$(queued_order)" 'r-red b-high a-high u-urgent d-high c-high '
+  assert_equal "$(field "$(item queued u-urgent)" pos)" 3
+  assert_equal "$(field "$(item queued d-high)" pos)" 4
+  # The red item is never pinned, and the item after the drop keeps its computed place.
+  [ -z "$(field "$(item queued r-red)" pos)" ]
+  [ -z "$(field "$(item queued c-high)" pos)" ]
+  # A drop to the top of a placed list renumbers the ones it passes.
+  run "$AQ" place d-high --first
+  assert_success
+  assert_equal "$(queued_order)" 'r-red d-high b-high a-high u-urgent c-high '
+  assert_equal "$(field "$(item queued b-high)" pos)" 2
+  [ "$("$AQ" next --json | jq -r .slug)" = r-red ]
+  run "$AQ" place d-high --clear
+  assert_success
+  assert_equal "$(queued_order)" 'r-red b-high a-high u-urgent c-high d-high '
+}
+
+@test "ar-8246: place refuses an item that is not queued, itself as the anchor, and no mode" {
+  "$AQ" add --project game --slug a-high "a"
+  "$AQ" add --running --project game --slug run-now "r"
+  run "$AQ" place nothing --first
+  assert_failure
+  assert_output --partial "nothing queued with slug nothing"
+  run "$AQ" place a-high --after run-now
+  assert_failure
+  run "$AQ" place a-high --after a-high
+  assert_failure
+  run "$AQ" place a-high
+  assert_failure
+  assert_output --partial "usage: agent-queue place"
+  "$AQ" add --project game --slug r-red --tags "red cause:x" "r"
+  run "$AQ" place r-red --first
+  assert_failure
+  assert_output --partial "red item keeps its own place"
+}
+
+@test "ar-8544: place --up and --down move a queued row one step in the order list gives, and stop at the ends" {
+  "$AQ" add --project game --slug a-high "a"
+  "$AQ" add --project game --slug b-high "b"
+  "$AQ" add --project game --slug c-high "c"
+  "$AQ" add --project game --slug r-red --priority low --tags "red cause:x" "r"
+  assert_equal "$(queued_order)" 'r-red a-high b-high c-high '
+  run "$AQ" place c-high --up
+  assert_success
+  assert_equal "$(queued_order)" 'r-red a-high c-high b-high '
+  run "$AQ" place c-high --up
+  assert_success
+  assert_equal "$(queued_order)" 'r-red c-high a-high b-high '
+  # The head of the unred rows has nowhere to go; a red does not count as the row above.
+  run "$AQ" place c-high --up
+  assert_success
+  assert_output --partial "already at the head"
+  assert_equal "$(queued_order)" 'r-red c-high a-high b-high '
+  run "$AQ" place c-high --down
+  assert_success
+  assert_equal "$(queued_order)" 'r-red a-high c-high b-high '
+  run "$AQ" place b-high --down
+  assert_success
+  assert_output --partial "already at the tail"
+  assert_equal "$(queued_order)" 'r-red a-high c-high b-high '
+}
+
+@test "ar-8544: place --up and --down refuse a red row, a slug that is not queued, and a second slug" {
+  "$AQ" add --project game --slug a-high "a"
+  "$AQ" add --project game --slug r-red --tags "red cause:x" "r"
+  run "$AQ" place r-red --up
+  assert_failure
+  assert_output --partial "red item keeps its own place"
+  run "$AQ" place nothing --down
+  assert_failure
+  assert_output --partial "nothing queued with slug nothing"
+  run "$AQ" place a-high --up other
+  assert_failure
+}
+
+@test "ar-8246: a start deletes the place, so a requeued item does not jump the queue again" {
+  "$AQ" add --project game --slug a-high "a"
+  "$AQ" add --project game --slug b-high "b"
+  "$AQ" place b-high --first
+  grep -q "^pos: 1$" "$(item queued b-high)"
+  "$AQ" move b-high running
+  ! grep -q "^pos:" "$(item running b-high)"
+  "$AQ" move b-high queued
+  assert_equal "$(queued_order)" 'a-high b-high '
+  run "$AQ" place a-high --clear
+  assert_success
+  assert_output "a-high -> no place"
+}
+
 @test "the human's own asks start after urgent and before every unasked high, whatever their priority (snug-bentley P3)" {
   "$AQ" add --project game --slug a-high --priority high "a"
   "$AQ" add --project game --slug b-req-low --priority low --tags "requested" "b"

@@ -50,19 +50,23 @@ concurrency:
 
 jobs:
   image:
-    # The light pool's dind pods build and run the image; only a fork PR, or an urgent item's PR (the
-    # ci-front label, which tests.yml explains), takes a hosted runner, so a fork's code never runs on the LAN (ar-3017).
-    runs-on: ${{ fromJSON(!contains(github.event.pull_request.labels.*.name, 'ci-front') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || '"ubuntu-24.04"') }}
+    # The light pool's dind pods build and run the image; only a fork PR takes a hosted runner, so a
+    # fork's code never runs on the LAN (ar-3017).
+    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || '"ubuntu-24.04"') }}
     timeout-minutes: 45
     permissions:
       contents: read
       packages: write
-    env:
-      IMAGE: ghcr.io/kblack0610/fleet-agent
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      # GITHUB_TOKEN pushes only into the namespace of the repo's owner, so the name follows the repo
+      # (ghcr wants it lower case): the moves off the personal account left every main push to the old
+      # ghcr.io/kblack0610 name red with "installation does not exist" (tests/unit/fleet_agent.bats).
+      - name: Image name
+        shell: bash
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/fleet-agent" >> "$GITHUB_ENV"
       # The image is about 5 GB; a hosted runner's preinstalled SDKs leave too little disk for it.
       - name: Free disk
         if: runner.environment == 'github-hosted'

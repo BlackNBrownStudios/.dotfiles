@@ -120,7 +120,7 @@ tip() { jq -r .tooltip <<< "$output"; }
   # Sorted by its 90% CPU, under the workstation's 0.97 load per core, and not painted:
   # CPU busy is not a load level.
   assert_line --index 3 --regexp '^win-busy +-/32 +90% +85% +-$'
-  assert_output --partial "idle: win-quiet"
+  assert_output --partial "idle: win-quiet -/32 50%"
 }
 
 @test "load with no cores series reads load/- and is not painted by CPU busy" {
@@ -130,11 +130,31 @@ tip() { jq -r .tooltip <<< "$output"; }
   assert_line --regexp '^nocores +3\.0/- +95% +50% +-(</tt>)?$'
 }
 
-@test "near-idle machines fold into one idle line, sorted" {
+@test "near-idle machines fold into one idle line, sorted, keeping load and memory" {
   run "$MODULE"
   run tip
-  assert_output --partial "idle: pi-a, pi-b"
+  assert_output --partial "idle: pi-a 0.1/4 20%, pi-b 0.1/4 10%"
   refute_line --regexp '^pi-a '
+}
+
+@test "the hover lists load and memory for every machine" {
+  run "$MODULE"
+  # Pango tags out, so the painted load cell reads as plain text.
+  output="$(tip | sed 's/<[^>]*>//g')"
+  assert_output --regexp 'workstation +23\.3/24 +57% +58%'
+  assert_output --regexp 'razer-laptop +13\.1/16 +48% +27%'
+  assert_output --regexp 'mac-mini +1\.6/8 +16% +43%'
+  assert_output --partial "pi-a 0.1/4 20%"
+  assert_output --partial "pi-b 0.1/4 10%"
+}
+
+@test "the idle line wraps three machines a line" {
+  hosts workstation:23.3:24:0.57:0.58:85 pi-a:0.1:4:0.02:0.2: pi-b:0.1:4:0.02:0.2: \
+    pi-c:0.1:4:0.02:0.2: pi-d:0.1:4:0.02:0.2:
+  run "$MODULE"
+  run tip
+  assert_output --partial "idle: pi-a 0.1/4 20%, pi-b 0.1/4 20%, pi-c 0.1/4 20%"
+  assert_output --partial "      pi-d 0.1/4 20%"
 }
 
 @test "a hot OTHER machine adds a gold ! to the bar and paints its temp red" {

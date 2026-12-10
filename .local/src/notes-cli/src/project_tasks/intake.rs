@@ -8,13 +8,15 @@ use super::*;
 /// here, whoever writes it, with the systems command named (a test points it at a stub), or None
 /// once the row has its link, so the second pass never looks it up again.
 ///
-/// Who writes decides only where the row goes ([`Writer`]): the person, an intake runner or an
-/// ingest-bypass red files now; any other writer's row, on either lane and an epic too, waits in
+/// Who writes decides only where the row goes ([`Writer`]): the person or an intake runner files
+/// now; any other writer's row, on either lane and an epic too, waits in
 /// the outbox as `[#agent] #p:<name> #from/<writer> [#want/<channel>] <text>` and the command
-/// exits [`EXIT_INBOXED`] while inbox-triage reads it, and is filed here at once, gated and capped
+/// exits [`EXIT_INBOXED`] while inbox-triage reads it, and is filed here at once, gated and paused
 /// as triage would, while it is off ([`Writer::self_files`]). That switch is the only branch.
 /// Twin refusals (exit 3) come first; a self-filing writer's or triage's epic names a system, and
 /// a row like one a live queue item holds is reported as `overlaps <slug>`, never refused.
+/// One row type never reaches a sheet from those writers: a human-lane `decide(` row is an ask
+/// ([`decision`], ar-8192), posted by `ptask add` before the lock and refused here.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn file(
     p: &Profile,
@@ -32,6 +34,9 @@ pub(crate) fn file(
     let lane = writer.epic_lane(typed, lane);
     refuse_carried_origin(typed)?;
     let (text, row_details) = row_line(typed, details)?;
+    if decision::routes_to_ask(lane, writer, text) {
+        bail!("a choice is an ask, never a row (~/.local/src/docs/capabilities.md): `notes ptask add` posts a human-lane `decide(` row with `agent-ask post` before it takes the ptask lock, and this path holds it, so the row is left, not filed");
+    }
     let want = want_arg.map(projects::want_channel).transpose()?;
     let proj_dir = projects::project_dir(p, name)?;
     let to = to_arg.map(parse_to).transpose()?;
@@ -76,7 +81,7 @@ pub(crate) fn file(
 /// The row line of `typed` and the details it files with: a stamped row's text is its first line
 /// and any later lines go before its details, so the tags and id marker land on the row line, the
 /// only line a pick or the board reads.
-fn row_line<'a>(typed: &'a str, details: &[String]) -> Result<(&'a str, Vec<String>)> {
+pub(super) fn row_line<'a>(typed: &'a str, details: &[String]) -> Result<(&'a str, Vec<String>)> {
     let (text, more) = typed.split_once('\n').unwrap_or((typed, ""));
     let text = text.trim_end();
     if text.is_empty() {
@@ -136,7 +141,8 @@ fn propose(
     inbox: bool,
 ) -> Result<i32> {
     let texts = [d.text.to_string()];
-    let mut block = new_rows(p, d.name, &d.proj_dir, &texts, d.to, d.cur, &[], &d.details)?;
+    let block = new_rows(p, d.name, &d.proj_dir, &texts, d.to, d.cur, &[], &d.details)?;
+    let mut block = crate::agent_sheet::stamp_lane(block, d.lane, &d.proj_dir);
     if d.want.is_some() && d.lane == Lane::Agent {
         block[0] = md::add_tag(&block[0], WANT_TAG);
     }

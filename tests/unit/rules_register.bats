@@ -293,7 +293,47 @@ gh_stub() { gh_script "echo $(printf %q "$1") >&2; exit 1"; }
   run "$SUBJECT" rules --check
   assert_success
   co=$(cd "$co" && pwd -P)
-  assert_output "fleet-bench rules: $co has an origin but no origin/HEAD, so its working tree is read; git -C $co remote set-head origin -a fixes it"
+  assert_output "fleet-bench rules: $co has origin but no origin/HEAD, so its working tree is read; git -C $co remote set-head origin -a fixes it"
+}
+
+@test "rules: a checkout whose only remote is not origin is read at that remote's HEAD, never a branch's upstream" {
+  local up="$SANDBOX/up" co="$SANDBOX/co"
+  git init -q -b master "$up"
+  printf -- '- Keep it under ten.\n' > "$up/rules.md"
+  git -C "$up" add -A && git -C "$up" -c user.name=t -c user.email=t@t commit -qm one
+  # Like home-config on a worker: the clone's one remote is forgejo, and its working tree sits behind.
+  git clone -q -o forgejo "$up" "$co"
+  printf -- '- Keep it under ten.\n- Never force push.\n' > "$up/rules.md"
+  git -C "$up" -c user.name=t -c user.email=t@t commit -qam two
+  # A pushed feature branch adds text master does not have yet.
+  git -C "$up" checkout -qb feat
+  printf -- '- Not merged yet.\n' >> "$up/rules.md"
+  git -C "$up" -c user.name=t -c user.email=t@t commit -qam three
+  git -C "$co" fetch -q forgejo
+  git -C "$co" checkout -q -b feat --track forgejo/feat
+  git -C "$co" checkout -q master
+  for a in 'force push' 'Not merged yet'; do
+    jq -nc --arg s "$co/rules.md" --arg a "$a" '{source: $s, anchor: $a, kind: "invariant", enforced_by: env.ENF}' >> "$RULES_REGISTER"
+  done
+  run "$SUBJECT" rules --json
+  assert_success
+  # NEGATIVE CONTROL: the working tree lacks the first anchor, so a working-tree read is [false,false].
+  assert_equal "$(jq -c '[.[] | .anchored]' <<<"$output")" '[true,false]'
+  # On the feature branch the tip is still forgejo/HEAD: unmerged text reads stale (ar-6241).
+  git -C "$co" checkout -q feat
+  run "$SUBJECT" rules --json
+  assert_success
+  assert_equal "$(jq -c '[.[] | .anchored]' <<<"$output")" '[true,false]'
+  # With no forgejo/HEAD, the working tree is read and the remote is named once.
+  git -C "$co" remote set-head forgejo -d
+  run "$SUBJECT" rules --check
+  co=$(cd "$co" && pwd -P)
+  assert_line "fleet-bench rules: $co has forgejo but no forgejo/HEAD, so its working tree is read; git -C $co remote set-head forgejo -a fixes it"
+  # Two remotes and no origin: no one tip, so the working tree is read and both are named.
+  git -C "$co" remote set-head forgejo -a
+  git -C "$co" remote add github "$up"
+  run "$SUBJECT" rules --check
+  assert_line "fleet-bench rules: $co has the remotes forgejo, github and none is origin, so its working tree is read"
 }
 
 @test "rules: a multi-line anchor is stale on its own row and leaves the next row's value alone" {

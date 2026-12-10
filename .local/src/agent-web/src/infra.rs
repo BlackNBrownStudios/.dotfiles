@@ -211,7 +211,8 @@ pub fn render(
 }
 
 impl Cache {
-    async fn answer(&self) -> Arc<(Infra, Map<String, Value>)> {
+    /// The kept answer, the `Arc` a view over it keys on (`cache::Same`).
+    pub(crate) async fn answer(&self) -> Arc<(Infra, Map<String, Value>)> {
         let read = async { off(hub_core::infra::gather).await.map(with_base) };
         self.0.get((), read).await.unwrap_or_else(|e| {
             Arc::new(with_base(Infra {
@@ -346,7 +347,7 @@ impl<T: Send + Sync + 'static> Pages<T> {
 }
 
 /// A kept page as JSON under the request's view, made off the async threads.
-async fn as_json<T: Send + Sync + 'static>(
+pub(crate) async fn as_json<T: Send + Sync + 'static>(
     page: Arc<T>,
     q: ViewQuery,
     json: fn(&T, &ViewQuery) -> String,

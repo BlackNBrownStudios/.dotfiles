@@ -209,6 +209,16 @@ github_over_https() {
   export GIT_CONFIG_COUNT=$n GIT_TERMINAL_PROMPT=0
 }
 
+# fetch_no_recurse -- every git fetch of this process reads the superproject only (agent-land). A clone that registers a submodule it never
+# populated (a sparse or blobless one) made `git fetch` die with "Could not access submodule" (ar-7889, hp-victus,
+# unity-core-playground); the one place agent-land reads a submodule, pin_gate, fetches inside it itself. Appends to
+# GIT_CONFIG_COUNT, as github_over_https does, so it is set once for every fetch instead of a flag on each.
+fetch_no_recurse() {
+  local n=${GIT_CONFIG_COUNT:-0} # mechanism: git's env-config index, appended to
+  export "GIT_CONFIG_KEY_$n=fetch.recurseSubmodules" "GIT_CONFIG_VALUE_$n=false"
+  export GIT_CONFIG_COUNT=$((n + 1))
+}
+
 # gh_has_token -- true when gh holds a GitHub token here, so git can go over HTTPS with it.
 gh_has_token() { command -v gh >/dev/null 2>&1 && gh auth token >/dev/null 2>&1; }
 

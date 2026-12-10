@@ -104,7 +104,7 @@ run_resume() { # $1=id $2=project $3=command
   echo "ask-resume: $id ($project) -> $cmd" >&2
   local log; log="$(proof_state_dir)/ask-resume"
   mkdir -p "$log"
-  # A unit kills whatever its oneshot cgroup leaves behind (assume-due answers from fleet-state), so
+  # A unit kills whatever its oneshot cgroup leaves behind (assume-due answers from agent-ask-due.service), so
   # under one the run gets its own scope. systemd sets INVOCATION_ID for a unit's processes.
   local detach=(setsid -f)
   [ -z "${INVOCATION_ID:-}" ] || detach=(systemd-run --user --scope --quiet setsid -f)

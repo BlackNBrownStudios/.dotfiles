@@ -14,8 +14,8 @@ still applies:
 .local/src/installation_scripts/install.sh --no-sudo
 
 # Bootstrap one-liner - either form works
-curl -fsSL https://raw.githubusercontent.com/Kblack0610/.dotfiles/main/.local/src/installation_scripts/bootstrap.sh | bash -s -- --no-sudo
-curl -fsSL https://raw.githubusercontent.com/Kblack0610/.dotfiles/main/.local/src/installation_scripts/bootstrap.sh | NO_SUDO=1 bash
+curl -fsSL https://raw.githubusercontent.com/kblack0610-lab/.dotfiles/main/.local/src/installation_scripts/bootstrap.sh | bash -s -- --no-sudo
+curl -fsSL https://raw.githubusercontent.com/kblack0610-lab/.dotfiles/main/.local/src/installation_scripts/bootstrap.sh | NO_SUDO=1 bash
 ```
 
 It's implemented as `export NO_SUDO=1` -> a `priv()` wrapper in

@@ -20,7 +20,7 @@ const ctx = vm.createContext({
   window: { addEventListener() {} },
   fetch: async () => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => [] }),
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "app.js", "table.js", "waiting.js", "actions.js", "queue.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "app.js", "table.js", "waiting.js", "actions.js", "triage.js", "queue.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 
 const now = () => Math.floor(Date.now() / 1000);
 const KINDS = { perm: "Permission", turn: "Your turn", plan: "Plan to approve" };
@@ -210,7 +210,7 @@ test("answering an ask locks its card until the server replies, takes no second 
     const ok = vm.runInContext("answerCard(card, click)", ctx);
     release({ ok: true, status: 204, headers: { get: () => "" } });
     await ok;
-    await vm.runInContext("refreshAsks()", ctx);
+    await vm.runInContext("refreshWaiting()", ctx);
     assert.ok(reads.includes("/api/home/waiting"), "an answered ask re-reads the server's count and Needs you: " + reads);
     assert.equal(run('askst.sending["ask:a1"]'), undefined);
   } finally {
@@ -262,15 +262,20 @@ test("the badge is the server's count, `?` when the read failed, and blank only 
   }
 });
 
-test("a failed count read shows `?`, and the next good read shows the count", async () => {
+test("a failed count read with no count held shows `?`, the next good read shows the count, and a failed one after keeps it", async () => {
   const fetch0 = ctx.fetch;
+  const fail = async () => ({ ok: false, status: 502, statusText: "Bad Gateway", headers: { get: () => "text/plain" }, text: async () => "agent-ask failed" });
   try {
-    ctx.fetch = async () => ({ ok: false, status: 502, statusText: "Bad Gateway", headers: { get: () => "text/plain" }, text: async () => "agent-ask failed" });
+    run(`QUERY.delete("/api/home/waiting"); st.waiting = undefined`);
+    ctx.fetch = fail;
     await run("refreshWaiting()");
     assert.equal(run("st.waiting"), null);
     ctx.fetch = async () => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ count: 2, href: "#home" }) });
     await run("refreshWaiting()");
     assert.equal(run("st.waiting.count"), 2);
+    ctx.fetch = fail;
+    await run("refreshWaiting()");
+    assert.equal(run("st.waiting.count"), 2, "the last count read stays up under a failed re-read");
   } finally {
     ctx.fetch = fetch0;
   }
@@ -362,10 +367,10 @@ test("a failed read of the parked asks says so in the Parked fold, never an empt
     ? { ok: false, status: 500, statusText: "", headers: { get: () => "text/plain" }, text: async () => "boom" } : fetch0(url, o));
   try {
     vm.runInContext("pkd.data = null; pkd.err = null", ctx);
-    await vm.runInContext("refreshAsks()", ctx);
+    await vm.runInContext("pkd.refresh()", ctx);
     assert.match(vm.runInContext("parkedSection()", ctx), /Parked asks not read: Could not read asks \(HTTP 500\): boom\./);
   } finally { ctx.fetch = fetch0; }
-  await vm.runInContext("refreshAsks()", ctx);
+  await vm.runInContext("pkd.refresh()", ctx);
   assert.equal(vm.runInContext("parkedSection()", ctx), "", "read, and none parked");
 });
 

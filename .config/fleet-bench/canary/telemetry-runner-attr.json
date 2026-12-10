@@ -1,7 +1,7 @@
 {
   "id": "telemetry-runner-attr",
   "project": "dotfiles",
-  "pr": "Kblack0610/.dotfiles#761",
+  "pr": "kblack0610-lab/.dotfiles#761",
   "base": "43860a604f711802d2eb4cbc65d5a607ae58360c",
   "merge": "586c3dd4315d3660d40fb1428008a98829b8a82b",
   "task": "feat(claude-telemetry): name the agentctl runner in the OTel resource attributes",

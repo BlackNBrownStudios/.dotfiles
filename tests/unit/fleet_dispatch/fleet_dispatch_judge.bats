@@ -2,7 +2,6 @@
 # fleet-dispatch, how the judge rules on rows, and fill and promote queueing what it passes.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in main.bash beside it.
-# shard-seconds: 59 (estimated at 1.6 s a test, the rate its sibling files measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'main'
 
@@ -289,35 +288,56 @@ EOF
 
 @test "fill: a store that cannot be brought up to origin promotes no row and says so; a dry run still reads the board (ar-5954)" {
   game_ready
-  stub store-sync-age 'exit 1'
+  stub store-sync 'exit 1'
   DRY=0 JUDGE_RC='' fill_day 2
   assert_equal "$FILLED" 0
   assert_equal "$FILL_HELD" 'this store could not be brought up to origin, so no row is promoted from a board that may be behind'
-  grep -q 'fill held: this store could not be brought up to origin' "$LOG" || fail "the hold is not in the dispatch log"
+  grep -q 'fill held: this store could not be brought up to origin' "$FLEET_DISPATCH_JOURNAL" || fail "the hold is not in the journal"
   assert_equal "$(cut -f2 "$NOTES_FIXTURE/rows.game.human")" "- [ ] fix crash on load #high $T"
-  BOARD_FRESH='' DRY=1 JUDGE_RC='' run fill_day 2
+  FRESH_BOARD='' DRY=1 JUDGE_RC='' run fill_day 2
   assert_success
   assert_output --partial 'would queue: game'
 }
 
-@test "fill: the human's fresh asks (the ask floor) never wait on the store sync (ar-5954)" {
+@test "run: each real pass records whether its fill held on a board behind origin, and a fresh one ends the count (fill_held_record)" {
   game_ready
-  stub store-sync-age 'exit 1'
-  DRY=0 JUDGE_RC='' fill_day 1 ask
-  assert_equal "$FILL_HELD" ''
-  [ -z "${BOARD_FRESH:-}" ] || fail "the ask floor checked the store"
+  stub store-sync 'exit 1'
+  local i; for i in 1 2; do
+    run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+    assert_equal "$(cut -d' ' -f1 "$FILL_HELD_REC")" "$i"
+  done
+  # NEGATIVE CONTROL: the store up to origin, and the count is 0.
+  stub store-sync 'exit 0'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_equal "$(cut -d' ' -f1 "$FILL_HELD_REC")" 0
 }
 
-@test "fill: a store brought up to origin syncs the agent store and the notes one, then promotes (ar-5954)" {
+@test "fill: the human's fresh asks (the ask floor) never wait on the store sync (ar-5954)" {
+  game_ready
+  stub store-sync 'exit 1'
+  DRY=0 JUDGE_RC='' fill_day 1 ask
+  assert_equal "$FILL_HELD" ''
+  [ -z "${FRESH_BOARD:-}" ] || fail "the ask floor checked the store"
+}
+
+@test "fill: a store brought up to origin reads each store by an origin fetch, never a full sync or a sync.log age, then promotes (ar-5954, ar-8263)" {
   game_ready
   stub store-sync 'echo "sync $*" >> "$NOTES_FIXTURE/calls.log"'
   stub store-sync-age 'echo "age $*" >> "$NOTES_FIXTURE/calls.log"'
   DRY=0 JUDGE_RC='' fill_day 1
   assert_equal "$FILLED" 1
-  # A full sync of each: `--now` exits with no fetch when nothing is dirty, so it would prove nothing.
-  grep -qxE 'sync ?' "$NOTES_FIXTURE/calls.log" || fail "the agent store was not synced"
-  grep -qx 'sync --store notes' "$NOTES_FIXTURE/calls.log" || fail "the notes store was not synced"
-  grep -qx 'age --notes --max-min 2' "$NOTES_FIXTURE/calls.log" || fail "the sync was not checked"
+  grep -qx 'sync fresh' "$NOTES_FIXTURE/calls.log" || fail "the agent store was not read by a fetch"
+  grep -qx 'sync --store notes fresh' "$NOTES_FIXTURE/calls.log" || fail "the notes store was not read by a fetch"
+  # Backup is the bulk timer's: no full sync (it pushes backup under the lock) and no age check on a log line.
+  ! grep -qxE 'sync ?|sync --store notes|age .*' "$NOTES_FIXTURE/calls.log" || fail "the read waited on a full sync or a sync.log age: $(cat "$NOTES_FIXTURE/calls.log")"
+}
+
+@test "fill: the notes store not at origin holds the fill though the agent store is current (ar-8263)" {
+  game_ready
+  stub store-sync '[ "$1" != --store ]'   # the agent store reads current, the notes one does not
+  DRY=0 JUDGE_RC='' fill_day 1
+  assert_equal "$FILLED" 0
+  assert_equal "$FILL_HELD" 'this store could not be brought up to origin, so no row is promoted from a board that may be behind'
 }
 
 @test "promote: a row an open sprint holds gets the sprint tag from any path, a queued sprint's row and a plain row do not" {

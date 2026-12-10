@@ -100,8 +100,10 @@ impl Level {
 pub struct Area {
     pub name: &'static str,
     pub level: Level,
-    pub line: String,
-    pub details: Vec<String>,
+    /// One note (`display::Shown`): cut at the role's cap, the uncut words in `full`.
+    pub line: Shown,
+    /// One note per fact; a run-on (a failed item's whole task) is cut as `line` is.
+    pub details: Vec<Shown>,
     /// The hub tab that owns the fact (`layout.rs` ids), with its filter when it has one.
     pub link: &'static str,
 }
@@ -114,21 +116,22 @@ pub struct Briefing {
     pub headline: crate::display::Shown,
     /// The overview's headline: needs, and what yesterday landed.
     pub overview: String,
-    pub needs: Vec<String>,
-    /// The daily batch: each ask below critical and each plan approval, with its pick, then the
+    /// One `next` per line of Needs you.
+    pub needs: Vec<Shown>,
+    /// The daily batch: each ask below critical (an approval too) and each plan approval, with its pick, then the
     /// one-reply line. Empty when none waits. The overview only (`markdown`).
-    pub decisions: Vec<String>,
-    /// Overview sections, one markdown bullet body per line.
-    pub landed: Vec<String>,
+    pub decisions: Vec<Shown>,
+    /// Overview sections, one note per markdown bullet body.
+    pub landed: Vec<Shown>,
     /// One line per project that merged, went red or shipped (`by_project`, not `projects`: the
     /// page guard reads a field by its name, and other pages carry a `projects` of their own).
-    pub by_project: Vec<String>,
-    pub builds: Vec<String>,
-    pub overnight: Vec<String>,
-    pub money: Vec<String>,
+    pub by_project: Vec<Shown>,
+    pub builds: Vec<Shown>,
+    pub overnight: Vec<Shown>,
+    pub money: Vec<Shown>,
     pub areas: Vec<Area>,
-    /// Markdown lines under `## Details`.
-    pub details: Vec<String>,
+    /// The markdown lines under `## Details`, one note each: a blank line is the empty note.
+    pub details: Vec<Shown>,
     /// What could not be read.
     pub errors: Vec<String>,
 }
@@ -346,9 +349,10 @@ fn decision_line(n: &Need, now: i64) -> String {
 }
 
 /// Decisions: what waits on the human and can wait a day (`Need::is_decision`: an ask the judge
-/// levelled below critical, a plan approval), in Home's rank order, one line each with its pick,
+/// levelled below critical, an approval included, or a plan approval), in Home's rank order, one line each with its pick,
 /// then the line that answers them all. `agent-ask batch` (agentctl-briefing, before this reader)
-/// parks the asks the last batch listed and nobody answered, so each shows once, never twice.
+/// parks, once per ask, what the last batch listed and nobody answered; back from that park, an
+/// ask is listed here each day until it is answered or closed.
 pub fn decisions(rows: &[Need], now: i64) -> Vec<String> {
     let rows: Vec<&Need> = rows.iter().filter(|n| n.is_decision()).collect();
     if rows.is_empty() {
@@ -366,10 +370,29 @@ pub fn decisions(rows: &[Need], now: i64) -> Vec<String> {
         ));
     }
     lines.push(
-        "Reply once: Take all picks (Briefing, agent-web) answers each ask with its pick; the rest park."
+        "Reply once: Take all picks (Briefing, agent-web); the rest park once, then return daily."
             .into(),
     );
     lines
+}
+
+/// The overview's lines as `make` holds them, none left empty. Each keeps its uncut words in
+/// `full`, which the markdown writer reads.
+fn shown(lines: &[String], make: fn(&str) -> Shown) -> Vec<Shown> {
+    lines
+        .iter()
+        .map(|l| make(l))
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+/// An area's detail lines, each one note.
+fn notes(lines: impl IntoIterator<Item = String>) -> Vec<Shown> {
+    lines
+        .into_iter()
+        .map(|l| Shown::note(&l))
+        .filter(|n| !n.is_empty())
+        .collect()
 }
 
 fn infra(i: &Inputs) -> Area {
@@ -456,8 +479,8 @@ fn infra(i: &Inputs) -> Area {
     Area {
         name: "Infra",
         level,
-        line: parts.join("; "),
-        details,
+        line: Shown::note(&parts.join("; ")),
+        details: notes(details),
         link: "#infra",
     }
 }
@@ -485,7 +508,7 @@ fn sessions(i: &Inputs) -> Area {
         return Area {
             name: "Sessions",
             level: Level::Warn,
-            line: "no fleet state yet".into(),
+            line: Shown::note("no fleet state yet"),
             details: vec![],
             link: "#sessions",
         };
@@ -528,11 +551,12 @@ fn sessions(i: &Inputs) -> Area {
     Area {
         name: "Sessions",
         level,
-        line,
-        details: stuck
-            .iter()
-            .map(|(n, m)| format!("Idle {}: {n}", age(m * 60)))
-            .collect(),
+        line: Shown::note(&line),
+        details: notes(
+            stuck
+                .iter()
+                .map(|(n, m)| format!("Idle {}: {n}", age(m * 60))),
+        ),
         link: "#sessions",
     }
 }
@@ -569,7 +593,7 @@ fn workers(i: &Inputs) -> Area {
         return Area {
             name: "Workers overnight",
             level: Level::Warn,
-            line: "the runner ledger could not be read".into(),
+            line: Shown::note("the runner ledger could not be read"),
             details: vec![],
             link: "#sessions/runners",
         };
@@ -613,18 +637,15 @@ fn workers(i: &Inputs) -> Area {
     Area {
         name: "Workers overnight",
         level,
-        line,
-        details: failed
-            .iter()
-            .map(|j| {
-                format!(
-                    "{} ended {} at {}",
-                    j.name,
-                    j.result,
-                    j.finished.map(clock).unwrap_or_default()
-                )
-            })
-            .collect(),
+        line: Shown::note(&line),
+        details: notes(failed.iter().map(|j| {
+            format!(
+                "{} ended {} at {}",
+                j.name,
+                j.result,
+                j.finished.map(clock).unwrap_or_default()
+            )
+        })),
         link: if failed.is_empty() {
             "#sessions/runners"
         } else {
@@ -672,7 +693,7 @@ fn nightly(i: &Inputs) -> Area {
         .into_iter()
         .flatten()
         .map(|m| {
-            details.push(cap(m["reason"].as_str().unwrap_or(""), AREA_MAX - 4));
+            details.push(m["reason"].as_str().unwrap_or("").to_string());
             format!("{} red", m["repo"].as_str().unwrap_or("?"))
         })
         .collect();
@@ -688,8 +709,8 @@ fn nightly(i: &Inputs) -> Area {
     Area {
         name: "Nightly",
         level,
-        line: parts.join("; "),
-        details,
+        line: Shown::note(&parts.join("; ")),
+        details: notes(details),
         link: "#infra",
     }
 }
@@ -782,8 +803,8 @@ fn delivery(i: &Inputs) -> Area {
     Area {
         name: "Delivery",
         level,
-        line: parts.join("; "),
-        details,
+        line: Shown::note(&parts.join("; ")),
+        details: notes(details),
         link: "#flow",
     }
 }
@@ -837,7 +858,7 @@ fn costs(i: &Inputs) -> Area {
     Area {
         name: "Costs",
         level,
-        line: parts.join(", "),
+        line: Shown::note(&parts.join(", ")),
         details: vec![],
         link: "#costs",
     }
@@ -904,7 +925,7 @@ fn details(i: &Inputs, areas: &[Area]) -> Vec<String> {
             a.details
                 .iter()
                 .take(DETAILS_MAX)
-                .map(|d| format!("- {}", cap(d, AREA_MAX - 2))),
+                .map(|d| format!("- {}", cap(d.full(), AREA_MAX - 2))),
         );
         if a.details.len() > DETAILS_MAX {
             out.push(format!("- and {} more", a.details.len() - DETAILS_MAX));
@@ -1012,14 +1033,14 @@ pub fn build(i: &Inputs) -> Briefing {
             Some(s) => format!("{} {s}", as_of(i, n, d)),
             None => as_of(i, n, d),
         },
-        needs,
-        decisions,
-        landed,
-        by_project: projects(i),
-        builds: builds(i),
-        overnight: overnight(i),
-        money: money_lines(i),
-        details: details(i, &areas),
+        needs: shown(&needs, Shown::next),
+        decisions: shown(&decisions, Shown::next),
+        landed: shown(&landed, Shown::note),
+        by_project: shown(&projects(i), Shown::note),
+        builds: shown(&builds(i), Shown::note),
+        overnight: shown(&overnight(i), Shown::note),
+        money: shown(&money_lines(i), Shown::note),
+        details: details(i, &areas).iter().map(|l| Shown::note(l)).collect(),
         areas,
         errors: i.home.errors.iter().chain(&i.errors).cloned().collect(),
     }
@@ -1045,7 +1066,7 @@ impl Briefing {
             s += "- nothing\n";
         }
         for d in &self.decisions {
-            s += &format!("- {d}\n");
+            s += &format!("- {}\n", d.full());
         }
         s
     }
@@ -1056,7 +1077,7 @@ impl Briefing {
             s += "- nothing\n";
         }
         for n in &self.needs {
-            s += &format!("- {n}\n");
+            s += &format!("- {}\n", n.full());
         }
         s
     }
@@ -1077,7 +1098,7 @@ impl Briefing {
         ] {
             s += &format!("\n## {title}\n\n");
             for l in lines {
-                s += &format!("- {l}\n");
+                s += &format!("- {}\n", l.full());
             }
         }
         s += &format!("\n## Agents\n\n{}\n", agents_line(&self.areas));
@@ -1092,12 +1113,17 @@ impl Briefing {
         s += &self.decisions_md();
         s += "\n## Areas\n\n";
         for a in &self.areas {
-            let line = format!("{}: {}, {}", a.name, a.level.word(), a.line);
+            let line = format!("{}: {}, {}", a.name, a.level.word(), a.line.full());
             s += &format!("- {}\n", cap(&line, AREA_MAX - 2));
         }
         if !self.details.is_empty() {
             s += "\n## Details\n\n";
-            s += &self.details.join("\n");
+            s += &self
+                .details
+                .iter()
+                .map(Shown::full)
+                .collect::<Vec<_>>()
+                .join("\n");
             s += "\n";
         }
         s
@@ -1153,9 +1179,10 @@ pub struct Night {
 
 /// The task a bad area queues: what it says, its detail and the tab that has the facts.
 pub fn fix_task(a: &Area, since: i64) -> String {
-    let mut s = format!("{} {}.", fix_head(a.name, since), a.line);
+    let mut s = format!("{} {}.", fix_head(a.name, since), a.line.full());
     if !a.details.is_empty() {
-        s += &format!(" Detail: {}.", a.details.join("; "));
+        let all: Vec<&str> = a.details.iter().map(Shown::full).collect();
+        s += &format!(" Detail: {}.", all.join("; "));
     }
     s += &format!(
         " The facts are on the hub's {} tab. Find the cause and fix it; if it is already fixed, close this with the proof.",
@@ -1207,13 +1234,19 @@ pub fn night(i: &Inputs) -> Night {
         since_label: day_clock(i.since),
         rows: rows
             .into_iter()
-            .map(|a| NightRow {
-                fix: (a.level == Level::Bad).then(|| Fix {
+            .map(|mut a| {
+                // The fix task names every detail; the row keeps `DETAILS_MAX` of them.
+                let fix = (a.level == Level::Bad).then(|| Fix {
                     project: FIX_PROJECT,
                     task: fix_task(&a, i.since),
                     queued: queued(a.name),
-                }),
-                area: a,
+                });
+                let more = a.details.len().saturating_sub(DETAILS_MAX);
+                if more > 0 {
+                    a.details.truncate(DETAILS_MAX);
+                    a.details.push(Shown::note(&format!("and {more} more")));
+                }
+                NightRow { fix, area: a }
             })
             .collect(),
         ok_line,

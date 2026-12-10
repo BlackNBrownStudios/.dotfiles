@@ -83,7 +83,8 @@ filter() {
   # one local ISO form, off by the hour only across a DST change.
   # A process substitution, not a pipe, so a --batch loop that ends can kill jq: a pipeline would
   # wait on jq, which waits on a quiet tail -F forever.
-  events() { jq --unbuffered -rR --argjson ids "$tracked" --argjson noise "$NOISE" --argjson child "$CHILD_PROGRESS" --arg since "$since" \
+  # bounded: a fixed list of event names; one entry per writer, a handful
+  events() { jq --unbuffered -rR --slurpfile ids <(printf '%s\n' "$tracked") --argjson noise "$NOISE" --argjson child "$CHILD_PROGRESS" --arg since "$since" \
     --argjson writers "$(printf '%s\n' "${writers[@]}" | jq -R 'select(. != "")' | jq -sc .)" '
     def s: if . == null then "" else tostring end;
     fromjson? // empty
@@ -92,7 +93,7 @@ filter() {
     | select($since == "" or $ts > $since)
     | (.text | s) as $text | (.why | s) as $why | (.pr | s) as $pr
     | (.action | s) as $a | (.id | s) as $id | (.item | s) as $item
-    | def tracked: . as $k | $k != "" and ($ids | index([$k]) != null);
+    | def tracked: . as $k | $k != "" and ($ids[0] | index([$k]) != null);
       ([$id] + [$pr | splits("[ ]+")] | any(.[]; tracked)
        or any($writers[]; . as $w | $text | test("#from/" + $w + "([^A-Za-z0-9_.-]|$)"))) as $own
     | ($item | tracked) as $via_item

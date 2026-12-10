@@ -91,7 +91,7 @@ struct Evals {
 }
 
 /// One runner call from `calls.jsonl`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Call {
     pub runner: String,
     pub model: String,
@@ -109,16 +109,13 @@ pub struct ToolDay {
     #[serde(alias = "head", alias = "filetype")]
     pub tool: String,
     pub calls: u64,
-    /// Fleet's measure, so the Costs answer does not carry it.
-    #[serde(skip_serializing)]
+    /// Fleet's measure.
     pub chars: u64,
     pub carried_tokens: u64,
     pub allocated_cost_usd: Option<f64>,
     /// Wall time summed over the `timed` results, from each call's and result's transcript
     /// timestamps (a permission prompt's wait included); 0 in a snapshot from before 2026-11-18.
-    #[serde(skip_serializing)]
     pub ms: u64,
-    #[serde(skip_serializing)]
     pub timed: u64,
 }
 
@@ -138,7 +135,7 @@ pub struct SkillDay {
 }
 
 /// A snapshot's whole-day counts.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SnapshotTotals {
     pub responses: u64,
@@ -146,31 +143,25 @@ pub struct SnapshotTotals {
     pub carried_tokens: u64,
 }
 
-/// One day's snapshot: its tools and the cost no tool carried. The skipped fields are summed into
-/// `Costs::tokens` (`crate::tokens`), so the raw days are not sent twice.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+/// One day's snapshot: its tools and the cost no tool carried. Its parts, skills and Langfuse
+/// figures are summed into `Costs::tokens` (`crate::tokens`); every field is kept, so a kept read
+/// reads back whole.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
     pub date: String,
     pub generated_at: Option<i64>,
     pub tools: Vec<ToolDay>,
     pub unallocated_usd: Option<f64>,
     /// Each tool's own rows, the day's top ones: Bash by command (`by_command`), the rest by file
-    /// type (`by_tool_filetype`). Summed into `crate::tokens`, so the raw days are not sent.
-    #[serde(skip)]
+    /// type (`by_tool_filetype`). Summed into `crate::tokens`.
     pub parts: BTreeMap<String, Vec<ToolDay>>,
-    /// Summed into the skill cut's lines, so the raw days are not sent.
-    #[serde(skip)]
+    /// Summed into the skill cut's lines.
     pub skills: Vec<SkillDay>,
-    #[serde(skip)]
     pub skill_unallocated_usd: Option<f64>,
-    #[serde(skip)]
     pub totals: Option<SnapshotTotals>,
-    #[serde(skip)]
     pub errors: usize,
     /// What Langfuse saw that day; None when its reader failed, `langfuse_error` says why.
-    #[serde(skip)]
     pub langfuse: Option<crate::tokens::Langfuse>,
-    #[serde(skip)]
     pub langfuse_error: Option<String>,
 }
 
@@ -224,7 +215,7 @@ pub fn direct(days: &[crate::spend_history::Day], now: i64) -> Direct {
 }
 
 /// Everything one read gathered, over the longest window. `board` cuts it for a view.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Costs {
     pub at: i64,
     /// `<part>: <why>` for each source that could not be read; the rest still show.
@@ -232,7 +223,6 @@ pub struct Costs {
     /// The part of `errors` the Costs card draws from (Prometheus, claude-acct series, dispatch
     /// log): the card names and ambers on these only, so a source only the tab shows cannot
     /// drop it.
-    #[serde(skip)]
     pub card_errors: Vec<String>,
     pub evals: Vec<Eval>,
     /// fleet-bench's own window for the evaluation columns.
@@ -247,10 +237,8 @@ pub struct Costs {
     /// The History section: the fleet's dollars per day, month and year from every snapshot.
     pub history: crate::spend_history::History,
     /// Every snapshot day with its session rows, for the day table; too big to send whole.
-    #[serde(skip)]
     pub spend_days: Vec<crate::spend_history::Day>,
     /// The last 24h as a day of its own, from `fleet-cost.json`: the spend table's default day.
-    #[serde(skip)]
     pub live: Option<crate::spend_history::Day>,
     /// The Burn section: claude-acct's pace figures summed, and the dispatch drip.
     pub burn: Burn,
@@ -271,8 +259,8 @@ pub struct Costs {
 pub struct Paths {
     pub calls: PathBuf,
     pub tokens: PathBuf,
-    /// fleet-dispatch's `log.md`, whose `started` lines are the drip.
-    pub dispatch_log: PathBuf,
+    /// The notes CLI's state dir, whose chain record (`ingest.jsonl`) holds the drip's dispatch starts.
+    pub notes_state: PathBuf,
     /// fleet-dispatch's `headroom.json`, the last real pass's `headroom --json`.
     pub headroom: PathBuf,
     /// `agent-usage fleet-cost`'s file.
@@ -287,7 +275,7 @@ impl Paths {
     pub fn from_env() -> Paths {
         Paths {
             calls: crate::fleet::Paths::from_env().calls,
-            dispatch_log: crate::boards::dispatch_dir().join("log.md"),
+            notes_state: crate::fleet::Paths::from_env().notes_state,
             headroom: crate::boards::dispatch_dir().join("headroom.json"),
             tokens: crate::boards::token_usage_dir(),
             fleet_cost: crate::boards::fleet_cost(),
@@ -406,7 +394,7 @@ fn read_cash(c: &mut Costs, paths: &Paths, now: i64) {
 }
 
 /// The Burn section's sources: claude-acct's series and rate in Prometheus (`base`, when it
-/// resolved), the dispatch log for the drip, and the cached headroom for why it is held. A
+/// resolved), the chain record for the drip, and the cached headroom for why it is held. A
 /// source that fails is named in `errors` and the rest still show.
 fn read_burn(base: Option<&str>, paths: &Paths, now: i64, errors: &mut Vec<String>) -> Burn {
     let mut series = vec![];
@@ -416,13 +404,10 @@ fn read_burn(base: Option<&str>, paths: &Paths, now: i64, errors: &mut Vec<Strin
             Err(e) => errors.push(format!("claude-acct series: {e}")),
         }
     }
-    // The tail is bounded (LOG_TAIL), which covers a day of starts; a longer day undercounts.
-    let log = crate::fleet::tail(&paths.dispatch_log, crate::fleet::LOG_TAIL)
-        .map(|(text, _)| text)
-        .unwrap_or_else(|e| {
-            errors.push(format!("dispatch log: {e}"));
-            String::new()
-        });
+    let log = crate::fleet::record_day(&paths.notes_state).unwrap_or_else(|e| {
+        errors.push(format!("chain record: {e}"));
+        String::new()
+    });
     burn::build(
         &series,
         burn::drip(&log, now, crate::capacity::held(&paths.headroom)),
@@ -611,9 +596,9 @@ pub fn slices(days: &[&crate::spend_history::Day]) -> Vec<Slice> {
         for (model, frac) in shares(s) {
             out.push(Slice {
                 session: s.sid.clone(),
-                title: crate::display::Shown::name(
-                    s.title.as_deref().or(s.item.as_deref()).unwrap_or_default(),
-                ),
+                title: s.title.clone().unwrap_or_else(|| {
+                    crate::display::Shown::name(s.item.as_deref().unwrap_or_default())
+                }),
                 project: some(&s.project),
                 harness: queue::harness_of(
                     s.harness.as_deref().unwrap_or(""),
@@ -649,7 +634,7 @@ pub fn slices(days: &[&crate::spend_history::Day]) -> Vec<Slice> {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Line {
     pub session: Option<String>,
-    pub title: Option<String>,
+    pub title: Option<crate::display::Shown>,
     pub tool: Option<String>,
     pub skill: Option<String>,
     pub kind: Option<String>,
@@ -687,7 +672,10 @@ impl Row for Line {
         let int = |n: Option<u64>| n.map_or(Val::None, |n| Val::Num(n as f64));
         match col {
             "session" => text(&self.session),
-            "title" => text(&self.title),
+            "title" => self
+                .title
+                .as_ref()
+                .map_or(Val::None, |t| Val::Text(t.full().to_string())),
             "tool" => text(&self.tool),
             "skill" => text(&self.skill),
             "kind" => text(&self.kind),
@@ -828,7 +816,7 @@ fn outcome_lines(cut: &str, kept: &[&Slice], evals: &[Eval]) -> Vec<Line> {
         "session" => group(kept, |s| {
             let l = Line {
                 session: of(&s.session),
-                title: of(s.title.full()),
+                title: Some(s.title.clone()).filter(|t| !t.is_empty()),
                 project: of(&s.project),
                 harness: of(&s.harness),
                 runner: of(&s.runner),
@@ -1111,7 +1099,7 @@ pub struct Board {
 /// The sections of the tab that need a look (`Board::amber`).
 fn amber(c: &Costs, consumers: &crate::gateway::Consumers) -> Vec<&'static str> {
     let mut out = vec![];
-    if matches!(c.burn.level, "warn" | "bad") {
+    if matches!(&*c.burn.level, "warn" | "bad") {
         out.push("burn");
     }
     if matches!(consumers.level, "warn" | "bad") {
@@ -1242,9 +1230,9 @@ pub fn board(
         columns: ord
             .columns
             .into_iter()
-            .filter(|col| cols.contains(&col.key))
+            .filter(|col| cols.contains(&&*col.key))
             .map(|col| table::Column {
-                role: table::role_of(col.key, cols[0], CUT_GLANCE),
+                role: table::role_of(&col.key, cols[0], CUT_GLANCE).into(),
                 ..col
             })
             .collect(),

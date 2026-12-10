@@ -13,13 +13,17 @@
 # unit (freed_item), so the two read one rule. A CHAT session in plan mode idle past the document's own idle line
 # (vocab.idle_min, fleet-sessions FLEET_IDLE_MIN) waits on the human too: it holds no slot, and nothing closes it
 # (the 2026-11-06 plan-mode decision). A document without the line frees none. Why: lab/triage-2258 sat 2655m in
-# plan mode and held a pace slot while a NEEDS session did not (ar-4662). The defs read the document as input.
+# plan mode and held a pace slot while a NEEDS session did not (ar-4662). A STALLED session the shepherd paged the
+# human about after a failed takeover (fleet-sessions' takeover_paged, for as long as its fact is the paged one) waits
+# on the human too: nothing else moves it, and dotfiles-agent-8 and -9 held a slot each 3-4h on a dirty tree (ar-8000).
+# The defs read the document as input.
 WAITS_JQ='(.vocab.idle_min // null) as $idle_line
   | def waits: (.bucket == "NEEDS" and ((.reason // "") | endswith("carrying on") | not))
-      or (.bucket == "CHAT" and .in_plan_mode == true and $idle_line != null and (.idle_min // 0) >= $idle_line);
+      or (.bucket == "CHAT" and .in_plan_mode == true and $idle_line != null and (.idle_min // 0) >= $idle_line)
+      or (.bucket == "STALLED" and .takeover_paged == true);
     def frees: waits or .open_job == "queue";'
 
-# LIVE_JQ -- over a state document: {live, needs, working, idle}. live is every session that is not parked, not in a
+# LIVE_JQ -- over a state document: {live, needs, working}. live is every session that is not parked, not in a
 # finished bucket, not the shepherd pass, not a codex or opencode one, and not freed (WAITS_JQ).
 LIVE_JQ='(.vocab.finished // []) as $done
     | '"$WAITS_JQ"'
@@ -28,9 +32,7 @@ LIVE_JQ='(.vocab.finished // []) as $done
     | (map(select(frees | not))) as $live
     | {live: ($live | length),
        needs: map(select(.open_job != "queue" and waits)) | length,
-       working: ($live | map(select(.bucket == "WORKING" or .bucket == "NEEDS")) | length),
-       idle: ($live | map(select(.bucket != "WORKING" and .bucket != "NEEDS")
-         | "\(.target) \(.bucket)\(if (.reason // "") != "" then ": \(.reason)" else "" end)"))}'
+       working: ($live | map(select(.bucket == "WORKING" or .bucket == "NEEDS")) | length)}'
 
 # fleet_live_count <state document> -- the live count, or nothing when the document is missing or unreadable (jq's
 # error is dropped; the caller names a count it cannot read).

@@ -613,3 +613,23 @@ fleet_state() {
   # No socket should have been created for an empty name.
   refute [ -S "${TMUX_TMPDIR}/tmux-$(id -u)/" ]
 }
+
+@test "pick on a fleet host opens a session named after it in \$HOME running fleet_host_run ssh" {
+  sandbox_fleet razer
+  tmux_passthrough_shim
+  export TMX_SSH_SERVER="$SRV_A"
+  printf '#!/bin/sh\ncat >/dev/null\nprintf "ssh:razer\\t\\t\\t  razer  (fleet ssh)\\t\\n"\n' > "$SANDBOX/bin/fzf"
+  chmod +x "$SANDBOX/bin/fzf"
+
+  run "$TMX" pick   # attach fails (no tty); the session was made before it
+  "${REAL_TMUX}" -L "$SRV_A" has-session -t '=razer'
+  run "${REAL_TMUX}" -L "$SRV_A" list-sessions -F '#{session_name} #{@tmx_ssh}'
+  assert_line 'razer razer'
+  run bash -c "'${REAL_TMUX}' -L '$SRV_A' display-message -p -t 'razer:' '#{pane_current_path}'"
+  assert_output "$HOME"
+
+  wait_until "grep -q 'ssh -t -o BatchMode=yes.*192\\.0\\.2\\.40' \"$NOTES_FIXTURE/calls.log\""
+  run grep 'ssh -t -o BatchMode=yes' "$NOTES_FIXTURE/calls.log"
+  assert_success
+  assert_output --partial '192.0.2.40'
+}

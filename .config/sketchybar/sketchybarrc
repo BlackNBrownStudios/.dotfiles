@@ -52,7 +52,9 @@ source "$CONFIG_DIR/items/battery.sh"
 source "$CONFIG_DIR/items/volume.sh"
 source "$CONFIG_DIR/items/bose_audio.sh"
 source "$CONFIG_DIR/items/cpu.sh"
-source "$CONFIG_DIR/items/fleet.sh"
+# The fleet dot is personal-fleet state; a work machine (docs/operations/work-machine.md) has none.
+[ "$( (. "$HOME/.config/dotfiles/machine.env" 2>/dev/null; echo "${DOTFILES_ROLE:-}") )" = work ] ||
+  source "$CONFIG_DIR/items/fleet.sh"
 source "$CONFIG_DIR/items/calendar_app.sh"
 source "$CONFIG_DIR/items/calendar.sh"
 

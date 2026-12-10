@@ -107,6 +107,11 @@ pub fn older(total: usize, shown: usize, p: Palette) -> Option<ratatui::text::Li
         .then(|| ratatui::text::Line::styled(format!("  +{} older", total - shown), p.dim()))
 }
 
+/// The string at `v[k]`, "" when it is missing or not a string.
+pub fn str_at<'a>(v: &'a serde_json::Value, k: &str) -> &'a str {
+    v[k].as_str().unwrap_or("")
+}
+
 /// A blank word as `-`, the way every table shows one.
 pub fn dash<S: AsRef<str> + Into<String>>(s: S) -> String {
     if s.as_ref().is_empty() {

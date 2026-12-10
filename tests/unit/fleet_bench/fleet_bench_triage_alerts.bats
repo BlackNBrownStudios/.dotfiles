@@ -59,6 +59,55 @@ alert_setup() {
   assert_output --partial '4 queued as red fixes'
 }
 
+# 2026-12-07: ConvergenceDrift took 23 items in 7 days, one a host a firing, most closing as it cleared.
+@test "triage: an alert that came back after two closes on any host is one loop: one owner for its name, its other hosts nothing" {
+  alert_setup
+  local older old
+  older=$(date -u -d "@$((T0 - 180000))" +%FT%TZ); old=$(date -u -d "@$((T0 - 90000))" +%FT%TZ)
+  # item <slug> <queued> <host> [extra tags] [state]: a ConvergenceDrift item of that host, closed ok as it cleared
+  item() { jq -cn --arg slug "$1" --arg q "$2" --arg t "check(alert): ConvergenceDrift $3 firing" --arg tags "red alert${4:+ $4}" --arg st "${5:-done}" \
+    '{slug: $slug, title: $t, tags: $tags, state: $st, status: "ok", queued: $q, finished: (if $st == "done" then $q else null end)}' >> "$ITEMS"; }
+  item ar-1 "$older" deskslim-1; item ar-2 "$old" razer-laptop
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  # both hosts came back after the family's two closes: one owner between them, on the escalation model
+  run grep -c 'ConvergenceDrift' "$PLOG"
+  assert_output 1
+  grep -q -- '--model opus --tags red alert cause:[0-9a-f]* cause retry:ar-1,ar-2 --raw ' "$PLOG"
+  # NEGATIVE CONTROL: the alerts with no earlier close get their own first item
+  grep -q 'HomelabCronJobFailed' "$PLOG"
+  grep -q 'TraderRunFailed' "$PLOG"
+  # its brief, given an alert key, lists the family's closes, every host
+  run "$SUBJECT_TRIAGE" triage --backs x $((T0 - 25200)) 'check(alert): ConvergenceDrift razer-laptop firing'
+  assert_output "$(printf 'ar-1\t-\t%s\nar-2\t-\t%s' "$older" "$old")"
+  # while that owner is open, no host of the family gets an item
+  : > "$PLOG"; item ar-3 "$(date -u -d "@$((T0 - 3600))" +%FT%TZ)" deskslim-1 cause queued
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run grep -c 'ConvergenceDrift' "$PLOG"
+  assert_output 0
+  grep -q 'HomelabCronJobFailed' "$PLOG"
+}
+
+@test "triage: a loop whose first host cannot be queued gets its owner on the next host, not none" {
+  alert_setup
+  local older old
+  older=$(date -u -d "@$((T0 - 180000))" +%FT%TZ); old=$(date -u -d "@$((T0 - 90000))" +%FT%TZ)
+  for a in "ar-1 $older deskslim-1" "ar-2 $old razer-laptop"; do
+    set -- $a
+    jq -cn --arg slug "$1" --arg q "$2" --arg t "check(alert): ConvergenceDrift $3 firing" \
+      '{slug: $slug, title: $t, tags: "red alert", state: "done", status: "ok", queued: $q, finished: $q}' >> "$ITEMS"
+  done
+  # deskslim-1's promote fails (its row gone), razer-laptop's goes through
+  printf '#!/usr/bin/env bash\n[[ "$*" != *deskslim-1* ]] || { echo "row gone" >&2; exit 1; }\necho "$*" >> %q\n' "$PLOG" > "$SANDBOX/bin/promote-stub"
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  assert_output --partial 'could not queue check(alert): ConvergenceDrift deskslim-1'
+  run grep -c 'ConvergenceDrift razer-laptop' "$PLOG"
+  assert_output 1
+  grep -q -- 'cause retry:ar-1,ar-2 --raw ' "$PLOG"
+}
+
 @test "triage: each alert's red loads its rule's system skills, else the watch's system" {
   alert_setup
   export BENCH_SKILLS_DIR="$SANDBOX/skills"

@@ -608,8 +608,8 @@ impl App {
             _ => None,
         };
         let day = match k.code {
-            KeyCode::Char('[') => note.and_then(|n| n.prev.clone()),
-            KeyCode::Char(']') => note.and_then(|n| n.next.clone()),
+            KeyCode::Char('[') => note.and_then(|n| n.prev_target.clone()),
+            KeyCode::Char(']') => note.and_then(|n| n.next_target.clone()),
             KeyCode::Char('t') if self.focus_day.is_some() => None,
             _ => return false,
         };
@@ -728,6 +728,9 @@ impl App {
         let waits = home.waiting_sessions();
         // A stat while the day-log record is unchanged (`phone::merged_today` keeps its parse).
         let merged = hub_core::phone::merged_today();
+        let now = jobs::now();
+        // The Flow card's rail, the Flow tab's (`App::rail`): reading until the queue is in.
+        let rail = self.queue.as_ref().map(|q| self.rail(q, now));
         hub_core::cards::grid(&hub_core::cards::Reads {
             sessions: self.controls.all().map(Ok),
             waits: Some(Ok(&waits)),
@@ -738,7 +741,7 @@ impl App {
                 .map(|t| t.as_ref().map_err(String::as_str)),
             queue: self.queue.as_ref().map(Ok),
             merged: merged.as_deref(),
-            now: jobs::now(),
+            now,
             pipeline: self.line.pipeline.as_ref(),
             alerts: self.alerts.as_ref().map(Ok),
             infra: infra.map(Ok),
@@ -746,6 +749,9 @@ impl App {
             releases: self.releases.as_ref().map(Ok),
             schedules: self.schedules.as_ref().map(Ok),
             projects: projects.as_ref().map(Ok),
+            rail: rail.as_ref(),
+            needs: Some(home.waiting().count),
+            trader: self.polls.trader.data.as_ref().map(Ok),
         })
     }
 
@@ -772,6 +778,7 @@ impl App {
         self.read_reds();
         self.read_alerts();
         self.read_costs();
+        self.read_trader();
         self.read_schedules();
         self.read_releases();
         self.read_cards();
@@ -803,6 +810,7 @@ impl App {
                 hub_core::schedules::read_with(&paths, runner, || read_reds().map(|r| r.open))
             });
             let releases = s.spawn(|| hub_core::releases::read(runner, &items));
+            let trader = s.spawn(move || hub_core::money::trader_today_from_prom(now));
             let daylog = &self.files.daylog;
             let projects = s.spawn(move || projtab::load(runner, daylog));
             // `--once` with no tab has read Alerts already; it is not read twice.
@@ -823,6 +831,9 @@ impl App {
             self.costs = costs.join().ok();
             self.schedules = schedules.join().ok();
             self.releases = releases.join().ok();
+            if let Ok(t) = trader.join() {
+                self.polls.trader.got(t);
+            }
             self.projects = projects.join().ok();
             if let Some((a, reds)) = alerts.and_then(|h| h.join().ok()) {
                 self.alerts = Some(a);

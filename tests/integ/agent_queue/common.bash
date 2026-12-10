@@ -47,6 +47,7 @@ mix_done() { # <day> <slug> <from> <task> [started]
     "$2" "$3" "$1" "$type" "$started" "$([ -n "${5:-}" ] && echo ok || echo cancelled)" "$1" "$4" > "$AGENT_QUEUE_DIR/done/$1/x-$2.md"
 }
 # The shipped classes without their min_live: these cases are about shares, and a class under its minimum goes first (the "min_live" cases write their own).
+# bounded: a test fixture value
 mix_classes() { jq --argjson on "$1" '.on = $on | del(.classes[].min_live)' "$REPO_ROOT/.config/fleet-dispatch/classes.json" > "$SANDBOX/classes.json"; }
 
 # A fake rbw for the gate tests: unlocked, list prints rbw.list, every call logged. Never the real one.
@@ -109,6 +110,7 @@ teardown() {
 # every call lands in calls.log; `ptask ... start <id>` fails once closed.<id> exists (no open row);
 # `ptask ... add` prints its row with id lv-9 (lv-<n> counting up from story.seq when that file holds <n>) and exits 0, or, with
 # story.rc set, prints story.out on stderr and exits story.rc (3 is ptask's "already open").
+# `ptask ... epics` prints epics.out (the sheet's open epics, TSV).
 # `ptask ... propose` prints propose.out, else its words unchanged; propose.rc makes it refuse.
 # `ptask ... done` fails once done.rc exists (no open row), `ptask ... run` once run.rc does; `ptask ... list` prints list.out, or fails with list.rc.
 # `log ... --action reopened` prints reopened.jsonl (the row's reopen events), or fails once log.rc exists.
@@ -129,7 +131,10 @@ case " $* " in
   exit 0 ;;
 *' add '*)
   rc=$(cat "$NOTES_FIXTURE/story.rc" 2>/dev/null || echo 0)
-  id=9; if [ -s "$NOTES_FIXTURE/story.seq" ]; then id=$(cat "$NOTES_FIXTURE/story.seq"); echo $((id + 1)) > "$NOTES_FIXTURE/story.seq"; fi
+  # A new row takes an id no row had, as notes does (lv-9, then lv-10): two adds never share one by accident,
+  # and one live item a row is agent-queue's rule (story_owner, ar-8037).
+  id=9; if [ -s "$NOTES_FIXTURE/story.seq" ]; then id=$(cat "$NOTES_FIXTURE/story.seq"); echo $((id + 1)) > "$NOTES_FIXTURE/story.seq"
+  elif [ "$rc" = 0 ]; then id=$(cat "$NOTES_FIXTURE/story.next" 2>/dev/null || echo 9); echo $((id + 1)) > "$NOTES_FIXTURE/story.next"; fi
   if [ "$rc" = 0 ]; then printf -- '- [ ] %s #c1105 <!-- id:lv-%s -->\n' "${@: -1}" "$id"; else cat "$NOTES_FIXTURE/story.out" >&2; fi
   exit "$rc" ;;
 *' start '*) [ ! -e "$NOTES_FIXTURE/closed.${@: -1}" ] && [ ! -e "$NOTES_FIXTURE/closed.$4.${@: -1}" ] ||
@@ -138,6 +143,7 @@ case " $* " in
   [ ! -e "$NOTES_FIXTURE/done.out" ] || { cat "$NOTES_FIXTURE/done.out" >&2; exit 1; } ;;
 *' run '*) [ ! -e "$NOTES_FIXTURE/run.rc" ] || { echo "no open task matches" >&2; exit 1; } ;;
 *' list '*) [ ! -e "$NOTES_FIXTURE/list.rc" ] || exit 1; cat "$NOTES_FIXTURE/list.out" 2>/dev/null ;;
+*' epics '*) cat "$NOTES_FIXTURE/epics.out" 2>/dev/null; exit 0 ;;
 *' board '*) cat "$NOTES_FIXTURE/board.json" 2>/dev/null; exit 0 ;;
 ' log --trace '*) [ ! -e "$NOTES_FIXTURE/trace.fail" ] || { echo "notes: index locked" >&2; exit 2; }; [ -s "$NOTES_FIXTURE/trace" ] || { echo "no event in the record matches" >&2; exit 1; }; cat "$NOTES_FIXTURE/trace"; exit 0 ;;
 esac

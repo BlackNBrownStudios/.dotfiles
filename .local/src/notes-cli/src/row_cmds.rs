@@ -215,14 +215,17 @@ pub(super) fn ptask_tag(
 }
 
 /// All of stdin as text, for the commands that take their body there.
-/// `notes ptask <name> add ...`: the row as its flags give it, written by this process's writer.
-pub(super) fn ptask_add(
-    prof: &config::Profile,
-    log: &logging::Logger,
-    name: &str,
-    lane: Lane,
-    add: PtaskCmd,
-) -> Result<i32> {
+/// The row an `add` verb writes: its text with the reason and owner tags, its details and aim,
+/// and this process's writer. None for any other verb.
+struct AddRow {
+    text: String,
+    detail: Vec<String>,
+    to: Option<String>,
+    want: Option<String>,
+    writer: project_tasks::Writer,
+}
+
+fn add_row(add: &PtaskCmd) -> Result<Option<AddRow>> {
     let PtaskCmd::Add {
         to,
         detail,
@@ -234,18 +237,56 @@ pub(super) fn ptask_add(
         text,
     } = add
     else {
-        unreachable!("ptask_add takes the add verb only");
+        return Ok(None);
     };
+    Ok(Some(AddRow {
+        text: crate::agent_sheet::with_owner(&reasons::add_text(text, why.as_deref())?, *owner)?,
+        detail: detail.clone(),
+        to: to.clone(),
+        want: want.clone(),
+        writer: project_tasks::Writer::from_env(origin.as_deref()).keyed(key.clone()),
+    }))
+}
+
+/// `notes ptask <name> add ...`: the row as its flags give it, written by this process's writer.
+pub(super) fn ptask_add(
+    prof: &config::Profile,
+    log: &logging::Logger,
+    name: &str,
+    lane: Lane,
+    add: PtaskCmd,
+) -> Result<i32> {
+    let r = add_row(&add)?.expect("ptask_add takes the add verb only");
+    let (to, want) = (r.to.as_deref(), r.want.as_deref());
     project_tasks::add(
-        prof,
+        prof, log, name, &r.text, &r.detail, to, want, lane, &r.writer,
+    )
+}
+
+/// An add of a human-lane `decide(` row by an automated writer is an ask (`project_tasks::decision`):
+/// Some(exit) once posted, None for any other verb or row. It runs before the ptask lock, which the
+/// `agent-ask` it calls may need through `notes ptask add`.
+pub(super) fn ptask_decision(
+    log: &logging::Logger,
+    name: &str,
+    lane: Lane,
+    sub: &Option<PtaskCmd>,
+) -> Result<Option<i32>> {
+    let Some(r) = sub.as_ref().map(add_row).transpose()?.flatten() else {
+        return Ok(None);
+    };
+    let (to, want) = (r.to.as_deref(), r.want.as_deref());
+    let ask = project_tasks::ask_if_decision;
+    ask(
+        project_tasks::ASK_RUNNER,
         log,
         name,
-        &crate::agent_sheet::with_owner(&reasons::add_text(&text, why.as_deref())?, owner)?,
-        &detail,
-        to.as_deref(),
-        want.as_deref(),
+        &r.text,
+        &r.detail,
+        to,
+        want,
         lane,
-        &project_tasks::Writer::from_env(origin.as_deref()).keyed(key),
+        &r.writer,
     )
 }
 

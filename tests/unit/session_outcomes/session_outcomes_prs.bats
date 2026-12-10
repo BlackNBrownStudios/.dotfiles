@@ -115,6 +115,107 @@ EOF2
   assert_equal "$(field a '[.prs[].number] | join(",")')" 10
 }
 
+@test "so_transcript_prs: the same .prs as so_transcript_metrics on every PR fixture, from the lines SO_PR_LINES keeps (ar-8333)" {
+  fj_setup
+  # gh and pr apart by an escaped tab, a pr-link record with no gh call, a PR only viewed
+  cat > "$TR/t.jsonl" <<'EOF2'
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"cd /x &&\tgh\tpr create --fill"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"https://github.com/o/r/pull/31\n"}]}}
+{"type":"pr-link","sessionId":"sess-t","prNumber":32,"prUrl":"https://github.com/o/r/pull/32","prRepository":"o/r"}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t2","name":"Bash","input":{"command":"gh pr view 33 -R o/r"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t2","content":"url: https://github.com/o/r/pull/33"}]}}
+EOF2
+  . "$REPO_ROOT/.local/lib/session-outcomes.sh"
+  local f got claimed=0
+  for f in "$TR"/*.jsonl; do
+    got="$(so_transcript_prs "$f")"
+    assert_equal "$got" "$(so_transcript_metrics "$f" | jq -c '{prs}')"
+    [ "$(jq '.prs | length' <<<"$got")" = 0 ] || claimed=$((claimed + 1))
+  done
+  assert_equal "$claimed" 4
+  assert_equal "$(so_transcript_prs "$TR/t.jsonl" | jq -r '[.prs[].number] | join(",")')" "31,32"
+}
+
+@test "so_transcript_prs: a transcript grep cannot read fails the call, so session_prs names it unreadable (ar-8333)" {
+  # shellcheck source=/dev/null
+  . "$REPO_ROOT/.local/lib/session-outcomes.sh"
+  run so_transcript_prs "$TR/missing.jsonl"
+  [ "$status" -ne 0 ]
+  : > "$TR/empty.jsonl"
+  run so_transcript_prs "$TR/empty.jsonl"
+  [ "$status" -eq 0 ]
+  [ "$output" = '{"prs":[]}' ]
+  # a raw NUL in the file: grep without -a would print "Binary file matches" in place of the claim
+  { printf '{"type":"user","message":{"content":"x\0y"}}\n'
+    printf '%s\n' '{"type":"pr-link","sessionId":"sess-n","prNumber":51,"prUrl":"https://github.com/o/r/pull/51","prRepository":"o/r"}'; } > "$TR/nul.jsonl"
+  assert_equal "$(so_transcript_prs "$TR/nul.jsonl" | jq -r '[.prs[].number] | join(",")')" 51
+}
+
+@test "so_session_prs: the same .prs as so_session_metrics, a subagent's PR included (ar-8333 on P1 ar-5419)" {
+  # shellcheck source=/dev/null
+  . "$REPO_ROOT/.local/lib/session-outcomes.sh"
+  printf '%s\n' '{"type":"pr-link","sessionId":"sess-s","prNumber":41,"prUrl":"https://github.com/o/r/pull/41","prRepository":"o/r"}' > "$TR/s.jsonl"
+  mkdir -p "$TR/s/subagents"
+  cat > "$TR/s/subagents/agent-1.jsonl" <<'EOF2'
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"g1","name":"Bash","input":{"command":"gh pr create --title 'feat: s' --body x"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"g1","content":"https://github.com/o/r/pull/42\n"}]}}
+EOF2
+  assert_equal "$(so_session_prs "$TR/s.jsonl" | jq -r '[.prs[].number] | join(",")')" "41,42"
+  assert_equal "$(so_session_prs "$TR/s.jsonl")" "$(so_session_metrics "$TR/s.jsonl" | jq -c '{prs}')"
+  chmod 000 "$TR/s/subagents/agent-1.jsonl"
+  run so_session_prs "$TR/s.jsonl"
+  chmod 644 "$TR/s/subagents/agent-1.jsonl"
+  [ "$status" -ne 0 ]
+}
+
+@test "a PR a subagent opened is the session's even when the parent then viewed it; a session with no subagents is unchanged (P1 ar-5419)" {
+  # NEGATIVE CONTROL: before this a coordinator whose subagent opened a PR, and which then ran
+  # `gh pr view` on it, dropped the PR (the view filter ate its pr-link).
+  cat > "$TR/f.jsonl" <<'EOF2'
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"f1","name":"Agent","input":{"subagent_type":"general-purpose","prompt":"ship phase 1"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"f1","content":[{"type":"text","text":"Merged #40."}]}]}}
+{"type":"pr-link","sessionId":"sess-f","prNumber":40,"prUrl":"https://github.com/o/r/pull/40","prRepository":"o/r"}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"f2","name":"Bash","input":{"command":"gh pr view 40 -R o/r --json state"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"f2","content":"{\"state\":\"MERGED\"}"}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"f3","name":"Bash","input":{"command":"gh pr merge 11 --squash -R o/r"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"f3","content":"Squashed and merged pull request o/r#11 (feat: b)"}]}}
+EOF2
+  mkdir -p "$TR/f/subagents"
+  printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"read only, no PR"}]}}' > "$TR/f/subagents/agent-0.jsonl"
+  cat > "$TR/f/subagents/agent-1.jsonl" <<'EOF2'
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"g1","name":"Bash","input":{"command":"gh pr create --title 'feat: f' --body x"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"g1","content":"https://github.com/o/r/pull/40\n"}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"g2","name":"Bash","input":{"command":"gh pr view 99 -R o/r"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"g2","content":"url: https://github.com/o/r/pull/99"}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"g3","name":"Bash","input":{"command":"gh pr merge 11 --squash -R o/r"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"g3","content":"Squashed and merged pull request o/r#11 (feat: b)"}]}}
+EOF2
+  jq -cn --arg t "$TR/f.jsonl" --argjson u "$STOP" \
+    '{session_id: "sess-f", project: "proj", transcript: $t, title: "title f", updated: $u, edits: 1, cost_usd: 1, tokens: {total: 100}}' \
+    >> "$SO_SESSIONS/proj/sessions.jsonl"
+  cat > "$GH_FIXTURE/prs.o-r" <<'EOF2'
+[{"number":10,"state":"MERGED","title":"feat: a","mergedAt":"2026-10-19T01:00:00Z"},
+ {"number":11,"state":"MERGED","title":"feat: b","mergedAt":"2026-10-19T02:00:00Z"},
+ {"number":40,"state":"MERGED","title":"feat: f","mergedAt":"2026-10-19T03:00:00Z"},
+ {"number":99,"state":"OPEN","title":"someone else","mergedAt":null}]
+EOF2
+  "$SUBJECT" run
+  assert_equal "$(field f '[.prs[].number] | join(",")')" 11,40
+  assert_equal "$(field f .prs_merged)" 2
+  assert_equal "$(field b '[.prs[].number] | join(",")')" 11
+}
+
+@test "an unreadable subagent transcript fails the session's metrics and names the file, never a silent PR-less row (P1 ar-5419)" {
+  mkdir -p "$TR/a/subagents"
+  printf '%s\n' '{"type":"pr-link","prNumber":10,"prRepository":"o/r"}' > "$TR/a/subagents/agent-1.jsonl"
+  chmod 000 "$TR/a/subagents/agent-1.jsonl"
+  run "$SUBJECT" run
+  chmod 644 "$TR/a/subagents/agent-1.jsonl"
+  assert_output --partial "so_subagent_prs: $TR/a/subagents"
+  assert_equal "$(field a .transcript)" false
+  assert_equal "$(field b '[.prs[].number] | join(",")')" 11
+}
+
 @test "pr-link records: a PR the session only viewed or commented on is not claimed, one gh printed or one never named still is" {
   cat > "$TR/v.jsonl" <<'EOF2'
 {"type":"assistant","message":{"content":[{"type":"tool_use","id":"v1","name":"Bash","input":{"command":"gh pr view 30 -R o/r --json state,title | head -c 500"}}]}}

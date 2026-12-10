@@ -23,6 +23,13 @@ fn infra(extra: Vec<(&'static str, Vec<Value>)>) -> Infra {
         "cc",
         series(vec![metric("cc:overall_status", json!({}), "0")]),
     );
+    // GitHub's reads answered (`Infra::github_gap`), so no CI figure is unread unless a test says so.
+    for k in ["exporter_up", "api"] {
+        inf.instant
+            .insert(k, series(vec![metric("x", json!({}), "1")]));
+    }
+    inf.instant
+        .insert("rate_left", series(vec![metric("x", json!({}), "4000")]));
     for (k, rows) in extra {
         inf.instant.insert(k, series(rows));
     }
@@ -255,7 +262,7 @@ fn needs_count_the_rows_home_counts() {
     assert_eq!(home.waiting().count, 4);
     assert_eq!(
         needs[0],
-        "Needs you: 4 (Question 2, Your turn 1, Blocked 1, Only you 4, Sessions 1)"
+        "Needs you: 4 (Question 2, Your turn 1, Blocked 1, Only you 4, Sessions 1, Decide 0, Parked 0)"
     );
     assert!(needs[1].starts_with("dotfiles 1"), "{}", needs[1]);
 }
@@ -775,6 +782,28 @@ fn ci_sums_the_sites_and_names_only_what_is_down() {
 }
 
 #[test]
+fn the_ci_row_says_github_is_unread_never_zero_running() {
+    let mut inf = infra(vec![]);
+    inf.ci.glance.busy = 0;
+    inf.ci.glance.queued = 0;
+    inf.ci.glance.unread = Some("GitHub rate-limited until 16:35".into());
+    let p = phone(&state(), None, Some(&inf));
+    let row = p.rows.iter().find(|r| r.head == "ci").unwrap();
+    assert_eq!(
+        texts(&p, "ci"),
+        ["CI: GitHub rate-limited until 16:35, -/- up"]
+    );
+    assert_eq!(row.level, Level::Warn);
+    // A runner already down stays red: the unread words never lower it.
+    inf.ci.glance.alert = Level::Red;
+    let p = phone(&state(), None, Some(&inf));
+    assert_eq!(
+        p.rows.iter().find(|r| r.head == "ci").unwrap().level,
+        Level::Red
+    );
+}
+
+#[test]
 fn an_all_green_fleet_is_one_line_a_section() {
     let s = json!({"generated_epoch": NOW, "counts": {"WORKING": 2}, "asks": [], "main": [], "sessions": []});
     let q = queue_of(vec![(State::Running, "r1")]);
@@ -869,8 +898,8 @@ fn projects_head_counts_in_flight_then_names_the_first_two() {
         ..Projects::default()
     };
     let mut p = p;
-    p.cards[0].state = crate::projects::AT_RISK;
-    p.cards[1].state = crate::projects::ON_TRACK;
+    p.cards[0].state = crate::projects::AT_RISK.into();
+    p.cards[1].state = crate::projects::ON_TRACK.into();
     let levels: Vec<Level> = projects(&p).iter().map(|r| r.level).collect();
     assert_eq!(
         levels,

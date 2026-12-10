@@ -87,7 +87,7 @@ pro_rollout() {
 # from $SANDBOX/agy.json (exit $SANDBOX/agy.rc, 0 when absent) and records its argv.
 agy_setup() {
   src_setup
-  echo "agy     agy           gemini      reserve=5 max_live=2" >> "$CLAUDE_ACCT_SOURCES"
+  echo "agy     agy           gemini      reserve=5" >> "$CLAUDE_ACCT_SOURCES"
   cat > "$SANDBOX/bin/agy" <<'EOS'
 #!/usr/bin/env bash
 echo "$*" >> "$SANDBOX/agy.argv"
@@ -132,7 +132,7 @@ agy_usage() {
 
 @test "sources: agy-3p reads the Claude and GPT group, and each agy source is gated on its own week alone (ar-3990)" {
   agy_setup
-  echo "agy-3p  agy           3p          reserve=5 max_live=2" >> "$CLAUDE_ACCT_SOURCES"
+  echo "agy-3p  agy           3p          reserve=5" >> "$CLAUDE_ACCT_SOURCES"
   agy_usage 0.7 0.94 84
   jq --arg wr "$(date -u -d "@$((NOW + 84 * 3600))" +%FT%TZ)" \
     '.command.data.groups |= map(.buckets |= map(if .id == "3p-weekly" then .remaining_fraction = 0.8 | .reset_time = $wr else . end))' \
@@ -450,9 +450,9 @@ agy_usage() {
   assert_failure 1
 }
 
-# Reads the shipped sources file on purpose: parallel codex starts drain a plan window, so the shipped
-# codex row must carry a live cap. The number is provisional (rules.jsonl), so this reads it.
-@test "sources: the shipped codex row caps live starts at its max_live" {
+# Reads the shipped sources file on purpose: the human, 2026-12-08 (ar-8419), cost and machine load are the
+# only caps, so the shipped codex row carries no session count and its weekly pace alone stops starts.
+@test "sources: the shipped codex row has no live-session cap; many live starts leave room while its week has it" {
   export CLAUDE_ACCT_NOW=$NOW CLAUDE_ACCT_SOURCES="$REPO_ROOT/.config/claude-acct/sources" CLAUDE_ACCT_HOST=cachyos-x8664-main
   export CLAUDE_ACCT_HARNESSES="$SANDBOX/harnesses.json"
   echo '{"gateway":{"url":"http://gw.test"},"harnesses":{"codex":{"source":"codex"}}}' > "$CLAUDE_ACCT_HARNESSES"
@@ -468,19 +468,11 @@ agy_usage() {
   queue_running 1
   run --separate-stderr "$ACCT" status --json
   assert_success
-  cap=$(field codex .max_live <<<"$output")
-  [[ "$cap" =~ ^[1-9][0-9]*$ ]]
-  # one under the cap: the next start has room
-  queue_running $((cap - 1))
+  [ "$(field codex .max_live <<<"$output")" = null ]
+  # twenty live, past the old hand-set 6: no count refuses them; only the week's pace and burn may
+  queue_running 20
   run --separate-stderr "$ACCT" status --json
   assert_success
-  [ "$(field codex .live <<<"$output")" = $((cap - 1)) ]
-  [ "$(field codex .room.ok <<<"$output")" = true ]
-  # at the cap: the next start waits, with weeks of allowance left
-  queue_running "$cap"
-  run --separate-stderr "$ACCT" status --json
-  assert_success
-  [ "$(field codex .live <<<"$output")" = "$cap" ]
-  [ "$(field codex .room.ok <<<"$output")" = false ]
-  [ "$(field codex '.room.reasons | index("max_live") != null' <<<"$output")" = true ]
+  [ "$(field codex .live <<<"$output")" = 20 ]
+  [ "$(field codex '.room.reasons | index("max_live") == null' <<<"$output")" = true ]
 }
