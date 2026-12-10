@@ -239,7 +239,7 @@ critical_due() {
 # escalated row is left out of the pane line, since that is where a pass puts one no account has
 # room for, and only the human can add room; so is a row waiting on its own ask (ask_wait), which the human answers.
 limit_due() {
-  local rows capped room_name target pane server account re
+  local rows capped room_name target pane host server move account re
   # One ask: room --json exits 1 or 2 when no account has room, and still prints every verdict.
   rows="$(claude-acct room --json 2>/dev/null)"
   # A session on the gateway is on no account (agent-panel names it `gateway`), and every key it can
@@ -260,11 +260,13 @@ limit_due() {
          else empty end)' "$STATE_FILE" 2>/dev/null
   fi
   while IFS=$'\t' read -r target pane move account; do
-    server=''
     re="$LIMIT_RE"
     [ "$account" = gateway ] && re="$re|$GATEWAY_LIMIT_RE"
-    case "$target" in */*) server="${target%%/*}" ;; esac
-    tmux ${server:+-L "$server"} capture-pane -p -t "$pane" 2>/dev/null \
+    # A worker's pane is read on the worker (pane_run, the ssh path say uses): its target's
+    # <host>@<server> names no tmux server here, so the read failed and the row got no line (ar-8762).
+    host="$(pane_host "$target")"; server="$(pane_server "$target")"
+    [ "$host" = - ] || pane_lib || continue
+    pane_run "$host" tmux ${server:+-L "$server"} capture-pane -p -t "$pane" 2>/dev/null \
       | grep -v '^[[:space:]]*$' | tail -n 6 | grep -qiE "$re" || continue
     if [ "$account" = gateway ] && [ -n "$room_name" ]; then
       echo "limit: $target [$pane] stopped on its gateway budget; then: $move --to $room_name"
