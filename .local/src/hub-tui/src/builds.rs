@@ -103,7 +103,14 @@ impl BuildsView {
         }
         if !s.errors.is_empty() {
             out.push(Line::styled(
-                format!("unread: {}", s.errors.join("; ")),
+                format!(
+                    "unread: {}",
+                    s.errors
+                        .iter()
+                        .map(hub_core::display::Shown::text)
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                ),
                 p.warn(),
             ));
         }

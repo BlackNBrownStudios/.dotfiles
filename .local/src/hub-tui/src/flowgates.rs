@@ -36,7 +36,7 @@ pub fn panel(link: &str) -> Option<&'static str> {
 pub struct Gates {
     pub page: Page,
     pub hours: Vec<Hour>,
-    pub errors: Vec<String>,
+    pub errors: Vec<hub_core::display::Shown>,
 }
 
 /// The read `link`'s panel draws: dispatch's is the registry alone.
@@ -89,7 +89,7 @@ fn hours(g: &Gates, p: Palette, w: usize) -> Vec<Line<'static>> {
         p,
         w,
     )];
-    out.extend(g.errors.iter().map(|e| failed(e, p, w)));
+    out.extend(g.errors.iter().map(|e| failed(e.text(), p, w)));
     let n = |v: usize, warn: bool| {
         cell(
             v.to_string(),
@@ -401,7 +401,8 @@ mod tests {
         let mut pg = page();
         pg.groups.retain(|g| g.inner != "intake");
         let mut g = gates(pg);
-        g.errors.push("notes log: boom".into());
+        g.errors
+            .push(hub_core::display::Shown::note("notes log: boom"));
         let s = text(&lines("intake", Some(&g), Palette::default(), 120));
         assert!(
             s.contains("notes log: boom") && s.contains("LAST 2 HOURS"),

@@ -12,6 +12,7 @@ use std::collections::HashSet;
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::display::Shown;
 use crate::flow;
 use crate::home::FLEET_STATE_STALE_SECS;
 use crate::queue::{self, Candidates, Queue, Stats};
@@ -345,8 +346,10 @@ pub struct Bar {
     /// what the six stage chips, tmux and the phone read.
     pub chain: crate::chain::Chain,
     /// `<source>: <why>` for each source that could not be read or is stale: a reader shows
-    /// the rows it has and says what is missing (dashboards.md rule 6).
-    pub errors: Vec<String>,
+    /// the rows it has and says what is missing (dashboards.md rule 6). Sent as plain strings:
+    /// waybar's chain.sh and a reader of the lease holder's bar read them so.
+    #[serde(serialize_with = "crate::display::as_texts")]
+    pub errors: Vec<Shown>,
 }
 
 /// The document from what was read. `state` is fleet-sessions' state document (Null when it
@@ -368,7 +371,7 @@ pub fn build(
         ..Bar::default()
     };
     let queue = Queue::from_reads(items, stats);
-    bar.errors.extend(queue.errors.iter().cloned());
+    let mut errors = queue.errors.clone();
     bar.drain = queue
         .stats
         .as_ref()
@@ -386,13 +389,14 @@ pub fn build(
             let all_read = session_table::silent_hosts(state).is_empty();
             bar.unheld = all_read.then(|| unheld(&queue, &bar.sessions));
         }
-        other => bar.errors.push(other.words("fleet state")),
+        other => errors.push(other.words("fleet state")),
     }
-    bar.errors.extend(session_table::silent(state));
+    errors.extend(session_table::silent(state));
 
     bar.ready = ready(&queue, now);
-    bar.candidates = candidates_of(candidates, now, &mut bar.errors);
-    let slots = slots_of(workers, now, &mut bar.errors);
+    bar.candidates = candidates_of(candidates, now, &mut errors);
+    let slots = slots_of(workers, now, &mut errors);
+    bar.errors = Shown::notes(errors);
     bar.hosts = hosts(&bar.sessions, &slots, now);
     bar.chain = chain_of(&bar, &queue, reads, now);
     bar
@@ -438,7 +442,7 @@ fn candidates_of(
                 project: r.project.clone(),
                 key: r.key.clone(),
                 priority: r.priority.clone(),
-                title: crate::display::Shown::name(&r.title()),
+                title: Shown::name(&r.title()),
             })
             .collect(),
         Err(e) => {
@@ -625,7 +629,7 @@ pub fn ready(queue: &Queue, now: i64) -> Ready {
                     priority: i.priority.trim().to_string(),
                     kind: i.kind.clone().or(said.kind).unwrap_or_default(),
                     area: i.area.clone().or(said.area).unwrap_or_default(),
-                    title: crate::display::Shown::name(&i.title()),
+                    title: Shown::name(&i.title()),
                     ready_min: i.ready_min(at),
                 }
             })
@@ -694,7 +698,8 @@ fn document_with(
         }
         Err(e) => {
             let mut bar = local();
-            bar.errors.insert(0, format!("lease holder's bar: {e}"));
+            bar.errors
+                .insert(0, Shown::note(&format!("lease holder's bar: {e}")));
             serde_json::to_value(bar).unwrap_or_default()
         }
     }

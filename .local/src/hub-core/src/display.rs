@@ -137,6 +137,16 @@ impl Shown {
         Shown::plain(Role::Note, raw)
     }
 
+    /// [`Shown::note`] over each line of a list (a page's `errors`).
+    pub fn notes<S: AsRef<str>>(raw: impl IntoIterator<Item = S>) -> Vec<Shown> {
+        raw.into_iter().map(|s| Shown::note(s.as_ref())).collect()
+    }
+
+    /// The whole words of each, joined by `sep` (a card's one error line).
+    pub fn joined(v: &[Shown], sep: &str) -> String {
+        v.iter().map(Shown::full).collect::<Vec<_>>().join(sep)
+    }
+
     fn plain(role: Role, raw: &str) -> Shown {
         let whole = one_line(&text::clean(raw).shown());
         Shown::fit(role, &whole, &whole)
@@ -232,7 +242,19 @@ pub fn as_text<S: serde::Serializer>(s: &Shown, ser: S) -> Result<S::Ok, S::Erro
     ser.serialize_str(s.full())
 }
 
-/// [`as_text`] for a list: each [`Shown`] sent as its whole text.
+/// A page's `errors`: `note` pushes one line as a [`Shown::note`].
+pub trait Notes {
+    fn note(&mut self, raw: impl AsRef<str>);
+}
+
+impl Notes for Vec<Shown> {
+    fn note(&mut self, raw: impl AsRef<str>) {
+        self.push(Shown::note(raw.as_ref()));
+    }
+}
+
+/// [`as_text`] for a list: each [`Shown`] sent as its whole text (the bar's `errors`, which
+/// waybar's chain.sh reads as strings).
 pub fn as_texts<S: serde::Serializer>(v: &[Shown], ser: S) -> Result<S::Ok, S::Error> {
     ser.collect_seq(v.iter().map(Shown::full))
 }
@@ -864,7 +886,9 @@ mod tests {
                 title: Shown::title(PHASE_ROW),
                 ..Default::default()
             }],
-            errors: vec!["Could not read the queue. Reload, or check agent-web's log.".into()],
+            errors: vec![Shown::note(
+                "Could not read the queue. Reload, or check agent-web's log.",
+            )],
             ..Default::default()
         };
         vec![

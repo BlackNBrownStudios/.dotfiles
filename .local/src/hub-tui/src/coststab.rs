@@ -533,7 +533,7 @@ impl CostsView {
         out.push(clip_line(Line::from(direct(b, p)), w));
         out.push(clip_line(Line::from(sources(b, p)), w));
         for e in &b.errors {
-            out.push(clip_line(Line::styled(e.clone(), p.warn()), w));
+            out.push(clip_line(Line::styled(e.text().to_string(), p.warn()), w));
         }
         if let Some(note) = b.unpriced {
             out.push(clip_line(Line::styled(note, p.warn()), w));

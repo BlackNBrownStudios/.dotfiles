@@ -22,7 +22,7 @@ use serde_json::Value;
 use crate::burn::Account;
 use crate::capacity::clock;
 use crate::costs::Call;
-use crate::display::{Role, Shown};
+use crate::display::{Notes, Role, Shown};
 use crate::fleet::runner::Watch;
 use crate::home::{self, Home, Kind, Need};
 use crate::jobs::{self, Job};
@@ -133,7 +133,7 @@ pub struct Briefing {
     /// The markdown lines under `## Details`, one note each: a blank line is the empty note.
     pub details: Vec<Shown>,
     /// What could not be read.
-    pub errors: Vec<String>,
+    pub errors: Vec<Shown>,
 }
 
 /// What `build` reads. None is a source that could not be read; its reason is in `errors`.
@@ -174,7 +174,7 @@ pub struct Inputs {
     /// What the trader's paper accounts made yesterday (`money::trader`); None for a caller that
     /// renders no Money section.
     pub trader: Option<Vec<crate::money::Source>>,
-    pub errors: Vec<String>,
+    pub errors: Vec<Shown>,
 }
 
 /// The local date `days` before the one holding `t`, `YYYY-MM-DD`.
@@ -991,7 +991,7 @@ fn details(i: &Inputs, areas: &[Area]) -> Vec<String> {
                 .errors
                 .iter()
                 .chain(&i.errors)
-                .map(|e| format!("- {}", cap(e, AREA_MAX - 2))),
+                .map(|e| format!("- {}", cap(e.full(), AREA_MAX - 2))),
         );
         out.push(String::new());
     }
@@ -1174,7 +1174,7 @@ pub struct Night {
     pub rows: Vec<NightRow>,
     /// "Infra, Delivery, Costs ok", "all 6 areas ok", or empty when none is.
     pub ok_line: String,
-    pub errors: Vec<String>,
+    pub errors: Vec<Shown>,
 }
 
 /// The task a bad area queues: what it says, its detail and the tab that has the facts.
@@ -1346,11 +1346,11 @@ pub fn gather(since: i64, now: i64) -> Inputs {
     });
     match money.join() {
         Ok(m) => {
-            i.errors.extend(m.unread());
+            i.errors.extend(Shown::notes(m.unread()));
             i.sales = m.sales.ok();
             i.trader = Some(m.trader);
         }
-        Err(_) => i.errors.push("money: panicked".into()),
+        Err(_) => i.errors.note("money: panicked"),
     }
     i
 }
@@ -1469,7 +1469,7 @@ fn gather_from(since: i64, now: i64, home: impl FnOnce() -> (Value, Queue, Home)
             .filter(|s| !s.trim().is_empty()),
         sales: None,
         trader: None,
-        errors,
+        errors: Shown::notes(errors),
         home,
     }
 }

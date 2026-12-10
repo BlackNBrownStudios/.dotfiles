@@ -16,6 +16,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::burn::{Account, Burn};
+use crate::display::{Notes, Shown};
 use crate::session_actions::Runner;
 use crate::table::{Keys, Row, Summary, Val};
 use agent_core::fmt::usd;
@@ -120,18 +121,20 @@ pub struct Read {
     pub snapshot: Option<Snapshot>,
     pub confs: Vec<Conf>,
     /// `<part>: <why>` for an input that could not be read.
-    pub errors: Vec<String>,
+    #[serde(deserialize_with = "crate::display::read::notes")]
+    pub errors: Vec<Shown>,
 }
 
 /// Read the snapshot and the confs. A part that fails is named in `errors`; the other still shows.
 pub fn read(runner: &dyn Runner, path: &Path) -> Read {
     let mut r = Read::default();
+    let mut errors = vec![];
     match std::fs::read_to_string(path) {
         Ok(t) => match serde_json::from_str(&t) {
             Ok(s) => r.snapshot = Some(s),
-            Err(e) => r.errors.push(format!("{}: {e}", path.display())),
+            Err(e) => errors.push(format!("{}: {e}", path.display())),
         },
-        Err(e) => r.errors.push(format!(
+        Err(e) => errors.push(format!(
             "no gateway snapshot at {} ({e}): claude-acct gateway writes it",
             path.display()
         )),
@@ -142,8 +145,9 @@ pub fn read(runner: &dyn Runner, path: &Path) -> Read {
         .and_then(|o| serde_json::from_str::<Vec<Conf>>(o.trim()).map_err(|e| e.to_string()))
     {
         Ok(c) => r.confs = c,
-        Err(e) => r.errors.push(format!("agentctl list --json: {e}")),
+        Err(e) => errors.push(format!("agentctl list --json: {e}")),
     }
+    r.errors = Shown::notes(errors);
     r
 }
 
@@ -224,7 +228,7 @@ pub struct Consumers {
     pub level: &'static str,
     /// Set when the snapshot is older than `STALE_SECS`.
     pub stale: Option<String>,
-    pub errors: Vec<String>,
+    pub errors: Vec<Shown>,
     pub columns: &'static [&'static str],
     pub headers: Vec<&'static str>,
     pub rows: Vec<Consumer>,
@@ -578,9 +582,8 @@ pub fn build(r: &Read, burn: &Burn, now: i64, k: Keys) -> Consumers {
         )
     });
     if c.snap.is_some_and(|s| s.aliases.is_none()) {
-        errors.push(
-            "the gateway config was not read: fallbacks unknown (gateway.config in harnesses.json)"
-                .into(),
+        errors.note(
+            "the gateway config was not read: fallbacks unknown (gateway.config in harnesses.json)",
         );
     }
     let mismatches = rows.iter().filter(|x| x.mismatch).count();
@@ -1009,7 +1012,7 @@ mod tests {
         let r = Read {
             snapshot: None,
             confs: vec![gateway_conf("v", "rbw:litellm_comms_triage_key")],
-            errors: vec!["no gateway snapshot".into()],
+            errors: vec![Shown::note("no gateway snapshot")],
         };
         let c = build(&r, &Burn::default(), NOW, Keys::default());
         assert_eq!(c.level, "warn");

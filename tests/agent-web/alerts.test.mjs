@@ -311,7 +311,7 @@ test("fixes: a table of the open ones, each leading with its outcome and ticket,
 });
 
 test("fixes: a failed read says so, never an empty list; a view that keeps none says which; the page sent draws its pager", () => {
-  const failed = show(data({ fix_rows: [], fixes_table: { ...fixesTable, total: 0, shown: 0 }, errors: ["fleet-bench reds: exit 1"] }), "fixes");
+  const failed = show(data({ fix_rows: [], fixes_table: { ...fixesTable, total: 0, shown: 0 }, errors: [{ role: "note", text: "fleet-bench reds: exit 1" }] }), "fixes");
   assert.match(failed, /<h2 class="sec bad">Fixes<\/h2><\/summary><div class="kb-card err">not read: the fixes\.<\/div>/);
   assert.ok(!failed.includes("No red was queued"));
   assert.match(show(data({ fix_rows: [], fixes_table: { ...fixesTable, total: 0, shown: 0 } }), "fixes"), /No red was queued as a fix this week\./);

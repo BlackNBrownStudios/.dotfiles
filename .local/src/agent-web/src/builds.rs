@@ -50,7 +50,7 @@ struct Drawn<'a> {
     rows: Vec<&'a Run>,
     /// The scope's counts, whatever the view: Runners' `failed 24h` is `recent_red`.
     counts: &'a builds::Counts,
-    errors: &'a [String],
+    errors: &'a [hub_core::display::Shown],
     /// What each class of run cost over 24 hours and the window; none for the release scope, whose
     /// runs are a slice of them.
     class_totals: &'a [builds::ClassTotal],
@@ -95,7 +95,8 @@ pub async fn current(
                 items: &items,
             };
             let mut b = builds::read(&Paths::from_env(), Some(join), now());
-            b.errors.extend(queue_error);
+            b.errors
+                .extend(queue_error.map(|e| hub_core::display::Shown::note(&e)));
             b
         })
         .await

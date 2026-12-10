@@ -128,7 +128,7 @@ fn a_standing_hold_is_a_red_row_in_place_of_the_hold_age_watch_and_a_load_hold_i
     );
     assert_eq!(a.firing.len(), 1);
     assert_eq!(a.firing[0].what, HOLD_WATCH);
-    assert!(a.errors.contains(&"holds: denied".to_string()));
+    assert!(a.errors.iter().any(|e| e == "holds: denied"));
 }
 
 #[test]

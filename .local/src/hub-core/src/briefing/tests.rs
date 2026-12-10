@@ -173,8 +173,8 @@ fn since_last_night_shows_what_is_not_ok_and_a_bad_area_carries_its_fix() {
         .as_mut()
         .unwrap()
         .push(run("dream", None, "BLOCKED", NOW - 1800));
-    i.errors.push("watches: no such dir".into());
-    i.home.errors.push("no fleet state yet".into());
+    i.errors.note("watches: no such dir");
+    i.home.errors.note("no fleet state yet");
     let n = night(&i);
     let names: Vec<&str> = n.rows.iter().map(|r| r.area.name).collect();
     assert_eq!(names, ["Workers overnight", "Nightly"], "briefing order");
@@ -669,7 +669,7 @@ fn a_source_that_could_not_be_read_says_so_and_never_reads_ok() {
     let mut i = green();
     i.runs = None;
     i.watches = None;
-    i.errors.push("watches: no such dir".into());
+    i.errors.note("watches: no such dir");
     let b = build(&i);
     assert_eq!(area(&b, "Workers overnight").level, Level::Warn);
     assert_eq!(area(&b, "Infra").level, Level::Warn);

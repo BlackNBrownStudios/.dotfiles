@@ -318,13 +318,16 @@ fn actions(args: Vec<String>) -> i32 {
     } else {
         hub_core::actions::gather(&paths, since, &items)
     };
-    g.errors.extend(err);
+    g.errors
+        .extend(err.map(|e| hub_core::display::Shown::note(&e)));
     if records {
         let lines = g.actions.iter().map(serde_json::to_string);
         for line in lines.chain(g.rejects.iter().map(serde_json::to_string)) {
             println!("{}", line.unwrap_or_default());
         }
-        g.errors.iter().for_each(|e| eprintln!("hub actions: {e}"));
+        g.errors
+            .iter()
+            .for_each(|e| eprintln!("hub actions: {}", e.full()));
     } else if json {
         println!("{}", serde_json::to_string(&g).unwrap_or_default());
     } else {
@@ -406,10 +409,10 @@ fn ui_text(args: Vec<String>) -> i32 {
     // A page that could not be read has no texts, so say so: a grade over fewer pages is not clean.
     let mut failed = briefing.errors.clone();
     if let Err(e) = &board {
-        failed.push(format!("board: {e}"));
+        failed.push(hub_core::display::Shown::note(&format!("board: {e}")));
     }
     for f in &failed {
-        eprintln!("hub ui-text: could not read {f}");
+        eprintln!("hub ui-text: could not read {}", f.full());
     }
     i32::from(!failed.is_empty())
 }
@@ -734,7 +737,7 @@ fn releases_cmd(args: Vec<String>) -> i32 {
             let b = hub_core::builds::read(&paths, Some(join), hub_core::jobs::now());
             r.with_builds(&b.rows);
             r.errors
-                .extend(b.errors.iter().map(|e| format!("build runs: {e}")));
+                .extend(b.errors.iter().map(|e| format!("build runs: {}", e.full())));
             r.errors.extend(queue_error);
             match serde_json::to_string(&r) {
                 Ok(s) => println!("{s}"),
@@ -875,7 +878,8 @@ fn print_releases(a: &mut App, section: Option<String>, w: usize, out: &mut impl
     let mut b = read_runs(a, &items, now);
     s.with_builds(&b.rows);
     s.errors.extend(queue_error.clone());
-    b.errors.extend(queue_error);
+    b.errors
+        .extend(queue_error.map(|e| hub_core::display::Shown::note(&e)));
     let on = a.rv.on();
     let mut lines = vec![innertabs::strip(
         releases::tab(),

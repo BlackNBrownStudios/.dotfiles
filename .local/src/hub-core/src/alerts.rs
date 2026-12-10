@@ -337,7 +337,7 @@ pub struct Alerts {
     /// alert firing, the open fixes, the watches tripped or failing. History carries none.
     pub strip: BTreeMap<&'static str, usize>,
     /// One line per source that could not be read, `<source>: <why>`.
-    pub errors: Vec<String>,
+    pub errors: Vec<Shown>,
     /// The live sessions and their buckets (`Infra::sessions`, fleet-state's document), for the
     /// agents line of `pulse`; none when that document is stale or unread.
     #[serde(skip)]
@@ -524,6 +524,11 @@ fn agents_why(a: &Alerts) -> String {
 }
 
 impl Alerts {
+    /// The error line that says `source` (by the line's prefix) was not read, if one does.
+    pub fn unread(&self, source: &str) -> Option<&Shown> {
+        self.errors.iter().find(|e| e.full().starts_with(source))
+    }
+
     /// Every firing alert, one a place: a rule's row is its alerts. A machine's page matches
     /// these, since a rule's row names no one place.
     pub fn pages(&self) -> impl Iterator<Item = &Alert> {
@@ -1079,7 +1084,7 @@ pub fn join(
         watches,
         counts,
         strip,
-        errors,
+        errors: Shown::notes(errors),
         sessions: infra.sessions.clone(),
     }
 }
