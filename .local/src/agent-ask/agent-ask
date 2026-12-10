@@ -340,8 +340,6 @@ FM_FLAT=1   # an ask is flat: no line of it is a body
 # on the same file, post's own write) says so with FM_LOCKED=1, since a second flock on it would wait on
 # the caller itself.
 
-# --- post ------------------------------------------------------------------
-
 # --- blockers --------------------------------------------------------------
 #
 # A BLOCKER IS ONE ASK. `post --blocker <owner/repo>:<cause>` names something outside the session
@@ -425,8 +423,6 @@ REOPEN_RESUME='run: agent-ask reopen'
 usage() {
   awk 'NR==1 && /^#!/ {next} /^#/ {sub(/^# ?/,""); print; next} {exit}' "$0"
 }
-# --- trace -----------------------------------------------------------------
-
 # The roster and the one ssh path to a worker (fleet_host_run, fleet_panel_row): ask/deliver.rs
 # runs fleet_host_run to type into a session that runs on another machine.
 # shellcheck source=../lib/fleet-hosts.sh
