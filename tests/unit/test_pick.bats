@@ -862,3 +862,22 @@ _disp_repo() {
   run test_picked .local/src/dd/dd tests/x.bats <<<'run dd status'
   assert_failure
 }
+
+@test "picker: an entry arm that rewrites the arguments hides no verb, and a word like --case in an arm is no case (ar-8506)" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  _disp_repo
+  sed -i 's/^if \[ "\${BASH_SOURCE/case "${1:-}" in kick) set -- record ;; esac\n&/' "$R/.local/src/dd/dd"
+  git -C "$R" -c user.name=t -c user.email=t@t commit -qam alias
+  BASE=$(git -C "$R" rev-parse HEAD) TEST_PICK_BASE=$BASE
+  _file_change .local/src/dd/lib/verbs.sh 's/echo rec/echo REC/'
+  run test_picked .local/src/dd/lib/verbs.sh tests/x.bats <<<'run dd kick'
+  assert_success
+  run test_picked .local/src/dd/lib/verbs.sh tests/x.bats <<<'run dd status'
+  assert_failure
+  sed -i 's/^    status | st) cmd_status ;;$/    list) ls .\/case.d --case-x ;;\n&/' "$R/.local/src/dd/lib/core.sh"
+  git -C "$R" -c user.name=t -c user.email=t@t commit -qam flag
+  run test_picked .local/src/dd/lib/verbs.sh tests/x.bats <<<'run dd status'
+  assert_failure
+  run test_picked .local/src/dd/lib/verbs.sh tests/x.bats <<<'run dd record'
+  assert_success
+}

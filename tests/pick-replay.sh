@@ -8,7 +8,7 @@
 #      matching <path ERE> (default every commit), or for each commit of <commits file>, checks the commit
 #      out in a scratch worktree, lays the picker files of <picker rev> (default HEAD) over it, and runs
 #      `tests/pick.sh unit <commit>^`, which is what the weights job of a PR does. It writes
-#      <outdir>/commits and, per commit, <sha>.picked (one file a line) and <sha>.why (the pick's stderr).
+#      <outdir>/commits and, per commit, <sha>.picked (one file a line), <sha>.why (the pick's stderr) and, once the pick exited 0, <sha>.done.
 #      One pick call takes 1 to 2 minutes, so a replay is <count> / <jobs> of those: run it in the background.
 # report: the table of picked files and predicted bats seconds a commit, the median and p90 over all of them
 #      and over the ones that touch the fast fleet tools, and, with a second outdir, the files the second picker dropped.
@@ -32,7 +32,7 @@ run_one() { # <worktree> <sha> <picker rev> <outdir>
   git -C "$wt" checkout -q --detach "$sha"
   for f in $PICKER_FILES; do git -C "$REPO" show "$rev:$f" >"$wt/$f"; done
   chmod +x "$wt/tests/pick.sh"
-  (cd "$wt" && ./tests/pick.sh unit "$sha^" >"$out/$sha.picked" 2>"$out/$sha.why") || echo "pick-replay: pick failed on $sha" >&2
+  if (cd "$wt" && ./tests/pick.sh unit "$sha^" >"$out/$sha.picked" 2>"$out/$sha.why"); then : >"$out/$sha.done"; else echo "pick-replay: pick failed on $sha" >&2; fi
   git -C "$wt" checkout -q -- .
 }
 
@@ -52,14 +52,15 @@ cmd_run() {
       RE=$grep_re awk -v max="$count" 'BEGIN {re = ENVIRON["RE"]} /^commit /{c=$2; next} NF && c != "" && $0 ~ re && !(c in s) {s[c]; if (++n <= max) print c}' >"$out/commits"
   fi
   local slot=0 pids=() i=0 sha
-  scratch=$(mktemp -d "$HOME/.worktrees/dotfiles-pick-replay-XXXXXX")
-  trap 'for w in "$scratch"/wt-*; do git -C "$REPO" worktree remove --force "$w" 2>/dev/null; done; rm -rf "$scratch"' EXIT
-  while [ "$slot" -lt "$jobs" ]; do git -C "$REPO" worktree add -q --detach "$scratch/wt-$slot" origin/main; slot=$((slot + 1)); done
+  # Flat under ~/.worktrees, named <repo>-<slug>, as every worktree is.
+  scratch="$HOME/.worktrees/dotfiles-pick-replay-$$"
+  trap 'for w in "$scratch"-*; do git -C "$REPO" worktree remove --force "$w" 2>/dev/null; done' EXIT
+  while [ "$slot" -lt "$jobs" ]; do git -C "$REPO" worktree add -q --detach "$scratch-$slot" origin/main; slot=$((slot + 1)); done
   for slot in $(seq 0 $((jobs - 1))); do
     (
       i=0
       while read -r sha; do
-        [ $((i % jobs)) -eq "$slot" ] && { [ -s "$out/$sha.why" ] || run_one "$scratch/wt-$slot" "$sha" "$rev" "$out"; }
+        [ $((i % jobs)) -eq "$slot" ] && { [ -e "$out/$sha.done" ] || run_one "$scratch-$slot" "$sha" "$rev" "$out"; }
         i=$((i + 1))
       done <"$out/commits"
     ) &
@@ -80,7 +81,7 @@ seconds() {
     END { printf "%.0f\n", s }' "$1" -
 }
 
-stat() { # <numbers on stdin>: median and p90
+median_p90() { # <numbers on stdin>: median and p90
   sort -g | awk '{ v[NR] = $1 } END { if (!NR) { print "0 0"; exit } printf "%.0f %.0f\n", v[int((NR + 1) / 2)], v[int((NR * 9 + 9) / 10)] }'
 }
 
@@ -105,8 +106,8 @@ cmd_report() {
     [ "$fleet" -gt 0 ] && { fleet_s+="$s_a"$'\n'; [ "$s_b" = - ] || fleet_b+="$s_b"$'\n'; }
   done <"$a/commits"
   echo
-  echo "all commits:        first picker median/p90 $(stat <<<"$all_s")${all_b:+, second picker median/p90 $(stat <<<"$all_b")}"
-  echo "fleet-tool commits: first picker median/p90 $(stat <<<"$fleet_s")${fleet_b:+, second picker median/p90 $(stat <<<"$fleet_b")}"
+  echo "all commits:        first picker median/p90 $(median_p90 <<<"$all_s")${all_b:+, second picker median/p90 $(median_p90 <<<"$all_b")}"
+  echo "fleet-tool commits: first picker median/p90 $(median_p90 <<<"$fleet_s")${fleet_b:+, second picker median/p90 $(median_p90 <<<"$fleet_b")}"
   [ -z "$b" ] && return 0
   echo
   echo "files the second picker dropped (commit<TAB>file):"

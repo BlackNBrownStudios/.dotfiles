@@ -170,9 +170,9 @@ _test_pick_expand() {
 # source: a test that sources it runs no verb). Why: a change to the one verb `record` of fleet-dispatch
 # picked every test that names the entry, 99 of 112 fleet_dispatch files (ar-8506).
 _test_pick_verbs() {
-  local close=$1 vfiles afiles all e f base ents="" chg="" guard=1 va aa no="" par=""
-  vfiles="$(sed -n 's/^V \(.*\)\t.*/\1/p' <<<"$close" | sort -u)"
-  afiles="$(sed -n 's/^A \(.*\)\t.*/\1/p' <<<"$close" | sort -u)"
+  local close=$1 vfiles afiles all e f base ents="" chg="" guard=1 va aa no="" par="" tab=$'\t'
+  vfiles="$(sed -n "s/^V \(.*\)$tab.*/\1/p" <<<"$close" | sort -u)"
+  afiles="$(sed -n "s/^A \(.*\)$tab.*/\1/p" <<<"$close" | sort -u)"
   # A changed entry is narrowed when its change is only comment, or when only the closure's V lines reach it.
   local top reached
   top="$(sed -n 's/^F //p' <<<"$close")" reached="$(sed -n 's/^R //p' <<<"$close")"
@@ -202,14 +202,14 @@ _test_pick_verbs() {
     va="" aa=""
     while read -r f; do
       [ "$f" = "$e" ] || grep -qxF "$e" <<<"$(_test_pick_fanout "$f")" || continue
-      va+="$(sed -n "s#^V $f\t##p" <<<"$close")"$'\n'
-      aa+="$(sed -n "s#^A $f\t##p" <<<"$close")"$'\n'
+      va+="$(sed -n "s#^V $f$tab##p" <<<"$close")"$'\n'
+      aa+="$(sed -n "s#^A $f$tab##p" <<<"$close")"$'\n'
     done <<<"$afiles"
     if grep -qxF "$e" <<<"$3" && ! grep -q . <<<"$va"; then no+="$base *"$'\n'
     else no+="$(grep -v '^$' <<<"$aa" | { grep -vxFf <(printf '%s\n' "$va") || true; } | sed "s#^#$base #" || true)"$'\n'
     fi
     ents+=$base$'\n'
-    grep -qxF "$e" <<<"$chg" && grep -qxF "$base" <<<"$ents" && _TEST_PICK_VERB_CHG+=" $base"
+    grep -qxF "$e" <<<"$chg" && _TEST_PICK_VERB_CHG+=" $base"
     grep -qF 'BASH_SOURCE[0]}" = "$0"' "$_TEST_PICK_REPO/$e" || guard=
     par+="$(printf '%s\t%s' "$base" "$(basename "$(dirname "$e")")")"$'\n'
   done <<<"$all"
@@ -591,6 +591,7 @@ _TEST_PICK_CLOSE_AWK='
           dk[f] = ++ids; ffile[dk[f]] = f; armlab[dk[f]] = lab; ds[f] = 2; dd[f] = 0
           continue
         }
+        if (rest ~ /(^|[[:space:];&|({])set[[:space:]]+--/) bad[f] = 1
         q = ""; n = length(rest); stop = 0
         for (i = 1; i <= n; i++) {
           c = substr(rest, i, 1)
@@ -600,7 +601,7 @@ _TEST_PICK_CLOSE_AWK='
           p = i > 1 ? substr(rest, i - 1, 1) : " "
           if (c == "#" && p ~ /[[:space:];&|(]/) break
           if (c == ";" && substr(rest, i + 1, 1) == ";") { if (dd[f] == 0) { stop = i; break } i++; continue }
-          if (p !~ /[A-Za-z0-9_]/) {
+          if (p ~ /[[:space:];&|({]/) {
             w = substr(rest, i, 5)
             if (w ~ /^case([^A-Za-z0-9_]|$)/) { dd[f]++; i += 3 }
             else if (w ~ /^esac([^A-Za-z0-9_]|$)/) { if (dd[f] > 0) { dd[f]--; i += 3 } else { stop = -i; break } }
