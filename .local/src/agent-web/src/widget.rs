@@ -185,9 +185,9 @@ async fn read<'a>(s: &Shared, names: Option<&[&'a str]>) -> (Vec<Card>, Vec<&'a 
         if LANDED.load(Ordering::SeqCst) != asked {
             return crate::cards::last();
         }
-        let all = crate::cards::read(&s).await;
+        let read = crate::cards::read(&s).await;
         LANDED.fetch_add(1, Ordering::SeqCst);
-        (all, hub_core::jobs::now())
+        read
     };
     let (all, now) = match crate::cache::within(WAIT, read, |_| {}).await {
         Some(Ok(read)) => read,
