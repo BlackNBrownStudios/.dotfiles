@@ -462,7 +462,7 @@ cmd_retask() {
 # --by is refused, so a comment from `human` is the human's.
 cmd_comment() {
   local usage="usage: agent-queue comment <slug> [--by <author>] [text...]"
-  local slug="${1:?$usage}" by="" text="" f cm line tmp
+  local slug="${1:?$usage}" by="" text="" who f cm line tmp
   shift
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -472,9 +472,10 @@ cmd_comment() {
       *) break ;;
     esac
   done
-  if [ -n "$(cancel_who)" ]; then
-    [ -z "$by" ] || die "comment --by is for a caller with no session or item: from a session the author is $(cancel_who)"
-    by="$(cancel_who)"
+  who="$(cancel_who)"
+  if [ -n "$who" ]; then
+    [ -z "$by" ] || die "comment --by is for a caller with no session or item: from a session the author is $who"
+    by="$who"
   fi
   by="${by:-human}"
   [[ "$by" =~ ^[A-Za-z0-9][A-Za-z0-9._@/:-]*$ && "$by" != *: ]] || die "--by is one word of letters, digits and ._@/:- not ending in a colon: $by"
