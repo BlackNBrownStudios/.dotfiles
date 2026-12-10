@@ -72,10 +72,10 @@ impl<'a> Board<'a> {
     }
 
     /// Under the Space table: what its columns add (run units, the apps' namespaces, the classes
-    /// other holds past the cap) and the machines with no split, dim.
+    /// other holds past the cap), the machines with no split and those with no owner reading, dim.
     pub fn space_notes(&self) -> Vec<Line<'static>> {
         let sp = &self.infra.space;
-        [&sp.notes, &sp.no_split_note]
+        [&sp.notes, &sp.no_split_note, &sp.no_owner_note]
             .into_iter()
             .filter(|t| !t.is_empty())
             .map(|t| self.dim(format!("  {t}")))

@@ -24,8 +24,8 @@ Layout tab `infra` (`layout.rs:444`): sections machines, pools, ci, waiting, loc
 | Machine page: parts, slots in use, running jobs | `hub-core/src/machine_page.rs:394`, `:39` | `infra/machines` | `tui/machinetab.rs` | `web/infra.js:512` | both |
 | Machine split of booked units (tooltip) | `hub-core/src/machines.rs:99` | `infra/machines` | - | `web/infra.js:100` | web only |
 | Machine core_busy strip | `hub-core/src/machines.rs:88` | `infra/machines` | - | `web/infra.js:133-149` | web only |
-| Space: head figures, table, notes | `hub-core/src/workload.rs:173`, `:414` | `infra/machines` | `tui/board.rs:42`, `:76`; `tui/infratables.rs:440` | `web/infra.js:55` | both |
-| Space stats tiles and done link | `hub-core/src/workload.rs:379`, `:414` | `infra/machines` | - | `web/infra.js:55` | web only |
+| Space: head figures, table, notes | `hub-core/src/workload.rs:173`, `:415` | `infra/machines` | `tui/board.rs:42`, `:76`; `tui/infratables.rs:440` | `web/infra.js:55` | both |
+| Space stats tiles and done link | `hub-core/src/workload.rs:380`, `:415` | `infra/machines` | - | `web/infra.js:55` | web only |
 | KPI tiles NODES, HEARTBEATS, AGENT RUNNERS, WATCHES, SESSIONS (name, value) | `hub-core/src/infra.rs:135`, `:351` | `infra/machines` | `tui/board.rs:111-131` | `web/infra.js:46` | both |
 | KPI sub-line, tone and link, the CI RUNNING and SPEND tiles | `hub-core/src/infra.rs:135`, `:351` | `infra/machines` | - | `web/infra.js:46` | web only |
 | Units head, line and rows; pending-jobs line | `hub-core/src/jobpods.rs:267-285`, `:419` | `infra/machines` | `tui/board.rs:111`, `:88` | `web/infra.js:41-55` | both |
