@@ -220,17 +220,36 @@ wait_handoff() {
   exit 6
 }
 
-# handoff_note: what the next session reads: the landing to re-run, as this one was started.
+# handoff_note: what the next session reads: the landing to re-run, as this one was started. A repo with its own
+# landing wrapper (REPO_LAND_WRAPPER, unity-core-playground's gate-and-land.sh) is re-run through it: a bare
+# agent-land never takes that repo's landing-queue seat, so the resumed run starved on the Landing lane (ar-8795).
+# The wrapper takes no PR number and needs a title, so only the flags it knows are carried over.
+REPO_LAND_WRAPPER=scripts/test/gate-and-land.sh
 handoff_note() {
-  local a argv=''
-  for a in "${LAND_ARGV[@]}"; do argv+=" $(printf '%q' "$a")"; done
+  local a argv='' wflags='' top cmd how i=0
+  for a in "${LAND_ARGV[@]}"; do
+    argv+=" $(printf '%q' "$a")"
+    case "$a" in
+      --item | --plan | --phase) wflags+=" $a $(printf '%q' "${LAND_ARGV[i + 1]:-}")" ;;
+      --partial) wflags+=" $a" ;;
+    esac
+    i=$((i + 1))
+  done
+  cmd="agent-land$argv"
+  how="the landing it was running"
+  top=$(git rev-parse --show-toplevel 2>/dev/null) || top=$PWD
+  if [ -f "$top/$REPO_LAND_WRAPPER" ]; then
+    [[ " $wflags" == *" --item "* ]] || wflags=" --item $item$wflags"
+    cmd="$REPO_LAND_WRAPPER --title '<the PR title>'$wflags"
+    how="the landing through this repo's own wrapper, $REPO_LAND_WRAPPER (a bare agent-land never takes its landing-queue seat, so it would starve on the Landing lane); it reads the PR body from Logs/pr-body.md"
+  fi
   cat <<EOT
 # $item: landing #$pr (${pr_ref}) handed off while its checks ran
 
 The session that opened ${pr_ref} waited ${HANDOFF_AFTER}s on its checks, which is the prompt cache's lifetime, and handed the item off (agent-land exit 6) instead of waking after the cache lapsed.
-The work is done and pushed. Re-run, from the checkout of the PR's branch ($PWD, when it still exists), the landing it was running:
+The work is done and pushed. Re-run, from the checkout of the PR's branch ($PWD, when it still exists), $how:
 
-    agent-land$argv
+    $cmd
 
 It merges a green PR and records it on the item. When a check is red, fix the PR at its cause first (fix-ci), push, and run it again.
 EOT
