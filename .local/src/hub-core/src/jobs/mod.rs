@@ -456,8 +456,12 @@ pub fn collect(paths: &Paths, opts: &Opts) -> Jobs {
     if opts.name.is_none() && opts.sources.len() == Source::ALL.len() {
         let builds = crate::builds::read(&paths.builds, None, at);
         out.ci = Some(builds.counts);
-        out.errors
-            .extend(builds.errors.into_iter().map(|e| format!("ci: {e}")));
+        out.errors.extend(
+            builds
+                .errors
+                .into_iter()
+                .map(|e| format!("ci: {}", e.full())),
+        );
     }
     out
 }

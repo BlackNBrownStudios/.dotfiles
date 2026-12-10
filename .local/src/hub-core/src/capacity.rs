@@ -12,7 +12,7 @@ use chrono::{Local, TimeZone};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::display::Shown;
+use crate::display::{Notes, Shown};
 use crate::reading::NOT_READ;
 use crate::session_actions::Runner;
 use crate::session_table::{is_live, is_machine, is_unlinked, read_state};
@@ -102,7 +102,7 @@ pub struct Sources {
     /// Next start by the unit a timer starts, as `jobs::timer_starts` gives it.
     pub timers: Option<HashMap<String, i64>>,
     pub shepherd: Option<Value>,
-    pub errors: Vec<String>,
+    pub errors: Vec<Shown>,
 }
 
 /// A clock time as the header prints it.
@@ -193,7 +193,7 @@ pub fn build(sessions: &[Value], src: Sources) -> Capacity {
         parts: vec![live_p, dispatch, shepherd],
         live,
         unlinked,
-        errors: Shown::notes(src.errors),
+        errors: src.errors,
         headroom: src.headroom,
     }
 }
@@ -234,13 +234,13 @@ pub fn held(path: &std::path::Path) -> Option<String> {
 pub fn read(runner: &dyn Runner, sessions: &[Value], headroom: &std::path::Path) -> Capacity {
     let mut errors = vec![];
     let headroom = self::headroom(headroom)
-        .map_err(|e| errors.push(format!("headroom.json: {e}")))
+        .map_err(|e| errors.note(format!("headroom.json: {e}")))
         .ok();
     let shepherd = crate::shepherd::read(runner)
-        .map_err(|e| errors.push(format!("fleet-shepherd: {e}")))
+        .map_err(|e| errors.note(format!("fleet-shepherd: {e}")))
         .ok();
     let timers = crate::jobs::timer_starts()
-        .map_err(|e| errors.push(format!("systemctl: {e}")))
+        .map_err(|e| errors.note(format!("systemctl: {e}")))
         .ok();
     build(
         sessions,
