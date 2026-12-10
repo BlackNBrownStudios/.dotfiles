@@ -133,7 +133,7 @@ row_checked() {
   r="$(why_checked "$(epic_checked "$1" "$2" "$3")")"
   of="$(own_parent "$4" "$2" "$5")" && [ -n "$(no_parent "$r")" ] && [[ "$r" != epic\(* ]] \
     && r="$(no_parent "$r") #of/$of"
-  [ -z "$r" ] || r="$(line_words "$r" "$4" "${6:-1}")"
+  [ -z "$r" ] || r="$(why_checked "$(line_words "$r" "$4" "${6:-1}")")"   # again: line_words copies the line's own #why/
   printf '%s\n' "$r"
 }
 
@@ -147,21 +147,23 @@ why_checked() {
   local -a words slugs hit
   [ -r "$REASONS_TSV" ] || { printf '%s\n' "$r"; return 0; }
   case "$r" in *'#why/'*) ;; *) printf '%s\n' "$r"; return 0 ;; esac
-  mapfile -t slugs < <(awk -F'\t' '$1 !~ /^#/ && NF >= 2 { print $1 }' "$REASONS_TSV")
+  # a reason only a verify pass or fleet-triage may give ("; only ...") is kept when written in full but never a completion: the gate refuses it on a new row
+  mapfile -t slugs < <(awk -F'\t' '$1 !~ /^#/ && NF >= 2 { print $1 (($3 ~ /; only /) ? "\t-" : "") }' "$REASONS_TSV")
   read -r -d '' -a words <<<"$r" || true
   for t in "${words[@]}"; do
     case "$t" in
+      '#why/') ;;   # a cut right after the slash names nothing
       '#why/'?*)
         slug="${t#'#why/'}"; slug="${slug//_/-}"; hit=()
         for s in "${slugs[@]}"; do
-          [ "$s" = "$slug" ] && { hit=("$s"); break; }
-          [[ "$s" == "$slug"* ]] && hit+=("$s")
+          [ "${s%$'\t'-}" = "$slug" ] && { hit=("$slug"); break; }
+          [[ "$s" == *$'\t-' ]] || { [[ "$s" == "$slug"* ]] && hit+=("$s"); }
         done
         [ "${#hit[@]}" = 1 ] && out+=("#why/${hit[0]}") ;;
       *) out+=("$t") ;;
     esac
   done
-  printf '%s\n' "${out[*]}"
+  ( IFS=' '; printf '%s\n' "${out[*]}" )   # joined by a space, whatever the caller's IFS
 }
 
 # line_words <row> <line> [<rows>]: <row> with the line's #after/ gates, its #why/ reason when the row

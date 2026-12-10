@@ -149,3 +149,18 @@ setup() {
   run row_checked 'fix(ui): a #why/fault' game "$EPICS" 'fix(ui): a #why/requested' "$BOARD"
   assert_output 'fix(ui): a #why/fault'
 }
+
+@test "row_checked drops a #why/ cut at the slash, never completes to a verify-pass-only reason, and checks the line's own slug (ar-8464)" {
+  run row_checked 'fix(ui): a #why/' game "$EPICS" 'fix(ui): a #why/requested' "$BOARD"
+  assert_output 'fix(ui): a #why/requested'
+  run row_checked 'fix(ui): a #why/qu' game "$EPICS" 'fix(ui): a #agent' "$BOARD"
+  assert_output 'fix(ui): a'
+  run row_checked 'fix(ui): a #why/fi' game "$EPICS" 'fix(ui): a #agent' "$BOARD"
+  assert_output 'fix(ui): a'
+  # the row names none, and the line's own slug is the cut one
+  run row_checked 'fix(ui): a' game "$EPICS" 'fix(ui): a #why/runtim' "$BOARD"
+  assert_output 'fix(ui): a #why/runtime-fault'
+  # negative control: the full verify-pass-only slug stays
+  run row_checked 'fix(ui): a #why/quick-fault' game "$EPICS" 'fix(ui): a' "$BOARD"
+  assert_output 'fix(ui): a #why/quick-fault'
+}
