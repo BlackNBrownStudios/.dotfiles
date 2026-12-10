@@ -4,7 +4,7 @@
 # serves each like any tracked file, and each dangles until its crate is built, so dotfiles-autopull
 # and the installer build them, dotfiles-deploy keeps the home link into an unbuilt one, fleet-node
 # ready checks them, and `wt new` and tests/fail-before.sh borrow them (crate_borrow).
-# The one place that knows the link's shape. No side effects on source; the installer, which runs
+# The one place that knows the link's shape. Sourcing it has no side effects; the installer, which runs
 # before the stow, sources it from the checkout.
 
 # is_crate_link <checkout> <path> -> succeeds when <path> (relative to <checkout>) is such a link,
@@ -26,20 +26,33 @@ crate_links() {
   done
 }
 
-# crate_borrow <from checkout> <to checkout> -> copies <from>'s build of each of <to>'s crate links
-# into <to> when <to> has none or an older one, so a fresh worktree's link runs with no build and no
-# toolchain. A copy, never a link: the front finds its bash entry from its own canonical path, so the
-# copy runs <to>'s bash, and its native verbs refuse with exit 3 when that bash is not the one <from>
-# built against. Its `store` verb is <from>'s port, which is <to>'s while <to> leaves the crate as
-# <from> has it; a `cargo build` in <to> replaces the copy. Silent; returns 1 when a copy failed.
+# crate_borrow <from checkout> <to checkout> -> gives <to> a working build of each of its crate links.
+# A build whose `--version` exits 0 fits its checkout's bash (the front's contract, which fleet-node
+# ready reads too) and is kept; any other, or none, is replaced by a copy of <from>'s. A copy, never a
+# link: the front finds its bash entry from its own canonical path, so the copy runs <to>'s bash. Its
+# `store` verb is <from>'s port, which is <to>'s while <to> leaves the crate as <from> has it; a
+# `cargo build` in <to> replaces the copy. Names each tool it could not give a working build on
+# stderr (no build in <from>, a failed copy, or a copy whose --version refuses, as when <from>'s build
+# predates <to>'s bash) and returns 1.
 crate_borrow() {
-  local t rc=0
-  while IFS=$'\t' read -r _ t; do
+  local name t out rc=0
+  while IFS=$'\t' read -r name t; do
     t=${t#"$2/"}
-    [ -f "$1/$t" ] && [ "$1/$t" -nt "$2/$t" ] || continue
+    "$2/$t" --version >/dev/null 2>&1 </dev/null && continue
+    if [ ! -f "$1/$t" ]; then
+      echo "crate_borrow: $name: $1 has no build to copy" >&2
+      rc=1
+      continue
+    fi
     # Through a temp name and a rename, so a binary a process still runs is replaced, never written into.
-    mkdir -p "$2/${t%/*}" && cp -p "$1/$t" "$2/$t.borrow.$$" && mv -f "$2/$t.borrow.$$" "$2/$t" ||
-      { rm -f "$2/$t.borrow.$$"; rc=1; }
+    if ! { mkdir -p "$2/${t%/*}" && cp -p "$1/$t" "$2/$t.borrow.$$" && mv -f "$2/$t.borrow.$$" "$2/$t"; }; then
+      rm -f "$2/$t.borrow.$$"
+      echo "crate_borrow: $name: could not copy $1/$t" >&2
+      rc=1
+      continue
+    fi
+    out=$("$2/$t" --version 2>&1 </dev/null) ||
+      { echo "crate_borrow: $name: the copy's --version refused: ${out//$'\n'/; }" >&2; rc=1; }
   done < <(crate_links "$2")
   return "$rc"
 }
