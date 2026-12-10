@@ -666,7 +666,7 @@ row_in_hand() {
 # Reads triage_snap's snapshot, and takes the pass's row keys (the cut -f1 of every row it built,
 # its hold rows among them) rather than building them again. Leaves the count in TRIAGE_RETIRED.
 triage_retire() {
-  local dry=$1 scope t=$TRIAGE_T items=$TRIAGE_ITEMS live slugs title raw key recent logs_read=$TRIAGE_LOG_READ runner units_read=1 alerts_read n
+  local dry=$1 scope t=$TRIAGE_T items=$TRIAGE_ITEMS live keys slugs title raw key recent logs_read=$TRIAGE_LOG_READ runner units_read=1 alerts_read n
   local merge='after cleanup merges? ([^ ]+) \('
   TRIAGE_RETIRED=0
   [ -d "$TRIAGE_WATCH_STATE" ] || return 0
@@ -674,7 +674,9 @@ triage_retire() {
   [ "$TRIAGE_ITEMS_READ" = 1 ] || return 0
   [ "$logs_read" = 0 ] || recent=$(log_recent) || logs_read=0
   failed_units >/dev/null || units_read=0
-  live=$({ printf '%s\n' "$2"; watch_keys TRIP; watch_keys ERROR; } | tr '[:upper:]' '[:lower:]')
+  # a watch read that failed says nothing is live, so it would close every watch row still red
+  keys=$(watch_keys TRIP && watch_keys ERROR) || { say "retire: cannot read the watch keys"; return 0; }
+  live=$(printf '%s\n%s\n' "$2" "$keys" | tr '[:upper:]' '[:lower:]')
   slugs=$(jq -r '.[].slug' <<<"$items")
   alerts_read=$(alerts_readable)
   while IFS=$'\t' read -r scope _ _ title raw; do

@@ -16,9 +16,17 @@
 
 # The rules (interval grammar, staleness, trip level, red lines, quarantine cover) are fleet-bench's
 # (src/bench/watch.rs); each function here is one call, by the binary beside this lib, so a reader
-# on any machine runs the one build dotfiles-autopull keeps.
+# on any machine runs the one build dotfiles-autopull keeps. A test's false is status 1; a call that
+# failed (no build, or one that predates the op) is status 2, said on stderr, so a reader can tell
+# "not stale" from "could not read".
 _WATCH_BIN="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../bin/fleet-bench"
-_watch_store() { "$_WATCH_BIN" store "$@"; }
+_watch_store() {
+  local rc=0
+  "$_WATCH_BIN" store "$@" || rc=$?
+  [ "$rc" -le 1 ] && return "$rc"
+  printf 'sentinel-watch: fleet-bench store %s failed (status %s)\n' "$1" "$rc" >&2
+  return 2
+}
 
 # watch_trip_level <manifest> <state dir> -> low|normal|high|urgent: the level of the trip now on, from
 # the `<name>.level` file watch-companion-loop writes off a probe's `page:` line (alertmanager-fleet:
