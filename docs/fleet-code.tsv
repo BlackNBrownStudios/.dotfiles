@@ -1241,11 +1241,9 @@ fleet-bench	watch_after	.local/src/fleet-bench/lib/reds.sh
 fleet-bench	watch_paused	.local/src/fleet-bench/lib/reds.sh
 fleet-bench	watch_tripped_since	.local/src/fleet-bench/lib/reds.sh
 fleet-bench	failed_units	.local/src/fleet-bench/lib/reds.sh
-fleet-bench	unit_reset_why	.local/src/fleet-bench/lib/reds.sh
 fleet-bench	triage_alert_rows	.local/src/fleet-bench/lib/reds.sh
 fleet-bench	triage_rows	.local/src/fleet-bench/lib/reds.sh
 fleet-bench	log_lines	.local/src/fleet-bench/lib/reds.sh
-fleet-bench	log_sig	.local/src/fleet-bench/lib/reds.sh
 fleet-bench	triage_log_rows	.local/src/fleet-bench/lib/reds.sh
 fleet-bench	bench_red_items	.local/src/fleet-bench/lib/reds.sh
 fleet-bench	triage_red_rows	.local/src/fleet-bench/lib/reds.sh

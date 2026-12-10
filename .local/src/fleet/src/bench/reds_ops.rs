@@ -1,5 +1,6 @@
-//! The reds, hold and asks store ops (`fleet-bench store reds-*`, `hold-*`, `asks-*`): the flags of
-//! reds.sh's and ledger.sh's calls read into reds.rs, holds.rs and ledger.rs, and their text printed.
+//! The reds, triage, hold and asks store ops (`fleet-bench store reds-*`, `triage-*`, `hold-*`,
+//! `asks-*`): the flags of reds.sh's and ledger.sh's calls read into reds.rs, triage.rs, holds.rs and
+//! ledger.rs, and their text printed.
 //! Each reads its flags before stdin, so a wrong call fails at once.
 //!
 //! The reds ops (reds.sh's math over what it gathered):
@@ -16,6 +17,21 @@
 //! - `reds-counts --fix EPOCH --partial RC` and `reds-table --days N --backs B`: those rows, read
 //!   on stdin, as the reds KPI lines (`?` for reds_unfixed when RC is not 0) and as cmd_reds' text
 //!   (naming each red queued again after B or more closes).
+//!
+//! The triage ops (reds.sh's helpers fleet-triage calls, triage.rs):
+//!
+//! - `triage-log-rows --recur N` and `triage-log-recent --recur N`: of log_lines' lines on stdin,
+//!   triage_log_rows' rows (each signature in N or more runs, one of them among its runner's newest
+//!   N) and log_recent's keys (`runner <name>` and each signature its newest N runs logged).
+//! - `triage-unit-rows --gone FILE`: of failed_units' lines on stdin, triage_rows' unit rows, less
+//!   the units FILE lists, one a line; `triage-unit-gone`: `<unit> TAB <Result> TAB <why>` for each
+//!   unit with nothing left to fix but its failed state.
+//! - `triage-red-rows --watch-state DIR --conf-dir DIR`: of the cc:red_now items on stdin, one a
+//!   line, a row for each with no watch state in the one DIR and no runner conf in the other.
+//! - `reds-spent --file FILE --stale-min M`: the reds_spent KPI line; `reds-items`: the queue
+//!   items on stdin, one a line, as one compact array.
+//! - `triage-watch-since --watch-state DIR --watch W`: the epoch W's `.since` holds when its first
+//!   line is all digits, else nothing (a missing file too); exits 1 when the file cannot be read.
 //!
 //! The hold ops (hold_reds and hold_streak's math; every merge is `{slug, repo, n, sha, at}`):
 //!
@@ -36,19 +52,23 @@
 //! - `asks-counts --stale-days D`: the ledger's asks_pending and asks_stale lines.
 
 use super::cli::{
-    first_at, flags_only, need, number, print, stdin_value, stdin_values, whole, Fail,
+    first_at, flags_only, need, number, print, stdin_bytes, stdin_value, stdin_values, text_of,
+    whole, Fail,
 };
-use super::{board, holds, ledger, reds};
+use super::{board, holds, ledger, reds, triage};
 use crate::call::Call;
 use crate::json;
 use std::path::Path;
 
-/// Runs a reds-*, hold-* or asks-* op; false for any other op.
+/// Runs a reds-*, hold-* or asks-* op or one of triage.rs's ops; false for any other op.
 pub(super) fn op(c: &Call) -> Result<bool, Fail> {
     match c.op.as_str() {
         op if op.starts_with("reds-") => reds_op(c)?,
         op if op.starts_with("hold-") => hold_op(c)?,
         op if op.starts_with("asks-") => asks_op(c)?,
+        // by name: the other triage-* ops (triage-route, -lookup, ...) are routes.rs's
+        "triage-log-rows" | "triage-log-recent" | "triage-unit-rows" | "triage-unit-gone"
+        | "triage-red-rows" | "triage-watch-since" => triage_op(c)?,
         _ => return Ok(false),
     }
     Ok(true)
@@ -119,6 +139,19 @@ fn reds_op(c: &Call) -> Result<(), Fail> {
             flags_only(c, &[])?;
             reds::titles(&stdin_value()?).map(|ts| ts.iter().map(|t| t.clone() + "\n").collect())
         }
+        "reds-spent" => {
+            flags_only(c, &["--file", "--stale-min"])?;
+            let (file, m) = (need(c, "--file")?, whole::<u64>(c, "--stale-min")?);
+            Ok(triage::reds_spent(
+                Path::new(file),
+                m,
+                std::time::SystemTime::now(),
+            ))
+        }
+        "reds-items" => {
+            flags_only(c, &[])?;
+            Ok(json::Value::Arr(stdin_values()?).to_json() + "\n")
+        }
         "reds-counts" => {
             flags_only(c, &["--fix", "--partial"])?;
             let (fix, rc) = (whole::<i64>(c, "--fix")?, whole::<i32>(c, "--partial")?);
@@ -178,6 +211,43 @@ fn hold_op(c: &Call) -> Result<(), Fail> {
     print(&text.map_err(Fail::Read)?)
 }
 
+fn triage_op(c: &Call) -> Result<(), Fail> {
+    let text = match c.op.as_str() {
+        op @ ("triage-log-rows" | "triage-log-recent") => {
+            flags_only(c, &["--recur"])?;
+            let recur = whole::<usize>(c, "--recur")?;
+            let logs = triage::logs(&stdin_bytes()?, recur);
+            return print(&if op == "triage-log-rows" {
+                logs.rows(recur)
+            } else {
+                logs.recent(recur)
+            });
+        }
+        "triage-unit-rows" => {
+            flags_only(c, &["--gone"])?;
+            let gone = lines_flag(c, "--gone")?;
+            triage::unit_rows(&text_of(None)?, &gone.iter().map(String::as_str).collect())
+        }
+        "triage-unit-gone" => {
+            flags_only(c, &[])?;
+            triage::units_gone(&text_of(None)?)
+        }
+        "triage-red-rows" => {
+            flags_only(c, &["--watch-state", "--conf-dir"])?;
+            let (state, confs) = (need(c, "--watch-state")?, need(c, "--conf-dir")?);
+            triage::red_rows(&text_of(None)?, Path::new(state), Path::new(confs))
+        }
+        "triage-watch-since" => {
+            flags_only(c, &["--watch-state", "--watch"])?;
+            let (state, w) = (need(c, "--watch-state")?, need(c, "--watch")?);
+            let since = triage::watch_since(Path::new(state), w).map_err(Fail::Read)?;
+            since.map_or(String::new(), |s| s + "\n")
+        }
+        op => return Err(Fail::Usage(format!("no op {op}"))),
+    };
+    print(&text)
+}
+
 fn asks_op(c: &Call) -> Result<(), Fail> {
     let text = match c.op.as_str() {
         "asks-page" => {
@@ -203,9 +273,23 @@ fn asks_op(c: &Call) -> Result<(), Fail> {
 #[cfg(test)]
 mod tests {
     use super::super::cli::{run, EX_USAGE};
+    use crate::call::Call;
 
     fn run_args(a: &[&str]) -> i32 {
         run(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn a_routes_triage_op_is_left_to_routes() {
+        for op in [
+            "triage-route",
+            "triage-lookup",
+            "triage-coverage",
+            "triage-owned-closed",
+        ] {
+            let c = Call::parse(&[op.to_string()], &[]).unwrap();
+            assert!(matches!(super::op(&c), Ok(false)), "{op} is routes.rs's");
+        }
     }
 
     #[test]
