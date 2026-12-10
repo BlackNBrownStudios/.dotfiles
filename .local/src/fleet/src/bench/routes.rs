@@ -107,6 +107,15 @@ pub fn table_of(path: &str) -> Vec<Line> {
     read_table(path).unwrap_or_default()
 }
 
+/// table_of of the table `routes` names, else TRIAGE_ROUTES (this process's environment, else its
+/// default).
+pub fn table_at(routes: Option<&str>) -> Result<Vec<Line>, String> {
+    match routes {
+        Some(p) => Ok(table_of(p)),
+        None => Ok(table_of(&setting("TRIAGE_ROUTES", &process_env)?)),
+    }
+}
+
 /// table_of, or why the table cannot be read (fleet-triage's `[ -r "$TRIAGE_ROUTES" ]`).
 pub fn read_table(path: &str) -> Result<Vec<Line>, String> {
     let b = std::fs::read(path).map_err(|e| format!("cannot read {path}: {e}"))?;
