@@ -913,7 +913,7 @@ test("a tab button brings back the inner tab that tab last showed; a link withou
 
 test("the Budget inner tab is this month's cash: head, what needs a look, the bills grouped agents, CI, infra, the split", () => {
   const budget = { why: null, month: "Nov, day 11 of 30", spent: "$838", projected: "~$1,304", caps: "$1,445", partial: [], as_of: 1700000000, stale: false,
-    needs: ["github unread: gh: no answer"],
+    needs: [{ role: "next", text: "github unread: gh: no answer" }],
     groups: [
       { id: "agents", name: "Agents", spent: "$200", month: "~$200", bills: [
         { name: "max4", kind: "subscription", cap: "$200", spent: "$200", month: "$200", note: sh("$1,126 list work (6x)"), status: "ok" },

@@ -192,15 +192,6 @@ fn answer_in_session(env: &Env, f: &Path, ask: &Ask, pick: &str, note: &str) -> 
     None
 }
 
-/// `sessions FILE`: every session waiting on the ask, the asker first, one a line.
-pub fn sessions(file: &Path) -> Out {
-    let out = sys::sessions(&Ask::read(file).unwrap_or_default())
-        .iter()
-        .map(|s| format!("{s}\n"))
-        .collect();
-    (out, 0)
-}
-
 /// `detach FILE SID`: the session no longer waits on the ask; when it was the asker, the next
 /// session becomes it. The last session that asked to be reopened leaving clears a resume still set
 /// to the reopen, which would otherwise read as an ask from before the reopen.
@@ -303,7 +294,7 @@ fn returnable(a: &Ask) -> bool {
 
 /// The fields `return` drops: the answer and its delivery, so the human's answer is recorded,
 /// delivered and resumed as a fresh one.
-const RETURN_DROPS: [&str; 8] = [
+const RETURN_DROPS: [&str; 10] = [
     "answer",
     "answered_at",
     "answered_by",
@@ -312,6 +303,8 @@ const RETURN_DROPS: [&str; 8] = [
     "delivery_at",
     "delivery_note",
     "delivery_answer",
+    "delivery_wait",
+    "delivery_wait_since",
 ];
 
 /// One ask of `return`: its row, or None when `--refused` passes it by, or the error.

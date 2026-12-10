@@ -8,7 +8,7 @@ use super::reply::{oneline, picked_option};
 use super::route;
 use super::set::{pair, Pair};
 use super::state::{self, Said};
-use super::sys::{self, Env, Opt};
+use super::sys::{self, Env};
 use super::{EX_BAD_CALL, EX_MISSING};
 use agent_core::asks::{named_options, pipe_fields, Ask};
 use std::path::Path;
@@ -138,15 +138,6 @@ fn say(quiet: bool, msg: &str) {
     }
 }
 
-/// Send the delivery still queued on ask `id` now (the bash `cmd_deliver`, until its port).
-fn deliver_now(id: &str) {
-    let o = Opt {
-        mute: true,
-        ..Opt::default()
-    };
-    sys::bash("cmd_deliver \"$1\"", &[id], &o);
-}
-
 /// Why an agent may not answer this ask, said whole, or None when it may: only a pending ask, and
 /// only one `agent_refused` lets through.
 fn agent_may_not(ask: &Ask, f: &Path, id: &str, said: &str) -> Option<String> {
@@ -165,11 +156,29 @@ fn agent_may_not(ask: &Ask, f: &Path, id: &str, said: &str) -> Option<String> {
 
 /// Queue a human answer beside the judge's or a hold's. One while the judge's own delivery still
 /// waits sends that one first: it is the one that resumes the session, and a beside answer resumes
-/// nothing.
-fn queue_beside(env: &Env, f: &Path, id: &str, said: &str) {
-    if env.ask(f).get("delivery") == "queued" {
-        deliver_now(id);
+/// nothing. True when the judge's delivery still waits after the try, on an unseen session
+/// (`defer_delivery`): this answer queued over it would turn it beside and its resume would never run,
+/// so it is refused, said on stderr, before the review records it. It goes, or fails past its cap,
+/// and then this one can.
+fn beside_blocked(env: &Env, f: &Path, id: &str) -> bool {
+    if env.ask(f).get("delivery") != "queued" {
+        return false;
     }
+    // A delivery still queued goes out now, before the beside answer queues the next; quietly, as the
+    // bash's muted deliver_now ran it: the refusal below is the one line said.
+    super::deliver::deliver_one(env, f);
+    let waiting = env.ask(f);
+    if waiting.get("delivery") != "queued" {
+        return false;
+    }
+    eprintln!(
+        "agent-ask: {id}: the earlier answer still waits to be delivered ({}); answer again once it went",
+        waiting.get("delivery_wait")
+    );
+    true
+}
+
+fn queue_beside(env: &Env, f: &Path, said: &str) {
     let now = env.now_iso();
     sys::fm_set(
         f,
@@ -214,15 +223,22 @@ pub fn answer(env: &Env, by: &str, id: &str, words: &[String], quiet: bool) -> i
     }
     let mut beside = false;
     if by == "human" {
-        review(env, &f, &said, "from a board");
         beside = matches!(env.ask(&f).get("answered_by"), "judge" | "hold");
+        if beside && beside_blocked(env, &f, id) {
+            return EX_MISSING;
+        }
+        review(env, &f, &said, "from a board");
     }
-    let claim = [
+    let mut claim = vec![
         pair("delivery", "queued"),
         pair("delivery_at", &env.now_iso()),
     ];
+    // A new answer starts its own wait clock, not the one an earlier answer's deferral began.
+    if !env.ask(&f).get("delivery_wait_since").is_empty() {
+        claim.extend([pair("delivery_wait", ""), pair("delivery_wait_since", "")]);
+    }
     if beside {
-        queue_beside(env, &f, id, &said);
+        queue_beside(env, &f, &said);
     } else if !record(env, &f, by, &said, &claim) {
         return EX_MISSING;
     }
@@ -311,34 +327,73 @@ pub(crate) fn review(env: &Env, file: &Path, text: &str, place: &str) {
     }
 }
 
-/// The human did the action a routed ask stood for and released its hold, which carried the ask:
-/// the ask is answered `done` by `hold` and delivered as any answer is. Once only, and refused
-/// unless agent-hold reads the hold free.
+/// What closed a routed ask: its row (no hold named) or its legacy hold, as `(by, note, said)`;
+/// an error when the ask was not routed that way, was cancelled after, or the thing still stands.
+fn release_proof(
+    env: &Env,
+    ask: &Ask,
+    id: &str,
+    hold: &str,
+) -> Result<(String, String, String), (i32, String)> {
+    Ok(if hold.is_empty() {
+        let row = ask.get("routed_row");
+        if row.is_empty() {
+            return Err((
+                EX_MISSING,
+                format!("agent-ask: {id} was not routed to a sheet row"),
+            ));
+        }
+        if !ask.get("routed_cancelled").is_empty() {
+            return Err((EX_MISSING, format!("agent-ask: {id} was cancelled after it was routed, so the close of its row answers nothing")));
+        }
+        if route::row_open(row) {
+            return Err((EX_MISSING, format!("agent-ask: the sheet row of ask {row} is still open (or the sheets could not be read); closing it answers {id}")));
+        }
+        (
+            format!("sheet row of ask {row}"),
+            "its sheet row is closed: the action is done".to_string(),
+            format!("sheet row of ask {row} closed"),
+        )
+    } else {
+        if ask.get("routed_hold") != hold {
+            return Err((
+                EX_MISSING,
+                format!("agent-ask: {id} was not routed to hold {hold}"),
+            ));
+        }
+        if !ask.get("routed_cancelled").is_empty() {
+            return Err((EX_MISSING, format!("agent-ask: {id} was cancelled after it was routed, so the release of {hold} answers nothing")));
+        }
+        if !route::hold_free(env, hold) {
+            return Err((EX_MISSING, format!("agent-ask: hold {hold} still stands (or could not be read); agent-hold release {hold} answers {id}")));
+        }
+        (
+            format!("hold {hold}"),
+            format!("hold {hold} released: the action is done"),
+            format!("hold {hold} released"),
+        )
+    })
+}
+
+/// The human did the action a routed ask stood for: the ask is answered `done` and delivered as any
+/// answer is, once. `released <id>` is for an ask routed to a sheet row, closed now
+/// (`routed_row:`); `released <id> <hold>` for one routed before the row replaced the hold
+/// (`routed_hold:`), whose release agent-hold announces. Refused unless the row is closed (or
+/// agent-hold reads the hold free), and for an ask cancelled after it was routed.
 pub fn released(env: &Env, id: &str, hold: &str) -> Said {
-    if id.is_empty() || hold.is_empty() {
-        return Err((EX_BAD_CALL, "usage: agent-ask released <id> <hold>".into()));
+    if id.is_empty() {
+        return Err((
+            EX_BAD_CALL,
+            "usage: agent-ask released <id> [<hold>]".into(),
+        ));
     }
     let f = env
         .find(id)
         .ok_or((EX_MISSING, format!("agent-ask: no ask '{id}'")))?;
     let ask = env.ask(&f);
-    if ask.get("routed_hold") != hold {
-        return Err((
-            EX_MISSING,
-            format!("agent-ask: {id} was not routed to hold {hold}"),
-        ));
-    }
-    if !ask.get("routed_cancelled").is_empty() {
-        return Err((EX_MISSING, format!("agent-ask: {id} was cancelled after it was routed, so the release of {hold} answers nothing")));
-    }
-    if !route::hold_free(env, hold) {
-        return Err((EX_MISSING, format!("agent-ask: hold {hold} still stands (or could not be read); agent-hold release {hold} answers {id}")));
-    }
+    let (by, note, said) = release_proof(env, &ask, id, hold)?;
     let extra = [
-        pair(
-            "answer_note",
-            &format!("hold {hold} released: the action is done"),
-        ),
+        pair("answer_note", &note),
         pair("delivery", "queued"),
         pair("delivery_at", &env.now_iso()),
     ];
@@ -346,11 +401,11 @@ pub fn released(env: &Env, id: &str, hold: &str) -> Said {
         let st = env.ask(&f).get("status").to_string();
         return Err((
             EX_MISSING,
-            format!("agent-ask: {id} is {st}, not a routed ask waiting on its hold"),
+            format!("agent-ask: {id} is {st}, not a routed ask waiting on its {by}"),
         ));
     }
     state::delivery_changed(&env.root);
-    Ok(format!("answered {id}: done (hold {hold} released)"))
+    Ok(format!("answered {id}: done ({said})"))
 }
 
 /// Whether this process runs on agent-web's audited route: AGENT_AUDITED names its parent, which the

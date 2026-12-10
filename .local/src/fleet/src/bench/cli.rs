@@ -28,6 +28,7 @@
 //!   --cal-min-n N --cal-lo X --cal-hi X --progress F --estimates F --scores F`, `new-scores
 //!   --progress F --estimates F --scores F`, `window-stats --since EPOCH --cap SECS --progress F`
 //!   and `live --progress F --estimates F [--phases]` (latest_live with `--phases`, else live_now).
+//! - The ETA readers `eta` and `accuracy`, and `forecast` and `forecast-text`: cli/eta.rs.
 //! - The textfile lines: `bench-prom --window-h H --vitals SPEC --pipeline F --kpis F --windows F
 //!   --requested F --prio F`, `projects-prom` (hub's projects JSON on stdin) and `after-merge-prom
 //!   --since EPOCH` (queue items on stdin); `vitals --spec SPEC` prints BENCH_VITALS as JSON.
@@ -92,30 +93,26 @@
 //! - `forecast-scores --rows FILE --todo FILE --now EPOCH --horizon HOURS`: one compact score a
 //!   line for each frozen forecast in FILE that resolved.
 //!
-//! The reds ops (reds.sh's math over what it gathered):
-//!
-//! - `reds-json --live FILE --watches FILE --holds FILE --parsed FILE --alerted FILE
-//!   --quarantined FILE --now EPOCH --hold-s SECONDS --samples N`: reds_json's rows, one compact
-//!   row a line, from the queue items' array on stdin; `--live` is a file of keys, one a line, the
-//!   rest each a JSON value in its file.
-//! - `reds-counts --fix EPOCH --partial RC` and `reds-table --days N --backs B`: those rows, read
-//!   on stdin, as the reds KPI lines (`?` for reds_unfixed when RC is not 0) and as cmd_reds' text
-//!   (naming each red queued again after B or more closes).
-//!
-//! The asks ops read ask_rows' array on stdin:
-//!
-//! - `asks-page --last TEXT`: the digest page, the sessions sampled at TEXT.
-//! - `asks-line --top K --max N`: the one plain line, the first K asks that fit in N codepoints.
-//! - `asks-counts --stale-days D`: the ledger's asks_pending and asks_stale lines.
+//! - `pipeline-json --now EPOCH --registry FILE --limits FILE --profile P --intake-dir DIR
+//!   --intake-tail N [--ingest FILE] [--conf-dir DIR] [--stopped FILE] [--items FILE] [--done FILE]
+//!   [--feed FILE] [--record FILE] [--verdicts FILE] [--headroom FILE] [--passes FILE]
+//!   [--low-water N] [--holder HOST]`: chain.sh's pipeline snapshot, compact, over the reads it
+//!   gathered; a source with no flag is one it could not read, so its numbers are null. Exits 1
+//!   when the stage registry cannot be read.
+
+mod eta;
 
 use super::{
-    board, churn, findings, flow, kpi, live, outcomes, prom, queue, requests, review, routes,
-    sample, startup,
+    board, churn, findings, flow, forecast, kpi, live, outcomes, pipeline, prom, queue, requests,
+    review, routes, sample, startup,
 };
 use crate::call::Call;
 use crate::json;
 use std::io::{Read, Write};
 use std::path::Path;
+
+mod chain;
+mod leadops;
 
 pub use crate::call::EX_USAGE;
 
@@ -324,21 +321,17 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         "findings-open" => op_open(c)?,
         "loop-episodes" => op_loop(c)?,
         "health-rows" => op_health(c)?,
-        _ if sample_op(c)? => {}
+        _ if sample_op(c)? || eta::op(c)? => {}
         _ if prom_op(c)? => {}
         op if op.starts_with("review-") => review_op(c)?,
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "startup" => return startup_op(c),
         "churn" => return churn_op(c),
-        _ if table_op(c)? => {}
+        _ if queue_requests_op(c)? || flow_op(c)? || chain::op(c)? || super::scorecard::op(c)? => {}
+        _ if super::reds_ops::op(c)? => {}
         _ => return routes_op(c).map(|()| 0),
     }
     Ok(0)
-}
-
-/// Runs a queue, requests, flow, scorecard, reds or asks op; false for any other op.
-fn table_op(c: &Call) -> Result<bool, Fail> {
-    Ok(queue_requests_op(c)? || flow_op(c)? || super::scorecard::op(c)? || super::reds_ops::op(c)?)
 }
 
 /// The red routes ops (routes.rs). stdin is read as text_of reads it, a bad byte as U+FFFD (as
@@ -515,11 +508,7 @@ fn sample_op(c: &Call) -> Result<bool, Fail> {
                 default_min: real(c, "--default-min")?,
                 basis_min: real(c, "--basis-min")?,
             };
-            let cal = sample::Cal {
-                min_n: real(c, "--cal-min-n")?,
-                lo: real(c, "--cal-lo")?,
-                hi: real(c, "--cal-hi")?,
-            };
+            let cal = eta::cal_of(c)?;
             let t = whole::<i64>(c, "--now")?;
             // a missing flag is a usage error before a missing progress file is a read error
             let (e, s) = (rows_at(c, "--estimates")?, rows_at(c, "--scores")?);
@@ -1004,13 +993,14 @@ fn render(c: &Call, v: &json::Value, text: fn(&json::Value) -> String) -> Result
     })
 }
 
-/// The flow ops (flow.rs); false for an op that is none of them.
+/// The flow ops (flow.rs), pipeline-json (pipeline/) and the lead-time and wants ops (cli/leadops.rs); false for an op that is none of them.
 fn flow_op(c: &Call) -> Result<bool, Fail> {
     match c.op.as_str() {
         "flow" => flow_cmd(c)?,
         "vs" => vs_cmd(c)?,
         "forecast-scores" => scores_cmd(c)?,
-        _ => return Ok(false),
+        "pipeline-json" => pipeline_cmd(c)?,
+        _ => return leadops::op(c),
     }
     Ok(true)
 }
@@ -1053,7 +1043,63 @@ fn scores_cmd(c: &Call) -> Result<(), Fail> {
     print(&out)
 }
 
-const SWITCHES: [&str; 8] = [
+/// pipeline-json: the pipeline snapshot over the sources chain.sh gathered.
+fn pipeline_cmd(c: &Call) -> Result<(), Fail> {
+    const OPTIONAL: [&str; 13] = [
+        "--ingest",
+        "--conf-dir",
+        "--stopped",
+        "--items",
+        "--done",
+        "--feed",
+        "--record",
+        "--verdicts",
+        "--headroom",
+        "--passes",
+        "--low-water",
+        "--holder",
+        "--intake-dir",
+    ];
+    let required = [
+        "--now",
+        "--registry",
+        "--limits",
+        "--profile",
+        "--intake-tail",
+    ];
+    flags_only(c, &[&OPTIONAL[..], &required].concat())?;
+    let path = |f: &str| c.flag(f).map(Path::new);
+    let low_water = match c.flag("--low-water") {
+        Some(_) => Some(whole::<f64>(c, "--low-water")?),
+        None => None,
+    };
+    let src = pipeline::Sources {
+        t: whole(c, "--now")?,
+        registry: Path::new(need(c, "--registry")?),
+        limits: Path::new(need(c, "--limits")?),
+        profile: need(c, "--profile")?,
+        ingest: path("--ingest"),
+        conf_dir: path("--conf-dir"),
+        intake_dir: c.flag("--intake-dir"),
+        intake_tail: whole(c, "--intake-tail")?,
+        stopped: path("--stopped"),
+        items: path("--items"),
+        done: path("--done"),
+        feed: path("--feed"),
+        record: path("--record"),
+        verdicts: path("--verdicts"),
+        headroom: path("--headroom"),
+        passes: path("--passes"),
+        low_water,
+        holder: c.flag("--holder").unwrap_or(""),
+    };
+    print(&(pipeline::json(&src).map_err(Fail::Read)?.to_json() + "\n"))
+}
+
+const SWITCHES: [&str; 12] = [
+    "--no-items",
+    "--cells",
+    "--report",
     "--phases",
     "--hourly",
     "--text",
@@ -1062,6 +1108,7 @@ const SWITCHES: [&str; 8] = [
     "--no-asks",
     "--no-events",
     "--no-merges",
+    "--count",
 ];
 
 pub fn run(args: &[String]) -> i32 {

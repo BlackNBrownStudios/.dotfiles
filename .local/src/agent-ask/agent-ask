@@ -26,12 +26,13 @@
 #                       agent-web from its page); the judge, an agent and a relay leave it to them
 #     A knowledge ask is routed at post, once the judge names its type (see "KNOWLEDGE ASKS"):
 #     a credential we hold is refused (exit 2, the mint path on stderr), and an action (a
-#     physical one, or a credential we do not hold) becomes a hold plus a `run(` human-sheet row
-#     at #high, with no ask (exit 2, the hold on stderr). sweep routes one post left pending. One
-#     with a resume or a blocker routes too: its hold carries it, and a later post on that blocker
-#     joins it (exit 2).
-#   agent-ask released <id> <hold>      a routed ask's hold was released: answer it `done`, once, so
-#                                       its resume runs (agent-hold release calls it)
+#     physical one, or a credential we do not hold) becomes a `run(` human-sheet row at #high and
+#     no hold: the ask stands for the act while the row is open (exit 2, "ask <id> stands for it" on
+#     stderr). sweep routes one post left pending. One with a resume or a blocker routes too, and
+#     a later post on that blocker or of the same question joins it (exit 2).
+#   agent-ask released <id> [<hold>]    a routed ask's sheet row is closed (or, with a <hold>, its hold
+#                                       was released): answer it `done`, once, so its resume runs
+#                                       (assume-due runs it; agent-hold release calls the hold form)
 #   agent-ask decision <id>             the human's answer on one line: question, answer, its meaning
 #   agent-ask answer-names <id>         each option the human's answer names, one per line; none: free text
 #   agent-ask capability-keys           the keys of capabilities.md's human-only table, one per line
@@ -117,8 +118,8 @@
 #   agent-ask assume-due                answer every armed ask whose wait has passed, once it
 #                                       re-checks, and every ask whose check passes on its
 #                                       host; judge once more one ask whose judge
-#                                       call post's guard ended; answer each routed ask whose hold
-#                                       is gone (ask/due.rs settle_released); run `expire`; put an agent-answered ask
+#                                       call post's guard ended; answer each routed ask whose sheet row
+#                                       is closed or hold gone (ask/due.rs settle_released); run `expire`; put an agent-answered ask
 #                                       something still holds back to pending (agent-ask-due.service,
 #                                       which fleet-state.service starts each pass)
 #   agent-ask expire [--dry-run]        cancel each ask on a board row the human answered since it
@@ -167,7 +168,7 @@
 # the answer into a live session, puts each waiting queue item the ask names whose session ended back
 # in the queue with the decision in its next brief, and hands the id to `ask-resume`, which runs the ask's `resume`
 # command (detached, through agentctl-run) and exits silently for an ask that has none. A prompt
-# `resume` runs only when no live session has the answer (start_resume): a live asker carries on. Every
+# `resume` runs only when no live session has the answer (ask/deliver.rs start_resume): a live asker carries on. Every
 # surface that answers - agent-web, fleet.sh, a bare CLI call - gets that for free, so no surface
 # can record an answer that silently goes nowhere. `resumable` + `mark-resumed` remain
 # the queue behind it: `ask-resume --all` drains it by hand as a backstop for an answer
@@ -231,12 +232,6 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 . "$SPLIT_DIR/lib/session.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/store.sh"
-# shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/post.sh"
-# shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/view.sh"
-# shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/deliver.sh"
 # <<< fleet-split
 
 set -uo pipefail
@@ -248,10 +243,8 @@ ASK_SELF=${BASH_SOURCE[0]}   # this script's own path, to run it again (judge); 
 : "${AGENT_ASK_QUEUE_CMD:=agent-queue}"
 # settings: what applies an ask's `set:` on the human's answer (ask/answer.rs setting)
 : "${AGENT_ASK_SETTINGS_CMD:=$ASK_BIN/settings}"
-# jq: a dollar amount to the cent ("$0.08"), for the card's telemetry line and trace's call line.
-JQ_MONEY='def money: (. * 100 | round) as $c | "$\($c / 100 | floor).\($c % 100 | tostring | if length < 2 then "0" + . else . end)";'
 : "${AGENT_ASK_QUESTION_MAX:=150}"
-# The words that make an approval a question about a duplicate or already-done item (drop_evidence_refusal, post).
+# The words that make an approval a question about a duplicate or already-done item (ask/post.rs drop_evidence_refusal).
 : "${AGENT_ASK_DROP_EVIDENCE_WORDS:=duplicate|dup of|already (done|landed|merged|shipped|built)|done by|landed by}"
 : "${AGENT_ASK_JUDGE_CMD:=agentctl-run --agent ask-judge}"
 # The guard on post's foreground judge call (seconds); past it the ask stays with the human.
@@ -268,12 +261,12 @@ JUDGE_KILL_WAIT=5
 : "${AGENT_ASK_DEMOTE_PRECISION:=85}" "${AGENT_ASK_DEMOTE_MIN:=10}"
 : "${AGENT_ASK_DEMOTED:=$HOME/.local/state/agent-ask/demoted}"
 : "${AGENT_ASK_JUDGE_BOARD:=agent-runtime}"
+# mechanism: wait-delivered's guard (seconds), so a delivery that never runs ends the wait in the state it is in.
+: "${AGENT_ASK_WAIT_TIMEOUT:=120}"
 # PARK_DAYS: how long `park` with no --until keeps an ask off the boards, by the held item's priority.
 : "${AGENT_ASK_PARK_CONF:=$HOME/.config/agent-ask/park.conf}"
 # human-actions.conf: the human-only actions whose posts share one ask (post, "One ask per blocker").
 : "${AGENT_ASK_ACTIONS_CONF:=$HOME/.config/agent-ask/human-actions.conf}"
-# shellcheck source=../lib/exit-codes.sh
-. "$ASK_BIN/../lib/exit-codes.sh"   # EX_TEMPFAIL: a pane another send holds
 # shellcheck source=../lib/settings.sh
 . "$ASK_BIN/../lib/settings.sh"   # settings_runner_enabled: ask_runner_off; settings_require: runner.ask-judge.PRECEDENTS and PROMOTE_BAR_<LEVEL>
 # shellcheck source=../lib/judge.sh
@@ -290,12 +283,12 @@ JUDGE_KILL_WAIT=5
 . "$ASK_BIN/../lib/caller.sh"   # caller_is, caller_in_session, caller_session: agent-panel caller
 ASKS_ROOT="$(ask_root)" || exit 2
 # shellcheck source=../lib/dispatch-wake.sh
-. "$ASK_BIN/../lib/dispatch-wake.sh"
+. "$ASK_BIN/../lib/dispatch-wake.sh"   # dispatch_wake: ask/deliver.rs start_held runs it
 # The panels' palette (C_*): a card reads like the panel that shows it and follows a theme swap.
 # shellcheck source=../src/tmux/panel-palette.sh
 . "$ASK_BIN/../src/tmux/panel-palette.sh"
 # shellcheck source=../lib/origin-repo.sh
-. "$ASK_BIN/../lib/origin-repo.sh"   # is_linked_checkout
+. "$ASK_BIN/../lib/origin-repo.sh"   # is_linked_checkout: ask/reopen.rs runs it
 # shellcheck source=../lib/claude-transcript.sh
 . "$ASK_BIN/../lib/claude-transcript.sh"   # session_transcript
 # shellcheck source=../lib/typed-prefixes.sh
@@ -348,8 +341,6 @@ FM_FLAT=1   # an ask is flat: no line of it is a body
 # on the same file, post's own write) says so with FM_LOCKED=1, since a second flock on it would wait on
 # the caller itself.
 
-# --- post ------------------------------------------------------------------
-
 # --- blockers --------------------------------------------------------------
 #
 # A BLOCKER IS ONE ASK. `post --blocker <owner/repo>:<cause>` names something outside the session
@@ -376,10 +367,6 @@ GH_CHECK='gh auth status --hostname github.com --active'
 # The guard on one check (seconds): a check reaches a network or a host. Any failure (a host out of
 # reach, no network, the timeout) reads as not passed, so nothing is refused or answered on a guess.
 : "${AGENT_ASK_CHECK_TIMEOUT:=10}" # mechanism: a guard on each check that reaches a host, no operator choice
-# check_passes <host> <command>: whether the command exits 0 on <host>, here or on a roster worker
-# through fleet_host_run. Each host and command runs once a run (CHECK_RAN), so one assume-due pass
-# costs one call per distinct check, inside agent-ask-due.service's start timeout.
-declare -gA CHECK_RAN=()
 
 # --- list / count ----------------------------------------------------------
 
@@ -437,10 +424,8 @@ REOPEN_RESUME='run: agent-ask reopen'
 usage() {
   awk 'NR==1 && /^#!/ {next} /^#/ {sub(/^# ?/,""); print; next} {exit}' "$0"
 }
-# --- trace -----------------------------------------------------------------
-
-# The roster and the one ssh path to a worker (fleet_host_run, fleet_panel_row): deliver_to_session
-# types into a session that runs on another machine through it.
+# The roster and the one ssh path to a worker (fleet_host_run, fleet_panel_row): ask/deliver.rs
+# runs fleet_host_run to type into a session that runs on another machine.
 # shellcheck source=../lib/fleet-hosts.sh
 . "${FLEET_HOSTS_LIB:-$ASK_BIN/../lib/fleet-hosts.sh}"
 
@@ -461,24 +446,18 @@ sub="$1"; shift
 [[ " $ASK_READ_VERBS " == *" $sub "* ]] || [[ "$ASKS_ROOT/" != "$(store_root)/"* ]] ||
   [ -n "${AGENT_STORE_HOOK:-}" ] || trap 'AGENT_STORE_HOOK=1 store-sync --now --bg 2>/dev/null' EXIT
 case "$sub" in
-  post)   cmd_post "$@" ;;
-  card)   cmd_card "$@" ;;
+  post|card|check|trace) ask_store "$sub" -- "$@" ;;   # ask/post.rs, view.rs, check.rs, trace.rs
   capability-keys) capability_keys "$AGENT_ASK_CAPABILITIES_DOC" ;;   # fleet-bench triage reads them
-  target) cmd_target "$@" ;;
-  reopen-on-answer) cmd_reopen_on_answer "$@" ;;
-  reopen) cmd_reopen "$@" ;;
+  target|reopen-on-answer|reopen) ask_store "$sub" -- "$@" ;;   # ask/reopen.rs
   live-sessions) live_session_ids ;;   # the questions panel marks the rest dead
   titles) session_titles ;;
   # agent-web's audited route names this process in AGENT_AUDITED; the native answer reads its parent.
   answer) [ "${AGENT_AUDITED:-}" != "$PPID" ] || export AGENT_AUDITED=$$; ask_store answer -- "$@" ;;
   return|said|cancel|released|settle-session) ask_store "$sub" -- "$@" ;;   # ask/relay.rs, settle.rs, answer.rs
   park|unpark|recommend|line) ask_store "$sub" -- "$@" ;;   # ask/due.rs
-  check)        cmd_check "$@" ;;
   judge|precedents|standing|batch|sweep|assume-due|expire) ask_store "$sub" -- "$@" ;;   # ask/judge.rs, learn.rs, due.rs
-  deliver)      cmd_deliver "$@" ;;
+  deliver|wait-delivered) ask_store "$sub" -- "$@" ;;   # ask/deliver.rs
   delivery-seen|mark-resumed) ask_store "$sub" -- "$@" ;;   # ask/state.rs
-  wait-delivered) cmd_wait_delivered "$@" ;;
-  trace)        cmd_trace "$@" ;;
   -h|--help|help) usage ;;
   *) echo "agent-ask: unknown command '$sub'" >&2; usage; exit 1 ;;
 esac

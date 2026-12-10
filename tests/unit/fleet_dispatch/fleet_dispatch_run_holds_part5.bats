@@ -9,6 +9,7 @@ load 'fleet_dispatch_run_holds'
 # ar-4912: every `--want` stamps #requested, a session's wind-down leftovers included, so an item an
 # agent filed (asker=agent) counts under the cap; the human's own (asker=human) still passes it.
 @test "project share: a #requested item an agent filed (asker=agent) waits at the cap; the human's starts" {
+  export ACCT_FLEET_CAP=1
   project game beta "$SANDBOX/repos/game"
   project app beta "$SANDBOX/repos/app"
   share_history 1 1
@@ -51,7 +52,7 @@ load 'fleet_dispatch_run_holds'
   row app human 'fix app crash' "- [ ] fix app crash #low $T"
   verdict app human 'fix app crash' dispatch
   share_history 1 0
-  DISPATCH_PER_PASS=0 run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
   assert_success
   refute_output --partial "so the board fills from other projects"
   local f
@@ -74,7 +75,7 @@ load 'fleet_dispatch_run_holds'
   verdict game human 'fix crash on load' dispatch
   row game human 'fix crash on save' "- [ ] fix crash on save #high $T"
   verdict game human 'fix crash on save' dispatch
-  DISPATCH_PER_PASS=0 run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
   assert_success
   local old fresh
   old=$(agent-queue list --json --state queued 2>/dev/null | jq -r 'select(.title | test("load")) | .slug')

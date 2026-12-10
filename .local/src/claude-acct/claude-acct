@@ -46,7 +46,7 @@
 #                        # exit 1 when the gateway cannot be read, 3 when the source is none or not a litellm-key row
 #   claude-acct usage-source <name>
 #                        # one source row's usage JSON, read on this host; exit 3 when no row has the name. Another
-#                        # host's claude-acct asks the host a row's host= names for it (read_remote)
+#                        # host's claude-acct asks the host a row's host= names for it (store read-remote)
 #   claude-acct source-host <name>
 #                        # the host that reads the source when its host= names others than this one, else nothing
 #   claude-acct check tokens # a line per token that is missing, expired or inside TOKEN_WARN_DAYS (pace.conf; token-expiry reads them), exit 1, 2 when rbw cannot be read
@@ -94,15 +94,15 @@
 #
 # Accounts: ~/.config/claude-acct/accounts, one `name dir` per line (`-` = default).
 # Sources: ~/.config/claude-acct/sources, one `name kind ref [reserve=N] [rpm=N run_rpm=N] [run_usd=N] [rpd=N] [parent=name] [priority=must|low] [host=a,b]`
-# per line (host: the hosts that read the row, by hostname, CLAUDE_ACCT_HOST overriding it; any other host asks the first of them, read_remote), for every source that is not a Claude account (read by this script only; cl and
+# per line (host: the hosts that read the row, by hostname, CLAUDE_ACCT_HOST overriding it; any other host asks the first of them, store read-remote), for every source that is not a Claude account (read by this script only; cl and
 # agent-panel read accounts). Kinds: codex (ref: the Codex sessions dir; the plan's rate limits come
 # from the newest rollout), agy (ref: an AI Pro quota group's bucket stem; its windows from
 # `agy -p /usage`), litellm-key (ref: a key file; its budget from /key/info), litellm-team
 # (ref: a key file of a member; the team's budget from /team/info). reserve overrides RESERVE_PCT,
 # rpm (the provider's request limit) over run_rpm (what one run draws) caps the running queue items on the
 # source, the one count cap a source has (no hand-set count, ar-8419); run_usd (what one run costs) paces
-# a route with a deployment budget to the runs that budget carries a window (route_paced); rpd (requests a UTC day) refuses a
-# --model route once its requests since 00:00 UTC reach it (route_rpd); parent names a pool the source spends inside:
+# a route with a deployment budget to the runs that budget carries a window (store route-paced); rpd (requests a UTC day) refuses a
+# --model route once its requests since 00:00 UTC reach it (store route-rpd); parent names a pool the source spends inside:
 # a source has room only when its parent does. A harness is tied to its source by `source` in
 # harnesses.json. Every kind is normalized to the one usage row, so room, status and the textfile
 # treat all sources alike. Each source is in exactly one of the two files. Each cap token (not run_rpm,
@@ -132,7 +132,7 @@ ACCT_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 HARNESSES="${CLAUDE_ACCT_HARNESSES:-${XDG_CONFIG_HOME:-$HOME/.config}/agentctl/harnesses.json}"
 CACHE="${CLAUDE_ACCT_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/claude-acct}"
 TTL="${CLAUDE_ACCT_TTL:-300}"
-NUM_RE='^[0-9]*\.?[0-9]+$'   # a sources-file number: rpm, run_rpm, run_usd, and a route's max_budget
+NUM_RE='^[0-9]*\.?[0-9]+$'   # a sources-file number: rpm, run_rpm, run_usd
 MAIN_DIR="$HOME/.claude"
 usage() { sed -n '3,/^$/s/^# \{0,1\}//p' "$0"; }
 PROC="${CLAUDE_ACCT_PROC:-/proc}"
@@ -142,6 +142,20 @@ PROC="${CLAUDE_ACCT_PROC:-/proc}"
 # is its one reader). The front serves it natively and never checks skew; its failure is the caller's
 # (the unbuilt front: cargo build --release --locked --manifest-path .local/src/fleet/Cargo.toml).
 acct_store() { "$ACCT_BIN/claude-acct" store "$1" --proc "$PROC" --home "$HOME" "${@:2}"; }
+# now_s -> the clock a report reads: CLAUDE_ACCT_NOW, else date +%s (the mac-mini bash may predate 5)
+now_s() { printf '%s' "${CLAUDE_ACCT_NOW:-$(date +%s)}"; }
+# acct_route <op> [word...] -> a gateway or route probe in the Rust core (src/acct/route.rs): source-host,
+# read-remote, gateway-get, gateway-refused, route-refused, route-paced, route-rpd. It reads the cache, its TTL,
+# harnesses.json, this host's name and the clock from these flags, and Prometheus through prom.sh; the PROM_TIMEOUT
+# prefix exports the guard to the store and its prom.sh bridge only. date +%s, since the mac-mini bash may predate 5.
+acct_route() { acct_probe "$1" -- "${@:2}"; }
+# acct_probe <op> [flag value...] [-- word...]: acct_route's flags with the op's own, for an op that takes more than words (room-source).
+# The report ops (src/acct/report.rs: status, textfile, room, room-source, check-*, cost, model-ids, gateway-snapshot, allowance,
+# fleet-line) take the usage rows on stdin and print the verb's answer; lib/report.sh reads the rows and writes the textfile.
+acct_probe() {
+    PROM_TIMEOUT=$PROM_TIMEOUT acct_store "$1" --cache "$CACHE" --ttl "$TTL" --harnesses "$HARNESSES" --lib "$ACCT_BIN/../lib" --sources "$SRC_CONF" \
+        --me "${CLAUDE_ACCT_HOST:-${HOSTNAME%%.*}}" --now "$(now_s)" "${@:2}"
+}
 # accounts -> "name US dir" per account (US = \037, never collapsed like a tab), dir empty for the main one.
 accounts() { acct_store accounts; }
 # A front that cannot say it (unbuilt, or built before the op) stops every verb here, not later as an

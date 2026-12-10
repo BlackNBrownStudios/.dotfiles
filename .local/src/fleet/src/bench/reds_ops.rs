@@ -1,5 +1,21 @@
 //! The reds and asks store ops (`fleet-bench store reds-*`, `asks-*`): the flags of reds.sh's and
 //! ledger.sh's calls read into reds.rs and ledger.rs, and their text printed.
+//!
+//! The reds ops (reds.sh's math over what it gathered):
+//!
+//! - `reds-json --live FILE --watches FILE --holds FILE --parsed FILE --alerted FILE
+//!   --quarantined FILE --now EPOCH --hold-s SECONDS --samples N`: reds_json's rows, one compact
+//!   row a line, from the queue items' array on stdin; `--live` is a file of keys, one a line, the
+//!   rest each a JSON value in its file.
+//! - `reds-counts --fix EPOCH --partial RC` and `reds-table --days N --backs B`: those rows, read
+//!   on stdin, as the reds KPI lines (`?` for reds_unfixed when RC is not 0) and as cmd_reds' text
+//!   (naming each red queued again after B or more closes).
+//!
+//! The asks ops read ask_rows' array on stdin:
+//!
+//! - `asks-page --last TEXT`: the digest page, the sessions sampled at TEXT.
+//! - `asks-line --top K --max N`: the one plain line, the first K asks that fit in N codepoints.
+//! - `asks-counts --stale-days D`: the ledger's asks_pending and asks_stale lines.
 
 use super::cli::{
     first_at, flags_only, need, number, print, stdin_value, stdin_values, whole, Fail,

@@ -358,7 +358,9 @@ fn a_stranded_waiting_item_is_no_queue_need() {
     // The live shapes of 2026-12-06: parked by a note (fin-8), and a partial whose PR merged
     // (lets-harmonic-phoenix-p5).
     let mut parked = waiting_on("parked", None, gone);
-    parked.note = Some("session repo-agent-8 ended: waiting with no ask, PR or report".into());
+    parked.note = Some(crate::display::Shown::note(
+        "session repo-agent-8 ended: waiting with no ask, PR or report",
+    ));
     let mut partial = waiting_on("partial", None, gone);
     partial.pr = Some("o/r#7".into());
     // Negative controls: a report for the human to read, and a live session.

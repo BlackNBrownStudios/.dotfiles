@@ -79,6 +79,45 @@ queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' 
   assert_output --partial "red item keeps its own place"
 }
 
+@test "ar-8544: place --up and --down move a queued row one step in the order list gives, and stop at the ends" {
+  "$AQ" add --project game --slug a-high "a"
+  "$AQ" add --project game --slug b-high "b"
+  "$AQ" add --project game --slug c-high "c"
+  "$AQ" add --project game --slug r-red --priority low --tags "red cause:x" "r"
+  assert_equal "$(queued_order)" 'r-red a-high b-high c-high '
+  run "$AQ" place c-high --up
+  assert_success
+  assert_equal "$(queued_order)" 'r-red a-high c-high b-high '
+  run "$AQ" place c-high --up
+  assert_success
+  assert_equal "$(queued_order)" 'r-red c-high a-high b-high '
+  # The head of the unred rows has nowhere to go; a red does not count as the row above.
+  run "$AQ" place c-high --up
+  assert_success
+  assert_output --partial "already at the head"
+  assert_equal "$(queued_order)" 'r-red c-high a-high b-high '
+  run "$AQ" place c-high --down
+  assert_success
+  assert_equal "$(queued_order)" 'r-red a-high c-high b-high '
+  run "$AQ" place b-high --down
+  assert_success
+  assert_output --partial "already at the tail"
+  assert_equal "$(queued_order)" 'r-red a-high c-high b-high '
+}
+
+@test "ar-8544: place --up and --down refuse a red row, a slug that is not queued, and a second slug" {
+  "$AQ" add --project game --slug a-high "a"
+  "$AQ" add --project game --slug r-red --tags "red cause:x" "r"
+  run "$AQ" place r-red --up
+  assert_failure
+  assert_output --partial "red item keeps its own place"
+  run "$AQ" place nothing --down
+  assert_failure
+  assert_output --partial "nothing queued with slug nothing"
+  run "$AQ" place a-high --up other
+  assert_failure
+}
+
 @test "ar-8246: a start deletes the place, so a requeued item does not jump the queue again" {
   "$AQ" add --project game --slug a-high "a"
   "$AQ" add --project game --slug b-high "b"

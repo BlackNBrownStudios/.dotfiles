@@ -87,6 +87,7 @@ load 'fleet_dispatch_run_holds'
 }
 
 @test "project share: at or over its cap a capped project's item waits and another project's starts; an empty table is off" {
+  export ACCT_FLEET_CAP=1
   two_items
   share_history 1 1
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom

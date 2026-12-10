@@ -126,12 +126,13 @@ exec claude-acct-room "$@"'
 
 # ar-6548: on 2026-11-28, 20 closes landed during a kick at its cap, which ended the rounds unread, and the path
 # unit dropped their wakes (it stops watching while the kick runs). A moved wake gets a round of its own.
-@test "a close that lands during a capped round gets a round of its own; a pass waiting on the lock or the last round ends them (ar-6548)" {
+@test "a close that lands during a round gets a round of its own; a pass waiting on the lock or the last round ends them (ar-6548)" {
   five_items
+  export ACCT_FLEET_CAP=2   # a round starts the two the room holds, so a second round has none to start
   rm -f "$FLEET_DISPATCH_DIR/.wake"   # the adds are wakes of their own
   # The first hold read is a close landing mid-round (agent-queue's wake); the reads after it move nothing.
   stub agent-hold "case \"\$*\" in 'check dispatch'*) [ -e '$SANDBOX/hold.done' ] || { : > '$SANDBOX/hold.done'; echo \"\$(date +%s) item-moved closed-mid-round\" > '$FLEET_DISPATCH_DIR/.wake'; };; esac; exit 0"
-  DISPATCH_PER_PASS=1 run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
   assert_success
   assert_output --partial 'round 2: pr waits '
   refute_output --partial 'round 2: gates'   # the gates are read once a kick (ar-7539)
@@ -143,8 +144,9 @@ exec claude-acct-room "$@"'
   # Negative control: a pass waiting on the lock ends the rounds, so the kick runs no round 2 and says so; it
   # picks nothing either, leaving the queue to that pass (kick_yields, ar-8430).
   # The kick is the waiting pid here, exec'd under the mark, so the mark names a live fleet-dispatch.
+  # The cap leaves room for two more, so it is the waiting pass that ends the kick, not the pace target.
   rm -f "$SANDBOX/hold.done"
-  DISPATCH_PER_PASS=1 run bash -c 'echo $$ > "$1/.pass-wait"; exec "$2" kick' _ "$FLEET_DISPATCH_DIR" "$REPO_ROOT/.local/bin/fleet-dispatch"
+  ACCT_FLEET_CAP=4 run bash -c 'echo $$ > "$1/.pass-wait"; exec "$2" kick' _ "$FLEET_DISPATCH_DIR" "$REPO_ROOT/.local/bin/fleet-dispatch"
   assert_success
   assert_output --partial 'kick: a pass waits on the lock, it starts the queue'
   refute_output --partial 'a wake landed during the round'   # one outcome line a round (ar-6548)
@@ -154,7 +156,7 @@ exec claude-acct-room "$@"'
   rm -f "$FLEET_DISPATCH_DIR/.pass-wait"
   # A wake that moves every round runs out the rounds, and the last line says the next kick reads it.
   stub agent-hold "case \"\$*\" in 'check dispatch'*) echo \"\$(date +%s%N) item-moved again\" > '$FLEET_DISPATCH_DIR/.wake';; esac; exit 0"
-  DISPATCH_PER_PASS=1 KICK_ROUNDS=2 run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  ACCT_FLEET_CAP=4 KICK_ROUNDS=2 run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
   assert_success
   assert_output --partial 'kick: rounds used up, a wake landed during its last round (KICK_ROUNDS=2)'
   wake_left_unread   # so the unit's stop starts the next kick for it (ar-7894)

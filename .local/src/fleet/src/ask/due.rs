@@ -4,7 +4,7 @@
 
 use super::reply::oneline;
 use super::sys::{self, fm_drop, fm_set, Env, Opt};
-use super::{answer, delay, judge, learn, list, relay, route, set};
+use super::{answer, check, delay, judge, learn, list, relay, route, set};
 use crate::{clock, json};
 use agent_core::asks::{files, Ask, Scope};
 use std::collections::HashMap;
@@ -51,23 +51,12 @@ fn drop_arm(file: &Path, more: &[&str]) {
     fm_drop(file, &keys);
 }
 
-/// The queue's session read of `check_settle`: an ask with a check and a host the pass settles
-/// when the check passes. The cheap tests are the function's own first returns.
-fn check_settle(file: &Path, ask: &Ask, keep_err: bool) -> bool {
+/// The cheap tests of `check::settle` first: most asks have no check, and the settle reads the queue.
+fn check_settle(env: &Env, file: &Path, ask: &Ask, keep_err: bool) -> bool {
     if ask.get("status") != "pending" || ask.get("check").is_empty() || ask.get("host").is_empty() {
         return false;
     }
-    let path = file.to_string_lossy();
-    sys::bash(
-        "check_settle \"$1\"",
-        &[&path],
-        &Opt {
-            quiet: !keep_err,
-            mute: true,
-            ..Opt::default()
-        },
-    )
-    .ok()
+    check::settle(env, file, keep_err)
 }
 
 /// Answer `id` as the judge (delivery, the board row, the resume); whether it took.
@@ -183,7 +172,7 @@ pub fn sweep(env: &Env, scope: &str) -> Out {
             continue;
         }
         let id = ask.get("id").to_string();
-        if check_settle(&f, &ask, false) {
+        if check_settle(env, &f, &ask, false) {
             let a = env.ask(&f);
             out += &format!(
                 "{}\t{id}\tanswered check\tcheck\t{}\n",
@@ -207,16 +196,26 @@ pub fn sweep(env: &Env, scope: &str) -> Out {
     (out, 0)
 }
 
-/// Answer each routed ask whose hold is gone, as its release does. Only an ask the hold carried (a
-/// resume or a blocker), and only once agent-hold reads the hold free.
+/// Answer each routed ask whose sheet row is closed, as the close does: `done`, delivered, so its
+/// resume runs. An ask routed before the row replaced the hold is answered only when it carries a
+/// resume or a blocker and agent-hold reads its hold free. One cancelled after it was routed is
+/// left, as `answer::released` refuses it.
 pub fn settle_released(env: &Env) {
     for (_, a) in all_files(env, Scope::All) {
-        if !a.routed() || (a.get("resume").is_empty() && a.get("blocker").is_empty()) {
+        if !a.routed() || !a.get("routed_cancelled").is_empty() {
             continue;
         }
-        let (id, hold) = (a.get("id"), a.get("routed_hold"));
+        let (id, row, hold) = (a.get("id"), a.get("routed_row"), a.get("routed_hold"));
+        if row.is_empty() && a.get("resume").is_empty() && a.get("blocker").is_empty() {
+            continue;
+        }
         if answer::released(env, id, hold).is_ok() {
-            eprintln!("agent-ask: {id} answered done: its hold {hold} is gone");
+            let by = if row.is_empty() {
+                format!("its hold {hold} is gone")
+            } else {
+                format!("its sheet row of ask {row} is closed")
+            };
+            eprintln!("agent-ask: {id} answered done: {by}");
         }
     }
 }
@@ -241,7 +240,7 @@ pub fn assume_due(env: &Env) -> Out {
     let now = env.now();
     for (f, a) in open_files(env) {
         if a.all("check").iter().any(|v| !v.is_empty()) {
-            check_settle(&f, &a, true);
+            check_settle(env, &f, &a, true);
         }
     }
     for (f, _) in open_files(env) {
@@ -291,12 +290,17 @@ pub fn assume_due(env: &Env) -> Out {
 
 /// Whether the asker's session sits in a dialog, or the bridge could not say: either holds the arm.
 fn in_dialog_or_unknown(id: &str, session: &str) -> bool {
-    match sys::probe("live_row \"$1\"", &[session]) {
-        sys::Probe::Failed => {
+    match sys::reads("live_row \"$1\"", &[session]) {
+        // live_row status 2: agent-panel list could not be read, so the session may sit in a dialog.
+        Err(2) => {
+            eprintln!("agent-ask: {id} not assumed yet: agent-panel list failed, so its session is unseen and may sit in a dialog");
+            true
+        }
+        Err(_) => {
             eprintln!("agent-ask: {id} held: the live_row bridge failed, so it cannot tell a dialog from none");
             true
         }
-        sys::Probe::Yes(row) if !row.is_empty() => match sys::probe("in_dialog \"$1\"", &[&row]) {
+        Ok(Some(row)) if !row.is_empty() => match sys::probe("in_dialog \"$1\"", &[&row]) {
             sys::Probe::No => false,
             sys::Probe::Yes(_) => true,
             sys::Probe::Failed => {

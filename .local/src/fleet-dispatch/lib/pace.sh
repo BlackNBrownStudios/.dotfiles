@@ -555,7 +555,7 @@ live_hand() {
 # to a harness whose source has room (a non-Claude lane's canary among them), one whose cached verdict (lane_cached) names such a harness, and at
 # most one unclassified item a slot (its verdict is cached when it routes nowhere, so a pass asks
 # model-lane little). Bound: the free slots of the sources with room (their cap less live: room --json max_live is rpm over run_rpm; 1 a pass for one
-# with no cap), at most DISPATCH_PER_PASS when set; start_items reads the gate again each start.
+# with no cap); start_items reads the gate again each start.
 # Rc FLOOR_SHUT when nothing is due.
 other_source_start() {
   local items rows slots open s v fresh
@@ -566,7 +566,6 @@ other_source_start() {
     | [.sources[]? | select(.room.ok == true and (.name as $n | any($s[]; . == $n)))
        | if .max_live then ([.max_live - (.live // 0), 0] | max) else 1 end] | add // 0' <<<"$rows" 2>/dev/null)
   [[ "$slots" =~ ^[0-9]+$ ]] && [ "$slots" -gt 0 ] || return "$FLOOR_SHUT"
-  [ "$PER_PASS" -gt 0 ] && [ "$slots" -gt "$PER_PASS" ] && slots=$PER_PASS
   items=$(fresh=0; while IFS= read -r s; do
     [ -n "$s" ] || continue
     if item_pinned "$s"; then
