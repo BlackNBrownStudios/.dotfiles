@@ -60,13 +60,15 @@ use crate::call::Call;
 use crate::json;
 use std::path::Path;
 
-/// Runs a reds-*, triage-*, hold-* or asks-* op; false for any other op.
+/// Runs a reds-*, hold-* or asks-* op or one of triage.rs's ops; false for any other op.
 pub(super) fn op(c: &Call) -> Result<bool, Fail> {
     match c.op.as_str() {
         op if op.starts_with("reds-") => reds_op(c)?,
         op if op.starts_with("hold-") => hold_op(c)?,
         op if op.starts_with("asks-") => asks_op(c)?,
-        op if op.starts_with("triage-") => triage_op(c)?,
+        // by name: the other triage-* ops (triage-route, -lookup, ...) are routes.rs's
+        "triage-log-rows" | "triage-log-recent" | "triage-unit-rows" | "triage-unit-gone"
+        | "triage-red-rows" | "triage-watch-since" => triage_op(c)?,
         _ => return Ok(false),
     }
     Ok(true)
@@ -271,9 +273,23 @@ fn asks_op(c: &Call) -> Result<(), Fail> {
 #[cfg(test)]
 mod tests {
     use super::super::cli::{run, EX_USAGE};
+    use crate::call::Call;
 
     fn run_args(a: &[&str]) -> i32 {
         run(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn a_routes_triage_op_is_left_to_routes() {
+        for op in [
+            "triage-route",
+            "triage-lookup",
+            "triage-coverage",
+            "triage-owned-closed",
+        ] {
+            let c = Call::parse(&[op.to_string()], &[]).unwrap();
+            assert!(matches!(super::op(&c), Ok(false)), "{op} is routes.rs's");
+        }
     }
 
     #[test]
