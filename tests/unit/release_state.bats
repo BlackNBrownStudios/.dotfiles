@@ -770,6 +770,30 @@ commit_tag() {
   [ "$(field web-preview '.pinned | [.value, .prev] | @json')" = '["pre-abc",null]' ]
 }
 
+@test "pinned: a submodule path pins the commit its gitlink records, with when and the one before" {
+  # A tool deployed as a dotfiles submodule: git show fails on a gitlink with "bad object".
+  local tmp="$SANDBOX/pusher" a=1111111111111111111111111111111111111111 b=2222222222222222222222222222222222222222
+  rm -rf "$tmp"; git clone -q "$ORIGIN" "$tmp" 2>/dev/null
+  git -C "$tmp" config user.email t@t; git -C "$tmp" config user.name t
+  git -C "$tmp" update-index --add --cacheinfo "160000,$a,.local/src/gungan"
+  GIT_COMMITTER_DATE=@1700000000 git -C "$tmp" commit -qm 'add gungan'
+  echo note > "$tmp/notes.txt"; git -C "$tmp" add notes.txt; git -C "$tmp" commit -qm unrelated
+  git -C "$tmp" push -q origin main 2>/dev/null
+  jq '.trackers.shop.targets += [{"id": "gungan", "channel": "prod", "pinned": {"repo": "infra", "path": ".local/src/gungan"}}]' \
+    "$PROJECT_MAP_FILE" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP_FILE"
+  run "$RS" refresh shop
+  assert_success
+  assert_equal "$(git -C "$CLONE" ls-tree origin/main .local/src/gungan | cut -c1-6)" 160000
+  assert_equal "$(field gungan '.pinned | [.value, .prev, .at, .error] | @json')" "[\"$a\",null,1700000000,null]"
+  git -C "$tmp" update-index --cacheinfo "160000,$b,.local/src/gungan"
+  GIT_COMMITTER_DATE=@1700000100 git -C "$tmp" commit -qm 'bump gungan'
+  git -C "$tmp" push -q origin main 2>/dev/null
+  run "$RS" refresh shop
+  assert_success
+  assert_equal "$(field gungan '.pinned | [.value, .prev, .at] | @json')" "[\"$b\",\"$a\",1700000100]"
+  assert_equal "$(field gungan .pinned.value)" "$(git -C "$CLONE" ls-tree origin/main .local/src/gungan | awk '{print $3}')"
+}
+
 @test "released: each commit's first tag on the line, none yet as null, an unknown commit as an error" {
   ship "first (#1)" web-v1.0.0
   ship "second (#2)" other-v9.0.0
