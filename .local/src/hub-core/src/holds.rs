@@ -128,10 +128,11 @@ pub fn dir() -> PathBuf {
     agent_core::store::env_dir("AGENT_HOLD_DIR", "holds")
 }
 
-/// The `by:` of a hold agent-ask set for an action, with a sheet row the human closes.
+/// The `by:` of a hold agent-ask set for an action, with a sheet row the human closes. Only asks
+/// routed before the row replaced the hold (ar-8573) still carry one; new routed asks write none.
 pub const CHORE_SETTER: &str = "agent-ask";
 
-/// True while a row not ticked `[x]` carries `agent-hold release <resource>)` on a lab sheet or in
+/// True while a row not ticked `[x]` carries `agent-hold release <resource>)` (the legacy row text) on a lab sheet or in
 /// the outbox (agent-core's `sheet_rows`, which says what counts as a row). agent-hold's
 /// `chore_row_open` is the same test for the `hold-age` watch.
 pub fn chore_open(notes: &Path, resource: &str) -> bool {

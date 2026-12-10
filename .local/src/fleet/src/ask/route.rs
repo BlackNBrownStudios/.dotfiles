@@ -471,9 +471,10 @@ pub fn hold_free(env: &Env, hold: &str) -> bool {
 
 /// The ask was routed and the human has not done the action yet: the sheet row it names is still
 /// open (`routed_row:`), or, on an ask routed before the row replaced the hold, its hold is still
-/// set (`routed_hold:`). A sheet that cannot be read is no proof the row closed, so it stands.
+/// set (`routed_hold:`). One cancelled after it was routed (`routed_cancelled:`) stands for nothing: the act
+/// is off, whatever its row says. A sheet that cannot be read is no proof the row closed, so it stands.
 pub fn routed_stands(env: &Env, ask: &Ask) -> bool {
-    if !ask.routed() {
+    if !ask.routed() || !ask.get("routed_cancelled").is_empty() {
         return false;
     }
     match ask.get("routed_row") {

@@ -1,8 +1,9 @@
 //! Which rows of the human's sheets are still open: the one reader of the lab sheets
-//! (`<notes>/lab/**/README.md`) and the outbox (`<notes>/outbox.md`, where a row waits for
-//! inbox-triage). agent-ask asks it whether the row an action ask filed is still open (its answer
-//! is the row's close), hub-core's `chore_open` whether a chore hold's row is. Only those files: a
-//! doc quoting a row is no record of it.
+//! (`<notes>/lab/**/README.md`), the work profiles' sheets (`<notes>/employment/**/README.md`) and
+//! the outbox (`<notes>/outbox.md`, where a row waits for inbox-triage). agent-ask asks it whether
+//! the row an action ask filed is still open (its answer is the row's close), hub-core's
+//! `chore_open` whether a chore hold's row is. Only those files: a doc quoting a row is no record
+//! of it.
 
 use std::path::Path;
 
@@ -41,7 +42,7 @@ pub fn find_open_row<T>(notes: &Path, find: &dyn Fn(&str) -> Option<T>) -> Optio
     if let Some(hit) = read(&notes.join("outbox.md")) {
         return Some(hit);
     }
-    let mut stack = vec![notes.join("lab")];
+    let mut stack = vec![notes.join("lab"), notes.join("employment")];
     while let Some(d) = stack.pop() {
         let Ok(rd) = std::fs::read_dir(&d) else {
             continue;
@@ -178,5 +179,18 @@ mod tests {
         std::fs::write(&sheet, under("- [ ]x", "was:")).unwrap();
         assert!(!ask_row_open(&n, "Ab12"));
         std::fs::remove_dir_all(&n).unwrap();
+    }
+
+    #[test]
+    fn a_work_profile_sheet_counts() {
+        let n = tree("work");
+        let dir = n.join("employment/jobs/acme");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("README.md"),
+            "- [ ] run(acme): plug in the drive? (agent-ask Wk12; close this row when done)\n",
+        )
+        .unwrap();
+        assert!(ask_row_open(&n, "Wk12"));
     }
 }
