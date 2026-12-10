@@ -1,7 +1,7 @@
 # shellcheck shell=bash
-# store-sync's queue twins, sourced by .local/bin/store-sync at start: the copies of one item a clean merge
+# store-sync's queue twins, sourced by .local/bin/store-sync at start: the copies of one item a clean or settled merge
 # leaves in two places, found (open_twins, slug_twins) and dropped from the merge commit (drop_twins). sync_one
-# calls them; they use its g and log.
+# calls merge_settle; they use its g, log and settle_closes.
 
 # open_twins <tree> -> the paths in <tree> of an item open (queued, running, waiting, review) that
 # queue/done/ also holds, one a line. A close on one side and a move on the other that git does not pair
@@ -71,4 +71,30 @@ drop_twins() {
   rm -f "$idx"
   [ "$rc" = 0 ] || return 1
   g commit-tree "$t" -p HEAD -p "$1" -m "$4, a twin dropped: ${paths[*]##*/}"
+}
+
+# merge_settle <ref> <merge-tree exit> <merge-tree output> <message>: the merge of HEAD and <ref> that sync_one
+# fast-forwards to in place of a plain `git merge`, in MERGED, and the open copies it dropped, one a line, in
+# DROPPED (record_kept_closes): a conflict settle_closes settles, or a clean merge, each less its twins. MERGED is
+# empty for a clean merge with no twin, and for a conflict nothing settles. Twins go from a settled merge too:
+# a close conflict in the sync gap two hosts each added one slug in kept both copies, and agent-queue refused
+# the slug, so dispatch never started it (ar-8392).
+merge_settle() {
+  local ref="$1" trc="$2" tree="$3" msg="$4" base='' twins dt
+  MERGED='' DROPPED=''
+  if [ "$trc" = 1 ] && MERGED=$(settle_closes "$ref" "$tree" "$msg"); then
+    DROPPED=$(tail -n +2 <<<"$tree") base=$(g rev-parse "$MERGED^{tree}") msg=$(g show -s --format=%s "$MERGED")
+  elif [ "$trc" = 0 ]; then
+    base=$(head -n 1 <<<"$tree")
+  else
+    MERGED=''
+  fi
+  [ -n "$base" ] || return 0
+  twins=$({ open_twins "$base"; slug_twins "$base" "$ref"; } | sort -u)
+  [ -n "$twins" ] || return 0
+  if dt=$(drop_twins "$ref" "$base" "$twins" "$msg"); then
+    MERGED=$dt DROPPED=$(printf '%s\n%s\n' "$DROPPED" "$twins" | sed '/^$/d')
+  else
+    log "ERROR: a merge kept a queue twin it could not drop (${twins//$'\n'/ }); agent-queue refuses its slug until one copy goes"
+  fi
 }
