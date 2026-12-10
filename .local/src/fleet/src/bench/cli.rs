@@ -321,10 +321,7 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "startup" => return startup_op(c),
         "churn" => return churn_op(c),
-        _ if queue_requests_op(c)?
-            || flow_op(c)?
-            || super::scorecard::op(c)?
-            || super::chain::op(c)? => {}
+        _ if queue_requests_op(c)? || flow_op(c)? || super::scorecard::op(c)? => {}
         _ => return routes_op(c).map(|()| 0),
     }
     Ok(0)
@@ -993,14 +990,14 @@ fn render(c: &Call, v: &json::Value, text: fn(&json::Value) -> String) -> Result
     })
 }
 
-/// The flow ops (flow.rs) and pipeline-json (pipeline/); false for an op that is none of them.
+/// The flow ops (flow.rs), pipeline-json (pipeline/) and the chain ops (chain.rs); false for an op that is none of them.
 fn flow_op(c: &Call) -> Result<bool, Fail> {
     match c.op.as_str() {
         "flow" => flow_cmd(c)?,
         "vs" => vs_cmd(c)?,
         "forecast-scores" => scores_cmd(c)?,
         "pipeline-json" => pipeline_cmd(c)?,
-        _ => return Ok(false),
+        _ => return super::chain::op(c),
     }
     Ok(true)
 }
