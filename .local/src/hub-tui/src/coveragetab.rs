@@ -424,6 +424,8 @@ pub(crate) mod tests {
         }
     }
 
+    const NO_NUMBERS: &str = "Not read: kb_project_number: no VictoriaMetrics";
+
     /// garden, a beta game whose Legal is red; demo, an app nothing feeds.
     pub fn coverage() -> Coverage {
         let mut legal = row_of("legal", DCell::Red);
@@ -532,9 +534,7 @@ pub(crate) mod tests {
             amber: 1,
             off: 7,
             departments: departments(),
-            says: vec![Shown::note(
-                "Not read: kb_project_number: no VictoriaMetrics",
-            )],
+            says: vec![Shown::note(NO_NUMBERS)],
         }
     }
 

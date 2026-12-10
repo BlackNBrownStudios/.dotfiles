@@ -500,9 +500,9 @@ fn a_stalled_session_detail_leads_with_the_idle_time() {
     assert!(found.iter().any(|c| c == "item-id"), "{found:?}\n{old}");
 }
 
-/// The uncut words of `v[n]`.
-fn full(v: &[Shown], n: usize) -> &str {
-    v[n].full()
+/// The uncut words of each line.
+fn fulls(v: &[Shown]) -> Vec<&str> {
+    v.iter().map(Shown::full).collect()
 }
 
 #[test]
@@ -529,12 +529,7 @@ fn the_daily_batch_lists_decisions_with_their_pick_and_leaves_them_out_of_needs_
         need(Kind::Queue, "ar-1", "Pick the cap"),
     ];
     let b = build(&i);
-    let waits = b
-        .needs
-        .iter()
-        .map(Shown::full)
-        .collect::<Vec<_>>()
-        .join("\n");
+    let waits = fulls(&b.needs).join("\n");
     assert!(
         waits.contains("crit01") && waits.contains("ar-1"),
         "{waits}"
@@ -543,32 +538,22 @@ fn the_daily_batch_lists_decisions_with_their_pick_and_leaves_them_out_of_needs_
         !waits.contains("bat00") && !waits.contains("Plan: one batch"),
         "{waits}"
     );
-    assert_eq!(b.decisions.len(), 4, "{:?}", b.decisions);
+    let d = fulls(&b.decisions);
+    assert_eq!(d.len(), 4, "{d:?}");
     assert!(
-        full(&b.decisions, 0).starts_with("Take dotfiles on: Which repo takes the guard?"),
-        "{:?}",
-        b.decisions
+        d[0].starts_with("Take dotfiles on: Which repo takes the guard?"),
+        "{d:?}"
+    );
+    assert!(d[0].contains("ask bat001"), "{d:?}");
+    assert!(
+        d[1].starts_with("No pick; choose on: Rename the lane?"),
+        "{d:?}"
     );
     assert!(
-        full(&b.decisions, 0).contains("ask bat001"),
-        "{:?}",
-        b.decisions
+        d[2].starts_with("Approve the plan: Plan: one batch"),
+        "{d:?}"
     );
-    assert!(
-        full(&b.decisions, 1).starts_with("No pick; choose on: Rename the lane?"),
-        "{:?}",
-        b.decisions
-    );
-    assert!(
-        full(&b.decisions, 2).starts_with("Approve the plan: Plan: one batch"),
-        "{:?}",
-        b.decisions
-    );
-    assert!(
-        full(&b.decisions, 3).starts_with("Reply once: Take all picks"),
-        "{:?}",
-        b.decisions
-    );
+    assert!(d[3].starts_with("Reply once: Take all picks"), "{d:?}");
     // The count is what needs the human now, as Home's; the day's decisions are named after it.
     assert!(
         b.overview.starts_with(&format!(
