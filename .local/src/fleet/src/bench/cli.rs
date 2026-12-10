@@ -92,12 +92,7 @@
 //! - `forecast-scores --rows FILE --todo FILE --now EPOCH --horizon HOURS`: one compact score a
 //!   line for each frozen forecast in FILE that resolved.
 //!
-//! - `chain-links --now EPOCH --days N --fix EPOCH --grace SECONDS [--items FILE] [--done FILE]
-//!   [--feed FILE] [--projects FILE] [--ci FILE] [--reopens FILE] [--orphans FILE] [--epics FILE]
-//!   [--canary FILE]`: chain_links' ten `key=value` lines over the reads it gathered; a source with
-//!   no flag is one it could not read, so its KPIs print `?`. `--orphans`, `--epics` and `--canary`
-//!   are what the jq home of row_owned, epic_landed and run_mode_is answered (chain.sh asks it).
-//! - `chain-release`: release_kpis' `{overdue, drift}` on stdin as chain_release's two lines.
+//! - `chain-links` and `chain-release`: chain_cli.rs.
 //!
 //! - `pipeline-json --now EPOCH --registry FILE --limits FILE --profile P --intake-dir DIR
 //!   --intake-tail N [--ingest FILE] [--conf-dir DIR] [--stopped FILE] [--items FILE] [--done FILE]
@@ -107,8 +102,8 @@
 //!   when the stage registry cannot be read.
 
 use super::{
-    board, churn, findings, flow, kpi, live, outcomes, pipeline, prom, queue, requests, review,
-    routes, sample, startup,
+    board, chain_cli, churn, findings, flow, kpi, live, outcomes, pipeline, prom, queue, requests,
+    review, routes, sample, scorecard, startup,
 };
 use crate::call::Call;
 use crate::json;
@@ -328,10 +323,7 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "startup" => return startup_op(c),
         "churn" => return churn_op(c),
-        _ if queue_requests_op(c)?
-            || flow_op(c)?
-            || super::scorecard::op(c)?
-            || super::chain_cli::op(c)? => {}
+        _ if queue_requests_op(c)? || flow_op(c)? || scorecard::op(c)? || chain_cli::op(c)? => {}
         _ => return routes_op(c).map(|()| 0),
     }
     Ok(0)

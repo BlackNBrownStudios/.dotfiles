@@ -1,5 +1,12 @@
 //! The `chain-links` and `chain-release` store ops of `fleet-bench store`: the flags and files of
 //! `chain.sh`'s read cache, handed to `chain` to count.
+//!
+//! - `chain-links --now EPOCH --days N --fix EPOCH --grace SECONDS [--items FILE] [--done FILE]
+//!   [--feed FILE] [--projects FILE] [--ci FILE] [--reopens FILE] [--orphans FILE] [--epics FILE]
+//!   [--canary FILE]`: chain_links' ten `key=value` lines over the reads it gathered; a source with
+//!   no flag is one it could not read, so its KPIs print `?`. `--orphans`, `--epics` and `--canary`
+//!   are what the jq home of row_owned, epic_landed and run_mode_is answered (chain.sh asks it).
+//! - `chain-release`: release_kpis' `{overdue, drift}` on stdin as chain_release's two lines.
 
 use super::cli::{flags_only, print, stdin_value, whole, Fail};
 use super::{board, chain};
