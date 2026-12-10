@@ -647,6 +647,24 @@ commit_tag() {
   assert_equal "$(jq -c '.history[0].creator' <<<"$d")" '"Kblack0610"'
 }
 
+@test "provenance: a Deployment with no x.y.z is placed by its date, legacy before the line starts (ar-8480)" {
+  jq '.trackers.shop.releaseFrom = "v1.0.0"' "$PROJECT_MAP_FILE" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP_FILE"
+  git -C "$CODE" -c user.name=t -c user.email=t@t commit -q --allow-empty -m c
+  GIT_COMMITTER_DATE=2026-11-20T00:00:00Z git -C "$CODE" -c user.name=cut.yml -c user.email=t@t tag -a -m cut shop-v1.1.0
+  # Before the line's oldest flow tag, a sha and `latest` are legacy; the same sha after it is outside.
+  reply "$(node abc1234 SUCCESS 2026-11-21T10:00:00Z "" github-actions)" "$(node abc1234 FAILURE 2026-11-11T10:00:00Z "" github-actions)" \
+    "$(node latest SUCCESS 2026-11-10T10:00:00Z "" github-actions)"
+  run "$RS" refresh shop
+  assert_success
+  local d; d="$(row shop-prod | jq -c .deploys)"
+  assert_equal "$(jq -c '.history | map(.provenance)' <<<"$d")" '["outside","legacy","legacy"]'
+  assert_equal "$(jq '[.. | objects | select(has("recorded"))] | length' <<<"$d")" 0
+  # The door release-legacy-archive reads: <value> <epoch> pairs, the same rule.
+  run "$RS" provenance --dated shop abc1234 1794830400 abc1234 1795701600 1.2.0 1794830400
+  assert_success
+  assert_equal "$(jq -sc 'map(.provenance)' <<<"$output")" '["legacy","outside","outside"]'
+}
+
 @test "provenance: a store channel is flow only while it serves the workflow's own upload" {
   store_setup
   reply "$(node v0.5.0-g1 SUCCESS 2026-11-02T10:00:00Z "" github-actions)"

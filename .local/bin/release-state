@@ -19,11 +19,12 @@
 #   release-state released <project> <sha>...
 #                                         per commit, one JSON line: the first tag of the project's
 #                                         line that holds it and when that tag was made
-#   release-state provenance [--fetch] <project> [value...]
+#   release-state provenance [--fetch] [--dated] <project> [value...]
 #                                         one JSON line per tag the project owns (release and
 #                                         build tags, newest first) with its tagger and provenance,
 #                                         or per value given, the provenance of that version;
-#                                         --fetch reads the remote's tags first
+#                                         --dated takes <value> <epoch> pairs and places a value
+#                                         with no x.y.z by its date; --fetch reads remote tags first
 #
 # Declared targets live in project-map.json `trackers.<p>.targets`; pinned is read from the
 # fetched remote branch or, for a store channel, the newest recorded deploy; live from the
@@ -107,7 +108,7 @@ die() {
   [ -n "${REFRESH_WHY:-}" ] && [ ! -s "$REFRESH_WHY" ] && printf '%s' "$*" > "$REFRESH_WHY"
   exit 2
 }
-usage() { sed -n '4,25p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-2}"; }
+usage() { sed -n '4,27p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-2}"; }
 now_epoch() { date +%s; }
 
 command -v jq >/dev/null 2>&1 || die "jq is not installed"
@@ -194,6 +195,53 @@ value_provenance() {
     who="$(git_tag_at "$_PTS_REPO" "$tag" | cut -s -d' ' -f3-)"
   fi
   provenance "$1" "$2" "$who"
+}
+
+# tag_provenance <project> -> every tag the project owns (its release family and its buildTags),
+# newest first, one {tag, version, sha, at, tagger, provenance} a line. Fails with no checkout.
+tag_provenance() {
+  local t sa who
+  project_tag_scope "$1" || return 1
+  prov_load "$1"
+  while IFS= read -r t; do
+    [ -n "$t" ] || continue
+    sa="$(git_tag_at "$_PTS_REPO" "$t")"
+    who="$(cut -s -d' ' -f3- <<<"$sa")"
+    jq -nc --arg t "$t" --arg v "$(git_tag_version "$t")" --arg sa "$sa" --arg who "$who" \
+      --arg p "$(provenance "$1" "$t" "$who")" '($sa | split(" ")) as $f
+      | {tag: $t, version: $v, sha: ($f[0] // null), at: ($f[1] // "" | tonumber? // null),
+         tagger: (if $who == "" then null else $who end), provenance: $p}'
+  done < <(git_tags "$_PTS_REPO" "$1" "$_PTS_SCOPED" \
+    "$(_gr_glob "$_PTS_REPO" "$1" "$_PTS_SCOPED" "$_PTS_GLOB") $_PTS_BUILDS")
+}
+
+# line_start <project> -> sets PROV_START: when the project's line starts in time, the date of its
+# oldest flow tag; "never" while it has no flow tag yet; "" with no line, or no checkout to read
+# its tags. A reader that runs inside $(...) calls it first in its own shell, so it reads once.
+declare -A PROV_START=()
+line_start() {
+  [ -v "PROV_START[$1]" ] && return 0
+  prov_load "$1"
+  PROV_START[$1]=""
+  [ -n "${PROV_FROM[$1]}" ] || return 0
+  PROV_START[$1]="$(tag_provenance "$1" 2>/dev/null \
+    | jq -rs 'if length == 0 then "" else [.[] | select(.provenance == "flow") | .at | numbers] | min // "never" end' 2>/dev/null)"
+  return 0
+}
+
+# dated_provenance <project> <value> <epoch> -> value_provenance of a value recorded at a date (a
+# Deployment). A value with no x.y.z (a sha, `latest`) has no place on the line, so it is placed
+# by its date instead: legacy when recorded before the line starts (line_start), outside after.
+# With no tags to date the line, provenance's verdict stands.
+dated_provenance() {
+  local p s
+  p="$(value_provenance "$1" "$2")"
+  if [ "$p" = outside ] && [ -z "$(_prov_core "$2")" ] && [[ $3 =~ ^[0-9]+$ ]]; then
+    line_start "$1"
+    s="${PROV_START[$1]}"
+    if [ "$s" = never ] || { [[ $s =~ ^[0-9]+$ ]] && [ "$3" -lt "$s" ]; }; then p=legacy; fi
+  fi
+  echo "$p"
 }
 
 # targets_json -> one JSON object per line: {project, target}, implicit release rows included.
@@ -534,11 +582,12 @@ deploys_none() {
 # every build read null and a Play row compared a versionCode with a versionName (ar-3379).
 # last is the newest finished one, whatever its result;
 # prev is the newest version that succeeded before the one now succeeded.
-# Each entry carries its creator's login and its provenance: its version's tag provenance, except
+# Each entry carries its creator's login and its provenance: its version's tag provenance, placed by
+# the day the Deployment was recorded when the version has no x.y.z (dated_provenance), except
 # that a flow version some other creator recorded (a hand back-fill) is outside, since only the
 # deploy workflow's bot records what the flow shipped.
 deploys() {
-  local proj="$1" t="$2" id slug out read_ok pmap
+  local proj="$1" t="$2" id slug out read_ok pairs pmap v at
   if [ "$(jq -r '.implicit // false' <<<"$t")" = true ]; then
     deploys_none none
     return
@@ -562,6 +611,7 @@ deploys() {
       version: ((.description | blank) // .ref.name // .commitOid[0:8]),
       state: ((.latestStatus.state // "pending") | word),
       at: ((.latestStatus.createdAt // .createdAt) | fromdate),
+      recorded: (.createdAt | fromdate),
       url: (.latestStatus.logUrl | blank),
       sha: (.commitOid | blank),
       creator: (.creator.login // null),
@@ -574,12 +624,21 @@ deploys() {
     deploys_none "$slug" "unreadable answer"
     return
   fi
-  pmap="$(jq -r '[.history[].version | strings | select(test("^[^\t\n]+$"))] | unique[]' <<<"$read_ok" \
-    | while IFS= read -r v; do printf '%s\t%s\n' "$v" "$(value_provenance "$proj" "$v")"; done \
-    | jq -Rn '[inputs | split("\t") | {(.[0]): .[1]}] | add // {}')"
+  # Each (version, recorded) pair once: a version with no x.y.z is placed by the day it was recorded.
+  pairs="$(jq -r '.history[] | select(.version | strings | test("^[^\t\n]+$")) | "\(.version)\t\(.recorded)"' <<<"$read_ok" | sort -u)"
+  # dated_provenance runs in the subshell below, so the line's facts and start are read here, once
+  prov_load "$proj"
+  [ -z "${PROV_FROM[$proj]}" ] || while IFS=$'\t' read -r v _; do
+    if [ -n "$v" ] && [ -z "$(_prov_core "$v")" ]; then line_start "$proj"; break; fi
+  done <<<"$pairs"
+  pmap="$(while IFS=$'\t' read -r v at; do
+      [ -n "$v" ] && printf '%s\t%s\t%s\n' "$v" "$at" "$(dated_provenance "$proj" "$v" "$at")"
+    done <<<"$pairs" | jq -Rn '[inputs | split("\t") | {(.[0] + "\t" + .[1]): .[2]}] | add // {}')"
   jq -c --slurpfile pm <(printf '%s\n' "$pmap") --arg bot "$FLOW_CREATOR" '
     .history |= map(((.creator // "") | sub("\\[bot\\]$"; "")) as $by
-      | . + {provenance: ($pm[0][.version] // "legacy" | if . == "flow" and $by != $bot then "outside" else . end)})' <<<"$read_ok"
+      | . + {provenance: ($pm[0][(.version // "") + "\t" + (.recorded | tostring)] // "legacy"
+          | if . == "flow" and $by != $bot then "outside" else . end)} | del(.recorded))
+    | .last |= (if type == "object" then del(.recorded) else . end)' <<<"$read_ok"
 }
 
 # history <project> -> {line, glob, repo, error, tags}: the project's tags, newest first, at most
@@ -1273,13 +1332,20 @@ cmd_released() {
     | {sha: $s, tag: ($f[0] // null), at: ($f[1] // "" | tonumber? // null)} + (if $e == "" then {} else {error: $e} end)' --args -- "${fields[@]}"
 }
 
-# cmd_provenance <project> [value...] -> with no value, every tag the project owns (its release
-# family and its buildTags), newest first, one {tag, version, sha, at, tagger, provenance} a line;
-# with values, one {value, provenance} each. The door to the rule for a reader outside this
-# script (release-legacy-archive), so the rule has no second copy.
+# cmd_provenance [--fetch] [--dated] <project> [value...] -> with no value, every tag the project
+# owns (tag_provenance); with values, one {value, provenance} each; with --dated, the values come
+# in pairs <value> <epoch it was recorded> (a Deployment) and each reads {value, at, provenance}
+# placed by dated_provenance. The door to the rule for a reader outside this script
+# (release-legacy-archive), so the rule has no second copy.
 cmd_provenance() {
-  local fetch=0 proj t sa who
-  [ "${1:-}" = --fetch ] && { fetch=1; shift; }
+  local fetch=0 dated=0 proj t
+  while :; do
+    case "${1:-}" in
+      --fetch) fetch=1; shift ;;
+      --dated) dated=1; shift ;;
+      *) break ;;
+    esac
+  done
   proj="${1:-}"
   [ -n "$proj" ] || usage
   shift
@@ -1287,22 +1353,21 @@ cmd_provenance() {
     fetch_tags "$(jq -nc --arg p "$proj" '{project: $p}')"
     [ "${TAGS_FETCHED[$(project_repo_path "$proj")]:-}" = ok ] || echo "release-state: $proj: tags not fetched, reading the local ones" >&2
   fi
+  if [ "$dated" = 1 ]; then
+    [ $(( $# % 2 )) = 0 ] || die "provenance --dated takes <value> <epoch> pairs"
+    line_start "$proj"
+    while [ $# -gt 0 ]; do
+      jq -nc --arg v "$1" --arg at "$2" --arg p "$(dated_provenance "$proj" "$1" "$2")" \
+        '{value: $v, at: ($at | tonumber? // null), provenance: $p}'
+      shift 2
+    done
+    return 0
+  fi
   if [ $# -gt 0 ]; then
     for t in "$@"; do jq -nc --arg v "$t" --arg p "$(value_provenance "$proj" "$t")" '{value: $v, provenance: $p}'; done
     return 0
   fi
-  project_tag_scope "$proj" || die "$proj has no checkout, so no tags to read"
-  prov_load "$proj"
-  while IFS= read -r t; do
-    [ -n "$t" ] || continue
-    sa="$(git_tag_at "$_PTS_REPO" "$t")"
-    who="$(cut -s -d' ' -f3- <<<"$sa")"
-    jq -nc --arg t "$t" --arg v "$(git_tag_version "$t")" --arg sa "$sa" --arg who "$who" \
-      --arg p "$(provenance "$proj" "$t" "$who")" '($sa | split(" ")) as $f
-      | {tag: $t, version: $v, sha: ($f[0] // null), at: ($f[1] // "" | tonumber? // null),
-         tagger: (if $who == "" then null else $who end), provenance: $p}'
-  done < <(git_tags "$_PTS_REPO" "$proj" "$_PTS_SCOPED" \
-    "$(_gr_glob "$_PTS_REPO" "$proj" "$_PTS_SCOPED" "$_PTS_GLOB") $_PTS_BUILDS")
+  tag_provenance "$proj" || die "$proj has no checkout, so no tags to read"
 }
 
 case "${1:-}" in
