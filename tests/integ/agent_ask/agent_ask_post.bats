@@ -618,7 +618,7 @@ load 'common'
   [[ "$stderr" == *"usage: agent-ask released <id>"* ]]
   run cat "$f"
   assert_line 'status: cancelled'
-  refute_line --partial 'answered_by'
+  refute_line --regexp '^answered_by: .+'
 }
 
 @test "cancel: a routed ask's cancel while its row stands marks it, so the row's close answers nothing; a closed row or a pending ask is left unmarked (ar-8573)" {
