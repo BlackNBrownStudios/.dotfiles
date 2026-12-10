@@ -112,7 +112,15 @@ pub fn settle(env: &Env, file: &Path, keep_err: bool) -> bool {
         "its check passed on {host} at {}: {cmd}",
         clock::local_clock(env.now())
     );
-    judge::record(env, file, &format!("answer:{ans}"), "check", &reason, "", &[]);
+    judge::record(
+        env,
+        file,
+        &format!("answer:{ans}"),
+        "check",
+        &reason,
+        "",
+        &[],
+    );
     answer::answer(env, "judge", a.get("id"), &[ans], !keep_err) == 0
 }
 

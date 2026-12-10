@@ -74,9 +74,23 @@ fn blocker_shaped(b: &str) -> bool {
 pub(crate) fn blocker_key(raw: &str) -> String {
     let mut k: String = oneline(raw)
         .chars()
-        .map(|c| if c == ' ' { '-' } else { c.to_ascii_lowercase() })
+        .map(|c| {
+            if c == ' ' {
+                '-'
+            } else {
+                c.to_ascii_lowercase()
+            }
+        })
         .collect();
-    for pre in ["https://www.github.com/", "http://www.github.com/", "https://github.com/", "http://github.com/", "www.github.com/", "github.com/", "git@github.com:"] {
+    for pre in [
+        "https://www.github.com/",
+        "http://www.github.com/",
+        "https://github.com/",
+        "http://github.com/",
+        "www.github.com/",
+        "github.com/",
+        "git@github.com:",
+    ] {
         if let Some(rest) = k.strip_prefix(pre) {
             k = rest.to_string();
             break;
@@ -121,18 +135,27 @@ fn preview(f: &str) -> Res<String> {
         .flatten();
     match real {
         Some(r) => Ok(r.to_string_lossy().into_owned()),
-        None => no(&format!("agent-ask post: no preview file {f} (or its path has a |, tab or newline)"), EX_BAD_CALL),
+        None => no(
+            &format!("agent-ask post: no preview file {f} (or its path has a |, tab or newline)"),
+            EX_BAD_CALL,
+        ),
     }
 }
 
 fn parse(words: &[String]) -> Res<Post> {
-    let mut p = Post { kind: "question".into(), ..Post::default() };
+    let mut p = Post {
+        kind: "question".into(),
+        ..Post::default()
+    };
     let mut i = 0;
     while i < words.len() {
         let flag = words[i].as_str();
         let value = || match words.get(i + 1) {
             Some(v) => Ok(v.clone()),
-            None => no(&format!("agent-ask post: {flag} needs a value"), EX_BAD_CALL),
+            None => no(
+                &format!("agent-ask post: {flag} needs a value"),
+                EX_BAD_CALL,
+            ),
         };
         if let Some(slot) = slot(&mut p, flag) {
             *slot = value()?;
@@ -192,7 +215,9 @@ fn resume_form(resume: &str, bin: &str) -> Res<()> {
     if resume.starts_with("run:") || first.is_empty() || first.contains('/') {
         return Ok(());
     }
-    let ours = ["fleet-", "agent-", "ask-"].iter().any(|p| first.starts_with(p))
+    let ours = ["fleet-", "agent-", "ask-"]
+        .iter()
+        .any(|p| first.starts_with(p))
         && Path::new(bin).join(first).is_file();
     if !ours {
         return Ok(());
@@ -225,7 +250,9 @@ fn unquote(line: &str) -> String {
     let mut out = String::new();
     let mut rest = line;
     while let Some(q) = rest.find('"') {
-        let Some(end) = rest[q + 1..].find('"') else { break };
+        let Some(end) = rest[q + 1..].find('"') else {
+            break;
+        };
         out.push_str(&rest[..q]);
         rest = &rest[q + 1 + end + 1..];
     }
@@ -257,15 +284,25 @@ fn undefined_terms(ctx: &str, texts: &[&String]) -> Vec<String> {
         .collect();
     let r = run(
         &[
-            "grep", "-oE",
-            "-e", "`[^`]+`",
-            "-e", r"\b[a-z][a-z0-9]+[A-Z][a-z][A-Za-z0-9]*\b",
-            "-e", r"\b[A-Za-z_][A-Za-z0-9_-]+(\.[A-Za-z_][A-Za-z0-9_-]+)+",
-            "-e", r"\b[A-Za-z][A-Za-z0-9]*(_[A-Za-z0-9]+)+\b",
-            "-e", "(^|[^A-Za-z0-9-])--[a-z][a-z0-9-]*",
-            "-e", r"\b[a-z]{2,5}-[0-9]{2,}\b",
+            "grep",
+            "-oE",
+            "-e",
+            "`[^`]+`",
+            "-e",
+            r"\b[a-z][a-z0-9]+[A-Z][a-z][A-Za-z0-9]*\b",
+            "-e",
+            r"\b[A-Za-z_][A-Za-z0-9_-]+(\.[A-Za-z_][A-Za-z0-9_-]+)+",
+            "-e",
+            r"\b[A-Za-z][A-Za-z0-9]*(_[A-Za-z0-9]+)+\b",
+            "-e",
+            "(^|[^A-Za-z0-9-])--[a-z][a-z0-9-]*",
+            "-e",
+            r"\b[a-z]{2,5}-[0-9]{2,}\b",
         ],
-        &Opt { stdin: Some(&input), ..Opt::quiet() },
+        &Opt {
+            stdin: Some(&input),
+            ..Opt::quiet()
+        },
     );
     let hay: Vec<char> = ctx.chars().collect();
     let mut seen: Vec<String> = Vec::new();
@@ -298,7 +335,14 @@ fn warn_undefined(p: &Post) {
 /// `text` matches the extended regex `re` (grep -E, `-i` with `ci`).
 fn grep_e(re: &str, text: &str, ci: bool) -> bool {
     let flags = if ci { "-qiE" } else { "-qE" };
-    run(&["grep", flags, "--", re], &Opt { stdin: Some(text), ..Opt::silent() }).ok()
+    run(
+        &["grep", flags, "--", re],
+        &Opt {
+            stdin: Some(text),
+            ..Opt::silent()
+        },
+    )
+    .ok()
 }
 
 /// An ask that says the gh login is gone: a `gh:auth` blocker, or words that say so.
@@ -316,7 +360,11 @@ fn gh_login_ask(question: &str, blocker: &str) -> bool {
 /// stands; a resume, an audit or an approval derives none.
 fn derive_blocker(env: &Env, p: &Post, text: &str, floortext: &str) -> String {
     let conf = env.ctx.s("AGENT_ASK_ACTIONS_CONF");
-    if !p.blocker.is_empty() || !p.resume.is_empty() || !p.audit_of.is_empty() || p.kind == "approval" {
+    if !p.blocker.is_empty()
+        || !p.resume.is_empty()
+        || !p.audit_of.is_empty()
+        || p.kind == "approval"
+    {
         return p.blocker.clone();
     }
     let Ok(rows) = fs::read_to_string(conf) else {
@@ -346,14 +394,19 @@ fn session_name(given: &str) -> String {
         w.extend(["-t", pane.as_str()]);
     }
     w.push("#{session_name}");
-    run(&w, &Opt::quiet()).out.trim_end_matches('\n').to_string()
+    run(&w, &Opt::quiet())
+        .out
+        .trim_end_matches('\n')
+        .to_string()
 }
 
 /// The ask files that hold the exact line `line`, in name order.
 fn files_with(env: &Env, line: &str) -> Vec<PathBuf> {
     let mut fs_: Vec<PathBuf> = asks::files(&env.root, Scope::All)
         .into_iter()
-        .filter(|f| fs::read(f).is_ok_and(|b| String::from_utf8_lossy(&b).lines().any(|l| l == line)))
+        .filter(|f| {
+            fs::read(f).is_ok_and(|b| String::from_utf8_lossy(&b).lines().any(|l| l == line))
+        })
         .collect();
     fs_.sort();
     fs_
@@ -378,20 +431,28 @@ fn one_per_session(env: &Env, owner: &str, blocker: &str) -> Res<()> {
         if !b.is_empty() && (blocker.is_empty() || b == blocker) {
             continue;
         }
-        eprintln!("agent-ask post: this session already has pending ask {mine}: \"{}\"", a.get("question"));
+        eprintln!(
+            "agent-ask post: this session already has pending ask {mine}: \"{}\"",
+            a.get("question")
+        );
         return no(&format!("One open question per session. Fold this decision into that one: agent-ask cancel {mine} superseded, then post one question that covers both (several decisions -> options like 'take-all=<each recommendation>|one-by-one=go through them here', the per-decision detail in --context). If {mine} is moot, cancel it and post this one."), EX_BAD_CALL);
     }
     Ok(())
 }
 
 fn stem(f: &Path) -> String {
-    f.file_stem().map_or(String::new(), |s| s.to_string_lossy().into_owned())
+    f.file_stem()
+        .map_or(String::new(), |s| s.to_string_lossy().into_owned())
 }
 
 /// question, gate or approval; an ask that would take work the human asked for off the queue is
 /// an approval.
 fn kind_floor(kind: &str, text: &str) -> Res<String> {
-    let kind = if matches!(kind, "question" | "gate" | "approval") { kind } else { "question" };
+    let kind = if matches!(kind, "question" | "gate" | "approval") {
+        kind
+    } else {
+        "question"
+    };
     if kind == "approval" {
         return Ok(kind.into());
     }
@@ -407,7 +468,10 @@ fn kind_floor(kind: &str, text: &str) -> Res<String> {
 
 fn check_recommend(options: &str, recommend: &str, why: &str) -> Res<()> {
     if !recommend.is_empty() && !options.split('|').any(|o| o == recommend) {
-        return no(&format!("agent-ask post: --recommend '{recommend}' is not one of '{options}'"), EX_BAD_CALL);
+        return no(
+            &format!("agent-ask post: --recommend '{recommend}' is not one of '{options}'"),
+            EX_BAD_CALL,
+        );
     }
     if !why.is_empty() && recommend.is_empty() {
         return no("agent-ask post: --why says why the --recommend option is the one; give --recommend too", EX_BAD_CALL);
@@ -418,14 +482,21 @@ fn check_recommend(options: &str, recommend: &str, why: &str) -> Res<()> {
 /// `--check`: a command whose pass settles the ask. A gh-login ask gets the login check unasked.
 /// It is one line, only on a question or gate, and must fail now.
 fn post_check(env: &Env, p: &mut Post) -> Res<()> {
-    if p.check.is_empty() && p.kind != "approval" && p.audit_of.is_empty() && gh_login_ask(&p.question, &p.blocker) {
+    if p.check.is_empty()
+        && p.kind != "approval"
+        && p.audit_of.is_empty()
+        && gh_login_ask(&p.question, &p.blocker)
+    {
         p.check = env.ctx.s("GH_CHECK").to_string();
     }
     if p.check.is_empty() {
         return Ok(());
     }
     if p.check.contains('\n') {
-        return no("agent-ask post: --check is one line, run with bash -c", EX_BAD_CALL);
+        return no(
+            "agent-ask post: --check is one line, run with bash -c",
+            EX_BAD_CALL,
+        );
     }
     if p.kind == "approval" || !p.audit_of.is_empty() {
         return no("agent-ask post: --check settles a question or gate; an approval and an audit are the human's own review", EX_BAD_CALL);
@@ -441,8 +512,13 @@ fn post_check(env: &Env, p: &mut Post) -> Res<()> {
 fn settings_read(check: &str) -> Vec<String> {
     let c: Vec<char> = check.chars().collect();
     let word = |ch: char| ch.is_alphanumeric() || matches!(ch, '_' | '.' | '-');
-    let not_key = |ch: char| ch.is_whitespace() || matches!(ch, ']' | '\'' | '"' | '|' | ';' | '&' | ')');
-    let at = |i: usize, s: &str| s.chars().enumerate().all(|(k, ch)| c.get(i + k) == Some(&ch));
+    let not_key =
+        |ch: char| ch.is_whitespace() || matches!(ch, ']' | '\'' | '"' | '|' | ';' | '&' | ')');
+    let at = |i: usize, s: &str| {
+        s.chars()
+            .enumerate()
+            .all(|(k, ch)| c.get(i + k) == Some(&ch))
+    };
     let blanks = |mut i: usize| {
         let from = i;
         while c.get(i).is_some_and(|ch| ch.is_whitespace()) {
@@ -459,7 +535,13 @@ fn settings_read(check: &str) -> Vec<String> {
             .flatten()
             .filter(|&j| at(j, "get"))
             .and_then(|j| blanks(j + 3))
-            .map(|j| if matches!(c.get(j), Some('"' | '\'')) { j + 1 } else { j })
+            .map(|j| {
+                if matches!(c.get(j), Some('"' | '\'')) {
+                    j + 1
+                } else {
+                    j
+                }
+            })
             .map(|j| {
                 let mut e = j;
                 while c.get(e).is_some_and(|&ch| !not_key(ch)) {
@@ -500,15 +582,24 @@ fn sets_check(p: &mut Post) -> Res<()> {
                 continue;
             }
             let Some((k, v)) = e.split_once('=').filter(|(k, _)| !k.is_empty()) else {
-                return no(&format!("agent-ask post: --set entry '{e}' is not key=value"), EX_BAD_CALL);
+                return no(
+                    &format!("agent-ask post: --set entry '{e}' is not key=value"),
+                    EX_BAD_CALL,
+                );
             };
             if sys::bash("settings_locked \"$1\"", &[k], &Opt::quiet()).ok() {
                 let words = sys::bash("settings_locked_words \"$1\"", &[k], &Opt::quiet()).out;
-                return no(&format!("agent-ask post: --set: {}", words.trim_end_matches('\n')), EX_BAD_CALL);
+                return no(
+                    &format!("agent-ask post: --set: {}", words.trim_end_matches('\n')),
+                    EX_BAD_CALL,
+                );
             }
             let r = sys::bash("settings_check \"$1\" \"$2\"", &[k, v], &Opt::quiet());
             if !r.ok() {
-                return no(&format!("agent-ask post: --set: {}", r.out.trim_end_matches('\n')), EX_BAD_CALL);
+                return no(
+                    &format!("agent-ask post: --set: {}", r.out.trim_end_matches('\n')),
+                    EX_BAD_CALL,
+                );
             }
             if notes.len() <= i {
                 notes.resize(i + 1, String::new());
@@ -519,7 +610,9 @@ fn sets_check(p: &mut Post) -> Res<()> {
     }
     let named = format!("|{}|", p.sets);
     for k in settings_read(&p.check) {
-        if !sys::bash("settings_who_human \"$1\"", &[&k], &Opt::quiet()).ok() || named.contains(&format!("|{k}=")) {
+        if !sys::bash("settings_who_human \"$1\"", &[&k], &Opt::quiet()).ok()
+            || named.contains(&format!("|{k}="))
+        {
             continue;
         }
         return no(&format!("agent-ask post: its --check reads {k}, a who: human setting that only the human moves, and no --set names it: add --set '{k}=<value>|' (one entry per option, in --options order) so their answer on agent-web applies it; without it the answer applies nothing and the ask could only be asked again"), EX_BAD_CALL);
@@ -537,7 +630,8 @@ fn blocker_ask(env: &Env, blocker: &str) -> Option<PathBuf> {
             let a = env.ask(&f);
             let open = a.get("status") == "pending" || route::routed_hold_stands(env, &a);
             let resume = a.get("resume");
-            (open && (resume.is_empty() || resume == reopen)).then(|| (a.get("created").to_string(), f))
+            (open && (resume.is_empty() || resume == reopen))
+                .then(|| (a.get("created").to_string(), f))
         })
         .min()
         .map(|(_, f)| f)
@@ -560,7 +654,10 @@ fn attach_session(env: &Env, file: &Path, sid: &str) -> bool {
         open_still(env, file)?;
         let text = fs::read_to_string(file)?;
         if !text.lines().any(|l| l == line) {
-            fs::OpenOptions::new().append(true).open(file)?.write_all(format!("{line}\n").as_bytes())?;
+            fs::OpenOptions::new()
+                .append(true)
+                .open(file)?
+                .write_all(format!("{line}\n").as_bytes())?;
         }
         Ok(())
     });
@@ -612,7 +709,11 @@ fn add_context(env: &Env, file: &Path, context: &str) {
 
 /// The card of `a`, for the asking pane's stderr.
 fn shown(env: &Env, a: &Ask) -> String {
-    let project = if agent_number(a.get("session")).is_some() { a.get("project") } else { "" };
+    let project = if agent_number(a.get("session")).is_some() {
+        a.get("project")
+    } else {
+        ""
+    };
     let slug = Facts::load("", project).slug;
     render_ask(env, a, &Look::on(env, io::stderr().is_terminal()), &slug)
 }
@@ -671,17 +772,32 @@ fn wait_answer(env: &Env, file: &Path) -> Out {
 fn new_file(env: &Env, project: &str, body: impl Fn(&str) -> String) -> Res<PathBuf> {
     let dir = env.root.join(project);
     if fs::create_dir_all(&dir).is_err() {
-        return no(&format!("agent-ask: cannot mkdir {}", dir.display()), EX_MISSING);
+        return no(
+            &format!("agent-ask: cannot mkdir {}", dir.display()),
+            EX_MISSING,
+        );
     }
     let mut rnd = fs::File::open("/dev/urandom").ok();
     for _ in 0..ID_TRIES {
         let mut b = [0u8; 6];
-        if rnd.as_mut().and_then(|r| r.read_exact(&mut b).ok()).is_none() {
+        if rnd
+            .as_mut()
+            .and_then(|r| r.read_exact(&mut b).ok())
+            .is_none()
+        {
             break;
         }
-        let id: String = b.iter().map(|x| ID_CHARS[usize::from(*x) % ID_CHARS.len()] as char).collect();
+        let id: String = b
+            .iter()
+            .map(|x| ID_CHARS[usize::from(*x) % ID_CHARS.len()] as char)
+            .collect();
         let f = dir.join(format!("{id}.md"));
-        match fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&f) {
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&f)
+        {
             Ok(mut h) => {
                 if h.write_all(body(&id).as_bytes()).is_err() {
                     let _ = fs::remove_file(&f);
@@ -698,7 +814,11 @@ fn new_file(env: &Env, project: &str, body: impl Fn(&str) -> String) -> Res<Path
 
 /// The ask file's text, in the order every reader expects.
 fn body(env: &Env, p: &Post, id: &str) -> String {
-    let task = if p.task.is_empty() { var("AGENT_QUEUE_ITEM") } else { p.task.clone() };
+    let task = if p.task.is_empty() {
+        var("AGENT_QUEUE_ITEM")
+    } else {
+        p.task.clone()
+    };
     let mut rows: Vec<(&str, String)> = vec![
         ("id", id.into()),
         ("project", p.project.clone()),
@@ -722,7 +842,11 @@ fn body(env: &Env, p: &Post, id: &str) -> String {
         ("resume", oneline(&p.resume)),
         ("resumed_at", String::new()),
     ];
-    for (k, v) in [("audit_of", oneline(&p.audit_of)), ("previews", oneline(&p.previews)), ("blocker", p.blocker.clone())] {
+    for (k, v) in [
+        ("audit_of", oneline(&p.audit_of)),
+        ("previews", oneline(&p.previews)),
+        ("blocker", p.blocker.clone()),
+    ] {
         if !v.is_empty() {
             rows.push((k, v));
         }
@@ -741,7 +865,11 @@ fn body(env: &Env, p: &Post, id: &str) -> String {
 /// a drop, not an approval: refuse it and say the drop.
 fn drop_evidence_refusal(env: &Env, file: &Path, floor: &str) -> Res<()> {
     let a = env.ask(file);
-    if !grep_e(env.ctx.s("AGENT_ASK_DROP_EVIDENCE_WORDS"), a.get("question"), true) {
+    if !grep_e(
+        env.ctx.s("AGENT_ASK_DROP_EVIDENCE_WORDS"),
+        a.get("question"),
+        true,
+    ) {
         return Ok(());
     }
     let text = ["question", "context", "option_notes", "recommend_why"]
@@ -750,10 +878,17 @@ fn drop_evidence_refusal(env: &Env, file: &Path, floor: &str) -> Res<()> {
     let text = text.trim_end_matches('\n');
     let qcmd = env.ctx.s("AGENT_ASK_QUEUE_CMD");
     for h in floor.split([',', '\n']).map(|h| h.trim_start_matches(' ')) {
-        if h.is_empty() || !h.chars().all(|c| c.is_ascii_alphanumeric() || "._+-".contains(c)) {
+        if h.is_empty()
+            || !h
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "._+-".contains(c))
+        {
             continue;
         }
-        let r = run(&sys::with(qcmd, &["drop-evidence", h, "--text", text]), &Opt::silent());
+        let r = run(
+            &sys::with(qcmd, &["drop-evidence", h, "--text", text]),
+            &Opt::silent(),
+        );
         let ev = r.out.lines().next().unwrap_or("");
         if ev.is_empty() {
             continue;
@@ -770,7 +905,9 @@ fn drop_evidence_refusal(env: &Env, file: &Path, floor: &str) -> Res<()> {
 
 /// An option slug that drops or cancels work.
 fn drops(options: &str) -> bool {
-    options.split('|').any(|o| o.eq_ignore_ascii_case("cancel") || o.eq_ignore_ascii_case("drop"))
+    options
+        .split('|')
+        .any(|o| o.eq_ignore_ascii_case("cancel") || o.eq_ignore_ascii_case("drop"))
 }
 
 // gate: aa-human-work
@@ -799,7 +936,8 @@ fn human_work_options(env: &Env, file: &Path) -> Res<()> {
             "hold" => pairs.push(set::pair("recommend", "keep")),
             _ => {}
         }
-        return set::set_fields(file, &pairs, false).or_else(|e| no(&format!("agent-ask post: {e}"), EX_MISSING));
+        return set::set_fields(file, &pairs, false)
+            .or_else(|e| no(&format!("agent-ask post: {e}"), EX_MISSING));
     }
     let _ = fs::remove_file(file);
     no(&format!("agent-ask post: the ask could take {floor} off the queue, work the human asked for, and agent-queue cancels or drops it only on a drop or cancel answer: post it again with --options 'drop=<what dropping does>|keep=<what keeping does>'"), EX_BAD_CALL)
@@ -828,7 +966,11 @@ fn judge_step(env: &Env, file: &Path, kind: &str, extra: &str, wait: bool) -> Ou
     }
     if delay::answer_live(env, file) {
         let a = env.ask(file);
-        let out = if wait { a.get("answer").to_string() } else { stem(file) };
+        let out = if wait {
+            a.get("answer").to_string()
+        } else {
+            stem(file)
+        };
         return (format!("{out}\n"), 0);
     }
     (String::new(), GO_ON)
@@ -862,14 +1004,24 @@ fn ready(env: &Env, words: &[String]) -> Res<Post> {
         (p.options, p.option_notes) = split_options(&p.options)?;
     }
     let notes = p.option_notes.replace('|', " ");
-    let all = format!("{} {} {} {} {} {}", p.task, p.question, p.context, p.options, p.option_notes, p.why);
+    let all = format!(
+        "{} {} {} {} {} {}",
+        p.task, p.question, p.context, p.options, p.option_notes, p.why
+    );
     p.blocker = derive_blocker(env, &p, &format!("{} {notes}", p.question), &all);
     warn_undefined(&p);
     if p.project.is_empty() {
-        let cwd = std::env::current_dir().map_or_else(|_| ".".into(), |d| d.to_string_lossy().into_owned());
+        let cwd = std::env::current_dir()
+            .map_or_else(|_| ".".into(), |d| d.to_string_lossy().into_owned());
         p.project = project_map::project_for_path(&cwd);
     } else if project_map::cached().is_some_and(|r| !r.known(&p.project)) {
-        return no(&format!("agent-ask post: '{}' is not a canonical project (project-map.json)", p.project), EX_BAD_CALL);
+        return no(
+            &format!(
+                "agent-ask post: '{}' is not a canonical project (project-map.json)",
+                p.project
+            ),
+            EX_BAD_CALL,
+        );
     }
     if p.agent.is_empty() {
         p.agent = var("AGENTCTL_NAME");
@@ -908,7 +1060,13 @@ pub fn post(env: &Env, words: &[String]) -> Out {
             if joined {
                 add_context(env, &shared, &p.context);
                 drop(held);
-                return joined_reply(env, &shared, "This blocker", &format!("blocker {}", p.blocker), p.wait);
+                return joined_reply(
+                    env,
+                    &shared,
+                    "This blocker",
+                    &format!("blocker {}", p.blocker),
+                    p.wait,
+                );
             }
         }
     }
@@ -935,8 +1093,14 @@ mod tests {
 
     #[test]
     fn blocker_key_names_the_repo_and_cause() {
-        assert_eq!(blocker_key("https://github.com/Me/Repo.git:Billing Lapsed"), "me/repo:billing-lapsed");
-        assert_eq!(blocker_key("git@github.com:me/repo/:gh:auth"), "me/repo:gh:auth");
+        assert_eq!(
+            blocker_key("https://github.com/Me/Repo.git:Billing Lapsed"),
+            "me/repo:billing-lapsed"
+        );
+        assert_eq!(
+            blocker_key("git@github.com:me/repo/:gh:auth"),
+            "me/repo:gh:auth"
+        );
         assert_eq!(blocker_key(" me/repo:x "), "me/repo:x");
     }
 
@@ -954,7 +1118,10 @@ mod tests {
     fn context_key_is_the_numbered_head() {
         assert_eq!(context_key("PR #12: red again"), "PR #12");
         assert_eq!(context_key("the build: red"), "the build: red");
-        assert_eq!(context_with("PR #12: red; other", "PR #12: green"), "other; PR #12: green");
+        assert_eq!(
+            context_with("PR #12: red; other", "PR #12: green"),
+            "other; PR #12: green"
+        );
         assert_eq!(context_with("", "first"), "first");
     }
 

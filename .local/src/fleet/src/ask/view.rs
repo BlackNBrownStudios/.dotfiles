@@ -397,8 +397,12 @@ fn answer_route(env: &Env, a: &Ask, f: &Facts) -> String {
         "session gone: "
     };
     let id = a.get("id");
-    let held: Vec<&(String, String, String)> =
-        env.queue().holds.iter().filter(|(_, ask, _)| ask == id).collect();
+    let held: Vec<&(String, String, String)> = env
+        .queue()
+        .holds
+        .iter()
+        .filter(|(_, ask, _)| ask == id)
+        .collect();
     let resume = a.get("resume");
     let mut out = String::new();
     if !held.is_empty() {
@@ -411,7 +415,9 @@ fn answer_route(env: &Env, a: &Ask, f: &Facts) -> String {
         });
     } else if !resume.is_empty() {
         out.push_str(&if alive && !resume.starts_with("run:") {
-            format!("  the answer goes to the asking session; `{resume}` starts only if it has ended\n")
+            format!(
+                "  the answer goes to the asking session; `{resume}` starts only if it has ended\n"
+            )
         } else if alive {
             format!("  the answer goes to the asking session and starts `{resume}`\n")
         } else {
@@ -606,7 +612,11 @@ fn story_telemetry(env: &Env, sid: &str) -> String {
 fn render_story(env: &Env, a: &Ask, k: &Look, f: &Facts) -> String {
     let sid = a.get("claude_session");
     let mut src: Vec<String> = Vec::new();
-    for (key, label) in [("task", "queue item"), ("agent", "runner"), ("session", "tmux")] {
+    for (key, label) in [
+        ("task", "queue item"),
+        ("agent", "runner"),
+        ("session", "tmux"),
+    ] {
         if !a.get(key).is_empty() {
             src.push(format!("{label} {}", a.get(key)));
         }
@@ -628,13 +638,31 @@ fn render_story(env: &Env, a: &Ask, k: &Look, f: &Facts) -> String {
     let (mut first, mut prompt, mut words) = (String::new(), String::new(), String::new());
     if !f.transcript.is_empty() {
         let r = run(
-            &["agent-panel", "said", &f.transcript, "--around", a.get("id")],
+            &[
+                "agent-panel",
+                "said",
+                &f.transcript,
+                "--around",
+                a.get("id"),
+            ],
             &Opt::quiet(),
         );
         if let Some(said) = r.ok().then(|| json::parse(r.out.trim())).flatten() {
-            let s = |k: &str| said.at(k).as_str().map_or_else(|| said.at(k).text(), String::from);
-            first = if said.at("first").truthy() { s("first") } else { String::new() };
-            prompt = if said.at("prompt").truthy() { s("prompt") } else { String::new() };
+            let s = |k: &str| {
+                said.at(k)
+                    .as_str()
+                    .map_or_else(|| said.at(k).text(), String::from)
+            };
+            first = if said.at("first").truthy() {
+                s("first")
+            } else {
+                String::new()
+            };
+            prompt = if said.at("prompt").truthy() {
+                s("prompt")
+            } else {
+                String::new()
+            };
             words = story_words(a.get("question"), &said);
         }
     }
@@ -698,11 +726,15 @@ mod tests {
 
     #[test]
     fn fold_s_breaks_at_the_last_blank_and_cuts_a_long_word() {
-        assert_eq!(fold_s("ship it to every store today", 10), ["ship it ", "to every ", "store ", "today"]);
+        assert_eq!(
+            fold_s("ship it to every store today", 10),
+            ["ship it ", "to every ", "store ", "today"]
+        );
         assert_eq!(fold_s("abcdefghijkl mn", 5), ["abcde", "fghij", "kl mn"]);
         assert_eq!(fold_s("", 5), [""]);
         // The same text through coreutils, when this machine has it.
-        let text = "ship it to every store today, after the last check is green and the notes are in";
+        let text =
+            "ship it to every store today, after the last check is green and the notes are in";
         let gnu = fold(text, 37);
         if !gnu.is_empty() {
             assert_eq!(fold_s(text, 37).join("\n"), gnu);
@@ -711,11 +743,17 @@ mod tests {
 
     #[test]
     fn wrap_indents_every_line_and_drops_trailing_blanks() {
-        assert_eq!(wrap(30, "   ", "aaa bbb ccc ddd eee fff ggg hhh"), "   aaa bbb ccc ddd eee fff\n   ggg hhh\n");
+        assert_eq!(
+            wrap(30, "   ", "aaa bbb ccc ddd eee fff ggg hhh"),
+            "   aaa bbb ccc ddd eee fff\n   ggg hhh\n"
+        );
         assert_eq!(wrap(100, "     ", ""), "\n");
         assert_eq!(wrap(100, "", "a\nb"), "a\nb\n");
         // A width under the floor wraps at the floor, never narrower.
-        assert_eq!(wrap(5, "", "aaaa bbbb cccc dddd eeee ffff"), "aaaa bbbb cccc dddd\neeee ffff\n");
+        assert_eq!(
+            wrap(5, "", "aaaa bbbb cccc dddd eeee ffff"),
+            "aaaa bbbb cccc dddd\neeee ffff\n"
+        );
     }
 
     #[test]
@@ -723,15 +761,21 @@ mod tests {
         let a = |t: &str| Ask::parse(t);
         assert_eq!(judge_line(&a("status: pending\n")), "Judge: not judged");
         assert_eq!(
-            judge_line(&a("judge: human\njudge_rule: taste\njudge_reason: only you know\n")),
+            judge_line(&a(
+                "judge: human\njudge_rule: taste\njudge_reason: only you know\n"
+            )),
             "Judge: deferred (taste) - only you know"
         );
         assert_eq!(
-            judge_line(&a("status: pending\njudge: take-recommend\njudge_reason: the policy says wait\n")),
+            judge_line(&a(
+                "status: pending\njudge: take-recommend\njudge_reason: the policy says wait\n"
+            )),
             "Judge: would take the recommendation, type not proven - the policy says wait"
         );
         assert_eq!(
-            judge_line(&a("answered_by: judge\njudge: answer:go\njudge_override: wrong\n")),
+            judge_line(&a(
+                "answered_by: judge\njudge: answer:go\njudge_override: wrong\n"
+            )),
             "Judge: answered \"go\", overridden: wrong"
         );
         assert_eq!(

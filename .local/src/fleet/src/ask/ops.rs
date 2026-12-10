@@ -7,7 +7,9 @@
 
 use super::due::{self, Out};
 use super::sys::{Env, CONF};
-use super::{answer, check, delay, deliver, judge, learn, post, relay, reopen, route, settle, trace, view};
+use super::{
+    answer, check, delay, deliver, judge, learn, post, relay, reopen, route, settle, trace, view,
+};
 use std::path::Path;
 
 fn env() -> Result<Env, String> {

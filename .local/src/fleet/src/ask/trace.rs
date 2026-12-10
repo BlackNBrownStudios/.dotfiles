@@ -72,7 +72,10 @@ fn delivery(a: &Ask) -> (&'static str, String) {
         "delivering" => ("sending", "agent-ask deliver is running it".into()),
         "done" => ("delivered", note.unwrap_or(delivery).to_string()),
         "failed" => ("not sent", note.unwrap_or(delivery).to_string()),
-        "seen" => ("not sent", format!("{}; the human read it", note.unwrap_or(""))),
+        "seen" => (
+            "not sent",
+            format!("{}; the human read it", note.unwrap_or("")),
+        ),
         _ => ("delivery", delivery.to_string()),
     }
 }
@@ -81,7 +84,11 @@ fn delivery(a: &Ask) -> (&'static str, String) {
 fn events(a: &Ask, judge: &str) -> Vec<Value> {
     let g = |k: &str| a.get(k);
     let assume = g("assume_answer");
-    let who = if g("answered_by").is_empty() { "human" } else { g("answered_by") };
+    let who = if g("answered_by").is_empty() {
+        "human"
+    } else {
+        g("answered_by")
+    };
     let ov = g("judge_override");
     let (dev, detail) = delivery(a);
     [
@@ -97,7 +104,11 @@ fn events(a: &Ask, judge: &str) -> Vec<Value> {
             "disarmed",
             format!(
                 "the human replied, so {} is not assumed",
-                if assume.is_empty() { "the answer" } else { assume }
+                if assume.is_empty() {
+                    "the answer"
+                } else {
+                    assume
+                }
             ),
         ),
         ev(
@@ -133,7 +144,11 @@ fn call_files(calls: &str) -> Vec<PathBuf> {
     let (Some(dir), Some(base)) = (p.parent(), p.file_name().and_then(|b| b.to_str())) else {
         return Vec::new();
     };
-    let dir = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };
+    let dir = if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        dir
+    };
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
         .map(|d| {
             d.flatten()
@@ -208,14 +223,20 @@ fn call_line(call: &Value) -> String {
         parts.push(format!("prompt {sha}"));
     }
     let exit = call.at("exit");
-    let exit = if matches!(exit, Value::Null) { "?".into() } else { exit.text() };
+    let exit = if matches!(exit, Value::Null) {
+        "?".into()
+    } else {
+        exit.text()
+    };
     parts.push(format!("exit {exit}"));
     format!("call      {}", parts.join("  "))
 }
 
 /// The judge call's session id and its Langfuse link (empty when there is no call or no link).
 fn session_of(call: Option<&Value>) -> (String, String) {
-    let sid = call.map_or(String::new(), |c| c.at("session_id").as_str().unwrap_or("").to_string());
+    let sid = call.map_or(String::new(), |c| {
+        c.at("session_id").as_str().unwrap_or("").to_string()
+    });
     let mut lf = String::new();
     if !sid.is_empty() {
         lf = langfuse_sessions();
@@ -332,7 +353,10 @@ mod tests {
              delivery_note: the pane was gone\n",
         );
         let evs = events(&a, &judge_line(&a));
-        let d: Vec<String> = evs.iter().map(|e| format!("{} {}", e.at("event").text(), e.at("detail").text())).collect();
+        let d: Vec<String> = evs
+            .iter()
+            .map(|e| format!("{} {}", e.at("event").text(), e.at("detail").text()))
+            .collect();
         assert_eq!(
             d,
             [
