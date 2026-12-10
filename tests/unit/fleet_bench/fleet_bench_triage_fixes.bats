@@ -225,6 +225,31 @@ final_item() {
   assert_output --regexp " retry:ar-1 --raw "
 }
 
+# 2026-12-02 (ar-8336): after-merge-928dc4d-1973 applied ansible and closed ok with no PR at 13:43Z,
+# ConvergenceDrift cleared at 13:59Z, and triage queued a retry at 14:01Z for nothing.
+@test "triage: a fix closed ok with no PR stands for its cause until its proves_at; one with none, failed or with an unmerged PR did not hold" {
+  log_triage_setup
+  lock_route
+  at() { date -u -d "@$((T0 + $1))" +%FT%TZ; }
+  fix_item ar-1 done ok
+  local f; f=$(tail -1 "$ITEMS"); : > "$ITEMS"
+  # closed 40 minutes ago, past TRIAGE_WATCH_AFTER, with the probe's next read 20 minutes away
+  jq -c --arg f "$(at -2400)" --arg p "$(at 1200)" '.finished = $f | .proves_at = $p' <<<"$f" >> "$ITEMS"
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  [ ! -s "$PLOG" ]
+  # NEGATIVE CONTROLS: the same close with no proves_at, one closed failed, one recording a PR it has no merge
+  # for (outcome landed, ar-5294) and one past its proves_at with the red still here are each a try that did not hold
+  for edit in 'del(.proves_at)' '.status = "failed"' '.pr = "o/r#5" | .outcome = "landed"' ".proves_at = \"$(at -60)\""; do
+    : > "$ITEMS"; : > "$PLOG"; : > "$BOARD"
+    jq -c --arg f "$(at -2400)" --arg p "$(at 1200)" ".finished = \$f | .proves_at = \$p | $edit" <<<"$f" >> "$ITEMS"
+    run "$SUBJECT_TRIAGE" triage
+    assert_success
+    run cat "$PLOG"
+    assert_output --regexp "^--agent --project agent-runtime --tags red cause:$(cause_of) retry:ar-1 --raw "
+  done
+}
+
 # 2026-11-28 (ar-1945): #1443 merged at 10:41Z; triage re-filed lab-sync's STALLED from 10:20Z at 11:18Z,
 # past the 30 minute patience, and the runner's After-deploy run read WORKED at 11:20Z.
 @test "triage: a merged fix that closed after a runner's verdict stands for it until the runner runs again" {

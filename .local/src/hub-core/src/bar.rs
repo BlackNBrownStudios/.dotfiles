@@ -193,7 +193,7 @@ pub struct BarHost {
     /// Why it takes no session, when it last booted, the alerts firing with its name, its 7-day
     /// failure rate: in `--json` only, since the Running chip's Machines line is one line per machine
     /// (`chain::machine_line`). None when the snapshot has nothing to say of it, or is stale or unread.
-    pub note: Option<String>,
+    pub note: Option<crate::display::Shown>,
 }
 
 /// One worker, or the lease holder, as the last dispatch pass wrote it (`fleet-dispatch` `host_rows`,
@@ -542,7 +542,9 @@ fn hosts(sessions: &[BarSession], slots: &[Slot], now: i64) -> Vec<BarHost> {
                 stuck: on.iter().filter(|s| s.bucket == STUCK).count(),
                 max_live: slot.and_then(|s| s.max_live),
                 free: slot.and_then(|s| s.free),
-                note: slot.and_then(|s| s.note(now)),
+                note: slot
+                    .and_then(|s| s.note(now))
+                    .map(|n| crate::display::Shown::note(&n)),
             }
         })
         .collect();

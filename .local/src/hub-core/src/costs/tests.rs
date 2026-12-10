@@ -226,7 +226,7 @@ fn sess(id: &str, project: &str, harness: &str, origin: &str, by: &[(&str, f64)]
         harness: Some(harness.into()),
         agent: (origin == "runner").then(|| "dream".into()),
         project: Some(project.into()),
-        title: Some(format!("{id} title")),
+        title: Some(crate::display::Shown::name(&format!("{id} title"))),
         models: by.iter().map(|(m, v)| (m.to_string(), *v)).collect(),
         tokens: Some(1000.0),
         ..Sess::default()
@@ -475,7 +475,7 @@ fn each_cut_groups_by_its_own_key() {
     );
     assert_eq!(names(&b, "session"), ["s1", "s2", "s3", "s4"]);
     assert_eq!(b.rows[0].model.as_deref(), Some("opus-5-5, haiku-4-5"));
-    assert_eq!(b.rows[0].title.as_deref(), Some("s1 title"));
+    assert_eq!(b.rows[0].title.as_ref().map(|t| t.full()), Some("s1 title"));
     assert_eq!(names(&b, "runner"), ["-", "-", "-", "dream"]);
     // 24h is the live file: s1 alone, though yesterday's day has it too.
     let b = board(

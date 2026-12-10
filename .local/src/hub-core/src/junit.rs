@@ -527,10 +527,15 @@ pub struct Loaded {
     /// A report that could not be read; the rest still list.
     pub errors: Vec<String>,
     /// Why there is nothing to list when that is not a fault.
-    pub note: Option<String>,
+    pub note: Option<crate::display::Shown>,
 }
 
 impl Loaded {
+    /// The note's whole words, for a page that draws them as a plain line.
+    pub fn note_words(&self) -> Option<String> {
+        self.note.as_ref().map(|n| n.full().to_string())
+    }
+
     /// These results with each failure of a test in `held` (a quarantine's names) marked
     /// `quarantined`. Applied per read, so the cached results never go stale on a quarantine change.
     pub fn quarantined(&self, held: &HashSet<&str>) -> Loaded {
@@ -818,7 +823,7 @@ pub fn load(cache: &Path, run: &PickRun, runner: &dyn Runner) -> Result<Loaded, 
     let globs = run.globs();
     let mut out = Loaded::default();
     if !fetch(&dir, run, runner)? {
-        out.note = Some(none_note(&globs, true));
+        out.note = Some(crate::display::Shown::note(&none_note(&globs, true)));
         return Ok(out);
     }
     let Ok(rd) = std::fs::read_dir(&dir) else {
@@ -846,11 +851,13 @@ pub fn load(cache: &Path, run: &PickRun, runner: &dyn Runner) -> Result<Loaded, 
         }
     }
     if out.suites.is_empty() && out.errors.is_empty() {
-        out.note = Some(if dir.join(NONE_MARK).exists() {
-            none_note(&globs, false)
-        } else {
-            "the artifacts hold no test report".to_string()
-        });
+        out.note = Some(crate::display::Shown::note(
+            &if dir.join(NONE_MARK).exists() {
+                none_note(&globs, false)
+            } else {
+                "the artifacts hold no test report".to_string()
+            },
+        ));
     }
     out.suites = merged(out.suites);
     sort(&mut out.suites);
