@@ -457,7 +457,8 @@ mod tests {
         for k in ["projects", "windows", "keys", "ci", "release"] {
             assert!(v[k].is_array(), "{k}: {v}");
         }
-        assert_eq!(v["errors"], serde_json::json!(["boom"]));
+        assert_eq!(v["errors"][0]["text"], "boom");
+        assert_eq!(v["errors"].as_array().unwrap().len(), 1);
     }
 
     struct Says(Result<String, String>);

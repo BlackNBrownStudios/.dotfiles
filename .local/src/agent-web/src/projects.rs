@@ -347,7 +347,7 @@ mod tests {
         assert_eq!(got["table"]["total"], 2);
         assert_eq!(got["table"]["shown"], 1);
         assert_eq!(got["unlinked"][0], "dotfiles: tidy");
-        assert_eq!(got["errors"][0], "notes projects failed");
+        assert_eq!(got["errors"][0]["text"], "notes projects failed");
         // The Focus strip offers every card, never only the view's.
         assert_eq!(got["focus"]["all"].as_array().unwrap().len(), 2);
         assert_eq!(got["board_open"].as_u64(), Some(7));
