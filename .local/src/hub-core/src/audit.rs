@@ -92,7 +92,7 @@ impl Entry {
 
 /// `failed: <why>`, on one line and clipped.
 pub fn failed(why: &str) -> String {
-    let one: String = why.split_whitespace().collect::<Vec<_>>().join(" ");
+    let one: String = agent_core::lines::one_line(why);
     format!("failed: {}", cut(&one))
 }
 

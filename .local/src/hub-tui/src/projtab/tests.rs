@@ -1312,7 +1312,7 @@ fn the_sprint_tab_ends_on_by_area_across_sprints_oldest_first() {
     let body: Vec<String> = t[at + 1..]
         .iter()
         .take(4)
-        .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+        .map(|l| agent_core::lines::one_line(l))
         .collect();
     assert_eq!(
             body,

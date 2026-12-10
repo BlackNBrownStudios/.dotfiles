@@ -7,7 +7,9 @@
 /// split, a move, a filing or the reason a line stayed, a repeat joined to its waiting twin, an ask
 /// and its answer, and a sweep's summary. The hub's Log lists them and the daily page tells them
 /// apart from sheet writes. An `added` is a capture only when put on the outbox, so each reader
-/// checks its `from` itself.
+/// checks its `from` itself. A `dropped` is left to each reader too: the daily page's sheet
+/// actions count it as intake (an inbox line dropped is not a sheet action), while the hub's
+/// intake trace leaves it out.
 pub const INTAKE_STEPS: [&str; 12] = [
     "joined",
     "split",

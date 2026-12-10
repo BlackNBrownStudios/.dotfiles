@@ -276,7 +276,7 @@ pub fn note_line(c: &Card, w: usize) -> String {
         return head;
     };
     let room = w.saturating_sub(head.chars().count() + 2);
-    let words = h.full().split_whitespace().collect::<Vec<_>>().join(" ");
+    let words = agent_core::lines::one_line(h.full());
     let shown = if words.chars().count() <= room {
         words
     } else if room > 3 {

@@ -688,7 +688,7 @@ pub(crate) mod tests {
         .join("\n")
     }
     fn squash(s: &str) -> String {
-        s.split_whitespace().collect::<Vec<_>>().join(" ")
+        agent_core::lines::one_line(s)
     }
     /// A line whose words, blanks squashed, are exactly these.
     fn has_line(out: &str, want: &str) -> bool {

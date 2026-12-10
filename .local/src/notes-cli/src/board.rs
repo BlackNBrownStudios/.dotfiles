@@ -144,7 +144,7 @@ fn counts(open: &[String], lane: Lane, name: &str, dir: &std::path::Path) -> Str
             .0
             .wire
             .tiers
-            .unwrap_or_default(),
+            .expect("feed_for_dir always sets tiers"),
     }
 }
 
