@@ -39,7 +39,7 @@ pub(super) fn is_null(v: &Value) -> bool {
     matches!(v, Value::Null)
 }
 
-fn strings(v: &Value) -> Vec<String> {
+pub(super) fn strings(v: &Value) -> Vec<String> {
     v.items().iter().map(Value::text).collect()
 }
 

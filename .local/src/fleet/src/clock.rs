@@ -1,7 +1,5 @@
 //! Wall-clock strings the bash tools wrote with `date`, from libc's own calendar (gmtime_r,
-//! localtime_r), so the crate needs no dependency and reads TZ as `date` does.
-
-use std::time::{SystemTime, UNIX_EPOCH};
+//! localtime_r), so the calendar needs no dependency and reads TZ as `date` does.
 
 #[repr(C)]
 struct Tm {
@@ -24,12 +22,8 @@ extern "C" {
     fn mktime(tm: *mut Tm) -> i64;
 }
 
-/// Whole seconds since the epoch, now.
-pub fn now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64)
-}
+/// Whole seconds since the epoch, now: agent-core's one clock.
+pub use agent_core::now;
 
 fn broken_down(t: i64, local: bool) -> Tm {
     let mut tm = Tm {

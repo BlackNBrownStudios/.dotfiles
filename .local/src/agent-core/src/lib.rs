@@ -35,3 +35,9 @@ pub fn now_secs() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
 }
+
+/// Epoch seconds now as the signed count (`now_secs` is the raw read, this its signed view) the fleet and hub code carry, 0 before 1970: the one
+/// clock `fleet::clock::now` and `hub_core::jobs::now` re-export.
+pub fn now() -> i64 {
+    now_secs() as i64
+}
