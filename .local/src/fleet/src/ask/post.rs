@@ -889,7 +889,7 @@ fn drop_evidence_refusal(env: &Env, file: &Path, floor: &str) -> Res<()> {
         }
         let r = run(
             &sys::with(qcmd, &["drop-evidence", h, "--text", text]),
-            &Opt::silent(),
+            &Opt::quiet(),
         );
         let ev = r.out.lines().next().unwrap_or("");
         if ev.is_empty() {
