@@ -732,7 +732,7 @@ PANES="$DIR/panes"   # <server>.json the live record, <server>.lost.json a dead 
 # this record lacks, row writes too (tr-550, ar-6525), word for word once. A worker that does not answer keeps its
 # lines for the next read. Always rc 0: the record is best effort, as every chain_event is.
 : "${WORKER_RECORD_SECS:=20}"   # one worker's read; ssh answers or the next minute asks again
-: "${WORKER_CALL_SECS:=50}"   # mechanism: the local end of each worker call of a record's fan-out when the caller set no FLEET_SSH_DEADLINE; fleet-state.service sets the same 50
+: "${WORKER_CALL_SECS:=50}"   # mechanism: the longest local end of each worker call of a record's fan-out (cmd_record); a tighter FLEET_SSH_DEADLINE wins
 
 RESTORE_BY='fleet-dispatch restore'
 RESTORE_OWED_FILE="$PANES/.restore-owed"   # a walk left wakes owed: restore_tick walks again
