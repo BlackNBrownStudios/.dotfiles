@@ -148,8 +148,7 @@ impl StackView {
         }
         let typing = self.typing();
         if matches!(k.code, KeyCode::Left | KeyCode::Right) && !typing {
-            self.inner =
-                innertabs::step(innertabs::of("stack"), self.on(), k.code == KeyCode::Left);
+            self.inner = innertabs::step_key("stack", self.on(), k.code);
             self.open = false;
             self.down = 0;
             return true;

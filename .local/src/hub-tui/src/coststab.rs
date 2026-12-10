@@ -110,7 +110,7 @@ impl Default for CostsView {
             tokens: TokensView::default(),
             langfuse: None,
             consumers: None,
-            inner: layout::inner_tab(innertabs::of(TAB), None).map_or("", |i| i.id),
+            inner: innertabs::first(TAB),
         }
     }
 }
@@ -242,7 +242,7 @@ impl CostsView {
         }
         match code {
             KeyCode::Left | KeyCode::Right => {
-                self.inner = innertabs::step(innertabs::of(TAB), self.inner, code == KeyCode::Left);
+                self.inner = innertabs::step_key(TAB, self.inner, code);
             }
             KeyCode::Char('/') => self.typing = Some(self.q.clone()),
             KeyCode::Char(c @ ('b' | 'B')) => {

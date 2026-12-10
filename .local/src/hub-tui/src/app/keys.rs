@@ -376,11 +376,7 @@ impl App {
             && !armed(&self.controls)
             && matches!(k.code, KeyCode::Left | KeyCode::Right)
         {
-            let to = innertabs::step(
-                innertabs::of("sessions"),
-                self.sessions_inner,
-                k.code == KeyCode::Left,
-            );
+            let to = innertabs::step_key("sessions", self.sessions_inner, k.code);
             self.sessions_go(to);
             return true;
         }
@@ -474,11 +470,7 @@ impl App {
         }
         match k.code {
             KeyCode::Left | KeyCode::Right => {
-                let to = innertabs::step(
-                    innertabs::of("log"),
-                    self.log_inner,
-                    k.code == KeyCode::Left,
-                );
+                let to = innertabs::step_key("log", self.log_inner, k.code);
                 self.log_go(to);
             }
             // `W` and `A` open Work's or Actions' inner tab and give its table the keys.
@@ -976,11 +968,7 @@ impl App {
             }
             match k.code {
                 KeyCode::Left | KeyCode::Right => {
-                    self.infra_inner = innertabs::step(
-                        innertabs::of("infra"),
-                        self.infra_inner,
-                        k.code == KeyCode::Left,
-                    );
+                    self.infra_inner = innertabs::step_key("infra", self.infra_inner, k.code);
                     // Another inner tab is another page: it opens at its top.
                     self.scroll = 0;
                 }
@@ -1314,7 +1302,7 @@ impl App {
         let on = self.rv.on();
         // Left and Right switch the inner tabs (Apps, Flow, Flags); Flags is a pointer with no keys of its own.
         if !typing && matches!(k.code, KeyCode::Left | KeyCode::Right) {
-            let to = innertabs::step(innertabs::of("releases"), on, k.code == KeyCode::Left);
+            let to = innertabs::step_key("releases", on, k.code);
             self.rv.show(to);
             return true;
         }

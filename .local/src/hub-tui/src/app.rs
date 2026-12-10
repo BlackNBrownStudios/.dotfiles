@@ -927,8 +927,7 @@ impl App {
             daily_outbox: false,
             fleet_table: DataTable::default(),
             fleet_follow: false,
-            sessions_inner: hub_core::layout::inner_tab(innertabs::of("sessions"), None)
-                .map_or("", |i| i.id),
+            sessions_inner: innertabs::first("sessions"),
             shepherd: None,
             shepherd_pass: Polled::default(),
             fleet_page: None,
@@ -959,7 +958,7 @@ impl App {
             day: None,
             log_days: false,
             hist_sel: 0,
-            log_inner: hub_core::layout::inner_tab(innertabs::of("log"), None).map_or("", |i| i.id),
+            log_inner: innertabs::first("log"),
             ask_filter: 0,
             actions: None,
             actions_table: DataTable::default(),
@@ -971,8 +970,7 @@ impl App {
             sections: vec![],
             seek: None,
             infra_open: None,
-            infra_inner: hub_core::layout::inner_tab(innertabs::of("infra"), None)
-                .map_or("", |i| i.id),
+            infra_inner: innertabs::first("infra"),
             infra_all: false,
             scroll: 0,
             quit: false,
