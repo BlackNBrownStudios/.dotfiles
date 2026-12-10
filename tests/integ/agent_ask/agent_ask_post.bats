@@ -635,7 +635,7 @@ load 'common'
   run "$AGENT_ASK" post --project demo --context $'the backup drive is in the drawer\ncapability: physical' --resume 'run: echo go' 'plug in the drive?'
   assert_failure 2
   local f id; f="$(the_ask)"; id="$(basename "$f" .md)"
-  legacy_hold "$f" "human-$id"
+  routed_to_hold "$f" "human-$id"
   echo 1 > "$BATS_TEST_TMPDIR/hold.rc"
   run --separate-stderr "$AGENT_ASK" released "$id" "human-$id"
   assert_failure 1

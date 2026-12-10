@@ -99,7 +99,7 @@ due() { sed -i 's/^assume_at: .*/assume_at: 2026-01-01T00:00:00+0000/' "$(ask_fi
 
 # hold_stub: AGENT_ASK_HOLD_CMD as a logging agent-hold whose `check` exits with hold.rc (0, free, when unset).
 # A routed action ask writes no hold since ar-8573: a test that routes one asserts hold.calls was never written.
-# Only a legacy `routed_hold` ask (legacy_hold) still reads or releases a hold.
+# Only a legacy `routed_hold` ask (routed_to_hold) still reads or releases a hold.
 hold_stub() {
   cat > "$BATS_TEST_TMPDIR/hold" <<STUB
 #!/usr/bin/env bash
@@ -128,5 +128,5 @@ in_loop_stub() {
   export AGENT_ASK_SETTINGS_CMD="$BATS_TEST_TMPDIR/settings-stub"
 }
 
-# legacy_hold <ask file> <hold>: an ask routed before ar-8573, to a hold and no sheet row.
-legacy_hold() { sed -i "s/^routed_row: .*/routed_hold: $2/" "$1"; grep -qx "routed_hold: $2" "$1"; }
+# routed_to_hold <ask file> <hold>: an ask routed before ar-8573, to a hold and no sheet row.
+routed_to_hold() { sed -i "s/^routed_row: .*/routed_hold: $2/" "$1"; grep -qx "routed_hold: $2" "$1"; }
