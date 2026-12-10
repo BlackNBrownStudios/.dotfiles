@@ -92,13 +92,8 @@ impl AlertsView {
         let word = hub_core::alerts::head_word(a.level);
         let c = &a.counts;
         let strip = |i: &layout::Inner| a.strip.get(i.id).copied().unwrap_or(0);
-        let mut l = vec![innertabs::strip_of(
-            innertabs::of("alerts").inner,
-            self.on(),
-            strip,
-            p,
-            w,
-        )];
+        let t = innertabs::of("alerts");
+        let mut l = vec![innertabs::strip_of(t.inner, self.on(), strip, p, w)];
         l.push(clip_line(
             Line::from(vec![
                 Span::styled("ALERTS  ", p.head()),
@@ -124,7 +119,6 @@ impl AlertsView {
             at.push((name, l.len()));
             l.extend(lines);
         };
-        let t = innertabs::of("alerts");
         let shown = layout::inner_tab(t, Some(self.on())).map_or(&[][..], |i| i.sections);
         let mut row = None;
         for &sec in t.sections {

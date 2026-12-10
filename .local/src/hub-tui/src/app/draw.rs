@@ -1,6 +1,7 @@
 //! Drawing: the tab bar, hints and each tab body.
 
 use super::*;
+use crate::innertabs;
 
 impl App {
     pub fn draw(&mut self, f: &mut Frame) {
@@ -750,7 +751,7 @@ impl App {
         now: i64,
         w: usize,
     ) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
-        let strip = crate::innertabs::strip(
+        let strip = innertabs::strip(
             infra_tab(),
             self.infra_inner,
             &self.infra_flagged(self.infra.as_ref()),
@@ -767,8 +768,7 @@ impl App {
     /// Infra before Prometheus is read: the strip over the reading line.
     fn infra_reading(&self, w: usize) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
         let tab = infra_tab();
-        let strip =
-            crate::innertabs::strip(tab, self.infra_inner, &self.infra_flagged(None), self.p, w);
+        let strip = innertabs::strip(tab, self.infra_inner, &self.infra_flagged(None), self.p, w);
         let (mut l, at) = self.reading("Prometheus");
         l.insert(0, strip);
         (l, at)
@@ -789,7 +789,7 @@ impl App {
             hub_core::layout::inner_tab(tab, Some(self.infra_inner)).map_or(&[][..], |i| i.sections)
         };
         let mut secs = self.infra_secs(i, shown, now, w);
-        let strip = crate::innertabs::strip(
+        let strip = innertabs::strip(
             tab,
             self.infra_inner,
             &self.infra_flagged(Some(i)),
@@ -935,13 +935,7 @@ impl App {
         w: usize,
     ) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
         let head = |t: String| crate::fit::clip_line(Line::styled(t, self.p.head()), w);
-        let mut l = vec![crate::innertabs::strip(
-            log_tab(),
-            self.log_inner,
-            &[],
-            self.p,
-            w,
-        )];
+        let mut l = vec![innertabs::strip(log_tab(), self.log_inner, &[], self.p, w)];
         let mut at: Vec<(&'static str, usize)> = vec![];
         let shown = hub_core::layout::inner_tab(log_tab(), Some(self.log_inner));
         for name in shown.map_or(&[][..], |i| i.sections) {
@@ -1123,8 +1117,7 @@ impl App {
         let on = self.rv.on();
         let w = area.width as usize;
         let flagged = releases::flagged(s);
-        let strip =
-            crate::innertabs::strip(crate::innertabs::of("releases"), on, &flagged, self.p, w);
+        let strip = innertabs::strip(innertabs::of("releases"), on, &flagged, self.p, w);
         if on == "flags" {
             let lines = releases::flags_page(strip, self.p, w);
             f.render_widget(Paragraph::new(lines), area);

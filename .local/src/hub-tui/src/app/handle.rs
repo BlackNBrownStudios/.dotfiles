@@ -1,6 +1,7 @@
 //! Message handling, key dispatch and the open_* views.
 
 use super::*;
+use crate::innertabs;
 
 impl App {
     pub fn handle(&mut self, m: Msg) {
@@ -907,13 +908,10 @@ impl App {
                     hub_core::layout::resolve(self.tab.title()).map_or(&[][..], |t| t.sections);
                 if let Some(sec) = secs.iter().find(|s| s.eq_ignore_ascii_case(q.trim())) {
                     self.open_section(sec);
-                } else if let (Tab::Log, Some(id)) =
-                    (self.tab, crate::innertabs::named(log_tab(), &q))
-                {
+                } else if let (Tab::Log, Some(id)) = (self.tab, innertabs::named(log_tab(), &q)) {
                     // `hub --tab 'log judges'`: an inner tab's own name opens it at its top.
                     self.log_go(id);
-                } else if let (Tab::Infra, Some(id)) =
-                    (self.tab, crate::innertabs::named(infra_tab(), &q))
+                } else if let (Tab::Infra, Some(id)) = (self.tab, innertabs::named(infra_tab(), &q))
                 {
                     // `hub --tab 'infra reds'`: an inner tab's own name opens it at its top.
                     self.infra_inner = id;
@@ -942,7 +940,7 @@ impl App {
             (Tab::Stack, Some(q)) => {
                 let q = q.trim();
                 let (name, rest) = q.split_once(char::is_whitespace).unwrap_or((q, ""));
-                if let Some(id) = crate::innertabs::named(crate::innertabs::of("stack"), name) {
+                if let Some(id) = innertabs::named(innertabs::of("stack"), name) {
                     match rest.trim() {
                         "" => self.stv.inner = id,
                         words => self.stv.open_query(id, words),
@@ -952,26 +950,23 @@ impl App {
             (Tab::Flow, Some(q)) => self.open_queue(&q),
             // An inner tab's or a section's name (`runners`, `fleet`, `shepherd`) shows that inner
             // tab; any other word is a session to open.
-            (Tab::Sessions, Some(q)) => match crate::innertabs::named(sessions_tab(), &q) {
+            (Tab::Sessions, Some(q)) => match innertabs::named(sessions_tab(), &q) {
                 Some(id) => self.sessions_go(id),
                 None => self.open_session(q.trim()),
             },
             // An inner tab's or a section's name shows that inner tab, `flow` with the project
             // and window after it (`flow trader 24h`); any other word is the query.
-            (Tab::Releases, Some(q)) => {
-                match crate::innertabs::named(crate::innertabs::of("releases"), &q) {
-                    Some(id) => self.rv.show(id),
-                    None => match q.trim().split_once(' ') {
-                        Some((w, rest))
-                            if crate::innertabs::named(crate::innertabs::of("releases"), w)
-                                == Some("flow") =>
-                        {
-                            self.rv.flow_ask(rest)
-                        }
-                        _ => self.rv.open_view(q),
-                    },
-                }
-            }
+            (Tab::Releases, Some(q)) => match innertabs::named(innertabs::of("releases"), &q) {
+                Some(id) => self.rv.show(id),
+                None => match q.trim().split_once(' ') {
+                    Some((w, rest))
+                        if innertabs::named(innertabs::of("releases"), w) == Some("flow") =>
+                    {
+                        self.rv.flow_ask(rest)
+                    }
+                    _ => self.rv.open_view(q),
+                },
+            },
             (_, q) => self.open_project(q),
         }
     }
@@ -1039,17 +1034,17 @@ impl App {
         };
         // A section on another inner tab switches to it.
         if self.tab == Tab::Infra {
-            if let Some(id) = crate::innertabs::named(infra_tab(), sec) {
+            if let Some(id) = innertabs::named(infra_tab(), sec) {
                 self.infra_inner = id;
             }
         }
         if self.tab == Tab::Alerts {
-            if let Some(id) = crate::innertabs::named(crate::innertabs::of("alerts"), sec) {
+            if let Some(id) = innertabs::named(innertabs::of("alerts"), sec) {
                 self.av.inner = id;
             }
         }
         if self.tab == Tab::Log {
-            if let Some(id) = crate::innertabs::named(log_tab(), sec) {
+            if let Some(id) = innertabs::named(log_tab(), sec) {
                 self.log_go(id);
             }
         }
