@@ -83,7 +83,7 @@ fn answers(c: &crate::call::Call) -> Result<Out, String> {
         "said" => Ok((String::new(), relay::said(&rest(c)))),
         "return" => Ok(settle::give_back(&env()?, &rest(c))),
         "cancel" => Ok(told(settle::cancel(&env()?, &rest(c)))),
-        "released" => Ok(told(answer::released(&env()?, w(0), w(1)))),
+        "released" => Ok(told(answer::released(&env()?, w(0)))),
         "settle-session" => Ok(settle::settle_session(&env()?, &rest(c))),
         "deliver" => Ok((String::new(), deliver::deliver(&env()?, &rest(c)))),
         "wait-delivered" => Ok(deliver::wait_delivered(&env()?, &rest(c))),

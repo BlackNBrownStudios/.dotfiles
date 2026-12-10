@@ -638,7 +638,7 @@ fn blocker_ask(env: &Env, blocker: &str) -> Option<PathBuf> {
         .into_iter()
         .filter_map(|f| {
             let a = env.ask(&f);
-            let open = still_open(env, &a);
+            let open = still_open(&a);
             let resume = a.get("resume");
             (open && (resume.is_empty() || resume == reopen))
                 .then(|| (a.get("created").to_string(), f))
@@ -648,15 +648,15 @@ fn blocker_ask(env: &Env, blocker: &str) -> Option<PathBuf> {
 }
 
 /// The ask still open: pending, or routed with its sheet row still open (`routed_stands`).
-fn still_open(env: &Env, a: &Ask) -> bool {
-    a.get("status") == "pending" || route::routed_stands(env, a)
+fn still_open(a: &Ask) -> bool {
+    a.get("status") == "pending" || route::routed_stands(a)
 }
 
 /// This session waits on the shared ask too: its id on the ask, under the project lock.
 fn attach_session(env: &Env, file: &Path, sid: &str) -> bool {
     let line = format!("claude_session: {sid}");
     let r = set::locked(file, false, || {
-        if !still_open(env, &env.ask(file)) {
+        if !still_open(&env.ask(file)) {
             return Err(io::Error::other("closed"));
         }
         let text = fs::read_to_string(file)?;
