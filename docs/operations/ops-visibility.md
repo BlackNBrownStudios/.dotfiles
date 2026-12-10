@@ -141,7 +141,7 @@ Layout tab `schedules` (`layout.rs:582`): sections table, detail. Four kinds are
 
 ## Not shown
 
-Facts the code gathers or could gather that no view draws. Each has a fix row in the agent-runtime outbox, filed 2026-12-09 from ar-8633. The outbox gives a row no id until inbox triage, so the rows are named by title; find one with `notes ptask agent-runtime --agent list` and the tag `#from/ar-8633`.
+Facts the code gathers or could gather that no view draws. Each has a fix row in the agent-runtime outbox, filed 2026-12-09 from ar-8633: `notes ptask agent-runtime --agent list`, tag `#from/ar-8633`, by title ([app-visibility.md](app-visibility.md#gaps-filed) says why).
 
 | Fact | hub-core source | Why no view draws it | Fix row title (outbox) |
 |---|---|---|---|
