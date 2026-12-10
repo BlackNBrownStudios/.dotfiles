@@ -904,6 +904,8 @@ EOF
   run wt_prepare "$MAIN" "$WT" 1 fresh
   assert_success
   refute_output --partial crate_borrow
+  # Checked before the run, so the bug reads as itself, not as the shell's missing-file error.
+  [ -x "$WT/.local/bin/tool" ] || fail "the tree's .local/bin/tool dangles: wt_prepare gave it no build"
   run "$WT/.local/bin/tool"
   assert_output main-build
   # A copy, never a link: the front finds its bash from its own path, so it must sit in the tree.
