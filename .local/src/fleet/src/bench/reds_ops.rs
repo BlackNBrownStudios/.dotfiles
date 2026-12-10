@@ -52,8 +52,8 @@
 //! - `asks-counts --stale-days D`: the ledger's asks_pending and asks_stale lines.
 
 use super::cli::{
-    first_at, flags_only, need, number, print, print_bytes, stdin_bytes, stdin_value, stdin_values,
-    text_of, whole, Fail,
+    first_at, flags_only, need, number, print, stdin_bytes, stdin_value, stdin_values, text_of,
+    whole, Fail,
 };
 use super::{board, holds, ledger, reds, triage};
 use crate::call::Call;
@@ -215,7 +215,7 @@ fn triage_op(c: &Call) -> Result<(), Fail> {
             flags_only(c, &["--recur"])?;
             let recur = whole::<usize>(c, "--recur")?;
             let logs = triage::logs(&stdin_bytes()?, recur);
-            return print_bytes(&if op == "triage-log-rows" {
+            return print(&if op == "triage-log-rows" {
                 logs.rows(recur)
             } else {
                 logs.recent(recur)

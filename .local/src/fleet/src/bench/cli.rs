@@ -265,24 +265,19 @@ fn line(text: &str) -> String {
     }
 }
 
-pub(super) fn print(text: &str) -> Result<(), Fail> {
-    print_bytes(text.as_bytes())
-}
-
-pub(super) fn print_bytes(bytes: &[u8]) -> Result<(), Fail> {
+pub(super) fn print<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<(), Fail> {
     let mut out = std::io::stdout().lock();
-    out.write_all(bytes)
+    out.write_all(text.as_ref())
         .and_then(|()| out.flush())
         .map_err(|e| Fail::Read(format!("stdout: {e}")))
 }
 
 /// stdin's bytes, as awk and sed read a log that need not be UTF-8.
 pub(super) fn stdin_bytes() -> Result<Vec<u8>, Fail> {
-    let mut b = Vec::new();
-    std::io::stdin()
-        .read_to_end(&mut b)
-        .map_err(|e| Fail::Read(format!("stdin: {e}")))?;
-    Ok(b)
+    let (mut b, mut stdin) = (Vec::new(), std::io::stdin());
+    let read = stdin.read_to_end(&mut b);
+    read.map(|_| b)
+        .map_err(|e| Fail::Read(format!("stdin: {e}")))
 }
 
 fn dispatch(c: &Call) -> Result<i32, Fail> {
