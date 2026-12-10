@@ -114,14 +114,11 @@ worker_records() {
 
 # worker_record_one <worker> <cursor dir> -- one worker's read. A worker that does not answer (ssh
 # 255, or no record yet) is quiet, its lines wait for the next read; a failed `notes ingest import`
-# is said, since it is the fault that would leave the drift where it was. The read's `timeout` runs on
-# the worker, where a wedged one (hp-victus, sshd up and the command never returned, 2026-12-10) never
-# starts it, so the call has its own local deadline of twice that bound (fleet-hosts.sh _fh_ssh): past it
-# the worker reads as one that did not answer, whoever runs the record, and no run holds this read open.
+# is said, since it is the fault that would leave the drift where it was.
 worker_record_one() {
   local name=$1 dir=$2 cur at lines
   cur=$(cat "$dir/$name" 2>/dev/null)
-  lines=$(FLEET_SSH_DEADLINE=$((WORKER_RECORD_SECS * 2)) fleet_host_run "$name" timeout "$WORKER_RECORD_SECS" sh -c \
+  lines=$(fleet_host_run "$name" timeout "$WORKER_RECORD_SECS" sh -c \
     'f="$HOME/.local/state/notes/ingest.jsonl"; [ -r "$f" ] && awk -v c="$1" '\''substr($0, 8, length(c)) >= c'\'' "$f"' _ "$cur" 2>/dev/null) || return 0
   at=$(notes ingest import <<<"$lines" 2>/dev/null) || { say "record: $name: notes ingest import failed"; return 0; }
   [ -z "$at" ] || printf '%s\n' "$at" > "$dir/$name"
@@ -246,7 +243,13 @@ cmd_record() {
   [ -n "$here" ] || cpu_sample   # the lease holder's tick, on the machine whose pass reads it; a worker's pace reads load average
   record_here || return 1
   restore_tick
-  [ -n "$here" ] || ! fans_out || { worker_records; on_workers --quiet record; }
+  [ -n "$here" ] || ! fans_out || {
+    # The `timeout` inside a worker call runs on the worker, where a wedged one (hp-victus, sshd up and
+    # the command never returned, 2026-12-10, ar-8759) never starts it, so every worker call of this fan-out
+    # ends locally at a deadline (fleet-hosts.sh _fh_ssh), whoever runs the record; fleet-state.service's own wins.
+    local -x FLEET_SSH_DEADLINE=${FLEET_SSH_DEADLINE:-$WORKER_CALL_SECS}
+    worker_records; on_workers --quiet record
+  }
 }
 
 # record_here -- the pane record of every world a manifest declares on this machine, under record's lock.
