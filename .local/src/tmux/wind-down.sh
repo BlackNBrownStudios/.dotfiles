@@ -172,7 +172,7 @@ worktree_of() {
   local top
   [ -n "${1:-}" ] && top=$(git -C "$1" rev-parse --show-toplevel 2>/dev/null) || return 0
   case "$top" in
-    "${WT_ROOT:-$HOME/.worktrees}"/*) echo "$top" ;;
+    "$(wt_root)"/*) echo "$top" ;;
   esac
 }
 

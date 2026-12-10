@@ -73,10 +73,6 @@ export PATH
 
 PANEL_TAB=$'\t'
 
-# Where worktrees live: worktree.sh puts them here and sessionizer.sh lists them. One env key,
-# so pointing it at a fixture points both.
-WT_ROOT="${WT_ROOT:-$HOME/.worktrees}"
-
 # ── Palette ──────────────────────────────────────────────────────────────────
 # The C_* and G_* names live in panel-palette.sh (agent-ask takes them from there too, so the
 # questions card and the panel share one palette). The rules for them, ANSI indices only and

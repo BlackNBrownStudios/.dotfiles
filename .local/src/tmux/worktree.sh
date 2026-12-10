@@ -107,6 +107,8 @@ SELF="$(realpath "${BASH_SOURCE[0]}")"
 # shellcheck source=../../../.config/shared-hooks/project-name.sh
 . "${PROJECT_NAME_LIB:-${SELF%/*}/../../../.config/shared-hooks/project-name.sh}" || exit 1
 
+WT_ROOT="$(wt_root)"
+
 # The command a new session's first window runs. Empty = a plain shell, which is the honest
 # default: `new` is a worktree primitive, and what you run in it is your business.
 WT_NEW_CMD="${WT_NEW_CMD:-}"

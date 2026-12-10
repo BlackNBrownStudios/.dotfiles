@@ -23,6 +23,8 @@
 SELF="$(realpath "${BASH_SOURCE[0]}")"
 . "${SELF%/*}/panel-lib.sh" || exit 1
 . "${SELF%/*}/worlds.sh" || exit 1
+# shellcheck source=../../../.config/shared-hooks/project-name.sh
+. "${PROJECT_NAME_LIB:-${SELF%/*}/../../../.config/shared-hooks/project-name.sh}" || exit 1   # wt_root
 
 # Colon-separated, not space-separated, because these are PATHS and a directory may contain a
 # space -- which the space-delimited form simply cannot express. That is not hypothetical: it
@@ -154,7 +156,7 @@ repo_roots() {
 # is_linked_checkout (lib/origin-repo.sh) is the fuller version of the same rule.
 worktree_dirs() {
   local d
-  for d in "$WT_ROOT"/*/; do
+  for d in "$(wt_root)"/*/; do
     d="${d%/}"
     [ -f "$d/.git" ] && printf '%s\n' "$d"
   done
