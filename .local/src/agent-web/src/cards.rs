@@ -133,6 +133,11 @@ pub(crate) async fn read(s: &Shared) -> (Vec<Card>, i64) {
 /// Held by the full card read in flight (`read`).
 static FLIGHT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// How long after `now` a full read that started at `at` lets the next one start (`READ_EVERY`).
+pub(crate) fn due(at: i64, now: i64) -> Duration {
+    Duration::from_secs((at + READ_EVERY - now).clamp(0, READ_EVERY) as u64)
+}
+
 /// The kept full read when it started less than `READ_EVERY` before `now`. A clock set back
 /// past it reads again rather than keep it until the clock catches up.
 fn recent(last: Option<&(Vec<Card>, i64)>, now: i64) -> Option<(Vec<Card>, i64)> {
@@ -582,6 +587,13 @@ mod tests {
         assert_eq!(at(1_000 + READ_EVERY), None);
         assert!(recent(None, 1_000).is_none());
         assert_eq!(at(999), None);
+        // A reader put off by the floor reads again when it ends, never before and never later.
+        assert_eq!(
+            due(1_000, 1_010),
+            Duration::from_secs((READ_EVERY - 10) as u64)
+        );
+        assert_eq!(due(1_000, 1_000 + READ_EVERY + 5), Duration::ZERO);
+        assert_eq!(due(1_000, 900), Duration::from_secs(READ_EVERY as u64));
     }
 
     #[test]
