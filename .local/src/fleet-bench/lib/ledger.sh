@@ -263,11 +263,13 @@ ledger_systems() {
 # (ours to say); a missing or non-numeric value fails the count (`[ "" -gt 8 ]` errors and reads as not grown).
 ledger_check() {
   [ -r "$LEDGER_BASELINE" ] || { say "no ledger baseline at $LEDGER_BASELINE"; return 2; }
-  local line bad=0
-  while IFS= read -r line; do
+  local line bad=0 out
+  out=$(bench_store ledger-check --baseline "$LEDGER_BASELINE" --keys "$LEDGER_GATED" <<<"$1") ||
+    { say "ledger: the fleet-bench binary could not check the counts"; return 2; }
+  while [ -n "$out" ] && IFS= read -r line; do
     case $line in "s "*) say "${line#s }" ;; *) echo "${line#o }" ;; esac
     bad=1
-  done < <(bench_store ledger-check --baseline "$LEDGER_BASELINE" --keys "$LEDGER_GATED" <<<"$1")
+  done <<<"$out"
   launches_unlisted
   case $? in 0) ;; 1) bad=1 ;; *) return 2 ;; esac
   return "$bad"

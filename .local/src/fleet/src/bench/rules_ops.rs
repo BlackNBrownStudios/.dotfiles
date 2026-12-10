@@ -27,7 +27,8 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
             flags_only(c, &["--register", "--globals"])?;
             let globals = need(c, "--globals")?;
             let register = values_of(c, "--register")?;
-            let home = std::env::var("HOME").unwrap_or_default();
+            let home = std::env::var("HOME")
+                .map_err(|_| Fail::Read("rules-states: HOME is not set".into()))?;
             let rows = rules::states(&register, &text_of(None)?, globals, &home);
             print(&(json::Value::Arr(rows.map_err(Fail::Read)?).to_pretty() + "\n"))?;
         }
