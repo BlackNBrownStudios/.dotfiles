@@ -59,6 +59,17 @@ _test_pick_aliases() {
   _TEST_PICK_ALIAS_RE="$(awk 'NF {o=o (o==""?"":"|") $1} END {if (o!="") printf "\\$\\{?(%s)([^A-Za-z0-9_]|$)", o}' <<<"$_TEST_PICK_ALIASES")"
 }
 
+# _test_pick_depth <changed libs>: 1 when every one of them is sourced by more than _TEST_PICK_HOT
+# files, so a change to it is followed to its direct callers only; else 99, no limit. One small lib
+# in the change keeps the whole closure (ar-8039).
+_test_pick_depth() {
+  local l
+  while read -r l; do
+    [ -z "$l" ] || [ "$(_test_pick_fanout "$l" | grep -c .)" -gt "$_TEST_PICK_HOT" ] || { echo 99; return 0; }
+  done <<<"$1"
+  echo 1
+}
+
 # _test_pick_expand <changed paths>: the list with the scripts that source a changed .sh file (a
 # lib, wherever it sits) added, to any depth (a lib that sources a lib), plus each .local/bin link
 # to a tool's entry point among them: a test names release-state, not store-auth.sh, so a change to
@@ -80,13 +91,15 @@ _test_pick_aliases() {
 # .config/shared-hooks/project-name.sh, which 39 scripts source by path, and picked 137 unit files
 # through those scripts (ar-7619).
 _TEST_PICK_LIB_RE='\.sh$'
+# More files than this source a lib, and a change to it is followed one file out (see _test_pick_close).
+_TEST_PICK_HOT=${_TEST_PICK_HOT:-40} # mechanism: the fan-out past which a full call closure picks most of the tier, set by measuring it
 # A line that sources a file: `. <path>` or `source <path>`, after a command separator.
 _TEST_PICK_SOURCE_RE='(^|[[:space:];&|({])(\.|source)[[:space:]]'
 _test_pick_expand() {
   [ -n "${_TEST_PICK_EXT_FOR+x}" ] && [ "$_TEST_PICK_EXT_FOR" = "${TEST_PICK_BASE-}:$1" ] && return 0
-  _TEST_PICK_EXT_FOR="${TEST_PICK_BASE-}:$1" _TEST_PICK_EXT="$1" _TEST_PICK_COND_WORDS="" _TEST_PICK_CALLS=""
+  _TEST_PICK_EXT_FOR="${TEST_PICK_BASE-}:$1" _TEST_PICK_EXT="$1" _TEST_PICK_COND_WORDS="" _TEST_PICK_CALLS="" _TEST_PICK_OWN=""
   _TEST_PICK_LIBS=""
-  local pkg l names top="" whole="" funcs="" touched="" deps scope close hit="" miss="" f
+  local pkg l names top="" whole="" funcs="" touched="" deps scope depth close reached hit="" miss=""
   pkg="$(_test_pick_pkg_entries "$1")"
   [ -z "$pkg" ] || _TEST_PICK_EXT="$(printf '%s\n%s\n%s\n' "$_TEST_PICK_EXT" "$pkg" "$(_test_pick_links "$pkg")" | grep -v '^$' | sort -u)"
   while read -r l; do
@@ -109,18 +122,22 @@ _test_pick_expand() {
     # settle.sh, and pass.sh's function calls settle.sh's; fleet-dispatch sources epics.sh, whose
     # code calls reconcile.sh's epic_verify_task).
     deps="$(_test_pick_fanout "$funcs")"
-    scope="$(printf '%s\n%s\n%s\n' "$funcs" "$(grep -E "$_TEST_PICK_LIB_RE" <<<"$deps")" "$(_test_pick_sourced "$funcs$deps")" | grep -v '^$' | sort -u)"
-    close="$(_test_pick_close "$touched" "$scope")"
+    scope="$(printf '%s\n%s\n%s\n' "$funcs" "$deps" "$(_test_pick_sourced "$funcs$deps")" | grep -v '^$' | sort -u)"
+    depth="$(_test_pick_depth "$funcs")"
+    close="$(_test_pick_close "$touched" "$scope" "$funcs" "$depth")"
     _TEST_PICK_CALLS="$(sed -n 's/^N //p' <<<"$close")"
     # A file whose top-level code calls a touched function runs it for every script that sources it.
     top="$(sed -n 's/^F //p' <<<"$close")"
     [ -z "$top" ] || _TEST_PICK_LIBS="$(grep -vxFf <(printf '%s\n' "$top") <<<"$_TEST_PICK_LIBS" || true)"
     [ -z "$top" ] || hit="$(printf '%s\n%s\n' "$top" "$(_test_pick_fanout "$top")" | grep -xFf <(printf '%s\n' "$deps") || true)"
-    while read -r f; do
-      [ -n "$f" ] && ! grep -qxF "$f" <<<"$hit" || continue
-      # Not a pipe: grep -q stops at the first match, and under pipefail that fails the pipe.
-      if _test_pick_calls < <(uncomment <"$_TEST_PICK_REPO/$f"); then hit+=$'\n'$f; else miss+=$f$'\n'; fi
-    done <<<"$deps"
+    # Every file whose code reaches a touched function it can see (the closure's R lines) is a
+    # changed file; the sourcers that do not are the conditional names below.
+    reached="$(sed -n 's/^R //p' <<<"$close")"
+    hit+=$'\n'"$reached"
+    # Followed to direct callers only, a tool's own lib that calls one picks the tool's own tests
+    # (tests/<tier>/<tool>/, `-` as `_`), not every test that runs the tool as a dependency.
+    [ "$depth" -gt 1 ] || _TEST_PICK_OWN="$(sed -nE 's#^\.local/src/([^/]+)/lib/.*#\1#p' <<<"$reached" | tr - _ | sort -u)"
+    miss="$(grep -vxFf <(printf '%s\n' "$hit") <<<"$deps" || true)"
   fi
   [ -z "$whole" ] || hit+=$'\n'"$(_test_pick_fanout "$whole")"
   _TEST_PICK_EXT="$(printf '%s\n%s\n%s\n' "$_TEST_PICK_EXT" "$hit" "$(_test_pick_links "$hit")" | grep -v '^$' | sort -u)"
@@ -189,24 +206,31 @@ _test_pick_resolve() {
 # sources away still shares the process). Limit: a file sourced through a variable name or a glob
 # is not seen.
 _test_pick_sourced() {
-  local f new=$1 seen="" out=""
+  local new=$1 seen="" out=""
   while [ -n "$new" ]; do
     seen+=$new$'\n'
-    new="$(while read -r f; do
-      [ -f "$_TEST_PICK_REPO/$f" ] || continue
-      uncomment <"$_TEST_PICK_REPO/$f" | grep -E "$_TEST_PICK_SOURCE_RE" |
-        PICK_F=$f awk "$_TEST_PICK_TAIL_AWK"'{
-          u = " " $0 " "; off = 0
-          while (match(substr(u, off + 1), /[A-Za-z0-9_.-]+\.sh/)) {
-            k = off + RSTART; off = k + RLENGTH - 1
-            if (substr(u, off + 1, 1) !~ /[A-Za-z0-9_.-]/) print ENVIRON["PICK_F"] "\t" tail(u, k, RLENGTH)
-          } }' || true
-    done <<<"$new" | _test_pick_resolve | cut -f2)" || true
+    new="$(_test_pick_edges "$new" | cut -f2)" || true
     [ -n "$new" ] || break
     out+=$new$'\n'
     new="$(grep -v '^$' <<<"$new" | sort -u | { grep -vxFf <(printf '%s' "$seen") || true; })" || true
   done
   grep -v '^$' <<<"$out" | sort -u || true
+}
+
+# _test_pick_edges <files>: `<file><TAB><sourced file>` for each tracked .sh file an uncommented source
+# line of <file> names (_test_pick_resolve), one level.
+_test_pick_edges() {
+  local f
+  while read -r f; do
+    [ -f "$_TEST_PICK_REPO/$f" ] || continue
+    uncomment <"$_TEST_PICK_REPO/$f" | grep -E "$_TEST_PICK_SOURCE_RE" |
+      PICK_F=$f awk "$_TEST_PICK_TAIL_AWK"'{
+        u = " " $0 " "; off = 0
+        while (match(substr(u, off + 1), /[A-Za-z0-9_.-]+\.sh/)) {
+          k = off + RSTART; off = k + RLENGTH - 1
+          if (substr(u, off + 1, 1) !~ /[A-Za-z0-9_.-]/) print ENVIRON["PICK_F"] "\t" tail(u, k, RLENGTH)
+        } }' || true
+  done <<<"$1" | _test_pick_resolve
 }
 
 # _test_pick_sourcers <lib paths, one a line>: the tracked files with an uncommented `. <path>` or
@@ -389,49 +413,100 @@ _test_pick_calls() {
     END { exit !hit }'
 }
 
-# _test_pick_close <touched names> <files>: the names closed over calls through the function bodies
-# of <files>, since bash functions are global: a function whose body calls a touched one (scan) is
-# touched too. Prints `N <name>` for each, then `F <file>` for each file whose top-level code calls
-# one. A file span() cannot read counts as one body. Each file is read once into an index from a
-# word to the bodies that call it, walked from the touched names (a regex of every name, rebuilt
-# per round, took 16 s on #4301's 797 names). Limit: a name held whole in a variable set
-# elsewhere, or built for eval, is not seen.
+_TEST_PICK_CLOSE_AWK='
+    # nocomment(s): the line without a trailing comment: a `#` after a blank or separator outside
+    # quotes. A word in one is prose (`. session-outcomes.sh   # forge_canonical, so_forgejo_*`).
+    function nocomment(s,   i, n, c, q) {
+      n = length(s); q = ""
+      for (i = 1; i <= n; i++) {
+        c = substr(s, i, 1)
+        if (c == "\\") { i++; continue }
+        if (q != "") { if (c == q) q = ""; continue }
+        if (c == "\"" || c == "\047") q = c
+        else if (c == "#" && (i == 1 || substr(s, i - 1, 1) ~ /[[:space:];&|(]/)) return substr(s, 1, i - 1)
+      }
+      return s
+    }
+    function index_line(k, s, data,   c, b, t) {
+      if (!data) s = nocomment(s)
+      split("", c); split("", b); scan(s, c, b)
+      for (t in c) if (!((t, k) in seen)) { seen[t, k]; idx[t] = idx[t] SUBSEP k }
+      for (t in b) if (!((t, "$", k) in seen)) { seen[t, "$", k]; pidx[t] = pidx[t] SUBSEP k }
+    }
+    # A name queues once per file that defines it ("" for the touched names of the changed libs,
+    # which every file sees).
+    function add(n, sc, d,   q) { q = n SUBSEP sc; if (!(q in T)) { T[q]; QN[++qn] = n; QS[qn] = sc; QD[qn] = d; if (d > maxq) maxq = d } }
+    function names(id, d,   m, nm) { m = split(fname[id], nm, " "); while (m) add(nm[m--], ffile[id], d) }
+    # sees(f, g): whether file g shares a process with f: g is in what some file that is f or sources
+    # f, to any depth, sources, to any depth. Read once per f.
+    function sees(f, g,   st, sp, x, m, ks, i, r, up) {
+      if (!(f in walked)) {
+        walked[f]; up[f]; st[1] = f; sp = 1
+        while (sp) {
+          x = st[sp--]; m = split(rev[x], ks, SUBSEP)
+          for (i = 2; i <= m; i++) if (!(ks[i] in up)) { up[ks[i]]; st[++sp] = ks[i] }
+        }
+        for (r in up) {
+          if ((f, r) in vis) continue
+          vis[f, r]; st[1] = r; sp = 1
+          while (sp) {
+            x = st[sp--]; m = split(fwd[x], ks, SUBSEP)
+            for (i = 2; i <= m; i++) if (!((f, ks[i]) in vis)) { vis[f, ks[i]]; st[++sp] = ks[i] }
+          }
+        }
+      }
+      return (f, g) in vis
+    }
+    # A body that calls a touched name: its file is reached and its names are touched; a top-level
+    # one marks its file, and in a file span() cannot read, either marks the file and touches every
+    # name it defines.
+    function hitkey(k, sc, d,   f, i, t) {
+      t = substr(k, 1, 1) == "T"; f = t ? substr(k, 2) : ffile[k]
+      if (sc != "" && !sees(sc, f)) return
+      if (sc == "" ? !(f in chg) : sc != f) d++
+      if (d > maxd) return
+      if (k in done) return
+      done[k]; reach[f]; if (t || bad[f]) top[f]
+      if (!bad[f]) { if (!t) names(k, d); return }
+      if (f in donef) return
+      donef[f]; for (i = 1; i <= ids; i++) if (ffile[i] == f) names(i, d)
+    }
+    function hitlist(l, sc, d,   m, ks, j) { m = split(l, ks, SUBSEP); for (j = 2; j <= m; j++) hitkey(ks[j], sc, d) }
+    BEGIN {
+      maxd = ENVIRON["PICK_DEPTH"] + 0
+      k = split(ENVIRON["PICK_CHANGED_LIBS"], a, "\n"); for (i = 1; i <= k; i++) if (a[i] != "") chg[a[i]]
+      k = split(ENVIRON["PICK_TOUCHED"], a, "\n"); for (i = 1; i <= k; i++) if (a[i] != "") add(a[i], "", 0)
+      k = split(ENVIRON["PICK_EDGES"], a, "\n")
+      for (i = 1; i <= k; i++) if (split(a[i], e, "\t") == 2) { rev[e[2]] = rev[e[2]] SUBSEP e[1]; fwd[e[1]] = fwd[e[1]] SUBSEP e[2]; srcd[e[2]] }
+    }
+    { span(FILENAME, FNR, $0) }
+    $0 !~ /^[[:space:]]*#/ || (FILENAME, FNR) in H { index_line(((FILENAME, FNR) in sid) ? sid[FILENAME, FNR] : "T" FILENAME, $0, (FILENAME, FNR) in H) }
+    END {
+      finish()
+      # Shortest depth first, so a body reached by two paths counts at the nearer one (a plain queue
+      # reaches a name one file out before a later name in the same file).
+      for (lv = 0; lv <= maxq; lv++) for (qi = 1; qi <= qn; qi++) if (QD[qi] == lv) {
+        n = QN[qi]; sc = QS[qi]; d = QD[qi]; if (n in idx) hitlist(idx[n], sc, d)
+        split("", P); prefixes(n, P); for (p in P) if (p in pidx) hitlist(pidx[p], sc, d)
+      }
+      for (q in T) { split(q, qa, SUBSEP); if (qa[2] == "" || qa[2] in srcd) print "N " qa[1] }
+      for (f in reach) print "R " f
+      for (f in top) print "F " f
+    }'
+# _test_pick_close <touched names> <files> [<changed libs> [<depth>]]: the touched names closed over
+# calls through the function bodies of <files>. Prints `N <name>` for each touched name a test can
+# call, `R <file>` for each file with code that calls a touched name it can see, and `F <file>` for
+# each whose top-level code does. A name is visible only to the files that share a process with its
+# file (_test_pick_edges), so two tools' `main` are two functions; a word in a trailing comment is not
+# a call. <depth> is how many files out a call is followed (default no limit). Limit: a name held in
+# a variable set elsewhere, or built for eval, is not seen. Why: ar-8039 (a one-function change to
+# origin-repo.sh picked 235 of 363 unit files).
 _test_pick_close() {
   local -a libs=()
   local f
   while read -r f; do [ -n "$f" ] && [ -f "$_TEST_PICK_REPO/$f" ] && libs+=("$f"); done <<<"$2"
   [ "${#libs[@]}" -gt 0 ] || libs=(/dev/null)
-  (cd "$_TEST_PICK_REPO" && PICK_TOUCHED=$1 awk "$_TEST_PICK_SPAN_AWK$_TEST_PICK_TOK_AWK"'
-    function index_line(k, s,   c, b, t) {
-      split("", c); split("", b); scan(s, c, b)
-      for (t in c) if (!((t, k) in seen)) { seen[t, k]; idx[t] = idx[t] SUBSEP k }
-      for (t in b) if (!((t, "$", k) in seen)) { seen[t, "$", k]; pidx[t] = pidx[t] SUBSEP k }
-    }
-    function add(n) { if (!(n in T)) { T[n]; Q[++qn] = n } }
-    function names(id,   m, nm) { m = split(fname[id], nm, " "); while (m) add(nm[m--]) }
-    # A body that calls a touched name: its names are touched; a top-level one marks its file, and
-    # in a file span() cannot read, either marks the file and touches every name it defines.
-    function hitkey(k,   f, i, t) {
-      if (k in done) return
-      done[k]; t = substr(k, 1, 1) == "T"; f = t ? substr(k, 2) : ffile[k]
-      if (t || bad[f]) top[f]
-      if (!bad[f]) { if (!t) names(k); return }
-      if (f in donef) return
-      donef[f]; for (i = 1; i <= ids; i++) if (ffile[i] == f) names(i)
-    }
-    function hitlist(l,   m, ks, j) { m = split(l, ks, SUBSEP); for (j = 2; j <= m; j++) hitkey(ks[j]) }
-    BEGIN { k = split(ENVIRON["PICK_TOUCHED"], a, "\n"); for (i = 1; i <= k; i++) if (a[i] != "") add(a[i]) }
-    { span(FILENAME, FNR, $0) }
-    $0 !~ /^[[:space:]]*#/ || (FILENAME, FNR) in H { index_line(((FILENAME, FNR) in sid) ? sid[FILENAME, FNR] : "T" FILENAME, $0) }
-    END {
-      finish()
-      for (qi = 1; qi <= qn; qi++) {
-        n = Q[qi]; if (n in idx) hitlist(idx[n])
-        split("", P); prefixes(n, P); for (p in P) if (p in pidx) hitlist(pidx[p])
-      }
-      for (n in T) print "N " n
-      for (f in top) print "F " f
-    }' "${libs[@]}")
+  (cd "$_TEST_PICK_REPO" && PICK_TOUCHED=$1 PICK_DEPTH=${4-99} PICK_CHANGED_LIBS=${3-} PICK_EDGES=$(_test_pick_edges "$2") awk "$_TEST_PICK_SPAN_AWK$_TEST_PICK_TOK_AWK$_TEST_PICK_CLOSE_AWK" "${libs[@]}")
 }
 
 # _test_pick_pkg_entries <changed paths>: the entry point `.local/src/<tool>/<tool>` of each tool folder
@@ -707,6 +782,12 @@ _test_pick_hop_hit() {
   return 1
 }
 
+# _test_pick_own <test path>: succeeds for a test under tests/<tier>/<tool>/ of a tool whose own lib
+# reached a touched name of a lib many files source (_TEST_PICK_OWN).
+_test_pick_own() {
+  [ -n "$_TEST_PICK_OWN" ] && grep -qxF "$(sed -nE 's#^tests/[^/]+/([^/]+)/[^/]*$#\1#p' <<<"$1")" <<<"$_TEST_PICK_OWN"
+}
+
 test_picked() {
   grep -qE '^tests/(helpers|vendor|fixtures/basic)/|^tests/(Makefile|run-bats\.sh)$' <<<"$1" && return 0
   # The scripts that source a changed lib count as changed files, not as changed directories: the
@@ -715,7 +796,7 @@ test_picked() {
   local given=$1
   _test_pick_expand "$1"
   set -- "$_TEST_PICK_EXT" "$2"
-  grep -qxF "$2" <<<"$1" && return 0
+  { grep -qxF "$2" <<<"$1" || _test_pick_own "$2"; } && return 0
   local text rel inc new more seen=$'\n'
   text="$(cat)" new=$text
   # A file the test loads from beside it (`load 'fleet_dispatch/common'`) is part of its text, and

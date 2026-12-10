@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # agent-queue starts a store sync as it exits only for a verb that can write: a read verb (AQ_READ_VERBS) starts
-# none, since every status reader polls them, unless it wrote (show's phases: rewrite) (ar-7705). store-sync is a stub that logs each call; agent-queue is the
+# none, since every status reader polls them, unless it wrote (show's phases: rewrite) (ar-7705). A show that
+# finds no item here reads origin (store-sync fresh) and looks again (ar-8035). store-sync is a stub that logs each call; agent-queue is the
 # real one on a sandbox queue inside the sandbox store ($HOME/.agent), where the hook is armed.
 
 setup() {
@@ -47,6 +48,39 @@ setup() {
   agent-queue show pl >/dev/null 2>&1
   run cat "$SYNC_LOG"
   assert_output ''
+}
+
+# A claim in flight on another host: the dispatcher started item two on this worker, and origin holds its running
+# copy while this clone has never pulled it. The stub's `fresh` is that pull (pmp-427, 2026-12-06, ar-8035).
+claimed_on_origin() {
+  cat > "$SANDBOX/bin/store-sync" <<STUB
+#!/usr/bin/env bash
+echo "store-sync \$*" >> "$SYNC_LOG"
+[ "\$1 \${2:-}" = "fresh two" ] && [ -z "\${ORIGIN_EMPTY:-}" ] || exit 0
+printf 'slug: two\nproject: game\nmode: oneshot\npriority: high\nfrom: human\nagent: claude\nqueued: 2026-12-06T22:15:45Z\nsession: lab:game-agent-4\nhost: worker\nstarted: 2026-12-06T22:34:32Z\n---\nfix the save\n' \\
+  > "$AGENT_QUEUE_DIR/running/20261206-141545-two.md"
+STUB
+  chmod +x "$SANDBOX/bin/store-sync"
+}
+
+@test "show of an item claimed on another host and not yet pulled here reads origin and prints it running" {
+  claimed_on_origin
+  run agent-queue show two
+  assert_success
+  assert_line 'state: running'
+  assert_line "file: $AGENT_QUEUE_DIR/running/20261206-141545-two.md"
+  assert_line 'session: lab:game-agent-4'
+  run cat "$SYNC_LOG"
+  assert_output 'store-sync fresh two'
+}
+
+@test "show of an item origin lacks too still says no item, after one read of origin (negative control)" {
+  claimed_on_origin
+  ORIGIN_EMPTY=1 run agent-queue show two
+  assert_failure
+  assert_output --partial 'no item: two'
+  run cat "$SYNC_LOG"
+  assert_output 'store-sync fresh two'
 }
 
 @test "a write verb still pushes as it exits (negative control: set starts store-sync --now --bg)" {

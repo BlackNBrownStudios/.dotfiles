@@ -1,6 +1,6 @@
 //! fleet-bench's pipeline snapshot (`fleet-bench store pipeline-json`): the stage registry check,
 //! the 24h flow over the ingest record, the intake runner's passes, and each step and stage with
-//! its gates, cap and promote counts, computed over what chain.sh's `pipeline_json` gathers. The
+//! its gates and promote counts, computed over what chain.sh's `pipeline_json` gathers. The
 //! field rules are documented at `pipeline_json` in chain.sh; this module keeps jq's order of
 //! values, `//`, `group_by`'s stable sort and `max_by`'s last maximum.
 
@@ -12,7 +12,6 @@ mod steps;
 
 pub use load::{json, Sources};
 
-use crate::clock;
 use crate::json::{self, Value};
 use std::cmp::Ordering;
 
@@ -42,65 +41,14 @@ fn put(o: &mut Value, k: &str, v: Value) {
     }
 }
 
-/// fmt.sh's `epoch`: the first 19 characters read as UTC by jq's `fromdateiso8601`, less the
-/// `+hh:mm` offset found after them; None for null, "", a non-string or a time jq cannot read.
+/// fmt.sh's `epoch` (live.rs) on a value: None for null or a non-string.
 fn epoch(v: &Value) -> Option<i64> {
-    let s = v.as_str().filter(|s| !s.is_empty())?;
-    let head = json::head(s, 19);
-    // iso_epoch cuts a `.digits` first (jq's `ep`); `epoch` has no such cut, so strptime refuses it
-    if head.contains('.') {
-        return None;
-    }
-    let u = clock::iso_epoch(&format!("{head}Z"))?;
-    Some(u - offset(&s[head.len()..]))
-}
-
-/// The first `[+-]hh:?mm` in `rest`, in seconds east; 0 with none.
-fn offset(rest: &str) -> i64 {
-    let b = rest.as_bytes();
-    let d = |j: usize| {
-        b.get(j)
-            .filter(|c| c.is_ascii_digit())
-            .map(|c| i64::from(c - b'0'))
-    };
-    for i in 0..b.len() {
-        if b[i] != b'+' && b[i] != b'-' {
-            continue;
-        }
-        let (Some(h1), Some(h2)) = (d(i + 1), d(i + 2)) else {
-            continue;
-        };
-        let j = if b.get(i + 3) == Some(&b':') && d(i + 4).is_some() && d(i + 5).is_some() {
-            i + 4
-        } else {
-            i + 3
-        };
-        let (Some(m1), Some(m2)) = (d(j), d(j + 1)) else {
-            continue;
-        };
-        let sign = if b[i] == b'-' { -1 } else { 1 };
-        return sign * ((h1 * 10 + h2) * 3600 + (m1 * 10 + m2) * 60);
-    }
-    0
+    v.as_str().and_then(super::live::epoch)
 }
 
 /// The whole minutes from `e` to `t`.
-fn mins(t: i64, e: f64) -> f64 {
+fn min_since(t: i64, e: f64) -> f64 {
     ((t as f64 - e) / 60.0).floor()
-}
-
-/// Minutes as 2d3h, 1h04m or 9m.
-fn mdur(x: f64) -> String {
-    let m = x.floor();
-    if m >= 1440.0 {
-        let m = m as i64;
-        format!("{}d{}h", m / 1440, m % 1440 / 60)
-    } else if m >= 60.0 {
-        let m = m as i64;
-        format!("{}h{:02}m", m / 60, m % 60)
-    } else {
-        format!("{}m", json::num(m))
-    }
 }
 
 /// Each value with its count, most first then by value (jq's `group_by(.)` then `sort_by(-n, .)`).
@@ -188,10 +136,7 @@ mod tests {
     }
 
     #[test]
-    fn mdur_and_tally_read_as_the_entry_wrote_them() {
-        assert_eq!(mdur(9.7), "9m");
-        assert_eq!(mdur(64.0), "1h04m");
-        assert_eq!(mdur(3060.0), "2d3h");
+    fn tally_reads_as_the_entry_wrote_it() {
         let t = tally(["b", "a", "b", "c", "d"].iter().map(|s| st(s)).collect());
         assert_eq!(
             t.to_json(),

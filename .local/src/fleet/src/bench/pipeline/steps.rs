@@ -1,7 +1,7 @@
 //! Each step's WIP now, the ages of what sits in it and why (`$now` in the old jq).
 
 use super::ingest::Ingest;
-use super::{digits_n, epoch, mins, num, obj, st, tally};
+use super::{digits_n, epoch, min_since, num, obj, st, tally};
 use crate::json::{self, Value};
 use std::collections::{HashMap, HashSet};
 
@@ -24,7 +24,6 @@ pub(super) struct Reads {
     /// the dispatch passes of the 24h before t, each with its epoch
     pub(super) passes: Option<Vec<(i64, Value)>>,
     pub(super) profile: String,
-    pub(super) cap: Option<Vec<Value>>,
     pub(super) low_water: Value,
     pub(super) holder: String,
 }
@@ -108,7 +107,7 @@ fn held(r: &Reads, state: &str, f: &str) -> Option<Step> {
         n: num(at.len() as f64),
         ages: at
             .iter()
-            .filter_map(|x| epoch(x.at(f)).map(|e| mins(r.t, e as f64)))
+            .filter_map(|x| epoch(x.at(f)).map(|e| min_since(r.t, e as f64)))
             .collect(),
         why: Value::Null,
     })
@@ -143,7 +142,7 @@ fn inbox_step(r: &Reads, g: &Events) -> Option<Step> {
     });
     let ages = i
         .iter()
-        .filter_map(|x| first.get(x.as_str()?).map(|&e| mins(t, e as f64)))
+        .filter_map(|x| first.get(x.as_str()?).map(|&e| min_since(t, e as f64)))
         .collect();
     Some(Step {
         n: num(i.len() as f64),
@@ -201,7 +200,7 @@ fn backlog_step(r: &Reads) -> Option<Step> {
             };
             epoch(&Value::Str(format!("{since}T00:00:00Z")))
         })
-        .map(|e| mins(r.t, e as f64))
+        .map(|e| min_since(r.t, e as f64))
         .collect();
     Some(Step {
         n: r.backlog.clone(),

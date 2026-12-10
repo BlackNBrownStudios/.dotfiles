@@ -3,8 +3,19 @@
 
 pub mod board;
 pub mod chain;
+pub mod churn;
 pub mod cli;
+pub mod findings;
 pub mod flow;
 pub mod kpi;
+pub mod live;
 pub mod outcomes;
 pub mod pipeline;
+pub mod prom;
+pub mod queue;
+pub mod requests;
+pub mod review;
+pub mod routes;
+pub mod sample;
+pub mod scorecard;
+pub mod startup;
