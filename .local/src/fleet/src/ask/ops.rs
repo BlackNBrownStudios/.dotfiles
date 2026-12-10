@@ -1,11 +1,13 @@
 //! The `store` ops for the judge, the due pass, the park verbs, the answer verbs and the delivery
 //! verbs (`judge`, `due`, `route`, `learn`, `answer`, `relay`, `settle`, `deliver`, `reopen`): the
-//! verbs the bash entry hands over whole, and the steps `post.sh` still calls. Each op loads the entry's settings once (`Env::load`), then runs the ported step.
+//! verbs the bash entry hands over whole (with `post`, `check`, `card` and `trace`), and the steps
+//! the bash libs still call. Each op loads the entry's settings once (`Env::load`), then runs the
+//! ported step.
 //! A yes-or-no op answers in its exit (0 yes, 1 no); only a bad call is an `Err`.
 
 use super::due::{self, Out};
 use super::sys::{Env, CONF};
-use super::{answer, delay, deliver, judge, learn, relay, reopen, route, settle};
+use super::{answer, check, delay, deliver, judge, learn, post, relay, reopen, route, settle, trace, view};
 use std::path::Path;
 
 fn env() -> Result<Env, String> {
@@ -63,6 +65,10 @@ pub fn table(c: &crate::call::Call) -> Result<Out, String> {
         "unpark" => Ok(due::unpark(&env()?, &rest(c))),
         "recommend" => Ok(due::recommend(&env()?, &rest(c))),
         "line" => Ok(due::line(&env()?, &rest(c))),
+        "check" => Ok(check::check(&env()?, &rest(c))),
+        "card" => Ok(view::card(&env()?, &rest(c))),
+        "trace" => Ok(trace::trace(&env()?, &rest(c))),
+        "post" => Ok(post::post(&env()?, &rest(c))),
         _ => answers(c),
     }
 }
@@ -78,14 +84,6 @@ fn answers(c: &crate::call::Call) -> Result<Out, String> {
     let w = |i: usize| c.words.get(i).map_or("", String::as_str);
     match c.op.as_str() {
         "answer" => Ok((String::new(), relay::cli(&env()?, &rest(c)))),
-        // `answer-by BY ID ANSWER...`: the answer with no caller guard, for the judge's own settle.
-        "answer-by" => {
-            let words = c.words.get(2..).unwrap_or_default();
-            Ok((
-                String::new(),
-                answer::answer(&env()?, w(0), w(1), words, false),
-            ))
-        }
         "said" => Ok((String::new(), relay::said(&rest(c)))),
         "return" => Ok(settle::give_back(&env()?, &rest(c))),
         "cancel" => Ok(told(settle::cancel(&env()?, &rest(c)))),
@@ -100,75 +98,11 @@ fn answers(c: &crate::call::Call) -> Result<Out, String> {
     }
 }
 
-/// A step that names what it settled on stdout, or exits 1 when it settled nothing.
-fn said(r: Option<String>) -> Out {
-    match r {
-        Some(s) => (format!("{s}\n"), 0),
-        None => (String::new(), 1),
-    }
-}
-
-/// `judge-record FILE JUDGE RULE REASON CALL [KEY VALUE...]`.
-fn judge_record(c: &crate::call::Call) -> Result<Out, String> {
-    let file = Path::new(c.word(0, "a file")?);
-    let (rule, reason) = (c.word(2, "a rule")?, c.word(3, "a reason")?);
-    let (judge_v, call) = (c.word(1, "a judge")?, c.word(4, "a call")?);
-    let pairs = &c.words[5.min(c.words.len())..];
-    if pairs.len() % 2 == 1 {
-        return Err("judge-record: a key without a value".into());
-    }
-    let more: Vec<(&str, &str)> = pairs
-        .chunks(2)
-        .map(|p| (p[0].as_str(), p[1].as_str()))
-        .collect();
-    judge::record(&env()?, file, judge_v, rule, reason, call, &more);
-    Ok((String::new(), 0))
-}
-
-/// The steps the bash `post.sh` calls.
+/// The steps the bash libs still call: a hold's state, the demote check, the live rules.
 fn steps(c: &crate::call::Call) -> Result<Out, String> {
     let file = || c.word(0, "a file").map(Path::new);
     match c.op.as_str() {
-        "answer-live" => yes(delay::answer_live(&env()?, file()?)),
-        "judge-guarded" => {
-            let reason = c.word(1, "a reason")?;
-            Ok((String::new(), judge::guarded(&env()?, file()?, reason)))
-        }
-        "timed-out-reason" => {
-            let again = c.words.first().is_some_and(|w| w == "again");
-            Ok((judge::timed_out_reason(&env()?, again), 0))
-        }
-        "settle-by-verdict" => Ok(said(route::settle_by_verdict(&env()?, file()?))),
-        "route-knowledge" => {
-            let (kind, extra) = (
-                c.word(1, "a kind")?,
-                c.words.get(2).map_or("", String::as_str),
-            );
-            Ok((
-                String::new(),
-                route::route_knowledge(&env()?, file()?, kind, extra),
-            ))
-        }
-        "standing-settle" => {
-            let extra = c.words.get(1).map_or("", String::as_str);
-            let wait = c.words.get(2).is_some_and(|w| w == "1");
-            Ok(said(route::standing_settle(&env()?, file()?, extra, wait)))
-        }
-        op => steps_state(c, op),
-    }
-}
-
-/// The steps that read or move an ask's state: routed, holds, reopen, the judge record.
-fn steps_state(c: &crate::call::Call, op: &str) -> Result<Out, String> {
-    let file = || c.word(0, "a file").map(Path::new);
-    match op {
-        "is-routed" => yes(env()?.ask(file()?).routed()),
-        "routed-hold-stands" => {
-            let env = env()?;
-            yes(route::routed_hold_stands(&env, &env.ask(file()?)))
-        }
         "hold-free" => yes(route::hold_free(&env()?, c.word(0, "a hold")?)),
-        "judge-record" => judge_record(c),
         "judge-demote-check" => {
             due::demote_check(&env()?, file()?);
             Ok((String::new(), 0))

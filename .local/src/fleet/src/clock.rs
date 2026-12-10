@@ -213,6 +213,24 @@ pub fn local_hm(t: i64) -> String {
     format!("{day} {:02}:{:02}", tm.hour, tm.min)
 }
 
+/// `date +%H:%M` for `t`, in the local zone: `13:00`.
+pub fn local_clock(t: i64) -> String {
+    let tm = broken_down(t, true);
+    format!("{:02}:{:02}", tm.hour, tm.min)
+}
+
+/// `date -d @t '+%a %b %-d %H:%M'` in the local zone, English names as `local_hm`: `Mon Dec 7 13:00`.
+pub fn local_day_hm(t: i64) -> String {
+    const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let tm = broken_down(t, true);
+    let day = DAYS.get(tm.wday as usize).copied().unwrap_or("?");
+    let mon = MONTHS.get(tm.mon as usize).copied().unwrap_or("?");
+    format!("{day} {mon} {} {:02}:{:02}", tm.mday, tm.hour, tm.min)
+}
+
 /// `date -d @t '+%m-%d %H:%M'` (and jq's `strflocaltime("%m-%d %H:%M")`) in the local zone.
 pub fn local_md_hm(t: i64) -> String {
     let tm = broken_down(t, true);
