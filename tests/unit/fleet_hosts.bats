@@ -182,12 +182,13 @@ stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "
 }
 
 @test "an interactive call never gets the deadline, and a call with none set runs ssh bare" {
-  stub timeout 'echo "timeout $*" >> "$NOTES_FIXTURE/calls.log"; exit 99'
+  stub timeout 'echo "local-timeout $*" >> "$NOTES_FIXTURE/calls.log"; exit 99'
   FLEET_SSH_DEADLINE=1 FLEET_SSH_TTY=1 run fleet_host_run hp-victus tmux attach
   assert_success
   run fleet_host_run hp-victus true
   assert_success
-  assert_not_called timeout
+  assert_not_called local-timeout
+  assert_equal "$(grep -c '^ssh ' "$NOTES_FIXTURE/calls.log")" 2
   FLEET_SSH_DEADLINE=1 run fleet_host_run hp-victus true
   assert_failure 99
 }

@@ -388,7 +388,7 @@ _fh_stdin() { [ "${FLEET_SSH_STDIN:-0}" = 1 ] || _fh_tty; }
 # min (2026-12-10, ar-646); a caller's `timeout N` runs on the worker, where it never started. A call
 # past the deadline reads as a host that did not answer (255). With FLEET_SSH_WEDGED_DIR, a directory
 # one run owns (fleet-state.service's RuntimeDirectory), that host is skipped by every later call in
-# the run, so a wedged worker costs one deadline a run, not one a phase.
+# the run, so a wedged worker costs one deadline of wall time a run, not one a phase.
 _fh_ssh() {
   local dest="$1" opts=() n=-n tty=-T lim=() wedged='' start rc=0 deadline=${FLEET_SSH_DEADLINE:-0}   # mechanism: 0 is no deadline; the unit that needs one sets it (fleet-state.service)
   shift
@@ -398,14 +398,15 @@ _fh_ssh() {
   if _fh_tty; then tty=-t; deadline=0; fi
   [[ $deadline =~ ^[0-9]+$ ]] || deadline=0
   if [ "$deadline" -gt 0 ]; then
-    lim=(timeout -k 5 "$deadline")
+    # --foreground: a FLEET_SSH_STDIN call from a terminal keeps it, and Ctrl-C still reaches ssh.
+    lim=(timeout --foreground -k 5 "$deadline")
     [ -z "${FLEET_SSH_WEDGED_DIR:-}" ] || wedged="$FLEET_SSH_WEDGED_DIR/$dest"
     if [ -n "$wedged" ] && [ -e "$wedged" ]; then
       echo "fleet-hosts: $dest skipped: a call to it ran past ${deadline}s earlier in this run" >&2
       return 255
     fi
   fi
-  start=$SECONDS
+  start=${EPOCHREALTIME/./}
   # -T: a worker call never wants a tty; a `RequestTTY yes` in ssh_config otherwise puts a
   # "Pseudo-terminal will not be allocated" line into every call's output.
   # ServerAlive ends a link that went half-open mid-command (a laptop asleep) in about two timeouts.
@@ -414,9 +415,10 @@ _fh_ssh() {
   # shellcheck disable=SC2016 # $HOME, $PATH and $LANG are the remote shell's
   "${lim[@]}" ssh $n $tty -o BatchMode=yes -o ConnectTimeout="$FLEET_SSH_TIMEOUT" -o ServerAliveInterval="$FLEET_SSH_TIMEOUT" -o ServerAliveCountMax=2 "${opts[@]}" "$dest" \
     'PATH="$HOME/.local/bin:$PATH" LANG="${LANG:-C.UTF-8}" exec env' "$(_fh_identity "$1")$(_fh_sq "$@")" || rc=$?
-  # timeout's 124 (137 after -k) is also what a worker's own `timeout` exits with; only one that came
-  # at the deadline is ours, and a worker's comes well before it (fleet_host_panel: 45 s under 50).
-  if [ "$deadline" -gt 0 ] && { [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; } && [ $((SECONDS - start)) -ge "$deadline" ]; then
+  # timeout's 124 (137 after -k) is also what a worker's own `timeout`, or its OOM killer, exits with. No
+  # call outlives the deadline without ours firing, so on a microsecond clock one at or past it is ours.
+  if [ "$deadline" -gt 0 ] && { [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; } &&
+     [ $(( ${EPOCHREALTIME/./} - start )) -ge $(( deadline * 1000000 )) ]; then
     echo "fleet-hosts: $dest did not finish in ${deadline}s" >&2
     [ -z "$wedged" ] || { mkdir -p "$FLEET_SSH_WEDGED_DIR" && : > "$wedged"; } 2>/dev/null || :
     return 255
