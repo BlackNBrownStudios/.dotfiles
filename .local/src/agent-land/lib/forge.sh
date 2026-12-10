@@ -135,6 +135,9 @@ pr_post_status() {
   fi
 }
 
+# PR_UNIQUE_JQ: a PR list with each PR once, first kept (a PR found under two owners, or in either case), in order.
+PR_UNIQUE_JQ='reduce .[] as $p ([]; if any(.[]; .forge == $p.forge and .number == $p.number and (.repository.nameWithOwner | ascii_downcase) == ($p.repository.nameWithOwner | ascii_downcase)) then . else . + [$p] end)'
+
 # pr_open_naming ITEM [OWNER]: the open PRs of the PR's owner whose body may name ITEM, as gh's JSON (number,
 # repository, body, forge: gh or fj), from GitHub's body search and from every open PR of that owner on
 # Forgejo (fj_open_prs) whenever SO_FORGEJO_HOSTS lists a host, on a landing from either forge. Why: the
@@ -148,13 +151,10 @@ pr_post_status() {
 # listed the other half (2026-12-08, ar-8414: .dotfiles#5212 and #5221 closed merry-wondering-gizmo P4 and P6
 # while private #332 and #333 were open).
 pr_open_naming() {
-  local gh_hits fj_hits out o owner=${2:-${pr_ref%%/*}} gh_owners=() fj_owners=("${2:-${pr_ref%%/*}}")
-  if [ -z "${2:-}" ]; then
-    gh_owners=("$owner" "$(pr_pair_owner "$PUB" gh)")
-    fj_owners+=("$(pr_pair_owner "${OVERLAY_PRIVATE:-$PRIV}" fj)")
-  fi
+  local gh_hits fj_hits out o fj_owners=("${2:-${pr_ref%%/*}}")
+  [ -z "${2:-}" ] && fj_owners+=("$(pr_pair_owner "${OVERLAY_PRIVATE:-$PRIV}" fj)")
   gh_hits='[]'
-  for o in $(printf '%s\n' "${gh_owners[@]}" | awk 'NF && !seen[tolower($0)]++'); do
+  for o in $(pr_gh_owners "${2:-}"); do
     out=$(gh_open_prs "$o" --match body --limit 100 --json number,repository,body -- "Item: $1") ||
       { printf '%s' "$out"; return 1; }
     gh_hits=$(jq -cs 'add // []' <<<"$gh_hits$out" 2>&1) || { printf '%s' "$gh_hits"; return 1; }
@@ -164,7 +164,15 @@ pr_open_naming() {
     out=$(fj_open_prs "$o") || { printf '%s' "$out"; return 1; }
     fj_hits=$(jq -cs 'add // []' <<<"$fj_hits$out" 2>&1) || { printf '%s' "$fj_hits"; return 1; }
   done
-  jq -s '((.[0] | map(. + {forge: "gh"})) + (.[1] | map(. + {forge: "fj"}))) | reduce .[] as $p ([]; if any(.[]; .forge == $p.forge and .number == $p.number and (.repository.nameWithOwner | ascii_downcase) == ($p.repository.nameWithOwner | ascii_downcase)) then . else . + [$p] end)' <<<"$gh_hits$fj_hits" 2>&1
+  jq -s '((.[0] | map(. + {forge: "gh"})) + (.[1] | map(. + {forge: "fj"}))) | '"$PR_UNIQUE_JQ"'' <<<"$gh_hits$fj_hits" 2>&1
+}
+
+# pr_gh_owners [OWNER]: the GitHub owners to search, one a line, each once: the PR's own, then a dotfiles landing's pair
+# (pr_pair_owner of the public checkout); none when OWNER is given, since an overlay search is Forgejo only.
+# pr_open_naming and pr_open_listed share it, so the two never search different owners.
+pr_gh_owners() {
+  [ -z "${1:-}" ] || return 0
+  printf '%s\n' "${pr_ref%%/*}" "$(pr_pair_owner "$PUB" gh)" | awk 'NF && !seen[tolower($0)]++'
 }
 
 # pr_pair_owner DIR FORGE: the owner of DIR's origin when this PR is in a dotfiles repo (.dotfiles or .dotfiles-private,
@@ -189,16 +197,22 @@ gh_open_prs() {
   printf '%s' "$out"
 }
 
-# pr_open_listed HITS: every open PR of the owner, in pr_open_naming's shape: GitHub's in one search with no
-# body query, beside the Forgejo ones HITS (pr_open_naming's list) already holds whole. plan_pr_gate asks for
-# it only when the item's plan names a PR. A list OPEN_PRS_MAX long may be cut short, so it refuses.
+# pr_open_listed HITS: every open PR of the owner and, on a dotfiles landing, of its pair's owner (pr_gh_owners), in
+# pr_open_naming's shape: GitHub's in one search per owner with no body query, beside the Forgejo ones HITS
+# (pr_open_naming's list, which already holds the pair's Forgejo owner) already holds whole. plan_pr_gate asks for
+# it only when the item's plan names a PR. A list OPEN_PRS_MAX long may be cut short, so it refuses. Why: it listed only
+# the PR's own owner, so a private landing's plan naming an open public PR in the GitHub org never saw it (2026-12-08,
+# ar-8465, the ar-8414 review).
 OPEN_PRS_MAX=1000 # the most results one GitHub search returns
 pr_open_listed() {
-  local gh_all owner=${pr_ref%%/*}
-  gh_all=$(gh_open_prs "$owner" --limit "$OPEN_PRS_MAX" --json number,repository,body) || { printf '%s' "$gh_all"; return 1; }
-  [ "$(jq length <<<"$gh_all" 2>/dev/null)" != "$OPEN_PRS_MAX" ] ||
-    { echo "GitHub lists $OPEN_PRS_MAX or more open PRs for $owner, more than one search returns"; return 1; }
-  jq -s '(.[0] | map(. + {forge: "gh"})) + (.[1] | map(select(.forge == "fj")))' <<<"$gh_all$1" 2>&1
+  local gh_all='[]' out o
+  for o in $(pr_gh_owners); do
+    out=$(gh_open_prs "$o" --limit "$OPEN_PRS_MAX" --json number,repository,body) || { printf '%s' "$out"; return 1; }
+    [ "$(jq length <<<"$out" 2>/dev/null)" != "$OPEN_PRS_MAX" ] ||
+      { echo "GitHub lists $OPEN_PRS_MAX or more open PRs for $o, more than one search returns"; return 1; }
+    gh_all=$(jq -cs 'add // []' <<<"$gh_all$out" 2>&1) || { printf '%s' "$gh_all"; return 1; }
+  done
+  jq -s '((.[0] | map(. + {forge: "gh"})) + (.[1] | map(select(.forge == "fj")))) | '"$PR_UNIQUE_JQ"'' <<<"$gh_all$1" 2>&1
 }
 
 # fj_open_prs OWNER: OWNER's open PRs in every repo on Forgejo, in gh's search shape. Forgejo has no
