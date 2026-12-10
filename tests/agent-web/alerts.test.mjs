@@ -240,6 +240,28 @@ test("health names every domain, the red first, and lists no component row", () 
   assert.match(none, read, "the read time stays with no health");
 });
 
+test("health opens on one line each for ntfy, agents and ci, each its level and why, above the chips", () => {
+  const why = (text) => ({ role: "sub", text });
+  const pulse = [
+    { name: "ntfy", level: "red", tone: "bad", why: why("2 pages waiting, oldest 20m") },
+    { name: "agents", level: "warn", tone: "warn", why: why("7 open, 2 stalled") },
+    { name: "ci", level: "ok", tone: "ok", why: why("no red runs") },
+  ];
+  const h = show(data({ pulse, health: [{ name: "ci", tone: "ok" }] }));
+  const health = h.slice(h.indexOf('id="sec-health"'), h.indexOf('id="sec-firing"'));
+  for (const name of ["ntfy", "agents", "ci"]) {
+    assert.equal(health.split(`data-pulse="${name}"`).length - 1, 1, `one ${name} line: ${health}`);
+  }
+  assert.match(health, /data-pulse="ntfy"><span class="cchip bad">ntfy red<\/span> <span class="muted"[^>]*>2 pages waiting, oldest 20m<\/span>/);
+  assert.match(health, /<span class="cchip warn">agents warn<\/span> <span class="muted"[^>]*>7 open, 2 stalled<\/span>/);
+  assert.match(health, /<span class="cchip ok">ci ok<\/span> <span class="muted"[^>]*>no red runs<\/span>/);
+  assert.ok(health.indexOf('data-pulse="ci"') < health.indexOf("ci ok</span></div><div class=\"cline\"><b>read"), "the lines come above the chips");
+  assert.match(h, /<h2 class="sec bad">Health <span class="n">1<\/span><\/h2>/, "a red line tones the head though every chip is green");
+  const none = show(data({ pulse: [{ name: "ntfy", level: "nodata", tone: "neutral", why: why("agent-notify pending: timed out") }], health: [] }));
+  assert.match(none, /data-pulse="ntfy"><span class="cchip ">ntfy no data<\/span>/, "no data, never ok, even with Prometheus down");
+  assert.match(none, /No health: Prometheus did not answer\./);
+});
+
 test("a firing row shows its owner as a link to its queue item, and opens what the watch says", async () => {
   show(data());
   assert.match(box.innerHTML, /<a href="#queue\/ar-9">ar-9 fixing<\/a>/, "the owner opens hub-core's queue link, built by no JS");

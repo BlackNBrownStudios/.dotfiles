@@ -1074,16 +1074,114 @@ fn the_pending_list_is_agent_notify_pending_line_by_line() {
             self.0.clone()
         }
     }
-    let mut a = Alerts::default();
-    with_pending(&mut a, pending(&Says(Ok(out.into()))));
-    assert_eq!(a.pending.len(), 2);
-    let mut a = Alerts::default();
-    with_pending(
-        &mut a,
+    assert_eq!(pending(&Says(Ok(out.into()))).unwrap().len(), 2);
+    assert_eq!(
         pending(&Says(Err("agent-notify: not found".into()))),
+        Err("agent-notify pending: agent-notify: not found".into())
     );
-    assert!(a.pending.is_empty());
-    assert_eq!(a.errors, ["agent-notify pending: agent-notify: not found"]);
+}
+
+/// A page spooled `mins` minutes before `NOW`, as agent-notify writes its time.
+fn spooled(mins: i64) -> Pending {
+    let at = chrono::DateTime::from_timestamp(NOW - mins * 60, 0).unwrap();
+    Pending {
+        at: at.to_rfc3339(),
+        priority: "high".into(),
+        title: Shown::name("Sentinel: spend"),
+    }
+}
+
+#[test]
+fn health_opens_on_ntfy_agents_and_ci_each_with_its_level_and_why() {
+    let mut i = infra(&[]);
+    i.instant.get_mut("cc").unwrap().push(series(
+        &[("__name__", "cc:domain_status"), ("domain", "agents")],
+        1.0,
+    ));
+    i.instant.insert(
+        "waiting",
+        vec![series(
+            &[("repo", "app"), ("branch", "main"), ("stuck", "true")],
+            7200.0,
+        )],
+    );
+    i.sessions = Some(crate::session_table::Count {
+        total: 7,
+        by_bucket: BTreeMap::from([("WORKING".into(), 5), ("STALLED".into(), 2)]),
+        ..Default::default()
+    });
+    let a = join(
+        &i,
+        Ok(ok_watches()),
+        Ok(Reds::default()),
+        Ok(String::new()),
+        Ok(vec![]),
+        NOW,
+    );
+    let says = |p: Result<&[Pending], &str>| -> Vec<(&'static str, Level, String)> {
+        pulse(&a, p)
+            .into_iter()
+            .map(|l| (l.name, l.level, l.why.full().to_string()))
+            .collect()
+    };
+
+    let young = [spooled(3)];
+    let lines = says(Ok(&young));
+    let names: Vec<&str> = lines.iter().map(|l| l.0).collect();
+    assert_eq!(
+        names,
+        ["ntfy", "agents", "ci"],
+        "three lines, in this order"
+    );
+    assert_eq!(
+        lines[0],
+        ("ntfy", Level::Warn, "1 page waiting, oldest 3m".into())
+    );
+    // The agents and ci lines carry their chips' levels: agents amber, ci the rule's green.
+    let chip = |n: &str| a.health.iter().find(|c| c.name == n).unwrap().level;
+    assert_eq!((chip("agents"), chip("ci")), (Level::Warn, Level::Ok));
+    assert_eq!(
+        lines[1],
+        ("agents", chip("agents"), "7 open, 2 stalled".into())
+    );
+    assert_eq!(
+        lines[2],
+        ("ci", chip("ci"), "stuck run: app main, 2h, no jobs".into())
+    );
+
+    let old = [spooled(3), spooled(20)];
+    assert_eq!(
+        says(Ok(&old))[0],
+        ("ntfy", Level::Red, "2 pages waiting, oldest 20m".into()),
+        "the oldest page decides, at or over PENDING_RED_MIN"
+    );
+    assert_eq!(
+        says(Ok(&[]))[0],
+        ("ntfy", Level::Ok, "no pages waiting".into())
+    );
+    assert_eq!(
+        says(Err("agent-notify pending: timed out"))[0],
+        (
+            "ntfy",
+            Level::Nodata,
+            "agent-notify pending: timed out".into()
+        ),
+        "a failed read says why, never ok"
+    );
+
+    // Prometheus down: no chip to take a level from, so both say no data and why.
+    let down = join(
+        &Infra::default(),
+        Ok(ok_watches()),
+        Ok(Reds::default()),
+        Ok(String::new()),
+        Ok(vec![]),
+        NOW,
+    );
+    for l in &pulse(&down, Ok(&[]))[1..] {
+        assert_eq!(l.level, Level::Nodata, "{l:?}");
+        assert_eq!(l.why.full(), "no status: Prometheus did not answer");
+    }
 }
 
 #[test]
