@@ -49,9 +49,9 @@ load 'main'
 
 
 @test "pass order: a run pass starts the reds first, then fills a short class's gap ahead of a cleanup row" {
+  export ACCT_FLEET_CAP=3
   project game beta "$SANDBOX/repos/game"
   project app beta "$SANDBOX/repos/app"
-  export DISPATCH_PER_PASS=3
   agent-queue add --project app --slug r1 --tags 'red cause:a' "fix r1" >/dev/null
   agent-queue add --project app --slug r2 --tags 'red cause:b' "fix r2" >/dev/null
   agent-queue add --project app --slug c1 --priority high --tags 'cleanup tier3' "chore: c1" >/dev/null
@@ -74,7 +74,6 @@ load 'main'
   project game beta "$SANDBOX/repos/game"
   project app beta "$SANDBOX/repos/app"
   acct alt:pace:/home/u/.claude-personal
-  export DISPATCH_PER_PASS=3
   stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
   agent-queue add --project app --slug p --priority high "plain p" >/dev/null
   agent-queue add --project game --slug g1 --priority low "game g1" >/dev/null

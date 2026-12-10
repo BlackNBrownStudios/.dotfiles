@@ -72,6 +72,7 @@ load 'run'
 
 
 @test "a plan item goes to a headless harness only when it resumes; the same item in oneshot mode always may" {
+  export ACCT_FLEET_CAP=1
   route_ready
   srcs codex:ok:1 reserve:ok:20
   harness_set '.harnesses.codex |= del(.resume)'
@@ -86,7 +87,6 @@ load 'run'
   assert_output --partial 'started queue item plan-next on codex (sol)'
   # Negative control: a oneshot item takes codex, the lower rank.
   agent-queue add --project game --slug fix-next --priority high "Fix the next menu" >/dev/null
-  export DISPATCH_PER_PASS=3   # gm-1 may wait ahead of it
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'started queue item fix-next on codex (sol)'
 }

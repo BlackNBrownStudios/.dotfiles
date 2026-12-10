@@ -8,7 +8,7 @@
 # (the fleet state drops it) and, unless NO_WAKE is set, a wake lands, as that close's would.
 close_during_starts() {
   two_items
-  export ACCT_FLEET_CAP=2 DISPATCH_PER_PASS=2
+  export ACCT_FLEET_CAP=2
   fleet_state 0; cp "$FLEET_STATE_FILE" "$NOTES_FIXTURE/state-closed"
   fleet_state 1 1
   stub wt 'echo "wt $*" >> "$NOTES_FIXTURE/calls.log"
@@ -26,7 +26,6 @@ case "$*" in *repos/app*) echo app-agent-1 ;; *) echo game-agent-1 ;; esac'
 five_items() {
   project game beta "$SANDBOX/repos/game"
   project app beta "$SANDBOX/repos/app"
-  export DISPATCH_PER_PASS=0   # no pass cap: the room is the five units the pace target leaves
   export ACCT_FLEET_CAP=5
   wt_counted 'echo "game-agent-$k"'
   local i

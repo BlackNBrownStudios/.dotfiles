@@ -136,7 +136,7 @@ set -uo pipefail
 # matching vocabulary the judge policy names, and switches whose empty value is off.
 : "${DISPATCH_CONF:=$HOME/.config/agentctl/agents/fleet-dispatch.conf}"
 DISPATCH_CONF_KEYS=(
-  DISPATCH_PROFILES DISPATCH_PER_PASS DISPATCH_LOW_WATER DISPATCH_ORPHAN_HOURS DISPATCH_ORPHAN_ROW_HOURS
+  DISPATCH_PROFILES DISPATCH_LOW_WATER DISPATCH_ORPHAN_HOURS DISPATCH_ORPHAN_ROW_HOURS
   DISPATCH_MAX_LOAD
   DISPATCH_HOST_MEM_MIN_PCT DISPATCH_START_LOAD
   DISPATCH_FIX_TRIES DISPATCH_SKIP_TTL_HOURS DISPATCH_TRAINEE_REVIEW_HOURS
@@ -261,7 +261,7 @@ PARKED_DIR="${PARKED_DIR:-${CLAUDE_ACCT_PARKED_DIR:-$(store_dir parked)}}" || ex
 # here (a worker verb loads no conf and reads no verdict).
 [ -n "$DISPATCH_WORKER_VERB" ] || [[ "$DISPATCH_SKIP_TTL_HOURS" =~ ^(0|[1-9][0-9]*)$ ]] || { echo "fleet-dispatch: DISPATCH_SKIP_TTL_HOURS is not a whole number of hours ($DISPATCH_CONF)" >&2; exit "$EX_CONFIG"; }
 LEVEL=$(machine_level)
-[ -n "$DISPATCH_WORKER_VERB" ] || read -r PER_PASS MAX_LOAD < <(level_scale DISPATCH_PER_PASS "$DISPATCH_PER_PASS" DISPATCH_MAX_LOAD "$DISPATCH_MAX_LOAD")
+[ -n "$DISPATCH_WORKER_VERB" ] || read -r MAX_LOAD < <(level_scale DISPATCH_MAX_LOAD "$DISPATCH_MAX_LOAD")
 # The tier-3 and cleanup regexes (human-merge list, observer rows, shared-infrastructure words) are policy data in classes.json `tier3`.
 [ -n "$DISPATCH_WORKER_VERB" ] || load_tier3_policy   # a worker verb (kit, harness-ready, ...) reads none of them
 DIR="${FLEET_DISPATCH_DIR:-$(store_dir dispatch)}" || exit 2

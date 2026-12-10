@@ -8,7 +8,7 @@ load 'fleet_dispatch_run_gates'
 
 @test "a pass's own earlier start counts against the load room too" {
   two_items
-  export DISPATCH_START_LOAD="$(nproc)" DISPATCH_PER_PASS=2
+  export DISPATCH_START_LOAD="$(nproc)"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_equal "$(grep -c 'wt new' "$NOTES_FIXTURE/calls.log")" 1

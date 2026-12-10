@@ -39,7 +39,7 @@ load 'fleet_dispatch_run_floors'
 @test "floors obey load: over DISPATCH_MAX_LOAD a red, an open sprint's urgent row and an approved plan phase all wait; under it the red starts before a plain item" {
   project game beta "$SANDBOX/repos/game"
   acct alt:ok:/home/u/.claude-personal
-  export DISPATCH_MAX_LOAD=1 DISPATCH_PER_PASS=1
+  export DISPATCH_MAX_LOAD=1
   stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
   jq -nc '[{project: "game", queued: false, tasks: [{id: "sp-urg", state: "open"}]}]' > "$NOTES_FIXTURE/board.sprints"
   agent-queue add --project game --slug p --priority high "plain p" >/dev/null

@@ -32,7 +32,6 @@ load 'fleet_dispatch_run_gates'
 
 @test "a pass reads the gate again before each later round, and stops there still WORKED" {
   two_items
-  export DISPATCH_PER_PASS=3
   # A round picks both before either launches, so the load the first start makes is seen by the next round:
   # with DISPATCH_LAUNCH_FAIL_RUN=1 the first round holds one pick (ar-4935).
   export DISPATCH_LAUNCH_FAIL_RUN=1
@@ -47,10 +46,9 @@ load 'fleet_dispatch_run_gates'
 }
 
 
-@test "with no DISPATCH_PER_PASS a pass starts every item the gates allow" {
+@test "a pass starts every item the gates allow" {
   two_items
   agent-queue add --project app --slug fix-app-2 "fix the app again"
-  unset DISPATCH_PER_PASS
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_equal "$(grep -c 'started queue item fix-' <<<"$output")" 3
@@ -59,9 +57,8 @@ load 'fleet_dispatch_run_gates'
 }
 
 
-@test "with no DISPATCH_PER_PASS the load recent starts will add still ends the pass, and a dry run stops at the same start" {
+@test "the load recent starts will add ends the pass, and a dry run stops at the same start" {
   two_items
-  unset DISPATCH_PER_PASS
   export DISPATCH_START_LOAD="$(nproc)"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
   assert_equal "$(grep -c 'would start queue item' <<<"$output")" 1
@@ -71,18 +68,3 @@ load 'fleet_dispatch_run_gates'
   assert_equal "$(grep -c 'wt new' "$NOTES_FIXTURE/calls.log")" 1
   assert_output --partial 'the pass stops after 1 started'
 }
-
-
-@test "a pass a limit stopped while work waits and the gates are open says which limit, still WORKED" {
-  two_items
-  agent-queue add --project app --slug fix-app-2 "fix the app again"
-  export DISPATCH_PER_PASS=1
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_output --partial 'under-used: started 1, DISPATCH_PER_PASS is the limit while 2 runnable wait'
-  grep -q 'under-used: started 1, DISPATCH_PER_PASS is the limit, 2 runnable left' "$FLEET_DISPATCH_JOURNAL" || fail "the log records it"
-  assert_equal "$(outcome)" WORKED
-}
-
-
-# ar-1041: a start the sprint floor made earlier in the pass takes room off the queue's, so the queue's own room was under DISPATCH_PER_PASS and the message named the pace target.

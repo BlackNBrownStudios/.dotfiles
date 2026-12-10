@@ -8,7 +8,6 @@ load 'run'
 # The model-lane stub runs just before the pass's launch: here it is another start that took the head.
 @test "an item another start took between the pick and the launch is not FAILED, and the pass goes on" {
   two_items
-  export DISPATCH_PER_PASS=2
   stub model-lane '[ "$1" != trainee ] && [ -n "$(ls "$AGENT_QUEUE_DIR/queued" | grep fix-game)" ] && agent-queue move fix-game running >/dev/null; echo "{}"'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
@@ -24,7 +23,6 @@ load 'run'
 @test "a pass leaves out an item still live in a Claude conversation of its own and starts the next; one live after the pick is no failed launch (ar-8533)" {
   two_items
   agent-queue bump fix-game urgent >/dev/null
-  export DISPATCH_PER_PASS=2
   agent-queue claim fix-game --sid conv-idle >/dev/null
   mkdir -p "$HOME/.claude/sessions"
   printf '{"pid":%s,"sessionId":"conv-idle"}' "$$" > "$HOME/.claude/sessions/$$.json"
@@ -51,7 +49,6 @@ load 'run'
 @test "every failed launch drops its item and the pass starts the next; a pass where every launch fails ends FAILED" {
   two_items
   agent-queue add --project game --slug fix-game-2 --priority high "fix the game again" >/dev/null
-  export DISPATCH_PER_PASS=2
   stub wt 'case "$PWD" in */game) echo "command too long" >&2; exit 1 ;; esac; echo "wt $*" >> "$NOTES_FIXTURE/calls.log"; echo "app-agent-1"'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success

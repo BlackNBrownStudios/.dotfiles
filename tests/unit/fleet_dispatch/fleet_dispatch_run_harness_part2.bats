@@ -202,7 +202,6 @@ load 'fleet_dispatch_run_harness_part2'
 # ar-2891: on 2026-11-24 razer-laptop sat at 1 live item while 92 heavy or plan items could only run here.
 @test "a heavy item goes to a worker that clones its repo and holds 2 of its units; with 1 free the worker refuses it" {
   project game beta "$SANDBOX/repos/game"
-  export DISPATCH_PER_PASS=2
   WORKER_MEM=$(mem_slots 1) worker '2.0 16 1 50'
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
   agent-queue add --project game --slug bake --priority high --weight heavy "Bake the lights" >/dev/null

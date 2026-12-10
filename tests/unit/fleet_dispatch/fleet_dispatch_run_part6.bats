@@ -109,7 +109,7 @@ load 'run'
   project game beta "$SANDBOX/repos/game"
   project app beta "$SANDBOX/repos/app"
   stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "agent-1"'
-  export ACCT_FLEET_CAP=6 DISPATCH_PER_PASS=1
+  export ACCT_FLEET_CAP=6
   line_state 5 6 app
   agent-queue add --project app --slug a1 "app work" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
@@ -172,7 +172,7 @@ load 'run'
 
 @test "headroom bounds what could start by the room under the pace target" {
   two_items
-  export DISPATCH_PER_PASS=0 ACCT_FLEET_CAP=6
+  export ACCT_FLEET_CAP=6
   fleet_state 5
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_equal "$(jq -r '[.could_start, .total_live, .target, .held] | @tsv' <<<"$output")" $'1\t5\t6\t'

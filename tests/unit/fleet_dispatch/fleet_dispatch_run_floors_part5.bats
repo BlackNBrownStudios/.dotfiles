@@ -8,7 +8,7 @@ load 'fleet_dispatch_run_floors'
 @test "other sources: past a full Claude pace target, an item routed to another source with room starts; a Claude-only one waits" {
   route_ready
   acct main:ok
-  export ACCT_FLEET_CAP=6 DISPATCH_PER_PASS=3
+  export ACCT_FLEET_CAP=6
   fleet_state 8
   # Negative control: no other source has room, so the full target starts nothing and asks model-lane nothing.
   srcs codex:reserve:5
@@ -39,7 +39,7 @@ load 'fleet_dispatch_run_floors'
 @test "other sources: past a full Claude pace target, a canary pinned to another source with room starts there" {
   route_ready
   acct main:ok
-  export ACCT_FLEET_CAP=6 DISPATCH_PER_PASS=3
+  export ACCT_FLEET_CAP=6
   fleet_state 8
   agent-queue move fix-menu done --status ok >/dev/null   # route_ready's claude item would only wait
   agent-queue add --project game --slug ca-cx --agent codex --priority high --from canary --tags canary "check(canary): a 2026w47" >/dev/null

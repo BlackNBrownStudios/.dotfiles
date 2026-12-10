@@ -361,7 +361,6 @@
 .local/src/fleet-dispatch/lib/queue.sh OTHER_PASS
 .local/src/fleet-dispatch/lib/queue.sh OTHER_PASS
 .local/src/fleet-dispatch/lib/queue.sh OTHER_PASS
-.local/src/fleet-dispatch/lib/queue.sh PASS_AT_CAP
 .local/src/fleet-dispatch/lib/queue.sh PREEMPTED
 .local/src/fleet-dispatch/lib/queue.sh SHARE_LET_GO
 .local/src/fleet-dispatch/lib/queue.sh SHARE_LET_GO
