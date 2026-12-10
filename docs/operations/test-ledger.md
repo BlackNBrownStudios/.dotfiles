@@ -19,7 +19,8 @@ One row per execution of a test case, read once from every finished run of a rep
 ## Use
 
 - `hub-cases ingest` reads the last 3 days of runs not yet in the ledger, newest first, at most 40 fetched and 240 seconds of wall time. Each run is read once; a run is done when it has a file or a mark. A rerun (attempt 2) is read as its own file, minus the rows an earlier attempt already holds.
-- Back-fill, once after deploy: `hub-cases ingest --backfill --days 30 --bundle 'test-runs-*'`. It reads main's nightly and `Tests (all)` runs and the same-SHA proof runs, and for a run from before `meta.json` falls back to the old `test-runs-*` bundles, whose rows say `bundle` in `source` and carry the run's head, since no tested commit exists. Run it again to drain a backlog the cap stopped.
+- Every machine keeps its own ledger, so each reads a run once (steady state: only the runs since its last pass, so the fetches are a few per pass per machine; a new or long-off machine drains 3 days at 40 a pass) and each machine's back-fill below is its own. A machine with no checkout of a repo names no cause for it (`cause: null`), so two machines' tables can differ in cause only.
+- Back-fill, once per machine after deploy: `hub-cases ingest --backfill --days 30 --bundle 'test-runs-*'`. It reads main's nightly and `Tests (all)` runs and the same-SHA proof runs, and for a run from before `meta.json` falls back to the old `test-runs-*` bundles, whose rows say `bundle` in `source` and carry the run's head, since no tested commit exists. Run it again to drain a backlog the cap stopped.
 - Reading it: `hub_core::cases::files` and `read_file`; the flake score below is the one reader that counts.
 - GitHub reads go through the fleet `gh` wrapper and its REST reserve. When the wrapper defers ("REST calls left"), the pass stops and says so; the next timer pass continues.
 
