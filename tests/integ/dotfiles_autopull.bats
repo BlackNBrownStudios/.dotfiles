@@ -686,15 +686,16 @@ STUB
   assert_output 'q runs'
 }
 
-@test "a crate link a pull adds is built from the upstream before the fast-forward, so it never dangles; a built one is not rebuilt early (ar-8495)" {
-  export DOTFILES_DEPLOY="$REPO_ROOT/.local/bin/dotfiles-deploy"
+# q_upstream -> origin's main adds the crate fleet and its front .local/bin/q, and cargo is a stub that
+# honors CARGO_TARGET_DIR, as the real one does, and logs whether the checkout had moved yet.
+q_upstream() {
+  export DOTFILES_DEPLOY="$REPO_ROOT/.local/bin/dotfiles-deploy" PUB
   rm -rf "$PRIV"
   local up="$SANDBOX/pub-up"
   mkdir -p "$up/.local/bin" "$up/.local/src/fleet"
   : >"$up/.local/src/fleet/Cargo.toml"
   ln -s ../src/fleet/target/release/q "$up/.local/bin/q"
   git -C "$up" add .local && git -C "$up" commit -qm 'q front' && git -C "$up" push -q origin HEAD:main
-  # cargo honors CARGO_TARGET_DIR, as the real one does, and logs whether the checkout had moved yet.
   cat >"$SANDBOX/bin/cargo" <<'STUB'
 #!/bin/sh
 t=${CARGO_TARGET_DIR:-$PWD/target}
@@ -703,7 +704,10 @@ printf 'cargo in %s into %s, checkout %s\n' "$PWD" "$t" "$s" >>"$NOTES_FIXTURE/c
 mkdir -p "$t/release" && printf '#!/bin/sh\necho q runs\n' >"$t/release/q" && chmod +x "$t/release/q"
 STUB
   chmod +x "$SANDBOX/bin/cargo"
-  export PUB
+}
+
+@test "a crate link a pull adds is built from the upstream before the fast-forward, so it never dangles; a built one is not rebuilt early (ar-8495)" {
+  q_upstream
   run "$PULL" --now "$PUB"
   assert_success
   assert_line --index 0 --regexp '^~: built q from [0-9a-f]{8} before the fast-forward, so it never dangles$'
@@ -724,6 +728,18 @@ STUB
   refute_output --partial 'before the fast-forward'
   run grep '^cargo' "$NOTES_FIXTURE/calls.log"
   assert_output "cargo in $PUB/.local/src/fleet into $PUB/.local/src/fleet/target, checkout moved"
+}
+
+@test "negative control: a refused merge removes the target dir its early build made for a crate new to the checkout (ar-8495)" {
+  q_upstream
+  merge pub v2
+  printf 'local edit\n' >"$PUB/f"
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --regexp '^~/\.dotfiles: not fast-forwarded, main stays at [0-9a-f]{8}: local files in the way: f$'
+  run grep -c '^cargo' "$NOTES_FIXTURE/calls.log"
+  assert_output 1
+  [ ! -e "$PUB/.local/src/fleet" ] || fail 'the early build tree of a crate the merge never brought was left behind'
 }
 
 @test "a failed build still restarts a unit older than the binary on disk, and an empty budget builds nothing" {
