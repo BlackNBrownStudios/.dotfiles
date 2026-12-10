@@ -130,7 +130,7 @@ Not running: done, base</tt>
 
 @test "hub's errors show amber on the hover and the chip turns warn; the counts it then has no figure for read ? and -" {
   # An unread queue states no card (hub_core::projects::build): its state cell is a grey dash.
-  feed '[{"role":"note","text":"agent-queue list: gone","full":"agent-queue list: gone"}]' "$(card shop prod 13/25 4 1 0 none null | jq -c '.sprint_says = "v1 4/15" | .window = {version: "v1", delivered: 4, committed: 15}')"
+  feed '[{"role":"note","text":"agent-queue list: gone"}]' "$(card shop prod 13/25 4 1 0 none null | jq -c '.sprint_says = "v1 4/15" | .window = {version: "v1", delivered: 4, committed: 15}')"
   export PANGO_PALETTE="$BATS_TEST_TMPDIR/palette.css"
   echo '@define-color palette_accent #123456;' > "$PANGO_PALETTE"
   run "$MODULE"

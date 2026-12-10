@@ -926,7 +926,7 @@ pub fn flow_lines(f: &Flow, p: Palette, now: i64, w: usize) -> Vec<Line<'static>
         out.push(clip_line(Line::styled(f.clipped.clone(), p.warn()), w));
     }
     for e in &f.errors {
-        out.push(clip_line(Line::styled(e.text().to_string(), p.warn()), w));
+        out.push(clip_line(Line::styled(e.full().to_string(), p.warn()), w));
     }
     let axis = {
         // A day pair that ended before now ends the axis on its own clock.

@@ -289,7 +289,11 @@ pub async fn release(
         let (rel, b, errors) = page_reads(&items, queue_error, runs);
         let (name, version) = (key(&q, "app"), key(&q, "version"));
         let app = rel.apps.iter().find(|a| a.project == name).ok_or_else(|| {
-            let why = rel.errors.first().cloned().unwrap_or_default();
+            let why = rel
+                .errors
+                .first()
+                .map(|e| e.full().to_string())
+                .unwrap_or_default();
             (
                 StatusCode::NOT_FOUND,
                 format!("no such app: {name} {why}").trim().to_string(),

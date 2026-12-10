@@ -411,7 +411,7 @@ impl Controls {
                 out.push(clip_line(Line::styled(t, p.dim()), w));
             }
         }
-        let feed = self.feed.errors.iter().map(|e| e.text());
+        let feed = self.feed.errors.iter().map(|e| e.full());
         out.extend(feed.chain(self.silent.iter().map(String::as_str)).map(warn));
         let chips = self.table.status(&self.all, p);
         out.push(clip_line(Line::from(chips), w));
@@ -613,7 +613,7 @@ impl Controls {
             Some(None) => out.push(field("PAGE", "nothing names this session")),
             Some(Some(page)) => {
                 for e in &page.errors {
-                    out.push(field("ERROR", e.text()));
+                    out.push(field("ERROR", e.full()));
                 }
                 for part in &page.parts {
                     out.push(page_field(part, p, w));
