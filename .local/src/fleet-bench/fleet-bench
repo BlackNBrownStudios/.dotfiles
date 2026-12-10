@@ -305,7 +305,7 @@ BENCH_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 # shellcheck source=../lib/board-keys.sh
 . "$BENCH_BIN/../lib/board-keys.sh"   # BOARD_KEY_ERE: the row keys triage_retire closes by; board_key_rows
 # shellcheck source=../lib/triage-routes.sh
-. "$BENCH_BIN/../lib/triage-routes.sh"   # TRIAGE_ROUTES, triage_queues: where a red goes and whether it is queued
+. "$BENCH_BIN/../lib/triage-routes.sh"   # triage_queues, triage_queued_rows: whether a routed red is queued
 # shellcheck source=../lib/fleet-state-doc.sh
 . "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/fleet-state-doc.sh" || exit 1   # fleet_state_rows: sample's session rows
 # shellcheck source=../lib/sentinel-watch.sh
@@ -374,10 +374,11 @@ export RULES_CHANGED_ERE RULES_CHANGED_SKIP_ERE RULES_CHANGED_NOISE_ERE
 : "${BENCH_IMPROVE_MAX:=3}"         # improve: live claims at which the pick and file go quiet (the WIP cap)
 : "${BENCH_LOG_CMD:=notes log --json}"   # improve: the row and item record, given --days N
 : "${TRIAGE_SYSTEMCTL:=systemctl}"     # triage: failed user units
-: "${TRIAGE_WATCH_STATE:=$HOME/.local/state/watch-companion}"   # triage: Sentinel's <watch>.state and .since
+# The triage settings (TRIAGE_ROUTES, TRIAGE_WATCH_STATE, BENCH_SKILLS_DIR, TRIAGE_SYSTEM_SKILLS,
+# TRIAGE_ALERT_WATCH, BENCH_NOTES_CMD) and their defaults live in the binary (routes::SETTINGS).
+triage_settings=$(bench_store triage-settings) || exit 2
+eval "$triage_settings"; unset triage_settings
 TRIAGE_WATCHES="${TRIAGE_WATCHES:-$(store_dir watches)}" || exit 2   # triage: each watch's manifest, for its severity and what
-: "${TRIAGE_SYSTEM_SKILLS:=6}"   # triage: skills of a watch's system named in its red item, at most
-: "${TRIAGE_ALERT_WATCH:=alertmanager-fleet}"   # triage: the aggregate watch whose evidence is one firing alert a line: each is its own row (triage_alerts)
 : "${TRIAGE_LOG_HOURS:=24}"        # triage: the runs whose stderr is read for error signatures
 : "${TRIAGE_ERR_RE:=error|fatal|traceback|failed}"   # triage: a stderr line that may be an error (case-blind)
 : "${TRIAGE_FIX_CAP:=4}"            # triage: red fixes queued a day, every route together but a tripped watch's (one item a watch at a time bounds those)
@@ -421,7 +422,6 @@ TRIAGE_WATCHES="${TRIAGE_WATCHES:-$(store_dir watches)}" || exit 2   # triage: e
 : "${BENCH_ROOM_CMD:=claude-acct room}"   # retro: exit 0 when a Claude account has room, or with --source <name>, when that source has
 : "${BENCH_SOURCES_CMD:=claude-acct status --json}"   # sources: every source's row, the one writer's
 : "${BENCH_HOLDS_CMD:=timeout 30 fleet-dispatch provider-holds}"   # sources: {source: why} for each source a provider refusal holds (the ledger's one reader)
-: "${BENCH_NOTES_CMD:=notes}"
 : "${BENCH_WAKES_CMD:=agent-usage wakes}"   # given --since <window>h --json
 : "${BENCH_TOKENS_CMD:=agent-usage tokens line}"   # the newest nightly token-usage snapshot's row
 WORKTREE_GC_LOG="${WORKTREE_GC_LOG:-$(store_dir telemetry)/worktree-gc.jsonl}" || exit 2   # one row a night: trees by state (agentctl-worktree-gc is its writer)
@@ -445,7 +445,6 @@ BENCH_TOKENS_DIR="${BENCH_TOKENS_DIR:-$(store_dir token-usage)}" || exit 2  # th
 : "${BENCH_DONE_ITEMS_CMD:=agent-queue list --json --state done}"   # given --since <day>
 BENCH_LANE_LOG="${BENCH_LANE_LOG:-$(store_dir model-lane)/runs.jsonl}" || exit 2   # model-lane log: one row per dispatched run, its outcome
 : "${BENCH_LANE_VOIDS:=${BENCH_LANE_LOG%/*}/voids.jsonl}"   # model-lane's voids beside it: runs to rate no more (`model-lane void`)
-: "${BENCH_SKILLS_DIR:=$HOME/.claude/skills}"   # skills: a slash command is a skill when <dir>/<name>/SKILL.md exists
 : "${LANDED_DAYS:=14}"   # the window landed scores over: two weeks, the span effect and retro judge a change by
 : "${PRIO_SAMPLE:=3}"   # row ids shown per origin in prio_default
 : "${INFLOW_DAYS:=14}"   # the window inflow counts arrivals over

@@ -286,6 +286,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "fleet"
+version = "0.1.0"
+
+[[package]]
 name = "form_urlencoded"
 version = "1.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -399,6 +403,7 @@ version = "0.1.0"
 dependencies = [
  "agent-core",
  "chrono",
+ "fleet",
  "project-map",
  "regex",
  "serde",

@@ -147,6 +147,50 @@ pub fn routed(table: &[Line], texts: &str, unrouted: Option<&str>) -> String {
     out
 }
 
+/// The triage settings and their defaults, the one home of both: fleet-bench evals them from
+/// `store triage-settings` and hub-core reads them through Ctx::from_env. A default holds no shell
+/// character but a leading `$HOME/`.
+pub const SETTINGS: [(&str, &str); 6] = [
+    ("TRIAGE_ROUTES", "$HOME/.config/agentctl/triage-routes"), // where each red goes; the format is in the file
+    ("TRIAGE_WATCH_STATE", "$HOME/.local/state/watch-companion"), // Sentinel's <watch>.state, .since and .out
+    ("BENCH_SKILLS_DIR", "$HOME/.claude/skills"), // a slash command is a skill when <dir>/<name>/SKILL.md exists
+    ("TRIAGE_SYSTEM_SKILLS", "6"), // skills of a watch's system named in its red item, at most
+    ("TRIAGE_ALERT_WATCH", "alertmanager-fleet"), // the aggregate watch whose evidence is one firing alert a line
+    ("BENCH_NOTES_CMD", "notes"),                 // the notes CLI watch_row_ok asks
+];
+
+/// board-keys.sh's WATCH_KEY_ERE and WATCH_ROW_RESERVED_ERE, read from it at build time (build.rs).
+pub const WATCH_KEY_ERE: &str = env!("FLEET_WATCH_KEY_ERE");
+pub const WATCH_ROW_RESERVED_ERE: &str = env!("FLEET_WATCH_ROW_RESERVED_ERE");
+
+/// fleet-bench's `: "${NAME:=default}"` lines for SETTINGS, to eval.
+pub fn settings_sh() -> String {
+    SETTINGS
+        .iter()
+        .map(|(k, v)| format!(": \"${{{k}:={v}}}\"\n"))
+        .collect()
+}
+
+/// A setting as bash's `${NAME:-default}` reads it: `var(NAME)` when set and not empty, else its
+/// SETTINGS default with `$HOME` from `var`.
+pub fn setting(name: &str, var: &dyn Fn(&str) -> Option<String>) -> Result<String, String> {
+    if let Some(v) = var(name).filter(|v| !v.is_empty()) {
+        return Ok(v);
+    }
+    let d = SETTINGS
+        .iter()
+        .find(|(k, _)| *k == name)
+        .map(|(_, d)| *d)
+        .ok_or_else(|| format!("{name} is no triage setting"))?;
+    match d.strip_prefix("$HOME/") {
+        None => Ok(d.into()),
+        Some(rest) => match var("HOME").filter(|h| !h.is_empty()) {
+            Some(h) => Ok(format!("{h}/{rest}")),
+            None => Err(format!("{name} is unset and HOME is not set")),
+        },
+    }
+}
+
 /// What every routes op reads: the paths and settings the bash took from fleet-bench's globals.
 pub struct Ctx {
     pub routes: String,
@@ -188,6 +232,30 @@ impl Ctx {
             table: None,
             notes_cache: HashMap::new(),
         }
+    }
+
+    /// The Ctx fleet-bench would build: each setting from `var` else its default, TRIAGE_WATCHES
+    /// else `watches` (the store registry's, which the caller resolves), the built-in EREs.
+    pub fn from_env(var: &dyn Fn(&str) -> Option<String>, watches: &str) -> Result<Ctx, String> {
+        let s = |n| setting(n, var);
+        let skills = s("TRIAGE_SYSTEM_SKILLS")?;
+        let system_skills = skills
+            .parse()
+            .map_err(|_| format!("TRIAGE_SYSTEM_SKILLS is not a whole number: {skills}"))?;
+        let watches = var("TRIAGE_WATCHES")
+            .filter(|w| !w.is_empty())
+            .unwrap_or_else(|| watches.into());
+        Ok(Ctx::new(
+            &s("TRIAGE_ROUTES")?,
+            &watches,
+            &s("TRIAGE_WATCH_STATE")?,
+            &s("BENCH_SKILLS_DIR")?,
+            system_skills,
+            &s("TRIAGE_ALERT_WATCH")?,
+            &s("BENCH_NOTES_CMD")?,
+            WATCH_KEY_ERE,
+            WATCH_ROW_RESERVED_ERE,
+        ))
     }
 
     fn table(&mut self) -> &[Line] {
@@ -734,22 +802,78 @@ mod tests {
     use super::*;
     use crate::test_util::{write, Scratch};
 
-    const KEY_ERE: &str = r"^(check\(watch\): ([A-Za-z0-9._-]+)|[^ :()]+\([^ :()]+\): ([A-Za-z0-9._-]+) flipped red [0-9]{4}-[0-9]{2}-[0-9]{2})";
-    const RESERVED: &str = r"^(check\([a-z0-9-]+\)|fix\((hold|logs|unit|runner)\))$";
-
+    /// A Ctx from_env reads off a scratch dir: its notes command does not exist, the rest defaults.
     fn ctx(s: &Scratch) -> Ctx {
         let d = s.0.display().to_string();
-        Ctx::new(
-            &format!("{d}/routes"),
-            &format!("{d}/watches"),
-            &format!("{d}/state"),
-            &format!("{d}/skills"),
-            6,
+        let var = |k: &str| match k {
+            "TRIAGE_ROUTES" => Some(format!("{d}/routes")),
+            "TRIAGE_WATCH_STATE" => Some(format!("{d}/state")),
+            "BENCH_SKILLS_DIR" => Some(format!("{d}/skills")),
+            "BENCH_NOTES_CMD" => Some("no-such-notes-command".into()),
+            _ => None,
+        };
+        Ctx::from_env(&var, &format!("{d}/watches")).unwrap()
+    }
+
+    #[test]
+    fn settings_default_as_bash_reads_them() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |k: &str| {
+                pairs
+                    .iter()
+                    .find(|(n, _)| *n == k)
+                    .map(|(_, v)| v.to_string())
+            }
+        };
+        let home = env(&[("HOME", "/h"), ("TRIAGE_ALERT_WATCH", "")]);
+        assert_eq!(
+            setting("TRIAGE_ROUTES", &home).unwrap(),
+            "/h/.config/agentctl/triage-routes"
+        );
+        assert_eq!(
+            setting("TRIAGE_ALERT_WATCH", &home).unwrap(),
             "alertmanager-fleet",
-            "no-such-notes-command",
-            KEY_ERE,
-            RESERVED,
-        )
+            "an empty value takes the default, as bash's := does"
+        );
+        let set = env(&[("TRIAGE_ROUTES", "/r"), ("TRIAGE_WATCHES", "/w")]);
+        assert_eq!(setting("TRIAGE_ROUTES", &set).unwrap(), "/r");
+        assert!(setting("TRIAGE_WATCH_STATE", &set).is_err(), "no HOME");
+        assert!(setting("NOT_ONE", &home).is_err());
+        let c = Ctx::from_env(&home, "/store/watches").unwrap();
+        assert_eq!((c.watches.as_str(), c.system_skills), ("/store/watches", 6));
+        let c = Ctx::from_env(&env(&[("HOME", "/h"), ("TRIAGE_WATCHES", "/w")]), "/s").unwrap();
+        assert_eq!(c.watches, "/w");
+        let bad = env(&[("HOME", "/h"), ("TRIAGE_SYSTEM_SKILLS", "six")]);
+        assert!(Ctx::from_env(&bad, "/s").is_err());
+    }
+
+    #[test]
+    fn settings_sh_is_safe_to_eval() {
+        let sh = settings_sh();
+        assert_eq!(sh.lines().count(), SETTINGS.len());
+        assert!(sh.starts_with(": \"${TRIAGE_ROUTES:=$HOME/.config/agentctl/triage-routes}\"\n"));
+        for (k, v) in SETTINGS {
+            assert!(k.bytes().all(|b| b.is_ascii_uppercase() || b == b'_'), "{k}");
+            let rest = v.strip_prefix("$HOME/").unwrap_or(v);
+            assert!(
+                !rest.contains(['$', '"', '`', '\\', '}', '\n']),
+                "{k}'s default holds a shell character: {v}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_built_in_eres_read_board_keys() {
+        let c = Ctx::from_env(&|k: &str| (k == "HOME").then(|| "/h".to_string()), "/s").unwrap();
+        assert_eq!(c.key_watch("check(watch): spend tripped").as_deref(), Some("spend"));
+        assert_eq!(
+            c.key_watch("fix(x): deploy flipped red 2026-01-01").as_deref(),
+            Some("deploy")
+        );
+        assert_eq!(c.key_watch("fix(x): deploy failed"), None);
+        assert!(c.reserved_ere.is_match("check(watch)"));
+        assert!(c.reserved_ere.is_match("fix(hold)"));
+        assert!(!c.reserved_ere.is_match("fix(spend)"));
     }
 
     fn routes(s: &Scratch, lines: &[&str]) {

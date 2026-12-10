@@ -16,7 +16,7 @@
 //! and parks are read from the audit log, not from the titles of the pages that announce them.
 //!
 //! `read` also joins each Sentinel trip to how it was triaged (`triage`): its route from
-//! `fleet-triage triage --route` and its fix item from `fleet-bench reds`, which own both. `gather`
+//! fleet-triage's table (`reds::routes`, in process) and its fix item from `fleet-bench reds`. `gather`
 //! and `window` (`hub actions`, the briefing's digest) read the ledgers alone.
 
 use std::collections::{BTreeMap, HashMap};
@@ -250,7 +250,7 @@ pub fn triaged(g: &mut Gathered, reds: Option<Result<Vec<Red>, String>>, items: 
     }
     let runner = &crate::session_actions::System;
     let reds = reds.unwrap_or_else(|| all_reds(crate::reds::read(runner)));
-    let routes = crate::reds::routes(runner, keys);
+    let routes = crate::reds::routes(keys);
     if let Err(e) = &reds {
         g.errors.push(e.clone());
     }

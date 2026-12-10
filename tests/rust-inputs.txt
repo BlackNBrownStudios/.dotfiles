@@ -44,6 +44,7 @@
 .local/src/fleet       .local/src/agent-queue/
 .local/src/fleet       .local/src/claude-acct/
 .local/src/fleet       .local/src/fleet-bench/
+.local/src/fleet       .local/lib/board-keys.sh
 .local/src/project-map .config/shared-hooks/project-name.sh
 .local/src/project-map tests/fixtures/project-names.json
 .local/src/project-map tests/fixtures/project-names.tsv

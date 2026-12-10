@@ -67,8 +67,11 @@
 //! - `triage-log-lines --state-dir DIR --since EPOCH --err-re ERE`: log_lines' lines from the proof
 //!   runs in DIR (each run's range, then each line ERE matches, case folded, with its log_norm);
 //!   exits 1 when DIR/runs.jsonl cannot be read.
-//! - `triage-routed --routes FILE [--unrouted R]`: `<route> TAB <text>` for each text on stdin, one a
-//!   line, the first FILE line whose ERE matches routes (triage_line), else R, else none.
+//! - `triage-routed [--routes FILE] [--unrouted R]`: `<route> TAB <text>` for each text on stdin, one
+//!   a line, the first FILE line whose ERE matches routes (triage_line), else R, else none; no FILE
+//!   is the TRIAGE_ROUTES setting.
+//! - `triage-settings`: `: "${NAME:=default}"` for each triage setting (routes::SETTINGS), the
+//!   defaults fleet-bench evals.
 //! - The watch half of the reds, each taking the routes settings plus `--quarantine DIR --prio
 //!   WORDS --after S --high-after S --alerts FILE [--off LIST]` (no `--off`: the off projects could
 //!   not be read): `triage-watch-rows --now EPOCH` (triage_rows' watch rows), `triage-watch-keys
@@ -707,8 +710,15 @@ fn triage_op(c: &Call) -> Result<(), Fail> {
         }
         "triage-routed" => {
             flags_only(c, &["--routes", "--unrouted"])?;
-            let table = routes::table_of(need(c, "--routes")?);
-            routes::routed(&table, &stdin_text()?, c.flag("--unrouted"))
+            let path = match c.flag("--routes") {
+                Some(p) => p.to_string(),
+                None => routes::setting("TRIAGE_ROUTES", &|k| std::env::var(k).ok())?,
+            };
+            routes::routed(&routes::table_of(&path), &stdin_text()?, c.flag("--unrouted"))
+        }
+        "triage-settings" => {
+            flags_only(c, &[])?;
+            routes::settings_sh()
         }
         _ => return routes_op(c),
     };
