@@ -500,6 +500,11 @@ fn a_stalled_session_detail_leads_with_the_idle_time() {
     assert!(found.iter().any(|c| c == "item-id"), "{found:?}\n{old}");
 }
 
+/// The uncut words of `v[n]`.
+fn full(v: &[Shown], n: usize) -> &str {
+    v[n].full()
+}
+
 #[test]
 fn the_daily_batch_lists_decisions_with_their_pick_and_leaves_them_out_of_needs_you() {
     let mut i = green();
@@ -540,35 +545,27 @@ fn the_daily_batch_lists_decisions_with_their_pick_and_leaves_them_out_of_needs_
     );
     assert_eq!(b.decisions.len(), 4, "{:?}", b.decisions);
     assert!(
-        b.decisions[0]
-            .full()
-            .starts_with("Take dotfiles on: Which repo takes the guard?"),
+        full(&b.decisions, 0).starts_with("Take dotfiles on: Which repo takes the guard?"),
         "{:?}",
         b.decisions
     );
     assert!(
-        b.decisions[0].full().contains("ask bat001"),
+        full(&b.decisions, 0).contains("ask bat001"),
         "{:?}",
         b.decisions
     );
     assert!(
-        b.decisions[1]
-            .full()
-            .starts_with("No pick; choose on: Rename the lane?"),
+        full(&b.decisions, 1).starts_with("No pick; choose on: Rename the lane?"),
         "{:?}",
         b.decisions
     );
     assert!(
-        b.decisions[2]
-            .full()
-            .starts_with("Approve the plan: Plan: one batch"),
+        full(&b.decisions, 2).starts_with("Approve the plan: Plan: one batch"),
         "{:?}",
         b.decisions
     );
     assert!(
-        b.decisions[3]
-            .full()
-            .starts_with("Reply once: Take all picks"),
+        full(&b.decisions, 3).starts_with("Reply once: Take all picks"),
         "{:?}",
         b.decisions
     );

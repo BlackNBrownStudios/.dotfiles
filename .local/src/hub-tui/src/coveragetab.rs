@@ -532,7 +532,7 @@ pub(crate) mod tests {
             amber: 1,
             off: 7,
             departments: departments(),
-            says: vec![hub_core::display::Shown::note(
+            says: vec![Shown::note(
                 "Not read: kb_project_number: no VictoriaMetrics",
             )],
         }

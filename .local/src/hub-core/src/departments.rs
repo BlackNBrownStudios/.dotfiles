@@ -530,6 +530,11 @@ fn probed(code: &Result<u16, String>) -> (bool, String) {
     }
 }
 
+/// One line of `Coverage::says`: the store `what` was not read, and why.
+fn unread(why: &str, what: &str) -> Shown {
+    Shown::note(&State::NotRead(why.into()).sentence(what))
+}
+
 /// The grid from what each store answered.
 pub fn build(
     inputs: &Inputs,
@@ -538,41 +543,34 @@ pub fn build(
 ) -> Coverage {
     let mut out = Coverage::default();
     let Some(reg) = inputs.registry else {
-        out.says.push(Shown::note(
-            &State::NotRead("project-map.json".into()).sentence("project map"),
-        ));
+        out.says.push(unread("project-map.json", "project map"));
         return out;
     };
     let cards = match &inputs.cards {
         Ok(c) => c,
         Err(e) => {
-            out.says
-                .push(Shown::note(&State::NotRead(e.clone()).sentence("projects")));
+            out.says.push(unread(e, "projects"));
             return out;
         }
     };
     let rows = match &inputs.catalog {
         Ok(t) => catalog(t),
         Err(e) => {
-            out.says
-                .push(Shown::note(&State::NotRead(e.clone()).sentence("catalog")));
+            out.says.push(unread(e, "catalog"));
             vec![]
         }
     };
     match &inputs.requirements {
-        Err(e) => out.says.push(Shown::note(
-            &State::NotRead(e.clone()).sentence("requirements"),
-        )),
+        Err(e) => out.says.push(unread(e, "requirements")),
         // An older project-stage-check sends no Departments table: say so, never a blank grid.
-        Ok(r) if r.departments.is_empty() => out.says.push(Shown::note(
-            &State::NotRead("project-stage-check sent no Departments table".into())
-                .sentence("departments"),
+        Ok(r) if r.departments.is_empty() => out.says.push(unread(
+            "project-stage-check sent no Departments table",
+            "departments",
         )),
         Ok(_) => {}
     }
     if let Err(e) = &inputs.numbers {
-        out.says
-            .push(Shown::note(&State::NotRead(e.clone()).sentence("numbers")));
+        out.says.push(unread(e, "numbers"));
     }
 
     // The projects with department tabs, in the lab's own order: every typed one.
