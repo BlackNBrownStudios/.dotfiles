@@ -583,21 +583,15 @@ drop_cancelled_row() {
 # act is off whatever its row or hold says, own or joined: the row keeps its dead gate for starved, dropped only when
 # the human's dated words say close (cancel_closes_row). Otherwise the ask stands for the act and the row keeps its
 # #ask gate, and the wait shows as the ask, never as a hold the human could release (ar-8574). The ask is answered `done`
-# when the sheet row closes (agent-ask's settle_released), and a legacy hold-routed one with no resume or blocker, which
-# settle_released skips, is answered by `agent-ask released` here, which reads the hold itself; the answered gate then
-# comes off as any does. Returns 1, doing nothing, for an ask never routed, which the caller settles as any cancel.
+# when the sheet row closes (agent-ask's settle_released), or, for a legacy hold-routed one, when `agent-hold release`
+# frees the hold it was set under (`--ask`, answer_routed_ask); the answered gate then comes off as any does. Returns 1, doing nothing, for an ask never routed, which the caller settles as any cancel.
 settle_routed_gate() {
-  local prof=$1 p=$2 id=$3 g=$4 aid=$5 ask=$6 rsn=$7 t=$8 rh rr
-  rh=$(sed -n '/^routed_hold: */{s///p;q;}' <<<"$ask")
-  rr=$(sed -n '/^routed_row: */{s///p;q;}' <<<"$ask")
-  [ -n "$rh$rr" ] || return 1
+  local prof=$1 p=$2 id=$3 g=$4 aid=$5 ask=$6 rsn=$7 t=$8
+  [ -n "$(sed -n '/^routed_\(hold\|row\): */{s///p;q;}' <<<"$ask")" ] || return 1
   if [ -n "$(sed -n '/^routed_cancelled: */{s///p;q;}' <<<"$ask")" ] ||
     [[ $(sed -n '/^closed_reason: */{s///p;q;}' <<<"$ask") != "routed at "* ]]; then
     cancelled_by_human "$rsn" && cancel_closes_row "$rsn" "$t" "$g" && drop_cancelled_row "$prof" "$p" "$id" "$g" "$aid" "$rsn"
     return 0
-  fi
-  if [ -z "$rr" ] && agent-ask released "$aid" "$rh" </dev/null >/dev/null 2>&1; then
-    logline "answered ask $aid done: the hold it was routed as is released ($p row $id waits on it)"
   fi
   return 0
 }
