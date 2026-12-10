@@ -204,10 +204,12 @@ pub fn local_iso(t: i64) -> String {
     )
 }
 
+/// `%a` in English, for `local_hm` and `local_day_hm`.
+const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
 /// jq's `strflocaltime("%a %H:%M")` for `t` with English day names, as the C and en_US locales the
 /// fleet runs in print them (jq follows LC_TIME): `Mon 13:00`.
 pub fn local_hm(t: i64) -> String {
-    const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
     let tm = broken_down(t, true);
     let day = DAYS.get(tm.wday as usize).copied().unwrap_or("?");
     format!("{day} {:02}:{:02}", tm.hour, tm.min)
@@ -221,7 +223,6 @@ pub fn local_clock(t: i64) -> String {
 
 /// `date -d @t '+%a %b %-d %H:%M'` in the local zone, English names as `local_hm`: `Mon Dec 7 13:00`.
 pub fn local_day_hm(t: i64) -> String {
-    const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];

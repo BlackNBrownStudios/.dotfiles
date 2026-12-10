@@ -3,7 +3,7 @@
 
 use super::due::Out;
 use super::sys::{run, Env, Opt};
-use super::view::{judge_line, money, wrap};
+use super::view::{judge_line, wrap};
 use super::{EX_BAD_CALL, EX_MISSING};
 use crate::json::{self, Value};
 use agent_core::asks::Ask;
@@ -210,7 +210,7 @@ fn call_line(call: &Value) -> String {
         parts.push(format!("{}s", json::num(s)));
     }
     if call.at("cost_usd").truthy() {
-        parts.push(money(call.at("cost_usd").f()));
+        parts.push(agent_core::fmt::usd(call.at("cost_usd").f()));
     }
     let out = call.at("gen_ai.usage.output_tokens");
     if out.truthy() {

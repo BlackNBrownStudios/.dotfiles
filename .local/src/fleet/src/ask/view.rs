@@ -70,6 +70,7 @@ impl Look {
     }
 
     /// No colour, at a set width (trace).
+    #[cfg(test)]
     pub fn plain(width: usize) -> Look {
         Look {
             b: String::new(),
@@ -147,7 +148,7 @@ fn hang(width: usize, pad: &str, text: &str) -> String {
 }
 
 /// "5m", "3h", "2d" since an ISO time; empty when it does not parse.
-pub fn age_of(env: &Env, iso: &str) -> String {
+fn age_of(env: &Env, iso: &str) -> String {
     if iso.is_empty() {
         return String::new();
     }
@@ -227,7 +228,13 @@ pub struct Facts {
 }
 
 impl Facts {
-    pub fn load(sid: &str, project: &str) -> Facts {
+    /// The facts of session `sid` for ask `a`: the project's short name only when an agent asked.
+    pub fn of(a: &Ask, sid: &str) -> Facts {
+        let agent = agent_number(a.get("session")).is_some();
+        Facts::load(sid, if agent { a.get("project") } else { "" })
+    }
+
+    fn load(sid: &str, project: &str) -> Facts {
         if sid.is_empty() && project.is_empty() {
             return Facts::default();
         }
@@ -540,24 +547,6 @@ fn story_words(q: &str, said: &Value) -> String {
     String::new()
 }
 
-/// Dollars to the cent, always two places ("$0.50", "$123.40"), as the panels print a cost.
-pub fn money(c: f64) -> String {
-    format!("${:.2}", (c * 100.0).round() / 100.0)
-}
-
-/// A run of seconds as `2h28m` or `14m`.
-fn duration(d: f64) -> String {
-    if d >= 3600.0 {
-        format!(
-            "{}h{}m",
-            (d / 3600.0).floor(),
-            ((d as i64 % 3600) as f64 / 60.0).floor()
-        )
-    } else {
-        format!("{}m", (d / 60.0).floor())
-    }
-}
-
 /// One line from the session's nightly outcome row (`agentctl-session-outcomes card`, which reads
 /// that session's rows alone). Friction's terms are its own "why"; the rest is size. Nothing when
 /// the session has no row yet.
@@ -579,10 +568,10 @@ fn story_telemetry(env: &Env, sid: &str) -> String {
         parts[0].push_str(&format!(": {}", why.text()));
     }
     if row.at("cost_usd").truthy() {
-        parts.push(money(row.at("cost_usd").f()));
+        parts.push(fmt::usd(row.at("cost_usd").f()));
     }
     if let Some(d) = row.at("duration_s").as_f64() {
-        parts.push(duration(d));
+        parts.push(fmt::dur_secs(d));
     }
     let merged = row.at("prs_merged");
     parts.push(if matches!(merged, Value::Null) {
@@ -691,12 +680,7 @@ pub fn card(env: &Env, words: &[String]) -> Out {
     };
     let a = env.ask(&file);
     let k = Look::new(env);
-    let project = if agent_number(a.get("session")).is_some() {
-        a.get("project")
-    } else {
-        ""
-    };
-    let f = Facts::load(a.get("claude_session"), project);
+    let f = Facts::of(&a, a.get("claude_session"));
     let mut out = render_ask(env, &a, &k, &f.slug);
     out.push_str(&answer_route(env, &a, &f));
     out.push_str(&render_story(env, &a, &k, &f));
@@ -811,11 +795,5 @@ mod tests {
         let plain = "**Keep it?**\n1. keep\n2) drop\n- other\n\nthe sweep is done";
         assert_eq!(without_ask(q, plain), "the sweep is done");
         assert_eq!(without_ask("", "a\n1. b"), "a\n1. b");
-    }
-
-    #[test]
-    fn duration_reads_hours_and_minutes() {
-        assert_eq!(duration(8880.0), "2h28m");
-        assert_eq!(duration(840.0), "14m");
     }
 }

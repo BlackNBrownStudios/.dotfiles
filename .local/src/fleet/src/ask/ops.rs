@@ -1,23 +1,17 @@
 //! The `store` ops for the judge, the due pass, the park verbs, the answer verbs and the delivery
 //! verbs (`judge`, `due`, `route`, `learn`, `answer`, `relay`, `settle`, `deliver`, `reopen`): the
-//! verbs the bash entry hands over whole (with `post`, `check`, `card` and `trace`), and the steps
-//! the bash libs still call. Each op loads the entry's settings once (`Env::load`), then runs the
-//! ported step.
-//! A yes-or-no op answers in its exit (0 yes, 1 no); only a bad call is an `Err`.
+//! verbs the bash entry hands over whole (with `post`, `check`, `card` and `trace`), and the one
+//! step the bash libs still call (`live-rules`). Each op loads the entry's settings once
+//! (`Env::load`), then runs the ported step.
 
 use super::due::{self, Out};
 use super::sys::{Env, CONF};
 use super::{
-    answer, check, delay, deliver, judge, learn, post, relay, reopen, route, settle, trace, view,
+    answer, check, delay, deliver, judge, learn, post, relay, reopen, settle, trace, view,
 };
-use std::path::Path;
 
 fn env() -> Result<Env, String> {
     Env::load(CONF)
-}
-
-fn yes(b: bool) -> Result<Out, String> {
-    Ok((String::new(), i32::from(!b)))
 }
 
 fn lines(v: Vec<String>) -> String {
@@ -100,15 +94,9 @@ fn answers(c: &crate::call::Call) -> Result<Out, String> {
     }
 }
 
-/// The steps the bash libs still call: a hold's state, the demote check, the live rules.
+/// The step the bash libs still call: the live rules.
 fn steps(c: &crate::call::Call) -> Result<Out, String> {
-    let file = || c.word(0, "a file").map(Path::new);
     match c.op.as_str() {
-        "hold-free" => yes(route::hold_free(&env()?, c.word(0, "a hold")?)),
-        "judge-demote-check" => {
-            due::demote_check(&env()?, file()?);
-            Ok((String::new(), 0))
-        }
         "live-rules" => {
             let env = env()?;
             let out: Vec<String> = delay::live(&env)

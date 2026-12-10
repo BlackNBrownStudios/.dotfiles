@@ -7,7 +7,7 @@
 use super::due::Out;
 use super::reply::oneline;
 use super::sys::{self, run, Env, Opt};
-use super::view::{agent_number, render_ask, Facts, Look};
+use super::view::{render_ask, Facts, Look};
 use super::{check, delay, judge, route, set, EX_BAD_CALL, EX_MISSING};
 use agent_core::asks::{self, Ask, Scope};
 use std::fs;
@@ -568,45 +568,7 @@ fn sets_check(p: &mut Post) -> Res<()> {
         p.sets.clear();
     }
     if !p.sets.is_empty() {
-        if p.options.is_empty() {
-            return no("agent-ask post: --set needs --options: one key=value per option, in the same order, '|' between", EX_BAD_CALL);
-        }
-        let opts = p.options.split('|').count();
-        let ss: Vec<&str> = p.sets.split('|').collect();
-        if ss.len() > opts {
-            return no(&format!("agent-ask post: --set has {} entries and --options {opts} options; one entry per option, empty for an option that sets nothing (a value holds no '|')", ss.len()), EX_BAD_CALL);
-        }
-        let mut notes: Vec<String> = p.option_notes.split('|').map(String::from).collect();
-        for (i, e) in ss.iter().enumerate() {
-            if e.is_empty() {
-                continue;
-            }
-            let Some((k, v)) = e.split_once('=').filter(|(k, _)| !k.is_empty()) else {
-                return no(
-                    &format!("agent-ask post: --set entry '{e}' is not key=value"),
-                    EX_BAD_CALL,
-                );
-            };
-            if sys::bash("settings_locked \"$1\"", &[k], &Opt::quiet()).ok() {
-                let words = sys::bash("settings_locked_words \"$1\"", &[k], &Opt::quiet()).out;
-                return no(
-                    &format!("agent-ask post: --set: {}", words.trim_end_matches('\n')),
-                    EX_BAD_CALL,
-                );
-            }
-            let r = sys::bash("settings_check \"$1\" \"$2\"", &[k, v], &Opt::quiet());
-            if !r.ok() {
-                return no(
-                    &format!("agent-ask post: --set: {}", r.out.trim_end_matches('\n')),
-                    EX_BAD_CALL,
-                );
-            }
-            if notes.len() <= i {
-                notes.resize(i + 1, String::new());
-            }
-            notes[i].push_str(&format!(", sets {k} to {v}"));
-        }
-        p.option_notes = notes.join("|");
+        apply_sets(p)?;
     }
     let named = format!("|{}|", p.sets);
     for k in settings_read(&p.check) {
@@ -620,6 +582,50 @@ fn sets_check(p: &mut Post) -> Res<()> {
     Ok(())
 }
 
+/// Each `--set` entry checked against the settings, then named on its option's note.
+fn apply_sets(p: &mut Post) -> Res<()> {
+    if p.options.is_empty() {
+        return no("agent-ask post: --set needs --options: one key=value per option, in the same order, '|' between", EX_BAD_CALL);
+    }
+    let opts = p.options.split('|').count();
+    let ss: Vec<&str> = p.sets.split('|').collect();
+    if ss.len() > opts {
+        return no(&format!("agent-ask post: --set has {} entries and --options {opts} options; one entry per option, empty for an option that sets nothing (a value holds no '|')", ss.len()), EX_BAD_CALL);
+    }
+    let mut notes: Vec<String> = p.option_notes.split('|').map(String::from).collect();
+    for (i, e) in ss.iter().enumerate() {
+        if e.is_empty() {
+            continue;
+        }
+        let Some((k, v)) = e.split_once('=').filter(|(k, _)| !k.is_empty()) else {
+            return no(
+                &format!("agent-ask post: --set entry '{e}' is not key=value"),
+                EX_BAD_CALL,
+            );
+        };
+        if sys::bash("settings_locked \"$1\"", &[k], &Opt::quiet()).ok() {
+            let words = sys::bash("settings_locked_words \"$1\"", &[k], &Opt::quiet()).out;
+            return no(
+                &format!("agent-ask post: --set: {}", words.trim_end_matches('\n')),
+                EX_BAD_CALL,
+            );
+        }
+        let r = sys::bash("settings_check \"$1\" \"$2\"", &[k, v], &Opt::quiet());
+        if !r.ok() {
+            return no(
+                &format!("agent-ask post: --set: {}", r.out.trim_end_matches('\n')),
+                EX_BAD_CALL,
+            );
+        }
+        if notes.len() <= i {
+            notes.resize(i + 1, String::new());
+        }
+        notes[i].push_str(&format!(", sets {k} to {v}"));
+    }
+    p.option_notes = notes.join("|");
+    Ok(())
+}
+
 /// The pending ask (or the routed one whose hold stands) that already carries `blocker`, the
 /// oldest first; one a reopen made is that ask again.
 fn blocker_ask(env: &Env, blocker: &str) -> Option<PathBuf> {
@@ -628,7 +634,7 @@ fn blocker_ask(env: &Env, blocker: &str) -> Option<PathBuf> {
         .into_iter()
         .filter_map(|f| {
             let a = env.ask(&f);
-            let open = a.get("status") == "pending" || route::routed_hold_stands(env, &a);
+            let open = still_open(env, &a);
             let resume = a.get("resume");
             (open && (resume.is_empty() || resume == reopen))
                 .then(|| (a.get("created").to_string(), f))
@@ -637,21 +643,18 @@ fn blocker_ask(env: &Env, blocker: &str) -> Option<PathBuf> {
         .map(|(_, f)| f)
 }
 
-/// The ask still open (pending, or routed with its hold standing).
-fn open_still(env: &Env, file: &Path) -> io::Result<()> {
-    let a = env.ask(file);
-    if a.get("status") == "pending" || route::routed_hold_stands(env, &a) {
-        Ok(())
-    } else {
-        Err(io::Error::other("closed"))
-    }
+/// The ask still open: pending, or routed with its hold standing.
+fn still_open(env: &Env, a: &Ask) -> bool {
+    a.get("status") == "pending" || route::routed_hold_stands(env, a)
 }
 
 /// This session waits on the shared ask too: its id on the ask, under the project lock.
 fn attach_session(env: &Env, file: &Path, sid: &str) -> bool {
     let line = format!("claude_session: {sid}");
     let r = set::locked(file, false, || {
-        open_still(env, file)?;
+        if !still_open(env, &env.ask(file)) {
+            return Err(io::Error::other("closed"));
+        }
         let text = fs::read_to_string(file)?;
         if !text.lines().any(|l| l == line) {
             fs::OpenOptions::new()
@@ -709,12 +712,7 @@ fn add_context(env: &Env, file: &Path, context: &str) {
 
 /// The card of `a`, for the asking pane's stderr.
 fn shown(env: &Env, a: &Ask) -> String {
-    let project = if agent_number(a.get("session")).is_some() {
-        a.get("project")
-    } else {
-        ""
-    };
-    let slug = Facts::load("", project).slug;
+    let slug = Facts::of(a, "").slug;
     render_ask(env, a, &Look::on(env, io::stderr().is_terminal()), &slug)
 }
 
