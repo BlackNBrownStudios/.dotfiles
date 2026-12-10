@@ -30,7 +30,7 @@ async fn bar_widget_http_child() {
     let sessions = auth::Sessions::at(auth::config_dir().join("test-sessions.json"));
     let state = Arc::new(crate::tests::state(
         sessions,
-        Arc::new(hub_core::sites::Sites::none()),
+        Arc::new(crate::sites::Sites::none()),
         crate::phone::Config::new(None, "unused"),
     ));
     let app = Router::new()
@@ -60,20 +60,28 @@ fn assert_bar_document(document: &serde_json::Value) {
     assert_eq!(sections[0]["id"], "bar");
     let pills = sections[0]["items"].as_array().unwrap();
     assert!(pills.iter().all(|p| p["kind"] == "pill"));
-    let labels: Vec<_> = pills.iter().map(|p| p["label"].as_str().unwrap()).collect();
+    let values: Vec<_> = pills
+        .iter()
+        .map(|p| {
+            (
+                p["label"].as_str().unwrap(),
+                p["value"].as_str().unwrap(),
+                p["level"].as_str().unwrap(),
+            )
+        })
+        .collect();
     assert_eq!(
-        labels,
+        values,
         [
-            "Health",
-            "Needs you",
-            "Inbox",
-            "Projects",
-            "Up next",
-            "Running",
-            "CI",
-            "Done today",
-            "Trader"
+            ("Health", "-", "neutral"),
+            ("Needs you", "-", "neutral"),
+            ("Inbox", "?", "warn"),
+            ("Projects", "-", "neutral"),
+            ("Up next", "?", "warn"),
+            ("Running", "?", "warn"),
+            ("CI", "-", "neutral"),
+            ("Done today", "?", "warn"),
+            ("Trader", "-", "neutral")
         ]
     );
-    assert!(pills.iter().all(|p| p["level"] != "ok"));
 }
