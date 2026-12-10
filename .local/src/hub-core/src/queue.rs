@@ -173,8 +173,12 @@ pub struct Item {
     /// `yes` while an item that landed one PR still has its final landing to make.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub partial: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub note: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::display::read::note_opt"
+    )]
+    pub note: Option<crate::display::Shown>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queued: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -268,6 +272,12 @@ fn words(v: Option<&str>) -> impl Iterator<Item = &str> {
 /// A header's text, trimmed, or None when it is blank.
 fn said(v: &Option<String>) -> Option<&str> {
     v.as_deref().map(str::trim).filter(|v| !v.is_empty())
+}
+
+fn said_shown(v: &Option<crate::display::Shown>) -> Option<&str> {
+    v.as_ref()
+        .map(|s| s.full().trim())
+        .filter(|v| !v.is_empty())
 }
 
 /// One of the ledger's UTC stamps (`2026-11-03T10:00:00Z`, or an older `2026-11-03T10:00`).
@@ -665,7 +675,7 @@ impl Item {
             State::Review => Wait::Merge,
             State::Waiting if self.extra_str("ask").is_some() => Wait::Ask,
             State::Waiting if self.extra_str("report").is_some() => Wait::Report,
-            State::Waiting if said(&self.note).is_some() => Wait::Parked,
+            State::Waiting if said_shown(&self.note).is_some() => Wait::Parked,
             State::Waiting => Wait::Question,
             _ => return None,
         })

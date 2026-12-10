@@ -310,9 +310,27 @@ pub mod read {
         with(d, Role::Chip, Shown::chip)
     }
 
+    fn with_opt<'de, D: Deserializer<'de>>(
+        d: D,
+        role: Role,
+        make: fn(&str) -> Shown,
+    ) -> Result<Option<Shown>, D::Error> {
+        Ok(Option::<Raw>::deserialize(d)?.map(|r| r.shown(role, make)))
+    }
+
     /// [`note`] for an optional field: null or absent reads None (with `#[serde(default)]`).
     pub fn note_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Shown>, D::Error> {
-        Ok(Option::<Raw>::deserialize(d)?.map(|r| r.shown(Role::Note, Shown::note)))
+        with_opt(d, Role::Note, Shown::note)
+    }
+
+    /// [`name`] for an optional field, read as `note_opt` is.
+    pub fn name_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Shown>, D::Error> {
+        with_opt(d, Role::Title, Shown::name)
+    }
+
+    /// [`next`] for an optional field, read as `note_opt` is.
+    pub fn next_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Shown>, D::Error> {
+        with_opt(d, Role::Next, Shown::next)
     }
 }
 
