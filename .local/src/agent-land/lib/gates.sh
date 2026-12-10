@@ -207,6 +207,22 @@ worked_item() {
   return 1
 }
 
+# repoint_validate: the item's validate: names another head's validate item, and this session is the live validate
+# item filed for this item (its slug is validate_item_slug's, it is tagged validate and `after:` this item): a
+# requeued item whose new head's validate item was filed while validate: kept the old name (ar-8356, ar-8632).
+# validate: is pointed at it, so the verdict posts; any other session leaves validate: as it is.
+repoint_validate() {
+  local vit vs
+  vs=${AGENT_QUEUE_ITEM:-}
+  [ -n "$vs" ] && [ "$vs" = "$(validate_item_slug "$item" "${vs##*-}")" ] || return 0
+  vit=$(aq_retry show "$vs" --json 2>/dev/null) || return 0
+  jq -e --arg i "$item" '((.tags // "") | split(" ") | index("validate")) != null and ((.after // "") | split(" ") | index($i)) != null
+    and (.state | test("^(queued|running|waiting|review)$"))' <<<"$vit" >/dev/null || return 0
+  echo "validate: $item's validate: named $(jq -r '.validate // "no item"' <<<"$it"), now $vs, the validate item filed for this head"
+  aq_retry set "$item" "validate=$vs" >/dev/null 2>&1 || die "could not point $item's validate: at $vs, the item this verdict comes from"
+  it=$(aq_retry show "$item" --json 2>/dev/null) || die "could not re-read $item"
+}
+
 # review_verdict: --verdict pass|fail --note <text>, the second agent's verdict, run by the validate
 # item's session from its worktree at the head it reviewed. Refused from any other item or from a
 # session that worked the author item. It posts the REVIEW_CONTEXT status on HEAD ("<vslug>: <note>",
@@ -217,6 +233,8 @@ worked_item() {
 review_verdict() {
   [ -n "$verdict" ] || return 0
   local vslug vhead sha head state desc out
+  vslug=$(jq -r '.validate // ""' <<<"$it")
+  [ "${AGENT_QUEUE_ITEM:-}" = "$vslug" ] || repoint_validate
   vslug=$(jq -r '.validate // ""' <<<"$it")
   [ -n "$vslug" ] && [ "${AGENT_QUEUE_ITEM:-}" = "$vslug" ] ||
     die "--verdict comes from the session of $item's validate item (${vslug:-none filed}), not ${AGENT_QUEUE_ITEM:-a session with no queue item}"
