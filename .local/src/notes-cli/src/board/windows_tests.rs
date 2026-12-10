@@ -36,7 +36,7 @@ fn locked_sheet(name: &str, readme: &str, at: chrono::NaiveDateTime) -> std::pat
 fn a_focus_project_or_a_running_lock_shows_sprints() {
     let lines = |dir: &std::path::Path, at: chrono::NaiveDateTime| {
         let (proj, rows) = feed_for_dir("bnb", "demo", dir, at.date());
-        let t = Totals::of(&rows, std::slice::from_ref(&proj));
+        let t = totals_of(&rows, std::slice::from_ref(&proj));
         let v: Vec<String> = sprint_lines(&[proj], (&rows, &[]), at)
             .into_iter()
             .map(|s| s.wire.version)

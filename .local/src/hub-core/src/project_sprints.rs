@@ -24,6 +24,18 @@ pub struct Past {
     pub link: Option<Link>,
 }
 
+impl Past {
+    /// The sprint file this window's score is in, under the project's directory.
+    pub fn file(&self) -> String {
+        format!("sprints/{}.md", self.window.version)
+    }
+
+    /// `26/26`, delivered of committed.
+    pub fn score(&self) -> String {
+        format!("{}/{}", self.window.delivered, self.window.committed)
+    }
+}
+
 /// A project's scored windows, newest first (notes lists them oldest first).
 pub fn past(runner: &dyn Runner, project: &str) -> Result<Vec<Past>, String> {
     if !crate::projects::safe_name(project) {
@@ -227,8 +239,8 @@ mod tests {
         let got = past(&Says(json), "game").unwrap();
         let order: Vec<&str> = got.iter().map(|p| p.window.version.as_str()).collect();
         assert_eq!(order, ["v0.5.4", "v0.5.3"]);
-        assert_eq!(got[1].window.score(), "8/10");
-        assert_eq!(got[1].window.file(), "sprints/v0.5.3.md");
+        assert_eq!(got[1].score(), "8/10");
+        assert_eq!(got[1].file(), "sprints/v0.5.3.md");
         assert_eq!(got[0].window.timing, None);
     }
 

@@ -320,7 +320,7 @@ fn title(vault: &Path, doc: &str) -> String {
         })
         .find_map(|l| l.strip_prefix("# "))
         .map(|h| h.replace(['[', ']', '|'], " "))
-        .map(|h| h.split_whitespace().collect::<Vec<_>>().join(" "))
+        .map(|h| agent_core::lines::one_line(&h))
         .filter(|h| !h.is_empty());
     heading.unwrap_or_else(|| {
         let name = doc.rsplit('/').next().unwrap_or(doc);

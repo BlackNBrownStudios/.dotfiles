@@ -165,7 +165,7 @@ fn create_note(p: &Profile, log: &Logger, today: NaiveDate, note: &Path) -> Resu
         let swept = crate::focus_sweep::sweep_content(&content);
         // Raw, blanks kept: a blank between rows is a group break the human made, and it
         // carries with the rows (the sweep after creation trims it where it no longer splits).
-        if let Some(lines) = md::capture(swept.as_ref().unwrap_or(&content), "Focus") {
+        if let Some(lines) = md::capture(swept.as_ref().unwrap_or(&content), md::FOCUS) {
             let lines: Vec<String> = lines.into_iter().map(String::from).collect();
             let carried = carry_focus(&lines, today, prev_date);
             (focus_keep, focus_defer) = route_by_due(&carried, today);
@@ -710,13 +710,25 @@ pub(crate) fn watches_page(p: &Profile) -> status::Page {
 /// Every profile's project dirs, by name: the chain event log is the machine's, so a filing can
 /// land in any profile's project.
 pub(crate) fn all_project_dirs() -> Vec<(String, PathBuf)> {
-    crate::config::all_profile_names()
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|n| crate::config::resolve(Some(n)).ok())
-        .flat_map(|p| discover_project_dirs(&p))
-        .filter_map(|(name, summary)| Some((name, summary.parent()?.to_path_buf())))
-        .collect()
+    let all = profile_project_dirs().unwrap_or_default();
+    all.into_iter().map(|(_, name, dir)| (name, dir)).collect()
+}
+
+/// Every project of every profile as `(profile, project, dir)`, in profile order; a profile that
+/// does not resolve is skipped.
+pub(crate) fn profile_project_dirs() -> Result<Vec<(String, String, PathBuf)>> {
+    let mut out = Vec::new();
+    for name in crate::config::all_profile_names()? {
+        let Ok(p) = crate::config::resolve(Some(&name)) else {
+            continue;
+        };
+        for (proj, summary) in discover_project_dirs(&p) {
+            if let Some(dir) = summary.parent() {
+                out.push((name.clone(), proj, dir.to_path_buf()));
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// The inbox page, its score read only when the page will be published ([`inbox_present`]).

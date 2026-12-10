@@ -89,23 +89,6 @@ pub struct Totals {
     pub profiles: Vec<ProfileTotal>,
 }
 
-impl Totals {
-    /// The profile's entry, added in feed order the first time it is seen.
-    pub fn profile(&mut self, name: &str) -> &mut ProfileTotal {
-        let i = match self.profiles.iter().position(|p| p.profile == name) {
-            Some(i) => i,
-            None => {
-                self.profiles.push(ProfileTotal {
-                    profile: name.to_string(),
-                    ..ProfileTotal::default()
-                });
-                self.profiles.len() - 1
-            }
-        };
-        &mut self.profiles[i]
-    }
-}
-
 /// One profile's share of [`Totals`]' `agent` and `human`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -168,16 +151,4 @@ pub struct Past {
     pub timing: Option<String>,
     /// The whole `## Score` line.
     pub line: String,
-}
-
-impl Past {
-    /// The sprint file this window's score is in, under the project's directory.
-    pub fn file(&self) -> String {
-        format!("sprints/{}.md", self.version)
-    }
-
-    /// `26/26`, delivered of committed.
-    pub fn score(&self) -> String {
-        format!("{}/{}", self.delivered, self.committed)
-    }
 }

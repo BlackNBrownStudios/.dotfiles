@@ -406,7 +406,7 @@ fn the_feed_counts_feature_epics_aimed_and_untagged() {
     let (proj, rows) = feed_for_dir("bnb", "demo", &dir, today);
     assert_eq!((proj.wire.epic_open, proj.wire.epic_backlog), (2, 1));
     let two = [proj, feed_for_dir("bnb", "demo", &dir, today).0];
-    let t = Totals::of(&rows, &two);
+    let t = totals_of(&rows, &two);
     assert_eq!(
         (t.epic_open, t.epic_backlog),
         (4, 2),
@@ -453,7 +453,7 @@ fn open_is_agent_plus_human_with_a_parked_row_and_an_epic_left_out_of_both() {
         rows.iter().any(|r| r.parked),
         "the fixture has a parked row"
     );
-    let t = Totals::of(&rows, &[proj]);
+    let t = totals_of(&rows, &[proj]);
     assert_eq!(
         (t.human, t.agent),
         (2, 2),
@@ -525,7 +525,7 @@ fn the_feed_reads_both_lanes_into_one_count() {
     assert_eq!(
         Totals {
             profiles: vec![],
-            ..Totals::of(&with_focus, std::slice::from_ref(&proj))
+            ..totals_of(&with_focus, std::slice::from_ref(&proj))
         },
         Totals {
             open: 3,

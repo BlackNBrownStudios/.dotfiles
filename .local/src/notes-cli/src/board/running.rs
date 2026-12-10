@@ -42,7 +42,7 @@ mod tests {
         write_agent_sheet(&dir, "# demo - agent board\nVersion: v0.3.0\n\n## Tasks\n- [ ] fix(fleet): a row <!-- id:dm-8 -->\n");
         let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
         let (proj, rows) = feed_for_dir("bnb", "demo", &dir, today);
-        let t = Totals::of(&rows, std::slice::from_ref(&proj));
+        let t = totals_of(&rows, std::slice::from_ref(&proj));
         let want = ProfileTotal {
             profile: "bnb".into(),
             agent: 1,
@@ -83,7 +83,7 @@ mod tests {
             [Some("dm-2"), Some("dm-3")],
             "an open row with a stale run: is not running"
         );
-        let t = Totals::of(&rows, std::slice::from_ref(&proj));
+        let t = totals_of(&rows, std::slice::from_ref(&proj));
         assert_eq!(
             (t.doing, t.running, t.queued),
             (4, 2, 2),

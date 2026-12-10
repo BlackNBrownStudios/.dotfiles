@@ -180,7 +180,7 @@ pub(crate) fn agent_tiers(p: &config::Profile) -> String {
         projects.push(proj);
         rows.extend(r);
     }
-    Totals::of(&rows, &projects).tiers()
+    totals_tiers(&totals_of(&rows, &projects))
 }
 
 /// One line per agent board (project) that holds more than `max` open `#urgent` rows (a board
@@ -511,24 +511,12 @@ pub fn print_agent(projects: &[String]) -> Result<i32> {
 }
 
 /// Every project of every profile as `(profile, project, dir)`, in profile order, kept to the
-/// names in `projects` (any case) unless it is empty: the one walk `--agent` and `--version` read.
+/// names in `projects` (any case) unless it is empty: what `--agent` and `--version` walk.
 fn project_dirs(projects: &[String]) -> Result<Vec<(String, String, std::path::PathBuf)>> {
     let wanted: Vec<String> = projects.iter().map(|p| p.to_lowercase()).collect();
-    let mut out = Vec::new();
-    for name in config::all_profile_names()? {
-        let Ok(p) = config::resolve(Some(&name)) else {
-            continue;
-        };
-        for (proj, summary) in daily::discover_project_dirs(&p) {
-            if !wanted.is_empty() && !wanted.contains(&proj.to_lowercase()) {
-                continue;
-            }
-            if let Some(dir) = summary.parent() {
-                out.push((name.clone(), proj, dir.to_path_buf()));
-            }
-        }
-    }
-    Ok(out)
+    let mut all = daily::profile_project_dirs()?;
+    all.retain(|(_, proj, _)| wanted.is_empty() || wanted.contains(&proj.to_lowercase()));
+    Ok(all)
 }
 
 /// The per-project half of `print_agent`, split out so it is testable without a configured
@@ -686,48 +674,56 @@ struct FeedProject {
 /// board dispatch pulls from ([`FeedRow::on_agent_board`]), and `sprint` the windows of the
 /// projects that run sprints summed ([`tiers`]: `Sprint O/C | Today N | Release epics E | Epic
 /// backlog B`).
-trait Count {
-    fn of(rows: &[FeedRow], projects: &[FeedProject]) -> Totals;
-    /// The totals in [`tiers`]'s words.
-    fn tiers(&self) -> String;
+fn totals_of(rows: &[FeedRow], projects: &[FeedProject]) -> Totals {
+    let mut t = Totals {
+        epic_open: projects.iter().map(|p| p.wire.epic_open).sum(),
+        epic_backlog: projects.iter().map(|p| p.wire.epic_backlog).sum(),
+        agent: rows.iter().filter(|r| r.on_agent_board()).count(),
+        ..Totals::default()
+    };
+    for r in rows.iter().filter(|r| r.on_agent_board()) {
+        profile_total(&mut t, &r.profile).agent += 1;
+    }
+    for s in projects
+        .iter()
+        .filter(|p| p.runs_sprints)
+        .filter_map(|p| p.wire.sprint)
+    {
+        t.sprint += s;
+    }
+    // `open` is `agent + human` by one rule each ([`FeedRow::on_board`]): a row held to a
+    // future `#at/` date, a parked one and an epic are in the feed (their chips list them)
+    // and in no count.
+    for r in rows.iter().filter(|r| r.on_board()) {
+        if r.lane == "human" {
+            t.human += 1;
+            profile_total(&mut t, &r.profile).human += 1;
+        }
+        t.open += 1;
+        t.doing += usize::from(r.state == "doing");
+    }
+    running::count_running(&mut t, rows);
+    t
 }
 
-impl Count for Totals {
-    fn tiers(&self) -> String {
-        tiers(self.sprint, self.agent, (self.epic_open, self.epic_backlog))
-    }
+/// The totals in [`tiers`]'s words.
+fn totals_tiers(t: &Totals) -> String {
+    tiers(t.sprint, t.agent, (t.epic_open, t.epic_backlog))
+}
 
-    fn of(rows: &[FeedRow], projects: &[FeedProject]) -> Totals {
-        let mut t = Totals {
-            epic_open: projects.iter().map(|p| p.wire.epic_open).sum(),
-            epic_backlog: projects.iter().map(|p| p.wire.epic_backlog).sum(),
-            agent: rows.iter().filter(|r| r.on_agent_board()).count(),
-            ..Totals::default()
-        };
-        for r in rows.iter().filter(|r| r.on_agent_board()) {
-            t.profile(&r.profile).agent += 1;
+/// `t`'s entry for profile `name`, added in feed order the first time it is seen.
+fn profile_total<'a>(t: &'a mut Totals, name: &str) -> &'a mut ProfileTotal {
+    let i = match t.profiles.iter().position(|p| p.profile == name) {
+        Some(i) => i,
+        None => {
+            t.profiles.push(ProfileTotal {
+                profile: name.to_string(),
+                ..ProfileTotal::default()
+            });
+            t.profiles.len() - 1
         }
-        for s in projects
-            .iter()
-            .filter(|p| p.runs_sprints)
-            .filter_map(|p| p.wire.sprint)
-        {
-            t.sprint += s;
-        }
-        // `open` is `agent + human` by one rule each ([`FeedRow::on_board`]): a row held to a
-        // future `#at/` date, a parked one and an epic are in the feed (their chips list them)
-        // and in no count.
-        for r in rows.iter().filter(|r| r.on_board()) {
-            if r.lane == "human" {
-                t.human += 1;
-                t.profile(&r.profile).human += 1;
-            }
-            t.open += 1;
-            t.doing += usize::from(r.state == "doing");
-        }
-        running::count_running(&mut t, rows);
-        t
-    }
+    };
+    &mut t.profiles[i]
 }
 
 #[derive(Default, serde::Serialize)]

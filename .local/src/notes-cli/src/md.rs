@@ -332,9 +332,9 @@ pub fn cu_marker(line: &str) -> Option<String> {
 /// The id of a `<!-- {name}:ID -->` marker on a line (`cu`, the ClickUp bridge's; `session`, an
 /// inbox line's writer), `None` when the line has none or it is empty.
 pub fn comment_marker(line: &str, name: &str) -> Option<String> {
-    let marker = format!("<!-- {name}:");
-    let i = line.find(&marker)?;
-    let after = &line[i + marker.len()..];
+    let after = line
+        .match_indices("<!-- ")
+        .find_map(|(i, m)| line[i + m.len()..].strip_prefix(name)?.strip_prefix(':'))?;
     let end = after.find("-->")?;
     let id = after[..end].trim();
     if id.is_empty() {
@@ -359,7 +359,7 @@ pub fn comment_marker(line: &str, name: &str) -> Option<String> {
 /// and swallow the rest of the line, so it is neutralised rather than trusted.
 pub fn add_marker(line: &str, token: &str) -> String {
     let token = token.replace("-->", "--&gt;");
-    let token = token.split_whitespace().collect::<Vec<_>>().join(" ");
+    let token = agent_core::lines::one_line(&token);
     if token.is_empty() {
         return line.to_string();
     }
