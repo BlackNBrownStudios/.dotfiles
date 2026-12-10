@@ -7,7 +7,7 @@
 //! is restated here. When a text is cut, `full` keeps the uncut words for the opened row
 //! (ui.md rule 9). A [`Block`] is a section: its head, and a [`Body`] of facts, steps or rows,
 //! with no variant that holds a sentence list. The guard is the tests below
-//! (`no_prose_field_is_a_string`), `tests/agent-web/text.test.mjs` for the web side.
+//! (`no_prose_field_is_a_string`, its data `prose-fields.txt`), `tests/agent-web/text.test.mjs` for the web side.
 
 use crate::{plans, text};
 
@@ -439,7 +439,7 @@ impl Block {
 
 /// The page fields that carry words a person reads, and the role each fills: the guard walks
 /// a page's JSON by these names. A `pub` struct field of one of these names is a [`Shown`], never
-/// a `String` (`no_prose_field_is_a_string`).
+/// a `String`, `Option<String>` or `Vec<String>` (`no_prose_field_is_a_string`, which refuses raw text under any name).
 pub const FIELD_ROLES: &[(&str, Role)] = &[
     ("title", Role::Title),
     ("summary", Role::Sub),
@@ -862,11 +862,73 @@ mod tests {
         }
     }
 
-    /// The source files of hub-core with a `pub <name>: String` field a person reads, a string
-    /// sent as a sentence, with how many. There are none; a field that needs one is a [`Shown`].
-    fn prose_fields() -> Vec<String> {
-        let names: Vec<&str> = FIELD_ROLES.iter().map(|(n, _)| *n).collect();
+    /// The `pub <name>: <type>,` fields of `code` (a source file above its tests) that are raw
+    /// text: a `String`, `Option<String>`, `Vec<String>` or `Option<Vec<String>>`.
+    fn raw_text_fields(code: &str) -> Vec<(&str, &str)> {
+        code.lines()
+            .filter_map(|l| l.trim().strip_prefix("pub "))
+            .filter_map(|l| l.split_once(": "))
+            .filter_map(|(name, ty)| Some((name, ty.strip_suffix(',')?)))
+            .filter(|(_, ty)| matches!(*ty, "String" | "Option<String>" | "Vec<String>" | "Option<Vec<String>>"))
+            .collect()
+    }
+
+    /// The guard's data: the names that are keys, and the raw fields still open per file.
+    struct ProseList {
+        keys: Vec<String>,
+        open: HashMap<(String, String), usize>,
+    }
+
+    fn parse_prose_list(list: &str) -> ProseList {
+        let mut out = ProseList { keys: Vec::new(), open: HashMap::new() };
+        for l in list.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+            let w: Vec<&str> = l.split_whitespace().collect();
+            match w.as_slice() {
+                ["key", name] => out.keys.push((*name).to_string()),
+                ["open", file, name, n] => {
+                    let n = n.parse().unwrap_or_else(|_| panic!("prose-fields.txt: bad count in {l:?}"));
+                    out.open.insert(((*file).to_string(), (*name).to_string()), n);
+                }
+                _ => panic!("prose-fields.txt: unreadable line {l:?}"),
+            }
+        }
+        out
+    }
+
+    /// What is wrong with the raw text fields of the files in `files` (relative path, code above
+    /// its tests) against `list`: a field that is neither a key name nor listed open, and a
+    /// listed entry that counts more fields than the file holds, so the list only shrinks.
+    fn prose_field_problems(files: &[(String, String)], list: &ProseList) -> Vec<String> {
+        let mut found: HashMap<(String, String), usize> = HashMap::new();
+        for (rel, code) in files {
+            for (name, _) in raw_text_fields(code) {
+                if !list.keys.iter().any(|k| k == name) {
+                    *found.entry((rel.clone(), name.to_string())).or_default() += 1;
+                }
+            }
+        }
         let mut out = Vec::new();
+        for ((rel, name), n) in &found {
+            let open = list.open.get(&(rel.clone(), name.clone())).copied().unwrap_or(0);
+            if *n > open {
+                out.push(format!(
+                    "{rel}: `{name}` is raw text ({n} found, {open} listed): send a display::Shown, or a Count, When or Block; \
+                     a field that holds an id, path, key or time is a `key` name in prose-fields.txt"
+                ));
+            }
+        }
+        for ((rel, name), open) in &list.open {
+            let n = found.get(&(rel.clone(), name.clone())).copied().unwrap_or(0);
+            if n < *open {
+                out.push(format!("{rel}: `{name}` lists {open} raw fields but holds {n}: lower or remove the entry in prose-fields.txt"));
+            }
+        }
+        out.sort();
+        out
+    }
+
+    /// Every hub-core source file under `src`, as (path under `src`, its code above the tests).
+    fn source_files() -> Vec<(String, String)> {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut files: Vec<PathBuf> = Vec::new();
         let mut todo = vec![dir.clone()];
@@ -880,28 +942,78 @@ mod tests {
                 }
             }
         }
-        for p in files {
-            let src = std::fs::read_to_string(&p).unwrap();
-            // Only the code above the module's tests.
-            let code = src.split("#[cfg(test)]").next().unwrap_or(&src);
-            let n = code
-                .lines()
-                .filter_map(|l| l.trim().strip_prefix("pub "))
-                .filter_map(|l| l.split_once(": "))
-                .filter(|(name, ty)| names.contains(name) && ty.trim_end_matches(',') == "String")
-                .count();
-            if n > 0 {
-                let rel = p.strip_prefix(&dir).unwrap().to_string_lossy().into_owned();
-                out.push(format!("{rel}: {n} prose String fields: send a display::Shown, or a Count, When or Block"));
-            }
-        }
-        out.sort();
-        out
+        files
+            .iter()
+            .map(|p| {
+                let src = std::fs::read_to_string(p).unwrap();
+                // Only the code above the module's tests.
+                let code = src.split("#[cfg(test)]").next().unwrap_or(&src).to_string();
+                (p.strip_prefix(&dir).unwrap().to_string_lossy().into_owned(), code)
+            })
+            .collect()
+    }
+
+    fn prose_list() -> ProseList {
+        parse_prose_list(&std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("prose-fields.txt")).unwrap())
     }
 
     #[test]
     fn no_prose_field_is_a_string() {
-        let bad = prose_fields();
+        let bad = prose_field_problems(&source_files(), &prose_list());
         assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
+
+    #[test]
+    fn a_field_role_name_is_never_a_key() {
+        let list = prose_list();
+        for (name, _) in FIELD_ROLES {
+            assert!(!list.keys.iter().any(|k| k == name), "`{name}` is a FIELD_ROLES name, not a key");
+        }
+    }
+
+    /// The briefing `Area` as it was before its `line` and `details` moved to `Shown`: a `line` and a
+    /// `Vec<String>` of details, names the old guard never read as a `Vec` or outside FIELD_ROLES.
+    const AREA_BEFORE: &str = "pub struct Area {\n    pub name: &'static str,\n    pub level: Level,\n    \
+        pub line: String,\n    pub details: Vec<String>,\n    pub link: &'static str,\n}\n";
+    const AREA_AFTER: &str = "pub struct Area {\n    pub name: &'static str,\n    pub level: Level,\n    \
+        pub line: Shown,\n    pub details: Vec<Shown>,\n    pub link: &'static str,\n}\n";
+
+    #[test]
+    fn negative_control_the_guard_fails_on_the_briefing_area_before_its_move() {
+        let list = parse_prose_list("key id\nkey level\n");
+        let before = prose_field_problems(&[("briefing.rs".into(), AREA_BEFORE.into())], &list);
+        assert_eq!(before.len(), 2, "{before:?}");
+        assert!(before[0].contains("`details`") && before[1].contains("`line`"), "{before:?}");
+        assert!(prose_field_problems(&[("briefing.rs".into(), AREA_AFTER.into())], &list).is_empty());
+    }
+
+    #[test]
+    fn negative_control_every_raw_text_type_fails_under_any_name() {
+        let list = parse_prose_list("key id\n");
+        for ty in ["String", "Option<String>", "Vec<String>", "Option<Vec<String>>"] {
+            let code = format!("pub struct S {{\n    pub blurb: {ty},\n    pub id: {ty},\n}}\n");
+            let bad = prose_field_problems(&[("s.rs".into(), code)], &list);
+            assert_eq!(bad.len(), 1, "{ty}: {bad:?}");
+            assert!(bad[0].contains("`blurb`"), "{ty}: {bad:?}");
+        }
+        // A typed text, a count and a block are not raw text.
+        let ok = "pub struct S {\n    pub blurb: Shown,\n    pub rows: Vec<Shown>,\n    pub n: usize,\n    pub at: When,\n}\n";
+        assert!(prose_field_problems(&[("s.rs".into(), ok.into())], &list).is_empty());
+    }
+
+    #[test]
+    fn the_open_list_only_shrinks() {
+        let code = "pub struct S {\n    pub blurb: String,\n}\n";
+        let files = [("s.rs".to_string(), code.to_string())];
+        // Listed: allowed. Listed for more than the file holds, or for a field that moved: a stale entry.
+        assert!(prose_field_problems(&files, &parse_prose_list("open s.rs blurb 1\n")).is_empty());
+        let stale = prose_field_problems(&files, &parse_prose_list("open s.rs blurb 2\n"));
+        assert!(stale.iter().any(|p| p.contains("lower or remove")), "{stale:?}");
+        let moved = prose_field_problems(&[("s.rs".into(), "pub struct S {}\n".into())], &parse_prose_list("open s.rs blurb 1\n"));
+        assert!(moved.iter().any(|p| p.contains("lower or remove")), "{moved:?}");
+        // A second raw field of the same name is new.
+        let two = format!("{code}pub struct T {{\n    pub blurb: String,\n}}\n");
+        let grew = prose_field_problems(&[("s.rs".into(), two)], &parse_prose_list("open s.rs blurb 1\n"));
+        assert!(grew.iter().any(|p| p.contains("is raw text")), "{grew:?}");
     }
 }
