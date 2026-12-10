@@ -228,8 +228,8 @@ AQ_SLUG_MAX=200
 # slugify <text> [max]: the first line of text as a slug, cut to max characters (default 40, the cap on a slug
 # derived from a title). add passes AQ_SLUG_MAX for an explicit --slug: a name a caller computes (fleet-dispatch
 # validate's validate-<item>-<head8>, which agent-land stores on the author item) must come back whole.
-# Rust: fleet src/queue/takes.rs.
-slugify() { aq_store slugify --text "$1" --max "${2:-40}" || store_rc $?; }
+# Rust: fleet src/queue/takes.rs. The text goes on stdin: a task text can pass the 128 KiB one argument may hold.
+slugify() { printf '%s' "$1" | aq_store slugify --max "${2:-40}" || store_rc $?; }
 
 # memo <key> <cmd...> -> sets MEMO_V to the command's output, cached in LIST_MEMO when the caller
 # (items_json) set LIST_MEMO_ON: a cache that lives for one listing, so a listing asks each project's

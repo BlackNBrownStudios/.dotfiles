@@ -29,3 +29,21 @@ names() { grep -ohE '^[a-z_0-9]+\(\)' "$@" | sort -u; }
 @test "an explicit --slug keeps its whole name: add cuts it at AQ_SLUG_MAX, not slugify's 40" {
   grep -qF 'slugify "$slug" "$AQ_SLUG_MAX"' "$PUB/.local/src/agent-queue/lib/add.sh"
 }
+
+# slugify through its lib/core.sh wrapper and the built binary: the cut, the first line, and a task text past the
+# 128 KiB one argument may hold, which goes on stdin (an argv that size fails the exec with E2BIG).
+@test "slugify's wrapper: a title, its first line, an explicit 200 cut and a 200 KB text" {
+  AQ_BIN="$PUB/.local/bin" AQ_DIR="$BATS_TEST_TMPDIR/q" LOCK_WAIT=1 AQ_LOCK_MISS_LOG="$BATS_TEST_TMPDIR/miss"
+  AQ_PROC_LOCKS="$BATS_TEST_TMPDIR/locks" LOCK_BUSY=75 AQ_TWIN_SIG=USR1
+  mkdir -p "$AQ_DIR"
+  source "$PUB/.local/src/agent-queue/lib/core.sh"
+  run slugify "Fix: the Hub panel, again!"
+  assert_output 'fix-the-hub-panel-again'
+  run slugify $'Line one\nline two'
+  assert_output 'line-one'
+  run slugify "$(printf '%0250d' 0 | tr 0 a)" 200
+  assert_output "$(printf '%0200d' 0 | tr 0 a)"
+  run slugify "$(head -c 200000 /dev/zero | tr '\0' x)"
+  assert_success
+  assert_output "$(printf '%040d' 0 | tr 0 x)"
+}
