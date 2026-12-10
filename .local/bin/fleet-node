@@ -106,8 +106,6 @@ unsigned_accounts() {
 # codex_runs_here -> 0 unless this node is a fleet worker whose inventory fleet_harnesses leaves
 # codex out: codex runs on the workstation only (the human, 2026-11-19, ask LCLhHi).
 codex_runs_here() {
-  # shellcheck source=../lib/fleet-hosts.sh
-  . "$here/../lib/fleet-hosts.sh"
   local me; me=$(fleet_host "$FLEET_HOST")
   [ -z "$me" ] || jq -e 'any(.harnesses[]; . == "codex")' <<<"$me" >/dev/null
 }
@@ -415,8 +413,6 @@ file_needs() {
 # not make every home unready at once. A home that is down or slow is no need, for the same reason. With no
 # home ready the holder keeps the lease (fleet-lease rehome) and a lapsed one is still taken.
 home_logins() {
-  # shellcheck source=../lib/fleet-hosts.sh
-  . "$here/../lib/fleet-hosts.sh"
   local h err
   fleet_hosts >/dev/null
   for h in $("$LEASE" homes 2>/dev/null); do
