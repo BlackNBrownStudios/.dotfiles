@@ -1434,6 +1434,8 @@ pub use join::{
 mod sprints;
 pub use sprints::*;
 #[cfg(test)]
+mod active_tests;
+#[cfg(test)]
 mod lane_tests;
 #[cfg(test)]
 mod parked_tests;

@@ -284,7 +284,7 @@ pub const PRESET_STAGES: [&str; 8] = [
 
 /// The stages that are work in progress: up next, running, waiting and on a PR. The `active`
 /// preset lists them together, a repeated key being an OR (`table`).
-pub const ACTIVE: [&str; 4] = ["queued", "running", "waiting", "review"];
+pub const ACTIVE: [State; 4] = [State::Queued, State::Running, State::Waiting, State::Review];
 
 /// The states whose rail count is one figure every surface reads, never their table's total: done
 /// (`Queue::done_today`) and the inbox and the agent backlog (fleet-bench's snapshot). Their lists
@@ -301,7 +301,7 @@ pub fn preset(stage: &str, today: &str) -> Option<String> {
         // row, nor one a `run:` marker says is doing with no live item behind it.
         "backlog" => "stage:backlog lane:agent state:open".to_string(),
         "done" => format!("stage:done closed:{today}"),
-        "active" => ACTIVE.map(|s| format!("stage:{s}")).join(" "),
+        "active" => ACTIVE.map(|s| format!("stage:{}", stage_of(s))).join(" "),
         s if PRESET_STAGES.contains(&s) => format!("stage:{s}"),
         _ => return None,
     })

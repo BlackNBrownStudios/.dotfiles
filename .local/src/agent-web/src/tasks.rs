@@ -403,6 +403,12 @@ async fn review_prs(
     read.await.map_err(|e| format!("the read died: {e}"))?
 }
 
+/// Whether a stage's table reads the PR store: only on a PR's `ci` cell is a PR's, and `active`
+/// lists those rows too, so another stage never waits on the store.
+fn reads_prs(asked: &str) -> bool {
+    [tasks::stage_of(hub_queue::State::Review), "active"].contains(&asked)
+}
+
 /// One stage's table for Flow (`staged`), at its own path so the page keeps each stage's read
 /// apart from the Tasks tab's (query.js keys a read by its path). The backlog adds the snapshot's
 /// head facts, the inbox the triage panel's: its runner switch, the projects a line moves to, each
@@ -422,13 +428,10 @@ pub async fn stage(
     // still opens, so the queue's rows are every item the kept list holds. Its failure is
     // `got.errors`' already (the same read).
     let items = recent.unwrap_or_default();
-    // Only the review stage's `ci` cell is a PR's, so another stage never waits on the store.
     let sel = q.get("sel").map(String::as_str);
     let review =
         (items.iter()).any(|i| i.state == hub_queue::State::Review && Some(i.slug.as_str()) == sel);
-    let prs = if review
-        || [tasks::stage_of(hub_queue::State::Review), "active"].contains(&asked.as_str())
-    {
+    let prs = if review || reads_prs(&asked) {
         review_prs(&items).await
     } else {
         Ok(None)
