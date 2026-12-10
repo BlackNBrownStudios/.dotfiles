@@ -3,13 +3,16 @@
 //! agent-web all read sessions through this crate, so no view re-implements session discovery,
 //! transcript rules or the `list --json` contract and drifts.
 //! It also holds [`fmt`], how a number reads on any of those surfaces, and [`heap`], the malloc
-//! arena cap the long-running views set before their first thread.
+//! arena cap the long-running views set before their first thread, and (feature `cli`) [`cli`], the
+//! logger and SIGPIPE reset the one-shot CLIs share.
 
 pub mod account;
 pub mod admission;
 pub mod agent;
 pub mod asks;
 pub mod caller;
+#[cfg(feature = "cli")]
+pub mod cli;
 pub mod conf;
 pub mod dialog;
 pub mod fmt;
