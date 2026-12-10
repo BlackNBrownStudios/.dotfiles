@@ -9,7 +9,8 @@
 //! The classes are the series' own `class` labels, so a class home-config's owner map adds shows
 //! up with no change here. Every class has a measured `used` and, where something reserves, a
 //! declared `reserved`. A reading a host lacks is `reading::NO_DATA` or a dash, never 0: a host
-//! with no node inventory (Windows, AWS, the routers) has no split and is named under the table.
+//! with no node inventory (Windows, AWS, the routers) has no split, reads `no data` in each class
+//! cell and is named under the table, as is one with a split but no owner reading (the mac-mini).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Mutex, OnceLock};
@@ -230,18 +231,20 @@ impl HostSpace {
     }
 
     /// The cells by column, with `columns` the Space's named class columns and `folded` the
-    /// classes other's column holds beside other itself.
+    /// classes other's column holds beside other itself. A class with no series is `-` (none) on
+    /// a machine with a split and `no data` on one without, whose classes nothing measures.
     fn fill(&mut self, columns: &[&'static str], folded: &[&'static str]) {
-        let dash = || "-".to_string();
+        let unread = if self.split { "-" } else { NO_DATA };
+        let blank = || unread.to_string();
         let mut cells = BTreeMap::new();
         let mut vals = BTreeMap::new();
         cells.insert("machine", self.host.clone());
-        cells.insert("cores", self.cores.map_or_else(dash, whole));
+        cells.insert("cores", self.cores.map_or_else(blank, whole));
         let mut put = |key: &'static str, v: Option<f64>| {
             if let Some(v) = v {
                 vals.insert(key, v);
             }
-            cells.insert(key, v.map_or_else(dash, short));
+            cells.insert(key, v.map_or_else(blank, short));
         };
         put("free", self.class(FREE).and_then(|u| u.cores));
         for (key, class) in SLOTS.iter().zip(columns) {
@@ -263,7 +266,15 @@ impl HostSpace {
         if let Some(c) = self.runaways.first().and_then(|r| r.cores) {
             vals.insert("runaway", c);
         }
-        cells.insert("top", self.top());
+        let top = self.top();
+        cells.insert(
+            "top",
+            match (self.split, top.is_empty()) {
+                (true, _) => top,
+                (false, true) => "no split".into(),
+                (false, false) => format!("{top}, no split"),
+            },
+        );
         self.hot = [
             ("mem", self.mem_low()),
             ("disk", self.disk_low()),
@@ -276,7 +287,8 @@ impl HostSpace {
         self.vals = vals;
     }
 
-    /// The busiest named class with its cores, a phone row's second line; empty when none is busy.
+    /// The busiest named class with its cores, a phone row's second line (`fill` adds `no split`
+    /// on a machine without one); empty when none is busy.
     fn top(&self) -> String {
         self.classes
             .iter()
@@ -413,6 +425,11 @@ pub struct Space {
     pub of: u32,
     /// The machines that report but have no split (no node inventory), sorted.
     pub no_split: Vec<String>,
+    /// The machines with a split but no owner reading (`cc:host_owner_cores`), sorted: their
+    /// other is every busy core no class claims, with no process named behind it. Read only
+    /// here: the web and the hub get `no_owner_note`.
+    #[serde(skip)]
+    no_owner: Vec<String>,
     /// The table's class columns: the named classes busiest first, at most `CLASS_COLUMNS`,
     /// then other with the rest folded in.
     pub columns: Vec<Column>,
@@ -434,7 +451,8 @@ pub struct Space {
     pub done: u32,
     pub done_link: Option<Link>,
     /// The header and other's share (amber at `OTHER_HIGH`) as the hub's one line, built from `stats`
-    /// (`Space::words`), so the web does not get them; and the no-split note and the line of column notes.
+    /// (`Space::words`), so the web does not get them; the no-split note, the no-owner note and the
+    /// line of column notes, each its own line under the table.
     #[serde(skip)]
     pub head: String,
     /// The head as typed figures: cores, memory, disk, the machines read and other's share.
@@ -444,6 +462,8 @@ pub struct Space {
     #[serde(skip)]
     pub other_warn: bool,
     pub no_split_note: String,
+    #[serde(serialize_with = "crate::display::as_text")]
+    pub no_owner_note: Shown,
     pub notes: String,
 }
 
@@ -470,7 +490,8 @@ impl Space {
 
     /// Fill the words: `cores 54 of 236 busy, mem 310 of 640G, disk 3.1 of 9.8T free, 17 of 19
     /// machines read` (`no data` for each reading it lacks), `other 12% of busy`, `no split:
-    /// mac-mini, windows-media-ci (no node inventory there)` or empty, and the column notes.
+    /// openwrt-router (no node inventory there)`, `no owner reading: mac-mini (other names no
+    /// process there)`, each empty when no machine is in it, and the column notes.
     fn words(&mut self) {
         let [cores, mem, disk, read] = self.head_stats();
         self.head = format!(
@@ -489,14 +510,16 @@ impl Space {
             self.other_warn = other.warn;
             self.stats.push(other);
         }
-        self.no_split_note = if self.no_split.is_empty() {
-            String::new()
-        } else {
-            format!(
-                "no split: {} (no node inventory there)",
-                self.no_split.join(", ")
-            )
+        let note = |hosts: &[String], name: &str, why: &str| match hosts {
+            [] => String::new(),
+            _ => format!("{name}: {} ({why})", hosts.join(", ")),
         };
+        self.no_split_note = note(&self.no_split, "no split", "no node inventory there");
+        self.no_owner_note = Shown::note(&note(
+            &self.no_owner,
+            "no owner reading",
+            "other names no process there",
+        ));
         self.notes = self
             .columns
             .iter()
@@ -532,16 +555,25 @@ pub fn busy_cores(m: &Machine) -> Option<f64> {
     Some(m.cores? * m.cpu?)
 }
 
-/// The class rules' answers, by host and class, and the hosts with a node inventory.
-fn read(
-    infra: &Infra,
-) -> (
-    BTreeMap<String, BTreeMap<&'static str, Use>>,
-    BTreeSet<String>,
-) {
+/// What `read` takes from the cc series.
+#[derive(Default)]
+struct Read {
+    /// The class rules' answers, by host and class.
+    by: BTreeMap<String, BTreeMap<&'static str, Use>>,
+    /// The hosts with a node inventory.
+    inventory: BTreeSet<String>,
+    /// The hosts with an owner reading: a `cc:host_owner_cores` series that names its owner.
+    owned: BTreeSet<String>,
+}
+
+/// The class rules' answers, the hosts with a node inventory and the hosts with an owner reading.
+fn read(infra: &Infra) -> Read {
     let alias = infra.aliases();
-    let mut by: BTreeMap<String, BTreeMap<&'static str, Use>> = BTreeMap::new();
-    let mut inventory = BTreeSet::new();
+    let Read {
+        mut by,
+        mut inventory,
+        mut owned,
+    } = Read::default();
     for s in infra.get("cc") {
         let name = s.label("__name__");
         let host = infra::host(&alias, s.label("host"));
@@ -551,6 +583,12 @@ fn read(
         }
         if name == "cc:host_inventory" {
             inventory.insert(host);
+            continue;
+        }
+        if name == "cc:host_owner_cores" {
+            if !s.label("owner").is_empty() {
+                owned.insert(host);
+            }
             continue;
         }
         let class = s.label("class");
@@ -573,7 +611,11 @@ fn read(
             _ => u.reserved_mem = Some(v),
         }
     }
-    (by, inventory)
+    Read {
+        by,
+        inventory,
+        owned,
+    }
 }
 
 /// The firing `HostOwnerRunaway` alerts by host, each with the cores its owner holds
@@ -650,7 +692,11 @@ fn order(by: &BTreeMap<String, BTreeMap<&'static str, Use>>) -> Vec<&'static str
 /// has a node inventory, which is what publishes its whole split; the CI and apps classes a
 /// machine without one still has are kept on its row, so its page shows them.
 pub fn build(infra: &Infra, machines: &[Machine]) -> Space {
-    let (by, inventory) = read(infra);
+    let Read {
+        by,
+        inventory,
+        owned,
+    } = read(infra);
     let mut sp = totals(machines, &inventory);
     let order = order(&by);
     let named: Vec<&'static str> = order
@@ -676,6 +722,16 @@ pub fn build(infra: &Infra, machines: &[Machine]) -> Space {
     }
     sp.labels = labels(&sp.columns);
     sp.other_share = other_share(&sp.by_host);
+    // No owner series anywhere is the rule not loaded, not every machine missing its owners.
+    if !owned.is_empty() {
+        sp.no_owner = sp
+            .rows()
+            .into_iter()
+            .filter(|h| h.split && !owned.contains(&h.host))
+            .map(|h| h.host.clone())
+            .collect();
+        sp.no_owner.sort();
+    }
     sp.namespaces = by_ns;
     // The pools' done 24h, as `ci::glance` sums them: the glance itself is built after this.
     sp.done = infra
@@ -887,6 +943,8 @@ mod tests {
             host("cc:host_cpu_busy_ratio", 0.2, "mini"),
             host("cc:host_inventory", 1.0, "razer"),
             host("cc:host_inventory", 1.0, "victus"),
+            json!({"__name__": "cc:host_owner_cores", "host": "razer", "class": "agents", "owner": "claude", "v": "0.5"}),
+            json!({"__name__": "cc:host_owner_cores", "host": "victus", "class": "apps", "owner": "jellyfin", "v": "0.8"}),
             host("cc:host_run_units", 3.0, "razer"),
             host("cc:host_run_units_max", 5.0, "razer"),
             json!({"__name__": "cc:host_ns_cores", "host": "victus", "namespace": "media", "v": "0.6"}),
@@ -1141,6 +1199,54 @@ mod tests {
         assert_eq!(s.head.rsplit(", ").next().unwrap(), "1 of 3 machines read");
         assert_eq!(s.no_split, ["mini", "victus"]);
         assert!(s.host("victus").unwrap().in_state("no split"));
+    }
+
+    /// A machine with no node inventory reads no data where nothing measures it, never a dash
+    /// that says none, and its second line names why; a class it does report still shows.
+    #[test]
+    fn a_machine_with_no_split_is_a_named_no_data_row() {
+        let s = space();
+        let mini = s.host("mini").unwrap();
+        assert_eq!(s.labels["c1"], "ci");
+        assert_eq!(mini.cells["c1"], "1.0");
+        for key in ["free", "c2", "c3", "other"] {
+            assert_eq!(mini.cells[key], NO_DATA, "{key}");
+        }
+        assert_eq!(mini.cells["top"], "ci 1.0, no split");
+        // A machine with a split and no series for a class has none of it.
+        let razer = s.host("razer").unwrap();
+        assert_eq!(razer.cells["c1"], "-");
+        assert_eq!(razer.cells["top"], "agents 0.5");
+        let mut bare = HostSpace::of(&Machine::default(), vec![], false);
+        bare.fill(&[], &[]);
+        assert_eq!(bare.cells["top"], "no split");
+    }
+
+    /// A machine with a split but no owner reading (live, the mac-mini: no cgroups to read
+    /// owners from) is named on its own note line, so its other reads as unexplained.
+    #[test]
+    fn a_split_with_no_owner_reading_is_named_on_its_own_note() {
+        let s = space();
+        assert!(s.no_owner.is_empty() && s.no_owner_note.text().is_empty());
+        let drop = |host: &'static str| {
+            let mut i = infra();
+            let cc = i.instant.get_mut("cc").unwrap();
+            cc.retain(|s| {
+                !(s.label("__name__") == "cc:host_owner_cores"
+                    && (host.is_empty() || s.label("host") == host))
+            });
+            space_of(i)
+        };
+        let s = drop("victus");
+        assert_eq!(s.no_owner, ["victus"]);
+        assert_eq!(s.no_split_note, "no split: mini (no node inventory there)");
+        assert_eq!(
+            s.no_owner_note.text(),
+            "no owner reading: victus (other names no process there)"
+        );
+        // No owner series on any machine is the rule not loaded: nobody is named.
+        let s = drop("");
+        assert!(s.no_owner.is_empty() && s.no_owner_note.text().is_empty());
     }
 
     #[test]
