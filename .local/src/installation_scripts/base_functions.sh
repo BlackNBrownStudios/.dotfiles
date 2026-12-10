@@ -1168,7 +1168,7 @@ install_all() {
 # Export all functions for overriding
 export -f log_info log_ok log_error log_warn log_section
 export -f create_directories update_system
-export -f install_core_steps run_hook
+export -f install_core_steps
 export -f use_pacman detect_gpu_type configure_sunshine_host
 export -f install_catalog install_pacman_package
 export -f install_basics install_tools install_terminal install_gui install_runtime
