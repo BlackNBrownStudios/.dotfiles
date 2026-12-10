@@ -134,7 +134,6 @@ RUN_LOCKED="${FLEET_SHEPHERD_RUN_LOCKED:-}"; unset FLEET_SHEPHERD_RUN_LOCKED
 NAME="${AGENTCTL_NAME:-shepherd}"
 # shellcheck source=../lib/shepherd-stores.sh
 . "$SHEPHERD_BIN/../lib/shepherd-stores.sh" || exit 2   # LEDGER, TAKEOVERS, and PARKED_DIR: claude-acct park's files (check, pass)
-STATE_FILE="${FLEET_STATE_FILE:-${XDG_STATE_HOME:-$HOME/.local/state}/fleet/state.json}"
 LEASE="$LEDGER/.lease"
 BLOCKED="$LEDGER/.blocked"   # this pass's `fleet-assess --blocked` rows; .prev holds the last pass's
 INFRA="$LEDGER/.infra"       # this pass's infra and watch lines

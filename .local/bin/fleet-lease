@@ -41,7 +41,8 @@ STORE="$(store_root)"
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/store-remote.sh"
 # shellcheck source=../lib/prom-textfile.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/prom-textfile.sh"
-CONF_DIR="${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}"
+# shellcheck source=../lib/settings.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/settings.sh"   # AGENTCTL_CONF_DIR
 ME="${FLEET_HOST:-$(uname -n | cut -d. -f1)}"
 # The leases, and the one `use_lease` points the functions below at (NAME, REF, LOCAL).
 LEASES="${FLEET_LEASE_NAMES:-fleet tools}"
@@ -80,7 +81,6 @@ POOL_FAILURES_BIN="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/pool-test-failur
 # tools are.
 HOMES_FILE="${FLEET_LEASE_HOMES_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/agentctl/lease-homes}"
 SYNC_DIR="$STORE/.sync"
-PEER="$SYNC_DIR/peer"
 # A peer that must never hold the lease: one without what the holder runs (agent-web, hub, notes).
 # home-config's fleet-worker role writes it from fleet_lease.
 NOLEASE="$SYNC_DIR/no-lease"
@@ -106,14 +106,14 @@ hm() { date -d "@$1" +%H:%M 2>/dev/null || echo "$1"; }
 # scope <lane> -> singleton or every-node.
 scope() {
   local s
-  s=$(sed -n 's/^SCOPE=["'\'']\{0,1\}\([a-z-]*\).*/\1/p' "$CONF_DIR/$1.conf" 2>/dev/null | tail -n 1)
+  s=$(sed -n 's/^SCOPE=["'\'']\{0,1\}\([a-z-]*\).*/\1/p' "$AGENTCTL_CONF_DIR/$1.conf" 2>/dev/null | tail -n 1)
   [ "$s" = every-node ] && echo every-node || echo singleton
 }
 
 # lease_of <lane> -> the lease its conf names (LEASE=), fleet when it names none or one that is not a lease.
 lease_of() {
   local l
-  l=$(sed -n 's/^LEASE=["'\'']\{0,1\}\([a-z-]*\).*/\1/p' "$CONF_DIR/$1.conf" 2>/dev/null | tail -n 1)
+  l=$(sed -n 's/^LEASE=["'\'']\{0,1\}\([a-z-]*\).*/\1/p' "$AGENTCTL_CONF_DIR/$1.conf" 2>/dev/null | tail -n 1)
   [[ " $LEASES " == *" $l "* ]] && echo "$l" || echo fleet
 }
 
@@ -335,7 +335,7 @@ cmd_gate() {
   use_lease "$(lease_of "$lane")"
   [ ! -f "$NOLEASE" ] || { echo "fleet-lease: $ME never holds the $NAME lease ($NOLEASE), so it skips $lane" >&2; exit 1; }
   held "$MARGIN_S" && exit 0
-  [ -f "$PEER" ] || { echo "fleet-lease: $STORE is not a peer clone (store-sync join), so $ME cannot hold the $NAME lease and skips $lane" >&2; exit 2; }
+  [ -f "$(store_peer_file)" ] || { echo "fleet-lease: $STORE is not a peer clone (store-sync join), so $ME cannot hold the $NAME lease and skips $lane" >&2; exit 2; }
   lock || { echo "fleet-lease: the lease lock is busy past ${LOCK_WAIT_S}s, so $ME skips $lane this time" >&2; exit 2; }
   # Another gate or the timer may have taken it while this one waited.
   held "$MARGIN_S" && exit 0
@@ -362,7 +362,7 @@ units() {
 # of the current lease, by its conf.
 lanes() {
   local c n
-  for c in "$CONF_DIR"/*.conf; do
+  for c in "$AGENTCTL_CONF_DIR"/*.conf; do
     [ -f "$c" ] || continue
     if grep -qE "^KIND=[\"']?persistent" "$c"; then [ "$1" = persistent ]; else [ "$1" != persistent ]; fi || continue
     n=${c##*/}; n=${n%.conf}
@@ -414,7 +414,7 @@ renew_one() {
   local rc h=0
   # Not a peer, or never a holder: this machine runs none of the holder's units. A no-lease peer still
   # reads who holds it, so `holder` there names the machine agent-web runs on (agent-web-shot --login).
-  [ -f "$PEER" ] || { follow 0; unpublish; return; }
+  [ -f "$(store_peer_file)" ] || { follow 0; unpublish; return; }
   [ ! -f "$NOLEASE" ] || { observe; follow 0; unpublish; return; }
   if held $(( TTL_S / 2 )); then h=1
   # A holder keeps renewing what it holds even if a tool lapsed (a locked rbw): only a machine that
@@ -436,7 +436,7 @@ renew_one() {
 # cmd_renew: every lease, one lock, so the timer and a gate never race each other.
 cmd_renew() {
   local l
-  if [ -f "$PEER" ] && [ ! -f "$NOLEASE" ]; then lock || exit 0; fi
+  if [ -f "$(store_peer_file)" ] && [ ! -f "$NOLEASE" ]; then lock || exit 0; fi
   for l in $LEASES; do
     use_lease "$l"
     renew_one
@@ -457,7 +457,7 @@ cmd_held() {
   fi
   held && exit 0
   [ ! -f "$NOLEASE" ] || { echo "fleet-lease: $ME never holds the $NAME lease ($NOLEASE)"; exit 1; }
-  [ -f "$PEER" ] || { echo "fleet-lease: $STORE is not a peer clone (store-sync join), so $ME cannot hold the $NAME lease"; exit 2; }
+  [ -f "$(store_peer_file)" ] || { echo "fleet-lease: $STORE is not a peer clone (store-sync join), so $ME cannot hold the $NAME lease"; exit 2; }
   if read -r h e r 2>/dev/null < "$LOCAL" && [[ "$e" =~ ^[0-9]+$ ]] && [ "$e" -gt "$(now)" ]; then
     echo "fleet-lease: $h holds the $NAME lease until $(hm "$e") (on $r)"; exit 1
   fi
