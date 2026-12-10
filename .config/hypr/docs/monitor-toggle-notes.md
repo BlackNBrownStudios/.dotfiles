@@ -64,7 +64,14 @@ hyprctl dispatch 'hl.dsp.dpms({ monitor = "DP-4", action = "on" })'    # wake
 ```
 
 ## Now (2026-12-09)
-`scripts/display-mode.sh` (Super+P) saves the rules it applies to `~/.local/state/hypr/display-mode.lua`, and `conf/monitors.lua` loads that file after the catch-all. A named-output `disabled = true` rule beats the catch-all, so a reload (each pull into the main checkout, the theme timers) or a re-announce keeps the screen off. Extend deletes the file and reloads. If the screen left on is unplugged, monitors.lua deletes the file and reloads, so the screen that was turned off comes back on.
+`scripts/display-mode.sh` (Super+P) saves the picked mode to `~/.local/state/hypr/display-mode`, one line `<only|mirror> <keep> <other>`, and reloads. `conf/monitors.lua` turns that line into named-output rules on every config load, so a reload (each pull into the main checkout, the theme timers) or a re-announce keeps the screen off: a named `disabled = true` beats the catch-all. Extend deletes the file.
+
+The saved mode applies only while its `<keep>` output is connected (`hl.get_monitors({ all = true })`). If that screen is unplugged, or absent at login, every screen comes on, and the mode comes back when it returns. The file survives reboots.
+
+| Problem | Fix |
+|---|---|
+| A screen stays off after a reboot or a desk change | Super+P, Extend; or `rm ~/.local/state/hypr/display-mode` and `hyprctl reload` |
+| Super+P picked a mode but a reload undid it | `cat ~/.local/state/hypr/display-mode`: no file means nothing was saved; a bad line shows a warning at reload |
 
 ## History
 - `bcb60ef` added monitor toggle

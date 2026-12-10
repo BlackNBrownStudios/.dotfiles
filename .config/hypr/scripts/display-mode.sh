@@ -18,24 +18,20 @@ fi
 PRIMARY="${MONITORS[0]}"
 SECONDARY="${MONITORS[1]:-}"
 
-# The picked mode's rules, saved here for conf/monitors.lua to load on every reload.
-STATE="${XDG_STATE_HOME:-$HOME/.local/state}/hypr/display-mode.lua"
+# The picked mode, one line "<only|mirror> <keep> <other>": conf/monitors.lua turns it into
+# rules on every config load, so this script only saves it and reloads.
+STATE="${XDG_STATE_HOME:-$HOME/.local/state}/hypr/display-mode"
 
-# mon <output> [field=value ...]: one hl.monitor() call.
-mon() {
-    local out="$1" kv fields=""
-    shift
-    for kv in "$@"; do fields+=", $kv"; done
-    printf 'hl.monitor({ output = "%s"%s })\n' "$out" "$fields"
-}
-ON=('mode = "preferred"' 'scale = 1')
-
-# set_mode <lua>: save the rules, then apply them live.
-set_mode() {
+# save_mode <line>: replace the saved mode, or clear it with no argument, then reload.
+save_mode() {
     mkdir -p "${STATE%/*}"
-    printf '%s\n' "$1" >"$STATE.tmp"
-    mv -f "$STATE.tmp" "$STATE"
-    hyprctl eval "$1" >/dev/null
+    if (( $# )); then
+        printf '%s\n' "$1" >"$STATE.tmp"
+        mv -f "$STATE.tmp" "$STATE"
+    else
+        rm -f "$STATE"
+    fi
+    hyprctl reload >/dev/null || { err "hyprctl reload failed; the mode applies at the next reload"; exit 2; }
 }
 
 apply() {
@@ -43,27 +39,19 @@ apply() {
     case "$mode" in
         mirror)
             [[ -z "$SECONDARY" ]] && { err "Mirror needs 2 displays"; exit 2; }
-            set_mode "$(mon "$PRIMARY" "${ON[@]}" 'position = "auto"')
-$(mon "$SECONDARY" "${ON[@]}" 'position = "auto"' "mirror = \"$PRIMARY\"")"
+            save_mode "mirror $PRIMARY $SECONDARY"
             ;;
         extend)
-            # Both screens is the config's own layout: drop the saved mode and reload, the only
-            # way to wake an output a live rule disabled.
-            rm -f "$STATE"
-            hyprctl reload >/dev/null
+            # Both screens is the config's own layout (the Sceptre left of the desk).
+            [[ -z "$SECONDARY" ]] && { err "Extend needs 2 displays"; exit 2; }
+            save_mode
             ;;
         primary-only)
-            if [[ -n "$SECONDARY" ]]; then
-                set_mode "$(mon "$PRIMARY" "${ON[@]}" 'position = "auto"')
-$(mon "$SECONDARY" 'disabled = true')"
-            else
-                set_mode "$(mon "$PRIMARY" "${ON[@]}" 'position = "auto"')"
-            fi
+            if [[ -n "$SECONDARY" ]]; then save_mode "only $PRIMARY $SECONDARY"; else save_mode; fi
             ;;
         secondary-only)
             [[ -z "$SECONDARY" ]] && { err "Secondary-only needs 2 displays"; exit 2; }
-            set_mode "$(mon "$SECONDARY" "${ON[@]}" 'position = "auto"')
-$(mon "$PRIMARY" 'disabled = true')"
+            save_mode "only $SECONDARY $PRIMARY"
             ;;
         *)
             err "Unknown mode: $mode"
