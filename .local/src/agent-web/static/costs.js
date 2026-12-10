@@ -75,7 +75,7 @@ function costCell(r, key, d) {
   else if (key === "tokens") html = kfmt(v == null ? null : Math.round(v));
   else if (key === "share") html = pct(v);
   else if (key === "landed") html = v == null ? "-" : v.toFixed(2);
-  else if (key === "session") html = v ? `<span title="${esc(r.title || v)}">${esc(v.slice(0, 8))}</span>` : "-";
+  else if (key === "session") html = v ? `<span title="${esc(shownFull(r.title) || v)}">${esc(v.slice(0, 8))}</span>` : "-";
   else html = v == null || v === "" ? "-" : esc(String(v));
   const warn = key === "src" && v === "mixed" ? " warn" : "";
   return `<td class="${num ? "n" : ""}${warn}">${html}</td>`;

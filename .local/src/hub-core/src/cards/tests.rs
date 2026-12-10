@@ -1199,7 +1199,7 @@ fn costs_names_the_top_session_of_the_live_24h() {
         sid: id.into(),
         usd,
         project: Some("p".into()),
-        title: Some(id.into()),
+        title: Some(crate::display::Shown::name(id)),
         ..Default::default()
     };
     let mut k = crate::costs::Costs::default();

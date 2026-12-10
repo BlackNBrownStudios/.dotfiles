@@ -771,8 +771,8 @@ fn tests(o: &Env, run: &Run) -> TestsPart {
             note: Shown::note(
                 loaded
                     .note
-                    .as_deref()
-                    .unwrap_or("the run's reports hold no tests"),
+                    .as_ref()
+                    .map_or("the run's reports hold no tests", |n| n.full()),
             ),
             errors: loaded.errors.clone(),
             ..Default::default()

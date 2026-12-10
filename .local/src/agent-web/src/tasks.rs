@@ -630,7 +630,7 @@ mod tests {
             since: None,
             held: None,
             hash: Some("h1".into()),
-            says: Some("file it".into()),
+            says: Some(hub_core::display::Shown::note("file it")),
             off: false,
         }
     }

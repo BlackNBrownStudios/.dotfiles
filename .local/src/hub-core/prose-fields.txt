@@ -93,6 +93,7 @@ key modified
 key month
 key namespace
 key next_sort
+key next_target
 key node
 key number
 key opened
@@ -109,6 +110,7 @@ key pools
 key pr
 key pr_state
 key pr_url
+key prev_target
 key prio
 key priority
 key profile
@@ -225,7 +227,6 @@ open bar.rs drain 1
 open bar.rs errors 1
 open bar.rs item 1
 open bar.rs name 3
-open bar.rs note 1
 open bar.rs reason 1
 open bar.rs target 1
 open bar.rs task 1
@@ -244,7 +245,6 @@ open boards.rs judge_line 1
 open boards.rs langfuse 1
 open boards.rs lease_holder 1
 open boards.rs line 1
-open boards.rs next 1
 open boards.rs notes 1
 open boards.rs options 1
 open boards.rs previews 1
@@ -346,7 +346,6 @@ open costs.rs langfuse_error 1
 open costs.rs run_type 1
 open costs.rs src 1
 open costs.rs through 1
-open costs.rs title 1
 open costs.rs tool 2
 open deliverables.rs brief_says 1
 open deliverables.rs coverage_says 1
@@ -478,8 +477,6 @@ open focus.rs brief 1
 open focus.rs label 1
 open focus.rs markdown 3
 open focus.rs name 1
-open focus.rs next 1
-open focus.rs prev 1
 open focus.rs rel 1
 open focus.rs rollup 1
 open focus.rs target 2
@@ -492,7 +489,6 @@ open gateway.rs fallback 1
 open gateway.rs head 1
 open gateway.rs models 1
 open gateway.rs name 2
-open gateway.rs note 1
 open gateway.rs route 1
 open gateway.rs routes 1
 open gateway.rs spent 1
@@ -527,7 +523,6 @@ open infra.rs value 1
 open intake_review.rs errors 1
 open intake_review.rs held 1
 open intake_review.rs raw 1
-open intake_review.rs says 1
 open intake_review.rs text 1
 open intake_trace.rs errors 1
 open intake_trace.rs line 1
@@ -555,7 +550,6 @@ open junit.rs event 1
 open junit.rs label 1
 open junit.rs message 1
 open junit.rs name 1
-open junit.rs note 1
 open junit.rs result 1
 open lanes.rs ci_empty 1
 open lanes.rs clipped 1
@@ -597,7 +591,6 @@ open outbox.rs does 1
 open outbox.rs row 1
 open outbox.rs text 2
 open outbox.rs why 1
-open outcomes.rs title 1
 open outcomes.rs why 1
 open page.rs check_groups 1
 open page.rs errors 1
@@ -691,7 +684,6 @@ open queue.rs cancel_why 1
 open queue.rs cancelled_by 1
 open queue.rs errors 1
 open queue.rs header 1
-open queue.rs note 1
 open queue.rs outcome 1
 open queue.rs partial 1
 open queue.rs plan_label 1
@@ -954,7 +946,6 @@ open spend_history.rs per_session 1
 open spend_history.rs period 1
 open spend_history.rs shown_usd 1
 open spend_history.rs tip 1
-open spend_history.rs title 1
 open spend_history.rs vs_prev 1
 open spend_history.rs who 1
 open spend_history.rs why 2

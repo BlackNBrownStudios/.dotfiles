@@ -883,6 +883,9 @@ def gap: (.threshold | fabs | if . == 0 then 1 else . end) as $d
 #   10:41Z, triage re-filed lab-sync's 10:20Z STALLED at 11:18Z, and its After-deploy run read WORKED at 11:20Z;
 # - merged and before its proves_at, the time its fixer said the probe can first read it (a CronJob
 #   alert clears only on its next run), at most TRIAGE_PROVES_MAX after it closed (ar-4215);
+# - closed ok with no merge but a proves_at (a fix with no PR, such as an after-merge ansible apply), held
+#   as a merged one is: the proves_at is its fixer's claim that the fix is in place. 2026-12-02 (ar-8336):
+#   after-merge-928dc4d-1973 applied at 13:43Z, ConvergenceDrift cleared 13:59Z, and a retry was queued 14:01Z;
 # - on an alert or owned route, closed ok since the trip (its job was the ask or the owner, not the red, so a PR it
 # merged fixed something beside the red; the watch re-pages on its own). Else how many tries the
 # cause had: given the epoch its watch tripped at, the items queued at or after it, so each trip gets
