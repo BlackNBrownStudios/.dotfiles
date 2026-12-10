@@ -21,7 +21,8 @@ EOF
 if [ $# -gt 0 ]; then
   case "$1" in
     -h|--help) usage; exit 0 ;;
-    *) echo "forgejo-token: takes no arguments (got: $1)" >&2; usage >&2; exit 2 ;;
+    # never echo $1 back: a stray argument may itself be a secret
+    *) echo "forgejo-token: takes no arguments" >&2; usage >&2; exit 2 ;;
   esac
 fi
 
