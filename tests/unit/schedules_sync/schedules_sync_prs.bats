@@ -936,6 +936,7 @@ assert c.setup_only({**run, "conclusion": "timed_out"}, rec(job("Initialize cont
 vendor = job("Run ./.github/actions/bats-vendor"); vendor["steps"] += [{"name": "Fast tier shard", "conclusion": "skipped"}, {"name": "Upload JUnit", "conclusion": "success"}]
 assert c.setup_only(run, rec(vendor))
 assert not c.setup_only(run, rec(job("Run ./.github/actions/bats-vendor", "Fast tier shard")))
+# the job record names the whole composite, so a bootstrap.sh fault inside it reads setup too: accepted, the PR's own gate still goes red
 # NEGATIVE CONTROLS: a test step, a verdict alone, a red job with no failed step, a mixed run, a
 # record that is not whole, a run that is not red or not done: none is setup only
 assert not c.setup_only(run, rec(job("Fast tier shard")))
