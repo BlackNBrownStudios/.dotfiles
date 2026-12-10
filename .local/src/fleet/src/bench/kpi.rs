@@ -287,10 +287,17 @@ fn slim(v: Value, k: &Keep) -> Value {
 impl Rows {
     pub fn load(o: &Path, c: &Path, k: &Path, tk: &Path) -> Result<Rows, String> {
         let o = values_with(o, |v| slim(v, &OUTCOME))?;
-        Ok(Rows::new(o, values(c)?, values(k)?, values(tk)?))
+        Ok(Rows::of_slim(o, values(c)?, values(k)?, values(tk)?))
     }
 
+    /// The tests' rows, slimmed as `load` slims them, so a KPI that reads a field `OUTCOME` drops
+    /// fails its own test.
+    #[cfg(test)]
     pub fn new(o: Vec<Value>, c: Vec<Value>, k: Vec<Value>, tk: Vec<Value>) -> Rows {
+        Rows::of_slim(o.into_iter().map(|v| slim(v, &OUTCOME)).collect(), c, k, tk)
+    }
+
+    fn of_slim(o: Vec<Value>, c: Vec<Value>, k: Vec<Value>, tk: Vec<Value>) -> Rows {
         let runner = |r: &&Value| {
             r.at("runner") == &Value::Bool(true) || r.at("project").as_str() == Some("_runner")
         };
@@ -956,8 +963,8 @@ mod tests {
         );
         let k = vs(&[r#"{"session_id":"k1","pass":true,"epoch":1764999000}"#]);
         let (full, kept) = (
-            Rows::new(o, Vec::new(), k.clone(), Vec::new()),
-            Rows::new(cut, Vec::new(), k, Vec::new()),
+            Rows::of_slim(o.clone(), Vec::new(), k.clone(), Vec::new()),
+            Rows::new(o, Vec::new(), k, Vec::new()),
         );
         for t in [T, T + 8 * 86400, T + 31 * 86400] {
             for d in [7, 28] {
