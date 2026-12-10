@@ -1,8 +1,8 @@
 #!/usr/bin/env bats
 # fleet-dispatch, a `run` pass on the trainee floor: its gates, the gateway, its ladder slots, batch reviews and trainee landers.
-# One of four files (fleet_dispatch_run_trainee.bats, _part2, _part3, _part4), split so CI shards can spread them: the first
-# alone weighed 422 s against ci.md's 220 s per-file ceiling (ar-8050, ar-5740). The setup and fixtures all four use are in
-# fleet_dispatch_run_trainee.bash beside them.
+# One of six files (fleet_dispatch_run_trainee.bats, _part2 to _part6), split so CI shards can spread them, each under ci.md's
+# 220 s per-file ceiling (ar-8050, ar-5740; _part2 weighed 381 s until it was split into _part2 and _part5). The setup and
+# fixtures all five use are in fleet_dispatch_run_trainee.bash beside them.
 # shard-seconds: 140 (measured, PR run 47779928209 scaled to the 422 s main table; main's table replaces it once it lists this file)
 
 load 'fleet_dispatch_run_trainee'
@@ -10,7 +10,7 @@ load 'fleet_dispatch_run_trainee'
 @test "trainee floor: with no fleet worker a trainee start reads this machine's pace itself, and the batch review waits on it; under the pace both start" {
   trainee_ready
   acct main:ok
-  export DISPATCH_TARGET_AWAY=6 DISPATCH_RED_FLOOR=0
+  export ACCT_FLEET_CAP=6
   export TRAINEE_LANE='{"candidates":[{"harness":"gotrain","model":"glm"}],"points":1,"max_waiting":5,"review_batch":1,"reviewer":"opus","reviewer_model":"opus"}'
   fleet_state 8
   d="$HOME/.local/state/agentctl/dispatch/trainee"; mkdir -p "$d"
@@ -46,7 +46,7 @@ load 'fleet_dispatch_run_trainee'
 @test "trainee floor: a batch review of the waiting diffs starts at review_batch, or when a trainee holds max_waiting diffs, and not before; one at a time" {
   trainee_ready
   acct "main:ok"
-  export DISPATCH_TARGET_AWAY=6 DISPATCH_RED_FLOOR=0
+  export ACCT_FLEET_CAP=6
   fleet_state 8
   d="$HOME/.local/state/agentctl/dispatch/trainee"; mkdir -p "$d"
   local s lane='{"candidates":[{"harness":"gotrain","model":"glm"}],"points":1,"reviewer":"opus","reviewer_model":"opus"'
@@ -94,4 +94,38 @@ load 'fleet_dispatch_run_trainee'
   PATH="$SANDBOX/aqfail:$PATH" TRAINEE_LANE="$lane,\"max_waiting\":5,\"review_batch\":1}" run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --partial 'trainee floor: the batch review did not file or start (rc 1); the trainee slots still fill'
+}
+
+
+# 2026-12-02 had 0 trainee runs and the dispatch log no trainee line: the floor's why was said on the pass's
+# stdout alone. Each reason a pass starts no trainee run goes to the journal too (ar-8512).
+@test "trainee floor: a pass with no trainee run writes its why to the journal, a dry pool and a shut floor; a pass that starts one writes none (ar-8512)" {
+  trainee_ready
+  export ACCT_FLEET_CAP=6 DISPATCH_LOW_WATER=0
+  fleet_state 8
+  r="$SANDBOX/repos/game"
+  mkdir -p "$r/scripts"
+  printf '#!/usr/bin/env bash\necho hi\n' > "$r/scripts/setup"
+  git -C "$r" add -A && git -C "$r" -c user.name=t -c user.email=t@t commit -qm base
+  # No eligible trainee row: the only one is over the trainee's points.
+  row game agent tr-big "- [ ] fix(menu): fix scripts/setup #pts/8 #high $T <!-- id:tr-big -->"
+  verdict game agent tr-big dispatch
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'trainee floor: gotrain has a slot, and no queued or board row is one it takes'
+  run grep -c 'trainee floor: gotrain has a slot, and no queued or board row is one it takes' "$FLEET_DISPATCH_JOURNAL"
+  assert_output 1
+  # A row it takes starts: no trainee floor line.
+  : > "$FLEET_DISPATCH_JOURNAL"
+  row game agent tr-ok "- [ ] fix(menu): fix scripts/setup #pts/1 #low $T <!-- id:tr-ok -->"
+  verdict game agent tr-ok dispatch
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'trainee floor: promoted row tr-ok to queue item tr-ok for gotrain'
+  run grep -c 'trainee floor:' "$FLEET_DISPATCH_JOURNAL"
+  assert_output 0
+  # A shut floor names its gate.
+  stub fleet-shepherd 'echo "infra: k3s nodes red"'
+  stub curl 'exit 7'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  run grep -c 'trainee floor: shut, infra: k3s nodes red' "$FLEET_DISPATCH_JOURNAL"
+  assert_output 1
 }

@@ -404,8 +404,9 @@ pub const TABS: [Tab; 18] = [
     },
     // Every operator-tunable value the fleet reads at run time, each with the value in force, its
     // default, where it came from and until when, set live with no PR (`hub_core::settings_page`,
-    // the `settings` CLI is the one writer). Fleet draws the registry groups whose
-    // `settings_page::inner_of` is `fleet`, pace first; intake's and dispatch's are Flow's link
+    // the `settings` CLI is the one writer). Fleet draws the registry's sections
+    // (`settings_page::SECTIONS`, one per system) whose `settings_page::inner_of` is `fleet`,
+    // Capacity first; Bars draws the KPI bars; intake's and dispatch's are Flow's link
     // panels (`gates`, `controls`), and home-config's app flags are Releases' Flags. Switches and
     // Watches are the live state that has a writer of its own (holds, the pause, the machine mode, a
     // Sentinel watch's pause: `hub_core::settings_live`), which the page reads and calls.
@@ -415,12 +416,17 @@ pub const TABS: [Tab; 18] = [
         group: "Setup",
         title: "Settings",
         question: "What can I change on the fleet, and what is changed from its default?",
-        sections: &["settings", "switches", "watches"],
+        sections: &["settings", "bars", "switches", "watches"],
         inner: &[
             Inner {
                 id: "fleet",
                 title: "Fleet",
                 sections: &["settings"],
+            },
+            Inner {
+                id: "bars",
+                title: "Bars",
+                sections: &["bars"],
             },
             Inner {
                 id: "switches",
@@ -431,48 +437,6 @@ pub const TABS: [Tab; 18] = [
                 id: "watches",
                 title: "Watches",
                 sections: &["watches"],
-            },
-        ],
-    },
-    // The ops site's root, titled as its site: ops' headline cards (`cards::site`), red first.
-    Tab {
-        id: "ops",
-        site: "ops",
-        group: "",
-        title: "Ops",
-        question: "Is everything up?",
-        sections: &[],
-        inner: &[],
-    },
-    Tab {
-        id: "alerts",
-        site: "ops",
-        group: "Health",
-        title: "Alerts",
-        question: "What is firing, who owns it, and what fired lately?",
-        // hub_core::alerts: one inner tab a question: the health chips and what fires with its
-        // fix's owner, the fixes, every watch, the week's pages.
-        sections: &["health", "firing", "fixes", "watches", "history"],
-        inner: &[
-            Inner {
-                id: "firing",
-                title: "Firing",
-                sections: &["health", "firing"],
-            },
-            Inner {
-                id: "fixes",
-                title: "Fixes",
-                sections: &["fixes"],
-            },
-            Inner {
-                id: "watches",
-                title: "Watches",
-                sections: &["watches"],
-            },
-            Inner {
-                id: "history",
-                title: "History",
-                sections: &["history"],
             },
         ],
     },
@@ -538,6 +502,48 @@ pub const TABS: [Tab; 18] = [
                 sections: &["providers"],
             },
         ],
+    },
+    Tab {
+        id: "alerts",
+        site: "ops",
+        group: "Health",
+        title: "Alerts",
+        question: "What is firing, who owns it, and what fired lately?",
+        // hub_core::alerts: one inner tab a question: the health chips and what fires with its
+        // fix's owner, the fixes, every watch, the week's pages.
+        sections: &["health", "firing", "fixes", "watches", "history"],
+        inner: &[
+            Inner {
+                id: "firing",
+                title: "Firing",
+                sections: &["health", "firing"],
+            },
+            Inner {
+                id: "fixes",
+                title: "Fixes",
+                sections: &["fixes"],
+            },
+            Inner {
+                id: "watches",
+                title: "Watches",
+                sections: &["watches"],
+            },
+            Inner {
+                id: "history",
+                title: "History",
+                sections: &["history"],
+            },
+        ],
+    },
+    // The ops site's root, titled as its site: ops' headline cards (`cards::site`), red first.
+    Tab {
+        id: "ops",
+        site: "ops",
+        group: "Health",
+        title: "Ops",
+        question: "Is everything up?",
+        sections: &[],
+        inner: &[],
     },
     // The channels (`hub_core::releases`) and each opened row, then Flow: one project's CI and
     // release runs as swimlanes over a window (`hub_core::lanes`). Every CI run, the ones tied to a
@@ -720,6 +726,9 @@ pub const MOVED: &[(&str, &str, &str, &str)] = &[
     ("settings", "settings-classes", "flow", "controls"),
     ("settings", "settings-kinds", "flow", "controls"),
     ("settings", "settings-apps", "releases", "flags"),
+    // Fleet's KPI section: the scorecard's bars are targets, not controls, so they have their own
+    // inner tab and Fleet reads as its systems (2026-12-08, the human: "seems like giant list").
+    ("settings", "settings-kpi", "settings", "bars"),
     // Home's Running list: Flow's one table under the running chip holds every running item,
     // with its session (2026-11-23, p1 of waht-noise-would-you-jolly-cosmos.md).
     ("home", "running", "flow", "state"),
@@ -801,6 +810,7 @@ pub const ALIASES: &[(&str, &str)] = &[
     ("#settings/settings-classes", "#flow/controls"),
     ("#settings/settings-kinds", "#flow/controls"),
     ("#settings/settings-apps", "#releases/flags"),
+    ("#settings/settings-kpi", "#settings/bars"),
     ("#settings/set-apps", "#releases/flags"),
     ("#settings/apps", "#releases/flags"),
     ("#home/vitals", "#agents/vitals"),

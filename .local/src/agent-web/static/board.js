@@ -89,7 +89,7 @@ const B_DLG = "b-new";
 // sits beside New row: nothing watches the notes vault (dashboards.md rule 9), so a row another
 // session wrote shows only on a read.
 const bHead = () => pageHead(bOnBoard() ? "board" : "p-rows", "Board", null,
-  `<button type="button" class="btn" id="b-refresh">Refresh</button>` + dialogButton(B_DLG, "New row"));
+  `<button type="button" class="btn" id="b-refresh">Refresh</button>` + dialogButton(B_DLG, "New row") + bWaveHead());
 
 // The projects a row can go to: none until the board is read, so New row opens before the read
 // lands (or when it fails) and fills its Project list once it does. A draft is none: dispatch
@@ -119,7 +119,7 @@ function bDialog() {
     for (const ev of ["input", "change"]) dlg.addEventListener(ev, bSaveDraft);
     dlg.addEventListener("close", bDialog);
   }
-  const key = bst.draft.key + "|" + bProjKeys().join(",");
+  const key = bst.draft.key + "|" + bst.draft.to + "|" + bProjKeys().join(",");
   if (key === bst.controlsKey || dlg.open) return;
   bst.controlsKey = key;
   $(B_DLG + "-body").innerHTML = bFields();
@@ -157,6 +157,7 @@ function bRow(r, i) {
       (can("edit") ? `<button class="btn sm" data-edit="${i}">Edit...</button>` : "") +
       (can("prio") ? `<button class="btn sm" data-prio="${i}">Priority...</button>` : "") +
       (can("tag") ? `<button class="btn sm" data-tag="${i}">Tags...</button>` : "") +
+      (can("lane") ? `<button class="btn sm" data-lane="${i}" title="onto the agent board, not started"${pendingAttrs(bPend("lane", r))}>To AI lane</button>` : "") +
       (can("drop") ? `<button class="btn sm" data-drop="${i}">Drop...</button>` : "") + `</div>`;
   }
   return `<div class="kb-card qitem brow"><div class="meta">${meta} ${tags}</div>` +
@@ -194,7 +195,7 @@ function bLine(r, i) {
   const epic = bEpic(r, i) || `<span class="muted">no epic</span>`;
   const line = `<tr class="jr${open ? " sel" : ""}" data-row="${i}">` +
     `<td><b>${esc(r.label || "")}</b></td><td>${bDash(r.type)}</td><td>${bDash(r.area)}</td>` +
-    `<td class="btitle"${r.depth ? ` style="--d:${r.depth}"` : ""}><div class="bt">${esc(shownFull(r.title))}</div>${sum}</td>` +
+    `<td class="btitle"${r.depth ? ` style="--d:${r.depth}"` : ""}><div class="bt">${bWavePick(r, i)}${esc(shownFull(r.title))}</div>${sum}</td>` +
     `<td class="bepic">${epic}</td>` +
     `<td><span class="qprio ${esc(r.priority)}">${esc(r.priority)}</span></td>` +
     `<td>${r.state === "doing" ? "<b>doing</b>" : esc(r.state)}</td><td class="bwhen">${bDash(r.when)}</td>` +
@@ -229,7 +230,7 @@ function bBody() {
   const parts = [esc(bst.feed.count || ""), esc(bst.feed.tiers || ""), waiting ? `${waiting} waiting in inboxes` : "", daily].filter(Boolean);
   const said = bst.msg ? (bst.bad ? errPanel(bst.msg, { id: "b-msg" }) : `<div class="cline muted" id="b-msg">${esc(bst.msg)}</div>`) : "";
   return said + `<div class="muted qstats">${parts.join(" | ")}</div>` +
-    errPanels((bst.feed.errors || []).map((e) => `no forecast or queue state: ${e}`)) +
+    errPanels((bst.feed.errors || []).map((e) => `no forecast or queue state: ${errText(e)}`)) +
     (rows.length
       ? bEpics() && bEpicGap(t)
         ? errPanel(`The board feed has no ${bEpicGap(t)} column: restart agent-web to match this page.`, { card: true })
@@ -238,6 +239,7 @@ function bBody() {
 }
 
 function renderBoard() {
+  bWaveSync();
   if (!$("b-tbl")) $("b-root").innerHTML = `<div id="b-tbl"></div>`;
   bDialog();
   bst.render();
@@ -251,10 +253,12 @@ function bSaveDraft() {
 }
 
 // What a board write changes on the row at once, before notes answers (mutate's patch): a start
-// is doing, a done is closed, a drop leaves, a priority takes its pick. hub-core's Row::actions
-// decides the buttons, so the patched row offers what the read one will.
+// is doing, a done is closed, a drop leaves, a priority takes its pick, a lane move is on the
+// agent board. hub-core's Row::actions decides the buttons, so the patched row offers what the
+// read one will.
 const B_PATCH = {
   start: (x) => Object.assign(x, { state: "doing", actions: (x.actions || []).filter((a) => a !== "start") }),
+  lane: (x) => Object.assign(x, { lane: "agent", actions: (x.actions || []).filter((a) => a !== "lane") }),
   done: (x) => Object.assign(x, { state: "done", actions: x.id ? ["reopen"] : [] }),
   priority: (x, b) => Object.assign(x, { priority: b.priority }),
 };
@@ -297,7 +301,10 @@ $("b-root").addEventListener("click", (e) => {
   const t = e.target, rows = bst.feed ? bst.feed.rows : [];
   if (t.id === "b-refresh") { bst.msg = ""; refreshBoard(); return; }
   const d = t.dataset;
-  const r = rows[d.start || d.done || d.drop || d.promote || d.demote || d.move || d.edit || d.prio || d.tag || d.reopen];
+  if (t.id === "b-wave-dispatch") { bWaveDispatch(); return; }
+  if (t.id === "b-wave-clear") { if (!mutating(B_WAVE)) { bWave.rows.clear(); bst.render(); } return; }
+  if (d.wave !== undefined) { bWaveSelect(rows[d.wave]); return; }
+  const r = rows[d.start || d.done || d.drop || d.promote || d.demote || d.move || d.edit || d.prio || d.tag || d.reopen || d.lane];
   if (!r) {
     if (t.closest("a")) return;
     const line = t.closest("tr[data-row]");
@@ -308,6 +315,7 @@ $("b-root").addEventListener("click", (e) => {
     return;
   }
   if (d.start) { bRowWrite(t, { verb: "start" }, r, "Queued: it starts when you are away."); return; }
+  if (d.lane) { bRowWrite(t, { verb: "lane", id: r.id }, r, `${r.id} is on the AI lane, not started.`); return; }
   if (d.promote || d.demote) {
     bRowWrite(t, { verb: d.promote ? "promote" : "demote" }, r, d.promote ? "One release sooner." : "One release later.");
     return;
@@ -316,7 +324,7 @@ $("b-root").addEventListener("click", (e) => {
   if (kind) bFormOpen(kind, r);
 });
 
-// A row button's write (Start, Sooner, Later): pending on the button in the click, said under the head.
+// A row button's write (Start, Sooner, Later, To AI lane): pending on the button in the click, said under the head.
 async function bRowWrite(button, body, r, okMsg) {
   const a = await bMutate(Object.assign(body, rowTarget(r)), bSay, button.dataset.pending);
   if (a) bSay(okMsg || a.out || "");
@@ -432,3 +440,55 @@ async function bFormGo() {
   if (done && bst.form === form) { bst.form = null; dialogClose(id); }
 }
 
+const B_WAVE = "board:wave";
+const bWave = { key: "", version: "", rows: new Map() };
+const bWaveVersion = () => /^version:=(v[0-9]+\.[0-9]+\.[0-9]+)$/.exec(tblParams(st.views.projects).get("q") || "")?.[1] || "";
+
+function bWaveSync() {
+  const version = pst.open ? bWaveVersion() : "";
+  const key = version ? pst.open + "/" + version : "";
+  if (mutating(B_WAVE) || key === bWave.key) return;
+  if (bst.draft.to === bWave.version) bst.draft.to = "";
+  bWave.key = key; bWave.version = version; bWave.rows.clear();
+  if (version) { bst.draft.key = pst.open; bst.draft.to = version; }
+}
+
+const bWaveHere = () => bWave.key && bWave.key === pst.open + "/" + bWaveVersion();
+
+function bWaveHead() {
+  if (!bWaveHere()) return "";
+  return `<span class="muted">Wave ${esc(bWave.version)}: ${bWave.rows.size} selected</span>` +
+    `<button type="button" class="btn" id="b-wave-clear"${pendingAttrs("board:wave-clear", { lock: B_WAVE, off: !bWave.rows.size })}>Clear selection</button>` +
+    `<button type="button" class="btn" id="b-wave-dispatch"${pendingAttrs(B_WAVE, { off: !bWave.rows.size })}>Dispatch to AI</button>`;
+}
+
+const bWaveCan = (r) => bWaveHere() && bProjKey(r) === pst.open && r.version === bWave.version && r.type !== "epic" && r.state === "open" && (r.actions || []).includes("start");
+
+function bWavePick(r, i) {
+  if (!bWaveCan(r)) return "";
+  return `<input type="checkbox" data-wave="${i}" aria-label="Select ${esc(shownFull(r.title))} for wave"${bWave.rows.has(bSel(r)) ? " checked" : ""}${pendingAttrs("board:wave-select:" + bSel(r), { lock: B_WAVE })}> `;
+}
+
+function bWaveSelect(r) {
+  if (!r || mutating(B_WAVE) || !bWaveCan(r)) return;
+  const key = bSel(r);
+  if (bWave.rows.has(key)) bWave.rows.delete(key); else bWave.rows.set(key, { ...r });
+  bst.render();
+}
+
+async function bWaveDispatch() {
+  if (!bWaveHere() || mutating(B_WAVE) || !bWave.rows.size) return;
+  let sent = 0;
+  try {
+    // Keep the exact lines selected: a changed task must be refused by promote.
+    for (const [key, r] of bWave.rows) {
+      const ok = await bMutate({ verb: "start", ...rowTarget(r) }, bSay, B_WAVE);
+      if (!ok) return;
+      bWave.rows.delete(key);
+      sent++;
+    }
+    if (bWaveHere()) bSay(`Queued ${sent} tasks for AI in ${bWave.version}.`);
+  } finally {
+    renderBoard();
+  }
+}

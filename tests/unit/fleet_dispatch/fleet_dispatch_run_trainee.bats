@@ -1,15 +1,15 @@
 #!/usr/bin/env bats
 # fleet-dispatch, a `run` pass on the trainee floor: its gates, the gateway, its ladder slots, batch reviews and trainee landers.
-# One of four files (fleet_dispatch_run_trainee.bats, _part2, _part3, _part4), split so CI shards can spread them: the first
-# alone weighed 422 s against ci.md's 220 s per-file ceiling (ar-8050, ar-5740). The setup and fixtures all four use are in
-# fleet_dispatch_run_trainee.bash beside them.
+# One of six files (fleet_dispatch_run_trainee.bats, _part2 to _part6), split so CI shards can spread them, each under ci.md's
+# 220 s per-file ceiling (ar-8050, ar-5740; _part2 weighed 381 s until it was split into _part2 and _part5). The setup and
+# fixtures all five use are in fleet_dispatch_run_trainee.bash beside them.
 
 load 'fleet_dispatch_run_trainee'
 
 @test "trainee floor: a trainee harness that does not spend the gateway starts on a red cluster (ar-4889)" {
   trainee_ready
   srcs go:ok:0.1 codex:reserve:5
-  export DISPATCH_TARGET_AWAY=6 DISPATCH_RED_FLOOR=0
+  export ACCT_FLEET_CAP=6
   fleet_state 8
   stub fleet-shepherd 'echo "infra: k3s nodes red"'
   gateway_up
@@ -29,7 +29,7 @@ load 'fleet_dispatch_run_trainee'
 @test "trainee floor: the project share cap does not hold its start, which runs on a free trainee key, not a session the cap counts" {
   trainee_ready
   srcs go:ok:0.1 codex:reserve:5
-  export DISPATCH_TARGET_AWAY=6 DISPATCH_RED_FLOOR=0 DISPATCH_PROJECT_SHARE=game:30
+  export ACCT_FLEET_CAP=6 DISPATCH_PROJECT_SHARE=game:30
   fleet_state 8
   local i
   for i in 1 2; do
@@ -47,7 +47,7 @@ load 'fleet_dispatch_run_trainee'
 
 @test "trainee floor: with no queued row it takes, it promotes and starts the top board row naming only tracked shell, bats or docs files; a cargo-tree, untracked or sensitive row stays" {
   trainee_ready
-  export DISPATCH_TARGET_AWAY=6 DISPATCH_RED_FLOOR=0 DISPATCH_LOW_WATER=0
+  export ACCT_FLEET_CAP=6 DISPATCH_LOW_WATER=0
   fleet_state 8
   r="$SANDBOX/repos/game"
   mkdir -p "$r/scripts" "$r/crate/src"
@@ -122,7 +122,7 @@ load 'fleet_dispatch_run_trainee'
 
 @test "trainee floor: it reads every area's rows, so a row behind a higher one of its area that it cannot take still starts" {
   trainee_ready
-  export DISPATCH_TARGET_AWAY=6 DISPATCH_RED_FLOOR=0 DISPATCH_LOW_WATER=0
+  export ACCT_FLEET_CAP=6 DISPATCH_LOW_WATER=0
   fleet_state 8
   r="$SANDBOX/repos/game"
   mkdir -p "$r/scripts"
@@ -141,7 +141,7 @@ load 'fleet_dispatch_run_trainee'
 
 @test "trainee-pool: counts the board rows a trainee takes and each refusal of the rest, by the floor's own checks" {
   trainee_ready
-  export DISPATCH_TARGET_AWAY=6 DISPATCH_RED_FLOOR=0 DISPATCH_LOW_WATER=0
+  export ACCT_FLEET_CAP=6 DISPATCH_LOW_WATER=0
   fleet_state 8
   r="$SANDBOX/repos/game"
   mkdir -p "$r/scripts"

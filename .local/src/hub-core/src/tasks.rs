@@ -290,12 +290,13 @@ pub fn section_labels(rows: &[&Row], sorted: bool) -> Vec<String> {
 pub const ACTION_DONE: &str = "done";
 pub const ACTION_DROP: &str = "drop";
 pub const ACTION_REOPEN: &str = "reopen";
+pub const ACTION_LANE: &str = "lane";
 
 impl Row {
     /// The actions a row takes. A closed row is the record: it takes only a reopen, by its id,
     /// and a row with no id takes none. An open row takes done and drop, and can also be started
     /// (when `open`, not yet doing, and not [`Row::held`]), moved a release, edited,
-    /// re-prioritised and re-tagged.
+    /// re-prioritised and re-tagged. An open human row with an id can be sent to the AI lane.
     pub fn actions(&self) -> Vec<&'static str> {
         if self.state == "done" {
             return if self.id.as_deref().is_some_and(is_row_id) {
@@ -310,6 +311,9 @@ impl Row {
         }
         a.push(ACTION_DONE);
         a.extend(["promote", "demote", "move", "edit", "prio", "tag"]);
+        if self.lane == "human" && self.id.as_deref().is_some_and(is_row_id) {
+            a.push(ACTION_LANE);
+        }
         a.push(ACTION_DROP);
         a
     }
@@ -599,10 +603,10 @@ impl crate::table::Row for Row {
                 .map_or(Val::None, |d| Val::Text(d.to_string())),
             // Ascending sorts low first: the reverse of the priority rank, most urgent first. An
             // epic with no open row (`empty`) ranks as `low`, as the notes feed ranks it.
-            "priority" => crate::priority::rank(&self.priority)
-                .or((self.priority == "empty").then_some(crate::priority::words().len() - 1))
+            "priority" => agent_core::priority::rank(&self.priority)
+                .or((self.priority == "empty").then_some(agent_core::priority::words().len() - 1))
                 .map_or(Val::None, |i| {
-                    Val::Num((crate::priority::words().len() - 1 - i) as f64)
+                    Val::Num((agent_core::priority::words().len() - 1 - i) as f64)
                 }),
             // A sized row ranks by the weight the feed gives its size (notes-cli reads the tag),
             // so this keeps no size scale of its own; a row with no size ranks as none.
@@ -991,6 +995,10 @@ pub enum Verb {
     /// the close false. `notes` refuses an id whose row is not closed, so a stale click writes
     /// nothing.
     Reopen { id: String, why: String },
+    /// An open human-sheet row onto the agent board, keeping its id (`notes ptask lane agent`):
+    /// the AI lane's backlog takes it, and nothing is queued (Start queues it as well). Picked by
+    /// its id, as `notes` picks it; a row already on the agent board is refused here.
+    Lane { id: String },
     /// Tags added and removed, at least one of either. A row has one size, so adding a
     /// `size/<s>` replaces its old one; a release tag is `Move`'s.
     Tag {
@@ -1026,11 +1034,27 @@ impl Verb {
 /// for the tag the row had. None when `level` is not a priority word.
 pub fn set_priority(raw: &str, level: &str) -> Option<Verb> {
     let level = level.trim().trim_start_matches('#');
-    crate::priority::is_word(level).then(|| Verb::Tag {
+    agent_core::priority::is_word(level).then(|| Verb::Tag {
         raw: raw.into(),
         add: vec![level.into()],
         remove: vec![],
     })
+}
+
+/// The row a tag write left, as `notes board` lists it (`raw`), or None for another write or an
+/// answer without it. `ptask tag` prints the rewritten line trimmed (`tagged <row>`, `unchanged
+/// <row>`) and keeps its indent, so the sent row's indent goes back on. A row's raw carries its
+/// tags, its priority's too: a page that acts on the row again before its re-read lands needs this.
+pub fn tagged_row(w: &Write, out: &str) -> Option<String> {
+    let Verb::Tag { raw, .. } = &w.verb else {
+        return None;
+    };
+    let row = out.lines().find_map(|l| {
+        l.strip_prefix("tagged ")
+            .or_else(|| l.strip_prefix("unchanged "))
+    })?;
+    let indent = &raw[..raw.len() - raw.trim_start().len()];
+    Some(format!("{indent}{}", row.trim()))
 }
 
 /// What a refused `set_priority` says.
@@ -1082,7 +1106,8 @@ pub(crate) fn is_version(s: &str) -> bool {
 fn with_priority(text: &str, priority: &str) -> String {
     let text = text.trim();
     let tag = format!("#{priority}");
-    if priority == crate::priority::row_default() || text.split_whitespace().any(|w| w == tag) {
+    if priority == agent_core::priority::row_default() || text.split_whitespace().any(|w| w == tag)
+    {
         text.to_string()
     } else {
         format!("{text} {tag}")
@@ -1186,6 +1211,45 @@ fn reopen_argv(mut a: Vec<String>, id: &str, why: &str) -> Result<Vec<String>, S
     Ok(a)
 }
 
+/// The Start of a row: `fleet-dispatch promote`, which moves a human row to the agent lane and
+/// queues it, not a `notes ptask` write.
+fn start_argv(w: &Write, raw: &str) -> Result<Vec<String>, String> {
+    if !is_row(raw) {
+        return Err("that is not a row's line".into());
+    }
+    let mut a: Vec<String> = [
+        "fleet-dispatch",
+        "promote",
+        "--project",
+        &w.project,
+        "--profile",
+        &w.profile,
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
+    if w.lane == "agent" {
+        a.push("--agent".into());
+    }
+    a.extend(["--raw".into(), raw.into()]);
+    Ok(a)
+}
+
+/// `a` (the `notes ptask <project>` head) with the move of the open human row `id` onto the
+/// agent board. `ptask lane` finds the row by its id on either sheet, so the head's `--agent`
+/// would say nothing; a row the page read on the agent board is refused instead.
+fn lane_argv(mut a: Vec<String>, lane: &str, id: &str) -> Result<Vec<String>, String> {
+    let id = id.trim();
+    if lane != "human" {
+        return Err("that row is on the AI lane already".into());
+    }
+    if !is_row_id(id) {
+        return Err("sending a row to the AI lane needs its id (ar-142)".into());
+    }
+    a.extend(["lane".into(), "agent".into(), "--".into(), id.into()]);
+    Ok(a)
+}
+
 /// The argv for one write, or why it is refused. Every free-text value goes after `--`, so a
 /// row's `- [ ]` and a text starting with `-` stay values; Start's is the value of `--raw`.
 pub fn argv(w: &Write) -> Result<Vec<String>, String> {
@@ -1207,7 +1271,7 @@ pub fn argv(w: &Write) -> Result<Vec<String>, String> {
             if !one_line(text) {
                 return Err("type the task, on one line".into());
             }
-            if !crate::priority::is_word(priority.as_str()) {
+            if !agent_core::priority::is_word(priority.as_str()) {
                 return Err("priority is urgent, high, normal or low".into());
             }
             a.push("add".into());
@@ -1233,27 +1297,7 @@ pub fn argv(w: &Write) -> Result<Vec<String>, String> {
             }
             raw.clone()
         }
-        Verb::Start { raw } => {
-            if !is_row(raw) {
-                return Err("that is not a row's line".into());
-            }
-            let mut a: Vec<String> = [
-                "fleet-dispatch",
-                "promote",
-                "--project",
-                &w.project,
-                "--profile",
-                &w.profile,
-            ]
-            .into_iter()
-            .map(String::from)
-            .collect();
-            if w.lane == "agent" {
-                a.push("--agent".into());
-            }
-            a.extend(["--raw".into(), raw.clone()]);
-            return Ok(a);
-        }
+        Verb::Start { raw } => return start_argv(w, raw),
         Verb::Drop { raw, why, dup } => {
             let (why, dup) = (given(why), given(dup));
             a.extend(["--exact".into(), "drop".into()]);
@@ -1304,6 +1348,7 @@ pub fn argv(w: &Write) -> Result<Vec<String>, String> {
             raw.clone()
         }
         Verb::Reopen { id, why } => return reopen_argv(a, id, why),
+        Verb::Lane { id } => return lane_argv(a, &w.lane, id),
     };
     if !matches!(w.verb, Verb::Add { .. }) && !is_row(&tail) {
         return Err("that is not a row's line".into());
@@ -1357,6 +1402,7 @@ impl Write {
                 json!({"text": given(text), "append": given(append), "detail": detail.iter().map(|d| d.trim()).filter(|d| !d.is_empty()).collect::<Vec<_>>()}),
             ),
             Verb::Reopen { id, why } => ("reopen", id.as_str(), json!({ "why": why })),
+            Verb::Lane { id } => ("lane", id.as_str(), json!({ "to": "agent" })),
             Verb::Tag { raw, add, remove } => {
                 ("tag", raw.as_str(), json!({"add": add, "remove": remove}))
             }
@@ -1382,12 +1428,19 @@ mod join;
 #[cfg(test)]
 mod one_type;
 pub use join::{
-    all, finished, preset, stage_counts, stage_of, with_queue, Sources, LABELS, PRESET_STAGES,
+    all, finished, preset, stage_counts, stage_of, with_queue, Sources, ACTIVE, LABELS,
+    PRESET_STAGES, SNAPSHOT_COUNTED,
 };
 mod sprints;
 pub use sprints::*;
 #[cfg(test)]
+mod active_tests;
+#[cfg(test)]
+mod lane_tests;
+#[cfg(test)]
 mod parked_tests;
+#[cfg(test)]
+mod tagged_tests;
 #[cfg(test)]
 mod tests;
 mod tree;

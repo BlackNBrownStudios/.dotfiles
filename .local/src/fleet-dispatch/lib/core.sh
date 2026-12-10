@@ -17,15 +17,17 @@ dispatch_conf_load() {
       "$DISPATCH_CONF" "${missing[*]}" >&2
     exit "$EX_CONFIG"
   fi
-  # DISPATCH_OFF_PROJECTS, DISPATCH_BACKFILL_PROJECTS and DISPATCH_PROJECT_SHARE are the project pages' tags, unless
+  # DISPATCH_OFF_PROJECTS, DISPATCH_BACKFILL_PROJECTS, DISPATCH_CORE_PROJECTS and DISPATCH_PROJECT_SHARE are the project pages' tags, unless
   # the environment or the conf sets them: the same settings as the conf's keys, from another home, so they are set the same way.
-  if [ -z "${DISPATCH_OFF_PROJECTS+x}" ] || [ -z "${DISPATCH_BACKFILL_PROJECTS+x}" ] || [ -z "${DISPATCH_PROJECT_SHARE+x}" ]; then
+  if [ -z "${DISPATCH_OFF_PROJECTS+x}" ] || [ -z "${DISPATCH_BACKFILL_PROJECTS+x}" ] || [ -z "${DISPATCH_CORE_PROJECTS+x}" ] || [ -z "${DISPATCH_PROJECT_SHARE+x}" ]; then
     local sw
     sw=$(dispatch_switches) || exit "$EX_CONFIG"
     [ -n "${DISPATCH_OFF_PROJECTS+x}" ] ||
       printf -v DISPATCH_OFF_PROJECTS '%s' "$(dispatch_switches_off <<<"$sw")"
     [ -n "${DISPATCH_BACKFILL_PROJECTS+x}" ] ||
       printf -v DISPATCH_BACKFILL_PROJECTS '%s' "$(dispatch_switches_backfill <<<"$sw")"
+    [ -n "${DISPATCH_CORE_PROJECTS+x}" ] ||
+      printf -v DISPATCH_CORE_PROJECTS '%s' "$(dispatch_switches_core <<<"$sw")"
     [ -n "${DISPATCH_PROJECT_SHARE+x}" ] ||
       printf -v DISPATCH_PROJECT_SHARE '%s' "$(awk -F'\t' '$2 == "share" { printf "%s%s:%s", s, $1, $3; s = " " }' <<<"$sw")"
   fi
@@ -43,30 +45,41 @@ dispatch_conf_load() {
     fi
     seen+="${t%%:*} "
   done
-  # The holder caps (holder_units) are <host>:<units> words the same way: a malformed or repeated one stops loud.
-  seen=' '
-  for t in $DISPATCH_HOLDER_MAX_LIVE; do
-    if ! [[ "$t" =~ ^[^:]+:[0-9]+$ ]]; then
-      printf 'fleet-dispatch: DISPATCH_HOLDER_MAX_LIVE has "%s", not a <host>:<units> word\n' "$t" >&2
-      exit "$EX_CONFIG"
-    fi
-    if [[ "$seen" == *" ${t%%:*} "* ]]; then
-      printf 'fleet-dispatch: DISPATCH_HOLDER_MAX_LIVE names %s twice\n' "${t%%:*}" >&2
-      exit "$EX_CONFIG"
-    fi
-    seen+="${t%%:*} "
-  done
 }
 
 SAY_PREFIX='fleet-dispatch'; . "$SPLIT_BIN/../lib/say.sh"   # say
 # shellcheck source=../../../lib/dispatch-conf.sh
 . "$SPLIT_BIN/../lib/dispatch-conf.sh"   # dispatch_conf_pairs, dispatch_switches, dispatch_off_project (dispatch_conf_load, off_project)
-# shellcheck source=../../../lib/accounts.sh
-. "$SPLIT_BIN/../lib/accounts.sh"   # name_of, dir_of: the account= a start records and where its transcripts live
+# The Claude accounts file, read by agent-core's account.rs through the one tool dispatch may call:
+# accounts -> "name US dir" per account (dir empty for the main one); name_of <dir> -> the account= a start
+# records (the dir itself, `default` for none).
+accounts() { agent-queue store accounts; }
+name_of() { agent-queue store account-name "$1"; }
 
 # logline <text> -- an operational line to the journal (`journalctl --user -t fleet-dispatch`). A decision with a
 # reader is a chain event (dispatch_event, skip_event), never a logline.
 logline() { logger -t fleet-dispatch -- "$*" 2>/dev/null || :; }
+
+# stores_fresh board|queue [<line>] -- the stores a caller reads hold origin as of now, once a process (FRESH_BOARD, FRESH_QUEUE).
+# `board` is fill's: the board in ~/.notes and the queue in ~/.agent, since a clone behind origin promotes a row another host just
+# gated (#at/) or started (ar-5954). `queue` is reap's, the agent store alone: an item a peer host's session closed ok reads
+# closed here, not running, where a reap that fails the stale running copy makes a second close of it, a merge conflict that
+# stops the peer's sync (ar-4091), and a notes remote that is down is no reason to leave it. Each store runs `store-sync fresh`,
+# side by side, each bounded by WORKER_PULL_SECS: the exit is the verdict (the fetched origin tip is in HEAD), read from the
+# clone, never from the age of a sync.log line. Origin already in HEAD costs a fetch; otherwise it merges with the backup push
+# skipped, which a full sync waited on for minutes while GitHub refused two 160 MB bundles, so fill held 33 passes and its queue
+# drained (2026-12-08, ar-8263). <line> is logged once when the answer is no.
+stores_fresh() {
+  local var="FRESH_${1^^}" pa pn ok=1
+  if [ -z "${!var:-}" ]; then
+    timeout "$WORKER_PULL_SECS" store-sync fresh </dev/null >/dev/null 2>&1 & pa=$!
+    if [ "$1" = board ]; then timeout "$WORKER_PULL_SECS" store-sync --store notes fresh </dev/null >/dev/null 2>&1 & pn=$!; fi
+    wait "$pa" || ok=0
+    [ -z "${pn:-}" ] || wait "$pn" || ok=0
+    if [ "$ok" = 1 ]; then printf -v "$var" yes; else printf -v "$var" no; [ -z "${2:-}" ] || logline "$2"; fi
+  fi
+  [ "${!var}" = yes ]
+}
 
 stage_of() {
   [ -n "$LAB_STAGES" ] || { say "notes projects --stages printed nothing: no project stage can be read"; return 1; }
@@ -271,6 +284,7 @@ row_kind() { row_kind_set "$1"; [ -z "$KIND" ] || printf '%s\n' "$KIND"; }
 # live workers.<name>.max_tier setting laid over it (settings_json_overlay), as load_kinds reads kinds.json; a
 # malformed override row prints nothing, so every caller's "no workers" stop names it.
 workers() {
+  # bounded: a numeric setting
   settings_json_overlay workers "$DISPATCH_WORKERS" | jq -r --argjson c "$UNATTENDED_TIER_CEILING" 'to_entries | to_entries[] | .key as $rank | .value
     | [$rank, .key, ([.value.max_tier // 0, $c] | min | floor),
        (.value.only_tag // "-"), (.value.lane // "-"), (.value.untagged // false)] | @tsv' 2>/dev/null
@@ -298,10 +312,10 @@ np() {
 # says so, or its fleet worker left the roster, so nothing could ever answer for it (reap then reads
 # its PR). A worker that does not answer, or fails some other way, cannot tell, and cannot-tell is
 # live: every reader counts its units and reap leaves it be. A worker session pass_room already asked is
-# answered from its SESSION_SNAP, so the counts of one room ask it once.
+# answered from its SESSION_SNAP, so the counts of one room ask it once. A host naming this machine is asked here.
 declare -gA SESSION_SNAP=()
 session_live() {
-  [ -n "${3:-}" ] || { tmux -L "$2" has-session -t "=$1" 2>/dev/null; return; }
+  [ -n "${3:-}" ] && [ "$3" != "${FLEET_HOST:-}" ] || { tmux -L "$2" has-session -t "=$1" 2>/dev/null; return; }
   [ -z "${SESSION_SNAP["$3|$2|$1"]+x}" ] || return "${SESSION_SNAP["$3|$2|$1"]}"
   fleet_hosts >/dev/null
   fleet_host "$3" >/dev/null || return 1
@@ -317,12 +331,26 @@ session_live() {
 # holds no lock. Under systemd it also starts in a scope of its own: a tmux server left in the unit's cgroup dies
 # with every session on it when that unit stops (razer-laptop 2026-12-07: a kick's `wt new` started the lab server
 # in agentctl@fleet-dispatch-kick.service, and each kick's end killed every session on razer), and makes every human
-# shell in it a machine caller (agent-panel caller). <command> is an executable on PATH, never a function: the
-# subshell execs it.
+# shell in it a machine caller (agent-panel caller). Nor does it keep a TMPDIR inside the unit's RuntimeDirectory,
+# which systemd removes when that unit stops: fleet-state.service sets TMPDIR=%t/fleet-state, and the autopull pass
+# its record started failed every rustc with "couldn't create a temp dir" (2026-12-08, ar-8416). <command> is an
+# executable on PATH, never a function: the subshell execs it.
 no_inherit() {
   (
     for f in /dev/fd/*; do f=${f##*/}; [[ "$f" =~ ^[0-9]+$ ]] && [ "$f" -gt 2 ] && eval "exec $f>&-"; done
+    if [ -n "${RUNTIME_DIRECTORY:-}" ]; then
+      local -a rt
+      IFS=: read -ra rt <<<"$RUNTIME_DIRECTORY"
+      for f in "${rt[@]}"; do
+        [ -n "$f" ] || continue
+        case "${TMPDIR:-}" in "$f" | "$f"/*) unset TMPDIR ;; esac
+      done
+      unset RUNTIME_DIRECTORY
+    fi
     [ -z "${INVOCATION_ID:-}" ] || set -- systemd-run --user --scope --quiet --collect "$@"
+    # This pass's bound (fleet_ssh_bound) never reaches a local server's sessions. A --host call keeps it: its
+    # server is the worker's, over ssh (which forwards no env), and that ssh is the call a wedged worker hangs.
+    case " $* " in *" --host "*) ;; *) unset FLEET_SSH_DEADLINE FLEET_SSH_WEDGED_DIR ;; esac
     exec "$@"
   )
 }
@@ -452,6 +480,16 @@ harness_sandbox() { jq -r --arg h "$1" '.harnesses[$h].sandbox // empty' "$HARNE
 
 item_state() { agent-queue show "$1" --json 2>/dev/null | jq -r '.state // empty'; }
 
+# live_validate <author slug> <author item json>: a live validate item of the author, printed. Its one validate:
+# field names the latest filed, and a split item (two PRs) files one per PR (agent-land own_validate), so the
+# field's item may be closed while the other PR's is live: any validate item after the author counts (ar-8740).
+live_validate() {
+  local v; v=$(jq -r '.validate // ""' <<<"${2:-null}")
+  if [ -n "$v" ] && [[ "$(item_state "$v")" =~ ^(queued|running|waiting|review)$ ]]; then printf '%s\n' "$v"; return 0; fi
+  agent-queue list --json --state active 2>/dev/null | jq -rs --arg a "$1" \
+    'map(select(((.tags // "") | split(" ") | index("validate")) and .after == $a)) | (first // {}).slug // empty'
+}
+
 # note_add <slug> <item json> <text> -- the item's note becomes this text, with the note it had kept
 # after "; was: ", so what the session itself wrote there is not lost. Only the oldest "was:" is kept,
 # so a run requeued again and again does not grow a chain.
@@ -474,10 +512,9 @@ REAP_DIED_NOTE=" ended before it closed the item"
 # item with a row (agent-queue's `row`: its story, or the board row it was promoted from), else
 # nothing. Not a tab: read collapses runs of tabs, so the empty profile of a default-profile row
 # would shift every field after it.
-item_board_row() {
-  jq -r 'select((.row // "") != "") | .row as $r
-    | [(.profile // ""), ($r | split(":")[0]), (.lane // "agent"), ($r | split(":")[1:] | join(":"))] | join("\u001f")' <<<"$1"
-}
+# BOARD_ROW_JQ is its jq for one item with a row, shared with reap_done_rows, which reads many at once.
+BOARD_ROW_JQ='.row as $r | [(.profile // ""), ($r | split(":")[0]), (.lane // "agent"), ($r | split(":")[1:] | join(":"))] | join("\u001f")'
+item_board_row() { jq -r "select((.row // \"\") != \"\") | $BOARD_ROW_JQ" <<<"$1"; }
 
 # next_items -> the queued items a pass may try, in agent-queue's order (red, urgent, sprint, the human's asks, priority, then the class mix and age),
 # one JSON object a line, whatever harness each runs on: start_item routes it to a source with room.
@@ -502,7 +539,7 @@ lease_guard() {
   return "$rc"
 }
 
-# reads_here -- rc 0 when this machine answers stats and starved: unless another machine holds the fleet lease
+# reads_here -- rc 0 when this machine answers stats, starved, headroom and hosts: unless another machine holds the fleet lease
 # (held rc 1), or this call is the hop from another machine (FLEET_DISPATCH_HOP). They count what the holder's
 # passes wrote; this machine's copy is its last tenure's, so off the holder they read days-old numbers as
 # current (the workstation, 2026-12-07, ar-7982). No holder known (rc 2) answers here, as fleet-bench's
@@ -521,7 +558,9 @@ holder_hop() {
     say "$1: no fleet lease holder known (fleet-lease status), so its numbers cannot be read" >&2
     return 2
   fi
-  fleet_host_run "$holder" env FLEET_DISPATCH_HOP=1 fleet-dispatch "$@"
+  # Twice the deadline: the holder's own verb ends its worker calls by one (fleet_ssh_bound), so a wedged
+  # worker there reads as that worker, never as the holder.
+  FLEET_SSH_DEADLINE=$(( ${FLEET_SSH_DEADLINE:-0} * 2 )) fleet_host_run "$holder" env FLEET_DISPATCH_HOP=1 fleet-dispatch "$@"   # mechanism: derived from the verb's own bound
 }
 
 # item_repo <project> -> the repo name its code is pushed to, the runner exporter's `repo` label
@@ -568,6 +607,8 @@ item_pinned() {
 
 # runnable [--points] -> the queued items nothing holds (agent-queue sets hold for a tag window or an unmet
 # after:), one JSON object a line; --points joins each one's board row `points` (agent-queue list --points).
+# An item a Claude conversation of its own still runs is left out: a requeue keeps its `sessions:`, and a pass started
+# a second session on one whose first sat idle (ar-8533). cmd_start refuses one too (item_live_why), which a hand start meets.
 # Each carries t, the epoch it became runnable: its queued epoch. Fails when the queue is unreadable.
 # A job item is no session: it takes no run unit and no pace, so start_jobs starts it and no pick or count sees it.
 # RUNNABLE_JQ is that rule once, for a queued item: runnable and room_record read it.
@@ -575,7 +616,9 @@ RUNNABLE_JQ='def runnable: .hold == null and (.mode // "") != "job";'
 runnable() {
   local q
   q=$(agent-queue list --json ${1:+"$1"} --state queued 2>/dev/null) || return 1
-  jq -c "$RUNNABLE_JQ"'select(runnable) | . + {t: (.queued | try fromdateiso8601 catch null)}' <<<"$q"
+  jq -c --arg live " $(live_session_ids | paste -sd' ') " "$RUNNABLE_JQ"'
+    select(runnable and (any((.sessions // "") | split(" ")[] | select(. != ""); . as $s | $live | contains(" " + $s + " ")) | not))
+    | . + {t: (.queued | try fromdateiso8601 catch null)}' <<<"$q"
 }
 
 # usage [lines] -- the header of the fleet-dispatch script up to its second bare # line (its verbs, one a line), cut to
@@ -588,7 +631,7 @@ main() {
   case "${1:-}" in
     run) run_args "${@:2}" || return $(($? == 2 ? 2 : 0)); lease_guard "$1" || return $(($? == 2)) ;;   # flags first (--help answers on any machine); another holder is no fault, a lease no remote can say is
     kick) lease_guard "$1" || return $(($? == 2)) ;;   # the kick unit and the pass share the lease, and its rcs
-    reap | start | fill | promote | pull-after | route | adopt-prs) lease_guard "$1" || return 1 ;; stats | starved) reads_here || { holder_hop "$@"; return; } ;;
+    reap | start | fill | promote | pull-after | route | adopt-prs) lease_guard "$1" || return 1 ;; stats | starved | headroom | hosts) reads_here || { holder_hop "$@"; return; } ;;
   esac
   case "${1:-}" in
     run)
@@ -611,10 +654,10 @@ main() {
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || stage_held promote >/dev/null || { load_pool_idle; top_up_fill; judge_once; } || true
       pass_mark judge
       # After the pass, so it counts what the pass left: stats reads this, never the gates itself.
-      [ "$DRY" = 1 ] || { cmd_headroom --json > "$HEADROOM.$$" 2>/dev/null && mv -f "$HEADROOM.$$" "$HEADROOM" || rm -f "$HEADROOM.$$"; }
-      # The candidates and hosts snapshots too, but only from the pass that holds the lock: a skipped pass would
-      # read every board a second time beside the one running.
-      if [ "$DRY" != 1 ] && flock -n 9 2>/dev/null; then candidates_write || true; hosts_write || true; fi
+      [ "$DRY" = 1 ] || { headroom_now > "$HEADROOM.$$" 2>/dev/null && mv -f "$HEADROOM.$$" "$HEADROOM" || rm -f "$HEADROOM.$$"; }
+      # The candidates and hosts snapshots too, and whether its fill held (fill_held_record), only from the pass that holds
+      # the lock: a skipped pass would read every board a second time beside the one running, and filled nothing.
+      if [ "$DRY" != 1 ] && flock -n 9 2>/dev/null; then candidates_write || true; hosts_write || true; fill_held_record; fi
       pass_mark "headroom, candidates and hosts"
       [ -z "$past" ] || rm -f "$DIR/.beside-open"
       [ -z "$ran" ] || say "pass steps: $PASS_TIMES; ${SECONDS}s in all"
@@ -640,7 +683,6 @@ main() {
     record) shift; cmd_record "$@" ;;
     restore) shift; cmd_restore "$@" ;;
     headroom) shift; cmd_headroom "$@" ;;
-    idle-cap) cmd_idle_cap ;;
     item-tier) shift; cmd_item_tier "$@" ;;
     trainee-pool) shift; cmd_trainee_pool "$@" ;;
     provider-holds) cmd_provider_holds ;;
@@ -652,7 +694,7 @@ main() {
     direct-land) shift; cmd_direct_land "$@" ;;
     hosts) shift; cmd_hosts "$@" ;;
     harness-ready) shift; cmd_harness_ready "$@" ;;
-    kit) cmd_kit ;;
+    kit) cmd_kit ;; mem) cmd_mem ;;   # one line: main() is at its shape-grow limit
     profiles) shift; cmd_profiles "$@" ;;
     lane-sandbox) shift; cmd_lane_sandbox "$@" ;;
     harness-prep) shift; harness_prep "$@" ;;

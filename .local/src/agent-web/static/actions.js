@@ -54,7 +54,7 @@ function triageLine(t) {
 // Log's Actions fold carries the title (index.html); the window buttons and the state chips count
 // the rows, so the head is only what could not be read.
 function actionsHead(d) {
-  return errPanels(d.errors.map((e) => `unread: ${e}`));
+  return errPanels(d.errors.map((e) => `unread: ${errText(e)}`));
 }
 
 function actionsBody(d) {

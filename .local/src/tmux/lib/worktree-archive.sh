@@ -14,6 +14,32 @@ wt_archive_refs_clear() {
   git -C "$1" for-each-ref --format='delete %(refname)' "$WT_ARCHIVE_REFS/" | git -C "$1" update-ref --stdin
 }
 
+# bundle_fits <file> <name>: rc 3, and says so, when the bundle is over the archive's cap. The
+# archive is in the agent store, whose backup (GitHub) refuses a file over 100 MB, and a refused
+# file fails every later push: on 2026-12-08 two 160 MB bundles (a whole repo's history, none of it
+# on a remote ref) held the store's sync lock for hours. Such a tree stays.
+bundle_fits() {
+  local size max=${WT_ARCHIVE_MAX_BYTES:-50000000} # mechanism: half of GitHub's 100 MB file limit
+  size=$(wc -c < "$1")
+  [ "$size" -le "$max" ] && return 0
+  panel_fail "kept $2: its bundle is $((size / 1000000)) MB, over the archive's $((max / 1000000)) MB"
+  return 3
+}
+
+# bundle_rooted <file> <name> <main>: rc 3, and says so, when the bundle records a complete history
+# (its header lists no prerequisite commit) in a repo that has remote refs. `--not --remotes` then
+# dropped nothing: the tree's HEAD shares no commit with any remote, a foreign history. On
+# 2026-12-08 two dotfiles-private trees carried the public .dotfiles history (160 MB each), which
+# the agent store's backup refused. A repo with no remote ref may bundle its whole history. The
+# header (v2 or v3: prerequisites are `-<oid>` lines before the first blank line) is read, not
+# `git bundle verify`'s message, so a locale does not change the answer. It runs after verify.
+bundle_rooted() {
+  [ -n "$(git -C "$3" for-each-ref --count=1 refs/remotes/ 2>/dev/null)" ] || return 0
+  [ -n "$(LC_ALL=C sed -n '/^$/q; /^-/{p;q}' "$1")" ] && return 0
+  panel_fail "kept $2: its HEAD shares no history with any remote of $(wt_repo_name "$3"), so its bundle would carry a whole foreign history; push its branch to save that work"
+  return 3
+}
+
 # cmd_archive <path> -- save a held tree's work to a verified bundle, then remove the tree: the
 # end of a tree nobody is in whose work exists nowhere else (README "Worktree states", held).
 # Uncommitted changes, untracked files included and ignored ones (Library/, builds, .env) not,
@@ -21,7 +47,7 @@ wt_archive_refs_clear() {
 # The bundle holds that commit and its history minus what any remote has, at
 # $WT_ARCHIVE_DIR/<repo>/<name>@<UTC stamp>.bundle; `wt revive <bundle>` puts it back. The tree
 # goes only once `git bundle verify` passes. rc 1 when the policy keeps the tree (landed,
-# claimed, a submodule holds work, a nested repo is no submodule), 2 when its state cannot be read or the bundle could not be
+# claimed, a submodule holds work, a nested repo is no submodule, the bundle is over the cap or holds a foreign history), 2 when its state cannot be read or the bundle could not be
 # written or verified.
 cmd_archive() {
   local path name work rc occ main repo out sub lock
@@ -104,10 +130,10 @@ wt_archive_tree() {
   mkdir -p "$dir/$repo" && chmod 700 "$dir" || { panel_fail "kept $name: cannot create $dir/$repo"; return 2; }
   file="$dir/$repo/$name@$(date -u +%Y%m%dT%H%M%SZ).bundle"
   out=$(git -C "$main" bundle create "$file" "$ref" --not --remotes 2>&1) &&
-    out=$(git -C "$main" bundle verify "$file" 2>&1)
+    out=$(git -C "$main" bundle verify "$file" 2>&1) && bundle_rooted "$file" "$name" "$main" && bundle_fits "$file" "$name"
   rc=$?
   if [ "$rc" -ne 0 ]; then
-    rm -f "$file"
+    rm -f "$file"; [ "$rc" != 3 ] || return 1
     panel_fail "kept $name: its bundle did not verify: ${out##*$'\n'}"
     return 2
   fi
@@ -124,7 +150,8 @@ wt_archive_tree() {
 # cmd_bundle_state <file.bundle> -- whether the commits an archive bundle holds have landed, read
 # from the repo the bundle was cut from, so the runner that prunes old bundles never deletes the
 # only copy of unlanded work (ar-4470). Landed: the tree's HEAD at archive time is on the trunk,
-# on a remote branch, or is the head of a merged PR (a squash merge leaves the commits on no remote).
+# on a remote branch, or is the head of a merged PR, branch or detached (a squash merge leaves the
+# commits on no remote).
 # Prints `landed`, `unlanded<TAB><commits><TAB><branch|detached>` or `unknown<TAB><why>`; rc 0, 1, 2.
 # Uncommitted work in the bundle is not counted: only unlanded commits are the trap's subject.
 cmd_bundle_state() {
@@ -154,7 +181,7 @@ cmd_bundle_state() {
       # remote whatever HEAD's state, so it alone keeps the bundle.
       what=''
       if [ "$n" -gt 0 ] && ! { [ -n "$base" ] && git -C "$main" merge-base --is-ancestor "$head" "$base"; } &&
-        ! { [ -n "$branch" ] && wt_pr_merged_at "$main" "$branch" "$head"; }; then
+        ! wt_pr_merged_at "$main" "$branch" "$head"; then
         what="$n commits"
       fi
       git -C "$main" diff --quiet "$head" "$ref" 2>/dev/null || what="${what:+$what and }uncommitted work"

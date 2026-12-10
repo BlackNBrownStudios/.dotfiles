@@ -191,14 +191,14 @@ fn page(nav: &str, brand: &str, meta: &str, title: &str) -> String {
 /// With `only` a site id (a host of the site list), the switcher above names the site, so its tabs
 /// sit under their category headings (`Tab.group`), and the
 /// tabs of the other sites stay in the page (app.js wires every tab) but hidden, with no heading.
-/// A site's root tab (its id is the site's: kblab, agents, ops) is hidden too: the switcher's link
-/// opens it, rather than list the same name twice.
+/// A tab whose id is the site's (kblab, agents, ops) is hidden too, to avoid repeating the site
+/// name. The switcher opens the site's first tab; Ops' cards stay reachable at `#ops`.
 /// With no site (a bare router, no switcher) every tab shows under its site's heading.
 fn nav_html(only: Option<&str>) -> String {
     let mut html = String::new();
     let (mut site, mut group) = ("", "");
     for t in &hub_core::layout::TABS {
-        // A site's root (its id is the site's) is the switcher's link, so its button stays hidden.
+        // Keep the site name from appearing twice in its navigation.
         let shown = only.is_none_or(|o| o == t.site && t.id != t.site);
         let head = match only {
             None if t.site != site => site_heading(t.site),
@@ -685,7 +685,7 @@ mod tests {
         assert!(flow.contains("function railHtml(") && flow.contains("data-rail="));
         assert!(queue.contains("railHtml(r, qPicked())") && queue.contains("[data-rail]"));
         assert!(
-            queue.contains("railPanel(e, isLink, qst.open, acts)"),
+            queue.contains("railPanel(e, isLink, qst.open, acts, railSnap("),
             "the picked entry's panel is under the rail"
         );
         assert!(
@@ -735,7 +735,7 @@ mod tests {
             .skip(1)
             .filter_map(|v| v.split('"').nth(1))
             .collect();
-        assert_eq!(stages.len(), 4, "four chips: {line}");
+        assert_eq!(stages.len(), 5, "five chips: {line}");
         for s in stages {
             assert!(
                 hub_core::tasks::PRESET_STAGES.contains(&s),

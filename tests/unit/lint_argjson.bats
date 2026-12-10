@@ -66,6 +66,16 @@ lint_all() {
   assert_success
 }
 
+@test "a marker above the first line of a backslash-continued command passes a site on a later line; a blank line between does not" {
+  run lint_all contmarked $'# bounded: a count\njq -n \\\n  --argjson n "$n" \\\n  .'
+  assert_success
+  run lint_all contgap $'# bounded: a count\n\njq -n \\\n  --argjson n "$n" \\\n  .'
+  assert_failure 1
+  assert_output --partial "contgap:4:"
+  run lint_all contbare $'jq -n \\\n  --argjson n "$n" \\\n  .'
+  assert_failure 1
+}
+
 @test "with --base only a line the tree adds is reported: a site already in the base passes, a new one fails" {
   local repo="$D/repo"
   git init -q "$repo"

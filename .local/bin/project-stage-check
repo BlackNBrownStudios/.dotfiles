@@ -127,6 +127,7 @@ requirements() {
   if [ -n "$JSON" ]; then
     local depts
     depts="$(rows "$STAGES_DOC" Departments | jq -R -s '[split("\n")[] | select(length > 0) | split("\t") | {id: .[0], title: .[1], question: .[2], owns: .[3]}]')"
+    # bounded: one entry per department in the stages doc
     printf '%s' "$out" | jq -R -s --argjson depts "$depts" --arg from "$(sed -n '/^Enforced from:/{s/^Enforced from: *\([0-9-]*\).*/\1/p;q;}' "$STAGES_DOC")" '
       {enforced_from: (if $from == "" then null else $from end), departments: $depts,
        requirements: [split("\n")[] | select(length > 0) | split("\t")
@@ -357,7 +358,7 @@ file_gaps() {
   if [ -n "$SYSTEMS" ]; then file_systems; else file_rollup; fi
 
   if [ -n "$JSON" ]; then
-    jq -c --argjson o "$fopen" --argjson c "$fclosed" '. + {filed_open: $o, filed_closed: $c}' <<<"$check" > "$JSON_OUT" \
+    jq -c --slurpfile o <(printf '%s\n' "$fopen") --slurpfile c <(printf '%s\n' "$fclosed") '. + {filed_open: $o[0], filed_closed: $c[0]}' <<<"$check" > "$JSON_OUT" \
       || { failed=$((failed + 1)); printf 'error   %-10s  %s\n' sheets "the filed rows could not be counted"; }
   fi
   if [ -n "$SYSTEMS" ]; then
@@ -682,7 +683,13 @@ ROOT="${REPO:+$REPO${sub:+/$sub}}"
 # (so_forge_remote, the rule agent-land shares: home-config's is `forgejo`, else origin) as last
 # fetched, since a clone can be weeks behind it. A repo without that remote has no other copy, so it
 # reads its working tree.
-DOC_REF="" DOC_SUB="$sub" DOC_REMOTE=origin
+# `trackers.<name>.docs` names the folder the docs live in when it is not the project's code folder
+# (`.` is the repo root): a game inside unity-core-playground has its code under Assets/Games/<Game>
+# and its docs at the repo root and in docs/games/. Unset, the docs sit in `path`. A repo-root docs
+# folder is shared by every game in the repo, so a doc row judges the repo, not one game.
+DOC_SUB="$sub" docs="$(project_field "$NAME" docs)"
+if [ -n "$docs" ]; then docs="${docs#./}"; docs="${docs%/}"; [ "$docs" != . ] || docs=""; DOC_SUB="$docs"; fi
+DOC_REF="" DOC_REMOTE=origin
 if [ -z "$LIST" ] && [ -n "$REPO" ] && [ -d "$REPO" ]; then
   DOC_REMOTE="$(so_forge_remote "$REPO" 2>/dev/null)"
   case "$?" in
@@ -715,23 +722,25 @@ applies() {
 EMPTY="$(mktemp -d)"; trap 'rmdir "$EMPTY"' EXIT
 CHECK_DIR="$ROOT"; [ -d "$CHECK_DIR" ] || CHECK_DIR="$EMPTY"
 
-# The doc helpers a predicate calls (stages.md, "Requirements"), each relative to ROOT.
+# The doc helpers a predicate calls (stages.md, "Requirements"), each relative to the docs folder
+# (`trackers.<name>.docs`, else ROOT).
+doc_dir() { local d="${REPO:+$REPO${DOC_SUB:+/$DOC_SUB}}"; printf %s "${d:-.}"; }
 doc_path() { printf '%s%s' "${DOC_SUB:+$DOC_SUB/}" "$1"; }
 doc() {
   local p
   for p; do
     if [ -n "$DOC_REF" ]; then git -C "$REPO" cat-file -e "$DOC_REF:$(doc_path "$p")" 2>/dev/null || return 1
-    else [ -f "$p" ] || return 1; fi
+    else [ -f "$(doc_dir)/$p" ] || return 1; fi
   done
 }
 doc_text() {
-  if [ -n "$DOC_REF" ]; then git -C "$REPO" show "$DOC_REF:$(doc_path "$1")"; else cat -- "$1"; fi
+  if [ -n "$DOC_REF" ]; then git -C "$REPO" show "$DOC_REF:$(doc_path "$1")"; else cat -- "$(doc_dir)/$1"; fi
 }
 doc_files() {
   if [ -n "$DOC_REF" ]; then
     git -C "$REPO" ls-tree -r --name-only --full-tree "$DOC_REF" -- ${DOC_SUB:+"$DOC_SUB"} | sed "s#^${DOC_SUB:+$DOC_SUB/}##"
   else
-    git ls-files --cached --others --exclude-standard 2>/dev/null || find . -type f -not -path './.git/*' -printf '%P\n'
+    (cd "$(doc_dir)" && { git ls-files --cached --others --exclude-standard 2>/dev/null || find . -type f -not -path './.git/*' -printf '%P\n'; })
   fi
 }
 doc_grep() {
@@ -742,7 +751,7 @@ doc_grep() {
     for p; do case "$p" in *.md) ps+=("$(doc_path "$p")") ;; *) ps+=("$(doc_path "$p")/*.md") ;; esac; done
     git -C "$REPO" grep -qiE -e "$pat" "$DOC_REF" -- "${ps[@]}"
   else
-    grep -rqiE --include='*.md' -e "$pat" -- "$@"
+    (cd "$(doc_dir)" && grep -rqiE --include='*.md' -e "$pat" -- "$@")
   fi
 }
 
@@ -938,21 +947,21 @@ list_systems() {
     | if $bad == [] then $s
       else error("\($n): bad systems entries: \($bad | join(", ")); want {\"<id>\": {\"is\": \"<line>\", \"aliases\": [\"<word>\"]}}, ids and aliases lowercase") end
   ' "$(project_map_file)")" || { echo "project-stage-check: cannot read the systems of \"$NAME\" from $(project_map_file)" >&2; exit 2; }
-  out="$(rows "$SYSTEMS_DOC" Systems | jq -r -R -s --arg type "${TYPE:-none}" --arg tags "$TAGS" --argjson own "$own" --arg json "$JSON" '
+  out="$(rows "$SYSTEMS_DOC" Systems | jq -r -R -s --arg type "${TYPE:-none}" --arg tags "$TAGS" --slurpfile own <(printf '%s\n' "$own") --arg json "$JSON" '
     [split("\n")[] | select(length > 0) | split("\t") | {id: .[0], applies: (.[1] | split(", ")), is: .[2]}] as $doc
     | ($doc | map(.id)) as $ids
-    | [$own | keys[] | select(. as $k | ($ids | index($k) | not) and ($own[$k].is // "") == "")] as $nois
+    | [$own[0] | keys[] | select(. as $k | ($ids | index($k) | not) and ($own[0][$k].is // "") == "")] as $nois
     | if $nois != [] then error("own systems need an \"is\" line: \($nois | join(", "))") else . end
     | ([$doc[] | select(any(.applies[]; . as $a | $tags | split(" ") | index($a))) | .id]) as $applies
-    | [$own | keys[] | select(. as $k | ($ids | index($k)) and ($applies | index($k) | not))] as $off
+    | [$own[0] | keys[] | select(. as $k | ($ids | index($k)) and ($applies | index($k) | not))] as $off
     | if $off != [] then error("\($off | join(", ")) does not apply to a \($type) project, so it cannot take aliases") else . end
-    | ([$applies[], ($own | keys[] | select(. as $k | $ids | index($k) | not))]) as $mine
-    | [$own | to_entries[] | .key as $k | (.value.aliases // [])[] | {a: ., k: $k}] as $pairs
+    | ([$applies[], ($own[0] | keys[] | select(. as $k | $ids | index($k) | not))]) as $mine
+    | [$own[0] | to_entries[] | .key as $k | (.value.aliases // [])[] | {a: ., k: $k}] as $pairs
     | [$pairs | group_by(.a)[] | select(length > 1 or (.[0].a as $a | $mine | index($a))) | .[0].a] as $clash
     | if $clash != [] then error("an alias names two systems or is itself a system id: \($clash | join(", "))") else . end
     | [$doc[] | select(.id as $i | $applies | index($i))
-        | {id, source: "doc", aliases: ($own[.id].aliases // []), is}]
-      + [$own | to_entries[] | select(.key as $k | $ids | index($k) | not)
+        | {id, source: "doc", aliases: ($own[0][.id].aliases // []), is}]
+      + [$own[0] | to_entries[] | select(.key as $k | $ids | index($k) | not)
         | {id: .key, source: "own", aliases: (.value.aliases // []), is: .value.is}]
     | if $json == "1" then . else .[] | [.id, .source, (.aliases | join(",")), .is] | @tsv end')" \
     || { echo "project-stage-check: \"$NAME\": the systems list did not build" >&2; exit 2; }

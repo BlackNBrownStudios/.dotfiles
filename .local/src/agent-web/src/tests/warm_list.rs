@@ -3,7 +3,7 @@
 
 /// The caches `warm::rest` and `warm::sidebar` fill, directly or through a read they make (Home's cards
 /// fill projects, costs, schedules, alerts, the session table and the board).
-const WARMED: [&str; 35] = [
+const WARMED: [&str; 37] = [
     "actions",
     "agents",
     "alerts",
@@ -14,6 +14,7 @@ const WARMED: [&str; 35] = [
     "builds",
     "cards-view",
     "costs",
+    "departments",
     "epics",
     "home",
     "home-view",
@@ -38,12 +39,13 @@ const WARMED: [&str; 35] = [
     "shepherd-stats",
     "stack",
     "suites-newest",
+    "trader-card",
     "watch",
 ];
 /// The caches read on their first open, and why that is fine. Times are each tab's first open
 /// after a start, `agent-web-shot --time --every-tab`, load avg 117, 2026-11-18. Over about 1 s
 /// cold belongs in `warm::rest`. Revisit when a tab's first open passes 1.5 s.
-const ON_OPEN: [(&str, &str); 27] = [
+const ON_OPEN: [(&str, &str); 26] = [
         (
             "reports",
             "Reports, a `notes report list` of local files; the nav badge reads it on page load",
@@ -52,7 +54,6 @@ const ON_OPEN: [(&str, &str); 27] = [
             "log-bench",
             "Log Day's sessions table, one day-log record read from disk; the Log tab fills it on open",
         ),
-        ("departments", "Projects Coverage, 1492 ms cold"),
         ("stages", "Projects Ladder, 678 ms cold"),
         (
             "suites",
