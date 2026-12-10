@@ -1091,8 +1091,8 @@ fn spooled(mins: i64) -> Pending {
     }
 }
 
-#[test]
-fn health_opens_on_ntfy_agents_and_ci_each_with_its_level_and_why() {
+/// Prometheus answering with the agents domain amber and a stuck run, seven sessions, two stalled.
+fn pulse_alerts() -> Alerts {
     let mut i = infra(&[]);
     i.instant.get_mut("cc").unwrap().push(series(
         &[("__name__", "cc:domain_status"), ("domain", "agents")],
@@ -1110,71 +1110,71 @@ fn health_opens_on_ntfy_agents_and_ci_each_with_its_level_and_why() {
         by_bucket: BTreeMap::from([("WORKING".into(), 5), ("STALLED".into(), 2)]),
         ..Default::default()
     });
-    let a = join(
+    let ok = || Ok(String::new());
+    join(
         &i,
         Ok(ok_watches()),
         Ok(Reds::default()),
-        Ok(String::new()),
+        ok(),
         Ok(vec![]),
         NOW,
-    );
-    let says = |p: Result<&[Pending], &str>| -> Vec<(&'static str, Level, String)> {
-        pulse(&a, p)
-            .into_iter()
-            .map(|l| (l.name, l.level, l.why.full().to_string()))
-            .collect()
-    };
+    )
+}
 
+fn says(a: &Alerts, p: Result<&[Pending], &str>) -> Vec<(&'static str, Level, String)> {
+    pulse(a, p)
+        .into_iter()
+        .map(|l| (l.name, l.level, l.why.full().to_string()))
+        .collect()
+}
+
+#[test]
+fn the_ntfy_line_is_amber_young_red_old_ok_empty_and_no_data_unread() {
+    let a = pulse_alerts();
     let young = [spooled(3)];
-    let lines = says(Ok(&young));
+    let warn = ("ntfy", Level::Warn, "1 page waiting, oldest 3m".to_string());
+    assert_eq!(says(&a, Ok(&young))[0], warn);
+    let old = [spooled(3), spooled(20)];
+    assert_eq!(
+        says(&a, Ok(&old))[0],
+        ("ntfy", Level::Red, "2 pages waiting, oldest 20m".into()),
+        "the oldest page decides, at or over PENDING_RED_MIN"
+    );
+    let ok = ("ntfy", Level::Ok, "no pages waiting".to_string());
+    assert_eq!(says(&a, Ok(&[]))[0], ok);
+    let down = "agent-notify pending: timed out";
+    assert_eq!(
+        says(&a, Err(down))[0],
+        ("ntfy", Level::Nodata, down.into()),
+        "a failed read says why, never ok"
+    );
+}
+
+#[test]
+fn health_opens_on_ntfy_agents_and_ci_and_the_last_two_carry_their_chips_level() {
+    let a = pulse_alerts();
+    let lines = says(&a, Ok(&[]));
     let names: Vec<&str> = lines.iter().map(|l| l.0).collect();
     assert_eq!(
         names,
         ["ntfy", "agents", "ci"],
         "three lines, in this order"
     );
-    assert_eq!(
-        lines[0],
-        ("ntfy", Level::Warn, "1 page waiting, oldest 3m".into())
-    );
-    // The agents and ci lines carry their chips' levels: agents amber, ci the rule's green.
+    // Negative control: the chips differ, so each line took its own.
     let chip = |n: &str| a.health.iter().find(|c| c.name == n).unwrap().level;
     assert_eq!((chip("agents"), chip("ci")), (Level::Warn, Level::Ok));
-    assert_eq!(
-        lines[1],
-        ("agents", chip("agents"), "7 open, 2 stalled".into())
-    );
-    assert_eq!(
-        lines[2],
-        ("ci", chip("ci"), "stuck run: app main, 2h, no jobs".into())
-    );
-
-    let old = [spooled(3), spooled(20)];
-    assert_eq!(
-        says(Ok(&old))[0],
-        ("ntfy", Level::Red, "2 pages waiting, oldest 20m".into()),
-        "the oldest page decides, at or over PENDING_RED_MIN"
-    );
-    assert_eq!(
-        says(Ok(&[]))[0],
-        ("ntfy", Level::Ok, "no pages waiting".into())
-    );
-    assert_eq!(
-        says(Err("agent-notify pending: timed out"))[0],
-        (
-            "ntfy",
-            Level::Nodata,
-            "agent-notify pending: timed out".into()
-        ),
-        "a failed read says why, never ok"
-    );
+    let agents = ("agents", chip("agents"), "7 open, 2 stalled".to_string());
+    assert_eq!(lines[1], agents);
+    let stuck = "stuck run: app main, 2h, no jobs".to_string();
+    assert_eq!(lines[2], ("ci", chip("ci"), stuck));
 
     // Prometheus down: no chip to take a level from, so both say no data and why.
+    let ok = || Ok(String::new());
     let down = join(
         &Infra::default(),
         Ok(ok_watches()),
         Ok(Reds::default()),
-        Ok(String::new()),
+        ok(),
         Ok(vec![]),
         NOW,
     );

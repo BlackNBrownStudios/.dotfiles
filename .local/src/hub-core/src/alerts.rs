@@ -429,72 +429,84 @@ pub struct PulseLine {
 /// caller's `agent-notify pending` read), agents (the agents chip and the session count) and ci
 /// (the ci chip and the machinery reds, the list the CI card counts). Pure over what `a` holds.
 pub fn pulse(a: &Alerts, pending: Result<&[Pending], &str>) -> Vec<PulseLine> {
-    let line = |name, level, why: &str| PulseLine {
+    vec![
+        ntfy_line(pending, a.at),
+        chip_line(a, "agents", agents_why(a)),
+        chip_line(a, "ci", ci_why(a)),
+    ]
+}
+
+fn line(name: &'static str, level: Level, why: &str) -> PulseLine {
+    PulseLine {
         name,
         level,
         why: Shown::sub(why),
-    };
-    let chip = |name: &str| a.health.iter().find(|c| c.name == name).map(|c| c.level);
-    let unread = |name: &'static str| {
-        let why = if a.health.is_empty() {
-            "no status: Prometheus did not answer".to_string()
-        } else {
-            format!("no {name} status in Prometheus")
-        };
-        line(name, Level::Nodata, &why)
-    };
+    }
+}
 
-    let ntfy = match pending {
-        Err(e) => line("ntfy", Level::Nodata, e),
-        Ok([]) => line("ntfy", Level::Ok, "no pages waiting"),
-        Ok(p) => {
-            let oldest = p.iter().filter_map(|p| crate::fleet::ts(&p.at)).min();
-            let age = oldest.map(|t| (a.at - t).max(0));
-            let level = match age {
-                Some(s) if s >= PENDING_RED_MIN * 60 => Level::Red,
-                _ => Level::Warn,
-            };
-            let n = p.len();
-            let when = age.map_or("of unknown age".into(), agent_core::fmt::age);
-            let s = if n == 1 { "" } else { "s" };
-            line(
-                "ntfy",
-                level,
-                &format!("{n} page{s} waiting, oldest {when}"),
-            )
-        }
+/// Ok on an empty spool, amber while the oldest page is younger than `PENDING_RED_MIN`, red at
+/// or past it; a failed read is no data with its error.
+fn ntfy_line(pending: Result<&[Pending], &str>, now: i64) -> PulseLine {
+    let p = match pending {
+        Err(e) => return line("ntfy", Level::Nodata, e),
+        Ok([]) => return line("ntfy", Level::Ok, "no pages waiting"),
+        Ok(p) => p,
     };
+    let age = p
+        .iter()
+        .filter_map(|p| crate::fleet::ts(&p.at))
+        .min()
+        .map(|t| (now - t).max(0));
+    let level = match age {
+        Some(s) if s >= PENDING_RED_MIN * 60 => Level::Red,
+        _ => Level::Warn,
+    };
+    let n = p.len();
+    let when = age.map_or("of unknown age".into(), agent_core::fmt::age);
+    let s = if n == 1 { "" } else { "s" };
+    line(
+        "ntfy",
+        level,
+        &format!("{n} page{s} waiting, oldest {when}"),
+    )
+}
 
-    let agents = match chip("agents") {
-        None => unread("agents"),
-        Some(level) => {
-            let why = match &a.sessions {
-                None => "sessions unread: fleet state stale or missing".to_string(),
-                Some(c) => {
-                    let mut w = format!("{} open, {} stalled", c.total, c.bucket("STALLED"));
-                    if !c.unread.is_empty() {
-                        w.push_str(&format!(", {} unread", c.unread.join(", ")));
-                    }
-                    w
-                }
-            };
-            line("agents", level, &why)
+/// A domain's line: its chip's level and `why`, or no data and why when it has no chip.
+fn chip_line(a: &Alerts, name: &'static str, why: String) -> PulseLine {
+    match a.health.iter().find(|c| c.name == name) {
+        Some(c) => line(name, c.level, &why),
+        None if a.health.is_empty() => {
+            line(name, Level::Nodata, "no status: Prometheus did not answer")
         }
-    };
+        None => line(
+            name,
+            Level::Nodata,
+            &format!("no {name} status in Prometheus"),
+        ),
+    }
+}
 
-    let ci = match chip("ci") {
-        None => unread("ci"),
-        Some(level) => {
-            let reds: Vec<&Alert> = a.firing.iter().filter(|r| r.source == "infra").collect();
-            let why = match reds.as_slice() {
-                [] => "no red runs".to_string(),
-                [r] => r.what.full().to_string(),
-                [r, rest @ ..] => format!("{}, +{} more", r.what.full(), rest.len()),
-            };
-            line("ci", level, &why)
-        }
+/// The open and stalled sessions, and the hosts the fleet pass could not read.
+fn agents_why(a: &Alerts) -> String {
+    let Some(c) = &a.sessions else {
+        return "sessions unread: fleet state stale or missing".into();
     };
-    vec![ntfy, agents, ci]
+    let mut w = format!("{} open, {} stalled", c.total, c.bucket("STALLED"));
+    if !c.unread.is_empty() {
+        w.push_str(&format!(", {} unread", c.unread.join(", ")));
+    }
+    w
+}
+
+/// The machinery reds (`machinery`, the CI card's runners down, jobs with no runner and stuck
+/// runs): the first named, the rest counted.
+fn ci_why(a: &Alerts) -> String {
+    let reds: Vec<&Alert> = a.firing.iter().filter(|r| r.source == "infra").collect();
+    match reds.as_slice() {
+        [] => "no red runs".into(),
+        [r] => r.what.full().to_string(),
+        [r, rest @ ..] => format!("{}, +{} more", r.what.full(), rest.len()),
+    }
 }
 
 impl Alerts {
