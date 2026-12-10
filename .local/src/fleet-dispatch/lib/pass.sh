@@ -167,7 +167,7 @@ pass_mark() { PASS_TIMES+="${PASS_TIMES:+, }$1 $(( SECONDS - ${PASS_MARK:-0} ))s
 # pass_reset -- the per-pass state a `run` pass and a `kick` start from.
 pass_reset() {
   HUMAN_PASS=0 PLANS_STARTED=''
-  QUEUE_HELD='' SHARE_HELD='' SHARE_STATE='' PREEMPTED=0 STARTED=0 RUN_GATED=0 GATEWAY_READ=0 JUDGE_RC= JUDGE_WHY= TRIAGE_FAILED= NO_ROOM=
+  QUEUE_HELD='' SHARE_HELD='' SHARE_STATE='' PREEMPTED=0 STARTED=0 RUN_GATED=0 GATEWAY_READ=0 JUDGE_RC= JUDGE_WHY= TRIAGE_FAILED= NO_ROOM= HOSTS_WRITTEN=
   NO_ROUTE=(); unset NEXT_QUEUED   # set once a pass has read the queue (the trainee floor), even to nothing
 }
 
@@ -250,11 +250,16 @@ cmd_kick() {
   if [ "$round" -ge "$rounds" ]; then
     kick_wake; settle "${SETTLED:-NOOP}" "kick: rounds used up, a wake landed during its last round (KICK_ROUNDS=$rounds); the next kick reads it"
   fi
-  # The workers' reasons from this kick's newest probe, under the lock as a pass writes them: written only at a
-  # pass's end, a cleared store conflict stayed on the bar for a whole 23-minute pass (2026-12-06, ar-7915). Beside
-  # a pass, or with no round that probed, the pass's own write covers it. The 7-day failure rates are the last
-  # snapshot's (--kick): a fresh one is a queue read of a week of done items on every kick.
-  if [ "$locked" = 1 ] && [ ${#HOST_PROBE[@]} -gt 0 ]; then hosts_write --kick || true; pass_mark hosts; fi
+  # The workers' reasons from this kick's newest probe: written only at a pass's end, a cleared store conflict stayed
+  # on the bar for a whole 23-minute pass (2026-12-06, ar-7915). Beside a pass too, whose own write may be half an hour
+  # off (ar-8793): each write is its own temp file moved over the last, so two writers never tear it. With no round
+  # that probed, the pass's write covers it. The 7-day failure rates are the last snapshot's (--kick): a fresh one is
+  # a queue read of a week of done items on every kick. Beside a pass the starts are done, so .beside is let go
+  # first: the next pass and kick wait on it, never on this write.
+  if [ ${#HOST_PROBE[@]} -gt 0 ]; then
+    [ "$locked" = 1 ] || exec {beside_fd}>&-
+    hosts_write --kick || true; pass_mark hosts
+  fi
   [ "$locked" = 0 ] || rm -f "$DIR/.kick"
   # Each step's seconds, as a pass says its own (main): a slow kick names its slow step.
   [ -z "$PASS_TIMES" ] || say "kick steps: $PASS_TIMES; ${SECONDS}s in all"
@@ -556,6 +561,11 @@ cmd_run() {
   say "pace target: $TOTAL_LIVE of $TARGET live sessions (the live ones plus the Opus sessions the Claude spend has spare at pace)$NEEDS_NOTE"
   unpark_preempted; unpark_pr_waits
   pass_room; pass_mark room
+  # The workers' reasons from this probe, now: written only at the pass's end, a pass the unit killed at its
+  # RuntimeMaxSec or still in its judge wrote none, and the bar dropped every worker's slot for an hour (2026-12-10,
+  # ar-8793). Its holder row is the last pass's headroom until the end write (hosts_end_write). HOSTS_WRITTEN is the
+  # snapshot's mtime, which tells the end write whether a kick wrote since.
+  [ "$DRY" = 1 ] || { hosts_write && HOSTS_WRITTEN=$(stat -c %.9Y "$HOSTS_SNAP" 2>/dev/null); pass_mark hosts; }
   # Fresh asks still on the board are queued first, so the preempt and the floors below see them (ar-3471).
   ask_top_up || JUDGE_RC=$ASK_JUDGE_RC JUDGE_WHY=$ASK_JUDGE_WHY; pass_mark asks
   # A full fleet is working, not blocked: NOOP, unless an urgent item or fresh ask may preempt a runner session
