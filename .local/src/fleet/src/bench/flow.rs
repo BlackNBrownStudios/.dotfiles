@@ -40,7 +40,7 @@ fn min(xs: impl Iterator<Item = f64>) -> Option<f64> {
 
 /// `.[i]` on an array as jq indexes it: a negative index counts from the end, past either end is
 /// null.
-fn nth(a: &Value, i: f64) -> &Value {
+pub(crate) fn nth(a: &Value, i: f64) -> &Value {
     let items = a.items();
     let i = i.floor() as i64;
     let i = if i < 0 { i + items.len() as i64 } else { i };
@@ -51,7 +51,7 @@ fn nth(a: &Value, i: f64) -> &Value {
 }
 
 /// jq's `hm`: `strflocaltime("%a %H:%M")`, `-` for null.
-fn hm(v: &Value) -> String {
+pub(crate) fn hm(v: &Value) -> String {
     v.as_f64()
         .map_or_else(|| "-".into(), |t| clock::local_hm(t.floor() as i64))
 }

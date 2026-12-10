@@ -10,7 +10,7 @@ fn the_file_read_sums_the_snapshots_into_tokens_and_names_one_that_does_not_pars
     let paths = Paths {
         calls: d.join("calls.jsonl"),
         tokens: d.clone(),
-        dispatch_log: d.join("log.md"),
+        notes_state: d.clone(),
         headroom: d.join("headroom.json"),
         fleet_cost: d.join("fleet-cost.json"),
         budget: d.join("budget.json"),
@@ -30,6 +30,7 @@ fn the_file_read_sums_the_snapshots_into_tokens_and_names_one_that_does_not_pars
     assert_eq!((t.date.as_str(), t.week.context), ("2027-01-14", 1000));
     assert_eq!(c.snapshots.len(), 1, "one parse, kept for the tool cut");
     assert_eq!(c.errors, ["tokens: 2027-01-15.json does not parse"]);
+    crate::assert_reads_back(&c);
     let b = board(
         &c,
         DEFAULT_CUT,
@@ -60,7 +61,7 @@ fn the_card_read_runs_no_fleet_bench_and_names_only_the_cards_errors() {
     let paths = Paths {
         calls: d.join("calls.jsonl"),
         tokens: d.clone(),
-        dispatch_log: d.join("log.md"),
+        notes_state: d.clone(),
         headroom: d.join("headroom.json"),
         fleet_cost: d.join("fleet-cost.json"),
         budget: d.join("budget.json"),
@@ -111,11 +112,11 @@ fn the_amber_sections_are_the_ones_that_need_a_look() {
     };
     let mut c = Costs::default();
     assert!(amber_of(&c).is_empty(), "nothing read is not amber");
-    c.burn.level = "ok";
+    c.burn.level = "ok".into();
     assert!(amber_of(&c).is_empty());
-    c.burn.level = "warn";
+    c.burn.level = "warn".into();
     assert_eq!(amber_of(&c), ["burn"]);
-    c.burn.level = "bad";
+    c.burn.level = "bad".into();
     assert_eq!(amber_of(&c), ["burn"]);
     // A Consumers input that could not be read needs a look on its own.
     c.consumers
@@ -225,7 +226,7 @@ fn sess(id: &str, project: &str, harness: &str, origin: &str, by: &[(&str, f64)]
         harness: Some(harness.into()),
         agent: (origin == "runner").then(|| "dream".into()),
         project: Some(project.into()),
-        title: Some(format!("{id} title")),
+        title: Some(crate::display::Shown::name(&format!("{id} title"))),
         models: by.iter().map(|(m, v)| (m.to_string(), *v)).collect(),
         tokens: Some(1000.0),
         ..Sess::default()
@@ -356,6 +357,18 @@ fn costs() -> Costs {
     }
 }
 
+/// agent-web keeps the read across a restart (`cache/kept.rs`): every field reads back, the
+/// card's errors and the spend days included, which a skipped field once dropped.
+#[test]
+fn a_whole_read_reads_back_for_a_restart() {
+    let mut c = costs();
+    c.tokens = crate::tokens::from_snapshots(&c.snapshots, NOW);
+    c.errors = vec!["prometheus: down".into()];
+    c.card_errors = c.errors.clone();
+    assert!(c.tokens.is_some() && c.live.is_some() && !c.spend_days.is_empty());
+    crate::assert_reads_back(&c);
+}
+
 fn names(b: &Board, col: &str) -> Vec<String> {
     b.rows
         .iter()
@@ -462,7 +475,7 @@ fn each_cut_groups_by_its_own_key() {
     );
     assert_eq!(names(&b, "session"), ["s1", "s2", "s3", "s4"]);
     assert_eq!(b.rows[0].model.as_deref(), Some("opus-5-5, haiku-4-5"));
-    assert_eq!(b.rows[0].title.as_deref(), Some("s1 title"));
+    assert_eq!(b.rows[0].title.as_ref().map(|t| t.full()), Some("s1 title"));
     assert_eq!(names(&b, "runner"), ["-", "-", "-", "dream"]);
     // 24h is the live file: s1 alone, though yesterday's day has it too.
     let b = board(
@@ -642,7 +655,7 @@ fn a_sort_goes_both_ways_and_the_default_is_the_costliest_first() {
         .table
         .columns
         .iter()
-        .all(|c| columns("project").contains(&c.key)));
+        .all(|c| columns("project").contains(&&*c.key)));
 }
 
 #[test]
@@ -870,7 +883,7 @@ fn the_fleet_block_reads_its_file_and_history_reads_the_snapshots() {
     let paths = Paths {
         calls: d.join("calls.jsonl"),
         tokens: d.clone(),
-        dispatch_log: d.join("log.md"),
+        notes_state: d.clone(),
         headroom: d.join("headroom.json"),
         fleet_cost: d.join("fleet-cost.json"),
         budget: d.join("budget.json"),

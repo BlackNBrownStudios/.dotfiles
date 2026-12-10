@@ -48,6 +48,16 @@ STUB
   refute_output --partial '/.ssh:'
 }
 
+@test "the image job names the image in the repo owner's ghcr namespace, the one its token can push to" {
+  step=$(sed -n 's/^ *run: \(echo "IMAGE=.*\)$/\1/p' "$REPO_ROOT/.github/workflows/fleet-agent.yml")
+  [ -n "$step" ]
+  GITHUB_ENV="$SANDBOX/env" GITHUB_REPOSITORY_OWNER=SomeOrg bash -c "$step"
+  run cat "$SANDBOX/env"
+  assert_output 'IMAGE=ghcr.io/someorg/fleet-agent'
+  run grep -c 'IMAGE: ghcr.io/' "$REPO_ROOT/.github/workflows/fleet-agent.yml"
+  assert_output 0
+}
+
 @test "up reuses a container started from the same image with the same settings" {
   DOCKER_SPEC="sha256:img 2223 6 4g $FLEET_AGENT_KEYS" run "$FLEET_AGENT" up
   assert_success

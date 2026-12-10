@@ -270,7 +270,7 @@ fetch_tags() {
 
 # pinned <project> <target-json> <deploys-json> <release-tag> -> {value, source, error}
 pinned() {
-  local proj="$1" t="$2" d="$3" tag="$4" repo path key image branch dir blob v="" deployed
+  local proj="$1" t="$2" d="$3" tag="$4" repo path key image branch dir v="" deployed
   deployed="$(jq -r '.pinned.deployed // false' <<<"$t")"
   if [ "$deployed" = manual ]; then
     # A channel moved by hand (Steam's public branch is set in Steamworks): nothing records a
@@ -311,9 +311,8 @@ pinned() {
   ref="$(branch_ref "$dir" "$branch")"
   at_pin=(--arg s "$repo:$ref:$path" --arg r "$repo" --arg p "$path")
   fetch_branch "$dir" "$branch" || { jq -nc "${at_pin[@]}" '{value: null, source: $s, repo: $r, path: $p, error: "fetch failed"}'; return; }
-  blob="$(git -C "$dir" show "$ref:$path" 2>/dev/null)" \
+  v="$(pin_at "$dir" "$ref" "$path" "$image" "${key:-tag}")" \
     || { jq -nc "${at_pin[@]}" '{value: null, source: $s, repo: $r, path: $p, error: "file not on branch"}'; return; }
-  v="$(pin_value "$blob" "$image" "${key:-tag}")"
   if [ -z "$v" ]; then
     jq -nc "${at_pin[@]}" --arg k "${image:-${key:-tag}}" '{value: null, source: $s, repo: $r, path: $p, error: "no \($k) in file"}'
     return
@@ -323,17 +322,37 @@ pinned() {
   # gitops PR merged, not the moment the cluster applied it.
   # -S also hits a commit that moved another pin holding the same string (two images in one
   # file), so the newest hit whose parent pinned something else for THIS key is the one.
-  local hit at="" was=""
+  # A gitlink has no text to pickaxe: every commit on its path moved it.
+  local hit at="" was="" pick=()
+  gitlink_at "$dir" "$ref" "$path" >/dev/null || pick=(-S"$v")
   while read -r hit; do
-    blob="$(git -C "$dir" show "${hit%% *}^:$path" 2>/dev/null)" || blob=""
-    was="$(pin_value "$blob" "$image" "${key:-tag}")"
+    was="$(pin_at "$dir" "${hit%% *}^" "$path" "$image" "${key:-tag}")" || was=""
     [ "$was" = "$v" ] && continue
     at="${hit#* }"
     break
-  done < <(git -C "$dir" log --format='%H %ct' -S"$v" "$ref" -- "$path" 2>/dev/null)
+  done < <(git -C "$dir" log --format='%H %ct' "${pick[@]}" "$ref" -- "$path" 2>/dev/null)
   [ -n "$at" ] || was=""
   jq -nc --arg v "$v" "${at_pin[@]}" --arg at "$at" --arg was "$was" --arg pr "$(value_provenance "$proj" "$v")" \
     '{value: $v, source: $s, repo: $r, path: $p, at: ($at | tonumber? // null), prev: (if $was == "" then null else $was end), provenance: $pr}'
+}
+
+# gitlink_at <dir> <rev> <path> -> the commit a submodule path (mode 160000) records at rev;
+# fails for any other path. git show reads no object for it: the commit lives in the submodule.
+gitlink_at() {
+  local entry
+  entry="$(git -C "$1" ls-tree "$2" -- "$3" 2>/dev/null)"
+  [ "${entry%% *}" = 160000 ] || return 1
+  entry="${entry%%$'\t'*}"
+  printf '%s' "${entry##* }"
+}
+
+# pin_at <dir> <rev> <path> <image> <key> -> the version the path pins at rev (a submodule's
+# gitlink commit, else the file's pin); fails when the path is not there.
+pin_at() {
+  local blob
+  gitlink_at "$1" "$2" "$3" && return 0
+  blob="$(git -C "$1" show "$2:$3" 2>/dev/null)" || return 1
+  pin_value "$blob" "$4" "$5"
 }
 
 # pin_value <file-text> <image> <key> -> the version a gitops file pins, or "".
@@ -472,7 +491,7 @@ live() {
     else
       v=latest
     fi
-    jq -nc --arg v "$v" --arg s "$src" --arg i "$img" --argjson r "$ready" '{value: $v, source: $s, image: $i, ready: $r}'
+    jq -nc --arg v "$v" --arg s "$src" --arg i "$img" --slurpfile r <(printf '%s\n' "$ready") '{value: $v, source: $s, image: $i, ready: $r[0]}'
   elif jq -e '.live.health' <<<"$t" >/dev/null 2>&1; then
     url="$(jq -r '.live.health.url' <<<"$t")"
     field="$(jq -r '.live.health.field // "commit"' <<<"$t")"
@@ -558,9 +577,9 @@ deploys() {
   pmap="$(jq -r '[.history[].version | strings | select(test("^[^\t\n]+$"))] | unique[]' <<<"$read_ok" \
     | while IFS= read -r v; do printf '%s\t%s\n' "$v" "$(value_provenance "$proj" "$v")"; done \
     | jq -Rn '[inputs | split("\t") | {(.[0]): .[1]}] | add // {}')"
-  jq -c --argjson pm "$pmap" --arg bot "$FLOW_CREATOR" '
+  jq -c --slurpfile pm <(printf '%s\n' "$pmap") --arg bot "$FLOW_CREATOR" '
     .history |= map(((.creator // "") | sub("\\[bot\\]$"; "")) as $by
-      | . + {provenance: ($pm[.version] // "legacy" | if . == "flow" and $by != $bot then "outside" else . end)})' <<<"$read_ok"
+      | . + {provenance: ($pm[0][.version] // "legacy" | if . == "flow" and $by != $bot then "outside" else . end)})' <<<"$read_ok"
 }
 
 # history <project> -> {line, glob, repo, error, tags}: the project's tags, newest first, at most
@@ -609,10 +628,61 @@ history() {
               prs: [$prs | split("\n")[] | tonumber? // empty]}]' <<<"$out")"
   done < <(head -n "$HISTORY_TAGS" <<<"$tags")
   prov_load "$proj"
-  jq -nc --arg l "$line" --arg g "$glob" --arg r "$name" --argjson tags "$out" --arg from "${PROV_FROM[$proj]}" \
+  local past='null'
+  [ "$line" != release ] || past="$(ahead "$proj" "$repo" "$(head -n 1 <<<"$tags")" "$([ "$_PTS_SCOPED" = 0 ] || printf '%s' "$path")")"
+  jq -nc --arg l "$line" --arg g "$glob" --arg r "$name" --slurpfile tags <(printf '%s\n' "$out") --arg from "${PROV_FROM[$proj]}" \
+    --arg ahead "$past" \
     --arg note "$( { [ "${TAGS_FETCHED[$repo]:-}" != fail ] || echo 'tags not fetched'; [ -z "${PROV_NOTE[$proj]}" ] || echo "${PROV_NOTE[$proj]}"; } | paste -sd ';' | sed 's/;/; /g')" \
-    '{line: $l, glob: $g, repo: (if $r == "" then null else $r end), error: null, tags: $tags,
-      from: (if $from == "" then null else $from end)} + (if $note == "" then {} else {note: $note} end)'
+    '{line: $l, glob: $g, repo: (if $r == "" then null else $r end), error: null, tags: $tags[0],
+      from: (if $from == "" then null else $from end), ahead: (try ($ahead | fromjson) catch {ref: null, error: "ahead unreadable"})} + (if $note == "" then {} else {note: $note} end)'
+}
+
+# head_branch <project> <dir> -> the branch the project releases from: its registry `branch`, else
+# the branch of the checkout's default ref (merge_proof_ref). The release-cut lane cuts at it.
+head_branch() {
+  local b ref
+  b="$(project_field "$1" branch)"
+  if [ -z "$b" ]; then
+    ref="$(merge_proof_ref "$2" 2>/dev/null)" || return 1
+    b="${ref#*/}"
+  fi
+  printf '%s' "$b"
+}
+
+# fetch_heads <targets> -> each target project's release branch is fetched once, in this shell, so
+# history (run in a subshell per project) reads a fresh ref and two projects of one repo fetch once.
+fetch_heads() {
+  local proj dir b
+  while IFS= read -r proj; do
+    dir="$(project_repo_path "$proj")"
+    [ -n "$dir" ] && [ -d "$dir/.git" ] && b="$(head_branch "$proj" "$dir")" || continue
+    fetch_branch "$dir" "$b" || true
+  done < <(jq -r '.project' <<<"$1" | sort -u)
+}
+
+# ahead <project> <dir> <newest tag> [path] -> {ref, head, commits, cut_workflow}: the commits on the
+# project's release branch past its newest tag (under its path in a monorepo, merges left out), what
+# a cut would ship; cut_workflow is the release-cut lane's for the project (projects.json), null when
+# no lane cuts it. {ref, error} when the branch was not fetched or git cannot count.
+ahead() {
+  local proj="$1" dir="$2" tag="$3" path="${4:-}" b ref head n cut
+  b="$(head_branch "$proj" "$dir")" || { jq -nc '{ref: null, error: "no release branch"}'; return; }
+  ref="$(branch_ref "$dir" "$b")"
+  [ "${FETCHED[$dir@$b]:-}" = ok ] || { jq -nc --arg r "$ref" '{ref: $r, error: "branch not fetched"}'; return; }
+  if ! head="$(git -C "$dir" rev-parse -q --verify "refs/remotes/$ref^{commit}")" \
+    || ! n="$(git -C "$dir" rev-list --count --no-merges "$tag..$head" ${path:+-- "$path"})"; then
+    jq -nc --arg r "$ref" --arg t "$tag" '{ref: $r, error: "cannot count \($t)..\($r)"}'
+    return
+  fi
+  # A newest tag off the branch (a hotfix line) would count the branch's whole history.
+  if ! git -C "$dir" merge-base --is-ancestor "$tag" "$head" 2>/dev/null; then
+    jq -nc --arg r "$ref" --arg t "$tag" '{ref: $r, error: "\($t) is not on \($r)"}'
+    return
+  fi
+  cut="$(jq -r --arg p "$proj" '.[$p] | objects | .cut_workflow // empty' "$RELEASE_CUT_CONF" 2>/dev/null || true)"
+  # bounded: n is one integer from rev-list --count
+  jq -nc --arg r "$ref" --arg h "$head" --argjson n "$n" --arg c "$cut" \
+    '{ref: $r, head: $h, commits: $n, cut_workflow: (if $c == "" then null else $c end)}'
 }
 
 # telemetry <target-json> -> [{watch, state, since}]; state OK|TRIP|pending|paused|missing. A watch set
@@ -711,15 +781,16 @@ row() {
     [ "$psrc" = manual ] && p="$(jq -c --arg lp "$lp" '. + {provenance: $lp}' <<<"$p")"
   fi
   l="$(jq -c --arg lp "$lp" '. + {provenance: (if $lp == "" then null else $lp end)}' <<<"$l")"
-  jq -nc --arg proj "$proj" --argjson t "$t" --argjson p "$p" --argjson l "$l" --argjson d "$d" --argjson tel "$tel" \
+  # bounded: a number, flag or timestamp; the finding limits, one number per key
+  jq -nc --arg proj "$proj" --argjson t "$t" --slurpfile p <(printf '%s\n' "$p") --argjson l "$l" --slurpfile d <(printf '%s\n' "$d") --slurpfile tel <(printf '%s\n' "$tel") \
     --arg status "$status" --arg tag "$tag" --arg ds "$drift_since" --argjson now "$now" '{
       project: $proj, id: $t.id, channel: ($t.channel // "release"), where: ($t.where // null),
       implicit: ($t.implicit // false), tag: (if $tag == "" then null else $tag end),
-      pinned: $p, live: $l, deploys: $d, status: $status,
-      provenance: ([$l.provenance, $p.provenance] | map(strings)
+      pinned: $p[0], live: $l, deploys: $d[0], status: $status,
+      provenance: ([$l.provenance, $p[0].provenance] | map(strings)
         | if index("outside") then "outside" elif index("flow") then "flow" elif index("legacy") then "legacy" else null end),
       drift_since: (if $ds == "" then null else ($ds | tonumber) end),
-      telemetry: $tel, deps: ($t.deps // []), probed_at: $now }'
+      telemetry: $tel[0], deps: ($t.deps // []), probed_at: $now }'
 }
 
 # stage_facts <state-file> <labs-file> -> {stages: {project: {stage, rungs, needs}}}: what each
@@ -790,6 +861,7 @@ link_facts() {
     if [ -n "$slug" ]; then
       if envs="$(timeout "$PROBE_TIMEOUT" gh api graphql -f query="$ENV_QUERY" -F owner="${slug%%/*}" -F name="${slug#*/}" \
           --jq '[.data.repository.deployments.nodes[] | select((.description // "") != "") | .environment] | unique' 2>/dev/null)"; then
+        # bounded: a number, flag or timestamp
         jq -nc --arg k "$key" --arg s "$slug" --argjson e "$envs" '{key: $k, value: {slug: $s, names: $e}}'
       else
         jq -nc --arg k "$key" --arg s "$slug" '{key: $k, value: {slug: $s, names: [], error: "gh api deployments failed"}}'
@@ -813,6 +885,7 @@ link_facts() {
       if [[ "${f##*/}" =~ $DEPLOY_NAMES ]] || grep -Eiq -- "$DEPLOY_MARKERS" <<<"$(workflow_code "$dir" "$ref" "$f")"; then
         deploy=true
       fi
+      # bounded: a number, flag or timestamp
       jq -nc --arg p "$f" --argjson d "$deploy" '{path: $p, deploy: $d}' >>"$tmp/files"
     done < <(git -C "$dir" ls-tree -r --name-only "$ref" -- .github/workflows .forgejo/workflows 2>/dev/null)
     jq -sc --arg k "$key" --arg b "$branch" '{key: $k, value: {branch: $b, files: .}}' "$tmp/files" >>"$tmp/wf"
@@ -852,12 +925,23 @@ link_facts() {
     (.trackers // {}) | to_entries[] | select(.value | type == "object") | select(.key | visible($m))
     | select(.value.lab and (.value.type == "app" or .value.type == "game"))
     | "\(.key)\u001f\(.value.lab)"' "$MAP")
+  # bounded: an epoch second or a count
   out="$(jq -n --argjson since "$(date -d "$RELEASE_NOTES_SINCE" +%s)" \
     --slurpfile e <(cat "$tmp/env" 2>/dev/null) --slurpfile w <(cat "$tmp/wf" 2>/dev/null) --slurpfile v <(cat "$tmp/ver" 2>/dev/null) \
     '{links: {since: $since, environments: ($e | from_entries), workflows: ($w | from_entries), versions: ($v | from_entries)}}')"
   rm -rf "$tmp"
   [ -n "$out" ] || return 1
   printf '%s\n' "$out"
+}
+
+# merge_facts <snapshot> <dir> -> the snapshot with the stage and link facts the dir holds (stage,
+# links) merged in, and each release's `ahead` naming the lab's open version (labs), the one its
+# next cut tags (null when the lab was not read).
+merge_facts() {
+  jq --slurpfile s "$2/stage" --slurpfile l "$2/links" --rawfile labs "$2/labs" '. + $s[0] + $l[0]
+    | ($labs | fromjson? // [] | if type == "array" then map({key: .name, value: .version}) | from_entries else {} end) as $ver
+    | .releases |= with_entries(if (.value.ahead | type) == "object" and .value.ahead.head != null
+        then .value.ahead.version = ($ver[.key] // null) else . end)' "$1"
 }
 
 # refresh_snapshot [project...] -> probe, write the snapshot, print its one-line summary.
@@ -874,6 +958,7 @@ refresh_snapshot() {
   targets="$(targets_json "$only")" || die "cannot read the targets in $MAP"
   store_credentials "$targets"
   fetch_tags "$targets"
+  fetch_heads "$targets"
   # Load each project's provenance facts in this shell: every reader runs inside a $(...), so a
   # fact it loaded itself would be read again on every call.
   while IFS= read -r proj; do prov_load "$proj"; done < <(jq -r '.project' <<<"$targets" | sort -u)
@@ -898,6 +983,7 @@ refresh_snapshot() {
   local out="$STATE_DIR/.state.$$"
   # Files, never --argjson: the snapshot passed 128 KB on 2026-11-11, the kernel's cap on one
   # argument (MAX_ARG_STRLEN), and every refresh died with "Argument list too long".
+  # bounded: a number, flag or timestamp
   jq -n --slurpfile rows "$tmp/rows" --slurpfile releases "$tmp/rel" --slurpfile prev "$tmp/prev" --arg only "$only" --argjson now "$(now_epoch)" '
     $rows[0] as $rows | $releases[0] as $releases | $prev[0] as $prev
     | ($only | split(" ") | map(select(. != ""))) as $o
@@ -912,7 +998,7 @@ refresh_snapshot() {
   notes projects --stats --json >"$tmp/labs" 2>/dev/null || : >"$tmp/labs"
   stage_facts "$out" "$tmp/labs" >"$tmp/stage" || { rm -rf "$out" "$tmp"; die "cannot write the stage facts"; }
   link_facts "$tmp/labs" >"$tmp/links" || { rm -rf "$out" "$tmp"; die "cannot write the link facts"; }
-  jq --slurpfile s "$tmp/stage" --slurpfile l "$tmp/links" '. + $s[0] + $l[0]' "$out" >"$out.f" && mv -f "$out.f" "$out" \
+  merge_facts "$out" "$tmp" >"$out.f" && mv -f "$out.f" "$out" \
     || { rm -rf "$out" "$out.f" "$tmp"; die "cannot write the facts"; }
   rm -rf "$tmp"
   summary="$(jq -r '.rows | "\(length) rows, \(map(select(.status == "drift")) | length) drift, \(map(select(.status == "unknown")) | length) unknown"' "$out")" \
@@ -958,7 +1044,9 @@ cmd_show() {
     jq --arg p "$proj" 'if $p == "" then . else .rows |= map(select(.project == $p)) end' "$STATE"
     return
   fi
+  # bounded: a number, flag or timestamp
   jq -r --argjson now "$(now_epoch)" '"refreshed \(.generated_at) (\((($now - .generated_epoch) / 60) | floor)m ago)"' "$STATE"
+  # bounded: a fixed table of six states
   jq -r --arg p "$proj" --argjson rank "$RANK" '
     # A blank says why: a pin nothing recorded yet, a live side nothing probes, a read that failed.
     def v(x; none): (x.value // (if x.source == "manual" then "manual" elif x.error == "no release tag" then "not recorded"
@@ -987,6 +1075,7 @@ cmd_check() {
   done
   [ -f "$STATE" ] || { echo "STALE no snapshot at $STATE"; return 1; }
   local out
+  # bounded: a number, flag or timestamp
   out="$(jq -r --argjson now "$(now_epoch)" --argjson grace "$grace" --argjson max "$max_age" '
     (if ($now - .generated_epoch) > ($max * 60)
      then "STALE snapshot is \((($now - .generated_epoch) / 60) | floor)m old (max \($max)m)" else empty end),

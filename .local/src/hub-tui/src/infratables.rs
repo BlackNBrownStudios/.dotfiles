@@ -9,7 +9,7 @@ use hub_core::ci::{Queued, Slot};
 use hub_core::infra::Infra;
 use hub_core::jobpods::Booked;
 use hub_core::links::Link;
-use hub_core::machines::{Machine, Pool};
+use hub_core::machines::{Machine, Pool, SlotUnits};
 use hub_core::table::Row;
 use hub_core::workload::{self, HostSpace};
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
@@ -237,7 +237,8 @@ impl InfraTables {
     }
 }
 
-/// One row per CI machine and nothing under it: its units (allocatable cores), the units every
+/// One row per CI machine and nothing under it: its units (allocatable cores, or the fixed slots
+/// of a machine outside the pod pool, `Machine::slot_units`), the units every
 /// pod there takes and their share, its real CPU, what is free in the limit that binds, memory
 /// taken, and the jobs running there by kind. The per-pod rows are `runners`, folded until `e`.
 /// Drawn with no view and no keys: the Machines tab's table is the one to sort and open.
@@ -258,9 +259,8 @@ pub fn ci_machines(infra: &Infra, p: Palette, w: usize) -> Vec<Line<'static>> {
         .cloned()
         .collect();
     rows.sort_by(|a, b| {
-        let share = |m: &Machine| m.booked.map_or(0.0, |b| b.share());
-        share(b)
-            .total_cmp(&share(a))
+        b.ci_share()
+            .total_cmp(&a.ci_share())
             .then_with(|| a.host.cmp(&b.host))
     });
     ci_machine_rows(&d, &rows)
@@ -286,9 +286,15 @@ fn ci_machine_rows(d: &Draw, rows: &[Machine]) -> Vec<Line<'static>> {
                 _ => p.warn(),
             };
             let b = m.booked.filter(Booked::on_ci);
-            let full = b.is_some_and(|b| b.share() >= 1.0);
-            let or_dash =
-                |f: fn(&hub_core::jobpods::Booked) -> String| b.as_ref().map_or("-".into(), f);
+            // A machine outside the pod pool counts its fixed slots, 1 job = 1 unit.
+            let slots = m.slot_units();
+            let full = m.ci_share() >= 1.0;
+            let or_dash = |f: fn(&Booked) -> String, slot: fn(&SlotUnits) -> String| {
+                b.as_ref()
+                    .map(f)
+                    .or_else(|| slots.as_ref().map(slot))
+                    .unwrap_or_else(|| "-".into())
+            };
             vec![
                 m.host.clone().into(),
                 cell(
@@ -297,15 +303,14 @@ fn ci_machine_rows(d: &Draw, rows: &[Machine]) -> Vec<Line<'static>> {
                         .map_or(m.state.clone(), |r| format!("{}, {r}", m.state)),
                     state,
                 ),
-                b.map_or("-".into(), |b| format!("{:.0}", b.cpu_alloc))
-                    .into(),
-                or_dash(|b| b.taken_cell()).into(),
+                or_dash(|b| format!("{:.0}", b.cpu_alloc), |s| s.units.clone()).into(),
+                or_dash(|b| b.taken_cell(), |s| s.taken.clone()).into(),
                 pct(m.cpu).into(),
                 match full {
-                    true => cell(or_dash(|b| b.free_cell()), p.warn()),
-                    false => or_dash(|b| b.free_cell()).into(),
+                    true => cell(or_dash(|b| b.free_cell(), |s| s.free.clone()), p.warn()),
+                    false => or_dash(|b| b.free_cell(), |s| s.free.clone()).into(),
                 },
-                or_dash(|b| b.mem_cell()).into(),
+                b.map_or("-".into(), |b| b.mem_cell()).into(),
                 m.busy.to_string().into(),
                 dash(m.running.join(", ")).into(),
             ]
@@ -692,7 +697,7 @@ fn queued(d: &Draw, rows: &[Queued]) -> Vec<Line<'static>> {
                     .map(|f| format!("{} ({})", f.host, f.state))
                     .collect::<Vec<_>>()
                     .join(", ")
-            } else if q.needs.is_empty() {
+            } else if q.labels.is_empty() {
                 "-".into()
             } else if q.hosted {
                 "GitHub".into()
@@ -705,7 +710,7 @@ fn queued(d: &Draw, rows: &[Queued]) -> Vec<Line<'static>> {
                 dash(q.reference()).into(),
                 q.n.to_string().into(),
                 dur_secs(q.wait as f64).into(),
-                dash(q.needs.join(", ")).into(),
+                dash(q.labels.join(", ")).into(),
                 cell(can, s),
                 match q.starts {
                     None => "-".into(),
@@ -755,6 +760,43 @@ mod tests {
             .collect();
         let row = rows.iter().find(|r| r.starts_with(&host)).unwrap();
         assert!(row.contains(", rebooted 5m ago"), "{rows:?}");
+    }
+
+    /// The mac-mini, outside the pod pool, reads its slots as units: 1 job = 1, FREE in slots
+    /// and amber once full, MEM `-`, and it sorts with the full nodes (hc-1843).
+    #[test]
+    fn a_slot_machine_reads_its_slots_as_units() {
+        let mut i = infra();
+        i.machines.retain(|m| m.host != "mac-mini");
+        i.machines.push(Machine {
+            host: "mac-mini".into(),
+            state: "up".into(),
+            busy: 1,
+            slot_busy: 1,
+            slots: 1,
+            running: vec!["[macos] platform".into()],
+            ..Default::default()
+        });
+        let rows: Vec<String> = ci_machines(&i, Palette { no_color: true }, 200)
+            .iter()
+            .map(plain)
+            .collect();
+        let row = rows.iter().find(|r| r.starts_with("mac-mini")).unwrap();
+        let cells: Vec<&str> = row.split_whitespace().collect();
+        assert_eq!(
+            cells[..6],
+            ["mac-mini", "up", "1", "1", "100%", "-"],
+            "{rows:?}"
+        );
+        assert!(row.contains("0 slot"), "{rows:?}");
+        let at = |h: &str| rows.iter().position(|r| r.starts_with(h)).unwrap();
+        for m in i
+            .machines
+            .iter()
+            .filter(|m| m.carries_ci() && m.ci_share() < 1.0)
+        {
+            assert!(at("mac-mini") < at(&m.host), "{} first: {rows:?}", m.host);
+        }
     }
 
     #[test]

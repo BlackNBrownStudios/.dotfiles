@@ -12,6 +12,7 @@ use chrono::{Local, TimeZone};
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::reading::NOT_READ;
 use crate::session_actions::Runner;
 use crate::session_table::{is_live, is_machine, is_unlinked, read_state};
 
@@ -24,14 +25,59 @@ const TIMERS: [(&str, &str); 2] = [
 /// The action-table row a stopped timer's part offers.
 const RELOAD: &str = "runners-reload";
 
-/// One piece of the header line. Both surfaces draw `text`; `warn` is amber, `action` names the
-/// action-table row this part's button runs, and `confirm` is what its confirm says.
+/// One piece of the header, typed: the web draws `name`, `value` and `sub` as a tile, the hub as
+/// the one line `text`, which is built from the same three (`Part::live`, `Part::timer`), so the
+/// two never say different things. `warn` is amber, `action` names the action-table row this
+/// part's button runs, and `confirm` is what its confirm says.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Part {
+    pub name: String,
+    pub value: String,
+    pub sub: String,
     pub text: String,
     pub warn: bool,
     pub action: Option<&'static str>,
     pub confirm: String,
+}
+
+impl Part {
+    /// The live sessions: their count, and who started them as the tile's line.
+    fn live(count: usize, sub: String) -> Part {
+        Part {
+            name: "LIVE".into(),
+            value: count.to_string(),
+            text: format!("{count} live: {sub}"),
+            sub,
+            ..Part::default()
+        }
+    }
+
+    /// A timer: `on`, `stopped` or `not read`, then its details (last pass, next start).
+    fn timer(name: &str, value: &str, details: Vec<String>) -> Part {
+        let mut p = Part {
+            name: name.to_uppercase(),
+            value: value.into(),
+            text: match value {
+                "on" => format!("{name} on"),
+                v => format!("{name} timer {v}"),
+            },
+            ..Part::default()
+        };
+        for d in details {
+            p.detail(&d);
+        }
+        p
+    }
+
+    /// One more detail on the tile's line and the text's end.
+    fn detail(&mut self, d: &str) {
+        if !self.sub.is_empty() {
+            self.sub.push_str(", ");
+        }
+        self.sub.push_str(d);
+        self.text.push_str(", ");
+        self.text.push_str(d);
+    }
 }
 
 /// What the header says, and how many live sessions have no queue item.
@@ -42,6 +88,10 @@ pub struct Capacity {
     pub unlinked: usize,
     /// `<source>: <why>` for each source that could not be read.
     pub errors: Vec<String>,
+    /// The last pass's `headroom.json` as read, for the dispatch block (`dispatch_now`): one read
+    /// serves the header and the block. Not part of the header's JSON.
+    #[serde(skip)]
+    pub headroom: Option<Value>,
 }
 
 /// The sources as they were read; a source that failed is `None`, and says so in `errors`.
@@ -72,7 +122,7 @@ fn live_part(sessions: &[Value], h: Option<&Value>) -> (Part, usize, usize) {
         .filter(|s| !is_machine(s) && s["by"].as_str() == Some("dispatch"))
         .count();
     let hand = live.len() - other - run;
-    // The machine's own run units stop at its holder cap (`units_max`) when one is set; an older pass wrote only `max_live`.
+    // The machine's own run units stop at what its measured memory holds (`units_max`); an older pass wrote only `max_live`.
     let units = h.and_then(|h| {
         Some((
             h["live_runs"].as_i64()?,
@@ -80,84 +130,70 @@ fn live_part(sessions: &[Value], h: Option<&Value>) -> (Part, usize, usize) {
         ))
     });
     let units = units.map_or("run units unknown".to_string(), |(u, m)| {
-        let per = h.and_then(|h| h["per_pass"].as_i64()).unwrap_or(0);
-        format!("{u}/{m} run units, {per} per pass")
+        format!("{u}/{m} run units")
     });
     let unlinked = live.iter().filter(|s| is_unlinked(s)).count();
-    let text = format!(
-        "{} live: {hand} hand, {run} dispatched ({units}), {other} other",
-        live.len()
-    );
-    (
-        Part {
-            text,
-            ..Part::default()
-        },
-        live.len(),
-        unlinked,
-    )
+    let sub = format!("{hand} hand, {run} dispatched ({units}), {other} other");
+    (Part::live(live.len(), sub), live.len(), unlinked)
 }
 
-/// `<name> on<last>, next HH:MM`, or amber with a Reload when its timer has no next start.
+/// `<name> on, <last>, next HH:MM`, or amber with a Reload when its timer has no next start.
 fn timer_part(
     (name, service): (&'static str, &str),
     timers: Option<&HashMap<String, i64>>,
-    last: &str,
+    last: Option<String>,
 ) -> Part {
+    let last: Vec<String> = last.into_iter().collect();
     let Some(timers) = timers else {
-        return Part {
-            text: format!("{name} timer unknown{last}"),
-            ..Part::default()
-        };
+        return Part::timer(name, NOT_READ, last);
     };
     match timers.get(service).filter(|n| **n > 0) {
-        Some(next) => Part {
-            text: format!("{name} on{last}, next {}", clock(*next)),
-            ..Part::default()
-        },
+        Some(next) => Part::timer(
+            name,
+            "on",
+            [last, vec![format!("next {}", clock(*next))]].concat(),
+        ),
         None => Part {
-            text: format!("{name} timer stopped{last}"),
             warn: true,
             action: Some(RELOAD),
             confirm: format!(
                 "Reload the runners? agentctl reload re-arms the {name} timer, so its passes run on schedule again; if {name} is switched off in Settings it stays off."
             ),
+            ..Part::timer(name, "stopped", last)
         },
     }
 }
 
-/// `, last HH:MM VERDICT` from `fleet-shepherd stats`, or nothing before its first pass.
-fn last_pass(stats: Option<&Value>) -> String {
-    let Some(x) = stats else {
-        return String::new();
-    };
-    let Some(last) = x["last_pass_epoch"].as_i64().filter(|e| *e > 0) else {
-        return String::new();
-    };
-    match x["last_verdict"].as_str().filter(|v| !v.is_empty()) {
-        Some(v) => format!(", last {} {v}", clock(last)),
-        None => format!(", last {}", clock(last)),
-    }
+/// `last HH:MM VERDICT` from `fleet-shepherd stats`, or nothing before its first pass.
+fn last_pass(stats: Option<&Value>) -> Option<String> {
+    let last = stats?["last_pass_epoch"].as_i64().filter(|e| *e > 0)?;
+    Some(
+        match stats?["last_verdict"].as_str().filter(|v| !v.is_empty()) {
+            Some(v) => format!("last {} {v}", clock(last)),
+            None => format!("last {}", clock(last)),
+        },
+    )
 }
 
 /// The header from what was read. A stuck shepherd is amber.
 pub fn build(sessions: &[Value], src: Sources) -> Capacity {
     let (live_p, live, unlinked) = live_part(sessions, src.headroom.as_ref());
     let timers = src.timers.as_ref();
-    let mut dispatch = timer_part(TIMERS[0], timers, "");
+    let mut dispatch = timer_part(TIMERS[0], timers, None);
     if let Some(h) = src.headroom.as_ref().and_then(|h| h["held"].as_str()) {
-        dispatch.text += &format!(", held: {h}");
+        dispatch.detail(&format!("held: {h}"));
     }
-    let mut shepherd = timer_part(TIMERS[1], timers, &last_pass(src.shepherd.as_ref()));
+    let mut shepherd = timer_part(TIMERS[1], timers, last_pass(src.shepherd.as_ref()));
     if src.shepherd.as_ref().is_some_and(|x| x["stuck"] == true) {
         shepherd.warn = true;
-        shepherd.text += ", stuck";
+        shepherd.detail("stuck");
     }
     Capacity {
         parts: vec![live_p, dispatch, shepherd],
         live,
         unlinked,
         errors: src.errors,
+        headroom: src.headroom,
     }
 }
 
@@ -269,7 +305,7 @@ mod tests {
         let c = build(
             &sessions(),
             Sources {
-                headroom: Some(json!({"live_runs":2,"max_live":40,"per_pass":3})),
+                headroom: Some(json!({"live_runs":2,"max_live":40})),
                 timers: Some(on()),
                 ..Sources::default()
             },
@@ -278,22 +314,61 @@ mod tests {
         assert_eq!(c.unlinked, 1);
         assert_eq!(
             c.parts[0].text,
-            "4 live: 2 hand, 1 dispatched (2/40 run units, 3 per pass), 1 other"
+            "4 live: 2 hand, 1 dispatched (2/40 run units), 1 other"
         );
         assert!(c.parts.iter().all(|p| !p.warn && p.action.is_none()));
-        // A holder cap under the pace target is the size the header names.
+        // A memory room under the pace target is the size the header names.
         let c = build(
             &sessions(),
             Sources {
-                headroom: Some(json!({"live_runs":2,"max_live":40,"units_max":6,"per_pass":3})),
+                headroom: Some(json!({"live_runs":2,"max_live":40,"units_max":6})),
                 timers: Some(on()),
                 ..Sources::default()
             },
         );
         assert_eq!(
             c.parts[0].text,
-            "4 live: 2 hand, 1 dispatched (2/6 run units, 3 per pass), 1 other"
+            "4 live: 2 hand, 1 dispatched (2/6 run units), 1 other"
         );
+    }
+
+    #[test]
+    fn each_part_is_a_typed_tile_and_its_line_is_built_from_the_same_fields() {
+        let c = build(
+            &sessions(),
+            Sources {
+                headroom: Some(json!({"live_runs":2,"max_live":40,"held":"HOLD"})),
+                timers: Some(on()),
+                ..Sources::default()
+            },
+        );
+        let tile = |p: &Part| (p.name.clone(), p.value.clone(), p.sub.clone());
+        assert_eq!(
+            tile(&c.parts[0]),
+            (
+                "LIVE".into(),
+                "4".into(),
+                "2 hand, 1 dispatched (2/40 run units), 1 other".into()
+            )
+        );
+        assert_eq!(c.parts[1].name, "DISPATCH");
+        assert_eq!(c.parts[1].value, "on");
+        assert!(c.parts[1].sub.starts_with("next ") && c.parts[1].sub.ends_with(", held: HOLD"));
+        assert_eq!(c.parts[1].text, format!("dispatch on, {}", c.parts[1].sub));
+        let mut timers = on();
+        timers.insert("agentctl@shepherd.service".into(), 0);
+        let c = build(
+            &sessions(),
+            Sources {
+                timers: Some(timers),
+                ..Sources::default()
+            },
+        );
+        assert_eq!(
+            tile(&c.parts[2]),
+            ("SHEPHERD".into(), "stopped".into(), String::new())
+        );
+        assert_eq!(c.parts[2].text, "shepherd timer stopped");
     }
 
     #[test]
@@ -334,7 +409,7 @@ mod tests {
     #[test]
     fn timers_that_could_not_be_read_offer_nothing() {
         let c = build(&[], Sources::default());
-        assert_eq!(c.parts[1].text, "dispatch timer unknown");
+        assert_eq!(c.parts[1].text, "dispatch timer not read");
         assert!(c.parts.iter().all(|p| !p.warn && p.action.is_none()));
     }
 
@@ -386,7 +461,7 @@ mod tests {
             &[],
             Sources {
                 headroom: Some(
-                    json!({"live_runs":0,"max_live":40,"per_pass":3,"held":"fleet-assess says HOLD"}),
+                    json!({"live_runs":0,"max_live":40,"held":"fleet-assess says HOLD"}),
                 ),
                 timers: Some(on()),
                 ..Sources::default()
@@ -400,14 +475,10 @@ mod tests {
         let d = std::env::temp_dir().join(format!("hub-capacity-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let h = d.join("headroom.json");
-        std::fs::write(
-            &h,
-            r#"{"live_runs":2,"max_live":40,"per_pass":3,"held":null}"#,
-        )
-        .unwrap();
+        std::fs::write(&h, r#"{"live_runs":2,"max_live":40,"held":null}"#).unwrap();
         let f = Fake::default();
         let c = read(&f, &sessions(), &h);
-        assert!(c.parts[0].text.contains("2/40 run units, 3 per pass"));
+        assert!(c.parts[0].text.contains("2/40 run units"));
         assert!(
             f.calls.borrow().iter().all(|a| a[0] != "fleet-dispatch"),
             "the slow headroom walk is never run"

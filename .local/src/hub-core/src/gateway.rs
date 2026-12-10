@@ -54,7 +54,8 @@ pub struct Team {
     pub budget_duration: Option<String>,
     pub budget_reset_at: Option<String>,
     pub priority: Option<String>,
-    pub note: Option<String>,
+    #[serde(deserialize_with = "crate::display::read::note_opt")]
+    pub note: Option<crate::display::Shown>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -114,7 +115,7 @@ pub struct Conf {
 }
 
 /// The inputs, read once with the rest of the tab.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Read {
     pub snapshot: Option<Snapshot>,
     pub confs: Vec<Conf>,
@@ -920,6 +921,7 @@ mod tests {
             confs: vec![ke],
             errors: vec![],
         };
+        crate::assert_reads_back(&r);
         let c = build(&r, &Burn::default(), NOW, Keys::default());
         assert_eq!(
             row(&c, "comms-triage").status,

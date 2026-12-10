@@ -156,6 +156,7 @@ log_lines() {
   fi
   proof_lib && sd=$(proof_state_dir)
   [ -n "$sd" ] && [ -r "$sd/runs.jsonl" ] || return 1
+  # bounded: arithmetic, one number
   jq -rs --argjson s $(($(now) - TRIAGE_LOG_HOURS * 3600)) \
     'map(select((.finished // 0) >= $s and (.err[0] | type) == "number" and (.err[1] | type) == "number"
       and .err[1] >= .err[0])) | sort_by(.finished)[] | [.name, .err[0], .err[1]] | @tsv' "$sd/runs.jsonl" 2>/dev/null |
@@ -234,6 +235,44 @@ hold_ledger() {
     def on($f): map(select(.forge == $f and (.repo | ascii_downcase) == $want)) | first | select(.);
     (on("github") | "\(.repo) \(.base)") // (on("forgejo") | "forgejo:\(.repo | ascii_downcase) \(.base)")
       // (on("prs-only") | "prs-only \(.base)") // $fallback'
+}
+
+# hold_moved <merges, one a line> -> the merges, one a line, each GitHub repo the run ledger does not list renamed to the slug
+# GitHub answers for it. A merge is recorded under its repo's slug at the time, and a moved repo's
+# old slug is in no list: Kblack0610/.dotfiles became kblack0610-lab/.dotfiles on 2026-12-08, and
+# its merges from before then read "not in the run ledger" and were held against nothing. A repo
+# that did not move, a failed read, an unreadable list, or a move to a slug the ledger does not list keeps its
+# slug, which hold_reds then names.
+# A repo can move again (this one moved a second time the same day), and each answer is kept (hold_memo),
+# so a kept answer the ledger does not list is followed a few hops: the first move's memo alone held every
+# merge under the oldest slug against the middle one, which no list names, and left reds_unfixed unread.
+hold_moved() {
+  local listed repo to next hop moved='{}'
+  listed=$("$SCHEDULES_SYNC" repos 2>/dev/null | jq -c 'map(.repo | ascii_downcase)' 2>/dev/null) || listed=''
+  [ -n "$listed" ] || { printf '%s\n' "$1"; return 0; }
+  while IFS= read -r repo; do
+    to=$(hold_memo "moved_${repo//\//_}" hold_moved_to "$repo") || continue
+    # bounded: a repo moved more than three times, or a hop that cannot be read, keeps its slug, which hold_reds names
+    for hop in 1 2 3; do
+      ! jq -e --arg r "${to,,}" 'index($r)' <<<"$listed" >/dev/null || break
+      next=$(hold_memo "moved_${to//\//_}" hold_moved_to "$to") || break
+      to=$next
+    done
+    jq -e --arg r "${to,,}" 'index($r)' <<<"$listed" >/dev/null || continue
+    moved=$(jq -c --arg f "$repo" --arg t "$to" '. + {($f): $t}' <<<"$moved")
+  # bounded: listed is the ledger's repo list (tens of slugs), moved one pair per moved repo
+  done < <(jq -rn --argjson l "$listed" '[inputs.repo] | unique[] | select(ascii_downcase | IN($l[]) | not)' <<<"$1")
+  # bounded: one old -> new slug pair per moved repo
+  jq -c --argjson m "$moved" '.repo = ($m[.repo] // .repo)' <<<"$1"
+}
+
+# hold_moved_to <owner/repo> -> the slug GitHub answers for it; rc 1 when that is the same slug, so hold_memo
+# keeps only a move, never a "not moved" that the repo's next move would make wrong.
+hold_moved_to() {
+  local to
+  to=$(gh api "repos/$1" --jq .full_name 2>/dev/null) || return 1
+  [ -n "$to" ] && [ "${to,,}" != "${1,,}" ] || return 1
+  printf '%s\n' "$to"
 }
 
 # hold_runs <owner/repo> -> the runs main's pushes started, from main_runs (exit 3: the run ledger
@@ -382,6 +421,7 @@ hold_reds() {
   # pr: and merged: are lists in step, one PR per repo (agent-land)
   merges=$(bench_store hold-merges <<<"$2") || return 1
   [ -n "$merges" ] || return 0
+  merges=$(hold_moved "$merges") || return 1
   if since=$(watch_tripped_since "$w" "$t"); then
     near=$(bench_store hold-trip-near --since "$since" --hold-s "$h" <<<"$merges") || { near=''; unread=1; }
     if [ -n "$near" ]; then
@@ -490,8 +530,8 @@ quarantined_watches() {
 # reds_json <now> -> one JSON object a line per red queue item queued in the last REDS_DAYS, then
 # per merged cleanup item (cleanup: true, its outcome the hold: the reds line of the usage above): what
 # was red, its cause, when it was queued and finished, its PR and merge, and its outcome. A merged
-# fix is "fixed" only while nothing it was queued for is red now; red again with the watch's trip
-# after the merge is "came back", red the whole time is "still red", red now with its row routed
+# fix is "fixed" only while nothing it was queued for is red now and no later item was queued for the same red
+# (came_back in src/bench/reds.rs; the loop that left fleet-bottleneck 9 "fixed" merges in 7 days, 2026-12-07); either is "came back", red the whole time is "still red", red now with its row routed
 # to alert is "alert route" (its owner item files the ask and fixes the rest, so a merge alone does not clear it), and
 # red now with its row routed to owned:<row>, or its watch held by a live quarantine taken after the
 # merge, is "owned" (its owner is that row or the quarantine's, so no merge of this item clears it).
@@ -549,5 +589,7 @@ cmd_reds() {
   fi
   if [ "$json" = 1 ]; then [ -z "$rows" ] || printf '%s\n' "$rows"; return 0; fi
   [ -n "$rows" ] || { echo "no red fix queued in the last $REDS_DAYS days"; return 0; }
-  bench_store reds-table --days "$REDS_DAYS" <<<"$rows"
+  # looping: a red queued again after TRIAGE_CAUSE_BACKS or more of its items closed ok (no cancelled, no-fix or
+  # unmerged-PR close, which cause_backs does not count either), the loop triage gives one owner
+  bench_store reds-table --days "$REDS_DAYS" --backs "$TRIAGE_CAUSE_BACKS" <<<"$rows"
 }

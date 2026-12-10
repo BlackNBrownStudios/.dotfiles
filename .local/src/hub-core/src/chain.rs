@@ -13,6 +13,7 @@
 use serde::Serialize;
 
 use crate::bar::{BarCandidate, BarHost, BarSession, Count, Ready};
+use crate::display::Shown;
 use crate::flow::{Node, Rail, Target};
 use crate::queue::{Closed, Queue, State};
 use crate::stage_switch::Stages;
@@ -42,7 +43,8 @@ pub struct ChainNode {
     pub why: Option<String>,
     /// The lines above the rows that sum the whole stage up, outside the `ROWS_MAX` cap (a surface
     /// still fits them to its own line cap): the Running node's one line per machine (`razer-laptop 1 running, 14 free (opus 1)`), then `N running with no session` when a running item has none. Empty on every other node.
-    pub summary: Vec<String>,
+    #[serde(serialize_with = "crate::display::as_texts")]
+    pub summary: Vec<Shown>,
     /// The dropdown rows, worst first, at most `ROWS_MAX`.
     pub rows: Vec<String>,
     /// Rows past the cap: the `+N more`.
@@ -459,7 +461,7 @@ impl Chain {
                 sub: sub_of(&st.id, f),
                 tone,
                 why,
-                summary: l.summary,
+                summary: l.summary.iter().map(|s| Shown::sub(s)).collect(),
                 rows: l.rows,
                 more: l.more,
                 head: l.head,

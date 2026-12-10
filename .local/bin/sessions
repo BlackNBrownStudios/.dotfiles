@@ -3,6 +3,8 @@
 # agent-facing registry written by stop-post.d/80-session-register.sh.
 #
 #   sessions list [project] [--all] [-n N]   show registered sessions (newest first)
+#                                            a project that shares a repo's checkout (notes-cockpit, agent-runtime) lists the
+#                                            repo's sessions the queue credits to it
 #   sessions live                            only the sessions running right now
 #   sessions resume <id|prefix|--pick>       reopen a session (claude-acct run -r), cd'ing to its repo
 #   sessions prompts <id|prefix>             every prompt you typed in it; enter jumps to it in the live pane
@@ -144,10 +146,36 @@ live_marker() {
   esac
 }
 
+# A lab project that shares a repo's checkout (notes-cockpit, agent-runtime: project-map `repo`) has no
+# registry of its own, since a session registers under the repo it ran in. Its sessions are the ones the
+# queue credits to it (the items' `project`, as project_credit sets it), read this far back.
+CREDIT_DAYS=60
+
+# credited_ids <project> -> the session ids of the queue items credited to <project>, one per line.
+credited_ids() {
+  agent-queue list --json --state all --since "${CREDIT_DAYS}d" 2>/dev/null \
+    | jq -r --arg p "$1" 'select(.project == $p and (.sessions // "") != "") | .sessions | split(" ")[]' 2>/dev/null \
+    | sort -u
+}
+
+# scope_lines <project|--all> -> the registry lines of that scope: its own, or for a project with a
+# `repo` of another name, that repo's lines of the sessions the queue credits to it.
+scope_lines() {
+  local repo="" ids
+  [ "${1:-}" = "--all" ] || repo="$(project_field "$1" repo)"
+  if [ -n "$repo" ] && [ "$repo" != "$1" ] && [ ! -s "$SESS_ROOT/$1/sessions.jsonl" ]; then
+    ids="$(credited_ids "$1")"
+    [ -n "$ids" ] || return 0
+    registry_lines "$repo" | jq -c --arg ids "$ids" 'select(.session_id as $s | $ids | split("\n") | index($s))' 2>/dev/null
+  else
+    registry_lines "$1"
+  fi
+}
+
 rows_tsv() {
   # tsv: id \t updated_epoch \t edits \t project \t transcript \t first_prompt
   # (newest first). Empty fields become "-" - see live_lines for why.
-  registry_lines "$1" \
+  scope_lines "$1" \
     | jq -rc '[.session_id, (.updated|tostring), (.edits|tostring), .project,
                (.transcript // "-"),
                (.first_prompt // "" | gsub("[\\n\\t\\r]+"; " ") | gsub("  +"; " "))]
@@ -726,6 +754,7 @@ prompt_rows() {
   # <command-name>; a `!cmd` as "! cmd"; a paste as its text. Any other prompt, `<div>` too, shows.
   local hp
   hp=$(harness_prefixes_json) || { echo "sessions: no harness notices in $HARNESS_PREFIXES" >&2; return 1; }
+  # bounded: a number, flag or timestamp
   jq -r --argjson hp "$hp" 'select(.type == "user" and (.isSidechain | not) and (.isMeta | not)
                 and (.isCompactSummary | not) and .timestamp != null)
     | .message.content as $c
