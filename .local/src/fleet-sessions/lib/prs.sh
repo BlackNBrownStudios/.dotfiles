@@ -83,9 +83,15 @@ prs_prefetch() {
 prs_for() {
   local key
   key="$(prs_key "$1")" || return 0
-  pass_fill "$key" prs_for_fill "$1" "$key"
-  [ ! -f "$key.failed" ] || blind_row
+  prs_fill "$1" "$key"
   cat "$key"
+}
+
+# prs_fill <dir> <key>: fill prs_for's pass cache <key> (prs_key) and its files beside it, and print nothing, for
+# a caller that reads <key> or a file beside it itself: a `prs_for > /dev/null` read the whole PR table to drop it.
+prs_fill() {
+  pass_fill "$2" prs_for_fill "$1" "$2"
+  [ ! -f "$2.failed" ] || blind_row
 }
 
 # prs_for_fill <dir> <key>: prs_for's rows, under pass_fill, with its trains, queue, slot and failed files beside <key>.
@@ -118,7 +124,7 @@ prs_for_fill() {
 train_of() {
   local key n head members
   key="$(prs_key "$1")" || return 0
-  prs_for "$1" > /dev/null
+  prs_fill "$1" "$key"
   [ -f "$key.trains" ] || return 0
   while IFS=$'\t' read -r n head members; do
     [[ " $members " == *" $2 "* ]] && git -C "$1" merge-base --is-ancestor "$3" "$head" 2>/dev/null \
@@ -156,7 +162,7 @@ train_lapse() {
 queued_in() {
   local key
   key="$(prs_key "$1")" || return 1
-  prs_for "$1" > /dev/null
+  prs_fill "$1" "$key"
   [ -f "$key.queued" ] && grep -qxF "$2" "$key.queued"
 }
 
@@ -165,7 +171,7 @@ queued_in() {
 pr_queue_depth() {
   local key
   key="$(prs_key "$1")" || return 0
-  prs_for "$1" > /dev/null
+  prs_fill "$1" "$key"
   [ ! -f "$key.queued" ] || grep -c . "$key.queued"
 }
 
@@ -174,7 +180,7 @@ pr_queue_depth() {
 # says neither.
 queue_place() {
   local key k=""
-  key="$(prs_key "$1")" && prs_for "$1" > /dev/null
+  key="$(prs_key "$1")" && prs_fill "$1" "$key"
   if [ -n "$key" ] && [ -f "$key.slot" ] && grep -qxF "$2" "$key.slot"; then echo "holds the landing slot"; return; fi
   [ -z "$key" ] || [ ! -f "$key.queued" ] || k="$(grep -nxF "$2" "$key.queued" | cut -d: -f1)"
   if [ -n "$k" ]; then echo "about $k of $(grep -c . "$key.queued") in the landing queue"; else echo "waiting its landing turn"; fi
@@ -564,7 +570,7 @@ merged_prs() {
 session_prs() {
   local f="$1" prs repo
   [ -f "$f" ] || { echo '[]'; return; }
-  prs="$(so_session_metrics "$f" | so_canon_claims "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" 2>/dev/null | jq -c '.prs // []')" \
+  prs="$(so_session_prs "$f" | so_canon_claims "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" 2>/dev/null | jq -c '.prs // []')" \
     || { unreadable "PR claims (project map or alias list)"; blind_row; echo '[]'; return; }
   [ -n "$prs" ] || { echo '[]'; return; }
   # a repo's whole PR list goes through a pipe, never argv: it outgrows an argument's 128 KB
