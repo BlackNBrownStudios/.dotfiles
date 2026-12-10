@@ -80,10 +80,10 @@ watch_close_check() {
 }
 
 # close_end <status> <end> <item file> -> the end_reason a close records: <end> as given, but `stopped` for a failed close
-# of a merge train's own item (auto:train, closed by its runner, which has no session to classify) with none, so the
+# of a merge train's own item (auto:train, closed by its runner, which has no session to classify) with none and no reason already on it, so the
 # close says why (ar-8501: 18 such closes counted uncaused by fleet-bench).
 close_end() {
-  if [ "$1:$2:$(fm_get "$3" from)" = failed::auto:train ]; then echo stopped; else echo "$2"; fi
+  if [ "$1:$2:$(fm_get "$3" from):$(fm_get "$3" end_reason)" = failed::auto:train: ]; then echo stopped; else echo "$2"; fi
 }
 
 # move <slug> <state> [--status s] [--end reason] [--if <state>] -- --end records why the run ended
