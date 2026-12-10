@@ -13,11 +13,11 @@ use axum::http::{header, StatusCode};
 use axum::middleware::Next;
 use axum::response::Response;
 
-pub const SLOW: Duration = Duration::from_secs(2);
-
-/// A failed answer larger than `ERROR_BODY_MAX`, or of unknown length, is passed on untouched and
-/// logged without its words: an error body is one line.
+// A failed answer larger than `ERROR_BODY_MAX`, or of unknown length, is passed on untouched and
+// logged without its words: an error body is one line.
 use crate::audit::ERROR_BODY_MAX;
+
+pub const SLOW: Duration = Duration::from_secs(2);
 
 /// What one request's line says, or None when it answered in time.
 fn verdict(status: Option<StatusCode>, took: Duration) -> Option<&'static str> {
