@@ -392,6 +392,13 @@ unstart_row() {
     notes ${prof:+--profile "$prof"} ptask "${row%%:*}" "${flag[@]}" "$verb" "${row#*:}" ${why[@]+"${why[@]}"} >/dev/null 2>&1
 }
 
+# takes_feed <board> <id> <feed> -> "<profile><US><lane>" of the open or started row <id> on <board> in a
+# `notes board --json` feed, nothing when no row matches; US is \x1f, so an empty profile keeps its place.
+takes_feed() {
+  jq -r --arg p "$1" --arg k "$2" 'first(.rows[]? | select(.project == $p and .id == $k and (.state == "open" or .state == "doing"))
+    | [.profile // "", .lane // "agent"] | join("\u001f")) // empty' <<<"$3" 2>/dev/null
+}
+
 # unstart_takes <board>:<id>... -- each taken row un-started on its own sheet and lane, unless a live item still
 # takes or works it (live_owner row). A row no longer open is left. Fails when notes does, naming the row.
 unstart_takes() {

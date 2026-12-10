@@ -92,14 +92,19 @@ fn registry(c: &Call) -> Option<Registry> {
 /// Why a row's owner could not be read: a lock that stayed busy (the miss is written) is told apart
 /// from any other failure, which stops the whole command as `store_rc` stops it.
 #[derive(Debug, PartialEq)]
-enum Unread {
+pub(super) enum Unread {
     Busy,
     Stop(String),
 }
 
 /// The slug of a live item that works the row `<board>:<id>`, read under the shared queue lock unless the
 /// caller holds one.
-fn row_owner(c: &Call, dir: &Path, own_plan: &str, row: &str) -> Result<Option<String>, Unread> {
+pub(super) fn row_owner(
+    c: &Call,
+    dir: &Path,
+    own_plan: &str,
+    row: &str,
+) -> Result<Option<String>, Unread> {
     match read_shared(c, dir, || owners::active_items(dir)) {
         Ok(Ok(items)) => story::row_owner(&items, row, own_plan).map_err(Unread::Stop),
         Ok(Err(_)) => Err(Unread::Busy),
