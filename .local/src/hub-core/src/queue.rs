@@ -588,13 +588,7 @@ impl Item {
     /// opened item: its session, project and board row, then each PR and that PR's CI runs.
     pub fn links(&self) -> Vec<ItemLink> {
         let mut out = vec![];
-        let mut add = |what, text: &str, link| {
-            out.push(ItemLink {
-                what,
-                text: text.to_string(),
-                link,
-            })
-        };
+        let mut add = |what, text: &str, link| out.push(ItemLink::new(what, text, link));
         // A session page is found by the item it worked (`session_page::find`), live or ended.
         if let Some(s) = self.session.as_deref().filter(|s| !s.is_empty()) {
             add("session", s, Link::to(Kind::Session, self.slug.clone()));
@@ -961,6 +955,16 @@ pub struct ItemLink {
     pub text: String,
     #[serde(rename = "href")]
     pub link: Link,
+}
+
+impl ItemLink {
+    pub fn new(what: &'static str, text: &str, link: Link) -> ItemLink {
+        ItemLink {
+            what,
+            text: text.to_string(),
+            link,
+        }
+    }
 }
 
 /// Each PR a record names, then that PR's CI runs: the tail of `Item::links` and `Red::links`.

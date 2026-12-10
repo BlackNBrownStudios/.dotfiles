@@ -25,6 +25,11 @@ pub fn no_data_from(source: &str) -> String {
     format!("{NO_DATA} from {source}")
 }
 
+/// `nothing read: <why>`: a block whose file could not be read says so in these words on both surfaces.
+pub fn nothing_read(why: &str) -> String {
+    format!("nothing read: {why}")
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", content = "detail", rename_all = "snake_case")]
 pub enum State {

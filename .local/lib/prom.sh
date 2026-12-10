@@ -1,4 +1,4 @@
-# shellcheck shell=bash disable=SC2034  # PROM_URL, W and LONG_RUN_SECS are for the scripts that source this
+# shellcheck shell=bash disable=SC2034  # PROM_URL and W are for the scripts that source this
 # prom.sh - the one bash Prometheus reader, for the waybar load, health and trader chips
 # (.config/waybar/load.sh, health.sh, trader.sh) and the fleet scripts. The hub board
 # is Rust (.local/src/hub-tui) and reads through hub-core's prom module.
@@ -24,10 +24,6 @@ PROM_URL="${CC_PROM_URL:-https://prometheus.example.com}"
 
 # Scrape-target labels, stripped so two exporter pods during a rollout read as one row.
 W='max without (instance, pod, job, namespace, service, endpoint, container)'
-
-# A job running longer than this shows its time amber: playground ci.md calls a gate that
-# runs past about an hour a bug to fix, not a wait.
-LONG_RUN_SECS=3600
 
 # prom_label_re <json array> -> its values as one PromQL `=~` alternation, each cut to [A-Za-z0-9_-] so
 # config text cannot break out of the matcher; nothing for no value or a malformed array.

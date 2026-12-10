@@ -241,7 +241,7 @@ mod tests {
         };
         let q = Query {
             q: "shep".into(),
-            ks: stack::MISSING.into(),
+            ks: hub_core::vocab::MISSING.into(),
             ..Default::default()
         };
         let v: serde_json::Value = serde_json::from_str(&render(&s, &q)).unwrap();

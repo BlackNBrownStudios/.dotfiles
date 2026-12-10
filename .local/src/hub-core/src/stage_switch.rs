@@ -112,7 +112,7 @@ impl Stages {
             let why = h.reason.full();
             // `-` is a hold with no end: the human's is one set until released, which only their
             // release ends (agent-hold release takes `--by human` for it, ar-7723).
-            let human = h.by == crate::holds::HUMAN;
+            let human = h.by == crate::vocab::HUMAN;
             let until = match (h.until.as_str(), human) {
                 ("" | "-", true) => " until released".to_string(),
                 ("" | "-", false) => String::new(),

@@ -10,12 +10,12 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::costs::DAY;
+
 /// An item in review longer than this turns Marketing amber (the plan's telemetry rule).
 pub const STALE_DAYS: i64 = 7;
 /// How far back the tab lists a sent item.
 pub const SENT_DAYS: i64 = 30;
-
-const DAY: i64 = 86_400;
 
 /// The image types a preview may be, and the content type each is served as.
 const IMAGES: [(&str, &str); 5] = [

@@ -7,6 +7,14 @@
 pub use agent_core::vocab::Vocab;
 use serde::{Deserialize, Serialize};
 
+/// The words two or more tables print the same way: the state filter that keeps every row, the
+/// human (a hold's owner, a check that only a person signs off), a source that is not there, and a
+/// check that does not exist yet (a TODO, never a failure: rule 6).
+pub const ALL: &str = "all";
+pub const HUMAN: &str = "human";
+pub const MISSING: &str = "missing";
+pub const NOT_YET: &str = "not yet";
+
 /// The Queue table's STATE words that need saying: an item not started (`queue::State::Queued`),
 /// and a running or review item that is stuck (`queue::QueueRow::state_word`).
 pub const QUEUE: &[(&str, &str)] = &[
