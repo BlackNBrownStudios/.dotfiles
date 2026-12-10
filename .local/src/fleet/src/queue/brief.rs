@@ -444,7 +444,8 @@ mod tests {
         assert_eq!(cut_closed("x<!--a\nb-->y", false), "x<!--a\nb-->y");
         assert_eq!(cut_closed("x<!--a\n<!--b-->y", false), "x<!--a\ny");
         assert_eq!(cut_open("x<!--a\nb-->y", false), "x<!--a\nb-->y");
-        assert_eq!(cut_open("x<!--a-->y<!--b", false), "x<!--a-->y");
+        // Greedy from the first marker on the last line (jq: "x").
+        assert_eq!(cut_open("x<!--a-->y<!--b", false), "x");
         assert_eq!(cut_open("a\nx <!--b\n", false), "a\nx \n");
         assert_eq!(cut_open("a\nx <!--b\n\n", false), "a\nx <!--b\n\n");
         // The leading form takes the whitespace run before the marker, and only that run.
