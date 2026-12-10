@@ -30,7 +30,6 @@ pub struct Sources<'a> {
     pub verdicts: Option<&'a Path>,
     pub headroom: Option<&'a Path>,
     pub passes: Option<&'a Path>,
-    pub cap: Option<&'a Path>,
     pub low_water: Option<f64>,
     pub holder: &'a str,
 }
@@ -164,7 +163,6 @@ pub fn json(src: &Sources) -> Result<Value, String> {
         headroom: first_where(src.headroom, |v| matches!(v, Value::Obj(_))),
         passes: passes_at(src.passes, t),
         profile: src.profile.to_string(),
-        cap: all(src.cap),
         low_water: or_null(src.low_water),
         holder: src.holder.to_string(),
     };

@@ -9,8 +9,8 @@
 //! - release -> channels: a Deployment's version, else its commit; or the pin; or what the
 //!   channel reads live ([`reached`]).
 //! - run -> release: the Deployment whose URL names the run, else a run on the tag itself, else
-//!   the tag its run name names (`Release builds of <tag>`, `Steam (<game> of <run id>)`) or its log
-//!   named (`run-tags.jsonl`, [`RunTag`]).
+//!   the tag its run name names (`Release builds of <tag>`, `Steam (<game> of <run id>)`, a cut's
+//!   `Cut v<version>`) or its log named (`run-tags.jsonl`, [`RunTag`]).
 //! - run -> PR: a run on a PR's merge commit, else on its branch while it was open.
 //! - PR -> item -> row and session: the item whose `pr:` names it.
 //! - run -> owner: the live session on its branch, else the session of its PR's item.
@@ -83,6 +83,56 @@ pub struct Line {
     /// The registry's `releaseFrom` as the collector read it: where the line starts. None: the
     /// project has no line, and all of its history is legacy.
     pub from: Option<String>,
+    /// What the release branch holds past the newest tag; None in a snapshot written before it.
+    pub ahead: Option<Ahead>,
+}
+
+/// The commits on a project's release branch past its newest tag (under its path in a monorepo):
+/// what its next cut ships. `error` says why they were not counted.
+#[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
+#[serde(default)]
+pub struct Ahead {
+    /// The remote ref read, `origin/develop`.
+    pub r#ref: Option<String>,
+    pub head: Option<String>,
+    pub commits: u64,
+    /// The release-cut lane's workflow for the project; None when no lane cuts it.
+    pub cut_workflow: Option<String>,
+    /// The lab's open version, the one the next cut tags (`v1.1.2`).
+    pub version: Option<String>,
+    pub error: Option<String>,
+}
+
+impl Line {
+    /// What waits to be cut past the newest tag ([`Ahead::text`]); empty with no `ahead` fact.
+    pub fn waiting_text(&self) -> String {
+        let newest = self.tags.first().map_or("", |t| t.version.as_str());
+        self.ahead
+            .as_ref()
+            .map(|a| a.text(newest))
+            .unwrap_or_default()
+    }
+}
+
+impl Ahead {
+    /// `v1.1.2 waiting to cut (3 commits)`; `3 commits not cut, no cut workflow` when no lane cuts
+    /// the project; empty with nothing past the tag or nothing counted. `newest` is the newest tag's
+    /// bare version: an open version that equals it (the roll has not run yet) is not named.
+    pub fn text(&self, newest: &str) -> String {
+        if self.error.is_some() || self.head.is_none() || self.commits == 0 {
+            return String::new();
+        }
+        let commits = agent_core::fmt::counted(self.commits as usize, "commit");
+        let version = self
+            .version
+            .as_deref()
+            .filter(|v| v.trim_start_matches('v') != newest);
+        match (&self.cut_workflow, version) {
+            (Some(_), Some(v)) => format!("{v} waiting to cut ({commits})"),
+            (Some(_), None) => format!("{commits} waiting to cut"),
+            (None, _) => format!("{commits} not cut, no cut workflow"),
+        }
+    }
 }
 
 /// One channel a release reached: a successful Deployment of it, or the gitops pin that names it.
@@ -132,7 +182,8 @@ pub struct Shipment {
 
 /// The release a run made or ran for. It serializes with the `href` of its release page
 /// (`release_page::link`), so every surface that shows the tag links it the same way.
-#[derive(Debug, Default, Clone, PartialEq)]
+/// `href` is derived, so a read of it (a kept builds read) drops it and writes it again.
+#[derive(Deserialize, Debug, Default, Clone, PartialEq)]
 pub struct RunRelease {
     pub project: String,
     pub tag: String,
@@ -302,11 +353,23 @@ pub struct RunTag {
     pub of: Option<u64>,
 }
 
-/// What a run names as its release: a tag, or another run whose tag it carries.
+/// What a run names as its release: a tag, another run whose tag it carries, or the tag a cut
+/// makes, which a failed cut never made.
 #[derive(Debug, Clone, PartialEq)]
 enum Named {
     Tag(String),
     Run(u64),
+    Cut(String),
+}
+
+/// The version a cut run cuts, from cut.yml's `run-name` (`Cut v0.5.8 at <sha>`, ucp#3567):
+/// `0.5.8`, whose tag is `v0.5.8`. The version is `X.Y.Z`, with any `-suffix` kept.
+pub(crate) fn cut_version(title: &str) -> Option<&str> {
+    let word = title.strip_prefix("Cut v")?.split_whitespace().next()?;
+    let core = word.split_once('-').map_or(word, |(c, _)| c);
+    let parts: Vec<&str> = core.split('.').collect();
+    let numeric = |p: &&str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit());
+    (parts.len() == 3 && parts.iter().all(numeric)).then_some(word)
 }
 
 /// What a run name names after its last ` of `: a tag (`Release builds of v0.5.0`) or, all
@@ -327,7 +390,7 @@ fn titled(title: &str) -> Option<Named> {
 }
 
 /// Every run tag the backfill kept (see [`RunTag`]), and a line when the file did not read. No
-/// file is none kept yet, not an error.
+/// file is none kept yet, not an error; nor is a line with no tag (a log that named none).
 pub fn read_run_tags(path: &Path) -> (Vec<RunTag>, Vec<String>) {
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
@@ -339,7 +402,8 @@ pub fn read_run_tags(path: &Path) -> (Vec<RunTag>, Vec<String>) {
         .lines()
         .filter(|l| !l.trim().is_empty())
         .filter_map(|l| match serde_json::from_str::<RunTag>(l) {
-            Ok(t) if t.id > 0 && (t.tag.is_some() || t.of.is_some()) => Some(t),
+            // A log that named nothing is kept with no tag so it is read once: it joins no run.
+            Ok(t) if t.id > 0 => (t.tag.is_some() || t.of.is_some()).then_some(t),
             _ => {
                 bad += 1;
                 None
@@ -697,14 +761,19 @@ impl<'a> Graph<'a> {
         names.join(", ")
     }
 
-    /// What a run names as its release: its run name's tag or run (the workflow's `run-name:`,
-    /// never a commit message), else its log's.
+    /// What a run names as its release: its run name's tag, run or cut (the workflow's
+    /// `run-name:`, never a commit message), else its log's.
     fn named(&self, r: &Run) -> Option<Named> {
-        titled(&r.workflow).or_else(|| self.logged.get(&(repo_key(&r.repo), r.id)).cloned())
+        titled(&r.workflow)
+            .or_else(|| cut_version(&r.workflow).map(|v| Named::Cut(format!("v{v}"))))
+            .or_else(|| self.logged.get(&(repo_key(&r.repo), r.id)).cloned())
     }
 
     /// run -> release, the run's own: the Deployment whose URL names the run, else a run on one
-    /// of the line's tags (a tag push), else the line's tag its name or log names.
+    /// of the line's tags (a tag push), else the line's tag its name or log names. A cut run
+    /// joins the tag it made; one that made none (it failed) joins that tag of its repo's one
+    /// release line all the same, so a failed cut shows on the release page; with several
+    /// release lines in the repo (a monorepo) it joins none and is not shown.
     pub fn release(&self, r: &Run) -> Option<RunRelease> {
         self.own(r, self.named(r).as_ref())
     }
@@ -724,8 +793,23 @@ impl<'a> Graph<'a> {
         };
         on(&r.branch).or_else(|| match named? {
             Named::Tag(t) => on(t),
+            Named::Cut(t) => on(t).or_else(|| {
+                Some(RunRelease {
+                    project: self.cut_line(&repo)?,
+                    tag: t.clone(),
+                })
+            }),
             Named::Run(_) => None,
         })
+    }
+
+    /// The project of `repo`'s one `release` line, the line its cuts tag; none with several.
+    fn cut_line(&self, repo: &str) -> Option<String> {
+        let mut of = self.i.lines.iter().filter(|(_, l)| {
+            l.line == "release" && l.repo.as_deref().map(repo_key).as_deref() == Some(repo)
+        });
+        let (project, _) = of.next()?;
+        of.next().is_none().then(|| project.clone())
     }
 
     /// Each run's PRs, owner and release. A run with no release of its own that uploads another

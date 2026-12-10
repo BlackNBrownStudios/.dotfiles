@@ -32,7 +32,7 @@ const ctx = vm.createContext({
   history: { url: "", replaceState(a, b, u) { this.url = u; } },
   fetch: async (url) => { asked.push(url); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => body }; },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "log.js", "table.js", "actions.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "log.js", "actions.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
 const ast = run("ast");
 
@@ -207,7 +207,7 @@ test("a page switch drops an idle action bar that is neither drawn nor in a held
   doc.querySelectorAll = (sel) => (sel === "[data-abar]" ? [{ dataset: { abar: "drawn" } }] : []);
   try {
     run(`AB.rows = [{ name: "x", label: "X", describe: "x", params: [{ name: "why", required: true }], confirm: "yes" }];
-      AB.bars = {}; AB.armed = {}; AB.vals = {}; AB.busy = {}; AB.msg = {};
+      AB.bars = {}; AB.armed = {}; AB.vals = {}; AB.msg = {};
       ["gone", "armed", "typed", "drawn", "held"].forEach((k) => actBar(k, ["x"]));
       AB.armed.armed = { name: "x", twice: false }; AB.vals.typed = { why: "a" };
       PAINT_HELD.set({}, { html: '<div>' + actBar("held", ["x"]) + '</div>', open: null })`);

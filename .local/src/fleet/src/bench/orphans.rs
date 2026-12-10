@@ -3,7 +3,7 @@
 //! orphan_started_rows were. The jq that found the orphaned rows (row_owned) stays in chain.sh until
 //! its one home is out of fleet-dispatch's bash (P73); these take its rows as a JSON array.
 
-use super::pipeline::epoch;
+use super::live::epoch;
 use crate::json::{self, Value};
 use crate::queue::lock::{flock_within, Mode};
 use std::fs::{self, OpenOptions};
@@ -34,7 +34,9 @@ pub fn row_last(ingest: &Path, actions: &[&str]) -> String {
         if !named(id) || !named(from) || !matches!(e.at("ts"), Value::Str(_)) {
             continue;
         }
-        let Some(t) = epoch(e.at("ts")) else { continue };
+        let Some(t) = e.at("ts").as_str().and_then(epoch) else {
+            continue;
+        };
         let k = format!("{}:{}", from.text(), id.text());
         match last.iter_mut().find(|(x, _)| *x == k) {
             Some(slot) => slot.1 = slot.1.max(t),

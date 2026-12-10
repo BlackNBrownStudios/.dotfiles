@@ -1,7 +1,7 @@
 //! Sessions' Runners inner tab: hub-core's `fleet`, shared with the TUI. The files are read on
 //! every request, so a file event shows at once; judge-eval's answer, the one slow part (seconds),
-//! is kept (`Cache`) and handed in. A runner's page (`/api/fleet/runner?name=`) is read only when
-//! it is opened, from the same kept judge-eval. The accounts, tokens and Langfuse are the Costs tab's (costs.rs).
+//! is kept (`Cache`) and handed in, waited on cold at most `COLD_WAIT`. A runner's page
+//! (`/api/fleet/runner?name=`) is read only when it is opened, from the same judge-eval read. The accounts, tokens and Langfuse are the Costs tab's (costs.rs).
 //! The answer judge's verdicts are a table of their own under the `v` key prefix (`vq`, `vs`,
 //! `vsort`, `vdir`), on Log's Judges section and on the ask-judge runner page alike.
 
@@ -10,9 +10,10 @@ use hub_core::table::View;
 use serde::Deserialize;
 use serde_json::Value;
 
+use std::time::Duration;
 use tokio::sync::broadcast;
 
-use crate::cache::{failed, off, EventCache};
+use crate::cache::{self, failed, off, within, EventCache, Keep};
 use crate::infra::{paged, with_tables, ViewQuery};
 use crate::Shared;
 
@@ -22,14 +23,25 @@ const KINDS: [&str; 1] = ["fleet"];
 /// Not every ledger judge-eval scores pushes an event, and a verdict a minute late changes no
 /// decision, so its answer is not kept past this.
 const READ_FOR_SECS: u64 = 60;
+/// judge-eval took 35 s at the median on razer, so the floor sits just under the TTL
+/// (`cache::EVENT_FLOOR`).
+// mechanism: a bound on how often a costly read reruns, no operator choice
+const READ_EVERY: Duration = Duration::from_secs(45);
 
 /// The one kept `judge-eval --all --json`, which Runners, Log's Judges and a judge's runner page
-/// read. A failed run is not kept, so the next request runs it again.
+/// read. A failed run is not kept, so the next request runs it again. It is kept across a restart
+/// too (`warm::kept`): cold, Runners waited the whole 35 s run and never drew within the deploy
+/// check's 20 s (plan why-are-load-times-jiggly-breeze, P7d).
 pub struct Cache(EventCache<Result<String, String>, READ_FOR_SECS>);
 
 impl Cache {
     pub fn new(events: broadcast::Receiver<String>) -> Self {
-        Cache(EventCache::new(events, &KINDS, "judge-eval"))
+        Cache(EventCache::new(events, &KINDS, "judge-eval").at_most_every(READ_EVERY))
+    }
+
+    /// Its judge-eval answer, kept across a restart (`warm::kept`).
+    pub(crate) fn keep(&self) -> &dyn Keep {
+        &self.0
     }
 
     pub async fn judge_eval(&self) -> Result<String, String> {
@@ -102,9 +114,49 @@ pub struct RunnerQuery {
     pub view: ViewQuery,
 }
 
-/// A runners read: the files afresh, judge-eval's answer from the kept one.
-pub async fn get(c: &Cache, q: FleetQuery) -> String {
-    let judge_eval = c.judge_eval().await;
+/// How long a runners read waits on a judge-eval with nothing kept (a start whose kept copy was
+/// missing or past `kept::MAX_AGE`: 12 to 35 s on cachyos, 18.9 s on Runners' first open, ar-8373).
+/// Past it the files draw with the judges still reading, and the read goes on to fill the cache.
+const COLD_WAIT: Duration = Duration::from_secs(2); // mechanism: a page answers in about this
+
+/// What the judges say while a cold judge-eval runs past `COLD_WAIT`.
+const STILL_READING: &str =
+    "still reading judge-eval (the server just started); the judges draw when it lands";
+
+/// The last cold judge-eval that failed after its request gave up. The next request that gives
+/// up shows it, never "still reading" forever, and no `ready` is sent for a failure, so a judge-eval
+/// that fails slowly is not re-asked by the page in a loop (review of ar-8373).
+static LATE_FAIL: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// judge-eval's answer from the kept one, waited on cold at most `COLD_WAIT`; a cold read that
+/// lands after that and succeeds sends `ready`, so the open page (list or runner) reads again.
+async fn judge_eval(s: &Shared) -> Result<String, String> {
+    let s = s.clone();
+    let read = async move { s.fleet.judge_eval().await };
+    let late = |r: &Result<String, String>| {
+        let mut last = LATE_FAIL.lock().unwrap_or_else(|p| p.into_inner());
+        match r {
+            Ok(_) => {
+                *last = None;
+                cache::ready("judge-eval");
+            }
+            Err(e) => *last = Some(e.clone()),
+        }
+    };
+    match within(COLD_WAIT, read, late).await {
+        Some(r) => r.and_then(|r| r),
+        None => Err(
+            match LATE_FAIL.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
+                Some(e) => format!("judge-eval failed: {e}; reading it again"),
+                None => STILL_READING.to_string(),
+            },
+        ),
+    }
+}
+
+/// A runners read: the files afresh, judge-eval's answer from `judge_eval`.
+pub async fn get(s: Shared, q: FleetQuery) -> String {
+    let judge_eval = judge_eval(&s).await;
     let f = off(move || fleet::files_with(&Paths::from_env(), judge_eval))
         .await
         .unwrap_or_else(|e| Fleet {
@@ -137,9 +189,9 @@ fn render(mut f: Fleet, q: &FleetQuery) -> String {
 
 /// How many rows a page of each list on a runner's page holds: a glance at the runner's record,
 /// not a long list. The runs, the activity, the calls, the per-rule eval and the answer judge's
-/// cells are tables (`RUNNER_TABLES`) paged at this; the conf draws the rest in place on its
-/// "+N more". The judges' verdicts and the intake steps list in Log, so those glances end in a
-/// link there instead; the answer judge's verdicts are its first page, cut here. Holds a runner
+/// cells and the intake steps are tables (`RUNNER_TABLES`) paged at this; the conf draws the rest
+/// in place on its "+N more". The judges' verdicts list in Log, so that glance ends in a link
+/// there instead; the answer judge's verdicts are its first page, cut here. Holds a runner
 /// page under three screens at 1400x900 (tests/agent-web/phone/fixtures.mjs reads this line).
 /// Live data, 2026-11-15, every list drawn: inbox-triage 4,955 px, shepherd 3,310; at 3 the
 /// fixtures read ask-judge 2,380 (the tallest), at 4 it was 2,606, too close to 2,700. Revisit
@@ -150,21 +202,22 @@ pub const RUNNER_ROWS: usize = 3;
 /// A runner page's lists (`#sessions/runners/<name>`) and the prefix of each one's view keys in
 /// the URL, beside the Sessions table's plain ones, Runners' `r` and the verdicts' `v`; fleet.js
 /// `RUNNER_TABLES` is written from it.
-pub const RUNNER_TABLES: [(&str, &str); 5] = [
+pub const RUNNER_TABLES: [(&str, &str); 6] = [
     ("runs", "ur"),
     ("activity", "ua"),
     ("recent_calls", "uc"),
     ("rules", "ue"),
     ("cells", "uj"),
+    ("steps", "us"),
 ];
 
 /// One runner's page, read only when `#sessions/runners/<name>` opens, its lists under their own
-/// views. An unknown name is the caller's 404. A judge's page takes judge-eval from the kept one,
+/// views. An unknown name is the caller's 404. A judge's page takes judge-eval from `judge_eval`,
 /// asked from the blocking read only when the page is a judge's.
 pub async fn runner(s: Shared, q: RunnerQuery) -> Result<String, String> {
     let name = q.name.clone();
     let rt = tokio::runtime::Handle::current();
-    let judge_eval = move || rt.block_on(s.fleet.judge_eval());
+    let judge_eval = move || rt.block_on(judge_eval(&s));
     let mut r =
         off(move || fleet::runner::read_with(&Paths::from_env(), &name, &judge_eval)).await??;
     match &mut r.extras {
@@ -194,7 +247,11 @@ fn page(r: &fleet::runner::Runner, q: &ViewQuery) -> String {
         fleet::runner::Extras::AskJudge { judge } => &judge.cells[..],
         _ => &[],
     };
-    let [runs, activity, calls, rules_t, cells_t] = RUNNER_TABLES;
+    let steps = match &r.extras {
+        fleet::runner::Extras::Ingest { steps, .. } => &steps[..],
+        _ => &[],
+    };
+    let [runs, activity, calls, rules_t, cells_t, steps_t] = RUNNER_TABLES;
     let p = Page {
         runner: r,
         shown: RUNNER_ROWS,
@@ -207,6 +264,7 @@ fn page(r: &fleet::runner::Runner, q: &ViewQuery) -> String {
             (calls.0, paged(&r.calls.recent, q, calls.1, RUNNER_ROWS)),
             (rules_t.0, paged(rules, q, rules_t.1, RUNNER_ROWS)),
             (cells_t.0, paged(cells, q, cells_t.1, RUNNER_ROWS)),
+            (steps_t.0, paged(steps, q, steps_t.1, RUNNER_ROWS)),
         ],
         |o| {
             // The lists inside a field of the page, which `with_tables` removes only at the top.
@@ -214,6 +272,7 @@ fn page(r: &fleet::runner::Runner, q: &ViewQuery) -> String {
                 ["calls", "", "recent"],
                 ["registry", "eval", "rules"],
                 ["extras", "judge", "cells"],
+                ["extras", "", "steps"],
             ] {
                 let mut v = o.get_mut(field);
                 if !part.is_empty() {

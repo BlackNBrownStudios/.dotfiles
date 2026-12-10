@@ -15,8 +15,8 @@ pub struct Notes<'a> {
     pub oldest: Option<Value>,
     /// board_links' `{orphans, blocked, urgent, urgent_boards}`
     pub links: Option<Value>,
-    /// plans_held_note's lines, passed through
-    pub plans_held: &'a str,
+    /// plans_old_note's lines, passed through
+    pub plans_old: &'a str,
     /// plans_loose's rows
     pub loose: Option<Vec<Value>>,
     pub prio: Option<Value>,
@@ -70,8 +70,8 @@ pub fn lines(n: &Notes) -> String {
     if let Some(l) = &n.links {
         links(l, &mut put);
     }
-    if !n.plans_held.is_empty() {
-        put(n.plans_held.trim_end_matches('\n').to_string());
+    if !n.plans_old.is_empty() {
+        put(n.plans_old.trim_end_matches('\n').to_string());
     }
     if let Some(l) = n.loose.as_ref().filter(|l| !l.is_empty()) {
         put(loose(l));
@@ -290,7 +290,7 @@ mod tests {
             behind: "",
             oldest: None,
             links: None,
-            plans_held: "",
+            plans_old: "",
             loose: None,
             prio: None,
             release: None,
@@ -359,7 +359,7 @@ mod tests {
     fn the_rest_reads_as_the_jq_printed_it() {
         let mut n = base();
         n.oldest = j(r#"{"project":"game","id":"ga-3","since":"2026-12-01","h":50.5}"#);
-        n.plans_held = "plans_held: one\n";
+        n.plans_old = "plans_old: one\n";
         n.loose = Some(vec![j(
             r#"{"project":"p","row":"r-1","plan":"/a/b/plan.md"}"#,
         )
@@ -378,7 +378,7 @@ mod tests {
         assert_eq!(
             lines(&n),
             "requested_unstarted_h: oldest is game:ga-3, open since 2026-12-01 (50.5h)\n\
-             plans_held: one\n\
+             plans_old: one\n\
              plan_rows_loose: no phase takes p:r-1 (plan.md)\n\
              prio_default: 3 open rows with no priority or no #why that the last priority pass missed, by filer: human 2, dream 1\n\
              release_overdue: a/b v1 untagged, due since 2026-12-01, c v2 due since 2026-12-02\n\
