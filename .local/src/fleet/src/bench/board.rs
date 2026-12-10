@@ -12,13 +12,30 @@ use std::path::Path;
 
 /// Every JSON value in `f` (jq's `--slurpfile`); a file jq could not read fails it.
 pub fn values(f: &Path) -> Result<Vec<Value>, String> {
-    values_in(&super::outcomes::read(f)?, &f.display().to_string())
+    values_with(f, |v| v)
+}
+
+/// `values` with `each` applied to each value as it is read, so a reader that keeps a few fields
+/// never holds the whole of every row.
+pub fn values_with(f: &Path, each: impl FnMut(Value) -> Value) -> Result<Vec<Value>, String> {
+    values_in_with(&super::outcomes::read(f)?, &f.display().to_string(), each)
 }
 
 /// Every JSON value in `text`, read from `name`; one that is not JSON fails it.
 pub fn values_in(text: &str, name: &str) -> Result<Vec<Value>, String> {
+    values_in_with(text, name, |v| v)
+}
+
+fn values_in_with(
+    text: &str,
+    name: &str,
+    mut each: impl FnMut(Value) -> Value,
+) -> Result<Vec<Value>, String> {
     json::stream(text)
-        .map(|r| r.map(|(v, _)| v).map_err(|_| format!("{name}: not JSON")))
+        .map(|r| {
+            r.map(|(v, _)| each(v))
+                .map_err(|_| format!("{name}: not JSON"))
+        })
         .collect()
 }
 
