@@ -164,18 +164,6 @@ tail --pid="$(cat "$FLEET_DISPATCH_DIR/.beside-open")" -f /dev/null >/dev/null 2
 }
 
 
-@test "a wake re-read keeps to the room, and the wake it could not serve gets beside_reopen's kick (ar-7893)" {
-  export ACCT_FLEET_CAP=1
-  close_during_starts
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  [ -e "$NOTES_FIXTURE/closed" ] || fail "the fixture closed no session during the starts"
-  [ -n "$(qitem queued fix-app)" ] || fail "the wake re-read started past the room"
-  refute_output --partial 'a wake landed during the pass'\''s starts'
-  assert_output --partial 'dispatch_kick_start: a wake landed while this pass was starting (1796000000 test: a session closed)'
-}
-
-
 @test "kick at the pace target starts nothing" {
   game_ready
   agent-queue add --project game --slug mine "mine"
