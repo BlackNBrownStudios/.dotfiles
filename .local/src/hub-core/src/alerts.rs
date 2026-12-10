@@ -413,6 +413,7 @@ pub fn pending(r: &dyn crate::session_actions::Runner) -> Result<Vec<Pending>, S
 }
 
 /// Pages waiting this long or longer turn the ntfy line red: ntfy is not taking them.
+// mechanism: Sentinel flushes the spool every 60s tick, so 15 minutes is ~15 failed flushes, not a pass yet to run
 pub const PENDING_RED_MIN: i64 = 15;
 
 /// One line of Health's head: a source, its level and the one phrase that says why.
