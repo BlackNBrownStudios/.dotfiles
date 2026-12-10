@@ -8,6 +8,7 @@ use super::due::{self, Out};
 use super::sys::{Env, CONF};
 use super::{
     answer, check, delay, deliver, judge, learn, post, relay, reopen, settle, trace, view,
+    EX_BAD_CALL,
 };
 
 fn env() -> Result<Env, String> {
@@ -83,6 +84,10 @@ fn answers(c: &crate::call::Call) -> Result<Out, String> {
         "said" => Ok((String::new(), relay::said(&rest(c)))),
         "return" => Ok(settle::give_back(&env()?, &rest(c))),
         "cancel" => Ok(told(settle::cancel(&env()?, &rest(c)))),
+        "released" if !w(1).is_empty() => Ok(told(Err((
+            EX_BAD_CALL,
+            "usage: agent-ask released <id>".into(),
+        )))),
         "released" => Ok(told(answer::released(&env()?, w(0)))),
         "settle-session" => Ok(settle::settle_session(&env()?, &rest(c))),
         "deliver" => Ok((String::new(), deliver::deliver(&env()?, &rest(c)))),

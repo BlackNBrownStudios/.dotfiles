@@ -601,6 +601,26 @@ load 'common'
   grep -qx 'status: pending' "$(ask_file "$id")"
 }
 
+@test "released: a legacy ask that carries only routed_hold is inert, and the retired <hold> word is refused (ar-8575)" {
+  sandbox_runner_on ask-judge
+  in_loop_stub on
+  printf '%s\n' '- [ ] run(demo): plug in the drive <!-- id:sh-9 -->' > "$NOTES_FIXTURE/ptask.added"
+  fake_judge "$(SCORE_TYPE=human_physical_action score knowledge)"
+  run "$AGENT_ASK" post --project demo --context $'the backup drive is in the drawer\ncapability: physical' 'plug in the drive?'
+  assert_failure 2
+  local f id; f="$(the_ask)"; id="$(basename "$f" .md)"
+  sed -i "s/^routed_row: .*/routed_hold: human-$id/" "$f"
+  run --separate-stderr "$AGENT_ASK" released "$id"
+  assert_failure 1
+  [[ "$stderr" == *"was not routed to a sheet row"* ]]
+  run --separate-stderr "$AGENT_ASK" released "$id" "human-$id"
+  assert_failure
+  [[ "$stderr" == *"usage: agent-ask released <id>"* ]]
+  run cat "$f"
+  assert_line 'status: cancelled'
+  refute_line --partial 'answered_by'
+}
+
 @test "cancel: a routed ask's cancel while its row stands marks it, so the row's close answers nothing; a closed row or a pending ask is left unmarked (ar-8573)" {
   # 2026-12-08: the human cancelled reposts of hc-1712/hc-1713, and 18 human- holds stood until hold-age paged.
   sandbox_runner_on ask-judge
