@@ -784,6 +784,29 @@ pub fn merges_by_hour<Tz: chrono::TimeZone>(rec: &Value, tz: &Tz) -> HourGrid {
     }
 }
 
+/// One project's slice of a day's [`HourGrid`]: the grid's own `hours`, and this project's
+/// `counts` and `total` in them. Empty (`total` 0) when the project merged nothing that day.
+#[derive(Serialize, Clone, Debug, PartialEq, Default)]
+pub struct ProjectHours {
+    pub hours: Vec<u32>,
+    pub counts: Vec<usize>,
+    pub total: usize,
+}
+
+/// `project`'s row of `grid`, read out of the one grid `merges_by_hour` built, so a project's own
+/// page buckets nothing itself.
+pub fn project_hours(grid: &HourGrid, project: &str) -> ProjectHours {
+    grid.rows
+        .iter()
+        .find(|r| r.project == project)
+        .map(|r| ProjectHours {
+            hours: grid.hours.clone(),
+            counts: r.counts.clone(),
+            total: r.total,
+        })
+        .unwrap_or_default()
+}
+
 /// The order the Log tabs list projects in: the hour grid's (most merges first), then the
 /// projects with only open PRs, most open first, then by name.
 pub fn project_order(rec: &Value, grid: &HourGrid) -> Vec<String> {

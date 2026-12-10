@@ -264,6 +264,20 @@ const badgeLine = (label, b) => (b ? `<div class="cline">${label}: ${b.link ? `<
 // The opened project's header: the card, its goal, one epics line per version, Flow, releases, checks, alerts and the next stage's
 // gate (a link to Stage), then the inner tab strip, the count on Overview being what needs the
 // human and on Stage the failing checks.
+// The project's merged PRs today by local hour: its row of the day record's grid
+// (hub_core::boards::project_hours, served as page.merges_today), placed into the 24 hours as the
+// Log tab's byHour places the all-project grid. Null is no record for today yet.
+function pMerges(m) {
+  if (!m) return `<div class="cline muted">merged today: ${NOT_READ}</div>`;
+  if (!m.total) return `<div class="cline muted">merged today: nothing yet</div>`;
+  const hh = (h) => String(h).padStart(2, "0");
+  const cols = Array.from({ length: 24 }, (_, h) => {
+    const n = m.counts[m.hours.indexOf(h)] || 0;
+    return { key: "h" + h, label: h % 3 === 0 ? hh(h) : "", tip: `${hh(h)}:00 ${n} merged`, segs: [{ v: n, color: SLOTS[0] }] };
+  });
+  return `<div class="cline">merged today: ${m.total}</div>${columns(cols, { height: 60 })}`;
+}
+
 function pOpened(c) {
   let html = `<div class="kb-card qitem pcard">` + pTop(c, [c.state && statePill(c.state, c.state_level), cchip("", esc(c.stage || "no stage"))]) +
     `<div class="pgoal">${c.goal ? esc(c.goal) : `<span class="muted">no goal set</span>`}</div>` +
@@ -271,6 +285,7 @@ function pOpened(c) {
   const got = pst.page[c.name], pg = got && got.data;
   if (pg) {
     if (pg.flow_line) html += `<div class="cline">flow: ${esc(pg.flow_line)}</div>`;
+    html += pMerges(pg.merges_today);
     for (const [label, badge] of [["releases", pg.releases], ["checks", pg.checks], ["alerts", pg.alerts]]) html += badgeLine(label, badge);
     html += `<div class="cline${pg.gate && pg.gate.fail ? " warn" : ""}">next stage: <a href="#" data-pgo="stage">${esc(pg.next_says)}</a></div>`;
     if (pg.read_at) html += `<div class="cline muted">page read ${esc(stamp(pg.read_at))}</div>`;
