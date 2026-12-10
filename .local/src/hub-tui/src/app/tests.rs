@@ -15,8 +15,10 @@ impl Runner for Fake {
     fn run(&self, argv: &[String]) -> Result<String, String> {
         self.0.lock().unwrap().push(argv.join(" "));
         // Every other reader takes empty output as nothing found; JSON has no empty document.
-        let release_state = argv.first().is_some_and(|c| c == "release-state");
-        Ok(if release_state { "{}" } else { "" }.to_string())
+        let object = argv
+            .first()
+            .is_some_and(|c| c == "release-state" || c == "fleet-shepherd");
+        Ok(if object { "{}" } else { "" }.to_string())
     }
 }
 

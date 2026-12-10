@@ -17,15 +17,17 @@ dispatch_conf_load() {
       "$DISPATCH_CONF" "${missing[*]}" >&2
     exit "$EX_CONFIG"
   fi
-  # DISPATCH_OFF_PROJECTS, DISPATCH_BACKFILL_PROJECTS and DISPATCH_PROJECT_SHARE are the project pages' tags, unless
+  # DISPATCH_OFF_PROJECTS, DISPATCH_BACKFILL_PROJECTS, DISPATCH_CORE_PROJECTS and DISPATCH_PROJECT_SHARE are the project pages' tags, unless
   # the environment or the conf sets them: the same settings as the conf's keys, from another home, so they are set the same way.
-  if [ -z "${DISPATCH_OFF_PROJECTS+x}" ] || [ -z "${DISPATCH_BACKFILL_PROJECTS+x}" ] || [ -z "${DISPATCH_PROJECT_SHARE+x}" ]; then
+  if [ -z "${DISPATCH_OFF_PROJECTS+x}" ] || [ -z "${DISPATCH_BACKFILL_PROJECTS+x}" ] || [ -z "${DISPATCH_CORE_PROJECTS+x}" ] || [ -z "${DISPATCH_PROJECT_SHARE+x}" ]; then
     local sw
     sw=$(dispatch_switches) || exit "$EX_CONFIG"
     [ -n "${DISPATCH_OFF_PROJECTS+x}" ] ||
       printf -v DISPATCH_OFF_PROJECTS '%s' "$(dispatch_switches_off <<<"$sw")"
     [ -n "${DISPATCH_BACKFILL_PROJECTS+x}" ] ||
       printf -v DISPATCH_BACKFILL_PROJECTS '%s' "$(dispatch_switches_backfill <<<"$sw")"
+    [ -n "${DISPATCH_CORE_PROJECTS+x}" ] ||
+      printf -v DISPATCH_CORE_PROJECTS '%s' "$(dispatch_switches_core <<<"$sw")"
     [ -n "${DISPATCH_PROJECT_SHARE+x}" ] ||
       printf -v DISPATCH_PROJECT_SHARE '%s' "$(awk -F'\t' '$2 == "share" { printf "%s%s:%s", s, $1, $3; s = " " }' <<<"$sw")"
   fi
@@ -43,26 +45,16 @@ dispatch_conf_load() {
     fi
     seen+="${t%%:*} "
   done
-  # The holder caps (holder_units) are <host>:<units> words the same way: a malformed or repeated one stops loud.
-  seen=' '
-  for t in $DISPATCH_HOLDER_MAX_LIVE; do
-    if ! [[ "$t" =~ ^[^:]+:[0-9]+$ ]]; then
-      printf 'fleet-dispatch: DISPATCH_HOLDER_MAX_LIVE has "%s", not a <host>:<units> word\n' "$t" >&2
-      exit "$EX_CONFIG"
-    fi
-    if [[ "$seen" == *" ${t%%:*} "* ]]; then
-      printf 'fleet-dispatch: DISPATCH_HOLDER_MAX_LIVE names %s twice\n' "${t%%:*}" >&2
-      exit "$EX_CONFIG"
-    fi
-    seen+="${t%%:*} "
-  done
 }
 
 SAY_PREFIX='fleet-dispatch'; . "$SPLIT_BIN/../lib/say.sh"   # say
 # shellcheck source=../../../lib/dispatch-conf.sh
 . "$SPLIT_BIN/../lib/dispatch-conf.sh"   # dispatch_conf_pairs, dispatch_switches, dispatch_off_project (dispatch_conf_load, off_project)
-# shellcheck source=../../../lib/accounts.sh
-. "$SPLIT_BIN/../lib/accounts.sh"   # name_of, dir_of: the account= a start records and where its transcripts live
+# The Claude accounts file, read by agent-core's account.rs through the one tool dispatch may call:
+# accounts -> "name US dir" per account (dir empty for the main one); name_of <dir> -> the account= a start
+# records (the dir itself, `default` for none).
+accounts() { agent-queue store accounts; }
+name_of() { agent-queue store account-name "$1"; }
 
 # logline <text> -- an operational line to the journal (`journalctl --user -t fleet-dispatch`). A decision with a
 # reader is a chain event (dispatch_event, skip_event), never a logline.
@@ -292,6 +284,7 @@ row_kind() { row_kind_set "$1"; [ -z "$KIND" ] || printf '%s\n' "$KIND"; }
 # live workers.<name>.max_tier setting laid over it (settings_json_overlay), as load_kinds reads kinds.json; a
 # malformed override row prints nothing, so every caller's "no workers" stop names it.
 workers() {
+  # bounded: a numeric setting
   settings_json_overlay workers "$DISPATCH_WORKERS" | jq -r --argjson c "$UNATTENDED_TIER_CEILING" 'to_entries | to_entries[] | .key as $rank | .value
     | [$rank, .key, ([.value.max_tier // 0, $c] | min | floor),
        (.value.only_tag // "-"), (.value.lane // "-"), (.value.untagged // false)] | @tsv' 2>/dev/null
@@ -338,11 +331,22 @@ session_live() {
 # holds no lock. Under systemd it also starts in a scope of its own: a tmux server left in the unit's cgroup dies
 # with every session on it when that unit stops (razer-laptop 2026-12-07: a kick's `wt new` started the lab server
 # in agentctl@fleet-dispatch-kick.service, and each kick's end killed every session on razer), and makes every human
-# shell in it a machine caller (agent-panel caller). <command> is an executable on PATH, never a function: the
-# subshell execs it.
+# shell in it a machine caller (agent-panel caller). Nor does it keep a TMPDIR inside the unit's RuntimeDirectory,
+# which systemd removes when that unit stops: fleet-state.service sets TMPDIR=%t/fleet-state, and the autopull pass
+# its record started failed every rustc with "couldn't create a temp dir" (2026-12-08, ar-8416). <command> is an
+# executable on PATH, never a function: the subshell execs it.
 no_inherit() {
   (
     for f in /dev/fd/*; do f=${f##*/}; [[ "$f" =~ ^[0-9]+$ ]] && [ "$f" -gt 2 ] && eval "exec $f>&-"; done
+    if [ -n "${RUNTIME_DIRECTORY:-}" ]; then
+      local -a rt
+      IFS=: read -ra rt <<<"$RUNTIME_DIRECTORY"
+      for f in "${rt[@]}"; do
+        [ -n "$f" ] || continue
+        case "${TMPDIR:-}" in "$f" | "$f"/*) unset TMPDIR ;; esac
+      done
+      unset RUNTIME_DIRECTORY
+    fi
     [ -z "${INVOCATION_ID:-}" ] || set -- systemd-run --user --scope --quiet --collect "$@"
     exec "$@"
   )
@@ -495,10 +499,9 @@ REAP_DIED_NOTE=" ended before it closed the item"
 # item with a row (agent-queue's `row`: its story, or the board row it was promoted from), else
 # nothing. Not a tab: read collapses runs of tabs, so the empty profile of a default-profile row
 # would shift every field after it.
-item_board_row() {
-  jq -r 'select((.row // "") != "") | .row as $r
-    | [(.profile // ""), ($r | split(":")[0]), (.lane // "agent"), ($r | split(":")[1:] | join(":"))] | join("\u001f")' <<<"$1"
-}
+# BOARD_ROW_JQ is its jq for one item with a row, shared with reap_done_rows, which reads many at once.
+BOARD_ROW_JQ='.row as $r | [(.profile // ""), ($r | split(":")[0]), (.lane // "agent"), ($r | split(":")[1:] | join(":"))] | join("\u001f")'
+item_board_row() { jq -r "select((.row // \"\") != \"\") | $BOARD_ROW_JQ" <<<"$1"; }
 
 # next_items -> the queued items a pass may try, in agent-queue's order (red, urgent, sprint, the human's asks, priority, then the class mix and age),
 # one JSON object a line, whatever harness each runs on: start_item routes it to a source with room.
@@ -589,6 +592,8 @@ item_pinned() {
 
 # runnable [--points] -> the queued items nothing holds (agent-queue sets hold for a tag window or an unmet
 # after:), one JSON object a line; --points joins each one's board row `points` (agent-queue list --points).
+# An item a Claude conversation of its own still runs is left out: a requeue keeps its `sessions:`, and a pass started
+# a second session on one whose first sat idle (ar-8533). cmd_start refuses one too (item_live_why), which a hand start meets.
 # Each carries t, the epoch it became runnable: its queued epoch. Fails when the queue is unreadable.
 # A job item is no session: it takes no run unit and no pace, so start_jobs starts it and no pick or count sees it.
 # RUNNABLE_JQ is that rule once, for a queued item: runnable and room_record read it.
@@ -596,7 +601,9 @@ RUNNABLE_JQ='def runnable: .hold == null and (.mode // "") != "job";'
 runnable() {
   local q
   q=$(agent-queue list --json ${1:+"$1"} --state queued 2>/dev/null) || return 1
-  jq -c "$RUNNABLE_JQ"'select(runnable) | . + {t: (.queued | try fromdateiso8601 catch null)}' <<<"$q"
+  jq -c --arg live " $(live_session_ids | paste -sd' ') " "$RUNNABLE_JQ"'
+    select(runnable and (any((.sessions // "") | split(" ")[] | select(. != ""); . as $s | $live | contains(" " + $s + " ")) | not))
+    | . + {t: (.queued | try fromdateiso8601 catch null)}' <<<"$q"
 }
 
 # usage [lines] -- the header of the fleet-dispatch script up to its second bare # line (its verbs, one a line), cut to
@@ -661,7 +668,6 @@ main() {
     record) shift; cmd_record "$@" ;;
     restore) shift; cmd_restore "$@" ;;
     headroom) shift; cmd_headroom "$@" ;;
-    idle-cap) cmd_idle_cap ;;
     item-tier) shift; cmd_item_tier "$@" ;;
     trainee-pool) shift; cmd_trainee_pool "$@" ;;
     provider-holds) cmd_provider_holds ;;
@@ -673,7 +679,7 @@ main() {
     direct-land) shift; cmd_direct_land "$@" ;;
     hosts) shift; cmd_hosts "$@" ;;
     harness-ready) shift; cmd_harness_ready "$@" ;;
-    kit) cmd_kit ;;
+    kit) cmd_kit ;; mem) cmd_mem ;;   # one line: main() is at its shape-grow limit
     profiles) shift; cmd_profiles "$@" ;;
     lane-sandbox) shift; cmd_lane_sandbox "$@" ;;
     harness-prep) shift; harness_prep "$@" ;;

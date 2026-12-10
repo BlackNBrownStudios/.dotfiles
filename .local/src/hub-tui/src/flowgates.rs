@@ -1,8 +1,8 @@
 //! The two link panels on the Flow tab, drawn under the rail while their link is picked ([`PANELS`]).
 //! Intake (agent-web's `#flow/gates`): per hour what came in, what the gate admitted and refused, and
 //! what was started and finished (`hub_core::intake_trace::hours`), then the gates on new agent rows:
-//! the daily cap and the admission window (`hub_core::settings_page`'s intake groups) and each board
-//! paused or off. Today's cap counts are the intake link's own lines above (`hub_core::flow`).
+//! the intake and queue settings (`hub_core::settings_page`'s intake groups) and each board paused
+//! or off.
 //! Dispatch (`#flow/controls`): the registry groups dispatch reads (`DISPATCH_GROUPS`), then each
 //! project with dispatch off or backfill, a share or a focus. Read-only here: agent-web's Flow sets them, or
 //! `settings` and `notes projects`.
@@ -135,7 +135,7 @@ fn hours(g: &Gates, p: Palette, w: usize) -> Vec<Line<'static>> {
     out
 }
 
-/// The daily cap and the admission window, then the boards.
+/// The intake and queue settings, then the boards.
 fn gates(page: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
     let mut out = registry(page, "intake", "No intake or queue group", p, w);
     out.extend(projects(page, p, w));
@@ -192,7 +192,7 @@ fn projects(page: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
         .fit(w, p.head()),
     );
     out.push(Line::raw(""));
-    out.extend(hint("Set the cap, the window and a project's intake and inbox in agent-web's Flow, intake, or with `settings` and `notes projects`. Today's admitted and refused rows are the intake link's lines above.", p, w));
+    out.extend(hint("Set the admission window and a project's intake and inbox in agent-web's Flow, intake, or with `settings` and `notes projects`. Today's admitted and refused rows are the intake link's lines above.", p, w));
     out
 }
 
@@ -358,7 +358,7 @@ mod tests {
     }
 
     #[test]
-    fn the_panel_shows_the_hours_then_the_caps_and_each_paused_or_off_board() {
+    fn the_panel_shows_the_hours_then_the_window_and_each_paused_or_off_board() {
         let s = text(&lines(
             "intake",
             Some(&gates(page())),

@@ -2,7 +2,7 @@
 """agent-web-shot: screenshot or time agent-web pages in a headless scratch Firefox over raw Marionette.
 
 usage: agent-web-shot [--base URL]... [--cookie NAME=VALUE | --login] [--width PX] [--height PX] [--scheme light|dark] --out DIR HASH...
-       agent-web-shot [--base URL]... [--cookie NAME=VALUE | --login] --time [--budget MS] (--every-tab | HASH...)
+       agent-web-shot [--base URL]... [--cookie NAME=VALUE | --login] --time [--budget MS] [--waterfall] (--every-tab | HASH...)
 
 Each HASH (`releases`, `releases/apps/binks`, `fleet?s=failed`) is opened under --base and saved
 as DIR/<hash>-<width>[-<scheme>].png, the whole page, in the system color scheme or the --scheme
@@ -19,6 +19,12 @@ of its load to the drawn mark, so it is what a person waits for, page and reads 
 host that serves one site (the page's `kb-site` meta), only that site's tabs (app.js TAB_SITE): the
 others leave for their own host. A host that lists no tab, or whose page is not the signed-in app,
 stops the run.
+--waterfall (implies --time) prints, under each page's line, the requests it made up to its drawn
+mark, from the browser's resource timing: start, wait (start to first byte: the server's time plus
+the trip; 0 for a cached file) and end, each in ms since the load began, then the path. A request
+that ended after the mark says so. It lists finished requests only: one still in flight when the
+page drew is not there. Its lines start with a space, so a reader of the `<ms> <label>` lines skips them. It shows which read holds a tab's drawn mark, so a slower tab is traced to its read
+before anyone guesses (ar-8498).
 --budget exits 1 naming each page over that many ms with its ms, not drawn in time, or drawn as another tab
 (`over_budget`), so a deploy check that runs it says which tab and how long.
 
@@ -30,7 +36,7 @@ DIR/<host>_<port>_<hash>-<width>[-<scheme>].png. The four-host dev instance
 `--base http://kblab.localhost:8799 --base http://work.localhost:8799 ...`.
 
 --login signs in to the live site as an agent, from any machine on the LAN: it reads the sign-in
-key on the host agent-web runs on (the `fleet-lease holder`, over ssh unless it is this machine),
+key on the host agent-web runs on (the `fleet-lease holder`, reached by `fleet-host-run`),
 minting one there only when none exists, posts it to each base's /login/key for that host's own
 session, and on exit signs each session out and deletes the key only if it minted it. With no
 --base it shoots every host of the site list copy (~/.config/agent-web/sites.json). The agents'
@@ -45,8 +51,6 @@ import contextlib
 import json
 import os
 import re
-import shlex
-import socket
 import subprocess
 import sys
 import urllib.error
@@ -68,6 +72,29 @@ if (main.dataset.drawn) return say(main.dataset.drawn);
 const mo = new MutationObserver(() => { if (main.dataset.drawn) { mo.disconnect(); say(main.dataset.drawn); } });
 mo.observe(main, { attributes: true, attributeFilter: ["data-drawn"] });
 """
+# Every request the page made so far, from the browser's resource timing, the document first:
+# [start, start to first byte, end, path], ms since the load began; a same-origin path drops the origin.
+WATERFALL = r"""
+const nav = performance.getEntriesByType("navigation");
+return [...nav, ...performance.getEntriesByType("resource")].map((e) => {
+  const u = new URL(e.name, location.href);
+  const path = u.origin === location.origin ? u.pathname + u.search : u.href;
+  return [Math.round(e.startTime), e.responseStart ? Math.max(0, Math.round(e.responseStart - e.startTime)) : 0, Math.round(e.responseEnd), path];
+});
+"""
+
+
+def waterfall_lines(rows, ms):
+    """The --waterfall table under a page's line: each request that started by the drawn mark (ms;
+    None when the page never drew, so every request shows), in start order, marked when it ended after it."""
+    out = [f"{'start':>7}{'wait':>7}{'end':>7}  path"]
+    for start, wait, end, path in sorted(rows, key=lambda r: (r[0], r[2])):
+        if ms is not None and start > ms:
+            continue
+        late = "  (after drawn)" if ms is not None and end > ms else ""
+        out.append(f"{start:7d}{wait:7d}{end:7d}  {path}{late}")
+    return out
+
 
 def tab_list(js, site=None):
     """Each top tab, then each of its inner tabs as `<tab>/<inner>`, from an app.js: its TAB_NAMES,
@@ -224,17 +251,20 @@ SITES_COPY = 'cat "${XDG_CONFIG_HOME:-$HOME/.config}/agent-web/sites.json"'
 
 
 def on_agent_web_host(script, stdin=""):
-    """Run a sh script on the host agent-web runs on, the fleet lease holder: here when it is this
-    machine, else over ssh. Returns its stdout; exits naming the host when it fails."""
+    """Run a sh script on the host agent-web runs on, the fleet lease holder, through fleet-host-run, the
+    one path to a fleet host (here when it is this machine, else ssh to its roster address). Returns its
+    stdout; exits naming the host when it fails."""
     try:
         host = subprocess.run(["fleet-lease", "holder"], capture_output=True, text=True).stdout.strip()
     except OSError as e:
         sys.exit(f"agent-web-shot: --login: cannot run fleet-lease to find agent-web's host: {e}")
     if not host:
         sys.exit("agent-web-shot: --login: `fleet-lease holder` names no host, so agent-web's host is unknown")
-    here = host in (socket.gethostname(), socket.gethostname().split(".")[0])
-    argv = ["sh", "-c", script] if here else ["ssh", "-o", "BatchMode=yes", host, "sh -c " + shlex.quote(script)]
-    r = subprocess.run(argv, input=stdin, capture_output=True, text=True)
+    env = dict(os.environ, FLEET_SSH_STDIN="1") if stdin else None
+    try:
+        r = subprocess.run(["fleet-host-run", host, "sh", "-c", script], input=stdin, capture_output=True, text=True, env=env)
+    except OSError as e:
+        sys.exit(f"agent-web-shot: --login: cannot run fleet-host-run to reach {host}: {e}")
     if r.returncode != 0:
         sys.exit(f"agent-web-shot: --login: on {host}: {r.stderr.strip() or f'exit {r.returncode}'}")
     return r.stdout
@@ -303,7 +333,16 @@ def signed_in(bases, name, run=on_agent_web_host):
                 print(f"{e} (the login.key this run minted is still there: delete it)", file=sys.stderr)
 
 
-def main():
+def print_waterfall(m, label, ms):
+    """Print the --waterfall table of the page just opened; a failed read warns and the run goes on."""
+    try:
+        rows = m.cmd("WebDriver:ExecuteScript", script=WATERFALL, args=[])["value"]
+        print("\n".join(waterfall_lines(rows, ms)), flush=True)
+    except RuntimeError as e:
+        print(f"agent-web-shot: {label} has no waterfall ({e})", file=sys.stderr)
+
+
+def parse_args():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--base", action="append", help="the site's origin; once per host (default http://127.0.0.1:8799)")
     who = ap.add_mutually_exclusive_group()
@@ -316,14 +355,20 @@ def main():
     ap.add_argument("--time", action="store_true", help="print each page's draw time, no PNG")
     ap.add_argument("--budget", type=int, metavar="MS", help="with --time: exit 1 if a page takes longer")
     ap.add_argument("--every-tab", action="store_true", help="every top and inner tab the page lists")
+    ap.add_argument("--waterfall", action="store_true", help="with --time: each page's requests up to its drawn mark")
     ap.add_argument("hashes", nargs="*")
     a = ap.parse_args()
-    if a.budget is not None:
+    if a.budget is not None or a.waterfall:
         a.time = True
     if not a.time and not a.out:
         ap.error("--out is required unless --time")
     if not a.hashes and not a.every_tab:
         ap.error("name a HASH or --every-tab")
+    return a
+
+
+def main():
+    a = parse_args()
     if a.out:
         os.makedirs(a.out, exist_ok=True)
     bases = [b.rstrip("/") for b in a.base or (site_bases() if a.login else ["http://127.0.0.1:8799"])]
@@ -345,6 +390,8 @@ def main():
             ms, drew = open_page(m, base, h, label)
             if a.time:
                 print(f"{ms if ms is not None else 'none'} {label}", flush=True)
+                if a.waterfall:
+                    print_waterfall(m, label, ms)
                 miss = over_budget(label, ms, drew, a.budget) if a.budget is not None else None
                 if miss:
                     over.append(miss)

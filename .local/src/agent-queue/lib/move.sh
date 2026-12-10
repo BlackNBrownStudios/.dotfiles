@@ -95,7 +95,7 @@ cmd_move() {
       --cause) cause="${2:?--cause needs a cause}"; shift 2
         case " $MOVE_CAUSES " in *" $cause "*) ;; *) die "--cause is one of $MOVE_CAUSES (lib/end-reasons.sh), not $cause" ;; esac ;;
       --why | --ask | --as) cancel_opt "$1" "${2-}"; shift 2 ;;
-      *) die "usage: agent-queue move <slug> <state> [--status s] [--end reason] [--cause c] [--why text] [--as done|duplicate] [--ask id] [--if state]" ;;
+      *) die "usage: agent-queue move <slug> <state> [--status s] [--end reason] [--cause c] [--why text] [--as done|duplicate|moot] [--ask id] [--if state]" ;;
     esac
   done
   case "$to" in queued | running | waiting | review | done) ;; *) die "state is queued, running, waiting, review or done, not $to" ;; esac
@@ -125,7 +125,7 @@ cmd_move() {
   if [ "$to" = running ] && [ "$from" = queued ] && [ -z "$(fm_get "$f" session)" ]; then
     start_gate "$slug" "$(fm_get "$f" after)" "$(fm_get "$f" tags)" start "dispatch starts it once that clears, or clear it first (agent-queue set $slug after= or tags= without it)" "$f"
   fi
-  if [ "$status" = cancelled ]; then cancel_guard "$f" "$ask"; why="$(cancel_why "$why" "$ask")"; fi
+  if [ "$status" = cancelled ]; then cancel_guard "$f" "$ask"; cancel_row_check "$f" "$as" "$ask"; why="$(cancel_why "$why" "$ask")"; fi
   if [ "$to" = done ] && [ "$status" = ok ] && [ "$(fm_get "$f" partial)" = yes ]; then
     die "$slug has a partial landing; finish with agent-land <N> without --partial before closing it ok"
   fi
@@ -140,7 +140,7 @@ cmd_move() {
     # records it, and until then a stale `session:` points shepherd and fleet-sessions at a window
     # that no longer works it. `sessions:` stays: it is the history of who worked the item.
     # lane_run goes too: the next start logs a run of its own, and host: too, since the next start
-    # may run it here, and share_door, as the next start records the door it goes through (fleet-dispatch SHARE_JQ).
+    # may run it here, and share_door, as the next start records the door it goes through (SHARE_JQ), and compact_window, its A/B arm (compact_arm).
     # `requeued` is when it went back: ITEM_JQ reads its ready time from there, since `started` is gone
     # and a restart a week later would otherwise read as a week of waiting since the predecessor finished.
     # `first_started` keeps the first start, set once: stats measures a chain handoff to it (ar-4436).
@@ -149,7 +149,7 @@ cmd_move() {
         fm_set "$f" requeued "$(now_utc)"
         [ -n "$(fm_get "$f" first_started)" ] || fm_set "$f" first_started "$st"
       fi
-      header_del "$f" session window started waiting review origin lane_run host desk_start share_door pos ;;
+      header_del "$f" session window started waiting review origin lane_run host desk_start share_door compact_window pos ;;
     running) [ -n "$(fm_get "$f" started)" ] || fm_set "$f" started "$(now_utc)"
       phases_resolve "$f" keep-after
       # A new run has not ended yet: the last run's reason goes, and a place (ar-8246) ends with the start.

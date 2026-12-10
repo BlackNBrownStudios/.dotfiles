@@ -137,6 +137,32 @@ $MEM"
   assert_output --partial 'restates an instruction'
 }
 
+@test "every dups corpus kind is checked: a dotfiles doc, a rules file, an anchor, an agentctl role (ar-6519)" {
+  dups_fixture
+  for f in "$HOME/.dotfiles/docs/operations/a.md" "$HOME/.dotfiles/.claude/rules/r.md" \
+    "$HOME/.agent/anchors/p.md" "$HOME/.config/agentctl/roles/w.role"; do
+    mkdir -p "${f%/*}"
+    printf '# a\n%s\n' "$RULE" > "$f"
+    export DRIFT_DOCS="$CLAUDE_MD
+$f"
+    run bash "$HOOK" <<< "$(write_payload "$f" "$RULE")"
+    assert_failure 2
+    assert_output --partial 'restates global'
+  done
+}
+
+@test "negative control: a doc in another repo is no corpus file, so the guard skips it without a scan" {
+  dups_fixture
+  DOC="$HOME/code/app/docs/a.md"
+  mkdir -p "${DOC%/*}"
+  printf '# a\n%s\n' "$RULE" > "$DOC"
+  export DRIFT_DOCS="$CLAUDE_MD
+$DOC"
+  run bash "$HOOK" <<< "$(write_payload "$DOC" "$RULE")"
+  assert_success
+  assert_output ""
+}
+
 @test "no scorer, or a scorer that cannot run, never blocks a write" {
   dups_fixture
   printf '# lessons\n%s\n' "$RULE" > "$LESSON"

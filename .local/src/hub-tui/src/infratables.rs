@@ -697,7 +697,7 @@ fn queued(d: &Draw, rows: &[Queued]) -> Vec<Line<'static>> {
                     .map(|f| format!("{} ({})", f.host, f.state))
                     .collect::<Vec<_>>()
                     .join(", ")
-            } else if q.needs.is_empty() {
+            } else if q.labels.is_empty() {
                 "-".into()
             } else if q.hosted {
                 "GitHub".into()
@@ -710,7 +710,7 @@ fn queued(d: &Draw, rows: &[Queued]) -> Vec<Line<'static>> {
                 dash(q.reference()).into(),
                 q.n.to_string().into(),
                 dur_secs(q.wait as f64).into(),
-                dash(q.needs.join(", ")).into(),
+                dash(q.labels.join(", ")).into(),
                 cell(can, s),
                 match q.starts {
                     None => "-".into(),

@@ -24,6 +24,9 @@ let asked = [], posted = [];
 // The browser's confirm: each prompt it showed, and the answer it gives.
 let prompts = [], yes = true;
 let reply = {};
+// Which reads a server cache answered from before a write (cache.rs `stamped`): their answer
+// carries x-before-write.
+let beforeWrite = () => false;
 // What /api/settings/projects answers for a project switch table with no projects (settings.rs cut).
 const noRows = () => ({ rows: [], table: { q: "", state: "", sort: "", dir: "desc", total: 0, shown: 0, facets: [], states: [{ name: "all", n: 0 }], columns: [] } });
 // What /api/dispatch/now answers when no pass is recorded and nothing waits (hub_core::dispatch_now).
@@ -44,7 +47,7 @@ const ctx = vm.createContext({
   confirm: (q) => { prompts.push(q); return yes; },
   location: { pathname: "/", hash: "" },
   history: { url: "", replaceState(a, b, u) { this.url = u; } },
-  fetch: async (url, o) => { asked.push(url); if (o && o.body) posted.push(`${url} ${o.body}`); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (url.startsWith("/api/flow/lanes") ? { ...noRows(), cols: [], unrecorded: 0, error: null } : url.startsWith("/api/flow") ? { line: rail(), grafana: null } : url.startsWith("/api/queue/projects") ? [] : url === "/api/settings" ? { groups: [] } : url === "/api/settings/projects" ? { intake: noRows(), dispatch: noRows() } : url === "/api/dispatch/now" ? noPass : typeof reply === "function" ? reply(url) : reply) }; },
+  fetch: async (url, o) => { asked.push(url); if (o && o.body) posted.push(`${url} ${o.body}`); return { ok: true, status: 200, headers: { get: (h) => (h === "x-before-write" ? (beforeWrite(url) ? "1" : null) : "application/json") }, json: async () => (url.startsWith("/api/flow/lanes") ? { ...noRows(), cols: [], unrecorded: 0, error: null } : url.startsWith("/api/flow") ? { line: rail(), grafana: null } : url.startsWith("/api/queue/projects") ? [] : url === "/api/settings" ? { groups: [] } : url === "/api/settings/projects" ? { intake: noRows(), dispatch: noRows() } : url === "/api/dispatch/now" ? noPass : typeof reply === "function" ? reply(url) : reply) }; },
 });
 for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "log.js", "infra.js", "ci.js", "actions.js", "flow.js", "jobs.js", "waiting.js", "triage.js", "settings-live.js", "settings.js", "flow-intake.js", "flow-dispatch.js", "queue.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
@@ -107,6 +110,11 @@ test("the rail draws its entries in the order hub-core sends, and the head's ent
   assert.doesNotMatch(drawStrip(rail(), null, "backlog"), />open</, "the agent backlog's panel is the Candidates, no link");
   assert.doesNotMatch(drawStrip(rail(), null, "done"), />open</, "done today is the table's done state, no link to Log");
   assert.doesNotMatch(drawStrip(rail(), null, "inbox"), />open</, "the inbox's panel is its waiting lines on Flow, no link");
+});
+
+test("the page head says human in loop while human.in_loop is on, and nothing while it is off (ar-8563)", () => {
+  assert.doesNotMatch(drawStrip(rail()), /human in loop/, "off says nothing");
+  assert.match(drawStrip(rail({ human_in_loop: true })), /<span class="muted fnote"><span class="cchip state warn">Human in loop: on<\/span> as of 10:20/);
 });
 
 test("a link a gate paused is amber and says why; held is red; on says nothing", () => {
@@ -796,6 +804,46 @@ test("a board verb posts for the row its board address names, when another row s
   } finally { reply = {}; run("qcd.data = null; qcd.msg = ''; qfl.node = null"); }
 });
 
+test("a priority picked on a candidate shows at once, holds over re-reads from before the write, and the next pick sends the row as the write left it", async () => {
+  load(data, {}, "");
+  run("qfl.node = 'backlog'");
+  const raw = (p) => `- [ ] cand 2 #id/ar-2 #${p}`, key = (p) => `home:agent:trader:${raw(p)}`;
+  // The board as notes has it: a write rewrites the row's priority and with it its raw.
+  let board = "high";
+  const served = (p) => cands({ rows: [cand(1), cand(2, { project: "trader", priority: p, raw: raw(p) })] });
+  const shown = () => run("qcd.data.rows[1]");
+  const selected = () => run("qCandRow(qcd.data.rows[1], {})").match(/<option selected>(\w+)/)[1];
+  posted = [];
+  reply = (url) => {
+    if (!url.startsWith("/api/board")) return url.startsWith("/api/tasks/backlog") ? served(beforeWrite(url) ? "high" : board) : data;
+    board = JSON.parse(posted.at(-1).slice(posted.at(-1).indexOf(" ") + 1)).priority;
+    return { out: `tagged ${raw(board)}`, row: raw(board) };
+  };
+  try {
+    await run("qcd.refresh()");
+    assert.equal(selected(), "high");
+    // Every re-read the server's cache answers from its copy kept before the writes.
+    beforeWrite = (url) => url.startsWith("/api/tasks/backlog");
+    for (const [from, to] of [["high", "normal"], ["normal", "high"]]) {
+      fire("change", { type: "change", target: { dataset: { cprio: key(from), pending: `cand:priority:home:agent:trader:ar-2` }, value: to, closest: () => null } });
+      assert.equal(shown().priority, to, `${from} -> ${to} shows in the click`);
+      await settle(); await settle();
+      const sent = JSON.parse(posted.at(-1).slice(posted.at(-1).indexOf(" ") + 1));
+      assert.deepEqual(sent, { verb: "priority", priority: to, profile: "home", project: "trader", lane: "agent", raw: raw(from) }, "sent for the row as the last write left it");
+      assert.ok(asked.filter((u) => u.startsWith("/api/tasks/backlog")).length > 1, "the rows were read again after the write");
+      assert.equal(shown().priority, to, `the re-read from before the write still shows ${to}`);
+      assert.equal(selected(), to);
+      assert.equal(shown().raw, raw(to), "the row's address is the one the server answered");
+    }
+    // Negative control: the re-read from before the writes is the old row, so only the held write shows the new one.
+    assert.equal(served("high").rows[1].priority, "high");
+    beforeWrite = () => false;
+    await run("qcd.refresh()");
+    assert.equal(shown().priority, "high", "a read from after the writes shows the server's row");
+    assert.equal(shown().raw, raw("high"));
+  } finally { reply = {}; beforeWrite = () => false; run("qcd.data = null; qcd.msg = ''; qfl.node = null"); }
+});
+
 test("Drop asks why before it posts, and posts nothing without one", async () => {
   load(data, {}, "");
   run("qfl.node = 'backlog'");
@@ -878,7 +926,7 @@ test("the badge counts everything waiting on the human, whatever the view keeps"
 
 test("the title cell is one line where nothing helps under it, the whole on hover", () => {
   const long = "x".repeat(400);
-  load(answer([item("u1", { title: { role: "title", text: long }, note: "held for the release" }), item("u2", { title: undefined })]));
+  load(answer([item("u1", { title: { role: "title", text: long }, note: { role: "note", text: "held for the release" } }), item("u2", { title: undefined })]));
   let h = draw();
   assert.match(h, new RegExp(`<td class="btitle"><div class="c12" title="${long}"><span class="bt">${long}</span></div></td>`));
   assert.match(h, /data-slug="u2">.*?<div class="c12" title="u2"><span class="bt">u2<\/span><\/div>/, "the slug stands for a title that is not there");
@@ -987,6 +1035,24 @@ test("an opened waiting item draws its Needs you rows' answer cards, Answer and 
     load(answer(running, "running"), { sel: "r1" });
     assert.doesNotMatch(draw(), /Waiting on you|kb-card need/, "an item that is not waiting says nothing of it");
   } finally { reply = {}; run("st.agents = []; st.waiting = undefined"); }
+});
+
+test("an opened running item draws its session's Next phase on one line, the whole words on hover", () => {
+  const whole = "P4 move the 10 Option<String> prose fields to Option<Shown>, Phases.next first, and every reader of them";
+  run(`st.agents = [{ target: "lab:w-2", session: "sid-2", items: ["w2"], short: "agent-2", phases: { done: 3, total: 6, next: { role: "next", text: "P4 move the 10 Option<String>...", full: ${JSON.stringify(whole)} } } }]`);
+  try {
+    opened(item("w2", { state: "running", session: "lab:w-2" }));
+    const h = draw();
+    assert.match(h, /<div class="qnext"><div class="c12" title="Next: P4 move the 10 Option&lt;String&gt; prose fields to Option&lt;Shown&gt;, Phases\.next first, and every reader of them">Next: P4 move the 10 Option&lt;String&gt;\.\.\.<\/div><\/div>/);
+    // NEGATIVE CONTROL: a session with no next phase draws no Next line.
+    run(`st.agents[0].phases.next = null`);
+    assert.doesNotMatch(draw(), /qnext/);
+    // An empty Shown (a next phase or note with no words) is no line either.
+    run(`st.agents[0].phases.next = { role: "next", text: "" }`);
+    assert.doesNotMatch(draw(), /qnext/);
+    opened(item("w2", { state: "running", session: "lab:w-2", note: { role: "note", text: "" } }));
+    assert.doesNotMatch(draw(), /qhold/);
+  } finally { run("st.agents = []"); }
 });
 
 // What GET /api/action serves for the rows the queue states name, and one session row.

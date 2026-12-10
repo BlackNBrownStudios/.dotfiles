@@ -188,8 +188,8 @@ settings_conf_path() {
 }
 
 # settings_conf_name KEY -> the name KEY's default has in its conf: the key after its group (after its
-# id, for a conf with a dir), behind the conf's `prefix` (dispatch.RUN_FLOOR is the
-# DISPATCH_RUN_FLOOR line); for an `opts` conf, <name>.<opt> (source.codex.reserve is the reserve=
+# id, for a conf with a dir), behind the conf's `prefix` (dispatch.MAX_LOAD is the
+# DISPATCH_MAX_LOAD line); for an `opts` conf, <name>.<opt> (source.codex.reserve is the reserve=
 # token on the line whose first word is codex, in claude-acct's sources); for a `json` or `yaml` conf, a dot path into the file (kinds.feat.enabled is
 # .feat.enabled), or the row's own `path` when it has one (classes.bug.share is the path classes.bug.share:
 # an array's element is named by its `name`, SETTINGS_JQ_PATH). Empty for a key whose default is its registry row.
@@ -551,6 +551,7 @@ settings_write() {
 settings_log() {
     settings_paths || return 2
     mkdir -p "$(dirname "$SETTINGS_HISTORY")" || return 1
+    # bounded: a number, flag or timestamp
     jq -cn --argjson at "$(settings_now)" --arg op "$1" --arg key "$2" --arg value "$3" \
         --arg from "$4" --arg until "$5" --arg by "$6" '
         def n: if . == "" then null else tonumber end;
@@ -576,6 +577,7 @@ hook_mode() {
 # mode, kept under the hook's name (a deny is counted from the transcript, which a report never reaches)
 hook_report() {
     settings_paths 2>/dev/null && mkdir -p "$(dirname "$SETTINGS_HOOK_REPORT")" 2>/dev/null || return 0
+    # bounded: a number, flag or timestamp
     jq -cn --argjson at "$(settings_now)" --arg hook "$1" --arg text "${2:0:500}" \
         --arg sid "${CLAUDE_CODE_SESSION_ID:-}" '{at: $at, hook: $hook, mode: "report", session: $sid, text: $text}' \
         >> "$SETTINGS_HOOK_REPORT" 2>/dev/null || true

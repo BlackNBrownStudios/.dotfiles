@@ -982,6 +982,8 @@ fn print_once(req: Option<tabreq::Req>) -> i32 {
 
 /// The interactive hub: its Queue tab draws a `pts` column, so its lists join points (ar-7707).
 fn tui(start: tabreq::Req, popup: bool) -> std::io::Result<()> {
+    // Before any thread: every read runs on a thread of its own (app/read.rs).
+    agent_core::heap::cap_arenas_or_say("hub");
     hub_core::queue::join_points();
     run(start, popup)
 }

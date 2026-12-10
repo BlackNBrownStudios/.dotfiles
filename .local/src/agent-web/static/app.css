@@ -226,7 +226,7 @@ details.csec > summary h2.sec { display: inline-flex; gap: 6px; margin: 12px 0 8
 .ract { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 6px; }
 .spanel .rstop { margin: 0 0 8px; }
 .rfacts { margin: 0 0 10px; }
-.rmoves { display: grid; grid-template-columns: max-content max-content minmax(12ch, 1fr) max-content; gap: 2px 16px; font-size: var(--fs-xs); margin: 0 0 10px; }
+.rmoves { display: grid; grid-template-columns: repeat(4, max-content); justify-content: start; gap: 2px 24px; font-size: var(--fs-xs); margin: 0 0 10px; }
 .rmh { color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--line); padding-bottom: 2px; } .rmn { text-align: right; font-family: var(--mono); }
 .spanel details.cfold > summary { font-weight: 600; } .spanel details.cfold > summary .n { color: var(--muted); font-weight: 400; }
 .rprobs { display: grid; gap: 1px; margin-top: 4px; }
@@ -249,11 +249,15 @@ a.rprob:hover .rpw { text-decoration: underline; }
 .rsw:disabled { opacity: .6; cursor: wait; }
 @media (max-width: 640px) {
   .rail { flex-direction: column; flex-wrap: nowrap; }
-  .rnode { flex-direction: row; gap: 10px; padding: 4px 2px 4px 22px; flex: none; }
+  /* One line per stage: its count and name first, never cut; each subline and strip line under it on its own line. The dot sits on the first line. */
+  .rail { --rail-y: 16px; } /* the first line's middle: the dot and the connector both start from it */
+  .rnode { flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 0 10px; padding: 4px 2px 4px 22px; flex: none; text-align: left; }
   .rnode::before { top: 0; bottom: 0; left: 7px; right: auto; width: 2px; height: auto; }
-  .rnode:nth-child(1 of .rnode)::before { left: 7px; top: 50%; } .rnode:nth-last-child(1 of .rnode)::before { right: auto; bottom: 50%; }
+  .rnode:nth-child(1 of .rnode)::before { left: 7px; top: var(--rail-y); } .rnode:nth-last-child(1 of .rnode)::before { right: auto; bottom: auto; height: var(--rail-y); }
   .rpick { flex-direction: row; gap: 10px; } .rsw { margin-top: 0; }
-  .rdot { top: calc(50% - 6px); left: 8px; }
+  .rcount, .rlabel { flex: none; white-space: nowrap; }
+  .rnode > .rsub { flex: 1 0 100%; min-width: 0; overflow-wrap: anywhere; }
+  .rdot { top: calc(var(--rail-y) - 6px); left: 8px; } .rnode.arrow .rdot { top: calc(var(--rail-y) - 5px); }
 }
 .qhold { font-size: var(--fs-sm); color: var(--b-stalled); margin-bottom: 6px; }
 .badge-line { margin: 6px 0; }
@@ -392,6 +396,9 @@ h3.sub { font-size: var(--fs-md); margin: 12px 0 6px; }
 .tqf { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .tqf:empty { display: none; }
 .kb-tiles.roomy { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.kb-tiles.stats { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); margin-bottom: 6px; }
+.kb-tiles.stats .tv { font-size: var(--fs-xl); overflow-wrap: anywhere; }
+.kb-tiles.stats .ts1 { font-size: var(--fs-sm); overflow-wrap: anywhere; }
 .daynav b { margin: 0 6px; font-family: var(--mono); }
 .daynav .btn:disabled { opacity: .4; cursor: default; }
 .tpager { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px 0; }
@@ -614,6 +621,10 @@ pre.joblog { font: var(--fs-sm)/1.4 var(--mono); white-space: pre-wrap; overflow
   .stiles .kb-tile { flex-direction: row; align-items: center; gap: 6px; min-height: 40px; padding: 4px 10px 4px 12px; }
   .stiles .tv { font-size: var(--fs-lg); }
   .stiles .ts1 { display: none; }
+  /* The Sessions header and the Space head: two tiles a row, a smaller figure, so the table is not pushed off the first screen. */
+  .kb-tiles.stats { grid-template-columns: repeat(2, 1fr); gap: 6px; }
+  .kb-tiles.stats .kb-tile { padding: 6px 10px; }
+  .kb-tiles.stats .tv { font-size: var(--fs-lg); }
   /* A row on a phone: its lead wraps at full width, its glance sits under it, the rest wait for a
      tap (table.js stamps the roles). Direct children only, so a table nested in a detail is left alone. */
   .tsort { display: inline-block; }

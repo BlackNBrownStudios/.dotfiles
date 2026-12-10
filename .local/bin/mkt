@@ -235,6 +235,7 @@ cmd_draft() {
   U="$(utm "$channel" "$kind" "$project" "$id")" perl -pi -e 's/(\?[^\s?#{]*)\?\{utm\}/$1&{utm}/g; s/\{utm\}/$ENV{U}/g' "$dir/$(basename "$file")" || die "cannot write the UTM into the draft"
   for a in "${attach[@]}"; do cp -- "$a" "$dir/" || die "cannot copy $a"; copies+=("$dir/$(basename "$a")"); done
   local ev
+  # bounded: a number, flag or timestamp
   ev="$(event draft "$id" '{project: $p, channel: $c, kind: $k, title: $t, draft: $d, attachments: $at, utm: $u, by: $b} + (if $tr == "" then {} else {trigger: $tr} end)' \
     --arg tr "$trigger" --arg p "$project" --arg c "$channel" --arg k "$kind" --arg t "$title" --arg d "$dir/$(basename "$file")" \
     --argjson at "$(jq -nc '$ARGS.positional' --args "${copies[@]}")" \
@@ -391,10 +392,10 @@ cmd_metrics() {
   [ "$st" = sent ] || die "$id is $st, and only a sent item has numbers"
   # A window never shrinks: a backfill run for an older day, or a day Steam answered late, leaves
   # the numbers already recorded through a later day.
-  if jq -e --argjson d "$doc" '(.metrics == $d.metrics and .window == $d.window) or (.window.to // "") > $d.window.to' <<<"$it" >/dev/null; then
+  if jq -e --slurpfile d <(printf '%s\n' "$doc") '(.metrics == $d[0].metrics and .window == $d[0].window) or (.window.to // "") > $d[0].window.to' <<<"$it" >/dev/null; then
     echo unchanged; return 0
   fi
-  append "$(jq -r .project <<<"$it")" "$(event metrics "$id" '$d | {metrics, window}' --argjson d "$doc")"
+  append "$(jq -r .project <<<"$it")" "$(event metrics "$id" '$d[0] | {metrics, window}' --slurpfile d <(printf '%s\n' "$doc"))"
   echo recorded
 }
 

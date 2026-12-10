@@ -94,7 +94,8 @@ on_workers() {
 }
 
 worker_records() {
-  local name dir="${WORKER_RECORD_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/fleet/worker-record}" pids=()
+  local name dir pids=()
+  dir=$(dispatch_worker_dir)
   fleet_hosts >/dev/null
   mkdir -p "$dir" || return 0
   # One read at a time per cursor: a hand-run record beside the minute tick would import twice.
@@ -121,28 +122,24 @@ worker_record_one() {
     'f="$HOME/.local/state/notes/ingest.jsonl"; [ -r "$f" ] && awk -v c="$1" '\''substr($0, 8, length(c)) >= c'\'' "$f"' _ "$cur" 2>/dev/null) || return 0
   at=$(notes ingest import <<<"$lines" 2>/dev/null) || { say "record: $name: notes ingest import failed"; return 0; }
   [ -z "$at" ] || printf '%s\n' "$at" > "$dir/$name"
-  worker_wake "$name" "$lines" "$dir/$name.woke"
+  worker_wake "$name" "$lines"
 }
 
-# worker_wake <worker> <lines> <woke file> -- a close or an add on a worker wakes a kick here, as agent-queue's
-# item_event does for one on this machine. A worker cannot reach this machine over ssh, so its item_event
-# wakes only its own dispatch dir, where no kick runs (fleet-lease), and store-sync wakes here only when a
-# pull it runs brings the queue change in: on 2026-11-28, 18 of the 91 closes no kick read within 60 s were
-# razer-laptop's, read 1 to 5 minutes later (ar-6548). This minute read carries them, so a worker's close is
-# read within about a minute. <woke file> keeps the newest event already woken for (epoch ns), since the import
-# cursor repeats two hours of lines.
+# worker_wake <worker> <lines> -- a close or an add on a worker wakes a kick here, as agent-queue's item_event
+# does for one on this machine. A worker's close wakes this machine's kick itself, at once (dispatch_wake_holder),
+# and marks it here; this minute read wakes for an add, which this store has only once it pulls it, and for a
+# close whose call did not get here: a worker the holder's ssh refuses (hp-victus on 2026-12-08), or one that
+# lost the race with this read. Before that call, 22 of 441 closes on 2026-12-06 waited 31 to 111 s for this
+# read (ar-8320). dispatch_wake_worker keeps the newest event woken for, since the import cursor repeats two
+# hours of lines.
 worker_wake() {
-  local ts newest seen
+  local ts newest
   ts=$(jq -r 'select(.stage == "queue" and (.to == "done" or (.action == "item-added" and .to == "queued"))) | .ts // empty' \
     <<<"$2" 2>/dev/null)
   [ -n "$ts" ] || return 0
   # Compared as epoch nanoseconds, since the worker's offset changes with DST and ISO strings then misorder.
   newest=$(paste -d' ' <(date -f - +%s%N <<<"$ts" 2>/dev/null) - <<<"$ts" | sort -n | tail -n 1)
-  [[ "${newest%% *}" =~ ^[0-9]+$ ]] || return 0
-  seen=$(cat "$3" 2>/dev/null); [[ "$seen" =~ ^[0-9]+$ ]] || seen=0
-  [ "${newest%% *}" -gt "$seen" ] || return 0
-  printf '%s\n' "${newest%% *}" > "$3"
-  dispatch_wake "record: $1 closed or queued an item (${newest#* })"
+  dispatch_wake_worker "$1" "${newest%% *}" "record: $1 closed or queued an item (${newest#* })"
 }
 
 # pull_live <cursor dir> -- agent-land runs dotfiles-autopull only on the machine that merged, and stow

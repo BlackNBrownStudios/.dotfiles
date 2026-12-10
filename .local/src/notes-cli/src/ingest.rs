@@ -17,7 +17,7 @@ pub struct Event {
     pub ts: String,
     /// Intake: `split` (a list became one line per ask, `why` its size), `moved` (outbox or Focus -> an inbox), `filed`, `dup`, `planned`, `left` (waits
     /// for the human) or `refused` (a write the CLI turned down). A verb's write to a row:
-    /// `capped` (a new agent row the daily intake cap turned away, `gate.rs`), `added`, `edited`, `detailed`, `tagged`, `started`, `unstarted`, `toggled` (a Focus row), `done`, `dropped`, `reopened` (its `why` is the reason the close was false), `placed` (another
+    /// `added`, `edited`, `detailed`, `tagged`, `started`, `unstarted`, `toggled` (a Focus row), `done`, `dropped`, `reopened` (its `why` is the reason the close was false), `placed` (another
     /// version on the same sheet), `rehomed` (another project), `removed` (left Focus undone),
     /// `swept` or `archived`.
     pub action: String,
@@ -272,8 +272,9 @@ pub fn record(p: &Profile, ev: &Event) {
         }
         Ok(())
     })();
-    // The daily cap counts the fleet's new agent rows from every host's ledger, not this record.
-    crate::gate::ledger_note(p, ev);
+    // `notes log` on another host reads this host's agent rows from its ledger, not this record; the
+    // keyed dedupe reads its triage verdicts there too.
+    crate::intake_ledger::note(p, ev);
     if let Err(e) = res {
         eprintln!("ingest record not written ({}): {e}", path.display());
     }
@@ -406,7 +407,8 @@ fn stamp(l: &str) -> Option<chrono::DateTime<chrono::FixedOffset>> {
 
 /// Every event on `day` (`YYYY-MM-DD`), oldest first. A line that does not parse is skipped.
 /// `ts` is serialized first, so a line from another day is passed over without parsing it:
-/// `notes today` reads this on every shell start.
+/// `notes today` reads this on every shell start. Only tests read it whole.
+#[cfg(test)]
 pub fn on_day(p: &Profile, day: &str) -> Vec<Event> {
     read_day(p, day).0
 }
@@ -425,11 +427,6 @@ pub fn all(p: &Profile) -> Vec<Event> {
 /// one kind of event.
 pub fn matching(p: &Profile, keep: impl Fn(&str) -> bool) -> Vec<Event> {
     read(p, keep).0
-}
-
-/// The events of the last `days` local days (today included), oldest first.
-pub fn recent(p: &Profile, days: i64) -> Vec<Event> {
-    read_since(p, days).0
 }
 
 fn read_since(p: &Profile, days: i64) -> (Vec<Event>, Vec<Reject>) {
@@ -553,7 +550,7 @@ pub fn log_line(e: &Event) -> String {
 }
 
 /// The events `notes log` prints: this machine's record of `day` or the last `days`, plus the
-/// other hosts' ledger events of then ([`crate::gate::ledger_elsewhere`]), oldest first.
+/// agent rows other hosts added or filed then ([`crate::intake_ledger::elsewhere`]), oldest first.
 pub(crate) fn log_events(
     p: &Profile,
     day: Option<&str>,
@@ -575,20 +572,26 @@ pub(crate) fn log_events(
         }
     };
     if let Some((from, to)) = span {
-        add_elsewhere(p, &mut events, from, to);
+        add_elsewhere(
+            p,
+            &mut events,
+            crate::intake_ledger::elsewhere(p, from, to),
+            from,
+            to,
+        );
     }
     (events, rejects)
 }
 
-/// Add to `events`, this machine's record of `from..=to`, the other hosts' ledger events of those
-/// days ([`crate::gate::ledger_elsewhere`]), keeping them oldest first.
+/// Add to `events`, this machine's record of `from..=to`, `more`, another host's ledger lines of
+/// those days, keeping them oldest first.
 fn add_elsewhere(
     p: &Profile,
     events: &mut Vec<Event>,
+    more: Vec<(String, Event)>,
     from: chrono::NaiveDate,
     to: chrono::NaiveDate,
 ) {
-    let more = crate::gate::ledger_elsewhere(p, from, to);
     if more.is_empty() {
         return;
     }
@@ -612,8 +615,8 @@ fn add_elsewhere(
     }
 }
 
-/// Every intake record of `day` the fleet holds: this machine's, plus the other hosts' ledger
-/// events ([`log_events`]). The daily note's Intake reads it, so it agrees with `notes log`.
+/// Every intake record of `day` the fleet holds: this machine's, plus the agent rows other hosts
+/// added or filed ([`log_events`]). The daily note's Intake reads it, so it agrees with `notes log`.
 pub fn fleet_day(p: &Profile, day: &str) -> Vec<Event> {
     log_events(p, Some(day), None).0
 }
@@ -656,10 +659,9 @@ pub fn log(
 /// `notes log --trace`: one line's whole path, capture to merge. The seeds are the events whose
 /// words hold `words` (any case) or whose row id is `words`; the trace is every event of the
 /// rows they were filed as or joined, and of the queue items those rows became, oldest first.
-/// It reads this whole record plus the other hosts' ledger events of the days their ledger keeps
-/// ([`crate::gate::LEDGER_KEEP_DAYS`], a day past this record's week), so a line triaged on
-/// another machine shows its verdict here: a dropped `epic: new` proposal read
-/// `pending` forever on every machine but the triager's (ar-8474).
+/// It reads this whole record plus every event the other hosts' ledgers keep
+/// ([`crate::intake_ledger::for_trace`]), so a line triaged on another machine shows its verdict
+/// here: a dropped `epic: new` proposal read `pending` on every machine but the triager's (ar-8474).
 pub fn trace(p: &Profile, words: &str, json: bool) -> anyhow::Result<i32> {
     let hits = trace_events(p, words);
     if hits.is_empty() {
@@ -673,13 +675,10 @@ pub fn trace(p: &Profile, words: &str, json: bool) -> anyhow::Result<i32> {
 /// The events `notes log --trace <words>` prints, oldest first.
 pub(crate) fn trace_events(p: &Profile, words: &str) -> Vec<Event> {
     let mut events = all(p);
-    let today = chrono::Local::now().date_naive();
-    add_elsewhere(
-        p,
-        &mut events,
-        today - chrono::Duration::days(crate::gate::LEDGER_KEEP_DAYS),
-        today,
-    );
+    let to = chrono::Local::now().date_naive();
+    let from = to - chrono::Duration::days(crate::intake_ledger::KEEP_DAYS);
+    let more = crate::intake_ledger::for_trace(p, from, to);
+    add_elsewhere(p, &mut events, more, from, to);
     traced(&events, words).into_iter().cloned().collect()
 }
 

@@ -846,6 +846,33 @@ notes --profile bnb ptask game --agent run gm-9"
   grep -q 'w3' "$wake" || fail "a cancel wrote no wake"
 }
 
+# ar-8320: a worker's own wake reaches no kick (the kick runs on the lease holder), so its close waited for the
+# holder's minute record import, 31 to 111 s for 22 of 441 closes on 2026-12-06.
+@test "a close on a worker wakes the lease holder's kick through a transient unit, marked after its record line; an add and a close on the holder do not (ar-8320)" {
+  export FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
+  local runs="$NOTES_FIXTURE/systemd-run.log"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\n' "$runs" > "$SANDBOX/bin/systemd-run"
+  : > "$runs"   # present and empty: a close that sends no wake fails on the output, the bug, not on a missing file
+  # The record line's instant: the notes stub keeps no ingest line, so this wrapper notes when it was written.
+  mv "$SANDBOX/bin/notes" "$SANDBOX/bin/notes-real"
+  printf '#!/usr/bin/env bash\n[ "${1:-} ${2:-} ${6:-}" != "ingest record item-moved" ] || date +%%s%%N >> "%s"\nexec "%s" "$@"\n' \
+    "$NOTES_FIXTURE/recorded" "$SANDBOX/bin/notes-real" > "$SANDBOX/bin/notes"
+  chmod +x "$SANDBOX/bin/systemd-run" "$SANDBOX/bin/notes"
+  # Negative control: on the holder (the sandbox's fleet-lease stub) a close's own wake is the kick's.
+  "$AQ" add --project game --slug h1 "h1"
+  "$AQ" move h1 done --status ok
+  [ ! -s "$runs" ] || fail "a close on the holder went over ssh: $(cat "$runs")"
+  export FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=hub FLEET_HOST=wk
+  "$AQ" add --project game --slug w1 "w1"
+  [ ! -s "$runs" ] || fail "an add went to the holder before its store has it: $(cat "$runs")"
+  "$AQ" move w1 done --status ok
+  run cat "$runs"
+  assert_output --regexp '^--user --quiet --collect --no-block -p RuntimeMaxSec=60 .*/fleet-host-run hub bash -c .*dispatch_wake_worker.* dispatch-wake wk [0-9]+ wk: item-moved w1$'
+  local at
+  at=$(awk '{ print $(NF - 3) }' "$runs")
+  [ "$at" -ge "$(tail -n 1 "$NOTES_FIXTURE/recorded")" ] || fail "the mark $at is before the close's record line"
+}
+
 # watch_fixture <slug> <tags> <title>: a running item, and a watch-companion-loop stub that logs each call,
 # in watch.log (calls.log is the fleet-dispatch stub), whether the queue lock was free then, and exits NOTES_FIXTURE/watch.rc.
 watch_fixture() {
