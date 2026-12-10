@@ -232,6 +232,11 @@ pub fn as_text<S: serde::Serializer>(s: &Shown, ser: S) -> Result<S::Ok, S::Erro
     ser.serialize_str(s.full())
 }
 
+/// [`as_text`] for a list: each [`Shown`] sent as its whole text.
+pub fn as_texts<S: serde::Serializer>(v: &[Shown], ser: S) -> Result<S::Ok, S::Error> {
+    ser.collect_seq(v.iter().map(Shown::full))
+}
+
 /// A string a record is read from, made a [`Shown`] by its role constructor as it is read
 /// (`#[serde(deserialize_with = "display::read::title")]`), so a record parsed from another
 /// tool's JSON never holds a prose `String`.
@@ -308,6 +313,27 @@ pub mod read {
 
     pub fn chip<'de, D: Deserializer<'de>>(d: D) -> Result<Shown, D::Error> {
         with(d, Role::Chip, Shown::chip)
+    }
+
+    fn list<'de, D: Deserializer<'de>>(
+        d: D,
+        role: Role,
+        make: fn(&str) -> Shown,
+    ) -> Result<Vec<Shown>, D::Error> {
+        Ok(Vec::<Raw>::deserialize(d)?
+            .into_iter()
+            .map(|r| r.shown(role, make))
+            .collect())
+    }
+
+    /// [`note`] for a list of them.
+    pub fn notes<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Shown>, D::Error> {
+        list(d, Role::Note, Shown::note)
+    }
+
+    /// [`next`] for a list of them.
+    pub fn nexts<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Shown>, D::Error> {
+        list(d, Role::Next, Shown::next)
     }
 
     /// [`note`] for an optional field: null or absent reads None (with `#[serde(default)]`).
@@ -805,9 +831,9 @@ mod tests {
     fn fake_pages() -> Vec<(&'static str, Value)> {
         let briefing = crate::briefing::Briefing {
             headline: Shown::note("Two things need you."),
-            needs: vec!["Answer the ask in the dotfiles session".into()],
-            decisions: vec!["Take yes on: ship it? (dotfiles, 2h, ask a1)".into()],
-            landed: vec!["Merged 4 changes".into()],
+            needs: vec![Shown::next("Answer the ask in the dotfiles session")],
+            decisions: vec![Shown::next("Take yes on: ship it? (dotfiles, 2h, ask a1)")],
+            landed: vec![Shown::note("Merged 4 changes")],
             ..Default::default()
         };
         let row = crate::tasks::Row {

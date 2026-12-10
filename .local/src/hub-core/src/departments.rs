@@ -408,7 +408,8 @@ pub struct Coverage {
     pub amber: usize,
     pub off: usize,
     /// Why the grid is partial or empty (a store not read), one sentence per store.
-    pub says: Vec<String>,
+    #[serde(deserialize_with = "crate::display::read::notes")]
+    pub says: Vec<Shown>,
 }
 
 impl Coverage {
@@ -537,38 +538,41 @@ pub fn build(
 ) -> Coverage {
     let mut out = Coverage::default();
     let Some(reg) = inputs.registry else {
-        out.says
-            .push(State::NotRead("project-map.json".into()).sentence("project map"));
+        out.says.push(Shown::note(
+            &State::NotRead("project-map.json".into()).sentence("project map"),
+        ));
         return out;
     };
     let cards = match &inputs.cards {
         Ok(c) => c,
         Err(e) => {
             out.says
-                .push(State::NotRead(e.clone()).sentence("projects"));
+                .push(Shown::note(&State::NotRead(e.clone()).sentence("projects")));
             return out;
         }
     };
     let rows = match &inputs.catalog {
         Ok(t) => catalog(t),
         Err(e) => {
-            out.says.push(State::NotRead(e.clone()).sentence("catalog"));
+            out.says
+                .push(Shown::note(&State::NotRead(e.clone()).sentence("catalog")));
             vec![]
         }
     };
     match &inputs.requirements {
-        Err(e) => out
-            .says
-            .push(State::NotRead(e.clone()).sentence("requirements")),
+        Err(e) => out.says.push(Shown::note(
+            &State::NotRead(e.clone()).sentence("requirements"),
+        )),
         // An older project-stage-check sends no Departments table: say so, never a blank grid.
-        Ok(r) if r.departments.is_empty() => out.says.push(
-            State::NotRead("project-stage-check sent no Departments table".into())
+        Ok(r) if r.departments.is_empty() => out.says.push(Shown::note(
+            &State::NotRead("project-stage-check sent no Departments table".into())
                 .sentence("departments"),
-        ),
+        )),
         Ok(_) => {}
     }
     if let Err(e) = &inputs.numbers {
-        out.says.push(State::NotRead(e.clone()).sentence("numbers"));
+        out.says
+            .push(Shown::note(&State::NotRead(e.clone()).sentence("numbers")));
     }
 
     // The projects with department tabs, in the lab's own order: every typed one.

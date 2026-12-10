@@ -258,17 +258,9 @@ open boards.rs target 2
 open boards.rs task 1
 open boards.rs text 1
 open boards.rs why 1
-open briefing.rs builds 1
-open briefing.rs by_project 1
-open briefing.rs decisions 1
-open briefing.rs details 1
 open briefing.rs errors 3
-open briefing.rs landed 1
 open briefing.rs mail_stats 1
-open briefing.rs money 1
-open briefing.rs needs 1
 open briefing.rs ok_line 1
-open briefing.rs overnight 1
 open briefing.rs overview 1
 open briefing.rs queued 1
 open briefing.rs since_label 1
@@ -279,7 +271,6 @@ open budget.rs caps 1
 open budget.rs foot 1
 open budget.rs group 1
 open budget.rs name 3
-open budget.rs needs 1
 open budget.rs partial 1
 open budget.rs projected 1
 open budget.rs spent 3
@@ -331,14 +322,13 @@ open chain.rs label 1
 open chain.rs line 1
 open chain.rs rows 1
 open chain.rs sub 1
-open chain.rs summary 1
 open chain.rs why 1
 open ci.rs feed 1
 open ci.rs head 1
 open ci.rs line 1
 open ci.rs missing 1
 open ci.rs name 2
-open ci.rs needs 1
+open ci.rs labels 1
 open ci.rs pending_line 1
 open ci.rs red 1
 open ci.rs set 2
@@ -373,7 +363,6 @@ open departments.rs numbers_says 1
 open departments.rs outbound_says 1
 open departments.rs question 1
 open departments.rs record 2
-open departments.rs says 1
 open departments.rs verdict 1
 open dispatch_now.rs cap 1
 open dispatch_now.rs counts_error 1
@@ -823,7 +812,7 @@ open run_page.rs failing 1
 open run_page.rs label 1
 open run_page.rs message 1
 open run_page.rs name 4
-open run_page.rs needs 1
+open run_page.rs deps 1
 open run_page.rs notes 1
 open run_page.rs place 1
 open run_page.rs reached 1
@@ -844,7 +833,7 @@ open schedules.rs failed 1
 open schedules.rs failed_jobs 1
 open schedules.rs inside 1
 open schedules.rs name 4
-open schedules.rs needs 1
+open schedules.rs deps 1
 open schedules.rs open 1
 open schedules.rs page 1
 open schedules.rs purpose 2

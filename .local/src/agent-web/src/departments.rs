@@ -48,7 +48,7 @@ struct GridRow<'a> {
 struct Grid<'a> {
     rows: Vec<GridRow<'a>>,
     head: String,
-    says: &'a [String],
+    says: &'a [hub_core::display::Shown],
     red: usize,
     amber: usize,
     off: usize,
@@ -117,7 +117,12 @@ fn tabs<'a>(c: &'a Coverage, key: &str) -> Tabs<'a> {
     let product = c.product(key);
     let says = match (product, c.says.is_empty()) {
         (Some(_), _) => String::new(),
-        (None, false) => c.says.join(" "),
+        (None, false) => c
+            .says
+            .iter()
+            .map(hub_core::display::Shown::full)
+            .collect::<Vec<_>>()
+            .join(" "),
         (None, true) => format!("{key} has no department tabs: no type in project-map.json"),
     };
     let need_groups = product.map(Product::need_groups).unwrap_or_default();
@@ -148,7 +153,10 @@ pub async fn current() -> Arc<Coverage> {
     // `off` fails only when the blocking task panicked; each store's own failure is in `says`.
     read.unwrap_or_else(|e| {
         Arc::new(Coverage {
-            says: vec![format!("{}: {e}", hub_core::reading::NOT_READ)],
+            says: vec![hub_core::display::Shown::note(&format!(
+                "{}: {e}",
+                hub_core::reading::NOT_READ
+            ))],
             ..Default::default()
         })
     })
