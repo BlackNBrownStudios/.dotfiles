@@ -17,7 +17,7 @@
 #   store-sync merge-ids <base> <ours> <theirs> <path>     git's `ids` driver for a project's `.ids` (below)
 #   store-sync --store notes follow-renumbered <merge>...  point each queue item on a row the merge renumbered at its new id (a sync does it)
 #
-# Two stores ride this one engine. agent (the default) is ~/.agent: agent-queue and agent-ask run
+# Two stores ride this one engine. agent (the default) is ~/.agent: agent-queue, agent-ask and agent-hold run
 # `--now --bg` after each write, which commits the coordination paths (NOW_PATHS), plus any dirty
 # file the merge also changes, and pushes at once; store-sync.timer runs the bulk pass. notes is
 # ~/.notes: `notes-sync` runs it for notes-watch (each saved note), notes-mqtt and notes-ntfy (a
@@ -59,8 +59,8 @@ case "$STORE_NAME" in
     CONF="${STORE_SYNC_CONF:-$HOME/.config/agentctl/store.env}"
     SSH_KEY="${STORE_SYNC_SSH_KEY:-$HOME/.ssh/id_agent_sync}"
     SYNC_DIR="$STORE/.sync"
-    # What a write hook (--now) commits: the coordination state (intake: the per-host ledger `notes log` reads; quarantine: Sentinel's, taken on any machine), never the bulk logs.
-    NOW_PATHS=(queue asks presence lease-ready intake quarantine)
+    # What a write hook (--now) commits: the coordination state (intake: the per-host ledger `notes log` reads; quarantine: Sentinel's, taken on any machine; holds: agent-hold's, whose release waited on a starved bulk pass for an hour on 2026-12-08, ar-8390), never the bulk logs.
+    NOW_PATHS=(queue asks presence lease-ready intake quarantine holds)
     # A clone pushes only once `store-sync join` made it a peer of the shared store.
     NEEDS_JOIN=1 ;;
   notes)
@@ -1137,9 +1137,9 @@ rollback_head() {
 # This machine's own state in the store's tree: written here, read here, never shared. A shared copy
 # is rewritten by every wake, so two peers' commits of it conflict and stop the sync (the panes file,
 # ar-3327). They go in this clone's info/exclude, as the merge attributes go in info/attributes.
-# settings/overrides.* and bench/chain.orphans.?????? are a writer's lock or the temp file it renames (lib/settings.sh, chain.sh).
+# settings/overrides.*, bench/chain.orphans.?????? and holds/.*.?????? are a writer's lock or the temp file it renames (lib/settings.sh, chain.sh, agent-hold and fm_set).
 LOCAL_ONLY=(dispatch/.wake dispatch/.wake-read dispatch/.kick dispatch/.beside-open dispatch/.pass-wait dispatch/.beside dispatch/.reap dispatch/after-pending
-  'settings/overrides.*' 'bench/chain.orphans.??????')
+  'settings/overrides.*' 'bench/chain.orphans.??????' 'holds/.*.??????')
 apply_local_excludes() {
   local ex a
   [ "$STORE_NAME" = agent ] || return 0

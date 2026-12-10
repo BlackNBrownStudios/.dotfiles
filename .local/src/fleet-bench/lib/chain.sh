@@ -50,45 +50,30 @@ oldest_requested() { bench_read $BENCH_BOARD_CMD 2>/dev/null | bench_store oldes
 # chain_notes <now> <chain json>: the lines under the chain table that say which rows sit behind
 # its numbers, the lead time's raw value while its trust KPIs hold it at ? among them
 chain_notes() {
-  local t=$1 stats lead held
+  local t=$1 d held orphans behind projects rc args=()
+  d=$(mktemp -d "${BENCH_READ_CACHE:-${TMPDIR:-/tmp}}/notes.XXXXXX") || return 1
   bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -rs "$JQ_LIB"'
     map(ownerless | .slug) | select(. != []) | "ownerless_running: \(join(", "))"' 2>/dev/null
-  local orphans behind
-  if ! orphans=$(orphan_started_rows "$t"); then echo "board_orphan_started: the board or the queue unreadable, so its rows are not named"
-  elif [ -z "$orphans" ]; then :
-  elif behind=$(stores_behind 2>/dev/null) && [ -n "$behind" ]; then echo "board_orphan_started: not counted while a store sync is behind (store-sync-fresh): $behind"
-  else echo "board_orphan_started: $(paste -sd, - <<<"$orphans" | sed 's/,/, /g')"
+  if orphans=$(orphan_started_rows "$t"); then
+    printf '%s\n' "$orphans" >"$d/orphans"; args+=(--orphans "$d/orphans")
+    # the probe runs only when rows are named, as it reaches every worker
+    [ -z "$orphans" ] || ! behind=$(stores_behind 2>/dev/null) || [ -z "$behind" ] || args+=(--behind "$behind")
   fi
-  oldest_requested "$t" | jq -r '"requested_unstarted_h: oldest is \(.project):\(.id), open since \(.since) (\(.h)h)"' 2>/dev/null
-  board_links "$t" | jq -r 'def few: (.[0:8] | join(", ")) + (if length > 8 then ", \(length - 8) more" else "" end);
-    (.orphans // [] | select(. != []) | "orphan_request_rows: " + (map("\(.project):\(.id) (\(.why))") | few)),
-    (.blocked // [] | select(. != []) | sort_by(.at) | "next_up_blocked: skipped for a split over 24h ago, oldest first: " + (map("\(.project):\(.id) (\(.rule) \(.at[0:10]))") | few)),
-    (.urgent // empty | "stale_urgent_d: oldest is \(.project):\(.id), filed \(.since) (\(.days)d)"),
-    (.urgent_boards // [] | select(. != []) | "urgent_per_board: " + (map("\(.project) \(.n)") | few))' 2>/dev/null
-  plans_old_note
-  plans_loose 2>/dev/null | jq -rs 'select(length > 0) | "plan_rows_loose: no phase takes " + (map("\(.project):\(.row) (\(.plan | split("/") | last))") | .[0:8] | join(", "))
-    + (if length > 8 then ", \(length - 8) more" else "" end)' 2>/dev/null
-  prio_defaults | jq -r 'select(.total > 0) | "prio_default: \(.total) open rows with no priority or no #why that the last priority pass missed, by filer: " + ([.origins[] | "\(.origin) \(.n)"] | .[0:8] | join(", "))'
-  local projects
-  projects=$(bench_read $BENCH_PROJECTS_CMD 2>/dev/null | jq -ce 'arrays') && release_kpis "$t" "$projects" | jq -r '
-    (.overdue | select(. != []) | "release_overdue: " + (map("\(.project) \(.version) \(if .by == "target" then "targeted for" elif .by == "tag" then "untagged, due since" else "due since" end) \(.due_on)") | join(", "))),
-    (.drift | select(. != []) | "version_tag_drift: " + (map("\(.project) sheet \(.sheet), tag \(.tag)") | join(", ")))' 2>/dev/null
+  oldest_requested "$t" >"$d/oldest" 2>/dev/null; args+=(--oldest "$d/oldest")
+  board_links "$t" >"$d/links" 2>/dev/null; args+=(--links "$d/links")
+  plans_old_note >"$d/plans-old"; args+=(--plans-old "$d/plans-old")
+  plans_loose >"$d/loose" 2>/dev/null; args+=(--loose "$d/loose")
+  prio_defaults >"$d/prio" 2>/dev/null; args+=(--prio "$d/prio")
+  if projects=$(bench_read $BENCH_PROJECTS_CMD 2>/dev/null | jq -ce 'arrays'); then
+    release_kpis "$t" "$projects" >"$d/release" 2>/dev/null; args+=(--release "$d/release")
+  fi
   held=$(lead_untrusted "$(jq -r 'to_entries[] | "\(.key)=\(.value["7d"] // "?")"' <<<"$2")" | paste -sd, - | sed 's/,/, /g')
-  if lead=$(lead_time_json "$t"); then
-    # bounded: a numeric setting
-    jq -r --argjson d "$CHAIN_DAYS" --argjson lead "$BENCH_LEAD_DAYS" --arg held "$held" '"request_to_live_h: p50 \(.p50 // "-")h over \(.hours | length) live in \($d)d"
-      + " (\(.at_merge) on merge, \(.in_release) in a tag); of those merged in \($lead)d, \(.unreleased) in no tag yet, \(.unknown) unknown"
-      + (if $held == "" then "" else "; reads ? until \($held)" end)' <<<"$lead"
-  else
-    echo "request_to_live_h: the done items or the release graph (hub releases --json) unreadable"
-  fi
-  if stats=$(wants_stats "$t") && [ -n "$stats" ]; then
-    # bounded: a numeric setting
-    jq -r --argjson d "$CHAIN_DAYS" '"wants_unstamped: \(.unstamped) of \(.total) human-channel agent rows added in \($d)d carry no #requested, by project"
-      + (if .total == 0 then "" else " (" + ([.by_project | to_entries | sort_by(-.value.unstamped)[] | "\(.key) \(.value.unstamped)/\(.value.total)"] | join(", ")) + ")" end)' <<<"$stats"
-  else
-    echo "wants_unstamped: $BENCH_INGEST unreadable"
-  fi
+  lead_time_json "$t" >"$d/lead" 2>/dev/null && args+=(--lead "$d/lead")
+  wants_stats "$t" >"$d/stats" 2>/dev/null && [ -s "$d/stats" ] && args+=(--stats "$d/stats")
+  bench_store chain-notes --days "$CHAIN_DAYS" --lead-days "$BENCH_LEAD_DAYS" --ingest-path "$BENCH_INGEST" --held "$held" "${args[@]}"
+  rc=$?
+  rm -rf -- "$d"
+  return $rc
 }
 
 # release_kpis <now> <projects json> -> {overdue: [{project, version, due_on, by}], drift: [{project, sheet,
@@ -154,17 +139,6 @@ chain_counts() {
   for s in board prio local plans routes queue reds spent pipeline; do cat "$PAR/$s"; done
 }
 
-# row_last <action regex> -> {"<project>:<id>": <epoch of its newest event of a matching action>} from the chain event log; {} when
-# it cannot be read, so the KPI reading it over-counts (merged_open_rows every reopened row), never hides a lost close.
-# The record is this host's only: merged_open_rows reads a reopen another host wrote from the row's reopened: marker token instead.
-row_last() {
-  [ -r "$BENCH_INGEST" ] || { echo '{}'; return; }
-  { grep -hE "\"action\":\"($1)\"" "$BENCH_INGEST" || :; } | jq -Rnc "$JQ_LIB"'
-    reduce (inputs | fromjson? | select((.id // "") != "" and (.from // "") != "" and (.ts | type) == "string")
-        | {k: "\(.from):\(.id)", t: (.ts | epoch // empty)}) as $e ({};
-      .[$e.k] = ([.[$e.k] // 0, $e.t] | max))'
-}
-
 # reap_grace -> the seconds the reap leaves a landing's two writes alone (DISPATCH_REAP_GRACE): a row must stay orphaned
 # across counts that long before board_orphan_started counts it (orphans_held), and an item must have finished that long
 # ago before merged_open_rows counts its open row, since every landing moves its item to done before it closes the row
@@ -182,48 +156,28 @@ ORPHAN_STARTED_JQ='
   def orphan_started($items; $gated):
     map(select(.lane == "agent" and .state == "doing" and (row_owned($items + $gated) | not)));'
 
-# orphan_firsts <now> <rows json array> -> {"<project>:<id>": <first sighting>} for each row: the sighting
-# $DIR/chain.orphans.tsv holds for it, else <now>. That file is the KPI's own first sightings: the epoch of the count that
-# wrote it, then one "<row>\t<epoch>" a line. A file written CHAIN_ORPHAN_GAP_S or more before <now> holds none, since
-# the counts between say nothing of whether a row stayed an orphan.
-orphan_firsts() {
-  # bounded: a number, flag or timestamp; a numeric setting
-  { cat "$DIR/chain.orphans.tsv" 2>/dev/null || :; } | jq -Rn --argjson t "$1" --argjson gap "$CHAIN_ORPHAN_GAP_S" --slurpfile rows <(printf '%s\n' "$2") '
-    [inputs] as $l | ($l[0] // "" | tonumber? // 0) as $at
-    | (if $t - $at >= $gap then {} else reduce ($l[1:][] | split("\t") | select(length == 2 and (.[1] | test("^[0-9]+$"))))
-        as [$r, $f] ({}; .[$r] = ($f | tonumber)) end) as $seen
-    | reduce $rows[0][] as $r ({}; .[$r] = ([$seen[$r] // $t, $t] | min))'
-}
-
-# orphan_sight <now> <rows json array> -> orphan_firsts, with $DIR/chain.orphans.tsv rewritten to hold just these rows,
-# under its own lock (chain_snapshot holds chain.lock across its count), so two counts at once do not lose a sighting
-orphan_sight() {
-  local t=$1 rows=$2 firsts tmp
-  mkdir -p "$DIR" || return 1
-  {
-    ! command -v flock >/dev/null || flock -w "$CHAIN_LOCK_WAIT_S" 9 || return 1
-    firsts=$(orphan_firsts "$t" "$rows") && tmp=$(mktemp "$DIR/chain.orphans.XXXXXX") || return 1
-    { echo "$t"; jq -r 'to_entries[] | "\(.key)\t\(.value)"' <<<"$firsts"; } >"$tmp" && mv -f "$tmp" "$DIR/chain.orphans.tsv" \
-      || { rm -f "$tmp"; return 1; }
-    printf '%s' "$firsts"
-  } 9>"$DIR/chain.orphans.lock"
+# orphan_held <now> <rows json array> [flags] -> the rows seen orphaned for reap_grace or longer, one a line (`store orphan-held`:
+# the first-sighting file $DIR/chain.orphans.tsv, which --wait <s> rewrites under its own lock, so two counts at once lose no
+# sighting; --count prints their number). A file written CHAIN_ORPHAN_GAP_S or more before <now> holds none, since the counts
+# between say nothing of whether a row stayed an orphan.
+orphan_held() {
+  local t=$1 rows=$2; shift 2
+  bench_store orphan-held --dir "$DIR" --now "$t" --gap "$CHAIN_ORPHAN_GAP_S" --grace "$(reap_grace)" --rows "$rows" "$@"
 }
 
 # orphans_held <now>: chain_links' lines through, with board_orphan_started's rows (a JSON array) turned into the count
 # of those seen orphaned on every count for reap_grace or longer, the orphan pass's own first-sighting rule
-# (unstart_orphans; orphan_sight keeps the sightings), so a row that stops being one drops out. The KPI joins the queue
+# (unstart_orphans; orphan_held keeps the sightings), so a row that stops being one drops out. The KPI joins the queue
 # and the board, each written and synced on its own, so one read can catch a row between two writes (a close after its
 # item's move to done, a start before its add, a gated owner missing from one read of a board a sync is rewriting); each
 # such window got its own grace (ar-6517, 8 fixes) and the next one tripped the watch again, while an orphan the reap
 # would act on stays one. Sightings it cannot keep read ?.
 orphans_held() {
-  local t=$1 links rows firsts n='?'
+  local t=$1 links rows n='?'
   links=$(cat)
   rows=$(sed -n 's/^board_orphan_started=\(\[.*\]\)$/\1/p' <<<"$links")
   if [ -n "$rows" ]; then
-    # bounded: a number, flag or timestamp
-    firsts=$(orphan_sight "$t" "$rows") \
-      && n=$(jq --argjson t "$t" --argjson g "$(reap_grace)" '[.[] | select(. <= $t - $g)] | length' <<<"$firsts") || n='?'
+    n=$(orphan_held "$t" "$rows" --wait "$CHAIN_LOCK_WAIT_S" --count) || n='?'
     links=$(sed "s/^board_orphan_started=.*/board_orphan_started=$n/" <<<"$links")
   fi
   printf '%s\n' "$links"
@@ -266,8 +220,7 @@ orphan_started_rows() {
   items=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -sc .) || return 1
   rows=$(jq -c --slurpfile a <(printf '%s' "$items") --slurpfile g <(plan_gated_rows "$board") "$JQ_LIB$ROW_OWNED_JQ$ORPHAN_STARTED_JQ"'
      .rows | orphan_started($a[0]; $g) | map("\(.project):\(.id)")' <<<"$board") || return 1
-  # bounded: a number, flag or timestamp
-  orphan_firsts "$t" "$rows" | jq -r --argjson t "$t" --argjson g "$(reap_grace)" 'to_entries[] | select(.value <= $t - $g) | .key'
+  orphan_held "$t" "$rows"
 }
 
 # chain_links <now> -> the link KPIs read from the queue, the board, the projects and the CI rows
@@ -278,8 +231,7 @@ chain_links() {
   done=$(bench_read $BENCH_DONE_ITEMS_CMD --since "$since" 2>/dev/null | jq -sc .) || done=null
   board=$(bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce 'select(.rows | arrays)') || board=null   # the feed: .rows and open_of
   projects=$(bench_read $BENCH_PROJECTS_CMD 2>/dev/null | jq -ce 'arrays') || projects=null
-  reopens=$(row_last reopened) || reopens='{}'
-  # bounded: a number, flag or timestamp; a numeric setting
+  reopens=$(bench_store row-last --ingest "$BENCH_INGEST" --actions reopened) || reopens='{}'
   ci=null; [ -r "$CI" ] && ci=$(ci_claimed | jq -sc --argjson t "$t" --argjson d "$CHAIN_DAYS" --argjson fix "$FIX_SINCE" \
     'map(select(.merged_epoch > ([$t - $d * 86400, $fix] | max) and .merged_epoch <= $t))')
   # bounded: a number, flag or timestamp; a numeric setting
