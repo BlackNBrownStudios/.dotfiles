@@ -582,6 +582,22 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   assert_failure
 }
 
+@test "the plan gate lists a PR found under both GitHub owners once (ar-8465)" {
+  forgejo
+  echo git@github.com:org/.dotfiles.git >"$NOTES_FIXTURE/origin.of.pub"
+  echo https://forgejo.example/me/.dotfiles-private.git >"$NOTES_FIXTURE/origin.of.priv"
+  export DOTFILES="$BATS_TEST_TMPDIR/pub" DOTFILES_PRIVATE="$BATS_TEST_TMPDIR/priv"
+  echo https://github.com/me/.dotfiles-private/pull/42 >"$NOTES_FIXTURE/url"
+  echo git@github.com:me/.dotfiles-private.git >"$NOTES_FIXTURE/origin.url"
+  printf '%s' '[{"number":5212,"repository":{"nameWithOwner":"org/.dotfiles"},"body":"No item line."}]' >"$NOTES_FIXTURE/search.json"
+  mkdir -p "$HOME/.agent/plans/_live"
+  printf 'Waits on org/.dotfiles#5212.\n' >"$HOME/.agent/plans/_live/ship.md"
+  run "$LAND" 42 --item ship
+  assert_failure 2
+  assert_output --partial 'org/.dotfiles#5212 is open and named by the plan'
+  refute_output --partial 'org/.dotfiles#5212 org/.dotfiles#5212'
+}
+
 @test "a full page of open Forgejo PRs with long bodies is read past ARG_MAX, and the PR naming the item still refuses" {
   # NEGATIVE CONTROL: before ar-7690 each page was joined by passing every body so far back to jq as
   # --argjson; 50 bodies of 3 KB passed the 128 KB argument limit, so landing .dotfiles-private#209

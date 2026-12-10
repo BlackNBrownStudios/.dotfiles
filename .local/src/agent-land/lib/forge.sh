@@ -137,7 +137,7 @@ pr_post_status() {
 }
 
 # PR_UNIQUE_JQ: a PR list with each PR once, first kept (a PR found under two owners, or in either case), in order.
-PR_UNIQUE_JQ='reduce .[] as $p ([]; if any(.[]; .forge == $p.forge and .number == $p.number and (.repository.nameWithOwner | ascii_downcase) == ($p.repository.nameWithOwner | ascii_downcase)) then . else . + [$p] end)'
+PR_UNIQUE_JQ='reduce .[] as $p ([]; if any(.[]; .forge == $p.forge and .number == $p.number and ((.repository.nameWithOwner // "") | ascii_downcase) == (($p.repository.nameWithOwner // "") | ascii_downcase)) then . else . + [$p] end)'
 
 # pr_open_naming ITEM [OWNER]: the open PRs of the PR's owner whose body may name ITEM, as gh's JSON (number,
 # repository, body, forge: gh or fj), from GitHub's body search and from every open PR of that owner on
@@ -203,7 +203,8 @@ gh_open_prs() {
 # (pr_open_naming's list, which already holds the pair's Forgejo owner) already holds whole. plan_pr_gate asks for
 # it only when the item's plan names a PR. A list OPEN_PRS_MAX long may be cut short, so it refuses. Why: it listed only
 # the PR's own owner, so a private landing's plan naming an open public PR in the GitHub org never saw it (2026-12-08,
-# ar-8465, the ar-8414 review).
+# ar-8465, the ar-8414 review). The second search per owner is deliberate (pr_open_naming's is a body search that cannot
+# list a PR with no Item: line); a pair owner the token cannot search refuses the landing, as the first pass does.
 OPEN_PRS_MAX=1000 # the most results one GitHub search returns
 pr_open_listed() {
   local gh_all='[]' out o
