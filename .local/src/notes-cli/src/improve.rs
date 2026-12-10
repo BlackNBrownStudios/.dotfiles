@@ -6,7 +6,8 @@
 //!
 //! `ideas.md` is the person's own file: this writer targets `improvements.md` only
 //! ([`IMPROVEMENTS`]) and refuses any other name ([`append`]), so no agent path can write it.
-//! Promoting a line to work stays `notes ptask <project> --agent add`.
+//! Promoting a line to work stays `notes ptask <project> --agent add`, which leaves the line in
+//! place; `--close "<text>" --proof <ref>` ([`close`]) is the one way a line leaves the file.
 
 use crate::admission;
 use crate::config::Profile;
@@ -307,14 +308,26 @@ pub struct Args {
     /// `#from/<item>` the row's own words may have lost: a verify gap under its epic is board work
     #[arg(long, value_name = "LINE")]
     line: Option<String>,
-    #[arg(required = true, num_args = 1..)]
+    /// Close the one line with this text (its `(YYYY-MM-DD)` stamp ignored): remove it from
+    /// `improvements.md` and log `improvement-closed` with `--proof`. Exit 1, nothing written,
+    /// when no line or more than one matches
+    #[arg(long, value_name = "TEXT", requires = "proof", conflicts_with_all = ["why", "check", "line", "text"])]
+    close: Option<String>,
+    /// What closes the line: `pr:<owner/repo#N>`, `row:<id>`, `commit:<sha>` or `note:<why stale>`
+    #[arg(long, value_name = "REF", requires = "close")]
+    proof: Option<String>,
+    #[arg(required_unless_present = "close", num_args = 1..)]
     text: Vec<String>,
 }
 
-/// `notes improve`: print `improved <project>: <text>` and record it. Exit 1 on an empty text,
+/// `notes improve`: print `improved <project>: <text>` and record it (`--close` removes a line
+/// instead, [`close`]). Exit 1 on an empty text,
 /// exit 3 (nothing written) on board work, which stays on the board; a project that is not one
 /// is an error naming it.
 pub fn run(p: &Profile, log: &Logger, a: Args) -> Result<i32> {
+    if let (Some(text), Some(proof)) = (a.close.as_deref(), a.proof.as_deref()) {
+        return close(p, log, &a.project, text, proof);
+    }
     let text = a.text.join(" ");
     let line = a.line.as_deref();
     if a.check {
@@ -403,6 +416,7 @@ fn save(
     let text = one_line(text);
     let dir = projects::project_dir(p, project)?;
     let day = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let _lock = md::lock_file(&p.state_dir.join("improvements.lock"))?;
     let added = append(&dir, project, IMPROVEMENTS, &text, &day)?;
     // A repeat (a retry after a failed removal) is no second improvement in the record.
     if added {
@@ -419,6 +433,122 @@ fn save(
             "already in improvements.md,"
         }
     );
+    Ok(0)
+}
+
+/// A `--proof` value as `kind:value`, or why it is not one. `pr:` takes `owner/repo#N` (a bare
+/// number is no PR across repos), `commit:` a hex sha, `row:` and `note:` any words.
+fn check_proof(proof: &str) -> Result<&str, &'static str> {
+    let proof = proof.trim();
+    let Some((kind, val)) = proof.split_once(':') else {
+        return Err("the proof is not <kind>:<value>");
+    };
+    let val = val.trim();
+    if val.is_empty() {
+        return Err("the proof has no value after the colon");
+    }
+    match kind {
+        "row" | "note" => Ok(proof),
+        "pr" => {
+            let slug = val.split_once('#').filter(|(repo, n)| {
+                repo.split_once('/')
+                    .is_some_and(|(o, r)| !o.is_empty() && !r.is_empty())
+                    && !n.is_empty()
+                    && n.chars().all(|c| c.is_ascii_digit())
+            });
+            slug.map(|_| proof).ok_or("a pr proof is owner/repo#N")
+        }
+        "commit" if val.len() >= 7 && val.chars().all(|c| c.is_ascii_hexdigit()) => Ok(proof),
+        "commit" => Err("a commit proof is a hex sha of 7 or more digits"),
+        _ => Err("the proof kind is not pr, row, commit or note"),
+    }
+}
+
+/// The index of the one line of `have` that `want` names, else why none does. A line is `- text`
+/// with an optional ` (YYYY-MM-DD)` stamp, which never counts. Whole-text matches come first, so a
+/// line whose words contain another's is still closed by its own; with no whole match, a text
+/// found inside exactly one line names it. Two lines either way is ambiguous.
+fn pick_line(have: &str, want: &str) -> Result<usize, String> {
+    let want = want.to_lowercase();
+    let texts: Vec<(usize, String)> = have
+        .lines()
+        .enumerate()
+        .filter_map(|(i, l)| {
+            l.strip_prefix("- ")
+                .map(|r| (i, strip_stamp(r.trim_end()).to_lowercase()))
+        })
+        .collect();
+    let whole: Vec<usize> = texts
+        .iter()
+        .filter(|(_, t)| *t == want)
+        .map(|(i, _)| *i)
+        .collect();
+    let hits = if whole.is_empty() {
+        texts
+            .iter()
+            .filter(|(_, t)| t.contains(&want))
+            .map(|(i, _)| *i)
+            .collect()
+    } else {
+        whole
+    };
+    match hits.as_slice() {
+        [i] => Ok(*i),
+        [] => Err("no line matches".into()),
+        many => Err(format!("{} lines match; give more of the text", many.len())),
+    }
+}
+
+/// `--close`: remove the one line `text` names from the project's `improvements.md` and log
+/// `improvement-closed` with the proof. Exit 1 with nothing written when the proof is malformed,
+/// or no line or more than one matches.
+fn close(p: &Profile, log: &Logger, project: &str, text: &str, proof: &str) -> Result<i32> {
+    let text = one_line(text);
+    if text.is_empty() {
+        eprintln!("nothing to close: the text is empty");
+        return Ok(1);
+    }
+    let proof = match check_proof(proof) {
+        Ok(v) => v,
+        Err(why) => {
+            eprintln!("not closed: {why}");
+            return Ok(1);
+        }
+    };
+    let dir = projects::project_dir(p, project)?;
+    let path = dir.join(IMPROVEMENTS);
+    let _lock = md::lock_file(&p.state_dir.join("improvements.lock"))?;
+    let have = match fs::read_to_string(&path) {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+    };
+    let i = match pick_line(&have, &text) {
+        Ok(i) => i,
+        Err(why) => {
+            eprintln!("not closed: {why} in {project}'s {IMPROVEMENTS}");
+            return Ok(1);
+        }
+    };
+    let mut kept = String::new();
+    let mut closed = "";
+    for (n, l) in have.split_inclusive('\n').enumerate() {
+        if n == i {
+            closed = l.trim_end();
+        } else {
+            kept.push_str(l);
+        }
+    }
+    md::write_atomic(&path, &kept)?;
+    let words = strip_stamp(closed.strip_prefix("- ").unwrap_or(closed)).to_string();
+    let mut ev = Event::new("improvement-closed", "", project, &words).proof(proof);
+    ev.why = Some(proof.to_string());
+    ingest::record(p, &ev);
+    log.info(
+        "improve",
+        &format!("{project}: closed a line of {IMPROVEMENTS} ({proof})"),
+    );
+    println!("closed {project}: {words} ({proof})");
     Ok(0)
 }
 
@@ -744,6 +874,83 @@ mod tests {
             .join(IMPROVEMENTS)
             .exists());
         assert!(!ingest::path(&p).exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn close_removes_the_one_line_and_logs_the_proof() {
+        let (root, p, log) = project("close");
+        let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
+        for t in [
+            "a nicer empty state",
+            "a nicer empty state for the inbox",
+            "dark mode",
+        ] {
+            assert_eq!(save(&p, &log, "demo", None, t, None).unwrap(), 0);
+        }
+        // Whole-text match wins over a longer line that contains it.
+        assert_eq!(
+            close(&p, &log, "demo", "a nicer empty state", "row:ar-1234").unwrap(),
+            0
+        );
+        let got = fs::read_to_string(&f).unwrap();
+        assert!(
+            !got.contains("\n- a nicer empty state (")
+                && got.contains("- a nicer empty state for the inbox (")
+                && got.contains("- dark mode ("),
+            "{got}"
+        );
+        assert!(got.starts_with("# demo - improvements\n"), "{got}");
+        let rec = fs::read_to_string(ingest::path(&p)).unwrap();
+        let ev = rec
+            .lines()
+            .find(|l| l.contains("\"action\":\"improvement-closed\""))
+            .unwrap();
+        assert!(
+            ev.contains("\"why\":\"row:ar-1234\"")
+                && ev.contains("\"text\":\"a nicer empty state\""),
+            "{ev}"
+        );
+        // A pr proof lands on the event's pr field.
+        assert_eq!(
+            close(&p, &log, "demo", "dark mode", "pr:owner/repo#12").unwrap(),
+            0
+        );
+        let rec = fs::read_to_string(ingest::path(&p)).unwrap();
+        assert!(rec.contains("\"pr\":\"owner/repo#12\""), "{rec}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_ambiguous_missing_or_unproved_close_writes_nothing_and_exits_1() {
+        let (root, p, log) = project("close-bad");
+        let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
+        for t in ["polish the inbox page", "polish the board page"] {
+            assert_eq!(save(&p, &log, "demo", None, t, None).unwrap(), 0);
+        }
+        let before = fs::read_to_string(&f).unwrap();
+        let events = fs::read_to_string(ingest::path(&p)).unwrap();
+        for (text, proof) in [
+            ("polish", "row:ar-1"),
+            ("nothing like it", "row:ar-1"),
+            ("polish the inbox page", "pr:12"),
+            ("polish the inbox page", "whatever"),
+            ("polish the inbox page", "commit:xyz"),
+            ("polish the inbox page", "note:"),
+        ] {
+            assert_eq!(
+                close(&p, &log, "demo", text, proof).unwrap(),
+                1,
+                "{text} {proof}"
+            );
+        }
+        assert_eq!(fs::read_to_string(&f).unwrap(), before);
+        assert_eq!(fs::read_to_string(ingest::path(&p)).unwrap(), events);
+        assert_eq!(check_proof("commit:0123abc"), Ok("commit:0123abc"));
+        assert_eq!(
+            check_proof(" note:stale, shipped "),
+            Ok("note:stale, shipped")
+        );
         let _ = fs::remove_dir_all(&root);
     }
 }
