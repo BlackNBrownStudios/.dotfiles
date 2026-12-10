@@ -1154,9 +1154,20 @@ systemctl_calls() { grep '^systemctl ' "$NOTES_FIXTURE/calls.log" 2>/dev/null | 
   assert_output ''
 }
 
-@test "set takes no --ask: a hold stands for no ask (ar-8575)" {
+@test "set takes no --ask, and a hold an older set --ask wrote releases answering no ask (ar-8575)" {
   run --separate-stderr "$HOLD" set x --ask y "reason"
   assert_failure 2
   [[ "$stderr" == *'unknown flag --ask'* ]]
   [ ! -e "$AGENT_HOLD_DIR/x" ]
+  # A hold an older set --ask wrote still releases, and answers no ask.
+  printf '#!/usr/bin/env bash\necho "$*" >> "%s/ask.log"\n' "$SANDBOX" > "$SANDBOX/bin/agent-ask"
+  chmod +x "$SANDBOX/bin/agent-ask"
+  export AGENT_ASK="$SANDBOX/bin/agent-ask"
+  "$HOLD" set human-Ab12Cd --kind resource --by agent-ask "the human must: plug in the drive"
+  echo 'ask: Ab12Cd' >> "$AGENT_HOLD_DIR/human-Ab12Cd"
+  run "$HOLD" release human-Ab12Cd
+  assert_success
+  assert_line 'released: human-Ab12Cd'
+  [ ! -e "$AGENT_HOLD_DIR/human-Ab12Cd" ]
+  refute grep -q '^released' "$SANDBOX/ask.log"
 }
