@@ -830,7 +830,7 @@ cmd_status() {
 }
 
 # start <name> [--no-block] [-- args...]: --no-block queues the start job and returns, for a caller that must not wait
-# out the run (agent-ask start_held); without it, start returns when the run ends. Arguments are this run's
+# out the run (agent-ask deliver start_held, fleet ask/deliver.rs); without it, start returns when the run ends. Arguments are this run's
 # own (a queued job item's, fleet-dispatch start_job): they go in $STATE_DIR/<name>/args, one a line, which the
 # runner reads with proof_start_args and `report --lifecycle stop` removes. A runner holds one run at a time, so a
 # start with arguments is refused while the unit runs or while a start's arguments are less than ARGS_PENDING_S

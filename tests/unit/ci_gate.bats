@@ -196,6 +196,18 @@ hosted_faults() {
   grep -qE "^      SHARD_FORK: .*head\.repo\.full_name != github\.repository" "$1" || echo "weights: no fork test on SHARD_FORK"
   grep -qxF '      HOSTED_CAP: ${{ vars.CI_HOSTED_CAP }}' "$1" || echo "weights: HOSTED_CAP is not the CI_HOSTED_CAP variable"
   grep -qF 'busy=$(tests/hosted-busy.sh "$GITHUB_RUN_ID")' "$1" || echo "weights: the hosted-free count does not read the live hosted load"
+  # Other runs read this run's "hosted shards" notice only once its job ends, so the count follows
+  # the slow pick and no step follows the notice (run 48355239007, 2026-12-09: 29 waited up to 293 s).
+  awk '/tests\/pick\.sh unit \$base/ && !p { p = NR }
+    /busy=\$\(tests\/hosted-busy\.sh/ && !c { c = NR }
+    /::notice title=hosted shards::/ { k++; if (!n) n = NR }
+    n && NR > n && /^      - / && !s { s = NR }
+    n && NR > n && /^  [A-Za-z0-9_-]+:$/ && !e { e = NR }
+    END {
+      if (k != 1) print "weights: not one hosted shards notice"
+      if (!(p && c && p < c)) print "weights: the hosted-free count is read before the pick"
+      if (s && (!e || s < e)) print "weights: a step follows the hosted shards notice"
+    }' "$1"
 }
 
 @test "a fast shard the matrix names hosted runs on ubuntu-24.04 with no job container, and a fork's shards all do" {
@@ -218,6 +230,15 @@ hosted_faults() {
   sed '/tests\/hosted-busy.sh/d' "$WF" >"$BATS_TEST_TMPDIR/nolive.yml"
   run hosted_faults "$BATS_TEST_TMPDIR/nolive.yml"
   assert_output --partial "weights: the hosted-free count does not read the live hosted load"
+  sed '/tests\/pick\.sh unit \$base/{h;d}; /::notice title=hosted shards::/G' "$WF" >"$BATS_TEST_TMPDIR/early.yml"
+  run hosted_faults "$BATS_TEST_TMPDIR/early.yml"
+  assert_output --partial "weights: the hosted-free count is read before the pick"
+  sed '/EOF_PICKED; } >>"\$GITHUB_OUTPUT"/a\      - run: echo late' "$WF" >"$BATS_TEST_TMPDIR/late.yml"
+  run hosted_faults "$BATS_TEST_TMPDIR/late.yml"
+  assert_output --partial "weights: a step follows the hosted shards notice"
+  sed '/::notice title=hosted shards::/p' "$WF" >"$BATS_TEST_TMPDIR/twice.yml"
+  run hosted_faults "$BATS_TEST_TMPDIR/twice.yml"
+  assert_output --partial "weights: not one hosted shards notice"
 }
 
 # route_faults <wf>: a same-repo PR job that a label can send to GitHub-hosted, or a label event that re-runs the

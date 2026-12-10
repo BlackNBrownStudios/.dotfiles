@@ -57,9 +57,10 @@ land_row() {
 # row_done_items -- ROW_DONE: every done queue item that names a row and a PR, a JSON object a line,
 # read once a process (about 2 s over every done item) and only by a pass that needs it.
 row_done_items() {
-  [ -z "${ROW_DONE_READ:-}" ] || return 0
-  ROW_DONE=$(agent-queue list --json --state done --since 3650d 2>/dev/null | jq -c 'select((.row // "") != "" and (.pr // "") != "")') || return 1
-  ROW_DONE_READ=1
+  [ -z "${ROW_DONE+set}" ] || return 0
+  local d
+  d=$(agent-queue list --json --state done --since 3650d 2>/dev/null | jq -c 'select((.row // "") != "" and (.pr // "") != "")') || return 1
+  ROW_DONE=$d
 }
 
 # promote_cut <project> <id> -- exit 0 when the row's promote stopped between its two writes: in the notes ingest
@@ -106,7 +107,7 @@ orphan_settle() {
 # longer than that falls to the timer. An agent row whose newest item closed ok with no PR, not reopened since, is closed
 # with that item as proof (agent-queue reclose): the close its move wrote was lost, on a worker whose notes
 # did not sync (ar-6517); a parent with open children is un-started, to close with them. An agent row whose promote was
-# cut before its add (promote_cut) is un-started past the same grace, with no verdict. A row seen orphaned on every pass for DISPATCH_ORPHAN_HOURS is un-started and given a failed verdict, as
+# cut before its add (promote_cut) is un-started past the same grace, with no verdict. A row seen orphaned on every pass for DISPATCH_ORPHAN_ROW_HOURS is un-started and given a failed verdict, as
 # settle_row does, so it is judged again (an agent row is also held and asked about at DISPATCH_FIX_TRIES
 # failures, ask_failed_rows); the grace keeps a
 # session that started a row a minute ago from losing it. First sightings live in $DIR/orphans.tsv
@@ -143,16 +144,16 @@ unstart_orphans() {
     first=${first:-$now}
     # Seen orphaned for DISPATCH_REAP_GRACE first, so a row a session started a moment ago keeps it while its item is filed.
     [ "$lane" = agent ] && [ $(( now - first )) -ge "$DISPATCH_REAP_GRACE" ] && orphan_settle "$prof" "$name" "$key" && continue
-    if [ $(( now - first )) -lt $(( DISPATCH_ORPHAN_HOURS * 3600 )) ]; then
+    if [ $(( now - first )) -lt $(( DISPATCH_ORPHAN_ROW_HOURS * 3600 )) ]; then
       seen+="${prof:--}"$'\t'"$name"$'\t'"$key"$'\t'"$first$tag"$'\n'
       continue
     fi
     np "$prof" ptask "$name" "${flag[@]}" unstart "$key" >/dev/null 2>&1 ||
       { logline "orphan $name $lane row $key: un-start failed"; continue; }
-    jq -cn --arg p "$name" --arg l "$lane" --arg k "$key" --arg at "$(date -Iseconds)" --arg h "$DISPATCH_ORPHAN_HOURS" \
+    jq -cn --arg p "$name" --arg l "$lane" --arg k "$key" --arg at "$(date -Iseconds)" --arg h "$DISPATCH_ORPHAN_ROW_HOURS" \
       '{project: $p, lane: $l, key: $k, verdict: "failed", reason: "started \($h)h with no queue item", at: $at}' >> "$VERDICTS"
-    logline "un-started orphan $name $lane row (started ${DISPATCH_ORPHAN_HOURS}h with no queue item): $key"
-    settle_event "$name" "orphan row un-started: ${DISPATCH_ORPHAN_HOURS}h with no queue item" --id "$key"
+    logline "un-started orphan $name $lane row (started ${DISPATCH_ORPHAN_ROW_HOURS}h with no queue item): $key"
+    settle_event "$name" "orphan row un-started: ${DISPATCH_ORPHAN_ROW_HOURS}h with no queue item" --id "$key"
     echo "un-started $name: $key (started with no queue item)"
   done < <(jq -r --slurpfile own <(printf '%s' "$owners") "$ROW_OWNED_JQ"'$own[0] as $own | .[] | select(.state == "doing" and (.lane == "agent" or (.lane == "human" and .automation != false)))
     | select(row_owned($own) | not)
@@ -336,7 +337,7 @@ settle_other_answer() {
   fi
   # The answer goes into a drop or sheet why: one line of plain ASCII, no # (a tag) or <> (a marker end).
   ans=$(tr -cd ' -~' <<<"$ans" | tr -d '#<>' | cut -c1-160)
-  # Unset is the human, as the judge reads it (agent-ask judge.sh).
+  # Unset is the human, as the judge reads it (agent-ask ask/judge.rs).
   by=$(sed -n '/^answered_by: */{s///p;q;}' <<<"$ask"); case "$by" in ''|human) who="the human" by=human ;; *) who="the $by" ;; esac
   why="$who answered \"$ans\" to ask $aid, and #$g waited on another answer"
   if [ -n "$skip" ] && [ "$by" = human ]; then
@@ -390,7 +391,7 @@ settle_answered_gates() {
         # did not answer, so the next pass reads it again. 1: no merged PR, so the work is not done.
         rc=0; land_row "$p" "$id" || rc=$?
         [ "$rc" != 3 ] || { say "settle_answered_gates: could not read the done queue items"; return 0; }
-        [ "$rc" = 1 ] || continue 2
+        [ "$rc" = 1 ] && ! settle_routed_gate "$prof" "$p" "$id" "$g" "$aid" "$ask" "$rsn" "$t" || continue 2
         if cancelled_by_human "$rsn"; then
           # Their words close the row only when they say so, dated, and no other gate still holds it; a row
           # left on the dead gate stays for starved, as does one on a cancelled decision sheet (ar-8367).
@@ -428,7 +429,7 @@ dead_rows() {
     ids=()
     for c in "${want[@]}"; do SEEN[$c]=1 ids+=(--id "$c"); done
     more=$(notes board --json "${ids[@]}" 2>/dev/null) || return 1
-    json=$(jq -c --argjson m "$more" '.rows += ($m.rows // [])' <<<"$json") || return 1
+    json=$(jq -c --slurpfile m <(printf '%s\n' "$more") '.rows += ($m[0].rows // [])' <<<"$json") || return 1
     want=()
     for c in $(jq -r '.rows[]? | .dup // empty' <<<"$more"); do
       [ -n "${SEEN[$c]:-}" ] || { SEEN[$c]=1; want+=("$c"); }
@@ -570,6 +571,41 @@ drop_cancelled_row() {
   else
     say "settle_answered_gates: could not drop $p row $id ($why)"
   fi
+}
+
+# settle_routed_gate <profile> <project> <row id> <gate> <ask id> <ask> <closed reason> <row tags> -- a
+# row gated on an ask agent-ask routed to the human's sheet (route_physical: a sheet row plus a hold, the ask closed
+# with `routed_hold:`). That ask is never posed again: a post files a second hold and row for the same act, and with
+# the hold gone a new one each time (18 orphan holds from hc-1712 and hc-1713, 2026-12-08, ar-8410). Cancelled after
+# it was routed (agent-ask marks `routed_cancelled:`, or a later cancel's reason replaced "routed at ..."), the act is
+# off whatever its hold says, own or joined: the row keeps its dead gate for starved, dropped only when the human's
+# dated words say close (cancel_closes_row). Otherwise its gate follows the hold: a standing hold gates the row
+# (#hold/<hold>), and a hold gone means the human did the act, so the dead gate comes off. A hold agent-hold cannot
+# read leaves the row for the next pass. Returns 1, doing nothing, for an ask never routed, which the caller settles
+# as any cancel.
+settle_routed_gate() {
+  local prof=$1 p=$2 id=$3 g=$4 aid=$5 ask=$6 rsn=$7 t=$8 rh rc=0
+  rh=$(sed -n '/^routed_hold: */{s///p;q;}' <<<"$ask")
+  [ -n "$rh" ] || return 1
+  if [ -n "$(sed -n '/^routed_cancelled: */{s///p;q;}' <<<"$ask")" ] ||
+    [[ $(sed -n '/^closed_reason: */{s///p;q;}' <<<"$ask") != "routed at "* ]]; then
+    cancelled_by_human "$rsn" && cancel_closes_row "$rsn" "$t" "$g" && drop_cancelled_row "$prof" "$p" "$id" "$g" "$aid" "$rsn"
+    return 0
+  fi
+  agent-hold check --no-caller "$rh" </dev/null >/dev/null 2>&1 || rc=$?
+  case "$rc" in 0|1) ;; *) say "settle_answered_gates: hold $rh of routed ask $aid could not be read ($p row $id)"; return 0 ;; esac
+  if [ "$rc" = 1 ]; then
+    if np "$prof" ptask "$p" --agent tag --add "hold/$rh" --remove "$g" "$id" </dev/null >/dev/null 2>&1; then
+      logline "moved $p row $id from #$g to #hold/$rh: ask $aid was routed to the human's sheet as that hold"
+    else
+      say "settle_answered_gates: could not retag $p row $id from #$g to #hold/$rh"
+    fi
+  elif np "$prof" ptask "$p" --agent tag --remove "$g" "$id" </dev/null >/dev/null 2>&1; then
+    logline "took #$g off $p row $id: ask $aid was routed as hold $rh, which the human released"
+  else
+    say "settle_answered_gates: could not take #$g off $p row $id"
+  fi
+  return 0
 }
 
 repose_ask() {

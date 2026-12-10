@@ -60,6 +60,9 @@ EX_NO_PROJECT=3   # `notes outbox move`: the name matches no current project
 
 HERE="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 LIB="$HERE/../lib"
+# First, so its load time is no later than any file sourced below (watch_fresh).
+# shellcheck source=/dev/null
+. "$HERE/../src/inbox-triage/lib/self-reload.sh"
 # shellcheck source=/dev/null
 . "$LIB/agent-proof.sh"
 # shellcheck source=/dev/null
@@ -81,9 +84,9 @@ INBOX_TRIAGE_MAX="$(settings_require runner.inbox-triage.INBOX_TRIAGE_MAX)" || e
 # shellcheck source=../lib/priority.sh
 . "$LIB/priority.sh"   # prio_sort_rank, prio_text_word: rank 0 is the most urgent
 # shellcheck source=../lib/fmt.sh
-. "$LIB/fmt.sh"   # JQ_EPOCH: held.sh record_seen reads a record time with its offset
-# shellcheck source=../src/inbox-triage/lib/held.sh
-. "$HERE/../src/inbox-triage/lib/held.sh"   # hold, cap_load, cap_full, reason_priority, record_seen: a daily quota holds a line
+. "$LIB/fmt.sh"   # JQ_EPOCH: seen.sh record_seen reads a record time with its offset
+# shellcheck source=../src/inbox-triage/lib/seen.sh
+. "$HERE/../src/inbox-triage/lib/seen.sh"   # intake_paused, reason_priority, record_seen: what a later sweep skips
 # shellcheck source=../../.config/shared-hooks/project-name.sh
 . "${PROJECT_NAME_LIB:-$HERE/../../.config/shared-hooks/project-name.sh}"
 # The passes' functions, by concern (they read this file's globals and are called from pass, sweep and main).
@@ -114,7 +117,7 @@ REASONS_TSV="$PROMPTS/inbox-triage/rules/priority-reasons.tsv" # the reason list
 
 DRY=0; ONLY=""; BACKLOG=0; PRIORITY=0; RETAG=""; REASONS=0; LINK=0; LINKED=0; STANDING=0; NEW_EPICS=0; declare -A NEW_SEEN=(); TAGGED=0; WATCH=0; WAIT=0; SUMMARY=""; FILED=0; KEPT=0; FAILED=0; ROUTED=0; OVER=0
 REPORT=0; IMPROVED=0; CAPPED=0; BUDGET_STOP=0; ANSWERED=0; ASKED=0
-OUT=""; ANSWER_ID=""; DEFERRED='[]'; LINES_DROPPED=0; HELD=0; HELD_WHY=""; CAP_ROOMS=""; declare -gA CAP_TAKEN=()   # -g: global when sourced from a function (tests/unit/inbox_triage_hold.bats)
+OUT=""; ANSWER_ID=""; DEFERRED='[]'; LINES_DROPPED=0; LEFT_WHY=""; PAUSED=""
 FLAG=""; RECORD=""; OUTBOX=""; APPLY=0; ONLY_HASHES=""; INTAKE_REST=""; CHANGE_H=""; CHANGE_J=""; JSON=0
 INBOX_STATE="$(proof_state_dir)"   # triage_cache and the intake records live under it
 # The runners holds stop the fleet's oneshots (agentctl@.service); this persistent watcher honours them
@@ -224,13 +227,62 @@ project_inbox() {
 # (seen, near, asked, missed) to jq with --slurpfile, never --argjson: past it jq does not start.
 json_join() { printf '%s\n%s\n' "$1" "$2" | jq -cs '.[0] + .[1]'; }
 
+# jq_feed <jq args...>: jq's output (NUL-ended records) written to a new temp file, whose path it
+# prints; fails, removing it, when jq fails. A `while read -d ''` loop reads the file, never
+# `< <(jq ...)`: a process substitution drops jq's exit, so a jq that did not start (an argument
+# past 128 KB) read as no lines and every pass as NOOP, filed 0, for hours (2026-12-07, ar-8323).
+# The caller removes the file after its loop.
+jq_feed() {
+  local f
+  f="$(mktemp)" || return 1
+  jq "$@" >"$f" || { rm -f -- "$f"; return 1; }
+  printf '%s' "$f"
+}
+
+# feed_failed <what>: a jq_feed that failed fails the pass, saying what did not read, and counts as a refusal (FAILED),
+# so a --link apply never deletes the answer cache of a pass that did not read.
+feed_failed() { say "$1 did not read"; proof_why "$1 did not read"; FAILED=$((FAILED + 1)); }
+
+# outbox_direct: the outbox lines that need no model, before the sweep reads the rest. Reads pass's
+# seen and fresh, narrows its ob and adds to its missed (pass declares both): 0, 1 when a line failed
+# (the pass goes on), 2 when a jq failed (the pass stops).
+outbox_direct() {
+  local feed look raw question text details p mrc rc=0
+  # A `#ask` or `#investigate` line is a question, not work: it is answered and leaves the outbox, and goes no further.
+  feed="$(jq_feed -j --slurpfile seen <(printf '%s' "$seen") --arg only "$ONLY" "\$seen[0] as \$seen | .[] | select(.look and \$only == \"\") | {from: \"outbox\", look, raw, question, text, details} | $fresh
+    | .look, \"\u001f\", .raw, \"\u001f\", .question, \"\u001f\", .text, \"\u001f\", ((.details // []) | map(\"  \" + .) | join(\"\\n\")), \"\u0000\"" <<<"$ob")" \
+    || { feed_failed "the outbox questions"; return 2; }
+  while IFS=$'\x1f' read -r -d '' look raw question text details; do
+    ask_line "$look" "$raw" "$question" "$text" "$details"; mrc=$?
+    [ "$mrc" = 0 ] || [ "$mrc" = "$EX_BUDGET" ] || rc=1
+    [ "$BUDGET_STOP" = 1 ] && break
+  done <"$feed"
+  rm -f -- "$feed"
+  ob="$(jq -c '[.[] | select(.look | not)]' <<<"$ob")" || { feed_failed "the outbox lines"; return 2; }
+  # A `#p:` line that names a project exactly moves with no model and is triaged from that inbox.
+  # One that names none (a typo, a short name) is not refused: it goes to the model with the word
+  # as a hint, like a line with no tag.
+  feed="$(jq_feed -j --slurpfile seen <(printf '%s' "$seen") --arg only "$ONLY" "\$seen[0] as \$seen | .[] | select(.project and (\$only == \"\" or .project == \$only))
+    | {from: \"outbox\", raw, text, project} | $fresh | .project, \"\u001f\", .raw, \"\u001f\", .text, \"\u0000\"" <<<"$ob")" \
+    || { feed_failed "the #p: tagged outbox lines"; return 2; }
+  while IFS=$'\x1f' read -r -d '' p raw text; do
+    move_out "$p" "$raw" "$text" "#p: tag" tagged; mrc=$?
+    if [ "$mrc" = "$EX_NO_PROJECT" ]; then
+      say "outbox: #p:$p names no project, left for the model: $raw"
+      missed="$(jq -c --arg raw "$raw" '. + [$raw]' <<<"$missed")" || { feed_failed "the untagged #p: lines"; rc=1; }
+    elif [ "$mrc" != 0 ]; then rc=1; fi
+  done <"$feed"
+  rm -f -- "$feed"
+  return "$rc"
+}
+
 # One sweep's pass: lists split, the outbox, then every inbox.
 pass() {
-  local ob board all seen near rc=0 mrc p lines joined from raw text size r details off
+  local ob board all seen near rc=0 p lines joined from raw text size r off feed
   split_waiting || rc=1
   ob="$(notes outbox list --json 2>/dev/null)" || { say "notes outbox list failed"; proof_why "notes outbox list failed"; return 1; }
-  # What the record says was left, held or refused, and the neighbours of a left outbox line (held.sh).
-  cap_load; local rec; rec="$(record_seen "${BASH_SOURCE[0]}" "$LIB/board-keys.sh" "$TRIAGE_LIB"/{ask,route,backlog,sizelink,intake}.sh)"
+  # What the record says was left or refused, and the neighbours of a left outbox line (seen.sh).
+  PAUSED="$(intake_paused)"; local rec; rec="$(record_seen "${BASH_SOURCE[0]}" "$LIB/board-keys.sh" "$TRIAGE_LIB"/{ask,route,backlog,sizelink,intake}.sh)"
   seen="$(jq -ce .seen <<<"$rec")" && near="$(jq -ce .near <<<"$rec")" || { say "the record's seen map did not read"; proof_why "the record's seen map did not read"; return 1; }
   local fresh='select($seen[.from + "\t" + .text] | not)'
   # An outbox line the human was asked about waits for the answer while `asked` is its newest
@@ -241,46 +293,40 @@ pass() {
   [ -s "$RECORD" ] && asked="$(jq -cn '[inputs | select(.from == "outbox")] | group_by(.text)
     | map(select(last.action == "asked") | {key: .[0].text, value: true}) | from_entries' "$RECORD" 2>/dev/null || echo '{}')"
   asked="$(jq -c --slurpfile d <(printf '%s' "$DEFERRED") '. + ($d[0] | map({key: ., value: true}) | from_entries)' <<<"$asked")" || { say "the asked map did not read"; proof_why "the asked map did not read"; return 1; }
-  # A `#ask` or `#investigate` line is a question, not work: it is answered and leaves the outbox, and goes no further.
-  while IFS=$'\x1f' read -r -d '' look raw question text details; do
-    ask_line "$look" "$raw" "$question" "$text" "$details"; mrc=$?
-    [ "$mrc" = 0 ] || [ "$mrc" = "$EX_BUDGET" ] || rc=1
-    [ "$BUDGET_STOP" = 1 ] && break
-  done < <(jq -j --slurpfile seen <(printf '%s' "$seen") --arg only "$ONLY" "\$seen[0] as \$seen | .[] | select(.look and \$only == \"\") | {from: \"outbox\", look, raw, question, text, details} | $fresh
-    | .look, \"\u001f\", .raw, \"\u001f\", .question, \"\u001f\", .text, \"\u001f\", ((.details // []) | map(\"  \" + .) | join(\"\\n\")), \"\u0000\"" <<<"$ob")
-  ob="$(jq -c '[.[] | select(.look | not)]' <<<"$ob")"
-  # A `#p:` line that names a project exactly moves with no model and is triaged from that inbox.
-  # One that names none (a typo, a short name) is not refused: it goes to the model with the word
-  # as a hint, like a line with no tag.
   local missed='[]'
-  while IFS=$'\x1f' read -r -d '' p raw text; do
-    move_out "$p" "$raw" "$text" "#p: tag" tagged; mrc=$?
-    if [ "$mrc" = "$EX_NO_PROJECT" ]; then
-      say "outbox: #p:$p names no project, left for the model: $raw"
-      missed="$(jq -c --arg raw "$raw" '. + [$raw]' <<<"$missed")"
-    elif [ "$mrc" != 0 ]; then rc=1; fi
-  done < <(jq -j --slurpfile seen <(printf '%s' "$seen") --arg only "$ONLY" "\$seen[0] as \$seen | .[] | select(.project and (\$only == \"\" or .project == \$only))
-    | {from: \"outbox\", raw, text, project} | $fresh | .project, \"\u001f\", .raw, \"\u001f\", .text, \"\u0000\"" <<<"$ob")
-  asks_out "$seen" "$missed" "$asked" "$fresh" || rc=1   # a line naming asks of one project (lib/ask.sh)
+  # Each status is read through ||, so a caller under set -e (bats) does not abort inside them at a
+  # `cmd; x=$?` line, and a 1 (go on) stays apart from a 2 (stop).
+  local orc=0; outbox_direct || orc=$?
+  case $orc in 0) ;; 1) rc=1 ;; *) return 1 ;; esac
+  orc=0; asks_out "$seen" "$missed" "$asked" "$fresh" || orc=$?   # a line naming asks of one project (lib/ask.sh)
+  case $orc in 0) ;; 1) rc=1 ;; *) return 1 ;; esac
   read_board || return 1
   board="$(managed_board <<<"$BOARD")"
   off="$(inbox_off)" || return 1
   # A `<id>: <words>` line answers its open row, with no model.
-  [ -z "$ONLY" ] && while IFS=$'\x1f' read -r -d '' p raw text; do
-    answer "$p" "$raw" "$text" "$board" || rc=1
-  done < <(jq -j --slurpfile seen <(printf '%s' "$seen") --arg re "$ID_LINE_RE" --slurpfile missed <(printf '%s' "$missed") "\$seen[0] as \$seen | \$missed[0] as \$missed | .[] | select(((.project | not) or (.raw as \$r | \$missed | index(\$r) != null)) and (.text | test(\$re)))
-    | {from: \"outbox\", raw, text} | $fresh | (.text | capture(\$re).id), \"\u001f\", .raw, \"\u001f\", .text, \"\u0000\"" <<<"$ob")
+  if [ -z "$ONLY" ]; then
+    feed="$(jq_feed -j --slurpfile seen <(printf '%s' "$seen") --arg re "$ID_LINE_RE" --slurpfile missed <(printf '%s' "$missed") "\$seen[0] as \$seen | \$missed[0] as \$missed | .[] | select(((.project | not) or (.raw as \$r | \$missed | index(\$r) != null)) and (.text | test(\$re)))
+      | {from: \"outbox\", raw, text} | $fresh | (.text | capture(\$re).id), \"\u001f\", .raw, \"\u001f\", .text, \"\u0000\"" <<<"$ob")" \
+      || { feed_failed "the outbox answers"; return 1; }
+    while IFS=$'\x1f' read -r -d '' p raw text; do
+      answer "$p" "$raw" "$text" "$board" || rc=1
+    done <"$feed"
+    rm -f -- "$feed"
+  fi
   all='[]'
   [ -n "$ONLY" ] || all="$(jq -c --arg re "$ID_LINE_RE" --slurpfile missed <(printf '%s' "$missed") --slurpfile asked <(printf '%s' "$asked") --slurpfile near <(printf '%s' "$near") '$missed[0] as $missed | $asked[0] as $asked | $near[0] as $near | [.[]
     | select(((.project | not) or (.raw as $r | $missed | index($r) != null)) and (.text | test($re) | not) and ($asked[.text] | not))
     | {from: "outbox", raw, text, details, typed: false, hint: (.project // ""), near: ($near[.text] // [] | unique)}]' <<<"$ob")" || { say "cannot read the outbox lines for the sweep"; proof_why "cannot read the outbox lines for the sweep"; return 1; }
+  local inboxes
+  inboxes="$(jq -r --arg off "$off" '.projects[] | select(.inbox > 0 and (.project as $p | $off | split("\n") | index($p) | not)) | .project' <<<"$board")" \
+    || { feed_failed "the board's inbox counts"; return 1; }
   while IFS= read -r p; do
+    [ -n "$p" ] || continue
     [ -n "$ONLY" ] && [ "$p" != "$ONLY" ] && continue
     agentctl report --name "$NAME" "item=$p" >/dev/null 2>&1 || true
     lines="$(project_inbox "$p")" || { rc=1; continue; }
     joined="$(json_join "$all" "$lines")" && all=$joined || { say "$p: cannot add its inbox to the sweep"; proof_why "$p: cannot add its inbox to the sweep"; rc=1; }
-  done < <(jq -r --arg off "$off" '.projects[] | select(.inbox > 0 and (.project as $p | $off | split("\n") | index($p) | not)) | .project' <<<"$board" | sort -u)
-  held_waiting "$all" "$rec" || return 1   # counts the cap-held lines the fresh filter drops next (held.sh)
+  done < <(sort -u <<<"$inboxes")
   all="$(jq -c --slurpfile seen <(printf '%s' "$seen") --arg re "$SESSION_RE" --arg key "$BOARD_KEY_ERE" "\$seen[0] as \$seen | [.[] | $fresh | .session = ((.text | test(\$re)) and (.text | $KEYED_JQ | not)) | .plan = (.text | test(\"(^|\\\\s)#plan(\\\\s|$)\"; \"i\"))]" <<<"$all")" || { say "cannot mark the sweep's lines"; proof_why "cannot mark the sweep's lines"; return 1; }
   leave_row_refs "$all" || return 1; all="$ROWREF_REST"   # a line naming a row on a board (lib/rowref.sh)
   # Typed already (the CLI reads the row grammar, so this script holds no copy of it): `file` with no
@@ -288,13 +334,18 @@ pass() {
   # twin check) and a line the person typed #plan on (it waits in the Inbox for the planner).
   # A line a dry run kept an answer for is filed by it, with no model (lib/intake.sh).
   intake_replayed "$all" "$board" || rc=1; all="$INTAKE_REST"
-  while IFS=$'\x1f' read -r -d '' from raw text; do file_typed "$from" "$raw" "$text"; done < <(jq -j '.[] | select(.typed and (.session | not) and (.plan | not)) | .from, "\u001f", .raw, "\u001f", .text, "\u0000"' <<<"$all")
+  feed="$(jq_feed -j '.[] | select(.typed and (.session | not) and (.plan | not)) | .from, "\u001f", .raw, "\u001f", .text, "\u0000"' <<<"$all")" \
+    || { feed_failed "the typed lines"; return 1; }
+  while IFS=$'\x1f' read -r -d '' from raw text; do file_typed "$from" "$raw" "$text"; done <"$feed"
+  rm -f -- "$feed"
   size="$(budget_batch "$NAME" "$INBOX_TRIAGE_MAX")"
+  # bounded: a number, flag or timestamp
   all="$(jq -c --argjson max "$size" '[.[] | select((.typed | not) or .session or .plan)] | {take: .[:$max], over: (.[$max:] | length)}' <<<"$all")" || { say "cannot take the sweep's batch"; proof_why "cannot take the sweep's batch"; return 1; }
-  local over; over="$(jq .over <<<"$all")"
+  # -e: an empty sweep json (a jq before it that printed nothing) fails here, never reads as nothing to do.
+  local over take; over="$(jq -e .over <<<"$all")" && take="$(jq -ce .take <<<"$all")" || { feed_failed "the sweep's batch"; return 1; }
   [ "$over" -gt 0 ] && { KEPT=$((KEPT + over)); OVER=1; }
-  [ "$(jq '.take | length' <<<"$all")" -gt 0 ] || return "$rc"
-  route "$(jq -c .take <<<"$all")" "$board"; r=$?
+  [ "$take" != '[]' ] || return "$rc"
+  route "$take" "$board"; r=$?
   # Capped: the next pass asks the same lines at the halved size. One line that caps alone is
   # refused, so it waits for the person instead of being asked again every sweep.
   # CAPPED holds until a call fits, so a sweep whose passes all capped ends FAILED.
@@ -318,7 +369,7 @@ pass() {
 # inbox page and the proof.
 sweep() {
   local k before rc=0 verdict
-  FILED=0; KEPT=0; FAILED=0; ROUTED=0; CAPPED=0; BUDGET_STOP=0; ANSWERED=0; ASKED=0; DEFERRED='[]'; LINES_DROPPED=0; IMPROVED=0; HELD=0; HELD_LINES=()
+  FILED=0; KEPT=0; FAILED=0; ROUTED=0; CAPPED=0; BUDGET_STOP=0; ANSWERED=0; ASKED=0; DEFERRED='[]'; LINES_DROPPED=0; IMPROVED=0
   HOLD_WAKE=""
   if [ "$WATCH" = 1 ]; then
     # Only check's exit 1 is a hold; a check that could not run is said, and the sweep goes on.
@@ -341,7 +392,7 @@ sweep() {
   done
   [ "$CAPPED" = 0 ] || rc=1
   [ "$rc" = 0 ] && [ "$BUDGET_STOP" = 1 ] && rc="$EX_BUDGET"
-  SUMMARY="moved $ROUTED from the outbox, filed $FILED, left $KEPT, refused $FAILED, answered $ANSWERED, asked you $ASKED, dropped $LINES_DROPPED, improvements $IMPROVED, held $HELD, batch $(budget_batch "$NAME" "$INBOX_TRIAGE_MAX")"
+  SUMMARY="moved $ROUTED from the outbox, filed $FILED, left $KEPT, refused $FAILED, answered $ANSWERED, asked you $ASKED, dropped $LINES_DROPPED, improvements $IMPROVED, batch $(budget_batch "$NAME" "$INBOX_TRIAGE_MAX")"
   say "$SUMMARY"
   [ "$DRY" = 1 ] && return "$rc"
   notes ingest page >/dev/null 2>&1 || say "notes ingest page failed"
@@ -413,6 +464,8 @@ watch_include() {
 # notices a raise or midnight, which send no event.
 watch_sweep() {
   local rc
+  # fd and pid are watch()'s inotify reader and inotifywait, seen here by bash's dynamic scope.
+  watch_fresh "${fd:-}" "${pid:-}"
   sweep; rc=$?
   if [ "$rc" = 0 ]; then
     WAIT=0
@@ -426,6 +479,19 @@ watch_sweep() {
   else say "the sweep failed; it runs again in ${WAIT}s unless a save comes first"; fi
   local at; at=$(($(date +%s) + WAIT))
   agentctl report --name "$NAME" "detail=$SUMMARY; retry $(date -d "@$at" +%H:%M)" "next=$at" >/dev/null 2>&1 || true
+}
+
+# watch_fresh <fd> <pid>: before a sweep, a watcher whose code changed on disk since it started
+# (self_stale: the script or any file that defined one of its functions, route.sh included) closes
+# its inotify reader <fd>, stops inotifywait <pid> and execs itself with its own argv, so a merged
+# fix is live at the next sweep, not at the next restart.
+watch_fresh() {
+  local f
+  f="$(self_stale "$0")" || return 0
+  say "${f#"$HOME"/} changed since this watcher started; running the new code"
+  [ -z "$1" ] || eval "exec $1<&-"
+  [ -z "$2" ] || kill "$2" 2>/dev/null
+  exec "$0" "${ARGV[@]}"
 }
 
 # --watch: a sweep now, then one after each burst of saves, and again on the backoff after a failure. Writers (notes, nvim) replace a file
@@ -489,6 +555,7 @@ pass_done() {
 }
 
 main() {
+  ARGV=("$@")
   while [ $# -gt 0 ]; do
     case "$1" in
       --dry-run) DRY=1; shift ;;

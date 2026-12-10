@@ -457,8 +457,8 @@ pub fn phone_tables() -> Vec<PhoneTable> {
         .collect()
 }
 
-/// The fleet's tables: Runners, a runner page's lists and the judges' verdicts.
-fn fleet_tables() -> [PhoneTable; 8] {
+/// The fleet's tables: Runners, a runner page's lists (an ingest runner's intake steps included) and the judges' verdicts.
+fn fleet_tables() -> [PhoneTable; 9] {
     use crate::fleet::{runner::Watch, who::Who, AskVerdict, Call, Cell, Outcome, Score, Verdict};
     [
         phone_table::<Watch>(),
@@ -469,6 +469,7 @@ fn fleet_tables() -> [PhoneTable; 8] {
         phone_table::<Call>(),
         phone_table::<Score>(),
         phone_table::<Cell>(),
+        phone_table::<crate::outbox::Step>(),
     ]
 }
 
@@ -530,6 +531,7 @@ fn row_tables() -> Vec<PhoneTable> {
         phone_table::<crate::settings_live::WatchRow>(),
         phone_table::<crate::settings_rows::IntakeSwitches>(),
         phone_table::<crate::settings_rows::DispatchSwitches>(),
+        phone_table::<crate::settings_page::Event>(),
     ]
 }
 

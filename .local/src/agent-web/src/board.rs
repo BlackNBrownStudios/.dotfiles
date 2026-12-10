@@ -348,6 +348,8 @@ pub fn audit_entry(
     Some(to_write(b).ok()?.audit_entry(actor, "web"))
 }
 
+/// One board verb through `notes ptask`, answered `{out, target, row}`: notes' words, the row as
+/// the page sent it, and for a tag the row as it is now (`tasks::tagged_row`, else null).
 pub async fn write(
     State(s): State<Shared>,
     Json(b): Json<WriteBody>,
@@ -366,6 +368,7 @@ pub async fn write(
     // A malformed write is the page's fault (400); one the CLI refused is the sheet's answer
     // (409); a CLI that could not run or ran out of time is the server's (`crate::failed`).
     tasks::argv(&w).map_err(|m| bad(StatusCode::BAD_REQUEST, m))?;
+    let sent = w.clone();
     let out = tokio::task::spawn_blocking(move || {
         let watched = Watched::new(&System);
         tasks::apply(&watched, &w).map_err(|e| watched.failure(e))
@@ -378,7 +381,12 @@ pub async fn write(
     })?;
     // A start, done or drop moves the queue too, so the re-read shows its word at once.
     s.queue.clear();
-    Ok(Json(json!({ "out": out.trim(), "target": target })))
+    // A tag or priority rewrites the row's raw, the address the page's next write on it sends:
+    // its kept rows hold the old one until their re-read lands (`tasks::tagged_row`).
+    let row = tasks::tagged_row(&sent, &out);
+    Ok(Json(
+        json!({ "out": out.trim(), "target": target, "row": row }),
+    ))
 }
 
 #[cfg(test)]

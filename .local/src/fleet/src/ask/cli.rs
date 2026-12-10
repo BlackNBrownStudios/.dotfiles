@@ -3,23 +3,22 @@
 //! the core the bash libs call (the entry's `ask_store`) until the verbs that call it are ported.
 //! `store` is not a user verb; its ops (a bare `--` before the words ends the flags):
 //! - `parked FILE`: exit 0 when FILE's `parked_until` is still ahead, else 1.
-//! - `named-options [--one] OPTIONS TEXT`: each option of `a|b|c` the text names, one a line; with
-//!   `--one`, the option alone and no newline when the text names exactly one, else nothing and exit 1.
+//! - `named-options OPTIONS TEXT`: each option of `a|b|c` the text names, one a line.
 //! - `picks`: `id TAB options TAB answer` rows on stdin -> `id TAB option` for each answer that
 //!   names exactly one option (the judge's scoring reads them in one call, not one per ask).
-//! - `decision-line FILE SAID`: the ask's question, the answer SAID and its option's meaning.
 //! - `drop [--held] FILE KEY...`: remove those keys' lines in one locked rewrite; `--held`: the
 //!   caller holds the project's lock already.
-//! - `not-an-answer TEXT`, `agrees TEXT`: exit 0 when the reply is no answer, or agrees with a
-//!   recommendation, else 1 (reply).
-//! - `picked OPTIONS TEXT`: the one option the reply picks, no newline; nothing when it picks none.
-//! - `quote-picks FILE OPTION QUOTE`: exit 0 when the human's words pick OPTION of the ask in FILE;
-//!   else why, and 1 when they name another option, 2 when they name none and miss its note. An
-//!   unreadable FILE is a store error, never 1 or 2.
+//! - `queue-changed`: touch the store's `.changed` marker.
+//! - the judge, the due pass and the park verbs (ops.rs, which lists them): `judge`, `precedents`,
+//!   `standing`, `batch`, `sweep`, `assume-due`, `expire`, `park`, `unpark`, `recommend`, `line`, and
+//!   the steps post calls (`answer-live`, `judge-record`, ...).
+//! - the answer and delivery verbs the entry routes here (ops.rs): `answer`, `said`, `return`,
+//!   `cancel`, `released`, `settle-session`, `deliver`, `wait-delivered`, `target`, `reopen`,
+//!   `reopen-on-answer`; `answer-by` for post's check_settle.
 //!
 //! A call the op does not know exits EX_USAGE; a verb's usage error exits 2, as the bash did.
 
-use super::{drop, list, reply};
+use super::{drop, list, state, EX_BAD_CALL, EX_MISSING};
 use crate::call::{Call, EX_USAGE};
 use crate::clock;
 use agent_core::asks::{self, find, named_options, Ask, Scope};
@@ -36,9 +35,6 @@ pub const VERBS: &[(&str, crate::front::Verb)] = &[
     ("answer-names", answer_names_verb),
     ("resumable", resumable_verb),
 ];
-
-const EX_BAD_CALL: i32 = 2; // mechanism: the exit the bash verbs gave a call with no id
-const EX_MISSING: i32 = 1; // mechanism: the exit the bash verbs gave for no such ask
 
 /// The project the current directory belongs to: what a call with no project names.
 fn here() -> String {
@@ -248,9 +244,21 @@ fn resumable_verb(args: &[String]) -> i32 {
     0
 }
 
+/// A state op's end: its message on stderr, and its exit.
+pub(super) fn said(r: state::Said) -> i32 {
+    let (code, msg) = match r {
+        Ok(msg) => (0, msg),
+        Err(e) => e,
+    };
+    if !msg.is_empty() {
+        eprintln!("{msg}");
+    }
+    code
+}
+
 /// `id TAB option` for each row of `id TAB options TAB answer` whose answer names exactly one of
 /// the options (an answer typed in a session has its `in session: ` stamp dropped first).
-fn picks(rows: &str) -> String {
+pub(super) fn picks(rows: &str) -> String {
     let mut out = String::new();
     for row in rows.lines() {
         let mut cells = row.splitn(3, '\t');
@@ -281,14 +289,7 @@ fn dispatch(c: &Call) -> Result<Out, String> {
         }
         "named-options" => {
             let (options, text) = (c.word(0, "options")?, c.word(1, "text")?);
-            let named = named_options(options, text);
-            Ok(if c.flag("--one").is_none() {
-                (lines(named), 0)
-            } else if let [one] = named.as_slice() {
-                (one.clone(), 0)
-            } else {
-                (String::new(), 1)
-            })
+            Ok((lines(named_options(options, text)), 0))
         }
         "picks" => {
             let mut rows = String::new();
@@ -296,11 +297,6 @@ fn dispatch(c: &Call) -> Result<Out, String> {
                 .read_to_string(&mut rows)
                 .map_err(|e| format!("picks: stdin: {e}"))?;
             Ok((picks(&rows), 0))
-        }
-        "decision-line" => {
-            let (file, said) = (c.word(0, "a file")?, c.word(1, "the answer")?);
-            let ask = Ask::read(Path::new(file)).ok_or(format!("no ask file {file}"))?;
-            Ok((format!("{}\n", ask.decision_line(said)), 0))
         }
         "drop" => {
             let file = c.word(0, "a file")?;
@@ -314,40 +310,40 @@ fn dispatch(c: &Call) -> Result<Out, String> {
                 }
             })
         }
-        // The reply readers have their own table, which also owns the error for an unknown op.
-        _ => reply_op(c),
+        // The answer and delivery state have their own tables; the last owns the error for an
+        // unknown op.
+        _ => state_op(c),
     }
 }
 
-/// The ops that read a reply (`reply.rs`), and the error for an op no table knows.
-fn reply_op(c: &Call) -> Result<Out, String> {
+/// The op's first word, an ask id; empty when none was given (the op says its usage).
+fn id_word(c: &Call) -> &str {
+    c.words.first().map_or("", String::as_str)
+}
+
+/// The ops that write an ask's answer state (state.rs).
+fn state_op(c: &Call) -> Result<Out, String> {
+    let root = asks::root();
+    let now = clock::now();
     match c.op.as_str() {
-        "not-an-answer" => Ok((
+        "mark-resumed" => Ok((
             String::new(),
-            i32::from(!reply::not_an_answer(c.word(0, "text")?)),
+            said(state::mark_resumed(&root, id_word(c), now)),
         )),
-        "agrees" => Ok((String::new(), i32::from(!reply::agrees(c.word(0, "text")?)))),
-        "picked" => {
-            let (options, text) = (c.word(0, "options")?, c.word(1, "text")?);
-            Ok((reply::picked_option(options, text).unwrap_or_default(), 0))
+        "delivery-seen" => Ok((String::new(), said(state::delivery_seen(&root, id_word(c))))),
+        "queue-changed" => {
+            state::queue_changed(&root);
+            Ok((String::new(), 0))
         }
-        "quote-picks" => {
-            let (file, opt) = (c.word(0, "a file")?, c.word(1, "an option")?);
-            let quote = c.word(2, "the quote")?;
-            let ask = Ask::read(Path::new(file)).ok_or(format!("no ask file {file}"))?;
-            Ok(
-                match reply::quote_picks(ask.get("options"), ask.get("option_notes"), opt, quote) {
-                    Ok(()) => (String::new(), 0),
-                    Err((code, why)) => (format!("{why}\n"), code),
-                },
-            )
-        }
-        op => Err(format!("no op {op}")),
+        _ => super::ops::table(c),
     }
 }
+
+/// The flags of the `store` ops that take no value.
+const SWITCHES: &[&str] = &["--held"];
 
 pub fn store(args: &[String]) -> i32 {
-    match Call::parse(args, &["--one", "--held"]).and_then(|c| dispatch(&c)) {
+    match Call::parse(args, SWITCHES).and_then(|c| dispatch(&c)) {
         Ok((out, code)) => {
             print(&out);
             code
@@ -460,11 +456,11 @@ mod tests {
     }
 
     fn run(a: &[&str]) -> Result<Out, String> {
-        Call::parse(&args(a), &["--one", "--held"]).and_then(|c| dispatch(&c))
+        Call::parse(&args(a), SWITCHES).and_then(|c| dispatch(&c))
     }
 
     #[test]
-    fn the_named_options_op_prints_each_or_the_one() {
+    fn the_named_options_op_prints_each_named() {
         assert_eq!(
             run(&["named-options", "--", "a|b|c", "go with b"])
                 .unwrap()
@@ -482,21 +478,10 @@ mod tests {
             "b\n",
             "a text that opens with -- is a word"
         );
-        assert_eq!(
-            run(&["named-options", "--one", "--", "x|y", "x or y"]).unwrap(),
-            (String::new(), 1),
-            "not one option: nothing printed and a failure, as the bash named_option was"
-        );
-        assert_eq!(
-            run(&["named-options", "--one", "--", "x|y", "Y"])
-                .unwrap()
-                .0,
-            "y"
-        );
     }
 
     #[test]
-    fn the_parked_decision_line_and_drop_ops() {
+    fn the_parked_and_drop_ops() {
         let s = Scratch::new("ask-store");
         let root = seed(&s);
         let r = root.to_string_lossy().into_owned();
@@ -505,10 +490,6 @@ mod tests {
         assert_eq!(run(&["parked", &format!("{r}/demo/A1.md")]).unwrap().1, 1);
         assert_eq!(run(&["parked", "/no/such"]).unwrap().1, 1);
         let a2 = format!("{r}/demo/A2.md");
-        assert_eq!(
-            run(&["decision-line", "--", &a2, "hold please"]).unwrap().0,
-            "go? Answer: hold please (wait)\n"
-        );
         assert_eq!(
             run(&["drop", "--", &a2, "answer", "answered_by"])
                 .unwrap()
@@ -529,7 +510,6 @@ mod tests {
             1
         );
         assert!(run(&["nope"]).is_err());
-        assert!(run(&["decision-line", &a2]).is_err(), "needs the answer");
     }
 
     #[test]
@@ -568,45 +548,6 @@ mod tests {
         all.sort();
         assert_eq!(all, ["R1", "R5"]);
         assert_eq!(go(&["nobody"]), "");
-    }
-
-    #[test]
-    fn the_reply_ops_exit_by_their_reading() {
-        assert_eq!(run(&["not-an-answer", "--", "why so?"]).unwrap().1, 0);
-        assert_eq!(run(&["not-an-answer", "--", "go"]).unwrap().1, 1);
-        assert_eq!(run(&["agrees", "--", "why ask me, do it"]).unwrap().1, 0);
-        assert_eq!(
-            run(&["agrees", "--", "--no"]).unwrap().1,
-            1,
-            "a text that opens with --"
-        );
-        assert_eq!(
-            run(&["picked", "--", "a|b", "ok b"]).unwrap(),
-            ("b".into(), 0)
-        );
-        assert_eq!(
-            run(&["picked", "--", "a|b", "ok"]).unwrap(),
-            (String::new(), 0)
-        );
-        assert!(run(&["picked", "--", "a|b"]).is_err(), "needs the text");
-        let s = Scratch::new("ask-quote");
-        let f = s.0.join("p/Q.md");
-        write(
-            &f,
-            "id: Q\noptions: keep|drop\noption_notes: as is|delete the old rows\n",
-        );
-        let f = f.to_string_lossy().into_owned();
-        assert_eq!(
-            run(&["quote-picks", "--", &f, "drop", "delete the old rows"]).unwrap(),
-            (String::new(), 0)
-        );
-        assert_eq!(
-            run(&["quote-picks", "--", &f, "drop", "keep them"]).unwrap(),
-            ("they name keep, not drop\n".into(), 1)
-        );
-        assert_eq!(run(&["quote-picks", "--", &f, "drop", "yes"]).unwrap().1, 2);
-        // An unreadable file is a store error, never the reading's 1 ("they name another option").
-        assert!(run(&["quote-picks", "--", "/no/such", "drop", "x"]).is_err());
     }
 
     #[test]

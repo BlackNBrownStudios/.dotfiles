@@ -297,18 +297,18 @@ check_owner_copies() { # <doc> <file>...
   assert_output --partial "How old the state document may be"
   assert_output --partial "$t/stale:1:"
   assert_output --partial "$t/stale:2:"
-  sed '/^| Who parked/ s/`.local\/src\/claude-acct\/lib\/park.sh:park_flow`/`.local\/src\/claude-acct\/lib\/park.sh:park_flown`/' "$DOC" > "$t/no-writer.md"
+  sed '/^| Who parked/ s/`.local\/src\/fleet\/src\/acct\/park\/flow.rs:run`/`.local\/src\/fleet\/src\/acct\/park\/flow.rs:runs`/' "$DOC" > "$t/no-writer.md"
   run check_owner_cells "$t/no-writer.md"
   assert_failure
-  assert_output --partial '.local/src/claude-acct/lib/park.sh has no function park_flown'
-  sed '/^| Who parked/ s/| `park_lock` |/| `park_unlock` |/' "$DOC" > "$t/no-lock.md"
+  assert_output --partial '.local/src/fleet/src/acct/park/flow.rs has no function runs'
+  sed '/^| Who parked/ s/park\/sys.rs:take`/park\/sys.rs:release`/' "$DOC" > "$t/no-lock.md"
   run check_owner_cells "$t/no-lock.md"
   assert_failure
-  assert_output --partial 'its lock park_unlock takes no flock'
-  sed '/^| Who parked/ s/(also `cmd_unpark`)/(also `record`)/' "$DOC" > "$t/skips.md"
+  assert_output --partial 'its lock release takes no flock'
+  sed '/^| Who parked/ s/unpark.rs:cmd_unpark`/unpark.rs:base_name`/' "$DOC" > "$t/skips.md"
   run check_owner_cells "$t/skips.md"
   assert_failure
-  assert_output --partial 'record does not take its lock park_lock'
+  assert_output --partial 'base_name does not take its lock take'
   sed '/^| One shepherd pass/ s/`FLEET_SHEPHERD_RUN_LOCKED=`/`FLEET_SHEPHERD_RUN_LOCKED=(`/' "$DOC" > "$t/bad-re.md"
   run check_owner_copies "$t/bad-re.md" "${files[@]}"
   assert_failure

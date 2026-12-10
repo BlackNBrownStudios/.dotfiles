@@ -233,7 +233,7 @@
 # Seams: FLEET_BENCH_DIR, BENCH_NOW, BENCH_SESSIONS_CMD, BENCH_NEEDS_CMD, BENCH_LIB_DIR, BENCH_OUTCOMES_DIR,
 # BENCH_CI_MATCH_CMD, BENCH_NOTES_CMD, BENCH_WAKES_CMD, BENCH_PROM_TSV, BENCH_MERGES_TSV, BENCH_RUNS_TSV, BENCH_PROJECT_MAP, BENCH_QUEUE_CMD,
 # BENCH_ITEMS_CMD, BENCH_MIX_CMD, BENCH_CLASSES, BENCH_LESSONS_CMD, BENCH_DONE_ITEMS_CMD, BENCH_QUEUE_SLOTS, BENCH_DISPATCH_STATS_CMD, BENCH_FORECAST_HORIZON_H,
-# BENCH_QUEUE_STATS_CMD, BENCH_QUEUE_DAYS, BENCH_POINTS_STEP_MIN, BENCH_TRAINEE_CMD, BENCH_LANE_LOG, BENCH_LANE_VOIDS, BENCH_SOURCES_CMD, BENCH_HOLDS_CMD, BENCH_HARNESSES, BENCH_ROOM_CMD, BENCH_CANARY_LANES, BENCH_CANARY_RETRIES, BENCH_BOARD_CMD, BENCH_PROJECTS_CMD, BENCH_HUB_PROJECTS_CMD, BENCH_ROADMAP_CMD, BENCH_ALL_ITEMS_CMD, PLAN_DIRS, BENCH_DUPS_CMD, BENCH_STOCK_LAST, BENCH_SYSTEMS_CMD, BENCH_DOCTOR_LAST, BENCH_DOCTOR_PROJECTS_CMD, CHAIN_DAYS,
+# BENCH_QUEUE_STATS_CMD, BENCH_QUEUE_DAYS, BENCH_POINTS_STEP_MIN, BENCH_TRAINEE_CMD, BENCH_PROMOTE_CMD, BENCH_LANE_LOG, BENCH_LANE_VOIDS, BENCH_SOURCES_CMD, BENCH_HOLDS_CMD, BENCH_HARNESSES, BENCH_ROOM_CMD, BENCH_CANARY_LANES, BENCH_CANARY_RETRIES, BENCH_BOARD_CMD, BENCH_PROJECTS_CMD, BENCH_HUB_PROJECTS_CMD, BENCH_ROADMAP_CMD, BENCH_ALL_ITEMS_CMD, PLAN_DIRS, BENCH_DUPS_CMD, BENCH_STOCK_LAST, BENCH_SYSTEMS_CMD, BENCH_DOCTOR_LAST, BENCH_DOCTOR_PROJECTS_CMD, CHAIN_DAYS,
 # BENCH_DISPATCH_CONF, FLEET_STATE_FILE, FLEET_SHEPHERD_DIR, WORKTREE_GC_LOG, WORKTREE_GC_STALE_H, BENCH_FLEET_COST_CMD, BENCH_FLEET_COST_FILE, BENCH_FLEET_COST_EVERY_MIN, BENCH_FLEET_COST_TIMEOUT, BENCH_HUB_FIGURE_CMD.
 
 # >>> fleet-split: sources this tool's libs (fleet-split regenerates the block; docs/architecture.md "Fleet code")
@@ -340,6 +340,7 @@ BENCH_OUTCOMES_DIR="${BENCH_OUTCOMES_DIR:-$(store_dir outcomes)}" || exit 2
 : "${BENCH_POINTS_STEP_MIN:=15}"     # the subquery step of the points read, and the slack a series may start late by before its window reads short
 : "${BENCH_KINDS:=${DISPATCH_KINDS:-$HOME/.config/fleet-dispatch/kinds.json}}"   # fleet-dispatch's kinds: canary matrix reads which kinds open a PR
 : "${BENCH_TRAINEE_CMD:=timeout 120 fleet-dispatch trainee-pool --json}"   # the trainee pool and the floor's state, as dispatch reads them
+: "${BENCH_PROMOTE_CMD:=timeout 120 model-lane score --dry}"   # the promotion verdict of every trainee pair and class, whose bars are model-lane's; the scorecard names the nearest
 : "${BENCH_SIZES_DAYS:=28}"          # the done items fleet-bench sizes calibrates on
 : "${BENCH_SECTIONS_DAYS:=7}"        # the merged PRs fleet-bench sections covers
 : "${BENCH_SECTIONS_TOP:=15}"        # sections the scorecard prints, by gate hours
@@ -364,7 +365,7 @@ BENCH_OUTCOMES_DIR="${BENCH_OUTCOMES_DIR:-$(store_dir outcomes)}" || exit 2
 # one names its register row beside the refusal with `# gate: <id>`; `# gate: none` says an added
 # refusal is a usage error, not a gate. GATE_ROOT is the repo they live in.
 : "${GATE_ROOT:=$(cd "$BENCH_BIN/../.." && pwd)}"
-: "${GATE_TOOLS:=.local/src/agent-ask/agent-ask .local/src/agent-ask/lib/answer.sh .local/src/agent-ask/lib/queue.sh .local/src/agent-ask/lib/session.sh .local/src/agent-ask/lib/store.sh .local/src/agent-ask/lib/deliver.sh .local/src/agent-ask/lib/due.sh .local/src/agent-ask/lib/judge.sh .local/src/agent-ask/lib/post.sh .local/src/agent-ask/lib/view.sh .local/bin/agent-propose .local/src/agent-queue/agent-queue .local/src/agent-queue/lib/add.sh .local/src/agent-queue/lib/core.sh .local/src/agent-queue/lib/holds.sh .local/src/agent-queue/lib/glue.sh .local/src/agent-queue/lib/item.sh .local/src/agent-queue/lib/list.sh .local/src/agent-queue/lib/move.sh .local/src/agent-queue/lib/plan.sh .local/src/agent-queue/lib/set.sh .local/src/agent-queue/lib/settle.sh .local/bin/agent-hold .local/src/agent-land/agent-land .local/src/agent-land/lib/core.sh .local/src/agent-land/lib/checks.sh .local/src/agent-land/lib/gates.sh .local/src/agent-land/lib/item.sh .local/bin/fleet-dispatch}"
+: "${GATE_TOOLS:=.local/src/agent-ask/agent-ask .local/src/agent-ask/lib/queue.sh .local/src/agent-ask/lib/session.sh .local/src/agent-ask/lib/store.sh .local/src/agent-ask/lib/post.sh .local/src/agent-ask/lib/view.sh .local/bin/agent-propose .local/src/agent-queue/agent-queue .local/src/agent-queue/lib/add.sh .local/src/agent-queue/lib/core.sh .local/src/agent-queue/lib/holds.sh .local/src/agent-queue/lib/glue.sh .local/src/agent-queue/lib/item.sh .local/src/agent-queue/lib/list.sh .local/src/agent-queue/lib/move.sh .local/src/agent-queue/lib/plan.sh .local/src/agent-queue/lib/set.sh .local/src/agent-queue/lib/settle.sh .local/bin/agent-hold .local/src/agent-land/agent-land .local/src/agent-land/lib/core.sh .local/src/agent-land/lib/checks.sh .local/src/agent-land/lib/gates.sh .local/src/agent-land/lib/item.sh .local/bin/fleet-dispatch}"
 : "${GATE_HOOKS_DIR:=.claude/hooks}"
 : "${GATE_MARKER_ERE:=^[[:space:]]*#[[:space:]]*gate:[[:space:]]*([a-z0-9][a-z0-9-]*)[[:space:]]*$}"   # a line of its own
 : "${GATE_DENY_ERE:=permissionDecision.+deny|\"?decision\"?[: ]+\"block\"|exit 2}"   # a hook file that holds one needs a marker
@@ -435,12 +436,12 @@ WORKTREE_GC_LOG="${WORKTREE_GC_LOG:-$(store_dir telemetry)/worktree-gc.jsonl}" |
 : "${WORKTREE_GC_STALE_H:=48}"                                   # a last row older than this reads ?, a dead runner is not a flat count
 CLAUDE_STARTUP_LOG="${CLAUDE_STARTUP_LOG:-$(store_dir telemetry)/claude-startup.jsonl}" || exit 2   # one row per SessionStart (startup-telemetry.sh)
 : "${BENCH_CALLS:=${AGENTCTL_CALLS:-${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/calls.jsonl}}"   # one row per agent call (agent-run lib/calls.sh)
-: "${BENCH_CLASSES:=${DISPATCH_CLASSES:-$HOME/.config/fleet-dispatch/classes.json}}"   # the file fleet-dispatch reads; its idle_pool.pools: the pools pool_busy_share reads (pool_kpi)
+: "${BENCH_CLASSES:=${DISPATCH_CLASSES:-$HOME/.config/fleet-dispatch/classes.json}}"   # the file fleet-dispatch reads; its idle_pool.pools: the pools pool_busy_share reads (pool_reads)
 BENCH_TOKENS_DIR="${BENCH_TOKENS_DIR:-$(store_dir token-usage)}" || exit 2  # the nightly token-usage snapshots: the token KPIs' days
 : "${BENCH_WEEK_CMD:=day-log week --line}"         # the newest stored week: what moved, against the week before
 : "${BENCH_COMMS_CMD:=comms-lint}"                 # the newest nightly comms snapshot: `line` and `kpi --json`
 : "${BENCH_JUDGE_CMD:=judge-eval}"                 # the judge lanes scored against their ground truth: `kpi --json`
-: "${BENCH_OWNERS_CMD:=fact-owners}"               # the Owners table's counts: `count --json` is {owner_debt, unowned}, the one place they are worked out (owners_kpi)
+: "${BENCH_OWNERS_CMD:=fact-owners}"               # the Owners table's counts: `count --json` is {owner_debt, unowned}, the one place they are worked out (kpi_live)
 : "${WAKE_CALLS_TARGET:=2}"          # calls a passing background-task wake should take: read the verdict, nothing else
 : "${BENCH_PROJECT_MAP:=$(project_map_file)}"
 : "${BENCH_FORECAST_HORIZON_H:=48}"   # a baseline still open this long is scored as a lower bound
@@ -459,10 +460,9 @@ BENCH_LANE_LOG="${BENCH_LANE_LOG:-$(store_dir model-lane)/runs.jsonl}" || exit 2
 : "${BOARD_OLDEST:=5}"   # mechanism: a display count, the oldest open rows board lists per board; --oldest picks another
 : "${BENCH_DOCTOR_PROJECTS_CMD:=notes doctor --projects}"   # one `<profile>/<project>: <finding>` line each, read by board (about 0.2 s)
 : "${BENCH_CHURN_MERGES_CMD:=git -C $PUB log origin/main --first-parent --since=60.days.ago --format=%cd --date=format-local:%Y-%m-%d}"   # one local date per dotfiles merge (churn_merges_per_day); the CI ledger lags a day behind
-: "${BENCH_INTAKE_CMD:=$BENCH_NOTES_CMD ingest cap --days 60 --json}"   # one JSON line a board a local day: the rows the daily cap admitted and refused (churn_admitted_per_day reads agent-runtime's); notes owns the counting
 : "${CHURN_RUN_DAYS:=3}"   # complete days running that filed must exceed closed for churn --check to trip
 : "${BENCH_INGEST:=$HOME/.local/state/notes/ingest.jsonl}"   # the notes CLI's record of every row it wrote: who, from where
-: "${BENCH_SETTINGS_CMD:=settings}"   # the settings CLI, the one reader of a registry key (pipeline_gates reads dispatch.LOW_WATER)
+: "${BENCH_SETTINGS_CMD:=settings}"   # the settings CLI, the one reader of a registry key (pipeline_json reads dispatch.LOW_WATER)
 : "${BENCH_PROFILE:=}"                             # the profile board_open and board_days read; empty asks `notes config`
 BOARD_SHIP_DAYS=7                                    # days of shipped weight board_days reads: the notes sweep's BUDGET_WINDOW_DAYS
 : "${BENCH_BOARD_CMD:=notes board --json --done-days $BOARD_SHIP_DAYS}"  # every open row, both lanes, every profile, and the rows closed in the window (board_reading reads one profile)
@@ -483,8 +483,8 @@ BENCH_HEADROOM="${BENCH_HEADROOM:-${FLEET_DISPATCH_DIR:-$(store_dir dispatch)}/h
 : "${BENCH_CLOSE_LOOK_S:=1800}"   # how long after a close close_to_start_p90_s looks for a room line that owes a start: two timed passes # mechanism: the reach of the join, not an operator choice
 : "${BENCH_UPSERT_LOCK:=${AGENTCTL_STATE_DIR:-${AGENTCTL_STATE:-$HOME/.local/state/agentctl}}/fleet-bench/board-upsert.lock}"   # board_upsert's read-then-write, one process at a time
 : "${BENCH_UPSERT_LOCK_WAIT:=120}"   # seconds a second filer waits for it: a pass takes seconds, so this is a stuck holder
-: "${BENCH_INTAKE_DIR:=${AGENTCTL_STATE_DIR:-${AGENTCTL_STATE:-$HOME/.local/state/agentctl}}/inbox-triage}"   # the intake runner's agent-proof state: its hold and activity.log (intake_passes)
-: "${BENCH_INTAKE_TAIL:=1000}"   # mechanism: the outcome lines of its activity.log intake_passes reads, over two days of passes (up to 390 a day, 2026-11-24..29)
+: "${BENCH_INTAKE_DIR:=${AGENTCTL_STATE_DIR:-${AGENTCTL_STATE:-$HOME/.local/state/agentctl}}/inbox-triage}"   # the intake runner's agent-proof state: its hold and activity.log (pipeline/ingest.rs `intake`)
+: "${BENCH_INTAKE_TAIL:=1000}"   # mechanism: the outcome lines of its activity.log pipeline_json reads, over two days of passes (up to 390 a day, 2026-11-24..29)
 BENCH_RECORD_TAIL=5000   # lines of the dispatch record pipeline_json reads: more than a day of passes (about 1000 a day, 2026-11-23)
 : "${PIPELINE_SNAPSHOT:=${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/pipeline/pipeline.json}"   # what the Queue tab's pipeline line reads
 : "${CHAIN_DAYS:=7}"                 # the merged PRs ledger_coverage counts
@@ -542,10 +542,10 @@ NAME="${AGENTCTL_NAME:-fleet-bench}"   # each agentctl runner publishes under it
 SAY_PREFIX='fleet-bench'; . "$BENCH_BIN/../lib/say.sh"   # say
 # shellcheck source=../src/fleet-bench/progress.sh
 . "$BENCH_BIN/../src/fleet-bench/progress.sh"   # has_progress, progress_cat, progress_since, progress_append
+# bounded: a numeric setting; a number, flag or timestamp
 CAL_ARGS=(--argjson minn "$BENCH_CAL_MIN_N" --argjson lo "$BENCH_CAL_MIN" --argjson hi "$BENCH_CAL_MAX")
 
 # jq helpers shared by every verb. JQ_LIB opens with fmt.sh JQ_EPOCH, the epoch of an ISO time with any offset.
-VITALS_JQ='def vitals($v): [$v | splits("\\s+") | select(test("^[^=]+=[^=]+$")) | split("=") | {question: .[0], kpi: (.[1] | split(",")[])}];'
 JQ_LIB="$JQ_EPOCH"'
 def median: sort | length as $n | if $n == 0 then null
   elif $n % 2 == 1 then .[($n - 1) / 2] else (.[$n / 2 - 1] + .[$n / 2]) / 2 end;
@@ -557,8 +557,6 @@ def round2: . * 100 | round / 100;
 # A step reasons as {reason, n}, the 3 most common first (the why of fleet-bench pipeline); tally counts bare reason strings.
 def top: group_by(.reason) | map({reason: .[0].reason, n: (map(.n) | add)}) | sort_by(-.n, .reason) | .[:3];
 def tally: map({reason: ., n: 1}) | top;
-def mdur: floor | if . >= 1440 then "\(. / 1440 | floor)d\(. % 1440 / 60 | floor)h"
-  elif . >= 60 then "\(. / 60 | floor)h\(. % 60 | if . < 10 then "0\(.)" else tostring end)m" else "\(.)m" end;   # minutes as 2d3h, 1h04m or 9m
 def ownerless: select(.mode != "job" and .state != "queued" and (.session // "") == "" and (.sessions // "") == "");   # on `agent-queue list --state active` items
 def ep: if . == null or . == "" then null else (sub("\\.[0-9]+"; "") | fromdateiso8601? // null) end;   # a queue or gh time
 def tagged($t): (" " + (.tags // "") + " ") | contains(" \($t) ");
@@ -574,7 +572,8 @@ def unrated: (.end_reason // "") | IN('"$(unrated_json)"'[]);
 def canary_ran: .pass != null;
 # canary_batch: the ISO week a score ran in, as its run slug names it (canary_slug), else as its epoch falls.
 def canary_batch: first(.run // "" | capture("-(?<w>[0-9]{4}w[0-9]{2})(-|$)").w) // (.epoch // 0 | strflocaltime("%Gw%V"));
-# canary_graded: the score rows with every instrument fault made not run (pass null, instrument true), so no
+# canary_graded (src/bench/kpi.rs graded is the copy the KPIs read until the canary verbs are ported): the score rows
+# with every instrument fault made not run (pass null, instrument true), so no
 # rate reads one: a runner not found (rc 127), an oracle canary score could not lay or run (rc 98), and every run in a batch whose positive control (control
 # true, canary_score) failed on its latest run of a task, since the oracle or the sandbox, not the model, is what
 # that week measured; a rerun that passes clears the week.
@@ -600,7 +599,8 @@ def sids: (.sessions // "") | split(" ") | map(select(. != ""));
 def item_role($o; $rix): ([sids[] | $o[.].system // empty | select(. != "")] | first) // ($rix[.lane_run // ""].role // "" | select(. != "")) // "_unscoped";
 def rated: .outcome | IN("landed", "no-pr", "failed");
 # move($before; $after; $dir; $flat): improved or regressed when the value moved more than $flat
-# (relative) the way $dir says (-1 lower is better, 1 higher), flat inside that, - with no value
+# (relative) the way $dir says (-1 lower is better, 1 higher), flat inside that, - with no value.
+# src/bench/kpi.rs moved is the copy effect reads until improve is ported.
 def move($b; $a; $dir; $flat): if $b == null or $a == null or $dir == 0 then "-"
   else (if $b == 0 then (if $a == 0 then 0 else ($a | if . > 0 then 1 else -1 end) end)
         else ($a - $b) / ($b | fabs) end) as $rel
@@ -630,13 +630,11 @@ def finished_since($t): .finished == null or (.finished | epoch) >= $t;
 def rowkey: .row // ((.from // "") | select(startswith("board:")) | ltrimstr("board:"));
 # a board feed row on the agent boards of profile $p in a project with automation on: the unit
 # dispatch pulls from. on_board is the open or started one. board_open (board_reading) and the pipeline
-# backlog step both count these.
+# backlog step (pipeline/steps.rs steps_now, the same rule in Rust until board_reading is ported) both count these.
 def agent_row($p): .profile == $p and .lane == "agent" and .automation != false;
 def on_board($p): agent_row($p) and (.state == "open" or .state == "doing");
-# who wrote an ingest.jsonl event, the one rule for it: the human by hand (writer "human" or none),
-# a runner by its conf name ($runners: {<name>: true}), else a session (its item, slug or session id)
+# an ingest.jsonl event the human wrote by hand (writer "human" or none); pipeline/ingest.rs `door` reads the same rule
 def human_writer: (.by // "") | IN("", "human");
-def door($runners): if human_writer then "human" elif (.by | type) == "string" and $runners[.by] then .by else "session" end;
 # the number at the end of a row id (ar-12 -> 12), null when it has none
 def id_num: (capture("-(?<n>[0-9]+)$") | .n | tonumber) // null;
 # the source of a board row, the one rule inflow, landed and prio-defaults count by: given its first added or filed
@@ -654,15 +652,6 @@ def row_source($first; $text; $logged; $id):
       elif ($first | human_writer) then "human"
       elif ($first.by | test("^[0-9a-f]{8}$")) then "session"
       else $first.by end) end;
-# how an ingest.jsonl event takes work off the chain, else empty: merged, done, or a drop split into
-# dup (dup:<id>), moved (sent to its home: `moved:`, improvements.md, a sheet, another board) and
-# dropped. An `improvement` event is the write at the home, paired with its drop, so it is no exit.
-def out_kind: if .action == "merged" or .action == "done" then .action
-  elif .action == "dup" then "dup"
-  elif .action != "dropped" then empty
-  elif (.why // "") | test("^dup:") then "dup"
-  elif (.why // "") | test("^dropped: (moved\\b|kept in .*improvements\\.md|on the .* sheet|.*\\bsent to the )") then "moved"
-  else "dropped" end;
 # board rows -> the oldest open #requested agent row as {project, id, since, h}, ties by key so the
 # named row is stable; the one source of requested_unstarted_h and the row it names
 def oldest_request($t): [.[] | select(.lane == "agent" and .requested and .state == "open" and ((.since // "") | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")))]
@@ -763,127 +752,6 @@ def qplace($t; $K; $k):
           | .todo = (.todo | del(.[$pick.key]))
         end)
   | {placed: (.placed | INDEX(.slug)), behind: (.todo | map(.slug))};
-# progress rows in -> open phases in the newest sample at or before $t
-def open_at($t): map(select(.epoch <= $t)) | (map(.epoch) | max) as $s
-  | if $s == null then 0 else
-      map(select(.epoch == $s and (.finished | not) and .phases_total != null and .phases_done != null)
-          | .phases_total - .phases_done | select(. > 0)) | add // 0 end;
-# progress rows in -> one step per sample of each (session, plan): the first sample of a plan
-# starts it with its open phases; every later one ticks, adds or removes phases against the one before.
-# A plan is its file name, since every account plan dir links to one tree (no file: the session
-# alone). Only the session that sampled a plan first brings its phases in (open); a later session
-# starting it resumes phases another session left (resumed, resume 1), counted when they came in, so
-# they never count twice.
-# A resume step carries prev_end, the last sample of the session that had the plan before it. A
-# session gone from the newest sample whose plan no later session took up ends with an end step:
-# left, the phases it left open, and began, when its plan first came in.
-def flow_steps: map(select(.phases_total != null and .phases_done != null) | . + {plan: (if (.plan_file // "-") | IN("", "-") then "session \(.session_id)" else .plan_file | split("/") | last end)})
-  | (map(.epoch) | max) as $last
-  | [group_by([.session_id, .plan_file])[] | sort_by(.epoch)]
-  | (map({epoch: .[0].epoch, session_id: .[0].session_id, plan: .[0].plan, last: .[-1].epoch}) | group_by(.plan)
-     | map({key: .[0].plan, value: sort_by([.epoch, .session_id])}) | from_entries) as $starts
-  | map(. as $r | $starts[$r[0].plan] as $s | ([$r[0].phases_total - $r[0].phases_done, 0] | max) as $o
-      | ($s[0].session_id == $r[0].session_id and $s[0].epoch == $r[0].epoch) as $new
-      | {epoch: 0, session_id: $r[0].session_id, project: $r[0].project, start: 0, open: 0, resumed: 0, resume: 0,
-         ticked: 0, added: 0, removed: 0, end: 0, left: 0, began: $s[0].epoch, prev_end: null} as $z
-      | [$z + {epoch: $r[0].epoch, start: 1, open: (if $new then $o else 0 end), resumed: (if $new then 0 else $o end), resume: (if $new then 0 else 1 end),
-               prev_end: (if $new then null else [$s[] | select(.epoch < $r[0].epoch or (.epoch == $r[0].epoch and .session_id < $r[0].session_id)) | .last] | max end)}]
-        + [range(1; length) | $z + {epoch: $r[.].epoch,
-          ticked: ([$r[.].phases_done - $r[. - 1].phases_done, 0] | max),
-          added: ([$r[.].phases_total - $r[. - 1].phases_total, 0] | max),
-          removed: ([$r[. - 1].phases_total - $r[.].phases_total, 0] | max)}]
-        + (if $r[-1].epoch < $last and ($s | any(.epoch > $r[0].epoch) | not)
-           then [$z + {epoch: $r[-1].epoch, end: 1, left: ([$r[-1].phases_total - $r[-1].phases_done, 0] | max)}] else [] end)) | add // [];
-# steps in -> their sums over a window from $a. abandoned is the phases left by plans that ended or
-# were switched away from unfinished and came in after $a: they count apart, never in in.
-def flow_sum($a): {ticked: (map(.ticked) | add // 0), added: (map(.added) | add // 0),
-  removed: (map(.removed) | add // 0), started: (map(.start) | add // 0), started_open: (map(.open) | add // 0),
-  resumed: (map(.resumed) | add // 0), resumed_plans: (map(.resume) | add // 0),
-  abandoned: (map(select(.began > $a) | .left) | add // 0)}
-  | . + {in: (.started_open + .added - .abandoned)};
-# progress rows in -> what came in and what went out between $a and $b. dropped is the open
-# phases that left with a session that ended unfinished or switched plans: the remainder of the
-# balance, where abandoned ones (flow_sum) are already out of in, and resumed phases are open
-# phases another session took up again. handed is the resumed phases whose earlier session was
-# still sampled at the window start or later, so they were in the balance already and no drop.
-def flow($a; $b): . as $p | (($b - $a) / 3600) as $h
-  | def per($x): if $h > 0 then $x / $h | round2 else null end;
-  ($p | flow_steps | map(select(.epoch > $a and .epoch <= $b))) as $st
-  | ($p | open_at($a)) as $o0 | ($p | open_at($b)) as $o1
-  | ($st | flow_sum($a)) as $f
-  | ($p | map(select(.epoch <= $a)) | map(.epoch) | max // -1) as $s0
-  | ($st | map(select(.resume == 1 and (.prev_end // -2) >= $s0) | .resumed) | add // 0) as $handed
-  | {from: $a, to: $b, hours: ($h | round2)} + $f
-  + {net_in: ($f.in - $f.removed), in_per_h: per($f.in), out_per_h: per($f.ticked),
-     net_in_per_h: per($f.in - $f.removed), open_start: $o0, open_end: $o1, handed: $handed,
-     dropped: ($o0 + $f.in + $f.abandoned + $f.resumed - $handed - $f.removed - $f.ticked - $o1),
-     by_project: ($st | group_by(.project) | map({project: .[0].project} + flow_sum($a)) | sort_by(-.ticked)),
-     hourly: ($st | group_by(.epoch / 3600 | floor) | map({hour: ((.[0].epoch / 3600 | floor) * 3600)} + flow_sum($a))
-       | reduce .[] as $x ({scope: $o0, done: 0, rows: []};
-           .scope += ($x.in - $x.removed) | .done += $x.ticked
-           | .rows += [$x + {scope: .scope, done: .done}]) | .rows)};
-# progress rows in -> a frozen forecast $b against what happened by $t: per baseline session the
-# phases expected by now (p50 and slow) against the phases it ticked, and the scope that came in.
-def vs($b; $t): . as $p | $b.made_epoch as $m
-  | ($p | map(select(.epoch <= $t)) | map(.epoch) | max) as $last
-  | ($p | map(select(.epoch == $last)) | map({key: .session_id, value: .}) | from_entries) as $cur
-  | ($p | flow_steps | map(select(.epoch > $m and .epoch <= $t))) as $st
-  | ($b.schedule | map(.session_id)) as $ids
-  | ($b.schedule | map(. as $s | $cur[$s.session_id] as $r
-      | ($st | map(select(.session_id == $s.session_id))) as $mine
-      | ([$s.phases[] | select(.p50 <= $t)] | length) as $exp
-      | ([$mine | map(.ticked) | add // 0, $s.left] | min) as $act
-      | {target: $s.target, session_id: $s.session_id, left: $s.left, expected: $exp,
-         expected_slow: ([$s.phases[] | select(.slow <= $t)] | length), ticked: $act,
-         added: ($mine | map(.added) | add // 0), removed: ($mine | map(.removed) | add // 0),
-         new_plans: ($mine | map(.start) | add // 0),
-         state: (if $r == null then "gone"
-                 elif $r.finished or $act >= $s.left or ($r.phases_total != null and $r.phases_done != null and $r.phases_done >= $r.phases_total) then "finished"
-                 elif $act > $exp then "ahead" elif $act < $exp then "behind" else "on track" end),
-         next: ($s.phases[$act].name // null)}
-      # behind: minutes since the phase it is on was due; ahead: minutes early on the last one it ticked
-      | . + {min: (if .state == "behind" then (($t - $s.phases[$act].p50) / 60 | floor)
-                   elif .state == "ahead" then (($s.phases[$act - 1].p50 - $t) / 60 | floor) else null end)})) as $rows
-  | ($p | flow($m; $t)) as $f
-  | {label: $b.label, made_epoch: $m, now: $t, hours: (($t - $m) / 3600 | round2),
-     expected: ($rows | map(.expected) | add // 0), expected_slow: ($rows | map(.expected_slow) | add // 0),
-     ticked: ($rows | map(.ticked) | add // 0), ticked_all: $f.ticked,
-     states: ($rows | group_by(.state) | map({key: .[0].state, value: length}) | from_entries),
-     added: ($rows | map(.added) | add // 0), removed: ($rows | map(.removed) | add // 0),
-     new_plans: ($rows | map(.new_plans) | add // 0),
-     started_since: ($st | map(select(.start == 1 and (.session_id as $i | $ids | index($i) | not)) | .session_id) | unique | length),
-     in: $f.in, in_per_h: $f.net_in_per_h, in_per_h_frozen: $b.drain.in_per_h, out_per_h: $f.out_per_h,
-     sessions: $rows};
-# progress rows in -> the score of baseline $b at $t once it resolves: every one of its sessions
-# finished or gone, or $hz hours passed. Nothing until then, so a baseline is scored once.
-def forecast_score($b; $t; $hz): . as $p | $b.made_epoch as $m
-  | ($p | map(select(.epoch <= $t)) | map(.epoch) | max) as $last
-  | ($p | flow_steps | map(select(.epoch > $m and .epoch <= $t))) as $st
-  | ($b.schedule | map(. as $s | ($p | map(select(.session_id == $s.session_id and .epoch > $m and .epoch <= $t))) as $r
-      # done when it says so, or once it has ticked as many phases as it had open, as vs counts it
-      | ([$st[] | select(.session_id == $s.session_id)] | sort_by(.epoch)
-         | reduce .[] as $x ({n: 0, at: null}; .n += $x.ticked | if .at == null and .n >= $s.left then .at = $x.epoch else . end) | .at) as $ticked
-      | ([($r | map(select(.finished or (.phases_total != null and .phases_done != null and .phases_done >= .phases_total))) | map(.epoch) | min), $ticked]
-         | map(select(. != null)) | min) as $fin
-      | ($r | map(.epoch) | max) as $seen
-      | if $fin != null then {end: $fin, how: "finished"}
-        # gone: ended by the first sample that no longer had it
-        elif ($seen // $m) < $last then {end: ($p | map(.epoch | select(. > ($seen // $m))) | min), how: "gone"}
-        else {end: null, how: "open"} end)) as $ends
-  | ($ends | map(select(.end == null)) | length) as $open
-  | select($open == 0 or $t - $m >= $hz * 3600)
-  | (if $open == 0 then ($ends | map(.end) | max) else $t end) as $end
-  | def ratio($pred): if $pred == null or $pred <= $m then null else (($end - $m) / ($pred - $m) | round2) end;
-  {label: $b.label, made_epoch: $m, scored_epoch: $t, resolved_by: (if $open == 0 then "all done" else "horizon" end),
-   sessions: ($ends | length), finished: ($ends | map(select(.how == "finished")) | length),
-   gone: ($ends | map(select(.how == "gone")) | length), open: $open,
-   actual_last: (if $open == 0 then $end else null end),
-   bound: (if $open == 0 then "exact" else "lower" end),
-   pred_last_p50: $b.last_p50, pred_last_slow: $b.last_slow, pred_drain: $b.drain.epoch,
-   ratio_p50: ratio($b.last_p50), ratio_slow: ratio($b.last_slow),
-   error_min: (if $b.last_p50 == null then null else (($end - $b.last_p50) / 60 | floor) end),
-   within_slow: ($b.last_slow != null and $end <= $b.last_slow)}
-  + ($p | flow($m; $end) | {in, ticked, in_per_h: .net_in_per_h, in_per_h_frozen: $b.drain.in_per_h});
 '
 JQ_LIB+=$(grep -v '^#' "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/epic-landed.jq")   # leaves_landed, kidsof, epic_landed
 
@@ -1029,8 +897,8 @@ PRS_LINE='def why: [(if .checks | IN("FAILURE", "ERROR") then "checks red" elif 
 # Stack read and it read fine minutes later (ar-3274). Any other tool's failure, a local service
 # down or a measure's own syntax error, stays dead.
 # `anchored` is the rule's text still being in its source; null when the source is not on this
-# machine. A source tracked in a git checkout is read from that repo's origin/HEAD, as of its last
-# fetch (nothing here fetches), never its working tree: a main checkout sits weeks behind (the bnb
+# machine. A source tracked in a git checkout is read at that repo's tip (rules_src_tip: origin/HEAD, or
+# the HEAD of its one remote), as of its last fetch (nothing here fetches), never its working tree: a main checkout sits weeks behind (the bnb
 # platform one was detached 57 commits back, so the anchors #1644 dropped read as present, ar-6241);
 # rules_source says which file stands in for it. `state` is the one verdict, first of stale, absent
 # (source not here, or limited), dead, restates, moved, layer, else ok: --check fails all but absent and ok, and Stack shows it as is. A row's optional `scenario` is the hard
@@ -1067,175 +935,9 @@ KPI_SANDBOX="sandboxed_lane_pct"
 KPI_POOL="pool_busy_share"
 KPI_CLOSE="close_to_start_p90_s"
 KPI_OWNERS="owner_debt unowned"
-KPI_CHURN="churn_merges_per_day churn_filed_per_closed churn_reopens_per_day churn_followups_per_pr churn_admitted_per_day churn_refused_per_day"
+KPI_CHURN="churn_merges_per_day churn_filed_per_closed churn_reopens_per_day churn_followups_per_pr"
 # Each scored runner's runner_score_<name> is judge-eval's too, listed from its output and the
 # thresholds rather than here: the runner confs' SCORE= is the one list of lanes.
-
-STARTUP_JQ='def starts: map(select(.source == "startup" and (.ready_ms | numbers)));'
-
-# KPI_DEFS: the windowed KPIs as jq, shared by kpi, its --trend and effect. win($t; $d) is every
-# ratio over the human sessions whose last update fell in the $d days up to $t, with $o the outcome
-# rows, $c the CI rows and $k the canary score rows (slurped). The token KPIs are sums over the
-# nightly token-usage snapshots ($tk) of the whole days in the window, all sessions (start_context_median is the
-# median of those days' first-turn context medians, a hand_*_to_compact KPI one median over every session they list),
-# so a token lever gets the same kpi, improve and effect verdicts as a process one. Older lines have no runner field;
-# _runner is where headless runs are filed. A canary session is an eval, not work: it leaves the human KPIs and makes
-# the canary_ ones, scored by the oracle and costed from its outcome row. The rework KPIs are shares of merged PRs
-# (session-outcomes.sh "rework") that a fix rewrote within 7 days (candidate) or rewrote within 30 days and named
-# (verified). Each reads the cohort that has had its whole window: sessions that ended 7 or 30 days (rework_kpi .lag)
-# before the window, counting only PRs observed that long after their merge. A candidate is a lead, not a defect.
-KPI_DEFS="$JQ_LIB"'
-  def bots: ($o | map(select(.runner == true or .project == "_runner") | .session_id))
-    + ($k | map(.session_id // empty)) | INDEX(.);
-  # the human sessions that ended in ($since, $t]
-  def humans($bot; $since; $t): $o | map(select(($bot[.session_id] | not) and .updated_epoch != null
-                                               and .updated_epoch > $since and .updated_epoch <= $t));
-  # each rework KPI: its lag in days and the flag session-outcomes sets on each PR rework
-  def rework_kpi: {rework_candidate_7d: {lag: 7, flag: "candidate"}, rework_verified_30d: {lag: 30, flag: "verified"}};
-  def reworked($bot; $t; $d; $k): rework_kpi[$k] as $r | ($t - $r.lag * 86400) as $u
-    | [humans($bot; $u - $d * 86400; $u)[] | .prs[]? | .rework | select(. and .seen_days >= $r.lag)]
-    | ratio(map(select(.[$r.flag])) | length; length);
-  def win($t; $d): bots as $bot | ($t - $d * 86400) as $since
-    | humans($bot; $since; $t) as $s
-    | ($c | map(select(.merged_epoch > $since and .merged_epoch <= $t and ($bot[.session_id] | not)))) as $ci
-    | ($k | canary_graded | map(select(canary_base and canary_ran and .epoch > $since and .epoch <= $t))) as $kw
-    | ($o | INDEX(.session_id)) as $os | [$kw[] | $os[.session_id // ""] // empty] as $ks
-    | ($s | total(.prs_merged)) as $prs
-    | ($since | strflocaltime("%Y-%m-%d")) as $d0 | ($t | strflocaltime("%Y-%m-%d")) as $d1
-    | ($tk | map(select((.date // "") >= $d0 and .date < $d1))) as $tw
-    | ($tw | map(select(.merged_prs | numbers))) as $tp
-    | ($tw | map(select(.context_split.start | numbers))) as $ts
-    | {sessions: ($s | length), merged_prs: ($c | map(select(.merged_epoch > $since and .merged_epoch <= $t)) | unique_by([.repo, .number]) | length),
-       revert_rate: ratio(($s | total(.reverted_7d)); $prs),
-       interrupts_per_day: ratio(($s | total(.corrections.interrupts)); $d),
-       cost_per_pr: ratio(($s | total(.cost_usd)); $prs),
-       ci_red_per_pr: ratio(($ci | total(.ci_red)); $ci | length),
-       first_pass_share: ($ci | map(select(ran_gate)) as $ran | ratio($ran | map(select(first_try)) | length; $ran | length)),
-       plan_gate_deny_rate: ratio(($s | total(.plan_gate.denied)); $s | total(.plan_gate.exits)),
-       canary_runs: ($kw | length), canary_pass_rate: ratio(($kw | map(select(.pass == true)) | length); $kw | length),
-       canary_cost_per_task: ratio(($ks | total(.cost_usd)); $ks | length),
-       canary_min_per_task: ratio(($ks | total(.duration_s)) / 60; $ks | length),
-       canary_turns_per_task: ($ks | map(.activity.api_messages | numbers) | ratio(add // 0; length)),
-       responses_per_merged_pr: ratio(($tp | total(.totals.responses)); $tp | total(.merged_prs)),
-       context_per_merged_pr: (ratio(($tp | total(.totals.context)); $tp | total(.merged_prs)) | if . then round else . end),
-       tool_chars_per_call: ratio(($tw | total(.totals.tool_chars)); $tw | total(.totals.tool_calls)),
-       locate_read_share: ratio(($tw | total(.reads.locate_then_read)); $tw | total(.reads.reads)),
-       reread_share: ratio(($tw | total(.reads.reread_same_lines)); $tw | total(.reads.reads)),
-       cache_write_share: ratio(($tw | total(.totals.cache_write)); $tw | total(.totals.context)),
-       start_share: ratio(($ts | total(.context_split.start)); $ts | total(.totals.context)),
-       start_context_median: ($tw | map(.start_context_median | numbers) | median),
-       compactions_per_session: ratio(($tw | total(.compactions)); $tw | total(.sessions)),
-       hand_prompts_to_compact: ([$tw[].hand_to_compact.prompts[]?] | median), hand_responses_to_compact: ([$tw[].hand_to_compact.responses[]?] | median),
-       rework_candidate_7d: reworked($bot; $t; $d; "rework_candidate_7d"),
-       rework_verified_30d: reworked($bot; $t; $d; "rework_verified_30d")};
-  # which way is better: -1 lower, 1 higher, 0 neither (sessions is volume, not quality)
-  def better: {sessions: 0, merged_prs: 0, revert_rate: -1, interrupts_per_day: -1,
-               cost_per_pr: -1, ci_red_per_pr: -1, first_pass_share: 1, plan_gate_deny_rate: -1, canary_runs: 0, canary_pass_rate: 1,
-               canary_cost_per_task: -1, canary_min_per_task: -1, canary_turns_per_task: -1,
-               responses_per_merged_pr: -1, context_per_merged_pr: -1, tool_chars_per_call: -1,
-               locate_read_share: -1, reread_share: -1, cache_write_share: -1, start_share: -1, start_context_median: -1,
-               compactions_per_session: -1, hand_prompts_to_compact: 1, hand_responses_to_compact: 0, rework_candidate_7d: -1, rework_verified_30d: -1};'
-
-# Items in, with $sessions (the state document's rows), $etas (a cell per target) and $since:
-# the requests. An item finds its live session row by the Claude session ids its `sessions:`
-# lists (the ledger join), never by window name: the newest such row when it has several.
-# A request is an urgent item from the human or the shepherd; `<prefix>-pN` items
-# linked by after: are one request, and n of m reads their phase numbers, so a plan queued from
-# phase 3 says 3 of 6. The shepherd's own intake leads, each group in queue order: sorted by source
-# alone a morning of human-queued items would bury the ask, and newest first would let the next ask
-# bury it (ci-cleanup fell to third within the hour).
-REQUESTS_JQ='
-def prefix: sub("-p[0-9]+$"; "");
-def pnum: (capture("-p(?<n>[0-9]+)$").n | tonumber) // null;
-def asked: .priority == "urgent" and (.from == "human" or .from == "shepherd");
-def live: .state != "done";
-def open: any(.[]; live and asked);
-def afters: .after // "" | split(" ") | map(select(. != ""));
-def keyed: . as $all | map(. as $i | ($i.slug | prefix) as $p
-  | . + {key: (if any($all[]; . as $o | (($i | afters | index([$o.slug])) != null or ($o | afters | index([$i.slug])) != null)
-                 and ($o.slug | prefix) == $p)
-               then $p else $i.slug end)});
-def session_row($c): ($c.sessions // "" | split(" ") | map(select(. != ""))) as $ids
-  | [$sessions[0][] | select(.session_id as $s | $ids | index($s))] | last;
-def active_row: sort_by(.slug | pnum // 0) as $c
-  | ($c | map(select(live)) | sort_by(.state == "queued") | first) as $cur
-  | session_row($cur) as $s
-  | ([$c[].slug | pnum] + [$c[] | (.phases // "") | split(" ")[] | tonumber?] | max) as $m
-  | {request: $c[0].key, slugs: ($c | map(.slug)), project: $cur.project, from: $cur.from,
-     queued: $cur.queued, slug: $cur.slug, n: ($cur.slug | pnum), m: $m, state: $cur.state,
-     session: $cur.session, bucket: $s.bucket,
-     pr: (if $s.pr_state == "OPEN" then $s.pr else null end), ci: (if $s.pr_state == "OPEN" then $s.ci else null end),
-     eta: (if $s == null then null else $etas[0][$s.target] end),
-     waits: (if $cur.state == "queued" then $cur.hold // "a dispatch slot"
-             elif $s != null and $s.bucket != "WORKING" then $s.reason | sub("^waiting on "; "") else null end),
-     report: ([$c[].report // empty] | last)};
-def finished_row: sort_by(.finished) as $c
-  | {request: $c[0].key, slugs: ($c | map(.slug)), project: $c[0].project, from: $c[0].from,
-     finished: $c[-1].finished,
-     outcome: (($c | map(.status // "unknown" | select(. != "ok")) | first) // "ok"),
-     prs: ($c | map(.pr // empty)), report: ([$c[].report // empty] | last)};
-group_by(.slug) | map(sort_by(live, .finished) | last) | keyed | group_by(.key)
-| {since: $since,
-   active: (map(select(open) | active_row)
-            | sort_by(.from != "shepherd", .queued)),
-   finished: (map(select(open | not) | map(select(.state == "done" and asked
-                and (.finished // "1970-01-01T00:00:00Z" | fromdateiso8601) >= $since))
-                | select(length > 0) | finished_row) | sort_by(.finished) | reverse)}
-'
-
-# The rows as the block that heads a summary. Every fact it cannot read stays out of its row.
-REQUESTS_TEXT_JQ='
-def cell($label; $v): if $v == null then empty else "\($label)\($v)" end;
-"## Your requests", "",
-(if (.active | length) == 0 then "No urgent request is active."
- else .active[] | "- " + ([.request,
-     (if .n == null then empty else "\(.n) of \(.m)" end),
-     (.state + (if .bucket == null then "" else "/\(.bucket)" end)),
-     cell(""; .session),
-     (if .pr == null then "no open PR" else "PR #\(.pr) CI \(.ci // "not read")" end),
-     (if .eta == null then "no ETA" else "ETA \(.eta)" end),
-     cell("waits on: "; .waits), cell("report: "; .report)] | join(", ")) end),
-"", "Finished since \(.since | hm):",
-(if (.finished | length) == 0 then "- nothing"
- else .finished[] | "- " + ([.request, .outcome,
-     (if (.prs | length) == 0 then "no PR" else (.prs | map("#\(.)") | join(" ")) end),
-     (.finished | fromdateiso8601 | hm), cell("report: "; .report)] | join(", ")) end)
-'
-
-# CHURN_JQ: the runtime churn KPIs as jq, one bucket a local day. churn_rows builds {began, merges_known, days: {<date>: {merges, filed,
-# closed, dropped, reopened, followups, admitted, refused}}} from the ingest events (inflow_events) and the merge dates; churn_kpis reads the $d complete days
-# before the day of $at (a rate is never read from a part day), clipped to the record's first day.
-# filed: a row's first added or filed event, counted once; followups: those no runner or hand wrote, a session's own (its 8-hex id is the writer
-# and no origin); closed: done, or settled with a PR; dropped: dropped or dup, kept apart so one board cut never reads as work closed;
-# admitted and refused: the new agent rows the board's daily cap (intake.daily_cap) let in and turned away, as `notes ingest cap` counts them.
-CHURN_JQ='
-def churn_rows($merges; $cap):
-  . as $ev
-  | ([$ev[] | select(.action == "added" or .action == "filed")] | group_by(.id) | map(min_by(.ts))) as $arr
-  | ([($arr[] | {d: .ts[0:10], k: "filed"}),
-      ($arr[] | select((.origin == null or .origin == "") and ((.by // "") | test("^[0-9a-f]{8}$"))) | {d: .ts[0:10], k: "followups"}),
-      ($ev[] | select(.action == "done" or (.action == "settled" and (.pr // "") != "")) | {d: .ts[0:10], k: "closed"}),
-      ($ev[] | select(.action == "dropped" or .action == "dup") | {d: .ts[0:10], k: "dropped"}),
-      ($ev[] | select(.action == "reopened") | {d: .ts[0:10], k: "reopened"}),
-      (($merges // [])[] | {d: ., k: "merges"})]
-     | group_by(.d) | map({key: .[0].d, value: (group_by(.k) | map({key: .[0].k, value: length}) | from_entries)}) | from_entries) as $days
-  | ([($days | keys[]), (($cap // {}) | keys[])] | unique | map({key: ., value: (($days[.] // {}) + (($cap // {})[.] // {}))}) | from_entries) as $all
-  | {began: ([$ev[].ts[0:10]] | min // ""), merges_known: ($merges != null), cap_known: ($cap != null), days: $all};
-def churn_dates($at; $d):
-  ($at | strflocaltime("%Y-%m-%d") + "T12:00:00Z" | fromdateiso8601) as $noon
-  | [range(1; $d + 1) | ($noon - . * 86400) | strftime("%Y-%m-%d")];
-def churn_kpis($ch; $at; $d):
-  if $ch == null then {churn_merges_per_day: null, churn_filed_per_closed: null, churn_reopens_per_day: null, churn_followups_per_pr: null, churn_admitted_per_day: null, churn_refused_per_day: null}
-  else (churn_dates($at; $d) | map(select(. >= $ch.began))) as $ds
-    | ($ds | length) as $n
-    | def sum($k): [$ds[] | ($ch.days[.] // {})[$k] // 0] | add // 0;
-      {churn_merges_per_day: (if $ch.merges_known and $n > 0 then (sum("merges") / $n * 1000 | round / 1000) else null end),
-       churn_filed_per_closed: ratio(sum("filed"); sum("closed")),
-       churn_reopens_per_day: (if $n > 0 then (sum("reopened") / $n * 1000 | round / 1000) else null end),
-       churn_followups_per_pr: (if $ch.merges_known then ratio(sum("followups"); sum("merges")) else null end),
-       churn_admitted_per_day: (if $ch.cap_known and $n > 0 then (sum("admitted") / $n * 1000 | round / 1000) else null end),
-       churn_refused_per_day: (if $ch.cap_known and $n > 0 then (sum("refused") / $n * 1000 | round / 1000) else null end)}
-  end;'
 
 # --- improve: one KPI past its threshold at a time, each with a check written before the work ---
 # effect.jsonl holds two kinds of line. A claim, {type: "claim", at, kpi, subject, from, bound,

@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# agent-land lib/item.sh: The item side of a landing: proving the PR is this item's (own_item, own_merged, supersedes_mine, settle_prior), stamping and linking it, then the after-merge steps: deploy, roles, credit, closing board and plan rows, and the --partial marker.
+# agent-land lib/item.sh: The item side of a landing: proving the PR is this item's (own_item, own_merged, supersedes_mine, canon_item_refs, settle_prior), stamping and linking it, then the after-merge steps: deploy, roles, credit, closing board and plan rows, and the --partial marker.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # once_done -> how a done item takes this PR: "rerun" when it owns row closure (the first PR
@@ -640,6 +640,32 @@ hand_plan() {
 
 # phase_line <plan> <phase>: the whole unchecked line a --phase names (the tick matches it by prefix).
 phase_line() { P="- [ ] $2" awk 'index($0, ENVIRON["P"]) == 1 { print; exit }' "$1"; }
+
+# canon_item_refs: the item's pr:, open_pr: and closing_pr: name a repo by the name it had when they were recorded, and a
+# moved repo (old-owner/repo -> new-owner/repo) answers to both, so every comparison below (once_done, own_item,
+# settle_prior) read the item's own PR as another one. A repo other than this PR's is asked once per run (gh repo view
+# follows the redirect; canon_seen keeps the answer, so the record step's re-read of the item is rewritten the same way
+# even if gh then fails); one that resolves to this PR's repo, or differs from it only by case, is rewritten in $it to the
+# forge's name. GitHub only: a Forgejo landing, or a ref the forge cannot resolve, keeps its ref.
+declare -A canon_seen=()
+canon_item_refs() {
+  local want=${pr_ref%#*} r c
+  [ -z "$fj" ] && [[ "$pr_ref" == */*#* ]] || return 0
+  while IFS= read -r r; do
+    [ -n "$r" ] && [ "$r" != "$want" ] || continue
+    if [ -z "${canon_seen[$r]+x}" ]; then
+      if [ "${r,,}" = "${want,,}" ]; then c=$want
+      else c=$(timeout 30 gh repo view "$r" --json nameWithOwner -q .nameWithOwner 2>/dev/null) || c=''
+      fi
+      canon_seen[$r]=$c
+      [ "${c,,}" != "${want,,}" ] || echo "item: $r in the item's refs is $want, which the forge now names it"
+    fi
+    [ "${canon_seen[$r],,}" = "${want,,}" ] || continue
+    it=$(jq -c --arg f "$r" --arg t "$want" '
+      def fix: (. // "") | split(" ") | map(if (split("#")[0]) == $f then $t + "#" + split("#")[1] else . end) | join(" ");
+      reduce ("pr", "open_pr", "closing_pr") as $k (.; if has($k) then .[$k] |= fix else . end)' <<<"$it")
+  done < <(jq -r '[.pr, .open_pr, .closing_pr] | map(. // "" | split(" ")[] | select(test("^[^/]+/[^/#]+#[0-9]+$")) | sub("#[0-9]+$"; "")) | unique[]' <<<"$it")
+}
 
 settle_prior() {
   local refs oids i out rc

@@ -317,7 +317,8 @@ triage_human() {
 cause_tries() {
   local owned=false
   case "${4:-}" in alert | owned:?*) owned=true ;; esac
-  jq --arg c " cause:$2 " --arg trip "${3:-}" --argjson owned "$owned" --argjson now "$(now)" \
+  # bounded: a number, flag or timestamp; a numeric setting; a number or flag with a null or zero default
+  jq --arg c " cause:$2 " --arg trip "${3:-}" --slurpfile owned <(printf '%s\n' "$owned") --argjson now "$(now)" \
     --argjson after "$TRIAGE_WATCH_AFTER" --argjson most "$TRIAGE_PROVES_MAX" --argjson verdict "${5:-0}" \
     "$JQ_LIB$CAUSE_JQ"'def settles: ((.finished | ep) // 0) as $f | [$f + $after, ([(.proves_at | ep) // 0, $f + $most] | min)] | max;
     def after_verdict: ((.finished | ep) // 0) as $f | $verdict > 0 and $f > $verdict and $f + $most >= $now;
@@ -325,7 +326,7 @@ cause_tries() {
     | if any(.[]; .state != "done"
                 or (((.merged // "") != "" or (.status == "ok" and (.outcome // "") != "landed" and (.proves_at // "") != ""))
                     and (settles >= $now or after_verdict)))
-         or ($owned and ($tries | closed_ok))
+         or ($owned[0] and ($tries | closed_ok))
       then -1 else ($tries | length) end' <<<"$1"
 }
 
@@ -442,7 +443,7 @@ trip_items() {
 
 # triage_kind <key> -> " watch" for a tripped watch's own red, which triage tags `watch` (below), and " alert"
 # for one firing alert's red, tagged `alert`: both are outside the daily cap, bounded by what is red (a
-# watch, an alert), and only a watch's widens the red floor. Nothing for any other red.
+# watch, an alert), and only a watch's starts ahead of the other reds (fleet-dispatch pass_order). Nothing for any other red.
 triage_kind() { if key_watch "$1" >/dev/null; then echo ' watch'; elif [[ "$1" == 'check(alert): '* ]]; then echo ' alert'; fi; }
 
 # triage_promote <rows> -> how many rows triage_queues were queued as red fixes. A red fix runs and
@@ -450,7 +451,7 @@ triage_kind() { if key_watch "$1" >/dev/null; then echo ' watch'; elif [[ "$1" =
 # promote hold (TRIAGE_HOLD_CMD) or an unreadable queue queues nothing, TRIAGE_FIX_CAP bounds the day's other reds, an
 # item in hand stands for its cause (cause_tries), and a cause gets at most TRIAGE_FIX_TRIES items and one escalation in
 # the window, a watch's in its current trip. A tripped watch's item is tagged `watch` and is outside the cap: each watch is one cause,
-# so the watches bound it, and fleet-dispatch widens its red floor by one for each.
+# so the watches bound it, and fleet-dispatch starts each ahead of the other reds.
 # A row a closed try left started that no live item holds (row_in_hand) is promoted with --restart, and a
 # promote that refuses is said with its reason (ar-4654).
 # A later try is tagged `retry:<earlier slugs>` so its session starts from what did not hold. Once its
@@ -733,15 +734,8 @@ cmd_triage() {
       shift
       # An unreadable table is a failed read, not a table with no route for any key.
       [ -r "$TRIAGE_ROUTES" ] || { say "triage --route: cannot read $TRIAGE_ROUTES"; return 2; }
-      for key in "$@"; do
-        triage_shape "${key%% *}" "${key#* }"
-        if triage_line "$text"; then
-          printf '%s\t%s\t%s\t%s\n' "$key" "$route" "$skill" "$tags"
-        else
-          printf '%s\t-\t-\t\n' "$key"
-        fi
-      done
-      return 0
+      routes_store triage-lookup "$@"
+      return
       ;;
     --backs)
       # A cause item's earlier fixes, read from the queue at its start (fleet-dispatch item_brief): the
