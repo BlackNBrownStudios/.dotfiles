@@ -14,7 +14,7 @@ body() { sed '1,/^---$/d' "$1"; }
   [ "$(jq -c .comments <<<"$before")" = "[]" ]
   run "$AQ" comment c --by human "keep the old flag"
   assert_success; assert_output "c: commented"
-  printf 'and the\nnew one\n' | "$AQ" comment c
+  printf 'and the\nnew one\n' | "$AQ" comment c --by human
   f="$(item queued c)"
   [ "$(grep -c '^## Comments$' "$f")" = 1 ]
   run body "$f"
@@ -30,36 +30,39 @@ body() { sed '1,/^---$/d' "$1"; }
   [ "$("$AQ" list --json --state queued | jq -r 'select(.slug == "c") | .task')" = "fix the lobby" ]
 }
 
-@test "the author is the calling session or item; --by is only for a caller with neither" {
+@test "the author is the calling session or item; a caller with neither names it with --by" {
   "$AQ" add --project game --running --slug r "run it" >/dev/null
   CLAUDE_CODE_SESSION_ID=sid-1 "$AQ" comment r "half done"
   AGENT_QUEUE_ITEM=other-item "$AQ" comment r -- "--flags stay text"
-  "$AQ" comment r "from a terminal"
+  "$AQ" comment r --by human "from a terminal"
   [ "$("$AQ" show r --json | jq -r '[.comments[] | "\(.by)|\(.text)"] | join(",")')" = \
     "sid-1|half done,other-item|--flags stay text,human|from a terminal" ]
+  # No session, item or --by, and no terminal on stderr (bats): a script, refused rather than written as the human.
+  run "$AQ" comment r "who am i"
+  assert_failure; assert_output --partial "needs --by <author>"
   run env CLAUDE_CODE_SESSION_ID=sid-1 "$AQ" comment r --by human "as if"
   assert_failure; assert_output --partial "comment --by is for a caller with no session or item"
   run "$AQ" comment r --by "the human" "x"
   assert_failure; assert_output --partial "--by is one word"
-  run "$AQ" comment r "  "
+  run "$AQ" comment r --by human "  "
   assert_failure; assert_output --partial "no comment"
   [ "$("$AQ" show r --json | jq '.comments | length')" = 3 ]
   "$AQ" move r done --status ok >/dev/null
-  run "$AQ" comment r "too late"
+  run "$AQ" comment r --by human "too late"
   assert_failure; assert_output --partial "nothing active with slug r"
-  run "$AQ" comment nowhere "x"
+  run "$AQ" comment nowhere --by human "x"
   assert_failure
 }
 
 @test "retask keeps the comments, and a task's own Comments heading with no comment line under it is task text" {
   "$AQ" add --project game --slug t "old words" >/dev/null
-  "$AQ" comment t "the human's word"
+  "$AQ" comment t --by human "the human's word"
   "$AQ" retask t "new words" >/dev/null
   run "$AQ" show t --json
   [ "$(jq -r .task <<<"$output")" = "new words" ]
   [ "$(jq -r '.comments[0].text' <<<"$output")" = "the human's word" ]
   printf 'a task\n## Comments\nnone yet\n' | "$AQ" add --project game --slug h >/dev/null
   [ "$("$AQ" show h --json | jq -c '[.task, .comments]')" = '["a task\n## Comments\nnone yet",[]]' ]
-  "$AQ" comment h "a real one"
+  "$AQ" comment h --by human "a real one"
   [ "$("$AQ" show h --json | jq -c '[.task, (.comments | map(.text))]')" = '["a task\n## Comments\nnone yet",["a real one"]]' ]
 }

@@ -458,8 +458,8 @@ cmd_retask() {
 # agent) tells the item's next run: it stays on the item through a requeue, and `show --json` returns it as
 # `comments`, never in `task`, so a brief prints it once. A done item is refused: its run is over.
 # The author is the calling session's id or item (cancel_who), as cancel records cancelled_by:; a caller with
-# neither (a terminal, the hub, agent-web, which drop both) names it with --by, `human` by default. A session's
-# --by is refused, so a comment from `human` is the human's.
+# neither (the hub, agent-web, which drop both) names it with --by; only at a terminal (stderr a tty) is it `human`
+# by default, so a script or service that lost its session env cannot write as the human. A session's --by is refused.
 cmd_comment() {
   local usage="usage: agent-queue comment <slug> [--by <author>] [text...]"
   local slug="${1:?$usage}" by="" text="" who f cm line tmp
@@ -477,7 +477,7 @@ cmd_comment() {
     [ -z "$by" ] || die "comment --by is for a caller with no session or item: from a session the author is $who"
     by="$who"
   fi
-  by="${by:-human}"
+  if [ -z "$by" ]; then [ -t 2 ] && by=human || die "comment from a script or service needs --by <author>"; fi
   [[ "$by" =~ ^[A-Za-z0-9][A-Za-z0-9._@/:-]*$ && "$by" != *: ]] || die "--by is one word of letters, digits and ._@/:- not ending in a colon: $by"
   if [ $# -gt 0 ]; then text="$*"; elif [ ! -t 0 ]; then text="$(cat)"; fi
   text="$(oneline "${text:-}" | tr -d '\001-\037\177')"
@@ -492,7 +492,7 @@ cmd_comment() {
   { printf '%s' "$(cat -- "$f")"; [ -n "$cm" ] || printf '\n\n## Comments'; printf '\n%s\n' "$line"; } > "$tmp" && mv -- "$tmp" "$f" ||
     { rm -f -- "$tmp"; die "$slug: the comment was not written"; }
   unlock
-  item_event item-set "$f" --why "comment by $by: ${text:0:200}"
+  item_event item-set "$f" --why "comment by $by"
   echo "$slug: commented"
 }
 

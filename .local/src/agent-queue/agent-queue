@@ -119,7 +119,7 @@
 #   retask <slug> [task...]    replace a queued item's task (the brief its session gets) and its board row's brief, from args or stdin
 #   comment <slug> [--by <author>] [text...]    add a dated line to an active item's `## Comments` block, from args or stdin: its next run
 #       reads it (show --json `comments`, never in `task`). The author is --by (a caller with no session or item: the hub, agent-web,
-#       a terminal; `human` by default), else the calling session's id or item (cancel_who)
+#       a script; `human` by default only at a terminal), else the calling session's id or item (cancel_who)
 #   attribute <slug> < changed-paths    credit the item to the registry project whose path owns most of its PR
 #   credit-of <project> < changed-paths  print what attribute would record ("<winner>\t<touches>"), writing nothing
 #   overlaps [--self <slug>]... <row id>...   each row id an active item works or takes, "<id>\t<slug>\t<state>\t<sessions>",
