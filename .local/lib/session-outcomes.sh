@@ -109,28 +109,40 @@ SO_PR_JQ="$SO_PR_JQ
         | first(.[] | select(.re as $re | $u | test($re)) | .kind) // "jobs" end;
 '
 
-# so_canon_init MAP - the store host and the alias list, read once per run (so_canon_claims reads them
-# from SO_CANON_STORE and SO_CANON_ALIASES, or from MAP when unset). An unreadable MAP is rc 1; no MAP file
-# is no store host, so nothing is rewritten.
+# so_canon_init MAP - the store host, the alias list and the moved-repo index, read once per run
+# (so_canon_claims reads them from SO_CANON_STORE, SO_CANON_ALIASES and SO_CANON_MOVED, or from MAP when
+# unset). An unreadable MAP is rc 1; no MAP file is no store host and no tracker, so nothing is rewritten.
 so_canon_init() {
-  SO_CANON_STORE=""
-  [ ! -e "$1" ] || SO_CANON_STORE="$(jq -r '.forges.forgejo // ""' "$1")" || return 1
+  SO_CANON_STORE="" SO_CANON_MOVED="{}"
+  if [ -e "$1" ]; then
+    SO_CANON_STORE="$(jq -r '.forges.forgejo // ""' "$1")" || return 1
+    # bounded: one entry per tracker with a GitHub slug
+    SO_CANON_MOVED="$(jq -c '[(.trackers // {})[] | objects | .github | strings | select(test("^[^/]+/[^/]+$"))]
+      | group_by(split("/")[1] | ascii_downcase) | map(select(length == 1) | .[0] | {key: (split("/")[1] | ascii_downcase), value: .})
+      | from_entries' "$1")" || return 1
+  fi
   SO_CANON_ALIASES="$(printf '%s\n' "$(so_forgejo_hosts)" | jq -Rc 'ascii_downcase | [splits("\\s+")] | map(select(. != ""))')" || return 1
-  export SO_CANON_STORE SO_CANON_ALIASES
+  export SO_CANON_STORE SO_CANON_ALIASES SO_CANON_MOVED
 }
 # so_canon_claims MAP - stdin: JSON values with a `prs` list of {repo, number} (a transcript's metrics, a
-# registry row). stdout: the same with a Forgejo claim's host rewritten to the PR store's. A Forgejo repo
+# registry row). stdout: the same with each claim's repo put in the PR store's name. A Forgejo repo
 # is keyed `host/owner/repo` and the store holds it under MAP's `forges.forgejo` host (schedules-sync
 # repos), but a transcript prints the host that serves html_url, the public ROOT_URL, so every host
 # so_forgejo_hosts lists is an alias of the store's. A host that list lacks is kept, and its claim is
 # dropped by the caller's store read. One alias source: SO_FORGEJO_HOSTS, the list that also gates where
-# the token goes.
+# the token goes. A GitHub claim (owner/repo) under a moved repo's old owner (Kblack0610/.dotfiles, since
+# moved to a new owner) is put under the slug MAP's tracker has now, matched by the repo name,
+# the part a move keeps, when exactly one tracker's `github` has that name; the store holds a repo
+# under its current slug only, so the old one was dropped and its sessions lost their PRs (ar-8570).
 so_canon_claims() {
-  [ -n "${SO_CANON_ALIASES+set}" ] || so_canon_init "$1" || return 1
-  # bounded: the forge host aliases, a few words
-  jq -c --arg store "$SO_CANON_STORE" --argjson al "$SO_CANON_ALIASES" '
-    def canon: if $store != "" and type == "string" and test("^[^/]+/[^/]+/[^/]+$") and (split("/")[0] | ascii_downcase | IN($al[]))
-               then ([$store] + split("/")[1:]) | join("/") else . end;
+  [ -n "${SO_CANON_ALIASES+set}" ] && [ -n "${SO_CANON_MOVED+set}" ] || so_canon_init "$1" || return 1
+  # bounded: the forge host aliases, a few words; one moved-repo entry per tracker
+  jq -c --arg store "$SO_CANON_STORE" --argjson al "$SO_CANON_ALIASES" --argjson mv "$SO_CANON_MOVED" '
+    def canon: if type != "string" then .
+               elif $store != "" and test("^[^/]+/[^/]+/[^/]+$") and (split("/")[0] | ascii_downcase | IN($al[]))
+               then ([$store] + split("/")[1:]) | join("/")
+               elif test("^[^/]+/[^/]+$") and ($mv[split("/")[1] | ascii_downcase] // . | ascii_downcase) != ascii_downcase
+               then $mv[split("/")[1] | ascii_downcase] else . end;
     if type == "object" and (.prs | type) == "array" then .prs |= map(.repo |= canon) else . end'
 }
 

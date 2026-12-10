@@ -493,6 +493,37 @@ EOF2
   assert_output --partial "claims dropped, not in the PR store: git.public.test/o/audio"
 }
 
+@test "a claim under a moved repo's old owner (Kblack0610/.dotfiles) reads the store's repo and the outcome lists the PR (ar-8570)" {
+  cat > "$TR/m.jsonl" <<'EOF2'
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"m1","name":"Bash","input":{"command":"gh pr create --title 'fix: m' --body x"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"m1","content":"https://github.com/Kblack0610/.dotfiles/pull/20\n"}]}}
+EOF2
+  jq -cn --arg t "$TR/m.jsonl" --argjson u "$STOP" \
+    '{session_id: "sess-m", project: "proj", transcript: $t, title: "title m", updated: $u, edits: 1, cost_usd: 1, tokens: {total: 100}}' \
+    >> "$SO_SESSIONS/proj/sessions.jsonl"
+  jq -n '{trackers: {dotfiles: {github: "NewOrg/.dotfiles"}}}' > "$SANDBOX/map.json"
+  export SO_PROJECT_MAP="$SANDBOX/map.json"
+  printf '[{"number":20,"state":"MERGED","title":"fix: m","mergedAt":"2026-10-19T03:00:00Z"}]\n' > "$GH_FIXTURE/prs.NewOrg-.dotfiles"
+  touch "$GH_FIXTURE/prs.Kblack0610-.dotfiles.unlisted"
+  run "$SUBJECT" run
+  assert_success
+  assert_equal "$(outcome)" WORKED
+  refute_output --partial "claims dropped"
+  assert_equal "$(field m '[.prs[] | "\(.repo)#\(.number) \(.state)"] | join(",")')" "NewOrg/.dotfiles#20 MERGED"
+  assert_equal "$(field m .prs_merged)" 1
+  assert_equal "$(grep -c 'Kblack0610' "$SANDBOX/ss.calls" || true)" 0
+}
+
+@test "so_canon_claims: a GitHub claim under an old owner takes the one tracker's slug with that repo name; a shared name, the current slug and an unmapped repo pass through" {
+  # shellcheck source=/dev/null
+  . "$REPO_ROOT/.local/lib/session-outcomes.sh"
+  export SO_FORGEJO_HOSTS=""
+  jq -n '{trackers: {dotfiles: {github: "NewOrg/.dotfiles"}, a: {github: "X/dup"}, b: {github: "Y/dup"}, default: "none"}}' > "$BATS_TEST_TMPDIR/m.json"
+  run so_canon_claims "$BATS_TEST_TMPDIR/m.json" <<<'{"prs":[{"repo":"Kblack0610/.dotfiles","number":1},{"repo":"kblack0610-lab/.DOTFILES","number":2},{"repo":"neworg/.dotfiles","number":3},{"repo":"Z/dup","number":4},{"repo":"o/r","number":5}]}'
+  assert_success
+  assert_output '{"prs":[{"repo":"NewOrg/.dotfiles","number":1},{"repo":"NewOrg/.dotfiles","number":2},{"repo":"neworg/.dotfiles","number":3},{"repo":"Z/dup","number":4},{"repo":"o/r","number":5}]}'
+}
+
 @test "so_canon_claims: only a listed alias host is rewritten; GitHub claims, other hosts and a null metrics pass through" {
   # shellcheck source=/dev/null
   . "$REPO_ROOT/.local/lib/session-outcomes.sh"
