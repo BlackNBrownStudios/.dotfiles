@@ -5,11 +5,13 @@
 # release-cut/projects.json.
 # A timer, not an event: a sheet edit and a clock reaching the cut time have no event to wait on.
 # It waits on the cut run it dispatches, so the wave-roll step after it in the same release-window
-# pass sees the tag and rolls the sprint, with no pass in between.
+# pass sees the tag and rolls the sprint, with no pass in between; the run's budget counts from its
+# first job, not its wait for a runner (CUT_WAIT_FACTOR).
 #
 # Usage:
 #   agentctl-release-cut [--dry-run] [project]   # --dry-run: print what it would dispatch and file,
 #                                                # change nothing (no dispatch, item, page or marker)
+# Exit: 0 cut, filed or nothing to do; 75 a gh read was deferred (BLOCKED, a hold); 1 a step failed.
 set -uo pipefail
 
 DRY=0 ONE=""
@@ -27,7 +29,16 @@ STATE="${AGENTCTL_INBOX:-$HOME/.local/state/agentctl/release-cut}"
 # Each cut workflow's budget: the repo's ci-budgets.json on its branch, `workflows.<stem>.jobs.*.p90` (minutes).
 BUDGETS=config/ci/ci-budgets.json
 # The wait on one cut run is this many times its budget, the hang guard ci.md gives timeout-minutes.
+# Like timeout-minutes, its clock starts when the run leaves the queue (a runner takes its first
+# job; a run already started when a pass finds it gets the wait from then): the wait for a runner
+# before that is bounded only by what STEP_TIMEOUT leaves after CUT_HEADROOM and this wait, at least
+# QUEUE_FLOOR (one read, taken from CUT_HEADROOM). A run still queued there is waited on next pass,
+# and FAILED once CUT_QUEUED_PASSES passes in a row found it queued, so a dead runner pool still
+# reads STALLED. Why: binks v1.13.2's green 17 s cut queued 9 min for a runner and read FAILED, so
+# the release-window pass went STALLED (2026-12-07, ar-8613).
 CUT_WAIT_FACTOR=3
+QUEUE_FLOOR=60
+CUT_QUEUED_PASSES=2
 # Seconds of STEP_TIMEOUT kept free after that wait: timeout's 30 s kill grace, then promote and any
 # project after this one.
 CUT_HEADROOM=300
@@ -49,7 +60,7 @@ NOW="${RELEASE_CUT_NOW:-$(date +%Y-%m-%dT%H:%M)}"
 . "${AGENT_PROOF_LIB:-$HOME/.local/lib/agent-proof.sh}" 2>/dev/null || true
 command -v proof_runner_outcome >/dev/null 2>&1 || proof_runner_outcome() { :; }
 
-dispatched=0 filed=0 failed=0 actions=()
+dispatched=0 filed=0 failed=0 deferred=0 actions=()
 log() {
   [ "$DRY" = 1 ] || { mkdir -p "$STATE"; printf '[%s] release-cut: %s\n' "$(date -Is)" "$*" >> "$STATE/activity.log"; }
   printf '%s\n' "$*"
@@ -58,6 +69,18 @@ log() {
 # shellcheck source=../lib/say.sh
 . "$(dirname "$(readlink -f "$0")")/../lib/say.sh"
 fail() { failed=$((failed + 1)); log "FAILED $*"; }
+# fail_rc RC MSG: a step that stopped because a gh read exited RC. 75 is the gh wrapper deferring the
+# read (the GitHub App's budget is spent; its stderr names when it returns), a hold as agentctl-steps
+# and the oneshot unit read 75: logged DEFERRED, retried next pass, and 1, so `fail_rc ... && notify`
+# pages only a failure. Any other RC is fail(). Why: a spent budget failed the unit on 12-08 and 12-09 (ar-7445).
+fail_rc() {
+  local rc="$1"
+  shift
+  [ "$rc" = 75 ] || { fail "$@"; return 0; }
+  deferred=$((deferred + 1))
+  log "DEFERRED $* (gh deferred the read; the next pass retries it)"
+  return 1
+}
 # notify KEY TITLE MSG: a high page keyed by KEY, so agent-notify's dedupe sends a held or
 # broken cut once per window and not every pass.
 notify() {
@@ -78,12 +101,13 @@ repo_of() {
 # store, through the artifactStore lister its project-map tracker declares in its clone, else its
 # head (playground scripts/ci/tested-runs.py). A store that is not declared or cannot be read is no
 # green run: GitHub holds no tested-sha artifact since playground #3063, so the head alone may be untested.
+# A run list gh cannot give returns gh's exit (75: deferred).
 green_sha() {
-  local id head tested store
-  read -r id head < <(gh run list -R "$2" --workflow "$(jq -r '.tests.workflow' <<<"$3")" --branch "$BRANCH" --status success -L 40 \
-    --json databaseId,displayTitle,headSha \
-    | jq -r --arg t "$(jq -r '.tests.title // empty' <<<"$3")" \
-      'first(.[] | select($t == "" or .displayTitle == $t)) | "\(.databaseId) \(.headSha)"') || return 1
+  local id head tested store runs
+  runs="$(gh run list -R "$2" --workflow "$(jq -r '.tests.workflow' <<<"$3")" --branch "$BRANCH" --status success -L 40 \
+    --json databaseId,displayTitle,headSha)" || return
+  read -r id head < <(jq -r --arg t "$(jq -r '.tests.title // empty' <<<"$3")" \
+    'first(.[] | select($t == "" or .displayTitle == $t)) | "\(.databaseId) \(.headSha)"' <<<"$runs") || return 1
   [ -n "${id:-}" ] || return 1
   [ "$(jq -r '.tests.tested // empty' <<<"$3")" != head ] || { printf '%s' "$head"; return 0; }
   store="$(project_field "$1" artifactStore)"
@@ -95,10 +119,10 @@ green_sha() {
   printf '%s' "${tested:-$head}"
 }
 
-# tag_on_origin REPO TAG: 0 when it exists, 1 when not, 2 when GitHub could not say.
+# tag_on_origin REPO TAG: 0 when it exists, 1 when not, 2 when GitHub could not say, 75 when gh deferred the read.
 tag_on_origin() {
   local n
-  n="$(gh api "repos/$1/git/matching-refs/tags/$2" --jq "[.[] | select(.ref == \"refs/tags/$2\")] | length")" || return 2
+  n="$(gh api "repos/$1/git/matching-refs/tags/$2" --jq "[.[] | select(.ref == \"refs/tags/$2\")] | length")" || { [ "$?" != 75 ] || return 75; return 2; }
   [ "$n" -gt 0 ]
 }
 
@@ -108,10 +132,12 @@ tag_on_origin() {
 # step's STEP_TIMEOUT (agentctl-steps exports it), since a step killed mid-wait never reaches the
 # roll after it; a dry run notes either in `note`.
 bound_wait() {
-  local name="$1" ver="$2" repo="$3" wf="$4" why="$5" left
-  cutwait="$(gh api "repos/$repo/contents/$BUDGETS?ref=$BRANCH" -H 'Accept: application/vnd.github.raw' 2>/dev/null \
-    | jq -e --arg w "${wf%.*}" --argjson f "$CUT_WAIT_FACTOR" \
-      '[.workflows[$w].jobs[]?.p90 | numbers] | select(length > 0) | add * 60 * $f | ceil')" || cutwait=""
+  local name="$1" ver="$2" repo="$3" wf="$4" why="$5" left budgets
+  budgets="$(gh api "repos/$repo/contents/$BUDGETS?ref=$BRANCH" -H 'Accept: application/vnd.github.raw' 2>/dev/null)" ||
+    [ "$?" != 75 ] || { fail_rc 75 "$name $ver: cannot read $BUDGETS on $repo, so the wait on its $wf run has no bound yet ($why)"; return 1; }
+  # bounded: a numeric setting
+  cutwait="$(jq -e --arg w "${wf%.*}" --argjson f "$CUT_WAIT_FACTOR" \
+    '[.workflows[$w].jobs[]?.p90 | numbers] | select(length > 0) | add * 60 * $f | ceil' <<<"$budgets")" || cutwait=""
   if [ -z "$cutwait" ]; then
     [ "$DRY" = 0 ] || { note+="; no $wf budget in $repo $BUDGETS"; return 0; }
     fail "$name $ver: $repo has no $wf budget in $BUDGETS on $BRANCH, so the wait on its run has no bound ($why)"
@@ -127,22 +153,47 @@ bound_wait() {
   return 1
 }
 
-# await_cut NAME VER REPO WF ID WHY: wait up to `cutwait` seconds on the WF run ID through
-# gh-run-wait (the one run waiter), so the wave-roll step after this one sees its tag. 0 only
-# when the run succeeded and VER's tag is on origin.
+# await_cut NAME VER REPO WF ID WHY: wait on the WF run ID through gh-run-wait (the one run waiter),
+# so the wave-roll step after this one sees its tag: first until it leaves the queue (the bound in
+# CUT_WAIT_FACTOR's comment; STATE/queued/NAME@VER counts the passes in a row that found run ID
+# still queued), then up to `cutwait` seconds. 0 only when the run succeeded and VER's tag is on origin.
 await_cut() {
-  local name="$1" ver="$2" repo="$3" wf="$4" id="$5" why="$6" rc
-  GH_REPO="$repo" timeout -k 30 "$cutwait" gh-run-wait "$id" "$wf $name $ver"
+  local name="$1" ver="$2" repo="$3" wf="$4" id="$5" why="$6" rc left queued=() start=$SECONDS n
+  local qmark="$STATE/queued/$name@$ver"
+  if [ -n "${STEP_TIMEOUT:-}" ]; then
+    left=$((STEP_TIMEOUT - SECONDS - CUT_HEADROOM - cutwait))
+    queued=(timeout -k 30 "$((left > QUEUE_FLOOR ? left : QUEUE_FLOOR))")
+  fi
+  GH_REPO="$repo" "${queued[@]}" gh-run-wait --started "$id" "$wf $name $ver"
   rc=$?
   case "$rc" in
-    0) if tag_on_origin "$repo" "$PREFIX$ver"; then
-         actions+=("$name $ver tagged"); log "the $wf run $id for $name $ver succeeded; the roll follows its tag ($why)"; return 0
+    0) rm -f "$qmark"
+       GH_REPO="$repo" timeout -k 30 "$cutwait" gh-run-wait "$id" "$wf $name $ver"
+       rc=$? ;;
+    124 | 137 | 4)
+       n=1
+       [ "$(cut -f1 "$qmark" 2>/dev/null)" != "$id" ] || n=$(($(cut -f2 "$qmark") + 1))
+       mkdir -p "${qmark%/*}" && printf '%s\t%s\n' "$id" "$n" > "$qmark"
+       if [ "$n" -ge "$CUT_QUEUED_PASSES" ]; then
+         fail "$name $ver: the $wf run $id is still queued, waiting for a runner, on $n passes in a row; is its runner pool up? ($why)"
+       else
+         actions+=("$name $ver queued")
+         log "$name $ver: the $wf run $id still queued after $(((SECONDS - start) / 60)) min, waiting for a runner; the next pass waits on it ($why)"
        fi
-       fail "$name $ver: the $wf run $id succeeded, but no $PREFIX$ver tag is on origin ($why)" ;;
+       return 1 ;;
+  esac
+  case "$rc" in
+    0) tag_on_origin "$repo" "$PREFIX$ver"
+       case $? in
+         0) actions+=("$name $ver tagged"); log "the $wf run $id for $name $ver succeeded; the roll follows its tag ($why)"; return 0 ;;
+         75) fail_rc 75 "$name $ver: the $wf run $id succeeded; its $PREFIX$ver tag is read next pass ($why)" ;;
+         *) fail "$name $ver: the $wf run $id succeeded, but no $PREFIX$ver tag is on origin ($why)" ;;
+       esac ;;
     1) fail "$name $ver: the $wf run $id ended without success and made no tag ($why)"
        notify "cutfailed-$name@$ver" "release cut failed: $name $ver" "the $wf run $id for $name $ver ended without success and made no tag; the next green run retries it." ;;
-    # timeout's 124, its KILL after the grace (137), or gh-run-wait's own guard (4).
-    124 | 137 | 4) fail "$name $ver: the $wf run $id still runs after $((cutwait / 60)) min, $CUT_WAIT_FACTOR times its budget; the next pass waits on it ($why)" ;;
+    75) fail_rc 75 "$name $ver: cannot read the $wf run $id; the next pass waits on it in flight ($why)" ;;
+    # timeout's 124, its KILL after the grace (137), or gh-run-wait's own guard (4), all once the run started.
+    124 | 137 | 4) fail "$name $ver: the $wf run $id still runs $((cutwait / 60)) min after this pass saw it start, $CUT_WAIT_FACTOR times its budget; the next pass waits on it ($why)" ;;
     *) fail "$name $ver: cannot read the $wf run $id (gh-run-wait exit $rc) ($why)" ;;
   esac
   return 1
@@ -151,39 +202,47 @@ await_cut() {
 # cut_inputs_changed REPO WF CFG HEAD: print, space-separated, the files BRANCH changed since HEAD (the
 # BRANCH commit a failed cut run read) under what the cut reads from BRANCH: its workflow file and the
 # config's `cut_inputs` prefixes. Empty when none changed, HEAD is unknown or GitHub cannot say, so
-# a failed cut then waits for a newer green run as before. It reads the compare's first page (300
-# files): a fix past it is missed, and the cut waits as before.
+# a failed cut then waits for a newer green run as before; 75 when gh deferred the compare, so the
+# caller holds the pass. It reads the compare's first page (300 files): a fix past it is missed.
 cut_inputs_changed() {
   local repo="$1" wf="$2" cfg="$3" head="$4" pre
   [ -n "$head" ] && [ "$head" != - ] || return 0
   pre="$(jq -c --arg w ".github/workflows/$wf" '[$w] + [.cut_inputs[]?]' <<<"$cfg")" || return 0
   gh api "repos/$repo/compare/$head...$BRANCH" \
-    --jq "[.files[]?.filename | select(. as \$f | $pre | any(. as \$p | \$f | startswith(\$p)))] | join(\" \")" 2>/dev/null \
-    || log "cannot compare $repo $head...$BRANCH, so no re-send of the failed cut" >&2
+    --jq "[.files[]?.filename | select(. as \$f | $pre | any(. as \$p | \$f | startswith(\$p)))] | join(\" \")" \
+    && return 0
+  [ "$?" != 75 ] || return 75
+  log "cannot compare $repo $head...$BRANCH, so no re-send of the failed cut" >&2
+}
+
+# cut_runs REPO WF: "<runs in flight> <the first one's id or 0> <newest head> <newest conclusion>" of WF's
+# last 20 runs (the conclusion last: it is empty for a run in flight); gh's exit when it cannot list
+# them (75: deferred), which is also how a workflow not on the branch yet answers.
+cut_runs() {
+  gh run list -R "$1" --workflow "$2" -L 20 --json databaseId,status,conclusion,headSha \
+    --jq '"\([.[] | select(.status != "completed")] | length) \((first(.[] | select(.status != "completed")) | .databaseId) // 0) \(.[0].headSha // "-") \(.[0].conclusion // "")"'
 }
 
 # cut_release NAME VER REPO CFG WHY: dispatch the cut workflow for VER, at most once per green SHA,
 # and wait on its run.
 cut_release() {
-  local name="$1" ver="$2" repo="$3" cfg="$4" why="$5" wf tt sha mark runs inflight live last="" lasthead="" changed resends=0 note="" cutwait="" out id
+  local name="$1" ver="$2" repo="$3" cfg="$4" why="$5" wf tt sha mark runs inflight live last="" lasthead="" changed resends=0 note="" cutwait="" out id rc
   # 0.0.0-test is the cut workflow's own proof version, never a release.
   [[ "${ver#v}" != 0.0.0* ]] || { fail "$name $ver: 0.0.0 is the cut workflow's proof version, not cut"; return 1; }
   wf="$(jq -r '.cut_workflow' <<<"$cfg")" tt="$(jq -r '.tests.title // .tests.workflow' <<<"$cfg")"
-  tag_on_origin "$repo" "$PREFIX$ver"
-  case $? in
+  tag_on_origin "$repo" "$PREFIX$ver"; rc=$?
+  case $rc in
     0) say "$name $ver: tag already on origin, nothing to cut ($why)"; return 0 ;;
-    2) fail "$name $ver: cannot ask GitHub whether tag $PREFIX$ver exists"; return 1 ;;
+    2 | 75) fail_rc "$rc" "$name $ver: cannot ask GitHub whether tag $PREFIX$ver exists"; return 1 ;;
   esac
   sha="$(green_sha "$name" "$repo" "$cfg")" && [ -n "$sha" ] || {
-    fail "$name $ver: no green $tt run on $BRANCH to cut at ($why)"
+    fail_rc "$?" "$name $ver: no green $tt run on $BRANCH to cut at ($why)" &&
     notify "nogreen-$name@$ver" "release cut blocked: $name $ver" "$name $ver is due to cut ($why), but $BRANCH has no green $tt run."
     return 1
   }
   mark="$STATE/cuts/$name@$ver"
-  # A failed run list is also how a workflow not on the branch yet answers.
-  if runs="$(gh run list -R "$repo" --workflow "$wf" -L 20 --json databaseId,status,conclusion,headSha \
-      --jq '"\([.[] | select(.status != "completed")] | length) \((first(.[] | select(.status != "completed")) | .databaseId) // 0) \(.[0].headSha // "-") \(.[0].conclusion // "")"')"; then
-    # headSha before the conclusion, which is empty for a run in flight and so goes last.
+  runs="$(cut_runs "$repo" "$wf")"; rc=$?
+  if [ "$rc" = 0 ]; then
     read -r inflight live lasthead last <<<"$runs"
     if [ "${inflight:-0}" -gt 0 ]; then
       # Waited on only once this lane has dispatched VER (its mark); another run in flight (another
@@ -194,10 +253,10 @@ cut_release() {
       await_cut "$name" "$ver" "$repo" "$wf" "$live" "$why"
       return
     fi
-  elif [ "$DRY" = 1 ]; then
+  elif [ "$DRY" = 1 ] && [ "$rc" != 75 ]; then
     note="; cannot list $wf runs on $repo (not on $BRANCH yet?)"
   else
-    fail "$name $ver: cannot list $wf runs on $repo (is it on $BRANCH?) ($why)"
+    fail_rc "$rc" "$name $ver: cannot list $wf runs on $repo (is it on $BRANCH?) ($why)" &&
     notify "nowf-$name@$ver" "release cut blocked: $name $ver" "$name $ver is due to cut ($why), but $wf runs on $repo cannot be listed."
     return 1
   fi
@@ -206,7 +265,7 @@ cut_release() {
     # has since changed what the cut reads.
     if [ -n "$last" ] && [ "$last" != success ]; then
       # The cut checks out BRANCH, not SHA: a fix on BRANCH to what it reads retries at this SHA.
-      changed="$(cut_inputs_changed "$repo" "$wf" "$cfg" "$lasthead")"
+      changed="$(cut_inputs_changed "$repo" "$wf" "$cfg" "$lasthead")" || { fail_rc 75 "$name $ver: cannot compare $BRANCH since the failed $wf run, so its re-send is read next pass ($why)"; return 1; }
       resends="$(cut -f3 "$mark" 2>/dev/null)"; resends="${resends:-0}"
       if [ -n "$changed" ] && [ "$resends" -ge "$CUT_RESENDS" ]; then
         log "$BRANCH changed $changed since the failed $wf run, but $name $ver was already sent again $resends time(s) at ${sha:0:10}"
@@ -240,7 +299,7 @@ cut_release() {
     [ -n "$id" ] || { fail "$name $ver: gh printed no run URL for the $wf dispatch, so this pass cannot wait on it ($why)"; return 1; }
     await_cut "$name" "$ver" "$repo" "$wf" "${id##*/}" "$why"
   else
-    fail "$name $ver: gh workflow run $wf failed ($why)"
+    fail_rc "$?" "$name $ver: gh workflow run $wf failed ($why)"
     return 1
   fi
 }
@@ -254,7 +313,7 @@ patch_ready() {
   for fix in $5; do
     # ahead or identical: the green commit has the fix; behind or diverged: not yet.
     st="$(gh api "repos/$repo/compare/${fix#*=}...$sha" --jq '.status')" \
-      || { fail "$name $ver: cannot compare #urgent fix ${fix%%=*} (${fix#*=}) with green ${sha:0:10}"; return 1; }
+      || { fail_rc "$?" "$name $ver: cannot compare #urgent fix ${fix%%=*} (${fix#*=}) with green ${sha:0:10}"; return 1; }
     case "$st" in
       ahead | identical) ;;
       *) say "$name $ver: #urgent fix ${fix%%=*} landed, waiting for a green full run that contains ${fix#*=}"; return 1 ;;
@@ -263,10 +322,10 @@ patch_ready() {
 }
 
 # cut_tags REPO VER: the tags VER's cut put on origin (VER and each VER-<game><n>), one a line,
-# none when it made none; 1 when GitHub could not say.
+# none when it made none; gh's exit when GitHub could not say (75: deferred).
 cut_tags() {
   local refs
-  refs="$(gh api "repos/$1/git/matching-refs/tags/$2")" || return 1
+  refs="$(gh api "repos/$1/git/matching-refs/tags/$2")" || return
   jq -r --arg v "$2" '.[]?.ref | ltrimstr("refs/tags/") | select(. == $v or startswith($v + "-"))' <<<"$refs"
 }
 
@@ -281,7 +340,7 @@ promote() {
   suffix="$(jq -r '.promote.deployment_suffix // empty' <<<"$cfg")"
   [ -n "$suffix" ] || return 0
   while IFS= read -r ver; do
-    tags="$(cut_tags "$repo" "$PREFIX$ver")" || { fail "$name $ver: cannot list its tags on $repo, so no promotion is checked"; return 1; }
+    tags="$(cut_tags "$repo" "$PREFIX$ver")" || { fail_rc "$?" "$name $ver: cannot list its tags on $repo, so no promotion is checked"; return 1; }
     [ -z "$tags" ] || break
   done < <(for mark in "$STATE"/cuts/"$name"@*; do [ -f "$mark" ] && printf '%s\n' "${mark##*@}"; done | sort -rV)
   [ -n "$tags" ] || return 0
@@ -410,9 +469,12 @@ summary="${actions[*]:-nothing to cut}"
 [ "$DRY" = 0 ] || summary="dry run: $summary"
 if [ "$failed" -gt 0 ]; then
   proof_runner_outcome STALLED "$failed failed; $summary"
+elif [ "$deferred" -gt 0 ]; then
+  proof_runner_outcome BLOCKED "the GitHub App's budget is spent: gh deferred $deferred step(s) to the next pass; $summary"
 elif [ "$((dispatched + filed))" -gt 0 ]; then
   proof_runner_outcome WORKED "$summary"
 else
   proof_runner_outcome NOOP "$summary"
 fi
-[ "$failed" = 0 ]
+[ "$failed" = 0 ] || exit 1
+[ "$deferred" = 0 ] || exit 75

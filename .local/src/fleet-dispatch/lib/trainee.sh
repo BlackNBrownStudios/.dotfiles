@@ -21,6 +21,7 @@ trainee_load() {
 # 12-05 with its 2 slots free (ar-7624).
 trainee_harnesses() {
   trainee_load
+  # bounded: the trainee lane config, a few KB
   { cat "$LANE_RUNS" 2>/dev/null || :; } | jq -nrR --argjson c "$TRAINEE_CONF" '
     (reduce (inputs | fromjson? | select(type == "object" and .lane == "trainee" and (.harness // "") != "")) as $r
       ({}; .[$r.harness] = ([.[$r.harness] // "", $r.ts // ""] | max))) as $last
@@ -84,7 +85,7 @@ trainee_kind_ok() {
 # a shell or bats file outside any cargo or npm tree; a directory, every file under it. A bare word the repo
 # does not track (a jq .field, a runtime state.json) is no file the row names, so it is skipped, and so is
 # one slash with no dot (and/or, /wind-down, ar-60/#3320); an untracked path with a dot or a second slash
-# (scripts/gone.sh, ~/.agent/dispatch/log.md) is refused (ar-5747).
+# (scripts/gone.sh, ~/.agent/dispatch/verdicts.jsonl) is refused (ar-5747).
 # A row that names no file passes: the lane sandbox (sandbox/gateway.json,
 # agy.json) denies every read outside the worktree, so the work stays in the repo whatever the row
 # says, and cmd_trainee_review checks the files the diff touched (trainee_diff_why). Until 2026-11-23
@@ -295,7 +296,7 @@ trainee_waiting() {
 trainee_fetch() {
   local host slug tmp
   IFS=$'\t' read -r host slug < <(jq -r '[.host // "", .slug] | @tsv' <<<"$1")
-  [ -n "$host" ] || return 1
+  [ -n "$host" ] && [ "$host" != "${FLEET_HOST:-}" ] || return 1
   mkdir -p "$TRAINEE_DIR" || return 1
   tmp="$TRAINEE_DIR/$slug.fetch.$$"
   fleet_host_run "$host" fleet-dispatch trainee-patch "$slug" >"$tmp" 2>/dev/null && [ -s "$tmp" ] &&
@@ -415,6 +416,10 @@ trainee_floor_why() {
   TRAINEE_GATE=1 floor_gate
 }
 
+# trainee_floor_log <why> -- a line on why the trainee floor started no trainee run, or none on some harness: said, and
+# written to the journal (logline) except on a dry run. Said alone, the lines of 2026-12-02 (0 trainee runs) and 12-06 were lost (ar-8512).
+trainee_floor_log() { say "trainee floor: $1"; [ "$DRY" = 1 ] || logline "trainee floor: $1"; }
+
 # trainee_floor_start -- keep the trainee slots busy (each source's room, lanes.yaml max_waiting) past the
 # pace target: the free keys sat at 0% on 11-18 while every pass ran over it. First the owner of a
 # trainee's PR (trainee_land_start), else the batch review (trainee_batch_start), one trainee review
@@ -422,7 +427,7 @@ trainee_floor_why() {
 # row it takes (trainee_queued_pick), else the top-ranked board row it takes (trainee_board_pick),
 # promoted and started in the same step, so no promoted row waits in the queue. The gate still holds
 # it, route still needs the trainee's source room, and each pass says why the floor is shut when it
-# is: a silent starved floor goes unseen. Rc FLOOR_SHUT when nothing started.
+# is (trainee_floor_log): a silent starved floor goes unseen. Rc FLOOR_SHUT when nothing started.
 # Off with lanes.yaml trainee `candidates: []`.
 trainee_floor_start() {
   local before=${STARTED:-0} why h hs=() shut=() dry=() queued board='' bread=0 bfail=0 it c key rc
@@ -430,7 +435,7 @@ trainee_floor_start() {
   mapfile -t hs < <(trainee_harnesses)
   trainee_floor_why; why=$FLOOR_WHY
   # A shut floor is no dry pool: its hold or gate is what starved and the Stopped line name.
-  [ -z "$why" ] || { rm -f "$TRAINEE_DRY"; say "trainee floor: shut, $why"; return "$FLOOR_SHUT"; }
+  [ -z "$why" ] || { rm -f "$TRAINEE_DRY"; trainee_floor_log "shut, $why"; return "$FLOOR_SHUT"; }
   # The batch review and a trainee PR's owner run on claude, which this machine's load (machine_here_why)
   # and unreadable account usage hold, and the trainee's own gate skips: start_item would settle the
   # whole pass BLOCKED on it. With no account room the owner waits in route and the batch review goes
@@ -453,7 +458,7 @@ trainee_floor_start() {
     why=$(trainee_pass_why "$h") || { shut+=("$why"); continue; }
     it=$(trainee_queued_pick "$h" "$queued")
     if [ -z "$it" ]; then
-      [ "$bread" = 1 ] || { board=$(trainee_rows) || { say "trainee floor: the board read failed"; bfail=1; }; bread=1; }
+      [ "$bread" = 1 ] || { board=$(trainee_rows) || { trainee_floor_log "the board read failed"; bfail=1; }; bread=1; }
       : >"$refused"
       c=$(trainee_board_pick "$h" "$board" "$refused")
       if [ -s "$refused" ]; then
@@ -472,18 +477,34 @@ trainee_floor_start() {
       it=$(agent-queue show "$PROMOTED" --json --points)
       say "trainee floor: promoted row $key to queue item $PROMOTED for $h"
     fi
-    TRAINEE_PASS=1 TRAINEE_HARNESS=$h FLOOR_QUIET=1 UNITS_FREE=2 start_items "$it" 1; rc=$?
-    [ "$rc" = 0 ] || { rm -f "$refused"; return "$rc"; }
+    trainee_start_one "$h" "$it" || { rc=$?; rm -f "$refused"; return "$rc"; }
     queued=$(jq -c --arg s "$(jq -r .slug <<<"$it")" 'select(.slug != $s)' <<<"$queued")
   done
   rm -f "$refused"
-  [ "${#shut[@]}" -eq 0 ] || { why=$(printf '%s; ' "${shut[@]}"); say "trainee floor: ${why%; }"; }
+  [ "${#shut[@]}" -eq 0 ] || { why=$(printf '%s; ' "${shut[@]}"); trainee_floor_log "${why%; }"; }
   # Each harness with a slot and no row it takes is dry since the first pass that found it so, one line
   # a harness; a harness that started or was shut for another reason drops its line. starved reads the
   # ages. A failed board read says nothing about the pool, so it leaves the marks as they were. On
   # 2026-11-23 it ran dry at 06:21 with free slots on go and ocfree, and nothing said so (ar-4739).
   [ "$DRY" = 1 ] || [ "$bfail" = 1 ] || trainee_dry_mark "${dry[@]}"
   [ "${STARTED:-0}" -gt "$before" ] || return "$FLOOR_SHUT"
+}
+
+# trainee_start_one <harness> <item json> -- start the harness's pick (start_items); a pick that did not start adds
+# why to the caller's shut list, which start_items said on stdout alone. Rc start_items', its floor line written
+# first when that ends the pass.
+trainee_start_one() {
+  local t_slug t_sb=${STARTED:-0} t_nr=${#NO_ROUTE[@]} t_sf=${START_FAILED:-} rc why   # mechanism: no start counted yet is none
+  local PICK_WHY=''   # this start's own pick_item sets it; an earlier pick's why is not this pick's
+  t_slug=$(jq -r .slug <<<"$2")
+  TRAINEE_PASS=1 TRAINEE_HARNESS=$1 FLOOR_QUIET=1 UNITS_FREE=2 start_items "$2" 1; rc=$?
+  [ "$rc" = 0 ] || { trainee_floor_log "$1: the start of $t_slug ended the pass (rc $rc)"; return "$rc"; }
+  [ "${STARTED:-0}" -eq "$t_sb" ] && [ "$DRY" != 1 ] || return 0   # mechanism: no start counted yet is none
+  if [ "${#NO_ROUTE[@]}" -gt "$t_nr" ]; then why="no source with room: ${ROUTE_WHY:-${NO_ROUTE[-1]}}"
+  elif [ "${START_FAILED:-}" != "$t_sf" ]; then why=${START_FAILED_WHY:-its launch failed}
+  elif [ -n "${PICK_WHY:-}" ]; then why=$PICK_WHY
+  else why="its start went no further (another start took it, its project is hidden here, or account usage is unreadable)"; fi
+  shut+=("$1: $t_slug did not start, $why")
 }
 
 # trainee_dry_mark <harness>... -- TRAINEE_DRY holds one "<harness> TAB <epoch>" line for each harness
@@ -564,7 +585,7 @@ trainee_reason_key() {
 # #pts/1-3 rows (2026-11-19). A verdict still holds a row as picks and t3_ready read it: `failed` (its
 # session died), and a `skip` the policy still defines for the row's current text, unless the row is
 # gated; an area a verdict
-# named and an active item holds (queue_areas) is skipped, except on a tier-3 row, which gets
+# named and a queue item holds (queue_areas) is skipped, except on a tier-3 row, which gets
 # t3_picks' worker and no area hold. A triage_queued red is triage_promote's, as in picks.
 trainee_rows() {
   local d prof w i k projects=() order
@@ -609,12 +630,13 @@ trainee_rows() {
   for i in "${!projects[@]}"; do cat "$d/t3.$i" 2>/dev/null; done >"$d/t3"
   for i in "${!projects[@]}"; do cat "$d/open.$i" 2>/dev/null; done >"$d/open"
   # t3 first: unique_by keeps a row's first copy, and a tier-3 row's copy carries its worker.
-  jq -sc --argjson triage_queued "$(triage_queued_json "$(cat "$d/t3" "$d/open")")" --arg today "${DISPATCH_TODAY:-$(date +%F)}" --argjson prules "$(policy_rules)" --argjson games "$(cat "$d/t3" "$d/open" | game_areas)" \
+  # bounded: one line per dispatch policy rule; project area names, one per project
+  jq -sc --slurpfile triage_queued <(triage_queued_json "$(cat "$d/t3" "$d/open")") --arg today "${DISPATCH_TODAY:-$(date +%F)}" --argjson prules "$(policy_rules)" --argjson games "$(cat "$d/t3" "$d/open" | game_areas)" \
     --argjson busy "$(busy_areas)" \
     --slurpfile v <(latest_verdicts) --slurpfile b "$d/board" "$RANK_JQ$ROW_JQ"'
     ($v | map({key: ([.project, .lane, .key] | tostring), value: .}) | from_entries) as $by
     | ($b[0].rows // [] | map(select(.id != null) | {key: ([.project, .lane, .id] | tostring), value: ((.details // []) | join("\n"))}) | from_entries) as $briefs
-    | map(select(.lane == "agent" and (triage_queued | not)) | . as $c | $by[[.project, .lane, .key] | tostring] as $d
+    | map(select((.owner // .lane) == "agent" and (triage_queued | not)) | . as $c | $by[[.project, .lane, .key] | tostring] as $d
       | select($d == null or ($d.verdict != "failed" and ($c.gated == true or $d.verdict != "skip"
           or (($d | usable($prules)) and ($d | holds($c))) == false)))
       | . + {area: row_area($d; $games), brief: ($briefs[[.project, .lane, .key] | tostring] // "")}
@@ -705,9 +727,10 @@ cmd_trainee_pool() {
   trainee_floor_why
   local floor=open floor_why=$FLOOR_WHY
   [ -z "$floor_why" ] || floor=shut
-  srcs=$(printf '%s\n' "${nexts[@]}" | jq -sc --slurpfile H "$HARNESSES" --argjson rooms "$rooms" --argjson held "$(trainee_route_holds "${hs[@]}")" '
+  # bounded: the held trainee routes, a handful
+  srcs=$(printf '%s\n' "${nexts[@]}" | jq -sc --slurpfile H "$HARNESSES" --slurpfile rooms <(printf '%s\n' "$rooms") --argjson held "$(trainee_route_holds "${hs[@]}")" '
     group_by($H[0].harnesses[.harness].source // "")
-    | map((.[0].harness | $H[0].harnesses[.].source // "") as $s | ($rooms.sources // [] | map(select(.name == $s)) | first) as $r
+    | map((.[0].harness | $H[0].harnesses[.].source // "") as $s | ($rooms[0].sources // [] | map(select(.name == $s)) | first) as $r
       | {name: (if $s == "" then null else $s end), slots: ($r.max_live // null), basis: ($r.max_live_basis // null),
          busy: ($r.live // null),
          room: (if $r.room.ok == true and $held[$s] then false else $r.room.ok end),
@@ -715,8 +738,9 @@ cmd_trainee_pool() {
          next: .})')
   [[ "$srcs" == \[* ]] || srcs='[]'
   if [ "${1:-}" = --json ]; then
-    jq -nc --argjson rows "$n" --argjson eligible "$ok" --arg l "$lines" --arg fs "$floor" --arg fw "$floor_why" --argjson srcs "$srcs" \
-      '{rows: $rows, eligible: $eligible, floor: {state: $fs, why: $fw},
+    # bounded: a number, flag or timestamp; harness names, one per harness
+    jq -nc --slurpfile rows <(printf '%s\n' "$n") --argjson eligible "$ok" --arg l "$lines" --arg fs "$floor" --arg fw "$floor_why" --argjson srcs "$srcs" \
+      '{rows: $rows[0], eligible: $eligible, floor: {state: $fs, why: $fw},
         refused: [$l | split("\n")[] | select(. != "") | split("\t") | {count: (.[0] | tonumber), why: .[1]}], sources: $srcs}'
     return 0
   fi

@@ -9,7 +9,9 @@
 //! Lazer pool) is not our cash, so it is no bill here and needs no look here; Limits shows it.
 
 use crate::display::Shown;
+use crate::table::{Keys, Row, Summary, Val};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::path::Path;
 
 use agent_core::fmt::usd_est;
@@ -82,14 +84,17 @@ pub fn load(path: &Path) -> Result<File, String> {
 }
 
 /// One bill. Money columns are "-" when the bill has no such figure (no cap, or unread).
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Bill {
     pub name: String,
+    /// Its group's heading (`Agents`, `CI`, `Infra`), a column of the web's one bills table.
+    pub group: String,
     pub kind: String,
     pub cap: String,
     pub spent: String,
     /// The month's estimate: the fee, the bill's pace, or AWS's own forecast.
     pub month: String,
+    #[serde(deserialize_with = "crate::display::read::note")]
     pub note: crate::display::Shown,
     /// `ok`, `over`, `unread` or `unpriced`; a surface draws anything but `ok` amber.
     pub status: String,
@@ -97,7 +102,7 @@ pub struct Bill {
 
 /// What the bills pay for: the agents (the plans and the gateway), CI, infra. A metered bill's
 /// group is its conf's `lane=`; a subscription or the gateway pays for agent work.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Group {
     pub id: String,
     /// The heading both surfaces print: `Agents`, `CI`, `Infra`.
@@ -117,14 +122,14 @@ fn group_of(l: &Line) -> String {
 }
 
 /// One project or lane of the split.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Share {
     pub name: String,
     pub usd: String,
 }
 
 /// The block both surfaces draw. `why` is set when there is nothing to show.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Budget {
     pub why: Option<String>,
     /// "Nov, day 11 of 30".
@@ -137,19 +142,78 @@ pub struct Budget {
     pub as_of: Option<i64>,
     pub stale: bool,
     /// What needs a look, one line each, worst first. Empty when all is well.
-    pub needs: Vec<String>,
+    #[serde(deserialize_with = "crate::display::read::nexts")]
+    pub needs: Vec<Shown>,
     pub groups: Vec<Group>,
+    /// The web's bills table: every group's bills in reading order under one view (`view`), and
+    /// its summary. Empty until a surface asks for a view, and sent even then, so a view that
+    /// keeps no bill still has its list; the TUI draws `groups`.
+    pub rows: Vec<Bill>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub table: Option<Summary>,
     pub by_project: Vec<Share>,
     /// The split's lanes under their group, worded once: `Agents: queue $175`, `interactive $171`,
     /// `CI: ci $141`. A lane no group is named for is agent work.
     pub by_lane: Vec<String>,
-    pub foot: &'static str,
+    pub foot: Cow<'static, str>,
 }
 
 impl Budget {
     /// Whether the Budget inner tab carries a count: something needs a look, or nothing was read.
     pub fn flagged(&self) -> bool {
         self.why.is_some() || !self.needs.is_empty()
+    }
+
+    /// The bills as one table under `k`, `per` a page: each group keeps its heading and totals,
+    /// and its bills move into `rows`, so they are sent once.
+    pub fn view(&mut self, k: Keys, per: usize) {
+        if self.why.is_some() {
+            return;
+        }
+        let all: Vec<Bill> = self
+            .groups
+            .iter_mut()
+            .flat_map(|g| std::mem::take(&mut g.bills))
+            .collect();
+        let (rows, table) = k.cut(&all, per);
+        self.rows = rows;
+        self.table = Some(table);
+    }
+}
+
+/// A bill's state is its status; a bill off `ok` is what needs a look.
+impl Row for Bill {
+    const COLUMNS: &'static [&'static str] =
+        &["bill", "group", "kind", "cap", "spent", "month", "note"];
+    const STATES: &'static [&'static str] = &["all", "ok", "over", "unread", "unpriced"];
+    const FACETS: &'static [&'static str] = &["group", "kind"];
+    const HIDE_EMPTY: bool = true;
+    const LEAD: &'static str = "bill";
+    const GLANCE: &'static [&'static str] = &["spent", "month"];
+
+    fn val(&self, col: &str) -> Val {
+        match col {
+            "bill" => Val::word(&self.name),
+            "group" => Val::word(&self.group),
+            "kind" => Val::word(&self.kind),
+            "cap" => Val::word(&self.cap),
+            "spent" => Val::word(&self.spent),
+            "month" => Val::word(&self.month),
+            "note" => Val::word(self.note.full()),
+            _ => Val::None,
+        }
+    }
+    fn in_state(&self, state: &str) -> bool {
+        self.status == state
+    }
+    /// The money columns sort by their dollars, not their words.
+    fn rank(&self, col: &str) -> Val {
+        match col {
+            "cap" => Val::figure(&self.cap),
+            "spent" => Val::figure(&self.spent),
+            "month" => Val::figure(&self.month),
+            _ => self.val(col),
+        }
     }
 }
 
@@ -180,13 +244,9 @@ fn shares(cuts: &[Cut]) -> Vec<Share> {
         .collect()
 }
 
-/// The block from the file.
-pub fn build(f: &File, now: i64) -> Budget {
-    let stale = now - f.as_of_epoch > crate::fleet_cost::STALE_SECS;
-    let mut needs = f.needs.clone();
-    let lines: Vec<&Line> = f.lines.iter().filter(|l| l.paid_by.is_none()).collect();
-    // A line off `ok` that the file's reasons do not name: a reader that failed under a day ago
-    // (the watch waits a day; the tab says it now).
+/// Adds each line off `ok` that the file's reasons do not name: a reader that failed under a day
+/// ago (the watch waits a day; the tab says it now).
+fn say_unnamed(needs: &mut Vec<String>, lines: &[&Line]) {
     for l in lines.iter().filter(|l| l.status != "ok") {
         let named = needs
             .iter()
@@ -209,6 +269,14 @@ pub fn build(f: &File, now: i64) -> Budget {
         }
         needs.push(s);
     }
+}
+
+/// The block from the file.
+pub fn build(f: &File, now: i64) -> Budget {
+    let stale = now - f.as_of_epoch > crate::fleet_cost::STALE_SECS;
+    let mut needs = f.needs.clone();
+    let lines: Vec<&Line> = f.lines.iter().filter(|l| l.paid_by.is_none()).collect();
+    say_unnamed(&mut needs, &lines);
     if stale {
         needs.insert(
             0,
@@ -268,7 +336,7 @@ pub fn build(f: &File, now: i64) -> Budget {
                 spent: sum(lines.iter().filter_map(|l| l.spent)).map_or("-".into(), usd_est),
                 month: sum(lines.iter().filter_map(|l| l.projected))
                     .map_or("-".into(), |m| format!("~{}", usd_est(m))),
-                bills: lines.into_iter().map(bill).collect(),
+                bills: lines.into_iter().map(|l| bill(l, &name)).collect(),
                 id,
                 name,
             })
@@ -289,11 +357,12 @@ pub fn build(f: &File, now: i64) -> Budget {
         partial: f.partial.clone(),
         as_of: Some(f.as_of_epoch),
         stale,
-        needs,
+        needs: needs.iter().map(|n| Shown::next(n)).collect(),
         groups,
         by_project: shares(&f.by_project),
         by_lane,
-        foot: FOOT,
+        foot: Cow::Borrowed(FOOT),
+        ..Budget::default()
     }
 }
 
@@ -310,9 +379,10 @@ fn sum(figures: impl Iterator<Item = f64>) -> Option<f64> {
     figures.reduce(|a, b| a + b)
 }
 
-fn bill(l: &Line) -> Bill {
+fn bill(l: &Line, group: &str) -> Bill {
     Bill {
         name: l.name.clone(),
+        group: group.to_string(),
         kind: l.kind.clone(),
         cap: l.cap.map_or("-".into(), usd_est),
         spent: l.spent.map_or("-".into(), usd_est),
@@ -449,6 +519,31 @@ mod tests {
     }
 
     #[test]
+    fn the_bills_table_filters_by_facet_state_and_word_and_sends_each_bill_once() {
+        let names = |q: &str, s: &str| {
+            let mut b = build(&file(&[]), NOW);
+            let k = Keys {
+                q,
+                s,
+                ..Keys::default()
+            };
+            b.view(k, 50);
+            assert!(b.groups.iter().all(|g| g.bills.is_empty()), "sent once");
+            b.rows.iter().map(|x| x.name.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(names("", ""), ["alt", "github", "aws", "do"]);
+        assert_eq!(names("group:ci", ""), ["github", "aws"]);
+        assert_eq!(names("", "unread"), ["github"]);
+        assert_eq!(names("aws", ""), ["aws"]);
+        let mut b = build(&file(&[]), NOW);
+        b.view(Keys::default(), 50);
+        crate::assert_reads_back(&b);
+        let t = b.table.unwrap();
+        assert_eq!((t.total, t.shown), (4, 4));
+        assert!(t.facets.iter().any(|f| f.key == "group"));
+    }
+
+    #[test]
     fn a_bill_someone_else_pays_is_no_bill_and_needs_no_look_here() {
         // the file never names it in `needs` (agent-usage budget skips paid_by); the line alone is dropped
         let b = build(&file(&[]), NOW);
@@ -457,7 +552,7 @@ mod tests {
             .iter()
             .flat_map(|g| &g.bills)
             .all(|x| x.name != "lazer"));
-        assert!(b.needs.iter().all(|n| !n.contains("lazer")));
+        assert!(b.needs.iter().all(|n| !n.text().contains("lazer")));
         // negative control: the same line with no payer is our bill, over its cap, and needs a look
         let mut f = file(&[]);
         f.lines.iter_mut().for_each(|l| l.paid_by = None);

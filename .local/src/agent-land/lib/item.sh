@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# agent-land lib/item.sh: The item side of a landing: proving the PR is this item's (own_item, own_merged, supersedes_mine, settle_prior), stamping and linking it, then the after-merge steps: deploy, roles, credit, closing board and plan rows, and the --partial marker.
+# agent-land lib/item.sh: The item side of a landing: proving the PR is this item's (own_item, own_merged, supersedes_mine, canon_item_refs, settle_prior), stamping and linking it, then the after-merge steps: deploy, roles, credit, closing board and plan rows, and the --partial marker.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # once_done -> how a done item takes this PR: "rerun" when it owns row closure (the first PR
@@ -339,7 +339,7 @@ deploy_steps() {
     # needs:cluster, as after_merge_add: a live step reaches this machine's services or applies with rbw, SOPS
     # and the fleet ssh, which no worker has; hc-1300 ran an ansible apply on razer-laptop and failed (ar-7354).
     tags=needs:cluster
-    # the at: shape agent-queue's check_tags takes (lib/gates.sh): one it would refuse stays in the step, ungated, so the step is never lost
+    # the at: shape agent-queue's check_tags takes (src/queue/gate.rs check_tags): one it would refuse stays in the step, ungated, so the step is never lost
     if [[ "$step" =~ ^(at:([0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T)?([01][0-9]|2[0-3]):[0-5][0-9])[[:space:]]+(.+)$ ]]; then
       at=${BASH_REMATCH[1]} step=${BASH_REMATCH[6]} tags+=" $at"
     fi
@@ -353,9 +353,13 @@ deploy_steps() {
 # after_merge_steps: the steps a repo leaves for every merge that changes some of its paths, read from
 # AFTER_MERGE_FILE on the base: one "<path>[,<path>...] <step>" a line, a path ending in / a directory,
 # a # line a comment. Each step whose paths the merged PR changed is added as an item on the repo's
-# project. A step with an item still queued is not added again: that item reads the base when it
-# starts, so it carries this merge too; one already started may have read an older base, so a new one
-# is added. Why: home-config merged 23 ansible role changes on 2026-11-25 and 11-26 that reached no
+# project. A step with an item still queued and never started is not added again: that item reads the
+# base when it starts, so it carries this merge too. One running, or queued again after a start
+# (requeued), may have read an older base, so a new one is added.
+# Why requeued: after-merge-...-1923 sat requeued on an ask, having applied, when home-config#1944 merged;
+# no item was added, and #1944 reached its hosts only because -1929 read master mid-run (hc-1875). A
+# fresh restart then files one extra apply, which reads changed=0.
+# Why: home-config merged 23 ansible role changes on 2026-11-25 and 11-26 that reached no
 # host until ConvergenceDrift fired on five, after #1447's README rule that the merging session applies
 # them was never followed (ar-5861, ask GxMF2a). Added as agent-land's pull (kind land), as
 # deploy_steps is: 17 adds without it went board-only to the outbox from 2026-11-26, no apply ran, and
@@ -372,10 +376,10 @@ after_merge_steps() {
   [ -n "$text" ] || return 0
   files=${PR_FILES-$(pr_files 2>&1)} || { echo "after-merge: no step added, $api could not list #$pr's files ($(lastline "$files")); re-run agent-land $pr" >&2; return 0; }
   project=$(project_canonical "${repo##*/}")
-  # this project's queued items only: another repo's item for the same step text does not carry this merge.
+  # this project's never-started queued items only (another repo's, or a requeued one, carries no merge: see above).
   # One "<slug><TAB><its Roles: line>" a line; an item with no Roles line covers no role: it was filed by hand.
   queued=$(aq_retry list --json --state queued 2>/dev/null | jq -r --arg p "$project" \
-    'select(.project == $p and (.slug // "") != "") | "\(.slug)\t\((.task // "") | [splits("\n") | select(startswith("Roles: "))][0] // "" | ltrimstr("Roles: "))"' 2>/dev/null) \
+    'select(.project == $p and (.slug // "") != "" and (.requeued // .first_started // "") == "") | "\(.slug)\t\((.task // "") | [splits("\n") | select(startswith("Roles: "))][0] // "" | ltrimstr("Roles: "))"' 2>/dev/null) \
     || echo "after-merge: could not read the queue, so a step still queued may be added again" >&2
   while IFS= read -r line; do
     line=${line%$'\r'}
@@ -386,7 +390,7 @@ after_merge_steps() {
     IFS=, read -ra ps <<<"$paths"
     for p in "${ps[@]}"; do
       while IFS= read -r f; do
-        { [[ "$p" == */ && "$f" == "$p"* ]] || [ "$f" = "$p" ]; } && { hit=$f; break 2; }
+        ! role_doc "$p" "$f" && { [[ "$p" == */ && "$f" == "$p"* ]] || [ "$f" = "$p" ]; } && { hit=$f; break 2; }
       done <<<"$files"
     done
     [ -n "$hit" ] || continue
@@ -429,12 +433,14 @@ after_merge_steps() {
 
 # after_merge_add <slug> <step> <task> <roles> <command>: adds one after-merge item, its task the step,
 # a "Roles:" line when it names roles, and a "Command:" line when role_targets gave the role one.
+# The title's area is deploy, not after-merge: `notes ptask` links a row to its area system's standing epic, and
+# after-merge is no system (hc-1842).
 after_merge_add() {
   local slug=$1 step=$2 task="$3 $2"
   [ -z "$4" ] || task+=$'\n'"Roles: $4"
   [ -z "$5" ] || task+=$'\n'"Command: $5"$'\n'"($ROLE_TARGETS_FILE at ${merged:0:12} printed it; run it with --check --diff first, and again at the base's tip if site.yml or the inventory moved since)"
-  merge_step_add after-merge "$slug" needs:cluster "$step" "chore(after-merge): $step (left by $pr_ref)" \
-    "$task"$'\n'"Run it at the base's tip when you start, so it carries every merge since, and prove what it changed."
+  merge_step_add after-merge "$slug" needs:cluster "$step" "chore(deploy): $step (left by $pr_ref)" \
+    "$task"$'\n'"Run it at the base's tip when you start, so it carries every merge since, and prove what it changed."$'\n'"If it carries a cause: tag (a red handed to it), close it ok only after \`agent-queue set $1 proves_at=<UTC the red's probe next reads the hosts>\`, or triage queues a retry first (ar-8336)."
 }
 
 # merge_step_add <label> <slug> <tags> <step> <title> <body>: one item a merge leaves behind (an After deploy:
@@ -474,6 +480,12 @@ role_targets() {
        match($0, /  # [^ ]+$/) { print substr($0, RSTART + 4) "\tcmd\t" substr($0, 1, RSTART - 1) }' <<<"$out"
 }
 
+# role_doc <path> <file>: a directory line's file is a role's own markdown (roles/<role>/README.md, or
+# one directly under roles/), which no play reads; files/ and templates/ markdown a task may copy still
+# counts. A merge changing only those adds no step and names no role. Why: a README-only role change
+# queued a no-op apply of every role (ar-6414, hc-1948).
+role_doc() { local f=${2,,}; [[ "$1" == */ && "$f" =~ (^|/)roles/([^/]+/)?[^/]+\.md$ ]]; }
+
 # after_merge_roles <files> <path>... -> the {role} of an after-merge step: the sorted role directories
 # (the name after a path that ends in roles/) the merge changed, or "all" when it changed a file of
 # the line's other paths (an inventory, group_vars: they can reach any role's hosts) or one directly
@@ -484,6 +496,7 @@ after_merge_roles() {
     [ -n "$f" ] || continue
     for p in "$@"; do
       [[ "$f" == "$p"* ]] || [ "$f" = "$p" ] || continue
+      role_doc "$p" "$f" && continue 2
       if [[ "$p" == roles/ || "$p" == */roles/ ]]; then
         rest=${f#"$p"}
         [[ "$rest" == */* ]] || { echo all; return; }
@@ -568,7 +581,8 @@ row_closed() {
 }
 
 # close_rows <id>...: each row still open on a board closes with this PR as proof, as the item's own row
-# does, unless another open item works it. The PR is merged by now, so a row it cannot close is a line
+# does, unless another open item works it. A row notes refuses for open children is un-started, as the
+# item's own row is (row_parent_unstart). The PR is merged by now, so a row it cannot close is a line
 # with the command, never a failed landing.
 close_rows() {
   local ids feed id hit prof proj lane out flag other
@@ -588,6 +602,8 @@ close_rows() {
     fi
     if out=$(notes --profile "$prof" ptask "$proj" "${flag[@]}" done "$id" --proof "pr:${pr_ref:-$pr}${merged:+ commit:${merged:0:12}}" 2>&1); then
       echo "rows: closed $id on $proj"
+    elif row_parent_unstart "${item:-rows}" "$id" "$out" --profile "$prof" ptask "$proj" "${flag[@]}"; then
+      :   # refused for open children: un-started, it closes with the last of them (ar-8343, as the board step since ar-7955)
     else
       echo "rows: $id not closed ($(lastline "$out")): notes --profile $prof ptask $proj ${flag[*]:+${flag[*]} }done $id --proof pr:${pr_ref:-$pr}"
     fi
@@ -607,8 +623,49 @@ close_plan_rows() {
   esac
 }
 
+# hand_plan: an item that names no plan, landed with no --plan, ticks the one approved plan its board row has (plan_for_row)
+# when that plan has exactly one open phase: a hand session's plan, whose item no chain carries, read overdue and then
+# orphaned (ar-7074, plans_unqueued). Sets plan and phase for the one tick below; files no row.
+hand_plan() {
+  local key f open
+  [ -z "$plan$phase" ] && [ "$partial" -eq 0 ] && [ "$failing" -eq 0 ] || return 0
+  [ -z "$(jq -r '.plan // ""' <<<"$it")" ] || return 0
+  key=$(jq -r '(.row // "") | split(":")[1:] | join(":")' <<<"$it")
+  f=$(plan_for_row "$key" "$item") && [ -n "$f" ] || return 0
+  open=$(awk -v mode=list -v sup=0 "$_PLAN_PHASES_AWK" "$f" | awk -F'\t' '$1 == "open" { print $2 }')
+  [ -n "$open" ] && [ "$(grep -c . <<<"$open")" = 1 ] || return 0
+  plan=$f phase=$open
+  echo "plan: no plan named, $f is the approved plan for ${key:-$item}; its one open phase is ticked"
+}
+
 # phase_line <plan> <phase>: the whole unchecked line a --phase names (the tick matches it by prefix).
 phase_line() { P="- [ ] $2" awk 'index($0, ENVIRON["P"]) == 1 { print; exit }' "$1"; }
+
+# canon_item_refs: the item's pr:, open_pr: and closing_pr: name a repo by the name it had when they were recorded, and a
+# moved repo (old-owner/repo -> new-owner/repo) answers to both, so every comparison below (once_done, own_item,
+# settle_prior) read the item's own PR as another one. A repo other than this PR's is asked once per run (gh repo view
+# follows the redirect; canon_seen keeps the answer, so the record step's re-read of the item is rewritten the same way
+# even if gh then fails); one that resolves to this PR's repo, or differs from it only by case, is rewritten in $it to the
+# forge's name. GitHub only: a Forgejo landing, or a ref the forge cannot resolve, keeps its ref.
+declare -A canon_seen=()
+canon_item_refs() {
+  local want=${pr_ref%#*} r c
+  [ -z "$fj" ] && [[ "$pr_ref" == */*#* ]] || return 0
+  while IFS= read -r r; do
+    [ -n "$r" ] && [ "$r" != "$want" ] || continue
+    if [ -z "${canon_seen[$r]+x}" ]; then
+      if [ "${r,,}" = "${want,,}" ]; then c=$want
+      else c=$(timeout 30 gh repo view "$r" --json nameWithOwner -q .nameWithOwner 2>/dev/null) || c=''
+      fi
+      canon_seen[$r]=$c
+      [ "${c,,}" != "${want,,}" ] || echo "item: $r in the item's refs is $want, which the forge now names it"
+    fi
+    [ "${canon_seen[$r],,}" = "${want,,}" ] || continue
+    it=$(jq -c --arg f "$r" --arg t "$want" '
+      def fix: (. // "") | split(" ") | map(if (split("#")[0]) == $f then $t + "#" + split("#")[1] else . end) | join(" ");
+      reduce ("pr", "open_pr", "closing_pr") as $k (.; if has($k) then .[$k] |= fix else . end)' <<<"$it")
+  done < <(jq -r '[.pr, .open_pr, .closing_pr] | map(. // "" | split(" ")[] | select(test("^[^/]+/[^/#]+#[0-9]+$")) | sub("#[0-9]+$"; "")) | unique[]' <<<"$it")
+}
 
 settle_prior() {
   local refs oids i out rc

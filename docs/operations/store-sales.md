@@ -13,7 +13,7 @@
   {"name": "Steam", "basis": "net", "made": [{"currency": "USD", "amount": 8.99}], "sales": 1, "titles": ["Apociseum"]}]}
 ```
 
-A source that could not be read has `error` and no `made`. The briefing shows it as "not read" and lists it under Could not read. It never shows it as $0. `made` is summed per currency: neither store converts a day's sales.
+A source that could not be read has `error` and no `made`. The briefing shows it as "not read" and lists it under Could not read, and `hub briefing` exits 1. It never shows it as $0. A report the store has not published yet also carries `pending: true`: the briefing says "not out yet" and does not count it as an error (Troubleshooting has when each store's report is due). `made` is summed per currency: neither store converts a day's sales.
 
 | Source | Report | `basis` |
 |---|---|---|
@@ -67,9 +67,10 @@ A day is not read when either midnight has no reading, or its reading is older t
 | `rbw is locked` | Run `rbw unlock`. The collector never unlocks the vault |
 | App Store `HTTP 403` | The key's role cannot read sales reports. It needs Sales, Finance or Admin. release-state's Developer key cannot |
 | App Store `HTTP 400: Invalid vendor number` | `vendor_number` in the rbw entry is wrong |
-| App Store `HTTP 404` without "no sales" | The day's report is not out yet. Apple publishes Americas daily reports by 5am Pacific |
+| App Store `Apple publishes the <day> report by 5am Pacific` (pending) | The day's report is not out yet. Until 06:00 Pacific the next day (`ASC_OUT_BY` in `store-sales`) a 404 reads as pending: the briefing says "not out yet" and does not count it as an error |
+| App Store `HTTP 404` without "no sales" | Past 06:00 Pacific the next day the report should be out: run `store-sales <day>` again, and check the vendor number if it persists |
 | App Store "no sales yesterday" | Apple answered "There were no sales for the date specified" |
-| Google Play `no sales/salesreport_YYYYMM.zip in the bucket yet` | No sale this month yet, or the month's first report is not out. It also shows when `bucket` in the rbw entry is wrong, because GCS answers 404 for a bucket that does not exist: compare it with the URI in Play Console. An account with no paid app or in-app product has no sales report at all |
+| Google Play `no sales/salesreport_YYYYMM.zip in the bucket yet` | In a month's first `PLAY_OUT_DAYS` (3) days it reads as pending, as the month's first report may not be out. Later: no sale this month yet. It also shows when `bucket` in the rbw entry is wrong, because GCS answers 404 for a bucket that does not exist: compare it with the URI in Play Console. An account with no paid app or in-app product has no sales report at all |
 | Google Play `HTTP 403` in the first two days after an invite or a new permission | Google applies a Play Console grant to the reports bucket after a delay of up to about two days. Wait, then run `store-sales` again |
 | Google Play `HTTP 403` after two days | The service account's grants are short. Check Play Console, Users and permissions, Account permissions: it holds the read-only permissions in Store credentials, and nothing else. The Play Console grant is what opens the bucket: no GCP IAM role on it is needed |
 | Steam `no rbw entry store_sales_steam` | The Financial API key is not made yet: see Store credentials |

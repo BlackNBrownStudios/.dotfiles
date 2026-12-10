@@ -493,6 +493,29 @@ land() { echo "$RANDOM" >> "$CLONE/log.txt"; git -C "$CLONE" add -A; git -C "$CL
   [ "$(jq -r '.releases | has("shop") and has("lonely")' "$RELEASE_STATE_DIR/state.json")" = true ]
 }
 
+@test "history: ahead counts the release branch's commits past the newest tag and names the lane's cut workflow" {
+  ship "first (#1)" web-v1.0.0
+  echo a >> "$CLONE/log.txt"; git -C "$CLONE" commit -qam "next (#2)"
+  echo b >> "$CLONE/log.txt"; git -C "$CLONE" commit -qam "after (#3)"
+  git -C "$CLONE" push -q origin main 2>/dev/null
+  jq '.web = {cut_workflow: "cut-web.yml"}' "$RELEASE_CUT_CONF" > "$SANDBOX/c" && mv "$SANDBOX/c" "$RELEASE_CUT_CONF"
+  run "$RS" refresh web
+  assert_success
+  assert_equal "$(jq -c --arg h "$(git -C "$CLONE" rev-parse HEAD)" '.releases.web.ahead | [.ref, .commits, .cut_workflow, .head == $h]' "$RELEASE_STATE_DIR/state.json")" '["origin/main",2,"cut-web.yml",true]'
+  # A newest tag off the branch (a hotfix line) is an error, not the branch's whole history.
+  git -C "$CLONE" checkout -q -b hotfix web-v1.0.0
+  ship "hotfix (#4)" web-v1.0.1
+  git -C "$CLONE" checkout -q main
+  run "$RS" refresh web
+  assert_success
+  assert_equal "$(jq -c '.releases.web.ahead | [.error, .commits]' "$RELEASE_STATE_DIR/state.json")" '["web-v1.0.1 is not on origin/main",null]'
+  # Negative control: a release branch that cannot be fetched is an error, never a stale count.
+  git -C "$CLONE" remote set-url origin "$SANDBOX/nowhere.git"
+  run "$RS" refresh web
+  assert_success
+  assert_equal "$(jq -c '.releases.web.ahead | [.error, .commits]' "$RELEASE_STATE_DIR/state.json")" '["branch not fetched",null]'
+}
+
 @test "history and changelog: a project with no release tag reads its buildTags, and without them has none" {
   ship "build one (#1)" v0.5.0-web1
   ship "build two (#2)" v0.5.0-web2
@@ -624,6 +647,31 @@ commit_tag() {
   assert_equal "$(jq -c '.history[0].creator' <<<"$d")" '"Kblack0610"'
 }
 
+@test "provenance: a Deployment with no x.y.z is placed by its date, legacy before the line starts (ar-8480)" {
+  jq '.trackers.shop.releaseFrom = "v1.0.0"' "$PROJECT_MAP_FILE" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP_FILE"
+  git -C "$CODE" -c user.name=t -c user.email=t@t commit -q --allow-empty -m c
+  # No tag to date the line by: a sha stays outside. Tags but no flow tag yet: the line has not
+  # started, so it is legacy.
+  run "$RS" provenance --dated shop abc1234 1795701600
+  assert_equal "$(jq -r .provenance <<<"$output")" outside
+  git -C "$CODE" -c user.name=Kenneth -c user.email=t@t tag -a -m hand shop-v1.0.1
+  run "$RS" provenance --dated shop abc1234 1795701600
+  assert_equal "$(jq -r .provenance <<<"$output")" legacy
+  GIT_COMMITTER_DATE=2026-11-20T00:00:00Z git -C "$CODE" -c user.name=cut.yml -c user.email=t@t tag -a -m cut shop-v1.1.0
+  # Before the line's oldest flow tag, a sha and `latest` are legacy; the same sha after it is outside.
+  reply "$(node abc1234 SUCCESS 2026-11-21T10:00:00Z "" github-actions)" "$(node abc1234 FAILURE 2026-11-11T10:00:00Z "" github-actions)" \
+    "$(node latest SUCCESS 2026-11-10T10:00:00Z "" github-actions)"
+  run "$RS" refresh shop
+  assert_success
+  local d; d="$(row shop-prod | jq -c .deploys)"
+  assert_equal "$(jq -c '.history | map(.provenance)' <<<"$d")" '["outside","legacy","legacy"]'
+  assert_equal "$(jq '[.. | objects | select(has("recorded"))] | length' <<<"$d")" 0
+  # The door release-legacy-archive reads: <value> <epoch> pairs, the same rule.
+  run "$RS" provenance --dated shop abc1234 1794830400 abc1234 1795701600 1.2.0 1794830400
+  assert_success
+  assert_equal "$(jq -sc 'map(.provenance)' <<<"$output")" '["legacy","outside","outside"]'
+}
+
 @test "provenance: a store channel is flow only while it serves the workflow's own upload" {
   store_setup
   reply "$(node v0.5.0-g1 SUCCESS 2026-11-02T10:00:00Z "" github-actions)"
@@ -745,6 +793,30 @@ commit_tag() {
   [ "$(field web-prod '.pinned | [.value, .prev, .at] | @json')" = "[\"v1.1.0\",\"v1.0.0\",$set_at]" ]
   # The kustomize pin reads its own history the same way.
   [ "$(field web-preview '.pinned | [.value, .prev] | @json')" = '["pre-abc",null]' ]
+}
+
+@test "pinned: a submodule path pins the commit its gitlink records, with when and the one before" {
+  # A tool deployed as a dotfiles submodule: git show fails on a gitlink with "bad object".
+  local tmp="$SANDBOX/pusher" a=1111111111111111111111111111111111111111 b=2222222222222222222222222222222222222222
+  rm -rf "$tmp"; git clone -q "$ORIGIN" "$tmp" 2>/dev/null
+  git -C "$tmp" config user.email t@t; git -C "$tmp" config user.name t
+  git -C "$tmp" update-index --add --cacheinfo "160000,$a,.local/src/gungan"
+  GIT_COMMITTER_DATE=@1700000000 git -C "$tmp" commit -qm 'add gungan'
+  echo note > "$tmp/notes.txt"; git -C "$tmp" add notes.txt; git -C "$tmp" commit -qm unrelated
+  git -C "$tmp" push -q origin main 2>/dev/null
+  jq '.trackers.shop.targets += [{"id": "gungan", "channel": "prod", "pinned": {"repo": "infra", "path": ".local/src/gungan"}}]' \
+    "$PROJECT_MAP_FILE" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP_FILE"
+  run "$RS" refresh shop
+  assert_success
+  assert_equal "$(git -C "$CLONE" ls-tree origin/main .local/src/gungan | cut -c1-6)" 160000
+  assert_equal "$(field gungan '.pinned | [.value, .prev, .at, .error] | @json')" "[\"$a\",null,1700000000,null]"
+  git -C "$tmp" update-index --cacheinfo "160000,$b,.local/src/gungan"
+  GIT_COMMITTER_DATE=@1700000100 git -C "$tmp" commit -qm 'bump gungan'
+  git -C "$tmp" push -q origin main 2>/dev/null
+  run "$RS" refresh shop
+  assert_success
+  assert_equal "$(field gungan '.pinned | [.value, .prev, .at] | @json')" "[\"$b\",\"$a\",1700000100]"
+  assert_equal "$(field gungan .pinned.value)" "$(git -C "$CLONE" ls-tree origin/main .local/src/gungan | awk '{print $3}')"
 }
 
 @test "released: each commit's first tag on the line, none yet as null, an unknown commit as an error" {

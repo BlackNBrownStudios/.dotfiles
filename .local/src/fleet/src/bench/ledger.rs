@@ -14,17 +14,13 @@ fn rows(v: &Value) -> R<&[Value]> {
     }
 }
 
-/// An ask's wait: whole hours under two days, else whole days.
-fn age(row: &Value) -> R<String> {
+/// An ask's wait as `agent_core::fmt::age` shows one (minutes, hours under two days, else days).
+fn wait(row: &Value) -> R<String> {
     let h = row
         .at("age_h")
         .as_f64()
         .ok_or_else(|| format!("age_h {} is not a number", row.at("age_h").to_json()))?;
-    Ok(if h < 48.0 {
-        format!("{}h", json::num(h.floor()))
-    } else {
-        format!("{}d", json::num((h / 24.0).floor()))
-    })
+    Ok(agent_core::fmt::age((h * 3600.0) as i64))
 }
 
 fn question(row: &Value) -> R<&str> {
@@ -67,7 +63,7 @@ fn section(out: &mut String, rows: &[&Value], who: (&str, &str)) -> R<()> {
             "| {} | {} | {} | {} | {} | {} |\n",
             r.at("id").text(),
             r.at(who.1).text(),
-            age(r)?,
+            wait(r)?,
             or_dash(r, "holds"),
             or_dash(r, "recommend"),
             cell(question(r)?)
@@ -134,7 +130,7 @@ fn meta(row: &Value) -> R<String> {
     } else {
         String::new()
     };
-    Ok(format!(" ({}{rec})", age(row)?))
+    Ok(format!(" ({}{rec})", wait(row)?))
 }
 
 /// asks_line's one plain line: the count, the first `top` questions with their age and
@@ -241,5 +237,14 @@ mod tests {
         );
         assert_eq!(page(&v("[]"), "never").unwrap().matches("None.").count(), 2);
         assert!(line(&v(r#"[{"question":"q","age_h":null}]"#), 1, 9.0).is_err());
+    }
+
+    #[test]
+    fn a_wait_reads_as_fmt_age() {
+        let w = |h: &str| wait(&v(&format!(r#"{{"age_h":{h}}}"#))).unwrap();
+        assert_eq!(
+            (w("0.5"), w("47.9"), w("48")),
+            ("30m".into(), "47h".into(), "2d".into())
+        );
     }
 }

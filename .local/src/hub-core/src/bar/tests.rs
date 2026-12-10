@@ -280,7 +280,7 @@ fn each_machine_counts_its_sessions_by_space_and_model_with_a_workers_slots() {
     assert!(
         old.errors
             .iter()
-            .any(|e| e.contains("workers' slots are not shown")),
+            .any(|e| e.full().contains("workers' slots are not shown")),
         "{:?}",
         old.errors
     );
@@ -381,6 +381,27 @@ fn a_worker_row_reads_its_why_boot_alerts_and_failure_rate() {
     assert_eq!(old.rows[0].note(5000), None);
 }
 
+// ar-7915: a reason read 40 minutes ago, in a snapshot under SNAPSHOT_STALE_SECS, says how old it is.
+#[test]
+fn a_reason_from_a_probe_older_than_a_pass_names_its_age() {
+    const { assert!(40 * 60 > PROBE_STALE_SECS && 40 * 60 < SNAPSHOT_STALE_SECS) };
+    let now = 10_000;
+    let w = Workers::parse(&format!(
+        r#"[{{"name":"r","why":"r: store conflict","probed":{}}},{{"name":"q","why":"q: load","probed":{}}},
+            {{"name":"o","why":"o: load"}}]"#,
+        now - 40 * 60,
+        now - 5 * 60
+    ))
+    .unwrap();
+    assert_eq!(
+        w.rows[0].note(now).unwrap(),
+        "r: store conflict (read 40m ago)"
+    );
+    // Negative controls: a probe inside one pass interval, and a row from before `probed`, name no age.
+    assert_eq!(w.rows[1].note(now).unwrap(), "q: load");
+    assert_eq!(w.rows[2].note(now).unwrap(), "o: load");
+}
+
 // ar-7611: the lease holder's row counts its rate from its tenure, so the line names that age, not 7d.
 #[test]
 fn a_holder_rate_since_its_tenure_names_that_age() {
@@ -424,7 +445,7 @@ fn a_stale_state_document_sends_no_sessions_and_says_so() {
     assert!(
         bar.errors
             .iter()
-            .any(|e| e.contains("fleet state stopped reporting")),
+            .any(|e| e.full().contains("fleet state stopped reporting")),
         "{:?}",
         bar.errors
     );
@@ -444,7 +465,7 @@ fn a_silent_worker_is_named_beside_the_rows_that_remain() {
         NOW,
     );
     assert_eq!(bar.sessions.len(), 1);
-    assert!(bar.errors.iter().any(|e| e.contains("razer-laptop")));
+    assert!(bar.errors.iter().any(|e| e.full().contains("razer-laptop")));
 }
 
 #[test]
@@ -530,7 +551,7 @@ fn a_stale_candidates_snapshot_is_named_and_its_rows_are_not_shown() {
     assert!(
         old.errors
             .iter()
-            .any(|e| e.contains("snapshot was written")),
+            .any(|e| e.full().contains("snapshot was written")),
         "{:?}",
         old.errors
     );
@@ -557,7 +578,9 @@ fn a_source_that_failed_is_named_and_leaves_its_part_empty() {
     assert!(bar.drain.is_none());
     assert_eq!(bar.errors.len(), 4, "{:?}", bar.errors);
     assert!(
-        bar.errors.iter().any(|e| e.starts_with("dispatch hosts:")),
+        bar.errors
+            .iter()
+            .any(|e| e.full().starts_with("dispatch hosts:")),
         "{:?}",
         bar.errors
     );
@@ -661,7 +684,7 @@ fn lease(held: i32, sub: (i32, &str)) -> Lease {
 fn here() -> Bar {
     Bar {
         as_of: NOW,
-        errors: vec!["built here".into()],
+        errors: vec![Shown::note("built here")],
         ..Bar::default()
     }
 }

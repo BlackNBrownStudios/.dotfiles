@@ -12,6 +12,7 @@
 //! edit, a sweep's tally) joins nothing. The record keeps a week, so a line older than the
 //! window shows only the steps inside it.
 
+use crate::display::Shown;
 use crate::links::{Kind, Link};
 use crate::session_actions::Runner;
 use crate::table::{Row, Val};
@@ -123,7 +124,7 @@ pub struct Line {
 #[derive(Serialize, Debug, Default, PartialEq)]
 pub struct Gathered {
     pub lines: Vec<Line>,
-    pub errors: Vec<String>,
+    pub errors: Vec<Shown>,
 }
 
 /// The words as they read: the whitespace-separated words that are not tags.
@@ -659,7 +660,7 @@ pub fn read(runner: &dyn Runner, days: u32) -> Gathered {
         },
         Err(e) => Gathered {
             lines: vec![],
-            errors: vec![format!("notes log --days {days} --json: {e}")],
+            errors: vec![Shown::note(&format!("notes log --days {days} --json: {e}"))],
         },
     }
 }

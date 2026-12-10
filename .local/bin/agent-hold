@@ -66,9 +66,8 @@
 #                                   in force scopes a path given (a whole-repo scope: any path) and grants
 #                                   neither the caller nor a --for name (check decides that); else 0
 #   agent-hold aged [--days N]      each resource or human-set hold with no until, set N days ago
-#                                   or longer (1; a hold by: human until released, 7), but an
-#                                   agent-ask chore hold whose sheet row is open, then `page: high`,
-#                                   exit 1 when any; never releases
+#                                   or longer (1; a hold by: human until released, 7), then
+#                                   `page: high`, exit 1 when any; never releases
 #
 # One file per hold in ~/.agent/holds/ (AGENT_HOLD_DIR overrides), flat `key: value`.
 # A hold is state, not a message, because shell loops have no inbox and new sessions miss
@@ -255,6 +254,9 @@ owns_claim() { in_names "$(field "$1" by)" "$2" || in_names "$(field "$1" sid)" 
 
 notify() { agent-notify "$@" >/dev/null 2>&1 || true; }
 
+# set_lines <key> <value>...: a hold file's optional lines, one `key: value` for each value set.
+set_lines() { while [ $# -ge 2 ]; do [ -z "$2" ] || printf '%s: %s\n' "$1" "$2"; shift 2; done; }
+
 cmd_set() {
   local resource="${1:-}"; shift || true
   need_resource "$resource"
@@ -330,10 +332,8 @@ cmd_set() {
     printf 'by: %s\n'       "$(oneline "$by")"
     printf 'roster: %s\n'   "$(oneline "$roster")"
     printf 'granted: \n'
-    [ -n "$scope" ] && printf 'scope: %s\n' "$scope"
-    [ -n "$lowered" ] && printf 'lowered: %s\n' "$lowered"
-    [ -n "$u" ] && printf 'until: %s\n' "$(date -d "@$u" +%Y-%m-%dT%H:%M:%S%z)"
-    [ -n "$quote" ] && printf 'quote: %s\n' "$(cut -c1-300 <<<"$quote")"
+    set_lines scope "$scope" lowered "$lowered" until "${u:+$(date -d "@$u" +%Y-%m-%dT%H:%M:%S%z)}" \
+      quote "${quote:+$(cut -c1-300 <<<"$quote")}"
     printf 'reason: %s\n'   "$(oneline "$reason")"
   } > "$tmp"
   # Re-setting an existing hold replaces it (new reason, new roster, no grants, the same since),
@@ -606,7 +606,7 @@ settle_grant_asks() {
     fi
   done < <("${AGENT_ASK:-agent-ask}" list --all --open 2>/dev/null | awk -F'\t' -v side="$GRANT_ASK_HOLD_SIDE" '
     BEGIN { split(side, s, " "); for (i in s) keep[s[i]] = 1 }
-    # list columns: 1 id, 6 question, 7 options, 20 context (agent-ask cmd_list, which only appends).
+    # list columns: 1 id, 6 question, 7 options, 20 context (agent-ask list, `COLUMNS` in .local/src/fleet/src/ask/list.rs, which only appends).
     { n = split(tolower($7), o, "|"); g = 0; ok = 1
       for (i = 1; i <= n; i++) { gsub(/^ +| +$/, "", o[i]); if (o[i] == "grant") g = 1; else if (!(o[i] in keep)) ok = 0 }
       if (g && ok && $1 != "") print $1 "\t" $6 " " $20 }')
@@ -784,17 +784,6 @@ cmd_list() {
   done
 }
 
-# chore_row_open <resource>: exit 0 while a row not ticked `[x]` carries route_physical's
-# `agent-hold release <resource>)` on a lab sheet (a README.md) or in the outbox, where a row waits
-# for inbox-triage. Only those files: a doc quoting the row is no record of it. hub-core holds.rs
-# `chore_open` is the same test for the hub.
-chore_row_open() {
-  local rows
-  rows="$(grep -rhF --include=README.md -- "agent-hold release $1)" "$HOME/.notes/lab" 2>/dev/null
-    grep -hF -- "agent-hold release $1)" "$HOME/.notes/outbox.md" 2>/dev/null)" || true
-  grep -qE '^[[:space:]]*- \[[^xX]\] ' <<<"$rows"
-}
-
 # aged [--days N] -> one line per standing hold set N days ago or longer (--days, else AGENT_HOLD_AGE_DAYS, else 1), its
 # age, who set it and why, then how to end it and `page: high`; exit 1 when any, 0 when none. A
 # standing hold is one only the human ends: a resource hold, or any hold `by: human`. A load hold
@@ -804,10 +793,6 @@ chore_row_open() {
 # before it pages (--days or AGENT_HOLD_AGE_DAYS sets both), since the human chose to keep it. It reads and never releases: a hold with no until ends only by
 # a release, so its age is a page, never a timeout (ask GwQIYE, 2026-11-21). The watch hold-age runs it at severity high, since only the human
 # releases one (priority.md). Event-free by necessity: a hold growing old has no event, so the watch samples.
-# A chore hold (set by agent-ask's route_physical for a physical action) is also left out while its
-# sheet row is open: that row, on the human's sheet, is the chore's record, and a chore not done in a
-# day is no hold forgotten. Once the row is closed or gone the hold counts: its work ended and nobody
-# released it (ar-4665).
 cmd_aged() {
   local days="${AGENT_HOLD_AGE_DAYS:-1}" hdays="${AGENT_HOLD_AGE_DAYS:-$HUMAN_RELEASED_AGE_DAYS}" f since s age now n=0 kind
   case "${1:-}" in
@@ -822,7 +807,6 @@ cmd_aged() {
     kind="$(hold_kind "$f")"
     [ "$kind" = resource ] || { [ "$kind" != claim ] && [ "$(field "$f" by)" = human ]; } || continue
     [ -z "$(field "$f" until)" ] || continue
-    ! { [ "$(field "$f" by)" = agent-ask ] && chore_row_open "${f##*/}"; } || continue
     since="$(field "$f" since)"
     # A since no date reads is a hold nobody can age: it shows, since it is as old as anything. An
     # empty one too: `date -d ""` reads as today's midnight.
@@ -905,6 +889,16 @@ cmd_classes() { printf '%s\n' "$DESK_CLASSES"; }
 usage() { awk 'NR == 1 { next } $0 == "#" && ++b == 2 { exit } { sub(/^# ?/, ""); print }' "$0"; }
 
 verb="${1:-}"; shift || true
+# A write here reaches the other machines at once: store-sync pushes the holds as agent-hold exits (it
+# does nothing when they are clean, or when these holds are not the store's). Before this a release sat
+# uncommitted until the bulk pass, which --now traffic starved for an hour on 2026-12-08, so hold-age
+# stayed red on the lease holder (ar-8390). AGENT_STORE_HOOK: as in agent-queue, a write under the hook's
+# own sync starts none.
+case "$verb" in
+  set | claim | grant | lower | release)
+    [[ "$HOLD_ROOT/" != "$(store_root)/"* ]] || [ -n "${AGENT_STORE_HOOK:-}" ] ||
+      trap 'AGENT_STORE_HOOK=1 store-sync --now --bg 2>/dev/null' EXIT ;;
+esac
 case "$verb" in
   set)     cmd_set "$@" ;;
   claim)   cmd_claim "$@" ;;

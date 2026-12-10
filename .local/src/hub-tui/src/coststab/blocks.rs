@@ -37,7 +37,7 @@ fn burn_dim(s: &str, p: Palette) -> Span<'static> {
 
 /// The Burn section's first lines: the headline, DRIP with its hold badge, BACK ON PACE.
 fn burn_head(b: &Burn, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let style = match b.level {
+    let style = match &*b.level {
         "bad" => p.bad(),
         "warn" => p.warn(),
         _ => p.good(),
@@ -82,7 +82,7 @@ fn burn_note(a: &Account, p: Palette, w: usize) -> Option<Line<'static>> {
     if a.note.is_empty() {
         return None;
     }
-    let (text, style) = (a.note, p.hue(a.note_level));
+    let (text, style) = (a.note.to_string(), p.hue(a.note_level));
     Some(clip_line(
         Line::from(vec![
             Span::styled(a.name.clone(), p.head()),
@@ -246,9 +246,9 @@ pub(super) fn consumers(c: &Consumers, open: bool, p: Palette, w: usize) -> Vec<
         out.push(Line::raw(""));
         return out;
     }
-    for e in c.stale.iter().chain(&c.errors) {
-        out.push(clip_line(Line::styled(e.clone(), p.warn()), w));
-    }
+    let errors = c.errors.iter().map(ToString::to_string);
+    let warn = |e: String| clip_line(Line::styled(e, p.warn()), w);
+    out.extend(c.stale.iter().cloned().chain(errors).map(warn));
     let rows = c
         .rows
         .iter()
@@ -358,7 +358,7 @@ pub(super) fn sections(b: &Block, open: bool, p: Palette, w: usize) -> Vec<Line<
     let marked = t.columns.iter().find(|c| c.sort.is_some());
     // The sorted column is never the one a narrow screen drops, so the mark always shows.
     let mut keep: Vec<usize> = order.iter().filter_map(|k| at(k)).collect();
-    if let Some(i) = marked.and_then(|c| at(c.key)).filter(|i| *i != 0) {
+    if let Some(i) = marked.and_then(|c| at(&c.key)).filter(|i| *i != 0) {
         keep.retain(|k| *k != i);
         keep.insert(1.min(keep.len()), i);
     }
@@ -370,7 +370,7 @@ pub(super) fn sections(b: &Block, open: bool, p: Palette, w: usize) -> Vec<Line<
             right: (1..b.columns.len()).collect(),
             cap: vec![(0, 40)],
             mark: marked.and_then(|c| {
-                at(c.key).map(|i| {
+                at(&c.key).map(|i| {
                     (
                         i,
                         if c.sort == Some(hub_core::table::Dir::Asc) {
