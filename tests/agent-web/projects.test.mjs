@@ -123,7 +123,7 @@ function click(id, dataset, row) {
 }
 
 test("the list is one table row per project with its counts, and the card's words stay on the card", () => {
-  const running = [{ slug: "s1", title: shown("title", "wire the bar"), project: "demo", phases: { done: 1, total: 3, next: "web" } }];
+  const running = [{ slug: "s1", title: shown("title", "wire the bar"), project: "demo", phases: { done: 1, total: 3, next: shown("next", "web") } }];
   const { cards } = draw(list([card({ running, state: "at risk", state_level: "warn", queued: 2, waiting: 1, in_flight: true, prio: "focus", net7d_cell: "+120", growing: true, status: NOTE, status_date: "2026-11-05", pace: 4.3, doing: 1, hot: 1, today: { shipped: 3, checks: 1 }, oldest: "30h" }), card({ profile: "personal", name: "garden", state: "parked", state_level: null, stage: "", version: null, window: null, window_share: null, window_says: "no window", window_cell: "no window", due_cell: "-", summary: "no version no rows", oldest: "" })], { unlinked: ["dotfiles: tidy"] }));
   assert.match(cards, /<h2 class="sec" id="sec-cards">Projects <span class="n">2<\/span><\/h2>/);
   assert.doesNotMatch(cards, /qstats|progress is the open version/, "the in-flight count is its state chip");
@@ -217,7 +217,7 @@ const pinOf = (pane, id) => (pane.match(new RegExp(`<div data-pin="${id}"( hidde
 
 test("an opened project is a header and an inner tab strip over Overview, never every epic's tasks", async () => {
   ctx.answers = { "/api/projects/demo/page": page, "/api/projects/demo/lists/systems": plist(P_SYS_COLS, page.systems) };
-  const running = [{ slug: "s1", title: shown("title", "wire the bar"), project: "demo", row: "ar-9", phases: { done: 1, total: 3, shown: "1/3", next: "web" } }];
+  const running = [{ slug: "s1", title: shown("title", "wire the bar"), project: "demo", row: "ar-9", phases: { done: 1, total: 3, shown: "1/3", next: shown("next", "web") } }];
   const flight = { says: { role: "note", text: "In flight: 1 running -> Flow (project:demo)" }, n: 1, level: "neutral", href: "#flow?q=project:demo" };
   const c = card({ running, flight, state: "on track", state_level: "ok", counts: "1 running, 0 waiting, 0 queued; 1 rows #requested, 2 in the inbox", status: NOTE, status_date: "2026-11-05", version_lines: ["v0.2.0: 2 open epics, 5 of 20 points done <b>"] });
   let { head, pane } = draw(list([c]), "bnb/demo");

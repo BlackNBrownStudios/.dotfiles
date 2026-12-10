@@ -22,6 +22,7 @@ pub mod priority;
 pub mod procmap;
 pub mod send;
 pub mod session;
+pub mod sheet_rows;
 pub mod stages;
 pub mod store;
 pub mod tmux;

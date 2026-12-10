@@ -630,7 +630,7 @@ fn apply_sets(p: &mut Post) -> Res<()> {
     Ok(())
 }
 
-/// The pending ask (or the routed one whose hold stands) that already carries `blocker`, the
+/// The pending ask (or the routed one whose sheet row is still open) that already carries `blocker`, the
 /// oldest first; one a reopen made is that ask again.
 fn blocker_ask(env: &Env, blocker: &str) -> Option<PathBuf> {
     let reopen = env.ctx.s("REOPEN_RESUME");
@@ -647,9 +647,9 @@ fn blocker_ask(env: &Env, blocker: &str) -> Option<PathBuf> {
         .map(|(_, f)| f)
 }
 
-/// The ask still open: pending, or routed with its hold standing.
+/// The ask still open: pending, or routed with its sheet row still open (`routed_stands`).
 fn still_open(env: &Env, a: &Ask) -> bool {
-    a.get("status") == "pending" || route::routed_hold_stands(env, a)
+    a.get("status") == "pending" || route::routed_stands(env, a)
 }
 
 /// This session waits on the shared ask too: its id on the ask, under the project lock.
@@ -729,7 +729,7 @@ fn joined_reply(env: &Env, file: &Path, subj: &str, head: &str, wait: bool) -> O
     let a = env.ask(file);
     let id = stem(file);
     if a.routed() {
-        eprintln!("agent-ask post: no ask filed: {head} is already an action on the human's sheet (ask {id}); work that needs it waits on 'agent-hold check {}', and its release tells this session.", a.get("routed_hold"));
+        eprintln!("agent-ask post: no ask filed: {head} is already an action on the human's sheet; ask {id} stands for it while the row is open, and closing the row answers it and tells this session.");
         return (String::new(), EX_BAD_CALL);
     }
     if attended() {

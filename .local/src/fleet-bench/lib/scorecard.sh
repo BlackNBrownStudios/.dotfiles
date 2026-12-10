@@ -62,7 +62,7 @@ fleet_cost_figure() {
 session_rows() {
   local t="$1" spend
   spend=$(spend_by_session "$t") || spend=null
-  bench_store session-rows --stats <(window_stats "$t") --outcomes <(outcomes_latest) --spend <(printf '%s\n' "$spend") \
+  bench_store session-rows --stats <(window_stats "$t") --outcomes <(outcomes_by_session '{prs_merged, reverted_7d, cost_usd, edits, activity, tool_errors: .hard_errors.tool_errors}') --spend <(printf '%s\n' "$spend") \
     --ci <(ci_window "$t")
 }
 

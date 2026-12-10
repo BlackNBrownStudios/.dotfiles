@@ -47,8 +47,8 @@ pub(super) fn row(r: &QueueRow, p: Palette) -> Vec<Cell> {
         _ => "-".into(),
     };
     let mut title = i.title();
-    if let Some(n) = &i.note {
-        title = format!("{title}  ({n})");
+    if let Some(n) = i.note.as_ref().filter(|n| !n.is_empty()) {
+        title = format!("{title}  ({})", n.full());
     }
     let prio = or_dash(Some(&i.priority));
     let ci = r.val("ci").shown();
