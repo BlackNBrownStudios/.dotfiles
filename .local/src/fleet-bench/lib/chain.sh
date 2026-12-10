@@ -362,7 +362,7 @@ chain_links() {
 # chain_release <now> -> release_overdue and version_tag_drift
 chain_release() {
   local projects rel
-  if projects=$(projects_rollup) && rel=$(release_kpis "$1" "$projects"); then bench_store chain-release <<<"$rel"
+  if projects=$(projects_rollup) && rel=$(release_kpis "$1" "$projects") && bench_store chain-release <<<"$rel"; then :
   else printf '%s=?\n' release_overdue version_tag_drift; fi
 }
 
