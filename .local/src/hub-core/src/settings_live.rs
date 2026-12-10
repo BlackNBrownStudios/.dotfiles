@@ -238,7 +238,7 @@ fn names(dir: &Path, ext: &str) -> Result<Vec<String>, String> {
 
 /// The quarantine on `name` still in force at `now`, or none: a missing or empty file is none (the
 /// loop empties it when the quarantine ends), a past UNTIL is none, and a file that does not parse is
-/// none too, so the watch reads as the loop reads it (`watch_quarantine_open`).
+/// none too, so the watch reads as the loop reads it (fleet-bench's `watch::quarantine_open`).
 fn quarantine_of(paths: &Paths, name: &str, now: i64) -> Option<Quarantine> {
     let text = std::fs::read_to_string(paths.quarantine.join(format!("{name}.quarantine"))).ok()?;
     let mut f = text.lines().next()?.splitn(4, ' ');

@@ -642,6 +642,17 @@ key_of() {
   assert_output 1
 }
 
+@test "triage: a watch read that fails retires no watch row: unread is not recovered" {
+  triage_setup
+  watch spend TRIP -25200 high
+  board_row ' ' 'check(watch): spend tripped since 2026-11-01, expected: spend is healthy.'
+  # a flag the binary refuses fails every watch-reds call, as a stale or missing build does
+  export TRIAGE_WATCH_HIGH_AFTER=x
+  run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_output --partial 'retire: cannot read the watch keys'
+  refute_output --partial 'retire: check(watch): spend'
+}
+
 @test "triage: a watch at ERROR keeps its row: a probe that could not run is not a recovery" {
   triage_setup
   watch drift ERROR -90000 normal

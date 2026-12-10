@@ -1236,12 +1236,8 @@ fleet-bench	board_reads	.local/src/fleet-bench/lib/board.sh
 fleet-bench	cmd_churn	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	cmd_startup	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	cmd_effect	.local/src/fleet-bench/lib/kpi.sh
-fleet-bench	watch_sev	.local/src/fleet-bench/lib/reds.sh
-fleet-bench	watch_after	.local/src/fleet-bench/lib/reds.sh
 fleet-bench	watch_paused	.local/src/fleet-bench/lib/reds.sh
-fleet-bench	watch_tripped_since	.local/src/fleet-bench/lib/reds.sh
 fleet-bench	failed_units	.local/src/fleet-bench/lib/reds.sh
-fleet-bench	triage_alert_rows	.local/src/fleet-bench/lib/reds.sh
 fleet-bench	triage_rows	.local/src/fleet-bench/lib/reds.sh
 fleet-bench	log_lines	.local/src/fleet-bench/lib/reds.sh
 fleet-bench	triage_log_rows	.local/src/fleet-bench/lib/reds.sh
