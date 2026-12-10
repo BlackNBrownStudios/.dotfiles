@@ -408,6 +408,44 @@ SH
   assert_called "agent-panel send --pane %9 Answer to ask $id: fix (the judge, ship_deploy"
 }
 
+@test "delay: assume-due judges again a live wait-0 verdict left pending, one ask a pass, and answers it while it stays live (ar-8709)" {
+  delay_setup
+  # Posted while their cell was not live, each keeps a take-recommend verdict with no answer and no arm.
+  local a b; a="$(AGENT_ASK_DELAY_RULES=other@repo=0 armed sid-1 'fix the flake?')"
+  b="$(AGENT_ASK_DELAY_RULES=other@repo=0 armed sid-2 'fix that flake?')"
+  run "$AGENT_ASK" show "$a"
+  assert_line 'status: pending'; assert_line 'judge: take-recommend'; refute_line --partial 'assume_at:'
+  # calls: a fingerprint of every judge call so far, so a pass that calls no judge leaves it.
+  calls() { cksum < "$BATS_TEST_TMPDIR/judge.calls"; }
+  local before; before="$(calls)"
+  # Judged just now, a post may still be settling them, so the pass leaves both.
+  AGENT_ASK_DELAY_RULES=ship_deploy@repo=0 "$AGENT_ASK" assume-due 2>/dev/null
+  touch -d '-2 hours' "$(ask_file "$a")"; touch -d '-1 hour' "$(ask_file "$b")"
+  # A waiting cell is the arm's: neither is judged again.
+  AGENT_ASK_DELAY_RULES=ship_deploy@repo=30 "$AGENT_ASK" assume-due 2>/dev/null
+  assert_equal "$(calls)" "$before"
+  grep -qx 'status: pending' "$(ask_file "$a")"; grep -qx 'status: pending' "$(ask_file "$b")"
+  # At 0 the oldest is judged again and answered; the other waits for the next pass.
+  run --separate-stderr env AGENT_ASK_DELAY_RULES=ship_deploy@repo=0 "$AGENT_ASK" assume-due
+  assert_success
+  assert_equal "$(grep -c "agent-ask: $a answered fix: judged again, its live verdict was left pending" <<<"$stderr")" 1
+  run "$AGENT_ASK" show "$a"
+  assert_line 'status: answered'; assert_line 'answer: fix'; assert_line 'answered_by: judge'
+  refute_line --partial 'assume_at:'
+  grep -qx 'status: pending' "$(ask_file "$b")"
+  # The judge now sends the other to the human: it stays pending, and later passes leave it.
+  fake_judge "$(score knowledge)"
+  touch -d '-1 hour' "$(ask_file "$b")"
+  run --separate-stderr env AGENT_ASK_DELAY_RULES=ship_deploy@repo=0 "$AGENT_ASK" assume-due
+  assert_success
+  refute [ -n "$(grep "answered" <<<"$stderr")" ]
+  run "$AGENT_ASK" show "$b"
+  assert_line 'status: pending'; refute_line 'judge: take-recommend'
+  touch -d '-1 hour' "$(ask_file "$b")"; before="$(calls)"
+  AGENT_ASK_DELAY_RULES=ship_deploy@repo=0 "$AGENT_ASK" assume-due 2>/dev/null
+  assert_equal "$(calls)" "$before"
+}
+
 @test "delay: recommend drops the arm, and sweep arms again keeping the clock on the same answer" {
   sandbox_runner_on ask-judge
   export AGENT_ASK_DELAY_RULES=ship_deploy@repo=30
