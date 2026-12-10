@@ -910,7 +910,7 @@ pub fn costs(k: &crate::costs::Costs) -> Card {
         .budget
         .needs
         .iter()
-        .map(|n| row(n.clone(), "budget", Level::Warn, None));
+        .map(|n| row(n.full(), "budget", Level::Warn, None));
     let head = (!k.burn.head.is_empty()).then(|| {
         row(
             k.burn.head.clone(),

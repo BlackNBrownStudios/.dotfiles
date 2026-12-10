@@ -25,6 +25,8 @@ use std::sync::OnceLock;
 use chrono::{DateTime, Local, TimeZone};
 use serde::{Deserialize, Serialize};
 
+use agent_core::conf::{assignments, kv, langfuse_sessions};
+
 use crate::display::Shown;
 use crate::jobs::systemd::AGENTCTL_PREFIX;
 use crate::jobs::{self, Job, State};
@@ -711,42 +713,6 @@ impl Conf {
     }
 }
 
-/// A conf's (or a role's) `KEY=value` lines as agentctl sources them, in file order. Quotes are
-/// stripped and `$HOME` expanded; nothing fancier is. A comment or a line whose left side is not
-/// a shell name is skipped.
-fn assignments(text: &str, home: &str) -> Vec<(String, String)> {
-    let mut out = vec![];
-    for l in text.lines() {
-        let l = l.trim();
-        let l = l.strip_prefix("export ").unwrap_or(l);
-        let Some((k, v)) = l.split_once('=') else {
-            continue;
-        };
-        if k.is_empty() || !k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-            continue;
-        }
-        let v = v.trim();
-        let v = v
-            .strip_prefix('"')
-            .and_then(|x| x.strip_suffix('"'))
-            .or_else(|| v.strip_prefix('\'').and_then(|x| x.strip_suffix('\'')))
-            .unwrap_or(v);
-        out.push((
-            k.to_string(),
-            v.replace("${HOME}", home).replace("$HOME", home),
-        ));
-    }
-    out
-}
-
-/// The `assignments` for the keys asked for; a later line wins, as in the shell.
-fn kv(text: &str, keys: &[&str], home: &str) -> HashMap<String, String> {
-    assignments(text, home)
-        .into_iter()
-        .filter(|(k, _)| keys.contains(&k.as_str()))
-        .collect()
-}
-
 /// One runner's conf, for the keys the tab shows.
 pub fn parse_conf(name: &str, text: &str, home: &str, state: &Path) -> Conf {
     let kv = kv(
@@ -871,20 +837,6 @@ fn registry(
         prompt: c.prompt.clone(),
         calls: calls.get(&c.name).cloned().unwrap_or_default(),
         eval: evals.get(&c.name).cloned(),
-    }
-}
-
-/// `<SO_LF_URL>/project/<SO_LF_PROJECT>/sessions/` from nightly-measure.conf, as agent-ask's
-/// trace builds it; empty when either is unset.
-fn langfuse_sessions(conf: &Path) -> String {
-    let home = std::env::var("HOME").unwrap_or_default();
-    let text = std::fs::read_to_string(conf).unwrap_or_default();
-    let kv = kv(&text, &["SO_LF_URL", "SO_LF_PROJECT"], &home);
-    match (kv.get("SO_LF_URL"), kv.get("SO_LF_PROJECT")) {
-        (Some(u), Some(p)) if !u.is_empty() && !p.is_empty() => {
-            format!("{}/project/{p}/sessions/", u.trim_end_matches('/'))
-        }
-        _ => String::new(),
     }
 }
 

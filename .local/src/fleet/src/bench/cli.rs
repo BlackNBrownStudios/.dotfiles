@@ -155,7 +155,7 @@ pub(super) fn whole<T: std::str::FromStr>(c: &Call, flag: &str) -> Result<T, Str
 }
 
 /// The one JSON value on stdin (a board report).
-fn stdin_value() -> Result<json::Value, Fail> {
+pub(super) fn stdin_value() -> Result<json::Value, Fail> {
     json::stream(&text_of(None)?)
         .next()
         .and_then(Result::ok)
@@ -164,7 +164,7 @@ fn stdin_value() -> Result<json::Value, Fail> {
 }
 
 /// Every JSON value on stdin, failing on one that does not parse.
-fn stdin_values() -> Result<Vec<json::Value>, Fail> {
+pub(super) fn stdin_values() -> Result<Vec<json::Value>, Fail> {
     board::values_in(&text_of(None)?, "stdin").map_err(Fail::Read)
 }
 
@@ -322,7 +322,7 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         "loop-episodes" => op_loop(c)?,
         "health-rows" => op_health(c)?,
         _ if sample_op(c)? || eta::op(c)? => {}
-        _ if prom_op(c)? => {}
+        _ if prom_op(c)? || super::reds_ops::op(c)? => {}
         op if op.starts_with("review-") => review_op(c)?,
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "startup" => return startup_op(c),
@@ -976,7 +976,7 @@ fn requests_op(c: &Call) -> Result<(), Fail> {
 }
 
 /// A finite number of at least 0, as `--argjson` took it (it refused nan and inf).
-fn number(c: &Call, flag: &str) -> Result<f64, String> {
+pub(super) fn number(c: &Call, flag: &str) -> Result<f64, String> {
     need(c, flag)?
         .parse()
         .ok()

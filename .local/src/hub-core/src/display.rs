@@ -337,6 +337,27 @@ pub mod read {
         with(d, Role::Chip, Shown::chip)
     }
 
+    fn list<'de, D: Deserializer<'de>>(
+        d: D,
+        role: Role,
+        make: fn(&str) -> Shown,
+    ) -> Result<Vec<Shown>, D::Error> {
+        Ok(Vec::<Raw>::deserialize(d)?
+            .into_iter()
+            .map(|r| r.shown(role, make))
+            .collect())
+    }
+
+    /// [`note`] for a list of them.
+    pub fn notes<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Shown>, D::Error> {
+        list(d, Role::Note, Shown::note)
+    }
+
+    /// [`next`] for a list of them.
+    pub fn nexts<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Shown>, D::Error> {
+        list(d, Role::Next, Shown::next)
+    }
+
     fn with_opt<'de, D: Deserializer<'de>>(
         d: D,
         role: Role,
@@ -358,15 +379,6 @@ pub mod read {
     /// [`next`] for an optional field, read as `note_opt` is.
     pub fn next_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Shown>, D::Error> {
         with_opt(d, Role::Next, Shown::next)
-    }
-
-    /// [`note`] for a list (a page's `errors`): a kept read written before the field was a
-    /// [`Shown`] holds plain strings, a newer one the written form.
-    pub fn notes<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Shown>, D::Error> {
-        Ok(Vec::<Raw>::deserialize(d)?
-            .into_iter()
-            .map(|r| r.shown(Role::Note, Shown::note))
-            .collect())
     }
 }
 
@@ -859,9 +871,9 @@ mod tests {
     fn fake_pages() -> Vec<(&'static str, Value)> {
         let briefing = crate::briefing::Briefing {
             headline: Shown::note("Two things need you."),
-            needs: vec!["Answer the ask in the dotfiles session".into()],
-            decisions: vec!["Take yes on: ship it? (dotfiles, 2h, ask a1)".into()],
-            landed: vec!["Merged 4 changes".into()],
+            needs: vec![Shown::next("Answer the ask in the dotfiles session")],
+            decisions: vec![Shown::next("Take yes on: ship it? (dotfiles, 2h, ask a1)")],
+            landed: vec![Shown::note("Merged 4 changes")],
             ..Default::default()
         };
         let row = crate::tasks::Row {
