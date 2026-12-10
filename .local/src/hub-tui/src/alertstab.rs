@@ -8,7 +8,7 @@
 
 use hub_core::alerts::{Alert, Alerts};
 use hub_core::home::{Chip, Level};
-use hub_core::layout::{self, Tab, FOLD_ROWS};
+use hub_core::layout::{self, FOLD_ROWS};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
@@ -48,11 +48,6 @@ pub fn row_id(a: &Alert) -> RowId {
     (a.source.clone(), a.what.full().to_string(), a.place.clone())
 }
 
-/// Alerts' layout entry: its sections and inner tabs.
-pub fn tab() -> &'static Tab {
-    layout::resolve("alerts").expect("alerts is a layout tab")
-}
-
 fn status(l: Level) -> Option<f64> {
     match l {
         Level::Ok => Some(0.0),
@@ -80,7 +75,7 @@ impl AlertsView {
 
     /// The inner tab shown.
     pub fn on(&self) -> &'static str {
-        layout::inner_tab(tab(), Some(self.inner)).map_or("", |i| i.id)
+        layout::inner_tab(innertabs::of("alerts"), Some(self.inner)).map_or("", |i| i.id)
     }
 
     /// The page as lines, and where each section starts: the strip, then the inner tab's
@@ -97,7 +92,8 @@ impl AlertsView {
         let word = hub_core::alerts::head_word(a.level);
         let c = &a.counts;
         let strip = |i: &layout::Inner| a.strip.get(i.id).copied().unwrap_or(0);
-        let mut l = vec![innertabs::strip_of(tab().inner, self.on(), strip, p, w)];
+        let t = innertabs::of("alerts");
+        let mut l = vec![innertabs::strip_of(t.inner, self.on(), strip, p, w)];
         l.push(clip_line(
             Line::from(vec![
                 Span::styled("ALERTS  ", p.head()),
@@ -123,7 +119,6 @@ impl AlertsView {
             at.push((name, l.len()));
             l.extend(lines);
         };
-        let t = tab();
         let shown = layout::inner_tab(t, Some(self.on())).map_or(&[][..], |i| i.sections);
         let mut row = None;
         for &sec in t.sections {
