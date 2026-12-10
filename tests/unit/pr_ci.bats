@@ -191,7 +191,7 @@ $(idjob gate FAILURE 7 13 2026-12-07T10:10:05Z 2026-12-07T10:10:09Z)
 }
 
 # ar-8513: fleet-sessions' jobs_unstarted reads a job's facts through the same 0-step rule infra does.
-@test "job_unstarted: a failed job with no step is unstarted; a step, a cancel or an unread step list is not" {
+@test "job_unstarted: a failed job with no step (or no step list) is unstarted; a step or a cancel is not" {
   local f
   for f in '{"conclusion":"failure","steps":[]}' '{"conclusion":"failure"}'; do
     jq -e "$CI_JQ"' job_unstarted' <<<"$f" >/dev/null || fail "unstarted read as a code red: $f"
