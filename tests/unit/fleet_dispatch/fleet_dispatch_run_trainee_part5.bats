@@ -14,7 +14,7 @@ load 'fleet_dispatch_run_trainee'
   export ACCT_FLEET_CAP=6 DISPATCH_TRAINEE_REVIEW_HOURS=6
   fleet_state 8
   d="$HOME/.local/state/agentctl/dispatch/trainee"; mkdir -p "$d"
-  local s lane='{"candidates":[{"harness":"gotrain","model":"glm"}],"points":1,"max_waiting":5,"review_batch":5,"reviewer":"opus","reviewer_model":"opus"}'
+  local lane='{"candidates":[{"harness":"gotrain","model":"glm"}],"points":1,"max_waiting":5,"review_batch":5,"reviewer":"opus","reviewer_model":"opus"}'
   for s in w-1 w-2; do
     agent-queue add --project game --slug "$s" --tags tier1 "Fix the $s label #pts/1" >/dev/null
     agent-queue set "$s" agent=gotrain trainee=gotrain:glm >/dev/null
@@ -46,10 +46,11 @@ load 'fleet_dispatch_run_trainee'
   fleet_state 8
   d="$HOME/.local/state/agentctl/dispatch/trainee"; mkdir -p "$d"
   local s lane='{"candidates":[{"harness":"gotrain","model":"glm"}],"points":1,"max_waiting":5,"review_batch":1,"reviewer":"opus","reviewer_model":"opus"}'
-  for s in l-1 l-2; do
-    agent-queue add --project game --slug "$s" --tags tier1 "Fix the $s label #pts/1" >/dev/null
-    agent-queue set "$s" trainee=gotrain:glm "pr=o/game#1$s" pr_owner=land mode=oneshot >/dev/null
-  done
+  trainee_lander() {
+    agent-queue add --project game --slug "$1" --tags tier1 "Fix the $1 label #pts/1" >/dev/null
+    agent-queue set "$1" trainee=gotrain:glm "pr=o/game#1$1" pr_owner=land mode=oneshot >/dev/null
+  }
+  trainee_lander l-1
   # A diff waiting for review too: the batch would be due at review_batch 1.
   agent-queue add --project game --slug w-1 --tags tier1 "Fix the w-1 label #pts/1" >/dev/null
   agent-queue set w-1 agent=gotrain trainee=gotrain:glm >/dev/null
@@ -58,7 +59,9 @@ load 'fleet_dispatch_run_trainee'
   TRAINEE_LANE=$lane run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial "started queue item l-1 on the trainee floor: the land session of a trainee's PR"
   assert_equal "$(agent-queue show l-1 --json | jq -r .state)" running
-  # While it runs, neither the second lander nor the batch review starts.
+  # While it runs, neither a second lander (filed now: a pass starts every item the gates allow, so a lander
+  # queued beside l-1 would also take the ordinary start) nor the batch review starts.
+  trainee_lander l-2
   TRAINEE_LANE=$lane run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial "trainee floor: 1 trainee PR session(s) wait while l-1, the trainee review running, finishes"
   assert_output --partial 'trainee floor: 1 diff(s) wait while l-1, the trainee review running, finishes'

@@ -8,7 +8,6 @@ load 'fleet_dispatch_run_floors'
 @test "memory room: with none here an item places on a worker or waits, and a red no worker may run waits too (ar-7433 P6)" {
   project game beta "$SANDBOX/repos/game"
   acct main:ok
-  export DISPATCH_PER_PASS=3
   # Half a session above the 20% floor.
   printf 'MemTotal: 10485760 kB\nMemAvailable: 2621440 kB\n' > "$DISPATCH_MEMINFO"
   agent-queue add --project game --slug hi --priority high "plain high" >/dev/null

@@ -138,6 +138,7 @@ load 'fleet_dispatch_run_holds'
 
 
 @test "a red past the ceiling routes only to a harness that can hold the red-fix gate" {
+  export ACCT_FLEET_CAP=1
   route_ready
   srcs codex:ok:1 reserve:ok:20
   export DISPATCH_CLEANUP_PROJECTS=game

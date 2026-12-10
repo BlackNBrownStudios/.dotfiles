@@ -142,8 +142,6 @@
 .local/src/agent-ask/agent-ask AGENT_ASK_JUDGE_TIMEOUT
 .local/src/agent-ask/agent-ask AGENT_ASK_LIVE_BAR
 .local/src/agent-ask/agent-ask AGENT_ASK_QUESTION_MAX
-.local/src/agent-ask/lib/deliver.sh AGENT_ASK_WAIT_TIMEOUT
-.local/src/agent-ask/lib/deliver.sh AGENT_ASK_WAIT_TIMEOUT
 .local/src/agent-ask/lib/post.sh CLAUDE_CODE_SESSION_ATTENDED
 .local/src/agent-ask/lib/post.sh CLAUDE_CODE_SESSION_ATTENDED
 .local/src/agent-core/src/agent.rs HARNESS_IDLE_SECS
@@ -363,7 +361,6 @@
 .local/src/fleet-dispatch/lib/queue.sh OTHER_PASS
 .local/src/fleet-dispatch/lib/queue.sh OTHER_PASS
 .local/src/fleet-dispatch/lib/queue.sh OTHER_PASS
-.local/src/fleet-dispatch/lib/queue.sh PASS_AT_CAP
 .local/src/fleet-dispatch/lib/queue.sh PREEMPTED
 .local/src/fleet-dispatch/lib/queue.sh SHARE_LET_GO
 .local/src/fleet-dispatch/lib/queue.sh SHARE_LET_GO

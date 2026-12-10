@@ -8,7 +8,7 @@ use super::reply::{oneline, picked_option};
 use super::route;
 use super::set::{pair, Pair};
 use super::state::{self, Said};
-use super::sys::{self, Env, Opt};
+use super::sys::{self, Env};
 use super::{EX_BAD_CALL, EX_MISSING};
 use agent_core::asks::{named_options, pipe_fields, Ask};
 use std::path::Path;
@@ -138,15 +138,6 @@ fn say(quiet: bool, msg: &str) {
     }
 }
 
-/// Send the delivery still queued on ask `id` now (the bash `cmd_deliver`, until its port).
-fn deliver_now(id: &str) {
-    let o = Opt {
-        mute: true,
-        ..Opt::default()
-    };
-    sys::bash("cmd_deliver \"$1\"", &[id], &o);
-}
-
 /// Why an agent may not answer this ask, said whole, or None when it may: only a pending ask, and
 /// only one `agent_refused` lets through.
 fn agent_may_not(ask: &Ask, f: &Path, id: &str, said: &str) -> Option<String> {
@@ -173,7 +164,9 @@ fn beside_blocked(env: &Env, f: &Path, id: &str) -> bool {
     if env.ask(f).get("delivery") != "queued" {
         return false;
     }
-    deliver_now(id);
+    // A delivery still queued goes out now, before the beside answer queues the next; quietly, as the
+    // bash's muted deliver_now ran it: the refusal below is the one line said.
+    super::deliver::deliver_one(env, f);
     let waiting = env.ask(f);
     if waiting.get("delivery") != "queued" {
         return false;

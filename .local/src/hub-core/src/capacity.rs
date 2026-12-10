@@ -130,8 +130,7 @@ fn live_part(sessions: &[Value], h: Option<&Value>) -> (Part, usize, usize) {
         ))
     });
     let units = units.map_or("run units unknown".to_string(), |(u, m)| {
-        let per = h.and_then(|h| h["per_pass"].as_i64()).unwrap_or(0);
-        format!("{u}/{m} run units, {per} per pass")
+        format!("{u}/{m} run units")
     });
     let unlinked = live.iter().filter(|s| is_unlinked(s)).count();
     let sub = format!("{hand} hand, {run} dispatched ({units}), {other} other");
@@ -306,7 +305,7 @@ mod tests {
         let c = build(
             &sessions(),
             Sources {
-                headroom: Some(json!({"live_runs":2,"max_live":40,"per_pass":3})),
+                headroom: Some(json!({"live_runs":2,"max_live":40})),
                 timers: Some(on()),
                 ..Sources::default()
             },
@@ -315,21 +314,21 @@ mod tests {
         assert_eq!(c.unlinked, 1);
         assert_eq!(
             c.parts[0].text,
-            "4 live: 2 hand, 1 dispatched (2/40 run units, 3 per pass), 1 other"
+            "4 live: 2 hand, 1 dispatched (2/40 run units), 1 other"
         );
         assert!(c.parts.iter().all(|p| !p.warn && p.action.is_none()));
         // A memory room under the pace target is the size the header names.
         let c = build(
             &sessions(),
             Sources {
-                headroom: Some(json!({"live_runs":2,"max_live":40,"units_max":6,"per_pass":3})),
+                headroom: Some(json!({"live_runs":2,"max_live":40,"units_max":6})),
                 timers: Some(on()),
                 ..Sources::default()
             },
         );
         assert_eq!(
             c.parts[0].text,
-            "4 live: 2 hand, 1 dispatched (2/6 run units, 3 per pass), 1 other"
+            "4 live: 2 hand, 1 dispatched (2/6 run units), 1 other"
         );
     }
 
@@ -338,7 +337,7 @@ mod tests {
         let c = build(
             &sessions(),
             Sources {
-                headroom: Some(json!({"live_runs":2,"max_live":40,"per_pass":3,"held":"HOLD"})),
+                headroom: Some(json!({"live_runs":2,"max_live":40,"held":"HOLD"})),
                 timers: Some(on()),
                 ..Sources::default()
             },
@@ -349,7 +348,7 @@ mod tests {
             (
                 "LIVE".into(),
                 "4".into(),
-                "2 hand, 1 dispatched (2/40 run units, 3 per pass), 1 other".into()
+                "2 hand, 1 dispatched (2/40 run units), 1 other".into()
             )
         );
         assert_eq!(c.parts[1].name, "DISPATCH");
@@ -462,7 +461,7 @@ mod tests {
             &[],
             Sources {
                 headroom: Some(
-                    json!({"live_runs":0,"max_live":40,"per_pass":3,"held":"fleet-assess says HOLD"}),
+                    json!({"live_runs":0,"max_live":40,"held":"fleet-assess says HOLD"}),
                 ),
                 timers: Some(on()),
                 ..Sources::default()
@@ -476,14 +475,10 @@ mod tests {
         let d = std::env::temp_dir().join(format!("hub-capacity-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let h = d.join("headroom.json");
-        std::fs::write(
-            &h,
-            r#"{"live_runs":2,"max_live":40,"per_pass":3,"held":null}"#,
-        )
-        .unwrap();
+        std::fs::write(&h, r#"{"live_runs":2,"max_live":40,"held":null}"#).unwrap();
         let f = Fake::default();
         let c = read(&f, &sessions(), &h);
-        assert!(c.parts[0].text.contains("2/40 run units, 3 per pass"));
+        assert!(c.parts[0].text.contains("2/40 run units"));
         assert!(
             f.calls.borrow().iter().all(|a| a[0] != "fleet-dispatch"),
             "the slow headroom walk is never run"

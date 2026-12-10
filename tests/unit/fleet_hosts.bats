@@ -156,6 +156,43 @@ stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "
   assert_not_called ssh
 }
 
+@test "a call past FLEET_SSH_DEADLINE reads as a host that did not answer, and the run skips that host after it (ar-646)" {
+  # hp-victus out of memory: its sshd kept the link up and the command never returned. The stub's
+  # sleep is that hang; the deadline is what ends it.
+  stub ssh 'echo "ssh $*" >> "$NOTES_FIXTURE/calls.log"; exec sleep 5'
+  export FLEET_SSH_DEADLINE=1 FLEET_SSH_WEDGED_DIR="$BATS_TEST_TMPDIR/wedged"
+  SECONDS=0
+  run -255 fleet_host_run hp-victus fleet-dispatch record --here
+  [ "$SECONDS" -lt 5 ]
+  assert_output --partial 'kb@192.0.2.30 did not finish in 1s'
+  assert_equal "$(grep -c '^ssh ' "$NOTES_FIXTURE/calls.log")" 1
+  run -255 fleet_host_run hp-victus true
+  assert_output --partial 'skipped: a call to it ran past 1s earlier in this run'
+  assert_equal "$(grep -c '^ssh ' "$NOTES_FIXTURE/calls.log")" 1
+}
+
+@test "under a deadline a worker's own exit, its own timeout's 124 included, comes back as it was and marks nothing" {
+  export FLEET_SSH_DEADLINE=30 FLEET_SSH_WEDGED_DIR="$BATS_TEST_TMPDIR/wedged"
+  echo 124 > "$NOTES_FIXTURE/ssh.rc"
+  run -124 fleet_host_run hp-victus timeout 20 true
+  echo 0 > "$NOTES_FIXTURE/ssh.rc"
+  run fleet_host_run hp-victus true
+  assert_success
+  [ ! -e "$FLEET_SSH_WEDGED_DIR/kb@192.0.2.30" ]
+}
+
+@test "an interactive call never gets the deadline, and a call with none set runs ssh bare" {
+  stub timeout 'echo "local-timeout $*" >> "$NOTES_FIXTURE/calls.log"; exit 99'
+  FLEET_SSH_DEADLINE=1 FLEET_SSH_TTY=1 run fleet_host_run hp-victus tmux attach
+  assert_success
+  run fleet_host_run hp-victus true
+  assert_success
+  assert_not_called local-timeout
+  assert_equal "$(grep -c '^ssh ' "$NOTES_FIXTURE/calls.log")" 2
+  FLEET_SSH_DEADLINE=1 run fleet_host_run hp-victus true
+  assert_failure 99
+}
+
 @test "a worker whose login shell is zsh, sh or bash reads every argument back literally, a leading = included" {
   # razer-laptop's login shell is zsh, where a bare =word is the path of a command: printf %q left
   # `has-session -t =<name>` bare, it exited 1 there, and reap read every session on it as gone.

@@ -389,7 +389,7 @@ post_deliver() {
 }
 
 # cmd_post: a queue item's session asks for its item, so `task:` is $AGENT_QUEUE_ITEM unless --task names one:
-# requeue_waiting and ask-resume (the resume item takes that item's row) find it without the session. The
+# deliver (requeue_waiting, fleet ask/deliver.rs) and ask-resume (the resume item takes that item's row) find it without the session. The
 # floor check reads only the poster's own words, never that default.
 cmd_post() {
   local project="" profile="" session="" agent="" task="" kind="question" \

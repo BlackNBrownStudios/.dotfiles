@@ -33,6 +33,33 @@ load 'main'
 
 
 
+@test "pass order: the items the human placed go in pos order, ahead of urgent, chain and short items and behind every red (ar-8544)" {
+  local items
+  items=$(printf '%s\n' '{"slug":"r1","tags":"red"}' '{"slug":"h1","priority":"urgent"}' '{"slug":"s1","short":true}' \
+    '{"slug":"p1","priority":"high","after":"x","plan":"/p.md"}' '{"slug":"b2","pos":2}' '{"slug":"b1","pos":1}' '{"slug":"z","tags":""}' \
+    '{"slug":"r2","tags":"red","pos":3}')
+  assert_equal "$(pass_order "$items" | jq -r .slug | tr '\n' ' ')" 'r1 r2 b1 b2 h1 p1 s1 z '
+  # Negative control: with no pos the same rows keep the urgent, chain, short order.
+  assert_equal "$(pass_order "$(jq -c 'del(.pos)' <<<"$items")" | jq -r .slug | tr '\n' ' ')" 'r1 r2 h1 p1 s1 b2 b1 z '
+}
+
+@test "pass order: a run pass starts two queued rows in the order the human placed them (ar-8544)" {
+  export ACCT_FLEET_CAP=3
+  project game beta "$SANDBOX/repos/game"
+  project app beta "$SANDBOX/repos/app"
+  agent-queue add --project game --slug g1 --priority urgent "game g1" >/dev/null
+  agent-queue add --project app --slug a1 --priority low "app a1" >/dev/null
+  # Negative control first: nothing placed, so the urgent row goes first.
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
+  assert_success
+  assert_equal "$(grep -o 'would start queue item [a-z0-9]*' <<<"$output" | tr '\n' ' ')" 'would start queue item g1 would start queue item a1 '
+  # The human moves the low row up one: the pass follows that order.
+  agent-queue place a1 --up >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
+  assert_success
+  assert_equal "$(grep -o 'would start queue item [a-z0-9]*' <<<"$output" | tr '\n' ' ')" 'would start queue item a1 would start queue item g1 '
+}
+
 @test "pass order: a plan phase with no after: is no chain item, so the short items go ahead of it" {
   local items
   items=$(printf '%s\n' '{"slug":"h1","priority":"urgent"}' '{"slug":"r1","tags":"red","priority":"urgent"}' \
@@ -49,9 +76,9 @@ load 'main'
 
 
 @test "pass order: a run pass starts the reds first, then fills a short class's gap ahead of a cleanup row" {
+  export ACCT_FLEET_CAP=3
   project game beta "$SANDBOX/repos/game"
   project app beta "$SANDBOX/repos/app"
-  export DISPATCH_PER_PASS=3
   agent-queue add --project app --slug r1 --tags 'red cause:a' "fix r1" >/dev/null
   agent-queue add --project app --slug r2 --tags 'red cause:b' "fix r2" >/dev/null
   agent-queue add --project app --slug c1 --priority high --tags 'cleanup tier3' "chore: c1" >/dev/null
@@ -74,7 +101,6 @@ load 'main'
   project game beta "$SANDBOX/repos/game"
   project app beta "$SANDBOX/repos/app"
   acct alt:pace:/home/u/.claude-personal
-  export DISPATCH_PER_PASS=3
   stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
   agent-queue add --project app --slug p --priority high "plain p" >/dev/null
   agent-queue add --project game --slug g1 --priority low "game g1" >/dev/null
