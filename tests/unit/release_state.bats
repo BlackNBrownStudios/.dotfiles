@@ -650,6 +650,13 @@ commit_tag() {
 @test "provenance: a Deployment with no x.y.z is placed by its date, legacy before the line starts (ar-8480)" {
   jq '.trackers.shop.releaseFrom = "v1.0.0"' "$PROJECT_MAP_FILE" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP_FILE"
   git -C "$CODE" -c user.name=t -c user.email=t@t commit -q --allow-empty -m c
+  # No tag to date the line by: a sha stays outside. Tags but no flow tag yet: the line has not
+  # started, so it is legacy.
+  run "$RS" provenance --dated shop abc1234 1795701600
+  assert_equal "$(jq -r .provenance <<<"$output")" outside
+  git -C "$CODE" -c user.name=Kenneth -c user.email=t@t tag -a -m hand shop-v1.0.1
+  run "$RS" provenance --dated shop abc1234 1795701600
+  assert_equal "$(jq -r .provenance <<<"$output")" legacy
   GIT_COMMITTER_DATE=2026-11-20T00:00:00Z git -C "$CODE" -c user.name=cut.yml -c user.email=t@t tag -a -m cut shop-v1.1.0
   # Before the line's oldest flow tag, a sha and `latest` are legacy; the same sha after it is outside.
   reply "$(node abc1234 SUCCESS 2026-11-21T10:00:00Z "" github-actions)" "$(node abc1234 FAILURE 2026-11-11T10:00:00Z "" github-actions)" \
