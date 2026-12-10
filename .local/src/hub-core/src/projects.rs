@@ -318,36 +318,11 @@ pub fn set_prio(
     runner.run(&argv)
 }
 
-/// The project switches the Settings tab writes: a field, and the words it takes. `share` also
-/// takes a whole percent, 1 to 100.
-pub const SWITCHES: &[(&str, &[&str])] = &[
-    ("intake", &["paused", "open"]),
-    ("inbox", &["on", "off"]),
-    ("dispatch", &["on", "core", "backfill", "off"]),
-    ("share", &["none"]),
-];
-
-/// The words of the dispatch switch, `on` first: `notes projects --dispatch` is where they are
-/// defined, and `SWITCHES` is the one list this crate reads them from.
-pub fn dispatch_words() -> &'static [&'static str] {
-    SWITCHES
-        .iter()
-        .find(|(f, _)| *f == "dispatch")
-        .map_or(&[], |(_, words)| *words)
-}
-
-fn switch_value_ok(field: &str, value: &str) -> bool {
-    let Some((_, words)) = SWITCHES.iter().find(|(f, _)| *f == field) else {
-        return false;
-    };
-    words.contains(&value)
-        || (field == "share" && value.parse::<u32>().is_ok_and(|n| (1..=100).contains(&n)))
-}
-
 /// `notes projects --<field> <name> --profile <profile> --set <value>`: the one writer of a
 /// project's switches (`SWITCHES`), each a tag on its page. A paused intake takes no new agent row
 /// but the person's own words; `inbox off` leaves its inbox lines waiting; `dispatch off` starts
-/// none of its rows, `dispatch core` only its core rows, `dispatch backfill` only once no other board has a row that qualifies; a
+/// none of its rows, `dispatch core` only its core rows, `dispatch backfill` only once no other
+/// board has a row that qualifies; a
 /// `share` caps its part of the starts.
 pub fn set_switch(
     runner: &dyn Runner,
@@ -1501,6 +1476,10 @@ pub fn to_json(p: &Projects) -> Value {
     }
     v
 }
+
+mod switches;
+use switches::switch_value_ok;
+pub use switches::{dispatch_words, SWITCHES};
 
 #[cfg(test)]
 mod tests;
