@@ -55,6 +55,15 @@ main { display: grid; grid-template-columns: 1fr; height: calc(100% - var(--head
   main.open:has(> #detail:not([hidden])) { grid-template-columns: minmax(240px, 320px) 1fr; }
   main.open:has(> #detail:not([hidden])) > #side { display: block; overflow-y: auto; min-height: 0; padding: 8px; border-right: 1px solid var(--line); background: var(--panel); }
 }
+/* Under 900px the list is a drawer over the open session (sessions.js sideDrawer): the head's Sessions
+   button, or a swipe, sets main.side-open; the scrim is the tap outside. */
+#side-open, #side-scrim { display: none; }
+@media (max-width: 899px) {
+  main.open #side-open { display: inline-block; }
+  main.open.side-open:has(> #detail:not([hidden])) > #side { display: block; position: fixed; z-index: 31; top: 0; bottom: 0; left: 0; width: min(320px, 86vw); overflow-y: auto; padding: 8px; padding-top: calc(8px + env(safe-area-inset-top, 0px)); border-right: 1px solid var(--line); background: var(--panel); }
+  main.open.side-open:has(> #detail:not([hidden])) > #side-scrim { display: block; position: fixed; inset: 0; z-index: 30; background: color-mix(in srgb, var(--ink) 40%, transparent); }
+}
+@media (max-width: 760px) { .srow { min-height: 44px; } }
 #side .fseg { margin: 0 0 6px; }
 .srow { display: grid; grid-template-columns: auto 1fr; gap: 2px 6px; align-items: center; width: 100%; text-align: left; font: inherit; color: var(--ink); background: none; border: 0; border-radius: var(--radius); padding: 6px 8px; cursor: pointer; }
 .srow:hover { background: var(--fill); }
@@ -108,10 +117,12 @@ textarea { flex: 1; min-height: 40px; max-height: 160px; resize: vertical; font:
 .cstat:empty { display: none; }
 .kb-card.sending button, .kb-card.sending input { pointer-events: none; opacity: .55; }
 .kb-card.sending { cursor: progress; }
-.btn .spin { display: inline-block; vertical-align: -2px; margin-right: 6px; }
-.spin { width: 12px; height: 12px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; flex: none; }
+.btn .spin, button[aria-busy="true"]::before { display: inline-block; vertical-align: -2px; margin-right: 6px; }
+/* A control a write is pending on (ui.js pendingAttrs) spins until the write settles. */
+button[aria-busy="true"]::before { content: ""; box-sizing: border-box; }
+.spin, button[aria-busy="true"]::before { width: 12px; height: 12px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; flex: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .spin { animation: none; border-top-color: var(--line); background: var(--accent); } }
+@media (prefers-reduced-motion: reduce) { .spin, button[aria-busy="true"]::before { animation: none; border-top-color: var(--line); background: var(--accent); } }
 #asks { grid-column: 1 / -1; overflow-y: auto; padding: 16px; }
 .kb-card .meta { font-size: var(--fs-sm); color: var(--muted); margin-bottom: 6px; font-family: var(--mono); }
 .kb-card .q:not(.md) { white-space: pre-wrap; margin-bottom: 10px; }
@@ -238,19 +249,26 @@ a.rprob:hover .rpw { text-decoration: underline; }
 .rsw:disabled { opacity: .6; cursor: wait; }
 @media (max-width: 640px) {
   .rail { flex-direction: column; flex-wrap: nowrap; }
-  .rnode { flex-direction: row; gap: 10px; padding: 4px 2px 4px 22px; flex: none; }
+  /* One line per stage: its count and name first, never cut; each subline and strip line under it on its own line. The dot sits on the first line. */
+  .rail { --rail-y: 16px; } /* the first line's middle: the dot and the connector both start from it */
+  .rnode { flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 0 10px; padding: 4px 2px 4px 22px; flex: none; text-align: left; }
   .rnode::before { top: 0; bottom: 0; left: 7px; right: auto; width: 2px; height: auto; }
-  .rnode:nth-child(1 of .rnode)::before { left: 7px; top: 50%; } .rnode:nth-last-child(1 of .rnode)::before { right: auto; bottom: 50%; }
+  .rnode:nth-child(1 of .rnode)::before { left: 7px; top: var(--rail-y); } .rnode:nth-last-child(1 of .rnode)::before { right: auto; bottom: auto; height: var(--rail-y); }
   .rpick { flex-direction: row; gap: 10px; } .rsw { margin-top: 0; }
-  .rdot { top: calc(50% - 6px); left: 8px; }
+  .rcount, .rlabel { flex: none; white-space: nowrap; }
+  .rnode > .rsub { flex: 1 0 100%; min-width: 0; overflow-wrap: anywhere; }
+  .rdot { top: calc(var(--rail-y) - 6px); left: 8px; } .rnode.arrow .rdot { top: calc(var(--rail-y) - 5px); }
 }
 .qhold { font-size: var(--fs-sm); color: var(--b-stalled); margin-bottom: 6px; }
 .badge-line { margin: 6px 0; }
 .more { padding: 4px 8px; }
 .qitem .btn.quiet { margin-left: auto; border-color: transparent; background: none; color: var(--muted); }
-/* A setting's own editor row (settings.js settingsEditor): a setting edited on its card, not a create form. */
+/* A control row of fields and buttons edited in place (settings-live.js, alerts.js, projects.js), not a create form. */
 .set-row { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
-.set-row input, .set-row select { font: inherit; color: var(--ink); background: var(--fill); border: 1px solid var(--line); border-radius: var(--radius); padding: 4px 6px; }
+/* setrow.js: a setting's row; its label is the button that opens its detail. */
+.setrows .slab { font: inherit; font-weight: 600; color: var(--ink); background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
+.setrows input[type="number"] { width: 8em; }
+.set-row input, .set-row select, .setrows input, .setrows select { font: inherit; color: var(--ink); background: var(--fill); border: 1px solid var(--line); border-radius: var(--radius); padding: 4px 6px; }
 .qitem select, .tqbar select, .tqbar input[data-tsearch] { font: inherit; color: var(--ink); background: var(--fill); border: 1px solid var(--line); border-radius: var(--radius); padding: 4px 6px; }
 .board { grid-column: 1 / -1; overflow-y: auto; padding: 16px; }
 /* Sessions (static/watch.js, shepherd.js, sessions.js): the overview row, the open session's folded
@@ -378,6 +396,9 @@ h3.sub { font-size: var(--fs-md); margin: 12px 0 6px; }
 .tqf { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .tqf:empty { display: none; }
 .kb-tiles.roomy { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.kb-tiles.stats { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); margin-bottom: 6px; }
+.kb-tiles.stats .tv { font-size: var(--fs-xl); overflow-wrap: anywhere; }
+.kb-tiles.stats .ts1 { font-size: var(--fs-sm); overflow-wrap: anywhere; }
 .daynav b { margin: 0 6px; font-family: var(--mono); }
 .daynav .btn:disabled { opacity: .4; cursor: default; }
 .tpager { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px 0; }
@@ -494,9 +515,15 @@ span.warn { color: var(--b-stalled); }
 /* Jobs tab */
 .btn.sm, .btn.sm.primary { padding: 2px 8px; font-size: var(--fs-sm); margin: 0 2px 4px 0; }
 .tbl tr.jr, .tbl tr.wr, .tbl tr.prop, .tbl tr.qr { cursor: pointer; }
+/* A row that can be dragged (table.js tblDragRow) and the line where a drop lands. */
+.tbl tr[data-drag] { cursor: grab; }
+.tbl tr.drop-above td { border-top: 2px solid var(--accent); }
+.tbl tr.drop-below td { border-bottom: 2px solid var(--accent); }
 /* Board and Queue title cells wrap, breaking a long word or PR ref anywhere, so the table never outgrows the screen. */
 .tbl td.btitle, .tbl td.bepic, .tbl td.bwhen { white-space: normal; overflow-wrap: anywhere; }
 .tbl td.btitle { min-width: 28ch; }
+/* The tree chip: a story under its epic, a subtask under its story (--d is the row's depth, board.rs). */
+.tbl td.btitle[style] { padding-left: calc(10px + 3ch * var(--d)); }
 .tbl td.bepic { min-width: 12ch; max-width: 28ch; }
 .tbl td.bwhen { min-width: 9ch; max-width: 18ch; }
 .tbl .bt { font-weight: 600; font-size: var(--fs-md); }
@@ -514,6 +541,7 @@ span.warn { color: var(--b-stalled); }
 /* Schedules and Stack (a table given the class by tblPanel): an open row reads at the box's width, however far the table is scrolled. */
 .sched { container-type: inline-size; }
 .sdet { position: sticky; left: 10px; max-width: calc(100cqw - 20px); overflow-wrap: anywhere; }
+.sdet .why { white-space: pre-line; }
 /* An opened Stack flow (stack.js flowHead): its identity and facts as a head, the doc under it at a reading width. */
 .fhead { margin: 2px 0 10px; }
 .ftitle { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
@@ -593,6 +621,10 @@ pre.joblog { font: var(--fs-sm)/1.4 var(--mono); white-space: pre-wrap; overflow
   .stiles .kb-tile { flex-direction: row; align-items: center; gap: 6px; min-height: 40px; padding: 4px 10px 4px 12px; }
   .stiles .tv { font-size: var(--fs-lg); }
   .stiles .ts1 { display: none; }
+  /* The Sessions header and the Space head: two tiles a row, a smaller figure, so the table is not pushed off the first screen. */
+  .kb-tiles.stats { grid-template-columns: repeat(2, 1fr); gap: 6px; }
+  .kb-tiles.stats .kb-tile { padding: 6px 10px; }
+  .kb-tiles.stats .tv { font-size: var(--fs-lg); }
   /* A row on a phone: its lead wraps at full width, its glance sits under it, the rest wait for a
      tap (table.js stamps the roles). Direct children only, so a table nested in a detail is left alone. */
   .tsort { display: inline-block; }

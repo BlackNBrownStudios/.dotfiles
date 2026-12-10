@@ -36,23 +36,10 @@ fn the_log_view_stamps_every_pr_with_its_project_and_carries_the_grid() {
 }
 
 #[test]
-fn each_bench_session_is_named_by_its_plans_heading_else_its_plans_file_name() {
-    let dir = std::env::temp_dir().join(format!("hub-core-bench-names-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let plan = dir.join("ucp-145.md");
-    std::fs::write(
-        &plan,
-        "# ucp-145: first premium sets, Legends and own heroes\n",
-    )
-    .unwrap();
-    let rec = serde_json::json!({"bench": {"sessions": [
-            {"plan": plan.to_str().unwrap()}, {"plan": "/nowhere/quiet-ocean"}, {"target": "a:1"}]}});
+fn the_log_view_leaves_the_bench_sessions_to_their_own_table_and_keeps_its_headline() {
+    let rec = serde_json::json!({"bench": {"headline": "h", "sessions": [{"target": "a:1"}]}});
     let v = log_view(rec, &chrono::Utc);
-    let ss = &v["bench"]["sessions"];
-    assert_eq!(ss[0]["name"], "ucp-145: first premium sets");
-    assert_eq!(ss[1]["name"], "quiet-ocean");
-    assert_eq!(ss[2]["name"], Value::Null, "no plan, no name");
-    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(v["bench"], serde_json::json!({"headline": "h"}));
 }
 
 #[test]
@@ -156,7 +143,7 @@ fn phases_are_keyed_by_target_and_skip_a_plan_with_no_checklist() {
         Phases {
             done: 3,
             total: 6,
-            next: Some("4: weight tags".into()),
+            next: Some(crate::display::Shown::next("4: weight tags")),
             eta: Some("18:20 p150".into()),
             eta_epoch: Some(1793900000),
             overdue: Some(serde_json::json!({"phase": "phase 4/6", "age_min": 90})),
@@ -389,7 +376,7 @@ impl Runner for Fixed {
             return Ok("/nonexistent".into());
         }
         match argv.join(" ").as_str() {
-            "agent-ask list --all --pending" => self.0.clone(),
+            "agent-ask list --all --open" => self.0.clone(),
             // The answered read: the same failure, else none answered.
             "agent-ask list --all --answered --since 14d" => self.0.clone().map(|_| String::new()),
             other => panic!("unexpected command: {other}"),
@@ -446,9 +433,11 @@ fn state_reads_asks_live_and_names_a_failed_read() {
     assert_eq!(s["asks"][0]["recommend"], "a");
     assert_eq!(s["asks"][0]["judge"], "take-recommend");
     assert_eq!(s["answered_asks"], json!([]));
+    assert_eq!(s["parked"], json!([]));
     let s = state(&f, &Fixed(Err("agent-ask: not found".into())));
     assert_eq!(s["asks"], json!([]));
     assert_eq!(s["answered_asks"], json!([]));
+    assert_eq!(s["parked"], json!([]));
     assert_eq!(
         s["unreadable"],
         json!(["agent-ask"]),
@@ -462,6 +451,39 @@ fn state_reads_asks_live_and_names_a_failed_read() {
     let answered = (vec![live("hub/a:1", '~', None)], vec![]);
     let s = state_with(&f, &Fixed(Ok(tsv.into())), &signals, 0, answered);
     assert_eq!(s["sessions"][0]["bucket"], "WORKING");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn state_splits_one_open_read_into_pending_and_parked() {
+    let dir = std::env::temp_dir().join(format!("hub-core-split-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("surface")).unwrap();
+    let f = dir.join("state.json");
+    std::fs::write(&f, r#"{"sessions":[]}"#).unwrap();
+    let signals = crate::signals::Paths {
+        comms: dir.clone(),
+        confs: dir.clone(),
+        agentctl: dir.clone(),
+        holds: dir.join("holds"),
+    };
+    let ruled = "R1\tbnb\t\tpending\tquestion\tWhich?\ta|b\t\t\t\ta\t\t\t\t\t\thuman\tjudge\t\t\t\ttaste\tonly you know\tin session: b\t\t";
+    // R2 is parked, R1 is not (parked_until is empty on an ask that is not parked).
+    let tsv = format!(
+        "{ruled}\n{}\t2026-12-18T02:00:00Z\n",
+        ruled.replacen("R1", "R2", 1)
+    );
+    let s = state_with(&f, &Fixed(Ok(tsv)), &signals, 0, (vec![], vec![]));
+    let ids = |k: &str| -> Vec<String> {
+        s[k].as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["id"].as_str().unwrap().into())
+            .collect()
+    };
+    assert_eq!(
+        (ids("asks"), ids("parked")),
+        (vec!["R1".into()], vec!["R2".into()])
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -654,6 +676,24 @@ fn due_reads_the_shepherd_ledger_and_an_empty_dir_reads_as_nothing() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// An approval is batched like any ask the judge levelled below critical; critical and unlevelled
+/// ones still page (ar-8001).
+#[test]
+fn a_levelled_approval_is_batchable_and_a_critical_or_unlevelled_one_is_not() {
+    let ask = |lv: &str, audit_of: &str| Ask {
+        kind: "approval".into(),
+        judge_level: lv.into(),
+        audit_of: audit_of.into(),
+        ..Ask::default()
+    };
+    for lv in ["self", "repo", "fleet"] {
+        assert!(ask(lv, "").batchable(), "{lv}");
+        assert!(!ask(lv, "d1").batchable(), "an audit of {lv}");
+    }
+    assert!(!ask("critical", "").batchable());
+    assert!(!ask("", "").batchable());
+}
+
 #[test]
 fn parses_ask_rows() {
     let tsv = "Y3g\tbnb\t\tpending\tgate\tShip it?\tapprove|hold\t\t\t\tapprove\nshort\trow\n";
@@ -735,7 +775,7 @@ fn parses_ask_rows() {
     assert!(levelled("self", "gate").batchable());
     assert!(!levelled("critical", "question").batchable());
     assert!(!levelled("", "question").batchable());
-    assert!(!levelled("fleet", "approval").batchable());
+    assert!(levelled("fleet", "approval").batchable());
     // state() writes the asks to JSON and home::ask_need reads them back: the round trip keeps
     // the title and the level, so a levelled question stays a decision (2026-11-30).
     let a = levelled("fleet", "question");

@@ -65,6 +65,7 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
        hub bar --json
        hub alerts --reasons --json
        hub providers --json
+       hub booked --json
        hub ci [--pods | --json | --pool-match SECS]
        hub ci pass [--since WHEN] [--until WHEN] [--branch B]
        hub ci hosts [--since WHEN] [--until WHEN] [--last N]
@@ -105,11 +106,12 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
           every card, one section each, with `updated_at`, read cold; the cards' whole numbers come
           from agent-web's `/widget.json?figures=true`, over the reads it keeps
   phone   the phone widget's rows as {state, rows}: what agent-mqtt-publish sends Home Assistant
-  needs   Home's NEEDS YOU as {needs, errors, figures}, ranked, each row with the score it counted;
-          figures are the Needs you card's whole numbers (needs_headline, needs_only_you, ...)
+  needs   Home's NEEDS YOU as {needs, decisions, parked, errors, figures}, ranked, each row with the score it
+          counted; `decisions` and `parked` are the asks behind the Decide and Parked parts; figures are the
+          Needs you card's whole numbers (needs_headline, needs_only_you, needs_decide, needs_parked, ...)
           --page sends one grouped page for the new critical asks that hold work, over the
           bar in channels.toml [pager.needs], and once more for an ask still open in its
-          repage window (fleet-state.service runs it after every pass); a decision (an ask
+          repage window (hub-needs-page.service runs it after every fleet-state pass); a decision (an ask
           below critical, a plan approval) waits for the briefing's daily Decisions batch
   ui-text every text Home, the board, the projects cards and the briefing send, one JSON line each
           ({ts, path, role, text}), what comms-lint grades under its `ui` channel
@@ -122,6 +124,10 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
   providers the third-party services we depend on as {at, error, level, says, rows}
           (hub_core::providers): provider-status --json, kept 5 minutes on this machine. The
           waybar providers chip reads it
+  booked  what every k3s node owes its pods as {node: {cpu, cpu_alloc, mem, mem_alloc}}: every
+          pod's CPU (cores) and memory (bytes) requests against the node's allocatable, CI node
+          or not (hub_core::jobpods::nodes_booked). fleet-dispatch's worker room reads it. Exits
+          1 when Prometheus or kube-state-metrics did not answer
   briefing the human overview (what needs you, what landed, a line per project, builds and
           releases, overnight, money) for the window from WHEN (epoch seconds or RFC 3339, default 12h ago); --md is
           the file agentctl-briefing writes as briefing.md, and --agents-md FILE writes the agent
@@ -162,8 +168,9 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
 type Verb = fn(Vec<String>) -> i32;
 
 /// The verbs that take their own arguments and exit with their own code.
-const VERBS: [(&str, Verb); 11] = [
+const VERBS: [(&str, Verb); 12] = [
     ("actions", actions),
+    ("booked", booked),
     ("cards", cards),
     ("phone", phone),
     ("vitals", vitals),
@@ -311,19 +318,48 @@ fn actions(args: Vec<String>) -> i32 {
     } else {
         hub_core::actions::gather(&paths, since, &items)
     };
-    g.errors.extend(err);
+    g.errors
+        .extend(err.map(|e| hub_core::display::Shown::note(&e)));
     if records {
         let lines = g.actions.iter().map(serde_json::to_string);
         for line in lines.chain(g.rejects.iter().map(serde_json::to_string)) {
             println!("{}", line.unwrap_or_default());
         }
-        g.errors.iter().for_each(|e| eprintln!("hub actions: {e}"));
+        g.errors
+            .iter()
+            .for_each(|e| eprintln!("hub actions: {}", e.full()));
     } else if json {
         println!("{}", serde_json::to_string(&g).unwrap_or_default());
     } else {
         print!("{}", hub_core::actions::digest(&g));
     }
     i32::from(!g.errors.is_empty())
+}
+
+/// `hub booked --json`: what every k3s node owes its pods, `{node: {cpu, cpu_alloc, mem, mem_alloc}}`
+/// (`hub_core::jobpods::nodes_booked`: CPU in cores, memory in bytes, every pod's request against
+/// allocatable). fleet-dispatch's worker room reads it. Exits 1, saying why, when it is unread.
+fn booked(args: Vec<String>) -> i32 {
+    if args != ["--json"] {
+        die(USAGE);
+    }
+    match hub_core::jobpods::read_nodes() {
+        Ok(by) => {
+            let doc: serde_json::Map<String, serde_json::Value> = by
+                .into_iter()
+                .map(|(n, b)| {
+                    let v = serde_json::json!({"cpu": b.cpu, "cpu_alloc": b.cpu_alloc, "mem": b.mem, "mem_alloc": b.mem_alloc});
+                    (n, v)
+                })
+                .collect();
+            println!("{}", serde_json::Value::Object(doc));
+            0
+        }
+        Err(e) => {
+            eprintln!("hub booked: {e}");
+            1
+        }
+    }
 }
 
 /// `hub providers --json`: `hub_core::providers`' answer, which the waybar providers chip reads.
@@ -373,10 +409,10 @@ fn ui_text(args: Vec<String>) -> i32 {
     // A page that could not be read has no texts, so say so: a grade over fewer pages is not clean.
     let mut failed = briefing.errors.clone();
     if let Err(e) = &board {
-        failed.push(format!("board: {e}"));
+        failed.push(hub_core::display::Shown::note(&format!("board: {e}")));
     }
     for f in &failed {
-        eprintln!("hub ui-text: could not read {f}");
+        eprintln!("hub ui-text: could not read {}", f.full());
     }
     i32::from(!failed.is_empty())
 }
@@ -404,12 +440,25 @@ fn needs(args: Vec<String>) -> i32 {
         let mut card = hub_core::cards::needs(&home);
         card.error = None;
         let figures = hub_core::widget_doc::figures(&[card]);
-        let out =
-            serde_json::json!({"needs": home.needs, "errors": home.errors, "figures": figures});
+        // `decisions` and `parked` are the rows behind the Decide and Parked figures: with `needs`,
+        // every open ask is listed once.
+        let out = serde_json::json!({
+            "needs": home.needs,
+            "decisions": home.decisions,
+            "parked": home.parked,
+            "errors": home.errors,
+            "figures": figures,
+        });
         println!("{out}");
         return 0;
     }
-    let paths = hub_core::pager::Paths::from_env();
+    let paths = match hub_core::pager::Paths::from_env() {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("hub needs --page: {e}");
+            return 1;
+        }
+    };
     let now = chrono::Utc::now().timestamp();
     match hub_core::pager::run(
         &home.needs,
@@ -688,7 +737,7 @@ fn releases_cmd(args: Vec<String>) -> i32 {
             let b = hub_core::builds::read(&paths, Some(join), hub_core::jobs::now());
             r.with_builds(&b.rows);
             r.errors
-                .extend(b.errors.iter().map(|e| format!("build runs: {e}")));
+                .extend(b.errors.iter().map(|e| format!("build runs: {}", e.full())));
             r.errors.extend(queue_error);
             match serde_json::to_string(&r) {
                 Ok(s) => println!("{s}"),
@@ -829,7 +878,8 @@ fn print_releases(a: &mut App, section: Option<String>, w: usize, out: &mut impl
     let mut b = read_runs(a, &items, now);
     s.with_builds(&b.rows);
     s.errors.extend(queue_error.clone());
-    b.errors.extend(queue_error);
+    b.errors
+        .extend(queue_error.map(|e| hub_core::display::Shown::note(&e)));
     let on = a.rv.on();
     let mut lines = vec![innertabs::strip(
         releases::tab(),
@@ -936,6 +986,8 @@ fn print_once(req: Option<tabreq::Req>) -> i32 {
 
 /// The interactive hub: its Queue tab draws a `pts` column, so its lists join points (ar-7707).
 fn tui(start: tabreq::Req, popup: bool) -> std::io::Result<()> {
+    // Before any thread: every read runs on a thread of its own (app/read.rs).
+    agent_core::heap::cap_arenas_or_say("hub");
     hub_core::queue::join_points();
     run(start, popup)
 }

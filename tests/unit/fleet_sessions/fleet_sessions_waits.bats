@@ -2,7 +2,6 @@
 # fleet-sessions waits (lib/facts.sh): what a session is waiting on, so its idle reads WORKING: background shells and gates,
 # live_wait, self_wait, detached gates, the landing-queue gate and the wakes a cron or Monitor holds.
 # The setup and fixtures every fleet_sessions_*.bats loads are in fleet_sessions/common.bash.
-# shard-seconds: 74 (share of fleet_sessions.bats and fleet_sessions_part2.bats, 313.1 s and 150.7 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -240,6 +239,34 @@ load 'common'
   printf 'gate agent-land\ntest bats\n' > "$SANDBOX/other.conf"
   FLEET_TIME_USE_CONF="$SANDBOX/other.conf" run live_wait "$SANDBOX/wt" "$root"
   assert_output ''
+  pkill -KILL -s "$root" || true; wait "$root" 2>/dev/null || true
+}
+
+@test "a session's own background ansible-playbook apply reads as a build wait, not a plain job (ar-8686)" {
+  # 2026-12-09 agent-8 (ucp-4535): an arc-pool apply on 4 hosts ran in the background while the session waited on its
+  # completion notice; no conf line named it, so the shell read "background shell is not a gate or test" and drew a
+  # LANDED nudge. Reads the shipped conf, so dropping the `build ansible-playbook` line fails here.
+  mkdir -p "$SANDBOX/wt" "$SANDBOX/bin"
+  printf 'import time\ntime.sleep(60)\n' > "$SANDBOX/bin/ansible-playbook"
+  export FLEET_TIME_USE_CONF="$BATS_TEST_DIRNAME/../../../.config/agent-panel/time-use.conf"
+  # root stands in for the session's claude; the apply sits below it, as `python3 <script>` the way a shebang runs it
+  (cd "$SANDBOX/bin" && exec setsid bash -c 'python3 ansible-playbook playbooks/arc-pool.yml --limit arc-1,arc-2; :') >/dev/null 2>&1 3>&- &
+  local root=$!; LIVE_PIDS="-$root"
+  # the process is the event: wait until /proc shows the interpreter's own exec (the anchor skips the wrapper's `bash -c`)
+  until pgrep -s "$root" -f '^python3 ansible-playbook' >/dev/null; do
+    kill -0 "$root" 2>/dev/null || fail "the apply stand-in exited before it started"
+  done
+  run live_wait "$SANDBOX/wt" "$root"
+  assert_output 'build'
+  # the row waits on that build: no blocker, no LANDED nudge, until the stale threshold
+  run b shell 0 0 0 37 1 0 0 875 MERGED PASS 1 - 2/3 x - build
+  assert_output 'WORKING shell'
+  # negative controls: a conf without the line reads nothing, and the same minutes on a plain job still read the blocker
+  printf 'gate agent-land\ntest bats\n' > "$SANDBOX/other.conf"
+  FLEET_TIME_USE_CONF="$SANDBOX/other.conf" run live_wait "$SANDBOX/wt" "$root"
+  assert_output ''
+  run b shell 0 0 0 37 1 0 0 875 MERGED PASS 1 - 2/3 x - jobs
+  assert_output --partial 'background shell is not a gate or test'
   pkill -KILL -s "$root" || true; wait "$root" 2>/dev/null || true
 }
 

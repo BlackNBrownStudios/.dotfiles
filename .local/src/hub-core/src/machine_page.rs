@@ -284,7 +284,7 @@ pub fn build(
     let runners = runners(infra, &m.host);
     let history = history
         .map(|mut h| {
-            errors.append(&mut h.errors);
+            errors.extend(h.errors.drain(..).map(|e| e.full().to_string()));
             errors.extend(h.down_unread.iter().map(|why| format!("down: {why}")));
             h
         })

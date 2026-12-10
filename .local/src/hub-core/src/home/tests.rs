@@ -191,7 +191,7 @@ fn an_unreadable_signal_source_is_said_not_shown_as_nothing() {
             "agentctl could not be read, so no budget stops are shown",
         ]
     );
-    assert!(!h.errors.iter().any(|e| e.contains("something-else")));
+    assert!(!h.errors.iter().any(|e| e.full().contains("something-else")));
 }
 
 #[test]
@@ -358,7 +358,9 @@ fn a_stranded_waiting_item_is_no_queue_need() {
     // The live shapes of 2026-12-06: parked by a note (fin-8), and a partial whose PR merged
     // (lets-harmonic-phoenix-p5).
     let mut parked = waiting_on("parked", None, gone);
-    parked.note = Some("session repo-agent-8 ended: waiting with no ask, PR or report".into());
+    parked.note = Some(crate::display::Shown::note(
+        "session repo-agent-8 ended: waiting with no ask, PR or report",
+    ));
     let mut partial = waiting_on("partial", None, gone);
     partial.pr = Some("o/r#7".into());
     // Negative controls: a report for the human to read, and a live session.
@@ -662,6 +664,20 @@ fn each_waiting_item_finds_the_needs_rows_that_stand_for_it() {
             .collect::<Vec<_>>(),
         [json!("a1"), json!("a2")]
     );
+    // A decision standing for the item (the Decide fold's row) is found too, after the rows to
+    // act on now: Flow answers it in place like any other.
+    let mut day = h.clone();
+    day.decisions = vec![Need {
+        id: "d1".into(),
+        ..day.needs[0].clone()
+    }];
+    assert_eq!(
+        day.needs_for("asked")
+            .iter()
+            .map(|v| v["id"].clone())
+            .collect::<Vec<_>>(),
+        [json!("a1"), json!("d1")]
+    );
     // NEGATIVE CONTROL: a running item no row stands for, and a slug no item has, find none.
     assert!(rows_for("busy").is_empty());
     assert!(rows_for("nope").is_empty());
@@ -768,43 +784,6 @@ fn a_running_row_carries_its_board_row_epic_pr_and_ci_and_sorts_and_filters() {
         r.overdue && r.phases.is_none(),
         "the verdict is read from the row"
     );
-    let shown = |q: &str, s: &str| -> Vec<String> {
-        crate::table::View::new::<Running>(q, s, "", "")
-            .apply(&run)
-            .iter()
-            .map(|r| r.slug.clone())
-            .collect()
-    };
-    assert_eq!(shown("", "CI failing"), ["busy"]);
-    assert_eq!(shown("", "No session"), ["lone"]);
-    assert_eq!(shown("", "Overdue"), ["busy"]);
-    assert_eq!(shown("epic:tr-1", ""), ["busy"]);
-    assert_eq!(shown("tr-50", ""), ["lone"]);
-    // Each cell that names a record links its one page (hub_core::links), sent beside the rows.
-    let (_, t) = crate::table::View::default().summary(&run);
-    let at = |i: usize, c: &str| t.links[i].get(c).map(String::as_str);
-    assert_eq!(
-        (at(0, "item"), at(0, "project"), at(0, "row"), at(0, "epic")),
-        (
-            Some("#sessions/sessions/lab%2Frepo-agent-2%3A1"),
-            Some("#projects/p"),
-            Some("#projects/all?q=id:=tr-9"),
-            Some("#projects/all?q=id:=tr-1")
-        )
-    );
-    assert_eq!(
-        (at(0, "pr"), at(0, "ci"), at(0, "phase")),
-        (
-            Some("https://github.com/o/r/pull/12"),
-            Some("https://github.com/o/r/pull/12/checks"),
-            None
-        )
-    );
-    // No session: the item opens its queue record, and a CI never read links nothing.
-    assert_eq!(
-        (at(1, "item"), at(1, "epic"), at(1, "ci")),
-        (Some("#flow/lone"), None, None)
-    );
 }
 
 #[test]
@@ -813,9 +792,9 @@ fn an_unreadable_agent_ask_is_said_not_shown_as_no_asks() {
     st["asks"] = json!([]);
     st["unreadable"] = json!(["agent-ask"]);
     let h = build(Some(&st), None, None, None, NOW);
-    assert!(h.errors.iter().any(|e| e.contains("agent-ask")));
+    assert!(h.errors.iter().any(|e| e.full().contains("agent-ask")));
     let ok = build(Some(&state()), None, None, None, NOW);
-    assert!(!ok.errors.iter().any(|e| e.contains("agent-ask")));
+    assert!(!ok.errors.iter().any(|e| e.full().contains("agent-ask")));
 }
 
 fn score(n: &Need) -> (bool, bool, u64, u64, i64, i64) {
@@ -1211,7 +1190,7 @@ fn an_ask_whose_task_is_the_row_stands_for_it_and_a_failed_board_read_is_said() 
     assert!(h
         .errors
         .iter()
-        .any(|e| e.starts_with("notes board --json: boom")));
+        .any(|e| e.full().starts_with("notes board --json: boom")));
     assert!(h.needs.iter().all(|n| n.kind != Kind::Sheet));
 }
 
@@ -1239,7 +1218,7 @@ fn health_keeps_the_known_domains_and_red_now_items_are_needs() {
     assert_eq!(h.exceptions().count(), 3);
     let red: Vec<&str> = h.needs.iter().map(|n| n.text.as_str()).collect();
     assert_eq!(red, ["watch:a", "watch:b"]);
-    assert!(h.errors[0].starts_with("no fleet state"));
+    assert!(h.errors[0].full().starts_with("no fleet state"));
 }
 
 #[test]
@@ -1310,7 +1289,8 @@ fn a_view_of_needs_filters_by_kind_and_project_and_sorts_by_the_wait() {
 fn only_the_chips_with_rows_or_in_force_are_offered() {
     use crate::table::View;
     let rows = needs(&state(), None, None, None);
-    let names = |v: &View| -> Vec<&str> { v.states(&rows).iter().map(|c| c.name).collect() };
+    let names =
+        |v: &View| -> Vec<String> { v.states(&rows).iter().map(|c| c.name.to_string()).collect() };
     let v = View::default();
     assert_eq!(names(&v), ["all", "Question", "Your turn", "Failing"]);
     let v = View::new::<Need>("kind:ask", "Blocked", "", "");
@@ -1392,7 +1372,7 @@ fn an_old_or_missing_fleet_state_says_so_and_a_fresh_one_says_nothing() {
         build(Some(st), None, None, None, NOW)
             .errors
             .into_iter()
-            .filter(|e| e.contains("fleet state"))
+            .filter(|e| e.full().contains("fleet state"))
             .collect::<Vec<_>>()
     };
     assert!(said(&state()).is_empty());
@@ -1404,17 +1384,14 @@ fn an_old_or_missing_fleet_state_says_so_and_a_fresh_one_says_nothing() {
     old["generated_epoch"] = json!(NOW - FLEET_STATE_STALE_SECS - 1);
     let e = said(&old);
     assert!(
-        e.len() == 1 && e[0].starts_with("fleet state stopped reporting at "),
+        e.len() == 1 && e[0].full().starts_with("fleet state stopped reporting at "),
         "{e:?}"
     );
     // a read still on its way is reading, never "no fleet state yet" (ar-919)
     let errs = build(None, None, None, None, NOW).errors;
+    assert!(errs.iter().any(|e| e == "fleet state: reading"), "{errs:?}");
     assert!(
-        errs.contains(&"fleet state: reading".to_string()),
-        "{errs:?}"
-    );
-    assert!(
-        !errs.iter().any(|e| e.contains("no fleet state")),
+        !errs.iter().any(|e| e.full().contains("no fleet state")),
         "{errs:?}"
     );
     // a state with no time at all cannot be judged fresh

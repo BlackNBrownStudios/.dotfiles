@@ -44,7 +44,7 @@ from .config import (
     WIDE_START,
 )
 from .forge import blob_bytes, gh_bytes, gh_page
-from .ledger import budget_reset, job_key, ledger_down, newest_attempts, read_ledger, stale_why
+from .ledger import budget_reset, job_key, ledger_down, newest_attempts, read_ledger, run_id_pick, stale_why
 from .workflows import read_map, run_record, scheduled_workflows
 
 
@@ -130,7 +130,11 @@ def work(argv, t):
         return rc, out.replace("runs", "work", 1) if rc == 2 else out
     rows = [r for r in json.loads(out) if r.get("status") == "completed"]
     forge, _, name = argv[0].rpartition(":")
-    jl, _, _ = read_ledger(f'"repo":"{name.lower()}"', JOBS_LEDGER, job_key) if rows else ({}, 0, False)
+    # Only the lines of these runs are parsed: a repo's job lines are 8 KB each, so parsing all 30 days
+    # cost seconds whatever --since said, and timed out the gate p90 rule's measure (ar-8488).
+    ids = {str(r["id"]) for r in rows}
+    jl, _, _ = read_ledger(f'"repo":"{name.lower()}"', JOBS_LEDGER, job_key,
+                           pick=run_id_pick(ids)) if rows else ({}, 0, False)
     jl = jl or {}
     for r in rows:
         rec = jl.get((forge or "github", name.lower(), r["id"], r["attempt"])) or {}
@@ -164,30 +168,47 @@ def log_names(repo, run_id):
 
 
 def run_tags(argv):
-    """`run-tags <repo> <workflow path>...` -> (exit code, report). For each finished dispatched
-    run of those workflows the ledger holds, whose name carries no tag (`... of <tag>`) and that
-    RUN_TAGS has no line for, reads the run's log and appends what it names (no tag when it names
-    none, so each log is read once). The ledger is never rewritten. Exit 1 when a log could not be
-    read; the next call asks it again."""
+    """`run-tags <repo> <workflow path>...` -> (exit code, report): `tag_runs` over the ledger's runs
+    of <repo>. Exit 1 when a log could not be read; the next call asks it again."""
     if len(argv) < 2 or argv[0].startswith("-"):
         return 2, "run-tags <repo> <workflow path>..."
     repo, paths = argv[0], set(argv[1:])
     last, _, _ = read_ledger(f'"repo":"{repo.lower()}"')
     if last is None:
         return 1, f"no ledger at {LEDGER}"
+    out = []
+    rc, _ = tag_runs(repo, paths, last, out)
+    return rc, "\n".join(out) or "nothing to read"
+
+
+def tag_runs(repo, paths, last, out, spent=lambda: False):
+    """-> (exit code, whether a shared cause stopped it), its report appended to <out> as it goes.
+    For each finished dispatched run of <paths> in <last> (ledger rows), newest first, whose name
+    carries no tag (`... of <tag>`) and that RUN_TAGS has no line for, reads the run's log and
+    appends what it names (no tag when it names none, so each log is read once). The ledger is never
+    rewritten. A log not read is asked again next call; a shared cause (the REST budget) or
+    `spent()` leaves the rest to the next call."""
     have, _, _ = read_ledger(None, RUN_TAGS, key=lambda r: (r["repo"].lower(), r["id"]))
     todo = sorted({r["id"] for r in last.values()
                    if r["forge"] == "github" and r["repo"].lower() == repo.lower() and r.get("path") in paths
                    and r.get("event") == "workflow_dispatch" and r.get("status") == "completed"
-                   and " of " not in (r.get("workflow") or "") and (repo.lower(), r["id"]) not in (have or {})})
-    out, rc = [], 0
-    os.makedirs(os.path.dirname(RUN_TAGS), exist_ok=True)
-    for run_id in todo:
+                   and " of " not in (r.get("workflow") or "") and (repo.lower(), r["id"]) not in (have or {})},
+                  reverse=True)  # newest first: a log that never reads waits behind the new ones
+    rc = 0
+    if todo:
+        os.makedirs(os.path.dirname(RUN_TAGS), exist_ok=True)
+    for i, run_id in enumerate(todo):
+        if spent():
+            out.append(f"{len(todo) - i} log(s) left to the next pass")
+            break
         try:
             named = log_names(repo, run_id)
         except (GhError, zipfile.BadZipFile) as e:
             out.append(f"{run_id}: log not read: {e}")
-            rc = rc or int(not isinstance(e, GhDeferred))
+            if isinstance(e, GhShared):  # every read after it meets the same cause
+                out.append(f"{len(todo) - i - 1} log(s) left to the next call")
+                return rc or int(not isinstance(e, GhDeferred)), True
+            rc = 1
             continue
         # A log that names nothing is kept too, with no tag, so it is read once.
         with open(RUN_TAGS, "a") as f:
@@ -196,7 +217,53 @@ def run_tags(argv):
             out.append(f"{run_id}: the log names no tag")
         else:
             out.append(f"{run_id}: {'tag ' + named['tag'] if 'tag' in named else 'uploads run ' + str(named['of'])}")
-    return rc, "\n".join(out) or "nothing to read"
+    return rc, False
+
+
+def release_paths(pmap, repo):
+    """The workflow files whose runs release <repo> (owner/name), from each project-map tracker
+    with that GitHub slug: its `buildWorkflows`, and each `deployWorkflows` file mapped to targets
+    (a string value says why the file deploys nothing), as release-legacy-archive reads them."""
+    out = set()
+    for t in (pmap.get("trackers") or {}).values():
+        if isinstance(t, dict) and str(t.get("github") or "").lower() == repo.lower():
+            out.update(p for p in t.get("buildWorkflows") or [] if isinstance(p, str))
+            out.update(p for p, v in (t.get("deployWorkflows") or {}).items() if isinstance(v, list))
+    return out
+
+
+def after_ledger(repos, last, t, spent):
+    """The pass's reads once every repo's runs are in the ledger, within what is left of its budget:
+    the quarantine lanes, then the run tags (a run this pass finished is read now)."""
+    quarantine_pass(repos, last, t, spent)
+    run_tags_pass(repos, last, spent)
+
+
+def run_tags_pass(repos, last, spent=lambda: False):
+    """The pass's caller of `tag_runs` (ar-8054): each GitHub repo of the list with release
+    workflows (`release_paths`) gets the tags of its new untagged dispatched runs, so a re-send
+    joins its release page. A run named with its tag is never read, so a pass reads few logs; once
+    `spent()` (the pass budget) or a shared cause stops one repo, the rest wait. A failure is
+    printed and never fails the pass."""
+    try:
+        pmap = read_map()
+    except OSError as e:
+        print(f"schedules-sync: run tags: {e}", file=sys.stderr)
+        return
+    for forge, repo, _, _ in repos:
+        if forge != "github" or spent():
+            continue
+        out, shared = [], False
+        try:
+            paths = release_paths(pmap, repo)
+            if paths:
+                _, shared = tag_runs(repo, paths, last, out, spent)
+        except Exception as e:  # the run facts are written; the logs are asked again next pass
+            out.append(f"not read: {getattr(e, 'detail', e)}")
+        for line in out:
+            print(f"schedules-sync: {repo} run tags: {line}", file=sys.stderr)
+        if shared:
+            return
 
 
 def failed_jobs(repo, run, old, jobs_last):

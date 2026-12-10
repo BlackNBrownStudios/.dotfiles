@@ -28,7 +28,7 @@ Not for reds that recur across many runs or a whole CI cleanup pass - that is `c
 2. Read the failure: `gh run view <run> --log-failed`. Diff it against the last green run of the same workflow on the base branch (`gh run list --workflow <wf> --branch <base> --status success -L 1`); a line both logs share is not the cause. A job that "lost communication with the server" or got "a shutdown signal" lost its runner, not its code: `ci-lost-runner <owner/repo> <red job ids>` names the machine and whether it rebooted while the job ran (agent-land prints the same on a red).
 3. Check the base: if the same check is red on a clean `origin/<base>`, it still blocks this PR. Fix it, revert its cause, or quarantine it the way the repo's CI doc says, through its own PR. If that is beyond this session, file a board row naming the check and the base run, and stop. Never excuse it on this PR. A PR whose red is the base's alone stays on its own item: queue its landing `--after` the item that fixes the base (one-shot `references/landing.md`, "Blocked on another queue item"). Never add it to that item's `pr:`: `agent-queue set` refuses a PR whose body does not name the item on an `Item:` or `Task:` line, since a listed PR becomes that item's to land (bk-306).
 4. Reproduce locally with the repo's own scripts (read `package.json`, `Makefile`, `scripts/`), fix the root cause, and rerun only what the change can affect.
-5. Push, then wait on the event: `gh pr checks <pr> --watch --fail-fast` in the background. Never a sleep loop.
+5. Push, then wait on the run: `gh-run-wait <run-id>` on the new head's run (`gh run list --commit <sha>`), in the background past 10 minutes. Never `gh pr checks --watch` (the gh wrapper never routes a watch to the App, so it spends the human's own GraphQL budget) and never a sleep loop. Landing waits on the checks itself (`agent-land`).
 6. Two fix attempts at most. Still red: file a board row with the run URL and what you tried, and stop.
 
 ## A Forgejo repo (home-config, bnb-game-servers)
@@ -51,7 +51,7 @@ The repo's runbook owns the steps only it has: reading the run, naming the merge
 
 ## Do NOT, to get green
 
-- Rerun a test failure. A rerun is only for an infra fault the log names (runner lost, registry 5xx, rate limit), once per PR tip. A red of jobs cancelled at their timeout and nothing else is one. When the item's `rerun_tries:` names this head, dispatch already reran it (`own_parked_pr`), so a second cut is the code's, a hang; otherwise rerun it once yourself.
+- Rerun a test failure. A rerun is only for an infra fault the log names (runner lost, registry 5xx, rate limit), once per PR tip. A red of jobs cancelled at their timeout, or of failed jobs that ran no step (a runner lost before the job began), and nothing else is one. When the item's `rerun_tries:` names this head, dispatch already reran it (`own_parked_pr`), so a second cut is the code's, a hang; otherwise rerun it once yourself.
 - Raise a timeout, add a retry, add a skip, or silence logged errors.
 - Treat a red check as optional.
 

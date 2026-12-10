@@ -89,7 +89,7 @@ fn row_key(runner: &[u8], norm: &[u8]) -> Vec<u8> {
 fn joined(lines: Vec<Vec<u8>>) -> Vec<u8> {
     lines
         .into_iter()
-        .flat_map(|l| l.into_iter().chain([b'\n']))
+        .flat_map(|l| l.into_iter().chain(*b"\n"))
         .collect()
 }
 

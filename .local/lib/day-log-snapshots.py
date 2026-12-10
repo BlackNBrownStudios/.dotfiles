@@ -61,8 +61,13 @@ DIR = Path(ENV["DAYLOG_DIR"])
 WEEKS = DIR / "weeks"
 WINDOW = 7
 CALL_TIMEOUT = 3600   # a guard, so a hung read fails its section instead of stalling the nightly
-# The agent sheets and the version notes a release cut rolls their closed rows into.
-SHEETS = ("*/projects/current/*/agent/README.md", "*/projects/current/*/agent/versions/*.md")
+# Both sheets and the version notes a release cut rolls their closed rows into, each at its own
+# depth (glob magic: `*` stops at `/`, so a project's docs/README.md is no sheet). On one sheet
+# (plan ar-7683-p4) the agent's rows sit in README.md; `notes board --weigh` keeps the ones the
+# agent owns, reading a project's `Sheet: one` line (ONE_SHEET) to know it is on one sheet.
+SHEETS = tuple(f":(glob)**/projects/current/*/{f}" for f in
+               ("README.md", "versions/*.md", "agent/README.md", "agent/versions/*.md"))
+ONE_SHEET = "^Sheet: one$"
 
 
 def cmd(name):
@@ -123,7 +128,7 @@ def notes_git(*args):
 
 
 def rows_at(epoch):
-    """{row id: {project, id, state, weight}} on the agent sheets at that time, weighed by notes
+    """{row id: {project, id, state, weight}} on the agent board at that time, weighed by notes
     (`notes board --weigh`), so the points rule and the done/dropped split have one home.
     Compared across all sheets at once, so a row moved between sheets counts as neither opened
     nor closed. A row with no id is not counted."""
@@ -134,7 +139,7 @@ def rows_at(epoch):
     head = commit.stdout.strip()
     if not head:
         return {}
-    found = notes_git("grep", "-E", "<!-- id:", head, "--", *SHEETS)
+    found = notes_git("grep", "-E", "-e", "<!-- id:", "-e", ONE_SHEET, head, "--", *SHEETS)
     if found.returncode > 1:
         raise OSError(found.stderr.strip())
     try:
@@ -619,7 +624,8 @@ def ci(a):
         none = {"runs": 0, "green": 0, "pass": None}  # a repo with no run that day is absent: 0 runs
         if passes is not None:
             got = passes.get(f"github:{repo}".lower(), none)
-            row["pass"] = {k: got[k] for k in ("runs", "green", "pass")}
+            # cancelled and its share sit beside the rate, which leaves a cancel out (a hub that predates them sends neither)
+            row["pass"] = {k: got[k] for k in ("runs", "green", "pass", "cancelled", "cancelled_share") if k in got}
             row["workflows"] = got.get("workflows", {})
         if on_base[base] is not None:
             got = on_base[base].get(f"github:{repo}".lower(), none)

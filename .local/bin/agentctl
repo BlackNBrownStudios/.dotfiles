@@ -19,6 +19,9 @@ SETTINGS_BIN="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/settings"
 # _skip_kvs, _lease_skipped, _skip_standing, _outcome_standing: the stop hook's skip record and what liveness reads of it.
 # shellcheck source=../src/agentctl/skips.sh
 . "$(dirname "$SETTINGS_BIN")/../src/agentctl/skips.sh"
+# list_hold_lead, _list_call_last, _list_last, _list_holder_rows, _list_row: what `agentctl list` prints a row from.
+# shellcheck source=../src/agentctl/list.sh
+. "$(dirname "$SETTINGS_BIN")/../src/agentctl/list.sh"
 
 CONFIG_DIR="${AGENTCTL_CONF_DIR:-${HOME}/.config/agentctl/agents}"
 SYSTEMD_USER_DIR="${HOME}/.config/systemd/user"
@@ -47,7 +50,7 @@ mkdir -p "$STATE_DIR"
 # carries its own who, why and since.
 # shellcheck source=../lib/runners-hold.sh
 . "$(dirname "$SETTINGS_BIN")/../lib/runners-hold.sh"
-# A runner's conf may name the flow stage it serves (STAGE=intake): that stage's hold stops its
+# A runner's conf may name the flow stage it serves (STAGE=promote): that stage's hold stops its
 # oneshot starts too (cmd_stage_free, the unit's ExecCondition), so one switch stops the whole step.
 # shellcheck source=../lib/stage-hold.sh
 . "$(dirname "$SETTINGS_BIN")/../lib/stage-hold.sh"
@@ -377,7 +380,7 @@ status_get() {
 # Atomic because a reader polling this file must never catch it half-written; the tmp
 # file is created in the same directory so the mv is a rename, not a copy.
 status_write() {
-    local dir="$STATE_DIR/$1"; shift
+    local name="$1" dir="$STATE_DIR/$1"; shift
     local f="$dir/status" tmp kv k v
     mkdir -p "$dir" || die "cannot create $dir"
 
@@ -410,21 +413,20 @@ status_write() {
     done
     mv -f "$tmp" "$f"
 
-    # Mirror the change into Home Assistant. `report --lifecycle start` publishes in the
-    # background (STATUS_PUBLISH_ASYNC=1): ExecStartPost sits inside the user manager's 15s
-    # start timeout, and the publisher spent 5s of it on every start (14s unbounded at load 25).
-    # Under load the rest of the start phase went over: orphan-gc timed out at load 90 on
-    # 2026-11-21, and fleet-dispatch at load 83 on 2026-11-04 (ExecStartPost's `-` does not
-    # cover a timeout). The stop publish and the 5-min timer catch up on a run cut short. Every
-    # other call stays synchronous, since from ExecStopPost a backgrounded child is killed with
-    # the unit's cgroup. So the WHOLE run is bounded, not just its broker calls. A cut run loses
-    # nothing: the publisher caches each topic as it sends. A skipped start (STATUS_PUBLISH_ARGS) changes
-    # its runner's status alone, so it publishes only that entity: the whole snapshot cost about 9s of
-    # CPU on each lease-skipped tick of every singleton (ar-7541).
+    # Mirror the change into Home Assistant: this write changes one runner's status, so the
+    # publish sends that runner's entity alone (--runner, about 0.2s and 8M). The whole snapshot
+    # cost 15s, 23 CPU-s and up to 1G in the runner's cgroup, and was built before its first send,
+    # so the 5s cut below sent nothing; it was the 5s floor of a fleet-dispatch kick that starts
+    # nothing (ar-5068, ar-8477). The summaries ride the 5-min --full and 1-min --bar timers and
+    # sentinel. `report --lifecycle start` publishes in the background (STATUS_PUBLISH_ASYNC=1):
+    # ExecStartPost sits inside the user manager's 15s start timeout, and a timeout there is not
+    # covered by its `-` (orphan-gc at load 90 on 2026-11-21). Every other call stays synchronous,
+    # since from ExecStopPost a backgrounded child is killed with the unit's cgroup, so the WHOLE
+    # run is bounded, not just its broker calls; the --full timer catches up on a run cut short.
     if command -v agent-mqtt-publish >/dev/null 2>&1; then
         publish() {
             AGENT_MQTT_TIMEOUT=2 AGENT_MQTT_RETRIES=0 timeout -k 1 "${AGENTCTL_MQTT_BUDGET:-5}" \
-                agent-mqtt-publish --quiet ${STATUS_PUBLISH_ARGS[@]+"${STATUS_PUBLISH_ARGS[@]}"} </dev/null >/dev/null 2>&1
+                agent-mqtt-publish --quiet --runner "$name" </dev/null >/dev/null 2>&1
         }
         if [ "$STATUS_PUBLISH_ASYNC" = 1 ]; then
             publish </dev/null >/dev/null 2>&1 &
@@ -500,7 +502,7 @@ _ledger_stop() {
 cmd_report() {
     local name="${AGENTCTL_NAME:-}" lifecycle=""
     # Set by the lifecycles only, never read from the environment (see status_write).
-    STATUS_PUBLISH_ASYNC=0 STATUS_PUBLISH_ARGS=()
+    STATUS_PUBLISH_ASYNC=0
     local -a kvs=()
     while [ $# -gt 0 ]; do
         case "$1" in
@@ -534,9 +536,9 @@ cmd_report() {
             # systemd sets these for ExecStopPost only. Anything but `success` is a fault
             # worth a glyph, which is the distinction `inactive` alone can never make.
             # exec-condition is a skip: a runners hold, or a singleton on a machine that does
-            # not hold the fleet lease (fleet-lease), which is no fault while another holds it.
+            # not hold the fleet lease (fleet-lease), which is no fault and writes no status (_skip_kvs).
             if [ "${SERVICE_RESULT:-}" = exec-condition ]; then
-                mapfile -t -O "${#kvs[@]}" kvs < <(_skip_kvs "$name"); STATUS_PUBLISH_ARGS=(--runner "$name")
+                mapfile -t -O "${#kvs[@]}" kvs < <(_skip_kvs "$name")
             elif [ -n "${SERVICE_RESULT:-}" ] && [ "${SERVICE_RESULT}" != success ]; then
                 kvs+=(state=error "detail=result=${SERVICE_RESULT} exit=${EXIT_STATUS:-?}")
             else
@@ -555,7 +557,7 @@ cmd_report() {
         *) die "report: unknown lifecycle '$lifecycle' (start|stop)" ;;
     esac
 
-    [ "${#kvs[@]}" -gt 0 ] || die "report: nothing to report (pass key=value or --lifecycle)"
+    [ "${#kvs[@]}" -gt 0 ] || { [ "$lifecycle" = stop ] && return 0; die "report: nothing to report (pass key=value or --lifecycle)"; }
     status_write "$name" "${kvs[@]}"
 }
 
@@ -627,7 +629,7 @@ cmd_skill() {
 }
 
 # list --json: one object per runner with what it runs on, for the Costs tab's Consumers (hub-core
-# gateway.rs): name, enabled, role, priority, harness, model, the route it resolves (route.sh
+# gateway.rs): name, enabled (live: resolve_enabled), role, priority, harness, model, the route it resolves (route.sh
 # route_resolve) with that route's transport, model, key source and payer, and the claude-acct source
 # it spends from (SOURCE, else its harness's `source` in harnesses.json, else codex for the codex
 # harness). A conf that does not load is {name, invalid: true}. The role's pins (ROLE_MODEL,
@@ -647,6 +649,10 @@ cmd_list_json() {
             unset ROLE ROUTE MODEL HARNESS SOURCE PRIORITY ENABLED DESCRIPTION ROLE_MODEL ROLE_ROUTE
             # shellcheck disable=SC1090
             source "$CONFIG_DIR/$name.conf"
+            # enabled is the live switch, the one the unit starts on, not the conf's default line
+            # (the Intake panel read a runner as off while settings had it on). load_agent above
+            # already resolved it, so this cannot fail here.
+            resolve_enabled "$name"
             harness=${HARNESS:-claude}
             SELF_DIR="$lib/.."
             # shellcheck source=../src/agent-run/lib/route.sh
@@ -682,65 +688,10 @@ cmd_list_json() {
     done | jq -s .
 }
 
-# list_hold_lead <name>... -> while a runners hold stands, its line and the CRITICAL runners among
-# <name>s that still start through it; nothing while none does.
-list_hold_lead() {
-    local held n crit=()
-    held=$(runners_held) || return 0
-    printf '%s - no oneshot runner starts until: agent-hold release %s\n' "$held" "$(runners_held_res "$held")"
-    for n in "$@"; do [ "$(agent_field "$n" CRITICAL)" = yes ] && crit+=("$n"); done
-    [ "${#crit[@]}" -eq 0 ] || printf 'still starting (CRITICAL=yes): %s\n' "${crit[*]}"
-}
-
-# _list_call_last: when cmd_list's confs hold a KIND=call agent, fill its call_last map with
-# "<at><TAB><verdict>" per agent from the newest calls.jsonl row by `at` (local ISO time, so a
-# string compare orders it, as budget_spent reads it). A KIND=call agent writes no last-outcome:
-# its caller runs it, and each call is one line in calls.jsonl (lib/calls.sh; ar-7877). The
-# verdict is OK, ERROR (exit 0 with is_error) or EXIT <code>. A line that is not JSON is skipped,
-# so one torn append does not blank every call agent's LAST.
-_list_call_last() {
-    local lib n at verdict any=''
-    for n in "${!confs[@]}"; do
-        [ "$(kv_get KIND <<<"${confs[$n]}")" = call ] && { any=1; break; }
-    done
-    [ -n "$any" ] || return 0
-    lib="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/agent-run/lib"
-    # shellcheck source=../src/agent-run/lib/calls.sh
-    . "$lib/calls.sh"
-    [ -r "$AGENTCTL_CALLS" ] || return 0
-    while IFS=$'\t' read -r n at verdict; do
-        call_last[$n]="$at"$'\t'"$verdict"
-    done < <(jq -Rrn '
-        reduce (inputs | fromjson? | select(type == "object" and (.agent | type) == "string" and (.at | type) == "string")) as $c
-          ({}; if $c.at >= (.[$c.agent].at // "") then .[$c.agent] = {at: $c.at, exit: $c.exit, err: $c.is_error} else . end)
-        | to_entries[]
-        | [.key, .value.at,
-           (if .value.exit == 0 and .value.err != true then "OK" elif .value.exit == 0 then "ERROR"
-            else "EXIT \(.value.exit // "?")" end)]
-        | @tsv' "$AGENTCTL_CALLS")
-}
-
-# _list_last <name> <kind> <now> -> the LAST column: "<verdict> <age>", or "-" with none. A call
-# agent's comes from call_last (a verdict alone when its `at` does not parse), any other's from
-# its last-outcome file.
-_list_last() {
-    local at verdict t out
-    if [ "$2" = call ]; then
-        [ -n "${call_last[$1]:-}" ] || { printf -; return 0; }
-        IFS=$'\t' read -r at verdict <<<"${call_last[$1]}"
-        t=$(date -d "$at" +%s 2>/dev/null) || { printf '%s' "$verdict"; return 0; }
-        [ "$t" -le "$3" ] || t=$3
-        printf '%s %s' "$verdict" "$(fmt_dur $(( $3 - t )))"
-        return 0
-    fi
-    out=$(_outcome_file "$1")
-    [ -s "$out" ] || { printf -; return 0; }
-    printf '%s %s' "$(head -c 12 "$out")" "$(fmt_dur $(( $3 - $(stat -c %Y "$out") )))"
-}
-
 cmd_list() {
     [ "${1:-}" = --md ] && { cmd_list_md; return; }
     [ "${1:-}" = --json ] && { cmd_list_json; return; }
+    [ "${1:-}" = --rows ] && { cmd_list_rows; return; }
     local -a names=()
     mapfile -t names < <(list_agent_names)
     list_hold_lead "${names[@]}"
@@ -758,8 +709,9 @@ cmd_list() {
         if conf=$(load_agent "$name" 2>&1); then confs[$name]=$conf; else bad[$name]=$conf; fi
     done
 
-    declare -A call_last=()
+    declare -A call_last=() held_by=()
     _list_call_last
+    _list_holder_rows
 
     local fmt="  %-${w}s  %-8s %-14s %-13s %s\n" cols="${COLUMNS:-160}"
     # shellcheck disable=SC2059
@@ -772,13 +724,8 @@ cmd_list() {
             [ -n "${confs[$name]:-}" ] || continue
             conf=${confs[$name]}
             [ "$(kv_get LANE <<<"$conf")" = "$lane" ] || continue
+            IFS=$'\t' read -r state last next <<<"${held_by[$name]:-$(_list_row "$name" "$conf" "$now")}"
             [ "$header" -eq 1 ] || { printf '%s\n' "$lane"; header=1; }
-            state=$(unit_state "$name")
-            case "$state" in active) state=running ;; inactive|"") state=idle ;; esac
-            [ "$(kv_get KIND <<<"$conf")" = call ] && state=call
-            [ "$(kv_get ENABLED <<<"$conf")" = no ] && [ "$state" != running ] && state=off
-            last=$(_list_last "$name" "$(kv_get KIND <<<"$conf")" "$now")
-            next=$(unit_next_run "$name"); [ -z "$next" ] && next=-
             desc=$(kv_get DESCRIPTION <<<"$conf")
             # One row per runner, even under `watch`: the purpose is cut to the terminal.
             desc=${desc:0:$(( cols > w + 44 ? cols - w - 44 : 20 ))}
@@ -882,7 +829,7 @@ cmd_status() {
 }
 
 # start <name> [--no-block] [-- args...]: --no-block queues the start job and returns, for a caller that must not wait
-# out the run (agent-ask start_held); without it, start returns when the run ends. Arguments are this run's
+# out the run (agent-ask deliver start_held, fleet ask/deliver.rs); without it, start returns when the run ends. Arguments are this run's
 # own (a queued job item's, fleet-dispatch start_job): they go in $STATE_DIR/<name>/args, one a line, which the
 # runner reads with proof_start_args and `report --lifecycle stop` removes. A runner holds one run at a time, so a
 # start with arguments is refused while the unit runs or while a start's arguments are less than ARGS_PENDING_S
@@ -1137,7 +1084,7 @@ cmd_liveness() {
         fi
         reported=$((reported + 1))
         case "$(cat "$f")" in
-            # FAILED is a pass that ran and failed (game-build, playground-night, trader-research-sync).
+            # FAILED is a pass that ran and failed (game-build, playground-night).
             STALLED|FAILED) if _outcome_standing "$n"; then printf '%s: %s\n' "$n" "$(cat "$f")"; rc=1; continue; fi ;;
             # PENDING is seeded in ExecStartPost and promoted to STALLED by a stop, so one
             # seen with the unit down means the stop hook never ran.
@@ -1391,6 +1338,7 @@ agentctl — manage named long-running Claude agents via systemd
 Usage:
   agentctl list                  Runners grouped by lane: state, last verdict and age, next run, purpose
   agentctl list --md             The runner catalog: trigger, role, model, effect, purpose (from the confs)
+  agentctl list --rows           One "<name> TAB <state> TAB <last> TAB <next>" line per runner, this machine's own (what a peer's list reads of the lanes this machine's lease runs)
   agentctl list --json           Each runner's priority, harness, model, route and source as JSON (the Costs tab's Consumers)
   agentctl status <name>         Detailed status for one agent
   agentctl skill <name>          The skill its conf names (SKILL=); --dangling lists those that name nothing

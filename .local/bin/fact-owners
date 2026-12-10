@@ -102,7 +102,7 @@ def fn_body(path, fn):
 
 
 def takes_flock(path, fn):
-    pat = r"\bflock\b" + (r"|\.(try_)?lock\(\)" if path.endswith(".rs") else "")
+    pat = r"\bflock\b" + (r"|\.(try_)?lock\(\)|\bflock_within\b" if path.endswith(".rs") else "")
     return any(re.search(pat, ln) for ln in code_lines(fn_body(path, fn)))
 
 
@@ -231,7 +231,10 @@ def check_cells(doc):
             bad.append(f"{r['fact']}: no writer {file}")
             continue
         lk = "-" if r["lock"] == "-" else (spans(r["lock"]) or ["-"])[0]
-        if lk != "-" and not takes_flock(os.path.join(root, file), lk):
+        lfile = file
+        if ":" in lk:
+            lfile, lk = lk.split(":", 1)
+        if lk != "-" and not takes_flock(os.path.join(root, lfile), lk):
             bad.append(f"{r['fact']}: its lock {lk} takes no flock")
         for fn in fns:
             f = file
@@ -424,8 +427,10 @@ PAIR = re.compile(r'^\s*\(\s*"([^"]*)"\s*,\s*"[^"]*"\s*\),?\s*$')
 BRANCH = re.compile(r"\b(then|else)\s*\(?\s*$")
 
 
+# A line whose quoted strings are mostly other names (a table's column roster that names `epic` and
+# `run`) is not a list of the fact's words: they count only when they are at least half its strings.
 def line_vocab(ln, words):
-    found = set()
+    found, quoted, hits = set(), 0, 0
     p = PAIR.match(ln)
     if p and not all(t in words for t in p.group(1).split()):
         return found
@@ -433,9 +438,11 @@ def line_vocab(ln, words):
         if BRANCH.search(ln[:m.start()]):
             continue
         toks = (m.group(1) or m.group(2) or "").split()
+        quoted += 1
         if toks and all(t in words for t in toks):
+            hits += 1
             found.update(toks)
-    return found
+    return found if 2 * hits >= quoted else set()
 
 
 def code_text(f, tests=False):

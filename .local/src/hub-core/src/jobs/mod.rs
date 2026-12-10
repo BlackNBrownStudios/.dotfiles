@@ -255,7 +255,7 @@ impl crate::table::Row for Job {
     }
 }
 
-#[derive(Serialize, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct Jobs {
     /// When this was collected, unix seconds.
     pub at: i64,
@@ -456,8 +456,8 @@ pub fn collect(paths: &Paths, opts: &Opts) -> Jobs {
     if opts.name.is_none() && opts.sources.len() == Source::ALL.len() {
         let builds = crate::builds::read(&paths.builds, None, at);
         out.ci = Some(builds.counts);
-        out.errors
-            .extend(builds.errors.into_iter().map(|e| format!("ci: {e}")));
+        let ci = |e: &crate::display::Shown| format!("ci: {}", e.full());
+        out.errors.extend(builds.errors.iter().map(ci));
     }
     out
 }
@@ -560,6 +560,25 @@ mod tests {
         let line = unity_failed_line(&paths, now);
         // The Jobs tab's own read and query: what the line links to lists as many rows.
         let (jobs, _) = local::unity(&paths, now - DEFAULT_WINDOW_SECS);
+        // agent-web keeps the Jobs read across a restart, so a whole read reads back.
+        let read = Jobs {
+            at: now,
+            window_secs: DEFAULT_WINDOW_SECS,
+            jobs: jobs.clone(),
+            errors: vec!["k8s: down".into()],
+            ci: Some(crate::builds::Counts {
+                total: 3,
+                red: 1,
+                ..Default::default()
+            }),
+        };
+        let mut read = read;
+        read.jobs[0].log = Some(LogRef::Runner {
+            name: "dream".into(),
+            out: (0, None),
+            err: (4, Some(9)),
+        });
+        crate::assert_reads_back(&read);
         let listed = crate::table::View::new::<Job>(UNITY_FAILED, "", "", "")
             .apply(&jobs)
             .len();
