@@ -150,11 +150,13 @@ _prov_core() {
   return 0
 }
 
-# provenance <project> <version> <tagger> -> flow, legacy or outside. legacy: the project has no
-# releaseFrom, or the version is below it. flow: the version is releaseFrom's own x.y.z (the
+# provenance <project> <version> <tagger> [epoch] -> flow, legacy or outside. legacy: the project
+# has no releaseFrom, or the version is below it. flow: the version is releaseFrom's own x.y.z (the
 # grandfathered start of the line, its game builds with it: v0.5.3, v0.5.3-dodginballs5), or the
 # project's cut workflow tagged it. outside: after the start and made some other way, a hand tag,
-# or a value with no x.y.z to place on the line (a sha, `latest`) once the line has started.
+# or a value with no x.y.z to place on the line (a sha, `latest`) once the line has started. Given
+# the epoch such a value was recorded at (a Deployment), it is placed by that date instead: legacy
+# before the line starts (_before_line), outside after or with no tags to date the line by.
 provenance() {
   prov_load "$1"
   local from="${PROV_FROM[$1]}" cutter="${PROV_CUTTER[$1]}" core
@@ -162,7 +164,7 @@ provenance() {
   if [ -z "$from" ] || [ -z "$2" ]; then
     echo legacy
   elif [ -z "$core" ]; then
-    echo outside
+    if _before_line "$1" "${4:-}"; then echo legacy; else echo outside; fi
   elif ! git_version_ge "$2" "$from"; then
     echo legacy
   elif [ "$core" = "${PROV_CORE[$1]}" ] || { [ -n "$cutter" ] && [ "$3" = "$cutter" ]; }; then
@@ -172,15 +174,16 @@ provenance() {
   fi
 }
 
-# value_provenance <project> <value> -> provenance of a version some side reads, its tagger read
-# from the project's own tag of that version: a pin, an image or a store reads `1.4.0` where the
-# line tags `web-v1.4.0`, so the value is matched by version over the line's tags (release and
-# build), then as a tag name, its `v` put back on a bare build value.
+# value_provenance <project> <value> [epoch] -> provenance of a version some side reads, its tagger
+# read from the project's own tag of that version: a pin, an image or a store reads `1.4.0` where
+# the line tags `web-v1.4.0`, so the value is matched by version over the line's tags (release and
+# build), then as a tag name, its `v` put back on a bare build value. A value with no x.y.z has no
+# tag to read: provenance places it without a tagger, by the epoch when one is given.
 value_provenance() {
   local tag="" who=""
   prov_load "$1"
   [ -n "${PROV_FROM[$1]}" ] || { echo legacy; return 0; }
-  if project_tag_scope "$1"; then
+  if [ -n "$(_prov_core "$2")" ] && project_tag_scope "$1"; then
     tag="$(git_tag_for_version "$_PTS_REPO" "$1" "$2" \
       "$(_gr_glob "$_PTS_REPO" "$1" "$_PTS_SCOPED" "$_PTS_GLOB") $_PTS_BUILDS")"
     # No tag of the line's own: the value names one, the value itself first. An image drops a
@@ -194,7 +197,7 @@ value_provenance() {
     fi
     who="$(git_tag_at "$_PTS_REPO" "$tag" | cut -s -d' ' -f3-)"
   fi
-  provenance "$1" "$2" "$who"
+  provenance "$1" "$2" "$who" "${3:-}"
 }
 
 # tag_provenance <project> -> every tag the project owns (its release family and its buildTags),
@@ -217,7 +220,8 @@ tag_provenance() {
 
 # line_start <project> -> sets PROV_START: when the project's line starts in time, the date of its
 # oldest flow tag; "never" while it has no flow tag yet; "" with no line, or no checkout to read
-# its tags. A reader that runs inside $(...) calls it first in its own shell, so it reads once.
+# its tags. A reader that runs inside $(...) has it called first in the caller's shell (refresh,
+# cmd_provenance), so the tags are read once.
 declare -A PROV_START=()
 line_start() {
   [ -v "PROV_START[$1]" ] && return 0
@@ -229,19 +233,13 @@ line_start() {
   return 0
 }
 
-# dated_provenance <project> <value> <epoch> -> value_provenance of a value recorded at a date (a
-# Deployment). A value with no x.y.z (a sha, `latest`) has no place on the line, so it is placed
-# by its date instead: legacy when recorded before the line starts (line_start), outside after.
-# With no tags to date the line, provenance's verdict stands.
-dated_provenance() {
-  local p s
-  p="$(value_provenance "$1" "$2")"
-  if [ "$p" = outside ] && [ -z "$(_prov_core "$2")" ] && [[ $3 =~ ^[0-9]+$ ]]; then
-    line_start "$1"
-    s="${PROV_START[$1]}"
-    if [ "$s" = never ] || { [[ $s =~ ^[0-9]+$ ]] && [ "$3" -lt "$s" ]; }; then p=legacy; fi
-  fi
-  echo "$p"
+# _before_line <project> <epoch>: true when the epoch falls before the line starts (line_start),
+# or the line has no flow tag yet; false with no epoch or no tags to date the line by.
+_before_line() {
+  [[ $2 =~ ^[0-9]+$ ]] || return 1
+  line_start "$1"
+  local s="${PROV_START[$1]}"
+  [ "$s" = never ] || { [[ $s =~ ^[0-9]+$ ]] && [ "$2" -lt "$s" ]; }
 }
 
 # targets_json -> one JSON object per line: {project, target}, implicit release rows included.
@@ -583,7 +581,7 @@ deploys_none() {
 # last is the newest finished one, whatever its result;
 # prev is the newest version that succeeded before the one now succeeded.
 # Each entry carries its creator's login and its provenance: its version's tag provenance, placed by
-# the day the Deployment was recorded when the version has no x.y.z (dated_provenance), except
+# the day the Deployment was recorded when the version has no x.y.z (provenance), except
 # that a flow version some other creator recorded (a hand back-fill) is outside, since only the
 # deploy workflow's bot records what the flow shipped.
 deploys() {
@@ -626,19 +624,14 @@ deploys() {
   fi
   # Each (version, recorded) pair once: a version with no x.y.z is placed by the day it was recorded.
   pairs="$(jq -r '.history[] | select(.version | strings | test("^[^\t\n]+$")) | "\(.version)\t\(.recorded)"' <<<"$read_ok" | sort -u)"
-  # dated_provenance runs in the subshell below, so the line's facts and start are read here, once
-  prov_load "$proj"
-  [ -z "${PROV_FROM[$proj]}" ] || while IFS=$'\t' read -r v _; do
-    if [ -n "$v" ] && [ -z "$(_prov_core "$v")" ]; then line_start "$proj"; break; fi
-  done <<<"$pairs"
   pmap="$(while IFS=$'\t' read -r v at; do
-      [ -n "$v" ] && printf '%s\t%s\t%s\n' "$v" "$at" "$(dated_provenance "$proj" "$v" "$at")"
+      [ -n "$v" ] && printf '%s\t%s\t%s\n' "$v" "$at" "$(value_provenance "$proj" "$v" "$at")"
     done <<<"$pairs" | jq -Rn '[inputs | split("\t") | {(.[0] + "\t" + .[1]): .[2]}] | add // {}')"
   jq -c --slurpfile pm <(printf '%s\n' "$pmap") --arg bot "$FLOW_CREATOR" '
     .history |= map(((.creator // "") | sub("\\[bot\\]$"; "")) as $by
       | . + {provenance: ($pm[0][(.version // "") + "\t" + (.recorded | tostring)] // "legacy"
           | if . == "flow" and $by != $bot then "outside" else . end)} | del(.recorded))
-    | .last |= (if type == "object" then del(.recorded) else . end)' <<<"$read_ok"
+    | .last |= del(.recorded)' <<<"$read_ok"
 }
 
 # history <project> -> {line, glob, repo, error, tags}: the project's tags, newest first, at most
@@ -1018,9 +1011,9 @@ refresh_snapshot() {
   store_credentials "$targets"
   fetch_tags "$targets"
   fetch_heads "$targets"
-  # Load each project's provenance facts in this shell: every reader runs inside a $(...), so a
-  # fact it loaded itself would be read again on every call.
-  while IFS= read -r proj; do prov_load "$proj"; done < <(jq -r '.project' <<<"$targets" | sort -u)
+  # Load each project's provenance facts and line start in this shell: every reader runs inside a
+  # $(...), so a fact it loaded itself would be read again on every call.
+  while IFS= read -r proj; do prov_load "$proj"; line_start "$proj"; done < <(jq -r '.project' <<<"$targets" | sort -u)
   tmp="$(mktemp -d "$STATE_DIR/.refresh.XXXXXX")" || die "cannot write in $STATE_DIR"
   while IFS= read -r line; do
     [ -n "$line" ] || continue
@@ -1334,8 +1327,8 @@ cmd_released() {
 
 # cmd_provenance [--fetch] [--dated] <project> [value...] -> with no value, every tag the project
 # owns (tag_provenance); with values, one {value, provenance} each; with --dated, the values come
-# in pairs <value> <epoch it was recorded> (a Deployment) and each reads {value, at, provenance}
-# placed by dated_provenance. The door to the rule for a reader outside this script
+# in pairs <value> <epoch it was recorded> (a Deployment) and each reads {value, at, provenance},
+# a value with no x.y.z placed by that date. The door to the rule for a reader outside this script
 # (release-legacy-archive), so the rule has no second copy.
 cmd_provenance() {
   local fetch=0 dated=0 proj t
@@ -1357,7 +1350,7 @@ cmd_provenance() {
     [ $(( $# % 2 )) = 0 ] || die "provenance --dated takes <value> <epoch> pairs"
     line_start "$proj"
     while [ $# -gt 0 ]; do
-      jq -nc --arg v "$1" --arg at "$2" --arg p "$(dated_provenance "$proj" "$1" "$2")" \
+      jq -nc --arg v "$1" --arg at "$2" --arg p "$(value_provenance "$proj" "$1" "$2")" \
         '{value: $v, at: ($at | tonumber? // null), provenance: $p}'
       shift 2
     done
