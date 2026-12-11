@@ -122,7 +122,8 @@ fleet_forge() (
   bin="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../bin/fleet-forge"
   [ -x "$bin" ] || { echo "fleet-forge is not built at $bin: cargo build --release --manifest-path ${bin%/bin/fleet-forge}/src/fleet/Cargo.toml (dotfiles-autopull builds it)" >&2; exit 127; }
   export SO_FORGEJO_HOSTS AGENTCTL_CONF_DIR FORGE_STATE_DIR SO_CURL SO_RBW SO_FORGEJO_ENTRY SO_FORGEJO_GATE_WAIT SO_FORGEJO_GATE_TRIES
-  exec "$bin" "$@" <<<"${SO_FORGEJO_TOKEN-}"
+  # A pipe, never a here-string: bash before 5.1 writes a here-string to a temp file.
+  exec "$bin" "$@" < <(printf '%s\n' "${SO_FORGEJO_TOKEN-}")
 )
 
 # forge_ready -- exit 0 when fleet-forge answers; else its own message on stderr and its code (127:
@@ -236,7 +237,14 @@ gh_has_token() { command -v gh >/dev/null 2>&1 && gh auth token >/dev/null 2>&1;
 # through this, and so does every checkout (switch, worktree add, restore): in a partial clone
 # (unity-core-playground on the workstation is blob:none) a checkout fetches the blobs it lacks from
 # the promisor remote, and over ssh with no agent the recycle failed (ar-3218, 2026-12-02).
-host_creds() { (! gh_has_token || github_over_https; so_forgejo_git_env || exit; "$@"); }
+# A Forgejo helper that cannot be set (an unbuilt fleet-forge) is said on stderr and the command still
+# runs: its Forgejo fetch fails on its own, while a GitHub one, dotfiles-autopull's fetch of the commit
+# that builds fleet-forge included, goes through. Stopping there kept a worker off that commit for good.
+host_creds() {
+  (! gh_has_token || github_over_https
+    so_forgejo_git_env || echo "host_creds: no Forgejo credential helper (rc $?), so a Forgejo remote will fail" >&2
+    "$@")
+}
 
 # so_forgejo_git_env - on a fleet worker, have this process's git answer each so_forgejo_hosts host
 # with the worker's bot token (forgejo-token), for the clones and fetches a checkout's own config
@@ -248,7 +256,7 @@ host_creds() { (! gh_has_token || github_over_https; so_forgejo_git_env || exit;
 # workstation's store answers, and forgejo-token's rbw fallback is no source for a headless git, so
 # the helper turns it off. Appends to GIT_CONFIG_COUNT, as github_over_https does. Forgejo takes the
 # token whatever the username. Fails, with so_forgejo_hosts's code, when the hosts cannot be read (an
-# unbuilt fleet-forge), and every caller stops on it: git run without the helper fails a worker's clone.
+# unbuilt fleet-forge); host_creds says so and runs git anyway, so a GitHub fetch still pulls the fix.
 so_forgejo_git_env() {
   [ -s "${FORGEJO_TOKEN_FILE:-$HOME/.config/forgejo/token}" ] || return 0
   local n=${GIT_CONFIG_COUNT:-0} host hosts helper bin # mechanism: git's env-config index, appended to
