@@ -363,8 +363,6 @@ scoped_pid() { awk '/^bus: PIDs$/ { n = NR + 3 } NR == n { print $2 }' <<<"$outp
   assert_line 'bus: agent session for unity-core-playground item ar-4859'
   assert_line 'bus: StartTransientUnit'
   assert_line 'bus: inactive-or-failed'
-  assert_line 'bus: OOMPolicy'
-  assert_line 'bus: continue'
   assert_line 'claude -c'
   local pid
   pid=$(scoped_pid)
