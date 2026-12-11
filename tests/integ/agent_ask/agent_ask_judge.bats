@@ -861,6 +861,7 @@ drop_items() {
 
 # ar-9015: ask Kl5TLG was answered wait on the owner's note about a paused schedule while the watch's run was a real failure
 @test "judge: a wait on a triage red with no current watch output goes to the human, one that cites the output now stands" {
+  export AGENT_ASK_DELAY_RULES=ship_deploy@repo=0
   local note='What ar-5746 found: the schedule was paused on 11-29 and is running again'
   fake_judge "$(SCORE_TYPE=ship_deploy score grounded wait "a paused schedule explains the red")"
   local id; id="$("$AGENT_ASK" post --project demo --blocker fleet-bench/triage:playground-nightly --options 'fix=fix it|wait=wait for the schedule' --recommend fix --context "$note" 'Tests (all) is red: fix, wait or drop?' 2>/dev/null)"
@@ -878,7 +879,7 @@ drop_items() {
   run grep -c 'What the watch says now: no run is in progress' "$BATS_TEST_TMPDIR/judge.calls"
   assert_output 1
   # a wait on a blocker that is not a triage red is left to the judge
-  id="$("$AGENT_ASK" post --project demo --blocker other:thing --options 'fix=fix it|wait=wait for the schedule' --recommend fix --context "$note" 'Other is red: fix, wait or drop?' 2>/dev/null)"
+  id="$("$AGENT_ASK" post --project demo --blocker demo/other:thing --options 'fix=fix it|wait=wait for the schedule' --recommend fix --context "$note" 'Other is red: fix, wait or drop?' 2>/dev/null)"
   run "$AGENT_ASK" show "$id"
   assert_line 'answer: wait'
 }
