@@ -92,7 +92,8 @@ defaults:
 # p50 and 1.3-2.0 at p99 on the deskslims and ms-a2 (310 runs since 2026-12-10 12:00Z, 1,149 pool
 # shards, ar-9044). 175 s times 2.5, plus 100 s of setup, ends near 540 s, a minute under the
 # 600 s guard; 250 s ended near 725 s, and unit 53/60 of run 48727501883 was cut on tuf-b550 at
-# 2.4 times. --matrix adds pool shards to a tier past its FAST_SHARDS count to keep it (ar-7879), never
+# 2.4 times. SHARD_SECONDS stays under it (unit/shard_part3.bats checks).
+# --matrix adds pool shards to a tier past its FAST_SHARDS count to keep it (ar-7879), never
 # past the pool shards a full pick holds, so with CI_POOL_SHARDS set it stays the ceiling on a run's
 # pool pods (ar-6373).
 env:
@@ -243,7 +244,7 @@ jobs:
   # its files by @test count, said on the Summary page: that costs balance, never coverage. The pick also sizes the matrix: a tier gets one
   # shard per SHARD_SECONDS of predicted bats time, at most its FAST_SHARDS count (all of them
   # with no table), so a small pick no longer holds 16 runners (ar-3036, tests/shard.sh --matrix).
-  # 180 s of bats time is about 100 s of shard wall, which ends before lint, ui and notes do.
+  # 170 s of bats time is about 100 s of shard wall, which ends before lint, ui and notes do.
   # A pick that fails fails this job, and fast, which needs it, skips, so the gate reads red.
   weights:
     name: shard weights
@@ -271,7 +272,7 @@ jobs:
       # ar-6373): empty = no ceiling.
       SHARD_POOL_MAX: ${{ vars.CI_POOL_SHARDS }}
       SHARD_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && '1' || '' }}
-      SHARD_SECONDS: 180
+      SHARD_SECONDS: 170
     outputs:
       table: ${{ steps.table.outputs.table }}
       picked: ${{ steps.plan.outputs.picked }}
