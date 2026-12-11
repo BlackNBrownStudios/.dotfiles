@@ -2,7 +2,8 @@
 # landed-target.sh - the jq LANDED_JQ adds to JQ_LIB for `fleet-bench landed` (landed_json in lib/kpi.sh): a board row's tags
 # folded from its ingest events, and ask_target, the target an item takes when its own row names none (ar-8068). Pure
 # defs: every input is an argument, so the file reads no state.
-#   fold         a row's events, oldest first by ts, to the tags it carries now (#why/, #kpi/, #requested)
+#   fold         a row's events, oldest first by ts, to the tags it carries now (#why/, #kpi/, #requested): a tagged event's
+#                +# and -#, any other event's text (an add, a file, or a start, run, done, edit: the board line then)
 #   row_target   a row key's kpi claim or tags to kpi, requested, why/<reason>, else null
 #   ask_target   an item's plan, then what filed it, else null: the other phases of its plan (any item with its plan's
 #                path) by their rows; then its `from`: human is requested, board:<row> that row's target (else the target
