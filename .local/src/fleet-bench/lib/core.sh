@@ -300,6 +300,7 @@ main() {
     respond) shift; cmd_respond "$@" ;;
     loop) shift; cmd_loop "$@" ;;
     throughput) shift; cmd_throughput "$@" ;;
+    waits) shift; cmd_waits "$@" ;;
     flow) shift; cmd_flow "$@" ;;
     forecast) shift; cmd_forecast "$@" ;;
     epics) shift; cmd_epics "$@" ;;

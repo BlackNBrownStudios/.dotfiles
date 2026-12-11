@@ -1395,7 +1395,7 @@ pub fn read_with(
         let board = s.spawn(|| tasks::feed(runner));
         let live = s.spawn(|| {
             runner
-                .output(&["agentctl", "liveness"].map(String::from))
+                .output(&["agentctl", "liveness", "--peek"].map(String::from))
                 .map(|(_, out)| parse_liveness(&out))
         });
         let gone = || "panicked".to_string();

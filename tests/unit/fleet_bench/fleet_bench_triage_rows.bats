@@ -459,14 +459,6 @@ EOF
   assert_output 3
 }
 
-# closed_feed: the board feed's closed rows, as BENCH_BOARD_CMD prints them, from "profile project id closed text" lines
-closed_feed() {
-  printf '%s\n' "$@" | jq -Rnc '{rows: [], done: [inputs | capture("^(?<profile>[^ ]+) (?<project>[^ ]+) (?<id>[^ ]+) (?<closed>[^ ]+) (?<text>.*)$") | .lane = "agent"]}' > "$SANDBOX/board.json"
-  printf '#!/usr/bin/env bash\ncat %q\n' "$SANDBOX/board.json" > "$SANDBOX/bin/board-stub"
-  chmod +x "$SANDBOX/bin/board-stub"
-  export BENCH_BOARD_CMD=board-stub
-}
-
 @test "triage: a cause red again reopens its newest closed row instead of filing a new one" {
   triage_setup
   watch spend TRIP -25200 urgent

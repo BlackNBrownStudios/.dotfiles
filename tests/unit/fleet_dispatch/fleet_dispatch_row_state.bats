@@ -374,6 +374,8 @@ route_board() {
   # shape: one item under the row's own id, the row started on the board, its task to shape the row and change no code
   grep -q 'Shape agent row gr-1 of game, which no worker can take as it reads (judge: bundle: r)\. Split it' "$(qitem queued gr-1)" || fail "no shaping item for gr-1"
   grep -q 'Change no code' "$(qitem queued gr-1)"
+  # filed as check, whose kinds.json exit is report, not pr, so a close that splits the row reads unrated, not no-pr (ar-8837)
+  grep -qx 'type: check' "$(qitem queued gr-1)" || fail "gr-1 not a check item: $(cat "$(qitem queued gr-1)")"
   grep -q '^gr-1	- \[/\] ' "$NOTES_FIXTURE/rows.game.agent" || fail "gr-1 not started: $(cat "$NOTES_FIXTURE/rows.game.agent")"
   # sheet: the row joins its board's one decision sheet, an approval ask with no drop option, recommended to the
   # sheet with the person's capability; it stays on the agent board, gated on its line, until the human answers

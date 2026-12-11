@@ -92,7 +92,7 @@ def pr_row(forge, name, p, branch, merged):
             "merge_sha": p.get("merge_commit_sha") if merged else None, "head_sha": head.get("sha"),
             "url": p.get("html_url"),
             "links": sorted(set(re.findall(r"claude\.ai/code/(session_[A-Za-z0-9]+)", body))),
-            "items": sorted(set(re.findall(r"(?m)^Item: *([A-Za-z0-9][A-Za-z0-9._-]*)\s*$", body))),
+            "items": list(dict.fromkeys(re.findall(r"(?m)^Item: *([A-Za-z0-9][A-Za-z0-9._-]*)\s*$", body))),
             "revert": revert_of(p.get("title"), body)}
 
 
