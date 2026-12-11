@@ -416,7 +416,11 @@ if [ "$dry" -eq 1 ]; then
   echo "proof: gh pr view $pr${repo:+ -R $repo} --json mergeCommit, then merge_proof: an ancestor of origin/<base>"
   echo "live: dotfiles-autopull --now . --bg  (in the background, its result logged to ~/.cache/dotfiles-autopull/autopull.log: fast-forwards ~/.dotfiles or ~/.dotfiles-private when this is that repo, rebuilds the Rust tools (notes through notes-bootstrap), restarts agent-web on a new binary and a persistent agentctl runner on a new script; never fails the landing)"
   echo "prs: schedules-sync sync-prs <owner>/<repo>  (the PR store reads the merge now, not at its next poll; exit 3, a repo in no list, is said and filed on the agent-runtime outbox; never fails the landing)"
-  [ -n "$fj" ] || ! dry_mirror=$(mirror_of "${repo:-$(origin_repo . 2>/dev/null)}") ||
+  # The repo is known only from --repo or the item's PR (a dry run reads no remote for it): unknown, the line says when the step runs.
+  dry_mirror="<the forgejo_mirror the project map names for <owner>/<repo>; none, no step>"
+  dry_slug=${repo:-${dry_repo:-}}
+  [ -z "$dry_slug" ] || dry_mirror=$(mirror_of "$dry_slug") || dry_mirror=''
+  [ -n "$fj" ] || [ -z "$dry_mirror" ] ||
     echo "mirror: POST $dry_mirror/mirror-sync on Forgejo, then read it for the merge commit, up to $MIRROR_TRIES times ${MIRROR_POLL}s apart  (a job that reads the mirror sees the merge now, not at its next pull; a refusal or a slow pull is said, never fails the landing)"
   if [ "$partial" -eq 1 ]; then
     echo "item: agent-queue set $item partial=yes once #$pr is merged; record pr=$pr merged=<sha> beside earlier PRs, leave the item open"

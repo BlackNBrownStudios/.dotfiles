@@ -75,7 +75,7 @@ load 'common'
   run grep -c '^curl POST mirror-sync$' "$LOG"
   assert_output 1
   [ "$(grep -n 'pr merge 42' "$LOG" | cut -d: -f1)" -lt "$(grep -n '^curl POST mirror-sync$' "$LOG" | cut -d: -f1)" ]
-  SO_PROJECT_MAP="$SANDBOX/map.json" run "$LAND" 42 --item ship --dry-run
+  SO_PROJECT_MAP="$SANDBOX/map.json" run "$LAND" 42 --repo O/R --item ship --dry-run
   assert_line --partial 'mirror: POST forgejo.example/o/r/mirror-sync on Forgejo, then read it for the merge commit, up to 7 times 5s apart'
 }
 
@@ -121,7 +121,7 @@ load 'common'
   SO_PROJECT_MAP="$SANDBOX/map.json" run "$LAND" 42 --item ship
   assert_success
   refute_output --partial 'mirror:'
-  SO_PROJECT_MAP="$SANDBOX/map.json" run "$LAND" 42 --item ship --dry-run
+  SO_PROJECT_MAP="$SANDBOX/map.json" run "$LAND" 42 --repo o/r --item ship --dry-run
   refute_output --partial 'mirror:'
   printf '{"forges":{"forgejo":"forgejo.example"},"trackers":{"x":{"github":"o/r","forgejo_mirror":"o/r"}}}\n' >"$SANDBOX/map.json"
   printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/origin.url"
