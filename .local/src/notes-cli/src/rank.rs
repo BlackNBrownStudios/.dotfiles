@@ -112,15 +112,22 @@ const REQUESTED: &str = "#requested";
 const FAULT_TYPE: &str = "fix";
 
 /// The `#why/` reasons that make a row a fault whatever its type (hc-1840): a `chore(...)` row
-/// tagged one ranks as a `fix(area):` row does. Slugs of `priority-reasons.tsv`; hc-2036 added
-/// the three a `feat(...)` or `check(...)` row carries (an access hole, a red main, a firing alert).
-const FAULT_WHYS: [&str; 6] = [
-    "#why/fault",
-    "#why/runtime-fault",
+/// tagged one ranks as a `fix(area):` row does, and [`Rank::called_for`] commits it to a window
+/// with the asks. Every fault slug of `priority-reasons.tsv` at every level (hc-2036: a
+/// `feat(...)` tagged access-hole and `check(...)` rows tagged red-main or firing-alert ranked
+/// below plain rows); the rest of its slugs (release-needs, requested, feature, epic-turn, sot,
+/// upkeep) name no fault.
+const FAULT_WHYS: [&str; 10] = [
+    "#why/outage",
+    "#why/live-exposure",
+    "#why/quick-fault",
+    "#why/red-main",
     "#why/blocks-work",
     "#why/access-hole",
-    "#why/red-main",
+    "#why/runtime-fault",
     "#why/firing-alert",
+    "#why/fault",
+    "#why/minor-fault",
 ];
 
 /// Days ahead a due date pulls a row up: the same window `fleet-dispatch` RANK_JQ uses.
@@ -356,6 +363,10 @@ mod tests {
             "access-hole",
             "red-main",
             "firing-alert",
+            "outage",
+            "live-exposure",
+            "quick-fault",
+            "minor-fault",
         ] {
             let l = format!("- [ ] chore(deploy): x #high #why/{why} #c1105");
             assert_eq!(of(&l, d(TODAY)).fault, 0, "{why}");
@@ -373,8 +384,18 @@ mod tests {
                 "feat(app): plain"
             ]
         );
-        // Negative controls: another reason, and the tag inside the id marker, are no fault.
-        assert_eq!(of("- [ ] chore(a): x #high #why/upkeep", d(TODAY)).fault, 1);
+        // Negative controls: every other reason, and the tag inside the id marker, are no fault.
+        for why in [
+            "release-needs",
+            "requested",
+            "feature",
+            "epic-turn",
+            "sot",
+            "upkeep",
+        ] {
+            let l = format!("- [ ] chore(a): x #high #why/{why}");
+            assert_eq!(of(&l, d(TODAY)).fault, 1, "{why}");
+        }
         assert_eq!(
             of("- [ ] chore(a): x #high <!-- #why/fault -->", d(TODAY)).fault,
             1
