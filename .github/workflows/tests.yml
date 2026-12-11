@@ -126,7 +126,7 @@ jobs:
     if: github.event_name == 'merge_group'
     # The pool's one definition, here because this is the first job; a merge queue run reads the pool.
     runs-on: &pool ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || '"ubuntu-24.04"') }}
-    timeout-minutes: 2
+    timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: read
@@ -148,7 +148,11 @@ jobs:
           # The gate reads only "weights: skipped" after a refusal, so the reason goes on the run's Summary page too.
           fail() { echo "merge queue fork guard: $1" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"; echo "::error::$1"; exit 1; }
           # Three tries, 5 then 10 s apart: a red guard dequeues an innocent PR, so a transient API
-          # fault is read again, and one that persists says so, never reads as a fork.
+          # fault is read again, and one that persists says so, never reads as a fork. The worst case
+          # must end inside the job's timeout-minutes, or the timeout dequeues the PR all the same: a
+          # run reads the refs, the compare and one pull per group entry (at most 5, ci.md), 7 reads
+          # with 15 s of sleeps each, 105 s, which leaves 195 s of the 5 minutes for 21 gh calls and
+          # the job's start (ar-9119).
           read_api() {
             local try out
             for try in 1 2 3; do
