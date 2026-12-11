@@ -653,7 +653,7 @@ prs_fixture() {
   assert_output --partial 'unreadable:'
 }
 
-@test "prs: a Forgejo PR and its GitHub mirror's PR of one owner/repo#N are two refs, and the item's bare ref owns only the Forgejo one (ar-9023)" {
+@test "prs: a Forgejo PR and its GitHub mirror's PR of one owner/repo#N are two refs; the item's bare ref owns only the Forgejo one, and the mirror's is class mirror (ar-9023)" {
   items_stub '{"slug":"w","state":"running","pr":"o/fj#44"}'
   export BENCH_PRS_CMD=prs_all BENCH_NOW=$T0
   local c k
@@ -666,11 +666,14 @@ prs_fixture() {
   printf '[{"number":44,"author":"o","branch":"fix/x","title":"forgejo","draft":false,"created_at":"%s","updated_at":"%s","url":"u","ci":"PASS"}]\n' "$c" "$k" > "$SS_FIXTURE/ss.prs.git.example_o_fj.out"
   run "$SUBJECT" prs --json
   assert_success
-  [ "$(jq -c '[.prs[] | [.ref, .owner.slug, .class]]' <<<"$output")" = '[["o/fj#44",null,"stranded"],["git.example/o/fj#44","w","none"]]' ]
+  [ "$(jq -c '[.prs[] | [.ref, .owner.slug, .class]]' <<<"$output")" = '[["o/fj#44",null,"mirror"],["git.example/o/fj#44","w","none"]]' ]
+  # the mirror's PR is nobody's to land: never stranded, so adopt-prs and pr-stranded leave it
   run "$SUBJECT" prs --check stranded
-  assert_failure 1
-  assert_line 'o/fj#44 idle 30h, no item: mirror'
-  refute_line --partial 'git.example/o/fj#44'
+  assert_success
+  assert_output ''
+  run "$SUBJECT" prs
+  assert_line 'mirror: 1'
+  assert_line '  o/fj#44 idle 30h, no item: mirror'
   # NEGATIVE CONTROL: with o/fj a GitHub repo, the same bare ref owns the GitHub PR again
   ss_answer repos.out '[{"forge":"github","repo":"o/fj"}]'
   run "$SUBJECT" prs --json

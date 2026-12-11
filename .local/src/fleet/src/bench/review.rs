@@ -628,18 +628,24 @@ fn idle_h(t: i64, at: &Value) -> Result<Value, String> {
     Ok(n(((t - epoch(at)?) as f64 / 3600.0).floor()))
 }
 
-/// One open PR with its idle hours, owner and class: off, aged, stranded, blocked or none.
+/// One open PR with its idle hours, owner and class: mirror, off, aged, stranded, blocked or none.
+/// A mirror PR is a GitHub PR of a repo whose canonical forge is Forgejo: no item can name it (a
+/// bare ref names the Forgejo PR), and the fleet never lands one, so it is never stranded or
+/// blocked, and adopt-prs never takes it.
 fn class_pr(
     pr: &Value,
     t: i64,
     b: &Value,
     own: &HashMap<String, (u8, Value)>,
-    off: &[String],
+    r: &PrsIn,
 ) -> Result<Value, String> {
     let mut p = pr.clone();
     p.put("idle_h", idle_h(t, pr.or("commit", pr.at("updated")))?);
-    let r = pr.at("ref").as_str().ok_or("a PR with no ref")?;
-    p.put("owner", own.get(r).map_or(Value::Null, |(_, w)| w.clone()));
+    let r_ref = pr.at("ref").as_str().ok_or("a PR with no ref")?;
+    p.put(
+        "owner",
+        own.get(r_ref).map_or(Value::Null, |(_, w)| w.clone()),
+    );
     let state = p.at("owner").at("state").as_str().unwrap_or("");
     let orphan = *p.at("owner") == Value::Null || state == "review";
     let worked = matches!(state, "running" | "queued");
@@ -652,7 +658,9 @@ fn class_pr(
     let old = p.at("draft").truthy()
         || (t - epoch(p.at("created"))?) as f64 > number(b.at("window_d"))? * 86_400.0;
     let past = |k: &str| json::cmp(p.at("idle_h"), b.at(k)) != Ordering::Less;
-    let class = if repo_name(pr)?.is_some_and(|r| off.iter().any(|o| o == r)) {
+    let class = if canon_ref(r_ref, &r.forgejo) != r_ref {
+        "mirror"
+    } else if repo_name(pr)?.is_some_and(|n| r.off.iter().any(|o| o == n)) {
         "off"
     } else if old {
         if worked {
@@ -683,7 +691,7 @@ pub fn prs(t: i64, r: &PrsIn) -> Result<Value, String> {
     let prs = r
         .prs
         .iter()
-        .map(|p| class_pr(p, t, &b, &own, &r.off))
+        .map(|p| class_pr(p, t, &b, &own, r))
         .collect::<Result<Vec<_>, _>>()?;
     let mut branches = Vec::new();
     for br in &r.branches {
