@@ -559,7 +559,7 @@ cmd_skills() {
 # (added, filed, tagged), one {action, from, id, ts, by, origin, why, text} a line; rc 1 unreadable
 landed_events() {
   [ -r "$BENCH_INGEST" ] || return 1
-  { grep -hE '"action":"(added|filed|tagged)"' "$BENCH_INGEST" || :; } \
+  { grep -hE '"action":"(added|filed|tagged|started|running|done|edited|unstarted|reopened)"' "$BENCH_INGEST" || :; } \
     | jq -Rc 'fromjson? | select((.id // "") != "" and (.from // "") != "") | {action, from, id, ts, by, origin, why, text}'
 }
 
@@ -572,7 +572,9 @@ landed_events() {
 # #why/requested), why/<reason> (the last #why/ the row carried), else the ask behind the item (ask_target in
 # landed-target.sh: its plan's other phases' rows, then what filed it: the human is requested, a board row or an item is
 # that one's target, a session is session, its own filing with no ask recorded), none. The row's tags are folded from
-# its ingest events in order: the text an add or file wrote, then each tagged event's +# and -#.
+# its ingest events in order: the text an add or file wrote, then each tagged event's +# and -#, and the board line a
+# start, run, done, edit, unstart or reopen wrote (a row inbox-triage filed carries its #why/ and priority only there:
+# its filed event holds the line as the outbox wrote it, ar-8777).
 # Per group: landed, share, dollars (gateway beats list, as in models_json) and their share, held (no
 # outcome row says its PR was reverted), the KPI claims and their verdicts, and the reds and how they
 # ended (`reds`; null when reds cannot be read). Counted, never judged.
