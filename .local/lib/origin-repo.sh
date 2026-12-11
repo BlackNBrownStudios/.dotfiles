@@ -106,9 +106,10 @@ origin_store_name() {
 }
 
 # repo_moved <owner/repo> [listed] -> the slug GitHub answers now for a repo that moved (renamed or
-# transferred); rc 1 when it did not move or GitHub cannot be read. The one move rule: fleet-bench
-# (reds.sh hold_moved, review.sh pr_ci) and session-outcomes (cmd_run_pr_repos) all follow it, since a record keeps
-# a repo's slug from when it was written and the run ledger and PR store list only the current one.
+# transferred); rc 1 when it did not move (or GitHub has no such repo), rc 2 when GitHub cannot be
+# read and no kept move answers. The one move rule: fleet-bench (reds.sh hold_moved, review.sh
+# pr_ci) and session-outcomes (cmd_run_pr_repos) all follow it, since a record keeps a repo's slug
+# from when it was written and the run ledger and PR store list only the current one.
 # A move is kept under $XDG_CACHE_HOME/repo-moved for 30 days, a "not moved" never (the
 # repo's next move would make it wrong). A repo can move again (.dotfiles moved twice on
 # 2026-12-08), so a kept answer is followed a few hops; GitHub's own answer is current, so it ends
@@ -125,7 +126,12 @@ repo_moved() {
     if [ -s "$file" ]; then
       next=$(<"$file") && to=$next moved=0 && continue
     fi
-    next=$(gh api "repos/$to" --jq .full_name 2>/dev/null) && [ -n "$next" ] && [ "${next,,}" != "${to,,}" ] || break
+    if ! next=$(gh api "repos/$to" --jq .full_name 2>&1); then
+      # a 404 is a repo GitHub does not have, so no move; any other failure is no answer (ar-9067)
+      [ "$moved" = 0 ] || [[ "$next" == *"HTTP 404"* ]] || return 2
+      break
+    fi
+    [ -n "$next" ] && [ "${next,,}" != "${to,,}" ] || break
     { mkdir -p "$dir" && tmp=$(mktemp "$file.XXXXXX") && printf '%s\n' "$next" > "$tmp" && mv "$tmp" "$file"; } 2>/dev/null || true
     to=$next moved=0
     break

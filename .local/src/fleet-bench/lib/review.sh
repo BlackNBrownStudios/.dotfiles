@@ -53,13 +53,17 @@ pr_ci() {
   else
     pr=$(so_pr_view "$1#$2" "$(so_pr_dir "$1#$2")" headRefName,createdAt,mergedAt,additions,deletions,commits,mergeCommit .) || return 1
   fi
-  local rc=0
-  runs=$(pr_runs "$ledger" "$pr") || rc=$?
+  local rc=0 mrc=0 branch merged
+  branch=$(jq -r .headRefName <<<"$pr") merged=$(jq -r .mergedAt <<<"$pr")
+  runs=$("$SCHEDULES_SYNC" runs "$ledger" --branch "$branch" --until "$merged") || rc=$?
   # A GitHub repo that moved is in the ledger under the slug GitHub answers now (repo_moved), while
   # its merges keep the slug they were recorded under: the 2026-12-07 merges of Kblack0610/.dotfiles
   # read "not in the run ledger" and were left out for good (ar-9067). The row keeps the recorded slug.
-  if [ "$rc" -eq 3 ] && [[ "$1" != */*/* ]] && ledger=$(repo_moved "$1"); then
-    rc=0; runs=$(pr_runs "$ledger" "$pr") || rc=$?
+  # GitHub unreadable (repo_moved exit 2) cannot count it now, so it holds the cursor.
+  if [ "$rc" -eq 3 ] && [[ "$1" != */*/* ]]; then
+    ledger=$(repo_moved "$1") || mrc=$?
+    [ "$mrc" -ne 2 ] || return 1
+    [ "$mrc" -ne 0 ] || { rc=0; runs=$("$SCHEDULES_SYNC" runs "$ledger" --branch "$branch" --until "$merged") || rc=$?; }
   fi
   # exit 5, the ledger down for every repo (a rate limit), cannot count it now: 5 here is a gone PR
   [ "$rc" -ne 5 ] || return 1
@@ -70,9 +74,6 @@ pr_ci() {
   bench_store review-row --repo "$1" --number "$2" --session "$3" --cfg "$4" \
     --pr <(printf '%s' "$pr") --runs <(printf '%s' "$runs") --paths <(printf '%s' "$paths")
 }
-
-# pr_runs <ledger name> <PR json> -> the ledger's runs on the PR's branch up to its merge (schedules-sync runs, its exits)
-pr_runs() { "$SCHEDULES_SYNC" runs "$1" --branch "$(jq -r .headRefName <<<"$2")" --until "$(jq -r .mergedAt <<<"$2")"; }
 
 # forgejo_ready <host/owner/repo> -> the lib loaded and the token read in this shell, so the
 # subshell each pr_ci runs in inherits them and a review reads the token once, a failed read too
