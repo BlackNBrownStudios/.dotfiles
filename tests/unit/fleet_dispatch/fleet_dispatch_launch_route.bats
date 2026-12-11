@@ -214,6 +214,28 @@ load 'main'
 }
 
 
+@test "item_brief: a PR-exit item is told to retype itself check when it ends in a verdict or filed rows, and no other brief is (ar-9061)" {
+  line='run agent-queue set fx type=check before closing it with agent-queue move fx done --status ok'
+  mk() { jq -cn --arg t "$1" --arg g "${2:-}" '{slug: "fx", mode: "oneshot", project: "agent-runtime", title: ($t + "(x): y"), task: "Do y.", type: $t, tags: $g, lane: "agent"}'; }
+  run item_brief "$(mk fix)"
+  assert_output --partial "$line"
+  assert_output --partial 'A real fix that ends with no PR keeps its type.'
+  run item_brief "$(mk chore)"
+  assert_output --partial "$line"
+  # negative controls: a check, doc+ask and proof item, a red, a plan item and a canary carry none
+  for t in check research release; do
+    run item_brief "$(mk "$t")"
+    refute_output --partial 'type=check before closing'
+  done
+  run item_brief "$(mk fix red)"
+  refute_output --partial 'type=check before closing'
+  run item_brief "$(mk fix | jq -c '.mode = "plan"')"
+  refute_output --partial 'type=check before closing'
+  run item_brief "$(mk fix canary | jq -c '.from = "canary"')"
+  refute_output --partial 'type=check before closing'
+}
+
+
 @test "item_brief for claude-cloud names the Item and Task lines and leaves out local tooling" {
   run item_brief '{"slug": "cloud-fix", "mode": "oneshot", "project": "game", "title": "fix(game): x", "task": "fix(game): x"}' claude-cloud
   assert_success
