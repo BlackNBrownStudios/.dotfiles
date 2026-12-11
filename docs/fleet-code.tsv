@@ -284,6 +284,7 @@ agent-land	review_gate	.local/src/agent-land/lib/gates.sh
 agent-land	loose_gate	.local/src/agent-land/lib/gates.sh
 agent-land	stack_gate	.local/src/agent-land/lib/gates.sh
 agent-land	validate_gate	.local/src/agent-land/lib/gates.sh
+agent-land	validate_wait	.local/src/agent-land/lib/gates.sh
 agent-land	review_why	.local/src/agent-land/lib/gates.sh
 agent-land	review_status	.local/src/agent-land/lib/gates.sh
 agent-land	worked_item	.local/src/agent-land/lib/gates.sh
