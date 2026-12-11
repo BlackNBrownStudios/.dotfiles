@@ -104,7 +104,7 @@ cmd_place() {
   echo "$slug -> place $(fm_get "$(find_item "$slug")" pos)"
 }
 
-# check_set_enum <key> <value> <slug>: the fields whose value is one of a few words or a sha, and a pr= or open_pr= another item's
+# check_set_enum <key> <value> <slug>: the fields whose value is one of a few words or a sha, and a pr= or open_pr= a queue item's
 # session adds (check_pr_claim, before cmd_set's lock since it reads the forge); any other key passes.
 check_set_enum() {
   case "$1" in
@@ -210,14 +210,17 @@ cmd_set() {
 }
 
 # check_pr_claim <slug> <pr list> -- pr: lists the PRs an item opened or whose body names it, never one that only waits
-# on it. A session of another item ($AGENT_QUEUE_ITEM set, not <slug>) adds a PR to pr: or open_pr: only when its body has the
-# line "Item: <slug>" or "Task: <the item's row id>" (trailing blanks aside); a ref the item lists in either passes, so trimming its list is never
+# on it. A queue item's session ($AGENT_QUEUE_ITEM set, the item's own or another's) adds a PR to pr: or open_pr: only when its
+# body has the line "Item: <slug>" or "Task: <the item's row id>" (trailing blanks aside); a ref the item lists in either passes, so trimming its list is never
 # refused. agent-land and fleet-dispatch prove their own ties (own_item, the item's branch, plan ticks) and pass
 # AQ_PR_PROVEN=1. Why: ten sessions whose PRs waited on ucp-3913's red appended them to its pr: by hand (2026-12-01/02,
 # then fix-ci's "claim" rule), pr_twin_owner made it the owner of each, and its wind-down cleared them by hand (bk-306).
+# The own session too: ar-8864's found its work merged by ar-8855's PR, set pr= to it with a repo that does not exist,
+# then merged= and done ok, so reap could prove no merge and its row sat started for days (ar-5747). Work another
+# item's merged PR did is agent-queue drop --done-by.
 check_pr_claim() {
   local slug=$1 me=${AGENT_QUEUE_ITEM:-} f old row ref body
-  [ -n "$me" ] && [ "$me" != "$slug" ] && [ -z "${AQ_PR_PROVEN:-}" ] || return 0
+  [ -n "$me" ] && [ -z "${AQ_PR_PROVEN:-}" ] || return 0
   f="$(find_item "$slug" any)"
   [ -n "$f" ] || return 0
   old=" $(fm_get "$f" pr) $(fm_get "$f" open_pr) " row="$(item_row "$f")"
@@ -228,6 +231,8 @@ check_pr_claim() {
     body="$(so_pr_view "$ref" "$(so_pr_dir "$ref" "$(fm_get "$f" project)")" body .body 2>/dev/null)" ||
       die "pr=$ref: $me adds a PR to $slug, and its body could not be read to find an \"Item: $slug\" line; retry, or land it with agent-land --item $slug"
     tr -d '\r' <<<"$body" | sed 's/[[:space:]]*$//' | grep -qxF -e "Item: $slug" ${row:+-e "Task: $row"} && continue
+    [ "$me" != "$slug" ] ||
+      die "pr=$ref: its body has no \"Item: $slug\"${row:+ or \"Task: $row\"} line, so it is not $slug's work. Your own PR: add the line to its body, then set it again. Another item's merged PR that did this work: agent-queue drop $slug --done-by $ref --why \"<what it did>\""
     die "pr=$ref: its body has no \"Item: $slug\"${row:+ or \"Task: $row\"} line, so it is not $slug's work. A PR that waits on $slug stays on its own item: queue its landing with agent-queue add --after $slug"
   done
 }
