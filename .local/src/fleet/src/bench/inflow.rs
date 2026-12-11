@@ -129,7 +129,7 @@ fn noon(d: &str) -> Result<i64, String> {
 }
 
 /// A row's `since` as whole days before `now`; none unless it is a `YYYY-MM-DD`.
-fn age(since: &Value, now: i64) -> Result<Option<f64>, String> {
+fn age_days(since: &Value, now: i64) -> Result<Option<f64>, String> {
     let Some(s) = since.as_str().filter(|s| {
         let b = s.as_bytes();
         b.len() == 10
@@ -314,7 +314,7 @@ pub fn census(i: &Input) -> Result<Value, String> {
             Ok(Open {
                 id: r.at("id").clone(),
                 source: row_source(first, r.at("raw"), logged, r.at("id")),
-                age: age(r.at("since"), now)?,
+                age: age_days(r.at("since"), now)?,
             })
         })
         .collect::<Result<Vec<Open>, String>>()?;
