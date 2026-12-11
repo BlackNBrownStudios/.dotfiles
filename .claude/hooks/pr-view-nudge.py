@@ -16,9 +16,11 @@ import re
 import hooklib
 
 LIMIT = 4096  # characters of output past which a raw read is nudged
+FIELDS = "state,mergeStateStatus,reviewDecision"  # a PR's merge readiness, the read the recipes project
+PROJECT = "[.state,.mergeStateStatus,.reviewDecision]|@tsv"
 NUDGE = (
     "pr-view-nudge: `gh pr view` printed {n:,} characters. Ask for the fields you use and project them: "
-    "`gh pr view <n> --json state,mergeStateStatus,reviewDecision --jq '[.state,.mergeStateStatus,.reviewDecision]|@tsv'`; "
+    "`gh pr view <n> --json " + FIELDS + " --jq '" + PROJECT + "'`; "
     "a PR's checks are `gh pr checks <n>` (statusCheckRollup prints every check with URLs and times); "
     "one body line is `--json body --jq .body | rg '^(Item|Task):'`."
 )
