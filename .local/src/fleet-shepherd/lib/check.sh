@@ -224,6 +224,8 @@ critical_due() {
     | "critical: \(.target)\(ptag) PR #\(.pr) \($p), \(if .wait_min != null then "waited" else "idle" end) \($w)m; \(.critical.rows | join(", ")) wait on it; then: "
       + (if ($p | test("^(about|waiting)")) then
            "agent-queue bump \(.critical.item // .item.slug // "<its item>") urgent (gate-line.py seats an urgent item first from its next poll; read the place next pass), or take its landing over from its worktree"
+           + (if (.critical.item // null) != null and (.item.slug // null) != null and .critical.item != .item.slug
+              then " (the PR body'"'"'s Item: line names \(.critical.item), not this session'"'"'s item \(.item.slug), so the bump targets the PR'"'"'s)" else "" end)
          elif ($p | test("^behind the slot holder #")) then
            "read #\($p | capture("#(?<h>[0-9]+)$").h), the PR whose landing slot refused this one: if it is not moving, take its landing over from its worktree; the refused PR runs its Checks again once it lets go"
          else "read what holds the slot; if it is not moving, take its landing over from its worktree" end)' \

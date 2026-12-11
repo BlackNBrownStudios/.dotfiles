@@ -573,9 +573,9 @@ finding() {
   run "$SH" due
   assert_success
   assert_line 'critical: lab/ucp-1:2 [%12] PR #2935 about 3 of 4 in the landing queue, waited 300m; ucp-2712 #high wait on it; then: agent-queue bump ucp-2709-p1 urgent (gate-line.py seats an urgent item first from its next poll; read the place next pass), or take its landing over from its worktree'
-  # the bump names the PR body's Item: slug (critical.item), not the session's own item (ar-8844)
-  assert_line 'critical: lab/ucp-8:2 PR #3799 about 3 of 4 in the landing queue, waited 300m; ucp-2712 #high wait on it; then: agent-queue bump ucp-4607 urgent (gate-line.py seats an urgent item first from its next poll; read the place next pass), or take its landing over from its worktree'
-  refute_output --partial 'ucp-3998'
+  # the bump names the PR body's Item: slug (critical.item), not the session's own item, and the line says they differ (ar-8844, ar-8845)
+  assert_line "critical: lab/ucp-8:2 PR #3799 about 3 of 4 in the landing queue, waited 300m; ucp-2712 #high wait on it; then: agent-queue bump ucp-4607 urgent (gate-line.py seats an urgent item first from its next poll; read the place next pass), or take its landing over from its worktree (the PR body's Item: line names ucp-4607, not this session's item ucp-3998, so the bump targets the PR's)"
+  refute_output --partial 'bump ucp-3998'
   assert_line 'critical: lab/ucp-2:2 PR #2940 holds the landing slot, idle 75m; ucp-2720 #urgent wait on it; then: read what holds the slot; if it is not moving, take its landing over from its worktree'
   # a PR the slot refused points at the holder, not its own landing (ar-3596)
   assert_line 'critical: lab/ucp-7:2 PR #2913 behind the slot holder #2918, idle 90m; ucp-2901 #high wait on it; then: read #2918, the PR whose landing slot refused this one: if it is not moving, take its landing over from its worktree; the refused PR runs its Checks again once it lets go'
