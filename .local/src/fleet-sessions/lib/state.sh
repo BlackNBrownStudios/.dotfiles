@@ -640,22 +640,23 @@ held_pr_now() {
 }
 
 # held_item_now <holder row> -> the row without an "its item <slug> is running here" (or "still open with every
-# phase done or queued", "waits until watch <w> reads OK, ...", or "failed: its PR <refs> closed without merging") blocker whose item this worker's queue already reads closed. agent-land moves the item done
-# here, and the holder reads the queue store only once it has synced, so its row still held the session on the
-# item it had just closed (hc-1550: hc-1547 after home-config#1996). A read that fails, or an item still running,
-# waiting or in review, keeps the blocker.
+# phase done or queued", "waits until watch <w> reads OK, ...", or "failed: its PR <refs> closed without merging") blocker whose item this worker's queue already reads moved on: done or back in the queue,
+# as item_of reads both. agent-land moves the item done here (and `agent-queue move <slug> queued` requeues it here),
+# and the holder reads the queue store only once it has synced, so its row still held the session on the
+# item it had just closed (hc-1550: hc-1547 after home-config#1996) or requeued (ar-8986: ar-8865). A read that fails,
+# or an item still running, waiting or in review, keeps the blocker.
 held_item_now() {
   local row="$1" slug st
-  local -a done_slugs=()
+  local -a moved_slugs=()
   while IFS= read -r slug; do
     [ -n "$slug" ] || continue
     st="$("${AGENT_QUEUE:-agent-queue}" show "$slug" --json 2>/dev/null | jq -r '.state // empty' 2>/dev/null)" || continue
-    [ "$st" = "done" ] && done_slugs+=("$slug")
+    case "$st" in done|queued) moved_slugs+=("$slug") ;; esac
   done < <(jq -r '(.blockers // [])[] | capture("^its item (?<s>[^ ]+) (is running here|is still open with every phase done or queued|waits until watch [^ ]+ reads OK, every phase done or queued|failed: its PR [^ ]+ closed without merging)$").s' <<<"$row" 2>/dev/null)
-  [ ${#done_slugs[@]} -gt 0 ] || { printf '%s\n' "$row"; return 0; }
+  [ ${#moved_slugs[@]} -gt 0 ] || { printf '%s\n' "$row"; return 0; }
   jq -c --args '($ARGS.positional) as $d
     | .blockers = [(.blockers // [])[] | select((capture("^its item (?<s>[^ ]+) (is running here|is still open with every phase done or queued|waits until watch [^ ]+ reads OK, every phase done or queued|failed: its PR [^ ]+ closed without merging)$").s // "") as $s
-                     | $s | IN($d[]) | not)]' "${done_slugs[@]}" <<<"$row" 2>/dev/null || printf '%s\n' "$row"
+                     | $s | IN($d[]) | not)]' "${moved_slugs[@]}" <<<"$row" 2>/dev/null || printf '%s\n' "$row"
 }
 
 # worker_state_push <state document>: on the lease holder, every fleet worker this pass reached (the roster less
