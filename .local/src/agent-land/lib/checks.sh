@@ -240,15 +240,18 @@ land_waited() {
   echo "$t"
 }
 
-# wait_handoff: a dispatched session's wait on checks must not outlast the prompt cache TTL (1h), or its
-# next call rewrites the whole context (telemetry lever 1, ar-6496). After HANDOFF_AFTER s of this
-# landing, the item is handed off to review awaiting the PR (agent-queue handoff --await) with a note
-# holding this command, and agent-land exits 6; dispatch's own_parked_pr starts a lander or a fix-ci
-# session once the checks finish. A hand session, a dry run, an item that is not this session's launch
+# wait_handoff [WAIT]: a dispatched session's wait on checks, or on the merge queue (pr_queue_wait, WAIT
+# names it; ar-9111), must not outlast the prompt cache TTL (1h), or its next call rewrites the whole
+# context (telemetry lever 1, ar-6496). After HANDOFF_AFTER s of this landing, the item is handed off to
+# review awaiting the PR (agent-queue handoff --await) with a note holding this command, and agent-land
+# exits 6; dispatch's own_parked_pr starts a lander or a fix-ci session once the checks finish, and
+# records the PR once GitHub merges it. A PR handed off green in the queue gets a lander at once, which
+# waits in the queue again; AGENT_HANDOFF_MAX bounds those rounds. A hand session, a dry run, an item that is not this session's launch
 # item and one agent-queue refuses (not running, AGENT_HANDOFF_MAX spent, a dirty tree) keep waiting;
 # a refusal sets handoff_off, so it is asked once. An outage wait keeps waiting too: own_parked_pr starts a
 # lander only once checks finish, and a PR with no run coming would sit in review (outage_wait).
 wait_handoff() {
+  local on=${1:-"#$pr's checks"}
   [ "$HANDOFF_AFTER" -gt 0 ] && [ "${handoff_off:-0}" -eq 0 ] && [ "$dry" -eq 0 ] && [ -n "$item" ] && [ "${AGENT_QUEUE_ITEM:-}" = "$item" ] || return 0
   [ -z "$outage_open" ] || return 0
   local waited
@@ -264,11 +267,11 @@ wait_handoff() {
     return 0
   }
   echo "$out"
-  echo "agent-land: waited ${waited}s on #$pr's checks, past the cache TTL: $item is handed off, end this session now (/wind-down, not auto)" >&2
+  echo "agent-land: ran ${waited}s, waiting on $on, past the cache TTL: $item is handed off, end this session now (/wind-down, not auto)" >&2
   exit 6
 }
 
-# handoff_note: what the next session reads: the landing to re-run, as this one was started. A repo with its own
+# handoff_note: what the next session reads (wait_handoff's on names the wait): the landing to re-run, as this one was started. A repo with its own
 # landing wrapper (REPO_LAND_WRAPPER) is re-run through it: a bare agent-land never takes that repo's landing-queue
 # seat, so the resumed run starved on the Landing lane (ar-8795). The wrapper lands this checkout's own PR and takes
 # a title, --item, --plan, --phase and --partial only, so a landing it cannot express (a verdict, another repo, a
@@ -290,14 +293,14 @@ handoff_note() {
     how="the landing through this repo's own wrapper (a bare agent-land never takes its landing-queue seat, so it would starve on the Landing lane); it reads the PR body from Logs/pr-body.md"
   fi
   cat <<EOT
-# $item: landing #$pr (${pr_ref}) handed off while its checks ran
+# $item: landing #$pr (${pr_ref}) handed off waiting on $on
 
-The session that opened ${pr_ref} waited ${HANDOFF_AFTER}s on its checks, which is the prompt cache's lifetime, and handed the item off (agent-land exit 6) instead of waking after the cache lapsed.
+The session that opened ${pr_ref} ran its landing ${HANDOFF_AFTER}s, which is the prompt cache's lifetime, and was waiting on $on, so it handed the item off (agent-land exit 6) instead of waking after the cache lapsed.
 The work is done and pushed. Re-run, from the checkout of the PR's branch ($PWD, when it still exists), $how:
 
     $cmd
 
-It merges a green PR and records it on the item. When a check is red, fix the PR at its cause first (fix-ci), push, and run it again.
+It merges a green PR and records it on the item; a PR still in the merge queue it waits on, and one GitHub already merged it only records. When a check is red, fix the PR at its cause first (fix-ci), push, and run it again.
 EOT
 }
 

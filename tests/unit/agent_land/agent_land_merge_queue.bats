@@ -154,3 +154,36 @@ REMOVED='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timelin
   assert_failure 1
   assert_output --partial "#42 left main's merge queue unmerged (no removal event since the enqueue; run 9, failed: fast (unit, 3))"
 }
+
+@test "a dispatched session still in the merge queue past HANDOFF_AFTER hands its item off awaiting the PR and exits 6, not 'merge failed' (ar-9111)" {
+  queue_base
+  item ship
+  handoff_stub 0
+  printf '%s\n' "$IN_QUEUE" "$IN_QUEUE" "$IN_QUEUE" >"$NOTES_FIXTURE/queue.seq"
+  clock_sleep
+  AGENT_QUEUE_ITEM=ship AGENT_LAND_HANDOFF_AFTER=1 run "$LAND" 42 --item ship
+  assert_failure 6
+  assert_output --partial 'ship: handed off (1 of 2) to wait on o/r#42 in review'
+  assert_output --partial "ran 30s, waiting on #42 in main's merge queue, past the cache TTL: ship is handed off, end this session now (/wind-down, not auto)"
+  refute_output --partial 'merge failed'
+  refute_line 'landed #42'
+  run grep -o -- '--await o/r#42' "$SANDBOX/handoff.log"
+  assert_output '--await o/r#42'
+  run cat "$HOME/.agent/handoffs/ship-land-o-r-42.md"
+  assert_output --partial "handed off waiting on #42 in main's merge queue"
+  assert_output --partial 'agent-land 42 --item ship'
+}
+
+@test "negative control: a merge queue handoff agent-queue refuses is asked once, and the land waits on to MERGED (ar-9111)" {
+  queue_base
+  item ship
+  handoff_stub 1
+  printf '%s\n' "$IN_QUEUE" "$IN_QUEUE" "$IN_QUEUE" >"$NOTES_FIXTURE/queue.seq"
+  clock_sleep
+  AGENT_QUEUE_ITEM=ship AGENT_LAND_HANDOFF_AFTER=1 run "$LAND" 42 --item ship
+  assert_success
+  assert_output --partial 'wait: not handed off (agent-queue: ship has handed off 2 times'
+  assert_line 'landed #42'
+  run grep -c . "$SANDBOX/handoff.log"
+  assert_output 1
+}

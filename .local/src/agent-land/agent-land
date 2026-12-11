@@ -34,7 +34,7 @@
 # --outage: break-glass for a GitHub Actions outage, from a session the human opened only. It merges with --admin once outage_gate holds (an open incident, a bypassable ruleset, no check and no run on a head on the remote OUTAGE_QUIET s, unit and integ picks only); outage_run runs lint, the secret scan and the picks on a fleet worker over ssh instead of the checks step; outage_note adds "Outage-land: <incident>, <worker>, <n> tests" to the body; outage_record queues tests.yml on <base> for when Actions is back (lib/outage.sh).
 #
 # An already MERGED PR skips checks, fetch and merge, so a re-run finishes a failed record step.
-# Exit 0 landed; 1 a step failed; 2 usage; 3 a merge of origin/<base> conflicts, or a Forgejo base still moving after FJ_CATCHUP_MAX merged-up runs: resolve and re-run; 4 stacked on an item that has not closed ok (stack_gate); 5 waits on a second agent's review (validate_gate), the author's item parked in review (validate_wait): end with /wind-down, not auto; 6 a dispatched session waited past HANDOFF_AFTER and handed the item off to review (wait_handoff): end with /wind-down, not auto.
+# Exit 0 landed; 1 a step failed; 2 usage; 3 a merge of origin/<base> conflicts, or a Forgejo base still moving after FJ_CATCHUP_MAX merged-up runs: resolve and re-run; 4 stacked on an item that has not closed ok (stack_gate); 5 waits on a second agent's review (validate_gate), the author's item parked in review (validate_wait): end with /wind-down, not auto; 6 a dispatched session waited past HANDOFF_AFTER, on checks or in a merge queue, and handed the item off to review (wait_handoff): end with /wind-down, not auto.
 
 # Where the two dotfiles repos are ($PUB, $PRIV): the one owner, sourced before the libs, whose top-level
 # defaults read it (lib/overlay.sh).
@@ -124,7 +124,7 @@ QUEUE_POLL="${AGENT_LAND_QUEUE_POLL:-30}" # mechanism: the poll interval GitHub'
 # A re-run makes its new attempt within seconds of the request, so a run reading queued with no new job past
 # this long never started (rerun_stuck), and a first run's job queued this long on a workflow the base fixed since is cancelled (stale_workflow_run): the dotfiles PR gate budget, 9.5 min of gate work (~/.local/src/docs/ci.md, Budgets).
 RERUN_START_BUDGET="${AGENT_LAND_RERUN_START_BUDGET:-570}" # mechanism: the CI budget ci.md sets, not an operator choice
-# A dispatched session waiting on checks past the prompt cache TTL (1h) pays a full cache rewrite on its next call. Once its landing has waited HANDOFF_AFTER s (0 turns it off), wait_handoff hands the item off to review awaiting this PR and exits 6; own_parked_pr then starts a lander or a fix-ci session on the checks.
+# A dispatched session waiting on checks or in a merge queue past the prompt cache TTL (1h) pays a full cache rewrite on its next call. Once its landing has waited HANDOFF_AFTER s (0 turns it off), wait_handoff hands the item off to review awaiting this PR and exits 6; own_parked_pr then starts a lander or a fix-ci session on the checks.
 HANDOFF_AFTER="${AGENT_LAND_HANDOFF_AFTER:-2400}"
 case $HANDOFF_AFTER in '' | *[!0-9]*) HANDOFF_AFTER=2400 ;; esac
 CHECKS_TRIES="${AGENT_LAND_CHECKS_TRIES:-12}" # mechanism: a poll count, since GitHub has no event for a first check
@@ -521,7 +521,11 @@ else
   validate_gate
   [ "$outage" -eq 0 ] || outage_note
   foreign_merge
-  out=$(pr_merge "$head" 3>&2 2>&1) || fail merge "$(lastline "$out")"
+  # 6: the merge queue wait handed the item off past HANDOFF_AFTER (wait_handoff), and said so on fd 3.
+  merge_rc=0
+  out=$(pr_merge "$head" 3>&2 2>&1) || merge_rc=$?
+  [ "$merge_rc" -ne 6 ] || exit 6
+  [ "$merge_rc" -eq 0 ] || fail merge "$(lastline "$out")"
   mark_partial
   state=$(pr_view state .state 2>&1) || fail merge "$api pr view: $(lastline "$state")"
   [ "$state" = MERGED ] || fail merge "#$pr reads $state, not MERGED"
