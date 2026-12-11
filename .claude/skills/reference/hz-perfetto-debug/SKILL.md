@@ -81,7 +81,7 @@ The capture auto-detects the foreground VR app if `--app` is not specified. CPU 
 metavr perf traces
 ```
 
-Returns `.pftrace` files sorted by modification time (newest first). Searches standard directories including `~/Documents`, `~/Downloads`, and the current working directory.
+Returns `.pftrace` files sorted by modification time (newest first). Searches standard directories including the Documents and Downloads folders and the current working directory.
 
 ### 3. Load a Trace
 

@@ -11,7 +11,7 @@ metadata:
 
 # REAPER ops
 
-REAPER runs on the workstation under PipeWire's JACK layer. Everything an agent does to it goes through one of two doors: a ReaScript run inside the open instance, or an edit to its config files while it is closed. The audio repo (`~/dev/home/audio`) owns the rig: scripts, template, wiring, amp models, beats, and the user guide.
+REAPER runs on the workstation under PipeWire's JACK layer. Everything an agent does to it goes through one of two doors: a ReaScript run inside the open instance, or an edit to its config files while it is closed. The `audio` project's repo (`dev/home/audio` under the home directory of the host that runs REAPER; not on every host) owns the rig: scripts, template, wiring, amp models, beats, and the user guide.
 
 ## Scope and triggers
 
@@ -45,7 +45,7 @@ Exception: `reaper.AddRemoveReaScript(true, 0, path, true)` registers a script i
 
 ### Templates
 
-New projects open from `reaper/templates/guitar-and-keys.RPP` (linked into `~/.config/REAPER/ProjectTemplates/`). Save the open project over it with the repo's `save-default-template.lua` (`Main_SaveProjectEx(0, path, 0)` writes a copy without renaming the open project), then verify by grepping the RPP and commit it. REAPER's own "Save project as template" writes a different file.
+New projects open from `reaper/templates/guitar-and-keys.RPP` (linked into the `ProjectTemplates` folder of REAPER's config directory). Save the open project over it with the repo's `save-default-template.lua` (`Main_SaveProjectEx(0, path, 0)` writes a copy without renaming the open project), then verify by grepping the RPP and commit it. REAPER's own "Save project as template" writes a different file.
 
 ### Verify, do not assume
 

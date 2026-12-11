@@ -98,7 +98,7 @@ After capture, traces are stored locally and discoverable via:
 metavr perf traces
 ```
 
-This lists `.pftrace` files sorted newest first, searching standard directories including `~/Documents`, `~/Downloads`, and the current working directory.
+This lists `.pftrace` files sorted newest first, searching standard directories including the Documents and Downloads folders and the current working directory.
 
 ## Verifying a Captured Trace
 
