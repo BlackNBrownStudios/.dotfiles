@@ -1245,10 +1245,10 @@ GH
   [ "$(jq -r .reason <<<"$output")" = 'PR #2149 waiting on the landing queue' ]
   [ "$(jq -c .critical <<<"$output")" = '{"rows":["ucp-2712 #high","ucp-2713 #urgent"],"place":"about 2 of 3 in the landing queue"}' ]
   # the PR body's `Item:` slug is the one gate-line.py seats it by, and it can differ from the session's own item
-  # (2026-12-10: PR #3799 said Item: ucp-4607, the line bumped ucp-3998, ar-8844)
-  store landing-queue landing-queue landing-queue ucp-4607,ucp-9999
+  # (2026-12-10: PR #3799 said Item: ucp-4607, the line bumped ucp-3998, ar-8844); the first line wins even when a later slug sorts before it
+  store landing-queue landing-queue landing-queue ucp-9999,ucp-4607
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .critical.item <<<"$output")" = ucp-4607 ]
+  [ "$(jq -r .critical.item <<<"$output")" = ucp-9999 ]
   [ "$(jq -r .item.slug <<<"$output")" = ucp-2709-p1 ]
   store landing-queue
   # an urgent waiter seats first, and the slot holder says so
