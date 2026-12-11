@@ -653,21 +653,32 @@ prs_fixture() {
   assert_output --partial 'unreadable:'
 }
 
-@test "prs --check: a Forgejo PR's line names its url, so a GitHub repo of the same name and number is not read for it (ar-8983)" {
-  prs_fixture
-  iso() { date -u -d "@$((T0 - $1 * 3600))" +%Y-%m-%dT%H:%M:%SZ; }
-  pr() { jq -cn --arg r "$1" --arg u "$2" --arg c "$(iso 100)" --arg k "$(iso 30)" \
-    '{ref: $r, title: "t", draft: false, created: $c, updated: $k, commit: $k, mergeable: "UNKNOWN", checks: "NONE", url: $u}'; }
-  { pr o/r#44 https://forge.example.test/o/r/pulls/44; pr o/r#45 https://github.com/o/r/pull/45
-    pr o/r#46 https://github.com.evil.test/o/r/pulls/46; pr o/r#47 ''; } > "$SANDBOX/prs.jsonl"
+@test "prs: a Forgejo PR and its GitHub mirror's PR of one owner/repo#N are two refs; the item's bare ref owns only the Forgejo one, and the mirror's is class mirror (ar-9023)" {
+  items_stub '{"slug":"w","state":"running","pr":"o/fj#44"}'
+  export BENCH_PRS_CMD=prs_all BENCH_FORGEJO_CMD=forgejo_repos BENCH_ITEMS_CMD=items-stub BENCH_NOW=$T0
+  local c k
+  c=$(date -u -d "@$((T0 - 100 * 3600))" +%FT%TZ) k=$(date -u -d "@$((T0 - 30 * 3600))" +%FT%TZ)
+  # GitHub's search answers the mirror's own open #44 of the same owner/repo
+  gh_script "$(printf 'jq -cn %q' "{ref: \"o/fj#44\", branch: \"m\", title: \"mirror\", draft: false, created: \"$c\", updated: \"$k\", commit: \"$k\", mergeable: \"MERGEABLE\", url: \"https://github.com/o/fj/pull/44\", checks: \"SUCCESS\"}")"
+  ss_answer repos.out '[{"forge":"forgejo","host":"git.example","repo":"o/fj"}]'
+  ss_answer prs.rc 2
+  ss_answer prs.git.example_o_fj.rc 0
+  printf '[{"number":44,"author":"o","branch":"fix/x","title":"forgejo","draft":false,"created_at":"%s","updated_at":"%s","url":"u","ci":"PASS"}]\n' "$c" "$k" > "$SS_FIXTURE/ss.prs.git.example_o_fj.out"
+  run "$SUBJECT" prs --json
+  assert_success
+  [ "$(jq -c '[.prs[] | [.ref, .owner.slug, .class]]' <<<"$output")" = '[["o/fj#44",null,"mirror"],["git.example/o/fj#44","w","none"]]' ]
+  # the mirror's PR is nobody's to land: never stranded, so adopt-prs and pr-stranded leave it
   run "$SUBJECT" prs --check stranded
-  assert_failure 1
-  assert_line 'o/r#44 <https://forge.example.test/o/r/pulls/44> idle 30h, no item: t'
-  # NEGATIVE CONTROL: a GitHub PR's line stays as it was
-  assert_line 'o/r#45 idle 30h, no item: t'
-  # a host that only starts with github.com is another forge; a row with no url prints as it always did
-  assert_line 'o/r#46 <https://github.com.evil.test/o/r/pulls/46> idle 30h, no item: t'
-  assert_line 'o/r#47 idle 30h, no item: t'
+  assert_success
+  assert_output ''
+  run "$SUBJECT" prs
+  assert_line 'mirror: 1'
+  assert_line '  o/fj#44 idle 30h, no item: mirror'
+  # NEGATIVE CONTROL: with o/fj a GitHub repo, the same bare ref owns the GitHub PR again
+  ss_answer repos.out '[{"forge":"github","repo":"o/fj"}]'
+  run "$SUBJECT" prs --json
+  assert_success
+  [ "$(jq -c '[.prs[] | [.ref, .owner.slug, .class]]' <<<"$output")" = '[["o/fj#44","w","none"]]' ]
 }
 
 @test "prs: a PR of a project the human turned off is class off, so pr-stranded and pr-blocked never name it (ar-7109)" {
@@ -727,7 +738,7 @@ prs_fixture() {
     "$(date -u -d "@$((T0 - 400 * 3600))" +%FT%TZ)" "$(date -u -d "@$((T0 - 300 * 3600))" +%FT%TZ)" > "$SS_FIXTURE/ss.prs.git.example_o_fj.out"
   run "$SUBJECT" prs --json
   assert_success
-  [ "$(jq -c '[.prs[] | [.ref, .idle_h, .checks, .mergeable, .class]]' <<<"$output")" = '[["o/fj#7",300,"FAILURE","UNKNOWN","stranded"]]' ]
+  [ "$(jq -c '[.prs[] | [.ref, .idle_h, .checks, .mergeable, .class]]' <<<"$output")" = '[["git.example/o/fj#7",300,"FAILURE","UNKNOWN","stranded"]]' ]
   # a store that cannot be read is unreadable, never an empty list
   rm -f "$SS_FIXTURE"/ss.prs.*
   ss_answer repos.out '[{"forge":"forgejo","host":"h","repo":"o/fj"}]'
