@@ -639,12 +639,14 @@ held_pr_now() {
                    + ($why | split("; ") | map(select(. != ""))))' <<<"$row"
 }
 
-# held_item_now <holder row> -> the row without an "its item <slug> is running here" (or "still open with every
-# phase done or queued", "waits until watch <w> reads OK, ...", or "failed: its PR <refs> closed without merging") blocker whose item this worker's queue already reads moved on: done or back in the queue,
-# as item_of reads both. agent-land moves the item done here (and `agent-queue move <slug> queued` requeues it here),
-# and the holder reads the queue store only once it has synced, so its row still held the session on the
-# item it had just closed (hc-1550: hc-1547 after home-config#1996) or requeued (ar-8986: ar-8865). A read that fails,
-# or an item still running, waiting or in review, keeps the blocker.
+# held_item_now <holder row> -> the row without an item blocker ("its item <slug> is running here", "is still
+# open with every phase done or queued", "waits until watch <w> reads OK, ...", "failed: its PR <refs> closed
+# without merging") whose item this worker's queue already reads done or back in the queue. agent-land moves the
+# item done here and `agent-queue move <slug> queued` requeues it here, while the holder reads the queue store only
+# once it has synced, so its row still held the session on the item it had just closed (hc-1550: hc-1547 after
+# home-config#1996) or requeued (ar-8986: ar-8865). The slug alone decides, for both states: slugs are unique
+# queue ids. A read that fails, or an item running, waiting or in review (here or elsewhere: the holder's next
+# push settles that), keeps the blocker.
 held_item_now() {
   local row="$1" slug st
   local -a moved_slugs=()

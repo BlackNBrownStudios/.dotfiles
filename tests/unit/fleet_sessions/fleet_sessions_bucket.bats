@@ -1028,6 +1028,11 @@ exec %q "$@"
   assert_success
   assert_output "now: quiet 0m, nothing to land"
   refute_output --partial "running here"
+  # So is the holder's "still open" wording for the same item (every phase done or queued).
+  jq -c '.sessions[0].blockers = ["its item hc-q is still open with every phase done or queued"]' "$f" > "$f.new" && mv "$f.new" "$f"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
+  assert_success
+  assert_output "now: quiet 0m, nothing to land"
 }
 
 @test "close --self on a fleet worker: a submodule pin behind master is not unlanded work (ar-2445)" {
