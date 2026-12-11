@@ -220,14 +220,17 @@ link_item() {
 
 # regate_outbox <project> <raw> <row id>: a line filed with `#from/<slug>` is the prerequisite a returned row of item <slug>
 # waits on (`agent-queue return --gate outbox/<slug>`), so each open row gated #outbox/<slug> now waits #after/<row id>
-# (`agent-queue outbox-filed`). A line with no `#from/` or no row (a refused or skipped one) changes nothing, and a failed
-# move says so and never fails the filing: the gate reads dead (agent-queue gate), so the row stays unstarted until it is moved.
+# (`agent-queue outbox-filed`). A line marked #why/blocks-work is passed as the blocker (`blocker=yes`): the row waits on
+# it, not on an unmarked line from the same item (ar-9166). A line with no `#from/` or no row (a refused or skipped one)
+# changes nothing, and a failed move says so and never fails the filing: the gate reads dead (agent-queue gate), so the
+# row stays unstarted until it is moved.
 regate_outbox() {
-  local p="$1" slug id="$3" prof out
+  local p="$1" slug id="$3" prof out blk=''
   slug="$(sed -n '/#from\//{s/.*#from\/\([A-Za-z0-9._-][A-Za-z0-9._-]*\).*/\1/p;q;}' <<<"$2")"; slug="${slug%"${slug##*[!.-]}"}"
   [ -n "$slug" ] && [ -n "$id" ] || return 0
+  ! blocker_line "$2" || blk=blocker=yes
   prof="$(jq -r --arg p "$p" 'first(.projects[]? | select(.project == $p) | .profile // empty) // empty' <<<"${BOARD:-}" 2>/dev/null)"
-  if out="$(agent-queue outbox-filed "$slug" "$p:$id" ${prof:+"profile=$prof"} 2>&1 </dev/null)"; then
+  if out="$(agent-queue outbox-filed "$slug" "$p:$id" ${prof:+"profile=$prof"} ${blk:+"$blk"} 2>&1 </dev/null)"; then
     [ -z "$out" ] || say "$p: $id filed from $slug: $(tr '\n' ' ' <<<"$out")"
   else
     say "$p: rows gated #outbox/$slug not moved to #after/$id ($(tail -n 1 <<<"$out")): agent-queue outbox-filed $slug $p:$id${prof:+ profile=$prof}"

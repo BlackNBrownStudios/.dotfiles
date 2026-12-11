@@ -369,6 +369,42 @@ propose() {
   assert_output --partial '"state":"pending"'
 }
 
+# ar-9166: a session returned its row behind #outbox/ar-1 and filed two lines from ar-1, the blocker
+# (marked #why/blocks-work) and a nice-to-have. The row waits on the blocker's row alone, whichever
+# line triage files first; before, it took #after/ onto the nice-to-have's row too.
+# blocker_and_nice <blocker first: yes|no>: one sweep files both lines in that order.
+blocker_and_nice() {
+  local blk='- [ ] #agent #p:scratch #from/ar-1 ci(ci): restart the proof chain #high #why/blocks-work\n'
+  local nice='- [ ] #agent #p:scratch #from/ar-1 chore(ci): tidy the proof chain log #low\n'
+  local ab='{"action": "file", "rows": ["ci(ci): restart the proof chain #high #why/blocks-work #size/s"]}'
+  local an='{"action": "file", "rows": ["chore(ci): tidy the proof chain log #low #size/s"]}'
+  ln -sf "$REPO_ROOT/.local/bin/agent-queue" "$SANDBOX/bin/agent-queue"   # regate_outbox calls it by name
+  agent_board '- [ ] feat(x): P2 of the plan #size/s #outbox/ar-1 <!-- id:sc-5 -->\n'
+  if [ "$1" = yes ]; then
+    outbox "$blk$nice"; answer "$(jq -c '. + {n: 1}' <<<"$ab")" "$(jq -c '. + {n: 2}' <<<"$an")"
+  else
+    outbox "$nice$blk"; answer "$(jq -c '. + {n: 1}' <<<"$an")" "$(jq -c '. + {n: 2}' <<<"$ab")"
+  fi
+  run "$TRIAGE"
+  assert_success
+  agent="$PROJ/scratch/agent/README.md"
+  b="$(sed -n 's/.*restart the proof chain.*<!-- id:\(sc-[0-9]*\).*/\1/p' "$agent")"
+  n="$(sed -n 's/.*tidy the proof chain log.*<!-- id:\(sc-[0-9]*\).*/\1/p' "$agent")"
+  [ -n "$b" ] && [ -n "$n" ] || fail "both lines were not filed: $(cat "$agent")"
+  gated="$(grep 'id:sc-5' "$agent")"
+  [[ "$gated" == *"#after/$b"* ]] || fail "sc-5 does not wait on the blocker $b: $gated"
+  [[ "$gated" != *"#after/$n"* ]] || fail "sc-5 waits on the nice-to-have $n: $gated"
+  [[ "$gated" != *'#outbox/'* ]] || fail "sc-5 kept its outbox gate: $gated"
+}
+
+@test "blocker line: the gated row waits on the line marked #why/blocks-work, not on a nice-to-have from the same item, the blocker filed first (ar-9166)" {
+  blocker_and_nice yes
+}
+
+@test "blocker line: the gated row waits on the line marked #why/blocks-work, not on a nice-to-have from the same item, the nice-to-have filed first (ar-9166)" {
+  blocker_and_nice no
+}
+
 # ar-5824, the 2026-11-25 02:23 sweep: one session (sc-9, a row a plan filed) split its phase into
 # focus passes. The CI pass's title words are all the notes pass's (`CI` is under 3 letters), so the
 # writer's near-twin check folded it into the notes row, and the rest pass's #why/fault is no

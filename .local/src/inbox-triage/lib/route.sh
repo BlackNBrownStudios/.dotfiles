@@ -65,12 +65,23 @@ file_instead() {
 
 # blocker_of <text> <board json>: "<project> <id>" of the open row a session returned gated on
 # <text>'s item (`agent-queue return <item> --gate outbox/<item>`), or rc 1 when none waits on it.
+# The row waits on the item's line marked #why/blocks-work, so an unmarked line is its blocker only
+# while no marked line from the item waits in the board's inbox (agent-queue outbox-filed, board.rs
+# outbox_regate): a nice-to-have from the same item is never filed as the blocker (ar-9166).
 blocker_of() {
-  local slug
+  local slug m=false
   slug="$(from_item "$1")"
-  [ -n "$slug" ] && jq -er --arg g "outbox/$slug" \
-    'first(.rows[]? | select(.id != null and .project != null and .state != "done" and any((.tags_cased // .tags // [])[]; ascii_downcase == $g)) | "\(.project) \(.id)")' <<<"$2" 2>/dev/null
+  [ -n "$slug" ] || return 1
+  ! blocker_line "$1" || m=true
+  jq -er --arg g "outbox/$slug" --arg s "$slug" --arg m "$m" '
+    def from_it: test("(^|\\s)#from/\($s)[.-]*(\\s|$)"; "i");
+    def marked: test("(^|\\s)#why/blocks-work(\\s|$)"; "i");
+    select($m == "true" or ([.inbox.lines[]?.raw // "" | select(from_it and marked)] | length == 0))
+    | first(.rows[]? | select(.id != null and .project != null and .state != "done" and any((.tags_cased // .tags // [])[]; ascii_downcase == $g)) | "\(.project) \(.id)")' <<<"$2" 2>/dev/null
 }
+
+# blocker_line <text>: <text> marks itself the blocker of the row its item was returned on (#why/blocks-work).
+blocker_line() { [[ " ${1,,} " =~ [[:space:]]#why/blocks-work[[:space:]] ]]; }
 
 # blocker_row <row> <text> <board>: <row> (row_checked's) as it files when <text> is a blocker
 # (blocker_of), past the intake gate: its own urgent or high reason stands (the gate admits it), any

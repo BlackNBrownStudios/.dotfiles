@@ -111,6 +111,11 @@ written() { printf 'filed feat(menu): menus\n  - [ ] feat(menu): menus #size/s <
   regate_outbox level '- [ ] #agent #from/menus. feat(menu): menus' lv-9
   run cat "$LOG/aq"
   assert_output 'outbox-filed menus level:lv-9 profile=bnb'
+  # ar-9166: a line marked the blocker says so, so the row waits on it and not on a nice-to-have from the same item.
+  : > "$LOG/aq"
+  regate_outbox level '- [ ] #agent #from/menus fix(menu): menus #high #WHY/blocks-work' lv-9
+  run cat "$LOG/aq"
+  assert_output 'outbox-filed menus level:lv-9 profile=bnb blocker=yes'
 }
 
 @test "a line with no #from writer or no row changes nothing, and a failed move never fails the filing (ar-7957)" {

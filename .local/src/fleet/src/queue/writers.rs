@@ -400,22 +400,29 @@ pub struct Filed {
 }
 
 /// Triage filed the follow-up line `#from/<slug>` as row `<id>`: every open row gated `#outbox/<slug>` (a
-/// row its session returned on that line) takes `#after/<id>` in its place (beside it while another line
-/// from `<slug>` still waits), so it starts once the prerequisite's row closes. A row never waits on its
-/// own id.
-pub fn outbox_filed(slug: &str, reference: &str, prof: &str) -> Result<Filed, String> {
+/// row its session returned on that line) takes `#after/<id>` in its place (beside it while another
+/// blocker line from `<slug>` still waits), so it starts once the prerequisite's row closes. `blocker`
+/// says the line carried `board::BLOCKER_TAG`; an unmarked line while a marked one waits is a
+/// nice-to-have and moves nothing (`board::outbox_regate`). A row never waits on its own id.
+pub fn outbox_filed(
+    slug: &str,
+    reference: &str,
+    prof: &str,
+    blocker: bool,
+) -> Result<Filed, String> {
     if !on_path(NOTES) {
         return Err("outbox-filed: no notes on PATH".into());
     }
     let b = board::read(NOTES, prof, &[]).ok_or("outbox-filed: notes board --json failed")?;
     let rid = row_id(reference);
-    // A line from <slug> that still waits keeps the gate: the row waits on it too, and on every row triage files from them.
-    let last = !board::outbox_writers(&b).contains(&slug.to_ascii_lowercase());
-    let gate = format!("outbox/{}", slug.to_ascii_lowercase());
     let mut out = Filed {
         moved: Vec::new(),
         failed: Vec::new(),
     };
+    let Some(last) = board::outbox_regate(&b, slug, blocker) else {
+        return Ok(out);
+    };
+    let gate = format!("outbox/{}", slug.to_ascii_lowercase());
     for r in b.rows.iter().filter(|r: &&Row| r.open()) {
         let Some(id) = r.id.as_deref().filter(|i| !i.is_empty() && *i != rid) else {
             continue;
