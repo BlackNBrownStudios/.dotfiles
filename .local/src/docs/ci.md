@@ -74,6 +74,11 @@ One decision list. Walk it top to bottom for every red.
 - Read PRs from the PR store (`schedules-sync prs`) and runs from the local run ledger (`schedules-sync runs`, the playground's `~/.local/state/unity-test-runs/runs.tsv`) and `ci-failures.py` and `ci-cost.py`, with their caches; never sweep `gh api` live in a loop. A pass rate is `hub ci pass` (hub_core `builds::verdict`: green over green plus red, each attempt a run, cancelled and skipped left out; its JSON and the Runners card's "CI runs finished today" tile carry `cancelled_share` beside it, so a rate over many replaced runs reads as such), never a second formula. Why: a session hit a GitHub 403 on 2026-11-10, and the account's 5,000 calls an hour are shared by every session. <!-- skill-drift: ignore -->
 - Quote only a number counted in this session or read from a dated doc. Why: an uncounted number cannot be compared next time (skill `ci-cleanup`).
 
+## Queue waits
+
+- A shard, picker or runner-capacity change is judged by how long a burst's jobs waited for a runner, per run and runner kind, read by `fleet-bench waits --from T --to T` (the `fleet-bench` skill), beside the same window before the change. Why: three checks (ar-8305, ar-8455, ar-8890) rebuilt this query by hand.
+- Pool (`home`) waits follow the load on the whole pool from every repo, and a run whose unit tier is at its FAST_SHARDS cap gets the same shard count from a narrower pick, so only pool size or the cap moves its waits. Why: after #5492 most agent-queue and fleet-dispatch runs still sat at the cap of 48, and the pool waits rose with the burst (ar-8890).
+
 ## Client bars
 
 - A client's CI bar is an overlay that applies only in that client's repos, never to ours. G2I: every test runs on the PR, no job over 45 minutes, nothing nightly. Source: `~/.notes/employment/jobs/g2i/best-practices.md`, "Gate shape".
