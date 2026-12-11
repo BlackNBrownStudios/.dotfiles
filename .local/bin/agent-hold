@@ -310,8 +310,7 @@ cmd_set() {
   # --quote, words the transcript shows the human typed here in the last hour (agent-ask said, the
   # relay's check, shared). A dispatched session has no human at it, so it never sets one.
   local in_agent=""
-  ! caller_in_session || in_agent=1
-  need_until_in_session "$in_agent" "$kind" "$u" "$by"
+  ! caller_in_session || in_agent=1; need_until_in_session "$in_agent" "$kind" "$u" "$by"
   if [ -n "$quoted" ] && { [ "$(oneline "$by")" != human ] || [ -z "$in_agent" ] || [ -z "$quote" ]; }; then
     echo "agent-hold set: --quote is the human's words an attended session relays, with --by human, from inside a session" >&2; exit 2
   fi
