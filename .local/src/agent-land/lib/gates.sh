@@ -181,8 +181,7 @@ validate_gate() {
   fi
   if [ -n "$vit" ] && [[ "$(jq -r .state <<<"$vit")" =~ ^(queued|running|waiting|review)$ ]]; then
     if [ "$cov" = 1 ]; then
-      printf 'agent-land: #%s needs a second agent'"'"'s review (%s), so it waits on %s; that session lands it on a pass\n' "$pr" "$why" "$vslug" >&2
-      exit "$VALIDATE_WAIT"
+      validate_wait "$(printf '#%s needs a second agent'"'"'s review (%s), so it waits on %s; that session lands it on a pass' "$pr" "$why" "$vslug")"
     fi
     aq_retry cancel "$vslug" --as duplicate --why "#$pr moved on to ${head:0:8}, which a new validate item reviews" >/dev/null 2>&1 ||
       echo "validate: could not cancel $vslug, which reviews an older head of #$pr" >&2
@@ -190,7 +189,21 @@ validate_gate() {
   vslug=$(validate_item_slug "$item" "$head")
   out=$("$LAND_BIN/fleet-dispatch" validate "$item" --pr "$pr_ref" --head "$head" --why "$why" ${fj:+--forgejo "$fj"} ${pa:+--partial} 2>&1) &&
     out=$(aq_retry set "$item" "validate=$vslug" 2>&1) || fail validate "#$pr needs a second agent's review ($why), and its validate item could not be filed: $(lastline "$out")"
-  printf 'agent-land: #%s needs a second agent'"'"'s review (%s), so it merges only on a pass: queued %s, whose session reviews it and lands it on a pass\n' "$pr" "$why" "$vslug" >&2
+  validate_wait "$(printf '#%s needs a second agent'"'"'s review (%s), so it merges only on a pass: queued %s, whose session reviews it and lands it on a pass' "$pr" "$why" "$vslug")"
+}
+
+# validate_wait <why>: exit VALIDATE_WAIT with the author's running item parked in review/, where it waits on the
+# validate item's verdict, as wait_handoff parks exit 6's. Left running, it read as worked while its session wound
+# down or sat stopped (ar-9051); in review, reap reads its open_pr: and own_parked_pr leaves the green PR to the
+# validate item's session (live_validate), whose landing takes it from review. A landing that is not the author's
+# (the validate item's session, or a lander or coordinator: other_session) leaves the item as it is.
+validate_wait() {
+  local out
+  # --if running: an item another writer moved during the checks (or a done item taking another PR) stays where it is.
+  if [[ "${AGENT_QUEUE_ITEM:-}" != "$(validate_item_slug "$item")"* ]] && ! other_session; then
+    out=$(aq_retry move "$item" review --if running 2>&1) || echo "validate: $item not parked in review: $(lastline "$out")" >&2
+  fi
+  printf 'agent-land: %s\n' "$1" >&2
   exit "$VALIDATE_WAIT"
 }
 
