@@ -189,7 +189,9 @@ remote) case "$2" in
   esac ;;
 # remote.tip: origin's tip of the asked branch, as `git ls-remote` prints it (nothing when absent)
 # remote.fail: the call fails (no network); a decoy ref that only tail-matches comes first
+# heads.of.<dir's basename>: the branches `git -C <dir> ls-remote --heads origin <item> '<item>-*'` lists, as printed
 ls-remote) [ ! -f "$NOTES_FIXTURE/remote.fail" ] || { echo 'fatal: unable to access' >&2; exit 128; }
+  [ "$2" != --heads ] || { cat "$NOTES_FIXTURE/heads.of.$(basename "$dir")" 2>/dev/null || true; exit 0; }
   [ ! -f "$NOTES_FIXTURE/remote.tip" ] || printf 'ffffffffffffffff\trefs/heads/x/%s\n%s\t%s\n' "$3" "$(cat "$NOTES_FIXTURE/remote.tip")" "$3" ;;
 # worktree.list: what `git worktree list --porcelain` prints (nothing when absent)
 worktree) cat "$NOTES_FIXTURE/worktree.list" 2>/dev/null || true ;;

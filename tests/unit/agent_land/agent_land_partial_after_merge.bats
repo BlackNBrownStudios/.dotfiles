@@ -187,8 +187,8 @@ EOS
   assert_line 'landed #42'
   run cat "$SANDBOX/aq.add"
   # ar-7354: hc-1300, an untagged after-deploy apply, ran on razer-laptop, which has no ansible, age key or fleet ssh
-  assert_line --index 0 "add --project dotfiles --priority high --from item:ship --slug $s1 --tags needs:cluster chore(deploy): notes projects --migrate game (left by o/r#42)"
-  assert_line --index 1 "add --project dotfiles --priority high --from item:ship --slug $s2 --tags needs:cluster chore(deploy): systemctl --user restart notes-web (left by o/r#42)"
+  assert_line --index 0 "add --project dotfiles --priority high --from item:ship --slug $s1 --tags needs:cluster check(deploy): notes projects --migrate game (left by o/r#42)"
+  assert_line --index 1 "add --project dotfiles --priority high --from item:ship --slug $s2 --tags needs:cluster check(deploy): systemctl --user restart notes-web (left by o/r#42)"
   # it goes in as agent-land's own pull: a board-only add went to the outbox and never ran (ar-5865)
   run grep -cx land "$SANDBOX/aq.pull"
   assert_output 2
@@ -223,13 +223,13 @@ EOS
   assert_success
   assert_line "deploy: added $s1: agent-usage burn --since 2026-12-09"
   run cat "$SANDBOX/aq.add"
-  assert_line --index 0 "add --project dotfiles --priority high --from item:ship --slug $s1 --tags needs:cluster at:2026-12-10T09:00 chore(deploy): agent-usage burn --since 2026-12-09 (left by o/r#42)"
+  assert_line --index 0 "add --project dotfiles --priority high --from item:ship --slug $s1 --tags needs:cluster at:2026-12-10T09:00 check(deploy): agent-usage burn --since 2026-12-09 (left by o/r#42)"
   # NEGATIVE CONTROL: a bare at:, a date with no time and a month agent-queue would refuse are no hold, so each line goes in whole and ungated, never lost
-  assert_line --index 1 --partial "--tags needs:cluster chore(deploy): at:  notes doctor (left by o/r#42)"
-  assert_line --index 2 --partial "--tags needs:cluster chore(deploy): at:2026-12-10 notes check (left by o/r#42)"
-  assert_line --index 3 --partial "--tags needs:cluster chore(deploy): at:2026-13-01T09:00 notes verify (left by o/r#42)"
+  assert_line --index 1 --partial "--tags needs:cluster check(deploy): at:  notes doctor (left by o/r#42)"
+  assert_line --index 2 --partial "--tags needs:cluster check(deploy): at:2026-12-10 notes check (left by o/r#42)"
+  assert_line --index 3 --partial "--tags needs:cluster check(deploy): at:2026-13-01T09:00 notes verify (left by o/r#42)"
   # a time of day holds as well
-  assert_line --index 4 --partial "--tags needs:cluster at:18:30 chore(deploy): notes sync (left by o/r#42)"
+  assert_line --index 4 --partial "--tags needs:cluster at:18:30 check(deploy): notes sync (left by o/r#42)"
 }
 
 # ar-5861: home-config merged 23 ansible role changes that reached no host until ConvergenceDrift fired on five.
@@ -247,7 +247,7 @@ EOS
   [ ! -e "$SANDBOX/aq.add" ]
   printf '%s\n' apps/x.yaml ansible/roles/ci-host/tasks/main.yml ansible/inventory.yml >"$NOTES_FIXTURE/files"
   # another project's queued item for the same step text does not carry this repo's merge
-  "$SANDBOX/bin/agent-queue.real" add --project other --slug "after-merge-$sha-40-other" 'chore(deploy): theirs' >/dev/null
+  "$SANDBOX/bin/agent-queue.real" add --project other --slug "after-merge-$sha-40-other" 'check(deploy): theirs' >/dev/null
   run "$LAND" 42 --item ship
   assert_success
   assert_line "after-merge: added $s: $step"
@@ -255,12 +255,15 @@ EOS
   assert_line 'landed #42'
   run cat "$SANDBOX/aq.add"
   # hc-1337: an apply needs rbw, SOPS and the hosts' keys, which only this machine holds, so its item never goes to a worker
-  assert_output "add --project r --priority high --from item:ship --slug $s --tags needs:cluster chore(deploy): $step (left by o/r#42)"
+  assert_output "add --project r --priority high --from item:ship --slug $s --tags needs:cluster check(deploy): $step (left by o/r#42)"
+  # ar-8836: the title's kind ends in no PR (kinds.json exit), so a clean run closed with none reads unrated, not no-pr (OUTCOME_JQ)
+  kind=${output#* --tags needs:cluster }; kind=${kind%%(*}
+  jq -e --arg k "$kind" '.[$k].exit // "pr" | . != "pr"' "$REPO_ROOT/.config/fleet-dispatch/kinds.json" >/dev/null || fail "after-merge items are $kind, whose exit is pr"
   # ar-5865: without agent-land's pull the add went board-only to the outbox, and no apply ran
   run cat "$SANDBOX/aq.pull"
   assert_output land
   # a step whose item from an earlier merge is still queued is not added again: it applies the base it starts on
-  "$SANDBOX/bin/agent-queue.real" add --project r --slug "after-merge-$sha-41-r" 'chore(deploy): earlier' >/dev/null
+  "$SANDBOX/bin/agent-queue.real" add --project r --slug "after-merge-$sha-41-r" 'check(deploy): earlier' >/dev/null
   run "$LAND" 42 --item ship
   assert_success
   assert_line "after-merge: after-merge-$sha-41-r is still queued and carries #42 too: $step"
@@ -318,8 +321,8 @@ EOS
   # a role no play runs files no item: there is nothing to apply
   assert_line "after-merge: ghost reaches no host (no site.yml play applies it to an inventory host), so #42 adds no item for it"
   run cat "$SANDBOX/aq.add"
-  assert_output "add --project r --priority high --from item:ship --slug $(s ci-host) --tags needs:cluster chore(deploy): apply ansible role ci-host (left by o/r#42)
-add --project r --priority high --from item:ship --slug $(s time-sync) --tags needs:cluster chore(deploy): apply ansible role time-sync (left by o/r#42)"
+  assert_output "add --project r --priority high --from item:ship --slug $(s ci-host) --tags needs:cluster check(deploy): apply ansible role ci-host (left by o/r#42)
+add --project r --priority high --from item:ship --slug $(s time-sync) --tags needs:cluster check(deploy): apply ansible role time-sync (left by o/r#42)"
   for r in ci-host time-sync; do
     run grep -cx "Roles: $r" "$SANDBOX/aq.task"
     assert_output 1
@@ -346,7 +349,7 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   rm "$NOTES_FIXTURE/role-targets"
   # a queued item naming both roles carries the next merge of either
   : >"$SANDBOX/aq.add" >"$SANDBOX/aq.slugs"
-  "$SANDBOX/bin/agent-queue.real" add --project r --slug "after-merge-$sha-41-r" $'chore(deploy): earlier\n\nRoles: ci-host time-sync' >/dev/null
+  "$SANDBOX/bin/agent-queue.real" add --project r --slug "after-merge-$sha-41-r" $'check(deploy): earlier\n\nRoles: ci-host time-sync' >/dev/null
   printf '%s\n' ansible/roles/ci-host/handlers/main.yml >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item ship
   assert_success
@@ -359,7 +362,7 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   assert_success
   assert_line "after-merge: added $(s ci-host): apply ansible role ci-host"
   : >"$SANDBOX/aq.add" >"$SANDBOX/aq.slugs"
-  "$SANDBOX/bin/agent-queue.real" add --project r --slug "after-merge-$sha-39-r" $'chore(deploy): earlier\n\nRoles: ci-host time-sync' >/dev/null
+  "$SANDBOX/bin/agent-queue.real" add --project r --slug "after-merge-$sha-39-r" $'check(deploy): earlier\n\nRoles: ci-host time-sync' >/dev/null
   # a role it does not name gets its own item naming only that role
   printf '%s\n' ansible/roles/ci-host/tasks/main.yml ansible/roles/fleet-worker/tasks/main.yml >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item ship
@@ -377,7 +380,7 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   assert_output 1
   # a queued item with no Roles line (one filed by hand) covers no role, so the merge still gets its item
   : >"$SANDBOX/aq.add" >"$SANDBOX/aq.slugs"
-  "$SANDBOX/bin/agent-queue.real" add --project r --slug "after-merge-$sha-40-r" 'chore(deploy): by hand' >/dev/null
+  "$SANDBOX/bin/agent-queue.real" add --project r --slug "after-merge-$sha-40-r" 'check(deploy): by hand' >/dev/null
   printf '%s\n' ansible/roles/fleet-worker/tasks/main.yml >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item ship
   assert_success
@@ -609,6 +612,58 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   run grep -c '^gh search prs --owner org ' "$LOG"
   assert_output 1
   run grep -e '^gh pr merge' -e '^gh pr edit' "$LOG"
+  assert_failure
+}
+
+@test "a dotfiles landing refuses while the pair repo holds a branch named for the item with no PR, and it lands once the PR exists (ar-8778)" {
+  # NEGATIVE CONTROL: before ar-8778 the split search saw only open PRs, so ar-8413 closed on public #5420 while its
+  # private half sat pushed on ar-8413-compact-bound with no PR, turning the private queue doc red (2026-12-10).
+  echo git@github.com:org/.dotfiles.git >"$NOTES_FIXTURE/origin.of.pub"
+  echo https://github.com/me/.dotfiles-private/pull/42 >"$NOTES_FIXTURE/url"
+  echo git@github.com:me/.dotfiles-private.git >"$NOTES_FIXTURE/origin.url"
+  mkdir -p "$BATS_TEST_TMPDIR/pub" "$BATS_TEST_TMPDIR/priv"
+  export DOTFILES="$BATS_TEST_TMPDIR/pub" DOTFILES_PRIVATE="$BATS_TEST_TMPDIR/priv"
+  printf 'aaaa\trefs/heads/ship-compact-bound\n' >"$NOTES_FIXTURE/heads.of.pub"
+  run "$LAND" 42 --item ship
+  assert_failure 2
+  assert_output --partial 'pub has ship-compact-bound pushed with no PR, so ship'"'"'s other half is not open'
+  assert_output --partial 'land #42 --partial'
+  run grep -e '^gh pr merge' -e '^gh pr edit' "$LOG"
+  assert_failure
+  run grep -c '^git -C .*/pub ls-remote --heads origin ship ship-\*$' "$LOG"
+  assert_output 1
+  # the branch's PR, in any state, is its half: the landing closes the item
+  printf '%s' '[{"number":385,"url":"https://github.com/org/.dotfiles/pull/385","state":"MERGED","headRefOid":"aaaa"}]' >"$NOTES_FIXTURE/recent.json"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'item: ship done with pr:me/.dotfiles-private#42'
+}
+
+@test "the unopened-branch gate lets a landing through with no such branch, a partial landing, or another repo (ar-8778)" {
+  echo git@github.com:org/.dotfiles.git >"$NOTES_FIXTURE/origin.of.pub"
+  echo https://github.com/me/.dotfiles-private/pull/42 >"$NOTES_FIXTURE/url"
+  echo git@github.com:me/.dotfiles-private.git >"$NOTES_FIXTURE/origin.url"
+  mkdir -p "$BATS_TEST_TMPDIR/pub" "$BATS_TEST_TMPDIR/priv"
+  export DOTFILES="$BATS_TEST_TMPDIR/pub" DOTFILES_PRIVATE="$BATS_TEST_TMPDIR/priv"
+  # a nested head only tail-matches the pattern: it is no branch of this item
+  printf 'bbbb\trefs/heads/wip/ship-x\n\ncccc\trefs/heads/wip/ship\n' >"$NOTES_FIXTURE/heads.of.pub"
+  run "$LAND" 42 --item ship
+  assert_success
+  printf 'OPEN\n' >"$NOTES_FIXTURE/state"
+  item ship 'board:dotfiles:ship it' agent
+  printf 'aaaa\trefs/heads/ship\n' >"$NOTES_FIXTURE/heads.of.pub"
+  run "$LAND" 42 --item ship --partial
+  assert_success
+  assert_line 'item: ship partial with pr:me/.dotfiles-private#42, left open for the final landing'
+  # a repo that is no dotfiles half asks the pair nothing
+  rm "$NOTES_FIXTURE/heads.of.pub"
+  : >"$LOG"
+  echo git@github.com:o/r.git >"$NOTES_FIXTURE/origin.url"
+  echo https://github.com/o/r/pull/42 >"$NOTES_FIXTURE/url"
+  printf 'OPEN\n' >"$NOTES_FIXTURE/state"
+  run "$LAND" 42 --item ship
+  assert_success
+  run grep 'ls-remote --heads' "$LOG"
   assert_failure
 }
 

@@ -60,7 +60,7 @@ takes passes; a 429 or 5xx ends the pass's reads and is recorded as the repo's `
                           CLOSED), draft, title, author, created_at, updated_at, closed_at,
                           merged_at (UTC), merge_sha, head_sha, url, links (the claude.ai/code
                           session ids its body names), items (the queue items its `Item: <slug>`
-                          lines name), revert (what it says it reverts, or null).
+                          lines name, once each in body order: the first is the one gate-line.py seats it by), revert (what it says it reverts, or null).
                           --since keeps PRs updated at or after T; --checks adds ci (NONE,
                           PENDING, FAIL, PASS) and red (failed job ids) on the head commit from
                           the run ledger and job archive, each read once for every repo asked;

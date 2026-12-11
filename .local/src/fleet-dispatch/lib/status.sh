@@ -345,7 +345,8 @@ unowned_streak() {
 # route's ungate) that was unowned in the record before ($ROW_STATE_PREV) too, when route had room to take that move
 # (no promote hold, and for any move but a link, which is never capped, no more capped moves than DISPATCH_EXIT_MAX),
 # so it tried and did not move it. A backlog route drains over several passes is not a trip, nor is a row no route moves (no worker, a project dispatch does not list): that is the row-state report's. Nothing with no
-# record. On 2026-11-07 trader's Kalshi phases sat behind cancelled ask ybXZIM and nothing named them.
+# record. On 2026-11-07 trader's Kalshi phases sat behind cancelled ask ybXZIM and nothing named them; reap now settles
+# every cancel (settle_answered_gates, ar-8874), so a cancelled ask trips here only while its settle keeps failing.
 stuck_rows() {
   local room=1
   [ -f "$ROW_STATE" ] || return 0
@@ -544,7 +545,8 @@ cmd_requested_stalled() {
 # project off, a row of a project dispatch does not list (unlisted: its project's sheet line), waits with move ungate (an #after/ on a row dropped or never filed, as
 # agent-queue gate reads it, with no fix its why names: route takes the gate off and the judge reads the row again;
 # plan mighty-dawn P13, ar-7842; or a dead #outbox/, whose why says to take it off, route gating it on any open row filed
-# #from/ that item instead, as agent-queue outbox-filed would: ar-8441), human (a row that needs shaping and already waits on an #ask/, since its answer decides the row), waits
+# #from/ that item instead, as agent-queue outbox-filed would: ar-8441; or a #pr/ on a PR closed unmerged, which agent-queue
+# gate reads dead, route taking it off with nothing to follow: ar-8175 waited on .dotfiles#4872 for good, ar-8776), human (a row that needs shaping and already waits on an #ask/, since its answer decides the row), waits
 # (an #after/ on a row that can still clear, ahead of shaping: bk-315 read shaping while promote waited on bk-308),
 # human-merge (a gated one reads its gate), the judge's skip where it names the sheet or a gate, a kind off, shaping, waits (a gate or a scope
 # hold), human (a failed-run hold), the judge's other skips, waits on its area (an active item holds it, by picks' own
@@ -629,7 +631,7 @@ def row_state:
       elif IN(.t; $unasked[]) then "#\(.t) has no open ask for the human to add it"
       else empty end] as $bad
   | [$open[] | select(.st == "dead" and (((.t | startswith("after/")) and (.why | test(": that row was dropped, |: no board row has that id$")))
-      or (.t | startswith("outbox/")))) | .t] as $ungate
+      or (.t | startswith("outbox/")) or ((.t | startswith("pr/")) and (.why | test(" closed unmerged, "))))) | .t] as $ungate
   | def gated_state:
       (if ($unasked | length) > 0 and ($bad | length) == ($unasked | length) and $movable then
         sheet("no ask puts its secret to the human: \($unasked | map(sub("^rbw/+"; "")) | join(", ")) not in rbw yet"
@@ -669,6 +671,7 @@ def row_state:
     elif ($ungate | length) > 0 then
       ([$ungate[] | select(startswith("after/")) | "#\(.)"] | if length > 0 then [join(", ") + " waits on a row dropped or never filed"] else [] end)
         + [$ungate[] | select(startswith("outbox/")) | "#\(.) waits on an outbox line no longer there (triage filed it and the rewrite missed, or it was dropped)"]
+        + [$ungate[] | select(startswith("pr/")) | "#\(.) waits on a PR closed unmerged"]
       | join("; ") as $dead
       | st("waits"; "the judge, by route"; false; "\($dead): route takes the gate off, and the judge reads the row again (or gates it on the open rows that took over that work)") + {move: "ungate", gate: ($ungate | join(" "))}
     elif ($shape | length) > 0 and any($open[]; .t | startswith("ask/")) then

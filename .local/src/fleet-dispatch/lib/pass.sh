@@ -167,6 +167,38 @@ triage_pass() {
 # whole line when the pass ends, so a slow pass names its slow step (ar-4911: 6 to 16 min a pass).
 pass_mark() { PASS_TIMES+="${PASS_TIMES:+, }$1 $(( SECONDS - ${PASS_MARK:-0} ))s"; PASS_MARK=$SECONDS; }
 
+# pass_steps_record <stopped 0|1> -- one {ts, host, secs, stopped, steps, open} line for a real pass in PASS_STEPS_LOG, the
+# last PASS_STEPS_KEEP kept: its pass_mark steps, and `open` the seconds since the last mark, the step still running when
+# systemd stopped it. The journal holds the same words, but only on the lease holder; this file syncs with the store, so
+# any machine reads why a pass ran long (ar-8757: passes hit the unit's 30 min, and no worker could read which step).
+pass_steps_record() {
+  local line
+  # bounded: a 0 or 1 flag and two second counts
+  line=$(jq -cn --arg ts "$(date -Is)" --arg h "${FLEET_HOST:-}" --argjson s "$SECONDS" --argjson k "$1" --arg st "$PASS_TIMES" \
+    --argjson o "$(( SECONDS - PASS_MARK ))" '{ts: $ts, host: $h, secs: $s, stopped: ($k == 1), steps: $st, open: $o}') || return 0
+  { tail -n "$(( PASS_STEPS_KEEP - 1 ))" "$PASS_STEPS_LOG" 2>/dev/null; printf '%s\n' "$line"; } > "$PASS_STEPS_LOG.$$" &&
+    mv -f "$PASS_STEPS_LOG.$$" "$PASS_STEPS_LOG" || rm -f "$PASS_STEPS_LOG.$$"
+}
+
+# pass_steps_end <ran> -- the end of a pass: the TERM trap off, so a stop now records no finished pass as stopped, and for a
+# pass that ran (<ran> non-empty) the pass steps line said and, unless dry, recorded.
+pass_steps_end() {
+  trap - TERM
+  [ -n "$1" ] || return 0
+  say "pass steps: $PASS_TIMES; ${SECONDS}s in all"
+  [ "$DRY" = 1 ] || pass_steps_record 0
+}
+
+# pass_stopped -- a real pass's TERM trap (main; cmd_run arms it once it holds the lock): the unit's RuntimeMaxSec stops a
+# pass that runs past it, and the pass steps line is said only at the end, so a stopped pass named no step. It says how far
+# it got, records it, exits 143.
+pass_stopped() {
+  trap - TERM
+  say "pass stopped after ${SECONDS}s, $(( SECONDS - PASS_MARK ))s into the step after: ${PASS_TIMES:-no step done}"
+  pass_steps_record 1
+  exit 143
+}
+
 # pass_reset -- the per-pass state a `run` pass and a `kick` start from.
 pass_reset() {
   HUMAN_PASS=0 PLANS_STARTED=''
@@ -545,7 +577,7 @@ cmd_run() {
   flock -n "$beside_fd" || pass_wait "$beside_fd" || { exec {beside_fd}>&-; flock -u 9; PROOF_HELD_KEEP=1 settle NOOP "a kick is still starting beside the last pass"; return 0; }
   exec {beside_fd}>&-
   # Until its starts a pass starts nothing, so a kick may start beside its reap and triage (beside_open).
-  beside_mark
+  beside_mark; [ "$DRY" = 1 ] || trap pass_stopped TERM   # past its lock, a stopped pass says and records how far it got
 
   [ "$DRY" = 1 ] || { cmd_reap; provider_hold_scan; pass_mark scan; }   # the scan reads the runs the reap just closed
   # Once a pass, so each subshell of the pass reads the same gates; after the reap, whose returns
@@ -563,7 +595,7 @@ cmd_run() {
   [ -n "$TOTAL_LIVE" ] || { settle BLOCKED "live sessions unreadable: the fleet state document ($FLEET_STATE_FILE) is missing or older than $(state_stale_secs) s, or $DISPATCH_RUN_TYPES fails its check, so the pace target cannot be read"; head_skip state; return 0; }
   say "pace target: $TOTAL_LIVE of $TARGET live sessions (the live ones plus the Opus sessions the Claude spend has spare at pace)$NEEDS_NOTE"
   unpark_preempted; unpark_pr_waits
-  pass_room; pass_mark room; [ "$DRY" = 1 ] || { hosts_probe_write; pass_mark hosts; }
+  pass_room; pass_mark room; [ "$DRY" = 1 ] || { hosts_probe_write; pass_mark hosts; candidates_write || true; pass_mark candidates; }
   # Fresh asks still on the board are queued first, so the preempt and the floors below see them (ar-3471).
   ask_top_up || JUDGE_RC=$ASK_JUDGE_RC JUDGE_WHY=$ASK_JUDGE_WHY; pass_mark asks
   # A full fleet is working, not blocked: NOOP, unless an urgent item or fresh ask may preempt a runner session

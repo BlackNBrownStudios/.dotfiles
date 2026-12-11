@@ -347,7 +347,7 @@ rerun_item() {
   grep -q '^- \[ \] feat(game): judge answered .*#ask/sheet1/line <!-- id:gm-3 -->' <<<"$rows"
   run grep -E '#ask/(hold1/b|mint1/a|appr1/a|judge1/a) ' <<<"$rows"
   assert_failure
-  grep -q 'context: Decision sheet terms: .* - gm-1 (leave): the human answered "a: keep it held until I say now" to ask hold1, and waited on another answer - gm-3 (leave): the judge answered "b: skip it" to ask judge1, and waited on another answer - gm-6 (leave): ' "$HOME/.agent/asks/game/sheet1.md" ||
+  grep -q 'context: Decision sheet terms: .* - gm-1 (leave): the human answered "a: keep it held until I say now" to ask hold1, and waited on another answer - gm-3 (leave): the judge answered "b: skip it" to ask judge1, and waited on another answer - .*gm-6 (leave): ' "$HOME/.agent/asks/game/sheet1.md" ||
     fail "$(cat "$HOME/.agent/asks/game/sheet1.md")"
   run grep -E 'unfile|^agent-hold set ' "$NOTES_FIXTURE/calls.log"
   assert_failure
@@ -368,8 +368,12 @@ rerun_item() {
   # expire's cancel as a duplicate of an answered ask is followed the same way (ar-4703)
   grep -q '^- \[ \] feat(game): duplicate ask .*#ask/hold1/a <!-- id:gm-14 -->' <<<"$rows"
   grep -q 'moved game row gm-14 from #ask/gone4/a to ask hold1: ask gone4 was cancelled as a duplicate of it' "$FLEET_DISPATCH_JOURNAL"
-  # gone3 is itself a re-post: cancelled again, it stays dead for starved (stuck_rows), never posed a third time
-  grep -q '^- \[ \] feat(game): joined a missing ask .*#ask/gone3/a <!-- id:gm-11 -->' <<<"$rows"
+  # gone3 is itself a re-post: cancelled again, it is never posed a third time, and its row goes on the sheet, gate off.
+  # NEGATIVE CONTROL: before ar-8874 gm-11 kept #ask/gone3/a, and starved named it every pass
+  grep -q '^- \[ \] feat(game): joined a missing ask .*#ask/sheet1/line <!-- id:gm-11 -->' <<<"$rows" || fail "$rows"
+  ! grep -q '#ask/gone3/a' <<<"$rows" || fail "$rows"
+  grep -q ' - gm-11 (leave): ask gone3 was cancelled (joined nope99: the same question) and is not posed again' "$HOME/.agent/asks/game/sheet1.md" ||
+    fail "$(cat "$HOME/.agent/asks/game/sheet1.md")"
   # one new ask per cancelled one, however many rows wait on it; a gate's default options keep a meaning
   grep -q '^- \[ \] feat(game): same cancelled ask .*#ask/rep1/b <!-- id:gm-12 -->' <<<"$rows"
   grep -q '^- \[ \] feat(game): cancelled gate .*#ask/rep2/approve <!-- id:gm-13 -->' <<<"$rows"
@@ -447,7 +451,7 @@ STUB
   grep -qF 'agent-ask post --kind question --project game ' "$NOTES_FIXTURE/calls.log"
 }
 
-@test "reap: an ask cancelled in the human's words is not posed again; its row is dropped only when they say to close it" {
+@test "reap: an ask cancelled in the human's words is not posed again; its row is dropped when they say to close it, else goes on the decision sheet" {
   settle_fixture
   local d="$HOME/.agent/asks/game"
   printf 'id: hum1\nstatus: cancelled\nproject: game\nkind: question\nquestion: Push the v1.14.0 tag?\nclosed_reason: human 2026-12-07: releases are not human rows\n' > "$d/hum1.md"
@@ -468,19 +472,24 @@ STUB
   grep -q '^- \[x\] check(game): device check .*dropped: ask hum4 was cancelled, and its gate ask/hum4/yes/no waited on it: human 2026-12-07: close device checks' <<<"$rows" || fail "$rows"
   # only the agents' cancels are posed again: gone1's "superseded" and hum3's "human gate ..." (no colon)
   [ -f "$NOTES_FIXTURE/calls.log" ] || fail "no calls.log"
-  assert_equal "$(grep -c '^agent-ask post ' "$NOTES_FIXTURE/calls.log")" 2
+  assert_equal "$(grep '^agent-ask post ' "$NOTES_FIXTURE/calls.log" | grep -vc -- '--kind approval ')" 2
   grep -qF 'ask\ hum3\ was\ cancelled' "$NOTES_FIXTURE/calls.log" || fail "$(cat "$NOTES_FIXTURE/calls.log")"
   [ ! -e "$REPOSED/hum1" ] && [ ! -e "$REPOSED/hum2" ] && [ ! -e "$REPOSED/hum4" ] || fail "a human cancel was recorded as re-posted"
-  # words that do not say to close the work, and an agent's "the human:", leave the row on its dead gate
-  grep -q '^- \[ \] feat(game): ship the tag .*#ask/hum1/a <!-- id:gm-31 -->' <<<"$rows" || fail "$rows"
-  grep -q '^- \[ \] feat(game): wake it .*#ask/hum2 <!-- id:gm-32 -->' <<<"$rows" || fail "$rows"
-  # a second gate still pending keeps the row
-  grep -q '^- \[ \] check(game): two gates .*#ask/live1 <!-- id:gm-36 -->' <<<"$rows" || fail "$rows"
+  # words that do not say to close the work, and an agent's "the human:", put the row on the decision sheet, its dead
+  # gate off, recommended leave. NEGATIVE CONTROL: before ar-8874 both kept the dead gate, and starved named them
+  grep -q '^- \[ \] feat(game): ship the tag .*#ask/sheet1/line <!-- id:gm-31 -->' <<<"$rows" || fail "$rows"
+  grep -q '^- \[ \] feat(game): wake it .*#ask/sheet1/line <!-- id:gm-32 -->' <<<"$rows" || fail "$rows"
+  run grep -E '#ask/(hum1/a|hum2|hum4) ' <<<"$rows"
+  assert_failure
+  grep -q ' - gm-31 (leave): ask hum1 was cancelled in the human.s words, and ask/hum1/a waited on it: human 2026-12-07: releases are not human rows' "$HOME/.agent/asks/game/sheet1.md" ||
+    fail "$(cat "$HOME/.agent/asks/game/sheet1.md")"
+  # a second gate still pending is no close: the row goes on the sheet and keeps that gate
+  grep -q '^- \[ \] check(game): two gates .*#ask/live1.*#ask/sheet1/line <!-- id:gm-36 -->' <<<"$rows" || fail "$rows"
   # an agent's cancel in the same pass (gone1, "superseded by later") is still posed again
   grep -q '^- \[ \] feat(game): superseded .*#ask/rep1 <!-- id:gm-33 -->' <<<"$rows" || fail "$rows"
 }
 
-@test "reap: an ask routed to the human's sheet is never posed again; its row keeps its #ask gate whether the ask was routed to a hold or a sheet row and joins no hold, and a cancel after routing leaves it dead (ar-8410, ar-8574)" {
+@test "reap: an ask routed to the human's sheet is never posed again; its row keeps its #ask gate whether the ask was routed to a hold or a sheet row and joins no hold, and a cancel after routing puts it on the decision sheet (ar-8410, ar-8574, ar-8874)" {
   settle_fixture
   local d="$HOME/.agent/asks/game"
   routed() { printf 'id: %s\nstatus: cancelled\nproject: game\nkind: question\nquestion: Plug in the drive?\nrouted_hold: %s\nclosed_reason: %s\n' "$@" > "$d/$1.md"; }
@@ -508,7 +517,7 @@ STUB
   assert_success
   local rows; rows=$(cut -f2 "$NOTES_FIXTURE/rows.game.agent")
   # NEGATIVE CONTROL: before ar-8410 each was posed again, and a post after the hold was gone filed a new hold and sheet row
-  run grep -c '^agent-ask post ' "$NOTES_FIXTURE/calls.log"
+  run grep -c 'Plug.in.the.drive' "$NOTES_FIXTURE/calls.log"
   assert_output 0
   for a in rt1 rt2 rt3 rt4 rt5 rw1 rw2; do [ ! -e "$REPOSED/$a" ] || fail "routed ask $a was recorded as re-posted"; done
   grep -q '^- \[ \] feat(game): waits on a standing hold .*#ask/rt1 <!-- id:gm-41 -->' <<<"$rows" || fail "$rows"
@@ -516,13 +525,19 @@ STUB
   ! grep -q '^agent-hold ' "$NOTES_FIXTURE/calls.log" || fail "a hold was read: $(cat "$NOTES_FIXTURE/calls.log")"
   grep -q '^- \[ \] feat(game): the human did it .*#ask/rt2/a <!-- id:gm-42 -->' <<<"$rows" || fail "$rows"
   grep -q '^- \[x\] feat(game): cancelled, close it .*dropped: ask rt3 was cancelled' <<<"$rows" || fail "$rows"
-  # a cancel after routing (the panel's drop) on the ask's own standing hold: the act is off, the row stays dead for starved
-  grep -q '^- \[ \] feat(game): cancelled by the panel .*#ask/rt4 <!-- id:gm-44 -->' <<<"$rows" || fail "$rows"
+  # a cancel after routing (the panel's drop) on the ask's own standing hold: the act is off, so the row goes on the
+  # decision sheet, its dead gate off. NEGATIVE CONTROL: before ar-8874 it kept #ask/rt4, and starved named it every pass
+  grep -q '^- \[ \] feat(game): cancelled by the panel .*#ask/sheet1/line <!-- id:gm-44 -->' <<<"$rows" || fail "$rows"
+  grep -q ' - gm-44 (leave): ask rt4 was cancelled after it was routed to the human.s sheet (dropped by the human), so no close of its row answers ask/rt4' "$HOME/.agent/asks/game/sheet1.md" ||
+    fail "$(cat "$HOME/.agent/asks/game/sheet1.md")"
   # a cancel of an ask that joined another's standing hold: the human's close words drop the row, it never follows that hold
   grep -q '^- \[x\] feat(game): joined, then cancelled .*dropped: ask rt5 was cancelled' <<<"$rows" || fail "$rows"
-  # a row-routed ask keeps its gate until the human closes the sheet row (that answers it); a cancel after routing leaves it dead
+  # a row-routed ask keeps its gate until the human closes the sheet row (that answers it); a cancel after routing puts
+  # the row on the decision sheet
   grep -q '^- \[ \] feat(game): waits on a standing row .*#ask/rw1 <!-- id:gm-46 -->' <<<"$rows" || fail "$rows"
-  grep -q '^- \[ \] feat(game): joined a row, then cancelled .*#ask/rw2 <!-- id:gm-47 -->' <<<"$rows" || fail "$rows"
+  grep -q '^- \[ \] feat(game): joined a row, then cancelled .*#ask/sheet1/line <!-- id:gm-47 -->' <<<"$rows" || fail "$rows"
+  run grep -E '#ask/(rt4|rw2) ' <<<"$rows"
+  assert_failure
   # settled once: the next reap posts, drops and moves nothing
   : > "$NOTES_FIXTURE/calls.log"
   run settle_answered_gates
@@ -568,8 +583,12 @@ STUB
   printf '%s\n' 'id: sheet8' 'status: cancelled' 'kind: approval' 'closed_reason: stale' \
     'question: Decision sheet: start, move to your sheet, or leave each game agent row below?' \
     'context: Decision sheet terms: pick one. Lines: - gm-8 (start): flaky' 'options: recs|start-all|sheet-all|leave-all' > "$d/sheet8.md"
+  printf '%s\n' 'id: sheet7' 'status: cancelled' 'kind: approval' 'closed_reason: human 2026-12-10: drop these' \
+    'question: Decision sheet: start, move to your sheet, or leave each game agent row below?' \
+    'context: Decision sheet terms: pick one. Lines: - gm-9 (leave): held' 'options: recs|start-all|sheet-all|leave-all' > "$d/sheet7.md"
   for k in 1 2 3 4 5 6 7; do row game agent "gm-$k" "- [ ] fix(game): row $k $T #ask/sheet9/line <!-- id:gm-$k -->"; done
   row game agent gm-8 "- [ ] fix(game): row 8 $T #ask/sheet8/line <!-- id:gm-8 -->"
+  row game agent gm-9 "- [ ] fix(game): row 9 $T #ask/sheet7/line <!-- id:gm-9 -->"
   run settle_answered_gates
   assert_success
   local rows; rows=$(cut -f2 "$NOTES_FIXTURE/rows.game.agent")
@@ -588,6 +607,10 @@ STUB
   grep -q '#ask/sheet1/line <!-- id:gm-7 -->' <<<"$rows"
   grep -q '#ask/sheet1/line <!-- id:gm-8 -->' <<<"$rows"
   grep -q ' - gm-7 (leave): .* - gm-8 (start): sheet sheet8 was cancelled (stale)' "$d/sheet1.md" || fail "$(cat "$d/sheet1.md")"
+  # a sheet cancelled in the human's words names no row, so it drops none: its rows join the next sheet too.
+  # NEGATIVE CONTROL: before ar-8874 gm-9 kept #ask/sheet7/line, dead, and starved named it every pass
+  grep -q '#ask/sheet1/line <!-- id:gm-9 -->' <<<"$rows" || fail "$rows"
+  grep -q ' - gm-9 (leave): sheet sheet7 was cancelled (human 2026-12-10: drop these)' "$d/sheet1.md" || fail "$(cat "$d/sheet1.md")"
   assert_equal "$(grep -c '^agent-ask post ' "$NOTES_FIXTURE/calls.log")" 1
   # NEGATIVE CONTROL: the answer says drop, yet SETTLE_SKIP_RE reads no sheet whole: only gm-6 is dropped
   run grep -c '^- \[x\]' <<<"$rows"

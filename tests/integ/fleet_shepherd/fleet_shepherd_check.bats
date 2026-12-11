@@ -499,7 +499,7 @@ finding() {
   phase s3 shell 40 500                                   # control: a queue gate with no measured wait (a remote host) keeps the overdue check
   phase s4 shell 40 500                                   # control: a plain shell is still overdue
   phase s5 shell 40 30 1/4 WORKING shell                  # a short queue wait in another project
-  phase s6 'PR #7 waiting on the landing queue' 40 500    # control: a labelled PR with no gate driving it
+  phase s6 'PR #7 waiting on the landing queue' 40 500    # a labelled PR with no gate driving it is a landing wait too (ar-8854)
   phase s7 shell 40 500                                   # a manual session is the human's, however long its wait
   phases_doc
   jq '.sessions |= map(if .session_id == "s1" then . + {open_job:"queue", project:"ucp", pr:"2726", pane:"%12", wait_min:210, landing_queue:12}
@@ -516,7 +516,7 @@ finding() {
   refute_output --partial 'overdue: t-s2'
   assert_line --partial 'overdue: t-s3 phase 2/4'
   assert_line --partial 'overdue: t-s4 phase 2/4'
-  assert_line --partial 'overdue: t-s6 phase 2/4'
+  refute_output --partial 'overdue: t-s6'
   assert_line 'landing: ucp longest wait t-s1 [%12] PR #2726 210m, 2 waiting their landing turn, 12 PRs in the landing queue; then: read what holds the landing slot and its session; when it is moving, fleet-shepherd skip this line naming it'
   refute_output --partial 'landing: dot'
   # the line routes to the shepherd, and keeps its identity while the wait and the queue move
@@ -568,10 +568,14 @@ finding() {
     {target:\"lab/ucp-4:2\", session_id:\"s4\", bucket:\"WORKING\", labels:[\"manual\"], pr:\"2942\", wait_min:300, critical:$q},
     {target:\"lab/ucp-5:2\", session_id:\"s5\", bucket:\"PARKED\", labels:[], pr:\"2943\", wait_min:300, critical:$q},
     {target:\"lab/ucp-6:2\", session_id:\"s6\", bucket:\"WORKING\", labels:[], pr:\"2944\", wait_min:300, critical:null},
-    {target:\"lab/ucp-7:2\", session_id:\"s7\", bucket:\"WORKING\", labels:[], pr:\"2913\", idle_min:90, critical:{rows:[\"ucp-2901 #high\"], place:\"behind the slot holder #2918\"}}]")"
+    {target:\"lab/ucp-7:2\", session_id:\"s7\", bucket:\"WORKING\", labels:[], pr:\"2913\", idle_min:90, critical:{rows:[\"ucp-2901 #high\"], place:\"behind the slot holder #2918\"}},
+    {target:\"lab/ucp-8:2\", session_id:\"s8\", bucket:\"WORKING\", labels:[], pr:\"3799\", wait_min:300, item:{slug:\"ucp-3998\"}, critical:($q + {item:\"ucp-4607\"})}]")"
   run "$SH" due
   assert_success
   assert_line 'critical: lab/ucp-1:2 [%12] PR #2935 about 3 of 4 in the landing queue, waited 300m; ucp-2712 #high wait on it; then: agent-queue bump ucp-2709-p1 urgent (gate-line.py seats an urgent item first from its next poll; read the place next pass), or take its landing over from its worktree'
+  # the bump names the PR body's Item: slug (critical.item), not the session's own item, and the line says they differ (ar-8844, ar-8845)
+  assert_line "critical: lab/ucp-8:2 PR #3799 about 3 of 4 in the landing queue, waited 300m; ucp-2712 #high wait on it; then: agent-queue bump ucp-4607 urgent (gate-line.py seats an urgent item first from its next poll; read the place next pass), or take its landing over from its worktree (the PR body's Item: line names ucp-4607, not this session's item ucp-3998, so the bump targets the PR's)"
+  refute_output --partial 'bump ucp-3998'
   assert_line 'critical: lab/ucp-2:2 PR #2940 holds the landing slot, idle 75m; ucp-2720 #urgent wait on it; then: read what holds the slot; if it is not moving, take its landing over from its worktree'
   # a PR the slot refused points at the holder, not its own landing (ar-3596)
   assert_line 'critical: lab/ucp-7:2 PR #2913 behind the slot holder #2918, idle 90m; ucp-2901 #high wait on it; then: read #2918, the PR whose landing slot refused this one: if it is not moving, take its landing over from its worktree; the refused PR runs its Checks again once it lets go'
@@ -580,7 +584,7 @@ finding() {
   refute_output --partial 'critical: lab/ucp-4:'
   refute_output --partial 'critical: lab/ucp-5:'
   refute_output --partial 'critical: lab/ucp-6:'
-  [ "$(grep -c '^critical: ' <<<"$output")" = 3 ]
+  [ "$(grep -c '^critical: ' <<<"$output")" = 4 ]
   # the line routes to the shepherd
   run "$SH" route 'critical: lab/ucp-1:2 [%12] PR #2935 about 3 of 4 in the landing queue, waited 300m'
   assert_output --partial shepherd

@@ -114,6 +114,9 @@ prs_for_fill() {
         <<<"$out" > "$key.queued" 2>/dev/null || { : > "$key.queued"; unreadable "PR store labels ($repo)"; }
     [ -z "$FLEET_SLOT_LABEL" ] || jq -r --arg l "$FLEET_SLOT_LABEL" '.[] | select(.state == "OPEN" and ((.labels // []) | index($l))) | .number' \
         <<<"$out" > "$key.slot" 2>/dev/null || { : > "$key.slot"; unreadable "PR store labels ($repo)"; }
+    # Each open PR's first body `Item:` slug (the store's `items`), "number \t slug": the one gate-line.py seats a PR by (pr_item).
+    jq -r '.[] | select(.state == "OPEN" and ((.items // []) | length) > 0) | [.number, .items[0]] | @tsv' \
+        <<<"$out" > "$key.items" 2>/dev/null || { : > "$key.items"; unreadable "PR store items ($repo)"; }
   elif [ "$rc" = 3 ] && { [[ "$repo" == */*/* ]] || forge_canonical "$dir" || ! origin_on_github "$dir"; }; then :
   else : > "$key.failed"; unreadable "PR store ($repo)"; fi
 }
@@ -224,6 +227,18 @@ after_high_rows() {
 critical_rows() {
   pass_fill "$CACHE/after_high" after_high_rows
   awk -F'\t' -v r="$1" '$1 == r { s = s (s == "" ? "" : ",") $2 " #" $3 } END { if (s != "") print s }' "$CACHE/after_high"
+}
+
+# pr_item <dir> <pr> -> the slug on the first `Item:` line of PR #<pr>'s body, as the PR store reads it (open PRs only), or "-": the item
+# gate-line.py seats the PR by, so the critical line's `agent-queue bump` names it, not the session's own item, which
+# can differ (ar-8844: PR #3799 said Item: ucp-4607, the line bumped ucp-3998, already urgent).
+pr_item() {
+  local key s=""
+  if [ "$2" != - ] && key="$(prs_key "$1")"; then
+    prs_fill "$1" "$key"
+    [ ! -f "$key.items" ] || s="$(awk -F'\t' -v n="$2" '$1 == n { print $2; exit }' "$key.items")"
+  fi
+  printf '%s\n' "${s:--}"
 }
 
 # critical_of <wait_on> <item row> <dir> <pr> -> "<rows> TAB <place>", or "- TAB -": a PR held by the landing slot

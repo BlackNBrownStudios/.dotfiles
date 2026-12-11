@@ -796,8 +796,10 @@ settle_provider() {
 # answer into the new brief. One the row cannot carry waits in waiting/ on the ask, as settle_partial parks a
 # partial landing, and the answer sends it back to the queue with the decision (agent-ask requeue_waiting): an
 # open PR (a returned item would leave it stranded, and adopt-prs would give it a lander past the ask), work a
-# new item would not start from (a pushed `branch:` or a `salvage:`), and an item with no row (a validate, red or
-# after-deploy item, whose fields a row cannot carry). A queued item (the sweep, reap_ask_held) is returned only
+# new item would not start from (a pushed `branch:` or a `salvage:`), an item with no row (a validate, red or
+# after-deploy item, whose fields a row cannot carry), and an item with queued followers (a return takes every
+# queued item `after:` it back to its row too, and a returned root reads dead to one left behind, so only the asking
+# item moves, to waiting/, and its followers stay queued behind it; ar-8774). A queued item (the sweep, reap_ask_held) is returned only
 # while still queued (AQ_RETURN_QUEUED). Prints where it went; fails when neither took it, when a waiting item's
 # row refused it, or when the ask's gate read clear or dead (answered or closed meanwhile: the next pass settles it).
 ask_home() {
@@ -822,10 +824,26 @@ ask_home() {
 
 # row_carries <item json> -- its board row can carry the item's wait on the human (ask_home): it has a row
 # (`row:` or a `from: board:`, agent-queue item_row) and no work a new item would lose (a PR, a pushed
-# `branch:`, a `salvage:`).
+# `branch:`, a `salvage:`) and no queued item `after:` it. agent-queue return takes every queued follower back to
+# its own row with the root (chain_of), and a returned root closes cancelled, which reads as a dead `after:` hold
+# for any follower left behind; so an item with followers waits in waiting/, where it stays open and touches no
+# other item (ar-8774: P83 ended on its own ask and returned P7r, P8r and P42r, whose rows only follow it).
 row_carries() {
+  local slug followers
   jq -e '(.pr // "") == "" and (.branch // "") == "" and (.salvage // "") == ""
-    and ((.row // "") != "" or ((.from // "") | startswith("board:")))' <<<"$1" >/dev/null
+    and ((.row // "") != "" or ((.from // "") | startswith("board:")))' <<<"$1" >/dev/null || return 1
+  # Fail closed: no slug or an unreadable queue reads as followers, so the item parks in waiting/ and is never returned blind.
+  slug=$(jq -r '.slug // empty' <<<"$1"); [ -n "$slug" ] || return 1
+  followers=$(queued_followers "$slug") || return 1
+  [ -z "$followers" ]
+}
+
+# queued_followers <slug> -- the slugs of the queued items whose `after:` names it (the chain `return` would take);
+# fails when the queue cannot be read.
+queued_followers() {
+  local list
+  list=$(agent-queue list --json --state queued 2>/dev/null) || return 1
+  jq -r --arg s "$1" 'select([(.after // "") | scan("[^ ,]+")] | index($s)) | .slug' <<<"$list"
 }
 
 # reap_ask_held -- the queued items a pending ask holds (`requeue --ask` put them there until ar-7309) go where

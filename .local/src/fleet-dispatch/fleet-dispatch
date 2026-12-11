@@ -183,6 +183,7 @@ esac
 # unreadable (`fleet-shepherd infra`: its nodes and components, not its watches; cluster_item, pick_item). On 2026-11-23 a failing cluster-janitor watch turned the k3s domain red
 # twice for 15 minutes and the machine-wide gate held every start, Unity included.
 : "${DISPATCH_CLUSTER_PROJECTS:=home-config}"
+: "${DISPATCH_CLUSTER_WORDS:=kubectl +--context|home-k3s|port-forward|trader-db}"   # ERE, case-blind: an item whose title or task names one needs the cluster login with no needs:cluster tag (cluster_login_item)
 : "${DISPATCH_PLAN_RULES:=unclear bundle too-big multi-area stage-limit question tier-above unknown duplicate}"   # policy rules whose skip reads shaping: route gives the row a shaping item (ROW_STATE_JQ skip_move)
 : "${DISPATCH_HUMAN_RULES:=needs-person money prod-write compliance personal design}"   # policy rules whose skip moves an agent row to the human sheet when the judge names the person's capability, else reads shaping (skip_move)
 : "${DISPATCH_CLOSE_DECISION:=superseded by #[0-9]+|on its base at [0-9a-f]{7,40\}}"   # ERE, case-blind (the \} keeps the brace in the default; bare, it closed the expansion and the sha alternative never matched): the land brief's close reasons that cite a decision; an adopt item's close comment that matches one closes the item cancelled as done and drops its row (adopt_close_decision)
@@ -290,6 +291,8 @@ HARNESSES="${DISPATCH_HARNESSES:-$HOME/.config/agentctl/harnesses.json}"   # the
 KPI_THRESHOLDS="${KPI_THRESHOLDS:-$HOME/.config/agentctl/kpi-thresholds}"   # the KPI bars, as fleet-bench reads them: row-state trips above board_unowned_rows_max
 MATRIX="${BENCH_MATRIX:-$HOME/.config/fleet-bench/matrix.json}"   # fleet-bench's canary matrix: its `excluded` kinds with a match are the work route() keeps off a headless harness
 HEADROOM="$DIR/headroom.json"   # the last real pass's `headroom --json`, which stats publishes
+PASS_STEPS_LOG="$DIR/pass-steps.jsonl"   # each real pass's step times, a stopped one's too (pass_steps_record), in the synced store so a worker reads them
+PASS_STEPS_KEEP=200   # mechanism: about two days of passes at the 15-minute timer, a file of some 60 KB
 PASS_STALE_MIN=45   # a pass's headroom older than this is no answer for stats (headroom_last) # mechanism: three passes of the dispatch timer, so one missed pass is no gap
 : "${DISPATCH_KEPT_MIN:=$PASS_STALE_MIN}"   # mechanism: headroom and hosts answer from the last pass's snapshot while it is younger than this (kept_read), as stats does; 0 reads now (the tests)
 CANDIDATES="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/candidates.jsonl"   # the last real pass's `suggest --json`, which the hub Candidates fold reads (hub_core::queue::candidates); derived, so out of the autocommitted agent store
@@ -807,15 +810,16 @@ declare -gA HOST_PROBE=() HOST_TAKEN=() HOST_ROOM=() HOST_HARN=() HOST_HARN_WHY=
 # judge, a hold or an agent joins the decision sheet as any other answer does. Any other answer only says
 # not this way or not yet, so the row joins its board's decision sheet, recommended leave, the answer as its
 # why (plan naur P4: the human decides it with the rest, never an unfile). An answered decision sheet is settled line by
-# line (settle_sheet_line), and a #ask/<id>/left gate is the human's leave, never settled. A missing ask and a
-# human-sheet row stay for starved (stuck_rows) and a person. A cancelled ask (nobody
-# decided: agent-ask cancel has no actor) leaves its rows dead the same way (ar-3863, 2026-11-19):
-# one cancelled because it joined an older ask, or as a duplicate of an answered one, moves its rows'
-# gate to that ask. Any other cancel
+# line (settle_sheet_line), and a #ask/<id>/left gate is the human's leave, never settled. A missing ask
+# stays for starved (stuck_rows) and a person. A cancelled ask (nobody decided: agent-ask cancel has no
+# actor, ar-3863, 2026-11-19) cancelled because it joined an older ask, or as a duplicate of an answered
+# one, moves its rows' gate to that ask. Any other cancel
 # sets no hold, which only a person clears (ar-4646: ucp-463 sat held on work #2129 had merged): a
 # done queue item on the row whose PR merged closes it on merge proof (land_row), and otherwise
 # the ask is posed again (repose_ask) and the row gated on the new one; a cancelled decision sheet's
-# rows join the board's next sheet instead (sheet_rejoin). An ask routed to the human's sheet as an action
+# rows join the board's next sheet instead (sheet_rejoin). A cancel no settle path clears, the human's words that do not
+# close the row, a re-post cancelled again or a routed ask cancelled after routing, puts the row on the decision sheet,
+# recommended leave (sheet_leave), so no row sits hidden on a gate that never clears (ar-8874). An ask routed to the human's sheet as an action
 # (`routed_row:`, or `routed_hold:` before the row replaced the hold) is never posed again: its row keeps its #ask gate until the sheet row closes, and a row an earlier pass put on #hold/human-<id> goes back to #ask/<id> (settle_routed_gate, regate_human_holds, ar-8410, ar-8574).
 SETTLE_SKIP_RE='\b(skip|skipped|drop|cancel|cancelled|abandon|scrap|not needed|no longer needed)\b'
 
@@ -823,8 +827,9 @@ SETTLE_SKIP_RE='\b(skip|skipped|drop|cancel|cancelled|abandon|scrap|not needed|n
 # ask posed again from its own fields, and the row's gate moved to the new ask with its option, so the
 # human decides (lesson 2026-09-16: a cancel is nobody deciding). Once per cancelled ask: REPOSED/<ask id>
 # names the new one, so every row gated on it, this pass or a later one (a retag that failed), moves
-# to that same ask and the human gets one question. An ask this posed, cancelled again, is left dead,
-# and starved lists it (stuck_rows). A post that fails leaves the gate for the next pass. A re-post that post
+# to that same ask and the human gets one question. Returns 1, posing nothing, for an ask this posed, cancelled
+# again, or one with no question, and the caller puts the row on the decision sheet (sheet_leave, ar-8874). A post
+# that fails leaves the gate for the next pass. A re-post that post
 # routes as an action (a human-sheet row, no ask) gates the row #ask/<id> of the ask that stands for the act
 # instead, and REPOSED names it, so it is routed once. An ask filed under _unscoped is posed in the row's project.
 REPOSED_MARK='Re-posed by fleet-dispatch:'

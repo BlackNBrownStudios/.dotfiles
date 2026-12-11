@@ -381,7 +381,8 @@ exits_pass() {
 # human-merge row with no key, ar-7830), `gate` tags it with the gate its waits skip named, `ungate` takes off
 # each #after/ on a row dropped or never filed, so the judge reads the row again, or, where the dropped row's work moved
 # to open rows, gates it on those instead, as reap's follow_moved_gates does (moved_copy; plan mighty-dawn P13, ar-7842), and each dead
-# #outbox/<slug>, gating it on the open rows filed #from/<slug> (outbox_copy, ar-8441),
+# #outbox/<slug>, gating it on the open rows filed #from/<slug> (outbox_copy, ar-8441), and each #pr/ on a PR closed
+# unmerged, which no merge can clear and no copy carries (ar-8776),
 # `link` links an open item's story row to that item (agent-queue link, ar-7563), and `project` puts every row of a
 # project dispatch does not list on one line of its board's sheet (project_join, plan mighty-dawn P14). It posts no
 # ask of its own per row: a start-or-drop ask per row held every start of a pass and let the judge of asks drop rows (2026-12-06). A row the board no longer has open on the agent lane is left. At most
@@ -405,7 +406,7 @@ route_rows() {
     raw=${raw#- \[?\] }; raw=${raw%%<!--*}; raw=${raw%"${raw##*[![:space:]]}"}
     case "$mv" in
       shape)
-        promote "$(jq -cn --arg profile "$prof" --arg project "$p" --arg key "$id" '{profile: $profile, project: $project, lane: "agent", key: $key}')" \
+        PROMOTE_TYPE=check promote "$(jq -cn --arg profile "$prof" --arg project "$p" --arg key "$id" '{profile: $profile, project: $project, lane: "agent", key: $key}')" \
           shaping "$(shape_brief "$p" "$id" "$gated" "$why" "$raw")" </dev/null >/dev/null 2>&1 ||
           { say "route: could not start $p $id as a shaping item"; continue; } ;;
       sheet)
@@ -418,7 +419,11 @@ route_rows() {
         for g in $gate; do [[ $g != after/* ]] || dead_ids+=("${g#after/}"); done
         [ ${#dead_ids[@]} = 0 ] || moved_copies_load "${dead_ids[@]}" || { say "route: could not read where the rows $p $id waits on went"; continue; }
         for g in $gate; do
-          if [[ $g == outbox/* ]]; then outbox_copy "${g#outbox/}" "$id" "$prof"; else moved_copy "${g#after/}" "$id"; fi
+          case "$g" in
+            outbox/*) outbox_copy "${g#outbox/}" "$id" "$prof" ;;
+            pr/*) to='' ;;
+            *) moved_copy "${g#after/}" "$id" ;;
+          esac
           untag+=(--remove "$g")
           for c in $to; do untag+=(--add "after/$c"); done
         done
@@ -479,13 +484,14 @@ exit_capped() {
 # session splits the row into agent rows each S or M with a brief, or, for one piece of work or a row an open row gates
 # #after/ on (a split drops the id that gate reads, ar-1380), rewrites it in place and returns the item so dispatch picks it.
 # An ungated `duplicate` skip instead checks the work the judge named and drops the row onto it (agent-queue drop) when
-# it covers the whole change (ar-8733).
+# it covers the whole change (ar-8733). The item is filed as check (route_rows), not the row's own type: it ends in
+# board rows, never a PR, and check's kinds.json exit is report, not pr, so a close reads unrated, not no-pr (OUTCOME_JQ; ar-8837).
 shape_brief() {
   local how="Split it into agent rows each #size/s or #size/m with a brief (notes ptask $1 --agent split $2 --as ...), or, when it is one piece of work, rewrite the row in place to S or M with a brief."
   [ "$3" != 1 ] || how="An open row gates #after/ on $2, so keep its id: rewrite the row in place to S or M with a brief, and file any work beyond that as new rows."
   [ "$3" = 1 ] || [[ "$4" != "judge: duplicate:"* ]] ||
     how="Check the queue item or PR the reason names. When it covers the whole change: agent-queue drop $2 --dup-of <its slug> (an open item) or --done-by <owner/repo#N> (a merged PR) --why \"<what covers it>\", and stop. When it covers part: rewrite the row in place to what is left, S or M with a brief. When it covers none: rewrite the row so its difference from that work is plain."
-  printf 'Shape agent row %s of %s, which no worker can take as it reads (%s). %s Change no code. A row kept in place: agent-queue return %s --why "shaped in place", so dispatch picks it; a split: agent-queue move %s done. Row: %s\n' \
+  printf 'Shape agent row %s of %s, which no worker can take as it reads (%s). %s Change no code. A row kept in place: agent-queue return %s --why "shaped in place", so dispatch picks it; a split: agent-queue move %s done --status ok. Row: %s\n' \
     "$2" "$1" "$4" "$how" "$2" "$2" "$5"
 }
 
@@ -537,6 +543,18 @@ candidates_write() {
   fi
   if [ -z "$why" ]; then mv -f "$CANDIDATES.$$" "$CANDIDATES"; return 0; fi
   rm -f "$CANDIDATES.$$"; say "suggest --write: $why, the candidates snapshot is left as it was"; return 1
+}
+
+# candidates_end_write -- the pass's tail write of the candidates snapshot (main). cmd_run wrote it right after its probe,
+# ahead of its asks, starts and judge: written only at the tail, a pass the unit killed at its RuntimeMaxSec or stalled in
+# a judge call wrote none, and the bar hid the candidates rows past SNAPSHOT_STALE_SECS (2026-12-10, ar-8872). The tail
+# reads the boards again (26 s on 170 rows, 2026-12-10) only when the early write did not land (no snapshot, or one older
+# than this pass: SECONDS is its age) or the judge wrote verdicts since (the verdicts file is newer). A start leaves the
+# snapshot as it is, as candidates_drop took its row out; what the post-pass steps change shows from the next pass.
+candidates_end_write() {
+  local now; now=$(date +%s)
+  [ ! -e "$CANDIDATES" ] || [ "$VERDICTS" -nt "$CANDIDATES" ] || (( now - $(stat -c %Y "$CANDIDATES") > SECONDS )) || return 0
+  candidates_write
 }
 
 # latest verdict per row, as JSON lines, of those in force (in_force): a row its failures hold reads
