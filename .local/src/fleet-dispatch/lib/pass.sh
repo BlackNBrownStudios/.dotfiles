@@ -46,10 +46,11 @@ settle() {
     *) set -- "$1" "$(judge_failed); $2" ;;
   esac
   # Every line a kick settles is a kick's, and names the wake it read (kick_wake), so the activity log joins
-  # each close to the kick that read it (ar-6548).
+  # each close to the kick that read it (ar-6548), and the epoch the kick began (cmd_kick), so stats --kick
+  # splits a start's lag into the wait before the kick and the kick itself (ar-9151).
   if [ "${KICK:-0}" = 1 ]; then
     case "$2" in kick:*) ;; *) set -- "$1" "kick: $2" ;; esac
-    [ -z "${KICK_WAKE:-}" ] || set -- "$1" "$2 [wake $KICK_WAKE]"
+    [ -z "${KICK_WAKE:-}" ] || set -- "$1" "$2${KICK_BEGIN:+ [kick $KICK_BEGIN]} [wake $KICK_WAKE]"
   fi
   say "$2"; SETTLED=$1
   [ "$DRY" = 0 ] || { PASS_GATE='' PASS_STARTED=0 PASS_FLOOR=0; return 0; }
@@ -248,7 +249,7 @@ pass_room() {
 # items), so the kick stands down then and the pass serves its wake (pass_wake_room, beside_reopen); before and after
 # it (beside_open) the kick starts alongside it. It publishes no outcome (settle, KICK).
 cmd_kick() {
-  KICK=1 DRY=0
+  KICK=1 DRY=0 KICK_BEGIN=$EPOCHSECONDS
   mkdir -p "$DIR"
   kick_wake   # before the lock, so a stand-down names the wake it leaves to the pass
   exec 9>"$DIR/.lock"

@@ -1030,6 +1030,10 @@ kept_said() {
 # NOOP wake is timed from the later wake that started it, so this is wake-to-start, a floor on the item's wait.
 # covered_days is the log's whole span of wake-named lines, because the join exists only since
 # 2026-11-29; full_window says whether it reaches the days asked, and a p95 over a short window closes nothing.
+# before_kick and in_kick split the lag of each start whose line names its kick's begin epoch (`[kick <epoch>]`,
+# settle, ar-9151; split_starts counts them, older lines count in the totals only): before_kick is the kick's begin
+# minus the wake (the store carry, the path unit, a stand-down, a rewake), in_kick the line's time minus the later of
+# the two, so a wake a later round served, which landed inside the kick, is all in_kick, and the two sum to the lag.
 kick_lag() {
   local days=${1:-7} log
   case "$days:$#" in *:[2-9]* | *[!0-9:]* | 0:*) echo "usage: fleet-dispatch stats --kick [days]" >&2; return 2 ;; esac
@@ -1042,11 +1046,17 @@ kick_lag() {
     def nearest($v; $p): if ($v | length) == 0 then null else $v[(($p * ($v | length) | ceil) - 1) | if . < 0 then 0 else . end] end;
     ($now - $days * 86400) as $from
     | [split("\n")[] | capture("^\\[(?<ts>[^\\]]+)\\] outcome=(?<o>[A-Z]+) (?<msg>.*) \\[wake (?<w>[0-9]{10}) ")
-        | {t: (.ts | epoch), o, w: (.w | tonumber), start: (.msg | test("^kick: started queue item "))}] as $all
+        | {t: (.ts | epoch), o, w: (.w | tonumber), start: (.msg | test("^kick: started queue item ")),
+           k: ((.msg | capture(" \\[kick (?<k>[0-9]{10})\\]$") | .k | tonumber) // null)}] as $all
     | [$all[] | select(.t >= $from)] as $ev
-    | [$ev[] | select(.o == "WORKED" and .start) | .t - .w] | sort as $lag
+    | [$ev[] | select(.o == "WORKED" and .start)] as $st
+    | [$st[] | .t - .w] | sort as $lag
+    | [$st[] | select(.k != null)] as $split
+    | ($split | map([.k - .w, 0] | max) | sort) as $before
+    | ($split | map(.t - ([.k, .w] | max)) | sort) as $in
     | {days: $days, starts: ($lag | length), p50_s: nearest($lag; 0.5), p90_s: nearest($lag; 0.9), p95_s: nearest($lag; 0.95),
-       max_s: ($lag | max), over_60s: ($lag | map(select(. > 60)) | length),
+       max_s: ($lag | max), over_60s: ($lag | map(select(. > 60)) | length), split_starts: ($split | length),
+       before_kick: {p50_s: nearest($before; 0.5), p90_s: nearest($before; 0.9)}, in_kick: {p50_s: nearest($in; 0.5), p90_s: nearest($in; 0.9)},
        wakes: ($ev | map(.w) | unique | length), covered_days: (if ($all | length) == 0 then 0 else (($now - ($all | map(.w) | min)) / 86400 * 10 | floor) / 10 end)}
     | . + {full_window: (.covered_days >= $days)}' "$log"
 }
