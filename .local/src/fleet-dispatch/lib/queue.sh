@@ -788,12 +788,12 @@ start_item_prep() {
     say "queue item $slug is in $project, a client's work project hidden on this machine: never started here"; item_skip "$it" hidden "$slug"; return 5   # the slug, not the headline: a client's words stay off this chain log
   fi
   # A core project (#dispatch/core) starts its core rows alone, and an item queued before its row was parked, or a land
-  # item sharing a parked row, waits here as promote would refuse the row (core_gate_set; dodginballs feat items started
+  # item sharing a parked row, waits here as promote would refuse the row (core_gate; dodginballs feat items started
   # 2026-12-09, ar-8752). An item with no board row was queued by hand or by a session, and no row verdict reads it.
-  local row CORE_WHY; row=$(jq -r '.row // ""' <<<"$it")
+  local row core; row=$(jq -r '.row // ""' <<<"$it")
   if [ -n "$project" ] && [ -n "$row" ]; then
-    core_gate_set "$project" "${row#*:}" "$(jq -r '.task // "" | split("\n")[0]' <<<"$it")" || CORE_WHY='core-only: notes board --json failed, so the core-only check has no board'
-    [ -z "$CORE_WHY" ] || { say "queue item $slug waits: $CORE_WHY"; item_skip "$it" core-only; return 5; }
+    core=$(core_gate "$project" "${row#*:}" "$(jq -r '.task // "" | split("\n")[0]' <<<"$it")") || core='core-only: notes board --json failed, so the core-only check has no board'
+    [ -z "$core" ] || { say "queue item $slug waits: $core"; item_skip "$it" core-only; return 5; }
   fi
   if [ "$DRY" = 1 ]; then say "would start queue item $slug: $(jq -r '"\(.project) \(.mode) \(.priority)"' <<<"$it")"; return 0; fi
   ! short_item "$it" || SHORT_PASS=1
