@@ -366,9 +366,8 @@ fn stats(rows: &[&Value]) -> Result<Vec<(&'static str, Value)>, String> {
     let gl = g.len() as f64;
     let first = g.iter().filter(|r| *r.at("gate_red") == n(0.0)).count();
     let gate_min = total(&g, "gate_min")?;
-    let tokens = match mean(rows, "tokens") {
-        v => v.as_f64().map_or(v, |x| n(x.round())),
-    };
+    let tokens = mean(rows, "tokens");
+    let tokens = tokens.as_f64().map_or(tokens, |x| n(x.round()));
     Ok(vec![
         ("prs", n(rows.len() as f64)),
         ("gated", n(gl)),
@@ -675,6 +674,12 @@ mod tests {
 
     fn one(s: &str) -> Value {
         json::parse(s).unwrap()
+    }
+
+    #[test]
+    fn a_number_written_with_a_fraction_is_a_number_to_number_and_cell() {
+        assert_eq!(number(&one("12.0")), Ok(12.0));
+        assert_eq!(cell(&one("12.0"), json::num), "12");
     }
 
     // Each expected output below is what lib/review.sh's jq printed for the same input.

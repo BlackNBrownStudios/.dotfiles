@@ -653,6 +653,14 @@ mod tests {
     use crate::test_util::Scratch;
 
     #[test]
+    fn rpd_count_reads_a_count_written_with_a_fraction() {
+        let out = r#"{"data":{"result":[{"value":[1,5.0]}]}}"#;
+        assert_eq!(rpd_count(out), Some(5));
+        let out = r#"{"data":{"result":[{"value":[1,"5.0"]}]}}"#;
+        assert_eq!(rpd_count(out), Some(5));
+    }
+
+    #[test]
     fn source_host_names_the_first_other_host_a_row_names() {
         let conf = "# go codex ref host=far\n\
                     short codex\n\

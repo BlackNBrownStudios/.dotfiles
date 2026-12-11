@@ -124,10 +124,15 @@ fn pr_open(sh: &dyn Sh, verb: &str, pr: &str) -> Result<(), ()> {
         return Err(());
     }
     let want = repo.to_ascii_lowercase();
+    let want_n = n.parse::<f64>().ok();
     let open = json::parse(&rows).is_some_and(|v| {
         v.items().iter().any(|r| {
-            let number = matches!(r.get("number"), Some(x) if x.as_f64().is_some_and(|x| n.parse::<f64>().is_ok_and(|n| n == x)));
-            let name = r.get("repo").and_then(Value::as_str).unwrap_or("").to_ascii_lowercase();
+            let number = r.get("number").and_then(Value::as_f64) == want_n;
+            let name = r
+                .get("repo")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_ascii_lowercase();
             number && (name == want || name.ends_with(&format!("/{want}")))
         })
     });
