@@ -196,12 +196,14 @@ fn merged_outcome(flat: &str, parsed: &Value, red: bool, fin: Option<f64>, f: &F
 }
 
 /// A red fix's outcome: queued, fixing, the merged outcome, cancelled, needs merge, cleared or no fix.
+/// A `repeat` run (its merge an earlier run's) reads as a run with no PR.
 fn outcome(
     item: &Value,
     flat: &str,
     parsed: &Value,
     red: bool,
     fin: Option<f64>,
+    repeat: bool,
     f: &Facts,
 ) -> R<Value> {
     let is = |k: &str, v: &str| *item.at(k) == s(v);
@@ -209,11 +211,11 @@ fn outcome(
         "queued"
     } else if !is("state", "done") {
         "fixing"
-    } else if *item.at("merged") != Value::Null {
+    } else if !repeat && *item.at("merged") != Value::Null {
         return merged_outcome(flat, parsed, red, fin, f);
     } else if is("status", "cancelled") {
         "cancelled"
-    } else if *item.at("pr") != Value::Null {
+    } else if !repeat && *item.at("pr") != Value::Null {
         "needs merge"
     } else if is("status", "ok") {
         "cleared"
@@ -223,7 +225,7 @@ fn outcome(
 }
 
 /// One red fix's row, without its due time.
-fn red_row(item: &Value, f: &Facts) -> R<Value> {
+fn red_row(item: &Value, repeat: bool, f: &Facts) -> R<Value> {
     let t = title(item)?;
     let flat = t.replace('\n', " ");
     let parsed = lookup(&f.parsed, &s(&flat))?;
@@ -241,7 +243,7 @@ fn red_row(item: &Value, f: &Facts) -> R<Value> {
     } else {
         head(t, 60).to_string()
     };
-    let fix_min = match (*item.at("merged") != Value::Null, fin) {
+    let fix_min = match (!repeat && *item.at("merged") != Value::Null, fin) {
         (true, Some(fin)) => match ep(item.at("queued"))? {
             Some(q) => Value::Num(((fin - q) / 60.0).floor()),
             None => Value::Null,
@@ -258,8 +260,27 @@ fn red_row(item: &Value, f: &Facts) -> R<Value> {
         &["state", "session", "queued", "finished", "pr", "merged"],
     ));
     kv.push(("fix_min".into(), fix_min));
-    kv.push(("outcome".into(), outcome(item, &flat, parsed, red, fin, f)?));
+    kv.push((
+        "outcome".into(),
+        outcome(item, &flat, parsed, red, fin, repeat, f)?,
+    ));
     Ok(Value::Obj(kv))
+}
+
+/// Whether `item` re-records a merge an earlier-queued run of its slug already holds (agent-land
+/// on a PR already merged), so it is not a second fix (ar-9156).
+fn repeat_merge(item: &Value, reds: &[&Value]) -> R<bool> {
+    let merged = item.at("merged");
+    if *merged == Value::Null {
+        return Ok(false);
+    }
+    let q = ep0(item, "queued")?;
+    for o in reds {
+        if o.at("slug") == item.at("slug") && o.at("merged") == merged && ep0(o, "queued")? < q {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The fix minutes 9 in 10 of the merged fixes took (nearest rank); none with fewer than
@@ -337,8 +358,8 @@ pub fn rows(items: &Value, f: &Facts) -> R<Vec<Value>> {
         .map(|it| cleanup_row(it, &went, &held, f))
         .collect::<R<Vec<_>>>()?;
     let mut reds = reds
-        .into_iter()
-        .map(|it| red_row(it, f))
+        .iter()
+        .map(|it| red_row(it, repeat_merge(it, &reds)?, f))
         .collect::<R<Vec<_>>>()?;
     came_back(&mut reds)?;
     let p90 = p90(&reds, f.samples);
@@ -745,6 +766,19 @@ mod tests {
         let got = rows(&items, &facts(&[], "{}")).unwrap();
         let outcomes: Vec<String> = got.iter().map(|r| r.at("outcome").text()).collect();
         assert_eq!(outcomes, ["came back", "queued", "fixed"]);
+    }
+
+    #[test]
+    fn a_later_run_re_recording_its_slugs_merge_is_not_a_second_fix() {
+        let items = v(r#"[
+          {"slug":"a","tags":"red","title":"same","state":"done","merged":"m1","pr":"o/r#1","queued":"2026-12-08T10:00:00Z","finished":"2026-12-08T11:00:00Z"},
+          {"slug":"a","tags":"red","title":"same","state":"done","status":"ok","merged":"m1","pr":"o/r#1","queued":"2026-12-08T12:00:00Z","finished":"2026-12-08T13:00:00Z"},
+          {"slug":"b","tags":"red","title":"same","state":"done","merged":"m1","pr":"o/r#1","queued":"2026-12-08T14:00:00Z","finished":"2026-12-08T15:00:00Z"}]"#);
+        let got = rows(&items, &facts(&[], "{}")).unwrap();
+        let outcomes: Vec<String> = got.iter().map(|r| r.at("outcome").text()).collect();
+        assert_eq!(outcomes, ["came back", "cleared", "fixed"]);
+        let mins: Vec<Value> = got.iter().map(|r| r.at("fix_min").clone()).collect();
+        assert_eq!(mins, [Value::Num(60.0), Value::Null, Value::Num(60.0)]);
     }
 
     #[test]
