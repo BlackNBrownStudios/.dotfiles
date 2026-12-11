@@ -443,6 +443,11 @@ host_why() {
     echo "$1 did not answer over ssh"
     return
   fi
+  # A call to it ran past the ssh deadline after the probe: _fh_ssh marked it for the run and skips it, so a start placed there fails.
+  if fleet_host_wedged "$1"; then
+    echo "$1 did not answer over ssh earlier in this run"
+    return
+  fi
   # Read on each call, not once a pass with the probe: a store-sync-age call is about 10 ms.
   split=$(store_split_why); [ -z "$split" ] || { echo "$1: $split"; return; }
   read -r load cores ready _ conflict notes tctl _ <<<"$p"
