@@ -437,7 +437,7 @@ start_failed_end() {
 # held the Unity ones, and the line named only the Unity items (ar-7272). Units alone are a full fleet
 # (NOOP), and the share names the pass only when neither cluster nor load held the rest: a pass read
 # "project share full" and settled NOOP while load held 22 other items (2026-11-21, ar-4450). A tie keeps
-# the cluster. Items held only for the cluster login (pick_holds), for no checkout here (here_clone_why) or for a harness login
+# the cluster. Items held only for the tools lease (pick_holds: the cluster login or a bot-read repo), for no checkout here (here_clone_why) or for a harness login
 # elsewhere (here_harness_why), lead with it, never with machine pace.
 held_pass_why() {
   local lead='machine pace' tally lk='' projs
@@ -449,7 +449,7 @@ held_pass_why() {
     END { if (k > 1) for (i = 1; i <= k; i++) print n[o[i]] "\t" o[i] (pc[o[i]] == 0 ? "" : " in " pj[o[i]] (pc[o[i]] > 3 ? "/" pc[o[i]] - 3 " more" : "")) }' <<<"$6" \
     | sort -s -t$'\t' -k1,1nr | awk -F'\t' '{ printf "%s%s on %s", (NR > 1 ? ", " : ""), $1, $2 }')
   if [ "$1" = 1 ]; then lead='run units'
-  elif [ $(( $2 + $3 )) = 0 ]; then [[ $'\n'"$6" != *$'\n'checkout$'\t'* ]] || { lead='no checkout here' lk=checkout; }; [[ $'\n'"$6" != *$'\n'harness$'\t'* ]] || { lead='harness login elsewhere' lk=harness; }; [[ $'\n'"$6" != *$'\n'overlap$'\t'* ]] || lead='live work overlaps'; [[ $'\n'"$6" != *$'\n'login$'\t'* ]] || lead='cluster login'; [[ $'\n'"$6" != *$'\n'scope$'\t'* ]] || lead='workflow scope'; [ "$5" = 0 ] || { lead='sprint slots full' lk=sprint; }; [ "$4" = 0 ] || { lead='project share full' lk=share; }
+  elif [ $(( $2 + $3 )) = 0 ]; then [[ $'\n'"$6" != *$'\n'checkout$'\t'* ]] || { lead='no checkout here' lk=checkout; }; [[ $'\n'"$6" != *$'\n'harness$'\t'* ]] || { lead='harness login elsewhere' lk=harness; }; [[ $'\n'"$6" != *$'\n'overlap$'\t'* ]] || lead='live work overlaps'; [[ $'\n'"$6" != *$'\n'login$'\t'* ]] || lead='tools lease elsewhere'; [[ $'\n'"$6" != *$'\n'scope$'\t'* ]] || lead='workflow scope'; [ "$5" = 0 ] || { lead='sprint slots full' lk=sprint; }; [ "$4" = 0 ] || { lead='project share full' lk=share; }
   elif [ "$2" -ge "$3" ]; then lead=cluster lk=cluster
   fi
   if [ -n "$lk" ]; then
@@ -486,14 +486,14 @@ overlap_why() {
   case "$st" in running | waiting | review) echo "its row overlaps $o's, which is $st (agent-queue set $(jq -r .slug <<<"$1") overlaps= clears it)" ;; esac
 }
 
-# pick_holds <item json> -- pick_item's holds on an item with a place, read in turn until one holds: the cluster
-# login for a needs:cluster item placed where it is not (cluster_login_why, its place in pick_item's host), the cluster
+# pick_holds <item json> -- pick_item's holds on an item with a place, read in turn until one holds: the tools
+# lease for a needs:cluster item, or one in a repo the forge bot only reads, placed where it is not (lease_why, its place in pick_item's host), the cluster
 # for cluster work, then live work its row overlaps (overlap_why), then, for a start here, a checkout of its repo here (here_clone_why)
 # and its harness's login here (here_harness_why). It sets pick_item's why, cause
 # and kind and counts the hold in chit (bash scope is dynamic), and reads the cluster once a pick (cread).
 pick_holds() {
-  why=$(cluster_login_why "$1" "$host")
-  [ -z "$why" ] || { cause='cluster login' kind=login; return; }
+  why=$(lease_why "$1" "$host")
+  [ -z "$why" ] || { cause='cluster login' kind=login; cluster_login_item "$1" || cause='bot grant'; return; }
   why=$(workflow_scope_why "$1" "$host")
   [ -z "$why" ] || { cause='workflow scope' kind=scope; return; }
   # Cluster work waits while the cluster (`fleet-shepherd infra`) is red or unreadable; nothing else does.
@@ -515,7 +515,7 @@ pick_holds() {
 units_why() {
   if [ "$2" -gt "$3" ]; then
     printf '%s needs %s run units, %s free' "$([ "$2" -gt 1 ] && echo heavy || echo light)" "$2" "$3"
-    ! cluster_login_item "$1" || printf ', and %s' "$(cluster_login_why "$1" -)"
+    ! lease_item "$1" || printf ', and %s' "$(lease_why "$1" -)"
   elif ! holder_takes "$1" "$2"; then
     printf "this machine's memory has room for %s more session(s), and no fleet worker takes it (fleet-dispatch headroom says why)" \
       "$(( HOLDER_FREE > 0 ? HOLDER_FREE : 0 ))"
@@ -561,7 +561,7 @@ pick_item() {
       host=''   # no worker but the workstation takes it, or each is full or held: it starts here
     elif host=$(place_host "$it" last); then :   # the workstation, a worker while another peer holds the lease, goes last
     elif why=$(units_why "$it" "$need" "$free"); then uwait=$(( need > free ? 1 : 2 ))   # 2: this machine's memory, which no unit kept or reserved for it frees
-    elif cwhy=$(cluster_login_why "$it" -) && [ -n "$cwhy" ]; then why="$mwhy, and $cwhy"; mhit=$(( mhit + 1 )) cause='machine pace' kind=machine
+    elif cwhy=$(lease_why "$it" -) && [ -n "$cwhy" ]; then why="$mwhy, and $cwhy"; mhit=$(( mhit + 1 )) cause='machine pace' kind=machine
     else why="$mwhy, and no fleet worker takes it"; mhit=$(( mhit + 1 )) cause='machine pace' kind=machine
     fi
     [ -n "$why" ] || pick_holds "$it"
