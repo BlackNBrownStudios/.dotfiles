@@ -246,7 +246,12 @@ fn sources_of(
                 .map_or(Value::Null, Value::Num),
             age_p50: median(ages.iter().collect()),
             open: c.iter().flatten().map(|o| o.id.clone()).collect(),
-            per_day: round_to(a.len() as f64 / covered, 2),
+            // a source with no arrivals reads 0 as the jq's `$a.per_day // 0`, also when covered is 0
+            per_day: if a.is_empty() {
+                Value::Num(0.0)
+            } else {
+                round_to(a.len() as f64 / covered, 2)
+            },
             daily: (dates.iter())
                 .map(|d| a.iter().filter(|x| &x.day == d).count() as f64)
                 .collect(),
