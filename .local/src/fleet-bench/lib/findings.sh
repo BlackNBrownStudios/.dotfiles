@@ -11,7 +11,7 @@
 # Rows: "<part> TAB <OK|TRIP/Q|TRIP|ERROR|UNCOVERED> TAB <watch=STATE, ...>", then "! TAB <watch> TAB <name>"
 # for a `flows:` name that is no part (a renamed Flows row, or a part left out of the list).
 health_rows() {
-  local parts tags w p s lastrun err
+  local parts tags w p s lastrun err rc
   err=$(mktemp) || return 1
   # stderr stays out of the data and is shown only when the command fails
   parts=$($HEALTH_MANIFEST_CMD parts 2>"$err") || { say "health: cannot read the parts list: $(cat "$err")"; rm -f "$err"; return 1; }
@@ -19,15 +19,21 @@ health_rows() {
   tags=$($HEALTH_MANIFEST_CMD tags "$TRIAGE_WATCHES" 2>"$err") || { say "health: cannot read the watch tags: $(cat "$err")"; rm -f "$err"; return 1; }
   rm -f "$err"
   # A dead Sentinel leaves every .state frozen, so a reading older than the watch's poll window
-  # (sentinel-watch.sh, the rule every reader of a watch shares) is STALE, and counts as ERROR.
+  # (sentinel-watch.sh, the rule every reader of a watch shares) is STALE, and counts as ERROR; so does an UNKNOWN one (below).
   tags=$(while IFS=$'\t' read -r w p; do
     [ -n "$w" ] || continue
     s=new; [ -r "$TRIAGE_WATCH_STATE/$w.state" ] && read -r s <"$TRIAGE_WATCH_STATE/$w.state"
     lastrun=""; [ -r "$TRIAGE_WATCH_STATE/$w.lastrun" ] && read -r lastrun <"$TRIAGE_WATCH_STATE/$w.lastrun"
-    case "$s" in OK|TRIP|ERROR) watch_is_stale "$TRIAGE_WATCHES/$w.yaml" "$lastrun" "${BENCH_NOW:-}" && s=STALE ;; esac
+    # Status 2 from either test is "could not read" (sentinel-watch.sh), so the reading is UNKNOWN, an ERROR
+    # like STALE: never OK because the test failed, never TRIP because it could not look for a quarantine.
+    case "$s" in OK|TRIP|ERROR) watch_is_stale "$TRIAGE_WATCHES/$w.yaml" "$lastrun" "${BENCH_NOW:-}"; rc=$?
+      case "$rc" in 0) s=STALE ;; 1) ;; *) s=UNKNOWN ;; esac ;; esac
     # A quarantined red (sentinel-watch.sh) is a warning, TRIP/Q: above OK, below TRIP, and the verdict
-    # reads GAPS, not RED. A STALE reading still wins over it: a dead Sentinel is an ERROR.
-    [ "$s" != TRIP ] || ! watch_quarantined "$TRIAGE_WATCH_STATE" "$w" "${BENCH_NOW:-}" || s=TRIP/Q
+    # reads GAPS, not RED. A STALE or UNKNOWN reading still wins over it: a dead Sentinel is an ERROR.
+    if [ "$s" = TRIP ]; then
+      watch_quarantined "$TRIAGE_WATCH_STATE" "$w" "${BENCH_NOW:-}"; rc=$?
+      case "$rc" in 0) s=TRIP/Q ;; 1) ;; *) s=UNKNOWN ;; esac
+    fi
     printf '%s\t%s\t%s\n' "$w" "$p" "${s:-new}"
   done <<<"$tags")
   # The join and each part's worst reading: bench_store health-rows (src/bench/findings.rs).
