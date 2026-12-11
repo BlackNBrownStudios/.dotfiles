@@ -37,6 +37,21 @@ jobs:
           ref: main
           path: public
           persist-credentials: false
+          # Text only: the fonts and images are 78 of the tree's 120 MB, and with a push's jobs
+          # fetching them at once the job ran past its timeout (ar-8798). The list is tests.yml's
+          # &text-only; tests/unit/text_only_checkout.bats keeps this copy equal to it.
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !*.ttf
+            !*.jpeg
+            !*.jpg
+            !*.png
+            !*.woff2
+            !*.webp
+            !*.wav
+            !*.pb
       - name: Bats at the pinned refs
         working-directory: public
         run: tests/bootstrap.sh

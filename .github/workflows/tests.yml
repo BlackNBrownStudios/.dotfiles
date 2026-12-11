@@ -206,7 +206,8 @@ jobs:
       # the binaries (fonts, wallpapers, most of the tree's bytes) stay out of the fetch: on ARC
       # pods, with a run's jobs fetching at once, the full fetch ran past this job's timeout
       # (ar-5643). The weights step warns when the objects pass 20 MB, the sign that a new binary
-      # type needs a line here. The fast job checks out the same way (&text-only, here).
+      # type needs a line here. The fast job checks out the same way (&text-only, here); queue-doc,
+      # ledger and gate-guard copy the list, held equal to it by tests/unit/text_only_checkout.bats.
       - uses: actions/checkout@v4
         with: &text-only
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
