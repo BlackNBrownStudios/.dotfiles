@@ -188,12 +188,8 @@ pub fn rpd_count(out: &str) -> Option<u64> {
     };
     let n = match val {
         Value::Null | Value::Bool(false) => 0.0,
-        Value::Num(n) => *n,
-        Value::Str(s) => match json::parse(s)? {
-            Value::Num(n) => n,
-            _ => return None,
-        },
-        _ => return None,
+        Value::Str(s) => json::parse(s)?.as_f64()?,
+        v => v.as_f64()?,
     };
     let f = n.floor();
     (0.0..1e17).contains(&f).then_some(f as u64)

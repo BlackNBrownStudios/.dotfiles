@@ -478,8 +478,7 @@ impl Rows {
             )
         };
         let ctx = match per(&tp, &["totals", "context"], &["merged_prs"]) {
-            Value::Num(x) => Value::Num(x.round()),
-            v => v,
+            v => v.as_f64().map_or(v, |x| Value::Num(x.round())),
         };
         let reads = |k: &str| w(&["reads", k], &["reads", "reads"]);
         let start_med = (tw.iter().map(|r| r.at("start_context_median")))

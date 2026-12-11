@@ -29,10 +29,8 @@ fn claimed(v: &Value) -> bool {
 }
 
 fn number(v: &Value) -> Result<f64, String> {
-    match v {
-        Value::Num(x) => Ok(*x),
-        v => Err(format!("{} is no number", v.to_json())),
-    }
+    v.as_f64()
+        .ok_or_else(|| format!("{} is no number", v.to_json()))
 }
 
 /// `fromdateiso8601`.
@@ -353,10 +351,7 @@ fn total(rows: &[&Value], k: &str) -> Result<f64, String> {
 fn mean(rows: &[&Value], k: &str) -> Value {
     let v: Vec<f64> = rows
         .iter()
-        .filter_map(|r| match r.at("share").at(k) {
-            Value::Num(x) => Some(*x),
-            _ => None,
-        })
+        .filter_map(|r| r.at("share").at(k).as_f64())
         .collect();
     ratio(v.iter().sum(), v.len() as f64)
 }
@@ -372,8 +367,7 @@ fn stats(rows: &[&Value]) -> Result<Vec<(&'static str, Value)>, String> {
     let first = g.iter().filter(|r| *r.at("gate_red") == n(0.0)).count();
     let gate_min = total(&g, "gate_min")?;
     let tokens = match mean(rows, "tokens") {
-        Value::Num(x) => n(x.round()),
-        v => v,
+        v => v.as_f64().map_or(v, |x| n(x.round())),
     };
     Ok(vec![
         ("prs", n(rows.len() as f64)),
@@ -473,8 +467,7 @@ pub fn sections(outcomes: &[Value], ci: &[Value], t: i64, days: i64) -> Result<V
 fn cell(v: &Value, f: fn(f64) -> String) -> String {
     match v {
         Value::Null => "-".into(),
-        Value::Num(x) => f(*x),
-        v => v.text(),
+        v => v.as_f64().map_or_else(|| v.text(), f),
     }
 }
 

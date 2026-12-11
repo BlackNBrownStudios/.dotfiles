@@ -376,9 +376,10 @@ pub fn pick(all: &[Value], now: i64) -> Pick {
                 "{} ({}% of its week, {}% gone)",
                 p.at("name").text(),
                 or_q(p.at("week_used")),
-                match p.or("week_gone", &Value::Str("?".into())) {
-                    Value::Num(n) => num(n.floor()),
-                    v => v.text(),
+                {
+                    let unknown = Value::Str("?".into());
+                    let v = p.or("week_gone", &unknown);
+                    v.as_f64().map_or_else(|| v.text(), |n| num(n.floor()))
                 }
             ),
         ),
@@ -730,8 +731,7 @@ pub fn cost(answer: &str) -> Option<Value> {
         }
         let dollars = match r.at("value").items().get(1)? {
             Value::Str(s) => s.trim().parse::<f64>().ok()?,
-            Value::Num(n) => *n,
-            _ => return None,
+            v => v.as_f64()?,
         };
         // an increase() over no data is NaN: no cost for that session, as no sample
         if !dollars.is_finite() {
