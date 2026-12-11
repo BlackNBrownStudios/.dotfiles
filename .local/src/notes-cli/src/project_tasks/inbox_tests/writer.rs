@@ -257,6 +257,90 @@ fn a_key_dropped_more_than_a_week_ago_is_proposed_again() {
     assert!(!proposed_earlier(&v.p, "scratch", "check(watch): bench").unwrap());
 }
 
+/// ar-8910: a watch key's row reached the board and was closed done, dup or dropped; the key
+/// tripping again is a new proposal, not one triage turned away, so it gets an outbox line.
+#[test]
+fn a_key_whose_board_row_closed_done_or_dup_is_proposed_again() {
+    let keys = [
+        "check(watch): bench-done tripped since",
+        "check(watch): bench-dup tripped since",
+        "check(watch): bench-gone tripped since",
+    ];
+    let tasks = format!(
+        "- [ ] fix(bench): {} 2026-12-01 #size/s <!-- id:sc-1 -->\n\
+         - [ ] fix(bench): {} 2026-12-01 #size/s <!-- id:sc-2 -->\n\
+         - [ ] fix(bench): {} 2026-12-01 #size/s <!-- id:sc-3 -->\n\
+         - [ ] fix(bench): the row the dup folds into #size/s <!-- id:sc-4 -->\n",
+        keys[0], keys[1], keys[2]
+    );
+    let v = vault("keyed-board-close", "", &tasks);
+    let pick = |id: &str| Pick::Id(id.into());
+    done(
+        &v.p,
+        &v.log,
+        "scratch",
+        &pick("sc-1"),
+        Some("pr:7"),
+        None,
+        None,
+        Lane::Human,
+        None,
+    )
+    .unwrap();
+    drop(
+        &v.p,
+        &v.log,
+        "scratch",
+        &pick("sc-2"),
+        None,
+        Some("sc-4"),
+        Lane::Human,
+        None,
+    )
+    .unwrap();
+    drop(
+        &v.p,
+        &v.log,
+        "scratch",
+        &pick("sc-3"),
+        Some("fixed by hand"),
+        None,
+        Lane::Human,
+        None,
+    )
+    .unwrap();
+    let add = |key: &str| {
+        let w = Writer::of(None, None, Some("fleet-bench".into()), None, &[], false)
+            .keyed(Some(key.to_string()));
+        intake::file(
+            &v.p,
+            &v.log,
+            "scratch",
+            &format!("{key} 2026-12-09 #size/s"),
+            &[],
+            None,
+            None,
+            Lane::Agent,
+            &w,
+            None,
+        )
+        .unwrap()
+    };
+    let open = || crate::outbox::lines(&v.p).unwrap();
+    for (n, key) in keys.iter().enumerate() {
+        assert!(!proposed_earlier(&v.p, "scratch", key).unwrap(), "{key}");
+        assert_eq!(add(key), EXIT_INBOXED, "{key}");
+        assert_eq!(open().len(), n + 1, "{:?}", open());
+    }
+    // NEGATIVE CONTROL: a line triage skipped from the project's Inbox, before it had a row, holds.
+    let key = "check(watch): bench-skipped tripped since";
+    let mut skipped =
+        crate::ingest::Event::new("dropped", "scratch", "", &format!("{key} 2026-12-01"));
+    skipped.why = Some("improvement: kept in scratch improvements.md".into());
+    crate::ingest::record(&v.p, &skipped);
+    assert!(proposed_earlier(&v.p, "scratch", key).unwrap());
+}
+
 /// ar-8529: triage on another host drops the line, and only that host's record held the drop, so
 /// this host proposed the key again. The drop reaches the synced intake ledger.
 #[test]

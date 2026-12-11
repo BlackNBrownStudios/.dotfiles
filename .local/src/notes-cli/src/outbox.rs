@@ -241,13 +241,15 @@ pub(crate) const PUT_WHY: &str = "edited out of the outbox";
 pub(crate) const INBOXED_WHY: &str = "not ready for its board: it waits in its project's Inbox";
 
 /// Whether `e` is a verdict that turned a proposal away, whichever project it was for: triage's
-/// `dropped` (not a page edit's, [`PUT_WHY`]), or the `moved` of a line left waiting in its
-/// project's Inbox ([`INBOXED_WHY`]). The keyed dedupe (`project_tasks::proposed_earlier`) reads
-/// these, and the intake ledger keeps them ([`crate::intake_ledger::note`]) so it reads another
-/// host's too (ar-8529).
+/// `dropped` of a line (not a page edit's, [`PUT_WHY`], and not the close of a board row: that
+/// row was filed, so its done, dup or drop turned nothing away and a key that trips again is a
+/// new proposal, ar-8910), or the `moved` of a line left waiting in its project's Inbox
+/// ([`INBOXED_WHY`]). The keyed dedupe (`project_tasks::proposed_earlier`) reads these, and the
+/// intake ledger keeps them ([`crate::intake_ledger::note`]) so it reads another host's too
+/// (ar-8529).
 pub(crate) fn turns_away(e: &ingest::Event) -> bool {
     match e.action.as_str() {
-        "dropped" => e.why.as_deref() != Some(PUT_WHY),
+        "dropped" => e.why.as_deref() != Some(PUT_WHY) && !e.is_row_write(),
         "moved" => e.from == "outbox" && e.why.as_deref() == Some(INBOXED_WHY),
         _ => false,
     }
