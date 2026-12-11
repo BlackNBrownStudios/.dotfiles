@@ -2,13 +2,13 @@
 //! (`dotfiles-autopull`), and a restart emptied every cache, so the first reads waited seconds.
 //! A cache `warm::kept` lists writes its kept read to
 //! `~/.cache/agent-web/kept/<name>.json` when a refresh lands (at most once per `EVERY`) and at a
-//! graceful stop (`save_on_stop`), and loads it at start at the age it had: a read younger than
-//! its TTL answers with no refresh behind it, and one past it is answered at once and refreshed
-//! behind by the first request. Loaded stale, every kept read reran its CLI right after each
-//! restart, about 214 CPU-seconds in the first 90 s on razer (ar-9071). The file names the build
-//! that wrote it and when its read landed; a file that does not parse as this build's type, reads
-//! back different, or is older than `MAX_AGE` is deleted, and that cache starts cold. A failed
-//! read is never written.
+//! graceful stop (`save_on_stop`), and loads it at start. Written within `RESTART_GAP` of the
+//! start (a restart, not an outage whose events went unseen), it loads at the age it had, fresh
+//! for at most `LOADED_FOR`, so a restart reruns no CLI inside that window; any other is loaded
+//! stale, answered at once and refreshed behind by the first request. The file names the build
+//! that wrote it, when its read landed and when it was written; a file that does not parse as
+//! this build's type, reads back different, or is older than `MAX_AGE` is deleted, and that cache
+//! starts cold. A failed read is never written.
 
 use agent_core::now_secs;
 use std::path::{Path, PathBuf};
@@ -30,6 +30,17 @@ const EVERY: Duration = Duration::from_secs(60);
 /// for the seconds before the first refresh lands (a host that was off overnight).
 // mechanism: bounds how old a loaded read can be, not an operator setting
 const MAX_AGE: Duration = Duration::from_secs(30 * 60);
+
+/// How soon after its write a kept read must load to count as fresh: a stop and start (a
+/// landing's restart takes a few seconds), so no event that went unseen while the server was down
+/// can be older than this. A longer gap (a crash, a lease moving hosts) loads it stale.
+// mechanism: bounds the events a restart can miss, not an operator setting
+const RESTART_GAP: Duration = Duration::from_secs(30);
+
+/// The longest a loaded read answers with no refresh, whatever its TTL: the build before read it,
+/// and a landing that changed its reader shows within this.
+// mechanism: bounds how long the build before's read is served, not an operator setting
+const LOADED_FOR: Duration = Duration::from_secs(120);
 
 /// A cache's write of a landed read: rate-limited by `EVERY`, the file written off the runtime.
 pub(super) type Save<T, K> = Box<dyn Fn(&Kept<T, K>) + Send + Sync>;
@@ -68,6 +79,8 @@ struct Out<'a, K, T> {
     build: &'a str,
     /// Unix seconds when the read landed (`landed_at`), for its age at load and `MAX_AGE`.
     saved: u64,
+    /// Unix seconds when the file was written, for `RESTART_GAP`.
+    written: u64,
     key: &'a K,
     value: &'a T,
 }
@@ -77,6 +90,8 @@ struct Out<'a, K, T> {
 struct In<K, T> {
     #[serde(default)]
     saved: u64,
+    #[serde(default)]
+    written: u64,
     key: K,
     value: T,
 }
@@ -95,6 +110,7 @@ fn encode_parts<T: Serialize, K: Serialize>(key: &K, value: &T, saved: u64) -> O
     let out = Out {
         build: build(),
         saved,
+        written: now_secs(),
         key,
         value,
     };
@@ -111,9 +127,9 @@ fn write(path: &Path, bytes: &[u8]) -> bool {
     done.is_ok()
 }
 
-/// The read a file holds and when it landed, or None. A file that does not parse as this build's
-/// type, or does not write back the same, is deleted.
-fn load<T, K>(path: &Path) -> Option<(K, T, u64)>
+/// The file, or None. A file that does not parse as this build's type, or does not write back the
+/// same, is deleted.
+fn load<T, K>(path: &Path) -> Option<In<K, T>>
 where
     T: Serialize + DeserializeOwned,
     K: DeserializeOwned,
@@ -121,7 +137,7 @@ where
     let bytes = std::fs::read(path).ok()?;
     let was: Value = serde_json::from_slice(&bytes).unwrap_or_default();
     match parse::<T, K>(&was) {
-        Ok(f) => Some((f.key, f.value, f.saved)),
+        Ok(f) => Some(f),
         Err(e) => {
             let from = was["build"].as_str().unwrap_or_default();
             eprintln!(
@@ -151,6 +167,18 @@ fn parse<T: Serialize + DeserializeOwned, K: DeserializeOwned>(
     }
 }
 
+/// When a loaded read counts as read, or None to load it stale: written more than `RESTART_GAP`
+/// ago, or stamped ahead of this clock (a clock set back since). Never older than its own age, and
+/// never fresh for longer than `LOADED_FOR`.
+fn loaded_at<K, T>(f: &In<K, T>, ttl: Duration) -> Option<Instant> {
+    let now = now_secs();
+    if now.checked_sub(f.written)? > RESTART_GAP.as_secs() {
+        return None;
+    }
+    let age = Duration::from_secs(now.checked_sub(f.saved)?);
+    Instant::now().checked_sub(age.max(ttl.saturating_sub(LOADED_FOR)))
+}
+
 /// A cache whose read outlives the process: what `warm::kept` lists. Its value type writes and
 /// reads back the same, which hub-core's `assert_reads_back` tests per type.
 pub trait Keep: Sync {
@@ -175,19 +203,18 @@ where
     fn keep_in(&self, dir: &Path) {
         let inner = self.inner();
         let path = dir.join(format!("{}.json", self.name));
-        if let Some((key, value, saved)) = load::<T, K>(&path) {
+        if let Some(f) = load::<T, K>(&path) {
             if let Ok(mut slot) = inner.kept.try_lock() {
-                // As old as it was when it landed, so a restart a second after the stop reruns
-                // no read inside its TTL. With no instant that far back (a clock that started
-                // later), it loads unsettled: stale, refreshed at once by the first request.
-                let age = Duration::from_secs(now_secs().saturating_sub(saved));
-                let at = Instant::now().checked_sub(age);
+                // Unsettled when `loaded_at` says stale: refreshed at once by the first request,
+                // whatever the cache's floor. Counts from 0, the start's: an event or a write
+                // since the start outdates it.
+                let at = loaded_at(&f, Duration::from_secs(TTL_SECS));
                 slot.get_or_insert(Kept {
                     at: at.unwrap_or_else(Instant::now),
-                    key,
-                    value: Arc::new(value),
-                    as_of: self.outdated.load(std::sync::atomic::Ordering::SeqCst),
-                    cleared: inner.cleared.load(std::sync::atomic::Ordering::SeqCst),
+                    key: f.key,
+                    value: Arc::new(f.value),
+                    as_of: 0,
+                    cleared: 0,
                     settled: at.is_some(),
                 });
             }
@@ -293,6 +320,57 @@ mod tests {
             "no refresh started behind a read inside its TTL"
         );
         assert_eq!(reads.load(Ordering::SeqCst), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A file holding 3 for `()`, whose read landed `saved` and was written `written` (Unix s).
+    fn file(saved: u64, written: u64) -> String {
+        format!(r#"{{"build":"x","saved":{saved},"written":{written},"key":null,"value":3}}"#)
+    }
+
+    /// Loads `body` as `name` and asks it once: whether that first request started a refresh. The
+    /// test runtime runs one thread, so the refresh it spawned has not run by the check.
+    async fn refreshes_on_load(name: &'static str, body: String, outdate: bool) -> bool {
+        let dir = scratch(name);
+        write(&dir.join(format!("{name}.json")), body.as_bytes());
+        let c: ReadCache<u32, 60> = ReadCache::new(name);
+        c.keep_in(&dir);
+        if outdate {
+            c.outdate();
+        }
+        let got = c.get((), async { Ok::<u32, String>(4) }).await.unwrap();
+        assert_eq!(*got, 3, "{name}: the snapshot answers at once");
+        let _ = std::fs::remove_dir_all(&dir);
+        c.inner().refreshing.load(Ordering::SeqCst)
+    }
+
+    /// Fresh only after a restart: a file written past `RESTART_GAP` before the start (a crash,
+    /// a lease moved) may have missed events, a read stamped ahead of the clock has no age to
+    /// trust, and an event since the start outdates a fresh one.
+    #[tokio::test]
+    async fn a_snapshot_loads_fresh_only_right_after_a_stop() {
+        let now = now_secs();
+        assert!(!refreshes_on_load("kept-test-restart", file(now - 5, now - 1), false).await);
+        let outage = file(now - 5, now - RESTART_GAP.as_secs() - 5);
+        assert!(refreshes_on_load("kept-test-outage", outage, false).await);
+        assert!(refreshes_on_load("kept-test-ahead", file(now + 600, now), false).await);
+        assert!(refreshes_on_load("kept-test-event", file(now - 5, now - 1), true).await);
+    }
+
+    /// A read with a long TTL loaded fresh answers no longer than `LOADED_FOR`: the build before
+    /// read it.
+    #[test]
+    fn a_long_ttl_loads_fresh_for_at_most_loaded_for() {
+        let dir = scratch("long");
+        let now = now_secs();
+        write(&dir.join("kept-test-long.json"), file(now, now).as_bytes());
+        let c: ReadCache<u32, 3600> = ReadCache::new("kept-test-long");
+        c.keep_in(&dir);
+        let left = c.inner().kept.try_lock().unwrap().as_ref().map(|k| {
+            assert!(k.settled);
+            Duration::from_secs(3600).saturating_sub(k.at.elapsed())
+        });
+        assert!(left.expect("loaded") <= LOADED_FOR, "{left:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
