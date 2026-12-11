@@ -829,8 +829,7 @@ reap_ask_held() {
 # when read here: item_sessions lists none, so its session (on an ask) or a human requeued it after that
 # list, and it waits for its next start, PR or not (consoles-p3 failed so, 2026-11-13, ar-2267). merged: goes first,
 # since agent-queue closes an item with a PR ok only once it has one; it is the PR's fact either way.
-# A Codex or opencode run that ends without closing also records why (item_end, --end): this is the only live writer of
-# end_reason, and the reason is named in the note. A run that was blocked, not wrong, is not failed: one
+# A Codex or opencode run that ends without closing also records why (item_end, --end), named in the note; a failed close that read none records `stopped` (failed_end). A run that was blocked, not wrong, is not failed: one
 # with a pending ask for its item goes where ask_home puts a wait on the human (its board row behind the ask,
 # else waiting/; a review item too), and one that ended at the plan's usage limit, after a partial landing,
 # or before its `after:` item finished, goes back to queued/ for its next start.
@@ -1006,9 +1005,9 @@ settle_closed() {
     echo "cancelled queue item $1 as done (PR $4 closed unmerged by decision)"
     return 0
   fi
-  end=(--end "$(failed_end "${6:-}")")
-  agent-queue move "$1" "done" --status failed "${end[@]}" --if "$5" >/dev/null || return 0
-  note_add "$1" "$3" "PR $4 closed unmerged; session $2 ended (end_reason: ${end[1]})"
+  local why; why=$(failed_end "${6:-}")
+  agent-queue move "$1" "done" --status failed --end "$why" --if "$5" >/dev/null || return 0
+  note_add "$1" "$3" "PR $4 closed unmerged; session $2 ended (end_reason: $why)"
   logline "reaped $2: session gone, queue item $1 failed: PR $4 closed unmerged"
   echo "failed queue item $1 (PR $4 closed unmerged)"
 }
