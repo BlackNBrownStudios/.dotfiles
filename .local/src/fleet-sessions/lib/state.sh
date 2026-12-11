@@ -771,7 +771,7 @@ json_rows() {
       phase_runner: (if (.[59] // "-") == "-" then null else .[59] end),
       phase_queued: ((.[60] // "-") == "1"),
       wake: (if (.[61] // "-") == "-" then null else .[61] end),
-      critical: (if (.[62] // "-") == "-" then null else {rows: (.[62] | split(",")), place: .[63]} end),
+      critical: (if (.[62] // "-") == "-" then null else {rows: (.[62] | split(",")), place: .[63]} + (if (.[73] // "-") == "-" then {} else {item: .[73]} end) end),
       # The human is looking at it (attached in agent-panel: the active window of an attached tmux
       # session). Not a close step (no presence keeps, fleet-states.md): close_sample never closes a
       # window on screen, so session-close-overdue skips a row with it.
