@@ -922,8 +922,8 @@ pub(crate) fn open_window(dir: &Path, cur: V) -> Option<WindowRows> {
 }
 
 /// How many of the version's closed rows (both lanes, the agent note's Done rows included, never
-/// a dropped one or an epic) the window does not hold: work that closed before the snapshot was
-/// taken, or moved without being committed. Release-cut cuts a due window that committed no rows
+/// a dropped one or an epic) the window does not hold, whenever it closed: before the snapshot
+/// was taken or after it, uncommitted. Release-cut cuts a due window that committed no rows
 /// on these, since the snapshot is the score, never the gate on what ships (ar-8891).
 fn closed_uncommitted(snap: &Snapshot, rows: &Rows) -> usize {
     rows.closed
