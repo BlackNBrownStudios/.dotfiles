@@ -205,7 +205,7 @@ takeover_sample() {
 
 # close_items_sample: the only-item step's named step, done. A row whose only blocker is its own queue
 # item, still open with every phase done or queued (`close.items`, CLOSE_JQ's only-item step), once quiet
-# FLEET_IDLE_CLOSE_MIN gets `agent-queue move <slug> done --status ok --if running`, so its close verdict
+# FLEET_IDLE_CLOSE_MIN gets `agent-queue move <slug> done --status ok --if running --why ...` (a no-pr close records its why, ar-9097), so its close verdict
 # reads now and close_sample closes it in the same pass (2026-11-18: agent-22 sat 7h on its item, nudged
 # and never closed). Not manual (its verdict is keep, as is a fresh stay), not a worker's row (its queue is on its machine),
 # AGENT_QUEUE_START=0 (the shepherd starts nothing; the close still queues the rows after its item, pull_after). agent-queue refuses an item with a partial landing or
@@ -223,7 +223,7 @@ close_items_sample() {
     # A refused or failed move waits FLEET_IDLE_CLOSE_MIN before the next try: a lock held for a moment is
     # retried, and a refusal is logged once an hour, not at every check.
     [ -z "$(find "$failed/$sid.$slug" -mmin "-$FLEET_IDLE_CLOSE_MIN" 2>/dev/null)" ] || continue
-    rc=0; out="$(AGENT_QUEUE_START=0 agent-queue move "$slug" done --status ok --if running 2>&1)" || rc=$?
+    rc=0; out="$(AGENT_QUEUE_START=0 agent-queue move "$slug" done --status ok --if running --why "shepherd close: every phase of its plan is done or queued, nothing left to land" 2>&1)" || rc=$?
     case "$rc" in
       0) acted=$EPOCHSECONDS; cmd_log "close: $target: closed its item $slug, every phase is done or queued" >/dev/null ;;
       3) ;;   # the item left running meanwhile: nothing to close

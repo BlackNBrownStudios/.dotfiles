@@ -342,7 +342,7 @@ trainee_batch_task() {
   cat <<EOF
 This is agent-queue item $1. Review each diff the trainees left below, one at a time, and land it or send its row back: one PR per approved row.
 
-Approve only when the diff does the row correctly and fully and needs at most small fixes; anything more is a reject, so the trainee's record stays true. When every row below is landed or sent back, \`agent-queue move $1 done --status ok\`.
+Approve only when the diff does the row correctly and fully and needs at most small fixes; anything more is a reject, so the trainee's record stays true. When every row below is landed or sent back, \`agent-queue move $1 done --status ok --why "<what you reviewed>, no PR of its own"\`.
 EOF
   while IFS= read -r it; do
     [ -n "$it" ] || continue

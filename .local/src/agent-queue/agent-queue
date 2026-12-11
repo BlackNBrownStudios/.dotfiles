@@ -104,7 +104,9 @@
 #       set title= retitles an item, a done one too, on one line as add --title writes it
 #       set writes the slug's active item, else its newest finished one; --file names one finished item of the slug by its file
 #       (list --json's .file), so an older run of a reused slug takes its own fields (backfill-end's end_reason)
-#       --why and --ask are cancel's: with --status cancelled they record and guard as cancel does, and are refused on any other close
+#       --why and --ask are cancel's: with --status cancelled they record and guard as cancel does. --why also goes with --status ok (one line): a close
+#       that stamps no-pr (below) records it as close_why: and in the item-moved event, and a session or script (CLAUDE_CODE_SESSION_ID or AGENT_QUEUE_ITEM
+#       set, as cancel's who) closing ok with no PR is refused without it; the human at a terminal owes none (ar-9097). Any other close refuses --why, --as and --ask.
 #       move <slug> running of a queued item is refused while its hold is pending (after:, a tag gate), as add --running --after is
 #       --end records why a run ended (end_reason:), one of END_REASONS (lib/end-reasons.sh). An
 #       UNRATED_ENDS one is not the model's doing, so the run's model-lane outcome is filed unrated, that end its cause.

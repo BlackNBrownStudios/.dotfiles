@@ -55,6 +55,6 @@ jq -n --arg i "$item" '{decision: "block", reason: (
   + "If the work is not finished, carry on; if you wait on a background agent, a Monitor or a scheduled wake, say so in one line and end the turn. Otherwise close it the way that fits: "
   + "a PR that is open and not landing now: agent-queue set \($i) pr=<owner>/<repo>#<N>; agent-queue move \($i) review; "
   + "a dependency not ready: agent-queue return \($i) --why \"<what it waits on>\" --gate after/<row-id>; "
-  + "the work is already done: agent-queue drop \($i) --done-by <owner/repo#N> --why \"<what that PR did>\" when a merged PR did it, else agent-queue move \($i) done --status ok; "
+  + "the work is already done: agent-queue drop \($i) --done-by <owner/repo#N> --why \"<what that PR did>\" when a merged PR did it, else agent-queue move \($i) done --status ok --why \"<why it opened no PR>\"; "
   + "a red this run did not cause, or a decision for the human: agent-ask post (one-shot step 7, blocked mode), then agent-queue move \($i) waiting.")}'
 exit 0
