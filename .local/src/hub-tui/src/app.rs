@@ -1113,13 +1113,7 @@ pub fn is_queue_file(dir: &Path, p: &Path) -> bool {
 /// and all), and a recursive watch took one inotify watch per dir in it, 196k on razer, until
 /// systemd could not watch a path unit (ar-8903).
 pub fn job_dirs(agentctl: &Path) -> Vec<PathBuf> {
-    std::fs::read_dir(agentctl)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.is_dir())
-        .collect()
+    agent_core::paths::subdirs(agentctl)
 }
 
 /// What a watch event on agentctl's dirs asks for: a new job dir to watch, or a jobs read when a
