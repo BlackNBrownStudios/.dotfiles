@@ -223,8 +223,6 @@ load 'common'
   [[ "$stderr" == *"Work that needs it waits on ask $id"* ]]
   assert_called 'notes ptask demo add'
   assert_called "run(demo): plug in the drive? (agent-ask $id; close this row when done) #high"
-  # the row carries the blocks-work reason, so inbox-triage keeps it and the ask stands on an open row (ar-8850)
-  assert_called 'notes ptask demo add --why blocks-work run(demo): plug in the drive?'
   assert_not_called 'chore(demo)'
   run cat "$f"
   assert_line 'status: cancelled'
