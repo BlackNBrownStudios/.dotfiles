@@ -277,11 +277,10 @@ own_parked_pr() {
     echo "$verb queue item $slug (PR $pr $color at ${head:0:12}, try $((tries + 1)) of $DISPATCH_FIX_TRIES)"
     return 0
   fi
-  pr_open_at_filing "$slug" "$it" "$head" || return 0
   # The agent row (file_row): the stamp goes first, so a failed write never files the row twice; a
   # board that refuses the row is said on stderr (file_row) and in the item's note, and the stamp goes
   # back to what it was, so the next pass files it again.
-  agent-queue set "$slug" "fix_human=$head${howners:+ $howners} $owner" >/dev/null || return 0
+  pr_open_at_filing "$slug" "$it" "$head" && agent-queue set "$slug" "fix_human=$head${howners:+ $howners} $owner" >/dev/null || return 0
   local title="fix(ci): PR $pr is $color at ${head:0:12} after $tries fix-ci tries; fix it"
   [ "$owner" = fix ] || title="chore(review): PR $pr is $color at ${head:0:12} after $tries land tries; land it"
   where=$(file_row escalate "$it" "$title or close it (queue item $slug) #red #escalate #size/s")
