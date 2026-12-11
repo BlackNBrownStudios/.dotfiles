@@ -367,8 +367,11 @@ STUB
   run env AGENT_QUEUE_ITEM=ar-1 "$HOLD" set foo --kind resource --until '+25 hours' "x"
   assert_failure 2
   # dispatch and the runners holds default to resource, so they need it too
-  run env AGENT_QUEUE_ITEM=ar-1 "$HOLD" set dispatch "x"
-  assert_failure 2
+  for r in dispatch runners runners.box; do
+    run env AGENT_QUEUE_ITEM=ar-1 "$HOLD" set "$r" "x"
+    assert_failure 2
+    [ ! -e "$AGENT_HOLD_DIR/$r" ]
+  done
   [ ! -e "$AGENT_HOLD_DIR/foo" ]
   [ ! -e "$AGENT_HOLD_DIR/dispatch" ]
   run env AGENT_QUEUE_ITEM=ar-1 "$HOLD" set foo --kind resource --until '+2 hours' "x"

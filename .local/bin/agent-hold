@@ -268,7 +268,7 @@ set_lines() { while [ $# -ge 2 ]; do [ -z "$2" ] || printf '%s: %s\n' "$1" "$2";
 need_until_in_session() {
   [ -n "$1" ] && [ "$2" = resource ] && [ -z "$3" ] || return 0
   case "$(oneline "$4")" in human | agent-ask) return 0 ;; esac
-  echo "agent-hold set: a resource hold set from an agent session needs --until <time>, at most 24h ahead (a hold nobody lifts outlives its session); set it again to extend it" >&2
+  echo "agent-hold set: a resource hold set from a Claude session needs --until <time>, at most 24h ahead ('released' is refused too: a hold nobody lifts outlives its session); set it again to extend it, which drops its grants, so repeat --scope and --roster" >&2
   exit 2
 }
 
