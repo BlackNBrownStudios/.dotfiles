@@ -856,7 +856,7 @@ resume_brief() {
 # a lander (own_parked_pr, land_brief).
 fix_ci_brief() {
   local slug pr n head fj co
-  IFS=$'\x1f' read -r slug pr n head < <(jq -r '(.fix_tries | split(" ")) as $t | [.slug, .pr, $t[0], ($t[1] // "")] | join("\u001f")' <<<"$1")
+  IFS=$'\x1f' read -r slug pr n head < <(jq -r '(.fix_tries | split(" ")) as $t | [.slug, (.own_pr // .pr), $t[0], ($t[1] // "")] | join("\u001f")' <<<"$1")
   fj=$(pr_fj "$1" "$pr")
   if [ -n "$fj" ]; then co="it is on Forgejo ($fj), so use no gh for it (fix-ci, \"A Forgejo repo\"): $(fj_pr_checkout "$fj" "${pr##*#}")"
   else co="gh pr checkout ${pr##*#}"; [[ "$pr" != */*#* ]] || co+=" -R ${pr%#*}"; co+=" here"; fi
@@ -875,7 +875,7 @@ fix_ci_brief() {
 # agent-land, close it with the reason, or ask the human, and only that.
 land_brief() {
   local slug pr n head why repo='' land_repo='' fj how co close=''
-  IFS=$'\x1f' read -r slug pr n head why < <(jq -r '(.land_tries | split(" ")) as $t | [.slug, .pr, $t[0], ($t[1] // ""), ($t[2] // "")] | join("\u001f")' <<<"$1")
+  IFS=$'\x1f' read -r slug pr n head why < <(jq -r '(.land_tries | split(" ")) as $t | [.slug, (.own_pr // .pr), $t[0], ($t[1] // ""), ($t[2] // "")] | join("\u001f")' <<<"$1")
   [[ "$pr" != */*#* ]] || { repo=" -R ${pr%#*}"; land_repo=" --repo ${pr%#*}"; }
   fj=$(pr_fj "$1" "$pr")
   if [ -n "$fj" ]; then
