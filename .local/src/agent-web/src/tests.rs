@@ -747,8 +747,8 @@ mod phone_routes {
     use std::sync::OnceLock;
     use tower::ServiceExt;
 
-    const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef";
-    const LAN: &str = "192.168.7.7:5000";
+    pub(super) const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef";
+    pub(super) const LAN: &str = "192.168.7.7:5000";
     const POD: &str = "10.42.0.9:5000";
 
     /// Stub `notes` programs and the audit log, written once before any test runs one: a script
@@ -781,7 +781,7 @@ mod phone_routes {
     }
 
     /// The router over `new_state`, and a signed-in session's cookie.
-    fn app(token: Option<&str>, notes: &str) -> (Router, String) {
+    pub(super) fn app(token: Option<&str>, notes: &str) -> (Router, String) {
         app_on(token, notes, Arc::new(sites::Sites::none()))
     }
 
@@ -809,7 +809,7 @@ mod phone_routes {
         (router(state), cookie)
     }
 
-    async fn call(
+    pub(super) async fn call(
         app: &Router,
         method: &str,
         path: &str,
@@ -837,7 +837,7 @@ mod phone_routes {
         (code, String::from_utf8_lossy(&bytes).into_owned())
     }
 
-    fn bearer() -> String {
+    pub(super) fn bearer() -> String {
         format!("Bearer {TOKEN}")
     }
 
@@ -977,7 +977,7 @@ mod phone_routes {
         assert_eq!(code, StatusCode::FORBIDDEN, "a cookie write with no Origin");
     }
 
-    fn app_without_token() -> (Router, String) {
+    pub(super) fn app_without_token() -> (Router, String) {
         app(None, "ok")
     }
 
@@ -1177,6 +1177,12 @@ mod hosts {
         // A machine route still answers: it needs no site.
         let (code, ..) = send(&app, "GET", Some("10.0.0.5:8799"), "/healthz", &[]).await;
         assert_eq!(code, StatusCode::OK);
+        let (code, ..) = send(&app, "GET", Some("10.0.0.5:8799"), "/healthz/phone", &[]).await;
+        assert_eq!(
+            code,
+            StatusCode::OK,
+            "the phone health route is a machine route"
+        );
         // Its prefix is a path boundary, not a string prefix.
         let (code, ..) = send(&app, "GET", Some("10.0.0.5"), "/healthzx", &[]).await;
         assert_eq!(code, StatusCode::NOT_FOUND);
@@ -1462,5 +1468,6 @@ fn a_put_or_a_delete_is_a_write_and_a_read_or_typing_is_not() {
     }
 }
 mod handoff;
+mod health;
 mod refusals;
 mod warm_list;
