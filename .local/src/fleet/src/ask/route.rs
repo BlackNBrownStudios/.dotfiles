@@ -669,7 +669,13 @@ pub fn settle_by_verdict(env: &Env, file: &Path) -> Option<String> {
     let ask = env.ask(file);
     let by = ask.get("judge_settled_by");
     let id = ask.get("id");
-    if by.is_empty() || !joinable(env, &ask) || env.queue().waits(id) || !env.queue().read {
+    // An ask with a check is never joined: the join cancels it, and its check with it (ar-9091).
+    if by.is_empty()
+        || !joinable(env, &ask)
+        || delay::has_check(&ask)
+        || env.queue().waits(id)
+        || !env.queue().read
+    {
         return None;
     }
     let to_id = by.strip_prefix("ask:").filter(|s| !s.is_empty())?;

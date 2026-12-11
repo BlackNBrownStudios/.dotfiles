@@ -158,9 +158,10 @@ pub fn due(env: &Env, cells: &[Cell], file: &Path, ask: &Ask, ans: &str) -> bool
     false
 }
 
-/// The ask carries a check: its proof answers it, never a verdict or a standing order.
+/// The ask carries a check: its proof answers it, never a verdict, a standing order or a join. The
+/// field `check::settle` runs, so an ask gated here is one its check can answer.
 pub fn has_check(ask: &Ask) -> bool {
-    ask.all("check").iter().any(|c| !c.is_empty())
+    !ask.get("check").is_empty()
 }
 
 /// The line that tells a session the judge answered and why.

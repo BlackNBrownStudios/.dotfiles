@@ -314,17 +314,11 @@ pub fn assume_due(env: &Env) -> Out {
             continue;
         }
         let id = ask.get("id").to_string();
-        if delay::has_check(&ask) {
-            drop_arm(&f, &[]);
-            env.changed();
-            eprintln!("agent-ask: {id} not assumed: it has a check now, so its check passing answers it, or the human does");
-            continue;
-        }
         let ans = delay::live_answer(&delay::live(env), &ask);
         if ans.as_deref() != Some(ask.get("assume_answer")) {
             drop_arm(&f, &[]);
             env.changed();
-            eprintln!("agent-ask: {id} not assumed: its verdict moved inside the window, so it stays with the human");
+            eprintln!("agent-ask: {id} not assumed: its verdict moved or it took a check inside the window, so it stays with the human");
             continue;
         }
         let ans = ans.unwrap_or_default();
