@@ -810,8 +810,10 @@ trainee_batch_start() {
   [ -n "$model" ] || { say "trainee floor: $n diff(s) wait, and lanes.yaml names no trainee reviewer"; return "$FLOOR_SHUT"; }
   slug="trainee-batch-$(date +%Y%m%d-%H%M%S)"
   if [ "$DRY" = 1 ]; then say "trainee floor: would file and start $slug, a review of $n diff(s)"; return "$FLOOR_SHUT"; fi
+  # A batch ends in verdicts on other runs' PRs, never a PR of its own: kind check, so its close reads unrated, not no-pr (ar-8838).
   AGENT_QUEUE_START=0 agent-queue add --from trainee --project "$(head -n 1 <<<"$waiting" | jq -r .project)" --priority high \
-    --tags "trainee-review trainee-batch tier1" --slug "$slug" -- "$(trainee_batch_task "$slug" "$waiting")" >/dev/null &&
+    --tags "trainee-review trainee-batch tier1" --slug "$slug" --title "check(trainee): review $n trainee diff(s)" \
+    -- "$(trainee_batch_task "$slug" "$waiting")" >/dev/null &&
     trainee_reviewer_pin "$slug" || { say "trainee floor: could not file $slug"; return 1; }
   say "trainee floor: $slug reviews $n diff(s)$why"
   BATCH_PASS=1 FLOOR_QUIET=1 UNITS_FREE=2 start_items "$(agent-queue show "$slug" --json --points)" 1

@@ -102,6 +102,50 @@ pr_close_check() {
   exit "$AQ_EX_VALIDATE_OPEN"
 }
 
+# landed_pr <slug> <why> -- a session that found its work already merged closes ok as landed_by_other and names that
+# PR in --why ("landed by <owner>/<repo>#N" or its pull URL), which must read MERGED, as drop --done-by checks (ar-8838:
+# ar-7443, ar-8418 and ucp-3913 closed ok with "already done by #N" in a note and were counted as no-pr misses). The
+# other PR is not this item's landing, so it stays out of pr: (only a proven ref goes there, check_pr_claim) and the
+# close reads unrated (UNRATED_ENDS). The ref read is the one right after "landed by", so a why that names another PR
+# first checks the right one. Asks the forge, so it runs before the lock, after the --if compare.
+landed_pr() {
+  local ref st
+  [[ "$2" =~ ^landed\ by\ ([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+|https?://[^/\ ]+/[^/\ ]+/[^/\ ]+/pull/[0-9]+) ]] && ref="${BASH_REMATCH[1]}" || die "$1: --end landed_by_other --why names the PR that landed the work: --why \"landed by <owner>/<repo>#N\""
+  ref="$(drop_pr "$ref")" || exit 1
+  st="$(pr_state "$ref" || true)"
+  [ "$st" = MERGED ] || die "$1: --why names $ref, which is ${st:-not readable} here, not MERGED: close it landed_by_other once that PR merged"
+}
+
+# landed_check <file> <slug> <why> -- a close ok as landed_by_other has its proof: pr: (settle_landed records the
+# phases' PR first) or a --why landed_pr read as merged.
+landed_check() {
+  [ -n "$(fm_get "$1" pr)$3" ] ||
+    die "$2 closes as landed_by_other with no pr:, so --why names the merged PR that landed it: --why \"landed by <owner>/<repo>#N\""
+}
+
+# landed_note <file> <why> -- the landed_by_other close's why on the item's note, ahead of any note it had.
+landed_note() {
+  local old; old="$(fm_get "$1" note)"
+  fm_set "$1" note "$2${old:+; was: $old}"
+}
+
+# phase_kind <file> -- an untyped plan item closed ok with no PR takes kind check when its plan ticks every phase
+# it ran as needing none: the line declares "(no PR: ...)", ", no PR", "no PR:" or "board only" (the phase brief,
+# plan_item_rows), so a phase whose prose only mentions "no PR" ("items with no PR open") keeps kind pr. A phase is
+# typed only by the `type(area):` its line leads with, so a human's board or data phase read as kind pr and its
+# clean close as a no-pr miss: 50 of 202 no-pr closes in the 7 days to 2026-12-11 (ar-8838). A typed phase keeps
+# its kind, so a declared fix closed with no PR still counts.
+phase_kind() {
+  local f=$1 plan phases
+  [ -z "$(fm_get "$f" type)$(fm_get "$f" pr)" ] || return 0
+  plan="$(fm_get "$f" plan)"; phases="$(fm_get "$f" phases)"
+  [ -n "$plan" ] && [ -n "$phases" ] || return 0
+  plan_phase_list "$plan" 2>/dev/null | jq -e --arg ph "$phases" '. as $l | [$ph | split(" ")[] | select(. != "") as $n
+    | [$l[] | select((.n | tostring) == $n)] | length == 1 and .[0].state == "done"
+      and (.[0].name | test("\\(no PR\\b|[-,;] no PR\\b|\\bno PR[:)]|\\bboard only\\b"; "i"))] | length > 0 and all' >/dev/null 2>&1 || return 0
+  fm_set "$f" type check
+}
+
 # close_end <status> <end> <item file> -> the end_reason a close records: <end> as given, but `stopped` for a failed close
 # of a merge train's own item (auto:train, closed by its runner, which has no session to classify) with none and no reason already on it, so the
 # close says why (ar-8501: 18 such closes counted uncaused by fleet-bench).
@@ -134,12 +178,15 @@ cmd_move() {
     case "$status" in ok | failed | cancelled) ;; *) die "move to done needs --status ok, failed or cancelled" ;; esac
   fi
   if [ "$to" = done ] && [ "$status" = cancelled ]; then cancel_check "$why" "$as"
-  elif [ -n "$why$ask$as" ]; then die "--why, --as and --ask record a cancel: use them with move <slug> done --status cancelled"; fi
+  elif [ "$to:$status:$end" = done:ok:landed_by_other ] && [ -z "$ask$as" ]; then case "$why" in *$'\n'*) die "--why is one line" ;; esac
+  elif [ -n "$why$ask$as" ]; then die "--why, --as and --ask record a cancel: use them with move <slug> done --status cancelled (--why also names the PR of a move <slug> done --status ok --end landed_by_other)"; fi
+  [ -z "$why" ] || [ "$status" = cancelled ] || [ -z "${AQ_LOCKED-}" ] || die "$slug: a landed_by_other --why asks the forge, so run that move outside the queue lock"
   # The watch probe runs outside the lock, after the --if compare (made again under the lock below), so a
   # caller whose item moved on meanwhile reads 3, not the watch's 6 (ar-5414).
   if [ "$to" = done ] && [ "$status" = ok ] && [ -z "${AQ_LOCKED-}" ]; then
     lock_read; f="$(find_item "$slug")"; unlock_read
     [ -z "$expect" ] || [ -z "$f" ] || [ "$(state_of "$f")" = "$expect" ] || { echo "agent-queue: $slug is $(state_of "$f"), not $expect: left as it is" >&2; return 3; }
+    [ -z "$why" ] || landed_pr "$slug" "$why"
     watch_close_check "$slug"
   fi
   [ -n "${AQ_LOCKED-}" ] || lock
@@ -160,6 +207,7 @@ cmd_move() {
     die "$slug has a partial landing; finish with agent-land <N> without --partial before closing it ok"
   fi
   [ "$to:$status" != done:ok ] || pr_close_check "$f" "$slug"
+  [ "$to:$status:$end" != done:ok:landed_by_other ] || landed_check "$f" "$slug" "$why"
   run="$(fm_get "$f" lane_run)"
   case "$to" in
     # Back in the queue, the item runs nowhere: the next start launches a fresh session and
@@ -192,9 +240,10 @@ cmd_move() {
       esac ;;
     waiting) fm_set "$f" waiting "$(now_utc)" ;;
     review) fm_set "$f" review "$(now_utc)" ;;
-    # A landed or cancelled run has no end to report (a reason left from a wait on its PR goes), but landed_by_other stays: settle_landed.
+    # A landed or cancelled run has no end to report (a reason left from a wait on its PR goes), but landed_by_other stays: settle_landed, or a session whose work another PR landed (landed_check).
     done) end="$(close_end "$status" "$end" "$f")"; fm_set "$f" status "$status"; fm_set "$f" finished "$(now_utc)"
       [ "$status" != cancelled ] || cancel_stamp "$f" "$why" "$as"
+      [ "$status" != ok ] || { phase_kind "$f"; [ -z "$why" ] || landed_note "$f" "$why"; }
       case "$status:$end" in ok:landed_by_other) ;; ok:* | cancelled:*) header_del "$f" end_reason; end="" ;; esac ;;
   esac
   [ -z "$end" ] || fm_set "$f" end_reason "$end"

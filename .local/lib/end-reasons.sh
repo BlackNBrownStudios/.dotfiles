@@ -10,7 +10,8 @@
 # score counts it and no row is held by it.
 # `timeout` and `stopped` rate as before. `handoff` is a run that passed its item to a fresh session to keep its
 # context small (`agent-queue handoff`): the item goes on, so that end says nothing about the model either.
-# `landed_by_other` is a plan item fleet-dispatch's reap closed ok because other work landed its phases (settle_landed).
+# `landed_by_other` is an item closed ok because other work landed it: a plan item fleet-dispatch's reap closed on its
+# ticked phases (settle_landed), or a run that found its work already merged and named that PR in its close's --why (landed_check).
 # `returned` is not here: only `agent-queue return` writes it (end_reason: returned on a cancelled item), so no `--end` or `set` can.
 END_REASONS="refused limit provider cut handoff landed_by_other timeout stopped"
 UNRATED_ENDS="refused limit provider cut handoff landed_by_other"
