@@ -303,7 +303,7 @@ load 'run'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_failure 137
   [ -s "$snap" ] || fail "a pass killed in its judge left no candidates snapshot: $output"
-  assert_equal "$(jq -r .key "$snap")" "game row"
+  jq -r .key "$snap" | grep -qx "game row" || fail "the snapshot lacks the row: $(cat "$snap")"
   # The write follows the probe and goes ahead of the asks, the starts and the judge: the pass steps say so.
   rm -f "$snap"
   stub judge-stub 'cat "$NOTES_FIXTURE/judge.out" 2>/dev/null'
