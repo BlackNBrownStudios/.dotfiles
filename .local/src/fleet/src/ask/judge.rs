@@ -115,20 +115,22 @@ pub fn record(
     env.changed();
 }
 
-/// The verdict's keys, saved to `<file>.first` before a second judge pass replaces them.
-pub fn verdict_save(env: &Env, file: &Path) {
-    let a = env.ask(file);
-    let text: String = list(env, "VERDICT_KEYS")
+/// The ask's verdict keys that hold a value, one `key<TAB>value` a line.
+pub fn verdict_text(env: &Env, a: &Ask) -> String {
+    list(env, "VERDICT_KEYS")
         .iter()
         .filter(|k| !a.get(k).is_empty())
         .map(|k| format!("{k}\t{}\n", a.get(k)))
-        .collect();
-    let _ = std::fs::write(first_of(file), text);
+        .collect()
 }
 
-/// Put the saved verdict back.
-pub fn verdict_restore(env: &Env, file: &Path) {
-    let saved = std::fs::read_to_string(first_of(file)).unwrap_or_default();
+/// The verdict's keys, saved to `<file>.first` before a second judge pass replaces them.
+pub fn verdict_save(env: &Env, file: &Path) {
+    let _ = std::fs::write(first_of(file), verdict_text(env, &env.ask(file)));
+}
+
+/// Replace the ask's verdict with `saved`, lines as `verdict_text` writes them.
+pub fn verdict_put(env: &Env, file: &Path, saved: &str) {
     let kv: Vec<(&str, &str)> = saved.lines().filter_map(|l| l.split_once('\t')).collect();
     let keys = list(env, "VERDICT_KEYS");
     fm_drop(file, &strs(&keys));
@@ -136,6 +138,15 @@ pub fn verdict_restore(env: &Env, file: &Path) {
         fm_set(file, &kv);
     }
     env.changed();
+}
+
+/// Put the saved verdict back.
+pub fn verdict_restore(env: &Env, file: &Path) {
+    verdict_put(
+        env,
+        file,
+        &std::fs::read_to_string(first_of(file)).unwrap_or_default(),
+    );
 }
 
 pub fn first_of(file: &Path) -> PathBuf {

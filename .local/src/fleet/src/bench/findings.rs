@@ -11,10 +11,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
 
 fn num_of(v: &Value) -> Option<f64> {
-    match v {
-        Value::Num(x) => Some(*x),
-        _ => None,
-    }
+    v.as_f64()
 }
 
 /// jq's `tonumber` on a string: `None` where it fails (a space, a hex, a word other than inf or

@@ -126,26 +126,25 @@ exec claude-acct-room "$@"'
 }
 
 # ar-8458: a round waited for its slowest launch before cmd_kick saw .wake move, so a close that landed during the
-# launches waited the rest of the round and the next round's reads, p50 91 s. The round's three launches hold in wt
-# new until go.1 to go.3 (all three, so none finishes and is counted live as well as launching, which the serve's
-# count allows: kick_serve); the wake lands once all hold, and launch 4 runs (in.4) before they are released, beside
-# them, not after them.
+# launches waited the rest of the round and the next round's reads, p50 91 s. Launches 1 to 3 hold in wt new until
+# go.1 to go.3 (all three, so a runner slow to start launch 1 cannot let another finish first: a finished launch is
+# counted twice beside the round, which leaves no room); the wake lands while they hold, and launch 4 runs (in.4)
+# before go.* are written, beside them, not after them.
 @test "a wake that lands during a round's launches is read and started beside them, within the room (ar-8458)" {
   five_items
   export ACCT_FLEET_CAP=4   # room 4: round one launches 3 (the fail-run cap), so one more fits beside them
   rm -f "$FLEET_DISPATCH_DIR/.wake"   # the adds are wakes of their own
   local pid k
-  for k in 1 2 3 4; do mkfifo "$SANDBOX/in.$k"; done
+  for k in 1 4; do mkfifo "$SANDBOX/in.$k"; done
   for k in 1 2 3; do mkfifo "$SANDBOX/go.$k"; done
-  wt_counted "if [ \$k -le 3 ]; then echo in > '$SANDBOX/in.'\$k; cat '$SANDBOX/go.'\$k >/dev/null; fi
+  wt_counted "[ \$k != 1 ] || echo in > '$SANDBOX/in.1'
+[ \$k -gt 3 ] || cat \"$SANDBOX/go.\$k\" >/dev/null
 [ \$k != 4 ] || timeout 10 sh -c \"echo in > '$SANDBOX/in.4'\" || true   # bounded: a reader that gave up never holds the launch
 echo \"game-agent-\$k\""
   release() { for k in 1 2 3; do timeout 10 bash -c ': > "$1"' _ "$SANDBOX/go.$k" || true; done; }
   "$REPO_ROOT/.local/bin/fleet-dispatch" kick > "$SANDBOX/kick.out" 2>&1 &
   pid=$!
-  for k in 1 2 3; do
-    timeout 30 cat "$SANDBOX/in.$k" >/dev/null || { release; wait "$pid"; fail "launch $k never started: $(cat "$SANDBOX/kick.out")"; }
-  done
+  timeout 30 cat "$SANDBOX/in.1" >/dev/null || { release; wait "$pid"; fail "launch 1 never started: $(cat "$SANDBOX/kick.out")"; }
   echo "$(date +%s) item-moved closed-mid-launch" > "$FLEET_DISPATCH_DIR/.wake"
   timeout 30 cat "$SANDBOX/in.4" >/dev/null || { release; wait "$pid"; fail "the wake waited for the round's held launch: $(cat "$SANDBOX/kick.out")"; }
   release

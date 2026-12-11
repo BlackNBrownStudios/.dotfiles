@@ -54,6 +54,12 @@ PREFIXES = {"env", "command", "builtin", "exec", "time", "nohup", "sudo", "then"
 SHELLS = {"bash", "sh", "zsh", "dash"}
 GIT_OPT_ARG = {"-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"}
 PUSH_OPT_ARG = {"-o", "--push-option", "--receive-pack", "--exec"}
+# git push's long options (`git push -h`, git 2.56). git takes any unambiguous prefix, so push_argv
+# reads `--tag` as --tags and `--rep=x` as --repo=x.
+PUSH_LONG = ("all", "branches", "mirror", "delete", "tags", "follow-tags", "dry-run", "porcelain", "force",
+             "force-with-lease", "force-if-includes", "atomic", "prune", "progress", "quiet", "verbose",
+             "receive-pack", "exec", "push-option", "repo", "set-upstream", "signed", "thin",
+             "recurse-submodules", "verify", "ipv4", "ipv6")
 # gh pr merge flags that take a value, so a digit after one is not the PR number
 MERGE_VALUE_FLAGS = {"-R", "--repo", "--match-head-commit", "-t", "--subject", "-b", "--body", "-F", "--body-file", "-A", "--author-email"}
 
@@ -247,26 +253,57 @@ def clone_for(slug):
     return os.path.expanduser((by_slug or by_name)[0]) if by_slug or by_name else None
 
 
-def push_target(top, args):
-    """The remote (name or URL) a `git push <args>` writes to."""
-    pos, i = [], 0
+def push_long(word):
+    """A `--name[=value]` push option with its name spelled out as git resolves it: an exact name, or
+    the one option the name is a prefix of, after any `no-`. Left as given when git would refuse it."""
+    name, eq, value = word[2:].partition("=")
+    neg = "no-" if name.startswith("no-") and name != "no-" else ""
+    base = name[len(neg):]
+    hits = [o for o in PUSH_LONG if o.startswith(base)] if base else []
+    full = base if base in PUSH_LONG else hits[0] if len(hits) == 1 else None
+    return "--" + neg + full + eq + value if full else word
+
+
+def push_argv(args):
+    """(remote, refspecs, flags) of `git push <args>` as git reads them: the first positional is the
+    remote and the rest are refspecs; `--repo` names the remote only when no positional does
+    (git-push(1): "the command-line argument takes precedence", probed on git 2.56, ar-8660). remote
+    is None when neither names one. flags are the options that take no value, long ones spelled
+    out (push_long) and short clusters split (`-nf` is -n, -f), with `-o`'s value dropped, attached
+    or not. The one push parser: forge-guard, skip-guard and release-guard all read a push through it."""
+    pos, flags, repo, i = [], [], None, 0
     while i < len(args):
         a = args[i]
         if a == "--":
             pos.extend(args[i + 1 :])
             break
-        if a.startswith("--repo="):
-            return a.split("=", 1)[1]
-        if a == "--repo" and i + 1 < len(args):
-            return args[i + 1]
-        if a in PUSH_OPT_ARG:
-            i += 2
-            continue
-        if not a.startswith("-"):
+        if a.startswith("--"):
+            a = push_long(a)
+            name, eq, value = a.partition("=")
+            if name == "--repo":
+                repo = value if eq else args[i + 1] if i + 1 < len(args) else None
+                i += not eq
+            elif name in PUSH_OPT_ARG:
+                i += not eq
+            else:
+                flags.append(a)
+        elif a.startswith("-") and len(a) > 1:
+            for k, c in enumerate(a[1:], 2):
+                if c == "o":
+                    i += k == len(a)  # a bare -o takes the next word; -ofoo carries its own
+                    break
+                flags.append("-" + c)
+        else:
             pos.append(a)
         i += 1
-    if pos:
-        return pos[0]
+    return (pos[0] if pos else repo), pos[1:], flags
+
+
+def push_target(top, args):
+    """The remote (name or URL) a `git push <args>` writes to."""
+    remote = push_argv(args)[0]
+    if remote:
+        return remote
     branch = git(top, "symbolic-ref", "--short", "-q", "HEAD")
     keys = ["branch.%s.pushRemote" % branch, "remote.pushDefault", "branch.%s.remote" % branch] if branch else ["remote.pushDefault"]
     for key in keys:

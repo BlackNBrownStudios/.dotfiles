@@ -347,6 +347,10 @@ if [ -n "${AGENT_QUEUE_ITEM:-}" ] && command -v agent-queue >/dev/null 2>&1; the
   if [ -n "$ITEM_TITLE" ]; then
     ITEM_ROW=$(jq -r '.row // empty' <<<"$ITEM_JSON" 2>/dev/null || true)
     SEC_TASK="Your queue item: $AGENT_QUEUE_ITEM${ITEM_ROW:+ (board row $ITEM_ROW)}: $ITEM_TITLE"
+    # Its comments (agent-queue comment), the last five: a hand resume or a compaction reads them here, where
+    # the dispatch brief's own copy (item_comments) is gone from the context.
+    ITEM_COMMENTS=$(jq -r '[(.comments // [])[]] | .[-5:] | .[] | "  \(.at) \(.by): \(.text)"' <<<"$ITEM_JSON" 2>/dev/null || true)
+    [ -z "$ITEM_COMMENTS" ] || SEC_TASK+=$'\n'"Comments on it, oldest first (no cutoff here: one you already acted on may be listed; the newest wins); a human comment is a direction to follow:"$'\n'"$ITEM_COMMENTS"
   fi
   WORK_TEXT="$ITEM_TITLE"
 fi

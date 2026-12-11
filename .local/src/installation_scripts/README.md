@@ -13,17 +13,17 @@ Linux / macOS / WSL - installs git if missing, clones to `~/.dotfiles`, picks th
 
 ```bash
 # Via gh (works through corporate proxies that block raw.githubusercontent.com)
-gh api repos/kblack0610-lab/.dotfiles/contents/.local/src/installation_scripts/bootstrap.sh \
+gh api repos/BlackNBrownStudios/.dotfiles/contents/.local/src/installation_scripts/bootstrap.sh \
   --jq '.content' | base64 -d | bash
 
 # Via curl (simpler, no gh auth needed)
-curl -fsSL https://raw.githubusercontent.com/kblack0610-lab/.dotfiles/main/.local/src/installation_scripts/bootstrap.sh | bash
+curl -fsSL https://raw.githubusercontent.com/BlackNBrownStudios/.dotfiles/main/.local/src/installation_scripts/bootstrap.sh | bash
 ```
 
 Windows VDI / Win11 - run from PowerShell:
 
 ```pwsh
-irm https://raw.githubusercontent.com/kblack0610-lab/.dotfiles/main/.local/src/installation_scripts/windows/bootstrap.ps1 | iex
+irm https://raw.githubusercontent.com/BlackNBrownStudios/.dotfiles/main/.local/src/installation_scripts/windows/bootstrap.ps1 | iex
 ```
 
 ### Private state (your own machines)

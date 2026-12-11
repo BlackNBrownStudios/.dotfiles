@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::display::Shown;
 use crate::prom::Series;
 use crate::table::Summary;
 use crate::vocab::Level;
@@ -235,7 +236,8 @@ pub struct Account {
     pub is_over: bool,
     /// What a row with no figures says in place of them (`state` unreadable, stale or idle), with
     /// its hue; empty for a row with figures.
-    pub note: Cow<'static, str>,
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub note: Shown,
     pub note_level: Level,
     /// When it is back on pace at this burn and if it spends nothing, as `back` words them.
     pub burn_back: Back,
@@ -556,7 +558,7 @@ fn account(name: &str, read: &Accounts, stale: bool) -> Account {
         five_hour: get("five_hour_percent"),
         five_hour_resets: epoch("five_hour_resets_timestamp_seconds"),
         cost_24h: get("cost_24h_usd"),
-        note: note.into(),
+        note: Shown::note(note),
         note_level,
         is_over: !unpaced && sustain.is_some_and(|s| burn > s),
         ..Default::default()
