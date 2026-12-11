@@ -59,11 +59,13 @@ tier3_pick() {
 
 # ladder_counts <harness> -> the rows a ladder run took on the harness (trainee: or direct:) whose run has
 # ended and that wait, in review or on an ask, to be landed or sent back; rc 1 when the queue is unreadable.
-# A waiting diff spends nothing on its source, so it holds no live slot (trainee-steady-queue P1); the live
-# ones are the source's (claude-acct room --source).
+# A trainee row in review counts only while a batch review can get its diff (trainee_jq's trainee_waits, the
+# predicate trainee_waiting reads): two nim rows whose patch no machine here had held nim at max_waiting from
+# 2026-12-10 while no batch could be filed for them (ar-8950). A waiting diff spends nothing on its source, so
+# it holds no live slot (trainee-steady-queue P1); the live ones are the source's (claude-acct room --source).
 ladder_counts() {
-  agent-queue list --json --state active 2>/dev/null | jq -sre --arg h "$1" '[.[] | select(.state != "queued" and .state != "running" and .agent == $h
-    and ((.trainee // .direct // "") | startswith($h + ":")))] | length'
+  agent-queue list --json --state active 2>/dev/null | trainee_jq '[.[] | select(.state != "queued" and .state != "running" and .agent == $h
+    and ((.trainee // .direct // "") | startswith($h + ":")) and ((trainee_review | not) or trainee_waits))] | length' -sre --arg h "$1"
 }
 
 # provider_hold_why <source> -> why the source takes no start, rc 0, or nothing, rc 1: a run on it ended
