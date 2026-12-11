@@ -473,7 +473,7 @@ def vocab_hits(rule, files):
         need = min(len(x) for x in sets)
     wre = re.compile(r"\b(?:" + "|".join(re.escape(w) for w in sorted(words, key=len, reverse=True)) + r")\b")
     home |= {os.path.realpath(os.path.join(ROOT, h)) for h in rule.get("readers", [])}
-    plain = all(re.fullmatch(r"\w+", w) for w in words)
+    plain = bool(words) and all(re.fullmatch(r"\w+", w) for w in words)
     out = []
     for f in files:
         if os.path.realpath(f) in home or not os.path.isfile(f):
@@ -513,7 +513,7 @@ def raw_hits(rule, files):
     for f in files:
         if os.path.realpath(f) in w or not os.path.isfile(f):
             continue
-        lines = code_text(f)
+        lines = code_text(f, False)
         pats = [raw_patterns("(?:" + x + ")", f) for x in rule["fields"]]
         text = "\n".join(lines)
         if not all(re.search(p.pattern, text, re.M) for p in pats):
@@ -607,7 +607,7 @@ def count_line(doc, files, flags):
     """What `count` prints: rows=N leads, since unowned counts copies of the rowed facts only."""
     rows = rows_of(doc)
     d = sum(len(debt_entries(r)) for r in rows)
-    if "debt" in flags:
+    if "debt" in flags:  # first, so the debt count never pays for the scan (`--debt` beats `--unowned`)
         return str(d)
     u = unowned(doc, files)
     if "unowned" in flags:
