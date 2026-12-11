@@ -267,6 +267,15 @@ EOF
   assert_output 'b.py:1 copy constant DEFAULT_REMOTE, also a.py:1'
 }
 
+@test "copy: a triple-quoted constant is its whole text, so two different texts are no copy and two equal ones are" {
+  cnf 'block-lines 6'; printf 'UPSERT = """\nINSERT INTO a VALUES (1)\n"""\nQ = text("""\nSELECT 1\n""")\n' >"$R/a.py"; a=$(commit)
+  printf 'UPSERT = """\nINSERT INTO b VALUES (2)\n"""\nQ = text("""\nSELECT 2\n""")\n' >"$R/b.py"
+  printf 'UPSERT = """\nINSERT INTO a VALUES (1)\n"""\n' >"$R/c.py"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_output 'c.py:1 copy constant UPSERT, also a.py:1'
+}
+
 @test "copy: a pasted block of six significant lines is listed; five are not" {
   cnf 'block-lines 6'; { echo '#!/usr/bin/env bash'; blk; } >"$R/a.sh"; a=$(commit)
   { echo '#!/usr/bin/env bash'; echo 'echo start'; blk; } >"$R/b.sh"
