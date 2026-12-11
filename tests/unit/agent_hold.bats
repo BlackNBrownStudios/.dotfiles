@@ -358,7 +358,7 @@ STUB
   assert_line 'granted_ask: '
 }
 
-@test "inside a session, set --kind resource needs --until at most 24h; --by human, agent-ask and a load hold are as before (ar-8461)" {
+@test "inside a session, set --kind resource needs --until at most 24h, --by agent-ask too; --by human and a load hold are as before (ar-8461, ar-4665)" {
   run env AGENT_QUEUE_ITEM=ar-1 "$HOLD" set foo --kind resource "x"
   assert_failure 2
   assert_output --partial 'needs --until'
@@ -387,13 +387,16 @@ STUB
   refute_output --partial $'foo\t'
   run "$HOLD" list --expired
   assert_output --partial $'foo\t'
-  # the same set outside a session, a load hold, agent-ask's hold and the human's own are unchanged
+  # the same set outside a session, a load hold and the human's own are unchanged
   run "$HOLD" set bar --kind resource "x"
   assert_success
   run env AGENT_QUEUE_ITEM=ar-1 "$HOLD" set hot "x"
   assert_success
+  # NEGATIVE CONTROL: before ar-4665 --by agent-ask set an open-ended hold from a session, which aged into hold-age
   run env AGENT_QUEUE_ITEM=ar-1 "$HOLD" set human-abc --kind resource --by agent-ask "the human must: x"
-  assert_success
+  assert_failure 2
+  assert_output --partial 'needs --until'
+  [ ! -e "$AGENT_HOLD_DIR/human-abc" ]
   run env AGENT_QUEUE_ITEM=ar-1 "$HOLD" set mine --kind resource --by human --until '+2 hours' "x"
   assert_failure 2
   assert_output --partial '--quote'
