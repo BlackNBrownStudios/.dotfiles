@@ -69,7 +69,7 @@ prs_stub() {
   assert_equal "$(agent-queue show pr-o-game-23 --json | jq -r .tags)" "adopt needs:workflow-scope"
 }
 
-@test "so_gh_pr_files: each failure with nothing to list says why on stdout: a too-big diff with no checkout, no base and head, an unreadable checkout, an empty error (ar-9057)" {
+@test "so_gh_pr_files: each failure with nothing to list says why on stdout: a too-big diff with no checkout, no base and head, an unreadable checkout, an empty error body (ar-9057)" {
   git -c init.defaultBranch=main init -q "$SANDBOX/empty"
   stub gh 'case "$*" in "api repos/o/game/pulls/30/files "*|"api repos/o/game/pulls/31/files "*|"api repos/o/game/pulls/32/files "*) echo "{\"errors\":[{\"code\":\"not_available\"}],\"status\":\"422\"}"; exit 1 ;;
     "api repos/o/game/pulls/33/files "*) echo "{\"message\":\"Not Found\"}"; exit 1 ;; "api repos/o/game/pulls/34/files "*) exit 1 ;;
@@ -79,7 +79,7 @@ prs_stub() {
   assert_output --partial 'the diff of o/game#30 is too big for GitHub to list and no checkout'
   run so_gh_pr_files o/game 31 "$SANDBOX/empty"
   assert_failure 1
-  assert_output --partial 'gh pr view could not read'
+  assert_output --partial 'gh pr view gave no base and head'
   run so_gh_pr_files o/game 32 "$SANDBOX/empty"
   assert_failure 1
   assert_output --partial 'git fetch in'
@@ -88,7 +88,7 @@ prs_stub() {
   assert_output '{"message":"Not Found"}'
   run so_gh_pr_files o/game 34
   assert_failure 1
-  assert_output --partial 'printed no error'
+  assert_output --partial 'no error body on stdout'
 }
 
 @test "adopt-prs: a workflow-scope stamp that cannot read a too-big PR's files logs why, not an empty ()  (ar-9057)" {

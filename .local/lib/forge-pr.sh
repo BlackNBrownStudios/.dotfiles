@@ -209,18 +209,21 @@ so_repo_here() { so_repo_remote "$@" >/dev/null; }
 # went unstamped (ar-8572), and its log line read "()" (ar-9057).
 # Callers: agent-land (gh_pr_files), fleet-dispatch (stamp_workflow_scope).
 so_gh_pr_files() {
-  local out oids base head diff
+  local out oids base head diff err why
   # stdout only: gh's stderr carries a hint even on success, and on a failure the API's error body is on stdout.
   out=$(gh api "repos/$1/pulls/$2/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)') && { [ -z "$out" ] || printf '%s\n' "$out"; return 0; }
-  case $out in *not_available*) ;; '') echo "gh api read no files of $1#$2 and printed no error"; return 1 ;; *) printf '%s\n' "$out"; return 1 ;; esac
-  [ -n "${3:-}" ] || { echo "the diff of $1#$2 is too big for GitHub to list and no checkout was given to read it from"; return 1; }
-  oids=$(gh pr view "$2" -R "$1" --json baseRefOid,headRefOid -q '.baseRefOid + " " + .headRefOid' 2>/dev/null) ||
-    { echo "the diff of $1#$2 is too big for GitHub to list, and gh pr view could not read its base and head to read it from $3"; return 1; }
-  read -r base head <<<"$oids"
-  out=$(git -C "$3" fetch -q "${4:-origin}" "$base" "$head" 2>&1) ||
-    { echo "the diff of $1#$2 is too big for GitHub to list, and git fetch in $3 failed: ${out##*$'\n'}"; return 1; }
-  diff=$(git -C "$3" diff --name-status -M "$base...$head" 2>/dev/null) ||
-    { echo "the diff of $1#$2 is too big for GitHub to list, and git diff $base...$head in $3 failed"; return 1; }
+  case $out in *not_available*) ;; '') echo "gh api failed for $1#$2 with no error body on stdout"; return 1 ;; *) printf '%s\n' "$out"; return 1 ;; esac
+  why="the diff of $1#$2 is too big for GitHub to list"
+  [ -n "${3:-}" ] || { echo "$why and no checkout was given to read it from"; return 1; }
+  err=$(mktemp) || { echo "$why and mktemp failed"; return 1; }
+  oids=$(gh pr view "$2" -R "$1" --json baseRefOid,headRefOid -q '.baseRefOid + " " + .headRefOid' 2>"$err") && read -r base head <<<"$oids" && [ -n "$base" ] && [ -n "$head" ] ||
+    { echo "$why, and gh pr view gave no base and head to read it from $3: $(tail -n 1 "$err")"; rm -f "$err"; return 1; }
+  git -C "$3" fetch -q "${4:-origin}" "$base" "$head" 2>"$err" ||
+    { echo "$why, and git fetch in $3 failed: $(tail -n 1 "$err")"; rm -f "$err"; return 1; }
+  # A success keeps its stderr to itself: a huge diff warns about skipped rename detection.
+  diff=$(git -C "$3" diff --name-status -M "$base...$head" 2>"$err") ||
+    { echo "$why, and git diff $base...$head in $3 failed: $(tail -n 1 "$err")"; rm -f "$err"; return 1; }
+  rm -f "$err"
   [ -z "$diff" ] || awk -F'\t' '{ print $NF } $1 ~ /^R/ { print $2 }' <<<"$diff"
 }
 
