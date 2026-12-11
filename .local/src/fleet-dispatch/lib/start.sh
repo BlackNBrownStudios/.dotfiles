@@ -705,7 +705,6 @@ item_brief() {
   [[ "$tags" != *" cause "* ]] || cause_line "$it" "$tags"
   [[ "$tags" != *" final "* ]] || final_line "$slug" "$tags"
   [[ "$tags" == *" red "* || -n "$pr_only" || -n "$nopr" || "$(item_tier "$it")" != 3 ]] || echo "This is tier 3 (harness or tooling), and it merges only behind the red-fix gate: step 5 of ~/.claude/skills/fix-red/SKILL.md (/code-review high, each finding fixed or answered in the PR, the line \"Review: /code-review high, <what it found and what you did>\" in the PR body). agent-land refuses a tier-3 PR without that line or without checks that ran green. Run no test on the workstation: the PR's CI is its test run, so put that run's result in the PR body."
-  [[ "$tags" == *" red "* || -n "$legal" || "${exit_:-pr}" != pr ]] || echo "If this run ends in a verdict or in filed rows with no change to merge, run agent-queue set $slug type=check before closing it with agent-queue move $slug done --status ok, so the close reads unrated, not no-pr. A real fix that ends with no PR keeps its type."
   row=$(item_board_row "$it")
   key=$(cut -d$'\x1f' -f4 <<<"$row")
   if [ "$exit_" = doc+ask ]; then
@@ -716,7 +715,7 @@ item_brief() {
     proof_brief "$slug" "$kind" "$row" "$(jq -r .project <<<"$it")" "$harness"
     return
   fi
-  [ -z "$legal" ] || legal_pr_brief
+  [ -z "$legal" ] || legal_pr_brief; retype_line "$it" "$tags" "$legal" "$exit_"
   if [ -n "$row" ] && [ -n "$pr_only" ]; then
     echo "This is agent-queue item $slug, promoted from a board row that is already started. Open the PR and do not merge: the human's merge closes the row."
   elif [ -n "$pr_only" ]; then
@@ -735,6 +734,16 @@ item_brief() {
     return
   fi
   ask_rule "$key"
+}
+
+# retype_line <item json> <tags> <legal> <exit> -> the line a PR-exit run reads about a close with no PR (ar-9061): the
+# run knows it ended in a verdict or filed rows, the row does not, so it retypes its own item check (kinds.json exit
+# report) and the close reads unrated, not no-pr. A red, a legal-pr item, a plan item and a kind with another exit get none.
+retype_line() {
+  local s; s=$(jq -r '.slug + " " + .mode' <<<"$1")
+  [[ "$2" == *" red "* || -n "$3" || "${4:-pr}" != pr || "${s#* }" == plan ]] && return 0
+  s=${s% *}
+  echo "If this run ends in a verdict or in filed rows with no change to merge, run agent-queue set $s type=check before closing it with agent-queue move $s done --status ok, so the close reads unrated, not no-pr. A real fix that ends with no PR keeps its type."
 }
 
 # legal_pr_brief -- the extra brief of a `legal-pr` item (fill.sh promote tags it from the judge's legal-pr rule): it drafts
