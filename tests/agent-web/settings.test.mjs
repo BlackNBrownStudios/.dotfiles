@@ -120,7 +120,7 @@ test("the page opens on the Fleet strip and says what is changed, each group a s
 
 test("a row's hover title is its detail when it has one, else its description; the opened row shows the description, then the detail", () => {
   const detail = "Counted against the burn the week sustains, so a high value lets a committed account keep starting sessions.";
-  const h = show(page([item({ detail })]));
+  const h = show(page([item({ detail: shown(detail) })]));
   assert.match(h, /<div class="c1 muted" title="Counted against the burn[^"]*">How far past the line a session may start\.<\/div>/, "the line is the description, the hover the detail");
   assert.match(opened(), /<div class="sdet"><div>How far past the line a session may start\.<\/div><div>Counted against the burn[^<]*<\/div><div class="cline"><b>Default<\/b>/);
   const plain = show(page([item()]));

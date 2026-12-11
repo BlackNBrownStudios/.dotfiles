@@ -63,7 +63,7 @@ function setrowState(it) {
 }
 
 // The text an opened row opens with: the one-line description, then the longer detail when the registry has one.
-const setrowText = (it) => (it.description ? `<div>${esc(it.description)}</div>` : "") + (it.detail ? `<div>${esc(it.detail)}</div>` : "");
+const setrowText = (it, d = shownFull(it.detail)) => (it.description ? `<div>${esc(it.description)}</div>` : "") + (d ? `<div>${esc(d)}</div>` : "");
 
 // The detail under an opened row: the description, its detail and why its default is what it is (settings why),
 // the facts, Promote, the time hint, and the schedule, a window a line.
@@ -102,7 +102,7 @@ function setRow(it, o) {
   const pills = (it.kind === "locked" ? "" : (it.stale ? ` ${statePill("stale", "warn")}` : "") + (it.who === "human" ? ` ${statePill("human")}` : ""));
   const label = `<button type="button" class="slab" data-so="${k}" aria-expanded="${open}" title="${k}">${esc(it.label)}</button>${pills}`;
   const desc = it.description || it.key;
-  const lead = `<td>${rec2(label, it.label, esc(desc), it.detail || desc)}</td>`;
+  const lead = `<td>${rec2(label, it.label, esc(desc), shownFull(it.detail) || desc)}</td>`;
   const cells = it.kind === "locked"
     ? `<td colspan="3" class="muted">set by a PR, not here</td>`
     : (() => {
