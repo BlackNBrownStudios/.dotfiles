@@ -317,3 +317,35 @@ fixture_notice() {
   grep -qF '::notice title=hosted shards::' "$wf" || fail "the weights job puts no 'hosted shards' notice"
   grep -qE '^ +checks: read' "$wf" || fail "the weights job cannot read check-run annotations"
 }
+
+# fixture_notices <job id> <hosted count> <pool count>: that weights job's two shard notices
+fixture_notices() {
+  jq -cn --arg h "$2" --arg p "$3" '[{annotation_level: "notice", title: "hosted shards", message: $h}, {annotation_level: "notice", title: "pool shards", message: $p}]' >"$API/check-runs_${1}_annotations_per_page_100"
+}
+
+@test "--with-pool prints hosted and pool counts from one pass: pool jobs not done, queued ones too, plus planned pool shards" {
+  # 2026-12-08 23:30Z: 31 PR runs held 990 queued jobs on a pool of about 80 pods (ar-9053).
+  fixture_runs 1 2 3
+  fixture_jobs 1 in_progress:ubuntu-24.04 queued:ubuntu-24.04 completed:self-hosted,light in_progress:self-hosted,light queued:self-hosted,light
+  # Run 2 planned 30 hosted and 18 pool shards, none created yet, with one pool job queued.
+  fixture_named 2 "shard weights:completed:success:21" "fleet front binaries:queued::22"
+  fixture_notices 21 30 18
+  # Run 3's fast jobs exist: their labels count, its notice is not read twice.
+  fixture_named 3 "shard weights:completed:success:31" "fast tier (unit 1/2):queued::32" "fast tier (unit 2/2):in_progress::33"
+  fixture_notices 31 99 99
+  run --separate-stderr "$SUBJECT" --with-pool
+  assert_success
+  assert_output "32 23"
+  # The skipped run is still skipped, and the plain call still prints the hosted count alone.
+  run --separate-stderr "$SUBJECT" --with-pool 2
+  assert_success
+  assert_output "2 4"
+  run --separate-stderr "$SUBJECT"
+  assert_success
+  assert_output 32
+  # A workflow from before the pool notice plans its pool shards unseen, its hosted ones still read.
+  fixture_notice 21 30
+  run --separate-stderr "$SUBJECT" --with-pool
+  assert_success
+  assert_output "32 5"
+}

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # hosted-busy.sh - how many GitHub-hosted job slots this repo's other runs hold right now.
 #
-#   hosted-busy.sh [<run id to skip>]
+#   hosted-busy.sh [--with-pool] [<run id to skip>]
 #                                   prints one number: the jobs not yet completed, in every tests.yml run
 #                                   of $GITHUB_REPOSITORY that is not completed (queued, in_progress, waiting,
 #                                   pending, requested) but the skipped one, whose
@@ -11,6 +11,14 @@
 #                                   exist yet (its "hosted shards" notice); reads the API at $GITHUB_API_URL with
 #                                   $GH_TOKEN and says on stderr how much of that token's hourly
 #                                   budget is left; a call that still fails after its retries fails the script, never a guess of 0
+#
+# With --with-pool it prints "<hosted> <pool>" from the same calls (a second count would double what
+# every PR run spends of the token's budget). The pool number is the jobs not yet completed on any
+# other runner (the home pool; a queued one counts, it takes a pod) plus the pool shards a run's
+# weights job planned whose fast jobs do not exist yet (its "pool shards" notice, read like the
+# hosted one). tests.yml's weights job caps its pool shards at CI_POOL_CAP less that (ar-9053).
+# Why: 2026-12-08 23:30Z, 31 PR runs held 990 queued jobs on a pool of about 80 pods, 20-47 pods
+# Pending, and personal waited 637 job-hours in a night.
 #
 # Why: GitHub's hosted cap (60 jobs on the owning org's Team plan) is shared by every run on
 # the account, so a run that sized its hosted shards as if it were alone queued behind the others:
@@ -54,6 +62,11 @@ set -euo pipefail
 
 : "${GITHUB_REPOSITORY:?}" "${GH_TOKEN:?}"
 api=${GITHUB_API_URL:-https://api.github.com}/repos/$GITHUB_REPOSITORY
+with_pool=
+if [ "${1-}" = --with-pool ]; then
+  with_pool=1
+  shift
+fi
 skip=${1-}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -119,13 +132,14 @@ runs=$(jq -r --argjson fresh "$WAITING_FRESH_S" '.workflow_runs[] # bounded: a c
   | select(.status != "completed" and (.status == "in_progress" or .updated_at == null or (now - (.updated_at | fromdate)) < $fresh)) | .id' "$tmp/runs" |
   awk -v skip="$skip" '$0 != skip && !seen[$0]++')
 
-# count_run <run id>: the hosted slots one run holds, its listed jobs plus, when it planned shards
-# it has not created yet, its weights job's notice. A job's id is its check run's, whose
-# annotations hold the notice.
+# count_run <run id>: "<hosted> <pool>", the slots one run holds on each side: its listed jobs plus,
+# when it planned shards it has not created yet, its weights job's notices. A job's id is its check
+# run's, whose annotations hold the notices.
 count_run() {
-  local r=$1 n ids j a
+  local r=$1 n pn ids j a
   gh_get "actions/runs/$r/jobs?filter=latest&per_page=100" >"$tmp/$r"
   n=$(jq -e '[.jobs[] | select(.status != "completed" and any(.labels[]; test("^(ubuntu|windows|macos)-")))] | length' "$tmp/$r")
+  pn=$(jq -e '[.jobs[] | select(.status != "completed" and (any(.labels[]; test("^(ubuntu|windows|macos)-")) | not))] | length' "$tmp/$r")
   # Planned, not created: weights done or still finishing (none yet reads 0: run 48355239007 read
   # none 6 s after the step that wrote it ended, 4 s before its job did) and no fast job listed, not even fast's skipped one. A list cut at 100
   # jobs holds fast's, unseen: nothing but fast takes a run that far. The job names are tests.yml's
@@ -136,8 +150,10 @@ count_run() {
     gh_get "check-runs/$j/annotations?per_page=100" >"$tmp/a$j"
     a=$(jq -e '[.[] | select(.title == "hosted shards") | .message | tonumber] | last // 0' "$tmp/a$j")
     n=$((n + a))
+    a=$(jq -e '[.[] | select(.title == "pool shards") | .message | tonumber] | last // 0' "$tmp/a$j")
+    pn=$((pn + a))
   done
-  echo "$n"
+  echo "$n $pn"
 }
 
 # Each run's calls in one background job, all runs at once, so this stays a second or two.
@@ -147,6 +163,9 @@ for r in $runs; do
   pids+=("$!")
 done
 for p in "${pids[@]}"; do wait "$p"; done
-busy=0
-for r in $runs; do busy=$((busy + $(<"$tmp/n$r"))); done
-echo "$busy"
+busy=0 pool=0
+for r in $runs; do
+  read -r n pn <"$tmp/n$r"
+  busy=$((busy + n)) pool=$((pool + pn))
+done
+if [ -n "$with_pool" ]; then echo "$busy $pool"; else echo "$busy"; fi

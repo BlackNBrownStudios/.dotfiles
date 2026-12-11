@@ -105,7 +105,8 @@ env:
 # shards: the weights job counts the GitHub-hosted slots free right now (the repo variable
 # CI_HOSTED_CAP less what tests/hosted-busy.sh finds in flight, since the cap is the account's,
 # not a run's), sends at most that many shards hosted and the rest to the pool, at most the repo
-# variable CI_POOL_SHARDS (N) there and any past N hosted, the last ones of the tiers with the most
+# variable CI_POOL_SHARDS (N) there, and no more than the repo variable CI_POOL_CAP less the pool
+# jobs other runs hold or planned (tests/hosted-busy.sh --with-pool), and any past those hosted, the last ones of the tiers with the most
 # shards (tests/shard.sh --matrix); the split gives a pool shard a third of a hosted one's load (the
 # matrix `runner` and `pool_shards` fields), and a fork's shards always go hosted; with
 # CI_HOSTED_CAP unset hosted gets what a full pick leaves it, and with both unset every shard runs
@@ -266,6 +267,11 @@ jobs:
       # N, the ceiling on a run's pool pods whatever hosted has free (the arc-repo-room quota,
       # ar-6373): empty = no ceiling.
       SHARD_POOL_MAX: ${{ vars.CI_POOL_SHARDS }}
+      # The home pool's job room (the arc-repo-room quota less what its CPU books, ar-9053): the pool
+      # shards of this run are capped at it less the pool jobs other runs hold or have planned
+      # (tests/hosted-busy.sh --with-pool), so 30 open PRs stop queueing ~990 jobs on ~80 pods.
+      # empty = no live cap, N alone is the ceiling.
+      POOL_CAP: ${{ vars.CI_POOL_CAP }}
       SHARD_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && '1' || '' }}
       SHARD_SECONDS: 180
     outputs:
@@ -440,24 +446,38 @@ jobs:
           [ ! -s "$RUNNER_TEMP/weights.tsv" ] || export SHARD_WEIGHTS=$RUNNER_TEMP/weights.tsv
           { tests/pick.sh unit $base && tests/pick.sh integ $base; } >"$RUNNER_TEMP/picked" 2>"$RUNNER_TEMP/why" ||
             { cat "$RUNNER_TEMP/why"; exit 1; }
-          if [ -n "$HOSTED_CAP" ] && [ -z "$SHARD_FORK" ]; then
-            [[ $HOSTED_CAP =~ ^[0-9]+$ ]] || { echo "::error::CI_HOSTED_CAP '$HOSTED_CAP' is not a whole number of jobs"; exit 1; }
-            cap=$((10#$HOSTED_CAP))
-            if busy=$(tests/hosted-busy.sh "$GITHUB_RUN_ID"); then
-              export SHARD_HOSTED_FREE=$((cap > busy ? cap - busy : 0))
-              echo "Hosted: $busy of the cap $cap in other runs, so $SHARD_HOSTED_FREE free" | tee -a "$GITHUB_STEP_SUMMARY"
+          if { [ -n "$HOSTED_CAP" ] || [ -n "$POOL_CAP" ]; } && [ -z "$SHARD_FORK" ]; then
+            for v in HOSTED_CAP POOL_CAP; do
+              [[ -z ${!v} || ${!v} =~ ^[0-9]+$ ]] || { echo "::error::$v '${!v}' is not a whole number of jobs"; exit 1; }
+            done
+            count_flags=; [ -z "$POOL_CAP" ] || count_flags=--with-pool
+            if counts=$(tests/hosted-busy.sh $count_flags "$GITHUB_RUN_ID"); then
+              read -r busy poolbusy <<<"$counts"
+              if [ -n "$HOSTED_CAP" ]; then
+                cap=$((10#$HOSTED_CAP))
+                export SHARD_HOSTED_FREE=$((cap > busy ? cap - busy : 0))
+                echo "Hosted: $busy of the cap $cap in other runs, so $SHARD_HOSTED_FREE free" | tee -a "$GITHUB_STEP_SUMMARY"
+              fi
+              if [ -n "$POOL_CAP" ]; then
+                pcap=$((10#$POOL_CAP))
+                room=$((pcap > poolbusy ? pcap - poolbusy : 0))
+                # The tighter of CI_POOL_SHARDS (N) and the live room: 0 puts every shard hosted.
+                if [ -z "$SHARD_POOL_MAX" ] || [ "$room" -lt "$((10#$SHARD_POOL_MAX))" ]; then export SHARD_POOL_MAX=$room; fi
+                echo "Pool: $poolbusy of the room $pcap in other runs, so at most $SHARD_POOL_MAX pool shards here" | tee -a "$GITHUB_STEP_SUMMARY"
+              fi
             else
               # The pool is the default and hosted the overflow, so an unread count sends nothing hosted.
-              export SHARD_HOSTED_FREE=0
-              echo "::warning::tests/hosted-busy.sh could not read the hosted load (above), so every shard of this run is on the pool"
+              [ -z "$HOSTED_CAP" ] || export SHARD_HOSTED_FREE=0
+              echo "::warning::tests/hosted-busy.sh could not read the hosted and pool load (above), so every shard of this run is on the pool"
             fi
           fi
           matrix=$(tests/shard.sh --matrix "$RUNNER_TEMP/picked" $FAST_SHARDS 2>>"$RUNNER_TEMP/why") ||
             { cat "$RUNNER_TEMP/why"; exit 1; }
           tee -a "$GITHUB_STEP_SUMMARY" <"$RUNNER_TEMP/why"
-          # Other runs' tests/hosted-busy.sh count these until this run's fast jobs exist.
+          # Other runs' tests/hosted-busy.sh count these (and the pool shards) until this run's fast jobs exist.
           hosted=$(jq '[.[] | select(.runner == "hosted")] | length' <<<"$matrix")
           echo "::notice title=hosted shards::$hosted"
+          echo "::notice title=pool shards::$(jq '[.[] | select(.runner != "hosted")] | length' <<<"$matrix")"
           echo "matrix=$matrix" >>"$GITHUB_OUTPUT"
           { echo 'picked<<EOF_PICKED'; cat "$RUNNER_TEMP/picked"; echo EOF_PICKED; } >>"$GITHUB_OUTPUT"
 
