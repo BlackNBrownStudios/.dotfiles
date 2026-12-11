@@ -764,3 +764,20 @@ EDGE='no allow line in .config/shape-grow/coupling.conf: call down, or leave a w
   done < <(git ls-files -- .local/bin .local/lib .local/src ':(glob)tests/**/*.bats' ':(glob)tests/**/*.bash' ':(glob)tests/**/*.sh' ':(glob)tests/**/*.py')
   assert_equal "$over" ''
 }
+
+# ar-8985: sizes and bodies come from the objects the clone holds; a blob:none clone is never asked for the rest.
+@test "a blob:none partial clone is read without fetching a blob: absent files are counted on stderr, held ones are read" {
+  py big.py decide 159; commit >/dev/null
+  git -C "$R" config uploadpack.allowFilter true
+  local C="$BATS_TEST_TMPDIR/c"
+  git clone -q --no-checkout --filter=blob:none "file://$R" "$C"
+  local before; before=$(git -C "$C" count-objects -v | tr '\n' ' ')
+  run --separate-stderr "$SG" --long "$C"
+  assert_success
+  assert_output ''
+  [[ "$stderr" == *'1 blobs at HEAD are not in this clone, not read'* ]]
+  assert_equal "$(git -C "$C" count-objects -v | tr '\n' ' ')" "$before"
+  git -C "$C" checkout -q HEAD
+  run --separate-stderr "$SG" --long "$C"
+  assert_output '160 big.py:1 decide'
+}

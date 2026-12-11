@@ -416,26 +416,49 @@ def parse_copy_conf(text):
     return conf
 
 
+def local_blob_sizes(cwd, shas):
+    """sha -> size for each blob this clone already holds, from one `git cat-file --batch-check`. A blob a
+    blob:none partial clone lacks is absent from the result, never fetched: GIT_NO_LAZY_FETCH=1 keeps git from
+    fetching it one by one, which hung agent-land for 2h+ (ar-8985)."""
+    p = subprocess.run(['git', '-C', cwd, 'cat-file', '--batch-check'], input=''.join(s + '\n' for s in shas).encode(),
+                       capture_output=True, env={**os.environ, 'GIT_NO_LAZY_FETCH': '1'})
+    if p.returncode != 0:
+        raise RuntimeError(f'git cat-file --batch-check: {p.stderr.decode(errors="replace").strip()}')
+    out = {}
+    for sha, line in zip(shas, p.stdout.decode().split('\n')):
+        f = line.split()
+        if len(f) == 3 and f[1] == 'blob':
+            out[sha] = int(f[2])
+    return out
+
+
 def code_tree(ref, cwd, skip, stock=False):
     """path -> (lang, text) for every code file at <ref>, read in one `git cat-file --batch`; a blob
-    over MAX_BLOB is never read. With stock, a TypeScript, JavaScript or C# file is read too, as lang 'x'."""
-    r = git(['ls-tree', '-r', '-z', '-l', '--full-tree', ref], cwd)
+    over MAX_BLOB is never read. With stock, a TypeScript, JavaScript or C# file is read too, as lang 'x'.
+    Sizes and bodies come from the local object store only: in a partial clone a blob it lacks is left
+    out, with a count on stderr, rather than fetched."""
+    r = git(['ls-tree', '-r', '-z', '--full-tree', ref], cwd)
     if r.returncode != 0:
         raise RuntimeError(f'git ls-tree {ref}: {r.stderr.strip()}')
-    entries = []
+    cands = []
     for rec in r.stdout.split('\0'):
         if not rec:
             continue
         meta, path = rec.split('\t', 1)
-        mode, typ, sha, size = meta.split()
-        if typ == 'blob' and mode != '120000' and int(size) <= MAX_BLOB and not is_rust_test_file(path) \
+        mode, typ, sha = meta.split()
+        if typ == 'blob' and mode != '120000' and not is_rust_test_file(path) \
                 and not any(fnmatch.fnmatchcase(path, g) for g in skip):
-            entries.append((path, sha))
+            cands.append((path, sha))
+    sizes = local_blob_sizes(cwd, [s for _, s in cands])
+    if len(sizes) < len({s for _, s in cands}):
+        print(f'shape-grow: {len({s for _, s in cands}) - len(sizes)} blobs at {ref} are not in this clone, not read',
+              file=sys.stderr)
+    entries = [(path, sha) for path, sha in cands if sha in sizes and sizes[sha] <= MAX_BLOB]
     out = {}
     if not entries:
         return out
     p = subprocess.run(['git', '-C', cwd, 'cat-file', '--batch'], input=''.join(s + '\n' for _, s in entries).encode(),
-                       capture_output=True)
+                       capture_output=True, env={**os.environ, 'GIT_NO_LAZY_FETCH': '1'})
     if p.returncode != 0:
         raise RuntimeError(f'git cat-file --batch: {p.stderr.decode(errors="replace").strip()}')
     data, pos = p.stdout, 0
