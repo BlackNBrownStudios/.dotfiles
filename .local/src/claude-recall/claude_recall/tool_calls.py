@@ -106,7 +106,7 @@ LOCATE_CONTEXT = 40  # the widest -C a pair is held to: one call printing 81 lin
 LOCATE_TEXT = 20000  # chars of a call's result kept to find its hits in
 
 
-LOCATE_HEADS = {"grep", "rg", "ugrep", "ag"}
+LOCATE_HEADS = {"grep", "rg", "rgs", "ugrep", "ag"}  # rgs: .local/bin/rgs, rg that always prints line numbers
 
 
 # grep and rg flags whose value is the next word, so the word is neither pattern nor path
@@ -279,7 +279,7 @@ def shell_commands(line):
 def locate_call(name, inp):
     """(shape, paths) of a grep call that prints line numbers, (None, None) when it prints none. The
     shape is "Grep tool" or "Bash rg" (the first numbered grep head); the paths are the Grep tool's
-    `path` in content mode, or for a Bash grep or rg with -n the words after the pattern, read only
+    `path` in content mode, or for a Bash grep or rg with -n, or rgs, the words after the pattern, read only
     up to a heredoc, whose body is text."""
     if name == "Grep":
         numbered = inp.get("output_mode") == "content" and inp.get("-n", True) is not False
@@ -293,8 +293,8 @@ def locate_call(name, inp):
             head = os.path.basename(w[0]) if w else ""
             if head not in LOCATE_HEADS:
                 continue
-            values = LOCATE_VALUE_FLAGS | (RG_VALUE_FLAGS if head == "rg" else set())
-            pos, skip, explicit, numbered = [], False, False, head == "ag"
+            values = LOCATE_VALUE_FLAGS | (RG_VALUE_FLAGS if head in ("rg", "rgs") else set())
+            pos, skip, explicit, numbered = [], False, False, head in ("ag", "rgs")
             for x in w[1:]:
                 if skip:
                     skip = False
