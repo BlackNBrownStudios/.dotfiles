@@ -337,7 +337,7 @@ cpuset_count() {
 # not (hand_host_why: a hand start asks the one worker it names). In turn, a kick's first probe waited out each
 # worker's in a row (13 s with two workers, 2026-12-07, ar-8066).
 probe_hosts() {
-  local name place listed bad repos out h ready why answers mode d fig i=0
+  local name place listed bad repos out h ready why answers mode d fig gpid='' i=0
   local -a p_name=() p_mode=() p_listed=() p_bad=() p_pid=()
   local -A mem=()
   # A kick's later rounds keep each worker's kit and harnesses from its first full probe, which are about 3 s of ssh
@@ -348,7 +348,7 @@ probe_hosts() {
   fleet_hosts >/dev/null
   # A kick's later rounds keep the first round's read too: it is two Prometheus queries.
   [ "${KICK:-0}" = 1 ] && [ -n "$HOST_BOOKED" ] || HOST_BOOKED=$(read_booked)   # mechanism: KICK is cmd_kick's own mark, never a setting
-  d=$(mktemp -d "${TMPDIR:-/tmp}/fleet-probe.XXXXXX") || d=''
+  d=$(mktemp -d "${TMPDIR:-/tmp}/fleet-probe.XXXXXX") && { bot_grants > "$d/grants" & gpid=$!; } || d=''   # the forge bot's grants beside the ssh (bot_grants_keep)
   while IFS='|' read -r name place listed bad repos; do
     [ -z "${1:-}" ] || [ "$name" = "$1" ] || continue
     [ "$place" = true ] || [ -n "${1:-}" ] || continue
@@ -384,7 +384,7 @@ probe_hosts() {
       HOST_PROBE[$name]=unreachable
     fi
   done
-  [ -z "$d" ] || rm -rf "$d"
+  [ -z "$d" ] || { bot_grants_keep "$gpid" "$d/grants"; rm -rf "$d"; }
   fig=$( (( ${#mem[@]} )) && printf '%s\n' "${mem[@]}" | mem_figure)
   for name in "${!HOST_PROBE[@]}"; do HOST_ROOM[$name]=$(host_room "$name" "${mem[$name]:-}" "$fig"); done
 }
@@ -441,6 +441,11 @@ host_why() {
   [ -n "$p" ] || { echo "$1 is not placed (fleet_place false, or not in $FLEET_HOSTS_GROUP)"; return; }
   if [ "$p" = unreachable ]; then
     echo "$1 did not answer over ssh"
+    return
+  fi
+  # A call to it ran past the ssh deadline after the probe: _fh_ssh marked it for the run and skips it, so a start placed there fails.
+  if fleet_host_wedged "$1"; then
+    echo "$1 did not answer over ssh earlier in this run"
     return
   fi
   # Read on each call, not once a pass with the probe: a store-sync-age call is about 10 ms.
@@ -509,9 +514,9 @@ remote_open() {
 host_agent() {
   [ "${HOST_AGENT_IT-}" != "$1" ] || { [ -z "${HOST_AGENT_IS:-}" ] || echo "$HOST_AGENT_IS"; return 0; }
   local agent login=''
-  if cluster_login_item "$1"; then login=$(fleet_tools_host) && [ -n "$login" ] || return 0; fi
+  if lease_item "$1"; then login=$(fleet_tools_host) && [ -n "$login" ] || return 0; fi
   # A red stays here, unless it needs the cluster login another machine holds: its session found it cannot
-  # fix the red here, and nowhere else may start it (cluster_login_why). Red ar-7312, needs:cluster after its
+  # fix the red here, and nowhere else may start it (lease_why). Red ar-7312, needs:cluster after its
   # first run found no rbw on razer-laptop, sat 10h unstartable and held queue-age red (ar-4554).
   [ -n "$login" ] || ! is_red "$1" || return 0
   jq -e '(.stacked_on // "") == "" and ((" " + (.tags // "") + " ") | (contains(" cloud-ok ") or contains(" trainee-batch ")) | not)' <<<"$1" >/dev/null || return 0
@@ -539,13 +544,13 @@ host_lacks_clone() {
 }
 
 # here_runs <item json> -- this machine can start the item: it has the project's checkout, its harness's
-# login (here_harness_why), and for a needs:cluster item it holds the tools lease (cluster_login_why). An item
+# login (here_harness_why), and for a needs:cluster or bot-read item it holds the tools lease (lease_why). An item
 # it cannot run goes to the workstation before it is tried here (pick_item): with razer-laptop holding the lease,
 # unity-core, tilecast and audio are cloned only on the workstation, and the agy, codex and cluster logins are only there.
 here_runs() {
   local dir
   dir=$(project_repo_path "$(jq -r .project <<<"$1")")
-  [ -n "$dir" ] && [ -d "$dir" ] && [ -z "$(cluster_login_why "$1" '')" ] && [ -z "$(workflow_scope_why "$1" '')" ] && [ -z "$(here_harness_why "$1")" ]
+  [ -n "$dir" ] && [ -d "$dir" ] && [ -z "$(lease_why "$1" '')" ] && [ -z "$(workflow_scope_why "$1" '')" ] && [ -z "$(here_harness_why "$1")" ]
 }
 
 # here_harness_why <item json> -> why this machine cannot run the item's harness (host_agent): its source's row in
@@ -584,7 +589,8 @@ here_clone_why() {
 # starts here waits for this machine; a red tagged needs:cluster goes to the tools lease holder, host_agent) and other harnesses stay here. Roster order. With
 # "first", only the workers whose fleet_first names a class of the item, the item's own
 # canary (`from: canary`, CANARY_JQ), and trainee for a trainee floor start (TRAINEE_PASS); an item with neither has none.
-# A needs:cluster item has one taker at most: the worker that holds the tools lease (fleet_tools_host).
+# A needs:cluster item, or one whose repo grants the forge bot less than write (bot_read_item: a worker pushes and
+# merges as that bot, ar-8450), has one taker at most: the worker that holds the tools lease (fleet_tools_host).
 host_takers() {
   local dir classes=null agent name only=
   if [ "${2:-}" = first ]; then
@@ -592,7 +598,7 @@ host_takers() {
     [ "$classes" != '[]' ] || return 0
   fi
   agent=$(host_agent "$1"); [ -n "$agent" ] || return 0
-  ! cluster_login_item "$1" || only=$(fleet_tools_host)
+  ! lease_item "$1" || only=$(fleet_tools_host)
   dir=$(project_repo_path "$(jq -r .project <<<"$1")"); [ -n "$dir" ] || return 0
   while IFS= read -r name; do
     host_runs "$name" "$agent" || continue

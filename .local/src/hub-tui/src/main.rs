@@ -1054,8 +1054,8 @@ fn run((tab, query): tabreq::Req, popup: bool) -> std::io::Result<()> {
         if !app::is_write(&e.kind) {
             return;
         }
-        if e.paths.iter().any(|p| app::is_job_file(&probe, p)) {
-            let _ = files.send(Msg::Files);
+        if let Some(m) = app::job_msg(&probe, &e) {
+            let _ = files.send(m);
         }
         if e.paths.iter().any(|p| boards.is_token_file(p)) {
             let _ = files.send(Msg::TokenFiles);
@@ -1089,7 +1089,7 @@ fn run((tab, query): tabreq::Req, popup: bool) -> std::io::Result<()> {
         }
     });
     // Kept alive until hub exits; dropping it ends the watch.
-    let _watcher = match watcher {
+    let mut watcher = match watcher {
         Ok(mut w) => {
             watch_all(&mut w, paths, &mut app);
             Some(w)
@@ -1132,10 +1132,10 @@ fn run((tab, query): tabreq::Req, popup: bool) -> std::io::Result<()> {
         loop {
             term.draw(|f| app.draw(f))?;
             let Ok(m) = rx.recv() else { break };
-            app.handle(m);
+            take(m, &mut app, &mut watcher);
             // Drain what is already queued so a burst draws once.
             while let Ok(m) = rx.try_recv() {
-                app.handle(m);
+                take(m, &mut app, &mut watcher);
             }
             if app.quit {
                 break;
@@ -1148,6 +1148,15 @@ fn run((tab, query): tabreq::Req, popup: bool) -> std::io::Result<()> {
         let _ = std::fs::remove_file(tabreq::dir().join("tab.sock"));
     }
     res
+}
+
+/// Handle one message, first watching a job dir agentctl just made: the watcher lives here, not
+/// in the app.
+fn take(m: Msg, app: &mut App, watcher: &mut Option<impl Watcher>) {
+    if let (Msg::JobDir(d), Some(w)) = (&m, watcher.as_mut()) {
+        watch_all(w, vec![(d.clone(), false)], app);
+    }
+    app.handle(m);
 }
 
 /// Watch each directory. A source that is not installed here has no directory, and its rows

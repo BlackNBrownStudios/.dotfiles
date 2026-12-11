@@ -226,7 +226,8 @@ watch_wait() { [[ "$(sed -n 2p "$DIR/stuck/$1" 2>/dev/null)" == 'fix(red): '* ]]
 # in review, each pass trying the close again, and after DISPATCH_ORPHAN_HOURS one row says <what> did
 # not clear it (reap_stuck), so a fix that did not hold is not left there. Each pass's close is the
 # recheck, so the item closes on the first pass after its watch reads OK. 1 on any refusal; the watch
-# refusal is agent-queue's exit 6 (AQ_EX_WATCH_OPEN), any other leaves the item as it was.
+# refusal is agent-queue's exit 6 (AQ_EX_WATCH_OPEN); exit 7 (AQ_EX_VALIDATE_OPEN: its open PR waits on its validate
+# item's verdict, ar-8576) parks it in review for that verdict's agent-land to close; any other leaves the item as it was.
 reap_close_ok() {
   local rc=0
   SENTINEL_LOCK_WAIT=${REAP_WATCH_BUSY:-$REAP_WATCH_WAIT_S} agent-queue move "$1" "done" --status ok --if "$4" >/dev/null 2>&1 || rc=$?
@@ -234,6 +235,9 @@ reap_close_ok() {
   if [ "$rc" = "$EX_TEMPFAIL" ]; then
     [ -n "${REAP_WATCH_BUSY:-}" ] || logline "reap: queue item $1 left in $4 for the next pass: its close found a lock busy (exit 75: the queue's, or the Sentinel loop's, which it waits ${REAP_WATCH_WAIT_S}s for)"
     REAP_WATCH_BUSY=0; return 1
+  fi
+  if [ "$rc" = 7 ] && [ "$4" != review ]; then
+    agent-queue move "$1" review --if "$4" >/dev/null && note_add "$1" "$2" "session $3 ended; $5 and its open PR waits on its validate item's verdict, whose agent-land closes it"
   fi
   [ "$rc" = 6 ] || return 1
   if [ "$4" != review ]; then
@@ -691,22 +695,6 @@ settle_partial() {
     "chore(land): $(jq -r '.pr // "its PR"' <<<"$it") merged as a partial and two runs ended without the final landing; land the rest or close it"
 }
 
-# partial_own_open_pr <slug> <session> <item json> -- settle_partial's parked item whose last PR is still open
-# (agent-land --partial keeps the unmerged ones in pr:) is a parked PR like any other: own_parked_pr gives it
-# fix-ci on a red and a lander on a green or a conflict, then its own escalation row. Without this a parked
-# partial's PR had no owner: tilecast#24 sat red behind ar-5454 and held pr-blocked red (ar-6986).
-# own_parked_pr rewrites the note, so settle_partial's note markers would not hold it parked: partial_parked
-# (the pr: it parked on, partial_owned) does, or each fix-ci run or twin note would requeue
-# another final landing. A pending PR waits for its checks, as any parked PR does. Fails (1) when its PR is not
-# open or its forge cannot be read, for settle_partial's park note and row.
-partial_own_open_pr() {
-  local info state oid head ci mergeable reruns redjobs
-  info=$(item_pr_state "$1" "$3") && read -r state oid head ci mergeable reruns redjobs <<<"$info" && [ "$state" = OPEN ] || return 1
-  reap_unstuck "$1"
-  partial_owned "$3" || agent-queue set "$1" "partial_parked=$(jq -r '.pr // ""' <<<"$3")" >/dev/null || return 0
-  own_parked_pr "$1" "$2" "$3" "${head#-}" "$ci" "$mergeable" "$reruns" "$redjobs" || :
-}
-
 # awaits_checks <item json> -- the run that ended handed the item off waiting on its open PR's checks (agent-land
 # wait_handoff: end_reason handoff, awaiting: that PR). reap reads its session as ended whatever its pane does
 # (reap_once), and a partial is parked on that PR as partial_own_open_pr parks one: a requeue would start a session
@@ -727,42 +715,6 @@ handoff_ended() {
   [ "$6" = 0 ] && [ -n "$4" ] || return 0
   tmux-close -L "$3" session "$4" >/dev/null 2>&1 || return 1
   logline "closed $4: queue item $1 was handed off to review awaiting its PR's checks, and its session never wound down"
-}
-
-# partial_owned <item json> -- own_parked_pr owns this partial's open PR: partial_parked names the pr: it
-# parked on. A later --partial landing grows pr: (agent-land), and that stage gets its own one requeue.
-partial_owned() { jq -e '(.partial_parked // "") != "" and .partial_parked == (.pr // "")' <<<"$1" >/dev/null; }
-
-# partial_unpark <slug> <item json> -- before settle_partial requeues a parked partial for its final landing,
-# drop what own_parked_pr stamped: item_brief reads pr_owner with its tries first, so that run would be briefed
-# to fix or land a PR that merged, not to make the final landing. pr_owner: human (a `legal-pr` item's) stays.
-partial_unpark() {
-  local clear=(partial_parked= fix_tries= land_tries= fix_human=)
-  [[ "$(jq -r '.pr_owner // ""' <<<"$2")" =~ ^(fix|land)$ ]] && clear+=(pr_owner=)
-  agent-queue set "$1" "${clear[@]}" >/dev/null || :
-}
-
-# partial_rest_merged <item json> <since> -> the PRs the item's final landing waits on, space-joined, once every
-# one has merged and the last of them merged after <since> (the review: stamp of its park, so a merge it
-# already acted on never sends it back twice). Those are the PRs its pr: and open_pr: name that landed_by
-# does not (agent-land records each landing there); fails when there are none, one is not merged or its
-# forge cannot be read (so_pr_view), or a ref names no repo.
-partial_rest_merged() {
-  local refs ref line st at last=0 n project
-  [ -n "$2" ] || return 1   # date -d "" reads as today's midnight
-  project=$(jq -r '.project // ""' <<<"$1")
-  refs=$(jq -r '((.landed_by // "") | split(" ") | map(sub("^[^=]*="; "") | ascii_downcase)) as $landed
-    | [((.pr // "") + " " + (.open_pr // "")) | split(" ")[] | select(. != "")] | unique
-    | map(select((ascii_downcase | IN($landed[])) | not)) | join(" ")' <<<"$1" 2>/dev/null) && [ -n "$refs" ] || return 1
-  for ref in $refs; do
-    [[ "$ref" == */*#* ]] || return 1
-    line=$(so_pr_view "$ref" "$(so_pr_dir "$ref" "$project")" state,mergedAt '[.state, (.mergedAt // "-")] | join(" ")') || return 1
-    read -r st at <<<"$line"
-    [ "$st" = MERGED ] && [[ "$at" == [0-9][0-9][0-9][0-9]-* ]] && n=$(date -d "$at" +%s 2>/dev/null) || return 1
-    [ "$n" -le "$last" ] || last=$n
-  done
-  n=$(date -d "$2" +%s 2>/dev/null) && [ "$last" -gt "$n" ] || return 1
-  echo "$refs"
 }
 
 # settle_waiting_noask <slug> <session> -- settle_item for a waiting item with no pending ask, PR or report.

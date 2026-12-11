@@ -425,12 +425,15 @@ promote_refused() {
 # triage_promote tags it: every red rule (pass_order, share_exempt, is_red, the red brief) reads the tag, and
 # alert rows promoted by a fill or by hand sat behind later plain items for hours untagged (ar-8873).
 row_item_tags() {
-  local tags=$1 words=${2%%<!--*} pair t
+  local tags=$1 words=${2%%<!--*} pair t key
   for pair in requested:requested needs/cluster:needs:cluster; do
     [[ " $tags " != *" ${pair#*:} "* && "$words" =~ (^|[[:space:]])#${pair%%:*}([[:space:]]|$) ]] && tags="${tags:+$tags }${pair#*:}"
   done
-  # The row's words after its checkbox and any leading hashtags (`#from/fleet-bench check(alert): ...`).
-  if [[ "$words" =~ ^(-\ \[.\]\ )?(#[^[:space:]]+[[:space:]]+)*check\(alert\):\  ]]; then
+  # The row's key: its words after its checkbox and any leading #tags (BOARD_TAGS_ERE: `#from/fleet-bench check(alert): ...`).
+  key=$words
+  [[ "$key" =~ ^-\ \[.\]\  ]] && key=${key:6}
+  [[ "$key" =~ $BOARD_TAGS_ERE ]] && key=${key:${#BASH_REMATCH[0]}}
+  if [[ "$key" == 'check(alert): '* ]]; then
     for t in red alert; do [[ " $tags " == *" $t "* ]] || tags="${tags:+$tags }$t"; done
   fi
   printf '%s\n' "$tags"

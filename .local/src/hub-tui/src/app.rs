@@ -439,6 +439,8 @@ pub enum Msg {
     ProposalActed(Result<String, String>),
     /// A job source's file changed (a run started or ended).
     Files,
+    /// agentctl made a job dir: watch it (main.rs), then read as for `Files`.
+    JobDir(PathBuf),
     /// The nightly token run wrote a snapshot (`~/.agent/token-usage`): Costs' token folds.
     TokenFiles,
     /// The fleet state, watch.log or a day record changed.
@@ -1026,7 +1028,7 @@ impl App {
     /// job started or ended), then the board files and agent-queue's store.
     pub fn watched(&self) -> Vec<(PathBuf, bool)> {
         let mut v = vec![
-            (self.paths.agentctl.clone(), true),
+            (self.paths.agentctl.clone(), false),
             (self.files.shepherd.clone(), false),
             (self.files.rundowns(), false),
             (self.files.daylog.clone(), false),
@@ -1038,14 +1040,21 @@ impl App {
             (self.files.releases.clone(), false),
             (self.files.watches.clone(), false),
         ];
+        v.extend(
+            job_dirs(&self.paths.agentctl)
+                .into_iter()
+                .map(|d| (d, false)),
+        );
         if let Some(d) = self.files.builds.ledger.parent() {
             v.push((d.to_path_buf(), false));
         }
-        // The nightly stage pass's stages.json, unless it is under agentctl's, watched already.
+        // The nightly stage pass's stages.json, unless its dir is agentctl's or a job dir,
+        // watched already; one deeper under agentctl is not.
         let stages = hub_core::stages::Paths::from_env().stages;
+        let st = self.paths.agentctl.as_path();
         if let Some(d) = stages
             .parent()
-            .filter(|d| !d.starts_with(&self.paths.agentctl))
+            .filter(|d| *d != st && d.parent() != Some(st))
         {
             v.push((d.to_path_buf(), false));
         }
@@ -1097,6 +1106,39 @@ fn cands_of(c: &Option<Result<Candidates, String>>) -> &[Candidate] {
 /// `done/<date>/<slug>.md`, and nothing else under the dir means a change.
 pub fn is_queue_file(dir: &Path, p: &Path) -> bool {
     p.starts_with(dir) && p.extension().is_some_and(|e| e == "md")
+}
+
+/// agentctl's job dirs, where each run writes its `run` marker. Each is watched flat, never the
+/// tree: a job keeps its own files below its dir (an opencode lane its whole sandbox, temp dirs
+/// and all), and a recursive watch took one inotify watch per dir in it, 196k on razer, until
+/// systemd could not watch a path unit (ar-8903).
+pub fn job_dirs(agentctl: &Path) -> Vec<PathBuf> {
+    agent_core::paths::subdirs(agentctl)
+}
+
+/// What a watch event on agentctl's dirs asks for: a new job dir to watch, or a jobs read when a
+/// run started or ended.
+pub fn job_msg(paths: &Paths, e: &notify::Event) -> Option<Msg> {
+    match new_job_dir(paths, e) {
+        Some(d) => Some(Msg::JobDir(d)),
+        None => e
+            .paths
+            .iter()
+            .any(|p| is_job_file(paths, p))
+            .then_some(Msg::Files),
+    }
+}
+
+/// A job dir agentctl made after the watch was set, to be watched too (`job_dirs`).
+pub fn new_job_dir(paths: &Paths, e: &notify::Event) -> Option<PathBuf> {
+    use notify::event::{CreateKind, EventKind};
+    if !matches!(e.kind, EventKind::Create(CreateKind::Folder)) {
+        return None;
+    }
+    e.paths
+        .iter()
+        .find(|p| p.parent() == Some(paths.agentctl.as_path()))
+        .cloned()
 }
 
 /// Whether a changed path means a job started or ended (agentctl's stdout logs change all the

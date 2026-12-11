@@ -231,7 +231,7 @@ pass_room() {
   room=$(( room + remote ))
   [ "$room" -le "$gap" ] || room=$gap
   # A kick's serve beside its round's launches (kick_serve): a launch still running is in no read yet, or in some of
-  # them, so it comes off the room whole; one already counted live is taken twice, which only starts fewer.
+  # them, so it comes off the room whole (fresh_starts leaves a started one out of the live count).
   room=$(( room - ${LAUNCHING_N:-0} )); [ "$room" -ge 0 ] || room=0   # mechanism: no serve is none launching
   [ "$DRY" = 1 ] || [ -z "${ACTIVE_SNAP:-}" ] || [ -z "${TOTAL_LIVE:-}" ] || [ -z "${TARGET:-}" ] ||
     room_record "$ACTIVE_SNAP" "$(room_fits "$ACTIVE_SNAP" "$room")"
@@ -427,13 +427,15 @@ pass_wake_room() {
 
 # fresh_starts -- add to TOTAL_LIVE the sessions started since the fleet state document was written: it is a
 # snapshot, so a burst of kicks would each see the same gap, and a pass would count a slot a kick took
-# beside it as free. Read once after pace_target, before any start of the caller's own.
+# beside it as free. Read once after pace_target, before any start of the caller's own. <slug>... are left out:
+# kick_serve's launches still running, which LAUNCHING_N counts whole, so one already moved to running is not both.
 fresh_starts() {
   local since fresh
   since=$(jq -r '.generated_epoch // 0' "$FLEET_STATE_FILE" 2>/dev/null)
   # bounded: a number or flag with a null or zero default
-  fresh=$(agent-queue list --json --state running 2>/dev/null | jq -s --argjson s "${since:-0}" \
-    '[.[] | select(.mode != "job" and ((.started // "") | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch 0) >= $s)] | length' 2>/dev/null)
+  fresh=$(agent-queue list --json --state running 2>/dev/null | jq -s --argjson s "${since:-0}" --arg skip "$(printf ' %s' "$@") " \
+    '[.[] | select(.mode != "job" and ((.started // "") | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch 0) >= $s
+      and ((" \(.slug) " as $k | $skip | index($k)) == null))] | length' 2>/dev/null)
   TOTAL_LIVE=$(( TOTAL_LIVE + ${fresh:-0} ))
 }
 
@@ -498,7 +500,7 @@ kick_serves() {
 # from the fresh read, on its account (LAUNCHING_ACCT) and to the load gate (start_round_pick, pending_load).
 # The round's own items are left out of the queue it picks from, as a failed launch is still queued.
 # It names the wake on its first line but leaves it unread (no kick_wake, no dispatch_wake_note): its count is
-# conservative (a launch already live is counted twice, which starts fewer) and it may stop on a read it could not
+# conservative (a launch started before the state document is live and launching, which starts fewer) and it may stop on a read it could not
 # make, so cmd_kick's next round reads the wake again with the launches done and fills what the serve left, and a
 # wake the rounds never reach is the unit's rewake. A gate held beside the launches (their pending load) is said and
 # left to that round, which settles it and runs the floors with the launches done (no run_queue here, whose held
@@ -512,6 +514,7 @@ kick_serve() {
   # (start_round_one), so the serve takes them again from the fresh read (round_wait's rcs).
   local slugs='' KICK_SERVING=1 LAUNCHING_ACCT='' LAUNCHING_N=${#left[@]} p
   local -A going=()
+  local -a launching=()   # the slugs of the launches still running
   local round_of=${KICK_ROUND:-} KICK_ROUND="beside the round's launches: "   # round_of: the round it serves beside
   # The round's own per-pass state (pass_reset) is its, not the serve's.
   local HUMAN_PASS=0 RUN_GATED=0 QUEUE_HELD='' SHARE_HELD='' NO_ROOM=''
@@ -526,13 +529,13 @@ kick_serve() {
   local KICK_WAKE=$words
   for p in "${!left[@]}"; do going[${left[$p]}]=1; done
   for i in "${!r_it[@]}"; do
-    [ -z "${going[$i]:-}" ] || LAUNCHING_ACCT+="${r_harness[i]}"$'\t'"${r_acct[i]}"$'\n'
+    [ -z "${going[$i]:-}" ] || { LAUNCHING_ACCT+="${r_harness[i]}"$'\t'"${r_acct[i]}"$'\n'; launching+=("${r_slug[i]}"); }
   done
   for i in "${!r_slug[@]}"; do slugs+=" ${r_slug[i]}"; done
   unpark_pr_waits; pass_mark "${KICK_ROUND}pr waits"
   pace_target
   [ -n "$TOTAL_LIVE" ] || { say "kick: live sessions unreadable, the next round reads them"; return 0; }
-  fresh_starts
+  fresh_starts ${launching[@]+"${launching[@]}"}
   pass_room
   for i in "${!r_it[@]}"; do [ -z "${going[$i]:-}" ] && [ "${rcs[i]}" = 0 ] || start_units "${r_it[i]}" "${r_host[i]}" -1; done
   pass_mark "${KICK_ROUND}room"

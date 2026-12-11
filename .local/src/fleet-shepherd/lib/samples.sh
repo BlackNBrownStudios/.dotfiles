@@ -213,9 +213,10 @@ takeover_sample() {
 # (a marker file in .item-close-failed/). A row that wakes itself (`wake`) keeps its item: its wake needs it. A red watch
 # item whose watch still trips is refused with exit 6 (agent-queue AQ_EX_WATCH_OPEN): it is parked in review
 # (`move <slug> review --if running`), as reap_close_ok parks one, so the session reads finished and reap closes the
-# item once the watch reads OK (ar-7901).
+# item once the watch reads OK (ar-7901). An item whose open PR waits on its validate item's verdict is refused
+# with exit 7 (AQ_EX_VALIDATE_OPEN) and parked in review the same way; the verdict's agent-land closes it (ar-8576).
 close_items_sample() {
-  local sid target slug out rc acted="" failed="$LEDGER/.item-close-failed"
+  local sid target slug out rc why acted="" failed="$LEDGER/.item-close-failed"
   mkdir -p "$failed" 2>/dev/null
   while IFS=$'\t' read -r sid target slug; do
     case "$sid.$slug" in */*|*..*|.*|*.) continue ;; esac
@@ -226,11 +227,13 @@ close_items_sample() {
     case "$rc" in
       0) acted=$EPOCHSECONDS; cmd_log "close: $target: closed its item $slug, every phase is done or queued" >/dev/null ;;
       3) ;;   # the item left running meanwhile: nothing to close
-      6) rc=0; AGENT_QUEUE_START=0 agent-queue move "$slug" review --if running >/dev/null 2>&1 || rc=$?
+      6 | 7) why="its watch still trips; reap closes it once the watch reads OK"
+         [ "$rc" = 6 ] || why="its PR waits on its validate item's verdict, whose landing closes it"
+         rc=0; AGENT_QUEUE_START=0 agent-queue move "$slug" review --if running >/dev/null 2>&1 || rc=$?
          case "$rc" in
-           0) acted=$EPOCHSECONDS; cmd_log "close: $target: parked its item $slug in review, its watch still trips; reap closes it once the watch reads OK" >/dev/null ;;
+           0) acted=$EPOCHSECONDS; cmd_log "close: $target: parked its item $slug in review, $why" >/dev/null ;;
            3) ;;   # the item left running meanwhile: nothing to park
-           *) : > "$failed/$sid.$slug"; cmd_log "close: $target: its item $slug waits on its watch and could not be parked in review; the nudge carries it" >/dev/null ;;
+           *) : > "$failed/$sid.$slug"; cmd_log "close: $target: its item $slug could not be parked in review ($why); the nudge carries it" >/dev/null ;;
          esac ;;
       *) : > "$failed/$sid.$slug"
          cmd_log "close: $target: could not close its item $slug ($(tail -n 1 <<<"$out" | cut -c1-200)); the nudge carries it" >/dev/null ;;
