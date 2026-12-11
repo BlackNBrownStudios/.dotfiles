@@ -70,11 +70,35 @@ load 'common'
   printf '{"forges":{"forgejo":"forgejo.example"},"trackers":{"x":{"github":"O/R","forgejo_mirror":"o/r"}}}\n' >"$SANDBOX/map.json"
   SO_PROJECT_MAP="$SANDBOX/map.json" run "$LAND" 42 --item ship
   assert_success
-  assert_line 'mirror: synced forgejo.example/o/r'
+  assert_line 'mirror: forgejo.example/o/r has fedcba98'
   assert_line --index -1 'landed #42'
   run grep -c '^curl POST mirror-sync$' "$LOG"
   assert_output 1
   [ "$(grep -n 'pr merge 42' "$LOG" | cut -d: -f1)" -lt "$(grep -n '^curl POST mirror-sync$' "$LOG" | cut -d: -f1)" ]
+  SO_PROJECT_MAP="$SANDBOX/map.json" run "$LAND" 42 --item ship --dry-run
+  assert_line --partial 'mirror: POST forgejo.example/o/r/mirror-sync on Forgejo, then read it for the merge commit, up to 7 times 5s apart'
+}
+
+@test "mirror: the POST only queues the pull, so the mirror is read for the merge commit until it has it, bounded (ar-8672)" {
+  forgejo
+  fake_sleep
+  printf '{"forges":{"forgejo":"forgejo.example"},"trackers":{"x":{"github":"o/r","forgejo_mirror":"o/r"}}}\n' >"$SANDBOX/map.json"
+  echo 2 >"$NOTES_FIXTURE/fj.mirror.lacks"
+  SO_PROJECT_MAP="$SANDBOX/map.json" run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'mirror: forgejo.example/o/r has fedcba98'
+  run grep -c '^curl GET git/commits/fedcba9876543210fedcba9876543210fedcba98$' "$LOG"
+  assert_output 3
+  run grep -c '^sleep 5$' "$LOG"
+  assert_output 2
+  : >"$LOG"
+  echo 99 >"$NOTES_FIXTURE/fj.mirror.lacks"
+  SO_PROJECT_MAP="$SANDBOX/map.json" run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'mirror: asked forgejo.example/o/r to sync, and it still lacks fedcba98 after 30s; a job that reads it may see the old main'
+  assert_line --index -1 'landed #42'
+  run grep -c '^curl GET git/commits/' "$LOG"
+  assert_output 7
 }
 
 @test "mirror: a refused or unsendable mirror-sync is said and never fails the landing (ar-8672)" {
@@ -96,6 +120,8 @@ load 'common'
   printf '{"forges":{"forgejo":"forgejo.example"},"trackers":{"x":{"github":"o/r"},"y":{"github":"o/other","forgejo_mirror":"o/r"}}}\n' >"$SANDBOX/map.json"
   SO_PROJECT_MAP="$SANDBOX/map.json" run "$LAND" 42 --item ship
   assert_success
+  refute_output --partial 'mirror:'
+  SO_PROJECT_MAP="$SANDBOX/map.json" run "$LAND" 42 --item ship --dry-run
   refute_output --partial 'mirror:'
   printf '{"forges":{"forgejo":"forgejo.example"},"trackers":{"x":{"github":"o/r","forgejo_mirror":"o/r"}}}\n' >"$SANDBOX/map.json"
   printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/origin.url"

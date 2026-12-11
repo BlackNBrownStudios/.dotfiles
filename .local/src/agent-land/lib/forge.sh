@@ -136,24 +136,40 @@ pr_post_status() {
   fi
 }
 
-# mirror_sync: after a GitHub merge, POST mirror-sync on the Forgejo pull mirror the project map
-# names for the PR's repo (its tracker's forgejo_mirror, on forges.forgejo), so a job that reads the
-# mirror sees the merge now, not at the mirror's next pull, up to 10 minutes on: the private repo's
-# queue-doc reads public main there (.dotfiles-private#358 after #5320, ar-8672). The landing is done,
-# so a refusal is a line, never a failure. Forgejo asks write on the mirror for the call.
+# mirror_of OWNER/REPO: HOST/OWNER/REPO of the Forgejo pull mirror the project map names for that GitHub
+# repo (its tracker's forgejo_mirror, on forges.forgejo); rc 1 when it names none. A new key, since a
+# tracker's forgejo slug marks the repo Forgejo-canonical (so_mapped_repos).
+mirror_of() {
+  jq -er --arg r "$1" '(.forges.forgejo // "") as $h | select($h != "")
+    | first((.trackers // {})[] | objects | select((.github // "" | ascii_downcase) == ($r | ascii_downcase)) | .forgejo_mirror // empty)
+    | "\($h)/\(.)"' "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" 2>/dev/null
+}
+
+# mirror_sync: after a GitHub merge, POST mirror-sync on the repo's Forgejo pull mirror (mirror_of), so a
+# job that reads the mirror sees the merge now, not at the mirror's next pull, up to 10 minutes on: the
+# private repo's queue-doc reads public main there (.dotfiles-private#358 after #5320, ar-8672). The POST
+# only queues the pull, so the mirror is read for the merge commit, MIRROR_TRIES times MIRROR_POLL apart.
+# The landing is done, so a refusal or a slow pull is a line, never a failure, and a proxy refusal is
+# tried once (SO_FORGEJO_GATE_TRIES). Forgejo asks write on the mirror for the POST.
 mirror_sync() {
   [ -z "$fj" ] || return 0
-  local m out err
-  m=$(jq -er --arg r "${pr_ref%#*}" '(.forges.forgejo // "") as $h | select($h != "")
-    | first((.trackers // {})[] | objects | select((.github // "" | ascii_downcase) == ($r | ascii_downcase)) | .forgejo_mirror // empty)
-    | "\($h)/\(.)"' "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" 2>/dev/null) || return 0
+  local m out err try=1 SO_FORGEJO_GATE_TRIES=1
+  m=$(mirror_of "${pr_ref%#*}") || return 0
   if ! so_forgejo_auth "$m"; then
     out=$SO_FORGEJO_ERR
   else
     err=$(mktemp) || return 0
     if out=$(so_forgejo_get "$m" mirror-sync -X POST 2>"$err"); then
       rm -f "$err"
-      echo "mirror: synced $m"
+      until so_forgejo_get "$m" "git/commits/$merged" >/dev/null 2>&1; do
+        if [ "$try" -ge "$MIRROR_TRIES" ]; then
+          echo "mirror: asked $m to sync, and it still lacks ${merged:0:8} after $(((MIRROR_TRIES - 1) * MIRROR_POLL))s; a job that reads it may see the old $base"
+          return 0
+        fi
+        sleep "$MIRROR_POLL"
+        try=$((try + 1))
+      done
+      echo "mirror: $m has ${merged:0:8}"
       return 0
     fi
     # Forgejo's reason is .message in the body; a refusal before Forgejo (no answer, the proxy) is curl's or so_forgejo_get's last stderr line.
