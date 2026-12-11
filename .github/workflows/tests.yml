@@ -55,7 +55,9 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
   # The merge queue (ruleset on main, plan toasty-spindle P4): a queued PR's run tests main plus the
-  # PRs ahead of it plus this one, on the pool like every job of ours, and `gate` is its verdict. It
+  # PRs ahead of it plus this one, and `gate` is its verdict. Its jobs take &pool, except the fast
+  # shards, which still go hosted first up to CI_HOSTED_CAP as a same-repo PR's do (SHARD_FORK is
+  # empty here). agent-land's enqueue (gh pr merge --auto) needs the repo's allow_auto_merge on. It
   # runs every file (fail-before and the shape and secret checks are a pull request's alone), queue-guard first refuses a fork head, and it saves no cache: its ref is a
   # gh-readonly-queue branch no other run reads.
   merge_group:
