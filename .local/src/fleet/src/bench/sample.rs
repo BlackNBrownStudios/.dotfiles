@@ -636,10 +636,12 @@ fn stall_kind(r: &Value) -> Option<bool> {
 }
 
 /// The minutes a session has sat in one unbroken plain stall up to its newest sample, each plain sample
-/// owning the gap to the next (capped at `cap`), and 0 when the newest is not a plain stall: what the
-/// fleet-bottleneck watch reads, so a stall that ended leaves nothing behind (ar-8560).
+/// owning the gap to the next (capped at `cap`), and 0 when the newest seen sample is not a plain stall:
+/// what the fleet-bottleneck watch reads, so a stall that ended leaves nothing behind (ar-8560). Trailing
+/// blind samples are skipped, not read as clear: a one-tick source failure must not flap the watch.
 fn stalled_now(r: &[&Value], cap: f64) -> f64 {
-    if r.last().and_then(|x| stall_kind(x)) != Some(true) {
+    let seen = r.iter().rposition(|x| stall_kind(x) != Some(false));
+    if seen.and_then(|i| stall_kind(r[i])) != Some(true) {
         return 0.0;
     }
     let from = (r.iter().rposition(|x| stall_kind(x).is_none())).map_or(0, |i| i + 1);
@@ -1059,12 +1061,13 @@ mod tests {
 {"epoch":600,"session_id":"s","bucket":"WORKING"}"#),
             0.0
         );
-        // held, paged or blind now is nobody's plain stall; a page in the middle starts it again
-        for k in ["held", "paged", "blind"] {
+        // held or paged now is nobody's plain stall, a blind newest sample keeps the stall it cannot see,
+        // and a page in the middle starts it again
+        for (k, want) in [("held", 0.0), ("paged", 0.0), ("blind", 10.0)] {
             let rows = format!(
                 "{{\"epoch\":0,\"session_id\":\"s\",\"bucket\":\"STALLED\"}}\n{{\"epoch\":600,\"session_id\":\"s\",\"bucket\":\"STALLED\",\"{k}\":true}}"
             );
-            assert_eq!(now(&rows), 0.0, "{k}");
+            assert_eq!(now(&rows), want, "{k}");
         }
         assert_eq!(
             now(r#"{"epoch":0,"session_id":"s","bucket":"STALLED"}

@@ -241,7 +241,7 @@ epics_section() {
   bench_store epics --data <(printf '%s\n' "$ej") --now "$t" --win "$BENCH_WINDOW_H"
 }
 
-# bottleneck_data <now> [scope] [since]: the Bottlenecks rows as one JSON object, {rows, branches}, the one
+# bottleneck_data <now> [scope]: the Bottlenecks rows as one JSON object, {rows, branches}, the one
 # computation the report (bottleneck_section) and `bottleneck --check` both read. A row is {key, what,
 # h, unit, detail} (a session row also carries `top`: its three biggest sessions as {target, h}); h is
 # null when its source is unreadable. Waited hours come from the queue length sampled every 10
