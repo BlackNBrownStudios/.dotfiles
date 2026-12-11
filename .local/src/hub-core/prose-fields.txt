@@ -546,7 +546,6 @@ open machine_page.rs names 1
 open machine_page.rs now 1
 open machine_page.rs slot 1
 open machine_page.rs slots_head 1
-open machines.rs free 1
 open machines.rs place 1
 open machines.rs rebooted 1
 open machines.rs running 1
