@@ -102,6 +102,9 @@ def gh_graphql(query, **fields):
         body = None
     if p.returncode == 0 and isinstance(body, dict) and not body.get("errors") and body.get("data") is not None:
         return body["data"]
+    errors = body.get("errors") if isinstance(body, dict) else None
+    if errors and isinstance(errors, list) and isinstance(errors[0], dict):  # gh_fail reads a top-level message
+        raise gh_fail("graphql", json.dumps(errors[0]), p.returncode)
     raise gh_fail("graphql", p.stderr or p.stdout, p.returncode)
 
 

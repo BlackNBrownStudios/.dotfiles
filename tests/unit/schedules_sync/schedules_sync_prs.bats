@@ -91,7 +91,7 @@ label = "ubuntu-*"'
   assert_output 3
 }
 
-@test "PR store: an open PR in GitHub's merge queue reads merge_queue true; a failed queue read leaves it unknown and the sync OK; no open PR asks nothing (ar-9157)" {
+@test "PR store: an open PR in GitHub's merge queue reads merge_queue true; a failed queue read keeps the last answer until STALE and the sync OK; no open PR asks nothing (ar-9157)" {
   prs_page o/game "$(gh_pr 8 open null feat-a)" "$(gh_pr 7 open null feat-b)" "$(gh_pr 5 closed 2025-11-06T05:00:00Z feat-c)"
   echo '{"data":{"repository":{"mergeQueue":{"entries":{"nodes":[{"pullRequest":{"number":8}},{"pullRequest":{"number":5}}]}}}}}' > "$GHD/graphql-o_game"
   run "$SUBJECT"
@@ -103,14 +103,25 @@ label = "ubuntu-*"'
   assert_equal "$(jq -c 'map([.number, .merge_queue])' <<<"$output")" '[[8,true],[7,null],[5,null]]'
   run grep -c '^graphql o/game$' "$GHD/calls"
   assert_output 1
-  # negative control: a failed read drops what the last one said, so a PR never reads queued on an old answer
+  # a failed read keeps the last answer, so one bad call does not flip a queued PR to STALLED
   touch "$GHD/graphql-o_game.fail"
   run "$SUBJECT" sync-prs o/game
   assert_success
-  run jq -c '.repos["o/game"] | [has("merge_queue"), .error]' "$PRS/sync.json"
-  assert_output '[false,null]'
+  run jq -c '.repos["o/game"] | [.merge_queue, .error]' "$PRS/sync.json"
+  assert_output '[[5,8],null]'
+  run "$SUBJECT" prs o/game
+  assert_equal "$(jq -c 'map(.merge_queue)' <<<"$output")" '[true,null,null]'
+  # negative control: an answer past STALE reads as no queue
+  jq '.repos["o/game"].merge_queue_at = "2020-01-01T00:00:00Z"' "$PRS/sync.json" > "$PRS/sync.tmp" && mv "$PRS/sync.tmp" "$PRS/sync.json"
   run "$SUBJECT" prs o/game
   assert_equal "$(jq -c 'map(.merge_queue)' <<<"$output")" '[null,null,null]'
+  # a GraphQL answer with errors names their cause, not "no output"
+  rm "$GHD/graphql-o_game.fail"
+  echo '{"data":null,"errors":[{"type":"FORBIDDEN","message":"Resource not accessible by integration"}]}' > "$GHD/graphql-o_game"
+  run "$SUBJECT" sync-prs o/game
+  assert_success
+  assert_output --partial 'merge queue of o/game'
+  assert_output --partial 'Resource not accessible by integration'
   # a store with no open PR never asks for the queue
   prs_page o/empty "$(gh_pr 4 closed 2025-11-06T04:00:00Z feat-d)"
   : > "$GHD/calls"

@@ -289,12 +289,15 @@ def sync_prs(forge, repo, host, t, wait=True, finished=()):
             print(f"schedules-sync: PRs of {name}: {e.detail}", file=sys.stderr)
             entry["error"] = str(e)
             err = None if isinstance(e, GhDeferred) else entry["error"]
-        # GitHub's merge queue (merge_queue), read after a good PR read while the store holds an open PR; a
-        # failed read leaves it unknown (no key), which reads as no queue, and never fails the PR sync.
-        entry.pop("merge_queue", None)
-        if forge == "github" and not entry.get("error") and any(r.get("state") == "OPEN" for r in last.values()):
+        # GitHub's merge queue (merge_queue, read at merge_queue_at), read after a good PR read while the store
+        # holds an open PR. A failed or skipped read keeps the last answer, which `prs` trusts only until STALE,
+        # so one bad call does not flip a queued PR to STALLED; it never fails the PR sync.
+        if forge != "github" or not any(r.get("state") == "OPEN" for r in last.values()):
+            entry.pop("merge_queue", None)
+            entry.pop("merge_queue_at", None)
+        elif not entry.get("error"):
             try:
-                entry["merge_queue"] = merge_queue(repo)
+                entry.update(merge_queue=merge_queue(repo), merge_queue_at=iso(t))
             except GhError as e:
                 print(f"schedules-sync: merge queue of {name}: {e.detail}", file=sys.stderr)
         state[name] = entry
@@ -391,9 +394,10 @@ def pr_checks_all(groups):
             p["red"] = ",".join(red) or "-"
 
 
-def mark_merge_queue(rows, queued):
-    """Set merge_queue true on each OPEN row of `rows` whose number is in `queued` (sync.json's merge_queue)."""
-    queued = set(queued or ())
+def mark_merge_queue(rows, entry, t):
+    """Set merge_queue true on each OPEN row of `rows` whose number is in the repo's sync.json `entry`
+    merge_queue, unless that answer is past STALE at `t` (an old answer reads as no queue)."""
+    queued = set() if past_stale(entry.get("merge_queue_at"), t) else set(entry.get("merge_queue") or ())
     for r in rows:
         if r.get("state") == "OPEN" and r["number"] in queued:
             r["merge_queue"] = True
@@ -448,7 +452,7 @@ def prs(argv, t):
                 and ("--branch" not in opts or r.get("branch") == opts["--branch"])
                 and not (since and (when(r.get("updated_at")) or since) < since)]
         rows.sort(key=lambda r: -r["number"])
-        mark_merge_queue(rows, entry.get("merge_queue"))
+        mark_merge_queue(rows, entry, t)
         if checks and rows:
             forge = rows[0]["forge"]
             groups.append((forge, name.split("/", 1)[1] if forge == "forgejo" else name, rows))

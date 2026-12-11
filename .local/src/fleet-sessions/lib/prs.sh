@@ -730,11 +730,11 @@ head_covers() {
 # pr_wait <git> <pr state> <sibling repo> <clone> <ci> <pr> <head oid> <chain> [<queue lines: q_row> <item slugs> <base health>] -> two lines: the landing-slot wait, then
 # the wait the bucket reads (empty when none). A PR of this clone's repo riding an open landing train waits on that
 # train's gate, one queued for the landing slot waits its turn, and one the slot holder refused waits on that holder
-# (slot_refuser), unless its own Checks are red past the slot's refusal (git_facts left ci FAIL). A green or unknown-CI PR in
-# GitHub's merge queue (merge_queued) waits on that queue, which merges it unless its merge_group run fails (ar-9157). Past that, a green or unknown-CI PR whose item is `after:` an item that is not done (<chain>,
+# (slot_refuser), unless its own Checks are red past the slot's refusal (git_facts left ci FAIL). Past that, a green or unknown-CI PR whose item is `after:` an item that is not done (<chain>,
 # chain_hold) waits on it, not STALLED green, not merged (ar-4420); its red gate line is open_pr_ci's. Past those, a green
 # or unknown-CI PR carries its item's validate verdict (validate_hold): a live validate item on its head is a wait, and a
-# fail on its head is "failed <slug>", never landable (ar-5286). The fail's `review` status is no CI (pr-ci.sh). A red PR whose base reads RED
+# fail on its head is "failed <slug>", never landable (ar-5286). The fail's `review` status is no CI (pr-ci.sh). Past all
+# of those, one in GitHub's merge queue (merge_queued) waits on that queue, which merges it unless its merge_group run fails (ar-9157). A red PR whose base reads RED
 # (main_health) and that another live item claims (base_red_owner) waits on that item (ar-1513).
 pr_wait() {
   local g="$1" state="$2" xr="$3" gd="$4" ci="$5" pr="$6" oid="$7" chain="$8" tn="" land="" w h
@@ -747,8 +747,8 @@ pr_wait() {
   fi
   w="$land"
   if [ -z "$w" ]; then case "$ci" in FAIL | PENDING | NOSTART) ;; *)
-    if [ "$gd" != - ] && merge_queued "$gd" "$pr"; then w="GitHub's merge queue"
-    elif [ -n "$chain" ]; then w="after: $chain"; else w="$(validate_hold "${9:-}" "${10:--}" "$oid" "$gd")"; fi ;; esac; fi
+    if [ -n "$chain" ]; then w="after: $chain"; else w="$(validate_hold "${9:-}" "${10:--}" "$oid" "$gd")"; fi
+    if [ -z "$w" ] && [ "$gd" != - ] && merge_queued "$gd" "$pr"; then w="GitHub's merge queue"; fi ;; esac; fi
   if [ -z "$w" ] && [ "$ci" = FAIL ] && [ "${11:--}" = RED ] && [ "$gd" != - ] && h="$(base_red_owner "$gd" "$pr" "${9:-}" "${10:--}")" &&
     [ -n "$h" ]; then w="base red, owned by $h"; fi
   printf '%s\n%s\n' "$land" "$w"
