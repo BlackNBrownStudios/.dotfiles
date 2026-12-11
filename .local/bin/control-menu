@@ -48,7 +48,7 @@ ungated() { sed -E 's#^.*modules\.sh gate [^ ]+ ##'; }
 
 # The most a chip's exec may run in the live reload (--live). fleet_pulse's curl takes up to 8 s,
 # so 12 s leaves it room and still bounds the list (and an Enter waiting on its reload-sync).
-CHIP_CAP="${CONTROL_MENU_CHIP_CAP:-12}"
+CHIP_CAP="${CONTROL_MENU_CHIP_CAP:-12}" # mechanism: a bound on one chip so the list lands; the env form lets a test shorten it
 
 # run_exec <module-id> [cap-seconds]: the chip's JSON, or a reason on stderr and a non-zero exit.
 # With a cap the exec runs under timeout, which puts it in its own process group and signals the
