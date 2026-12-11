@@ -229,7 +229,7 @@ critical_rows() {
   awk -F'\t' -v r="$1" '$1 == r { s = s (s == "" ? "" : ",") $2 " #" $3 } END { if (s != "") print s }' "$CACHE/after_high"
 }
 
-# pr_item <dir> <pr> -> the slug on the first `Item:` line of PR #<pr>'s body, as the PR store reads it, or "-": the item
+# pr_item <dir> <pr> -> the slug on the first `Item:` line of PR #<pr>'s body, as the PR store reads it (open PRs only), or "-": the item
 # gate-line.py seats the PR by, so the critical line's `agent-queue bump` names it, not the session's own item, which
 # can differ (ar-8844: PR #3799 said Item: ucp-4607, the line bumped ucp-3998, already urgent).
 pr_item() {
