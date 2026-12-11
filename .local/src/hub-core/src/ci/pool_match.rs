@@ -14,6 +14,7 @@ pub struct PoolMatch {
     pub runners: u32,
     /// `<pool>/<label set> | <label set>`, each set sorted, as fleet-bench's finding names it.
     pub labels: String,
+    /// The scale sets holding those labels and their pods (`ScalePods`).
     pub scale: ScalePods,
 }
 
@@ -22,7 +23,8 @@ pub struct PoolMatch {
 #[derive(Serialize, Default, Clone, Debug, PartialEq)]
 pub struct ScalePods {
     pub sets: Vec<String>,
-    /// Those sets' job pods running a job; None while the cluster's pods are unread.
+    /// Those sets' job pods a node has taken, running or starting; None while the cluster's pods
+    /// are unread.
     pub pods: Option<u32>,
     /// Those sets' job pods the scheduler has found no room: node cpu, memory or a Unity tree.
     pub pending: Option<u32>,
@@ -45,7 +47,7 @@ fn scale_pods(infra: &Infra, pools: &[Pool], sets: &BTreeSet<Vec<String>>) -> Sc
         })
     };
     ScalePods {
-        pods: count(|p| p.running),
+        pods: count(|p| !p.node.is_empty()),
         pending: count(|p| p.node.is_empty()),
         sets,
     }

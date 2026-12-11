@@ -428,9 +428,10 @@ fn pool_of<'a>(
 /// "other": pinned to one host, say), so more sessions add no demand to it; admission when the
 /// slots that fit are full but most runners with the labels are parked or offline (2026-11-18: a
 /// playground gate waited 4h41m on 3 admitted of about 13 Unity runners, read as demand, ar-3132).
-/// A scale set that holds the labels with pods running or Pending is capacity, whatever its
-/// registered runners read (ar-8796). A slot runs every kind its caps take, so the kind can fill fewer slots than are taken
-/// (ar-3729): a low share with no match read is unread, never labels.
+/// A slot runs every kind its caps take, so the kind can fill fewer slots than are taken
+/// (ar-3729): a low share with no match read is unread, never labels. A scale set that holds
+/// the labels with pods placed or Pending is capacity, whatever its registered runners read
+/// (ar-8796).
 fn bind_of(p: &Pool, l: &Limits) -> &'static str {
     let ms = p.ms.is_some();
     let none_fit = ms && p.k.s == Some(0.0) && p.mr == Some(0.0);
@@ -519,11 +520,18 @@ fn pod_conclusion(p: &Pool) -> String {
         p.scale.sets.as_deref().unwrap_or("?"),
         p.want.as_deref().unwrap_or("?"),
     );
+    let held = if sets == want {
+        String::new()
+    } else {
+        format!(", held by {sets}")
+    };
+    let why = match p.scale.pending {
+        Some(n) if n > 0.0 => format!("{} runner pods placed, {} Pending for node room (cpu, memory or a tree): the nodes' capacity binds", units(p.scale.pods), units(Some(n))),
+        _ => format!("{} runner pods placed, none Pending: demand is over the set's maxRunners", units(p.scale.pods)),
+    };
     format!(
-        "oldest job waited {} for {want}, held by {sets}: {} runner pods running, {} Pending for node room (cpu, memory or a tree): the nodes' capacity binds, not admission or labels",
-        agent_core::fmt::dur_secs(p.wait),
-        units(p.scale.pods),
-        units(p.scale.pending)
+        "oldest job waited {} for {want}{held}: {why}, not admission or labels",
+        agent_core::fmt::dur_secs(p.wait)
     )
 }
 

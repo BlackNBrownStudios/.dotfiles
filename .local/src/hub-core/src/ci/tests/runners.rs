@@ -399,7 +399,7 @@ fn pool_match_counts_the_runners_that_fit_the_long_waiting_jobs_offline_out() {
             busy: 1,
             runners: 4,
             labels: "unity/linux,self-hosted,unity-full".into(),
-            ..Default::default()
+            scale: ScalePods::default()
         }]
     );
     assert!(pool_match_rows(&i, 3600)

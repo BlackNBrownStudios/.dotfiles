@@ -318,7 +318,13 @@ live_samples() {
     printf 'cc:pool_match_labels\tunity/arc-unity-test\t%s\t1\ncc:pool_match_sets\tunity/arc-unity-test\t%s\t1\n' "$(clock 09:30)" "$(clock 09:30)"; } > "$SANDBOX/prom.tsv"
   BENCH_PROM_TSV="$SANDBOX/prom.tsv" eval_at 09:30
   run jq -r 'select(.scope == "pool:unity") | "\(.bind) \(.evidence.numbers.pods) \(.evidence.numbers.pending) \(.conclusion)"' "$FLEET_BENCH_DIR/findings.jsonl"
-  assert_output "capacity 5 5 oldest job waited 1h06m for arc-unity-test, held by arc-unity-test: 5 runner pods running, 5 Pending for node room (cpu, memory or a tree): the nodes' capacity binds, not admission or labels"
+  assert_output "capacity 5 5 oldest job waited 1h06m for arc-unity-test: 5 runner pods placed, 5 Pending for node room (cpu, memory or a tree): the nodes' capacity binds, not admission or labels"
+  rm "$FLEET_BENCH_DIR/findings.jsonl"
+  # Every pod placed and none Pending: the set's own max binds, not node room.
+  sed 's/^\(cc:pool_match_pending\tunity\t[0-9]*\t\)5$/\10/' "$SANDBOX/prom.tsv" > "$SANDBOX/atmax.tsv"
+  BENCH_PROM_TSV="$SANDBOX/atmax.tsv" eval_at 09:30
+  run jq -r 'select(.scope == "pool:unity") | "\(.bind) \(.conclusion)"' "$FLEET_BENCH_DIR/findings.jsonl"
+  assert_output "capacity oldest job waited 1h06m for arc-unity-test: 5 runner pods placed, none Pending: demand is over the set's maxRunners, not admission or labels"
   rm "$FLEET_BENCH_DIR/findings.jsonl"
   # The set has no pod at all, running or Pending: nothing runs its jobs, so labels or admission still bind.
   sed 's/^\(cc:pool_match_pods\tunity\t[0-9]*\t\)5$/\10/; s/^\(cc:pool_match_pending\tunity\t[0-9]*\t\)5$/\10/' "$SANDBOX/prom.tsv" > "$SANDBOX/nopods.tsv"
