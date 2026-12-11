@@ -349,6 +349,10 @@ route_board() {
   # NEGATIVE CONTROL: a shaping item for any other plan rule splits or rewrites the row and never drops it
   run grep -c 'agent-queue drop' "$(qitem queued gd-2)"
   assert_output 0
+  # a row an open row gates #after/ on keeps its id even as a duplicate: a drop would remove the id the gate reads
+  run shape_brief game gd-1 1 'judge: duplicate: twin-open does the same fix' 'fix(game): the menu crashes on resume'
+  assert_output --partial 'keep its id'
+  refute_output --partial 'agent-queue drop'
 }
 
 @test "route: each unowned row takes its move (shape starts a shaping item on the row, sheet joins the decision sheet, gate); a ready row stays (ar-7824, plan naur P4)" {

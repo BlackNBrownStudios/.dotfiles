@@ -52,7 +52,7 @@ A skip does not park a row or drop it: `fleet-dispatch` maps each agent-lane ski
 - (personal) Anything about the human's personal machine or personal config.
 - (bundle) Rows that bundle several tasks, or that are long lists of things to check.
 - (multi-area) Rows spanning more than one area (see Fields).
-- (duplicate) A queue item under "Queue items near each row", or another row in this batch, already does the row's whole change: the same fix of the same fault, or a landed PR that made it. Name its slug or `owner/repo#N` in the reason. Sharing words or an area is not enough: a row that names the item it follows (`#from/`), asks for what is left after it, or checks a different alert or target is not a duplicate. Of two twins in this batch, skip the later one.
+- (duplicate) A queue item under "Queue items near each row", or another row in this batch, already does the row's whole change: the same fix of the same fault, or a landed PR that made it. Name the open item's slug, or the landed item's PR (`owner/repo#N`), in the reason. Sharing words or an area is not enough: a row that names the item it follows (`#from/`), asks for what is left after it, or checks a different alert or target is not a duplicate. Of two twins in this batch, skip the later one.
 - (waits) Rows that wait on something else, such as "after agent-24 PR lands" or "after feat/x lands". The queue holds the row on an `after` or `pr:` gate until that lands, so name what it waits on.
 
 ## Size

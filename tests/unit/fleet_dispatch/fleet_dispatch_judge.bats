@@ -169,7 +169,11 @@ EOF
   stub judge-stub 'printf "%s" "$2" > "$NOTES_FIXTURE/prompt"; echo "{\"verdicts\":[]}"'
   agent-queue add --project game --slug twin-open "fix(game): the menu crashes on resume" >/dev/null
   agent-queue add --project game --slug fix-landed "fix(game): menu crashes on resume from sleep" >/dev/null
+  agent-queue set fix-landed pr=o/game#5 merged=0123abcd >/dev/null
   agent-queue move fix-landed done --status ok >/dev/null
+  # a landed item with no PR is left out: agent-queue drop can cite only a live item or a PR
+  agent-queue add --project game --slug done-no-pr "fix(game): the menu crashes on resume early" >/dev/null
+  agent-queue move done-no-pr done --status ok >/dev/null
   agent-queue add --project game --slug fix-dropped "fix(game): the menu crashes on resume again" >/dev/null
   agent-queue move fix-dropped done --status cancelled >/dev/null
   agent-queue add --project app --slug app-twin "fix(app): the menu crashes on resume" >/dev/null
@@ -179,7 +183,7 @@ EOF
   run judge "$(r gm-7 'fix(game): the menu crashes on resume'; r gm-8 'chore(docs): tidy the glossary')"
   grep -qxF '## Queue items near each row (queued, running, waiting, in review, or landed in the last 14 days)' "$NOTES_FIXTURE/prompt" || fail "$(cat "$NOTES_FIXTURE/prompt")"
   run sed -n '/^## Queue items near each row/,/^## Answer/p' "$NOTES_FIXTURE/prompt"
-  assert_output $'## Queue items near each row (queued, running, waiting, in review, or landed in the last 14 days)\n\nRow 1:\n- twin-open (queued): fix(game): the menu crashes on resume\n- fix-landed (landed): fix(game): menu crashes on resume from sleep\n\n## Answer'
+  assert_output $'## Queue items near each row (queued, running, waiting, in review, or landed in the last 14 days)\n\nRow 1:\n- twin-open (queued): fix(game): the menu crashes on resume\n- fix-landed (landed, o/game#5): fix(game): menu crashes on resume from sleep\n\n## Answer'
   # NEGATIVE CONTROL: with DISPATCH_TWIN_TOP 0 no row is shown the queue, and the rows still go
   DISPATCH_TWIN_TOP=0 run judge "$(r gm-7 'fix(game): the menu crashes on resume')"
   run grep -c 'Queue items near' "$NOTES_FIXTURE/prompt"
