@@ -311,7 +311,7 @@ host_item_gone() {
   [ -z "$3" ] && [ -n "$4" ] && panel_lists "$6" || return 1
   host_claude_live "$2" "$4"
   case $? in
-    0) host_live_mark "$1"; reap_seen "$1"; return 1 ;;
+    0) host_live_mark "$1" "$2"; reap_seen "$1"; return 1 ;;
     1) past_reap_grace "$5" && reap_confirm "$1" "Claude is not running on $2" ;;
     *) reap_seen "$1"; return 1 ;;
   esac
