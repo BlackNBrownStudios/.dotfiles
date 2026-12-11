@@ -109,6 +109,8 @@ SO_PR_JQ="$SO_PR_JQ
         | first(.[] | select(.re as $re | $u | test($re)) | .kind) // "jobs" end;
 '
 
+# so_canon_ready - rc 0 when so_canon_init's values are in the environment (one check for every reader)
+so_canon_ready() { [ -n "${SO_CANON_ALIASES:-}" ] && [ -n "${SO_CANON_MOVED:-}" ]; }
 # so_canon_init MAP - the store host, the alias list and the moved-repo index, read once per run
 # (so_canon_claims reads them from SO_CANON_STORE, SO_CANON_ALIASES and SO_CANON_MOVED, or from MAP when
 # unset). An unreadable MAP is rc 1; no MAP file is no store host and no tracker, so nothing is rewritten.
@@ -116,10 +118,9 @@ so_canon_init() {
   SO_CANON_STORE="" SO_CANON_MOVED="{}"
   if [ -e "$1" ]; then
     SO_CANON_STORE="$(jq -r '.forges.forgejo // ""' "$1")" || return 1
-    # bounded: one entry per tracker with a GitHub slug
-    SO_CANON_MOVED="$(jq -c '[(.trackers // {})[] | objects | .github | strings | select(test("^[^/]+/[^/]+$"))]
-      | group_by(split("/")[1] | ascii_downcase) | map(select(length == 1) | .[0] | {key: (split("/")[1] | ascii_downcase), value: .})
-      | from_entries' "$1")" || return 1
+    # bounded: one entry per old slug a tracker lists
+    SO_CANON_MOVED="$(jq -c '[(.trackers // {})[] | objects | select(.github | type == "string") | .github as $now
+      | (.github_formerly // [])[] | strings | {key: ascii_downcase, value: $now}] | from_entries' "$1")" || return 1
   fi
   SO_CANON_ALIASES="$(printf '%s\n' "$(so_forgejo_hosts)" | jq -Rc 'ascii_downcase | [splits("\\s+")] | map(select(. != ""))')" || return 1
   export SO_CANON_STORE SO_CANON_ALIASES SO_CANON_MOVED
@@ -130,19 +131,18 @@ so_canon_init() {
 # repos), but a transcript prints the host that serves html_url, the public ROOT_URL, so every host
 # so_forgejo_hosts lists is an alias of the store's. A host that list lacks is kept, and its claim is
 # dropped by the caller's store read. One alias source: SO_FORGEJO_HOSTS, the list that also gates where
-# the token goes. A GitHub claim (owner/repo) under a moved repo's old owner (Kblack0610/.dotfiles, since
-# moved to a new owner) is put under the slug MAP's tracker has now, matched by the repo name,
-# the part a move keeps, when exactly one tracker's `github` has that name; the store holds a repo
-# under its current slug only, so the old one was dropped and its sessions lost their PRs (ar-8570).
+# the token goes. A GitHub claim (owner/repo) under a moved repo's old slug (Kblack0610/.dotfiles) is put
+# under the `github` slug of the tracker whose `github_formerly` lists it, matched case-blind; the store
+# holds a repo under its current slug only, so the old one was dropped and its sessions lost their PRs
+# (ar-8570). Only a listed slug moves: a repo that shares a tracker's name is someone else's.
 so_canon_claims() {
-  [ -n "${SO_CANON_ALIASES+set}" ] && [ -n "${SO_CANON_MOVED+set}" ] || so_canon_init "$1" || return 1
-  # bounded: the forge host aliases, a few words; one moved-repo entry per tracker
+  so_canon_ready || so_canon_init "$1" || return 1
+  # bounded: the forge host aliases, a few words; one entry per old slug a tracker lists
   jq -c --arg store "$SO_CANON_STORE" --argjson al "$SO_CANON_ALIASES" --argjson mv "$SO_CANON_MOVED" '
     def canon: if type != "string" then .
                elif $store != "" and test("^[^/]+/[^/]+/[^/]+$") and (split("/")[0] | ascii_downcase | IN($al[]))
                then ([$store] + split("/")[1:]) | join("/")
-               elif test("^[^/]+/[^/]+$") and ($mv[split("/")[1] | ascii_downcase] // . | ascii_downcase) != ascii_downcase
-               then $mv[split("/")[1] | ascii_downcase] else . end;
+               else $mv[ascii_downcase] // . end;
     if type == "object" and (.prs | type) == "array" then .prs |= map(.repo |= canon) else . end'
 }
 
@@ -963,7 +963,7 @@ so_rework_commits() {
 # project null, 214 rows from home-config, bnb-game-servers and audio (ar-883). Any other host is left out.
 so_rework_repos() {
   local dir repo host
-  [ -n "${SO_CANON_ALIASES+set}" ] || so_canon_init "$1" || return 1
+  so_canon_ready || so_canon_init "$1" || return 1
   jq -r '.paths // {} | keys[]' "$1" 2>/dev/null | while IFS= read -r dir; do
     if ! repo=$(origin_repo "$dir" github.com); then
       host=$(origin_host "$dir") && [ -n "$host" ] && repo=$(origin_repo "$dir") || continue
