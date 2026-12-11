@@ -226,11 +226,12 @@ pub fn clean(text: &str) -> Clean {
     out
 }
 
-/// A row's title, what it leaves out, and what [`clean`] took out of it.
+/// A row's title (`head`), what it leaves out (`rest`), and what [`clean`] took out of it. The
+/// cleaner's raw split, never sent: `Shown::title` and `tasks` make the shown words from it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Title {
-    pub(crate) title: String,
-    pub(crate) summary: String,
+    pub(crate) head: String,
+    pub(crate) rest: String,
     pub kind: Option<String>,
     pub area: Option<String>,
     pub ids: Vec<String>,
@@ -244,11 +245,11 @@ pub struct Title {
 pub fn title(text: &str) -> Title {
     let c = clean(text);
     let line = agent_core::lines::one_line(&c.text);
-    let (title, mut summary) = clause(&line);
-    if title.is_empty() {
+    let (head, mut rest) = clause(&line);
+    if head.is_empty() {
         return Title {
-            title: c.ids.join(", "),
-            summary,
+            head: c.ids.join(", "),
+            rest,
             kind: c.kind,
             area: c.area,
             ids: c.ids,
@@ -257,15 +258,15 @@ pub fn title(text: &str) -> Title {
     // The ids the title lost stay readable in the summary, never in the title.
     if !c.ids.is_empty() {
         let refs = c.ids.join(", ");
-        summary = if summary.is_empty() {
+        rest = if rest.is_empty() {
             refs
         } else {
-            format!("{summary} ({refs})")
+            format!("{rest} ({refs})")
         };
     }
     Title {
-        title,
-        summary,
+        head,
+        rest,
         kind: c.kind,
         area: c.area,
         ids: c.ids,
@@ -560,7 +561,7 @@ mod tests {
             assert_eq!(c.ids, ids, "{text}");
             assert_eq!(c.kind.as_deref(), kind, "{text}");
             assert!(!dirty(&c.text), "{text} -> {}", c.text);
-            assert!(!dirty(&title(text).title), "{text}");
+            assert!(!dirty(&title(text).head), "{text}");
             assert!(!dirty(&headline(text).0), "{text}");
         }
         // The negative control: the check catches what the old cleaners let through.
@@ -579,12 +580,12 @@ mod tests {
     fn the_ids_a_title_loses_stay_in_its_summary_and_a_colour_is_not_a_tag() {
         let t = title("ucp-486, ucp-526: land both");
         assert_eq!(
-            (t.title.as_str(), t.summary.as_str()),
+            (t.head.as_str(), t.rest.as_str()),
             ("land both", "ucp-486, ucp-526")
         );
         let t = title("fix(ui): set accent to #fff, then #a1b2c3 #size/s (ar-9)");
         assert_eq!(
-            (t.title.as_str(), t.summary.as_str()),
+            (t.head.as_str(), t.rest.as_str()),
             ("set accent to #fff", "then #a1b2c3 (ar-9)")
         );
         assert!(is_tag("#size/s") && is_tag("#urgent") && !is_tag("#fff") && !is_tag("#1980"));
@@ -624,7 +625,7 @@ mod tests {
         );
         assert_eq!(clean("run /one-shot later").text, "run /one-shot later");
         assert_eq!(
-            title("/one-shot ucp-2697: PerfRun.SwapTo waits").title,
+            title("/one-shot ucp-2697: PerfRun.SwapTo waits").head,
             "PerfRun.SwapTo waits"
         );
     }
@@ -641,8 +642,8 @@ mod tests {
 
     #[test]
     fn a_text_that_is_only_ids_is_titled_by_them_and_lines_keep_their_breaks() {
-        assert_eq!(title("ar-186").title, "ar-186");
-        assert_eq!(title("(ar-1, ar-2)").title, "ar-1, ar-2");
+        assert_eq!(title("ar-186").head, "ar-186");
+        assert_eq!(title("(ar-1, ar-2)").head, "ar-1, ar-2");
         assert_eq!(
             clean("fix(x): one #a\ntwo (ar-9)\nthree").text,
             "one\ntwo\nthree"

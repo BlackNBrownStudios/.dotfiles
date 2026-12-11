@@ -497,6 +497,8 @@ printf "{\"slug\":\"last\",\"task\":\"carry on with %s/named.md\"}\n" "'"$SANDBO
   assert_equal "$(jq -r '[.title, .tags, .from, .priority, .project] | join("|")' <<<"$it")" 'check(epics): verify gm-5 ranked matches|verify|auto:epics|high|game'
   run jq -r .task <<<"$it"
   assert_output --partial 'Verify epic gm-5 on game: "ranked matches".'
+  # a count of started or unowned rows is row-state's, not a hand match of item: slugs (ar-8725)
+  assert_output --partial 'fleet-dispatch row-state --dry-run --json'
   assert_output --partial 'notes --profile bnb ptask game done gm-5 --proof "<evidence>"'
   assert_output --partial 'post one agent-ask'
   # each gap row the verify files carries both brief lines, or the board's ready check keeps it in the Inbox (ar-8313)

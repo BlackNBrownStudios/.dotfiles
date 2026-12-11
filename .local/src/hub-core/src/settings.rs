@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::burn::{Allowance as Named, Burn};
+use crate::display::Shown;
 use crate::session_actions::{argv as argv_of, Runner};
 
 /// How far over the sustainable rate the fleet may burn, in percent: the setting Costs > Limits
@@ -345,7 +346,8 @@ pub struct Allowance {
     pub spare: Option<u32>,
     /// When claude-acct wrote the spare and allowed figures: they lag a change by its timer.
     pub as_of: Option<i64>,
-    pub note: Cow<'static, str>,
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub note: Shown,
 }
 
 /// What a surface draws; `error` says so when `settings` could not be read.
@@ -408,7 +410,7 @@ pub fn view(s: Result<Settings, String>, burn: &Burn) -> View {
         burn: burn.stale.is_none().then_some(f.burn),
         spare: f.spare,
         as_of: f.as_of,
-        note: NOTE.into(),
+        note: Shown::note(NOTE),
     });
     View {
         error: None,

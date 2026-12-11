@@ -66,6 +66,19 @@ pub(crate) fn session_sets(ask: &Ask, opt: &str) -> Option<String> {
     ))
 }
 
+/// The line for a chat message that picks no option of an ask whose options set a setting: the
+/// ask waits for the human's click on agent-web, so talk in the session does not cancel it. None
+/// when no option sets anything (ar-8743).
+pub(crate) fn pending_set(ask: &Ask) -> Option<String> {
+    if pipe_fields(ask.get("set")).iter().all(|s| s.is_empty()) {
+        return None;
+    }
+    let (id, q) = (ask.get("id"), first(ask.get("question"), 120));
+    Some(format!(
+        "agent-ask: ask {id} (\"{q}\") stays pending: some of its options set a setting only the human applies, and the message just sent picks none. Answer the human in chat; the ask waits for their pick on agent-web."
+    ))
+}
+
 /// Why only the human may answer this ask, worded to follow "needs the human (", or None when an
 /// agent may: an approval, an ask the judge marked human-only or sent to the human (`judge: human`,
 /// unless its rule is `grounded`: answerable, with no option to take), and one at the human floor
@@ -470,6 +483,15 @@ mod tests {
         let line = session_sets(&a, "on").unwrap();
         assert!(line.starts_with("agent-ask: ask x stays pending: its option on sets S to 1,"));
         assert!(session_sets(&a, "later").is_none());
+    }
+
+    #[test]
+    fn an_ask_whose_options_set_something_stays_pending_on_a_message_that_picks_none() {
+        let a = ask("id: x\nquestion: stop it?\noptions: on|off\nset: S=1|\n");
+        let line = pending_set(&a).unwrap();
+        assert!(line.starts_with("agent-ask: ask x (\"stop it?\") stays pending:"));
+        assert!(pending_set(&ask("id: x\noptions: on|off\n")).is_none());
+        assert!(pending_set(&ask("id: x\noptions: on|off\nset: |\n")).is_none());
     }
 
     #[test]
