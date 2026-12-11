@@ -21,7 +21,8 @@ fn board_of(e: &Event) -> &str {
 }
 
 /// Whether `e` is an `improvement` event, which `notes improve` writes with no lane: the project
-/// whose `improvements.md` took the line is in `to`.
+/// whose `improvements.md` took the line is in `to`. The daily Intake's `tally_intake` must keep
+/// ignoring this action, or every host's improvements would read as inbox rows handled.
 fn is_improvement(e: &Event) -> bool {
     e.action == "improvement" && !e.to.is_empty()
 }
@@ -42,7 +43,8 @@ fn dir(p: &Profile) -> Option<std::path::PathBuf> {
 }
 
 /// Append `e` to this host's ledger, `<host>/<local day>.jsonl`, when it is an agent row added or
-/// filed on a board, an improvement kept in a project's `improvements.md`, or a verdict that turned away a proposal an automated writer made
+/// filed on a board, an improvement kept in a project's `improvements.md`, or a verdict that turned
+/// away a proposal an automated writer made
 /// ([`crate::outbox::turns_away`], a line with its `#from/` tag: the person's own capture stays
 /// off the synced store). The keyed dedupe reads it ([`verdicts_elsewhere`]), so a row one host's
 /// triage dropped is not proposed again from another (ar-8529). The first write of a day deletes this host's files past [`KEEP_DAYS`]. Best
