@@ -57,6 +57,8 @@ pub struct Eval<'a> {
     active: Option<Vec<PathBuf>>,
     done: Option<Vec<PathBuf>>,
     now: i64,
+    /// Read the rbw listing through the pr_cache dir's TTL file (cache_rbw).
+    rbw_cached: bool,
 }
 
 /// A program's stdout with its trailing newlines cut, as `$(...)` reads it, and its exit: 127 when
@@ -365,7 +367,49 @@ impl<'a> Eval<'a> {
             active: None,
             done: None,
             now: clock::now(),
+            rbw_cached: false,
         }
+    }
+
+    /// The rbw listing is read once per pr_ttl seconds a host, not once per evaluation: a listing
+    /// or a dispatch pass answers from the last read (as pr_state does), so a queued item with an
+    /// `rbw:` tag no longer costs an ssh hop to the tools lease holder on every `list` (0.73 s on
+    /// hp-victus, ar-9143). Only the listing's hold-for asks for it: a hand start and the gate verb
+    /// read rbw live, so a key a session just added shows at once.
+    pub fn cache_rbw(mut self) -> Self {
+        self.rbw_cached = true;
+        self
+    }
+
+    /// The glue's rbw listing, from the TTL file `<pr_cache>/_rbw_listing` while it is younger than
+    /// pr_ttl. Any answer is cached, a failure too: it holds the same items until the TTL passes.
+    fn rbw_listing(&self) -> String {
+        let read = || run(&self.w.glue, &["glue", "rbw-listing"], &[]).1;
+        if !self.rbw_cached {
+            return read();
+        }
+        let f = self.w.pr_cache.join("_rbw_listing");
+        if let Ok(s) = fs::read_to_string(&f) {
+            let age = fs::metadata(&f)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(i64::MAX, |d| self.now - d.as_secs() as i64);
+            if age < self.w.pr_ttl {
+                return s;
+            }
+        }
+        let out = read();
+        // Written whole, then renamed in: a concurrent listing never reads half a file.
+        let _ = fs::create_dir_all(&self.w.pr_cache);
+        let tmp = self
+            .w
+            .pr_cache
+            .join(format!("_rbw_listing.{}", std::process::id()));
+        if fs::write(&tmp, &out).is_ok() && fs::rename(&tmp, &f).is_err() {
+            let _ = fs::remove_file(&tmp);
+        }
+        out
     }
 
     fn memo(&mut self, key: &str, f: impl FnOnce(&mut Self) -> String) -> String {
@@ -913,7 +957,7 @@ impl<'a> Eval<'a> {
             return Some((format!("{tag} (not in the queue form an item's hold is read in, never releases: at:HH:MM, rbw:<folder>/<name>, see agent-queue gate)"), true));
         }
         // One rbw list a call, however many rbw: tags it reads.
-        let listing = self.memo("rbw", |e| run(&e.w.glue, &["glue", "rbw-listing"], &[]).1);
+        let listing = self.memo("rbw", |e| e.rbw_listing());
         let v = rbw_pending(&tag[4..], &listing);
         (!v.is_empty()).then(|| (format!("{tag} ({v})"), false))
     }
@@ -1104,6 +1148,51 @@ mod tests {
             rbw_pending("f/k", "rbw locked or missing"),
             "rbw locked or missing"
         );
+    }
+
+    #[test]
+    fn a_cached_rbw_listing_gives_the_holds_of_a_live_read_and_reads_once_a_ttl() {
+        let s = Scratch::new("hold-rbw-cache");
+        let mut w = world(&s);
+        let count = s.0.join("reads");
+        w.glue = script(
+            &s.0.join("bin/glue-count"),
+            &format!(
+                "case $2 in rbw-listing) echo x >> {}; printf 'listed\\nf\\tk\\n';; *) exit 0;; esac",
+                count.display()
+            ),
+        );
+        let reads = || fs::read_to_string(&count).map_or(0, |t| t.lines().count());
+        let tags = ["rbw:f/k", "rbw:f/x"];
+        let live: Vec<_> = tags
+            .iter()
+            .map(|t| Eval::new(&w).hold("", t, "", "", false))
+            .collect();
+        assert_eq!(reads(), 2, "an uncached Eval reads once an evaluation");
+        // Two cached evaluations: the first reads and writes the file, the second answers from it.
+        let first: Vec<_> = {
+            let mut e = Eval::new(&w).cache_rbw();
+            tags.iter().map(|t| e.hold("", t, "", "", false)).collect()
+        };
+        let second: Vec<_> = {
+            let mut e = Eval::new(&w).cache_rbw();
+            tags.iter().map(|t| e.hold("", t, "", "", false)).collect()
+        };
+        assert_eq!(reads(), 3, "the second cached evaluation read nothing");
+        assert_eq!(first, live);
+        assert_eq!(second, live);
+        // Past the TTL the file is read again; an Eval that did not ask for the cache never uses it.
+        let f = w.pr_cache.join("_rbw_listing");
+        fs::File::options()
+            .write(true)
+            .open(&f)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH)
+            .unwrap();
+        Eval::new(&w).cache_rbw().hold("", "rbw:f/k", "", "", false);
+        assert_eq!(reads(), 4);
+        Eval::new(&w).hold("", "rbw:f/k", "", "", false);
+        assert_eq!(reads(), 5);
     }
 
     #[test]
