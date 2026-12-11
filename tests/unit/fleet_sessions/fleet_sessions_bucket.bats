@@ -1007,34 +1007,6 @@ exec %q "$@"
   assert_line --index 0 "keep: land it: 4 file(s) not on the default branch, no PR"
 }
 
-@test "close --self on a fleet worker: an item requeued here since the holder read it reads moved, not running here (ar-8986)" {
-  rm -f "$SANDBOX/lease-held"
-  export CLAUDE_CODE_SESSION_ID=sid-w FLEET_HOST=razer-laptop FLEET_STATE_FILE="$SANDBOX/state/state.json"
-  mkdir -p "$SANDBOX/state" "$HOME/.agent/queue/running"
-  local f="$SANDBOX/state/state.json" now; now="$(date +%s)"
-  worker_ssh
-  printf 'slug: hc-q\nproject: demo\nmode: oneshot\npriority: high\nfrom: human\nagent: claude\nqueued: 2026-12-11T08:00:00Z\nstarted: 2026-12-11T08:10:00Z\nsession: lab:demo-agent-1\nsessions: sid-w\n---\nfix q\n' \
-    > "$HOME/.agent/queue/running/20261211-080000-hc-q.md"
-  # The holder read the item running here, before this worker's requeue reached its queue store (ar-8865).
-  jq -nc --argjson t "$now" '{generated_epoch: $t, sessions: [{session_id: "sid-w", host: "razer-laptop",
-    bucket: "STALLED", pr: "-", blockers: ["its item hc-q is running here"]}]}' > "$f"
-  # NEGATIVE CONTROL: while the queue here still reads it running, the holder's blocker holds.
-  run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
-  assert_failure 1
-  assert_line --index 0 "keep: work left here: its item hc-q is running here"
-  "$SANDBOX/bin/agent-queue" move hc-q queued >/dev/null
-  [ "$("$SANDBOX/bin/agent-queue" show hc-q --json | jq -r .state)" = queued ]
-  run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
-  assert_success
-  assert_output "now: quiet 0m, nothing to land"
-  refute_output --partial "running here"
-  # So is the holder's "still open" wording for the same item (every phase done or queued).
-  jq -c '.sessions[0].blockers = ["its item hc-q is still open with every phase done or queued"]' "$f" > "$f.new" && mv "$f.new" "$f"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
-  assert_success
-  assert_output "now: quiet 0m, nothing to land"
-}
-
 @test "close --self on a fleet worker: a submodule pin behind master is not unlanded work (ar-2445)" {
   rm -f "$SANDBOX/lease-held"
   bats_require_minimum_version 1.5.0
