@@ -361,13 +361,15 @@ cmd_route() {
 # or #plan Inbox line its shaping item (route_rows' rc is the pass's). main runs it after the starts, under the pass's lock: no start reads what it moves, and run before them, 38 asks held every start of the 13:31 pass for 17
 # minutes (2026-12-06). stage_held is rc 0 while held: `|| return` read it inverted, so route ran only under a promote
 # hold and board_unowned_rows climbed from 0 to 171 in a day (2026-12-07, ar-8441).
+# The pass's KPI record is read after route (routed_record), so a row the pass moved counts as moved (ar-8999).
 exits_pass() {
   pass_mark exits
-  row_state_write || return 0
-  ! stage_held promote >/dev/null || return 0
+  if stage_held promote >/dev/null; then row_state_write; return 0; fi
+  row_state_write --no-record || return 0
   local rc=0
   route_rows "$ROW_STATE" || rc=$?
   inbox_plan_items
+  routed_record
   return "$rc"
 }
 
@@ -383,14 +385,15 @@ exits_pass() {
 # to open rows, gates it on those instead, as reap's follow_moved_gates does (moved_copy; plan mighty-dawn P13, ar-7842), and each dead
 # #outbox/<slug>, gating it on the open rows filed #from/<slug> (outbox_copy, ar-8441), and each #pr/ on a PR closed
 # unmerged, which no merge can clear and no copy carries (ar-8776),
-# `link` links an open item's story row to that item (agent-queue link, ar-7563), and `project` puts every row of a
+# `link` links an open item's story row to that item (agent-queue link, ar-7563), `settle` runs reap's settle on the
+# started rows no live item names, once a run (route_settle, ar-8999), and `project` puts every row of a
 # project dispatch does not list on one line of its board's sheet (project_join, plan mighty-dawn P14). It posts no
 # ask of its own per row: a start-or-drop ask per row held every start of a pass and let the judge of asks drop rows (2026-12-06). A row the board no longer has open on the agent lane is left. At most
 # DISPATCH_EXIT_MAX moves a run (0 is no cap), a link not counted (its own `linked N` line), but a project line is never split (exit_capped): the `project` rows of a
 # project gather in proj_ids and go on one line once the loop has them all (project_lines). --dry-run prints `<move> TAB <project> TAB <id> TAB <why>` per row and
 # moves nothing.
 route_rows() {
-  local dry='' board rows mv prof p id gate rec item gated why raw g c to end dead_json copy_json out moved=0 linked=0
+  local dry='' board rows mv prof p id gate rec item gated why raw g c to end dead_json copy_json out moved=0 linked=0 settle=''
   local -a untag dead_ids
   local -A sheet_of=() copy_of=() proj_ids=() proj_why=()
   [ "${2:-}" != --dry-run ] || dry=1
@@ -401,7 +404,7 @@ route_rows() {
   while IFS=$'\x1f' read -r mv prof p id gate rec item gated why raw; do
     [ -n "$id" ] || continue
     [ "$prof" != - ] || prof=''
-    [ "$mv" = link ] || ! exit_capped "$mv" "${proj_ids[$prof/$p]:-}" "$moved" || continue
+    [ "$mv" = link ] || [ "$mv" = settle ] || ! exit_capped "$mv" "${proj_ids[$prof/$p]:-}" "$moved" || continue
     [ -z "$dry" ] || { printf '%s\t%s\t%s\t%s\n' "$mv" "$p" "$id" "$why"; continue; }
     raw=${raw#- \[?\] }; raw=${raw%%<!--*}; raw=${raw%"${raw##*[![:space:]]}"}
     case "$mv" in
@@ -433,11 +436,13 @@ route_rows() {
           { say "route: $p agent row $id names queue item $item, which has no row, but would not link ($(tail -n 1 <<<"$out"))"; continue; }
         logline "route: link $p agent row $id to queue item $item"; linked=$(( linked + 1 )); continue ;;
       project) proj_ids[$prof/$p]+=" $id" proj_why[$prof/$p]=$why moved=$(( moved + 1 )); continue ;;
+      settle) settle+=" $p:$id"; continue ;;
     esac
     logline "route: $mv $p agent row $id ($why)"
     moved=$(( moved + 1 ))
   done <<<"$rows"
   project_lines "$board"
+  [ -z "$settle" ] || route_settle "$settle"
   [ -n "$dry" ] || [ "$moved" = 0 ] || say "routed $moved unowned row(s) to their owner"
   [ -n "$dry" ] || [ "$linked" = 0 ] || say "linked $linked story row(s) to their queue item"
   return 0
@@ -445,16 +450,16 @@ route_rows() {
 
 # route_records <board json> <row-state json file> -> route_rows' input, one row a line, fields split by \x1f: move,
 # profile, project, id, gate, rec (the line's recommendation, ar-7830), item, gated (an open row gates #after/ on it), why, and the row's raw text,
-# for each open agent row of <board json> with no live owner and a move route_rows takes, and each live one carrying a link
+# for each open agent row of <board json> with no live owner and a move route_rows takes (a started one for settle alone), and each live one carrying a link
 # (a live row has no why, so a link's says what it links).
 route_records() {
   jq -r --slurpfile b <(printf '%s\n' "$1") '
-    ($b[0].rows // [] | map(select(.id != null and .lane == "agent" and (.owner // "agent") == "agent" and .state == "open"))
+    ($b[0].rows // [] | map(select(.id != null and .lane == "agent" and (.owner // "agent") == "agent" and (.state == "open" or .state == "doing")))
       | map({key: "\(.project)\t\(.id)", value: .}) | from_entries) as $by
     | ([$b[0].rows[]? | select(.state == "open" or .state == "doing") | (.tags_cased // .tags // [])[] | select(startswith("after/"))
         | {key: .[6:], value: true}] | from_entries) as $gated
-    | .rows[]? | select(((.live | not) or .move == "link") and (.move // "" | IN("shape", "sheet", "gate", "ungate", "link", "project"))) | $by["\(.project)\t\(.key)"] as $row
-    | select($row != null)
+    | .rows[]? | select(((.live | not) or .move == "link") and (.move // "" | IN("shape", "sheet", "gate", "ungate", "link", "project", "settle"))) | $by["\(.project)\t\(.key)"] as $row
+    | select($row != null and ($row.state == "doing") == (.move == "settle"))
     | [.move, (if ($row.profile // "") == "" then "-" else $row.profile end), .project, .key, (.gate // "-"),
        (.rec // "-"), (.item // "-"), (if $gated[.key] then "1" else "-" end),
        (if .move == "link" and (.why // "") == "" then "the story row of open item \(.item), which has no row" else .why // "" end | gsub("[\t\n\u001f]"; " ")),
@@ -471,6 +476,27 @@ outbox_copy() {
     | select(.id != null and .id != $self and (.state | IN("open", "doing")) and (.profile // "") == $prof
         and ((.tags_cased // .tags // []) | index(["after/\($self)"]) | not)
         and any((.raw // "") | ascii_downcase | splits("\\s+"); . == $f)) | .id] | unique | join(" ")' <<<"$board")
+}
+
+# route_settle " <project>:<id> ..." -- route's settle move: the started rows no live item names (ROW_STATE_JQ) go by
+# reap's own rules once now, not at the next pass's reap: reap_done_rows un-starts or drops the row of an item that
+# ended failed or cancelled, and unstart_orphans closes one whose item landed (land_orphan) or, past
+# DISPATCH_REAP_GRACE, closed ok with no PR (orphan_settle), leaving the rest to the orphan timer. Such an item ended
+# between the pass's reap and its row-state read, 8 to 25 minutes apart: hc-2033, cancelled 12:35Z, read unowned with
+# no move at the 12:45Z pass (2026-12-11, ar-8999). Under the .reap lock, never waiting on it: a reap that holds it
+# settles them itself. In a subshell after reap_reset, so nothing the pass's reap cached is read, or kept after; it says
+# and logs only the rows a sweep settled.
+route_settle() {
+  local fd out
+  { mkdir -p "$DIR" && exec {fd}>"$DIR/.reap"; } || { say "route: cannot open $DIR/.reap, so the next reap settles the started rows$1"; return 0; }
+  if ! flock -n "$fd"; then
+    exec {fd}>&-; say "route: a reap holds $DIR/.reap and settles the started rows$1"; return 0
+  fi
+  out=$(reap_reset; reap_done_rows; unstart_orphans)
+  exec {fd}>&-
+  [ -n "$out" ] || return 0
+  logline "route: settle of the started agent rows no live item names: $(paste -sd ';' <<<"$out")"
+  say "route: settled $(grep -c . <<<"$out") started row(s) no live item names"
 }
 
 # exit_capped <move> <ids of its project on this run's line> <moves so far> -- rc 0 when DISPATCH_EXIT_MAX stops this
