@@ -646,7 +646,9 @@ measure_item() {
 # (salvage_line), and one an earlier run handed off reads that run's note first (handoff_line). A Forgejo repo lands with agent-land too, which merges through that forge's API.
 # A `canary` item (fleet-triage canary queue) opens no PR: its task is the whole brief, as is a trainee's
 # review item's (cmd_trainee_review writes it). A trainee's run (a sandboxed harness on anything but a
-# canary) gets trainee_brief: it cannot commit, so it leaves its change in the worktree.
+# canary) gets trainee_brief: it cannot commit, so it leaves its change in the worktree. A clean close with no PR
+# reads as a missed one (no-pr), so an item whose work a merged PR already did is told to close landed_by_other
+# (ar-8838); a plan phase ticks its box with that PR instead (plan_item_rows).
 item_brief() {
   local it="$1" harness="${2:-claude}" slug mode tags pr_only='' row key kind entry='' exit_='' nopr='' legal='' owner=''
   slug=$(jq -r .slug <<<"$it"); mode=$(jq -r .mode <<<"$it"); tags=" $(jq -r '.tags // ""' <<<"$it") "
@@ -722,7 +724,7 @@ item_brief() {
     echo "This is agent-queue item $slug, and that item is its only record: touch no board or sheet row for it."
   else
     echo "This is agent-queue item $slug${key:+, promoted from the board row \"$key\"}, and that item is its record: touch no other board or sheet row."
-    echo "Merge with agent-land <N> (AGENT_QUEUE_ITEM=$slug is set): it records the PR on the item, moves it to done${key:+ and closes the row with the PR as proof}."
+    echo "Merge with agent-land <N> (AGENT_QUEUE_ITEM=$slug is set): it records the PR on the item, moves it to done${key:+ and closes the row with the PR as proof}.$([ "$mode" = plan ] || echo " If a merged PR already did this work, open none: agent-queue move $slug done --status ok --end landed_by_other --why \"landed by <owner>/<repo>#N: <how it covers this>\".")"
   fi
   [ -z "$pr_only" ] || echo "When the PR is open, its body carrying the Item: line below: agent-queue set $slug pr=<owner>/<repo>#<N>$owner; agent-queue move $slug review (fleet-dispatch reap closes it once the PR merges)"
   echo "The PR body carries the line \"Item: $slug\"${key:+ and the line \"Task: $key\"}."

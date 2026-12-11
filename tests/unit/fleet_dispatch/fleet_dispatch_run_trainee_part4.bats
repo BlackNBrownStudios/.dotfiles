@@ -76,6 +76,8 @@ load 'fleet_dispatch_run_trainee'
   it=$(agent-queue show "$b" --json)
   assert_equal "$(jq -r .model <<<"$it")" opus
   [[ " $(jq -r .tags <<<"$it") " == *" trainee-batch "* ]] || fail "no trainee-batch tag: $it"
+  # kind check (exit report): a batch ends in verdicts, so its clean close reads unrated, not no-pr (ar-8838)
+  assert_equal "$(jq -r .type <<<"$it")" check
   run jq -r .task <<<"$it"
   assert_output --partial '## Queue item w-1'
   assert_output --partial '## Queue item w-2'

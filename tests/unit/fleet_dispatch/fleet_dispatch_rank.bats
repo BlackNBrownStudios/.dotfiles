@@ -625,6 +625,8 @@ game low: fleet, #low, beta, 4d old"
   it='{"slug": "hc", "mode": "oneshot", "project": "game", "title": "fix(game): x", "task": "fix(game): x"}'
   run item_brief "$it"
   assert_output --partial 'Merge with agent-land <N> (AGENT_QUEUE_ITEM=hc is set)'
+  # work a merged PR already did closes landed_by_other, not ok with no PR (ar-8838)
+  assert_output --partial 'agent-queue move hc done --status ok --end landed_by_other --why "landed by <owner>/<repo>#N'
   refute_output --partial 'landing.md'
   echo '{"harnesses": {"codex": {"headless": true}}}' > "$SANDBOX/h.json"; HARNESSES=$SANDBOX/h.json
   run item_brief "$it" codex
