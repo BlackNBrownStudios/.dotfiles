@@ -554,16 +554,22 @@ reads_here() {
 }
 
 # holder_hop <verb> [args] -- run the verb on the fleet lease holder, one hop (fleet_host_run), with its rc;
-# 2 and a line when `holder` names none, or this machine (its own lapsed record, as fleet_tools_host reads one).
+# 2 and a line when `holder` names none, or this machine (its own lapsed record, as fleet_tools_host reads one);
+# 2 and an `unreadable:` line when ssh reaches no login on the holder (rc 255). A one-way worker always does:
+# hp-victus logs in to no peer (home-config ansible/inventory.yml), so its hop was a raw publickey refusal
+# and rc 255 (2026-12-11, after #5620).
 holder_hop() {
-  local holder
+  local holder rc=0
   if ! holder=$(fleet-lease holder 2>/dev/null) || [ -z "$holder" ] || [ "$holder" = "$FLEET_HOST" ]; then
     say "$1: no fleet lease holder known (fleet-lease status), so its numbers cannot be read" >&2
     return 2
   fi
   # Twice the deadline: the holder's own verb ends its worker calls by one (fleet_ssh_bound), so a wedged
   # worker there reads as that worker, never as the holder.
-  FLEET_SSH_DEADLINE=$(( ${FLEET_SSH_DEADLINE:-0} * 2 )) fleet_host_run "$holder" env FLEET_DISPATCH_HOP=1 fleet-dispatch "$@"   # mechanism: derived from the verb's own bound
+  FLEET_SSH_DEADLINE=$(( ${FLEET_SSH_DEADLINE:-0} * 2 )) fleet_host_run "$holder" env FLEET_DISPATCH_HOP=1 fleet-dispatch "$@" || rc=$?   # mechanism: derived from the verb's own bound
+  [ "$rc" = 255 ] || return "$rc"
+  echo "unreadable: $1 answers on the fleet lease holder $holder, and this machine cannot log in there (ssh rc 255)"
+  return 2
 }
 
 # item_repo <project> -> the repo name its code is pushed to, the runner exporter's `repo` label
