@@ -104,8 +104,15 @@ day_picks() {
     jq -sc --slurpfile room <(printf '%s\n' "$1") "$RANK_JQ"'rank | unique_by([.project, area_key]) | rank | .[:$room[0]] | .[]'
 }
 
-# row_task <candidate row> -> the task promote gives its item: the row's own words.
-row_task() { jq -r .text <<<"$1" | sed 's/^- \[.\] //'; }
+# row_task <candidate row> -> the task promote gives its item: the row's own words, its checkbox and its leading
+# #tags cut (BOARD_TAGS_ERE, as row_words cuts them), so a row filed as written (`#from/fleet-bench check(alert): ...`)
+# gives an item whose title starts with its key, which start.sh's cause_line, spent-asks' red_family and triage_kind read.
+row_task() {
+  local t
+  t=$(jq -r .text <<<"$1" | sed 's/^- \[.\] //')
+  [[ "$t" =~ $BOARD_TAGS_ERE && -n "${t:${#BASH_REMATCH[0]}}" ]] && t=${t:${#BASH_REMATCH[0]}}   # a row of only tags keeps them: promote needs a task
+  printf '%s\n' "$t"
+}
 
 # top_up_fill -- after every pass, top the queue up to the low water from the board, whatever
 # held the pass's starts: the dispatch hold, a closed gate or a full pace target stops starts only. Only
