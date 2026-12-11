@@ -283,8 +283,9 @@ fn close_row(v: &Vault, id: &str, how: &str) {
     }
 }
 
-/// ar-8910: a watch key's row reached the board and was closed done, dup or dropped; the key
-/// tripping again is a new proposal, not one triage turned away, so it gets an outbox line.
+/// ar-8910: a watch key's row reached the board and was closed dup or dropped (a done close, the
+/// control, never held it); the key tripping again is a new proposal, not one triage turned
+/// away, so it gets an outbox line.
 #[test]
 fn a_key_whose_board_row_closed_done_or_dup_is_proposed_again() {
     let keys = ["bench-done", "bench-dup", "bench-gone"]

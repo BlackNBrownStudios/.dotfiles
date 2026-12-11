@@ -23,8 +23,8 @@ pub(super) fn names_key(text: &str, key: &str) -> bool {
 
 /// Whether the row keyed `key` for project `name` is already proposed: an open outbox line for
 /// `name` carries the key, or triage dropped one within [`DROPPED_DAYS`] (a `dropped` event from
-/// the outbox or `name`'s Inbox whose text holds it, but not a page edit's, nor the close of a
-/// board row: a row done, dup or dropped after it was filed holds nothing), or a sweep left it waiting
+/// the outbox or `name` whose text holds it, but not a page edit's, nor the close of a board
+/// row: a row done, dup or dropped after it was filed holds nothing), or a sweep left it waiting
 /// in the project's Inbox (a `moved` event with [`INBOXED_WHY`]), on this host or another (its
 /// verdicts are in the intake ledger). An unkeyed line needs no lookup: `outbox::append`
 /// writes an identical line once.

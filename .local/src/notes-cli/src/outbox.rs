@@ -256,7 +256,7 @@ pub(crate) fn turns_away(e: &ingest::Event) -> bool {
 }
 
 /// [`turns_away`] for a proposal for project `name`: a `dropped` counts only from the outbox or
-/// `name`'s own board.
+/// `name`'s own Inbox (`from == name`; the close of one of its board rows is no [`turns_away`]).
 pub(crate) fn turned_away(e: &ingest::Event, name: &str) -> bool {
     turns_away(e) && (e.action != "dropped" || e.from == name || e.from == "outbox")
 }
