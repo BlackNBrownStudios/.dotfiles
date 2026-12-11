@@ -109,6 +109,22 @@ close_end() {
   if [ "$1:$2:$(fm_get "$3" from):$(fm_get "$3" end_reason)" = failed::auto:train: ]; then echo stopped; else echo "$2"; fi
 }
 
+# fail_stamp <file> <end> <why> -> the reason a failed close records, in note: (the field reap's note_add writes, which
+# agent-queue show prints): --why when the caller has one, else nothing when end_reason: or a note already says why,
+# else what the close observed (who closed it, from which command), so no failed item ends with no reason (ar-9031:
+# 29 of 30 sampled failed items had none). A note already there stays after `; was: `, as note_add keeps it.
+fail_stamp() {
+  local was who by note
+  was="$(fm_get "$1" note)"; [[ "$was" != *"; was: "* ]] || was="${was#*; was: }"
+  if [ -n "$3" ]; then note="$3${was:+; was: $was}"
+  elif [ -n "$2$was$(fm_get "$1" end_reason)" ]; then return 0
+  else
+    who="$(cancel_who)"; by="$(ps -o comm= -p "$PPID" 2>/dev/null)" || by=''
+    note="closed failed with no reason given${by:+ by $by}${who:+ ($who)}"
+  fi
+  fm_set "$1" note "$note"
+}
+
 # move <slug> <state> [--status s] [--end reason] [--if <state>] -- --end records why the run ended
 # (end_reason:); --if is the compare in a compare-and-set: the
 # move happens only while the item is still in the state the caller read, so a pass that read it a
@@ -134,7 +150,8 @@ cmd_move() {
     case "$status" in ok | failed | cancelled) ;; *) die "move to done needs --status ok, failed or cancelled" ;; esac
   fi
   if [ "$to" = done ] && [ "$status" = cancelled ]; then cancel_check "$why" "$as"
-  elif [ -n "$why$ask$as" ]; then die "--why, --as and --ask record a cancel: use them with move <slug> done --status cancelled"; fi
+  elif [ "$to:$status:$ask$as" = done:failed: ]; then case "$why" in *$'\n'*) die "--why is one line" ;; esac
+  elif [ -n "$why$ask$as" ]; then die "--as and --ask record a cancel, and --why a cancel or a failed close: use them with move <slug> done --status cancelled (--why also --status failed)"; fi
   # The watch probe runs outside the lock, after the --if compare (made again under the lock below), so a
   # caller whose item moved on meanwhile reads 3, not the watch's 6 (ar-5414).
   if [ "$to" = done ] && [ "$status" = ok ] && [ -z "${AQ_LOCKED-}" ]; then
@@ -195,6 +212,7 @@ cmd_move() {
     # A landed or cancelled run has no end to report (a reason left from a wait on its PR goes), but landed_by_other stays: settle_landed.
     done) end="$(close_end "$status" "$end" "$f")"; fm_set "$f" status "$status"; fm_set "$f" finished "$(now_utc)"
       [ "$status" != cancelled ] || cancel_stamp "$f" "$why" "$as"
+      [ "$status" != failed ] || fail_stamp "$f" "$end" "$why"
       case "$status:$end" in ok:landed_by_other) ;; ok:* | cancelled:*) header_del "$f" end_reason; end="" ;; esac ;;
   esac
   [ -z "$end" ] || fm_set "$f" end_reason "$end"

@@ -229,7 +229,7 @@ cmd_record_end() {
 # item closes cancelled with that output as its why, its run filed unrated (cause cancel), and the next
 # canary top-up files the task again.
 cmd_canary_close() {
-  local slug=${1:-} it end first cause='' verdict st=ok why
+  local slug=${1:-} it end first cause='' verdict why
   [ -n "$slug" ] || { say "canary-close: no item"; return 2; }
   it=$(agent-queue show "$slug" --json 2>/dev/null) && [ -n "$it" ] || { say "canary-close: no queue item $slug"; return 1; }
   if [ "${2:-}" = --no-start ]; then
@@ -247,8 +247,11 @@ cmd_canary_close() {
     return 0
   fi
   verdict=$(fleet-bench canary verdict "$slug") || { say "canary-close: $slug has no score, so it stays open"; return 1; }
-  [ "$verdict" != fail ] || st=failed
-  agent-queue move "$slug" done --status "$st"
+  if [ "$verdict" = fail ]; then
+    agent-queue move "$slug" done --status failed --why "canary oracle failed: the task's own tests did not pass (fleet-bench canary verdict $slug)"
+  else
+    agent-queue move "$slug" done --status ok
+  fi
 }
 
 # cmd_run_log <harness> <session id>... -- the lines of the harness's opencode log (its run dir's, one file

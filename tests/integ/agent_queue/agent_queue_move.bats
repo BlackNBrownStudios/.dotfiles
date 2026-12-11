@@ -205,6 +205,33 @@ load 'common'
   assert_equal "$(field "$(done_item other)" end_reason)" ""
 }
 
+# 2026-12-11 (ar-9031): 29 of 30 failed items sampled had no reason line.
+@test "a failed close records why: --why as the note, an observed line when it has no reason, an existing end_reason or note left as it is" {
+  "$AQ" add --running --project game --from session --slug w1 "w1" >/dev/null
+  run "$AQ" move w1 done --status failed --why "the PR was abandoned"
+  assert_success
+  assert_equal "$(field "$(done_item w1)" note)" "the PR was abandoned"
+  "$AQ" add --running --project game --from session --slug w2 "w2" >/dev/null
+  CLAUDE_CODE_SESSION_ID= AGENT_QUEUE_ITEM=w2 run "$AQ" move w2 done --status failed
+  assert_success
+  [[ "$(field "$(done_item w2)" note)" == "closed failed with no reason given"*"(w2)" ]] || fail "note: $(field "$(done_item w2)" note)"
+  "$AQ" add --running --project game --from session --slug w3 "w3" >/dev/null
+  run "$AQ" move w3 done --status failed --end provider
+  assert_success
+  assert_equal "$(field "$(done_item w3)" note)" ""
+  "$AQ" add --running --project game --from session --slug w4 "w4" >/dev/null
+  "$AQ" set w4 "note=session x ended before it closed the item" >/dev/null
+  run "$AQ" move w4 done --status failed
+  assert_success
+  assert_equal "$(field "$(done_item w4)" note)" "session x ended before it closed the item"
+  "$AQ" add --running --project game --from session --slug w5 "w5" >/dev/null
+  run "$AQ" move w5 done --status failed --why $'two\nlines'
+  assert_failure; assert_output --partial "--why is one line"
+  "$AQ" add --running --project game --from session --slug w6 "w6" >/dev/null
+  run "$AQ" move w6 done --status ok --why "nope"
+  assert_failure; assert_output --partial "--as and --ask record a cancel"
+}
+
 @test "requeue --hold puts a started item back in queued/ behind the resource, row or none, and is not a model redo (ar-613)" {
   export AGENT_HOLD_DIR="$SANDBOX/holds"
   printf '#!/usr/bin/env bash\necho "model-lane $*" >> "$NOTES_FIXTURE/calls.log"\n' > "$SANDBOX/bin/model-lane"
