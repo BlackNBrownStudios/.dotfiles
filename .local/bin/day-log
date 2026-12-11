@@ -2,11 +2,12 @@
 # day-log - what a day merged, in the status shape (Done, Doing, Next, Needs you): every PR you merged in any repo, what is still open, what
 # waits on you, and the fleet's telemetry, kept as one record per day. "PRs merged" is its own count, the one the hub-core
 # Done today card reads; Shipped and Checks (queue items closed with and without a merge) are that card's figures. The hub Log tab
-# (`hub`, Prefix i, then 6) renders the records; day-log.timer snapshots today every 5 min.
+# (`hub`, Prefix i, then 6) renders the records; day-log.timer snapshots today every 5 min on the fleet-lease holder.
 #
-#   day-log snapshot [--date D]   gather the day and write DAYLOG_DIR/<D>.json, print its path;
-#                                 today is also published as day_log.prom, by the fleet-lease holder only
-#   day-log json [--date D]       the day's record: today is gathered, a past day is read
+#   day-log snapshot [--date D]   gather the day and write DAYLOG_DIR/<D>.json, print its path; today's record
+#                                 has one writer, the fleet-lease holder, which also publishes it as day_log.prom,
+#                                 and a machine another holds the lease on writes nothing and prints the synced copy's path
+#   day-log json [--date D]       the day's record: today is gathered (on the holder), a past day is read
 #   day-log show [--date D]       the day as markdown, every PR listed with its author, and who did what
 #   day-log finalize [--date D]   re-gather D (default yesterday), write its notes ref
 #                                 refs/<D>/shipped.md, print one summary line
@@ -265,9 +266,22 @@ gather_stages() {
 # snapshot <day>: gather and write the record atomically, under a lock (the board and the
 # morning finalize can both write today's or yesterday's record).
 snapshot() {
-  local day="$1" out tmp
+  local day="$1" out tmp lease=0 why
   mkdir -p "$DAYLOG_DIR" || return 1
   out="$(record_of "$day")"
+  # Today's record has one writer, the fleet-lease holder (ar-9016): every host's day-log.timer wrote
+  # its own gather into the synced store, so Done today's PRs merged read whichever host wrote last
+  # (workstation 88 at 04:30, razer 95 at 04:36). A machine another holds the lease on reads the
+  # holder's synced copy; one that cannot tell (no holder known, no peer clone) writes, as merge-lease
+  # keeps its own copy then.
+  if [ "$day" = "$(today)" ]; then
+    why="$(fleet-lease held 2>&1)" || lease=$?
+    if [ "$lease" = 1 ]; then
+      say "today's record is the lease holder's to write (${why#fleet-lease: }), so this machine reads its synced copy"
+      [ ! -s "$out" ] || printf '%s\n' "$out"
+      return 0
+    fi
+  fi
   # Per-process, so the failure rm below never removes a waiter's file once the lock is released. The
   # store ignores daylog/*.tmp and *.err: store-sync's `git add -A` once committed the in-flight file,
   # and a peer's later delete removed it here mid-gather (43 of 46 exits in 7d, ar-7948).
@@ -282,9 +296,9 @@ snapshot() {
     cat "$out.err" >&2; rm -f "$out.err"   # a warning from a gather that still succeeded stays in the journal
   ) 9>"$DAYLOG_DIR/.lock" || { rm -f "$tmp"; say "could not write $out"; return 1; }
   # Only today's record is today's numbers: re-gathering a past day must not overwrite them. Only the
-  # fleet-lease holder publishes: a peer's own record is a second, lower reading of each agent_day
+  # fleet-lease holder publishes: a machine that cannot tell would be a second reading of each agent_day
   # gauge (razer 66 vs 77, ar-4373), and fleet-lease renew removes the copy a handover leaves.
-  if [ "$day" = "$(today)" ] && fleet-lease held >/dev/null 2>&1; then
+  if [ "$day" = "$(today)" ] && [ "$lease" = 0 ]; then
     prom_textfile day_log.prom day_prom "$out" || say "could not write day_log.prom"
   fi
   printf '%s\n' "$out"
@@ -301,10 +315,12 @@ day_prom() {
       (.usage // [])[] | select(.project != "TOTAL") | [{project}, .cost_usd])' "$1"
 }
 
-# record <day> -> path of the day's record: today is gathered fresh, a past day is read.
+# record <day> -> path of the day's record: today is gathered fresh (on the lease holder; elsewhere the synced copy), a past day is read.
 record() {
   local day="$1" f; f="$(record_of "$day")"
-  if [ "$day" = "$(today)" ]; then snapshot "$day" >/dev/null || return 1
+  if [ "$day" = "$(today)" ]; then
+    snapshot "$day" >/dev/null || return 1
+    [ -s "$f" ] || { say "no record for today yet: the fleet-lease holder writes it, and store-sync brings it here"; return 1; }
   elif [ ! -s "$f" ]; then say "no record for $day (day-log snapshot --date $day gathers it)"; return 1; fi
   printf '%s\n' "$f"
 }

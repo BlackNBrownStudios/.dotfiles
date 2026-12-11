@@ -3,6 +3,8 @@
 # human and the fleet's telemetry. The PR store (schedules-sync), fleet-bench, agent-usage, agent-hold, agent-queue and
 # ci-failures are stubs; the notes history and the ci-cost clone are real git repositories.
 
+bats_require_minimum_version 1.5.0
+
 setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
@@ -587,20 +589,41 @@ PROM
 )"
 }
 
-@test "a snapshot on a machine that does not hold the fleet lease (another holds it, or it is no peer) publishes no day_log.prom" {
+@test "a snapshot on a machine that cannot tell who holds the fleet lease writes the record and publishes no day_log.prom" {
   mkdir -p "$PROM_TEXTFILE_DIR"
-  local rc
-  for rc in 1 2; do
-    FLEET_LEASE_STUB_RC=$rc run "$SUBJECT" snapshot
-    assert_success
-    # The record is still written; only the publish is the holder's.
-    [ -s "$output" ]
-    [ ! -e "$PROM_TEXTFILE_DIR/day_log.prom" ]
-  done
+  FLEET_LEASE_STUB_RC=2 run "$SUBJECT" snapshot
+  assert_success
+  [ -s "$output" ]
+  [ ! -e "$PROM_TEXTFILE_DIR/day_log.prom" ]
   # The holder (the stub's default) publishes.
   run "$SUBJECT" snapshot
   assert_success
   [ -s "$PROM_TEXTFILE_DIR/day_log.prom" ]
+}
+
+@test "today's record has one writer: a machine another holds the fleet lease on writes nothing and reads the synced copy (ar-9016)" {
+  mkdir -p "$PROM_TEXTFILE_DIR" "$DAYLOG_DIR"
+  local rec="$DAYLOG_DIR/2026-10-28.json"
+  export FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_OUT='fleet-lease: razer-laptop holds the fleet lease until 05:00 (on origin)'
+  # No synced copy yet: nothing is gathered, and json says the holder writes it.
+  run --separate-stderr "$SUBJECT" snapshot
+  assert_success
+  assert_output ''
+  [[ "$stderr" == *"razer-laptop holds the fleet lease"* ]]
+  [ ! -e "$rec" ]
+  run "$SUBJECT" json
+  assert_failure
+  assert_output --partial 'the fleet-lease holder writes it'
+  # The holder's synced copy stands as it came, and json and snapshot read it.
+  echo '{"schema":2,"date":"2026-10-28","gathered_at":"holder","merged":[1,2,3]}' > "$rec"
+  run --separate-stderr "$SUBJECT" snapshot
+  assert_success
+  assert_output "$rec"
+  run --separate-stderr "$SUBJECT" json
+  assert_success
+  assert_output "$(cat "$rec")"
+  [ "$(jq -r .gathered_at "$rec")" = holder ]
+  [ ! -e "$PROM_TEXTFILE_DIR/day_log.prom" ]
 }
 
 @test "a snapshot of a past day does not overwrite today's metrics" {
