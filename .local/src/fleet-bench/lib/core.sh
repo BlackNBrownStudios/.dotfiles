@@ -28,20 +28,27 @@ with_reads() {
   return "$rc"
 }
 
-# bench_read <cmd...> -> the command's output and status. Under with_reads each distinct command
+# bench_read [--once] <cmd...> -> the command's output and status. Under with_reads each distinct command
 # line runs once and every later caller gets that answer, a concurrent section included (it waits
 # on the lock); outside one, the command just runs. A failed read is not kept, so the next caller
-# tries it again. The queue's done read alone is about 3 s and 10 MB, and the KPIs took it four
-# times (ar-4590).
+# tries it again; with --once the failure is kept too, for a read whose caller has an answer for
+# "unread" and would only pay the failure again (the slots read, 0.9 s to fail on a host that
+# cannot reach the workstation, ar-9142). The queue's done read alone is about 3 s and 10 MB, and
+# the KPIs took it four times (ar-4590).
 bench_read() {
+  local once=0
+  [ "${1:-}" != --once ] || { once=1; shift; }
   [ -n "${BENCH_READ_CACHE:-}" ] && command -v flock >/dev/null || { "$@"; return; }
   local f rc=0
   f="$BENCH_READ_CACHE/read.$(printf '%s\0' "$@" | sha1sum | cut -d' ' -f1)"
   {
     flock 9
-    if [ ! -e "$f.ok" ]; then
+    if [ "$once" = 1 ] && [ -e "$f.rc" ]; then
+      rc=$(<"$f.rc")
+    elif [ ! -e "$f.ok" ]; then
       "$@" >"$f.out" 9>&- || rc=$?
-      [ "$rc" -ne 0 ] || : >"$f.ok"
+      if [ "$rc" -eq 0 ]; then : >"$f.ok"; rm -f -- "$f.rc"
+      elif [ "$once" = 1 ]; then echo "$rc" >"$f.rc"; fi
     fi
     cat "$f.out"   # under the lock: a caller retrying a failed read rewrites the file
   } 9>"$f.lock"
