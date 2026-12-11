@@ -22,7 +22,7 @@
 # merge: --squash, or --merge-commit for a train or a head that merges foreign history (foreign_merge); --match-head-commit HEAD, then gh pr view must say MERGED. --admin skips a required approving review on a repo whose owner allows it, from a session the human opened only (refused from a dispatched or headless one), never the checks, save a required check no recent PR reported (dead_required).
 # proof: the merge commit is on origin/<base> (agent-merge-proof.sh).
 # live: dotfiles-autopull --now --bg fast-forwards the stowed checkout (~/.dotfiles or ~/.dotfiles-private), links what was added, rebuilds the Rust tools, and restarts agent-web and a persistent agentctl runner on a new binary or script; its result goes to autopull.log, never a landing failure.
-# item: the queue item gets pr:, merged:, this session and landed_by, the project credited by the changed files, and moves to done (ok unless --partial); a red watch item resolves its watch first (watch_gate, lib/watch-item.sh). A done ok item with no PR in this PR's repo adds it to its lists; an open item's earlier PR with no merge recorded takes it from its forge, and one not merged refuses before the merge (settle_prior).
+# item: the queue item gets pr:, merged:, this session (only when it is the item's worker, not a coordinator landing by hand) and landed_by, the project credited by the changed files, and moves to done (ok unless --partial); a red watch item resolves its watch first (watch_gate, lib/watch-item.sh). A done ok item with no PR in this PR's repo adds it to its lists; an open item's earlier PR with no merge recorded takes it from its forge, and one not merged refuses before the merge (settle_prior).
 # board: the item's row closes with proof "pr:<owner>/<repo>#<pr> commit:<sha>" on the final landing; a row with open children is un-started instead. A row another open item names stays open (row_worker).
 # plan: an item and call that name no plan tick the one approved plan its board row has when it has one open phase (hand_plan). --plan ticks "- [ ] <phase>" to "- [x] <phase> (#<pr>)"; with no open phase left, each row on the plan's `rows:` line closes with the same proof.
 # after: one "body:" line scores the PR body (comms-lint --channel pr-body), never failing; a ~/.cache *.md or *.txt holding the merged body is deleted. Each "After deploy: <step>" line (a leading at:<time> holds it) is its own item (deploy_steps), as is each step of the repo's .agent-land/after-merge (after_merge_steps; a {role} step adds one item per role the merge changed via role_targets, and a queued item that never started carries a merge only when its Roles cover them; tagged needs:cluster because only this machine holds the keys to apply live state).
@@ -543,8 +543,8 @@ after_merge_steps
 
 case "$done_as" in
 '')
-  # The validate session that landed it (validate_gate) is in landed_by, never in the author's sessions.
-  if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && [[ "${AGENT_QUEUE_ITEM:-}" != "$(validate_item_slug "$item")"* ]] && ! { [ "$partial" -eq 1 ] && other_session; }; then
+  # The validate session that landed it (validate_gate) and any lander that is not the item's worker (other_session) are in landed_by, never in the item's sessions: a coordinator listed there would park the item in waiting/ on its own later ask (ar-8585).
+  if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && [[ "${AGENT_QUEUE_ITEM:-}" != "$(validate_item_slug "$item")"* ]] && ! other_session; then
     aq_retry claim "$item" >/dev/null 2>&1 || echo "item: could not record this session on $item (agent-queue claim)" >&2
   fi
   # Re-read so earlier partial landings survive, including a re-run of this PR.
