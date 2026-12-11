@@ -1051,13 +1051,7 @@ async fn home_built(s: &Shared) -> Result<(Arc<Home>, cards::HomeReads), String>
         s.home.get((), HomeParts::read),
         board::kept()
     );
-    let reads = cards::HomeReads {
-        parts: parts?,
-        feed: feed?,
-        queue,
-        infra,
-    };
-    Ok((cards::home(reads.clone()).await?, reads))
+    cards::home_from(parts, feed, Ok(queue), Ok(infra)).await
 }
 
 /// Home with the state and queue it was built from, for a reader that joins more onto them (the
