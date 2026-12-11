@@ -150,6 +150,28 @@ lane_event() {
   assert_output 0
 }
 
+# ar-9037: validate-ar-8622-27e53e17 (agent-runtime) stacked on unity-core-harness#49, which no machine has cloned, was
+# cut in ~/.dotfiles, where wt found no such commit, and failed every pass.
+@test "start --item of an item stacked on a PR of a repo with no checkout here refuses it and cuts nothing (ar-9037)" {
+  stacked_pair
+  mkdir -p "$SANDBOX/repos/game"; git init -q "$SANDBOX/repos/game"
+  git -C "$SANDBOX/repos/game" remote add origin git@github.com:Org/game.git
+  agent-queue set base open_pr=Org/harness#7
+  legacy validate-base "after: base\ntags: validate\nreview_pr: Org/harness#7" --project game "check(validate): base, Org/harness#7"
+  stub wt 'printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item validate-base
+  assert_failure
+  assert_output --partial "this machine has no checkout of Org/harness to cut its worktree in; it stays queued"
+  assert_not_called 'wt new'
+  [ -n "$(qitem queued validate-base)" ] || fail "validate-base left the queue"
+  # NEGATIVE CONTROL: stacked on a PR of its project's own repo, it is cut in that checkout from the PR head.
+  agent-queue set base open_pr=Org/game#7
+  legacy validate-own "after: base\ntags: validate\nreview_pr: Org/game#7" --project game "check(validate): base, Org/game#7"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item validate-own
+  assert_success
+  assert_called "new --base 0123456789abcdef0123456789abcdef01234567 --server lab --detach -c $SANDBOX/repos/game"
+}
+
 @test "start --item of a stacked phase whose PR head cannot be read starts nothing and stays queued (ar-3852)" {
   stacked_pair
   gh_script 'case "$*" in *headRefOid*) exit 1 ;; *state*) echo OPEN ;; esac'

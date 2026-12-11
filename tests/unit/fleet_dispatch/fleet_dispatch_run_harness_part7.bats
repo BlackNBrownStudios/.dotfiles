@@ -336,3 +336,22 @@ load 'fleet_dispatch_run_harness_part2'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-bar --host razer-laptop
   assert_success
 }
+
+
+# ar-9037: a validate item stacked on unity-core-harness#49, which no machine has cloned, was cut in its project's repo
+# (~/.dotfiles), where the PR head is no commit, and failed wt new every pass, ending each start round.
+@test "a stacked item waits when this machine has no checkout of its PR's repo (ar-9037)" {
+  project game beta "$SANDBOX/repos/game"
+  mkdir -p "$SANDBOX/repos/game"; git init -q "$SANDBOX/repos/game"
+  git -C "$SANDBOX/repos/game" remote add origin git@github.com:Org/game.git
+  run here_clone_why '{"slug":"v","project":"game","stacked_on":"base=Org/harness#49"}'
+  assert_output "this machine has no checkout of Org/harness, whose open PR #49 it is stacked on"
+  # NEGATIVE CONTROLS: stacked on its own repo's PR, or on a repo the map gives a checkout of here, it starts here.
+  run here_clone_why '{"slug":"v","project":"game","stacked_on":"base=Org/game#49"}'
+  assert_output ''
+  project harness alpha "$SANDBOX/repos/harness"
+  mkdir -p "$SANDBOX/repos/harness"; git init -q "$SANDBOX/repos/harness"
+  git -C "$SANDBOX/repos/harness" remote add origin git@github.com:Org/harness.git
+  run here_clone_why '{"slug":"v","project":"game","stacked_on":"base=Org/harness#49"}'
+  assert_output ''
+}
