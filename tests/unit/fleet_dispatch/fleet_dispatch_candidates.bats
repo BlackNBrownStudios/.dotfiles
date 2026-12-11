@@ -719,6 +719,35 @@ load 'main'
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'gr-3'
 }
 
+@test "picks, t3_ready and suggest leave a triage red filed as written (#from/fleet-bench first) to triage_promote (ar-8987)" {
+  echo '{"fleet": {"max_tier": 3}}' > "$DISPATCH_WORKERS"
+  project game beta "$SANDBOX/repos/game"
+  # 2026-12-11: the fill queued this alert row without its cause tag, so triage reopened it after its fix landed
+  row game agent gt-1 "- [ ] #agent #from/fleet-bench check(alert): NodeDiskLow asus-laptop firing $T <!-- id:gt-1 -->"
+  row game agent gt-2 "- [ ] #from/fleet-bench check(watch): game-gate-spread tripped since 2026-11-16, expected: x $T <!-- id:gt-2 -->"
+  : > "$NOTES_FIXTURE/board.rows"
+  board_row game agent gt-1 '[]' '[]'; board_row game agent gt-2 '[]' '[]'
+  verdict game agent gt-1 dispatch; verdict game agent gt-2 dispatch S 3
+  export KPI_BOARD=game
+  run picks "$(all_open)" 5
+  assert_success
+  assert_output ''
+  run t3_ready "$(all_open)"
+  assert_success
+  assert_output ''
+  run cmd_suggest --json
+  assert_success
+  assert_equal "$(jq -r 'select(.key == "gt-1") | .blocked | join(";")' <<<"$output")" 'fleet-bench triage queues it'
+  # negative control: on a board triage does not file on, the fill is the row's only promoter
+  export KPI_BOARD=agent-runtime
+  run picks "$(all_open)" 5
+  assert_success
+  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'gt-1'
+  run t3_ready "$(all_open)"
+  assert_success
+  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'gt-2'
+}
+
 @test "picks and t3_ready leave a keyed KPI_BOARD row to triage_promote when its route queues it; an unrouted red or a lesson guard still picks (ar-7445)" {
   echo '{"fleet": {"max_tier": 3}}' > "$DISPATCH_WORKERS"
   project game beta "$SANDBOX/repos/game"
