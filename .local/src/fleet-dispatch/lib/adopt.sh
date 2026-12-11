@@ -268,8 +268,7 @@ own_parked_pr() {
   [ -n "$head" ] && [ "$2" != unrecorded ] && { [ "$owner" != land ] || ! stack_held "$slug" "$it" "$color"; } || return 0
   [ "$cause" != fix-ci ] || ! regate_wait "$slug" "$it" "$head" "${8:--}" || return 0
   IFS=$'\x1f' read -r tries human pr project note < <(jq -r --arg f "${owner}_tries" '[.[$f] // "", .fix_human // "", .pr, .project // "", .note // ""] | join("\u001f")' <<<"$it")
-  tries=${tries%% *}
-  [[ "$tries" =~ ^[0-9]+$ ]] || tries=0
+  tries=${tries%% *}; [[ "$tries" =~ ^[0-9]+$ ]] || tries=0
   # Owners printed: the stamp is for this head, whether or not it names $owner; none: no stamp, or another head's.
   howners=$(fix_human_escalated "$human" "$owner" "$head") && esc=1 || esc=''
   if [ -n "$howners" ]; then
@@ -288,6 +287,7 @@ own_parked_pr() {
     return 0
   fi
   if [ "$tries" -lt "$DISPATCH_FIX_TRIES" ]; then
+    [ "$color" != green ] || ! headless_land "$slug" "$it" "$pr" "$head" || return 0
     # A tier-3 lander runs on claude: the Review line agent-land asks for comes from /code-review high,
     # which a headless harness cannot run (the reason its first run was --pr-only).
     [ "$owner" != land ] || [ "$(item_tier "$it")" != 3 ] || clear+=(agent=claude); stamp_workflow_scope "$it" "$pr" clear
@@ -310,6 +310,39 @@ own_parked_pr() {
   case "$where" in "not filed"*) agent-queue set "$slug" "fix_human=$human" >/dev/null ;; esac
   logline "queue item $slug: PR $pr $color at ${head:0:12} after $tries $verb tries, $where"
   echo "agent row for queue item $slug (PR $pr $color after $tries $verb tries, $where)"
+}
+
+# headless_land <slug> <item json> <pr> <head> -- a green parked PR is merged by agent-land from this pass,
+# with no lander session: 21 lander sessions on 15 items (47 USD in 7 days to 2026-12-11) only ran agent-land on a
+# PR already green (ar-9032, ar-9102). Exit 0 landed it (agent-land closed the item and recorded the merge); exit 5
+# parked it on its validate item, whose session lands it. Fails (1) so the lander requeue runs as before for a Forgejo
+# PR, a bare number or a split item (agent-land clones only GitHub; a split item's final landing is settle_partial's),
+# on any other exit (a tier-3 PR with no Review: line, a base that moved, checks still running at the deadline), said
+# in the log, and once the reap's DISPATCH_HEADLESS_LAND_S is spent: the reap holds its lock while agent-land runs, so
+# every headless landing in one reap shares that one deadline (HEADLESS_LAND_UNTIL, set by the first). It runs from /
+# so agent-land works in its own clone, and without the caller's session variables, so a pass run by hand from a
+# session claims nothing for it.
+headless_land() {
+  local slug=$1 it=$2 pr=$3 head=$4 rc=0 out plan=() left
+  [[ "$pr" == */*#* ]] && [ -z "$(jq -r '.partial // ""' <<<"$it")" ] && [ -z "$(pr_fj "$it" "$pr")" ] || return 1
+  : "${HEADLESS_LAND_UNTIL:=$((SECONDS + DISPATCH_HEADLESS_LAND_S))}"
+  left=$((HEADLESS_LAND_UNTIL - SECONDS))
+  [ "$left" -gt 0 ] || {
+    logline "queue item $slug: PR $pr green at ${head:0:12}, but this reap spent its DISPATCH_HEADLESS_LAND_S (${DISPATCH_HEADLESS_LAND_S}s) on headless landings, so a lander session takes it"
+    return 1
+  }
+  eval "plan=($(plan_land_args "$it"))"
+  out=$(cd / && unset AGENT_QUEUE_ITEM CLAUDE_CODE_SESSION_ID TMUX GIT_DIR GIT_WORK_TREE
+    AGENT_LAND_CHECKS_WAIT_TIMEOUT=$left DISPATCH_LAND_S=$((left + 60)) \
+      dispatch_land "${pr##*#}" --repo "${pr%#*}" --item "$slug" "${plan[@]}" 2>&1) || rc=$?
+  case $rc in
+  0)
+    logline "queue item $slug: PR $pr green at ${head:0:12}, landed headless by agent-land from the pass, no lander session"
+    echo "landed queue item $slug headless (PR $pr green at ${head:0:12})" ;;
+  5) logline "queue item $slug: PR $pr green at ${head:0:12} waits on its validate item, whose session lands it (headless agent-land exit 5)" ;;
+  *) logline "queue item $slug: headless agent-land of PR $pr at ${head:0:12} exited $rc ($(tail -n 1 <<<"$out")), so a lander session takes it"
+     return 1 ;;
+  esac
 }
 
 # adopt_due -- the stranded-PR watch reads TRIP and has probed since the last adoption ($DIR/adopt-prs).

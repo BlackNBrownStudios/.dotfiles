@@ -263,3 +263,53 @@ EOF
   run pr_line "$it"
   assert_output --partial 'check out its head branch (gh pr checkout 12 -R o/game)'
 }
+
+
+# ar-9102 (2026-12-11): 21 lander sessions on 15 items in 7 days only ran agent-land on a PR already green (ar-9032).
+@test "reap: a green parked PR is landed headless by agent-land with no lander; exit 5 leaves it to its validate item; any other exit requeues its lander (ar-9102)" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  run cmd_reap
+  fix_ended "$h1" PASS
+  LAND_RC=0 run cmd_reap
+  assert_success
+  assert_output --partial "landed queue item fix-crash headless (PR o/game#12 green at ${h1:0:12})"
+  refute_output --partial 'land queue item fix-crash'
+  assert_called 'agent-land 12 --repo o/game --item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .pr_owner // "", .land_tries // ""] | join("|")')" 'review||'
+  grep -qF 'landed headless by agent-land from the pass, no lander session' "$FLEET_DISPATCH_JOURNAL"
+  # exit 5: agent-land parked it on its validate item, whose session lands it
+  LAND_RC=5 run cmd_reap
+  assert_success
+  refute_output --partial 'land queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  grep -qF 'waits on its validate item' "$FLEET_DISPATCH_JOURNAL"
+  # any other exit: the lander requeue runs as before, and the log says why
+  LAND_RC=1 run cmd_reap
+  assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .pr_owner] | join("|")')" 'queued|land'
+  grep -qF "headless agent-land of PR o/game#12 at ${h1:0:12} exited 1" "$FLEET_DISPATCH_JOURNAL"
+}
+
+@test "reap: a red parked PR never calls agent-land headless (ar-9102)" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  run cmd_reap
+  fix_ended "$h1" FAIL
+  LAND_RC=0 run cmd_reap
+  assert_success
+  assert_not_called 'agent-land'
+  assert_output --partial 'fix-crash'
+}
+
+@test "reap: a green parked PR past the reap's headless budget goes to its lander without agent-land (ar-9102)" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  run cmd_reap
+  fix_ended "$h1" PASS
+  DISPATCH_HEADLESS_LAND_S=0 LAND_RC=0 run cmd_reap
+  assert_success
+  assert_not_called 'agent-land'
+  assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
+  grep -qF 'spent its DISPATCH_HEADLESS_LAND_S (0s) on headless landings' "$FLEET_DISPATCH_JOURNAL"
+}

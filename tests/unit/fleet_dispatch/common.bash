@@ -153,6 +153,9 @@ setup() {
 cat "$NOTES_FIXTURE/hub.booked" 2>/dev/null || echo "{}"'
   stub fleet-triage 'exit 0'
   stub fleet-shepherd 'exit 1'
+  # own_parked_pr lands a green PR headless first (headless_land); exit 1 keeps the lander requeue the tests read, and
+  # the real one, on PATH after the sandbox, never runs here. LAND_RC sets its exit.
+  stub agent-land 'echo "agent-land $*" >> "$NOTES_FIXTURE/calls.log"; exit ${LAND_RC:-1}'
   export CLAUDE_ACCT_CONFIG="$SANDBOX/accounts"
   acct main:ok   # main account with room; a test that wants the alt one restubs it
   stub model-lane 'echo "{\"dispatch_model\":\"opus\"}"'

@@ -487,6 +487,11 @@ ladder_back() {
 # (--ran-checks), with no review; agent-land records the PR on the item and closes its row. A run that
 # exited non-zero, no diff, a diff on DIRECT_GUARDED paths, or a commit, push, PR or landing that fails
 # closes the PR and sends the row back (direct_back); a PR that merged before agent-land failed stays.
+# dispatch_land <agent-land args...> -- dispatch's one call into agent-land, a ratcheted edge between two actors
+# (.config/shape-grow/coupling.conf): a direct run's PR (cmd_direct_land) and a green parked PR (headless_land) land here.
+# DISPATCH_LAND_S set bounds the run (headless_land's share of the reap deadline); a function cannot run under timeout.
+dispatch_land() { ${DISPATCH_LAND_S:+timeout -k 30 "$DISPATCH_LAND_S"} agent-land "$@"; }
+
 cmd_direct_land() {
   local slug="${1:?direct-land: needs a slug}" rc=0 it drc base branch guard hp bad title key url pr
   [ "${2:-}" != --rc ] || rc="${3:-1}"
@@ -514,7 +519,7 @@ cmd_direct_land() {
     { git push -q origin --delete "$branch"; direct_back "gh pr create failed"; return; }
   pr=${url##*/}
   local lrc=0
-  agent-land "$pr" --item "$slug" --ran-checks || lrc=$?
+  dispatch_land "$pr" --item "$slug" --ran-checks || lrc=$?
   [ "$lrc" != 0 ] || { say "direct-land: $slug landed as #$pr, by $drc with no review"; return 0; }
   # Exit 5: the PR waits on its validate item (critical, gate-change or a sampled tier-3 item), whose session lands it; the PR stays open.
   if [ "$lrc" = 5 ]; then
