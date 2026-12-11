@@ -33,6 +33,19 @@ upsert_split() {
   if [ "$title" = "$head" ]; then head=${2#"$head"}; printf '%s\t%s\n' "$title" "${head#, }"; else printf '%s\t%s\n' "$title" "$2"; fi
 }
 
+# An exit-4 add: "inboxed earlier" means an open outbox line or a triage drop within a week already stands
+# for the key, so nothing new was written; named so a tripped watch with no row shows why (ar-8684).
+say_outbox() {
+  if [[ $2 == 'inboxed earlier'* ]]; then say "$1: held, notes says '$(head -n 1 <<<"$2" | cut -c1-100)': it has no row until inbox-triage files it"
+  else say "$1: sent to the outbox, where inbox-triage files it"; fi
+}
+
+# A tripped watch or firing alert with no open row (its row waits in the outbox, or was refused) gets no item;
+# said, since a silent skip left playground-nightly with no row, no item and no log line (ar-8684).
+say_rowless() {
+  [ -z "$1" ] || [ -n "$2" ] || say "triage: ${3:0:60} has no open board row, so no red item yet"
+}
+
 # board_upsert <rows: key TAB text TAB priority, one a line> keeps exactly one open agent-board row
 # per key, matched as a lowercase title prefix (each key's shape is in lib/board-keys.sh, so the
 # backlog triager leaves the row's prefix alone). Each row is its title, the rest of the finding on
@@ -126,10 +139,7 @@ board_upsert() {
         3) say "$p: the board took it for a twin of another open row, so it has no row"; failed+=("$p") ;;
         # The board's daily cap (the setting intake.daily_cap, QUEUE.md "Admission"): the red waits for a later pass, and is no failure.
         6) say "$p: the board's daily cap holds this row; the next pass tries it again"; capped=$((capped + 1)) ;;
-        # "inboxed earlier": an open outbox line or a triage drop within a week already stands for this key, so
-        # nothing new was written; named so a tripped watch with no row shows why (ar-8684).
-        4) if [[ $out == 'inboxed earlier'* ]]; then say "$p: held, notes says '$(head -n 1 <<<"$out" | cut -c1-100)': it has no row until inbox-triage files it"
-           else say "$p: sent to the outbox, where inbox-triage files it"; fi ;;
+        4) say_outbox "$p" "$out" ;;
         *) say "add failed for $p"; failed+=("$p") ;;
       esac
     elif tag=$(upsert_reason "$p" "$hid" "$bare") && [ -n "$tag" ] || [ "$(sed -E 's/ #why\/[a-z-]+//' <<<"$have")" != "${text,,}" ]; then   # a kept row's reason is no change
@@ -538,9 +548,7 @@ triage_promote() {
       '- [/]'*) [[ $raw =~ id:([a-z]+-[0-9]+) ]] && jq -e --arg id "${BASH_REMATCH[1]}" 'any(.[]; .slug == $id and .state == "done")' <<<"$items" >/dev/null &&
         ! row_in_hand "$items" "$raw" || continue
         restart=(--restart) ;;
-      # A tripped watch or firing alert with no open row (its row waits in the outbox, or was refused) gets no
-      # item; it is said, since a silent skip left playground-nightly with no row, no item and no log line (ar-8684).
-      *) [ -z "$kind" ] || [ -n "$raw" ] || say "triage: ${key:0:60} has no open board row, so no red item yet"; continue ;;
+      *) say_rowless "$kind" "$raw" "$key"; continue ;;
     esac
     err=$($TRIAGE_PROMOTE_CMD --agent "${restart[@]}" --project "$KPI_BOARD" "${model[@]}" --tags "red$kind cause:$cause$more${tags:+ $tags}" --raw "$raw" 2>&1 >/dev/null) ||
       { say "triage: could not queue $key (${raw:0:5}): $(tail -n 1 <<<"$err")"; continue; }
