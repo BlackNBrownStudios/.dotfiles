@@ -298,7 +298,7 @@ fn prow(r: &Project, p: Palette) -> Vec<Cell> {
 
 /// A requirement's cells: its check kind as the doc's word, a human one amber, a not-yet one dim.
 fn rrow(r: &Requirement, p: Palette) -> Vec<Cell> {
-    let style = match &*r.says {
+    let style = match &*r.check_kind {
         HUMAN => p.warn(),
         hub_core::stages::NOT_YET => p.dim(),
         _ => Style::default(),
@@ -307,7 +307,7 @@ fn rrow(r: &Requirement, p: Palette) -> Vec<Cell> {
         r.stage.clone().into(),
         r.applies.join(" ").into(),
         r.requirement.clone().into(),
-        cell(&*r.says, style),
+        cell(&*r.check_kind, style),
         dash(r.skills.join(" ")).into(),
     ]
 }
@@ -340,7 +340,7 @@ mod tests {
                 applies: vec!["game".into(), "store".into()],
                 requirement: "Store page signed off, with every listing field, screenshot, rating and price filled in".into(),
                 check: "human".into(),
-                says: HUMAN.into(),
+                check_kind: HUMAN.into(),
                 ..Default::default()
             }],
             gate_says: "report only until 2026-11-19 (in 6 days)".into(),

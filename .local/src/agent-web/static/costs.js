@@ -271,7 +271,7 @@ function historySection(d) {
   const periods = fold("sec-d", "Year, month and day rows",
     tblBlock("h", "costs-per", h.table, "search, or a month: 2026-11", () => periodRows(h)) +
     (h.older ? older(h.older) : "") + (h.missing ? `<div class="warn">${h.missing} days in the range have no figure and are not counted</div>` : "") +
-    `<div class="muted fold">${esc(h.note)}; $/session: what one session cost on an average day</div>`,
+    `<div class="muted fold">${esc(shownFull(h.note))}; $/session: what one session cost on an average day</div>`,
     { k: "spend-periods", open: secOpen(cost.open, "spend-periods"), sum: ' class="muted fold"' });
   return fold("csec", secHead("", "Spend", null, h.stale ? "warn" : null), stale + charts + periods,
     { k: "spend", id: "sec-spend", open: secOpen(cost.open, "spend") });
@@ -303,7 +303,8 @@ const BURN_COLS = {
 
 function burnRow(a, cols) {
   // a row with no figures: its name, then its note across the rest
-  if (a.note) return `<tr><td>${esc(a.name)}</td><td colspan="${cols.length - 1}" class="${levelClass(a.note_level)}">${esc(a.note)}</td></tr>`;
+  const note = shownFull(a.note);
+  if (note) return `<tr><td>${esc(a.name)}</td><td colspan="${cols.length - 1}" class="${levelClass(a.note_level)}">${esc(note)}</td></tr>`;
   const pc = (v) => (v == null ? "-" : Math.floor(v) + "%");
   const rate = (v) => (v == null || a.unpaced ? "-" : v.toFixed(2));
   const cells = {
@@ -396,7 +397,7 @@ function costsAllowance(d) {
   const over = a.level;
   const lines = `<div class="panel"><div><span class="muted">Allowance</span> ${esc(a.in_force)} (${esc(a.source)})${a.default ? `, default ${esc(a.default)}` : ""}</div>` +
     `<div><span class="muted">Lets through</span> <span class="burn ${over}">${paceRate(a.burn)}/h now</span> against ${paceRate(a.sustain)}/h sustainable and ${paceRate(a.allowed)}/h allowed` +
-    `${a.spare != null ? `, ${a.spare} spare sessions` : ""}</div><div class="muted fold">${lag}. ${esc(a.note)}</div>` +
+    `${a.spare != null ? `, ${a.spare} spare sessions` : ""}</div><div class="muted fold">${lag}. ${esc(shownFull(a.note))}</div>` +
     `<div class="muted fold">Change it, or end a window, in <a href="${hrefTo("tab", "settings")}">Settings</a>.</div></div>`;
   const key = isPhone() ? "allowance-phone" : "allowance", open = isPhone() ? !!cost.open[key] : secOpen(cost.open, key);
   return fold("csec", secHead("", "Allowance", null, over === "ok" ? null : over), (p.error ? paceErr(p.error) : "") + lines,

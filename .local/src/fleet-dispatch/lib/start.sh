@@ -280,7 +280,7 @@ start_resume_check() {
   return 0
 }
 
-# start_load_item: reads the queue item into cmd_start's it, st and hwhy, and its project and area; returns 1, 2, 4 (the item was merged) or 6 (a run of its own is still live, item_live_why) with the reason
+# start_load_item: reads the queue item into cmd_start's it, st and hwhy, and its project and area; returns 1, 2, 4 (the item was merged), 6 (a run of its own is still live, item_live_why) or 7 (a hold of its own is pending) with the reason
 start_load_item() {
   # --points: a trainee row's points may live on its board row alone (item_points), as in runnable.
   it=$(agent-queue show "$item" --json --points 2>/dev/null) || { say "start: no queue item: $item"; return 2; }
@@ -291,9 +291,10 @@ start_load_item() {
     [ -z "$key$session" ] || { say "start: --item is a launch of its own: no --row or --session"; return 2; }
     [ "$st" = queued ] || { say "start: $item is $st, not queued"; return 1; }
     # agent-queue refuses to move a held item to running (ar-3260): asked before the launch, so a
-    # refused start leaves no session working an item still queued.
+    # refused start leaves no session working an item still queued. rc 7: a pass that picked it before
+    # the hold went pending reads a planned wait there, not a failed launch (start_item_done, ar-8741).
     hold=$(jq -r '.hold // empty' <<<"$it")
-    [ -z "$hold" ] || { say "start: $item waits on $hold; it starts once that clears"; return 1; }; start_merged "$item" "$it" && { exec 7>&-; return 4; }
+    [ -z "$hold" ] || { say "start: $item waits on $hold; it starts once that clears"; exec 7>&-; return 7; }; start_merged "$item" "$it" && { exec 7>&-; return 4; }
     hwhy=$(item_live_why "$it") && { say "start: $item $hwhy; it stays queued until that run ends"; exec 7>&-; return 6; }
     hwhy=''
   fi
@@ -567,6 +568,26 @@ ask_decisions() {
   return 0
 }
 
+# item_comments <item json> -> the comments left on the item since its last run started, oldest first and the
+# last five at most, or nothing. The cutoff is `started` (a re-attach of the live run) else `first_started`
+# (a requeued item: the queue drops `started` then), so a run is not read its own earlier words again;
+# an item that never ran gets them all. A requeued item keeps its FIRST start (the queue stores no later one), so
+# a twice-requeued item may replay a comment it already acted on: a repeat costs less than a lost direction, so
+# the cutoff is inclusive too. Canary, validate and trainee briefs return early and carry none: they are
+# machine-made, the task is their whole brief. agent-queue comment writes them, `show --json` and `list --json`
+# return them as `comments` (agent-queue docs/contract.md "Comments").
+item_comments() {
+  jq -r '((.started // .first_started // "") | .[0:19]) as $since
+    | [(.comments // [])[] | select(.at[0:19] >= $since)] | .[-5:]
+    | if length == 0 then empty else
+        ("Comments left on this item since its run began, oldest first (one you already acted on may repeat; the newest wins); a human comment is a direction to follow:",
+         (.[] | "  \(.at) \(.by): \(.text)")) end' <<<"$1"
+}
+
+# human_words <item json> <tags> -> what the human told this item since it last ran: the answers of the asks
+# that released it (ask_decisions), then its comments (item_comments).
+human_words() { ask_decisions "$2"; item_comments "$1"; }
+
 # cause_line <item> <tags>: a `cause` item's brief (fleet-triage triage queues one, the owner, for a red that came
 # back after TRIAGE_CAUSE_BACKS closes of its family): every close of its cause, or of its alert on any host, before
 # it was queued, read from the queue now (fleet-triage triage --backs; a superset of those triage counted to the
@@ -636,7 +657,7 @@ item_brief() {
     key=$(cut -d$'\x1f' -f4 <<<"$(item_board_row "$it")")
     jq -r .task <<<"$it"
     echo
-    ask_decisions "$tags"
+    human_words "$it" "$tags"
     echo "This runs in a Claude Code cloud session on a fresh clone of the repo: no local skills, hooks, agent-queue or agent-land. Follow the repo's own CLAUDE.md and tooling."
     echo "Work on a new branch, run the repo's own tests for what you changed, push, and open a pull request. Never merge it."
     echo "The PR body carries the line \"Item: $slug\"${key:+ and the line \"Task: $key\"}: fleet-dispatch finds the PR by that line, and the human's merge closes the item."
@@ -645,8 +666,8 @@ item_brief() {
   fi
   if [ -n "$(resume_thread "$it" "$harness")" ]; then resume_brief "$it"; return; fi
   case "$(jq -r 'select((.pr // "") != "") | (.pr_owner // "fix") as $o | select((.[$o + "_tries"] // "") != "") | $o' <<<"$it")" in
-  fix) fix_ci_brief "$it" "$harness"; awaiting_line "$it"; return ;;
-  land) land_brief "$it" "$harness"; awaiting_line "$it"; return ;;
+  fix) fix_ci_brief "$it" "$harness"; item_comments "$it"; awaiting_line "$it"; return ;;
+  land) land_brief "$it" "$harness"; item_comments "$it"; awaiting_line "$it"; return ;;
   esac
   if [[ "$tags" != *" red "* ]] && headless "$harness" && [ "$(item_tier "$it")" = 3 ]; then
     pr_only=' --pr-only'
@@ -670,7 +691,7 @@ item_brief() {
   fi
   jq -r .task <<<"$it"
   echo
-  ask_decisions "$tags"
+  human_words "$it" "$tags"
   handoff_line "$it"
   salvage_line "$it"
   lost_line "$it"
@@ -817,6 +838,7 @@ resume_brief() {
     echo "This is agent-queue item $slug. Your last run on it stopped before the item closed, and this run takes it up."
   fi
   ask_decisions " $tags "
+  item_comments "$1"
   [ "$mode" != plan ] || echo "If the human approved your plan, build it now. If they asked for changes, revise the plan and post it for approval again, the same way."
   if [ -n "$sv" ]; then
     echo "The current directory holds the work your last run left, checked out at ${sv##*@} (on ${sv%@*} on origin): build on it here. If a PR is already open from ${sv%@*}, push to that branch instead of opening a second one."
@@ -1059,7 +1081,7 @@ start_job_item() {
   st=$(jq -r .state <<<"$it")
   [ "$st" = queued ] || { say "start: $1 is $st, not queued"; return 1; }
   hold=$(jq -r '.hold // empty' <<<"$it")
-  [ -z "$hold" ] || { say "start: $1 waits on $hold; it starts once that clears"; return 1; }
+  [ -z "$hold" ] || { say "start: $1 waits on $hold; it starts once that clears"; return 7; }   # rc 7 as start_load_item
   DRY=${DRY:-0}
   start_job "$it"
 }
