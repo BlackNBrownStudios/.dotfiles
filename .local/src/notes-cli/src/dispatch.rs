@@ -5,9 +5,9 @@ use crate::agent_sheet::Lane;
 use crate::project_tasks::Pick;
 use crate::{
     archive, backfill, backlog, board, clickup, comms, config, daily, doctor, find, focus,
-    focus_move, focus_sweep, improve, inbox, index, ingest, lab_refresh, logging, meeting, outbox,
-    phone, project_space, project_tasks, projects, propose, report, shipped, show, standing, steps,
-    tags, zettel,
+    focus_move, focus_sweep, improve, inbox, index, ingest, lab_refresh, meeting, outbox, phone,
+    project_space, project_tasks, projects, propose, report, shipped, show, standing, steps, tags,
+    zettel,
 };
 use crate::{
     ptask_add, ptask_close, ptask_move, ptask_tag, read_stdin, summarize_nightly, ClickupCmd, Cmd,
@@ -16,7 +16,7 @@ use crate::{
 use anyhow::{bail, Result};
 
 type Prof = config::Profile;
-type Log = logging::Logger;
+type Log = agent_core::cli::Logger;
 
 /// What a ptask verb on one sheet needs: where it writes, who writes, and how a query finds a row.
 struct PtaskCtx<'a> {
@@ -224,7 +224,7 @@ fn write_lock(prof: &Prof, sub: &Option<PtaskCmd>) -> Result<Option<crate::md::F
             | PtaskCmd::Redate { dry_run: true, .. }
             | PtaskCmd::OneSheet { apply: false },
         ) => None,
-        Some(_) => Some(project_tasks::lock(prof)?),
+        Some(_) => Some(prof.lock(project_tasks::LOCK)?),
     })
 }
 
@@ -389,7 +389,7 @@ fn cmd_ptask_file(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
     };
     let q = query.join(" ");
     let pick = if ctx.exact {
-        Pick::Exact(q.trim_end().to_string())
+        Pick::Exact(q.trim().to_string())
     } else {
         Pick::new(&q, false)?
     };

@@ -11,11 +11,11 @@
 
 use crate::agent_sheet::Lane;
 use crate::config::Profile;
-use crate::logging::Logger;
 use crate::md::{self, is_match};
 use crate::project_sweep;
 use crate::projects;
 use crate::sheet::{self, V};
+use agent_core::cli::Logger;
 use anyhow::{bail, Context, Result};
 use std::collections::HashSet;
 use std::fs;

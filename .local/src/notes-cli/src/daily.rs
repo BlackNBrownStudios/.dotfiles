@@ -34,10 +34,10 @@
 //! quick links, which the Board's per-project headings and the project index both carry).
 
 use crate::config::{self, Profile};
-use crate::logging::Logger;
 use crate::md;
 use crate::status;
 use crate::sweep;
+use agent_core::cli::Logger;
 use anyhow::{Context, Result};
 use chrono::{Local, NaiveDate};
 use std::fs;
@@ -165,7 +165,7 @@ fn create_note(p: &Profile, log: &Logger, today: NaiveDate, note: &Path) -> Resu
         let swept = crate::focus_sweep::sweep_content(&content);
         // Raw, blanks kept: a blank between rows is a group break the human made, and it
         // carries with the rows (the sweep after creation trims it where it no longer splits).
-        if let Some(lines) = md::capture(swept.as_ref().unwrap_or(&content), "Focus") {
+        if let Some(lines) = md::capture(swept.as_ref().unwrap_or(&content), md::FOCUS) {
             let lines: Vec<String> = lines.into_iter().map(String::from).collect();
             let carried = carry_focus(&lines, today, prev_date);
             (focus_keep, focus_defer) = route_by_due(&carried, today);
@@ -206,7 +206,7 @@ fn create_note(p: &Profile, log: &Logger, today: NaiveDate, note: &Path) -> Resu
     focus_keep.extend(unseen(promoted, &mut focus_keys));
 
     // The BACKLOG returns what sat there `MAX_DAYS`, at #low, so a someday list cannot bury a task.
-    let _backlog_lock = crate::backlog::lock(p)?;
+    let _backlog_lock = p.lock(crate::backlog::LOCK)?;
     let backlog_before = fs::read_to_string(&p.backlog).unwrap_or_default();
     let (returned, backlog_after) = crate::backlog::stale(&backlog_before, today);
     let n_returned = returned.iter().filter(|l| md::is_task(l)).count();
@@ -710,13 +710,25 @@ pub(crate) fn watches_page(p: &Profile) -> status::Page {
 /// Every profile's project dirs, by name: the chain event log is the machine's, so a filing can
 /// land in any profile's project.
 pub(crate) fn all_project_dirs() -> Vec<(String, PathBuf)> {
-    crate::config::all_profile_names()
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|n| crate::config::resolve(Some(n)).ok())
-        .flat_map(|p| discover_project_dirs(&p))
-        .filter_map(|(name, summary)| Some((name, summary.parent()?.to_path_buf())))
-        .collect()
+    let all = profile_project_dirs().unwrap_or_default();
+    all.into_iter().map(|(_, name, dir)| (name, dir)).collect()
+}
+
+/// Every project of every profile as `(profile, project, dir)`, in profile order; a profile that
+/// does not resolve is skipped.
+pub(crate) fn profile_project_dirs() -> Result<Vec<(String, String, PathBuf)>> {
+    let mut out = Vec::new();
+    for name in crate::config::all_profile_names()? {
+        let Ok(p) = crate::config::resolve(Some(&name)) else {
+            continue;
+        };
+        for (proj, summary) in discover_project_dirs(&p) {
+            if let Some(dir) = summary.parent() {
+                out.push((name.clone(), proj, dir.to_path_buf()));
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// The inbox page, its score read only when the page will be published ([`inbox_present`]).
@@ -970,7 +982,7 @@ fn inbox_captures(p: &Profile, today: &str) -> Vec<String> {
         .filter(|l| l.trim_start().starts_with("- "))
         .filter_map(|line| {
             let core = inbox_core(line)?;
-            let suffix = inbox_session(line)
+            let suffix = md::comment_marker(line, "session")
                 .map(|id| format!(" (sess {})", id.split('-').next().unwrap_or(&id)))
                 .unwrap_or_default();
             Some(format!("captured: {core}{suffix}"))
@@ -1239,23 +1251,10 @@ const SHEET_ACTIONS_SHOWN: usize = 10;
 /// session's new row on a human sheet, is not told twice here.
 fn sheet_actions(events: &[crate::ingest::Event]) -> Vec<String> {
     // A sweep wrote no sheet itself: its summary is on Log, a stopped one on the pipeline line.
-    const INTAKE: [&str; 13] = [
-        "split",
-        "joined",
-        "moved",
-        "filed",
-        "dup",
-        "planned",
-        "left",
-        "asked",
-        "dropped",
-        "refused",
-        "answered",
-        "sweep",
-        "sweep-stopped",
-    ];
+    // An inbox line dropped is intake too.
     let told_above = |i: usize, e: &crate::ingest::Event| {
-        INTAKE.contains(&e.action.as_str())
+        agent_core::lines::INTAKE_STEPS.contains(&e.action.as_str())
+            || e.action == "dropped"
             || session_intake(e)
             || (e.action == "added"
                 && (e.from == "outbox"
@@ -1354,20 +1353,6 @@ fn inbox_core(line: &str) -> Option<String> {
         None
     } else {
         Some(rest.to_string())
-    }
-}
-
-/// Extract the full session id from a `<!-- session:ID -->` marker on a line, if present.
-fn inbox_session(line: &str) -> Option<String> {
-    let marker = "<!-- session:";
-    let i = line.find(marker)?;
-    let after = &line[i + marker.len()..];
-    let end = after.find("-->")?;
-    let id = after[..end].trim();
-    if id.is_empty() {
-        None
-    } else {
-        Some(id.to_string())
     }
 }
 

@@ -2,6 +2,13 @@
 # fleet-sessions lib/facts.sh: Per-session facts collect reads that are not PRs: asks, panes, git checkout state, main health, queue item and plan, parked lines and remote panels.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
+# has_commit <repo> <sha> -> 0 when the repo already holds that commit. GIT_NO_LAZY_FETCH=1: in a blob:none
+# clone a missing commit reads absent instead of lazy-fetching a pack, which timed the tick out at 120 s
+# (2026-12-07, razer-laptop, a 56802-object pack). Same as .local/lib/fleet-worker-panel.sh:197.
+has_commit() { GIT_NO_LAZY_FETCH=1 git -C "$1" cat-file -e "$2^{commit}" 2>/dev/null; }
+# is_ancestor <repo> <sha> <sha> -> 0 when the first is an ancestor of the second; a commit the clone lacks fails, never fetches.
+is_ancestor() { GIT_NO_LAZY_FETCH=1 git -C "$1" merge-base --is-ancestor "$2" "$3" 2>/dev/null; }
+
 # --- facts ------------------------------------------------------------------------------
 # asks_for <claude session id> -> the ids of its pending asks, one per line. Only the
 # asking session owns an ask. The tmux session name is not a fallback: every window in it
@@ -176,10 +183,10 @@ main_health_fill() {
     named=""
     if [ -n "$FLEET_DEPLOY_PROBES" ] && [[ $wf =~ $FLEET_DEPLOY_PROBES ]]; then range="probes a deployment"
     elif [ "$green" = - ]; then range="no green in window"
-    elif ! git -C "$dir" cat-file -e "$red^{commit}" 2>/dev/null \
-         || ! git -C "$dir" cat-file -e "$green^{commit}" 2>/dev/null; then range="range not in clone"
+    elif ! has_commit "$dir" "$red" \
+         || ! has_commit "$dir" "$green"; then range="range not in clone"
     else
-      range="$(git -C "$dir" log --format=%s "$green..$red" | grep -oE '\(#[0-9]+\)$' | tr -dc '0-9\n' | sort -un | tr '\n' ' ')"
+      range="$(GIT_NO_LAZY_FETCH=1 git -C "$dir" log --format=%s "$green..$red" 2>/dev/null | grep -oE '\(#[0-9]+\)$' | tr -dc '0-9\n' | sort -un | tr '\n' ' ')"
       range="${range% }"
       if [ -z "$range" ]; then range="no PR in range"
       elif [ "$(wc -w <<<"$range")" -le "$FLEET_SUSPECTS_MAX" ]; then named="$range"; range="#${range// / #}"
@@ -320,29 +327,31 @@ in_checkout() {
 # A worker's checkout passes its <head> and <upstream branch> (worker_git_facts); <dir> is then this
 # machine's clone of its repo, which may not have that head.
 pr_of_head() {
-  local d="$1" branch="$2" head="${3:-}" up="${4:-}" row s o hit prs named
+  local d="$1" branch="$2" head="${3:-}" up="${4:-}" row s o hit key named
   if [ -z "$head" ]; then
     head="$(git -C "$d" rev-parse HEAD 2>/dev/null)" || return 0
     up="$(git -C "$d" rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' 2>/dev/null)"; up="${up#*/}"
   fi
   # The PR store lists every PR of the repo (thousands of rows): awk picks the few rows a bash
-  # read loop would have walked one by one (849K of a pass's 1M trace lines, 2026-11-16).
-  prs="$(prs_for "$d")"
-  [ -n "$prs" ] || return 0
-  hit="$(awk -F'\t' -v h="$head" '$5 == h { print; exit }' <<<"$prs")"
+  # read loop would have walked one by one (849K of a pass's 1M trace lines, 2026-11-16), from the
+  # pass file, not a copy through $(...) and here-strings (half of the lookup's 70 ms, ar-8333).
+  key="$(prs_key "$d")" || return 0
+  prs_fill "$d" "$key"
+  [ -s "$key" ] || return 0
+  hit="$(awk -F'\t' -v h="$head" '$5 == h { print; exit }' "$key")"
   [ -z "$hit" ] || { printf '%s\n' "$hit"; return; }
   # A branch cut from the default branch tracks it: that name is no PR of its own.
   if [ -n "$up" ]; then hit="$(default_base "$d")"; [ "$up" != "${hit#*/}" ] || up=""; fi
   # Names go in by ENVIRON, not -v, which would read a backslash in a branch name as an escape.
-  named="$(PR_BRANCH="$branch" PR_UP="$up" awk -F'\t' 'BEGIN { b = ENVIRON["PR_BRANCH"]; u = ENVIRON["PR_UP"] } $1 == b || (u != "" && $1 == u)' <<<"$prs")"
+  named="$(PR_BRANCH="$branch" PR_UP="$up" awk -F'\t' 'BEGIN { b = ENVIRON["PR_BRANCH"]; u = ENVIRON["PR_UP"] } $1 == b || (u != "" && $1 == u)' "$key")"
   [ -n "$named" ] || return 0
   while IFS= read -r row; do
     IFS=$'\t' read -r _ _ s _ o _ <<<"$row"
-    [ "$s" = OPEN ] && git -C "$d" merge-base --is-ancestor "$head" "$o" 2>/dev/null && { printf '%s\n' "$row"; return; }
+    [ "$s" = OPEN ] && is_ancestor "$d" "$head" "$o" && { printf '%s\n' "$row"; return; }
   done <<<"$named"
   while IFS= read -r row; do
     IFS=$'\t' read -r _ _ s _ o _ <<<"$row"
-    if [ "$s" = CLOSED ] && ! git -C "$d" merge-base --is-ancestor "$head" "$o" 2>/dev/null; then continue; fi
+    if [ "$s" = CLOSED ] && ! is_ancestor "$d" "$head" "$o"; then continue; fi
     printf '%s\n' "$row"; return
   done <<<"$named"
 }
@@ -357,9 +366,9 @@ pr_for_head() {
   local d="$1" branch="$2" ahead="$3" head="${4:-HEAD}" up="${5:-}" row s o held
   row="$(pr_of_head "$d" "$branch" "${4:-}" "$up")"
   IFS=$'\t' read -r _ _ s _ o _ <<<"$row"
-  [ "$ahead" -gt 0 ] && git -C "$d" cat-file -e "$head^{commit}" 2>/dev/null || { [ -z "$row" ] || printf '%s\n' "$row"; return 0; }
-  if [ -z "$row" ] || { [ "$s" != OPEN ] && git -C "$d" cat-file -e "$o^{commit}" 2>/dev/null \
-       && ! git -C "$d" merge-base --is-ancestor "$head" "$o" 2>/dev/null; }; then
+  [ "$ahead" -gt 0 ] && has_commit "$d" "$head" || { [ -z "$row" ] || printf '%s\n' "$row"; return 0; }
+  if [ -z "$row" ] || { [ "$s" != OPEN ] && has_commit "$d" "$o" \
+       && ! is_ancestor "$d" "$head" "$o"; }; then
     held="$(pr_holding_head "$d" "$head")"
     [ -z "$held" ] || row="$held"
   fi
@@ -371,14 +380,21 @@ pr_for_head() {
 # branch built on it (ar-82: agent-51 feat/tourney-daily-cap inside #1674). pr_for_head asks only
 # when HEAD has files the base lacks, so a HEAD still on the base, held by every PR, never asks.
 # A worker's checkout passes its <head>, as pr_of_head.
+# One walk answers for every open PR: the heads this clone has (cat-file), then those that descend from HEAD
+# (rev-list --ancestry-path lists a tip only when HEAD is its ancestor), where a merge-base call per PR cost
+# 230 ms on dotfiles' 57 open PRs (ar-8333).
 pr_holding_head() {
-  local d="$1" head="${2:-}" row o hit=""
-  [ -n "$head" ] || head="$(git -C "$d" rev-parse HEAD 2>/dev/null)" || return 0
-  while IFS= read -r row; do
-    IFS=$'\t' read -r _ _ _ _ o _ <<<"$row"
-    git -C "$d" merge-base --is-ancestor "$head" "$o" 2>/dev/null && hit="$row"
-  done < <(prs_for "$d" | awk -F'\t' '$3 == "OPEN"')   # newest first, so the last hit is the oldest
-  [ -z "$hit" ] || printf '%s\n' "$hit"
+  local d="$1" head key heads desc
+  head="$(GIT_NO_LAZY_FETCH=1 git -C "$d" rev-parse -q --verify "${2:-HEAD}^{commit}" 2>/dev/null)" || return 0
+  key="$(prs_key "$d")" || return 0
+  prs_fill "$d" "$key"
+  heads="$(awk -F'\t' '$3 == "OPEN" { print $5 }' "$key" \
+    | GIT_NO_LAZY_FETCH=1 git -C "$d" cat-file --batch-check='%(objectname) %(objecttype)' 2>/dev/null | awk '$2 == "commit" { print $1 }')"
+  [ -n "$heads" ] || return 0
+  # shellcheck disable=SC2086  # one sha a word
+  desc="$(GIT_NO_LAZY_FETCH=1 git -C "$d" rev-list --ancestry-path "^$head" $heads 2>/dev/null)" || return 0
+  # Rows are newest first, so the last hit is the oldest.
+  printf '%s\n%s\n' "$head" "$desc" | awk -F'\t' 'NR == FNR { if ($1 != "") held[$1]; next } $3 == "OPEN" && $5 in held { hit = $0 } END { if (hit != "") print hit }' - "$key"
 }
 
 # merged_inpr <state> <ahead> <based> -> 1 when a HEAD past its PR head is still nothing new: the PR is
@@ -416,9 +432,9 @@ git_facts() {
     # remote holds commits this clone lacks, which is also "nothing new here". HEAD already
     # in the base is landed too: a reused slot branch keeps its name, so its newest PR by
     # name is an old one whose head this HEAD has moved past.
-    if [ "$head" != "$oid" ] && git -C "$d" cat-file -e "$oid^{commit}" 2>/dev/null \
-       && ! git -C "$d" merge-base --is-ancestor HEAD "$oid" 2>/dev/null \
-       && ! git -C "$d" merge-base --is-ancestor HEAD "$base" 2>/dev/null; then inpr=0; fi
+    if [ "$head" != "$oid" ] && has_commit "$d" "$oid" \
+       && ! is_ancestor "$d" HEAD "$oid" \
+       && ! is_ancestor "$d" HEAD "$base"; then inpr=0; fi
   fi
   [ "$inpr" = 0 ] && inpr="$(merged_inpr "${state:-}" "$ahead" "$(git -C "$d" merge-base HEAD "$base" >/dev/null 2>&1 && echo 1)")"
   echo "1 $dirty $ahead ${pr:--} ${state:--} ${ci:--} $inpr ${branch:--} $(sync_facts "$d" "$base") ${oid:--} $(dirty_names "$paths")"
@@ -464,10 +480,10 @@ worker_git_facts() {
     [ "${state:-}" = OPEN ] && ci="$(open_pr_ci "$d" "$prb" "$pr" "$oid" "$ci" "$red" "$shell" "$chain")"
   fi
   if [ "${oid:--}" != - ] && [ "$head" != "$oid" ]; then
-    if git -C "$d" cat-file -e "$head^{commit}" 2>/dev/null; then
-      git -C "$d" cat-file -e "$oid^{commit}" 2>/dev/null \
-        && ! git -C "$d" merge-base --is-ancestor "$head" "$oid" 2>/dev/null \
-        && ! git -C "$d" merge-base --is-ancestor "$head" "$(default_base "$d")" 2>/dev/null && inpr=0
+    if has_commit "$d" "$head"; then
+      has_commit "$d" "$oid" \
+        && ! is_ancestor "$d" "$head" "$oid" \
+        && ! is_ancestor "$d" "$head" "$(default_base "$d")" && inpr=0
     elif [ "$unpushed" -gt 0 ]; then inpr=0; fi
   fi
   [ "$inpr" = 0 ] && inpr="$(merged_inpr "${state:-}" "$ahead" "$based")"
@@ -490,6 +506,7 @@ activity_line() {
   if [ "$d" != - ]; then
     [ "$head" != - ] || head="$(git -C "$d" rev-parse -q --verify HEAD 2>/dev/null || echo -)"
     if [ "$head" != - ] && runs="$(branch_runs "$d" "$br")"; then
+      # bounded: a number, flag or timestamp
       ci="$(jq -r --arg h "$head" --argjson now "$now" '
         map(select(.headSha == $h))
         | (map(select(.status != "completed")) | sort_by(.createdAt)) as $open

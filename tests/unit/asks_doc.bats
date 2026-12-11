@@ -1,8 +1,8 @@
 #!/usr/bin/env bats
 # An ask's lifecycle has one home, the LIFECYCLE line of agent-ask's header; ARCHITECTURE.md's
 # Asks section (private overlay) points at it. This checks that the line names exactly the
-# statuses agent-ask writes, and that the section's lifecycle sentence names each of them, from the
-# files as text.
+# statuses agent-ask writes (its bash, and the Rust ops it calls: fleet src/ask, test modules cut
+# off), and that the section's lifecycle sentence names each of them, from the files as text.
 # The section check skips where the private overlay is absent (public CI).
 
 setup() {
@@ -27,6 +27,8 @@ lifecycle_states() {
     grep -oE "printf 'status: [a-z]+" "$code" | sed 's/.* //'
     grep -oE 'fm_set "\$[a-z]+" status [a-z]+' "$code" | sed 's/.* //'
     grep -oE 'close_ask [a-z]+ ' "$code" | sed 's/close_ask //; s/ $//'
+    for rs in "$PUB"/.local/src/fleet/src/ask/*.rs; do sed '/#\[cfg(test)\]/q' "$rs"; done |
+      grep -oE 'pair\("status", "[a-z]+"\)|closed\("[a-z]+"|close\(env, "[a-z]+"' | sed -E 's/.*"([a-z]+)"\)?$/\1/'
   } | sort -u)
   [ -n "$written" ]
   run diff <(lifecycle_states) <(echo "$written")

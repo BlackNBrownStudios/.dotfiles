@@ -246,9 +246,9 @@ pub(super) fn consumers(c: &Consumers, open: bool, p: Palette, w: usize) -> Vec<
         out.push(Line::raw(""));
         return out;
     }
-    for e in c.stale.iter().chain(&c.errors) {
-        out.push(clip_line(Line::styled(e.clone(), p.warn()), w));
-    }
+    let errors = c.errors.iter().map(ToString::to_string);
+    let warn = |e: String| clip_line(Line::styled(e, p.warn()), w);
+    out.extend(c.stale.iter().cloned().chain(errors).map(warn));
     let rows = c
         .rows
         .iter()

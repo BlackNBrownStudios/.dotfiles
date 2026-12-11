@@ -313,49 +313,100 @@ load 'common'
   assert_line 'refused the jump is floaty'
 }
 
-# A daily quota holds a line and never demotes it (ar-6777): 11-28/29 sent 137 such lines to
-# improvements.md and left 114 more in the inbox, never asked again.
-@test "daily cap: a line past its board's cap is held in its inbox, a repeat of it with it, asked again only once the board has room (ar-6777)" {
-  settings set intake.daily_cap 0 >/dev/null
-  sheet '- [ ] chore(ui): a nicer empty state #agent #from/ab12cd34\n- [ ] chore(ui): an empty state that reads nicer #agent #from/ef56ab78\n' ''
-  answer '{"n": 1, "action": "file", "rows": ["chore(ui): a nicer empty state #size/s #normal"], "lane": "agent"}' \
+# A board's own refusal holds a critical line and never demotes it (ar-6777): 11-28/29 sent 137 such
+# lines to improvements.md and left 114 more in the inbox, never asked again. No triage code reads the
+# daily cap (ar-8271): a paused board is the refusal it waits out.
+@test "intake paused: a critical line its paused board refuses is left in its inbox, a repeat of it with it, asked again once the board reopens (ar-6777)" {
+  sheet '- [ ] fix(ui): the empty state crashes the lobby #agent #from/ab12cd34\n- [ ] fix(ui): the lobby empty state crashes #agent #from/ef56ab78\n' ''
+  notes projects --intake scratch --set paused >/dev/null   # after sheet, which writes the page head
+  answer '{"n": 1, "action": "file", "rows": ["fix(ui): the empty state crashes the lobby #size/s #high #why/runtime-fault"], "lane": "agent"}' \
     '{"n": 2, "action": "dup", "line": 1}'
   run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
   assert_success
-  assert_output --partial 'scratch: held, its board has room for 0 new agent rows today (intake.daily_cap)'
+  assert_output --partial 'scratch: left in its inbox, paused: scratch: '
+  assert_output --partial 'is paused for intake'
   assert_output --partial 'left 2, refused 0'
-  assert_output --partial 'improvements 0, held 2'
-  [ ! -e "$PROJ/scratch/improvements.md" ] || ! grep -q 'empty state' "$PROJ/scratch/improvements.md" || fail "the cap demoted the line"
-  [ "$(inbox | grep -c 'empty state')" = 2 ] || fail "a held line left the inbox: $(cat "$SHEET")"
+  assert_output --partial 'improvements 0,'
+  [ ! -e "$PROJ/scratch/improvements.md" ] || ! grep -q 'empty state' "$PROJ/scratch/improvements.md" || fail "the pause demoted the line"
+  [ "$(inbox | grep -c 'empty state')" = 2 ] || fail "a paused line left the inbox: $(cat "$SHEET")"
   run jq -r 'select(.action == "left") | .why' "$HOME/.local/state/notes/ingest.jsonl"
-  [ "$(grep -c '^held: cap scratch: ' <<<"$output")" = 2 ] || fail "both lines should be held on the cap: $output"
-  # No room yet: neither line goes to the model again, though this script did not change.
+  [ "$(grep -c '^paused: scratch: ' <<<"$output")" = 2 ] || fail "both lines should wait on the pause: $output"
+  # Still paused: neither line goes to the model again, though this script did not change.
   run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
   assert_success
-  [ "$(wc -l <"$NOTES_FIXTURE/model.log")" = 1 ] || fail "a held line was asked with no room"
-  # The two lines are still held, so the sweep says so rather than `left 0, held 0` (ar-8223).
-  assert_output --partial 'improvements 0, held 2'
-  # Room opens: both are asked again, the line is filed and its repeat joins it.
-  settings set intake.daily_cap 10 >/dev/null
+  [ "$(wc -l <"$NOTES_FIXTURE/model.log")" = 1 ] || fail "a paused line was asked while its board stayed paused"
+  # The board reopens: both are asked again, the line is filed and its repeat joins it.
+  notes projects --intake scratch --set open >/dev/null
   run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
   assert_success
-  [ "$(wc -l <"$NOTES_FIXTURE/model.log")" = 2 ] || fail "the held lines were not asked again once the board had room"
-  assert_output --partial 'held 0'
+  [ "$(wc -l <"$NOTES_FIXTURE/model.log")" = 2 ] || fail "the paused lines were not asked again once the board reopened"
   run inbox
   refute_output --partial 'empty state'
-  grep -q 'chore(ui): a nicer empty state' "$PROJ/scratch/agent/README.md" || fail "the line was not filed once room opened"
+  grep -q 'fix(ui): the empty state crashes the lobby' "$PROJ/scratch/agent/README.md" || fail "the line was not filed once the board reopened"
 }
 
-@test "daily cap: a line split into more rows than the board's room is held, and not asked again while the room is short of them (ar-6777)" {
-  settings set intake.daily_cap 1 >/dev/null
-  sheet '- [ ] chore(ui): a nicer empty state and lobby list #agent #from/ab12cd34\n' ''
-  answer '{"n": 1, "action": "file", "rows": ["chore(ui): a nicer empty state #size/s #normal", "chore(ui): a nicer lobby list #size/s #normal"], "lane": "agent"}'
+# The human, 2026-12-08: a non-critical follow-up goes to improvements, never waits in the inbox, so
+# a line on a paused board meets the gate first and is kept as an improvement.
+@test "intake paused: a non-critical line on a paused board meets the gate and is kept as an improvement, not left" {
+  sheet '- [ ] chore(ui): a nicer empty state #agent #from/ab12cd34\n' ''
+  notes projects --intake scratch --set paused >/dev/null   # after sheet, which writes the page head
+  answer '{"n": 1, "action": "file", "rows": ["chore(ui): a nicer empty state #size/s #normal"], "lane": "agent"}'
   run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
   assert_success
-  assert_output --partial 'scratch: held, its board has room for 1 new agent rows today (intake.daily_cap)'
+  assert_output --partial 'left 0,'
+  grep -q 'a nicer empty state' "$PROJ/scratch/improvements.md" || fail "the line was not kept as an improvement"
+  run inbox
+  refute_output --partial 'empty state'
+}
+
+# notes asks the gate of every row before the board's refusal of any (filing.rs followup_refusal), so a
+# split's unevidenced row is the gate's refusal, not hidden behind the pause its critical row meets.
+@test "intake paused: a split with one non-critical row on a paused board meets the gate and is kept as an improvement" {
+  sheet '- [ ] feat(ui): a lobby filter and a nicer empty state #agent #from/ab12cd34\n' ''
+  notes projects --intake scratch --set paused >/dev/null   # after sheet, which writes the page head
+  answer '{"n": 1, "action": "file", "rows": ["feat(ui): a lobby filter #size/s #high #why/blocks-work", "chore(ui): a nicer empty state #size/s #normal"], "lane": "agent"}'
   run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
   assert_success
-  [ "$(wc -l <"$NOTES_FIXTURE/model.log")" = 1 ] || fail "a line held for 2 rows was asked again with room for 1"
+  assert_output --partial 'left 0,'
+  grep -q 'a lobby filter and a nicer empty state' "$PROJ/scratch/improvements.md" || fail "the line was not kept as an improvement"
+}
+
+# The gate judged the model's row and notes improve the line, so a health line whose row lost its
+# number was refused by both and waited in the inbox: 56 did on 2026-12-08.
+@test "a health-work line whose filed row drops its number passes the gate as improve judges it (negative control: a polish line is kept)" {
+  sheet '- [ ] fix(ci): the smoke job fails 3 of 23 runs on a transient 502 #agent #from/ab12cd34\n- [ ] chore(ui): a nicer empty state #agent #from/ab12cd34\n' ''
+  answer '{"n": 1, "action": "file", "rows": ["fix(ci): the smoke job survives a transient 5xx #size/s #normal"], "lane": "agent"}' \
+    '{"n": 2, "action": "file", "rows": ["chore(ui): a nicer empty state #size/s #normal"], "lane": "agent"}'
+  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
+  assert_success
+  assert_output --partial 'improvements 1'
+  run cat "$PROJ/scratch/agent/README.md"
+  assert_output --partial 'survives a transient 5xx'
+  refute_output --partial 'empty state'
+  grep -q 'a nicer empty state' "$PROJ/scratch/improvements.md" || fail "the polish line was not kept as an improvement"
+  ! grep -q 'transient 502' "$PROJ/scratch/improvements.md" || fail "the health line was also kept as an improvement"
+  run inbox
+  refute_output --partial 'transient 502'
+  refute_output --partial 'empty state'
+}
+
+@test "a health-work line the model splits files every row, judged on the line as improve judges it (negative control: a polish line split the same way is kept as an improvement)" {
+  sheet '- [ ] fix(ci): the smoke job fails 3 of 23 runs on a transient 502, and a nicer empty state #agent #from/ab12cd34\n- [ ] chore(ui): a nicer empty state and a lobby filter #agent #from/ab12cd34\n' ''
+  answer '{"n": 1, "action": "file", "rows": ["fix(ci): the smoke job survives a transient 5xx #size/s #normal", "chore(ui): a nicer empty state #size/s #normal"], "lane": "agent"}' \
+    '{"n": 2, "action": "file", "rows": ["chore(ui): a nicer empty state #size/s #normal", "feat(ui): a lobby filter #size/s #normal"], "lane": "agent"}'
+  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
+  assert_success
+  assert_output --partial 'filed 1'
+  assert_output --partial 'improvements 1'
+  assert_output --partial 'left 0'
+  run cat "$PROJ/scratch/agent/README.md"
+  assert_output --partial 'survives a transient 5xx'
+  refute_output --partial 'lobby filter'
+  grep -q 'a nicer empty state and a lobby filter' "$PROJ/scratch/improvements.md" || fail "the polish line was not kept as an improvement"
+  ! grep -q 'transient 502' "$PROJ/scratch/improvements.md" || fail "the health line was also kept as an improvement"
+  run inbox
+  refute_output --partial 'transient 502'
+  refute_output --partial 'lobby filter'
 }
 
 @test "a filed want is stamped #requested by the writer on the agent board, and its channel is recorded" {
@@ -442,8 +493,8 @@ load 'common'
   # only epics, dropped it, so every child landed under its standing epic and the L row stayed unsplit.
   sheet '- [ ] feat(ui): the stage cells on /book #of/sc-3 #pts/3 #size/m #normal #agent #from/ar-5404\n- [ ] feat(ui): the Kelly cell on /book #of/sc-3 #size/s #normal #agent #from/ar-5404\n' \
     '- [ ] epic(ui): the book page #size/xl <!-- id:sc-9 -->\n- [ ] feat(ui): odds per stage on /book #pts/8 #size/l #of/sc-9 #normal <!-- id:sc-3 -->\n'
-  answer '{"n": 1, "action": "file", "rows": ["feat(ui): show the stage cells on /book #size/m #normal"], "lane": "agent"}' \
-    '{"n": 2, "action": "file", "rows": ["feat(ui): show the Kelly cell on /book #size/s #normal #of/sc-9"], "lane": "agent"}'
+  answer '{"n": 1, "action": "file", "rows": ["feat(ui): show the stage cells on /book #size/m #high #why/runtime-fault"], "lane": "agent"}' \
+    '{"n": 2, "action": "file", "rows": ["feat(ui): show the Kelly cell on /book #size/s #high #why/runtime-fault #of/sc-9"], "lane": "agent"}'
   run "$TRIAGE"
   assert_success
   assert_output --partial 'filed 2, left 0, refused 0'
@@ -483,7 +534,7 @@ load 'common'
 @test "a split line's own #of/ files no new epic and never turns an empty row into a bare tag" {
   sheet '- [ ] feat(ui): the stage cells on /book #of/sc-3 #size/m #normal #agent #from/ar-5404\n- [ ] feat(ui): the odds legend on /book #of/sc-3 #size/s #normal #agent #from/ar-5404\n' \
     '- [ ] feat(ui): odds per stage on /book #pts/8 #size/l #normal <!-- id:sc-3 -->\n'
-  answer '{"n": 1, "action": "file", "rows": ["feat(ui): show the stage cells on /book #size/m #normal"], "lane": "agent", "epic": "epic(ui): a book page people can read"}' \
+  answer '{"n": 1, "action": "file", "rows": ["feat(ui): show the stage cells on /book #size/m #high #why/runtime-fault"], "lane": "agent", "epic": "epic(ui): a book page people can read"}' \
     '{"n": 2, "action": "file", "rows": [""], "lane": "agent"}'
   run "$TRIAGE"
   assert_success
@@ -498,7 +549,7 @@ load 'common'
 @test "negative control: a line's #of/ naming a closed or unknown row leaves the model's epic pick" {
   sheet '- [ ] fix(audio): the gun sound is off #of/sc-4 #agent #from/ab12cd34\n- [ ] fix(ui): the menu flickers #of/sc-404 #agent #from/ab12cd34\n' \
     '- [ ] epic(audio): the sound pass #size/l <!-- id:sc-9 -->\n- [x] fix(audio): an old sound bug <!-- id:sc-4 done:2026-11-01 -->\n'
-  answer '{"n": 1, "action": "file", "rows": ["fix(audio): the gun sound is off #high #size/s #of/sc-9"]}' \
+  answer '{"n": 1, "action": "file", "rows": ["fix(audio): the gun sound is off #high #why/runtime-fault #size/s #of/sc-9"]}' \
     '{"n": 2, "action": "file", "rows": ["fix(ui): the menu flickers #low #size/s"]}'
   run "$TRIAGE"
   assert_success
@@ -509,18 +560,22 @@ load 'common'
 }
 
 # Two open rows filed from two lines of one item are its passes, never each other's dup (ar-5824).
-@test "session line: a health-work line with an improvement verdict stays where it is and files nothing (negative control: polish is kept)" {
+# notes improve refuses what the gate admits, so a line left on that refusal would wait forever: 48
+# did on 2026-12-08, skipped by every later sweep.
+@test "session line: a health-work line with an improvement verdict goes to filing, here the planner for its brief (negative control: polish is kept)" {
   sheet '- [ ] chore(ui): meet the prod stage standard #agent #from/ab12cd34\n- [ ] chore(ui): a nicer empty state #agent #from/ab12cd34\n' ''
   answer '{"n": 1, "action": "improvement", "project": "scratch", "why": "a nice-to-have"}' \
     '{"n": 2, "action": "improvement", "project": "scratch", "why": "polish nobody asked for"}'
   run "$TRIAGE"
   assert_success
+  assert_output --partial 'left in the inbox for the planner: chore(ui): meet the prod stage standard'
   assert_output --partial 'improvements 1'
   run cat "$PROJ/scratch/improvements.md"
   assert_output --partial 'a nicer empty state'
   refute_output --partial 'stage standard'
+  run grep -c '"why":"plan: lane agent; the door: .*board work, not an improvement' "$HOME/.local/state/notes/ingest.jsonl"
+  assert_output 1
   run inbox
-  assert_output --partial 'meet the prod stage standard'
   refute_output --partial 'empty state'
 }
 

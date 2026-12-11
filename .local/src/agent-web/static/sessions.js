@@ -9,7 +9,7 @@ const sst = tblTab({
   tab: "sessions", id: "sessions", el: "ov-sessions", on: "scroll", api: "/api/sessions/table", hint: "search, or project:dotfiles pr:open item:none",
   wait: "Loading the sessions.", state: { cap: null, capErr: null, snap: null, snapErr: null },
   // With a session open beside the list and no page asked for, the server sends the page holding it.
-  params: (p) => { if (st.sel && SPLIT.matches && !p.has("pg")) p.set("sel", sessionId(st.sel)); },
+  params: (p) => { if (sideWanted() && !p.has("pg")) p.set("sel", sessionId(st.sel)); },
   shown: () => !st.sel && sessShows("sessions"), got: (t) => setBuckets(t.data.buckets), after: () => renderSide(), open: () => wst.open,
   head: () => sessionsHead(), body: (t) => sessionsBody(t.data), tail: () => overviewFolds(),
 });
@@ -35,17 +35,18 @@ function snapLine() {
 }
 // A part with an action (a stopped timer's Reload) carries its action-table row and the confirm's
 // words. Its bar is keyed by the part's place, since its text moves with the timer's last run.
+// The part is a typed tile (hub_core::capacity::Part: name, value, unit line), its button under the line.
 function capPart(p, i) {
   const act = p.action ? " " + actBar(`cap:${i}`, [p.action], {}, refreshCapacity, { ask: p.confirm }) : "";
-  return `<span class="${p.warn ? "capwarn" : ""}">${esc(p.text)}</span>${act}`;
+  return statTile(p, act);
 }
 
 function sessionsHead() {
   const c = sst.cap;
-  const line = c ? c.parts.map(capPart).join(" | ") : '<span class="muted">Reading capacity.</span>';
+  const line = c ? `<div class="kb-tiles roomy stats">${c.parts.map(capPart).join("")}</div>` : '<div class="capline muted">Reading capacity.</div>';
   const bad = [sst.capErr, sst.snapErr, ...(sst.data?.errors || []), ...(c?.errors || [])];
   const unlinked = c && c.unlinked ? `<div class="capline muted">${c.unlinked} of ${c.live} live sessions have no queue item <button class="btn sm" data-unlinked>Show</button></div>` : "";
-  return `<div class="capline">${line}</div>${unlinked}` + snapLine() + errPanels(bad);
+  return `${line}${unlinked}` + snapLine() + errPanels(bad);
 }
 
 // New output: a session that wrote since this browser last had it open carries an accent dot. Per
@@ -121,12 +122,15 @@ function sessionRow(r) {
 // hub_core::layout) and tblTab draws the pager under it; the chips, search and filters reach every row.
 function sessionsBody(d) {
   const t = d.table, rows = d.rows || [];
+  // A phone draws the side list's compact rows; the table's facets and sort then sit in the bar.
   return rows.length
-    ? tblPanel(tblHead(t, SESSION_COLS), rows.map(sessionRow))
+    ? (isPhone() ? `<div class="panel">${rows.map(sideRow).join("")}</div>` : tblPanel(tblHead(t, SESSION_COLS), rows.map(sessionRow)))
     : `<div class="panel">${t.total ? "No sessions match." : "No sessions, live or ended today."}</div>`;
 }
 
 const sessionId = (a) => a.session || a.target;
+// Crossing the phone width swaps the table and the compact rows.
+matchMedia(PHONE_WIDTH).addEventListener("change", () => sst.render());
 
 // A row is a link, so Back returns to the table as it was left.
 // The link carries the Sessions table's own view (its plain keys), never Runners' `r` or the
@@ -157,8 +161,11 @@ async function openSession(id) {
 
 // From 900px an open session keeps the list beside it (app.css): the same rows as the table, under
 // the same view, one compact line each, so the human moves between sessions without going Back.
-// Under 900px the list is not drawn and not read.
+// Under 900px the list is a drawer over the open session, opened by a swipe from the left edge or
+// the head's Sessions button, and is read only while it is open.
 const SPLIT = matchMedia("(min-width: 900px)");
+const side = { drawer: false };
+const sideWanted = () => !!st.sel && (SPLIT.matches || side.drawer);
 const isSel = (r) => !!st.sel && ((r.target && r.target === st.sel.target) || (r.session_id && r.session_id === st.sel.session));
 
 // The fleet worker a target runs on (`<host>@<server>/<session>:<window>`, remote.rs split), or "".
@@ -168,12 +175,13 @@ function sideRow(r) {
   const pr = r.pr ? sessionPr(r) : "";
   const host = r.agent?.host || "";
   return `<button class="srow${isSel(r) ? " on" : ""}" data-key="${esc(r.key)}"><span class="chip sm" style="--c:${bucketColor(r.bucket)}">${esc(pillWord(r.bucket))}</span>` +
-    `<span class="sn">${newDot(r.agent)}${esc(r.task || r.target)}</span><span class="sx">${esc(r.project)}${host ? " @" + esc(host) : ""}${pr ? " " + pr : ""}${idle ? " | " + idle : ""}</span></button>`;
+    `<span class="sn" data-role="lead">${newDot(r.agent)}${esc(r.task || r.target)}</span><span class="sx">${esc(r.project)}${host ? " @" + esc(host) : ""}${pr ? " " + pr : ""}${idle ? " | " + idle : ""}</span></button>`;
 }
 
 function renderSide(scroll = false) {
   const el = $("side");
-  if (!st.sel || !SPLIT.matches) { el.innerHTML = ""; return; }
+  if (side.drawer && (!st.sel || SPLIT.matches)) sideSet(false);
+  if (!sideWanted()) { el.innerHTML = ""; return; }
   const d = sst.data;
   if (!d || !d.table) { el.innerHTML = readPanel(sst.err, "Loading the sessions."); return; }
   // The list scrolls in its own column over the table's page, with the table's pager under it.
@@ -185,18 +193,49 @@ function renderSide(scroll = false) {
 // A session just opened, or the screen crossed 900px: draw the list, reading it if it is not read
 // or its page lacks that session (the read then asks for the page holding it, `sel`).
 function sideShow(scroll) {
-  if (!st.sel || !SPLIT.matches) return renderSide();
+  if (!sideWanted()) return renderSide();
   if (sst.data && (sst.data.rows || []).some(isSel)) renderSide(scroll);
   else sst.refresh();
 }
 SPLIT.addEventListener("change", () => sideShow(true));
+
+// The drawer under 900px: main's class shows it (app.css), and opening it reads the table at the
+// page holding the open session, so its rows are live.
+function sideSet(on) { side.drawer = on; $("main").classList.toggle("side-open", on); }
+function sideDrawer(on) {
+  if (!on || !st.sel || SPLIT.matches) { if (side.drawer) { sideSet(false); renderSide(); } return; }
+  sideSet(true);
+  sideShow(true);
+  sst.refresh();
+}
+$("side-open").addEventListener("click", () => sideDrawer(!side.drawer));
+$("side-scrim").addEventListener("click", () => sideDrawer(false));
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") sideDrawer(false); });
+
+// A swipe from the left edge opens the drawer; a swipe left on it closes it. Only a mostly
+// horizontal drag counts, so scrolling the conversation never opens it.
+const SWIPE_EDGE_PX = 24, SWIPE_MIN_PX = 56;
+let swipe = null;
+document.addEventListener("touchstart", (e) => {
+  const t = e.touches[0], inDrawer = !!e.target.closest?.("#side");
+  const can = e.touches.length === 1 && sessShows("sessions") && st.sel && !SPLIT.matches && (side.drawer ? inDrawer : t.clientX <= SWIPE_EDGE_PX);
+  swipe = can ? { x: t.clientX, y: t.clientY } : null;
+}, { passive: true });
+document.addEventListener("touchmove", (e) => {
+  if (!swipe) return;
+  const t = e.touches[0], dx = t.clientX - swipe.x, dy = Math.abs(t.clientY - swipe.y);
+  if (Math.abs(dx) < SWIPE_MIN_PX || Math.abs(dx) < dy * 2) return;
+  if (side.drawer === (dx < 0)) sideDrawer(!side.drawer);
+  swipe = null;
+}, { passive: true });
+document.addEventListener("touchend", () => { swipe = null; }, { passive: true });
 
 $("side").addEventListener("click", (e) => {
   const patch = tblPatch(e);
   if (patch) return sst.view(patch);
   const b = e.target.closest(".srow");
   const r = b && sst.data && sst.data.rows.find((x) => x.key === b.dataset.key);
-  if (r) sessionClick(r);
+  if (r) { sideDrawer(false); sessionClick(r); }
 });
 
 // The Details view. The parts are hub-core's; what is drawn here is the card for a session still in
@@ -255,7 +294,7 @@ $("scroll").addEventListener("click", (e) => {
   if (st.sel) return;
   if (d.unlinked !== undefined) sst.view({ q: "item:none", s: "" });
   else {
-    const tr = e.target.closest("tr[data-key]");
+    const tr = e.target.closest("tr[data-key], .srow[data-key]");
     const r = tr && sst.data && sst.data.rows.find((x) => x.key === tr.dataset.key);
     if (r) sessionClick(r);
   }
@@ -276,7 +315,7 @@ const SESS_TABLE = "/api/sessions/table", SESS_PAGE = "/api/sessions/page";
 const sessQ = tblReads(sst, {
   shown: () => sessShows("sessions"),
   reads: () => (st.sel
-    ? [SPLIT.matches && sst.path(), "/api/watch", st.view === "page" && sessPagePath()]
+    ? [sideWanted() && sst.path(), "/api/watch", st.view === "page" && sessPagePath()]
     : [sst.path(), "/api/sessions/capacity", "/api/sessions/snapshot", "/api/watch"]),
   keys: ["/api/sessions/capacity", "/api/sessions/snapshot", "/api/watch", SESS_PAGE],
   got(p) {

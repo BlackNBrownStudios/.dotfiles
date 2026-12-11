@@ -94,7 +94,8 @@ on_workers() {
 }
 
 worker_records() {
-  local name dir="${WORKER_RECORD_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/fleet/worker-record}" pids=()
+  local name dir pids=()
+  dir=$(dispatch_worker_dir)
   fleet_hosts >/dev/null
   mkdir -p "$dir" || return 0
   # One read at a time per cursor: a hand-run record beside the minute tick would import twice.
@@ -106,6 +107,7 @@ worker_records() {
     pids+=("$!")
   done < <(fleet_peers)
   [ "${#pids[@]}" -eq 0 ] || wait "${pids[@]}"
+  pull_live "$dir"
   exec 6>&-
   return 0
 }
@@ -120,54 +122,109 @@ worker_record_one() {
     'f="$HOME/.local/state/notes/ingest.jsonl"; [ -r "$f" ] && awk -v c="$1" '\''substr($0, 8, length(c)) >= c'\'' "$f"' _ "$cur" 2>/dev/null) || return 0
   at=$(notes ingest import <<<"$lines" 2>/dev/null) || { say "record: $name: notes ingest import failed"; return 0; }
   [ -z "$at" ] || printf '%s\n' "$at" > "$dir/$name"
-  worker_pull_live "$name" "$lines" "$dir/$name.pulled"
-  worker_wake "$name" "$lines" "$dir/$name.woke"
+  worker_wake "$name" "$lines"
 }
 
-# worker_wake <worker> <lines> <woke file> -- a close or an add on a worker wakes a kick here, as agent-queue's
-# item_event does for one on this machine. A worker cannot reach this machine over ssh, so its item_event
-# wakes only its own dispatch dir, where no kick runs (fleet-lease), and store-sync wakes here only when a
-# pull it runs brings the queue change in: on 2026-11-28, 18 of the 91 closes no kick read within 60 s were
-# razer-laptop's, read 1 to 5 minutes later (ar-6548). This minute read carries them, so a worker's close is
-# read within about a minute. <woke file> keeps the newest event already woken for (epoch ns), since the import
-# cursor repeats two hours of lines.
+# worker_wake <worker> <lines> -- a close or an add on a worker wakes a kick here, as agent-queue's item_event
+# does for one on this machine. A worker's close wakes this machine's kick itself, at once (dispatch_wake_holder),
+# and marks it here; this minute read wakes for an add, which this store has only once it pulls it, and for a
+# close whose call did not get here: a worker the holder's ssh refuses (hp-victus on 2026-12-08), or one that
+# lost the race with this read. Before that call, 22 of 441 closes on 2026-12-06 waited 31 to 111 s for this
+# read (ar-8320). dispatch_wake_worker keeps the newest event woken for, since the import cursor repeats two
+# hours of lines.
 worker_wake() {
-  local ts newest seen
+  local ts newest
   ts=$(jq -r 'select(.stage == "queue" and (.to == "done" or (.action == "item-added" and .to == "queued"))) | .ts // empty' \
     <<<"$2" 2>/dev/null)
   [ -n "$ts" ] || return 0
   # Compared as epoch nanoseconds, since the worker's offset changes with DST and ISO strings then misorder.
   newest=$(paste -d' ' <(date -f - +%s%N <<<"$ts" 2>/dev/null) - <<<"$ts" | sort -n | tail -n 1)
-  [[ "${newest%% *}" =~ ^[0-9]+$ ]] || return 0
-  seen=$(cat "$3" 2>/dev/null); [[ "$seen" =~ ^[0-9]+$ ]] || seen=0
-  [ "${newest%% *}" -gt "$seen" ] || return 0
-  printf '%s\n' "${newest%% *}" > "$3"
-  dispatch_wake "record: $1 closed or queued an item (${newest#* })"
+  dispatch_wake_worker "$1" "${newest%% *}" "record: $1 closed or queued an item (${newest#* })"
 }
 
-# worker_pull_live <worker> <lines> <pulled file> -- a worker's agent-land runs dotfiles-autopull on
-# the worker, so a dotfiles PR it merged went live there and never here, where stow serves the
-# checkouts: ~/.dotfiles-private sat four merges behind on 2026-11-23, each landed on razer-laptop,
-# and deploy-drift tripped (ar-2453). Each stowed checkout a `done` line names a PR of gets one
-# `dotfiles-autopull --now <checkout> --bg` here. The import cursor sits two hours behind the newest
-# line, so a read sees a line again for two hours: <pulled file> keeps the PR refs already pulled,
-# written once every launch started, so a failed one is said and tried on the next read. A oneshot
-# unit's cgroup is killed when it stops, so under systemd the pass starts in a scope of its own
-# (agent-ask's detach), with --collect: a stop that kills systemd-run before the manager attaches it
-# fails that scope, and the next read pulls again (ar-6516).
-worker_pull_live() {
-  local name=$1 seen=$3 refs dir want ok=1 autopull=${DOTFILES_AUTOPULL:-$HERE/dotfiles-autopull}
-  refs=$(jq -r 'select(.action == "done") | .pr // empty | split(" ")[] | select(contains("#"))
-    | ascii_downcase' <<<"$2" 2>/dev/null | sort -u)
-  [ -z "$refs" ] || [ ! -f "$seen" ] || refs=$(grep -vxF -f "$seen" <<<"$refs")
-  [ -n "$refs" ] || return 0
-  for dir in "$PUB" "$PRIV"; do
-    want=$(origin_repo "$dir") && cut -d'#' -f1 <<<"$refs" | grep -qxF "${want,,}" || continue
-    no_inherit "$autopull" --now "$dir" --bg </dev/null >/dev/null 2>&1 ||
-      { ok=''; say "record: $name: dotfiles-autopull --now $dir failed to start; the next read tries again"; }
+# pull_live <cursor dir> -- agent-land runs dotfiles-autopull only on the machine that merged, and stow
+# serves each machine's own checkouts, so a dotfiles PR merged on one host is live nowhere else:
+# ~/.dotfiles-private sat four merges behind here on 2026-11-23 (ar-2453), and with razer-laptop
+# holding the lease its own landings never reached the workstation (ar-8165). The lease holder's
+# record, once worker_records imported every peer's lines, holds every host's `done` events, so it
+# reads what was appended since <cursor dir>/pull.offset (a byte offset, as an import appends lines
+# with their own older ts) and, for each stowed checkout a done line names a PR of, marks that
+# checkout pending on every roster host, this one included (the host that merged pulls again and
+# finds it current). Pending pairs live in <cursor dir>/pull.pending as `<host> <pub|priv>` lines;
+# each read launches every pair (pull_one) and keeps those that did not start: one whose host did not
+# answer until it does, so a laptop asleep pulls once it is back, any other for PULL_TRIES reads, each
+# said, with a count as a third field. A host gone from the roster is dropped.
+PULL_TRIES=3   # mechanism: a start that fails on a host that answers is a fault to say, not a minute retry
+pull_live() {
+  local dir=$1 off size refs hosts h key fails new='' keep='' rc pairs=() pids=() i
+  local ofile="$dir/pull.offset" pfile="$dir/pull.pending"
+  size=$(stat -c %s "$NOTES_INGEST" 2>/dev/null) || return 0
+  off=$(cat "$ofile" 2>/dev/null)
+  # First read: start at the end; what landed before it is the shell-start pass's to bring.
+  [[ "$off" =~ ^[0-9]+$ ]] || off=$size
+  [ "$off" -le "$size" ] || off=0   # a rewritten record: read it again, pending dedupes the repeats
+  # A line still being appended is read whole on the next read: stop at its start.
+  if [ "$off" -lt "$size" ] && [ -n "$(ingest_bytes "$((size - 1))" 1 | tr -d '\n')" ]; then
+    size=$((size - $(ingest_bytes "$off" "$((size - off))" | tail -n 1 | wc -c)))
+  fi
+  hosts=$({ echo "$FLEET_HOST"; fleet_peers; } | awk 'NF && !s[$0]++')
+  if [ "$off" -lt "$size" ]; then
+    refs=$(ingest_bytes "$off" "$((size - off))" | grep -F '"action":"done"' |
+      jq -rR 'fromjson? | select(.action == "done") | .pr // empty | split(" ")[] | select(contains("#")) | ascii_downcase' 2>/dev/null |
+      cut -d'#' -f1)
+    for key in pub priv; do
+      case $key in pub) h=$(origin_repo "$PUB") ;; priv) h=$(origin_repo "$PRIV") ;; esac || continue
+      grep -qxF "${h,,}" <<<"$refs" || continue
+      new+=$(awk -v k="$key" '{ print $0 " " k }' <<<"$hosts")$'\n'
+    done
+  fi
+  # Written before the launches, so a record killed mid-launch leaves them pending, not lost.
+  mapfile -t pairs < <({ cat "$pfile" 2>/dev/null; printf '%s' "$new"; } |
+    awk 'NR == FNR { if (NF) live[$0] = 1; next } NF >= 2 && ($1 in live) && !s[$1 " " $2]++' <(printf '%s\n' "$hosts") -)
+  { [ "${#pairs[@]}" -eq 0 ] || printf '%s\n' "${pairs[@]}"; } > "$pfile"
+  echo "$size" > "$ofile"
+  for i in "${!pairs[@]}"; do read -r h key _ <<<"${pairs[$i]}"; pull_one "$h" "$key" & pids[i]=$!; done
+  for i in "${!pairs[@]}"; do
+    rc=0; wait "${pids[$i]}" || rc=$?
+    [ "$rc" -ne 0 ] || continue
+    read -r h key fails <<<"${pairs[$i]}"
+    # A host that did not answer is asleep or away: tried on every read until it does, quietly.
+    [ "$rc" -ne 255 ] || { keep+="${pairs[$i]}"$'\n'; continue; }
+    fails=$(( ${fails:-0} + 1 ))
+    if [ "$fails" -lt "$PULL_TRIES" ]; then
+      keep+="$h $key $fails"$'\n'
+      say "record: dotfiles-autopull of $key on $h failed to start (rc $rc); the next read tries again"
+    else
+      say "record: dotfiles-autopull of $key on $h failed to start $fails times (rc $rc); dropped; run there: dotfiles-autopull --now ~/$(stowed_rel "$key")"
+    fi
   done
-  [ -z "$ok" ] || { printf '%s\n' "$refs" >> "$seen" && tail -n 500 "$seen" > "$seen.tmp" && mv "$seen.tmp" "$seen"; }
+  printf '%s' "$keep" > "$pfile"
   return 0
+}
+
+# ingest_bytes <offset> <count> -- <count> bytes of the record from <offset>, read whole (no pipe to cut short).
+ingest_bytes() { dd if="$NOTES_INGEST" iflag=skip_bytes,count_bytes skip="$1" count="$2" status=none; }
+
+# stowed_rel <pub|priv> -> that stowed checkout's path under $HOME, the same on every host.
+stowed_rel() { if [ "$1" = pub ]; then echo "${PUB_STOWED#"$HOME"/}"; else echo "${PRIV_STOWED#"$HOME"/}"; fi; }
+
+# pull_one <host> <pub|priv> -- start `dotfiles-autopull --now <checkout> --bg` on <host>; rc is the
+# launch's (255: the host did not answer). Here, a oneshot unit's cgroup is killed when it stops, so
+# under systemd the pass starts in a scope of its own (agent-ask's detach), with --collect: a stop
+# that kills systemd-run before the manager attaches it fails that scope, and the next read pulls
+# again (ar-6516). On a peer the checkout is named under that host's $HOME, and --bg detaches it there.
+pull_one() {
+  local h=$1 dir rel autopull=${DOTFILES_AUTOPULL:-$HERE/dotfiles-autopull}
+  if [ "$2" = pub ]; then dir=$PUB; else dir=$PRIV; fi
+  rel=$(stowed_rel "$2")
+  if [ "$h" = "$FLEET_HOST" ]; then
+    no_inherit "$autopull" --now "$dir" --bg </dev/null >/dev/null 2>&1
+  else
+    # shellcheck disable=SC2016 # the peer's shell expands $HOME
+    # Backgrounded there too: with no setsid (macOS) --bg runs the pass inline and would hold this read.
+    fleet_host_run "$h" sh -c 'command -v dotfiles-autopull >/dev/null || exit 127
+      nohup dotfiles-autopull --now "$HOME/$1" --bg </dev/null >/dev/null 2>&1 &' pull "$rel" </dev/null >/dev/null 2>&1
+  fi
 }
 
 # fans_out -> rc 0 when this machine holds the fleet lease (`fleet-lease held`), so it asks every
@@ -186,7 +243,15 @@ cmd_record() {
   [ -n "$here" ] || cpu_sample   # the lease holder's tick, on the machine whose pass reads it; a worker's pace reads load average
   record_here || return 1
   restore_tick
-  [ -n "$here" ] || ! fans_out || { worker_records; on_workers --quiet record; }
+  [ -n "$here" ] || ! fans_out || {
+    # The `timeout` inside a worker call runs on the worker, where a wedged one (hp-victus, sshd up and
+    # the command never returned, 2026-12-10, ar-8759) never starts it, so every worker call of this fan-out
+    # ends locally at WORKER_CALL_SECS, or sooner when the caller's deadline is tighter. The entry's verb-wide
+    # bound (SSH_DEADLINE, ar-8767) is longer, and it fills FLEET_SSH_DEADLINE first, so a default would never apply (ar-8855).
+    local d=${FLEET_SSH_DEADLINE:-$WORKER_CALL_SECS}
+    local -x FLEET_SSH_DEADLINE=$(( d < WORKER_CALL_SECS ? d : WORKER_CALL_SECS ))
+    worker_records; on_workers --quiet record
+  }
 }
 
 # record_here -- the pane record of every world a manifest declares on this machine, under record's lock.

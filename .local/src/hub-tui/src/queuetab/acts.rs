@@ -352,6 +352,12 @@ pub fn link(l: &Link) -> Result<Menu, String> {
                 l.label
             ))
         }
+        Toggle::HumanInLoop => {
+            return Err(format!(
+                "{}: human in loop, which the human sets off in Settings (human.in_loop)",
+                l.label
+            ))
+        }
         Toggle::None => {
             return Err(format!(
                 "{}: no switch, {}",
@@ -387,7 +393,7 @@ mod tests {
 
     #[test]
     fn an_items_menu_is_its_states_flow_json_rows_on_their_records() {
-        let i = item_in(State::Review, None, Some("Kblack0610/.dotfiles#12"));
+        let i = item_in(State::Review, None, Some("Kblack0610-lab/.dotfiles#12"));
         let m = item(&i, &acts(&["item-requeue", "hold-repo"]));
         assert_eq!(names(&m), ["Back to queue", "Hold .dotfiles 4h"]);
         let Run::Table { args, .. } = &m.entries[1].run else {
@@ -576,5 +582,7 @@ mod tests {
         assert_eq!(names(&link(&l).unwrap()), ["Release"]);
         l.switch = Toggle::Locked;
         assert!(link(&l).is_err());
+        l.switch = Toggle::HumanInLoop;
+        assert!(link(&l).unwrap_err().contains("human.in_loop"));
     }
 }

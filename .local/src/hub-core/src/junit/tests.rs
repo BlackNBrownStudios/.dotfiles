@@ -672,7 +672,10 @@ fn a_run_marked_as_having_no_artifacts_says_why_and_a_bad_report_is_named() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join(NONE_MARK), "").unwrap();
     let got = load(&cache, &pick(), &Never).unwrap();
-    assert_eq!(got.note, Some(none_note(&["junit-*"], false)));
+    assert_eq!(
+        got.note.as_ref().map(|n| n.full().to_string()),
+        Some(none_note(&["junit-*"], false))
+    );
     assert!(got.suites.is_empty());
     std::fs::create_dir_all(dir.join("junit-integ-0")).unwrap();
     std::fs::write(
@@ -682,22 +685,34 @@ fn a_run_marked_as_having_no_artifacts_says_why_and_a_bad_report_is_named() {
     .unwrap();
     let got = load(&cache, &pick(), &Never).unwrap();
     assert_eq!(got.errors.len(), 1);
-    assert!(got.errors[0].starts_with("junit-integ-0: "));
+    assert!(got.errors[0].full().starts_with("junit-integ-0: "));
     let _ = std::fs::remove_dir_all(&cache);
 }
 
 #[test]
 fn two_runs_of_a_dotted_repo_never_share_a_download_dir() {
     let cache = Path::new("/c");
-    let a = part_dir(&run_dir(cache, "Kblack0610/.dotfiles", 1, 1, &["junit-*"]));
-    let b = part_dir(&run_dir(cache, "Kblack0610/.dotfiles", 2, 1, &["junit-*"]));
+    let a = part_dir(&run_dir(
+        cache,
+        "Kblack0610-lab/.dotfiles",
+        1,
+        1,
+        &["junit-*"],
+    ));
+    let b = part_dir(&run_dir(
+        cache,
+        "Kblack0610-lab/.dotfiles",
+        2,
+        1,
+        &["junit-*"],
+    ));
     assert_ne!(a, b);
-    assert!(a.ends_with("Kblack0610_.dotfiles-1-1.part"));
+    assert!(a.ends_with("Kblack0610-lab_.dotfiles-1-1.part"));
 }
 
 #[test]
 fn a_repo_name_that_is_not_owner_slash_name_is_never_passed_to_gh() {
-    assert!(safe_repo("Kblack0610/.dotfiles"));
+    assert!(safe_repo("Kblack0610-lab/.dotfiles"));
     assert!(safe_repo("Kblack0610/dotfiles"));
     for bad in ["", "a", "a/b/c", "../x", "a/..", "a/ b", "a/b;c", "-r/x"] {
         assert!(!safe_repo(bad), "{bad}");
@@ -847,7 +862,10 @@ fn a_store_with_nothing_for_the_run_is_asked_again_and_a_github_none_is_replaced
     std::fs::write(dir.join(NONE_MARK), "").unwrap();
     let store = Store::new(Ok("playmode-shard-3 9 2026-12-05T00:00:00Z 7\n"));
     let got = load(&d, &run, &store).unwrap();
-    assert_eq!(got.note, Some(none_note(&["test-runs-*"], true)));
+    assert_eq!(
+        got.note.as_ref().map(|n| n.full().to_string()),
+        Some(none_note(&["test-runs-*"], true))
+    );
     // the store's none is not kept: a read as the run ends may precede its last put
     load(&d, &run, &store).unwrap();
     assert_eq!(store.verbs(), ["ls test-runs-", "ls test-runs-"]);
@@ -871,7 +889,10 @@ fn a_store_with_nothing_for_the_run_is_asked_again_and_a_github_none_is_replaced
         ..run.clone()
     };
     let got = load(&d, &github, &Never).unwrap();
-    assert_eq!(got.note, Some(none_note(&["test-runs-*"], false)));
+    assert_eq!(
+        got.note.as_ref().map(|n| n.full().to_string()),
+        Some(none_note(&["test-runs-*"], false))
+    );
     let _ = std::fs::remove_dir_all(&d);
 }
 

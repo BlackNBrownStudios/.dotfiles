@@ -123,7 +123,7 @@ function click(id, dataset, row) {
 }
 
 test("the list is one table row per project with its counts, and the card's words stay on the card", () => {
-  const running = [{ slug: "s1", title: shown("title", "wire the bar"), project: "demo", phases: { done: 1, total: 3, next: "web" } }];
+  const running = [{ slug: "s1", title: shown("title", "wire the bar"), project: "demo", phases: { done: 1, total: 3, next: shown("next", "web") } }];
   const { cards } = draw(list([card({ running, state: "at risk", state_level: "warn", queued: 2, waiting: 1, in_flight: true, prio: "focus", net7d_cell: "+120", growing: true, status: NOTE, status_date: "2026-11-05", pace: 4.3, doing: 1, hot: 1, today: { shipped: 3, checks: 1 }, oldest: "30h" }), card({ profile: "personal", name: "garden", state: "parked", state_level: null, stage: "", version: null, window: null, window_share: null, window_says: "no window", window_cell: "no window", due_cell: "-", summary: "no version no rows", oldest: "" })], { unlinked: ["dotfiles: tidy"] }));
   assert.match(cards, /<h2 class="sec" id="sec-cards">Projects <span class="n">2<\/span><\/h2>/);
   assert.doesNotMatch(cards, /qstats|progress is the open version/, "the in-flight count is its state chip");
@@ -217,7 +217,7 @@ const pinOf = (pane, id) => (pane.match(new RegExp(`<div data-pin="${id}"( hidde
 
 test("an opened project is a header and an inner tab strip over Overview, never every epic's tasks", async () => {
   ctx.answers = { "/api/projects/demo/page": page, "/api/projects/demo/lists/systems": plist(P_SYS_COLS, page.systems) };
-  const running = [{ slug: "s1", title: shown("title", "wire the bar"), project: "demo", row: "ar-9", phases: { done: 1, total: 3, shown: "1/3", next: "web" } }];
+  const running = [{ slug: "s1", title: shown("title", "wire the bar"), project: "demo", row: "ar-9", phases: { done: 1, total: 3, shown: "1/3", next: shown("next", "web") } }];
   const flight = { says: { role: "note", text: "In flight: 1 running -> Flow (project:demo)" }, n: 1, level: "neutral", href: "#flow?q=project:demo" };
   const c = card({ running, flight, state: "on track", state_level: "ok", counts: "1 running, 0 waiting, 0 queued; 1 rows #requested, 2 in the inbox", status: NOTE, status_date: "2026-11-05", version_lines: ["v0.2.0: 2 open epics, 5 of 20 points done <b>"] });
   let { head, pane } = draw(list([c]), "bnb/demo");
@@ -422,6 +422,24 @@ test("a closed row with an id reopens by its id and why, and nothing else", asyn
   vm.runInContext(`bst.feed = { ...bst.feed, rows: [input.closed] }; bst.sel = null; bst.form = null; bst.render();`, ctx);
   click("b-root", {}, "0");
   assert.doesNotMatch(read().rows, /data-reopen=/, "negative control: no reopen when hub-core gives none");
+});
+
+// nc-160: an open human row goes to the AI lane by its id, not started; the row reads agent at once.
+test("a human row with an id goes to the AI lane by its id, and an agent row has no such button", async () => {
+  await drawn(list(), "bnb/demo");
+  ctx.input = { human: { ...rows[0], lane: "human", owner: "human", id: "dm-4", actions: ["start", "done", "promote", "demote", "move", "edit", "prio", "tag", "lane", "drop"] } };
+  vm.runInContext(`bst.feed = { ...bst.feed, rows: [input.human] }; bst.sel = null; bst.form = null; bst.msg = ""; bst.render();`, ctx);
+  click("b-root", {}, "0");
+  assert.match(read().rows, /data-lane="0" title="onto the agent board, not started"[^>]*>To AI lane<\/button>/);
+  ctx.sent = [];
+  click("b-root", { lane: "0" });
+  await settle(); await settle();
+  assert.deepEqual(lastWrite(), { verb: "lane", id: "dm-4", profile: "bnb", project: "demo", lane: "human", raw: rows[0].raw });
+  assert.equal(vm.runInContext("bst.feed.rows[0].lane", ctx), "agent", "the patched row reads the agent lane");
+  assert.match(vm.runInContext("bst.msg", ctx), /dm-4 is on the AI lane, not started/);
+  vm.runInContext(`bst.feed = { ...bst.feed, rows: [${JSON.stringify(rows[0])}] }; bst.sel = null; bst.render();`, ctx);
+  click("b-root", {}, "0");
+  assert.doesNotMatch(read().rows, /data-lane=/, "NEGATIVE CONTROL: no lane action from hub-core, no button");
 });
 
 test("an edit sends new text or words to add, and a detail line alone when the text is unchanged", async () => {
@@ -1218,4 +1236,149 @@ test("a refused board edit keeps its dialog open with what was typed; a done one
   await settle(); await settle();
   assert.equal(vm.runInContext("bst.form", ctx), null);
   assert.doesNotMatch(read().rows, /data-form/, "no form is under the row");
+});
+
+test("compose a version wave with two new tasks, then dispatch exactly those tasks to AI", async () => {
+  await drawn(list(), "bnb/demo");
+  vm.runInContext(`st.views.projects = "q=version%3A%3Dv0.2.0"; renderBoard();`, ctx);
+  assert.equal(vm.runInContext("bst.draft.to", ctx), "v0.2.0");
+  assert.match(box("b-new-body").innerHTML, /id="b-to"[^>]*value="v0.2.0"/);
+  const was = ctx.fetch, tasks = [], posts = [];
+  ctx.fetch = async (u, o) => {
+    if (!o?.body) return was(u, o);
+    const b = JSON.parse(o.body); posts.push(b);
+    if (b.verb === "add") tasks.push({ ...rows[0], ...b, id: `dm-${tasks.length + 1}`, sheet: "demo.md", version: b.to, state: "open", raw: `- [ ] ${b.text} #${b.to}`, title: shown("title", b.text) });
+    return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ ok: true, out: "queued" }) };
+  };
+  try {
+    for (const text of ["feat(ui): menu", "test(ui): menu check"]) {
+      for (const [id, value] of Object.entries({ "b-text": text, "b-proj": "bnb/demo", "b-lane": "human", "b-prio": "normal", "b-to": "v0.2.0" })) box(id).value = value;
+      await vm.runInContext("bAdd()", ctx);
+    }
+    ctx.waveTasks = tasks;
+    vm.runInContext(`bst.feed = { ...bst.feed, rows: waveTasks }; renderBoard(); bWaveSelect(waveTasks[0]); bWaveSelect(waveTasks[1]);`, ctx);
+    assert.match(read().rows, /Wave v0.2.0: 2 selected/);
+    assert.match(read().rows, /data-wave="0"[^>]* checked/);
+    await vm.runInContext("bWaveDispatch()", ctx);
+    assert.deepEqual(posts.map((p) => p.verb), ["add", "add", "start", "start"]);
+    assert.deepEqual(posts.slice(0, 2).map((p) => [p.lane, p.to]), [["human", "v0.2.0"], ["human", "v0.2.0"]]);
+    assert.deepEqual(posts.slice(2).map((p) => [p.profile, p.project, p.lane, p.raw]), tasks.map((r) => ["bnb", "demo", "human", r.raw]));
+    assert.equal(vm.runInContext("bWave.rows.size", ctx), 0);
+    assert.match(read().rows, /Queued 2 tasks for AI in v0.2.0/);
+  } finally { ctx.fetch = was; }
+});
+
+test("a wave keeps unsent tasks after a refusal and retries only those exact lines", async () => {
+  await drawn(list(), "bnb/demo");
+  ctx.waveTasks = [1, 2, 3].map((i) => ({ ...rows[0], id: `dm-${i}`, version: "v0.2.0", raw: `- [ ] task ${i}` }));
+  vm.runInContext(`st.views.projects = "q=version%3A%3Dv0.2.0"; renderBoard(); waveTasks.forEach(bWaveSelect);`, ctx);
+  const was = ctx.fetch, posts = [];
+  let refuse = true;
+  ctx.fetch = async (u, o) => {
+    if (!o?.body) return was(u, o);
+    const b = JSON.parse(o.body); posts.push(b.raw);
+    return b.raw === "- [ ] task 2" && refuse
+      ? { ok: false, status: 409, statusText: "Conflict", headers: { get: () => "text/plain" }, text: async () => "task changed; read again" }
+      : { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ ok: true }) };
+  };
+  try {
+    await vm.runInContext("bWaveDispatch()", ctx);
+    assert.deepEqual(posts, ["- [ ] task 1", "- [ ] task 2"]);
+    assert.equal(vm.runInContext("bWave.rows.size", ctx), 2);
+    assert.match(read().rows, /task changed; read again/);
+    refuse = false;
+    await vm.runInContext("bWaveDispatch()", ctx);
+    assert.deepEqual(posts, ["- [ ] task 1", "- [ ] task 2", "- [ ] task 2", "- [ ] task 3"]);
+  } finally { ctx.fetch = was; }
+});
+
+test("wave selection stays within one version and project and survives another page", async () => {
+  await drawn(list(), "bnb/demo");
+  ctx.waveTask = { ...rows[0], id: "dm-8", version: "v0.2.0" };
+  vm.runInContext(`st.views.projects = "q=version%3A%3Dv0.2.0"; renderBoard();
+    bWaveSelect({ ...waveTask, version: "v0.3.0" }); bWaveSelect({ ...waveTask, project: "other" });
+    bWaveSelect({ ...waveTask, state: "done" }); bWaveSelect({ ...waveTask, type: "epic" });
+    bWaveSelect({ ...waveTask, actions: [] });`, ctx);
+  assert.equal(vm.runInContext("bWave.rows.size", ctx), 0);
+  vm.runInContext(`bWaveSelect(waveTask); st.views.projects += "&pg=2"; renderBoard();`, ctx);
+  assert.equal(vm.runInContext("bWave.rows.size", ctx), 1);
+  vm.runInContext(`st.views.projects = "q=version%3A%3Dv0.3.0"; renderBoard();`, ctx);
+  assert.equal(vm.runInContext("bWave.rows.size", ctx), 0);
+  assert.equal(vm.runInContext("bst.draft.to", ctx), "v0.3.0");
+});
+
+
+test("the open version links to wave composition; queued and closed windows do not", () => {
+  const d = { page: { version: "v0.2.0", state: "open", head: [], errors: [] }, area_table: sprSum(["group"], 0, "group"), area_heads: { group: "AREA" }, table: { total: 0 }, areas: [] };
+  ctx.wavePage = d;
+  const html = vm.runInContext(`pst.open = "bnb/demo"; spgHead(wavePage)`, ctx);
+  assert.match(html, /href="#projects\/bnb%2Fdemo%2Frows\?q=version%3A%3Dv0.2.0">Compose wave<\/a>/);
+  for (const state of ["queued", "closed"]) {
+    d.page.state = state;
+    assert.doesNotMatch(vm.runInContext("spgHead(wavePage)", ctx), /Compose wave/);
+  }
+});
+
+test("a selected task that left the board can be cleared without dispatching it", async () => {
+  await drawn(list(), "bnb/demo");
+  ctx.waveTask = { ...rows[0], id: "dm-8", version: "v0.2.0" };
+  vm.runInContext(`st.views.projects = "q=version%3A%3Dv0.2.0"; renderBoard(); bWaveSelect(waveTask);
+    bst.feed.rows = []; bst.render();`, ctx);
+  assert.match(read().rows, /id="b-wave-clear"[^>]*>Clear selection/);
+  ctx.sent = [];
+  for (const f of box("b-root").on.click) f({ target: { id: "b-wave-clear" } });
+  assert.equal(vm.runInContext("bWave.rows.size", ctx), 0);
+  assert.equal(ctx.sent.filter((x) => x.body).length, 0);
+});
+
+test("dispatch cannot run twice while pending, and navigation hides the previous wave", async () => {
+  await drawn(list(), "bnb/demo");
+  ctx.waveTask = { ...rows[0], id: "dm-8", version: "v0.2.0" };
+  vm.runInContext(`st.views.projects = "q=version%3A%3Dv0.2.0"; renderBoard(); bWaveSelect(waveTask); bWaveSelect({ ...waveTask, id: "dm-9", raw: "- [ ] second task" });`, ctx);
+  const was = ctx.fetch;
+  let answer, posts = 0;
+  ctx.fetch = (u, o) => o?.body ? (posts++, new Promise((resolve) => { answer = resolve; })) : was(u, o);
+  try {
+    const pending = vm.runInContext("bWaveDispatch()", ctx);
+    await vm.runInContext("bWaveDispatch()", ctx);
+    assert.equal(posts, 1);
+    answer({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ ok: true }) });
+    await settle();
+    await vm.runInContext("bWaveDispatch()", ctx);
+    assert.equal(posts, 2, "the next task holds the same pending control");
+    vm.runInContext("bst.render()", ctx);
+    assert.match(read().rows, /id="b-wave-dispatch"[^>]* disabled/);
+    vm.runInContext(`pst.open = "personal/garden"; renderBoard();`, ctx);
+    assert.doesNotMatch(read().rows, /id="b-wave-dispatch"|data-wave=/);
+    answer({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ ok: true }) });
+    await pending;
+    assert.equal(posts, 2);
+    assert.equal(vm.runInContext("bWave.rows.size", ctx), 0);
+  } finally { ctx.fetch = was; }
+});
+
+test("an opened project's head shows its state pill and its merged PRs by hour, none of another project's", async () => {
+  const merges = (o) => ({ ...page, merges_today: o });
+  const open = async (m) => {
+    ctx.answers = { "/api/projects/demo/page": merges(m), "/api/projects/demo/lists/systems": plist(P_SYS_COLS, page.systems) };
+    draw(list([card({ state: "at risk", state_level: "warn" })]), "bnb/demo");
+    await settle();
+    return read().head;
+  };
+  // hub_core::boards::project_hours as sent: the grid's hours, this project's counts in them.
+  let head = await open({ hours: [16, 17, 18], counts: [2, 0, 1], total: 3 });
+  assert.match(head, /<span class="cchip state warn">At risk<\/span>/, "the state pill");
+  assert.match(head, /<div class="cline">merged today: 3<\/div>/);
+  assert.match(head, /data-key="h16" data-tip="16:00 2 merged"/);
+  assert.match(head, /data-key="h17" data-tip="17:00 0 merged"/);
+  assert.match(head, /data-key="h18" data-tip="18:00 1 merged"/);
+  assert.match(head, /data-key="h9" data-tip="09:00 0 merged"/, "an hour outside the span is a zero column");
+  // A project that merged nothing today says so, and draws no strip.
+  head = await open({ hours: [], counts: [], total: 0 });
+  assert.match(head, /merged today: nothing yet/);
+  assert.doesNotMatch(head, /data-key="h16"/);
+  // NEGATIVE CONTROL: no day record for today reads as not read, never as nothing merged.
+  head = await open(null);
+  assert.match(head, /merged today: not read/);
+  assert.doesNotMatch(head, /nothing yet/);
 });

@@ -59,7 +59,7 @@ pub fn run_interactive(query: Option<&str>) -> Result<()> {
         &map_file,
         restore_line,
         query,
-        dispatched::saved().label(),
+        dispatched::saved_view().label(),
     );
     let _ = fs::remove_file(&map_file);
     let _ = fs::remove_file(search::notes_path(&map_file));

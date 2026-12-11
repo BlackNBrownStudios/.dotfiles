@@ -26,12 +26,12 @@
 //! change wakes the section as the ledger's does (`Paths::is_ledger_file`).
 //!
 //! The drawn body is kept for the reads it was drawn from (`SHOWN`): the ledger read, the flake
-//! file and the registry, each by identity, and the view keys. A reload, a second tab or the poll
+//! file and the registry, each by identity, and the view keys. The ledger's runs are interned (`interned`): a read that derives the same runs is the same `Arc`, so a key built from any other `Arc<FromBuilds>` never hits. A reload, a second tab or the poll
 //! on the same view inside one ledger read answers it without drawing again (one slot: two views
 //! asked in turn draw each time); a lane that failed to load or a flake
 //! file that did not read is shown and drawn again on the next request.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use axum::http::StatusCode;
 use hub_core::builds::{Builds, STALE_SECS};
@@ -247,6 +247,16 @@ struct Read<'a> {
     errors: Vec<String>,
 }
 
+/// Every error a lane read gave: its own, then each loaded run's, in their words.
+fn lane_errors(l: &LaneRead) -> Vec<String> {
+    let loaded = l.loaded.iter().flat_map(|a| &a.errors);
+    l.errors
+        .iter()
+        .cloned()
+        .chain(loaded.map(|e| e.full().to_string()))
+        .collect()
+}
+
 fn render(r: &Read, q: &Query) -> String {
     let view = View::new::<Suite>(&q.tq, &q.ts, &q.tsort, &q.tdir);
     let page = q.tpg.parse().unwrap_or(1);
@@ -266,14 +276,13 @@ fn render(r: &Read, q: &Query) -> String {
         table::page(&mut rows, &mut table, page, layout::page_rows("tests"));
         // the bar draws the facets once, over every lane
         table.facets.clear();
-        let mut errors = l.errors.clone();
-        errors.extend(l.loaded.iter().flat_map(|a| a.errors.clone()));
+        let errors = lane_errors(l);
         let note = match (l.run, &l.loaded) {
             (None, _) => Some(format!(
                 "{}: no finished run in the ledger (a cancelled or skipped run is not listed)",
                 l.workflow
             )),
-            (_, loaded) => loaded.as_ref().and_then(|a| a.note.clone()),
+            (_, loaded) => loaded.as_ref().and_then(|a| a.note_words()),
         };
         let shown = LaneShown {
             workflow: l.workflow,
@@ -441,7 +450,7 @@ pub async fn keep_newest(items: (Vec<Item>, Option<String>)) {
 /// draws the same body but for the flake table's ages. A cold key holds the slot while it draws, a
 /// first look at a picked run's `gh` download included.
 type ShownKey = (
-    Arc<FromBuilds>,
+    Same<FromBuilds>,
     Option<Same<flake_read::File>>,
     Option<Same<project_map::Registry>>,
     Query,
@@ -472,19 +481,55 @@ impl FromBuilds {
 
 type FromKey = (Same<Builds>, Option<Same<project_map::Registry>>);
 
-static FROM: ViewCache<FromBuilds, KEPT_VIEW_SECS, FromKey> = ViewCache::new("tests-runs");
+/// The runs of each ledger read, and the last of them: a read that derives equal to it answers
+/// that `Arc`, so the view key (`Same`) is one pointer compare per request, not a walk of every run.
+struct FromCache {
+    reads: ViewCache<Arc<FromBuilds>, KEPT_VIEW_SECS, FromKey>,
+    last: OnceLock<Arc<Mutex<Option<Arc<FromBuilds>>>>>,
+}
 
-/// `FromBuilds::of` the ledger read `b`, kept in `cache` while `b` and the registry are the same reads.
+impl FromCache {
+    const fn new(name: &'static str) -> Self {
+        Self {
+            reads: ViewCache::new(name),
+            last: OnceLock::new(),
+        }
+    }
+}
+
+/// `new`, or the `Arc` of `last` when it holds the same runs and quarantine; `new` becomes `last`.
+/// Only the read just before is compared: a ledger that returns to earlier runs draws once more.
+fn interned(last: &Mutex<Option<Arc<FromBuilds>>>, new: FromBuilds) -> Arc<FromBuilds> {
+    let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
+    match last.as_ref() {
+        Some(same) if **same == new => same.clone(),
+        _ => {
+            let new = Arc::new(new);
+            *last = Some(new.clone());
+            new
+        }
+    }
+}
+
+static FROM: FromCache = FromCache::new("tests-runs");
+
+/// `FromBuilds::of` the ledger read `b`, kept in `cache` while `b` and the registry are the same
+/// reads, and the same `Arc` as the read before when nothing the view reads changed.
 async fn from_builds(
-    cache: &ViewCache<FromBuilds, KEPT_VIEW_SECS, FromKey>,
+    cache: &FromCache,
     b: &Arc<Builds>,
     registry: Option<Arc<project_map::Registry>>,
 ) -> Result<Arc<FromBuilds>, String> {
     let key = (Same::of(b), registry.as_ref().map(Same::of));
     let b = b.clone();
-    cache
-        .get(key, move || FromBuilds::of(&b, registry.as_deref()))
-        .await
+    let last = cache.last.get_or_init(Default::default).clone();
+    let from = cache
+        .reads
+        .get(key, move || {
+            interned(&last, FromBuilds::of(&b, registry.as_deref()))
+        })
+        .await?;
+    Ok(Arc::clone(&from))
 }
 
 /// `body`, a JSON object drawn with no `at`, with `at` first.
@@ -549,7 +594,7 @@ where
     F: std::future::Future<Output = Drawn> + Send + 'static,
 {
     let key = (
-        src.from.clone(),
+        Same::of(&src.from),
         src.flake.file.as_ref().map(Same::of),
         src.registry.as_ref().map(Same::of),
         q.clone(),

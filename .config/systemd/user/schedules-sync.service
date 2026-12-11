@@ -4,20 +4,21 @@ Description=Sync GitHub scheduled runs and the CI run ledger (schedules-sync)
 [Service]
 Type=oneshot
 # The PR store (~/.agent/prs, in the shared store) and its wakes have one writer: the machine the
-# fleet-lease gate passes runs the whole pass and marks itself the holder in the runtime directory. The run
+# fleet-lease gate passes runs the whole pass. The run
 # ledger, job archive and state are this machine's own files, so every other machine runs `sync --local`,
 # which writes them and leaves the PR store be; gated whole, a machine's ledger froze at the handover that
 # took the lease from it (ar-7618). The gate's "skips" line is followed by the one saying --local ran.
-RuntimeDirectory=schedules-sync
-ExecStart=/bin/sh -c 'if %h/.local/bin/fleet-lease schedules-sync; then touch "$$RUNTIME_DIRECTORY/holder"; exec %h/.local/bin/schedules-sync; fi; echo "schedules-sync: so this machine runs sync --local, the ledger and state without the PR store" >&2; exec %h/.local/bin/schedules-sync sync --local'
-# After the holder's pass only (the mark above, so a post step never re-judges the lease): the per-case
-# test ledger reads the runs the sync just recorded (hub-cases ingest, bounded by its own wall-time budget
-# and the gh wrapper's REST reserve). The "-" keeps its failure (or a node with no hub-cases) from failing
-# a sync that succeeded; its summary and errors are in this unit's journal.
-ExecStartPost=-/bin/sh -c '[ -e "$$RUNTIME_DIRECTORY/holder" ] || exit 0; exec %h/.local/bin/hub-cases ingest'
+ExecStart=/bin/sh -c 'if %h/.local/bin/fleet-lease schedules-sync; then exec %h/.local/bin/schedules-sync; fi; echo "schedules-sync: so this machine runs sync --local, the ledger and state without the PR store" >&2; exec %h/.local/bin/schedules-sync sync --local'
+# After every machine's pass, holder or not: the per-case ledger and flake.json are this machine's own
+# files like the run ledger, and the hub-cases check watches and the agent-web Flake table read them
+# here; gated on the holder, a machine's flake.json froze at its last tenure and read stale or old
+# numbers (ar-8391). hub-cases ingest reads the runs the sync just recorded, bounded by its own
+# wall-time budget and the gh wrapper's REST reserve. The "-" keeps its failure (or a node with no
+# hub-cases) from failing a sync that succeeded; its summary and errors are in this unit's journal.
+ExecStartPost=-%h/.local/bin/hub-cases ingest
 # The flake score over that ledger (hub-cases score writes ~/.local/state/ci/flake.json). A reader of
 # flake.json older than 36 h reads it as stale (docs/operations/test-ledger.md).
-ExecStartPost=-/bin/sh -c '[ -e "$$RUNTIME_DIRECTORY/holder" ] || exit 0; exec %h/.local/bin/hub-cases score'
+ExecStartPost=-%h/.local/bin/hub-cases score
 StandardOutput=null
 StandardError=journal
 TimeoutStartSec=600

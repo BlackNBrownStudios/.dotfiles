@@ -72,10 +72,10 @@ impl<'a> Board<'a> {
     }
 
     /// Under the Space table: what its columns add (run units, the apps' namespaces, the classes
-    /// other holds past the cap) and the machines with no split, dim.
+    /// other holds past the cap), the machines with no split and those with no owner reading, dim.
     pub fn space_notes(&self) -> Vec<Line<'static>> {
         let sp = &self.infra.space;
-        [&sp.notes, &sp.no_split_note]
+        [&*sp.notes, &*sp.no_split_note, sp.no_owner_note.text()]
             .into_iter()
             .filter(|t| !t.is_empty())
             .map(|t| self.dim(format!("  {t}")))
@@ -688,7 +688,7 @@ pub(crate) mod tests {
         .join("\n")
     }
     fn squash(s: &str) -> String {
-        s.split_whitespace().collect::<Vec<_>>().join(" ")
+        agent_core::lines::one_line(s)
     }
     /// A line whose words, blanks squashed, are exactly these.
     fn has_line(out: &str, want: &str) -> bool {

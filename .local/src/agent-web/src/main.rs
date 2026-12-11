@@ -28,6 +28,7 @@ use departments::get_project as project_departments;
 mod epics;
 mod feed;
 mod fleet;
+mod flow_lanes;
 mod focus;
 mod heap;
 mod hosts;
@@ -279,6 +280,7 @@ async fn serve() -> Result<()> {
     // channel holds takes a lag as a change and reads again, so it holds about a quarter hour.
     let (events, _) = broadcast::channel(EVENT_BACKLOG);
     cache::announce_to(events.clone());
+    cache::limit_refreshes(cache::REFRESH_SLOTS);
     let watch_off = WatchOff::default();
     watch(events.clone(), watch_off.clone())?;
     let (stop, stopping) = watch::channel(false);
@@ -361,7 +363,7 @@ fn router(state: Shared) -> Router {
         .route("/api/infra/pool", get(infra_pool))
         .route("/api/fleet", get(fleet_board))
         .route("/api/fleet/runner", get(fleet_runner))
-        .route("/api/flow", get(tasks::rail))
+        .merge(flow_lanes::routes())
         .route("/api/jobs", get(jobs_list))
         .route("/api/jobs/log", get(job_log))
         .route("/api/schedules", get(schedules_list))
@@ -387,7 +389,7 @@ fn router(state: Shared) -> Router {
         .route("/api/sprints/page", get(sprints::page))
         .route("/api/sprints/across", get(sprints::across))
         .route("/api/deliverables", get(deliverables::get))
-        .route("/api/stages", get(stages::get))
+        .route("/api/stages", get(stages::get_projects))
         .route("/api/stages/requirements", get(stages::get_requirements))
         .route("/api/projects", get(projects::get))
         .route("/api/projects/prio", post(projects::set_prio))
@@ -690,6 +692,9 @@ async fn session_options() -> Json<actions::Options> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SendBody {
+    /// The session to type into. Defaulted so a body with none reaches `send`, which says what is
+    /// missing, in place of serde's "missing field" 422.
+    #[serde(default)]
     t: String,
     #[serde(default)]
     text: String,
@@ -699,6 +704,12 @@ struct SendBody {
 }
 
 async fn send(Json(b): Json<SendBody>) -> ApiResult<StatusCode> {
+    if b.t.trim().is_empty() {
+        return Err(bad(
+            StatusCode::BAD_REQUEST,
+            "send needs t, the session to type into",
+        ));
+    }
     if let Some(k) = b.key.as_deref() {
         if !KEYS.contains(&k) {
             return Err(bad(
@@ -1184,7 +1195,7 @@ async fn home_chain(State(s): State<Shared>) -> ApiResult<Json<hub_core::chain::
 async fn fleet_board(State(s): State<Shared>, Query(q): Query<fleet::FleetQuery>) -> Response {
     (
         [(header::CONTENT_TYPE, "application/json")],
-        fleet::get(&s.fleet, q).await,
+        fleet::get(s, q).await,
     )
         .into_response()
 }

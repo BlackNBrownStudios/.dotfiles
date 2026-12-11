@@ -6,7 +6,7 @@
 load 'common'
 
 @test "read cache: under with_reads each distinct command runs once, a failed read is tried again, and outside one it always runs" {
-  source "$SUBJECT"
+  source "$SUBJECT_SRC"
   n="$SANDBOX/calls"
   counted() { echo "$*" >> "$n"; [ "$1" != fail ] || { [ -e "$n.failed" ] && echo ok-now && return 0; : > "$n.failed"; return 3; }; echo "out $*"; }
   reads() {
@@ -25,8 +25,8 @@ load 'common'
   [ "$(wc -l < "$n")" -eq 2 ]
 }
 
-@test "outcomes: the newest string session's line is folded as the lines stream, in session order, cut to keep" {
-  source "$SUBJECT"
+@test "outcomes: the newest string session's line, in session order, cut to keep; a store the binary cannot read fails the reader" {
+  source "$SUBJECT_SRC"
   export BENCH_OUTCOMES_DIR="$SANDBOX/outcomes"
   mkdir -p "$BENCH_OUTCOMES_DIR/a" "$BENCH_OUTCOMES_DIR/b"
   printf '%s\n' '{"session_id":"s2","n":1,"cost_usd":1}' '{"n":0}' '{"session_id":"s1","n":1,"cost_usd":2}' > "$BENCH_OUTCOMES_DIR/a/2026-10.jsonl"
@@ -40,6 +40,13 @@ load 'common'
   assert_output "2"
   run outcomes_by_session '.prs // []'
   assert_output '{"7":[],"s1":[],"s2":[1]}'
+  mkdir -p "$BENCH_OUTCOMES_DIR/c"
+  printf '%s\n' '{"session_id":' > "$BENCH_OUTCOMES_DIR/c/2026-10.jsonl"
+  run outcomes_newest "" '.n'
+  assert_failure
+  assert_output --partial "c/2026-10.jsonl: line 1: not JSON"
+  run outcomes_by_session '.'
+  assert_failure
   rm -r "$BENCH_OUTCOMES_DIR"/*
   run outcomes_newest
   assert_success
@@ -49,7 +56,7 @@ load 'common'
 }
 
 @test "read cache: with_reads nested joins the open cache and gives the caller its traps back" {
-  source "$SUBJECT"
+  source "$SUBJECT_SRC"
   inner() { echo "$BENCH_READ_CACHE"; }
   outer() { echo "$BENCH_READ_CACHE"; with_reads inner; }
   run with_reads outer
@@ -63,7 +70,7 @@ load 'common'
 }
 
 @test "concurrent sections: par_go output prints in the caller's order, whichever section ends first" {
-  source "$SUBJECT"
+  source "$SUBJECT_SRC"
   mkfifo "$SANDBOX/gate"
   first() { read -r _ < "$SANDBOX/gate"; echo first; }
   second() { echo go > "$SANDBOX/gate"; echo second; }

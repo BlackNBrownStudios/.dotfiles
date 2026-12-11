@@ -1,0 +1,1036 @@
+# The prose-field guard's data (display.rs, `no_prose_field_is_a_string`). A `pub` field of type
+# String, Cow<'static, str>, or an Option or Vec of one, in a hub-core source file above its tests
+# module, is refused unless it is listed here. A text a person reads is a display::Shown, Count,
+# When or Block. A line is a whole-line comment or ends in ` # comment`.
+#
+# key <name>: a field name that carries an id, path, key, state or time, never words a person reads,
+#   allowed in every file. A name in display::FIELD_ROLES is never a key.
+# open <file> <field> <n>: n fields of that name in that file (counted per file, not per struct),
+#   still raw. The list only shrinks: the guard fails on a field not listed, on an entry that counts
+#   more than the file holds, and on a name listed twice.
+
+key account
+key accounts
+key alias
+key app
+key app_href
+key area
+key as_of
+key assignee_href
+key assume_at
+key at
+key before_version
+key branch
+key bucket
+key budget_reset_at
+key by
+key channel
+key channels
+key ci
+key ci_url
+key class
+key claude_session
+key closed
+key closed_at
+key completed_at
+key count
+key created
+key created_at
+key currency
+key cut_workflow
+key date
+key day
+key dept
+key dir
+key drift_day
+key due
+key due_at
+key due_on
+key ended
+key ended_at
+key epic
+key eta_day
+key eta_on
+key expires
+key fetched_at
+key file
+key finished
+key focus_until
+key forge
+key forgejo
+key from
+key fullname
+key generated_at
+key git_ref
+key github
+key glob
+key grafana
+key harness
+key harnesses
+key hash
+key held_until
+key host
+key href
+key id
+key ids
+key image
+key job
+key key
+key keys
+key kind
+key lane
+key last_day
+key level
+key marker
+key matcher
+key merge_sha
+key merged
+key merged_at
+key metric
+key mode
+key model
+key modified
+key month
+key namespace
+key next_sort
+key next_target
+key node
+key number
+key opened
+key owner
+key owner_href
+key parent
+key parked_until
+key path
+key paths
+key plan
+key pod
+key pool
+key pools
+key pr
+key pr_state
+key pr_url
+key prev_target
+key prio
+key priority
+key profile
+key project
+key project_href
+key projects
+key prompt_sha
+key provider
+key prs
+key repo
+key role
+key route_key
+key route_model
+key route_transport
+key runner
+key runner_name
+key runs_on
+key schedule
+key scope
+key session
+key session_id
+key sev
+key severity
+key sha
+key shard
+key sid
+key since
+key size
+key skill
+key slug
+key sort
+key source
+key stage
+key stamp
+key started
+key started_at
+key state
+key status
+key status_date
+key suite
+key synced_at
+key system
+key tag
+key tag_glob
+key tags
+key target_on
+key target_version
+key tier
+key tiers
+key tmux_session
+key to
+key total
+key track
+key ts
+key undo_at
+key unit
+key until
+key updated
+key updated_at
+key url
+key urls
+key version
+key version_href
+key weight
+key window
+key window_id
+key workflow
+key workflows
+
+open action_table/sessions.rs text 1
+open actions.rs actor 1
+open actions.rs reference 1
+open actions.rs reject 1
+open actions.rs text 2
+open actions.rs verb 1
+open actions.rs word 1
+open alertmanager.rs description 1
+open alertmanager.rs name 1
+open alertmanager.rs receivers 1
+open alertmanager.rs runbook 1
+open alerts.rs about 1
+open alerts.rs action 1
+open alerts.rs evidence 1
+open alerts.rs fixing_by 1
+open alerts.rs place 1
+open alerts.rs reason 1
+open app_flags.rs commit_text 1
+open app_flags.rs error 2
+open app_flags.rs label 1
+open app_flags.rs name 2
+open app_flags.rs rollout 1
+open app_flags.rs text 1
+open app_flags.rs value 2
+open app_status.rs banner 1
+open app_status.rs check 1
+open app_status.rs group 1
+open app_status.rs groups 1
+open app_status.rs latency_text 1
+open app_status.rs name 1
+open app_status.rs text 2
+open app_status.rs unchecked 1
+open artifact_store.rs name 1
+open audit.rs action 1
+open audit.rs actor 1
+open audit.rs outcome 1
+open audit.rs target 1
+open audit.rs via 1
+open bar.rs activity 1
+open bar.rs alerts 1
+open bar.rs drain 1
+open bar.rs item 1
+open bar.rs name 3
+open bar.rs reason 1
+open bar.rs target 1
+open bar.rs task 1
+open bar.rs why 1
+open boards.rs answer_note 1
+open boards.rs answered_by 1
+open boards.rs audit_of 1
+open boards.rs body 2
+open boards.rs context 1
+open boards.rs delivery 1
+open boards.rs eta 1
+open boards.rs fields 1
+open boards.rs judge 1
+open boards.rs judge_level 1
+open boards.rs judge_line 1
+open boards.rs langfuse 1
+open boards.rs lease_holder 1
+open boards.rs line 1
+open boards.rs notes 1
+open boards.rs options 1
+open boards.rs previews 1
+open boards.rs question 1
+open boards.rs raw 1
+open boards.rs reason 1
+open boards.rs recommend 1
+open boards.rs rule 1
+open boards.rs span 1
+open boards.rs target 2
+open boards.rs task 1
+open boards.rs text 1
+open boards.rs why 1
+open briefing.rs mail_stats 1
+open briefing.rs ok_line 1
+open briefing.rs overview 1
+open briefing.rs queued 1
+open briefing.rs since_label 1
+open briefing.rs task 1
+open budget.rs by_lane 1
+open budget.rs cap 1
+open budget.rs caps 1
+open budget.rs foot 1
+open budget.rs group 1
+open budget.rs name 3
+open budget.rs partial 1
+open budget.rs projected 1
+open budget.rs spent 3
+open budget.rs usd 1
+open budget.rs why 1
+open builds.rs conclusion 1
+open builds.rs event 1
+open builds.rs name 1
+open builds.rs quarantine_error 1
+open burn.rs drip_line 1
+open burn.rs head 2
+open burn.rs held 1
+open burn.rs name 1
+open burn.rs no_data 1
+open burn.rs note 1
+open burn.rs reasons 1
+open burn.rs stale 1
+open burn.rs text 1
+open burn.rs used_text 1
+open burn.rs word 1
+open capacity.rs confirm 1
+open capacity.rs name 1
+open capacity.rs sub 1
+open capacity.rs text 1
+open capacity.rs value 1
+open cards.rs big 1
+open cards.rs counted 1
+open cards.rs error 1
+open cards.rs head 1
+open cards.rs label 1
+open cards.rs sub 1
+open cards.rs text 1
+open cards.rs value 1
+open cases.rs bundle 1
+open cases.rs event 1
+open cases.rs frame_ms 1
+open cases.rs infra 1
+open cases.rs message 1
+open cases.rs refused 1
+open cases.rs result 1
+open cases.rs seed 1
+open chain.rs chip 1
+open chain.rs error 1
+open chain.rs head 1
+open chain.rs label 1
+open chain.rs line 1
+open chain.rs rows 1
+open chain.rs sub 1
+open chain.rs why 1
+open ci.rs feed 1
+open ci.rs head 1
+open ci.rs line 1
+open ci.rs missing 1
+open ci.rs name 2
+open ci.rs labels 1
+open ci.rs pending_line 1
+open ci.rs red 1
+open ci.rs set 2
+open ci.rs slot 1
+open ci.rs unread 1
+open ci.rs why 1
+open ci/pool_match.rs labels 1
+open ci/pools.rs labels 2
+open ci/pools.rs name 1
+open class_history.rs strip 1
+open costs.rs langfuse_error 1
+open costs.rs run_type 1
+open costs.rs src 1
+open costs.rs through 1
+open costs.rs tool 2
+open deliverables.rs brief_says 1
+open deliverables.rs coverage_says 1
+open deliverables.rs done_says 1
+open deliverables.rs none 1
+open deliverables.rs plan_says 1
+open deliverables.rs step 1
+open departments.rs evidence 1
+open departments.rs found 1
+open departments.rs item 1
+open departments.rs last_says 1
+open departments.rs name 1
+open departments.rs numbers_says 1
+open departments.rs outbound_says 1
+open departments.rs question 1
+open departments.rs record 2
+open departments.rs verdict 1
+open dispatch_now.rs cap 1
+open dispatch_now.rs counts_error 1
+open dispatch_now.rs dispatch 1
+open dispatch_now.rs gate 1
+open dispatch_now.rs held 1
+open dispatch_now.rs label 1
+open dispatch_now.rs limits_error 1
+open dispatch_now.rs now 1
+open dispatch_now.rs outcome 1
+open dispatch_now.rs pass_error 1
+open dispatch_now.rs reason 1
+open dispatch_now.rs room 1
+open dispatch_now.rs waiting_error 1
+open display.rs text 1
+open epics.rs basis 1
+open epics.rs brief 1
+open epics.rs no_eta 1
+open epics.rs open 1
+open epics.rs plans 1
+open epics.rs proof 1
+open epics.rs row 1
+open epics.rs rows 1
+open epics.rs step 1
+open fix_owner.rs fixing_by 1
+open flake.rs arm 1
+open flake.rs budget_from 1
+open flake.rs case 1
+open flake.rs cause 1
+open flake.rs causes_from 1
+open flake.rs lift_bound_from 1
+open flake.rs name 1
+open flake_read.rs bound 1
+open flake_read.rs case 1
+open flake_read.rs cause 1
+open flake_read.rs error 1
+open flake_read.rs fails 1
+open flake_read.rs flips 1
+open flake_read.rs patterns 1
+open flake_read.rs verdict 1
+open fleet.rs called_by 1
+open fleet.rs caller 1
+open fleet.rs caps 1
+open fleet.rs description 2
+open fleet.rs detail 2
+open fleet.rs effect 2
+open fleet.rs evidence 1
+open fleet.rs held_why 1
+open fleet.rs judge 1
+open fleet.rs judge_eval 1
+open fleet.rs legend 1
+open fleet.rs link 1
+open fleet.rs live 1
+open fleet.rs name 2
+open fleet.rs oversees 2
+open fleet.rs prompt 3
+open fleet.rs question 1
+open fleet.rs reason 2
+open fleet.rs role_desc 1
+open fleet.rs rule 2
+open fleet.rs said 1
+open fleet.rs score 2
+open fleet.rs text 2
+open fleet.rs trigger 1
+open fleet.rs unled 1
+open fleet.rs verdict 1
+open fleet.rs word 1
+open fleet.rs you 1
+open fleet/runner.rs action 1
+open fleet/runner.rs description 1
+open fleet/runner.rs evidence 1
+open fleet/runner.rs instructions 1
+open fleet/runner.rs name 2
+open fleet/runner.rs place 1
+open fleet/runner.rs value 1
+open fleet/who.rs doing 1
+open fleet/who.rs purpose 1
+open fleet/who.rs under 1
+open fleet/who.rs who 1
+open fleet_cost.rs burn 1
+open fleet_cost.rs cash 1
+open fleet_cost.rs coverage 1
+open fleet_cost.rs foot 1
+open fleet_cost.rs unpriced 1
+open fleet_cost.rs usd 1
+open fleet_cost.rs why 1
+open flow.rs age 1
+open flow.rs error 1
+open flow.rs hold 1
+open flow.rs item 1
+open flow.rs label 4
+open flow.rs line 1
+open flow.rs moves_note 1
+open flow.rs open 1
+open flow.rs order 1
+open flow.rs passes 1
+open flow.rs question 2
+open flow.rs stages_error 1
+open flow.rs stop 2
+open flow.rs strip 1
+open flow.rs subject 1
+open flow.rs switch 1
+open flow.rs text 3
+open flow.rs time 1
+open flow.rs value 1
+open flow.rs why 1
+open flow/lanes.rs cols 1
+open flow/lanes.rs label 1
+open flow/lanes.rs step 1
+open focus.rs brief 1
+open focus.rs label 1
+open focus.rs markdown 3
+open focus.rs name 1
+open focus.rs rel 1
+open focus.rs rollup 1
+open focus.rs target 2
+open focus.rs text 1
+open gateway.rs budget 1
+open gateway.rs budget_duration 2
+open gateway.rs consumer 2
+open gateway.rs fallback 1
+open gateway.rs head 1
+open gateway.rs models 1
+open gateway.rs name 2
+open gateway.rs route 1
+open gateway.rs routes 1
+open gateway.rs spent 1
+open gateway.rs stale 1
+open gateway.rs team 1
+open gateway.rs who 1
+open holds.rs reason 1
+open holds.rs resource 1
+open home.rs item 1
+open home.rs name 1
+open home.rs proposals_head 1
+open home.rs recommend 1
+open home.rs row 1
+open home.rs target 2
+open home.rs text 1
+open home/score.rs holds 1
+open host_history.rs cause 1
+open host_history.rs down_unread 1
+open host_history.rs why 1
+open host_now.rs chip 1
+open host_now.rs device 1
+open host_now.rs item 1
+open host_now.rs name 1
+open host_now.rs services 1
+open host_now.rs tests 1
+open infra.rs detail 1
+open infra.rs error 1
+open infra.rs sub 1
+open infra.rs value 1
+open intake_review.rs held 1
+open intake_review.rs raw 1
+open intake_review.rs text 1
+open intake_trace.rs line 1
+open intake_trace.rs stopped 1
+open intake_trace.rs why 1
+open intake_trace.rs word 1
+open intake_trace.rs words 1
+open item_history.rs text 1
+open jobpods.rs brief 1
+open jobpods.rs head 1
+open jobpods.rs line 1
+open jobpods.rs name 1
+open jobpods.rs trees 1
+open jobs/mod.rs detail 1
+open jobs/mod.rs name 2
+open jobs/mod.rs result 1
+open jobs/systemd.rs exit 1
+open jobs/systemd.rs name 1
+open jobs/systemd.rs outcome 1
+open jobs/systemd.rs result 1
+open junit.rs artifacts 1
+open junit.rs event 1
+open junit.rs label 1
+open junit.rs message 1
+open junit.rs name 1
+open junit.rs result 1
+open lanes.rs ci_empty 1
+open lanes.rs clipped 1
+open lanes.rs label 1
+open lanes.rs link 1
+open lanes.rs release_empty 1
+open lanes.rs sub 1
+open log_bench.rs name 1
+open log_bench.rs phase 1
+open log_bench.rs target 1
+open machine_page.rs conclusion 1
+open machine_page.rs head 1
+open machine_page.rs names 1
+open machine_page.rs now 1
+open machine_page.rs slot 1
+open machine_page.rs slots_head 1
+open machines.rs free 1
+open machines.rs place 1
+open machines.rs rebooted 1
+open machines.rs running 1
+open machines.rs split 1
+open machines.rs taken 1
+open machines.rs units 1
+open money.rs basis 1
+open money.rs error 1
+open money.rs name 1
+open money.rs titles 1
+open outbound.rs ask 1
+open outbound.rs draft 1
+open outbound.rs results 1
+open outbound.rs reviewed_by 1
+open outbound.rs utm 1
+open outbound.rs verdict 1
+open outbox.rs action 1
+open outbox.rs counts 1
+open outbox.rs does 1
+open outbox.rs row 1
+open outbox.rs text 2
+open outbox.rs why 1
+open outcomes.rs why 1
+open page.rs check_groups 1
+open page.rs flow_line 1
+open page.rs head 1
+open page.rs items 1
+open page.rs ladder 1
+open page.rs line 1
+open page.rs next_says 1
+open page.rs requirement 1
+open page.rs result 1
+open page.rs shipped 1
+open page.rs shipped_says 1
+open page.rs systems_says 1
+open pager.rs buzz 1
+open pager.rs paged 1
+open pager.rs reference 1
+open pager.rs text 1
+open phone.rs text 1
+open pipeline.rs action 1
+open pipeline.rs clears 1
+open pipeline.rs gate 1
+open pipeline.rs held 1
+open pipeline.rs held_kind 1
+open pipeline.rs holder 1
+open pipeline.rs item 1
+open pipeline.rs reason 1
+open pipeline.rs step 3
+open pipeline.rs subject 1
+open pipeline.rs text 1
+open pipeline.rs verdict 2
+open pipeline.rs why 2
+open pipelines.rs conclusion 1
+open pipelines.rs crons 1
+open pipelines.rs event 1
+open pipelines.rs jobs 1
+open pipelines.rs last_result 1
+open pipelines.rs night_title 1
+open pipelines.rs nightly 1
+open pipelines.rs pipeline 1
+open pipelines.rs purpose 1
+open pipelines.rs trigger 1
+open pipelines.rs why 1
+open pool_page.rs head 1
+open project_lists.rs why 1
+open project_releases.rs cut_text 1
+open project_releases.rs legacy_says 1
+open project_releases.rs line_text 3
+open project_releases.rs live_text 1
+open project_releases.rs progress_text 1
+open project_releases.rs released_text 1
+open project_releases.rs status_text 1
+open project_releases.rs text 1
+open project_sprints.rs line 1
+open projects.rs dept_tabs 1
+open projects.rs dispatch 1
+open projects.rs goal 2
+open projects.rs inbox 1
+open projects.rs intake 2
+open projects.rs last_closed 1
+open projects.rs line 1
+open projects.rs locked 1
+open projects.rs name 2
+open projects.rs unlinked 1
+open proposals.rs does 1
+open proposals.rs error 1
+open proposals.rs evidence 1
+open proposals.rs stream 2
+open proposals.rs verb 1
+open proposals.rs why 1
+open providers.rs error 1
+open providers.rs impact 1
+open providers.rs name 2
+open providers.rs page 1
+open quarantine.rs ends 4
+open quarantine.rs error 1
+open quarantine.rs known_tests 1
+open quarantine.rs left 1
+open quarantine.rs nightly 1
+open quarantine.rs now_passing_tests 1
+open quarantine.rs row 4
+open quarantine.rs test 2
+open queue.rs after 1
+open queue.rs cancel_why 1
+open queue.rs cancelled_by 1
+open queue.rs header 1
+open queue.rs outcome 1
+open queue.rs partial 1
+open queue.rs plan_label 1
+open queue.rs queued 1
+open queue.rs ready 1
+open queue.rs review 1
+open queue.rs row 1
+open queue.rs takes 1
+open queue.rs task 1
+open queue.rs text 1
+open queue.rs waiting 1
+open queue/candidates.rs blocked 1
+open queue/candidates.rs text 1
+open queue/candidates.rs uncovered 1
+open queue/candidates.rs verdict 1
+open queue/candidates.rs why 1
+open queue/sessions.rs reason 1
+open queue/sessions.rs target 1
+open queue/write.rs after 1
+open queue/write.rs run 1
+open queue/write.rs task 1
+open queue_verdict.rs act 1
+open queue_verdict.rs error 1
+open queue_verdict.rs paused 1
+open queue_verdict.rs text 1
+open reds.rs cause 1
+open reds.rs outcome 1
+open reds.rs queued 1
+open reds.rs red 1
+open reds.rs route 1
+open reds.rs row 1
+open release_graph.rs at_text 1
+open release_graph.rs author 1
+open release_graph.rs error 6
+open release_graph.rs head 1
+open release_graph.rs how 1
+open release_graph.rs items 1
+open release_graph.rs line 1
+open release_graph.rs names 1
+open release_graph.rs prev 2
+open release_graph.rs prev_text 1
+open release_graph.rs provenance 3
+open release_graph.rs prs_text 1
+open release_graph.rs r#ref 1
+open release_graph.rs reached_text 1
+open release_graph.rs rows 1
+open release_graph.rs rows_text 1
+open release_graph.rs run 1
+open release_page.rs at_text 2
+open release_page.rs channels_note 1
+open release_page.rs jobs_note 1
+open release_page.rs label 1
+open release_page.rs prs_text 2
+open release_page.rs reached_text 1
+open release_page.rs results 1
+open release_page.rs rows_text 1
+open release_page.rs started_text 1
+open release_page.rs text 1
+open release_page.rs took_text 2
+open release_page.rs vs_text 1
+open release_page.rs wait_text 3
+open release_page.rs wall_text 1
+open release_page.rs wall_vs_text 1
+open releases.rs build 2
+open releases.rs channels_text 1
+open releases.rs coverage 1
+open releases.rs coverage_text 1
+open releases.rs deps 1
+open releases.rs deps_text 1
+open releases.rs ended_text 1
+open releases.rs error 2
+open releases.rs gaps 1
+open releases.rs label 1
+open releases.rs ladder 1
+open releases.rs last_deploy_text 2
+open releases.rs line 1
+open releases.rs live_text 2
+open releases.rs others_text 1
+open releases.rs pinned_text 1
+open releases.rs place 1
+open releases.rs prev 3
+open releases.rs prev_text 1
+open releases.rs provenance 1
+open releases.rs question 1
+open releases.rs range 1
+open releases.rs reason 1
+open releases.rs release_from 1
+open releases.rs released_text 1
+open releases.rs stage_text 1
+open releases.rs stages_error 1
+open releases.rs started_text 1
+open releases.rs state_text 1
+open releases.rs status_text 2
+open releases.rs telemetry_text 1
+open releases.rs text 1
+open releases.rs value 1
+open releases.rs waiting_text 1
+open releases.rs watch 1
+open reports.rs moved 1
+open reports.rs read 1
+open reports.rs target 2
+open reports.rs text 1
+open reports.rs today 1
+open run_detail.rs conclusion 4
+open run_detail.rs cost_text 2
+open run_detail.rs coverage 1
+open run_detail.rs coverage_text 1
+open run_detail.rs header 1
+open run_detail.rs labels 1
+open run_detail.rs name 4
+open run_detail.rs steps_text 1
+open run_detail.rs took_text 1
+open run_detail.rs wait_text 1
+open run_page.rs compared 1
+open run_page.rs failing 1
+open run_page.rs label 1
+open run_page.rs message 1
+open run_page.rs name 4
+open run_page.rs deps 1
+open run_page.rs notes 1
+open run_page.rs place 1
+open run_page.rs reached 1
+open run_page.rs size_text 1
+open run_page.rs subject 1
+open run_page.rs text 1
+open run_page.rs took_text 1
+open run_page.rs trigger 1
+open run_page.rs upstream 1
+open schedules.rs after 1
+open schedules.rs base 1
+open schedules.rs before 1
+open schedules.rs conclusion 1
+open schedules.rs crons 1
+open schedules.rs error 2
+open schedules.rs failed 1
+open schedules.rs failed_jobs 1
+open schedules.rs inside 1
+open schedules.rs name 4
+open schedules.rs deps 1
+open schedules.rs open 1
+open schedules.rs page 1
+open schedules.rs purpose 2
+open schedules.rs result 2
+open schedules.rs state_why 1
+open schedules.rs streak_word 1
+open schedules.rs triage 1
+open sections.rs all 1
+open sections.rs head 1
+open sections.rs notes 1
+open sections.rs section 1
+open session_actions.rs argv 1
+open session_actions.rs items 1
+open session_actions.rs pane 1
+open session_actions.rs server 1
+open session_actions.rs target 1
+open session_actions.rs words 1
+open session_page.rs fact 1
+open session_page.rs idle 1
+open session_page.rs labels 1
+open session_page.rs name 1
+open session_page.rs outcome 1
+open session_page.rs target 1
+open session_page.rs task 1
+open session_page.rs text 1
+open session_table.rs activity 1
+open session_table.rs close 1
+open session_table.rs item 1
+open session_table.rs reason 1
+open session_table.rs target 1
+open session_table.rs task 1
+open session_table/count.rs unread 1
+open session_table/live.rs ask 2
+open session_table/live.rs items 1
+open session_table/live.rs pane 1
+open session_table/live.rs short 1
+open session_table/live.rs target 2
+open settings.rs default 1
+open settings.rs description 1
+open settings.rs error 1
+open settings.rs group 1
+open settings.rs in_force 1
+open settings.rs label 1
+open settings.rs note 1
+open settings.rs reader 1
+open settings.rs reason 1
+open settings.rs rule 1
+open settings.rs value 1
+open settings.rs values 1
+open settings.rs who 1
+open settings.rs why 1
+open settings_live.rs clock_mode 1
+open settings_live.rs error 3
+open settings_live.rs name 5
+open settings_live.rs on_flow 1
+open settings_live.rs part 1
+open settings_live.rs reason 1
+open settings_live.rs resource 3
+open settings_live.rs why 1
+open settings_page.rs budget 1
+open settings_page.rs default_text 1
+open settings_page.rs description 1
+open settings_page.rs dispatch 1
+open settings_page.rs error 2
+open settings_page.rs inbox 1
+open settings_page.rs inner 1
+open settings_page.rs intake 1
+open settings_page.rs label 1
+open settings_page.rs name 1
+open settings_page.rs next_end_text 1
+open settings_page.rs on 1
+open settings_page.rs op 1
+open settings_page.rs range 1
+open settings_page.rs reader 1
+open settings_page.rs reason 1
+open settings_page.rs rule 1
+open settings_page.rs source_text 1
+open settings_page.rs value 1
+open settings_page.rs value_text 1
+open settings_page.rs values 1
+open settings_page.rs who 1
+open settings_page.rs why 1
+open sheet_view.rs sheet 1
+open sheet_view.rs text 2
+open shepherd.rs attach 1
+open shepherd.rs flags 1
+open shepherd.rs last 1
+open shepherd.rs now 1
+open shepherd.rs totals 1
+open shepherd.rs why 1
+open sites.rs name 2
+open sites.rs section 2
+open sites.rs site 1
+open sites.rs skipped 1
+open sites.rs unlisted 1
+open space.rs changelog_head 1
+open space.rs code 1
+open space.rs goal 2
+open space.rs last_cut 1
+open space.rs root 1
+open space.rs why 1
+open spend_history.rs agent 1
+open spend_history.rs est 1
+open spend_history.rs group 1
+open spend_history.rs head 1
+open spend_history.rs in_group 1
+open spend_history.rs item 1
+open spend_history.rs label 1
+open spend_history.rs name 1
+open spend_history.rs note 1
+open spend_history.rs origin 1
+open spend_history.rs outside 1
+open spend_history.rs per_day 1
+open spend_history.rs per_session 1
+open spend_history.rs period 1
+open spend_history.rs shown_usd 1
+open spend_history.rs tip 1
+open spend_history.rs vs_prev 1
+open spend_history.rs who 1
+open spend_history.rs why 2
+open sprint_page.rs cut 1
+open sprint_page.rs group 3
+open sprint_page.rs head 1
+open sprint_page.rs locked 1
+open sprint_page.rs name 1
+open sprint_page.rs outcome 1
+open sprint_page.rs pts 1
+open sprint_page.rs timing 1
+open stack.rs anchor 1
+open stack.rs category 1
+open stack.rs checked 1
+open stack.rs command 1
+open stack.rs confidence 1
+open stack.rs description 2
+open stack.rs detail 1
+open stack.rs event 1
+open stack.rs flow 1
+open stack.rs form 1
+open stack.rs item 1
+open stack.rs name 3
+open stack.rs picture 1
+open stack.rs question 1
+open stack.rs revisit 1
+open stack.rs rule 1
+open stack.rs runners 1
+open stack.rs script 1
+open stack.rs today 1
+open stack.rs tools 1
+open stack.rs why 2
+open stage_switch.rs error 1
+open stage_switch.rs hold 1
+open stage_switch.rs passes 1
+open stage_switch.rs question 1
+open stages.rs applies 1
+open stages.rs check 1
+open stages.rs enforced_from 1
+open stages.rs error 1
+open stages.rs filed_says 1
+open stages.rs filer_says 1
+open stages.rs gate_says 1
+open stages.rs kinds_says 1
+open stages.rs ladder 1
+open stages.rs met_says 1
+open stages.rs name 1
+open stages.rs owns 1
+open stages.rs projects_says 1
+open stages.rs question 1
+open stages.rs requirement 1
+open stages.rs requirements_says 1
+open stages.rs says 1
+open stages.rs skills 1
+open table.rs clear 1
+open table.rs legend 1
+open table.rs means 1
+open table.rs name 1
+open table.rs on 1
+open table.rs q 3
+open table.rs value 1
+open tasks.rs answer 1
+open tasks.rs blocked 1
+open tasks.rs filed 1
+open tasks.rs forecast 1
+open tasks.rs hold 1
+open tasks.rs item 1
+open tasks.rs pr_label 1
+open tasks.rs queue 1
+open tasks.rs r#type 1
+open tasks.rs raw 1
+open tasks.rs section 1
+open tasks.rs sheet 1
+open tasks.rs start 1
+open tasks.rs stuck 1
+open tasks.rs text 1
+open tasks.rs today 1
+open tasks.rs tree 1
+open tasks.rs verdict 1
+open tasks.rs why 1
+open tasks.rs words 1
+open tasks.rs worker 1
+open tasks/sprints.rs build 1
+open tasks/sprints.rs cut 1
+open tasks/sprints.rs done 1
+open tasks/sprints.rs finish 1
+open tasks/sprints.rs left 1
+open text.rs summary 1
+open text.rs text 1
+open text.rs title 1
+open timeline.rs line 1
+open timeline.rs notes 2
+open timeline.rs subject 1
+open tokens.rs gateway_error_line 1
+open tokens.rs name 2
+open tokens.rs tool 1
+open tokens.rs tool_error_line 1
+open tokens.rs why 1
+open transcript.rs name 1
+open transcript.rs text 1
+open version_page.rs assignee 1
+open version_page.rs assignee_state 1
+open version_page.rs cut_text 1
+open version_page.rs due_text 1
+open version_page.rs fixing 1
+open version_page.rs opened_text 1
+open version_page.rs reached_text 1
+open version_page.rs rows_note 1
+open version_page.rs text 2
+open vitals.rs head 1
+open vitals.rs line 1
+open vitals.rs parts 1
+open vitals.rs question 1
+open widget_doc.rs register 1
+open workload.rs head 1
+open workload.rs no_split 1
+open workload.rs no_split_note 1
+open workload.rs notes 1
+open workload.rs other_line 1
+open workload.rs sub 1
+open workload.rs value 1
+open worklog.rs items_from 1
+open worklog.rs prs_from 1
+open worklog.rs when 1

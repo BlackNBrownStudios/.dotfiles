@@ -215,15 +215,17 @@ function queryStale(pred) {
   return keys;
 }
 
-// The task list's caches: /api/tasks and every stage's list under it. /api/flow's rail counts are
-// those lists' totals, so it is stale whenever a list is; it also draws the queue verdict's lines.
+// The task list's caches: /api/tasks and every stage's list under it. /api/flow's queue-state
+// counts (up next, running, on a PR) are those lists' totals, so it is stale whenever a list is; it
+// also draws the queue verdict's lines. Its inbox, backlog and done nodes read the snapshot and the
+// shipped count, which these caches do not move.
 const TASK_CACHES = ["queue", "inbox", "queue-candidates", "board"];
 const FLOW_CACHES = [...TASK_CACHES, "queue-verdict"];
 // The server caches (cache.rs names, the SSE `ready` event's `of`) each read's answer is made from:
 // a cache that landed a refresh marks only the keys made from it stale.
 const QUERY_READY = {
   "/api/home": ["home", "infra", "queue"],
-  "/api/home/cards": ["home", "infra", "queue", "session-table", "alerts", "schedules", "projects", "releases-card"],
+  "/api/home/cards": ["home", "infra", "queue", "session-table", "alerts", "schedules", "projects", "releases-card", "flow-counts"],
   "/api/home/chain": ["queue"],
   "/api/briefing": ["briefing"],
   "/api/flow": FLOW_CACHES,
@@ -277,7 +279,7 @@ const QUERY_READY = {
   "/api/sprints/page": ["sprints-page", "queue", "queue-stats"],
   "/api/sprints/across": ["sprints-across", "queue", "queue-stats"],
   "/api/vitals": ["infra"],
-  "/api/overview": ["infra", "queue", "queue-stats", "queue-verdict", "session-table", "agents", "alerts", "costs", "schedules", "projects", "board", "releases-card", "home"],
+  "/api/overview": ["infra", "queue", "queue-stats", "queue-verdict", "session-table", "agents", "alerts", "costs", "schedules", "projects", "board", "releases-card", "flow-counts", "home"],
   "/api/home/waiting": ["home", "infra", "queue", "queue-stats", "board"],
   "/api/agents": ["agents"],
   "/api/queue/history": ["item-history"],

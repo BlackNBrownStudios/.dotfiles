@@ -32,14 +32,16 @@ item="${AGENT_QUEUE_ITEM:-}"
 [ "${CLAUDE_CODE_SESSION_ATTENDED:-0}" = 1 ] || exit 0
 command -v jq >/dev/null 2>&1 || exit 0
 
-PAYLOAD=""
-[ ! -t 0 ] && PAYLOAD=$(cat 2>/dev/null || true)
-[ -n "$PAYLOAD" ] || exit 0
-[ "$(jq -r '.stop_hook_active // false' <<<"$PAYLOAD" 2>/dev/null)" = false ] || exit 0
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../.local/lib/stop-hook-context.sh" ||
   { echo "94-self-close: cannot source stop-hook-context.sh, so the hook did not run" >&2; exit 0; }
+hook_payload || exit 0
 hook_context "$PAYLOAD"
 case "$SID" in ''|*/*|.|..) exit 0 ;; esac
+# shellcheck source=/dev/null
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../.local/lib/settings.sh" 2>/dev/null || hook_mode() { echo deny; }
+# hook.self-close.MODE report: the block is still printed (pre-stop-checks logs it and lets the Stop through),
+# but the item is not claimed and the once-per-session marker is not written.
+MODE=$(hook_mode self-close)
 
 SPIN_DIR="${AGENT_SPIN_DOWN_DIR:-$(store_dir spin-down)}" || exit 0
 [ -f "$SPIN_DIR/$SID.request" ] && exit 0
@@ -80,10 +82,11 @@ esac
 
 verdict=$("${FLEET_SESSIONS_BIN:-fleet-sessions}" close --self "$SID" 2>/dev/null) ||
   { why "close --self: $(head -n1 <<<"${verdict:-no verdict}")"; exit 0; }
-[ "$by" != session ] || "${AGENT_QUEUE_BIN:-agent-queue}" claim "$item" --sid "$SID" >/dev/null 2>&1 || true
-
-mkdir -p "$MARKS" 2>/dev/null && : > "$MARKS/$SID"
-find "$MARKS" -type f -mtime +7 -delete 2>/dev/null || true
+if [ "$MODE" != report ]; then
+  [ "$by" != session ] || "${AGENT_QUEUE_BIN:-agent-queue}" claim "$item" --sid "$SID" >/dev/null 2>&1 || true
+  mkdir -p "$MARKS" 2>/dev/null && : > "$MARKS/$SID"
+  find "$MARKS" -type f -mtime +7 -delete 2>/dev/null || true
+fi
 
 # gate: hook-stop-self-close
 jq -n --arg i "$item" --arg v "$(head -n1 <<<"$verdict")" '{decision: "block", reason: (

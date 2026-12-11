@@ -201,6 +201,27 @@ wrow() { crow "$1" "$2" keep "$(jq -c -n --arg s "$1" --argjson x "${3:-{\}}" \
   assert_equal "$status" 4
 }
 
+@test "say types the nudge into a pane whose box holds only the 'Resend your message' hint after an API error, and still refuses a real draft (ar-8599)" {
+  worker_ssh
+  doc "[$(wrow 12 STALLED)]"
+  # hp-victus dotfiles-agent-7 %53, 2026-12-09: the hint is the CLI's placeholder, not typed text
+  HINT="${IDLE/$'\xe2\x9d\xaf\xc2\xa0'/$'\xe2\x9d\xaf\xc2\xa0Resend your message to try again'}"
+  STUB_PANE="$HINT" run "$SH" say razer-laptop@lab/%12 "Open the PR, then carry on with your plan."
+  assert_success
+  assert_output 'said: razer-laptop@lab/dotfiles-agent-12:1'
+  grep -qx 'razer-laptop agent-panel send --wait 0 --pane lab/%12 Shepherd nudge: Open the PR, then carry on with your plan.' "$HOME/ssh.calls"
+  grep -qx 'mark 12 STALLED f-12' "$HOME/sessions.calls"
+  # negative controls: a draft that holds the hint's words among others is still a draft, and so is a typed one
+  for box in 'Resend your message to try again, then Open the PR' 'half typed'; do
+    : > "$HOME/sessions.calls"; : > "$HOME/panel.calls"
+    STUB_PANE="${IDLE/$'\xe2\x9d\xaf\xc2\xa0'/$'\xe2\x9d\xaf '$box}" run "$SH" say razer-laptop@lab/%12 "Open the PR."
+    assert_equal "$status" 75
+    assert_output --partial 'busy: razer-laptop@lab/dotfiles-agent-12:1'
+    [ ! -s "$HOME/panel.calls" ]
+    run grep -q '^mark' "$HOME/sessions.calls"; assert_failure
+  done
+}
+
 @test "say sends nothing and marks nothing to a prompt that takes no keys, a held pane, a nudged row or the placeholder (ar-3987)" {
   worker_ssh
   doc "[$(wrow 12 STALLED)]"
@@ -542,6 +563,18 @@ nudge_ago() { printf 'fact: STALLED f-%s\nat: %s\n' "$2" "$(date -Iseconds -d "$
   run grep -q 'not taken over' "$HOME/pages"; assert_failure
 }
 
+@test "takeover leaves a blind STALLED row alone, closing nothing and paging nobody, and takes a sighted one over (ar-8381)" {
+  takeover_checkout "$HOME/wt"; nudge_ago 120 1; nudge_ago 120 2
+  doc "[$(trow 1 '{"blind":true}')]"
+  STUB_PANE="$IDLE" "$SH" check >/dev/null || true
+  [ -z "$(closes)" ]
+  run grep -q 'not taken over' "$HOME/pages"; assert_failure
+  doc "[$(trow 1 '{"blind":true}'), $(trow 2 '{"blind":false}')]"
+  STUB_PANE="$IDLE" "$SH" check >/dev/null || true
+  run closes
+  assert_output 'close --server lab --pane %2 --sid 2'
+}
+
 @test "takeover reaches a fleet worker's STALLED row over ssh, closing it with the worker's wind-down.sh, and an ssh failure neither closes nor pages (ar-4973)" {
   worker_ssh
   mkdir -p "$HOME/.local/src/tmux"
@@ -590,6 +623,45 @@ nudge_ago() { printf 'fact: STALLED f-%s\nat: %s\n' "$2" "$(date -Iseconds -d "$
   STUB_PANE="$IDLE" "$SH" check >/dev/null || true
   [ -z "$(closes)" ]
   grep -q 'its commits are not pushed' "$HOME/pages"
+}
+
+@test "a session stalling twice on the same fact is paged both times: its page line goes once it works again (ar-8341)" {
+  # check's refresh stamps the document generated now, so idle_min alone says when the session was last active.
+  takeover_checkout "$HOME/wt"; nudge_ago 120 1
+  doc "[$(trow 1 '{"dirty":2}')]"
+  STUB_PANE="$IDLE" "$SH" check >/dev/null || true
+  STUB_PANE="$IDLE" "$SH" check >/dev/null || true
+  # Quiet on the paged fact the whole time: paged once, its line kept with the page's epoch.
+  [ "$(grep -c 'stalled and not taken over' "$HOME/pages")" = 1 ]
+  grep -qP '^page\t1\tSTALLED f-1\t[0-9]+$' "$FLEET_SHEPHERD_DIR/.takeover"
+  # It works again (another fact): the line goes, and nothing is paged while it works.
+  doc "[$(crow 1 WORKING keep '{"idle_min":0}')]"
+  STUB_PANE="$IDLE" "$SH" check >/dev/null || true
+  run grep -c '^page' "$FLEET_SHEPHERD_DIR/.takeover"; assert_output 0
+  # Back on the same STALLED fact and quiet past the takeover wait: paged a second time.
+  doc "[$(trow 1 '{"dirty":2}')]"
+  STUB_PANE="$IDLE" "$SH" check >/dev/null || true
+  [ "$(grep -c 'stalled and not taken over' "$HOME/pages")" = 2 ]
+  # Active after the page with no check seeing another fact (same fact, quiet 0m): the line goes too,
+  # and quiet past the wait again it is paged a third time.
+  doc "[$(trow 1 '{"dirty":2,"idle_min":0}')]"
+  STUB_PANE="$IDLE" "$SH" check >/dev/null || true
+  [ "$(grep -c 'stalled and not taken over' "$HOME/pages")" = 2 ]
+  run grep -c '^page' "$FLEET_SHEPHERD_DIR/.takeover"; assert_output 0
+  doc "[$(trow 1 '{"dirty":2}')]"
+  STUB_PANE="$IDLE" "$SH" check >/dev/null || true
+  [ "$(grep -c 'stalled and not taken over' "$HOME/pages")" = 3 ]
+  # Kept: a line written before ar-8341 (no epoch), one for a session the document does not show, one for a
+  # row with no idle_min, and a malformed line, which does not stop the others from being read.
+  printf 'page\t1\tSTALLED f-1\npage\tgone\tSTALLED f-gone\t1\npage\t2\tSTALLED f-2\t1\npage\n' > "$FLEET_SHEPHERD_DIR/.takeover"
+  doc "[$(trow 1 '{"dirty":2,"idle_min":0}'), $(trow 2 '{"dirty":2,"idle_min":null}')]"
+  STUB_PANE="$IDLE" "$SH" check >/dev/null || true
+  run grep -c '^page' "$FLEET_SHEPHERD_DIR/.takeover"; assert_output 4
+  # The same ledger with an epoch on the first line: that one goes, the rest stay.
+  printf 'page\t1\tSTALLED f-1\t1\npage\tgone\tSTALLED f-gone\t1\npage\t2\tSTALLED f-2\t1\npage\n' > "$FLEET_SHEPHERD_DIR/.takeover"
+  STUB_PANE="$IDLE" "$SH" check >/dev/null || true
+  run grep -c '^page' "$FLEET_SHEPHERD_DIR/.takeover"; assert_output 3
+  run grep -c '^page.1.STALLED f-1' "$FLEET_SHEPHERD_DIR/.takeover"; assert_output 0
 }
 
 @test "takeover closes a canary eval's window with no branch of its own and dirty, and pages nobody (ar-5878)" {

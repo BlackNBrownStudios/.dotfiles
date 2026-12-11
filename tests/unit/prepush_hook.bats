@@ -105,7 +105,7 @@ hook() { (cd "$W" && .githooks/pre-push </dev/null); }
 
 @test "ledger: a launch with no row in the private launch table refuses the push; no overlay or no scanned path skips it" {
   mkrepo; stubs
-  stub .local/bin/fleet-bench 'echo "fleet-bench $* $LEDGER_PIPELINES" >>"$CALLS"; echo "launch with no PIPELINES.md row: x"; exit 1'
+  stub .local/src/fleet-bench/fleet-bench 'echo "fleet-bench $* $LEDGER_PIPELINES" >>"$CALLS"; echo "launch with no PIPELINES.md row: x"; exit 1'
   export DOTFILES_PRIVATE="$BATS_TEST_TMPDIR/priv"
   PREPUSH_CHANGED=README run --separate-stderr hook
   assert_success
@@ -220,6 +220,18 @@ realrepo() {
   LINT_REQUIRE_SHELLCHECK=1 LINT_SHELLCHECK_BIN=/nonexistent/shellcheck run --separate-stderr "$REPO/tests/lint.sh" --only "$REPO/tests/lint.sh"
   assert_failure 1
   [[ "$stderr" == *"NOT INSTALLED, and this run requires it"* && "$stderr" == *"pacman -S shellcheck"* ]]
+}
+
+@test "lint.sh runs shellcheck in batches, and one failing batch fails the gate (ar-8476)" {
+  local sc="$BATS_TEST_TMPDIR/sc" calls="$BATS_TEST_TMPDIR/sc-calls" files=() i
+  # one line per process: how many files it got; the second process fails
+  printf '#!/bin/sh\nn=0; for a; do case $a in -*) ;; *) n=$((n+1));; esac; done\necho "$n" >>"%s"\n[ "$(wc -l <"%s")" -ne 2 ]\n' "$calls" "$calls" >"$sc"
+  chmod +x "$sc"
+  for i in $(seq 1 30); do files+=("$REPO/tests/lint.sh"); done
+  # only the shellcheck lines are asserted: the house rules scan the whole tree and may fail for their own reasons
+  LINT_SHELLCHECK_BIN="$sc" run --separate-stderr "$REPO/tests/lint.sh" --only "${files[@]}"
+  [ "$(paste -sd, "$calls")" = "25,5" ]
+  [[ "$stderr" == *"shellcheck: FAILED at severity=error (30 files)"* ]]
 }
 
 @test "lint.sh --changed checks only the shell files the branch changes, and a bare file list is refused before any lint (ar-7708)" {

@@ -1,7 +1,8 @@
 // Embeds the hashes in every binary: FLEET_SRC_HASH, of this crate's own sources, and one
 // FLEET_BASH_HASH_<TOOL> per tool, of the bash tool it was built against (a front compares its own
 // tool's to the checkout's at run time). Paths are relative to the crate, so a build anywhere
-// hashes the same. TOOLS is the one list: front::bash_hash names the same tools.
+// hashes the same. TOOLS is the one list: front::bash_hash names the same tools. Also embeds
+// board-keys.sh's two watch EREs (watch_eres).
 
 #[path = "src/hash.rs"]
 mod hash;
@@ -23,7 +24,30 @@ fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-const TOOLS: [&str; 2] = ["agent-queue", "claude-acct"];
+const TOOLS: [&str; 4] = ["agent-queue", "claude-acct", "agent-ask", "fleet-bench"];
+
+/// FLEET_WATCH_KEY_ERE and FLEET_WATCH_ROW_RESERVED_ERE: board-keys.sh's two EREs as bash expands
+/// them, so that file stays their one home (routes::WATCH_KEY_ERE).
+fn watch_eres(keys: &Path) {
+    println!("cargo:rerun-if-changed={}", keys.display());
+    let out = std::process::Command::new("bash")
+        .args(["--noprofile", "--norc", "-c"])
+        .arg(r#". "$1" && printf '%s\n%s\n' "$WATCH_KEY_ERE" "$WATCH_ROW_RESERVED_ERE""#)
+        .arg("build")
+        .arg(keys)
+        .output()
+        .unwrap_or_else(|e| panic!("run bash on {}: {e}", keys.display()));
+    let text = String::from_utf8(out.stdout).expect("board-keys.sh EREs are UTF-8");
+    let eres: Vec<&str> = text.lines().collect();
+    assert!(
+        out.status.success() && eres.len() == 2 && eres.iter().all(|e| !e.is_empty()),
+        "{} gave no WATCH_KEY_ERE and WATCH_ROW_RESERVED_ERE: {}",
+        keys.display(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    println!("cargo:rustc-env=FLEET_WATCH_KEY_ERE={}", eres[0]);
+    println!("cargo:rustc-env=FLEET_WATCH_ROW_RESERVED_ERE={}", eres[1]);
+}
 
 fn main() {
     let crate_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
@@ -51,6 +75,8 @@ fn main() {
         println!("cargo:rerun-if-changed={}", dir.join("lib").display());
     }
     println!("cargo:rerun-if-changed={}", crate_dir.join("src").display());
+
+    watch_eres(&crate_dir.join("../../lib/board-keys.sh"));
 
     let src_hash = hash::tree_hash(&crate_dir, &src).expect("hash the crate sources");
     println!("cargo:rustc-env=FLEET_SRC_HASH={src_hash}");

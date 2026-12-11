@@ -76,6 +76,17 @@ pub fn tilde_in(home: &Path, p: &Path) -> String {
     }
 }
 
+/// `s` with a leading `~` or `~/` read as this process's home: a path a config file names.
+pub fn expand_home(s: &str) -> PathBuf {
+    if let Some(rest) = s.strip_prefix("~/") {
+        crate::session::home().join(rest)
+    } else if s == "~" {
+        crate::session::home()
+    } else {
+        PathBuf::from(s)
+    }
+}
+
 /// Whether `p` has the store suffix `ext` (`MD`, `JSON`, `JSONL`).
 pub fn has_suffix(p: &Path, ext: &str) -> bool {
     p.extension().is_some_and(|e| e == ext)
@@ -150,6 +161,15 @@ mod tests {
             state_home().join("a/b")
         );
         assert!(home_state_dir("PATHS_TEST_NO_OVERRIDE", "a/b").ends_with(".local/state/a/b"));
+    }
+
+    #[test]
+    fn expand_home_reads_a_leading_tilde_only() {
+        let home = crate::session::home();
+        assert_eq!(expand_home("~/.notes"), home.join(".notes"));
+        assert_eq!(expand_home("~"), home);
+        assert_eq!(expand_home("/abs/path"), PathBuf::from("/abs/path"));
+        assert_eq!(expand_home("a/~/b"), PathBuf::from("a/~/b"));
     }
 
     #[test]

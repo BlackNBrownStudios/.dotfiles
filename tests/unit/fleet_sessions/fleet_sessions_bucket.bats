@@ -683,6 +683,29 @@ SH
   [ "$(verdict '{bucket: "CHAT", labels: ["chatty"]}')" = "now: quiet 90m, nothing to land" ]
 }
 
+@test "close verdict: session.KEEP_HAND_OPEN off (the registry default) releases a stay or chat label once the row is DONE with no ask open, on holds it to the 24h timer (ar-8242, ar-8545)" {
+  local lab want
+  for lab in stay chat; do
+    # On (the default): the label holds to the 24h timer, DONE or not.
+    want="keep: chat: quiet 90m of 24h"; [ "$lab" = stay ] && want="keep: stay: kept open as the human asked, quiet 90m of 24h"
+    [ "$(KEEP_HAND_OPEN=true verdict "{labels: [\"$lab\"]}")" = "$want" ]
+    # Off: a DONE row reads like any session, so it closes on the idle timer, and not before it.
+    [ "$(KEEP_HAND_OPEN=false verdict "{labels: [\"$lab\"]}")" = "now: quiet 90m, nothing to land" ]
+    [ "$(KEEP_HAND_OPEN=false verdict "{labels: [\"$lab\"], idle_min: 5}")" = "after: quiet 5m of 60m" ]
+    # Off, but the work is not queued or landed (LANDED: a phase no item holds; CHAT: nothing yet), or an ask is open: it keeps.
+    [[ "$(KEEP_HAND_OPEN=false verdict "{bucket: \"LANDED\", finished: false, labels: [\"$lab\"]}")" == "keep: $lab:"* ]]
+    [[ "$(KEEP_HAND_OPEN=false verdict "{bucket: \"CHAT\", labels: [\"$lab\"]}")" == "keep: $lab:"* ]]
+    [[ "$(KEEP_HAND_OPEN=false verdict "{labels: [\"$lab\"], own_asks: 1}")" == "keep: $lab:"* ]]
+    [[ "$(KEEP_HAND_OPEN=false verdict "{labels: [\"$lab\"], blockers: [\"open ask Ab12\"]}")" == "keep: $lab:"* ]]
+    # Off, released: every later keep still holds it (unlanded work, manual).
+    [ "$(KEEP_HAND_OPEN=false verdict "{labels: [\"$lab\"], blockers: [\"PR #9 open\"]}")" = "keep: land it: PR #9 open" ]
+    [ "$(KEEP_HAND_OPEN=false verdict "{labels: [\"$lab\", \"manual\"]}")" = "keep: manual: the human keeps it" ]
+  done
+  # Without the argument (an older caller, fleet-close-diff on an old tree) the switch reads as its default, off: a DONE label closes (ar-8545).
+  [[ "$(jq -nr --argjson idle_close 60 --argjson chat_close_h 24 --arg self "" \
+    '{bucket: "DONE", idle_min: 90, age_min: 300, own_asks: 0, blockers: [], labels: ["stay"]} | '"$CLOSE_JQ"' | .close.verdict' )" == now ]]
+}
+
 @test "close verdict: one chain whoever started the session" {
   local row hand
   for hand in '{}' '{bucket: "NEEDS", finished: false, reason: "1 pending ask(s)", own_asks: 1, blockers: ["open ask Ab12"]}' \
@@ -939,6 +962,12 @@ exec %q "$@"
   assert_failure 1
   assert_line --index 0 "keep: work left here: its item hc-y is running here"
   refute_line --partial "hc-x"
+  # So is a failed item's wording (item_failed_text, ar-8417).
+  jq -c '.sessions[0].blockers[1] = "its item hc-x failed: its PR o/r#5 closed without merging"' "$f" > "$f.new" && mv "$f.new" "$f"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
+  assert_failure 1
+  assert_line --index 0 "keep: work left here: its item hc-y is running here"
+  refute_line --partial "hc-x"
   rm "$HOME/.agent/queue/running/20261203-082908-hc-y.md"
   # NEGATIVE CONTROL: a reused branch name whose merged PR's head is not in HEAD is not this work's PR.
   git -C "$w" reset -q --hard HEAD~1 && git -C "$w" -c user.name=t -c user.email=t@t commit -q --allow-empty -m other
@@ -1032,6 +1061,29 @@ exec %q "$@"
   CLOSE_SELF=sid-2 run collect
   assert_success
   assert_equal "$(cut -f3 <<<"$output")" sid-2
+  rm -rf "$CACHE"
+}
+
+@test "close --self reads its open job from live processes, not the asking call its transcript still holds open (ar-8415)" {
+  # 2026-12-08 unity-core-playground-agent-24 ran `gh pr view ...; fleet-sessions close --self` in one call: the transcript
+  # read that open call as a gate, handed_off refused the base-red owner that lands the PR, and the verdict read keep "land it".
+  local since=$(( $(date +%s) - 3600 ))
+  row() { printf '{"target":"lab/s1:%s","pane":"lab/%%%s","status":"busy","plan_mode":false,"session_id":"sid-%s","cwd":"%s","idle_since":%s,"context_tokens":5,"plan_file":"","open_job":"%s"}' "$1" "$2" "$1" "$SANDBOX" "$since" "${3:-gate}"; }
+  printf '#!/usr/bin/env bash\necho %q\n' "$(row 2 8)" > "$SANDBOX/bin/agent-panel"
+  chmod +x "$SANDBOX/bin/agent-panel"
+  gh_script 'echo "[]"'
+  CACHE="$(mktemp -d)"
+  CLOSE_SELF=sid-2 run collect
+  assert_success
+  assert_equal "$(cut -f57 <<<"$output")" none
+  # Negative controls: any other pass keeps the transcript's class, and a subagent (no Bash call, so never the asking one) stays.
+  run collect
+  assert_success
+  assert_equal "$(cut -f57 <<<"$output")" gate
+  printf '#!/usr/bin/env bash\necho %q\n' "$(row 2 8 agent)" > "$SANDBOX/bin/agent-panel"
+  CLOSE_SELF=sid-2 run collect
+  assert_success
+  assert_equal "$(cut -f57 <<<"$output")" agent
   rm -rf "$CACHE"
 }
 
@@ -1274,6 +1326,47 @@ exec %q "$@"
   [ "$(jq -r .bucket <<<"$output")" = WORKING ]
 }
 
+@test "a fleet worker's session that ended on an API Error reads it from the worker's transcript, not 'clean, nothing on the branch' (ar-8599)" {
+  landed_fixture
+  PANEL_TRANSCRIPT="$SANDBOX/t.jsonl"
+  api_error_transcript "$SANDBOX/t.jsonl"
+  # no PR, a clean tree, nothing ahead and idle: the row hp-victus dotfiles-agent-7 filed as clean (2026-12-09)
+  : > "$LEDGER_DIR/prs.tsv"
+  PANEL_IDLE_S=3600 panel "$SANDBOX/wt" "$SANDBOX/plan.md"
+  worker_ssh
+  # its running item joins the worker's row by session id (ar-5878), so the row reads "its item is running here", not CHAT
+  queue_item running lab:s1
+  sed -i '/^---$/i sessions: sid-9' "$HOME/.agent/queue/running/20261103-100000-fix-wave-save.md"
+  # the worker row carries `end`: the workstation cannot read a transcript that lives on the worker
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  [ "$(jq -r 'select(.host == "razer-laptop") | .bucket' <<<"$output")" = STALLED ]
+  [ "$(jq -r 'select(.host == "razer-laptop") | .reason' <<<"$output")" = 'turn ended on API Error 403' ]
+  [ "$(jq -r 'select(.host == "razer-laptop") | .fact' <<<"$output")" = 'STALLED turn ended on API Error 403 at 2026-11-13T09:51' ]
+  # negative controls: a later message (the nudge worked), and a last line that is not the CLI's error marker
+  api_error_transcript "$SANDBOX/t.jsonl" after
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r 'select(.host == "razer-laptop") | .reason' <<<"$output")" != 'turn ended on API Error 403' ]
+  api_error_transcript "$SANDBOX/t.jsonl"
+  sed -i 's/"isApiErrorMessage":true,//' "$SANDBOX/t.jsonl"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r 'select(.host == "razer-laptop") | .reason' <<<"$output")" != 'turn ended on API Error 403' ]
+}
+
+@test "a local session at a clean, idle branch whose transcript ended on an API Error is STALLED on it too (ar-8599)" {
+  landed_fixture
+  PANEL_TRANSCRIPT="$SANDBOX/t.jsonl"
+  api_error_transcript "$SANDBOX/t.jsonl"
+  : > "$LEDGER_DIR/prs.tsv"
+  PANEL_IDLE_S=3600 panel "$SANDBOX/wt" "$SANDBOX/plan.md"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  [ "$(jq -r .reason <<<"$output")" = 'turn ended on API Error 403' ]
+  sed -i 's/"isApiErrorMessage":true,//' "$SANDBOX/t.jsonl"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .reason <<<"$output")" != 'turn ended on API Error 403' ]
+}
+
 @test "a second API Error at a later minute is a new fact, and a finished session is left to DONE (ar-2143)" {
   landed_fixture
   PANEL_TRANSCRIPT="$SANDBOX/t.jsonl"
@@ -1314,4 +1407,42 @@ exec %q "$@"
   echo OK > "$SENTINEL_STATE/queue-age.state"
   run watch_wait_text own:ar-1 "$(held ar-1)"
   assert_output "$(held ar-1)"
+}
+
+@test "item_failed_text: a held own item whose recorded PR closed unmerged reads failed, never closed done (ar-8417)" {
+  # 2026-12-08: dotfiles-agent-49's land item ask-ktwlyo-2026-12-08-answered-take-all read STALLED "every phase done
+  # or queued" with its PR #5233 closed unmerged, and close_items_sample could move it done ok.
+  CACHE="$SANDBOX/pass"; mkdir -p "$CACHE"
+  printf 'agent-49\t5233\tCLOSED\tPASS\tabc\t-\t\nold\t5100\tMERGED\tPASS\tdef\t-\t\nopen\t5300\tOPEN\tPASS\tghi\t-\t\n' > "$LEDGER_DIR/prs.tsv"
+  local s=ask-ktwlyo-2026-12-08-answered-take-all
+  local q="{\"slug\":\"$s\",\"state\":\"running\",\"sessions\":\"sidA\",\"pr\":\"o/r#5233\"}
+{\"slug\":\"train\",\"state\":\"running\",\"sessions\":\"sidA\",\"pr\":\"o/r#5233 o/r#5100\"}
+{\"slug\":\"open\",\"state\":\"running\",\"sessions\":\"sidA\",\"open_pr\":\"o/r#5300\"}
+{\"slug\":\"nopr\",\"state\":\"running\",\"sessions\":\"sidA\"}
+{\"slug\":\"fresh\",\"state\":\"running\",\"sessions\":\"sidA\",\"pr\":\"o/r#5233\",\"open_pr\":\"o/r#5400\"}
+{\"slug\":\"gone\",\"state\":\"done\",\"sessions\":\"sidA\",\"pr\":\"o/r#5233\"}"
+  held() { printf 'its item %s is still open with every phase done or queued' "$1"; }
+  run item_closed_pr "$q" "$s"
+  assert_output 'o/r#5233'
+  run item_failed_text "own:$s" "$q" "STALLED clean, nothing on the branch, all 1 phases done, $(held "$s")"
+  assert_output "STALLED clean, nothing on the branch, all 1 phases done, its item $s failed: its PR o/r#5233 closed without merging"
+  # The close verdict keeps it as work left here: no items, so close_items_sample never moves it done.
+  run verdict "{bucket: \"STALLED\", finished: false, blockers: [\"its item $s failed: its PR o/r#5233 closed without merging\"]}"
+  assert_output "keep: work left here: its item $s failed: its PR o/r#5233 closed without merging"
+  run jq -nc --argjson idle_close 60 --argjson chat_close_h 24 '{bucket: "STALLED", idle_min: 90, age_min: 300, finished: false,
+    blockers: ["its item s failed: its PR o/r#5233 closed without merging"]} | '"$CLOSE_JQ"' | .close.items // []'
+  assert_output '[]'
+  # Negative control: the held reason alone is the only-item step, whose items close_items_sample moves done.
+  run jq -nc --argjson idle_close 60 --argjson chat_close_h 24 '{bucket: "STALLED", idle_min: 90, age_min: 300, finished: false,
+    blockers: ["its item s is still open with every phase done or queued"]} | '"$CLOSE_JQ"' | .close.items // []'
+  assert_output '["s"]'
+  # Negative controls: replaced by a merged PR (a train), an open PR, no PR, a recorded PR the store does not list yet,
+  # a done item, and a store that cannot answer.
+  for x in train open nopr fresh gone; do
+    run item_failed_text "own:$x" "$q" "$(held "$x")"
+    assert_output "$(held "$x")"
+  done
+  rm -rf "$CACHE"; mkdir -p "$CACHE"; touch "$LEDGER_DIR/PRS_FAIL"
+  run item_failed_text "own:$s" "$q" "$(held "$s")"
+  assert_output "$(held "$s")"
 }

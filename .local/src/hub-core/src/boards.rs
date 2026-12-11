@@ -784,6 +784,31 @@ pub fn merges_by_hour<Tz: chrono::TimeZone>(rec: &Value, tz: &Tz) -> HourGrid {
     }
 }
 
+/// One project's slice of a day's [`HourGrid`]: the grid's own `hours`, and this project's
+/// `counts` and `total` in them. Empty (`total` 0) when the project merged nothing that day.
+#[derive(Serialize, Clone, Debug, PartialEq, Default)]
+pub struct ProjectHours {
+    pub hours: Vec<u32>,
+    pub counts: Vec<usize>,
+    pub total: usize,
+}
+
+/// `project`'s row of `grid`, read out of the one grid `merges_by_hour` built, so a project's own
+/// page buckets nothing itself.
+pub fn project_hours(grid: &HourGrid, project: &str) -> ProjectHours {
+    // The grid's rows are keyed by `pr_project`, through the name index; look up the same way.
+    let project = project_map::canonical(project);
+    grid.rows
+        .iter()
+        .find(|r| r.project == project)
+        .map(|r| ProjectHours {
+            hours: grid.hours.clone(),
+            counts: r.counts.clone(),
+            total: r.total,
+        })
+        .unwrap_or_default()
+}
+
 /// The order the Log tabs list projects in: the hour grid's (most merges first), then the
 /// projects with only open PRs, most open first, then by name.
 pub fn project_order(rec: &Value, grid: &HourGrid) -> Vec<String> {
@@ -1195,7 +1220,8 @@ pub struct Phases {
     pub done: u64,
     pub total: u64,
     /// The first unchecked phase.
-    pub next: Option<String>,
+    #[serde(default, deserialize_with = "crate::display::read::next_opt")]
+    pub next: Option<crate::display::Shown>,
     /// fleet-bench's finish estimate as fleet-sessions wrote it: `HH:MM <basis>`.
     pub eta: Option<String>,
     /// The same estimate as epoch seconds, so a view can tell a past one from a future one.
@@ -1249,7 +1275,7 @@ pub fn phases(state: &Value) -> std::collections::HashMap<String, Phases> {
                 Phases {
                     done: r["phases_done"].as_u64().unwrap_or(0),
                     total,
-                    next: r["next_phase"].as_str().map(String::from),
+                    next: r["next_phase"].as_str().map(crate::display::Shown::next),
                     eta: r["eta"]
                         .as_str()
                         .filter(|e| !e.is_empty() && *e != "-")

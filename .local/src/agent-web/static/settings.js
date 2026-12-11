@@ -2,13 +2,14 @@
 // The Settings tab, in its inner tabs, each drawn and read only while it shows. Fleet is the
 // registry, from /api/settings (hub_core::settings_page, the page the hub TUI draws
 // too): every setting, its value in force, where that came from, and the one place to change it.
-// Each group is a collapsible section holding one table of setting rows (setrow.js `setRow`: the
+// Each section (hub_core::settings_page::SECTIONS, one per system: Capacity, Runners, Hooks, ...) is a
+// collapsible section holding one table of setting rows (setrow.js `setRow`: the
 // input, how long it lasts, Set and End on the row; a click on the label opens its detail). Each
 // write posts /api/settings/set or /end, which audit it as agent-web; the server's own words come
 // back on a refusal. A standing override older than the page's stale days is flagged, and Promote
 // (the action table's `promote`) opens the PR that makes it the default. Recent changes at the foot
-// is every key's history, read when asked.
-// Intake's gates (the daily cap, the admission window, each project's intake and inbox) are drawn on
+// is every key's history on the shared table, read when asked.
+// Intake's gates (the intake and queue settings, each project's intake and inbox) are drawn on
 // Flow's intake link (flow-intake.js), and dispatch's settings with each project's dispatch, share
 // and focus on Flow's dispatch link (flow-dispatch.js), both from this page's read, with these
 // editors; each panel's projects are a shared table with its own view keys, which this read
@@ -19,7 +20,7 @@
 // The overrides file pushes (watcher.rs SETTINGS_EVENT), so the timed re-read (queryTab ms) is only the stale-days clock.
 const SETTINGS_REFRESH_MS = 300e3;
 // The inner tabs each source feeds: the registry, and settings-live.js's switches.
-const SETTINGS_REG = ["fleet"], SETTINGS_LIVE = ["switches", "watches"];
+const SETTINGS_REG = ["fleet", "bars"], SETTINGS_LIVE = ["switches", "watches"];
 const settingsPart = () => innerOf("settings", st.arg)[0];
 const settingsShows = (parts) => st.tab === "settings" && parts.includes(settingsPart());
 
@@ -33,7 +34,7 @@ const sset = {
   draft: {}, msg: {},
   // Per key: its row opened to its detail.
   row: {},
-  // Every key's newest changes, read on demand: null, "loading", { err } or { rows }.
+  // Every key's newest changes, read on demand: null, "loading" or "read" (its rows and error are recentT's).
   recent: null,
   // Per key, what its Promote printed (the PR).
   said: {},
@@ -76,25 +77,76 @@ async function settingsPromote(key) {
 // What every setting row on a surface draws from (setrow.js `setRow`).
 const settingsRowOpts = () => ({ open: sset.row, draft: settingsDraft, msg: sset.msg, said: sset.said, maxDays: sset.data?.tally.window_max_days });
 
-// Every key's newest changes, read when asked; a write that lands reads them again once they were read.
+// Recent changes: every key's newest changes on the shared table (hub_core::settings_rows, the
+// view keys under RECENT_PRE as /api/settings/history takes them), read when asked; a write that
+// lands reads them again once they were read. Its read is the history's own, not the registry's.
+const RECENT_PRE = "ch";
+const CHANGE_COLS = { when: ["when", "n"], setting: ["setting"], by: ["by"], what: ["what"] };
+const recentCell = {
+  when: (e) => td("n", esc(e.at)),
+  setting: (e) => td("", esc(e.key)),
+  by: (e) => td("muted", esc(e.by)),
+  what: (e) => td("wrap", esc(shownFull(e.what))),
+};
+const recentT = tblTab({
+  tab: "settings", id: "set-recent", el: "settings", pre: RECENT_PRE, hint: "search, or by:agent-web",
+  api: () => "/api/settings/history", open: () => sset.open, wrap: (h) => `<div data-tbl="${RECENT_PRE}">${h}</div>`,
+  body: (t) => tableRows(t.data, CHANGE_COLS, recentCell, "No change has been made with settings.", (e) => (e.op === "refused" ? ' class="warn"' : "")),
+  render: () => settingsRender(),
+});
+
 function settingsRecent() {
-  const r = sset.recent;
+  const r = sset.recent, t = recentT;
   const body = !r ? `<div class="panel"><button type="button" class="btn sm" data-recent="">Read recent changes</button></div>`
     : r === "loading" ? `<div class="muted">Reading the changes...</div>`
-    : r.err ? errPanel(r.err)
-    : !r.rows.length ? `<div class="muted">No change has been made with settings.</div>`
-    : tblPanel(`<tr><th class="n" data-role="glance">when</th><th data-role="lead">setting</th><th>by</th><th>what</th></tr>`,
-      r.rows.map((e) => `<tr><td class="n">${esc(e.at)}</td><td>${esc(e.key)}</td><td class="muted">${esc(e.by)}</td><td class="wrap">${esc(shownFull(e.what))}</td></tr>`));
-  return cfold("settings-recent", secHead("", "Recent changes", r?.rows ? r.rows.length : null, "", "span"), body, sset.open, true);
+    : !t.data ? errPanel(t.err || "The changes were not read.") + `<div class="panel"><button type="button" class="btn sm" data-recent="">Read recent changes</button></div>`
+    : t.html();
+  return cfold("settings-recent", secHead("", "Recent changes", t.data ? t.data.table.total : null, "", "span"), body, sset.open, true);
 }
 
-// Fleet draws the groups whose inner (hub_core::settings_page::inner_of) is fleet, each a section that
-// folds over one table; intake's and dispatch's are Flow's link panels (flow-intake.js, flow-dispatch.js).
-function settingsBody(d) {
-  return settingsTally(d) + d.groups.filter((g) => g.inner === "fleet").map((g) =>
-    cfold("settings-" + g.id, secHead("settings-" + g.id, g.title.text, g.items.length, "", "span"), setTable(g.items, settingsRowOpts()), sset.open, true)).join("") +
-    settingsRecent();
+// Fleet draws the sections whose inner (hub_core::settings_page::inner_of) is fleet, each a section that
+// folds over one table; Bars draws the KPI bars the same way; intake's and dispatch's are Flow's link
+// panels (flow-intake.js, flow-dispatch.js).
+const settingsSections = (d, inner) => d.groups.filter((g) => g.inner === inner).map((g) => {
+  const runners = g.runners?.length ? g.runners : null;
+  return cfold("settings-" + g.id, secHead("settings-" + g.id, g.title.text, (runners || g.items).length, "", "span"),
+    runners ? settingsRunners(g) : setTable(g.items, settingsRowOpts()), sset.open, true);
+}).join("");
+
+// The Runners section (hub_core::settings_page::runners_of): one row per runner, its switch posting
+// at once as a standing override, its call budget shown; a click on its name opens every key of it
+// as setting rows, where a span, a window or the budget is set.
+const SETRUN_HEAD = `<tr><th data-role="lead">runner</th><th data-named>on</th><th data-named>call budget</th><th data-role="glance">changed</th></tr>`;
+function settingsRunners(g) {
+  const by = new Map(g.items.map((i) => [i.key, i])), named = new Set(g.runners.flatMap((r) => r.keys));
+  // a key of the section no runner names (no runner id in it) keeps its own setting row
+  const rest = g.items.filter((i) => !named.has(i.key));
+  return setPanel(SETRUN_HEAD, g.runners.map((r) => settingsRunner(r, (k) => (k ? by.get(k) : undefined)))) +
+    (rest.length ? setTable(rest, settingsRowOpts()) : "");
 }
+function settingsRunner(r, of) {
+  const its = r.keys.map(of).filter(Boolean), on = of(r.on), budget = of(r.budget), open = !!sset.row[`runner:${r.id}`];
+  const changed = its.filter((i) => i.overridden).length, sub = `${its.length} setting${its.length === 1 ? "" : "s"}`;
+  const lead = rec2(`<button type="button" class="slab" data-so="runner:${esc(r.id)}" aria-expanded="${open}">${esc(r.id)}</button>` +
+    (its.some((i) => i.stale) ? ` ${statePill("stale", "warn")}` : ""), r.id, esc(sub), sub);
+  const sw = (on && settingsRunnerSwitch(r.id, on)) || `<span class="muted">-</span>`;
+  const cells = [sw, budget ? esc(budget.value_text) : `<span class="muted">-</span>`, changed ? `${changed} changed` : `<span class="muted">default</span>`];
+  const row = `<tr class="setrow${its.some((i) => i.level === "bad") ? " bad" : ""}" data-key="runner:${esc(r.id)}"><td>${lead}</td>${cells.map((c) => `<td>${c}</td>`).join("")}</tr>`;
+  const said = on && !open && sset.msg[on.key] ? `<tr class="wdet"><td colspan="4">${errPanel(sset.msg[on.key], { id: `set-msg-${esc(on.key)}` })}</td></tr>` : "";
+  return row + said + (open ? `<tr class="wdet"><td colspan="4"><div class="sdet">${setTable(its, settingsRowOpts())}</div></td></tr>` : "");
+}
+// The switch posts the word that is not in force; the default is drawn plain, any other word marked.
+// Back to the default ends the standing override rather than setting one equal to it. A key with no
+// default or not two words draws none: its row opens to the typed editor.
+function settingsRunnerSwitch(id, on) {
+  const words = on.kind === "bool" ? ["true", "false"] : on.values;
+  if (on.default == null || words.length !== 2) return "";
+  const def = String(on.default), other = words.find((w) => w !== def), k = esc(on.key);
+  const a = (v) => (v === def && on.source === "override" ? `data-end="${k}"` : `data-qk="${k}" data-qv="${esc(v)}"`);
+  return setToggle(String(on.value), [def, other], { a, pend: () => setPend(on.key, on.source === "override" ? "end:" : "set") }, `${id} on`);
+}
+const settingsBody = (d) => settingsTally(d) + settingsSections(d, "fleet") + settingsRecent();
+const settingsBars = (d) => settingsSections(d, "bars");
 
 // The field in use keeps focus through a repaint: a timed re-read or a pushed event redraws the tab.
 const settingsFocus = () => {
@@ -111,12 +163,13 @@ const settingsFocus = () => {
 function settingsRender() {
   if (st.tab === "flow") { intakePaint(); dispatchPaint(); return; }
   const el = $("settings");
-  if (!el || st.tab !== "settings" || liveHoldT.repaint() || liveWatchT.repaint()) return;
+  if (!el || st.tab !== "settings" || liveHoldT.repaint() || liveWatchT.repaint() || recentT.repaint()) return;
   const f = settingsFocus();
   const reg = (draw) => (!sset.data ? readPanel(sset.err, "Reading the settings...")
     : stalePanel(sset.err) + (sset.data.error ? errPanel(sset.data.error, { card: true }) : draw(sset.data)));
   const parts = {
     fleet: () => innerWrap("settings", "settings", reg(settingsBody)),
+    bars: () => innerWrap("settings", "bars", reg(settingsBars)),
     switches: () => innerWrap("settings", "switches", settingsLiveBody(settingsSwitches)),
     watches: () => innerWrap("settings", "watches", settingsLiveBody(settingsWatches)),
   };
@@ -148,9 +201,11 @@ async function settingsRefresh() {
 }
 
 async function settingsRecentLoad() {
-  sset.recent = "loading";
+  // A re-read keeps the rows on screen; only the first read says it is reading.
+  sset.recent = recentT.data ? "read" : "loading";
   settingsRender();
-  try { sset.recent = { rows: await query("/api/settings/history", { stale: 0 }) }; } catch (e) { sset.recent = { err: e.message }; }
+  await recentT.refresh();
+  sset.recent = "read";
   settingsRender();
 }
 
@@ -240,6 +295,7 @@ function settingsOnClick(e) {
   const t = e.target, b = t.closest?.("button");
   if (!b) return;
   if (b.dataset.pp) settingsProjectSet(b.dataset.pp, b.dataset.pf, b.dataset.pv, b.dataset.pending);
+  else if (b.dataset.qk) settingsAct(b.dataset.qk, "/api/settings/set", { key: b.dataset.qk, value: b.dataset.qv, from: "", until: "" }, null, b.dataset.pending);
   else if (b.dataset.so) { sset.row[b.dataset.so] = !sset.row[b.dataset.so]; settingsRender(); }
   else if (b.dataset.sk && b.dataset.sv) settingsDraftSet(b.dataset.sk, "value", b.dataset.sv, true);
   else if (b.dataset.set) settingsSend(b.dataset.set);

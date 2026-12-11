@@ -8,11 +8,11 @@ use hub_core::host_history::{HostHistory, Hour, DAYS};
 use hub_core::host_now::{bytes, HostNow, Proc, Session, HOT_C};
 use hub_core::machine_page::{MachinePage, RecentJob};
 use hub_core::table::Row as _;
-use ratatui::text::{Line, Span};
+use ratatui::text::Line;
 
 use crate::controls::page_field;
 use crate::fit::{self, cell, clip_line, Table};
-use crate::fmt::{clock, dash, heading, Palette};
+use crate::fmt::{clock, dash, heading, history_head, page_head, Palette};
 use agent_core::fmt::dur_secs;
 
 /// The page's own keys, as its heading says them.
@@ -56,17 +56,7 @@ pub fn page(
         Some(Ok(m)) => m,
     };
     let mut out = vec![clip_line(
-        Line::from(vec![
-            Span::styled(page.host.to_uppercase(), p.head()),
-            Span::styled(
-                format!(
-                    "  {}  read {}  {PAGE_KEYS}",
-                    page.head,
-                    clock(page.at as i64, now)
-                ),
-                p.dim(),
-            ),
-        ]),
+        page_head(&page.host, &page.head, page.at as i64, PAGE_KEYS, now, p),
         w,
     )];
     for e in &page.errors {
@@ -212,21 +202,15 @@ fn running(page: &MachinePage, p: Palette, w: usize) -> Vec<Line<'static>> {
 
 /// Its CPU over the window, one block per bucket of hours, an empty hour a `.`.
 fn history(h: &HostHistory, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
-    let days = (h.to.saturating_sub(h.from) / 86_400).max(1);
-    let mut out = vec![heading(
-        &format!("{days} DAYS"),
-        format!(
-            "  cpu by hour from {}, {} readings",
-            clock(h.from as i64, now),
-            h.readings
-        ),
+    let mut out = history_head(
+        (h.from, h.to),
+        h.readings,
+        "cpu by hour",
+        h.hours.is_empty(),
+        now,
         p,
-    )];
+    );
     if h.hours.is_empty() {
-        out.push(Line::styled(
-            format!("  {} in the window", hub_core::reading::NO_DATA),
-            p.dim(),
-        ));
         return out;
     }
     // One column per bucket of hours, so the whole window fits the width.

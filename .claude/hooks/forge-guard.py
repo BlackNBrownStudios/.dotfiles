@@ -437,12 +437,8 @@ def reason(cmd, cwd, check=check):
 def decide(data):
     # gate: hook-forge-guard
     """The deny reason for one PreToolUse payload, or None. walker-guards.py calls this."""
-    if data.get("tool_name", "Bash") != "Bash":
-        return None
-    cmd = (data.get("tool_input") or {}).get("command") or ""
-    if not any(w in cmd for w in ("push", "gh", "/merge")):
-        return None
-    return reason(cmd, data.get("cwd") or os.getcwd())
+    cmd = hooklib.bash_command(data, ("push", "gh", "/merge"))
+    return None if cmd is None else reason(cmd, hooklib.cwd_of(data))
 
 
 if __name__ == "__main__":

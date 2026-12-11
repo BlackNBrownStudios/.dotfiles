@@ -55,9 +55,9 @@ const alst = run("alst");
 
 const NOW = Math.floor(Date.now() / 1e3);
 const fix = (slug, outcome, o = {}) => ({ slug, red: `watch ${slug}`, outcome, level: { "came back": "bad", queued: "neutral", fixed: "ok", cancelled: "ok" }[outcome] || "ok", queued: new Date(Date.now() - 3 * 3600e3).toISOString(), pr: null, pr_url: null, ...o });
-const openFixes = [fix("ar-3", "came back", { slug: "red-x-1124", row: "ar-3", pr: "Kblack0610/.dotfiles#1170 988", pr_url: "https://github.com/Kblack0610/.dotfiles/pull/1170", links: [
+const openFixes = [fix("ar-3", "came back", { slug: "red-x-1124", row: "ar-3", pr: "Kblack0610-lab/.dotfiles#1170 988", pr_url: "https://github.com/Kblack0610-lab/.dotfiles/pull/1170", links: [
     { what: "row", text: "ar-3", href: "#projects/all?q=id:=ar-3" }, { what: "item", text: "red-x-1124", href: "#queue/red-x-1124" },
-    { what: "pr", text: ".dotfiles#1170", href: "https://github.com/Kblack0610/.dotfiles/pull/1170" }, { what: "ci", text: "CI runs of Kblack0610/.dotfiles#1170", href: "#infra/runs?bq=pr:=Kblack0610%2F.dotfiles%231170" }] }),
+    { what: "pr", text: ".dotfiles#1170", href: "https://github.com/Kblack0610-lab/.dotfiles/pull/1170" }, { what: "ci", text: "CI runs of Kblack0610-lab/.dotfiles#1170", href: "#infra/runs?bq=pr:=Kblack0610-lab%2F.dotfiles%231170" }] }),
     fix("ar-2", "queued", { pr: "986", links: [{ what: "item", text: "ar-2", href: "#queue/ar-2" }] })];
 const fixes = { open: [], settled: [], summary: "2 open: 1 came back, 1 queued | 1 fixed, 1 cancelled in 7d, fix p50 34m" };
 // sev_level and state_level are hub-core's (`Alert::settle`): urgent and high are bad, a missing owner is bad, fixing and queued are warn.
@@ -240,6 +240,29 @@ test("health names every domain, the red first, and lists no component row", () 
   assert.match(none, read, "the read time stays with no health");
 });
 
+test("health opens on one line each for ntfy, agents and ci, each its level and why, above the chips", () => {
+  const why = (text) => ({ role: "sub", text });
+  const pulse = [
+    { name: "ntfy", level: "red", tone: "bad", why: why("2 pages waiting, oldest 20m") },
+    { name: "agents", level: "warn", tone: "warn", why: why("7 open, 2 stalled") },
+    { name: "ci", level: "ok", tone: "ok", why: why("no red runs") },
+  ];
+  const h = show(data({ pulse, health: [{ name: "ci", tone: "ok" }] }));
+  const health = h.slice(h.indexOf('id="sec-health"'), h.indexOf('id="sec-firing"'));
+  for (const name of ["ntfy", "agents", "ci"]) {
+    assert.equal(health.split(`data-pulse="${name}"`).length - 1, 1, `one ${name} line: ${health}`);
+  }
+  assert.match(health, /data-pulse="ntfy"><span class="cchip bad">ntfy red<\/span> <span class="muted"[^>]*>2 pages waiting, oldest 20m<\/span>/);
+  assert.match(health, /<span class="cchip warn">agents warn<\/span> <span class="muted"[^>]*>7 open, 2 stalled<\/span>/);
+  assert.match(health, /<span class="cchip ok">ci ok<\/span> <span class="muted"[^>]*>no red runs<\/span>/);
+  assert.ok(health.indexOf('data-pulse="ci"') < health.indexOf("ci ok</span></div><div class=\"cline\"><b>read"), "the lines come above the chips");
+  assert.match(h, /<h2 class="sec bad">Health <span class="n">1<\/span><\/h2>/, "a red line tones the head though every chip is green");
+  const none = show(data({ pulse: [{ name: "ntfy", level: "nodata", tone: "neutral", why: why("agent-notify pending: timed out") }], health: [] }));
+  assert.match(none, /data-pulse="ntfy"><span class="cchip ">ntfy no data<\/span>/, "no data, never ok, even with Prometheus down");
+  assert.match(none, /<h2 class="sec">Health<\/h2>/, "a no data line is a fact in the box, not an amber head");
+  assert.match(none, /No health: Prometheus did not answer\./);
+});
+
 test("a firing row shows its owner as a link to its queue item, and opens what the watch says", async () => {
   show(data());
   assert.match(box.innerHTML, /<a href="#queue\/ar-9">ar-9 fixing<\/a>/, "the owner opens hub-core's queue link, built by no JS");
@@ -278,17 +301,17 @@ test("fixes: a table of the open ones, each leading with its outcome and ticket,
   assert.ok(part.indexOf("Came back") < part.indexOf("Queued"), "the server's order is kept");
   assert.match(part, /Came back<\/span><\/td><td><a class="tl" href="#projects\/all\?q=id:=ar-3">ar-3<\/a><\/td><td class="wrap">watch ar-3</, "the ticket leads");
   assert.match(part, /item <a class="tl" href="#queue\/red-x-1124">red-x-1124<\/a>/);
-  assert.match(part, /pr <a class="tl" href="https:\/\/github.com\/Kblack0610\/.dotfiles\/pull\/1170"[^>]*>.dotfiles#1170<\/a>/);
-  assert.match(part, /<a class="tl" href="#infra\/runs\?bq=pr:=[^"]+">CI runs of Kblack0610\/.dotfiles#1170<\/a>/);
+  assert.match(part, /pr <a class="tl" href="https:\/\/github.com\/Kblack0610-lab\/.dotfiles\/pull\/1170"[^>]*>.dotfiles#1170<\/a>/);
+  assert.match(part, /<a class="tl" href="#infra\/runs\?bq=pr:=[^"]+">CI runs of Kblack0610-lab\/.dotfiles#1170<\/a>/);
   assert.equal(part.match(/#projects\/all/g).length, 1, "a fix with no row draws no ticket link");
-  assert.match(part, /CI runs of Kblack0610\/.dotfiles#1170<\/a><\/span><span class="by">PR 988<\/span>/, "a bare PR beside a linked one keeps its label");
+  assert.match(part, /CI runs of Kblack0610-lab\/.dotfiles#1170<\/a><\/span><span class="by">PR 988<\/span>/, "a bare PR beside a linked one keeps its label");
   assert.match(part, /<span class="by">PR 986<\/span>/, "a PR with no repo is text, not a link");
   assert.match(part, /<td class="n">3h00m<\/td>/);
   assert.doesNotMatch(part, /fixes-settled/);
 });
 
 test("fixes: a failed read says so, never an empty list; a view that keeps none says which; the page sent draws its pager", () => {
-  const failed = show(data({ fix_rows: [], fixes_table: { ...fixesTable, total: 0, shown: 0 }, errors: ["fleet-bench reds: exit 1"] }), "fixes");
+  const failed = show(data({ fix_rows: [], fixes_table: { ...fixesTable, total: 0, shown: 0 }, errors: [{ role: "note", text: "fleet-bench reds: exit 1" }] }), "fixes");
   assert.match(failed, /<h2 class="sec bad">Fixes<\/h2><\/summary><div class="kb-card err">not read: the fixes\.<\/div>/);
   assert.ok(!failed.includes("No red was queued"));
   assert.match(show(data({ fix_rows: [], fixes_table: { ...fixesTable, total: 0, shown: 0 } }), "fixes"), /No red was queued as a fix this week\./);
@@ -411,7 +434,7 @@ test("Sentinel's and the pager's controls are the table's rows, each posted with
   ctx.actionRowsSet = ACTION_ROWS;
   run("AB.rows = actionRowsSet; for (const k of Object.keys(alAct.msg)) delete alAct.msg[k]");
   const pending = [{ at: "2026-11-30T20:01:02-08:00", priority: "high", title: { role: "title", text: "Sentinel: spend" } }];
-  const mine = [alert("playground-nightly", { pr_url: "https://github.com/Kblack0610/.dotfiles/pull/1170" })];
+  const mine = [alert("playground-nightly", { pr_url: "https://github.com/Kblack0610-lab/.dotfiles/pull/1170" })];
   const page = data({ pending, pending_table: pendingTable(1), firing: mine, rows: mine });
   // Each run refreshes the page, so the read answers with the same alerts.
   const posted = [];
@@ -444,14 +467,14 @@ test("Sentinel's and the pager's controls are the table's rows, each posted with
   // A firing watch's Resolve fills the fix PR it knows; the form posts the PR typed or kept.
   run("alst.sel = alertKey(alst.data.rows[0])");
   run("alst.render()");
-  assert.match(box.innerHTML, /data-al-open="f:playground-nightly" data-pr="Kblack0610\/.dotfiles#1170"/);
-  press({ "data-al-open": "f:playground-nightly", "data-pr": "Kblack0610/.dotfiles#1170" });
-  assert.match(box.innerHTML, /data-al-pr value="Kblack0610\/.dotfiles#1170"/);
+  assert.match(box.innerHTML, /data-al-open="f:playground-nightly" data-pr="Kblack0610-lab\/.dotfiles#1170"/);
+  press({ "data-al-open": "f:playground-nightly", "data-pr": "Kblack0610-lab/.dotfiles#1170" });
+  assert.match(box.innerHTML, /data-al-pr value="Kblack0610-lab\/.dotfiles#1170"/);
   assert.equal(box.innerHTML.match(/data-al-pr /g).length, 1, "Watches draws no second form for the same watch");
   press({ "data-act": "resolve", "data-at": "playground-nightly" });
   press({ "data-act": "resolve", "data-at": "playground-nightly" });
   await new Promise((r) => setTimeout(r, 0));
-  assert.deepEqual(posted.shift(), ["/api/action/resolve", { target: "playground-nightly", pr: "Kblack0610/.dotfiles#1170", confirm: true }]);
+  assert.deepEqual(posted.shift(), ["/api/action/resolve", { target: "playground-nightly", pr: "Kblack0610-lab/.dotfiles#1170", confirm: true }]);
   assert.equal(run("alAct.open"), "", "a sent Resolve closes its form");
   run("alst.sel = null; AB.rows = null");
 });

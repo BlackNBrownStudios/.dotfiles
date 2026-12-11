@@ -62,6 +62,10 @@ SS
   chmod +x "$SANDBOX/bin/fleet-lease"
   : > "$SANDBOX/lease-held"
   export FLEET_LEASE="$SANDBOX/bin/fleet-lease"
+  # This machine is state, as in sandbox_fleet, never the host it runs on: sourced unpinned, fleet-hosts.sh
+  # sets FLEET_HOST to the hostname, so on razer-laptop the fake worker read as this machine (ar-8490).
+  # A test that plays the worker exports FLEET_HOST=razer-laptop itself.
+  export FLEET_HOST=state
   # shellcheck source=/dev/null
   source "$REPO_ROOT/.local/bin/fleet-sessions"
 }
@@ -81,7 +85,7 @@ r() { printf '{"workflowName":"%s","workflowPath":"%s","status":"completed","con
 # ledger <branch> <main_runs rows>: those rows as `schedules-sync runs` answers them on that branch (a row's setupOnly
 # is the ledger's setup_only)
 ledger() {
-  jq -c --arg b "$1" 'to_entries | map(.value as $r | {id: (.key + 1), event: ($r.event // "push"), workflow: $r.workflowName, path: $r.workflowPath, branch: $b,
+  jq -c --arg b "$1" 'to_entries | map(.value as $r | {id: ($r.id // (.key + 1)), attempt: ($r.attempt // 1), event: ($r.event // "push"), workflow: $r.workflowName, path: $r.workflowPath, branch: $b,
     status: $r.status, conclusion: $r.conclusion, sha: $r.headSha, created_at: $r.createdAt}
     + (if $r.setupOnly then {setup_only: true} else {} end))' <<<"$2" > "$LEDGER_DIR/${1//\//_}.json"
 }
@@ -312,6 +316,7 @@ forgejo_stale_fixture() {
 explain_state() {
   export FLEET_STATE_FILE="$SANDBOX/state.json" TZ=UTC
   STATE_FILE="$FLEET_STATE_FILE"
+  # bounded: a test fixture value
   jq -n --argjson e "$(( $(date +%s) - 180 ))" '{generated_epoch: $e, sessions: [{
     target: "lab/s1:1", bucket: "WORKING", session_id: "sid-1", branch: "feat/x", pr: "9", reason: "shell",
     age_min: 1440, idle_min: 12, phases_done: 2, phases_total: 5, next_phase: "Phase 3: board", topic: "the-topic",
@@ -383,9 +388,10 @@ main_change() {
 
 # verdict <row json>: the row's close verdict as "<verdict>: <why>" (CLOSE_JQ, the close flow in
 # fleet-states.md). base is a lab session, finished, quiet 90 minutes against a 60 minute timer,
-# nothing open. SELF names the session asking about itself (close --self).
+# nothing open. SELF names the session asking about itself (close --self). KEEP_HAND_OPEN is the
+# session.KEEP_HAND_OPEN switch, true here (the registry default is false) so the stay and chat cases hold until a test turns it off.
 verdict() {
-  jq -nr --argjson idle_close 60 --argjson chat_close_h 24 --arg self "${SELF:-}" \
+  jq -nr --argjson idle_close 60 --argjson chat_close_h 24 --arg keep_hand_open "${KEEP_HAND_OPEN:-true}" --arg self "${SELF:-}" \
     '{bucket: "DONE", target: "lab/x-agent-1:1", idle_min: 90, age_min: 300, finished: true, own_asks: 0,
       blockers: [], labels: [], dispatch: null, item: null, phases_done: null, phases_total: null} + '"$1"'
      | '"$CLOSE_JQ"' | "\(.close.verdict): \(.close.why)"'
@@ -393,6 +399,7 @@ verdict() {
 
 # list_doc <age seconds>: a state document of that age with a NIGHTLY row, a nudged and labelled session, two buckets.
 list_doc() {
+  # bounded: a test fixture value
   jq -n --argjson t "$(( $(date +%s) - $1 ))" '{generated_epoch: $t,
     vocab: {buckets: ["NEEDS", "STALLED", "DONE", "LANDED", "CHAT", "WORKING", "PARKED"]},
     main: [{repo: "dots", reason: "main CI red", fact: "NIGHTLY main CI red", nudged: false}], shared: [],
@@ -446,9 +453,11 @@ fire_line() {   # <ts> <task id>
 # shapes Claude Code writes (probed 2026-11-20 for ar-3598): a tool_result line with its toolUseResult, the
 # assistant tool_use of ScheduleWakeup, the <task-notification> and the TaskStop result that end a Monitor.
 result_line() {   # <ts> <result text> <toolUseResult json>
+  # bounded: a test fixture value
   jq -nc --arg ts "$1" --arg c "$2" --argjson r "$3" '{type: "user", timestamp: $ts, toolUseResult: $r, message: {content: [{type: "tool_result", tool_use_id: "t", content: $c}]}}'
 }
 wakeup_line() {   # <ts> <ScheduleWakeup input json>
+  # bounded: a test fixture value
   jq -nc --arg ts "$1" --argjson i "$2" '{type: "assistant", timestamp: $ts, message: {content: [{type: "tool_use", id: "w", name: "ScheduleWakeup", input: $i}]}}'
 }
 notice_line() {   # <ts> <task id> <status>

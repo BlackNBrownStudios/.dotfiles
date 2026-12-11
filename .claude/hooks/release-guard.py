@@ -368,15 +368,9 @@ def check(head, argv, env, cwd):
 
 def decide(data):
     """The deny reason for one PreToolUse payload, or None. walker-guards.py calls this."""
-    global FORGE
-    if data.get("tool_name", "Bash") != "Bash":
-        return None
-    cmd = (data.get("tool_input") or {}).get("command") or ""
-    if not any(w in cmd for w in ("tag", "push", "workflow", "release", "publish", "ship.sh", "api",
-                                  "rulesets", "environments", "keys", "deploy-key", "secret", "variable", OVERRIDE_ENV)):
-        return None
-    FORGE = FORGE or hooklib.load("forge-guard")
-    return FORGE.reason(cmd, data.get("cwd") or os.getcwd(), check)
+    cmd = hooklib.bash_command(data, ("tag", "push", "workflow", "release", "publish", "ship.sh", "api", "rulesets",
+                                      "environments", "keys", "deploy-key", "secret", "variable", OVERRIDE_ENV))
+    return None if cmd is None else hooklib.forge_reason(globals(), cmd, data)
 
 
 if __name__ == "__main__":

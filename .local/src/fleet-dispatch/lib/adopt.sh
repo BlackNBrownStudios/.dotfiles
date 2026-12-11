@@ -2,15 +2,16 @@
 # fleet-dispatch lib/adopt.sh: Owns parked and stranded PRs: CI reruns, regate waits, PR waits, owner items for stranded PRs and second-agent reviews (adopt-prs, validate).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# cmd_validate <slug> --pr <owner>/<repo>#<N> --head <sha> --why <text> [--forgejo <host/owner/repo>]: agent-land's hand-off of a
+# cmd_validate <slug> --pr <owner>/<repo>#<N> --head <sha> --why <text> [--forgejo <host/owner/repo>] [--partial]: agent-land's hand-off of a
 # landing that needs a second agent (validate_gate: critical, gate-change or a tier-3 sample). It files
 # validate_item_slug's name (pr-slug.sh), a second agent's review of that head, whose session posts its verdict as
 # the `review` commit status by agent-land --verdict, which lands the PR on a pass. It is `after:` the author
 # item and records that PR (--pr, its review_pr:), so while the PR is open its worktree is cut from the PR's head
 # in the PR's repo (hold_for, stack_base), even once the author closed on another PR. From
-# auto:validate, so admission never holds it. One already filed for the head is left as it is.
+# auto:validate, so admission never holds it. One already filed for the head is left as it is. --partial is a PR of a
+# split item (another open PR names the item): the brief's agent-land lands it with --partial (validate_task).
 cmd_validate() {
-  local slug="${1:?validate: needs a slug}" ref='' head='' why='' fj='' vslug it out rc=0
+  local slug="${1:?validate: needs a slug}" ref='' head='' why='' fj='' part='' vslug it out rc=0
   shift
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -18,6 +19,7 @@ cmd_validate() {
       --head) head=${2:-} ;;
       --why) why=${2:-} ;;
       --forgejo) fj=${2:-} ;;
+      --partial) part=partial; shift; continue ;;
       *) say "validate: unknown argument: $1"; return 2 ;;
     esac
     shift 2 || { say "validate: $1 needs a value"; return 2; }
@@ -28,7 +30,7 @@ cmd_validate() {
   vslug=$(validate_item_slug "$slug" "$head")
   # A live one is filed already; one closed with no verdict (its session died) is filed again.
   [[ ! "$(item_state "$vslug")" =~ ^(queued|running|waiting|review)$ ]] || { say "validate: $vslug is filed already"; return 0; }
-  out=$(validate_task "$vslug" "$slug" "$ref" "$head" "$why" "$fj" | AGENT_QUEUE_START=0 agent-queue add \
+  out=$(validate_task "$vslug" "$slug" "$ref" "$head" "$why" "$fj" "$part" | AGENT_QUEUE_START=0 agent-queue add \
     --project "$(jq -r .project <<<"$it")" --slug "$vslug" --after "$slug" --pr "$ref" --priority high --tags validate --from auto:validate \
     --title "check(validate): $slug, ${ref##*/}" 2>&1) || rc=$?
   [ "$rc" -eq 0 ] || { say "validate: could not queue $vslug: ${out##*$'\n'}"; return 1; }
@@ -125,17 +127,17 @@ regate_wait() {
 # pr_twin_owner <slug> <item json> -> the other live queue item that owns this one's PR: one queued, running
 # or waiting that names any PR of this item's pr: (in its pr: or open_pr:), else the item in review queued
 # first (slug order on a tie). Prints nothing when this item is the owner. `add --pr` refuses a twin
-# (agent-queue pr_twin), but `set pr=` never does, so two items can park on one PR: ucp-486 and
+# (agent-queue add_owners, src/queue/addcheck.rs), but `set pr=` never does, so two items can park on one PR: ucp-486 and
 # ucp-486-finish-landing both named #2127 and each got an owner (2026-11-29, ar-6427). A validate item
 # reviews a PR it does not own (live_owner pr), and a bare pr: names no repo to match.
 pr_twin_owner() {
   local refs
   refs=$(jq -c '[.pr // "" | ascii_downcase | split(" ")[] | select(test("^[^/ ]+/[^/ ]+#[0-9]+$"))]' <<<"$2")
   [ "$refs" != '[]' ] || return 0
-  agent-queue list --json 2>/dev/null | jq -rs --arg s "$1" --argjson refs "$refs" --arg q "$(jq -r '.queued // ""' <<<"$2")" '
+  agent-queue list --json 2>/dev/null | jq -rs --arg s "$1" --slurpfile refs <(printf '%s\n' "$refs") --arg q "$(jq -r '.queued // ""' <<<"$2")" '
     def words: [(.pr // ""), (.open_pr // "") | ascii_downcase | split(" ")[] | select(. != "")];
     [.[] | select(.slug != $s and ((" " + (.tags // "") + " ") | contains(" validate ") | not))
-      | select(any(words[]; . as $w | $refs | any(. == $w)))] as $on
+      | select(any(words[]; . as $w | $refs[0] | any(. == $w)))] as $on
     | (($on | map(select(.state | test("^(queued|running|waiting)$"))) | first)
        // ($on | map(select(.state == "review" and [(.queued // ""), .slug] < [$q, $s])) | sort_by([(.queued // ""), .slug]) | first))
     | .slug // empty'
@@ -225,8 +227,7 @@ own_parked_pr() {
   # the base in and parks it here again.
   ! human_merges_pr "$it" "$owner" "$color" || return 0
   # A green critical PR waiting on its validate item has a lander: that item's session (agent-land validate_gate).
-  [ "$color" != green ] || [ -z "$(jq -r '.validate // ""' <<<"$it")" ] ||
-    ! [[ "$(item_state "$(jq -r .validate <<<"$it")")" =~ ^(queued|running|waiting|review)$ ]] || return 0
+  [ "$color" != green ] || [ -z "$(live_validate "$slug" "$it")" ] || return 0
   [ -n "$head" ] && [ "$2" != unrecorded ] && { [ "$owner" != land ] || ! stack_held "$slug" "$it" "$color"; } || return 0
   [ "$cause" != fix-ci ] || ! regate_wait "$slug" "$it" "$head" "${8:--}" || return 0
   IFS=$'\x1f' read -r tries human pr project note < <(jq -r --arg f "${owner}_tries" '[.[$f] // "", .fix_human // "", .pr, .project // "", .note // ""] | join("\u001f")' <<<"$it")
@@ -361,11 +362,13 @@ pr_event() {
   pr=$(sed -n '/^pr=/{s///p;q;}' "$1")
   [[ "$pr" =~ ^(.+)#([0-9]+)$ ]] || { echo wait; return 0; }
   repo=${BASH_REMATCH[1]} n=${BASH_REMATCH[2]}
+  # bounded: a number, flag or timestamp
   st=$(schedules-sync prs "$repo" 2>/dev/null | jq -r --argjson n "$n" 'map(select(.number == $n)) | first | .state // empty' 2>/dev/null)
   case $st in
     MERGED) echo merged ;;
     CLOSED) echo closed ;;
     OPEN) st=$(schedules-sync prs "$repo" --state open --checks 2>/dev/null |
+                 # bounded: a number, flag or timestamp
                  jq -r --argjson n "$n" 'map(select(.number == $n)) | first | .ci // empty' 2>/dev/null)
           if [ "$st" = FAIL ]; then echo red; else echo wait; fi ;;
     *) echo wait ;;

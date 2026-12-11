@@ -118,13 +118,14 @@ DISPATCH_CODEX_SESSIONS='$SANDBOX/worker/codex/sessions' DISPATCH_HARNESSES='$HA
 }
 
 # claude_end_item <session> <transcript line>... -- a plain claude item on a gone session with no PR, its transcript where
-# fleet-dispatch reads it (CLAUDE_PROJECTS), and a model-lane run for it. claude is the baseline, so the map names no classifier for it.
+# fleet-dispatch reads it (CLAUDE_PROJECTS), and a model-lane run for it. Its map's claude entry states only a ready, as the real
+# one does (ar-6693), so the classifier comes from claude's profile.
 claude_end_item() {
   local d="$HOME/.claude-x/projects/-game"
   mkdir -p "$d"
   CLAUDE_PROJECTS="$HOME/.claude*/projects"
   printf '%s\n' "${@:2}" > "$d/$1.jsonl"
-  jq -n '{harnesses: {}}' > "$SANDBOX/harnesses.json"
+  jq -n '{harnesses: {claude: {ready: {signal: "pane-text", text: {bypassPermissions: "bypass permissions on"}}}}}' > "$SANDBOX/harnesses.json"
   HARNESSES="$SANDBOX/harnesses.json"
   stub model-lane 'echo "model-lane $*" >> "$NOTES_FIXTURE/calls.log"'
   project game beta "$SANDBOX/repos/game"
@@ -132,7 +133,7 @@ claude_end_item() {
   agent-queue set cl agent=claude lane_run=r-cl >/dev/null; agent-queue claim cl --sid "$1" >/dev/null
 }
 
-@test "reap: a Claude run whose transcript ends on an API Error line is a provider end, filed unrated; one that ends any other way says nothing (negative control)" {
+@test "reap: a Claude run whose transcript ends on an API Error line is a provider end, filed unrated; one that ends any other way is stopped, and one with no transcript says nothing (negative controls)" {
   claude_end_item cl-prov '{"type":"user","timestamp":"2026-11-24T09:00:00.000Z","message":{"content":"go"}}' \
     '{"type":"assistant","timestamp":"2026-11-24T09:01:00.000Z","isApiErrorMessage":true,"message":{"content":[{"type":"text","text":"API Error: 529 overloaded"}]}}'
   run cmd_reap
@@ -142,12 +143,25 @@ claude_end_item() {
   assert_output 'model-lane outcome r-cl unrated --cause provider'
   rm -rf "$AGENT_QUEUE_DIR/queued"
   : > "$NOTES_FIXTURE/calls.log"
-  # a later message makes the error not the last one: no cause, so no end_reason
+  # a later message makes the error not the last one: the run stopped on its own, as codex, opencode and agy say
   claude_end_item cl-fine '{"type":"assistant","timestamp":"2026-11-24T09:01:00.000Z","isApiErrorMessage":true,"message":{"content":[{"type":"text","text":"API Error: 529 overloaded"}]}}' \
     '{"type":"assistant","timestamp":"2026-11-24T09:05:00.000Z","message":{"content":[{"type":"text","text":"done"}]}}'
   run item_end "$(agent-queue show cl --json)"
   assert_success
+  assert_output stopped
+  # no transcript of its sessions on this machine is no record, so no reason (2026-12-08: 32 reaps of runs whose
+  # transcript was on razer-laptop)
+  rm -f "$HOME/.claude-x/projects/-game/cl-fine.jsonl"
+  run item_end "$(agent-queue show cl --json)"
+  assert_success
   assert_output ''
+  # a host: naming this machine is read here, not asked of a worker
+  export FLEET_HOST=here-box
+  agent-queue set cl host=here-box >/dev/null
+  printf '%s\n' '{"type":"assistant","timestamp":"2026-11-24T09:05:00.000Z","message":{"content":[{"type":"text","text":"done"}]}}' > "$HOME/.claude-x/projects/-game/cl-fine.jsonl"
+  run item_end "$(agent-queue show cl --json)"
+  assert_success
+  assert_output stopped
   # and record-end writes what item-end says onto the item, the one record of why it ended
   claude_end_item cl-rec '{"type":"assistant","timestamp":"2026-11-24T09:01:00.000Z","isApiErrorMessage":true,"message":{"content":[{"type":"text","text":"API Error: 503 unavailable"}]}}'
   run cmd_record_end cl claude cl-rec
@@ -187,5 +201,27 @@ claude_end_item() {
   assert_line 'backfill-end: 0 item(s) of the last 30d given an end_reason'
   run cmd_backfill_end soon
   assert_failure 2
+}
+
+# ar-8502: set --file writes the failed run's own file, so its end lands on it and never on the later run.
+@test "backfill-end: a failed close whose slug a later item took gets its own end, and the later run none (negative control)" {
+  claude_end_item cl-old '{"type":"assistant","timestamp":"2026-11-24T09:01:00.000Z","isApiErrorMessage":true,"message":{"content":[{"type":"text","text":"API Error: 529 overloaded"}]}}'
+  agent-queue move cl done --status failed >/dev/null
+  started_item cl lab:game-agent-3 run
+  agent-queue move cl done --status ok >/dev/null
+  run cmd_backfill_end 30
+  assert_success
+  assert_line 'cl end_reason=provider'
+  assert_line 'backfill-end: 1 item(s) of the last 30d given an end_reason'
+  refute_line --partial 'left as they are'
+  local f n=0
+  for f in "$AGENT_QUEUE_DIR"/done/*/*-cl*.md; do
+    n=$((n + 1))
+    case "$(qfield "$f" status)" in
+      failed) assert_equal "$(qfield "$f" end_reason)" provider ;;
+      *) assert_equal "$(qfield "$f" end_reason)" '' ;;
+    esac
+  done
+  assert_equal "$n" 2
 }
 
