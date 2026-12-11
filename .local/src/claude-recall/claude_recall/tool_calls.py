@@ -746,6 +746,28 @@ def cause_report(causes, top):
     return out
 
 
+def read_summary(al):
+    """The text report's read lines from the all bucket: located and re-read shares, read triggers, and
+    the locate-read-nudge line (fires, located reads it missed, the located share before and after a fire)."""
+    reads = al.get("reads", 0)
+    share = {k: 100 * al.get(k, 0) / max(reads, 1) for k in ("locate_then_read", "reread_same_lines", "read_after_compaction",
+                                                              "read_after_subagent", "read_rule_doc")}
+    rate = {side: 100 * al.get(f"nudge_{side}_pairs", 0) / max(al.get(f"nudge_{side}_reads", 0), 1) for side in ("before", "after")}
+    return (f"  {reads:,} file reads: {share['locate_then_read']:.1f}% read lines near a numbered hit an earlier grep printed "
+            f"(one rg -C could do both), {share['reread_same_lines']:.1f}% read lines already read with no write between\n"
+            f"  read triggers: {share['read_after_compaction']:.1f}% first re-read after a compaction, "
+            f"{share['read_after_subagent']:.1f}% a file an Agent report named, {share['read_rule_doc']:.1f}% a doc a rule says to read\n"
+            f"  locate-read-nudge: {al.get('nudge_fires', 0):,} fires; {al.get('locate_unnudged', 0):,} of "
+            f"{al.get('locate_then_read', 0):,} located reads drew none (a hook gap); located share of the "
+            f"{NUDGE_SPAN} reads before a fire {rate['before']:.1f}%, of the {NUDGE_SPAN} after {rate['after']:.1f}%\n")
+
+
+def kind_rate(buckets, dim, row):
+    """For a row of the kind cut, its located reads per read of that kind; else nothing."""
+    b = buckets.get(f"kind:{row['key']}", {}) if dim == "kind" else {}
+    return f", {row['calls'] / max(b.get('reads', 0), 1):.3f} of its {b.get('reads', 0):,} reads" if b else ""
+
+
 def print_tool_calls(a, out):
     """Print the text report of `tool-calls` from its JSON result -> exit code."""
     buckets, sessions = out["buckets"], out["sessions"]
@@ -756,17 +778,7 @@ def print_tool_calls(a, out):
     print(f"  {ctx // max(resp, 1):,} context tokens per response, {ctx:,} in all; "
           f"{100 * al.get('parallel_responses', 0) / max(al.get('tool_responses', 0), 1):.1f}% of "
           f"tool responses carried more than one call")
-    reads = al.get("reads", 0)
-    print(f"  {reads:,} file reads: {100 * al.get('locate_then_read', 0) / max(reads, 1):.1f}% read lines near a numbered "
-          f"hit an earlier grep printed (one rg -C could do both), {100 * al.get('reread_same_lines', 0) / max(reads, 1):.1f}% "
-          f"read lines already read with no write between")
-    print(f"  read triggers: {100 * al.get('read_after_compaction', 0) / max(reads, 1):.1f}% first re-read after a "
-          f"compaction, {100 * al.get('read_after_subagent', 0) / max(reads, 1):.1f}% a file an Agent report named, "
-          f"{100 * al.get('read_rule_doc', 0) / max(reads, 1):.1f}% a doc a rule says to read")
-    rate = {side: 100 * al.get(f"nudge_{side}_pairs", 0) / max(al.get(f"nudge_{side}_reads", 0), 1) for side in ("before", "after")}
-    print(f"  locate-read-nudge: {al.get('nudge_fires', 0):,} fires; {al.get('locate_unnudged', 0):,} of "
-          f"{al.get('locate_then_read', 0):,} located reads drew none (a hook gap); located share of the "
-          f"{NUDGE_SPAN} reads before a fire {rate['before']:.1f}%, of the {NUDGE_SPAN} after {rate['after']:.1f}%\n")
+    print(read_summary(al))
     head = f"  {'sessions':>8} {'responses':>9} {'calls':>8} {'ctx/resp':>8} {'parallel':>8} {'serial':>7} {'failed':>7} {'repeat':>6} {'search':>6}  bucket"
     print(c(DIM, head))
     rows = sorted((k for k in buckets if k != "all"), key=lambda k: (k[0] != "k", -buckets[k].get("responses_ctx", 0)))
@@ -798,9 +810,7 @@ def print_tool_calls(a, out):
         for dim, rows in out["causes"].get(measure, {}).get("by", {}).items():
             print(c(DIM, f"\n  {'calls':>8} {'share':>6} {'ctx tokens':>14}  {title} of {out['causes'][measure]['total']:,}, by {dim.replace('_', ' ')}"))
             for r in rows:
-                b = buckets.get(f"kind:{r['key']}", {}) if dim == "kind" else {}
-                of = f", {r['calls'] / max(b.get('reads', 0), 1):.3f} of its {b.get('reads', 0):,} reads" if b else ""
-                print(f"  {r['calls']:>8,} {100 * r['share']:>5.1f}% {r['ctx']:>14,}  {r['key']}{of}")
+                print(f"  {r['calls']:>8,} {100 * r['share']:>5.1f}% {r['ctx']:>14,}  {r['key']}{kind_rate(buckets, dim, r)}")
     gd = out["guards"].get("kind:hand")
     if gd:
         print(c(DIM, f"\n  {'denials':>8} {'sessions':>8} {'ctx tokens':>14}  hook denials in hand sessions: "
