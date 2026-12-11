@@ -46,6 +46,10 @@ case "$*" in
   "board --json") cat "$FX/board.json" ;;
   "projects --stats --json") [ -e "$FX/nostats" ] && exit 1; cat "$FX/stats.json" ;;
   "--profile p projects --version-of game") cat "$FX/ver" 2>/dev/null || echo v1.2.0 ;;
+  # Opens the window: logs the call, fails with $FX/commit.fail, else the board becomes $FX/board.opened.
+  "--profile p projects --commit game") echo "$*" >> "$FX/committed"
+    [ -e "$FX/commit.fail" ] && { echo "error: game has no Version: line, so no open window" >&2; exit 1; }
+    cp "$FX/board.opened" "$FX/board.json"; echo "game v1.2.0: 2 row(s) committed of capacity 3, due 2026-11-20" ;;
   *) exit 1 ;;
 esac
 EOF
@@ -135,6 +139,28 @@ board() {
   RELEASE_CUT_NOW=2026-11-20T22:30 run "$BIN"
   assert_output --partial 'already dispatched at ccc'
   assert_equal "$(wc -l < "$F/dispatched")" 1
+}
+
+@test "a project with no window on the board gets its open version's window opened and cut in the same pass; a dry run opens none and a failed open cuts nothing (ar-9113)" {
+  board 2026-11-20T21:59 g-1:done g-2:open
+  mv "$F/board.json" "$F/board.opened"
+  echo '{"sprints":[],"windows":[]}' > "$F/board.json"
+  RELEASE_CUT_NOW=2026-11-20T22:00 run "$BIN" --dry-run
+  assert_success
+  assert_output --partial 'game: no window on the board, would open its window, nothing to cut'
+  [ ! -e "$F/committed" ]
+  [ ! -e "$F/dispatched" ]
+  touch "$F/commit.fail"
+  RELEASE_CUT_NOW=2026-11-20T22:00 run "$BIN"
+  assert_failure 1
+  assert_output --partial 'FAILED game: no window on the board, and notes projects --commit could not open one: error: game has no Version: line'
+  [ ! -e "$F/dispatched" ]
+  rm "$F/commit.fail"
+  RELEASE_CUT_NOW=2026-11-20T22:00 run "$BIN"
+  assert_success
+  assert_output --partial 'game: no window on the board, opened one: game v1.2.0: 2 row(s) committed'
+  assert_output --partial 'dispatched cut.yml for game v1.2.0 at ccc'
+  assert_equal "$(cat "$F/committed")" "$(printf '%s\n' '--profile p projects --commit game' '--profile p projects --commit game')"
 }
 
 @test "the tested commit is the store's tested-sha; a run with no pin is cut at its head, and a store that is not declared or cannot be read cuts nothing (ar-5734)" {
