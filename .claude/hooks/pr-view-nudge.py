@@ -38,7 +38,7 @@ def output_size(resp):
     return len(resp) if isinstance(resp, str) else 0
 
 
-def nudge_text(data):
+def raw_view_note(data):
     """The nudge for this call, or None when it is not a raw `gh pr view` that printed past LIMIT."""
     cmd = hooklib.bash_command(data, ("pr",))
     if not cmd or not raw_view(cmd):
@@ -48,4 +48,4 @@ def nudge_text(data):
 
 
 if __name__ == "__main__":
-    hooklib.run(nudge_text, "pr-view-nudge", emit=hooklib.context)
+    hooklib.run(raw_view_note, "pr-view-nudge", emit=hooklib.context)
