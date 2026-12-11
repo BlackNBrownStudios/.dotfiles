@@ -353,6 +353,8 @@ route_board() {
   run shape_brief game gd-1 1 'judge: duplicate: twin-open does the same fix' 'fix(game): the menu crashes on resume'
   assert_output --partial 'keep its id'
   refute_output --partial 'agent-queue drop'
+  # a split closes the shaping item with a close agent-queue takes: move to done refuses with no --status (ar-8832)
+  assert_output --partial 'a split: agent-queue move gd-1 done --status ok'
 }
 
 @test "route: each unowned row takes its move (shape starts a shaping item on the row, sheet joins the decision sheet, gate); a ready row stays (ar-7824, plan naur P4)" {

@@ -490,7 +490,7 @@ shape_brief() {
   [ "$3" != 1 ] || how="An open row gates #after/ on $2, so keep its id: rewrite the row in place to S or M with a brief, and file any work beyond that as new rows."
   [ "$3" = 1 ] || [[ "$4" != "judge: duplicate:"* ]] ||
     how="Check the queue item or PR the reason names. When it covers the whole change: agent-queue drop $2 --dup-of <its slug> (an open item) or --done-by <owner/repo#N> (a merged PR) --why \"<what covers it>\", and stop. When it covers part: rewrite the row in place to what is left, S or M with a brief. When it covers none: rewrite the row so its difference from that work is plain."
-  printf 'Shape agent row %s of %s, which no worker can take as it reads (%s). %s Change no code. A row kept in place: agent-queue return %s --why "shaped in place", so dispatch picks it; a split: agent-queue move %s done. Row: %s\n' \
+  printf 'Shape agent row %s of %s, which no worker can take as it reads (%s). %s Change no code. A row kept in place: agent-queue return %s --why "shaped in place", so dispatch picks it; a split: agent-queue move %s done --status ok. Row: %s\n' \
     "$2" "$1" "$4" "$how" "$2" "$2" "$5"
 }
 
