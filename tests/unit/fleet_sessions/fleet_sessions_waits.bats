@@ -594,7 +594,7 @@ load 'common'
 
 @test "wait_project names the project of the worktree a queue gate runs in, only when it is not the session's own (ar-9013)" {
   # 2026-12-11 hp-victus dotfiles-agent-6 gated a unity-core-playground PR and its landing: line read as a dotfiles wait.
-  resolve_project_name() { case "$1" in */ucp-wt*) echo unity-core-playground ;; */dot-wt*) echo dotfiles ;; esac; }
+  resolve_project_name() { case "$1" in */ucp-wt*) echo unity-core-playground ;; */dot-wt*) echo dotfiles ;; /tmp*) echo _unscoped ;; esac; }
   run wait_project /w/ucp-wt/scripts /w/dot-wt
   assert_output unity-core-playground
   # negative controls: the session's own project, no gate dir, a dir no project owns
@@ -603,6 +603,9 @@ load 'common'
   run wait_project - /w/dot-wt
   assert_output -
   run wait_project /w/elsewhere /w/dot-wt
+  assert_output -
+  # the reserved name for a path no project owns (a scratch dir, a removed worktree) is no project
+  run wait_project /tmp/scratch /w/dot-wt
   assert_output -
 }
 

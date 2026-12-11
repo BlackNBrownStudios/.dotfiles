@@ -563,7 +563,7 @@ finding() {
   phase s1 shell 40 500
   phase s2 shell 40 500
   phases_doc
-  jq '.sessions |= map(if .session_id == "s1" then . + {open_job:"queue", project:"dotfiles", pr:"88", wait_min:200, wait_repo:"o/ucp", wait_pr:"2900", wait_project:"unity-core-playground"}
+  jq '.sessions |= map(if .session_id == "s1" then . + {open_job:"queue", project:"dotfiles", pr:"88", wait_min:200, landing_queue:4, wait_repo:"o/ucp", wait_pr:"2900", wait_project:"unity-core-playground"}
       elif .session_id == "s2" then . + {open_job:"queue", project:"dotfiles", pr:"89", wait_min:150} else . end)' \
     "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
   verdicts
@@ -572,6 +572,8 @@ finding() {
   assert_line --partial 'landing: unity-core-playground longest wait t-s1 PR o/ucp#2900 200m, 1 waiting their landing turn'
   assert_line --partial 'landing: dotfiles longest wait t-s2 PR #89 150m, 1 waiting their landing turn'
   refute_output --partial 'landing: dotfiles longest wait t-s1'
+  # the window repo's queue depth is not the gate repo's: the ucp line carries none
+  refute_output --partial 'landing: unity-core-playground longest wait t-s1 PR o/ucp#2900 200m, 1 waiting their landing turn, 4'
 }
 
 @test "a held PR that #high rows wait on is an urgent critical line past an hour, with the bump to run (ar-3761)" {

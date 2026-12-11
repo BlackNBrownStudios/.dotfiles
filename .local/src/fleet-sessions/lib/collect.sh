@@ -494,7 +494,7 @@ wait_project() {
   local gp own
   [ "$1" != - ] || { echo -; return 0; }
   gp="$(resolve_project_name "$1" 2>/dev/null)"; own="$(resolve_project_name "$2" 2>/dev/null)"
-  if [ -n "$gp" ] && [ "$gp" != "$own" ]; then echo "$gp"; else echo -; fi
+  if [ -n "$gp" ] && [ "$gp" != _unscoped ] && [ "$gp" != "$own" ]; then echo "$gp"; else echo -; fi
 }
 
 # collect_emit: print the row's tab-separated record.

@@ -188,7 +188,8 @@ overdue_due() {
 # line (ar-2525). A kept session is the human's, as in overdue_due. The line is keyed by its project
 # alone (due_key): a skip holds while the queue stays slow, not until the head waiter changes. A session
 # belongs to the project of the worktree its gate runs in (wait_project), not of its window: a unity-core-playground
-# PR gated from a dotfiles window is a unity-core-playground wait (ar-9013).
+# PR gated from a dotfiles window is a unity-core-playground wait (ar-9013). The queue depth (landing_queue) is the
+# depth of the session's own window repo, so only a session whose gate is in its own project contributes it.
 landing_due() {
   # bounded: a numeric setting
   jq -r --argjson min "$FLEET_SHEPHERD_LANDING_WAIT_MIN" "$KEPT_JQ$PANE_TAG_JQ"'
@@ -197,7 +198,7 @@ landing_due() {
     | group_by(.wait_project // .project // "-")[]
     | max_by(.wait_min) as $l
     | select($l.wait_min >= $min)
-    | ([.[].landing_queue | numbers] | max) as $d
+    | ([.[] | select(.wait_project == null) | .landing_queue | numbers] | max) as $d
     | "landing: \($l.wait_project // $l.project // "-") longest wait \($l.target)\($l | ptag)"
       + (if $l.wait_repo != null then (if $l.wait_pr != null then " PR \($l.wait_repo)#\($l.wait_pr)" else " gate in \($l.wait_repo)" end)
          elif $l.wait_pr != null then " PR #\($l.wait_pr)"
