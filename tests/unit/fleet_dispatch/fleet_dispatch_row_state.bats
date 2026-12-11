@@ -871,9 +871,7 @@ gz-1 skipped none -"
   # A second record with the same moves unowned: route had a pass to take each and did not.
   run row_state_write; assert_success
   run stuck_rows
-  assert_equal "${#lines[@]}" 9
-  # go-1 started with no live item: route's settle had a pass to close it (ar-8999).
-  assert_line 'go-1 (game, started): started with no live queue item'
+  assert_equal "${#lines[@]}" 8
   assert_line 'go-13 (game, shaping): judge: prod-write: writes prod data, and it names no person'
   assert_line --regexp '^go-5 \(game, waits\): #after/gx-404 waits on a row dropped or never filed: '
   assert_line 'go-7 (game, waits): judge: waits: waits on gm-1 landing, to be gated #after/gm-1'
@@ -882,12 +880,12 @@ gz-1 skipped none -"
   # NEGATIVE CONTROL: an unowned row no route moves (a failed-run hold no ask puts to the human) is the row-state
   # report's, not a trip.
   refute_line --partial 'go-8 '
-  # A backlog over DISPATCH_EXIT_MAX, or a promote hold, left route no room to take every move: only the dead gate trips,
-  # and a settle, which no cap holds back.
+  # NEGATIVE CONTROL: a settle row (go-1, started with no live item) is reap's orphan timer's, held on purpose (ar-8999).
+  refute_line --partial 'go-1 '
+  # A backlog over DISPATCH_EXIT_MAX, or a promote hold, left route no room to take every move: only the dead gate trips.
   DISPATCH_EXIT_MAX=1 run stuck_rows
-  assert_equal "${#lines[@]}" 2
+  assert_equal "${#lines[@]}" 1
   assert_line --regexp '^go-15 '
-  assert_line --regexp '^go-1 '
   local held_fn; held_fn=$(declare -f stage_held)
   stage_held() { echo "held: test"; }
   run stuck_rows
@@ -977,7 +975,7 @@ gz-1 skipped none -"
   row game agent gs-2 "- [/] fix(game): its item landed $T <!-- id:gs-2 -->"
   local calls="$SANDBOX/settle.calls" held
   reap_done_rows() { echo reap_done_rows >> "$calls"; }
-  unstart_orphans() { echo unstart_orphans >> "$calls"; }
+  unstart_orphans() { echo unstart_orphans >> "$calls"; echo "settled game: gs-2 (closed)"; }
   run moves_of gs-1 gs-2
   assert_output $'gs-1 started false settle\ngs-2 started false settle'
   run cmd_route --dry-run
@@ -988,7 +986,14 @@ gz-1 skipped none -"
   DISPATCH_EXIT_MAX=1 run cmd_route
   assert_success
   assert_line 'fleet-dispatch: routed 1 unowned row(s) to their owner'
+  assert_line 'fleet-dispatch: route: settled 1 started row(s) no live item names'
   assert_equal "$(cat "$calls")" $'reap_done_rows\nunstart_orphans'
+  # A sweep that settles nothing (a row inside its grace) says nothing.
+  unstart_orphans() { echo unstart_orphans >> "$calls"; }
+  : > "$calls"
+  DISPATCH_EXIT_MAX=1 run cmd_route
+  assert_equal "$(cat "$calls")" $'reap_done_rows\nunstart_orphans'
+  refute_line --partial 'settled'
   # NEGATIVE CONTROL: a reap holding .reap settles them itself, so route runs neither sweep and says so.
   : > "$calls"
   mkdir -p "$FLEET_DISPATCH_DIR"

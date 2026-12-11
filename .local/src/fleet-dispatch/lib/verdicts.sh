@@ -484,17 +484,19 @@ outbox_copy() {
 # DISPATCH_REAP_GRACE, closed ok with no PR (orphan_settle), leaving the rest to the orphan timer. Such an item ended
 # between the pass's reap and its row-state read, 8 to 25 minutes apart: hc-2033, cancelled 12:35Z, read unowned with
 # no move at the 12:45Z pass (2026-12-11, ar-8999). Under the .reap lock, never waiting on it: a reap that holds it
-# settles them itself.
+# settles them itself. In a subshell after reap_reset, so nothing the pass's reap cached is read, or kept after; it says
+# and logs only the rows a sweep settled.
 route_settle() {
-  local fd
+  local fd out
   { mkdir -p "$DIR" && exec {fd}>"$DIR/.reap"; } || { say "route: cannot open $DIR/.reap, so the next reap settles the started rows$1"; return 0; }
   if ! flock -n "$fd"; then
     exec {fd}>&-; say "route: a reap holds $DIR/.reap and settles the started rows$1"; return 0
   fi
-  reap_done_rows
-  unstart_orphans
+  out=$(reap_reset; reap_done_rows; unstart_orphans)
   exec {fd}>&-
-  logline "route: settle the started agent rows no live item names:$1"
+  [ -n "$out" ] || return 0
+  logline "route: settle of the started agent rows no live item names: $(paste -sd ';' <<<"$out")"
+  say "route: settled $(grep -c . <<<"$out") started row(s) no live item names"
 }
 
 # exit_capped <move> <ids of its project on this run's line> <moves so far> -- rc 0 when DISPATCH_EXIT_MAX stops this

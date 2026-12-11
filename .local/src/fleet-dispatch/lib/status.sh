@@ -327,8 +327,10 @@ unowned_both() {
 # The Board contract's KPI must read 0 (QUEUE.md). A row with a move is route's, and stuck_rows trips on one route had
 # room to move and did not; a row no move takes and still unowned a pass later is the miss nothing else names (plan
 # mighty-dawn Telemetry, P16). A routed pass's record is read after route (routed_record), so a row route moved, and a
-# row gated #after/ on one, reads its owner there and is no streak. On a return only these trip, the KPI line is the evidence's last, so the red triage files
-# from it (fleet-bench's watch red lines) signs the same whichever rows they are.
+# row gated #after/ on one, reads its owner there and is no streak. A settle row has a move, so it is neither this
+# line's nor stuck_rows': reap's orphan timer owns it (DISPATCH_ORPHAN_ROW_HOURS). On a return only these trip, the KPI
+# line is the evidence's last, so the red triage files from it (fleet-bench's watch red lines) signs the same whichever
+# rows they are.
 unowned_streak() {
   [ -f "$UNOWNED_LOG" ] || return 0
   # bounded: an epoch
@@ -343,8 +345,9 @@ unowned_streak() {
 # calls dead (load_gates: an #ask/ cancelled, gone or answered with another option, an #after/ whose why names the gate
 # it should be), which nothing promotes, and a row carrying a move (an #after/ on a row dropped or never filed is
 # route's ungate) that was unowned in the record before ($ROW_STATE_PREV) too, when route had room to take that move
-# (no promote hold, and for any move but a link or a settle, which are never capped, no more capped moves than DISPATCH_EXIT_MAX),
-# so it tried and did not move it. A backlog route drains over several passes is not a trip, nor is a row no route moves (no worker, a project dispatch does not list): that is the row-state report's. Nothing with no
+# (no promote hold, and for any move but a link, which is never capped, no more capped moves than DISPATCH_EXIT_MAX),
+# so it tried and did not move it. A settle row is no trip: reap's sweeps hold a row for DISPATCH_REAP_GRACE, or until
+# its orphan timer, on purpose, and that timer bounds it (ar-8999). A backlog route drains over several passes is not a trip, nor is a row no route moves (no worker, a project dispatch does not list): that is the row-state report's. Nothing with no
 # record. On 2026-11-07 trader's Kalshi phases sat behind cancelled ask ybXZIM and nothing named them; reap now settles
 # every cancel (settle_answered_gates, ar-8874), so a cancelled ask trips here only while its settle keeps failing.
 stuck_rows() {
@@ -357,7 +360,7 @@ stuck_rows() {
     | ($room != "" and ($max == 0 or ($pm | map(select(.move | IN("link", "settle") | not)) | length) <= $max)) as $tried
     | ($pm | map({key: "\(.project)\t\(.key)", value: true}) | from_entries) as $was
     | .rows[]? | select((.live | not) and ((.why | contains(" never clears: "))
-        or (.move != null and ($tried or ((.move | IN("link", "settle")) and $room != "")) and $was["\(.project)\t\(.key)"])))
+        or (.move != null and .move != "settle" and ($tried or (.move == "link" and $room != "")) and $was["\(.project)\t\(.key)"])))
     | "\(.key) (\(.project), \(.state)): \(.why)"' "$ROW_STATE" 2>/dev/null
   return 0
 }
@@ -811,7 +814,7 @@ row_state_write() {
 # it, and board_unowned_rows read 0 on none of 27 passes (2026-12-10 to 11, ar-8999). A fresh read that fails records
 # the record route moved from, said, over the bar as unowned_bar reads it now.
 routed_record() {
-  local out='' rc=0 bar
+  local out='' rc=0 bar n
   if jq -e 'any(.rows[]?; (.live | not) and .move != null)' "$ROW_STATE" >/dev/null 2>&1; then
     out=$(cmd_row_state --dry-run --json) || rc=$?
     [ "$rc" != 2 ] || { say "row-state after route: ${out##*$'\n'}, so the pass records the row-state route moved from"; out=''; }
@@ -819,7 +822,8 @@ routed_record() {
   if [ -z "$out" ]; then
     out=$(cat "$ROW_STATE" 2>/dev/null) && [ -n "$out" ] || { say "row-state: $ROW_STATE is unreadable, so this pass has no KPI record"; return 0; }
     bar=$(unowned_bar) || { say "row-state: $bar, so this pass has no KPI record"; return 0; }
-    rc=0; [ "$(jq -r .board_unowned_rows <<<"$out")" -le "$bar" ] || rc=1
+    n=$(jq -er '.board_unowned_rows | numbers' <<<"$out" 2>/dev/null) || { say "row-state: $ROW_STATE has no board_unowned_rows, so this pass has no KPI record"; return 0; }
+    rc=0; [ "$n" -le "$bar" ] || rc=1
   fi
   unowned_record "$out" "$rc"
 }
