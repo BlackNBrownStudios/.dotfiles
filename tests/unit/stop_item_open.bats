@@ -58,6 +58,8 @@ passes() {
   blocks
   local r; r=$(jq -r .reason <<<"$output")
   [[ "$r" == "item-open: your queue item item-1 still reads running"* ]]
+  [[ "$r" == *"a background agent, a Monitor or a scheduled wake"* ]]
+  [[ "$r" == *"agent-queue set item-1 pr=<owner>/<repo>#<N>; agent-queue move item-1 review"* ]]
   [[ "$r" == *"agent-queue return item-1 --why"*"--gate after/"* ]]
   [[ "$r" == *"agent-queue drop item-1 --done-by"*"agent-queue move item-1 done --status ok"* ]]
   [[ "$r" == *"agent-ask post"*"agent-queue move item-1 waiting"* ]]

@@ -12,8 +12,10 @@
 # that pane inherits the env, and the item is not its to close) and is running, was not filed by the landing train (auto:train,
 # whose failed close records stopped on purpose, ar-8501), records no PR, open PR or report (reap settles
 # those by the PR), is held by no open or parked ask of this session or naming the item (ask_held), and
-# whose session has no background run still going (hook_inflight) and is no coordinator (89-coord-watch
-# owns its wait). Blocks once per turn (stop_hook_active guards the loop), the JSON-on-stdout protocol of
+# whose session has no background run still going (hook_inflight: a Bash or Monitor run holds its
+# tasks/<id>.output open; a background subagent's output is a link to its transcript, held by nothing, and a
+# scheduled wake has no file, so the block tells those to say so and stop) and is no coordinator
+# (89-coord-watch owns its wait). Blocks once per turn (stop_hook_active guards the loop), the JSON-on-stdout protocol of
 # 88-ask-filed.sh, with the closes to choose from.
 #
 # Off or report: hook.item-open.MODE (settings set hook.item-open.MODE off --for 2h), read by
@@ -44,12 +46,14 @@ hook_inflight "$SID" && exit 0
 . "$LIB/ask-store.sh" || { echo "91-item-open: cannot source ask-store.sh, so the hook did not run" >&2; exit 0; }
 ask_held "$SID" "$item" && exit 0
 # shellcheck source=../../../.local/lib/shepherd-stores.sh
-if . "$LIB/shepherd-stores.sh" 2>/dev/null && shepherd_has_label "$SID" coordinator; then exit 0; fi
+. "$LIB/shepherd-stores.sh" || { echo "91-item-open: cannot source shepherd-stores.sh, so the hook did not run" >&2; exit 0; }
+shepherd_has_label "$SID" coordinator && exit 0
 
 # gate: hook-stop-item-open
 jq -n --arg i "$item" '{decision: "block", reason: (
-  "item-open: your queue item \($i) still reads running, with no PR, no ask and no background run, so once this window closes reap fails it as stopped. "
-  + "If the work is not finished, carry on. Otherwise close it the way that fits: "
+  "item-open: your queue item \($i) still reads running, with no PR recorded, no ask and no background run, so once this window closes reap fails it as stopped. "
+  + "If the work is not finished, carry on; if you wait on a background agent, a Monitor or a scheduled wake, say so in one line and end the turn. Otherwise close it the way that fits: "
+  + "a PR that is open and not landing now: agent-queue set \($i) pr=<owner>/<repo>#<N>; agent-queue move \($i) review; "
   + "a dependency not ready: agent-queue return \($i) --why \"<what it waits on>\" --gate after/<row-id>; "
   + "the work is already done: agent-queue drop \($i) --done-by <owner/repo#N> --why \"<what that PR did>\" when a merged PR did it, else agent-queue move \($i) done --status ok; "
   + "a red this run did not cause, or a decision for the human: agent-ask post (one-shot step 7, blocked mode), then agent-queue move \($i) waiting.")}'
