@@ -1188,9 +1188,9 @@ print([s for s in steps if s.get("name") == "Cancel the runs of dropped groups"]
   cat >"$d/bin/gh" <<EOF
 #!/bin/bash
 case \$* in
-  'api repos/o/r/actions/runs?event=merge_group&status='*)
+  'api --paginate repos/o/r/actions/runs?event=merge_group&status='*)
     [ -z "\${QR_LIST_FAIL:-}" ] || exit 1
-    s=\${2##*status=} s=\${s%%&*}
+    s=\${3##*status=} s=\${s%%&*}
     awk -v s="\$s" '\$2 == s { print \$1, \$3 }' '$d/runs' ;;
   'api -X POST repos/o/r/actions/runs/'*/cancel)
     id=\${4%/cancel} id=\${id##*/}

@@ -130,7 +130,9 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-      actions: write   # the dropped groups' runs it cancels, its last step
+      # The dropped groups' runs its last step cancels. Job-wide, so the guard step holds it too: it runs
+      # no code of the run's (no checkout), and its own job would take one more pool pod a queue run.
+      actions: write
     steps:
       # The group's commits are its head's commits not on the base, one squash commit an entry, oldest
       # first, each the head of that entry's queue ref gh-readonly-queue/<base>/pr-<n>-<sha>. The refs
@@ -200,8 +202,8 @@ jobs:
           api=repos/$GITHUB_REPOSITORY
           inert() { echo "::warning::$1, so no dropped group's run is cancelled"; exit 0; }
           runs=$(for s in queued in_progress pending; do
-            timeout 15 gh api "$api/actions/runs?event=merge_group&status=$s&per_page=100" \
-              --jq '.workflow_runs[] | "\(.id) \(.head_branch)"' || exit 1
+            timeout 15 gh api --paginate "$api/actions/runs?event=merge_group&status=$s&per_page=100" \
+              --jq '.workflow_runs[] | select((.head_branch // "") != "") | "\(.id) \(.head_branch)"' || exit 1
           done) || inert "the merge_group run list read failed"
           live=$(timeout 15 git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" 'refs/heads/gh-readonly-queue/*') ||
             inert "git ls-remote of the queue refs failed"
