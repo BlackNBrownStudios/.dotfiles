@@ -558,6 +558,24 @@ finding() {
   refute_output --partial 'PR #2492'
 }
 
+@test "a landing line names the project of the gate's worktree, not the session window's (ar-9013)" {
+  # 2026-12-11 hp-victus dotfiles-agent-6 gated a unity-core-playground PR and its landing: line read as a dotfiles wait.
+  phase s1 shell 40 500
+  phase s2 shell 40 500
+  phases_doc
+  jq '.sessions |= map(if .session_id == "s1" then . + {open_job:"queue", project:"dotfiles", pr:"88", wait_min:200, landing_queue:4, wait_repo:"o/ucp", wait_pr:"2900", wait_project:"unity-core-playground"}
+      elif .session_id == "s2" then . + {open_job:"queue", project:"dotfiles", pr:"89", wait_min:150} else . end)' \
+    "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
+  verdicts
+  run "$SH" due
+  assert_success
+  assert_line --partial 'landing: unity-core-playground longest wait t-s1 PR o/ucp#2900 200m, 1 waiting their landing turn'
+  assert_line --partial 'landing: dotfiles longest wait t-s2 PR #89 150m, 1 waiting their landing turn'
+  refute_output --partial 'landing: dotfiles longest wait t-s1'
+  # the window repo's queue depth is not the gate repo's: the ucp line carries none
+  refute_output --partial 'landing: unity-core-playground longest wait t-s1 PR o/ucp#2900 200m, 1 waiting their landing turn, 4'
+}
+
 @test "a held PR that #high rows wait on is an urgent critical line past an hour, with the bump to run (ar-3761)" {
   # 2026-11-19: P1 #2935 sat in the landing queue 5h reading WORKING while ucp-2712 (#high, #after/ its row) waited.
   local q='{rows:["ucp-2712 #high"], place:"about 3 of 4 in the landing queue"}'
