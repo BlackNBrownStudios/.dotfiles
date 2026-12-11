@@ -107,10 +107,13 @@ plan_phase_key() {
 # (a canary is filed with no `plan:` field, so that branch needs no guard).
 # names_plan and holds_plan have a Rust copy in .local/src/fleet/src/queue/owners.rs (Item::names_plan, holds_phase) until
 # P7 and P47 of plesa-wlak-me-through-expressive-hamster port these readers: change both together.
+# plan_names and names_base split names_plan in two, so a caller that tests many plans against many items makes
+# each item's keys once (epics_json's join, ar-8853).
 # shellcheck disable=SC2016,SC2034  # literal jq; read by the scripts that source this file
 PLAN_ITEMS_JQ='def replay: (.from // "") == "canary";
-  def names_plan($p): ($p | split("/") | last) as $b
-  | (((.plan // "") | split("/") | last) == $b) or ((replay | not) and ((.task // "") | contains("/" + $b)));
+  def plan_names: {b: ((.plan // "") | split("/") | last), t: (if replay then "" else (.task // "") end)};
+  def names_base($b): .b == $b or (.t | contains("/" + $b));
+  def names_plan($p): plan_names | names_base($p | split("/") | last);
   def holds_plan($p): ($p | split("/") | last) as $b
   | (((.plan // "") | split("/") | last) == $b)
     or ((replay | not) and ([(.task // "") | match("(?i)\\bphases? [^\\s:,]+(?: and [^\\s:,]+)* of (the plan )?([~/][^\\n]*)"; "g").captures[1].string
@@ -281,9 +284,9 @@ plan_project() {
   return 0
 }
 
-# plan_epic_tag <plan file> -> `#plan/<slug>`, the tag plan-approved.sh puts on a proposal and
-# plan_epic_verdict finds its verdict by.
-plan_epic_tag() { printf '#plan/%s\n' "$(basename "$1" .md)"; }
+# plan_epic_tag <plan file>... -> `#plan/<slug>` for each, one a line: the tag plan-approved.sh puts on a proposal
+# and plan_epic_verdict finds its verdict by. No fork, as plan_epic_verdicts tags dozens of plans a read.
+plan_epic_tag() { local f b; for f; do b=${f##*/}; printf '#plan/%s\n' "${b%.md}"; done; }
 
 # plan_epic_verdict <plan file> -> where its `epic: new` proposal stands, newest verdict first: "epic <id>" once
 # the epic is filed or joined (read from the board, see plan_epic_board), "dropped <why>" once triage dropped it,
@@ -301,9 +304,12 @@ plan_epic_verdict() { plan_epic_verdicts "$1" | cut -f2-; }
 # the sweep already rolled into versions/ is not in the feed, and a board that cannot be read prints nothing:
 # the caller then reads the log. One pass over the epics' words indexes the asked tags, the later epic
 # overwriting: a scan of every epic per tag was 0.8 s of each fleet-bench epics read over 35 tags (ar-8371).
+# --board <file> takes the board from a `notes board --json` the caller started earlier (epic_plans, ar-8853).
 plan_epic_board() {
+  local board=
+  if [ "${1:-}" = --board ]; then board=$2; shift 2; fi
   # shellcheck disable=SC2016  # literal jq
-  notes board --json 2>/dev/null | jq -r --args '
+  { if [ -n "$board" ]; then cat -- "$board"; else notes board --json; fi; } 2>/dev/null | jq -r --args '
     ($ARGS.positional | map({key: ., value: true}) | from_entries) as $want
     | reduce (((.done // []) + (.rows // []))[] | select(.type == "epic" and (.id // "") != "")) as $r ({};
         reduce ([$r.text // "", (($r.details // [])[] | strings | select(startswith("was: ")))][] | splits("\\s+")
@@ -315,16 +321,18 @@ plan_epic_board() {
 # line. One board read settles every plan whose epic is filed; the rest read the record once: many plans trace
 # the tags' shared prefix `#plan/`, whose events hold every one of theirs, and each verdict reads only the
 # events whose words hold its own tag. A trace per plan was 0.47 s each, ten of them on every fleet-bench epics
-# read (ar-7871).
+# read (ar-7871). One awk pass finds the plans with that line (plan_epic_new's test), not a fork per plan.
+# --board <file>: plan_epic_board's.
 plan_epic_verdicts() {
-  local f files=() tags=() rest=() restags=() trace log rc v i t id
+  local f have=() files=() tags=() rest=() restags=() board=() trace log rc v i t id
   local -A filed=()
-  for f; do
-    [ -n "$(plan_epic_new "$f")" ] || continue
-    files+=("$f"); tags+=("$(plan_epic_tag "$f")")
-  done
+  if [ "${1:-}" = --board ]; then board=(--board "$2"); shift 2; fi
+  for f; do [ ! -f "$f" ] || have+=("$f"); done
+  [ "${#have[@]}" -gt 0 ] || return 0
+  mapfile -t files < <(awk 'FNR == 1 { fc = 0 } /^```/ { fc = !fc; next } !fc && /^epic:[[:space:]]*new[[:space:]]+epic\(/ { print FILENAME; nextfile }' "${have[@]}")
   [ "${#files[@]}" -gt 0 ] || return 0
-  while IFS=$'\t' read -r t id; do filed[$t]=$id; done < <(plan_epic_board "${tags[@]}")
+  mapfile -t tags < <(plan_epic_tag "${files[@]}")
+  while IFS=$'\t' read -r t id; do filed[$t]=$id; done < <(plan_epic_board "${board[@]}" "${tags[@]}")
   for i in "${!files[@]}"; do
     if [ -n "${filed[${tags[i]}]:-}" ]; then printf '%s\tepic %s\n' "${files[i]}" "${filed[${tags[i]}]}"
     else rest+=("${files[i]}"); restags+=("${tags[i]}"); fi
@@ -404,7 +412,7 @@ plan_epic_propose() {
 # Five forks a plan, chunked side by side, was 4.7 s over 655 plans (ar-1737, ar-7871).
 epic_plans() {
   # seen is a map, not a string matched by glob: the glob grew with every name, 1.1 s over 3551 plans (ar-8371)
-  local d f dirs files=() noid=() tmp rc=0
+  local d f dirs files=() noid=() board=() tmp bpid= rc=0
   local -A seen=()
   IFS=: read -ra dirs <<<"$PLAN_DIRS"
   for d in "${dirs[@]}"; do
@@ -417,15 +425,22 @@ epic_plans() {
   done
   [ "${#files[@]}" -gt 0 ] || return 0
   tmp=$(mktemp -d) || return 1
+  # an `epic: new` plan's verdict reads the whole board (0.9 s): start it now, beside the parsers below, and not
+  # after them (ar-8853). A plan inside a code fence makes this a read no verdict uses, never a missed one.
+  if grep -qE '^epic:[[:space:]]*new[[:space:]]+epic\(' "${files[@]}" 2>/dev/null; then
+    notes board --json >"$tmp/board" 2>/dev/null &
+    bpid=$!
+  fi
   awk "$_PLAN_SUP_AWK" "${files[@]}" >"$tmp/sup"
   awk -v k=epic -v multi=1 "$_EPIC_LINE_AWK" "${files[@]}" >"$tmp/epic"
   # a plan with no epic id may name one through its `epic: new` verdict (plan_epic)
   # the ids are read in BEGIN, not by NR == FNR: with no id at all that test would hold for the list too
   mapfile -t noid < <(printf '%s\n' "${files[@]}" | awk -v ef="$tmp/epic" \
     'BEGIN { while ((getline l < ef) > 0) { split(l, a, "\t"); id[a[1]] = 1 } } !($0 in id)')
-  plan_epic_verdicts "${noid[@]}" \
-    | awk -F'\t' '$2 ~ /^epic / { sub(/^epic /, "", $2); print $1 "\t" $2 }' >>"$tmp/epic"
   awk -v mode=list -v multi=1 -v supf="$tmp/sup" "$_PLAN_PHASES_AWK" "${files[@]}" >"$tmp/phases"
+  if [ -n "$bpid" ]; then wait "$bpid"; board=(--board "$tmp/board"); fi
+  plan_epic_verdicts "${board[@]}" "${noid[@]}" \
+    | awk -F'\t' '$2 ~ /^epic / { sub(/^epic /, "", $2); print $1 "\t" $2 }' >>"$tmp/epic"
   printf '%s\n' "${files[@]}" | jq -cRn --rawfile ep "$tmp/epic" --rawfile ph "$tmp/phases" "$PHASE_LIST_JQ"'
     def tsv2: index("\t") as $i | [.[:$i], .[$i + 1:]];
     ($ep | split("\n") | map(select(. != "") | tsv2 | {key: .[0], value: .[1]}) | from_entries) as $E
