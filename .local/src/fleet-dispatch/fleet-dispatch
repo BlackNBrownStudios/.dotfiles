@@ -548,14 +548,12 @@ declare -gA SCOPE_REPO=()
 
 # host_lost <host> -- exit 0 when that fleet worker has gone unanswered (ssh 255) on every reap for
 # DISPATCH_HOST_DEAD seconds: a killed container or a dead box, whose sessions went with it, so its
-# items are re-dispatched (settle_item). Asked once a reap (REAP_HOST caches it). $DIR/host-miss/<host>
+# items are re-dispatched (settle_item). Asked once a reap (REAP_HOST caches it: 1 lost, else 0 and the btime it said, host_btime). $DIR/host-miss/<host>
 # holds the first miss, and its mtime the last: a host that answers loses its mark, and a miss after a
 # gap longer than DISPATCH_HOST_DEAD with no reap asking (no item there) starts the count again.
 # An answer of any kind, even a failed command, is a live host, and a miss counts only while this
 # machine reaches the store's origin (store-sync-age): a dispatcher cut off reads every worker as down.
 declare -gA REAP_HOST=()
-# REAP_BOOT[<host>]: that worker's btime, read once a reap (booted_since); empty when it did not say.
-declare -gA REAP_BOOT=()
 
 # HUMAN_ASK_JQ (lib/human-ask.sh) holds the item tests: human_ask reads `asker:`, which dispatch stamps at promote from
 # notes' chain event log (asker_map, below).
