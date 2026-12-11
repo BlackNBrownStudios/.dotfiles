@@ -167,7 +167,8 @@ impl Machine {
     }
 
     /// The share of its CI units taken: a CI node's fuller of CPU and memory (`Booked::share`), a
-    /// slot machine's busy slots (`slot_units`), 0 for neither. The CI MACHINES table sorts on it.
+    /// slot machine's busy slots (`slot_units`), 0 for neither. The CI MACHINES table sorts on it
+    /// and marks TAKEN amber at 1.
     pub fn ci_share(&self) -> f64 {
         match self.booked.filter(|b| b.on_ci()) {
             Some(b) => b.share(),

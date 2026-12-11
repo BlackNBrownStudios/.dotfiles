@@ -296,7 +296,10 @@ fn ci_machine_rows(d: &Draw, rows: &[Machine]) -> Vec<Line<'static>> {
                     state,
                 ),
                 or_dash(|b| format!("{:.0}", b.cpu_alloc), |s| s.units.clone()).into(),
-                or_dash(|b| b.taken_cell(), |s| s.taken.clone()).into(),
+                match m.ci_share() >= 1.0 {
+                    true => cell(or_dash(|b| b.taken_cell(), |s| s.taken.clone()), p.warn()),
+                    false => or_dash(|b| b.taken_cell(), |s| s.taken.clone()).into(),
+                },
                 pct(m.cpu).into(),
                 b.map_or("-".into(), |b| b.mem_cell()).into(),
                 m.busy.to_string().into(),
