@@ -16,7 +16,7 @@
 #                                   oneshot runners, and runners.<host>, one machine's: agentctl@.service). A re-set writes the kind, scope,
 #                                   roster and reason afresh, drops the grants and keeps since;
 #                                   a hold by: human is re-set only --by human. A resource hold set from
-#                                   an agent session (not --by human or agent-ask) needs --until, so
+#                                   an agent session (not --by human) needs --until, so
 #                                   it cannot outlive its setter by more than a day; a live setter
 #                                   sets it again to extend (ar-8461). --until (any time
 #                                   date -d reads, at most 24h ahead) ends the hold on its own:
