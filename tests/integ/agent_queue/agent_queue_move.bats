@@ -784,6 +784,27 @@ notes --profile bnb ptask game --agent run gm-9"
   assert_success
 }
 
+# ar-9063: 15 ok closes in 7 days read no-pr though their kind ends in an answer carried out, a merge or a hand task.
+@test "done ok with no PR reads unrated for an item from an ask, a merge train's runner or a session, no-pr for any other source (ar-9063)" {
+  for f in ask:vmz4th auto:train session; do
+    "$AQ" add --project game --running --slug "o-${f//:/-}" --from "$f" "o" >/dev/null
+    "$AQ" move "o-${f//:/-}" done --status ok >/dev/null
+    [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-o-"${f//:/-}".md)" outcome)" = unrated ] || fail "$f: no PR did not read unrated"
+  done
+  # A PR it landed still reads landed, and a failed close stays failed: the source only decides the no-PR close.
+  "$AQ" add --project game --running --slug o-landed --from session "o" >/dev/null
+  "$AQ" set o-landed pr=o/game#1 merged=abc123 >/dev/null
+  "$AQ" move o-landed done --status ok >/dev/null
+  [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-o-landed.md)" outcome)" = landed ]
+  "$AQ" add --project game --running --slug o-failed --from auto:train "o" >/dev/null
+  "$AQ" move o-failed done --status failed >/dev/null
+  [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-o-failed.md)" outcome)" = failed ]
+  # NEGATIVE CONTROL: another source closed clean with no PR is still a miss.
+  "$AQ" add --project game --running --slug o-human --from human "o" >/dev/null
+  "$AQ" move o-human done --status ok >/dev/null
+  [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-o-human.md)" outcome)" = no-pr ]
+}
+
 @test "a new pr: drops the last PR's merged:, so done ok waits for the new merge" {
   "$AQ" add --project game --running --slug re "re" >/dev/null
   "$AQ" set re pr=o/game#1 merged=aaa111 >/dev/null
