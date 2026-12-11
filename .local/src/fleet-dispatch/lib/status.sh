@@ -345,7 +345,8 @@ unowned_streak() {
 # route's ungate) that was unowned in the record before ($ROW_STATE_PREV) too, when route had room to take that move
 # (no promote hold, and for any move but a link, which is never capped, no more capped moves than DISPATCH_EXIT_MAX),
 # so it tried and did not move it. A backlog route drains over several passes is not a trip, nor is a row no route moves (no worker, a project dispatch does not list): that is the row-state report's. Nothing with no
-# record. On 2026-11-07 trader's Kalshi phases sat behind cancelled ask ybXZIM and nothing named them.
+# record. On 2026-11-07 trader's Kalshi phases sat behind cancelled ask ybXZIM and nothing named them; reap now settles
+# every cancel (settle_answered_gates, ar-8874), so a cancelled ask trips here only while its settle keeps failing.
 stuck_rows() {
   local room=1
   [ -f "$ROW_STATE" ] || return 0
