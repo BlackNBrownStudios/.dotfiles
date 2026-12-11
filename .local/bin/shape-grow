@@ -859,7 +859,8 @@ OTHER_WRITE = [re.compile(p.replace('UP', UPPER), re.M) for p in (
     r'\bfor[ \t]+(UP)[ \t]+in\b',
     r'\(\([ \t]*(?:\+\+|--)?(UP)[ \t]*(?:\+\+|--|[-+*/%]?=(?!=))',
     r'\(\([ \t]*(?:\+\+|--)(UP)')]
-READ = re.compile(r'\bread((?:\s+-[a-zA-Z]+(?:\s+(?!' + UPPER + r'\b)\S+)?)*)((?:\s+[A-Za-z_]\w*)+)')
+# read's names end at the line or a `;`: `while IFS= read -r l; do` writes no `do` or what the next line sets.
+READ = re.compile(r'\bread((?:[ \t]+-[a-zA-Z]+(?:[ \t]+(?!' + UPPER + r'\b)[^\s;&|]+)?)*)((?:[ \t]+[A-Za-z_]\w*)+)')
 
 
 def body_writes(code):
