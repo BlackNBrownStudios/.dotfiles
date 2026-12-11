@@ -1198,6 +1198,24 @@ mod tests {
         assert_eq!(reads(), 4);
         Eval::new(&w).hold("", "rbw:f/k", "", "", false);
         assert_eq!(reads(), 5);
+    }
+
+    #[test]
+    fn a_future_dated_rbw_file_is_expired_and_an_empty_answer_is_not_kept() {
+        let s = Scratch::new("hold-rbw-skew");
+        let mut w = world(&s);
+        let count = s.0.join("reads");
+        let reads = || fs::read_to_string(&count).map_or(0, |t| t.lines().count());
+        w.glue = script(
+            &s.0.join("bin/glue-count"),
+            &format!(
+                "case $2 in rbw-listing) echo x >> {}; printf 'listed\\nf\\tk\\n';; *) exit 0;; esac",
+                count.display()
+            ),
+        );
+        let f = w.pr_cache.join("_rbw_listing");
+        Eval::new(&w).cache_rbw().hold("", "rbw:f/k", "", "", false);
+        assert_eq!(reads(), 1);
         // A file dated in the future is expired, not fresh.
         fs::File::options()
             .write(true)
@@ -1206,7 +1224,7 @@ mod tests {
             .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(3600))
             .unwrap();
         Eval::new(&w).cache_rbw().hold("", "rbw:f/k", "", "", false);
-        assert_eq!(reads(), 6);
+        assert_eq!(reads(), 2);
         // An empty answer (the glue died) is not kept, so the next evaluation reads again.
         fs::remove_file(&f).unwrap();
         w.glue = script(
@@ -1215,7 +1233,7 @@ mod tests {
         );
         Eval::new(&w).cache_rbw().hold("", "rbw:f/k", "", "", false);
         Eval::new(&w).cache_rbw().hold("", "rbw:f/k", "", "", false);
-        assert_eq!(reads(), 8);
+        assert_eq!(reads(), 4);
         assert!(!f.exists());
     }
 
