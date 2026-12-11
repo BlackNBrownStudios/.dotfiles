@@ -203,25 +203,32 @@ pub fn rejudge_missed(env: &Env) {
 
 /// Judge again, once, the left-live ask `a` in `file`, under the guard with `reason`, and say how it
 /// ended. Its answer is typed into the asker's pane, so a session in a dialog (or one the bridge
-/// cannot read) keeps it for the next pass: false then, with nothing called. A guard that ends the
-/// call puts the verdict the ask kept back, so the timeout never reads as one at post.
+/// cannot read) keeps it for the next pass: false then, with nothing called. A call the guard ends, or
+/// one that writes no verdict, puts the verdict the ask kept back, so it never reads as a timeout at post.
 fn rejudge_live(env: &Env, cells: &[delay::Cell], file: &Path, a: &Ask, reason: &str) -> bool {
     let id = a.get("id");
     if in_dialog_or_unknown(id, a.get("claude_session")) {
         return false;
     }
     let kept = judge::verdict_text(env, a);
-    fm_set(file, &[(LIVE_RETRIED, &env.now_iso())]);
+    // An unwritten stamp would let the ask be picked, and its judge called, every pass.
+    if !fm_set(file, &[(LIVE_RETRIED, &env.now_iso())]) {
+        eprintln!("agent-ask: {id} held: its judge_live_retried stamp could not be written");
+        return false;
+    }
     let said = rejudge(env, file, Some(reason));
     let after = env.ask(file);
     let timed_out = after.get("judge") == "error" && after.get("judge_reason") == reason;
-    if timed_out && after.get("status") == "pending" {
+    let none = after.get("judge").is_empty();
+    if (timed_out || none) && after.get("status") == "pending" {
         judge::verdict_put(env, file, &kept);
     }
     let left = if said.starts_with("answered ") {
         "answered by the judge"
     } else if timed_out {
         "left with the human: the judge call timed out, so its verdict stays as it was"
+    } else if none {
+        "left with the human: the judge wrote no verdict (a budget stop or a failed call), so its verdict stays as it was"
     } else if left_live(cells, &after) {
         "left with the human: the judge's answer did not take"
     } else {
