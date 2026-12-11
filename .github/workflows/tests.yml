@@ -246,7 +246,10 @@ jobs:
     needs: queue-guard
     if: &queue-clear ${{ !cancelled() && needs.queue-guard.result != 'failure' }}
     runs-on: *pool
-    timeout-minutes: 3
+    # Hang guard above the job's p99 (ar-9094): 169 green jobs since 2026-12-10 read p50 76 s, p90 131 s,
+    # p99 169 s, and a loaded pod's file pick took 136 s (run 48819512266, cut at 3 min on two tries)
+    # before hosted-busy.sh's count, which may take its 90 s deadline. 5 is about 2x p90.
+    timeout-minutes: 5
     permissions:
       contents: read
       actions: read
