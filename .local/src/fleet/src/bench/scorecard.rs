@@ -726,10 +726,9 @@ fn bottleneck_stalled(w: &[Value], max: &Value) -> String {
             )
         })
         .collect();
-    let n = past.len();
     lines([format!(
-        "{n} session{} stalled now, unmoved past {}h: {}",
-        if n == 1 { "" } else { "s" },
+        "{} stalled now, unmoved past {}h: {}",
+        agent_core::fmt::counted(past.len(), "session"),
         max.text(),
         named.join(", ")
     )])
