@@ -23,8 +23,9 @@ fn after<'a>(t: &'a str, prefix: &str) -> &'a str {
 
 /// The queue tags a board gate tag means, space-separated; None when it is no gate. `after/` and
 /// `outbox/` have none: the gate verb reads the board for them. An `ask/<id>` naming no option, on
-/// an ask that offers some, names them all: any answer releases it. An `ask/<id>/<option>/...` names
-/// only the options that release the row: a wait option (`hold`, `asks::releasing`) is left out.
+/// an ask that offers some, names them all but its wait options: any other answer releases it. An
+/// `ask/<id>/<option>/...` names only the options that release the row: a wait option (`hold`,
+/// `asks::releasing`) is left out.
 pub fn queue_tag(board_tag: &str, options: &dyn Fn(&str) -> Vec<String>) -> Option<String> {
     let t = board_tag.strip_prefix('#').unwrap_or(board_tag);
     if glob("at/[0-9][0-9][0-9][0-9]", t) {
@@ -52,10 +53,11 @@ pub fn queue_tag(board_tag: &str, options: &dyn Fn(&str) -> Vec<String>) -> Opti
             .filter(|o| !o.is_empty())
             .map(|o| word(o).to_string())
             .collect();
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
         return Some(if words.is_empty() {
             format!("ask:{id}")
         } else {
-            format!("ask:{id}={}", words.join("+"))
+            format!("ask:{id}={}", asks::releasing(&words).join("+"))
         });
     }
     if glob("pr/?*/?*/[0-9]*", t) {
@@ -453,6 +455,13 @@ mod tests {
         assert_eq!(q("ask/A1/hold/now").as_deref(), Some("ask:A1=now"));
         assert_eq!(q("ask/A1/go/stop").as_deref(), Some("ask:A1=go+stop"));
         assert_eq!(q("ask/A1/hold").as_deref(), Some("ask:A1=hold"));
+        // a bare gate on an ask offering go|stop is unchanged; one offering approve|hold waits on approve
+        assert_eq!(q("ask/A1").as_deref(), Some("ask:A1=go+stop"));
+        let opts = |_: &str| vec!["approve".to_string(), "hold".to_string()];
+        assert_eq!(
+            queue_tag("ask/Y3", &opts).as_deref(),
+            Some("ask:Y3=approve")
+        );
         // write: an item's every-option tag goes to its row as the releasing options
         assert_eq!(
             board_tag("ask:A1=hold+now", None).as_deref(),

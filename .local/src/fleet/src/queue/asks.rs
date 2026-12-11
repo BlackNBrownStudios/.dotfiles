@@ -47,7 +47,7 @@ pub fn option_word(opt: &str) -> &str {
 
 /// The first words of an option that wait instead of deciding: an answer of one leaves the work
 /// where it was, so a gate on the ask must not release on it (ar-9073).
-const WAIT_WORDS: [&str; 6] = ["hold", "wait", "defer", "later", "pause", "postpone"];
+const WAIT_WORDS: [&str; 3] = ["hold", "wait", "pause"];
 
 /// The option words of a row's gate on an ask that release it: the wait words (`hold`) go, so an
 /// ask answered `hold` leaves `ask/<id>/hold/now` held. An ask whose every named option waits keeps
@@ -225,7 +225,8 @@ mod tests {
     #[test]
     fn a_wait_option_does_not_release_a_row_gate_unless_every_option_waits() {
         assert_eq!(releasing(&["hold", "now"]), ["now"]);
-        assert_eq!(releasing(&["Wait", "go", "later"]), ["go"]);
+        assert_eq!(releasing(&["Wait", "go", "pause"]), ["go"]);
+        assert_eq!(releasing(&["go", "defer"]), ["go", "defer"]);
         assert_eq!(releasing(&["go", "stop"]), ["go", "stop"]);
         assert_eq!(releasing(&["hold", "wait"]), ["hold", "wait"]);
         assert_eq!(releasing(&["hold"]), ["hold"]);
