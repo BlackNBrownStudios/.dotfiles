@@ -158,7 +158,8 @@ pub(crate) struct OpenRows {
     /// Lines waiting in the sheet's `## Inbox`.
     pub inbox: usize,
     /// Closed rows past the Done window: the ones the next sweep rolls into `versions/`
-    /// ([`project_sweep::old_done`]).
+    /// ([`project_sweep::old_done`]), aged by the day the sweep last had its chance at
+    /// ([`project_sweep::swept_day`]).
     pub done_old: usize,
 }
 
@@ -180,9 +181,10 @@ pub(crate) fn current_rows_for_dir(dir: &Path) -> Option<OpenRows> {
     let path = task_sheet(dir)?;
     let content = fs::read_to_string(&path).ok()?;
     let cur = version_in(dir, &content);
+    let shape = crate::config::sheet_shape();
     let ctx = project_sweep::Ctx {
-        today: chrono::Local::now().date_naive(),
-        shape: crate::config::sheet_shape(),
+        today: project_sweep::swept_day(chrono::Local::now().naive_local(), &shape),
+        shape,
         open: cur,
         rewrite: false,
         systems: Vec::new(),
