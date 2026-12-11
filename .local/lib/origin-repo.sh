@@ -107,7 +107,7 @@ origin_store_name() {
 
 # repo_moved <owner/repo> [listed] -> the slug GitHub answers now for a repo that moved (renamed or
 # transferred); rc 1 when it did not move or GitHub cannot be read. The one move rule: fleet-bench
-# (reds.sh hold_moved) and session-outcomes (cmd_run_pr_repos) both follow it, since a record keeps
+# (reds.sh hold_moved, review.sh pr_ci) and session-outcomes (cmd_run_pr_repos) all follow it, since a record keeps
 # a repo's slug from when it was written and the run ledger and PR store list only the current one.
 # A move is kept under $XDG_CACHE_HOME/repo-moved for 30 days, a "not moved" never (the
 # repo's next move would make it wrong). A repo can move again (.dotfiles moved twice on

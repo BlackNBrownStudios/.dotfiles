@@ -37,8 +37,8 @@ ci_keep_newest() { bench_store review-keep-newest --ci "$CI"; }
 
 # pr_ci <repo> <number> <session> <cfg> -> its size and the CI runs on its branch from its first
 # commit to merge (earlier runs are a reused branch name), read from the run ledger (schedules-sync
-# runs). Exit 3: the ledger does not sync the repo. Exit 4: it has not synced past the merge yet.
-# Exit 5: its Forgejo says the PR does not exist (so_forgejo_pr). Exit 1: unreadable or stale.
+# runs; a moved GitHub repo under the slug it moved to). Exit 3: the ledger does not sync the repo.
+# Exit 4: it has not synced past the merge yet. Exit 5: its Forgejo says the PR does not exist (so_forgejo_pr). Exit 1: unreadable or stale.
 # Red is failure, timed_out or startup_failure, and cancelled is superseded, not red; nor is a run the ledger stamps pending_only, red only on a step that waits for another run (run-classes.toml [pending], ci_pending on the row, ar-8879). A Forgejo PR (repo host/owner/repo,
 # session-outcomes.sh SO_PR_JQ) is read through that host's API, since gh speaks only to GitHub, and
 # keeps its outcomes name on the row; the ledger names it forgejo:owner/repo. A repo with sections
@@ -53,15 +53,26 @@ pr_ci() {
   else
     pr=$(so_pr_view "$1#$2" "$(so_pr_dir "$1#$2")" headRefName,createdAt,mergedAt,additions,deletions,commits,mergeCommit .) || return 1
   fi
+  local rc=0
+  runs=$(pr_runs "$ledger" "$pr") || rc=$?
+  # A GitHub repo that moved is in the ledger under the slug GitHub answers now (repo_moved), while
+  # its merges keep the slug they were recorded under: the 2026-12-07 merges of Kblack0610/.dotfiles
+  # read "not in the run ledger" and were left out for good (ar-9067). The row keeps the recorded slug.
+  if [ "$rc" -eq 3 ] && [[ "$1" != */*/* ]] && ledger=$(repo_moved "$1"); then
+    rc=0; runs=$(pr_runs "$ledger" "$pr") || rc=$?
+  fi
   # exit 5, the ledger down for every repo (a rate limit), cannot count it now: 5 here is a gone PR
-  runs=$("$SCHEDULES_SYNC" runs "$ledger" --branch "$(jq -r .headRefName <<<"$pr")" --until "$(jq -r .mergedAt <<<"$pr")") \
-    || { local rc=$?; [ "$rc" -ne 5 ] || return 1; return "$rc"; }
+  [ "$rc" -ne 5 ] || return 1
+  [ "$rc" -eq 0 ] || return "$rc"
   if jq -e --arg r "$1" 'has($r)' <<<"$4" >/dev/null; then
     paths=$(commit_paths "$1" "$(jq -r .mergeCommit.oid <<<"$pr")") || return 1
   fi
   bench_store review-row --repo "$1" --number "$2" --session "$3" --cfg "$4" \
     --pr <(printf '%s' "$pr") --runs <(printf '%s' "$runs") --paths <(printf '%s' "$paths")
 }
+
+# pr_runs <ledger name> <PR json> -> the ledger's runs on the PR's branch up to its merge (schedules-sync runs, its exits)
+pr_runs() { "$SCHEDULES_SYNC" runs "$1" --branch "$(jq -r .headRefName <<<"$2")" --until "$(jq -r .mergedAt <<<"$2")"; }
 
 # forgejo_ready <host/owner/repo> -> the lib loaded and the token read in this shell, so the
 # subshell each pr_ci runs in inherits them and a review reads the token once, a failed read too
