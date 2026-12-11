@@ -580,6 +580,10 @@ item_comments() {
          (.[] | "  \(.at) \(.by): \(.text)")) end' <<<"$1"
 }
 
+# human_words <item json> <tags> -> what the human told this item since it last ran: the answers of the asks
+# that released it (ask_decisions), then its comments (item_comments).
+human_words() { ask_decisions "$2"; item_comments "$1"; }
+
 # cause_line <item> <tags>: a `cause` item's brief (fleet-triage triage queues one, the owner, for a red that came
 # back after TRIAGE_CAUSE_BACKS closes of its family): every close of its cause, or of its alert on any host, before
 # it was queued, read from the queue now (fleet-triage triage --backs; a superset of those triage counted to the
@@ -649,8 +653,7 @@ item_brief() {
     key=$(cut -d$'\x1f' -f4 <<<"$(item_board_row "$it")")
     jq -r .task <<<"$it"
     echo
-    ask_decisions "$tags"
-    item_comments "$it"
+    human_words "$it" "$tags"
     echo "This runs in a Claude Code cloud session on a fresh clone of the repo: no local skills, hooks, agent-queue or agent-land. Follow the repo's own CLAUDE.md and tooling."
     echo "Work on a new branch, run the repo's own tests for what you changed, push, and open a pull request. Never merge it."
     echo "The PR body carries the line \"Item: $slug\"${key:+ and the line \"Task: $key\"}: fleet-dispatch finds the PR by that line, and the human's merge closes the item."
@@ -684,8 +687,7 @@ item_brief() {
   fi
   jq -r .task <<<"$it"
   echo
-  ask_decisions "$tags"
-  item_comments "$it"
+  human_words "$it" "$tags"
   handoff_line "$it"
   salvage_line "$it"
   lost_line "$it"
