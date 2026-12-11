@@ -235,20 +235,23 @@ load 'fleet_dispatch_run_trainee'
   trainee_ready
   local s d="$HOME/.local/state/agentctl/dispatch/trainee"
   mkdir -p "$d"
-  for s in w-ok w-lost w-away w-gone; do
+  for s in w-ok w-lost w-away w-gone w-left; do
     agent-queue add --project game --slug "$s" --tags tier1 "Fix the $s label #pts/1" >/dev/null
     agent-queue set "$s" agent=gotrain trainee=gotrain:glm "lane_run=run-$s" >/dev/null
     agent-queue move "$s" running >/dev/null; agent-queue move "$s" review >/dev/null
   done
   # Negative control: w-ok's patch is here, so it waits and counts.
   printf -- '--- a/menu.md\n+++ b/menu.md\n@@ -1 +1 @@\n-a\n+b\n' > "$d/w-ok.patch"; echo abc > "$d/w-ok.base"
-  # w-away and w-gone ran on another fleet machine: w-away's does not answer (ssh's 255), w-gone's answers with no patch.
+  # w-away and w-gone ran on a fleet machine in the roster: w-away's does not answer (ssh's 255), w-gone's answers
+  # with no patch. w-left's machine has left the roster, so it is never asked.
   agent-queue set w-away host=far-away >/dev/null; agent-queue set w-gone host=far-gone >/dev/null
-  fleet_host_run() { case "$1" in far-away) return 255 ;; *) return 1 ;; esac; }
+  agent-queue set w-left host=far-left >/dev/null
+  fleet_hosts() { printf '{"name":"far-away"}\n{"name":"far-gone"}\n'; }
+  fleet_host_run() { echo "fleet_host_run $1" >> "$NOTES_FIXTURE/calls.log"; case "$1" in far-away) return 255 ;; *) return 1 ;; esac; }
   # One predicate: ladder_counts and trainee_waiting both read w-lost (no patch here, no host:) as no waiting diff;
   # the counts keep the two whose machine may still hold one, trainee_waiting the one it holds here.
   run ladder_counts gotrain
-  assert_output 3
+  assert_output 4
   run trainee_waiting
   assert_equal "$(jq -r .slug <<<"$output")" w-ok
   stub model-lane 'echo "model-lane $*" >> "$NOTES_FIXTURE/calls.log"'
@@ -257,14 +260,17 @@ load 'fleet_dispatch_run_trainee'
   assert_equal "$(agent-queue show w-lost --json | jq -r .state)" review
   run trainee_send_back_lost
   assert_success
-  # w-lost and w-gone go back to the queue on claude, unrated with cause lost, the cause in the note; w-ok and w-away stay.
-  for s in w-lost w-gone; do
+  # w-lost, w-gone and w-left go back to the queue on claude, unrated with cause lost, the cause in the note; w-ok and
+  # w-away stay.
+  for s in w-lost w-gone w-left; do
     assert_equal "$(agent-queue show "$s" --json | jq -r '[.state, .agent] | join(" ")')" 'queued claude'
     grep -qx "model-lane outcome run-$s unrated --why no batch review can get its diff: .* --cause lost" <(grep -F "run-$s " "$NOTES_FIXTURE/calls.log") ||
       fail "$s was not filed unrated, cause lost: $(cat "$NOTES_FIXTURE/calls.log")"
   done
   agent-queue show w-lost --json | jq -er '.note | contains("no patch for it is in") and contains("host: none")' >/dev/null || fail "w-lost's note names no cause: $(agent-queue show w-lost --json | jq -r .note)"
   agent-queue show w-gone --json | jq -er '.note | contains("far-gone, the machine its run was on, holds no patch for it")' >/dev/null || fail "w-gone's note names no cause"
+  agent-queue show w-left --json | jq -er '.note | contains("far-left, the machine its run was on, is not in the fleet roster")' >/dev/null || fail "w-left's note names no cause"
+  ! grep -qx 'fleet_host_run far-left' "$NOTES_FIXTURE/calls.log" || fail "far-left, out of the roster, was asked"
   for s in w-ok w-away; do assert_equal "$(agent-queue show "$s" --json | jq -r .state)" review; done
   run ladder_counts gotrain
   assert_output 2
