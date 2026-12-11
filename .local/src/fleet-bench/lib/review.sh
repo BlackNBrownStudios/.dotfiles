@@ -194,7 +194,9 @@ prs_search() {
 # the PR store (`schedules-sync prs`, the one reader of it). The store holds no commit date and no
 # mergeable verdict: commit is the PR's last update, so on Forgejo a comment or label does reset idle,
 # and mergeable is UNKNOWN, which never trips. Only the PRs the repo owner's login authored count, as
-# author:@me limits the GitHub side: a bot's (Renovate) are not the fleet's to land. A repo whose store cannot be read fails the whole read: nothing is left silently out.
+# author:@me limits the GitHub side: a bot's (Renovate) are not the fleet's to land. ref drops the host, so
+# kblack0610/.dotfiles-private#44 here is a different PR from the GitHub mirror's #44: the url rides along and
+# the --check lines print it for a PR that is not on github.com (ar-8983). A repo whose store cannot be read fails the whole read: nothing is left silently out.
 prs_forgejo() {
   local repos r
   repos=$("$SCHEDULES_SYNC" repos 2>/dev/null | jq -r '.[] | select(.forge == "forgejo") | "\(.host)/\(.repo)"') || return 1
