@@ -623,6 +623,29 @@ epics_fixture() {
   assert_line --partial 'epics: the agent queue could not be read'
 }
 
+@test "epics runs a failing stats read once a call, not once per section, and answers as stats with no target (ar-9142)" {
+  epics_fixture
+  row a lab/game-agent-1:1 0 1 > "$SNAP"; sample_at 0
+  printf '#!/bin/sh\necho s >> "%s"\necho "{\\"room_max_live\\":5}"\nexit 124\n' "$SANDBOX/calls" > "$SANDBOX/bin/stats-fail"
+  printf '#!/bin/sh\necho "{}"\n' > "$SANDBOX/bin/stats-none"
+  chmod +x "$SANDBOX/bin/stats-fail" "$SANDBOX/bin/stats-none"
+  unset BENCH_QUEUE_SLOTS
+  : > "$SANDBOX/calls"
+  BENCH_DISPATCH_STATS_CMD=stats-fail BENCH_NOW=$T0 run bash -c '"$0" epics --json --project game 2>/dev/null' "$SUBJECT"
+  assert_success
+  failed=$output
+  run cat "$SANDBOX/calls"
+  assert_output 's'
+  # the next call is a new read scope, so it asks again: one more call, not two
+  BENCH_DISPATCH_STATS_CMD=stats-fail BENCH_NOW=$T0 run bash -c '"$0" epics --json --project game 2>/dev/null' "$SUBJECT"
+  run cat "$SANDBOX/calls"
+  assert_output $'s\ns'
+  # the failure reads as an unknown slot count, even the 5 it printed before it died, the same JSON a stats read with no published target gives
+  BENCH_DISPATCH_STATS_CMD=stats-none BENCH_NOW=$T0 run bash -c '"$0" epics --json --project game 2>/dev/null' "$SUBJECT"
+  assert_success
+  assert_equal "$failed" "$output"
+}
+
 @test "progress_pace keeps each session's first row and each move of its phases, and a row it cannot split whole (ar-1737)" {
   mkdir -p "$FLEET_BENCH_DIR"
   r() { jq -cn --arg s "$1" --argjson e "$2" --argjson d "$3" --argjson t "$4" --arg p "$5" \

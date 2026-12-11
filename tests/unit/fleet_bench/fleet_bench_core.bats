@@ -25,6 +25,27 @@ load 'common'
   [ "$(wc -l < "$n")" -eq 2 ]
 }
 
+@test "read cache: bench_read --once keeps a failure for the scope, status and all, and a new scope runs it again (ar-9142)" {
+  source "$SUBJECT_SRC"
+  n="$SANDBOX/calls"
+  counted() { echo "$*" >> "$n"; echo partial; return 4; }
+  reads() { bench_read --once counted x; echo "rc $?"; bench_read --once counted x; echo "rc $?"; }
+  run with_reads reads
+  assert_output "$(printf 'partial\nrc 4\npartial\nrc 4')"
+  run cat "$n"
+  assert_output 'x'
+  # a later fleet-bench call is a new scope: it tries the read again
+  run with_reads reads
+  [ "$(wc -l < "$n")" -eq 2 ]
+  # a plain read of the same line that succeeds clears the kept failure
+  : > "$n"
+  ok() { echo "$*" >> "$n"; [ -e "$n.second" ] || { : > "$n.second"; return 4; }; echo fine; }
+  reads() { bench_read --once ok y >/dev/null; bench_read ok y; bench_read --once ok y; echo "rc $?"; }
+  run with_reads reads
+  assert_output "$(printf 'fine\nfine\nrc 0')"
+  [ "$(wc -l < "$n")" -eq 2 ]
+}
+
 @test "outcomes: the newest string session's line, in session order, cut to keep; a store the binary cannot read fails the reader" {
   source "$SUBJECT_SRC"
   export BENCH_OUTCOMES_DIR="$SANDBOX/outcomes"
