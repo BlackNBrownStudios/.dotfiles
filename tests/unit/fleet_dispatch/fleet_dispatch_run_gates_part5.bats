@@ -62,6 +62,26 @@ load 'fleet_dispatch_run_gates'
 }
 
 
+@test "stats --kick splits a start's lag at its kick's begin: before_kick and in_kick, lines without the field in the totals only (ar-9151)" {
+  local d="$AGENTCTL_STATE_DIR/fleet-dispatch-kick" now w k
+  mkdir -p "$d"
+  now=$(date +%s) w=$(( now - 3600 )) k=$(( now - 3600 + 300 ))
+  # a wake 300 s before the kick began and a start 40 s into the kick; a start logged before the field (totals only)
+  printf '[%s] outcome=WORKED kick: started queue item q1 [kick %s] [wake %s item-added q1]\n' \
+    "$(date -d "@$(( k + 40 ))" --iso-8601=seconds)" "$k" "$w" > "$d/activity.log"
+  printf '[%s] outcome=WORKED kick: started queue item q0 [wake %s item-added q0]\n' \
+    "$(date -d "@$(( w + 100 ))" --iso-8601=seconds)" "$w" >> "$d/activity.log"
+  run dispatch_stats --kick 7
+  assert_success
+  assert_equal "$(jq -c '[.starts, .split_starts, .before_kick.p50_s, .before_kick.p90_s, .in_kick.p50_s, .in_kick.p90_s, .max_s]' <<<"$output")" '[2,1,300,300,40,40,340]'
+  # A wake that landed inside the kick (a later round served it) waited for no kick to begin: its lag is all in_kick.
+  printf '[%s] outcome=WORKED kick: started queue item q2 [kick %s] [wake %s item-moved q2]\n' \
+    "$(date -d "@$(( k + 90 ))" --iso-8601=seconds)" "$k" "$(( k + 60 ))" > "$d/activity.log"
+  run dispatch_stats --kick 7
+  assert_equal "$(jq -c '[.split_starts, .before_kick.p50_s, .in_kick.p50_s]' <<<"$output")" '[1,0,30]'
+}
+
+
 @test "negative control: a fleet worker over its own load pace gets no session, and the pass says why" {
   game_ready
   worker '64.0 16 1 50'
