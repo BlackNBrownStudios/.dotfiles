@@ -558,25 +558,26 @@ reads_here() {
 # A hop ssh cannot make (rc 255: the holder refused this machine's key, or did not answer) is rc 2 with an
 # `unreadable:` line naming the holder and why, never ssh's own line and 255: hp-victus holds no login on
 # the holder, so a worker's verify read a bare "Permission denied (publickey)" (2026-12-11, ar-9136). The
-# verb's own stderr is passed on after it ends.
+# verb's own stderr is passed on after it ends (fleet-node home_logins reads the same ssh lines for its own fix).
 holder_hop() {
-  local holder err rc=0 why
+  local holder err='' rc=0 why
   if ! holder=$(fleet-lease holder 2>/dev/null) || [ -z "$holder" ] || [ "$holder" = "$FLEET_HOST" ]; then
     say "$1: no fleet lease holder known (fleet-lease status), so its numbers cannot be read" >&2
     return 2
   fi
-  err=$(mktemp) || { echo "unreadable: $1: no temp file for the hop to $holder"; return 2; }
   # Twice the deadline: the holder's own verb ends its worker calls by one (fleet_ssh_bound), so a wedged
-  # worker there reads as that worker, never as the holder.
-  FLEET_SSH_DEADLINE=$(( ${FLEET_SSH_DEADLINE:-0} * 2 )) fleet_host_run "$holder" env FLEET_DISPATCH_HOP=1 fleet-dispatch "$@" 2>"$err" || rc=$?   # mechanism: derived from the verb's own bound
+  # worker there reads as that worker, never as the holder. Its stdout streams; its stderr is held for the rc.
+  { err=$(FLEET_SSH_DEADLINE=$(( ${FLEET_SSH_DEADLINE:-0} * 2 )) fleet_host_run "$holder" env FLEET_DISPATCH_HOP=1 fleet-dispatch "$@" 2>&1 1>&3 3>&-) || rc=$?; } 3>&1   # mechanism: derived from the verb's own bound
   if [ "$rc" = 255 ]; then
-    if grep -q 'Permission denied' "$err"; then why="$holder refused this machine's ssh key (it holds no login there)"
-    else why="$holder did not answer over ssh"; fi
-    rm -f "$err"
+    case "$err" in
+      *"Permission denied ("*) why="$holder refused this machine's ssh key (it holds no login there)" ;;
+      *"Host key verification failed"*) why="$holder's ssh host key is not the one this machine knows" ;;
+      *) why="$holder did not answer over ssh" ;;
+    esac
     echo "unreadable: $1 is read on the fleet lease holder, and $why; run it on $holder"
     return 2
   fi
-  cat "$err" >&2; rm -f "$err"
+  [ -z "$err" ] || printf '%s\n' "$err" >&2
   return "$rc"
 }
 

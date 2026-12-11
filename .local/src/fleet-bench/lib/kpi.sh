@@ -73,7 +73,7 @@ churn_reads() {
 # later line shows no room or no work is counted to that line, else to now. The log is the lease holder's, so
 # the KPI covers its tenure; {} when the log or the queue is unreadable, or off the holder (close_log_here).
 close_start_kpi() {
-  close_log_here && [ -s "$BENCH_ROOM_LOG" ] || { echo '{}'; return 0; }
+  [ -s "$BENCH_ROOM_LOG" ] && close_log_here || { echo '{}'; return 0; }
   local since done act
   since=$(( $1 - 28 * 86400 ))
   done=$(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$(( since - 86400 ))" +%F)" 2>/dev/null) || { echo '{}'; return 0; }

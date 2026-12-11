@@ -796,6 +796,10 @@ load 'main'
   FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" stats --room
   assert_failure 2
   assert_output "unreadable: stats is read on the fleet lease holder, and razer-laptop did not answer over ssh; run it on razer-laptop"
+  printf '#!/usr/bin/env bash\necho "Host key verification failed." >&2\nexit 255\n' > "$SANDBOX/bin/ssh"
+  FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom
+  assert_failure 2
+  assert_output "unreadable: headroom is read on the fleet lease holder, and razer-laptop's ssh host key is not the one this machine knows; run it on razer-laptop"
   # NEGATIVE CONTROL: the verb's own rc and stderr pass through a hop that ran.
   printf '#!/usr/bin/env bash\necho "did its own"; echo "its own warning" >&2; exit 1\n' > "$SANDBOX/bin/ssh"
   FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" starved
