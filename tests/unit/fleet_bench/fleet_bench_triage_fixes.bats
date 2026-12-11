@@ -997,6 +997,24 @@ final_item() {
   refute_output --partial FAILED
 }
 
+# ar-8684: exit 4 with "inboxed earlier" is a key an open outbox line or a triage drop within a week already
+# stands for: nothing was written, so the tripped watch has no row, and the pass says so by its key. The
+# row-less watch gets no red item, and says that too (a silent skip hid playground-nightly).
+@test "triage: a tripped watch held as inboxed earlier is named with its hold and its missing row" {
+  log_triage_setup
+  lock_route
+  watch links TRIP -25200 high
+  route 'watch.: (links) tripped' agent fix-red 'fix the links'
+  printf '#!/usr/bin/env bash\nif [ "$4" = add ] && [[ "$5" == *"check(watch): links"* ]]; then echo "inboxed earlier: check(watch): links tripped since"; exit 4; fi\nexec notes "$@"\n' > "$SANDBOX/bin/notes-held"
+  chmod +x "$SANDBOX/bin/notes-held"
+  BENCH_NOTES_CMD=notes-held run "$SUBJECT_TRIAGE" triage
+  assert_output --partial "check(watch): links tripped since: held, notes says 'inboxed earlier: check(watch): links tripped since': it has no row until inbox-triage files it"
+  assert_output --partial "triage: check(watch): links tripped since has no open board row, so no red item yet"
+  refute_output --partial 'add failed for check(watch): links'
+  run outcome
+  refute_output --partial FAILED
+}
+
 # ar-4296: an add runs only for a key with no open row and passes that key, so a twin refusal (exit 3)
 # leaves this red with no row and no item: a failed write, never counted filed.
 @test "triage: a check row the board takes for another row's near twin is a failed write, not filed" {

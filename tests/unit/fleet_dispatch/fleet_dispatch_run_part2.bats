@@ -250,6 +250,14 @@ load 'run'
   assert_output --partial 'triage failed (board unreadable)'
 }
 
+@test "triage: a pass names the watch keys fleet-triage said, so the dispatch log shows a held or rowless watch" {
+  stub fleet-triage '[ "$1" = triage ] && { echo "check(watch): playground-nightly tripped since: held, notes says inboxed earlier"; echo "triage: check(watch): playground-nightly has no open board row, so no red item yet"; echo "unrelated chatter"; exit 0; }; exit 0'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'triage: check(watch): playground-nightly tripped since: held, notes says inboxed earlier'
+  assert_output --partial 'triage: check(watch): playground-nightly has no open board row, so no red item yet'
+  refute_output --partial 'unrelated chatter'
+}
+
 @test "suggest --write: a real pass stores what suggest --json prints; a dry pass writes none; a failed read, or an empty one with notes down, keeps the last" {
   echo '{"fleet": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
   project game beta "$SANDBOX/repos/game"
