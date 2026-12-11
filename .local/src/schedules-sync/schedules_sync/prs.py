@@ -244,6 +244,20 @@ def merge_queue(repo):
     return sorted({n["pullRequest"]["number"] for n in nodes if (n or {}).get("pullRequest")})
 
 
+def refresh_merge_queue(entry, forge, repo, name, last, t):
+    """GitHub's merge queue on sync.json's `entry` (merge_queue, read at merge_queue_at), read after a good PR
+    read while the store `last` holds an open PR. A failed or skipped read keeps the last answer, which `prs`
+    trusts only until STALE, so one bad call does not flip a queued PR to STALLED; it never fails the PR sync."""
+    if forge != "github" or not any(r.get("state") == "OPEN" for r in last.values()):
+        entry.pop("merge_queue", None)
+        entry.pop("merge_queue_at", None)
+    elif not entry.get("error"):
+        try:
+            entry.update(merge_queue=merge_queue(repo), merge_queue_at=iso(t))
+        except GhError as e:
+            print(f"schedules-sync: merge queue of {name}: {e.detail}", file=sys.stderr)
+
+
 def sync_prs(forge, repo, host, t, wait=True, finished=()):
     """Refresh one repo's PR store and its entry in the store's sync.json, under the store's lock
     (a pass and agent-land's `sync-prs` may run at once). -> the error, or None. With wait False a held lock is that error at once:
@@ -289,17 +303,7 @@ def sync_prs(forge, repo, host, t, wait=True, finished=()):
             print(f"schedules-sync: PRs of {name}: {e.detail}", file=sys.stderr)
             entry["error"] = str(e)
             err = None if isinstance(e, GhDeferred) else entry["error"]
-        # GitHub's merge queue (merge_queue, read at merge_queue_at), read after a good PR read while the store
-        # holds an open PR. A failed or skipped read keeps the last answer, which `prs` trusts only until STALE,
-        # so one bad call does not flip a queued PR to STALLED; it never fails the PR sync.
-        if forge != "github" or not any(r.get("state") == "OPEN" for r in last.values()):
-            entry.pop("merge_queue", None)
-            entry.pop("merge_queue_at", None)
-        elif not entry.get("error"):
-            try:
-                entry.update(merge_queue=merge_queue(repo), merge_queue_at=iso(t))
-            except GhError as e:
-                print(f"schedules-sync: merge queue of {name}: {e.detail}", file=sys.stderr)
+        refresh_merge_queue(entry, forge, repo, name, last, t)
         state[name] = entry
         write_json(PRS_SYNC, {"generated_at": iso(t), "repos": state})
     if events:  # once a sync, outside the lock
