@@ -970,12 +970,18 @@ settle_item() {
         break ;; esac
     done
     takeover_branch "$1" "$2" "$it" "$st" ${end[@]+"${end[@]}"} && return 0
-    agent-queue move "$1" "done" --status failed ${end[@]+"${end[@]}"} --if "$st" >/dev/null || return 0
-    note_add "$1" "$it" "session $2$REAP_DIED_NOTE${why:+ (end_reason: $why)}"
-    logline "reaped $2: session gone, queue item $1 failed: no PR${why:+, end_reason $why}"
-    echo "failed queue item $1 ($2 ended without closing it${why:+, end_reason $why})"
+    why=$(failed_end "$why"); end=(--end "$why")
+    agent-queue move "$1" "done" --status failed "${end[@]}" --if "$st" >/dev/null || return 0
+    note_add "$1" "$it" "session $2$REAP_DIED_NOTE (end_reason: $why)"
+    logline "reaped $2: session gone, queue item $1 failed: no PR, end_reason $why"
+    echo "failed queue item $1 ($2 ended without closing it, end_reason $why)"
   fi
 }
+
+# failed_end [end reason] -- the end_reason of a run reap closes failed: item_end's, else `stopped`. The classifier
+# read no end (no transcript on the reaping host, a worker that did not answer, no assistant message), but the
+# run still ended, and a failed close with none is what fleet-bench counts as an uncaused close (ar-8501, ar-8380).
+failed_end() { echo "${1:-stopped}"; }
 
 # settle_closed <slug> <session> <item json> <pr> <state> [end reason] -- settle_item's item whose PR closed
 # unmerged: failed. An adopt item's work is to land or close its PR, so a close that cites a decision
@@ -1001,11 +1007,9 @@ settle_closed() {
     echo "cancelled queue item $1 as done (PR $4 closed unmerged by decision)"
     return 0
   fi
-  # The classifier read no end (no transcript on disk): the run still ended and its PR closed unmerged, so the
-  # failed close says `stopped`, never none, which fleet-bench counts as an uncaused close (ar-8501).
-  [ -n "${6:-}" ] || end=(--end stopped)
+  end=(--end "$(failed_end "${6:-}")")
   agent-queue move "$1" "done" --status failed "${end[@]}" --if "$5" >/dev/null || return 0
-  note_add "$1" "$3" "PR $4 closed unmerged; session $2 ended (end_reason: ${6:-stopped})"
+  note_add "$1" "$3" "PR $4 closed unmerged; session $2 ended (end_reason: ${end[1]})"
   logline "reaped $2: session gone, queue item $1 failed: PR $4 closed unmerged"
   echo "failed queue item $1 (PR $4 closed unmerged)"
 }

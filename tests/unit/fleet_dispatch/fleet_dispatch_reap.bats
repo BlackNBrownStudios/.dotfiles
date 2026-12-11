@@ -721,3 +721,16 @@ esac; exit 0'
   run reconcile_plans
   assert_equal "$(adds)" 0
 }
+
+# 2026-12-09: 55 of 80 failed closes with no end_reason were the died close: a session gone with no PR and no
+# transcript item_end could read (ar-8380).
+@test "reap: a session gone with no PR and no transcript closes its item failed with end_reason stopped (ar-8380)" {
+  project game beta "$SANDBOX/repos/game"
+  started_item lost-pane lab:game-agent-1
+  run cmd_reap
+  assert_success
+  assert_output --partial 'failed queue item lost-pane (game-agent-1 ended without closing it, end_reason stopped)'
+  f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-lost-pane.md)
+  assert_equal "$(qfield "$f" status) $(qfield "$f" end_reason)" 'failed stopped'
+  assert_equal "$(qfield "$f" note)" 'session game-agent-1 ended before it closed the item (end_reason: stopped)'
+}
