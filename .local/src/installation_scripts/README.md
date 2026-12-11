@@ -133,7 +133,7 @@ OS-specific scripts        # "Subclasses" that override specific methods
 - **DRY principle** - Common logic stays in base_functions.sh
 - **Clear structure** - Each function has one purpose, easy to find and modify
 
-An OS script sets `PKG_INSTALL` (its package helper) and `PKG_OS` (its `packages.conf` tag) right after sourcing the base. The catalog steps (`install_basics`, `install_tools`, `install_terminal`, `install_gui`, `install_fleet_packages`) then need no override: each is `install_catalog <CATEGORY>`, which installs `PACKAGES_<CATEGORY>` and `PACKAGES_<CATEGORY>_<OS>`. An override that adds to a category calls `install_catalog <CATEGORY> <extra packages>`. `setup_keyd` and `setup_theme` (its targets are `THEME_TARGETS_<OS>` in `packages.conf`) live in the base too, and `fleet_steps` is the fleet module's step list every OS that runs agent sessions calls from its `install_all`.
+An OS script sets `PKG_INSTALL` (its package helper) and `PKG_OS` (its `packages.conf` tag) right after sourcing the base; the two Arch scripts call `use_pacman` instead, which sets the pair for `install_pacman_package`. It finds the base with `source "$SCRIPT_DIR/../base_functions.sh"`. The catalog steps (`install_basics`, `install_tools`, `install_terminal`, `install_gui`, `install_fleet_packages`) then need no override: each is `install_catalog <CATEGORY>`, which installs `PACKAGES_<CATEGORY>` and `PACKAGES_<CATEGORY>_<OS>`. An override that adds to a category calls `install_catalog <CATEGORY> <extra packages>`. `update_system` needs no override either when the OS sets `PKG_REFRESH` and `PKG_UPGRADE` (its refresh and upgrade commands, as Debian and Termux do). `setup_keyd` and `setup_theme` (its targets are `THEME_TARGETS_<OS>` in `packages.conf`) live in the base too, as do the Linux Sunshine steps after the package is in (`configure_sunshine_host <gpu-driver-function>`, `detect_gpu_type`), and `fleet_steps` is the fleet module's step list every OS that runs agent sessions calls from its `install_all`.
 
 ## Function Reference
 
@@ -141,7 +141,7 @@ Each OS script can override these base functions:
 
 ```bash
 # System management
-update_system()          # Update package manager
+update_system()          # Update package manager (default runs PKG_REFRESH then PKG_UPGRADE)
 install_basics()         # Core system tools (install_catalog BASIC)
 install_tools()          # Development tools (install_catalog DEV)
 install_terminal()       # Terminal enhancements (install_catalog TERMINAL)
@@ -164,7 +164,8 @@ apply_dotfiles()        # Stow dotfiles (usually not overridden)
 install_npm_packages()  # NPM global packages
 
 # Main orchestrator
-install_all()           # Calls all functions in order
+install_all()           # Calls all functions in order; starts with install_core_steps, the steps every OS shares
+                        # (an OS adds one inside it by defining pre_update_steps, post_basics_steps or post_zsh_steps)
 ```
 
 ## OS-Specific Notes

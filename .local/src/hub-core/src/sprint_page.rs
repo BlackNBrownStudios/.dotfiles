@@ -353,9 +353,9 @@ fn head_lines(p: &Page) -> Vec<String> {
     if let Some(s) = p
         .score
         .as_ref()
-        .filter(|s| (s.delivered, s.dropped) != (p.delivered, p.dropped))
+        .filter(|s| (s.window.delivered, s.window.dropped) != (p.delivered, p.dropped))
     {
-        out.push(format!("score at the cut: {}", s.line));
+        out.push(format!("score at the cut: {}", s.window.line));
     }
     out
 }
@@ -428,7 +428,7 @@ fn known(
 ) -> Vec<String> {
     let mut all = windows.to_vec();
     match project_sprints::past(runner, project) {
-        Ok(h) => all.extend(h.into_iter().map(|p| p.version)),
+        Ok(h) => all.extend(h.into_iter().map(|p| p.window.version)),
         Err(e) => errors.push(e),
     }
     all

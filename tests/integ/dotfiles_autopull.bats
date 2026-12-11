@@ -379,6 +379,31 @@ json_upstream() {
   assert_output --regexp '^~/\.dotfiles: main already current at [0-9a-f]{8}$'
 }
 
+@test "core.bare=true in a checkout's config is set back to false and logged with the file's last change, then the pull goes on (ar-8496)" {
+  # 2026-12-07: the flag hid behind agent-run's .git/commondir from git, and cargo refused the repo.
+  printf '.\n' >"$PUB/.git/commondir"
+  git config --file "$PUB/.git/config" core.bare true
+  merge pub v2
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --index 0 --regexp '^~/\.dotfiles: core\.bare was true in \.git/config \(file last changed [0-9-]{10} [0-9:]{8}\), set back to false$'
+  assert_line --regexp '^~/\.dotfiles: fast-forwarded main '
+  assert_equal "$(git config --file "$PUB/.git/config" core.bare)" false
+  run cat "$XDG_CACHE_HOME/dotfiles-autopull/autopull.log"
+  assert_output --partial '~/.dotfiles: core.bare was true in .git/config'
+  # negative control: a checkout whose flag is false gets no line
+  run "$PULL" --now "$PUB"
+  refute_output --partial 'core.bare'
+}
+
+@test "core.bare=true that cannot be set back is said, so the failing crate build has a cause on the line (ar-8496)" {
+  git config --file "$PUB/.git/config" core.bare true
+  : >"$PUB/.git/config.lock" # git config refuses to write while another writer holds the lock
+  run "$PULL" --now "$PUB"
+  assert_line --index 0 '~/.dotfiles: core.bare is true in .git/config and could not be set back, so a crate build there fails'
+  rm "$PUB/.git/config.lock"
+}
+
 # git_spy -> `git` on PATH logs the env config each fetch runs under to $SANDBOX/fetch.env, then runs the real git
 git_spy() {
   local real

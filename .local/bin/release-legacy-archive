@@ -13,9 +13,8 @@
 set -uo pipefail
 
 HERE="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
-PROJECT_NAME_LIB="${PROJECT_NAME_LIB:-$HERE/../../.config/shared-hooks/project-name.sh}"
 # shellcheck source=../../.config/shared-hooks/project-name.sh
-. "$PROJECT_NAME_LIB"
+. "${PROJECT_NAME_LIB:-$HERE/../../.config/shared-hooks/project-name.sh}"
 # shellcheck source=../lib/origin-repo.sh
 . "$HERE/../lib/origin-repo.sh"
 RELEASE_STATE="${RELEASE_STATE:-$HERE/release-state}"

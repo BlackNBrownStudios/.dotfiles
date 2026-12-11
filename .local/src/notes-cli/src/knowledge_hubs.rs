@@ -12,8 +12,8 @@
 use crate::agent_sheet::EXPORT_DIR;
 use crate::config::Profile;
 use crate::knowledge_registry::{self as registry, Domain, Kind, Registry, INDEX};
-use crate::logging::Logger;
 use crate::md;
+use agent_core::cli::Logger;
 use anyhow::Result;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -320,7 +320,7 @@ fn title(vault: &Path, doc: &str) -> String {
         })
         .find_map(|l| l.strip_prefix("# "))
         .map(|h| h.replace(['[', ']', '|'], " "))
-        .map(|h| h.split_whitespace().collect::<Vec<_>>().join(" "))
+        .map(|h| agent_core::lines::one_line(&h))
         .filter(|h| !h.is_empty());
     heading.unwrap_or_else(|| {
         let name = doc.rsplit('/').next().unwrap_or(doc);

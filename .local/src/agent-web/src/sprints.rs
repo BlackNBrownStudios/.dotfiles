@@ -66,7 +66,7 @@ fn shown(f: &Feed, scope: Option<(&str, &str)>, now: chrono::NaiveDateTime, q: &
 fn past_json(past: &[project_sprints::Past], profile: &str, project: &str, q: &Q, out: &mut Value) {
     let mut past = past.to_vec();
     for w in &mut past {
-        w.link = Some(sprint_page::link(profile, project, &w.version));
+        w.link = Some(sprint_page::link(profile, project, &w.window.version));
     }
     let (kept, table) = Keys::of(q, "sh").cut(&past, page_rows("sprints/past"));
     out["past"] = json!(kept);
@@ -376,12 +376,18 @@ mod tests {
     fn the_past_and_across_tables_read_their_own_prefixes() {
         let past = vec![
             project_sprints::Past {
-                version: "v0.5.4".into(),
-                ..Default::default()
+                window: agent_core::board_feed::Past {
+                    version: "v0.5.4".into(),
+                    ..Default::default()
+                },
+                link: None,
             },
             project_sprints::Past {
-                version: "v0.5.3".into(),
-                ..Default::default()
+                window: agent_core::board_feed::Past {
+                    version: "v0.5.3".into(),
+                    ..Default::default()
+                },
+                link: None,
             },
         ];
         let mut out = json!({});

@@ -75,7 +75,7 @@ load 'pick'
   assert_success
   [ "$output" = "$all" ]
   [[ "$stderr" == *"rust: all $n crates (full: not a pull request)"* ]]
-  # agent-panel, hub-core, agent-web and notes-cli name agent-core by path, hub-tui names hub-core: two levels.
+  # agent-panel, hub-core, agent-web, notes-cli and timebox (timebox-cli, feature cli) name agent-core by path, hub-tui names hub-core: two levels.
   PICK_CHANGED=.local/src/agent-core/src/lib.rs run --separate-stderr "$SUBJECT" rust HEAD
   assert_success
   assert_line .local/src/agent-core
@@ -84,7 +84,7 @@ load 'pick'
   assert_line .local/src/hub-tui
   assert_line .local/src/agent-web
   assert_line .local/src/notes-cli
-  refute_line .local/src/timebox
+  assert_line .local/src/timebox
   [[ "$stderr" == *"rust: picked ${#lines[@]} of $n crates for 1 changed"* ]]
   PICK_CHANGED=.local/src/timebox/crates/timebox-core/src/lib.rs run --separate-stderr "$SUBJECT" rust HEAD
   [ "$output" = .local/src/timebox ]

@@ -10,6 +10,8 @@
 # (a read-time expiry). The `settings` CLI sets and ends overrides; nothing else writes the file.
 # Usage and troubleshooting: .local/src/docs/settings.md.
 SETTINGS_REGISTRY="${SETTINGS_REGISTRY:-$HOME/.config/agentctl/settings.json}"
+# The runner confs, one <name>.conf each: the one spelling of their dir, AGENTCTL_CONF_DIR for a test or a second roster.
+AGENTCTL_CONF_DIR="${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}"
 # shellcheck source=agent-store.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
 # settings_paths -> SETTINGS_OVERRIDES, SETTINGS_HISTORY and SETTINGS_HOOK_REPORT set, or 2, naming why,

@@ -75,7 +75,8 @@ BUILD_SECS="${DOTFILES_AUTOPULL_BUILD_SECS:-900}" # all builds of one pass; agen
 BUILD_DEADLINE=''
 CHECK_SECS="${DOTFILES_AUTOPULL_CHECK_SECS:-600}" # mechanism: a guard on a hung deploy check
 BIN_DIR="${DOTFILES_AUTOPULL_BIN:-$HOME/.local/bin}"
-CONF_DIR="${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}"
+# shellcheck source=../lib/settings.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/settings.sh"   # AGENTCTL_CONF_DIR
 LOCK_SECS="${DOTFILES_AUTOPULL_LOCK_SECS:-1500}" # a --now pass waits this long for the one before it
 [ "${1:-}" = --lock-secs ] && { echo "$LOCK_SECS"; exit 0; }
 
@@ -324,7 +325,7 @@ attach_notes() {
 # as `source` would have them.
 attach_runners() {
   local conf cmd script
-  for conf in "$CONF_DIR"/*.conf; do
+  for conf in "$AGENTCTL_CONF_DIR"/*.conf; do
     [ -f "$conf" ] || continue
     sed -n 's/^KIND=//p' "$conf" | tail -n 1 | grep -qE '^["'\'']?persistent["'\'']?([[:space:]]|$)' || continue
     cmd=$(sed -n 's/^COMMAND=//p' "$conf" | tail -n 1)
@@ -509,11 +510,29 @@ prebuild() {
   [ -z "$bins" ] || announce "~: built ${bins% } from ${up:0:8} before the fast-forward, so it never dangles"
 }
 
+# unbare <checkout> <name> -> one line when its .git/config had core.bare=true, nothing otherwise.
+# cargo's libgit2 refuses such a repo, so every crate build fails, while git ignores the key once .git/commondir exists (agent-run's sandbox makes one), so no
+# git command shows it. A checkout here always has a work tree: read the file itself, set it back,
+# and log when the config last changed: the flag was written then or before (2026-12-07, ar-8496).
+# --bool, not --type=bool: git before 2.18 (an old macOS one) knows only --bool.
+unbare() {
+  local cfg="$1/.git/config" name=$2 when
+  if [ "$(git config --file "$cfg" --bool --get core.bare 2>/dev/null)" = true ]; then
+    when=$(date -r "$cfg" '+%Y-%m-%d %H:%M:%S' 2>/dev/null)
+    if git config --file "$cfg" core.bare false 2>/dev/null; then
+      announce "$name: core.bare was true in .git/config (file last changed ${when:-at an unknown time}), set back to false"
+    else
+      announce "$name: core.bare is true in .git/config and could not be set back, so a crate build there fails"
+    fi
+  fi
+}
+
 # pull <checkout> -> one line on stdout saying what happened, after prebuild's line and one line per
 # file restore_no_work restored; every outcome but "already current" is logged, so the silent shell pass leaves a trace of a checkout it could not move.
 pull() {
   local repo=$1 name branch head up out files creds PREBUILT_NEW='' dir
   name=${repo/#"$HOME"/\~}
+  unbare "$repo" "$name"
   if git -C "$repo" rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1 ||
     [ -d "$repo/.git/rebase-merge" ] || [ -d "$repo/.git/rebase-apply" ]; then
     announce "$name: mid-merge or mid-rebase, left alone"

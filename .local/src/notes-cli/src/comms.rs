@@ -15,8 +15,8 @@
 
 use crate::config::{self, Profile};
 use crate::daily;
-use crate::logging::Logger;
 use crate::status;
+use agent_core::cli::Logger;
 use anyhow::Result;
 use std::fs;
 use std::path::Path;

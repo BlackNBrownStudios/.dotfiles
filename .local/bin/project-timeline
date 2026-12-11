@@ -14,9 +14,8 @@ set -uo pipefail
 usage() { sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-2}"; }
 
 HERE="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
-PROJECT_NAME_LIB="${PROJECT_NAME_LIB:-$HERE/../../.config/shared-hooks/project-name.sh}"
 # shellcheck source=../../.config/shared-hooks/project-name.sh
-. "$PROJECT_NAME_LIB"
+. "${PROJECT_NAME_LIB:-$HERE/../../.config/shared-hooks/project-name.sh}"
 # shellcheck source=../lib/origin-repo.sh
 . "$HERE/../lib/origin-repo.sh"
 # shellcheck source=../lib/agent-merge-proof.sh

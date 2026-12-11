@@ -15,20 +15,13 @@
 //! A sample row with no number for its epoch is skipped, and a phase count that is not a number
 //! counts as none (the sampler writes numbers or null; the jq failed on a string count).
 
+use super::vals::{n, round2};
 use crate::clock;
 use crate::json::{self, Value};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
 
 type Obj = Vec<(String, Value)>;
-
-fn n(x: f64) -> Value {
-    Value::Num(x)
-}
-
-fn round2(x: f64) -> f64 {
-    (x * 100.0).round() / 100.0
-}
 
 fn max(xs: impl Iterator<Item = f64>) -> Option<f64> {
     xs.reduce(f64::max)
