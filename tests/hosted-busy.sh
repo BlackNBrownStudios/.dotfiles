@@ -2,8 +2,9 @@
 # hosted-busy.sh - how many GitHub-hosted job slots this repo's other runs hold right now.
 #
 #   hosted-busy.sh [<run id to skip>]
-#                                   prints one number: the jobs not yet completed, in every in_progress
-#                                   or queued tests.yml run of $GITHUB_REPOSITORY but the skipped one, whose
+#                                   prints one number: the jobs not yet completed, in every tests.yml run
+#                                   of $GITHUB_REPOSITORY that is not completed (queued, in_progress, waiting,
+#                                   pending, requested) but the skipped one, whose
 #                                   labels name a GitHub-hosted image (ubuntu-*, windows-*, macos-*;
 #                                   a queued one counts: it waits for the same slots), plus the
 #                                   hosted shards a run's weights job planned whose fast jobs do not
@@ -18,7 +19,7 @@
 # The count is a lower bound: hosted jobs of other workflows (hosted-image.yml's seeder) and of
 # the org's other repos are not read; those repos run on their own home runners, so they rarely
 # hold a hosted slot, and a slot they do hold only queues a shard of ours briefly.
-# tests.yml runs GitHub lists as not completed are read; the other workflows run on the
+# Only tests.yml runs are read; the other workflows run on the
 # pool. A run is queued whenever none of its jobs runs, which includes a run between jobs: its
 # weights job done and every next job waiting on a saturated pool. Why: run 48226349678
 # (2026-12-09 04:11Z) read 0 busy while 48226006039 sat queued with 39 hosted shards planned; both
@@ -111,6 +112,9 @@ WAITING_FRESH_S=86400
 gh_get "actions/workflows/tests.yml/runs?per_page=100" -D "$tmp/headers" >"$tmp/runs"
 left=$(awk -F': *' 'tolower($1) == "x-ratelimit-remaining" { print $2 + 0 }' "$tmp/headers" 2>/dev/null || true)
 echo "hosted-busy.sh: ${left:-unknown} calls left this hour on the run's token" >&2
+# The list is cut at 100 runs: when it is cut and its oldest run is still live, older live runs may be unseen.
+jq -e '.total_count > (.workflow_runs | length) and (.workflow_runs | length > 0) and (.workflow_runs[-1].status != "completed")' "$tmp/runs" >/dev/null &&
+  echo "hosted-busy.sh: the 100 newest runs are not all done, so an older waiting run may be unseen" >&2
 runs=$(jq -r --argjson fresh "$WAITING_FRESH_S" '.workflow_runs[] # bounded: a constant number of seconds
   | select(.status != "completed" and (.status == "in_progress" or .updated_at == null or (now - (.updated_at | fromdate)) < $fresh)) | .id' "$tmp/runs" |
   awk -v skip="$skip" '$0 != skip && !seen[$0]++')

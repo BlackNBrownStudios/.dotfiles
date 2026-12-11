@@ -241,18 +241,19 @@ fixture_notice() {
   jq -cn '{jobs: []}' >"$API/actions_runs_3_jobs_filter_latest_per_page_100"
   run --separate-stderr "$SUBJECT"
   assert_success
-  # Run 1 is in both lists and counts once.
+  # Run 1 is listed as in_progress and as queued (a duplicate id the API never returns; this only
+  # exercises the dedup) and counts once.
   assert_output 40
-  # The skipped run is skipped from the queued list too.
+  # The skipped run is skipped whatever its status.
   run --separate-stderr "$SUBJECT" 2
   assert_success
   assert_output 1
-  # Negative control: off the queued list, run 2 plans unseen.
+  # Negative control: no longer waiting, run 2 plans unseen.
   fixture_queued 3
   run --separate-stderr "$SUBJECT"
   assert_success
   assert_output 1
-  # A failed queued list fails the count, as any call does.
+  # A failed run list fails the count, as any call does.
   rm "$API/actions_workflows_tests.yml_runs_per_page_100"
   run --separate-stderr "$SUBJECT"
   assert_failure
@@ -281,7 +282,7 @@ fixture_notice() {
 @test "a run is read from one list, so one that moves between queued and in_progress is never missed" {
   # Run 48630138495 (2026-12-10 19:38Z) read 31 of 68 and missed 48630299067's 37 planned shards:
   # its queue-bin job started 8 s before, so the run left the queued list between the two status
-  # lists the count then read. One unfiltered list is one snapshot: a run is in it whatever its
+  # lists the count then read (one list per status). One unfiltered list is one snapshot: a run is in it whatever its
   # status, and a completed run (id 900 in the fixture) holds nothing.
   fixture_runs 1
   fixture_jobs 1 in_progress:ubuntu-24.04
@@ -291,9 +292,22 @@ fixture_notice() {
   run --separate-stderr "$SUBJECT"
   assert_success
   assert_output 38
-  ! grep -q 'status' "$BATS_TEST_TMPDIR/calls" || fail "a call filtered by status: $(grep status "$BATS_TEST_TMPDIR/calls")"
   [ "$(grep -c '^actions_workflows_tests.yml_runs' "$BATS_TEST_TMPDIR/calls")" = 1 ]
+  [ "$(grep -c '^actions_workflows_tests.yml_runs_per_page_100$' "$BATS_TEST_TMPDIR/calls")" = 1 ]
   [ ! -e "$API/actions_runs_900_jobs_filter_latest_per_page_100" ]
+}
+
+@test "a cut run list whose oldest run is still live says so on stderr" {
+  fixture_runs 1
+  fixture_jobs 1 in_progress:ubuntu-24.04
+  run --separate-stderr "$SUBJECT"
+  assert_success
+  [[ $stderr != *"may be unseen"* ]]
+  jq '.total_count = 101 | .workflow_runs = [{id: 1, status: "in_progress"}]' "$API/actions_workflows_tests.yml_runs_per_page_100" >"$BATS_TEST_TMPDIR/j" && mv "$BATS_TEST_TMPDIR/j" "$API/actions_workflows_tests.yml_runs_per_page_100"
+  run --separate-stderr "$SUBJECT"
+  assert_success
+  assert_output 1
+  [[ $stderr == *"older waiting run may be unseen"* ]]
 }
 
 @test "the job names and notice title the count reads are tests.yml's" {
