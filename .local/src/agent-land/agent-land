@@ -470,7 +470,7 @@ if [ -n "$verdict" ]; then
   review_verdict
 fi
 done_as=$(item_pr_gate) || exit $?
-# settle_prior: pr: and merged: are lists in step, so each earlier PR an open item records needs its merge commit before this one joins them. One recorded with none takes it from its forge (so_pr_view) into prior_oid; one not merged refuses here, before the merge. A --partial landing takes one still OPEN: pr: lists both before either merges.
+# settle_prior: pr: and merged: are lists in step, so each earlier PR an open item records needs its merge commit before this one joins them. Each earlier merge goes into prior_oid, the record step's fallback when its re-read finds merged: dropped meanwhile: a recorded one as read, one recorded with none from its forge (so_pr_view); one not merged refuses here, before the merge. A --partial landing takes one still OPEN: pr: lists both before either merges.
 declare -A prior_oid=()
 [ -n "$done_as" ] || settle_prior
 [ -n "$done_as" ] || split_gate
