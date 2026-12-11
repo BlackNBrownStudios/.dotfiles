@@ -79,6 +79,31 @@ EOF
   assert_line --regexp $'^bad\t.*A failing chip +-$'
 }
 
+@test "rows --live: a chip whose exec hangs is marked timed out at the cap; the others keep their text" {
+  # The hung chip leaves a child holding a fifo's write end open. The reader sees EOF only once the
+  # whole process group is dead, so a kill that spares the child fails here without a sleep.
+  mkfifo "$FX/held"
+  echo 'hang|A hung chip|custom/hang' >> "$W/modules.registry"
+  printf '#!/usr/bin/env bash\nexec 9>"$FX/held"\nsleep 60 &\nwait\n' > "$FX/hang.sh"
+  chmod +x "$FX/hang.sh"
+  sed -i '$d' "$W/config.base"
+  cat >> "$W/config.base" <<EOF
+    ,
+    "custom/hang": { "exec": "\$HOME/.config/waybar/modules.sh gate custom/hang $FX/hang.sh" }
+}
+EOF
+  timeout 30 cat "$FX/held" >/dev/null &
+  local reader=$!
+  export CONTROL_MENU_CHIP_CAP=2
+  SECONDS=0
+  run timeout 20 "$MENU" rows --live
+  assert_success
+  [ "$SECONDS" -le 8 ]
+  assert_line --regexp $'^hang\thang +A hung chip +\\(timed out\\)$'
+  assert_line --regexp $'^ok\tok +A good chip +OK 3 *$'
+  wait "$reader"
+}
+
 @test "preview runs the command behind the gate and turns Pango into terminal colour" {
   run "$MENU" preview ok
   assert_success
