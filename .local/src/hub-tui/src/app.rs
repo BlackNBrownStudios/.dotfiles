@@ -1048,11 +1048,13 @@ impl App {
         if let Some(d) = self.files.builds.ledger.parent() {
             v.push((d.to_path_buf(), false));
         }
-        // The nightly stage pass's stages.json, unless it is under agentctl's, watched already.
+        // The nightly stage pass's stages.json, unless its dir is agentctl's or a job dir,
+        // watched already; one deeper under agentctl is not.
         let stages = hub_core::stages::Paths::from_env().stages;
+        let st = self.paths.agentctl.as_path();
         if let Some(d) = stages
             .parent()
-            .filter(|d| !d.starts_with(&self.paths.agentctl))
+            .filter(|d| *d != st && d.parent() != Some(st))
         {
             v.push((d.to_path_buf(), false));
         }
@@ -1115,9 +1117,22 @@ pub fn job_dirs(agentctl: &Path) -> Vec<PathBuf> {
         .into_iter()
         .flatten()
         .flatten()
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
         .map(|e| e.path())
+        .filter(|p| p.is_dir())
         .collect()
+}
+
+/// What a watch event on agentctl's dirs asks for: a new job dir to watch, or a jobs read when a
+/// run started or ended.
+pub fn job_msg(paths: &Paths, e: &notify::Event) -> Option<Msg> {
+    match new_job_dir(paths, e) {
+        Some(d) => Some(Msg::JobDir(d)),
+        None => e
+            .paths
+            .iter()
+            .any(|p| is_job_file(paths, p))
+            .then_some(Msg::Files),
+    }
 }
 
 /// A job dir agentctl made after the watch was set, to be watched too (`job_dirs`).

@@ -1054,10 +1054,8 @@ fn run((tab, query): tabreq::Req, popup: bool) -> std::io::Result<()> {
         if !app::is_write(&e.kind) {
             return;
         }
-        if let Some(d) = app::new_job_dir(&probe, &e) {
-            let _ = files.send(Msg::JobDir(d));
-        } else if e.paths.iter().any(|p| app::is_job_file(&probe, p)) {
-            let _ = files.send(Msg::Files);
+        if let Some(m) = app::job_msg(&probe, &e) {
+            let _ = files.send(m);
         }
         if e.paths.iter().any(|p| boards.is_token_file(p)) {
             let _ = files.send(Msg::TokenFiles);

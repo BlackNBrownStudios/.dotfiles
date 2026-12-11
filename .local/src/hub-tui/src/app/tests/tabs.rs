@@ -1187,6 +1187,15 @@ fn the_jobs_watch_stops_at_each_job_dir() {
         new_job_dir(&a.paths, &made(folder, st.join("opencode-nim/run/tmp/y"))),
         None
     );
+    let job = |e: &notify::Event| job_msg(&a.paths, e);
+    assert!(matches!(
+        job(&made(folder, st.join("dream"))),
+        Some(Msg::JobDir(_))
+    ));
+    assert!(matches!(
+        job(&made(folder, st.join("dream/run"))),
+        Some(Msg::Files)
+    ));
     let file = EventKind::Create(CreateKind::File);
     assert_eq!(
         new_job_dir(&a.paths, &made(file, st.join("dream.stdout.log"))),
