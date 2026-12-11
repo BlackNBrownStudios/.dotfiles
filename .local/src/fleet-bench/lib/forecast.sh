@@ -97,12 +97,21 @@ progress_pace() {
       if (!(k in last) || last[k] != v) { last[k] = v; print } }' <(progress_cat)
 }
 
+# live_open_phases -> {<session id>: [its plan's open phase names]} for the live sessions on stdin (live_now): the
+# forecast's names. A fork per session's plan, 0.8 s on hp-victus, so epics_json warms it beside the items read
+# its forecast waits on (ar-8853); bench_read keys it by name alone, as the live sessions are one read a run.
+live_open_phases() {
+  jq -r '[.session_id, .plan_file // ""] | @tsv' | while IFS=$'\t' read -r sid pf; do
+      [ -n "$pf" ] && printf '{"%s":%s}\n' "$sid" "$(plan_session_phases "$pf" | jq -c 'map(select(.state == "open") | .name)')"
+    done | jq -cs 'add // {}'
+}
+
 # forecast_json <now> [queue json lines] [items json lines|"!"] [items] -> one object: the schedule of
 # every open phase, the fleet's all-done-by at both ends of the band, the drain against the
 # last window's flow, the board rows behind the live work, and the agent queue's items placed
 # on the dispatcher's slots ("!" when the queue could not be read, null in .items). A fourth
 # argument `items` says the caller reads only .items (epics): the drain, a flow over every
-# sample, is null then. The live rows and the slots go through
+# sample, is null then. The live rows, their open phases (names) and the slots go through
 # bench_read, so a concurrent section can read them first (epics_json).
 forecast_json() {
   local t="$1" queue="${2:-}" items="${3:-}" f=null live names iphases sc="$SCORES" map=/dev/null slots
@@ -111,9 +120,7 @@ forecast_json() {
   [ -s "$sc" ] || sc=/dev/null
   [ -r "$BENCH_PROJECT_MAP" ] && map=$BENCH_PROJECT_MAP
   slots=$(queue_slots) || slots=''
-  names=$(jq -r '[.session_id, .plan_file // ""] | @tsv' <<<"$live" | while IFS=$'\t' read -r sid pf; do
-      [ -n "$pf" ] && printf '{"%s":%s}\n' "$sid" "$(plan_session_phases "$pf" | jq -c 'map(select(.state == "open") | .name)')"
-    done | jq -cs 'add // {}')
+  names=$(bench_read live_open_phases <<<"$live")
   # an item with `phases:` (agent-queue add --plan) counts those; one that only names its plan, its plan's open phases
   iphases=$( [ "$items" = "!" ] || jq -r 'select((.plan // "") != "" and (.phases // "") == "") | [.slug, .plan] | @tsv' <<<"$items" 2>/dev/null \
     | while IFS=$'\t' read -r slug pf; do
@@ -256,6 +263,16 @@ epics_read_projects() { local out; out=$(epic_projects "${1:-}" | jq -cs .) && p
 # epics_read_items -> every queue item, done included, as one JSON array; nothing when the queue could not be read
 epics_read_items() { local out; out=$(bench_read $BENCH_ALL_ITEMS_CMD 2>/dev/null | jq -cs .) && printf '%s\n' "$out"; }
 
+# epics_warm_forecast: epics_json's sections that warm the forecast's four cached reads, beside the items read it
+# waits on; without flock bench_read caches nothing, so it would run them twice
+epics_warm_forecast() {
+  command -v flock >/dev/null || return 0
+  par_go live bench_read live_now
+  par_go names bench_read live_open_phases < <(bench_read live_now)
+  par_go slots queue_slots
+  par_go pace bench_read progress_pace
+}
+
 # epics_read_forecast <now> -> the forecast's .items over the open queue items (an unread queue counts as
 # none); null with no samples or when the forecast fails
 epics_read_forecast() {
@@ -297,12 +314,7 @@ epics_json() {
   par_go pj epics_read_projects "${2:-}"
   par_go plans epic_plans
   par_go items epics_read_items
-  # warms the forecast's three cached reads; without flock bench_read caches nothing, so it would run them twice
-  if command -v flock >/dev/null; then
-    par_go live bench_read live_now
-    par_go slots queue_slots
-    par_go pace bench_read progress_pace
-  fi
+  epics_warm_forecast
   par_go fc epics_read_forecast "$t"
   par_wait
   pj=$(<"$PAR/pj")
