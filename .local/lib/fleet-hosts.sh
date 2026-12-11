@@ -240,11 +240,15 @@ fleet_ci_only_hosts() {
 # both reads are local, no network. The fleet lease, which runs dispatch, is no witness: razer-laptop
 # holds it first (lease-homes, 2026-12-02) with no rbw and only the fleet-read kubeconfig (ar-7584, ar-7769).
 # fleet-dispatch places a needs:cluster item there (lease_why), agent-queue reads an rbw gate there (rbw_listing).
-fleet_tools_host() {
+fleet_tools_host() { fleet_lease_host tools; }
+
+# fleet_lease_host <lease> -> the machine that holds <lease> (fleet or tools): nothing for this machine, else the
+# other machine's name; rc 1 when no holder is known. Both reads are local, no network.
+fleet_lease_host() {
   local h
-  fleet-lease held --lease tools >/dev/null 2>&1 && return 0
+  fleet-lease held --lease "$1" >/dev/null 2>&1 && return 0
   # A holder named for this machine is its own lapsed record (`held` refused it): no holder is known.
-  h=$(fleet-lease holder --lease tools 2>/dev/null) && [ -n "$h" ] && [ "$h" != "${FLEET_HOST:-}" ] || return 1
+  h=$(fleet-lease holder --lease "$1" 2>/dev/null) && [ -n "$h" ] && [ "$h" != "${FLEET_HOST:-}" ] || return 1
   printf '%s' "$h"
 }
 
