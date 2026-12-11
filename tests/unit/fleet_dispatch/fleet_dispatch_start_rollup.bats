@@ -349,6 +349,27 @@ lane_event() {
   assert_output 'rollup: no new cause since '"$(date -u -d '7 days ago' +%F)"
 }
 
+@test "rollup: a failed close whose PR closed unmerged groups apart from end on stopped (ar-9027)" {
+  rollup_setup
+  for i in 1 2 3; do
+    agent-queue add --project agent-runtime --slug st-$i "stopped $i" >/dev/null
+    agent-queue move st-$i done --status failed --end stopped >/dev/null
+    agent-queue add --project agent-runtime --slug cu-$i "closed unmerged $i" >/dev/null
+    agent-queue move cu-$i done --status failed --end stopped >/dev/null
+    agent-queue set cu-$i "note=PR o/r#$i closed unmerged; session s-$i ended (end_reason: stopped)" >/dev/null
+  done
+  # an older PR-closed text under `was:` is no PR close: the note head says what the last run's end was
+  agent-queue add --project agent-runtime --slug was-1 "was" >/dev/null
+  agent-queue move was-1 done --status failed --end stopped >/dev/null
+  agent-queue set was-1 "note=session s ended before it closed the item; was: PR o/r#9 closed unmerged; session s-9 ended" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
+  assert_success
+  assert_output --partial 'runs end on stopped (4 since'
+  assert_output --partial 'runs close on a PR closed unmerged (3 since'
+  run grep -c '^notes ptask agent-runtime --agent add ' "$NOTES_FIXTURE/calls.log"
+  assert_output 2
+}
+
 @test "rollup: a model-lane demote or retire files one row on its first night, joins the open row after, and a promote after it files none" {
   rollup_setup
   lane_event opus demoted fix/m claude:sonnet 1

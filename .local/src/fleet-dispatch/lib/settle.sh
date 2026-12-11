@@ -1007,7 +1007,7 @@ settle_closed() {
   fi
   local why; why=$(failed_end "${6:-}")
   agent-queue move "$1" "done" --status failed --end "$why" --if "$5" >/dev/null || return 0
-  note_add "$1" "$3" "PR $4 closed unmerged; session $2 ended (end_reason: $why)"
+  note_add "$1" "$3" "PR $4$PR_CLOSED_UNMERGED_NOTE; session $2 ended (end_reason: $why)"
   logline "reaped $2: session gone, queue item $1 failed: PR $4 closed unmerged"
   echo "failed queue item $1 (PR $4 closed unmerged)"
 }
