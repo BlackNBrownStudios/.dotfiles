@@ -176,7 +176,8 @@ dump_screen() {
 # dump_state -- box load and each pane's process tree, so a timeout log tells a stalled box
 # from a stuck or never-started program (ar-8535: an empty screen fence could not). Best-effort
 # and bounded: every call is guarded and timed out, so a dump never fails or hangs a test.
-DUMP_STATE_MAX_LINES=30
+DUMP_STATE_MAX_LINES=30   # whole block
+DUMP_STATE_PANE_LINES=10  # one pane's tree, so a busy first pane cannot hide the last
 dump_state() {
   {
     local load pressure tmux_bin="" panes line pid tree
@@ -187,14 +188,14 @@ dump_state() {
     pressure="$(grep '^some' /proc/pressure/cpu 2>/dev/null)" || pressure=""
     [ -z "$pressure" ] || echo "cpu pressure: $pressure"
     if [ -n "$tmux_bin" ] && [ -x "$tmux_bin" ] && panes="$(timeout 5 "$tmux_bin" list-panes -a \
-        -F '#{session_name}:#{window_index}.#{pane_index} #{pane_pid} #{pane_dead} #{pane_current_command}' 2>/dev/null)" \
+        -F '#{session_name}:#{window_index}.#{pane_index} #{pane_pid} #{?pane_dead,dead:#{pane_dead_status},alive} #{pane_current_command}' 2>/dev/null)" \
         && [ -n "$panes" ]; then
       local ps_all
       ps_all="$(timeout 5 ps -ww -e -o pid=,ppid=,stat=,etime=,time=,args= 2>/dev/null)" || ps_all=""
       tree="$(while IFS= read -r line; do
         echo "  $line"
         pid="$(cut -d' ' -f2 <<<"$line")"
-        printf '%s\n' "$ps_all" | awk -v root="$pid" '
+        printf '%s\n' "$ps_all" | awk -v root="$pid" -v cap="$DUMP_STATE_PANE_LINES" '
           { pid[NR] = $1; par[NR] = $2; row[NR] = $0 }
           END {
             keep[root] = 1
@@ -202,12 +203,20 @@ dump_state() {
               for (i = 1; i <= NR; i++)
                 if (!(pid[i] in keep) && (par[i] in keep)) { keep[pid[i]] = 1; moved = 1 }
             } while (moved)
-            for (i = 1; i <= NR; i++) if (pid[i] in keep) print "    " row[i]
+            for (i = 1; i <= NR; i++) if (pid[i] in keep) {
+              if (++n > cap) { skipped++; continue }
+              print "    " row[i]
+            }
+            if (skipped) print "    (" skipped " more process lines)"
           }' 2>/dev/null || true
       done <<<"$panes")"
-      echo "panes (target dead command):"
+      echo "panes (session:window.pane pid alive|dead:status command):"
       printf '%s\n' "$tree" | cut -c1-200 | sed -n "1,${DUMP_STATE_MAX_LINES}p"
       echo "  (process columns: pid ppid stat etime cputime args)"
+    elif [ -z "$tmux_bin" ] || [ ! -x "$tmux_bin" ]; then
+      echo "panes: (no sandbox shim: the harness was not initialised)"
+    elif [ -z "${TM_SOCKET:-}" ]; then
+      echo "panes: (not tracked: passthrough shim, no single server socket)"
     else
       echo "panes: (no tmux server)"
     fi
