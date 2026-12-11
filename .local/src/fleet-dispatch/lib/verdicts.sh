@@ -544,6 +544,22 @@ candidates_write() {
   rm -f "$CANDIDATES.$$"; say "suggest --write: $why, the candidates snapshot is left as it was"; return 1
 }
 
+# candidates_pass_write -- the pass's write of the candidates snapshot right after its probe (cmd_run), ahead of its
+# asks, starts and judge. Written only at the pass's tail, a pass the unit killed at its RuntimeMaxSec or stalled in a
+# judge call wrote none, and the bar hid the candidates rows past SNAPSHOT_STALE_SECS (2026-12-10, ar-8872). It marks
+# the verdicts file and the starts it read, which tell candidates_end_write whether the tail has anything to add.
+candidates_pass_write() {
+  local at; at=$(stat -c '%s.%Y' "$VERDICTS" 2>/dev/null)-${STARTED:-}
+  candidates_write && CANDIDATES_AT=$at
+}
+
+# candidates_end_write -- the pass's tail write: only when the judge wrote verdicts or a start left the board since the
+# write above (or that write did not land), so a quiet pass reads the boards once, not twice.
+candidates_end_write() {
+  [ "${CANDIDATES_AT:-}" != "$(stat -c '%s.%Y' "$VERDICTS" 2>/dev/null)-${STARTED:-}" ] || return 0
+  candidates_write
+}
+
 # latest verdict per row, as JSON lines, of those in force (in_force): a row its failures hold reads
 # `failed`, and one whose failure expired its verdicts reads none until it is judged again. An
 # `error` record does not replace an earlier verdict: a call that failed or named no rule says

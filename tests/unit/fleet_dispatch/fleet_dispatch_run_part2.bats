@@ -291,6 +291,53 @@ load 'run'
   [ -e "$snap" ] && [ ! -s "$snap" ] || fail "an empty list with notes up did not clear the snapshot"
 }
 
+# ar-8872: candidates.jsonl was written only at a pass's tail, so a pass the unit killed at RuntimeMaxSec, or one stalled in
+# its judge, left a snapshot the bar hid past SNAPSHOT_STALE_SECS (2026-12-10, both snapshots an hour old).
+@test "a pass killed in its judge has already written the candidates snapshot, and the pass steps name the write after the probe" {
+  game_ready
+  row game agent 'game row' "- [ ] game row #high $T"
+  snap="$HOME/.local/state/agentctl/dispatch/candidates.jsonl"
+  # The judge call kills the pass itself (the topmost fleet-dispatch process above it), as the unit's RuntimeMaxSec does.
+  stub judge-stub 'p=$PPID; while [ "$(cut -d" " -f4 /proc/$p/stat | xargs -I{} cat /proc/{}/comm)" = fleet-dispatch ]; do p=$(cut -d" " -f4 /proc/$p/stat); done; kill -KILL "$p"; sleep 5'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_failure 137
+  [ -s "$snap" ] || fail "a pass killed in its judge left no candidates snapshot: $output"
+  assert_equal "$(jq -r .key "$snap")" "game row"
+  # The write follows the probe and goes ahead of the asks, the starts and the judge: the pass steps say so.
+  rm -f "$snap"
+  stub judge-stub 'cat "$NOTES_FIXTURE/judge.out" 2>/dev/null'
+  verdict game agent 'game row' skip
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  local steps; steps=$(grep -o 'pass steps: .*' <<<"$output") || fail "no pass steps line: $output"
+  [[ $steps == *", room "*"s, hosts "*"s, candidates "*"s, asks "*", rest ("*", judge "* ]] || fail "the candidates snapshot was not written after the probe: $steps"
+  # Negative control: no candidates step ahead of the probe.
+  [[ $steps != *", candidates "*"s, room "* ]] || fail "the candidates snapshot was written before the probe: $steps"
+  [ -s "$snap" ] || fail "a real pass wrote no candidates snapshot"
+}
+
+@test "a pass's tail write of the candidates snapshot runs only when the judge or the starts changed what its early write read" {
+  candidates_write() { echo candidates_write >> "$BATS_TEST_TMPDIR/writes"; }
+  VERDICTS="$BATS_TEST_TMPDIR/verdicts.jsonl"; : > "$VERDICTS"; STARTED=0
+  candidates_pass_write
+  candidates_end_write
+  assert_equal "$(cat "$BATS_TEST_TMPDIR/writes")" candidates_write
+  # A verdict the judge wrote since: the tail reads the board again.
+  echo '{}' >> "$VERDICTS"
+  candidates_end_write
+  assert_equal "$(wc -l < "$BATS_TEST_TMPDIR/writes")" 2
+  # A start since, the same.
+  candidates_pass_write; : > "$BATS_TEST_TMPDIR/writes"; STARTED=1
+  candidates_end_write
+  assert_equal "$(cat "$BATS_TEST_TMPDIR/writes")" candidates_write
+  # Negative control: an early write that did not land leaves no mark, so the tail writes it whole.
+  : > "$BATS_TEST_TMPDIR/writes"; CANDIDATES_AT=''
+  candidates_write() { echo candidates_write >> "$BATS_TEST_TMPDIR/writes"; return 1; }
+  candidates_pass_write || true
+  candidates_end_write || true
+  assert_equal "$(wc -l < "$BATS_TEST_TMPDIR/writes")" 2
+}
+
 @test "with no account room a pass routes a Sonnet-lane item to the source with room, and records the route" {
   export ACCT_FLEET_CAP=1
   route_ready
