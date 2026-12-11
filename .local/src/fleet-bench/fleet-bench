@@ -799,7 +799,7 @@ PRS_GRAPHQL='query($q: String!, $endCursor: String) {
 PRS_LINE='def why: [(if .checks | IN("FAILURE", "ERROR") then "checks red" elif .checks | IN("PENDING", "EXPECTED") then "checks pending" else empty end),
     (if .mergeable == "CONFLICTING" then "conflicts" else empty end)] | join(", ");
   def branch_line: "\(.repo) \(.branch) (\(.kind)) idle \(.idle_h)h";
-  def line: "\(.ref)\(if (.url // "") | test("^(https://github\\.com/|$)") then "" else " <\(.url)>" end) idle \(.idle_h)h\(if .owner then ", item \(.owner.slug) (\(.owner.state))" else ", no item" end)\(why | if . == "" then "" else ", \(.)" end): \(.title[:70])";'
+  def line: "\(.ref) idle \(.idle_h)h\(if .owner then ", item \(.owner.slug) (\(.owner.state))" else ", no item" end)\(why | if . == "" then "" else ", \(.)" end): \(.title[:70])";'
 
 # ---------------------------------------------------------------- rules
 

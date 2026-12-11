@@ -194,19 +194,23 @@ prs_search() {
 # the PR store (`schedules-sync prs`, the one reader of it). The store holds no commit date and no
 # mergeable verdict: commit is the PR's last update, so on Forgejo a comment or label does reset idle,
 # and mergeable is UNKNOWN, which never trips. Only the PRs the repo owner's login authored count, as
-# author:@me limits the GitHub side: a bot's (Renovate) are not the fleet's to land. ref drops the host, so
-# kblack0610/.dotfiles-private#44 here is a different PR from the GitHub mirror's #44: the url rides along and
-# the --check lines print it for a PR that is not on github.com (ar-8983). A repo whose store cannot be read fails the whole read: nothing is left silently out.
+# author:@me limits the GitHub side: a bot's (Renovate) are not the fleet's to land. ref keeps the host
+# (host/owner/repo#44), so the GitHub mirror's own #44 is a different PR; an item's
+# bare owner/repo#N names the Forgejo one (owners in review.rs, ar-9023). A repo whose store cannot be read fails the whole read: nothing is left silently out.
 prs_forgejo() {
   local repos r
-  repos=$("$SCHEDULES_SYNC" repos 2>/dev/null | jq -r '.[] | select(.forge == "forgejo") | "\(.host)/\(.repo)"') || return 1
+  repos=$(bench_read forgejo_repos) || return 1
   while IFS= read -r r; do
     [ -n "$r" ] || continue
-    pr_store "$r" --state open --checks | jq -c --arg r "${r#*/}" '($r | split("/")[0]) as $o | .[] | select(.author == $o) | {ref: "\($r)#\(.number)", branch, title, draft,
+    pr_store "$r" --state open --checks | jq -c --arg r "$r" '($r | split("/")[1]) as $o | .[] | select(.author == $o) | {ref: "\($r)#\(.number)", branch, title, draft,
       created: .created_at, updated: .updated_at, commit: .updated_at, mergeable: "UNKNOWN", url,
       checks: ({NONE: "NONE", PENDING: "PENDING", FAIL: "FAILURE", PASS: "SUCCESS"}[.ci // "NONE"] // "NONE")}' || return 1
   done <<<"$repos"
 }
+
+# forgejo_repos -> host/owner/repo, one a line, for each repo the PR store reads from Forgejo: its canonical forge,
+# so a GitHub repo of the same owner/repo is that repo's mirror
+forgejo_repos() { "$SCHEDULES_SYNC" repos 2>/dev/null | jq -r '.[] | select(.forge == "forgejo") | "\(.host)/\(.repo)"'; }
 
 # prs_all -> every open PR, GitHub's then Forgejo's
 prs_all() { prs_search && prs_forgejo; }
@@ -246,7 +250,8 @@ prs_branches() {
 
 # prs_json <now> -> {as_of, bounds, prs, branches}: each open PR with idle_h (since its last commit,
 # else its last update: a comment, a label or CI churn never resets it), its owner (the live queue item
-# naming it in pr: or open_pr:, where agent-land records a PR until it merges; of several, the one
+# naming it in pr: or open_pr:, where agent-land records a PR until it merges, a bare owner/repo#N of a
+# Forgejo repo naming its Forgejo PR and never the GitHub mirror's; of several, the one
 # furthest along: running, queued, waiting), and its class, at most one each: stranded (no running,
 # waiting or queued item owns it, so nobody will land it; a review item's session has ended, so review
 # counts as no owner) once idle past pr_idle_h_max; else blocked once idle past pr_blocked_h_max: checks
@@ -273,9 +278,10 @@ prs_json() {
       while IFS=$'\t' read -r repo p; do dispatch_off_project "$off" "$p" && printf '%s\n' "$repo"; done > "$d/off"
   fi
   $BENCH_BRANCHES_CMD > "$d/branches" || return 1
+  bench_read forgejo_repos > "$d/forgejo" || return 1
   bench_read $BENCH_ITEMS_CMD > "$d/items" 2>/dev/null || return 1
   [ -r "$KPI_THRESHOLDS" ] && lim=$(kpi_lines | kv_json)
-  bench_store review-prs --now "$1" --prs "$d/prs" --items "$d/items" --branches "$d/branches" --lim "$lim" --off "$d/off"
+  bench_store review-prs --now "$1" --prs "$d/prs" --items "$d/items" --branches "$d/branches" --lim "$lim" --off "$d/off" --forgejo "$d/forgejo"
 }
 
 # cmd_prs [--json | --check stranded|blocked|aged|branches] -- the fleet's open PRs and which ones stall:
