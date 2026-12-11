@@ -182,6 +182,5 @@ One-tap entry into today's daily note: pull, open `notes path daily` in neovim i
 
 - CLI source + full docs: `~/.dotfiles/.local/src/notes-cli/README.md`.
 - Profile config: `~/.config/notes/config.toml`, machine-local and git-ignored; `~/.dotfiles/.config/notes/config.toml.example` is the tracked template. Shared profiles: `~/.config/notes/profiles.toml`, a link to `~/.dotfiles-private/.config/notes/profiles.toml`.
-- Memory index: `~/.claude/projects/-home-kblack0610--dotfiles/memory/user_notes_system.md` (may or may not exist - the MEMORY.md index references it).
 - Systemd units: `~/.config/systemd/user/git-sync-notes.{service,timer}`, `journal-daily-summarize.{service,timer}`, `journal-monthly-archive.{service,timer}`.
 - Core sync logic: `~/.local/bin/store-sync --store notes` (runbook: `~/.local/src/git/NOTES_SYNC_SETUP.md`, "The sync engine").
