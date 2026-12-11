@@ -391,6 +391,14 @@ def pr_checks_all(groups):
             p["red"] = ",".join(red) or "-"
 
 
+def mark_merge_queue(rows, queued):
+    """Set merge_queue true on each OPEN row of `rows` whose number is in `queued` (sync.json's merge_queue)."""
+    queued = set(queued or ())
+    for r in rows:
+        if r.get("state") == "OPEN" and r["number"] in queued:
+            r["merge_queue"] = True
+
+
 def prs(argv, t):
     """`prs <repo|all> [--state S] [--since T] [--branch B] [--checks] [--by-repo]` -> (exit code, JSON, reason).
     With all, a stale repo is named in the reason (exit 1) and the rest still print, so one broken repo never
@@ -440,10 +448,7 @@ def prs(argv, t):
                 and ("--branch" not in opts or r.get("branch") == opts["--branch"])
                 and not (since and (when(r.get("updated_at")) or since) < since)]
         rows.sort(key=lambda r: -r["number"])
-        queued = set(entry.get("merge_queue") or ())
-        for r in rows:
-            if r.get("state") == "OPEN" and r["number"] in queued:
-                r["merge_queue"] = True
+        mark_merge_queue(rows, entry.get("merge_queue"))
         if checks and rows:
             forge = rows[0]["forge"]
             groups.append((forge, name.split("/", 1)[1] if forge == "forgejo" else name, rows))
