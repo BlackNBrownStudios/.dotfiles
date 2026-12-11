@@ -196,11 +196,15 @@ hosted_faults() {
   # sends every shard hosted whatever the hosted-free count says.
   grep -qE "^      SHARD_FORK: .*head\.repo\.full_name != github\.repository" "$1" || echo "weights: no fork test on SHARD_FORK"
   grep -qxF '      HOSTED_CAP: ${{ vars.CI_HOSTED_CAP }}' "$1" || echo "weights: HOSTED_CAP is not the CI_HOSTED_CAP variable"
-  grep -qF 'busy=$(tests/hosted-busy.sh "$GITHUB_RUN_ID")' "$1" || echo "weights: the hosted-free count does not read the live hosted load"
+  grep -qF 'counts=$(tests/hosted-busy.sh $count_flags "$GITHUB_RUN_ID")' "$1" || echo "weights: the hosted-free count does not read the live hosted load"
+  grep -qxF '      POOL_CAP: ${{ vars.CI_POOL_CAP }}' "$1" || echo "weights: POOL_CAP is not the CI_POOL_CAP variable"
+  grep -qF 'count_flags=--with-pool' "$1" || echo "weights: the pool room is not read with the hosted count"
+  grep -qF 'then export SHARD_POOL_MAX=$room; fi' "$1" || echo "weights: the pool room does not lower SHARD_POOL_MAX"
+  grep -qF '::notice title=pool shards::' "$1" || echo "weights: no pool shards notice for other runs' pool count"
   # Other runs read this run's "hosted shards" notice only once its job ends, so the count follows
   # the slow pick and no step follows the notice (run 48355239007, 2026-12-09: 29 waited up to 293 s).
   awk '/tests\/pick\.sh unit \$base/ && !p { p = NR }
-    /busy=\$\(tests\/hosted-busy\.sh/ && !c { c = NR }
+    /counts=\$\(tests\/hosted-busy\.sh/ && !c { c = NR }
     /::notice title=hosted shards::/ { k++; if (!n) n = NR }
     n && NR > n && /^      - / && !s { s = NR }
     n && NR > n && /^  [A-Za-z0-9_-]+:$/ && !e { e = NR }
@@ -231,6 +235,15 @@ hosted_faults() {
   sed '/tests\/hosted-busy.sh/d' "$WF" >"$BATS_TEST_TMPDIR/nolive.yml"
   run hosted_faults "$BATS_TEST_TMPDIR/nolive.yml"
   assert_output --partial "weights: the hosted-free count does not read the live hosted load"
+  sed '/title=pool shards/d' "$WF" >"$BATS_TEST_TMPDIR/nopool.yml"
+  run hosted_faults "$BATS_TEST_TMPDIR/nopool.yml"
+  assert_output --partial "weights: no pool shards notice"
+  sed 's/then export SHARD_POOL_MAX=$room; fi/then :; fi/' "$WF" >"$BATS_TEST_TMPDIR/noroom.yml"
+  run hosted_faults "$BATS_TEST_TMPDIR/noroom.yml"
+  assert_output --partial "weights: the pool room does not lower"
+  sed '/^      POOL_CAP:/d' "$WF" >"$BATS_TEST_TMPDIR/nocap.yml"
+  run hosted_faults "$BATS_TEST_TMPDIR/nocap.yml"
+  assert_output --partial "weights: POOL_CAP is not"
   sed '/tests\/pick\.sh unit \$base/{h;d}; /::notice title=hosted shards::/G' "$WF" >"$BATS_TEST_TMPDIR/early.yml"
   run hosted_faults "$BATS_TEST_TMPDIR/early.yml"
   assert_output --partial "weights: the hosted-free count is read before the pick"
