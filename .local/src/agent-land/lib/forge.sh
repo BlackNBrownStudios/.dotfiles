@@ -104,20 +104,8 @@ pr_files() {
   return 1
 }
 
-# gh_pr_files: pr_files on GitHub. GitHub answers 422 "diff is taking too long to generate"
-# (code not_available) for every page of a diff too big to render, so that one answer reads the
-# same list from git: the base...head diff GitHub shows, a rename's old path too. Why: a train
-# carrying two rebuilt 1M-line scenes never landed (unity-core-playground #3231, 2026-11-24).
-gh_pr_files() {
-  local out oids base head
-  # stdout only: gh's stderr carries a hint even on success, and on a failure the API's error body is on stdout.
-  out=$(gh api "repos/${pr_ref%#*}/pulls/$pr/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)') && { [ -z "$out" ] || printf '%s\n' "$out"; return 0; }
-  case $out in *not_available*) ;; *) printf '%s\n' "$out"; return 1 ;; esac
-  oids=$(gh pr view "$pr" "${R[@]}" --json baseRefOid,headRefOid -q '.baseRefOid + " " + .headRefOid') || return 1
-  read -r base head <<<"$oids"
-  git fetch -q "$remote" "$base" "$head" || return 1
-  git diff --name-status -M "$base...$head" | awk -F'\t' '{ print $NF } $1 ~ /^R/ { print $2 }'
-}
+# gh_pr_files: pr_files on GitHub (so_gh_pr_files, which reads a diff too big for GitHub from this checkout).
+gh_pr_files() { so_gh_pr_files "${pr_ref%#*}" "$pr" . "$remote"; }
 
 # pr_statuses SHA: the commit's statuses as one JSON array, every page (CI statuses posted after a
 # verdict would push it off the first one); Forgejo's own list, not so_forgejo_checks, which reads a

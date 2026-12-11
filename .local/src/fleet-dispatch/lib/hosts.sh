@@ -113,13 +113,13 @@ cmd_kit() {
 # `gh api -i user`), which a push of a branch that changes .github/workflows needs. A token that sends no
 # scope list (fine-grained, app) reads as none. One gh call is spent a DISPATCH_WORKFLOW_SCOPE_TTL_S, on the
 # human's REST budget (api-clients.md): the answer is kept in WORKFLOW_SCOPE_FILE as "<epoch> yes|no", and a
-# gh call that fails (no network, a spent budget) keeps the last one, or none, and is tried again after
-# DISPATCH_WORKFLOW_SCOPE_RETRY_S.
+# gh call that fails or outlasts DISPATCH_WORKFLOW_SCOPE_GH_S (no network, a spent budget) keeps the last one, or
+# none, and is tried again after DISPATCH_WORKFLOW_SCOPE_RETRY_S. Deleting the file re-reads it on the next call.
 workflow_scope_held() {
   local f=${WORKFLOW_SCOPE_FILE:-${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/gh-workflow-scope} at='' held='' out scopes
   { read -r at held <"$f"; } 2>/dev/null || :
   if [[ "$at" =~ ^[0-9]+$ ]] && [ $(( $EPOCHSECONDS - at )) -lt "$DISPATCH_WORKFLOW_SCOPE_TTL_S" ]; then [ "$held" = yes ]; return; fi
-  if out=$(gh api -i user 2>/dev/null); then
+  if out=$(timeout "$DISPATCH_WORKFLOW_SCOPE_GH_S" gh api -i user 2>/dev/null); then
     scopes=$(tr -d '\r' <<<"$out" | grep -i -m1 '^x-oauth-scopes:' | cut -d: -f2- | tr -d ' ') || scopes=''
     [[ ",$scopes," == *,workflow,* ]] && held=yes || held=no
     at=$EPOCHSECONDS

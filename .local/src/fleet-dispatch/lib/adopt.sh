@@ -185,18 +185,21 @@ stack_held() {
 
 # stamp_workflow_scope <item json> <pr> <array name> -- appends tags=<the item's tags and needs:workflow-scope> to that array, when its GitHub PR changes
 # .github/workflows and the tag is not there yet (workflow_scope_item places it on a host whose gh token holds
-# the scope); nothing otherwise, or when gh did not read the diff. <pr> is "<owner>/<repo>#<n>" or a number of the
-# item's own project repo. One gh call a requeue, never a pass.
+# the scope); nothing otherwise. <pr> is "<owner>/<repo>#<n>" or a number of the item's own project repo. The list is
+# so_gh_pr_files (the files API, a too-big diff read from the project's checkout), one gh call a requeue, never a
+# pass; a list it cannot read, or an item it has no tags of (adopt-prs read none), stamps nothing and says so in the log.
 stamp_workflow_scope() {
-  local pr=$2 n=${2##*#} files dir
+  local pr=$2 n=${2##*#} repo dir files
   local -n into=$3
   workflow_scope_item "$1" && return 0
   [ -z "$(pr_fj "$1" "$pr")" ] || return 0
-  if [[ "$pr" == */*#* ]]; then files=$(gh pr diff "$n" -R "${pr%#*}" --name-only 2>/dev/null) || return 0
-  else
-    dir=$(project_repo_path "$(jq -r '.project // ""' <<<"$1")"); [ -d "$dir" ] || return 0
-    files=$(cd "$dir" && gh pr diff "$n" --name-only 2>/dev/null) || return 0
-  fi
+  jq -e '.slug // empty' >/dev/null 2>&1 <<<"$1" || { logline "stamp_workflow_scope: no item read for PR $pr, so needs:workflow-scope is not stamped"; return 0; }
+  dir=$(so_pr_dir "$pr" "$(jq -r '.project // ""' <<<"$1")" 2>/dev/null) || dir=''
+  if [[ "$pr" == */*#* ]]; then repo=${pr%#*}
+  else repo=$(url_repo "$(git -C "${dir:-/nonexistent}" remote get-url origin 2>/dev/null)"); fi
+  [[ "$repo" == */* ]] || { logline "stamp_workflow_scope: PR $pr names no repo here, so needs:workflow-scope is not stamped"; return 0; }
+  files=$(so_gh_pr_files "$repo" "$n" "$dir" "$(so_repo_remote "$dir" "$repo")") ||
+    { logline "stamp_workflow_scope: the files of PR $pr could not be read (${files##*$'\n'}), so needs:workflow-scope is not stamped"; return 0; }
   grep -q '^\.github/workflows/' <<<"$files" || return 0
   into+=("tags=$(jq -r '[(.tags // "" | select(. != "")), "needs:workflow-scope"] | join(" ")' <<<"$1")")
 }
