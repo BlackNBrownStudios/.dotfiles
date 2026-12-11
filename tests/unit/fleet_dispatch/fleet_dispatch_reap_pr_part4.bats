@@ -81,15 +81,30 @@ load 'fleet_dispatch_reap_pr'
 # ar-8724: PR 5268 run 48233639630 read FAIL on its ui tier job, whose only failure was the test image the registry
 # did not serve within its 300 s cap, beside a cancelled job, and spent fix-ci tries on a red no fix could clear.
 @test "reap: a PR red only on the test-image pull is rerun once, no fix try; red on it again at that head, fix-ci" {
-  local h1=1111111111111111111111111111111111111111
+  local h1=1111111111111111111111111111111111111111 h2=2222222222222222222222222222222222222222
+  local reg='registry did not serve registry.invalid:5000/kblab-ci/dotfiles/test-image:tmux3.8-fzf0.74.1-20c6d33d33d2-2026-W50 in 306 s (cap 300 s); this job loads from the registry only (no cache restore, no build)'
   pr_item OPEN
   run cmd_reap
   steps_gh
-  jq -cn --arg h "$h1" '[["ui tier (tmux 3.8, container)", "FAILURE", 148065306566, "05:15:44", "05:21:36"], ["fix tests fail on the base", "CANCELLED", 148065306541, "05:15:45", "05:26:02"]]
-    | {headRefOid: $h, statusCheckRollup: map({__typename: "CheckRun", name: .[0], workflowName: "shell tests", status: "COMPLETED", conclusion: .[1],
-        startedAt: "2026-12-09T\(.[3])Z", completedAt: "2026-12-09T\(.[4])Z", detailsUrl: "https://github.com/o/game/actions/runs/48233639630/job/\(.[2])"})}' > "$NOTES_FIXTURE/rollup.json"
   jq -cn '{conclusion: "failure", steps: [{name: "Set up job", conclusion: "success"}, {name: "Run ./.github/actions/test-image", conclusion: "failure"}]}' > "$NOTES_FIXTURE/job.148065306566"
-  ann 148065306566 'registry did not serve registry.invalid:5000/kblab-ci/dotfiles/test-image:tmux3.8-fzf0.74.1-20c6d33d33d2-2026-W50 in 306 s (cap 300 s); this job loads from the registry only (no cache restore, no build)'
+  # pull_rollup <head>: run 48233639630's ui tier job failed in its test-image step, beside a cancelled job
+  pull_rollup() {
+    jq -cn --arg h "$1" '[["ui tier (tmux 3.8, container)", "FAILURE", 148065306566, "05:15:44", "05:21:36"], ["fix tests fail on the base", "CANCELLED", 148065306541, "05:15:45", "05:26:02"]]
+      | {headRefOid: $h, statusCheckRollup: map({__typename: "CheckRun", name: .[0], workflowName: "shell tests", status: "COMPLETED", conclusion: .[1],
+          startedAt: "2026-12-09T\(.[3])Z", completedAt: "2026-12-09T\(.[4])Z", detailsUrl: "https://github.com/o/game/actions/runs/48233639630/job/\(.[2])"})}' > "$NOTES_FIXTURE/rollup.json"
+  }
+  # NEGATIVE CONTROL: the pull line beside a test failure is the code's: fix-ci, no rerun, the verdict stamped
+  pull_rollup "$h2"
+  ann 148065306566 "$reg" 'not ok 3 a pane keeps its title'
+  fix_ended "$h2" FAIL MERGEABLE 48233639630 148065306566,148065306541
+  run cmd_reap
+  assert_output --partial "fix-ci queue item fix-crash (PR o/game#12 red at ${h2:0:12}, try 1 of 2)"
+  refute_output --partial 'rerun queue item'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .steps_read)" "$h2 148065306566,148065306541"
+  agent-queue set fix-crash fix_tries= pr_owner= >/dev/null
+  # PR 5268's red: only the pull line
+  pull_rollup "$h1"
+  ann 148065306566 "$reg"
   fix_ended "$h1" FAIL MERGEABLE 48233639630 148065306566,148065306541
   run cmd_reap
   assert_success
@@ -104,6 +119,7 @@ load 'fleet_dispatch_reap_pr'
   assert_output --partial "fix-ci queue item fix-crash (PR o/game#12 red at ${h1:0:12}, try 1 of 2)"
   assert_equal "$(grep -c 'gh run rerun' "$NOTES_FIXTURE/calls.log")" 1
 }
+
 
 # 2026-11-29: 21 of the last 40 playground heads given a fix-ci try were red only on the merge gate's
 # "re-gate: main changed" line (#3227 spent 7), which the train's next gate clears and no fix can (ar-6427).

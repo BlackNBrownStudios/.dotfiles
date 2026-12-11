@@ -62,10 +62,11 @@ infra_rerun() {
 }
 
 # unstarted_cut <slug> <item json> <head> <red jobs> -- own_parked_pr's second read of a FAIL: true when CI_JQ
-# infra reads the PR's checks as the runners' once each failed job carries its step count and pull verdict
-# (pr-ci.sh pr_ci_steps). A job GitHub failed having run no step lost its runner before it began, and the
-# rollup has no steps, so it read as a code red and spent a fix-ci try (ar-8164); so did a job whose only
-# failure was the test image the registry did not serve (PR 5268 run 48233639630, ar-8724). Read only while some red is a job and this head's one
+# infra reads the PR's checks as the runners' once each failed job carries its step count and pull
+# verdict (pr-ci.sh pr_ci_steps). A job GitHub failed having run no step lost its runner before it
+# began, and the rollup has no steps, so it read as a code red and spent a fix-ci try (ar-8164); so did
+# a job whose only failure was the test image the registry did not serve (PR 5268 run 48233639630,
+# ar-8724). Read only while some red is a job and this head's one
 # rerun (infra_rerun) is left, and once per head and set of red jobs: a read that finds a code red is stamped
 # `steps_read: <head> <jobs>`, so an escalated or re-gate red parked here costs no read each pass. A pr: of
 # several PRs, a read that fails, or one whose head is no longer <head> (a push since reap read it) is no
@@ -207,10 +208,10 @@ stack_held() {
 # stacked chain's sessions waited in place on agent-land's exit 4 for 13h, since winding down spent a land try).
 own_parked_pr() {
   local slug=$1 it=$3 head=$4 owner verb color cause tries human howners esc pr project note where twin why='' clear=()
-  # INFRA (PR_STATE_JQ, or a FAIL whose failed jobs ran no step or stopped at the image pull, unstarted_cut): the runners' red. fix-ci finds
-  # nothing to fix, so two tries were spent and the item sat escalated until a push that never came
-  # (2026-11-25: #3516, #3538 and #3576, every job cancelled at ~617s). Its failed jobs are rerun once per
-  # head (infra_rerun); a head already rerun reads FAIL, so a job the code hangs still reaches fix-ci.
+  # INFRA (PR_STATE_JQ, or a FAIL of jobs that ran no step or stopped at the image pull, unstarted_cut):
+  # the runners' red, where fix-ci finds nothing to fix (2026-11-25: #3516, #3538 and #3576 spent two
+  # tries each, every job cancelled at ~617s). Its failed jobs are rerun once per head (infra_rerun); a
+  # head already rerun reads FAIL, so a job the code hangs still reaches fix-ci.
   if [ "$5" = INFRA ] || { [ "$5" = FAIL ] && [ "$2" != unrecorded ] && unstarted_cut "$slug" "$it" "$head" "${8:--}"; }; then
     [ "$2" = unrecorded ] || ! infra_rerun "$slug" "$it" "$head" "${7:--}" || return 0
     set -- "$1" "$2" "$3" "$4" FAIL "${6:-}" "${7:-}" "${8:-}"

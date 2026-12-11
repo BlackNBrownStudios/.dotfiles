@@ -170,6 +170,12 @@ $(idjob gate FAILURE 7 13 2026-12-07T10:10:05Z 2026-12-07T10:10:09Z)
   # only the failed jobs are read
   run grep -c 'actions/jobs/12' "$BATS_TEST_TMPDIR/calls.log"
   assert_output 0
+  # the gate's annotations gh cannot read decide nothing here: the lost shard still reads infra
+  rm "$BATS_TEST_TMPDIR/ann.13"
+  run stepped <<<"$pr"
+  assert_output 'FAIL true 0,-,2,-'
+  assert_equal "$(pr_ci_steps o/r <<<"$pr" | jq -c '[.statusCheckRollup[] | has("pullCut")]')" '[false,false,false,false]'
+  ann 13 'a shell tests job ended failure'
   # NEGATIVE CONTROL: the shard ran and failed a step, so the red is the code's
   steps 11 success failure
   ann 11 'not ok 3 a pane keeps its title'
@@ -200,6 +206,9 @@ $(idjob 'fix tests fail on the base' CANCELLED 48233639630 148065306541 2026-12-
   ann 148065306566 'docker build failed: COPY failed'
   run stepped <<<"$pr"
   assert_output 'FAIL false 3,-'
+  ann 148065306566 "not ok 3 a pane keeps its title"$'\n'"$reg"
+  run stepped <<<"$pr"
+  assert_output 'FAIL false 3,-'
   # switched off, no annotation is read and the job is the code's
   ann 148065306566 "$reg"
   : > "$BATS_TEST_TMPDIR/calls.log"
@@ -207,7 +216,7 @@ $(idjob 'fix tests fail on the base' CANCELLED 48233639630 148065306541 2026-12-
   assert_output 'FAIL false 3,-'
   run grep -c annotations "$BATS_TEST_TMPDIR/calls.log"
   assert_output 0
-  # annotations gh cannot read print nothing, rc 1: no verdict
+  # annotations gh cannot read, on the job that decides the verdict, print nothing, rc 1: no verdict
   rm "$BATS_TEST_TMPDIR/ann.148065306566"
   run pr_ci_steps o/r <<<"$pr"
   assert_failure 1

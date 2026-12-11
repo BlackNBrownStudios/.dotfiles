@@ -79,12 +79,13 @@ pr_ci_failures() {
 }
 # pr_ci_steps <owner/repo> -> the PR JSON on stdin, each FAILURE check that is a GitHub Actions job given
 # stepCount, the steps the jobs API lists for it, and pullCut: true when it ran steps and every failure
-# annotation is PR_CI_PULL_CUT's (pr_ci_failures), so CI_JQ infra can read one that ran none, or stopped at
-# the image pull, as a cut. A Forgejo status (its URL is no github.com job) and every other check pass
-# unchanged. rc 1, printing nothing, when stdin is not a PR's JSON or gh cannot read a job or its
-# annotations. <owner/repo> may be gh's {owner}/{repo}.
+# annotation is one line of PR_CI_PULL_CUT's (pr_ci_failures), so CI_JQ infra can read one that ran none, or
+# stopped at the image pull, as a cut. A Forgejo status (its URL is no github.com job) and every other check
+# pass unchanged. rc 1, printing nothing, when stdin is not a PR's JSON or gh cannot read a job, or cannot
+# read the annotations of a job whose pull verdict decides infra; one that decides nothing reads as no cut.
+# <owner/repo> may be gh's {owner}/{repo}.
 pr_ci_steps() {
-  local pr ids id n p m=''
+  local pr ids id n p out m='' unread=''
   pr=$(cat)
   ids=$(jq -r '.statusCheckRollup // [] | .[] | select(.conclusion == "FAILURE") | (.detailsUrl // "")
     | capture("^https://github[.]com/[^/]+/[^/]+/actions/runs/[0-9]+/job/(?<j>[0-9]+)") | .j' <<<"$pr" 2>/dev/null) || return 1
@@ -92,14 +93,23 @@ pr_ci_steps() {
     n=$(gh api "repos/$1/actions/jobs/$id" --jq '(.steps // []) | length' 2>/dev/null) && [[ "$n" =~ ^[0-9]+$ ]] || return 1
     p=false
     if [ "$n" -gt 0 ] && [ -n "$PR_CI_PULL_CUT" ]; then
-      p=$(set -o pipefail; pr_ci_failures "$1" "$id" | jq -r 'length > 0 and all(test($ENV.PR_CI_PULL_CUT))') || return 1
+      p=$(set -o pipefail; pr_ci_failures "$1" "$id" |
+        jq -r 'length > 0 and all((contains("\n") | not) and test($ENV.PR_CI_PULL_CUT))') || { p=unread unread=1; }
     fi
     m+="$id $n $p"$'\n'
   done
-  jq -c --slurpfile m <(jq -Rn '[inputs | select(. != "") | split(" ") | {key: .[0], value: {n: (.[1] | tonumber), p: (.[2] == "true")}}] | from_entries' <<<"$m") \
+  out=$(jq -c --slurpfile m <(jq -Rn '[inputs | select(. != "") | split(" ") | {key: .[0], value: {n: (.[1] | tonumber), p: .[2]}}] | from_entries' <<<"$m") \
     '$m[0] as $m | .statusCheckRollup |= (. // [] | map((first((.detailsUrl // "") | capture("/job/(?<j>[0-9]+)") | .j) // null) as $j
     | if .conclusion == "FAILURE" and $j != null and $m[$j] != null
-      then . + {stepCount: $m[$j].n} + (if $m[$j].p then {pullCut: true} else {} end) else . end))' <<<"$pr"
+      then . + {stepCount: $m[$j].n} + ({"true": {pullCut: true}, "unread": {pullCut: "unread"}}[$m[$j].p] // {}) else . end))' <<<"$pr") || return 1
+  [ -n "$unread" ] || { printf '%s\n' "$out"; return 0; }
+  # An unread job decides the verdict when the red reads infra with it a pull cut and not without it (ar-8724 review:
+  # a lost runner's red beside its gate, whose annotations gh failed to read, must still read infra).
+  if ! jq -e "$CI_JQ"' infra' <<<"$out" >/dev/null &&
+    jq -e "$CI_JQ"' .statusCheckRollup |= map(if .pullCut == "unread" then .pullCut = true else . end) | infra' <<<"$out" >/dev/null; then
+    return 1
+  fi
+  jq -c '.statusCheckRollup |= map(if .pullCut == "unread" then del(.pullCut) else . end)' <<<"$out"
 }
 # shellcheck disable=SC2034  # read by the scripts that source it
 CI_JQ='def red_re: "FAIL|ERROR|CANCEL|TIMED_OUT|ACTION_REQUIRED";
