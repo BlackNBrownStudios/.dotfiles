@@ -104,6 +104,9 @@ pub struct Item {
     /// `0 to 1000`, `true, false` or the allowed values; empty when the registry gives none.
     pub range: String,
     pub description: String,
+    /// The longer text behind the one-line description; empty when the registry gives none.
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub detail: Shown,
     /// The human's dated reason for its default, from its conf (`settings why`); empty when none.
     pub why: String,
     pub reader: String,
@@ -423,6 +426,7 @@ fn item(s: &Settings, k: &Setting) -> Item {
         values: k.values.clone().unwrap_or_default(),
         range: range(k),
         description: k.description.clone().unwrap_or_default(),
+        detail: k.detail.clone().unwrap_or_else(|| Shown::note("")),
         why: k.why.clone().unwrap_or_default(),
         reader: k.reader.clone().unwrap_or_default(),
         scope: k.scope.clone().unwrap_or_default(),
