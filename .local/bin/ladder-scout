@@ -90,5 +90,5 @@ while read -r source kind _; do
 done < <(grep -vE '^[[:space:]]*(#|$)' "$SOURCES")
 
 if [[ -n "$scout_bad" ]]; then scout_report FAILED "$scout_bad"; exit 1; fi
-tally="$scout_sent gap row(s) filed or already open, $scout_kept kept as improvements, $scout_held held by the board's intake"
-if (( scout_sent + scout_kept )); then scout_report WORKED "$tally"; elif (( scout_held )); then scout_report NOOP "$tally"; else scout_report NOOP "no gap row filed"; fi
+tally=$(scout_tally gap)
+if (( scout_sent + scout_inboxed + scout_kept )); then scout_report WORKED "$tally"; elif (( scout_held )); then scout_report NOOP "$tally"; else scout_report NOOP "no gap row filed"; fi
