@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # fleet-bench, cleanup holds (lib/reds.sh hold_*): the merge blamed when main goes red, fleet-liveness holds, and the hold rows triage keeps.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
-# shard-seconds: 22 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 26 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -453,4 +453,50 @@ liveness_runner() {
   run "$SUBJECT" reds --json
   run jq -rs 'map("\(.slug) \(.red) \(.outcome)") | .[]' <<<"$output"
   assert_output "$(printf '%s\n' "fixit hold liveness-$((T0 - 3600)) still red" 'a cleanup chore(x): a went red')"
+}
+
+@test "hold: a ci red files one row, and once its fix landed no pass files or reopens one, and an open twin closes (ar-8889)" {
+  # NEGATIVE CONTROL: the red stays in hold_reds until main's next run of its workflow, so every pass
+  # after the fix landed reopened or filed its row again: eight rows for ci-b943549e-fleet-agent-image.
+  hold_setup
+  cleanup a -7200 5 b943549e .local/bin/tool
+  CI_NAME='fleet-agent image' ci 1 success zzz00000 -7300
+  CI_NAME='fleet-agent image' ci 2 failure b943549e -7000
+  echo 'denied: installation not allowed to write' > "$GHD/log.2"
+  key='fix(hold): ci-b943549e-fleet-agent-image went red'
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run grep -cF -- "--agent add $key after cleanup merge a (PR 5 at b943549e)" "$NLOG"
+  assert_output 1
+  run grep -cF -- "$key" "$BOARD"
+  assert_output 1
+  # the fix lands: its item is done with a PR, and agent-land closes its row
+  id=$(grep -F -- "$key" "$BOARD" | grep -o 'id:[a-z]*-[0-9]*' | cut -d: -f2)
+  [ -n "$id" ]
+  grep -vF -- "$key" "$BOARD" > "$BOARD.new" && mv "$BOARD.new" "$BOARD"
+  red_item "$id" done "$key after cleanup merge a (PR 5 at" -3000 -600 o/r#9 eee55555 ok "red cause:x"
+  : > "$NLOG"
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  assert_output --partial "triage: $key has a landed fix: no row"
+  run grep -cF -- "--agent add $key" "$NLOG"
+  assert_output 0
+  # and with the closed row in the board feed, a pass does not reopen it either
+  closed_feed "personal agent-runtime $id 2026-12-09 $key after cleanup merge a (PR 5 at b943549e): x"
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run grep -cF -- "$key" "$NLOG"
+  assert_output 0
+  run grep -cF -- "$key" "$BOARD"
+  assert_output 0
+  # a twin a pass filed before the fix landed is closed, not kept
+  board_row ' ' "$key after cleanup merge a (PR 5 at b943549e): x"
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run grep -cF -- "--agent done $key" "$NLOG"
+  assert_output 1
+  run grep -cF -- "$key" "$BOARD"
+  assert_output 0
 }
