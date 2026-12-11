@@ -143,6 +143,8 @@ pub struct Session {
     pub items: Vec<String>,
     /// The digit that accepts the plan, while its pane shows the plan dialog.
     pub approve_key: Option<char>,
+    /// Claude's raw status (`busy`, `idle`, `waiting`, `shell`); `waiting` is a dialog or prompt open.
+    pub status: String,
 }
 
 impl From<&agent::Agent> for Session {
@@ -160,6 +162,7 @@ impl From<&agent::Agent> for Session {
             session_id: a.session_id.clone(),
             items: Vec::new(),
             approve_key: None,
+            status: a.status.clone(),
         }
     }
 }
