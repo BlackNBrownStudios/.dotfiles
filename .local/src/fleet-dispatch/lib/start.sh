@@ -80,6 +80,9 @@ stack_base() {
   [ $# -eq 3 ] || { say "start: ${!#} is stacked on ${on// /, }: one worktree builds on one open PR; it starts once all but one have merged"; return 1; }
   ref=${1#*=}
   dir=$(so_pr_dir "$ref" "$2")
+  # No checkout of the PR's repo here: cutting in the item's own repo fails `wt new` every pass (ar-9123).
+  [ -n "$dir" ] || [[ ! "$ref" =~ ^[^/]+/([^/#]+)#[0-9]+$ ]] || so_dir_has_repo "$cwd" "${BASH_REMATCH[1]}" ||
+    { say "start: $3 is stacked on $ref, and this host has no checkout of ${BASH_REMATCH[1]} in the project map's paths; it stays queued until one is cloned and mapped"; return 1; }
   sha=$(so_pr_view "$ref" "$dir" headRefOid .headRefOid) && [ -n "$sha" ] ||
     { say "start: could not read the head of $ref, which $3 is stacked on; it stays queued"; return 1; }
   if [ -n "$dir" ] && pk=$(repo_key "$dir") && ck=$(repo_key "$cwd") && [ "$pk" != "$ck" ]; then
