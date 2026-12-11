@@ -94,7 +94,7 @@ prs_fill() {
   [ ! -f "$2.failed" ] || blind_row
 }
 
-# prs_for_fill <dir> <key>: prs_for's rows, under pass_fill, with its trains, queue, slot and failed files beside <key>.
+# prs_for_fill <dir> <key>: prs_for's rows, under pass_fill, with its trains, queue, slot, merge queue, items and failed files beside <key>.
 prs_for_fill() {
   local dir="$1" key="$2" repo out rows rc=0
   repo="$(so_checkout_store_key "$dir" 2>/dev/null)" || return 0
@@ -114,6 +114,9 @@ prs_for_fill() {
         <<<"$out" > "$key.queued" 2>/dev/null || { : > "$key.queued"; unreadable "PR store labels ($repo)"; }
     [ -z "$FLEET_SLOT_LABEL" ] || jq -r --arg l "$FLEET_SLOT_LABEL" '.[] | select(.state == "OPEN" and ((.labels // []) | index($l))) | .number' \
         <<<"$out" > "$key.slot" 2>/dev/null || { : > "$key.slot"; unreadable "PR store labels ($repo)"; }
+    # The open PRs in GitHub's merge queue at the store's last sync (merge_queued), one number a line.
+    jq -r '.[] | select(.state == "OPEN" and .merge_queue == true) | .number' \
+        <<<"$out" > "$key.mq" 2>/dev/null || { : > "$key.mq"; unreadable "PR store merge queue ($repo)"; }
     # Each open PR's first body `Item:` slug (the store's `items`), "number \t slug": the one gate-line.py seats a PR by (pr_item).
     jq -r '.[] | select(.state == "OPEN" and ((.items // []) | length) > 0) | [.number, .items[0]] | @tsv' \
         <<<"$out" > "$key.items" 2>/dev/null || { : > "$key.items"; unreadable "PR store items ($repo)"; }
@@ -167,6 +170,14 @@ queued_in() {
   key="$(prs_key "$1")" || return 1
   prs_fill "$1" "$key"
   [ -f "$key.queued" ] && grep -qxF "$2" "$key.queued"
+}
+
+# merge_queued <dir> <pr> -> true when PR #<pr> of <dir>'s repo sat in GitHub's merge queue at the PR store's last sync.
+merge_queued() {
+  local key
+  key="$(prs_key "$1")" || return 1
+  prs_fill "$1" "$key"
+  [ -f "$key.mq" ] && grep -qxF "$2" "$key.mq"
 }
 
 # pr_queue_depth <dir> -> how many open PRs of <dir>'s repo carry FLEET_QUEUE_LABEL in the PR store, or nothing
@@ -719,7 +730,8 @@ head_covers() {
 # pr_wait <git> <pr state> <sibling repo> <clone> <ci> <pr> <head oid> <chain> [<queue lines: q_row> <item slugs> <base health>] -> two lines: the landing-slot wait, then
 # the wait the bucket reads (empty when none). A PR of this clone's repo riding an open landing train waits on that
 # train's gate, one queued for the landing slot waits its turn, and one the slot holder refused waits on that holder
-# (slot_refuser), unless its own Checks are red past the slot's refusal (git_facts left ci FAIL). A green or unknown-CI PR whose item is `after:` an item that is not done (<chain>,
+# (slot_refuser), unless its own Checks are red past the slot's refusal (git_facts left ci FAIL). A green or unknown-CI PR in
+# GitHub's merge queue (merge_queued) waits on that queue, which merges it unless its merge_group run fails (ar-9157). Past that, a green or unknown-CI PR whose item is `after:` an item that is not done (<chain>,
 # chain_hold) waits on it, not STALLED green, not merged (ar-4420); its red gate line is open_pr_ci's. Past those, a green
 # or unknown-CI PR carries its item's validate verdict (validate_hold): a live validate item on its head is a wait, and a
 # fail on its head is "failed <slug>", never landable (ar-5286). The fail's `review` status is no CI (pr-ci.sh). A red PR whose base reads RED
@@ -735,7 +747,8 @@ pr_wait() {
   fi
   w="$land"
   if [ -z "$w" ]; then case "$ci" in FAIL | PENDING | NOSTART) ;; *)
-    if [ -n "$chain" ]; then w="after: $chain"; else w="$(validate_hold "${9:-}" "${10:--}" "$oid" "$gd")"; fi ;; esac; fi
+    if [ "$gd" != - ] && merge_queued "$gd" "$pr"; then w="GitHub's merge queue"
+    elif [ -n "$chain" ]; then w="after: $chain"; else w="$(validate_hold "${9:-}" "${10:--}" "$oid" "$gd")"; fi ;; esac; fi
   if [ -z "$w" ] && [ "$ci" = FAIL ] && [ "${11:--}" = RED ] && [ "$gd" != - ] && h="$(base_red_owner "$gd" "$pr" "${9:-}" "${10:--}")" &&
     [ -n "$h" ]; then w="base red, owned by $h"; fi
   printf '%s\n%s\n' "$land" "$w"

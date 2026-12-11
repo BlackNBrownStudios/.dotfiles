@@ -25,8 +25,17 @@ setup() {
   # with -i behind an ETag of the file's md5 (and a 304, exit 1, when the caller already has it).
   # A missing file is GitHub's 404; $GHD/fail-<owner>_<name> fails every call for that repo
   # with its content as the error, HTTP 502 when empty; $GHD/<path>.fail fails that one path.
+  # gh api graphql -f query=... -f owner=<o> -f name=<n>: logged as "graphql <o>/<n>", serves
+  # $GHD/graphql-<o>_<n>, else a repo with no merge queue; $GHD/graphql-<o>_<n>.fail fails it.
   gh_script <<EOF
 shift; inc=; inm=
+if [ "\$1" = graphql ]; then
+  o=; n=; for a; do case "\$a" in owner=*) o="\${a#owner=}" ;; name=*) n="\${a#name=}" ;; esac; done
+  echo "graphql \$o/\$n" >> "$GHD/calls"
+  [ -e "$GHD/graphql-\${o}_\$n.fail" ] && { echo "HTTP 502" >&2; exit 1; }
+  [ -f "$GHD/graphql-\${o}_\$n" ] && exec cat "$GHD/graphql-\${o}_\$n"
+  echo '{"data":{"repository":{"mergeQueue":null}}}'; exit 0
+fi
 while [ \$# -gt 1 ]; do case "\$1" in -i) inc=1 ;; -H) shift; inm="\${1#If-None-Match: }" ;; esac; shift; done
 echo "\$1\${inm:+ (conditional)}" >> "$GHD/calls"
 r="\$(echo "\$1" | cut -d/ -f2-3 | tr / _)"

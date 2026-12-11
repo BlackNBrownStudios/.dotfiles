@@ -91,6 +91,24 @@ def gh_page(path, etag=None, missing=None):
     raise gh_fail(path, p.stderr or raw, p.returncode)
 
 
+def gh_graphql(query, **fields):
+    """gh api graphql's `data` for `query`, each of `fields` passed as a string variable (-f). An answer
+    with `errors` is an error, as a REST failure is."""
+    args = [a for k, v in fields.items() for a in ("-f", f"{k}={v}")]
+    try:
+        p = subprocess.run([GH, "api", "graphql", "-f", f"query={query}", *args], capture_output=True,
+                           text=True, timeout=GH_CALL_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        raise GhError(f"gh api graphql: no answer in {GH_CALL_TIMEOUT_S}s")
+    try:
+        body = json.loads(p.stdout)
+    except ValueError:
+        body = None
+    if p.returncode == 0 and isinstance(body, dict) and not body.get("errors") and body.get("data") is not None:
+        return body["data"]
+    raise gh_fail("graphql", p.stderr or p.stdout, p.returncode)
+
+
 def gh_bytes(path):
     """gh api <path>'s raw body: an artifact's zip."""
     p = gh_run(path, text=False)

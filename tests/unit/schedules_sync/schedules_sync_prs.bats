@@ -91,6 +91,35 @@ label = "ubuntu-*"'
   assert_output 3
 }
 
+@test "PR store: an open PR in GitHub's merge queue reads merge_queue true; a failed queue read leaves it unknown and the sync OK; no open PR asks nothing (ar-9157)" {
+  prs_page o/game "$(gh_pr 8 open null feat-a)" "$(gh_pr 7 open null feat-b)" "$(gh_pr 5 closed 2025-11-06T05:00:00Z feat-c)"
+  echo '{"data":{"repository":{"mergeQueue":{"entries":{"nodes":[{"pullRequest":{"number":8}},{"pullRequest":{"number":5}}]}}}}}' > "$GHD/graphql-o_game"
+  run "$SUBJECT"
+  assert_success
+  run jq -c '.repos["o/game"].merge_queue' "$PRS/sync.json"
+  assert_output '[5,8]'
+  run "$SUBJECT" prs o/game
+  assert_success
+  assert_equal "$(jq -c 'map([.number, .merge_queue])' <<<"$output")" '[[8,true],[7,null],[5,null]]'
+  run grep -c '^graphql o/game$' "$GHD/calls"
+  assert_output 1
+  # negative control: a failed read drops what the last one said, so a PR never reads queued on an old answer
+  touch "$GHD/graphql-o_game.fail"
+  run "$SUBJECT" sync-prs o/game
+  assert_success
+  run jq -c '.repos["o/game"] | [has("merge_queue"), .error]' "$PRS/sync.json"
+  assert_output '[false,null]'
+  run "$SUBJECT" prs o/game
+  assert_equal "$(jq -c 'map(.merge_queue)' <<<"$output")" '[null,null,null]'
+  # a store with no open PR never asks for the queue
+  prs_page o/empty "$(gh_pr 4 closed 2025-11-06T04:00:00Z feat-d)"
+  : > "$GHD/calls"
+  run "$SUBJECT" sync-prs o/empty
+  assert_success
+  run grep -c '^graphql' "$GHD/calls"
+  assert_output 0
+}
+
 @test "PR store: a revert names only the PRs right after its word or in its quoted title, not a ref later in the line (ar-2636)" {
   prs_page o/game "$(gh_pr 9 closed 2025-11-06T11:00:00Z restore 'chore: restore burst-3' $'Reverts #1509: burst-3 goes back. The volume from #1510 is unchanged.')" \
     "$(gh_pr 8 closed 2025-11-06T10:00:00Z revert-y 'Revert "feat: y (#6)"')" \
