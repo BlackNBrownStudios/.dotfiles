@@ -1008,7 +1008,7 @@ mod tests {
         let j = prs(1_796_688_000, &r).unwrap();
         assert_eq!(
             classes(&j),
-            ["h/o/a#4 none", "o/a#4 stranded", "o/b#4 stranded"]
+            ["h/o/a#4 none", "o/a#4 mirror", "o/b#4 stranded"]
         );
         assert_eq!(canon_ref("O/A#4", &r.forgejo), "h/o/a#4");
         assert_eq!(canon_ref("h/o/a#4", &r.forgejo), "h/o/a#4");
