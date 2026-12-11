@@ -99,7 +99,7 @@ load 'fleet_dispatch_run_harness'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   refute_output --partial 'started queue item wf-pr'
   [ -n "$(qitem queued wf-pr)" ] || fail "the item left the queue with no scoped host: $output"
-  assert_output --partial 'workflow scope: wf-pr (its PR changes .github/workflows (needs:workflow-scope)'
+  assert_output --partial 'workflow scope: wf-pr (its work may change .github/workflows (needs:workflow-scope)'
   # Negative control: the same item untagged is placed (here, which has room).
   agent-queue set wf-pr tags="size/s" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
