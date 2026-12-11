@@ -697,10 +697,11 @@ load 'main'
   row game agent gr-5 "- [ ] check(alert): game Disk firing since 2026-11-25 $T <!-- id:gr-5 -->"
   # 2026-12-10: inbox-triage filed the alert row as written, `#from/fleet-bench` first, and the fill queued it untagged
   row game agent gr-6 "- [ ] #from/fleet-bench check(alert): HomelabBackupStale forgejo-backup-pull firing $T <!-- id:gr-6 -->"
+  row game agent gr-7 "- [ ] #from/fleet-bench #requested check(watch): game-gate-age tripped since 2026-12-10, expected: x $T <!-- id:gr-7 -->"
   : > "$NOTES_FIXTURE/board.rows"
-  for k in gr-1 gr-3 gr-5 gr-6; do board_row game agent "$k" '[]' '[]'; done
+  for k in gr-1 gr-3 gr-5 gr-6 gr-7; do board_row game agent "$k" '[]' '[]'; done
   # 2026-11-30: the judge read the owned red as a dispatch, and the fill queued it with no cause tag
-  verdict game agent gr-1 dispatch; verdict game agent gr-3 dispatch S 3; verdict game agent gr-5 dispatch; verdict game agent gr-6 dispatch
+  verdict game agent gr-1 dispatch; verdict game agent gr-3 dispatch S 3; verdict game agent gr-5 dispatch; verdict game agent gr-6 dispatch; verdict game agent gr-7 dispatch
   export KPI_BOARD=game
   run picks "$(all_open)" 5
   assert_success
@@ -716,7 +717,7 @@ load 'main'
   export KPI_BOARD=agent-runtime
   run picks "$(all_open)" 5
   assert_success
-  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'gr-1,gr-5,gr-6'
+  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'gr-1,gr-5,gr-6,gr-7'
   run t3_ready "$(all_open)"
   assert_success
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'gr-3'
@@ -734,16 +735,17 @@ load 'main'
   row game agent gf-7 "- [ ] fix(unit): agentctl@x.service failed: exit-code $T <!-- id:gf-7 -->"
   row game agent gf-8 "- [ ] check(red): runner foo is red $T <!-- id:gf-8 -->"
   row game agent gf-9 "- [ ] feat(x): plain work $T <!-- id:gf-9 -->"
+  row game agent gf-10 "- [ ] #from/fleet-bench fix(hold): liveness-y went red $T <!-- id:gf-10 -->"
   : > "$NOTES_FIXTURE/board.rows"
-  for i in 1 2 3 4 5 6 7 8 9; do board_row game agent "gf-$i" '[]' '[]'; done
+  for i in 1 2 3 4 5 6 7 8 9 10; do board_row game agent "gf-$i" '[]' '[]'; done
   # 2026-12-03: triage reopened the closed unit row while ar-5746 held its cause, and the fill queued it untagged
-  for i in 1 2 3 4 5 6 8 9; do verdict game agent "gf-$i" dispatch; done
+  for i in 1 2 3 4 5 6 8 9 10; do verdict game agent "gf-$i" dispatch; done
   verdict game agent gf-7 dispatch S 3
   # the route table (lib/triage-routes.sh): an agent route for every keyed row but the runner red and the lesson guard
   export TRIAGE_ROUTES="$SANDBOX/triage-routes"
   printf '%s\tagent\t-\tfix it\t-\n' '^fix\((unit|runner|hold|logs)\): ' '^check\(red\): watch ' > "$TRIAGE_ROUTES"
   export KPI_BOARD=game
-  run picks "$(all_open)" 9
+  run picks "$(all_open)" 10
   assert_success
   assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'gf-6,gf-8,gf-9'
   run t3_ready "$(all_open)"
@@ -751,17 +753,17 @@ load 'main'
   assert_output ''
   # negative control: on a board triage does not file on, the fill is each row's only promoter
   export KPI_BOARD=agent-runtime
-  run picks "$(all_open)" 9
+  run picks "$(all_open)" 10
   assert_success
-  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'gf-1,gf-2,gf-3,gf-4,gf-5,gf-6,gf-8,gf-9'
+  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'gf-1,gf-10,gf-2,gf-3,gf-4,gf-5,gf-6,gf-8,gf-9'
   run t3_ready "$(all_open)"
   assert_success
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'gf-7'
   # an unreadable route table: triage_promote queues none of them, so the fill still may
   export KPI_BOARD=game TRIAGE_ROUTES="$SANDBOX/no-such-routes"
-  run picks "$(all_open)" 9
+  run picks "$(all_open)" 10
   assert_success
-  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'gf-1,gf-2,gf-3,gf-4,gf-5,gf-6,gf-8,gf-9'
+  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'gf-1,gf-10,gf-2,gf-3,gf-4,gf-5,gf-6,gf-8,gf-9'
 }
 
 @test "human lane: the board worker judges a human row, so a human row is a candidate; an epic on it is never judged (ar-7225)" {

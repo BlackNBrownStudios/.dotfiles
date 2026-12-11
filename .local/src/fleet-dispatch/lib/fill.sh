@@ -429,8 +429,10 @@ row_item_tags() {
   for pair in requested:requested needs/cluster:needs:cluster; do
     [[ " $tags " != *" ${pair#*:} "* && "$words" =~ (^|[[:space:]])#${pair%%:*}([[:space:]]|$) ]] && tags="${tags:+$tags }${pair#*:}"
   done
-  # The row's words after its checkbox and any leading hashtags (`#from/fleet-bench check(alert): ...`).
-  if [[ "$words" =~ ^(-\ \[.\]\ )?(#[^[:space:]]+[[:space:]]+)*check\(alert\):\  ]]; then
+  # The row's words after its checkbox and its leading #tags (LEAD_TAGS_ERE: `#from/fleet-bench check(alert): ...`).
+  [[ "$words" =~ ^-\ \[.\]\ (.*)$ ]] && words=${BASH_REMATCH[1]}
+  [[ "$words" =~ $LEAD_TAGS_ERE ]] && words=${words:${#BASH_REMATCH[0]}}
+  if [[ "$words" == 'check(alert): '* ]]; then
     for t in red alert; do [[ " $tags " == *" $t "* ]] || tags="${tags:+$tags }$t"; done
   fi
   printf '%s\n' "$tags"

@@ -50,6 +50,10 @@ WATCH_ROW_ERE='[^ :()]+\([^ :()]+\)'
 WATCH_ROW_RESERVED_ERE='^(check\([a-z0-9-]+\)|fix\((hold|logs|unit|runner)\))$'
 # shellcheck disable=SC2034 # read by the scripts that source this file
 BOARD_KEY_ERE='^(check\(watch\): [^ ]+ tripped since|'"$WATCH_ROW_ERE"': [^ ]+ flipped red [0-9]{4}-[0-9]{2}-[0-9]{2}|check\(alert\): [^ ]+ [^ ]+ firing|check\(red\): [^ ]+( [^ ]+)? is red|check\(lesson\): guard [0-9a-f]{8}:|fix\(hold\): [^ ]+ went red|fix\(logs\): [^ ]+ error [0-9a-f]{8}:|fix\(unit\): [^ ]+\.[a-z]+ failed|fix\(runner\): [^ ]+ is )'
+# LEAD_TAGS_ERE: a row text's leading #tags. A writer's keyed row is filed as written, so its text opens with
+# `#from/fleet-bench` (ar-8344); every reader of a key cuts these first (board_key_rows, upsert_closed, fleet-dispatch
+# ROW_JQ row_words and row_item_tags), so all of them read one row as one key (ar-8618, ar-8873, ar-8927).
+LEAD_TAGS_ERE='^(#[^[:space:]]+[[:space:]]+)+'
 WATCH_KEY_ERE='^(check\(watch\): ([A-Za-z0-9._-]+)|'"$WATCH_ROW_ERE"': ([A-Za-z0-9._-]+) flipped red [0-9]{4}-[0-9]{2}-[0-9]{2})'
 
 watch_row_ok() {
@@ -68,7 +72,6 @@ key_watch() {
 board_key_rows() {
   local rows
   rows=$(${BENCH_NOTES_CMD:-notes} ptask "$1" --agent list --all) || return
-  # A writer's keyed row is filed as written, so its text opens with `#from/fleet-bench` (ar-8344):
-  # the leading #tags are cut from the text column, so a row is found by its key (ar-8618: 11 twins).
-  cut -f1-4 <<<"$rows" | awk -F'\t' -v OFS='\t' '{ sub(/^(#[^ \t]+[ \t]+)+/, "", $3); print }'
+  # The leading #tags (LEAD_TAGS_ERE) are cut from the text column, so a row is found by its key (ar-8618: 11 twins).
+  cut -f1-4 <<<"$rows" | awk -F'\t' -v OFS='\t' -v lead="$LEAD_TAGS_ERE" '{ sub(lead, "", $3); print }'
 }

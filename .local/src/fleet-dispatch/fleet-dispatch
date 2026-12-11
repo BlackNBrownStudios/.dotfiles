@@ -218,6 +218,7 @@ HERE=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 # shellcheck source=../lib/triage-routes.sh
 . "$HERE/../lib/triage-routes.sh"   # triage_queued_rows: the keyed rows triage_promote queues, for triage_queued_json
 BOARD_KEY_JQ=$(jq -rn --arg e "$BOARD_KEY_ERE" '$e | tojson')   # that ERE as a jq string literal, for ROW_JQ's bench_keyed
+LEAD_TAGS_JQ=$(jq -rn --arg e "$LEAD_TAGS_ERE" '$e | tojson')   # a row's leading #tags, for ROW_JQ's row_words
 WATCH_KEY_JQ=$(jq -rn --arg e "$WATCH_KEY_ERE" '$e | tojson')   # a watch red's key, either shape, for ROW_JQ's triage_red
 # shellcheck source=../src/agent-run/lib/sandbox.sh
 . "$HERE/../src/agent-run/lib/sandbox.sh"
@@ -465,10 +466,10 @@ def plan_tagged: any(.tags[]?; . == "plan");
 # `row:` key, `<row>: <name> flipped red <day>`) or an alert (`check(alert): `). Its route skill
 # defines its scope and the expect line of its watch its done state, so it is never unclear (policy.md
 # `clear`): an `unclear` skip of one takes no plan exit and picks reads past it (ar-5240).
-# row_words: the row'"'"'s words after its checkbox and any leading #tags, as board_key_rows cuts them: a writer'"'"'s keyed
-# row is filed as written (`#from/fleet-bench check(alert): ...`, ar-8344), and read with the tag the alert row was no
-# triage_red, so the fill queued it with no cause tag and triage reopened it on its close (ar-8927).
-def row_words: (.raw // .text // "") | sub("^- \\[.\\] "; "") | sub("^(#[^ \t]+[ \t]+)+"; "");
+# row_words: the row'"'"'s words after its checkbox and its leading #tags (LEAD_TAGS_ERE), as triage reads its key. Read
+# with the tag, a `#from/fleet-bench check(alert): ...` row was no triage_red, so the fill queued it with no cause tag
+# and triage reopened it on its close (ar-8927).
+def row_words: (.raw // .text // "") | sub("^- \\[.\\] "; "") | sub('"$LEAD_TAGS_JQ"'; "");
 def triage_red: row_words | test("^check\\(alert\\): ") or test('"$WATCH_KEY_JQ"');
 # triage_queued: a red row on the board fleet-triage files on (KPI_BOARD, lib/board-keys.sh) whose one promoter is
 # triage_promote: a watch or alert row (triage_red), or a keyed row whose route queues it (the jq named arg
