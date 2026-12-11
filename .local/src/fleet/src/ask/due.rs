@@ -173,7 +173,7 @@ pub fn rejudge_missed(env: &Env) {
         if a.parked(now) {
             continue;
         }
-        let (id, why, was_live) = (a.get("id"), a.get("judge_reason"), live_untried(&cells, &a));
+        let (why, was_live) = (a.get("judge_reason"), live_untried(&cells, &a));
         let reason = if a.get("judge").is_empty() || was_live {
             if m >= ripe {
                 continue;
@@ -185,37 +185,50 @@ pub fn rejudge_missed(env: &Env) {
         } else {
             continue;
         };
-        // The verdict it keeps, put back when the guard ends the call.
-        let kept = judge::verdict_text(env, &a);
         if was_live {
-            if in_dialog_or_unknown(id, a.get("claude_session")) {
-                continue;
+            // A session in a dialog holds its ask; the next one in line may go this pass.
+            if rejudge_live(env, &cells, &f, &a, &reason) {
+                return;
             }
-            fm_set(&f, &[(LIVE_RETRIED, &env.now_iso())]);
+            continue;
         }
-        let said = rejudge(env, &f, Some(&reason));
-        let after = env.ask(&f);
-        if was_live {
-            let timed_out = after.get("judge") == "error" && after.get("judge_reason") == reason;
-            if timed_out && after.get("status") == "pending" {
-                judge::verdict_put(env, &f, &kept);
-            }
-            let left = if said.starts_with("answered ") {
-                "answered by the judge"
-            } else if timed_out {
-                "left with the human: the judge call timed out, so its verdict stays as it was"
-            } else if left_live(&cells, &after) {
-                "left with the human: the judge's answer did not take"
-            } else {
-                "acted on its new verdict"
-            };
-            eprintln!("agent-ask: {id} {said}: its live verdict was left pending, judged again and {left}");
-        } else if after.get("judge").is_empty() {
-            // Still no verdict (a budget stop, a judge that wrote none): the back of the line next pass.
+        rejudge(env, &f, Some(&reason));
+        // Still no verdict (a budget stop, a judge that wrote none): the back of the line next pass.
+        if env.ask(&f).get("judge").is_empty() {
             sys::run(&["touch", "--", &f.to_string_lossy()], &Opt::quiet());
         }
         return;
     }
+}
+
+/// Judge again, once, the left-live ask `a` in `file`, under the guard with `reason`, and say how it
+/// ended. Its answer is typed into the asker's pane, so a session in a dialog (or one the bridge
+/// cannot read) keeps it for the next pass: false then, with nothing called. A guard that ends the
+/// call puts the verdict the ask kept back, so the timeout never reads as one at post.
+fn rejudge_live(env: &Env, cells: &[delay::Cell], file: &Path, a: &Ask, reason: &str) -> bool {
+    let id = a.get("id");
+    if in_dialog_or_unknown(id, a.get("claude_session")) {
+        return false;
+    }
+    let kept = judge::verdict_text(env, a);
+    fm_set(file, &[(LIVE_RETRIED, &env.now_iso())]);
+    let said = rejudge(env, file, Some(reason));
+    let after = env.ask(file);
+    let timed_out = after.get("judge") == "error" && after.get("judge_reason") == reason;
+    if timed_out && after.get("status") == "pending" {
+        judge::verdict_put(env, file, &kept);
+    }
+    let left = if said.starts_with("answered ") {
+        "answered by the judge"
+    } else if timed_out {
+        "left with the human: the judge call timed out, so its verdict stays as it was"
+    } else if left_live(cells, &after) {
+        "left with the human: the judge's answer did not take"
+    } else {
+        "acted on its new verdict"
+    };
+    eprintln!("agent-ask: {id} {said}: its live verdict was left pending, judged again and {left}");
+    true
 }
 
 /// Judge every pending ask in `scope` (`--all` or a project) again and answer or arm the live ones.
