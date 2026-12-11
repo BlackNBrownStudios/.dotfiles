@@ -20,8 +20,8 @@ kpi_live() {
   par_go close close_start_kpi "$1"
   churn_go
   par_wait
-  mapfile -t no < <(par_failed asks events merges)
-  bench_store kpi-live --at "$1" "${no[@]}" --events "$PAR/events" --merges "$PAR/merges" \
+  mapfile -t no < <(par_failed asks merges)
+  bench_store kpi-live --at "$1" "${no[@]}" --ingest "$BENCH_INGEST" --merges "$PAR/merges" \
     --asks "$PAR/asks" --comms "$PAR/comms" --judge "$PAR/judge" --owners "$PAR/owners" --parity "$PAR/parity" \
     --starts "$CLAUDE_STARTUP_LOG" --calls "$BENCH_CALLS" --pool "$PAR/pool" --close "$PAR/close"
 }
@@ -45,16 +45,12 @@ pool_reads() {
   done
 }
 
-# churn_go -> starts the churn inputs' sections (store churn, src/bench/churn.rs): events,
-# agent-runtime's chain events (churn_events), and merges, the dotfiles merge dates. par_failed marks
-# each read that failed, so its KPIs read null, never 0.
+# churn_go -> starts the churn inputs' section (store churn, src/bench/churn.rs): merges, the dotfiles
+# merge dates; the chain events are read by the binary (src/bench/events.rs). par_failed marks a read
+# that failed, so its KPIs read null, never 0.
 churn_go() {
-  par_go events churn_events
   par_go merges no_stderr $BENCH_CHURN_MERGES_CMD
 }
-
-# churn_events -> agent-runtime's chain events; fails when the event log cannot be read.
-churn_events() { [ -r "$BENCH_INGEST" ] || return 1; inflow_events agent-runtime; return 0; }
 
 # churn_reads <cmd> <arg>... -> cmd with the churn inputs added.
 churn_reads() {
@@ -63,8 +59,8 @@ churn_reads() {
   par_open || return 1
   churn_go
   par_wait
-  mapfile -t no < <(par_failed events merges)
-  "$@" "${no[@]}" --events "$PAR/events" --merges "$PAR/merges"
+  mapfile -t no < <(par_failed merges)
+  "$@" "${no[@]}" --ingest "$BENCH_INGEST" --merges "$PAR/merges"
 }
 
 # close_start_kpi <now> -> {close_to_start_p90_s: {"7d", "28d", n}}: p90 seconds from a close that left a start
@@ -967,110 +963,26 @@ cmd_kpi() {
   elif [ "$json" = 1 ]; then jq -c . <<<"$t"; else kpi_table "$t"; fi
 }
 
-# inflow_events <project> -> the chain event log's row events of one project's agent lane that say where a row
-# came from or how it ended (added, filed, done, settled, dropped, dup, reopened), one JSON object a line.
-# A row filed through the outbox arrives as an `added` from outbox with no id and no lane: its project is the
-# #p: tag and its lane the #agent word, read before the marker comment as notes-cli md.rs project_tag and
-# agent_tag read them, and its id is "line:" plus its line key, so the same line added twice counts once. A line
-# whose key triage later files or joins to a row (a `filed` or `dup` with an id, to or from the project) arrives
-# as that event under the row's id instead, and one dropped from the outbox (a triage verdict or a page edit)
-# never arrived. The key is the join notes-cli steps.rs moves a line by: the event's key, else its text folded
-# as agent_core lines::fold_line folds it (a `filed` event logs no key). rc 1 when the record cannot be read.
-inflow_events() {
-  [ -r "$BENCH_INGEST" ] || return 1
-  { grep -hE '"action":"(added|filed|done|settled|dropped|dup|reopened)"' "$BENCH_INGEST" || :; } \
-    | jq -Rnc --arg p "$1" '
-        def words: (.text // "") | split("<!--")[0] | [splits("\\s+") | select(. != "")];
-        def tag_project: [words[] | select(test("^#p:"; "i")) | .[3:] | sub("[.,;:-]+$"; "") | ascii_downcase | select(. != "")] | first;
-        def tag_agent: any(words[]; ascii_downcase == "#agent");
-        def fold: (.text // "") as $t
-          | ($t | gsub("#[[:alnum:]_/:.-]*"; "") | ascii_downcase | gsub("[^[:alnum:]]+"; " ") | sub("^ +"; "") | sub(" +$"; ""))
-          | if . == "" then $t | sub("^\\s+"; "") | sub("\\s+$"; "") else . end;
-        def line_key: (.key // "" | select(. != "")) // fold;
-        def ours: .from == $p or .to == $p;
-        def has_id: (.id // "") != "";
-        [inputs | fromjson? | objects] as $ev
-        | ([$ev[] | select((.action == "filed" or .action == "dup") and ours and has_id
-              or (.action == "dropped" and .from == "outbox" and (has_id | not))) | {key: line_key, value: true}]
-            | from_entries) as $left_outbox
-        | $ev[]
-        | if .action == "added" and .from == "outbox" then
-            select(tag_project == $p and tag_agent and ($left_outbox[line_key] | not)) | .id = "line:" + line_key
-          elif .action == "filed" then select(ours and has_id and .lane == "agent")
-          else select(.from == $p and has_id and (.lane == "agent" or .action == "settled")) end
-        | {action, id, ts, by, origin, why, pr, text}'
-}
-
 # inflow [--project P] [--days N] [--json] -- every open agent-lane row of a project attributed to the source
-# that filed it, and each source's arrivals per day, how its arrivals ended and the age of its open rows.
+# that filed it, and each source's arrivals per day, how its arrivals ended and the age of its open rows
+# (store inflow, src/bench/inflow.rs; the chain events are read by src/bench/events.rs, as churn reads them).
 cmd_inflow() {
-  local project=agent-runtime days=$INFLOW_DAYS json=0 json_flag=()
+  local project=agent-runtime days=$INFLOW_DAYS json_flag=()
   while [ $# -gt 0 ]; do
     case "$1" in
       --project) project=${2:?--project needs a name}; shift ;;
       --days) days=${2:?--days needs a number}; shift ;;
-      --json) json=1; json_flag=(--json) ;;
+      --json) json_flag=(--json) ;;
       *) say "usage: fleet-bench inflow [--project P] [--days N] [--json]"; return 2 ;;
     esac
     shift
   done
   case "$days" in ""|*[!0-9]*|0) say "inflow: --days is a whole number of days"; return 2 ;; esac
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads cmd_inflow --project "$project" --days "$days" "${json_flag[@]}"; return; }
-  bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce 'select(.rows | arrays)' > "$BENCH_READ_CACHE/inflow.board" && [ -s "$BENCH_READ_CACHE/inflow.board" ] \
-    || { say "inflow: the board feed cannot be read"; return 1; }
-  inflow_events "$project" > "$BENCH_READ_CACHE/inflow.events" || { say "inflow: the chain event log cannot be read ($BENCH_INGEST)"; return 1; }
-  # bounded: a number, flag or timestamp
-  jq -rn --arg p "$project" --argjson days "$days" --argjson t "$(now)" --arg json "$json" \
-    --slurpfile e "$BENCH_READ_CACHE/inflow.events" --slurpfile f "$BENCH_READ_CACHE/inflow.board" "$JQ_LIB"'
-    def day: .[0:10];
-    def close_kind: if (.pr // "") != "" or ((.why // "") | test("^pr:|/pull/")) then "closed by PR" else "done, no PR" end;
-    # how the row ended after its last reopen: the last closing event, else null. A settled event closes only
-    # when it carries a PR (closed on merge proof); the others un-start the row (item failed, cancelled, orphaned)
-    def ended($evs):
-      ($evs | map(select(.action != "added" and .action != "filed" and (.action != "settled" or (.pr // "") != ""))) | sort_by(.ts | epoch)) as $x
-      | ($x | map(.action == "reopened") | rindex(true)) as $r
-      | ($x | if $r == null then . else .[$r + 1:] end | map(select(.action != "reopened")) | last)
-      | if . == null then null elif .action == "dropped" then "dropped" elif .action == "dup" then "dup"
-        elif .action == "settled" then "closed by PR" else close_kind end;
-    ($f[0].rows | map(select(.project == $p and .lane == "agent"))) as $rows
-    | ($rows | map(select(.state == "open" or .state == "doing"))) as $open
-    | ($open | map({key: .id, value: true}) | from_entries) as $isopen
-    | ($e | group_by(.id) | map({key: .[0].id, value: .}) | from_entries) as $by
-    | ([$e[] | select(.action == "added" and (.id | startswith("line:") | not)) | .id | id_num | numbers] | min // 0) as $logged   # a filed event can re-file an old id; an outbox line id is no row number
-    | ([$e[] | select(.action == "added") | .ts | day] | min) as $began_day
-    | ([$days, (if $began_day == null then 1 else ((($t - ($began_day + "T12:00:00Z" | fromdateiso8601)) / 86400 | floor) + 1) end)] | min) as $covered
-    | def first_ev($evs): ($evs // [] | map(select(.action == "added" or .action == "filed")) | sort_by(.ts | epoch) | first);
-      ($open | map(. as $r | first_ev($by[$r.id]) as $f
-        | {id: $r.id, source: row_source($f; $r.raw; $logged; $r.id), since: $r.since})) as $censused
-    | ($t - $days * 86400 | strflocaltime("%Y-%m-%d")) as $from
-    | def age: if (.since // "" | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$") | not) then null else (($t - (.since + "T12:00:00Z" | fromdateiso8601)) / 86400 | floor) end;
-      ([range(0; $days) | ($t - . * 86400) | strflocaltime("%Y-%m-%d")] | reverse) as $dates
-    | ([$by | keys[] | . as $id | first_ev($by[$id]) as $first | select($first != null and ($first.ts | day) > $from)
-        | {id: $id, day: ($first.ts | day), source: row_source($first; null; $logged; $id),   # a row counts once, on its first event
-           end: (if $isopen[$id] then "open" else (ended($by[$id]) // "gone") end)}]) as $arr
-    | ($censused | group_by(.source) | map({source: .[0].source, open: length, ids: map(.id),
-        age_p50: (map(age | numbers) | median), age_max: (map(age | numbers) | max)})) as $cens
-    | ($arr | group_by(.source) | map({source: .[0].source, arrived: length,
-        per_day: (length / $covered | round2),
-        daily: (. as $g | [$dates[] | . as $d | $g | map(select(.day == $d)) | length]),
-        closed_by_pr: (map(select(.end == "closed by PR")) | length), done_no_pr: (map(select(.end == "done, no PR")) | length),
-        dropped: (map(select(.end == "dropped")) | length), dup: (map(select(.end == "dup")) | length),
-        open: (map(select(.end == "open")) | length), gone: (map(select(.end == "gone")) | length)})) as $arrivals
-    | ([$cens[].source, $arrivals[].source] | unique) as $names
-    | {project: $p, days: $days, covered_days: $covered, dates: $dates, open_rows: ($open | length), attributed: ($censused | length),
-       sources: [$names[] | . as $n | ($cens | map(select(.source == $n)) | first) as $c | ($arrivals | map(select(.source == $n)) | first) as $a
-         | {source: $n, open: ($c.open // 0), open_ids: ($c.ids // []), open_age_p50_d: $c.age_p50, open_age_max_d: $c.age_max,
-            arrived: ($a.arrived // 0), arrived_per_day: ($a.per_day // 0), daily: ($a.daily // ([range(0; $days) | 0])),
-            closed_by_pr: ($a.closed_by_pr // 0), done_no_pr: ($a.done_no_pr // 0), dropped: ($a.dropped // 0), dup: ($a.dup // 0),
-            still_open: ($a.open // 0), gone: ($a.gone // 0)}] | sort_by(-.open, -.arrived)}
-    | if $json == "1" then . else
-      def d: if . == null then "-" else . end;
-      "inflow \(.project): \(.open_rows) open agent rows, \(.attributed) attributed to a source; arrivals over the last \(.covered_days) days" + (if .covered_days < .days then " (the record starts there, not \(.days) days ago)" else "" end),
-      "| source | open now | open age p50 d | open age max d | arrived | per day | closed by PR | done, no PR | dropped | dup | other | arrivals still open |",
-      "|---|---|---|---|---|---|---|---|---|---|---|---|",
-      (.sources[] | "| \(.source) | \(.open) | \(.open_age_p50_d | d) | \(.open_age_max_d | d) | \(.arrived) | \(.arrived_per_day) | \(.closed_by_pr) | \(.done_no_pr) | \(.dropped) | \(.dup) | \(.gone) | \(.still_open) |"),
-      "| total | \(.sources | map(.open) | add) |  |  | \(.sources | map(.arrived) | add) | \((.sources | map(.arrived_per_day) | add) | round2) | \(.sources | map(.closed_by_pr) | add) | \(.sources | map(.done_no_pr) | add) | \(.sources | map(.dropped) | add) | \(.sources | map(.dup) | add) | \(.sources | map(.gone) | add) | \(.sources | map(.still_open) | add) |" end
-  '
+  bench_read $BENCH_BOARD_CMD 2>/dev/null > "$BENCH_READ_CACHE/inflow.board" || :
+  [ -r "$BENCH_INGEST" ] || { say "inflow: the chain event log cannot be read ($BENCH_INGEST)"; return 1; }
+  bench_store inflow --ingest "$BENCH_INGEST" --board "$BENCH_READ_CACHE/inflow.board" --project "$project" \
+    --days "$days" --now "$(now)" "${json_flag[@]}"
 }
 
 # churn [--days N] [--json|--check] -- agent-runtime's churn a local day, oldest first: N complete days and today so far.

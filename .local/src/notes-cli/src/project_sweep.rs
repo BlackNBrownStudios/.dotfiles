@@ -441,6 +441,34 @@ pub(crate) fn old_done(content: &str, ctx: &Ctx) -> Vec<std::ops::Range<usize>> 
         .collect()
 }
 
+/// The day whose Done window the nightly sweep has had its chance at, as of `now`: today once
+/// `sweep_grace_hours` of it have passed, else yesterday. What counts as [`old_done`] in the
+/// feed, so a row that ages out at midnight is not a fault before the 04:30 sweep rolls it
+/// (ar-9049); the sweep itself rolls against today.
+pub(crate) fn swept_day(now: chrono::NaiveDateTime, shape: &SheetShape) -> NaiveDate {
+    (now - chrono::Duration::hours(shape.sweep_grace_hours.clamp(0, 24))).date()
+}
+
+/// How many closed rows of `content` (its open version `open`) the feed counts as old at `now`:
+/// [`old_done`] aged by [`swept_day`], the feed's `done_old`.
+pub(crate) fn old_done_at(
+    content: &str,
+    open: Option<V>,
+    now: chrono::NaiveDateTime,
+    shape: SheetShape,
+) -> usize {
+    let ctx = Ctx {
+        today: swept_day(now, &shape),
+        shape,
+        open,
+        rewrite: false,
+        systems: Vec::new(),
+        tiered: false,
+        aim: None,
+    };
+    old_done(content, &ctx).len()
+}
+
 /// Which of `rows` (each a closed row's first line) the Done window keeps: dated, not dropped,
 /// closed under `done_days` ago, and among the `done_max` newest (ties keep file order). The one
 /// window rule.
@@ -1006,6 +1034,21 @@ Version: v0.12.1
         let capped = rolled(s, &ctx_with(7, 1));
         assert!(capped.iter().any(|t| t.starts_with("fresh")), "{capped:?}");
         assert!(!capped.iter().any(|t| t.starts_with("today")), "{capped:?}");
+    }
+
+    // A row that left the window at midnight is not old until the sweep has had its chance:
+    // 7 days old at 00:05 counts 0, at 06:30 (past the 04:30 sweep) it counts.
+    #[test]
+    fn old_done_waits_for_the_sweep_hour() {
+        let s = "# d\nVersion: v0.12.1\n\n## Tasks\n- [x] aged <!-- done:2026-11-02 -->\n";
+        let at = |t: &str| {
+            let now = chrono::NaiveDateTime::parse_from_str(t, "%Y-%m-%d %H:%M").unwrap();
+            old_done_at(s, ctx().open, now, ctx().shape)
+        };
+        assert_eq!(at("2026-11-09 00:05"), 0, "before the sweep");
+        assert_eq!(at("2026-11-09 04:30"), 0, "while the sweep runs");
+        assert_eq!(at("2026-11-09 06:30"), 1, "after the sweep had its chance");
+        assert_eq!(at("2026-11-10 02:00"), 1, "a failed sweep stays counted");
     }
 
     // A box ticked by hand gets today's date; a dated or dropped close, or one already closed

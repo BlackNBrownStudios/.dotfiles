@@ -9,7 +9,7 @@ bats_require_minimum_version 1.5.0
 # --- review: CI reds before merge on merged PRs ---
 
 # A gh stand-in: pr view served from $GHD, every call logged, and a schedules-sync stand-in: `runs`
-# serves $GHD/runs-<branch>.json (gh run list field names) as run ledger rows, exit 3 while
+# serves $GHD/runs-<branch>.json (gh run list field names) as run ledger rows (stamped pending_only, from pendingOnly else false, as the ledger stamps every row), exit 3 while
 # $GHD/unsynced exists, 4 while $GHD/later does; `prs` serves $GHD/repo-prs.json as the PR store,
 # each row's merged_at its own or its pr-<n>.json's mergedAt, exit 1 while $GHD/prs-stale exists;
 # `sync-prs` clears prs-stale, or fails while $GHD/sync-fails exists. agentctl-run is stubbed too, so a test can prove
@@ -54,7 +54,7 @@ fi
 [ -e "$D/down" ] && { echo "ledger down: GitHub API rate limit hit" >&2; exit 5; }
 [ "$1 $3 $5" = "runs --branch --until" ] || exit 2
 jq -c 'map({workflow: .workflowName, path, sha: .headSha, status: "completed", conclusion,
-  created_at: .createdAt, started_at: .startedAt, ended_at: .updatedAt})' "$D/runs-$4.json"
+  created_at: .createdAt, started_at: .startedAt, ended_at: .updatedAt, pending_only: (.pendingOnly // false)})' "$D/runs-$4.json"
 SS
   chmod +x "$SANDBOX/bin/agentctl-run"
   mkdir -p "$HOME/.agent/outcomes/game"
