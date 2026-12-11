@@ -583,8 +583,8 @@ drop_cancelled_row() {
 # act is off whatever its row or hold says, own or joined: the row keeps its dead gate for starved, dropped only when
 # the human's dated words say close (cancel_closes_row). Otherwise the ask stands for the act and the row keeps its
 # #ask gate, and the wait shows as the ask, never as a hold the human could release (ar-8574). The ask is answered `done`
-# when the sheet row closes (agent-ask's settle_released), or, for a legacy hold-routed one with a resume or a blocker,
-# once its hold is released (settle_released too; agent-hold release answers no ask, ar-8575); the answered gate then comes off as any does. Returns 1, doing nothing, for an ask never routed, which the caller settles as any cancel.
+# when the sheet row closes (agent-ask's settle_released); a legacy `routed_hold:` ask is no longer read by agent-ask
+# (ar-8575): it stays cancelled, and ar-8800 drops this branch with the last of them; the answered gate then comes off as any does. Returns 1, doing nothing, for an ask never routed, which the caller settles as any cancel.
 settle_routed_gate() {
   local prof=$1 p=$2 id=$3 g=$4 aid=$5 ask=$6 rsn=$7 t=$8
   [ -n "$(sed -n '/^routed_\(hold\|row\): */{s///p;q;}' <<<"$ask")" ] || return 1

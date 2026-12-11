@@ -267,25 +267,15 @@ pub fn sweep(env: &Env, scope: &str) -> Out {
 }
 
 /// Answer each routed ask whose sheet row is closed, as the close does: `done`, delivered, so its
-/// resume runs. An ask routed before the row replaced the hold is answered only when it carries a
-/// resume or a blocker and agent-hold reads its hold free. One cancelled after it was routed is
-/// left, as `answer::released` refuses it.
+/// resume runs. One cancelled after it was routed is left, as `answer::released` refuses it.
 pub fn settle_released(env: &Env) {
     for (_, a) in all_files(env, Scope::All) {
         if !a.routed() || !a.get("routed_cancelled").is_empty() {
             continue;
         }
-        let (id, row, hold) = (a.get("id"), a.get("routed_row"), a.get("routed_hold"));
-        if row.is_empty() && a.get("resume").is_empty() && a.get("blocker").is_empty() {
-            continue;
-        }
-        if answer::released(env, id, hold).is_ok() {
-            let by = if row.is_empty() {
-                format!("its hold {hold} is gone")
-            } else {
-                format!("its sheet row of ask {row} is closed")
-            };
-            eprintln!("agent-ask: {id} answered done: {by}");
+        let (id, row) = (a.get("id"), a.get("routed_row"));
+        if answer::released(env, id).is_ok() {
+            eprintln!("agent-ask: {id} answered done: its sheet row of ask {row} is closed");
         }
     }
 }
