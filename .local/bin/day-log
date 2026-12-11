@@ -49,7 +49,8 @@ DAYLOG_WATCH_LOG="${DAYLOG_WATCH_LOG:-$(store_dir shepherd)/watch.log}" || exit 
 : "${DAYLOG_NEEDS_CMD:=hub-figure}"   # hub-core card figures: Needs you (needs_question), Sessions (sessions_*), Done today (done_shipped, done_checks)
 DAYLOG_OUTCOMES_DIR="${DAYLOG_OUTCOMES_DIR:-$(store_dir outcomes)}" || exit 2
 : "${DAYLOG_REFS_DIR:=$HOME/.notes/journal/refs}"
-: "${DAYLOG_STALE_S:=900}"   # a synced copy of today older than this says so (the holder writes every 5 min)
+# mechanism: three of the holder's 5-minute day-log.timer passes; a synced copy of today older than this says so
+: "${DAYLOG_STALE_S:=900}"
 : "${DAYLOG_OPEN_DAYS:=7}"    # an open PR untouched longer than this is counted, not listed
                               # (the hub Log tab keeps its own OPEN_DAYS = 7)
 : "${DAYLOG_QUEUE_CMD:=agent-queue}"
