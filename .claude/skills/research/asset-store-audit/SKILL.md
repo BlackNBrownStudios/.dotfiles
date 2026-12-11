@@ -29,7 +29,7 @@ For what the account owns but has not downloaded, read the asset library's `docs
 
 ## Steps
 
-Scripts are in `~/.claude/skills/asset-store-audit/scripts/`. Work in `OUT=~/.cache/asset-store-audit/$CLAUDE_CODE_SESSION_ID` on disk, a directory only this session writes, not the session scratchpad: `/tmp` is RAM on this machine and an unpack runs to many GB. When step 8 has saved the report, delete `$OUT`, never its parent. <!-- skill-drift: ignore (the session directory is made on use) -->
+Scripts are in `~/.claude/skills/asset-store-audit/scripts/`. Work in `OUT=asset-store-audit/$CLAUDE_CODE_SESSION_ID` under `~/.cache/` (made on use) on disk, a directory only this session writes, not the session scratchpad: `/tmp` is RAM on this machine and an unpack runs to many GB. When step 8 has saved the report, delete `$OUT`, never its parent.
 
 1. **Unpack without importing.** Cache on Linux: `<publisher>/<category>/` under the `Asset Store-5.x` directory in the `unity3d` folder under `~/.local/share/`, which only a host with Unity installed has. Skip `*.tmp` (partial downloads) and tell the user which ones are still in progress.
    `python3 scripts/unpack.py "<cache>" "$OUT" -j 12` - streams every package, writes `pkgs/<Pack>/manifest.json` and text assets, and unpacks nested URP / effect sub-packages into `pkgs/<Pack>/nested/`. About 3 minutes for 14 GB.
