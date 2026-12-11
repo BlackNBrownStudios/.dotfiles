@@ -70,8 +70,8 @@ on:
 # run on main cannot replace a pending schedule run, which would drop one of main's full suites.
 # The firing cron is in it too, so a late three-hourly run cannot make the next one replace the
 # pending 04:17 drift sweep. A merge queue run is never cancelled either: each queue entry has its
-# own ref, so no later run shares its group. A run whose group the queue rebuilt (an entry ahead was
-# removed) is not cancelled by GitHub either and runs to its end on the pool: P5 measures that cost.
+# own ref, so no later run shares its group. GitHub cancels no run whose group the queue dropped or
+# rebuilt either: the next queue run's queue-guard cancels it (its step Cancel the runs of dropped groups).
 concurrency:
   group: shell-tests-${{ github.ref }}-${{ github.event_name }}${{ github.event.schedule }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.event_name != 'merge_group' }}
@@ -130,6 +130,9 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      # The dropped groups' runs its last step cancels. Job-wide, so the guard step holds it too: it runs
+      # no code of the run's (no checkout), and its own job would take one more pool pod a queue run.
+      actions: write
     steps:
       # The group's commits are its head's commits not on the base, one squash commit an entry, oldest
       # first, each the head of that entry's queue ref gh-readonly-queue/<base>/pr-<n>-<sha>. The refs
@@ -180,6 +183,43 @@ jobs:
           [ -n "$own" ] || fail "#$n has no commit in the group its run tests"
           [ -z "$forks" ] || fail "fork head in the group:$forks; a fork's code never runs on the home pool"
           echo "merge queue: #$n and the entries ahead of it are this repo's branches"
+      # GitHub cancels no run whose group the queue dropped (an entry ahead went red or left) or rebuilt
+      # under a new ref (the group passed the ruleset's 60-minute check timeout), and Actions has no event
+      # for a dropped group, so a new group's run is the one that cleans up: on 2026-12-11, 17 queue runs
+      # were queued for 5 live refs, and run 48841736209 held 57 pool shards 1.5 h after its group was
+      # dropped (ar-9114). The runs are listed before the refs are read: a group's ref exists before its
+      # run does, so a listed run whose ref the later read lacks is dead, never one made between the reads.
+      # It cancels nothing when either read fails or this run's own ref is not live (a dead run, or a bad
+      # read), never cancels its own run, and never fails the job: a red queue-guard dequeues the PR.
+      - name: Cancel the runs of dropped groups
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ github.event.merge_group.head_ref }}
+        run: |
+          api=repos/$GITHUB_REPOSITORY
+          inert() { echo "::warning::$1, so no dropped group's run is cancelled"; exit 0; }
+          runs=$(for s in queued in_progress pending; do
+            timeout 15 gh api --paginate "$api/actions/runs?event=merge_group&status=$s&per_page=100" \
+              --jq '.workflow_runs[] | select((.head_branch // "") != "") | "\(.id) \(.head_branch)"' || exit 1
+          done) || inert "the merge_group run list read failed"
+          live=$(timeout 15 git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" 'refs/heads/gh-readonly-queue/*') ||
+            inert "git ls-remote of the queue refs failed"
+          live=$(awk '{ sub("^refs/heads/", "", $2); print $2 }' <<<"$live")
+          grep -qxF "${HEAD_REF#refs/heads/}" <<<"$live" || inert "this run's own ref ${HEAD_REF#refs/heads/} is not among the live queue refs"
+          n=0
+          while read -r id branch; do
+            [ -n "$id" ] && [ "$id" != "$GITHUB_RUN_ID" ] || continue
+            ! grep -qxF "$branch" <<<"$live" || continue
+            if timeout 15 gh api -X POST "$api/actions/runs/$id/cancel" >/dev/null; then
+              n=$((n + 1)) && echo "cancelled run $id: its group $branch left the queue"
+            else
+              echo "::warning::cancelling run $id ($branch) failed"
+            fi
+          done <<<"$runs"
+          echo "merge queue: cancelled $n run(s) of dropped groups" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
 
   # The PR budget is a p90 of 9.5 minutes of gate work (~/.local/src/docs/ci.md), re-set from 5 on
   # 2026-12-06 UTC to the measured p90, 9.2 over the last 50 PR runs (ar-7538): every 50-run window since
