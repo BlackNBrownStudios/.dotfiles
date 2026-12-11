@@ -480,7 +480,7 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   printf 'forgejo\norigin\n' >"$NOTES_FIXTURE/remotes"
   printf 'https://forgejo.example/o/hc.git\n' >"$NOTES_FIXTURE/forgejo.url"
   echo '{"number":1641,"state":"closed","merged":true,"merge_commit_sha":"abcdef0123456789abcdef0123456789abcdef01"}' >"$NOTES_FIXTURE/fj.prior.json"
-  agent-queue set ship pr=o/hc#1641 >/dev/null
+  AQ_PR_PROVEN=1 agent-queue set ship pr=o/hc#1641 >/dev/null
   run "$LAND" 42 --item ship
   assert_success
   run grep -c '^gh pr view 1641' "$LOG"
@@ -501,7 +501,7 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   printf 'forgejo\norigin\n' >"$NOTES_FIXTURE/remotes"
   printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/forgejo.url"
   echo '{"number":1641,"state":"closed","merged":true,"merge_commit_sha":"abcdef0123456789abcdef0123456789abcdef01"}' >"$NOTES_FIXTURE/fj.prior.json"
-  agent-queue set ship pr=o/hc#1641 >/dev/null
+  AQ_PR_PROVEN=1 agent-queue set ship pr=o/hc#1641 >/dev/null
   run "$LAND" 42 --item ship
   assert_failure 2
   assert_output --partial 'queue item ship records o/hc#1641, which is OPEN'
@@ -958,7 +958,7 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
 }
 
 @test "--dry-run refuses a second PR in one repo on an open or done item like the real run" {
-  agent-queue set ship pr=o/r#42 merged=fedcba9876543210fedcba9876543210fedcba98 >/dev/null
+  AQ_PR_PROVEN=1 agent-queue set ship pr=o/r#42 merged=fedcba9876543210fedcba9876543210fedcba98 >/dev/null
   run "$LAND" 43 --item ship --dry-run
   assert_failure 2
   assert_output --partial 'queue item ship is open and already carries o/r#42, and an item carries one PR per repo'

@@ -355,3 +355,40 @@ load 'common'
   assert_success
   [ "$(field "$(item running fixer)" pr)" = "o/game#9" ]
 }
+
+# ar-6521: ar-8864's pr: named kblack0610/dotfiles#5473, a repo that does not exist, and its row stayed open 2h22m.
+@test "a hand-set pr= its forge says does not exist is refused; a failed read and a proven one pass" {
+  # gh stub: o/gone is no repo, o/down does not answer, any other PR exists. Each read is logged.
+  gh_script 'echo "gh $*" >> "$GH_FIXTURE/reads.log"
+    case "$*" in *"-R o/gone"*) echo "GraphQL: Could not resolve to a Repository with the name '"'"'o/gone'"'"'." >&2; exit 1 ;;
+    *"-R o/down"*) echo "connection refused" >&2; exit 1 ;; esac; echo "$3"'
+  "$AQ" add --project game --running --slug rec "record the PR" >/dev/null
+  run "$AQ" set rec pr=o/gone#5 merged=abc1234
+  assert_failure
+  assert_output --partial 'gh says there is no such PR or repo'
+  [ -z "$(field "$(item running rec)" pr)" ]
+  run "$AQ" set rec open_pr=https://github.com/o/gone/pull/5
+  assert_failure
+  run "$AQ" add --project game --slug rec2 --pr o/gone#6 "another"
+  assert_failure
+  assert_output --partial 'gh says there is no such PR or repo'
+  run "$AQ" set rec pr=o/down#5
+  assert_success
+  run "$AQ" set rec pr=o/game#5
+  assert_success
+  [ "$(field "$(item running rec)" pr)" = "o/game#5" ]
+  # agent-land and fleet-dispatch proved theirs, and a ref the item lists is not read again.
+  AQ_PR_PROVEN=1 run "$AQ" set rec pr=o/gone#5
+  assert_success
+  : > "$GH_FIXTURE/reads.log"
+  run "$AQ" set rec "pr=o/gone#5 o/game#5"
+  assert_success
+  grep -q 'o/game' "$GH_FIXTURE/reads.log"
+  ! grep -q 'o/gone' "$GH_FIXTURE/reads.log"
+  # A repo with a checkout here is proven by that checkout, with no read.
+  git -C "$REPO" remote add origin https://github.com/o/game.git
+  : > "$GH_FIXTURE/reads.log"
+  run "$AQ" set rec pr=o/game#9
+  assert_success
+  [ ! -s "$GH_FIXTURE/reads.log" ]
+}

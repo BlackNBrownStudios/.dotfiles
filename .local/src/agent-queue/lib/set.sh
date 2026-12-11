@@ -108,7 +108,7 @@ cmd_place() {
 # session adds (check_pr_claim, before cmd_set's lock since it reads the forge); any other key passes.
 check_set_enum() {
   case "$1" in
-    pr | open_pr) check_pr_claim "$3" "$(pr_list "$2")" ;;
+    pr | open_pr) check_pr_claim "$3" "$(pr_list "$2")"; [ -n "${AGENT_QUEUE_ITEM:-}" ] || check_pr_known "$(pr_list "$2")" "$3" ;;
     # review_fix: what a trainee's batch review changed before it landed the diff, read by fleet-bench's Trainee table.
     review_fix) [[ "$2" =~ ^(none|small)?$ ]] || die "review_fix is none or small, not $2" ;;
     # verdict, verdict_head: a validate item's review of its PR, set by agent-land --verdict beside the `review` status the gate reads.
@@ -235,6 +235,26 @@ check_pr_claim() {
     [ "$me" != "$slug" ] ||
       die "pr=$ref: its body has no \"Item: $slug\"${row:+ or \"Task: $row\"} line, so it is not $slug's work. Your own PR: add the line to its body, then set it again. Another item's merged PR that did this work: agent-queue drop $slug --done-by $ref --why \"<what it did>\""
     die "pr=$ref: its body has no \"Item: $slug\"${row:+ or \"Task: $row\"} line, so it is not $slug's work. A PR that waits on $slug stays on its own item: queue its landing with agent-queue add --after $slug"
+  done
+}
+
+# check_pr_known <pr list> [slug] -- a pr: written outside a queue item's session (set pr= with $AGENT_QUEUE_ITEM unset,
+# and add --pr) names a PR its forge knows; inside one, check_pr_claim's body read already fails on it (ar-5747). A ref whose
+# repo name has a checkout here (so_pr_dir), or one the item already lists, passes with no read: close_row proves by that
+# name, and GitHub redirects a moved owner. Any other is read once, and one gh says does not exist (so_pr_view rc 3; a
+# Forgejo 404 reads as a failed read there) is refused: no merge proof can find it, so close_row holds its row on
+# reap_stuck for DISPATCH_ORPHAN_HOURS. A failed read passes, since a forge that did not answer proves nothing.
+# agent-land and fleet-dispatch prove their own refs (AQ_PR_PROVEN). Why: a session recorded ar-8864's pr: as
+# kblack0610/dotfiles#5473 (the repo is BlackNBrownStudios/.dotfiles), and its row read as open work for 2h22m, the
+# chain KPI merged_open_rows red (2026-12-11, ar-6521); ar-77's kblack0610/dotfiles#802 was the same (ar-4702).
+check_pr_known() {
+  local ref old="" f rc
+  [ -z "${AQ_PR_PROVEN:-}" ] || return 0
+  [ -z "${2-}" ] || ! f="$(find_item "$2" any)" || [ -z "$f" ] || old=" $(fm_get "$f" pr) $(fm_get "$f" open_pr) "
+  for ref in $1; do
+    [[ "$ref" == */*#* ]] && [[ "${old,,}" != *" ${ref,,} "* ]] && [ -z "$(so_pr_dir "$ref")" ] || continue
+    rc=0; so_pr_view "$ref" "" number .number >/dev/null 2>&1 || rc=$?
+    [ "$rc" != 3 ] || die "pr=$ref: gh says there is no such PR or repo (or this token cannot see it), so no merge proof can find it and the item's row stays open; record the <owner>/<repo>#<N> of the PR's URL (gh pr view <N> -R <owner>/<repo> --json url)"
   done
 }
 
