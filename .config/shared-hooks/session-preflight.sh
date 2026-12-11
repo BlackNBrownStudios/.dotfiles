@@ -125,6 +125,25 @@ if [ -n "$HOOK_SID" ]; then
 fi
 startup_mark setup
 
+# hold_setter_live <by> -> " (setter live: <target>, message it ...)" when a hold's by: name is a
+# live Claude session in the fleet state document, else nothing. A by: is a tmux target
+# (hub/dotfiles:1, or dotfiles:1 without the server), a Claude session id or a label
+# (coordinator); a session cannot ask the setter "could not be messaged" of a name this resolves.
+# A document older than HOLD_STATE_STALE_SECS (mechanism: fleet-state.timer writes each minute)
+# or missing says nothing, so a stale row never claims a live setter.
+HOLD_STATE_STALE_SECS=600
+hold_setter_live() {
+  local by="$1" state="${FLEET_STATE_FILE:-${XDG_STATE_HOME:-$HOME/.local/state}/fleet/state.json}" live
+  { [ -n "$by" ] && [ "$by" != human ] && [ -f "$state" ] && command -v jq >/dev/null 2>&1; } || return 0
+  live="$(jq -r --arg by "$by" --arg now "$(date +%s)" --arg stale "$HOLD_STATE_STALE_SECS" '
+    if (.generated_epoch // 0) < ($now | tonumber) - ($stale | tonumber) then empty else
+      [.sessions[]? | select((.harness // "claude") == "claude")
+        | select(.session_id == $by or .target == $by or (.target | sub("^[^/]*/"; "")) == $by
+                 or ((.labels // []) | index($by)))
+        | .target] | .[0:3] | join(", ") end' "$state" 2>/dev/null || true)"
+  [ -z "$live" ] || printf ' (setter live: %s - message it with SendMessage; ListAgents shows its name)' "$live"
+}
+
 HEADER=$(
   echo "=== Session Preflight: $PROJECT_NAME ==="
 
@@ -195,8 +214,9 @@ HEADER=$(
         # Its grants, as `agent-hold list` shows them: a session, row, epic or plan named there
         # may run while the hold stays (a human's narrowing is a grant, not reason text).
         granted="$(sed -n 's/^granted: //p' "$hold")"
-        HOLD_SHOWN+=("$(printf '  %s since %s%s by %s: %s%s' "$res" "$since" "$age" \
-          "$(sed -n 's/^by: //p' "$hold")" "$reason" "${granted:+ (granted: $granted)}")")
+        by="$(sed -n 's/^by: //p' "$hold")"
+        HOLD_SHOWN+=("$(printf '  %s since %s%s by %s: %s%s%s' "$res" "$since" "$age" \
+          "$by" "$reason" "${granted:+ (granted: $granted)}" "$(hold_setter_live "$by")")")
       else
         HOLD_OTHER=$((HOLD_OTHER + 1))
       fi

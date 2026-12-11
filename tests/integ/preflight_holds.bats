@@ -87,3 +87,43 @@ context() {
   run context
   refute_output --partial 'Active holds'
 }
+
+# ar-8860: a hold's by: name resolves to a live Claude session in the fleet state document, so a
+# session's context says the coordinator is reachable instead of leaving it to guess.
+state_doc() {
+  export FLEET_STATE_FILE="$SANDBOX/state.json"
+  jq -n --arg at "${2:-$(date +%s)}" --arg rows "$1" '{schema: 1, generated_epoch: ($at | tonumber), sessions: ($rows | fromjson)}' \
+    > "$FLEET_STATE_FILE"
+}
+
+@test "a hold's by: label that names a live session reads as messageable (ar-8860)" {
+  state_doc '[{"target":"hub/dotfiles:1","session_id":"sid-1","labels":["coordinator"],"harness":"claude"}]'
+  "$REPO_ROOT/.local/bin/agent-hold" set unity-tests --by coordinator "lockdown"
+  run context
+  assert_success
+  assert_output --partial 'by coordinator: lockdown (setter live: hub/dotfiles:1 - message it with SendMessage'
+}
+
+@test "a by: that is a tmux target, with or without its server, or a session id resolves (ar-8860)" {
+  state_doc '[{"target":"hub/dotfiles:2","session_id":"sid-2","labels":[],"harness":"claude"}]'
+  for by in hub/dotfiles:2 dotfiles:2 sid-2; do
+    "$REPO_ROOT/.local/bin/agent-hold" set unity-tests --by "$by" "lockdown"
+    run context
+    assert_output --partial 'setter live: hub/dotfiles:2'
+  done
+}
+
+@test "a by: no live session answers to, a stale document or a non-Claude row names no setter (ar-8860)" {
+  state_doc '[{"target":"hub/dotfiles:1","session_id":"sid-1","labels":["coordinator"],"harness":"codex"}]'
+  "$REPO_ROOT/.local/bin/agent-hold" set unity-tests --by coordinator "lockdown"
+  run context
+  assert_output --partial 'by coordinator: lockdown'
+  refute_output --partial 'setter live'
+  state_doc '[{"target":"hub/dotfiles:1","session_id":"sid-1","labels":["coordinator"],"harness":"claude"}]' 1000
+  run context
+  refute_output --partial 'setter live'
+  state_doc '[{"target":"hub/dotfiles:1","session_id":"sid-1","labels":["coordinator"],"harness":"claude"}]'
+  "$REPO_ROOT/.local/bin/agent-hold" set unity-tests --by someone-else "lockdown"
+  run context
+  refute_output --partial 'setter live'
+}
