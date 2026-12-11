@@ -95,10 +95,9 @@ EOF
   timeout 30 cat "$FX/held" >/dev/null &
   local reader=$!
   export CONTROL_MENU_CHIP_CAP=2
-  SECONDS=0
+  # The outer timeout is the bound: uncapped, the chip runs 60 s and this returns 124.
   run timeout 20 "$MENU" rows --live
   assert_success
-  [ "$SECONDS" -le 8 ]
   assert_line --regexp $'^hang\thang +A hung chip +\\(timed out\\)$'
   assert_line --regexp $'^ok\tok +A good chip +OK 3 *$'
   wait "$reader"

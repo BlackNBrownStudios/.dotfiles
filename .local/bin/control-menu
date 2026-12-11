@@ -50,9 +50,12 @@ ungated() { sed -E 's#^.*modules\.sh gate [^ ]+ ##'; }
 # so 12 s leaves it room and still bounds the list (and an Enter waiting on its reload-sync).
 CHIP_CAP="${CONTROL_MENU_CHIP_CAP:-12}" # mechanism: a bound on one chip so the list lands; the env form lets a test shorten it
 
+case "$CHIP_CAP" in '' | *[!0-9]*) CHIP_CAP=12 ;; esac   # a non-integer would make timeout refuse every chip
+
 # run_exec <module-id> [cap-seconds]: the chip's JSON, or a reason on stderr and a non-zero exit.
 # With a cap the exec runs under timeout, which puts it in its own process group and signals the
-# whole group (the chip's children too), then SIGKILLs it 1 s later; a timeout exits 124 (137 killed).
+# whole group (the chip's children too) and SIGKILLs the chip 1 s later if it is still alive; a
+# timeout exits 124 (137 when the KILL was needed).
 run_exec() {
     local cmd
     cmd="$(config_json | field "$1" exec | ungated)"
@@ -60,11 +63,11 @@ run_exec() {
     if [ -n "${2:-}" ]; then timeout -k 1 "$2" sh -c "$cmd"; else sh -c "$cmd"; fi
 }
 
-# live_text <module-id>: the chip's bar text for the list; a chip past the cap shows (timed out).
-# The output goes to a file, not a $(...), so a child that outlives the kill cannot hold this open.
+# live_text <module-id> <scratch-file>: the chip's bar text for the list; a chip past the cap shows
+# (timed out). The output goes to a file, not a $(...), so a child that outlives the kill cannot
+# hold this open; the file sits in rows()'s scratch dir, which rows() removes.
 live_text() {
-    local raw rc
-    raw="$(mktemp)"
+    local raw="$2" rc
     run_exec "$1" "$CHIP_CAP" >"$raw" 2>/dev/null
     rc=$?
     if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
@@ -72,7 +75,6 @@ live_text() {
     else
         jq -r '.text // empty' "$raw" 2>/dev/null | NO_COLOR=1 pango_ansi | tr '\n' ' '
     fi
-    rm -f "$raw"
 }
 
 # Every described exec bind as chord<TAB>description<TAB>arg. A leader leaf's chord is the
@@ -94,7 +96,7 @@ rows() {
         while IFS=$'\t' read -r key label id; do
             n=$((n + 1))
             [ -n "$(field "$id" exec <<<"$conf")" ] &&
-                live_text "$id" >"$tmp/$n" &
+                live_text "$id" "$tmp/$n.raw" >"$tmp/$n" &
         done < <(registry)
         wait
     fi
