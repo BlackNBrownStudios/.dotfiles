@@ -383,14 +383,18 @@ holder_ingest() {
 # ingest_path -> a file path holding the chain record as the lease holder holds it, for a reader that takes a file
 # (the store ops' --ingest, a grep): BENCH_INGEST itself on the holder or with none known; off it, the holder's copy
 # fetched once into the read cache (with_reads), so a run reads it once. A holder that does not answer leaves a path
-# that names no file, so every reader sees an unreadable record, never this machine's partial one (ar-9017). Nothing
-# is kept of a failed fetch: the next caller asks again.
+# that names no file, so every reader sees an unreadable record, never this machine's partial one (ar-9017); the
+# failure is kept for the run (.failed), so one dead holder costs one ssh timeout, not one per reader. Each fetch
+# writes its own temp file, so two readers on a machine with no flock never share a half-written one.
 ingest_path() {
+  local f="${BENCH_READ_CACHE:?ingest_path runs inside with_reads}/ingest.holder" part
   holder_remote >/dev/null || { printf '%s' "$BENCH_INGEST"; return; }
-  local f="${BENCH_READ_CACHE:?ingest_path runs inside with_reads}/ingest.holder"
   {
     if command -v flock >/dev/null; then flock 9; fi
-    [ -e "$f" ] || if holder_ingest >"$f.part" 9>&-; then mv -f "$f.part" "$f"; else rm -f "$f.part"; fi
+    if [ ! -e "$f" ] && [ ! -e "$f.failed" ]; then
+      part=$(mktemp "$f.XXXXXX") || return 1
+      if holder_ingest >"$part" 9>&-; then mv -f "$part" "$f"; else rm -f "$part"; : >"$f.failed"; fi
+    fi
   } 9>"$f.lock"
   printf '%s' "$f"
 }

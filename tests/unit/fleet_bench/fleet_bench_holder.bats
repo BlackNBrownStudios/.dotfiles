@@ -25,9 +25,13 @@ bats_require_minimum_version 1.5.0
   # the whole record crossed once for the run, however many readers took it
   run grep -c "jsonl' '' *\$" "$SANDBOX/ssh.log"
   assert_output 1
+  # one dead holder is asked once for the whole run, not once per reader
   holder_unreachable
+  : > "$SANDBOX/ssh.log"
   run wants
   assert_output null
+  run grep -c "jsonl' '' *\$" "$SANDBOX/ssh.log"
+  assert_output 1
 }
 
 @test "holder: a reopen the holder's record holds clears merged_open_rows (row-last), the partial local one does not (ar-9017)" {

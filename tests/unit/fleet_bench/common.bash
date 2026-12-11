@@ -571,4 +571,4 @@ SH
 this_holds_lease() { echo peer > "$SANDBOX/holder-name"; }
 other_holds_lease() { echo holder > "$SANDBOX/holder-name"; }
 # holder_unreachable: ssh to the holder fails, as from a worker that cannot reach it
-holder_unreachable() { printf '#!/usr/bin/env bash\nexit 255\n' > "$SANDBOX/bin/ssh"; }
+holder_unreachable() { printf '#!/usr/bin/env bash\necho "$*" >> "%s/ssh.log"\nexit 255\n' "$SANDBOX" > "$SANDBOX/bin/ssh"; }
