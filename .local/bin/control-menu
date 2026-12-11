@@ -46,12 +46,35 @@ field() { jq -r --arg m "$1" --arg f "$2" '.[$m][$f] // empty'; }
 # The command behind the gate: `.../modules.sh gate <id> <cmd...>` is <cmd...>.
 ungated() { sed -E 's#^.*modules\.sh gate [^ ]+ ##'; }
 
-# run_exec <module-id>: the chip's JSON, or a reason on stderr and a non-zero exit.
+# The most a chip's exec may run in the live reload (--live). fleet_pulse's curl takes up to 8 s,
+# so 12 s leaves it room and still bounds the list (and an Enter waiting on its reload-sync).
+CHIP_CAP="${CONTROL_MENU_CHIP_CAP:-12}" # mechanism: a bound on one chip so the list lands; the env form lets a test shorten it
+
+case "$CHIP_CAP" in '' | *[!0-9]*) CHIP_CAP=12 ;; esac   # a non-integer would make timeout refuse every chip
+
+# run_exec <module-id> [cap-seconds]: the chip's JSON, or a reason on stderr and a non-zero exit.
+# With a cap the exec runs under timeout, which puts it in its own process group and signals the
+# whole group (the chip's children too) and SIGKILLs the chip 1 s later if it is still alive; a
+# timeout exits 124 (137 when the KILL was needed).
 run_exec() {
     local cmd
     cmd="$(config_json | field "$1" exec | ungated)"
     [ -n "$cmd" ] || { echo "no exec for $1 in the waybar config" >&2; return 3; }
-    sh -c "$cmd"
+    if [ -n "${2:-}" ]; then timeout -k 1 "$2" sh -c "$cmd"; else sh -c "$cmd"; fi
+}
+
+# live_text <module-id> <scratch-file>: the chip's bar text for the list; a chip past the cap shows
+# (timed out). The output goes to a file, not a $(...), so a child that outlives the kill cannot
+# hold this open; the file sits in rows()'s scratch dir, which rows() removes.
+live_text() {
+    local raw="$2" rc
+    run_exec "$1" "$CHIP_CAP" >"$raw" 2>/dev/null
+    rc=$?
+    if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+        echo "(timed out)"
+    else
+        jq -r '.text // empty' "$raw" 2>/dev/null | NO_COLOR=1 pango_ansi | tr '\n' ' '
+    fi
 }
 
 # Every described exec bind as chord<TAB>description<TAB>arg. A leader leaf's chord is the
@@ -68,13 +91,12 @@ rows() {
     conf="$(config_json)"
     tmp="$(mktemp -d)"
     # --live asks every chip at once and waits for all of them: one slow chip (fleet_pulse's
-    # curl) costs its own time, not the sum.
+    # curl) costs its own time, not the sum, and a hung one costs CHIP_CAP, not the list.
     if [ "$live" = --live ]; then
         while IFS=$'\t' read -r key label id; do
             n=$((n + 1))
             [ -n "$(field "$id" exec <<<"$conf")" ] &&
-                (run_exec "$id" 2>/dev/null | jq -r '.text // empty' 2>/dev/null |
-                    NO_COLOR=1 pango_ansi | tr '\n' ' ' >"$tmp/$n") &
+                live_text "$id" "$tmp/$n.raw" >"$tmp/$n" &
         done < <(registry)
         wait
     fi
