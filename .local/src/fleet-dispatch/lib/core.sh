@@ -660,7 +660,7 @@ main() {
       if [ "$DRY" != 1 ] && flock -n 9 2>/dev/null; then candidates_end_write || true; hosts_end_write || true; fill_held_record; fi
       pass_mark "headroom, candidates and hosts"
       [ -z "$past" ] || rm -f "$DIR/.beside-open"
-      [ -z "$ran" ] || say "pass steps: $PASS_TIMES; ${SECONDS}s in all"
+      pass_steps_end "$ran"
       return "$rc" ;;
     kick) cmd_kick ;;
     candidates) load_pool_idle; OFF_SAY=1 cmd_candidates ;;

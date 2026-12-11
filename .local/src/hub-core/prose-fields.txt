@@ -134,6 +134,7 @@ key runner_name
 key runs_on
 key schedule
 key scope
+key sets # the scale set names holding a pool's labels (ar-8796)
 key session
 key session_id
 key sev

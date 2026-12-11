@@ -161,7 +161,7 @@ claude_pin() { jq -r 'select((.agent // "claude") == "claude" and (.sessions // 
 # worker <host>, that worker builds both (`fleet-dispatch lane-sandbox` there), from its own HOME,
 # repo and token file, since the session runs there.
 lane_sandbox() {
-  local json out
+  local json out b
   sbx_env='' sbx_flags=''
   [ -n "$DISPATCH_SANDBOX_PROFILE" ] || return 0
   if [ -n "${2:-}" ]; then
@@ -175,12 +175,18 @@ lane_sandbox() {
   json=$(role_die() { say "$*"; exit "$EX_CONFIG"; }
     cd "$1" && SANDBOX_PROFILE=$DISPATCH_SANDBOX_PROFILE GH_TOKEN_FILE=$DISPATCH_SANDBOX_GH_TOKEN_FILE && sandbox_load && sandbox_claude_settings) && [ -n "$json" ] ||
     { say "start: lane sandbox '$DISPATCH_SANDBOX_PROFILE' cannot be applied; nothing started"; return 1; }
+  for b in $SANDBOX_HOLD_NEEDS; do
+    command -v "$b" >/dev/null || { say "start: lane sandbox '$DISPATCH_SANDBOX_PROFILE' needs $b on PATH (sandbox-hold); nothing started"; return 1; }
+  done
   sbx_flags=" --settings $(printf '%q' "$json")"
   if [ -n "$DISPATCH_SANDBOX_GH_TOKEN_FILE" ]; then
     sbx_env="GH_TOKEN=\"\$(tr -d '[:space:]' < $(printf '%q' "$DISPATCH_SANDBOX_GH_TOKEN_FILE"))\" env -u GITHUB_TOKEN "
   else
     sbx_env='env -u GH_TOKEN -u GITHUB_TOKEN '
   fi
+  # claude runs under sandbox-hold, which keeps a plain clone's .git/commondir (denied in the
+  # settings) in place only while the session runs (agent-run lib/sandbox.sh).
+  sbx_env+="$(printf '%q' "$SANDBOX_HOLD") "
 }
 
 # cmd_lane_sandbox <cwd> -- lane_sandbox here for a dispatcher's start --host: its sbx_env, then its

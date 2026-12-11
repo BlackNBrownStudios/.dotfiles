@@ -10,6 +10,7 @@
 # one with its bot token (so_forgejo_git_env: wt, agentctl-wave-roll), both at once for one command
 # (host_creds: wt, dotfiles-autopull), and the remote a
 # checkout lands on, so_forge_remote (agent-land, project-map, fleet-dispatch, project-stage-check).
+# And the one rule for where a moved GitHub repo lives now, repo_moved (fleet-bench, session-outcomes).
 # And the one reader of a checkout's place in its repo: main_checkout (its main checkout, the same
 # from a linked worktree) and is_linked_checkout (whether it is a linked worktree). tmux/worktree.sh
 # (wt_main_repo, wt_is_linked), tmux/worlds.sh, agent-ask, agent-queue, dotfiles-autopull, fleet-bench,
@@ -102,6 +103,35 @@ origin_store_name() {
   local repo host
   repo=$(origin_repo "$1") && host=$(origin_host "$1") || return 1
   store_name "$host" "$repo"
+}
+
+# repo_moved <owner/repo> [listed] -> the slug GitHub answers now for a repo that moved (renamed or
+# transferred); rc 1 when it did not move or GitHub cannot be read. The one move rule: fleet-bench
+# (reds.sh hold_moved) and session-outcomes (cmd_run_pr_repos) both follow it, since a record keeps
+# a repo's slug from when it was written and the run ledger and PR store list only the current one.
+# A move is kept under $XDG_CACHE_HOME/repo-moved for 30 days, a "not moved" never (the
+# repo's next move would make it wrong). A repo can move again (.dotfiles moved twice on
+# 2026-12-08), so a kept answer is followed a few hops; GitHub's own answer is current, so it ends
+# the walk. [listed], a JSON array of lowercased slugs, ends it at the first kept slug it names.
+repo_moved() {
+  local dir="${XDG_CACHE_HOME:-$HOME/.cache}/repo-moved" to=$1 next key file tmp hop moved=1
+  # mechanism: a kept move only saves a GitHub call, so one past a month is asked again; dropped before
+  # any read, so an old answer is never followed
+  [ ! -d "$dir" ] || find "$dir" -maxdepth 1 -type f -mtime +30 -delete 2>/dev/null || true
+  # bounded: a repo moved more than four times keeps the slug of its fourth kept move
+  for hop in 1 2 3 4; do
+    [ "$hop" = 1 ] || [ -z "${2:-}" ] || ! jq -e --arg r "${to,,}" 'index($r)' <<<"$2" >/dev/null || break
+    key=${to,,} && file="$dir/${key//\//_}"
+    if [ -s "$file" ]; then
+      next=$(<"$file") && to=$next moved=0 && continue
+    fi
+    next=$(gh api "repos/$to" --jq .full_name 2>/dev/null) && [ -n "$next" ] && [ "${next,,}" != "${to,,}" ] || break
+    { mkdir -p "$dir" && tmp=$(mktemp "$file.XXXXXX") && printf '%s\n' "$next" > "$tmp" && mv "$tmp" "$file"; } 2>/dev/null || true
+    to=$next moved=0
+    break
+  done
+  [ "$moved" = 0 ] && [ "${to,,}" != "${1,,}" ] || return 1
+  printf '%s\n' "$to"
 }
 
 # forge_marked <checkout> -- exit 0 when the checkout commits the mirror workflow, the marker that

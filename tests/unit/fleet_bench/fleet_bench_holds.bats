@@ -114,8 +114,8 @@ cleanup() {
 @test "hold: a repo that moved twice is followed through the kept answer of its first move to the main the ledger lists" {
   hold_setup
   echo '[{"forge":"github","repo":"n/r","base":"main","host":null,"clone":null}]' > "$GHD/repos"
-  # o/r's first move was kept as m/r (hold_memo); m/r has since moved to n/r, the slug the ledger lists
-  mkdir -p "$XDG_CACHE_HOME/fleet"; echo m/r > "$XDG_CACHE_HOME/fleet/hold_moved_o_r"
+  # o/r's first move was kept as m/r (repo_moved); m/r has since moved to n/r, the slug the ledger lists
+  mkdir -p "$XDG_CACHE_HOME/repo-moved"; echo m/r > "$XDG_CACHE_HOME/repo-moved/o_r"
   sed -i 's|^\[ "$1 $3 $4" = "runs --branch main" \]|[ "$2" = n/r ] \|\| exit 3\n&|' "$SS_FIXTURE/ss.script"
   sed -i 's|^case "\$\*" in$|&\n  "api repos/m/r --jq .full_name") echo n/r ;;\n  *repos/n/r/commits/*) s=$*; s=${s##*commits/}; cat "$D/files.${s%%\\?*}" ;;|' "${GH_FIXTURE:-$NOTES_FIXTURE}/gh.script"
   grep -q '= n/r ]' "$SS_FIXTURE/ss.script"
