@@ -9,7 +9,7 @@ load 'common'
 # queue_base: the base's ruleset has a merge_queue rule, the head lists its required gate, and the
 # queue's reads go on top of common.bash's gh stub, which this wraps: queue.seq, the merge queue reads,
 # one JSON pullRequest answer per read, popped as read, then {"state":"MERGED"}; queue.runs, the
-# merge_group runs ([] when absent); queue.jobs, a run's failed job names as gh run view -q prints them.
+# merge_group runs ([] when absent), or queue.runs.err, gh's error for a failed run list read; queue.jobs, a run's failed job names as gh run view -q prints them.
 queue_base() {
   echo "${1:-$QUEUE_RULES}" >"$NOTES_FIXTURE/rules.json"
   echo "$GATE_LISTED" >"$NOTES_FIXTURE/checks.cancelled"
@@ -20,7 +20,9 @@ case "$1 $2" in
   q="$NOTES_FIXTURE/queue.seq" r='{"state":"MERGED"}'
   if [ -s "$q" ]; then r=$(head -1 "$q"); sed -i 1d "$q"; fi
   printf '{"data":{"repository":{"pullRequest":%s}}}\n' "$r"; exit 0 ;;
-'run list') case "$*" in *merge_group*) printf 'gh %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"; cat "$NOTES_FIXTURE/queue.runs" 2>/dev/null || echo '[]'; exit 0 ;; esac ;;
+'run list') case "$*" in *merge_group*) printf 'gh %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"
+  if [ -s "$NOTES_FIXTURE/queue.runs.err" ]; then cat "$NOTES_FIXTURE/queue.runs.err" >&2; exit 1; fi
+  cat "$NOTES_FIXTURE/queue.runs" 2>/dev/null || echo '[]'; exit 0 ;; esac ;;
 'run view') printf 'gh %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"; cat "$NOTES_FIXTURE/queue.jobs" 2>/dev/null; exit 0 ;;
 esac
 . "$NOTES_FIXTURE/gh.main"
@@ -153,4 +155,44 @@ REMOVED='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timelin
   run "$LAND" 42 --item ship
   assert_failure 1
   assert_output --partial "#42 left main's merge queue unmerged (no removal event since the enqueue; run 9, failed: fast (unit, 3))"
+}
+
+@test "a failed merge_group run list read with no removal event never says 'never entered': it names the failed read, reading no run" {
+  queue_base
+  printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
+  cleared='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timelineItems":{"nodes":[]}}'
+  printf '%s\n' "$cleared" "$cleared" >"$NOTES_FIXTURE/queue.seq"
+  echo 'HTTP 403: API rate limit exceeded' >"$NOTES_FIXTURE/queue.runs.err"
+  fake_sleep
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial "#42 is out of main's merge queue unmerged (no removal event since the enqueue), and its merge_group runs could not be read (HTTP 403: API rate limit exceeded)"
+  refute_output --partial 'never entered'
+  run grep -c '^gh run view' "$LOG"
+  assert_output 0
+}
+
+@test "a failed merge_group run list read beside a removal event keeps the removal reason" {
+  queue_base
+  printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
+  printf '%s\n' "$REMOVED" "$REMOVED" >"$NOTES_FIXTURE/queue.seq"
+  echo 'HTTP 403: API rate limit exceeded' >"$NOTES_FIXTURE/queue.runs.err"
+  fake_sleep
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial "#42 is out of main's merge queue unmerged (failed status checks), and its merge_group runs could not be read (HTTP 403: API rate limit exceeded)"
+  refute_output --partial 'never entered'
+}
+
+@test "negative control: a merge_group run list read lost to the network is read again, never reported; the land waits on to MERGED" {
+  queue_base
+  printf '%s\n' "$REMOVED" "$REMOVED" >"$NOTES_FIXTURE/queue.seq"
+  echo 'HTTP 502: Bad Gateway' >"$NOTES_FIXTURE/queue.runs.err"
+  fake_sleep
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'merge: #42 MERGED at 01234567'
+  refute_output --partial 'could not be read'
+  run grep -c '^gh run list.*merge_group' "$LOG"
+  assert_output 1
 }
