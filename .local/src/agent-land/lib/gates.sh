@@ -444,7 +444,8 @@ split_gate() {
 # the pair checkout's origin with no PR in any state (so_branch_prs reads the forge live) refuses it: the
 # landing would close the item and its private queue doc turns red until that half lands. Why: ar-8413 closed on
 # public #5420 while its private half sat on ar-8413-compact-bound with no PR, so queue doc stayed red on every
-# private PR until #385 merged it (2026-12-10, ar-8778). A pair checkout that is absent is said and skipped.
+# private PR until #385 merged it (2026-12-10, ar-8778). A pair checkout that is absent is said and skipped; one whose
+# origin or PRs cannot be read refuses, as every split gate does, and --partial is the way out.
 pair_branch_gate() {
   local pair out ref b prs bare=()
   case "${pr_ref%#*}" in
@@ -456,7 +457,8 @@ pair_branch_gate() {
   out=$(git -C "$pair" ls-remote --heads origin "$item" "$item-*" 2>&1) ||
     die "split: listing the branches of $pair named for $item failed, nothing touched: $(lastline "$out"); re-run"
   while read -r _ ref; do
-    [ -n "$ref" ] || continue
+    # ls-remote matches a pattern against the tail of a ref, so wip/<item> and the like come back too: only a head named for the item counts.
+    [ "$ref" = "refs/heads/$item" ] || [[ "$ref" == "refs/heads/$item-"* ]] || continue
     b=${ref#refs/heads/}
     prs=$(so_branch_prs "$pair" "$b") || die "split: reading the PRs of $pair's branch $b failed, nothing touched; re-run"
     [ "$(jq length <<<"$prs")" -gt 0 ] || bare+=("$b")

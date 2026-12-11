@@ -642,6 +642,12 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   echo git@github.com:me/.dotfiles-private.git >"$NOTES_FIXTURE/origin.url"
   mkdir -p "$BATS_TEST_TMPDIR/pub" "$BATS_TEST_TMPDIR/priv"
   export DOTFILES="$BATS_TEST_TMPDIR/pub" DOTFILES_PRIVATE="$BATS_TEST_TMPDIR/priv"
+  # a nested head only tail-matches the pattern: it is no branch of this item
+  printf 'bbbb\trefs/heads/wip/ship-x\n\ncccc\trefs/heads/wip/ship\n' >"$NOTES_FIXTURE/heads.of.pub"
+  run "$LAND" 42 --item ship
+  assert_success
+  printf 'OPEN\n' >"$NOTES_FIXTURE/state"
+  item ship 'board:dotfiles:ship it' agent
   printf 'aaaa\trefs/heads/ship\n' >"$NOTES_FIXTURE/heads.of.pub"
   run "$LAND" 42 --item ship --partial
   assert_success
