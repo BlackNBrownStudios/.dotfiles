@@ -421,12 +421,18 @@ promote_refused() {
 # row_item_tags <tags> <row line> -> the tags with the item tag of each row hashtag that carries one, each
 # once; a tag in the row's id comment is not the row's. #requested puts the item in the requested class
 # (classes.json); #needs/cluster gives it needs:cluster, which cluster_login_item routes to the machine
-# with the cluster login and rbw.
+# with the cluster login and rbw. A `check(alert): ` row is a `red alert` item whichever path promotes it, as
+# triage_promote tags it: every red rule (pass_order, share_exempt, is_red, the red brief) reads the tag, and
+# alert rows promoted by a fill or by hand sat behind later plain items for hours untagged (ar-8873).
 row_item_tags() {
-  local tags=$1 words=${2%%<!--*} pair
+  local tags=$1 words=${2%%<!--*} pair t
   for pair in requested:requested needs/cluster:needs:cluster; do
     [[ " $tags " != *" ${pair#*:} "* && "$words" =~ (^|[[:space:]])#${pair%%:*}([[:space:]]|$) ]] && tags="${tags:+$tags }${pair#*:}"
   done
+  # The row's words after its checkbox and any leading hashtags (`#from/fleet-bench check(alert): ...`).
+  if [[ "$words" =~ ^(-\ \[.\]\ )?(#[^[:space:]]+[[:space:]]+)*check\(alert\):\  ]]; then
+    for t in red alert; do [[ " $tags " == *" $t "* ]] || tags="${tags:+$tags }$t"; done
+  fi
   printf '%s\n' "$tags"
 }
 

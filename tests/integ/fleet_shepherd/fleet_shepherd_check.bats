@@ -499,7 +499,7 @@ finding() {
   phase s3 shell 40 500                                   # control: a queue gate with no measured wait (a remote host) keeps the overdue check
   phase s4 shell 40 500                                   # control: a plain shell is still overdue
   phase s5 shell 40 30 1/4 WORKING shell                  # a short queue wait in another project
-  phase s6 'PR #7 waiting on the landing queue' 40 500    # control: a labelled PR with no gate driving it
+  phase s6 'PR #7 waiting on the landing queue' 40 500    # a labelled PR with no gate driving it is a landing wait too (ar-8854)
   phase s7 shell 40 500                                   # a manual session is the human's, however long its wait
   phases_doc
   jq '.sessions |= map(if .session_id == "s1" then . + {open_job:"queue", project:"ucp", pr:"2726", pane:"%12", wait_min:210, landing_queue:12}
@@ -516,7 +516,7 @@ finding() {
   refute_output --partial 'overdue: t-s2'
   assert_line --partial 'overdue: t-s3 phase 2/4'
   assert_line --partial 'overdue: t-s4 phase 2/4'
-  assert_line --partial 'overdue: t-s6 phase 2/4'
+  refute_output --partial 'overdue: t-s6'
   assert_line 'landing: ucp longest wait t-s1 [%12] PR #2726 210m, 2 waiting their landing turn, 12 PRs in the landing queue; then: read what holds the landing slot and its session; when it is moving, fleet-shepherd skip this line naming it'
   refute_output --partial 'landing: dot'
   # the line routes to the shepherd, and keeps its identity while the wait and the queue move
