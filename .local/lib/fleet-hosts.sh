@@ -251,6 +251,21 @@ fleet_tools_host() {
 # fleet_host <name> -> that host's roster line; rc 1 when the roster does not list it.
 fleet_host() { fleet_hosts | jq -c --arg n "$1" 'select(.name == $n)' 2>/dev/null | grep -m1 .; }
 
+# _fh_wedge_mark <dest> -> the path of the run's marker for that ssh dest (nothing without a wedged dir): the
+# one place its name is built, for _fh_ssh to read and write and fleet_host_wedged to read.
+_fh_wedge_mark() { [ -z "${FLEET_SSH_WEDGED_DIR:-}" ] || printf '%s/%s' "$FLEET_SSH_WEDGED_DIR" "$1"; }
+
+# fleet_host_wedged <name> -- rc 0 when this run holds the marker _fh_ssh wrote for that worker's ssh dest:
+# a call to it ran past the deadline, and every later call in the run is skipped. The one reader of the
+# marker for a caller that places work (fleet-dispatch's host_why). Like _fh_ssh, it reads markers only
+# with a positive FLEET_SSH_DEADLINE; rc 1 for a worker not marked, not in the roster, or a run with no wedged dir.
+fleet_host_wedged() {
+  local dest d=${FLEET_SSH_DEADLINE:-0}   # mechanism: 0 is no deadline, as in _fh_ssh
+  [[ $d =~ ^[0-9]+$ ]] && [ "$d" -gt 0 ] || return 1
+  [ -d "${FLEET_SSH_WEDGED_DIR:-}" ] && [ -n "$(ls -A "$FLEET_SSH_WEDGED_DIR" 2>/dev/null)" ] || return 1
+  dest=$(fleet_host "$1" | jq -r '.dest' 2>/dev/null) && [ -n "$dest" ] && [ -e "$(_fh_wedge_mark "$dest")" ]
+}
+
 # fleet_host_run <name> <command> [args...] -- run one command on the worker over ssh, each
 # argument quoted, with ~/.local/bin first on PATH and a UTF-8 LANG when the worker set none (a
 # non-interactive ssh shell reads no rc file or locale.conf).
@@ -400,7 +415,7 @@ _fh_ssh() {
   if [ "$deadline" -gt 0 ]; then
     # --foreground: a FLEET_SSH_STDIN call from a terminal keeps it, and Ctrl-C still reaches ssh.
     lim=(timeout --foreground -k 5 "$deadline")
-    [ -z "${FLEET_SSH_WEDGED_DIR:-}" ] || wedged="$FLEET_SSH_WEDGED_DIR/$dest"
+    wedged=$(_fh_wedge_mark "$dest")
     if [ -n "$wedged" ] && [ -e "$wedged" ]; then
       echo "fleet-hosts: $dest skipped: a call to it ran past ${deadline}s earlier in this run" >&2
       return 255
