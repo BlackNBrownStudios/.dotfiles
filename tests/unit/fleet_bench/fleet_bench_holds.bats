@@ -472,16 +472,19 @@ liveness_runner() {
   assert_output 1
   run grep -cF -- "$key" "$BOARD"
   assert_output 1
-  # the fix lands: its item is done with a PR, and agent-land closes its row, which the feed then lists
+  # the fix lands: its item is done with a PR, and agent-land closes its row
   id=$(grep -F -- "$key" "$BOARD" | grep -o 'id:[a-z]*-[0-9]*' | cut -d: -f2)
   [ -n "$id" ]
   grep -vF -- "$key" "$BOARD" > "$BOARD.new" && mv "$BOARD.new" "$BOARD"
-  closed_feed "personal agent-runtime $id 2026-12-09 $key after cleanup merge a (PR 5 at b943549e): x"
   red_item "$id" done "$key after cleanup merge a (PR 5 at" -3000 -600 o/r#9 eee55555 ok "red cause:x"
   : > "$NLOG"
   run "$SUBJECT_TRIAGE" triage
   assert_success
   assert_output --partial "triage: $key has a landed fix: no row"
+  run grep -cF -- "--agent add $key" "$NLOG"
+  assert_output 0
+  # and with the closed row in the board feed, a pass does not reopen it either
+  closed_feed "personal agent-runtime $id 2026-12-09 $key after cleanup merge a (PR 5 at b943549e): x"
   run "$SUBJECT_TRIAGE" triage
   assert_success
   run grep -cF -- "$key" "$NLOG"
