@@ -91,13 +91,15 @@ context() {
 # ar-8860: a hold's by: name resolves to a live Claude session in the fleet state document, so a
 # session's context says the coordinator is reachable instead of leaving it to guess.
 state_doc() {
-  export FLEET_STATE_FILE="$SANDBOX/state.json"
-  jq -n --arg at "${2:-$(date +%s)}" --arg rows "$1" '{schema: 1, generated_epoch: ($at | tonumber), sessions: ($rows | fromjson)}' \
+  export FLEET_STATE_FILE="$SANDBOX/state.json" FLEET_STATE_DOC_LIB="$REPO_ROOT/.local/lib/fleet-state-doc.sh"
+  jq -n --arg at "${2:-$(date +%s)}" --arg rows "$1" \
+    '{schema: 1, generated_epoch: ($at | tonumber), vocab: {finished: ["DONE", "LANDED"]}, sessions: ($rows | fromjson)}' \
     > "$FLEET_STATE_FILE"
 }
+row='{"target":"hub/dotfiles:1","session_id":"sid-1","labels":["coordinator"],"harness":"claude","bucket":"WORKING"}'
 
 @test "a hold's by: label that names a live session reads as messageable (ar-8860)" {
-  state_doc '[{"target":"hub/dotfiles:1","session_id":"sid-1","labels":["coordinator"],"harness":"claude"}]'
+  state_doc "[$row]"
   "$REPO_ROOT/.local/bin/agent-hold" set unity-tests --by coordinator "lockdown"
   run context
   assert_success
@@ -113,17 +115,31 @@ state_doc() {
   done
 }
 
-@test "a by: no live session answers to, a stale document or a non-Claude row names no setter (ar-8860)" {
-  state_doc '[{"target":"hub/dotfiles:1","session_id":"sid-1","labels":["coordinator"],"harness":"codex"}]'
+@test "a label on several live sessions names each; a row with no target does not hide the rest (ar-8860)" {
+  state_doc '[{"session_id":"x","labels":["coordinator"],"harness":"claude"},
+    {"target":"hub/dotfiles:1","session_id":"a","labels":["stay","coordinator"],"harness":"claude"},
+    {"target":"hub/dotfiles:2","session_id":"b","labels":["coordinator"],"harness":"claude"}]'
   "$REPO_ROOT/.local/bin/agent-hold" set unity-tests --by coordinator "lockdown"
   run context
-  assert_output --partial 'by coordinator: lockdown'
-  refute_output --partial 'setter live'
-  state_doc '[{"target":"hub/dotfiles:1","session_id":"sid-1","labels":["coordinator"],"harness":"claude"}]' 1000
+  assert_output --partial 'setter live: hub/dotfiles:1, hub/dotfiles:2 -'
+}
+
+@test "no setter is named for a codex row, a finished one, another host's, a stale document, an unknown name or the reader itself (ar-8860)" {
+  "$REPO_ROOT/.local/bin/agent-hold" set unity-tests --by coordinator "lockdown"
+  for r in "${row/claude/codex}" "${row/WORKING/DONE}" "${row/WORKING/LANDED}" "${row/WORKING/WORKING\",\"host\":\"hp-victus}"; do
+    state_doc "[$r]"
+    run context
+    assert_output --partial 'by coordinator: lockdown'
+    refute_output --partial 'setter live'
+  done
+  state_doc "[$row]" 1000
   run context
   refute_output --partial 'setter live'
-  state_doc '[{"target":"hub/dotfiles:1","session_id":"sid-1","labels":["coordinator"],"harness":"claude"}]'
+  state_doc "[$row]"
   "$REPO_ROOT/.local/bin/agent-hold" set unity-tests --by someone-else "lockdown"
   run context
+  refute_output --partial 'setter live'
+  "$REPO_ROOT/.local/bin/agent-hold" set unity-tests --by coordinator "lockdown"
+  run bash -c 'printf "{\"source\":\"startup\",\"session_id\":\"sid-1\"}" | bash "$1/session-preflight.sh" 2>/dev/null' _ "$DEPLOY"
   refute_output --partial 'setter live'
 }
