@@ -804,7 +804,7 @@ esac'
 # one as mid-turn); agent-queue shows item q1 with STUB_TASK and two earlier sessions.
 budget_setup() {
   stub claude-acct 'case "$1" in
-  cost) printf "%s" "${STUB_COST-}" ;;
+  cost) if [ -n "${STUB_COST_FILE-}" ]; then cat "$STUB_COST_FILE"; else printf "%s" "${STUB_COST-}"; fi ;;
   park) shift; echo "$*" >> "$HOME/park.calls"
         [ -z "${STUB_PARK_BUSY:-}" ] || { echo "claude-acct: park: $1: busy mid-turn; park it once the turn ends" >&2; exit 1; } ;;
 esac'
@@ -840,6 +840,18 @@ parks() { cat "$HOME/park.calls" 2>/dev/null | grep -c . || true; }
   export STUB_COST='{"s-now":51}'   # the next checkpoint is news again
   run checked
   grep -q 'q1 spent \$51, 2x its \$25 unsized budget), still working: carries on to 3x' "$FLEET_SHEPHERD_DIR/log.md"
+}
+
+@test "budget: a 200 KB cost JSON is read without 'Argument list too long', and its checkpoint fires (ar-9052)" {
+  budget_setup
+  doc "[$(brow WORKING)]"
+  # over the 128 KB single-argument limit, so it reaches jq only as a file (an env var of that size would not exec either)
+  jq -n '[range(0; 4500) | {key: "sess-\(.)-\("x" * 30)", value: 1}] + [{key: "s-now", value: 30}] | from_entries' > "$HOME/cost.json"
+  [ "$(wc -c < "$HOME/cost.json")" -gt 200000 ]
+  export STUB_COST_FILE="$HOME/cost.json"
+  run checked
+  refute_output --partial 'Argument list too long'
+  grep -q 'budget: lab/w-agent-1:1 (q1 spent \$30, 1x its \$25 unsized budget), still working: carries on to 2x' "$FLEET_SHEPHERD_DIR/log.md"
 }
 
 @test "budget: a STALLED session at its size budget is parked and paged once; an unpark buys one more budget" {
