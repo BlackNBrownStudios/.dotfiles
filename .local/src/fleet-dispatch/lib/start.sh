@@ -280,7 +280,7 @@ start_resume_check() {
   return 0
 }
 
-# start_load_item: reads the queue item into cmd_start's it, st and hwhy, and its project and area; returns 1, 2, 4 (the item was merged) or 6 (a run of its own is still live, item_live_why) with the reason
+# start_load_item: reads the queue item into cmd_start's it, st and hwhy, and its project and area; returns 1, 2, 4 (the item was merged), 6 (a run of its own is still live, item_live_why) or 7 (a hold of its own is pending) with the reason
 start_load_item() {
   # --points: a trainee row's points may live on its board row alone (item_points), as in runnable.
   it=$(agent-queue show "$item" --json --points 2>/dev/null) || { say "start: no queue item: $item"; return 2; }
@@ -291,9 +291,10 @@ start_load_item() {
     [ -z "$key$session" ] || { say "start: --item is a launch of its own: no --row or --session"; return 2; }
     [ "$st" = queued ] || { say "start: $item is $st, not queued"; return 1; }
     # agent-queue refuses to move a held item to running (ar-3260): asked before the launch, so a
-    # refused start leaves no session working an item still queued.
+    # refused start leaves no session working an item still queued. rc 7: a pass that picked it before
+    # the hold went pending reads a planned wait there, not a failed launch (start_item_done, ar-8741).
     hold=$(jq -r '.hold // empty' <<<"$it")
-    [ -z "$hold" ] || { say "start: $item waits on $hold; it starts once that clears"; return 1; }; start_merged "$item" "$it" && { exec 7>&-; return 4; }
+    [ -z "$hold" ] || { say "start: $item waits on $hold; it starts once that clears"; exec 7>&-; return 7; }; start_merged "$item" "$it" && { exec 7>&-; return 4; }
     hwhy=$(item_live_why "$it") && { say "start: $item $hwhy; it stays queued until that run ends"; exec 7>&-; return 6; }
     hwhy=''
   fi
@@ -1059,7 +1060,7 @@ start_job_item() {
   st=$(jq -r .state <<<"$it")
   [ "$st" = queued ] || { say "start: $1 is $st, not queued"; return 1; }
   hold=$(jq -r '.hold // empty' <<<"$it")
-  [ -z "$hold" ] || { say "start: $1 waits on $hold; it starts once that clears"; return 1; }
+  [ -z "$hold" ] || { say "start: $1 waits on $hold; it starts once that clears"; return 7; }   # rc 7 as start_load_item
   DRY=${DRY:-0}
   start_job "$it"
 }
