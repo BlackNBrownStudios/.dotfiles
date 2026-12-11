@@ -82,12 +82,12 @@ rerun_stuck() {
 # pushed again: #5113 fixed skill-lint.yml on main and every PR cut before it waited on skill lint through
 # handoff after handoff (ar-8382). A queued job whose workflow the base has not touched holds nothing (a
 # busy pool queues for tens of minutes), and a base edit to it that fixed nothing costs one push to the
-# back of the pool, so this fires once per land (STALE_WORKFLOW_DONE). A read that fails is named and
+# back of the pool, so this fires once per land (stale_done). A read that fails is named and
 # counts as none: status 1, and the wait goes on as before.
-STALE_WORKFLOW_DONE=''
+stale_done=''
 stale_workflow_run() {
   local run id wf made job age path called=() fix sha subj out repo="${pr_ref%#*}" cap="$(start_cap)"
-  [[ $pr_ref == */*#* ]] && [ -z "$STALE_WORKFLOW_DONE" ] || return 1
+  [[ $pr_ref == */*#* ]] && [ -z "$stale_done" ] || return 1
   while IFS= read -r run; do
     IFS=$'\t' read -r id wf made < <(jq -r '[.databaseId, (if (.workflowName // "") == "" then "-" else .workflowName end),
       (.createdAt | fromdateiso8601)] | @tsv' <<<"$run" 2>/dev/null) || continue
@@ -106,7 +106,7 @@ stale_workflow_run() {
     mapfile -t called < <(git show "$remote/$base:$path" 2>/dev/null | sed -nE "s#^[[:space:]-]*uses:[[:space:]]*['\"]?\./([^'\"[:space:]@]+).*#\1#p" | sort -u)
     fix=$(git log --format='%H %ct %s' "HEAD..$remote/$base" -- ${called[@]+"${called[@]}"} "$path" </dev/null 2>/dev/null | awk -v t="$made" '$2 > t {print; exit}')
     [ -n "$fix" ] || continue
-    sha=${fix%% *} subj=${fix#* * } STALE_WORKFLOW_DONE=$id
+    sha=${fix%% *} subj=${fix#* * } stale_done=$id
     echo "checks: $wf run $id on the head has had its job $job queued $(since "$age"), past the $cap CI budget, and $remote/$base changed $path${called[*]:+ or what it calls} after the run was created (${sha:0:10} $subj): merging $remote/$base up for a run on the fixed workflow"
     # The cancel waits for the push: a merge that conflicts or a push refused exits here, and the run stands.
     catch_up workflow || true
