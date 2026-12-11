@@ -35,13 +35,14 @@ fn bare_names(line: &str) -> Words {
 /// The repo a row's work lands in, from the `(<repo> PR)` a plan phase's title carries (`(platform
 /// PR)`, `(unity-core-playground PR)`), lower-cased; none when the title names no PR. Plans for two
 /// repos share most title words (platform and ucp copy-stock-zero, ar-8658), and a plain repo name
-/// like `platform` is no [`names`] unit, so the repo is read here. The last such group wins.
+/// like `platform` is no [`names`] unit, so the repo is read here: the last word before `PR` in the last such
+/// group, so `(the platform PR)` reads as `platform`. A row naming no repo is never told apart by this.
 fn target_repo(line: &str) -> Option<String> {
     let title = projects::row_title(line).to_lowercase();
     title.rsplit('(').find_map(|part| {
         let group = part.split(')').next()?;
-        let repo = group.strip_suffix(" pr")?.trim();
-        (!repo.is_empty()).then(|| repo.to_string())
+        let repo = group.strip_suffix(" pr")?.split_whitespace().next_back()?;
+        Some(repo.to_string())
     })
 }
 
@@ -67,15 +68,11 @@ pub(super) fn candidates(lanes: &[(Lane, String)], text: &str) -> Vec<(usize, St
                 && !theirs.is_empty()
                 && !own.is_subset(&theirs)
                 && !theirs.is_subset(&own);
-            let other_repo = match (&own_repo, target_repo(l)) {
-                (Some(a), Some(b)) => *a != b,
-                _ => false,
-            };
             (pct >= OVERLAP_MIN
                 && want.intersection(&have).count() >= OVERLAP_WORDS
                 && !other_names
-                && !other_repo)
-                .then_some((pct, id))
+                && !matches!((&own_repo, target_repo(l)), (Some(a), Some(b)) if *a != b))
+            .then_some((pct, id))
         })
         .collect();
     hits.sort_by_key(|h| std::cmp::Reverse(h.0));
@@ -231,5 +228,7 @@ mod tests {
             "- [ ] fix(x): remove the copies (dotfiles-private PR) (P2) #size/s <!-- id:ar-1 -->";
         assert_eq!(target_repo(row).as_deref(), Some("dotfiles-private"));
         assert_eq!(target_repo("- [ ] fix(x): the copies (P2) and (a b)"), None);
+        let worded = "- [ ] fix(x): the copies (the platform PR)";
+        assert_eq!(target_repo(worded).as_deref(), Some("platform"));
     }
 }
