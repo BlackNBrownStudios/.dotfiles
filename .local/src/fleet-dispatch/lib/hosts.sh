@@ -898,12 +898,12 @@ unplaced_lacking() {
   return 0
 }
 
-# unplaced_ghwf <roster json array> -> exit 0 when a worker's kit lists ghwf (its gh token holds the workflow scope)
+# unplaced_ghwf <roster json array> <dir> -> exit 0 when a worker listing <dir> has ghwf in its kit (its gh token holds the workflow scope)
 unplaced_ghwf() {
   local w
   while IFS= read -r w; do
     host_has "${HOST_KIT[$w]:-}" ghwf && return 0
-  done < <(jq -r '.[].name' <<<"$1")
+  done < <(jq -r --arg d "$2" '.[] | select(.repos | index($d)) | .name' <<<"$1")
   return 1
 }
 
@@ -926,7 +926,7 @@ unplaced() {
       why="no worker clones $dir"
     elif lacks=$(unplaced_lacking "$roster" "$dir") && [ -n "$lacks" ]; then
       why="${lacks}lists $dir but has no checkout there (its probe); run the fleet-worker play"
-    elif workflow_scope_item "$it" && ! unplaced_ghwf "$roster"; then
+    elif workflow_scope_item "$it" && ! unplaced_ghwf "$roster" "$dir"; then
       why="held for the workflow scope (needs:workflow-scope): no worker lists ghwf in its kit; run gh auth refresh -s workflow on a worker that takes $(jq -r .project <<<"$it")"
     else
       why="no worker runs $agent ready"
