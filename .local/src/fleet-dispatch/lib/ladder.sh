@@ -331,8 +331,9 @@ rollup_causes() {
 
 # rollup_ends <since> <stamps json> -> the non-landings of any harness and account, Claude included: a done
 # item whose agent-queue `outcome` is failed or no-pr, grouped by the `end_reason` it ended on (a failed item
-# with none reads "fail with no reason recorded", a no-pr one "close with no PR", and a failed one whose note says
-# its PR closed unmerged, as settle_closed writes it, "close on a PR closed unmerged": the session did not stop, ar-9027). An unrated or cancelled
+# with none reads "fail with no reason recorded", a no-pr one "close with no PR"). A failed item whose note head
+# says its PR closed unmerged, as settle_closed writes it, reads "close on a PR closed unmerged": its session did
+# not stop (ar-9027). An unrated or cancelled
 # item says nothing about the work, so it is no non-landing. Returns agent-queue's status when it cannot list.
 rollup_ends() {
   local items
