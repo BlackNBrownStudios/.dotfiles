@@ -1075,6 +1075,30 @@ mod tests {
         );
     }
 
+    /// ar-8796: arc-unity-test read 0/0 matching slots with 5 runner pods placed and 5 Pending.
+    #[test]
+    fn a_scale_set_with_pods_placed_or_pending_is_capacity_not_a_labels_fault() {
+        let snap = |pods: u32, pending: u32| {
+            v(&format!(
+                r#"{{"cc:pool_waiting":{{"unity":3}},"cc:pool_oldest_wait_seconds":{{"unity":3960}},"cc:pool_slots":{{"unity":12}},"cc:pool_busy":{{"unity":5}},"cc:pool_match_slots":{{"unity":0}},"cc:pool_match_busy":{{"unity":0}},"cc:pool_match_runners":{{"unity":0}},"cc:pool_match_labels":{{"unity/arc-unity-test":1}},"cc:pool_match_sets":{{"unity/arc-unity-test":1}},"cc:pool_match_pods":{{"unity":{pods}}},"cc:pool_match_pending":{{"unity":{pending}}}}}"#
+            ))
+        };
+        let one = |a: &Value| {
+            let r = starved(a, &lim());
+            assert_eq!(r.len(), 1, "{r:?}");
+            (r[0].at("bind").text(), r[0].at("conclusion").text())
+        };
+        assert_eq!(
+            one(&snap(5, 5)),
+            ("capacity".into(), "oldest job waited 1h06m for arc-unity-test: 5 runner pods placed, 5 Pending for node room (cpu, memory or a tree): the nodes' capacity binds, not admission or labels".into())
+        );
+        assert_eq!(
+            one(&snap(5, 0)).1,
+            "oldest job waited 1h06m for arc-unity-test: 5 runner pods placed, none Pending: demand is over the set's maxRunners, not admission or labels"
+        );
+        assert_eq!(one(&snap(0, 0)).0, "labels", "no pod runs its jobs");
+    }
+
     #[test]
     fn stamp_keeps_an_episode_through_a_short_gap_and_hands_a_long_one_to_the_human() {
         let prior = [
