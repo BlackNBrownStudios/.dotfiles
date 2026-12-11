@@ -53,6 +53,7 @@ A comment is what the human, or an agent, tells an item's next run: a directive 
 - `show --json` and `list --json` return the block as `comments`, `[{at, by, text}]` oldest first (`[]` with none), and never in `task`, so a brief that prints `.task` prints no comment twice. `fm_body` and `hold::body` cut it the same way, so no task reader (a plan phase lookup, a grant name, a title) reads a comment as task words.
 - `retask` replaces the task and keeps the block. agent-queue is the one writer of an item's body (`add`, `retask`, `comment`), so the block stays last; text appended after it by hand turns the block into task text.
 - The `item-set` event names the author only, never the comment text.
+- Delivery: fleet-dispatch's `item_comments` (`lib/start.sh`) prints the comments at or after the item's `started` (else `first_started`, since a requeue drops `started`), the last five, in `item_brief` and `resume_brief` (and the fix-ci, land and cloud briefs; canary, validate and trainee briefs carry none); `session-preflight.sh` lists the last five under "Your queue item" for a hand resume or a compaction. Tests: `fleet_dispatch_rank.bats` "item_brief and resume_brief: the item's comments", `session_preflight.bats`.
 
 ## Cancelling the human's work
 
