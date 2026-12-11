@@ -62,6 +62,39 @@ load 'fleet_dispatch_run_gates'
 }
 
 
+# 2026-12-11: the lease moved to razer at 07:03 and stats --kick 1 counted razer's 119 starts of the day's 460 (ar-9103).
+@test "stats --kick counts every host's kick log, rotated generations included; a peer that does not answer leaves the window short (ar-9103)" {
+  local d="$AGENTCTL_STATE_DIR/fleet-dispatch-kick" wh="$SANDBOX/worker-home" now
+  now=$(date +%s)
+  export FLEET_HOST=state   # the inventory's workstation, whatever this machine is called
+  kline() { printf '[%s] outcome=WORKED kick: started queue item %s [wake %s item-added %s]\n' \
+    "$(date -d "@$(( now - $1 ))" --iso-8601=seconds)" "$2" "$(( now - $1 - 10 ))" "$2"; }
+  mkdir -p "$d" "$wh/.local/lib" "$wh/.local/state/agentctl/fleet-dispatch-kick"
+  # this machine holds the lease now: one start in its live log, one older than the day in its rotated one
+  kline 100 here > "$d/activity.log"
+  kline 200000 here-old | gzip > "$d/activity.log.1.gz"
+  # razer held it earlier in the day: a start in its live log and one in each of two rotated generations
+  worker '1.0 16 1 50'
+  ln -s "$REPO_ROOT/.local/lib/agent-proof.sh" "$wh/.local/lib/agent-proof.sh"
+  kline 3000 peer > "$wh/.local/state/agentctl/fleet-dispatch-kick/activity.log"
+  kline 6000 peer-rot1 | gzip > "$wh/.local/state/agentctl/fleet-dispatch-kick/activity.log.1.gz"
+  kline 9000 peer-rot2 | gzip > "$wh/.local/state/agentctl/fleet-dispatch-kick/activity.log.2.gz"
+  # The worker resolves its own state dir from its own HOME, as a real one does.
+  stub ssh "[ ! -e '$SANDBOX/ssh.rc' ] || exit \"\$(cat '$SANDBOX/ssh.rc')\"; eval \"set -- \${*: -1}\"; HOME='$wh' AGENTCTL_STATE_DIR= AGENTCTL_STATE= \"\$@\""
+  run dispatch_stats --kick 1
+  assert_success
+  assert_equal "$(jq -c '[.starts, .hosts["razer-laptop"], .unread, .full_window]' <<<"$output")" '[4,3,[],true]'
+  assert_equal "$(jq -r '.hosts.state' <<<"$output")" 1
+  # Negative control: razer does not answer, so its starts are missing and the window is not called full. With no
+  # rotated generation here the read must not fall back to stdin (a bare cat over an empty glob reads it).
+  echo 255 > "$SANDBOX/ssh.rc"
+  rm "$d/activity.log.1.gz"
+  run dispatch_stats --kick 1 < <(kline 500 stdin-a; kline 600 stdin-b)
+  assert_success
+  assert_equal "$(jq -c '[.starts, .unread, .full_window]' <<<"$output")" '[1,["razer-laptop"],false]'
+}
+
+
 @test "negative control: a fleet worker over its own load pace gets no session, and the pass says why" {
   game_ready
   worker '64.0 16 1 50'
