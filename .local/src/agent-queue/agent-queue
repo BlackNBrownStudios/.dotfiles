@@ -665,7 +665,10 @@ AQ_EX_VALIDATE_OPEN=7
 # cause outside the model, landed_by_other's PR included); landed for done ok with a PR (agent-land's merge); failed; and an ok close with
 # no PR reads its kind's `exit` in kinds.json (its `type:`; none or an unknown one is pr): no-pr when that
 # kind ends in a PR, unrated when it ends in a report, a doc or a proof, so a clean check is no miss; a
-# `verify` item is a proof whatever its kind, as fleet-dispatch starts it.
+# `verify` item is a proof whatever its kind, as fleet-dispatch starts it. So is an item from an ask (`ask:<id>`, the
+# carry-out or resume of an answer), a merge train's runner (`auto:train`) and a session (`session`, a hand task the
+# session filed for itself): each ends in an answer carried out, a merge or a proof, not in a PR of its own, and its
+# title carries the kind of the work (chore, fix), so the item is read by its `from:` as a canary is (ar-9063).
 # outcome($exits; $unrated): $exits maps kind to exit, $unrated is UNRATED_ENDS as a JSON array.
 OUTCOME_JQ='def outcome($exits; $unrated):
   if .status == "cancelled" then "cancelled"
@@ -675,6 +678,7 @@ OUTCOME_JQ='def outcome($exits; $unrated):
   elif .status == "failed" then "failed"
   elif .status != "ok" then null
   elif (" \(.tags // "") " | contains(" verify ")) then "unrated"
+  elif (.from // "") | (. == "session" or . == "auto:train" or startswith("ask:")) then "unrated"
   elif ($exits[.type // ""] // "pr") == "pr" then "no-pr"
   else "unrated" end;'
 
