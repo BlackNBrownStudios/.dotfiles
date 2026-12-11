@@ -50,5 +50,6 @@ Notable changes to the dotfiles and the agent runtime built on them, newest firs
 
 ### Security
 
+- A sandboxed claude lane in a plain clone keeps `.git/commondir` only while it runs, so git honours `core.bare` and `core.worktree` there again (ar-8869, #5564).
 - A sandboxed lane in a plain clone is denied `.git/commondir` (ar-2581, #2256).
 - A sandboxed codex lane can no longer write the git common dir's hooks and config (ar-2528, #2249).
