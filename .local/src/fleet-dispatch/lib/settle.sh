@@ -937,9 +937,9 @@ settle_item() {
       agent-queue set "$1" "lost=$3${sids:+ $sids}" ${br:+"salvage=$br"} >/dev/null ||
         logline "reaped $2: queue item $1 requeued, but lost: and salvage: did not record: its next brief starts from the trunk"
       note_add "$1" "$it" "session $2 lost with its host $3, ${4:-unanswered for ${DISPATCH_HOST_DEAD}s}; requeued from ${br:-${pr:-the trunk}}"
-      dispatch_event reaped "$(jq -r '.project // empty' <<<"$it")" "host $3 lost" --item "$1" --why "item was $st"
-      logline "reaped $2: host $3 lost, queue item $1 requeued from ${br:-${pr:-the trunk}}"
-      echo "requeued queue item $1 (its host $3 is lost)"
+      dispatch_event reaped "$(jq -r '.project // empty' <<<"$it")" "host $3 lost${4:+ to a reboot}" --item "$1" --why "item was $st"
+      logline "reaped $2: host $3 lost${4:+ to a reboot}, queue item $1 requeued from ${br:-${pr:-the trunk}}"
+      echo "requeued queue item $1 (its host $3 is lost${4:+ to a reboot})"
       return 0
     fi
   fi

@@ -111,7 +111,7 @@ load 'fleet_dispatch_reap_ended'
   date -ud 2026-11-03T11:00:00Z +%s > "$NOTES_FIXTURE/ssh.btime"   # an hour after started_item's start
   run cmd_reap
   assert_success
-  assert_output --partial 'requeued queue item fix-crash (its host razer-laptop is lost)'
+  assert_output --partial 'requeued queue item fix-crash (its host razer-laptop is lost to a reboot)'
   refute_output --partial 'failed queue item fix-crash'
   it=$(agent-queue show fix-crash --json)
   assert_equal "$(jq -r '[.state, .salvage, .lost] | join("|")' <<<"$it")" 'queued|feat/fix@abc123|razer-laptop sid-a'
