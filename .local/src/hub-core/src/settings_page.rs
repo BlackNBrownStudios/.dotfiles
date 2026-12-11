@@ -4,7 +4,7 @@
 //! or the newest changes of every key. Both come from the `settings` CLI (`settings --json`,
 //! `settings history [KEY] --json`), the same
 //! read `settings_get` answers from, so the page shows the value the readers act on. The writers
-//! are `settings::set` and `settings::end`; this module only words what to draw, once for agent-web
+//! are `settings::set_argv` and `settings::end_argv` (run by `set_item` and `end_item`); this module only words what to draw, once for agent-web
 //! and the hub TUI.
 
 use std::borrow::Cow;

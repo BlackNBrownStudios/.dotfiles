@@ -225,26 +225,21 @@ impl Row for Schedule {
     ];
 
     fn val(&self, col: &str) -> Val {
-        let text = |s: &str| match s {
-            "" | "-" => Val::None,
-            s => Val::Text(s.to_string()),
-        };
-        let num = |v: Option<i64>| v.map_or(Val::None, |v| Val::Num(v as f64));
         match col {
-            "kind" => text(&self.kind),
-            "name" => text(&self.name),
-            "state" => text(self.state.word()),
-            "schedule" => text(&self.schedule),
-            "last" => num(self.last),
-            "took" => num(self.took),
-            "passed" => num(self.ok_at),
-            "failed" => num(self.fail_at),
-            "result" => text(&self.result),
+            "kind" => Val::dash(&self.kind),
+            "name" => Val::dash(&self.name),
+            "state" => Val::dash(self.state.word()),
+            "schedule" => Val::dash(&self.schedule),
+            "last" => Val::int(self.last),
+            "took" => Val::int(self.took),
+            "passed" => Val::int(self.ok_at),
+            "failed" => Val::int(self.fail_at),
+            "result" => Val::dash(&self.result),
             // Negated, so a header's first click (biggest first) puts the longest red on top.
             "streak" if self.streak != 0 => Val::Num(-f64::from(self.streak)),
-            "triage" => text(&self.triage),
-            "repo" => text(&self.repo),
-            "next" => num(self.next),
+            "triage" => Val::dash(&self.triage),
+            "repo" => Val::dash(&self.repo),
+            "next" => Val::int(self.next),
             _ => Val::None,
         }
     }

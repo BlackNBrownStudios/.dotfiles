@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 
 use agent_core::conf::{assignments, kv, langfuse_sessions};
 
+use crate::costs::DAY;
 use crate::display::Shown;
 use crate::jobs::systemd::AGENTCTL_PREFIX;
 use crate::jobs::{self, Job, State};
@@ -36,7 +37,6 @@ mod lists;
 pub mod runner;
 pub mod who;
 
-const DAY: i64 = 24 * 3600;
 const WEEK: i64 = 7 * DAY;
 /// Verdicts listed, newest first.
 const RECENT_VERDICTS: usize = 30;

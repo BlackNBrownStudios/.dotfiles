@@ -4,6 +4,15 @@
 use std::collections::HashMap;
 use std::path::Path;
 
+/// `s` trimmed, with one level of matching `"` or `'` quotes removed.
+pub fn unquote(s: &str) -> &str {
+    let s = s.trim();
+    s.strip_prefix('"')
+        .and_then(|x| x.strip_suffix('"'))
+        .or_else(|| s.strip_prefix('\'').and_then(|x| x.strip_suffix('\'')))
+        .unwrap_or(s)
+}
+
 /// A conf's (or a role's) `KEY=value` lines as agentctl sources them, in file order. Quotes are
 /// stripped and `$HOME` expanded; nothing fancier is. A comment or a line whose left side is not
 /// a shell name is skipped.
@@ -18,15 +27,9 @@ pub fn assignments(text: &str, home: &str) -> Vec<(String, String)> {
         if k.is_empty() || !k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
             continue;
         }
-        let v = v.trim();
-        let v = v
-            .strip_prefix('"')
-            .and_then(|x| x.strip_suffix('"'))
-            .or_else(|| v.strip_prefix('\'').and_then(|x| x.strip_suffix('\'')))
-            .unwrap_or(v);
         out.push((
             k.to_string(),
-            v.replace("${HOME}", home).replace("$HOME", home),
+            unquote(v).replace("${HOME}", home).replace("$HOME", home),
         ));
     }
     out

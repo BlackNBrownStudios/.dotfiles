@@ -392,14 +392,6 @@ fn bill(l: &Line, group: &str) -> Bill {
     }
 }
 
-/// The block when there is no file to read.
-pub fn missing(why: String) -> Budget {
-    Budget {
-        why: Some(format!("nothing read: {why}")),
-        ..Budget::default()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -566,7 +558,10 @@ mod tests {
         let mut f = file(&[]);
         f.lines.retain(|l| l.status == "ok");
         assert!(!build(&f, NOW).flagged());
-        let m = missing("no such file".into());
+        let m = Budget {
+            why: Some(crate::reading::nothing_read("no such file")),
+            ..Budget::default()
+        };
         assert!(m.flagged() && m.groups.is_empty());
     }
 

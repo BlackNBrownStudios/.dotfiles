@@ -21,8 +21,9 @@ use crate::session_actions::Runner;
 use crate::table::{Keys, Row, Summary, Val};
 use agent_core::fmt::usd;
 
-/// A snapshot older than this is amber: the timer writes it every 15 minutes.
-pub const STALE_SECS: i64 = 2 * 3600;
+/// A snapshot older than this is amber: the timer writes it every 15 minutes, and the Costs tab
+/// reads it as stale on the same two hours as fleet-cost.json.
+pub const STALE_SECS: i64 = crate::fleet_cost::STALE_SECS;
 
 /// What each column says, defined once for both surfaces.
 pub const LEGEND: &[(&str, &str)] = &[

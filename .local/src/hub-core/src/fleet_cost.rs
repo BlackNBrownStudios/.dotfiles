@@ -152,14 +152,6 @@ pub fn build(f: &File, now: i64) -> FleetCost {
     }
 }
 
-/// The block when there is no file to read.
-pub fn missing(why: String) -> FleetCost {
-    FleetCost {
-        why: Some(format!("nothing read: {why}")),
-        ..FleetCost::default()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -233,6 +225,5 @@ mod tests {
         std::fs::write(&p, r#"{"as_of_epoch": 5}"#).unwrap();
         assert_eq!(load(&p).unwrap().as_of_epoch, 5);
         std::fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(missing("x".into()).why.as_deref(), Some("nothing read: x"));
     }
 }

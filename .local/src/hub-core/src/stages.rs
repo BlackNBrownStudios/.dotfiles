@@ -22,10 +22,7 @@ use crate::links::{Kind, Link};
 use crate::reading::{self, State};
 use crate::session_actions::Runner;
 use crate::table::{Row, Val};
-use crate::vocab::Level;
-
-/// stages.json is written once a night; a day and a half without a new one is a stopped filer.
-pub const STALE_SECS: i64 = 36 * 3600;
+use crate::vocab::{Level, HUMAN, NOT_YET};
 
 /// Where the doc a surface links in the tab's head lives.
 pub const DOC: &str = "~/.local/src/docs/stages.md";
@@ -36,10 +33,8 @@ pub fn doc_name() -> &'static str {
 }
 
 /// The check-kind words both surfaces print, the mockup's: a predicate that runs, a human
-/// sign-off, and a row with no check yet (a TODO, never a failure: rule 6).
+/// sign-off (`vocab::HUMAN`), and a row with no check yet (`vocab::NOT_YET`).
 pub const TEST: &str = "test";
-pub const HUMAN: &str = "human";
-pub const NOT_YET: &str = "not yet";
 
 /// A project's state words: the check could not run, a row of its target stage fails, or none does.
 pub const NOT_READ: &str = reading::NOT_READ;
@@ -57,16 +52,10 @@ impl Paths {
     /// project-index runner, `DISPATCH_KINDS` for fleet-dispatch).
     pub fn from_env() -> Paths {
         let home = PathBuf::from(std::env::var("HOME").unwrap_or_default());
-        let var = |k: &str| {
-            std::env::var(k)
-                .ok()
-                .filter(|v| !v.is_empty())
-                .map(PathBuf::from)
-        };
         Paths {
             stages: agent_core::paths::home_state_dir("AGENTCTL_INBOX", "agentctl/project-index")
                 .join("stages.json"),
-            kinds: var("DISPATCH_KINDS")
+            kinds: agent_core::paths::env_path("DISPATCH_KINDS")
                 .unwrap_or_else(|| home.join(".config/fleet-dispatch/kinds.json")),
         }
     }
@@ -454,7 +443,7 @@ fn build(
                     .map(|t| t.timestamp());
                 let state = match at {
                     None => State::NotRead("stages.json has no generated_at".into()),
-                    Some(t) => State::of_age(Some(t), now.timestamp(), STALE_SECS),
+                    Some(t) => State::of_age(Some(t), now.timestamp(), crate::costs::STALE_SECS),
                 };
                 (s, state)
             }

@@ -38,6 +38,20 @@ impl From<Option<f64>> for Val {
 }
 
 impl Val {
+    /// A word as a cell where `-` is no value too: a column that draws `-` for nothing.
+    pub fn dash(s: &str) -> Val {
+        if s == "-" {
+            Val::None
+        } else {
+            Val::word(s)
+        }
+    }
+
+    /// A count or an epoch as a cell; none is no value.
+    pub fn int(v: Option<i64>) -> Val {
+        v.map_or(Val::None, |v| Val::Num(v as f64))
+    }
+
     /// A word as a cell: a blank one is no value, so it sorts last and draws as `-`.
     pub fn word(s: &str) -> Val {
         if s.is_empty() {

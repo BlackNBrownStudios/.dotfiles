@@ -511,7 +511,6 @@
 .local/src/hub-core/src/flake_watch.rs TOP_FLIPPERS
 .local/src/hub-core/src/fleet.rs ACTIVITY_TAIL
 .local/src/hub-core/src/fleet.rs CALLS_TAIL
-.local/src/hub-core/src/fleet.rs DAY
 .local/src/hub-core/src/fleet.rs OVERDUE_FLOOR_S
 .local/src/hub-core/src/fleet.rs RECENT_CALLS
 .local/src/hub-core/src/fleet.rs RECENT_VERDICTS
@@ -570,7 +569,6 @@
 .local/src/hub-core/src/machines.rs MEM_HIGH
 .local/src/hub-core/src/money.rs TITLES_SHOWN
 .local/src/hub-core/src/money.rs TRADER_STALE_SECS
-.local/src/hub-core/src/outbound.rs DAY
 .local/src/hub-core/src/outbound.rs SENT_DAYS
 .local/src/hub-core/src/outbound.rs STALE_DAYS
 .local/src/hub-core/src/outcomes.rs DAYS
@@ -629,7 +627,6 @@
 .local/src/hub-core/src/sprint_page.rs READS_AT_ONCE
 .local/src/hub-core/src/stack.rs RAN_PER_SKILL
 .local/src/hub-core/src/stack.rs USE_DAYS
-.local/src/hub-core/src/stages.rs STALE_SECS
 .local/src/hub-core/src/text.rs TITLE_MAX
 .local/src/hub-core/src/text.rs TITLE_SLACK
 .local/src/hub-core/src/text.rs TITLE_WORDS
@@ -649,7 +646,6 @@
 .local/src/hub-core/src/widget_doc.rs URL_MAX
 .local/src/hub-core/src/widget_doc.rs VALUE_MAX
 .local/src/hub-core/src/widget_doc.rs VERSION
-.local/src/hub-core/src/workload.rs GIB
 .local/src/hub-core/src/workload.rs NAMESPACES
 .local/src/hub-tui/src/alertstab.rs LABEL
 .local/src/hub-tui/src/app.rs BUILD_LOG_MIN

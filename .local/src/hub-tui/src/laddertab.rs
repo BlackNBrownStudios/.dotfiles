@@ -5,8 +5,8 @@
 //! its Stage page, Esc clears the view and then goes back to the list. This file reads nothing.
 
 use hub_core::reading::NOT_READ;
-use hub_core::stages::{Ladder, Project, Requirement, HUMAN};
-use hub_core::vocab::Level;
+use hub_core::stages::{Ladder, Project, Requirement};
+use hub_core::vocab::{Level, HUMAN, NOT_YET};
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
@@ -300,7 +300,7 @@ fn prow(r: &Project, p: Palette) -> Vec<Cell> {
 fn rrow(r: &Requirement, p: Palette) -> Vec<Cell> {
     let style = match &*r.check_kind {
         HUMAN => p.warn(),
-        hub_core::stages::NOT_YET => p.dim(),
+        NOT_YET => p.dim(),
         _ => Style::default(),
     };
     vec![
