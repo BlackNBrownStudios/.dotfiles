@@ -13,10 +13,15 @@
 //! A verb that finds no line to act on exits 3 (`notes-cli`'s `phone::EXIT_NOT_FOUND`): the line
 //! changed since the client read it, so it answers 409 and the client reads the list again.
 //! Any other failure is a 502 with the CLI's words.
+//!
+//! `GET /healthz/phone` needs no key and says how the token fared since the start: whether one is
+//! set, and when HA's last call was accepted, refused 401 (a bearer that is not the token) or
+//! refused 403 (the token off the LAN). Times and counts only, never the token or a header value.
 
 use std::net::{IpAddr, SocketAddr};
 use std::process::Stdio;
-use std::time::Duration;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{header, HeaderMap, StatusCode};
@@ -44,6 +49,38 @@ pub struct Config {
     token: Option<String>,
     /// The `notes` program; a test points it at a stub.
     notes: String,
+    /// How each token request fared, in memory only (`GET /healthz/phone`).
+    verdicts: Mutex<Verdicts>,
+    started: Instant,
+}
+
+/// When a verdict last fell and how often since the start.
+#[derive(Default, Clone, Copy)]
+struct Seen {
+    last: Option<Instant>,
+    count: u64,
+}
+
+impl Seen {
+    fn note(&mut self) {
+        self.last = Some(Instant::now());
+        self.count += 1;
+    }
+
+    fn json(&self, now: Instant) -> (Option<u64>, u64) {
+        (
+            self.last
+                .map(|t| now.saturating_duration_since(t).as_secs()),
+            self.count,
+        )
+    }
+}
+
+#[derive(Default)]
+struct Verdicts {
+    ok: Seen,
+    refused_401: Seen,
+    refused_403: Seen,
 }
 
 impl Config {
@@ -60,7 +97,33 @@ impl Config {
         Self {
             token,
             notes: notes.into(),
+            verdicts: Mutex::default(),
+            started: Instant::now(),
         }
+    }
+
+    fn record(&self, f: impl FnOnce(&mut Verdicts)) {
+        // A poisoned lock still holds plain counters.
+        f(&mut self.verdicts.lock().unwrap_or_else(|e| e.into_inner()));
+    }
+
+    /// The `/healthz/phone` document: nothing from a request, nothing of the token.
+    fn health(&self) -> serde_json::Value {
+        let now = Instant::now();
+        let v = self.verdicts.lock().unwrap_or_else(|e| e.into_inner());
+        let (ok, ok_n) = v.ok.json(now);
+        let (r401, n401) = v.refused_401.json(now);
+        let (r403, n403) = v.refused_403.json(now);
+        serde_json::json!({
+            "token_set": self.token.is_some(),
+            "last_ok_secs": ok,
+            "ok_count": ok_n,
+            "last_401_secs": r401,
+            "count_401": n401,
+            "last_403_secs": r403,
+            "count_403": n403,
+            "uptime_secs": now.saturating_duration_since(self.started).as_secs(),
+        })
     }
 
     /// Whether the request names the HA token. False when none is set.
@@ -114,9 +177,13 @@ pub async fn gate(State(s): State<Shared>, req: Request, next: Next) -> Response
     let mut refused = None;
     if s.phone.keyed(req.headers()) {
         match off_lan(&req) {
-            None => return next.run(req).await,
+            None => {
+                s.phone.record(|v| v.ok.note());
+                return next.run(req).await;
+            }
             Some(why) => {
                 eprintln!("agent-web: phone token refused: {why}");
+                s.phone.record(|v| v.refused_403.note());
                 refused = Some(why);
             }
         }
@@ -131,8 +198,19 @@ pub async fn gate(State(s): State<Shared>, req: Request, next: Next) -> Response
             "the token opens this from the LAN only",
         )
             .into_response(),
-        None => (StatusCode::UNAUTHORIZED, "unauthorized").into_response(),
+        None => {
+            // A bare probe or a scanner sends no bearer and is not drift; HA with a stale one is.
+            if widget::given_key(None, req.headers()).is_some() {
+                s.phone.record(|v| v.refused_401.note());
+            }
+            (StatusCode::UNAUTHORIZED, "unauthorized").into_response()
+        }
     }
+}
+
+/// `GET /healthz/phone`: how the token fared, for a watch that holds no credential.
+pub async fn health(State(s): State<Shared>) -> Json<serde_json::Value> {
+    Json(s.phone.health())
 }
 
 /// A line or text one request names: one line, not empty, no control byte, under `max` bytes.

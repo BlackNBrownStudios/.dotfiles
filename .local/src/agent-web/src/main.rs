@@ -413,6 +413,8 @@ fn router(state: Shared) -> Router {
 
     let app = signin::routes()
         .route("/healthz", get(|| async { "ok" }))
+        // No key: counts and times only, so a watch needs no Secret (`phone::health`).
+        .route("/healthz/phone", get(phone::health))
         // The assets are this public repo's code and carry no data, so they load with no cookie;
         // every read of data stays behind sign-in or the widget key.
         .route("/static/{name}", get(static_file))
