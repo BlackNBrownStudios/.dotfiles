@@ -451,7 +451,8 @@ host_why() {
   [ "${conflict:-0}" = 0 ] || { echo "$1: its store is in a merge conflict with origin (.sync/conflict in its store), so a session's queue writes cannot reach origin: resolve it there (QUEUE.md, Troubleshooting)"; return; }
   # notes is empty only from a probe older than this field, which reads as having a clone.
   [ "${notes:-1}" = 1 ] || { echo "$1 has no ~/.notes clone, so its notes and board commands fail: clone the vault there (notes-sync-bootstrap.sh, NOTES_SYNC_SETUP.md)"; return; }
-  [ -n "${HOST_KIT[$1]// /}" ] || { echo "$1 reports no harness it runs (fleet-dispatch kit there: claude with every account signed in, codex, opencode; an older fleet-dispatch has no kit verb: pull its ~/.dotfiles; an unsigned account: fleet-node signin there)"; return; }
+  # srt and ghwf are no harness: a kit of only those runs nothing.
+  [ -n "$(sed -E 's/\<(srt|ghwf)\>//g; s/ //g' <<<"${HOST_KIT[$1]:-}")" ] || { echo "$1 reports no harness it runs (fleet-dispatch kit there: claude with every account signed in, codex, opencode; an older fleet-dispatch has no kit verb: pull its ~/.dotfiles; an unsigned account: fleet-node signin there)"; return; }
   read -r _ young _ n _ <<<"${HOST_ROOM[$1]:-0 0 0 -}"
   [ "$n" != - ] || { echo "$1 did not report its memory (fleet-dispatch mem there; an older fleet-dispatch has no mem verb: pull its ~/.dotfiles)"; return; }
   # tctl is empty from a probe older than this field and - with no sensor: neither holds. At the critical mark a
