@@ -249,7 +249,8 @@ pass_room() {
 # items), so the kick stands down then and the pass serves its wake (pass_wake_room, beside_reopen); before and after
 # it (beside_open) the kick starts alongside it. It publishes no outcome (settle, KICK).
 cmd_kick() {
-  KICK=1 DRY=0 KICK_BEGIN=$EPOCHSECONDS
+  KICK=1 DRY=0
+  local KICK_BEGIN=$EPOCHSECONDS   # every line this kick settles names it (settle, ar-9151)
   mkdir -p "$DIR"
   kick_wake   # before the lock, so a stand-down names the wake it leaves to the pass
   exec 9>"$DIR/.lock"
