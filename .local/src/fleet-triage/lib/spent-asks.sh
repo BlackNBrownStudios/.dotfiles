@@ -27,6 +27,17 @@ red_family() {
   else printf '%s' "$2"; fi
 }
 
+# triage_watch_now <key> -> the first words of what the red's watch printed on its last run, one line (its
+# probe output in TRIAGE_WATCH_STATE), else `no output`. A spent ask carries it as "What the watch says now:",
+# the one thing a `wait` answer may rest on: the owner's note above it says what the red was, and the judge
+# answered wait from a note's 11-29 paused schedule while the watch's own output showed a real failure
+# (ask Kl5TLG, ar-9015). agent-ask's judge sends a wait with no output here to the human (stale_wait).
+triage_watch_now() {
+  local w out
+  w=$(key_watch "$1") && out=$(head -c 700 "$TRIAGE_WATCH_STATE/$w.out" 2>/dev/null | tr '\n\t\r' '   ' | tr -s ' ') && [ -n "${out// /}" ] || { printf 'no output'; return 0; }
+  printf '%s' "$out"
+}
+
 # triage_spent_ask <cause> <key> <slugs> <items> <capability key> <final slug> <what it found> [<closes>] -> the
 # id of the one ask a spent cause gets: the one the last pass recorded in TRIAGE_SPENT_FILE, else the one it had
 # when it left the spent set (TRIAGE_HELD_FILE) while that still holds it (triage_ask_held), else one posted now
@@ -61,7 +72,8 @@ triage_spent_ask() {
       # human's call on the check itself (its bound, window or what it counts) or a cause no fix reaches.
       id=$(env -u CLAUDE_CODE_SESSION_ID $TRIAGE_ASK_CMD post --project "$KPI_BOARD" --blocker "fleet-bench/triage:$fam" \
         --context "Red \"${2#*: }\" (a red is a check the fleet reads as failing, and triage in fleet-bench queues agent fix items for each) came back after $8 closes in $TRIAGE_FIX_DAYS days ($3), then after $6, its one root-cause item on $TRIAGE_ESCALATE_MODEL. Triage queues it no more items: each close is in the queue record (fleet-bench reds), and the owner's note is below.
-What $6 found: ${7:-nothing on its note}" \
+What $6 found: ${7:-nothing on its note}
+What the watch says now: $(triage_watch_now "$2")" \
         --options "fix=the agent row this answer files changes the check itself (its bound, window or what it counts) or the cause $6 named, and says which on the row|wait=leave it red: triage asks no more, and its items start again once its $TRIAGE_FIX_DAYS-day window ages out|drop=the agent row this answer files retires the red (its watch or rule): it is not worth fixing" \
         --recommend 'fix' --why "fixes keep merging and the red keeps returning, so the check or its cause is what is wrong" \
         "$q a call: it came back after $8 fixes and a root-cause pass. Fix the check, wait or drop?" 2>"$err" </dev/null | tail -n 1)
@@ -69,7 +81,8 @@ What $6 found: ${7:-nothing on its note}" \
       id=$(env -u CLAUDE_CODE_SESSION_ID $TRIAGE_ASK_CMD post --project "$KPI_BOARD" --blocker "fleet-bench/triage:$fam" \
         --context "Red \"${2#*: }\" (a red is a check the fleet reads as failing, and triage in fleet-bench queues agent fix items for each) outlasted $3, the last, $6, a root-cause pass on $TRIAGE_ESCALATE_MODEL, which found a step only you can take.
 capability: $5
-What $6 found: $7" \
+What $6 found: $7
+What the watch says now: $(triage_watch_now "$2")" \
         --options "do=you take the $5 step $6 names; the agent row this answer files then checks the red cleared and fixes what is left|wait=leave it red: triage asks no more, and its fix items start again once their $TRIAGE_FIX_DAYS-day window ages out|drop=the agent row this answer files retires the red (its watch or check): it is not worth fixing" \
         --recommend 'do' --why "$6 found the cause, and only you can take its step ($5)" \
         "$q a step only you can take ($5): do it, wait or drop?" 2>"$err" </dev/null | tail -n 1)

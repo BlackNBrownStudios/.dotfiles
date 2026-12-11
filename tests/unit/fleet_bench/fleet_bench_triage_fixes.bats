@@ -1136,3 +1136,22 @@ final_item() {
   assert_success
   [ "$(grep -c . "$PLOG")" = 2 ]
 }
+
+# ar-9015: the ask for a spent red carries what the watch says now, apart from the owner's past-cause note
+@test "triage: a spent red's ask context carries the watch's output now, and says no output when it has none" {
+  log_triage_setup
+  source "$SUBJECT_TRIAGE"
+  mkdir -p "$TRIAGE_WATCH_STATE"
+  printf 'Tests (all) failed\nrun 48724962381\t3 red\n' > "$TRIAGE_WATCH_STATE/alpha.out"
+  : > "$ASKLOG"
+  run triage_spent_ask c1 'check(watch): alpha tripped since 2026-12-10' ar-1 '[]' sudo-workstation ar-9 'the schedule was paused'
+  assert_success
+  run grep -c 'What the watch says now: Tests (all) failed run 48724962381 3 red' "$ASKLOG"
+  assert_output 1
+  # negative control: a watch with no output file says so
+  rm "$TRIAGE_WATCH_STATE/alpha.out"; : > "$ASKLOG"
+  run triage_spent_ask c1 'check(watch): alpha tripped since 2026-12-10' ar-1 '[]' sudo-workstation ar-9 'the schedule was paused'
+  assert_success
+  run grep -c 'What the watch says now: no output' "$ASKLOG"
+  assert_output 1
+}

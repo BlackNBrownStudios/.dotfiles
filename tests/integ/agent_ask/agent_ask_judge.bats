@@ -858,3 +858,24 @@ drop_items() {
   run "$AGENT_ASK" post --project demo --options 'drop=cancel the duplicate|keep=leave it queued' --recommend drop 'Drop the duplicate queue item lib-p6?'
   assert_success
 }
+
+# ar-9015: ask Kl5TLG was answered wait on the owner's note about a paused schedule while the watch's run was a real failure
+@test "judge: a wait on a triage red with no current watch output goes to the human, one that cites the output now stands" {
+  local note='What ar-5746 found: the schedule was paused on 11-29 and is running again'
+  fake_judge "$(SCORE_TYPE=ship_deploy score grounded wait "a paused schedule explains the red")"
+  local id; id="$("$AGENT_ASK" post --project demo --blocker fleet-bench/triage:playground-nightly --options 'fix=fix it|wait=wait for the schedule' --recommend fix --context "$note" 'Tests (all) is red: fix, wait or drop?' 2>/dev/null)"
+  run "$AGENT_ASK" show "$id"
+  assert_line 'judge: human'
+  assert_line 'judge_rule: grounded'
+  assert_line --partial 'judge_evidence: What the watch says now: (absent)'
+  refute_line 'answered_by: judge'
+  # negative control: the same wait with the watch's output in the context is answered
+  id="$("$AGENT_ASK" post --project demo --blocker fleet-bench/triage:playground-nightly --options 'fix=fix it|wait=wait for the schedule' --recommend fix --context "$note. What the watch says now: no run is in progress, the last ran green" 'Tests (all) is red: fix, wait or drop?' 2>/dev/null)"
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: answered'
+  assert_line 'answer: wait'
+  # a wait on a blocker that is not a triage red is left to the judge
+  id="$("$AGENT_ASK" post --project demo --blocker other:thing --options 'fix=fix it|wait=wait for the schedule' --recommend fix --context "$note" 'Tests (all) is red: fix, wait or drop?' 2>/dev/null)"
+  run "$AGENT_ASK" show "$id"
+  assert_line 'answer: wait'
+}
