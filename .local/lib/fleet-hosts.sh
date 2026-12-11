@@ -239,7 +239,7 @@ fleet_ci_only_hosts() {
 # cluster contexts, the mounts) takes that lease, so it is where the cluster login and the vault are;
 # both reads are local, no network. The fleet lease, which runs dispatch, is no witness: razer-laptop
 # holds it first (lease-homes, 2026-12-02) with no rbw and only the fleet-read kubeconfig (ar-7584, ar-7769).
-# fleet-dispatch places a needs:cluster item there (cluster_login_why), agent-queue reads an rbw gate there (rbw_listing).
+# fleet-dispatch places a needs:cluster item there (lease_why), agent-queue reads an rbw gate there (rbw_listing).
 fleet_tools_host() {
   local h
   fleet-lease held --lease tools >/dev/null 2>&1 && return 0

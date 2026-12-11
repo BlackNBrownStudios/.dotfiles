@@ -789,14 +789,88 @@ cluster_login_item() {
   grep -Eqi -- "$DISPATCH_CLUSTER_WORDS" <<<"$words"
 }
 
-# cluster_login_why <item json> <host, empty for here> -> why that machine cannot start this item, or
-# nothing when it can (it is no cluster_login_item, or the machine holds the tools lease).
-cluster_login_why() {
-  local login
-  cluster_login_item "$1" || return 0
-  login=$(fleet_tools_host) || { echo "it needs the cluster login (needs:cluster), and no machine is known to hold the tools lease (fleet-lease status --lease tools)"; return 0; }
+# bot_grants [dir...] -> one "<dir>|<host/owner/repo> <permission>|<why unread>" line a checkout: the grant the forge bot
+# DISPATCH_FORGE_BOT (fleet-worker, whose token every fleet worker pushes and merges with) holds on the Forgejo repo the
+# checkout at <dir> lands on (GET collaborators/<bot>/permission: none, read, write, admin or owner). The repo is the
+# checkout's (so_forgejo_repo) or, with no checkout here, the map's forgejo slug of the repo named for <dir> in .paths
+# when it has no github slug. The grant is empty for a repo that lands on GitHub or that no forge names, and for a read
+# that failed, whose reason is the third field: no grant holds such an item (fail open: an unread grant is one more
+# failed push, as before this check). One try of DISPATCH_GRANT_READ_S seconds a repo, never so_forgejo_get's proxy
+# retries; once the forge did not answer, or no token was found, the later dirs are skipped, so a forge that is down
+# costs a probe one timeout. With no dir, every .paths checkout of the project map: probe_hosts reads them all once a
+# probe, beside its ssh (bot_grants_keep).
+bot_grants() {
+  local dir repo rc slug perm out why down='' SO_FORGEJO_GATE_TRIES=1
+  local -a dirs=("$@")
+  [ $# -gt 0 ] || mapfile -t dirs < <(jq -r '.paths // {} | keys[]' "$(project_map_file)" 2>/dev/null)
+  for dir in "${dirs[@]}"; do
+    repo='' rc=0 perm='' why=''
+    if [ -d "$dir" ]; then repo=$(so_forgejo_repo "$dir") || rc=$?; fi
+    if [ "$rc" = 1 ]; then repo=''   # it lands on GitHub, which the bot's grant does not touch
+    elif [ -z "$repo" ]; then
+      slug=$(jq -r --arg d "$dir" '(.paths[$d] // "") as $n | (.trackers[$n] // {}) | select(type == "object" and (.github // "") == "") | .forgejo // empty' "$(project_map_file)" 2>/dev/null)
+      [ -z "$slug" ] || repo=$(so_map_forgejo "$slug") || repo=''
+    fi
+    if [ -z "$repo" ]; then :
+    elif [ -n "$down" ]; then why="$repo: skipped, $down"
+    else
+      rc=0; so_forgejo_auth "$repo" 2>/dev/null || rc=$?
+      if [ "$rc" != 0 ]; then
+        why="$repo: ${SO_FORGEJO_ERR:-no forge token}"; [ "$rc" = 2 ] || down=$why
+      elif out=$(so_forgejo_get "$repo" "collaborators/$DISPATCH_FORGE_BOT/permission" --max-time "$DISPATCH_GRANT_READ_S" 2>/dev/null); then
+        perm=$(jq -r '.permission // empty' <<<"$out" 2>/dev/null) || perm=''
+        [ -n "$perm" ] || why="$repo: no permission in the forge's answer"
+      elif jq -e '.message' <<<"$out" >/dev/null 2>&1; then why="$repo: the forge refused the read: $(jq -r .message <<<"$out" | tr '|\n' '  ')"
+      else why="$repo: the forge did not answer in ${DISPATCH_GRANT_READ_S}s"; down=$why
+      fi
+    fi
+    printf '%s|%s|%s\n' "$dir" "${perm:+$repo $perm}" "$why"
+  done
+}
+
+# bot_grants_keep <pid> <file> -- waits for probe_hosts' bot_grants run <pid>, keeps its <file> as DISPATCH_GRANT_CACHE
+# (this machine's, read by bot_read_item until the next read and by a hand start here) and logs the repos whose grant
+# it could not read, once a read: those hold no item.
+bot_grants_keep() {
+  local unread
+  [ -n "$1" ] || return 0
+  wait "$1" || :
+  unread=$(cut -d'|' -f3 "$2" | sed '/^$/d' | paste -sd ';' | sed 's/;/; /g')
+  [ -z "$unread" ] || logline "probe: the forge bot's grant is unread on: $unread (no worker is kept from those repos this pass)"
+  mkdir -p "$(dirname "$DISPATCH_GRANT_CACHE")" && cp "$2" "$DISPATCH_GRANT_CACHE.$$" && mv -f "$DISPATCH_GRANT_CACHE.$$" "$DISPATCH_GRANT_CACHE"
+}
+
+# bot_read_item <item json> -> "<repo> <permission>" and rc 0 when the item's repo grants the forge bot less than write
+# (read or none): a fleet worker's push and merge there are refused (ar-8450 on hp-victus in asset-library, 2026-12-09,
+# ar-8912), so only the tools lease holder, whose forge token is the human's, starts it. It reads the last probe's
+# grants (DISPATCH_GRANT_CACHE), where a checkout that probe did not read holds nothing; with no probe ever kept on this
+# machine it reads its one repo live.
+bot_read_item() {
+  local dir g
+  dir=$(project_repo_path "$(jq -r .project <<<"$1")"); [ -n "$dir" ] || return 1
+  if [ -f "$DISPATCH_GRANT_CACHE" ]; then
+    g=$(awk -F'|' -v d="$dir" '$1 == d { print $2; exit }' "$DISPATCH_GRANT_CACHE")
+  else g=$(bot_grants "$dir" | cut -d'|' -f2)
+  fi
+  case ${g##* } in none|read) echo "$g" ;; *) return 1 ;; esac
+}
+
+# lease_item <item json> -- rc 0 for an item only the tools lease holder (fleet_tools_host) starts: it needs the cluster
+# login (cluster_login_item) or lands on a repo whose grant refuses the forge bot (bot_read_item).
+lease_item() { cluster_login_item "$1" || bot_read_item "$1" >/dev/null; }
+
+# lease_why <item json> <host, empty for here> -> why that machine cannot start this item, or nothing when it can (it
+# is no lease_item, or the machine holds the tools lease).
+lease_why() {
+  local login need tail g
+  if cluster_login_item "$1"; then need='it needs the cluster login (needs:cluster)' tail='which only %s, the tools lease holder, has'
+  elif g=$(bot_read_item "$1"); then need="it lands on ${g% *}, where the forge bot $DISPATCH_FORGE_BOT has $([ "${g##* }" = read ] && echo 'read access only' || echo 'no access')" tail='so only %s, the tools lease holder, may push there'
+  else return 0
+  fi
+  login=$(fleet_tools_host) || { echo "$need, and no machine is known to hold the tools lease (fleet-lease status --lease tools)"; return 0; }
   [ "${2:-}" != "$login" ] || return 0
-  echo "it needs the cluster login (needs:cluster), which only ${login:-this machine}, the tools lease holder, has"
+  # shellcheck disable=SC2059 # tail is one of the two formats above
+  printf "%s, $tail\n" "$need" "${login:-this machine}"
 }
 
 # workflow_scope_item <item json> -- rc 0 for an item tagged needs:workflow-scope: its PR changes .github/workflows, so
