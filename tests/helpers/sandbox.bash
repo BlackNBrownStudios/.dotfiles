@@ -108,7 +108,8 @@ sandbox_fleet() {
       mkdir -p "$SANDBOX/$w"
       printf 'down=%q/down; fix=%q\n' "$SANDBOX/$w" "$SANDBOX/$w"
       echo '[ ! -f "$down" ] || { w=$(cat "$down"); [ -n "$w" ] && [[ "$*" != *"$w"* ]]; } || exit 255'
-      printf 'exec 9>>%q/busy.lock; flock -s 9\n' "$SANDBOX/$w"
+      # fd 200: scripts the stub may run there take fd 9 for their own locks.
+      printf '! command -v flock >/dev/null || { exec 200>>%q/busy.lock; flock -s 200; }\n' "$SANDBOX/$w"
       echo 'NOTES_FIXTURE=$fix eval "${@: -1}"'
     fi
   } > "$SANDBOX/bin/ssh"
@@ -120,8 +121,13 @@ sandbox_fleet() {
 # has exited, a command the call backgrounded there (`nohup ... &`) included: each holds the call's
 # shared lock until it exits. A remote child writes its stub's call line after ssh returns, so an
 # assert on that line reads it only after this (ar-8798, fleet_dispatch_reap_ended_part5.bats).
+# Bounded: a call that leaves a daemon running there would hold the lock for good. Without flock
+# (macOS) the stub takes no lock, so the test skips rather than race.
+PEER_SETTLE_SECONDS=30
 sandbox_peer_settled() {
-  flock -x "$SANDBOX/$1/busy.lock" true
+  command -v flock >/dev/null || skip "sandbox_peer_settled needs util-linux flock"
+  flock -x -w "$PEER_SETTLE_SECONDS" "$SANDBOX/$1/busy.lock" true ||
+    fail "a process the ssh stub started on $1 still runs after ${PEER_SETTLE_SECONDS}s"
 }
 
 # dispatch_conf KEY=VALUE... -> the sandbox's fleet-dispatch conf: these lines over the fixture's (the
