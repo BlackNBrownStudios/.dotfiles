@@ -71,10 +71,24 @@ pub fn answer_names(ask_bin: &str, root: &Path, id: &str) -> Result<String, Unre
         .to_string())
 }
 
+/// Whether the sheet row of ask `id` is still open (agent-ask's `route::row_open`).
+pub type Rows<'a> = &'a dyn Fn(&str) -> bool;
+
+/// What `pending` says of a routed ask whose sheet row is still open: it holds, and is not dead.
+pub const ROUTED_OPEN: &str = "routed to the human's sheet, its row open";
+
 /// Why the ask `spec` (`<id>[=<option>[+<option>]]`) still holds an item: empty once it is
 /// answered, with one of those options when named. `root` is None for an asks root that is no
 /// directory (a host whose asks are not synced: never "no such ask", which reads dead).
 pub fn pending(root: Option<&Path>, spec: &str, names: Names) -> String {
+    pending_on(root, spec, names, &crate::ask::route::row_open)
+}
+
+/// `pending` with the sheet rows read through `rows`. A routed ask (cancelled with a `routed_row:`)
+/// stands for the human's act, not a decision: it holds while its row is open, and its row's close
+/// (or the `done` answer that close records) releases the item whatever option the tag names, since
+/// the act is no option (ar-8849). One cancelled after it was routed stands for nothing: dead.
+fn pending_on(root: Option<&Path>, spec: &str, names: Names, rows: Rows) -> String {
     let (id, want) = match spec.split_once('=') {
         Some((i, w)) => (i, w),
         None => (spec, ""),
@@ -89,12 +103,20 @@ pub fn pending(root: Option<&Path>, spec: &str, names: Names) -> String {
         return "no such ask".into();
     };
     let st = ask.get("status");
+    if ask.routed() && ask.get("routed_cancelled").is_empty() {
+        return if rows(ask.get("routed_row")) {
+            ROUTED_OPEN.into()
+        } else {
+            String::new()
+        };
+    }
     if st != "answered" {
         return if st.is_empty() { "unreadable" } else { st }.into();
     }
     // Any answer releases: the human's, the judge's or an agent's. Who may answer is agent-ask's
     // call, so the gate does not ask again.
-    if want.is_empty() {
+    let act_done = !ask.get("routed_row").is_empty() && ask.get("answered_by") == "hold";
+    if want.is_empty() || act_done {
         return String::new();
     }
     named_want(&ask, id, want, names)
@@ -187,6 +209,42 @@ mod tests {
         let s = root_with("ask-st2", &ask("cancelled", None, None));
         assert_eq!(why(&s, "X1"), "cancelled");
         assert!(dead(&why(&s, "X1")));
+    }
+
+    fn routed(extra: &str) -> String {
+        format!("---\nid: X1\nstatus: cancelled\noptions: search|capture|hold\nrouted_row: X1\n{extra}---\nbody\n")
+    }
+
+    #[test]
+    fn a_routed_ask_holds_while_its_row_is_open_and_its_close_releases_any_want() {
+        let s = root_with("ask-routed", &routed(""));
+        let open = |_: &str| true;
+        let shut = |_: &str| false;
+        let said = pending_on(Some(&s.0), "X1", &no_names, &open);
+        assert_eq!(said, ROUTED_OPEN);
+        assert!(
+            !dead(&said),
+            "a routed ask is cancelled, but its open row is the act still to do"
+        );
+        assert_eq!(pending_on(Some(&s.0), "X1", &no_names, &shut), "");
+        assert_eq!(pending_on(Some(&s.0), "X1=capture", &no_names, &shut), "");
+        // The row's close records `done` by `hold`: no option, yet the act it stood for is done.
+        let s = root_with(
+            "ask-routed-done",
+            "---\nid: X1\nstatus: answered\noptions: search|capture|hold\nrouted_row: X1\nanswer: done\nanswered_by: hold\n---\n",
+        );
+        assert_eq!(pending_on(Some(&s.0), "X1=capture", &no_names, &open), "");
+    }
+
+    #[test]
+    fn a_routed_ask_cancelled_again_stands_for_nothing() {
+        let s = root_with(
+            "ask-unrouted",
+            &routed("routed_cancelled: 2026-12-10T00:00:00Z\n"),
+        );
+        let said = pending_on(Some(&s.0), "X1", &no_names, &|_: &str| true);
+        assert_eq!(said, "cancelled");
+        assert!(dead(&said));
     }
 
     #[test]

@@ -302,6 +302,9 @@ fn check_ask(tag: &str, ctx: &Ctx, asks: &Asks) -> Result<(), String> {
     let why = (asks.pending)(spec);
     match why.as_str() {
         "" | "pending" => {}
+        // A routed ask stands for the human's act while its row is open: the row's close releases
+        // the item, so no option is named (ar-8849).
+        asks::ROUTED_OPEN => return Ok(()),
         "no such ask" => {
             return Err(format!(
                 "{tag}: no agent-ask has that id; post the ask first"
@@ -356,7 +359,7 @@ mod tests {
 
     fn opts_of(id: &str) -> Vec<String> {
         match id {
-            "A1" => vec!["go. now".into(), "stop".into()],
+            "A1" | "Routed" => vec!["go. now".into(), "stop".into()],
             "BLANK" => vec![String::new()],
             _ => Vec::new(),
         }
@@ -462,6 +465,7 @@ mod tests {
             "Gone" => "no such ask".into(),
             "Off" => "asks unreadable".into(),
             "Dead" => "cancelled".into(),
+            "Routed" => asks::ROUTED_OPEN.into(),
             "Hm" => "answered x, its option unreadable".into(),
             _ => "no such ask".into(),
         };
@@ -581,6 +585,13 @@ mod tests {
             "ask:Dead: that ask can never release it (cancelled); post a new one with agent-ask post"
         );
         check_with("ask:Wait", &Ctx::default()).unwrap();
+    }
+
+    #[test]
+    fn a_routed_ask_whose_row_is_open_gates_bare_whatever_it_offers() {
+        // The human's act releases it, not an option (ar-8849).
+        check_with("ask:Routed", &Ctx::default()).unwrap();
+        check_with("ask:Routed=go+stop", &Ctx::default()).unwrap();
     }
 
     #[test]
