@@ -1025,24 +1025,38 @@ _leases_held() {
 # scope (_lease_skipped): that fire ran on the holder of the time, though this machine holds it now.
 # Fails closed: an empty roster, or nobody reporting, is a fault (key .liveness/fleet), because "no
 # runner reports" looks exactly like "the reporting broke".
-cmd_liveness() {
-    while [ $# -gt 0 ]; do
-        case "$1" in
-            --peek) LIVENESS_PEEK=1 ;;
-            *) die "usage: agentctl liveness [--peek]" ;;
-        esac
-        shift
-    done
-    local now n conf f kind sched auto timer fired armed ran rc=0 roster=0 reported=0
-    local running skipped stopped=0 seed lease outcome skip
-    now=$(date +%s)
-    local hrc=0 FAULT_KEY FAULT_N FAULT_T
+# _liveness_hold NOW - 0 when a runners hold is on (its starts are stopped), 1 when none is, 2 when the hold
+# check failed on the second pass in a row (its fault line printed).
+_liveness_hold() {
+    local hrc=0
     runners_held >/dev/null 2>&1 || hrc=$?
     _fault_load .liveness/runners-hold
     case $hrc in
-        0) stopped=1 ;;
-        2) _fault .liveness/runners-hold check-failed "$now" 'fleet: agent-hold check failed on the runners holds (%s), so neither stops a start: %s' "${RUNNERS_HOLDS[*]}" "$RUNNERS_HOLD_BIN" && rc=1 ;;
+        0) return 0 ;;
+        2) _fault .liveness/runners-hold check-failed "$1" 'fleet: agent-hold check failed on the runners holds (%s), so neither stops a start: %s' "${RUNNERS_HOLDS[*]}" "$RUNNERS_HOLD_BIN" && return 2 ;;
     esac
+    return 1
+}
+
+# _liveness_fleet ROSTER REPORTED NOW - fail closed: an empty roster, or no runner reporting, is a fault
+# (key .liveness/fleet) once it stands two passes; returns 1 with its line printed.
+_liveness_fleet() {
+    _fault_load .liveness/fleet
+    if [ "$1" = 0 ]; then
+        _fault .liveness/fleet no-roster "$3" 'fleet: no enabled runner on the roster: the config is broken' && return 1
+    elif [ "$2" = 0 ]; then
+        _fault .liveness/fleet none-reported "$3" 'fleet: no runner has reported an outcome' && return 1
+    fi
+    return 0
+}
+
+cmd_liveness() {
+    case "$*" in --peek) LIVENESS_PEEK=1 ;; "") ;; *) die "usage: agentctl liveness [--peek]" ;; esac
+    local now n conf f kind sched auto timer fired armed ran rc=0 roster=0 reported=0
+    local running skipped stopped=0 seed lease outcome skip
+    now=$(date +%s)
+    local FAULT_KEY FAULT_N FAULT_T
+    _liveness_hold "$now"; case $? in 0) stopped=1 ;; 2) rc=1 ;; esac
     # A singleton lane runs only on its lease's holder (fleet, or tools), so on any other machine its
     # skipped fires and stopped units are the lease working. With no holder known, no machine may be
     # running them: one fault says so. No fleet-lease (exit 127) checks every lane.
@@ -1116,12 +1130,7 @@ cmd_liveness() {
             fi
         fi
     done
-    _fault_load .liveness/fleet
-    if [ "$roster" = 0 ]; then
-        _fault .liveness/fleet no-roster "$now" 'fleet: no enabled runner on the roster: the config is broken' && return 1
-    elif [ "$reported" = 0 ]; then
-        _fault .liveness/fleet none-reported "$now" 'fleet: no runner has reported an outcome' && return 1
-    fi
+    _liveness_fleet "$roster" "$reported" "$now" || return 1
     return "$rc"
 }
 

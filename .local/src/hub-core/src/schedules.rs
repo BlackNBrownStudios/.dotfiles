@@ -1393,7 +1393,6 @@ pub fn read_with(
         let reds = s.spawn(reds);
         let queued = s.spawn(|| queue::list(runner, "queued"));
         let board = s.spawn(|| tasks::feed(runner));
-        // --peek: a read shows each fault at once and counts no liveness pass, so only the watch's passes page (ar-8865).
         let live = s.spawn(|| {
             runner
                 .output(&["agentctl", "liveness", "--peek"].map(String::from))
