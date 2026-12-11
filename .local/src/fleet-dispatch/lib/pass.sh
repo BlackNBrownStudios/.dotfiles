@@ -231,7 +231,7 @@ pass_room() {
   room=$(( room + remote ))
   [ "$room" -le "$gap" ] || room=$gap
   # A kick's serve beside its round's launches (kick_serve): a launch still running is in no read yet, or in some of
-  # them, so it comes off the room whole; its slug is left out of the fresh starts (fresh_starts), so one that already moved to running is not counted twice.
+  # them, so it comes off the room whole (fresh_starts leaves a started one out of the live count).
   room=$(( room - ${LAUNCHING_N:-0} )); [ "$room" -ge 0 ] || room=0   # mechanism: no serve is none launching
   [ "$DRY" = 1 ] || [ -z "${ACTIVE_SNAP:-}" ] || [ -z "${TOTAL_LIVE:-}" ] || [ -z "${TARGET:-}" ] ||
     room_record "$ACTIVE_SNAP" "$(room_fits "$ACTIVE_SNAP" "$room")"
@@ -500,7 +500,7 @@ kick_serves() {
 # from the fresh read, on its account (LAUNCHING_ACCT) and to the load gate (start_round_pick, pending_load).
 # The round's own items are left out of the queue it picks from, as a failed launch is still queued.
 # It names the wake on its first line but leaves it unread (no kick_wake, no dispatch_wake_note): its count is
-# conservative (a launch still running is counted once, as launching; one finished is live) and it may stop on a read it could not
+# conservative (a launch started before the state document is live and launching, which starts fewer) and it may stop on a read it could not
 # make, so cmd_kick's next round reads the wake again with the launches done and fills what the serve left, and a
 # wake the rounds never reach is the unit's rewake. A gate held beside the launches (their pending load) is said and
 # left to that round, which settles it and runs the floors with the launches done (no run_queue here, whose held
@@ -535,7 +535,7 @@ kick_serve() {
   unpark_pr_waits; pass_mark "${KICK_ROUND}pr waits"
   pace_target
   [ -n "$TOTAL_LIVE" ] || { say "kick: live sessions unreadable, the next round reads them"; return 0; }
-  fresh_starts "${launching[@]}"
+  fresh_starts ${launching[@]+"${launching[@]}"}
   pass_room
   for i in "${!r_it[@]}"; do [ -z "${going[$i]:-}" ] && [ "${rcs[i]}" = 0 ] || start_units "${r_it[i]}" "${r_host[i]}" -1; done
   pass_mark "${KICK_ROUND}room"
