@@ -297,9 +297,11 @@ load 'run'
   game_ready
   row game agent 'game row' "- [ ] game row #high $T"
   snap="$HOME/.local/state/agentctl/dispatch/candidates.jsonl"
-  # The judge call kills the pass itself, the oldest process of its command line (its subshells share it), as the unit's RuntimeMaxSec does.
+  # The judge call kills the pass itself, as the unit's RuntimeMaxSec does: the outermost ancestor of its command line (its
+  # subshells share it). Never `pkill -o -f`: bats --jobs runs this file's tests side by side on CI, and the oldest pass on the
+  # runner was another test's (ar-5747).
   export PASS_CMD="$REPO_ROOT/.local/bin/fleet-dispatch run"
-  stub judge-stub 'pkill -KILL -o -f "$PASS_CMD"; sleep 5'
+  stub judge-stub 'p=$PPID pass=; while [ "$p" -gt 1 ]; do case "$(tr "\0" " " < /proc/$p/cmdline)" in *"$PASS_CMD"*) pass=$p ;; esac; p=$(sed "s/.*) //" /proc/$p/stat | cut -d" " -f2); done; kill -KILL "$pass"; sleep 5'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_failure 137
   [ -s "$snap" ] || fail "a pass killed in its judge left no candidates snapshot: $output"
