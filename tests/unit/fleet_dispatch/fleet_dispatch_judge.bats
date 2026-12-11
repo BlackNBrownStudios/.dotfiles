@@ -165,6 +165,28 @@ EOF
   grep -qF 'There are 1 rows above.' "$NOTES_FIXTURE/prompt" || fail "$(cat "$NOTES_FIXTURE/prompt")"
 }
 
+@test "judge: each row is shown the queue items near it, so a row with an open twin or an earlier fix is judged with them (ar-8733)" {
+  stub judge-stub 'printf "%s" "$2" > "$NOTES_FIXTURE/prompt"; echo "{\"verdicts\":[]}"'
+  agent-queue add --project game --slug twin-open "fix(game): the menu crashes on resume" >/dev/null
+  agent-queue add --project game --slug fix-landed "fix(game): menu crashes on resume from sleep" >/dev/null
+  agent-queue move fix-landed done --status ok >/dev/null
+  agent-queue add --project game --slug fix-dropped "fix(game): the menu crashes on resume again" >/dev/null
+  agent-queue move fix-dropped done --status cancelled >/dev/null
+  agent-queue add --project app --slug app-twin "fix(app): the menu crashes on resume" >/dev/null
+  agent-queue add --project game --slug other-work "feat(game): leaderboard sounds" >/dev/null
+  agent-queue add --project game --slug gm-7 "fix(game): the menu crashes on resume" >/dev/null
+  r() { jq -cn --arg k "$1" --arg t "$2" '{project: "game", stage: "beta", lane: "agent", key: $k, text: "- [ ] \($t) #size/s <!-- id:\($k) -->", tier: 1, line: $k}'; }
+  run judge "$(r gm-7 'fix(game): the menu crashes on resume'; r gm-8 'chore(docs): tidy the glossary')"
+  grep -qxF '## Queue items near each row (queued, running, waiting, in review, or landed in the last 14 days)' "$NOTES_FIXTURE/prompt" || fail "$(cat "$NOTES_FIXTURE/prompt")"
+  run sed -n '/^## Queue items near each row/,/^## Answer/p' "$NOTES_FIXTURE/prompt"
+  assert_output $'## Queue items near each row (queued, running, waiting, in review, or landed in the last 14 days)\n\nRow 1:\n- twin-open (queued): fix(game): the menu crashes on resume\n- fix-landed (landed): fix(game): menu crashes on resume from sleep\n\n## Answer'
+  # NEGATIVE CONTROL: with DISPATCH_TWIN_TOP 0 no row is shown the queue, and the rows still go
+  DISPATCH_TWIN_TOP=0 run judge "$(r gm-7 'fix(game): the menu crashes on resume')"
+  run grep -c 'Queue items near' "$NOTES_FIXTURE/prompt"
+  assert_output 0
+  grep -qF 'There are 1 rows above.' "$NOTES_FIXTURE/prompt" || fail "$(cat "$NOTES_FIXTURE/prompt")"
+}
+
 @test "judge: the call's schema holds the reply to exactly as many verdicts as rows (ucp-469)" {
   DISPATCH_SCHEMA="$REPO_ROOT/.config/fleet-dispatch/verdicts.schema.json"
   stub judge-stub '[ "$1" = --schema ] && cp "$2" "$NOTES_FIXTURE/schema.json"; echo "{\"verdicts\":[]}"'
