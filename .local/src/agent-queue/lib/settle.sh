@@ -265,6 +265,36 @@ shape_row_sig() {
   printf '%s' "$out" | sha1sum | cut -c1-12
 }
 
+# clear_shaping_row <row> <profile> <lane> -- a row shaped in place goes back without what shaping left on it: the
+# `shaping` tag and the "Shape agent row" paragraph brief_to_row copied onto it (fleet-dispatch shape_brief). Left on, the
+# row's next worker reads "Change no code" as its task and dispatch shapes it again (bk-343, ar-8899). Reads the row as it
+# is now, so a row with neither is no write; a row whose only detail was the paragraph gets an empty brief, which notes
+# writes as no detail lines. Fails when notes does, saying what stayed on the row.
+# Match: fleet-dispatch shape_brief starts its text "Shape agent row " (fleet_dispatch_row_state.bats pins the lead).
+# Called from unstart_row for the row a shaped-in-place return hands back.
+clear_shaping_row() {
+  local row=$1 prof=$2 flag=() feed flags kept had_tag had_para rc=0 p=${1%%:*} k=${1#*:}
+  case "$3" in '' | agent) flag=(--agent) ;; esac
+  feed="$(notes ${prof:+--profile "$prof"} board --json --id "$k" 2>/dev/null)" ||
+    { echo "agent-queue: row $k on $p was not read, so its shaping paragraph stays on it" >&2; return 1; }
+  flags="$(jq -er --arg p "$p" --arg k "$k" '
+    first(.rows[]? | select(.project == $p and .id == $k)) // {}
+    | [((.tags // []) | index("shaping") != null), ([(.details // [])[] | select(startswith("Shape agent row "))] | length > 0)]
+    | map(tostring) | join("\u001f")' <<<"$feed" 2>/dev/null)" && [ -n "$flags" ] ||
+    { echo "agent-queue: row $k on $p was not parsed, so its shaping paragraph stays on it" >&2; return 1; }
+  IFS=$'\x1f' read -r had_tag had_para <<<"$flags"
+  if [ "$had_para" = true ]; then
+    kept="$(jq -r --arg p "$p" --arg k "$k" 'first(.rows[]? | select(.project == $p and .id == $k)) | [(.details // [])[] | select(startswith("Shape agent row ") | not)] | join("\n")' <<<"$feed")"
+    notes ${prof:+--profile "$prof"} ptask "$p" "${flag[@]}" edit "$k" "--brief=$kept" >/dev/null 2>&1 ||
+      { echo "agent-queue: row $k on $p kept its \"Shape agent row\" paragraph: notes ${prof:+--profile $prof }ptask $p ${flag[*]} edit $k --brief <its details without it>" >&2; rc=1; }
+  fi
+  if [ "$had_tag" = true ]; then
+    notes ${prof:+--profile "$prof"} ptask "$p" "${flag[@]}" tag --remove shaping "$k" >/dev/null 2>&1 ||
+      { echo "agent-queue: row $k on $p kept its #shaping tag: notes ${prof:+--profile $prof }ptask $p ${flag[*]} tag --remove shaping $k" >&2; rc=1; }
+  fi
+  return "$rc"
+}
+
 # --gate <tag> (a board gate tag, as `agent-queue gate` reads one) goes onto the item's row with the gates
 # the item still waits on; each must be pending now, since a clear one holds nothing. A return of the
 # caller's own item ($AGENT_QUEUE_ITEM) that keeps its row needs one: a session hands its row back
@@ -289,7 +319,7 @@ cmd_return() {
   [ -n "$why" ] || die "a return says why: $usage"
   cancel_check "$why"
   [ -z "$drop" ] || [ "${#gtags[@]}" -eq 0 ] || die "--drop closes the rows, so --gate has nothing to gate"
-  local AQ_RETURN_GATES="" own=""
+  local AQ_RETURN_GATES="" own="" AQ_SHAPED_ROW=""
   [ "${#gtags[@]}" -eq 0 ] || { own="$(find_item "$slug")"; [ -z "$own" ] || own="$(item_row "$own")"; }
   for t in "${gtags[@]}"; do
     # A queue hold tag (ask:<id>=<option>+<option>) names the same gate: its board form (gate_board_tag).
@@ -317,7 +347,7 @@ cmd_return() {
   # Its row must read otherwise than when it was added, or the next pass shapes it again, as ar-7205 refuses.
   if [ -z "$drop$AQ_RETURN_GATES" ] && [ "${AGENT_QUEUE_ITEM:-}" = "$slug" ] && [ -n "$row" ] &&
     [[ " $(fm_get "$f" tags) " == *" shaping "* ]]; then
-    local was now_sig; was="$(fm_get "$f" shape_sig)"
+    local was now_sig; AQ_SHAPED_ROW=$row; was="$(fm_get "$f" shape_sig)"
     now_sig="$(shape_row_sig "${row%%:*}" "${row#*:}")" ||
       die "cannot return shaping item $slug with no --gate: its row ${row#*:} on ${row%%:*} was not read; try again once notes answers"
     [ -n "$was" ] || die "cannot return shaping item $slug with no --gate: how its row read when it was added was not recorded (no shape_sig:), so name what it waits on with --gate"

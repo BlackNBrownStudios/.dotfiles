@@ -74,8 +74,22 @@ jobs:
           ref: main
           path: guard
           persist-credentials: false
+          # overlay takes the whole tree as text: the fonts and images are 78 of its 120 MB, and with a
+          # push's jobs fetching them at once the job ran past its timeout (ar-8798). The exclusions
+          # match nothing under the one-file checkout. The list is tests.yml's &text-only;
+          # tests/unit/text_only_checkout.bats keeps this copy equal to it.
+          filter: blob:none
           sparse-checkout-cone-mode: false
-          sparse-checkout: ${{ inputs.overlay && '/*' || '/.local/bin/gate-guard' }}
+          sparse-checkout: |
+            ${{ inputs.overlay && '/*' || '/.local/bin/gate-guard' }}
+            !*.ttf
+            !*.jpeg
+            !*.jpg
+            !*.png
+            !*.woff2
+            !*.webp
+            !*.wav
+            !*.pb
       # docs: a path the repo's .github/doc-map lists changed with its doc, or the PR body has
       # `Docs: none, <why>` (ar-7656). It reads the same diff, so it adds no job and about no time.
       - name: Gate files, ratchets, jobs and docs
