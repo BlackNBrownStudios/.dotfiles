@@ -914,7 +914,7 @@ LIB
   # chain_snapshot hands a key outside CHAIN_FIX_KEYS the count taken with no watermark; a new reader must name its keys there
   local lib="$REPO_ROOT/.local/src/fleet-bench" readers
   readers=$(awk 'FNR == 1 { fn = "" } /^[a-z_]+\(\) *\{/ { fn = $1; sub(/\(\).*/, "", fn) } !/^ *#/ && /FIX_SINCE/ && fn != "" { print fn }' "$lib"/lib/*.sh | sort -u | tr '\n' ' ')
-  assert_equal "$readers" "bottleneck_check_stalled chain_links chain_snapshot reds_counts wants_stats "
+  assert_equal "$readers" "chain_links chain_snapshot reds_counts wants_stats "
   # the list the test above walks is the one chain_snapshot reads
   assert_equal "$(sed -n 's/^CHAIN_FIX_KEYS="\(.*\)".*/\1/p' "$lib/fleet-bench")" "ledger_coverage untracked_merged_prs merged_open_rows wants_unstamped reds_unfixed"
 }
