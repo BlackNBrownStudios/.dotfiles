@@ -945,10 +945,10 @@ final_item() {
   watch nightly TRIP -25200 high
   route 'watch.: (nightly) tripped' agent fix-red 'fix the failed run'
   local u='https://github.com/o/r/actions/runs' stale failed old older
-  # cause_of <RED line>: the cause triage keys that evidence on, the line's numbers each an N (Sed::red_key)
-  cause_of() { printf '%s' "check(watch):nightly red:$(sed -E 's/[0-9]+/N/g' <<<"$1")" | sha256sum | cut -c1-8; }
-  stale=$(cause_of "RED Tests (all) on main: green N h ago $u/N")
-  failed=$(cause_of "RED Tests (all) on main: failure (last green N-N-N, N red since) $u/N")
+  # cause_of <RED line>: the cause triage keys that evidence on, a hex id H and each number N (Sed::red_key)
+  cause_of() { printf '%s' "check(watch):nightly red:$(sed -E 's/\b[0-9a-f]{7,}\b/H/g; s/[0-9]+/N/g' <<<"$1")" | sha256sum | cut -c1-8; }
+  stale=$(cause_of "RED Tests (all) on main: green 31 h ago $u/46231564823")
+  failed=$(cause_of "RED Tests (all) on main: failure (last green 2026-12-10, 1 red since) $u/48724962381")
   [ "$stale" != "$failed" ]
   old=$(date -u -d "@$((T0 - 90000))" +%FT%TZ); older=$(date -u -d "@$((T0 - 180000))" +%FT%TZ)
   fix_item() { jq -cn --arg t "red watch cause:$stale${4:+ $4}" --arg slug "$1" --arg q "$2" --arg pr "$3" \

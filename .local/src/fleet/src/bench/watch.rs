@@ -150,12 +150,14 @@ impl Sed {
         ])
     }
 
-    /// watch_red_key: a red line as a quarantine compares it, a leading timestamp dropped and each
-    /// number N. Lighter than log_norm on purpose: a unit, path or quoted name stays, so
+    /// watch_red_key: a red line as a quarantine compares it and triage keys its cause on
+    /// (routes watch_red_sig), a leading timestamp dropped, each hex id (a sha) H and each number
+    /// N. Lighter than log_norm on purpose: a unit, path or quoted name stays, so
     /// `b.service failed` is not covered by a quarantine taken on `a.service failed`.
     pub fn red_key() -> Sed {
         Sed::new(&[
             (r"^\[[^]]*\][[:space:]]*", "", false),
+            (r"\b[0-9a-f]{7,}\b", "H", true),
             ("[0-9]+", "N", true),
             ("[[:space:]]+", " ", true),
             (" $", "", false),
@@ -337,6 +339,10 @@ mod tests {
         assert_eq!(
             k.run("[t] RED  b.service 12 failed "),
             "RED b.service N failed"
+        );
+        assert_eq!(
+            k.run("RED soak on a1b2c3d run 48724962381 at 2026-12-10"),
+            "RED soak on H run H at N-N-N"
         );
     }
 

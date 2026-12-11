@@ -399,20 +399,24 @@ impl Ctx {
             .collect()
     }
 
-    /// watch_red_sig: the failing signature of a watch that declares no `fault:`: each `RED` line of
-    /// its evidence as a quarantine compares it (Sed::red_key: every number an N, so a run id, date,
-    /// count or age is not part of it), joined by ` | `; empty when no line is a `RED` line, so a
-    /// probe that prints none keys its red on its name as before. Why: playground-nightly's stale
-    /// run, a quarantine and two budget failures were one cause, and the loop owner of the first
-    /// answered the last (ar-9099).
+    /// watch_red_sig: the failing signature of a watch that declares no `fault:`: the first `RED`
+    /// line of its evidence (the line watch_fault and the row's why read) as a quarantine compares
+    /// it (Sed::red_key: a hex id an H, every number an N, so a run id, sha, date, count or age is
+    /// not part of it); empty when it declares a `fault:` (matched or not, its cause is that ERE's)
+    /// or no line is a `RED` line, so a probe that prints none keys its red on its name as before.
+    /// Read off the live evidence, as watch_fault is, so a red that turns into another mid-trip is
+    /// a new cause; the open row its item holds keeps that from queueing a second item at once.
+    /// Why: playground-nightly's stale run, a quarantine and two budget failures were one cause,
+    /// and the loop owner of the first answered the last (ar-9099).
     pub fn watch_red_sig(&self, watch: &str) -> String {
-        let key = Sed::red_key();
+        if manifest_value(&self.manifest(watch), "fault").is_some() {
+            return String::new();
+        }
         red_lines(&format!("{}/{watch}.out", self.state))
             .iter()
-            .filter(|l| is_stage_red(l))
-            .map(|l| key.run(l))
-            .collect::<Vec<_>>()
-            .join(" | ")
+            .find(|l| is_stage_red(l))
+            .map(|l| Sed::red_key().run(l))
+            .unwrap_or_default()
     }
 
     /// watch_title: its red row's title up to the expected state: with a `row:`,
@@ -573,11 +577,11 @@ impl Ctx {
         let (key, mut text, pri) = (f[0].clone(), f[1].clone(), f[2].clone());
         let watch = self.key_watch(&key);
         // A declared `fault:` names the signature; else its `RED` lines do (watch_red_sig).
-        let sig = match watch.as_deref().map(|n| (self.watch_fault(n), n)) {
-            Some((f, _)) if !f.is_empty() => format!(" fault:{f}"),
-            Some((_, n)) => match self.watch_red_sig(n) {
-                r if r.is_empty() => String::new(),
-                r => format!(" red:{r}"),
+        let sig = match watch.as_deref() {
+            Some(n) => match (self.watch_fault(n), self.watch_red_sig(n)) {
+                (f, _) if !f.is_empty() => format!(" fault:{f}"),
+                (_, r) if !r.is_empty() => format!(" red:{r}"),
+                _ => String::new(),
             },
             None => String::new(),
         };
@@ -1071,7 +1075,7 @@ mod tests {
         let failed = cause(&mut c, &format!("TRIP exit 1 (want 0)\nRED Tests (all) on main: failure (last green 2026-12-10, 1 red since) {url}/48724962381\nOK  Soak (all) on main: green 9 h ago {url}/1\n"));
         assert_eq!(
             failed,
-            short_sha(&format!("check(watch):nightly red:RED Tests (all) on main: failure (last green N-N-N, N red since) {url}/N"))
+            short_sha(&format!("check(watch):nightly red:RED Tests (all) on main: failure (last green N-N-N, N red since) {url}/H"))
         );
         let again = cause(&mut c, &format!("TRIP exit 1 (want 0)\nRED Tests (all) on main: failure (last green 2026-12-10, 2 red since) {url}/48799999999\nOK  Soak (all) on main: green 1 h ago {url}/2\n"));
         assert_eq!(failed, again, "a new run id, count or age is the same red");
@@ -1083,7 +1087,26 @@ mod tests {
         );
         assert_ne!(failed, stale, "another RED line is another red");
         let both = cause(&mut c, &format!("RED Tests (all) on main: green 31 h ago {url}/4\nRED Soak (all) on main: cancelled (3 red, no green in view) {url}/5\n"));
-        assert_ne!(both, stale, "a second RED stage is a new red");
+        assert_eq!(
+            both, stale,
+            "the first RED line keys it, as it does the row's why"
+        );
+        let sha = |c: &mut Ctx, id: &str| cause(c, &format!("RED soak failed on {id}\n"));
+        assert_eq!(
+            sha(&mut c, "a1b2c3d"),
+            sha(&mut c, "e4f5a6b"),
+            "a hex id is not part of it"
+        );
+        write(
+            &s.0.join("watches/nightly.yaml"),
+            "name: nightly\nfault: '^NOPE ([a-z]+)'\n",
+        );
+        assert_eq!(
+            sha(&mut c, "a1b2c3d"),
+            short_sha("check(watch):nightly"),
+            "a declared fault: that does not match keys on the name, as before"
+        );
+        write(&s.0.join("watches/nightly.yaml"), "name: nightly\n");
         let none = cause(&mut c, "TRIP exit 1 (want 0)\nprobe timed out\n");
         assert_eq!(
             none,
