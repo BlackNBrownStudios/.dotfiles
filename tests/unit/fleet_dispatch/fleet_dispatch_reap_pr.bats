@@ -60,8 +60,8 @@ load 'fleet_dispatch_reap_pr'
   started_item idle lab:game-agent-2 run '' auto:epics waiting
   sed -i 's/^session: .*/&\nsessions: run-joined/' "$(qitem waiting joined)"
   local id
-  id=$(CLAUDE_CODE_SESSION_ID=shepherd-1 agent-ask post --project game --blocker o/game:ssh --options 'a=wait|b=drop' 'ssh is down')
-  [ "$(CLAUDE_CODE_SESSION_ID=run-joined agent-ask post --project game --blocker o/game:ssh --options 'a=wait|b=drop' 'ssh is down')" = "$id" ] || fail "the second blocker post did not join the first ask"
+  id=$(CLAUDE_CODE_SESSION_ID=shepherd-1 agent-ask post --project game --blocker o/game:ssh --options 'a=wait|b=drop' 'is ssh down?')
+  [ "$(CLAUDE_CODE_SESSION_ID=run-joined agent-ask post --project game --blocker o/game:ssh --options 'a=wait|b=drop' 'is ssh down?')" = "$id" ] || fail "the second blocker post did not join the first ask"
   run item_ask joined "$(agent-queue show joined --json)"
   assert_output "$id=a+b"
   stub model-lane 'echo "model-lane $*" >> "$NOTES_FIXTURE/calls.log"'
