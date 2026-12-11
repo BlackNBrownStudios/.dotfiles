@@ -588,8 +588,9 @@ case "$done_as" in
   open=()
   for i in "${!refs[@]}"; do [ -n "${oids[i]:-}" ] || open+=("${refs[i]}"); done
   # A full landing ends the item's open PR. A partial one merged the PR stack_gate put in open_pr:, so it hands
-  # open_pr: on to the PR that held it before (prior_open) or one pr: lists still open, else clears it: an open_pr:
-  # on a merged PR parks the item in review on it (ar-9167). One another run set during the checks stays.
+  # open_pr: on to the PR that held it before (prior_open) while its forge reads it OPEN, or one pr: lists still open,
+  # else clears it: an open_pr: on a merged PR parks the item in review on it (ar-9167). One another run set during
+  # the checks stays. A re-run after a first attempt failed past stack_gate has no prior_open to hand back.
   # agent-queue's stack_pr (src/queue/hold.rs) reads it.
   clear_open=open_pr=
   if [ "$partial" -eq 1 ]; then
@@ -600,6 +601,7 @@ case "$done_as" in
       next=${prior_open:-}
       [ "$next" != "$pr_ref" ] && [ "$next" != "$pr" ] || next=''
       for i in "${!refs[@]}"; do [ "${refs[i]}" != "$next" ] || [ -z "${oids[i]:-}" ] || next=''; done
+      [ -z "$next" ] || [ "$(so_pr_view "$next" "$(so_pr_dir "$next")" state,mergeCommit .state 2>/dev/null)" = OPEN ] || next=''
       clear_open=open_pr=${next:-${open[0]:-}}
     fi
   fi

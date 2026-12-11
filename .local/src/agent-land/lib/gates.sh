@@ -102,9 +102,11 @@ loose_gate() {
 # gate: al-stack-gate
 stack_gate() {
   local s dep st
-  prior_open=$(jq -r '.open_pr // ""' <<<"$it")
-  [ -n "$done_as" ] || aq_retry set "$item" "open_pr=$pr_ref" >/dev/null 2>&1 ||
-    echo "item: could not record open_pr:$pr_ref on $item" >&2
+  if [ -z "$done_as" ]; then
+    # Read now, not from $it: another landing may have moved open_pr: since the run began.
+    prior_open=$(aq_retry show "$item" --json 2>/dev/null | jq -r '.open_pr // ""') || prior_open=''
+    aq_retry set "$item" "open_pr=$pr_ref" >/dev/null 2>&1 || echo "item: could not record open_pr:$pr_ref on $item" >&2
+  fi
   for s in $(jq -r '.after // ""' <<<"$it"); do
     dep=$(aq_retry show "$s" --json 2>/dev/null) || dep=''
     [ -n "$dep" ] || { echo "agent-land: could not read $s, which $item is after, so that dependency is not checked" >&2; continue; }
