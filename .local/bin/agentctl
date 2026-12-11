@@ -1056,7 +1056,7 @@ cmd_liveness() {
     local running skipped stopped=0 seed lease outcome skip
     now=$(date +%s)
     local FAULT_KEY FAULT_N FAULT_T
-    _liveness_hold "$now"; case $? in 0) stopped=1 ;; 2) rc=1 ;; esac
+    _liveness_hold "$now" && stopped=1 || { [ $? = 2 ] && rc=1; } || :
     # A singleton lane runs only on its lease's holder (fleet, or tools), so on any other machine its
     # skipped fires and stopped units are the lease working. With no holder known, no machine may be
     # running them: one fault says so. No fleet-lease (exit 127) checks every lane.
