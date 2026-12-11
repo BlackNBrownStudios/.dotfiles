@@ -249,7 +249,7 @@ JQ_EVAL="$JQ_EPOCH"'
    # at or after it (item_for); with none, the newest non-shaping item. A shaping item never ran the work, so a
    # row with only shaping items has no label yet and its verdict is pending.
    | ($queue | map(select((.from // "") | startswith("board:")))
-      | map({key: (.from | ltrimstr("board:")), slug, q: ((.queued // "") | epoch),
+      | map({key: (.from | ltrimstr("board:")), q: ((.queued // "") | epoch),
              shaping: ((.tags // "") | split(" ") | index("shaping") != null),
              value: (.state + "/" + (if .status != "ok" and ((.end_reason // "") | IN($unrated[])) then "unrated" else .status // "" end))})
       | bykey(.key)) as $items
@@ -260,6 +260,9 @@ JQ_EVAL="$JQ_EPOCH"'
    # Every start of a queue item, keyed by its board row, with who started it (`by`, agent-queue ORIGIN_BY).
    ($queue | map(select(.started != null) | {key: (.row // (.from | ltrimstr("board:"))), e: (.started | epoch), by})) as $starts
    | ($starts | bykey(.key)) as $startsby | ($starts | bykey(.key | split(":") | last)) as $startsbyid
+   # The slug of every queue item from a board row, keyed by its row id: the writer of the touches of that session.
+   | ($queue | map(select(.slug != null and ((.from // "") | startswith("board:"))) | {key: (.from | split(":") | last), slug})
+      | bykey(.key) | map_values(map(.slug))) as $slugsbyid
    # The chain event log, each event with its epoch. The planner writes in the minute up to its
    # `planned` record on the row, and those writes touch nothing.
    | ($ingest | map(. + {e: (.ts | epoch)}) | map(select(.e != null))) as $ev
@@ -301,14 +304,14 @@ JQ_EVAL="$JQ_EPOCH"'
    # lane call on the work, not on the filing: 54 of 103 misses in 3 days (ar-9065). A drop of a line the triager chose the lane for stays a miss.
    | def session_line: (.text // "") | test("(^|\\s)#agent(\\s|$)") and test("(^|\\s)#from/\\S");
    def dispatch_drop: .action == "dropped" and (.by // "") == "fleet-dispatch";
-   # The own session of a row (`by` the row id, or the slug of a queue item from the row) shaping or closing the row it works
-   # is the work going on, not a correction of the filing: 41 of 103 misses in 3 days (ar-9065).
-   def own($f; $p): (.by // "") as $b | $b != "" and ($b == $f.id or any(($items["\($p):\($f.id)"] // [])[]; .slug == $b));
-   def untouched($src): . as $f | ($src == "triage-untouched" and ($f | session_line)) as $sl
-      | (if ($f.to // "") == "" then $f.from else $f.to end) as $p
+   # The own session of a triage row (`by` the row id, or the slug of a queue item from the row) shaping or closing the row it
+   # works is the work going on, not a correction of the filing: 41 of 103 misses in 3 days (ar-9065). Its rehome still is one:
+   # it moves the row off the project the triager chose.
+   def own($f): .action != "rehomed" and ((.by // "") as $b | $b != "" and ($b == $f.id or (($slugsbyid[$f.id] // []) | index($b)) != null));
+   def untouched($src): . as $f | ($src == "triage-untouched") as $tr | ($tr and ($f | session_line)) as $sl
       | ([($touch[$f.id] // [])[] | select(.e > $f.e and .e <= ($f.e + $settle) and (planner($f.id; .e) | not)
-           and (($sl and dispatch_drop) | not) and (own($f; $p) | not))] | first) as $t
-      | {agent: $by[$src], id: $f.id, project: $p,
+           and (($sl and dispatch_drop) | not) and (($tr and own($f)) | not))] | first) as $t
+      | {agent: $by[$src], id: $f.id, project: (if ($f.to // "") == "" then $f.from else $f.to end),
          question: ($f.text // ""), rule: "", kind: "answer", want: "untouched",
          human: (if $t == null then "" else $t.action + (if ($t.by // "") == "" then "" else " by \($t.by)" end) end), reason: "", at: $f.ts,
          answered_at: (if $t == null then null else $t.ts end), judge_call: "",

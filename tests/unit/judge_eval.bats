@@ -557,7 +557,11 @@ cell() {
     # the row's own session, by the row id (dispatch names the item after the row) and by an item slug from the row
     ev filed t-own-id "$(ago '-3 days')"; ev edited t-own-id "$(ago '-3 days +1 hour')" by=t-own-id
     ev filed t-own-slug "$(ago '-3 days')"; ev tagged t-own-slug "$(ago '-3 days +1 hour')" by=validate-t-own-slug-ab12 'why=+#needs/cluster'
-    # control: the item slug of another row is no owner here
+    # controls: the item slug of another row is no owner here; the own session rehoming the row moves it off the triager's project;
+    # a human touch after the own session's still counts
+    ev filed t-own-rehome "$(ago '-3 days')"; ev rehomed t-own-rehome "$(ago '-3 days +1 hour')" by=t-own-rehome
+    ev filed t-own-then-human "$(ago '-3 days')"; ev edited t-own-then-human "$(ago '-3 days +1 hour')" by=t-own-then-human
+    ev tagged t-own-then-human "$(ago '-3 days +2 hours')" by=human 'why=-#size/s +#size/l'
     ev filed t-other-slug "$(ago '-3 days')"; ev edited t-other-slug "$(ago '-3 days +1 hour')" by=validate-t-own-slug-ab12
     # any fleet-dispatch drop of a session line is the dispatch lane's call on the work; control: the same drop of a line the triager laned
     ev filed t-dup-session "$(ago '-3 days')" 'text=#agent #from/ar-1 fix(x): rotate it'; ev dropped t-dup-session "$(ago '-3 days +1 hour')" by=fleet-dispatch 'why=dropped: duplicate of ar-2'
@@ -570,8 +574,8 @@ cell() {
   run "$JUDGE_EVAL" inbox-triage --json
   assert_success
   run jq -c '.agents[0] | [.total | .tp, .fp], (.misses | map([.id, .answer]) | sort)' <<<"$output"
-  assert_line '[5,3]'
-  assert_line '[["t-dup-person","dropped by fleet-dispatch"],["t-other-slug","edited by validate-t-own-slug-ab12"],["t-pr-human","tagged by human"]]'
+  assert_line '[5,5]'
+  assert_line '[["t-dup-person","dropped by fleet-dispatch"],["t-other-slug","edited by validate-t-own-slug-ab12"],["t-own-rehome","rehomed by t-own-rehome"],["t-own-then-human","tagged by human"],["t-pr-human","tagged by human"]]'
 }
 
 @test "inbox-triage: a priority the pass sets on a row it filed is no correction of the filing" {
