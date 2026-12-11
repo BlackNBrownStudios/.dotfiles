@@ -16,13 +16,13 @@ answer to "which repo?" is always decidable from the filesystem - never an AskUs
 
 ## Scope and triggers
 
-Land a dotfiles change that spans the TWO-repo public/private split correctly - `~/.dotfiles` (public GitHub `kblack0610-lab/.dotfiles`) + `~/.dotfiles-private` (private overlay, stowed alongside). Use whenever you edit anything under `~/.dotfiles` and need to commit/PR/merge it, ESPECIALLY when a file turns out to be gitignored in the public repo (it lives in the private overlay). It tells you which repo each file belongs to (filesystem-decidable, never ask the user), branches + PRs each side separately (a cross-repo change = two PRs, normal), uses a worktree to avoid disturbing an unrelated dirty branch in the private repo, and merges both. Do NOT commit infra/secret-bearing files to the public repo, do NOT ask the user "which repo does this go in" (grep decides), and do NOT mix both repos' changes into one branch. Differs from ingest-prs (generic dirty-tree fan-out / PR-queue drain) - this one encodes the SPECIFIC dotfiles two-repo topology and the public/private classification rule.
+Land a dotfiles change that spans the TWO-repo public/private split correctly - `~/.dotfiles` (public GitHub `BlackNBrownStudios/.dotfiles`) + `~/.dotfiles-private` (private overlay, stowed alongside). Use whenever you edit anything under `~/.dotfiles` and need to commit/PR/merge it, ESPECIALLY when a file turns out to be gitignored in the public repo (it lives in the private overlay). It tells you which repo each file belongs to (filesystem-decidable, never ask the user), branches + PRs each side separately (a cross-repo change = two PRs, normal), uses a worktree to avoid disturbing an unrelated dirty branch in the private repo, and merges both. Do NOT commit infra/secret-bearing files to the public repo, do NOT ask the user "which repo does this go in" (grep decides), and do NOT mix both repos' changes into one branch. Differs from ingest-prs (generic dirty-tree fan-out / PR-queue drain) - this one encodes the SPECIFIC dotfiles two-repo topology and the public/private classification rule.
 
 ## The topology (load-bearing)
 
 | Repo | Path | Remote | Default | Holds |
 |---|---|---|---|---|
-| PUBLIC | `~/.dotfiles` | `git@github.com:kblack0610-lab/.dotfiles.git` | `main` | generic, shareable config |
+| PUBLIC | `~/.dotfiles` | `git@github.com:BlackNBrownStudios/.dotfiles.git` | `main` | generic, shareable config |
 | PRIVATE overlay | `~/.dotfiles-private` | Forgejo `kblack0610/.dotfiles-private` (its URL: the overlay's `dotfiles-private-remotes`); `git@github.com:Kblack0610/.dotfiles-private.git` is its mirror, remote `github` | `main` | anything referencing internal infra |
 
 - Both are stowed onto `$HOME` (`stow --no-folding .`), so their trees overlap. A runtime file

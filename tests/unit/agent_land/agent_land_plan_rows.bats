@@ -219,7 +219,7 @@ EOF2
   assert_line --index 5 --partial 'shape: shape-grow --body - $(git merge-base HEAD origin/<base>) HEAD, unless a workflow at HEAD runs it'
   assert_line --index 6 --partial 'checks: gh pr checks 42, every 60s while one is pending'
   assert_line --index 7 --partial 'fetch: git fetch origin'
-  assert_line --index 8 --partial 'overlay: on a kblack0610-lab/.dotfiles PR, the suites .github/workflows/queue-doc.yml names, run with the head against private main'
+  assert_line --index 8 --partial 'overlay: on a BlackNBrownStudios/.dotfiles PR, the suites .github/workflows/queue-doc.yml names, run with the head against private main'
   assert_line --index 9 --partial 'validate: gh api repos/<owner>/<repo>/pulls/42/files | judge_work_level'
   assert_line --index 10 --partial 'merge: gh pr merge 42 --squash --match-head-commit'
   assert_line --index 11 --partial 'body: gh pr view 42 --json body | comms-lint --channel pr-body -'
