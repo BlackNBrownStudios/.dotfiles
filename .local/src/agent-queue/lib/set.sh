@@ -233,9 +233,10 @@ check_pr_claim() {
 }
 
 # check_pr_known <pr list> [slug] -- a pr: written by hand (set pr=, add --pr) names a PR its forge knows. A ref whose
-# repo name has a checkout here (so_pr_dir), or one the item already lists, passes with no read. Any other is read once, and
-# one the forge says does not exist (so_pr_view rc 3) is refused: no merge proof can find it, so close_row holds its
-# row on reap_stuck for DISPATCH_ORPHAN_HOURS. A failed read passes, since a forge that did not answer proves nothing.
+# repo name has a checkout here (so_pr_dir), or one the item already lists, passes with no read: close_row proves by that
+# name, and GitHub redirects a moved owner. Any other is read once, and one gh says does not exist (so_pr_view rc 3; a
+# Forgejo 404 reads as a failed read there) is refused: no merge proof can find it, so close_row holds its row on
+# reap_stuck for DISPATCH_ORPHAN_HOURS. A failed read passes, since a forge that did not answer proves nothing.
 # agent-land and fleet-dispatch prove their own refs (AQ_PR_PROVEN). Why: a session recorded ar-8864's pr: as
 # kblack0610/dotfiles#5473 (the repo is BlackNBrownStudios/.dotfiles), and its row read as open work for 2h22m, the
 # chain KPI merged_open_rows red (2026-12-11, ar-6521); ar-77's kblack0610/dotfiles#802 was the same (ar-4702).
@@ -246,7 +247,7 @@ check_pr_known() {
   for ref in $1; do
     [[ "$ref" == */*#* ]] && [[ "${old,,}" != *" ${ref,,} "* ]] && [ -z "$(so_pr_dir "$ref")" ] || continue
     rc=0; so_pr_view "$ref" "" number .number >/dev/null 2>&1 || rc=$?
-    [ "$rc" != 3 ] || die "pr=$ref: its forge has no such PR or repo, so no merge proof can find it and the item's row stays open; record the <owner>/<repo>#<N> of the PR's URL (gh pr view <N> --json url)"
+    [ "$rc" != 3 ] || die "pr=$ref: gh says there is no such PR or repo (or this token cannot see it), so no merge proof can find it and the item's row stays open; record the <owner>/<repo>#<N> of the PR's URL (gh pr view <N> -R <owner>/<repo> --json url)"
   done
 }
 

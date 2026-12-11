@@ -353,13 +353,13 @@ load 'common'
   "$AQ" add --project game --running --slug rec "record the PR" >/dev/null
   run "$AQ" set rec pr=o/gone#5 merged=abc1234
   assert_failure
-  assert_output --partial 'its forge has no such PR or repo'
+  assert_output --partial 'gh says there is no such PR or repo'
   [ -z "$(field "$(item running rec)" pr)" ]
   run "$AQ" set rec open_pr=https://github.com/o/gone/pull/5
   assert_failure
   run "$AQ" add --project game --slug rec2 --pr o/gone#6 "another"
   assert_failure
-  assert_output --partial 'its forge has no such PR or repo'
+  assert_output --partial 'gh says there is no such PR or repo'
   run "$AQ" set rec pr=o/down#5
   assert_success
   run "$AQ" set rec pr=o/game#5
