@@ -495,12 +495,29 @@ calls() { grep -vc '^[^|]*|api rate_limit' "$BATS_TEST_TMPDIR/real.log" || true;
   FAIL5=99 FAIL5_ERR='unexpected end of JSON input' GH_RETRY_TRIES=2 run --separate-stderr "$WRAP" api repos/other/x/check-runs/9/annotations
   assert_failure 1
   assert_equal "$(calls)" 2
-  [[ "$stderr" == *"still failing after 2 runs (a 5xx or an unparseable reply)"* ]]
+  [[ "$stderr" == *"still failing after 2 runs (a 5xx, a network error or an unparseable reply)"* ]]
   : > "$BATS_TEST_TMPDIR/real.log"
   FAIL5=99 FAIL5_ERR='gh: Not Found (HTTP 404)' run --separate-stderr "$WRAP" api repos/other/x/check-runs/9/annotations
   assert_failure 1
   assert_equal "$(calls)" 1
   [[ "$stderr" != *"still failing"* ]]
+}
+
+# ar-8614: a tag list that never got a reply failed a release-window pass with no cause named.
+@test "retry: a read that never got a reply (a timeout, a reset, a failed DNS lookup) is run again" {
+  for e in 'Get "https://api.github.com/repos/other/x/git/matching-refs/tags/v1": dial tcp 140.82.112.6:443: i/o timeout' \
+    'Post "https://api.github.com/graphql": read tcp 10.0.0.2:5000->140.82.112.6:443: read: connection reset by peer' \
+    'error connecting to api.github.com'; do
+    : > "$BATS_TEST_TMPDIR/real.log"
+    FAIL5=1 FAIL5_ERR="$e" REAL_OUT=ok run --separate-stderr "$WRAP" api repos/other/x/git/matching-refs/tags/v1
+    assert_success
+    assert_output ok
+    assert_equal "$(calls)" 2
+  done
+  # NEGATIVE CONTROL: the same error on a write is never run again.
+  : > "$BATS_TEST_TMPDIR/real.log"
+  FAIL5=1 FAIL5_ERR='error connecting to api.github.com' run "$WRAP" api -X POST repos/other/x/issues
+  assert_equal "$(calls)" 1
 }
 
 @test "retry: it is bounded by GH_RETRY_TRIES and then fails with gh's own status, body and message once" {

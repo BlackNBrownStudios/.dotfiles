@@ -91,6 +91,18 @@ notify() {
   agent-notify -p high -d "release-cut:$1" -t "$2" "$3" >/dev/null 2>&1 || true
 }
 
+# FORGE_ERR: the forge's stderr from the last tag read (tag_on_origin, cut_tags), so the FAILED or
+# DEFERRED line names the cause. Transient errors are retried by the paced client before this point:
+# the gh wrapper (5xx, network, rate limit) or so_forgejo_get. Why: the line named no cause on 12-08 and 12-09 (ar-8614).
+FORGE_ERR="$(mktemp "${TMPDIR:-/tmp}/release-cut-err.XXXXXX")" || { echo "release-cut: mktemp failed" >&2; exit 1; }
+trap 'rm -f -- "$FORGE_ERR"' EXIT
+# forge_said: "; the forge said: <its first stderr line>", or nothing when it said nothing.
+forge_said() {
+  local l
+  l="$(grep -m 1 '[^[:space:]]' "$FORGE_ERR" 2>/dev/null)" && printf '; the forge said: %s' "$l"
+  return 0
+}
+
 # repo_of PROJECT: its checkout's repo on the forge it lands on, the remotes being the one record:
 # HOST/OWNER/REPO for Forgejo (so_forgejo_repo), else the owner/name of its GitHub origin. rc 2: it
 # lands on Forgejo, but no remote is on a host in SO_FORGEJO_HOSTS.
@@ -147,11 +159,13 @@ tag_on_origin() {
   local n
   if fj "$1"; then
     # curl's own error line carries the status; the body stays so_forgejo_get's, for its proxy retry.
+    : > "$FORGE_ERR"
     n="$(so_forgejo_get "$1" "tags/$2" 2>&1 >/dev/null)" && return 0
     [[ "$n" == *"returned error: 404"* ]] && return 1
+    printf '%s\n' "$n" > "$FORGE_ERR"
     return 2
   fi
-  n="$(gh api "repos/$1/git/matching-refs/tags/$2" --jq "[.[] | select(.ref == \"refs/tags/$2\")] | length")" || { [ "$?" != 75 ] || return 75; return 2; }
+  n="$(gh api "repos/$1/git/matching-refs/tags/$2" --jq "[.[] | select(.ref == \"refs/tags/$2\")] | length" 2>"$FORGE_ERR")" || { [ "$?" != 75 ] || return 75; return 2; }
   [ "$n" -gt 0 ]
 }
 
@@ -219,8 +233,9 @@ await_cut() {
     0) tag_on_origin "$repo" "$PREFIX$ver"
        case $? in
          0) actions+=("$name $ver tagged"); log "the $wf run $id for $name $ver succeeded; the roll follows its tag ($why)"; return 0 ;;
-         75) fail_rc 75 "$name $ver: the $wf run $id succeeded; its $PREFIX$ver tag is read next pass ($why)" ;;
-         *) fail "$name $ver: the $wf run $id succeeded, but no $PREFIX$ver tag is on origin ($why)" ;;
+         75) fail_rc 75 "$name $ver: the $wf run $id succeeded; its $PREFIX$ver tag is read next pass ($why)$(forge_said)" ;;
+         1) fail "$name $ver: the $wf run $id succeeded, but no $PREFIX$ver tag is on origin ($why)" ;;
+         *) fail "$name $ver: the $wf run $id succeeded, but whether its $PREFIX$ver tag is on origin cannot be read ($why)$(forge_said)" ;;
        esac ;;
     1) fail "$name $ver: the $wf run $id ended without success and made no tag ($why)"
        notify "cutfailed-$name@$ver" "release cut failed: $name $ver" "the $wf run $id for $name $ver ended without success and made no tag; the next green run retries it." ;;
@@ -279,7 +294,7 @@ cut_release() {
   tag_on_origin "$repo" "$PREFIX$ver"; rc=$?
   case $rc in
     0) say "$name $ver: tag already on origin, nothing to cut ($why)"; return 0 ;;
-    2 | 75) fail_rc "$rc" "$name $ver: cannot ask $(fj "$repo" && echo Forgejo || echo GitHub) whether tag $PREFIX$ver exists"; return 1 ;;
+    2 | 75) fail_rc "$rc" "$name $ver: cannot ask $(fj "$repo" && echo Forgejo || echo GitHub) whether tag $PREFIX$ver exists$(forge_said)"; return 1 ;;
   esac
   sha="$(green_sha "$name" "$repo" "$cfg")" && [ -n "$sha" ] || {
     fail_rc "$?" "$name $ver: no green $tt run on $BRANCH to cut at ($why)" &&
@@ -393,10 +408,10 @@ patch_ready() {
 }
 
 # cut_tags REPO VER: the tags VER's cut put on origin (VER and each VER-<game><n>), one a line,
-# none when it made none; gh's exit when GitHub could not say (75: deferred).
+# none when it made none; gh's exit when GitHub could not say (75: deferred), its stderr in FORGE_ERR.
 cut_tags() {
   local refs
-  refs="$(gh api "repos/$1/git/matching-refs/tags/$2")" || return
+  refs="$(gh api "repos/$1/git/matching-refs/tags/$2" 2>"$FORGE_ERR")" || return
   jq -r --arg v "$2" '.[]?.ref | ltrimstr("refs/tags/") | select(. == $v or startswith($v + "-"))' <<<"$refs"
 }
 
@@ -413,7 +428,7 @@ promote() {
   [ -n "$suffix" ] || return 0
   ! fj "$repo" || { say "$name: Forgejo has no deployments API, so promote.deployment_suffix is skipped and no promotion is filed"; return 0; }
   while IFS= read -r ver; do
-    tags="$(cut_tags "$repo" "$PREFIX$ver")" || { fail_rc "$?" "$name $ver: cannot list its tags on $repo, so no promotion is checked"; return 1; }
+    tags="$(cut_tags "$repo" "$PREFIX$ver")" || { fail_rc "$?" "$name $ver: cannot list its tags on $repo, so no promotion is checked$(forge_said)"; return 1; }
     [ -z "$tags" ] || break
   done < <(for mark in "$STATE"/cuts/"$name"@*; do [ -f "$mark" ] && printf '%s\n' "${mark##*@}"; done | sort -rV)
   [ -n "$tags" ] || return 0
