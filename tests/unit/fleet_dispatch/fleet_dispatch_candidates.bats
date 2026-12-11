@@ -689,16 +689,18 @@ load 'main'
   assert_equal "$(jq -r 'select(.key == "gr-1") | .verdict' <<<"$output")" skip
 }
 
-@test "picks, t3_ready and suggest leave a triage red on KPI_BOARD to triage_promote; one on any other board still picks (ar-6096)" {
+@test "picks, t3_ready and suggest leave a triage red on KPI_BOARD to triage_promote, leading #tags or not; one on any other board still picks (ar-6096, ar-8927)" {
   echo '{"fleet": {"max_tier": 3}}' > "$DISPATCH_WORKERS"
   project game beta "$SANDBOX/repos/game"
   row game agent gr-1 "- [ ] check(watch): game-gate-budget tripped since 2026-11-16, expected: x $T <!-- id:gr-1 -->"
   row game agent gr-3 "- [ ] check(watch): game-gate-spread tripped since 2026-11-16, expected: x $T <!-- id:gr-3 -->"
   row game agent gr-5 "- [ ] check(alert): game Disk firing since 2026-11-25 $T <!-- id:gr-5 -->"
+  # 2026-12-10: inbox-triage filed the alert row as written, `#from/fleet-bench` first, and the fill queued it untagged
+  row game agent gr-6 "- [ ] #from/fleet-bench check(alert): HomelabBackupStale forgejo-backup-pull firing $T <!-- id:gr-6 -->"
   : > "$NOTES_FIXTURE/board.rows"
-  board_row game agent gr-1 '[]' '[]'; board_row game agent gr-3 '[]' '[]'; board_row game agent gr-5 '[]' '[]'
+  for k in gr-1 gr-3 gr-5 gr-6; do board_row game agent "$k" '[]' '[]'; done
   # 2026-11-30: the judge read the owned red as a dispatch, and the fill queued it with no cause tag
-  verdict game agent gr-1 dispatch; verdict game agent gr-3 dispatch S 3; verdict game agent gr-5 dispatch
+  verdict game agent gr-1 dispatch; verdict game agent gr-3 dispatch S 3; verdict game agent gr-5 dispatch; verdict game agent gr-6 dispatch
   export KPI_BOARD=game
   run picks "$(all_open)" 5
   assert_success
@@ -709,11 +711,12 @@ load 'main'
   run cmd_suggest --json
   assert_success
   assert_equal "$(jq -r 'select(.key == "gr-1") | .blocked | join(";")' <<<"$output")" 'fleet-bench triage queues it'
+  assert_equal "$(jq -r 'select(.key == "gr-6") | .blocked | join(";")' <<<"$output")" 'fleet-bench triage queues it'
   # negative control: on a board triage does not file on, the fill is the row's only promoter
   export KPI_BOARD=agent-runtime
   run picks "$(all_open)" 5
   assert_success
-  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'gr-1,gr-5'
+  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'gr-1,gr-5,gr-6'
   run t3_ready "$(all_open)"
   assert_success
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'gr-3'

@@ -465,7 +465,11 @@ def plan_tagged: any(.tags[]?; . == "plan");
 # `row:` key, `<row>: <name> flipped red <day>`) or an alert (`check(alert): `). Its route skill
 # defines its scope and the expect line of its watch its done state, so it is never unclear (policy.md
 # `clear`): an `unclear` skip of one takes no plan exit and picks reads past it (ar-5240).
-def triage_red: (.raw // .text // "") | sub("^- \\[.\\] "; "") | test("^check\\(alert\\): ") or test('"$WATCH_KEY_JQ"');
+# row_words: the row'"'"'s words after its checkbox and any leading #tags, as board_key_rows cuts them: a writer'"'"'s keyed
+# row is filed as written (`#from/fleet-bench check(alert): ...`, ar-8344), and read with the tag the alert row was no
+# triage_red, so the fill queued it with no cause tag and triage reopened it on its close (ar-8927).
+def row_words: (.raw // .text // "") | sub("^- \\[.\\] "; "") | sub("^(#[^ \t]+[ \t]+)+"; "");
+def triage_red: row_words | test("^check\\(alert\\): ") or test('"$WATCH_KEY_JQ"');
 # triage_queued: a red row on the board fleet-triage files on (KPI_BOARD, lib/board-keys.sh) whose one promoter is
 # triage_promote: a watch or alert row (triage_red), or a keyed row whose route queues it (the jq named arg
 # triage_queued, from triage_queued_json; a call without it reads none). triage_promote tags the item
@@ -476,10 +480,10 @@ def triage_red: (.raw // .text // "") | sub("^- \\[.\\] "; "") | test("^check\\(
 # refilled on 2026-12-03 while the nightly red ar-5746 held its cause, ar-7445). A keyed row no route queues (an
 # unrouted runner red, a lesson guard) the fill may take.
 def triage_queued: .project == $ENV.KPI_BOARD and (triage_red
-  or (((.raw // .text // "") | sub("^- \\[.\\] "; "")) as $t | any(($ARGS.named.triage_queued[0] // [])[]; . == $t)));
+  or (row_words as $t | any(($ARGS.named.triage_queued[0] // [])[]; . == $t)));
 # bench_keyed: a row fleet-triage triage filed by key (lib/board-keys.sh BOARD_KEY_ERE). The route triage gives it is
 # the one writer of its lane, so no move here takes or drops it (row-state; ar-6265).
-def bench_keyed: (.raw // .text // "") | sub("^- \\[.\\] "; "") | test('"$BOARD_KEY_JQ"');
+def bench_keyed: row_words | test('"$BOARD_KEY_JQ"');
 # red_skip($c): this verdict is an `unclear` skip of triage red row $c that an agent may take, so picks
 # (on any board but KPI_BOARD, whose reds are triage_queued)
 # reads past it (row-state gives a keyed triage row no move at all). One that picks then passes over
@@ -510,7 +514,7 @@ def t3_path($d): .worker == "tier3" or .tier == 3 or (.gated != true and $d.tier
 # route (lib/triage-routes.sh). An unreadable route table routes none, so the fill takes them as before ar-7445.
 triage_queued_json() {
   jq -r "$ROW_JQ"'select(.project == $ENV.KPI_BOARD and bench_keyed and (triage_red | not))
-    | (.raw // .text // "") | sub("^- \\[.\\] "; "")' <<<"$1" | triage_queued_rows | jq -Rsc 'split("\n") | map(select(length > 0))'
+    | row_words' <<<"$1" | triage_queued_rows | jq -Rsc 'split("\n") | map(select(length > 0))'
 }
 
 # SPRINT_ROW["<project>\t<id>"]: the open rows of each open sprint, from the board feed's `sprints` (a queued
