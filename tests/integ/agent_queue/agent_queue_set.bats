@@ -345,6 +345,7 @@ load 'common'
   run "$AQ" set fixer "pr=o/game#5"
   assert_failure
   assert_output --partial 'could not be read'
+  assert_output --partial 'agent-queue drop fixer --done-by <its ref>'
   printf 'Fix the arena.\n\nCloses gm-3.\n' > "$SANDBOX/body-6"
   run "$AQ" set fixer "pr=o/game#6"
   assert_failure

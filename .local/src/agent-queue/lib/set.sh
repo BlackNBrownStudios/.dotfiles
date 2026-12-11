@@ -219,8 +219,9 @@ cmd_set() {
 # then merged= and done ok, so reap could prove no merge and its row sat started for days (ar-5747). Work another
 # item's merged PR did is agent-queue drop --done-by.
 check_pr_claim() {
-  local slug=$1 me=${AGENT_QUEUE_ITEM:-} f old row ref body
+  local slug=$1 me=${AGENT_QUEUE_ITEM:-} f old row ref body drop=
   [ -n "$me" ] && [ -z "${AQ_PR_PROVEN:-}" ] || return 0
+  [ "$me" != "$slug" ] || drop=". Another item's merged PR that did this work: agent-queue drop $slug --done-by <its ref> --why \"<what it did>\""
   f="$(find_item "$slug" any)"
   [ -n "$f" ] || return 0
   old=" $(fm_get "$f" pr) $(fm_get "$f" open_pr) " row="$(item_row "$f")"
@@ -229,7 +230,7 @@ check_pr_claim() {
     [[ "${old,,}" != *" ${ref,,} "* ]] || continue
     [[ "$ref" == */*#* ]] || die "pr=$ref: $me cannot add a PR to $slug without its <owner>/<repo>, so its body cannot be read"
     body="$(so_pr_view "$ref" "$(so_pr_dir "$ref" "$(fm_get "$f" project)")" body .body 2>/dev/null)" ||
-      die "pr=$ref: $me adds a PR to $slug, and its body could not be read to find an \"Item: $slug\" line; retry, or land it with agent-land --item $slug"
+      die "pr=$ref: $me adds a PR to $slug, and its body could not be read to find an \"Item: $slug\" line; check the <owner>/<repo> (gh repo view) and retry, or land it with agent-land --item $slug$drop"
     tr -d '\r' <<<"$body" | sed 's/[[:space:]]*$//' | grep -qxF -e "Item: $slug" ${row:+-e "Task: $row"} && continue
     [ "$me" != "$slug" ] ||
       die "pr=$ref: its body has no \"Item: $slug\"${row:+ or \"Task: $row\"} line, so it is not $slug's work. Your own PR: add the line to its body, then set it again. Another item's merged PR that did this work: agent-queue drop $slug --done-by $ref --why \"<what it did>\""
@@ -265,7 +266,7 @@ repoint_takes() {
 # by set is how a session that takes on a phase's scope says so, so a second session finds it taken. A pr= or
 # open_pr= is never refused here for another item listing the PR: agent-land and reap record the PR an item opened
 # or merged, a fact about the PR (a refusal there failed agent-land's record step); check_pr_claim, before the lock,
-# refuses only a PR another item's session adds whose body does not name the item. Under the lock.
+# refuses only a PR a queue item's session adds whose body does not name the item. Under the lock.
 set_owners() {
   local slug="$1" f="$2" kv plan ph
   shift 2
