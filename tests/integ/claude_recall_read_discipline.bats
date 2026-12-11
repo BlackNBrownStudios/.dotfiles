@@ -131,11 +131,19 @@ out() { "$RECALL" tool-calls --since 2026-10-01 --top 0 --json "$@"; }
     R u2 'code'
     A p3 30 03 "$(B u3 'sed -n 80p src/p.py')"
     R u3 'code'
-    A p4 40 04 ''
+    # Read pages: lines 1-40, then 40 to the end share line 40 only; a third page from 60 is all old
+    A p4 40 04 "$(T u4 Read '{"file_path":"/home/u/proj/src/q.py","limit":40}')"
+    R u4 'code'
+    A p5 50 05 "$(T u5 Read '{"file_path":"/home/u/proj/src/q.py","offset":40}')"
+    R u5 'code'
+    A p6 60 06 "$(T u6 Read '{"file_path":"/home/u/proj/src/q.py","offset":60,"limit":10}')"
+    R u6 'code'
+    A p7 70 07 ''
   } > "$D/projects/p/s4.jsonl"
   run jq -c '.buckets.all | [.reads, .reread_same_lines // 0, .reread_same_lines_ctx // 0]' <<<"$(out)"
-  # p2 shares line 40 with p1 and reads 41-80 new; p3 prints line 80 only, which p2 printed
-  assert_output '[3,1,40]'
+  # p2 shares line 40 with p1 and reads 41-80 new; p3 prints line 80 only, which p2 printed; p5 is
+  # p2's case for Read with an open end; p6 sits inside p5: re-reads p3 (priced 40) and p6 (priced 70)
+  assert_output '[6,2,110]'
 }
 
 @test "negative control: a grep that shows no numbered hit in the file read is no locate pair" {

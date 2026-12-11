@@ -491,8 +491,9 @@ def _emit_causes(w, r, measure, ctx, p, name, inp, located):
 def repeats_lines(lo, hi, l, h):
     """Whether a read of lo..hi repeats lines an earlier read of l..h printed (hi, h None: to the end): more
     than the one line two pages share (sed -n 1,40p, then 40,80p), or a read that printed nothing new."""
-    shared = min(hi or math.inf, h or math.inf) - max(lo, l) + 1
-    return shared > 1 or shared == 1 and l <= lo and (hi or math.inf) <= (h or math.inf)
+    hi, h = math.inf if hi is None else hi, math.inf if h is None else h
+    shared = min(hi, h) - max(lo, l) + 1
+    return shared > 1 or shared == 1 and l <= lo and hi <= h
 
 
 def _walk_reads(w, r, i, win, name, inp, nctx, err):
