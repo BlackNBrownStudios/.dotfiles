@@ -284,7 +284,8 @@ enum SheetRow {
 
 /// The `run(` row on the project's human sheet, at `#high` with `--why blocks-work`: the ask stands
 /// on this row, and a row with no reason is one inbox-triage may demote to improvements.md, leaving
-/// the ask on no open row (ar-8850). Exit 4 is a row waiting in the outbox for inbox-triage: the ask
+/// the ask on no open row (ar-8850). The reason also ranks the row with the fault rows and passes the
+/// intake evidence gate, which is wanted: keep it a `blocks-work` reason. Exit 4 is a row waiting in the outbox for inbox-triage: the ask
 /// is routed all the same.
 fn add_sheet_row(ask: &Ask, board: &str, q: &str) -> SheetRow {
     let (id, project) = (ask.get("id"), ask.get("project"));
