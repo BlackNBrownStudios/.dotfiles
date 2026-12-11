@@ -309,6 +309,18 @@ EOF
   assert_equal "$(merges)" 1
 }
 
+@test "validate: a non-worker session landing a critical PR by hand is not put on the item's sessions (ar-8585)" {
+  item crit
+  fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
+  vitem validate-crit-01234567 crit 'sessions: s-validator'
+  review_json success 'validate-crit-01234567: fine'
+  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  CLAUDE_CODE_SESSION_ID=s-coord run "$LAND" 42 --item crit
+  assert_success
+  run agent-queue show crit --json
+  assert_equal "$(jq -r .sessions <<<"$output")" 's-author'
+}
+
 @test "validate: --verdict pass from the validate item's session posts the review status on HEAD, then lands" {
   item crit
   fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
