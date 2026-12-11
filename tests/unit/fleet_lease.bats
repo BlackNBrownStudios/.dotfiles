@@ -178,7 +178,8 @@ EOF
   assert_line "fleet-lease: stopped agentctl@sentinel.service: a does not hold the fleet lease"
 }
 
-# systemctl_stub: logs each call, every unit enabled, active when $SANDBOX/active.<host>.<unit> exists.
+# systemctl_stub: logs each call, every unit enabled, active when $SANDBOX/active.<host>.<unit> exists, its cap
+# (RuntimeMaxUSec) the line in $SANDBOX/cap.<unit>.
 systemctl_stub() {
   mkdir -p "$SANDBOX/bin"
   cat > "$SANDBOX/bin/systemctl" <<EOS
@@ -186,6 +187,8 @@ systemctl_stub() {
 echo "\$FLEET_HOST \$*" >> "$SANDBOX/systemctl.log"
 case "\$2" in
   is-enabled) exit 0 ;;
+  # show prints the unit's RuntimeMaxUSec from \$SANDBOX/cap.<unit>, nothing without one.
+  show) cat "$SANDBOX/cap.\${@: -1}" 2>/dev/null ;;
   # The file's line is the unit's state (empty: active); without -q it is printed, as systemctl does.
   is-active) f="$SANDBOX/active.\$FLEET_HOST.\${@: -1}" s=inactive
     [ ! -e "\$f" ] || s=\$(cat "\$f"); s=\${s:-active}
@@ -801,6 +804,68 @@ renew_until() {
   run on a fleet-dispatch
   assert_success
   assert_equal "$(holder "$ORIGIN")" a
+}
+
+@test "a drain waits out a fleet-dispatch-kick run past 40 minutes and hands over in the first pass (ar-9093)" {
+  systemctl_stub
+  printf 'KIND=oneshot\nSCOPE=singleton\n' > "$AGENTCTL_CONF_DIR/fleet-dispatch-kick.conf"
+  echo 4h > "$SANDBOX/cap.agentctl@fleet-dispatch-kick.service"
+  homes b a
+  on a renew >/dev/null
+  record a b true 60
+  touch "$SANDBOX/active.a.agentctl@fleet-dispatch-kick.service"
+  export FLEET_LEASE_NOW=$((T0 + 120))
+  run on a renew
+  assert_line "fleet-lease: b is the first lease-ready machine in $FLEET_LEASE_HOMES_FILE, so a starts no fleet lane until fleet-dispatch-kick ends (at most 250 min) and then hands it over"
+  # The kick runs 56 minutes: at its end the drain still holds, so no dispatch pass started in between.
+  renew_until a 180 3480
+  refute_output --partial "first lease-ready"
+  refute_output --partial handed
+  run -1 on a fleet-dispatch
+  assert_output --partial "a is handing the fleet lease to b once its running lane ends, so it skips fleet-dispatch"
+  run on a status --json
+  assert_equal "$(jq -r '[.held, .draining] | @tsv' <<<"$output")" "$(printf 'true\tb')"
+  # The kick ends: the next renew hands the lease over, no second drain needed.
+  rm "$SANDBOX/active.a.agentctl@fleet-dispatch-kick.service"
+  export FLEET_LEASE_NOW=$((T0 + 3540))
+  run on a renew
+  assert_line --partial "handed the fleet lease to b"
+  assert_equal "$(holder "$ORIGIN")" b
+}
+
+@test "a drain lasts the longest cap among its running lanes, plus slack, when agentctl's default bounds it (ar-9093)" {
+  systemctl_stub
+  printf 'KIND=oneshot\nSCOPE=singleton\n' > "$AGENTCTL_CONF_DIR/fleet-dispatch-kick.conf"
+  echo 30min > "$SANDBOX/cap.agentctl@fleet-dispatch.service"
+  echo '1h 30min' > "$SANDBOX/cap.agentctl@fleet-dispatch-kick.service"
+  homes b a
+  on a renew >/dev/null
+  record a b true 60
+  touch "$SANDBOX/active.a.agentctl@fleet-dispatch.service" "$SANDBOX/active.a.agentctl@fleet-dispatch-kick.service"
+  export FLEET_LEASE_NOW=$((T0 + 120))
+  run on a renew
+  # Both lanes are named, in the order the conf dir lists them, and kick's hour and a half sets the length.
+  assert_line --regexp "until (fleet-dispatch, fleet-dispatch-kick|fleet-dispatch-kick, fleet-dispatch) ends \\(at most 100 min\\)"
+}
+
+@test "a lane capped past agentctl's default, or with no cap read, drains for FLEET_LEASE_DRAIN_S (ar-9093)" {
+  systemctl_stub
+  printf 'KIND=oneshot\nSCOPE=singleton\n' > "$AGENTCTL_CONF_DIR/game-build.conf"
+  printf 'KIND=oneshot\nSCOPE=singleton\n' > "$AGENTCTL_CONF_DIR/fleet-dispatch-kick.conf"
+  echo 8h > "$SANDBOX/cap.agentctl@game-build.service"
+  echo infinity > "$SANDBOX/cap.agentctl@fleet-dispatch-kick.service"
+  homes b a
+  on a renew >/dev/null
+  record a b true 60
+  touch "$SANDBOX/active.a.agentctl@game-build.service" "$SANDBOX/active.a.agentctl@fleet-dispatch-kick.service"
+  export FLEET_LEASE_NOW=$((T0 + 120))
+  run on a renew
+  assert_line --partial "(at most 40 min)"
+  # It lapses at 40 minutes, so an 8-hour lane does not hold the rest.
+  renew_until a 180 2580
+  refute_output --partial "first lease-ready"
+  run on a fleet-dispatch
+  assert_success
 }
 
 @test "a drain ends with the running lane even when the handover then fails, so lanes start again (ar-8726)" {
