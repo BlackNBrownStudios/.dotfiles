@@ -268,8 +268,7 @@ own_parked_pr() {
   [ -n "$head" ] && [ "$2" != unrecorded ] && { [ "$owner" != land ] || ! stack_held "$slug" "$it" "$color"; } || return 0
   [ "$cause" != fix-ci ] || ! regate_wait "$slug" "$it" "$head" "${8:--}" || return 0
   IFS=$'\x1f' read -r tries human pr project note < <(jq -r --arg f "${owner}_tries" '[.[$f] // "", .fix_human // "", .pr, .project // "", .note // ""] | join("\u001f")' <<<"$it")
-  tries=${tries%% *}
-  [[ "$tries" =~ ^[0-9]+$ ]] || tries=0
+  tries=${tries%% *}; [[ "$tries" =~ ^[0-9]+$ ]] || tries=0
   # Owners printed: the stamp is for this head, whether or not it names $owner; none: no stamp, or another head's.
   howners=$(fix_human_escalated "$human" "$owner" "$head") && esc=1 || esc=''
   if [ -n "$howners" ]; then
@@ -315,18 +314,19 @@ own_parked_pr() {
 
 # headless_land <slug> <item json> <pr> <head> -- a green parked PR is merged by agent-land from this pass,
 # with no lander session: 21 lander sessions on 15 items (47 USD in 7 days to 2026-12-11) only ran agent-land on a
-# PR already green (ar-9032, ar-9102). Exit 0 landed it (agent-land closed the item); exit 5 parked it on its validate
-# item, whose session lands it; agent-land records the merge on the land stage. Fails (1) when the lander requeue should run as before: a Forgejo PR, a bare number or a
-# split item (agent-land clones only GitHub, and a split item's final landing is settle_partial's), or any other exit
-# (a tier-3 PR with no Review: line, a base that moved, a run past DISPATCH_HEADLESS_LAND_S), said in the log.
-# It runs from / so agent-land clones the PR, without the caller's session, so a hand-run pass claims nothing.
+# PR already green (ar-9032, ar-9102). Exit 0 landed it (agent-land closed the item and recorded the merge); exit 5
+# parked it on its validate item, whose session lands it. Fails (1) so the lander requeue runs as before for a Forgejo
+# PR, a bare number or a split item (agent-land clones only GitHub; a split item's final landing is settle_partial's),
+# and on any other exit (a tier-3 PR with no Review: line, a base that moved, a wait past DISPATCH_HEADLESS_LAND_S),
+# said in the log. It runs from / so agent-land works in its own clone, and without the caller's session variables,
+# so a pass run by hand from a session claims nothing for it.
 headless_land() {
   local slug=$1 it=$2 pr=$3 head=$4 rc=0 out plan=()
   [[ "$pr" == */*#* ]] && [ -z "$(jq -r '.partial // ""' <<<"$it")" ] && [ -z "$(pr_fj "$it" "$pr")" ] || return 1
   eval "plan=($(plan_land_args "$it"))"
   out=$(cd / && env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID -u TMUX -u GIT_DIR -u GIT_WORK_TREE \
     AGENT_LAND_CHECKS_WAIT_TIMEOUT="$DISPATCH_HEADLESS_LAND_S" timeout -k 30 "$((DISPATCH_HEADLESS_LAND_S + 60))" \
-    agent-land "${pr##*#}" --repo "${pr%#*}" --item "$slug" "${plan[@]}" 2>&1) || rc=$?
+    dispatch_land "${pr##*#}" --repo "${pr%#*}" --item "$slug" "${plan[@]}" 2>&1) || rc=$?
   case $rc in
   0)
     logline "queue item $slug: PR $pr green at ${head:0:12}, landed headless by agent-land from the pass, no lander session"
