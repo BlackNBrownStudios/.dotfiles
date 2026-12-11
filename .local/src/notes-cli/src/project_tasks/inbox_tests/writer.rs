@@ -257,80 +257,69 @@ fn a_key_dropped_more_than_a_week_ago_is_proposed_again() {
     assert!(!proposed_earlier(&v.p, "scratch", "check(watch): bench").unwrap());
 }
 
+/// `id` on `scratch` closed as `how`: done with a PR, a dup of `sc-4`, or dropped with a reason.
+fn close_row(v: &Vault, id: &str, how: &str) {
+    let (name, pick) = ("scratch", Pick::Id(id.into()));
+    let (proof, why, dup) = match how {
+        "done" => (Some("pr:7"), None, None),
+        "dup" => (None, None, Some("sc-4")),
+        _ => (None, Some("fixed by hand"), None),
+    };
+    if how == "done" {
+        done(
+            &v.p,
+            &v.log,
+            name,
+            &pick,
+            proof,
+            None,
+            None,
+            Lane::Human,
+            None,
+        )
+        .unwrap();
+    } else {
+        drop(&v.p, &v.log, name, &pick, why, dup, Lane::Human, None).unwrap();
+    }
+}
+
 /// ar-8910: a watch key's row reached the board and was closed done, dup or dropped; the key
 /// tripping again is a new proposal, not one triage turned away, so it gets an outbox line.
 #[test]
 fn a_key_whose_board_row_closed_done_or_dup_is_proposed_again() {
-    let keys = [
-        "check(watch): bench-done tripped since",
-        "check(watch): bench-dup tripped since",
-        "check(watch): bench-gone tripped since",
-    ];
-    let tasks = format!(
-        "- [ ] fix(bench): {} 2026-12-01 #size/s <!-- id:sc-1 -->\n\
-         - [ ] fix(bench): {} 2026-12-01 #size/s <!-- id:sc-2 -->\n\
-         - [ ] fix(bench): {} 2026-12-01 #size/s <!-- id:sc-3 -->\n\
-         - [ ] fix(bench): the row the dup folds into #size/s <!-- id:sc-4 -->\n",
-        keys[0], keys[1], keys[2]
-    );
+    let keys = ["bench-done", "bench-dup", "bench-gone"]
+        .map(|k| format!("check(watch): {k} tripped since"));
+    let mut tasks = String::new();
+    for (n, key) in keys.iter().enumerate() {
+        tasks += &format!(
+            "- [ ] fix(bench): {key} 2026-12-01 #size/s <!-- id:sc-{} -->\n",
+            n + 1
+        );
+    }
+    tasks += "- [ ] fix(bench): the row the dup folds into #size/s <!-- id:sc-4 -->\n";
     let v = vault("keyed-board-close", "", &tasks);
-    let pick = |id: &str| Pick::Id(id.into());
-    done(
-        &v.p,
-        &v.log,
-        "scratch",
-        &pick("sc-1"),
-        Some("pr:7"),
-        None,
-        None,
-        Lane::Human,
-        None,
-    )
-    .unwrap();
-    drop(
-        &v.p,
-        &v.log,
-        "scratch",
-        &pick("sc-2"),
-        None,
-        Some("sc-4"),
-        Lane::Human,
-        None,
-    )
-    .unwrap();
-    drop(
-        &v.p,
-        &v.log,
-        "scratch",
-        &pick("sc-3"),
-        Some("fixed by hand"),
-        None,
-        Lane::Human,
-        None,
-    )
-    .unwrap();
-    let add = |key: &str| {
+    for (n, how) in ["done", "dup", "drop"].iter().enumerate() {
+        close_row(&v, &format!("sc-{}", n + 1), how);
+    }
+    for (n, key) in keys.iter().enumerate() {
+        assert!(!proposed_earlier(&v.p, "scratch", key).unwrap(), "{key}");
+        let line = format!("{key} 2026-12-09 #size/s");
         let w = Writer::of(None, None, Some("fleet-bench".into()), None, &[], false)
-            .keyed(Some(key.to_string()));
-        intake::file(
+            .keyed(Some(key.clone()));
+        let code = intake::file(
             &v.p,
             &v.log,
             "scratch",
-            &format!("{key} 2026-12-09 #size/s"),
+            &line,
             &[],
             None,
             None,
             Lane::Agent,
             &w,
             None,
-        )
-        .unwrap()
-    };
-    let open = || crate::outbox::lines(&v.p).unwrap();
-    for (n, key) in keys.iter().enumerate() {
-        assert!(!proposed_earlier(&v.p, "scratch", key).unwrap(), "{key}");
-        assert_eq!(add(key), EXIT_INBOXED, "{key}");
-        assert_eq!(open().len(), n + 1, "{:?}", open());
+        );
+        assert_eq!(code.unwrap(), EXIT_INBOXED, "{key}");
+        assert_eq!(crate::outbox::lines(&v.p).unwrap().len(), n + 1);
     }
     // NEGATIVE CONTROL: a line triage skipped from the project's Inbox, before it had a row, holds.
     let key = "check(watch): bench-skipped tripped since";
