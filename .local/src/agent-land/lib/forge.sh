@@ -74,7 +74,8 @@ pr_edit_body() {
 # base with a merge queue takes the PR into the queue (--auto, pinned the same way) and this returns
 # once the queue merged it (pr_queue_wait); --admin bypasses the queue, as GitHub lets it. A fork
 # head is never enqueued, nor a --merge (foreign_merge's, or a train's): the queue squashes by its
-# rule and would flatten the parent that --merge keeps.
+# rule and would flatten the parent that --merge keeps. Status 6 is reserved for pr_queue_wait's handoff
+# (wait_handoff): gh exits 0, 1, 2, 4 or 8 and fj_send 0 or 1, so no other path returns it.
 pr_merge() {
   if [ -z "$fj" ] && [ "${#admin[@]}" -eq 0 ] && checks_policy && [ "$queue" = yes ]; then
     # A queue run carries no head repo for tests.yml's routing, so a fork's code would run on the
@@ -114,8 +115,7 @@ pr_queue_wait() {
       MERGED) return 0 ;;
       CLOSED) echo "#$pr was closed while in $base's merge queue: reopen it and re-run agent-land, or drop the item" >&2; return 1 ;;
       QUEUED) gone=0 reads=$((reads + 1))
-        [ $((reads % 10)) -ne 0 ] || echo "merge: #$pr still in $base's merge queue after $((reads * QUEUE_POLL))s" >&3
-        wait_handoff "#$pr in $base's merge queue" >&3 2>&3 ;;
+        [ $((reads % 10)) -ne 0 ] || echo "merge: #$pr still in $base's merge queue after $((reads * QUEUE_POLL))s" >&3 ;;
       REMOVED) gone=$((gone + 1))
         [ "$gone" -ge 2 ] || { sleep "$QUEUE_POLL"; continue; }
         why=$(jq -r --arg s "$since" '[.data.repository.pullRequest.timelineItems.nodes[] | select((.createdAt // $s) >= $s)]
@@ -137,6 +137,7 @@ pr_queue_wait() {
     else
       net_error "$out" || { echo "reading #$pr's merge queue entry: $(lastline "$out")" >&2; return 1; }
     fi
+    wait_handoff "#$pr in $base's merge queue" >&3 2>&3
     sleep "$QUEUE_POLL"
   done
   echo "#$pr is still in $base's merge queue after ${CHECKS_WAIT_TIMEOUT}s: re-run agent-land to wait again, or read its merge_group run" >&2

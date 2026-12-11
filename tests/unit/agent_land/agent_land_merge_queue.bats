@@ -164,7 +164,7 @@ REMOVED='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timelin
   AGENT_QUEUE_ITEM=ship AGENT_LAND_HANDOFF_AFTER=1 run "$LAND" 42 --item ship
   assert_failure 6
   assert_output --partial 'ship: handed off (1 of 2) to wait on o/r#42 in review'
-  assert_output --partial "waited 30s on #42 in main's merge queue, past the cache TTL: ship is handed off, end this session now (/wind-down, not auto)"
+  assert_output --partial "ran 30s, waiting on #42 in main's merge queue, past the cache TTL: ship is handed off, end this session now (/wind-down, not auto)"
   refute_output --partial 'merge failed'
   refute_line 'landed #42'
   run grep -o -- '--await o/r#42' "$SANDBOX/handoff.log"

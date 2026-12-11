@@ -152,7 +152,7 @@ no_checks_then() {
   # two incident reads held it; the re-trigger starts a run, which own_parked_pr can land
   assert_failure 6
   assert_line --partial "outage: GitHub: Actions delayed (major)"
-  assert_line --partial "waited 5s on #42's checks"
+  assert_line --partial "ran 5s, waiting on #42's checks"
   [ "$(grep -n '^outage: closed and reopened #42' <<<"$output" | cut -d: -f1)" -lt "$(grep -n 'handed off' <<<"$output" | head -1 | cut -d: -f1)" ]
   run grep -c . "$SANDBOX/handoff.log"
   assert_output 1
