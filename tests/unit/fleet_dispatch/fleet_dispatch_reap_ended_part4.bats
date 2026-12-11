@@ -110,7 +110,7 @@ load 'fleet_dispatch_reap_ended'
   grep -q 'host razer-laptop lost, queue item fix-crash requeued from feat/fix@abc123' "$FLEET_DISPATCH_JOURNAL" || fail 'no log line for the lost host'
   run item_brief "$it"
   assert_output --partial 'left its unfinished work on branch feat/fix at abc123 on origin'
-  assert_output --partial 'An earlier run of this item on razer-laptop was lost when that machine stopped answering: anything it had not pushed is gone with it. Its last note: patched the parser, tests next'
+  assert_output --partial 'An earlier run of this item on razer-laptop was lost when that machine stopped answering or rebooted: anything it had not pushed is gone with it. Its last note: patched the parser, tests next'
 }
 
 

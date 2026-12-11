@@ -922,3 +922,46 @@ unplaced() {
       printf 'unplaceable: %s, %s queued item%s: %s\n' "${rest%%$'\t'*}" "$n" "$([ "$n" = 1 ] || echo s)" "${rest#*$'\t'}"
     done
 }
+
+# host_btime <host> -> the boot time (btime in /proc/stat, an epoch) that fleet worker gave host_lost's probe this
+# reap; nothing, rc 1, for no host, or one that did not answer or gave none (macOS has no /proc). Ask host_lost first.
+host_btime() { [[ -n ${1:-} && ${REAP_HOST[$1]:-} =~ ^0\ ([0-9]+)$ ]] && echo "${BASH_REMATCH[1]}"; }
+
+# host_live_mark <slug> <host> -- a reap read the item's run live on its worker (booted_since reads the mark's
+# mtime); only a worker that gave its boot time is marked, as only its boot is compared.
+host_live_mark() { [ -z "$(host_btime "$2")" ] || { mkdir -p "$DIR/host-live" && : > "$DIR/host-live/$1"; }; }
+
+# host_session_live <slug> <tmux session> <server> [host] -- session_live, and a live read on a worker that gave its
+# boot time marks the run (host_live_mark). The worker is asked first (host_lost): session_live reads one that does
+# not answer as live, and a mark stamped as a rebooted worker comes up would postdate the boot and hide it.
+host_session_live() {
+  local rc=0
+  [ -z "${4:-}" ] || host_lost "$4" || :
+  session_live "$2" "$3" "${4:-}" || rc=$?
+  [ "$rc" != 0 ] || host_live_mark "$1" "${4:-}"
+  return "$rc"
+}
+
+# booted_since <host> <slug> <started> -- exit 0 when that fleet worker booted after the item's run started and no
+# reap has read the run live since (host_live_mark): the run died with the machine, and a worker that answers again
+# after a reboot reads its sessions as gone, as runs that ended would. A worker that gave no boot time, or a start
+# that is empty or does not parse, is no witness. The mark keeps a run a restore reopened after the boot (its started: is the
+# old one) from reading as lost when it ends. hp-victus froze and was power-cycled on 2026-12-10, and reap closed
+# about 11 of its items failed stopped (ar-8935).
+booted_since() {
+  local b s
+  [ -n "$3" ] && b=$(host_btime "$1") && s=$(date -d "$3" +%s 2>/dev/null) && [ "$s" -lt "$b" ] || return 1
+  [ "$(stat -c %Y "$DIR/host-live/$2" 2>/dev/null || echo 0)" -lt "$b" ]
+}
+
+# host_down <host> <slug> <started> -- exit 0 when the item's run went with its fleet worker: lost (host_lost) or
+# rebooted since the run started (booted_since). An item with no host has no worker to lose.
+host_down() { [ -n "$1" ] && { host_lost "$1" || booted_since "$1" "$2" "$3"; }; }
+
+# lost_why <host> -> how settle_item's lost note says that worker went: nothing for one host_lost gave up on (the
+# note's default names DISPATCH_HOST_DEAD), the boot for one that rebooted.
+lost_why() {
+  local b
+  b=$(host_btime "$1") || return 0
+  echo "which booted at $(date -ud "@$b" +%FT%TZ) after the run started"
+}
