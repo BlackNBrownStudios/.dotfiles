@@ -20,14 +20,21 @@ NUDGE = (
     "pr-view-nudge: `gh pr view` printed {n:,} characters. Ask for the fields you use and project them: "
     "`gh pr view <n> --json state,mergeStateStatus,reviewDecision --jq '[.state,.mergeStateStatus,.reviewDecision]|@tsv'`; "
     "a PR's checks are `gh pr checks <n>` (statusCheckRollup prints every check with URLs and times); "
-    "one body line is `--json body --jq .body | rg '^Task:'`."
+    "one body line is `--json body --jq .body | rg '^(Item|Task):'`."
 )
-SEGMENT = re.compile(r"(?:^|[;&\n]|\|\|)\s*(gh\s+pr\s+view\b[^;&|\n]*)(\|(?!\|))?")
-CUT = re.compile(r"(?:^|\s)(?:--jq|-q|--template|-t|--web|-w)(?:[\s=]|$)")
+VIEW = r"gh\s+(?:-R\s+\S+\s+)?pr\s+view\b"
+SEGMENT = re.compile(r"(?:^|[;&\n]|\|\|)\s*(" + VIEW + r"[^;&|\n]*)(\|(?!\|))?")
+CUT = re.compile(r"(?:^|\s)(?:(?:--jq|--template|--web)(?:[\s=]|$)|-[qtw])")
+REDIRECT = re.compile(r"\d*>&\d+|&>")  # `2>&1` holds an `&` that would end a segment before its pipe
+OTHER = re.compile(r"\s*(?:cd\s|" + VIEW + r")")  # the only commands that may sit beside the view
 
 
 def raw_view(cmd):
-    """True when cmd runs a `gh pr view` whose output nothing cuts: no --jq/--template, no pipe after it."""
+    """True when cmd runs a `gh pr view` whose output nothing cuts (no --jq/--template, no pipe after it)
+    and nothing else in cmd could have printed the characters (only `cd` and other views beside it)."""
+    cmd = REDIRECT.sub("", cmd)
+    if not all(OTHER.match(part) for part in re.split(r"&&|\|\||[;&\n]", cmd) if part.strip()):
+        return False
     return any(not m.group(2) and not CUT.search(m.group(1)) for m in SEGMENT.finditer(cmd))
 
 

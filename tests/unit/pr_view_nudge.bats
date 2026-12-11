@@ -23,6 +23,8 @@ nudge() {
   assert_output --partial 'gh pr checks <n>'
   run nudge 'cd /tmp && gh pr view 12 -R o/r' 5000
   assert_output --partial 'pr-view-nudge: '
+  run nudge 'gh -R o/r pr view 5 --json statusCheckRollup 2>&1' 20000
+  assert_output --partial 'pr-view-nudge: '
 }
 
 @test "negative control: --jq, -q, --template, a pipe, --web and a small output get nothing" {
@@ -39,6 +41,12 @@ nudge() {
   run nudge 'gh pr view 12 --json state' 4096
   assert_output ''
   run nudge 'gh pr checks 12' 9000
+  assert_output ''
+  run nudge 'gh pr view 12 --json body -q.body' 9000
+  assert_output ''
+  run nudge 'gh pr view 12 --json body 2>&1 | tail -c 6000' 9000
+  assert_output ''
+  run nudge 'gh pr diff 12; gh pr view 12 --json state' 60000
   assert_output ''
 }
 
