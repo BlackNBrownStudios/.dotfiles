@@ -45,11 +45,18 @@ STUB
   assert_equal "$stderr" 'agent-land: checks failed: red: lint'
   assert_equal "$(cat "$BATS_TEST_TMPDIR/chain.log")" 'land land-failed game #42 --item ship --pr  --why checks: red: lint'
   rm "$BATS_TEST_TMPDIR/chain.log"
-  # Merged: the hint names the re-run with the repo and item, and the record says merged.
+  # Merged on GitHub: the hint names the re-run with the repo and item, and the record says merged.
   run --separate-stderr land "project=game pr=42 item=ship pr_landed=1 merged=1 repo=o/r pr_ref=o/r#42; fail record 'agent-queue move: lock busy'"
   assert_failure 1
   assert_equal "$stderr" 'agent-land: record failed: agent-queue move: lock busy; #42 is merged and only its record is left: re-run agent-land 42 --repo o/r --item ship to finish it'
   assert_equal "$(cat "$BATS_TEST_TMPDIR/chain.log")" 'land land-failed game o/r#42 --item ship --pr o/r#42 --why merged, but record: agent-queue move: lock busy; #42 is merged and only its record is left: re-run agent-land 42 --repo o/r --item ship to finish it'
+  rm "$BATS_TEST_TMPDIR/chain.log"
+  # Forgejo: --repo only redirects gh, so the hint names a checkout of the PR's repo and no --repo.
+  run --separate-stderr land "project=game pr=42 item=ship pr_landed=1 merged=1 repo=o/r fj=forge.example/o/r pr_ref=o/r#42; fail record 'agent-queue move: lock busy'"
+  assert_failure 1
+  assert_equal "$stderr" 'agent-land: record failed: agent-queue move: lock busy; #42 is merged and only its record is left: from a checkout of o/r, re-run agent-land 42 --item ship to finish it'
+  refute_output --partial '--repo'
+  [[ "$(cat "$BATS_TEST_TMPDIR/chain.log")" != *'--repo'* ]]
 }
 
 @test "core land_failed: a dry run and the refusals (repo, match, head, review, outage) record nothing; any other step does" {
