@@ -343,6 +343,10 @@ fixture_notices() {
   run --separate-stderr "$SUBJECT"
   assert_success
   assert_output 32
+  # A job with no labels yet (waiting, gated) is no pool job: it may land on hosted.
+  jq '.jobs += [{status: "queued", labels: []}]' "$API/actions_runs_1_jobs_filter_latest_per_page_100" >"$BATS_TEST_TMPDIR/j" && mv "$BATS_TEST_TMPDIR/j" "$API/actions_runs_1_jobs_filter_latest_per_page_100"
+  run --separate-stderr "$SUBJECT" --with-pool
+  assert_output "32 23"
   # A workflow from before the pool notice plans its pool shards unseen, its hosted ones still read.
   fixture_notice 21 30
   run --separate-stderr "$SUBJECT" --with-pool

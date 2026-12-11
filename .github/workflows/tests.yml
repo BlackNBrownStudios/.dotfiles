@@ -106,10 +106,11 @@ env:
 # CI_HOSTED_CAP less what tests/hosted-busy.sh finds in flight, since the cap is the account's,
 # not a run's), sends at most that many shards hosted and the rest to the pool, at most the repo
 # variable CI_POOL_SHARDS (N) there, and no more than the repo variable CI_POOL_CAP less the pool
-# jobs other runs hold or planned (tests/hosted-busy.sh --with-pool), and any past those hosted, the last ones of the tiers with the most
+# jobs other runs hold or planned (tests/hosted-busy.sh --with-pool; a soft cap, since runs that
+# start together read the same room), and any past those hosted, the last ones of the tiers with the most
 # shards (tests/shard.sh --matrix); the split gives a pool shard a third of a hosted one's load (the
 # matrix `runner` and `pool_shards` fields), and a fork's shards always go hosted; with
-# CI_HOSTED_CAP unset hosted gets what a full pick leaves it, and with both unset every shard runs
+# CI_HOSTED_CAP unset hosted gets what a full pick leaves it, CI_POOL_CAP unset leaves N the only pool ceiling, and with all three unset every shard runs
 # where &job-pod says. A hosted shard has no
 # job container and loads the test image from the Actions cache, as a fork does.
 jobs:
@@ -468,7 +469,7 @@ jobs:
             else
               # The pool is the default and hosted the overflow, so an unread count sends nothing hosted.
               [ -z "$HOSTED_CAP" ] || export SHARD_HOSTED_FREE=0
-              echo "::warning::tests/hosted-busy.sh could not read the hosted and pool load (above), so every shard of this run is on the pool"
+              echo "::warning::tests/hosted-busy.sh could not read the load (above), so this run is sized without it: no hosted room, and N alone caps its pool shards"
             fi
           fi
           matrix=$(tests/shard.sh --matrix "$RUNNER_TEMP/picked" $FAST_SHARDS 2>>"$RUNNER_TEMP/why") ||

@@ -139,7 +139,7 @@ count_run() {
   local r=$1 n pn ids j a
   gh_get "actions/runs/$r/jobs?filter=latest&per_page=100" >"$tmp/$r"
   n=$(jq -e '[.jobs[] | select(.status != "completed" and any(.labels[]; test("^(ubuntu|windows|macos)-")))] | length' "$tmp/$r")
-  pn=$(jq -e '[.jobs[] | select(.status != "completed" and (any(.labels[]; test("^(ubuntu|windows|macos)-")) | not))] | length' "$tmp/$r")
+  pn=$(jq -e '[.jobs[] | select(.status != "completed" and (.labels | length > 0) and (any(.labels[]; test("^(ubuntu|windows|macos)-")) | not))] | length' "$tmp/$r")
   # Planned, not created: weights done or still finishing (none yet reads 0: run 48355239007 read
   # none 6 s after the step that wrote it ended, 4 s before its job did) and no fast job listed, not even fast's skipped one. A list cut at 100
   # jobs holds fast's, unseen: nothing but fast takes a run that far. The job names are tests.yml's
