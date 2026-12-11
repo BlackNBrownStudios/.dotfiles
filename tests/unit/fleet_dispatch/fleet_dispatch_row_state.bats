@@ -1006,6 +1006,7 @@ gz-1 skipped none -"
 
 @test "routed_record: the KPI line of a routed pass is read after route when route had a move, else the record it moved from (ar-8999)" {
   local reads="$SANDBOX/reads"
+  kpi_bar 1
   mkdir -p "${ROW_STATE%/*}"
   cmd_row_state() { echo read >> "$reads"; echo '{"board_unowned_rows":0,"rows":[]}'; }
   # route had a move: a fresh read, whose 0 is the pass's count
@@ -1013,15 +1014,15 @@ gz-1 skipped none -"
   routed_record
   assert_equal "$(wc -l < "$reads")" 1
   assert_equal "$(tail -n 1 "$FLEET_DISPATCH_DIR/unowned.jsonl" | jq -c '[.board_unowned_rows, .routed, .nomove]')" '[0,true,[]]'
-  # a fresh read that fails records the record route moved from, with its own rc
+  # a fresh read that fails records the record route moved from, over the bar as it reads now (2 > 1)
   cmd_row_state() { echo read >> "$reads"; echo 'unreadable: agent-queue list failed'; return 2; }
-  ROW_STATE_RC=1 run routed_record
+  run routed_record
   assert_output --partial 'row-state after route: unreadable: agent-queue list failed'
   assert_equal "$(tail -n 1 "$FLEET_DISPATCH_DIR/unowned.jsonl" | jq -c '[.board_unowned_rows, .over, .nomove]')" '[2,true,["x-2"]]'
   # NEGATIVE CONTROL: no row route moves, so nothing moved since the read: the record stands and no read is spent.
   : > "$reads"
   echo '{"board_unowned_rows":1,"rows":[{"key":"x-2","live":false,"move":null}]}' > "$ROW_STATE"
-  ROW_STATE_RC=0 routed_record
+  routed_record
   [ ! -s "$reads" ] || fail "routed_record read row-state again with no move"
   assert_equal "$(tail -n 1 "$FLEET_DISPATCH_DIR/unowned.jsonl" | jq -c '[.board_unowned_rows, .over, .nomove]')" '[1,false,["x-2"]]'
 }

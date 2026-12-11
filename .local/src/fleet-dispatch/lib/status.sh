@@ -725,6 +725,17 @@ def chain:
 # tsv_object -- `<key>\t<value>` lines on stdin -> one JSON object {key: value}
 tsv_object() { jq -Rsc 'split("\n") | map(select(. != "") | split("\t") | {key: .[0], value: .[1]}) | from_entries'; }
 
+# unowned_bar -> the kpi-thresholds bar board_unowned_rows_max (KPI_THRESHOLDS, a settings store override on top), or
+# rc 2 and an `unreadable:` line when it is missing, malformed or not a whole number.
+unowned_bar() {
+  local bar
+  bar=$(settings_kpi_lines "$KPI_THRESHOLDS") || { echo "unreadable: a kpi override in the settings store is malformed"; return 2; }
+  bar=$(sed -n 's/^board_unowned_rows_max=//p' <<<"$bar")
+  [ -n "$bar" ] || { echo "unreadable: no board_unowned_rows_max in $KPI_THRESHOLDS or the settings store"; return 2; }
+  [[ "$bar" =~ ^[0-9]+$ ]] || { echo "unreadable: board_unowned_rows_max in $KPI_THRESHOLDS is not a whole number ($bar)"; return 2; }
+  echo "$bar"
+}
+
 # row-state --dry-run [--json] -- each open agent-lane row of DISPATCH_PROFILES with its Board contract state and the owner
 # that moves it (ROW_STATE_JQ), one `  <key> (<project>): <state>, owner <owner>[: <why>]` line each, `[unowned]` on a row
 # whose owner is not live (those first), then the count per state and owner and `board_unowned_rows=N`; --json prints
@@ -739,10 +750,7 @@ cmd_row_state() {
   [ -n "$dry" ] || { echo "usage: fleet-dispatch row-state --dry-run [--json] (a report: fleet-dispatch route moves the rows)"; return 2; }
   stall_reads linked board story || return 2
   jq -e 'has("open_of")' >/dev/null <<<"$board" || { echo "unreadable: notes board --json has no open_of, so no parent row is known"; return 2; }
-  bar=$(settings_kpi_lines "$KPI_THRESHOLDS") || { echo "unreadable: a kpi override in the settings store is malformed"; return 2; }
-  bar=$(sed -n 's/^board_unowned_rows_max=//p' <<<"$bar")
-  [ -n "$bar" ] || { echo "unreadable: no board_unowned_rows_max in $KPI_THRESHOLDS or the settings store"; return 2; }
-  [[ "$bar" =~ ^[0-9]+$ ]] || { echo "unreadable: board_unowned_rows_max in $KPI_THRESHOLDS is not a whole number ($bar)"; return 2; }
+  bar=$(unowned_bar) || { echo "$bar"; return 2; }
   facts=$(mktemp -d) || { echo "unreadable: no scratch dir"; return 2; }
   # shellcheck disable=SC2064
   trap "rm -rf '$facts'" RETURN
@@ -784,13 +792,12 @@ cmd_row_state() {
 # row_state_write [--no-record] -- the pass's row-state record: `row-state --dry-run --json` to $ROW_STATE, the record before kept as
 # $ROW_STATE_PREV, which starved reads (stuck_rows) and route moves rows from (route_rows), and a skipped event for each
 # row whose gate the two records differ on (row_skips), then the KPI record (unowned_record), unless --no-record:
-# exits_pass records after route instead (routed_record). ROW_STATE_RC keeps the read's rc. rc 1, said, when the
-# report is unreadable; the records stay as they were.
+# exits_pass records after route instead (routed_record). rc 1, said, when the report is unreadable; the records stay
+# as they were.
 row_state_write() {
   local out rc=0
   out=$(cmd_row_state --dry-run --json) || rc=$?
   [ "$rc" != 2 ] || { say "row-state: ${out##*$'\n'}"; return 1; }
-  ROW_STATE_RC=$rc
   mkdir -p "${ROW_STATE%/*}"
   [ ! -f "$ROW_STATE" ] || mv -f "$ROW_STATE" "$ROW_STATE_PREV"
   printf '%s\n' "$out" > "$ROW_STATE.$$" && mv -f "$ROW_STATE.$$" "$ROW_STATE"
@@ -802,16 +809,17 @@ row_state_write() {
 # the record route moved from has an unowned row with a move, since each row it moved (and each row gated #after/ on
 # one) now reads its owner; else that record as it stands. Read before route, every row a pass moved counted against
 # it, and board_unowned_rows read 0 on none of 27 passes (2026-12-10 to 11, ar-8999). A fresh read that fails records
-# the record route moved from, said.
+# the record route moved from, said, over the bar as unowned_bar reads it now.
 routed_record() {
-  local out='' rc=0
+  local out='' rc=0 bar
   if jq -e 'any(.rows[]?; (.live | not) and .move != null)' "$ROW_STATE" >/dev/null 2>&1; then
     out=$(cmd_row_state --dry-run --json) || rc=$?
     [ "$rc" != 2 ] || { say "row-state after route: ${out##*$'\n'}, so the pass records the row-state route moved from"; out=''; }
   fi
   if [ -z "$out" ]; then
     out=$(cat "$ROW_STATE" 2>/dev/null) && [ -n "$out" ] || { say "row-state: $ROW_STATE is unreadable, so this pass has no KPI record"; return 0; }
-    rc=${ROW_STATE_RC:-0}   # mechanism: row_state_write sets it; unset only when no read ran, which records rc 0
+    bar=$(unowned_bar) || { say "row-state: $bar, so this pass has no KPI record"; return 0; }
+    rc=0; [ "$(jq -r .board_unowned_rows <<<"$out")" -le "$bar" ] || rc=1
   fi
   unowned_record "$out" "$rc"
 }
