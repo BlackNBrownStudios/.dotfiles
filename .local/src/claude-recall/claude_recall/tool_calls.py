@@ -156,8 +156,27 @@ NO_SKILL = "(no skill)"  # the cause row for reads that ran in no skill's span
 
 
 # The measures the cause rows cut, and the dimensions each is cut by (a re-read has no locating call).
-CAUSE_DIMS = {"locate_then_read": ("located_by", "read_shape", "file_class", "skill"),
+CAUSE_DIMS = {"locate_then_read": ("kind", "located_by", "read_shape", "file_class", "skill"),
               "reread_same_lines": ("read_shape", "file_class", "skill")}
+
+
+NUDGE_PREFIX = "locate-read-nudge:"  # how .claude/hooks/locate-read-nudge.py's NUDGE starts
+
+
+NUDGE_SPAN = 20  # reads before and after a nudge whose pair rate says whether it changed the next calls
+
+
+def nudge_fire(line):
+    """The tool_use id a locate-read-nudge fire named, else None. The hook's additionalContext lands as an
+    attachment of type hook_additional_context whose toolUseID is the read it fired on, in the
+    transcript that made the call (a subagent's own)."""
+    if "hook_additional_context" not in line or NUDGE_PREFIX not in line:
+        return None
+    a = (parse_line(line) or {}).get("attachment") or {}
+    texts = a.get("content") if isinstance(a.get("content"), list) else [a.get("content")]
+    if a.get("type") == "hook_additional_context" and any(str(t or "").startswith(NUDGE_PREFIX) for t in texts):
+        return a.get("toolUseID")
+    return None
 
 
 def norm_path(p, cwd):
@@ -417,14 +436,19 @@ def _take_response(rec, msg, seg, seen_msgs, by_mid, resps, skill):
 
 
 def _scan_transcript(path, seen_msgs, lines=None):
-    """Read one transcript, or lines of it -> (resps, results, entry, prompt, project, notified, noticed, reports)."""
+    """Read one transcript, or lines of it -> (resps, results, entry, prompt, project, notified, noticed, reports, nudged)."""
     resps, results, seg, entry, prompt, project = [], {}, 0, None, None, None
     skill = None  # the skill span open: a Skill call or a loaded body opens one, a typed prompt closes it
     opened = {}  # Skill tool_use id -> the span it replaced, restored when the call fails
     spans = lines is None  # locate_pair (the nudge hook) needs no skill, and must not load the prompt classifier
     by_mid, notified, noticed = {}, {}, {}  # noticed: task id -> index of the first response after its notice
     reports = []  # (index of the first response after it, seg, text): a background Agent's report
+    nudged = set()  # tool_use ids locate-read-nudge fired on
     for line in path.open(errors="replace") if lines is None else lines:
+        fired = nudge_fire(line)
+        if fired:
+            nudged.add(fired)
+            continue
         if '"compact_boundary"' in line:
             seg += 1
             continue
@@ -461,7 +485,7 @@ def _scan_transcript(path, seen_msgs, lines=None):
                         and (b.get("input") or {}).get("skill"):
                     opened[b.get("id")] = skill
                     skill = str(b["input"]["skill"]).lstrip("/").rsplit(":", 1)[-1]
-    return resps, results, entry, prompt, project, notified, noticed, reports
+    return resps, results, entry, prompt, project, notified, noticed, reports, nudged
 
 
 def _repeat_prior(w, r, name, inp):
@@ -482,15 +506,16 @@ def _repeat_prior(w, r, name, inp):
 def _emit_causes(w, r, measure, ctx, p, name, inp, located):
     """One cause row per dimension of a located read or a re-read: what located it, what read it,
     the file's class, the skill active then."""
-    keys = {"located_by": located, "read_shape": read_shape(name, inp, p), "file_class": file_class(p),
+    keys = {"kind": w.kind, "located_by": located, "read_shape": read_shape(name, inp, p), "file_class": file_class(p),
             "skill": r.get("skill") or NO_SKILL}
     for dim in CAUSE_DIMS[measure]:
         w.emit("cause", w.project, measure, dim, keys[dim], ctx)
 
 
-def _walk_reads(w, r, i, win, name, inp, nctx, err):
+def _walk_reads(w, r, i, win, tid, name, inp, nctx, err):
     """Track the spans a call read and, in the window, emit the read-discipline counts they price."""
     emit, kind, project = w.emit, w.kind, w.project
+    first = len(w.pairs)
     for p, lo, hi in ([] if err else read_spans(name, inp, r["cwd"])):
         again = path_class(p) not in VOLATILE and not p.startswith("/tmp/") and any(
             s == r["seg"] and lo <= (h or math.inf) and l <= (hi or math.inf) for s, l, h in w.spans.get(p, ()))
@@ -499,11 +524,14 @@ def _walk_reads(w, r, i, win, name, inp, nctx, err):
         fresh = r["seg"] not in segs  # first read of p in this stretch
         tail = "/".join(p.split("/")[-2:])
         w.spans.setdefault(p, []).append((r["seg"], lo, hi))
+        w.pairs.append(bool(found))
         if win:
             emit("n", kind, project, "reads", 1, nctx)
             if found:  # priced as the read's own response, the one a single call would have saved
                 emit("n", kind, project, "locate_then_read", 1, r["ctx"])
                 _emit_causes(w, r, "locate_then_read", r["ctx"], p, name, inp, found)
+                if tid not in w.nudged:  # a hook gap: the hook was off, missed the pair, or failed open
+                    emit("n", kind, project, "locate_unnudged", 1, r["ctx"])
             if again:
                 emit("n", kind, project, "reread_same_lines", 1, nctx)
                 _emit_causes(w, r, "reread_same_lines", nctx, p, name, inp, None)
@@ -514,6 +542,18 @@ def _walk_reads(w, r, i, win, name, inp, nctx, err):
             if RULE_DOC.search(p):
                 emit("n", kind, project, "read_rule_doc", 1, nctx)
             w.hot[p] = w.hot.get(p, 0) + nctx
+    if win and tid in w.nudged:
+        emit("n", kind, project, "nudge_fires", 1, nctx)
+        w.fires.append((first, len(w.pairs)))
+
+
+def _emit_nudge_effect(w):
+    """Per nudge fire, the located reads among the NUDGE_SPAN reads before the fired call and the
+    NUDGE_SPAN after it in the same transcript, so the before and after pair rates compare."""
+    for first, end in w.fires:
+        for side, span in (("before", w.pairs[max(0, first - NUDGE_SPAN):first]), ("after", w.pairs[end:end + NUDGE_SPAN])):
+            w.emit("n", w.kind, w.project, f"nudge_{side}_reads", len(span), 0)
+            w.emit("n", w.kind, w.project, f"nudge_{side}_pairs", sum(span), 0)
 
 
 def _emit_background(w, r, i, call, nctx, head, later):
@@ -608,7 +648,7 @@ def _walk_call(w, r, i, nxt, later, win, call):
     if name == "Bash" and not ro:  # a run can rewrite any generated file; code changes by edit
         for p in [p for p in w.spans if path_class(p) != "code"]:
             del w.spans[p]
-    _walk_reads(w, r, i, win, name, inp, nctx, err)
+    _walk_reads(w, r, i, win, tid, name, inp, nctx, err)
     w.recent.append(_recent_entry(r, i, name, inp, text))
     if name == "Agent" and text:
         w.agent_texts.append((r["seg"], text[:50000]))
@@ -636,7 +676,7 @@ def _emit_serial(w, nxt, r):
 
 def tool_calls_file(path, since, until, seen_msgs, emit):
     """Stream one transcript into responses and results, then emit('stat', key, n) per measure."""
-    resps, results, entry, prompt, project, notified, noticed, reports = _scan_transcript(path, seen_msgs)
+    resps, results, entry, prompt, project, notified, noticed, reports, nudged = _scan_transcript(path, seen_msgs)
     kind = session_kind(path, entry, prompt)
     project = project or "?"
     emit("session", kind, project)
@@ -645,6 +685,7 @@ def tool_calls_file(path, since, until, seen_msgs, emit):
         seen_words=set(), repeats={}, edits=0,
         spans={}, recent=deque(maxlen=LOCATE_WINDOW), hot={},  # read discipline: path -> [(seg, lo, hi)]
         written={},  # path -> the response index of its last write, older grep hits are stale
+        nudged=nudged, pairs=[], fires=[],  # pairs: per read in order, whether it was located; fires: (first, end) in pairs
         agent_texts=[])  # (seg, report): what an Agent handed back, for reads that re-check it
     last_in_seg = {}
     for i, r in enumerate(resps):
@@ -668,6 +709,7 @@ def tool_calls_file(path, since, until, seen_msgs, emit):
         if win:
             _emit_serial(w, nxt, r)
         w.edits += mutated
+    _emit_nudge_effect(w)
     for p, ctx in w.hot.items():  # one per session, so a target's calls are the sessions that read it
         emit("group", "hot_target", p.replace(str(HOME), "~", 1), 1, 0, ctx)
 
@@ -720,7 +762,11 @@ def print_tool_calls(a, out):
           f"read lines already read with no write between")
     print(f"  read triggers: {100 * al.get('read_after_compaction', 0) / max(reads, 1):.1f}% first re-read after a "
           f"compaction, {100 * al.get('read_after_subagent', 0) / max(reads, 1):.1f}% a file an Agent report named, "
-          f"{100 * al.get('read_rule_doc', 0) / max(reads, 1):.1f}% a doc a rule says to read\n")
+          f"{100 * al.get('read_rule_doc', 0) / max(reads, 1):.1f}% a doc a rule says to read")
+    rate = {side: 100 * al.get(f"nudge_{side}_pairs", 0) / max(al.get(f"nudge_{side}_reads", 0), 1) for side in ("before", "after")}
+    print(f"  locate-read-nudge: {al.get('nudge_fires', 0):,} fires; {al.get('locate_unnudged', 0):,} of "
+          f"{al.get('locate_then_read', 0):,} located reads drew none (a hook gap); located share of the "
+          f"{NUDGE_SPAN} reads before a fire {rate['before']:.1f}%, of the {NUDGE_SPAN} after {rate['after']:.1f}%\n")
     head = f"  {'sessions':>8} {'responses':>9} {'calls':>8} {'ctx/resp':>8} {'parallel':>8} {'serial':>7} {'failed':>7} {'repeat':>6} {'search':>6}  bucket"
     print(c(DIM, head))
     rows = sorted((k for k in buckets if k != "all"), key=lambda k: (k[0] != "k", -buckets[k].get("responses_ctx", 0)))
@@ -752,7 +798,9 @@ def print_tool_calls(a, out):
         for dim, rows in out["causes"].get(measure, {}).get("by", {}).items():
             print(c(DIM, f"\n  {'calls':>8} {'share':>6} {'ctx tokens':>14}  {title} of {out['causes'][measure]['total']:,}, by {dim.replace('_', ' ')}"))
             for r in rows:
-                print(f"  {r['calls']:>8,} {100 * r['share']:>5.1f}% {r['ctx']:>14,}  {r['key']}")
+                b = buckets.get(f"kind:{r['key']}", {}) if dim == "kind" else {}
+                of = f", {r['calls'] / max(b.get('reads', 0), 1):.3f} of its {b.get('reads', 0):,} reads" if b else ""
+                print(f"  {r['calls']:>8,} {100 * r['share']:>5.1f}% {r['ctx']:>14,}  {r['key']}{of}")
     gd = out["guards"].get("kind:hand")
     if gd:
         print(c(DIM, f"\n  {'denials':>8} {'sessions':>8} {'ctx tokens':>14}  hook denials in hand sessions: "
