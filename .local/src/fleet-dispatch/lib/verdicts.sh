@@ -60,9 +60,9 @@ judge_acts() {
 }
 
 # judge_work <rows> -> the prompt block that lists, under each numbered row, the DISPATCH_TWIN_TOP queue items of its
-# project, active or landed ok with a PR in the last DISPATCH_TWIN_DAYS, whose title (cut to DISPATCH_TWIN_CHARS)
+# project, active or with outcome `landed` (ok, with a PR) in the last DISPATCH_TWIN_DAYS, whose title (cut to DISPATCH_TWIN_CHARS)
 # shares at least DISPATCH_TWIN_MIN percent of its words with the row's (the words and share of notes `similar`), the
-# row's own items left out; nothing when no row has one. A landed item with no PR is left out: `agent-queue drop` can
+# row's own items left out; nothing when no row has one. An ok item with no PR is left out: `agent-queue drop` can
 # cite only a live item or a PR. Each row was shown alone, so the judge started rows a queued item or a merged PR already covered:
 # 16 of 22 wrong `fits` answers in the 7 days to 2026-12-09 were cancels for a duplicate or an earlier fix (ar-8733).
 judge_work() {
@@ -77,7 +77,7 @@ judge_work() {
     def bare: plain | sub("^\\s*[a-z]+(\\([^)]*\\))?!?: *"; "");
     def words: ascii_downcase | [splits("\\s+") | gsub("^[^a-z0-9]+|[^a-z0-9]+$"; "") | select(length >= 3)] | unique;
     ($rows | map(.project) | unique) as $ps
-    | [inputs | select(type == "object" and (.project | IN($ps[])) and (.state != "done" or (.status == "ok" and (.pr // "") != "")))
+    | [inputs | select(type == "object" and (.project | IN($ps[])) and (.state != "done" or .outcome == "landed"))
        | .title = (.title // (.task // "" | split("\n")[0] | plain))[:$chars] | . + {w: (.title | bare | words)} | select(.w | length > 0)] as $items
     | [$rows | to_entries[] | .key as $i | .value.key as $key | .value.project as $p | (.value.text // "" | bare | words) as $w
        | [$items[] | select(.project == $p and .slug != $key and .row != "\($p):\($key)" and (.from // "") != "board:\($p):\($key)")
