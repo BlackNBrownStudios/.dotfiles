@@ -1033,7 +1033,8 @@ kept_said() {
 # before_kick and in_kick split the lag of each start whose line names its kick's begin epoch (`[kick <epoch>]`,
 # settle, ar-9151; split_starts counts them, older lines count in the totals only): before_kick is the kick's begin
 # minus the wake (the store carry, the path unit, a stand-down, a rewake), in_kick the line's time minus the later of
-# the two, so a wake a later round served, which landed inside the kick, is all in_kick, and the two sum to the lag.
+# the two, so a wake a later round served, which landed inside the kick, is all in_kick. Per start the two sum to its lag;
+# their percentiles are each list's own and need not sum to p50_s or p90_s.
 kick_lag() {
   local days=${1:-7} log
   case "$days:$#" in *:[2-9]* | *[!0-9:]* | 0:*) echo "usage: fleet-dispatch stats --kick [days]" >&2; return 2 ;; esac
