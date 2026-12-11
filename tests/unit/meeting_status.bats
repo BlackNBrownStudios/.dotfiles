@@ -35,7 +35,7 @@ setup() {
   assert [ ! -e "$HOME/.local/bin/meeting-status" ]
 }
 
-@test "the source prints each line kind the bar's shell side parses, and fails safe to ERR" {
+@test "the source still emits each line kind (ERR, TIMED, ALLDAY, NONE) and its no-access ERR; field layout is not run here" {
   for kind in ERR TIMED ALLDAY NONE; do
     run grep -F "emit(\"$kind" "$SRC/meeting-status.swift"
     assert_success

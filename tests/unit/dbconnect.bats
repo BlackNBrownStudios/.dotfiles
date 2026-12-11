@@ -74,6 +74,13 @@ YML
   assert_output 'Connecting to: postgres://dev:****@localhost:5433/app'
 }
 
+@test "a single-quoted compose port mapping is read too" {
+  printf "services:\n  db:\n    environment:\n      POSTGRES_USER: dev\n      POSTGRES_DB: app\n    ports:\n      - '5434:5432'\n" >"$P/compose.yaml"
+  run "$DBC" "$P"
+  assert_success
+  assert_output 'Connecting to: postgres://dev:****@localhost:5434/app'
+}
+
 @test "node_modules and .git are not scanned" {
   mkdir -p "$P/node_modules/x" "$P/.git"
   printf 'DATABASE_URL=postgres://a:b@c:1/d\n' >"$P/node_modules/x/.env"

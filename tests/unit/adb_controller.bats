@@ -11,6 +11,7 @@ setup() {
   FULL="$BATS_TEST_TMPDIR/full"   # the basics plus stub adb and fzf
   LOG="$BATS_TEST_TMPDIR/adb.log"
   mkdir -p "$BARE" "$FULL"
+  # A new external command in the script or base_functions.sh must be added to this list too.
   for t in env bash dirname readlink grep awk wc cut tr cat sort sed head tail mv; do
     ln -s "$(command -v "$t")" "$BARE/$t"
     ln -s "$(command -v "$t")" "$FULL/$t"
