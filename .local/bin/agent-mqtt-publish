@@ -470,6 +470,10 @@ runner_lines() {
           outcome_code: (if $outcome == "PENDING" then 1 else {ok: 0, wait: 1, bad: 2}[$class // "none"] end)}')"
 }
 
+# tri_of <watch-lib test> [args] -> TRI = true|false|null: the test's status 0, 1, or 2 ("could not read",
+# sentinel-watch.sh). A reading the lib could not make is JSON null, never fresh, unquarantined or normal (ar-8863).
+tri_of() { "$@"; case $? in 0) TRI=true ;; 1) TRI=false ;; *) TRI=null ;; esac; }
+
 snapshot() {
     local f name dfd='' ofd='' cfd='' bfd='' pfd=''
 
@@ -493,24 +497,18 @@ snapshot() {
     for f in "${WFILES[@]}"; do
         [ -f "$f" ] || continue
         name="$(basename "$f")"; name="${name%.paused}"; name="${name%.yaml}"
-        # stale, quarantined and severity are JSON null when the lib could not read them (status 2): unknown, never fresh, unquarantined or normal.
-        local ws paused=false lr stale=false since quarantined=false sev
+        local ws paused=false lr stale=false since quarantined=false
         ws="$(cat "$WSTATE/$name.state" 2>/dev/null)"
-        watch_quarantined "$WSTATE" "$name" "$qnow"
-        case $? in 0) quarantined=true ;; 1) ;; *) quarantined=null ;; esac
+        tri_of watch_quarantined "$WSTATE" "$name" "$qnow"; quarantined=$TRI
         since="$(cat "$WSTATE/$name.since" 2>/dev/null)"
         lr="$(cat "$WSTATE/$name.lastrun" 2>/dev/null)"
         case "$f" in *.paused) paused=true; ws=PAUSED ;; esac
         # A paused watch is not polled on purpose, so it is never stale.
-        if [ "$paused" = false ]; then
-            watch_is_stale "$f" "$lr"
-            case $? in 0) stale=true ;; 1) ;; *) stale=null ;; esac
-        fi
-        sev="$(watch_trip_level "$f" "$WSTATE")" || sev=""
+        [ "$paused" = false ] && { tri_of watch_is_stale "$f" "$lr"; stale=$TRI; }
         # bounded: a number, flag or timestamp; the labels of one watch
         emit watch "$name" mdi:eye "$(jq -cn \
             --arg state "${ws:-NEW}" --argjson paused "$paused" --argjson stale "$stale" \
-            --arg severity "$sev" --argjson quarantined "$quarantined" \
+            --arg severity "$(watch_trip_level "$f" "$WSTATE")" --argjson quarantined "$quarantined" \
             --arg since "$(iso "$since")" --argjson since_epoch "$(num "$since")" \
             --arg lastrun "$(iso "$lr")" --argjson labels "$(watch_labels_json "$name")" \
             '{state: $state, paused: $paused,
