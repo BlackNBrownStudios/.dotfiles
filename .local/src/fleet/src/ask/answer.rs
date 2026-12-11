@@ -340,71 +340,42 @@ pub(crate) fn review(env: &Env, file: &Path, text: &str, place: &str) {
     }
 }
 
-/// What closed a routed ask: its row (no hold named) or its legacy hold, as `(by, note, said)`;
-/// an error when the ask was not routed that way, was cancelled after, or the thing still stands.
-fn release_proof(
-    env: &Env,
-    ask: &Ask,
-    id: &str,
-    hold: &str,
-) -> Result<(String, String, String), (i32, String)> {
-    Ok(if hold.is_empty() {
-        let row = ask.get("routed_row");
-        if row.is_empty() {
-            return Err((
-                EX_MISSING,
-                format!("agent-ask: {id} was not routed to a sheet row"),
-            ));
-        }
-        if !ask.get("routed_cancelled").is_empty() {
-            return Err((EX_MISSING, format!("agent-ask: {id} was cancelled after it was routed, so the close of its row answers nothing")));
-        }
-        if route::row_open(row) {
-            return Err((EX_MISSING, format!("agent-ask: the sheet row of ask {row} is still open (or the sheets could not be read); closing it answers {id}")));
-        }
-        (
-            format!("sheet row of ask {row}"),
-            "its sheet row is closed: the action is done".to_string(),
-            format!("sheet row of ask {row} closed"),
-        )
-    } else {
-        if ask.get("routed_hold") != hold {
-            return Err((
-                EX_MISSING,
-                format!("agent-ask: {id} was not routed to hold {hold}"),
-            ));
-        }
-        if !ask.get("routed_cancelled").is_empty() {
-            return Err((EX_MISSING, format!("agent-ask: {id} was cancelled after it was routed, so the release of {hold} answers nothing")));
-        }
-        if !route::hold_free(env, hold) {
-            return Err((EX_MISSING, format!("agent-ask: hold {hold} still stands (or could not be read); agent-hold release {hold} answers {id}")));
-        }
-        (
-            format!("hold {hold}"),
-            format!("hold {hold} released: the action is done"),
-            format!("hold {hold} released"),
-        )
-    })
+/// What closed a routed ask: its sheet row, as `(by, note, said)`; an error when the ask was not
+/// routed to a row, was cancelled after, or the row still stands.
+fn release_proof(ask: &Ask, id: &str) -> Result<(String, String, String), (i32, String)> {
+    let row = ask.get("routed_row");
+    if row.is_empty() {
+        return Err((
+            EX_MISSING,
+            format!("agent-ask: {id} was not routed to a sheet row"),
+        ));
+    }
+    if !ask.get("routed_cancelled").is_empty() {
+        return Err((EX_MISSING, format!("agent-ask: {id} was cancelled after it was routed, so the close of its row answers nothing")));
+    }
+    if route::row_open(row) {
+        return Err((EX_MISSING, format!("agent-ask: the sheet row of ask {row} is still open (or the sheets could not be read); closing it answers {id}")));
+    }
+    Ok((
+        format!("sheet row of ask {row}"),
+        "its sheet row is closed: the action is done".to_string(),
+        format!("sheet row of ask {row} closed"),
+    ))
 }
 
 /// The human did the action a routed ask stood for: the ask is answered `done` and delivered as any
 /// answer is, once. `released <id>` is for an ask routed to a sheet row, closed now
-/// (`routed_row:`); `released <id> <hold>` for one routed before the row replaced the hold
-/// (`routed_hold:`), which `settle_released` calls once that hold is gone. Refused unless the row
-/// is closed (or agent-hold reads the hold free), and for an ask cancelled after it was routed.
-pub fn released(env: &Env, id: &str, hold: &str) -> Said {
+/// (`routed_row:`), which `settle_released` calls once the row is closed. Refused unless the row
+/// is closed, and for an ask cancelled after it was routed.
+pub fn released(env: &Env, id: &str) -> Said {
     if id.is_empty() {
-        return Err((
-            EX_BAD_CALL,
-            "usage: agent-ask released <id> [<hold>]".into(),
-        ));
+        return Err((EX_BAD_CALL, "usage: agent-ask released <id>".into()));
     }
     let f = env
         .find(id)
         .ok_or((EX_MISSING, format!("agent-ask: no ask '{id}'")))?;
     let ask = env.ask(&f);
-    let (by, note, said) = release_proof(env, &ask, id, hold)?;
+    let (by, note, said) = release_proof(&ask, id)?;
     let extra = [
         pair("answer_note", &note),
         pair("delivery", "queued"),

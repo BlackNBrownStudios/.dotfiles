@@ -159,7 +159,7 @@
 # Holds: `after <slug>...` (until every slug named closed ok), and the tags at:HH:MM (that time of day), at:YYYY-MM-DDTHH:MM (that moment)
 # pr:<owner>/<repo>#<N> (until that PR merges; closed unmerged, it says it never releases) and nightly:<repo> (until that repo's night set, the night and wide workflows of its
 # config/ci/nightly.json, has finished its full runs on its at: date, else its newest ones; never a cron; see src/queue/hold.rs nightly_pending) and ask:<id>[=<option>[+<option>]] (until that agent-ask is answered, by the human, the judge or an agent,
-# with one of those options when named, or in free text; see ask_pending; a closed ask holds as dead, ask_dead) and hold:<resource> (while agent-hold holds it; see
+# with one of those options when named, or in free text; see ask_pending; a closed ask holds as dead, ask_dead, but a routed one waits on its sheet row) and hold:<resource> (while agent-hold holds it; see
 # hold_pending) and rbw:<folder>/<name> (until rbw lists that entry; see src/queue/hold.rs rbw_pending). A start on a later day is the dated form, never a held session.
 # The board form (at/..., rbw/..., the #gate on a row) is not an item's tag: add and set tags= refuse it naming the queue form, and one already there holds as dead (ar-6837).
 # A queued item whose body's last Blocked heading has no Unblocked one after it holds too (ITEM_JQ).

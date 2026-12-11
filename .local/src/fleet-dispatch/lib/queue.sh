@@ -105,6 +105,9 @@ run_queue() {
 start_items() {
   local items="$1" room="$2" n=0 taken=0 late_held=0 why fails=0 gated usage yielded cap fail_run=${DISPATCH_LAUNCH_FAIL_RUN:-3}
   local -a r_it r_host r_note r_slug r_harness r_floor r_verdict r_acct r_model r_door
+  # The core-only verdicts start_item_prep reads (core_gate), read once a pass, not once an item (ar-8752).
+  local CORE_ROW=$CORE_ROW core_feed
+  if [ -n "${DISPATCH_CORE_PROJECTS:-}" ] && [ -z "$CORE_ROW" ] && core_feed=$(promote_feed); then CORE_ROW=$(core_row_ids "$core_feed"); fi
   [ -z "${START_FAILED:-}" ] || items=$(jq -c --arg s "$START_FAILED" 'select(.slug as $x | ($s | split(" ") | index($x)) == null)' <<<"$items")
   claude_only_skip
   while [ -n "$items" ] && { [ "$n" -lt "$room" ] || pass_wake_room "$n"; }; do
@@ -773,8 +776,8 @@ start_run() {
 # and start_item_done. The quick part of a start, run one item at a time; the launch runs beside the round's others.
 # rc 0 when it is ready to launch (a dry run says what it would start and is ready too). rc 3 when usage cannot
 # be read, which ends the pass: the next item could not be routed either. rc 5 when no candidate it may run on
-# has room (an Opus item while only lazer-reserve has room, a pinned harness whose source is spent), or its
-# project is hidden here: the pass goes on to the next item, which may.
+# has room (an Opus item while only lazer-reserve has room, a pinned harness whose source is spent), its
+# project is hidden here, or its core project parks its row (core-only): the pass goes on to the next item, which may.
 start_item_prep() {
   local it="$1" i="$2" slug verdict='' cached floor='' harness=claude rrc=0
   local ACCT_ROWS='' ACCT_DIR='' ACCT_WHY ACCT_PAST_PACE ACCT_RC=0 SHORT_PASS=${SHORT_PASS:-0}
@@ -786,6 +789,15 @@ start_item_prep() {
   [ -z "$project" ] || project=$(project_lookup "$project") || project=$(jq -r '.project' <<<"$it")
   if [ -n "$project" ] && ! project_visible "$project"; then
     say "queue item $slug is in $project, a client's work project hidden on this machine: never started here"; item_skip "$it" hidden "$slug"; return 5   # the slug, not the headline: a client's words stay off this chain log
+  fi
+  # A core project (#dispatch/core) starts its core rows alone, and an item queued before its row was parked, or a land
+  # item sharing a parked row, waits here as promote would refuse the row (core_gate; dodginballs feat items started
+  # 2026-12-09, ar-8752). The row's own project is the one read, as BOARD_ROW_JQ reads it. An item with no board row was
+  # queued by hand or by a session, and no row verdict reads it.
+  local row core; row=$(jq -r '.row // ""' <<<"$it")
+  if [ -n "$row" ]; then
+    core=$(core_gate "${row%%:*}" "${row#*:}" "$(jq -r '.task // "" | split("\n")[0]' <<<"$it")") || core='core-only: notes board --json failed, so the core-only check has no board'
+    [ -z "$core" ] || { say "queue item $slug waits: $core"; item_skip "$it" core-only; return 5; }
   fi
   if [ "$DRY" = 1 ]; then say "would start queue item $slug: $(jq -r '"\(.project) \(.mode) \(.priority)"' <<<"$it")"; return 0; fi
   ! short_item "$it" || SHORT_PASS=1
