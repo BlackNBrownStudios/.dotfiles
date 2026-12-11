@@ -556,7 +556,8 @@ cmd_skills() {
 }
 
 # landed_events -> the chain event log's events that say where a row came from or what it is for
-# (added, filed, tagged), one {action, from, id, ts, by, origin, why, text} a line; rc 1 unreadable
+# (added, filed, tagged, and the board line a started, running, done, edited, unstarted or reopened event wrote:
+# tags only ever add), one {action, from, id, ts, by, origin, why, text} a line; rc 1 unreadable
 landed_events() {
   [ -r "$BENCH_INGEST" ] || return 1
   { grep -hE '"action":"(added|filed|tagged|started|running|done|edited|unstarted|reopened)"' "$BENCH_INGEST" || :; } \
@@ -602,7 +603,7 @@ landed_json() {
     | def series: "\(.from):\(.id | sub("-[0-9]+$"; ""))";
       ($ev | map(select(.action == "added" or .action == "filed")) | group_by(series)
         | map({key: (.[0] | series), value: (map(.id | id_num | numbers) | min)}) | from_entries) as $logged
-    | ([$ev[] | .ts[0:10]] | min) as $began
+    | ([$ev[] | select(.action | IN("added", "filed", "tagged")) | .ts[0:10]] | min) as $began
     | ($eff | map(select(.type == "claim"))) as $claims
     | ($eff | map(select(.type == "verdict")) | group_by([.subject, .kpi]) | map({key: "\(.[0].subject) \(.[0].kpi)", value: (sort_by(.at) | last | .verdict)}) | from_entries) as $verdict
     | [$items[] | select(.project == $p and landed)
