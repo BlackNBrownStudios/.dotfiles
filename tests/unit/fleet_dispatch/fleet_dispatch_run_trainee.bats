@@ -258,7 +258,7 @@ load 'fleet_dispatch_run_trainee'
   DRY=1 run trainee_send_back_lost
   assert_output --partial 'trainee floor: would send w-lost back'
   assert_equal "$(agent-queue show w-lost --json | jq -r .state)" review
-  run trainee_send_back_lost
+  DRY=0 run trainee_send_back_lost   # a pass sets DRY (cmd_run); the bare function reads it
   assert_success
   # w-lost, w-gone and w-left go back to the queue on claude, unrated with cause lost, the cause in the note; w-ok and
   # w-away stay.
