@@ -784,6 +784,23 @@ load 'main'
   [ "$(wc -l < "$NOTES_FIXTURE/calls.log")" = 5 ] || fail "an answer here called a peer: $(cat "$NOTES_FIXTURE/calls.log")"
 }
 
+# hp-victus logs in to no peer, so its hop to razer-laptop was a publickey refusal and rc 255 (after #5620, 2026-12-11).
+@test "a hop whose ssh fails (rc 255) is rc 2 and an unreadable: line naming the holder, for every hopping verb; any other rc of the hop passes through" {
+  sandbox_fleet razer-laptop 255
+  local verb
+  for verb in 'stats --room' starved 'headroom --json' 'hosts --live' 'row-state --dry-run --json'; do
+    # shellcheck disable=SC2086 # the verb and its flag are two words
+    FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" $verb
+    assert_failure 2
+    assert_line --index 0 'did its own'
+    assert_line --index 1 "unreadable: ${verb%% *} answers on the fleet lease holder razer-laptop, and ssh to it failed (rc 255)"
+  done
+  sandbox_fleet razer-laptop 1
+  FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" row-state --dry-run --json
+  assert_failure 1
+  assert_output 'did its own'
+}
+
 # validate-ar-8107-225b6ad6 sat in two queued files for 4h on 2026-12-08: agent-queue refused every op on it, so no
 # pass could start it, and starved read the queue as moving since passes started other items (fix-queue-twin-item-write).
 @test "starved: a slug in two active queue files trips, names both files and records starve_twin, under a dispatch hold too" {
