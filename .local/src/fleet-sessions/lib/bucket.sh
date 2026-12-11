@@ -150,10 +150,22 @@ queue_gate() {
 # suite.sh gate prints into Logs/gate.txt while the transcript sees nothing (2026-11-04 agent-23 read "background
 # shell idle over 120m" with ~80 classes done), and a gate in the landing-slot wait prints a line a minute
 # (2026-11-10 agent-92's gate-and-land.sh, 2h behind #2103, read STALLED CI red, ar-1334). The mtime is the event; a
-# gate that ended leaves a log whose age only grows. idle_min and the wake and close reads keep the transcript's own idle.
+# gate that ended leaves a log whose age only grows. A local shell that is no gate or test (job jobs or none) counts the
+# write to any open task's output file the same way (open_tasks, ar-9004); a worker's row has no output file to read.
+# idle_min and the wake and close reads keep the transcript's own idle.
 gate_log_idle() {
   local idle="$5" age root
   local -a outs=()
+  # A shell that is no gate or test (job jobs or none) counts the write to any open task's output file on this host:
+  # a paced purge printing as it goes is working, not stalled (ar-9004, 2026-12-11 hp-victus dotfiles-agent-30).
+  if [ "$1" = - ] && [ "$2" = shell ] && { [ "$3" = jobs ] || [ "$3" = none ]; } && [ -n "${6:-}" ]; then
+    mapfile -t outs < <(open_tasks "$6" | cut -f2)
+    [ "${#outs[@]}" -gt 0 ] || { echo "$idle"; return; }
+    root="$(git -C "$4" rev-parse --show-toplevel 2>/dev/null)" || root="$4"
+    age="$(gate_log_min "$root" "${outs[@]}")"
+    [[ "$age" =~ ^[0-9]+$ ]] && [ "$age" -lt "$idle" ] && idle="$age"
+    echo "$idle"; return
+  fi
   { [ "$1" = - ] || [ -n "${7:-}" ]; } && { [ "$2" = shell ] || [ "$2" = detached ]; } && { [ "$3" = gate ] || [ "$3" = test ]; } || { echo "$idle"; return; }
   if [ "$1" = - ]; then
     # The worktree root, so a session started in a subdirectory finds the same log; no glob expands.

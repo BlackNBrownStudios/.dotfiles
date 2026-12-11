@@ -803,6 +803,37 @@ load 'common'
   [ "$(jq -r .bucket <<<"$output")" = "WORKING" ]
 }
 
+@test "a shell with a growing output file reads WORKING shell, not STALLED (ar-9004)" {
+  # 2026-12-11 hp-victus dotfiles-agent-30: a paced artifact purge (799/1860 deletes) printed as it went, and the
+  # row read STALLED by the transcript's idle minutes. The job class was jobs: no gate or test.
+  landed_fixture
+  local out="$SANDBOX/tasks/b1.output"
+  mkdir -p "$SANDBOX/tasks"
+  export FLEET_TIME_USE_CONF="$SANDBOX/time-use.conf"
+  printf 'gate gate-and-land.sh\n' > "$FLEET_TIME_USE_CONF"
+  printf 'deleted 799/1860\n' > "$out"
+  {
+    printf '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"p1","name":"Bash","input":{"command":"scripts/purge-artifacts.sh --paced"}}]}}\n'
+    printf '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"p1","content":"Command running in background with ID: b1. Output is being written to: %s. You will be notified"}]}}\n' "$out"
+  } > "$SANDBOX/t.jsonl"
+  FLEET_IDLE_MIN=20 FLEET_SHELL_STALE_MIN=120 PANEL_TRANSCRIPT="$SANDBOX/t.jsonl" PANEL_STATUS=shell PANEL_JOB=jobs PANEL_IDLE_S=$((200 * 60)) panel "$SANDBOX/wt" "$SANDBOX/plan.md"
+  FLEET_IDLE_MIN=20 FLEET_SHELL_STALE_MIN=120 run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  # the bucket counts the output write; idle_min stays the transcript's own silence
+  [ "$(jq -r '"\(.bucket) \(.idle_min)"' <<<"$output")" = "WORKING 200" ]
+  # negative control: the same shell whose output has not moved in 3h reads idle
+  touch -d '3 hours ago' "$out"
+  FLEET_IDLE_MIN=20 FLEET_SHELL_STALE_MIN=120 run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  [ "$(jq -r .bucket <<<"$output")" = "LANDED" ]
+  jq -r .reason <<<"$output" | grep -q 'not a gate or test'
+  # a shell with no open output file in the transcript is unchanged
+  : > "$SANDBOX/t.jsonl"; touch "$out"
+  FLEET_IDLE_MIN=20 FLEET_SHELL_STALE_MIN=120 run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  [ "$(jq -r .bucket <<<"$output")" = "LANDED" ]
+}
+
 @test "a pgrep loop on a live gate-and-land.sh reads as a queue gate, not 'not a gate or test' (ar-2121)" {
   # 2026-11-12 agent-24: its gate-and-land.sh ran before the PR existed, started outside the claude's tree, and the
   # session's background shell was `until ! pgrep -f 'gate-and-land.sh 7431211'; do sleep 20; done`, a `jobs` class by time-use.conf.
