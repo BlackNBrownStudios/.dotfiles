@@ -769,13 +769,18 @@ reconcile_plans() {
 # with no `## Phases` section, is left to the KPI (plan_rows_loose), not retried every pass: plan_phase_append has
 # no checklist to add to. Loose rows that cannot be read file nothing.
 reconcile_loose() {
-  local loose plan project mine
+  local loose plan project rows
   loose=$(plans_loose 2>/dev/null) && [ -n "$loose" ] || return 0
-  while IFS=$'\t' read -r plan project; do
+  # three lines for each plan with loose rows: its path, its project, its rows as one JSON array (@tsv would escape
+  # the backslashes in a title), so a plan with none costs no fork
+  while IFS= read -r plan && IFS= read -r project && IFS= read -r rows; do
     [ -f "$plan" ] && grep -Eq '^## Phases([[:space:]]|$)' "$plan" || continue
-    mine=$(jq -c --arg b "${plan##*/}" 'select((.plan | split("/") | last) == $b) | {row, project, title}' <<<"$loose")
-    [ -z "$mine" ] || plan_file_loose "$plan" "$project" "$mine"
-  done < <(jq -sr 'sort_by(-(.epoch // 0))[] | [.plan, .project] | @tsv' <<<"$1")
+    plan_file_loose "$plan" "$project" "$(jq -c '.[]' <<<"$rows")"
+  done < <(jq -rn --slurpfile u <(printf '%s\n' "$1") --slurpfile l <(printf '%s\n' "$loose") '
+    ($l | group_by(.plan | split("/") | last)
+      | map({key: (.[0].plan | split("/") | last), value: map({row, project, title})}) | from_entries) as $by
+    | $u | sort_by(-(.epoch // 0))[] | ($by[.plan | split("/") | last] // empty) as $rows
+    | (.plan, (.project // ""), ($rows | tojson))')
 }
 
 # plan_filed_mark <plan> <open phases> -- add reconcile_plans' filing record (PLANS_FILED): "<plan><TAB><n,n>", the
