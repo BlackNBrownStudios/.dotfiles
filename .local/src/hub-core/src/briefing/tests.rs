@@ -1361,7 +1361,7 @@ fn briefing_detail_facts_are_ui_notes_and_the_document_keeps_its_layout() {
         "| Runner | Runs | Last | Ended | Spent |\n|---|---|---|---|---|\n",
         "| dream | 2 | ",
         "### Also\n\n- Back to OK since ",
-        "### Could not read\n\n- Could not read the calendar\n",
+        "### Not read\n\n- Could not read the calendar\n",
     ] {
         assert!(md.contains(layout), "missing {layout:?}\n{md}");
     }

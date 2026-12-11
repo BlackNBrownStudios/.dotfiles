@@ -97,7 +97,7 @@ pub(super) fn build(i: &Inputs, areas: &[Area]) -> (Vec<Shown>, Document) {
         }
     }
     if !i.errors.is_empty() || !i.home.errors.is_empty() {
-        out.section("Could not read");
+        out.section(&crate::reading::upper_first(crate::reading::NOT_READ));
         for e in i.home.errors.iter().chain(&i.errors) {
             out.note(e.full());
         }
