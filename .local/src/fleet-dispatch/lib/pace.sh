@@ -855,14 +855,30 @@ bot_read_item() {
   case ${g##* } in none|read) echo "$g" ;; *) return 1 ;; esac
 }
 
-# lease_item <item json> -- rc 0 for an item only the tools lease holder (fleet_tools_host) starts: it needs the cluster
-# login (cluster_login_item) or lands on a repo whose grant refuses the forge bot (bot_read_item).
-lease_item() { cluster_login_item "$1" || bot_read_item "$1" >/dev/null; }
+# dispatch_lease_item <item json> -- rc 0 for an item tagged needs:lease: its proof reads the fleet lease holder's live
+# dispatch state (fleet-dispatch headroom --live and stats, claude-acct room --json), which answers only there: a worker
+# holds no onward ssh key to the holder, so holder_hop ends in 'Permission denied' (verify-ar-8419, ar-8906).
+dispatch_lease_item() { [[ " $(jq -r '.tags // ""' <<<"$1") " == *" needs:lease "* ]]; }
+
+# lease_item <item json> -- rc 0 for an item only one lease's holder starts (lease_host): it reads the fleet lease
+# holder's dispatch state (dispatch_lease_item), needs the cluster login (cluster_login_item) or lands on a repo whose
+# grant refuses the forge bot (bot_read_item), the last two on the tools lease holder (fleet_tools_host).
+lease_item() { dispatch_lease_item "$1" || cluster_login_item "$1" || bot_read_item "$1" >/dev/null; }
+
+# lease_host <item json> -> the holder of the lease a lease_item needs (fleet_lease_host): the fleet lease for a
+# needs:lease item, the tools lease otherwise; nothing for this machine, rc 1 when no holder is known.
+lease_host() { if dispatch_lease_item "$1"; then fleet_lease_host fleet; else fleet_tools_host; fi; }
 
 # lease_why <item json> <host, empty for here> -> why that machine cannot start this item, or nothing when it can (it
-# is no lease_item, or the machine holds the tools lease).
+# is no lease_item, or the machine holds each lease the item needs).
 lease_why() {
   local login need tail g
+  if dispatch_lease_item "$1"; then
+    need="its proof reads the fleet lease holder's live dispatch state (needs:lease)" tail='which only %s, the fleet lease holder, answers locally'
+    login=$(fleet_lease_host fleet) || { echo "$need, and no machine is known to hold the fleet lease (fleet-lease status)"; return 0; }
+    # shellcheck disable=SC2059 # tail is the format above
+    [ "${2:-}" = "$login" ] || { printf "%s, $tail\n" "$need" "${login:-this machine}"; return 0; }
+  fi
   if cluster_login_item "$1"; then need='it needs the cluster login (needs:cluster)' tail='which only %s, the tools lease holder, has'
   elif g=$(bot_read_item "$1"); then need="it lands on ${g% *}, where the forge bot $DISPATCH_FORGE_BOT has $([ "${g##* }" = read ] && echo 'read access only' || echo 'no access')" tail='so only %s, the tools lease holder, may push there'
   else return 0
