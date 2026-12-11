@@ -507,7 +507,7 @@ agent-queue move $slug review | sid= item=$slug"
   assert_output 1
   AQ_MOVE_FAIL=1 _closing 7
   run cat "$log"
-  assert_output "ask-resume: $slug is left open: agent-queue move $slug done --status failed"
+  assert_output "ask-resume: $slug is left open: agent-queue move $slug done --status failed --why ask-resume run exited 7 with the item still running"
   run grep -c "^agent-queue move $slug done --status failed " "$NOTES_FIXTURE/calls.log"
   assert_output 1
   AQ_MOVE_FAIL=1 AQ_PR='o/r#9' _closing 0
