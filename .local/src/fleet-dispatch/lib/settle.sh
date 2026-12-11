@@ -970,8 +970,7 @@ settle_item() {
         break ;; esac
     done
     takeover_branch "$1" "$2" "$it" "$st" ${end[@]+"${end[@]}"} && return 0
-    why=$(failed_end "$why"); end=(--end "$why")
-    agent-queue move "$1" "done" --status failed "${end[@]}" --if "$st" >/dev/null || return 0
+    why=$(failed_end "$why"); agent-queue move "$1" "done" --status failed --end "$why" --if "$st" >/dev/null || return 0
     note_add "$1" "$it" "session $2$REAP_DIED_NOTE (end_reason: $why)"
     logline "reaped $2: session gone, queue item $1 failed: no PR, end_reason $why"
     echo "failed queue item $1 ($2 ended without closing it, end_reason $why)"
