@@ -141,7 +141,7 @@ scan_compose_files() {
         done < <(grep -E '^\s*(POSTGRES_USER|POSTGRES_PASSWORD|POSTGRES_DB)\s*[:=]' "$composefile" 2>/dev/null || true)
 
         host_port="$(grep -m1 -E '^\s*-?\s*["\x27]?[0-9]+:5432' "$composefile" 2>/dev/null \
-                     | sed -E "s/.*[\"']?([0-9]+):5432.*/\1/"; true)"
+                     | sed -E 's/^[^0-9]*([0-9]+):5432.*/\1/'; true)"
 
         if [[ -n "$pg_user" && -n "$pg_db" ]]; then
             local url="postgres://${pg_user}:${pg_password:-}@localhost:${host_port:-5432}/${pg_db}"
