@@ -140,6 +140,9 @@ load 'fleet_dispatch_run_harness'
   echo "1 yes" > "$WORKFLOW_SCOPE_FILE"   # the retry wait over
   run "$REPO_ROOT/.local/bin/fleet-dispatch" kit
   refute_output --partial ghwf
+  # The file is replaced by temp then mv, so no temp file is left beside it.
+  run compgen -G "$WORKFLOW_SCOPE_FILE.*"
+  assert_failure
 }
 
 
