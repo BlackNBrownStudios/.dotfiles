@@ -213,22 +213,6 @@ impl Booked {
         }
     }
 
-    /// What is left for the next pod, in the limit that binds: `10.8 cpu` while CPU is the
-    /// fuller share, `3.1G mem` once memory is. `-` with no allocatable read.
-    pub fn free_cell(&self) -> String {
-        if self.cpu_alloc <= 0.0 {
-            return "-".into();
-        }
-        let (c, m) = self.shares();
-        match m > c {
-            true => format!(
-                "{} mem",
-                crate::host_now::bytes((self.mem_alloc - self.mem).max(0.0))
-            ),
-            false => format!("{} cpu", cores((self.cpu_alloc - self.cpu).max(0.0))),
-        }
-    }
-
     /// `28G/70G`: memory taken of allocatable; bare with none read.
     pub fn mem_cell(&self) -> String {
         let b = crate::host_now::bytes;
@@ -1066,7 +1050,6 @@ pub(crate) mod tests {
         assert_eq!(b["ms-a2"].cell(), "14.7/32 27G/92G");
         assert_eq!(b["ms-a2"].other, 3.0);
         assert_eq!(b["ms-a2"].taken_cell(), "14.7 46%");
-        assert_eq!(b["ms-a2"].free_cell(), "17.3 cpu");
         assert_eq!(b["tuf-b550"].mem_cell(), "22G/63G");
         let u = units(&b, &pods, Some(16.0)).unwrap();
         assert_eq!((u.total, format!("{:.2}", u.taken)), (64.0, "23.10".into()));
@@ -1120,19 +1103,6 @@ pub(crate) mod tests {
             u.line
         );
         assert_eq!(u.rows.last().unwrap()[3], "61.9");
-    }
-
-    #[test]
-    fn free_names_memory_once_memory_is_the_fuller_share() {
-        let b = Booked {
-            cpu: 4.0,
-            cpu_alloc: 20.0,
-            mem: 45e9,
-            mem_alloc: 50e9,
-            ..Default::default()
-        };
-        assert_eq!(b.free_cell(), "4.7G mem");
-        assert_eq!(Booked::default().free_cell(), "-");
     }
 
     #[test]
