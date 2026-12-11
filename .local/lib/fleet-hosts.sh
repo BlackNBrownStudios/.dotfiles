@@ -42,12 +42,14 @@ fleet_inventory_repo() {
 # fleet_roster_ref <checkout> -> its default branch's remote-tracking ref (merge_proof_ref), such as
 # forgejo/master, whatever branch the checkout itself is on, on the remote it lands on (so_forge_remote),
 # else origin. A clone with only its forgejo remote (razer-laptop's home-config) read as no roster when
-# this asked origin alone. Another tool's MERGE_PROOF_* are cleared.
+# this asked origin alone. Another tool's MERGE_PROOF_* are cleared. A forge that cannot be read (an
+# unbuilt fleet-forge) fails it, never reads as origin.
 fleet_roster_ref() {
   declare -F merge_proof_ref >/dev/null || . "$_fh_lib/agent-merge-proof.sh" || return 1
   declare -F so_forge_remote >/dev/null || . "$_fh_lib/origin-repo.sh" || return 1
-  local remote
-  remote=$(so_forge_remote "$1" 2>/dev/null) && remote=${remote%% *} || remote=origin
+  local remote rc=0
+  remote=$(so_forge_remote "$1") || rc=$?
+  case $rc in 0) remote=${remote%% *} ;; 1 | 2) remote=origin ;; *) return 1 ;; esac
   MERGE_PROOF_REMOTE=$remote MERGE_PROOF_BRANCH='' merge_proof_ref "$1"
 }
 

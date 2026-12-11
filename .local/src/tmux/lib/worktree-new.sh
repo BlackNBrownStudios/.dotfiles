@@ -159,9 +159,10 @@ wt_hold() {
 # exist after the fetch, else the cut fails rather than falling back to the trunk), by resetting the
 # idle worktree in place or cutting a fresh one.
 wt_prepare() {
-  local main="$1" path="$2" n="$3" kind="$4" pin="${5:-}" def base cause
+  local main="$1" path="$2" n="$3" kind="$4" pin="${5:-}" def base cause remote branch
+  remote=$(wt_trunk_remote "$main") || return 1
   # Best-effort: an offline machine still gets a worktree, just off the last-known trunk.
-  cause=$(wt_fetch "$main" 0 "$(wt_trunk_remote "$main")") || panel_warn "fetch failed${cause:+ ($cause)}; cutting off the local trunk"
+  cause=$(wt_fetch "$main" 0 "$remote") || panel_warn "fetch failed${cause:+ ($cause)}; cutting off the local trunk"
   if [ -n "$pin" ]; then
     base=$(git -C "$main" rev-parse --verify --quiet "$pin^{commit}") ||
       panel_fail "--base $pin is no commit in $main after the fetch" || return 1
@@ -175,7 +176,8 @@ wt_prepare() {
     panel_warn "reusing idle $(basename "$path"), reset onto $base"
   else
     mkdir -p "$WT_ROOT" || panel_fail "cannot create $WT_ROOT" || return 1
-    host_creds git -C "$main" worktree add "$path" -b "$(wt_branch_name "$main" "$n")" "$base" >&2 ||
+    branch=$(wt_branch_name "$main" "$n") || panel_fail "no branch name for $path (its trunk remote, above)" || return 1
+    host_creds git -C "$main" worktree add "$path" -b "$branch" "$base" >&2 ||
       panel_fail "git worktree add failed: $path" || return 1
     # A fresh tree leaves its submodules to the repo's own setup, which needs a working URL.
     wt_heal_submodule_urls "$path"

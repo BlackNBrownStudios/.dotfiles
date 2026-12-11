@@ -11,65 +11,28 @@ _FORGE_PR_LIB="${SO_LIB:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}"
 # shellcheck source=origin-repo.sh
 declare -F so_forgejo_hosts >/dev/null || . "$_FORGE_PR_LIB/origin-repo.sh" || return 1
 
-# SO_FORGEJO_ERR says why a Forgejo read failed: rc 1 = no token or the read failed (worth a retry),
-# rc 2 = the host is not listed (never called). Seams: SO_CURL SO_RBW.
-SO_FORGEJO_PAGE=50   # Forgejo's MAX_RESPONSE_ITEMS caps every list page at 50, whatever limit asks for
+# The Forgejo client is fleet-forge (fleet_forge, origin-repo.sh), agent-core's forge module; the
+# so_forgejo_* functions here are one-line calls of it. SO_FORGEJO_ERR says why so_forgejo_auth failed:
+# rc 1 = no token or the read failed (worth a retry), rc 2 = the host is not listed (never called).
+# Seams: SO_CURL SO_RBW SO_FORGEJO_ENTRY SO_FORGEJO_GATE_WAIT SO_FORGEJO_GATE_TRIES.
+# agent-land's forge.sh still pages pulls/N/files and the issue search itself, so it keeps the page size
+# here, Forgejo's MAX_RESPONSE_ITEMS (fleet-forge's PAGE is the same 50) until P16 moves those reads.
+SO_FORGEJO_PAGE=50
 SO_FORGEJO_TOKEN=""
 # so_forgejo_pr HOST/OWNER/REPO NUMBER - one PR in the `gh pr view --json
-# state,headRefName,headRefOid,body,createdAt,mergedAt,additions,deletions,mergeCommit` shape. headRefName is `#N`, the
-# branch the run ledger files a Forgejo PR's runs under (schedules-sync forgejo_rows); the API's
-# head.ref reads refs/pull/N/head once the branch is deleted. Why it failed goes to stderr. Fails 3 when
-# the forge says the PR does not exist: pulls/N is a 404 while the repo's pull list still reads, since
-# Forgejo also answers 404 for a private repo the token cannot see. The forge lost home-config ~#940-960
-# and bnb-game-servers #47-48 (merged 2026-11-14; the PR store still holds them), and each one failed
-# a whole fleet-bench review (ar-5951).
-so_forgejo_pr() {
-  local repo="$1" n="$2" pr err rc=1
-  so_forgejo_auth "$repo" || { printf '%s\n' "$SO_FORGEJO_ERR" >&2; return 1; }
-  err=$(mktemp) || return 1
-  pr="$(so_forgejo_get "$repo" "pulls/$n" 2>"$err")" || {
-    # Forgejo's own 404 is JSON with a .message; a proxy's is not, so it stays a failed read
-    grep -q 'returned error: 404' "$err" && jq -e '.message' <<<"$pr" >/dev/null 2>&1 &&
-      so_forgejo_get "$repo" "pulls?limit=1" >/dev/null 2>&1 && rc=3
-    [ "$rc" -eq 3 ] || cat "$err" >&2
-    rm -f "$err"; return "$rc"
-  }
-  cat "$err" >&2; rm -f "$err"
-  jq -c '{state: (if .merged then "MERGED" elif .state == "open" then "OPEN" else "CLOSED" end),
-          headRefName: "#\(.number)", headRefOid: .head.sha, body, createdAt: .created_at, mergedAt: .merged_at,
-          additions, deletions, mergeCommit: (if .merge_commit_sha then {oid: .merge_commit_sha} else null end)}' <<<"$pr"
-}
+# state,headRefName,headRefOid,body,createdAt,mergedAt,additions,deletions,mergeCommit` shape (headRefName
+# is `#N`). Why it failed goes to stderr. Fails 3 when the forge says the PR does not exist (a JSON 404
+# while the repo's pull list still reads). The rules and their history: agent-core forge/api.rs Client::pr.
+so_forgejo_pr() { fleet_forge pr "$1" "$2"; }
 
 # so_forgejo_checks HOST/OWNER/REPO SHA - the commit's statuses as gh's statusCheckRollup, [{state, name,
-# detailsUrl}], so pr-ci.sh CI_JQ reads them unchanged: a Forgejo status is pending, success, warning, error
-# or failure, and warning is a pass (Forgejo's own combined state does not fail on it). It reads every post
-# (commits/SHA/statuses, paged) and keeps the newest (highest id) of each context and Actions run (the
-# /actions/runs/N in target_url; a status with none is one per context); CI_JQ then keeps only each
-# context's newest run. The combined commits/SHA/status keeps whichever post came last, so on home-config
-# PR #1521 (head 1fbd16c8) run 5863 re-posted its red zomboid-scripts at 13:18:59, after run 5864's green
-# at 13:14:08, and agent-land refused a head whose newer run was green (2026-11-25, ar-5884). A failed
-# page fails the read, which callers retry as a lost one. After so_forgejo_auth.
-# Each entry keeps its context too, so pr-ci.sh's CI_JQ drops agent-land's REVIEW_CONTEXT verdict here
-# as it does on GitHub.
-so_forgejo_checks() {
-  local all
-  all=$(so_forgejo_statuses "$1" "$2") || return 1
-  jq -c 'map(. + {_run: ((.target_url // "") | capture("/actions/runs/(?<r>[0-9]+)").r // null)})
-    | group_by([.context, ._run]) | map(max_by(.id))
-    | map({state: (.status | ascii_upcase | if . == "WARNING" then "SUCCESS" else . end), name: .context, context, detailsUrl: .target_url})' <<<"$all"
-}
+# context, detailsUrl}], so pr-ci.sh CI_JQ reads them unchanged: a warning is a pass, and of each context
+# and Actions run only the newest post is kept (agent-core forge/api.rs checks, ar-5884). A failed page
+# fails the read, which callers retry as a lost one.
+so_forgejo_checks() { fleet_forge checks "$1" "$2"; }
 # so_forgejo_statuses <repo> <sha> -> every commit status on <sha> as one JSON array, all pages; a failed
-# page fails the read. After so_forgejo_auth.
-so_forgejo_statuses() {
-  local page=1 got all=''
-  while :; do
-    got="$(so_forgejo_get "$1" "commits/$2/statuses?limit=$SO_FORGEJO_PAGE&page=$page")" || return 1
-    all+="$got"$'\n'
-    [ "$(jq length <<<"$got")" -ge "$SO_FORGEJO_PAGE" ] || break
-    page=$((page + 1))
-  done
-  jq -cs 'add // []' <<<"$all"
-}
+# page fails the read.
+so_forgejo_statuses() { fleet_forge statuses "$1" "$2"; }
 
 # so_pr_view <owner/repo#N or N> <checkout> <fields> <jq> -> <jq> over the PR's <fields>, as `gh pr view -q`
 # prints it; fails when its forge cannot be read, 3 when gh says the PR does not exist (so_gh_pr_view).
@@ -85,7 +48,7 @@ so_forgejo_statuses() {
 so_pr_view() {
   local n=${1##*#} repo pr ci rc=0
   repo=$(so_ref_forgejo "$1" "$2") || rc=$?
-  if [ "$rc" -eq 2 ]; then return 1
+  if [ "$rc" -ne 0 ] && [ "$rc" -ne 1 ]; then return 1
   elif [ "$rc" -eq 0 ]; then
     # Authed in this shell, so the token is read once and both reads below carry it (each $(...) is a subshell).
     so_forgejo_auth "$repo" && pr=$(so_forgejo_pr "$repo" "$n" 2>/dev/null) || return 1
@@ -98,7 +61,8 @@ so_pr_view() {
   fi
 }
 
-# so_ref_forgejo <ref> <checkout> -> HOST/OWNER/REPO to read <ref> on, with so_forgejo_repo's rc (1: gh).
+# so_ref_forgejo <ref> <checkout> -> HOST/OWNER/REPO to read <ref> on, with so_forgejo_repo's rc (1: gh); any
+# code past 2 (3, 127: an unbuilt fleet-forge) is a forge it could not read, never gh.
 # A ref is the owner/repo of its PR's URL, case and all, so a remote of <checkout> whose URL names exactly
 # that repo names the ref's forge, whichever forge the checkout lands on now: .dotfiles-private flipped to
 # Forgejo and its GitHub-era ref Kblack0610/.dotfiles-private#1488 was read as Forgejo PR 1488, so reap
@@ -114,7 +78,7 @@ so_pr_view() {
 so_ref_forgejo() {
   local url host hosts fj='' gh=''
   if [[ "$1" == */*#* ]] && [ -n "$2" ]; then
-    hosts=" $(so_forgejo_hosts) "
+    hosts=" $(so_forgejo_hosts) " || return 3
     while read -r _ url; do
       [ "$(url_repo "$url")" = "${1%#*}" ] || continue
       host=$(url_host "$url")
@@ -122,7 +86,7 @@ so_ref_forgejo() {
       elif [ -n "$host" ] && host_is_github "$host"; then gh=1; fi
     done < <(git -C "$2" config --get-regexp '^remote\..*\.url$' 2>/dev/null)
     if [ -n "$fj" ] && [ -z "$gh" ]; then printf '%s\n' "$fj"; return 0; fi
-    if [ -z "$fj" ] && [ -n "$gh" ]; then so_forgejo_repo "$2" >/dev/null || [ $? -ne 2 ] || return 2; return 1; fi
+    if [ -z "$fj" ] && [ -n "$gh" ]; then so_forgejo_repo "$2" >/dev/null || { local rc=$?; [ "$rc" = 1 ] || return "$(( rc == 2 ? 2 : 3 ))"; }; return 1; fi
   fi
   if [[ "$1" == */*#* ]] && [ -z "$2" ]; then so_map_forgejo "${1%#*}"; return; fi
   so_forgejo_repo "$2"
@@ -133,11 +97,12 @@ so_ref_forgejo() {
 # host and that host is on so_forgejo_hosts; rc 1 otherwise (gh). Exact, and listed hosts only, as
 # so_ref_forgejo matches remotes: case is the forge's mark.
 so_map_forgejo() {
-  local map out
+  local map out hosts
   declare -F project_map_file >/dev/null && map=$(project_map_file) && [ -f "$map" ] || return 1
   out=$(jq -er --arg r "$1" '(.forges.forgejo // "") as $h | select($h != "")
     | first((.trackers // {})[] | objects | select(.forgejo == $r)) | "\($h)/\($r)"' "$map" 2>/dev/null) || return 1
-  [[ " $(so_forgejo_hosts) " == *" ${out%%/*} "* ]] || return 1
+  hosts=$(so_forgejo_hosts) || return 3
+  [[ " $hosts " == *" ${out%%/*} "* ]] || return 1
   printf '%s\n' "$out"
 }
 
@@ -151,18 +116,12 @@ so_map_forgejo() {
 # fleet-dispatch branch_pr reads its item's PR through it.
 SO_BRANCH_PR_PAGES=10
 so_branch_prs() {
-  local repo prs page=1 got all='' rc=0
+  local repo prs all rc=0
   repo=$(so_forgejo_repo "$1") || rc=$?
-  if [ "$rc" -eq 2 ]; then return 1
+  if [ "$rc" -ne 0 ] && [ "$rc" -ne 1 ]; then return 1
   elif [ "$rc" -eq 0 ]; then
-    so_forgejo_auth "$repo" || return 1
-    while [ "$page" -le "$SO_BRANCH_PR_PAGES" ]; do
-      got=$(so_forgejo_get "$repo" "pulls?state=all&limit=$SO_FORGEJO_PAGE&page=$page" 2>/dev/null) || return 1
-      all+="$got"$'\n'
-      [ "$(jq length <<<"$got" 2>/dev/null || echo 0)" -ge "$SO_FORGEJO_PAGE" ] || break
-      page=$((page + 1))
-    done
-    jq -cse --arg b "$2" --arg sha "${3:-}" 'add // [] | [.[]
+    all=$(fleet_forge pages "$repo" "pulls?state=all" "$SO_BRANCH_PR_PAGES" 2>/dev/null) || return 1
+    jq -ce --arg b "$2" --arg sha "${3:-}" '[.[]
       | select(.head.ref == $b or ($sha != "" and (.head.ref | startswith("refs/pull/")) and .head.sha == $sha))
       | {number, state: (if .merged then "MERGED" elif .state == "open" then "OPEN" else "CLOSED" end),
          headRefOid: .head.sha, repo: .base.repo.full_name}] | sort_by(.number)' <<<"$all"
@@ -255,51 +214,18 @@ so_forgejo_repo() {
 }
 
 # so_forgejo_auth HOST/OWNER/REPO - may the token go to this repo's host, and is it read? Sets
-# SO_FORGEJO_TOKEN (once per process, from forgejo-token) and, on a failure, SO_FORGEJO_ERR (rc 1 = no token or the read failed, rc 2 = the host is not listed).
+# SO_FORGEJO_TOKEN (once per process, from forgejo-token; fleet_forge hands it to every later call) and,
+# on a failure, SO_FORGEJO_ERR (rc 1 = no token or the read failed, rc 2 = the host is not listed).
 so_forgejo_auth() {
-  local repo="$1" entry="${SO_FORGEJO_ENTRY:-forgejo_repo_admin}"
-  case " $(so_forgejo_hosts) " in
-    *" ${repo%%/*} "*) ;;
-    *) SO_FORGEJO_ERR="${repo%%/*} is not in SO_FORGEJO_HOSTS, $repo unread"; return 2 ;;
-  esac
-  if [ -z "$SO_FORGEJO_TOKEN" ]; then
-    local bin="$_FORGE_PR_LIB/../bin/forgejo-token" why
-    [ -x "$bin" ] || { SO_FORGEJO_ERR="no token: $bin is missing, $repo unread"; return 1; }
-    # One call: on success forgejo-token prints only the token; on a failure only its reason, which
-    # names the sources, so they are listed in one place.
-    if why="$(FORGEJO_TOKEN_RBW="${SO_RBW:-rbw}" FORGEJO_TOKEN_ENTRY="$entry" "$bin" 2>&1)" && [ -n "$why" ]; then
-      SO_FORGEJO_TOKEN="$why"
-    else
-      SO_FORGEJO_ERR="${why#forgejo-token: }, $repo unread"; return 1
-    fi
-  fi
+  local out rc=0
+  out=$(fleet_forge auth "$1" 2>&1) || rc=$?
+  if [ "$rc" -eq 0 ]; then SO_FORGEJO_TOKEN=$out; else SO_FORGEJO_ERR=$out; fi
+  return "$rc"
 }
 
-# so_forgejo_get HOST/OWNER/REPO PATH [CURL ARG...] - one authed API call, after so_forgejo_auth; on
-# an HTTP error it fails and still prints the body, which carries Forgejo's reason (.message).
-# A plain-text "Forbidden" is not Forgejo's (its API errors are JSON): the proxy in front refused the
-# request before Forgejo saw it, so even a write is sent again, SO_FORGEJO_GATE_TRIES in all, waits
-# doubling from SO_FORGEJO_GATE_WAIT seconds. On the home cluster that proxy is the CrowdSec bouncer
-# (home-config apps/crowdsec, a Traefik forwardAuth). It refuses a banned IP, and every request while
-# its decision sync is stale (its README); the retry covers a refusal that ends within the waits.
-# A refused try's curl line is dropped; still refused, it prints nothing and stderr names the proxy.
-# Seams: SO_CURL SO_FORGEJO_GATE_WAIT.
-SO_FORGEJO_GATE_TRIES=4
-SO_FORGEJO_GATE_WAIT=${SO_FORGEJO_GATE_WAIT:-5} # mechanism: the pause between retries of a proxy refusal, and a test seam
-so_forgejo_get() {
-  local repo="$1" path="$2" out err rc try=1 wait="$SO_FORGEJO_GATE_WAIT"; shift 2
-  err=$(mktemp) || return 1
-  while :; do
-    rc=0
-    out=$(printf 'header = "Authorization: token %s"\n' "$SO_FORGEJO_TOKEN" |
-      "${SO_CURL:-curl}" -sS --fail-with-body -K - --max-time 30 "$@" "https://${repo%%/*}/api/v1/repos/${repo#*/}/$path" 2>"$err") || rc=$?
-    [ "$rc" -eq 22 ] && [ "$out" = Forbidden ] || { cat "$err" >&2; rm -f "$err"; printf '%s' "$out"; return "$rc"; }
-    [ "$try" -lt "$SO_FORGEJO_GATE_TRIES" ] || break
-    sleep "$wait"
-    try=$((try + 1)) wait=$((wait * 2))
-  done
-  rm -f "$err"
-  # agent-land's net_error matches "the proxy in front of Forgejo refused": reword both together.
-  printf '%s: the proxy in front of Forgejo refused %s %d times with a plain-text 403 "Forbidden", not Forgejo'"'"'s (the CrowdSec bouncer in home-config apps/crowdsec: a banned IP, or a stale decision sync)\n' "${repo%%/*}" "${path%%\?*}" "$try" >&2
-  return 1
-}
+# so_forgejo_get HOST/OWNER/REPO PATH [CURL ARG...] - one authed API call; on an HTTP error it fails and
+# still prints the body, which carries Forgejo's reason (.message). A plain-text 403 "Forbidden" is the
+# proxy in front (the CrowdSec bouncer), so the call is sent again with doubling waits, and still
+# refused, stderr names the proxy (agent-core forge/api.rs Client::get; agent-land's net_error matches
+# its "the proxy in front of Forgejo refused").
+so_forgejo_get() { fleet_forge get "$@"; }

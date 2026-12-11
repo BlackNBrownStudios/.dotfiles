@@ -323,9 +323,9 @@ pr_open_listed() {
 # Any other failure, including an unanswered lookup, goes on to the search, which refuses loudly, never passes on an empty list.
 # One host: the listed hosts are one instance under its LAN and public names, and a Forgejo landing asks the host it already holds a token for.
 fj_open_prs() {
-  local host out rows all='' page=1
+  local host hosts out rows all='' page=1
   host=${fj%%/*}
-  [ -n "$host" ] || read -r host _ <<<"$(so_forgejo_hosts)"
+  if [ -z "$host" ]; then hosts=$(so_forgejo_hosts) || { echo "the Forgejo host list could not be read (fleet-forge, above)"; return 1; }; read -r host _ <<<"$hosts"; fi
   [ -n "$host" ] || { echo '[]'; return 0; }
   if [ -z "$fj" ] && out=$("${SO_CURL:-curl}" -s -w '\n%{http_code}' --max-time 30 "https://$host/api/v1/users/$1" 2>/dev/null) &&
     [ "${out##*$'\n'}" = 404 ] && [[ "$(jq -rR 'fromjson? | .message? // empty' <<<"${out%$'\n'*}" 2>/dev/null)" == *[Dd]oes\ not\ exist* ]]; then

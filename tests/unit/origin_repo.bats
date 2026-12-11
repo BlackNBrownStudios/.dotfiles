@@ -3,6 +3,8 @@
 # credit-backfill, session-outcomes.sh and tmux/worktree.sh each had their own, and they disagreed
 # on a trailing slash, an ssh:// URL and which host counts. Each URL form gets a case.
 
+bats_require_minimum_version 1.5.0
+
 setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
@@ -284,4 +286,54 @@ checkout_fixture() {
   assert_success
   run forge_marked ""
   assert_failure
+}
+
+@test "fleet_forge: an unbuilt fleet-forge exits 127 and names the build, never a quiet no" {
+  local lib="$BATS_TEST_TMPDIR/unbuilt/.local/lib"
+  mkdir -p "$lib"; cp "$REPO_ROOT/.local/lib/origin-repo.sh" "$lib/"
+  run -127 bash -c '. "$1"; forge_marked "$2"' _ "$lib/origin-repo.sh" "$CLONE"
+  assert_output --partial 'fleet-forge is not built at'
+}
+
+@test "fleet_forge: a held token reaches curl on its stdin and is in no environment; host rules give their codes" {
+  local stub="$BATS_TEST_TMPDIR/curl-env"
+  printf '#!/bin/sh\nenv > "%s.env"; cat > "%s.in"; echo "[]"\n' "$stub" "$stub" > "$stub"; chmod +x "$stub"
+  # a plain shell variable, as so_forgejo_auth leaves it: never exported here
+  local SO_FORGEJO_HOSTS=git.example.test SO_CURL=$stub SO_FORGEJO_TOKEN=held-tok-1
+  run fleet_forge get git.example.test/o/r pulls
+  assert_success; assert_output '[]'
+  grep -q held-tok-1 "$stub.in" || fail "the token did not reach curl's stdin"
+  ! grep -q held-tok-1 "$stub.env" || fail "the token leaked into curl's environment"
+  # NEGATIVE CONTROL: a host not listed is refused before any token is read: auth rc 2, pr rc 1
+  SO_FORGEJO_HOSTS=other.test
+  run fleet_forge auth git.example.test/o/r
+  assert_equal "$status" 2; assert_output --partial 'git.example.test is not in SO_FORGEJO_HOSTS'
+  run fleet_forge pr git.example.test/o/r 1
+  assert_equal "$status" 1
+}
+
+@test "fleet_forge: an unbuilt fleet-forge fails the forge readers and the token env, never a quiet GitHub" {
+  local lib="$BATS_TEST_TMPDIR/unbuilt/.local/lib"
+  mkdir -p "${lib%/lib}"; cp -r "$REPO_ROOT/.local/lib" "$lib"
+  git -C "$CLONE" remote add origin https://github.com/o/r.git
+  printf 'tok\n' > "$BATS_TEST_TMPDIR/token"
+  # A GitHub PR ref on a GitHub clone, then a token file, as autopull's fetch of the private repo has.
+  local ref_rc='. "$1/session-outcomes.sh"; rc=0; so_ref_forgejo o/r#5 "$2" >/dev/null || rc=$?; echo "ref rc=$rc"'
+  local env_rc='. "$1/origin-repo.sh"; rc=0; FORGEJO_TOKEN_FILE=$3 so_forgejo_git_env || rc=$?; echo "env rc=$rc keys=${GIT_CONFIG_COUNT:-none}"'
+  # NEGATIVE CONTROL: the built lib reads the ref as gh (rc 1) and lists the host's helper keys
+  SO_FORGEJO_HOSTS=git.example.test run bash -c "$ref_rc; $env_rc" _ "$REPO_ROOT/.local/lib" "$CLONE" "$BATS_TEST_TMPDIR/token"
+  assert_line 'ref rc=1'; assert_line 'env rc=0 keys=2'
+  # Unbuilt: the ref is unread (past 2, so no caller reads it as gh), the env fails and names the build
+  SO_FORGEJO_HOSTS=git.example.test run bash -c "$ref_rc; $env_rc" _ "$lib" "$CLONE" "$BATS_TEST_TMPDIR/token"
+  assert_line 'ref rc=3'; assert_line 'env rc=127 keys=none'
+  assert_output --partial 'fleet-forge is not built at'
+  run -127 bash -c '. "$1/origin-repo.sh"; forge_ready' _ "$lib"
+  # host_creds says so and still runs git, so autopull's GitHub fetch pulls the commit that builds it
+  # (NEGATIVE CONTROL: built, it runs with no warning)
+  local creds='. "$1/origin-repo.sh"; gh_has_token() { return 1; }; FORGEJO_TOKEN_FILE=$2 host_creds echo ran'
+  SO_FORGEJO_HOSTS=git.example.test run bash -c "$creds" _ "$REPO_ROOT/.local/lib" "$BATS_TEST_TMPDIR/token"
+  assert_success; assert_output 'ran'
+  SO_FORGEJO_HOSTS=git.example.test run bash -c "$creds" _ "$lib" "$BATS_TEST_TMPDIR/token"
+  assert_success; assert_line 'ran'
+  assert_line --partial 'host_creds: no Forgejo credential helper (rc 127)'
 }

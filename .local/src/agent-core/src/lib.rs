@@ -2,8 +2,9 @@
 //! with no UI. The agent panel (the Prefix+g chooser), hub-core (and through it the hub TUI) and
 //! agent-web all read sessions through this crate, so no view re-implements session discovery,
 //! transcript rules or the `list --json` contract and drifts.
-//! It also holds [`fmt`], how a number reads on any of those surfaces, and [`heap`], the malloc
-//! arena cap the long-running views set before their first thread, and (feature `cli`) [`cli`], the
+//! It also holds [`fmt`], how a number reads on any of those surfaces, [`forge`], the one
+//! Forgejo client (the fleet crate's `fleet-forge` is its CLI), [`heap`], the malloc arena cap
+//! the long-running views set before their first thread, and (feature `cli`) [`cli`], the
 //! logger and SIGPIPE reset the one-shot CLIs share.
 
 pub mod account;
@@ -14,9 +15,11 @@ pub mod board_feed;
 pub mod caller;
 #[cfg(feature = "cli")]
 pub mod cli;
+pub mod cmd;
 pub mod conf;
 pub mod dialog;
 pub mod fmt;
+pub mod forge;
 pub mod heap;
 pub mod lines;
 pub mod names;

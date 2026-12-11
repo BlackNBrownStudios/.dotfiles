@@ -375,6 +375,17 @@ canary_lanes_section() {
     "| \(.harness)/\(.model // "-")\(if .effort then "@\(.effort)" else "" end) | \(.runs) | \(.not_run) | \(.instrument) | \(.tasks) | \(ci_cell(.pass_rate; .pass_ci; .runs)) | \(.same_tasks | d) | \(ci_cell(.pass_rate_same; .pass_same_ci; .same_tasks)) | \(ci_cell(.claude_pass_rate_same; .claude_same_ci; .same_tasks)) | \(.vs_claude | d) | \(.min_per_run | d) | \(.turns_per_run | d) | \(if .cost_per_run == null then "-" else "$\(.cost_per_run)" end) | \(.tokens_per_run | d) |"' <<<"$j"
 }
 
+# canary_forgejo <items> -> a JSON list of the projects <items> name whose checkout is Forgejo-canonical
+# (forge_canonical). forge_canonical's no is rc 1, and so is a read that fails inside the loop, so an
+# unbuilt fleet-forge fails it first (forge_ready) rather than reading every project as GitHub.
+canary_forgejo() {
+  local dir p
+  forge_ready || return 1
+  jq -r --slurpfile is <(printf '%s\n' "$1") '($is | map(.project) | unique) as $ps
+      | .paths // {} | to_entries[] | select(.value as $p | $ps | index($p)) | "\(.key)\t\(.value)"' "$BENCH_PROJECT_MAP" 2>/dev/null |
+    while IFS=$'\t' read -r dir p; do forge_canonical "$dir" && printf '%s\n' "$p"; done | jq -Rsc 'split("\n") | map(select(. != "")) | unique'
+}
+
 canary_matrix() {
   local h=codex days=30 json="" since tasks parsed items forgejo p dir hd xstacks projects
   while [ $# -gt 0 ]; do
@@ -425,9 +436,7 @@ canary_matrix() {
   fi
   items=$(bench_read $BENCH_DONE_ITEMS_CMD --since "$since" 2>/dev/null | jq -c 'if type == "array" then .[] else . end') ||
     { say "canary matrix: the done items could not be read"; return 1; }
-  forgejo=$(jq -r --slurpfile is <(printf '%s\n' "$items") '($is | map(.project) | unique) as $ps
-              | .paths // {} | to_entries[] | select(.value as $p | $ps | index($p)) | "\(.key)\t\(.value)"' "$BENCH_PROJECT_MAP" 2>/dev/null |
-            while IFS=$'\t' read -r dir p; do forge_canonical "$dir" && printf '%s\n' "$p"; done | jq -Rsc 'split("\n") | map(select(. != "")) | unique')
+  forgejo=$(canary_forgejo "$items") || { say "canary matrix: the Forgejo client did not answer (fleet-forge, above)"; return 1; }
   # bounded: one flag; one number or flag; stack names, a handful; kind names, a handful
   jq -n --arg h "$h" --arg since "$since" --slurpfile m "$BENCH_MATRIX" --slurpfile k "$(kpi_canary)" --argjson forgejo "$forgejo" \
     --argjson hd "$hd" --argjson xstacks "$xstacks" --argjson prkinds "$prkinds" \
