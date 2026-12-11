@@ -9,6 +9,7 @@
 # and none started in starve_days. fleet-bench pipeline shows it; `pipeline --check mix` trips on a starved class.
 cmd_mix() {
   local json='' cfg q s out
+  _settings_ready 2>/dev/null || true   # in this shell, so the $(class_cfg) subshells inherit the table (agent-queue loads settings lazily)
   case "${1:-}" in --json) json=1 ;; '') ;; *) die "unknown option: $1" ;; esac
   cfg="$(class_cfg --mix)" || die "$AQ_CLASSES has no class list, a window_days or starve_days that is not whole days inside the window, a lag_places that is not a number of 0 or more, or a class min_live that is not a whole number of 0 or more"
   q="$(snap_json "$CLASS_JQ $cfg"' as $cfg | class_index($cfg.classes) as $ix | [.[] | select(.hold == null) | class_of($ix)]
@@ -781,6 +782,7 @@ sizing_join() {
 # (admission.json, the only list of what skips a check, QUEUE.md "Admission") instead.
 cmd_admission() {
   local r
+  _settings_ready 2>/dev/null || true
   case "${1:-}" in --json | '') ;; --exemptions) aq_store admission-rows || store_rc $?; return ;; *) die "unknown option: $1" ;; esac
   r="$(snap_json '[.[] | select(.hold == null)] | length' queued)" || die "the queue could not be read"
   admit_run admission --runnable "$r" --days "$(held_days_setting)" --log "$AQ_ADMISSION_LOG" ${1:+--json}

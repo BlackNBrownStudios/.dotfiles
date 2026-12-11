@@ -208,7 +208,7 @@ PROJECT_MAP_FILE="$AQ_MAP"
 # shellcheck source=../lib/priority.sh
 . "$AQ_BIN/../lib/priority.sh"   # prio_rank, PRIO_LIST, PRIO_RANK_JSON: the one reader of the priority words
 # shellcheck source=../lib/settings.sh
-. "$AQ_BIN/../lib/settings.sh"   # settings_get (held_days_setting: queue.AQ_HELD_DAYS), settings_json_overlay (class_cfg: classes.on)
+_SETTINGS_LAZY=1 . "$AQ_BIN/../lib/settings.sh"; unset _SETTINGS_LAZY   # settings_get (held_days_setting: queue.AQ_HELD_DAYS), settings_json_overlay (class_cfg: classes.on)
 # shellcheck source=../lib/chain-event.sh
 . "${CHAIN_EVENT_LIB:-$AQ_BIN/../lib/chain-event.sh}"
 # The one reader of a plan's `## Phases` checklist and `epic:` line, shared with fleet-sessions.
@@ -221,8 +221,8 @@ PROJECT_MAP_FILE="$AQ_MAP"
 # shellcheck source=../lib/dispatch-wake.sh
 . "$AQ_BIN/../lib/dispatch-wake.sh"
 # so_pr_view: the one forge rule pr_state reads a pr: hold's PR by.
-# shellcheck source=../lib/session-outcomes.sh
-. "$AQ_BIN/../lib/session-outcomes.sh"
+# shellcheck source=../lib/forge-pr.sh
+. "$AQ_BIN/../lib/forge-pr.sh"
 # item_watch and watch_probe: the close-ok check of a red watch item, shared with agent-land.
 # shellcheck source=../lib/watch-item.sh
 . "$AQ_BIN/../lib/watch-item.sh"

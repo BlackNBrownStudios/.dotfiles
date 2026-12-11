@@ -13,7 +13,7 @@ SETTINGS_REGISTRY="${SETTINGS_REGISTRY:-$HOME/.config/agentctl/settings.json}"
 # The runner confs, one <name>.conf each: the one spelling of their dir, AGENTCTL_CONF_DIR for a test or a second roster.
 AGENTCTL_CONF_DIR="${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}"
 # shellcheck source=agent-store.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
+declare -F store_dir >/dev/null || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
 # settings_paths -> SETTINGS_OVERRIDES, SETTINGS_HISTORY and SETTINGS_HOOK_REPORT set, or 2, naming why,
 # when the store registry cannot say where they live. Tried quietly at load, as _settings_ready is, and
 # again loudly by each reader and writer: a sourcer that touches no override (skill-drift --lint, from
@@ -21,12 +21,15 @@ AGENTCTL_CONF_DIR="${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}"
 settings_paths() {
     local d
     [[ -n "${SETTINGS_OVERRIDES-}" ]] || { d=$(store_dir settings --write) || return 2; SETTINGS_OVERRIDES=$d/overrides; }
-    SETTINGS_HISTORY="${SETTINGS_HISTORY:-$(dirname "$SETTINGS_OVERRIDES")/history.jsonl}"
-    SETTINGS_HOOK_REPORT="${SETTINGS_HOOK_REPORT:-$(dirname "$SETTINGS_OVERRIDES")/hook-report.jsonl}"
+    local dir=${SETTINGS_OVERRIDES%/*}
+    [[ $SETTINGS_OVERRIDES == */* ]] || dir=.
+    SETTINGS_HISTORY="${SETTINGS_HISTORY:-$dir/history.jsonl}"
+    SETTINGS_HOOK_REPORT="${SETTINGS_HOOK_REPORT:-$dir/hook-report.jsonl}"
 }
 settings_paths 2>/dev/null || true
 # a conf path in the registry is relative to this repo's root, which also holds the registry's fixture (settings promote changes both)
-SETTINGS_REPO="${SETTINGS_REPO:-$(readlink -f "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../..")}"
+_as_real "${BASH_SOURCE[0]}"
+SETTINGS_REPO="${SETTINGS_REPO:-${_AS_REAL%/*/*/*}}"
 # a standing override older than this many days is stale: it has outlived the reason it was set, and
 # is a second default beside the conf line until `settings promote` folds it in or `settings end` drops
 # it. The one home of the number: `settings --json` carries it, so the hub reads it, never restates it.
@@ -81,7 +84,9 @@ _settings_ready() {
     return 1
 }
 
-_settings_ready 2>/dev/null || true
+# A sourcer that reads a setting in a few verbs only (agent-queue) sets _SETTINGS_LAZY first: the registry
+# is 120 KB and costs about 50 ms to read, and every reader calls _settings_ready itself.
+[[ -n ${_SETTINGS_LAZY-} ]] || _settings_ready 2>/dev/null || true
 
 # settings_keys [GROUP] -> every registry key (of GROUP, the part before the first dot), in its order
 settings_keys() {
