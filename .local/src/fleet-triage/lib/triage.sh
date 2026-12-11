@@ -640,11 +640,26 @@ triage_snap() {
 }
 
 # triage_hold_rows -> a row per red that counts against a cleanup merge, naming each merge, from
-# triage_snap's holds: none when the queue was unreadable, and the ones read when a repo's runs were not
+# triage_snap's holds: none when the queue was unreadable, and the ones read when a repo's runs were not.
+# A ci- hold whose key a landed item's title starts with gets no row, and is said: its red is a run
+# at one sha that a fix cannot turn green, so it stays in hold_reds until main's next run of that
+# workflow, and each pass until then reopened or filed its row again (ar-8889: eight rows for
+# ci-b943549e-fleet-agent-image after #5194 fixed it). Left out of the pass's keys, an open twin of it
+# is closed by triage_retire. A liveness hold is a live trip, so a landed fix that left it red files again.
 triage_hold_rows() {
+  local landed line
   [ "${TRIAGE_ITEMS_READ:-}" = 1 ] && [ -n "${TRIAGE_HOLDS:-}" ] || return 0
-  jq -r "$JQ_LIB"'(.merges | map("\(.slug) (PR \(.n) at \(.sha[0:8]))") | join(", ")) as $m
-    | "\(hold_key)\t\(hold_key) after cleanup merge\(if (.merges | length) > 1 then "s" else "" end) \($m): \(.what)\t#high"' <<<"$TRIAGE_HOLDS"
+  landed=$(jq -r "$JQ_LIB"'.[] | select(landed) | (.title // "" | ascii_downcase) | select(startswith("fix(hold): ci-"))' <<<"$TRIAGE_ITEMS")
+  jq -r --arg landed "$landed" "$JQ_LIB"'(.merges | map("\(.slug) (PR \(.n) at \(.sha[0:8]))") | join(", ")) as $m
+    | (hold_key | ascii_downcase) as $k
+    | if ($k | startswith("fix(hold): ci-")) and ($landed | split("\n") | any(startswith($k))) then "-\t\(hold_key)"
+      else "+\t\(hold_key)\t\(hold_key) after cleanup merge\(if (.merges | length) > 1 then "s" else "" end) \($m): \(.what)\t#high" end' <<<"$TRIAGE_HOLDS" |
+    while IFS= read -r line; do
+      case $line in
+        -$'\t'*) say "triage: ${line#*$'\t'} has a landed fix: no row" >&2 ;;
+        *) printf '%s\n' "${line#*$'\t'}" ;;
+      esac
+    done
 }
 
 # alerts_readable -> 1 when the alert watch says what is firing: it is not paused and is OK (nothing
