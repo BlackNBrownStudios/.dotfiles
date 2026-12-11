@@ -102,6 +102,27 @@ pr_close_check() {
   exit "$AQ_EX_VALIDATE_OPEN"
 }
 
+# move_why_check <to> <status> <why> <ask> <as> -- the options that say why: a cancel takes --why, --as and --ask (cancel_check),
+# an ok close takes --why alone (close_why_check), and any other move none.
+move_why_check() {
+  if [ "$1:$2" = done:cancelled ]; then cancel_check "$3" "$5"
+  elif [ -n "$4$5" ]; then die "--as and --ask record a cancel: use them with move <slug> done --status cancelled"
+  elif [ -n "$3" ]; then
+    [ "$1:$2" = done:ok ] || die "--why records a cancel (move <slug> done --status cancelled) or why an ok close opened no PR (move <slug> done --status ok)"
+    case "$3" in *$'\n'*) die "--why is one line" ;; esac
+  fi
+}
+
+# ok_close_checks <item file> <slug> <end> <why> -- what a done ok close checks before it writes: its PR record, then its why.
+ok_close_checks() { pr_close_check "$1" "$2"; close_why_check "$1" "$2" "$3" "$4"; }
+
+# close_stamp <item file> <status> <why> -- the outcome of a close, and its close_why: the reason of an ok close, none on any other.
+close_stamp() {
+  stamp_outcome "$1"
+  header_del "$1" close_why
+  [ "$2" != ok ] || [ -z "$3" ] || fm_set "$1" close_why "$3"
+}
+
 # close_why_check <item file> <slug> <end> <why> -- a session or script (cancel_who) that closes an item ok with no PR owes a
 # one-line reason. When the close would stamp no-pr (OUTCOME_JQ on the header as the close leaves it), it is refused
 # without --why, which the close records as close_why: and in the item-moved event, so an audit reads why it opened
@@ -147,12 +168,7 @@ cmd_move() {
   if [ "$to" = "done" ]; then
     case "$status" in ok | failed | cancelled) ;; *) die "move to done needs --status ok, failed or cancelled" ;; esac
   fi
-  if [ "$to" = done ] && [ "$status" = cancelled ]; then cancel_check "$why" "$as"
-  elif [ -n "$ask$as" ]; then die "--as and --ask record a cancel: use them with move <slug> done --status cancelled"
-  elif [ -n "$why" ]; then
-    [ "$to:$status" = done:ok ] || die "--why records a cancel (move <slug> done --status cancelled) or why an ok close opened no PR (move <slug> done --status ok)"
-    case "$why" in *$'\n'*) die "--why is one line" ;; esac
-  fi
+  move_why_check "$to" "$status" "$why" "$ask" "$as"
   # The watch probe runs outside the lock, after the --if compare (made again under the lock below), so a
   # caller whose item moved on meanwhile reads 3, not the watch's 6 (ar-5414).
   if [ "$to" = done ] && [ "$status" = ok ] && [ -z "${AQ_LOCKED-}" ]; then
@@ -177,10 +193,7 @@ cmd_move() {
   if [ "$to" = done ] && [ "$status" = ok ] && [ "$(fm_get "$f" partial)" = yes ]; then
     die "$slug has a partial landing; finish with agent-land <N> without --partial before closing it ok"
   fi
-  if [ "$to:$status" = done:ok ]; then
-    pr_close_check "$f" "$slug"
-    close_why_check "$f" "$slug" "$end" "$why"
-  fi
+  [ "$to:$status" != done:ok ] || ok_close_checks "$f" "$slug" "$end" "$why"
   run="$(fm_get "$f" lane_run)"
   case "$to" in
     # Back in the queue, the item runs nowhere: the next start launches a fresh session and
@@ -216,12 +229,10 @@ cmd_move() {
     # A landed or cancelled run has no end to report (a reason left from a wait on its PR goes), but landed_by_other stays: settle_landed.
     done) end="$(close_end "$status" "$end" "$f")"; fm_set "$f" status "$status"; fm_set "$f" finished "$(now_utc)"
       [ "$status" != cancelled ] || cancel_stamp "$f" "$why" "$as"
-      header_del "$f" close_why
       case "$status:$end" in ok:landed_by_other) ;; ok:* | cancelled:*) header_del "$f" end_reason; end="" ;; esac ;;
   esac
   [ -z "$end" ] || fm_set "$f" end_reason "$end"
-  [ "$to" != done ] || stamp_outcome "$f"
-  [ "$to:$status" != done:ok ] || [ -z "$why" ] || fm_set "$f" close_why "$why"
+  [ "$to" != done ] || close_stamp "$f" "$status" "$why"
   dest="$(move_to "$f" "$to")" || die "could not move $f"
   item_event item-moved "$dest" --to "$to" --why "$from -> $to${status:+ ($status)}${why:+: $why}"
   # The item is written. What follows is model-lane's and notes' (the board mark, the row close, the pull),
