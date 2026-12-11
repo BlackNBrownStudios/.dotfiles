@@ -515,6 +515,7 @@ load 'common'
 }
 
 @test "tick with FLEET_SESSIONS_PROFILE ends on one journal line with its wall and CPU time and each stage's (ar-8456)" {
+  bats_require_minimum_version 1.5.0
   landed_fixture
   export FLEET_SESSIONS_PROFILE="$BATS_TEST_TMPDIR/prof.tsv"
   run --separate-stderr "$REPO_ROOT/.local/bin/fleet-sessions" tick
@@ -531,6 +532,20 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-sessions" tick
   assert_success
   assert_output ''
+}
+
+@test "a tick its unit's timeout stops still logs its line, as stopped, with the steps that finished (ar-8456)" {
+  bats_require_minimum_version 1.5.0
+  landed_fixture
+  export FLEET_SESSIONS_PROFILE="$BATS_TEST_TMPDIR/prof.tsv"
+  # The unit's timeout, played by agent-panel: once it has answered, it sends TERM to the tick, the oldest process of it.
+  mv "$SANDBOX/bin/agent-panel" "$SANDBOX/bin/agent-panel.real"
+  printf '#!/usr/bin/env bash\n%q "$@"\npkill -TERM -o -f %q\n' "$SANDBOX/bin/agent-panel.real" "$REPO_ROOT/.local/bin/fleet-sessions tick" > "$SANDBOX/bin/agent-panel"
+  chmod +x "$SANDBOX/bin/agent-panel"
+  run --separate-stderr "$REPO_ROOT/.local/bin/fleet-sessions" tick
+  assert_failure 143
+  [ "$(grep -c 'fleet-sessions: tick' <<<"$stderr")" -eq 1 ] || fail "$stderr"
+  [[ "$stderr" =~ "fleet-sessions: tick was stopped after "[0-9.]+"s wall "[0-9.]+"s cpu; per step" ]] || fail "$stderr"
 }
 
 # The state document counts a session as live until a write drops it, so the wake an item's close writes can reach
