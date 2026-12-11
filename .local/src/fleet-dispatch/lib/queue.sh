@@ -505,7 +505,8 @@ pick_holds() {
   [ -z "$why" ] || { cause='live work overlaps' kind=overlap; return; }
   [ -z "$host" ] || return 0
   why=$(here_clone_why "$1")
-  [ -z "$why" ] || { why+=", and no fleet worker with one takes it now"; cause='no checkout here' kind=checkout; return; }
+  # A stacked item is never placed (host_agent), so no worker could take it.
+  [ -z "$why" ] || { jq -e '(.stacked_on // "") != ""' <<<"$1" >/dev/null || why+=", and no fleet worker with one takes it now"; cause='no checkout here' kind=checkout; return; }
   why=$(here_harness_why "$1")
   [ -z "$why" ] || { why+=", and no fleet worker that runs it takes it now"; cause='harness login elsewhere' kind=harness; }
 }

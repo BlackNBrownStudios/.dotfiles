@@ -226,15 +226,24 @@ so_gh_pr_files() {
 # same-numbered PR from that checkout's forge (ar-6805). The name alone, since a GitHub mirror's owner
 # may differ from Forgejo's (so_pr_view). Needs project-name.sh, which each caller sources.
 so_pr_dir() {
-  local dir repo r
+  local dir repo
   [[ "$1" =~ ^[^/]+/([^/#]+)#[0-9]+$ ]] || { [ -z "$2" ] || project_repo_path "$2"; return; }
   repo=${BASH_REMATCH[1],,}
   dir=$(project_repo_path "$(project_of_repos_json "${BASH_REMATCH[1]}" | jq -r '.[]')")
   [ -n "$dir" ] || return 0
-  for r in $(git -C "$dir" remote 2>/dev/null); do
-    r=$(url_repo "$(git -C "$dir" remote get-url "$r" 2>/dev/null)") r=${r,,}
-    [ "${r##*/}" != "$repo" ] || { printf '%s\n' "$dir"; return 0; }
+  ! so_dir_repo "$dir" "$repo" || printf '%s\n' "$dir"
+}
+
+# so_dir_repo <dir> <repo name> -- one of <dir>'s remotes is the repo <repo name> (lowercase, no owner: so_pr_dir); rc 1
+# when <dir> has a remote URL to read and none is, rc 2 when it has none (no checkout there, no remote, no URL read).
+so_dir_repo() {
+  local r u rc=2
+  for r in $(git -C "$1" remote 2>/dev/null); do
+    u=$(git -C "$1" remote get-url "$r" 2>/dev/null); [ -n "$u" ] || continue
+    rc=1 r=$(url_repo "$u") r=${r,,}
+    [ "${r##*/}" != "$2" ] || return 0
   done
+  return "$rc"
 }
 
 # so_ledger_repo HOST/OWNER/REPO - the run ledger's name for a Forgejo repo, forgejo:OWNER/REPO
