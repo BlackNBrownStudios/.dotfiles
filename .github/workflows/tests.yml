@@ -99,9 +99,10 @@ env:
 # LINUX_RUNNER_LIGHT is the switch (set: the home pool; deleted: GitHub-hosted, free on this public
 # repo; the shell-test-harness skill, section 5). A fork's pull request always runs hosted, so a stranger's code
 # never runs on the home LAN, and its shards all go hosted (SHARD_FORK). No label routes a run:
-# every other job of a same-repo PR takes &pool (ci.md, Runners). fleet-agent.yml's image job
-# copies the &pool choice (ci_gate.bats pins it).
-# tests/unit/ci_gate.bats fails on a job with any other runs-on. The one exception is the fast
+# every other job of a same-repo PR takes &pool (ci.md, Runners), but rust, which takes the &pool
+# choice with LINUX_RUNNER_RUST, its 4-core set. fleet-agent.yml's image job copies the &pool
+# choice (ci_gate.bats pins both).
+# tests/unit/ci_gate.bats fails on a job with any other runs-on. The other exception is the fast
 # shards: the weights job counts the GitHub-hosted slots free right now (the repo variable
 # CI_HOSTED_CAP less what tests/hosted-busy.sh finds in flight, since the cap is the account's,
 # not a run's), sends at most that many shards hosted and the rest to the pool, at most the repo
@@ -576,8 +577,8 @@ jobs:
   # image the node's containerd pulls once, where a dind pod docker-loaded its own 1 GB copy and ~60
   # at once held deskslim-1/2 at 31-54% iowait. tests/docker.sh then runs in place. With no job-image
   # (the variable unset, a fork, a registry miss) they run on the pool as before. The notes job runs
-  # in the rust stage the same way (rust-image). ui and rust stay on the pool: the ui tier needs a
-  # docker container (tests/Makefile test-ui-inner).
+  # in the rust stage the same way (rust-image). ui stays on the pool and rust on its 4-core set: both
+  # run a docker container (tests/Makefile test-ui-inner, tests/docker.sh test-rust).
   fast:
     name: fast tier (${{ matrix.tier }} ${{ matrix.shard }})
     needs: [weights, image, queue-bin]
@@ -922,12 +923,16 @@ jobs:
     name: rust crates (test + fmt + clippy)
     needs: [image, weights]
     if: ${{ !cancelled() && needs.image.result == 'success' && needs.weights.outputs.rust == 'true' }}
-    runs-on: *pool
+    # The &pool choice with the repo variable LINUX_RUNNER_RUST in place of the pool: the home set
+    # whose pods book 4 cores (home-config arc-repo-dotfiles-rust, label rust-4core, ar-9047). Cargo
+    # sizes its jobs from the pod's booking (tests/cpus.sh), and a light-pool pod books 1 core. With
+    # the variable unset, the pool off or a fork, it runs GitHub-hosted (4 cores). ci_gate.bats pins it.
+    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT && vars.LINUX_RUNNER_RUST || '"ubuntu-24.04"') }}
     timeout-minutes: 20
     env:
       TEST_IMAGE_KIND: full  # the toolchain plus the phone harness's chromium
       CARGO_INCREMENTAL: 0   # incremental state only helps a rebuild in place, and it bloats the cache
-      # RUST_JOBS (crates rust.sh gates at once) and CARGO_BUILD_JOBS come from tests/cpus.sh in tests/docker.sh, as for every cargo run here
+      # RUST_JOBS (crates rust.sh gates at once) and CARGO_BUILD_JOBS come from the pod's booking (tests/cpus.sh) in tests/docker.sh, as for every cargo run here
       DOCKER_NETWORK: bridge # every step here fetches: crates, the Tilecast checker (tests/docker.sh)
     steps:
       - uses: actions/checkout@v4
@@ -935,7 +940,7 @@ jobs:
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
       # The crates the weights job picked (its line, "picked N of M crates" or "full: <why>", is on
       # the Summary page); with none this job skips. The schedule still runs every crate: this job
-      # is on the light pool, not the job-pod pool the fast shards wait on, and its restored build
+      # is on its own 4-core set, not the job-pod pool the fast shards wait on, and its restored build
       # output keeps a full run short.
       - name: The picked crates
         env:
