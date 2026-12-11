@@ -573,6 +573,9 @@ pipeline_flow_fixture() {
   # the chain KPI reads the same marks
   run "$SUBJECT" chain
   assert_line 'ownerless_running: b, c, d, e'
+  # an unreadable ask list is unreadable, never a false ownerless count
+  BENCH_ASKS_ALL_CMD=false run "$SUBJECT" pipeline --check owner
+  assert_failure 2
 }
 
 @test "pipeline: a step or stage carries the record's problems, and queued says why dispatch stopped" {

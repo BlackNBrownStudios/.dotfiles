@@ -240,18 +240,20 @@ links_read() { bench_read "$@" 2>/dev/null | jq -sc .; }
 
 # items_owned -> the active items, each waiting one whose ask: tag names a pending ask marked ask_pending: true. That ask is
 # its owner (it waits in waiting/ until the human answers), so ownerless skips it; a waiting item with no ask tag, or an
-# answered or cancelled ask, is not marked. An unreadable ask list marks none. Fails when the items cannot be read.
+# answered or cancelled ask, is not marked. Fails when the items or the asks cannot be read, so a caller reads ? and never
+# a false ownerless count off a transient ask-store fault.
 items_owned() {
-  local items pending
+  local items asks pending
   items=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) || return 1
-  pending=$(bench_read $BENCH_ASKS_ALL_CMD 2>/dev/null | awk -F'\t' '$4 == "pending" { print $1 }')
+  asks=$(bench_read $BENCH_ASKS_ALL_CMD 2>/dev/null) || return 1
+  pending=$(awk -F'\t' '$4 == "pending" { print $1 }' <<<"$asks")
   jq -c --arg pending "$pending" '($pending | split("\n")) as $p
     | if .state == "waiting" and ((.tags // "") | [scan("(?:^| )ask:([A-Za-z0-9_-]+)") | .[0]] | any(. as $a | $p | index($a)))
       then . + {ask_pending: true} else . end' <<<"$items"
 }
 
 # items_owned_array -> items_owned slurped into one JSON array, for chain_links
-items_owned_array() { items_owned | jq -sc .; }
+items_owned_array() { local out; out=$(items_owned) || return 1; jq -sc . <<<"$out"; }
 
 # links_ci -> the claimed merges (ci_claimed) in one array; the binary keeps those in the window
 links_ci() { ci_claimed | jq -sc .; }
@@ -467,7 +469,7 @@ pipeline_src() {
 # pipeline_check <age|mix|held|owner|chain-lag> -- one line and exit 1 when the queue's flow is off: the queued
 # step's age p90 past its bound (an empty step passes), or, while the mix
 # is on, a class of service starved (agent-queue mix; off, nothing balances the classes), or a queued item with a pending gate (hold_for, past a desk turn),
-# which belongs on its board row (QUEUE.md "Admission"), or an urgent or high chain whose handoff p90 over 24h is past chain_handoff_p90_max, or an active item no session owns (ownerless, the
+# which belongs on its board row (QUEUE.md "Admission"), or an urgent or high chain whose handoff p90 over 24h is past chain_handoff_p90_max, or an active item no session owns, a waiting one gated on a pending ask excepted (ownerless, the
 # ownerless_running KPI, which reap flags). Exit 2 when
 # its source cannot be read. age, mix, owner and chain-lag are each one Sentinel watch (queue-age, queue-class-starved, queue-ownerless, chain-lag,
 # in ~/.agent/watches), so one that stays red masks no other.
