@@ -69,6 +69,7 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `rollup_ends` | branch | keys ends by harness:model, claude when no harness is set | default | open |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `rollup_events` | branch | the rollup reads demoted and retired events of the trainee lane | judged_by | open |
 | `.local/src/fleet-dispatch/lib/launch.sh` | `agy_parts` | owner | the agy command line and its resume line | harnesses | keep |
+| `.local/src/fleet-dispatch/lib/launch.sh` | `claude_only_cands` | branch | an item whose one candidate is claude, never on the trainee floor (ar-8640) | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/launch.sh` | `claude_pin` | default | a claude item with no session carries its model pin | default | keep |
 | `.local/src/fleet-dispatch/lib/launch.sh` | `cloud_routed` | branch | a claude or claude-cloud item tagged cloud-ok runs in a cloud session | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/launch.sh` | `gateway_launch` | branch | the launch arms: claude-lazer, opencode, agy, codex each build their own command | harnesses | keep |
@@ -89,6 +90,7 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet-dispatch/lib/pace.sh` | `share_floor` | branch | a trainee pass names its own share floor | item_match | keep |
 | `.local/src/fleet-dispatch/lib/pass.sh` | `cmd_run` | branch | a pass tops up the canary lane, then runs the trainee floor | item_match | keep |
 | `.local/src/fleet-dispatch/lib/pass.sh` | `pass_reset` | name | clears the NO_ROUTE list a trainee floor sets | item_match | keep |
+| `.local/src/fleet-dispatch/lib/queue.sh` | `claude_only_skip` | branch | drops the items claude alone may run while no account has room, unless pinned to another harness (`claude-cloud` is claude) or on the trainee floor (ar-8640) | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/queue.sh` | `pick_item` | branch | a trainee or batch pass names the trainee floor in its wait text and skips the machine read | item_match | keep |
 | `.local/src/fleet-dispatch/lib/queue.sh` | `preempt_victims` | branch | only a claude run is preempted | holds_claude_room | keep |
 | `.local/src/fleet-dispatch/lib/queue.sh` | `prep_floor` | branch | names the floor a start runs on: the claude floors, a trainee run on a sandboxed harness, the trainee and batch passes | item_match | keep |
