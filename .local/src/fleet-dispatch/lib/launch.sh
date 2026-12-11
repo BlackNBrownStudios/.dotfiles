@@ -594,9 +594,10 @@ resume_thread() {
 # unity_gate), pinned or not except the red-fix gate. A `metered`
 # harness (pay-per-use, GLM) is overflow: routed, it takes only a class it was promoted for or its trial
 # pick, only while no account has room, and only tier-1 work, so an unscored lane never spends on spare work.
+# On rc 1, ROUTE_CLAUDE_ONLY is 1 when claude was its only candidate.
 route() {
   local it="$1" verdict="$2" cands h m src tier pinned=0 overflow excl='' erc='' hl pwhy project trn why=()
-  ROUTE_HARNESS='' ROUTE_MODEL='' ROUTE_WHY=''
+  ROUTE_HARNESS='' ROUTE_MODEL='' ROUTE_WHY='' ROUTE_CLAUDE_ONLY=0
   project=$(jq -r '.project // ""' <<<"$it")
   item_pinned "$it" && pinned=1
   if [ "$pinned" = 1 ]; then cands=$(jq -c '[{harness: .agent, model: (.model // ""), fit: 0}]' <<<"$it")
@@ -661,5 +662,8 @@ route() {
     # No readable map: claude is the one harness a start could launch.
     jq -r '.[] | select(.harness == "claude") | "claude "' <<<"$cands")
   ROUTE_WHY=$(printf '%s; ' "${why[@]}"); ROUTE_WHY=${ROUTE_WHY%; }
+  # Claude was its one candidate, so no source but a Claude account can take it (claude_only_skip). Not on the trainee
+  # floor, whose candidates are the floor's harness alone.
+  [ "${TRAINEE_PASS:-0}" = 1 ] || ! jq -e 'all(.harness == "claude")' <<<"$cands" >/dev/null 2>&1 || ROUTE_CLAUDE_ONLY=1   # mechanism: the trainee floor's own mark
   return 1
 }

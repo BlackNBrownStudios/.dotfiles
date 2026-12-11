@@ -46,9 +46,13 @@ lane_cached() {
     jq -c --argjson ttl "$LANE_FALLBACK_TTL" 'select(.by != "fallback" or now - (.cached_at // 0) < $ttl)' 2>/dev/null
 }
 
+# lane_cache <slug> <verdict json> [claude only 0|1] -- cache the verdict of an item no source could take for the rest of
+# the day; claude_only marks one whose route had claude alone to try (ROUTE_CLAUDE_ONLY), which claude_only_skip drops
+# unrouted while no account has room. A verdict cached before keeps its cached_at, so a fallback's TTL is not reset.
 lane_cache() {
   local d; d=$(date +%F); mkdir -p "$DIR"
-  { awk -F'\t' -v d="$d" -v s="$1" '$1 == d && $2 != s' "$LANE_CACHE" 2>/dev/null; printf '%s\t%s\t%s\n' "$d" "$1" "$(jq -c '.cached_at = (now | floor)' <<<"$2")"; } > "$LANE_CACHE.tmp" &&
+  # bounded: a 0 or 1 flag
+  { awk -F'\t' -v d="$d" -v s="$1" '$1 == d && $2 != s' "$LANE_CACHE" 2>/dev/null; printf '%s\t%s\t%s\n' "$d" "$1" "$(jq -c --argjson c "${3:-0}" '.cached_at //= (now | floor) | if $c == 1 then .claude_only = true else del(.claude_only) end' <<<"$2")"; } > "$LANE_CACHE.tmp" &&
     mv -f "$LANE_CACHE.tmp" "$LANE_CACHE"
 }
 
@@ -102,6 +106,7 @@ start_items() {
   local items="$1" room="$2" n=0 taken=0 why fails=0 gated usage yielded cap fail_run=${DISPATCH_LAUNCH_FAIL_RUN:-3}
   local -a r_it r_host r_note r_slug r_harness r_floor r_verdict r_acct r_model r_door
   [ -z "${START_FAILED:-}" ] || items=$(jq -c --arg s "$START_FAILED" 'select(.slug as $x | ($s | split(" ") | index($x)) == null)' <<<"$items")
+  claude_only_skip
   while [ -n "$items" ] && { [ "$n" -lt "$room" ] || pass_wake_room "$n"; }; do
     gated='' usage=0 yielded='' cap=$room
     # Until a launch has worked this pass, or while launches fail, a round launches no more than the failures
@@ -136,6 +141,43 @@ start_items() {
   settle WORKED "under-used: started $n, $limit is the limit while $(grep -c . <<<"$items") runnable wait and the gates are open (fleet-dispatch headroom)"; item_skip "$(head -n 1 <<<"$items")" pace
   [ "$DRY" = 1 ] || logline "under-used: started $n, $limit is the limit, $(grep -c . <<<"$items") runnable left"
   return 0
+}
+
+# claude_only_skip -- start_items' items less those claude alone may run (lane_cache's claude_only, read as lane_cached
+# reads a verdict) while no Claude account has room (acct_room rc 1), each held as "room" (item_skip) with one say line
+# and one NO_ROUTE entry for them all. Routed, each was refused the same way, one at a time: about 3 s an item through
+# pick_item and start_item_prep, so a kick round over about 100 of them ran 47 min (ar-8640). An item pinned to a
+# harness routes as before, and a short item (short_item) too unless the class floor is already open (SHORT_PASS),
+# as its own start may lift an account refused for its pace alone. Read once a call: an account a close frees mid-call
+# takes them at the next pass or kick round. Not in a dry run, which routes nothing, nor on the trainee floor.
+claude_only_skip() {
+  [ "$DRY" = 0 ] && [ "${TRAINEE_PASS:-0}" = 0 ] && [ -n "$items" ] || return 0   # mechanism: a dry run's and the trainee floor's own marks
+  local only drop sel sp k it pl e rc=0 ACCT_ROWS='' ACCT_DIR='' ACCT_WHY='' ACCT_PAST_PACE=0
+  local -a keep=()
+  only=$(awk -F'\t' -v d="$(date +%F)" '$1 == d { print $2 "\t" $3 }' "$LANE_CACHE" 2>/dev/null |
+    # bounded: a numeric setting
+    jq -Rsc --argjson ttl "$LANE_FALLBACK_TTL" '[split("\n")[] | select(length > 0) | index("\t") as $i
+      | {s: .[:$i], v: (.[$i + 1:] | fromjson? // {})}
+      | select(.v.claude_only == true and (.v.by != "fallback" or now - (.v.cached_at // 0) < $ttl)) | .s]' 2>/dev/null)
+  [ -n "$only" ] && [ "$only" != '[]' ] || return 0
+  acct_room || rc=$?
+  [ "$rc" = 1 ] || return 0
+  sel='(.agent // "claude") as $a | ($a == "claude" or $a == "claude-cloud" or $a == (.routed // ""))
+    and (.slug as $s | any($o[0][]; . == $s)) and (.short != true or $sp == "1")'
+  sp=${SHORT_PASS:-0}   # mechanism: the class floor's own mark
+  drop=$(jq -c --slurpfile o <(printf '%s\n' "$only") --arg sp "$sp" "select($sel)" <<<"$items" 2>/dev/null)
+  [ -n "$drop" ] || return 0
+  items=$(jq -c --slurpfile o <(printf '%s\n' "$only") --arg sp "$sp" "select($sel | not)" <<<"$items")
+  k=$(grep -c . <<<"$drop")
+  # Only the items not stamped "room" yet: item_skip's own read is a process an item.
+  while IFS= read -r it; do item_skip "$it" room; done < <(
+    jq -c --slurpfile st <(awk -F'\t' '$2 == "room" { print $1 }' "$ITEM_SKIPS" 2>/dev/null | jq -Rsc 'split("\n") | map(select(length > 0))') \
+      'select(.slug as $s | any($st[0][]; . == $s) | not)' <<<"$drop")
+  pl=$([ "$k" = 1 ] || echo s)
+  say "not routed: $k queue item$pl claude alone may run, as no account has room ($ACCT_WHY)"
+  # One entry a pass: a pass's later start_items (the fill's) replaces an earlier one's.
+  for e in "${NO_ROUTE[@]}"; do [[ "$e" == *" claude alone may run (claude: no account has room)" ]] || keep+=("$e"); done
+  NO_ROUTE=("${keep[@]}" "$k item$pl claude alone may run (claude: no account has room)"); NO_ROOM=$ACCT_WHY
 }
 
 # start_units <item json> <host> <sign> -- take (-1) or give back (1) the run units an item's start holds:
@@ -752,11 +794,12 @@ start_item_prep() {
   # Today's verdict for an item no source could take skips it without asking model-lane again; a
   # start always classifies afresh, and cmd_start logs that verdict, so model-lane is asked once.
   cached=$(lane_cached "$slug")
-  if [ -n "$cached" ] && ! route "$it" "$cached"; then :
+  if [ -n "$cached" ] && ! route "$it" "$cached"; then
+    [ "$(jq -r '.claude_only // false' <<<"$cached")" = "$([ "$ROUTE_CLAUDE_ONLY" = 1 ] && echo true || echo false)" ] || lane_cache "$slug" "$cached" "$ROUTE_CLAUDE_ONLY"
   else
     item_pinned "$it" || cloud_routed "$slug" || verdict=$(lane_pick "$slug" claude)
     # A broken router is not a fact about the item: the next pass asks again.
-    route "$it" "$verdict" || { [ -z "$verdict" ] || lane_cache "$slug" "$verdict"; }
+    route "$it" "$verdict" || { [ -z "$verdict" ] || lane_cache "$slug" "$verdict" "$ROUTE_CLAUDE_ONLY"; }
   fi
   if [ -z "$ROUTE_HARNESS" ]; then
     say "queue item $slug has no source with room it may run on: $ROUTE_WHY"
