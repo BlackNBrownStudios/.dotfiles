@@ -417,44 +417,6 @@ LIB
   assert_output "$(printf '%s\n' 'prio_default 12' '  agent-queue 5  d-2 d-3 d-7' '  unrecorded 5  d-4 d-5 d-6' '  ar-7000 1  d-12' '  ar-7923 1  d-11')"
 }
 
-@test "chain: off the lease holder prio_default reads the holder's chain record, never this machine's partial one (ar-8982)" {
-  chain_fixture
-  printf '%s\n' prio_default_max=0 >> "$KPI_THRESHOLDS"
-  off_holder
-  jq -c '.rows |= map(. + {priority: "normal", prio_why: "upkeep"}) | .rows += [
-    ("d-2", "d-3" | {project: "game", id: ., lane: "agent", state: "open", untriaged: true, since: "2026-11-30", tags: []})]' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
-  # This machine's own record lacks every worker's lines: no filing event and no pass, so both rows count. The
-  # holder's took them in: both were added after the last priority pass started, so neither is one it missed.
-  {
-    jq -cn '{ts: "2026-11-30T04:30:00Z", action: "tagged", id: "g-1", by: "inbox-triage", why: "+#why/fault +#normal"}'
-    jq -cn '("d-2", "d-3") as $id | {ts: "2026-11-30T05:00:00Z", action: "added", id: $id, by: "s1", origin: "agent-queue"}'
-  } > "$HOLDER_RECORD"
-  # NEGATIVE CONTROL: this machine holds the lease, so it reads its own record, both rows in it
-  this_holds_lease
-  TZ=UTC run "$SUBJECT" prio-defaults
-  assert_success
-  assert_line 'prio_default 2'
-  [ ! -e "$SANDBOX/ssh.log" ]
-  # another machine holds it: the holder's record, read over ssh, places both after the pass
-  other_holds_lease
-  TZ=UTC run "$SUBJECT" prio-defaults
-  assert_success
-  assert_output 'prio_default 0'
-  run grep -c 192.0.2.1 "$SANDBOX/ssh.log"
-  assert_output 1
-  run grep -cF "$HOME/" "$SANDBOX/ssh.log"
-  assert_output 0
-  TZ=UTC run "$SUBJECT" chain --check --kpi prio_default
-  assert_success
-  assert_output ''
-  # a holder that does not answer leaves prio_default unread, never this machine's 2
-  printf '#!/usr/bin/env bash\nexit 255\n' > "$SANDBOX/bin/ssh"
-  TZ=UTC run "$SUBJECT" prio-defaults
-  assert_failure 1
-  TZ=UTC run "$SUBJECT" chain --json
-  assert_equal "$(jq -c '.prio_default["7d"]' <<<"$output")" null
-}
-
 @test "triage: every red row it files carries a reason of its own priority, so none is a prio_default" {
   local tsv="$REPO_ROOT/.config/inbox-triage/rules/priority-reasons.tsv" key pri why
   source "$SUBJECT_TRIAGE"

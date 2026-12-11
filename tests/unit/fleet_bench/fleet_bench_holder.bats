@@ -1,10 +1,76 @@
 #!/usr/bin/env bats
 # fleet-bench, the chain record read off the lease holder (lib/chain.sh ingest_path, holder_ingest): each reader of BENCH_INGEST reads the holder's record, never this machine's partial one (ar-9017).
-# One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash (off_holder).
+# One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash. The holder helpers (off_holder) live here: the fail-before check runs a changed file alone on the merge base, so a helper in common.bash would read as missing there.
 # shard-seconds: 8 (estimated at 0.9 s a test)
 
 load 'common'
 bats_require_minimum_version 1.5.0
+
+# off_holder: another machine ("holder") holds the fleet lease, so a reader of the chain record reads the holder's
+# (holder_run). BENCH_INGEST is this machine's own record, under the home as notes keeps it, and empty; the holder's is
+# $HOLDER_RECORD, which a test fills. The ssh stub runs the command here, on that file in place of the one the command
+# names; ssh.log keeps each call. this_holds_lease and other_holds_lease switch who holds it (the other, from the start).
+off_holder() {
+  export FLEET_HOST=peer FLEET_INVENTORY="$SANDBOX/inventory.yml" FLEET_LEASE=lease-stub
+  printf 'all:\n  children:\n    fleet_workers:\n      hosts:\n        holder:\n          ansible_host: 192.0.2.1\n        peer:\n          ansible_host: 192.0.2.2\n' > "$FLEET_INVENTORY"
+  printf '#!/usr/bin/env bash\n[ "$1" = holder ] && cat "%s/holder-name"\n' "$SANDBOX" > "$SANDBOX/bin/lease-stub"
+  export BENCH_INGEST="$HOME/.local/state/notes/ingest.jsonl"
+  HOLDER_RECORD="$HOME/.local/state/notes/holder-ingest.jsonl"
+  mkdir -p "${BENCH_INGEST%/*}"
+  : > "$BENCH_INGEST"
+  cat > "$SANDBOX/bin/ssh" <<SH
+#!/usr/bin/env bash
+echo "\$*" >> "$SANDBOX/ssh.log"
+while [ \$# -gt 0 ]; do case "\$1" in -o|-p) shift 2 ;; -*) shift ;; *) break ;; esac; done
+shift
+c="\$*"
+exec bash -c "\${c//ingest.jsonl/holder-ingest.jsonl}"
+SH
+  chmod +x "$SANDBOX/bin/lease-stub" "$SANDBOX/bin/ssh"
+  other_holds_lease
+}
+this_holds_lease() { echo peer > "$SANDBOX/holder-name"; }
+other_holds_lease() { echo holder > "$SANDBOX/holder-name"; }
+# holder_unreachable: ssh to the holder fails, as from a worker that cannot reach it
+holder_unreachable() { printf '#!/usr/bin/env bash\necho "$*" >> "%s/ssh.log"\nexit 255\n' "$SANDBOX" > "$SANDBOX/bin/ssh"; }
+
+@test "chain: off the lease holder prio_default reads the holder's chain record, never this machine's partial one (ar-8982)" {
+  chain_fixture
+  printf '%s\n' prio_default_max=0 >> "$KPI_THRESHOLDS"
+  off_holder
+  jq -c '.rows |= map(. + {priority: "normal", prio_why: "upkeep"}) | .rows += [
+    ("d-2", "d-3" | {project: "game", id: ., lane: "agent", state: "open", untriaged: true, since: "2026-11-30", tags: []})]' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
+  # This machine's own record lacks every worker's lines: no filing event and no pass, so both rows count. The
+  # holder's took them in: both were added after the last priority pass started, so neither is one it missed.
+  {
+    jq -cn '{ts: "2026-11-30T04:30:00Z", action: "tagged", id: "g-1", by: "inbox-triage", why: "+#why/fault +#normal"}'
+    jq -cn '("d-2", "d-3") as $id | {ts: "2026-11-30T05:00:00Z", action: "added", id: $id, by: "s1", origin: "agent-queue"}'
+  } > "$HOLDER_RECORD"
+  # NEGATIVE CONTROL: this machine holds the lease, so it reads its own record, both rows in it
+  this_holds_lease
+  TZ=UTC run "$SUBJECT" prio-defaults
+  assert_success
+  assert_line 'prio_default 2'
+  [ ! -e "$SANDBOX/ssh.log" ]
+  # another machine holds it: the holder's record, read over ssh, places both after the pass
+  other_holds_lease
+  TZ=UTC run "$SUBJECT" prio-defaults
+  assert_success
+  assert_output 'prio_default 0'
+  run grep -c 192.0.2.1 "$SANDBOX/ssh.log"
+  assert_output 1
+  run grep -cF "$HOME/" "$SANDBOX/ssh.log"
+  assert_output 0
+  TZ=UTC run "$SUBJECT" chain --check --kpi prio_default
+  assert_success
+  assert_output ''
+  # a holder that does not answer leaves prio_default unread, never this machine's 2
+  printf '#!/usr/bin/env bash\nexit 255\n' > "$SANDBOX/bin/ssh"
+  TZ=UTC run "$SUBJECT" prio-defaults
+  assert_failure 1
+  TZ=UTC run "$SUBJECT" chain --json
+  assert_equal "$(jq -c '.prio_default["7d"]' <<<"$output")" null
+}
 
 @test "holder: wants_unstamped reads the holder's record, unread when the holder does not answer (ar-9017)" {
   chain_fixture

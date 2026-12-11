@@ -544,31 +544,3 @@ esac
 STUB
   chmod +x "$SANDBOX/bin/cq-stub"
 }
-
-# off_holder: another machine ("holder") holds the fleet lease, so a reader of the chain record reads the holder's
-# (holder_run). BENCH_INGEST is this machine's own record, under the home as notes keeps it, and empty; the holder's is
-# $HOLDER_RECORD, which a test fills. The ssh stub runs the command here, on that file in place of the one the command
-# names; ssh.log keeps each call. this_holds_lease and other_holds_lease switch who holds it (the other, from the start).
-off_holder() {
-  export FLEET_HOST=peer FLEET_INVENTORY="$SANDBOX/inventory.yml" FLEET_LEASE=lease-stub
-  printf 'all:\n  children:\n    fleet_workers:\n      hosts:\n        holder:\n          ansible_host: 192.0.2.1\n        peer:\n          ansible_host: 192.0.2.2\n' > "$FLEET_INVENTORY"
-  printf '#!/usr/bin/env bash\n[ "$1" = holder ] && cat "%s/holder-name"\n' "$SANDBOX" > "$SANDBOX/bin/lease-stub"
-  export BENCH_INGEST="$HOME/.local/state/notes/ingest.jsonl"
-  HOLDER_RECORD="$HOME/.local/state/notes/holder-ingest.jsonl"
-  mkdir -p "${BENCH_INGEST%/*}"
-  : > "$BENCH_INGEST"
-  cat > "$SANDBOX/bin/ssh" <<SH
-#!/usr/bin/env bash
-echo "\$*" >> "$SANDBOX/ssh.log"
-while [ \$# -gt 0 ]; do case "\$1" in -o|-p) shift 2 ;; -*) shift ;; *) break ;; esac; done
-shift
-c="\$*"
-exec bash -c "\${c//ingest.jsonl/holder-ingest.jsonl}"
-SH
-  chmod +x "$SANDBOX/bin/lease-stub" "$SANDBOX/bin/ssh"
-  other_holds_lease
-}
-this_holds_lease() { echo peer > "$SANDBOX/holder-name"; }
-other_holds_lease() { echo holder > "$SANDBOX/holder-name"; }
-# holder_unreachable: ssh to the holder fails, as from a worker that cannot reach it
-holder_unreachable() { printf '#!/usr/bin/env bash\necho "$*" >> "%s/ssh.log"\nexit 255\n' "$SANDBOX" > "$SANDBOX/bin/ssh"; }
