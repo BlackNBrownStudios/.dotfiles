@@ -469,16 +469,18 @@ self_wait() {
     }'
 }
 
-# api_error_stop <transcript>: "<code>\t<timestamp to the minute>" when the transcript's last message
+# api_error_stop <transcript> [<end line>]: "<code>\t<timestamp to the minute>" when the transcript's last message
 # is Claude Code's own `API Error: <code>` line (claude_end: a provider end; a limit notice
 # with no code is the limit watch's), else nothing. The
 # CLI retries first, so that line means the turn is over and only a message restarts it. 2026-11-13
 # 01:46-01:51 PST a transient Cloudflare 403 stopped 10 sessions at an idle prompt; each read WORKING
 # until it tripped overdue, and three never moved without a nudge. Only the tail is read (a first
-# line cut by tail is skipped): a later message, a nudge or the human's, makes the error not last.
+# line cut by tail is skipped): a later message, a nudge or the human's, makes the error not last. A worker's row
+# gives claude_end's line as <end line>, read where its transcript is; that line is then the only source.
 api_error_stop() {
   local why code at
-  IFS=$'\t' read -r why code at < <(claude_end "${1:-}") || true
+  if [ -n "${2:-}" ]; then IFS=$'\t' read -r why code at <<<"$2" || true
+  else IFS=$'\t' read -r why code at < <(claude_end "${1:-}") || true; fi
   [ "${why:-}" != provider ] || printf '%s\t%s\n' "$code" "$at"
 }
 
@@ -509,23 +511,26 @@ resume_killed_gate() {
       | [$n, (.timestamp // "-")[:16], ([$c | scan("<tool-use-id>([^<]+)</tool-use-id>") | .[0]] | join(" "))] | @tsv' 2>/dev/null | tac)
 }
 
-# stopped_bucket <transcript> <bucket> <main red|-> -> "<bucket>\t<stop minute>" when an idle session's transcript ends on
+# stopped_bucket <transcript|-> <bucket> <main red|-> [<worker end line>] -> "<bucket>\t<stop minute>" when an idle session's transcript ends on
 # its own stop line, else nothing: nothing in such a session wakes without a message. An API Error (api_error_stop) replaces
-# a WORKING row (idle under FLEET_IDLE_MIN, a pending CI run). A resume that killed a background gate or test
+# a WORKING row (idle under FLEET_IDLE_MIN, a pending CI run) and a STALLED, LANDED or UNCLEAR one that reads "clean, nothing
+# on the branch": a stop with no work to show is the stop's own fact (ar-8599). A resume that killed a background gate or test
 # (resume_killed_gate) replaces a WORKING or STALLED one, since rerunning it is the next step whatever the tree reads, but
 # not a nightly-red suspect, a PR conflict or a red CI run, whose own nudge comes first (ar-1902 review).
 stopped_bucket() {
   local s k at
-  if [[ "$2" == WORKING* ]]; then
-    s="$(api_error_stop "$1")"
-    [ -z "$s" ] || { printf 'STALLED turn ended on API Error %s\n' "$s"; return 0; }
-  fi
+  case "$2" in
+    WORKING* | STALLED*"clean, nothing on the branch"* | LANDED*"clean, nothing on the branch"* | UNCLEAR*"clean, nothing on the branch"*)
+      s="$(api_error_stop "$1" "${4:-}")"
+      [ -z "$s" ] || { printf 'STALLED turn ended on API Error %s\n' "$s"; return 0; } ;;
+  esac
   case "$2" in
     WORKING*) ;;
     "STALLED PR #"*" conflicts with the default branch" | "STALLED PR #"*" CI red") return 0 ;;
     STALLED*) [ "$3" = - ] || return 0 ;;
     *) return 0 ;;
   esac
+  [ "$1" != - ] || return 0 # a worker's row carries only the API Error stop; its transcript is not here
   IFS=$'\t' read -r k at < <(resume_killed_gate "$1")
   [ -z "${k:-}" ] || printf 'STALLED resume killed its background %s (%s) before it finished\t%s\n' "${k%% *}" "${k#* }" "$at"
 }
