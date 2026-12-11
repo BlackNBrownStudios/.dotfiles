@@ -1172,6 +1172,93 @@ assert not bad, "root jobs not behind queue-guard: %s" % bad' "$1"
   assert_failure
 }
 
+# run_queue_reap <runs> <live>: queue-guard's dropped-group step for run 1, the queue ref
+# gh-readonly-queue/main/pr-42-a, under a stub gh whose run list answers <runs> ("<id> <status> <branch>"
+# lines) and logs each cancel, and a stub git whose ls-remote prints each branch of <live> (one a line).
+# QR_LIST_FAIL fails the run list read, QR_GIT_FAIL the ls-remote, QR_CANCEL_FAIL=<id> that run's cancel.
+run_queue_reap() {
+  local d=$BATS_TEST_TMPDIR/qr
+  rm -rf "$d" && mkdir -p "$d/bin"
+  python3 -I -c 'import sys, yaml
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["queue-guard"]["steps"]
+print([s for s in steps if s.get("name") == "Cancel the runs of dropped groups"][0]["run"])' "$WF" >"$d/step.sh"
+  printf '%s\n' "$1" >"$d/runs"
+  printf '%s\n' "$2" | sed '/./s|^|sha\trefs/heads/|' >"$d/live"
+  touch "$d/calls"
+  cat >"$d/bin/gh" <<EOF
+#!/bin/bash
+case \$* in
+  'api repos/o/r/actions/runs?event=merge_group&status='*)
+    [ -z "\${QR_LIST_FAIL:-}" ] || exit 1
+    s=\${2##*status=} s=\${s%%&*}
+    awk -v s="\$s" '\$2 == s { print \$1, \$3 }' '$d/runs' ;;
+  'api -X POST repos/o/r/actions/runs/'*/cancel)
+    id=\${4%/cancel} id=\${id##*/}
+    [ "\$id" != "\${QR_CANCEL_FAIL:-}" ] || exit 1
+    echo "cancel \$id" >>'$d/calls' ;;
+  *) echo "unexpected gh \$*" >&2; exit 1 ;;
+esac
+EOF
+  cat >"$d/bin/git" <<EOF
+#!/bin/bash
+[ "\$*" = "ls-remote https://github.com/o/r refs/heads/gh-readonly-queue/*" ] || { echo "unexpected git \$*" >&2; exit 1; }
+[ -z "\${QR_GIT_FAIL:-}" ] || exit 128
+cat '$d/live'
+EOF
+  printf '%s\n' '#!/bin/bash' 'shift; exec "$@"' >"$d/bin/timeout"
+  chmod +x "$d/bin/gh" "$d/bin/git" "$d/bin/timeout"
+  PATH="$d/bin:$PATH" GITHUB_SERVER_URL=https://github.com GITHUB_REPOSITORY=o/r GITHUB_RUN_ID=1 \
+    HEAD_REF=refs/heads/gh-readonly-queue/main/pr-42-a bash -e "$d/step.sh"
+}
+
+# A dropped group's run is not cancelled by GitHub and held the pool's shards for hours (ci.md, the merge queue).
+@test "a merge queue run cancels the queued and running runs of dropped groups, never its own or a live group's (ar-9148)" {
+  local runs='1 in_progress gh-readonly-queue/main/pr-42-a
+2 queued gh-readonly-queue/main/pr-43-b
+3 queued gh-readonly-queue/main/pr-41-old
+4 in_progress gh-readonly-queue/main/pr-44-old
+5 pending gh-readonly-queue/main/pr-45-old'
+  local live='gh-readonly-queue/main/pr-42-a
+gh-readonly-queue/main/pr-43-b'
+  run run_queue_reap "$runs" "$live"
+  assert_success
+  assert_output --partial 'merge queue: cancelled 3 run(s) of dropped groups'
+  run cat "$BATS_TEST_TMPDIR/qr/calls"
+  assert_output $'cancel 3\ncancel 4\ncancel 5'
+  # Its own run is never cancelled, even on a branch the live read lacks.
+  run run_queue_reap '1 in_progress gh-readonly-queue/main/pr-9-gone' "$live"
+  assert_success
+  run cat "$BATS_TEST_TMPDIR/qr/calls"
+  assert_output ''
+  # Inert, and green, when it cannot tell live from dead: its own ref missing, either read failing.
+  run run_queue_reap "$runs" 'gh-readonly-queue/main/pr-43-b'
+  assert_success
+  assert_output --partial "pr-42-a is not among the live queue refs, so no dropped group's run is cancelled"
+  run cat "$BATS_TEST_TMPDIR/qr/calls"
+  assert_output ''
+  QR_GIT_FAIL=1 run run_queue_reap "$runs" "$live"
+  assert_success
+  assert_output --partial 'git ls-remote of the queue refs failed'
+  run cat "$BATS_TEST_TMPDIR/qr/calls"
+  assert_output ''
+  QR_LIST_FAIL=1 run run_queue_reap "$runs" "$live"
+  assert_success
+  assert_output --partial 'the merge_group run list read failed'
+  run cat "$BATS_TEST_TMPDIR/qr/calls"
+  assert_output ''
+  # A cancel that fails warns, and the rest still go.
+  QR_CANCEL_FAIL=3 run run_queue_reap "$runs" "$live"
+  assert_success
+  assert_output --partial 'cancelling run 3 (gh-readonly-queue/main/pr-41-old) failed'
+  assert_output --partial 'cancelled 2 run(s)'
+  # The step can never redden the guard: it continues on error, runs after a guard failure, and the job may cancel runs.
+  run python3 -I -c 'import sys, yaml
+j = yaml.safe_load(open(sys.argv[1]))["jobs"]["queue-guard"]
+s = j["steps"][-1]
+print(s["name"], s.get("continue-on-error"), s.get("if"), s.get("timeout-minutes"), j["permissions"].get("actions"))' "$WF"
+  assert_output 'Cancel the runs of dropped groups True ${{ !cancelled() }} 1 write'
+}
+
 @test "the merge queue runs the gate on the pool: tests.yml triggers on merge_group, never cancels a queue run, and saves no cache from one (toasty-spindle P4)" {
   local wf="$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml" act="$BATS_TEST_DIRNAME/../../.github/actions/bats-vendor/action.yml"
   run own_triggers "$wf"
