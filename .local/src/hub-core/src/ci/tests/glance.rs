@@ -826,3 +826,57 @@ fn a_unity_pod_with_a_tree_free_or_unread_waits_for_room() {
     unity_pods(&mut i, 10, "ms-a2");
     assert_eq!(i.ci.glance.pending_line.as_deref(), room);
 }
+
+/// ar-8796: an ARC scale set registers no runner, so a pool whose only holder is a scale set
+/// read 0 slots and 0 runners while its pods ran and waited. Its pods are counted, and the rows
+/// name the sets; with the pods unread the rows say nothing of pods.
+#[test]
+fn pool_match_counts_the_pods_of_the_scale_set_that_holds_the_labels() {
+    let mut i = unity_pool();
+    i.instant.entry("pools").or_default().extend(series(vec![(
+        json!({"name": "arc-repo-dotfiles", "forge": "github", "scope": "Org/.dotfiles", "labels": "light"}),
+        "5",
+    )]));
+    i.instant.insert(
+        "waiting",
+        series(vec![(
+            json!({"pool": "unity", "stuck": "false", "labels": "arc-unity-test", "repo": "game",
+                "url": "https://github.com/Org/game/actions/runs/1"}),
+            "7200",
+        )]),
+    );
+    // A fixed runner that lacks the labels, so the runners are read.
+    i.instant
+        .entry("runners")
+        .or_default()
+        .extend(series(vec![runner(
+            "mac-1",
+            "mac-1",
+            "idle",
+            "5",
+            "macOS",
+            json!({}),
+        )]));
+    unity_pods(&mut i, 5, "ms-a2");
+    let m = pool_match(&i, 3600);
+    assert_eq!(m.len(), 1, "{m:?}");
+    assert_eq!(
+        (m[0].slots, m[0].runners, m[0].pods, m[0].pending),
+        (0, 0, Some(5), Some(1))
+    );
+    assert_eq!(m[0].sets, ["arc-unity-test"]);
+    let rows = pool_match_rows(&i, 3600);
+    for want in [
+        "cc:pool_match_runners\tunity\t0\n",
+        "cc:pool_match_pods\tunity\t5\n",
+        "cc:pool_match_pending\tunity\t1\n",
+        "cc:pool_match_sets\tunity/arc-unity-test\t1\n",
+    ] {
+        assert!(rows.contains(want), "{rows}");
+    }
+
+    i.unread.push(("job_pods", "timeout".into()));
+    let rows = pool_match_rows(&i, 3600);
+    assert!(rows.contains("cc:pool_match_runners\tunity\t0\n"), "{rows}");
+    assert!(!rows.contains("cc:pool_match_pods"), "{rows}");
+}

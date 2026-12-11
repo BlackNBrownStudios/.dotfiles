@@ -14,6 +14,13 @@ pub struct PoolMatch {
     pub runners: u32,
     /// `<pool>/<label set> | <label set>`, each set sorted, as fleet-bench's finding names it.
     pub labels: String,
+    /// The ephemeral pools (ARC scale sets) holding those labels, each once. Their runners are
+    /// pods, not registered runners, so `slots` and `runners` read 0 for them while pods run.
+    pub sets: Vec<String>,
+    /// Those sets' job pods running a job; None while the cluster's pods are unread.
+    pub pods: Option<u32>,
+    /// Those sets' job pods the scheduler has found no room: node cpu, memory or a Unity tree.
+    pub pending: Option<u32>,
 }
 
 /// Per pool, the runners that can take the jobs waiting `min_wait` seconds or longer: a pool's
@@ -56,6 +63,22 @@ pub fn pool_match(infra: &Infra, min_wait: i64) -> Vec<PoolMatch> {
                 .iter()
                 .filter(|r| sets.iter().any(|set| holds(&r.labels, set)))
                 .collect();
+            let names: Vec<String> = pools
+                .iter()
+                .filter(|p| sets.iter().any(|set| holds(&p.labels, set)))
+                .map(|p| p.name.to_string())
+                .collect();
+            let read = infra.pods_unread().is_none() && infra.instant.contains_key("job_pods");
+            let of = |f: &dyn Fn(&crate::jobpods::JobPod) -> bool| {
+                read.then(|| {
+                    infra
+                        .pods
+                        .iter()
+                        .filter(|p| !p.reserved && names.contains(&p.kind) && f(p))
+                        .count() as u32
+                })
+            };
+            let (pods, pending) = (of(&|p| p.running), of(&|p| p.node.is_empty()));
             let slot = |r: &&&Runner| matches!(r.s.label("state"), "running" | "idle");
             PoolMatch {
                 slots: fit.iter().filter(slot).count() as u32,
@@ -72,22 +95,35 @@ pub fn pool_match(infra: &Infra, min_wait: i64) -> Vec<PoolMatch> {
                         .join(" | ")
                 ),
                 pool,
+                sets: names,
+                pods,
+                pending,
             }
         })
         .collect()
 }
 
-/// `pool_match` as the tab-separated rows fleet-bench reads: metric, label, value.
+/// `pool_match` as the tab-separated rows fleet-bench reads: metric, label, value. A pool whose
+/// matching labels an ephemeral pool holds adds `cc:pool_match_pods`, `cc:pool_match_pending` and
+/// `cc:pool_match_sets` (`<pool>/<set> | <set>`), since its runners are pods the other rows do not count.
 pub fn pool_match_rows(infra: &Infra, min_wait: i64) -> String {
     pool_match(infra, min_wait)
         .iter()
         .flat_map(|m| {
-            [
+            let mut rows = vec![
                 format!("cc:pool_match_slots\t{}\t{}", m.pool, m.slots),
                 format!("cc:pool_match_busy\t{}\t{}", m.pool, m.busy),
                 format!("cc:pool_match_runners\t{}\t{}", m.pool, m.runners),
                 format!("cc:pool_match_labels\t{}\t1", m.labels),
-            ]
+            ];
+            if let (false, Some(pods), Some(pending)) = (m.sets.is_empty(), m.pods, m.pending) {
+                rows.extend([
+                    format!("cc:pool_match_pods\t{}\t{pods}", m.pool),
+                    format!("cc:pool_match_pending\t{}\t{pending}", m.pool),
+                    format!("cc:pool_match_sets\t{}/{}\t1", m.pool, m.sets.join(" | ")),
+                ]);
+            }
+            rows
         })
         .map(|l| l + "\n")
         .collect()

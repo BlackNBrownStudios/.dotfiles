@@ -284,6 +284,20 @@ struct Pool<'a> {
     own: Slots,
     off: bool,
     k: Slots,
+    /// The scale sets holding the labels and their job pods running and Pending (hub ci
+    /// --pool-match): an ARC set registers no runner, so its matching slots read 0/0 while its
+    /// pods run and wait (ar-8796: 5 running, 5 Pending). Unread pods leave `pods` None.
+    sets: Option<String>,
+    pods: Option<f64>,
+    pending: Option<f64>,
+}
+
+impl Pool<'_> {
+    /// A scale set holds the labels and has pods running or Pending: its runners are those pods,
+    /// so the matching slots and runners (0) say nothing, and a wait is capacity on the nodes.
+    fn pod_backed(&self) -> bool {
+        self.sets.is_some() && self.pods.unwrap_or(0.0) + self.pending.unwrap_or(0.0) > 0.0
+    }
 }
 
 /// `[keys[] | select(startswith(pool + "/")) | ltrimstr(pool + "/")]` of `v // {}`, keys sorted.
@@ -380,6 +394,11 @@ fn pool_of<'a>(
         own,
         off,
         k,
+        sets: pool_keys(a.at("cc:pool_match_sets"), name)
+            .into_iter()
+            .next(),
+        pods: at("cc:pool_match_pods"),
+        pending: at("cc:pool_match_pending"),
     })
 }
 
@@ -389,13 +408,16 @@ fn pool_of<'a>(
 /// "other": pinned to one host, say), so more sessions add no demand to it; admission when the
 /// slots that fit are full but most runners with the labels are parked or offline (2026-11-18: a
 /// playground gate waited 4h41m on 3 admitted of about 13 Unity runners, read as demand, ar-3132).
-/// A slot runs every kind its caps take, so the kind can fill fewer slots than are taken
+/// A scale set that holds the labels with pods running or Pending is capacity, whatever its
+/// registered runners read (ar-8796). A slot runs every kind its caps take, so the kind can fill fewer slots than are taken
 /// (ar-3729): a low share with no match read is unread, never labels.
 fn bind_of(p: &Pool, l: &Limits) -> &'static str {
     let ms = p.ms.is_some();
     let none_fit = ms && p.k.s == Some(0.0) && p.mr == Some(0.0);
     if p.off {
         "off"
+    } else if p.pod_backed() {
+        "capacity"
     } else if p.name == "other"
         || none_fit
         || (ms && p.mu.is_some() && p.k.under(l.pool_idle_share))
@@ -439,6 +461,11 @@ fn pool_numbers(p: &Pool) -> Value {
         n.put(sk, opt(p.own.s));
         n.put("labels", p.want.clone().map_or(Value::Null, Value::Str));
         n.put("runners", opt(p.mr));
+        if p.pod_backed() {
+            n.put("sets", p.sets.clone().map_or(Value::Null, Value::Str));
+            n.put("pods", opt(p.pods));
+            n.put("pending", opt(p.pending));
+        }
     } else if p.unread {
         n.put("match_unread", Value::Num(1.0));
     }
@@ -448,6 +475,18 @@ fn pool_numbers(p: &Pool) -> Value {
 fn pool_conclusion(p: &Pool, bind: &str, l: &Limits) -> String {
     if p.off {
         return format!("pool off, {} jobs queued: its scale set max is 0, so none can start; switched off, not short of capacity", json::num(p.waiting));
+    }
+    if p.pod_backed() {
+        let (sets, want) = (
+            p.sets.as_deref().unwrap_or("?"),
+            p.want.as_deref().unwrap_or("?"),
+        );
+        return format!(
+            "oldest job waited {} for {want}, held by {sets}: {} runner pods running, {} Pending for node room (cpu, memory or a tree): the nodes' capacity binds, not admission or labels",
+            agent_core::fmt::dur_secs(p.wait),
+            units(p.pods),
+            units(p.pending)
+        );
     }
     let mut c = format!(
         "oldest job waited {} with {}/{} slots busy",

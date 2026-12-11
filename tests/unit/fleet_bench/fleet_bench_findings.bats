@@ -309,6 +309,24 @@ live_samples() {
   assert_output admission
 }
 
+@test "findings: a pool whose labels a scale set holds counts its running and Pending runner pods, so a capacity bind is no 0/0 labels fault" {
+  use_fixture
+  # ar-8796, 2026-12-10: arc-unity-test read 0/0 matching slots with 5 runner pods running and 5 Pending on node room and trees.
+  { cat "$FX/prom.tsv"
+    printf 'cc:pool_match_slots\tunity\t%s\t0\ncc:pool_match_busy\tunity\t%s\t0\ncc:pool_match_runners\tunity\t%s\t0\n' "$(clock 09:30)" "$(clock 09:30)" "$(clock 09:30)"
+    printf 'cc:pool_match_pods\tunity\t%s\t5\ncc:pool_match_pending\tunity\t%s\t5\n' "$(clock 09:30)" "$(clock 09:30)"
+    printf 'cc:pool_match_labels\tunity/arc-unity-test\t%s\t1\ncc:pool_match_sets\tunity/arc-unity-test\t%s\t1\n' "$(clock 09:30)" "$(clock 09:30)"; } > "$SANDBOX/prom.tsv"
+  BENCH_PROM_TSV="$SANDBOX/prom.tsv" eval_at 09:30
+  run jq -r 'select(.scope == "pool:unity") | "\(.bind) \(.evidence.numbers.pods) \(.evidence.numbers.pending) \(.conclusion)"' "$FLEET_BENCH_DIR/findings.jsonl"
+  assert_output "capacity 5 5 oldest job waited 1h06m for arc-unity-test, held by arc-unity-test: 5 runner pods running, 5 Pending for node room (cpu, memory or a tree): the nodes' capacity binds, not admission or labels"
+  rm "$FLEET_BENCH_DIR/findings.jsonl"
+  # The set has no pod at all, running or Pending: nothing runs its jobs, so labels or admission still bind.
+  sed 's/^\(cc:pool_match_pods\tunity\t[0-9]*\t\)5$/\10/; s/^\(cc:pool_match_pending\tunity\t[0-9]*\t\)5$/\10/' "$SANDBOX/prom.tsv" > "$SANDBOX/nopods.tsv"
+  BENCH_PROM_TSV="$SANDBOX/nopods.tsv" eval_at 09:30
+  run jq -r 'select(.scope == "pool:unity") | .bind' "$FLEET_BENCH_DIR/findings.jsonl"
+  assert_output labels
+}
+
 @test "findings: full matching slots with most runners that fit withheld or offline read admission, not demand" {
   use_fixture
   # ar-3132, 2026-11-18: a playground gate waited 4h41m with 3 of about 13 Unity runners admitted, all busy.
