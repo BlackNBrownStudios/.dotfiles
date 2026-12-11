@@ -1086,7 +1086,7 @@ mod tests {
             ),
         );
         assert_ne!(failed, stale, "another RED line is another red");
-        let both = cause(&mut c, &format!("RED Tests (all) on main: green 31 h ago {url}/4\nRED Soak (all) on main: cancelled (3 red, no green in view) {url}/5\n"));
+        let both = cause(&mut c, &format!("RED Tests (all) on main: green 31 h ago {url}/46239999999\nRED Soak (all) on main: cancelled (3 red, no green in view) {url}/5\n"));
         assert_eq!(
             both, stale,
             "the first RED line keys it, as it does the row's why"
