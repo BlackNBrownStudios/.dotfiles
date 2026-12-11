@@ -700,11 +700,17 @@ fn a_row_carries_the_rank_fault_bit() {
         r.fault
     };
     assert!(fault("- [ ] fix(x): a #high <!-- id:dm-1 -->"));
-    assert!(fault("- [ ] feat(x): b #high #why/access-hole <!-- id:dm-2 -->"));
-    assert!(fault("- [ ] chore(x): c #high #why/blocks-work <!-- id:dm-3 -->"));
+    assert!(fault(
+        "- [ ] feat(x): b #high #why/access-hole <!-- id:dm-2 -->"
+    ));
+    assert!(fault(
+        "- [ ] chore(x): c #high #why/blocks-work <!-- id:dm-3 -->"
+    ));
     // Negative controls: a feat with no reason and one with a non-fault reason.
     assert!(!fault("- [ ] feat(x): d #high <!-- id:dm-4 -->"));
-    assert!(!fault("- [ ] feat(x): e #high #why/requested <!-- id:dm-5 -->"));
+    assert!(!fault(
+        "- [ ] feat(x): e #high #why/requested <!-- id:dm-5 -->"
+    ));
 }
 
 // `unbriefed` is doctor's `no brief` test on one row (`needs_brief`), read by
