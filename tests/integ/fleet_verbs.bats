@@ -238,6 +238,16 @@ EOF
   assert_output 'OK'
 }
 
+@test "a watch whose staleness could not be read (store call failed) is UNKNOWN, not fresh (ar-8863)" {
+  seed_watch fresh OK '' "$(date +%s)"
+  local lib; lib="$(watch_store_fails "$SANDBOX/badlib")"
+  d="$(SENTINEL_WATCH_LIB="$lib" "$FLEET" --watches 2>/dev/null | awk -F'\t' '$2=="fresh" { print $5 }')"
+  [[ "$d" == *UNKNOWN* ]]
+  [[ "$d" != *STALE* ]]
+  # the glyph is attention, not the OK tick: an unreadable OK is not shown healthy
+  [[ "$d" != *"$(printf '\033[1;32m')"* ]]
+}
+
 @test "a watch with no state file renders as unknown rather than vanishing" {
   printf 'name: orphan\nprobe: http\n' > "$WATCH_DIR/orphan.yaml"
   run bash -c '"$FLEET" --watches | awk -F"\t" "\$2==\"orphan\" { print \$4 }"'

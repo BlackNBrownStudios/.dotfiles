@@ -216,7 +216,7 @@ runners() {
 # ── watches: sentinel's declarative manifests joined to their poll state ─────
 watches() {
   head_row 'watches · sentinel'
-  local y name state lastrun desc glyph col age stale
+  local y name state lastrun desc glyph col age stale rc
   local any=0 now dir; now="$(date +%s)"
   dir="$(watch_dir)" || return 2
   for y in "$dir"/*.yaml; do
@@ -235,10 +235,14 @@ watches() {
     esac
     age="$(_age "$lastrun")"
     stale=''
-    if watch_is_stale "$y" "$lastrun" "$now"; then
-      stale=" ${C_INP}STALE${C_OFF}"
-      [ "$state" = OK ] && { glyph="$G_ATTN"; col="$C_INP"; }
-    fi
+    # Status 2 is "could not read" (sentinel-watch.sh), neither fresh nor stale: shown as UNKNOWN.
+    watch_is_stale "$y" "$lastrun" "$now"; rc=$?
+    case "$rc" in
+      0) stale=" ${C_INP}STALE${C_OFF}" ;;
+      1) ;;
+      *) stale=" ${C_INP}UNKNOWN${C_OFF}" ;;
+    esac
+    [ -n "$stale" ] && [ "$state" = OK ] && { glyph="$G_ATTN"; col="$C_INP"; }
 
     row watch "$name" "$y" "$state" \
       "$(printf '  %s%s %-24s%s %s%-5s%s %s%s%s%s' \

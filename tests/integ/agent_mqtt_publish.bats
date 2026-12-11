@@ -601,6 +601,15 @@ sessions_figures() {
   assert_equal "$(jq -c '[.tripped, .stale]' <<< "$d")" '[false,true]'
 }
 
+@test "a watch whose lib calls fail publishes stale, quarantined and severity as null, never false (ar-8863)" {
+  local now lib; now="$(date +%s)"
+  lib="$(watch_store_fails "$SANDBOX/badlib")"
+  printf '%s' "$now" > "$WATCH_STATE_DIR/skill-drift.lastrun"
+  SENTINEL_WATCH_LIB="$lib" run "$PUB" --quiet
+  assert_success
+  assert_equal "$(jq -c '[.state, .stale, .quarantined, .severity, .severity_rank]' <<< "$(payload agents/testhost/watch/skill_drift)")" '["TRIP",null,null,null,null]'
+}
+
 # The command-center catch-all weights a tripped watch by this rank: a low watch warns,
 # any other goes red (ar-2795: a low fyi watch held cc:overall_status red for months).
 @test "a watch carries its manifest severity and a numeric rank; missing or unknown is normal" {

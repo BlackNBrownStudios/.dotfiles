@@ -814,8 +814,8 @@ fn episode(g: &[&Value], rs: Option<&Vec<&Value>>, t: f64, l: &Limits) -> Value 
 
 /// health_rows' join: `parts` (sentinel-manifest parts, one a line) and `tags` (`watch TAB part TAB
 /// state` lines, the state already read STALE or TRIP/Q by the bash) as `part TAB verdict TAB
-/// watch=STATE, ...` per part in its order, the worst reading deciding (a STALE reading counts as
-/// ERROR; a watch with no reading yet shows beside its part but does not cover it), then `! TAB
+/// watch=STATE, ...` per part in its order, the worst reading deciding (a STALE or UNKNOWN reading counts
+/// as ERROR; a watch with no reading yet shows beside its part but does not cover it), then `! TAB
 /// watch TAB name` for a `flows:` name that is no part.
 pub fn health_rows(parts: &str, tags: &str) -> String {
     const NAMES: [&str; 5] = ["UNCOVERED", "OK", "TRIP/Q", "TRIP", "ERROR"];
@@ -837,7 +837,7 @@ pub fn health_rows(parts: &str, tags: &str) -> String {
         let l = list.entry(p).or_default();
         *l += &format!("{}{w}={s}", if l.is_empty() { "" } else { ", " });
         let r = match s {
-            "ERROR" | "STALE" => 4,
+            "ERROR" | "STALE" | "UNKNOWN" => 4,
             "TRIP" => 3,
             "TRIP/Q" => 2,
             "OK" => 1,
@@ -1118,11 +1118,11 @@ mod tests {
 
     #[test]
     fn health_rows_join_parts_to_their_worst_reading_and_list_stale_names() {
-        let parts = "A\nB\nC\nD\nE\n";
-        let tags = "w1\tA\tOK\nw2\tA\tTRIP\nw3\tB\tnew\nw4\tGhost\tOK\nw5\tC\tSTALE\nw6\tD\tTRIP/Q\nw7\tD\tOK\n";
+        let parts = "A\nB\nC\nD\nE\nF\n";
+        let tags = "w1\tA\tOK\nw2\tA\tTRIP\nw3\tB\tnew\nw4\tGhost\tOK\nw5\tC\tSTALE\nw6\tD\tTRIP/Q\nw7\tD\tOK\nw8\tF\tUNKNOWN\nw9\tF\tOK\n";
         assert_eq!(
             health_rows(parts, tags),
-            "A\tTRIP\tw1=OK, w2=TRIP\nB\tUNCOVERED\tw3=new\nC\tERROR\tw5=STALE\nD\tTRIP/Q\tw6=TRIP/Q, w7=OK\nE\tUNCOVERED\t-\n!\tw4\tGhost\n"
+            "A\tTRIP\tw1=OK, w2=TRIP\nB\tUNCOVERED\tw3=new\nC\tERROR\tw5=STALE\nD\tTRIP/Q\tw6=TRIP/Q, w7=OK\nE\tUNCOVERED\t-\nF\tERROR\tw8=UNKNOWN, w9=OK\n!\tw4\tGhost\n"
         );
         assert_eq!(health_rows("A\n", ""), "A\tUNCOVERED\t-\n");
     }

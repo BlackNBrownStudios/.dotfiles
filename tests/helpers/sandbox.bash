@@ -539,6 +539,20 @@ seed_watch() {
   return 0
 }
 
+# watch_store_fails <dir> -> prints <dir>/sentinel-watch.sh: a copy of .local/lib's shape (symlinks beside
+# it, so a reader sourcing it finds every sibling lib) whose watch lib is the real one with its store binary
+# swapped for one that exits 3, so every watch_* call is status 2 ("could not read"), never 0 or 1.
+watch_store_fails() {
+  local d="$1" f
+  mkdir -p "$d"
+  for f in "$REPO_ROOT"/.local/lib/*; do
+    [ "${f##*/}" = sentinel-watch.sh ] || ln -sf "$f" "$d/${f##*/}"
+  done
+  printf '#!/usr/bin/env bash\nexit 3\n' > "$d/store-fails"; chmod +x "$d/store-fails"
+  printf '. %q\n_WATCH_BIN=%q\n' "$REPO_ROOT/.local/lib/sentinel-watch.sh" "$d/store-fails" > "$d/sentinel-watch.sh"
+  printf '%s' "$d/sentinel-watch.sh"
+}
+
 # seed_watch_folded <name> <state> — a watch whose description is a YAML folded block.
 # Several real manifests use `>-`; a naive one-line grep renders the literal ">-".
 seed_watch_folded() {

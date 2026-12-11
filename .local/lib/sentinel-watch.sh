@@ -21,7 +21,9 @@ WATCH_STATE_DIR="${WATCH_STATE_DIR:-$HOME/.local/state/watch-companion}"
 # (src/bench/watch.rs); each function here is one call, by the binary beside this lib, so a reader
 # on any machine runs the one build dotfiles-autopull keeps. A test's false is status 1; a call that
 # failed (no build, or one that predates the op) is status 2, said on stderr, so a reader can tell
-# "not stale" from "could not read".
+# "not stale" from "could not read". A reader keeps the three apart (ar-8863): 2 is UNKNOWN, never fresh,
+# unquarantined or normal (fleet.sh shows UNKNOWN, agent-mqtt-publish sends null, fleet-bench health reads
+# UNKNOWN as ERROR), so `watch_x && flag=...` alone is wrong for a reader.
 _WATCH_BIN="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../bin/fleet-bench"
 _watch_store() {
   local rc=0

@@ -493,29 +493,35 @@ snapshot() {
     for f in "${WFILES[@]}"; do
         [ -f "$f" ] || continue
         name="$(basename "$f")"; name="${name%.paused}"; name="${name%.yaml}"
-        local ws paused=false lr stale=false since quarantined=false
+        # stale, quarantined and severity are JSON null when the lib could not read them (status 2): unknown, never fresh, unquarantined or normal.
+        local ws paused=false lr stale=false since quarantined=false sev
         ws="$(cat "$WSTATE/$name.state" 2>/dev/null)"
-        watch_quarantined "$WSTATE" "$name" "$qnow" && quarantined=true
+        watch_quarantined "$WSTATE" "$name" "$qnow"
+        case $? in 0) quarantined=true ;; 1) ;; *) quarantined=null ;; esac
         since="$(cat "$WSTATE/$name.since" 2>/dev/null)"
         lr="$(cat "$WSTATE/$name.lastrun" 2>/dev/null)"
         case "$f" in *.paused) paused=true; ws=PAUSED ;; esac
         # A paused watch is not polled on purpose, so it is never stale.
-        [ "$paused" = false ] && watch_is_stale "$f" "$lr" && stale=true
+        if [ "$paused" = false ]; then
+            watch_is_stale "$f" "$lr"
+            case $? in 0) stale=true ;; 1) ;; *) stale=null ;; esac
+        fi
+        sev="$(watch_trip_level "$f" "$WSTATE")" || sev=""
         # bounded: a number, flag or timestamp; the labels of one watch
         emit watch "$name" mdi:eye "$(jq -cn \
             --arg state "${ws:-NEW}" --argjson paused "$paused" --argjson stale "$stale" \
-            --arg severity "$(watch_trip_level "$f" "$WSTATE")" \
+            --arg severity "$sev" --argjson quarantined "$quarantined" \
             --arg since "$(iso "$since")" --argjson since_epoch "$(num "$since")" \
-            --arg lastrun "$(iso "$lr")" --slurpfile quarantined <(printf '%s\n' "$quarantined") --argjson labels "$(watch_labels_json "$name")" \
+            --arg lastrun "$(iso "$lr")" --argjson labels "$(watch_labels_json "$name")" \
             '{state: $state, paused: $paused,
               since: (if $since == "" then null else $since end),
               last_run: (if $lastrun == "" then null else $lastrun end),
               tripped: ($state == "TRIP" or $state == "ERROR"), stale: $stale, since_epoch: $since_epoch,
               # The level of the trip on (a probe page: line) else the manifest severity, ranked because mqtt2prom drops text: the command-center
               # catch-all reads mqtt_severity_rank to warn on a tripped low watch instead of going red.
-              severity: $severity, severity_rank: {low: 1, normal: 2, high: 3, urgent: 4}[$severity],
+              severity: (if $severity == "" then null else $severity end), severity_rank: {low: 1, normal: 2, high: 3, urgent: 4}[$severity],
               # A red its owner took on with an expiry: the rollup counts it a warning, not down.
-              quarantined: ($quarantined[0] and ($state == "TRIP" or $state == "ERROR"))} + $labels')"
+              quarantined: (if $quarantined == null then null else ($quarantined and ($state == "TRIP" or $state == "ERROR")) end)} + $labels')"
     done
 
     # Open asks: questions an agent is blocked on until the human answers.
