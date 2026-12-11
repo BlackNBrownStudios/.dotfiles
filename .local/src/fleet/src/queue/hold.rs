@@ -382,7 +382,8 @@ impl<'a> Eval<'a> {
     }
 
     /// The glue's rbw listing, from the TTL file `<pr_cache>/_rbw_listing` while it is younger than
-    /// pr_ttl. Any answer is cached, a failure too: it holds the same items until the TTL passes.
+    /// pr_ttl. A non-empty answer is cached, a failure message too (it holds the same items until the
+    /// TTL passes); an empty one (the glue died or printed nothing) is not, as it would read as clear.
     fn rbw_listing(&self) -> String {
         let read = || run(&self.w.glue, &["glue", "rbw-listing"], &[]).1;
         if !self.rbw_cached {
@@ -395,18 +396,22 @@ impl<'a> Eval<'a> {
                 .ok()
                 .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
                 .map_or(i64::MAX, |d| self.now - d.as_secs() as i64);
-            if age < self.w.pr_ttl {
+            // A file dated in the future (a clock step) is expired, not fresh.
+            if (0..self.w.pr_ttl).contains(&age) {
                 return s;
             }
         }
         let out = read();
+        if out.is_empty() {
+            return out;
+        }
         // Written whole, then renamed in: a concurrent listing never reads half a file.
         let _ = fs::create_dir_all(&self.w.pr_cache);
         let tmp = self
             .w
             .pr_cache
             .join(format!("_rbw_listing.{}", std::process::id()));
-        if fs::write(&tmp, &out).is_ok() && fs::rename(&tmp, &f).is_err() {
+        if fs::write(&tmp, &out).is_err() || fs::rename(&tmp, &f).is_err() {
             let _ = fs::remove_file(&tmp);
         }
         out
@@ -1193,6 +1198,25 @@ mod tests {
         assert_eq!(reads(), 4);
         Eval::new(&w).hold("", "rbw:f/k", "", "", false);
         assert_eq!(reads(), 5);
+        // A file dated in the future is expired, not fresh.
+        fs::File::options()
+            .write(true)
+            .open(&f)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(3600))
+            .unwrap();
+        Eval::new(&w).cache_rbw().hold("", "rbw:f/k", "", "", false);
+        assert_eq!(reads(), 6);
+        // An empty answer (the glue died) is not kept, so the next evaluation reads again.
+        fs::remove_file(&f).unwrap();
+        w.glue = script(
+            &s.0.join("bin/glue-empty"),
+            &format!("echo x >> {}", count.display()),
+        );
+        Eval::new(&w).cache_rbw().hold("", "rbw:f/k", "", "", false);
+        Eval::new(&w).cache_rbw().hold("", "rbw:f/k", "", "", false);
+        assert_eq!(reads(), 8);
+        assert!(!f.exists());
     }
 
     #[test]
