@@ -46,7 +46,7 @@ Install the `metavr` CLI first.
 
 ### On this fleet
 
-The dotfiles installer does not provision metavr, and only the PC the Quest is plugged into (USB or Wi-Fi adb) needs it. The human installs it there on demand, per user, with the standalone installer below; it pipes a script to `sh`, so an agent does not run it. It lands in `.metavr/bin` under the home directory, which `.zshrc` puts on PATH when the directory exists. Any other host lacks it, and `skill-drift` reports a NOCMD finding for `metavr` there; that finding is expected and needs no fix. What our Quest work uses it for, and what not to run (`metavr init`, `metavr skills`): `docs/harness/vr-agent.md` in unity-core-playground.
+The dotfiles installer does not provision metavr, and only the PC the Quest is plugged into (USB or Wi-Fi adb) needs it. The human installs it there on demand, per user, with the standalone installer below; it pipes a script to `sh`, so an agent does not run it. It lands in `.metavr/bin` under the home directory, which `.zshrc` puts on PATH when the directory exists. Any other host lacks the binary, and `skill-drift` reports a NOCMD finding for `metavr` there; that finding is expected and needs no fix. On such a host the npm distribution below (`npx -y metavr`, Node.js 16 or newer) still runs the commands that need no headset, such as docs search. What our Quest work uses it for, and what not to run (`metavr init`, `metavr skills`): `docs/harness/vr-agent.md` in unity-core-playground.
 
 ### Standalone binary
 
