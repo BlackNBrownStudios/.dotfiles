@@ -90,8 +90,13 @@ load 'common'
   printf '%s\n' reds_unfixed_max=0 >> "$KPI_THRESHOLDS"
   run "$SUBJECT" chain --check --kpi reds_unfixed
   assert_success
+  # a row a fix session started still owns it
+  sed -i 's/- \[ \] #from/- [\/] #from/' "$BOARD"
+  rm -f "$FLEET_BENCH_DIR"/chain.*.counts
+  run "$SUBJECT" chain --check --kpi reds_unfixed
+  assert_success
   # NEGATIVE CONTROL: the row closed, nothing owns the miss, and the watch trips
-  sed -i 's/- \[ \] #from/- [x] #from/' "$BOARD"
+  sed -i 's/- \[\/\] #from/- [x] #from/' "$BOARD"
   rm -f "$FLEET_BENCH_DIR"/chain.*.counts
   run "$SUBJECT" chain --check --kpi reds_unfixed
   assert_failure 1

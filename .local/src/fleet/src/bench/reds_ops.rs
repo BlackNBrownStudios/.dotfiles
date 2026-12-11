@@ -13,7 +13,7 @@
 //!   one compact row a line, from the queue items' array on stdin. `--live` is a file of keys, one
 //!   a line; `--holds` the hold records, one a line; `--parsed` `notes row parse`'s line for each
 //!   title, in reds-titles' order; `--routed` `<route> TAB <title>` lines, `--quarantined` `<epoch>
-//!   TAB <watch>` lines and `--rowed` `<id> TAB <lowercased text>` lines of the open agent-board
+//!   TAB <watch>` lines and `--rowed` `<id> TAB <lowercased text>` lines of the open or started agent-board
 //!   rows; each watch's last trip is read from its `.since` in DIR.
 //! - `reds-counts --fix EPOCH --partial RC` and `reds-table --days N --backs B`: those rows, read
 //!   on stdin, as the reds KPI lines (`?` for reds_unfixed when RC is not 0) and as cmd_reds' text
