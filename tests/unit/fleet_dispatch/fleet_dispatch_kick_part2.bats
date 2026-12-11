@@ -180,8 +180,7 @@ echo \"game-agent-\$k\""
     started_item "$s" "lab:$s"
     sed -i "s/^started: .*/started: $(date -u +%Y-%m-%dT%H:%M:%SZ)/" "$(qitem running "$s")"
   done
-  run bash -c 'source "$1/.local/lib/exit-codes.sh" 2>/dev/null
-    eval "$(sed -n "/^fresh_starts() {/,/^}/p" "$1/.local/src/fleet-dispatch/lib/pass.sh")"
+  run bash -c 'source "$1/.local/src/fleet-dispatch/lib/pass.sh"   # function definitions only
     TOTAL_LIVE=0; fresh_starts; echo "all $TOTAL_LIVE"
     TOTAL_LIVE=0; fresh_starts l1 l2; echo "left $TOTAL_LIVE"' _ "$REPO_ROOT"
   assert_success
