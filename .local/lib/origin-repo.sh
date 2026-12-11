@@ -115,6 +115,9 @@ origin_store_name() {
 # the walk. [listed], a JSON array of lowercased slugs, ends it at the first kept slug it names.
 repo_moved() {
   local dir="${XDG_CACHE_HOME:-$HOME/.cache}/repo-moved" to=$1 next key file tmp hop moved=1
+  # mechanism: a kept move only saves a GitHub call, so one past a month is asked again; dropped before
+  # any read, so an old answer is never followed
+  [ ! -d "$dir" ] || find "$dir" -maxdepth 1 -type f -mtime +30 -delete 2>/dev/null || true
   # bounded: a repo moved more than four times keeps the slug of its fourth kept move
   for hop in 1 2 3 4; do
     [ "$hop" = 1 ] || [ -z "${2:-}" ] || ! jq -e --arg r "${to,,}" 'index($r)' <<<"$2" >/dev/null || break
@@ -123,15 +126,11 @@ repo_moved() {
       next=$(<"$file") && to=$next moved=0 && continue
     fi
     next=$(gh api "repos/$to" --jq .full_name 2>/dev/null) && [ -n "$next" ] && [ "${next,,}" != "${to,,}" ] || break
-    # mechanism: a kept move only saves a GitHub call, so one past a month is asked again
-    {
-      mkdir -p "$dir" && find "$dir" -maxdepth 1 -type f -mtime +30 -delete &&
-        tmp=$(mktemp "$file.XXXXXX") && printf '%s\n' "$next" > "$tmp" && mv "$tmp" "$file"
-    } 2>/dev/null || true
+    { mkdir -p "$dir" && tmp=$(mktemp "$file.XXXXXX") && printf '%s\n' "$next" > "$tmp" && mv "$tmp" "$file"; } 2>/dev/null || true
     to=$next moved=0
     break
   done
-  [ "$moved" = 0 ] || return 1
+  [ "$moved" = 0 ] && [ "${to,,}" != "${1,,}" ] || return 1
   printf '%s\n' "$to"
 }
 
