@@ -11,34 +11,20 @@ impl FeedRow {
     }
 }
 
-impl Totals {
-    /// Fill `running` and `queued` over the rows `doing` counts (a task on the human or agent
-    /// sheet, never an epic), and `agent_running` and `agent_queued` over the agent
-    /// board, whose other rows are open and wait.
-    pub(super) fn count_running(&mut self, rows: &[FeedRow]) {
-        let doing = |r: &&FeedRow| r.state == "doing" && r.on_board();
-        self.running = rows.iter().filter(doing).filter(|r| r.is_running()).count();
-        self.queued = self.doing - self.running;
-        let board = || {
-            rows.iter()
-                .filter(|r| r.on_agent_board() && r.state == "doing")
-        };
-        self.agent_running = board().filter(|r| r.is_running()).count();
-        self.agent_queued = board().count() - self.agent_running;
-        self.backlog =
-            (self.agent.saturating_sub(self.agent_running)).saturating_sub(self.agent_queued);
-    }
-}
-
-#[cfg(test)]
-impl Totals {
-    /// The totals with the per-profile split dropped, for a test that pins only the counts.
-    pub(super) fn without_profiles(self) -> Totals {
-        Totals {
-            profiles: vec![],
-            ..self
-        }
-    }
+/// Fill `t.running` and `t.queued` over the rows `doing` counts (a task on the human or agent
+/// sheet, never an epic), and `agent_running` and `agent_queued` over the agent board, whose other
+/// rows are open and wait.
+pub(super) fn count_running(t: &mut Totals, rows: &[FeedRow]) {
+    let doing = |r: &&FeedRow| r.state == "doing" && r.on_board();
+    t.running = rows.iter().filter(doing).filter(|r| r.is_running()).count();
+    t.queued = t.doing - t.running;
+    let board = || {
+        rows.iter()
+            .filter(|r| r.on_agent_board() && r.state == "doing")
+    };
+    t.agent_running = board().filter(|r| r.is_running()).count();
+    t.agent_queued = board().count() - t.agent_running;
+    t.backlog = (t.agent.saturating_sub(t.agent_running)).saturating_sub(t.agent_queued);
 }
 
 #[cfg(test)]
@@ -56,7 +42,7 @@ mod tests {
         write_agent_sheet(&dir, "# demo - agent board\nVersion: v0.3.0\n\n## Tasks\n- [ ] fix(fleet): a row <!-- id:dm-8 -->\n");
         let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
         let (proj, rows) = feed_for_dir("bnb", "demo", &dir, today);
-        let t = Totals::of(&rows, std::slice::from_ref(&proj));
+        let t = totals_of(&rows, std::slice::from_ref(&proj));
         let want = ProfileTotal {
             profile: "bnb".into(),
             agent: 1,
@@ -97,7 +83,7 @@ mod tests {
             [Some("dm-2"), Some("dm-3")],
             "an open row with a stale run: is not running"
         );
-        let t = Totals::of(&rows, std::slice::from_ref(&proj));
+        let t = totals_of(&rows, std::slice::from_ref(&proj));
         assert_eq!(
             (t.doing, t.running, t.queued),
             (4, 2, 2),

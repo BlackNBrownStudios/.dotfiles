@@ -29,8 +29,8 @@
 
 use crate::config::Profile;
 use crate::ingest::{self, Event};
-use crate::logging::Logger;
 use crate::{md, project_tasks, projects, sheet};
+use agent_core::cli::Logger;
 use anyhow::{bail, Result};
 use std::fs;
 

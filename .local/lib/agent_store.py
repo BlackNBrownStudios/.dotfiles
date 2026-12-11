@@ -10,6 +10,8 @@ that writer. How to add a store: ARCHITECTURE.md, "Stores".
                                   process's (agent-core's `store::under`); reads no $AGENT_STORE_DIR
     store_dir(name, write=False)  <root>/<name>; StoreError for a name the registry lacks, or for
                                   write=True from a file the store does not name as its writer
+    load_json(path)               the parsed JSON file (a str or Path), None when it is missing, unreadable
+                                  or not JSON: the read of a snapshot or a record in a store
 
 The writer is the file whose code calls store_dir, matched by its path inside its repo, as in the
 shell helper: `private:<path>` names one in the private overlay, and `skill:<name>` no script.
@@ -63,3 +65,11 @@ def store_dir(name, write=False):
         if not any(caller.endswith("/" + w) for w in mine):
             raise StoreError(f"{caller} does not write '{name}'; its writer is {','.join(ws) or 'none'} ({registry_path()})")
     return os.path.join(root(), name)
+
+
+def load_json(path):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError, TypeError):
+        return None

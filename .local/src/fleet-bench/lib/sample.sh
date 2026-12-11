@@ -6,7 +6,9 @@
 # A row held open on the human's word (kept.jq, the shepherd's definition) is sampled held: true, so
 # window_stats counts its STALLED minutes as HELD, not as the fleet's stall (ar-5151: the 11-23 Stalled
 # row named dotfiles-agent-14, labelled manual by the human, at 23.7h). A row a failed source fed
-# (fleet-sessions `blind`) is sampled blind: true and counted BLIND, not STALLED (ar-5878).
+# (fleet-sessions `blind`) is sampled blind: true and counted BLIND, not STALLED (ar-5878). A row the shepherd
+# paged the human about after a failed takeover (`takeover_paged`) is sampled paged: true: it waits on the
+# human, so the fleet-bottleneck watch's stall now (stalled_now_min) leaves it out (ar-8560).
 # Status 2 when the reader says the state document is stale or missing (its status 1, fleet_state_rows'
 # contract: fleet-state's red to fix), 1 for any other failure: a reader that crashed or could not parse a
 # fresh document, or a step of this sampler. jq's own statuses (2 parse, 5 runtime) are folded into 1.
@@ -20,7 +22,8 @@ sample_rows() {
     select(type == "object" and (.session_id // "") != "" and (.bucket | IN("NIGHTLY", "CHECKOUT", "SHARED") | not))
     | {epoch: $t, at: ($t | iso), session_id, target, project, bucket,
        phases_done, phases_total, next_phase, finished: (.finished // false), idle_min, active_min,
-       context_tokens, nudged, escalated, pr, plan_file, held: kept} + (if .blind == true then {blind: true} else {} end)' <<<"$doc" || return 1
+       context_tokens, nudged, escalated, pr, plan_file, held: kept} + (if .blind == true then {blind: true} else {} end)
+       + (if .takeover_paged == true then {paged: true} else {} end)' <<<"$doc" || return 1
 }
 
 # new_estimates <now> -> an estimate for every live, unfinished session with a phase count
@@ -199,7 +202,7 @@ cmd_accuracy() {
 # window_stats <now> [since] -> one JSON object per session seen since <since> (default: the
 # window): phases ticked, minutes per bucket (each sample owns the gap to the next one,
 # capped; a STALLED sample the human held open, held: true, is HELD, one a failed source fed,
-# blind: true, BLIND, never stalled_min),
+# blind: true, BLIND, never stalled_min), the unbroken stall up to its newest sample (stalled_now_min),
 # nudges and escalations (a flag turning on), peak context, first and last sample.
 window_stats() {
   local since=${2:-$(( $1 - BENCH_WINDOW_H * 3600 ))}

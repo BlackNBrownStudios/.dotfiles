@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # A part of fleet_dispatch_reap_ended.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 168 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 183 (main run 48349454627's per-test JUnit times for these tests, plus about 15 for the ar-8628 test; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 load 'fleet_dispatch_reap_ended'
@@ -305,4 +305,27 @@ load 'fleet_dispatch_reap_ended'
   run cmd_reap
   assert_output --partial 'requeued queue item cx'
   assert_not_called 'start --item cx'
+}
+
+
+# 2026-12-09 (ar-8628): ar-8356 ran on hp-victus with Claude ids and a tmux session recorded, and its session ended
+# with the item running and its PR in open_pr:. The holder's store could not reach origin for 40 minutes (the conflict #5382 fixed), so
+# every reap left it; the first pass after the store merged origin parked it in review on its open PR.
+@test "reap parks a worker's item whose tmux session is gone in review on its open PR once this store reaches origin (ar-8628)" {
+  pr_item OPEN
+  worker '2.0 16 1 50'
+  f=$(qitem running fix-crash)
+  sed -i 's/^pr: /open_pr: /; s/^session: .*/&\nhost: razer-laptop\nsessions: aaa-1 aaa-2/' "$f"
+  : > "$NOTES_FIXTURE/tmux.sessions.lab"
+  stub store-sync 'case " $* " in *" --bg "*) exit 0 ;; esac; [ ! -e "$NOTES_FIXTURE/origin-down" ]'
+  : > "$NOTES_FIXTURE/origin-down"
+  run cmd_reap
+  assert_success
+  [ -n "$(qitem running fix-crash)" ] || fail "settled a worker's item from a store that could not read origin"
+  grep -q 'queue item fix-crash left for the next pass' "$FLEET_DISPATCH_JOURNAL" || fail 'the item was not left by the freshness skip'
+  rm "$NOTES_FIXTURE/origin-down"
+  run cmd_reap
+  assert_success
+  [ -n "$(qitem review fix-crash)" ] || fail "a worker's item whose tmux session is gone was not released once origin answered"
+  grep -qF 'queue item fix-crash in review on its open PR o/game#12' "$FLEET_DISPATCH_JOURNAL" || fail "no log line for the review park"
 }

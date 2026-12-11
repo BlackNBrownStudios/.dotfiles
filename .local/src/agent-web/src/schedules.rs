@@ -31,7 +31,7 @@ pub struct Query {
 struct Shown<'a> {
     at: i64,
     rows: Vec<&'a Schedule>,
-    errors: &'a [String],
+    errors: &'a [hub_core::display::Shown],
     table: Summary,
 }
 

@@ -863,7 +863,7 @@ pub(crate) fn waits_on_parked(s: &Value) -> bool {
 /// The first line, whitespace squeezed, capped at `TEXT_MAX` chars.
 fn short(s: &str) -> String {
     let line = s.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
-    let t = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    let t = agent_core::lines::one_line(line);
     if t.chars().count() <= TEXT_MAX {
         return t;
     }
@@ -1248,7 +1248,7 @@ pub fn build(
     (h.needs, h.decisions) = by_decision(human);
     h.routed = routed;
     if let Some(q) = queue {
-        h.errors.extend(Shown::notes(&q.errors));
+        h.errors.extend(q.errors.iter().cloned());
     }
 
     match infra {

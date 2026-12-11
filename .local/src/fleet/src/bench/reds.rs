@@ -5,8 +5,8 @@
 //! not a string) fails the call, as it failed the jq.
 
 use super::kpi::put;
+use super::vals::{self, s};
 use super::R;
-use crate::clock;
 use crate::json::{self, head, Value};
 use std::cmp::Ordering;
 
@@ -34,12 +34,7 @@ pub struct Facts {
 /// jq's `ep` (fleet-bench's JQ_LIB): null and "" are no time, a string its epoch or none, and
 /// anything else fails as jq's `sub` does.
 pub fn ep(v: &Value) -> R<Option<f64>> {
-    match v {
-        Value::Null => Ok(None),
-        Value::Str(s) if s.is_empty() => Ok(None),
-        Value::Str(s) => Ok(clock::jq_epoch(s).map(|t| t as f64)),
-        other => Err(format!("{} is not a time", other.to_json())),
-    }
+    Ok(vals::ep(v)?.map(|t| t as f64))
 }
 
 /// `.key` where jq could index: an object's value, null's null; anything else fails.
@@ -137,10 +132,6 @@ fn pick(item: &Value, keys: &[&str]) -> Vec<(String, Value)> {
     keys.iter()
         .map(|k| (k.to_string(), item.at(k).clone()))
         .collect()
-}
-
-pub(super) fn s(t: &str) -> Value {
-    Value::Str(t.into())
 }
 
 /// What a merged cleanup did: its red went red again (a hold's merge), recovered (a hold fix

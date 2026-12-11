@@ -156,8 +156,11 @@ settle_board() {
 # It reports under fleet-bench's own name: under this unit's AGENTCTL_NAME its NOOP or WORKED became
 # this pass's, and ended a standing hold (held_since) at the top of every pass.
 triage_pass() {
-  local out
+  local out line
   out=$(AGENTCTL_NAME=fleet-bench fleet-triage triage 2>&1) || TRIAGE_FAILED=$(tail -n 1 <<<"$out" | cut -c1-100)
+  # The lines that name a row's key (a hold, an outbox send, a failed add, a row-less watch or alert) go to this log, so a
+  # red that got no row or item shows by its key here (ar-8684: playground-nightly named in no log).
+  while IFS= read -r line; do say "triage: ${line#triage: }"; done < <(grep -E '^(check\(|triage: |add failed for )' <<<"$out" | cut -c1-200 | awk 'NR<=40')
 }
 
 # pass_mark <step> -- add "<step> <s>s", the seconds since the last mark, to PASS_TIMES; main says the
@@ -250,11 +253,16 @@ cmd_kick() {
   if [ "$round" -ge "$rounds" ]; then
     kick_wake; settle "${SETTLED:-NOOP}" "kick: rounds used up, a wake landed during its last round (KICK_ROUNDS=$rounds); the next kick reads it"
   fi
-  # The workers' reasons from this kick's newest probe, under the lock as a pass writes them: written only at a
-  # pass's end, a cleared store conflict stayed on the bar for a whole 23-minute pass (2026-12-06, ar-7915). Beside
-  # a pass, or with no round that probed, the pass's own write covers it. The 7-day failure rates are the last
-  # snapshot's (--kick): a fresh one is a queue read of a week of done items on every kick.
-  if [ "$locked" = 1 ] && [ ${#HOST_PROBE[@]} -gt 0 ]; then hosts_write --kick || true; pass_mark hosts; fi
+  # The workers' reasons from this kick's newest probe: written only at a pass's end, a cleared store conflict stayed
+  # on the bar for a whole 23-minute pass (2026-12-06, ar-7915). Beside a pass too, whose own write may be half an hour
+  # off (ar-8793): each write is its own temp file moved over the last, so two writers never tear it. With no round
+  # that probed, the pass's write covers it. The 7-day failure rates are the last snapshot's (--kick): a fresh one is
+  # a queue read of a week of done items on every kick. Beside a pass the starts are done, so .beside is let go
+  # first: the next pass and kick wait on it, never on this write.
+  if [ ${#HOST_PROBE[@]} -gt 0 ]; then
+    [ "$locked" = 1 ] || exec {beside_fd}>&-
+    hosts_write --kick || true; pass_mark hosts
+  fi
   [ "$locked" = 0 ] || rm -f "$DIR/.kick"
   # Each step's seconds, as a pass says its own (main): a slow kick names its slow step.
   [ -z "$PASS_TIMES" ] || say "kick steps: $PASS_TIMES; ${SECONDS}s in all"
@@ -555,7 +563,7 @@ cmd_run() {
   [ -n "$TOTAL_LIVE" ] || { settle BLOCKED "live sessions unreadable: the fleet state document ($FLEET_STATE_FILE) is missing or older than $(state_stale_secs) s, or $DISPATCH_RUN_TYPES fails its check, so the pace target cannot be read"; head_skip state; return 0; }
   say "pace target: $TOTAL_LIVE of $TARGET live sessions (the live ones plus the Opus sessions the Claude spend has spare at pace)$NEEDS_NOTE"
   unpark_preempted; unpark_pr_waits
-  pass_room; pass_mark room
+  pass_room; pass_mark room; [ "$DRY" = 1 ] || { hosts_probe_write; pass_mark hosts; }
   # Fresh asks still on the board are queued first, so the preempt and the floors below see them (ar-3471).
   ask_top_up || JUDGE_RC=$ASK_JUDGE_RC JUDGE_WHY=$ASK_JUDGE_WHY; pass_mark asks
   # A full fleet is working, not blocked: NOOP, unless an urgent item or fresh ask may preempt a runner session

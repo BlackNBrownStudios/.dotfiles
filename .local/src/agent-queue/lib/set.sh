@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# agent-queue lib/set.sh: set, bump, rehome, retask, attribute, credit-of and grant-names (and the client guard on project=): editing an open item's fields, owners, priority, project and row.
+# agent-queue lib/set.sh: set, bump, rehome, retask, comment, attribute, credit-of and grant-names (and the client guard on project=): editing an open item's fields, owners, priority, project and row.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 cmd_bump() {
@@ -420,7 +420,7 @@ unstart_takes() {
 # --brief`), and the item's body is then the snapshot of the new task; a row that cannot be
 # rewritten leaves both as they were.
 cmd_retask() {
-  local slug="${1:?usage: agent-queue retask <slug> [task...]}" f text tmp was row prof flag=() words out
+  local slug="${1:?usage: agent-queue retask <slug> [task...]}" f text tmp was cm row prof flag=() words out
   shift
   if [ $# -gt 0 ]; then text="$*"; elif [ ! -t 0 ]; then text="$(cat)"; fi
   [ -n "$(printf '%s' "${text:-}" | tr -d '[:space:]')" ] || die "no task: pass it as arguments or on stdin"
@@ -444,12 +444,56 @@ cmd_retask() {
     [ -n "$f" ] && [ "$(state_of "$f")" = queued ] ||
       die "$slug started while its row was rewritten: row ${row#*:} has the new brief, its session the old; tell the session"
   fi
-  was="$(fm_body "$f" | awk 'NR==1')"
+  was="$(fm_body "$f" | awk 'NR==1')" cm="$(fm_comments "$f")"
   item_write_ok "$f"
   tmp="$(mktemp "$(dirname "$f")/.retask.XXXXXX")" || die "cannot write in $(dirname "$f")"
-  { awk '{ print } $0 == "---" { exit }' "$f"; printf '%s\n' "$text"; } > "$tmp" && mv -- "$tmp" "$f"
+  # The comment block is the human's word to the item, not its task: the new task keeps it.
+  { awk '{ print } $0 == "---" { exit }' "$f"; printf '%s\n' "$text"; [ -z "$cm" ] || printf '\n## Comments\n%s\n' "$cm"; } > "$tmp" && mv -- "$tmp" "$f"
   item_event item-set "$f" --why "task rewritten, was: $was"
   echo "$slug: task rewritten"
+}
+
+# comment <slug> [--by <author>] [text...] -- add one line, `<UTC time> <author>: <text>`, to an active item's
+# `## Comments` block (COMMENTS_AWK), from args or stdin like add, on one line. A comment is what the human (or an
+# agent) tells the item's next run: it stays on the item through a requeue, and `show --json` returns it as
+# `comments`, never in `task`, so a brief prints it once. A done item is refused: its run is over.
+# The author is the calling session's id or item (cancel_who), as cancel records cancelled_by:; a caller with
+# neither (the hub, agent-web, which drop both) names it with --by; only at a terminal (stderr a tty) is it `human`
+# by default, so a script or service that lost its session env cannot write as the human. A session's --by is refused.
+cmd_comment() {
+  local usage="usage: agent-queue comment <slug> [--by <author>] [text...]"
+  local slug="${1:?$usage}" by="" text="" who f cm line tmp
+  shift
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --by) by="${2:?--by needs an author}"; shift 2 ;;
+      --) shift; break ;;
+      -*) die "$usage" ;;
+      *) break ;;
+    esac
+  done
+  who="$(cancel_who)"
+  if [ -n "$who" ]; then
+    [ -z "$by" ] || die "comment --by is for a caller with no session or item: from a session the author is $who"
+    by="$who"
+  fi
+  if [ -z "$by" ]; then [ -t 2 ] && by=human || die "comment from a script or service needs --by <author>"; fi
+  [[ "$by" =~ ^[A-Za-z0-9][A-Za-z0-9._@/:-]*$ && "$by" != *: ]] || die "--by is one word of letters, digits and ._@/:- not ending in a colon: $by"
+  if [ $# -gt 0 ]; then text="$*"; elif [ ! -t 0 ]; then text="$(cat)"; fi
+  text="$(oneline "${text:-}" | tr -d '\001-\037\177')"
+  [ -n "$text" ] || die "no comment: pass it as arguments or on stdin"
+  line="$(now_utc) $by: $text"
+  lock
+  f="$(find_item "$slug")"; [ -n "$f" ] || die "nothing active with slug $slug: a done item's run is over"
+  cm="$(fm_comments "$f")"
+  item_write_ok "$f"
+  tmp="$(mktemp "$(dirname "$f")/.comment.XXXXXX")" || die "cannot write in $(dirname "$f")"
+  # The file without its trailing blank lines, then the line: under the block when there is one, else a new block.
+  { printf '%s' "$(cat -- "$f")"; [ -n "$cm" ] || printf '\n\n## Comments'; printf '\n%s\n' "$line"; } > "$tmp" && mv -- "$tmp" "$f" ||
+    { rm -f -- "$tmp"; die "$slug: the comment was not written"; }
+  unlock
+  item_event item-set "$f" --why "comment by $by"
+  echo "$slug: commented"
 }
 
 # attribute <slug> -- credit an item by the files its PR changed, repo-relative paths on stdin.

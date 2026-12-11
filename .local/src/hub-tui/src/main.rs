@@ -736,9 +736,13 @@ fn releases_cmd(args: Vec<String>) -> i32 {
             let paths = hub_core::builds::Paths::from_env();
             let b = hub_core::builds::read(&paths, Some(join), hub_core::jobs::now());
             r.with_builds(&b.rows);
+            r.errors.extend(
+                b.errors
+                    .iter()
+                    .map(|e| hub_core::display::Shown::note(&format!("build runs: {}", e.full()))),
+            );
             r.errors
-                .extend(b.errors.iter().map(|e| format!("build runs: {}", e.full())));
-            r.errors.extend(queue_error);
+                .extend(queue_error.map(|e| hub_core::display::Shown::note(&e)));
             match serde_json::to_string(&r) {
                 Ok(s) => println!("{s}"),
                 Err(e) => die(&format!("hub releases --json: {e}")),
@@ -877,12 +881,16 @@ fn print_releases(a: &mut App, section: Option<String>, w: usize, out: &mut impl
     a.open_query(section);
     let mut b = read_runs(a, &items, now);
     s.with_builds(&b.rows);
-    s.errors.extend(queue_error.clone());
+    s.errors.extend(
+        queue_error
+            .clone()
+            .map(|e| hub_core::display::Shown::note(&e)),
+    );
     b.errors
         .extend(queue_error.map(|e| hub_core::display::Shown::note(&e)));
     let on = a.rv.on();
     let mut lines = vec![innertabs::strip(
-        releases::tab(),
+        innertabs::of("releases"),
         on,
         &releases::flagged(&s),
         a.p,

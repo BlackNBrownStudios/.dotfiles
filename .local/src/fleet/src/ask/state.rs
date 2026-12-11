@@ -347,7 +347,7 @@ mod tests {
         }
         assert_eq!(text(&f), "id: A1\nstatus: cancelled\n");
         assert!(!marker(&root, ".changed"), "nothing written, nothing told");
-        fs::write(&f, "id: A1\nstatus: cancelled\nrouted_hold: h1\n").unwrap();
+        fs::write(&f, "id: A1\nstatus: cancelled\nrouted_row: h1\n").unwrap();
         assert!(record_answer(&root, &f, "hold", "done", &[], NOW).unwrap());
         assert!(
             !record_answer(&root, &f, "hold", "done", &[], NOW).unwrap(),

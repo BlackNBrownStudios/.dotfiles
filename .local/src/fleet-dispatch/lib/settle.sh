@@ -1047,8 +1047,11 @@ settle_closed() {
     echo "cancelled queue item $1 as done (PR $4 closed unmerged by decision)"
     return 0
   fi
-  agent-queue move "$1" "done" --status failed ${end[@]+"${end[@]}"} --if "$5" >/dev/null || return 0
-  note_add "$1" "$3" "PR $4 closed unmerged; session $2 ended${6:+ (end_reason: $6)}"
+  # The classifier read no end (no transcript on disk): the run still ended and its PR closed unmerged, so the
+  # failed close says `stopped`, never none, which fleet-bench counts as an uncaused close (ar-8501).
+  [ -n "${6:-}" ] || end=(--end stopped)
+  agent-queue move "$1" "done" --status failed "${end[@]}" --if "$5" >/dev/null || return 0
+  note_add "$1" "$3" "PR $4 closed unmerged; session $2 ended (end_reason: ${6:-stopped})"
   logline "reaped $2: session gone, queue item $1 failed: PR $4 closed unmerged"
   echo "failed queue item $1 (PR $4 closed unmerged)"
 }

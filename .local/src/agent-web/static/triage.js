@@ -109,7 +109,7 @@ function triHead(d) {
   const btn = (t, label, on) => `<button type="button" class="btn" data-t="${t}"${triPend(t, !on)}>${esc(label)}</button>`;
   const sw = (d?.inboxes || []).map(triSwitch).join(" ");
   // A failed re-read over kept rows is tblTab's stale part; these are the parts the review could not read.
-  const errs = errPanels((d?.errors || []).map((e) => `${NOT_READ}: ${e}`));
+  const errs = errPanels((d?.errors || []).map((e) => `${NOT_READ}: ${errText(e)}`));
   const said = tri.said ? (tri.said.ok ? `<div class="cline muted">${esc(tri.said.text)}</div>` : errPanel(tri.said.text)) : "";
   return `<div class="cline"><span class="muted">runner <a class="wl" href="${hrefTo("runner", "inbox-triage")}">inbox-triage</a>: ${runner}</span> ` +
     `${btn("propose", "Propose", true)} ${btn("apply", `Apply ${n} approved`, n > 0)}</div>` +

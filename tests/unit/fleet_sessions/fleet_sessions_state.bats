@@ -514,6 +514,41 @@ load 'common'
   [ "$(wc -l < "$FLEET_SHEPHERD_DIR/watch.log")" -eq 1 ]
 }
 
+@test "tick with FLEET_SESSIONS_PROFILE ends on one journal line with its wall and CPU time and each stage's (ar-8456)" {
+  bats_require_minimum_version 1.5.0
+  landed_fixture
+  export FLEET_SESSIONS_PROFILE="$BATS_TEST_TMPDIR/prof.tsv"
+  run --separate-stderr "$REPO_ROOT/.local/bin/fleet-sessions" tick
+  assert_success
+  assert_output ''
+  [ "$(grep -c . <<<"$stderr")" -eq 1 ]
+  local s
+  for s in sources parked remote rows main_rows checkout_rows shared_rows collect eta write_state; do
+    [[ "$stderr" =~ " $s "[0-9.]+/[0-9.]+ ]] || fail "no $s step in: $stderr"
+  done
+  [[ "$stderr" =~ ^"fleet-sessions: tick took "[0-9.]+"s wall "[0-9.]+"s cpu; " ]] || fail "$stderr"
+  # Off, a tick prints nothing.
+  unset FLEET_SESSIONS_PROFILE
+  run "$REPO_ROOT/.local/bin/fleet-sessions" tick
+  assert_success
+  assert_output ''
+}
+
+@test "a tick its unit's timeout stops still logs its line, as stopped, with the steps that finished (ar-8456)" {
+  bats_require_minimum_version 1.5.0
+  landed_fixture
+  export FLEET_SESSIONS_PROFILE="$BATS_TEST_TMPDIR/prof.tsv"
+  # The unit's timeout, played by agent-panel: once it has answered, it sends TERM to this test's tick, by the pid
+  # the tick recorded as it started (exec keeps it), never by a name another test's tick shares.
+  mv "$SANDBOX/bin/agent-panel" "$SANDBOX/bin/agent-panel.real"
+  printf '#!/usr/bin/env bash\n%q "$@"\nkill -TERM "$(cat %q)"\n' "$SANDBOX/bin/agent-panel.real" "$SANDBOX/tick.pid" > "$SANDBOX/bin/agent-panel"
+  chmod +x "$SANDBOX/bin/agent-panel"
+  run --separate-stderr bash -c 'echo $$ > "$1"; exec "$2" tick' _ "$SANDBOX/tick.pid" "$REPO_ROOT/.local/bin/fleet-sessions"
+  assert_failure 143
+  [ "$(grep -c 'fleet-sessions: tick' <<<"$stderr")" -eq 1 ] || fail "$stderr"
+  [[ "$stderr" =~ "fleet-sessions: tick was stopped after "[0-9.]+"s wall "[0-9.]+"s cpu; per step" ]] || fail "$stderr"
+}
+
 # The state document counts a session as live until a write drops it, so the wake an item's close writes can reach
 # a kick that still sees it (ar-5046). seed_live <n>: the previous tick's document, n sessions live in it.
 seed_live() {

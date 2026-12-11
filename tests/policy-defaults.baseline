@@ -127,7 +127,6 @@
 .local/lib/say.sh SAY_QUIET
 .local/lib/say.sh SAY_QUIET
 .local/lib/say.sh SAY_QUIET
-.local/lib/session-outcomes.sh SO_FORGEJO_GATE_WAIT
 .local/lib/session-outcomes.sh SO_REWORK_DAYS
 .local/lib/session-outcomes.sh SO_REWORK_VERIFY_DAYS
 .local/lib/store-auth.sh PROBE_TIMEOUT
@@ -225,7 +224,6 @@
 .local/src/agent-web/src/queue.rs QUEUE_SECS
 .local/src/agent-web/src/releases.rs CHECKS_SECS
 .local/src/agent-web/src/reports.rs CACHE_SECS
-.local/src/agent-web/src/reqlog.rs ERROR_BODY_MAX
 .local/src/agent-web/src/schedules.rs CACHE_SECS
 .local/src/agent-web/src/sessions.rs CACHE_SECS
 .local/src/agent-web/src/sessions.rs CAPACITY_SECS
@@ -297,7 +295,6 @@
 .local/src/fleet-bench/fleet-bench TRIAGE_LOG_HOURS
 .local/src/fleet-bench/fleet-bench TRIAGE_PROVES_MAX
 .local/src/fleet-bench/fleet-bench TRIAGE_SPENT_STALE_MIN
-.local/src/fleet-bench/fleet-bench TRIAGE_SYSTEM_SKILLS
 .local/src/fleet-bench/fleet-bench TRIAGE_WATCH_AFTER
 .local/src/fleet-bench/fleet-bench TRIAGE_WATCH_HIGH_AFTER
 .local/src/fleet-bench/fleet-bench WAKE_CALLS_TARGET

@@ -441,6 +441,18 @@ core_off_set() {
   esac
 }
 
+# core_gate <project> <id> <row text> -> core_off_set's reason for a row of a core project about to start, nothing when it
+# may. load_extras read the board's verdicts (CORE_ROW) in a fill's walk; a start outside it reads them once here and
+# leaves CORE_ROW as it was. rc 1 when that board read fails. Used by row_start_gate and, for an item already queued,
+# start_item_prep (ar-8752).
+core_gate() {
+  dispatch_off_project "${DISPATCH_CORE_PROJECTS:-}" "$1" || return 0
+  local CORE_ROW=$CORE_ROW feed
+  row_kind_set "$3"
+  [ -n "$CORE_ROW" ] || { feed=$(promote_feed) || return 1; CORE_ROW=$(core_row_ids "$feed"); }
+  core_off_set "$1" "$2" "$KIND"
+}
+
 # row_off_set <project> <key> <text> -> sets OFF to why the row may not dispatch whatever the judge says:
 # its kind (kind_off), or it is a parent, which closes when its children do. Nothing when it may. A
 # hand `fleet-dispatch start` reads none of this; promote refuses a parent itself (parent_gate). Every

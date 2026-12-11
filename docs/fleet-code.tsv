@@ -862,6 +862,8 @@ fleet-dispatch	lease_tenure	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	holder_row	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	host_rows	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	hosts_write	.local/src/fleet-dispatch/lib/hosts.sh
+fleet-dispatch	hosts_end_write	.local/src/fleet-dispatch/lib/hosts.sh
+fleet-dispatch	hosts_probe_write	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	cmd_hosts	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	unplaced_lacking	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	unplaced	.local/src/fleet-dispatch/lib/hosts.sh
@@ -1236,12 +1238,8 @@ fleet-bench	board_reads	.local/src/fleet-bench/lib/board.sh
 fleet-bench	cmd_churn	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	cmd_startup	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	cmd_effect	.local/src/fleet-bench/lib/kpi.sh
-fleet-bench	watch_sev	.local/src/fleet-bench/lib/reds.sh
-fleet-bench	watch_after	.local/src/fleet-bench/lib/reds.sh
 fleet-bench	watch_paused	.local/src/fleet-bench/lib/reds.sh
-fleet-bench	watch_tripped_since	.local/src/fleet-bench/lib/reds.sh
 fleet-bench	failed_units	.local/src/fleet-bench/lib/reds.sh
-fleet-bench	triage_alert_rows	.local/src/fleet-bench/lib/reds.sh
 fleet-bench	triage_rows	.local/src/fleet-bench/lib/reds.sh
 fleet-bench	log_lines	.local/src/fleet-bench/lib/reds.sh
 fleet-bench	triage_log_rows	.local/src/fleet-bench/lib/reds.sh

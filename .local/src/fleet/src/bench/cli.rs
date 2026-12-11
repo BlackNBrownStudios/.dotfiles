@@ -119,6 +119,8 @@ pub use crate::call::EX_USAGE;
 pub(super) enum Fail {
     Usage(String),
     Read(String),
+    /// A test op's false: exit 1, saying nothing (sentinel-watch.sh's predicates).
+    No,
 }
 
 impl From<String> for Fail {
@@ -137,7 +139,7 @@ pub(super) fn flags_only(c: &Call, known: &[&str]) -> Result<(), String> {
 }
 
 /// Refuses a flag outside `known`.
-fn known_flags(c: &Call, known: &[&str]) -> Result<(), String> {
+pub(super) fn known_flags(c: &Call, known: &[&str]) -> Result<(), String> {
     match c.flags.iter().find(|(k, _)| !known.contains(&k.as_str())) {
         Some((k, _)) => Err(format!("{}: no flag {k}", c.op)),
         None => Ok(()),
@@ -230,15 +232,12 @@ const ROUTE_FLAGS: [&str; 9] = [
 
 /// A routes op's settings and its words, exactly `n` of them (any number for `None`); `extra` are
 /// the op's own flags.
-fn routes_ctx<'a>(
+pub(super) fn routes_ctx<'a>(
     c: &'a Call,
     n: Option<usize>,
     extra: &[&str],
 ) -> Result<(routes::Ctx, &'a [String]), String> {
-    let known: Vec<&str> = ROUTE_FLAGS.iter().chain(extra).copied().collect();
-    if let Some((k, _)) = c.flags.iter().find(|(k, _)| !known.contains(&k.as_str())) {
-        return Err(format!("{}: no flag {k}", c.op));
-    }
+    known_flags(c, &[ROUTE_FLAGS.as_slice(), extra].concat())?;
     if let Some(n) = n.filter(|&n| n != c.words.len()) {
         return Err(format!("{} takes {n} words", c.op));
     }
@@ -1126,6 +1125,7 @@ pub fn run(args: &[String]) -> i32 {
             eprintln!("fleet-bench: store: {e}");
             1
         }
+        Err(Fail::No) => 1,
     }
 }
 

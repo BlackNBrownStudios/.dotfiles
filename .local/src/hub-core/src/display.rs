@@ -12,6 +12,7 @@
 use crate::{plans, text};
 
 use agent_core::fmt;
+use agent_core::lines::one_line;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -110,7 +111,7 @@ impl Shown {
         let raw = plans::words(raw);
         let t = text::title(raw);
         let whole = text::clean(raw).shown();
-        Shown::fit(Role::Title, &t.title, &one_line(&whole))
+        Shown::fit(Role::Title, &t.head, &one_line(&whole))
     }
 
     /// A name its author wrote to be read whole (a report's title): cleaned as any text is (ids,
@@ -380,10 +381,6 @@ pub mod read {
     pub fn next_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Shown>, D::Error> {
         with_opt(d, Role::Next, Shown::next)
     }
-}
-
-fn one_line(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// A number with its unit: `3 phases`, `1 phase`, `0/1 phases`.
@@ -1110,6 +1107,25 @@ mod tests {
                 "`{name}` is a FIELD_ROLES name, not a key"
             );
         }
+    }
+
+    /// The OPEN list holds no FIELD_ROLES name: every field a role names is a `Shown` in every
+    /// file, so a new raw `note` or `errors` fails the guard instead of joining a listed count.
+    #[test]
+    fn a_field_role_name_is_never_open() {
+        let list = prose_list();
+        let mut open: Vec<String> = list
+            .open
+            .keys()
+            .filter(|(_, name)| FIELD_ROLES.iter().any(|(r, _)| r == name))
+            .map(|(file, name)| format!("{file} {name}"))
+            .collect();
+        open.sort();
+        assert!(
+            open.is_empty(),
+            "FIELD_ROLES names still open in prose-fields.txt, move each to Shown:\n{}",
+            open.join("\n")
+        );
     }
 
     /// The briefing `Area` as it was before its `line` and `details` moved to `Shown`: a `line` and a

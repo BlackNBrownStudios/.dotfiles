@@ -46,9 +46,13 @@ lane_cached() {
     jq -c --argjson ttl "$LANE_FALLBACK_TTL" 'select(.by != "fallback" or now - (.cached_at // 0) < $ttl)' 2>/dev/null
 }
 
+# lane_cache <slug> <verdict json> [claude only 0|1] -- cache the verdict of an item no source could take for the rest of
+# the day; claude_only marks one whose route had claude alone to try (route rc 2), which claude_only_skip drops
+# unrouted while no account has room. A verdict cached before keeps its cached_at, so a fallback's TTL is not reset.
 lane_cache() {
   local d; d=$(date +%F); mkdir -p "$DIR"
-  { awk -F'\t' -v d="$d" -v s="$1" '$1 == d && $2 != s' "$LANE_CACHE" 2>/dev/null; printf '%s\t%s\t%s\n' "$d" "$1" "$(jq -c '.cached_at = (now | floor)' <<<"$2")"; } > "$LANE_CACHE.tmp" &&
+  # bounded: a 0 or 1 flag
+  { awk -F'\t' -v d="$d" -v s="$1" '$1 == d && $2 != s' "$LANE_CACHE" 2>/dev/null; printf '%s\t%s\t%s\n' "$d" "$1" "$(jq -c --argjson c "${3:-0}" '.cached_at //= (now | floor) | if $c == 1 then .claude_only = true else del(.claude_only) end' <<<"$2")"; } > "$LANE_CACHE.tmp" &&
     mv -f "$LANE_CACHE.tmp" "$LANE_CACHE"
 }
 
@@ -90,7 +94,7 @@ run_queue() {
 # taken at the pick and given back for a launch that did not start. A pass's main start loop (wake_loop) that
 # has used its room reads it again when a wake landed since it last did (pass_wake_room). Only a stop before
 # anything started is settled; a later one is said, so a pass that started a session still publishes WORKED.
-# A failed launch (any rc but 0, 3, 4, 5; cmd_start's rc 6, still live in a run of its own, reads as 4) is that item's own: its slug joins START_FAILED, it is dropped for the
+# A failed launch (any rc but 0, 3, 4, 5; cmd_start's rc 6, still live in a run of its own, and rc 7, a hold of its own pending, read as 4) is that item's own: its slug joins START_FAILED, it is dropped for the
 # rest of the process and the pass goes on as if it were not queued, however many fail, rc 0; start_failed_end
 # makes FAILED the outcome again when nothing started; DISPATCH_LAUNCH_FAIL_RUN (3) failures in a row with
 # none started between end the pass after its round, rc 1, so a fault every start hits stops at one round, not
@@ -99,9 +103,13 @@ run_queue() {
 # long") and started nothing, with 21 of 26 runnable, which held the queued age p90 at 667m (watch queue-age,
 # ar-4554); a second failed start still ended the pass (ar-6687).
 start_items() {
-  local items="$1" room="$2" n=0 taken=0 why fails=0 gated usage yielded cap fail_run=${DISPATCH_LAUNCH_FAIL_RUN:-3}
+  local items="$1" room="$2" n=0 taken=0 late_held=0 why fails=0 gated usage yielded cap fail_run=${DISPATCH_LAUNCH_FAIL_RUN:-3}
   local -a r_it r_host r_note r_slug r_harness r_floor r_verdict r_acct r_model r_door
+  # The core-only verdicts start_item_prep reads (core_gate), read once a pass, not once an item (ar-8752).
+  local CORE_ROW=$CORE_ROW core_feed
+  if [ -n "${DISPATCH_CORE_PROJECTS:-}" ] && [ -z "$CORE_ROW" ] && core_feed=$(promote_feed); then CORE_ROW=$(core_row_ids "$core_feed"); fi
   [ -z "${START_FAILED:-}" ] || items=$(jq -c --arg s "$START_FAILED" 'select(.slug as $x | ($s | split(" ") | index($x)) == null)' <<<"$items")
+  claude_only_skip
   while [ -n "$items" ] && { [ "$n" -lt "$room" ] || pass_wake_room "$n"; }; do
     gated='' usage=0 yielded='' cap=$room
     # Until a launch has worked this pass, or while launches fail, a round launches no more than the failures
@@ -123,8 +131,14 @@ start_items() {
     settle BLOCKED "${NO_ROOM:+$NO_ROOM, and }no queue item has a source with room it may run on: ${why%, }"
     return 0
   fi
-  # Every item this pass picked was started by someone else: the work moved, nothing failed.
-  [ "$n" -gt 0 ] || [ "$taken" -eq 0 ] || [ "${TRAINEE_PASS:-0}${BATCH_PASS:-0}${OTHER_PASS:-0}" != 000 ] || settle NOOP "another start took the $taken queue item(s) this pass picked"
+  # Every item this pass picked was started by someone else, or held after the pick (late_held, start_item_done): the
+  # work moved or waits, nothing failed.
+  if [ "$n" -eq 0 ] && [ "$taken" -gt 0 ] && [ "${TRAINEE_PASS:-0}${BATCH_PASS:-0}${OTHER_PASS:-0}" = 000 ]; then
+    why="another start took the $taken queue item(s) this pass picked"
+    [ "$late_held" -eq 0 ] || why="$late_held queue item(s) this pass picked wait on a hold set after the pick"
+    [ "$late_held" -eq 0 ] || [ "$late_held" -eq "$taken" ] || why="$why, and another start took $(( taken - late_held ))"
+    settle NOOP "$why"
+  fi
   [ "$n" -gt 0 ] && [ -n "$items" ] || return 0
   # A limit, not the machine, stopped the pass: say which, so the human can raise it (headroom).
   # Not on a floor past a full fleet: the pace target already holds the rest, by design. Not in a kick's serve
@@ -136,6 +150,44 @@ start_items() {
   settle WORKED "under-used: started $n, $limit is the limit while $(grep -c . <<<"$items") runnable wait and the gates are open (fleet-dispatch headroom)"; item_skip "$(head -n 1 <<<"$items")" pace
   [ "$DRY" = 1 ] || logline "under-used: started $n, $limit is the limit, $(grep -c . <<<"$items") runnable left"
   return 0
+}
+
+# claude_only_skip -- start_items' items less those claude alone may run (lane_cache's claude_only, read as lane_cached
+# reads a verdict) while no Claude account has room (acct_room rc 1), each held as "room" (item_skip) with one say line
+# and one NO_ROUTE entry for them all. Routed, each was refused the same way, one at a time: about 3 s an item through
+# pick_item and start_item_prep, so a kick round over about 100 of them ran 47 min (ar-8640). An item pinned to a
+# harness routes as before, and a short item (short_item) too unless the class floor is already open (SHORT_PASS),
+# as its own start may lift an account refused for its pace alone. Read once a call: an account a close frees mid-call
+# takes them at the next pass or kick round. Not in a dry run, which routes nothing, nor on the trainee floor. The cache
+# is the day's, so the first round of a day routes each item once more, as it asks model-lane again.
+claude_only_skip() {
+  [ "$DRY" = 0 ] && [ "${TRAINEE_PASS:-0}" = 0 ] && [ -n "$items" ] || return 0   # mechanism: a dry run's and the trainee floor's own marks
+  local only drop sel sp k it pl e rc=0 ACCT_ROWS='' ACCT_DIR='' ACCT_WHY='' ACCT_PAST_PACE=0
+  local -a keep=()
+  only=$(awk -F'\t' -v d="$(date +%F)" '$1 == d { print $2 "\t" $3 }' "$LANE_CACHE" 2>/dev/null |
+    # bounded: a numeric setting
+    jq -Rsc --argjson ttl "$LANE_FALLBACK_TTL" '[split("\n")[] | select(length > 0) | index("\t") as $i
+      | {s: .[:$i], v: (.[$i + 1:] | fromjson? // {})}
+      | select(.v.claude_only == true and (.v.by != "fallback" or now - (.v.cached_at // 0) < $ttl)) | .s]' 2>/dev/null)
+  [ -n "$only" ] && [ "$only" != '[]' ] || return 0
+  acct_room || rc=$?
+  [ "$rc" = 1 ] || return 0
+  sel='(.agent // "claude") as $a | ($a == "claude" or $a == "claude-cloud" or $a == (.routed // ""))
+    and (.slug as $s | any($o[0][]; . == $s)) and (.short != true or $sp == "1")'
+  sp=${SHORT_PASS:-0}   # mechanism: the class floor's own mark
+  drop=$(jq -c --slurpfile o <(printf '%s\n' "$only") --arg sp "$sp" "select($sel)" <<<"$items" 2>/dev/null)
+  [ -n "$drop" ] || return 0
+  items=$(jq -c --slurpfile o <(printf '%s\n' "$only") --arg sp "$sp" "select($sel | not)" <<<"$items")
+  k=$(grep -c . <<<"$drop")
+  # Only the items not stamped "room" yet: item_skip's own read is a process an item.
+  while IFS= read -r it; do item_skip "$it" room; done < <(
+    jq -c --slurpfile st <(awk -F'\t' '$2 == "room" { print $1 }' "$ITEM_SKIPS" 2>/dev/null | jq -Rsc 'split("\n") | map(select(length > 0))') \
+      'select(.slug as $s | any($st[0][]; . == $s) | not)' <<<"$drop")
+  pl=$([ "$k" = 1 ] || echo s)
+  say "not routed: $k queue item$pl claude alone may run, as no account has room ($ACCT_WHY)"
+  # One entry a pass: a pass's later start_items (the fill's) replaces an earlier one's.
+  for e in "${NO_ROUTE[@]}"; do [[ "$e" == *" claude alone may run (claude: no account has room)" ]] || keep+=("$e"); done
+  NO_ROUTE=("${keep[@]}" "$k item$pl claude alone may run (claude: no account has room)"); NO_ROOM=$ACCT_WHY
 }
 
 # start_units <item json> <host> <sign> -- take (-1) or give back (1) the run units an item's start holds:
@@ -724,10 +776,10 @@ start_run() {
 # and start_item_done. The quick part of a start, run one item at a time; the launch runs beside the round's others.
 # rc 0 when it is ready to launch (a dry run says what it would start and is ready too). rc 3 when usage cannot
 # be read, which ends the pass: the next item could not be routed either. rc 5 when no candidate it may run on
-# has room (an Opus item while only lazer-reserve has room, a pinned harness whose source is spent), or its
-# project is hidden here: the pass goes on to the next item, which may.
+# has room (an Opus item while only lazer-reserve has room, a pinned harness whose source is spent), its
+# project is hidden here, or its core project parks its row (core-only): the pass goes on to the next item, which may.
 start_item_prep() {
-  local it="$1" i="$2" slug verdict='' cached floor='' harness=claude
+  local it="$1" i="$2" slug verdict='' cached floor='' harness=claude rrc=0
   local ACCT_ROWS='' ACCT_DIR='' ACCT_WHY ACCT_PAST_PACE ACCT_RC=0 SHORT_PASS=${SHORT_PASS:-0}
   slug=$(jq -r .slug <<<"$it")
   r_slug[i]=$slug r_harness[i]='' r_floor[i]='' r_verdict[i]='' r_acct[i]='' r_model[i]='' r_door[i]=''
@@ -737,6 +789,15 @@ start_item_prep() {
   [ -z "$project" ] || project=$(project_lookup "$project") || project=$(jq -r '.project' <<<"$it")
   if [ -n "$project" ] && ! project_visible "$project"; then
     say "queue item $slug is in $project, a client's work project hidden on this machine: never started here"; item_skip "$it" hidden "$slug"; return 5   # the slug, not the headline: a client's words stay off this chain log
+  fi
+  # A core project (#dispatch/core) starts its core rows alone, and an item queued before its row was parked, or a land
+  # item sharing a parked row, waits here as promote would refuse the row (core_gate; dodginballs feat items started
+  # 2026-12-09, ar-8752). The row's own project is the one read, as BOARD_ROW_JQ reads it. An item with no board row was
+  # queued by hand or by a session, and no row verdict reads it.
+  local row core; row=$(jq -r '.row // ""' <<<"$it")
+  if [ -n "$row" ]; then
+    core=$(core_gate "${row%%:*}" "${row#*:}" "$(jq -r '.task // "" | split("\n")[0]' <<<"$it")") || core='core-only: notes board --json failed, so the core-only check has no board'
+    [ -z "$core" ] || { say "queue item $slug waits: $core"; item_skip "$it" core-only; return 5; }
   fi
   if [ "$DRY" = 1 ]; then say "would start queue item $slug: $(jq -r '"\(.project) \(.mode) \(.priority)"' <<<"$it")"; return 0; fi
   ! short_item "$it" || SHORT_PASS=1
@@ -751,12 +812,17 @@ start_item_prep() {
   fi
   # Today's verdict for an item no source could take skips it without asking model-lane again; a
   # start always classifies afresh, and cmd_start logs that verdict, so model-lane is asked once.
+  # route's rc 2, claude its one candidate, is kept on the cached verdict as claude_only (claude_only_skip).
   cached=$(lane_cached "$slug")
-  if [ -n "$cached" ] && ! route "$it" "$cached"; then :
+  [ -z "$cached" ] || route "$it" "$cached" || rrc=$?
+  if [ "$rrc" != 0 ]; then
+    # The trainee floor's route reads only the floor's harness (claude_only_cands), so it leaves the flag as it is.
+    [ "${TRAINEE_PASS:-0}" = 1 ] || [ "$(jq -r '.claude_only // false' <<<"$cached")" = "$([ "$rrc" = 2 ] && echo true || echo false)" ] || lane_cache "$slug" "$cached" "$(( rrc == 2 ))"   # mechanism: the trainee floor's own mark
   else
     item_pinned "$it" || cloud_routed "$slug" || verdict=$(lane_pick "$slug" claude)
     # A broken router is not a fact about the item: the next pass asks again.
-    route "$it" "$verdict" || { [ -z "$verdict" ] || lane_cache "$slug" "$verdict"; }
+    route "$it" "$verdict" || rrc=$?
+    [ "$rrc" = 0 ] || [ -z "$verdict" ] || lane_cache "$slug" "$verdict" "$(( rrc == 2 ))"
   fi
   if [ -z "$ROUTE_HARNESS" ]; then
     say "queue item $slug has no source with room it may run on: $ROUTE_WHY"
@@ -816,8 +882,8 @@ start_item_launch() {
 
 # start_item_done <i> <rc> -- publish what round item <i>'s launch did (start_round_one sets PICKED, PLACE_HOST
 # and PICK_NOTE to its own, and START_CAUSE to its launch's). rc 0 when it started (a dry run's would-start too). rc 4 when another start
-# (a hand start, say) took the item first, or a run of its own went live after the pick (cmd_start's rc 6): that is
-# not a failed launch, and the pass goes on. rc 1 when the
+# (a hand start, say) took the item first, a run of its own went live after the pick (cmd_start's rc 6), or a hold of
+# its own went pending after the pick (rc 7): that is not a failed launch, and the pass goes on. rc 1 when the
 # launch failed.
 start_item_done() {
   local i=$1 rc=$2 slug=${r_slug[$1]} harness=${r_harness[$1]} floor=${r_floor[$1]}
@@ -836,6 +902,10 @@ start_item_done() {
     # cmd_start refused it: a run of its own went live after the pick (item_live_why; runnable leaves out one live
     # before it). Another session holds it, as another start would: no launch failed.
     item_skip "$PICKED" live "$slug"; return 4
+  elif [ "$rc" -eq 7 ]; then
+    # cmd_start refused it: its hold:<resource> went pending after the pick (runnable leaves out one held before it).
+    # A planned wait, not a failed launch: FAILED here paged fleet-liveness on hold:ar-8003-landings (ar-8741).
+    late_held=$((late_held + 1)); say "queue item $slug waits on its hold, set after the pick; it stays queued until that clears"; return 4
   else
     PASS_GATE="a start failed"
     START_FAILED_WHY="could not start queue item $slug (exit $rc): ${START_CAUSE:-cmd_start said nothing on stderr}"

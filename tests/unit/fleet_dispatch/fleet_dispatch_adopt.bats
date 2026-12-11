@@ -230,7 +230,7 @@ case "$*" in *"--json closedAt,comments"*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.c
   adopt_closed adopt "closing, this went stale"
   run cmd_reap
   assert_output --partial 'failed queue item fix-crash (PR o/game#12 closed unmerged)'
-  assert_output --partial 'un-started game: gm-7 (queue item fix-crash ended failed)'
+  assert_output --partial 'un-started game: gm-7 (queue item fix-crash ended failed, stopped)'
   grep -qF -- '- [ ] chore(review)' "$NOTES_FIXTURE/rows.game.agent" || fail "row not handed back"
 }
 

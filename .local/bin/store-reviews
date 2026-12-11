@@ -28,14 +28,6 @@ ASC_AT=' def at: epoch // error("createdDate is no time");'
 
 # Timeout guard on every external call, in seconds.
 PROBE_TIMEOUT="${STORE_REVIEWS_TIMEOUT:-15}" # mechanism: a guard on each external call
-# release-state's read-only app keys: reviews are app information, not sales. Formats:
-# docs/operations/release-state.md, "Store credentials". Never the release keys.
-RBW_ASC=release_state_asc
-RBW_PLAY=release_state_play
-PLAY_SCOPE=https://www.googleapis.com/auth/androidpublisher
-PLAY_API=https://androidpublisher.googleapis.com/androidpublisher/v3
-ASC_API=https://api.appstoreconnect.apple.com/v1
-# Steam's public review endpoint: no key. It answers 302 to the store front for an app with no
 # Steam's public review endpoint: no key. It answers 302 to the store front for an app with no
 # public page yet. Valve publishes no limit for it (read 2026-11-15).
 STEAM_REVIEWS=https://store.steampowered.com/appreviews
@@ -63,16 +55,8 @@ for t in jq curl openssl; do
   command -v "$t" >/dev/null 2>&1 || die "$t is not installed"
 done
 
-MODE=json
-case "${1:-}" in
-  ""|--json) ;;
-  publish) MODE=publish ;;
-  -h|--help|help) usage 0 ;;
-  *) usage ;;
-esac
-
-TMP="$(mktemp -d)" || die "cannot make a scratch dir"
-trap 'rm -rf "$TMP"' EXIT
+prom_tool_mode "$@"
+prom_tool_scratch
 NOW="$(now_epoch)"
 SINCE=$((NOW - WINDOW_DAYS * 86400))
 
@@ -167,8 +151,8 @@ APPS="$(store_apps)" || die "could not read the store targets from $(project_map
 # error for each of its apps.
 has() { grep -q "\"store\":\"$1\"" <<<"$APPS"; }
 need=()
-has play && need+=(play "$RBW_PLAY" "$PLAY_SCOPE")
-has app_store && need+=(asc "$RBW_ASC")
+has play && need+=(play "$RBW_APP_PLAY" "$PLAY_SCOPE")
+has app_store && need+=(asc "$RBW_APP_ASC")
 [ "${#need[@]}" -eq 0 ] || store_tokens "${need[@]}" || true
 
 # Stores run side by side; one store's apps run in turn. The store name is its reader function.

@@ -21,56 +21,8 @@ pub const LANES: [&str; 2] = ["human", "agent"];
 /// The chip that lists each project's open rows as a tree, epic, story, subtask.
 pub const TREE: &str = "tree";
 
-/// One project, listed even with no open rows so a board can offer `add` on it.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Project {
-    pub profile: String,
-    pub project: String,
-    pub dir: String,
-    pub version: Option<String>,
-    /// Its maturity stage (notes-cli `projects::stage_of`); `None` with no stage tag, or from a
-    /// notes that predates it. A picker that files work leaves a `draft` out (stages.md).
-    pub stage: Option<String>,
-    pub open: usize,
-    /// The agent sheet's rows on its board, the AGENTS chip's (notes-cli
-    /// `board::FeedRow::on_agent_board`): the tiers line's Today.
-    pub agent_open: usize,
-    /// The human sheet's open feature epics aimed at a release (`#vX.Y.Z`), and the untagged
-    /// ones aimed at none; standing `<system> to standard` epics are in neither.
-    pub epic_open: usize,
-    pub epic_backlog: usize,
-    /// Lines waiting in the sheet's `## Inbox` for the triager.
-    pub inbox: usize,
-    /// The open version's release window (notes-cli `window::Sprint`), `None` with no window
-    /// recorded: then its agent board is the rolling Today tier alone.
-    pub sprint: Option<Sprint>,
-    /// Its window, agent board and feature epics in the CLI's words (notes-cli `board::tiers`),
-    /// so no surface formats them. `None` from a notes that predates it: then no line.
-    pub tiers: Option<String>,
-}
-
-/// A release window's rows still open of the rows it holds (its snapshot plus the interrupts
-/// that entered it): the tiers line's `Sprint O/C` and waybar's `S`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Sprint {
-    pub open: usize,
-    pub committed: usize,
-}
-
-impl Project {
-    /// Its window, agent board and feature epics, as the tiers line shows them.
-    pub fn agent_tiers(&self) -> Tiers {
-        Tiers {
-            sprint: self.sprint.unwrap_or_default(),
-            board: self.agent_open,
-            epics: self.epic_open,
-            epic_backlog: self.epic_backlog,
-            words: self.tiers.clone(),
-        }
-    }
-}
+/// The feed's wire types, defined once in agent-core: notes-cli writes them, this module reads them.
+pub use agent_core::board_feed::{ProfileTotal, Project, Sprint, Totals};
 
 /// The rows under an epic: open ones and closed ones, counted over the whole feed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -652,45 +604,6 @@ pub struct FocusOpen {
     pub open: usize,
 }
 
-/// The board's one count, the feed's `totals` (notes-cli `board::Totals`): every open row, open
-/// or doing, on the human and agent sheets, never a Focus, closed or held row, an epic, nor a parked agent row (an open
-/// row whose `#at/` date is ahead counts from that date): `open == agent + human`. Home's Board
-/// card and the waybar hover's `all lanes` line show `open`; the Projects strip and waybar's `T`
-/// show `agent`, the Today of the tiers line: the AGENTS chip's rows, never a held one.
-/// `sprint` is every release window summed, the tiers line's Sprint and waybar's `S`. No reader
-/// counts for itself. `epic_open` and `epic_backlog` are every project's.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Totals {
-    pub open: usize,
-    pub doing: usize,
-    /// `doing` split by whether its marker carries `run:` (notes-cli `board/running.rs`):
-    /// `running + queued == doing`. Absent from a notes that predates the split, so 0.
-    pub running: usize,
-    pub queued: usize,
-    /// The same split over the agent board (`agent`); its rest is open rows waiting.
-    pub agent_running: usize,
-    pub agent_queued: usize,
-    pub human: usize,
-    pub agent: usize,
-    /// Agent rows no item has picked up (the Flow rail's backlog, via fleet-bench's snapshot).
-    pub backlog: usize,
-    pub epic_open: usize,
-    pub epic_backlog: usize,
-    pub sprint: Sprint,
-    /// `agent` and `human` per profile (org), in feed order. Empty from a notes that predates it.
-    pub profiles: Vec<ProfileTotal>,
-}
-
-/// One profile's share of [`Totals`]' `agent` and `human` (notes-cli `board::ProfileTotal`).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ProfileTotal {
-    pub profile: String,
-    pub agent: usize,
-    pub human: usize,
-}
-
 /// The release windows, the agent board's rows and the human sheet's feature epics: the
 /// windows' Sprint, the board (Today), release epics (aimed at a release), and epics
 /// aimed at none (notes-cli `epics::strip_counts`). `words` is the one form every surface
@@ -703,6 +616,19 @@ pub struct Tiers {
     pub epics: usize,
     pub epic_backlog: usize,
     pub words: Option<String>,
+}
+
+impl Tiers {
+    /// A project's window, agent board and feature epics, as the tiers line shows them.
+    pub fn of(p: &Project) -> Tiers {
+        Tiers {
+            sprint: p.sprint.unwrap_or_default(),
+            board: p.agent_open,
+            epics: p.epic_open,
+            epic_backlog: p.epic_backlog,
+            words: p.tiers.clone(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -725,7 +651,8 @@ pub struct Feed {
     pub focus: Vec<FocusOpen>,
     /// What a board read could not join on (`sheet_view::feed`: the stats, the queue), so a
     /// row with no forecast or queue state says why.
-    pub errors: Vec<String>,
+    #[serde(deserialize_with = "crate::display::read::notes")]
+    pub errors: Vec<Shown>,
     /// One line per open release window and per sprint queued behind one (notes-cli
     /// `board::FeedSprint`), in the CLI's words:
     /// `<project> <version> <done>/<committed> cut <day time> build <state>`, so no surface
@@ -916,11 +843,11 @@ fn row_title(home: &str, text: &str) -> (String, String) {
         return (words, summary);
     }
     let t = crate::text::title(text);
-    let title = match t.title.is_empty() {
+    let title = match t.head.is_empty() {
         true => text.trim().to_string(),
-        false => t.title,
+        false => t.head,
     };
-    (title, t.summary)
+    (title, t.rest)
 }
 
 pub fn feed(runner: &dyn Runner) -> Result<Feed, String> {

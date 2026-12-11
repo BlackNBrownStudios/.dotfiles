@@ -4,7 +4,8 @@
 # When or Block. A line is a whole-line comment or ends in ` # comment`.
 #
 # key <name>: a field name that carries an id, path, key, state or time, never words a person reads,
-#   allowed in every file. A name in display::FIELD_ROLES is never a key.
+#   allowed in every file. A name in display::FIELD_ROLES is never a key
+#   and never open.
 # open <file> <field> <n>: n fields of that name in that file (counted per file, not per struct),
 #   still raw. The list only shrinks: the guard fails on a field not listed, on an entry that counts
 #   more than the file holds, and on a name listed twice.
@@ -26,6 +27,7 @@ key budget_reset_at
 key by
 key channel
 key channels
+key check_kind
 key ci
 key ci_url
 key class
@@ -40,6 +42,7 @@ key currency
 key cut_workflow
 key date
 key day
+key deps
 key dept
 key dir
 key drift_day
@@ -78,6 +81,7 @@ key job
 key key
 key keys
 key kind
+key labels
 key lane
 key last_day
 key level
@@ -280,7 +284,6 @@ open burn.rs head 2
 open burn.rs held 1
 open burn.rs name 1
 open burn.rs no_data 1
-open burn.rs note 1
 open burn.rs reasons 1
 open burn.rs stale 1
 open burn.rs text 1
@@ -320,15 +323,12 @@ open ci.rs head 1
 open ci.rs line 1
 open ci.rs missing 1
 open ci.rs name 2
-open ci.rs labels 1
 open ci.rs pending_line 1
 open ci.rs red 1
 open ci.rs set 2
 open ci.rs slot 1
 open ci.rs unread 1
 open ci.rs why 1
-open ci/pool_match.rs labels 1
-open ci/pools.rs labels 2
 open ci/pools.rs name 1
 open class_history.rs strip 1
 open costs.rs langfuse_error 1
@@ -519,7 +519,6 @@ open jobpods.rs line 1
 open jobpods.rs name 1
 open jobpods.rs trees 1
 open jobs/mod.rs detail 1
-open jobs/mod.rs errors 1
 open jobs/mod.rs name 2
 open jobs/mod.rs result 1
 open jobs/systemd.rs exit 1
@@ -527,7 +526,6 @@ open jobs/systemd.rs name 1
 open jobs/systemd.rs outcome 1
 open jobs/systemd.rs result 1
 open junit.rs artifacts 1
-open junit.rs errors 1
 open junit.rs event 1
 open junit.rs label 1
 open junit.rs message 1
@@ -535,7 +533,6 @@ open junit.rs name 1
 open junit.rs result 1
 open lanes.rs ci_empty 1
 open lanes.rs clipped 1
-open lanes.rs errors 1
 open lanes.rs label 1
 open lanes.rs link 1
 open lanes.rs release_empty 1
@@ -544,13 +541,11 @@ open log_bench.rs name 1
 open log_bench.rs phase 1
 open log_bench.rs target 1
 open machine_page.rs conclusion 1
-open machine_page.rs errors 1
 open machine_page.rs head 1
 open machine_page.rs names 1
 open machine_page.rs now 1
 open machine_page.rs slot 1
 open machine_page.rs slots_head 1
-open machines.rs free 1
 open machines.rs place 1
 open machines.rs rebooted 1
 open machines.rs running 1
@@ -575,7 +570,6 @@ open outbox.rs text 2
 open outbox.rs why 1
 open outcomes.rs why 1
 open page.rs check_groups 1
-open page.rs errors 1
 open page.rs flow_line 1
 open page.rs head 1
 open page.rs items 1
@@ -607,7 +601,6 @@ open pipeline.rs verdict 2
 open pipeline.rs why 2
 open pipelines.rs conclusion 1
 open pipelines.rs crons 1
-open pipelines.rs errors 2
 open pipelines.rs event 1
 open pipelines.rs jobs 1
 open pipelines.rs last_result 1
@@ -617,11 +610,9 @@ open pipelines.rs pipeline 1
 open pipelines.rs purpose 1
 open pipelines.rs trigger 1
 open pipelines.rs why 1
-open pool_page.rs errors 2
 open pool_page.rs head 1
 open project_lists.rs why 1
 open project_releases.rs cut_text 1
-open project_releases.rs errors 1
 open project_releases.rs legacy_says 1
 open project_releases.rs line_text 3
 open project_releases.rs live_text 1
@@ -629,12 +620,9 @@ open project_releases.rs progress_text 1
 open project_releases.rs released_text 1
 open project_releases.rs status_text 1
 open project_releases.rs text 1
-open project_sprints.rs cut 1
-open project_sprints.rs line 2
-open project_sprints.rs timing 1
+open project_sprints.rs line 1
 open projects.rs dept_tabs 1
 open projects.rs dispatch 1
-open projects.rs errors 1
 open projects.rs goal 2
 open projects.rs inbox 1
 open projects.rs intake 2
@@ -664,7 +652,6 @@ open quarantine.rs test 2
 open queue.rs after 1
 open queue.rs cancel_why 1
 open queue.rs cancelled_by 1
-open queue.rs errors 1
 open queue.rs header 1
 open queue.rs outcome 1
 open queue.rs partial 1
@@ -733,11 +720,9 @@ open releases.rs build 2
 open releases.rs channels_text 1
 open releases.rs coverage 1
 open releases.rs coverage_text 1
-open releases.rs deps 1
 open releases.rs deps_text 1
 open releases.rs ended_text 1
 open releases.rs error 2
-open releases.rs errors 1
 open releases.rs gaps 1
 open releases.rs label 1
 open releases.rs ladder 1
@@ -775,18 +760,15 @@ open run_detail.rs cost_text 2
 open run_detail.rs coverage 1
 open run_detail.rs coverage_text 1
 open run_detail.rs header 1
-open run_detail.rs labels 1
 open run_detail.rs name 4
 open run_detail.rs steps_text 1
 open run_detail.rs took_text 1
 open run_detail.rs wait_text 1
 open run_page.rs compared 1
-open run_page.rs errors 2
 open run_page.rs failing 1
 open run_page.rs label 1
 open run_page.rs message 1
 open run_page.rs name 4
-open run_page.rs deps 1
 open run_page.rs notes 1
 open run_page.rs place 1
 open run_page.rs reached 1
@@ -802,12 +784,10 @@ open schedules.rs before 1
 open schedules.rs conclusion 1
 open schedules.rs crons 1
 open schedules.rs error 2
-open schedules.rs errors 1
 open schedules.rs failed 1
 open schedules.rs failed_jobs 1
 open schedules.rs inside 1
 open schedules.rs name 4
-open schedules.rs deps 1
 open schedules.rs open 1
 open schedules.rs page 1
 open schedules.rs purpose 2
@@ -825,10 +805,8 @@ open session_actions.rs pane 1
 open session_actions.rs server 1
 open session_actions.rs target 1
 open session_actions.rs words 1
-open session_page.rs errors 1
 open session_page.rs fact 1
 open session_page.rs idle 1
-open session_page.rs labels 1
 open session_page.rs name 1
 open session_page.rs outcome 1
 open session_page.rs target 1
@@ -836,7 +814,6 @@ open session_page.rs task 1
 open session_page.rs text 1
 open session_table.rs activity 1
 open session_table.rs close 1
-open session_table.rs errors 1
 open session_table.rs item 1
 open session_table.rs reason 1
 open session_table.rs target 1
@@ -853,7 +830,6 @@ open settings.rs error 1
 open settings.rs group 1
 open settings.rs in_force 1
 open settings.rs label 1
-open settings.rs note 1
 open settings.rs reader 1
 open settings.rs reason 1
 open settings.rs rule 1
@@ -907,7 +883,6 @@ open sites.rs skipped 1
 open sites.rs unlisted 1
 open space.rs changelog_head 1
 open space.rs code 1
-open space.rs errors 1
 open space.rs goal 2
 open space.rs last_cut 1
 open space.rs root 1
@@ -920,7 +895,6 @@ open spend_history.rs in_group 1
 open spend_history.rs item 1
 open spend_history.rs label 1
 open spend_history.rs name 1
-open spend_history.rs note 1
 open spend_history.rs origin 1
 open spend_history.rs outside 1
 open spend_history.rs per_day 1
@@ -932,7 +906,6 @@ open spend_history.rs vs_prev 1
 open spend_history.rs who 1
 open spend_history.rs why 2
 open sprint_page.rs cut 1
-open sprint_page.rs errors 2
 open sprint_page.rs group 3
 open sprint_page.rs head 1
 open sprint_page.rs locked 1
@@ -947,7 +920,6 @@ open stack.rs command 1
 open stack.rs confidence 1
 open stack.rs description 2
 open stack.rs detail 1
-open stack.rs errors 1
 open stack.rs event 1
 open stack.rs flow 1
 open stack.rs form 1
@@ -982,7 +954,6 @@ open stages.rs projects_says 1
 open stages.rs question 1
 open stages.rs requirement 1
 open stages.rs requirements_says 1
-open stages.rs says 1
 open stages.rs skills 1
 open table.rs clear 1
 open table.rs legend 1
@@ -993,7 +964,6 @@ open table.rs q 3
 open table.rs value 1
 open tasks.rs answer 1
 open tasks.rs blocked 1
-open tasks.rs errors 1
 open tasks.rs filed 1
 open tasks.rs forecast 1
 open tasks.rs hold 1
@@ -1013,18 +983,14 @@ open tasks.rs verdict 1
 open tasks.rs why 1
 open tasks.rs words 1
 open tasks.rs worker 1
-open tasks/sprints.rs build 2
-open tasks/sprints.rs cut 2
+open tasks/sprints.rs build 1
+open tasks/sprints.rs cut 1
 open tasks/sprints.rs done 1
 open tasks/sprints.rs finish 1
 open tasks/sprints.rs left 1
-open tasks/sprints.rs line 1
-open tasks/sprints.rs locked 1
-open tasks/sprints.rs start 1
-open text.rs summary 1
+open text.rs head 1
+open text.rs rest 1
 open text.rs text 1
-open text.rs title 1
-open timeline.rs errors 1
 open timeline.rs line 1
 open timeline.rs notes 2
 open timeline.rs subject 1
@@ -1039,7 +1005,6 @@ open version_page.rs assignee 1
 open version_page.rs assignee_state 1
 open version_page.rs cut_text 1
 open version_page.rs due_text 1
-open version_page.rs errors 1
 open version_page.rs fixing 1
 open version_page.rs opened_text 1
 open version_page.rs reached_text 1
@@ -1057,7 +1022,6 @@ open workload.rs notes 1
 open workload.rs other_line 1
 open workload.rs sub 1
 open workload.rs value 1
-open worklog.rs errors 1
 open worklog.rs items_from 1
 open worklog.rs prs_from 1
 open worklog.rs when 1

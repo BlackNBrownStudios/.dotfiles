@@ -78,7 +78,7 @@ load 'common'
   refute_output --partial 'none'
 }
 
-@test "triage: a quoted or commented severity files with the patience and tag watch_severity gives" {
+@test "triage: a quoted or commented severity files with the patience and tag its manifest severity gives" {
   triage_setup
   watch quoted TRIP -1000 '"high"'
   watch commented TRIP -1000 "'urgent' # page on-call"
@@ -992,6 +992,24 @@ final_item() {
   assert_output --partial "check(watch): links tripped since: sent to the outbox, where inbox-triage files it"
   assert_output --partial '1 queued as red fixes'
   # the exit 1 test above is the control: any other exit is still a failed add
+  refute_output --partial 'add failed for check(watch): links'
+  run outcome
+  refute_output --partial FAILED
+}
+
+# ar-8684: exit 4 with "inboxed earlier" is a key an open outbox line or a triage drop within a week already
+# stands for: nothing was written, so the tripped watch has no row, and the pass says so by its key. The
+# row-less watch gets no red item, and says that too (a silent skip hid playground-nightly).
+@test "triage: a tripped watch held as inboxed earlier is named with its hold and its missing row" {
+  log_triage_setup
+  lock_route
+  watch links TRIP -25200 high
+  route 'watch.: (links) tripped' agent fix-red 'fix the links'
+  printf '#!/usr/bin/env bash\nif [ "$4" = add ] && [[ "$5" == *"check(watch): links"* ]]; then echo "inboxed earlier: check(watch): links tripped since"; exit 4; fi\nexec notes "$@"\n' > "$SANDBOX/bin/notes-held"
+  chmod +x "$SANDBOX/bin/notes-held"
+  BENCH_NOTES_CMD=notes-held run "$SUBJECT_TRIAGE" triage
+  assert_output --partial "check(watch): links tripped since: held, notes says 'inboxed earlier: check(watch): links tripped since': it has no row until inbox-triage files it"
+  assert_output --partial "triage: check(watch): links tripped since has no open board row, so no red item yet"
   refute_output --partial 'add failed for check(watch): links'
   run outcome
   refute_output --partial FAILED

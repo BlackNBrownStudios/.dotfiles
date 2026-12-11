@@ -1,7 +1,7 @@
 # shellcheck shell=bash disable=SC2034 # RUNNERS_HOLD_DIR and RUNNERS_HELD are read by the scripts that source this
 # runners-hold.sh - the agent-hold resources that stop oneshot runner starts, and their one reader.
 # agentctl@.service checks the same two in its ExecCondition (there %l is this host):
-#   runners          every machine: `agent-hold set runners "<why>"`, lifted by `agent-hold release runners`
+#   runners          every machine: `agent-hold set runners "<why>"` (a session adds --until), lifted by `agent-hold release runners`
 #   runners.<host>   this machine only: session-snapshot sets it before a reboot, while the fleet lease
 #                    moves the singletons to another machine. <host> is `uname -n` to its first dot,
 #                    systemd's %l and fleet-lease's name for the machine.

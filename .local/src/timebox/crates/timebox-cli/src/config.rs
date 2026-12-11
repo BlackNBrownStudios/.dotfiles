@@ -2,6 +2,8 @@
 //! `~/.config`, then the dotfiles copy, then a built-in default so the tool works on a
 //! fresh machine with zero setup. All fields `#[serde(default)]` for forward-compat.
 
+use agent_core::paths::expand_home;
+use agent_core::session::home;
 use anyhow::{Context, Result};
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -74,25 +76,11 @@ pub fn parse_task(s: &str) -> Result<Task, String> {
     })
 }
 
-fn home() -> PathBuf {
-    PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into()))
-}
-
-fn expand(s: &str) -> PathBuf {
-    if let Some(rest) = s.strip_prefix("~/") {
-        home().join(rest)
-    } else if s == "~" {
-        home()
-    } else {
-        PathBuf::from(s)
-    }
-}
-
 fn config_paths() -> Vec<PathBuf> {
     let mut v = Vec::new();
     if let Ok(p) = std::env::var("TIMEBOX_CONFIG") {
         if !p.is_empty() {
-            v.push(expand(&p));
+            v.push(expand_home(&p));
         }
     }
     v.push(home().join(".config/timebox/config.toml"));
@@ -131,7 +119,7 @@ pub fn resolve() -> Result<Config> {
     let state_dir = raw
         .state_dir
         .as_deref()
-        .map(expand)
+        .map(expand_home)
         .unwrap_or_else(|| home().join(".local/state/timebox"));
 
     let default_lap_s = match raw.default_lap.as_deref() {
@@ -139,7 +127,11 @@ pub fn resolve() -> Result<Config> {
         None => None,
     };
 
-    let sound_file = raw.sound_file.as_deref().map(expand).or_else(bundled_sound);
+    let sound_file = raw
+        .sound_file
+        .as_deref()
+        .map(expand_home)
+        .or_else(bundled_sound);
 
     let mut presets = BTreeMap::new();
     for (name, tasks) in &raw.presets {

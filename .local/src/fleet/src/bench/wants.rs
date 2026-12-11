@@ -3,8 +3,9 @@
 //! oldest open `#requested` agent row on the board feed. The field rules are documented at
 //! `wants_stats` and `oldest_requested` in chain.sh. Each reads the way the jq it replaced did.
 
-use super::lead::{each, entry_key, index};
+use super::lead::{entry_key, index};
 use super::pipeline::epoch;
+use super::vals::each;
 use crate::clock;
 use crate::json::{cmp, head, Value};
 use std::cmp::Ordering;

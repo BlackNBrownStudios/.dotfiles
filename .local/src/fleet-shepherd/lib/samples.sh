@@ -501,7 +501,9 @@ working_footer() {
 
 # idle_prompt <screen> -> exit 0 only on Claude's input box (the lines between the screen's last two
 # rules, the top one may carry the session's name) holding nothing but the prompt glyph, with no turn
-# running. A draft, a ghost suggestion, a dialog or a screen it cannot read all fail.
+# running. A draft, a ghost suggestion, a dialog or a screen it cannot read all fail. The one text Claude Code itself puts in
+# the box after an API Error, "Resend your message to try again", is a hint, not a draft: the box holding only it is idle, so the
+# nudge types over it (ar-8599). A draft that merely contains the words is still a draft.
 idle_prompt() {
   working_footer "$1" && return 1
   awk -v nb=$'\xc2\xa0' '
@@ -510,6 +512,8 @@ idle_prompt() {
     END {
       if (!r2 || r1 - r2 < 2) exit 1
       for (i = r2 + 1; i < r1; i++) { s = l[i]; gsub(/❯/, "", s); gsub(nb, " ", s); out = out s }
+      sub(/^[ \t]+/, "", out); sub(/[ \t]+$/, "", out)
+      if (out == "Resend your message to try again") out = ""
       exit (out ~ /[^ \t]/)
     }' <<<"$1"
 }

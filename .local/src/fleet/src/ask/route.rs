@@ -408,7 +408,7 @@ fn refused_unkeyed(env: &Env, ask: &Ask) -> bool {
     true
 }
 
-/// The same route for a pending action ask that post left with the human (the hold or the row
+/// The same route for a pending action ask that post left with the human (the row
 /// failed, the judge ran after post, or the type changed on a later judgment): sweep and rejudge call
 /// it. A question that is no audit only, as at post, one no queue item waits on (its answer releases
 /// that work, so the ask stays) and one no live session asked (it may be waiting on the ask). An
@@ -444,43 +444,14 @@ pub fn reroute_action(env: &Env, file: &Path) -> bool {
     action_routable(env, &ask) && route_physical(env, file, "sweep")
 }
 
-/// `agent-hold check --no-caller <hold>`'s exit.
-pub(crate) fn hold_exit(env: &Env, hold: &str) -> i32 {
-    let mut w = sys::words(env.ctx.s("AGENT_ASK_HOLD_CMD"));
-    w.extend(["check", "--no-caller", hold]);
-    sys::run(
-        &w,
-        &Opt {
-            quiet: true,
-            mute: true,
-            ..Opt::default()
-        },
-    )
-    .code
-}
-
-/// agent-hold reads the hold held (exit 1); free or unreadable reads as not.
-pub fn hold_stands(env: &Env, hold: &str) -> bool {
-    hold_exit(env, hold) == 1
-}
-
-/// agent-hold reads the hold free (exit 0); held or unreadable reads as not.
-pub fn hold_free(env: &Env, hold: &str) -> bool {
-    hold_exit(env, hold) == 0
-}
-
 /// The ask was routed and the human has not done the action yet: the sheet row it names is still
-/// open (`routed_row:`), or, on an ask routed before the row replaced the hold, its hold is still
-/// set (`routed_hold:`). One cancelled after it was routed (`routed_cancelled:`) stands for nothing: the act
+/// open (`routed_row:`). One cancelled after it was routed (`routed_cancelled:`) stands for nothing: the act
 /// is off, whatever its row says. A sheet that cannot be read is no proof the row closed, so it stands.
-pub fn routed_stands(env: &Env, ask: &Ask) -> bool {
+pub fn routed_stands(ask: &Ask) -> bool {
     if !ask.routed() || !ask.get("routed_cancelled").is_empty() {
         return false;
     }
-    match ask.get("routed_row") {
-        "" => hold_stands(env, ask.get("routed_hold")),
-        row => row_open(row),
-    }
+    row_open(ask.get("routed_row"))
 }
 
 /// The sheet row of ask `id` is still open, or the sheets cannot be read to say it closed.
