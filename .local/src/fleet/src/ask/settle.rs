@@ -137,15 +137,11 @@ fn settle_one(
     if env.queue().waits(ask.get("id")) {
         return None;
     }
-    // An option that sets a setting only the human applies: their click on agent-web answers it, so
-    // talk in the session does not cancel it (ar-8743).
-    if let Some(l) = pending_set(&ask) {
-        return Some(l);
-    }
     unsettled(env, f, &ask, owner, &full, text, sessions)
 }
 
-/// A reply that settles nothing in this pending ask: a shared ask lets only this session go, one
+/// A reply that settles nothing in this pending ask: one whose options set a setting stays for the
+/// human's click, a shared ask lets only this session go, one
 /// that names an option stays for the session to settle in chat, and any other is cancelled. The
 /// line it tells the session.
 fn unsettled(
@@ -159,6 +155,11 @@ fn unsettled(
 ) -> Option<String> {
     let (id, opts) = (ask.get("id"), ask.get("options"));
     let q = first(ask.get("question"), 120);
+    // An option that sets a setting only the human applies: their click on agent-web answers it, so
+    // talk in the session does not cancel it (ar-8743).
+    if let Some(l) = pending_set(ask) {
+        return Some(l);
+    }
     if sessions > 1 {
         // A shared blocker ask: other sessions still wait on it, so the reply only takes this one off.
         if let Err(e) = detach(env, f, owner) {
