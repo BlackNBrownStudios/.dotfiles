@@ -154,24 +154,23 @@ queue_gate() {
 # write to any open task's output file the same way (open_tasks, ar-9004); a worker's row has no output file to read.
 # idle_min and the wake and close reads keep the transcript's own idle.
 gate_log_idle() {
-  local idle="$5" age root
+  local idle="$5" age root logs="$FLEET_GATE_LOGS"
   local -a outs=()
-  # A shell that is no gate or test (job jobs or none) counts the write to any open task's output file on this host:
-  # a paced purge printing as it goes is working, not stalled (ar-9004, 2026-12-11 hp-victus dotfiles-agent-30).
-  if [ "$1" = - ] && [ "$2" = shell ] && { [ "$3" = jobs ] || [ "$3" = none ]; } && [ -n "${6:-}" ]; then
+  if [ "$1" = - ] && [ "$2" = shell ] && { [ "$3" = jobs ] || [ "$3" = none ]; }; then
+    # No gate or test: only an open task's own output file counts (not the worktree's gate logs), and only a row already idle
+    # past FLEET_IDLE_MIN is worth the transcript scan. The file's mtime is trusted, as a gate's is (ar-9004, 2026-12-11
+    # hp-victus dotfiles-agent-30: a paced purge printing as it went read STALLED).
+    [ -n "${6:-}" ] && [ "$idle" -ge "$FLEET_IDLE_MIN" ] || { echo "$idle"; return; }
     mapfile -t outs < <(open_tasks "$6" | cut -f2)
-    [ "${#outs[@]}" -gt 0 ] || { echo "$idle"; return; }
-    root="$(git -C "$4" rev-parse --show-toplevel 2>/dev/null)" || root="$4"
-    age="$(gate_log_min "$root" "${outs[@]}")"
-    [[ "$age" =~ ^[0-9]+$ ]] && [ "$age" -lt "$idle" ] && idle="$age"
-    echo "$idle"; return
+    logs=""
+  else
+    { [ "$1" = - ] || [ -n "${7:-}" ]; } && { [ "$2" = shell ] || [ "$2" = detached ]; } && { [ "$3" = gate ] || [ "$3" = test ]; } || { echo "$idle"; return; }
+    [ "$1" != - ] || [ -z "${6:-}" ] || mapfile -t outs < <(open_outputs "$6")
   fi
-  { [ "$1" = - ] || [ -n "${7:-}" ]; } && { [ "$2" = shell ] || [ "$2" = detached ]; } && { [ "$3" = gate ] || [ "$3" = test ]; } || { echo "$idle"; return; }
   if [ "$1" = - ]; then
     # The worktree root, so a session started in a subdirectory finds the same log; no glob expands.
     root="$(git -C "$4" rev-parse --show-toplevel 2>/dev/null)" || root="$4"
-    [ -z "${6:-}" ] || mapfile -t outs < <(open_outputs "$6")
-    age="$(gate_log_min "$root" "${outs[@]}")"
+    age="$(FLEET_GATE_LOGS="$logs" gate_log_min "$root" "${outs[@]}")"
   else
     age="$(jq -r '.log_min // empty' <<<"$7" 2>/dev/null)"
   fi

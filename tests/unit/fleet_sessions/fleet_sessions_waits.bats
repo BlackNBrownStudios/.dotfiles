@@ -827,6 +827,12 @@ load 'common'
   assert_success
   [ "$(jq -r .bucket <<<"$output")" = "LANDED" ]
   jq -r .reason <<<"$output" | grep -q 'not a gate or test'
+  # a fresh gate log of the worktree is not this shell's activity
+  mkdir -p "$SANDBOX/wt/Logs"; : > "$SANDBOX/wt/Logs/gate-and-land.out"
+  FLEET_IDLE_MIN=20 FLEET_SHELL_STALE_MIN=120 run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  [ "$(jq -r .bucket <<<"$output")" = "LANDED" ]
+  rm "$SANDBOX/wt/Logs/gate-and-land.out"
   # a shell with no open output file in the transcript is unchanged
   : > "$SANDBOX/t.jsonl"; touch "$out"
   FLEET_IDLE_MIN=20 FLEET_SHELL_STALE_MIN=120 run "$REPO_ROOT/.local/bin/fleet-sessions" --json
