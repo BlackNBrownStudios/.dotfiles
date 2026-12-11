@@ -785,12 +785,16 @@ load 'main'
 }
 
 # hp-victus logs in to no peer, so its hop to razer-laptop was a publickey refusal and rc 255 (after #5620, 2026-12-11).
-@test "a hop the holder refuses (ssh rc 255) is rc 2 and an unreadable: line naming the holder; any other rc of the hop passes through" {
+@test "a hop whose ssh fails (rc 255) is rc 2 and an unreadable: line naming the holder, for every hopping verb; any other rc of the hop passes through" {
   sandbox_fleet razer-laptop 255
-  FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" row-state --dry-run --json
-  assert_failure 2
-  assert_line --index 0 'did its own'
-  assert_line --index 1 'unreadable: row-state answers on the fleet lease holder razer-laptop, and this machine cannot log in there (ssh rc 255)'
+  local verb
+  for verb in 'stats --room' starved 'headroom --json' 'hosts --live' 'row-state --dry-run --json'; do
+    # shellcheck disable=SC2086 # the verb and its flag are two words
+    FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" $verb
+    assert_failure 2
+    assert_line --index 0 'did its own'
+    assert_line --index 1 "unreadable: ${verb%% *} answers on the fleet lease holder razer-laptop, and ssh to it failed (rc 255)"
+  done
   sandbox_fleet razer-laptop 1
   FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" row-state --dry-run --json
   assert_failure 1
