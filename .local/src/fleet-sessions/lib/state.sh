@@ -803,8 +803,10 @@ json_rows() {
 # with no base sampled yet there is no verdict. Not
 # overdue: a finished plan; a phase whose queue item has not started (phase_queued: queued, held by an
 # after: or at: gate, or a gated board row; ar-528), since nothing works it yet; a session in a landing
-# wait (wait_min: on 2026-11-15 unity-core-playground-agent-3 sat 3.5h in the landing queue with #2726
-# green and was nudged overdue, ar-2525). The verdict goes on the session running the phase
+# wait (wait_min, or landing_queue: set while the session's gate is queued or its open PR is in the landing
+# queue, rides a train or was refused by the slot holder, whether or not a gate is live to give it minutes, and
+# 0 is still set; on 2026-11-15 unity-core-playground-agent-3 sat 3.5h in the landing queue with #2726
+# green and was nudged overdue, ar-2525; ar-8854). The verdict goes on the session running the phase
 # (phase_runner), not on every session on the plan file (ar-1497); a runner with no row of its own
 # leaves it on the plan row. One verdict a session, the longest open: {phase ("phase k/n"), name,
 # age_min, expected_min, limit_min, escalate_min (how long a nudge waits before it goes to the human:
@@ -818,13 +820,13 @@ overdue_of() {
        | select((.finished | not) and .phase_min != null and .phase_since_epoch != null
                 and $rows[.session_id] != null and .phases_done < .phases_total)
        | $rows[.session_id] as $o
-       | select($o.wait_min == null and ($o.phase_queued | not))
+       | select(($o.wait_min == null and $o.landing_queue == null) and ($o.phase_queued | not))
        | ([2 * .phase_min, $floor] | max) as $limit | (($now - .phase_since_epoch) / 60 | floor) as $wall
        | select($wall >= $limit)
        | ($o.phase_runner // null) as $run
        | (if $run == null or $run == ($o.target | split(":")[0]) or ($live | index($run) | not) then $o
           else ($r | map(select((.target | split(":")[0]) == $run))[0]) end) as $at
-       | select($at != null and $at.wait_min == null and $at.active_min != null)
+       | select($at != null and ($at.wait_min == null and $at.landing_queue == null) and $at.active_min != null)
        | (if $at == $o then .phase_active_base else 0 end) as $base
        | select($base != null)
        | ([[$at.active_min - $base, 0] | max, $wall] | min) as $age

@@ -392,6 +392,13 @@ EOF
   item ship2 'board:dotfiles:ship it too' agent
   agent-queue set ship2 pr=o/r#41 >/dev/null
   printf '{"state":"CLOSED","headRefOid":"5eed","body":"no item line","createdAt":"2026-11-11T03:00:00Z"}\n' >"$NOTES_FIXTURE/sup.json"
+  # the dry run drops it before the one-PR-per-repo gate too, as the real run does (ar-8808); without --supersedes it refuses
+  run "$LAND" 42 --item ship2 --dry-run
+  assert_failure 2
+  assert_output --partial 'queue item ship2 is open and already carries o/r#41, and an item carries one PR per repo'
+  run "$LAND" 42 --item ship2 --supersedes 41 --dry-run
+  assert_success
+  refute_output --partial 'one PR per repo'
   run "$LAND" 42 --item ship2 --supersedes 41
   assert_success
   run agent-queue show ship2 --json
