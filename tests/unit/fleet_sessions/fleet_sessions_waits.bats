@@ -599,14 +599,14 @@ load 'common'
   assert_output unity-core-playground
   # negative controls: the session's own project, no gate dir, a dir no project owns
   run wait_project /w/dot-wt/scripts /w/dot-wt
-  assert_output -
+  [ "$output" = - ]
   run wait_project - /w/dot-wt
-  assert_output -
+  [ "$output" = - ]
   run wait_project /w/elsewhere /w/dot-wt
-  assert_output -
+  [ "$output" = - ]
   # the reserved name for a path no project owns (a scratch dir, a removed worktree) is no project
   run wait_project /tmp/scratch /w/dot-wt
-  assert_output -
+  [ "$output" = - ]
 }
 
 @test "queue_match takes a gate-and-land.sh, ci-gate.sh, agent-land or gate-line.py --recheck argument, and not a reader of its log (ar-2346)" {
