@@ -132,7 +132,5 @@ harness_exec() {
     fi
   fi
 
-  # A sandboxed lane runs under sandbox-hold, which keeps a plain clone's .git/commondir (denied in
-  # the settings) in place only while the lane runs (the sandbox-hold script).
   exec ${SANDBOX_FILE:+"$SANDBOX_HOLD"} claude "${flags[@]}" "$@"
 }
