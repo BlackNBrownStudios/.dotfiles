@@ -37,7 +37,7 @@
 # the five waits (62 s) outlast a 35 s API outage (2026-12-09 03:22Z, runs 48219836612,
 # 48220353156, 48220302840: curl's --retry 2 spans about 10 s, so each count failed, tests.yml sent
 # every shard to the pool, and 25 waited up to 523 s). Every retry shares one deadline,
-# DEADLINE_S seconds from the script's start (inside the weights job's 3 minutes, whose checkout,
+# DEADLINE_S seconds from the script's start (inside the weights job's 5 minutes, whose checkout,
 # table, rust/notes/ui pick and file pick steps run first); a retry that would pass it is not started, and an attempt past it
 # gets 5 s, so a slow API cannot stretch the count either. Any other status (401, 403,
 # 404, 422), or a curl exit that is not a network failure, fails at once, and a call that is still failing at the end fails the script.
@@ -48,7 +48,7 @@
 # seconds), so two runs counting in that window read the same count and a burst can overfill
 # hosted by one run's share; those jobs queue on hosted until a slot frees. A run on a
 # workflow from before the notice plans unseen, as before it. Each attempt is capped at 20 s and the
-# whole count at DEADLINE_S, so a down API fails the count inside the weights job's 3 minutes;
+# whole count at DEADLINE_S, so a down API fails the count inside the weights job's 5 minutes;
 # tests.yml then runs that pick wholly on the pool with a warning.
 set -euo pipefail
 
@@ -58,7 +58,7 @@ skip=${1-}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-# Seconds from the script's start after which no retry begins; the weights job's budget is 180.
+# Seconds from the script's start after which no retry begins; the weights job's budget is 300.
 DEADLINE_S=${HOSTED_BUSY_DEADLINE_S:-90}
 
 # gh_get <path> [curl option...]: one GET, its body on stdout. The URL goes last, where
@@ -70,7 +70,7 @@ gh_get() {
   for delay in 2 4 8 16 32 stop; do
     rc=0
     # An attempt gets 20 s, or what is left of the deadline (at least 5 s), so a slow API cannot
-    # stretch the count past the weights job's 3 minutes by a string of 20 s attempts.
+    # stretch the count past the weights job's 5 minutes by a string of 20 s attempts.
     budget=$((DEADLINE_S - SECONDS))
     ((budget < 5)) && budget=5
     ((budget > 20)) && budget=20

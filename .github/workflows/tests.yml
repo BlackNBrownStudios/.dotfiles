@@ -246,7 +246,10 @@ jobs:
     needs: queue-guard
     if: &queue-clear ${{ !cancelled() && needs.queue-guard.result != 'failure' }}
     runs-on: *pool
-    timeout-minutes: 3
+    # Hang guard sized by ci.md, about 2x the job's p90 (ar-9094): 169 green jobs since 2026-12-10 read
+    # p50 76 s, p90 131 s, p99 169 s, so the old 3 sat 11 s above p99 and a loaded pod's 136 s pick plus
+    # hosted-busy.sh's count (its own 90 s deadline) did not fit (run 48819512266, cut at 180 s).
+    timeout-minutes: 5
     permissions:
       contents: read
       actions: read
