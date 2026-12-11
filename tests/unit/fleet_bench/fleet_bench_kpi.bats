@@ -861,7 +861,7 @@ close_fixture() {
   jq -c --argjson t "$T0" "$iso"'{slug, mode: "oneshot", started: (.s | iso), finished: (.f | iso)}' <<<"$1" > "$SANDBOX/done.jsonl"
   jq -c --argjson t "$T0" "$iso"'{ts: (.ts | iso), runnable: .r, room: (.m // ([.g - .l, 0] | max)), live: .l, target: .g, wake: (if .w then .w + $t else null end)}' <<<"$2" > "$SANDBOX/room.jsonl"
   printf '#!/usr/bin/env bash\ncat "%s"\n' "$SANDBOX/done.jsonl" > "$SANDBOX/bin/done-stub"; chmod +x "$SANDBOX/bin/done-stub"
-  export BENCH_DONE_ITEMS_CMD=done-stub BENCH_ROOM_LOG="$SANDBOX/room.jsonl"
+  export BENCH_DONE_ITEMS_CMD=done-stub BENCH_ROOM_LOG="$SANDBOX/room.jsonl" FLEET_LEASE=true   # the room log is the lease holder's
 }
 
 @test "kpi: close_to_start_p90_s runs from the wake that opened the room to the next start, only for a close that left a start owed" {
@@ -897,6 +897,26 @@ close_fixture() {
   run "$SUBJECT" kpi --json
   run jq -c '.close_to_start_p90_s | [.["7d"], .n]' <<<"$output"
   assert_output '[null,null]'
+}
+
+@test "kpi: off the lease holder close_to_start_p90_s reads null, and --check names it unreadable with rc 2, never clear" {
+  kpi_setup
+  printf '%s\n' close_to_start_p90_s_max=60 >> "$KPI_THRESHOLDS"
+  close_fixture '{"slug":"c","s":-2900,"f":-1000}' '{"ts":-990,"r":1,"l":4,"g":5}'
+  printf '#!/usr/bin/env bash\ncase $1 in held) exit 1 ;; holder) echo razer-laptop ;; esac\n' > "$SANDBOX/bin/lease-off"; chmod +x "$SANDBOX/bin/lease-off"
+  export FLEET_LEASE=lease-off
+  # The local room log is this machine's last tenure's: it is never counted here (ar-9136).
+  run "$SUBJECT" kpi --json
+  assert_success
+  run jq -c '.close_to_start_p90_s | [.["7d"], .n]' <<<"$output"
+  assert_output '[null,null]'
+  run "$SUBJECT" kpi --check '^close_to_start_p90_s$'
+  assert_failure 2
+  assert_output --partial 'unreadable: close_to_start_p90_s counts the room log'
+  assert_output --partial 'run the check on razer-laptop'
+  # NEGATIVE CONTROL: a scope without it is untouched off the holder.
+  run "$SUBJECT" kpi --check '^startup_'
+  refute_output --partial unreadable
 }
 
 @test "kpi: startup_ready_ms_p50 is the median start over 7d and 28d against its threshold" {

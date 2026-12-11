@@ -71,9 +71,9 @@ churn_reads() {
 # close, the room line before that one (it showed none) and the wake that line's kick served. Closes take
 # starts one each, in order (a start is any item's started or first_started); a close no start serves before a
 # later line shows no room or no work is counted to that line, else to now. The log is the lease holder's, so
-# the KPI covers its tenure; {} when the log or the queue is unreadable.
+# the KPI covers its tenure; {} when the log or the queue is unreadable, or off the holder (close_log_here).
 close_start_kpi() {
-  [ -s "$BENCH_ROOM_LOG" ] || { echo '{}'; return 0; }
+  [ -s "$BENCH_ROOM_LOG" ] && close_log_here || { echo '{}'; return 0; }
   local since done act
   since=$(( $1 - 28 * 86400 ))
   done=$(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$(( since - 86400 ))" +%F)" 2>/dev/null) || { echo '{}'; return 0; }
@@ -104,6 +104,25 @@ close_start_kpi() {
     | .out as $g
     | def w($x): [$g[] | select(.f > $t - $x * 86400) | .gap];
       w(7) as $a | {close_to_start_p90_s: {"7d": ($a | p90), "28d": (w(28) | p90), n: ($a | length)}}' 2>/dev/null || echo '{}'
+}
+
+# close_log_here -- rc 0 when this machine's BENCH_ROOM_LOG is the one close_to_start_p90_s counts: it holds the
+# fleet lease, or no holder is known (fleet-lease held rc 2), as fleet-dispatch's reads_here. Off the holder the
+# log is this machine's last tenure's, or none, and a worker cannot reach the holder's over ssh (hp-victus holds no
+# login there, ar-9136), so kpi --check says unreadable (close_unreadable) and never reads a stale or empty log as clear.
+close_log_here() {
+  "${FLEET_LEASE:-fleet-lease}" held >/dev/null 2>&1
+  [ $? != 1 ]
+}
+
+# close_unreadable <kpi json> -- an `unreadable:` line and rc 2 when <kpi json> holds close_to_start_p90_s and this
+# machine cannot count it (close_log_here); rc 0 otherwise.
+close_unreadable() {
+  jq -e --arg k "$KPI_CLOSE" 'has($k)' <<<"$1" >/dev/null 2>&1 || return 0
+  close_log_here && return 0
+  local h; h=$("${FLEET_LEASE:-fleet-lease}" holder 2>/dev/null) || h=''
+  echo "unreadable: $KPI_CLOSE counts the room log the fleet lease holder's passes write, and this machine does not hold the lease; run the check on ${h:-the holder (fleet-lease status)}"
+  return 2
 }
 
 # kpi_canary -> the canary score rows file, or /dev/null when there are none
@@ -953,7 +972,10 @@ cmd_kpi() {
     # A scope that names no KPI is a typo, not a pass: a watch on it would never trip.
     t=$(jq -c --arg re "$re" 'with_entries(select(.key | test($re)))' <<<"$t") || { say "kpi: --check takes an ERE"; return 2; }
     [ "$t" != "{}" ] || { say "kpi: no KPI matches $re"; return 2; }
-    kpi_past "$t" || return 1
+    # close_to_start_p90_s off the lease holder is UNKNOWN too: its room log is the holder's (close_unreadable);
+    # a breach of another KPI it matched still reads 1, and names the unknown one as well.
+    kpi_past "$t" || { close_unreadable "$t"; return 1; }
+    close_unreadable "$t" || return 2
     # a chain KPI it could not count is UNKNOWN to Sentinel, never clear (chain_check)
     [ -z "${KPI_CHECK_CHAIN:-}" ] || chain_check "$(jq -c --arg k "$KPI_CHECK_CHAIN" 'with_entries(select(.key | IN($k | splits(" "))))' <<<"$t")" "$KPI_CHECK_COUNTS"
     return
