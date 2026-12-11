@@ -499,6 +499,8 @@ case "$method $path" in
 # fj.refuse: the merge is refused, its JSON reason on stdout as --fail-with-body prints it
 'POST pulls/42/merge') [ ! -f "$F/fj.refuse" ] || { cat "$F/fj.refuse"; echo 'curl: (22) The requested URL returned error: 405' >&2; exit 22; }
   cp "$F/merged.state" "$F/state" ;;
+# fj.mirror.refuse: a mirror-sync POST is refused, its JSON reason on stdout as --fail-with-body prints it
+'POST mirror-sync') [ ! -f "$F/fj.mirror.refuse" ] || { cat "$F/fj.mirror.refuse"; echo 'curl: (22) The requested URL returned error: 403' >&2; exit 22; } ;;
 'GET branch_protections') cat "$F/fj.protections" 2>/dev/null || echo '[]' ;;
 # fj.prior.json: an earlier Forgejo PR, #1641 (in o/r or o/hc), that the item records
 'GET pulls/1641') cat "$F/fj.prior.json" ;;

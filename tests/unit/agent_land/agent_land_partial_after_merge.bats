@@ -65,6 +65,47 @@ load 'common'
   assert_line 'landed #42'
 }
 
+@test "mirror: a GitHub merge POSTs mirror-sync on the Forgejo pull mirror the project map names, after the merge (ar-8672)" {
+  forgejo
+  printf '{"forges":{"forgejo":"forgejo.example"},"trackers":{"x":{"github":"O/R","forgejo_mirror":"o/r"}}}\n' >"$SANDBOX/map.json"
+  SO_PROJECT_MAP="$SANDBOX/map.json" run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'mirror: synced forgejo.example/o/r'
+  assert_line --index -1 'landed #42'
+  run grep -c '^curl POST mirror-sync$' "$LOG"
+  assert_output 1
+  [ "$(grep -n 'pr merge 42' "$LOG" | cut -d: -f1)" -lt "$(grep -n '^curl POST mirror-sync$' "$LOG" | cut -d: -f1)" ]
+}
+
+@test "mirror: a refused or unsendable mirror-sync is said and never fails the landing (ar-8672)" {
+  forgejo
+  printf '{"forges":{"forgejo":"forgejo.example"},"trackers":{"x":{"github":"o/r","forgejo_mirror":"o/r"}}}\n' >"$SANDBOX/map.json"
+  echo '{"message":"user should have a permission to write to a repo"}' >"$NOTES_FIXTURE/fj.mirror.refuse"
+  SO_PROJECT_MAP="$SANDBOX/map.json" run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'mirror: forgejo.example/o/r not synced (user should have a permission to write to a repo); it pulls on its own interval'
+  assert_line --index -1 'landed #42'
+  SO_FORGEJO_HOSTS='' SO_PROJECT_MAP="$SANDBOX/map.json" run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'mirror: forgejo.example/o/r not synced (forgejo.example is not in SO_FORGEJO_HOSTS, forgejo.example/o/r unread); it pulls on its own interval'
+  assert_line --index -1 'landed #42'
+}
+
+@test "mirror: no POST for a repo the project map names no mirror for, nor for a Forgejo PR (ar-8672)" {
+  forgejo
+  printf '{"forges":{"forgejo":"forgejo.example"},"trackers":{"x":{"github":"o/r"},"y":{"github":"o/other","forgejo_mirror":"o/r"}}}\n' >"$SANDBOX/map.json"
+  SO_PROJECT_MAP="$SANDBOX/map.json" run "$LAND" 42 --item ship
+  assert_success
+  refute_output --partial 'mirror:'
+  printf '{"forges":{"forgejo":"forgejo.example"},"trackers":{"x":{"github":"o/r","forgejo_mirror":"o/r"}}}\n' >"$SANDBOX/map.json"
+  printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/origin.url"
+  SO_PROJECT_MAP="$SANDBOX/map.json" run "$LAND" 42 --item ship
+  assert_success
+  refute_output --partial 'mirror:'
+  run grep -c 'mirror-sync' "$LOG"
+  assert_output 0
+}
+
 @test "prs: the agent store is said and filed on no board, a repo beside it still is (ar-7236)" {
   run bash -c 'source "$1"; f=$3; notes() { echo "$*" >>"$f"; }; unlisted_repo "$2"' _ "$REPO_ROOT/.local/src/agent-land/lib/gates.sh" forge.example/o/.agent "$SANDBOX/notes.calls"
   assert_success

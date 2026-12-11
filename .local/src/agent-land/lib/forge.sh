@@ -136,6 +136,34 @@ pr_post_status() {
   fi
 }
 
+# mirror_sync: after a GitHub merge, POST mirror-sync on the Forgejo pull mirror the project map
+# names for the PR's repo (its tracker's forgejo_mirror, on forges.forgejo), so a job that reads the
+# mirror sees the merge now, not at the mirror's next pull, up to 10 minutes on: the private repo's
+# queue-doc reads public main there (.dotfiles-private#358 after #5320, ar-8672). The landing is done,
+# so a refusal is a line, never a failure. Forgejo asks write on the mirror for the call.
+mirror_sync() {
+  [ -z "$fj" ] || return 0
+  local m out err
+  m=$(jq -er --arg r "${pr_ref%#*}" '(.forges.forgejo // "") as $h | select($h != "")
+    | first((.trackers // {})[] | objects | select((.github // "" | ascii_downcase) == ($r | ascii_downcase)) | .forgejo_mirror // empty)
+    | "\($h)/\(.)"' "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" 2>/dev/null) || return 0
+  if ! so_forgejo_auth "$m"; then
+    out=$SO_FORGEJO_ERR
+  else
+    err=$(mktemp) || return 0
+    if out=$(so_forgejo_get "$m" mirror-sync -X POST 2>"$err"); then
+      rm -f "$err"
+      echo "mirror: synced $m"
+      return 0
+    fi
+    # Forgejo's reason is .message in the body; a refusal before Forgejo (no answer, the proxy) is curl's or so_forgejo_get's last stderr line.
+    out=$(jq -r '.message // empty' <<<"$out" 2>/dev/null) || out=''
+    [ -n "$out" ] || out=$(lastline "$(<"$err")")
+    rm -f "$err"
+  fi
+  echo "mirror: $m not synced (${out:-no answer}); it pulls on its own interval"
+}
+
 # PR_UNIQUE_JQ: a PR list with each PR once, first kept (a PR found under two owners, or in either case), in order.
 PR_UNIQUE_JQ='reduce .[] as $p ([]; if any(.[]; .forge == $p.forge and .number == $p.number and ((.repository.nameWithOwner // "") | ascii_downcase) == (($p.repository.nameWithOwner // "") | ascii_downcase)) then . else . + [$p] end)'
 

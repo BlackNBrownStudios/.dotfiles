@@ -226,10 +226,11 @@ EOF2
   assert_line --index 12 --partial 'proof: gh pr view 42 --json mergeCommit'
   assert_line --index 13 --partial 'live: dotfiles-autopull --now .'
   assert_line --index 14 --partial 'prs: schedules-sync sync-prs <owner>/<repo>'
-  assert_line --index 15 --partial 'split: gh search prs --owner <owner> --state open --match body -- "Item: ship"'
-  assert_line --index 16 'item: agent-queue set ship pr=42 merged=<sha> partial= beside earlier PRs && gh api repos/<owner>/<repo>/pulls/42/files | agent-queue attribute ship && agent-queue move ship done --status ok'
-  assert_line --index 17 'board: notes ptask dotfiles --agent done ship it --proof pr:42'
-  assert_line --index 18 --partial 'plan: tick'
+  assert_line --index 15 --partial 'mirror: POST repos/<mirror>/mirror-sync on Forgejo'
+  assert_line --index 16 --partial 'split: gh search prs --owner <owner> --state open --match body -- "Item: ship"'
+  assert_line --index 17 'item: agent-queue set ship pr=42 merged=<sha> partial= beside earlier PRs && gh api repos/<owner>/<repo>/pulls/42/files | agent-queue attribute ship && agent-queue move ship done --status ok'
+  assert_line --index 18 'board: notes ptask dotfiles --agent done ship it --proof pr:42'
+  assert_line --index 19 --partial 'plan: tick'
   run ran
   assert_output ''
   run grep -c '^- \[x\] 6' "$PLAN"
