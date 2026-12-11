@@ -277,12 +277,32 @@ trainee_empty_why() {
   esac
 }
 
-# trainee_waiting -> the rows whose diff waits for a batch review, as item JSON lines: in review, a
-# trainee's, their patch in TRAINEE_DIR, and no PR yet (an approved row whose PR has not merged is no
-# new diff). A run on a fleet worker left its patch in the worker's TRAINEE_DIR, so it is fetched here
-# first (trainee_fetch).
+# trainee_jq <filter> [jq option...] -- jq over queue items with the one reading of "this trainee row waits
+# for a batch review", which ladder_counts, trainee_waiting and trainee_send_back_lost share:
+#  - trainee_review: in review, a trainee's, and no PR yet (an approved row whose PR has not merged is no new diff);
+#  - trainee_waits: a trainee_review row whose patch a batch review can get: in TRAINEE_DIR here, or on the
+#    other fleet machine its `host:` names (trainee_fetch asks it). A run records its machine since #5193; two
+#    nim rows run on razer-laptop before then left their patches there, and once the lease moved neither
+#    could be fetched nor reviewed, while ladder_counts counted both (ar-8950).
+trainee_jq() {
+  local f=$1; shift
+  # shellcheck disable=SC2016
+  jq "$@" --arg here "${FLEET_HOST:-}" --slurpfile patches <(trainee_patches) '
+    def trainee_review: .state == "review" and (.trainee // "") != "" and (.pr // "") == "";
+    def trainee_waits: trainee_review and (.slug as $s | any($patches[0][]; . == $s) or ((.host // "") != "" and .host != $here));
+    '"$f"
+}
+
+# trainee_patches -> the slugs with a patch in TRAINEE_DIR, as a JSON array ([] with none).
+trainee_patches() {
+  find "$TRAINEE_DIR" -maxdepth 1 -name '*.patch' -size +0 -printf '%f\n' 2>/dev/null | sed 's/\.patch$//' | jq -Rsc 'split("\n") | map(select(. != ""))'
+}
+
+# trainee_waiting -> the rows whose diff waits for a batch review (trainee_jq's trainee_waits), as item JSON
+# lines, each with its patch in TRAINEE_DIR. A run on another fleet machine left its patch in that machine's
+# TRAINEE_DIR, so it is fetched here first (trainee_fetch); one that cannot be fetched is skipped this pass.
 trainee_waiting() {
-  agent-queue list --json --state active 2>/dev/null | jq -c 'select(.state == "review" and (.trainee // "") != "" and ((.pr // "") == ""))' |
+  agent-queue list --json --state active 2>/dev/null | trainee_jq 'select(trainee_waits)' -c |
     while IFS= read -r it; do
       [ -s "$TRAINEE_DIR/$(jq -r .slug <<<"$it").patch" ] || trainee_fetch "$it" || continue
       echo "$it"
@@ -290,20 +310,50 @@ trainee_waiting() {
   return 0
 }
 
-# trainee_fetch <item json> -- copy the patch and base a trainee run on the item's fleet worker (host:)
-# left in that worker's TRAINEE_DIR into this one's; rc 1, the files untouched, when it ran here, the
-# worker does not answer, or it holds no patch.
+# trainee_fetch <item json> -- copy the patch and base a trainee run on the item's fleet machine (host:)
+# left in that machine's TRAINEE_DIR into this one's; the files untouched otherwise: rc 1 when it ran here or
+# that machine answered with no patch, rc 2 when it did not answer (ssh's 255), so it is asked again.
 trainee_fetch() {
-  local host slug tmp
+  local host slug tmp rc=0
   IFS=$'\t' read -r host slug < <(jq -r '[.host // "", .slug] | @tsv' <<<"$1")
   [ -n "$host" ] && [ "$host" != "${FLEET_HOST:-}" ] || return 1
-  mkdir -p "$TRAINEE_DIR" || return 1
+  mkdir -p "$TRAINEE_DIR" || return 2
   tmp="$TRAINEE_DIR/$slug.fetch.$$"
-  fleet_host_run "$host" fleet-dispatch trainee-patch "$slug" >"$tmp" 2>/dev/null && [ -s "$tmp" ] &&
+  fleet_host_run "$host" fleet-dispatch trainee-patch "$slug" >"$tmp" 2>/dev/null || rc=$?
+  [ "$rc" != 255 ] || { rm -f "$tmp"; return 2; }
+  [ "$rc" = 0 ] && [ -s "$tmp" ] &&
     tail -n +2 "$tmp" >"$tmp.patch" && [ -s "$tmp.patch" ] && head -n 1 "$tmp" >"$TRAINEE_DIR/$slug.base" &&
     mv -f "$tmp.patch" "$TRAINEE_DIR/$slug.patch" || { rm -f "$tmp" "$tmp.patch"; return 1; }
   rm -f "$tmp"
   logline "trainee: fetched $slug's patch from $host"
+}
+
+# trainee_send_back_lost -- once a pass, send each trainee_review row whose patch no machine has back to the
+# queue (cmd_trainee_reject --cause lost: the run went with its machine's state, so it is filed unrated), the
+# cause in its note: none in TRAINEE_DIR and no other machine in its host: (trainee_jq's trainee_waits), or
+# that machine answered with none (trainee_fetch rc 1). A machine that did not answer is asked again next
+# pass. A dry run says what it would send back. Unswept, ar-8238 and ar-8240 sat in review from 2026-12-08
+# with no batch review able to read them (ar-8950).
+trainee_send_back_lost() {
+  local it slug host why rc
+  # fd 3, so a command in the loop that reads stdin cannot eat the list.
+  while IFS= read -r -u 3 it; do
+    [ -n "$it" ] || continue
+    IFS=$'\t' read -r slug host < <(jq -r '[.slug, .host // ""] | @tsv' <<<"$it")
+    [ ! -s "$TRAINEE_DIR/$slug.patch" ] || continue
+    if trainee_jq 'trainee_waits' -e <<<"$it" >/dev/null; then
+      rc=0; trainee_fetch "$it" || rc=$?
+      [ "$rc" = 1 ] || continue
+      why="$host, the machine its run was on, holds no patch for it"
+    else
+      why="no patch for it is in ${FLEET_HOST:-this machine}'s $TRAINEE_DIR, and its item names no other machine its run was on (host: ${host:-none})"
+    fi
+    if [ "$DRY" = 1 ]; then say "trainee floor: would send $slug back, as no batch review can get its diff: $why"; continue; fi
+    if cmd_trainee_reject "$slug" --cause lost --why "no batch review can get its diff: $why" >/dev/null; then
+      trainee_floor_log "sent $slug back to the queue, as no batch review can get its diff: $why"
+    else say "trainee floor: could not send $slug back, whose diff no batch review can get"; fi
+  done 3< <(agent-queue list --json --state active 2>/dev/null | trainee_jq 'select(trainee_review)' -c)
+  return 0
 }
 
 # cmd_trainee_patch <slug> -- this machine's base for that row's trainee diff, one line, then the patch
@@ -436,6 +486,8 @@ trainee_floor_start() {
   trainee_floor_why; why=$FLOOR_WHY
   # A shut floor is no dry pool: its hold or gate is what starved and the Stopped line name.
   [ -z "$why" ] || { rm -f "$TRAINEE_DRY"; trainee_floor_log "shut, $why"; return "$FLOOR_SHUT"; }
+  # Before any count of waiting diffs: a row no batch review can get its diff for holds no slot and waits on nothing.
+  trainee_send_back_lost
   # The batch review and a trainee PR's owner run on claude, which this machine's load (machine_here_why)
   # and unreadable account usage hold, and the trainee's own gate skips: start_item would settle the
   # whole pass BLOCKED on it. With no account room the owner waits in route and the batch review goes
