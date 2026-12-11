@@ -5,7 +5,8 @@
 # (default 20) lines around it, numbered as `rg -n -C` prints them, so no second call slices the
 # file. When they are more it prints the numbered hit list (RGS_LIST_LINES, default 60 lines) and a
 # last line saying how many there were, the same list `rg -n` gives. Lines are cut at 300 columns.
-# A call that already asks for a shape (-l, -c, -o, --json, --files, -A, -B, -C) runs rg as given.
+# A call that already asks for a shape (-l, -c, -o, --json, --files, -A, -B, -C, or a short flag
+# cluster holding one), or that reads piped stdin, runs as `rg -n` with its own arguments.
 #
 # Why: in the 3 days to 2026-12-11, 65% of the fleet's locate_then_read pairs (claude-recall
 # tool-calls) started with a grep over a directory, not over the file read after it. `rg -n -C 20`
@@ -23,23 +24,27 @@ if [[ $# -eq 0 || $1 == -h || $1 == --help ]]; then
   exit 0
 fi
 
+# Two passes would read piped stdin twice, the second time empty.
+[[ -p /dev/stdin || -f /dev/stdin ]] && exec rg -n "$@"
 for a in "$@"; do
   case $a in
-    -l | -c | -o | --json | --files | --files-with-matches | --files-without-match | --count | --count-matches | --only-matching | \
-      -[ABC] | -[ABC][0-9]* | --context* | --after-context* | --before-context*)
-      exec rg "$@"
+    --json | --files | --files-with-matches | --files-without-match | --count | --count-matches | --only-matching | \
+      --context* | --after-context* | --before-context* | -[lcoABC]* | -[!-]*[lcoABC]*)
+      exec rg -n "$@"
       ;;
   esac
 done
 
-# Matching lines per file; rg's exit 1 (no match) and 2 (an error) pass through as they are.
-rc=0
-counts=$(rg --count --with-filename "$@") || rc=$?
-[[ $rc -eq 0 ]] || exit "$rc"
+# Matching lines per file. With none (no match, or only errors) the one rg call prints what rg
+# prints and exits as it does; an unreadable file among readable ones keeps its error and exit 2.
+counts=$(rg --count --with-filename --no-messages "$@") || true
+[[ -n $counts ]] || exec rg -n "$@"
 read -r hits files < <(awk -F: '{ n += $NF; f++ } END { print n + 0, f + 0 }' <<<"$counts")
 
 if ((hits <= max)); then
   exec rg -n --with-filename -C "$ctx" "${cut[@]}" "$@"
 fi
-rg -n --with-filename "${cut[@]}" "$@" | awk -v n="$list" 'NR <= n'
+rc=0
+rg -n --with-filename "${cut[@]}" "$@" | awk -v n="$list" 'NR <= n' || rc=$?
 echo "rgs: $hits hits in $files files, over $max, so listed without context; narrow the pattern or path for their lines"
+exit "$rc"
