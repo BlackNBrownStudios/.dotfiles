@@ -295,9 +295,27 @@ clear_shaping_row() {
   return "$rc"
 }
 
+# return_ask_gate <slug> <ask id> <drop> -- the board gate a return's --ask adds to cmd_return's gtags: ask/<id>
+# while that ask is pending, else nothing. --ask names the ask the return is about, so a pending one is its row's gate too
+# (ar-8991: pmp-488, a shaping return that needs no --gate, went back with ask YqxpSL open and no #ask/ tag,
+# so dispatch could judge its row again before the answer). An answered or dead ask is only the record
+# (cancel_why), and --drop or an item with no row gates nothing. An unread one refuses, as an unread --gate
+# does in cmd_return, rather than hand the row back ungated.
+return_ask_gate() {
+  local f st
+  [ -n "$2" ] && [ -z "$3" ] && [[ "$2" =~ ^[A-Za-z0-9_-]+$ ]] || return 0
+  f="$(find_item "$1")"; [ -n "$f" ] && [ -n "$(item_row "$f")" ] || return 0
+  st="$( (cmd_gate --json "ask/$2") 2>/dev/null | jq -r '.state // empty' 2>/dev/null)"
+  case "$st" in
+    pending) gtags+=("ask/$2") ;;
+    clear | dead) ;;
+    *) die "cannot return $1 with --ask $2: agent-queue gate could not read ask/$2, so its row could go back ungated; try again once it answers" ;;
+  esac
+}
+
 # --gate <tag> (a board gate tag, as `agent-queue gate` reads one) goes onto the item's row with the gates
 # the item still waits on; each must be pending now, since a clear one holds nothing. A return of the
-# caller's own item ($AGENT_QUEUE_ITEM) that keeps its row needs one: a session hands its row back
+# caller's own item ($AGENT_QUEUE_ITEM) that keeps its row needs one (an --ask naming a pending ask is one: ask/<id>): a session hands its row back
 # because it waits on something, and a row with no gate is promoted again on the next pass (ar-7205:
 # bk-266 started 45 times overnight, each run returning "blocked" with an answered ask and no gate). A
 # shaping item (tag `shaping`) is the exception once its row reads otherwise than when it was added (shape_sig:,
@@ -317,7 +335,7 @@ cmd_return() {
     esac
   done
   [ -n "$why" ] || die "a return says why: $usage"
-  cancel_check "$why"
+  cancel_check "$why"; return_ask_gate "$slug" "$ask" "$drop"
   [ -z "$drop" ] || [ "${#gtags[@]}" -eq 0 ] || die "--drop closes the rows, so --gate has nothing to gate"
   local AQ_RETURN_GATES="" own="" AQ_SHAPED_ROW=""
   [ "${#gtags[@]}" -eq 0 ] || { own="$(find_item "$slug")"; [ -z "$own" ] || own="$(item_row "$own")"; }
@@ -354,7 +372,7 @@ cmd_return() {
     [ "$was" != "$now_sig" ] ||
       die "cannot return shaping item $slug with no --gate: its row ${row#*:} reads as it did when shaping began, so the next pass would shape it again. Rewrite it in place (S or M with a brief), split it (agent-queue move $slug done --status ok), or name what it waits on with --gate"
   elif [ -z "$drop$AQ_RETURN_GATES" ] && [ "${AGENT_QUEUE_ITEM:-}" = "$slug" ] && [ -n "$row" ]; then
-    die "cannot return $slug from its own session with no --gate: its row would start again on the next pass. Name what it waits on: --gate after/<row id> (a row that must close first), outbox/<slug> (a blocker you filed to the outbox with notes ptask --agent add, which carries #from/<slug>: the row waits until triage files it, then on its row), ask/<id> (an open ask, for a decision only the human makes), hold/<resource> or at/<YYYY-MM-DD>/<HHMM>"
+    die "cannot return $slug from its own session with no --gate: its row would start again on the next pass. Name what it waits on: --gate after/<row id> (a row that must close first), outbox/<slug> (a blocker you filed to the outbox with notes ptask --agent add, which carries #from/<slug>: the row waits until triage files it, then on its row), ask/<id> (an open ask, for a decision only the human makes; --ask <id> naming a pending ask is the same gate), hold/<resource> or at/<YYYY-MM-DD>/<HHMM>"
   fi
   [ -z "${AQ_RETURN_QUEUED:-}" ] || [ "$(state_of "$f")" = queued ] || die "$slug is $(state_of "$f") now, not queued: not returned"
   # Name the whole chain before closing any of it: a closed item no longer reads as a dependency.

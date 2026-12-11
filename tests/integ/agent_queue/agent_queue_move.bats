@@ -131,6 +131,45 @@ load 'common'
   assert_failure; assert_output --partial "--gate has nothing to gate"
 }
 
+# ar-8991: pmp-488, a shaping item, returned itself with --ask YqxpSL still open and no --gate (a shaping return
+# needs none), so its row went back ready with no #ask/ tag and dispatch could judge it before the answer.
+@test "return --ask <id> gates the row on #ask/<id> while that ask is pending, and an answered ask gates nothing (ar-8991)" {
+  export AGENT_ASK_ROOT="$SANDBOX/asks"; mkdir -p "$AGENT_ASK_ROOT/game"
+  printf 'id: p1\nstatus: pending\noptions: a|b\n' > "$AGENT_ASK_ROOT/game/p1.md"
+  printf 'id: d1\nstatus: answered\nanswer: a\nanswered_by: human\noptions: a|b\n' > "$AGENT_ASK_ROOT/game/d1.md"
+  "$AQ" add --project game --running --from shepherd --slug ak "asked work" >/dev/null
+  "$AQ" set ak row=game:gm-7 >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
+  # Its own session's return names the open ask: that is the gate, so it needs no --gate beside it.
+  AGENT_QUEUE_ITEM=ak run "$AQ" return ak --why "waits on the human's go" --ask p1
+  assert_success
+  assert_called "ptask game --agent tag --add ask/p1 gm-7"
+  [ "$(grep -n 'tag --add ask/p1' "$NOTES_FIXTURE/calls.log" | cut -d: -f1)" -lt "$(grep -n 'unstart gm-7' "$NOTES_FIXTURE/calls.log" | cut -d: -f1)" ]
+  # The row is not dispatchable until the answer: its gate reads pending, then clear once answered.
+  run "$AQ" gate --json ask/p1
+  assert_equal "$(jq -r .state <<<"$output")" pending
+  printf 'id: p1\nstatus: answered\nanswer: a\nanswered_by: human\noptions: a|b\n' > "$AGENT_ASK_ROOT/game/p1.md"
+  run "$AQ" gate --json ask/p1
+  assert_equal "$(jq -r .state <<<"$output")" clear
+  # The same ask named twice, as --ask and --gate, goes on once.
+  "$AQ" add --project game --running --from shepherd --slug twice "asked twice" >/dev/null
+  "$AQ" set twice row=game:gm-9 >/dev/null
+  printf 'id: p2\nstatus: pending\noptions: a|b\n' > "$AGENT_ASK_ROOT/game/p2.md"
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" return twice --why "waits" --ask p2 --gate '#ask/p2'
+  assert_success
+  assert_called "ptask game --agent tag --add ask/p2 gm-9"
+  [ "$(grep -o 'add ask/p2' "$NOTES_FIXTURE/calls.log" | wc -l)" -eq 1 ]
+  # NEGATIVE CONTROL: an answered --ask is only the record, so another caller's return writes no gate.
+  "$AQ" add --project game --running --from shepherd --slug done1 "answered work" >/dev/null
+  "$AQ" set done1 row=game:gm-8 >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" return done1 --why "answered" --ask d1
+  assert_success
+  refute grep -q ' tag ' "$NOTES_FIXTURE/calls.log"
+  assert_called "ptask game --agent unstart gm-8"
+}
+
 # ar-7957: bk-266 returned "blocked on a prerequisite in the outbox" with an answered ask; the prerequisite had no row
 # to gate on, so the row was promoted again at once (started twice in 15 min on 2026-11-30).
 @test "a session returns its own item behind #outbox/<slug> while its follow-up waits for triage; triage's filing moves the gate to #after/<row> (ar-7957)" {
