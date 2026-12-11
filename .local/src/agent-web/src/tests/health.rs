@@ -85,6 +85,10 @@ async fn a_request_with_no_bearer_or_a_session_counts_nothing() {
         let (code, _) = call(&app, "GET", "/api/phone", &h, Some(LAN), "").await;
         assert_eq!(code, StatusCode::UNAUTHORIZED, "{h:?}");
     }
+    // A bearer off the LAN is noise, not HA drifting.
+    let b = [("authorization", "Bearer not-the-token-not-the-token")];
+    let (code, _) = call(&app, "GET", "/api/phone", &b, Some("203.0.113.7:5000"), "").await;
+    assert_eq!(code, StatusCode::UNAUTHORIZED);
     // A session with a stale bearer is let in, so no token was refused.
     let h = [
         ("cookie", cookie.as_str()),

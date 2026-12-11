@@ -31,7 +31,7 @@ pub(crate) struct Here {
 }
 
 /// Routes a machine calls with a key rather than a browser with a session: the probe, the widget
-/// and its push, the HA token's phone list (`/healthz/phone` is under `/healthz`). They arrive by address (a LAN IP, the cluster), carry no
+/// and its push, the HA token's phone list. They arrive by address (a LAN IP, the cluster), carry no
 /// cookie, and open nothing without their key, so a Host the list does not name is no reason to
 /// refuse them.
 const MACHINE_PATHS: [&str; 4] = ["/healthz", "/widget.json", "/widget/push-", "/api/phone"];

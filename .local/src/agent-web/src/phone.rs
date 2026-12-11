@@ -200,7 +200,8 @@ pub async fn gate(State(s): State<Shared>, req: Request, next: Next) -> Response
             .into_response(),
         None => {
             // A bare probe or a scanner sends no bearer and is not drift; HA with a stale one is.
-            if widget::given_key(None, req.headers()).is_some() {
+            // HA is on the LAN: a bearer from the tunnel or a public peer is noise, not HA.
+            if widget::given_key(None, req.headers()).is_some() && off_lan(&req).is_none() {
                 s.phone.record(|v| v.refused_401.note());
             }
             (StatusCode::UNAUTHORIZED, "unauthorized").into_response()
