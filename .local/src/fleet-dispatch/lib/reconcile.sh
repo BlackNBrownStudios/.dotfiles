@@ -367,9 +367,18 @@ settle_other_answer() {
     fi
     return 0
   fi
-  # Any other answer, or a skip not the human's, is no start and no drop: the row joins its board's decision sheet,
-  # recommended leave, its dead gate off in the same write, so the human decides it with the rest (plan naur P4: no
-  # unfile on an answer).
+  # Any other answer, or a skip not the human's, is no start and no drop: the row joins its board's decision sheet
+  # (plan naur P4: no unfile on an answer).
+  sheet_leave "$prof" "$p" "$id" "$g" "$why" "$board"
+}
+
+# sheet_leave <profile> <project> <row id> <dead gate> <why> <board json> -- a row on a dead #ask/ gate no answer will
+# settle joins its board's decision sheet, recommended leave, the dead gate off in the same write, so the human decides
+# it with the rest: never a start, never a drop (only the human drops a row, P15), and never a row hidden for good on a
+# gate that cannot clear, which starved tripped on each pass (ar-1815, ar-7481, hc-1712, nc-175; ar-8874). A sheet that
+# will not take it leaves the gate for the next pass.
+sheet_leave() {
+  local prof=$1 p=$2 id=$3 g=$4 why=$5 board=$6
   if sheet_join "$prof" "$p" "$id" leave "$why" "$board" "$g"; then
     logline "put $p row $id on decision sheet ${sheet_of[$prof/$p]}: $why"
   else
@@ -412,16 +421,20 @@ settle_answered_gates() {
         # did not answer, so the next pass reads it again. 1: no merged PR, so the work is not done.
         rc=0; land_row "$p" "$id" || rc=$?
         [ "$rc" != 3 ] || { say "settle_answered_gates: could not read the done queue items"; return 0; }
-        [ "$rc" = 1 ] && ! settle_routed_gate "$prof" "$p" "$id" "$g" "$aid" "$ask" "$rsn" "$t" || continue 2
-        if cancelled_by_human "$rsn"; then
-          # Their words close the row only when they say so, dated, and no other gate still holds it; a row
-          # left on the dead gate stays for starved, as does one on a cancelled decision sheet (ar-8367).
-          [ -n "$sheet" ] || ! cancel_closes_row "$rsn" "$t" "$g" || drop_cancelled_row "$prof" "$p" "$id" "$g" "$aid" "$rsn"
-          continue 2
+        [ "$rc" = 1 ] && ! settle_routed_gate "$prof" "$p" "$id" "$g" "$aid" "$ask" "$rsn" "$t" "$board" || continue 2
+        # A cancelled decision sheet, the human's or not, is not posed again whole: each of its rows joins the board's
+        # next one, as the sheet's terms say of a line its answer did not name. Their words on a sheet name no row, so
+        # they drop none (only the human drops a row, P15), and a row left on the dead sheet would stay hidden (ar-8874).
+        if [ -n "$sheet" ]; then
+          sheet_rejoin "$prof" "$p" "$id" "$g" "$aid" "$ask" "sheet $aid was cancelled (${rsn:-no reason given})" "$board"
+        elif cancelled_by_human "$rsn"; then
+          # Their words close the row only when they say so, dated, and no other gate still holds it; else the row
+          # goes on the decision sheet for them to decide, never posed the dismissed question again (ar-8367, ar-8874).
+          if cancel_closes_row "$rsn" "$t" "$g"; then drop_cancelled_row "$prof" "$p" "$id" "$g" "$aid" "$rsn"
+          else sheet_leave "$prof" "$p" "$id" "$g" "ask $aid was cancelled in the human's words, and $g waited on it: $rsn" "$board"; fi
+        elif ! repose_ask "$prof" "$p" "$id" "$g" "$aid" "$ask" "$rsn"; then
+          sheet_leave "$prof" "$p" "$id" "$g" "ask $aid was cancelled (${rsn:-no reason given}) and is not posed again, and $g waited on it" "$board"
         fi
-        # A cancelled decision sheet is not posed again whole: each of its rows joins the board's next one.
-        if [ -n "$sheet" ]; then sheet_rejoin "$prof" "$p" "$id" "$g" "$aid" "$ask" "sheet $aid was cancelled (${rsn:-no reason given})" "$board"
-        else repose_ask "$prof" "$p" "$id" "$g" "$aid" "$ask" "$rsn"; fi
         continue 2
       else
         [ "$st" = answered ] || continue
@@ -565,8 +578,9 @@ follow_moved_gates() {
 # cancelled_by_human <closed reason> -- true when the cancel gives the human's words, "human <date>: <words>"
 # (fleet-asks, "Stuck asks"): the human deciding, not nobody, so neither the ask nor a sheet's rows are posed
 # again. Posed again, it asked what they had dismissed (8 of 25 re-posts by 2026-12-08, 5gadqT came back as
-# YykHNN). Its row stays on the dead gate for starved (stuck_rows), unless cancel_closes_row says their words close it
-# (db-724 on uK4PEW kept starved red, ar-5747).
+# YykHNN). Its row is dropped when cancel_closes_row says their words close it (db-724 on uK4PEW kept starved red,
+# ar-5747), else it goes on the decision sheet, which asks start, sheet or leave of the row, not the dismissed question
+# (sheet_leave, ar-8874). A sheet's rows join the next sheet whatever its cancel says (sheet_rejoin).
 cancelled_by_human() { [[ $1 =~ ^(the\ )?human(\ [0-9]{4}-[0-9]{2}-[0-9]{2}[^:]*)?: ]]; }
 
 # cancel_closes_row <closed reason> <row tags> <dead gate> -- true when the cancel is the human's dated words
@@ -594,23 +608,26 @@ drop_cancelled_row() {
   fi
 }
 
-# settle_routed_gate <profile> <project> <row id> <gate> <ask id> <ask> <closed reason> <row tags> -- a
+# settle_routed_gate <profile> <project> <row id> <gate> <ask id> <ask> <closed reason> <row tags> <board json> -- a
 # row gated on an ask agent-ask routed to the human's sheet (route_physical: a sheet row, the ask closed with
 # `routed_row:`; an ask routed before the row replaced the hold has `routed_hold:`). That ask is never posed again: a
 # post files a second row for the same act (18 orphan holds from hc-1712 and hc-1713, 2026-12-08, ar-8410). Cancelled
 # after it was routed (agent-ask marks `routed_cancelled:`, or a later cancel's reason replaced "routed at ..."), the
-# act is off whatever its row or hold says, own or joined: the row keeps its dead gate for starved, dropped only when
-# the human's dated words say close (cancel_closes_row). Otherwise the ask stands for the act and the row keeps its
+# act is off whatever its row or hold says, own or joined: the row is dropped when the human's dated words say close
+# (cancel_closes_row), else it goes on the decision sheet (sheet_leave), never kept on the dead gate (ar-8874). Otherwise the ask stands for the act and the row keeps its
 # #ask gate, and the wait shows as the ask, never as a hold the human could release (ar-8574). The ask is answered `done`
 # when the sheet row closes (agent-ask's settle_released); a legacy `routed_hold:` ask is no longer read by agent-ask
 # (ar-8575): it stays cancelled, and ar-8800 drops this branch with the last of them; the answered gate then comes off as any does. Returns 1, doing nothing, for an ask never routed, which the caller settles as any cancel.
 settle_routed_gate() {
-  local prof=$1 p=$2 id=$3 g=$4 aid=$5 ask=$6 rsn=$7 t=$8
+  local prof=$1 p=$2 id=$3 g=$4 aid=$5 ask=$6 rsn=$7 t=$8 board=$9
   [ -n "$(sed -n '/^routed_\(hold\|row\): */{s///p;q;}' <<<"$ask")" ] || return 1
   if [ -n "$(sed -n '/^routed_cancelled: */{s///p;q;}' <<<"$ask")" ] ||
     [[ $(sed -n '/^closed_reason: */{s///p;q;}' <<<"$ask") != "routed at "* ]]; then
-    cancelled_by_human "$rsn" && cancel_closes_row "$rsn" "$t" "$g" && drop_cancelled_row "$prof" "$p" "$id" "$g" "$aid" "$rsn"
-    return 0
+    if cancelled_by_human "$rsn" && cancel_closes_row "$rsn" "$t" "$g"; then
+      drop_cancelled_row "$prof" "$p" "$id" "$g" "$aid" "$rsn"
+    else
+      sheet_leave "$prof" "$p" "$id" "$g" "ask $aid was cancelled after it was routed to the human's sheet (${rsn:-no reason given}), so no close of its row answers $g" "$board"
+    fi
   fi
   return 0
 }
@@ -642,7 +659,7 @@ repose_ask() {
     A[$f]=$(sed -n "/^$f: */{s///p;q;}" <<<"$ask")
   done
   ctx=${A[context]}
-  [[ $ctx != "$REPOSED_MARK"* ]] || return 0
+  [[ $ctx != "$REPOSED_MARK"* ]] || return 1
   new=$(cat "$REPOSED/$aid" 2>/dev/null)
   # The record is the new ask's id.
   if [[ $new =~ ^[A-Za-z0-9_-]+$ ]] && ask_show "$new" >/dev/null; then gate="ask/$new${g#ask/$aid}"
@@ -654,7 +671,7 @@ repose_ask() {
     # A retry-or-drop ask ask_failed_rows posted (a `cleared` verdict names it) goes back as the gate it
     # is now, so the judge answers it; ones posted before 2026-11-23 were approvals.
     [ "$kind" != approval ] || ! jq -Rne --arg a "$aid" 'any(inputs | fromjson? | objects; .verdict == "cleared" and .ask == $a)' "$VERDICTS" >/dev/null 2>&1 || kind=gate
-    [ -n "$q" ] || { say "settle_answered_gates: cancelled ask $aid has no question to pose again ($p row $id)"; return 0; }
+    [ -n "$q" ] || { say "settle_answered_gates: cancelled ask $aid has no question to pose again ($p row $id)"; return 1; }
     # `options:` holds the slugs and `option_notes:` their meanings, pipe-aligned; post takes slug=meaning
     # and refuses a bare slug, so a missing meaning (a gate's default approve|hold) reads as agent-ask's audit words.
     if [ -n "${A[options]}" ]; then
@@ -690,6 +707,7 @@ repose_ask() {
   else
     say "settle_answered_gates: could not retag $p row $id from #$g to #$gate"
   fi
+  return 0
 }
 
 # reconcile_plans files, every pass and with no daily cap, each orphan approved since PLAN_CUTOVER_EPOCH, the newest
