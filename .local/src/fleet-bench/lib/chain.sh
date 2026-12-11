@@ -376,7 +376,7 @@ holder_run() {
 # on the active profile's agent boards (on_board, the rows board_open counts) no active item has
 # started (aged from the day they were filed), the queue items by
 # state (aged from ready, started, waiting; a held queued item has no ready, so it counts in WIP but
-# not in the age: agent-queue's one rule, and one another red holds, its outside_hold, the same), and the items finished in the last 24h. In, out and dwell
+# not in the age: agent-queue's one rule, and one another red or the core-only policy holds, its outside_hold, the same), and the items finished in the last 24h. In, out and dwell
 # come from the record (`notes log --steps`), which cannot see work older than its start (since).
 # drift counts the queue items the record and the queue folders place apart: at another step, held
 # by the record but gone from the queue, or queued after the record began with no event of it. A fleet
