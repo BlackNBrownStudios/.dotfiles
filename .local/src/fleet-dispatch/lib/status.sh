@@ -326,8 +326,8 @@ unowned_both() {
 # DISPATCH_STARVED_MIN old, and some row is unowned with no move on both: those rows, then the KPI line. Else nothing.
 # The Board contract's KPI must read 0 (QUEUE.md). A row with a move is route's, and stuck_rows trips on one route had
 # room to move and did not; a row no move takes and still unowned a pass later is the miss nothing else names (plan
-# mighty-dawn Telemetry, P16). The record is taken before route, so rows newly out of contract at each pass, which route
-# then moves, are no streak. On a return only these trip, the KPI line is the evidence's last, so the red triage files
+# mighty-dawn Telemetry, P16). A routed pass's record is read after route (routed_record), so a row route moved, and a
+# row gated #after/ on one, reads its owner there and is no streak. On a return only these trip, the KPI line is the evidence's last, so the red triage files
 # from it (fleet-bench's watch red lines) signs the same whichever rows they are.
 unowned_streak() {
   [ -f "$UNOWNED_LOG" ] || return 0
@@ -343,7 +343,7 @@ unowned_streak() {
 # calls dead (load_gates: an #ask/ cancelled, gone or answered with another option, an #after/ whose why names the gate
 # it should be), which nothing promotes, and a row carrying a move (an #after/ on a row dropped or never filed is
 # route's ungate) that was unowned in the record before ($ROW_STATE_PREV) too, when route had room to take that move
-# (no promote hold, and for any move but a link, which is never capped, no more capped moves than DISPATCH_EXIT_MAX),
+# (no promote hold, and for any move but a link or a settle, which are never capped, no more capped moves than DISPATCH_EXIT_MAX),
 # so it tried and did not move it. A backlog route drains over several passes is not a trip, nor is a row no route moves (no worker, a project dispatch does not list): that is the row-state report's. Nothing with no
 # record. On 2026-11-07 trader's Kalshi phases sat behind cancelled ask ybXZIM and nothing named them; reap now settles
 # every cancel (settle_answered_gates, ar-8874), so a cancelled ask trips here only while its settle keeps failing.
@@ -354,10 +354,10 @@ stuck_rows() {
   # bounded: a number or flag with a null or zero default
   jq -r --slurpfile prev <(cat "$ROW_STATE_PREV" 2>/dev/null || echo '{}') --arg room "$room" --argjson max "${DISPATCH_EXIT_MAX:-0}" '
     ($prev[0].rows // [] | map(select((.live | not) and .move != null))) as $pm
-    | ($room != "" and ($max == 0 or ($pm | map(select(.move != "link")) | length) <= $max)) as $tried
+    | ($room != "" and ($max == 0 or ($pm | map(select(.move | IN("link", "settle") | not)) | length) <= $max)) as $tried
     | ($pm | map({key: "\(.project)\t\(.key)", value: true}) | from_entries) as $was
     | .rows[]? | select((.live | not) and ((.why | contains(" never clears: "))
-        or (.move != null and ($tried or (.move == "link" and $room != "")) and $was["\(.project)\t\(.key)"])))
+        or (.move != null and ($tried or ((.move | IN("link", "settle")) and $room != "")) and $was["\(.project)\t\(.key)"])))
     | "\(.key) (\(.project), \(.state)): \(.why)"' "$ROW_STATE" 2>/dev/null
   return 0
 }
@@ -541,7 +541,8 @@ cmd_requested_stalled() {
 # run after $ROW_JQ, with $linked, $asks, $story, $c, $jv, $g and $offp from row_state_facts, $unl (unlisted_projects) and $sheets
 # (the decision sheets the human answered among those rows' #ask/<id> gates), $profs the profiles read,
 # $pw plan_wait's words and $prules and $hrules (DISPATCH_PLAN_RULES, DISPATCH_HUMAN_RULES). `row_state` gives one open
-# agent row its state, the owner that moves it, whether that owner is live, and why: the first fit of started, parent,
+# agent row its state, the owner that moves it, whether that owner is live, and why: the first fit of started (a started row
+# no live item names takes move settle: its item ended during the pass, and route runs reap's settle on it, ar-8999), parent,
 # project off, a row of a project dispatch does not list (unlisted: its project's sheet line), waits with move ungate (an #after/ on a row dropped or never filed, as
 # agent-queue gate reads it, with no fix its why names: route takes the gate off and the judge reads the row again;
 # plan mighty-dawn P13, ar-7842; or a dead #outbox/, whose why says to take it off, route gating it on any open row filed
@@ -555,7 +556,7 @@ cmd_requested_stalled() {
 # word, a kind off, no worker takes it) goes to the human by to_sheet; a row no state fits has state and owner none,
 # and a tier-3 row (t3_rows) is dispatch's, never "no worker". The judge's skip is a raw fact here: its latest
 # in-force verdict, mapped by its rule (skip_move), and nothing reads an exit stamp. A row route_rows moves carries
-# `move` (shape, sheet, project, gate, ungate or link) and reads not live until it has moved. An open row that is an
+# `move` (shape, sheet, project, gate, ungate, link or settle) and reads not live until it has moved. An open row that is an
 # open item's unlinked story row (its last `item: <slug>` line, $story), and that no live item names, is linked to it
 # in place in any state, since until then that line is the only link and a rebrief or a drop loses it (ar-7563,
 # ar-6518). It keeps its state and why and only carries the move, so a link that fails never takes a live row off
@@ -663,7 +664,7 @@ def row_state:
     else human(false; "\($why), and no ask puts it to the human") end;
   if $l[$k] then st("started"; "its queue item"; true; "")
     elif ($oo[$id] // 0) > 0 then st("parent"; "its child rows"; true; "\($oo[$id]) open child row(s)")
-    elif .state == "doing" then st("started"; "its queue item"; false; "started with no live queue item")
+    elif .state == "doing" then st("started"; "reap, by route"; false; "started with no live queue item") + {move: "settle"}
     elif $offp[.project] != null then st("project off"; "none while the project is off"; true; $offp[.project])
     elif ($off | startswith("core-only")) then st("core-only"; "none while the project is core-only"; true; $off)
     elif $r == null and $unl[.project] != null then unlisted("dispatch does not list project \(.project): \($unl[.project])")
@@ -780,17 +781,38 @@ cmd_row_state() {
   [ "$(jq -r .board_unowned_rows <<<"$out")" -le "$bar" ] || return 1
 }
 
-# row_state_write -- the pass's row-state record: `row-state --dry-run --json` to $ROW_STATE, the record before kept as
+# row_state_write [--no-record] -- the pass's row-state record: `row-state --dry-run --json` to $ROW_STATE, the record before kept as
 # $ROW_STATE_PREV, which starved reads (stuck_rows) and route moves rows from (route_rows), and a skipped event for each
-# row whose gate the two records differ on (row_skips). rc 1, said, when the report is unreadable; the records stay as they were.
+# row whose gate the two records differ on (row_skips), then the KPI record (unowned_record), unless --no-record:
+# exits_pass records after route instead (routed_record). ROW_STATE_RC keeps the read's rc. rc 1, said, when the
+# report is unreadable; the records stay as they were.
 row_state_write() {
   local out rc=0
   out=$(cmd_row_state --dry-run --json) || rc=$?
   [ "$rc" != 2 ] || { say "row-state: ${out##*$'\n'}"; return 1; }
+  ROW_STATE_RC=$rc
   mkdir -p "${ROW_STATE%/*}"
   [ ! -f "$ROW_STATE" ] || mv -f "$ROW_STATE" "$ROW_STATE_PREV"
   printf '%s\n' "$out" > "$ROW_STATE.$$" && mv -f "$ROW_STATE.$$" "$ROW_STATE"
   row_skips "$ROW_STATE_PREV" "$ROW_STATE"
+  [ "${1:-}" = --no-record ] || unowned_record "$out" "$rc"
+}
+
+# routed_record -- the KPI record of a pass that routed (exits_pass), read after route_rows: a fresh row-state read when
+# the record route moved from has an unowned row with a move, since each row it moved (and each row gated #after/ on
+# one) now reads its owner; else that record as it stands. Read before route, every row a pass moved counted against
+# it, and board_unowned_rows read 0 on none of 27 passes (2026-12-10 to 11, ar-8999). A fresh read that fails records
+# the record route moved from, said.
+routed_record() {
+  local out='' rc=0
+  if jq -e 'any(.rows[]?; (.live | not) and .move != null)' "$ROW_STATE" >/dev/null 2>&1; then
+    out=$(cmd_row_state --dry-run --json) || rc=$?
+    [ "$rc" != 2 ] || { say "row-state after route: ${out##*$'\n'}, so the pass records the row-state route moved from"; out=''; }
+  fi
+  if [ -z "$out" ]; then
+    out=$(cat "$ROW_STATE" 2>/dev/null) && [ -n "$out" ] || { say "row-state: $ROW_STATE is unreadable, so this pass has no KPI record"; return 0; }
+    rc=${ROW_STATE_RC:-0}   # mechanism: row_state_write sets it; unset only when no read ran, which records rc 0
+  fi
   unowned_record "$out" "$rc"
 }
 
@@ -814,7 +836,7 @@ row_skips() {
 
 # unowned_record <row-state json> <its rc> -- append the pass's KPI line to UNOWNED_LOG: {ts (UTC), board_unowned_rows,
 # over (rc 1: above the kpi-thresholds bar board_unowned_rows_max when the pass read it), routed (promote not held, so
-# route_rows runs after it: exits_pass), unowned: the unowned rows' keys, nomove: those of them with no move}, so the
+# route_rows ran and the line was read after it: exits_pass, routed_record), unowned: the unowned rows' keys, nomove: those of them with no move}, so the
 # count has a history and starved can page on rows it leaves unowned (unowned_streak; plan mighty-dawn P16: P7 found
 # "0 on every pass" unprovable with only the last two snapshots). Past twice DISPATCH_UNOWNED_KEEP lines it keeps the
 # newest DISPATCH_UNOWNED_KEEP; the pass lock (exits_pass) keeps a second writer out. A failed write is said, never
