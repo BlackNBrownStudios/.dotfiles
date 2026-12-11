@@ -130,7 +130,7 @@ refused() {
   agent-queue move outage-ci-42-r done --status ok >/dev/null
   run agent-queue show outage-ci-42-r
   assert_line 'outcome: unrated'
-  # NEGATIVE CONTROL: the same clean close of the old ci kind is no-pr
+  # NEGATIVE CONTROL of the mapping (the kind assert above catches a reverted title): the old ci kind closed clean is no-pr
   agent-queue add --project dotfiles --slug outage-old 'ci(main): run tests.yml on main for o/r#42' >/dev/null
   agent-queue set outage-old type=ci >/dev/null
   agent-queue move outage-old done --status ok >/dev/null
