@@ -998,16 +998,28 @@ last_run_start() {
     [.[] | select(.stage == "dispatch" and .action == "started" and ((.why // "") | startswith("origin=run "))) | .ts | epoch] | max // empty'
 }
 
-# headroom_last -> the last pass's headroom, while it is younger than PASS_STALE_MIN: an old one is no answer
-# (null then).
+# headroom_last [snapshot] -> the last pass's headroom (HEADROOM, else the snapshot given), while it is younger than
+# PASS_STALE_MIN: an old one is no answer (null then).
 headroom_last() {
   local hr
-  hr=$(kept_read "$HEADROOM" "$PASS_STALE_MIN") || hr=null
+  hr=$(kept_read "${1:-$HEADROOM}" "$PASS_STALE_MIN") || hr=null
   printf '%s\n' "$hr"
 }
 
+# headroom_write -- the pass's end (holder only, never --dry-run): HEADROOM read now, renamed into place, then
+# pushed to every peer (headroom_push). An unreadable headroom leaves the last file and pushes nothing.
+headroom_write() {
+  if headroom_now > "$HEADROOM.$$" 2>/dev/null && mv -f "$HEADROOM.$$" "$HEADROOM"; then headroom_push; else rm -f "$HEADROOM.$$"; fi
+}
+
+# room_snapshot -> the headroom file stats --room reads: HEADROOM on the holder (reads_here), else the copy the
+# holder's pass pushed here, never this machine's own HEADROOM, its last tenure's.
+room_snapshot() {
+  if reads_here; then echo "$HEADROOM"; else echo "${XDG_STATE_HOME:-$HOME/.local/state}/$HEADROOM_PUSH"; fi
+}
+
 # headroom_push -- every peer on the roster gets the HEADROOM this pass wrote, as HEADROOM_PUSH under its state root
-# (fleet_put, the one write path a push uses), all at once. Off the holder stats --room reads that copy: the hop
+# (fleet_put, the one write path a push uses), all at once. Off the holder stats --room reads that copy (room_snapshot): the hop
 # back to the holder it took before needs a login there, which hp-victus has not (ar-8965). A peer that does not
 # answer keeps its last copy, which ages past PASS_STALE_MIN into {}; the pass goes on either way.
 headroom_push() {
@@ -1110,13 +1122,13 @@ starve_fresh() {
 # missing, unreadable or older than twice DISPATCH_STARVED_MIN (another host's, or a watch that stopped running).
 # stats --room prints only room_max_live, the pace target the last pass published ({} when stale), read from
 # the headroom file alone: fleet-bench epics wants the slot count, not the queue, board and log reads behind
-# the rest, which took 2.4s of its read (ar-1737). Off the holder main points HEADROOM at the copy the holder's
-# pass pushed (HEADROOM_PUSHED, headroom_push), so --room makes no hop. Any other argument is a usage error.
+# the rest, which took 2.4s of its read (ar-1737). Off the holder it reads the copy the holder's pass pushed
+# (room_snapshot, headroom_push), so --room makes no hop. Any other argument is a usage error.
 dispatch_stats() {
   local now q aq flow started pass=null hr=null board held_since ev
   case "${1:-}" in
     "") ;;
-    --room) headroom_last | jq -c 'if . == null then {} else {room_max_live: .max_live} end'; return ;;
+    --room) headroom_last "$(room_snapshot)" | jq -c 'if . == null then {} else {room_max_live: .max_live} end'; return ;;
     --kick) shift; kick_lag "$@"; return ;;
     *) echo "usage: fleet-dispatch stats [--room | --kick [days]]" >&2; return 2 ;;
   esac

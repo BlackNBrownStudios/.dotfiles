@@ -635,13 +635,7 @@ main() {
     run) run_args "${@:2}" || return $(($? == 2 ? 2 : 0)); lease_guard "$1" || return $(($? == 2)) ;;   # flags first (--help answers on any machine); another holder is no fault, a lease no remote can say is
     kick) lease_guard "$1" || return $(($? == 2)) ;;   # the kick unit and the pass share the lease, and its rcs
     reap | start | fill | promote | pull-after | route | adopt-prs) lease_guard "$1" || return 1 ;;
-    stats | starved | headroom | hosts | row-state)
-      if ! reads_here; then
-        # stats --room answers from the copy the holder pushed (headroom_push): a worker with no login on the
-        # holder (hp-victus) failed the hop in 0.9 s, so fleet-bench's forecast read no slots there (ar-8965).
-        [ "$*" = "stats --room" ] || { holder_hop "$@"; return; }
-        HEADROOM=$HEADROOM_PUSHED
-      fi ;;
+    stats | starved | headroom | hosts | row-state) reads_here || [ "$*" = "stats --room" ] || { holder_hop "$@"; return; } ;;   # --room reads the copy the holder pushed (room_snapshot)
   esac
   case "${1:-}" in
     run)
@@ -664,17 +658,12 @@ main() {
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || stage_held promote >/dev/null || { load_pool_idle; top_up_fill; judge_once; } || true
       pass_mark judge
       # After the pass, so it counts what the pass left: stats reads this, never the gates itself.
-      # Each peer gets a copy (headroom_push), in the background beside the snapshots below; the pass waits for it at its end.
-      local push=''
-      if [ "$DRY" != 1 ]; then
-        if headroom_now > "$HEADROOM.$$" 2>/dev/null && mv -f "$HEADROOM.$$" "$HEADROOM"; then headroom_push & push=$!; else rm -f "$HEADROOM.$$"; fi
-      fi
+      [ "$DRY" = 1 ] || headroom_write
       # The candidates (when its early write did not land or the judge wrote verdicts since) and hosts snapshots too, and whether its fill held (fill_held_record), only from the pass that holds
       # the lock: a skipped pass would read every board a second time beside the one running, and filled nothing.
       if [ "$DRY" != 1 ] && flock -n 9 2>/dev/null; then candidates_end_write || true; hosts_end_write || true; fill_held_record; fi
       pass_mark "headroom, candidates and hosts"
       [ -z "$past" ] || rm -f "$DIR/.beside-open"
-      [ -z "$push" ] || wait "$push" || :
       pass_steps_end "$ran"
       return "$rc" ;;
     kick) cmd_kick ;;
