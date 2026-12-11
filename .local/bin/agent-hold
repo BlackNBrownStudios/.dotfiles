@@ -260,6 +260,18 @@ notify() { agent-notify "$@" >/dev/null 2>&1 || true; }
 # set_lines <key> <value>...: a hold file's optional lines, one `key: value` for each value set.
 set_lines() { while [ $# -ge 2 ]; do [ -z "$2" ] || printf '%s: %s\n' "$1" "$2"; shift 2; done; }
 
+# need_until_in_session <in_agent> <kind> <until epoch> <by>: a resource hold an agent session sets ends on
+# its own: nothing lifts it by load, and a setter that dies leaves it standing with only `aged` to page the
+# human (ar-8003-landings, 2026-12-08, ar-8461). agent-ask's holds (route_physical) stay exempt until ar-8575
+# removes them; a load hold is the shepherd's to lift, a claim is released by its holder, and the human's own
+# hold has its rule in cmd_set.
+need_until_in_session() {
+  [ -n "$1" ] && [ "$2" = resource ] && [ -z "$3" ] || return 0
+  case "$(oneline "$4")" in human | agent-ask) return 0 ;; esac
+  echo "agent-hold set: a resource hold set from an agent session needs --until <time>, at most 24h ahead (a hold nobody lifts outlives its session); set it again to extend it" >&2
+  exit 2
+}
+
 cmd_set() {
   local resource="${1:-}"; shift || true
   need_resource "$resource"
@@ -299,14 +311,7 @@ cmd_set() {
   # relay's check, shared). A dispatched session has no human at it, so it never sets one.
   local in_agent=""
   ! caller_in_session || in_agent=1
-  # A resource hold an agent session sets ends on its own: nothing lifts it by load, and a setter that
-  # dies leaves it standing with only `aged` to page the human (ar-8003-landings, 2026-12-08, ar-8461).
-  # agent-ask's holds (route_physical) stay exempt until ar-8575 removes them; a load hold is the
-  # shepherd's to lift, a claim is released by its holder, and the human's own hold has its rule below.
-  if [ -n "$in_agent" ] && [ "$kind" = resource ] && [ -z "$u" ] \
-     && [ "$(oneline "$by")" != human ] && [ "$(oneline "$by")" != agent-ask ]; then
-    echo "agent-hold set: a resource hold set from an agent session needs --until <time>, at most 24h ahead (a hold nobody lifts outlives its session); set it again to extend it" >&2; exit 2
-  fi
+  need_until_in_session "$in_agent" "$kind" "$u" "$by"
   if [ -n "$quoted" ] && { [ "$(oneline "$by")" != human ] || [ -z "$in_agent" ] || [ -z "$quote" ]; }; then
     echo "agent-hold set: --quote is the human's words an attended session relays, with --by human, from inside a session" >&2; exit 2
   fi
