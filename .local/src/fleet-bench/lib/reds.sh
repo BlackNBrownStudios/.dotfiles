@@ -391,8 +391,8 @@ reds_json() {
   live=$(reds_live "$holds" | sort -u)
   # each open row's id and key-led text (board_key_rows cuts its leading #tags), for owners; a row
   # owns a miss only while its red is live, so with nothing live the board is not read
-  [ -z "$live" ] || board=$(board_key_rows "$KPI_BOARD") || { say "reds: cannot read the $KPI_BOARD board"; partial=3; }
-  rowed=$(awk -F'\t' -v OFS='\t' '$4 ~ /^- \[ \]/ && match($4, /id:[a-z]+-[0-9]+/) { print substr($4, RSTART + 3, RLENGTH - 3), $3 }' <<<"$board")
+  [ -z "$live" ] || board=$(bench_read board_key_rows "$KPI_BOARD") || { say "reds: cannot read the $KPI_BOARD board"; partial=3; }
+  rowed=$(awk -F'\t' -v OFS='\t' '$4 ~ /^- \[ \]/ && match($4, /<!-- id:[a-z]+-[0-9]+/) { print substr($4, RSTART + 8, RLENGTH - 8), $3 }' <<<"$board")
   # the math is the binary's (src/bench/reds.rs), and it reads each watch's last trip from
   # Sentinel's state dir; each input grows with the queue or the watches, past the 128 KB one
   # argument can carry, so they go in as files

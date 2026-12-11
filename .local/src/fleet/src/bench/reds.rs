@@ -235,7 +235,7 @@ fn red_row(item: &Value, f: &Facts) -> R<Value> {
         &Value::Obj(Vec::new())
     };
     let cause = cause(text_or_empty(item, "tags")?);
-    let red = f.live.iter().any(|k| t.starts_with(k.as_str()));
+    let red = live_key(t, f).is_some();
     let fin = ep(item.at("finished"))?;
     let name = key(parsed, "name")?;
     let label = if name.truthy() {
@@ -289,17 +289,7 @@ fn ep0(row: &Value, k: &str) -> R<f64> {
 fn came_back(reds: &mut [Value]) -> R<()> {
     let mut back = Vec::with_capacity(reds.len());
     for i in reds.iter() {
-        let f = ep0(i, "finished")?;
-        let mut again = false;
-        if *i.at("outcome") == s("fixed") && f > 0.0 {
-            for j in reds.iter() {
-                if j.at("red") == i.at("red") && ep0(j, "queued")? > f {
-                    again = true;
-                    break;
-                }
-            }
-        }
-        back.push(again);
+        back.push(*i.at("outcome") == s("fixed") && later(i, reds)?.is_some());
     }
     for (r, again) in reds.iter_mut().zip(back) {
         if let (true, Value::Obj(kv)) = (again, r) {
@@ -320,7 +310,11 @@ fn owners(reds: &mut [Value], titles: &[&str], f: &Facts) -> R<()> {
     for (i, t) in reds.iter().zip(titles) {
         let o = i.at("outcome");
         let miss = *o == s("still red") || *o == s("came back");
-        who.push(if miss { owner(i, t, reds, f)? } else { Value::Null });
+        who.push(if miss {
+            owner(i, t, reds, f)?
+        } else {
+            Value::Null
+        });
     }
     for (r, w) in reds.iter_mut().zip(who) {
         if let Value::Obj(kv) = r {
@@ -330,17 +324,30 @@ fn owners(reds: &mut [Value], titles: &[&str], f: &Facts) -> R<()> {
     Ok(())
 }
 
-/// One miss's owner (see owners).
-fn owner(i: &Value, t: &str, reds: &[Value], f: &Facts) -> R<Value> {
+/// The live key a red fix's title opens with, if its red is live.
+fn live_key<'a>(t: &str, f: &'a Facts) -> Option<&'a String> {
+    f.live.iter().find(|k| t.starts_with(k.as_str()))
+}
+
+/// The first item queued for the same red after a finished red fix `i` finished, if any.
+fn later<'a>(i: &Value, reds: &'a [Value]) -> R<Option<&'a Value>> {
     let fin = ep0(i, "finished")?;
     if fin > 0.0 {
         for j in reds {
             if j.at("red") == i.at("red") && ep0(j, "queued")? > fin {
-                return Ok(j.at("slug").clone());
+                return Ok(Some(j));
             }
         }
     }
-    let Some(k) = f.live.iter().find(|k| !k.is_empty() && t.starts_with(k.as_str())) else {
+    Ok(None)
+}
+
+/// One miss's owner (see owners).
+fn owner(i: &Value, t: &str, reds: &[Value], f: &Facts) -> R<Value> {
+    if let Some(j) = later(i, reds)? {
+        return Ok(j.at("slug").clone());
+    }
+    let Some(k) = live_key(t, f) else {
         return Ok(Value::Null);
     };
     let k = k.to_lowercase();
@@ -840,13 +847,23 @@ mod tests {
             .filter(|o| o.starts_with("row:"))
             .collect();
         by_row.sort();
-        assert_eq!(by_row, ["row:ar-3439", "row:ar-5591", "row:ar-6519", "row:ar-8293"]);
-        assert!(got.iter().filter(|r| !miss(r)).all(|r| *r.at("owner") == Value::Null));
-        assert!(counts(&got, 0.0, false).unwrap().starts_with("reds_unfixed=0\n"));
+        assert_eq!(
+            by_row,
+            ["row:ar-3439", "row:ar-5591", "row:ar-6519", "row:ar-8293"]
+        );
+        assert!(got
+            .iter()
+            .filter(|r| !miss(r))
+            .all(|r| *r.at("owner") == Value::Null));
+        assert!(counts(&got, 0.0, false)
+            .unwrap()
+            .starts_with("reds_unfixed=0\n"));
         // NEGATIVE CONTROL: with no board row keyed on them, the 4 live misses have no owner
         f.rowed = vec![];
         let got = rows(fx.at("items"), &f).unwrap();
-        assert!(counts(&got, 0.0, false).unwrap().starts_with("reds_unfixed=4\n"));
+        assert!(counts(&got, 0.0, false)
+            .unwrap()
+            .starts_with("reds_unfixed=4\n"));
     }
 
     #[test]
