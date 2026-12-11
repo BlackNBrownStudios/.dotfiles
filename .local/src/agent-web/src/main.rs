@@ -1038,7 +1038,7 @@ async fn directory(
 }
 
 /// Home as `/api/home` builds it, before a view narrows it; the widget counts its needs too. The
-/// build is kept while each read under it is the same one (`cards::home`).
+/// build is kept while each read under it is the same one (`cards::home_from`).
 async fn home_read(s: &Shared) -> Result<Arc<Home>, String> {
     home_built(s).await.map(|(home, _)| home)
 }
@@ -1051,7 +1051,7 @@ async fn home_built(s: &Shared) -> Result<(Arc<Home>, cards::HomeReads), String>
         s.home.get((), HomeParts::read),
         board::kept()
     );
-    cards::home_from(parts, feed, Ok(queue), Ok(infra)).await
+    cards::home_from(&cards::API_HOME, parts, feed, Ok(queue), Ok(infra)).await
 }
 
 /// Home with the state and queue it was built from, for a reader that joins more onto them (the
