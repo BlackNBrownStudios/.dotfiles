@@ -52,6 +52,29 @@ load 'fleet_dispatch_reap_pr'
 }
 
 
+# ar-9095 (2026-12-11): a run's `post --blocker` joined the shepherd's ask (task empty, first claude_session the shepherd's),
+# so its sid was a later claude_session: line that item_ask never read, and reap requeued the item 10 minutes after it waited.
+@test "reap: a waiting item whose session joined another session's blocker ask waits behind that ask, not requeued (ar-9095)" {
+  project game beta "$SANDBOX/repos/game"
+  started_item joined lab:game-agent-1 run '' auto:epics waiting
+  started_item idle lab:game-agent-2 run '' auto:epics waiting
+  sed -i 's/^session: .*/&\nsessions: run-joined/' "$(qitem waiting joined)"
+  local id
+  id=$(CLAUDE_CODE_SESSION_ID=shepherd-1 agent-ask post --project game --blocker o/game:ssh --options 'a=wait|b=drop' 'is ssh down?')
+  [ "$(CLAUDE_CODE_SESSION_ID=run-joined agent-ask post --project game --blocker o/game:ssh --options 'a=wait|b=drop' 'is ssh down?')" = "$id" ] || fail "the second blocker post did not join the first ask"
+  run item_ask joined "$(agent-queue show joined --json)"
+  assert_output "$id=a+b"
+  stub model-lane 'echo "model-lane $*" >> "$NOTES_FIXTURE/calls.log"'
+
+  run cmd_reap
+  assert_success
+  refute_output --partial 'queue item joined'
+  assert_equal "$(agent-queue show joined --json | jq -r .state)" waiting
+  # NEGATIVE CONTROL: a waiting item whose session is on no ask still requeues
+  assert_output --partial 'requeued queue item idle (game-agent-2 ended: waiting with no ask, PR or report)'
+}
+
+
 # 2026-11-13 (ar-2267): consoles-p3 was closed status:failed while queued on an unanswered ask (OBAJTo);
 # an item already queued must stay queued, not fail when its former session ends.
 @test "reap: a queue item held on an unanswered ask stays queued, not failed (ar-2267)" {
