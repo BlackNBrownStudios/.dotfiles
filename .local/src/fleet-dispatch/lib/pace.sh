@@ -775,7 +775,7 @@ cluster_item() { [[ " $DISPATCH_CLUSTER_PROJECTS " == *" $(jq -r '.project // ""
 # host keys): one tagged needs:cluster (a session sets it on its own item,
 # `agent-queue set <slug> tags="<its tags> needs:cluster"`, which replaces the list; trader tr-109 failed four runs on razer-laptop, Forbidden on
 # freqtrade jobs, ar-5944), or a research row of a cluster_item project (hc-700 ran on a worker with no
-# kubeconfig), or one whose title names the login's own tools (DISPATCH_CLUSTER_WORDS: kubectl --context home-k3s, a trader-db
+# kubeconfig), or one whose title or task names the login's own tools (DISPATCH_CLUSTER_WORDS: kubectl --context home-k3s, a trader-db
 # port-forward; tr-608 started on hp-victus, which has no kube context, with no tag, ar-8830). agent-land tags every after-merge and after-deploy item it adds: an ansible apply or a
 # live step needs rbw, the SOPS age key and the fleet ssh aliases, and three ran on razer-laptop, which
 # has none (asks lwG1vz and TFs3Mt, row hc-1300, 2026-11-28; hc-1337, ar-7354).
@@ -783,7 +783,10 @@ cluster_item() { [[ " $DISPATCH_CLUSTER_PROJECTS " == *" $(jq -r '.project // ""
 cluster_login_item() {
   [[ " $(jq -r '.tags // ""' <<<"$1") " == *" needs:cluster "* ]] && return 0
   [[ "$(jq -r '.from // ""' <<<"$1")" == research:* ]] && cluster_item "$1" && return 0
-  [ -n "${DISPATCH_CLUSTER_WORDS:-}" ] && jq -r '.title // ""' <<<"$1" | grep -Eqi -- "$DISPATCH_CLUSTER_WORDS"   # an empty ERE matches every title
+  local words   # a here-string, not a pipe into grep -q: pipefail reads its SIGPIPE as no match
+  [ -n "${DISPATCH_CLUSTER_WORDS:-}" ] || return 1   # an empty ERE matches every title
+  words=$(jq -r '[.title, .task] | map(. // "") | join(" ")' <<<"$1")
+  grep -Eqi -- "$DISPATCH_CLUSTER_WORDS" <<<"$words"
 }
 
 # cluster_login_why <item json> <host, empty for here> -> why that machine cannot start this item, or
