@@ -331,6 +331,32 @@ route_board() {
   skipv gr-1 bundle; skipv gr-2 needs-person; skipv gr-3 waits 'waits on gm-1 landing'
 }
 
+@test "route: a duplicate skip is shaped, never started, and its shaping item drops the row onto the work the judge named (ar-8733)" {
+  kpi_bar 0
+  printf '%s\n' '- (duplicate) another item does it' '- (bundle) several tasks' >> "$DISPATCH_POLICY"
+  project game beta "$SANDBOX/repos/game"
+  stub agentctl '[ "$1 $2" = "enabled inbox-plan" ] && { echo "inbox-plan is off (ENABLED=no)" >&2; exit 1; }; exit 0'
+  sheet_asks
+  row game agent gd-1 "- [ ] fix(game): the menu crashes on resume $T <!-- id:gd-1 -->"
+  row game agent gd-2 "- [ ] fix(game): two tasks in one $T <!-- id:gd-2 -->"
+  skipv gd-1 duplicate 'twin-open does the same fix'; skipv gd-2 bundle
+  run cmd_route --dry-run
+  assert_success
+  assert_output $'shape\tgame\tgd-1\tjudge: duplicate: twin-open does the same fix\nshape\tgame\tgd-2\tjudge: bundle: r'
+  run cmd_route
+  assert_success
+  grep -qF 'Check the queue item or PR the reason names. When it covers the whole change: agent-queue drop gd-1 --dup-of <its slug>' "$(qitem queued gd-1)" || fail "$(cat "$(qitem queued gd-1)")"
+  # NEGATIVE CONTROL: a shaping item for any other plan rule splits or rewrites the row and never drops it
+  run grep -c 'agent-queue drop' "$(qitem queued gd-2)"
+  assert_output 0
+  # a row an open row gates #after/ on keeps its id even as a duplicate: a drop would remove the id the gate reads
+  run shape_brief game gd-1 1 'judge: duplicate: twin-open does the same fix' 'fix(game): the menu crashes on resume'
+  assert_output --partial 'keep its id'
+  refute_output --partial 'agent-queue drop'
+  # a split closes the shaping item with a close agent-queue takes: move to done refuses with no --status (ar-8832)
+  assert_output --partial 'a split: agent-queue move gd-1 done --status ok'
+}
+
 @test "route: each unowned row takes its move (shape starts a shaping item on the row, sheet joins the decision sheet, gate); a ready row stays (ar-7824, plan naur P4)" {
   route_board
   run cmd_route --dry-run
@@ -758,6 +784,43 @@ lab_states() {
   # NEGATIVE CONTROL: the open #after/ beside the dead gate stays, and the filed row is not gated on itself.
   grep -q '#after/gm-1 <!-- id:gb-2 -->' "$NOTES_FIXTURE/rows.game.agent"
   run grep -E 'ptask .* gf-1$' "$NOTES_FIXTURE/calls.log"
+  assert_failure
+}
+
+@test "route: a #pr/ gate on a PR closed unmerged comes off and the row is judged again; an open PR keeps its gate (ar-8776)" {
+  kpi_bar 0
+  project game beta "$SANDBOX/repos/game"
+  export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
+  # PR 7 closed unmerged, PR 8 is open, PR 9 cannot be read; no repo list answers, so each is read by its own view.
+  gh_script '[ "$2" != list ] || exit 1; case "$3" in 7) echo CLOSED ;; 9) exit 1 ;; *) echo OPEN ;; esac'
+  row game agent gm-1 "- [ ] fix(game): plain and open $T <!-- id:gm-1 -->"
+  row game agent gp-1 "- [ ] fix(game): after a PR closed unmerged $T #pr/o/game/7 <!-- id:gp-1 -->"
+  row game agent gp-2 "- [ ] fix(game): after an open PR $T #pr/o/game/8 <!-- id:gp-2 -->"
+  row game agent gp-3 "- [ ] fix(game): after a closed PR and an open row $T #pr/o/game/7 #after/gm-1 <!-- id:gp-3 -->"
+  row game agent gp-4 "- [ ] fix(game): after a PR the forge cannot read $T #pr/o/game/9 <!-- id:gp-4 -->"
+  row game agent gp-5 "- [ ] fix(game): after a malformed PR tag $T #pr/o/game/7x <!-- id:gp-5 -->"
+  run moves_of gp-1 gp-2 gp-3 gp-4 gp-5
+  assert_output $'gp-1 waits false ungate\ngp-2 waits true -\ngp-3 waits false ungate\ngp-4 waits true -\ngp-5 waits false -'
+  run cmd_row_state --dry-run --json
+  assert_equal "$(jq -r '.rows[] | select(.key == "gp-1") | .why' <<<"$output")" \
+    '#pr/o/game/7 waits on a PR closed unmerged: route takes the gate off, and the judge reads the row again (or gates it on the open rows that took over that work)'
+  # A malformed tag is dead for its own reason, which only a person fixes: it stays "never clears", with no move.
+  run cmd_row_state --dry-run
+  assert_equal "$(grep -c 'never clears' <<<"$output")" 1
+  assert_line --regexp '^  gp-5 \(game\): waits, owner the clearer of its gate: #pr/o/game/7x never clears: '
+  run cmd_route
+  assert_success
+  assert_output --partial 'routed 2 unowned row(s) to their owner'
+  grep -qxF 'notes --profile bnb ptask game --agent tag --remove pr/o/game/7 gp-1' "$NOTES_FIXTURE/calls.log" || fail "$(cat "$NOTES_FIXTURE/calls.log")"
+  grep -qxF 'notes --profile bnb ptask game --agent tag --remove pr/o/game/7 gp-3' "$NOTES_FIXTURE/calls.log"
+  run moves_of gp-1 gp-3
+  assert_output $'gp-1 ready true -\ngp-3 waits true -'
+  # NEGATIVE CONTROL: the open, unreadable and malformed PR gates and the open #after/ beside the dead gate stay.
+  grep -q '#pr/o/game/8 <!-- id:gp-2 -->' "$NOTES_FIXTURE/rows.game.agent"
+  grep -q '#after/gm-1 <!-- id:gp-3 -->' "$NOTES_FIXTURE/rows.game.agent"
+  grep -q '#pr/o/game/9 <!-- id:gp-4 -->' "$NOTES_FIXTURE/rows.game.agent"
+  grep -q '#pr/o/game/7x <!-- id:gp-5 -->' "$NOTES_FIXTURE/rows.game.agent"
+  run grep -E 'ptask .* (gp-2|gp-4|gp-5)$' "$NOTES_FIXTURE/calls.log"
   assert_failure
 }
 

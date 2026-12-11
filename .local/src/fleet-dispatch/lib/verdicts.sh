@@ -59,6 +59,41 @@ judge_acts() {
   [ -z "$a" ] || printf '\n\n## Human-only acts (capabilities.md)\n\n%s' "$(sed 's/^/- /' <<<"$a")"
 }
 
+# judge_work <rows> -> the prompt block that lists, under each numbered row, the DISPATCH_TWIN_TOP queue items of its
+# project, active or with outcome `landed` (ok, with a PR) in the last DISPATCH_TWIN_DAYS, whose title (cut to DISPATCH_TWIN_CHARS)
+# shares at least DISPATCH_TWIN_MIN percent of its words with the row's (the words and share of notes `similar`), the
+# row's own items left out; nothing when no row has one. An ok item with no PR is left out: `agent-queue drop` can
+# cite only a live item or a PR. Each row was shown alone, so the judge started rows a queued item or a merged PR already covered:
+# 16 of 22 wrong `fits` answers in the 7 days to 2026-12-09 were cancels for a duplicate or an earlier fix (ar-8733).
+judge_work() {
+  local items titles
+  [ "$DISPATCH_TWIN_TOP" -gt 0 ] || return 0
+  # bounded: a day count
+  items=$({ agent-queue list --json --state active && agent-queue list --json --state done --since "${DISPATCH_TWIN_DAYS}d"; } 2>/dev/null) ||
+    { say "judge: could not read the queue, so no row is shown the work near it"; return 0; }
+  # Each row's text, then each item's title (else its task's first line), one a line, as the titles the row grammar's
+  # home, `notes row parse`, reads out of them: no type, area, hashtag or stamp.
+  titles=$(jq -rn --slurpfile rows <(printf '%s\n' "$1") '($rows[] | .text // ""), (inputs | select(type == "object") | .title // (.task // "" | split("\n")[0])) | gsub("[\r\n\t]"; " ")' <<<"$items" |
+    notes row parse | cut -f3) ||
+    { say "judge: notes row parse failed, so no row is shown the work near it"; return 0; }
+  # bounded: a number or a list of rows; one line per queue item
+  jq -rn --argjson min "$DISPATCH_TWIN_MIN" --argjson top "$DISPATCH_TWIN_TOP" --argjson chars "$DISPATCH_TWIN_CHARS" --arg days "$DISPATCH_TWIN_DAYS" --slurpfile rows <(printf '%s\n' "$1") --arg titles "$titles" '
+    def words: ascii_downcase | [splits("\\s+") | gsub("^[^a-z0-9]+|[^a-z0-9]+$"; "") | select(length >= 3)] | unique;
+    ($titles | split("\n")) as $t | ($rows | length) as $nr | ($rows | map(.project) | unique) as $ps
+    | [[inputs | select(type == "object")] | to_entries[] | .value + {title: ($t[$nr + .key] // "")[:$chars]}
+       | select((.project | IN($ps[])) and (.state != "done" or .outcome == "landed"))
+       | . + {w: (.title | words)} | select(.w | length > 0)] as $items
+    | [$rows | to_entries[] | .key as $i | .value.key as $key | .value.project as $p | ($t[$i] // "" | words) as $w
+       | [$items[] | select(.project == $p and .slug != $key and .row != "\($p):\($key)" and (.from // "") != "board:\($p):\($key)")
+          | ([.w[] | select(IN($w[]))] | length) as $n | select($n > 0)
+          | . + {share: ($n * 100 / (($w + .w) | unique | length) | floor)} | select(.share >= $min)]
+       | sort_by(-.share, .state == "done") | unique_by(.title | ascii_downcase) | sort_by(-.share, .state == "done") | .[:$top]
+       | select(length > 0)
+       | "Row \($i + 1):\n" + (map("- \(.slug) (\(if .state == "done" then "landed" else .state end)\(if (.pr // "") != "" then ", " + .pr else "" end)): \(.title)") | join("\n"))]
+    | select(length > 0)
+    | "\n\n## Queue items near each row (queued, running, waiting, in review, or landed in the last \($days) days)\n\n" + join("\n\n")' <<<"$items"
+}
+
 # judge_ask <rows> <call id> <policy rule ids> <capability names> -- one model call for <rows>; on success sets
 # JUDGE_VERDICTS to the reply's verdict lines for <rows> (a rule the policy lacks is an `error` line, a
 # capability not among the names is recorded empty;
@@ -77,7 +112,7 @@ judge_ask() {
   n=$(grep -c . <<<"$rows")
   prompt="## Rows to judge
 
-$rows$(judge_acts)
+$rows$(judge_acts)$(judge_work "$1")
 
 ## Answer
 
@@ -346,7 +381,8 @@ exits_pass() {
 # human-merge row with no key, ar-7830), `gate` tags it with the gate its waits skip named, `ungate` takes off
 # each #after/ on a row dropped or never filed, so the judge reads the row again, or, where the dropped row's work moved
 # to open rows, gates it on those instead, as reap's follow_moved_gates does (moved_copy; plan mighty-dawn P13, ar-7842), and each dead
-# #outbox/<slug>, gating it on the open rows filed #from/<slug> (outbox_copy, ar-8441),
+# #outbox/<slug>, gating it on the open rows filed #from/<slug> (outbox_copy, ar-8441), and each #pr/ on a PR closed
+# unmerged, which no merge can clear and no copy carries (ar-8776),
 # `link` links an open item's story row to that item (agent-queue link, ar-7563), and `project` puts every row of a
 # project dispatch does not list on one line of its board's sheet (project_join, plan mighty-dawn P14). It posts no
 # ask of its own per row: a start-or-drop ask per row held every start of a pass and let the judge of asks drop rows (2026-12-06). A row the board no longer has open on the agent lane is left. At most
@@ -383,7 +419,11 @@ route_rows() {
         for g in $gate; do [[ $g != after/* ]] || dead_ids+=("${g#after/}"); done
         [ ${#dead_ids[@]} = 0 ] || moved_copies_load "${dead_ids[@]}" || { say "route: could not read where the rows $p $id waits on went"; continue; }
         for g in $gate; do
-          if [[ $g == outbox/* ]]; then outbox_copy "${g#outbox/}" "$id" "$prof"; else moved_copy "${g#after/}" "$id"; fi
+          case "$g" in
+            outbox/*) outbox_copy "${g#outbox/}" "$id" "$prof" ;;
+            pr/*) to='' ;;
+            *) moved_copy "${g#after/}" "$id" ;;
+          esac
           untag+=(--remove "$g")
           for c in $to; do untag+=(--add "after/$c"); done
         done
@@ -443,10 +483,14 @@ exit_capped() {
 # shape_brief <project> <row id> <gated: 1 or -> <why> <row text> -> the task of a row's shaping item (route_rows): the
 # session splits the row into agent rows each S or M with a brief, or, for one piece of work or a row an open row gates
 # #after/ on (a split drops the id that gate reads, ar-1380), rewrites it in place and returns the item so dispatch picks it.
+# An ungated `duplicate` skip instead checks the work the judge named and drops the row onto it (agent-queue drop) when
+# it covers the whole change (ar-8733).
 shape_brief() {
   local how="Split it into agent rows each #size/s or #size/m with a brief (notes ptask $1 --agent split $2 --as ...), or, when it is one piece of work, rewrite the row in place to S or M with a brief."
   [ "$3" != 1 ] || how="An open row gates #after/ on $2, so keep its id: rewrite the row in place to S or M with a brief, and file any work beyond that as new rows."
-  printf 'Shape agent row %s of %s, which no worker can take as it reads (%s). %s Change no code. A row kept in place: agent-queue return %s --why "shaped in place", so dispatch picks it; a split: agent-queue move %s done. Row: %s\n' \
+  [ "$3" = 1 ] || [[ "$4" != "judge: duplicate:"* ]] ||
+    how="Check the queue item or PR the reason names. When it covers the whole change: agent-queue drop $2 --dup-of <its slug> (an open item) or --done-by <owner/repo#N> (a merged PR) --why \"<what covers it>\", and stop. When it covers part: rewrite the row in place to what is left, S or M with a brief. When it covers none: rewrite the row so its difference from that work is plain."
+  printf 'Shape agent row %s of %s, which no worker can take as it reads (%s). %s Change no code. A row kept in place: agent-queue return %s --why "shaped in place", so dispatch picks it; a split: agent-queue move %s done --status ok. Row: %s\n' \
     "$2" "$1" "$4" "$how" "$2" "$2" "$5"
 }
 

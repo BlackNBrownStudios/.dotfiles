@@ -373,22 +373,16 @@ promote_held() {
 # #dispatch/off (2026-12-01, ar-7273). Only `start --now` (START_NOW) takes one, logged once the row also
 # passed parent_gate. An epic never gets here: take_epic reads off_project itself.
 row_start_gate() {
-  local off feed core
-  local CORE_ROW=$CORE_ROW
+  local off core
   off=$(off_project "$1")
   [ -z "$off" ] || [ -n "${START_NOW:-}" ] || { say "skip $1: $2: $off (only fleet-dispatch start --now takes it)"; return 1; }
   parent_gate "$1" "$2" || return 1
   [ -z "$off" ] || logline "human start past #dispatch/off: $1 $2"
   # A core project (#dispatch/core) starts its core rows alone, on this path too: its parked rows were refused by the
   # fill's walk, and a hand promote or the Board tab's Start must not take one past it.
-  if dispatch_off_project "${DISPATCH_CORE_PROJECTS:-}" "$1"; then
-    row_kind_set "$3"
-    # load_extras read the board's verdicts already in a fill's walk; a hand start reads them once, here.
-    [ -n "$CORE_ROW" ] || { feed=$(promote_feed) || { say "skip $1: $2: notes board --json failed, so the core-only check has no board"; return 1; }; CORE_ROW=$(core_row_ids "$feed"); }
-    core=$(core_off_set "$1" "$2" "$KIND")
-    [ -z "$core" ] || [ -n "${START_NOW:-}" ] || { say "skip $1: $2: $core (only fleet-dispatch start --now takes it)"; return 1; }
-    [ -z "$core" ] || logline "human start past #dispatch/core: $1 $2"
-  fi
+  core=$(core_gate "$1" "$2" "$3") || { say "skip $1: $2: notes board --json failed, so the core-only check has no board"; return 1; }
+  [ -z "$core" ] || [ -n "${START_NOW:-}" ] || { say "skip $1: $2: $core (only fleet-dispatch start --now takes it)"; return 1; }
+  [ -z "$core" ] || logline "human start past #dispatch/core: $1 $2"
 }
 
 # promote_refused -- what promote does with a row agent-queue add refused (rc, out), reading promote's locals: the
@@ -427,12 +421,18 @@ promote_refused() {
 # row_item_tags <tags> <row line> -> the tags with the item tag of each row hashtag that carries one, each
 # once; a tag in the row's id comment is not the row's. #requested puts the item in the requested class
 # (classes.json); #needs/cluster gives it needs:cluster, which cluster_login_item routes to the machine
-# with the cluster login and rbw.
+# with the cluster login and rbw. A `check(alert): ` row is a `red alert` item whichever path promotes it, as
+# triage_promote tags it: every red rule (pass_order, share_exempt, is_red, the red brief) reads the tag, and
+# alert rows promoted by a fill or by hand sat behind later plain items for hours untagged (ar-8873).
 row_item_tags() {
-  local tags=$1 words=${2%%<!--*} pair
+  local tags=$1 words=${2%%<!--*} pair t
   for pair in requested:requested needs/cluster:needs:cluster; do
     [[ " $tags " != *" ${pair#*:} "* && "$words" =~ (^|[[:space:]])#${pair%%:*}([[:space:]]|$) ]] && tags="${tags:+$tags }${pair#*:}"
   done
+  # The row's words after its checkbox and any leading hashtags (`#from/fleet-bench check(alert): ...`).
+  if [[ "$words" =~ ^(-\ \[.\]\ )?(#[^[:space:]]+[[:space:]]+)*check\(alert\):\  ]]; then
+    for t in red alert; do [[ " $tags " == *" $t "* ]] || tags="${tags:+$tags }$t"; done
+  fi
   printf '%s\n' "$tags"
 }
 

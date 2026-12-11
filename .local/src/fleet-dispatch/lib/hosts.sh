@@ -130,16 +130,21 @@ workflow_scope_held() {
 }
 
 # cg_kb <cgroup dir> -> its non-reclaimable memory in kB: memory.current less its file LRU and reclaimable slab,
-# the part MemAvailable does not count as free. Fails when the cgroup has no memory controller.
+# the part MemAvailable does not count as free. With a second argument "ws" the active file LRU stays charged (the
+# working set: the node and claude binaries a full slice re-reads, so evicting it is the thrash, not room), and only the
+# inactive file LRU and reclaimable slab come off. Fails when the cgroup has no memory controller.
 cg_kb() {
-  local c
+  local c re='^(active_file|inactive_file|slab_reclaimable)$'
   { read -r c <"$1/memory.current"; } 2>/dev/null && [[ "$c" =~ ^[0-9]+$ ]] || return 1
-  awk -v c="$c" '$1 ~ /^(active_file|inactive_file|slab_reclaimable)$/ { f += $2 } END { r = c - f; print int((r < 0 ? 0 : r) / 1024) }' "$1/memory.stat"
+  [ "${2:-}" = ws ] && re='^(inactive_file|slab_reclaimable)$'
+  awk -v c="$c" -v re="$re" '$1 ~ re { f += $2 } END { r = c - f; print int((r < 0 ? 0 : r) / 1024) }' "$1/memory.stat"
 }
 
 # cmd_mem -- this machine's memory as a start reads it (mem_room): one line "mem <MemTotal kB> <MemAvailable kB>
 # <pods kB|-> <slice max kB|-> <slice kB|-> <reserve kB>", then "s <kB> <age s>" for each dispatched session. Every
-# kB is a cgroup's non-reclaimable memory (cg_kb). pods is the k3s pods' (kubepods.slice, or kubepods under the
+# kB is a cgroup's non-reclaimable memory (cg_kb). The slice alone keeps its active file working set while a session is
+# live (mem_room subtracts it from the limit, so what it leaves is the room; the per-session figures stay marginal,
+# the memory a session adds, which is what the room is divided by). pods is the k3s pods' (kubepods.slice, or kubepods under the
 # cgroupfs driver), - on a machine that is no node; slice is the login user's slice, whose MemoryMax (home-config
 # agent-host-budget, agent_mem) holds every pane and session, - when it has none; in a fleet-agent container, which has
 # no user slice, it is the container's own cgroup (its memory.max), not the host's MemAvailable. A session is an agent-*.scope
@@ -153,7 +158,11 @@ cmd_mem() {
   for path in "$cg/kubepods.slice" "$cg/kubepods"; do pods=$(cg_kb "$path") && break; pods=-; done
   # A fleet-agent container has no user.slice: its cgroup namespace root is its own cgroup, so its memory.max is the
   # limit (the host's root cgroup has no memory.max or memory.current, so this reads - there).
-  sused=$(cg_kb "$slice") || { slice=$cg; sused=$(cg_kb "$slice"); }
+  # With a session live the slice is read with its working set charged (cg_kb ws): hp-victus's 9G slice read 6 free
+  # sessions with the active file pages netted off, then thrashed to load 175 (ar-8758). With none live no session can
+  # be what thrashes it, and idle active cache (a finished build) must not stall dispatch, so it nets off as before.
+  local ws=; compgen -G "$app/agent-*.scope" >/dev/null && ws=ws
+  sused=$(cg_kb "$slice" $ws) || { slice=$cg; sused=$(cg_kb "$slice" $ws); }
   if [ -n "$sused" ]; then
     smax=$(cat "$slice/memory.max" 2>/dev/null); [[ "$smax" =~ ^[0-9]+$ ]] && smax=$(( smax / 1024 )) || smax=-
   else sused=-; fi

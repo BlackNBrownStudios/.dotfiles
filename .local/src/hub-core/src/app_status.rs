@@ -15,7 +15,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::Serialize;
 
+use crate::alerts;
 use crate::display::Shown;
+use crate::fleet::runner::Watch;
 use crate::kube_proxy::label;
 use crate::links::{Kind, Link};
 use crate::prom::{self, Series};
@@ -310,44 +312,24 @@ pub fn banner(checks: &[Check], newest: Option<i64>, now: i64) -> (String, Level
     ("Operational".into(), Level::Ok)
 }
 
-/// The watches on the app's channels and which are firing, each a link to Alerts. What is
-/// deployed is the app page's own channels, so it is not said again here.
-pub fn context(channels: &Result<Vec<Release>, String>) -> Vec<Part> {
-    let Ok(rows) = channels else {
+/// The watches whose `project:` is the app and which are firing, each a link to Alerts: the
+/// count the project head shows (`alerts::project_badge`), read the same way. What is deployed
+/// is the app page's own channels, so it is not said again here. An app no watch names has no
+/// line, as on its project card.
+pub fn context(app: &str, watches: &[Watch]) -> Vec<Part> {
+    let (mine, firing) = alerts::project_watches(watches, app);
+    if mine.is_empty() {
         return vec![];
-    };
-    let mut out = vec![];
-    let mut watches: BTreeMap<&str, &str> = BTreeMap::new();
-    for r in rows {
-        for w in &r.telemetry {
-            let s = watches.entry(&w.watch).or_insert(&w.state);
-            if w.state == "TRIP" {
-                *s = "TRIP";
-            }
-        }
     }
-    let firing: Vec<&str> = watches
-        .iter()
-        .filter(|(_, s)| **s == "TRIP")
-        .map(|(w, _)| *w)
-        .collect();
-    out.push(
-        Part::new(
-            "Watches",
-            format!(
-                "{} watch{}, {} firing",
-                watches.len(),
-                if watches.len() == 1 { "" } else { "es" },
-                firing.len()
-            ),
-        )
-        .link(Link::tab("alerts"))
-        .warn(!firing.is_empty()),
-    );
+    let mut out = vec![
+        Part::new("Watches", alerts::count_says(mine.len(), firing.len()))
+            .link(Link::tab("alerts"))
+            .warn(!firing.is_empty()),
+    ];
     for w in firing {
         out.push(
-            Part::new("Firing", w)
-                .link(Link::to(Kind::Alert, w))
+            Part::new("Firing", &w.name)
+                .link(Link::to(Kind::Alert, &w.name))
                 .warn(true),
         );
     }
@@ -374,13 +356,7 @@ pub struct Answers {
 /// on (24h uptime, incidents, newest result), the banner is `not read`, and a failed daily bars or
 /// latency read leaves the banner to the rest. The checks are those that reported in 24h, so a
 /// retired or renamed check drops off instead of holding the banner at waiting or down.
-pub fn build(
-    app: &str,
-    groups: Vec<String>,
-    channels: &Result<Vec<Release>, String>,
-    a: Answers,
-    now: i64,
-) -> AppStatus {
+pub fn build(app: &str, groups: Vec<String>, watches: &[Watch], a: Answers, now: i64) -> AppStatus {
     let mut errors = Vec::new();
     // The first failed read the banner rests on.
     let mut blind: Option<String> = None;
@@ -514,7 +490,7 @@ pub fn build(
         banner,
         level,
         newest,
-        context: context(channels),
+        context: context(app, watches),
         checks,
         incidents: incidents_all,
         monitor: None,
@@ -597,7 +573,7 @@ pub fn read(runner: &(dyn Runner + Sync), app: &str, now: i64) -> Result<AppStat
         pct: next(),
         newest: next(),
     };
-    let mut page = build(app, groups, &channels, a, now);
+    let mut page = build(app, groups, &alerts::watches_here(), a, now);
     page.monitor = prom::config("CC_GATUS_URL").map(Link::Url);
     if page.checks.is_empty() && page.errors.is_empty() && channels.is_ok_and(|c| c.is_empty()) {
         return Err(format!("no app named {app}"));
@@ -741,7 +717,46 @@ mod tests {
     }
 
     fn page(a: Answers) -> AppStatus {
-        build("pmp", vec!["pmp".into()], &Ok(vec![]), a, NOW)
+        build("pmp", vec!["pmp".into()], &[], a, NOW)
+    }
+
+    #[test]
+    fn the_app_page_and_the_project_head_count_the_same_watches() {
+        let w = |name: &str, project: &str, state: &str| Watch {
+            name: name.into(),
+            project: project.into(),
+            state: state.into(),
+            ..Default::default()
+        };
+        let ws = vec![
+            w("pg-a", "unity-core-playground", "OK"),
+            w("pg-b", "unity-core-playground", "TRIP"),
+            w("pg-c", "unity-core-playground", "ERROR"),
+            w("kbp", "kenneth-black-portfolio", "OK"),
+            w("fleet", "", "TRIP"),
+        ];
+        for (app, says, firing) in [
+            ("unity-core-playground", "3 watches, 2 firing", 2),
+            ("kenneth-black-portfolio", "1 watch, 0 firing", 0),
+        ] {
+            let page = build(
+                app,
+                vec![app.into()],
+                &ws,
+                answers(10.0, 0.0, NOW - 30),
+                NOW,
+            );
+            let head = alerts::project_badge(&ws, app).expect("a watch names it");
+            assert_eq!(page.context[0].text, head.says.text(), "{app}");
+            assert_eq!(page.context[0].text, says, "{app}");
+            assert_eq!(
+                page.context.len(),
+                1 + firing,
+                "{app}: one line per firing watch"
+            );
+        }
+        let none = page(answers(10.0, 0.0, NOW - 30));
+        assert!(none.context.is_empty(), "no watch, no line, as on the card");
     }
 
     #[test]
@@ -761,7 +776,7 @@ mod tests {
         let p = build(
             "pmp",
             vec!["pmp".into(), "pmp-beta".into()],
-            &Ok(vec![]),
+            &[],
             answers(10.0, 0.0, NOW - 30),
             NOW,
         );

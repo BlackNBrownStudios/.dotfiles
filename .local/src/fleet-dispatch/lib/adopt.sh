@@ -201,6 +201,19 @@ stamp_workflow_scope() {
   into+=("tags=$(jq -r '[(.tags // "" | select(. != "")), "needs:workflow-scope"] | join(" ")' <<<"$1")")
 }
 
+# pr_open_at_filing <slug> <item json> <head> -- rc 0 when gh, asked live now, still reads the item's PR open at <head>. A PR can
+# merge between the pass's read of it and the escalation's filing: #5147 merged at 09:26:17Z and its row was filed at 09:30:37Z
+# (ar-8797). A PR no longer open at this head, or one gh cannot read, files nothing: the next pass settles the merge or
+# the push, and a row filed on a guess is the fault.
+pr_open_at_filing() {
+  local live lstate lhead
+  live=$(item_pr_state "$1" "$2" 2>/dev/null) || live=''
+  read -r lstate _ lhead _ <<<"$live"
+  [ "$lstate" = OPEN ] && [ -n "${lhead#-}" ] && [ "${lhead#-}" = "${3#-}" ] && return 0
+  logline "queue item $1: PR read ${lstate:-unreadable} at ${lhead:0:12} just before its escalation, not filed (the pass read it OPEN at ${3:0:12})"
+  return 1
+}
+
 # own_parked_pr <slug> <session> <item json> <head oid> <ci> [mergeable] [red runs] [red jobs] -- a review item whose session is gone
 # gets an owner once its PR checks finish, since nothing else restarts a parked PR. Red (ci FAIL): a
 # fix-ci session (16 of 20 parked PRs were red on 2026-11-09). Green (ci PASS): a lander that lands
@@ -224,6 +237,7 @@ stamp_workflow_scope() {
 # and an item that another live item outranks on the same PR (pr_twin_owner) gets no owner. A green or
 # conflicting PR whose item is after: a live item gets no lander until that item closes ok (ar-5878: a
 # stacked chain's sessions waited in place on agent-land's exit 4 for 13h, since winding down spent a land try).
+# The escalation row is filed only when pr_open_at_filing's live gh read still finds the PR open at that head.
 own_parked_pr() {
   local slug=$1 it=$3 head=$4 owner verb color cause tries human howners esc pr project note where twin why='' clear=()
   # INFRA (PR_STATE_JQ, or a FAIL of jobs that ran no step or stopped at the image pull, unstarted_cut):
@@ -282,10 +296,10 @@ own_parked_pr() {
     echo "$verb queue item $slug (PR $pr $color at ${head:0:12}, try $((tries + 1)) of $DISPATCH_FIX_TRIES)"
     return 0
   fi
-  # The agent row (file_row): the stamp goes first, so a failed write never files the row twice; a
+  # The agent row (file_row): pr_open_at_filing's live read comes first, then the stamp, so a failed write never files the row twice; a
   # board that refuses the row is said on stderr (file_row) and in the item's note, and the stamp goes
   # back to what it was, so the next pass files it again.
-  agent-queue set "$slug" "fix_human=$head${howners:+ $howners} $owner" >/dev/null || return 0
+  pr_open_at_filing "$slug" "$it" "$head" && agent-queue set "$slug" "fix_human=$head${howners:+ $howners} $owner" >/dev/null || return 0
   local title="fix(ci): PR $pr is $color at ${head:0:12} after $tries fix-ci tries; fix it"
   [ "$owner" = fix ] || title="chore(review): PR $pr is $color at ${head:0:12} after $tries land tries; land it"
   where=$(file_row escalate "$it" "$title or close it (queue item $slug) #red #escalate #size/s")
