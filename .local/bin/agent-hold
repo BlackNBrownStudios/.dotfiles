@@ -15,7 +15,10 @@
 #                                   (the default for dispatch, runners, the hold that stops every machine's
 #                                   oneshot runners, and runners.<host>, one machine's: agentctl@.service). A re-set writes the kind, scope,
 #                                   roster and reason afresh, drops the grants and keeps since;
-#                                   a hold by: human is re-set only --by human. --until (any time
+#                                   a hold by: human is re-set only --by human. A resource hold set from
+#                                   an agent session (not --by human or agent-ask) needs --until, so
+#                                   it cannot outlive its setter by more than a day; a live setter
+#                                   sets it again to extend (ar-8461). --until (any time
 #                                   date -d reads, at most 24h ahead) ends the hold on its own:
 #                                   check and list read it released once it passes; --until released
 #                                   writes no end. --by human needs --until (a time or released), and
@@ -257,6 +260,18 @@ notify() { agent-notify "$@" >/dev/null 2>&1 || true; }
 # set_lines <key> <value>...: a hold file's optional lines, one `key: value` for each value set.
 set_lines() { while [ $# -ge 2 ]; do [ -z "$2" ] || printf '%s: %s\n' "$1" "$2"; shift 2; done; }
 
+# need_until_in_session <in_agent> <kind> <until epoch> <by>: a resource hold an agent session sets ends on
+# its own: nothing lifts it by load, and a setter that dies leaves it standing with only `aged` to page the
+# human (ar-8003-landings, 2026-12-08, ar-8461). agent-ask's holds (route_physical) stay exempt until ar-8575
+# removes them; a load hold is the shepherd's to lift, a claim is released by its holder, and the human's own
+# hold has its rule in cmd_set.
+need_until_in_session() {
+  [ -n "$1" ] && [ "$2" = resource ] && [ -z "$3" ] || return 0
+  case "$(oneline "$4")" in human | agent-ask) return 0 ;; esac
+  echo "agent-hold set: a resource hold set from a Claude session needs --until <time>, at most 24h ahead ('released' is refused too: a hold nobody lifts outlives its session); set it again to extend it, which drops its grants, so repeat --scope and --roster" >&2
+  exit 2
+}
+
 cmd_set() {
   local resource="${1:-}"; shift || true
   need_resource "$resource"
@@ -295,7 +310,7 @@ cmd_set() {
   # --quote, words the transcript shows the human typed here in the last hour (agent-ask said, the
   # relay's check, shared). A dispatched session has no human at it, so it never sets one.
   local in_agent=""
-  ! caller_in_session || in_agent=1
+  ! caller_in_session || in_agent=1; need_until_in_session "$in_agent" "$kind" "$u" "$by"
   if [ -n "$quoted" ] && { [ "$(oneline "$by")" != human ] || [ -z "$in_agent" ] || [ -z "$quote" ]; }; then
     echo "agent-hold set: --quote is the human's words an attended session relays, with --by human, from inside a session" >&2; exit 2
   fi
@@ -788,7 +803,9 @@ cmd_list() {
 # age, who set it and why, then how to end it and `page: high`; exit 1 when any, 0 when none. A
 # standing hold is one only the human ends: a resource hold, or any hold `by: human`. A load hold
 # (the shepherd lifts it once the machine reads CLEAR) and a claim (it ends with its skill) are
-# exempt, and so is a hold with an until: it ends on its own, so nothing asks the human to keep it.
+# exempt, and so is a hold with an until: it ends on its own, so nothing asks the human to keep it
+# (a resource hold an agent session sets now always has one, so a hold here is the human's own, one
+# set outside a session, or one standing from before ar-8461).
 # A hold by: human with no until is one set --until released, which ages to HUMAN_RELEASED_AGE_DAYS
 # before it pages (--days or AGENT_HOLD_AGE_DAYS sets both), since the human chose to keep it. It reads and never releases: a hold with no until ends only by
 # a release, so its age is a page, never a timeout (ask GwQIYE, 2026-11-21). The watch hold-age runs it at severity high, since only the human
