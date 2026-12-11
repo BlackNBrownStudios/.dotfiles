@@ -906,7 +906,7 @@ fn a_row_left_out_of_the_window_moves_with_it_uncommitted() {
         &ix,
     )
     .unwrap();
-    let (_, rest, _) = open_window(&dir, v).unwrap();
+    let rest = open_window(&dir, v).unwrap().uncommitted;
     // The wait kept db-72 out of the snapshot; it is the version's row all the same.
     assert_eq!(rest, ["db-72"]);
     fs::write(
@@ -919,7 +919,8 @@ fn a_row_left_out_of_the_window_moves_with_it_uncommitted() {
              - [ ] fix(a): no id\n",
     )
     .unwrap();
-    let (ts, rest, _) = open_window(&dir, v).unwrap();
+    let w = open_window(&dir, v).unwrap();
+    let (ts, rest) = (w.tasks, w.uncommitted);
     // NEGATIVE CONTROL: a started, later or human-lane row is not listed, nor one
     // the window holds.
     assert_eq!(rest, ["db-72", "db-76"]);
@@ -1259,7 +1260,8 @@ fn the_versions_closed_rows_the_window_does_not_hold_are_counted() {
     .unwrap();
     let ix = Index::of(&dir, Some(v));
     record(&dir, "demo", v, day("2026-11-19"), None, &ix).unwrap();
-    let (ts, _, closed) = open_window(&dir, v).unwrap();
+    let w = open_window(&dir, v).unwrap();
+    let (ts, closed) = (w.tasks, w.closed_uncommitted);
     assert_eq!(ts.len(), 1, "the snapshot holds the open row alone");
     assert_eq!(closed, 2, "db-90 on the Done, db-92 in the note");
     // NEGATIVE CONTROL: the committed row once closed, a closed interrupt and a dropped row are
@@ -1273,7 +1275,8 @@ fn the_versions_closed_rows_the_window_does_not_hold_are_counted() {
          - [x] fix(a): closed before the lock <!-- id:db-90 done:2026-11-18 -->\n",
     )
     .unwrap();
-    let (ts, _, closed) = open_window(&dir, v).unwrap();
+    let w = open_window(&dir, v).unwrap();
+    let (ts, closed) = (w.tasks, w.closed_uncommitted);
     assert_eq!(ts.len(), 2, "db-94 and the interrupt db-95: {ts:?}");
     assert_eq!(closed, 2, "still db-90 and db-92 alone");
     let _ = fs::remove_dir_all(&dir);
