@@ -182,8 +182,8 @@ esac
 # unreadable (`fleet-shepherd infra`: its nodes and components, not its watches; cluster_item, pick_item). On 2026-11-23 a failing cluster-janitor watch turned the k3s domain red
 # twice for 15 minutes and the machine-wide gate held every start, Unity included.
 : "${DISPATCH_CLUSTER_PROJECTS:=home-config}"
-: "${DISPATCH_WORKFLOW_SCOPE_TTL_S:=21600}"   # how long a host's read of its gh token's workflow scope holds (workflow_scope_held): one gh call each, on the human's REST budget
-: "${DISPATCH_WORKFLOW_SCOPE_RETRY_S:=600}"   # how soon after a failed gh call workflow_scope_held asks again
+: "${DISPATCH_WORKFLOW_SCOPE_TTL_S:=21600}"   # mechanism: how long a host's read of its gh token's workflow scope holds (workflow_scope_held): one gh call each, on the human's REST budget
+: "${DISPATCH_WORKFLOW_SCOPE_RETRY_S:=600}"   # mechanism: how soon after a failed gh call workflow_scope_held asks again
 : "${DISPATCH_PLAN_RULES:=unclear bundle too-big multi-area stage-limit question tier-above unknown}"   # policy rules whose skip reads shaping: route gives the row a shaping item (ROW_STATE_JQ skip_move)
 : "${DISPATCH_HUMAN_RULES:=needs-person money prod-write compliance personal design}"   # policy rules whose skip moves an agent row to the human sheet when the judge names the person's capability, else reads shaping (skip_move)
 : "${DISPATCH_CLOSE_DECISION:=superseded by #[0-9]+|on its base at [0-9a-f]{7,40\}}"   # ERE, case-blind (the \} keeps the brace in the default; bare, it closed the expansion and the sha alternative never matched): the land brief's close reasons that cite a decision; an adopt item's close comment that matches one closes the item cancelled as done and drops its row (adopt_close_decision)
