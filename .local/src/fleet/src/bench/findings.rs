@@ -311,11 +311,25 @@ impl Scale {
 }
 
 impl Pool<'_> {
-    /// A scale set holds the labels and has pods running or Pending: its runners are those pods,
-    /// so the matching slots and runners (0) say nothing, and a wait is capacity on the nodes.
+    /// A scale set holds the labels, no registered runner does, and the set has pods running or
+    /// Pending: its runners are those pods, so the matching slots and runners (0) say nothing,
+    /// and a wait is capacity on the nodes. Registered runners with the labels (parked or
+    /// offline) keep the admission read, whatever pods the set runs beside them.
     fn pod_backed(&self) -> bool {
         let sc = &self.scale;
-        sc.sets.is_some() && sc.pods.unwrap_or(0.0) + sc.pending.unwrap_or(0.0) > 0.0
+        self.mr.unwrap_or(0.0) == 0.0
+            && sc.sets.is_some()
+            && sc.pods.unwrap_or(0.0) + sc.pending.unwrap_or(0.0) > 0.0
+    }
+
+    /// A scale set holds the labels, no registered runner does, and the set started no pod for
+    /// the waiting jobs (both counts read, both 0): nothing runs them, which is not capacity.
+    fn set_idle(&self) -> bool {
+        let sc = &self.scale;
+        self.mr.unwrap_or(0.0) == 0.0
+            && sc.sets.is_some()
+            && sc.pods == Some(0.0)
+            && sc.pending == Some(0.0)
     }
 }
 
@@ -527,11 +541,21 @@ fn pod_conclusion(p: &Pool) -> String {
     };
     let why = match p.scale.pending {
         Some(n) if n > 0.0 => format!("{} runner pods placed, {} Pending for node room (cpu, memory or a tree): the nodes' capacity binds", units(p.scale.pods), units(Some(n))),
-        _ => format!("{} runner pods placed, none Pending: demand is over the set's maxRunners", units(p.scale.pods)),
+        _ => format!("{} runner pods placed, none Pending: the nodes have room, so what keeps the rest of the jobs waiting (the set's maxRunners, its listener, pods still starting) is unread", units(p.scale.pods)),
     };
     format!(
         "oldest job waited {} for {want}{held}: {why}, not admission or labels",
         agent_core::fmt::dur_secs(p.wait)
+    )
+}
+
+/// A scale set holds the labels but started no pod: its listener or admission binds.
+fn idle_conclusion(p: &Pool) -> String {
+    format!(
+        "oldest job waited {} for {}: its scale set {} started no pods, so its listener or admission binds, not capacity",
+        agent_core::fmt::dur_secs(p.wait),
+        p.want.as_deref().unwrap_or("?"),
+        p.scale.sets.as_deref().unwrap_or("?")
     )
 }
 
@@ -541,6 +565,9 @@ fn pool_conclusion(p: &Pool, bind: &str, l: &Limits) -> String {
     }
     if p.pod_backed() {
         return pod_conclusion(p);
+    }
+    if p.set_idle() {
+        return idle_conclusion(p);
     }
     let mut c = format!(
         "oldest job waited {} with {}/{} slots busy",
@@ -1094,9 +1121,23 @@ mod tests {
         );
         assert_eq!(
             one(&snap(5, 0)).1,
-            "oldest job waited 1h06m for arc-unity-test: 5 runner pods placed, none Pending: demand is over the set's maxRunners, not admission or labels"
+            "oldest job waited 1h06m for arc-unity-test: 5 runner pods placed, none Pending: the nodes have room, so what keeps the rest of the jobs waiting (the set's maxRunners, its listener, pods still starting) is unread, not admission or labels"
         );
-        assert_eq!(one(&snap(0, 0)).0, "labels", "no pod runs its jobs");
+        let idle = one(&snap(0, 0));
+        assert_eq!(idle.0, "labels", "no pod runs its jobs");
+        assert_eq!(
+            idle.1,
+            "oldest job waited 1h06m for arc-unity-test: its scale set arc-unity-test started no pods, so its listener or admission binds, not capacity"
+        );
+        // Registered runners hold the labels (6 of 40 take jobs) beside a set's pod: admission.
+        let parked = v(
+            r#"{"cc:pool_waiting":{"unity":3},"cc:pool_oldest_wait_seconds":{"unity":3960},"cc:pool_slots":{"unity":12},"cc:pool_busy":{"unity":5},"cc:pool_match_slots":{"unity":6},"cc:pool_match_busy":{"unity":6},"cc:pool_match_runners":{"unity":40},"cc:pool_match_labels":{"unity/arc-unity-test":1},"cc:pool_match_sets":{"unity/arc-unity-test":1},"cc:pool_match_pods":{"unity":1},"cc:pool_match_pending":{"unity":0}}"#,
+        );
+        assert_eq!(
+            one(&parked).0,
+            "admission",
+            "parked runners are not masked by a pod"
+        );
     }
 
     #[test]
