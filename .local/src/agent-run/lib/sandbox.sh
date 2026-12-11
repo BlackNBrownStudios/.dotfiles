@@ -147,7 +147,9 @@ sandbox_git_self_commondir() {
 # claude start), and where it keeps one lock file per plain clone (a checksum of its git dir),
 # outside every path a lane may write.
 # shellcheck disable=SC2034 # read by the claude harness and fleet-dispatch launch.sh
-SANDBOX_HOLD="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/sandbox-hold"
+SANDBOX_HOLD="$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")/sandbox-hold"
+# What sandbox-hold needs on PATH where the lane runs; fleet-dispatch checks it before it opens a pane.
+SANDBOX_HOLD_NEEDS="${SANDBOX_HOLD_NEEDS:-flock}"
 SANDBOX_HOLDS="${AGENTCTL_SANDBOX_HOLDS:-${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/commondir-holds}"
 
 # sandbox_commondir_lock <common> -> the lock file every lane in that plain clone holds shared for as
@@ -175,10 +177,10 @@ sandbox_commondir_release() {
 SANDBOX_CLAUDE_MIN="${SANDBOX_CLAUDE_MIN:-2.1.314}"
 
 # What claude's sandbox runtime needs on Linux: bwrap to jail the shell, socat to bridge it to the
-# proxy that enforces allowedDomains, and flock, which sandbox-hold holds a plain clone's commondir
-# with. Checked up front so a missing one is a recorded refusal, not a failed call whose reason only
-# claude's stderr carries.
-SANDBOX_CLAUDE_NEEDS="${SANDBOX_CLAUDE_NEEDS:-bwrap socat flock}"
+# proxy that enforces allowedDomains, and what sandbox-hold needs (SANDBOX_HOLD_NEEDS). Checked up
+# front so a missing one is a recorded refusal, not a failed call whose reason only claude's stderr
+# carries.
+SANDBOX_CLAUDE_NEEDS="${SANDBOX_CLAUDE_NEEDS:-bwrap socat $SANDBOX_HOLD_NEEDS}"
 
 # sandbox_version_at_least <min> <cmd...> -> success when the first version number `<cmd> --version`
 # prints is at least <min>.

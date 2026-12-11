@@ -12,7 +12,9 @@
 # keeps its own pid, signals and place in the pane. A detached watcher waits for the lock exclusively
 # and removes the file once no lane holds it (sandbox_commondir_release): the lock's release is the
 # event, nothing polls. A process the lane leaves running keeps the descriptor, and with it the file,
-# until it exits. From a linked worktree or outside a repo this is a plain exec.
+# until it exits. A watcher killed outright (SIGKILL, a reboot) leaves the file until the next lane
+# there ends; dotfiles-autopull's unbare reads .git/config itself, so ~/.dotfiles is covered anyway.
+# From a linked worktree or outside a repo this is a plain exec.
 set -u
 # shellcheck source=lib/sandbox.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib/sandbox.sh"
@@ -20,7 +22,7 @@ set -u
 common="$(sandbox_git_common)"; own="$(sandbox_git_own)"
 if [ -n "$common" ] && ! sandbox_git_linked "$common" "$own"; then
   lock="$(sandbox_commondir_lock "$common")"
-  { mkdir -p "$SANDBOX_HOLDS" && exec {held}>"$lock" && flock -s "$held"; } 2>/dev/null ||
+  { mkdir -p "$SANDBOX_HOLDS" && exec {held}>"$lock" && flock -s "$held"; } ||
     { echo "sandbox-hold: cannot hold $lock for $common/commondir; refusing to run the lane" >&2; exit 78; }
   sandbox_git_self_commondir "$common"
   # Detached from the lane's descriptors and signals: a pane closing or a unit stopping ends the

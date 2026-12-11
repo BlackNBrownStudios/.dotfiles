@@ -122,6 +122,18 @@ load 'main'
 }
 
 
+@test "a sandboxed start where sandbox-hold's lock tool is missing is refused: wt never runs and the item stays queued (ar-8869)" {
+  sandbox_ready
+  agent-queue add --project game --slug nolock "fix the menu"
+  DISPATCH_SANDBOX_PROFILE=lane SANDBOX_HOLD_NEEDS=no-such-flock
+  run cmd_start --item nolock
+  assert_failure
+  assert_output --partial 'needs no-such-flock on PATH (sandbox-hold); nothing started'
+  [ ! -e "$NOTES_FIXTURE/cmds.log" ] || fail "a session started that sandbox-hold would refuse"
+  [ -n "$(qitem queued nolock)" ] || fail "the item left the queue"
+}
+
+
 @test "a start on a harness that cannot enforce the profile is refused, not run open" {
   harness_ready
   sandbox_ready
