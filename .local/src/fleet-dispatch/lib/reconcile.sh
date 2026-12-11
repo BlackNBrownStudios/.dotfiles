@@ -104,16 +104,19 @@ orphan_settle() {
   fi
 }
 
-# orphan_item_ended <profile> <project> <id> -- exit 0 when the row's newest done item ended failed or cancelled and
-# settle_row handed the row back (un-started with a failed verdict, or dropped on the human's cancel). That item left
-# the row started with nothing to own it: reap_done_rows reads only today's and yesterday's finished items, so an item
+# orphan_item_ended <profile> <project> <id> -- exit 0 when the row's newest failed or cancelled agent item was
+# settled by settle_row now (un-started with a failed verdict, or dropped on the human's cancel). That item left the
+# row started with nothing to own it: reap_done_rows reads only today's and yesterday's finished items, so an item
 # that ended before then (a reap that did not run, a hold, a dead worker) was never settled, and the row waited the
-# full DISPATCH_ORPHAN_ROW_HOURS unowned (ar-8775). Exit 1 when no such item exists or the row is still started.
+# full DISPATCH_ORPHAN_ROW_HOURS unowned (ar-8775). Exit 1, leaving the row to the timer, when no such item exists,
+# when its failure is already on record (the row was started again with no item, so charging it twice would hold the
+# row early), or when the row is still started. The done list is read once a pass (ORPHAN_ENDED, reset by unstart_orphans).
 orphan_item_ended() {
   local slug
-  slug=$(agent-queue list --json --state done --since "$(date -d "-$((DISPATCH_ORPHAN_HOURS / 24 + 1)) days" +%F)" 2>/dev/null |
-    jq -rs --arg r "$2:$3" 'map(select(.row == $r and .status != "ok")) | sort_by(.finished // "") | last | .slug // empty') || return 1
+  [ -n "${ORPHAN_ENDED+set}" ] || ORPHAN_ENDED=$(agent-queue list --json --state done --since "$(date -d "-$((DISPATCH_ORPHAN_HOURS / 24 + 1)) days" +%F)" 2>/dev/null) || { unset ORPHAN_ENDED; return 1; }
+  slug=$(jq -rs --arg r "$2:$3" 'map(select(.row == $r and (.lane // "agent") == "agent" and .status != "ok")) | sort_by(.finished // "") | last | .slug // empty' <<<"$ORPHAN_ENDED") || return 1
   [ -n "$slug" ] || return 1
+  ! grep -qsF "\"reason\":\"queue item $slug ended" "$VERDICTS" || return 1
   settle_row "$slug"
   [[ "$(row_line "$1" "$2" agent "$3")" != '- [/]'* ]]
 }
@@ -135,6 +138,7 @@ orphan_item_ended() {
 unstart_orphans() {
   local items landed board feed owners prof name key lane first now slug marker tag flag=() seen=''
   ! settle_held || return 0
+  unset ORPHAN_ENDED
   feed=$(notes board --json 2>/dev/null) && board=$(jq -ce '.rows | arrays' <<<"$feed") || return 0
   items=$(agent-queue list --json 2>/dev/null) || return 0
   # A row an active item or a gated board row owns (row_owned: its row, its takes, or its plan's live chain) is no orphan.

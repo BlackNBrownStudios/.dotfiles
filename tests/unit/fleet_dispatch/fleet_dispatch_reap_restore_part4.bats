@@ -149,6 +149,13 @@ load 'common'
   grep -qF -- '- [ ] fix w' "$NOTES_FIXTURE/rows.game.agent" || fail "row still started"
   assert_equal "$(jq -r 'select(.key == "gm-9") | .verdict' "$FLEET_DISPATCH_DIR/verdicts.jsonl")" failed
   [ ! -s "$FLEET_DISPATCH_DIR/orphans.tsv" ] || fail "settled orphan still tracked"
+  # NEGATIVE CONTROL: started again with no item, the same old failure is not charged a second time
+  sed -i 's/- \[ \] fix w/- [\/] fix w/' "$NOTES_FIXTURE/rows.game.agent"
+  orphan_seen game gm-9 1
+  run unstart_orphans
+  assert_success
+  grep -qF -- '- [/] fix w' "$NOTES_FIXTURE/rows.game.agent" || fail "un-started again on an old failure"
+  assert_equal "$(jq -r 'select(.key == "gm-9") | .verdict' "$FLEET_DISPATCH_DIR/verdicts.jsonl" | wc -l)" 1
 }
 
 @test "reap: orphan sweep reads every board profile and routes unstart to the row's profile" {
