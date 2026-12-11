@@ -1135,27 +1135,43 @@ fn reasons(watches: &[Watch]) -> BTreeMap<String, String> {
         .collect()
 }
 
+/// The watches whose `project:` is `project`, the one count every view of a project reads (its
+/// card's badge and the app page's Watches line): `.0` of them, `.1` the tripped or failing ones.
+pub fn project_watches<'a>(
+    watches: &'a [Watch],
+    project: &str,
+) -> (Vec<&'a Watch>, Vec<&'a Watch>) {
+    let mine: Vec<&Watch> = watches.iter().filter(|w| w.project == project).collect();
+    let firing = mine
+        .iter()
+        .copied()
+        .filter(|w| matches!(w.state.as_str(), "TRIP" | "ERROR"))
+        .collect();
+    (mine, firing)
+}
+
+/// "3 watches, 2 firing", the words both views of a project's watches say.
+pub fn count_says(total: usize, firing: usize) -> String {
+    format!(
+        "{total} watch{}, {firing} firing",
+        if total == 1 { "" } else { "es" }
+    )
+}
+
 /// A project card's count line over `watches`: how many carry `project:` and how many of them
 /// are tripped or failing, red only when a tripped one pages high or urgent (`sev_hue`). None when no watch names the project, so a project nothing watches
 /// shows no line rather than "0 watches".
 pub fn project_badge(watches: &[Watch], project: &str) -> Option<crate::releases::Badge> {
-    let mine: Vec<&Watch> = watches.iter().filter(|w| w.project == project).collect();
-    let n = |s: &str| mine.iter().filter(|w| w.state == s).count();
-    let (trip, error) = (n("TRIP"), n("ERROR"));
+    let (mine, firing) = project_watches(watches, project);
     (!mine.is_empty()).then(|| {
         crate::releases::Badge {
-            says: Shown::note(&format!(
-                "{} watch{}, {} firing",
-                mine.len(),
-                if mine.len() == 1 { "" } else { "es" },
-                trip + error
-            )),
+            says: Shown::note(&count_says(mine.len(), firing.len())),
             level: if mine
                 .iter()
                 .any(|w| w.state == "TRIP" && sev_hue(&w.severity) == Level::Red)
             {
                 crate::releases::Level::Bad
-            } else if trip + error > 0 {
+            } else if !firing.is_empty() {
                 crate::releases::Level::Warn
             } else {
                 crate::releases::Level::Ok
@@ -1164,6 +1180,13 @@ pub fn project_badge(watches: &[Watch], project: &str) -> Option<crate::releases
         }
         .linked(crate::links::Kind::ProjectAlerts, project)
     })
+}
+
+/// Every watch this process's environment names; unreadable is none (the Alerts tab is the one
+/// that says why).
+pub fn watches_here() -> Vec<Watch> {
+    let (dir, state) = watch_dirs();
+    runner::watches(&dir, &state).unwrap_or_default()
 }
 
 /// `project_badge` over the watches this process's environment names; an unreadable watch
