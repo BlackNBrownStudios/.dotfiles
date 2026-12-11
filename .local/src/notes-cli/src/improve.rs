@@ -151,15 +151,18 @@ fn fault_now(words: &[&str]) -> Option<&'static str> {
     if any(&BROKEN) {
         return Some("fixes broken behaviour");
     }
-    if any(&TRIPPED) && any(&ALARM) {
+    if words.first() == Some(&"check")
+        && words.get(1).is_some_and(|w| ALARM.contains(w))
+        && any(&TRIPPED)
+    {
         return Some("answers an alert or watch that fires now");
     }
     None
 }
 
-// An alert firing or a watch tripped is a fault happening now (ar-9020: `check(alert): NodeLoadHigh
-// raspberrypi firing #why/fault` was shelved in improvements.md). Both words are needed, so `an
-// alert dialog redesign` and `a firing animation` stay niceties.
+// An alert or watch's own row reporting it fired is a fault happening now (ar-9020: `check(alert):
+// NodeLoadHigh raspberrypi firing #why/fault` was shelved in improvements.md). Only that row shape
+// counts, so `fix(ui): a nicer toast when an alert fires` stays a nicety.
 const TRIPPED: [&str; 5] = ["firing", "fires", "fired", "tripped", "tripping"];
 const ALARM: [&str; 4] = ["alert", "alarm", "watch", "probe"];
 
@@ -372,8 +375,10 @@ fn board_work(p: &Profile, text: &str, line: Option<&str>) -> Result<Option<&'st
     {
         return Ok(Some(why));
     }
-    if crate::gate::evidenced(text)? {
-        return Ok(Some("its #why/ reason is urgent or high"));
+    for t in std::iter::once(text).chain(line) {
+        if crate::gate::evidenced(t)? {
+            return Ok(Some("its #why/ reason is urgent or high"));
+        }
     }
     Ok(std::iter::once(text)
         .chain(line)
@@ -831,16 +836,24 @@ mod tests {
         for text in [
             "check(alert): NodeLoadHigh raspberrypi firing #why/fault",
             "check(watch): disk-free tripped since 12-08 #why/fault",
-            "fix(dispatch): the probe fires every pass #normal",
-            "fix(notes): the sync drops a row #high #why/runtime-fault",
+            "check(probe): ssh-razer firing since 12-10",
+            "fix(notes): rename the sync flag #high #why/runtime-fault",
             "fix(ci): main is red on the bats job #why/red-main",
             "fix(hub): the board is down #urgent #why/outage",
         ] {
             assert!(board_work(&p, text, None).unwrap().is_some(), "{text}");
         }
+        let plain = "fix(notes): rename the sync flag";
+        let was = "fix(notes): rename the sync flag #high #why/runtime-fault #agent";
+        assert!(
+            board_work(&p, plain, Some(was)).unwrap().is_some(),
+            "the reason on its was: line"
+        );
         // NEGATIVE CONTROLS: a reason below high, or one the gate never admits on its own, stays an
-        // improvement, as does an alert or a firing with no fault in it.
+        // improvement, as does an alert or a firing outside an alert's own row, or no reason at all.
         for text in [
+            plain,
+            "fix(ui): a nicer toast when an alert fires",
             "fix(dispatch): a log line says start twice #normal #why/fault",
             "fix(ui): a typo in the footer #why/quick-fault",
             "chore(ui): a nicer empty state #why/requested",

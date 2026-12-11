@@ -121,10 +121,12 @@ fn admitting<'a>(t: &Table, all: &'a [Reason]) -> Vec<&'a str> {
 /// Whether `row`'s own `#why/` reason admits it: what `notes improve` refuses, so a line the gate
 /// admits by its reason is filed, never shelved (ar-9020: lines tagged `#why/runtime-fault` sat in
 /// agent-runtime's improvements.md).
+/// The list is read only for a row with a reason, so an untagged line never needs it.
 pub(crate) fn evidenced(row: &str) -> Result<bool> {
-    let all = reasons::load()?;
-    Ok(reasons::slug_of(row)
-        .is_some_and(|s| admitting(admission::table(), &all).contains(&s.as_str())))
+    let Some(s) = reasons::slug_of(row) else {
+        return Ok(false);
+    };
+    Ok(admitting(admission::table(), &reasons::load()?).contains(&s.as_str()))
 }
 
 /// The reasons a plan phase's split is admitted at below high: its passes are the phase's own fault
