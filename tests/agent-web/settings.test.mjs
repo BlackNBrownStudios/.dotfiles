@@ -118,6 +118,15 @@ test("the page opens on the Fleet strip and says what is changed, each group a s
   assert.doesNotMatch(opened(), /class="sdet"/, "a second click shuts it");
 });
 
+test("a row's hover title is its detail when it has one, else its description; the opened row shows the description, then the detail", () => {
+  const detail = "Counted against the burn the week sustains, so a high value lets a committed account keep starting sessions.";
+  const h = show(page([item({ detail })]));
+  assert.match(h, /<div class="c1 muted" title="Counted against the burn[^"]*">How far past the line a session may start\.<\/div>/, "the line is the description, the hover the detail");
+  assert.match(opened(), /<div class="sdet"><div>How far past the line a session may start\.<\/div><div>Counted against the burn[^<]*<\/div><div class="cline"><b>Default<\/b>/);
+  const plain = show(page([item()]));
+  assert.match(plain, /<div class="c1 muted" title="How far past the line a session may start\.">/, "no detail: the hover repeats the description");
+});
+
 test("an opened row shows why its default is what it is under its description, and nothing when the conf gives no reason", () => {
   show(page([item({ why: "Human, 2026-12-07: 50 -> 100.\nRevisit in a week." })]));
   assert.match(opened(), /<div>How far past the line a session may start\.<\/div><div class="cline"><b>Why<\/b> <span class="why">Human, 2026-12-07: 50 -&gt; 100\.\nRevisit in a week\.<\/span><\/div>/);
