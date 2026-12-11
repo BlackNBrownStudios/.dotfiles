@@ -35,7 +35,7 @@ metadata:
       use: push, then scripts/test/probe.sh --ref <branch> -f classes=affected -f only=<Namespace.Class> (step 2)
       where: unity-core-playground(?!.*asset-library)
       why: in-docker.sh runs run.sh in a container on the workstation, where run.sh's agent-session refusal cannot see the session
-    - match: '(?:^|[;&|({\n!]|(?<![\w./-])(?:(?:then|do|else|exec|time|nohup|nice|sudo|xargs|command|setsid|stdbuf|env|timeout)(?:\s+(?:-\S*|\d\S*|[A-Za-z_]\w*=\S*))*)(?=\s))\s*(?:[A-Za-z_]\w*=\S*\s+)*gh\s+workflow\s+run\s+["\x27]?(?:test\.yml|Tests)\b'
+    - match: '(?:^|[;&|({\n!]|(?<![\w./-])(?:(?:then|do|else|exec|time|nohup|nice|sudo|xargs|command|setsid|stdbuf|env|timeout)(?:\s+(?:-\S*|\d\S*|[A-Za-z_]\w*=\S*))*|(?:bash|sh)(?:\s+-(?!n\b)\S*)*)(?=\s))\s*["\x27]?(?:[A-Za-z_]\w*=\S*\s+)*gh\s+workflow\s+run\s+(?:-\S+(?:\s+[^\s-]\S*)?\s+)*["\x27]?(?:\S*/)?(?:test\.yml|Tests)["\x27]?(?=[\s;&|)\x60]|$)'
       use: scripts/test/probe.sh with the same arguments (step 2)
       where: unity-core-playground(?!.*asset-library)
       why: a bare dispatch skips the core-night hold; five probes went onto the pool inside the 12-09 night (ar-8871)
