@@ -3,10 +3,7 @@
 # a message.
 #
 #   agent-hold set <resource> [--roster a,b,c] [--by name] [--kind load|resource]
-#                  [--until <time>] [--quote '<words>'] [--scope <repo>[:<path>],...] [--ask <id>] "<reason>"
-#                                   --ask: the agent-ask ask a routed action stands for (agent-ask
-#                                   route_physical): release answers it `done` (agent-ask released),
-#                                   so its resume runs and the sessions on its blocker are told
+#                  [--until <time>] [--quote '<words>'] [--scope <repo>[:<path>],...] "<reason>"
 #                                   --scope: the repos or paths the hold locks for every project's
 #                                   work, not only rows tagged #hold/<resource>: dispatch skips a row
 #                                   that lands there (fleet-dispatch row_off_set) and agent-land
@@ -18,7 +15,10 @@
 #                                   (the default for dispatch, runners, the hold that stops every machine's
 #                                   oneshot runners, and runners.<host>, one machine's: agentctl@.service). A re-set writes the kind, scope,
 #                                   roster and reason afresh, drops the grants and keeps since;
-#                                   a hold by: human is re-set only --by human. --until (any time
+#                                   a hold by: human is re-set only --by human. A resource hold set from
+#                                   an agent session (not --by human) needs --until, so
+#                                   it cannot outlive its setter by more than a day; a live setter
+#                                   sets it again to extend (ar-8461). --until (any time
 #                                   date -d reads, at most 24h ahead) ends the hold on its own:
 #                                   check and list read it released once it passes; --until released
 #                                   writes no end. --by human needs --until (a time or released), and
@@ -45,7 +45,7 @@
 #                                   the hold; release restores it
 #   agent-hold release <resource> [--by name] [--quote '<words>'] [--force]   ends the hold,
 #                                   restoring what lower slowed, and answers grant each open ask that
-#                                   asked only for a grant under it, and the ask a set --ask names (answered done). A claim in force is released only
+#                                   asked only for a grant under it. A claim in force is released only
 #                                   by its holder (one of its names or its session id, from the caller
 #                                   or given as --by, audited); --force frees one whose holder is gone.
 #                                   A hold by: human in force is released only --by human, and from an
@@ -69,9 +69,8 @@
 #                                   in force scopes a path given (a whole-repo scope: any path) and grants
 #                                   neither the caller nor a --for name (check decides that); else 0
 #   agent-hold aged [--days N]      each resource or human-set hold with no until, set N days ago
-#                                   or longer (1; a hold by: human until released, 7), but an
-#                                   agent-ask chore hold whose sheet row is open, then `page: high`,
-#                                   exit 1 when any; never releases
+#                                   or longer (1; a hold by: human until released, 7), then
+#                                   `page: high`, exit 1 when any; never releases
 #
 # One file per hold in ~/.agent/holds/ (AGENT_HOLD_DIR overrides), flat `key: value`.
 # A hold is state, not a message, because shell loops have no inbox and new sessions miss
@@ -261,16 +260,27 @@ notify() { agent-notify "$@" >/dev/null 2>&1 || true; }
 # set_lines <key> <value>...: a hold file's optional lines, one `key: value` for each value set.
 set_lines() { while [ $# -ge 2 ]; do [ -z "$2" ] || printf '%s: %s\n' "$1" "$2"; shift 2; done; }
 
+# need_until_in_session <in_agent> <kind> <until epoch> <by>: a resource hold an agent session sets ends on
+# its own: nothing lifts it by load, and a setter that dies leaves it standing with only `aged` to page the
+# human (ar-8003-landings, 2026-12-08, ar-8461). A load hold is the shepherd's to lift, a claim is released by
+# its holder, and the human's own hold has its rule in cmd_set; --by agent-ask is no exemption, since agent-ask
+# sets no hold (ar-8575) and a hold set in its name aged into hold-age (ar-4665).
+need_until_in_session() {
+  [ -n "$1" ] && [ "$2" = resource ] && [ -z "$3" ] || return 0
+  [ "$(oneline "$4")" = human ] && return 0
+  echo "agent-hold set: a resource hold set from a Claude session needs --until <time>, at most 24h ahead ('released' is refused too: a hold nobody lifts outlives its session); set it again to extend it, which drops its grants, so repeat --scope and --roster" >&2
+  exit 2
+}
+
 cmd_set() {
   local resource="${1:-}"; shift || true
   need_resource "$resource"
-  local roster="" by="" reason="" kind="" until="" quote="" quoted="" scope="" ask=""
+  local roster="" by="" reason="" kind="" until="" quote="" quoted="" scope=""
   # gate: none
   while [ $# -gt 0 ]; do
     case "$1" in
-      --roster|--by|--kind|--until|--quote|--scope|--ask) [ $# -ge 2 ] || { echo "agent-hold set: $1 needs a value" >&2; exit 2; }
+      --roster|--by|--kind|--until|--quote|--scope) [ $# -ge 2 ] || { echo "agent-hold set: $1 needs a value" >&2; exit 2; }
         case "$1" in --roster) roster="$2" ;; --by) by="$2" ;; --kind) kind="$2" ;; --until) until="$2" ;;
-          --ask) ask="$(oneline "$2")" ;;
           --scope) scope="$(scope_norm "$2")" || exit 2 ;;
           --quote) quote="$(oneline "$2")" quoted=1 ;; esac; shift 2 ;;
       --) shift; reason="$*"; break ;;
@@ -300,7 +310,7 @@ cmd_set() {
   # --quote, words the transcript shows the human typed here in the last hour (agent-ask said, the
   # relay's check, shared). A dispatched session has no human at it, so it never sets one.
   local in_agent=""
-  ! caller_in_session || in_agent=1
+  ! caller_in_session || in_agent=1; need_until_in_session "$in_agent" "$kind" "$u" "$by"
   if [ -n "$quoted" ] && { [ "$(oneline "$by")" != human ] || [ -z "$in_agent" ] || [ -z "$quote" ]; }; then
     echo "agent-hold set: --quote is the human's words an attended session relays, with --by human, from inside a session" >&2; exit 2
   fi
@@ -338,7 +348,7 @@ cmd_set() {
     printf 'roster: %s\n'   "$(oneline "$roster")"
     printf 'granted: \n'
     set_lines scope "$scope" lowered "$lowered" until "${u:+$(date -d "@$u" +%Y-%m-%dT%H:%M:%S%z)}" \
-      quote "${quote:+$(cut -c1-300 <<<"$quote")}" ask "$ask"
+      quote "${quote:+$(cut -c1-300 <<<"$quote")}"
     printf 'reason: %s\n'   "$(oneline "$reason")"
   } > "$tmp"
   # Re-setting an existing hold replaces it (new reason, new roster, no grants, the same since),
@@ -668,8 +678,8 @@ cmd_release() {
   done
   local f="$HOLD_ROOT/$resource"
   [ -f "$f" ] || { echo "agent-hold: $resource is not held" >&2; exit 1; }
-  local reason roster ask
-  reason="$(field "$f" reason)"; roster="$(field "$f" roster)" ask="$(field "$f" ask)"
+  local reason roster
+  reason="$(field "$f" reason)"; roster="$(field "$f" roster)"
   # A claim is one session's: another session's release would free a desktop still being driven
   # (2026-11-06, a session released agent-42's mac-desktop claim, ar-751). A claim whose holder is
   # gone is freed with --force by whoever finds it. The check catches a release by mistake; it does
@@ -713,27 +723,8 @@ cmd_release() {
   echo "released: $resource"
   # Printed so the caller can send GO to exactly the sessions that were told to stop.
   [ -n "$roster" ] && echo "roster: $roster"
-  [ -n "${keep_asks:-}" ] || release_asks "$resource" "$ask"
+  [ -n "${keep_asks:-}" ] || settle_grant_asks "$resource"
   return 0
-}
-
-# release_asks <resource> <ask>: the asks a release settles: each grant ask under it, and the routed
-# ask a set --ask named. The claim path's takeover (keep_asks) settles neither: nobody acted.
-release_asks() {
-  settle_grant_asks "$1"
-  [ -z "$2" ] || answer_routed_ask "$2" "$1"
-}
-
-# answer_routed_ask <id> <resource>: the hold stood for a routed ask (set --ask): the human did the
-# action, so the ask is answered `done` and its resume runs. Its failure leaves the hold released and
-# says how to answer it by hand; agent-ask answers it once, so a second call changes nothing.
-answer_routed_ask() {
-  local why
-  if why="$("${AGENT_ASK:-agent-ask}" released "$1" "$2" 2>&1 </dev/null)"; then
-    echo "answered ask $1: done"
-  else
-    echo "agent-hold release: ask $1 was not answered: $(oneline "$why"); agent-ask released $1 $2" >&2
-  fi
 }
 
 cmd_check() {
@@ -808,44 +799,17 @@ cmd_list() {
   done
 }
 
-# chore_row_open <resource>: exit 0 while a row not ticked `[x]` carries route_physical's
-# `agent-hold release <resource>)` on a lab sheet (a README.md) or in the outbox, where a row waits
-# for inbox-triage. Only those files: a doc quoting the row is no record of it. The text may sit on
-# the row's indented `was:` line: inbox-triage retitles a row and keeps the original there, so that
-# line takes the open mark of the row above (hc-1929 read closed, ar-4665). A row is `- [c]` then a
-# space or the line's end; a blank, whitespace-only or unindented line ends it. hub-core holds.rs
-# `chore_open` is the same test for the hub. The file list is read once per process (CHORE_FILES).
-CHORE_FILES=()
-CHORE_FILES_READ=""
-chore_row_open() {
-  if [ -z "$CHORE_FILES_READ" ]; then
-    mapfile -t CHORE_FILES < <(find "$HOME/.notes/lab" -type f -name README.md 2>/dev/null)
-    [ -f "$HOME/.notes/outbox.md" ] && CHORE_FILES+=("$HOME/.notes/outbox.md")
-    CHORE_FILES_READ=1
-  fi
-  [ "${#CHORE_FILES[@]}" -gt 0 ] || return 1
-  CHORE_NEEDLE="agent-hold release $1)" awk '
-    FNR == 1 { open = 0 }
-    /^[[:space:]]*- \[.\]( |$)/ { open = ($0 !~ /^[[:space:]]*- \[[xX]\]/) }
-    /^[[:space:]]*- \[.\]( |$)/ || /^[[:space:]]+was: / { if (open && index($0, ENVIRON["CHORE_NEEDLE"])) { found = 1; exit }; next }
-    /^[[:space:]]+[^[:space:]]/ { next }
-    { open = 0 }
-    END { exit !found }' "${CHORE_FILES[@]}"
-}
-
 # aged [--days N] -> one line per standing hold set N days ago or longer (--days, else AGENT_HOLD_AGE_DAYS, else 1), its
 # age, who set it and why, then how to end it and `page: high`; exit 1 when any, 0 when none. A
 # standing hold is one only the human ends: a resource hold, or any hold `by: human`. A load hold
 # (the shepherd lifts it once the machine reads CLEAR) and a claim (it ends with its skill) are
-# exempt, and so is a hold with an until: it ends on its own, so nothing asks the human to keep it.
+# exempt, and so is a hold with an until: it ends on its own, so nothing asks the human to keep it
+# (a resource hold an agent session sets now always has one, so a hold here is the human's own, one
+# set outside a session, or one standing from before ar-8461).
 # A hold by: human with no until is one set --until released, which ages to HUMAN_RELEASED_AGE_DAYS
 # before it pages (--days or AGENT_HOLD_AGE_DAYS sets both), since the human chose to keep it. It reads and never releases: a hold with no until ends only by
 # a release, so its age is a page, never a timeout (ask GwQIYE, 2026-11-21). The watch hold-age runs it at severity high, since only the human
 # releases one (priority.md). Event-free by necessity: a hold growing old has no event, so the watch samples.
-# A chore hold (set by agent-ask's route_physical for an action) is also left out while its
-# sheet row is open: that row, on the human's sheet, is the chore's record, and a chore not done in a
-# day is no hold forgotten. Once the row is closed or gone the hold counts: its work ended and nobody
-# released it (ar-4665).
 cmd_aged() {
   local days="${AGENT_HOLD_AGE_DAYS:-1}" hdays="${AGENT_HOLD_AGE_DAYS:-$HUMAN_RELEASED_AGE_DAYS}" f since s age now n=0 kind
   case "${1:-}" in
@@ -860,7 +824,6 @@ cmd_aged() {
     kind="$(hold_kind "$f")"
     [ "$kind" = resource ] || { [ "$kind" != claim ] && [ "$(field "$f" by)" = human ]; } || continue
     [ -z "$(field "$f" until)" ] || continue
-    ! { [ "$(field "$f" by)" = agent-ask ] && chore_row_open "${f##*/}"; } || continue
     since="$(field "$f" since)"
     # A since no date reads is a hold nobody can age: it shows, since it is as old as anything. An
     # empty one too: `date -d ""` reads as today's midnight.
@@ -943,6 +906,16 @@ cmd_classes() { printf '%s\n' "$DESK_CLASSES"; }
 usage() { awk 'NR == 1 { next } $0 == "#" && ++b == 2 { exit } { sub(/^# ?/, ""); print }' "$0"; }
 
 verb="${1:-}"; shift || true
+# A write here reaches the other machines at once: store-sync pushes the holds as agent-hold exits (it
+# does nothing when they are clean, or when these holds are not the store's). Before this a release sat
+# uncommitted until the bulk pass, which --now traffic starved for an hour on 2026-12-08, so hold-age
+# stayed red on the lease holder (ar-8390). AGENT_STORE_HOOK: as in agent-queue, a write under the hook's
+# own sync starts none.
+case "$verb" in
+  set | claim | grant | lower | release)
+    [[ "$HOLD_ROOT/" != "$(store_root)/"* ]] || [ -n "${AGENT_STORE_HOOK:-}" ] ||
+      trap 'AGENT_STORE_HOOK=1 store-sync --now --bg 2>/dev/null' EXIT ;;
+esac
 case "$verb" in
   set)     cmd_set "$@" ;;
   claim)   cmd_claim "$@" ;;

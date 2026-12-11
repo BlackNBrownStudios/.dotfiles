@@ -184,9 +184,15 @@ hand_host() {
 }
 
 # --- the file format ---
-# `key: value` lines, a `---` line, then the task as typed.
+# `key: value` lines, a `---` line, then the task as typed, and last any `## Comments` block (COMMENTS_AWK).
 # fm_get and fm_set are frontmatter.sh's. fm_body reads the file by redirect for the same reason (ar-3455).
-fm_body() { awk 'f { print } $0 == "---" { f = 1 }' 2>/dev/null <"$1"; }
+# fm_body <file> -> the task, the comment block cut; fm_comments <file> -> the block's comment lines, none without one.
+fm_part() {
+  awk -v part="$2" "$COMMENTS_AWK"'f { b = b (n++ ? "\n" : "") $0 } $0 == "---" { f = 1 }
+    END { c = cm_split(b); if (part == "comments") { if (c) print CM } else if (c) print CM_TASK; else if (n) print b }' 2>/dev/null <"$1"
+}
+fm_body() { fm_part "$1" task; }
+fm_comments() { fm_part "$1" comments; }
 
 # item_row <file> -> the "<board>:<key>" of the row the item works, as ITEM_JQ reads `row`: its
 # `row:`, else the board row it was promoted from (`from: board:`), else nothing. Every reader of an

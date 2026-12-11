@@ -3,13 +3,18 @@
 //! agent-web all read sessions through this crate, so no view re-implements session discovery,
 //! transcript rules or the `list --json` contract and drifts.
 //! It also holds [`fmt`], how a number reads on any of those surfaces, and [`heap`], the malloc
-//! arena cap the long-running views set before their first thread.
+//! arena cap the long-running views set before their first thread, and (feature `cli`) [`cli`], the
+//! logger and SIGPIPE reset the one-shot CLIs share.
 
 pub mod account;
 pub mod admission;
 pub mod agent;
 pub mod asks;
+pub mod board_feed;
 pub mod caller;
+#[cfg(feature = "cli")]
+pub mod cli;
+pub mod conf;
 pub mod dialog;
 pub mod fmt;
 pub mod heap;
@@ -21,6 +26,7 @@ pub mod priority;
 pub mod procmap;
 pub mod send;
 pub mod session;
+pub mod sheet_rows;
 pub mod stages;
 pub mod store;
 pub mod tmux;
@@ -32,4 +38,10 @@ pub fn now_secs() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
+}
+
+/// Epoch seconds now as the signed count (`now_secs` is the raw read, this its signed view) the fleet and hub code carry, 0 before 1970: the one
+/// clock `fleet::clock::now` and `hub_core::jobs::now` re-export.
+pub fn now() -> i64 {
+    now_secs() as i64
 }

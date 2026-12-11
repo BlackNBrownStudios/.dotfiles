@@ -117,7 +117,8 @@ hold_pending() { hold_store hold-pending "$1"; }
 # option the answer names, agent-ask answer-names), or in free text, an answer that names no option,
 # which reaches the work through the item's brief (fleet-dispatch ask_decisions). Pending, cancelled, no such ask,
 # an empty answer, an answer naming another option or several, any other answer to an ask that lists no options,
-# and free text to a want the ask does not offer all hold. The rule and its history: src/queue/asks.rs pending.
+# and free text to a want the ask does not offer all hold; a routed ask (cancelled with routed_row:) holds, not dead,
+# until its row's close answers it done, which releases any want. The rule and its history: src/queue/asks.rs pending.
 # gate: aq-ask-pending
 ask_pending() { aq_store ask-pending "$1" --asks "$AQ_ASKS" --ask-bin "$AQ_ASK" || store_rc $?; }
 

@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::boards;
+use crate::display::{Notes, Shown};
 use crate::fleet::ts;
 use crate::infra::Infra;
 use crate::proposals::Proposal;
@@ -618,7 +619,7 @@ pub struct Home {
     /// them on Alerts.
     pub health: Vec<Chip>,
     /// What could not be read, so a short list never reads as an all-clear.
-    pub errors: Vec<String>,
+    pub errors: Vec<Shown>,
     /// The tmux targets of the sessions the Sessions card counts: live (`session_table::is_live`)
     /// and nobody's fleet session (`session_table::is_machine`). `waiting_sessions` keeps only
     /// these, so the Needs you card's Sessions part counts the set the Sessions card does.
@@ -862,7 +863,7 @@ pub(crate) fn waits_on_parked(s: &Value) -> bool {
 /// The first line, whitespace squeezed, capped at `TEXT_MAX` chars.
 fn short(s: &str) -> String {
     let line = s.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
-    let t = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    let t = agent_core::lines::one_line(line);
     if t.chars().count() <= TEXT_MAX {
         return t;
     }
@@ -1144,7 +1145,7 @@ impl Home {
             }
             Err(e) => {
                 self.proposals_failed = true;
-                self.errors.push(format!("{e}, so no proposals are shown"));
+                self.errors.note(format!("{e}, so no proposals are shown"));
             }
         }
     }
@@ -1211,9 +1212,9 @@ pub fn build(
         Value::Null => Reading::Never,
         _ => Reading::of_age(s["generated_epoch"].as_i64(), now, FLEET_STATE_STALE_SECS),
     }) {
-        None => h.errors.push("fleet state: reading".into()),
+        None => h.errors.note("fleet state: reading"),
         Some(Reading::Live) => {}
-        Some(r) => h.errors.push(format!(
+        Some(r) => h.errors.note(format!(
             "{} (fleet-state.timer writes it every minute)",
             r.words("fleet state")
         )),
@@ -1232,11 +1233,11 @@ pub fn build(
             "holds" => "no standing holds are shown",
             _ => continue,
         };
-        h.errors.push(format!("{u} could not be read, so {what}"));
+        h.errors.note(format!("{u} could not be read, so {what}"));
     }
     if let Some(Err(e)) = board {
         h.errors
-            .push(format!("{e}, so no human-sheet rows are shown"));
+            .note(format!("{e}, so no human-sheet rows are shown"));
     }
     let (human, routed) = by_owner(needs(
         state,
@@ -1251,8 +1252,8 @@ pub fn build(
     }
 
     match infra {
-        None => h.errors.push("Prometheus: reading".into()),
-        Some(i) if !i.ok => h.errors.push(format!(
+        None => h.errors.note("Prometheus: reading"),
+        Some(i) if !i.ok => h.errors.note(format!(
             "Prometheus: {}",
             i.error.as_deref().unwrap_or("did not answer")
         )),

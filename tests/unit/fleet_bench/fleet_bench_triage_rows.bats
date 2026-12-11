@@ -459,14 +459,6 @@ EOF
   assert_output 3
 }
 
-# closed_feed: the board feed's closed rows, as BENCH_BOARD_CMD prints them, from "profile project id closed text" lines
-closed_feed() {
-  printf '%s\n' "$@" | jq -Rnc '{rows: [], done: [inputs | capture("^(?<profile>[^ ]+) (?<project>[^ ]+) (?<id>[^ ]+) (?<closed>[^ ]+) (?<text>.*)$") | .lane = "agent"]}' > "$SANDBOX/board.json"
-  printf '#!/usr/bin/env bash\ncat %q\n' "$SANDBOX/board.json" > "$SANDBOX/bin/board-stub"
-  chmod +x "$SANDBOX/bin/board-stub"
-  export BENCH_BOARD_CMD=board-stub
-}
-
 @test "triage: a cause red again reopens its newest closed row instead of filing a new one" {
   triage_setup
   watch spend TRIP -25200 urgent
@@ -640,6 +632,17 @@ key_of() {
   assert_output 0
   run grep -c 'check(watch): drift' "$BOARD"
   assert_output 1
+}
+
+@test "triage: a watch read that fails retires no watch row: unread is not recovered" {
+  triage_setup
+  watch spend TRIP -25200 high
+  board_row ' ' 'check(watch): spend tripped since 2026-11-01, expected: spend is healthy.'
+  # a flag the binary refuses fails every watch-reds call, as a stale or missing build does
+  export TRIAGE_WATCH_HIGH_AFTER=x
+  run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_output --partial 'retire: cannot read the watch keys'
+  refute_output --partial 'retire: check(watch): spend'
 }
 
 @test "triage: a watch at ERROR keeps its row: a probe that could not run is not a recovery" {

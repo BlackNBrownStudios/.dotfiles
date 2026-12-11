@@ -17,9 +17,10 @@
 #   store-sync merge-ids <base> <ours> <theirs> <path>     git's `ids` driver for a project's `.ids` (below)
 #   store-sync --store notes follow-renumbered <merge>...  point each queue item on a row the merge renumbered at its new id (a sync does it)
 #
-# Two stores ride this one engine. agent (the default) is ~/.agent: agent-queue and agent-ask run
+# Two stores ride this one engine. agent (the default) is ~/.agent: agent-queue, agent-ask and agent-hold run
 # `--now --bg` after each write, which commits the coordination paths (NOW_PATHS), plus any dirty
-# file the merge also changes, and pushes at once; store-sync.timer runs the bulk pass. notes is
+# file the merge also changes, and pushes at once; store-sync.timer runs the bulk pass, and a bulk
+# pass that finds the lock busy leaves .sync/bulk-want for the next --now sync to carry. notes is
 # ~/.notes: `notes-sync` runs it for notes-watch (each saved note), notes-mqtt and notes-ntfy (a
 # push from elsewhere) and git-sync-notes.timer. origin is Forgejo and backup is GitHub; backup
 # takes the write when origin is unreachable or refuses it. Remote commits come in by merge, never
@@ -59,8 +60,8 @@ case "$STORE_NAME" in
     CONF="${STORE_SYNC_CONF:-$HOME/.config/agentctl/store.env}"
     SSH_KEY="${STORE_SYNC_SSH_KEY:-$HOME/.ssh/id_agent_sync}"
     SYNC_DIR="$STORE/.sync"
-    # What a write hook (--now) commits: the coordination state (intake: the per-host ledger `notes log` reads; quarantine: Sentinel's, taken on any machine), never the bulk logs.
-    NOW_PATHS=(queue asks presence lease-ready intake quarantine)
+    # What a write hook (--now) commits: the coordination state (intake: the per-host ledger `notes log` reads; quarantine: Sentinel's, taken on any machine; holds: agent-hold's, whose release waited on a starved bulk pass for an hour on 2026-12-08, ar-8390), never the bulk logs.
+    NOW_PATHS=(queue asks presence lease-ready intake quarantine holds)
     # A clone pushes only once `store-sync join` made it a peer of the shared store.
     NEEDS_JOIN=1 ;;
   notes)
@@ -85,11 +86,11 @@ BRANCH=master
 # shellcheck source=../lib/frontmatter.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/frontmatter.sh"
 # shellcheck source=../lib/chain-event.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/chain-event.sh"; for f in feed-pulled backup-pace twins; do . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/store-sync/$f.sh"; done
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/chain-event.sh"; for f in feed-pulled backup-pace twins turn; do . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/store-sync/$f.sh"; done
 TRIES=3
 # A sync waits this long for another one on this machine to finish; past it the write stays
 # committed or on disk, and the next sync pushes it.
-LOCK_WAIT_S=300
+LOCK_WAIT_S=${STORE_SYNC_LOCK_WAIT_S:-300} # mechanism: a bound on one sync's wait behind another; the env form lets a test shorten it
 # 1 for a sync that leaves backup to the timer's bulk pass (`--no-backup`, the whole-store fresh).
 SYNC_NO_BACKUP=0 # mechanism: a flag a caller sets for one sync, not an operator choice
 # How long backup may go without taking HEAD while origin answers, before the page: an hour of a
@@ -105,7 +106,6 @@ EXIT_NO_COMMIT=3
 ADD_TRIES=3
 HOST_TAG="$(uname -n | cut -d. -f1)"
 LOG="$SYNC_DIR/sync.log"
-PEER="$SYNC_DIR/peer"
 # "<HEAD> <remote ref>" of the last merge that conflicted: retrying that pair cannot succeed.
 CONFLICT="$SYNC_DIR/conflict"
 BACKUP_FAILS="$SYNC_DIR/backup-failures"
@@ -1137,9 +1137,9 @@ rollback_head() {
 # This machine's own state in the store's tree: written here, read here, never shared. A shared copy
 # is rewritten by every wake, so two peers' commits of it conflict and stop the sync (the panes file,
 # ar-3327). They go in this clone's info/exclude, as the merge attributes go in info/attributes.
-# settings/overrides.* and bench/chain.orphans.?????? are a writer's lock or the temp file it renames (lib/settings.sh, chain.sh).
+# settings/overrides.*, bench/chain.orphans.?????? and holds/.*.?????? are a writer's lock or the temp file it renames (lib/settings.sh, chain.sh, agent-hold and fm_set).
 LOCAL_ONLY=(dispatch/.wake dispatch/.wake-read dispatch/.kick dispatch/.beside-open dispatch/.pass-wait dispatch/.beside dispatch/.reap dispatch/after-pending
-  'settings/overrides.*' 'bench/chain.orphans.??????')
+  'settings/overrides.*' 'bench/chain.orphans.??????' 'holds/.*.??????')
 apply_local_excludes() {
   local ex a
   [ "$STORE_NAME" = agent ] || return 0
@@ -1290,7 +1290,7 @@ cmd_sync() {
     esac
   done
   # A write hook on a machine that is not a peer yet does nothing; the timer logs why.
-  if [ ! -d "$STORE/.git" ] || { [ "$NEEDS_JOIN" = 1 ] && [ ! -f "$PEER" ]; }; then
+  if [ ! -d "$STORE/.git" ] || { [ "$NEEDS_JOIN" = 1 ] && [ ! -f "$(store_peer_file)" ]; }; then
     [ "$bg" = 1 ] && exit 0
     if [ ! -d "$STORE/.git" ]; then
       [ "$NEEDS_JOIN" = 0 ] && { log "ERROR: $STORE is not a git clone (notes-bootstrap sets it up)"; exit 1; }
@@ -1328,17 +1328,7 @@ cmd_sync() {
   [ "$(g symbolic-ref -q --short HEAD)" = "$BRANCH" ] \
     || { log "ERROR: $STORE is on $(g symbolic-ref -q --short HEAD || echo a detached HEAD), not $BRANCH; nothing synced"; exit 1; }
   mkdir -p "$SYNC_DIR"
-  # Writes arrive faster than a --now sync runs, so --now syncs coalesce: at most one waits on the lock,
-  # and a write that finds one waiting leaves its paths to it. The waiter lets go of now-wait only once
-  # it holds the lock, before it commits, so a writer that finds now-wait held knows that commit is still
-  # ahead and carries its write. Without it 500+ waiters queued and most SKIPped at 300s (ar-3191).
-  if [ "$mode" = now ]; then
-    exec 8>"$SYNC_DIR/now-wait"
-    flock -n 8 || exit 0
-  fi
-  exec 9>"$SYNC_DIR/lock"
-  flock -w "$LOCK_WAIT_S" 9 || { log "SKIP: another sync held the lock past ${LOCK_WAIT_S}s; the next sync pushes this write"; exit 0; }
-  [ "$mode" = now ] && exec 8>&-
+  sync_lock
   # A merge resolved by hand (QUEUE.md, Troubleshooting), or any other git step left with unmerged
   # files, is a person's work in progress: a sync that staged its paths would record the conflicted
   # files as resolved, markers and all. Our own merges finish or abort under this lock.
@@ -1359,6 +1349,7 @@ cmd_sync() {
   heal_head
   commit_paths "$HOST_TAG store-sync $mode $(date '+%Y-%m-%d_%H:%M:%S')" "${paths[@]}" \
     || { log "ERROR: could not commit ${paths[*]}"; exit "$EXIT_NO_COMMIT"; }
+  bulk_done
   SYNC_BASE=$(g rev-parse HEAD 2>/dev/null)
   trap 'wake_on_pull; feed_pulled; follow_merges; reload_on_pull' EXIT
 
@@ -1422,7 +1413,7 @@ cmd_join() {
     if [ "$ahead" = 0 ] && { [ "$keep" = 1 ] || [ -z "$(g status --porcelain)" ]; }; then
       g merge -q --ff-only "refs/remotes/origin/$BRANCH" >/dev/null 2>&1 \
         || die "a dirty file here is also changed on origin; commit or move it, then join again"
-      mkdir -p "$SYNC_DIR"; printf 'joined %s in place\n' "$(date -Is)" > "$PEER"
+      mkdir -p "$SYNC_DIR"; printf 'joined %s in place\n' "$(date -Is)" > "$(store_peer_file)"
       log "JOIN: $STORE is a peer clone in place at $(g rev-parse --short HEAD)"
       return 0
     fi
@@ -1450,7 +1441,7 @@ cmd_join() {
   fi
   mv "$new" "$STORE" || die "could not move the clone into $STORE"
   apply_remotes
-  mkdir -p "$SYNC_DIR"; printf 'joined %s by a fresh clone\n' "$(date -Is)" > "$PEER"
+  mkdir -p "$SYNC_DIR"; printf 'joined %s by a fresh clone\n' "$(date -Is)" > "$(store_peer_file)"
   log "JOIN: $STORE is a fresh peer clone at $(g rev-parse --short HEAD)${moved:+; the old store is kept at $moved}"
 }
 

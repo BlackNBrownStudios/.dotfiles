@@ -31,7 +31,41 @@ load 'main'
   assert_equal "$(pass_order '')" ''
 }
 
+@test "pass order: an alert row promoted without the red tag is a red item and starts ahead of an earlier plain item (ar-8873)" {
+  export ACCT_FLEET_CAP=3
+  project game beta "$SANDBOX/repos/game"
+  agent-queue add --project game --slug p1 --priority high "fix the loader" >/dev/null
+  row game agent gm-1 '- [ ] #from/fleet-bench check(alert): HomelabCronJobFailed k3s-server-backup firing #high <!-- id:gm-1 -->'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --agent --tags tier3 \
+    --raw '- [ ] #from/fleet-bench check(alert): HomelabCronJobFailed k3s-server-backup firing #high <!-- id:gm-1 -->'
+  assert_success
+  assert_equal "$(agent-queue show gm-1 --json | jq -r .tags)" 'tier3 red alert'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
+  assert_success
+  assert_equal "$(grep -o 'would start queue item [a-z0-9-]*' <<<"$output" | tr '\n' ' ')" 'would start queue item gm-1 would start queue item p1 '
+  # Negative control: a row that only names an alert is no red, so the earlier item keeps its place.
+  assert_equal "$(row_item_tags tier3 '- [ ] fix(x): see check(alert): Y firing <!-- id:gm-2 -->')" tier3
+}
 
+@test "row_task: a row's leading #tags are cut from its item title, so a hand-started #from/ alert row passes the check(alert) title checks (ar-9021)" {
+  local c='{"text":"- [ ] #agent #from/fleet-bench check(alert): HomelabCronJobFailed k3s-server-backup firing #high <!-- id:gm-1 -->"}'
+  run row_task "$c"
+  assert_output 'check(alert): HomelabCronJobFailed k3s-server-backup firing #high <!-- id:gm-1 -->'
+  # start.sh cause_line and spent-asks red_family test the title for this prefix; triage_kind reads it as an alert.
+  [[ "$output" == 'check(alert): '* ]]
+  source "$REPO_ROOT/.local/bin/fleet-triage"
+  run red_family "$(row_task "$c")" c1
+  assert_output HomelabCronJobFailed
+  run triage_kind "$(row_task "$c")"
+  assert_output ' alert'
+  # Negative control: only the leading tags go; a tag later in the words, and a row with none, stay as written.
+  run row_task '{"text":"- [ ] fix(x): see #from/y check(alert): Y firing"}'
+  assert_output 'fix(x): see #from/y check(alert): Y firing'
+  run row_task '{"text":"- [ ] check(alert): Y firing"}'
+  assert_output 'check(alert): Y firing'
+  run row_task '{"text":"- [ ] #agent #x "}'
+  assert_output --regexp '^#agent #x'
+}
 
 @test "pass order: the items the human placed go in pos order, ahead of urgent, chain and short items and behind every red (ar-8544)" {
   local items

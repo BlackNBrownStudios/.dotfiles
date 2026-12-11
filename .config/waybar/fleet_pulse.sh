@@ -33,9 +33,7 @@ here="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 
 # The endpoint is machine-local (this repo is public - keep it out of it):
 #   GATUS_BASE=https://fleet.your.lan   in ~/.config/fleet-pulse/env
-[ -r "$HOME/.config/fleet-pulse/env" ] && . "$HOME/.config/fleet-pulse/env"
-GATUS_BASE="${GATUS_BASE:-https://status.example.com}"
-STALE_AFTER="${FLEET_STALE_AFTER:-$FLEET_STALE_AFTER_DEFAULT}" # seconds a heartbeat stays "fresh"
+fleet_pulse_env
 
 # Who is counted (ROSTER) and how the bar draws it (FLEET_PULSE_DISPLAY) both come from
 # $GATUS_BASE/roster, rendered from the home-config inventory (fleet-pulse-roster.sh).

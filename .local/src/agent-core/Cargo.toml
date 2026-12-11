@@ -12,7 +12,13 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 anyhow = "1"
 project-map = { path = "../project-map" }
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"], optional = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = { version = "0.2", optional = true }
 
 [features]
+# The one-shot CLI helpers notes-cli and timebox-cli share (`cli`: the logger and the SIGPIPE reset). Off for the views, so they build without chrono and libc.
+cli = ["dep:chrono", "dep:libc"]
 # The sample dialog panes (`dialog::fixtures`) and the stage registry fixture (`stages::fixture`), for a dependent crate's tests.
 fixtures = []

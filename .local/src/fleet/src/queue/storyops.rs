@@ -85,7 +85,7 @@ fn say(said: Said) -> i32 {
     0
 }
 
-fn registry(c: &Call) -> Option<Registry> {
+pub(super) fn registry(c: &Call) -> Option<Registry> {
     Registry::from_path(Path::new(v(c, "--map")))
 }
 
@@ -166,11 +166,21 @@ fn filing<'a>(c: &'a Call) -> Filing<'a> {
 fn file_story(c: &Call, n: &dyn Notes) -> Result<i32, String> {
     let dir = Path::new(c.need("--dir")?);
     let Some(reg) = registry(c) else { return Ok(0) };
-    let plan = v(c, "--plan");
-    // A taken row whose owner cannot be read is not free: nothing is filed, and a failure that is
-    // not a busy lock stops the command, as live_owner's store_rc did.
+    file_with(c, dir, &reg, n, &filing(c)).map(say)
+}
+
+/// File `f`'s story row (storyfile::file_story), its taken rows' owners read from the queue at `dir`.
+/// A taken row whose owner cannot be read is not free: nothing is filed, and a failure that is not
+/// a busy lock stops the command (the Err), as live_owner's store_rc did.
+pub(super) fn file_with(
+    c: &Call,
+    dir: &Path,
+    reg: &Registry,
+    n: &dyn Notes,
+    f: &Filing,
+) -> Result<Said, String> {
     let stop = RefCell::new(None);
-    let owned = |row: &str| match row_owner(c, dir, plan, row) {
+    let owned = |row: &str| match row_owner(c, dir, f.plan, row) {
         Ok(o) => Ok(o.is_some()),
         Err(Unread::Busy) => Err(()),
         Err(Unread::Stop(e)) => {
@@ -178,10 +188,10 @@ fn file_story(c: &Call, n: &dyn Notes) -> Result<i32, String> {
             Err(())
         }
     };
-    let said = storyfile::file_story(n, &reg, &owned, &filing(c));
+    let said = storyfile::file_story(n, reg, &owned, f);
     match stop.into_inner() {
         Some(e) => Err(e),
-        None => Ok(say(said)),
+        None => Ok(said),
     }
 }
 

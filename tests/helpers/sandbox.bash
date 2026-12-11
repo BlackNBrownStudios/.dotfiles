@@ -599,6 +599,18 @@ assert_called() {
   fi
 }
 
+# assert_called_soon <substring> -- assert_called for a call a backgrounded child makes after its caller returned
+# (a peer's `nohup ... &` over the ssh stub): polls one cadence, ASSERT_CALLED_SOON_SECS (10s), because no event
+# says when that child has run. assert_called reads the log once and loses that race on a loaded runner.
+assert_called_soon() {
+  local deadline=$((SECONDS + ${ASSERT_CALLED_SOON_SECS:-10}))
+  while (( SECONDS < deadline )); do
+    grep -qF -- "$1" "$NOTES_FIXTURE/calls.log" 2>/dev/null && return 0
+    sleep 0.05
+  done
+  assert_called "$1"
+}
+
 # assert_not_called <substring>
 assert_not_called() {
   if grep -qF -- "$1" "$NOTES_FIXTURE/calls.log" 2>/dev/null; then

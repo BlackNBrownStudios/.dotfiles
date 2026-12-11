@@ -619,4 +619,30 @@ MD
   assert_output 'rows=2 owner_debt=0 unowned=0'
   run FACT_OWNERS count --json --doc "$BATS_TEST_TMPDIR/doc.md" "$BATS_TEST_TMPDIR/empty.sh"
   assert_output '{"owner_debt": 0, "unowned": 0}'
+  run FACT_OWNERS count --debt --doc "$BATS_TEST_TMPDIR/doc.md" "$BATS_TEST_TMPDIR/empty.sh"
+  assert_output '0'
+  run FACT_OWNERS count --unowned --doc "$BATS_TEST_TMPDIR/doc.md" "$BATS_TEST_TMPDIR/empty.sh"
+  assert_output '0'
+}
+
+@test "fact-owners count --debt never starts the copy scan: no grep or xargs runs, so the rules measure stays inside its timeout" {
+  cat > "$BATS_TEST_TMPDIR/doc.md" <<'MD'
+| Fact | Writer | Home | Forbidden copy | Lock | Pinned by | Debt |
+| --- | --- | --- | --- | --- | --- | --- |
+| plain fact | `.local/bin/b:fn` | `h` | `zz-no-such-copy-b` | - | `t` | - |
+
+Debt pinned: 0
+MD
+  : > "$BATS_TEST_TMPDIR/empty.sh"
+  mkdir "$BATS_TEST_TMPDIR/shim"
+  for t in grep xargs; do
+    printf '#!/bin/sh\necho %s >> "%s/scan.log"\nexec /usr/bin/%s "$@"\n' "$t" "$BATS_TEST_TMPDIR" "$t" > "$BATS_TEST_TMPDIR/shim/$t"
+    chmod +x "$BATS_TEST_TMPDIR/shim/$t"
+  done
+  PATH="$BATS_TEST_TMPDIR/shim:$PATH" run FACT_OWNERS count --debt --doc "$BATS_TEST_TMPDIR/doc.md" "$BATS_TEST_TMPDIR/empty.sh"
+  assert_output '0'
+  [ ! -e "$BATS_TEST_TMPDIR/scan.log" ]
+  PATH="$BATS_TEST_TMPDIR/shim:$PATH" run FACT_OWNERS count --unowned --doc "$BATS_TEST_TMPDIR/doc.md" "$BATS_TEST_TMPDIR/empty.sh"
+  assert_output '0'
+  [ -e "$BATS_TEST_TMPDIR/scan.log" ]
 }

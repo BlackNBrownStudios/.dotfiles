@@ -35,6 +35,8 @@ Use this skill when investigating VR performance issues on Meta VR devices:
 
 Not for CPU hotspots from sampling (`hz-simpleperf-debug`) or for logs, crashes and screenshots (`hz-vr-debug`). Not for our own games' perf pass: `game-eval`.
 
+Only the PC the Quest is plugged into has `metavr`, installed per user; where it comes from: `metavr-cli`, section `On this fleet`.
+
 ## VR Frame Time Targets
 
 These are the hard deadlines for each refresh rate. If a frame exceeds its target, the compositor must reproject or the user sees a stale frame.
@@ -81,7 +83,7 @@ The capture auto-detects the foreground VR app if `--app` is not specified. CPU 
 metavr perf traces
 ```
 
-Returns `.pftrace` files sorted by modification time (newest first). Searches standard directories including `~/Documents`, `~/Downloads`, and the current working directory.
+Returns `.pftrace` files sorted by modification time (newest first). Searches standard directories including the Documents and Downloads folders of the home directory and the current working directory.
 
 ### 3. Load a Trace
 

@@ -83,9 +83,15 @@ prs_prefetch() {
 prs_for() {
   local key
   key="$(prs_key "$1")" || return 0
-  pass_fill "$key" prs_for_fill "$1" "$key"
-  [ ! -f "$key.failed" ] || blind_row
+  prs_fill "$1" "$key"
   cat "$key"
+}
+
+# prs_fill <dir> <key>: fill prs_for's pass cache <key> (prs_key) and its files beside it, and print nothing, for
+# a caller that reads <key> or a file beside it itself: a `prs_for > /dev/null` read the whole PR table to drop it.
+prs_fill() {
+  pass_fill "$2" prs_for_fill "$1" "$2"
+  [ ! -f "$2.failed" ] || blind_row
 }
 
 # prs_for_fill <dir> <key>: prs_for's rows, under pass_fill, with its trains, queue, slot and failed files beside <key>.
@@ -108,6 +114,9 @@ prs_for_fill() {
         <<<"$out" > "$key.queued" 2>/dev/null || { : > "$key.queued"; unreadable "PR store labels ($repo)"; }
     [ -z "$FLEET_SLOT_LABEL" ] || jq -r --arg l "$FLEET_SLOT_LABEL" '.[] | select(.state == "OPEN" and ((.labels // []) | index($l))) | .number' \
         <<<"$out" > "$key.slot" 2>/dev/null || { : > "$key.slot"; unreadable "PR store labels ($repo)"; }
+    # Each open PR's first body `Item:` slug (the store's `items`), "number \t slug": the one gate-line.py seats a PR by (pr_item).
+    jq -r '.[] | select(.state == "OPEN" and ((.items // []) | length) > 0) | [.number, .items[0]] | @tsv' \
+        <<<"$out" > "$key.items" 2>/dev/null || { : > "$key.items"; unreadable "PR store items ($repo)"; }
   elif [ "$rc" = 3 ] && { [[ "$repo" == */*/* ]] || forge_canonical "$dir" || ! origin_on_github "$dir"; }; then :
   else : > "$key.failed"; unreadable "PR store ($repo)"; fi
 }
@@ -118,7 +127,7 @@ prs_for_fill() {
 train_of() {
   local key n head members
   key="$(prs_key "$1")" || return 0
-  prs_for "$1" > /dev/null
+  prs_fill "$1" "$key"
   [ -f "$key.trains" ] || return 0
   while IFS=$'\t' read -r n head members; do
     [[ " $members " == *" $2 "* ]] && git -C "$1" merge-base --is-ancestor "$3" "$head" 2>/dev/null \
@@ -156,7 +165,7 @@ train_lapse() {
 queued_in() {
   local key
   key="$(prs_key "$1")" || return 1
-  prs_for "$1" > /dev/null
+  prs_fill "$1" "$key"
   [ -f "$key.queued" ] && grep -qxF "$2" "$key.queued"
 }
 
@@ -165,7 +174,7 @@ queued_in() {
 pr_queue_depth() {
   local key
   key="$(prs_key "$1")" || return 0
-  prs_for "$1" > /dev/null
+  prs_fill "$1" "$key"
   [ ! -f "$key.queued" ] || grep -c . "$key.queued"
 }
 
@@ -174,7 +183,7 @@ pr_queue_depth() {
 # says neither.
 queue_place() {
   local key k=""
-  key="$(prs_key "$1")" && prs_for "$1" > /dev/null
+  key="$(prs_key "$1")" && prs_fill "$1" "$key"
   if [ -n "$key" ] && [ -f "$key.slot" ] && grep -qxF "$2" "$key.slot"; then echo "holds the landing slot"; return; fi
   [ -z "$key" ] || [ ! -f "$key.queued" ] || k="$(grep -nxF "$2" "$key.queued" | cut -d: -f1)"
   if [ -n "$k" ]; then echo "about $k of $(grep -c . "$key.queued") in the landing queue"; else echo "waiting its landing turn"; fi
@@ -218,6 +227,18 @@ after_high_rows() {
 critical_rows() {
   pass_fill "$CACHE/after_high" after_high_rows
   awk -F'\t' -v r="$1" '$1 == r { s = s (s == "" ? "" : ",") $2 " #" $3 } END { if (s != "") print s }' "$CACHE/after_high"
+}
+
+# pr_item <dir> <pr> -> the slug on the first `Item:` line of PR #<pr>'s body, as the PR store reads it (open PRs only), or "-": the item
+# gate-line.py seats the PR by, so the critical line's `agent-queue bump` names it, not the session's own item, which
+# can differ (ar-8844: PR #3799 said Item: ucp-4607, the line bumped ucp-3998, already urgent).
+pr_item() {
+  local key s=""
+  if [ "$2" != - ] && key="$(prs_key "$1")"; then
+    prs_fill "$1" "$key"
+    [ ! -f "$key.items" ] || s="$(awk -F'\t' -v n="$2" '$1 == n { print $2; exit }' "$key.items")"
+  fi
+  printf '%s\n' "${s:--}"
 }
 
 # critical_of <wait_on> <item row> <dir> <pr> -> "<rows> TAB <place>", or "- TAB -": a PR held by the landing slot
@@ -380,7 +401,7 @@ jobs_unstarted() {
   [ "${2:--}" != - ] || return 1
   for id in ${2//,/ }; do
     [ "$id" != - ] || return 1
-    job_facts "$1" "$id" | jq -e '.conclusion == "failure" and (.steps | length) == 0' >/dev/null || return 1
+    job_facts "$1" "$id" | jq -e "$CI_JQ"' job_unstarted' >/dev/null || return 1
   done
 }
 
@@ -564,7 +585,7 @@ merged_prs() {
 session_prs() {
   local f="$1" prs repo
   [ -f "$f" ] || { echo '[]'; return; }
-  prs="$(so_session_metrics "$f" | so_canon_claims "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" 2>/dev/null | jq -c '.prs // []')" \
+  prs="$(so_session_prs "$f" | so_canon_claims "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" 2>/dev/null | jq -c '.prs // []')" \
     || { unreadable "PR claims (project map or alias list)"; blind_row; echo '[]'; return; }
   [ -n "$prs" ] || { echo '[]'; return; }
   # a repo's whole PR list goes through a pipe, never argv: it outgrows an argument's 128 KB
@@ -589,8 +610,13 @@ prs_cell() {
 # (<chain>, chain_hold) waits the same way: its gate is not dispatched until that item lands (ar-4314), and so does one
 # the slot holder refused (slot_refuser, ar-3596): when that refusal alone turns its FAIL to PENDING (no gate on its head
 # runs), the holder goes in <prs_key>.refused for pr_wait. A red whose jobs ran no steps is NOSTART.
+# A checkout that lands on Forgejo (forge_of) has Forgejo task ids in <red>, which are not Actions jobs: its red is a
+# check that is not a job (-), a real red, so no Actions read is tried and its gate-line and NOSTART readings, which need
+# a job's steps, are off. The mirror clone's gh reads GitHub, where the task id is no job, and that failed read made
+# close --self wait on "could not read" forever (home-config#2308, ar-8760).
 open_pr_ci() {
   local d="$1" prb="$2" pr="$3" oid="$4" ci="$5" red="$6" shell="$7" chain="${8:-}" h key
+  [ "${red:--}" = - ] || [ "$(forge_of "$d")" = origin ] || red=-
   [ -z "$FLEET_QUEUE_LABEL" ] || ! queued_in "$d" "$pr" || shell=queue
   [ -z "$chain" ] || [ "$shell" = gate ] || shell=queue
   ci="$(gate_ci "$d" "$prb" "$oid" "$ci" "$red" "$shell")"

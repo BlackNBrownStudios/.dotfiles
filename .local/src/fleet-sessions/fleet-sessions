@@ -84,7 +84,7 @@ SESSIONS_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 . "$SESSIONS_BIN/../lib/prom-textfile.sh"
 # shellcheck source=/dev/null
 . "$SESSIONS_BIN/../lib/fleet-state-doc.sh"   # state_stale_secs
-# The board counts a session's PRs the way the nightly outcomes do (so_session_metrics).
+# The board counts a session's PRs the way the nightly outcomes do (so_session_prs, so_session_metrics' .prs).
 # shellcheck source=/dev/null
 . "$SESSIONS_BIN/../lib/session-outcomes.sh"
 # session-outcomes.sh brings edit-tools.sh. activity_line's "editing": a busy pane in one of these tools.
@@ -241,7 +241,6 @@ POOL_FAILURES="${UNITY_POOL_FAILURES:-${XDG_STATE_HOME:-$HOME/.local/state}/unit
 # pass lists it from here.
 # shellcheck source=../lib/shepherd-stores.sh
 . "$SESSIONS_BIN/../lib/shepherd-stores.sh" || exit 2
-STATE_FILE="${FLEET_STATE_FILE:-${XDG_STATE_HOME:-$HOME/.local/state}/fleet/state.json}"
 # shellcheck source=../lib/ask-store.sh
 . "$SESSIONS_BIN/../lib/ask-store.sh"
 ASK_ROOT="$(ask_root)" || exit 2
@@ -382,7 +381,7 @@ CLOSE_JQ='
       elif (.bucket == "WORKING" or (.bucket == "NEEDS" and ((.reason // "") | endswith("carrying on")))) # step:working
         and ($me | not) then {verdict: "keep", why: "working"}
       elif $unlanded then {verdict: "keep", why: "land it: \($unlanded)", left: $unlanded} # step:unlanded
-      elif $only_item then {verdict: "after", why: (([(if ($close_items | length) > 0 then "close its item \($close_items | join(", ")) (agent-land its last PR without --partial, or agent-queue move <slug> done; the shepherd moves it done once quiet)" else empty end), # step:only-item
+      elif $only_item then {verdict: "after", why: (([(if ($close_items | length) > 0 then "close its item \($close_items | join(", ")) (agent-land its last PR without --partial, or agent-queue move <slug> done --status ok; the shepherd moves it done once quiet)" else empty end), # step:only-item
           ($probe_items[] | "park its item \(.s) in review (agent-queue move \(.s) review; the shepherd parks it once quiet): its watch \(.w) still trips, so agent-land and move done refuse to close it ok, and reap closes it once the watch reads OK")] | join("; ")) + ": every phase is done or queued"), left: $other[0], items: $open_items}
       elif $held then {verdict: "keep", why: "work left here: \($held)", left: $held} # step:held
       elif .wake then {verdict: "keep", why: "it wakes itself: \(.wake) (CronDelete, TaskStop or ScheduleWakeup stop ends it once the work is done)"} # step:scheduled

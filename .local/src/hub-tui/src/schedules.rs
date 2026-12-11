@@ -65,7 +65,10 @@ impl SchedulesView {
         ];
         if !s.errors.is_empty() {
             out.push(Line::styled(
-                format!("unread: {}", s.errors.join("; ")),
+                format!(
+                    "unread: {}",
+                    hub_core::display::Shown::joined(&s.errors, "; ")
+                ),
                 p.warn(),
             ));
         }
@@ -236,7 +239,7 @@ mod tests {
                 row("ci", "app / Tests", -3, "the one full run"),
                 row("timer", "journal", 9, ""),
             ],
-            errors: vec!["k8s: prometheus down".into()],
+            errors: vec![hub_core::display::Shown::note("k8s: prometheus down")],
         }
     }
 

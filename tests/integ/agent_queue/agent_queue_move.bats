@@ -184,6 +184,27 @@ load 'common'
   assert_failure 3; assert_output --partial '"state":"dead"'
 }
 
+# 2026-12-08: about 18 land-train closes carried no end_reason, so fleet-bench counted them uncaused (ar-8501).
+@test "a failed close of a merge train's item records end_reason stopped; another filer's, an ok close and an explicit --end are left as given" {
+  "$AQ" add --running --project game --from auto:train --slug land-train-9 "land train #9: #1" >/dev/null
+  run "$AQ" move land-train-9 done --status failed
+  assert_success
+  assert_equal "$(field "$(done_item land-train-9)" end_reason)" stopped
+  "$AQ" add --running --project game --from auto:train --slug land-train-10 "land train #10: #2" >/dev/null
+  "$AQ" set land-train-10 pr=o/game#10 merged=abc123 >/dev/null
+  run "$AQ" move land-train-10 done --status ok
+  assert_success
+  assert_equal "$(field "$(done_item land-train-10)" end_reason)" ""
+  "$AQ" add --running --project game --from auto:train --slug land-train-11 "land train #11: #3" >/dev/null
+  run "$AQ" move land-train-11 done --status failed --end provider
+  assert_success
+  assert_equal "$(field "$(done_item land-train-11)" end_reason)" provider
+  "$AQ" add --running --project game --from session --slug other "other" >/dev/null
+  run "$AQ" move other done --status failed
+  assert_success
+  assert_equal "$(field "$(done_item other)" end_reason)" ""
+}
+
 @test "requeue --hold puts a started item back in queued/ behind the resource, row or none, and is not a model redo (ar-613)" {
   export AGENT_HOLD_DIR="$SANDBOX/holds"
   printf '#!/usr/bin/env bash\necho "model-lane $*" >> "$NOTES_FIXTURE/calls.log"\n' > "$SANDBOX/bin/model-lane"
@@ -722,6 +743,45 @@ notes --profile bnb ptask game --agent run gm-9"
   assert_success
   assert_output --partial 'm2: running -> done'
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-m2.md)" status)" = ok ]
+}
+
+# ci-cleanup-dotfiles-p1 closed ok 87 s after agent-land queued its validate item: stamped no-pr, the
+# verdict had no item to land and #5194 sat 18 h (ar-8576).
+@test "done ok refuses an item whose open_pr: waits on an active validate item, and closes once it is done or pr: is set (ar-8576)" {
+  "$AQ" add --project game --running --slug p "p" >/dev/null
+  "$AQ" add --project game --slug validate-p-abc12345 "review p" >/dev/null
+  "$AQ" set validate-p-abc12345 review_pr=O/game#9999 >/dev/null
+  "$AQ" set p open_pr=o/game#9999 validate=validate-p-abc12345 >/dev/null
+  run "$AQ" move p done --status ok
+  assert_failure 7
+  assert_output --partial 'p has open_pr:o/game#9999 waiting on its validate item validate-p-abc12345 (queued)'
+  [ -f "$(item running p)" ]
+  # failed and cancelled are no landing claim: they still close.
+  "$AQ" add --project game --running --slug f "f" >/dev/null
+  "$AQ" set f open_pr=o/game#9998 validate=validate-p-abc12345 >/dev/null
+  "$AQ" move f done --status failed >/dev/null
+  [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-f.md)" status)" = failed ]
+  # The validate item done, the same move closes it.
+  "$AQ" move validate-p-abc12345 done --status ok >/dev/null
+  run "$AQ" move p done --status ok
+  assert_success
+  [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-p.md)" status)" = ok ]
+  # pr: set (the landing agent-land records) closes it while the validate item is still queued.
+  "$AQ" add --project game --running --slug q "q" >/dev/null
+  "$AQ" add --project game --slug validate-q-abc12345 "review q" >/dev/null
+  "$AQ" set q open_pr=o/game#9997 validate=validate-q-abc12345 >/dev/null
+  run "$AQ" move q done --status ok
+  assert_failure 7
+  "$AQ" set q pr=o/game#9997 merged=abc123 >/dev/null
+  run "$AQ" move q done --status ok
+  assert_success
+  # A validate item that reviews another PR is not this PR's verdict: it closes.
+  "$AQ" add --project game --running --slug r "r" >/dev/null
+  "$AQ" add --project game --slug validate-r-abc12345 "review r" >/dev/null
+  "$AQ" set validate-r-abc12345 review_pr=o/private#5 >/dev/null
+  "$AQ" set r open_pr=o/game#9996 validate=validate-r-abc12345 >/dev/null
+  run "$AQ" move r done --status ok
+  assert_success
 }
 
 @test "a new pr: drops the last PR's merged:, so done ok waits for the new merge" {

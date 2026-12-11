@@ -71,6 +71,14 @@ private_pr() {
   assert_output --partial 'no open Forgejo .dotfiles-private PR names hc-x'
 }
 
+@test "the default overlay repo is the public repo's current slug, so its PR is gated with no override" {
+  private_pr
+  unset AGENT_LAND_OVERLAY_REPO
+  run land BlackNBrownStudios/.dotfiles#42
+  assert_failure 2
+  assert_output --partial 'until kblack0610/.dotfiles-private#7 lands'
+}
+
 @test "a head red against private main is refused, naming the open private PR to land first with --partial" {
   private_pr
   run land

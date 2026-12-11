@@ -67,6 +67,19 @@ real_epic_board() {
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-d.md)" status)" ok
 }
 
+@test "reap: a gone session with a report and an open PR waiting on its validate item parks it in review, not done (ar-8576)" {
+  project game beta "$SANDBOX/repos/game"
+  agent-queue add --project game --slug d "research(game): which engine"
+  agent-queue add --project game --slug validate-d-abc12345 "review d" >/dev/null
+  stub wt 'echo "game-d"'
+  cmd_start --item d >/dev/null
+  agent-queue set d report="$SANDBOX/doc.md" open_pr=o/game#12 validate=validate-d-abc12345 >/dev/null
+  run cmd_reap
+  assert_success
+  assert_equal "$(agent-queue show d --json | jq -r .state)" review
+  assert_equal "$(agent-queue show d --json | jq -r .note)" "session game-d ended; report $SANDBOX/doc.md and its open PR waits on its validate item's verdict, whose agent-land closes it"
+}
+
 @test "reap: a preempt marker past the rest window is pruned, a fresh one is kept (ar-3470)" {
   mkdir -p "$FLEET_DISPATCH_DIR/preempted"
   touch -d '-90 min' "$FLEET_DISPATCH_DIR/preempted/old"
@@ -497,6 +510,8 @@ printf "{\"slug\":\"last\",\"task\":\"carry on with %s/named.md\"}\n" "'"$SANDBO
   assert_equal "$(jq -r '[.title, .tags, .from, .priority, .project] | join("|")' <<<"$it")" 'check(epics): verify gm-5 ranked matches|verify|auto:epics|high|game'
   run jq -r .task <<<"$it"
   assert_output --partial 'Verify epic gm-5 on game: "ranked matches".'
+  # a count of started or unowned rows is row-state's, not a hand match of item: slugs (ar-8725)
+  assert_output --partial 'fleet-dispatch row-state --dry-run --json'
   assert_output --partial 'notes --profile bnb ptask game done gm-5 --proof "<evidence>"'
   assert_output --partial 'post one agent-ask'
   # each gap row the verify files carries both brief lines, or the board's ready check keeps it in the Inbox (ar-8313)
@@ -705,4 +720,17 @@ esac; exit 0'
   printf '%s\n' '{"action":"filed","lane":"agent","id":"ar-92","text":"#agent #from/item-a fix(x): the item found this"}' > "$NOTES_FIXTURE/log.jsonl"
   run reconcile_plans
   assert_equal "$(adds)" 0
+}
+
+# 2026-12-09: 55 of 80 failed closes with no end_reason were the died close: a session gone with no PR and no
+# transcript item_end could read (ar-8380).
+@test "reap: a session gone with no PR and no transcript closes its item failed with end_reason stopped (ar-8380)" {
+  project game beta "$SANDBOX/repos/game"
+  started_item lost-pane lab:game-agent-1
+  run cmd_reap
+  assert_success
+  assert_output --partial 'failed queue item lost-pane (game-agent-1 ended without closing it, end_reason stopped)'
+  f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-lost-pane.md)
+  assert_equal "$(qfield "$f" status) $(qfield "$f" end_reason)" 'failed stopped'
+  assert_equal "$(qfield "$f" note)" 'session game-agent-1 ended before it closed the item (end_reason: stopped)'
 }

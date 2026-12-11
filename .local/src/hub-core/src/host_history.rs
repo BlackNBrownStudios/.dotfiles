@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::display::Shown;
 use crate::kube_proxy::{self, encode};
 use crate::prom::{self, Series};
 use crate::table::{Row, Val};
@@ -189,7 +190,7 @@ pub struct HostHistory {
     /// How many CPU samples it gave: 0 is a host with no node exporter reading in the window.
     pub readings: usize,
     /// `<part>: <why>` for each part that could not be read; the rest still show.
-    pub errors: Vec<String>,
+    pub errors: Vec<Shown>,
 }
 
 /// One range query over the window at `STEP`.
@@ -266,7 +267,7 @@ pub fn read(names: &[String], now: u64) -> Result<HostHistory, String> {
         Ok(d) => h.down = d,
         Err(e) => h.down_unread = Some(e),
     }
-    h.errors = errors;
+    h.errors = Shown::notes(errors);
     Ok(h)
 }
 

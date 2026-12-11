@@ -16,7 +16,8 @@
 //! whole window: sessions that ended the lag before the window, counting only PRs observed that long
 //! after their merge. A candidate is a lead, not a defect.
 
-use super::board::values;
+use super::board::{values, values_with};
+use super::vals::cnt;
 use crate::clock;
 use crate::json::{self, Value};
 use std::cmp::Ordering;
@@ -70,12 +71,8 @@ pub(super) fn put(o: &mut Obj, k: &str, v: Value) {
 }
 
 /// jq's `split(" ")` on a key list: none for an empty one, an empty key between two spaces.
-fn split(s: &str) -> impl Iterator<Item = &str> {
+pub(super) fn split(s: &str) -> impl Iterator<Item = &str> {
     s.split(' ').filter(move |_| !s.is_empty())
-}
-
-fn n(x: usize) -> Value {
-    Value::Num(x as f64)
 }
 
 /// `.a.b` on a row.
@@ -224,12 +221,80 @@ pub struct Rows {
     by_session: HashMap<String, usize>,
 }
 
+/// What of a value a reader keeps: all of it, the named keys of an object (each cut to its own
+/// keep), or each item of an array cut to one keep. Anything else keeps the value whole, so `at`
+/// and `items` read the slim row as they read the full one.
+enum Keep {
+    All,
+    Keys(&'static [(&'static str, Keep)]),
+    Each(&'static Keep),
+}
+
+/// The fields of an outcome row the KPIs read (`humans`, `outcome` and what reads them), kept as
+/// each row is read: held whole, the newest row of every session is most of the kpi ops' memory. A
+/// KPI that reads a new outcome field adds it here.
+const OUTCOME: Keep = Keep::Keys(&[
+    ("session_id", Keep::All),
+    ("runner", Keep::All),
+    ("project", Keep::All),
+    ("updated_epoch", Keep::All),
+    ("prs_merged", Keep::All),
+    ("reverted_7d", Keep::All),
+    ("cost_usd", Keep::All),
+    ("duration_s", Keep::All),
+    ("corrections", Keep::Keys(&[("interrupts", Keep::All)])),
+    (
+        "plan_gate",
+        Keep::Keys(&[("denied", Keep::All), ("exits", Keep::All)]),
+    ),
+    ("activity", Keep::Keys(&[("api_messages", Keep::All)])),
+    (
+        "prs",
+        Keep::Each(&Keep::Keys(&[(
+            "rework",
+            Keep::Keys(&[
+                ("seen_days", Keep::All),
+                ("candidate", Keep::All),
+                ("verified", Keep::All),
+            ]),
+        )])),
+    ),
+]);
+
+/// `v` cut to `k`, into a buffer of its own: a `collect` would reuse the row's, sized for every
+/// field it had.
+fn slim(v: Value, k: &Keep) -> Value {
+    match (k, v) {
+        (Keep::Keys(ks), Value::Obj(kv)) => {
+            let mut kept = Obj::with_capacity(ks.len());
+            for (n, v) in kv {
+                if let Some((_, sub)) = ks.iter().find(|(x, _)| *x == n) {
+                    kept.push((n, slim(v, sub)));
+                }
+            }
+            Value::Obj(kept)
+        }
+        (Keep::Each(sub), Value::Arr(a)) => {
+            Value::Arr(a.into_iter().map(|v| slim(v, sub)).collect())
+        }
+        (_, v) => v,
+    }
+}
+
 impl Rows {
     pub fn load(o: &Path, c: &Path, k: &Path, tk: &Path) -> Result<Rows, String> {
-        Ok(Rows::new(values(o)?, values(c)?, values(k)?, values(tk)?))
+        let o = values_with(o, |v| slim(v, &OUTCOME))?;
+        Ok(Rows::of_slim(o, values(c)?, values(k)?, values(tk)?))
     }
 
+    /// The tests' rows, slimmed as `load` slims them, so a KPI that reads a field `OUTCOME` drops
+    /// fails its own test.
+    #[cfg(test)]
     pub fn new(o: Vec<Value>, c: Vec<Value>, k: Vec<Value>, tk: Vec<Value>) -> Rows {
+        Rows::of_slim(o.into_iter().map(|v| slim(v, &OUTCOME)).collect(), c, k, tk)
+    }
+
+    fn of_slim(o: Vec<Value>, c: Vec<Value>, k: Vec<Value>, tk: Vec<Value>) -> Rows {
         let runner = |r: &&Value| {
             r.at("runner") == &Value::Bool(true) || r.at("project").as_str() == Some("_runner")
         };
@@ -328,8 +393,8 @@ impl Rows {
         let first = ran.iter().filter(|r| r.at("gate_red") == &zero).count();
         let gate = |k: &str| tot(&s, &["plan_gate", k]);
         vec![
-            ("sessions".into(), n(s.len())),
-            ("merged_prs".into(), n(prs_seen.len())),
+            ("sessions".into(), cnt(s.len())),
+            ("merged_prs".into(), cnt(prs_seen.len())),
             ("revert_rate".into(), ratio(tot(&s, &["reverted_7d"]), prs)),
             (
                 "interrupts_per_day".into(),
@@ -363,7 +428,7 @@ impl Rows {
             .collect();
         let per_task = |a: f64| ratio(a, ks.len() as f64);
         vec![
-            ("canary_runs".into(), n(kw.len())),
+            ("canary_runs".into(), cnt(kw.len())),
             (
                 "canary_pass_rate".into(),
                 ratio(passed as f64, kw.len() as f64),
@@ -412,10 +477,8 @@ impl Rows {
                     .collect(),
             )
         };
-        let ctx = match per(&tp, &["totals", "context"], &["merged_prs"]) {
-            Value::Num(x) => Value::Num(x.round()),
-            v => v,
-        };
+        let ctx = per(&tp, &["totals", "context"], &["merged_prs"]);
+        let ctx = ctx.as_f64().map_or(ctx, |x| Value::Num(x.round()));
         let reads = |k: &str| w(&["reads", k], &["reads", "reads"]);
         let start_med = (tw.iter().map(|r| r.at("start_context_median")))
             .filter(|v| v.as_f64().is_some())
@@ -873,6 +936,42 @@ mod tests {
         assert_eq!(w[0].0, "sessions");
         assert_eq!(w.last().map(|x| x.0.as_str()), Some("rework_verified_30d"));
         assert_eq!(w.len(), BETTER.len());
+    }
+
+    #[test]
+    fn an_outcome_row_slims_to_what_the_windows_read_and_they_read_the_same() {
+        let o = vs(&[
+            r#"{"session_id":"h1","title":"t","updated_epoch":1764999000,"prs_merged":2,"cost_usd":3,"reverted_7d":1,"corrections":{"interrupts":4,"x":1},"plan_gate":{"denied":1,"exits":2,"y":3},"activity":{"api_messages":9,"tokens":5},"prs":[{"repo":"a/b","rework":{"seen_days":40,"candidate":true,"verified":true,"lines":7}}]}"#,
+            r#"{"session_id":"h2","updated_epoch":1764998000,"prs":[{"rework":{"seen_days":40,"candidate":false}},7],"corrections":3}"#,
+            r#"{"session_id":"r1","runner":true,"project":"_runner","updated_epoch":1764999000,"prs_merged":5}"#,
+            r#"{"session_id":"k1","updated_epoch":1764999000,"cost_usd":0.5,"duration_s":120,"activity":{"api_messages":4}}"#,
+        ]);
+        let cut: Vec<Value> = o.iter().map(|r| slim(r.clone(), &OUTCOME)).collect();
+        assert_eq!(
+            cut[0].to_json(),
+            r#"{"session_id":"h1","updated_epoch":1764999000,"prs_merged":2,"cost_usd":3,"reverted_7d":1,"corrections":{"interrupts":4},"plan_gate":{"denied":1,"exits":2},"activity":{"api_messages":9},"prs":[{"rework":{"seen_days":40,"candidate":true,"verified":true}}]}"#
+        );
+        assert_eq!(
+            cut[1].to_json(),
+            r#"{"session_id":"h2","updated_epoch":1764998000,"prs":[{"rework":{"seen_days":40,"candidate":false}},7],"corrections":3}"#,
+            "a value of another shape is kept whole"
+        );
+        let k = vs(&[r#"{"session_id":"k1","pass":true,"epoch":1764999000}"#]);
+        let (full, kept) = (
+            Rows::of_slim(o.clone(), Vec::new(), k.clone(), Vec::new()),
+            Rows::new(o, Vec::new(), k, Vec::new()),
+        );
+        for t in [T, T + 8 * 86400, T + 31 * 86400] {
+            for d in [7, 28] {
+                assert_eq!(full.win(t, d), kept.win(t, d), "win({t}, {d})");
+            }
+        }
+        let w = kept.win(T + 8 * 86400, 7);
+        assert_eq!(
+            key(&w, "rework_candidate_7d"),
+            &v("0.5"),
+            "a read field is kept"
+        );
     }
 
     #[test]

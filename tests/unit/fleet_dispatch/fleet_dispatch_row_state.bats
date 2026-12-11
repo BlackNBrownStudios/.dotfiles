@@ -331,6 +331,34 @@ route_board() {
   skipv gr-1 bundle; skipv gr-2 needs-person; skipv gr-3 waits 'waits on gm-1 landing'
 }
 
+@test "route: a duplicate skip is shaped, never started, and its shaping item drops the row onto the work the judge named (ar-8733)" {
+  kpi_bar 0
+  printf '%s\n' '- (duplicate) another item does it' '- (bundle) several tasks' >> "$DISPATCH_POLICY"
+  project game beta "$SANDBOX/repos/game"
+  stub agentctl '[ "$1 $2" = "enabled inbox-plan" ] && { echo "inbox-plan is off (ENABLED=no)" >&2; exit 1; }; exit 0'
+  sheet_asks
+  row game agent gd-1 "- [ ] fix(game): the menu crashes on resume $T <!-- id:gd-1 -->"
+  row game agent gd-2 "- [ ] fix(game): two tasks in one $T <!-- id:gd-2 -->"
+  skipv gd-1 duplicate 'twin-open does the same fix'; skipv gd-2 bundle
+  run cmd_route --dry-run
+  assert_success
+  assert_output $'shape\tgame\tgd-1\tjudge: duplicate: twin-open does the same fix\nshape\tgame\tgd-2\tjudge: bundle: r'
+  run cmd_route
+  assert_success
+  grep -qF 'Check the queue item or PR the reason names. When it covers the whole change: agent-queue drop gd-1 --dup-of <its slug>' "$(qitem queued gd-1)" || fail "$(cat "$(qitem queued gd-1)")"
+  # NEGATIVE CONTROL: a shaping item for any other plan rule splits or rewrites the row and never drops it
+  run grep -c 'agent-queue drop' "$(qitem queued gd-2)"
+  assert_output 0
+  # a row an open row gates #after/ on keeps its id even as a duplicate: a drop would remove the id the gate reads
+  run shape_brief game gd-1 1 'judge: duplicate: twin-open does the same fix' 'fix(game): the menu crashes on resume'
+  assert_output --partial 'keep its id'
+  refute_output --partial 'agent-queue drop'
+  # agent-queue's clear_shaping_row (ar-8899) finds the paragraph by this lead: reword one and the other with it
+  assert_output --regexp '^Shape agent row gd-1 of game, '
+  # a split closes the shaping item with a close agent-queue takes: move to done refuses with no --status (ar-8832)
+  assert_output --partial 'a split: agent-queue move gd-1 done --status ok'
+}
+
 @test "route: each unowned row takes its move (shape starts a shaping item on the row, sheet joins the decision sheet, gate); a ready row stays (ar-7824, plan naur P4)" {
   route_board
   run cmd_route --dry-run
@@ -346,6 +374,8 @@ route_board() {
   # shape: one item under the row's own id, the row started on the board, its task to shape the row and change no code
   grep -q 'Shape agent row gr-1 of game, which no worker can take as it reads (judge: bundle: r)\. Split it' "$(qitem queued gr-1)" || fail "no shaping item for gr-1"
   grep -q 'Change no code' "$(qitem queued gr-1)"
+  # filed as check, whose kinds.json exit is report, not pr, so a close that splits the row reads unrated, not no-pr (ar-8837)
+  grep -qx 'type: check' "$(qitem queued gr-1)" || fail "gr-1 not a check item: $(cat "$(qitem queued gr-1)")"
   grep -q '^gr-1	- \[/\] ' "$NOTES_FIXTURE/rows.game.agent" || fail "gr-1 not started: $(cat "$NOTES_FIXTURE/rows.game.agent")"
   # sheet: the row joins its board's one decision sheet, an approval ask with no drop option, recommended to the
   # sheet with the person's capability; it stays on the agent board, gated on its line, until the human answers
@@ -621,10 +651,20 @@ lab_states() {
   AGENT_QUEUE_ITEM=gr-4 run agent-queue return gr-4 --why "shaped in place"
   assert_failure
   assert_output --partial "reads as it did when shaping began"
-  jq -c 'if .id == "gr-4" then .text = "feat(game): the store front page #size/m" | .details = ["goal: the store front page lists the items", "check: it renders"] else . end' \
+  # ar-8899: the rewritten row still carries the item's "Shape agent row" paragraph and a shaping tag; the return clears both.
+  jq -c 'if .id == "gr-4" then .text = "feat(game): the store front page #size/m" | .tags = ["shaping"]
+    | .details = ["goal: the store front page lists the items", "check: it renders", "item: game-gr-4", "Shape agent row gr-4 of game, which no worker can take as it reads (needs shaping (size L)). Change no code."] else . end' \
     "$NOTES_FIXTURE/board.rows" > "$SANDBOX/b" && mv "$SANDBOX/b" "$NOTES_FIXTURE/board.rows"
+  : > "$NOTES_FIXTURE/calls.log"
   AGENT_QUEUE_ITEM=gr-4 run agent-queue return gr-4 --why "shaped in place"
   assert_success
+  # the rewritten brief keeps every other detail line, the item: link included, and drops the paragraph
+  [[ "$(cat "$NOTES_FIXTURE/calls.log")" == *"ptask game --agent edit gr-4 --brief=goal: the store front page lists the items"$'\n'"check: it renders"$'\n'"item: game-gr-4"$'\n'"notes "* ]] || fail "$(cat "$NOTES_FIXTURE/calls.log")"
+  run grep -c 'Shape agent row' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+  grep -qF -- 'ptask game --agent tag --remove shaping gr-4' "$NOTES_FIXTURE/calls.log" || fail "$(cat "$NOTES_FIXTURE/calls.log")"
+  # the row is un-started after it was cleaned, so no pass picks it with the paragraph on it
+  [ "$(grep -nF -- 'edit gr-4 --brief' "$NOTES_FIXTURE/calls.log" | head -1 | cut -d: -f1)" -lt "$(grep -nF -- 'unstart gr-4' "$NOTES_FIXTURE/calls.log" | head -1 | cut -d: -f1)" ] || fail "$(cat "$NOTES_FIXTURE/calls.log")"
   grep -q '^gr-4	- \[ \] ' "$NOTES_FIXTURE/rows.game.agent" || fail "gr-4 not un-started: $(cat "$NOTES_FIXTURE/rows.game.agent")"
   # NEGATIVE CONTROL: an item with no shaping tag still names a gate to return itself (ar-7205).
   agent-queue add --project game --slug gm-1 --from board:game:gm-1 "plain work" >/dev/null
@@ -758,6 +798,43 @@ lab_states() {
   # NEGATIVE CONTROL: the open #after/ beside the dead gate stays, and the filed row is not gated on itself.
   grep -q '#after/gm-1 <!-- id:gb-2 -->' "$NOTES_FIXTURE/rows.game.agent"
   run grep -E 'ptask .* gf-1$' "$NOTES_FIXTURE/calls.log"
+  assert_failure
+}
+
+@test "route: a #pr/ gate on a PR closed unmerged comes off and the row is judged again; an open PR keeps its gate (ar-8776)" {
+  kpi_bar 0
+  project game beta "$SANDBOX/repos/game"
+  export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
+  # PR 7 closed unmerged, PR 8 is open, PR 9 cannot be read; no repo list answers, so each is read by its own view.
+  gh_script '[ "$2" != list ] || exit 1; case "$3" in 7) echo CLOSED ;; 9) exit 1 ;; *) echo OPEN ;; esac'
+  row game agent gm-1 "- [ ] fix(game): plain and open $T <!-- id:gm-1 -->"
+  row game agent gp-1 "- [ ] fix(game): after a PR closed unmerged $T #pr/o/game/7 <!-- id:gp-1 -->"
+  row game agent gp-2 "- [ ] fix(game): after an open PR $T #pr/o/game/8 <!-- id:gp-2 -->"
+  row game agent gp-3 "- [ ] fix(game): after a closed PR and an open row $T #pr/o/game/7 #after/gm-1 <!-- id:gp-3 -->"
+  row game agent gp-4 "- [ ] fix(game): after a PR the forge cannot read $T #pr/o/game/9 <!-- id:gp-4 -->"
+  row game agent gp-5 "- [ ] fix(game): after a malformed PR tag $T #pr/o/game/7x <!-- id:gp-5 -->"
+  run moves_of gp-1 gp-2 gp-3 gp-4 gp-5
+  assert_output $'gp-1 waits false ungate\ngp-2 waits true -\ngp-3 waits false ungate\ngp-4 waits true -\ngp-5 waits false -'
+  run cmd_row_state --dry-run --json
+  assert_equal "$(jq -r '.rows[] | select(.key == "gp-1") | .why' <<<"$output")" \
+    '#pr/o/game/7 waits on a PR closed unmerged: route takes the gate off, and the judge reads the row again (or gates it on the open rows that took over that work)'
+  # A malformed tag is dead for its own reason, which only a person fixes: it stays "never clears", with no move.
+  run cmd_row_state --dry-run
+  assert_equal "$(grep -c 'never clears' <<<"$output")" 1
+  assert_line --regexp '^  gp-5 \(game\): waits, owner the clearer of its gate: #pr/o/game/7x never clears: '
+  run cmd_route
+  assert_success
+  assert_output --partial 'routed 2 unowned row(s) to their owner'
+  grep -qxF 'notes --profile bnb ptask game --agent tag --remove pr/o/game/7 gp-1' "$NOTES_FIXTURE/calls.log" || fail "$(cat "$NOTES_FIXTURE/calls.log")"
+  grep -qxF 'notes --profile bnb ptask game --agent tag --remove pr/o/game/7 gp-3' "$NOTES_FIXTURE/calls.log"
+  run moves_of gp-1 gp-3
+  assert_output $'gp-1 ready true -\ngp-3 waits true -'
+  # NEGATIVE CONTROL: the open, unreadable and malformed PR gates and the open #after/ beside the dead gate stay.
+  grep -q '#pr/o/game/8 <!-- id:gp-2 -->' "$NOTES_FIXTURE/rows.game.agent"
+  grep -q '#after/gm-1 <!-- id:gp-3 -->' "$NOTES_FIXTURE/rows.game.agent"
+  grep -q '#pr/o/game/9 <!-- id:gp-4 -->' "$NOTES_FIXTURE/rows.game.agent"
+  grep -q '#pr/o/game/7x <!-- id:gp-5 -->' "$NOTES_FIXTURE/rows.game.agent"
+  run grep -E 'ptask .* (gp-2|gp-4|gp-5)$' "$NOTES_FIXTURE/calls.log"
   assert_failure
 }
 

@@ -4,7 +4,7 @@
 
 use super::reply::oneline;
 use super::sys::{self, fm_drop, fm_set, Env, Opt};
-use super::{answer, delay, judge, learn, list, relay, route, set};
+use super::{answer, check, delay, judge, learn, list, relay, route, set};
 use crate::{clock, json};
 use agent_core::asks::{files, Ask, Scope};
 use std::collections::HashMap;
@@ -51,23 +51,12 @@ fn drop_arm(file: &Path, more: &[&str]) {
     fm_drop(file, &keys);
 }
 
-/// The queue's session read of `check_settle`: an ask with a check and a host the pass settles
-/// when the check passes. The cheap tests are the function's own first returns.
-fn check_settle(file: &Path, ask: &Ask, keep_err: bool) -> bool {
+/// The cheap tests of `check::settle` first: most asks have no check, and the settle reads the queue.
+fn check_settle(env: &Env, file: &Path, ask: &Ask, keep_err: bool) -> bool {
     if ask.get("status") != "pending" || ask.get("check").is_empty() || ask.get("host").is_empty() {
         return false;
     }
-    let path = file.to_string_lossy();
-    sys::bash(
-        "check_settle \"$1\"",
-        &[&path],
-        &Opt {
-            quiet: !keep_err,
-            mute: true,
-            ..Opt::default()
-        },
-    )
-    .ok()
+    check::settle(env, file, keep_err)
 }
 
 /// Answer `id` as the judge (delivery, the board row, the resume); whether it took.
@@ -119,12 +108,36 @@ pub fn rejudge(env: &Env, file: &Path, guard: Option<&str>) -> String {
     "yours".into()
 }
 
+/// Whether the pending ask `a` carries a verdict the judge answers now with no wait, yet no one
+/// answered it: its post died between the verdict and the answer, or `agent-ask judge` wrote it
+/// (that verb only records). An armed ask is the armed pass's.
+fn left_live(cells: &[delay::Cell], a: &Ask) -> bool {
+    a.get("status") == "pending"
+        && a.get("assume_at").is_empty()
+        && delay::live_answer(cells, a).is_some()
+        && delay::delay_of(cells, a.get("judge_rule"), a.get("judge_level")).is_some_and(|w| w <= 0)
+}
+
+/// The key `rejudge_missed` stamps on a left-live ask it judges again: one try an ask, as a timeout
+/// gets one more (AGAIN), so an answer that keeps failing never costs a judge call every pass.
+const LIVE_RETRIED: &str = "judge_live_retried";
+
+/// A left-live ask `rejudge_missed` has not tried yet.
+fn live_untried(cells: &[delay::Cell], a: &Ask) -> bool {
+    a.get(LIVE_RETRIED).is_empty() && left_live(cells, a)
+}
+
 /// Judge once more one pending ask a pass that has no verdict to stand on: one whose judge call the
-/// guard ended (a second timeout is not tried again), and one never judged, because its call met the
-/// judge's budget or the judge was off at post. The ask least recently written goes first, and one
-/// its call leaves unjudged is touched to the back, so one never holds the rest. One with no verdict
-/// written inside the guard plus its kill wait is skipped: its post's own judge call may still run,
-/// and two calls on one ask race. One ask a pass, so the pass stays inside its unit's time.
+/// guard ended (a second timeout is not tried again), one never judged, because its call met the
+/// judge's budget or the judge was off at post, and one whose verdict is live with no wait but was
+/// left pending (`left_live`), once (`LIVE_RETRIED`). That last one is judged again, not answered
+/// from the verdict it keeps: the verdict may predate the cell going live or a new recommendation
+/// (ar-8709). Its answer is typed into the asker's pane as an armed one is, so a session in a dialog
+/// keeps it for the next pass, and a guard that ends its call puts the kept verdict back. The ask
+/// least recently written goes first, and one its call leaves unjudged is touched to the back, so
+/// one never holds the rest. One written inside the guard plus its kill wait is skipped: its post's
+/// own judge call or answer may still run, and two calls on one ask race. One ask a pass, so the
+/// pass stays inside its unit's time.
 pub fn rejudge_missed(env: &Env) {
     // A switched-off judge keeps the verdict it has, so the first such ask would be picked every pass.
     if env.runner_off("ask-judge") {
@@ -133,10 +146,11 @@ pub fn rejudge_missed(env: &Env) {
     let ripe =
         env.now() - env.ctx.n("AGENT_ASK_JUDGE_TIMEOUT", 30) - env.ctx.n("JUDGE_KILL_WAIT", 5);
     let (timed, again) = (env.ctx.s("TIMED_OUT"), env.ctx.s("AGAIN"));
+    let cells = delay::live(env);
     let now = env.now() as u64;
     let mut unjudged: Vec<(i64, PathBuf, Ask)> = open_files(env)
         .into_iter()
-        .filter(|(_, a)| a.all("judge").iter().all(|j| *j == "error"))
+        .filter(|(_, a)| a.all("judge").iter().all(|j| *j == "error") || live_untried(&cells, a))
         .filter_map(|(f, a)| {
             let m = std::fs::metadata(&f).ok()?.modified().ok()?;
             let t = m.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64;
@@ -148,17 +162,25 @@ pub fn rejudge_missed(env: &Env) {
         if a.parked(now) {
             continue;
         }
-        let why = a.get("judge_reason");
-        let reason = if a.get("judge").is_empty() {
+        let (why, was_live) = (a.get("judge_reason"), live_untried(&cells, &a));
+        let reason = if a.get("judge").is_empty() || was_live {
             if m >= ripe {
                 continue;
             }
-            judge::timed_out_reason(env, false)
+            // A left-live ask gets the second try's reason, so an error verdict is never tried again.
+            judge::timed_out_reason(env, was_live)
         } else if why.starts_with(timed) && !why.ends_with(again) {
             judge::timed_out_reason(env, true)
         } else {
             continue;
         };
+        if was_live {
+            // A session in a dialog holds its ask; the next one in line may go this pass.
+            if rejudge_live(env, &cells, &f, &a, &reason) {
+                return;
+            }
+            continue;
+        }
         rejudge(env, &f, Some(&reason));
         // Still no verdict (a budget stop, a judge that wrote none): the back of the line next pass.
         if env.ask(&f).get("judge").is_empty() {
@@ -166,6 +188,43 @@ pub fn rejudge_missed(env: &Env) {
         }
         return;
     }
+}
+
+/// Judge again, once, the left-live ask `a` in `file`, under the guard with `reason`, and say how it
+/// ended. Its answer is typed into the asker's pane, so a session in a dialog (or one the bridge
+/// cannot read) keeps it for the next pass: false then, with nothing called. A call the guard ends, or
+/// one that writes no verdict, puts the verdict the ask kept back, so it never reads as a timeout at post.
+fn rejudge_live(env: &Env, cells: &[delay::Cell], file: &Path, a: &Ask, reason: &str) -> bool {
+    let id = a.get("id");
+    if in_dialog_or_unknown(id, a.get("claude_session")) {
+        return false;
+    }
+    let kept = judge::verdict_text(env, a);
+    // An unwritten stamp would let the ask be picked, and its judge called, every pass.
+    if !fm_set(file, &[(LIVE_RETRIED, &env.now_iso())]) {
+        eprintln!("agent-ask: {id} held: its judge_live_retried stamp could not be written");
+        return false;
+    }
+    let said = rejudge(env, file, Some(reason));
+    let after = env.ask(file);
+    let timed_out = after.get("judge") == "error" && after.get("judge_reason") == reason;
+    let none = after.get("judge").is_empty();
+    if (timed_out || none) && after.get("status") == "pending" {
+        judge::verdict_put(env, file, &kept);
+    }
+    let left = if said.starts_with("answered ") {
+        "answered by the judge"
+    } else if timed_out {
+        "left with the human: the judge call timed out, so its verdict stays as it was"
+    } else if none {
+        "left with the human: the judge wrote no verdict (a budget stop or a failed call), so its verdict stays as it was"
+    } else if left_live(cells, &after) {
+        "left with the human: the judge's answer did not take"
+    } else {
+        "acted on its new verdict"
+    };
+    eprintln!("agent-ask: {id} {said}: its live verdict was left pending, judged again and {left}");
+    true
 }
 
 /// Judge every pending ask in `scope` (`--all` or a project) again and answer or arm the live ones.
@@ -183,7 +242,7 @@ pub fn sweep(env: &Env, scope: &str) -> Out {
             continue;
         }
         let id = ask.get("id").to_string();
-        if check_settle(&f, &ask, false) {
+        if check_settle(env, &f, &ask, false) {
             let a = env.ask(&f);
             out += &format!(
                 "{}\t{id}\tanswered check\tcheck\t{}\n",
@@ -207,16 +266,16 @@ pub fn sweep(env: &Env, scope: &str) -> Out {
     (out, 0)
 }
 
-/// Answer each routed ask whose hold is gone, as its release does. Only an ask the hold carried (a
-/// resume or a blocker), and only once agent-hold reads the hold free.
+/// Answer each routed ask whose sheet row is closed, as the close does: `done`, delivered, so its
+/// resume runs. One cancelled after it was routed is left, as `answer::released` refuses it.
 pub fn settle_released(env: &Env) {
     for (_, a) in all_files(env, Scope::All) {
-        if !a.routed() || (a.get("resume").is_empty() && a.get("blocker").is_empty()) {
+        if !a.routed() || !a.get("routed_cancelled").is_empty() {
             continue;
         }
-        let (id, hold) = (a.get("id"), a.get("routed_hold"));
-        if answer::released(env, id, hold).is_ok() {
-            eprintln!("agent-ask: {id} answered done: its hold {hold} is gone");
+        let (id, row) = (a.get("id"), a.get("routed_row"));
+        if answer::released(env, id).is_ok() {
+            eprintln!("agent-ask: {id} answered done: its sheet row of ask {row} is closed");
         }
     }
 }
@@ -241,7 +300,7 @@ pub fn assume_due(env: &Env) -> Out {
     let now = env.now();
     for (f, a) in open_files(env) {
         if a.all("check").iter().any(|v| !v.is_empty()) {
-            check_settle(&f, &a, true);
+            check_settle(env, &f, &a, true);
         }
     }
     for (f, _) in open_files(env) {
@@ -1266,6 +1325,41 @@ mod tests {
         assert_eq!(dated_word("this evening, ok?"), Some("this evening".into()));
         assert_eq!(dated_word("a holiday"), None);
         assert_eq!(dated_word("todayish"), None);
+    }
+
+    #[test]
+    fn a_live_wait_0_verdict_left_pending_is_picked_and_nothing_else() {
+        let cell = |level: &str, wait| delay::Cell {
+            rule: "t".into(),
+            level: level.into(),
+            wait,
+        };
+        let cells = [cell("repo", 0), cell("fleet", 30)];
+        let ask = |extra: &str| {
+            Ask::parse(&format!(
+                "status: pending\njudge: take-recommend\njudge_rule: t\njudge_level: repo\nrecommend: a\n{extra}"
+            ))
+        };
+        assert!(left_live(&cells, &ask("")));
+        assert!(live_untried(&cells, &ask("")));
+        // One try an ask: once stamped, the pass leaves it with the human.
+        assert!(!live_untried(
+            &cells,
+            &ask("judge_live_retried: 2026-12-10T10:00:00-0800\n")
+        ));
+        assert!(!left_live(&cells, &Ask::parse("status: pending\njudge: take-recommend\njudge_rule: t\njudge_level: fleet\nrecommend: a\n")));
+        assert!(!left_live(
+            &cells,
+            &ask("assume_at: 2026-12-09T10:00:00-0800\n")
+        ));
+        assert!(!left_live(&cells, &ask("judge_human_only: true\n")));
+        assert!(!left_live(&cells, &Ask::parse("status: answered\njudge: take-recommend\njudge_rule: t\njudge_level: repo\nrecommend: a\n")));
+        assert!(!left_live(
+            &cells,
+            &Ask::parse(
+                "status: pending\njudge: human\njudge_rule: t\njudge_level: repo\nrecommend: a\n"
+            )
+        ));
     }
 
     #[test]

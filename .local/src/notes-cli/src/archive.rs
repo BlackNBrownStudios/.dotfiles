@@ -2,8 +2,8 @@
 //! move the originals into the archive tree. Dedup-safe against the monthly file.
 
 use crate::config::Profile;
-use crate::logging::Logger;
 use crate::summarize::build_summary;
+use agent_core::cli::Logger;
 use anyhow::{Context, Result};
 use chrono::{Datelike, Local, NaiveDate};
 use std::collections::BTreeSet;

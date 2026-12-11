@@ -82,7 +82,7 @@ fn burn_note(a: &Account, p: Palette, w: usize) -> Option<Line<'static>> {
     if a.note.is_empty() {
         return None;
     }
-    let (text, style) = (a.note.to_string(), p.hue(a.note_level));
+    let (text, style) = (a.note.full().to_string(), p.hue(a.note_level));
     Some(clip_line(
         Line::from(vec![
             Span::styled(a.name.clone(), p.head()),
@@ -246,9 +246,9 @@ pub(super) fn consumers(c: &Consumers, open: bool, p: Palette, w: usize) -> Vec<
         out.push(Line::raw(""));
         return out;
     }
-    for e in c.stale.iter().chain(&c.errors) {
-        out.push(clip_line(Line::styled(e.clone(), p.warn()), w));
-    }
+    let errors = c.errors.iter().map(ToString::to_string);
+    let warn = |e: String| clip_line(Line::styled(e, p.warn()), w);
+    out.extend(c.stale.iter().cloned().chain(errors).map(warn));
     let rows = c
         .rows
         .iter()
@@ -483,7 +483,7 @@ pub(super) fn history_rows(h: &History, open: bool, p: Palette, w: usize) -> Vec
             w,
         ));
     }
-    let note: Vec<&str> = h.note.split(' ').collect();
+    let note: Vec<&str> = h.note.full().split(' ').collect();
     for l in wrap(&note, " ", w) {
         out.push(clip_line(Line::styled(l, p.dim()), w));
     }

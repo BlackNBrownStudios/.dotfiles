@@ -28,8 +28,10 @@ load 'fleet_dispatch_kick'
   stub agent-hold "case \"\$*\" in 'check dispatch'*) echo \"\$*\" >> '$SANDBOX/hold.calls'; [ -e '$SANDBOX/hold.done' ] || { : > '$SANDBOX/hold.done'; echo mid-run > '$FLEET_DISPATCH_DIR/.wake'; };; esac; exit 0"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
   assert_success
-  # Round one starts the item (its start reads the hold again), round two finds the queue empty.
+  # Round one starts the item (its start reads the hold again), round two finds the queue empty. The wake landed
+  # before round one's queue read, which holds it, so no serve reads it again beside the launch (ar-8458).
   assert_output --partial 'kick: started queue item'
+  refute_output --partial 'reading it beside them'
   assert_output --partial 'kick: nothing queued to start'
   assert_equal "$(grep -c 'check dispatch' "$SANDBOX/hold.calls")" 3
   [ -n "$(qitem running mine)" ] || fail "the item did not start"
@@ -121,6 +123,68 @@ exec claude-acct-room "$@"'
   # ask sees the picks before it in its round, never one already launched.
   run sort -u "$NOTES_FIXTURE/pending.log"
   assert_output $'0\n1\n2'
+}
+
+# ar-8458: a round waited for its slowest launch before cmd_kick saw .wake move, so a close that landed during the
+# launches waited the rest of the round and the next round's reads, p50 91 s. Launches 1 to 3 hold in wt new until
+# go.1 to go.3 (all three, so a runner slow to start launch 1 cannot let another finish first); the wake lands while they hold, and launch 4 runs (in.4)
+# before go.* are written, beside them, not after them.
+@test "a wake that lands during a round's launches is read and started beside them, within the room (ar-8458)" {
+  five_items
+  export ACCT_FLEET_CAP=4   # room 4: round one launches 3 (the fail-run cap), so one more fits beside them
+  rm -f "$FLEET_DISPATCH_DIR/.wake"   # the adds are wakes of their own
+  local pid k
+  for k in 1 4; do mkfifo "$SANDBOX/in.$k"; done
+  for k in 1 2 3; do mkfifo "$SANDBOX/go.$k"; done
+  wt_counted "[ \$k != 1 ] || echo in > '$SANDBOX/in.1'
+[ \$k -gt 3 ] || cat \"$SANDBOX/go.\$k\" >/dev/null
+[ \$k != 4 ] || timeout 10 sh -c \"echo in > '$SANDBOX/in.4'\" || true   # bounded: a reader that gave up never holds the launch
+echo \"game-agent-\$k\""
+  release() { for k in 1 2 3; do timeout 10 bash -c ': > "$1"' _ "$SANDBOX/go.$k" || true; done; }
+  "$REPO_ROOT/.local/bin/fleet-dispatch" kick > "$SANDBOX/kick.out" 2>&1 &
+  pid=$!
+  timeout 30 cat "$SANDBOX/in.1" >/dev/null || { release; wait "$pid"; fail "launch 1 never started: $(cat "$SANDBOX/kick.out")"; }
+  echo "$(date +%s) item-moved closed-mid-launch" > "$FLEET_DISPATCH_DIR/.wake"
+  timeout 30 cat "$SANDBOX/in.4" >/dev/null || { release; wait "$pid"; fail "the wake waited for the round's held launch: $(cat "$SANDBOX/kick.out")"; }
+  release
+  wait "$pid" || fail "the kick failed: $(cat "$SANDBOX/kick.out")"
+  run cat "$SANDBOX/kick.out"
+  assert_output --regexp "a wake landed during the round's launches, [0-9]+ still launching: reading it beside them \[wake [0-9]+ item-moved closed-mid-launch\]"
+  # The serve's start names the wake it served, so stats --kick times it from that wake (kick_lag).
+  assert_output --regexp "kick: started queue item [^[]*\[wake [0-9]+ item-moved closed-mid-launch\]"
+  # The room holds: the held launch and the finished ones are counted, so the serve starts one, not two.
+  assert_equal "$(grep -c 'started queue item' <<<"$output")" 4
+  assert_equal "$(running_n)" 4
+  assert_equal "$(queued_n)" 1
+  # The serve leaves its wake unread; the kick's next round reads it again and notes that read, so the unit's stop
+  # starts no kick for it (dispatch_rewake).
+  [ "$(cut -d' ' -f2- "$FLEET_DISPATCH_DIR/.wake-read")" = "$(stat -c %y "$FLEET_DISPATCH_DIR/.wake")" ] || fail "no round read the wake the serve left"
+  # Negative control: with no wake during the launches, nothing is read beside them.
+  for k in 6 7; do agent-queue add --project game --slug "n$k" "next $k" >/dev/null; done
+  rm -f "$FLEET_DISPATCH_DIR/.wake"
+  wt_counted 'echo "game-agent-$k"'
+  export ACCT_FLEET_CAP=7
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  assert_success
+  refute_output --partial "during the round's launches"
+  assert_equal "$(running_n)" 7
+}
+
+
+# ar-8909: a launch past its move to running is live in the queue read AND in the serve's LAUNCHING_N, so the serve
+# found no room (room 0: '3 launching, 1 of 4 live', PR 5511's fast tier). fresh_starts leaves the launching slugs out.
+@test "fresh_starts counts a running item once: one named as launching is left out (ar-8909)" {
+  fleet_state 0 1
+  local s
+  for s in l1 l2 f1; do
+    started_item "$s" "lab:$s"
+    sed -i "s/^started: .*/started: $(date -u +%Y-%m-%dT%H:%M:%SZ)/" "$(qitem running "$s")"
+  done
+  run bash -c 'source "$1/.local/src/fleet-dispatch/lib/pass.sh"   # function definitions only
+    TOTAL_LIVE=0; fresh_starts; echo "all $TOTAL_LIVE"
+    TOTAL_LIVE=0; fresh_starts l1 l2; echo "left $TOTAL_LIVE"' _ "$REPO_ROOT"
+  assert_success
+  assert_output $'all 3\nleft 1'
 }
 
 

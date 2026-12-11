@@ -131,7 +131,7 @@ struct Shown<'a> {
     /// `Releases::state`: whether the snapshot is older than the collector's cadence.
     reading: hub_core::reading::State,
     rows: Vec<&'a App>,
-    errors: &'a [String],
+    errors: &'a [hub_core::display::Shown],
     /// `Releases::needs_look`: the count on the Apps inner tab.
     look: bool,
     table: Summary,
@@ -191,7 +191,8 @@ pub async fn get(q: Query, (items, queue_error): (Vec<Item>, Option<String>)) ->
     let runs = crate::builds::current((items.clone(), None)).await;
     let read = move || {
         let mut r = releases::read(&System, &items);
-        r.errors.extend(queue_error);
+        r.errors
+            .extend(queue_error.map(|e| hub_core::display::Shown::note(&e)));
         r.with_checks(&tab_checks(&r.check_groups()));
         match runs {
             Ok(b) => {
@@ -199,7 +200,8 @@ pub async fn get(q: Query, (items, queue_error): (Vec<Item>, Option<String>)) ->
                 r.release_runs = Some(b.release_line());
             }
             Err(e) => {
-                r.errors.push(format!("build runs: {e}"));
+                r.errors
+                    .push(hub_core::display::Shown::note(&format!("build runs: {e}")));
                 r.release_runs = Some(hub_core::count_line::CountLine::unread(
                     "Release runs",
                     hub_core::links::Link::to(hub_core::links::Kind::ReleaseRuns, ""),
@@ -228,10 +230,11 @@ pub async fn lanes(q: LanesQuery, (items, queue_error): (Vec<Item>, Option<Strin
     let runs = crate::builds::current((items.clone(), None)).await;
     let read = move || {
         let mut rel = releases::read(&System, &items);
-        rel.errors.extend(queue_error);
+        rel.errors
+            .extend(queue_error.map(|e| hub_core::display::Shown::note(&e)));
         let b = runs.unwrap_or_else(|e| {
             Arc::new(hub_core::builds::Builds {
-                errors: vec![format!("build runs: {e}")],
+                errors: vec![hub_core::display::Shown::note(&format!("build runs: {e}"))],
                 ..Default::default()
             })
         });
@@ -247,7 +250,7 @@ pub async fn lanes(q: LanesQuery, (items, queue_error): (Vec<Item>, Option<Strin
 /// shape it cannot read.
 fn flow_failed(e: String) -> String {
     let flow = hub_core::lanes::Flow {
-        errors: vec![e],
+        errors: vec![hub_core::display::Shown::note(&e)],
         ..Default::default()
     };
     serde_json::to_string(&flow).unwrap_or_default()
@@ -261,15 +264,15 @@ fn page_reads(
     runs: Result<Arc<hub_core::builds::Builds>, String>,
 ) -> (Releases, Arc<hub_core::builds::Builds>, Vec<String>) {
     let rel = releases::read(&System, items);
-    let mut errors: Vec<String> = rel.errors.clone();
+    let mut errors: Vec<String> = rel.errors.iter().map(|e| e.full().to_string()).collect();
     errors.extend(queue_error);
     let b = runs.unwrap_or_else(|e| {
         Arc::new(hub_core::builds::Builds {
-            errors: vec![format!("build runs: {e}")],
+            errors: vec![hub_core::display::Shown::note(&format!("build runs: {e}"))],
             ..Default::default()
         })
     });
-    errors.extend(b.errors.iter().cloned());
+    errors.extend(b.errors.iter().map(|e| e.full().to_string()));
     (rel, b, errors)
 }
 
@@ -286,7 +289,11 @@ pub async fn release(
         let (rel, b, errors) = page_reads(&items, queue_error, runs);
         let (name, version) = (key(&q, "app"), key(&q, "version"));
         let app = rel.apps.iter().find(|a| a.project == name).ok_or_else(|| {
-            let why = rel.errors.first().cloned().unwrap_or_default();
+            let why = rel
+                .errors
+                .first()
+                .map(|e| e.full().to_string())
+                .unwrap_or_default();
             (
                 StatusCode::NOT_FOUND,
                 format!("no such app: {name} {why}").trim().to_string(),
@@ -410,15 +417,11 @@ fn changelog_body(runner: &dyn Runner, q: &ChangelogQuery) -> Result<String, (St
 }
 
 /// The changelog opened last, kept for its project and tag: a tag's changelog does not change,
-/// and a project's newest moves with a release snapshot (`outdate`, from the watcher).
-static CHANGELOG: ReadCache<String, CHANGELOG_SECS, (String, String)> = ReadCache::new("changelog");
+/// and a project's newest moves with a release snapshot (the watcher outdates it).
+pub(crate) static CHANGELOG: ReadCache<String, CHANGELOG_SECS, (String, String)> =
+    ReadCache::new("changelog");
 // mechanism: a backstop for a missed snapshot event; the event outdates it first
 const CHANGELOG_SECS: u64 = 300;
-
-/// release-state wrote a snapshot: the next changelog answers the kept one and reads behind it.
-pub fn outdate() {
-    CHANGELOG.outdate();
-}
 
 /// What `tag` of `project` shipped, with the tags to pick from (docs/operations/release-state.md).
 /// A refusal or failure is answered with its status and not kept.
@@ -450,7 +453,8 @@ mod tests {
         for k in ["projects", "windows", "keys", "ci", "release"] {
             assert!(v[k].is_array(), "{k}: {v}");
         }
-        assert_eq!(v["errors"], serde_json::json!(["boom"]));
+        assert_eq!(v["errors"][0]["text"], "boom");
+        assert_eq!(v["errors"].as_array().unwrap().len(), 1);
     }
 
     struct Says(Result<String, String>);
