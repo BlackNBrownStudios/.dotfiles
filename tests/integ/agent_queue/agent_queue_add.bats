@@ -392,6 +392,7 @@ load 'common'
   assert_success
   [ "$(field "$(item queued rq-p2)" after)" = rq-p1 ] || fail "p2 does not wait on p1"
   refute_output --partial "#after/"
+  AQ_PR_PROVEN=1 "$AQ" set rq-p1 pr=o/r#1 merged=abc1 >/dev/null
   AGENT_QUEUE_START=0 "$AQ" move rq-p1 done --status ok >/dev/null
   "$AQ" cancel rq-p2 >/dev/null
   run "$AQ" add --plan "$SANDBOX/rq.md" --project level --slug rq
@@ -400,6 +401,7 @@ load 'common'
   assert_output --partial "tick its box in $SANDBOX/rq.md"
   [ -z "$(item queued rq-p1)" ] || fail "a landed phase was queued again"
   [ "$(field "$(item queued rq-p2)" after)" = rq-p1 ] || fail "p2 does not go after the landed p1"
+  AQ_PR_PROVEN=1 "$AQ" set rq-p2 pr=o/r#2 merged=abc2 >/dev/null
   AGENT_QUEUE_START=0 "$AQ" move rq-p2 done --status ok >/dev/null
   run "$AQ" add --plan "$SANDBOX/rq.md" --project level --slug rq
   assert_failure 4

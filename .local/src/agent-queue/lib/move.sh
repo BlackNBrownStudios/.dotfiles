@@ -102,6 +102,37 @@ pr_close_check() {
   exit "$AQ_EX_VALIDATE_OPEN"
 }
 
+# phase_close_check <item file> <slug> -> returns when done ok may close the item as its plan reads, else refuses
+# with AQ_EX_PHASE_OPEN. A phase item (plan: and phases:, else a task carrying add_plan's brief, "Phase N of the plan
+# <path>:", plan_phase_task) closed ok with no pr: and no report: says its phase is done, so that phase's box must be
+# ticked: a legit no-PR phase ticks it "(no PR: <why>)". Closed with the box open, the phase has no item left to run
+# it (ar-8827, P5 of ucp-readmit-extended: its second run found the same reds and closed ok, ar-9064). An item add
+# --plan filed is judged by its phase_keys: after phases_resolve finds them again, never by a phases: number kept
+# from before its line moved or was reworded; a line not found, or a plan that is gone, is not judged.
+phase_close_check() {
+  local f="$1" slug="$2" plan ph='' keys='' m open
+  [ -z "$(fm_get "$f" pr)" ] && [ -z "$(fm_get "$f" report)" ] || return 0
+  plan="$(fm_get "$f" plan)"
+  if [ -n "$plan" ]; then
+    AQ_RESOLVE_QUIET=1 phases_resolve "$f" keep-after
+    ph="$(fm_get "$f" phases)" keys="$(fm_get "$f" phase_keys)"
+  fi
+  if [ -z "$ph" ] && plan_phase_task "$(fm_body "$f")"; then
+    plan="${BASH_REMATCH[3]}" m="${BASH_REMATCH[0]%% of the plan *}" ph="${m#*Phase}" ph="${ph#s}" ph="${ph// and / }"
+  fi
+  [ -n "$plan" ] && [ -n "$ph" ] && [ -f "$plan" ] || return 0
+  # bounded: a number, flag or timestamp
+  open="$(plan_phase_list "$plan" | jq -r --arg ph "${ph//,/ }" --argjson k "${keys:-null}" "$PHASE_KEY_JQ"'
+    ($ph | split(" ") | map(select(. != ""))) as $w
+    | [.[] | select(.state == "open")
+       | select(if $k != null then (.name | phase_key) as $nk | any($k[]; . == $nk) else (.n | tostring) as $n | any($w[]; . == $n) end)
+       | .n | tostring] | join(" ")' 2>/dev/null)" || return 0
+  [ -n "$open" ] || return 0
+  echo "agent-queue: $slug is phase $open of $plan, still \"- [ ]\" there, and has no pr:, so done ok would close it with nothing left to run that phase. A stopped phase is held: agent-queue move $slug waiting, or an after: hold on the item that unblocks it (one-shot references/landing.md \"Blocked on another queue item\"). A phase that needed no change ticks its box \"(no PR: <why>)\" first; work no longer wanted closes done --status cancelled --why \"<why>\"" >&2
+  # gate: aq-phase-close
+  exit "$AQ_EX_PHASE_OPEN"
+}
+
 # close_end <status> <end> <item file> -> the end_reason a close records: <end> as given, but `stopped` for a failed close
 # of a merge train's own item (auto:train, closed by its runner, which has no session to classify) with none and no reason already on it, so the
 # close says why (ar-8501: 18 such closes counted uncaused by fleet-bench).
@@ -159,7 +190,7 @@ cmd_move() {
   if [ "$to" = done ] && [ "$status" = ok ] && [ "$(fm_get "$f" partial)" = yes ]; then
     die "$slug has a partial landing; finish with agent-land <N> without --partial before closing it ok"
   fi
-  [ "$to:$status" != done:ok ] || pr_close_check "$f" "$slug"
+  [ "$to:$status" != done:ok ] || { pr_close_check "$f" "$slug"; phase_close_check "$f" "$slug"; }
   run="$(fm_get "$f" lane_run)"
   case "$to" in
     # Back in the queue, the item runs nowhere: the next start launches a fresh session and

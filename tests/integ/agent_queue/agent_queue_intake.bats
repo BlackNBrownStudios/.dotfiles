@@ -260,6 +260,7 @@ STUB
   # A plan whose every phase already landed queues nothing and leaves its rows: line alone.
   printf '# one\n\n## Phases\n\n- [ ] P1 one\n' > "$SANDBOX/one.md"
   AGENT_QUEUE_START=0 "$AQ" add --plan "$SANDBOX/one.md" --project level --slug one >/dev/null
+  AQ_PR_PROVEN=1 "$AQ" set one-p1 pr=o/r#1 merged=abc1 >/dev/null
   AGENT_QUEUE_START=0 "$AQ" move one-p1 done --status ok >/dev/null
   cp "$SANDBOX/one.md" "$SANDBOX/one.orig"
   run env AGENT_CALLER_FAKE='{"kind":"dispatch"}' "$AQ" add --plan "$SANDBOX/one.md" --project level --from board:level:lv-6 --slug one
