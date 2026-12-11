@@ -40,6 +40,19 @@ prs_stub() {
   assert_output --partial '/fix-ci o/game#2'
 }
 
+@test "adopt-prs: a stranded PR that changes .github/workflows is stamped needs:workflow-scope, one that does not is not (ar-8572)" {
+  project game beta "$SANDBOX/repos/game"
+  : > "$SANDBOX/prs.jsonl"
+  stranded o/game#21 SUCCESS MERGEABLE
+  stranded o/game#22 SUCCESS MERGEABLE
+  prs_stub
+  stub gh 'case "$*" in "pr diff 21 "*) printf "src/a.rs\n.github/workflows/ci.yml\n" ;; "pr diff 22 "*) echo src/b.rs ;; *) echo 0123456789abcdef0123456789abcdef01234567 ;; esac'
+  run cmd_adopt_prs
+  assert_success
+  assert_equal "$(agent-queue show pr-o-game-21 --json | jq -r .tags)" "adopt needs:workflow-scope"
+  assert_equal "$(agent-queue show pr-o-game-22 --json | jq -r .tags)" "adopt"
+}
+
 @test "adopt-prs: pending checks, a non-GitHub PR, an unmapped repo and a PR whose item closed are left alone" {
   project game beta "$SANDBOX/repos/game"
   : > "$SANDBOX/prs.jsonl"

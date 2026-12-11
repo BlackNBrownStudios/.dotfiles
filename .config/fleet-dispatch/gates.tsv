@@ -16,6 +16,7 @@ machine	item	this machine's load or pace holds starts here, and no fleet worker 
 github	item	the GitHub API budget is low or unreadable
 units	item	the item needs more run units than are free
 login	item	the item needs a cluster login where it would be placed
+scope	item	the item's PR changes .github/workflows and no host whose gh token holds the workflow scope takes it
 cluster	item	cluster work waits while the cluster is red or unreadable
 overlap	item	live work overlaps the item's row
 live	item	a run of the item's own is still live (a Claude conversation its sessions: lists, or its codex run), so a second start is refused

@@ -181,6 +181,23 @@ stack_held() {
   return 0
 }
 
+# stamp_workflow_scope <item json> <pr> -> the item's tags with needs:workflow-scope added, when its GitHub PR changes
+# .github/workflows and the tag is not there yet (workflow_scope_item places it on a host whose gh token holds
+# the scope); nothing otherwise, or when gh did not read the diff. <pr> is "<owner>/<repo>#<n>" or a number of the
+# item's own project repo. One gh call a requeue, never a pass.
+stamp_workflow_scope() {
+  local pr=$2 n=${2##*#} files dir
+  workflow_scope_item "$1" && return 0
+  [ -z "$(pr_fj "$1" "$pr")" ] || return 0
+  if [[ "$pr" == */*#* ]]; then files=$(gh pr diff "$n" -R "${pr%#*}" --name-only 2>/dev/null) || return 0
+  else
+    dir=$(project_repo_path "$(jq -r '.project // ""' <<<"$1")"); [ -d "$dir" ] || return 0
+    files=$(cd "$dir" && gh pr diff "$n" --name-only 2>/dev/null) || return 0
+  fi
+  grep -q '^\.github/workflows/' <<<"$files" || return 0
+  jq -r '[(.tags // "" | select(. != "")), "needs:workflow-scope"] | join(" ")' <<<"$1"
+}
+
 # own_parked_pr <slug> <session> <item json> <head oid> <ci> [mergeable] [red runs] [red jobs] -- a review item whose session is gone
 # gets an owner once its PR checks finish, since nothing else restarts a parked PR. Red (ci FAIL): a
 # fix-ci session (16 of 20 parked PRs were red on 2026-11-09). Green (ci PASS): a lander that lands
@@ -205,7 +222,7 @@ stack_held() {
 # conflicting PR whose item is after: a live item gets no lander until that item closes ok (ar-5878: a
 # stacked chain's sessions waited in place on agent-land's exit 4 for 13h, since winding down spent a land try).
 own_parked_pr() {
-  local slug=$1 it=$3 head=$4 owner verb color cause tries human howners esc pr project note where twin why='' clear=()
+  local slug=$1 it=$3 head=$4 owner verb color cause tries human howners esc pr project note where twin why='' wtags clear=()
   # INFRA (PR_STATE_JQ, or a FAIL whose failed jobs ran no step, unstarted_cut): the runners' red. fix-ci finds
   # nothing to fix, so two tries were spent and the item sat escalated until a push that never came
   # (2026-11-25: #3516, #3538 and #3576, every job cancelled at ~617s). Its failed jobs are rerun once per
@@ -254,6 +271,7 @@ own_parked_pr() {
     # A tier-3 lander runs on claude: the Review line agent-land asks for comes from /code-review high,
     # which a headless harness cannot run (the reason its first run was --pr-only).
     [ "$owner" != land ] || [ "$(item_tier "$it")" != 3 ] || clear+=(agent=claude)
+    wtags=$(stamp_workflow_scope "$it" "$pr"); [ -z "$wtags" ] || clear+=("tags=$wtags")
     agent-queue set "$slug" "${owner}_tries=$((tries + 1)) $head$why" "pr_owner=$owner" mode=oneshot "${clear[@]}" \
       "note=PR $pr $color at ${head:0:12}; $verb try $((tries + 1)) of $DISPATCH_FIX_TRIES" >/dev/null || return 0
     agent-queue move "$slug" queued --cause "$cause" --if review >/dev/null || return 0
@@ -299,7 +317,7 @@ adopt_task() {
 # both briefs read and land through gh. A PR whose item (pr-<owner>-<repo>-<N>) exists in any state has had
 # its owner: it stays on the watch for a red session, never adopted twice.
 cmd_adopt_prs() {
-  local dry='' prs ref url checks mergeable title repo project slug owner why head it out rc as=()
+  local dry='' prs ref url checks mergeable title repo project slug owner why head it out rc wtags as=()
   case "$*" in
   '') ;;
   --dry-run) dry=1 ;;
@@ -343,6 +361,7 @@ cmd_adopt_prs() {
     # A tier-3 lander runs on claude, as own_parked_pr's does: agent-land asks it for /code-review high.
     as=()
     [ "$owner" != land ] || [ "$(item_tier "$it")" != 3 ] || as=(agent=claude)
+    wtags=$(stamp_workflow_scope "$it" "$ref"); [ -z "$wtags" ] || as+=("tags=$wtags")
     AQ_PR_PROVEN=1 agent-queue set "$slug" "pr=$ref" "pr_owner=$owner" "${owner}_tries=1 $head$why" mode=oneshot "${as[@]}" \
       "note=PR $ref stranded with no item; ${owner/fix/fix-ci} try 1 of $DISPATCH_FIX_TRIES" >/dev/null ||
       { say "adopt-prs: queued $slug but could not stamp its PR $ref, so it is cancelled"

@@ -794,6 +794,26 @@ cluster_login_why() {
   echo "it needs the cluster login (needs:cluster), which only ${login:-this machine}, the tools lease holder, has"
 }
 
+# workflow_scope_item <item json> -- rc 0 for an item tagged needs:workflow-scope: its PR changes .github/workflows, so
+# its session pushes to that PR's branch (a merge-up of the base, a fix), which GitHub refuses from a token with no
+# `workflow` scope (hp-victus took ar-8370's lander, PR 5194, and tr-606 hit the same, ask P0WIla, ar-8572).
+# own_parked_pr and adopt-prs stamp it on a requeue whose PR changes a workflow (stamp_workflow_scope).
+workflow_scope_item() { [[ " $(jq -r '.tags // ""' <<<"$1") " == *" needs:workflow-scope "* ]]; }
+
+# workflow_scope_why <item json> <host, empty for here> -> why that machine cannot start this item, or nothing
+# when it can (it is no workflow_scope_item, or its gh token holds the scope: here workflow_scope_held, a worker
+# `ghwf` in its kit).
+workflow_scope_why() {
+  local kit
+  workflow_scope_item "$1" || return 0
+  if [ -z "${2:-}" ]; then workflow_scope_held && return 0
+  else
+    if [ -n "${HOST_KIT[$2]+set}" ]; then kit=${HOST_KIT[$2]}; else kit=$(fleet_host_run "$2" fleet-dispatch kit 2>/dev/null) || kit=''; fi
+    host_has "$kit" ghwf && return 0
+  fi
+  echo "its PR changes .github/workflows (needs:workflow-scope), which only a host whose gh token holds the workflow scope can push to, and ${2:-this machine} has none"
+}
+
 # load_gateway_down -- GATEWAY_DOWN, read once a pass (cmd_run clears GATEWAY_READ): "<infra words>,
 # and <gateway_why>" when the cluster is red or unreadable and the LiteLLM gateway does not answer
 # ready, else nothing. A start that spends the gateway waits on it (floor_gate, route).

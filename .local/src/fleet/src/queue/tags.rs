@@ -240,8 +240,8 @@ fn check_one(tag: &str, ctx: &Ctx, asks: &Asks) -> Result<(), String> {
         check_desk(tag, ctx)
     } else if tag.starts_with("needs:") {
         refuse(
-            tag == "needs:cluster",
-            "a needs tag is needs:cluster (an item that needs the cluster login stays on the workstation), not {tag}",
+            tag == "needs:cluster" || tag == "needs:workflow-scope",
+            "a needs tag is needs:cluster (an item that needs the cluster login stays on the workstation) or needs:workflow-scope (an item whose PR changes .github/workflows stays on a host whose gh token holds the workflow scope), not {tag}",
         )
     } else if tag.starts_with("rbw:") {
         refuse(
@@ -491,7 +491,7 @@ mod tests {
             ..Ctx::default()
         };
         check_with(
-            "at:09:00 at:2026-12-05T23:59 pr:o/r#7 nightly:ci hold:mac-desk desk:auth needs:cluster rbw:/key rbw:dev/a/b ask:Zz ask:A1=go+stop size/s validate",
+            "at:09:00 at:2026-12-05T23:59 pr:o/r#7 nightly:ci hold:mac-desk desk:auth needs:cluster needs:workflow-scope rbw:/key rbw:dev/a/b ask:Zz ask:A1=go+stop size/s validate",
             &ctx,
         )
         .unwrap();
