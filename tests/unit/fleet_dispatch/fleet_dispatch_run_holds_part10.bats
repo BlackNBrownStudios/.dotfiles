@@ -54,6 +54,25 @@ load 'fleet_dispatch_run_holds'
 }
 
 
+# ar-8969: claude-acct link exits 0, so a failed link is ssh's own exit; 255 is a worker that did not answer, which fleet-hosts or ssh already said.
+@test "a start whose claude-acct link on the worker exits 255 says no first-run screen, and another exit says its number (ar-8969)" {
+  game_ready
+  worker '2.0 16 1 50'
+  echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
+  sed -i '2i [ "${1:-}" != link ] || exit "$(cat "$NOTES_FIXTURE/link.rc")"' "$SANDBOX/bin/claude-acct"
+  agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
+  echo 255 > "$NOTES_FIXTURE/link.rc"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'on razer-laptop'
+  refute_output --partial 'claude-acct link failed'
+  # NEGATIVE CONTROL: another exit is still said, with its number and no first-run claim.
+  agent-queue add --project game --slug fix-tabs --priority high "Fix the tab sides" >/dev/null
+  echo 7 > "$NOTES_FIXTURE/link.rc"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'claude-acct link failed on razer-laptop (exit 7)'
+}
+
+
 @test "pass record: a held pass writes its gate, started 0 and no floor (ar-5022)" {
   local d="$HOME/.local/state/agentctl/fleet-dispatch"
   two_items
