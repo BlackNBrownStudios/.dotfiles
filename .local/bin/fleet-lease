@@ -85,17 +85,15 @@ SYNC_DIR="$STORE/.sync"
 # and the next renew hands over. Back-to-back dispatch passes (a 15-minute timer, 20-minute passes) left no gap from
 # 2026-12-08 on (ar-8726). A drain lasts the longest unit cap (RuntimeMaxSec) of the lanes running when it begins,
 # plus DRAIN_SLACK_S (drain_len), never under DRAIN_S: a fleet-dispatch-kick run holds agentctl's default 4h cap, and
-# a 56-minute one outlived a flat 40-minute drain (2026-12-11, ar-9093). A lane capped over DRAIN_MAX_S, or with no
+# a 56-minute one outlived a flat 40-minute drain (2026-12-11, ar-9093). A lane capped over that default, or with no
 # cap it can read, waits DRAIN_S; a drain that lapses rests DRAIN_S, lanes starting, before the next one begins, so
 # a 12-hour lane never holds the rest.
 # mechanism: dispatch's 30-minute cap plus the slack, no operator choice
 DRAIN_S="${FLEET_LEASE_DRAIN_S:-2400}"
 # mechanism: a few renew ticks (fleet-lease.timer, 1 min) past a run killed at its cap, as DRAIN_S gives dispatch
 DRAIN_SLACK_S=600
-# A lane whose conf sets a MAX_RUNTIME past agentctl's default is a long lane (game-build, playground-train,
-# playground-night) that a drain does not wait out.
-# mechanism: agentctl's default cap (AGENTCTL_MAX_RUNTIME, 4h)
-DRAIN_MAX_S="${FLEET_LEASE_DRAIN_MAX_S:-14400}"
+# agentctl beside this script: its AGENTCTL_MAX_RUNTIME is the cap a drain waits out at most (drain_len).
+AGENTCTL_BIN="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/agentctl"
 # A peer that must never hold the lease: one without what the holder runs (agent-web, hub, notes).
 # home-config's fleet-worker role writes it from fleet_lease.
 NOLEASE="$SYNC_DIR/no-lease"
@@ -335,10 +333,12 @@ draining() {
   echo "$p"
 }
 
-# span_s <systemd timespan> -> its whole seconds ("1h 30min" -> 5400), rc 1 for infinity, none, or a unit past weeks.
+# span_s <systemd timespan> -> its whole seconds ("1h 30min" -> 5400, "500ms" -> 0), rc 1 for infinity, none, or
+# a unit past weeks.
 span_s() {
   local w n s=0 words
   read -ra words <<<"$1"
+  [ "${#words[@]}" -gt 0 ] || return 1
   for w in "${words[@]}"; do
     [[ "$w" =~ ^([0-9]+)(us|ms|s|min|h|d|w)?$ ]] || return 1
     n=${BASH_REMATCH[1]}
@@ -347,17 +347,28 @@ span_s() {
       d) s=$(( s + n * 86400 )) ;; w) s=$(( s + n * 604800 )) ;;
     esac
   done
-  [ "$s" -gt 0 ] && echo "$s"
+  echo "$s"
 }
 
 # drain_len <lane>... -> the seconds a drain begun now lasts: the longest unit cap of those running lanes that
-# DRAIN_MAX_S bounds, plus DRAIN_SLACK_S, never under DRAIN_S. The unit's own RuntimeMaxSec is the cap systemd kills
-# a run at, a conf's MAX_RUNTIME or agentctl's default alike.
+# agentctl's default cap bounds, plus DRAIN_SLACK_S, never under DRAIN_S. The unit's own RuntimeMaxSec is the cap
+# systemd kills a run at, a conf's MAX_RUNTIME or agentctl's default alike. A lane whose conf sets a longer one is a
+# long lane (game-build, playground-train, playground-night) that a drain does not wait out. A cap it cannot read
+# says so on stderr (the journal) and counts as none.
 drain_len() {
-  local n c len=$DRAIN_S
+  local n v c max len=$DRAIN_S
+  if ! max=$(span_s "$(sed -n 's/^AGENTCTL_MAX_RUNTIME=//p' "$AGENTCTL_BIN" 2>/dev/null)"); then
+    echo "fleet-lease: no AGENTCTL_MAX_RUNTIME read from $AGENTCTL_BIN, so this drain lasts $(( DRAIN_S / 60 )) min" >&2
+    echo "$len"
+    return 0
+  fi
   for n in "$@"; do
-    c=$(span_s "$(systemctl --user show -p RuntimeMaxUSec --value "agentctl@$n.service" 2>/dev/null)") || continue
-    if [ "$c" -le "$DRAIN_MAX_S" ] && [ $(( c + DRAIN_SLACK_S )) -gt "$len" ]; then len=$(( c + DRAIN_SLACK_S )); fi
+    v=$(systemctl --user show -p RuntimeMaxUSec --value "agentctl@$n.service" 2>/dev/null)
+    if ! c=$(span_s "$v"); then
+      [ "$v" = infinity ] || echo "fleet-lease: agentctl@$n.service has no cap fleet-lease reads ('$v'), so the drain does not wait it out" >&2
+      continue
+    fi
+    if [ "$c" -le "$max" ] && [ $(( c + DRAIN_SLACK_S )) -gt "$len" ]; then len=$(( c + DRAIN_SLACK_S )); fi
   done
   echo "$len"
 }
