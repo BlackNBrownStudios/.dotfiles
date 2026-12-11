@@ -52,10 +52,11 @@ allowed() { assert_success; assert_output ''; }
   done
 }
 
-@test "a tag push with --repo is denied: git reads the first positional as the remote, the rest as refspecs (ar-8660)" {
+@test "a tag push with --repo, or a push flag git takes by its prefix, is denied: git reads the first positional as the remote (ar-8660)" {
   local c
   for c in 'git push --repo=origin origin v0.5.5' 'git push --repo origin origin v0.5.5' 'git push --repo origin origin tag v0.5.5' \
-           'git push --repo=origin origin HEAD:refs/tags/v0.5.5' 'git push --repo=origin -- origin v0.5.5' 'git push --repo=origin --tags'; do
+           'git push --repo=origin origin HEAD:refs/tags/v0.5.5' 'git push --repo=origin -- origin v0.5.5' 'git push --repo=origin --tags' \
+           'git push --rep=origin origin v0.5.5' 'git push --tag' 'git push --mir' 'git push origin main --follow' 'git push -uo ci.skip origin v0.5.5'; do
     run at "$T/game" "$c"
     denied
   done

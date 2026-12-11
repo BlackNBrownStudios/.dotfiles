@@ -241,7 +241,7 @@ def push_dests(top, args, remote):
     """The branch names a `git push <args>` to `remote` writes, None for a dry run, ["*"] for every
     branch."""
     _, specs, flags = FORGE.push_argv(args)
-    if any(a == "--dry-run" or (a[:2] != "--" and "n" in a) for a in flags):
+    if "-n" in flags or "--dry-run" in flags:
         return None
     if any(a in PUSH_ALL for a in flags):
         return ["*"]

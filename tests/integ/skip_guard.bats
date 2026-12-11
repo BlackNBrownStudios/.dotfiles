@@ -76,6 +76,7 @@ each() {
   each denied "$T/wt" 'git push origin HEAD:main' 'git push origin feat/x:main' 'git push origin +HEAD:refs/heads/main' \
     'git push origin main' 'git push origin :main' 'git push --all origin' 'git push origin :' 'git push --repo=origin origin main' \
     'git push --repo=elsewhere origin main' 'git push --repo elsewhere -- origin HEAD:main' \
+    'git push -onone origin HEAD:main' 'git push -o ci.skip origin main' 'git push --al origin' \
     "git -C '$T/wt' push -q origin HEAD:main" "git push '$T/origin.git' HEAD:main"
   each denied "$T/repo" 'git push' 'git push origin' 'git push origin HEAD' 'git push -u origin HEAD' 'git push --repo=origin'
   run at "$T/wt" 'git push origin HEAD:main'
@@ -86,6 +87,7 @@ each() {
 @test "a branch push, a tag, a dry run and a repo with no default branch on origin are allowed" {
   each allowed "$T/wt" 'git push -u origin HEAD' 'git push origin feat/x' 'git push' 'git push origin HEAD:feat/x' \
     'git push origin v1.0' 'git push origin refs/tags/v1' 'git push -n origin HEAD:main' 'git push --dry-run origin main' \
+    'git push --dry origin main' 'git push -nu origin main' 'git push --repo=origin main' \
     'git push origin feat/x:refs/heads/feat/y'
   each allowed "$T/plain" 'git push backup main' 'git push'
   # Another remote than origin is not the default branch's forge: a backup push passes.
