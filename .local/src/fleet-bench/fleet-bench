@@ -789,6 +789,7 @@ KPI_CHAIN="ledger_coverage untracked_merged_prs board_orphan_started merged_open
 : "${BENCH_PRS_QUERY:=is:pr is:open author:@me archived:false}"
 : "${BENCH_PRS_CMD:=prs_all}"   # prints one JSON object per open PR (prs_search's shape)
 : "${BENCH_BRANCHES_CMD:=prs_branches}"   # prints one JSON object per pushed branch (prs_branches' shape)
+: "${BENCH_FORGEJO_CMD:=forgejo_repos}"   # prints host/owner/repo, one a line, per repo whose canonical forge is Forgejo
 PRS_GRAPHQL='query($q: String!, $endCursor: String) {
   search(query: $q, type: ISSUE, first: 100, after: $endCursor) {
     pageInfo { hasNextPage endCursor }

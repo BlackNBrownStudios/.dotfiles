@@ -280,7 +280,7 @@ prs_json() {
       while IFS=$'\t' read -r repo p; do dispatch_off_project "$off" "$p" && printf '%s\n' "$repo"; done > "$d/off"
   fi
   $BENCH_BRANCHES_CMD > "$d/branches" || return 1
-  forgejo_repos > "$d/forgejo" || return 1
+  $BENCH_FORGEJO_CMD > "$d/forgejo" || return 1
   bench_read $BENCH_ITEMS_CMD > "$d/items" 2>/dev/null || return 1
   [ -r "$KPI_THRESHOLDS" ] && lim=$(kpi_lines | kv_json)
   bench_store review-prs --now "$1" --prs "$d/prs" --items "$d/items" --branches "$d/branches" --lim "$lim" --off "$d/off" --forgejo "$d/forgejo"

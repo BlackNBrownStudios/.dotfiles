@@ -655,7 +655,7 @@ prs_fixture() {
 
 @test "prs: a Forgejo PR and its GitHub mirror's PR of one owner/repo#N are two refs; the item's bare ref owns only the Forgejo one, and the mirror's is class mirror (ar-9023)" {
   items_stub '{"slug":"w","state":"running","pr":"o/fj#44"}'
-  export BENCH_PRS_CMD=prs_all BENCH_NOW=$T0
+  export BENCH_PRS_CMD=prs_all BENCH_FORGEJO_CMD=forgejo_repos BENCH_ITEMS_CMD=items-stub BENCH_NOW=$T0
   local c k
   c=$(date -u -d "@$((T0 - 100 * 3600))" +%FT%TZ) k=$(date -u -d "@$((T0 - 30 * 3600))" +%FT%TZ)
   # GitHub's search answers the mirror's own open #44 of the same owner/repo
