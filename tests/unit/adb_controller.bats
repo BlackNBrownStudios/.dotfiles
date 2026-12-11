@@ -1,12 +1,24 @@
 #!/usr/bin/env bats
 # adb_controller.sh (.local/src/adb-controller): the fzf menu over one adb device. adb and fzf are stubs:
 # adb answers `devices` and getprop from a fixture and logs every call, fzf picks the menu row named in
-# $PICKS, so no device and no terminal are needed (ar-8996).
+# $PICKS, so no device and no terminal are needed. android-suite, which the script sources, is a git
+# submodule the CI checkout does not carry, so the script runs from a copy beside a stand-in
+# base_functions.sh of the few helpers it calls (ar-8996).
 
 setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
-  ADBC="$(cd "$BATS_TEST_DIRNAME/../.." && pwd -P)/.local/src/adb-controller/adb_controller.sh"
+  ADBC="$BATS_TEST_TMPDIR/tree/adb-controller/adb_controller.sh"
+  mkdir -p "$BATS_TEST_TMPDIR/tree/adb-controller" "$BATS_TEST_TMPDIR/tree/android-suite"
+  cp "$BATS_TEST_DIRNAME/../../.local/src/adb-controller/adb_controller.sh" "$ADBC"
+  cat >"$BATS_TEST_TMPDIR/tree/android-suite/base_functions.sh" <<'SUITE'
+log_info() { echo "[INFO] $*" >&2; }
+log_error() { echo "[ERROR] $*" >&2; }
+log_section() { echo "== $*" >&2; }
+check_adb() { command -v adb >/dev/null 2>&1 || { log_error "ADB not found. Please install Android SDK Platform Tools."; return 1; }; }
+adb_cmd() { if [[ -n "${DEVICE_SERIAL:-}" ]]; then adb -s "$DEVICE_SERIAL" "$@"; else adb "$@"; fi; }
+get_device_ip() { adb_cmd shell ip route 2>/dev/null | awk '/src/ {print $NF}'; }
+SUITE
   BARE="$BATS_TEST_TMPDIR/bare"   # the basics the script runs and nothing else: a host adb or fzf never answers
   FULL="$BATS_TEST_TMPDIR/full"   # the basics plus stub adb and fzf
   LOG="$BATS_TEST_TMPDIR/adb.log"
