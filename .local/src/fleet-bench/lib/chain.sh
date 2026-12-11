@@ -5,7 +5,7 @@
 # wants_stats <now> -> {total, unstamped, by_project: {<from>: {total, unstamped}}} over the last
 # CHAIN_DAYS of the notes ingest record (`fleet-bench store wants-stats`, src/bench/wants.rs); nothing and
 # a failure when the record cannot be read (its caller says so, so the op's own message is not shown).
-wants_stats() { bench_store wants-stats --ingest "$BENCH_INGEST" --now "$1" --days "$CHAIN_DAYS" --fix-since "$FIX_SINCE" 2>/dev/null; }
+wants_stats() { bench_store wants-stats --ingest "$(ingest_path)" --now "$1" --days "$CHAIN_DAYS" --fix-since "$FIX_SINCE" 2>/dev/null; }
 
 # lead_time_json <now> -> {hours, p50, at_merge, in_release, unreleased, unknown}: request to live
 # for the items the human asked for (from: human) with merge proof, finished in the last
@@ -271,7 +271,7 @@ chain_links() {
   links_src --done links_read $BENCH_DONE_ITEMS_CMD --since "$since"
   links_src --feed links_feed
   links_src --projects projects_rollup
-  bench_store row-last --ingest "$BENCH_INGEST" --actions reopened > "$d/reopens" && args+=(--reopens "$d/reopens")
+  bench_store row-last --ingest "$(ingest_path)" --actions reopened > "$d/reopens" && args+=(--reopens "$d/reopens")
   [ -r "$CI" ] && links_src --ci links_ci
   links_rules "$rt" || return 1
   links=$(bench_store chain-links --now "$t" --days "$CHAIN_DAYS" --fix "$FIX_SINCE" --grace "$(reap_grace)" "${args[@]}") || return 1
@@ -352,17 +352,47 @@ chain_pipeline() {
 # shellcheck disable=SC2086 # the command and its flags are one setting, split as the local call splits it
 pipeline_record() { holder_run $BENCH_STEPS_CMD; }
 
+# holder_remote -> the lease holder's name when another machine holds it (rc 0); rc 1 on the holder itself or with none
+# known, where the record here is the holder's.
+holder_remote() {
+  local h
+  h=$("${FLEET_LEASE:-fleet-lease}" holder 2>/dev/null) && [ -n "$h" ] && [ "$h" != "${FLEET_HOST:-${HOSTNAME%%.*}}" ] && printf '%s' "$h"
+}
+
 # holder_run <cmd...> -> the command's output as the fleet lease holder answers it: run there over ssh off the holder,
 # here on it or with no holder known. The chain record (notes ingest.jsonl) is each machine's own and only the holder
 # imports every worker's lines (fleet-dispatch worker_records), so a reader of it off the holder reads the holder's,
 # never this machine's partial one; a holder that does not answer (from a worker that cannot reach it) fails the call.
 holder_run() {
   local h
-  h=$("${FLEET_LEASE:-fleet-lease}" holder 2>/dev/null) && [ -n "$h" ] && [ "$h" != "${FLEET_HOST:-${HOSTNAME%%.*}}" ] ||
-    { "$@"; return; }
+  h=$(holder_remote) || { "$@"; return; }
   # shellcheck source=/dev/null
   declare -F fleet_host_run >/dev/null || . "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/fleet-hosts.sh" || return 1
   fleet_host_run "$h" "$@"
+}
+
+# holder_ingest [<egrep>] -> the chain record (BENCH_INGEST) as the lease holder holds it, only the lines matching <egrep>
+# with one. The read runs where the record is, so a filter sends only its matches; grep's 1 is no match, not a failed
+# read. A record under this machine's home goes as a path under the holder's, which may differ (the mac-mini's /Users).
+holder_ingest() {
+  # shellcheck disable=SC2016 # the holder's shell expands these
+  holder_run sh -c 'case $1 in /*) f=$1 ;; *) f=$HOME/$1 ;; esac; [ -r "$f" ] || exit 2; if [ -n "$2" ]; then grep -hE "$2" "$f"; [ $? -le 1 ]; else cat "$f"; fi' \
+    ingest-record "${BENCH_INGEST#"$HOME"/}" "${1:-}"
+}
+
+# ingest_path -> a file path holding the chain record as the lease holder holds it, for a reader that takes a file
+# (the store ops' --ingest, a grep): BENCH_INGEST itself on the holder or with none known; off it, the holder's copy
+# fetched once into the read cache (with_reads), so a run reads it once. A holder that does not answer leaves a path
+# that names no file, so every reader sees an unreadable record, never this machine's partial one (ar-9017). Nothing
+# is kept of a failed fetch: the next caller asks again.
+ingest_path() {
+  holder_remote >/dev/null || { printf '%s' "$BENCH_INGEST"; return; }
+  local f="${BENCH_READ_CACHE:?ingest_path runs inside with_reads}/ingest.holder"
+  {
+    if command -v flock >/dev/null; then flock 9; fi
+    [ -e "$f" ] || if holder_ingest >"$f.part" 9>&-; then mv -f "$f.part" "$f"; else rm -f "$f.part"; fi
+  } 9>"$f.lock"
+  printf '%s' "$f"
 }
 
 # pipeline_json <now> -> where every item sits and how each step scores: {since, drift, inbox_drift, doors_24h,
@@ -420,7 +450,7 @@ holder_run() {
 # goes in as a file only when its command answered, so one that did not leaves its numbers null.
 pipeline_json() {
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads pipeline_json "$@"; return; }
-  local t=$1 d lim='{}' prof='' lw holder args=()
+  local t=$1 d lim='{}' prof='' lw holder ingest args=()
   d=$(mktemp -d "$BENCH_READ_CACHE/pipeline.XXXXXX") || return 1
   # the stopped object is read whatever the command's status
   { $BENCH_STOPPED_CMD 2>/dev/null || :; } > "$d/stopped"; args+=(--stopped "$d/stopped")
@@ -430,7 +460,7 @@ pipeline_json() {
   pipeline_src --record pipeline_record
   pipeline_src --verdicts bench_read $BENCH_VERDICTS_CMD
   [ -r "$BENCH_PASSES" ] && pipeline_src --passes tail -n "$BENCH_RECORD_TAIL" "$BENCH_PASSES"
-  [ -r "$BENCH_INGEST" ] && args+=(--ingest "$BENCH_INGEST")
+  ingest=$(ingest_path); [ -r "$ingest" ] && args+=(--ingest "$ingest")
   # A headroom.json older than a pass's 45 minutes is no answer (hub_core::capacity::headroom).
   [ -n "$(find "$BENCH_HEADROOM" -mmin -45 2>/dev/null)" ] && args+=(--headroom "$BENCH_HEADROOM")
   lw=$($BENCH_SETTINGS_CMD get dispatch.LOW_WATER 2>/dev/null | grep -m1 -xE '0|[1-9][0-9]*') && args+=(--low-water "$lw")
