@@ -340,7 +340,7 @@ rollup_ends() {
   items=$(agent-queue list --json --state done --since "${1%%T*}" 2>/dev/null) || return 1
   jq -sr --arg since "$1" --arg cu "$PR_CLOSED_UNMERGED_NOTE" --slurpfile stamps <(printf '%s\n' "$2") '
     def fit: if length <= 40 then . else .[0:40] | sub(" [^ ]*$"; "") end;
-    def pr_closed: ((.note // "") | split("; was: ")[0]) as $n | .outcome == "failed" and ($n | startswith("PR ")) and ($n | contains($cu));
+    def pr_closed: (((.note // "") | split("; was: ")[0]) // "") as $n | .outcome == "failed" and ($n | startswith("PR ")) and ($n | contains($cu));
     [.[] | select((.outcome == "failed" or .outcome == "no-pr") and ((.finished // "")[0:19] >= $since))
       | {pair: ((.agent // "claude") + ":" + (.model // "-")), harness: (.agent // "claude"), ts: .finished[0:19],
          why: ((.slug) + " " + (.outcome) + " on " + (.account // "no account") + (if (.end_reason // "") != "" then " (end " + .end_reason + ")" else "" end)),
