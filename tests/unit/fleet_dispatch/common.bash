@@ -820,14 +820,16 @@ regate_gh() {
 if [ "$1" = api ]; then id=${2#*check-runs/}; id=${id%%/*}; [ -f "$NOTES_FIXTURE/ann.$id" ] || exit 1; cat "$NOTES_FIXTURE/ann.$id"; exit; fi
 [ -s "$NOTES_FIXTURE/pr.state" ] || exit 1; cat "$NOTES_FIXTURE/pr.state"'
 }
-# steps_gh -- pr_item's gh, plus the PR's rollup ($NOTES_FIXTURE/rollup.json, `pr view --json statusCheckRollup -q .`)
-# and `gh api .../actions/jobs/<id> --jq <filter>` answering $NOTES_FIXTURE/job.<id>; a job with no file is one gh cannot read.
-# lost_rollup <head> <step conclusions of job 11>... writes both, the rollup at <head>: shard job 11 and the aggregate gate job 13 of run 101 failed,
-# lint passed; job 11 ran those steps (none: its runner was lost before it began), the gate ran two.
+# steps_gh -- pr_item's gh, plus the PR's rollup ($NOTES_FIXTURE/rollup.json, `pr view --json statusCheckRollup -q .`),
+# `gh api .../actions/jobs/<id> --jq <filter>` answering $NOTES_FIXTURE/job.<id> and `gh api .../check-runs/<id>/annotations`
+# answering $NOTES_FIXTURE/ann.<id> (ann writes one); a job with no file is one gh cannot read.
+# lost_rollup <head> <step conclusions of job 11>... writes them, the rollup at <head>: shard job 11 and the aggregate gate job 13 of run 101 failed,
+# lint passed; job 11 ran those steps (none: its runner was lost before it began) and failed a test, the gate ran two and failed on its needs.
 steps_gh() {
   gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"
 case "$*" in
 api\ */actions/jobs/*) id=${2##*/}; [ -f "$NOTES_FIXTURE/job.$id" ] || exit 1; jq -r "$4" "$NOTES_FIXTURE/job.$id" ;;
+api\ */check-runs/*/annotations*) id=${2#*check-runs/}; id=${id%%/*}; [ -f "$NOTES_FIXTURE/ann.$id" ] || exit 1; cat "$NOTES_FIXTURE/ann.$id" ;;
 *"--json headRefOid,statusCheckRollup -q ."*) cat "$NOTES_FIXTURE/rollup.json" ;;
 *) [ -s "$NOTES_FIXTURE/pr.state" ] || exit 1; cat "$NOTES_FIXTURE/pr.state" ;;
 esac'
@@ -839,6 +841,8 @@ lost_rollup() {
         startedAt: "2026-12-07T\(.[3])Z", completedAt: "2026-12-07T\(.[4])Z", detailsUrl: "https://github.com/o/game/actions/runs/101/job/\(.[2])"})}' > "$NOTES_FIXTURE/rollup.json"
   jq -cn '{conclusion: "failure", steps: [$ARGS.positional[] | {name: "s", conclusion: .}]}' --args "$@" > "$NOTES_FIXTURE/job.11"
   jq -cn '{conclusion: "failure", steps: [{name: "s", conclusion: "success"}, {name: "t", conclusion: "failure"}]}' > "$NOTES_FIXTURE/job.13"
+  ann 11 'not ok 3 a pane keeps its title'
+  ann 13 'a shell tests job ended failure'
 }
 ann() {
   local id=$1; shift
