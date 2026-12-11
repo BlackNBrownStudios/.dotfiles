@@ -269,8 +269,12 @@ epics_read_forecast() {
 # epics_json's keyed lookups, made once and not scanned per epic or per item: a scan per epic of every row and
 # plan, and of every plan per active item, was most of the 1.3 s join over 335 epics and 655 plans (ar-7871).
 # by_epic: rows or plans in -> {<epic>: [them]}; plan_files: plans in -> the set of their file names;
-# unlinked_plans($plans; $PB): active items in -> the plans they name that no read plan is
+# unlinked_plans($plans; $PB): active items in -> the plans they name that no read plan is;
+# plan_keyed: items in -> the keys names_plan reads (plan_names), made once per item and not once per plan, for
+# names_base to test: 0.35 s of a 0.58 s join (ar-8853). A plan file is a .md, so an item with no plan: field
+# and no ".md" in its task names none and is left out
 EPICS_JQ='
+def plan_keyed: map(plan_names | select(.b != null or (.t | contains(".md"))));
 def by_epic: reduce (.[] | select(.epic != null)) as $x ({}; .[$x.epic] += [$x]);
 def plan_files: map({key: (.file | split("/") | last), value: true}) | from_entries;
 def unlinked_plans($plans; $PB): map(select((.plan // "") != "") | . as $i
@@ -326,10 +330,7 @@ epics_json() {
     | ($sc | map({key: "\(.project)/\(.epic)", value: .}) | from_entries) as $S
     | ($ac | INDEX(.basis)) as $acc
     | ($items | map(select((.row // "") | test(":"))) | group_by(.row) | map({key: .[0].row, value: .}) | from_entries) as $byrow
-    | ($items | map(select(.state != "done"))) as $act
-    # the keys names_plan reads, made once per item; a plan file is a .md, so an item with no plan: field and no
-    # ".md" in its task names none of them
-    | ($act | map(plan_names | select(.b != null or (.t | contains(".md"))))) as $actn
+    | ($items | map(select(.state != "done"))) as $act | ($act | plan_keyed) as $actn
     | ($plans | by_epic) as $PE | ($plans | plan_files) as $PB
     | {made_epoch: $t, made_at: ($t | iso),
        projects: [$pj[] | . as $P
