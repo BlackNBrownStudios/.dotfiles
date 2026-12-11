@@ -96,11 +96,11 @@ HPV_TOTAL=32536540 HPV_AVAIL=17162760 HPV_PODS=12275390 HPV_BOOKED=14980468
   echo $(( 2 * 1073741824 )) > "$cg/memory.current"; printf 'active_file 1073741824\n' > "$cg/memory.stat"; echo $(( 4 * 1073741824 )) > "$cg/memory.max"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" mem
   assert_success
-  # 4 GiB limit, 2 GiB held (the 1 GiB of active file stays charged as working set), against the fixture host's 60 GiB available.
-  assert_line --index 0 'mem 67108864 62914560 - 4194304 2097152 0'
-  # The room follows that limit: 4.0 less the 20% floor and the 2.0 held is 1.2 GiB, not the host's 60.
+  # 4 GiB limit, 1 GiB held (2 GiB current less 1 GiB file cache: no session is live, so the active file nets off), against the fixture host's 60 GiB available.
+  assert_line --index 0 'mem 67108864 62914560 - 4194304 1048576 0'
+  # The room follows that limit: 4.0 less the 20% floor and the 1.0 held is 2.2 GiB, not the host's 60.
   DISPATCH_HOST_MEM_MIN_PCT=20 run mem_room "$output"
-  assert_output --regexp '^1 0 .* its slice MemoryMax 4\.0 GiB '
+  assert_output --regexp '^2 0 .* its slice MemoryMax 4\.0 GiB '
   # A user slice that reads wins over the root's memory.max.
   local slice=$cg/user.slice/user-$(id -u).slice
   mkdir -p "$slice"; echo $(( 3 * 1073741824 )) > "$slice/memory.current"; : > "$slice/memory.stat"; echo 9663676416 > "$slice/memory.max"
@@ -110,7 +110,7 @@ HPV_TOTAL=32536540 HPV_AVAIL=17162760 HPV_PODS=12275390 HPV_BOOKED=14980468
   # An unlimited container (memory.max is "max") reads its use and no limit.
   echo max > "$cg/memory.max"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" mem
-  assert_line --index 0 'mem 67108864 62914560 - - 2097152 0'
+  assert_line --index 0 'mem 67108864 62914560 - - 1048576 0'
   # NEGATIVE CONTROL: a cgroup root with no memory.max (the host) leaves the slice unread.
   rm "$cg/memory.max" "$cg/memory.current" "$cg/memory.stat"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" mem
@@ -128,7 +128,7 @@ HPV_TOTAL=32536540 HPV_AVAIL=17162760 HPV_PODS=12275390 HPV_BOOKED=14980468
   assert_line --index 0 'mem 67108864 62914560 - 9437184 8850712 0'
   assert_line --index 1 --regexp '^s 102400 '
   DISPATCH_HOST_MEM_MIN_PCT=20 run mem_room "$output"
-  assert_output --regexp '^0 0 0 .* its slice MemoryMax 9\.0 GiB '
+  assert_output --regexp '^0 1 0 its slice MemoryMax 9\.0 GiB '
   # NEGATIVE CONTROL: the same slice holding that as inactive file cache is room, read as before.
   printf 'active_file 0\ninactive_file 6979321856\n' > "$slice/memory.stat"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" mem
