@@ -881,12 +881,7 @@ settle_item() {
     # says where the run was (lost_line), and a session it names that wakes with its host is told to stop
     # (10-git-workflow.sh). A review item is parked, not running: own_parked_pr owns its PR.
     if [ -n "${3:-}" ] && { [ "$st" = running ] || [ "$st" = waiting ]; }; then
-      local br sids cause="host $3 lost" said="its host $3 is lost" was="lost with its host $3, unanswered for ${DISPATCH_HOST_DEAD}s"
-      case ${4:-} in
-        reboot) cause+=" to a reboot"; said+=" to a reboot"
-          was="lost with its host $3, which booted at $(date -ud "@$(host_btime "$3")" +%FT%TZ) after the run started" ;;
-        oom) cause="oom-killed on $3"; said=$cause; was="oom-killed on $3: its agent scope ended Failed with result 'oom-kill'" ;;
-      esac
+      local br sids cause said was; IFS=$'\t' read -r cause said was <<<"${4:-}"
       agent-queue move "$1" queued --cause lost --if "$st" >/dev/null || return 0
       br=$(jq -r 'select((.pr // "") == "") | .branch // empty' <<<"$it")
       sids=$(jq -r '.sessions // ""' <<<"$it")
@@ -1340,7 +1335,7 @@ reap_done_rows() {
 
 reap_once() {
   local s slug server sess _by project area state _weight agent started sids host want waits='' seen='' gone live lost active=()
-  unset REAP_PANEL REAP_LOST FRESH_QUEUE REAP_WATCH_BUSY; REAP_HOST=(); REAP_OOM=()
+  unset REAP_PANEL REAP_LOST FRESH_QUEUE REAP_WATCH_BUSY; REAP_HOST=()
   fleet_hosts >/dev/null   # once, so each session_live subshell inherits the roster
   reap_done_rows; pass_mark "reap rows"
   reap_jobs; pass_mark "reap jobs"
