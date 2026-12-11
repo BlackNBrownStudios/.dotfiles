@@ -547,10 +547,12 @@ candidates_write() {
 # candidates_end_write -- the pass's tail write of the candidates snapshot (main). cmd_run wrote it right after its probe,
 # ahead of its asks, starts and judge: written only at the tail, a pass the unit killed at its RuntimeMaxSec or stalled in
 # a judge call wrote none, and the bar hid the candidates rows past SNAPSHOT_STALE_SECS (2026-12-10, ar-8872). The tail
-# reads the boards again only when the judge wrote verdicts since (the verdicts file is newer), a start left the board, or
-# there is no snapshot, so a quiet pass reads them once, not twice.
+# reads the boards again (26 s on 170 rows, 2026-12-10) only when the early write did not land (no snapshot, or one older
+# than this pass: SECONDS is its age) or the judge wrote verdicts since (the verdicts file is newer). A start leaves the
+# snapshot as it is, as candidates_drop took its row out; what the post-pass steps change shows from the next pass.
 candidates_end_write() {
-  [ ! -e "$CANDIDATES" ] || [ "$VERDICTS" -nt "$CANDIDATES" ] || [[ ${STARTED:-} =~ ^[1-9] ]] || return 0
+  local now; now=$(date +%s)
+  [ ! -e "$CANDIDATES" ] || [ "$VERDICTS" -nt "$CANDIDATES" ] || (( now - $(stat -c %Y "$CANDIDATES") > SECONDS )) || return 0
   candidates_write
 }
 

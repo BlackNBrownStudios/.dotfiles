@@ -655,7 +655,7 @@ main() {
       pass_mark judge
       # After the pass, so it counts what the pass left: stats reads this, never the gates itself.
       [ "$DRY" = 1 ] || { headroom_now > "$HEADROOM.$$" 2>/dev/null && mv -f "$HEADROOM.$$" "$HEADROOM" || rm -f "$HEADROOM.$$"; }
-      # The candidates (when the judge or the starts changed what it read) and hosts snapshots too, and whether its fill held (fill_held_record), only from the pass that holds
+      # The candidates (when its early write did not land or the judge wrote verdicts since) and hosts snapshots too, and whether its fill held (fill_held_record), only from the pass that holds
       # the lock: a skipped pass would read every board a second time beside the one running, and filled nothing.
       if [ "$DRY" != 1 ] && flock -n 9 2>/dev/null; then candidates_end_write || true; hosts_end_write || true; fill_held_record; fi
       pass_mark "headroom, candidates and hosts"

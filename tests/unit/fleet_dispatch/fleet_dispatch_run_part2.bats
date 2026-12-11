@@ -297,8 +297,9 @@ load 'run'
   game_ready
   row game agent 'game row' "- [ ] game row #high $T"
   snap="$HOME/.local/state/agentctl/dispatch/candidates.jsonl"
-  # The judge call kills the pass itself (the topmost fleet-dispatch process above it), as the unit's RuntimeMaxSec does.
-  stub judge-stub 'p=$PPID; while [ "$(cut -d" " -f4 /proc/$p/stat | xargs -I{} cat /proc/{}/comm)" = fleet-dispatch ]; do p=$(cut -d" " -f4 /proc/$p/stat); done; kill -KILL "$p"; sleep 5'
+  # The judge call kills the pass itself, the oldest process of its command line (its subshells share it), as the unit's RuntimeMaxSec does.
+  export PASS_CMD="$REPO_ROOT/.local/bin/fleet-dispatch run"
+  stub judge-stub 'pkill -KILL -o -f "$PASS_CMD"; sleep 5'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_failure 137
   [ -s "$snap" ] || fail "a pass killed in its judge left no candidates snapshot: $output"
@@ -316,22 +317,22 @@ load 'run'
   [ -s "$snap" ] || fail "a real pass wrote no candidates snapshot"
 }
 
-@test "a pass's tail write of the candidates snapshot runs only when the judge or the starts changed what its early write read" {
+@test "a pass's tail write of the candidates snapshot runs only when the early write did not land or the judge wrote verdicts since" {
   candidates_write() { echo candidates_write >> "$BATS_TEST_TMPDIR/writes"; }
-  CANDIDATES="$BATS_TEST_TMPDIR/candidates.jsonl" VERDICTS="$BATS_TEST_TMPDIR/verdicts.jsonl"; STARTED=0
-  : > "$VERDICTS"; : > "$CANDIDATES"; touch -d '-1 minute' "$VERDICTS"
+  CANDIDATES="$BATS_TEST_TMPDIR/candidates.jsonl" VERDICTS="$BATS_TEST_TMPDIR/verdicts.jsonl"
+  : > "$VERDICTS"; : > "$CANDIDATES"; touch -d '-1 minute' "$VERDICTS"; SECONDS=30
   candidates_end_write
   [ ! -e "$BATS_TEST_TMPDIR/writes" ] || fail "a quiet pass wrote the snapshot twice"
   # A verdict the judge wrote since: the verdicts file is newer, so the tail reads the board again.
   touch -d '+1 minute' "$VERDICTS"
   candidates_end_write
   assert_equal "$(wc -l < "$BATS_TEST_TMPDIR/writes")" 1
-  # A start since, the same.
-  touch -d '-1 minute' "$VERDICTS"; STARTED=2
+  # Negative control: a snapshot older than this pass (its early write failed, or the pass stopped before it) is written whole.
+  touch -d '-1 minute' "$VERDICTS" "$CANDIDATES"
   candidates_end_write
   assert_equal "$(wc -l < "$BATS_TEST_TMPDIR/writes")" 2
-  # Negative control: no snapshot (the early write did not land) is written whole.
-  STARTED=0; rm -f "$CANDIDATES"
+  # No snapshot at all, the same.
+  rm -f "$CANDIDATES"
   candidates_end_write
   assert_equal "$(wc -l < "$BATS_TEST_TMPDIR/writes")" 3
 }
