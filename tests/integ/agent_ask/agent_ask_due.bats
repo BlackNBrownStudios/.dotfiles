@@ -428,12 +428,12 @@ SH
   # At 0 the oldest is judged again and answered; the other waits for the next pass.
   run --separate-stderr env AGENT_ASK_DELAY_RULES=ship_deploy@repo=0 "$AGENT_ASK" assume-due
   assert_success
-  assert_equal "$(grep -c "agent-ask: $a answered fix: judged again, its live verdict was left pending" <<<"$stderr")" 1
+  assert_equal "$(grep -c "agent-ask: $a answered fix: its live verdict was left pending, judged again and answered by the judge" <<<"$stderr")" 1
   run "$AGENT_ASK" show "$a"
   assert_line 'status: answered'; assert_line 'answer: fix'; assert_line 'answered_by: judge'
   refute_line --partial 'assume_at:'
   grep -qx 'status: pending' "$(ask_file "$b")"
-  # The judge now sends the other to the human: it stays pending, and later passes leave it.
+  # The judge now sends the other to the human: it stays pending, and its one try spent, later passes leave it.
   fake_judge "$(score knowledge)"
   touch -d '-1 hour' "$(ask_file "$b")"
   run --separate-stderr env AGENT_ASK_DELAY_RULES=ship_deploy@repo=0 "$AGENT_ASK" assume-due
