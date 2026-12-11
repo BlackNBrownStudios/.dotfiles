@@ -23,7 +23,8 @@ fn after<'a>(t: &'a str, prefix: &str) -> &'a str {
 
 /// The queue tags a board gate tag means, space-separated; None when it is no gate. `after/` and
 /// `outbox/` have none: the gate verb reads the board for them. An `ask/<id>` naming no option, on
-/// an ask that offers some, names them all: any answer releases it.
+/// an ask that offers some, names them all: any answer releases it. An `ask/<id>/<option>/...` names
+/// only the options that release the row: a wait option (`hold`, `asks::releasing`) is left out.
 pub fn queue_tag(board_tag: &str, options: &dyn Fn(&str) -> Vec<String>) -> Option<String> {
     let t = board_tag.strip_prefix('#').unwrap_or(board_tag);
     if glob("at/[0-9][0-9][0-9][0-9]", t) {
@@ -41,7 +42,8 @@ pub fn queue_tag(board_tag: &str, options: &dyn Fn(&str) -> Vec<String>) -> Opti
     if glob("ask/?*/?*", t) {
         let rest = after(t, "ask/");
         let (id, opt) = rest.split_once('/')?;
-        return Some(format!("ask:{id}={}", opt.replace('/', "+")));
+        let words: Vec<&str> = opt.split('/').collect();
+        return Some(format!("ask:{id}={}", asks::releasing(&words).join("+")));
     }
     if glob("ask/?*", t) {
         let id = after(t, "ask/");
@@ -75,7 +77,8 @@ pub fn queue_tag(board_tag: &str, options: &dyn Fn(&str) -> Vec<String>) -> Opti
 
 /// The board gate tag (no `#`) of a queue hold tag, a `nightly:` one dated `day` (the item's `at:`
 /// date) when given; None when it has none: no hold tag, or a value a hashtag cannot carry
-/// (letters, digits and `_ . / -`, not ending in `/`, `-` or `.`).
+/// (letters, digits and `_ . / -`, not ending in `/`, `-` or `.`). An `ask:<id>=<options>` goes to
+/// the row as its releasing options only (`asks::releasing`), so a wait option is never written.
 pub fn board_tag(t: &str, day: Option<&str>) -> Option<String> {
     let gb = if glob("at:[0-9][0-9]:[0-9][0-9]", t) {
         format!("at/{}{}", &t[3..5], &t[6..8])
@@ -88,7 +91,8 @@ pub fn board_tag(t: &str, day: Option<&str>) -> Option<String> {
         format!("rbw/{}", after(t, "rbw:"))
     } else if glob("ask:?*=?*", t) {
         let (id, opts) = after(t, "ask:").split_once('=')?;
-        format!("ask/{id}/{opts}").replace('+', "/")
+        let words: Vec<&str> = opts.split('+').collect();
+        format!("ask/{id}/{}", asks::releasing(&words).join("/"))
     } else if glob("ask:?*", t) {
         format!("ask/{}", after(t, "ask:"))
     } else if glob("pr:?*#?*", t) {
@@ -441,6 +445,27 @@ mod tests {
         ] {
             assert_eq!(board_tag(t, None), None, "{t}");
         }
+    }
+
+    #[test]
+    fn a_wait_option_is_no_part_of_a_rows_ask_gate_either_way() {
+        // read: a row written #ask/<id>/hold/now waits on now alone (ar-9073)
+        assert_eq!(q("ask/A1/hold/now").as_deref(), Some("ask:A1=now"));
+        assert_eq!(q("ask/A1/go/stop").as_deref(), Some("ask:A1=go+stop"));
+        assert_eq!(q("ask/A1/hold").as_deref(), Some("ask:A1=hold"));
+        // write: an item's every-option tag goes to its row as the releasing options
+        assert_eq!(
+            board_tag("ask:A1=hold+now", None).as_deref(),
+            Some("ask/A1/now")
+        );
+        assert_eq!(
+            board_tag("ask:A1=go+stop", None).as_deref(),
+            Some("ask/A1/go/stop")
+        );
+        assert_eq!(
+            board_tag("ask:A1=hold+wait", None).as_deref(),
+            Some("ask/A1/hold/wait")
+        );
     }
 
     #[test]

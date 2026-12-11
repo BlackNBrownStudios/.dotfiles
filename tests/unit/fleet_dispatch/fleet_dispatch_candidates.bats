@@ -652,6 +652,24 @@ load 'main'
   [[ " $(item_tags ga-1) " == *" ask:a1 "* ]]
 }
 
+# 2026-12-11 (ar-9073): a row carried #ask/qUSk4c/hold/now, the ask was answered hold, and
+# dispatch started it anyway: the gate named the answer that waits as well as the one that releases.
+@test "row gates: #ask/<id>/hold/now stays held while the ask is answered hold, and only now starts the row (ar-9073)" {
+  project game beta "$SANDBOX/repos/game"
+  row game agent ga-1 "- [ ] feat(game): ship it $T #ask/h1/hold/now <!-- id:ga-1 -->"
+  mkdir -p "$HOME/.agent/asks/game"
+  hask() { printf 'id: h1\nstatus: answered\nanswer: %s\nanswered_by: judge\noptions: hold|now\nquestion: q?\n' "$1" > "$HOME/.agent/asks/game/h1.md"; }
+  hask hold
+  run cmd_candidates
+  assert_output ''
+  run cmd_suggest --json
+  assert_equal "$(jq -r 'select(.key == "ga-1") | .blocked | join("; ")' <<<"$output")" 'gate #ask/h1/hold/now never clears: ask:h1=now: that ask can never release it (answered hold, not now); post a new one with agent-ask post'
+  # negative control: the releasing answer starts it
+  hask now
+  run cmd_candidates
+  assert_output --partial ga-1
+}
+
 @test "row gates: a gate read that fails starts no board row, and says so" {
   project game beta "$SANDBOX/repos/game"
   row game agent ga-1 "- [ ] fix(game): plain $T <!-- id:ga-1 -->"

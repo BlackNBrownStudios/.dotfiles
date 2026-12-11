@@ -258,6 +258,30 @@ load 'common'
   [ "$(jq -r .slug <<<"$output")" = any ]
 }
 
+# 2026-12-11 (ar-9073): a row was gated #ask/qUSk4c/hold/now, the ask was answered hold, and the row started
+# anyway. A wait option (hold) in a row's ask gate never releases it; one written onto a row is dropped.
+@test "a row gate #ask/<id>/hold/now reads clear only on now: an ask answered hold leaves it dead (ar-9073)" {
+  export AGENT_ASK_ROOT="$SANDBOX/asks"; mkdir -p "$AGENT_ASK_ROOT/game"
+  ask() { printf 'id: h1\nstatus: %s\nanswer: %s\nanswered_by: judge\noptions: hold|now\n' "$1" "${2:-}" > "$AGENT_ASK_ROOT/game/h1.md"; }
+  ask pending
+  run "$AQ" gate --json ask/h1/hold/now
+  assert_equal "$(jq -r .state <<<"$output")" pending
+  ask answered hold
+  run "$AQ" gate --json ask/h1/hold/now
+  assert_equal "$(jq -r .state <<<"$output")" dead
+  assert_equal "$(jq -r .why <<<"$output")" 'ask:h1=now: that ask can never release it (answered hold, not now); post a new one with agent-ask post'
+  ask answered now
+  run "$AQ" gate --json ask/h1/hold/now
+  assert_equal "$(jq -r .state <<<"$output")" clear
+  # An ask whose every named option waits keeps them all, so the gate can still clear.
+  ask answered hold
+  run "$AQ" gate --json ask/h1/hold
+  assert_equal "$(jq -r .state <<<"$output")" clear
+  # The row's gate reads as the releasing option alone; an item's own ask:h1=hold+now tag is not narrowed.
+  run "$AQ" gate --json ask/h1/hold/now
+  assert_equal "$(jq -r .queue <<<"$output")" 'ask:h1=now'
+}
+
 # 2026-11-07: can-we-get-cloud-vast-clarke-p3-live queued behind an ask the judge had answered, and
 # upwork-p2..p5 behind one later cancelled; neither ask could ever release them.
 # 2026-11-08: upwork-p2 sat behind a bare tag on an ask whose option c meant stop, so c would have started it.

@@ -587,6 +587,11 @@ mod tests {
             "ask/KxL6vp",
             "a real ask goes back, answered or not"
         );
+        assert_eq!(
+            f("ask:KxL6vp=hold+now"),
+            "ask/KxL6vp/now",
+            "a wait option is not carried to the row (ar-9073)"
+        );
         assert_eq!(f("hold:busy desk:triage"), "hold/busy desk/triage");
         assert_eq!(f("hold:free desk:triage"), "", "no held hold, no desk rank");
         assert_eq!(f("desk:triage"), "");
