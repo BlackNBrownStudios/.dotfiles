@@ -438,9 +438,11 @@ SH
   touch -d '-1 hour' "$(ask_file "$b")"
   run --separate-stderr env AGENT_ASK_DELAY_RULES=ship_deploy@repo=0 "$AGENT_ASK" assume-due
   assert_success
-  refute [ -n "$(grep "answered" <<<"$stderr")" ]
+  assert_equal "$(grep -c "agent-ask: $b .*judged again and acted on its new verdict" <<<"$stderr")" 1
   run "$AGENT_ASK" show "$b"
   assert_line 'status: pending'; refute_line 'judge: take-recommend'
+  # The stamp spends the try: the first judge call writes it, whatever the new verdict says.
+  assert_line --partial 'judge_live_retried:'
   touch -d '-1 hour' "$(ask_file "$b")"; before="$(calls)"
   AGENT_ASK_DELAY_RULES=ship_deploy@repo=0 "$AGENT_ASK" assume-due 2>/dev/null
   assert_equal "$(calls)" "$before"
