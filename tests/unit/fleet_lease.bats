@@ -721,6 +721,86 @@ renew_until() {
   assert_equal "$(holder "$ORIGIN")" b
 }
 
+@test "a holder whose passes run back to back drains: it starts no fleet lane until the running one ends, then hands over (ar-8726)" {
+  systemctl_stub
+  touch "$SANDBOX/a/tools-ok"
+  printf 'KIND=oneshot\nSCOPE=singleton\nLEASE=tools\n' > "$AGENTCTL_CONF_DIR/comms.conf"
+  homes b a
+  on a renew >/dev/null
+  record a b true 60
+  # A dispatch pass is running at every renew: the next starts the second the last ends, so no tick sees a gap.
+  touch "$SANDBOX/active.a.agentctl@fleet-dispatch.service"
+  export FLEET_LEASE_NOW=$((T0 + 120))
+  run on a renew
+  assert_line "fleet-lease: b is the first lease-ready machine in $FLEET_LEASE_HOMES_FILE, so a starts no fleet lane until fleet-dispatch ends (at most 40 min) and then hands it over"
+  refute_output --partial handed
+  # The next pass's gate skips, so the running one is the last here. A tools lane, a persistent lane, a unit
+  # outside agentctl and an every-node lane still start: busy() waits on none of them.
+  run -1 on a fleet-dispatch
+  assert_output --partial "a is handing the fleet lease to b once its running lane ends, so it skips fleet-dispatch"
+  local l
+  for l in comms sentinel fleet-state tmp-gc; do
+    run on a "$l"
+    assert_success
+  done
+  # Renews while it runs keep the lease and the drain, and say it once.
+  renew_until a 180 1000
+  refute_output --partial "first lease-ready"
+  refute_output --partial handed
+  assert_equal "$(holder "$ORIGIN")" a
+  run on a status
+  assert_line "handing it to b: no fleet lane starts here until the running one ends"
+  # The pass ends: the next renew hands it over, and b keeps it.
+  rm "$SANDBOX/active.a.agentctl@fleet-dispatch.service"
+  export FLEET_LEASE_NOW=$((T0 + 1060))
+  run on a renew
+  assert_line --partial "handed the fleet lease to b"
+  assert_equal "$(holder "$ORIGIN")" b
+  assert [ ! -e "$SANDBOX/a/.sync/handover-fleet" ]
+  run -1 on a fleet-dispatch
+  assert_output --partial "b holds the fleet lease"
+  on b renew >/dev/null
+  run on b held
+  assert_success
+}
+
+@test "a drain lapses after FLEET_LEASE_DRAIN_S, rests as long before the next, and ends when no other home is first (ar-8726)" {
+  systemctl_stub
+  export FLEET_LEASE_DRAIN_S=600
+  homes b a
+  on a renew >/dev/null
+  record a b true 60
+  touch "$SANDBOX/active.a.agentctl@fleet-dispatch.service"
+  export FLEET_LEASE_NOW=$((T0 + 120))
+  run on a renew
+  assert_line --partial "so a starts no fleet lane until fleet-dispatch ends (at most 10 min)"
+  run -1 on a fleet-dispatch
+  # A lane that outlasts the drain: at 10 minutes lanes start again, and no new drain begins in the rest.
+  renew_until a 180 720
+  refute_output --partial "first lease-ready"
+  run on a fleet-dispatch
+  assert_success
+  export FLEET_LEASE_NOW=$((T0 + 1260))
+  run on a renew
+  refute_output --partial "first lease-ready"
+  run on a fleet-dispatch
+  assert_success
+  # The rest over, a new drain begins.
+  export FLEET_LEASE_NOW=$((T0 + 1320))
+  run on a renew
+  assert_line --partial "so a starts no fleet lane until fleet-dispatch ends"
+  run -1 on a fleet-dispatch
+  # b stops being ready: the drain ends, lanes start again, and the lease stays.
+  record a b false 1330
+  export FLEET_LEASE_NOW=$((T0 + 1380))
+  run on a renew
+  refute_output --partial handed
+  assert [ ! -e "$SANDBOX/a/.sync/handover-fleet" ]
+  run on a fleet-dispatch
+  assert_success
+  assert_equal "$(holder "$ORIGIN")" a
+}
+
 sigpipe_ignored() { trap '' PIPE; "$@"; }
 
 @test "busy reads every oneshot lane before it answers, so a running first lane leaves no Broken pipe (ar-8536)" {
