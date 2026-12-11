@@ -56,6 +56,19 @@ load 'fleet_dispatch_run_harness'
   assert_called 'agent-codex run -m gpt-6.1-sol'
 }
 
+# 2026-12-09 to 12-11: host_agent's route read the trainee lane in a subshell per item, so each pick, room_fits and
+# unplaced ran `model-lane trainee` (2 s) once an item, and passes on cachyos-x8664-main hit the 30m RuntimeMaxSec (ar-8959).
+@test "a pass with a fleet worker reads the trainee lane once, however many queued items its picks walk" {
+  route_ready
+  srcs codex:ok:5
+  worker '0.5 16 1 50' true '[]' '[]' 'claude srt'
+  for s in q1 q2 q3 q4; do agent-queue add --project game --slug "$s" "Fix the $s menu" >/dev/null; done
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  n=$(grep -c '^model-lane trainee' "$NOTES_FIXTURE/calls.log" || :)
+  [ "$n" = 1 ] || fail "model-lane trainee ran $n times, once is the pass's read: $(grep -c '' "$NOTES_FIXTURE/calls.log") calls"
+}
+
 
 @test "fleet_harnesses: a codex item starts on a worker whose codex reads ready while this machine is hot; one that resumes a thread here stays here" {
   route_ready
