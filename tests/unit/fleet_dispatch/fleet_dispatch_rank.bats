@@ -584,6 +584,9 @@ game low: fleet, #low, beta, 4d old"
   run resume_brief "$(it '{"started":"2026-12-10T02:00:00Z"}')"
   assert_line '  2026-12-10T03:00:00Z human: keep the old flag'
   refute_output --partial 'human: old'
+  # A comment filed in the second the run started is kept (the cutoff is inclusive: a repeat beats a lost direction).
+  run resume_brief "$(it '{"started":"2026-12-10T03:00:00.500Z"}')"
+  assert_line '  2026-12-10T03:00:00Z human: keep the old flag'
   # Negative control: no comment after the start, or none at all, prints no heading.
   run resume_brief "$(it '{"started":"2026-12-10T04:00:00Z"}')"
   refute_output --partial 'Comments left'

@@ -570,13 +570,16 @@ ask_decisions() {
 # item_comments <item json> -> the comments left on the item since its last run started, oldest first and the
 # last five at most, or nothing. The cutoff is `started` (a re-attach of the live run) else `first_started`
 # (a requeued item: the queue drops `started` then), so a run is not read its own earlier words again;
-# an item that never ran gets them all. agent-queue comment writes them, `show --json` and `list --json`
+# an item that never ran gets them all. A requeued item keeps its FIRST start (the queue stores no later one), so
+# a twice-requeued item may replay a comment it already acted on: a repeat costs less than a lost direction, so
+# the cutoff is inclusive too. Canary, validate and trainee briefs return early and carry none: they are
+# machine-made, the task is their whole brief. agent-queue comment writes them, `show --json` and `list --json`
 # return them as `comments` (agent-queue docs/contract.md "Comments").
 item_comments() {
   jq -r '((.started // .first_started // "") | .[0:19]) as $since
-    | [(.comments // [])[] | select(.at[0:19] > $since)] | .[-5:]
+    | [(.comments // [])[] | select(.at[0:19] >= $since)] | .[-5:]
     | if length == 0 then empty else
-        ("Comments left on this item since your last run, oldest first; a human comment is a direction to follow:",
+        ("Comments left on this item since its run began, oldest first (one you already acted on may repeat; the newest wins); a human comment is a direction to follow:",
          (.[] | "  \(.at) \(.by): \(.text)")) end' <<<"$1"
 }
 

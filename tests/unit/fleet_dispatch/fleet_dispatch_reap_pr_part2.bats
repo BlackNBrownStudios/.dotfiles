@@ -185,6 +185,24 @@ load 'fleet_dispatch_reap_pr'
 }
 
 
+@test "a fix-ci or land item_brief carries the item's comments after its PR brief" {
+  pr_item OPEN
+  agent-queue set fix-crash "land_tries=1 $OID" pr_owner=land >/dev/null
+  local c='[{"at":"2026-12-10T03:00:00Z","by":"human","text":"land it by hand"}]' it
+  it=$(agent-queue show fix-crash --json | jq -c --argjson c "$c" '.comments = $c')
+  run item_brief "$it"
+  assert_line '  2026-12-10T03:00:00Z human: land it by hand'
+  agent-queue set fix-crash "fix_tries=1 $OID" pr_owner=fix >/dev/null
+  it=$(agent-queue show fix-crash --json | jq -c --argjson c "$c" '.comments = $c')
+  run item_brief "$it"
+  assert_line --index 0 '/fix-ci o/game#12'
+  assert_line '  2026-12-10T03:00:00Z human: land it by hand'
+  # NEGATIVE CONTROL: no comments, no heading.
+  run item_brief "$(agent-queue show fix-crash --json)"
+  refute_output --partial 'Comments left'
+}
+
+
 # ar-8584: p50's lander ran `agent-land 5201 --item p50` with no --plan/--phase, so hamster's P50 box stayed open after the merge.
 @test "a land brief lands an item holding one open plan phase with that phase's --plan and --phase" {
   pr_item OPEN

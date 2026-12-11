@@ -350,7 +350,7 @@ if [ -n "${AGENT_QUEUE_ITEM:-}" ] && command -v agent-queue >/dev/null 2>&1; the
     # Its comments (agent-queue comment), the last five: a hand resume or a compaction reads them here, where
     # the dispatch brief's own copy (item_comments) is gone from the context.
     ITEM_COMMENTS=$(jq -r '[(.comments // [])[]] | .[-5:] | .[] | "  \(.at) \(.by): \(.text)"' <<<"$ITEM_JSON" 2>/dev/null || true)
-    [ -z "$ITEM_COMMENTS" ] || SEC_TASK+=$'\n'"Comments on it, oldest first; a human comment is a direction to follow:"$'\n'"$ITEM_COMMENTS"
+    [ -z "$ITEM_COMMENTS" ] || SEC_TASK+=$'\n'"Comments on it, oldest first (no cutoff here: one you already acted on may be listed; the newest wins); a human comment is a direction to follow:"$'\n'"$ITEM_COMMENTS"
   fi
   WORK_TEXT="$ITEM_TITLE"
 fi
