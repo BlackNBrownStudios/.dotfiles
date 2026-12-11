@@ -15,7 +15,7 @@
 //! and parks are read from the audit log, not from the titles of the pages that announce them.
 //!
 //! `read` also joins each Sentinel trip to how it was triaged (`triage`): its route from
-//! `fleet-triage triage --route` and its fix item from `fleet-bench reds`, which own both. `gather`
+//! fleet-triage's table (`reds::routes`, in process) and its fix item from `fleet-bench reds`. `gather`
 //! and `window` (`hub actions`, the briefing's digest) read the ledgers alone.
 
 use std::collections::{BTreeMap, HashMap};
@@ -248,7 +248,7 @@ pub fn triaged(g: &mut Gathered, reds: Option<Result<Vec<Red>, String>>, items: 
     }
     let runner = &crate::session_actions::System;
     let reds = reds.unwrap_or_else(|| all_reds(crate::reds::read(runner)));
-    let routes = crate::reds::routes(runner, keys);
+    let routes = crate::reds::routes(keys);
     if let Err(e) = &reds {
         g.errors.note(e);
     }
@@ -692,25 +692,6 @@ pub fn from_queue(items: &[Item]) -> Vec<Action> {
     out
 }
 
-/// The chain event log's intake steps Log lists: a capture, a split, a move, a filing or the
-/// reason a line stayed, a repeat joined to its waiting twin, and a sweep's summary. Row and queue
-/// writes have their own sources.
-const INTAKE: [&str; 13] = [
-    "added",
-    "joined",
-    "split",
-    "moved",
-    "filed",
-    "dup",
-    "planned",
-    "left",
-    "asked",
-    "refused",
-    "answered",
-    "sweep",
-    "sweep-stopped",
-];
-
 /// An ingest event with its stage and queue item, which Daily's [`crate::outbox::Step`] does not need.
 #[derive(serde::Deserialize)]
 struct Staged {
@@ -742,8 +723,10 @@ pub fn parse_ingest(text: &str) -> Vec<Action> {
 /// An intake step, its writer as the actor (`inbox-triage`, a session, `human`) and its `why` (how
 /// the sweep decided, or why a line stayed) in the text.
 fn intake_action(e: crate::outbox::Step) -> Option<Action> {
-    // A row put on the outbox is a capture; one added anywhere else is a row write.
-    if !INTAKE.contains(&e.action.as_str()) || (e.action == "added" && e.from != "outbox") {
+    // Log lists the intake steps and a capture: a row put on the outbox. A row added anywhere
+    // else is a row write, and row and queue writes have their own sources.
+    let capture = e.action == "added" && e.from == "outbox";
+    if !capture && !agent_core::lines::INTAKE_STEPS.contains(&e.action.as_str()) {
         return None;
     }
     let at = crate::fleet::ts(&e.ts)?;

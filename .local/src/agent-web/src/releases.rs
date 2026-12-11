@@ -417,15 +417,11 @@ fn changelog_body(runner: &dyn Runner, q: &ChangelogQuery) -> Result<String, (St
 }
 
 /// The changelog opened last, kept for its project and tag: a tag's changelog does not change,
-/// and a project's newest moves with a release snapshot (`outdate`, from the watcher).
-static CHANGELOG: ReadCache<String, CHANGELOG_SECS, (String, String)> = ReadCache::new("changelog");
+/// and a project's newest moves with a release snapshot (the watcher outdates it).
+pub(crate) static CHANGELOG: ReadCache<String, CHANGELOG_SECS, (String, String)> =
+    ReadCache::new("changelog");
 // mechanism: a backstop for a missed snapshot event; the event outdates it first
 const CHANGELOG_SECS: u64 = 300;
-
-/// release-state wrote a snapshot: the next changelog answers the kept one and reads behind it.
-pub fn outdate() {
-    CHANGELOG.outdate();
-}
 
 /// What `tag` of `project` shipped, with the tags to pick from (docs/operations/release-state.md).
 /// A refusal or failure is answered with its status and not kept.

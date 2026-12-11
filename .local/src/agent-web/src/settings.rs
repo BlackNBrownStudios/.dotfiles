@@ -81,11 +81,6 @@ pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/api/settings/apps/set", routing::post(flip))
 }
 
-/// The overrides file changed, or a write was made: the next read is afresh.
-pub fn outdate() {
-    LAST.outdate();
-}
-
 /// The page, unless it is the error page: that is answered and tried again on the next request.
 pub async fn read() -> Result<Arc<Page>, String> {
     let read = off(|| settings_page::read_fleet(&System));

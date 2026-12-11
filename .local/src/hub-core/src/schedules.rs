@@ -1452,7 +1452,7 @@ pub fn read_with(
         .zip(&mine)
         .flat_map(|(r, m)| red_keys(r, m))
         .collect();
-    let routes = noted(reds::routes(runner, keys), "triage routes", &mut errors);
+    let routes = noted(reds::routes(keys), "triage routes", &mut errors);
     // reds::read words its own error (`fleet-bench reds: ...`).
     let reds = reds.unwrap_or_else(|e| {
         errors.push(e);

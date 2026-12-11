@@ -3,7 +3,7 @@
 //! between them. Enter opens the selected row's pane under the list; agent-web draws the same
 //! five tables from the same read. A Flows row's pane is its doc section, read on Enter.
 
-use hub_core::layout::{self, Inner, Tab};
+use hub_core::layout::{self, Inner};
 use hub_core::stack::{Agent, Flow, Hook, Rule, Skill, Stack};
 use hub_core::table::{Row, Val};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -12,6 +12,7 @@ use ratatui::text::{Line, Span};
 use crate::datatable::{DataTable, Took};
 use crate::fit::{cell, labelled, Cell, Table};
 use crate::fmt::Palette;
+use crate::innertabs;
 
 /// How one table fits a width: its header (`COLUMNS` in capitals, in order, so the sort mark
 /// lands by index), the columns kept first (the rest drop from the end as the width shrinks, so
@@ -61,10 +62,6 @@ const RULES: Fit = Fit {
 /// The width of the pane's labels, as the longest one.
 const LABEL: usize = 10;
 
-pub fn tab() -> &'static Tab {
-    layout::resolve("stack").expect("hub_core::layout has a stack tab")
-}
-
 #[derive(Default)]
 pub struct StackView {
     /// The open inner tab's id; "" is the first.
@@ -84,7 +81,7 @@ pub struct StackView {
 impl StackView {
     pub fn on(&self) -> &'static str {
         if self.inner.is_empty() {
-            tab().inner[0].id
+            innertabs::of("stack").inner[0].id
         } else {
             self.inner
         }
@@ -151,7 +148,7 @@ impl StackView {
         }
         let typing = self.typing();
         if matches!(k.code, KeyCode::Left | KeyCode::Right) && !typing {
-            self.inner = crate::innertabs::step(tab(), self.on(), k.code == KeyCode::Left);
+            self.inner = innertabs::step_key("stack", self.on(), k.code);
             self.open = false;
             self.down = 0;
             return true;
@@ -210,7 +207,7 @@ impl StackView {
     /// The strip, each inner tab with its count of rows needing a look (`Stack::strip`).
     pub fn strip(&self, s: Option<&Stack>, p: Palette, w: usize) -> Line<'static> {
         let count = |i: &Inner| s.and_then(|s| s.strip.get(i.id).copied()).unwrap_or(0);
-        crate::innertabs::strip_of(tab().inner, self.on(), count, p, w)
+        innertabs::strip_of(innertabs::of("stack").inner, self.on(), count, p, w)
     }
 
     /// The open table's status lines: what was read, the view's chips, and what could not be

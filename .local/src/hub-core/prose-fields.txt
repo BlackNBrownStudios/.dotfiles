@@ -621,9 +621,7 @@ open project_releases.rs progress_text 1
 open project_releases.rs released_text 1
 open project_releases.rs status_text 1
 open project_releases.rs text 1
-open project_sprints.rs cut 1
-open project_sprints.rs line 2
-open project_sprints.rs timing 1
+open project_sprints.rs line 1
 open projects.rs dept_tabs 1
 open projects.rs dispatch 1
 open projects.rs goal 2
@@ -994,14 +992,11 @@ open tasks.rs verdict 1
 open tasks.rs why 1
 open tasks.rs words 1
 open tasks.rs worker 1
-open tasks/sprints.rs build 2
-open tasks/sprints.rs cut 2
+open tasks/sprints.rs build 1
+open tasks/sprints.rs cut 1
 open tasks/sprints.rs done 1
 open tasks/sprints.rs finish 1
 open tasks/sprints.rs left 1
-open tasks/sprints.rs line 1
-open tasks/sprints.rs locked 1
-open tasks/sprints.rs start 1
 open text.rs summary 1
 open text.rs text 1
 open text.rs title 1

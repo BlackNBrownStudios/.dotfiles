@@ -53,11 +53,6 @@ pub struct CostsQuery {
     pub gv: String,
 }
 
-/// A new token snapshot: the kept read is answered once more and refreshed behind it.
-pub fn outdate() {
-    LAST.outdate();
-}
-
 /// A write the page shows (a budget raise, a settings override): the next read waits for the
 /// fresh one.
 pub fn written() {

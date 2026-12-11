@@ -5,6 +5,7 @@
 //! matched them (crate::ere). Each fn keeps the name of the bash function it replaced in
 //! `lib/routes.sh`, which now calls it through `fleet-bench store` (cli).
 
+use super::watch::red_lines;
 use crate::ere::{collate, Ere};
 use crate::json::Value;
 use std::collections::HashMap;
@@ -15,12 +16,12 @@ use std::process::{Command, Stdio};
 const SHAPE_SINCE: i64 = 1_767_268_800; // mechanism: the same day the alert shape names
 
 /// awk's `[[:space:]]`.
-fn is_space(c: char) -> bool {
+pub(crate) fn is_space(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n' | '\x0b' | '\x0c' | '\r')
 }
 
 /// bash's default IFS, which an unquoted expansion splits on.
-fn is_ifs(c: char) -> bool {
+pub(crate) fn is_ifs(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n')
 }
 
@@ -54,7 +55,7 @@ pub fn tab_read(line: &str, n: usize) -> Vec<String> {
 
 /// A file's lines as awk and grep read them (a last line with no newline included); a missing or
 /// unreadable file has none.
-fn lines_of(path: &str) -> Vec<String> {
+pub(crate) fn lines_of(path: &str) -> Vec<String> {
     match std::fs::read(path) {
         Ok(b) if !b.is_empty() => {
             let s = String::from_utf8_lossy(&b);
@@ -67,7 +68,7 @@ fn lines_of(path: &str) -> Vec<String> {
 
 /// The rest of a manifest's first line opening `<key>:`, the leading space dropped (each awk reader's
 /// `/^key:/ { sub(/^key:[[:space:]]*/, "") ... exit }`).
-fn manifest_value(path: &str, key: &str) -> Option<String> {
+pub(crate) fn manifest_value(path: &str, key: &str) -> Option<String> {
     let head = format!("{key}:");
     lines_of(path)
         .into_iter()
@@ -76,7 +77,7 @@ fn manifest_value(path: &str, key: &str) -> Option<String> {
 }
 
 /// awk's `sub(/[[:space:]]+#.*/, "")`: from the space run before the first `#` that follows a space.
-fn cut_comment(s: &str) -> &str {
+pub(crate) fn cut_comment(s: &str) -> &str {
     let b = s.as_bytes();
     for (i, &c) in b.iter().enumerate() {
         if c == b'#' && i > 0 && is_space(b[i - 1] as char) {
@@ -90,41 +91,6 @@ fn cut_comment(s: &str) -> &str {
     s
 }
 
-/// watch_red_lines' first line: the first `RED` line of a watch's probe output, else its best-ranked
-/// credential line (any EXPIRED or NO_CREDS before LOW, no `gap:` line, its detail dropped), else
-/// its last non-blank line; empty for no output.
-fn first_red_line(path: &str) -> String {
-    let lines = lines_of(path);
-    if let Some(l) = lines.iter().find(|l| {
-        l.strip_prefix("RED")
-            .and_then(|r| r.chars().next())
-            .is_some_and(is_space)
-    }) {
-        return l.clone();
-    }
-    let cred = Ere::new("^[^[:space:]]+ (EXPIRED|NO_CREDS|LOW) probe=");
-    let mut best: Option<(u8, String)> = None;
-    for l in &lines {
-        if !cred.is_match(l) || l.contains(" gap: ") {
-            continue;
-        }
-        let row = l.find(" detail=").map_or(l.as_str(), |i| &l[..i]);
-        let rank = u8::from(row.split_whitespace().nth(1) == Some("LOW"));
-        if best.as_ref().is_none_or(|(r, _)| rank < *r) {
-            best = Some((rank, row.to_string()));
-        }
-    }
-    if let Some((_, row)) = best {
-        return row;
-    }
-    lines
-        .iter()
-        .rev()
-        .find(|l| !l.chars().all(is_space))
-        .cloned()
-        .unwrap_or_default()
-}
-
 /// One route table line: `ERE TAB route TAB skill TAB fix TAB tags`.
 pub struct Line {
     pub re: String,
@@ -133,6 +99,119 @@ pub struct Line {
     pub skill: String,
     pub fix: String,
     pub tags: String,
+}
+
+/// The route table's lines as triage_line reads them: only newline-ended lines (`while read`),
+/// none with an empty or `#` ERE or an empty fix. An unreadable table has none.
+pub fn table_of(path: &str) -> Vec<Line> {
+    read_table(path).unwrap_or_default()
+}
+
+/// table_of of the table `routes` names, else TRIAGE_ROUTES (this process's environment, else its
+/// default).
+pub fn table_at(routes: Option<&str>) -> Result<Vec<Line>, String> {
+    match routes {
+        Some(p) => Ok(table_of(p)),
+        None => Ok(table_of(&setting("TRIAGE_ROUTES", &process_env)?)),
+    }
+}
+
+/// table_of, or why the table cannot be read (fleet-triage's `[ -r "$TRIAGE_ROUTES" ]`).
+pub fn read_table(path: &str) -> Result<Vec<Line>, String> {
+    let b = std::fs::read(path).map_err(|e| format!("cannot read {path}: {e}"))?;
+    let text = String::from_utf8_lossy(&b);
+    let lines: Vec<&str> = match text.rfind('\n') {
+        Some(i) => text[..i].split('\n').collect(),
+        None => Vec::new(),
+    };
+    Ok(lines
+        .iter()
+        .filter_map(|l| {
+            let f = tab_read(l, 5);
+            if f[0].is_empty() || f[0].starts_with('#') || f[3].is_empty() {
+                return None;
+            }
+            Some(Line {
+                ere: Ere::new(&f[0]),
+                re: f[0].clone(),
+                route: f[1].clone(),
+                skill: f[2].clone(),
+                fix: f[3].clone(),
+                tags: f[4].clone(),
+            })
+        })
+        .collect())
+}
+
+/// triage_line over many texts: `<route> TAB <text>` for each non-empty line of `texts` the
+/// table's first matching line routes, else `<unrouted> TAB <text>` when one is given (routed_titles
+/// leaves an unrouted title out, triage_queued_rows reads it as route `-`).
+pub fn routed(table: &[Line], texts: &str, unrouted: Option<&str>) -> String {
+    let mut out = String::new();
+    for t in texts.split('\n').filter(|t| !t.is_empty()) {
+        let route = table
+            .iter()
+            .find(|l| l.ere.is_match(t))
+            .map(|l| l.route.as_str());
+        if let Some(r) = route.or(unrouted) {
+            out.push_str(&format!("{r}\t{t}\n"));
+        }
+    }
+    out
+}
+
+/// The triage settings and their defaults, the one home of both: fleet-bench evals them from
+/// `store triage-settings` and hub-core reads them through Ctx::from_env. A default holds no shell
+/// character but a leading `$HOME/`.
+pub const SETTINGS: [(&str, &str); 6] = [
+    ("TRIAGE_ROUTES", "$HOME/.config/agentctl/triage-routes"), // where each red goes; the format is in the file
+    ("TRIAGE_WATCH_STATE", "$HOME/.local/state/watch-companion"), // Sentinel's <watch>.state, .since and .out
+    ("BENCH_SKILLS_DIR", "$HOME/.claude/skills"), // a slash command is a skill when <dir>/<name>/SKILL.md exists
+    ("TRIAGE_SYSTEM_SKILLS", "6"), // skills of a watch's system named in its red item, at most
+    ("TRIAGE_ALERT_WATCH", "alertmanager-fleet"), // the aggregate watch whose evidence is one firing alert a line
+    ("BENCH_NOTES_CMD", "notes"),                 // the notes CLI watch_row_ok asks
+];
+
+/// board-keys.sh's WATCH_KEY_ERE and WATCH_ROW_RESERVED_ERE, read from it at build time (build.rs).
+pub const WATCH_KEY_ERE: &str = env!("FLEET_WATCH_KEY_ERE");
+pub const WATCH_ROW_RESERVED_ERE: &str = env!("FLEET_WATCH_ROW_RESERVED_ERE");
+
+/// fleet-bench's `: "${NAME:=default}"` lines for SETTINGS, to eval.
+pub fn settings_sh() -> String {
+    SETTINGS
+        .iter()
+        .map(|(k, v)| format!(": \"${{{k}:={v}}}\"\n"))
+        .collect()
+}
+
+/// This process's environment, as the `var` that setting and Ctx::from_env read.
+pub fn process_env(name: &str) -> Option<String> {
+    std::env::var(name).ok()
+}
+
+/// `var(name)` when set and not empty, as bash's `${NAME:-...}` reads it.
+fn nonempty(var: &dyn Fn(&str) -> Option<String>, name: &str) -> Option<String> {
+    var(name).filter(|v| !v.is_empty())
+}
+
+/// A setting as bash's `${NAME:-default}` reads it: `var(NAME)` when set and not empty, else its
+/// SETTINGS default with `$HOME` from `var`.
+pub fn setting(name: &str, var: &dyn Fn(&str) -> Option<String>) -> Result<String, String> {
+    if let Some(v) = nonempty(var, name) {
+        return Ok(v);
+    }
+    let d = SETTINGS
+        .iter()
+        .find(|(k, _)| *k == name)
+        .map(|(_, d)| *d)
+        .ok_or_else(|| format!("{name} is no triage setting"))?;
+    match d.strip_prefix("$HOME/") {
+        None => Ok(d.into()),
+        Some(rest) => match nonempty(var, "HOME") {
+            Some(h) => Ok(format!("{h}/{rest}")),
+            None => Err(format!("{name} is unset and HOME is not set")),
+        },
+    }
 }
 
 /// What every routes op reads: the paths and settings the bash took from fleet-bench's globals.
@@ -178,35 +257,38 @@ impl Ctx {
         }
     }
 
-    /// The route table's lines as triage_line reads them: only newline-ended lines (`while read`),
-    /// none with an empty or `#` ERE or an empty fix. An unreadable table has none.
+    /// The Ctx fleet-bench would build: each setting from `var` else its default, TRIAGE_WATCHES
+    /// else `watches` (the store registry's, which the caller resolves), the built-in EREs.
+    pub fn from_env(var: &dyn Fn(&str) -> Option<String>, watches: &str) -> Result<Ctx, String> {
+        let s = |n| setting(n, var);
+        let skills = s("TRIAGE_SYSTEM_SKILLS")?;
+        let system_skills = skills
+            .parse()
+            .map_err(|_| format!("TRIAGE_SYSTEM_SKILLS is not a whole number: {skills}"))?;
+        let watches = nonempty(var, "TRIAGE_WATCHES").unwrap_or_else(|| watches.into());
+        Ok(Ctx::new(
+            &s("TRIAGE_ROUTES")?,
+            &watches,
+            &s("TRIAGE_WATCH_STATE")?,
+            &s("BENCH_SKILLS_DIR")?,
+            system_skills,
+            &s("TRIAGE_ALERT_WATCH")?,
+            &s("BENCH_NOTES_CMD")?,
+            WATCH_KEY_ERE,
+            WATCH_ROW_RESERVED_ERE,
+        ))
+    }
+
+    /// Reads the route table now, failing on an unreadable one (as `triage --route` does) rather
+    /// than finding no line for any key.
+    pub fn load_table(&mut self) -> Result<(), String> {
+        self.table = Some(read_table(&self.routes)?);
+        Ok(())
+    }
+
     fn table(&mut self) -> &[Line] {
         if self.table.is_none() {
-            let text = std::fs::read(&self.routes)
-                .map(|b| String::from_utf8_lossy(&b).into_owned())
-                .unwrap_or_default();
-            let lines: Vec<&str> = match text.rfind('\n') {
-                Some(i) => text[..i].split('\n').collect(),
-                None => Vec::new(),
-            };
-            let parsed = lines
-                .iter()
-                .filter_map(|l| {
-                    let f = tab_read(l, 5);
-                    if f[0].is_empty() || f[0].starts_with('#') || f[3].is_empty() {
-                        return None;
-                    }
-                    Some(Line {
-                        ere: Ere::new(&f[0]),
-                        re: f[0].clone(),
-                        route: f[1].clone(),
-                        skill: f[2].clone(),
-                        fix: f[3].clone(),
-                        tags: f[4].clone(),
-                    })
-                })
-                .collect();
-            self.table = Some(parsed);
+            self.table = Some(table_of(&self.routes));
         }
         self.table.as_deref().unwrap_or_default()
     }
@@ -299,7 +381,10 @@ impl Ctx {
         if re.is_empty() {
             return String::new();
         }
-        let line = first_red_line(&format!("{}/{watch}.out", self.state));
+        let line = red_lines(&format!("{}/{watch}.out", self.state))
+            .into_iter()
+            .next()
+            .unwrap_or_default();
         Ere::new(&re)
             .group(&line, 1)
             .chars()
@@ -655,7 +740,7 @@ fn split_tags(tags: &str) -> (String, String) {
 
 /// `<dir>/*<ext>` as bash globs it: no dot-names, in the locale's order, each with its name less
 /// `ext`; an entry that does not exist (a dangling link) is skipped, as `[ -e ]` skips it.
-fn listed(dir: &str, ext: &str) -> Vec<(String, String)> {
+pub(crate) fn listed(dir: &str, ext: &str) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = std::fs::read_dir(dir)
         .map(|rd| {
             rd.filter_map(Result::ok)
@@ -745,22 +830,85 @@ mod tests {
     use super::*;
     use crate::test_util::{write, Scratch};
 
-    const KEY_ERE: &str = r"^(check\(watch\): ([A-Za-z0-9._-]+)|[^ :()]+\([^ :()]+\): ([A-Za-z0-9._-]+) flipped red [0-9]{4}-[0-9]{2}-[0-9]{2})";
-    const RESERVED: &str = r"^(check\([a-z0-9-]+\)|fix\((hold|logs|unit|runner)\))$";
-
+    /// A Ctx from_env reads off a scratch dir: its notes command does not exist, the rest defaults.
     fn ctx(s: &Scratch) -> Ctx {
         let d = s.0.display().to_string();
-        Ctx::new(
-            &format!("{d}/routes"),
-            &format!("{d}/watches"),
-            &format!("{d}/state"),
-            &format!("{d}/skills"),
-            6,
+        let var = |k: &str| match k {
+            "TRIAGE_ROUTES" => Some(format!("{d}/routes")),
+            "TRIAGE_WATCH_STATE" => Some(format!("{d}/state")),
+            "BENCH_SKILLS_DIR" => Some(format!("{d}/skills")),
+            "BENCH_NOTES_CMD" => Some("no-such-notes-command".into()),
+            _ => None,
+        };
+        Ctx::from_env(&var, &format!("{d}/watches")).unwrap()
+    }
+
+    #[test]
+    fn settings_default_as_bash_reads_them() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |k: &str| {
+                pairs
+                    .iter()
+                    .find(|(n, _)| *n == k)
+                    .map(|(_, v)| v.to_string())
+            }
+        };
+        let home = env(&[("HOME", "/h"), ("TRIAGE_ALERT_WATCH", "")]);
+        assert_eq!(
+            setting("TRIAGE_ROUTES", &home).unwrap(),
+            "/h/.config/agentctl/triage-routes"
+        );
+        assert_eq!(
+            setting("TRIAGE_ALERT_WATCH", &home).unwrap(),
             "alertmanager-fleet",
-            "no-such-notes-command",
-            KEY_ERE,
-            RESERVED,
-        )
+            "an empty value takes the default, as bash's := does"
+        );
+        let set = env(&[("TRIAGE_ROUTES", "/r"), ("TRIAGE_WATCHES", "/w")]);
+        assert_eq!(setting("TRIAGE_ROUTES", &set).unwrap(), "/r");
+        assert!(setting("TRIAGE_WATCH_STATE", &set).is_err(), "no HOME");
+        assert!(setting("NOT_ONE", &home).is_err());
+        let c = Ctx::from_env(&home, "/store/watches").unwrap();
+        assert_eq!((c.watches.as_str(), c.system_skills), ("/store/watches", 6));
+        let c = Ctx::from_env(&env(&[("HOME", "/h"), ("TRIAGE_WATCHES", "/w")]), "/s").unwrap();
+        assert_eq!(c.watches, "/w");
+        let bad = env(&[("HOME", "/h"), ("TRIAGE_SYSTEM_SKILLS", "six")]);
+        assert!(Ctx::from_env(&bad, "/s").is_err());
+    }
+
+    #[test]
+    fn settings_sh_is_safe_to_eval() {
+        let sh = settings_sh();
+        assert_eq!(sh.lines().count(), SETTINGS.len());
+        assert!(sh.starts_with(": \"${TRIAGE_ROUTES:=$HOME/.config/agentctl/triage-routes}\"\n"));
+        for (k, v) in SETTINGS {
+            assert!(
+                k.bytes().all(|b| b.is_ascii_uppercase() || b == b'_'),
+                "{k}"
+            );
+            let rest = v.strip_prefix("$HOME/").unwrap_or(v);
+            assert!(
+                !rest.contains(['$', '"', '`', '\\', '}', '\n']),
+                "{k}'s default holds a shell character: {v}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_built_in_eres_read_board_keys() {
+        let c = Ctx::from_env(&|k: &str| (k == "HOME").then(|| "/h".to_string()), "/s").unwrap();
+        assert_eq!(
+            c.key_watch("check(watch): spend tripped").as_deref(),
+            Some("spend")
+        );
+        assert_eq!(
+            c.key_watch("fix(x): deploy flipped red 2026-01-01")
+                .as_deref(),
+            Some("deploy")
+        );
+        assert_eq!(c.key_watch("fix(x): deploy failed"), None);
+        assert!(c.reserved_ere.is_match("check(watch)"));
+        assert!(c.reserved_ere.is_match("fix(hold)"));
+        assert!(!c.reserved_ere.is_match("fix(spend)"));
     }
 
     fn routes(s: &Scratch, lines: &[&str]) {
@@ -782,23 +930,25 @@ mod tests {
     }
 
     #[test]
-    fn the_first_red_line_is_red_then_a_credential_then_the_last_line() {
-        let s = Scratch::new("routes-red");
-        let p = s.0.join("w.out").display().to_string();
-        write(&s.0.join("w.out"), "TRIP x\nRED one\nRED two\n");
-        assert_eq!(first_red_line(&p), "RED one");
-        write(
-            &s.0.join("w.out"),
-            "a LOW probe=1 detail=x\nb EXPIRED probe=2 gap: y\nc NO_CREDS probe=3 detail=z\n",
+    fn routed_texts_take_the_first_matching_line() {
+        let s = Scratch::new("routes-routed");
+        routes(
+            &s,
+            &[
+                "# comment\tx\ty\tz",
+                "^fix\\(a\tagent\t-\tfix-a",
+                "a\thuman:k\t-\tfix-b",
+                "nofix\tagent\t-\t",
+            ],
         );
+        let t = table_of(&s.0.join("routes").display().to_string());
+        assert_eq!(t.len(), 2, "a comment and an empty fix are no lines");
         assert_eq!(
-            first_red_line(&p),
-            "c NO_CREDS probe=3",
-            "LOW ranks below, gap lines go"
+            routed(&t, "fix(a): x\nbare a\n\nnone\n", None),
+            "agent\tfix(a): x\nhuman:k\tbare a\n"
         );
-        write(&s.0.join("w.out"), "first\nlast\n  \n");
-        assert_eq!(first_red_line(&p), "last");
-        assert_eq!(first_red_line("/no/such/file"), "");
+        assert_eq!(routed(&t, "none", Some("-")), "-\tnone\n");
+        assert!(table_of("/no/such").is_empty());
     }
 
     #[test]

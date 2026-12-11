@@ -774,10 +774,11 @@ holder_row() {
 
 # hosts_write -- the workers as `hosts --json` reads them, then this machine while it holds the lease (holder_row), one
 # JSON array in HOSTS_SNAP, beside the candidates snapshot: hub-core's bar reads each machine's max_live and free
-# slots from it (hub_core::bar, its `hosts`), so no view runs ssh. After the pass, from the probe it and headroom
-# hold: a worker neither probed has a null free. A kick that probed writes it too (cmd_kick), so a worker's reason
-# is as old as the newest probe, each row's `probed`, not the last full pass (ar-7915). With --kick each row's
-# fails is the last snapshot's, which only a pass re-reads: a fresh one is a week of done items on every kick.
+# slots from it (hub_core::bar, its `hosts`), so no view runs ssh. A pass writes it right after its probe (cmd_run)
+# and again at its end, from the probe and headroom: a worker neither probed has a null free. A kick that probed
+# writes it too, beside a pass as well (cmd_kick), so a worker's reason is as old as the newest probe, each row's
+# `probed`, never the last pass that reached its end (ar-7915, ar-8793). With --kick each row's fails is the last
+# snapshot's, which only a pass's first write re-reads: a fresh one is a week of done items on every kick.
 # Written whole or not at all: worker rows that do not build leave the last one, whose age the bar names. A holder row
 # that does not build is left out and said, so it never holds back the workers' rows.
 hosts_write() {
@@ -792,8 +793,27 @@ hosts_write() {
   rm -f "$HOSTS_SNAP.$$"; say "hosts snapshot: the rows did not build, the last one is left as it was"; return 1
 }
 
+# hosts_probe_write -- the pass's write of the hosts snapshot right after its probe (cmd_run). Written only at the
+# pass's end, a pass the unit killed at its RuntimeMaxSec or still in its judge wrote none, and the bar dropped every
+# worker's slot for an hour (2026-12-10, ar-8793). Its holder row is the last pass's headroom until the end write. The
+# snapshot's mtime goes to $HOSTS_SNAP.pass, which tells the end write whether a kick wrote since.
+hosts_probe_write() {
+  rm -f "$HOSTS_SNAP.pass"
+  hosts_write && stat -c %.9Y "$HOSTS_SNAP" > "$HOSTS_SNAP.pass" 2>/dev/null
+}
+
+# hosts_end_write -- the pass's end write of the hosts snapshot (main): this pass's headroom in the holder row and the
+# starts' slots taken, on the failure rates its probe write read (hosts_probe_write). Left when a kick beside the pass
+# wrote since: its probe is newer, and this one would put the pass's older reasons back (ar-8793). A pass whose probe
+# write did not land writes it whole.
+hosts_end_write() {
+  local at; at=$(cat "$HOSTS_SNAP.pass" 2>/dev/null) || at=; rm -f "$HOSTS_SNAP.pass"
+  [ -z "$at" ] || [ "$(stat -c %.9Y "$HOSTS_SNAP" 2>/dev/null)" = "$at" ] || return 0
+  hosts_write ${at:+--kick}
+}
+
 # cmd_hosts [--json] [--live] -- who holds the fleet lease (fleet-lease status), then each worker in the
-# roster, as a pass would read it now. The workers' rows are the last pass's (HOSTS_SNAP) while it is younger than
+# roster, as a pass would read it now. The workers' rows are the newest probe's (HOSTS_SNAP) while it is younger than
 # DISPATCH_KEPT_MIN: a read now probes every worker, 66 s on the lease holder at load 30 (2026-12-08, ar-7988). That
 # kept read has no lease status, holder room, stuck count (the pass runs no ssh for it) or unplaceable items; --live
 # reads now.
@@ -802,7 +822,7 @@ cmd_hosts() {
   for a in "$@"; do case $a in --json) json=1 ;; --live) live=1 ;; esac; done
   if [ -z "$live" ] && rows=$(kept_read "$HOSTS_SNAP" "$DISPATCH_KEPT_MIN" '.[] | select(.holder != true)'); then
     if [ -n "$json" ]; then [ -z "$rows" ] || printf '%s\n' "$rows"; return 0; fi
-    [ -n "$rows" ] && hosts_text <<<"$rows" || say "no fleet workers in the last pass's snapshot"
+    [ -n "$rows" ] && hosts_text <<<"$rows" || say "no fleet workers in the last snapshot"
     kept_said "$HOSTS_SNAP" ', with the lease status, stuck starts and the queued items no worker can take'
     return 0
   fi

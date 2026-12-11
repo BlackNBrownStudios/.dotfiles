@@ -890,7 +890,7 @@ fn print_releases(a: &mut App, section: Option<String>, w: usize, out: &mut impl
         .extend(queue_error.map(|e| hub_core::display::Shown::note(&e)));
     let on = a.rv.on();
     let mut lines = vec![innertabs::strip(
-        releases::tab(),
+        innertabs::of("releases"),
         on,
         &releases::flagged(&s),
         a.p,

@@ -836,29 +836,14 @@ fn move_start(
     Ok(new_cut)
 }
 
-/// The Sprint count of an open window: its rows still open in the version, of the rows it holds.
-/// `committed` is the snapshot plus every interrupt that entered it, so `open` goes down as a row
-/// closes and both go up only when an interrupt enters.
-#[derive(Debug, Default, Clone, Copy, PartialEq, serde::Serialize)]
-pub(crate) struct Sprint {
-    pub open: usize,
-    pub committed: usize,
-}
+/// The Sprint count of an open window, agent-core's shape (the feed carries it).
+pub(crate) use agent_core::board_feed::Sprint;
 
-impl std::ops::AddAssign for Sprint {
-    fn add_assign(&mut self, o: Sprint) {
-        self.open += o.open;
-        self.committed += o.committed;
-    }
-}
-
-impl Sprint {
-    /// The count of a window's [`tasks`]: every one is committed, the open and doing ones open.
-    pub(crate) fn of(tasks: &[Task]) -> Sprint {
-        Sprint {
-            open: tasks.iter().filter(|t| t.is_open()).count(),
-            committed: tasks.len(),
-        }
+/// The count of a window's [`tasks`]: every one is committed, the open and doing ones open.
+pub(crate) fn sprint_of(tasks: &[Task]) -> Sprint {
+    Sprint {
+        open: tasks.iter().filter(|t| t.is_open()).count(),
+        committed: tasks.len(),
     }
 }
 
@@ -1109,8 +1094,7 @@ pub(crate) fn page(dir: &Path, cur: V) -> Result<Page> {
 /// files with an `#at/<date>/<HHMM>` gate): held until its time, queued once the time has come,
 /// building while a session has it (`[/]`), built when it closed. `None` when no cut row names
 /// the project: nothing is queued to build it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Build {
     None,
     Held,
@@ -1120,13 +1104,22 @@ pub(crate) enum Build {
 }
 
 impl Build {
-    fn word(self) -> &'static str {
+    /// Its name in the feed ([`agent_core::board_feed::SprintLine`]'s `build`).
+    pub(crate) fn name(self) -> &'static str {
         match self {
-            Build::None => "-",
+            Build::None => "none",
             Build::Held => "held",
             Build::Queued => "queued",
             Build::Building => "building",
             Build::Built => "built",
+        }
+    }
+
+    /// Its word in a sprint line: `-` with no cut row.
+    fn word(self) -> &'static str {
+        match self {
+            Build::None => "-",
+            b => b.name(),
         }
     }
 }
