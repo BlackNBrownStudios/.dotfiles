@@ -288,6 +288,51 @@ esac; exit 0'
   assert_equal "$(grep -c 'takes ar-92' "$SANDBOX/orphan.md")" 1
 }
 
+# in_flight_loose_plan -- a plan with an open phase whose chain is in flight (an active item names it), and an open
+# #of/<its epic> row nothing takes: the 12 loose rows of 2026-12-11 (ar-9122).
+in_flight_loose_plan() {
+  loose_plan '- [x] P1 one\n- [ ] P2 two'
+  stub agent-queue 'case "$*" in
+"list --json --state active"|"list --json --state all") echo "{\"slug\":\"item-a\",\"plan\":\"$SANDBOX/orphan.md\",\"row\":\"ar-90\",\"task\":\"Phase 2 of the plan x\"}" ;;
+add*) echo "add $*" >> "$NOTES_FIXTURE/aq-adds"; echo "held orphan-p3 -> game:gm-1"; exit 5 ;;
+esac; exit 0'
+  loose_row ar-91 ar-9 'fix(x): found under the epic'
+}
+
+@test "reconcile_plans takes the loose row of a plan with an open phase and its chain in flight, once (ar-9122)" {
+  in_flight_loose_plan
+  run plans_loose
+  assert_output --partial '"row":"ar-91"'
+  run reconcile_plans
+  assert_success
+  assert_equal "$(adds)" 1
+  grep -qxF -- '- [ ] P3 close out ar-91: fix(x): found under the epic (takes ar-91)' "$SANDBOX/orphan.md"
+  grep -q 'filed orphan.md a phase for each loose row (ar-91)' "$FLEET_DISPATCH_JOURNAL"
+  # the KPI reads 0: nothing is loose after the pass
+  run plans_loose
+  assert_success
+  assert_output ''
+  # a second pass: the item still carries the chain, the row is taken, nothing more is filed
+  run reconcile_plans
+  assert_equal "$(adds)" 1
+  assert_equal "$(grep -c 'takes ar-91' "$SANDBOX/orphan.md")" 1
+}
+
+@test "reconcile_plans leaves the loose rows of a plan its session holds: the file unchanged, nothing filed (ar-9122)" {
+  in_flight_loose_plan
+  stub agent-ask 'echo gone-session'
+  local before; before="$(cat "$SANDBOX/orphan.md")"
+  run reconcile_plans
+  assert_success
+  assert_equal "$(adds)" 0
+  assert_equal "$(cat "$SANDBOX/orphan.md")" "$before"
+  # NEGATIVE CONTROL: the session gone, the same pass takes the row
+  stub agent-ask 'echo other-session'
+  run reconcile_plans
+  assert_equal "$(adds)" 1
+  grep -q '(takes ar-91)' "$SANDBOX/orphan.md"
+}
+
 @test "an unreadable board or chain event log: plan_open_loose_rows fails and reconcile_plans files nothing (P3)" {
   loose_plan
   loose_row ar-91 ar-9 'fix(x): the loose one'
@@ -712,7 +757,7 @@ esac; exit 0'
   plan_phase_append "$SANDBOX/bs.md" 'P2 close out ar-1: C:\new\temp (takes ar-1)'
   grep -qxF -- '- [ ] P2 close out ar-1: C:\new\temp (takes ar-1)' "$SANDBOX/bs.md"
   assert_equal "$(wc -l < "$SANDBOX/bs.md")" 7
-  # no ## Phases section: plans_orphaned does not return the plan for its loose rows
+  # no ## Phases section: reconcile_loose leaves the plan and its loose rows to the KPI
   loose_plan
   sed -i '/^## Phases/,$d;/^epic:/d' "$SANDBOX/orphan.md"
   : > "$NOTES_FIXTURE/board.rows"
