@@ -564,6 +564,8 @@ declare -gA SCOPE_REPO=()
 # An answer of any kind, even a failed command, is a live host, and a miss counts only while this
 # machine reaches the store's origin (store-sync-age): a dispatcher cut off reads every worker as down.
 declare -gA REAP_HOST=()
+# oom_killed's answer per item this reap (lib/hosts.sh): 1 its agent scope ended on an OOM kill, else 0.
+declare -gA REAP_OOM=()
 
 # HUMAN_ASK_JQ (lib/human-ask.sh) holds the item tests: human_ask reads `asker:`, which dispatch stamps at promote from
 # notes' chain event log (asker_map, below).

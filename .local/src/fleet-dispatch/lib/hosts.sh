@@ -958,14 +958,34 @@ booted_since() {
   [ "$(stat -c %Y "$DIR/host-live/$2" 2>/dev/null || echo 0)" -lt "$b" ]
 }
 
-# host_down <host> <slug> <started> -- exit 0 when the item's run went with its fleet worker: lost (host_lost) or
-# rebooted since the run started (booted_since). An item with no host has no worker to lose.
-host_down() { [ -n "$1" ] && { host_lost "$1" || booted_since "$1" "$2" "$3"; }; }
+# oom_killed <host> <slug> <started> -- exit 0 when the item's agent scope on that fleet worker ended "Failed with
+# result 'oom-kill'" since the run started: systemd-oomd (or the kernel) killed the session for the host's memory, and
+# the run did nothing wrong. claude-acct names the scope agent-<project>-<item>-<pid>.scope, each part systemd-escaped
+# (fleet acct/launch.rs unit_part: ar-8589 is ar\x2d8589), so the glob finds the item's scopes on the worker. Read
+# once a reap per item (REAP_OOM). A worker that does not answer, or a start that does not parse, is no witness.
+# hp-victus's oomd killed ar-8589's whole scope at 06:31Z on 2026-12-11 under memory pressure on its 9G slice, and
+# reap closed it failed stopped (ar-9026).
+oom_killed() {
+  local s u
+  if [ -z "${REAP_OOM[$2]+set}" ]; then
+    REAP_OOM[$2]=0
+    [ -n "$1" ] && [ -n "$3" ] && s=$(date -d "$3" +%s 2>/dev/null) && u=$(systemd-escape -- "$2" 2>/dev/null) &&
+      fleet_host_run "$1" journalctl --user -u "agent-*-$u-*.scope" --since "@$s" -q -o cat --no-pager 2>/dev/null |
+        grep -q "Failed with result .oom-kill." && REAP_OOM[$2]=1
+  fi
+  [ "${REAP_OOM[$2]}" = 1 ]
+}
 
-# lost_why <host> -> how settle_item's lost note says that worker went: nothing for one host_lost gave up on (the
-# note's default names DISPATCH_HOST_DEAD), the boot for one that rebooted.
+# host_down <host> <slug> <started> -- exit 0 when the item's run went with its fleet worker: lost (host_lost),
+# rebooted since the run started (booted_since), or its scope OOM-killed (oom_killed). An item with no host has no worker to lose.
+host_down() { [ -n "$1" ] && { host_lost "$1" || booted_since "$1" "$2" "$3" || oom_killed "$1" "$2" "$3"; }; }
+
+# lost_why <host> <slug> <started> -> how settle_item's lost note says the run went, in host_down's order: nothing
+# for a worker host_lost gave up on (the note's default names DISPATCH_HOST_DEAD), reboot, or oom.
 lost_why() {
-  local b
-  b=$(host_btime "$1") || return 0
-  echo "which booted at $(date -ud "@$b" +%FT%TZ) after the run started"
+  [ -n "$1" ] || return 0
+  if host_lost "$1"; then :
+  elif booted_since "$1" "$2" "$3"; then echo reboot
+  elif oom_killed "$1" "$2" "$3"; then echo oom
+  fi
 }

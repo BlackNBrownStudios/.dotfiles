@@ -41,7 +41,7 @@ reap_settle() {
   if item_restarted "$1" "$2" "$3" "$4"; then
     reap_seen "$1"; logline "reaped $5: queue item $1 left: it was started again during this pass"; return 0
   fi
-  settle_item "$1" "$5" "${6:-}" "$(lost_why "${6:-}")"
+  settle_item "$1" "$5" "${6:-}" "$(lost_why "${6:-}" "$1" "$4")"
   settle_row "$1"
 }
 
@@ -874,23 +874,28 @@ settle_item() {
       echo "queue item $1 $info ($2 ended)"
       return 0
     fi
-    # Its host is lost (host_lost, or booted_since: the third argument, and the fourth says how): the run went with the machine, so a running or
+    # Its host is lost (host_down: the third argument, and the fourth says how, lost_why): the run went with the machine, or its memory, so a running or
     # waiting item with its work unfinished goes back to queued/, and the next pass starts it on a node
     # that answers. `salvage:` takes the branch the run's Stop hook last pushed (`branch:`), unless a PR
     # holds the work (pr_line), and `lost:` names the host and the run's Claude sessions: the new brief
     # says where the run was (lost_line), and a session it names that wakes with its host is told to stop
     # (10-git-workflow.sh). A review item is parked, not running: own_parked_pr owns its PR.
     if [ -n "${3:-}" ] && { [ "$st" = running ] || [ "$st" = waiting ]; }; then
-      local br sids
+      local br sids cause="host $3 lost" said="its host $3 is lost" was="lost with its host $3, unanswered for ${DISPATCH_HOST_DEAD}s"
+      case ${4:-} in
+        reboot) cause+=" to a reboot"; said+=" to a reboot"
+          was="lost with its host $3, which booted at $(date -ud "@$(host_btime "$3")" +%FT%TZ) after the run started" ;;
+        oom) cause="oom-killed on $3"; said=$cause; was="oom-killed on $3: its agent scope ended Failed with result 'oom-kill'" ;;
+      esac
       agent-queue move "$1" queued --cause lost --if "$st" >/dev/null || return 0
       br=$(jq -r 'select((.pr // "") == "") | .branch // empty' <<<"$it")
       sids=$(jq -r '.sessions // ""' <<<"$it")
       agent-queue set "$1" "lost=$3${sids:+ $sids}" ${br:+"salvage=$br"} >/dev/null ||
         logline "reaped $2: queue item $1 requeued, but lost: and salvage: did not record: its next brief starts from the trunk"
-      note_add "$1" "$it" "session $2 lost with its host $3, ${4:-unanswered for ${DISPATCH_HOST_DEAD}s}; requeued from ${br:-${pr:-the trunk}}"
-      dispatch_event reaped "$(jq -r '.project // empty' <<<"$it")" "host $3 lost${4:+ to a reboot}" --item "$1" --why "item was $st"
-      logline "reaped $2: host $3 lost${4:+ to a reboot}, queue item $1 requeued from ${br:-${pr:-the trunk}}"
-      echo "requeued queue item $1 (its host $3 is lost${4:+ to a reboot})"
+      note_add "$1" "$it" "session $2 $was; requeued from ${br:-${pr:-the trunk}}"
+      dispatch_event reaped "$(jq -r '.project // empty' <<<"$it")" "$cause" --item "$1" --why "item was $st"
+      logline "reaped $2: $cause, queue item $1 requeued from ${br:-${pr:-the trunk}}"
+      echo "requeued queue item $1 ($said)"
       return 0
     fi
   fi
@@ -1335,7 +1340,7 @@ reap_done_rows() {
 
 reap_once() {
   local s slug server sess _by project area state _weight agent started sids host want waits='' seen='' gone live lost active=()
-  unset REAP_PANEL REAP_LOST FRESH_QUEUE REAP_WATCH_BUSY; REAP_HOST=()
+  unset REAP_PANEL REAP_LOST FRESH_QUEUE REAP_WATCH_BUSY; REAP_HOST=(); REAP_OOM=()
   fleet_hosts >/dev/null   # once, so each session_live subshell inherits the roster
   reap_done_rows; pass_mark "reap rows"
   reap_jobs; pass_mark "reap jobs"
@@ -1350,7 +1355,7 @@ reap_once() {
     # (reap_confirm), and until then the item is left as it is: its Claude is not read as live either.
     # A fleet worker that does not answer says nothing on one reap, so its item stays as it is; one
     # that has not answered for DISPATCH_HOST_DEAD (host_lost) is lost, its session with it, and its
-    # item is re-queued to a node that answers (settle_item), as is one a reboot ended (booted_since). A live session on a worker is beyond this agent-panel's
+    # item is re-queued to a node that answers (settle_item), as is one a reboot or an OOM kill ended (host_down). A live session on a worker is beyond this agent-panel's
     # sight: its tmux session is the witness (its pane ends with its claude), else that worker's Claude (host_item_gone).
     # A conversation a lost pane record still holds (by the item's Claude first: restoring) is owed a
     # reopen by restore, so its absence is no witness, and clears any miss, until restore consumes the
