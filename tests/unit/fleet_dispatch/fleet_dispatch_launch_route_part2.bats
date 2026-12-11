@@ -240,6 +240,22 @@ bats_require_minimum_version 1.5.0
 }
 
 
+@test "hosts names the workflow scope for a needs:workflow-scope item when no worker lists ghwf, not the harness (ar-9058)" {
+  mkdir -p "$SANDBOX/repos/game"
+  project game beta "$SANDBOX/repos/game"
+  worker '2.0 16 1 50'
+  queued_item wf-item low "$(date -u +%FT%TZ)" needs:workflow-scope
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
+  assert_success
+  assert_output --partial 'unplaceable: game, 1 queued item: held for the workflow scope (needs:workflow-scope): no worker lists ghwf in its kit; run gh auth refresh -s workflow on a worker that takes game'
+  refute_output --partial 'no worker runs'
+  # Negative control: a worker whose kit lists ghwf takes it, so nothing is unplaceable.
+  worker '2.0 16 1 50' true '[]' '[]' 'claude codex opencode srt ghwf'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
+  assert_success
+  refute_output --partial unplaceable
+}
+
 @test "a worker whose probe finds no checkout of a repo it lists takes no item of it, and hosts says so" {
   # 2026-11-24 (ar-5245): razer-laptop listed unity-core-playground but never cloned it, so every pass placed
   # an item there and its wt died with "not a directory", leaving the item queued for the next pass.
