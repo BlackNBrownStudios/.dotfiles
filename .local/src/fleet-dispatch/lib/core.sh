@@ -539,11 +539,14 @@ lease_guard() {
   return "$rc"
 }
 
-# reads_here -- rc 0 when this machine answers stats, starved, headroom and hosts: unless another machine holds the fleet lease
+# reads_here -- rc 0 when this machine answers stats, starved, headroom, hosts and row-state: unless another machine holds the fleet lease
 # (held rc 1), or this call is the hop from another machine (FLEET_DISPATCH_HOP). They count what the holder's
 # passes wrote; this machine's copy is its last tenure's, so off the holder they read days-old numbers as
 # current (the workstation, 2026-12-07, ar-7982). No holder known (rc 2) answers here, as fleet-bench's
-# pipeline_record does: no machine has fresher numbers to read.
+# pipeline_record does: no machine has fresher numbers to read. row-state hops for another reason: which projects dispatch lists
+# rests on this machine's checkouts (unlisted_projects), so hp-victus read 73 unowned rows of projects it never cloned
+# against the holder's 1 (2026-12-11, ar-9000). It reads the holder's board copy, so a notes edit here shows once notes sync
+# carries it there.
 reads_here() {
   [ -z "${FLEET_DISPATCH_HOP:-}" ] || return 0
   fleet-lease held >/dev/null 2>&1
@@ -631,7 +634,7 @@ main() {
   case "${1:-}" in
     run) run_args "${@:2}" || return $(($? == 2 ? 2 : 0)); lease_guard "$1" || return $(($? == 2)) ;;   # flags first (--help answers on any machine); another holder is no fault, a lease no remote can say is
     kick) lease_guard "$1" || return $(($? == 2)) ;;   # the kick unit and the pass share the lease, and its rcs
-    reap | start | fill | promote | pull-after | route | adopt-prs) lease_guard "$1" || return 1 ;; stats | starved | headroom | hosts) reads_here || { holder_hop "$@"; return; } ;;
+    reap | start | fill | promote | pull-after | route | adopt-prs) lease_guard "$1" || return 1 ;; stats | starved | headroom | hosts | row-state) reads_here || { holder_hop "$@"; return; } ;;
   esac
   case "${1:-}" in
     run)
