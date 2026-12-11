@@ -1,0 +1,11 @@
+name: probe ar-9047 rust-4core
+# Throwaway probe, never merged: proves the arc-repo-dotfiles-rust set starts a 4-core pod (home-config#2386).
+on:
+  push:
+    branches: [probe-ar9047-rust-4core]
+jobs:
+  probe:
+    runs-on: [self-hosted, linux, x64, rust-4core]
+    timeout-minutes: 30
+    steps:
+      - run: echo "nproc $(nproc) CI_CPU_MILLI ${CI_CPU_MILLI:-unset} host ${NODE_NAME:-$(hostname)}"
