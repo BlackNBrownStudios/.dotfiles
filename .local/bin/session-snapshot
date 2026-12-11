@@ -107,7 +107,7 @@ cmd_down() {
       say "$r already held, left as it is"
     elif [ "$dry" = 1 ]; then
       say "would hold $r: $why"
-    elif agent-hold set "$r" --by session-snapshot --kind resource "$why" >/dev/null; then
+    elif agent-hold set "$r" --by session-snapshot --kind resource --until "+23 hours" "$why" >/dev/null; then
       set+=("$r-hold")
     else
       for w in "${set[@]}"; do undo "$w"; done

@@ -358,6 +358,44 @@ STUB
   assert_line 'granted_ask: '
 }
 
+@test "inside a session, set --kind resource needs --until at most 24h; --by human, agent-ask and a load hold are as before (ar-8461)" {
+  run env AGENT_QUEUE_ITEM=ar-1 "$HOLD" set foo --kind resource "x"
+  assert_failure 2
+  assert_output --partial 'needs --until'
+  run env AGENT_QUEUE_ITEM=ar-1 "$HOLD" set foo --kind resource --until released "x"
+  assert_failure 2
+  run env AGENT_QUEUE_ITEM=ar-1 "$HOLD" set foo --kind resource --until '+25 hours' "x"
+  assert_failure 2
+  # dispatch and the runners holds default to resource, so they need it too
+  run env AGENT_QUEUE_ITEM=ar-1 "$HOLD" set dispatch "x"
+  assert_failure 2
+  [ ! -e "$AGENT_HOLD_DIR/foo" ]
+  [ ! -e "$AGENT_HOLD_DIR/dispatch" ]
+  run env AGENT_QUEUE_ITEM=ar-1 "$HOLD" set foo --kind resource --until '+2 hours' "x"
+  assert_success
+  run "$HOLD" list --kind resource
+  assert_output --partial $'foo\t'
+  # a live setter sets it again to extend it
+  run env AGENT_QUEUE_ITEM=ar-1 "$HOLD" set foo --kind resource --until '+5 hours' "x, longer"
+  assert_success
+  # once the until passes, list reads it released
+  sed -i "s/^until: .*/until: $(date -d '-1 minute' +%Y-%m-%dT%H:%M:%S%z)/" "$AGENT_HOLD_DIR/foo"
+  run "$HOLD" list --kind resource
+  refute_output --partial $'foo\t'
+  run "$HOLD" list --expired
+  assert_output --partial $'foo\t'
+  # the same set outside a session, a load hold, agent-ask's hold and the human's own are unchanged
+  run "$HOLD" set bar --kind resource "x"
+  assert_success
+  run env AGENT_QUEUE_ITEM=ar-1 "$HOLD" set hot "x"
+  assert_success
+  run env AGENT_QUEUE_ITEM=ar-1 "$HOLD" set human-abc --kind resource --by agent-ask "the human must: x"
+  assert_success
+  run env AGENT_QUEUE_ITEM=ar-1 "$HOLD" set mine --kind resource --by human --until '+2 hours' "x"
+  assert_failure 2
+  assert_output --partial '--quote'
+}
+
 @test "a hold on one resource leaves another free" {
   "$HOLD" set unity-tests --by c "hot"
   run "$HOLD" check gpu
