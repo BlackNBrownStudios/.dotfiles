@@ -216,7 +216,7 @@ realrepo() {
   # the real lint.sh, shellcheck pointed at a path that does not exist
   # only the shellcheck lines are asserted: the house rules scan the whole tree and may fail for their own reasons
   LINT_SHELLCHECK_BIN=/nonexistent/shellcheck run --separate-stderr "$REPO/tests/lint.sh" --only "$REPO/tests/lint.sh"
-  [[ "$output" == *"SKIPPED (not installed): shellcheck"* ]]
+  [[ "$output" == *"shellcheck: NOT INSTALLED (skipped)"* ]]
   LINT_REQUIRE_SHELLCHECK=1 LINT_SHELLCHECK_BIN=/nonexistent/shellcheck run --separate-stderr "$REPO/tests/lint.sh" --only "$REPO/tests/lint.sh"
   assert_failure 1
   [[ "$stderr" == *"NOT INSTALLED, and this run requires it"* && "$stderr" == *"pacman -S shellcheck"* ]]

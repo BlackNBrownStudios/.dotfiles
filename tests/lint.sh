@@ -287,7 +287,7 @@ fi
 # middle of the output that nobody reads -- and both exit 0. A skipped gate is not a
 # passing gate, and the summary is where that stops being deniable.
 printf 'lint: ran %s' "$(IFS=,; echo "${ran[*]:-none}")"
-[ "${#skipped[@]}" -gt 0 ] && printf '; SKIPPED (not installed): %s' "$(IFS=,; echo "${skipped[*]}")"
+[ "${#skipped[@]}" -gt 0 ] && printf '; SKIPPED: %s' "$(IFS=,; echo "${skipped[*]}")"
 printf '\n'
 
 exit $rc
