@@ -40,8 +40,9 @@
 # per run), a Forgejo PR (repo `host/owner/repo`, session-outcomes.sh SO_PR_JQ) as a GitHub one. A
 # transcript prints the public ROOT_URL host and the store keys the repo under the project map's
 # `forges.forgejo` host, so a claim's host is first mapped to the store's (so_canon_claims, aliases
-# SO_FORGEJO_HOSTS), and a GitHub claim under a moved repo's old slug to the slug of the project-map
-# tracker whose `github_formerly` lists it. A failed Forgejo read holds back the sessions naming that repo until a later run
+# SO_FORGEJO_HOSTS). A GitHub repo the store does not list that GitHub says moved has its claims and
+# clones put under the slug GitHub answers now (repo_moved, origin-repo.sh) before that slug is read.
+# A failed Forgejo read holds back the sessions naming that repo until a later run
 # reads it; a repo the store does not list has its claims dropped and named, unless the project map
 # lists that repo (so_mapped_repos): then the store's list has a gap, those sessions are held and the
 # run ends STALLED after writing the rest. The report says which.
@@ -480,35 +481,82 @@ cmd_transcript_reads() {
 # sessions' repos, plus every repo with a clone in the project map, where a PR that names a session
 # link may sit. A due session's GitHub repo the store cannot answer for stalls the run; a Forgejo
 # one (the home cluster) holds back only its own sessions; a clone's alone is skipped and reported.
-# A repo the store does not list (a test fixture's o/r in a pr-link or printed URL, or one
+# A GitHub repo the store does not list that moved is read under its new slug (cmd_run_moved). Any other
+# repo the store does not list (a test fixture's o/r in a pr-link or printed URL, or one
 # `schedules-sync repos` lacks) is skipped, its claims are dropped from every line, and the report names it.
 cmd_run_pr_repos() {
-  local work="$1" repo rc unlisted=0
+  local work="$1" repo to unlisted=0
   so_rework_repos "$PROJECT_MAP" > "$work/clones.tsv"
   { cat "$work"/m.*.json; jq -c '{prs: (.prs // [])}' "$work/due.jsonl"; } | jq -r 'select(. != null) | .prs[].repo' |
     sort -u > "$work/repos.due"
   sort -u "$work/repos.due" <(cut -f1 "$work/clones.tsv") > "$work/repos"
-  : > "$work/index.jsonl"; : > "$work/repos.gone"
+  : > "$work/index.jsonl"; : > "$work/repos.gone"; : > "$work/repos.moved"
   while IFS= read -r repo; do
     [ -n "$repo" ] || continue
-    rc=0; "$SCHEDULES" prs "$repo" > "$work/prs.json" 2>"$work/prs.err" || rc=$?
-    if [ "$rc" = 3 ]; then
-      printf '%s\n' "$repo" >> "$work/repos.gone"; continue
-    elif [ "$rc" != 0 ]; then
-      if [[ "$repo" == */*/* ]]; then
-        printf '%s\n' "$repo" >> "$work/fj.held"
-        forge_note="$forge_note; forgejo: $(head -c 160 "$work/prs.err")"
-      elif grep -qixF -- "$repo" "$work/repos.due"; then
-        die_stalled "PR store read of $repo failed: $(head -c 200 "$work/prs.err")"
-      else
-        unlisted=$((unlisted + 1)) list_note="; $((unlisted)) clone repo(s) unlisted, last $repo"
-      fi
-      continue
+    cmd_run_pr_read "$work" "$repo" && continue
+    # A GitHub repo the store does not list may have moved: its claims are read under the slug GitHub answers now.
+    if [[ "$repo" != */*/* ]] && to=$(repo_moved "$repo"); then
+      printf '%s\t%s\n' "$repo" "$to" >> "$work/repos.moved"
+    else
+      printf '%s\n' "$repo" >> "$work/repos.gone"
     fi
-    so_pr_index "$FINAL_DAYS" < "$work/prs.json" | jq -c --arg r "$repo" '{($r): .}' >> "$work/index.jsonl" \
-      || die_stalled "could not index PRs for $repo"
   done < "$work/repos"
+  [ ! -s "$work/repos.moved" ] || cmd_run_moved "$work"
   jq -cs 'add // {}' "$work/index.jsonl" > "$work/index.json" || die_stalled "could not merge the PR indexes"
+}
+
+# cmd_run_pr_read WORK REPO - one repo's PR index into WORK/index.jsonl; rc 3 when the store does not list
+# the repo. Any other failed read is handled here (a Forgejo repo held, a due GitHub repo stalls the run, a
+# clone's repo counted in the caller's unlisted and list_note) and is rc 0.
+cmd_run_pr_read() {
+  local work="$1" repo="$2" rc=0
+  "$SCHEDULES" prs "$repo" > "$work/prs.json" 2>"$work/prs.err" || rc=$?
+  [ "$rc" != 3 ] || return 3
+  if [ "$rc" != 0 ]; then
+    if [[ "$repo" == */*/* ]]; then
+      printf '%s\n' "$repo" >> "$work/fj.held"
+      forge_note="$forge_note; forgejo: $(head -c 160 "$work/prs.err")"
+    elif grep -qixF -- "$repo" "$work/repos.due"; then
+      die_stalled "PR store read of $repo failed: $(head -c 200 "$work/prs.err")"
+    else
+      unlisted=$((unlisted + 1)) list_note="; $((unlisted)) clone repo(s) unlisted, last $repo"
+    fi
+    return 0
+  fi
+  so_pr_index "$FINAL_DAYS" < "$work/prs.json" | jq -c --arg r "$repo" '{($r): .}' >> "$work/index.jsonl" \
+    || die_stalled "could not index PRs for $repo"
+}
+
+# cmd_run_moved WORK - each claim and clone under a moved repo's old slug (WORK/repos.moved, old<TAB>new from
+# repo_moved) put under the slug GitHub answers now, before that slug's store read, so no claim of a moved
+# repo is dropped (ar-8857). A new slug already read is not read again; one the store does not list either
+# is dropped under its new slug, as any unlisted repo is.
+cmd_run_moved() {
+  local work="$1" moves f repo
+  moves=$(jq -Rn '[inputs | split("\t") | {key: (.[0] | ascii_downcase), value: .[1]}] | from_entries' < "$work/repos.moved") ||
+    die_stalled "could not read the moved repos"
+  for f in "$work"/m.*.json "$work/due.jsonl"; do
+    [ -e "$f" ] || continue
+    # bounded: one old -> new pair per moved repo, a handful
+    jq -c --argjson mv "$moves" 'if type == "object" and (.prs | type) == "array"
+        then .prs |= map(if (.repo | type) == "string" then .repo |= ($mv[ascii_downcase] // .) else . end) else . end' \
+      "$f" > "$f.next" && mv "$f.next" "$f" || die_stalled "could not move the claims in $f"
+  done
+  awk -F'\t' -v OFS='\t' 'NR == FNR { mv[tolower($1)] = $2; next } tolower($1) in mv { $1 = mv[tolower($1)] } 1' \
+    "$work/repos.moved" "$work/clones.tsv" > "$work/clones.next" && mv "$work/clones.next" "$work/clones.tsv" ||
+    die_stalled "could not move the clone repos"
+  # bounded: the repos read this run, tens
+  for f in repos repos.due; do
+    awk -F'\t' 'NR == FNR { mv[tolower($1)] = $2; next } { print (tolower($0) in mv) ? mv[tolower($0)] : $0 }' \
+      "$work/repos.moved" "$work/$f" | sort -u > "$work/$f.next" && mv "$work/$f.next" "$work/$f" ||
+      die_stalled "could not move the repos in $f"
+  done
+  # bounded: one store read per new slug; not a pipeline, so the read's notes and die_stalled reach cmd_run
+  while IFS= read -r repo; do
+    jq -e --arg r "$repo" 'has($r)' <(jq -cs 'add // {}' "$work/index.jsonl") >/dev/null && continue
+    grep -qxF -- "$repo" "$work/repos.gone" && continue
+    cmd_run_pr_read "$work" "$repo" || printf '%s\n' "$repo" >> "$work/repos.gone"
+  done < <(cut -f2 "$work/repos.moved" | sort -u)
 }
 
 # cmd_run_unstored WORK - the repos the PR store lacks: held when the project map lists them, else dropped. Sets the caller's list_note (declared in cmd_run).

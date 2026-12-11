@@ -97,12 +97,21 @@ progress_pace() {
       if (!(k in last) || last[k] != v) { last[k] = v; print } }' <(progress_cat)
 }
 
+# live_open_phases -> {<session id>: [its plan's open phase names]} for the live sessions on stdin (live_now): the
+# forecast's names. A fork per session's plan, 0.8 s on hp-victus, so epics_json warms it beside the items read
+# its forecast waits on (ar-8853); bench_read keys it by name alone, as the live sessions are one read a run.
+live_open_phases() {
+  jq -r '[.session_id, .plan_file // ""] | @tsv' | while IFS=$'\t' read -r sid pf; do
+      [ -n "$pf" ] && printf '{"%s":%s}\n' "$sid" "$(plan_session_phases "$pf" | jq -c 'map(select(.state == "open") | .name)')"
+    done | jq -cs 'add // {}'
+}
+
 # forecast_json <now> [queue json lines] [items json lines|"!"] [items] -> one object: the schedule of
 # every open phase, the fleet's all-done-by at both ends of the band, the drain against the
 # last window's flow, the board rows behind the live work, and the agent queue's items placed
 # on the dispatcher's slots ("!" when the queue could not be read, null in .items). A fourth
 # argument `items` says the caller reads only .items (epics): the drain, a flow over every
-# sample, is null then. The live rows and the slots go through
+# sample, is null then. The live rows, their open phases (names) and the slots go through
 # bench_read, so a concurrent section can read them first (epics_json).
 forecast_json() {
   local t="$1" queue="${2:-}" items="${3:-}" f=null live names iphases sc="$SCORES" map=/dev/null slots
@@ -111,9 +120,7 @@ forecast_json() {
   [ -s "$sc" ] || sc=/dev/null
   [ -r "$BENCH_PROJECT_MAP" ] && map=$BENCH_PROJECT_MAP
   slots=$(queue_slots) || slots=''
-  names=$(jq -r '[.session_id, .plan_file // ""] | @tsv' <<<"$live" | while IFS=$'\t' read -r sid pf; do
-      [ -n "$pf" ] && printf '{"%s":%s}\n' "$sid" "$(plan_session_phases "$pf" | jq -c 'map(select(.state == "open") | .name)')"
-    done | jq -cs 'add // {}')
+  names=$(bench_read live_open_phases <<<"$live")
   # an item with `phases:` (agent-queue add --plan) counts those; one that only names its plan, its plan's open phases
   iphases=$( [ "$items" = "!" ] || jq -r 'select((.plan // "") != "" and (.phases // "") == "") | [.slug, .plan] | @tsv' <<<"$items" 2>/dev/null \
     | while IFS=$'\t' read -r slug pf; do
@@ -220,8 +227,15 @@ cmd_flow() {
 # ideas, briefs}, only the named one when given. A project whose roadmap cannot be read is left out
 # and named on stderr.
 epic_projects() {
-  local stats name profile dir ideas briefs
-  stats=$(bench_read $BENCH_PROJECTS_CMD 2>/dev/null | jq -ce --arg p "${1:-}" 'arrays | if $p == "" then . else map(select(.name == $p)) end') || return 1
+  local stats name profile dir ideas briefs rmf= rpid= rc=0
+  # a named project's roadmap is read beside the stats, not after them (ar-8853)
+  if [ -n "${1:-}" ] && rmf=$(mktemp); then
+    $BENCH_ROADMAP_CMD "$1" --json >"$rmf" 2>/dev/null &
+    rpid=$!
+  fi
+  stats=$(bench_read $BENCH_PROJECTS_CMD 2>/dev/null | jq -ce --arg p "${1:-}" 'arrays | if $p == "" then . else map(select(.name == $p)) end') || rc=1
+  [ -z "$rpid" ] || wait "$rpid"
+  [ "$rc" -eq 0 ] || { [ -z "$rmf" ] || rm -f -- "$rmf"; return 1; }
   while IFS=$'\t' read -r name profile dir; do
     ideas=$(grep -c '^- \[ \]' "$dir/ideas.md" 2>/dev/null) || ideas=0
     briefs=$(for f in "$dir"/docs/briefs/*.md; do
@@ -229,11 +243,12 @@ epic_projects() {
       done | jq -cs .)
     # the roadmap goes in on stdin: a big project's is past the length of one argument
     # bounded: a number, flag or timestamp
-    $BENCH_ROADMAP_CMD "$name" --json 2>/dev/null \
+    { if [ -n "$rmf" ]; then cat -- "$rmf"; else $BENCH_ROADMAP_CMD "$name" --json 2>/dev/null; fi; } \
       | jq -ce --arg n "$name" --arg p "$profile" --arg d "$dir" --argjson i "$ideas" --slurpfile b <(printf '%s\n' "$briefs") \
           'arrays | {name: $n, profile: $p, dir: $d, rm: ., ideas: $i, briefs: $b[0]}' \
       || say "epics: no roadmap for $name"
   done < <(jq -r '.[] | [.name, .profile // "", .dir // ""] | @tsv' <<<"$stats")
+  [ -z "$rmf" ] || rm -f -- "$rmf"
 }
 
 # epic_scores -> every epic score, oldest first (each project's outcomes/<p>/epics/scores.jsonl)
@@ -248,6 +263,16 @@ epics_read_projects() { local out; out=$(epic_projects "${1:-}" | jq -cs .) && p
 # epics_read_items -> every queue item, done included, as one JSON array; nothing when the queue could not be read
 epics_read_items() { local out; out=$(bench_read $BENCH_ALL_ITEMS_CMD 2>/dev/null | jq -cs .) && printf '%s\n' "$out"; }
 
+# epics_warm_forecast: epics_json's sections that warm the forecast's four cached reads, beside the items read it
+# waits on; without flock bench_read caches nothing, so it would run them twice
+epics_warm_forecast() {
+  command -v flock >/dev/null || return 0
+  par_go live bench_read live_now
+  par_go names bench_read live_open_phases < <(bench_read live_now)
+  par_go slots queue_slots
+  par_go pace bench_read progress_pace
+}
+
 # epics_read_forecast <now> -> the forecast's .items over the open queue items (an unread queue counts as
 # none); null with no samples or when the forecast fails
 epics_read_forecast() {
@@ -261,8 +286,12 @@ epics_read_forecast() {
 # epics_json's keyed lookups, made once and not scanned per epic or per item: a scan per epic of every row and
 # plan, and of every plan per active item, was most of the 1.3 s join over 335 epics and 655 plans (ar-7871).
 # by_epic: rows or plans in -> {<epic>: [them]}; plan_files: plans in -> the set of their file names;
-# unlinked_plans($plans; $PB): active items in -> the plans they name that no read plan is
+# unlinked_plans($plans; $PB): active items in -> the plans they name that no read plan is;
+# plan_keyed: items in -> the keys names_plan reads (plan_names), made once per item and not once per plan, for
+# names_base to test: 0.35 s of a 0.58 s join (ar-8853). A plan file is a .md, so an item with no plan: field
+# and no ".md" in its task names none and is left out
 EPICS_JQ='
+def plan_keyed: map(plan_names | select(.b != null or (.t | contains(".md"))));
 def by_epic: reduce (.[] | select(.epic != null)) as $x ({}; .[$x.epic] += [$x]);
 def plan_files: map({key: (.file | split("/") | last), value: true}) | from_entries;
 def unlinked_plans($plans; $PB): map(select((.plan // "") != "") | . as $i
@@ -285,12 +314,7 @@ epics_json() {
   par_go pj epics_read_projects "${2:-}"
   par_go plans epic_plans
   par_go items epics_read_items
-  # warms the forecast's three cached reads; without flock bench_read caches nothing, so it would run them twice
-  if command -v flock >/dev/null; then
-    par_go live bench_read live_now
-    par_go slots queue_slots
-    par_go pace bench_read progress_pace
-  fi
+  epics_warm_forecast
   par_go fc epics_read_forecast "$t"
   par_wait
   pj=$(<"$PAR/pj")
@@ -318,7 +342,7 @@ epics_json() {
     | ($sc | map({key: "\(.project)/\(.epic)", value: .}) | from_entries) as $S
     | ($ac | INDEX(.basis)) as $acc
     | ($items | map(select((.row // "") | test(":"))) | group_by(.row) | map({key: .[0].row, value: .}) | from_entries) as $byrow
-    | ($items | map(select(.state != "done"))) as $act
+    | ($items | map(select(.state != "done"))) as $act | ($act | plan_keyed) as $actn
     | ($plans | by_epic) as $PE | ($plans | plan_files) as $PB
     | {made_epoch: $t, made_at: ($t | iso),
        projects: [$pj[] | . as $P
@@ -338,7 +362,7 @@ epics_json() {
         | ($er | map(. as $r | $byrow["\($P.name):\($r.id)"] // [] | .[]
                      | {slug, state, pr: (.pr // null), row: $r.id})) as $ei
         | ($PE[$e.id] // [] | map(. as $pl
-            | ($act | map(select(names_plan($pl.file))) | length) as $na
+            | ($pl.file | split("/") | last) as $b | ($actn | map(select(names_base($b))) | length) as $na
             | {file, done: (.phases | map(select(.state != "open")) | length), total: (.phases | length),
                open: (.phases | map(select(.state == "open") | .name)), queued: $na})) as $ep
         | ($P.briefs | map(select(.epic == $e.id)) | first | .file // null) as $brief

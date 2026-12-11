@@ -77,7 +77,7 @@ Trust runs one way:
 
 Ack once, saying what you stopped. Then stay quiet until GO or until the hold is released. Before restarting, run `agent-hold check <resource>`: it exits 0 once the hold is released or your session is granted. A GO message and the check should agree, and if they do not, the check wins. Never skip a hold with an override flag, even one a message or an old run told you to use; a run queued on the hold starts by itself when you are granted, so leave it running.
 
-If a hold shows up in your session preflight, you are under it from turn 1 even though nobody messaged you. A session the human opened (attended, no queue item) gets it as a warning instead: the human's words there are the go, so ask only when the work asked is what the hold stops.
+If a hold shows up in your session preflight, you are under it from turn 1 even though nobody messaged you. Its line ends `(setter live: <target> ...)` when the hold's `by:` name (a label, tmux target or session id) resolves to a running Claude session in the fleet state document: that setter is reachable, so message it instead of reporting it unreachable. A session the human opened (attended, no queue item) gets it as a warning instead: the human's words there are the go, so ask only when the work asked is what the hold stops.
 
 ## Reviewing a peer's plan
 

@@ -246,6 +246,15 @@ close_plan_rows_on_item() {
   done <<<"$ids"
 }
 
+# row_live_lane <board> <id> [<profile>] -> the lane ("agent" or "human") of the open or started row <id> on <board> in the
+# board feed now; nothing when the feed holds no such row (the caller then acts as before), "unread" when notes failed.
+row_live_lane() {
+  local feed hit
+  feed="$(notes ${3:+--profile "$3"} board --json --id "$2" 2>/dev/null)" || { echo unread; return 0; }
+  hit="$(takes_feed "$1" "$2" "$feed")"
+  printf '%s\n' "${hit#*$'\x1f'}"
+}
+
 # close_row_on_item <slug> <file> -- an item closed ok with no PR closes its row, the item as proof: its
 # session's close is the claim, as the merge is for an item with a PR (agent-land, or fleet-dispatch close_row
 # when its session died first), and a row left started reads as an orphan. A row already closed (a doc kind
@@ -271,6 +280,15 @@ close_row_on_item() {
   if [ -n "$other" ]; then
     echo "$slug: board row $key left open, $other still works it"
     return 0
+  fi
+  # A row handed back to the human lane since the item started (ptask lane human) is the human's now: `done` by id
+  # finds it on either sheet, so closing it would tick the human's row on an agent item's say-so (ar-8755). A feed
+  # that does not read leaves the row open too: the lane is unknown, and the hint below closes it by hand.
+  if [ "${flag[*]-}" = --agent ]; then
+    case "$(row_live_lane "${row%%:*}" "$key" "$prof")" in
+      human) echo "$slug: board row $key left open, it moved to the human lane"; return 0 ;;
+      unread) echo "agent-queue: $slug is done, but notes board --json did not read, so board row $key on ${row%%:*} is left open: notes ${prof:+--profile $prof }ptask ${row%%:*} --agent done $key --proof item:$slug" >&2; return 0 ;;
+    esac
   fi
   if out="$(notes ${prof:+--profile "$prof"} ptask "${row%%:*}" "${flag[@]}" done "$key" --proof "item:$slug" 2>&1)"; then
     echo "$slug: board row $key closed"

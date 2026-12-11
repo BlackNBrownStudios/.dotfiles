@@ -282,16 +282,15 @@ enum SheetRow {
     Failed,
 }
 
-/// The `run(` row on the project's human sheet, at `#high`. Exit 4 is a row waiting in the outbox
-/// for inbox-triage: the ask is routed all the same.
+/// The `run(` row on the project's human sheet, at `#high` with `--why blocks-work`: the ask stands
+/// on this row, and a row with no reason is one inbox-triage may demote to improvements.md, leaving
+/// the ask on no open row (ar-8850). The reason also ranks the row with the fault rows and passes the
+/// intake evidence gate, which is wanted: keep it a `blocks-work` reason. Exit 4 is a row waiting in the outbox for inbox-triage: the ask
+/// is routed all the same.
 fn add_sheet_row(ask: &Ask, board: &str, q: &str) -> SheetRow {
     let (id, project) = (ask.get("id"), ask.get("project"));
     let row_text = format!("run({project}): {q} (agent-ask {id}; close this row when done) #high");
-    let mut ptask = vec!["notes", "ptask"];
-    if !ask.get("profile").is_empty() {
-        ptask.extend(["--profile", ask.get("profile")]);
-    }
-    ptask.extend([board, "add", &row_text]);
+    let ptask = sheet_row_words(ask.get("profile"), board, &row_text);
     let row = sys::run(
         &ptask,
         &Opt {
@@ -321,6 +320,16 @@ fn add_sheet_row(ask: &Ask, board: &str, q: &str) -> SheetRow {
     } else {
         rid
     })
+}
+
+/// The `notes ptask` words that file the `run(` row: the reason is `blocks-work`, before the row text.
+fn sheet_row_words<'a>(profile: &'a str, board: &'a str, row_text: &'a str) -> Vec<&'a str> {
+    let mut ptask = vec!["notes", "ptask"];
+    if !profile.is_empty() {
+        ptask.extend(["--profile", profile]);
+    }
+    ptask.extend([board, "add", "--why", "blocks-work", row_text]);
+    ptask
 }
 
 /// The notes board an ask's rows go on: `ask_board`'s, the project_board map's (dotfiles ->
@@ -719,6 +728,29 @@ mod tests {
         assert!(named_capabilities("xcapability: a").is_empty());
         assert!(named_capabilities("capability: ").is_empty());
         assert_eq!(named_capabilities("capability: a"), ["a"]);
+    }
+
+    #[test]
+    fn an_actions_sheet_row_is_filed_with_the_blocks_work_reason() {
+        let row = "run(p): plug in the drive? (agent-ask a1; close this row when done) #high";
+        assert_eq!(
+            sheet_row_words("", "demo", row),
+            ["notes", "ptask", "demo", "add", "--why", "blocks-work", row]
+        );
+        assert_eq!(
+            sheet_row_words("bnb", "demo", row),
+            [
+                "notes",
+                "ptask",
+                "--profile",
+                "bnb",
+                "demo",
+                "add",
+                "--why",
+                "blocks-work",
+                row
+            ]
+        );
     }
 
     #[test]

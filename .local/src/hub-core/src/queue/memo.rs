@@ -246,7 +246,7 @@ impl Memo {
     }
 
     /// `agent-queue list --state all --since <today>`: every active item and today's finished ones.
-    fn today(&self, runner: &dyn Runner) -> Result<Arc<Vec<Item>>, String> {
+    pub(super) fn today(&self, runner: &dyn Runner) -> Result<Arc<Vec<Item>>, String> {
         self.today.get(
             self.ttl,
             || self.today_key(),
