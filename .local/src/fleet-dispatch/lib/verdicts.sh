@@ -66,20 +66,24 @@ judge_acts() {
 # cite only a live item or a PR. Each row was shown alone, so the judge started rows a queued item or a merged PR already covered:
 # 16 of 22 wrong `fits` answers in the 7 days to 2026-12-09 were cancels for a duplicate or an earlier fix (ar-8733).
 judge_work() {
-  local items
+  local items titles
   [ "$DISPATCH_TWIN_TOP" -gt 0 ] || return 0
   # bounded: a day count
   items=$({ agent-queue list --json --state active && agent-queue list --json --state done --since "${DISPATCH_TWIN_DAYS}d"; } 2>/dev/null) ||
     { say "judge: could not read the queue, so no row is shown the work near it"; return 0; }
+  # Each row's text, then each item's title (else its task's first line), one a line, as the titles the row grammar's
+  # home, `notes row parse`, reads out of them: no type, area, hashtag or stamp.
+  titles=$(jq -rn --slurpfile rows <(printf '%s\n' "$1") '($rows[] | .text // ""), (inputs | select(type == "object") | .title // (.task // "" | split("\n")[0])) | gsub("[\r\n\t]"; " ")' <<<"$items" |
+    notes row parse | cut -f3) ||
+    { say "judge: notes row parse failed, so no row is shown the work near it"; return 0; }
   # bounded: a number or a list of rows; one line per queue item
-  jq -rn --argjson min "$DISPATCH_TWIN_MIN" --argjson top "$DISPATCH_TWIN_TOP" --argjson chars "$DISPATCH_TWIN_CHARS" --arg days "$DISPATCH_TWIN_DAYS" --slurpfile rows <(printf '%s\n' "$1") '
-    def plain: sub("^- \\[.\\] "; "") | gsub("<!--[^>]*-->"; "") | gsub("(^|\\s)#\\S+"; "") | sub("\\s+$"; "");
-    def bare: plain | sub("^\\s*[a-z]+(\\([^)]*\\))?!?: *"; "");
+  jq -rn --argjson min "$DISPATCH_TWIN_MIN" --argjson top "$DISPATCH_TWIN_TOP" --argjson chars "$DISPATCH_TWIN_CHARS" --arg days "$DISPATCH_TWIN_DAYS" --slurpfile rows <(printf '%s\n' "$1") --arg titles "$titles" '
     def words: ascii_downcase | [splits("\\s+") | gsub("^[^a-z0-9]+|[^a-z0-9]+$"; "") | select(length >= 3)] | unique;
-    ($rows | map(.project) | unique) as $ps
-    | [inputs | select(type == "object" and (.project | IN($ps[])) and (.state != "done" or .outcome == "landed"))
-       | .title = (.title // (.task // "" | split("\n")[0] | plain))[:$chars] | . + {w: (.title | bare | words)} | select(.w | length > 0)] as $items
-    | [$rows | to_entries[] | .key as $i | .value.key as $key | .value.project as $p | (.value.text // "" | bare | words) as $w
+    ($titles | split("\n")) as $t | ($rows | length) as $nr | ($rows | map(.project) | unique) as $ps
+    | [[inputs | select(type == "object")] | to_entries[] | .value + {title: ($t[$nr + .key] // "")[:$chars]}
+       | select((.project | IN($ps[])) and (.state != "done" or .outcome == "landed"))
+       | . + {w: (.title | words)} | select(.w | length > 0)] as $items
+    | [$rows | to_entries[] | .key as $i | .value.key as $key | .value.project as $p | ($t[$i] // "" | words) as $w
        | [$items[] | select(.project == $p and .slug != $key and .row != "\($p):\($key)" and (.from // "") != "board:\($p):\($key)")
           | ([.w[] | select(IN($w[]))] | length) as $n | select($n > 0)
           | . + {share: ($n * 100 / (($w + .w) | unique | length) | floor)} | select(.share >= $min)]

@@ -180,10 +180,19 @@ EOF
   agent-queue add --project game --slug other-work "feat(game): leaderboard sounds" >/dev/null
   agent-queue add --project game --slug gm-7 "fix(game): the menu crashes on resume" >/dev/null
   r() { jq -cn --arg k "$1" --arg t "$2" '{project: "game", stage: "beta", lane: "agent", key: $k, text: "- [ ] \($t) #size/s <!-- id:\($k) -->", tier: 1, line: $k}'; }
+  # what the real `notes row parse` answers for each text the judge sends it: the title, with no type, area or tag
+  p() { printf '%s\t%s\t%s\t%s\t1\n' "$1" "$2" "$3" "$4" >> "$NOTES_FIXTURE/row.parse"; }
+  p '- [ ] fix(game): the menu crashes on resume #size/s <!-- id:gm-7 -->' fix game 'the menu crashes on resume'
+  p '- [ ] chore(docs): tidy the glossary #size/s <!-- id:gm-8 -->' chore docs 'tidy the glossary'
+  p 'fix(game): the menu crashes on resume' fix game 'the menu crashes on resume'
+  p 'fix(game): menu crashes on resume from sleep' fix game 'menu crashes on resume from sleep'
+  p 'fix(game): the menu crashes on resume early' fix game 'the menu crashes on resume early'
+  p 'fix(game): the menu crashes on resume again' fix game 'the menu crashes on resume again'
+  p 'feat(game): leaderboard sounds' feat game 'leaderboard sounds'
   run judge "$(r gm-7 'fix(game): the menu crashes on resume'; r gm-8 'chore(docs): tidy the glossary')"
   grep -qxF '## Queue items near each row (queued, running, waiting, in review, or landed in the last 14 days)' "$NOTES_FIXTURE/prompt" || fail "$(cat "$NOTES_FIXTURE/prompt")"
   run sed -n '/^## Queue items near each row/,/^## Answer/p' "$NOTES_FIXTURE/prompt"
-  assert_output $'## Queue items near each row (queued, running, waiting, in review, or landed in the last 14 days)\n\nRow 1:\n- twin-open (queued): fix(game): the menu crashes on resume\n- fix-landed (landed, o/game#5): fix(game): menu crashes on resume from sleep\n\n## Answer'
+  assert_output $'## Queue items near each row (queued, running, waiting, in review, or landed in the last 14 days)\n\nRow 1:\n- twin-open (queued): the menu crashes on resume\n- fix-landed (landed, o/game#5): menu crashes on resume from sleep\n\n## Answer'
   # NEGATIVE CONTROL: with DISPATCH_TWIN_TOP 0 no row is shown the queue, and the rows still go
   DISPATCH_TWIN_TOP=0 run judge "$(r gm-7 'fix(game): the menu crashes on resume')"
   run grep -c 'Queue items near' "$NOTES_FIXTURE/prompt"
