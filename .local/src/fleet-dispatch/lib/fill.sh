@@ -110,7 +110,7 @@ day_picks() {
 row_task() {
   local t
   t=$(jq -r .text <<<"$1" | sed 's/^- \[.\] //')
-  [[ "$t" =~ $BOARD_TAGS_ERE ]] && t=${t:${#BASH_REMATCH[0]}}
+  [[ "$t" =~ $BOARD_TAGS_ERE && -n "${t:${#BASH_REMATCH[0]}}" ]] && t=${t:${#BASH_REMATCH[0]}}   # a row of only tags keeps them: promote needs a task
   printf '%s\n' "$t"
 }
 

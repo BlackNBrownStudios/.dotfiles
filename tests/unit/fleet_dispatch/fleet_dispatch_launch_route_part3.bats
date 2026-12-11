@@ -63,6 +63,8 @@ load 'main'
   assert_output 'fix(x): see #from/y check(alert): Y firing'
   run row_task '{"text":"- [ ] check(alert): Y firing"}'
   assert_output 'check(alert): Y firing'
+  run row_task '{"text":"- [ ] #agent #x "}'
+  assert_output --regexp '^#agent #x'
 }
 
 @test "pass order: the items the human placed go in pos order, ahead of urgent, chain and short items and behind every red (ar-8544)" {
