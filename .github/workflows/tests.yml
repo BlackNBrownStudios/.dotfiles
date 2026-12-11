@@ -70,8 +70,8 @@ on:
 # run on main cannot replace a pending schedule run, which would drop one of main's full suites.
 # The firing cron is in it too, so a late three-hourly run cannot make the next one replace the
 # pending 04:17 drift sweep. A merge queue run is never cancelled either: each queue entry has its
-# own ref, so no later run shares its group. A run whose group the queue rebuilt (an entry ahead was
-# removed) is not cancelled by GitHub either and runs to its end on the pool: P5 measures that cost.
+# own ref, so no later run shares its group. A run whose group the queue dropped or rebuilt is not
+# cancelled by GitHub either; queue-guard and the jobs that start late fail once the ref is gone (group-alive).
 concurrency:
   group: shell-tests-${{ github.ref }}-${{ github.event_name }}${{ github.event.schedule }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.event_name != 'merge_group' }}
@@ -598,6 +598,24 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.weights.outputs.matrix) }}
     steps:
+      # A merge queue run is not cancelled when the queue drops its group (an entry ahead went red or
+      # left, or the group passed the ruleset's check timeout and was rebuilt under a new ref): the ref
+      # is deleted and the run's queued jobs still take the pool (ci.md, the merge queue; ar-9105).
+      # queue-guard fails a run already dead when it starts; this step, first in each job that starts
+      # late (fast, ui, rust, notes, lint), fails one that died since. git ls-remote, not REST: no rate
+      # limit and no token on this public repo. Exit 2 (no such ref) fails the job at once; any other
+      # answer, a timeout included, runs it, so a git or network fault never fails a live group.
+      - &group-alive
+        name: The merge group is still in the queue
+        if: github.event_name == 'merge_group'
+        timeout-minutes: 1
+        env:
+          HEAD_REF: ${{ github.event.merge_group.head_ref }}
+        run: |
+          rc=0
+          timeout 30 git ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$HEAD_REF" >/dev/null || rc=$?
+          [ "$rc" != 2 ] || { echo "::error::$HEAD_REF is gone (the queue dropped or merged this group), so this run tests nothing it will merge"; exit 1; }
+          [ "$rc" = 0 ] || echo "::warning::git ls-remote exited $rc reading $HEAD_REF; running the job"
       # Text only, as the weights job: a shard's start waits on its node's disk (see the note
       # above the weights job), and the fonts and wallpapers were about 150 MB of each pod's
       # writes that no fast file reads.
@@ -635,8 +653,8 @@ jobs:
         with:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
-      # On main (the runs whose JUnit the gate lays over the weights table) the shard stops bats
-      # SHARD_STOP_MARGIN seconds before the job's 10-minute guard, counted from the job's start
+      # On main (the runs whose JUnit the gate lays over the weights table) and in the merge queue the
+      # shard stops bats SHARD_STOP_MARGIN seconds before the job's 10-minute guard, counted from the job's start
       # (the runner writes the event file then; a time outside the guard falls back to now), so a
       # shard the split overloaded still uploads the JUnit of every file that finished, and each
       # other file as cut with an estimate of the time it ran, which the gate takes as a floor
@@ -644,14 +662,17 @@ jobs:
       # uploaded nothing, so a file the table underweighed was never timed and every later run cut
       # its shard again (ar-7879: run 47779928209 restored no table after the runner image moved to
       # zstd, and its three cut shards left fleet_dispatch_reap_pr.bats, 1,093 s, at its 68 s
-      # declaration for every PR run after). A PR shard is still cut at the guard, which reads as
-      # infra and gets its one rerun (.local/lib/pr-ci.sh).
+      # declaration for every PR run after). A cut file is a failing testcase and the shard exits
+      # nonzero, so a queue shard that stops reads red in the gate: a cut is not a pass. A queue shard
+      # cut at the guard instead held its pod the full 10 minutes and uploaded nothing (ar-9105).
+      # A PR shard is still cut at the guard, which reads as infra and gets its one rerun
+      # (.local/lib/pr-ci.sh).
       - name: Fast tier shard
         env:
           JUNIT: 1
           TAG: ${{ matrix.tier }} ${{ matrix.shard }}
           PICKED_FILES: ${{ steps.pick.outputs.run }}
-          SHARD_STOP: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+          SHARD_STOP: ${{ github.event_name == 'merge_group' || (github.ref == 'refs/heads/main' && github.event_name != 'pull_request') }}
           SHARD_GUARD: 600        # the job's timeout-minutes, in seconds
           SHARD_STOP_MARGIN: 45   # bats' stop, the cut report and the JUnit upload
         # A shard the split gave files reads them, or fails: an empty read is not "nothing picked".
@@ -706,6 +727,7 @@ jobs:
         # the image builds each from source.
         tmux: ${{ fromJSON(needs.image.outputs.sweep == 'true' && '["3.4", "3.5a", "3.6a", "3.7b", "3.8"]' || '["3.8"]') }}
     steps:
+      - *group-alive
       - uses: actions/checkout@v4
       # tests/ui/muxpoon_pins.bats loads the plugin at the commit this repo pins; checkout fetches
       # no submodule, and the container has no network to fetch it.
@@ -930,6 +952,7 @@ jobs:
       # RUST_JOBS (crates rust.sh gates at once) and CARGO_BUILD_JOBS come from tests/cpus.sh in tests/docker.sh, as for every cargo run here
       DOCKER_NETWORK: bridge # every step here fetches: crates, the Tilecast checker (tests/docker.sh)
     steps:
+      - *group-alive
       - uses: actions/checkout@v4
         with:
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
@@ -1152,6 +1175,7 @@ jobs:
       TEST_IMAGE_KIND: rust   # the notes build needs the toolchain, nothing else heavy
       CARGO_INCREMENTAL: 0
     steps:
+      - *group-alive
       - uses: actions/checkout@v4
       # The weights job picked (its line, "picked N of M files" or "full: <why>", is on the Summary
       # page); with no file picked this job skips and takes no pod.
@@ -1235,6 +1259,7 @@ jobs:
     env:
       TEST_IMAGE_KIND: lean   # shellcheck and the house rules
     steps:
+      - *group-alive
       - uses: actions/checkout@v4
         with:
           # The copy and shape step diffs the PR merge commit against its first parent, the base tip.
