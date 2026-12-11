@@ -167,6 +167,28 @@ triage_pass() {
 # whole line when the pass ends, so a slow pass names its slow step (ar-4911: 6 to 16 min a pass).
 pass_mark() { PASS_TIMES+="${PASS_TIMES:+, }$1 $(( SECONDS - ${PASS_MARK:-0} ))s"; PASS_MARK=$SECONDS; }
 
+# pass_steps_record <stopped 0|1> -- one {ts, host, secs, stopped, steps, open} line for a real pass in PASS_STEPS_LOG, the
+# last PASS_STEPS_KEEP kept: its pass_mark steps, and `open` the seconds since the last mark, the step still running when
+# systemd stopped it. The journal holds the same words, but only on the lease holder; this file syncs with the store, so
+# any machine reads why a pass ran long (ar-8757: passes hit the unit's 30 min, and no worker could read which step).
+pass_steps_record() {
+  local line
+  # bounded: a 0 or 1 flag and two second counts
+  line=$(jq -cn --arg ts "$(date -Is)" --arg h "${FLEET_HOST:-}" --argjson s "$SECONDS" --argjson k "$1" --arg st "$PASS_TIMES" \
+    --argjson o "$(( SECONDS - PASS_MARK ))" '{ts: $ts, host: $h, secs: $s, stopped: ($k == 1), steps: $st, open: $o}') || return 0
+  { tail -n "$(( PASS_STEPS_KEEP - 1 ))" "$PASS_STEPS_LOG" 2>/dev/null; printf '%s\n' "$line"; } > "$PASS_STEPS_LOG.$$" &&
+    mv -f "$PASS_STEPS_LOG.$$" "$PASS_STEPS_LOG" || rm -f "$PASS_STEPS_LOG.$$"
+}
+
+# pass_stopped -- a real pass's TERM trap (main): the unit's RuntimeMaxSec stops a pass that runs past it, and the
+# pass steps line is said only at the end, so a stopped pass named no step. It says how far it got, records it, exits 143.
+pass_stopped() {
+  trap - TERM
+  say "pass stopped after ${SECONDS}s, $(( SECONDS - PASS_MARK ))s into the step after: ${PASS_TIMES:-no step done}"
+  pass_steps_record 1
+  exit 143
+}
+
 # pass_reset -- the per-pass state a `run` pass and a `kick` start from.
 pass_reset() {
   HUMAN_PASS=0 PLANS_STARTED=''

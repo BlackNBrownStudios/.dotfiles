@@ -112,3 +112,20 @@ load 'run'
   # NEGATIVE CONTROL: no exits step ahead of the starts
   [[ $steps != *"exits "*"rest ("* ]] || fail "the exits ran before the starts: $steps"
 }
+
+
+@test "a run pass records its steps in the synced store, and a pass stopped by TERM records how far it got and exits 143 (ar-8757)" {
+  game_ready
+  stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  log="$FLEET_DISPATCH_DIR/pass-steps.jsonl"
+  assert_equal "$(jq -r '[.stopped, (.steps | test("reap wait [0-9]+s"))] | @tsv' "$log")" $'false\ttrue'
+  # A stub the pass calls TERMs the pass's main shell, as systemd does at RuntimeMaxSec; the trap runs once the stub returns.
+  stub wt 'p=$PPID; top=; while [ "$p" -gt 1 ]; do tr "\0" " " < /proc/$p/cmdline | grep -q "fleet-dispatch run" && top=$p; p=$(awk "{print \$4}" /proc/$p/stat); done; kill -TERM "$top"; echo game-agent-2'
+  agent-queue add --project game --slug second "fix the second crash" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_failure 143
+  assert_output --partial 'pass stopped after '
+  assert_equal "$(jq -sr 'length, (.[-1] | .stopped, (.open >= 0))' "$log" | paste -sd ' ')" '2 true true'
+}
