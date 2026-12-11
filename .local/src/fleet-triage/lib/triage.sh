@@ -67,7 +67,7 @@ upsert_split() {
 # A key whose row closed within the board feed's window is reopened with the red as a detail line,
 # so the trip is history on that row, not a row of its own.
 board_upsert() {
-  local board closed bare tag human p text pri why have hid twin id rc added=0 edited=0 reopened=0 dropped=0 capped=0 failed=() twins=() trip=() detail=() split
+  local board closed bare tag human p text pri why have hid twin id rc out added=0 edited=0 reopened=0 dropped=0 capped=0 failed=() twins=() trip=() detail=() split
   UPSERT_ADDED=0; UPSERT_EDITED=0; UPSERT_REOPENED=0; UPSERT_DROPPED=0; UPSERT_CAPPED=0; UPSERT_FAILED=
   upsert_lock_take || { say "$UPSERT_LOCK_WHY"; report_outcome FAILED "$UPSERT_LOCK_WHY"; return 2; }
   board=$(board_key_rows "$KPI_BOARD") || { upsert_lock_drop; report_outcome FAILED "$KPI_BOARD agent board unreadable"; return 1; }
@@ -120,13 +120,16 @@ board_upsert() {
     fi
     if [ -z "$have" ]; then
       rc=0 why=$(upsert_why "$p" "$pri")
-      $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent add "$text $pri" "${detail[@]}" ${why:+--why "$why"} --origin fleet-bench --key "$p" >/dev/null || rc=$?
+      out=$($BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent add "$text $pri" "${detail[@]}" ${why:+--why "$why"} --origin fleet-bench --key "$p") || rc=$?
       case $rc in
         0) added=$((added + 1)) ;;
         3) say "$p: the board took it for a twin of another open row, so it has no row"; failed+=("$p") ;;
         # The board's daily cap (the setting intake.daily_cap, QUEUE.md "Admission"): the red waits for a later pass, and is no failure.
         6) say "$p: the board's daily cap holds this row; the next pass tries it again"; capped=$((capped + 1)) ;;
-        4) say "$p: sent to the outbox, where inbox-triage files it" ;;
+        # "inboxed earlier": an open outbox line or a triage drop within a week already stands for this key, so
+        # nothing new was written; named so a tripped watch with no row shows why (ar-8684).
+        4) if [[ $out == 'inboxed earlier'* ]]; then say "$p: held, notes says '$(head -n 1 <<<"$out" | cut -c1-100)': it has no row until inbox-triage files it"
+           else say "$p: sent to the outbox, where inbox-triage files it"; fi ;;
         *) say "add failed for $p"; failed+=("$p") ;;
       esac
     elif tag=$(upsert_reason "$p" "$hid" "$bare") && [ -n "$tag" ] || [ "$(sed -E 's/ #why\/[a-z-]+//' <<<"$have")" != "${text,,}" ]; then   # a kept row's reason is no change
@@ -535,7 +538,9 @@ triage_promote() {
       '- [/]'*) [[ $raw =~ id:([a-z]+-[0-9]+) ]] && jq -e --arg id "${BASH_REMATCH[1]}" 'any(.[]; .slug == $id and .state == "done")' <<<"$items" >/dev/null &&
         ! row_in_hand "$items" "$raw" || continue
         restart=(--restart) ;;
-      *) continue ;;
+      # A tripped watch or firing alert with no open row (its row waits in the outbox, or was refused) gets no
+      # item; it is said, since a silent skip left playground-nightly with no row, no item and no log line (ar-8684).
+      *) [ -z "$kind" ] || [ -n "$raw" ] || say "triage: ${key:0:60} has no open board row, so no red item yet"; continue ;;
     esac
     err=$($TRIAGE_PROMOTE_CMD --agent "${restart[@]}" --project "$KPI_BOARD" "${model[@]}" --tags "red$kind cause:$cause$more${tags:+ $tags}" --raw "$raw" 2>&1 >/dev/null) ||
       { say "triage: could not queue $key (${raw:0:5}): $(tail -n 1 <<<"$err")"; continue; }

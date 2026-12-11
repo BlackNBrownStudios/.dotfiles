@@ -156,8 +156,11 @@ settle_board() {
 # It reports under fleet-bench's own name: under this unit's AGENTCTL_NAME its NOOP or WORKED became
 # this pass's, and ended a standing hold (held_since) at the top of every pass.
 triage_pass() {
-  local out
+  local out line
   out=$(AGENTCTL_NAME=fleet-bench fleet-triage triage 2>&1) || TRIAGE_FAILED=$(tail -n 1 <<<"$out" | cut -c1-100)
+  # The lines that name a row's key (a hold, an outbox send, a failed add, a row-less red) go to this log, so a
+  # red that got no row or item shows by its key here (ar-8684: playground-nightly named in no log).
+  while IFS= read -r line; do say "triage: ${line#triage: }"; done < <(grep -E '^(check\(|triage: )' <<<"$out" | cut -c1-200 | awk 'NR<=40')
 }
 
 # pass_mark <step> -- add "<step> <s>s", the seconds since the last mark, to PASS_TIMES; main says the
