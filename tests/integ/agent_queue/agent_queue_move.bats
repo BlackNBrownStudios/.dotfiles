@@ -800,9 +800,11 @@ notes --profile bnb ptask game --agent run gm-9"
   "$AQ" move o-failed done --status failed >/dev/null
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-o-failed.md)" outcome)" = failed ]
   # NEGATIVE CONTROL: another source closed clean with no PR is still a miss.
-  "$AQ" add --project game --running --slug o-human --from human "o" >/dev/null
-  "$AQ" move o-human done --status ok >/dev/null
-  [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-o-human.md)" outcome)" = no-pr ]
+  for f in human item:o-landed; do
+    "$AQ" add --project game --running --slug "o-${f//:/-}" --from "$f" "o" >/dev/null
+    "$AQ" move "o-${f//:/-}" done --status ok >/dev/null
+    [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-o-"${f//:/-}".md)" outcome)" = no-pr ] || fail "$f: no PR did not read no-pr"
+  done
 }
 
 @test "a new pr: drops the last PR's merged:, so done ok waits for the new merge" {
