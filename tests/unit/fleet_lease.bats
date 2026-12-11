@@ -750,6 +750,8 @@ renew_until() {
   assert_equal "$(holder "$ORIGIN")" a
   run on a status
   assert_line "handing it to b: no fleet lane starts here until the running one ends"
+  run on a status --json
+  assert_equal "$(jq -r '[.held, .draining] | @tsv' <<<"$output")" "$(printf 'true\tb')"
   # The pass ends: the next renew hands it over, and b keeps it.
   rm "$SANDBOX/active.a.agentctl@fleet-dispatch.service"
   export FLEET_LEASE_NOW=$((T0 + 1060))
@@ -799,6 +801,62 @@ renew_until() {
   run on a fleet-dispatch
   assert_success
   assert_equal "$(holder "$ORIGIN")" a
+}
+
+@test "a drain ends with the running lane even when the handover then fails, so lanes start again (ar-8726)" {
+  systemctl_stub
+  homes b a
+  on a renew >/dev/null
+  record a b true 60
+  touch "$SANDBOX/active.a.agentctl@fleet-dispatch.service"
+  export FLEET_LEASE_NOW=$((T0 + 120))
+  run on a renew
+  assert_line --partial "so a starts no fleet lane until fleet-dispatch ends"
+  run -1 on a fleet-dispatch
+  # The pass ends while no remote answers: the handover fails, a keeps the lease, and its lanes start again.
+  rm "$SANDBOX/active.a.agentctl@fleet-dispatch.service"
+  printf 'STORE_PRIMARY_URL="%s"\nSTORE_BACKUP_URL="%s"\n' "$R/gone.git" "$R/gone2.git" > "$STORE_SYNC_CONF"
+  export FLEET_LEASE_NOW=$((T0 + 180))
+  run on a renew
+  refute_output --partial handed
+  assert [ ! -e "$SANDBOX/a/.sync/handover-fleet" ]
+  run on a fleet-dispatch
+  assert_success
+  run on a status --json
+  assert_equal "$(jq -r '[.held, .draining // "none"] | @tsv' <<<"$output")" "$(printf 'true\tnone')"
+}
+
+@test "a drain belongs to its tenure: a holder that loses the lease skips nothing for it, and a new tenure starts with none (ar-8726)" {
+  systemctl_stub
+  homes b a
+  on a renew >/dev/null
+  record a b true 60
+  touch "$SANDBOX/active.a.agentctl@fleet-dispatch.service"
+  export FLEET_LEASE_NOW=$((T0 + 120))
+  on a renew >/dev/null
+  assert [ -e "$SANDBOX/a/.sync/handover-fleet" ]
+  # a stops renewing and b takes the lapsed lease: a's drain file says nothing there.
+  export FLEET_LEASE_NOW=$((T0 + 500))
+  on b fleet-dispatch 2>/dev/null
+  run -1 on a fleet-dispatch
+  refute_output --partial "handing"
+  run on a status
+  refute_output --partial "handing it to"
+  # b lapses in turn and a takes the lease back: a new tenure, with no drain left from the last.
+  rm "$SANDBOX/active.a.agentctl@fleet-dispatch.service"
+  export FLEET_LEASE_NOW=$((T0 + 900))
+  run on a fleet-dispatch
+  assert_success
+  assert [ ! -e "$SANDBOX/a/.sync/handover-fleet" ]
+}
+
+@test "a drain dated ahead of the clock counts as none (ar-8726)" {
+  systemctl_stub
+  homes b a
+  on a renew >/dev/null
+  printf 'b %s\n' $((T0 + 7200)) > "$SANDBOX/a/.sync/handover-fleet"
+  run on a fleet-dispatch
+  assert_success
 }
 
 sigpipe_ignored() { trap '' PIPE; "$@"; }
