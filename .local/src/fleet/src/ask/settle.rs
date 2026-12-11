@@ -2,7 +2,9 @@
 //! answer to an ask only the human answers going back to them (`return`), and the sessions waiting
 //! on an ask (`sessions`).
 
-use super::answer::{agent_refused, first, named_option, record, review, session_sets};
+use super::answer::{
+    agent_refused, first, named_option, pending_set, record, review, session_sets,
+};
 use super::due::Out;
 use super::reply::{agrees, not_an_answer, oneline, picked_option};
 use super::set::{self, locked, pair};
@@ -36,7 +38,7 @@ fn typed_by_fleet(text: &str) -> i32 {
 /// recommend; any other message cancels it, recording no answer, and prints one line per ask
 /// cancelled (ask-settle.sh returns it to the session) telling the session to answer the human in
 /// chat and post again only when a later step changes the question (ar-7267). An ask a queue item
-/// waits on is not cancelled. A prompt the fleet typed (fleet_typed: a board's "Answer to ask
+/// waits on, or one whose options set a setting only the human applies, is not cancelled. A prompt the fleet typed (fleet_typed: a board's "Answer to ask
 /// <id>: ...", the shepherd's /wind-down, a restore, a dispatch brief, a park or wake resume) or a
 /// notice the harness submits (harness_text: a task notification, a peer's message, an idle
 /// notice) is not the human typing, so every ask stays as it was (2026-11-16, 2026-11-18). With no
@@ -134,6 +136,11 @@ fn settle_one(
     }
     if env.queue().waits(ask.get("id")) {
         return None;
+    }
+    // An option that sets a setting only the human applies: their click on agent-web answers it, so
+    // talk in the session does not cancel it (ar-8743).
+    if let Some(l) = pending_set(&ask) {
+        return Some(l);
     }
     unsettled(env, f, &ask, owner, &full, text, sessions)
 }

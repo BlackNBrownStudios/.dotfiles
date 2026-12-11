@@ -871,13 +871,15 @@ set_ask() {
   assert_output --regexp "^kinds\.release\.enabled\|false\|[0-9]+\|\|agent-web \(ask $b\)$"
   run jq -r 'select(.key == "kinds.release.enabled") | "\(.op) \(.value) \(.by)"' "$(dirname "$SETTINGS_OVERRIDES")/history.jsonl"
   assert_output "set false agent-web (ask $b)"
-  # A refused set leaves the ask pending and says so.
+  # A second click on an ask already answered moves no setting: the answer stands and no override
+  # is recorded.
   : > "$SETTINGS_OVERRIDES"
-  # A second click on an ask already answered moves no setting.
   run --separate-stderr env AGENT_AUDITED=$BASHPID "$AGENT_ASK" answer "$a" off
   assert_failure 1
   [[ "$stderr" == *"$a is answered already, so its option off does not set kinds.release.enabled now"* ]] || fail "$stderr"
-  run "$AGENT_ASK" show "$a"; assert_line 'answer: keep'
+  run "$AGENT_ASK" show "$a"; assert_line 'status: answered'; assert_line 'answer: keep'
+  run grep -c '^kinds\.release\.enabled|' "$SETTINGS_OVERRIDES"; assert_output 0
+  # A refused set leaves the ask pending and says so.
   c="$(set_ask 'stop release rows again?')"
   run --separate-stderr env AGENT_ASK_SETTINGS_CMD=false "$AGENT_ASK" answer "$c" off
   assert_failure 1
@@ -897,6 +899,10 @@ set_ask() {
 @test "settle-session: a chat pick of an option with a set: leaves the ask pending, since the session cannot apply it" {
   local a
   a="$(CLAUDE_CODE_SESSION_ID=sid-9 set_ask 'stop release rows from chat?' 2>/dev/null)"
+  # A message that picks no option is no cancel either: the ask waits for the human's click.
+  run "$AGENT_ASK" settle-session sid-9 answered "ok thanks, can you wind down"
+  assert_output --partial "ask $a (\"stop release rows from chat?\") stays pending: some of its options set a setting only the human applies"
+  run "$AGENT_ASK" show "$a"; assert_line 'status: pending'
   run "$AGENT_ASK" settle-session sid-9 answered "off"
   assert_output --partial "ask $a stays pending: its option off sets kinds.release.enabled to false, which only the human applies"
   run "$AGENT_ASK" show "$a"; assert_line 'status: pending'
