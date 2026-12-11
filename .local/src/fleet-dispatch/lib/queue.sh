@@ -47,7 +47,7 @@ lane_cached() {
 }
 
 # lane_cache <slug> <verdict json> [claude only 0|1] -- cache the verdict of an item no source could take for the rest of
-# the day; claude_only marks one whose route had claude alone to try (ROUTE_CLAUDE_ONLY), which claude_only_skip drops
+# the day; claude_only marks one whose route had claude alone to try (route rc 2), which claude_only_skip drops
 # unrouted while no account has room. A verdict cached before keeps its cached_at, so a fallback's TTL is not reset.
 lane_cache() {
   local d; d=$(date +%F); mkdir -p "$DIR"
@@ -769,7 +769,7 @@ start_run() {
 # has room (an Opus item while only lazer-reserve has room, a pinned harness whose source is spent), or its
 # project is hidden here: the pass goes on to the next item, which may.
 start_item_prep() {
-  local it="$1" i="$2" slug verdict='' cached floor='' harness=claude
+  local it="$1" i="$2" slug verdict='' cached floor='' harness=claude rrc=0
   local ACCT_ROWS='' ACCT_DIR='' ACCT_WHY ACCT_PAST_PACE ACCT_RC=0 SHORT_PASS=${SHORT_PASS:-0}
   slug=$(jq -r .slug <<<"$it")
   r_slug[i]=$slug r_harness[i]='' r_floor[i]='' r_verdict[i]='' r_acct[i]='' r_model[i]='' r_door[i]=''
@@ -793,13 +793,16 @@ start_item_prep() {
   fi
   # Today's verdict for an item no source could take skips it without asking model-lane again; a
   # start always classifies afresh, and cmd_start logs that verdict, so model-lane is asked once.
+  # route's rc 2, claude its one candidate, is kept on the cached verdict as claude_only (claude_only_skip).
   cached=$(lane_cached "$slug")
-  if [ -n "$cached" ] && ! route "$it" "$cached"; then
-    [ "$(jq -r '.claude_only // false' <<<"$cached")" = "$([ "$ROUTE_CLAUDE_ONLY" = 1 ] && echo true || echo false)" ] || lane_cache "$slug" "$cached" "$ROUTE_CLAUDE_ONLY"
+  [ -z "$cached" ] || route "$it" "$cached" || rrc=$?
+  if [ "$rrc" != 0 ]; then
+    [ "$(jq -r '.claude_only // false' <<<"$cached")" = "$([ "$rrc" = 2 ] && echo true || echo false)" ] || lane_cache "$slug" "$cached" "$(( rrc == 2 ))"
   else
     item_pinned "$it" || cloud_routed "$slug" || verdict=$(lane_pick "$slug" claude)
     # A broken router is not a fact about the item: the next pass asks again.
-    route "$it" "$verdict" || { [ -z "$verdict" ] || lane_cache "$slug" "$verdict" "$ROUTE_CLAUDE_ONLY"; }
+    route "$it" "$verdict" || rrc=$?
+    [ "$rrc" = 0 ] || [ -z "$verdict" ] || lane_cache "$slug" "$verdict" "$(( rrc == 2 ))"
   fi
   if [ -z "$ROUTE_HARNESS" ]; then
     say "queue item $slug has no source with room it may run on: $ROUTE_WHY"
