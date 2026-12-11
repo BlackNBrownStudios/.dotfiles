@@ -301,32 +301,34 @@ trainee_title() {
 # trainee's base (TRAINEE_DIR/<slug>.base) whose subject is the row's title (trainee_title) or names its
 # slug as (<slug>); rc 1 for none, or a base, repo or origin it cannot read. The fix of a row filed twice, or
 # landed under another item, records no PR on it, so the row sat in review until a batch review found it
-# by hand: ar-8238 by #5137 and ar-8240 by #5158, 3 days (ar-9100). origin is fetched once a repo a pass.
-declare -gA trainee_fetched=()
+# by hand: ar-8238 by #5137 and ar-8240 by #5158, 3 days (ar-9100). It reads origin/main as fetched
+# (trainee_drop_landed fetches it).
 trainee_landed() {
-  local slug dir base repo title sha subj n
+  local slug dir base repo title subj n
   slug=$(jq -r .slug <<<"$1")
   dir=$(project_repo_path "$(jq -r '.project // ""' <<<"$1")"); [ -n "$dir" ] && [ -d "$dir" ] || return 1
   base=$(head -n 1 "$TRAINEE_DIR/$slug.base" 2>/dev/null); [ -n "$base" ] || return 1
   title=$(trainee_title "$(item_headline "$1")"); [ -n "$title" ] || return 1
   repo=$(url_repo "$(git -C "$dir" remote get-url origin 2>/dev/null)"); [[ "$repo" == */* ]] || return 1
-  [ -n "${trainee_fetched[$dir]+set}" ] || { git -C "$dir" fetch -q origin main 2>/dev/null; trainee_fetched[$dir]=1; }
   git -C "$dir" cat-file -e "$base^{commit}" 2>/dev/null || return 1
-  while IFS=$'\t' read -r sha subj; do
+  while IFS= read -r subj; do
     [[ "$subj" =~ \(#([0-9]+)\)$ ]] || continue
     n=${BASH_REMATCH[1]}
     [ "$(trainee_title "$subj")" = "$title" ] || [[ "$subj" == *"($slug)"* ]] || continue
     echo "$repo#$n"; return 0
-  done < <(git -C "$dir" log --format='%H%x09%s' "$base..origin/main" 2>/dev/null)
+  done < <(git -C "$dir" log --format=%s "$base..origin/main" 2>/dev/null)
   return 1
 }
 
 # trainee_drop_landed <item json lines> -- drop each waiting row whose fix is already on main (trainee_landed)
 # with agent-queue drop --done-by, so its row closes as done; its trainee run is filed unrated (already-fixed:
 # a diff that duplicates main is no reject) and its patch goes. A drop that fails leaves the row waiting, logged.
-# Rc 0 when it dropped one, so the caller reads the waiting rows again.
+# Rc 0 when it dropped one, so the caller reads the waiting rows again. Each project's origin is fetched once.
 trainee_drop_landed() {
-  local it slug pr run why err dropped=1
+  local it slug pr run why err dir dropped=1
+  while IFS= read -r dir; do
+    [ -z "$dir" ] || git -C "$dir" fetch -q origin main 2>/dev/null || logline "trainee floor: could not fetch origin main in $dir"
+  done < <(jq -r '.project // empty' <<<"$1" | sort -u | while IFS= read -r p; do project_repo_path "$p"; echo; done)
   while IFS= read -r it; do
     [ -n "$it" ] || continue
     pr=$(trainee_landed "$it") || continue
