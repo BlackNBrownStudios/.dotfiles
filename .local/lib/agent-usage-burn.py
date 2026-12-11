@@ -658,28 +658,24 @@ def fleet_cut(reg, fc, priced):
     return dict(sorted(out.items(), key=lambda kv: (-(kv[1]["cost_usd"] or 0), -kv[1]["billed_usd"], kv[0])))
 
 
-def pr_key(ref):
-    """A "repo#N" ref's dedupe key, (repo name, N) lowercased. One PR is written under several owners and hosts:
-    a renamed owner (Kblack0610/.dotfiles and kblack0610-lab/.dotfiles are BlackNBrownStudios/.dotfiles), and a
-    Forgejo PR as host/owner/repo in an outcome but owner/repo in landed_by, which names no host, so a GitHub and a
-    Forgejo PR cannot be told apart there. Every repo name in the outcomes (2026-12-11) names one repo, so the owner
-    and host are left out; two same-named repos merging the same number in one window would count once."""
+def merge_key(ref):
+    """A "repo#N" ref's dedupe key, (repo name, N) lowercased: one PR is written under a renamed owner (kblack0610-lab/
+    .dotfiles is BlackNBrownStudios/.dotfiles) and a Forgejo PR as host/owner/repo in an outcome but owner/repo in
+    landed_by. Every repo name in the outcomes (2026-12-11) names one repo; two that share one count once."""
     repo, _, num = ref.rpartition("#")
     return repo.rsplit("/", 1)[-1].lower(), num
 
 
 def merged_prs(start, end, root, items):
-    """The PRs merged in the window -> (count, {session id: {"repo#N", ...}}), from two records deduped by pr_key:
-    an outcome's PR that merged in the window, credited to the session whose transcript opened or merged it, and
-    each landed_by pair of a queue item that finished in the window, credited to the session that ran agent-land.
-    An outcome alone misses a landing made after the session was last observed: a session that lands and winds
-    down in one turn has no Stop after the landing (ar-9101: 205 of 1750 landed PRs in a week). An item records no
-    merge time, so its finish stands for it. A PR one session opened and another landed is credited to both, so the
-    per-session lists can sum past the total; a session keeps the first ref it was credited under (outcomes first)."""
+    """The PRs merged in the window -> (count, {session id: {"repo#N", ...}}), deduped by merge_key: an outcome's
+    PR merged in the window, credited to the session whose transcript opened or merged it, and each landed_by pair
+    of an item that finished in the window (it records no merge time), credited to the session that ran agent-land.
+    An outcome misses a landing after the session's last observation, as when it lands and winds down in one turn
+    (ar-9101). A PR opened by one session and landed by another credits both; each keeps its first ref."""
     keys, last, by_sess = set(), {}, defaultdict(dict)
 
     def credit(sid, ref):
-        k = pr_key(ref)
+        k = merge_key(ref)
         keys.add(k)
         by_sess[sid].setdefault(k, ref)
 
@@ -971,7 +967,7 @@ def other_harnesses(start, end, root):
     gets no row either. A session's per-model split is the row's proportions scaled to the delta: approximate when
     the delta went to a model the earlier rows did not. A baseline is read from files up to BASELINE_LOOKBACK old."""
     newest, before = {}, {}
-    for f in sorted(glob.glob(os.path.join(root, "*", "*.jsonl"))):
+    for f in glob.glob(os.path.join(root, "*", "*.jsonl")):
         try:
             if os.path.getmtime(f) < start - BASELINE_LOOKBACK:
                 continue
