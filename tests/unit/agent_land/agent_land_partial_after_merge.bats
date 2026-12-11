@@ -463,8 +463,13 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   echo https://github.com/o/p/pull/43 >"$NOTES_FIXTURE/url"
   echo git@github.com:o/p.git >"$NOTES_FIXTURE/origin.url"
   echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa >"$NOTES_FIXTURE/merge.oid"
-  # A writer lists #43 in pr: as it merges, with no merged=, so agent-queue set drops #42's merge.
-  echo "AQ_PR_PROVEN=1 agent-queue set ship 'pr=o/r#42 o/p#43' >/dev/null" >"$NOTES_FIXTURE/merge.side"
+  # A writer lists #43 in pr: as it merges, with no merged=, so agent-queue set drops #42's merge. Appended to
+  # the gh body here, not common.bash: fail-before runs this file against the base's helpers.
+  cat >>"$NOTES_FIXTURE/gh.script" <<'EOF'
+rc=$?
+[ "$1 $2" != 'pr merge' ] || AQ_PR_PROVEN=1 agent-queue set ship 'pr=o/r#42 o/p#43' >/dev/null || exit 1
+return "$rc"
+EOF
   : >"$LOG"
   run "$LAND" 43 --item ship
   assert_success
