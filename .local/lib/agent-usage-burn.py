@@ -658,8 +658,28 @@ def fleet_cut(reg, fc, priced):
     return dict(sorted(out.items(), key=lambda kv: (-(kv[1]["cost_usd"] or 0), -kv[1]["billed_usd"], kv[0])))
 
 
-def merged_prs(start, end, root):
-    prs, last, by_sess = set(), {}, defaultdict(set)
+def pr_key(ref):
+    """A "repo#N" ref's dedupe key, (repo name, N) lowercased. One PR is written under several owners and hosts:
+    a renamed owner (Kblack0610/.dotfiles and kblack0610-lab/.dotfiles are BlackNBrownStudios/.dotfiles), and a
+    Forgejo PR as host/owner/repo in an outcome but owner/repo in landed_by. Every repo name in the outcomes
+    (2026-12-11) names one repo, so the owner and host are left out."""
+    repo, _, num = ref.rpartition("#")
+    return repo.rsplit("/", 1)[-1].lower(), num
+
+
+def merged_prs(start, end, root, items):
+    """The PRs merged in the window -> (count, {session id: {"repo#N", ...}}), from two records deduped by pr_key:
+    an outcome's PR that merged in the window, credited to the session whose transcript opened or merged it, and
+    each landed_by pair of a queue item that finished in the window, credited to the session that ran agent-land.
+    An outcome alone misses a landing made after the session was last observed: a session that lands and winds
+    down in one turn has no Stop after the landing (ar-9101: 205 of 1750 landed PRs in a week)."""
+    keys, last, by_sess = set(), {}, defaultdict(dict)
+
+    def credit(sid, ref):
+        k = pr_key(ref)
+        keys.add(k)
+        by_sess[sid].setdefault(k, ref)
+
     for f in glob.glob(os.path.join(root, "*", "*.jsonl")):
         for line in open(f, errors="ignore"):
             try:
@@ -674,9 +694,14 @@ def merged_prs(start, end, root):
         for p in r.get("prs") or []:
             m = ts(p.get("merged_at") or "")
             if p.get("state") == "MERGED" and m and start <= m < end:
-                prs.add((p.get("repo"), p.get("number")))
-                by_sess[r["session_id"]].add(f"{p.get('repo')}#{p.get('number')}")
-    return len(prs), by_sess
+                credit(r["session_id"], f"{p.get('repo')}#{p.get('number')}")
+    for it in items:
+        if it["finished"] and start <= it["finished"] < end:
+            for pair in it["landed_by"]:
+                sid, _, ref = pair.partition("=")
+                if sid and "#" in ref:
+                    credit(sid, ref)
+    return len(keys), {sid: set(refs.values()) for sid, refs in by_sess.items()}
 
 
 def dream_runs(start, end, path):
@@ -707,7 +732,8 @@ def queue_items(root):
         items.append({"slug": fm["slug"], "mode": fm.get("mode"), "origin": fm.get("origin"), "project": fm.get("project"),
                       "sessions": fm.get("sessions", "").split(), "tmux": fm.get("session", "").split(":")[-1],
                       "started": ts(fm.get("started", "")), "finished": ts(fm.get("finished", "")),
-                      "size": fm.get("size") or None})  # start's size= stamp (item_size)
+                      "size": fm.get("size") or None,  # start's size= stamp (item_size)
+                      "landed_by": fm.get("landed_by", "").split()})  # agent-land's <session>=<repo#N> pairs
     return items
 
 
@@ -1195,18 +1221,18 @@ def scan_burn(proj_root, start, end):
     return acc
 
 
-def load_sources(start, end, env, home):
+def load_sources(start, end, env, home, items):
     """The registry's billed sessions and the merged PRs of the window, each from its root (env or home default)."""
     n, cost, by_acct, by_proj, reg_last = registry(start, end, env.get("SESS_ROOT") or store_dir("sessions"))
-    prs, prs_by_sess = merged_prs(start, end, env.get("OUTCOMES_ROOT") or store_dir("outcomes"))
+    prs, prs_by_sess = merged_prs(start, end, env.get("OUTCOMES_ROOT") or store_dir("outcomes"), items)
     return SimpleNamespace(n=n, cost=cost, by_acct=by_acct, by_proj=by_proj, reg_last=reg_last,
                            prs=prs, prs_by_sess=prs_by_sess)
 
 
-def queue_index(root):
+def queue_index(items):
     """The queue's items by session id and by tmux session name -> (by_sid, by_tmux)."""
     by_sid, by_tmux = {}, defaultdict(list)
-    for it in queue_items(root):
+    for it in items:
         for x in it["sessions"]:
             by_sid[x] = it
         if it["tmux"]:
@@ -1436,9 +1462,10 @@ def main():
     env = os.environ
     home = os.path.expanduser("~")
     acc = scan_burn(env.get("PROJECTS_ROOT", f"{home}/.claude/projects"), start, end)
-    src = load_sources(start, end, env, home)
+    items = queue_items(env.get("AGENT_QUEUE_DIR") or store_dir("queue"))
+    src = load_sources(start, end, env, home, items)
     ctx_all = sum(b["input"] + b["cache_write"] + b["cache_read"] for b in acc["kind"].values())
-    by_sid, by_tmux = queue_index(env.get("AGENT_QUEUE_DIR") or store_dir("queue"))
+    by_sid, by_tmux = queue_index(items)
     passes = shepherd_passes(env.get("FLEET_SHEPHERD_DIR") or store_dir("shepherd"))
     try:
         d, cost_error = fleet_cost(start, end, acc, src.reg_last, by_sid, by_tmux, passes, env, home), None
