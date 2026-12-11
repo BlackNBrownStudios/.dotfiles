@@ -499,7 +499,7 @@ snapshot() {
         name="$(basename "$f")"; name="${name%.paused}"; name="${name%.yaml}"
         local ws paused=false lr stale=false since quarantined=false
         ws="$(cat "$WSTATE/$name.state" 2>/dev/null)"
-        tri_of watch_quarantined "$WSTATE" "$name" "$qnow"; quarantined=$TRI
+        [[ "$ws" == TRIP || "$ws" == ERROR ]] && { tri_of watch_quarantined "$WSTATE" "$name" "$qnow"; quarantined=$TRI; }
         since="$(cat "$WSTATE/$name.since" 2>/dev/null)"
         lr="$(cat "$WSTATE/$name.lastrun" 2>/dev/null)"
         case "$f" in *.paused) paused=true; ws=PAUSED ;; esac

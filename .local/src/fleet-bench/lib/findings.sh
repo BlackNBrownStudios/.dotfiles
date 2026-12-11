@@ -19,7 +19,7 @@ health_rows() {
   tags=$($HEALTH_MANIFEST_CMD tags "$TRIAGE_WATCHES" 2>"$err") || { say "health: cannot read the watch tags: $(cat "$err")"; rm -f "$err"; return 1; }
   rm -f "$err"
   # A dead Sentinel leaves every .state frozen, so a reading older than the watch's poll window
-  # (sentinel-watch.sh, the rule every reader of a watch shares) is STALE, and counts as ERROR.
+  # (sentinel-watch.sh, the rule every reader of a watch shares) is STALE, and counts as ERROR; so does an UNKNOWN one (below).
   tags=$(while IFS=$'\t' read -r w p; do
     [ -n "$w" ] || continue
     s=new; [ -r "$TRIAGE_WATCH_STATE/$w.state" ] && read -r s <"$TRIAGE_WATCH_STATE/$w.state"

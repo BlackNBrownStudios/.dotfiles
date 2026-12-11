@@ -240,7 +240,7 @@ watches() {
     case "$rc" in
       0) stale=" ${C_INP}STALE${C_OFF}" ;;
       1) ;;
-      *) stale=" ${C_INP}UNKNOWN${C_OFF}" ;;
+      *) stale=" ${C_INP}freshness UNKNOWN${C_OFF}" ;;
     esac
     [ -n "$stale" ] && [ "$state" = OK ] && { glyph="$G_ATTN"; col="$C_INP"; }
 

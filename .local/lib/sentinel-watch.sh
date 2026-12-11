@@ -76,6 +76,6 @@ watch_uncovered() {
 # the quarantine was not taken on, it reads red again.
 watch_quarantined() {
   local q
-  q="$(watch_quarantine_dir)" || return 1
+  q="$(watch_quarantine_dir)" || return 2   # not "not quarantined": the dir could not be read
   _watch_store watch-quarantined "$1" "$2" "${3:-}" --quarantine "$q"
 }
