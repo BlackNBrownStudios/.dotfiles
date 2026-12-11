@@ -1061,6 +1061,16 @@ pub fn post(env: &Env, words: &[String]) -> Out {
             .ok()
             .filter(|f| f.lock().is_ok());
         if let Some(shared) = blocker_ask(env, &p.blocker) {
+            // A join writes no set: line, so a --set that differs from the shared ask's would be dropped silently.
+            let theirs = env.ask(&shared);
+            if !p.sets.is_empty() && theirs.get("set") != p.sets {
+                eprintln!(
+                    "agent-ask post: blocker {} already has ask {}, whose --set differs from this one, and a join keeps the ask's own; wait on it, or post again without --set",
+                    p.blocker,
+                    theirs.get("id")
+                );
+                return (String::new(), EX_BAD_CALL);
+            }
             let joined = p.owner.is_empty() || attach_session(env, &shared, &p.owner);
             if joined {
                 add_context(env, &shared, &p.context);

@@ -63,6 +63,26 @@ blocked() { # <sid> <project> <blocker> [more post flags...]
   assert_output --partial "already has pending ask $id"
 }
 
+@test "post --blocker --set: a join keeps the ask's own set, so a post with a different --set is refused, not dropped" {
+  local first
+  first="$(blocked sid-1 demo kblack0610/fleet:gate-set --set 'pace.BURN_OVER_PCT=100|' 2>/dev/null)"
+  # The same set joins the ask.
+  run --separate-stderr blocked sid-2 demo kblack0610/fleet:gate-set --set 'pace.BURN_OVER_PCT=100|'
+  assert_success
+  assert_output "$first"
+  # A different set, or a set on an ask that has none, would be lost by a join: refused, nothing filed.
+  run --separate-stderr blocked sid-3 demo kblack0610/fleet:gate-set --set 'pace.BURN_OVER_PCT=90|'
+  assert_failure 2
+  [[ "$stderr" == *"whose --set differs"*"$first"* ]] || fail "$stderr"
+  blocked sid-4 demo kblack0610/fleet:gate-plain >/dev/null 2>&1
+  run --separate-stderr blocked sid-5 demo kblack0610/fleet:gate-plain --set 'pace.BURN_OVER_PCT=100|'
+  assert_failure 2
+  assert_equal "$(find "$HOME/.agent/asks" -name '*.md' | wc -l)" 2
+  run "$AGENT_ASK" show "$first"
+  assert_line 'set: pace.BURN_OVER_PCT=100|'
+  refute_line 'claude_session: sid-3'
+}
+
 @test "human-actions.conf: every blocker cause opens with a key of the capabilities.md human-only table" {
   local keys row cause k ok
   keys="$(sed -n '/^## The human/,$p' "$REPO_ROOT/.local/src/docs/capabilities.md" | sed -n 's/^| `\([a-z0-9-]*\)` |.*/\1/p')"

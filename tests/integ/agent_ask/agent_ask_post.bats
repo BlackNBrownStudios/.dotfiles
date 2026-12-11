@@ -772,6 +772,15 @@ load 'common'
   grep -qx 'status: cancelled' "$f"
 }
 
+@test "post: a value flag as the last arg errors with needs a value, never hangs" {
+  local f
+  for f in --set --check --options --blocker --project; do
+    run --separate-stderr timeout 10 "$AGENT_ASK" post --project demo "$f"
+    assert_failure 2
+    [[ "$stderr" == *"post: $f needs a value"* ]] || fail "$f: $stderr"
+  done
+}
+
 @test "post --set: a check that reads a who: human key needs a --set naming it; the set is checked and shown on its option" {
   local chk='[ "$(settings get kinds.release.enabled)" = nope ]'
   run --separate-stderr "$AGENT_ASK" post --project demo --options 'on=dispatch release rows|off=leave them' --check "$chk" 'turn release rows on?'
