@@ -1044,6 +1044,12 @@ fn ready(env: &Env, words: &[String]) -> Res<Post> {
     Ok(p)
 }
 
+/// A post carrying a `--set` that a join onto an ask with this `set` and `options` would drop: a set is
+/// positional against its options, so only the same pair joins.
+fn set_would_drop(p: &Post, set: &str, options: &str) -> bool {
+    !p.sets.is_empty() && (set != p.sets || options != oneline(&p.options))
+}
+
 pub fn post(env: &Env, words: &[String]) -> Out {
     let p = match ready(env, words) {
         Ok(p) => p,
@@ -1061,6 +1067,17 @@ pub fn post(env: &Env, words: &[String]) -> Out {
             .ok()
             .filter(|f| f.lock().is_ok());
         if let Some(shared) = blocker_ask(env, &p.blocker) {
+            // A join writes no set: line, and a set is positional against --options: a post whose set or options
+            // differ from the shared ask's would be dropped silently.
+            let theirs = env.ask(&shared);
+            if set_would_drop(&p, theirs.get("set"), theirs.get("options")) {
+                eprintln!(
+                    "agent-ask post: blocker {} already has ask {}, whose --options or --set differ from this post, and a join keeps the ask's own; post the same --options and --set to join it",
+                    p.blocker,
+                    theirs.get("id")
+                );
+                return (String::new(), EX_BAD_CALL);
+            }
             let joined = p.owner.is_empty() || attach_session(env, &shared, &p.owner);
             if joined {
                 add_context(env, &shared, &p.context);
@@ -1094,6 +1111,22 @@ pub fn post(env: &Env, words: &[String]) -> Out {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_join_keeps_only_the_same_set_and_options() {
+        let post = |sets: &str, options: &str| Post {
+            sets: sets.into(),
+            options: options.into(),
+            ..Post::default()
+        };
+        let p = post("k=1|", "on=a|off=b");
+        assert!(!set_would_drop(&p, "k=1|", "on=a|off=b"));
+        assert!(set_would_drop(&p, "k=2|", "on=a|off=b"));
+        assert!(set_would_drop(&p, "", "on=a|off=b"));
+        assert!(set_would_drop(&p, "k=1|", "off=b|on=a"));
+        // no --set: nothing to drop
+        assert!(!set_would_drop(&post("", "on=a"), "k=1|", "on=a"));
+    }
+
     use super::*;
 
     #[test]
