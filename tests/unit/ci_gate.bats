@@ -1287,3 +1287,47 @@ weights_run() {
   run weights_run '<html>502</html>'
   assert_failure
 }
+
+# run_group_alive <job> <git rc>: <job>'s first step, the merge queue's dead-group check, under a stub git
+# that logs its arguments and exits <git rc>. It prints "skip" when the step is not the job's first or does
+# not run only on a merge queue run.
+run_group_alive() {
+  local d=$BATS_TEST_TMPDIR/ga
+  rm -rf "$d" && mkdir -p "$d/bin"
+  python3 -I -c 'import sys, yaml
+s = yaml.safe_load(open(sys.argv[1]))["jobs"][sys.argv[2]]["steps"][0]
+print(s.get("run", "") if s.get("if") == "github.event_name == '"'"'merge_group'"'"'" and s.get("env", {}).get("HEAD_REF") == "${{ github.event.merge_group.head_ref }}" else "echo skip; exit 3")' "$WF" "$1" >"$d/step.sh"
+  printf '%s\n' '#!/bin/bash' "echo \"git \$*\" >>'$d/calls'" "exit $2" >"$d/bin/git"
+  chmod +x "$d/bin/git"
+  PATH="$d/bin:$PATH" GITHUB_SERVER_URL=https://github.com GITHUB_REPOSITORY=o/r HEAD_REF=refs/heads/gh-readonly-queue/main/pr-42-abc123 bash -e "$d/step.sh"
+}
+
+# A queue run whose group was dropped or rebuilt is not cancelled, and its queued shards held the pool:
+# 17 queue runs for 5 live refs pushed live groups past the 60-minute check timeout (ar-9105).
+@test "a merge queue run's fast, ui and rust jobs fail at their first step once the group's ref is gone, and run on any other git answer (ar-9105)" {
+  local job
+  for job in fast ui rust; do
+    run run_group_alive "$job" 2
+    assert_failure 1
+    assert_output --partial 'refs/heads/gh-readonly-queue/main/pr-42-abc123 is gone'
+    run cat "$BATS_TEST_TMPDIR/ga/calls"
+    assert_output 'git ls-remote --exit-code https://github.com/o/r refs/heads/gh-readonly-queue/main/pr-42-abc123'
+    run run_group_alive "$job" 0
+    assert_success
+    assert_output ''
+    # A network or git fault never fails a live group: the job runs.
+    run run_group_alive "$job" 128
+    assert_success
+    assert_output --partial 'git ls-remote exited 128'
+  done
+}
+
+# A queue shard cut at the 10-minute guard uploaded nothing and held its pod the whole time (ar-9105);
+# the deadline stop reports each cut file as a failing testcase, so the gate reads a cut as red.
+@test "the fast shard stops at its deadline on a merge queue run as on main, never on a pull request" {
+  run python3 -I -c 'import sys, yaml
+job = yaml.safe_load(open(sys.argv[1]))["jobs"]["fast"]
+print(next(s for s in job["steps"] if s.get("name") == "Fast tier shard")["env"]["SHARD_STOP"])' "$WF"
+  assert_success
+  assert_output "\${{ github.event_name == 'merge_group' || (github.ref == 'refs/heads/main' && github.event_name != 'pull_request') }}"
+}
