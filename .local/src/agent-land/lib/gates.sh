@@ -436,6 +436,34 @@ split_gate() {
   # gate: al-split-gate
   [ -z "$open" ] || split_refuse "$open" "names $item"
   plan_pr_gate "$hits"
+  pair_branch_gate
+}
+
+# pair_branch_gate: a dotfiles item is split across the two repos, and the other half may be pushed with no PR yet,
+# which no open-PR search sees. So before a full landing, a branch named for the item (<item> or <item>-*) on
+# the pair checkout's origin with no PR in any state (so_branch_prs reads the forge live) refuses it: the
+# landing would close the item and its private queue doc turns red until that half lands. Why: ar-8413 closed on
+# public #5420 while its private half sat on ar-8413-compact-bound with no PR, so queue doc stayed red on every
+# private PR until #385 merged it (2026-12-10, ar-8778). A pair checkout that is absent is said and skipped.
+pair_branch_gate() {
+  local pair out ref b prs bare=()
+  case "${pr_ref%#*}" in
+  */.dotfiles) pair=${OVERLAY_PRIVATE:-$PRIV} ;;
+  */.dotfiles-private) pair=$PUB ;;
+  *) return 0 ;;
+  esac
+  is_repo_root "$pair" || { echo "split: no checkout of the pair repo at $pair, so its pushed branches for $item are unread" >&2; return 0; }
+  out=$(git -C "$pair" ls-remote --heads origin "$item" "$item-*" 2>&1) ||
+    die "split: listing the branches of $pair named for $item failed, nothing touched: $(lastline "$out"); re-run"
+  while read -r _ ref; do
+    [ -n "$ref" ] || continue
+    b=${ref#refs/heads/}
+    prs=$(so_branch_prs "$pair" "$b") || die "split: reading the PRs of $pair's branch $b failed, nothing touched; re-run"
+    [ "$(jq length <<<"$prs")" -gt 0 ] || bare+=("$b")
+  done <<<"$out"
+  [ "${#bare[@]}" -eq 0 ] && return 0
+  # gate: al-split-gate
+  die "$(basename "$pair") has ${bare[*]} pushed with no PR, so $item's other half is not open, and a full landing would close it: open that PR with \"Item: $item\" on its first line (or delete the branch if it is no work of $item's), then re-run; or land #$pr --partial (agent-land $pr${repo:+ --repo $repo} --item $item --partial) and finish the item with that PR"
 }
 
 # split_refuse OPEN WHY: refuse a full landing while the PRs OPEN lists (one a line) are open, naming the way

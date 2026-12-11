@@ -612,6 +612,52 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   assert_failure
 }
 
+@test "a dotfiles landing refuses while the pair repo holds a branch named for the item with no PR, and it lands once the PR exists (ar-8778)" {
+  # NEGATIVE CONTROL: before ar-8778 the split search saw only open PRs, so ar-8413 closed on public #5420 while its
+  # private half sat pushed on ar-8413-compact-bound with no PR, turning the private queue doc red (2026-12-10).
+  echo git@github.com:org/.dotfiles.git >"$NOTES_FIXTURE/origin.of.pub"
+  echo https://github.com/me/.dotfiles-private/pull/42 >"$NOTES_FIXTURE/url"
+  echo git@github.com:me/.dotfiles-private.git >"$NOTES_FIXTURE/origin.url"
+  mkdir -p "$BATS_TEST_TMPDIR/pub" "$BATS_TEST_TMPDIR/priv"
+  export DOTFILES="$BATS_TEST_TMPDIR/pub" DOTFILES_PRIVATE="$BATS_TEST_TMPDIR/priv"
+  printf 'aaaa\trefs/heads/ship-compact-bound\n' >"$NOTES_FIXTURE/heads.of.pub"
+  run "$LAND" 42 --item ship
+  assert_failure 2
+  assert_output --partial 'pub has ship-compact-bound pushed with no PR, so ship'"'"'s other half is not open'
+  assert_output --partial 'land #42 --partial'
+  run grep -e '^gh pr merge' -e '^gh pr edit' "$LOG"
+  assert_failure
+  run grep -c '^git -C .*/pub ls-remote --heads origin ship ship-\*$' "$LOG"
+  assert_output 1
+  # the branch's PR, in any state, is its half: the landing closes the item
+  printf '%s' '[{"number":385,"url":"https://github.com/org/.dotfiles/pull/385","state":"MERGED","headRefOid":"aaaa"}]' >"$NOTES_FIXTURE/recent.json"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'item: ship done with pr:me/.dotfiles-private#42'
+}
+
+@test "the unopened-branch gate lets a landing through with no such branch, a partial landing, or another repo (ar-8778)" {
+  echo git@github.com:org/.dotfiles.git >"$NOTES_FIXTURE/origin.of.pub"
+  echo https://github.com/me/.dotfiles-private/pull/42 >"$NOTES_FIXTURE/url"
+  echo git@github.com:me/.dotfiles-private.git >"$NOTES_FIXTURE/origin.url"
+  mkdir -p "$BATS_TEST_TMPDIR/pub" "$BATS_TEST_TMPDIR/priv"
+  export DOTFILES="$BATS_TEST_TMPDIR/pub" DOTFILES_PRIVATE="$BATS_TEST_TMPDIR/priv"
+  printf 'aaaa\trefs/heads/ship\n' >"$NOTES_FIXTURE/heads.of.pub"
+  run "$LAND" 42 --item ship --partial
+  assert_success
+  assert_line 'item: ship partial with pr:me/.dotfiles-private#42, left open for the final landing'
+  # a repo that is no dotfiles half asks the pair nothing
+  rm "$NOTES_FIXTURE/heads.of.pub"
+  : >"$LOG"
+  echo git@github.com:o/r.git >"$NOTES_FIXTURE/origin.url"
+  echo https://github.com/o/r/pull/42 >"$NOTES_FIXTURE/url"
+  printf 'OPEN\n' >"$NOTES_FIXTURE/state"
+  run "$LAND" 42 --item ship
+  assert_success
+  run grep 'ls-remote --heads' "$LOG"
+  assert_failure
+}
+
 @test "the pair search lists a PR found under both owners once, and skips a checkout whose origin is the other forge's mirror (ar-8414)" {
   forgejo
   echo git@github.com:mirror/.dotfiles-private.git >"$NOTES_FIXTURE/origin.of.priv"
