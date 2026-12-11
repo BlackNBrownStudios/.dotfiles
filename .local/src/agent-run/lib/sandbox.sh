@@ -109,13 +109,14 @@ sandbox_git_writes() {
 # config.worktree (read once extensions.worktreeConfig is on) and info (info/attributes picks filter,
 # diff and merge drivers): outside sandbox_git_writes from a worktree, but denied anyway, in case the
 # profile's allowWrite reaches them. From a linked worktree, its own git dir's config.worktree, hooks
-# and commondir, and the checkout's .git file. From a plain clone, worktrees/ whole and commondir,
-# each made first when missing, because srt denies a missing path with an empty placeholder: one at
-# worktrees/ would break a `git worktree add` run outside while the lane runs, and one at commondir
-# would break every git run there (git dies on an empty commondir). So worktrees/ is made empty, and
-# commondir holds `.`, which git resolves to the git dir itself (relative, so a moved clone still
-# points at itself); a worktrees/ the mkdir cannot make is left off. Any other missing path is
-# denied too, so the lane cannot create it.
+# and commondir, and the checkout's .git file. From a plain clone, worktrees/ whole and commondir.
+# srt denies a missing path with an empty placeholder: one at worktrees/ would break a `git worktree
+# add` run outside while the lane runs, so worktrees/ is made empty first (and left off when the
+# mkdir cannot make it). One at commondir would break every git run there (git dies on an empty
+# commondir), yet a commondir file that stays makes git ignore core.bare and core.worktree (ar-8496),
+# so this does not make it: sandbox-hold puts it in place for exactly as long as a claude lane runs
+# there; codex denies a missing path with no placeholder. Any other missing path is denied too, so
+# the lane cannot create it.
 sandbox_git_denies() {
   local common="$1" own="$2" top
   [ -n "$common" ] || return 0
@@ -126,21 +127,47 @@ sandbox_git_denies() {
     [ -n "$top" ] && [ -f "$top/.git" ] && printf '%s\n' "$top/.git"
   else
     mkdir -p "$common/worktrees" 2>/dev/null && printf '%s\n' "$common/worktrees"
-    sandbox_git_self_commondir "$common"
     printf '%s\n' "$common/commondir"
   fi
   return 0
 }
 
-# sandbox_git_self_commondir <common> -> makes <common>/commondir holding `.` when it is missing.
-# noclobber opens it with O_EXCL, so one already there (another lane start's) is kept, and a symlink
-# an earlier lane planted there is never followed: this runs outside the sandbox, in a git dir a lane
-# could write, so it writes no other name in it. The caller lists it denied whether or not this made
-# it: codex denies a missing path as is, and where srt can still place its placeholder, git fails
-# closed rather than following a redirect.
+# sandbox_git_self_commondir <common> -> makes <common>/commondir holding `.` when it is missing;
+# git resolves `.` to the git dir itself (relative, so a moved clone still points at itself).
+# noclobber opens it with O_EXCL, so one already there is kept, and a symlink an earlier lane
+# planted there is never followed: this runs outside the sandbox, in a git dir a lane could write,
+# so it writes no other name in it. sandbox_git_denies lists it denied whether or not it is there:
+# where srt still places its placeholder, git fails closed rather than following a redirect.
 sandbox_git_self_commondir() {
   [ -e "$1/commondir" ] && return 0
   ( set -C; printf '.\n' > "$1/commondir" ) 2>/dev/null || true
+}
+
+# The wrapper a sandboxed claude lane runs under (agentctl-run's claude harness, fleet-dispatch's
+# claude start), and where it keeps one lock file per plain clone (a checksum of its git dir),
+# outside every path a lane may write.
+# shellcheck disable=SC2034 # read by the claude harness and fleet-dispatch launch.sh
+SANDBOX_HOLD="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/sandbox-hold"
+SANDBOX_HOLDS="${AGENTCTL_SANDBOX_HOLDS:-${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/commondir-holds}"
+
+# sandbox_commondir_lock <common> -> the lock file every lane in that plain clone holds shared for as
+# long as it runs (sandbox-hold).
+sandbox_commondir_lock() {
+  printf '%s/%s.lock\n' "$SANDBOX_HOLDS" "$(printf '%s' "$1" | cksum | cut -d' ' -f1)"
+}
+
+# sandbox_commondir_release <common> <lock> -> waits for <lock> exclusively, which it gets once no
+# lane in the clone holds it shared, then removes <common>/commondir when it is still the plain file
+# holding `.` that sandbox_git_self_commondir makes, so git honours core.bare and core.worktree there
+# again. Any other commondir is not the hold's, and is kept. A lane that starts meanwhile takes its
+# shared lock only after this, and makes the file again.
+sandbox_commondir_release() {
+  local c="$1/commondir"
+  {
+    flock -x 9 || return 0
+    if [ -f "$c" ] && [ ! -L "$c" ] && [ "$(cat -- "$c" 2>/dev/null)" = . ]; then rm -f -- "$c"; fi
+  } 9>"$2"
+  return 0
 }
 
 # The oldest claude that honours permissions.blockWritesOutsideWorkingDirectories. An older one
@@ -148,9 +175,10 @@ sandbox_git_self_commondir() {
 SANDBOX_CLAUDE_MIN="${SANDBOX_CLAUDE_MIN:-2.1.314}"
 
 # What claude's sandbox runtime needs on Linux: bwrap to jail the shell, socat to bridge it to the
-# proxy that enforces allowedDomains. Checked up front so a missing one is a recorded refusal, not a
-# failed call whose reason only claude's stderr carries.
-SANDBOX_CLAUDE_NEEDS="${SANDBOX_CLAUDE_NEEDS:-bwrap socat}"
+# proxy that enforces allowedDomains, and flock, which sandbox-hold holds a plain clone's commondir
+# with. Checked up front so a missing one is a recorded refusal, not a failed call whose reason only
+# claude's stderr carries.
+SANDBOX_CLAUDE_NEEDS="${SANDBOX_CLAUDE_NEEDS:-bwrap socat flock}"
 
 # sandbox_version_at_least <min> <cmd...> -> success when the first version number `<cmd> --version`
 # prints is at least <min>.

@@ -181,6 +181,9 @@ lane_sandbox() {
   else
     sbx_env='env -u GH_TOKEN -u GITHUB_TOKEN '
   fi
+  # claude runs under sandbox-hold, which keeps a plain clone's .git/commondir (denied in the
+  # settings) in place only while the session runs (agent-run lib/sandbox.sh).
+  sbx_env+="$(printf '%q' "$SANDBOX_HOLD") "
 }
 
 # cmd_lane_sandbox <cwd> -- lane_sandbox here for a dispatcher's start --host: its sbx_env, then its

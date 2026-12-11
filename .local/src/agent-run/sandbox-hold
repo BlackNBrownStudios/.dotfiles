@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# sandbox-hold <cmd...> - exec a sandboxed claude lane with its plain clone's .git/commondir in place
+# for exactly as long as a lane runs there, and gone after the last one.
+#
+# Claude's sandbox denies writes to commondir in a plain clone, since one the lane wrote would point
+# every later git run there at another dir's config and hooks. srt denies a missing path with an
+# empty placeholder, and git dies on an empty commondir, so the file must hold `.` while the lane
+# runs. But while any commondir exists git ignores core.bare and core.worktree, which hid a wrong
+# core.bare=true on ~/.dotfiles for weeks (ar-8496), so it goes when the last lane ends (ar-8869).
+#
+# The lane holds the clone's lock shared through a descriptor it inherits across the exec, so it
+# keeps its own pid, signals and place in the pane. A detached watcher waits for the lock exclusively
+# and removes the file once no lane holds it (sandbox_commondir_release): the lock's release is the
+# event, nothing polls. A process the lane leaves running keeps the descriptor, and with it the file,
+# until it exits. From a linked worktree or outside a repo this is a plain exec.
+set -u
+# shellcheck source=lib/sandbox.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib/sandbox.sh"
+[ $# -gt 0 ] || { echo "usage: sandbox-hold <cmd...>" >&2; exit 2; }
+common="$(sandbox_git_common)"; own="$(sandbox_git_own)"
+if [ -n "$common" ] && ! sandbox_git_linked "$common" "$own"; then
+  lock="$(sandbox_commondir_lock "$common")"
+  { mkdir -p "$SANDBOX_HOLDS" && exec {held}>"$lock" && flock -s "$held"; } 2>/dev/null ||
+    { echo "sandbox-hold: cannot hold $lock for $common/commondir; refusing to run the lane" >&2; exit 78; }
+  sandbox_git_self_commondir "$common"
+  # Detached from the lane's descriptors and signals: a pane closing or a unit stopping ends the
+  # lane, and the watcher must outlive it to remove the file.
+  ( trap '' HUP INT TERM; exec {held}>&-; sandbox_commondir_release "$common" "$lock" ) </dev/null >/dev/null 2>&1 &
+fi
+exec "$@"

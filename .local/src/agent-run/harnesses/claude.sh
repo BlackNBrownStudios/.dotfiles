@@ -127,10 +127,12 @@ harness_exec() {
     local own=0
     for a in "$@"; do case "$a" in --output-format|--output-format=*) own=1 ;; esac; done
     if [ "$own" = 0 ]; then
-      calls_record claude claude --output-format json "${flags[@]}" "$@"
+      calls_record claude ${SANDBOX_FILE:+"$SANDBOX_HOLD"} claude --output-format json "${flags[@]}" "$@"
       exit $?
     fi
   fi
 
-  exec claude "${flags[@]}" "$@"
+  # A sandboxed lane runs under sandbox-hold, which keeps a plain clone's .git/commondir (denied in
+  # the settings) in place only while the lane runs (the sandbox-hold script).
+  exec ${SANDBOX_FILE:+"$SANDBOX_HOLD"} claude "${flags[@]}" "$@"
 }
