@@ -971,19 +971,33 @@ cmd_kpi() {
 # came from or how it ended (added, filed, done, settled, dropped, dup, reopened), one JSON object a line.
 # A row filed through the outbox arrives as an `added` from outbox with no id and no lane: its project is the
 # #p: tag and its lane the #agent word, read before the marker comment as notes-cli md.rs project_tag and
-# agent_tag read them, and its id is "line:" plus its line key, since triage assigns the row id later and logs
-# none, so the same line added twice counts once. rc 1 when the record cannot be read.
+# agent_tag read them, and its id is "line:" plus its line key, so the same line added twice counts once. A line
+# whose key triage later files or joins to a row (a `filed` or `dup` with an id, to or from the project) arrives
+# as that event under the row's id instead, and one dropped from the outbox (a triage verdict or a page edit)
+# never arrived. The key is the join notes-cli steps.rs moves a line by: the event's key, else its text folded
+# as agent_core lines::fold_line folds it (a `filed` event logs no key). rc 1 when the record cannot be read.
 inflow_events() {
   [ -r "$BENCH_INGEST" ] || return 1
   { grep -hE '"action":"(added|filed|done|settled|dropped|dup|reopened)"' "$BENCH_INGEST" || :; } \
-    | jq -Rc --arg p "$1" '
+    | jq -Rnc --arg p "$1" '
         def words: (.text // "") | split("<!--")[0] | [splits("\\s+") | select(. != "")];
         def tag_project: [words[] | select(test("^#p:"; "i")) | .[3:] | sub("[.,;:-]+$"; "") | ascii_downcase | select(. != "")] | first;
         def tag_agent: any(words[]; ascii_downcase == "#agent");
-        fromjson?
+        def fold: (.text // "") as $t
+          | ($t | gsub("#[[:alnum:]_/:.-]*"; "") | ascii_downcase | gsub("[^[:alnum:]]+"; " ") | sub("^ +"; "") | sub(" +$"; ""))
+          | if . == "" then $t | sub("^\\s+"; "") | sub("\\s+$"; "") else . end;
+        def line_key: (.key // "" | select(. != "")) // fold;
+        def ours: .from == $p or .to == $p;
+        def has_id: (.id // "") != "";
+        [inputs | fromjson? | objects] as $ev
+        | ([$ev[] | select((.action == "filed" or .action == "dup") and ours and has_id
+              or (.action == "dropped" and .from == "outbox" and (has_id | not))) | {key: line_key, value: true}]
+            | from_entries) as $left_outbox
+        | $ev[]
         | if .action == "added" and .from == "outbox" then
-            select(tag_project == $p and tag_agent) | .id = "line:" + (.key // .text)
-          else select(.from == $p and (.id // "") != "" and (.lane == "agent" or .action == "settled")) end
+            select(tag_project == $p and tag_agent and ($left_outbox[line_key] | not)) | .id = "line:" + line_key
+          elif .action == "filed" then select(ours and has_id and .lane == "agent")
+          else select(.from == $p and has_id and (.lane == "agent" or .action == "settled")) end
         | {action, id, ts, by, origin, why, pr, text}'
 }
 
@@ -1022,7 +1036,7 @@ cmd_inflow() {
     | ($rows | map(select(.state == "open" or .state == "doing"))) as $open
     | ($open | map({key: .id, value: true}) | from_entries) as $isopen
     | ($e | group_by(.id) | map({key: .[0].id, value: .}) | from_entries) as $by
-    | ([$e[] | select(.action == "added") | .id | id_num | numbers] | min // 0) as $logged   # a filed event can re-file an old id
+    | ([$e[] | select(.action == "added" and (.id | startswith("line:") | not)) | .id | id_num | numbers] | min // 0) as $logged   # a filed event can re-file an old id; an outbox line id is no row number
     | ([$e[] | select(.action == "added") | .ts | day] | min) as $began_day
     | ([$days, (if $began_day == null then 1 else ((($t - ($began_day + "T12:00:00Z" | fromdateiso8601)) / 86400 | floor) + 1) end)] | min) as $covered
     | def first_ev($evs): ($evs // [] | map(select(.action == "added" or .action == "filed")) | sort_by(.ts | epoch) | first);

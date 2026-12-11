@@ -806,6 +806,29 @@ churn_fixture() {
   assert_line 'churn: filed exceeded closed 3 days running'
 }
 
+@test "churn: an outbox line triage files counts once under its row id, one dropped from the outbox never arrived, and a keyless line keys on its folded text (ar-8981)" {
+  churn_fixture
+  : > "$SANDBOX/merges"
+  out() { jq -cn --arg day "$1" --arg text "$2" --argjson x "${3:-null}" \
+    '{ts: "\($day)T10:00:00-08:00", action: "added", from: "outbox", to: "", lane: "", text: $text, by: "ar-1", stage: "intake"} + ($x // {})'; }
+  {
+    # triage files the line: its `filed` logs the row id and no key, so it joins the add by the folded text
+    out "$(day 2)" "#agent #p:agent-runtime fix(x): filed by triage #size/s" '{"key": "fix x filed by triage"}'
+    jq -cn --arg day "$(day 1)" '{ts: "\($day)T09:00:00-08:00", action: "filed", from: "outbox", to: "agent-runtime", lane: "agent", id: "ar-50", text: "#agent #p:agent-runtime fix(x): filed by triage #size/s", by: "inbox-triage"}'
+    ev done ar-50 "$(day 1)" s1 '{"pr": "o/r#1"}'
+    # triage turns a line away: an outbox `dropped` with no id
+    out "$(day 2)" "#agent #p:agent-runtime fix(x): turned away" '{"key": "fix x turned away"}'
+    jq -cn --arg day "$(day 1)" '{ts: "\($day)T09:00:00-08:00", action: "dropped", from: "outbox", to: "", lane: "", text: "#agent #p:agent-runtime fix(x): turned away", key: "fix x turned away", by: "inbox-triage"}'
+    # two lines with an empty key are two lines
+    out "$(day 3)" "#agent #p:agent-runtime fix(x): first keyless" '{"key": ""}'
+    out "$(day 3)" "#agent #p:agent-runtime fix(x): second keyless"
+  } > "$BENCH_INGEST"
+  run "$SUBJECT" churn --days 3 --json
+  assert_success
+  run jq -sc '.[:3] | map([.filed, .closed, .dropped])' <<<"$output"
+  assert_output '[[2,0,0],[0,0,0],[1,1,0]]'
+}
+
 @test "kpi: pool_busy_share is the busy share of the idle_pool pools over 7d and 28d from VictoriaMetrics; no knob reads none" {
   kpi_setup
   export BENCH_CLASSES="$SANDBOX/classes.json"
