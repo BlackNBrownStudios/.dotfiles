@@ -561,8 +561,10 @@ plan_phase_append() {
   [ -f "$1" ] || return 1
   local tmp
   tmp="$(mktemp "${1}.XXXXXX")" || return 1
-  # the text by environment: awk -v reads a backslash in it as an escape
-  if ADD="- [ ] $2" awk '
+  # The read and the write hold a lock on the plan file itself, as agent-land's phase tick does: a box ticked between
+  # them would be written back open (ar-9122). The text goes by environment: awk -v reads a backslash in it as an escape.
+  if ( flock -w 10 9 || exit 1
+    ADD="- [ ] $2" awk '
     { line[NR] = $0 }
     END {
       for (i = 1; i <= NR; i++) if (line[i] ~ /^## Phases([[:space:]]|$)/) { s = i; break }
@@ -572,9 +574,10 @@ plan_phase_append() {
       at = s
       for (i = s + 1; i < e; i++) if (line[i] !~ /^[[:space:]]*$/) at = i
       for (i = 1; i <= NR; i++) { print line[i]; if (i == at) print ENVIRON["ADD"] }
-    }' "$1" > "$tmp"; then
-    # cat, not mv: the plan may be a link, and a link stays a link
-    cat "$tmp" > "$1"; rm -f "$tmp"
+    }' "$1" > "$tmp" &&
+    # cat, not mv: the plan may be a link, and a link stays a link; the lock is on the inode cat keeps
+    cat "$tmp" > "$1" ) 9<"$1"; then
+    rm -f "$tmp"
   else
     rm -f "$tmp"; return 1
   fi

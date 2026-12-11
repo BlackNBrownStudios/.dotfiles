@@ -726,12 +726,12 @@ repose_ask() {
 # (DISPATCH_PLAN_RECONCILE, DISPATCH_PLAN_RECONCILE_DAY) only rationed the backlog of old plans whose first pass on
 # 2026-11-30 filed 53 phases from 24 plans (ar-7060); filing at approval leaves no backlog to ration (merry-wondering-gizmo P9).
 reconcile_plans() {
-  local unheld orphans c plan project out rc board rows open
+  local unheld orphans c plan project out rc board rows open loose_filed=""
   unheld=$(plans_unheld) || return 0
   unheld=$(jq -c --argjson t "$PLAN_CUTOVER_EPOCH" 'select((.epoch // 0) >= $t)' <<<"$unheld") || return 0   # bounded: one epoch integer
   [ -n "$unheld" ] || return 0
-  # The orphans are read before the loose rows are filed: a phase plan_file_loose appended but could not file is
-  # filed by the next pass, not twice in this one.
+  # The orphans are read before the loose rows are filed, and a plan reconcile_loose handed on (loose_filed) is
+  # skipped below: its add ran this pass, and one that failed is filed by the next pass, not twice in this one.
   orphans=$(plans_orphaned <(printf '%s\n' "$unheld")) || orphans=""
   reconcile_loose "$unheld"
   [ -n "$orphans" ] || return 0
@@ -740,7 +740,7 @@ reconcile_plans() {
   rows=$(plan_board_rows "$board") || return 0
   while IFS= read -r c; do
     plan=$(jq -r .plan <<<"$c"); project=$(jq -r .project <<<"$c")
-    # plan_file_loose may have filed this plan's chain above and marked its open phases
+    grep -qxF -- "$plan" <<<"$loose_filed" && continue
     plan_carried "$plan" "$rows" && continue
     open=$(plan_phase_list "$plan" | jq -r '[.[] | select(.state == "open") | .n | tostring] | join(",")')
     out=$(AGENT_QUEUE_START=0 agent-queue add --plan "$plan" --project "$project" --from auto:plans 2>&1); rc=$?
@@ -767,7 +767,8 @@ reconcile_plans() {
 # epic or items found is that plan's work until a phase takes it (2026-12-11: 12 loose rows, all under plans with an
 # open phase, which only a finished plan's rows ever reached, ar-9122). A plan file gone since its approval, or one
 # with no `## Phases` section, is left to the KPI (plan_rows_loose), not retried every pass: plan_phase_append has
-# no checklist to add to. Loose rows that cannot be read file nothing.
+# no checklist to add to. Loose rows that cannot be read file nothing. Each plan handed on is added to the caller's
+# loose_filed, one path a line.
 reconcile_loose() {
   local loose plan project rows
   loose=$(plans_loose 2>/dev/null) && [ -n "$loose" ] || return 0
@@ -776,6 +777,7 @@ reconcile_loose() {
   while IFS= read -r plan && IFS= read -r project && IFS= read -r rows; do
     [ -f "$plan" ] && grep -Eq '^## Phases([[:space:]]|$)' "$plan" || continue
     plan_file_loose "$plan" "$project" "$(jq -c '.[]' <<<"$rows")"
+    loose_filed+="$plan"$'\n'
   done < <(jq -rn --slurpfile u <(printf '%s\n' "$1") --slurpfile l <(printf '%s\n' "$loose") '
     ($l | group_by(.plan | split("/") | last)
       | map({key: (.[0].plan | split("/") | last), value: map({row, project, title})}) | from_entries) as $by

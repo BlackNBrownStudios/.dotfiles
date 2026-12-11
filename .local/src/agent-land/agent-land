@@ -665,10 +665,13 @@ fi
 
 if [ -n "$plan" ]; then
   tmp=$(mktemp)
+  # under a lock on the plan file itself, the one plan_phase_append takes: a phase fleet-dispatch appends between the
+  # read and the write would be lost (ar-9122)
   tick() {
-    P="- [ ] $phase" PR="$pr" awk '
-      index($0, ENVIRON["P"]) == 1 { sub(/^- \[ \]/, "- [x]"); $0 = $0 " (#" ENVIRON["PR"] ")" }
-      { print }' "$1" >"$tmp" && cat "$tmp" >"$1"
+    ( flock -w 10 9 || exit 1
+      P="- [ ] $phase" PR="$pr" awk '
+        index($0, ENVIRON["P"]) == 1 { sub(/^- \[ \]/, "- [x]"); $0 = $0 " (#" ENVIRON["PR"] ")" }
+        { print }' "$1" >"$tmp" && cat "$tmp" >"$1" ) 9<"$1"
   }
   tick "$plan" || fail plan "awk could not rewrite $plan"
   # The stub's own line is a courtesy beside the canonical tick: the PR is merged, so it never fails the landing.
