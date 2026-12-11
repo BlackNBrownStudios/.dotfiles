@@ -59,7 +59,7 @@ Tracked in `.gitmodules`:
 ## Installation
 
 ```bash
-git clone --recursive https://github.com/kblack0610-lab/.dotfiles.git ~/.dotfiles
+git clone --recursive https://github.com/BlackNBrownStudios/.dotfiles.git ~/.dotfiles
 cd ~/.dotfiles
 stow .
 ```

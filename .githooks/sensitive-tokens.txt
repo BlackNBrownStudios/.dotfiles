@@ -3,7 +3,8 @@
 # .githooks/pre-commit. If you genuinely need one of these, put the file in the
 # private overlay (~/.dotfiles-private) instead.
 placemyparents
-blacknbrownstudios
+# the org name, except as the slug of this public repo (BlackNBrownStudios/.dotfiles, its own clone and raw URLs)
+blacknbrownstudios($|[^/]|/($|[^.]|\.($|[^d]|d($|[^o]|o($|[^t]|t($|[^f]|f($|[^i]|i($|[^l]|l($|[^e]|e($|[^s]))))))))))
 [Dd]eloitte
 [Gg]igantic[ _]?[Pp]layground
 giganticplayground
