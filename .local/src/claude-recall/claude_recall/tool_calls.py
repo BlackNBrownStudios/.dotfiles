@@ -148,7 +148,7 @@ RULE_DOC = re.compile(os.environ.get("RECALL_RULE_DOC_RE",
 
 
 # The class of file a read cause is cut by, first match wins; a path none match falls to its extension's class.
-CAUSE_CLASS = (("skill", re.compile(r"/SKILL\.md$|/skills/.+\.md$")), ("lesson", re.compile(r"/\.agent/lessons/")),
+CAUSE_CLASS = (("skill", re.compile(r"/SKILL\.md$")), ("lesson", re.compile(r"/\.agent/lessons/")),
                ("plan", re.compile(r"/\.(?:claude|agent)/plans/")))
 
 
@@ -217,20 +217,21 @@ def read_spans(name, inp, cwd):
     return []
 
 
-def read_shape(name, inp):
-    """Read, sed -n, head, tail, cat: the kind of call that read the file."""
+def read_shape(name, inp, p):
+    """Read, sed -n, head, tail, cat: the kind of call that read file p, from the first read
+    command whose words name p."""
     if name == "Read":
         return "Read"
     for seg in SEGMENTS.split((inp.get("command") or "").strip()):
         w = seg_words(seg)
         head = os.path.basename(w[0]) if w else ""
-        if head in READ_HEADS:  # a sed that prints a line range is the read, whatever else its flags say
+        if head in READ_HEADS and os.path.basename(p) in seg:  # a sed that prints a line range is the read, whatever else its flags say
             return "sed -n" if head == "sed" and any(SED_RANGE.match(x) for x in w[1:]) else head
     return "?"
 
 
 def file_class(p):
-    """skill, lesson, plan, else the extension's class: code, prose (docs), config, output (logs), data, other."""
+    """skill (a SKILL.md), lesson, plan, else the extension's class: code, doc, config, log, data, other."""
     for cls, rx in CAUSE_CLASS:
         if rx.search(p):
             return cls
@@ -419,6 +420,8 @@ def _scan_transcript(path, seen_msgs, lines=None):
     """Read one transcript, or lines of it -> (resps, results, entry, prompt, project, notified, noticed, reports)."""
     resps, results, seg, entry, prompt, project = [], {}, 0, None, None, None
     skill = None  # the skill span open: a Skill call or a loaded body opens one, a typed prompt closes it
+    opened = {}  # Skill tool_use id -> the span it replaced, restored when the call fails
+    spans = lines is None  # locate_pair (the nudge hook) needs no skill, and must not load the prompt classifier
     by_mid, notified, noticed = {}, {}, {}  # noticed: task id -> index of the first response after its notice
     reports = []  # (index of the first response after it, seg, text): a background Agent's report
     for line in path.open(errors="replace") if lines is None else lines:
@@ -440,7 +443,11 @@ def _scan_transcript(path, seen_msgs, lines=None):
             if prompt is None and not rec.get("isMeta"):
                 entry, prompt = rec.get("entrypoint"), user_text(rec) or None
             _take_results(msg, results)
-            text = user_text(rec)
+            for tid, prev in list(opened.items()):
+                if tid in results:
+                    del opened[tid]
+                    skill = prev if results[tid][1] else skill
+            text = user_text(rec) if spans else None
             if text is not None:
                 body = BODY_RE.match(text)
                 if body:
@@ -449,9 +456,10 @@ def _scan_transcript(path, seen_msgs, lines=None):
                     skill = None
         elif rec.get("type") == "assistant":
             _take_response(rec, msg, seg, seen_msgs, by_mid, resps, skill)
-            for b in msg.get("content") or []:
+            for b in msg.get("content") or [] if spans else []:
                 if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") == "Skill" \
                         and (b.get("input") or {}).get("skill"):
+                    opened[b.get("id")] = skill
                     skill = str(b["input"]["skill"]).lstrip("/").rsplit(":", 1)[-1]
     return resps, results, entry, prompt, project, notified, noticed, reports
 
@@ -474,7 +482,7 @@ def _repeat_prior(w, r, name, inp):
 def _emit_causes(w, r, measure, ctx, p, name, inp, located):
     """One cause row per dimension of a located read or a re-read: what located it, what read it,
     the file's class, the skill active then."""
-    keys = {"located_by": located, "read_shape": read_shape(name, inp), "file_class": file_class(p),
+    keys = {"located_by": located, "read_shape": read_shape(name, inp, p), "file_class": file_class(p),
             "skill": r.get("skill") or NO_SKILL}
     for dim in CAUSE_DIMS[measure]:
         w.emit("cause", w.project, measure, dim, keys[dim], ctx)

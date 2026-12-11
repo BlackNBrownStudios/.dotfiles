@@ -218,6 +218,9 @@ out() { "$RECALL" tool-calls --since 2026-10-01 --top 0 --json "$@"; }
     A k3 30 03 "$(T z3 Read '{"file_path":"/home/u/proj/.claude/skills/debug/SKILL.md","offset":1,"limit":30}')"
     R z3 'body'
     echo "{\"type\":\"user\",$cwd,\"timestamp\":\"2026-10-20T16:04:00Z\",\"message\":{\"content\":\"next, the lessons\"}}"
+    # a Skill call that fails opens no span
+    A k0 5 01 "$(T z0 Skill '{"skill":"typo-name"}')"
+    echo "{\"type\":\"user\",$cwd,\"timestamp\":\"2026-10-20T16:00:30Z\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"z0\",\"is_error\":true,\"content\":\"Unknown skill\"}]}}"
     A k4 40 05 "$(B z4 'rg -n foo /home/u/.agent/lessons/proj.md')"
     R z4 '7:foo'
     A k5 50 06 "$(B z5 'head -n 20 /home/u/.agent/lessons/proj.md')"
