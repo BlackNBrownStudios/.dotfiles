@@ -770,7 +770,7 @@ seed_live() {
   assert_output --regexp $'^a\t[0-9]{2}:[0-9]{2} p34\t[0-9]+$'
 }
 
-@test "overdue_of: a phase worked twice its estimate and the floor is overdue, on the session running it; a queued phase, a landing wait (wait_min, or landing_queue even at 0 with no wait_min, on the plan row or its runner; ar-8854) or a night on the human is not (ar-528)" {
+@test "overdue_of: a phase worked twice its estimate and the floor is overdue, on the session running it; a queued phase, a landing wait or a night on the human is not (ar-528)" {
   local now=1800000000
   cat > "$SANDBOX/rows" <<'J'
 {"session_id":"a","target":"lab/a:1","next_phase":"P2 build","active_min":131}
