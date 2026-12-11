@@ -385,7 +385,7 @@ load 'common'
   assert_success
   assert_called "exec env 'env' 'DISPATCH_SANDBOX_PROFILE=lane' 'DISPATCH_SANDBOX_GH_TOKEN_FILE=' 'fleet-dispatch' 'lane-sandbox' '$SANDBOX/repos/game'"
   assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: "
-  assert_called 'env -u GH_TOKEN -u GITHUB_TOKEN claude --model'
+  assert_called "env -u GH_TOKEN -u GITHUB_TOKEN $(printf %q "$REPO_ROOT/.local/src/agent-run/sandbox-hold") claude --model"
   assert_called ' --settings '
   assert_equal "$(qfield "$(qitem running w-one)" host)" razer-laptop
   # A worker that does not answer is said as that, never as one with nothing in its kit.
