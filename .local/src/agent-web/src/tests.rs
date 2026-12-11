@@ -747,8 +747,8 @@ mod phone_routes {
     use std::sync::OnceLock;
     use tower::ServiceExt;
 
-    const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef";
-    const LAN: &str = "192.168.7.7:5000";
+    pub(super) const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef";
+    pub(super) const LAN: &str = "192.168.7.7:5000";
     const POD: &str = "10.42.0.9:5000";
 
     /// Stub `notes` programs and the audit log, written once before any test runs one: a script
@@ -781,7 +781,7 @@ mod phone_routes {
     }
 
     /// The router over `new_state`, and a signed-in session's cookie.
-    fn app(token: Option<&str>, notes: &str) -> (Router, String) {
+    pub(super) fn app(token: Option<&str>, notes: &str) -> (Router, String) {
         app_on(token, notes, Arc::new(sites::Sites::none()))
     }
 
@@ -809,7 +809,7 @@ mod phone_routes {
         (router(state), cookie)
     }
 
-    async fn call(
+    pub(super) async fn call(
         app: &Router,
         method: &str,
         path: &str,
@@ -837,7 +837,7 @@ mod phone_routes {
         (code, String::from_utf8_lossy(&bytes).into_owned())
     }
 
-    fn bearer() -> String {
+    pub(super) fn bearer() -> String {
         format!("Bearer {TOKEN}")
     }
 
@@ -977,7 +977,7 @@ mod phone_routes {
         assert_eq!(code, StatusCode::FORBIDDEN, "a cookie write with no Origin");
     }
 
-    fn app_without_token() -> (Router, String) {
+    pub(super) fn app_without_token() -> (Router, String) {
         app(None, "ok")
     }
 
@@ -1030,105 +1030,6 @@ mod phone_routes {
         let own = [("authorization", b.as_str()), ("origin", BASE)];
         let (code, _) = call(&app, "POST", "/api/phone/add", &own, Some(LAN), body).await;
         assert_eq!(code, StatusCode::OK);
-    }
-
-    /// `/healthz/phone` as a watch reads it: no key, no cookie, no peer.
-    async fn health(app: &Router) -> serde_json::Value {
-        let (code, body) = call(app, "GET", "/healthz/phone", &[], None, "").await;
-        assert_eq!(code, StatusCode::OK);
-        assert!(
-            !body.contains(TOKEN) && !body.to_lowercase().contains("bearer"),
-            "the health body holds a credential: {body}"
-        );
-        serde_json::from_str(&body).unwrap()
-    }
-
-    #[tokio::test]
-    async fn the_health_route_needs_no_key_and_starts_empty() {
-        let (app, _) = app(Some(TOKEN), "ok");
-        let h = health(&app).await;
-        assert_eq!(h["token_set"], true);
-        for k in ["last_ok_secs", "last_401_secs", "last_403_secs"] {
-            assert!(h[k].is_null(), "{k} before any call: {h}");
-        }
-        assert!(h["uptime_secs"].is_u64());
-        let (open, _) = app_without_token();
-        assert_eq!(health(&open).await["token_set"], false);
-    }
-
-    #[tokio::test]
-    async fn the_health_route_counts_an_accepted_token_a_wrong_bearer_and_an_off_lan_token() {
-        let (app, cookie) = app(Some(TOKEN), "ok");
-        let b = bearer();
-        let key = [("authorization", b.as_str())];
-        let (code, _) = call(&app, "GET", "/api/phone", &key, Some(LAN), "").await;
-        assert_eq!(code, StatusCode::OK);
-        let h = health(&app).await;
-        assert!(h["last_ok_secs"].is_u64(), "{h}");
-        assert_eq!(h["ok_count"], 1);
-        assert!(
-            h["last_401_secs"].is_null() && h["last_403_secs"].is_null(),
-            "{h}"
-        );
-
-        let wrong = [("authorization", "Bearer not-the-token-not-the-token")];
-        let (code, _) = call(&app, "GET", "/api/phone", &wrong, Some(LAN), "").await;
-        assert_eq!(code, StatusCode::UNAUTHORIZED);
-        let h = health(&app).await;
-        assert!(h["last_401_secs"].is_u64(), "{h}");
-        assert_eq!(h["count_401"], 1);
-        assert!(h["last_403_secs"].is_null(), "{h}");
-
-        let tunnel = [
-            ("authorization", b.as_str()),
-            ("cf-connecting-ip", "203.0.113.7"),
-        ];
-        let (code, _) = call(&app, "GET", "/api/phone", &tunnel, Some(LAN), "").await;
-        assert_eq!(code, StatusCode::FORBIDDEN);
-        // The same token from a public peer is a second refusal; a session that rides along
-        // opens the route but the token was still refused.
-        let both = [
-            ("cookie", cookie.as_str()),
-            ("authorization", b.as_str()),
-            ("cf-connecting-ip", "203.0.113.7"),
-        ];
-        let (code, _) = call(&app, "GET", "/api/phone", &both, Some(LAN), "").await;
-        assert_eq!(code, StatusCode::OK);
-        let h = health(&app).await;
-        assert!(h["last_403_secs"].is_u64(), "{h}");
-        assert_eq!(
-            (
-                h["ok_count"].as_u64(),
-                h["count_401"].as_u64(),
-                h["count_403"].as_u64()
-            ),
-            (Some(1), Some(1), Some(2))
-        );
-    }
-
-    #[tokio::test]
-    async fn a_request_with_no_bearer_or_a_session_counts_nothing() {
-        let (app, cookie) = app(Some(TOKEN), "ok");
-        // A bare probe, a scanner, a non-bearer scheme: refused, and not drift.
-        for h in [vec![], vec![("authorization", "Basic abc")]] {
-            let (code, _) = call(&app, "GET", "/api/phone", &h, Some(LAN), "").await;
-            assert_eq!(code, StatusCode::UNAUTHORIZED, "{h:?}");
-        }
-        // A session with a stale bearer is let in, so no token was refused.
-        let h = [
-            ("cookie", cookie.as_str()),
-            ("authorization", "Bearer not-the-token-not-the-token"),
-        ];
-        let (code, _) = call(&app, "GET", "/api/phone", &h, Some(LAN), "").await;
-        assert_eq!(code, StatusCode::OK);
-        // Reading the health route is no phone call.
-        let h = health(&app).await;
-        for k in ["ok_count", "count_401", "count_403"] {
-            assert_eq!(h[k], 0, "{k}: {h}");
-        }
-        for k in ["last_ok_secs", "last_401_secs", "last_403_secs"] {
-            assert!(h[k].is_null(), "{k}: {h}");
-        }
     }
 
     #[tokio::test]
@@ -1567,5 +1468,6 @@ fn a_put_or_a_delete_is_a_write_and_a_read_or_typing_is_not() {
     }
 }
 mod handoff;
+mod health;
 mod refusals;
 mod warm_list;

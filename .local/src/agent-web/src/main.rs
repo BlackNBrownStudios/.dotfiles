@@ -323,6 +323,14 @@ fn phone_routes(state: &Shared) -> Router<Shared> {
         .layer(middleware::from_fn_with_state(state.clone(), phone::gate))
 }
 
+/// The probe and the phone token's verdicts, both with no key: the second holds counts and times
+/// only, so a watch needs no Secret (`phone::health`).
+fn health_routes() -> Router<Shared> {
+    Router::new()
+        .route("/healthz", get(|| async { "ok" }))
+        .route("/healthz/phone", get(phone::health))
+}
+
 /// The Log tab's per-record routes: one read-only table over each record.
 fn log_routes() -> Router<Shared> {
     Router::new()
@@ -412,9 +420,7 @@ fn router(state: Shared) -> Router {
         .layer(middleware::from_fn_with_state(state.clone(), require_auth));
 
     let app = signin::routes()
-        .route("/healthz", get(|| async { "ok" }))
-        // No key: counts and times only, so a watch needs no Secret (`phone::health`).
-        .route("/healthz/phone", get(phone::health))
+        .merge(health_routes())
         // The assets are this public repo's code and carry no data, so they load with no cookie;
         // every read of data stays behind sign-in or the widget key.
         .route("/static/{name}", get(static_file))
