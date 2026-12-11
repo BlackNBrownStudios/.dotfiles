@@ -39,6 +39,27 @@ load 'fleet_dispatch_reap_pr'
 }
 
 
+# ar-8797: the escalation filed a row for #5147 four minutes after it merged. The pass read the PR open and in
+# conflict; gh reads it merged by the time the row is due, so nothing is filed and the stamp is not set.
+@test "reap: a land escalation re-reads the PR live and files nothing when gh now says it merged" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  stub model-lane 'echo "{\"dispatch_model\":\"opus\"}"'
+  for _ in 1 2; do fix_ended "$h1" "NONE CONFLICTING"; run cmd_reap; done
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .land_tries)" "2 $h1 conflict"
+  # the pass's first read is the open, conflicting PR; every read after it is the merge
+  printf 'MERGED %s %s PASS MERGEABLE\n' "$OID" "$h1" > "$NOTES_FIXTURE/pr.merged"
+  gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; cat "$NOTES_FIXTURE/pr.state"; [ ! -s "$NOTES_FIXTURE/pr.merged" ] || cp "$NOTES_FIXTURE/pr.merged" "$NOTES_FIXTURE/pr.state"'
+  fix_ended "$h1" "NONE CONFLICTING"
+  run cmd_reap
+  assert_success
+  refute_output --partial 'agent row for queue item fix-crash'
+  assert_not_called "notes --profile bnb ptask game --agent add"
+  # parked in review with no stamp: the pass's first read was the open PR, so only the re-read saw the merge
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, (.fix_human // "")] | join("|")')" "review|"
+}
+
+
 @test "reap: takeover: an item with no PR whose session pushed work its trunk lacks is requeued from that branch twice, then fails" {
   takeover_item
   stub model-lane 'echo "model-lane $*" >> "$NOTES_FIXTURE/calls.log"; echo "{\"dispatch_model\":\"opus\"}"'
