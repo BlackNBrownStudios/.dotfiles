@@ -506,7 +506,7 @@ index_rows() { # <queue_index active output>
 }
 
 # item_recs <file>... -> one record per item file for ITEM_JQ, all read by one awk: state, file,
-# task and the first weight in its header, then its header keys and values; fields end in \x1f and
+# task (its comment block cut, COMMENTS_AWK), the first weight in its header and the comment lines, then its header keys and values; fields end in \x1f and
 # the record in \x1e. Header keys by HDR_AWK; the object keeps the last of a repeated key and the
 # rules (after, tags, weight) read the first. A file gone by the time it is read (moved or finished
 # after the listing) is no item: read as one, it kept its listed state and lost every header, and
@@ -519,7 +519,7 @@ index_rows() { # <queue_index active output>
 # It runs in the C locale, as header_rows and queue_index do: they split on ASCII bytes, which no UTF-8
 # character holds, so the answer is the same at half the CPU of a UTF-8 locale (ar-7868).
 item_recs() {
-  printf '%s\n' "$@" | LC_ALL=C AQ_KEYS="${AQ_KEYS-}" AQ_RECS_TO="${AQ_RECS_TO-}" AQ_DONE="$AQ_DIR/done/" AQ_HEADERLESS_LOG="$AQ_HEADERLESS_LOG" AQ_NOW="$(now_utc)" awk "$HDR_AWK$SKIP_AWK"'
+  printf '%s\n' "$@" | LC_ALL=C AQ_KEYS="${AQ_KEYS-}" AQ_RECS_TO="${AQ_RECS_TO-}" AQ_DONE="$AQ_DIR/done/" AQ_HEADERLESS_LOG="$AQ_HEADERLESS_LOG" AQ_NOW="$(now_utc)" awk "$HDR_AWK$SKIP_AWK$COMMENTS_AWK"'
   BEGIN { to = ENVIRON["AQ_RECS_TO"]; nk = split(ENVIRON["AQ_KEYS"], ks, " "); for (i = 1; i <= nk; i++) keep[ks[i]] = 1 }
   {
     f = $0; task = ""; body = 0; w = ""; sw = 0; kv = ""; hs = 0; got = 0
@@ -539,8 +539,9 @@ item_recs() {
     if (index(f, ENVIRON["AQ_DONE"]) == 1) st = "done"; else { st = f; sub(/\/[^\/]*$/, "", st); sub(/.*\//, "", st) }
     if (!hs && st != "done") { skip_headerless(f); next }
     sub(/\n+$/, "", task)
-    if (to == "") { printf "%s\037%s\037%s\037%s\037%s\036", st, f, task, w, kv; next }
-    printf "%s\037%s\037%s\037%s\037%s\036", st, f, task, w, kv >> to
+    cm_split(task); task = CM_TASK
+    if (to == "") { printf "%s\037%s\037%s\037%s\037%s\037%s\036", st, f, task, w, CM, kv; next }
+    printf "%s\037%s\037%s\037%s\037%s\037%s\036", st, f, task, w, CM, kv >> to
     hdr_row(f, 0) }'
 }
 

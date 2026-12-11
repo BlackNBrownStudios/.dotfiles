@@ -115,6 +115,59 @@ EOF2
   assert_equal "$(field a '[.prs[].number] | join(",")')" 10
 }
 
+@test "so_transcript_prs: the same .prs as so_transcript_metrics on every PR fixture, from the lines SO_PR_LINES keeps (ar-8333)" {
+  fj_setup
+  # gh and pr apart by an escaped tab, a pr-link record with no gh call, a PR only viewed
+  cat > "$TR/t.jsonl" <<'EOF2'
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"cd /x &&\tgh\tpr create --fill"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"https://github.com/o/r/pull/31\n"}]}}
+{"type":"pr-link","sessionId":"sess-t","prNumber":32,"prUrl":"https://github.com/o/r/pull/32","prRepository":"o/r"}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t2","name":"Bash","input":{"command":"gh pr view 33 -R o/r"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t2","content":"url: https://github.com/o/r/pull/33"}]}}
+EOF2
+  . "$REPO_ROOT/.local/lib/session-outcomes.sh"
+  local f got claimed=0
+  for f in "$TR"/*.jsonl; do
+    got="$(so_transcript_prs "$f")"
+    assert_equal "$got" "$(so_transcript_metrics "$f" | jq -c '{prs}')"
+    [ "$(jq '.prs | length' <<<"$got")" = 0 ] || claimed=$((claimed + 1))
+  done
+  assert_equal "$claimed" 4
+  assert_equal "$(so_transcript_prs "$TR/t.jsonl" | jq -r '[.prs[].number] | join(",")')" "31,32"
+}
+
+@test "so_transcript_prs: a transcript grep cannot read fails the call, so session_prs names it unreadable (ar-8333)" {
+  # shellcheck source=/dev/null
+  . "$REPO_ROOT/.local/lib/session-outcomes.sh"
+  run so_transcript_prs "$TR/missing.jsonl"
+  [ "$status" -ne 0 ]
+  : > "$TR/empty.jsonl"
+  run so_transcript_prs "$TR/empty.jsonl"
+  [ "$status" -eq 0 ]
+  [ "$output" = '{"prs":[]}' ]
+  # a raw NUL in the file: grep without -a would print "Binary file matches" in place of the claim
+  { printf '{"type":"user","message":{"content":"x\0y"}}\n'
+    printf '%s\n' '{"type":"pr-link","sessionId":"sess-n","prNumber":51,"prUrl":"https://github.com/o/r/pull/51","prRepository":"o/r"}'; } > "$TR/nul.jsonl"
+  assert_equal "$(so_transcript_prs "$TR/nul.jsonl" | jq -r '[.prs[].number] | join(",")')" 51
+}
+
+@test "so_session_prs: the same .prs as so_session_metrics, a subagent's PR included (ar-8333 on P1 ar-5419)" {
+  # shellcheck source=/dev/null
+  . "$REPO_ROOT/.local/lib/session-outcomes.sh"
+  printf '%s\n' '{"type":"pr-link","sessionId":"sess-s","prNumber":41,"prUrl":"https://github.com/o/r/pull/41","prRepository":"o/r"}' > "$TR/s.jsonl"
+  mkdir -p "$TR/s/subagents"
+  cat > "$TR/s/subagents/agent-1.jsonl" <<'EOF2'
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"g1","name":"Bash","input":{"command":"gh pr create --title 'feat: s' --body x"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"g1","content":"https://github.com/o/r/pull/42\n"}]}}
+EOF2
+  assert_equal "$(so_session_prs "$TR/s.jsonl" | jq -r '[.prs[].number] | join(",")')" "41,42"
+  assert_equal "$(so_session_prs "$TR/s.jsonl")" "$(so_session_metrics "$TR/s.jsonl" | jq -c '{prs}')"
+  chmod 000 "$TR/s/subagents/agent-1.jsonl"
+  run so_session_prs "$TR/s.jsonl"
+  chmod 644 "$TR/s/subagents/agent-1.jsonl"
+  [ "$status" -ne 0 ]
+}
+
 @test "a PR a subagent opened is the session's even when the parent then viewed it; a session with no subagents is unchanged (P1 ar-5419)" {
   # NEGATIVE CONTROL: before this a coordinator whose subagent opened a PR, and which then ran
   # `gh pr view` on it, dropped the PR (the view filter ate its pr-link).
@@ -440,6 +493,42 @@ EOF2
   assert_output --partial "claims dropped, not in the PR store: git.public.test/o/audio"
 }
 
+@test "a claim under a moved repo's old owner (Kblack0610/.dotfiles) reads the store's repo and the outcome lists the PR (ar-8570)" {
+  cat > "$TR/m.jsonl" <<'EOF2'
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"m1","name":"Bash","input":{"command":"gh pr create --title 'fix: m' --body x"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"m1","content":"https://github.com/Kblack0610/.dotfiles/pull/20\n"}]}}
+EOF2
+  jq -cn --arg t "$TR/m.jsonl" --argjson u "$STOP" \
+    '{session_id: "sess-m", project: "proj", transcript: $t, title: "title m", updated: $u, edits: 1, cost_usd: 1, tokens: {total: 100}}' \
+    >> "$SO_SESSIONS/proj/sessions.jsonl"
+  jq -n '{trackers: {dotfiles: {github: "NewOrg/.dotfiles", github_formerly: ["Kblack0610/.dotfiles"]}}}' > "$SANDBOX/map.json"
+  export SO_PROJECT_MAP="$SANDBOX/map.json"
+  printf '[{"number":20,"state":"MERGED","title":"fix: m","mergedAt":"2026-10-19T03:00:00Z"}]\n' > "$GH_FIXTURE/prs.NewOrg-.dotfiles"
+  touch "$GH_FIXTURE/prs.Kblack0610-.dotfiles.unlisted"
+  run "$SUBJECT" run
+  assert_success
+  assert_equal "$(outcome)" WORKED
+  refute_output --partial "claims dropped"
+  assert_equal "$(field m '[.prs[] | "\(.repo)#\(.number) \(.state)"] | join(",")')" "NewOrg/.dotfiles#20 MERGED"
+  assert_equal "$(field m .prs_merged)" 1
+  assert_equal "$(grep -c 'Kblack0610' "$SANDBOX/ss.calls" || true)" 0
+}
+
+@test "so_canon_claims: a GitHub claim under a slug a tracker's github_formerly lists takes its github slug; the same repo name under another owner, the current slug and an unmapped repo pass through" {
+  # shellcheck source=/dev/null
+  . "$REPO_ROOT/.local/lib/session-outcomes.sh"
+  export SO_FORGEJO_HOSTS=""
+  jq -n '{trackers: {dotfiles: {github: "NewOrg/.dotfiles", github_formerly: ["Kblack0610/.dotfiles", "kblack0610-lab/.dotfiles"]}, a: {github_formerly: ["o/r"]}, default: "none"}}' > "$BATS_TEST_TMPDIR/m.json"
+  run so_canon_claims "$BATS_TEST_TMPDIR/m.json" <<<'{"prs":[{"repo":"Kblack0610/.dotfiles","number":1},{"repo":"kblack0610-lab/.DOTFILES","number":2},{"repo":"neworg/.dotfiles","number":3},{"repo":"SomeOrg/.dotfiles","number":4},{"repo":"o/r","number":5}]}'
+  assert_success
+  assert_output '{"prs":[{"repo":"NewOrg/.dotfiles","number":1},{"repo":"NewOrg/.dotfiles","number":2},{"repo":"neworg/.dotfiles","number":3},{"repo":"SomeOrg/.dotfiles","number":4},{"repo":"o/r","number":5}]}'
+  # An empty SO_CANON_MOVED in the environment is read again from the map, not passed to jq.
+  export SO_CANON_MOVED=""
+  run so_canon_claims "$BATS_TEST_TMPDIR/m.json" <<<'{"prs":[{"repo":"Kblack0610/.dotfiles","number":1}]}'
+  assert_success
+  assert_output '{"prs":[{"repo":"NewOrg/.dotfiles","number":1}]}'
+}
+
 @test "so_canon_claims: only a listed alias host is rewritten; GitHub claims, other hosts and a null metrics pass through" {
   # shellcheck source=/dev/null
   . "$REPO_ROOT/.local/lib/session-outcomes.sh"
@@ -467,7 +556,7 @@ EOF2
   assert_success
   assert_output "$(printf 'git.example.test/o/audio\t%s/fj\no/r\t%s/gh' "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR")"
   # Negative control: with no alias list the Forgejo clone is left out, as any other host is.
-  unset SO_CANON_ALIASES SO_CANON_STORE; export SO_FORGEJO_HOSTS=""
+  unset SO_CANON_ALIASES SO_CANON_STORE SO_CANON_MOVED; export SO_FORGEJO_HOSTS=""
   run so_rework_repos "$BATS_TEST_TMPDIR/m.json"
   assert_output "$(printf 'o/r\t%s/gh' "$BATS_TEST_TMPDIR")"
 }

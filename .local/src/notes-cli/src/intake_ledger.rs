@@ -132,9 +132,20 @@ pub(crate) fn elsewhere(
     from: chrono::NaiveDate,
     to: chrono::NaiveDate,
 ) -> Vec<(String, Event)> {
-    let mut rows = others(p, from, to, |_| true);
+    let mut rows = for_trace(p, from, to);
     rows.retain(|(_, e)| !board_of(e).is_empty());
     rows
+}
+
+/// Every event the other hosts' ledgers keep whose local day is in `from..=to`, rows and verdicts
+/// alike, for `notes log --trace`: a plan's `epic: new` proposal waits on triage's verdict, which
+/// only the triager's record holds, so the trace reads it here on every machine (ar-8474).
+pub(crate) fn for_trace(
+    p: &Profile,
+    from: chrono::NaiveDate,
+    to: chrono::NaiveDate,
+) -> Vec<(String, Event)> {
+    others(p, from, to, |_| true)
 }
 
 /// The verdicts that turned a proposal away ([`crate::outbox::turns_away`]) other hosts made whose
@@ -266,6 +277,52 @@ mod tests {
         assert_eq!(rows.len(), 1, "{rows:?}");
         assert_eq!(verdicts_elsewhere(&p, day, day).len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_epic_proposal_dropped_on_one_host_reads_dropped_in_anothers_trace_not_pending() {
+        // ar-8474: a plan approved here proposed its epic (the outbox line, in this record); the
+        // triage host dropped it, and only its own record held the drop, so here it read pending.
+        let base = std::env::temp_dir().join(format!("ledger-trace-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let here = crate::config::test_profile(base.join("here").to_str().unwrap());
+        let triager = crate::config::test_profile(base.join("triager").to_str().unwrap());
+        let tag = "#plan/my-plan";
+        let proposal = format!("#p:ui #from/ab12 epic(ui): a lobby {tag}");
+        ingest::record(&here, &Event::new("added", "outbox", "", &proposal));
+        let mut dropped = Event::new("dropped", "outbox", "", &proposal);
+        dropped.why = Some("not one outcome".into());
+        ingest::record(&triager, &dropped);
+        // This host's own dropped epic is in its record and its own ledger: read once, not twice.
+        let mine = "#p:ui #from/cd34 epic(ui): a shop #plan/mine";
+        ingest::record(&here, &Event::new("dropped", "outbox", "", mine));
+        assert_eq!(ingest::trace_events(&here, "#plan/mine").len(), 1);
+        // The agent store's sync: the triager's ledger dir lands beside this host's.
+        std::fs::create_dir_all(&here.intake_ledger).unwrap();
+        let theirs = here.intake_ledger.join("triage-host");
+        std::fs::rename(super::dir(&triager).unwrap(), &theirs).unwrap();
+        // NEGATIVE CONTROL: this machine's record alone holds only the proposal (the bug: pending).
+        let local: Vec<_> = ingest::all(&here)
+            .into_iter()
+            .filter(|e| e.text.contains(tag))
+            .map(|e| e.action)
+            .collect();
+        assert_eq!(local, ["added"]);
+        let traced = ingest::trace_events(&here, tag);
+        let seen: Vec<(&str, &str)> = traced
+            .iter()
+            .map(|e| (e.action.as_str(), e.text.as_str()))
+            .collect();
+        assert_eq!(
+            seen,
+            [("added", proposal.as_str()), ("dropped", proposal.as_str())],
+            "{traced:?}"
+        );
+        assert_eq!(traced[1].why.as_deref(), Some("not one outcome"));
+        // The log's reader still takes only rows: the drop is no row another host admitted.
+        let today = chrono::Local::now().date_naive();
+        assert!(elsewhere(&here, today, today).is_empty());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

@@ -566,7 +566,7 @@ fn the_real_row_shape_reads() {
           "live": {"value": null, "source": "none"}, "status": "unreleased", "drift_since": null,
           "telemetry": [], "deps": [], "probed_at": 9}]}"#;
     let r = read(&Fake(Ok(raw.into())));
-    assert_eq!(r.errors, Vec::<String>::new());
+    assert!(r.errors.is_empty());
     assert_eq!(r.rows[0].pinned_text, "not recorded");
     assert_eq!(r.rows[0].live_text, "none declared");
     assert_eq!(
@@ -590,7 +590,7 @@ fn released_says_what_waits_to_be_cut_past_the_newest_tag() {
     };
     let released = |ahead: &str| {
         let r = read(&Fake(Ok(snap(ahead))));
-        assert_eq!(r.errors, Vec::<String>::new());
+        assert!(r.errors.is_empty());
         (
             r.apps[0].released_text.clone(),
             r.apps[0].waiting_text.clone(),
@@ -768,7 +768,7 @@ fn an_app_lists_its_build_runs_newest_first_and_its_row_says_one_is_running() {
     let b = builds::read(&paths, Some(join()), now.timestamp());
     let mut r = read(&fake);
     r.with_builds(&b.rows);
-    assert_eq!(r.errors, Vec::<String>::new());
+    assert!(r.errors.is_empty());
     let a = &r.apps[0];
     let got: Vec<(&str, &str, &str)> = a
         .builds

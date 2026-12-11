@@ -703,7 +703,7 @@ fn health_publishes_the_machines_up_and_total_its_big_shows() {
 fn alerts_wear_the_tab_level_and_a_read_error_shows() {
     let mut a = crate::alerts::Alerts {
         level: Level::Nodata,
-        errors: vec!["reds: no answer".into()],
+        errors: vec![Shown::note("reds: no answer")],
         ..Default::default()
     };
     let c = alerts(&a);
@@ -728,7 +728,7 @@ fn alerts_wear_the_tab_level_and_a_read_error_shows() {
         "0",
         "a reds read failure is not Prometheus's"
     );
-    a.errors = vec!["prometheus: timeout".into(), "watches: gone".into()];
+    a.errors = Shown::notes(["prometheus: timeout", "watches: gone"]);
     assert_eq!(says(&a, "Red now"), crate::reading::NOT_READ);
     assert_eq!(says(&a, "Watches tripped"), crate::reading::NOT_READ);
     a.level = Level::Ok;
@@ -855,8 +855,8 @@ fn schedules_rank_failing_and_cap_the_list_and_a_missing_purpose_is_no_level() {
 fn schedules_say_an_unread_fleet_bench_red_as_a_count_that_opens_alerts() {
     let sch = crate::schedules::Schedules {
         errors: vec![
-            "fleet-bench reds: exit status: 1".into(),
-            "k8s: prometheus down".into(),
+            crate::display::Shown::note("fleet-bench reds: exit status: 1"),
+            crate::display::Shown::note("k8s: prometheus down"),
         ],
         ..Default::default()
     };
@@ -940,7 +940,7 @@ fn projects_list_who_has_work_in_flight_and_count_nobody_waiting_or_hot() {
     assert_eq!((growing.value.as_str(), growing.level), ("0", Level::Ok));
     // A read that failed is said, and a green card never hides it.
     let c = projects(&crate::projects::Projects {
-        errors: vec!["notes projects: exit 1".into()],
+        errors: vec![crate::display::Shown::note("notes projects: exit 1")],
         ..ps
     });
     assert_eq!(
@@ -1062,7 +1062,7 @@ fn costs_amber_when_the_budget_needs_a_look_even_with_burn_ok() {
     let mut k = crate::costs::Costs::default();
     k.burn.level = "ok".into();
     k.fleet_cost.usd = "$573".into();
-    k.budget.needs = vec!["projected over cap".into()];
+    k.budget.needs = vec![crate::display::Shown::next("projected over cap")];
     let c = costs(&k);
     assert_eq!((c.big.as_str(), c.level), ("$573", Level::Warn));
     // The big is the figure alone, so the 4x2 tile shows it whole; the unit says estimate.
@@ -1076,13 +1076,13 @@ fn costs_amber_when_the_budget_needs_a_look_even_with_burn_ok() {
     assert!(c.bar.is_empty());
     k.fleet_cost.why = None;
     k.budget.needs.clear();
-    k.card_errors = vec!["Prometheus: timed out".into()];
+    k.card_errors = vec![Shown::note("Prometheus: timed out")];
     let c = costs(&k);
     assert_eq!(c.level, Level::Warn);
     assert_eq!(c.error.as_deref(), Some("Prometheus: timed out"));
     // Negative control: an error of a source only the tab draws neither ambers nor names the card.
     k.card_errors.clear();
-    k.errors = vec!["fleet-bench models: invalid type: null, expected f64".into()];
+    k.errors = Shown::notes(["fleet-bench models: invalid type: null, expected f64"]);
     let c = costs(&k);
     assert_eq!((c.level, c.error), (Level::Ok, None));
 }
@@ -1156,7 +1156,7 @@ fn needs_counts_home_and_links_to_it_without_a_copy() {
     // Negative control: nothing waiting is a green zero, and an unread Home is never green.
     let mut empty = Home::default();
     assert_eq!(needs(&empty).level, Level::Ok);
-    empty.errors = vec!["asks: timed out".into()];
+    empty.errors = vec![Shown::note("asks: timed out")];
     assert_eq!(needs(&empty).level, Level::Warn);
 }
 
@@ -1186,7 +1186,7 @@ fn main_red_names_the_red_repos() {
     assert_eq!(main_red(&Home::default()).level, Level::Ok);
     // Negative control: a Home whose reads failed is no all-clear on main.
     let unread = Home {
-        errors: vec!["Prometheus: timed out".into()],
+        errors: vec![Shown::note("Prometheus: timed out")],
         ..Home::default()
     };
     assert_eq!(main_red(&unread).level, Level::Warn);
@@ -1199,7 +1199,7 @@ fn costs_names_the_top_session_of_the_live_24h() {
         sid: id.into(),
         usd,
         project: Some("p".into()),
-        title: Some(id.into()),
+        title: Some(crate::display::Shown::name(id)),
         ..Default::default()
     };
     let mut k = crate::costs::Costs::default();
@@ -1221,7 +1221,10 @@ fn costs_names_the_top_session_of_the_live_24h() {
     );
     // A budget need outranks it: with three rows to show, the need stays and the session goes.
     k.burn.head = "burning 2x".into();
-    k.budget.needs = vec!["over cap".into(), "projected over".into()];
+    k.budget.needs = vec![
+        crate::display::Shown::next("over cap"),
+        crate::display::Shown::next("projected over"),
+    ];
     let rows: Vec<_> = costs(&k)
         .lists
         .remove(0)

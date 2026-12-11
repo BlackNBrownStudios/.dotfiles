@@ -40,7 +40,7 @@ struct Shown<'a> {
     at: i64,
     window_secs: i64,
     jobs: Vec<&'a Job>,
-    errors: &'a [String],
+    errors: &'a [hub_core::display::Shown],
     /// The CI runs as one line that links to Infra's Runs inner tab, which owns them.
     ci: Option<CiLine>,
     table: Summary,

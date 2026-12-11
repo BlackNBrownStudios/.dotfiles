@@ -39,7 +39,7 @@
 #   fleet-dispatch trainee-pool [--json]  the board rows a trainee takes, how many each refusal turns away, and the floor open or shut
 #   fleet-dispatch trainee-review SLUG  a trainee run's tail, in its worktree: its diff to a patch that waits for a batch review
 #   fleet-dispatch trainee-reject SLUG [--cause C | --end E] --why TEXT  send a trainee's row back to the normal queue, on claude
-#   fleet-dispatch validate SLUG --pr OWNER/REPO#N --head SHA --why TEXT  queue a second agent's review of an item's PR: critical, gate-change or a tier-3 sample (agent-land)
+#   fleet-dispatch validate SLUG --pr OWNER/REPO#N --head SHA --why TEXT [--partial]  queue a second agent's review of an item's PR: critical, gate-change or a tier-3 sample (agent-land)
 #   fleet-dispatch adopt-prs [--dry-run]  queue an owner item for each stranded PR no queue item names (run calls it once a pr-stranded probe)
 #   fleet-dispatch rollup [--dry]  each cause of a run that did not land (a trainee reject, a failed or no-PR item, a model-lane demote or retire) seen DISPATCH_ROLLUP_MIN times in DISPATCH_ROLLUP_DAYS: one fix row on the board, joined night to night by its cause (nightly-measure runs it)
 #   fleet-dispatch direct-land SLUG [--rc N]  a direct run's tail, in its worktree: a clean run's diff committed, a PR opened and landed on CI
@@ -47,7 +47,7 @@
 #       (--item SLUG | --brief FILE --row KEY [--mode plan] [--now] [--cwd REPO]
 #        | --resume ID --session NAME --cwd DIR [--server S] [--window NAME] [--item SLUG] [--prompt TEXT])
 #       [--host W]                   start ONE session the way every agent must: see cmd_start
-#   fleet-dispatch hosts [--json] [--live]  each fleet worker from the last pass's snapshot (HOSTS_SNAP) while it is under DISPATCH_KEPT_MIN old: placed or not, run units, load, and why it takes no session; --live reads now, with who holds the fleet lease, stuck starts, and (text only) each project with queued items no worker can take, and why; off the fleet lease holder it runs on the holder
+#   fleet-dispatch hosts [--json] [--live]  each fleet worker from the newest probe's snapshot (HOSTS_SNAP, a pass's or a kick's) while it is under DISPATCH_KEPT_MIN old: placed or not, run units, load, and why it takes no session; --live reads now, with who holds the fleet lease, stuck starts, and (text only) each project with queued items no worker can take, and why; off the fleet lease holder it runs on the holder
 #   fleet-dispatch harness-ready H...  each headless harness this machine runs as a fleet worker, else "H: why" (probe_hosts asks it on each worker)
 #   fleet-dispatch profiles [--json]  the run-type profiles (run-types.json): one line per run type; rc 1 naming each fault when the file is wrong
 #   fleet-dispatch mem                 this machine's memory as a start reads it: MemTotal, MemAvailable, its k3s pods', its user slice's limit and use, the lease singletons' reserve, then each dispatched session's memory and age (probe_hosts asks it on each worker, holder_room here)
@@ -297,7 +297,7 @@ ROW_STATE_PREV="${ROW_STATE%.json}.prev.json"   # the pass before's, so starved 
 STARVED_REC="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/starved.json"   # the last `starved` run's branches, {ts, starve_hold, starve_item, starve_twin, starve_rows, starve_unjudged, starve_low, starve_fill}, each 0 unless that run tripped on it (starve_rows: how many rows) (starve_record), which stats publishes for the hub's starve line
 FILL_HELD_REC="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/fill-held"   # `<passes> <first epoch> <last epoch>`: how many real passes in a row held their fill on a board behind origin, since when, and when the last pass wrote it (fill_held_record), which starved reads (fill_held_streak); this machine's, as the passes are the lease holder's
 ITEM_SKIPS="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/item-skips.tsv"   # <slug> TAB <gate id> TAB <epoch>: the gate each held queue item last had a skipped event for (item_skip); derived, so out of the autocommitted agent store
-HOSTS_SNAP="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/hosts.json"   # the last real pass's `hosts --json` as one array (hosts_write), which the hub bar's Machines roll-up reads (hub_core::bar)
+HOSTS_SNAP="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/hosts.json"   # the newest probe's `hosts --json` as one array, a pass's or a kick's (hosts_write), which the hub bar's Machines roll-up reads (hub_core::bar)
 ALERTS_WATCH=alertmanager-fleet   # the Sentinel watch whose evidence lists each firing alert and its label (host_alerts, the hosts snapshot)
 : "${HOST_FAIL_DAYS:=7}"   # the window of a worker's session failure rate in the hosts snapshot (host_fails) # mechanism: the window the bar line names (7d), not an operator choice
 TRAINEE_DIR="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/trainee"   # <slug>.patch and <slug>.base: the diff a trainee run left and its base, which a batch review applies (cmd_trainee_review, trainee_batch_start)
@@ -715,6 +715,9 @@ DIRECT_GUARDED='^(\.github|\.forgejo|\.githooks|\.husky)/'
 # its write to that one and exits at once, so the worker pulled before the running move reached
 # origin, and its session moved the stale queued copy to review (cachyos-x8664-main, 2026-12-02, ar-3439).
 WORKER_PULL_SECS=60
+# A pass's worker calls are bounded on the worker by 60 s at most (WORKER_PULL_SECS, claude-acct trust's poll), so
+# a call still open past that and the connect is a wedged worker, ended here (fleet_ssh_bound).
+SSH_DEADLINE=$((WORKER_PULL_SECS + 30))   # mechanism: derived from the longest bound a worker call carries
 
 # --- the pane record: what a world's server held, and the one way to reopen it --------------
 
@@ -729,6 +732,7 @@ PANES="$DIR/panes"   # <server>.json the live record, <server>.lost.json a dead 
 # this record lacks, row writes too (tr-550, ar-6525), word for word once. A worker that does not answer keeps its
 # lines for the next read. Always rc 0: the record is best effort, as every chain_event is.
 : "${WORKER_RECORD_SECS:=20}"   # one worker's read; ssh answers or the next minute asks again
+: "${WORKER_CALL_SECS:=50}"   # mechanism: the longest local end of each worker call of a record's fan-out (cmd_record); a tighter FLEET_SSH_DEADLINE wins
 
 RESTORE_BY='fleet-dispatch restore'
 RESTORE_OWED_FILE="$PANES/.restore-owed"   # a walk left wakes owed: restore_tick walks again
@@ -811,7 +815,7 @@ declare -gA HOST_PROBE=() HOST_TAKEN=() HOST_ROOM=() HOST_HARN=() HOST_HARN_WHY=
 # done queue item on the row whose PR merged closes it on merge proof (land_row), and otherwise
 # the ask is posed again (repose_ask) and the row gated on the new one; a cancelled decision sheet's
 # rows join the board's next sheet instead (sheet_rejoin). An ask routed to the human's sheet as an action
-# (`routed_hold:`) is never posed again: its row follows the hold (settle_routed_gate, ar-8410).
+# (`routed_row:`, or `routed_hold:` before the row replaced the hold) is never posed again: its row keeps its #ask gate until the sheet row closes, and a row an earlier pass put on #hold/human-<id> goes back to #ask/<id> (settle_routed_gate, regate_human_holds, ar-8410, ar-8574).
 SETTLE_SKIP_RE='\b(skip|skipped|drop|cancel|cancelled|abandon|scrap|not needed|no longer needed)\b'
 
 # repose_ask <profile> <project> <row id> <gate> <ask id> <ask file> <closed reason> -- the cancelled
@@ -820,8 +824,8 @@ SETTLE_SKIP_RE='\b(skip|skipped|drop|cancel|cancelled|abandon|scrap|not needed|n
 # names the new one, so every row gated on it, this pass or a later one (a retag that failed), moves
 # to that same ask and the human gets one question. An ask this posed, cancelled again, is left dead,
 # and starved lists it (stuck_rows). A post that fails leaves the gate for the next pass. A re-post that post
-# routes as an action (a human-sheet row plus a hold, no ask) gates the row #hold/human-<id> instead, and
-# REPOSED names that gate, so it is routed once. An ask filed under _unscoped is posed in the row's project.
+# routes as an action (a human-sheet row, no ask) gates the row #ask/<id> of the ask that stands for the act
+# instead, and REPOSED names it, so it is routed once. An ask filed under _unscoped is posed in the row's project.
 REPOSED_MARK='Re-posed by fleet-dispatch:'
 REPOSED="$DIR/reposed"
 
@@ -871,5 +875,8 @@ KICK_ROUNDS=${KICK_ROUNDS:-3}
 
 # Sourceable for tests; runs main only when executed.
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  # The unattended verbs and the hosts read end every worker call by a deadline (fleet_ssh_bound), so a wedged
+  # worker reads as one that did not answer instead of holding the pass (ar-8767).
+  case "${1:-}" in run | kick | hosts | record) fleet_ssh_bound "$SSH_DEADLINE" ;; esac
   main "$@"
 fi

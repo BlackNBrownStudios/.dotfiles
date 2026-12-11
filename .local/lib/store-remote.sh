@@ -28,6 +28,10 @@ net() {
     -c http.lowSpeedLimit=1 -c http.lowSpeedTime=15 "$@"
 }
 
+# store_peer_file -> the marker `store-sync join` writes in $SYNC_DIR when this clone is a peer of the shared
+# store; fleet-lease holds no lease without it. SYNC_DIR is the sourcing script's, read at the call.
+store_peer_file() { printf '%s/peer' "$SYNC_DIR"; }
+
 # load_conf: STORE_PRIMARY_URL and STORE_BACKUP_URL from store.env, empty when it names none.
 load_conf() {
   # shellcheck disable=SC2034 # read by the script that sources this

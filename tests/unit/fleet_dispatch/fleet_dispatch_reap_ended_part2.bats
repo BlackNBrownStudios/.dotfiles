@@ -66,6 +66,27 @@ load 'fleet_dispatch_reap_ended'
 }
 
 
+# ar-8740: a split item files one validate item per PR, and the validate: field names only the latest filed.
+@test "reap: a partial whose validate: field names a done item still waits on the other PR's live validate item" {
+  pr_item MERGED
+  agent-queue set fix-crash "merged=$OID" partial=yes >/dev/null
+  started_item validate-fix-crash-11111111 '' '' '' auto:validate queued
+  agent-queue set validate-fix-crash-11111111 tags=validate after=fix-crash >/dev/null
+  started_item validate-fix-crash-22222222 '' '' '' auto:validate done
+  agent-queue set fix-crash validate=validate-fix-crash-22222222 >/dev/null
+  run cmd_reap
+  assert_success
+  refute_output --partial 'requeued queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '.state')" review
+  assert_equal "$(grep -c 'validate-fix-crash-11111111 lands its final landing' "$FLEET_DISPATCH_JOURNAL")" 1
+  # NEGATIVE CONTROL: the same live item without the validate tag is no validate item, so the run is requeued.
+  agent-queue set validate-fix-crash-11111111 tags= >/dev/null
+  agent-queue move fix-crash running >/dev/null
+  agent-queue set fix-crash session=lab:game-agent-1 >/dev/null
+  run cmd_reap
+  assert_output --partial 'requeued queue item fix-crash'
+}
+
 # ar-6520: its partial (#3915) waited on ask KchbZD, and reap requeued it into a session with nothing to do;
 # that run's end would have parked it in review with a stuck row.
 @test "reap: a partial whose final landing waits on a pending ask waits on it, and the answer requeues it with the partial kept" {

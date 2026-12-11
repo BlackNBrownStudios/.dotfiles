@@ -50,6 +50,12 @@ SO_PR_JQ='
                  (scan("https?://([^/\\s\"]+)/([^/\\s\"]+)/([^/\\s\"]+)/pulls/([0-9]+)") | select(.[0] != "github.com")
                   | {repo: "\(.[0])/\(.[1])/\(.[2])", number: (.[3] | tonumber)}) ] | unique;
 '
+# SO_PR_LINES: an ERE (grep -E, LC_ALL=C) for the raw transcript lines a PR claim can come from, a superset of what
+# so_transcript_metrics' prs reads: a `gh ... pr` call (pr_cmd's gh form and looked_at; the space between may be
+# JSON-escaped or non-ASCII), `/pull` (pr_refs' URLs, pr_cmd's curl form), "merged pull request" (pr_refs) and a
+# pr-link record. A claim read from any other text must widen it, or so_transcript_prs drops that claim;
+# session_outcomes_prs.bats compares the two readers on every PR fixture.
+SO_PR_LINES='gh([[:space:]]|\\[a-z]|\\u[0-9a-fA-F]{4}|[^ -~])+pr|/pull|erged pull request|pr-link'
 
 # time_use_class: which command is a test run (`test`), a CI poll (`gate`: every gate line, so agent-land
 # and `gh pr view` count too) or a build, by the gate, test and build lines of time-use.conf
@@ -103,28 +109,40 @@ SO_PR_JQ="$SO_PR_JQ
         | first(.[] | select(.re as $re | $u | test($re)) | .kind) // "jobs" end;
 '
 
-# so_canon_init MAP - the store host and the alias list, read once per run (so_canon_claims reads them
-# from SO_CANON_STORE and SO_CANON_ALIASES, or from MAP when unset). An unreadable MAP is rc 1; no MAP file
-# is no store host, so nothing is rewritten.
+# so_canon_ready - rc 0 when so_canon_init's values are in the environment (one check for every reader)
+so_canon_ready() { [ -n "${SO_CANON_ALIASES:-}" ] && [ -n "${SO_CANON_MOVED:-}" ]; }
+# so_canon_init MAP - the store host, the alias list and the moved-repo index, read once per run
+# (so_canon_claims reads them from SO_CANON_STORE, SO_CANON_ALIASES and SO_CANON_MOVED, or from MAP when
+# unset). An unreadable MAP is rc 1; no MAP file is no store host and no tracker, so nothing is rewritten.
 so_canon_init() {
-  SO_CANON_STORE=""
-  [ ! -e "$1" ] || SO_CANON_STORE="$(jq -r '.forges.forgejo // ""' "$1")" || return 1
+  SO_CANON_STORE="" SO_CANON_MOVED="{}"
+  if [ -e "$1" ]; then
+    SO_CANON_STORE="$(jq -r '.forges.forgejo // ""' "$1")" || return 1
+    # bounded: one entry per old slug a tracker lists
+    SO_CANON_MOVED="$(jq -c '[(.trackers // {})[] | objects | select(.github | type == "string") | .github as $now
+      | (.github_formerly // [])[] | strings | {key: ascii_downcase, value: $now}] | from_entries' "$1")" || return 1
+  fi
   SO_CANON_ALIASES="$(printf '%s\n' "$(so_forgejo_hosts)" | jq -Rc 'ascii_downcase | [splits("\\s+")] | map(select(. != ""))')" || return 1
-  export SO_CANON_STORE SO_CANON_ALIASES
+  export SO_CANON_STORE SO_CANON_ALIASES SO_CANON_MOVED
 }
 # so_canon_claims MAP - stdin: JSON values with a `prs` list of {repo, number} (a transcript's metrics, a
-# registry row). stdout: the same with a Forgejo claim's host rewritten to the PR store's. A Forgejo repo
+# registry row). stdout: the same with each claim's repo put in the PR store's name. A Forgejo repo
 # is keyed `host/owner/repo` and the store holds it under MAP's `forges.forgejo` host (schedules-sync
 # repos), but a transcript prints the host that serves html_url, the public ROOT_URL, so every host
 # so_forgejo_hosts lists is an alias of the store's. A host that list lacks is kept, and its claim is
 # dropped by the caller's store read. One alias source: SO_FORGEJO_HOSTS, the list that also gates where
-# the token goes.
+# the token goes. A GitHub claim (owner/repo) under a moved repo's old slug (Kblack0610/.dotfiles) is put
+# under the `github` slug of the tracker whose `github_formerly` lists it, matched case-blind; the store
+# holds a repo under its current slug only, so the old one was dropped and its sessions lost their PRs
+# (ar-8570). Only a listed slug moves: a repo that shares a tracker's name is someone else's.
 so_canon_claims() {
-  [ -n "${SO_CANON_ALIASES+set}" ] || so_canon_init "$1" || return 1
-  # bounded: the forge host aliases, a few words
-  jq -c --arg store "$SO_CANON_STORE" --argjson al "$SO_CANON_ALIASES" '
-    def canon: if $store != "" and type == "string" and test("^[^/]+/[^/]+/[^/]+$") and (split("/")[0] | ascii_downcase | IN($al[]))
-               then ([$store] + split("/")[1:]) | join("/") else . end;
+  so_canon_ready || so_canon_init "$1" || return 1
+  # bounded: the forge host aliases, a few words; one entry per old slug a tracker lists
+  jq -c --arg store "$SO_CANON_STORE" --argjson al "$SO_CANON_ALIASES" --argjson mv "$SO_CANON_MOVED" '
+    def canon: if type != "string" then .
+               elif $store != "" and test("^[^/]+/[^/]+/[^/]+$") and (split("/")[0] | ascii_downcase | IN($al[]))
+               then ([$store] + split("/")[1:]) | join("/")
+               else $mv[ascii_downcase] // . end;
     if type == "object" and (.prs | type) == "array" then .prs |= map(.repo |= canon) else . end'
 }
 
@@ -322,6 +340,14 @@ so_transcript_metrics() {
   ' < "$1") || return 1
   so_wrapper_adjust <<<"$m"
 }
+
+# so_transcript_prs FILE - so_transcript_metrics' {prs} alone, from only the lines SO_PR_LINES keeps. The whole
+# reduce costs about 50 ms per MB of transcript, and fleet-sessions read every row's on every tick (ar-8333).
+# A grep that matches nothing (exit 1) is no claim; one that cannot read the file (exit 2) fails the call. -a: a NUL byte in the file never swaps its lines for grep's "Binary file matches".
+so_transcript_prs() (
+  set -o pipefail
+  { LC_ALL=C grep -aE -- "$SO_PR_LINES" "$1" || [ $? -eq 1 ]; } | so_transcript_metrics /dev/stdin | jq -c '{prs}'
+)
 
 # so_wrapper_adjust - stdin: so_transcript_metrics' object with its `wrap` (script paths of the commands that
 # named no gate or test line, counted per command). stdout: the object without it, a command whose script's
@@ -669,7 +695,7 @@ so_rework_commits() {
 # project null, 214 rows from home-config, bnb-game-servers and audio (ar-883). Any other host is left out.
 so_rework_repos() {
   local dir repo host
-  [ -n "${SO_CANON_ALIASES+set}" ] || so_canon_init "$1" || return 1
+  so_canon_ready || so_canon_init "$1" || return 1
   jq -r '.paths // {} | keys[]' "$1" 2>/dev/null | while IFS= read -r dir; do
     if ! repo=$(origin_repo "$dir" github.com); then
       host=$(origin_host "$dir") && [ -n "$host" ] && repo=$(origin_repo "$dir") || continue
@@ -696,12 +722,17 @@ so_session_links() {
 }
 
 # so_session_metrics TRANSCRIPT [SIGS] - so_transcript_metrics of a session's transcript, with its prs joined by
-# the PRs its subagents made (so_subagent_prs over TRANSCRIPT's <sid>/subagents/). Every reader of a session's
-# PRs calls this one: the nightly outcomes run and the fleet-sessions board. Fails when either read fails.
-so_session_metrics() {
-  local m sub
-  sub=$(so_subagent_prs "${1%.jsonl}/subagents") || return 1
-  m=$(so_transcript_metrics "$1" "${2:-}") || return 1
+# the PRs its subagents made (so_subagent_prs over TRANSCRIPT's <sid>/subagents/): the nightly outcomes run.
+# so_session_prs TRANSCRIPT - the same .prs alone, the parent read by so_transcript_prs: the fleet-sessions board,
+# which reads every row on every tick (ar-8333). Both fail when either read fails.
+so_session_metrics() { so_with_subagent_prs "$1" so_transcript_metrics "$1" "${2:-}"; }
+so_session_prs() { so_with_subagent_prs "$1" so_transcript_prs "$1"; }
+# so_with_subagent_prs TRANSCRIPT CMD... - the object CMD prints, its prs joined by so_subagent_prs over TRANSCRIPT's subagents.
+so_with_subagent_prs() {
+  local tr="$1" m sub
+  shift
+  sub=$(so_subagent_prs "${tr%.jsonl}/subagents") || return 1
+  m=$("$@") || return 1
   jq -c --slurpfile sub <(printf '%s\n' "$sub") '.prs = ((.prs + $sub[0]) | unique)' <<<"$m"
 }
 

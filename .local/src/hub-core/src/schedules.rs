@@ -46,7 +46,7 @@ pub struct Run {
     pub at: Option<i64>,
     pub result: String,
     pub ok: Option<bool>,
-    /// A CI run's failed jobs.
+    /// A CI run's failed jobs; empty while they are not known yet.
     pub failed: Vec<String>,
     /// Where the run opens; empty when it has no page.
     pub url: String,
@@ -291,7 +291,8 @@ pub struct Schedules {
     pub summary: crate::display::Shown,
     pub rows: Vec<Schedule>,
     /// `<source>: <why>` for each source that could not be read.
-    pub errors: Vec<String>,
+    #[serde(deserialize_with = "crate::display::read::notes")]
+    pub errors: Vec<Shown>,
 }
 
 /// The newest-first runs' streak and, when red, when it began. A run that neither passed nor
@@ -597,7 +598,9 @@ pub struct CiWorkflow {
 pub struct CiJob {
     pub id: String,
     pub name: Option<String>,
-    pub needs: Vec<String>,
+    /// The ids of the jobs it waits on.
+    #[serde(rename = "needs")]
+    pub deps: Vec<String>,
 }
 
 #[derive(Deserialize, Default, Debug, Clone)]
@@ -608,7 +611,8 @@ pub struct CiRun {
     pub ended_at: Option<String>,
     pub status: String,
     pub conclusion: Option<String>,
-    pub failed_jobs: Vec<String>,
+    /// None while the job archive lacks the run's attempt (schedules-sync writes null: unknown).
+    pub failed_jobs: Option<Vec<String>>,
 }
 
 /// state.json's text parsed, or why it did not.
@@ -630,7 +634,7 @@ pub fn layers(jobs: &[CiJob]) -> String {
     for _ in 0..jobs.len() {
         for j in jobs {
             let d = j
-                .needs
+                .deps
                 .iter()
                 .filter_map(|n| depth.get(n.as_str()))
                 .map(|d| d + 1)
@@ -700,7 +704,7 @@ fn ci_rows(text: &str, at: i64, off: i32) -> Result<CiRead, String> {
                         took: start.zip(end).map(|(s, e)| e - s).filter(|t| *t >= 0),
                         ok: jobs::conclusion_ok(&c),
                         result: c,
-                        failed: r.failed_jobs,
+                        failed: r.failed_jobs.unwrap_or_default(),
                         url: r.url,
                     }
                 })
@@ -1448,7 +1452,7 @@ pub fn read_with(
         .zip(&mine)
         .flat_map(|(r, m)| red_keys(r, m))
         .collect();
-    let routes = noted(reds::routes(runner, keys), "triage routes", &mut errors);
+    let routes = noted(reds::routes(keys), "triage routes", &mut errors);
     // reds::read words its own error (`fleet-bench reds: ...`).
     let reds = reds.unwrap_or_else(|e| {
         errors.push(e);
@@ -1477,7 +1481,7 @@ pub fn read_with(
         at,
         summary: Shown::sub(&summary(&rows, ci_at, at)),
         rows,
-        errors,
+        errors: crate::display::Shown::notes(errors),
     }
 }
 

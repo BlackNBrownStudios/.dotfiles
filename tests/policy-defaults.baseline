@@ -141,8 +141,6 @@
 .local/src/agent-ask/agent-ask AGENT_ASK_JUDGE_TIMEOUT
 .local/src/agent-ask/agent-ask AGENT_ASK_LIVE_BAR
 .local/src/agent-ask/agent-ask AGENT_ASK_QUESTION_MAX
-.local/src/agent-ask/lib/post.sh CLAUDE_CODE_SESSION_ATTENDED
-.local/src/agent-ask/lib/post.sh CLAUDE_CODE_SESSION_ATTENDED
 .local/src/agent-core/src/agent.rs HARNESS_IDLE_SECS
 .local/src/agent-core/src/agent.rs USER_HZ
 .local/src/agent-core/src/caller.rs MAX_HOPS
@@ -226,7 +224,6 @@
 .local/src/agent-web/src/queue.rs QUEUE_SECS
 .local/src/agent-web/src/releases.rs CHECKS_SECS
 .local/src/agent-web/src/reports.rs CACHE_SECS
-.local/src/agent-web/src/reqlog.rs ERROR_BODY_MAX
 .local/src/agent-web/src/schedules.rs CACHE_SECS
 .local/src/agent-web/src/sessions.rs CACHE_SECS
 .local/src/agent-web/src/sessions.rs CAPACITY_SECS
@@ -298,7 +295,6 @@
 .local/src/fleet-bench/fleet-bench TRIAGE_LOG_HOURS
 .local/src/fleet-bench/fleet-bench TRIAGE_PROVES_MAX
 .local/src/fleet-bench/fleet-bench TRIAGE_SPENT_STALE_MIN
-.local/src/fleet-bench/fleet-bench TRIAGE_SYSTEM_SKILLS
 .local/src/fleet-bench/fleet-bench TRIAGE_WATCH_AFTER
 .local/src/fleet-bench/fleet-bench TRIAGE_WATCH_HIGH_AFTER
 .local/src/fleet-bench/fleet-bench WAKE_CALLS_TARGET

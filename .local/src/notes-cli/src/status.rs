@@ -15,8 +15,8 @@
 //! would defeat that. Today's date is the one exception, costing one write per page per day.
 
 use crate::config;
-use crate::logging::Logger;
 use crate::md;
+use agent_core::cli::Logger;
 use anyhow::{Context, Result};
 use chrono::Local;
 use std::fs;

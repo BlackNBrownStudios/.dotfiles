@@ -2,19 +2,35 @@
 //! until the verbs that call them are ported.
 
 pub mod board;
+pub mod chain;
 pub mod churn;
 pub mod cli;
 pub mod findings;
 pub mod flow;
+pub mod forecast;
+pub mod holds;
 pub mod kpi;
+pub mod lead;
+pub mod ledger;
 pub mod live;
+pub mod notes;
+pub mod orphans;
 pub mod outcomes;
 pub mod pipeline;
 pub mod prom;
 pub mod queue;
+pub mod reds;
+pub mod reds_ops;
 pub mod requests;
 pub mod review;
 pub mod routes;
 pub mod sample;
 pub mod scorecard;
 pub mod startup;
+pub mod triage;
+pub mod vals;
+pub mod wants;
+pub mod watch;
+
+/// A reader's result: its value, or why jq would have failed.
+pub(crate) type R<T> = Result<T, String>;

@@ -724,6 +724,50 @@ pending_checks() {
   assert_output 0
 }
 
+@test "the handoff note of a repo with a landing wrapper names it, carrying only the flags it takes, not the bare agent-land argv (ar-8795)" {
+  item ship
+  handoff_stub 0
+  pending_checks
+  printf '%s\n' '- [ ] the phase' >"$PLAN"
+  mkdir -p "$BATS_TEST_TMPDIR/repo/scripts/test"
+  : >"$BATS_TEST_TMPDIR/repo/scripts/test/gate-and-land.sh"
+  printf '%s\n' "$BATS_TEST_TMPDIR/repo" >"$NOTES_FIXTURE/toplevel"
+  AGENT_QUEUE_ITEM=ship AGENT_LAND_HANDOFF_AFTER=1 run "$LAND" 42 --item ship --plan "$PLAN" --phase 'the phase'
+  assert_failure 6
+  run cat "$HOME/.agent/handoffs/ship-land-o-r-42.md"
+  assert_output --partial "$BATS_TEST_TMPDIR/repo/scripts/test/gate-and-land.sh --title <the PR title, used only if no PR is open> --item ship --plan $(printf '%q' "$PLAN") --phase the\\ phase"
+  refute_output --partial 'agent-land 42'
+  refute_output --partial '    agent-land'
+}
+
+@test "a landing the wrapper cannot express (a --merge-commit landing) keeps the bare agent-land argv even in a repo with the wrapper (ar-8795)" {
+  item ship
+  handoff_stub 0
+  pending_checks
+  mkdir -p "$BATS_TEST_TMPDIR/repo/scripts/test"
+  : >"$BATS_TEST_TMPDIR/repo/scripts/test/gate-and-land.sh"
+  printf '%s\n' "$BATS_TEST_TMPDIR/repo" >"$NOTES_FIXTURE/toplevel"
+  AGENT_QUEUE_ITEM=ship AGENT_LAND_HANDOFF_AFTER=1 run "$LAND" 42 --item ship --merge-commit
+  assert_failure 6
+  run cat "$HOME/.agent/handoffs/ship-land-o-r-42.md"
+  assert_output --partial '    agent-land 42 --item ship --merge-commit'
+  refute_output --partial 'gate-and-land'
+}
+
+@test "NEGATIVE CONTROL: the handoff note of a repo with no landing wrapper keeps the bare agent-land argv (ar-8795)" {
+  item ship
+  handoff_stub 0
+  pending_checks
+  printf '%s\n' '- [ ] the phase' >"$PLAN"
+  mkdir -p "$BATS_TEST_TMPDIR/repo"
+  printf '%s\n' "$BATS_TEST_TMPDIR/repo" >"$NOTES_FIXTURE/toplevel"
+  AGENT_QUEUE_ITEM=ship AGENT_LAND_HANDOFF_AFTER=1 run "$LAND" 42 --item ship --plan "$PLAN" --phase 'the phase'
+  assert_failure 6
+  run cat "$HOME/.agent/handoffs/ship-land-o-r-42.md"
+  assert_output --partial '    agent-land 42 --item ship --plan'
+  refute_output --partial 'gate-and-land'
+}
+
 @test "NEGATIVE CONTROL: a hand session and a short wait are left alone: the checks wait runs to its own bound with no handoff (ar-6496)" {
   item ship
   handoff_stub 0

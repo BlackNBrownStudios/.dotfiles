@@ -8,6 +8,7 @@ use super::reply::{oneline, quote_picks};
 use super::sys::{self, Env, Opt, EX_NO_RUN};
 use super::{EX_BAD_CALL, EX_MISSING};
 use crate::json;
+use agent_core::lines::one_line;
 
 /// The caller as `agent-panel caller --json` derives it (agent-core caller.rs): the process's
 /// cgroup, its claude ancestor and the fleet tool above it, never a variable a caller sets. With no
@@ -57,12 +58,7 @@ pub struct Hit {
 
 /// Lowercase (ASCII), blanks run together, none at either end: the match the words are read by.
 fn norm(s: &str) -> String {
-    squeeze(&s.to_ascii_lowercase())
-}
-
-/// Blanks run together, none at either end.
-fn squeeze(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
+    one_line(&s.to_ascii_lowercase())
 }
 
 /// The human's entries in `agent-panel human`'s JSON lines whose words contain `quote`. The quote
@@ -232,11 +228,11 @@ fn id_lines(text: &str, id: &str) -> (String, String) {
         .split('\n')
         .filter(|l| l.to_lowercase().contains(&low))
         .collect();
-    let whole = squeeze(text);
+    let whole = one_line(text);
     let mine = if lines.is_empty() {
         whole.clone()
     } else {
-        squeeze(&lines.join(" "))
+        one_line(&lines.join(" "))
     };
     (mine, whole)
 }
@@ -298,7 +294,7 @@ fn parse<'a>(args: &'a [String], by: &str) -> Args<'a> {
 /// accepted only as a relay with proof: `--by human --quote` from an attended session passes
 /// relay_proof, and the ask records the human, `relayed_by` the session and their words in
 /// `answer_note`. A session may not answer as `judge` or `shepherd` (the judge and the sweeps
-/// answer through `answer-by`), and a dispatched session never relays. 2026-11-20 ask 5ZRfWB read
+/// answer in-process, through `answer::answer`), and a dispatched session never relays. 2026-11-20 ask 5ZRfWB read
 /// answered_by human with no human answer; a bare `--by human` is still refused, so an agent's own
 /// claim proves nothing.
 pub fn cli(env: &Env, args: &[String]) -> i32 {

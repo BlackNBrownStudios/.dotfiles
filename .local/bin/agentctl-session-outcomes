@@ -40,7 +40,8 @@
 # per run), a Forgejo PR (repo `host/owner/repo`, session-outcomes.sh SO_PR_JQ) as a GitHub one. A
 # transcript prints the public ROOT_URL host and the store keys the repo under the project map's
 # `forges.forgejo` host, so a claim's host is first mapped to the store's (so_canon_claims, aliases
-# SO_FORGEJO_HOSTS). A failed Forgejo read holds back the sessions naming that repo until a later run
+# SO_FORGEJO_HOSTS), and a GitHub claim under a moved repo's old slug to the slug of the project-map
+# tracker whose `github_formerly` lists it. A failed Forgejo read holds back the sessions naming that repo until a later run
 # reads it; a repo the store does not list has its claims dropped and named, unless the project map
 # lists that repo (so_mapped_repos): then the store's list has a gap, those sessions are held and the
 # run ends STALLED after writing the rest. The report says which.

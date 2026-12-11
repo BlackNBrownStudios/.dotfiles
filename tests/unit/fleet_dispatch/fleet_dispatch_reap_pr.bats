@@ -196,6 +196,17 @@ OUT
 }
 
 
+# 2026-12-08: about 12 PR_CLOSED_UNMERGED closes carried no end_reason, so fleet-bench counted them uncaused (ar-8501).
+@test "reap: an item whose PR closed unmerged and whose run no classifier read closes failed with end_reason stopped" {
+  pr_item CLOSED
+  run cmd_reap
+  assert_output --partial 'failed queue item fix-crash (PR o/game#12 closed unmerged)'
+  f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)
+  assert_equal "$(qfield "$f" status)" failed
+  assert_equal "$(qfield "$f" end_reason)" stopped
+  assert_equal "$(qfield "$f" note)" 'PR o/game#12 closed unmerged; session game-agent-1 ended (end_reason: stopped)'
+}
+
 @test "reap: a Forgejo PR open parks its item in review, then its red check gets a fix-ci owner; closed fails it" {
   fj_item open success
   run cmd_reap

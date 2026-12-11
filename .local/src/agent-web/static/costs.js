@@ -75,7 +75,7 @@ function costCell(r, key, d) {
   else if (key === "tokens") html = kfmt(v == null ? null : Math.round(v));
   else if (key === "share") html = pct(v);
   else if (key === "landed") html = v == null ? "-" : v.toFixed(2);
-  else if (key === "session") html = v ? `<span title="${esc(r.title || v)}">${esc(v.slice(0, 8))}</span>` : "-";
+  else if (key === "session") html = v ? `<span title="${esc(shownFull(r.title) || v)}">${esc(v.slice(0, 8))}</span>` : "-";
   else html = v == null || v === "" ? "-" : esc(String(v));
   const warn = key === "src" && v === "mixed" ? " warn" : "";
   return `<td class="${num ? "n" : ""}${warn}">${html}</td>`;
@@ -148,7 +148,7 @@ function budgetSection(d) {
     `${b.stale ? "" : `, <b>as of</b> ${when(b.as_of)}`}</div>`;
   const level = b.stale || b.needs.length || b.partial.length ? "warn" : null;
   const partial = b.partial.length ? `<div class="warn">partial, not counted: ${esc(b.partial.join(", "))}</div>` : "";
-  const needs = b.needs.length ? `<h3 class="warn">Needs a look ${b.needs.length}</h3>` + b.needs.map((n) => `<div class="warn">${esc(n)}</div>`).join("") : "";
+  const needs = b.needs.length ? `<h3 class="warn">Needs a look ${b.needs.length}</h3>` + b.needs.map((n) => `<div class="warn">${esc(shownFull(n))}</div>`).join("") : "";
   const shares = (xs) => xs.map((x) => `${esc(x.name)} ${esc(x.usd)}`).join(", ");
   // Our cash in each group (agents, CI, infra), so far and by month end.
   const groups = `<div><b>By group</b> ${b.groups.map((g) => `${esc(g.name)} ${esc(g.spent)} so far, ${esc(g.month)} by month end`).join("; ")}</div>`;
@@ -356,7 +356,7 @@ function costsConsumers(d) {
   const c = d.consumers;
   if (!c || !c.table) return "";
   const open = secOpen(cost.open, "consumers");
-  const notes = [c.stale, ...c.errors].filter(Boolean).map((e) => `<div class="warn">${esc(e)}</div>`).join("");
+  const notes = [c.stale, ...c.errors].map(errText).filter(Boolean).map((e) => `<div class="warn">${esc(e)}</div>`).join("");
   return fold("csec", secHead("", "Consumers", tblCount(c.table), c.level === "ok" ? null : c.level),
     (notes ? `<div class="panel">${notes}</div>` : "") +
     tblBlock("c", "costs-cons", c.table, "search, or priority:low -status:ok", () => consumerRows(c)) +

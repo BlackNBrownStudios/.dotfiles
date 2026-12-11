@@ -232,7 +232,8 @@ impl App {
                 &project,
                 &open,
             );
-            a.errors.extend(note);
+            a.errors
+                .extend(note.map(|n| hub_core::display::Shown::note(&n)));
             let _ = tx.send(Msg::SprintAcross(scope, Box::new(a)));
         });
     }
@@ -661,7 +662,7 @@ impl App {
     /// Log reads only what its shown inner tab draws (dashboards rule 10; the day, changes and
     /// rundowns come with the board files).
     pub(super) fn read_log_tab(&mut self) {
-        let shown = hub_core::layout::inner_tab(log_tab(), Some(self.log_inner));
+        let shown = hub_core::layout::inner_tab(innertabs::of("log"), Some(self.log_inner));
         for name in shown.map_or(&[][..], |i| i.sections) {
             match *name {
                 "work" => self.read_work(),
@@ -676,7 +677,7 @@ impl App {
 
     /// Whether Log shows the inner tab holding section `sec`.
     pub(super) fn log_shows(&self, sec: &str) -> bool {
-        crate::innertabs::named(log_tab(), sec) == Some(self.log_inner)
+        innertabs::named(innertabs::of("log"), sec) == Some(self.log_inner)
     }
 
     /// Show Log's inner tab `id` at its top, and read what it draws. The tables give their keys
@@ -848,7 +849,13 @@ impl App {
 
     /// Sessions' inner tab strip, the tab's first line.
     pub(super) fn sessions_strip(&self, w: usize) -> Line<'static> {
-        crate::innertabs::strip(sessions_tab(), self.sessions_inner, &[], self.p, w)
+        innertabs::strip(
+            innertabs::of("sessions"),
+            self.sessions_inner,
+            &[],
+            self.p,
+            w,
+        )
     }
 
     /// `hub --once --tab sessions [word]`: the inner tab or runner page `q` names, read now.
@@ -863,7 +870,7 @@ impl App {
             return;
         }
         self.sessions_inner = q
-            .and_then(|q| crate::innertabs::named(sessions_tab(), q))
+            .and_then(|q| innertabs::named(innertabs::of("sessions"), q))
             .unwrap_or(self.sessions_inner);
         match self.sessions_inner {
             "runners" => self.fleet = Some(hub_core::fleet::files(&paths)),
@@ -1349,7 +1356,7 @@ impl App {
             Ok(s) => s.as_slice(),
             Err(e) => {
                 return hub_core::projects::Projects {
-                    errors: vec![e.clone()],
+                    errors: vec![hub_core::display::Shown::note(e)],
                     ..Default::default()
                 }
             }

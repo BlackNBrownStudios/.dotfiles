@@ -182,7 +182,9 @@ impl QueueRow<'_> {
                 "no session of fleet-sessions' last pass works this item (session: {})",
                 self.item.session.as_deref().unwrap_or("none recorded")
             )),
-            (Some(Stuck::PrRed | Stuck::PrGreen), _) => self.item.note.clone(),
+            (Some(Stuck::PrRed | Stuck::PrGreen), _) => {
+                self.item.note.as_ref().map(|n| n.full().to_string())
+            }
             _ if self.item.cancelled() => Some(self.item.cancel_words()),
             _ => None,
         }

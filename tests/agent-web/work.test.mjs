@@ -62,7 +62,7 @@ test("a row reads type, the work, project, PR, status, plan, cost and time, and 
 });
 
 test("an unread source is an error card above the rows, and an empty window says so", () => {
-  fresh({ ...data, errors: ["board: unreadable"] });
+  fresh({ ...data, errors: [{ role: "note", text: "board: unreadable" }] });
   run("wrk.render()");
   assert.match(box.innerHTML, /card err">unread: board: unreadable/);
   fresh({ ...data, rows: [], table: { ...table, total: 0, shown: 0 } });
