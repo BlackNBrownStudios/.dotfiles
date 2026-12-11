@@ -2,11 +2,28 @@
 //! the same way on every tab that has one (Costs, Releases, Infra), as agent-web's `innerStrip` draws it.
 
 use hub_core::layout::{self, Inner, Tab};
+use ratatui::crossterm::event::KeyCode;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use crate::fit::clip_line;
 use crate::fmt::Palette;
+
+/// A tab's layout entry by id: its sections and inner tabs. The id is one of `hub_core::layout`'s.
+pub fn of(id: &str) -> &'static Tab {
+    layout::resolve(id).unwrap_or_else(|| panic!("{id} is a layout tab"))
+}
+
+/// The first inner tab of the tab `id`, the one a page opens on; "" for a tab with none.
+pub fn first(id: &str) -> &'static str {
+    layout::inner_tab(of(id), None).map_or("", |i| i.id)
+}
+
+/// The inner tab after `on` in the tab `id`, or before it for Left: what Left and Right do on a
+/// page with inner tabs.
+pub fn step_key(id: &str, on: &str, code: KeyCode) -> &'static str {
+    step(of(id), on, code == KeyCode::Left)
+}
 
 /// The inner tab a word names strictly: an inner id, or a section id for the one holding it.
 pub fn named(tab: &Tab, word: &str) -> Option<&'static str> {

@@ -78,7 +78,7 @@ load 'common'
   refute_output --partial 'none'
 }
 
-@test "triage: a quoted or commented severity files with the patience and tag watch_severity gives" {
+@test "triage: a quoted or commented severity files with the patience and tag its manifest severity gives" {
   triage_setup
   watch quoted TRIP -1000 '"high"'
   watch commented TRIP -1000 "'urgent' # page on-call"
@@ -223,6 +223,31 @@ final_item() {
   assert_success
   run cat "$PLOG"
   assert_output --regexp " retry:ar-1 --raw "
+}
+
+# 2026-12-02 (ar-8336): after-merge-928dc4d-1973 applied ansible and closed ok with no PR at 13:43Z,
+# ConvergenceDrift cleared at 13:59Z, and triage queued a retry at 14:01Z for nothing.
+@test "triage: a fix closed ok with no PR stands for its cause until its proves_at; one with none, failed or with an unmerged PR did not hold" {
+  log_triage_setup
+  lock_route
+  at() { date -u -d "@$((T0 + $1))" +%FT%TZ; }
+  fix_item ar-1 done ok
+  local f; f=$(tail -1 "$ITEMS"); : > "$ITEMS"
+  # closed 40 minutes ago, past TRIAGE_WATCH_AFTER, with the probe's next read 20 minutes away
+  jq -c --arg f "$(at -2400)" --arg p "$(at 1200)" '.finished = $f | .proves_at = $p' <<<"$f" >> "$ITEMS"
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  [ ! -s "$PLOG" ]
+  # NEGATIVE CONTROLS: the same close with no proves_at, one closed failed, one recording a PR it has no merge
+  # for (outcome landed, ar-5294) and one past its proves_at with the red still here are each a try that did not hold
+  for edit in 'del(.proves_at)' '.status = "failed"' '.pr = "o/r#5" | .outcome = "landed"' ".proves_at = \"$(at -60)\""; do
+    : > "$ITEMS"; : > "$PLOG"; : > "$BOARD"
+    jq -c --arg f "$(at -2400)" --arg p "$(at 1200)" ".finished = \$f | .proves_at = \$p | $edit" <<<"$f" >> "$ITEMS"
+    run "$SUBJECT_TRIAGE" triage
+    assert_success
+    run cat "$PLOG"
+    assert_output --regexp "^--agent --project agent-runtime --tags red cause:$(cause_of) retry:ar-1 --raw "
+  done
 }
 
 # 2026-11-28 (ar-1945): #1443 merged at 10:41Z; triage re-filed lab-sync's STALLED from 10:20Z at 11:18Z,
@@ -475,8 +500,8 @@ final_item() {
   run triage_spent_write ''
   run grep -c '^cancel Ask123 ' "$ASKLOG"
   assert_output 1
-  # a post agent-ask routes to a hold and a sheet row (a physical step) keeps the routed ask's id
-  printf '#!/usr/bin/env bash\n[ "$1" != capability-keys ] || exec ask-stub "$@"\necho "agent-ask post: no ask filed: an action is the human'"'"'s to do. Filed sheet row hc-1 and hold human-Phy123; work waits." >&2\nexit 2\n' > "$SANDBOX/bin/ask-route"
+  # a post agent-ask routes to a sheet row (a physical step) keeps the routed ask's id (ar-8573)
+  printf '#!/usr/bin/env bash\n[ "$1" != capability-keys ] || exec ask-stub "$@"\necho "agent-ask post: no ask filed: an action is the human'"'"'s to do. Filed sheet row hc-1. Ask Phy123 stands for it while the row is open; work that needs it waits on that ask." >&2\nexit 2\n' > "$SANDBOX/bin/ask-route"
   chmod +x "$SANDBOX/bin/ask-route"
   TRIAGE_ASK_CMD=ask-route run triage_spent_ask c6 'check(alert): DiskGone host6 firing' ar-6 '[]' physical ar-9 'the disk is unplugged'
   assert_output Phy123

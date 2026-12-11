@@ -7,8 +7,8 @@ load 'fleet_dispatch_run_gates'
 
 
 @test "a real pass leaves its headroom for stats; a dry pass, or one older than three passes, gives none" {
+  export ACCT_FLEET_CAP=1
   two_items
-  export DISPATCH_PER_PASS=1
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
   assert_success
   [ ! -e "$FLEET_DISPATCH_DIR/headroom.json" ] || fail "a dry pass wrote the snapshot"
@@ -17,10 +17,10 @@ load 'fleet_dispatch_run_gates'
   assert_equal "$(jq -r '[.could_start, .runnable] | @tsv' "$FLEET_DISPATCH_DIR/headroom.json")" $'1\t1'
   run dispatch_stats
   assert_equal "$(jq -r .could_start <<<"$output")" 1
-  assert_equal "$(jq -c '[.room_live_runs, .room_max_live, .room_live_hand, .room_held_slots, .room_held_load, .room_total_live, .room_load_at_hold]' <<<"$output")" '[0,25,0,0,0,0,null]'
+  assert_equal "$(jq -c '[.room_live_runs, .room_max_live, .room_live_hand, .room_held_slots, .room_held_load, .room_total_live, .room_load_at_hold]' <<<"$output")" '[0,1,0,0,0,0,null]'
   # stats --room is the slot count alone (ar-1737): the same number, with no queue or board read behind it
   run dispatch_stats --room
-  assert_equal "$output" '{"room_max_live":25}'
+  assert_equal "$output" '{"room_max_live":1}'
   touch -d '-46 minutes' "$FLEET_DISPATCH_DIR/headroom.json"
   run dispatch_stats
   assert_equal "$(jq -c '[.could_start, .room_max_live]' <<<"$output")" '[null,null]'
@@ -79,7 +79,7 @@ load 'fleet_dispatch_run_gates'
 # a canary is a cleanup-class item (classes.json) and starts in queue order like any other.
 @test "canary: a fleet past its pace target starts no canary; with room it starts in queue order, on no floor" {
   project game beta "$SANDBOX/repos/game"
-  export ACCT_FLEET_CAP=6 DISPATCH_PER_PASS=3
+  export ACCT_FLEET_CAP=6
   fleet_state 8
   agent-queue add --project game --slug ca1 --priority high --from canary --tags canary "check(canary): a 2026w47" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
@@ -99,7 +99,7 @@ load 'fleet_dispatch_run_gates'
 # 2026-11-18: the weekly retro filed 149 canaries at once, and the queue counts every one of them (ar-3029).
 @test "canary top-up: a pass queues the canaries DISPATCH_CANARY_KEEP lacks as dispatch's pull; a met keep, a held dispatch and a dry run ask for none" {
   project game beta "$SANDBOX/repos/game"
-  export ACCT_FLEET_CAP=6 DISPATCH_PER_PASS=3 DISPATCH_CANARY_KEEP=3
+  export ACCT_FLEET_CAP=6 DISPATCH_CANARY_KEEP=3
   fleet_state 8
   stub fleet-triage "[ \"\$1\" = canary ] || exit 0; echo \"\$*\" >> '$SANDBOX/bench.calls'; echo 'canary: 2 queued for 2026w47'"
   agent-queue add --project game --slug ca1 --priority high --from canary --tags canary "check(canary): a 2026w47" >/dev/null

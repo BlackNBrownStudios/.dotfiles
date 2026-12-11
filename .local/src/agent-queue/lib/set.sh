@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# agent-queue lib/set.sh: set, bump, rehome, retask, attribute, credit-of and grant-names (and the client guard on project=): editing an open item's fields, owners, priority, project and row.
+# agent-queue lib/set.sh: set, bump, rehome, retask, comment, attribute, credit-of and grant-names (and the client guard on project=): editing an open item's fields, owners, priority, project and row.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 cmd_bump() {
@@ -25,17 +25,44 @@ cmd_bump() {
   esac
 }
 
-# place <slug> (--after <slug> | --first | --clear): the human's place in the queue, a `pos:` number on a queued item.
+# place_step_target <slug> (--up | --down) -> the slug to drop it after, or @first, @stay (already at the end) or @red
+# (a red keeps its own place). The slugs a red does not head, in queue order: a step never passes a red.
+place_step_target() {
+  local snap
+  snap="$(collect queued)" || die "could not read the queue"
+  jq -e --arg s "$1" 'any(.[]; .slug == $s)' <<<"$snap" >/dev/null || die "nothing queued with slug $1"
+  jq -r --arg x "$1" --arg m "$2" '
+    [.[] | select(((.tags // "") | if type == "array" then join(" ") else tostring end | [splits("\\s+")] | index(["red"])) == null) | .slug] as $o
+    | ($o | index($x)) as $i
+    | if $i == null then "@red"
+      elif $m == "--up" then (if $i == 0 then "@stay" elif $i == 1 then "@first" else $o[$i - 2] end)
+      else (if $i == ($o | length) - 1 then "@stay" else $o[$i + 1] end) end' <<<"$snap" || die "could not work out the place"
+}
+
+# place <slug> (--after <slug> | --first | --up | --down | --clear): the human's place in the queue, a `pos:` number on a queued item.
 # ORDER sorts every placed item first, after the reds only, by pos, so a place beats urgent and the computed order of
 # the rest follows. A placed item sorts before every unplaced one, so a drop after an unplaced row pins each queued
 # item up to that row too (a red keeps its own first place and is never pinned): the table then reads as dropped.
 # pos is renumbered 1..n over the placed items, only the ones whose number changes are written. --first puts the item
-# ahead of every placed one; --clear drops its place. The order is read before the lock (it asks notes), the writes
-# take it, and an item that left queued in between is skipped. A start and a return to queued delete the pos
+# ahead of every placed one; --clear drops its place. --up and --down move the item one step in the queue order, over the
+# items a red does not head (--up at the head and --down at the tail change nothing; ar-8544). fleet-dispatch's pass_order
+# starts placed items in pos order, ahead of urgent, chain and short items (queue.sh). The order is read before the lock
+# (it asks notes), the writes take it, and an item that left queued in between is skipped. A start and a return to queued delete the pos
 # (move.sh), and ORDER reads it on a queued item only. A red item keeps the place the reds give it: it takes none.
 cmd_place() {
-  local usage="usage: agent-queue place <slug> (--after <slug> | --first | --clear)" slug="${1:?$usage}" mode="${2:-}" target="${3:-}"
+  local usage="usage: agent-queue place <slug> (--after <slug> | --first | --up | --down | --clear)" slug="${1:?$usage}" mode="${2:-}" target="${3:-}"
   local f snap plan s p
+  case "$mode" in
+    --up | --down)
+      [ -z "$target" ] || die "$mode takes no slug: $usage"
+      target="$(place_step_target "$slug" "$mode")" || exit 1
+      case "$target" in
+        @red) die "$slug is red: a red item keeps its own place" ;;
+        @stay) echo "$slug -> already at the $([ "$mode" = --up ] && echo head || echo tail) of the order"; return 0 ;;
+        @first) mode=--first target='' ;;
+        *) mode=--after ;;
+      esac ;;
+  esac
   case "$mode" in
     --after) [ -n "$target" ] && [ "$target" != "$slug" ] || die "--after needs another queued item's slug: $usage" ;;
     --first | --clear) [ -z "$target" ] || die "$mode takes no slug: $usage" ;;
@@ -393,7 +420,7 @@ unstart_takes() {
 # --brief`), and the item's body is then the snapshot of the new task; a row that cannot be
 # rewritten leaves both as they were.
 cmd_retask() {
-  local slug="${1:?usage: agent-queue retask <slug> [task...]}" f text tmp was row prof flag=() words out
+  local slug="${1:?usage: agent-queue retask <slug> [task...]}" f text tmp was cm row prof flag=() words out
   shift
   if [ $# -gt 0 ]; then text="$*"; elif [ ! -t 0 ]; then text="$(cat)"; fi
   [ -n "$(printf '%s' "${text:-}" | tr -d '[:space:]')" ] || die "no task: pass it as arguments or on stdin"
@@ -417,12 +444,56 @@ cmd_retask() {
     [ -n "$f" ] && [ "$(state_of "$f")" = queued ] ||
       die "$slug started while its row was rewritten: row ${row#*:} has the new brief, its session the old; tell the session"
   fi
-  was="$(fm_body "$f" | awk 'NR==1')"
+  was="$(fm_body "$f" | awk 'NR==1')" cm="$(fm_comments "$f")"
   item_write_ok "$f"
   tmp="$(mktemp "$(dirname "$f")/.retask.XXXXXX")" || die "cannot write in $(dirname "$f")"
-  { awk '{ print } $0 == "---" { exit }' "$f"; printf '%s\n' "$text"; } > "$tmp" && mv -- "$tmp" "$f"
+  # The comment block is the human's word to the item, not its task: the new task keeps it.
+  { awk '{ print } $0 == "---" { exit }' "$f"; printf '%s\n' "$text"; [ -z "$cm" ] || printf '\n## Comments\n%s\n' "$cm"; } > "$tmp" && mv -- "$tmp" "$f"
   item_event item-set "$f" --why "task rewritten, was: $was"
   echo "$slug: task rewritten"
+}
+
+# comment <slug> [--by <author>] [text...] -- add one line, `<UTC time> <author>: <text>`, to an active item's
+# `## Comments` block (COMMENTS_AWK), from args or stdin like add, on one line. A comment is what the human (or an
+# agent) tells the item's next run: it stays on the item through a requeue, and `show --json` returns it as
+# `comments`, never in `task`, so a brief prints it once. A done item is refused: its run is over.
+# The author is the calling session's id or item (cancel_who), as cancel records cancelled_by:; a caller with
+# neither (the hub, agent-web, which drop both) names it with --by; only at a terminal (stderr a tty) is it `human`
+# by default, so a script or service that lost its session env cannot write as the human. A session's --by is refused.
+cmd_comment() {
+  local usage="usage: agent-queue comment <slug> [--by <author>] [text...]"
+  local slug="${1:?$usage}" by="" text="" who f cm line tmp
+  shift
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --by) by="${2:?--by needs an author}"; shift 2 ;;
+      --) shift; break ;;
+      -*) die "$usage" ;;
+      *) break ;;
+    esac
+  done
+  who="$(cancel_who)"
+  if [ -n "$who" ]; then
+    [ -z "$by" ] || die "comment --by is for a caller with no session or item: from a session the author is $who"
+    by="$who"
+  fi
+  if [ -z "$by" ]; then [ -t 2 ] && by=human || die "comment from a script or service needs --by <author>"; fi
+  [[ "$by" =~ ^[A-Za-z0-9][A-Za-z0-9._@/:-]*$ && "$by" != *: ]] || die "--by is one word of letters, digits and ._@/:- not ending in a colon: $by"
+  if [ $# -gt 0 ]; then text="$*"; elif [ ! -t 0 ]; then text="$(cat)"; fi
+  text="$(oneline "${text:-}" | tr -d '\001-\037\177')"
+  [ -n "$text" ] || die "no comment: pass it as arguments or on stdin"
+  line="$(now_utc) $by: $text"
+  lock
+  f="$(find_item "$slug")"; [ -n "$f" ] || die "nothing active with slug $slug: a done item's run is over"
+  cm="$(fm_comments "$f")"
+  item_write_ok "$f"
+  tmp="$(mktemp "$(dirname "$f")/.comment.XXXXXX")" || die "cannot write in $(dirname "$f")"
+  # The file without its trailing blank lines, then the line: under the block when there is one, else a new block.
+  { printf '%s' "$(cat -- "$f")"; [ -n "$cm" ] || printf '\n\n## Comments'; printf '\n%s\n' "$line"; } > "$tmp" && mv -- "$tmp" "$f" ||
+    { rm -f -- "$tmp"; die "$slug: the comment was not written"; }
+  unlock
+  item_event item-set "$f" --why "comment by $by"
+  echo "$slug: commented"
 }
 
 # attribute <slug> -- credit an item by the files its PR changed, repo-relative paths on stdin.

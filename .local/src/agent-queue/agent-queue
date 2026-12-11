@@ -47,7 +47,7 @@
 #       that file becomes a pointer stub at the plan's first open phase, its text kept as <file>.queued (own_plan_pointer).
 #   list [--json [--points]] [--state queued|running|waiting|review|done|active|all] [--date YYYY-MM-DD | --since YYYY-MM-DD|Nd|N]
 #       list joins each item's board row (`notes board --json --id`, one read of the rows the listed items work, board_ids): the text list ends in a `<band>/<points>` column (`m/5`, the band alone when the row is unscored, `-` with none); --json joins only with --points, which adds `points` and the row's current `size`. Ordering items that work a row reads the board once more for those rows' priority (row_prios, ar-3011); done items and rowless ones pay no board read
-#   next [--json] | show <slug> [--json [--points]] (the board join list --points does) | cancel <slug> [--why <text>] [--as done|duplicate|moot] [--ask <id> | --quote <words>] | bump <slug> <priority> | place <slug> (--after <slug> | --first | --clear)
+#   next [--json] | show <slug> [--json [--points]] (the board join list --points does) | cancel <slug> [--why <text>] [--as done|duplicate|moot] [--ask <id> | --quote <words>] | bump <slug> <priority> | place <slug> (--after <slug> | --first | --up | --down | --clear)
 #       cancel records cancelled_by: (the session id, else the item slug the caller works) and cancel_why:; --why is required from a session or script ($CLAUDE_CODE_SESSION_ID or $AGENT_QUEUE_ITEM set)
 #       cancel --as done (other work did it), --as duplicate or --as moot (no longer needed) records cancel_as:, and fleet-dispatch reap drops the item's board row with the cancel_why instead of handing it back (ar-7884)
 #       from a session or script, cancel of an item with a board row needs --as, --ask or --quote: a plain one would hand the row back to run again, so it is refused and points at return --gate (ar-8161)
@@ -60,7 +60,7 @@
 #       cancel of a slug with no file but still active in the chain record closes it in the record
 #       bump to urgent never lifts an after: hold; it names the hold and the `set <slug> after=` that does
 #       bump (and set priority=) of an item with a board row retags the row, which the order reads (ar-3011)
-#       place writes pos: on queued items, the human's place (a drag in agent-web's queued table, the action row item-place): the order puts placed items first, after red ones only, by pos; a drop after an unplaced row places the items above it too; --clear takes the place back; a start ends it (ar-8246)
+#       place writes pos: on queued items, the human's place (a drag in agent-web's queued table, the action row item-place): the order puts placed items first, after red ones only, by pos; a drop after an unplaced row places the items above it too; --up and --down move one step in the order list gives, never past a red row; --clear takes the place back; a start ends it (ar-8246, ar-8544)
 #   drop <slug> (--dup-of <live item slug> | --done-by <owner/repo#N | pull URL>) --why <text>    close an item its evidence says needs no run, with no ask:
 #       --dup-of needs the twin live (queued, running, waiting or in review) and of the same project, --done-by a PR gh says merged; --why says what is the same or what the PR did.
 #       It closes as cancelled with cancel_as: duplicate or done and cancel_why: "duplicate of <twin>: <why>" or "done by <PR>: <why>", so reap drops its board row (cancel_drop).
@@ -108,6 +108,7 @@
 #       move <slug> running of a queued item is refused while its hold is pending (after:, a tag gate), as add --running --after is
 #       --end records why a run ended (end_reason:), one of END_REASONS (lib/end-reasons.sh). An
 #       UNRATED_ENDS one is not the model's doing, so the run's model-lane outcome is filed unrated, that end its cause.
+#       A failed close of an `auto:train` item with no --end records `stopped`: its runner has no session to classify (ar-8501).
 #       --cause (a requeue) tells the run's outcome why it went back, one of MOVE_CAUSES (lib/end-reasons.sh); an
 #       UNRATED_CAUSES one (a green PR handed to a lander, a lost host) files it unrated. Every outcome carries a cause.
 #       A close stamps the item's landing verdict, outcome: landed, no-pr, unrated, failed or cancelled (OUTCOME_JQ),
@@ -117,6 +118,9 @@
 #       item with no row (not canary, trainee, auto:epics or ask:, nor one whose row intake decides, intake:) gets a story row with its brief: the row is the one record of a brief
 #   link <slug> <board>:<id> [profile=<p>] [lane=<l>] [--free]   give an item with no row its filed or named row and mark the row by the item's state (triage's link_item, agent-land's Task: link); refused when it has a row, and with --free (route) when another active item works the row
 #   retask <slug> [task...]    replace a queued item's task (the brief its session gets) and its board row's brief, from args or stdin
+#   comment <slug> [--by <author>] [text...]    add a dated line to an active item's `## Comments` block, from args or stdin: its next run
+#       reads it (show --json `comments`, never in `task`). The author is --by (a caller with no session or item: the hub, agent-web,
+#       a script; `human` by default only at a terminal), else the calling session's id or item (cancel_who)
 #   attribute <slug> < changed-paths    credit the item to the registry project whose path owns most of its PR
 #   credit-of <project> < changed-paths  print what attribute would record ("<winner>\t<touches>"), writing nothing
 #   overlaps [--self <slug>]... <row id>...   each row id an active item works or takes, "<id>\t<slug>\t<state>\t<sessions>",
@@ -204,7 +208,7 @@ PROJECT_MAP_FILE="$AQ_MAP"
 # shellcheck source=../lib/priority.sh
 . "$AQ_BIN/../lib/priority.sh"   # prio_rank, PRIO_LIST, PRIO_RANK_JSON: the one reader of the priority words
 # shellcheck source=../lib/settings.sh
-. "$AQ_BIN/../lib/settings.sh"   # settings_get (held_days_setting: queue.AQ_HELD_DAYS), settings_json_overlay (class_cfg: classes.on)
+_SETTINGS_LAZY=1 . "$AQ_BIN/../lib/settings.sh"; unset _SETTINGS_LAZY   # settings_get (held_days_setting: queue.AQ_HELD_DAYS), settings_json_overlay (class_cfg: classes.on)
 # shellcheck source=../lib/chain-event.sh
 . "${CHAIN_EVENT_LIB:-$AQ_BIN/../lib/chain-event.sh}"
 # The one reader of a plan's `## Phases` checklist and `epic:` line, shared with fleet-sessions.
@@ -217,8 +221,8 @@ PROJECT_MAP_FILE="$AQ_MAP"
 # shellcheck source=../lib/dispatch-wake.sh
 . "$AQ_BIN/../lib/dispatch-wake.sh"
 # so_pr_view: the one forge rule pr_state reads a pr: hold's PR by.
-# shellcheck source=../lib/session-outcomes.sh
-. "$AQ_BIN/../lib/session-outcomes.sh"
+# shellcheck source=../lib/forge-pr.sh
+. "$AQ_BIN/../lib/forge-pr.sh"
 # item_watch and watch_probe: the close-ok check of a red watch item, shared with agent-land.
 # shellcheck source=../lib/watch-item.sh
 . "$AQ_BIN/../lib/watch-item.sh"
@@ -377,6 +381,19 @@ HDR_AWK='function hdr(line,  i) { i = index(line, ":"); if (i < 2) return 0
 function hdr_row(f, mt) { printf "%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\n", f, mt, h["slug"],
   h["finished"], h["status"], h["after"], h["tags"], h["project"], h["mode"], h["phases"], h["weight"], h["priority"] }'
 
+# COMMENTS_AWK: an item body's comment block (`comment`), the awk twin of hold::task_body (fleet src/queue/hold.rs).
+# The block is the body's last `## Comments` line followed to the end only by comment lines,
+# `<UTC time> <author>: <text>`, and blank ones, with one comment line at least; any other `## Comments` is task text.
+# cm_split(b) splits body text b (lines joined by "\n") there: CM_TASK the lines before it, trailing blank lines
+# cut, and CM its comment lines joined by "\n"; it returns 1. With no block, CM_TASK is b, CM empty, and it returns 0.
+COMMENTS_AWK='function cm_split(b,  L, n, i, j) { CM = ""; CM_TASK = b; if (!index(b, "## Comments")) return 0; n = split(b, L, "\n")
+  for (i = n; i > 0 && (L[i] == "" || L[i] ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z [^ ]+: /); i--) ;
+  if (i < 1 || L[i] != "## Comments") return 0
+  for (j = i + 1; j <= n; j++) if (L[j] != "") CM = CM (CM == "" ? "" : "\n") L[j]
+  if (CM == "") return 0
+  CM_TASK = ""; for (j = 1; j < i; j++) CM_TASK = CM_TASK (j > 1 ? "\n" : "") L[j]
+  sub(/\n+$/, "", CM_TASK); return 1 }'
+
 # SKIP_AWK: skip_headerless(f), the one answer for an item file with no `slug:` header (a stray file,
 # a truncated write): item_recs leaves it out of every read, so a listing never shows it as a queued
 # item with slug null at priority high for dispatch to start (ar-5848). It says so on stderr at every
@@ -431,7 +448,7 @@ SKIP_AWK='function skip_headerless(f,  lg, line, seen, now, a, cmd) {
 ORIGIN_BY='{"run": "dispatch", "resume": "resume", "hand": "hand", "scratch": "hand", "ask": "ask"}'
 # REC_JQ: rec_kv($f), an item_recs record's header keys and values as an object, the last of a repeated key.
 # HEADS_JQ: items_json --heads, an item's header keys (as ITEM_JQ) with its state and file.
-REC_JQ='def rec_kv($f): [range(4; $f | length; 2) as $i | {($f[$i]): $f[$i + 1]}] | add // {};'
+REC_JQ='def rec_kv($f): [range(5; $f | length; 2) as $i | {($f[$i]): $f[$i + 1]}] | add // {};'
 HEADS_JQ="$REC_JQ"'split("\u001d")[1] | split("\u001e")[:-1] | map(split("\u001f")[:-1] as $f | rec_kv($f) + {state: $f[0], file: $f[1]})'
 ITEM_JQ="$REC_JQ"'def lepoch($s): ($s + ":00Z" | fromdateiso8601) as $l | ($l - (($l | localtime | mktime) - $l)) as $e | $l - (($e | localtime | mktime) - $e);
   def at_ready($tags; $q): [$tags | split(" ")[] | select(startswith("at:")) | ltrimstr("at:")
@@ -441,7 +458,8 @@ ITEM_JQ="$REC_JQ"'def lepoch($s): ($s + ":00Z" | fromdateiso8601) as $l | ($l - 
      | from_entries) as $by
   | $recs | split("\u001e")[:-1] | map(split("\u001f")[:-1] as $f | ($by[$f[1]] // {}) as $x
   | rec_kv($f)
-    + {weight: (if $f[3] != "" then $f[3] else $x.weight end), state: $f[0], file: $f[1], task: $f[2]}
+    + {weight: (if $f[3] != "" then $f[3] else $x.weight end), state: $f[0], file: $f[1], task: $f[2],
+       comments: ($f[4] | if . == "" then [] else split("\n") | map(capture("^(?<at>[^ ]+) (?<by>[^ ]+): (?<text>.*)$")) end)}
     + (if ($x.hold // "") == "" then {} else {hold: $x.hold} end)
     + (if ($x.stack // "") == "" then {} else {stacked_on: $x.stack} end)
   | (if .state == "queued" and (.hold // "") == "" then
@@ -657,51 +675,6 @@ OUTCOME_JQ='def outcome($exits; $unrated):
   elif ($exits[.type // ""] // "pr") == "pr" then "no-pr"
   else "unrated" end;'
 
-# backfill-briefs [--dry-run | --check]: the board row is the task's one record and holds its brief (plan
-# holding-194-can-start-merry-whisper P3). A row whose details are empty, or only `full:`/`was:`
-# lines, gets the brief of the item that worked it: the newest open item first, else the newest done
-# one. A body is cut at the dispatch template (`Promoted by fleet-dispatch`: the run's instructions,
-# not the task's), its markers are stripped, and a first line that is the row's own words is dropped.
-# A body that adds 20 characters or fewer to the row is skipped: measured 2026-11-18, each such body
-# was the row's earlier wording before the triager re-typed it, not a brief. Only a body's new lines
-# count, and they must add more than 20 characters: a line already on the row (its words, a `was:` or
-# `full:` detail) or any `was:`/`full:` line is the row's own history, as in a dispatch promotion's body,
-# which copies the row (ar-5817), and is never written to it again. An open item with no row
-# (canary, trainee, auto:epics verify and ask: items excepted: their config, epic or ask is their brief) gets a story row,
-# unless it records `intake:`: its add's row went to the outbox (file_story, exit 4), so intake decides its row. Triage
-# files it and links the item (link_item, ar-7103), joins it to an open row, keeps it as an improvement or drops it; a
-# second row would copy the first or undo intake's call (61 items, 2026-12-08: improvements and drops counted as owed).
-# Rows are written through `notes ptask` alone, matched by their exact line, so a row that changed
-# since the read is not written. --dry-run lists each row and its source; --check prints one doctor
-# line and fails when any row would be written, which after P2 is a writer losing a brief again.
-BRIEF_JQ='def norm: gsub("<!--.*?-->"; "") | gsub("<!--.*$"; "") | gsub("(^|\\s)#[A-Za-z][A-Za-z0-9_/:.-]*"; " ")
-    | gsub("^\\s*- \\[.\\]\\s*"; "") | gsub("\\s+"; " ") | ascii_downcase | ltrimstr(" ") | rtrimstr(" ");
-  def held: norm | sub("^(full|was): ?"; "");
-  def novel($on): map(select((norm | test("^(full|was):")) or (held as $l | any($on[]; . == $l)) | not))
-    | until(length == 0 or (.[0] | test("\\S")); .[1:]) | until(length == 0 or (.[-1] | test("\\S")); .[:-1]);
-  def body: .task | split("\n") | (map(startswith("Promoted by fleet-dispatch")) | index(true)) as $c
-    | (if $c then .[:$c] else . end) | map(gsub("\\s*<!--.*?-->"; "") | gsub("\\s*<!--.*$"; "")) | until(length == 0 or (.[-1] | test("\\S")); .[:-1]);
-  def stamp: "(\(.state), queued \((.queued // "-") | split("T")[0]))";
-  def out: [.kind, .key, .prof // "", .proj // "", .text // "", .slug // "", .stamp // "", .brief // "", .prio // ""]
-    | map(tostring + "\u0000") | add;
-  ($items | map(select(.row) | (body) as $b | . + {open: (.state != "done"), lines: $b, n: ($b | join("\n") | norm)})
-    | group_by(.row) | map({key: .[0].row, value: .}) | from_entries) as $by
-  | (($board.rows[] | select(.lane == "agent" and (.owner // "agent") == "agent" and all(.details[]; test("^(full|was):"))))
-      | (.raw | norm) as $t | ([.raw, .details[]] | map(held | select(. != ""))) as $on | (.project + ":" + .id) as $key | ($by[$key] // []) as $all
-      | ($all | map(select(.n != $t and (. as $i | $t | contains($i.n) | not) and (.n | length) > ($t | length) + 20
-            and (.lines | novel($on) | join("\n") | norm | length) > 20))
-          | sort_by(if .open then 0 else 1 end, (.queued // "0" | explode | map(-.)))) as $good
-      | if $good[0] then {kind: "row", key: $key, prof: .profile, proj: .project, text: .raw, slug: $good[0].slug,
-            stamp: ($good[0] | stamp), brief: (.details + ["from item \($good[0].slug) \($good[0] | stamp)"]
-              + ($good[0].lines | novel($on)) | join("\n"))}
-        else {kind: (if $all[0] then "bare" else "none" end), key: $key} end),
-    ($items[] | select(.state != "done" and (.row | not)
-        and ((.from // "") | startswith("board:") or startswith("ask:") or IN("auto:epics", "canary", "trainee") | not)
-        and ((.tags // "") | test("(^| )canary( |$)") | not))
-      | if (.intake // "") != "" then {kind: "intake", key: .slug}
-        else {kind: "new", key: .slug, proj: .project, slug: .slug, stamp: stamp, brief: (body | join("\n")), prio: .priority} end)
-  | out'
-
 [[ "${BASH_SOURCE[0]}" != "$0" ]] && return 0
 
 # The store hook (store_hook, lib/core.sh) is armed for every verb but AQ_READ_VERBS: they take no
@@ -730,7 +703,7 @@ case "${1:-}" in
   # A work machine queues nothing, and a client's project is refused off its machine (src/queue/additem.rs add_guard).
   add) shift; aq_store add-guard --map "$AQ_MAP" -- "$@" || exit 1; cmd_add "$@" ;;
   set) shift; client_set_guard "$@"; cmd_set "$@" ;;
-  list | next | show | mine | claim | cancel | drop | return | reclose | bump | place | retask | link | attribute | move | requeue | handoff | start | reopen | stats | admission | mix | gate) v="$1"; shift; "cmd_$v" "$@" ;;
+  list | next | show | mine | claim | cancel | drop | return | reclose | bump | place | retask | comment | link | attribute | move | requeue | handoff | start | reopen | stats | admission | mix | gate) v="$1"; shift; "cmd_$v" "$@" ;;
   drop-evidence) shift; cmd_drop_evidence "$@" ;;
   rehome) shift; cmd_rehome "$@" ;;
   lock-miss) shift; cmd_lock_miss "$@" ;;
@@ -743,7 +716,7 @@ case "${1:-}" in
   outbox-filed) shift; cmd_outbox_filed "$@" ;;
   settle-after) shift; cmd_settle_after "$@" ;;
   phases-resolve) shift; cmd_phases_resolve "$@" ;;
-  backfill-briefs) shift; cmd_backfill_briefs "$@" ;;
+  backfill-briefs) shift; aq_store backfill-briefs --entry "$0" --map "$AQ_MAP" --in-session "$(caller_in_session && echo 1)" -- "$@" ;;
   backfill-outcome) shift; cmd_backfill_outcome "$@" ;;
   -h | --help | '') sed -n '2,/^# >>> fleet-split/p' "$0" | sed '$d; s/^# \{0,1\}//' ;;
   *) die "unknown verb: $1 (try --help)" ;;

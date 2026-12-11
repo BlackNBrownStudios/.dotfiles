@@ -1,0 +1,1110 @@
+//! The reds helpers fleet-triage calls that read files or the lines reds.sh hands them: the
+//! stderr error signatures of the runners' logs (triage_log_rows' rows and log_recent's keys, one
+//! aggregation for both), the failed units' rows and resets, the cc:red_now rows another host
+//! watches, the spent-causes count, the queue items as one array and a watch's last trip.
+//! reds.sh keeps the reads that run other programs (log_lines' runs ledger and byte ranges,
+//! failed_units' systemctl, the Prometheus and agent-queue reads) and what rests on
+//! sentinel-watch.sh. The log lines are bytes, as the awk and sed read them: a stderr log need
+//! not be UTF-8, and its sample is cut at a byte, as `cut -c` cuts.
+
+use super::review::tsv;
+use super::routes::{is_space, lines_of, listed, tab_read, watch_key, Ctx};
+use super::watch::{self, Sed};
+use crate::clock::c_space;
+use crate::ere::Ere;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write;
+use std::path::Path;
+use std::time::SystemTime;
+
+/// SHA-1 (FIPS 180-4), written out since the crate builds with no dependency.
+fn sha1(data: &[u8]) -> [u8; 20] {
+    let mut h: [u32; 5] = [
+        0x6745_2301,
+        0xEFCD_AB89,
+        0x98BA_DCFE,
+        0x1032_5476,
+        0xC3D2_E1F0,
+    ];
+    let mut msg = data.to_vec();
+    msg.push(0x80);
+    while msg.len() % 64 != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&((data.len() as u64).wrapping_mul(8)).to_be_bytes());
+    for block in msg.chunks(64) {
+        let mut w = [0u32; 80];
+        for (i, word) in block.chunks(4).enumerate() {
+            w[i] = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
+        }
+        for i in 16..80 {
+            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e] = h;
+        for (i, wi) in w.iter().enumerate() {
+            let (f, k) = match i {
+                0..=19 => ((b & c) | (!b & d), 0x5A82_7999),
+                20..=39 => (b ^ c ^ d, 0x6ED9_EBA1),
+                40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1B_BCDC),
+                _ => (b ^ c ^ d, 0xCA62_C1D6),
+            };
+            let t = a
+                .rotate_left(5)
+                .wrapping_add(f)
+                .wrapping_add(e)
+                .wrapping_add(k)
+                .wrapping_add(*wi);
+            (e, d, c, b, a) = (d, c, b.rotate_left(30), a, t);
+        }
+        for (x, y) in h.iter_mut().zip([a, b, c, d, e]) {
+            *x = x.wrapping_add(y);
+        }
+    }
+    let mut out = [0u8; 20];
+    for (i, x) in h.iter().enumerate() {
+        out[i * 4..i * 4 + 4].copy_from_slice(&x.to_be_bytes());
+    }
+    out
+}
+
+/// log_sig: the 8-hex signature a fix(logs) row key carries, of `<runner> TAB <normalized line>`.
+fn log_sig(runner: &[u8], norm: &[u8]) -> String {
+    let text = [runner, b"\t", norm].concat();
+    sha1(&text)[..4].iter().fold(String::new(), |mut s, b| {
+        let _ = write!(s, "{b:02x}");
+        s
+    })
+}
+
+/// The row key of a fix(logs) row: `fix(logs): <runner> error <log_sig>:`.
+fn row_key(runner: &[u8], norm: &[u8]) -> Vec<u8> {
+    let sig = log_sig(runner, norm);
+    [
+        &b"fix(logs): "[..],
+        runner,
+        b" error ",
+        sig.as_bytes(),
+        b":",
+    ]
+    .concat()
+}
+
+/// Lines joined, each with its newline.
+fn joined(lines: Vec<Vec<u8>>) -> Vec<u8> {
+    lines
+        .into_iter()
+        .flat_map(|l| l.into_iter().chain(*b"\n"))
+        .collect()
+}
+
+/// One error signature: how many runs logged it, whether one of its runner's newest runs did,
+/// and the first line it was seen as.
+struct Sig {
+    runs: usize,
+    newest: bool,
+    sample: Vec<u8>,
+}
+
+/// What log_lines read: the readable runs of each runner, and each signature by runner and line.
+pub struct Logs {
+    runs: BTreeMap<Vec<u8>, usize>,
+    sigs: BTreeMap<(Vec<u8>, Vec<u8>), Sig>,
+}
+
+/// log_lines' output, read as the awk read it: a line of two fields is a run (`<name> TAB <err
+/// start>`, oldest first), any other line an error (`<name> TAB <err start> TAB <normalized> TAB
+/// <line>`). A signature counts each run (by its err start) once, and is newest when one of its
+/// runner's newest `recur` runs logged it.
+pub fn logs(text: &[u8], recur: usize) -> Logs {
+    type Seen<'a> = (BTreeSet<&'a [u8]>, &'a [u8]);
+    let mut starts: BTreeMap<&[u8], Vec<&[u8]>> = BTreeMap::new();
+    let mut seen: BTreeMap<(&[u8], &[u8]), Seen> = BTreeMap::new();
+    for line in text.split(|&b| b == b'\n').filter(|l| !l.is_empty()) {
+        let f: Vec<&[u8]> = line.split(|&b| b == b'\t').collect();
+        let at = |i: usize| f.get(i).copied().unwrap_or_default();
+        if f.len() == 2 {
+            starts.entry(at(0)).or_default().push(at(1));
+            continue;
+        }
+        let (runs, _) = seen
+            .entry((at(0), at(2)))
+            .or_insert_with(|| (BTreeSet::new(), at(3)));
+        runs.insert(at(1));
+    }
+    let sigs = seen
+        .into_iter()
+        .map(|((name, norm), (logged, sample))| {
+            let runs = starts.get(name).map_or(&[][..], Vec::as_slice);
+            let newest = runs[runs.len().saturating_sub(recur)..]
+                .iter()
+                .any(|s| logged.contains(s));
+            let sig = Sig {
+                runs: logged.len(),
+                newest,
+                sample: sample.to_vec(),
+            };
+            ((name.to_vec(), norm.to_vec()), sig)
+        })
+        .collect();
+    Logs {
+        runs: starts
+            .into_iter()
+            .map(|(n, s)| (n.to_vec(), s.len()))
+            .collect(),
+        sigs,
+    }
+}
+
+/// A sample as a row shows it: a leading `[...]` stamp and the space after it dropped, a `#`
+/// (a tag on the board) as `no.`, cut to 80 bytes.
+fn sample(line: &[u8]) -> Vec<u8> {
+    let mut s = line;
+    if s.first() == Some(&b'[') {
+        if let Some(end) = s.iter().position(|&b| b == b']') {
+            s = &s[end + 1..];
+            let skip = s.iter().take_while(|&&b| c_space(b)).count();
+            s = &s[skip..];
+        }
+    }
+    let mut out = Vec::with_capacity(s.len());
+    for &b in s {
+        if b == b'#' {
+            out.extend_from_slice(b"no.");
+        } else {
+            out.push(b);
+        }
+    }
+    out.truncate(80);
+    out
+}
+
+impl Logs {
+    /// triage_log_rows: key, text and priority (tab-separated) for each signature seen in `recur`
+    /// or more runs, one of them among its runner's newest `recur`; #high at twice that. Sorted,
+    /// one a line.
+    pub fn rows(&self, recur: usize) -> Vec<u8> {
+        let mut rows: Vec<Vec<u8>> = self
+            .sigs
+            .iter()
+            .filter(|(_, s)| s.runs >= recur && s.newest)
+            .map(|((name, norm), s)| {
+                let key = row_key(name, norm);
+                let pri: &[u8] = if s.runs >= recur * 2 {
+                    b"#high"
+                } else {
+                    b"#low"
+                };
+                [&key[..], b"\t", &key, b" ", &sample(&s.sample), b"\t", pri].concat()
+            })
+            .collect();
+        rows.sort();
+        joined(rows)
+    }
+
+    /// log_recent: `runner <name>` for each runner with `recur` or more readable runs, and the
+    /// row key of each signature one of its runner's newest runs logged, lowercased as board keys
+    /// are. Sorted, one a line.
+    pub fn recent(&self, recur: usize) -> Vec<u8> {
+        let runners = self
+            .runs
+            .iter()
+            .filter(|(_, &n)| n >= recur)
+            .map(|(name, _)| [&b"runner "[..], name].concat());
+        let keys = self
+            .sigs
+            .iter()
+            .filter(|(_, s)| s.newest)
+            .map(|((name, norm), _)| row_key(name, norm));
+        let mut out: Vec<Vec<u8>> = runners
+            .chain(keys)
+            .map(|l| l.to_ascii_lowercase())
+            .collect();
+        out.sort();
+        joined(out)
+    }
+}
+
+/// unit_reset_why: why a failed unit has nothing left to fix but its failed state, `None` when
+/// it has a cause to fix. A transient service is a systemd-run job of any name, auto (run-u<N>)
+/// or --unit (hd-proof-ucp-3449, ar-6975).
+fn unit_reset_why(unit: &str, load: &str, transient: &str) -> Option<&'static str> {
+    if load == "not-found" {
+        Some("the unit file is gone")
+    } else if unit.ends_with(".service") && transient == "yes" {
+        Some("a hand systemd-run with no --collect")
+    } else {
+        None
+    }
+}
+
+/// failed_units' lines, `<unit> TAB <Result> TAB <LoadState> TAB <Transient>`, as
+/// (unit, Result or `unknown`, LoadState, Transient); a line with no unit is none.
+fn units(text: &str) -> impl Iterator<Item = (&str, &str, &str, &str)> {
+    text.lines().filter_map(|l| {
+        let mut f = l.splitn(4, '\t');
+        let u = f.next().filter(|u| !u.is_empty())?;
+        let res = f.next().filter(|r| !r.is_empty()).unwrap_or("unknown");
+        Some((u, res, f.next().unwrap_or(""), f.next().unwrap_or("")))
+    })
+}
+
+/// triage_rows' unit rows: a #high fix(unit) row for each failed unit, its reset why as a
+/// suffix, less the units in `gone` (the ones triage_reset_gone cleared, or on a dry run would).
+pub fn unit_rows(failed: &str, gone: &BTreeSet<&str>) -> String {
+    units(failed)
+        .filter(|(u, ..)| !gone.contains(u))
+        .map(|(u, res, load, trans)| {
+            let why = unit_reset_why(u, load, trans).map_or(String::new(), |w| format!(", {w}"));
+            format!("fix(unit): {u} failed\tfix(unit): {u} failed: {res}{why}\t#high\n")
+        })
+        .collect()
+}
+
+/// triage_reset_gone's units: `<unit> TAB <Result> TAB <why>` for each failed unit with nothing
+/// left to fix but its failed state.
+pub fn units_gone(failed: &str) -> String {
+    units(failed)
+        .filter_map(|(u, res, load, trans)| {
+            unit_reset_why(u, load, trans).map(|w| format!("{u}\t{res}\t{w}\n"))
+        })
+        .collect()
+}
+
+/// triage_red_rows: a #low check(red) row for each cc:red_now item (one a line, `<kind> <name>`)
+/// with no state on this machine, neither a watch's `<name>.state` in `watch_state` nor a runner's
+/// `<name>.conf` in `confs`, the name's `_` read as `-`: a red another host watches.
+pub fn red_rows(items: &str, watch_state: &Path, confs: &Path) -> String {
+    items
+        .lines()
+        .filter(|i| !i.is_empty())
+        .filter(|i| {
+            let n = i.split_once(' ').map_or(*i, |(_, n)| n).replace('_', "-");
+            !watch_state.join(format!("{n}.state")).exists()
+                && !confs.join(format!("{n}.conf")).exists()
+        })
+        .map(|i| format!("check(red): {i} is red\tcheck(red): {i} is red\t#low\n"))
+        .collect()
+}
+
+/// reds_spent: `reds_spent=<lines>` of the spent-causes file a triage pass rewrites, `?` when
+/// none wrote it in the last `stale_min` minutes or it cannot be read.
+pub fn reds_spent(file: &Path, stale_min: u64, now: SystemTime) -> String {
+    let fresh = std::fs::metadata(file)
+        .and_then(|m| m.modified())
+        .is_ok_and(|t| now.duration_since(t).map_or(0, |d| d.as_secs()) < stale_min * 60);
+    let Some(b) = fresh.then(|| std::fs::read(file).ok()).flatten() else {
+        return "reds_spent=?\n".into();
+    };
+    let n = b.split(|&c| c == b'\n').filter(|l| !l.is_empty()).count();
+    format!("reds_spent={n}\n")
+}
+
+/// watch_since: the epoch Sentinel's `<watch>.since` holds, when its first line is all digits;
+/// `Ok(None)` when it is not or the file is missing (a watch that never tripped), `Err` when it
+/// cannot be read.
+pub fn watch_since(watch_state: &Path, watch: &str) -> Result<Option<String>, String> {
+    let p = watch_state.join(format!("{watch}.since"));
+    let b = match std::fs::read(&p) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("{}: {e}", p.display())),
+    };
+    let first = b.split(|&c| c == b'\n').next().unwrap_or_default();
+    Ok((!first.is_empty() && first.iter().all(u8::is_ascii_digit))
+        .then(|| String::from_utf8_lossy(first).into_owned()))
+}
+
+/// A text cut to at most `n` bytes, as `cut -c1-n` cuts, kept whole at a character's start so the
+/// row stays UTF-8.
+fn cut(s: &str, n: usize) -> &str {
+    let mut end = s.len().min(n);
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
+/// log_lines' read of one proof state dir: each run of runs.jsonl finished at or after `since` with
+/// a numeric err range (`err[1] >= err[0]`), oldest first, whose `<name>.stderr.log` is readable and
+/// still holds the range, as `<name> TAB <err start>`; then for each line of that byte range the
+/// case-folded `err_re` matches (`grep -aiE`), tabs and CRs dropped, `<name> TAB <err start> TAB
+/// <log_norm> TAB <line>`. A ledger jq could not read gives nothing, as the pipe it fed read none.
+pub fn log_lines(sd: &Path, since: i64, err_re: &str) -> Result<Vec<u8>, String> {
+    let ledger = sd.join("runs.jsonl");
+    let b = std::fs::read(&ledger).map_err(|e| format!("{}: {e}", ledger.display()))?;
+    let (re, norm) = (Ere::icase(err_re), Sed::log_norm());
+    let mut out = Vec::new();
+    for (name, a_text, b_text) in log_runs(&String::from_utf8_lossy(&b), since) {
+        // the bash read each through `[ -ge ]`, which takes a whole number only
+        let (Ok(a), Ok(b)) = (a_text.parse::<i64>(), b_text.parse::<i64>()) else {
+            continue;
+        };
+        let Ok(file) = std::fs::File::open(sd.join(format!("{name}.stderr.log"))) else {
+            continue;
+        };
+        if name.is_empty()
+            || file
+                .metadata()
+                .map_or(true, |m| i128::from(m.len()) < i128::from(b))
+        {
+            continue;
+        }
+        out.extend_from_slice(format!("{name}\t{a_text}\n").as_bytes());
+        if b > a && a >= 0 {
+            let lead = format!("{name}\t{a_text}\t");
+            run_errors(&mut out, file, a as u64, (b - a) as u64, &lead, &re, &norm);
+        }
+    }
+    Ok(out)
+}
+
+/// The jq half of log_lines: `[name, err[0], err[1]]` as `@tsv` writes each, for each run of the
+/// ledger finished at or after `since` whose err range is two numbers in order, oldest first. A
+/// ledger jq could not read gives none: a text that is no JSON, or a selected run that is no object
+/// or whose err is no array (`.err[0]` fails the whole read).
+fn log_runs(ledger: &str, since: i64) -> Vec<(String, String, String)> {
+    use crate::json::{self, Value};
+    let Ok(runs) = json::stream(ledger)
+        .map(|r| r.map(|(v, _)| v))
+        .collect::<Result<Vec<Value>, _>>()
+    else {
+        return Vec::new();
+    };
+    let (zero, from) = (Value::Num(0.0), Value::Num(since as f64));
+    let mut kept = Vec::new();
+    for r in &runs {
+        if json::cmp(r.or("finished", &zero), &from) == std::cmp::Ordering::Less {
+            continue;
+        }
+        let err = r.at("err");
+        if !matches!(r, Value::Obj(_) | Value::Null) || !matches!(err, Value::Arr(_) | Value::Null)
+        {
+            return Vec::new();
+        }
+        let at = |i: usize| err.items().get(i).and_then(Value::as_f64);
+        if matches!((at(0), at(1)), (Some(a), Some(b)) if b >= a) {
+            kept.push(r);
+        }
+    }
+    kept.sort_by(|a, b| json::cmp(a.at("finished"), b.at("finished")));
+    // jq's @tsv stops the stream at a name it cannot write, keeping the lines before it
+    let mut rows = Vec::new();
+    for r in kept {
+        let err = r.at("err").items();
+        let (Ok(name), Ok(a), Ok(b)) = (tsv(r.at("name")), tsv(&err[0]), tsv(&err[1])) else {
+            break;
+        };
+        rows.push((name, a, b));
+    }
+    rows
+}
+
+/// The `len` bytes of `file` from `start`, each line `re` matches (`grep -aiE`) with tabs, CRs and
+/// NULs dropped (`tr -d '\t\r'`, and bash's read drops a NUL), as `<lead><log_norm> TAB <line>`.
+fn run_errors(
+    out: &mut Vec<u8>,
+    mut file: std::fs::File,
+    start: u64,
+    len: u64,
+    lead: &str,
+    re: &Ere,
+    norm: &Sed,
+) {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut range = Vec::new();
+    if file.seek(SeekFrom::Start(start)).is_err() || file.take(len).read_to_end(&mut range).is_err()
+    {
+        return;
+    }
+    for line in range.split(|&c| c == b'\n') {
+        // grep -a matched a line with a NUL in it, which the C string regexec reads cannot hold
+        let text: Vec<u8> = line.iter().copied().filter(|&c| c != 0).collect();
+        if line.is_empty() || !re.is_match(&String::from_utf8_lossy(&text)) {
+            continue;
+        }
+        let line: Vec<u8> = text
+            .into_iter()
+            .filter(|c| !matches!(c, b'\t' | b'\r'))
+            .collect();
+        out.extend_from_slice(lead.as_bytes());
+        out.extend_from_slice(norm.run(&String::from_utf8_lossy(&line)).as_bytes());
+        out.push(b'\t');
+        out.extend_from_slice(&line);
+        out.push(b'\n');
+    }
+}
+
+/// What the watch half of triage_rows, watch_keys and watch_tripped_since read beside the routes
+/// settings: the store's quarantine dir (empty when it could not be found), the off projects
+/// (`None` when dispatch_off_list could not read them), the priority words (priority.sh's
+/// PRIO_WORDS, most urgent first), the patience at TRIP (TRIAGE_WATCH_AFTER, and
+/// TRIAGE_WATCH_HIGH_AFTER at high) and the alerts the aggregate watch lists (triage_alerts' lines).
+pub struct WatchReds {
+    pub ctx: Ctx,
+    pub quarantine: String,
+    pub off: Option<String>,
+    pub prio: Vec<String>,
+    pub after: i64,
+    pub high_after: i64,
+    pub alerts: String,
+}
+
+impl WatchReds {
+    fn manifest(&self, n: &str) -> String {
+        format!("{}/{n}.yaml", self.ctx.watches)
+    }
+
+    fn state_file(&self, n: &str, ext: &str) -> Option<String> {
+        watch::cat(&format!("{}/{n}.{ext}", self.ctx.state))
+    }
+
+    /// watch_rank: a watch level is its own scale on the priority words: the level's rank, low's
+    /// for a level that is no word, capped at high (a red is never urgent on its own).
+    fn rank(&self, level: &str) -> usize {
+        let at = |w: &str| self.prio.iter().position(|p| p == w);
+        let high = at("high").unwrap_or(0);
+        at(level).or_else(|| at("low")).unwrap_or(0).max(high)
+    }
+
+    /// watch_pri: the `#<word>` a red row at that watch level files at.
+    fn pri(&self, level: &str) -> String {
+        format!(
+            "#{}",
+            self.prio.get(self.rank(level)).map_or("", String::as_str)
+        )
+    }
+
+    /// watch_after: seconds a watch of that severity stays at TRIP before it is a red.
+    fn patience(&self, severity: &str) -> i64 {
+        match self.prio.get(self.rank(severity)).map(String::as_str) {
+            Some("high") => self.high_after,
+            _ => self.after,
+        }
+    }
+
+    /// watch_off: the watch's `project:` is one the human turned off; like a paused watch it is no
+    /// live red. Off projects that cannot be read are said and read as on, so the red still files.
+    fn off(&self, n: &str) -> bool {
+        let Some(p) = watch::field(&self.manifest(n), "project").filter(|p| !p.is_empty()) else {
+            return false;
+        };
+        match &self.off {
+            Some(list) => format!(" {list} ").contains(&format!(" {p} ")),
+            None => {
+                eprintln!("fleet-bench: watch {n}: the off projects (#dispatch/off) cannot be read, so it files as on");
+                false
+            }
+        }
+    }
+
+    /// watch_tripped_since: when the watch tripped, once it is past triage's patience for its
+    /// manifest's severity; never for a paused or an off watch, nor a stale TRIP (this host's Sentinel
+    /// stopped polling it: razer-laptop's frozen 11-19 home-k3s-kubeconfig-cert trip filed #high
+    /// hc-1376 on 11-30 while the lease holder read OK).
+    pub fn tripped_since(&self, n: &str, now: i64) -> Option<String> {
+        if watch::paused(&self.ctx.watches, n)
+            || self.state_file(n, "state").as_deref() != Some("TRIP")
+        {
+            return None;
+        }
+        let lastrun = self.state_file(n, "lastrun").unwrap_or_default();
+        if watch::is_stale(&self.manifest(n), &lastrun, now) || self.off(n) {
+            return None;
+        }
+        let since = watch_since(Path::new(&self.ctx.state), n).ok().flatten()?;
+        let t: i64 = since.parse().ok()?;
+        (now - t >= self.patience(&watch::severity(&self.manifest(n)))).then_some(since)
+    }
+
+    /// The aggregate watch's firing alerts, `<name> TAB <id>` a line.
+    fn alert_lines(&self) -> Vec<Vec<String>> {
+        self.alerts
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(|l| tab_read(l, 2))
+            .collect()
+    }
+
+    /// The watch half of triage_rows: key, text and priority (tab-separated) for each watch held at
+    /// TRIP past its patience. A quarantine (`UNTIL OWNER AT WHY` in the store) names the red's owner
+    /// and files no row until UNTIL, unless the probe names a red it was not taken on: that one is
+    /// filed now, as the why (ar-3916). The aggregate Alertmanager watch files a row for each
+    /// firing alert it lists instead of its own, so each alert has a cause and an item of its own.
+    pub fn rows(&self, now: i64) -> String {
+        let mut out = String::new();
+        let norm = Sed::log_norm();
+        for (_, n) in listed(&self.ctx.state, ".state") {
+            let Some(since) = self.tripped_since(&n, now) else {
+                continue;
+            };
+            let Some(unc) = self.uncovered(&n, now) else {
+                continue;
+            };
+            let pri = self.pri(&watch::trip_level(&self.manifest(&n), &self.ctx.state));
+            let alerts = if n == self.ctx.alert_watch {
+                self.alert_lines()
+            } else {
+                Vec::new()
+            };
+            if alerts.is_empty() {
+                out.push_str(&self.watch_row(&n, &since, unc, &pri, &norm));
+            } else {
+                out.push_str(&self.alert_rows(&alerts, &since, &pri));
+            }
+        }
+        out
+    }
+
+    /// The first red an open quarantine on `n` does not cover, with the quarantine's owner; `Some(None)`
+    /// when no quarantine is open, `None` when one covers every red (no row).
+    fn uncovered(&self, n: &str, now: i64) -> Option<Option<(String, String)>> {
+        if !watch::quarantine_open(&self.quarantine, n, now) {
+            return Some(None);
+        }
+        let first = watch::uncovered(&self.quarantine, &self.ctx.state, n)
+            .into_iter()
+            .next()?;
+        let fields = watch::read_fields(&format!("{}/{n}.quarantine", self.quarantine));
+        Some(Some((first, fields.get(1).cloned().unwrap_or_default())))
+    }
+
+    /// The aggregate Alertmanager watch's rows, one a firing alert it lists.
+    fn alert_rows(&self, alerts: &[Vec<String>], since: &str, pri: &str) -> String {
+        let (w, day) = (
+            &self.ctx.alert_watch,
+            crate::clock::local_day(since.parse().unwrap_or(0)),
+        );
+        alerts
+            .iter()
+            .map(|f| {
+                let (name, id) = (&f[0], &f[1]);
+                format!(
+                    "check(alert): {name} {id} firing\tcheck(alert): {name} {id} firing, {w} tripped since {day}, expected: no fleet=fix alert, evidence: watch-companion-loop list --long {w}\t{pri}\n"
+                )
+            })
+            .collect()
+    }
+
+    /// A watch's own row: its title, the healthy state its manifest's `what:` gives, and the why, the
+    /// first red line (or the one no quarantine covers), normalized so a new pid or timestamp in it
+    /// does not edit the row every pass.
+    fn watch_row(
+        &self,
+        n: &str,
+        since: &str,
+        unc: Option<(String, String)>,
+        pri: &str,
+        norm: &Sed,
+    ) -> String {
+        let red = match &unc {
+            Some((l, _)) => l.clone(),
+            None => watch::red_lines(&format!("{}/{n}.out", self.ctx.state))
+                .into_iter()
+                .next()
+                .unwrap_or_default(),
+        };
+        let mut why = cut(&norm.run(&red).replace('#', ""), 100).to_string();
+        if let Some((_, owner)) = &unc {
+            why.push_str(&format!(" (not covered by the quarantine {owner} holds)"));
+        }
+        let why = if why.is_empty() {
+            String::new()
+        } else {
+            format!(", why: {why}, evidence: watch-companion-loop list --long {n}")
+        };
+        let what = Some(what(&self.manifest(n))).filter(|w| !w.is_empty());
+        let title = self.ctx.watch_title(n, since);
+        format!(
+            "{}\t{title}, expected: {}{why}\t{pri}\n",
+            watch_key(&title),
+            what.as_deref().unwrap_or("no manifest")
+        )
+    }
+
+    /// watch_keys: the row key of every watch in `state` (watch_title, its trip day from `.since`, else
+    /// 1970-01-01), less a paused or off one, and at TRIP less the aggregate alert watch while it lists
+    /// alerts (its alerts are its rows).
+    pub fn keys(&self, state: &str) -> String {
+        let mut out = String::new();
+        for (path, n) in listed(&self.ctx.state, ".state") {
+            if watch::cat(&path).as_deref() != Some(state)
+                || watch::paused(&self.ctx.watches, &n)
+                || self.off(&n)
+            {
+                continue;
+            }
+            if state == "TRIP" && n == self.ctx.alert_watch && !self.alert_lines().is_empty() {
+                continue;
+            }
+            let since = watch_since(Path::new(&self.ctx.state), &n)
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| "0".into());
+            out.push_str(&watch_key(&self.ctx.watch_title(&n, &since)));
+            out.push('\n');
+        }
+        out
+    }
+}
+
+/// A manifest's `what:`, one line or a folded block, its first sentence (the healthy state), cut to
+/// 100 bytes; empty for none.
+fn what(manifest: &str) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    let lines = lines_of(manifest);
+    let mut on = false;
+    for l in &lines {
+        if let Some(rest) = l.strip_prefix("what:") {
+            let rest = rest.trim_start_matches(is_space);
+            let rest = rest
+                .strip_prefix('>')
+                .or_else(|| rest.strip_prefix('|'))
+                .map_or(rest, |r| r.strip_prefix('-').unwrap_or(r));
+            let rest = rest.trim_start_matches(is_space);
+            on = true;
+            if !rest.is_empty() {
+                parts.push(rest);
+            }
+        } else if on && l.starts_with(is_space) {
+            parts.push(l.trim_start_matches(is_space));
+        } else if on {
+            break;
+        }
+    }
+    let mut text: String = parts.iter().map(|p| format!("{p} ")).collect();
+    if let Some(i) = text.find(". ") {
+        text.truncate(i + 1);
+    }
+    cut(text.trim_end_matches(is_space), 100).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_util::{write, Scratch};
+    use std::time::Duration;
+
+    fn hex(b: &[u8]) -> String {
+        b.iter().map(|x| format!("{x:02x}")).collect()
+    }
+
+    #[test]
+    fn sha1_matches_the_fips_vectors() {
+        assert_eq!(hex(&sha1(b"")), "da39a3ee5e6b4b0d3255bfef95601890afd80709");
+        assert_eq!(
+            hex(&sha1(b"abc")),
+            "a9993e364706816aba3e25717850c26c9cd0d89d"
+        );
+        assert_eq!(
+            hex(&sha1(
+                b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"
+            )),
+            "84983e441c3bd26ebaae4aa1f95129e5e54670f1"
+        );
+        // a message that pads into a second block
+        assert_eq!(
+            hex(&sha1(&[b'a'; 64])),
+            "0098ba824b5c16427bd7a1122a5a442a25ec644d"
+        );
+    }
+
+    #[test]
+    fn log_sig_is_the_head_of_sha1sum_of_runner_tab_line() {
+        // printf 'alpha\t%s' 'error: seen once' | sha1sum | cut -c1-8
+        assert_eq!(
+            log_sig(b"alpha", b"error: seen once"),
+            hex(&sha1(b"alpha\terror: seen once"))[..8]
+        );
+        assert_eq!(log_sig(b"alpha", b"error: seen once").len(), 8);
+    }
+
+    /// log_lines' output: each run `(name, start, error lines)` in the order given.
+    fn lines(runs: &[(&str, u32, &[&str])]) -> Vec<u8> {
+        let mut out = String::new();
+        for (name, start, errs) in runs {
+            out.push_str(&format!("{name}\t{start}\n"));
+            for e in *errs {
+                out.push_str(&format!("{name}\t{start}\t{}\t{e}\n", e.to_lowercase()));
+            }
+        }
+        out.into_bytes()
+    }
+
+    fn text(rows: Vec<u8>) -> String {
+        String::from_utf8(rows).unwrap()
+    }
+
+    #[test]
+    fn a_signature_in_recur_runs_one_of_them_newest_is_a_row() {
+        let l = lines(&[
+            ("alpha", 0, &["error: A"]),
+            ("alpha", 10, &["error: A", "error: B"]),
+            ("alpha", 20, &[]),
+            ("beta", 0, &["fatal: C"]),
+        ]);
+        let logs = logs(&l, 2);
+        let a = log_sig(b"alpha", b"error: a");
+        // A is in two runs and in the newest two; B once; C once in beta's one run
+        assert_eq!(
+            text(logs.rows(2)),
+            format!("fix(logs): alpha error {a}:\tfix(logs): alpha error {a}: error: A\t#low\n")
+        );
+        let b = log_sig(b"alpha", b"error: b");
+        let c = log_sig(b"beta", b"fatal: c");
+        let mut want = [
+            format!("fix(logs): alpha error {a}:\n"),
+            format!("fix(logs): alpha error {b}:\n"),
+            format!("fix(logs): beta error {c}:\n"),
+            "runner alpha\n".into(),
+        ];
+        want.sort();
+        assert_eq!(text(logs.recent(2)), want.concat());
+    }
+
+    #[test]
+    fn a_signature_none_of_the_newest_runs_logged_is_no_row_and_not_recent() {
+        let l = lines(&[
+            ("alpha", 0, &["error: A"]),
+            ("alpha", 10, &["error: A"]),
+            ("alpha", 20, &[]),
+            ("alpha", 30, &[]),
+        ]);
+        let logs = logs(&l, 2);
+        assert!(logs.rows(2).is_empty());
+        assert_eq!(text(logs.recent(2)), "runner alpha\n");
+    }
+
+    #[test]
+    fn a_run_counts_once_and_twice_recur_runs_is_high() {
+        let l = lines(&[
+            ("a", 0, &["error: x", "error: x"]),
+            ("a", 1, &["error: x"]),
+            ("a", 2, &["error: x"]),
+            ("a", 3, &["error: x"]),
+        ]);
+        let rows = text(logs(&l, 2).rows(2));
+        assert!(rows.ends_with(": error: x\t#high\n"), "{rows}");
+        let once = lines(&[("a", 0, &["error: x"]), ("a", 1, &[])]);
+        assert!(logs(&once, 2).rows(2).is_empty());
+    }
+
+    #[test]
+    fn the_sample_drops_its_stamp_reads_a_hash_as_no_and_is_cut_at_80_bytes() {
+        assert_eq!(
+            sample(b"[12:00:01]  error: issue #4 failed"),
+            b"error: issue no.4 failed"
+        );
+        assert_eq!(sample(b"[no close error"), b"[no close error");
+        let long = [b'x'; 100];
+        assert_eq!(sample(&long).len(), 80);
+        // cut -c cuts bytes, so a two-byte character at the edge is split as it was
+        let mut wide = vec![b'x'; 79];
+        wide.extend_from_slice("e\u{301}".as_bytes());
+        wide.extend_from_slice("\u{e9}".as_bytes());
+        assert_eq!(sample(&wide), [&[b'x'; 79][..], b"e"].concat());
+    }
+
+    #[test]
+    fn the_runners_and_keys_are_lowercased_as_board_keys_are() {
+        let l = lines(&[("Delta", 0, &["Error: X"]), ("Delta", 5, &["Error: X"])]);
+        let sig = log_sig(b"Delta", b"error: x");
+        assert_eq!(
+            text(logs(&l, 2).recent(2)),
+            format!("fix(logs): delta error {sig}:\nrunner delta\n")
+        );
+    }
+
+    #[test]
+    fn a_unit_row_names_its_result_and_reset_why_less_the_gone_ones() {
+        let failed = "foo.service\texit-code\tloaded\tno\n\
+                      gone.service\texit-code\tnot-found\tno\n\
+                      run-u7.service\t\tloaded\tyes\n\
+                      run-p1.scope\tresources\tloaded\tyes\n";
+        let gone: BTreeSet<&str> = ["gone.service"].into();
+        assert_eq!(
+            unit_rows(failed, &gone),
+            "fix(unit): foo.service failed\tfix(unit): foo.service failed: exit-code\t#high\n\
+             fix(unit): run-u7.service failed\tfix(unit): run-u7.service failed: unknown, a hand systemd-run with no --collect\t#high\n\
+             fix(unit): run-p1.scope failed\tfix(unit): run-p1.scope failed: resources\t#high\n"
+        );
+        assert_eq!(
+            units_gone(failed),
+            "gone.service\texit-code\tthe unit file is gone\n\
+             run-u7.service\tunknown\ta hand systemd-run with no --collect\n"
+        );
+        assert_eq!(unit_reset_why("x.scope", "loaded", "yes"), None);
+    }
+
+    #[test]
+    fn a_red_item_with_local_state_files_no_row() {
+        let d = Scratch::new("triage-red-rows");
+        let (state, confs) = (d.0.join("state"), d.0.join("agents"));
+        write(&state.join("voice-puck.state"), "TRIP");
+        write(&confs.join("dream.conf"), "NAME=dream");
+        let items = "watch voice_puck\nrunner dream\nwatch kitchen_puck\n\nlone\n";
+        assert_eq!(
+            red_rows(items, &state, &confs),
+            "check(red): watch kitchen_puck is red\tcheck(red): watch kitchen_puck is red\t#low\n\
+             check(red): lone is red\tcheck(red): lone is red\t#low\n"
+        );
+    }
+
+    #[test]
+    fn reds_spent_counts_a_fresh_file_and_reads_a_stale_or_missing_one_as_unknown() {
+        let d = Scratch::new("triage-reds-spent");
+        let f = d.0.join("triage-spent");
+        write(&f, "a\tk\tx\n\nb\tk\ty");
+        let now = SystemTime::now();
+        assert_eq!(reds_spent(&f, 60, now), "reds_spent=2\n");
+        assert_eq!(
+            reds_spent(&f, 60, now + Duration::from_secs(3600)),
+            "reds_spent=?\n"
+        );
+        // a file written ahead of the clock is fresh, as find -mmin reads it
+        assert_eq!(
+            reds_spent(&f, 60, now - Duration::from_secs(600)),
+            "reds_spent=2\n"
+        );
+        assert_eq!(reds_spent(&d.0.join("none"), 60, now), "reds_spent=?\n");
+    }
+
+    #[test]
+    fn watch_since_reads_a_first_line_of_digits_only() {
+        let d = Scratch::new("triage-watch-since");
+        for (n, body) in [
+            ("a", "1796741527\n"),
+            ("b", "12 \n"),
+            ("c", ""),
+            ("e", "17\nx"),
+        ] {
+            write(&d.0.join(format!("{n}.since")), body);
+        }
+        assert_eq!(watch_since(&d.0, "a"), Ok(Some("1796741527".into())));
+        assert_eq!(watch_since(&d.0, "b"), Ok(None));
+        assert_eq!(watch_since(&d.0, "c"), Ok(None));
+        assert_eq!(watch_since(&d.0, "e"), Ok(Some("17".into())));
+        assert_eq!(watch_since(&d.0, "none"), Ok(None));
+        std::fs::create_dir(d.0.join("dir.since")).unwrap();
+        assert!(watch_since(&d.0, "dir").is_err());
+    }
+
+    #[test]
+    fn log_lines_reads_each_run_range_oldest_first_and_its_error_lines() {
+        let s = Scratch::new("triage-log-lines");
+        let log = "boot ok\nERROR: open \"/tmp/a b\" failed 12 times\nfine\n[12:00] error at deadbeef12\n";
+        write(&s.0.join("a.stderr.log"), log);
+        write(&s.0.join("b.stderr.log"), "short\n");
+        write(&s.0.join("c.stderr.log"), "old error\n");
+        let n = log.len();
+        write(
+            &s.0.join("runs.jsonl"),
+            &format!(
+                "{{\"name\":\"b\",\"finished\":300,\"err\":[0,99]}}\n\
+                 {{\"name\":\"a\",\"finished\":200,\"err\":[0,{n}]}}\n\
+                 {{\"name\":\"c\",\"finished\":50,\"err\":[0,9]}}\n\
+                 {{\"name\":\"a\",\"finished\":250,\"err\":[8,8]}}\n\
+                 {{\"name\":\"a\",\"finished\":260,\"err\":[9,3]}}\n"
+            ),
+        );
+        let out = String::from_utf8(log_lines(&s.0, 100, "error|fail").unwrap()).unwrap();
+        assert_eq!(
+            out,
+            "a\t0\n\
+             a\t0\tERROR: open \"Q\" failed N times\tERROR: open \"/tmp/a b\" failed 12 times\n\
+             a\t0\terror at H\t[12:00] error at deadbeef12\n\
+             a\t8\n",
+            "the old run, the reversed range and the range past its log's end are no run"
+        );
+        write(
+            &s.0.join("runs.jsonl"),
+            "{\"name\":\"a\",\"finished\":200,\"err\":{}}\n",
+        );
+        assert_eq!(
+            log_lines(&s.0, 100, "error").unwrap(),
+            b"",
+            "jq failed on .err[0] of an object"
+        );
+        write(&s.0.join("d.stderr.log"), "disk\0 fail\0ed\n");
+        write(
+            &s.0.join("runs.jsonl"),
+            "{\"name\":\"d\",\"finished\":200,\"err\":[0,14]}\n",
+        );
+        assert_eq!(
+            log_lines(&s.0, 100, "failed").unwrap(),
+            b"d\t0\nd\t0\tdisk failed\tdisk failed\n",
+            "grep -a matches a line with a NUL; read drops the NUL"
+        );
+        write(&s.0.join("runs.jsonl"), "not json\n");
+        assert_eq!(log_lines(&s.0, 100, "error").unwrap(), b"");
+        assert!(log_lines(&s.0.join("none"), 100, "error").is_err());
+    }
+
+    fn reds(s: &Scratch) -> WatchReds {
+        let d = s.0.display().to_string();
+        WatchReds {
+            ctx: Ctx::new(
+                &format!("{d}/routes"),
+                &format!("{d}/watches"),
+                &format!("{d}/state"),
+                &format!("{d}/skills"),
+                6,
+                "alertmanager-fleet",
+                "no-such-notes-command",
+                r"^check\(watch\): ([A-Za-z0-9._-]+)",
+                r"^check\([a-z0-9-]+\)$",
+            ),
+            quarantine: format!("{d}/quarantine"),
+            off: Some("game".into()),
+            prio: ["urgent", "high", "normal", "low"]
+                .map(String::from)
+                .to_vec(),
+            after: 3600,
+            high_after: 600,
+            alerts: String::new(),
+        }
+    }
+
+    fn tripped(s: &Scratch, n: &str, since: i64, manifest: &str, out: &str) {
+        write(&s.0.join(format!("watches/{n}.yaml")), manifest);
+        write(&s.0.join(format!("state/{n}.state")), "TRIP\n");
+        write(&s.0.join(format!("state/{n}.since")), &format!("{since}\n"));
+        // polled a second before the tests' now: fresh
+        write(&s.0.join(format!("state/{n}.lastrun")), "999999\n");
+        write(&s.0.join(format!("state/{n}.out")), out);
+    }
+
+    #[test]
+    fn a_watch_level_ranks_on_the_priority_words_capped_at_high() {
+        let s = Scratch::new("triage-watch-rank");
+        let r = reds(&s);
+        assert_eq!(r.pri("urgent"), "#high");
+        assert_eq!(r.pri("normal"), "#normal");
+        assert_eq!(r.pri("nonsense"), "#low");
+        assert_eq!(
+            (r.patience("high"), r.patience("urgent"), r.patience("low")),
+            (600, 600, 3600)
+        );
+    }
+
+    #[test]
+    fn a_watch_past_its_patience_files_a_row_with_its_what_and_why() {
+        let s = Scratch::new("triage-watch-rows");
+        let now = 1_000_000;
+        let disk = "what: >-\n  The disk has room. It is\n  checked hourly.\nseverity: high # paged\ninterval: 5m\n";
+        tripped(
+            &s,
+            "disk",
+            now - 700,
+            disk,
+            "noise\nRED disk 91% full at /var/lib\n",
+        );
+        tripped(&s, "young", now - 700, "what: fine\n", "boom\n");
+        tripped(
+            &s,
+            "away",
+            now - 7200,
+            "what: fine\nproject: game\n",
+            "boom\n",
+        );
+        tripped(&s, "nap", now - 7200, "what: fine\n", "boom\n");
+        write(&s.0.join("watches/nap.yaml.paused"), "");
+        tripped(&s, "bare", now - 7200, "severity: urgent\n", "\n");
+        write(&s.0.join("state/bare.level"), "low\n");
+        let r = reds(&s);
+        let title = |n: &str, t: i64| {
+            format!(
+                "check(watch): {n} tripped since {}",
+                crate::clock::local_day(t)
+            )
+        };
+        let (dt, bt) = (title("disk", now - 700), title("bare", now - 7200));
+        assert_eq!(
+            r.rows(now),
+            format!(
+                "{}\t{bt}, expected: no manifest\t#low\n\
+                 {}\t{dt}, expected: The disk has room., why: RED disk N% full at P, evidence: watch-companion-loop list --long disk\t#high\n",
+                watch_key(&bt),
+                watch_key(&dt),
+            ),
+            "young waits out normal's patience, away's project is off, nap is paused; bare's trip level sets its priority, its severity its patience"
+        );
+        assert_eq!(r.tripped_since("disk", now), Some((now - 700).to_string()));
+        write(
+            &s.0.join("state/disk.lastrun"),
+            &format!("{}\n", now - 3 * 300 - 1),
+        );
+        assert_eq!(r.tripped_since("disk", now), None, "a stale TRIP is no red");
+        assert_eq!(
+            r.keys("TRIP"),
+            format!(
+                "{}\n{}\n{}\n",
+                watch_key(&bt),
+                watch_key(&dt),
+                watch_key(&title("young", now - 700))
+            ),
+            "keys take every TRIP whatever its age, less a paused or off one"
+        );
+    }
+
+    #[test]
+    fn a_quarantine_holds_the_row_until_it_names_an_uncovered_red() {
+        let s = Scratch::new("triage-watch-quarantine");
+        let now = 1_000_000;
+        tripped(
+            &s,
+            "w",
+            now - 7200,
+            "what: up\n",
+            "RED a down\nRED b down\n",
+        );
+        write(
+            &s.0.join("quarantine/w.quarantine"),
+            &format!("{} kim {} because\n", now + 60, now - 60),
+        );
+        write(
+            &s.0.join("quarantine/w.quarantine.covers"),
+            "RED a down\nRED b down\n",
+        );
+        let r = reds(&s);
+        assert_eq!(r.rows(now), "");
+        write(&s.0.join("state/w.out"), "RED a down\nRED c 5 down\n");
+        let t = format!(
+            "check(watch): w tripped since {}",
+            crate::clock::local_day(now - 7200)
+        );
+        assert_eq!(
+            r.rows(now),
+            format!(
+                "{}\t{t}, expected: up, why: RED c N down (not covered by the quarantine kim holds), evidence: watch-companion-loop list --long w\t#normal\n",
+                watch_key(&t)
+            )
+        );
+    }
+
+    #[test]
+    fn the_alert_watch_files_a_row_for_each_alert_it_lists() {
+        let s = Scratch::new("triage-watch-alerts");
+        let now = 1_000_000;
+        tripped(
+            &s,
+            "alertmanager-fleet",
+            now - 7200,
+            "what: quiet\n",
+            "RED x\n",
+        );
+        let mut r = reds(&s);
+        r.alerts = "DiskFull\thost-a\nNodeDown\thost-b\n".into();
+        let day = crate::clock::local_day(now - 7200);
+        let row = |a: &str, id: &str| {
+            format!("check(alert): {a} {id} firing\tcheck(alert): {a} {id} firing, alertmanager-fleet tripped since {day}, expected: no fleet=fix alert, evidence: watch-companion-loop list --long alertmanager-fleet\t#normal\n")
+        };
+        assert_eq!(
+            r.rows(now),
+            row("DiskFull", "host-a") + &row("NodeDown", "host-b")
+        );
+        assert_eq!(r.keys("TRIP"), "", "its alerts are its rows");
+        r.alerts = String::new();
+        assert!(r.rows(now).contains("expected: quiet, why: RED x"));
+        assert_eq!(r.keys("TRIP").lines().count(), 1);
+    }
+}

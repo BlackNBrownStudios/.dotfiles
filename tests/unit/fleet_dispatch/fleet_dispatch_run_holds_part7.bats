@@ -8,7 +8,6 @@ load 'fleet_dispatch_run_holds'
 @test "a floor start ends the hold, the next BLOCKED pass starts a new one, and BLOCKED passes alone keep the first" {
   local d="$HOME/.local/state/agentctl/fleet-dispatch" t0
   two_items
-  export DISPATCH_PER_PASS=1
   acct "main:pace::5 points over its weekly pace (17% used, 7% of its week gone, 5 points of slack)"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_equal "$(outcome)" BLOCKED

@@ -98,14 +98,35 @@ live_post() {
 due() { sed -i 's/^assume_at: .*/assume_at: 2026-01-01T00:00:00+0000/' "$(ask_file "$1")"; }
 
 # hold_stub: AGENT_ASK_HOLD_CMD as a logging agent-hold whose `check` exits with hold.rc (0, free, when unset).
+# A routed action ask writes no hold since ar-8573: a test that routes one asserts hold.calls was never written.
+# Only a legacy `routed_hold` ask (routed_to_hold) still reads or releases a hold.
 hold_stub() {
   cat > "$BATS_TEST_TMPDIR/hold" <<STUB
 #!/usr/bin/env bash
-# list prints the holds a test wrote to hold.list (route_physical's open_action_hold) and is not logged.
-[ "\$1" != list ] || { cat "$BATS_TEST_TMPDIR/hold.list" 2>/dev/null; exit 0; }
 printf '%s\n' "\$*" >> "$BATS_TEST_TMPDIR/hold.calls"
 [ "\$1" != check ] || exit "\$(cat "$BATS_TEST_TMPDIR/hold.rc" 2>/dev/null || echo 0)"
 STUB
   chmod +x "$BATS_TEST_TMPDIR/hold"
   export AGENT_ASK_HOLD_CMD="$BATS_TEST_TMPDIR/hold"
 }
+
+# sheet_row <ask id> <project> <question> [mark]: the run( row a routed ask filed, as notes wrote it on the
+# project's lab sheet (the notes stub writes none). mark is ' ' (open, the default) or x (closed).
+sheet_row() {
+  local dir="$HOME/.notes/lab/projects/current/$2"
+  mkdir -p "$dir"
+  printf '%s\n' "- [${4:- }] run($2): $3 (agent-ask $1; close this row when done) #high <!-- id:sh-9 -->" >> "$dir/README.md"
+}
+
+# close_row <project>: the human ticks every row of the project's sheet.
+close_row() { sed -i 's/^- \[ \]/- [x]/' "$HOME/.notes/lab/projects/current/$1/README.md"; }
+
+# in_loop_stub on|off: AGENT_ASK_SETTINGS_CMD as a settings command whose `get human.in_loop` prints the value.
+in_loop_stub() {
+  printf '#!/usr/bin/env bash\n[ "$1 $2" = "get human.in_loop" ] && { echo %s; exit 0; }\nexit 1\n' "$1" > "$BATS_TEST_TMPDIR/settings-stub"
+  chmod +x "$BATS_TEST_TMPDIR/settings-stub"
+  export AGENT_ASK_SETTINGS_CMD="$BATS_TEST_TMPDIR/settings-stub"
+}
+
+# routed_to_hold <ask file> <hold>: an ask routed before ar-8573, to a hold and no sheet row.
+routed_to_hold() { sed -i "s/^routed_row: .*/routed_hold: $2/" "$1"; grep -qx "routed_hold: $2" "$1"; }

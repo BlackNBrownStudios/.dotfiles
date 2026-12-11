@@ -63,8 +63,8 @@ pub struct Counts {
     pub asks: usize,
 }
 
-/// A project dispatch does not take now: `off` starts none of its rows, `backfill` only once no
-/// other board has one. `open` is its open row count.
+/// A project dispatch does not take now: `off` starts none of its rows, `core` only its core rows,
+/// `backfill` only once no other board has one. `open` is its open row count.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Waiting {
     pub project: String,
@@ -237,28 +237,6 @@ fn fixed_limits(h: &Value) -> Vec<Limit> {
     ]
 }
 
-/// The per-pass cap, when the conf sets one (0 is none).
-fn per_pass_limit(h: &Value) -> Option<Limit> {
-    let cap = h["per_pass"].as_i64().filter(|n| *n > 0)?;
-    // headroom works out what could start only while nothing holds the pass.
-    let held = h["held"].as_str().is_some_and(|s| !s.is_empty());
-    let now = if held {
-        "-".to_string()
-    } else {
-        num(&h["could_start"])
-    };
-    let mut l = row(
-        "per_pass",
-        "Per pass",
-        now,
-        cap.to_string(),
-        None,
-        "starts one pass may take",
-    );
-    l.binding = h["per_pass_limited"] == true;
-    Some(l)
-}
-
 /// One row per project the share cap counts.
 fn share_limits(h: &Value) -> Vec<Limit> {
     let Some(projects) = h["project_share"]["projects"].as_object() else {
@@ -294,7 +272,6 @@ pub fn limits(h: &Value) -> Vec<Limit> {
     for l in &mut out {
         l.binding = bound == Some(l.key.as_str());
     }
-    out.extend(per_pass_limit(h));
     out.extend(share_limits(h));
     if bound == Some("gate") {
         let mut l = row(
@@ -380,7 +357,7 @@ mod tests {
 
     fn headroom(held: Value, kind: Value) -> Value {
         json!({"total_live":28,"target":50,"live_runs":6,"units_max":6,"slots_free":0,
-            "load":12.0,"load_cap":12.6,"load_room":0.6,"per_pass":0,"could_start":0,"per_pass_limited":false,
+            "load":12.0,"load_cap":12.6,"load_room":0.6,"could_start":0,
             "project_share":{"total":738,"hours":24,"projects":{"home-config":{"cap":30,"n":91,"full":false}}},
             "held":held,"held_kind":kind})
     }
@@ -456,11 +433,9 @@ mod tests {
     }
 
     #[test]
-    fn a_full_share_and_a_capped_pass_are_marked_without_a_hold() {
+    fn a_full_share_is_marked_without_a_hold() {
         let mut h = headroom(Value::Null, Value::Null);
         h["project_share"]["projects"]["home-config"]["full"] = json!(true);
-        h["per_pass"] = json!(3);
-        h["per_pass_limited"] = json!(true);
         h["could_start"] = json!(5);
         let l = limits(&h);
         let bound: Vec<_> = l
@@ -468,7 +443,7 @@ mod tests {
             .filter(|l| l.binding)
             .map(|l| l.key.as_str())
             .collect();
-        assert_eq!(bound, ["per_pass", "share"]);
+        assert_eq!(bound, ["share"]);
     }
 
     #[test]
@@ -545,20 +520,12 @@ mod tests {
     }
 
     #[test]
-    fn no_red_floor_row_and_a_held_pass_has_no_per_pass_figure() {
-        let mut h = headroom(Value::Null, Value::Null);
+    fn no_red_floor_row() {
+        let h = headroom(Value::Null, Value::Null);
         assert!(
             limits(&h).iter().all(|l| l.key != "red"),
             "no floor starts a red past the gates, so there is no red floor to show"
         );
-        h["per_pass"] = json!(3);
-        h["held"] = json!("load 19.4 over the 12.6 cap");
-        h["held_kind"] = json!("load");
-        let per = limits(&h)
-            .into_iter()
-            .find(|l| l.key == "per_pass")
-            .unwrap();
-        assert_eq!((per.now.as_str(), per.cap.as_str()), ("-", "3"));
     }
 
     #[test]

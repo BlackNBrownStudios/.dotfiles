@@ -90,9 +90,10 @@ case "$1 $2" in
 # merge.fail: gh pr merge errors and merges nothing
 'pr merge') [ ! -f "$NOTES_FIXTURE/merge.fail" ] || { echo 'GraphQL: Pull request is not mergeable' >&2; exit 1; }
   cp "$NOTES_FIXTURE/merged.state" "$NOTES_FIXTURE/state" ;;
-# search.json: the open PRs a body search finds, as gh search prs --json prints them ([] when absent); search.fail: the call fails; search.noowner: the search says the owner cannot be searched (users.absent: and gh api users/<owner> finds none)
+# search.owner.<owner>.json: the same for that --owner alone; search.json: the open PRs a body search finds, as gh search prs --json prints them ([] when absent); search.fail: the call fails; search.noowner: the search says the owner cannot be searched (users.absent: and gh api users/<owner> finds none)
 'search prs') [ ! -f "$NOTES_FIXTURE/search.noowner" ] || { printf 'Invalid search query "( Item:\\" ship\\" ) in:body state:open type:pr user:o".\nThe listed users and repositories cannot be searched either because the resources do not exist or you do not have permission to view them.\n' >&2; exit 1; }; [ ! -f "$NOTES_FIXTURE/search.fail" ] || { echo 'gh: API rate limit exceeded (HTTP 403)' >&2; exit 1; }
-  cat "$NOTES_FIXTURE/search.json" 2>/dev/null || echo '[]' ;;
+  o="$*"; o=${o#*--owner }; o=${o%% *}
+  cat "$NOTES_FIXTURE/search.owner.$o.json" 2>/dev/null || cat "$NOTES_FIXTURE/search.json" 2>/dev/null || echo '[]' ;;
 # pr edit --body-file -: the new body becomes the body
 'pr edit') cat >"$NOTES_FIXTURE/body" ;;
 'run list')
@@ -176,6 +177,8 @@ rev-parse) case "$2" in --show-toplevel) [ ! -f "$NOTES_FIXTURE/no.checkout" ] |
   if [ -n "$dir" ] && [ "$dir" != . ]; then echo "$dir"; else cat "$NOTES_FIXTURE/toplevel" 2>/dev/null || echo /nowhere; fi ;;
   # head.single: the head is no merge commit (rev-parse -q --verify HEAD^2 fails)
   -q) [ ! -f "$NOTES_FIXTURE/head.single" ] || exit 1; echo 0123456789abcdef ;; *) echo 0123456789abcdef ;; esac ;;
+# origin.of.<dir's basename>: `git -C <dir> config --get remote.origin.url` (nothing when absent)
+config) cat "$NOTES_FIXTURE/origin.of.$(basename "$dir")" 2>/dev/null || true ;;
 # clone.fail: git clone fails; otherwise it makes the destination, with a .git
 clone) [ ! -f "$NOTES_FIXTURE/clone.fail" ] || { echo 'fatal: repository not found' >&2; exit 128; }; mkdir -p "${*: -1}/.git" ;;
 # remotes: what `git remote` lists (origin by default); <name>.url: that remote's URL, and
@@ -199,6 +202,8 @@ merge-base) if [ "$2" != --is-ancestor ]; then echo 5eedbase5eedbase; elif [ "$*
 # msg.<rev>: the message of <rev>'s commit (git log -1 --format=%B <rev>; nothing when absent)
 log) cat "$NOTES_FIXTURE/msg.${*: -1}" 2>/dev/null || true ;;
 merge) [ "$2" = --abort ] || [ ! -f "$NOTES_FIXTURE/merge.conflicts" ] || { echo 'CONFLICT (content)'; exit 1; } ;;
+# push.fail: git push is refused, printing the file's text on stderr as a pre-push hook and git would
+push) [ ! -f "$NOTES_FIXTURE/push.fail" ] || { cat "$NOTES_FIXTURE/push.fail" >&2; exit 1; } ;;
 # tree.conflicts: a trial merge of the base (merge-tree) conflicts, and the real merge does too from then on
 merge-tree) [ ! -f "$NOTES_FIXTURE/tree.conflicts" ] || { : >"$NOTES_FIXTURE/merge.conflicts"; exit 1; } ;;
 # after-merge: the base's .agent-land/after-merge (none when absent); any other show prints nothing
@@ -494,6 +499,12 @@ case "$method $path" in
 # fj.refuse: the merge is refused, its JSON reason on stdout as --fail-with-body prints it
 'POST pulls/42/merge') [ ! -f "$F/fj.refuse" ] || { cat "$F/fj.refuse"; echo 'curl: (22) The requested URL returned error: 405' >&2; exit 22; }
   cp "$F/merged.state" "$F/state" ;;
+# fj.mirror.refuse: a mirror-sync POST is refused, its JSON reason on stdout as --fail-with-body prints it
+'POST mirror-sync') [ ! -f "$F/fj.mirror.refuse" ] || { cat "$F/fj.mirror.refuse"; echo 'curl: (22) The requested URL returned error: 403' >&2; exit 22; } ;;
+# fj.mirror.lacks: the mirror's next N reads of a commit find none (a 404); then it has it
+'GET git/commits/'*) n=$(cat "$F/fj.mirror.lacks" 2>/dev/null || echo 0)
+  [ "$n" -eq 0 ] || { echo $((n - 1)) >"$F/fj.mirror.lacks"; echo '{"message":"object does not exist"}'; echo 'curl: (22) The requested URL returned error: 404' >&2; exit 22; }
+  echo '{}' ;;
 'GET branch_protections') cat "$F/fj.protections" 2>/dev/null || echo '[]' ;;
 # fj.prior.json: an earlier Forgejo PR, #1641 (in o/r or o/hc), that the item records
 'GET pulls/1641') cat "$F/fj.prior.json" ;;

@@ -65,6 +65,73 @@ load 'common'
   assert_line 'landed #42'
 }
 
+@test "mirror: a GitHub merge POSTs mirror-sync on the Forgejo pull mirror the project map names, after the merge (ar-8672)" {
+  forgejo
+  printf '{"forges":{"forgejo":"forgejo.example"},"trackers":{"x":{"github":"O/R","forgejo_mirror":"o/r"}}}\n' >"$SANDBOX/map.json"
+  SO_PROJECT_MAP="$SANDBOX/map.json" run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'mirror: forgejo.example/o/r has fedcba98'
+  assert_line --index -1 'landed #42'
+  run grep -c '^curl POST mirror-sync$' "$LOG"
+  assert_output 1
+  [ "$(grep -n 'pr merge 42' "$LOG" | cut -d: -f1)" -lt "$(grep -n '^curl POST mirror-sync$' "$LOG" | cut -d: -f1)" ]
+  SO_PROJECT_MAP="$SANDBOX/map.json" run "$LAND" 42 --repo O/R --item ship --dry-run
+  assert_line --partial 'mirror: POST forgejo.example/o/r/mirror-sync on Forgejo, then read it for the merge commit, up to 7 times 5s apart'
+}
+
+@test "mirror: the POST only queues the pull, so the mirror is read for the merge commit until it has it, bounded (ar-8672)" {
+  forgejo
+  fake_sleep
+  printf '{"forges":{"forgejo":"forgejo.example"},"trackers":{"x":{"github":"o/r","forgejo_mirror":"o/r"}}}\n' >"$SANDBOX/map.json"
+  echo 2 >"$NOTES_FIXTURE/fj.mirror.lacks"
+  SO_PROJECT_MAP="$SANDBOX/map.json" run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'mirror: forgejo.example/o/r has fedcba98'
+  run grep -c '^curl GET git/commits/fedcba9876543210fedcba9876543210fedcba98$' "$LOG"
+  assert_output 3
+  run grep -c '^sleep 5$' "$LOG"
+  assert_output 2
+  : >"$LOG"
+  echo 99 >"$NOTES_FIXTURE/fj.mirror.lacks"
+  SO_PROJECT_MAP="$SANDBOX/map.json" run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'mirror: asked forgejo.example/o/r to sync, and it still lacks fedcba98 after 30s; a job that reads it may see the old main'
+  assert_line --index -1 'landed #42'
+  run grep -c '^curl GET git/commits/' "$LOG"
+  assert_output 7
+}
+
+@test "mirror: a refused or unsendable mirror-sync is said and never fails the landing (ar-8672)" {
+  forgejo
+  printf '{"forges":{"forgejo":"forgejo.example"},"trackers":{"x":{"github":"o/r","forgejo_mirror":"o/r"}}}\n' >"$SANDBOX/map.json"
+  echo '{"message":"user should have a permission to write to a repo"}' >"$NOTES_FIXTURE/fj.mirror.refuse"
+  SO_PROJECT_MAP="$SANDBOX/map.json" run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'mirror: forgejo.example/o/r not synced (user should have a permission to write to a repo); it pulls on its own interval'
+  assert_line --index -1 'landed #42'
+  SO_FORGEJO_HOSTS='' SO_PROJECT_MAP="$SANDBOX/map.json" run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'mirror: forgejo.example/o/r not synced (forgejo.example is not in SO_FORGEJO_HOSTS, forgejo.example/o/r unread); it pulls on its own interval'
+  assert_line --index -1 'landed #42'
+}
+
+@test "mirror: no POST for a repo the project map names no mirror for, nor for a Forgejo PR (ar-8672)" {
+  forgejo
+  printf '{"forges":{"forgejo":"forgejo.example"},"trackers":{"x":{"github":"o/r"},"y":{"github":"o/other","forgejo_mirror":"o/r"}}}\n' >"$SANDBOX/map.json"
+  SO_PROJECT_MAP="$SANDBOX/map.json" run "$LAND" 42 --item ship
+  assert_success
+  refute_output --partial 'mirror:'
+  SO_PROJECT_MAP="$SANDBOX/map.json" run "$LAND" 42 --repo o/r --item ship --dry-run
+  refute_output --partial 'mirror:'
+  printf '{"forges":{"forgejo":"forgejo.example"},"trackers":{"x":{"github":"o/r","forgejo_mirror":"o/r"}}}\n' >"$SANDBOX/map.json"
+  printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/origin.url"
+  SO_PROJECT_MAP="$SANDBOX/map.json" run "$LAND" 42 --item ship
+  assert_success
+  refute_output --partial 'mirror:'
+  run grep -c 'mirror-sync' "$LOG"
+  assert_output 0
+}
+
 @test "prs: the agent store is said and filed on no board, a repo beside it still is (ar-7236)" {
   run bash -c 'source "$1"; f=$3; notes() { echo "$*" >>"$f"; }; unlisted_repo "$2"' _ "$REPO_ROOT/.local/src/agent-land/lib/gates.sh" forge.example/o/.agent "$SANDBOX/notes.calls"
   assert_success
@@ -506,6 +573,96 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   run "$LAND" 42 --item ship
   assert_success
   assert_line 'item: ship done with pr:o/r#42'
+}
+
+@test "a public dotfiles landing also searches the private repo's Forgejo owner, so its open private PR refuses a full landing (ar-8414)" {
+  # NEGATIVE CONTROL: before ar-8414 the split search read only the PR's own owner, the public repo's GitHub org,
+  # so public #5212 and #5221 closed merry-wondering-gizmo P4 and P6 while private #332 and #333, held by the
+  # Forgejo user, were open (2026-12-08).
+  forgejo
+  echo git@github.com:org/.dotfiles.git >"$NOTES_FIXTURE/origin.of.pub"
+  echo https://forgejo.example/me/.dotfiles-private.git >"$NOTES_FIXTURE/origin.of.priv"
+  export DOTFILES="$BATS_TEST_TMPDIR/pub" DOTFILES_PRIVATE="$BATS_TEST_TMPDIR/priv"
+  echo https://github.com/org/.dotfiles/pull/42 >"$NOTES_FIXTURE/url"
+  echo git@github.com:org/.dotfiles.git >"$NOTES_FIXTURE/origin.url"
+  printf '%s' '[{"number":332,"repository":{"full_name":"me/.dotfiles-private"},"body":"Rows.\nItem: ship\n"}]' >"$NOTES_FIXTURE/fj.search.json"
+  run "$LAND" 42 --item ship
+  assert_failure 2
+  assert_output --partial 'me/.dotfiles-private#332 is open and names ship, which a full landing would close'
+  run grep -c '^curl GET issues/search?type=pulls&state=open&owner=me&limit=50&page=1$' "$LOG"
+  assert_output 1
+  run grep -e '^gh pr merge' -e '^gh pr edit' "$LOG"
+  assert_failure
+}
+
+@test "a private dotfiles landing also searches the public repo's GitHub owner, so its open public PR refuses a full landing (ar-8414)" {
+  forgejo
+  echo git@github.com:org/.dotfiles.git >"$NOTES_FIXTURE/origin.of.pub"
+  echo https://forgejo.example/me/.dotfiles-private.git >"$NOTES_FIXTURE/origin.of.priv"
+  export DOTFILES="$BATS_TEST_TMPDIR/pub" DOTFILES_PRIVATE="$BATS_TEST_TMPDIR/priv"
+  echo https://github.com/me/.dotfiles-private/pull/42 >"$NOTES_FIXTURE/url"
+  echo git@github.com:me/.dotfiles-private.git >"$NOTES_FIXTURE/origin.url"
+  printf '%s' '[{"number":5212,"repository":{"nameWithOwner":"org/.dotfiles"},"body":"Item: ship"}]' >"$NOTES_FIXTURE/search.json"
+  run "$LAND" 42 --item ship
+  assert_failure 2
+  assert_output --partial 'org/.dotfiles#5212 is open and names ship, which a full landing would close'
+  run grep -c '^gh search prs --owner org ' "$LOG"
+  assert_output 1
+  run grep -e '^gh pr merge' -e '^gh pr edit' "$LOG"
+  assert_failure
+}
+
+@test "the pair search lists a PR found under both owners once, and skips a checkout whose origin is the other forge's mirror (ar-8414)" {
+  forgejo
+  echo git@github.com:mirror/.dotfiles-private.git >"$NOTES_FIXTURE/origin.of.priv"
+  echo git@github.com:org/.dotfiles.git >"$NOTES_FIXTURE/origin.of.pub"
+  export DOTFILES="$BATS_TEST_TMPDIR/pub" DOTFILES_PRIVATE="$BATS_TEST_TMPDIR/priv"
+  echo https://github.com/org/.dotfiles/pull/42 >"$NOTES_FIXTURE/url"
+  echo git@github.com:org/.dotfiles.git >"$NOTES_FIXTURE/origin.url"
+  printf '%s' '[{"number":5300,"repository":{"nameWithOwner":"ORG/.dotfiles"},"body":"Item: ship"},{"number":5300,"repository":{"nameWithOwner":"org/.dotfiles"},"body":"Item: ship"}]' >"$NOTES_FIXTURE/search.json"
+  run "$LAND" 42 --item ship
+  assert_failure 2
+  assert_output --partial 'ORG/.dotfiles#5300 is open and names ship'
+  refute_output --partial '#5300 org/.dotfiles#5300'
+  run grep -c 'owner=mirror' "$LOG"
+  assert_output 0
+}
+
+@test "a private dotfiles landing's plan naming an open public PR in the pair's GitHub owner refuses a full landing (ar-8465)" {
+  # NEGATIVE CONTROL: before ar-8465 pr_open_listed listed only the PR's own owner, so the plan gate never saw
+  # org/.dotfiles#5212, named in the plan with no Item: line, and the private landing closed the item (ar-8414 review).
+  forgejo
+  echo git@github.com:org/.dotfiles.git >"$NOTES_FIXTURE/origin.of.pub"
+  echo https://forgejo.example/me/.dotfiles-private.git >"$NOTES_FIXTURE/origin.of.priv"
+  export DOTFILES="$BATS_TEST_TMPDIR/pub" DOTFILES_PRIVATE="$BATS_TEST_TMPDIR/priv"
+  echo https://github.com/me/.dotfiles-private/pull/42 >"$NOTES_FIXTURE/url"
+  echo git@github.com:me/.dotfiles-private.git >"$NOTES_FIXTURE/origin.url"
+  printf '%s' '[{"number":5212,"repository":{"nameWithOwner":"org/.dotfiles"},"body":"No item line."}]' >"$NOTES_FIXTURE/search.owner.org.json"
+  mkdir -p "$HOME/.agent/plans/_live"
+  printf '%s\n' '# ship' '' 'Waits on org/.dotfiles#5212.' '' '## Phases' '' '- [ ] land it' >"$HOME/.agent/plans/_live/ship.md"
+  run "$LAND" 42 --item ship
+  assert_failure 2
+  assert_output --partial "org/.dotfiles#5212 is open and named by the plan $HOME/.agent/plans/_live/ship.md"
+  run grep -c '^gh search prs --owner org .*--limit 1000' "$LOG"
+  assert_output 1
+  run grep -e '^gh pr merge' -e '^gh pr edit' "$LOG"
+  assert_failure
+}
+
+@test "the plan gate lists a PR found under both GitHub owners once (ar-8465)" {
+  forgejo
+  echo git@github.com:org/.dotfiles.git >"$NOTES_FIXTURE/origin.of.pub"
+  echo https://forgejo.example/me/.dotfiles-private.git >"$NOTES_FIXTURE/origin.of.priv"
+  export DOTFILES="$BATS_TEST_TMPDIR/pub" DOTFILES_PRIVATE="$BATS_TEST_TMPDIR/priv"
+  echo https://github.com/me/.dotfiles-private/pull/42 >"$NOTES_FIXTURE/url"
+  echo git@github.com:me/.dotfiles-private.git >"$NOTES_FIXTURE/origin.url"
+  printf '%s' '[{"number":5212,"repository":{"nameWithOwner":"org/.dotfiles"},"body":"No item line."}]' >"$NOTES_FIXTURE/search.json"
+  mkdir -p "$HOME/.agent/plans/_live"
+  printf 'Waits on org/.dotfiles#5212.\n' >"$HOME/.agent/plans/_live/ship.md"
+  run "$LAND" 42 --item ship
+  assert_failure 2
+  assert_output --partial 'org/.dotfiles#5212 is open and named by the plan'
+  refute_output --partial 'org/.dotfiles#5212 org/.dotfiles#5212'
 }
 
 @test "a full page of open Forgejo PRs with long bodies is read past ARG_MAX, and the PR naming the item still refuses" {

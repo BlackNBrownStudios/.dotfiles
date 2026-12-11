@@ -1261,3 +1261,37 @@ active_copies() { git -C "$1" ls-tree -r --name-only master -- queue/queued queu
   assert_line 'queue/queued/20261208-082000-s.md'
   assert_line 'queue/queued/20261208-082010-s.md'
 }
+
+# ar-8392: the twin rode in on a merge that also settled a close conflict, which looked for no twin, so both copies
+# stayed and agent-queue refused the slug: dispatch's start (agent-queue move <slug> running) never ran.
+@test "one item written on two hosts 40 s apart, in a merge that also settles a close conflict, keeps one copy and dispatch's start moves it (ar-8392)" {
+  peer a; queue_item a; peer b
+  move_item a done/2026-12-08 'status: ok'
+  move_item b running 'host: a'
+  add_copy a queued 20261208-075529 v
+  add_copy b queued 20261208-075609 v
+  on a --now >/dev/null
+  run on b --now
+  assert_success
+  # The settled merge, with the twin dropped from it.
+  run git -C "$ORIGIN" log -1 --format=%s master
+  assert_output --regexp 'the close kept for x\.md, a twin dropped: 20261208-075609-v\.md$'
+  run show "$ORIGIN" queue/done/2026-12-08/x.md
+  assert_line 'status: ok'
+  run active_copies "$ORIGIN" v
+  assert_output 'queue/queued/20261208-075529-v.md'
+  [ ! -e "$SANDBOX/b/queue/queued/20261208-075609-v.md" ]
+  # Dispatch starts it: the real agent-queue on the merged clone finds one item and moves it to running.
+  sandbox_split_tool agent-queue
+  export AGENT_QUEUE_DIR="$SANDBOX/b/queue" AGENT_STORE_HOOK=1 AGENT_QUEUE_START=0
+  run agent-queue move v running
+  assert_success
+  run ls "$SANDBOX/b/queue/running"
+  assert_output --partial '-v.md'
+  [ ! -e "$SANDBOX/b/queue/queued/20261208-075529-v.md" ]
+  # Negative control: a twin left in the queue is what stops that start; agent-queue refuses the slug.
+  add_copy b queued 20261208-075609 v
+  run agent-queue move v waiting
+  assert_failure
+  assert_output --partial 'v is one item in 2 active files'
+}

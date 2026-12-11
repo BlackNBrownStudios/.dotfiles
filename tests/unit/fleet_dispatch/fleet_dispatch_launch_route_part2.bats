@@ -3,6 +3,7 @@
 # shard-seconds: 132 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
 
 load 'main'
+bats_require_minimum_version 1.5.0
 
 
 @test "route keeps a fleet worker's item and a sandboxed one on claude" {
@@ -156,6 +157,48 @@ load 'main'
   assert_success
   assert_equal "$(jq -r '"\(.name) \(.dest) \(.free) \(.why)"' <<<"$output")" 'razer-laptop kb@192.0.2.26 47 '
   assert_called 'ssh -n -T -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2 -p 22 kb@192.0.2.26'
+}
+
+
+@test "hosts returns by the ssh deadline when a worker keeps its link up and never answers" {
+  # ar-8767: hp-victus, out of memory, held its ssh link while no call returned, and hosts --json and every pass
+  # waited on it. The caller's deadline (1 s here, a unit's in production) wins over fleet-dispatch's own.
+  project game beta "$SANDBOX/repos/game"
+  worker '2.0 16 1 50'
+  stub ssh 'echo "ssh $*" >> "$NOTES_FIXTURE/calls.log"; exec sleep 30'
+  SECONDS=0
+  FLEET_SSH_DEADLINE=1 run --separate-stderr "$REPO_ROOT/.local/bin/fleet-dispatch" hosts --json
+  assert_success
+  [ "$SECONDS" -lt 15 ] || fail "hosts took ${SECONDS}s against a 1 s deadline"
+  assert_equal "$(jq -r '"\(.name) \(.why)"' <<<"$output")" 'razer-laptop razer-laptop did not answer over ssh'
+}
+
+
+@test "hosts bounds each worker call by fleet-dispatch's own deadline when the caller set none, and leaves no scratch" {
+  project game beta "$SANDBOX/repos/game"
+  worker '2.0 16 1 50'
+  stub timeout 'echo "timeout $*" >> "$NOTES_FIXTURE/calls.log"; shift 4; exec "$@"'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts --json
+  assert_success
+  assert_called 'timeout --foreground -k 5 90 ssh -n -T -o BatchMode=yes'
+  # The wedged dir is this run's alone: gone at exit.
+  assert_equal "$(compgen -G "${TMPDIR:-/tmp}/fleet-ssh-wedged.*" || :)" ''
+}
+
+
+@test "a start's wt new on a worker keeps the ssh deadline, and one here, whose tmux server outlives the start, drops it" {
+  two_items
+  worker '2.0 16 1 50' true '[]' '[]'
+  stub wt 'echo "wt $* deadline=${FLEET_SSH_DEADLINE:-none}" >> "$NOTES_FIXTURE/calls.log"; echo game-agent-1'
+  FLEET_SSH_DEADLINE=7 run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-game --host razer-laptop
+  assert_success
+  assert_called 'deadline=7'
+  run grep -c 'wt new --host razer-laptop .* deadline=7$' "$NOTES_FIXTURE/calls.log"
+  assert_output 1
+  # Negative control: the start here hands its wt new no deadline.
+  FLEET_SSH_DEADLINE=7 run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-app
+  assert_success
+  assert_called 'deadline=none'
 }
 
 

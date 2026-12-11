@@ -10,10 +10,8 @@
 //! web nav lists as places.
 
 use crate::session_actions::Runner;
+use agent_core::lines::ROLLUP_START;
 use serde::{Deserialize, Serialize};
-
-/// What `notes rollup` writes ahead of the mirrored block (`notes-cli` `md::ROLLUP_START`).
-const ROLLUP_START: &str = "<!-- rollup:start -->";
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -36,8 +34,11 @@ pub struct Note {
     pub title: crate::display::Shown,
     pub exists: bool,
     pub date: Option<String>,
-    pub prev: Option<String>,
-    pub next: Option<String>,
+    #[serde(rename = "prev")]
+    pub prev_target: Option<String>,
+    /// The next day's note as a link target: an address, not words.
+    #[serde(rename = "next")]
+    pub next_target: Option<String>,
     /// The base `notes put --base` takes to save over this read.
     pub hash: String,
     pub markdown: String,

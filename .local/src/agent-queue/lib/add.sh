@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# agent-queue lib/add.sh: The add (new) and start verbs: building the item text, landing-after, weight and start-at-add, plus filing, linking and prioritising its story row on the board (file_story, owners, brief), and backfill-briefs. The guards the entry runs before an add, the priority, and the item text and its write are Rust (`agent-queue store add-guard`, `add-priority`, `add-item`: fleet src/queue/additem.rs).
+# agent-queue lib/add.sh: The add (new) and start verbs: building the item text, landing-after, weight and start-at-add, plus filing, linking and prioritising its story row on the board (file_story, owners, brief). The guards the entry runs before an add, the priority, and the item text and its write are Rust (`agent-queue store add-guard`, `add-priority`, `add-item`: fleet src/queue/additem.rs).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # finished_ok <slug> [<text>] [<from>] -> why an add is refused as work that already finished ok, or nothing:
@@ -613,7 +613,7 @@ overlap_settle() {
   fi
   sid="$(fm_get "$f" sessions)"; sid="${sid##* }"
   [ -n "$sid" ] && command -v agent-panel >/dev/null || return 0
-  # A session in a dialog would take the text as its answer (agent-ask deliver.sh, in_dialog).
+  # A session in a dialog would take the text as its answer (agent-ask deliver, fleet ask/deliver.rs, in_dialog).
   pane="$(agent-panel list --json 2>/dev/null | jq -rn --arg s "$sid" '[inputs | select(.session_id == $s and .status != "waiting" and (.host // "") == "") | .pane] | first // empty')"
   [ -n "$pane" ] || return 0
   agent-panel send --wait 0 --pane "$pane" "agent-queue: $slug (a session started by hand) works a row like this item's ($overlap): agent-queue show $slug. Check its work before you build the same thing." >/dev/null 2>&1 ||
@@ -743,92 +743,4 @@ own_plan_item() {
   local f
   [ -n "${AGENT_QUEUE_ITEM:-}" ] && f="$(find_item "$AGENT_QUEUE_ITEM")" && [[ "$f" == */running/* ]] && [ -n "$(fm_get "$f" plan)" ] &&
     [ "$(realpath -m "$(fm_get "$f" plan)")" = "$(realpath -m "$1")" ]
-}
-
-# backfill_matches <dir>: BRIEF_JQ's records in <dir>/matches, from the queue and the board. Files, not
-# arguments: the whole store is past the kernel's argument limit. One list: --since widens done to every
-# day and leaves the open states whole.
-backfill_matches() {
-  "$0" list --json --state all --since 3650d | jq -sc . >"$1/items" &&
-    notes board --json >"$1/board" &&
-    jq -j -n --slurpfile i "$1/items" --slurpfile b "$1/board" '$i[0] as $items | $b[0] as $board | '"$BRIEF_JQ" >"$1/matches"
-}
-
-# backfill_unfiled <slug> <file_story's first field>: backfill-briefs filed no row for <slug>. One that went to the
-# outbox (file_story's `intake`) is intake's to decide, as for an add (add_story), so the item records intake:; else
-# the filing failed. Counts in cmd_backfill_briefs' stamped and failed (bash scope is dynamic).
-backfill_unfiled() {
-  if [ "$2" != intake ]; then failed=$((failed + 1)); echo "agent-queue: $1: no story row filed" >&2
-  elif "$0" set "$1" intake="$(now_utc)" </dev/null >/dev/null; then stamped=$((stamped + 1))
-  else failed=$((failed + 1)); echo "agent-queue: $1: its row went to the outbox but intake: was not set; agent-queue set $1 intake=<now>" >&2; fi
-}
-
-cmd_backfill_briefs() {
-  local dry="" check="" tmp kind key prof proj text slug stamp brief prio f title lab code srow
-  local n=0 filed=0 failed=0 bare=0 none=0 nob=0 intake=0 stamped=0
-  case "${1:-}" in
-    --dry-run) dry=1 ;;
-    --check) dry=1 check=1 ;;
-    '') ;;
-    *) die "usage: agent-queue backfill-briefs [--dry-run | --check]" ;;
-  esac
-  # fd 4 takes the per-row lines: stdout, or nothing for --check. A dup, not a reopen of /dev/stdout,
-  # which would truncate a log the caller appends to.
-  if [ -n "$check" ]; then exec 4>/dev/null; else exec 4>&1; fi
-  command -v notes >/dev/null || die "backfill-briefs: no notes on PATH"
-  tmp="$(mktemp -d)" || die "backfill-briefs: no temp dir"
-  if ! backfill_matches "$tmp"; then
-    rm -rf "$tmp"
-    # The doctor's line still, so a busy lock reads as a FAIL that says so, not as no check at all.
-    [ -z "$check" ] || { echo "FAIL  briefs: could not read the queue or the board (a busy queue lock?), so not checked"; return 1; }
-    die "backfill-briefs: could not read the queue or the board, or match them"
-  fi
-  # One record is nine NUL-ended fields (BRIEF_JQ's out), read on fd 3 so no child eats the stream.
-  while IFS= read -r -d '' -u 3 kind && IFS= read -r -d '' -u 3 key && IFS= read -r -d '' -u 3 prof &&
-    IFS= read -r -d '' -u 3 proj && IFS= read -r -d '' -u 3 text && IFS= read -r -d '' -u 3 slug &&
-    IFS= read -r -d '' -u 3 stamp && IFS= read -r -d '' -u 3 brief && IFS= read -r -d '' -u 3 prio; do
-    case "$kind" in
-    bare) bare=$((bare + 1)) ;;
-    none) none=$((none + 1)) ;;
-    intake) intake=$((intake + 1)) ;;
-    row)
-      if [ -n "$dry" ]; then
-        echo "$key <- $slug $stamp: $(grep -c '' <<<"$brief") lines"; n=$((n + 1))
-        continue
-      fi
-      # `--brief=` replaces the details whole (a row's own `full:`/`was:` lines are in it), and the
-      # = form keeps a brief that opens with a dash a value, not a flag.
-      if notes --profile "$prof" ptask "$proj" --agent --exact edit --brief="$brief" -- "$text" </dev/null >/dev/null 2>"$tmp/err"; then
-        n=$((n + 1))
-      else
-        failed=$((failed + 1)); echo "agent-queue: $key not written: $(tail -1 "$tmp/err")" >&2
-      fi ;;
-    new)
-      f="$(find_item "$slug")"; [ -n "$f" ] || continue
-      IFS=$'\t' read -r _ lab code < <(aq_project_board "$proj")
-      if [ -z "$lab" ] || [ -z "$code" ]; then nob=$((nob + 1)); continue; fi
-      title="$(fm_get "$f" title)"; [ -n "$title" ] || title="$(head -1 <<<"$brief")"
-      if [ -n "$dry" ]; then echo "$slug: no row; would file one on the $proj board with its brief"; filed=$((filed + 1)); continue; fi
-      # file_story writes the brief with the row, less a first line that is the title.
-      IFS=$'\t' read -r proj prof srow < <(AQ_STORY_OWED=1 file_story "$proj" "$title" "$prio" "" "" "$brief" "" "" "" "$slug" </dev/null)
-      [ -n "$srow" ] || { backfill_unfiled "$slug" "$proj"; continue; }
-      if "$0" set "$slug" row="$proj:$srow" lane=agent profile="$prof" </dev/null >/dev/null; then filed=$((filed + 1))
-      else failed=$((failed + 1)); echo "agent-queue: $slug: row $proj:$srow filed but not linked; link it with agent-queue set $slug row=$proj:$srow" >&2; fi ;;
-    esac
-  done 3<"$tmp/matches" >&4
-  exec 4>&-
-  rm -rf "$tmp"
-  if [ -n "$check" ]; then
-    # The nightly doctor's line (agentctl-project-index): fleet-bench's doctor_fail counts a FAIL.
-    [ $((n + filed)) -eq 0 ] && { echo "PASS  briefs: every agent row holds the brief its item has$([ "$intake" = 0 ] || echo "; $intake open items have no row that intake owes them (intake:)")"; return 0; }
-    echo "FAIL  briefs: $n rows lack the brief their item has, $filed open items have no row (agent-queue backfill-briefs writes them)"
-    return 1
-  fi
-  if [ -n "$dry" ]; then
-    printf 'would fill %s rows with a brief and file %s rows for items with none;' "$n" "$filed"
-  else
-    printf 'filled %s rows with a brief, filed %s rows for items with none; %s not written (why is above);' "$n" "$filed" "$failed"
-  fi
-  echo " $bare linked only to items that repeat the row; $none never worked by an item; $nob row-less items on a project with no board; $intake whose row intake decides (intake:)$([ "$stamped" = 0 ] || echo ", $stamped more sent to intake now")"
-  [ "$failed" -eq 0 ]
 }

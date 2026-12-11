@@ -10,7 +10,7 @@
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::boards::{self, Ask, AskSet};
-use crate::display::Shown;
+use crate::display::{Notes, Shown};
 use crate::queue::{self, Item};
 use crate::session_actions::Runner;
 
@@ -178,7 +178,7 @@ pub struct Space {
     #[serde(skip_deserializing)]
     pub queue: Vec<Item>,
     #[serde(skip_deserializing)]
-    pub errors: Vec<String>,
+    pub errors: Vec<Shown>,
 }
 
 /// The cadence as a sentence: `every 14 days promised, 16 measured over 8 cuts, due 2026-12-02`.
@@ -210,11 +210,11 @@ pub fn read(runner: &dyn Runner, name: &str) -> Result<Space, String> {
     let mine = |p: &str| p.eq_ignore_ascii_case(&s.project);
     match boards::ask_list(runner, AskSet::Pending) {
         Ok(asks) => s.asks = asks.into_iter().filter(|a| mine(&a.project)).collect(),
-        Err(e) => s.errors.push(format!("agent-ask list: {e}")),
+        Err(e) => s.errors.note(format!("agent-ask list: {e}")),
     }
     match queue::list(runner, "active") {
         Ok(items) => s.queue = items.into_iter().filter(|i| mine(&i.project)).collect(),
-        Err(e) => s.errors.push(format!("agent-queue list: {e}")),
+        Err(e) => s.errors.note(format!("agent-queue list: {e}")),
     }
     Ok(s)
 }
@@ -281,7 +281,7 @@ mod tests {
         let s = read(&r, "garden").unwrap();
         assert_eq!(s.project, "garden");
         assert_eq!(s.errors.len(), 2);
-        assert!(s.errors[0].starts_with("agent-ask list"));
+        assert!(s.errors[0].full().starts_with("agent-ask list"));
     }
 
     #[test]

@@ -14,11 +14,12 @@ use crate::cache::off;
 use crate::{ApiResult, Shared};
 
 /// Why the headroom file is not there, in the header read's own words.
-fn headroom_error(errors: &[String]) -> String {
+fn headroom_error(errors: &[hub_core::display::Shown]) -> String {
     errors
         .iter()
+        .map(hub_core::display::Shown::full)
         .find(|e| e.starts_with("headroom.json: "))
-        .cloned()
+        .map(String::from)
         .unwrap_or_else(|| "headroom.json: not read".into())
 }
 
@@ -37,7 +38,7 @@ pub async fn get(State(s): State<Shared>) -> ApiResult<Json<DispatchNow>> {
         Err(e) => Err(e.clone()),
     };
     let queue_read = if queue.stats.is_none() && !queue.errors.is_empty() {
-        Err(queue.errors.join("; "))
+        Err(hub_core::display::Shown::joined(&queue.errors, "; "))
     } else {
         Ok(&queue)
     };

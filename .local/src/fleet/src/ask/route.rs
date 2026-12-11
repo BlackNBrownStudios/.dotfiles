@@ -1,9 +1,8 @@
 //! Where a judged ask goes with no human decision: refused (a credential we hold, an action with no
-//! human-only capability key), routed to the human's sheet as an action (a row and a hold),
+//! human-only capability key), routed to the human's sheet as an action (a row),
 //! answered by a standing order, or joined to an older ask that asks the same.
 
 use super::judge::{ask_text, joinable};
-use super::reply::oneline;
 use super::sys::{self, fm_set, Env, Opt};
 use super::{delay, learn, set};
 use agent_core::asks::Ask;
@@ -175,123 +174,104 @@ fn action_routable(env: &Env, ask: &Ask) -> bool {
 }
 
 /// An action is no decision, so the pending ask becomes a `run(` row at `#high` on the project's
-/// human sheet and a resource hold `human-<id>` the waiting work checks, and is cancelled "routed at
-/// <when>", its `routed_hold:` naming the hold. An ask with a resume or a blocker has work to start
-/// on the answer, so its hold carries it. The sheet is `ask_board`'s (dotfiles -> agent-runtime).
-/// Fails, filing no hold, when the sheet row cannot be added, and the ask stays the human's. The
-/// same action already routed to the same sheet, its hold still standing, is joined instead
-/// (`open_action_hold`): the ask is cancelled naming that hold and no second hold or row is filed.
-/// An ask with a resume or a blocker never joins, as the open hold cannot carry a second ask. A row
-/// already open on the sheet with the ask's own words (`notes ptask add` exit 3) is joined by its hold
-/// too (`twin_hold`), left as it stands.
+/// human sheet and is cancelled "routed at <when>", its `routed_row:` naming the ask whose id the
+/// row carries. No hold is set: the ask stands for the act while that row is open (`routed_stands`),
+/// work that needs the act waits on the ask as its blocker, and the row's close answers the ask
+/// `done`, which runs its resume (`answer::row_closed`). The sheet is `ask_board`'s (dotfiles ->
+/// agent-runtime). Fails, filing nothing more, when the sheet row cannot be added, and the ask stays
+/// the human's. The same action already routed (an open row of the project's sheets with the ask's
+/// own words) is joined instead (`join_row`): the ask is cancelled naming that row's ask and no
+/// second row is filed. A row `notes ptask add` refuses as an open twin (exit 3) is joined too.
 pub fn route_physical(env: &Env, file: &Path, when: &str) -> bool {
     let ask = env.ask(file);
     let id = ask.get("id");
     let board = board_of(&ask);
-    let q = sys::ok("board_text \"$1\"", &[ask.get("question")]).unwrap_or_default();
-    let carried = !ask.get("resume").is_empty() || !ask.get("blocker").is_empty();
-    if !carried {
-        if let Some(open) = open_action_hold(env, &q, &board) {
-            return join_hold(env, file, when, &board, &open);
+    let q = super::deliver::board_text(ask.get("question"));
+    let lead = format!("run({}): {q} (agent-ask ", ask.get("project"));
+    let notes = agent_core::sheet_rows::notes_dir();
+    if let Some(open) = agent_core::sheet_rows::open_row_ask(&notes, &lead).filter(|o| o != id) {
+        return join_row(env, file, when, &board, &open);
+    }
+    let row = add_sheet_row(&ask, &board, &q);
+    // An open row of the sheet already names the action: the ask joins its ask. The row an earlier
+    // pass of this ask filed is no other's: the ask is closed on it.
+    let row = match row {
+        SheetRow::Twin(err) => {
+            let twin = err
+                .lines()
+                .find_map(|l| agent_core::sheet_rows::ask_named(l, &format!("{q} (agent-ask ")));
+            match twin {
+                Some(open) if open != id => return join_row(env, file, when, &board, &open),
+                Some(_) => SheetRow::Filed(format!("on {board}")),
+                None => SheetRow::Failed,
+            }
         }
-    }
-    let hold = format!("human-{id}");
-    // The hold first: work waits on it, and a row the human could not tie to a hold would be a
-    // second copy of the ask. A row that fails takes the hold back.
-    if !set_hold(env, &ask, &board, &hold, &q, carried) {
-        eprintln!("agent-ask {when}: an action, but hold {hold} could not be set; the ask stays with the human");
-        return false;
-    }
-    let row = add_sheet_row(&ask, &board, &hold, &q);
-    // An open row of the sheet already names the action: the ask joins its hold (ar-8393).
-    if let (SheetRow::Twin(err), false) = (&row, carried) {
-        if let Some(open) = twin_hold(err, &q, &hold) {
-            release_hold(env, &hold);
-            return join_hold(env, file, when, &board, &open);
-        }
-    }
+        other => other,
+    };
     let SheetRow::Filed(rid) = row else {
-        release_hold(env, &hold);
         eprintln!("agent-ask {when}: an action, but no row could be added to the {board} sheet; the ask stays with the human");
         return false;
     };
-    // routed_hold first: it is inert on a pending ask, and an ask cancelled without it would be one
-    // no release answers.
-    if !fm_set(file, &[("routed_hold", &hold)])
+    // routed_row first: it is inert on a pending ask, and an ask cancelled without it would be one
+    // no close of the row answers.
+    if !fm_set(file, &[("routed_row", id)])
         || !env.closed(
             "cancelled",
             id,
-            &format!("routed at {when}: an action, not a decision: sheet row {rid}, hold {hold}"),
+            &format!("routed at {when}: an action, not a decision: sheet row {rid}"),
         )
     {
-        release_hold(env, &hold);
         eprintln!("agent-ask {when}: sheet row {rid} filed, but the ask could not be closed; it stays with the human");
         return false;
     }
-    let then = if carried {
-        format!(" Its release answers ask {id} done, which runs its resume and tells each session on it.")
-    } else {
-        String::new()
-    };
-    eprintln!("agent-ask {when}: no ask filed: this is an action for the human to do, not a decision. Filed sheet row {rid} and hold {hold}; work that needs it waits on 'agent-hold check {hold}', released when the human has done it.{then}");
+    eprintln!(
+        "agent-ask {when}: no ask filed: this is an action for the human to do, not a decision. Filed sheet row {rid}. {}",
+        stands_for(env, id)
+    );
     true
 }
 
-/// Cancel the pending ask naming the hold `open` of the same action already on the `board` sheet, so
-/// no second hold or row is filed. True once the ask is closed; false leaves it with the human.
-fn join_hold(env: &Env, file: &Path, when: &str, board: &str, open: &str) -> bool {
+/// What a routed post tells its session: which ask stands for the act. fleet-dispatch's repose_ask
+/// reads the id from "ask <id> stands for it" (pinned in agent_ask_post.bats). With `human.in_loop`
+/// on, work that needs the act waits on the ask; off, nothing waits and the work goes on.
+fn stands_for(env: &Env, id: &str) -> String {
+    let base = format!("Ask {id} stands for it while the row is open; the human closing the row answers it done and runs its resume.");
+    if in_loop(env) {
+        format!("{base} Work that needs it waits on ask {id}: post it with --blocker or gate its row #ask/{id}.")
+    } else {
+        format!("{base} The human is out of the loop (human.in_loop off), so nothing waits on it and the work goes on.")
+    }
+}
+
+/// `settings get human.in_loop` reads `on`. A setting that cannot be read reads as on: the human is
+/// asked, never skipped, on a failure.
+fn in_loop(env: &Env) -> bool {
+    let mut w = sys::words(env.ctx.s("AGENT_ASK_SETTINGS_CMD"));
+    w.extend(["get", "human.in_loop"]);
+    let r = sys::run(&w, &Opt::quiet());
+    !r.ok() || r.out.trim() != "off"
+}
+
+/// Cancel the pending ask naming the ask `open` whose row of the same action is already on the
+/// `board` sheet, so no second row is filed. True once the ask is closed; false leaves it with the
+/// human.
+fn join_row(env: &Env, file: &Path, when: &str, board: &str, open: &str) -> bool {
     let id = env.ask(file).get("id").to_string();
-    if !fm_set(file, &[("routed_hold", open)])
+    if !fm_set(file, &[("routed_row", open)])
         || !env.closed(
             "cancelled",
             &id,
-            &format!("routed at {when}: an action, not a decision, already on the {board} sheet: joined hold {open}"),
+            &format!("routed at {when}: an action, not a decision, already on the {board} sheet: joined the row of ask {open}"),
         )
     {
-        eprintln!("agent-ask {when}: an action already held as {open}, but the ask could not be closed; it stays with the human");
+        eprintln!("agent-ask {when}: an action already on the {board} sheet as ask {open}, but the ask could not be closed; it stays with the human");
         return false;
     }
-    eprintln!("agent-ask {when}: no ask filed: this action is already on the {board} sheet for the human, so no second row or hold was filed. Work that needs it waits on 'agent-hold check {open}', released when the human has done it.");
-    true
-}
-
-/// The hold of the open twin row `notes ptask add` named on stderr (exit 3): the line holding this
-/// ask's own words, `<q> (agent-ask `, names it as `agent-hold release human-<id>)`. None when no
-/// line is such a row, or its hold is the new one. A hold already free is left as it is.
-fn twin_hold(err: &str, q: &str, new: &str) -> Option<String> {
-    let line = err
-        .lines()
-        .find(|l| l.contains(&format!("{q} (agent-ask ")))?;
-    let rest = line.split_once("agent-hold release ")?.1;
-    let end = rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))?;
-    let hold = &rest[..end];
-    (hold.starts_with("human-") && rest[end..].starts_with(')') && hold != new)
-        .then(|| hold.to_string())
-}
-
-fn quiet() -> Opt<'static> {
-    Opt::silent()
-}
-
-/// Set the resource hold the waiting work checks; `carried`: the hold carries the ask's resume.
-fn set_hold(env: &Env, ask: &Ask, board: &str, hold: &str, q: &str, carried: bool) -> bool {
-    let id = ask.get("id");
-    let said = format!(
-        "the human must: {q} (agent-ask {id}, a row on the {board} sheet); release when done"
+    eprintln!(
+        "agent-ask {when}: no ask filed: this action is already on the {board} sheet for the human, so no second row was filed. {}",
+        stands_for(env, open)
     );
-    let mut words = sys::words(env.ctx.s("AGENT_ASK_HOLD_CMD"));
-    words.extend(["set", hold, "--kind", "resource", "--by", "agent-ask"]);
-    if carried {
-        words.extend(["--ask", id]);
-    }
-    words.push(&said);
-    sys::run(&words, &quiet()).ok()
-}
-
-fn release_hold(env: &Env, hold: &str) {
-    let mut w = sys::words(env.ctx.s("AGENT_ASK_HOLD_CMD"));
-    w.extend(["release", hold]);
-    sys::run(&w, &quiet());
+    true
 }
 
 /// What `notes ptask add` did with the `run(` row: filed it (named), refused it as an open twin
@@ -303,11 +283,10 @@ enum SheetRow {
 }
 
 /// The `run(` row on the project's human sheet, at `#high`. Exit 4 is a row waiting in the outbox
-/// for inbox-triage: the hold stands and the ask is routed all the same.
-fn add_sheet_row(ask: &Ask, board: &str, hold: &str, q: &str) -> SheetRow {
+/// for inbox-triage: the ask is routed all the same.
+fn add_sheet_row(ask: &Ask, board: &str, q: &str) -> SheetRow {
     let (id, project) = (ask.get("id"), ask.get("project"));
-    let row_text =
-        format!("run({project}): {q} (agent-ask {id}; when done: agent-hold release {hold}) #high");
+    let row_text = format!("run({project}): {q} (agent-ask {id}; close this row when done) #high");
     let mut ptask = vec!["notes", "ptask"];
     if !ask.get("profile").is_empty() {
         ptask.extend(["--profile", ask.get("profile")]);
@@ -351,58 +330,6 @@ pub fn board_of(ask: &Ask) -> String {
     sys::ok("ask_board \"$1\"", &[project])
         .filter(|b| !b.is_empty())
         .unwrap_or_else(|| project.to_string())
-}
-
-/// awk's `sub(/ \(granted: [^)]*\)$/, "")`: the leftmost marker whose tail holds no `)` before the
-/// last character is cut off.
-fn strip_granted(rest: &str) -> &str {
-    const MARK: &str = " (granted: ";
-    if !rest.ends_with(')') {
-        return rest;
-    }
-    rest.match_indices(MARK)
-        .find(|(g, _)| !rest[g + MARK.len()..rest.len() - 1].contains(')'))
-        .map_or(rest, |(g, _)| &rest[..g])
-}
-
-/// The oldest standing hold `route_physical` set for the same question on the same sheet, read from
-/// its reason: the question squeezed as agent-hold stores it, then ` (agent-ask <id>, a row on the
-/// <board> sheet); release when done` exactly, with a ` (granted: ...)` tail allowed. None when none
-/// stands or `agent-hold list` fails. Why: reposts of one action left 40 holds and 20 rows for one
-/// keyboard test (2026-12-08).
-fn open_action_hold(env: &Env, q: &str, board: &str) -> Option<String> {
-    let mut w = sys::words(env.ctx.s("AGENT_ASK_HOLD_CMD"));
-    w.extend(["list", "--kind", "resource"]);
-    let r = sys::run(&w, &Opt::quiet());
-    if !r.ok() {
-        return None;
-    }
-    let pre = format!("the human must: {} (agent-ask ", oneline(q));
-    let post = format!(", a row on the {board} sheet); release when done");
-    let mut found: Vec<(&str, &str)> = r
-        .out
-        .lines()
-        .filter_map(|l| {
-            let c: Vec<&str> = l.split('\t').collect();
-            let (name, at, by, why) = (*c.first()?, *c.get(1)?, *c.get(2)?, *c.get(3)?);
-            if !name.starts_with("human-") || by != "agent-ask" {
-                return None;
-            }
-            let mut rest = why.strip_prefix(pre.as_str())?;
-            rest = strip_granted(rest);
-            let n = rest.find(post.as_str())?;
-            let id = &rest[..n];
-            let tail_is_post = rest[n..] == post;
-            (n > 0
-                && tail_is_post
-                && id
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'))
-            .then_some((at, name))
-        })
-        .collect();
-    found.sort();
-    found.first().map(|(_, name)| name.to_string())
 }
 
 /// Route a judged knowledge ask away from the human. 2 (the ask cancelled, what was filed or
@@ -542,9 +469,25 @@ pub fn hold_free(env: &Env, hold: &str) -> bool {
     hold_exit(env, hold) == 0
 }
 
-/// The ask was routed and its hold is still set, so the human has not done the action yet.
-pub fn routed_hold_stands(env: &Env, ask: &Ask) -> bool {
-    ask.routed() && hold_stands(env, ask.get("routed_hold"))
+/// The ask was routed and the human has not done the action yet: the sheet row it names is still
+/// open (`routed_row:`), or, on an ask routed before the row replaced the hold, its hold is still
+/// set (`routed_hold:`). One cancelled after it was routed (`routed_cancelled:`) stands for nothing: the act
+/// is off, whatever its row says. A sheet that cannot be read is no proof the row closed, so it stands.
+pub fn routed_stands(env: &Env, ask: &Ask) -> bool {
+    if !ask.routed() || !ask.get("routed_cancelled").is_empty() {
+        return false;
+    }
+    match ask.get("routed_row") {
+        "" => hold_stands(env, ask.get("routed_hold")),
+        row => row_open(row),
+    }
+}
+
+/// The sheet row of ask `id` is still open, or the sheets cannot be read to say it closed.
+pub fn row_open(id: &str) -> bool {
+    let notes = agent_core::sheet_rows::notes_dir();
+    !agent_core::sheet_rows::sheets_readable(&notes)
+        || agent_core::sheet_rows::ask_row_open(&notes, id)
 }
 
 /// The standing-orders.conf row that settles this ask, `(row key, answer)`. The human accepted each
@@ -643,7 +586,7 @@ pub fn standing_settle(env: &Env, file: &Path, extra: &str, wait: bool) -> Optio
 }
 
 /// The sessions the answer reopens: each `reopen:` line, else the asker.
-fn reopen_sessions(ask: &Ask) -> Vec<String> {
+pub(crate) fn reopen_sessions(ask: &Ask) -> Vec<String> {
     let lines = ask.all("reopen");
     if !lines.is_empty() {
         return lines
@@ -773,38 +716,6 @@ pub fn settle_by_verdict(env: &Env, file: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_granted_tail_is_cut_at_its_leftmost_marker() {
-        assert_eq!(strip_granted("a, row (granted: x,y)"), "a, row");
-        assert_eq!(strip_granted("a (granted: x (granted: y)"), "a");
-        assert_eq!(
-            strip_granted("a (granted: x) b (granted: y)"),
-            "a (granted: x) b"
-        );
-        assert_eq!(strip_granted("a (granted: x) b"), "a (granted: x) b");
-        assert_eq!(strip_granted("plain"), "plain");
-    }
-
-    #[test]
-    fn a_twin_row_names_its_hold_only_on_a_line_with_the_asks_own_words() {
-        let q = "be at one wall panel";
-        let row = "already open on /x: - [ ] run(hc): be at one wall panel (agent-ask old1; when done: agent-hold release human-old1) #high";
-        assert_eq!(
-            twin_hold(row, q, "human-new").as_deref(),
-            Some("human-old1")
-        );
-        assert_eq!(twin_hold(row, q, "human-old1"), None);
-        assert_eq!(twin_hold(row, "be at a wall panel", "human-new"), None);
-        assert_eq!(
-            twin_hold(
-                "run(hc): be at one wall panel (agent-ask old1) #high",
-                q,
-                "human-new"
-            ),
-            None
-        );
-    }
 
     #[test]
     fn a_word_match_is_whole_and_blind_to_case() {

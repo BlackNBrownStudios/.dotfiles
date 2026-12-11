@@ -7,6 +7,7 @@
 
 use super::store;
 use crate::clock;
+use agent_core::caller::base;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -120,12 +121,6 @@ impl Item {
             || plan_phase(first, n, &b)
             || task.split('\n').any(|l| brief_phase(l, n, &b))
     }
-}
-
-/// The last `/` part of a path, as jq's `split("/") | last` (its null for "" compares and joins as
-/// "" does here).
-fn base(p: &str) -> &str {
-    p.rsplit('/').next().unwrap_or(p)
 }
 
 /// What may follow a plan file named in a task: `[.,;:) ]` or the end.

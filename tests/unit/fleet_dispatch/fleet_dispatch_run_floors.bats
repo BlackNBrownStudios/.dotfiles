@@ -22,7 +22,6 @@ load 'fleet_dispatch_run_floors'
 @test "human floor: an urgent item from the human starts on an account past its pace alone; a plain, an agent's and a high one do not" {
   project game beta "$SANDBOX/repos/game"
   acct alt:pace:/home/u/.claude-personal
-  export DISPATCH_PER_PASS=3
   stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
   agent-queue add --project game --slug lo --priority high "plain high" >/dev/null
   agent-queue add --project game --slug ag --priority urgent --from shepherd "agent urgent" >/dev/null
@@ -45,7 +44,6 @@ load 'fleet_dispatch_run_floors'
 @test "human floor: a fresh ask at high priority starts past the weekly pace; one asked past DISPATCH_ASK_FRESH_H waits" {
   project game beta "$SANDBOX/repos/game"
   acct alt:pace:/home/u/.claude-personal
-  export DISPATCH_PER_PASS=3
   stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
   agent-queue add --project game --slug old-ask --priority high --tags requested "old ask" >/dev/null
   agent-queue set old-ask "asked=$(date -d '-2 days' +%F)" >/dev/null
@@ -68,7 +66,6 @@ load 'fleet_dispatch_run_floors'
 @test "human floor: a fresh ask an agent filed (asker=agent) waits on the weekly pace; the human's starts" {
   project game beta "$SANDBOX/repos/game"
   acct alt:pace:/home/u/.claude-personal
-  export DISPATCH_PER_PASS=3
   stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
   agent-queue add --project game --slug follow-up --priority high --tags requested "an agent's follow-up" >/dev/null
   agent-queue set follow-up "asked=$(date +%F)" asker=agent >/dev/null

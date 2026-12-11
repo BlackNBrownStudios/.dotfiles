@@ -348,6 +348,9 @@ no_inherit() {
       unset RUNTIME_DIRECTORY
     fi
     [ -z "${INVOCATION_ID:-}" ] || set -- systemd-run --user --scope --quiet --collect "$@"
+    # This pass's bound (fleet_ssh_bound) never reaches a local server's sessions. A --host call keeps it: its
+    # server is the worker's, over ssh (which forwards no env), and that ssh is the call a wedged worker hangs.
+    case " $* " in *" --host "*) ;; *) unset FLEET_SSH_DEADLINE FLEET_SSH_WEDGED_DIR ;; esac
     exec "$@"
   )
 }
@@ -477,6 +480,16 @@ harness_sandbox() { jq -r --arg h "$1" '.harnesses[$h].sandbox // empty' "$HARNE
 
 item_state() { agent-queue show "$1" --json 2>/dev/null | jq -r '.state // empty'; }
 
+# live_validate <author slug> <author item json>: a live validate item of the author, printed. Its one validate:
+# field names the latest filed, and a split item (two PRs) files one per PR (agent-land own_validate), so the
+# field's item may be closed while the other PR's is live: any validate item after the author counts (ar-8740).
+live_validate() {
+  local v; v=$(jq -r '.validate // ""' <<<"${2:-null}")
+  if [ -n "$v" ] && [[ "$(item_state "$v")" =~ ^(queued|running|waiting|review)$ ]]; then printf '%s\n' "$v"; return 0; fi
+  agent-queue list --json --state active 2>/dev/null | jq -rs --arg a "$1" \
+    'map(select(((.tags // "") | split(" ") | index("validate")) and .after == $a)) | (first // {}).slug // empty'
+}
+
 # note_add <slug> <item json> <text> -- the item's note becomes this text, with the note it had kept
 # after "; was: ", so what the session itself wrote there is not lost. Only the oldest "was:" is kept,
 # so a run requeued again and again does not grow a chain.
@@ -545,7 +558,9 @@ holder_hop() {
     say "$1: no fleet lease holder known (fleet-lease status), so its numbers cannot be read" >&2
     return 2
   fi
-  fleet_host_run "$holder" env FLEET_DISPATCH_HOP=1 fleet-dispatch "$@"
+  # Twice the deadline: the holder's own verb ends its worker calls by one (fleet_ssh_bound), so a wedged
+  # worker there reads as that worker, never as the holder.
+  FLEET_SSH_DEADLINE=$(( ${FLEET_SSH_DEADLINE:-0} * 2 )) fleet_host_run "$holder" env FLEET_DISPATCH_HOP=1 fleet-dispatch "$@"   # mechanism: derived from the verb's own bound
 }
 
 # item_repo <project> -> the repo name its code is pushed to, the runner exporter's `repo` label
@@ -642,7 +657,7 @@ main() {
       [ "$DRY" = 1 ] || { headroom_now > "$HEADROOM.$$" 2>/dev/null && mv -f "$HEADROOM.$$" "$HEADROOM" || rm -f "$HEADROOM.$$"; }
       # The candidates and hosts snapshots too, and whether its fill held (fill_held_record), only from the pass that holds
       # the lock: a skipped pass would read every board a second time beside the one running, and filled nothing.
-      if [ "$DRY" != 1 ] && flock -n 9 2>/dev/null; then candidates_write || true; hosts_write || true; fill_held_record; fi
+      if [ "$DRY" != 1 ] && flock -n 9 2>/dev/null; then candidates_write || true; hosts_end_write || true; fill_held_record; fi
       pass_mark "headroom, candidates and hosts"
       [ -z "$past" ] || rm -f "$DIR/.beside-open"
       [ -z "$ran" ] || say "pass steps: $PASS_TIMES; ${SECONDS}s in all"

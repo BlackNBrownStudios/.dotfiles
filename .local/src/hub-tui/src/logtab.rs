@@ -408,7 +408,7 @@ mod tests {
             actions: (0..FOLD_ROWS as i64 + 3)
                 .map(|i| act(1000 - i, "nudge"))
                 .collect(),
-            errors: vec!["dispatch.log: denied".into()],
+            errors: vec![hub_core::display::Shown::note("dispatch.log: denied")],
             ..Gathered::default()
         };
         let t = text(&actions(&g, &DataTable::default(), p, 1000, 120));

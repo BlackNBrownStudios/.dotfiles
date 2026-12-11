@@ -220,17 +220,34 @@ wait_handoff() {
   exit 6
 }
 
-# handoff_note: what the next session reads: the landing to re-run, as this one was started.
+# handoff_note: what the next session reads: the landing to re-run, as this one was started. A repo with its own
+# landing wrapper (REPO_LAND_WRAPPER) is re-run through it: a bare agent-land never takes that repo's landing-queue
+# seat, so the resumed run starved on the Landing lane (ar-8795). The wrapper lands this checkout's own PR and takes
+# a title, --item, --plan, --phase and --partial only, so a landing it cannot express (a verdict, another repo, a
+# superseded PR, a merge commit, an admin or outage merge) keeps the bare agent-land argv. The flags come from the
+# values the main parser already read, so no flag's value is mistaken for one.
+REPO_LAND_WRAPPER=scripts/test/gate-and-land.sh
 handoff_note() {
-  local a argv=''
+  local a argv='' wflags='' top cmd how
   for a in "${LAND_ARGV[@]}"; do argv+=" $(printf '%q' "$a")"; done
+  cmd="agent-land$argv"
+  how="the landing it was running"
+  top=$(git rev-parse --show-toplevel 2>/dev/null) || top=$PWD
+  if [ -f "$top/$REPO_LAND_WRAPPER" ] && [ -z "$verdict$sup$repo_from${admin[*]:-}" ] && [ "$method" = --squash ]; then
+    wflags=" --item $(printf '%q' "$item")"
+    [ -z "$plan" ] || wflags+=" --plan $(printf '%q' "$plan")"
+    [ -z "$phase" ] || wflags+=" --phase $(printf '%q' "$phase")"
+    [ "$partial" -eq 0 ] || wflags+=" --partial"
+    cmd="$top/$REPO_LAND_WRAPPER --title <the PR title, used only if no PR is open>$wflags"
+    how="the landing through this repo's own wrapper (a bare agent-land never takes its landing-queue seat, so it would starve on the Landing lane); it reads the PR body from Logs/pr-body.md"
+  fi
   cat <<EOT
 # $item: landing #$pr (${pr_ref}) handed off while its checks ran
 
 The session that opened ${pr_ref} waited ${HANDOFF_AFTER}s on its checks, which is the prompt cache's lifetime, and handed the item off (agent-land exit 6) instead of waking after the cache lapsed.
-The work is done and pushed. Re-run, from the checkout of the PR's branch ($PWD, when it still exists), the landing it was running:
+The work is done and pushed. Re-run, from the checkout of the PR's branch ($PWD, when it still exists), $how:
 
-    agent-land$argv
+    $cmd
 
 It merges a green PR and records it on the item. When a check is red, fix the PR at its cause first (fix-ci), push, and run it again.
 EOT
@@ -835,7 +852,7 @@ catch_up() {
   # Push HEAD to the PR's own head branch: a bare `git push` under push.default=simple refuses when
   # the local branch name differs from its upstream (agent-11 -> feat/x, PR #1252), and the upstream
   # itself can be the base (a worktree cut from origin/main tracks it).
-  out=$(git push -q "$remote" "HEAD:refs/heads/$head_ref" 2>&1) || fail push "$(lastline "$out")"
+  out=$(git push -q "$remote" "HEAD:refs/heads/$head_ref" 2>&1) || push_refused "$out"
   echo "fetch: merged $remote/$base ($behind behind) into the head and pushed it"
   [ -z "$subs" ] || printf '%s\n' "$subs"
   pr_await_mergeable

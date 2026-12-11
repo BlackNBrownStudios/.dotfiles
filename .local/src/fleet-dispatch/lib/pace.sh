@@ -555,7 +555,7 @@ live_hand() {
 # to a harness whose source has room (a non-Claude lane's canary among them), one whose cached verdict (lane_cached) names such a harness, and at
 # most one unclassified item a slot (its verdict is cached when it routes nowhere, so a pass asks
 # model-lane little). Bound: the free slots of the sources with room (their cap less live: room --json max_live is rpm over run_rpm; 1 a pass for one
-# with no cap), at most DISPATCH_PER_PASS when set; start_items reads the gate again each start.
+# with no cap); start_items reads the gate again each start.
 # Rc FLOOR_SHUT when nothing is due.
 other_source_start() {
   local items rows slots open s v fresh
@@ -566,7 +566,6 @@ other_source_start() {
     | [.sources[]? | select(.room.ok == true and (.name as $n | any($s[]; . == $n)))
        | if .max_live then ([.max_live - (.live // 0), 0] | max) else 1 end] | add // 0' <<<"$rows" 2>/dev/null)
   [[ "$slots" =~ ^[0-9]+$ ]] && [ "$slots" -gt 0 ] || return "$FLOOR_SHUT"
-  [ "$PER_PASS" -gt 0 ] && [ "$slots" -gt "$PER_PASS" ] && slots=$PER_PASS
   items=$(fresh=0; while IFS= read -r s; do
     [ -n "$s" ] || continue
     if item_pinned "$s"; then
@@ -624,6 +623,7 @@ pending_load() {
   load1=$(cut -d' ' -f1 "$DISPATCH_LOADAVG" 2>/dev/null)
   if [ -n "${busy:-}" ] && awk -v b="$busy" -v l="${load1:-0}" 'BEGIN { exit !(b < l) }'; then decay=1; fi
   local pend=${START_PENDING:-0}   # mechanism: the picks of a start_items round not yet launched, a count
+  pend=$(( pend + ${LAUNCHING_N:-0} ))   # mechanism: a kick serve's launches still running (kick_serve), a count
   LC_ALL=C awk -v now="$now" -v l="$DISPATCH_START_LOAD" -v decay="$decay" -v span="${span:-0}" -v dry="$(( $([ "${DRY:-0}" != 1 ] || echo "${STARTED:-0}") + pend ))" '
     NF { age = now - $1; if (age < 0) age = 0
          w = (decay && span > 0) ? 1 - age / span : 1

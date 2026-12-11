@@ -84,7 +84,7 @@ SESSIONS_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 . "$SESSIONS_BIN/../lib/prom-textfile.sh"
 # shellcheck source=/dev/null
 . "$SESSIONS_BIN/../lib/fleet-state-doc.sh"   # state_stale_secs
-# The board counts a session's PRs the way the nightly outcomes do (so_session_metrics).
+# The board counts a session's PRs the way the nightly outcomes do (so_session_prs, so_session_metrics' .prs).
 # shellcheck source=/dev/null
 . "$SESSIONS_BIN/../lib/session-outcomes.sh"
 # session-outcomes.sh brings edit-tools.sh. activity_line's "editing": a busy pane in one of these tools.
@@ -241,7 +241,6 @@ POOL_FAILURES="${UNITY_POOL_FAILURES:-${XDG_STATE_HOME:-$HOME/.local/state}/unit
 # pass lists it from here.
 # shellcheck source=../lib/shepherd-stores.sh
 . "$SESSIONS_BIN/../lib/shepherd-stores.sh" || exit 2
-STATE_FILE="${FLEET_STATE_FILE:-${XDG_STATE_HOME:-$HOME/.local/state}/fleet/state.json}"
 # shellcheck source=../lib/ask-store.sh
 . "$SESSIONS_BIN/../lib/ask-store.sh"
 ASK_ROOT="$(ask_root)" || exit 2

@@ -11,7 +11,7 @@
 use hub_core::deliverables::{Deliverable, Deliverables};
 use hub_core::departments::{self, Coverage};
 use hub_core::display::Shown;
-use hub_core::layout::{self, Inner, Tab};
+use hub_core::layout::{self, Inner};
 use hub_core::page::{NeedGroup, Page, System};
 use hub_core::projects::{self, Card, Projects, Stats};
 use hub_core::session_actions::Runner;
@@ -23,7 +23,8 @@ use ratatui::text::{Line, Span};
 
 use crate::datatable::{DataTable, Took};
 use crate::fit::{cell, clip_line, wrap, Cell, Table};
-use crate::fmt::{dash, Palette};
+use crate::fmt::{dash, rows_beyond, Palette};
+use crate::innertabs;
 use crate::tasktab::TaskView;
 
 mod sprint;
@@ -206,7 +207,7 @@ impl ProjView {
 
     /// `[` and `]` step the open department chip, wrapping at the ends.
     fn step_dept(&mut self, back: bool) {
-        let to = crate::innertabs::step_of(
+        let to = innertabs::step_of(
             &layout::project_depts(&self.tabs),
             self.dept().unwrap_or(""),
             back,
@@ -273,7 +274,7 @@ impl ProjView {
         let Some(on) = self.top(tv) else {
             return false;
         };
-        self.set_top(tv, crate::innertabs::step(projects_tab(), on, back));
+        self.set_top(tv, innertabs::step(innertabs::of("projects"), on, back));
         true
     }
 
@@ -298,11 +299,8 @@ impl ProjView {
             if self.bv.typing.is_none()
                 && self.sprint.as_ref().is_none_or(|s| s.rows.typing.is_none())
             {
-                self.inner = crate::innertabs::step_of(
-                    &self.page_tabs(),
-                    self.inner,
-                    k.code == KeyCode::Left,
-                );
+                self.inner =
+                    innertabs::step_of(&self.page_tabs(), self.inner, k.code == KeyCode::Left);
                 return true;
             }
         }
@@ -427,14 +425,14 @@ impl ProjView {
     /// id or section (`all`, `board`, `deliverables`) is the tab's inner tab, never a project:
     /// one of that name opens as `<profile>/<name>`, as on agent-web.
     pub fn go(&mut self, tv: &mut TaskView, cards: &[Card], name: &str) {
-        if let Some(id) = crate::innertabs::named(projects_tab(), name) {
+        if let Some(id) = innertabs::named(innertabs::of("projects"), name) {
             self.set_top(tv, id);
             return;
         }
         // `all <search>` (links::Link::tab_args for a row or an epic's rows): Board searched to it,
         // as the web's `#projects/all?q=<search>`.
         if let Some((first, q)) = name.split_once(char::is_whitespace) {
-            if crate::innertabs::named(projects_tab(), first) == Some(ALL) {
+            if innertabs::named(innertabs::of("projects"), first) == Some(ALL) {
                 self.set_top(tv, ALL);
                 // A row's link opens on the default chip, which lists the row an `id:=` term names
                 // (hub-core `Row::PIN`); any other search spans every lane, as `Kind::Children`'s
@@ -589,11 +587,6 @@ const DELIVERABLES: &str = "deliverables";
 const LADDER: &str = "ladder";
 const COVERAGE: &str = "coverage";
 
-/// Projects in `layout`, whose `inner` is the list, Board, Sprints, Deliverables, Coverage and Ladder.
-fn projects_tab() -> &'static Tab {
-    layout::resolve("projects").expect("layout has Projects")
-}
-
 /// The strip over the tab's inner tabs, each with its total once read: Board the feed's
 /// `totals.agent` (`tasks::Totals`, the agent board the tiers line under it names and
 /// agent-web's strip shows; its closed rows are the table's done chip), and Deliverables its epics as of its last read: it
@@ -620,7 +613,7 @@ pub fn top_strip(
         LADDER => ladder.map(|l| l.failing),
         _ => None,
     };
-    crate::innertabs::strip_totals(projects_tab().inner, on, total, p, w)
+    innertabs::strip_totals(innertabs::of("projects").inner, on, total, p, w)
 }
 
 const OVERVIEW: &str = "overview";
@@ -854,8 +847,8 @@ fn pickable(project: Option<&(String, String)>, pg: &Page, feed: Option<&Feed>) 
     let (open, queued) = windows(feed, project);
     let mut out: Vec<String> = open.into_iter().chain(queued).map(|r| r.version).collect();
     for s in &pg.sprint_past {
-        if !out.contains(&s.version) {
-            out.push(s.version.clone());
+        if !out.contains(&s.window.version) {
+            out.push(s.window.version.clone());
         }
     }
     out
@@ -957,20 +950,20 @@ pub fn open_lines(
             w,
         ));
         for e in &pg.errors {
-            out.extend(wrapped("  ", e, p.warn(), p, w));
+            out.extend(wrapped("  ", e.full(), p.warn(), p, w));
         }
     }
     out.push(Line::raw(""));
-    out.extend(crate::innertabs::strip_flow(
+    out.extend(innertabs::strip_flow(
         &pv.page_tabs(),
         pv.inner,
         |i| inner_count(page, prod, &pv.tabs, i.id),
-        crate::innertabs::HINT,
+        innertabs::HINT,
         p,
         w,
     ));
     if let Some(d) = pv.dept() {
-        out.extend(crate::innertabs::strip_flow(
+        out.extend(innertabs::strip_flow(
             &layout::project_depts(&pv.tabs),
             d,
             |i| inner_count(page, prod, &pv.tabs, i.id),
@@ -1143,12 +1136,7 @@ fn deliverables(
                 }
                 out.append(&mut t);
                 let (before, after) = (top, shown.len() - top - seen.len());
-                if before + after > 0 {
-                    out.push(Line::styled(
-                        format!("  {before} above, {after} below"),
-                        p.dim(),
-                    ));
-                }
+                out.extend(rows_beyond(before, after, p));
             }
             out.push(clip_line(
                 Line::styled(format!("{}; {}", d.coverage_says, d.legend), p.dim()),
@@ -1255,7 +1243,7 @@ fn list(pr: &Projects, pv: &ProjView, p: Palette, w: usize) -> (Vec<Line<'static
         w,
     )];
     for e in &pr.errors {
-        out.extend(wrapped("", e, p.warn(), p, w));
+        out.extend(wrapped("", e.full(), p.warn(), p, w));
     }
     out.push(clip_line(Line::from(pv.table.status(&pr.cards, p)), w));
     out.push(Line::raw(""));

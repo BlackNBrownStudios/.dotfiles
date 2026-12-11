@@ -4,7 +4,7 @@
 
 # The plan store: `_live/` holds every session's plan (`~/.claude/plans` links there), `<project>/` each project's.
 # shellcheck source=agent-store.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
+declare -F store_dir >/dev/null || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
 # plan_store_ready -> PLAN_STORE and _PP_DISPATCH set, or 2, naming why. Tried quietly at load (once a load,
 # not per plan: plan_carried runs once each plan in a reconcile pass) and loudly by each
 # reader: fleet-dispatch's worker verbs load this on an ssh PATH with no jq (the fleet-agent image smoke).
@@ -114,7 +114,9 @@ PLAN_ITEMS_JQ='def replay: (.from // "") == "canary";
   def holds_plan($p): ($p | split("/") | last) as $b
   | (((.plan // "") | split("/") | last) == $b)
     or ((replay | not) and ([(.task // "") | match("(?i)\\bphases? [^\\s:,]+(?: and [^\\s:,]+)* of (the plan )?([~/][^\\n]*)"; "g").captures[1].string
-         | (index("/" + $b)) as $i | select($i != null and (.[:$i] | test("[:;] |\\.md ") | not))] | length > 0));'
+         | (index("/" + $b)) as $i | select($i != null and (.[:$i] | test("[:;] |\\.md ") | not))] | length > 0));
+  def holds_any_plan: ((.plan // "") != "")
+    or ((replay | not) and ((.task // "") | test("(?i)\\bphases? [^\\s:,]+(?: and [^\\s:,]+)* of (the plan )?[~/]")));'
 # A jq def, the one rule for who owns a started board row, read by fleet-dispatch's orphan pass and fleet-bench's
 # board_orphan_started so the two agree (ar-6517): an item of $items (active items plus plan_gated_rows) on its lane
 # names it as its `row` or the board:<project>:<id> it came from, or in its `takes` (either lane); or it is a plan
@@ -132,6 +134,9 @@ ROW_OWNED_JQ="$PLAN_ITEMS_JQ"'def row_plan: (.details // []) | if type == "array
 # mentions a phase elsewhere in its text, holds none: 2026-11-05 hub/dotfiles:5 read DONE with P7a and
 # P7c open because such an item cited its plan (ar-288). The plural ("Phases 2 and 3 of
 # the plan ...") is a phase promoted from its row, add_plan's brief under the row title (owners.rs holds_phase).
+# holds_any_plan: true of every item holds_plan is true of for some plan (its test without the file name), so
+# fleet-sessions keeps only those once a pass and runs holds_plan per row on them alone (ar-8333). A prefilter
+# with no Rust copy: widen it with holds_plan.
 
 # A jq def, the one test of an urgent or high chain successor: a queue item with an `after:` key that is a plan
 # phase (a `plan:` line or a phase brief, agent-queue's PHASE_BRIEF_RE) or a `validate` item, the jq form of

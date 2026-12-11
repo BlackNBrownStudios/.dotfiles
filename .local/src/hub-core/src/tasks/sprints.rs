@@ -1,41 +1,11 @@
 //! The release windows the board feed carries and the Sprints table drawn from them.
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
-/// One focus window as the feed carries it: its counts and cut for a reader that sorts or
-/// colours, and `line`, the words notes-cli's one formatter wrote and every surface shows.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct SprintLine {
-    pub profile: String,
-    pub project: String,
-    pub version: String,
-    pub done: usize,
-    pub committed: usize,
-    /// The window's due day, `YYYY-MM-DD`.
-    pub due: Option<String>,
-    /// The cut moment, `YYYY-MM-DDTHH:MM`: the cut row naming the project, else the sprint lock's cut.
-    pub cut: Option<String>,
-    /// `none`, `held`, `queued`, `building` or `built`.
-    pub build: String,
-    /// What the last cut carried into the window.
-    pub carried: Option<usize>,
-    pub line: String,
-    /// The day the window opened, `YYYY-MM-DD`.
-    pub opened: String,
-    /// When a sprint lock was taken, `YYYY-MM-DDTHH:MM`; absent for a window recorded at a cut.
-    pub locked: Option<String>,
-    /// The next version's sprint, locked while the open one runs: it has not started.
-    pub queued: bool,
-    /// When a queued sprint starts, `YYYY-MM-DDTHH:MM`: the cut of the window before it.
-    pub start: Option<String>,
-    /// The weight of the tasks still open or in progress.
-    pub remaining_weight: u32,
-    /// The project's shipped weight per hour over the last 7 days; 0.0 with no history.
-    pub rate_per_hour: f64,
-}
+/// One focus window as the feed carries it, defined once in agent-core (notes-cli writes it).
+pub use agent_core::board_feed::SprintLine;
 
-/// A sprint row's times, in the words every surface shows ([`SprintLine::times`]).
+/// A sprint row's times, in the words every surface shows ([`SprintClock::times`]).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct SprintTimes {
     /// A queued sprint's start `MM-DD HH:MM`, else the lock moment, else the day it opened `MM-DD`.
@@ -145,19 +115,25 @@ fn parse_moment(s: Option<&str>) -> Option<chrono::NaiveDateTime> {
     chrono::NaiveDateTime::parse_from_str(s?, "%Y-%m-%dT%H:%M").ok()
 }
 
-impl SprintLine {
+/// A window's clock: when it ends, and its times at a moment, read the one way both surfaces show.
+pub trait SprintClock {
     /// The moment the sprint ends: its cut, else the end of its due day.
-    pub(super) fn end(&self) -> Option<chrono::NaiveDateTime> {
+    fn end(&self) -> Option<chrono::NaiveDateTime>;
+    /// Its start, cut, time left and projected finish at `now`.
+    fn times(&self, now: chrono::NaiveDateTime) -> SprintTimes;
+}
+
+impl SprintClock for SprintLine {
+    fn end(&self) -> Option<chrono::NaiveDateTime> {
         parse_moment(self.cut.as_deref()).or_else(|| {
             let due = chrono::NaiveDate::parse_from_str(self.due.as_deref()?, "%Y-%m-%d").ok()?;
             (due + chrono::Duration::days(1)).and_hms_opt(0, 0, 0)
         })
     }
 
-    /// Its start, cut, time left and projected finish at `now`: the one place either surface
-    /// reads them. The finish is an estimate: the open weight over the project's 7-day shipped
-    /// rate, and no estimate at all when that rate is 0.
-    pub fn times(&self, now: chrono::NaiveDateTime) -> SprintTimes {
+    /// The one place either surface reads them. The finish is an estimate: the open weight over
+    /// the project's 7-day shipped rate, and no estimate at all when that rate is 0.
+    fn times(&self, now: chrono::NaiveDateTime) -> SprintTimes {
         let start = parse_moment(self.start.as_deref());
         let started = start
             .or_else(|| parse_moment(self.locked.as_deref()))

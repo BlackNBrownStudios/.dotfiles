@@ -214,8 +214,8 @@ EOF
   item tidy 'board:dotfiles:tidy it' agent
   run "$LAND" 42 --item tidy --dry-run
   assert_success
-  assert_line --index 16 'item: agent-queue set tidy pr=42 merged=<sha> partial= beside earlier PRs && gh api repos/<owner>/<repo>/pulls/42/files | agent-queue attribute tidy && agent-queue move tidy done --status ok'
-  assert_line --index 17 'board: notes ptask dotfiles --agent done tidy it --proof pr:42'
+  assert_line --index 17 'item: agent-queue set tidy pr=42 merged=<sha> partial= beside earlier PRs && gh api repos/<owner>/<repo>/pulls/42/files | agent-queue attribute tidy && agent-queue move tidy done --status ok'
+  assert_line --index 18 'board: notes ptask dotfiles --agent done tidy it --proof pr:42'
   run agent-queue show tidy --json
   assert_equal "$(jq -r .state <<<"$output")" running
 }
@@ -813,7 +813,7 @@ EOS
   # It still landed #42, so landed_by names it (ar-2779).
   assert_equal "$(jq -r .landed_by <<<"$output")" 'sid-lander=o/r#42'
 
-  # Negative control: landing without --partial claims the item on its final landing.
+  # The final landing from the same non-worker session leaves sessions: alone too (ar-8585); landed_by still names it.
   echo '{"state":"MERGED","mergeCommit":{"oid":"abcdef0123456789abcdef0123456789abcdef01"}}' >"$NOTES_FIXTURE/prior.json"
   echo OPEN >"$NOTES_FIXTURE/state"
   echo https://github.com/o/p/pull/43 >"$NOTES_FIXTURE/url"
@@ -821,7 +821,25 @@ EOS
   CLAUDE_CODE_SESSION_ID=sid-lander run "$LAND" 43 --item ship
   assert_success
   run agent-queue show ship --json
-  assert_equal "$(jq -r '[.state, .sessions, .landed_by] | join("|")' <<<"$output")" 'done|sid-owner sid-lander|sid-lander=o/r#42 sid-lander=o/p#43'
+  assert_equal "$(jq -r '[.state, .sessions, .landed_by] | join("|")' <<<"$output")" 'done|sid-owner|sid-lander=o/r#42 sid-lander=o/p#43'
+}
+
+@test "a hand land from a non-worker session leaves the item's sessions: unchanged, the worker's own land records it (ar-8585)" {
+  item handed
+  agent-queue claim handed --sid sid-worker >/dev/null
+  CLAUDE_CODE_SESSION_ID=sid-coord run "$LAND" 42 --item handed
+  assert_success
+  run agent-queue show handed --json
+  assert_equal "$(jq -r '[.state, .sessions, .landed_by] | join("|")' <<<"$output")" 'done|sid-worker|sid-coord=o/r#42'
+
+  # Negative control: the item's own worker (AGENT_QUEUE_ITEM names it) is recorded.
+  item mine
+  agent-queue claim mine --sid sid-old >/dev/null
+  echo https://github.com/o/r/pull/43 >"$NOTES_FIXTURE/url"
+  AGENT_QUEUE_ITEM=mine CLAUDE_CODE_SESSION_ID=sid-new run "$LAND" 43 --item mine
+  assert_success
+  run agent-queue show mine --json
+  assert_equal "$(jq -r .sessions <<<"$output")" 'sid-old sid-new'
 }
 
 @test "a partial landing on an item owned via tmux session does not claim the item (ar-3368)" {

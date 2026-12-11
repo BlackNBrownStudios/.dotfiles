@@ -224,8 +224,8 @@ landed_by() {
 }
 
 # other_session: exit 0 when another session owns this queue item (its session: names another
-# tmux session, or it has none and sessions: lists only other Claude sessions), so a --partial landing does not
-# claim it and tie this session to it while it is still running (tilecast 2026-11-18, ar-3368).
+# tmux session, or it has none and sessions: lists only other Claude sessions), so a landing does not
+# claim it and tie this session to it: a --partial one while the item still runs (tilecast 2026-11-18, ar-3368), a final one by a coordinator that is not its worker (ar-8585).
 other_session() {
   local sid="${CLAUDE_CODE_SESSION_ID:-}" cur tsess n
   [ -n "$sid" ] || return 1
@@ -440,7 +440,7 @@ after_merge_add() {
   [ -z "$4" ] || task+=$'\n'"Roles: $4"
   [ -z "$5" ] || task+=$'\n'"Command: $5"$'\n'"($ROLE_TARGETS_FILE at ${merged:0:12} printed it; run it with --check --diff first, and again at the base's tip if site.yml or the inventory moved since)"
   merge_step_add after-merge "$slug" needs:cluster "$step" "chore(deploy): $step (left by $pr_ref)" \
-    "$task"$'\n'"Run it at the base's tip when you start, so it carries every merge since, and prove what it changed."
+    "$task"$'\n'"Run it at the base's tip when you start, so it carries every merge since, and prove what it changed."$'\n'"If it carries a cause: tag (a red handed to it), close it ok only after \`agent-queue set $1 proves_at=<UTC the red's probe next reads the hosts>\`, or triage queues a retry first (ar-8336)."
 }
 
 # merge_step_add <label> <slug> <tags> <step> <title> <body>: one item a merge leaves behind (an After deploy:

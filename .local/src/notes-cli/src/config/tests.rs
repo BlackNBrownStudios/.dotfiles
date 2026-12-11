@@ -3,9 +3,9 @@ use super::*;
 #[test]
 fn expand_tilde() {
     std::env::set_var("HOME", "/home/test");
-    assert_eq!(expand("~/.notes"), PathBuf::from("/home/test/.notes"));
-    assert_eq!(expand("/abs/path"), PathBuf::from("/abs/path"));
-    assert_eq!(expand("~"), PathBuf::from("/home/test"));
+    assert_eq!(expand_home("~/.notes"), PathBuf::from("/home/test/.notes"));
+    assert_eq!(expand_home("/abs/path"), PathBuf::from("/abs/path"));
+    assert_eq!(expand_home("~"), PathBuf::from("/home/test"));
 }
 
 #[test]

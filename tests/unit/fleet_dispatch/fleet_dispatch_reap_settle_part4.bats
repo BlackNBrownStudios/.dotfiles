@@ -159,7 +159,7 @@ load 'common'
   fill --dry-run --json
   # Cleanup ranks first (its #low lifted to high); every S or M tier-3 row is the one gate's.
   assert_equal "$(jq -r 'select(.state == "ready" and .worker == "tier3") | .key' <<<"$output" | paste -sd, -)" 'drop the dead timer,bump jq,add a panel'
-  DISPATCH_PER_PASS=5 fill
+  fill
   assert_success
   f=$(agent-queue list --json --state queued | jq -r 'select(.title | test("drop the dead timer")) | .slug')
   [ -n "$f" ] || fail "the cleanup row was not queued"

@@ -10,7 +10,7 @@ load 'fleet_dispatch_run_holds'
 @test "the pass's fleet-triage triage reports under its own name and leaves the hold standing" {
   local d="$HOME/.local/state/agentctl/fleet-dispatch"
   two_items
-  export AGENTCTL_NAME=fleet-dispatch DISPATCH_PER_PASS=1
+  export AGENTCTL_NAME=fleet-dispatch
   stub fleet-triage '[ "$1" = triage ] || exit 0; . "$HOME/.local/lib/agent-proof.sh"; proof_outcome "${AGENTCTL_NAME:-fleet-bench}" NOOP "every row already current"'
   acct "main:pace::5 points over its weekly pace"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
@@ -40,7 +40,6 @@ load 'fleet_dispatch_run_holds'
     refute_output --partial 'starved pool:unity'
   done
   # A pool that names no repos holds nothing either. The pass queues the game row and starts game work.
-  export DISPATCH_PER_PASS=1
   findings "$(finding starved pool:unity)"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
@@ -107,7 +106,7 @@ load 'fleet_dispatch_run_holds'
   verdict game human 'fix crash on load' dispatch
   row game human 'fix crash on save' "- [ ] fix crash on save #high $T"
   verdict game human 'fix crash on save' dispatch
-  DISPATCH_PER_PASS=0 run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
   assert_success
   local old fresh
   old=$(agent-queue list --json --state queued 2>/dev/null | jq -r 'select(.title | test("load")) | .slug')

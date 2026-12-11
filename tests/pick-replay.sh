@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# pick-replay.sh - replay past main commits through a picker and total the bats seconds each run picks.
+#
+#   pick-replay.sh run    -o <outdir> [-n <count>] [-g <path ERE>] [-c <commits file>] [-p <picker rev>] [-j <jobs>]
+#   pick-replay.sh report -w <weights table> <outdir> [<outdir of a second picker>]
+#
+# run: for each of the newest <count> first-parent commits of origin/main (default 30) that touch a path
+#      matching <path ERE> (default every commit), or for each commit of <commits file>, checks the commit
+#      out in a scratch worktree, lays the picker files of <picker rev> (default HEAD) over it, and runs
+#      `tests/pick.sh unit <commit>^`, which is what the weights job of a PR does. It writes
+#      <outdir>/commits and, per commit, <sha>.picked (one file a line), <sha>.why (the pick's stderr) and, once the pick exited 0, <sha>.done.
+#      One pick call takes 1 to 2 minutes, so a replay is <count> / <jobs> of those: run it in the background.
+# report: the table of picked files and predicted bats seconds a commit, the median and p90 over all of them
+#      and over the ones that touch the fast fleet tools, and, with a second outdir, the files the second picker dropped.
+#      Seconds come from the weights table (the `shard-weights` artifact, seconds<TAB><tier>/<basename>); a
+#      file it lacks weighs the table's p90, as tests/shard.sh weighs it.
+# Why: a picker change is judged by the seconds it takes off a real run, and by the files it stops picking
+# (ci.md: a picker that misses a dependency is taught it, the gate is never widened). ar-8506.
+set -euo pipefail
+
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+REPO=$(cd "$HERE/.." && pwd -P)
+# The files that make up the picker: pick.sh sources test-pick.sh, which sources uncomment.sh.
+PICKER_FILES='tests/pick.sh .local/lib/test-pick.sh .local/lib/uncomment.sh'
+# The commits report's second set: a change to a fast fleet tool.
+FLEET_RE='^\.local/src/(agent-queue|fleet-dispatch)/'
+
+die() { echo "pick-replay: $*" >&2; exit 2; }
+
+run_one() { # <worktree> <sha> <picker rev> <outdir>
+  local wt=$1 sha=$2 rev=$3 out=$4 f
+  git -C "$wt" checkout -q --detach "$sha"
+  for f in $PICKER_FILES; do git -C "$REPO" show "$rev:$f" >"$wt/$f"; done
+  chmod +x "$wt/tests/pick.sh"
+  if (cd "$wt" && ./tests/pick.sh unit "$sha^" >"$out/$sha.picked" 2>"$out/$sha.why"); then : >"$out/$sha.done"; else echo "pick-replay: pick failed on $sha" >&2; fi
+  git -C "$wt" checkout -q -- .
+}
+
+cmd_run() {
+  local out='' count=30 grep_re='' commits='' rev=HEAD jobs=4 o
+  while getopts o:n:g:c:p:j: o; do
+    case $o in o) out=$OPTARG ;; n) count=$OPTARG ;; g) grep_re=$OPTARG ;; c) commits=$OPTARG ;; p) rev=$OPTARG ;; j) jobs=$OPTARG ;; *) exit 2 ;; esac
+  done
+  [ -n "$out" ] || die "run needs -o <outdir>"
+  mkdir -p "$out" && out=$(cd "$out" && pwd -P)
+  if [ -n "$commits" ]; then
+    cp "$commits" "$out/commits"
+  elif [ -z "$grep_re" ]; then
+    git -C "$REPO" rev-list --first-parent -n "$count" origin/main >"$out/commits"
+  else
+    git -C "$REPO" log --first-parent -n 2000 --format='commit %H' --name-only origin/main |
+      RE=$grep_re awk -v max="$count" 'BEGIN {re = ENVIRON["RE"]} /^commit /{c=$2; next} NF && c != "" && $0 ~ re && !(c in s) {s[c]; if (++n <= max) print c}' >"$out/commits"
+  fi
+  local slot=0 pids=() i=0 sha
+  # Flat under ~/.worktrees, named <repo>-<slug>, as every worktree is.
+  scratch="$HOME/.worktrees/dotfiles-pick-replay-$$"
+  trap 'for w in "$scratch"-*; do git -C "$REPO" worktree remove --force "$w" 2>/dev/null; done' EXIT
+  while [ "$slot" -lt "$jobs" ]; do git -C "$REPO" worktree add -q --detach "$scratch-$slot" origin/main; slot=$((slot + 1)); done
+  for slot in $(seq 0 $((jobs - 1))); do
+    (
+      i=0
+      while read -r sha; do
+        [ $((i % jobs)) -eq "$slot" ] && { [ -e "$out/$sha.done" ] || run_one "$scratch-$slot" "$sha" "$rev" "$out"; }
+        i=$((i + 1))
+      done <"$out/commits"
+    ) &
+    pids+=($!)
+  done
+  for i in "${pids[@]}"; do wait "$i"; done
+  echo "pick-replay: $(wc -l <"$out/commits") commits in $out" >&2
+}
+
+# seconds <weights> <picked file list on stdin>: the predicted seconds, one number. A file the table lacks
+# weighs the table's p90 (tests/shard.sh does the same).
+seconds() {
+  local p90
+  p90=$(awk -F'\t' '!/^#/ && $2 ~ /^unit\// { print $1 }' "$1" | sort -g | awk '{ v[NR] = $1 } END { print NR ? v[int((NR * 9 + 9) / 10)] : 1 }')
+  awk -F'\t' -v p90="$p90" '
+    NR == FNR { if (!/^#/ && NF >= 2) w[$2] = $1; next }
+    NF { b = $0; sub(/^.*\//, "", b); k = "unit/" b; s += (k in w) ? w[k] : p90 }
+    END { printf "%.0f\n", s }' "$1" -
+}
+
+median_p90() { # <numbers on stdin>: median and p90
+  sort -g | awk '{ v[NR] = $1 } END { if (!NR) { print "0 0"; exit } printf "%.0f %.0f\n", v[int((NR + 1) / 2)], v[int((NR * 9 + 9) / 10)] }'
+}
+
+cmd_report() {
+  local w='' o
+  while getopts w: o; do case $o in w) w=$OPTARG ;; *) exit 2 ;; esac; done
+  shift $((OPTIND - 1))
+  [ -r "$w" ] || die "report needs -w <weights table>"
+  local a=${1-} b=${2-}
+  [ -s "$a/commits" ] || die "report needs the outdir of a run"
+  local sha n_a s_a n_b s_b fleet all_s='' fleet_s='' all_b='' fleet_b=''
+  printf '%-10s %7s %7s %9s %9s  %s\n' commit changed picked sec_before sec_after "(after = second outdir)"
+  while read -r sha; do
+    [ -f "$a/$sha.picked" ] || continue
+    n_a=$(grep -c . "$a/$sha.picked" || true)
+    s_a=$(seconds "$w" <"$a/$sha.picked")
+    n_b=- s_b=-
+    if [ -n "$b" ] && [ -f "$b/$sha.picked" ]; then n_b=$(grep -c . "$b/$sha.picked" || true) s_b=$(seconds "$w" <"$b/$sha.picked"); fi
+    fleet=$(git -C "$REPO" diff --name-only --no-renames "$sha^" "$sha" | grep -cE "$FLEET_RE" || true)
+    printf '%-10s %7s %7s %9s %9s  %s\n' "${sha:0:9}" "$(git -C "$REPO" diff --name-only --no-renames "$sha^" "$sha" | grep -c .)" "$n_a/$n_b" "$s_a" "$s_b" "$([ "$fleet" -gt 0 ] && echo fleet-tool)"
+    all_s+="$s_a"$'\n' && [ "$s_b" = - ] || all_b+="$s_b"$'\n'
+    [ "$fleet" -gt 0 ] && { fleet_s+="$s_a"$'\n'; [ "$s_b" = - ] || fleet_b+="$s_b"$'\n'; }
+  done <"$a/commits"
+  echo
+  echo "all commits:        first picker median/p90 $(median_p90 <<<"$all_s")${all_b:+, second picker median/p90 $(median_p90 <<<"$all_b")}"
+  echo "fleet-tool commits: first picker median/p90 $(median_p90 <<<"$fleet_s")${fleet_b:+, second picker median/p90 $(median_p90 <<<"$fleet_b")}"
+  [ -z "$b" ] && return 0
+  echo
+  echo "files the second picker dropped (commit<TAB>file):"
+  while read -r sha; do
+    [ -f "$a/$sha.picked" ] && [ -f "$b/$sha.picked" ] || continue
+    comm -23 <(sort "$a/$sha.picked") <(sort "$b/$sha.picked") | sed "s/^/${sha:0:9}\t/"
+  done <"$a/commits"
+  echo "files the second picker added (commit<TAB>file):"
+  while read -r sha; do
+    [ -f "$a/$sha.picked" ] && [ -f "$b/$sha.picked" ] || continue
+    comm -13 <(sort "$a/$sha.picked") <(sort "$b/$sha.picked") | sed "s/^/${sha:0:9}\t/"
+  done <"$a/commits"
+}
+
+case ${1-} in
+  run) shift && cmd_run "$@" ;;
+  report) shift && cmd_report "$@" ;;
+  *) die "usage: pick-replay.sh run|report (see the header)" ;;
+esac

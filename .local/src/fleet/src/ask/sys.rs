@@ -50,6 +50,8 @@ pub struct Opt<'a> {
     pub quiet: bool,
     /// Stdout dropped: a child that detaches work keeps a pipe open, and a read would wait on it.
     pub mute: bool,
+    /// Stdout sent to this process's stderr (`cmd >&2`): what the child says is shown, never read.
+    pub err_out: bool,
     pub capture_err: bool,
     pub cwd: Option<&'a Path>,
     pub env: &'a [(&'a str, &'a str)],
@@ -101,6 +103,8 @@ pub fn run(words: &[&str], o: &Opt) -> Ran {
         })
         .stdout(if o.mute {
             Stdio::null()
+        } else if o.err_out {
+            err_pipe()
         } else {
             Stdio::piped()
         })
@@ -140,6 +144,15 @@ pub fn run(words: &[&str], o: &Opt) -> Ran {
         }
         Err(_) => Ran::none(EX_NO_RUN),
     }
+}
+
+/// This process's stderr as a child's stdout; dropped when it cannot be shared.
+fn err_pipe() -> Stdio {
+    use std::os::fd::AsFd;
+    std::io::stderr()
+        .as_fd()
+        .try_clone_to_owned()
+        .map_or_else(|_| Stdio::null(), Stdio::from)
 }
 
 /// `run` with nothing else set.
@@ -288,7 +301,7 @@ pub struct Ctx {
 
 impl Ctx {
     const DUMP: &'static str = r#"
-for v in ASKS_ROOT ASK_SELF ASK_BIN EX_BUDGET JUDGE_KILL_WAIT VERDICT_FIELDS VERDICT_KEYS TIMED_OUT AGAIN REOPEN_RESUME JUDGE_HARD_STOPS JUDGE_LEVELS $(compgen -A variable -- AGENT_ASK_); do
+for v in ASKS_ROOT ASK_SELF ASK_BIN EX_BUDGET JUDGE_KILL_WAIT VERDICT_FIELDS VERDICT_KEYS TIMED_OUT AGAIN REOPEN_RESUME JUDGE_HARD_STOPS JUDGE_LEVELS FLEET_HOST GH_CHECK AGENTCTL_CALLS C_BOLD C_DIM C_INP C_SEL C_ERR C_OFF $(compgen -A variable -- AGENT_ASK_); do
   printf '%s\0%s\0' "$v" "${!v-}"
 done
 for k in "$@"; do printf '%s\0%s\0' "conf:$k" "$(judge_conf "$k" "")"; done"#;

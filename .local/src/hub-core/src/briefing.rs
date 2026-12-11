@@ -22,7 +22,7 @@ use serde_json::Value;
 use crate::burn::Account;
 use crate::capacity::clock;
 use crate::costs::Call;
-use crate::display::{Role, Shown};
+use crate::display::{Notes, Role, Shown};
 use crate::fleet::runner::Watch;
 use crate::home::{self, Home, Kind, Need};
 use crate::jobs::{self, Job};
@@ -116,23 +116,24 @@ pub struct Briefing {
     pub headline: crate::display::Shown,
     /// The overview's headline: needs, and what yesterday landed.
     pub overview: String,
-    pub needs: Vec<String>,
+    /// One `next` per line of Needs you.
+    pub needs: Vec<Shown>,
     /// The daily batch: each ask below critical (an approval too) and each plan approval, with its pick, then the
     /// one-reply line. Empty when none waits. The overview only (`markdown`).
-    pub decisions: Vec<String>,
-    /// Overview sections, one markdown bullet body per line.
-    pub landed: Vec<String>,
+    pub decisions: Vec<Shown>,
+    /// Overview sections, one note per markdown bullet body.
+    pub landed: Vec<Shown>,
     /// One line per project that merged, went red or shipped (`by_project`, not `projects`: the
     /// page guard reads a field by its name, and other pages carry a `projects` of their own).
-    pub by_project: Vec<String>,
-    pub builds: Vec<String>,
-    pub overnight: Vec<String>,
-    pub money: Vec<String>,
+    pub by_project: Vec<Shown>,
+    pub builds: Vec<Shown>,
+    pub overnight: Vec<Shown>,
+    pub money: Vec<Shown>,
     pub areas: Vec<Area>,
-    /// Markdown lines under `## Details`.
-    pub details: Vec<String>,
+    /// The markdown lines under `## Details`, one note each: a blank line is the empty note.
+    pub details: Vec<Shown>,
     /// What could not be read.
-    pub errors: Vec<String>,
+    pub errors: Vec<Shown>,
 }
 
 /// What `build` reads. None is a source that could not be read; its reason is in `errors`.
@@ -173,7 +174,7 @@ pub struct Inputs {
     /// What the trader's paper accounts made yesterday (`money::trader`); None for a caller that
     /// renders no Money section.
     pub trader: Option<Vec<crate::money::Source>>,
-    pub errors: Vec<String>,
+    pub errors: Vec<Shown>,
 }
 
 /// The local date `days` before the one holding `t`, `YYYY-MM-DD`.
@@ -373,6 +374,16 @@ pub fn decisions(rows: &[Need], now: i64) -> Vec<String> {
             .into(),
     );
     lines
+}
+
+/// The overview's lines as `make` holds them, none left empty. Each keeps its uncut words in
+/// `full`, which the markdown writer reads.
+fn shown(lines: &[String], make: fn(&str) -> Shown) -> Vec<Shown> {
+    lines
+        .iter()
+        .map(|l| make(l))
+        .filter(|s| !s.is_empty())
+        .collect()
 }
 
 /// An area's detail lines, each one note.
@@ -980,7 +991,7 @@ fn details(i: &Inputs, areas: &[Area]) -> Vec<String> {
                 .errors
                 .iter()
                 .chain(&i.errors)
-                .map(|e| format!("- {}", cap(e, AREA_MAX - 2))),
+                .map(|e| format!("- {}", cap(e.full(), AREA_MAX - 2))),
         );
         out.push(String::new());
     }
@@ -1022,14 +1033,14 @@ pub fn build(i: &Inputs) -> Briefing {
             Some(s) => format!("{} {s}", as_of(i, n, d)),
             None => as_of(i, n, d),
         },
-        needs,
-        decisions,
-        landed,
-        by_project: projects(i),
-        builds: builds(i),
-        overnight: overnight(i),
-        money: money_lines(i),
-        details: details(i, &areas),
+        needs: shown(&needs, Shown::next),
+        decisions: shown(&decisions, Shown::next),
+        landed: shown(&landed, Shown::note),
+        by_project: shown(&projects(i), Shown::note),
+        builds: shown(&builds(i), Shown::note),
+        overnight: shown(&overnight(i), Shown::note),
+        money: shown(&money_lines(i), Shown::note),
+        details: details(i, &areas).iter().map(|l| Shown::note(l)).collect(),
         areas,
         errors: i.home.errors.iter().chain(&i.errors).cloned().collect(),
     }
@@ -1055,7 +1066,7 @@ impl Briefing {
             s += "- nothing\n";
         }
         for d in &self.decisions {
-            s += &format!("- {d}\n");
+            s += &format!("- {}\n", d.full());
         }
         s
     }
@@ -1066,7 +1077,7 @@ impl Briefing {
             s += "- nothing\n";
         }
         for n in &self.needs {
-            s += &format!("- {n}\n");
+            s += &format!("- {}\n", n.full());
         }
         s
     }
@@ -1087,7 +1098,7 @@ impl Briefing {
         ] {
             s += &format!("\n## {title}\n\n");
             for l in lines {
-                s += &format!("- {l}\n");
+                s += &format!("- {}\n", l.full());
             }
         }
         s += &format!("\n## Agents\n\n{}\n", agents_line(&self.areas));
@@ -1107,7 +1118,12 @@ impl Briefing {
         }
         if !self.details.is_empty() {
             s += "\n## Details\n\n";
-            s += &self.details.join("\n");
+            s += &self
+                .details
+                .iter()
+                .map(Shown::full)
+                .collect::<Vec<_>>()
+                .join("\n");
             s += "\n";
         }
         s
@@ -1158,7 +1174,7 @@ pub struct Night {
     pub rows: Vec<NightRow>,
     /// "Infra, Delivery, Costs ok", "all 6 areas ok", or empty when none is.
     pub ok_line: String,
-    pub errors: Vec<String>,
+    pub errors: Vec<Shown>,
 }
 
 /// The task a bad area queues: what it says, its detail and the tab that has the facts.
@@ -1330,11 +1346,11 @@ pub fn gather(since: i64, now: i64) -> Inputs {
     });
     match money.join() {
         Ok(m) => {
-            i.errors.extend(m.unread());
+            i.errors.extend(Shown::notes(m.unread()));
             i.sales = m.sales.ok();
             i.trader = Some(m.trader);
         }
-        Err(_) => i.errors.push("money: panicked".into()),
+        Err(_) => i.errors.note("money: panicked"),
     }
     i
 }
@@ -1392,7 +1408,7 @@ fn gather_from(since: i64, now: i64, home: impl FnOnce() -> (Value, Queue, Home)
         .ok();
     // Channel rows only: the briefing says drift and deploys, no release's rows.
     let rel = crate::releases::read(&System, &[]);
-    errors.extend(rel.errors.iter().cloned());
+    errors.extend(rel.errors.iter().map(|e| e.full().to_string()));
     let releases = rel.errors.is_empty().then_some(rel.rows);
     let sources = sources
         .map_err(|e| errors.push(format!("claude-acct sources: {e}")))
@@ -1453,7 +1469,7 @@ fn gather_from(since: i64, now: i64, home: impl FnOnce() -> (Value, Queue, Home)
             .filter(|s| !s.trim().is_empty()),
         sales: None,
         trader: None,
-        errors,
+        errors: Shown::notes(errors),
         home,
     }
 }

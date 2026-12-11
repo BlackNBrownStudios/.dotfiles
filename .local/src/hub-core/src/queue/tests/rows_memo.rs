@@ -392,7 +392,7 @@ fn the_hold_cell_says_what_every_waiting_or_review_row_waits_on() {
         Some("report")
     );
     assert_eq!(
-        waiting(&|i| i.note = Some("no hardware arrived".into())).as_deref(),
+        waiting(&|i| i.note = Some(crate::display::Shown::note("no hardware arrived"))).as_deref(),
         Some("parked")
     );
     assert_eq!(waiting(&|_| {}).as_deref(), Some("question"));

@@ -42,7 +42,7 @@ load 'main'
 
   run t3_rows ''
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'requested row,unclear,untagged'
-  DISPATCH_PER_PASS=5 fill
+  fill
   assert_success
   assert_equal "$(pr_lane_keys)" 'requested row,untagged'
 }
@@ -71,7 +71,7 @@ load 'main'
   assert_equal "$(jq -r 'select(.state == "ready" and .worker == "tier3") | .key' <<<"$output" | paste -sd,)" 'shorter briefs,add a column,add a panel,add w,retire the hook,retire the timer'
   [ -z "$(ls "$AGENT_QUEUE_DIR/queued" 2>/dev/null)" ] || fail "fill --dry-run queued an item"
   [ "$(state_of 'shorter briefs')" = '- [ ]' ] || fail "fill --dry-run started a row"
-  DISPATCH_PER_PASS=3 fill
+  fill
   assert_success
   assert_equal "$(pr_lane_keys)" 'add a column,add a panel,shorter briefs'
   [ "$(state_of 'retire the hook')" = '- [ ]' ] || fail "a fourth row was started"
@@ -135,7 +135,7 @@ load 'main'
 {"verdicts":[{"project": "agent-runtime", "lane": "agent", "key": "fix it", "tier": 3, "size": "S", "area": "hooks", "clear": true, "agent_only": true, "verdict": "dispatch", "rule": "fits", "reason": "tier 3"},
 {"project": "agent-runtime", "lane": "agent", "key": "vague", "tier": 3, "size": "S", "area": "hooks", "clear": false, "agent_only": true, "verdict": "skip", "rule": "unclear", "reason": "not clear"}]}
 J
-  DISPATCH_PER_PASS=5 fill
+  fill
   assert_success
   # an untagged agent-runtime row goes to the judge as its tier-3 copy, so tier 3 is the highest it may dispatch at
   grep -qF '"key":"fix it"' "$NOTES_FIXTURE/prompt" || fail "$(cat "$NOTES_FIXTURE/prompt")"

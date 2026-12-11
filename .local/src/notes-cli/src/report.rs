@@ -19,8 +19,8 @@
 
 use crate::config::{Profile, INBOX_DIR};
 use crate::knowledge_gate::body;
-use crate::logging::Logger;
 use crate::md;
+use agent_core::cli::Logger;
 use anyhow::{bail, Context, Result};
 use chrono::{DateTime, FixedOffset, Local, NaiveDate};
 use serde_json::{json, Value};

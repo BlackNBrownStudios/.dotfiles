@@ -3,9 +3,13 @@
 # or person cuts a release. The rules (early, on time, the #urgent patch, carry,
 # promotion) are in `~/.local/src/docs/stages.md` "Release windows", Cut; the projects in
 # release-cut/projects.json.
+# The forge is the one the project's checkout lands on (so_forgejo_repo, agent-land's rule): GitHub
+# through gh, or Forgejo through the one Forgejo client (session-outcomes.sh so_forgejo_get), where
+# each read below has its own branch; Forgejo has no deployments API, so promote is GitHub's alone.
 # A timer, not an event: a sheet edit and a clock reaching the cut time have no event to wait on.
 # It waits on the cut run it dispatches, so the wave-roll step after it in the same release-window
-# pass sees the tag and rolls the sprint, with no pass in between.
+# pass sees the tag and rolls the sprint, with no pass in between; the run's budget counts from its
+# first job, not its wait for a runner (CUT_WAIT_FACTOR).
 #
 # Usage:
 #   agentctl-release-cut [--dry-run] [project]   # --dry-run: print what it would dispatch and file,
@@ -28,7 +32,16 @@ STATE="${AGENTCTL_INBOX:-$HOME/.local/state/agentctl/release-cut}"
 # Each cut workflow's budget: the repo's ci-budgets.json on its branch, `workflows.<stem>.jobs.*.p90` (minutes).
 BUDGETS=config/ci/ci-budgets.json
 # The wait on one cut run is this many times its budget, the hang guard ci.md gives timeout-minutes.
+# Like timeout-minutes, its clock starts when the run leaves the queue (a runner takes its first
+# job; a run already started when a pass finds it gets the wait from then): the wait for a runner
+# before that is bounded only by what STEP_TIMEOUT leaves after CUT_HEADROOM and this wait, at least
+# QUEUE_FLOOR (one read, taken from CUT_HEADROOM). A run still queued there is waited on next pass,
+# and FAILED once CUT_QUEUED_PASSES passes in a row found it queued, so a dead runner pool still
+# reads STALLED. Why: binks v1.13.2's green 17 s cut queued 9 min for a runner and read FAILED, so
+# the release-window pass went STALLED (2026-12-07, ar-8613).
 CUT_WAIT_FACTOR=3
+QUEUE_FLOOR=60
+CUT_QUEUED_PASSES=2
 # Seconds of STEP_TIMEOUT kept free after that wait: timeout's 30 s kill grace, then promote and any
 # project after this one.
 CUT_HEADROOM=300
@@ -42,8 +55,8 @@ NOW="${RELEASE_CUT_NOW:-$(date +%Y-%m-%dT%H:%M)}"
 
 # shellcheck source=/dev/null
 . "$HOOKS" || { echo "release-cut: cannot source $HOOKS" >&2; exit 1; }
-# shellcheck source=../lib/origin-repo.sh
-. "$(dirname "$(readlink -f "$0")")/../lib/origin-repo.sh"
+# shellcheck source=../lib/session-outcomes.sh
+. "$(dirname "$(readlink -f "$0")")/../lib/session-outcomes.sh"   # origin-repo.sh, so_forgejo_*
 # shellcheck source=../lib/dispatch-conf.sh
 . "$(dirname "$(readlink -f "$0")")/../lib/dispatch-conf.sh"   # dispatch_off_list, dispatch_off_project
 # shellcheck source=/dev/null
@@ -78,11 +91,33 @@ notify() {
   agent-notify -p high -d "release-cut:$1" -t "$2" "$3" >/dev/null 2>&1 || true
 }
 
-# repo_of PROJECT: the owner/name of its checkout's GitHub origin; the remote is the one record.
-repo_of() {
-  local dir
-  dir="$(project_repo_path "$1" 2>/dev/null)" && origin_on_github "$dir" && origin_repo "$dir"
+# FORGE_ERR: the forge's stderr from the last tag read (tag_on_origin, cut_tags), so the FAILED or
+# DEFERRED line names the cause. Transient errors are retried by the paced client before this point:
+# the gh wrapper (5xx, network, rate limit) or so_forgejo_get. Why: the line named no cause on 12-08 and 12-09 (ar-8614).
+FORGE_ERR="$(mktemp "${TMPDIR:-/tmp}/release-cut-err.XXXXXX")" || { echo "release-cut: mktemp failed" >&2; exit 1; }
+trap 'rm -f -- "$FORGE_ERR"' EXIT
+# forge_said: "; the forge said: <its first stderr line>", or nothing when it said nothing.
+forge_said() {
+  local l
+  l="$(grep -m 1 '[^[:space:]]' "$FORGE_ERR" 2>/dev/null)" && printf '; the forge said: %s' "$l"
+  return 0
 }
+
+# repo_of PROJECT: its checkout's repo on the forge it lands on, the remotes being the one record:
+# HOST/OWNER/REPO for Forgejo (so_forgejo_repo), else the owner/name of its GitHub origin. rc 2: it
+# lands on Forgejo, but no remote is on a host in SO_FORGEJO_HOSTS.
+repo_of() {
+  local dir rc=0
+  dir="$(project_repo_path "$1" 2>/dev/null)" || return 1
+  so_forgejo_repo "$dir" || rc=$?
+  [ "$rc" = 1 ] || return "$rc"
+  origin_on_github "$dir" && origin_repo "$dir"
+}
+
+# fj REPO: true for a Forgejo repo, which repo_of gives as HOST/OWNER/REPO (gh's own form for another host).
+fj() { [[ "$1" == */*/* ]]; }
+# FJ_DONE: a Forgejo run's status once it ended; its status is its result, and it has no conclusion.
+FJ_DONE='def done: (.status // "") | IN("success", "failure", "cancelled", "skipped");'
 
 # green_sha NAME REPO CFG: the commit the newest green full run on BRANCH tested. The run is the
 # config's `tests.workflow` whose title is `tests.title` (any title when it has none). With
@@ -91,9 +126,19 @@ repo_of() {
 # store, through the artifactStore lister its project-map tracker declares in its clone, else its
 # head (playground scripts/ci/tested-runs.py). A store that is not declared or cannot be read is no
 # green run: GitHub holds no tested-sha artifact since playground #3063, so the head alone may be untested.
-# A run list gh cannot give returns gh's exit (75: deferred).
+# A run list gh cannot give returns gh's exit (75: deferred). On Forgejo the run is the newest
+# successful one of that workflow on BRANCH, and it needs `tests.tested: "head"`: no store there
+# holds a tested-sha; a list Forgejo cannot give returns 1.
 green_sha() {
   local id head tested store runs
+  if fj "$2"; then
+    [ "$(jq -r '.tests.tested // empty' <<<"$3")" = head ] ||
+      { echo "release-cut: $1: a Forgejo repo has no tested-sha store, so its tests need \"tested\": \"head\"" >&2; return 1; }
+    runs="$(so_forgejo_get "$2" "actions/runs?workflow_id=$(jq -r '.tests.workflow' <<<"$3")&status=success&ref=refs/heads/$BRANCH&limit=50")" || return 1
+    jq -r --arg t "$(jq -r '.tests.title // empty' <<<"$3")" --arg w "$(jq -r '.tests.workflow' <<<"$3")" \
+      'first(.workflow_runs[]? | select((.workflow_id // $w) == $w and ($t == "" or .title == $t))) | .commit_sha // empty' <<<"$runs" || return 1
+    return 0
+  fi
   runs="$(gh run list -R "$2" --workflow "$(jq -r '.tests.workflow' <<<"$3")" --branch "$BRANCH" --status success -L 40 \
     --json databaseId,displayTitle,headSha)" || return
   read -r id head < <(jq -r --arg t "$(jq -r '.tests.title // empty' <<<"$3")" \
@@ -109,10 +154,21 @@ green_sha() {
   printf '%s' "${tested:-$head}"
 }
 
-# tag_on_origin REPO TAG: 0 when it exists, 1 when not, 2 when GitHub could not say, 75 when gh deferred the read.
+# tag_on_origin REPO TAG: 0 when it exists, 1 when not, 2 when the forge could not say, 75 when gh deferred the read.
 tag_on_origin() {
   local n
-  n="$(gh api "repos/$1/git/matching-refs/tags/$2" --jq "[.[] | select(.ref == \"refs/tags/$2\")] | length")" || { [ "$?" != 75 ] || return 75; return 2; }
+  if fj "$1"; then
+    # curl's own error line carries the status; the body stays so_forgejo_get's, for its proxy retry.
+    : > "$FORGE_ERR"
+    n="$(so_forgejo_get "$1" "tags/$2" 2>&1 >/dev/null)" && return 0
+    [[ "$n" == *"returned error: 404"* ]] && return 1
+    printf '%s\n' "$n" > "$FORGE_ERR"
+    return 2
+  fi
+  n="$(gh api "repos/$1/git/matching-refs/tags/$2" --jq "[.[] | select(.ref == \"refs/tags/$2\")] | length" 2>"$FORGE_ERR")"
+  local rc=$?
+  cat "$FORGE_ERR" >&2 # the whole message still reaches the journal; the FAILED line keeps its first line
+  [ "$rc" = 0 ] || { [ "$rc" != 75 ] || return 75; return 2; }
   [ "$n" -gt 0 ]
 }
 
@@ -123,8 +179,12 @@ tag_on_origin() {
 # roll after it; a dry run notes either in `note`.
 bound_wait() {
   local name="$1" ver="$2" repo="$3" wf="$4" why="$5" left budgets
-  budgets="$(gh api "repos/$repo/contents/$BUDGETS?ref=$BRANCH" -H 'Accept: application/vnd.github.raw' 2>/dev/null)" ||
-    [ "$?" != 75 ] || { fail_rc 75 "$name $ver: cannot read $BUDGETS on $repo, so the wait on its $wf run has no bound yet ($why)"; return 1; }
+  if fj "$repo"; then
+    budgets="$(so_forgejo_get "$repo" "raw/$BUDGETS?ref=$BRANCH" 2>/dev/null)" || budgets=""
+  else
+    budgets="$(gh api "repos/$repo/contents/$BUDGETS?ref=$BRANCH" -H 'Accept: application/vnd.github.raw' 2>/dev/null)" ||
+      [ "$?" != 75 ] || { fail_rc 75 "$name $ver: cannot read $BUDGETS on $repo, so the wait on its $wf run has no bound yet ($why)"; return 1; }
+  fi
   # bounded: a numeric setting
   cutwait="$(jq -e --arg w "${wf%.*}" --argjson f "$CUT_WAIT_FACTOR" \
     '[.workflows[$w].jobs[]?.p90 | numbers] | select(length > 0) | add * 60 * $f | ceil' <<<"$budgets")" || cutwait=""
@@ -143,50 +203,86 @@ bound_wait() {
   return 1
 }
 
-# await_cut NAME VER REPO WF ID WHY: wait up to `cutwait` seconds on the WF run ID through
-# gh-run-wait (the one run waiter), so the wave-roll step after this one sees its tag. 0 only
-# when the run succeeded and VER's tag is on origin.
+# await_cut NAME VER REPO WF ID WHY: wait on the WF run ID through gh-run-wait (the one run waiter),
+# so the wave-roll step after this one sees its tag: first until it leaves the queue (the bound in
+# CUT_WAIT_FACTOR's comment; STATE/queued/NAME@VER counts the passes in a row that found run ID
+# still queued), then up to `cutwait` seconds. 0 only when the run succeeded and VER's tag is on origin.
 await_cut() {
-  local name="$1" ver="$2" repo="$3" wf="$4" id="$5" why="$6" rc
-  GH_REPO="$repo" timeout -k 30 "$cutwait" gh-run-wait "$id" "$wf $name $ver"
+  local name="$1" ver="$2" repo="$3" wf="$4" id="$5" why="$6" rc left queued=() start=$SECONDS n
+  local qmark="$STATE/queued/$name@$ver"
+  if [ -n "${STEP_TIMEOUT:-}" ]; then
+    left=$((STEP_TIMEOUT - SECONDS - CUT_HEADROOM - cutwait))
+    queued=(timeout -k 30 "$((left > QUEUE_FLOOR ? left : QUEUE_FLOOR))")
+  fi
+  GH_REPO="$repo" "${queued[@]}" gh-run-wait --started "$id" "$wf $name $ver"
   rc=$?
+  case "$rc" in
+    0) rm -f "$qmark"
+       GH_REPO="$repo" timeout -k 30 "$cutwait" gh-run-wait "$id" "$wf $name $ver"
+       rc=$? ;;
+    124 | 137 | 4)
+       n=1
+       [ "$(cut -f1 "$qmark" 2>/dev/null)" != "$id" ] || n=$(($(cut -f2 "$qmark") + 1))
+       mkdir -p "${qmark%/*}" && printf '%s\t%s\n' "$id" "$n" > "$qmark"
+       if [ "$n" -ge "$CUT_QUEUED_PASSES" ]; then
+         fail "$name $ver: the $wf run $id is still queued, waiting for a runner, on $n passes in a row; is its runner pool up? ($why)"
+       else
+         actions+=("$name $ver queued")
+         log "$name $ver: the $wf run $id still queued after $(((SECONDS - start) / 60)) min, waiting for a runner; the next pass waits on it ($why)"
+       fi
+       return 1 ;;
+  esac
   case "$rc" in
     0) tag_on_origin "$repo" "$PREFIX$ver"
        case $? in
          0) actions+=("$name $ver tagged"); log "the $wf run $id for $name $ver succeeded; the roll follows its tag ($why)"; return 0 ;;
-         75) fail_rc 75 "$name $ver: the $wf run $id succeeded; its $PREFIX$ver tag is read next pass ($why)" ;;
-         *) fail "$name $ver: the $wf run $id succeeded, but no $PREFIX$ver tag is on origin ($why)" ;;
+         75) fail_rc 75 "$name $ver: the $wf run $id succeeded; its $PREFIX$ver tag is read next pass ($why)$(forge_said)" ;;
+         1) fail "$name $ver: the $wf run $id succeeded, but no $PREFIX$ver tag is on origin ($why)" ;;
+         *) fail "$name $ver: the $wf run $id succeeded, but whether its $PREFIX$ver tag is on origin cannot be read ($why)$(forge_said)" ;;
        esac ;;
     1) fail "$name $ver: the $wf run $id ended without success and made no tag ($why)"
        notify "cutfailed-$name@$ver" "release cut failed: $name $ver" "the $wf run $id for $name $ver ended without success and made no tag; the next green run retries it." ;;
     75) fail_rc 75 "$name $ver: cannot read the $wf run $id; the next pass waits on it in flight ($why)" ;;
-    # timeout's 124, its KILL after the grace (137), or gh-run-wait's own guard (4).
-    124 | 137 | 4) fail "$name $ver: the $wf run $id still runs after $((cutwait / 60)) min, $CUT_WAIT_FACTOR times its budget; the next pass waits on it ($why)" ;;
+    # timeout's 124, its KILL after the grace (137), or gh-run-wait's own guard (4), all once the run started.
+    124 | 137 | 4) fail "$name $ver: the $wf run $id still runs $((cutwait / 60)) min after this pass saw it start, $CUT_WAIT_FACTOR times its budget; the next pass waits on it ($why)" ;;
     *) fail "$name $ver: cannot read the $wf run $id (gh-run-wait exit $rc) ($why)" ;;
   esac
   return 1
 }
 
 # cut_inputs_changed REPO WF CFG HEAD: print, space-separated, the files BRANCH changed since HEAD (the
-# BRANCH commit a failed cut run read) under what the cut reads from BRANCH: its workflow file and the
-# config's `cut_inputs` prefixes. Empty when none changed, HEAD is unknown or GitHub cannot say, so
-# a failed cut then waits for a newer green run as before; 75 when gh deferred the compare, so the
-# caller holds the pass. It reads the compare's first page (300 files): a fix past it is missed.
+# BRANCH commit a failed cut run read) under what the cut reads from BRANCH: its workflow file
+# (.github/workflows/WF, on Forgejo .forgejo/workflows/WF) and the config's `cut_inputs` prefixes.
+# Empty when none changed, HEAD is unknown or the forge cannot say, so a failed cut then waits for a
+# newer green run as before; 75 when gh deferred the compare, so the caller holds the pass. It reads
+# the compare's first page (300 files on GitHub): a fix past it is missed.
 cut_inputs_changed() {
-  local repo="$1" wf="$2" cfg="$3" head="$4" pre
+  local repo="$1" wf="$2" cfg="$3" head="$4" pre sel out
   [ -n "$head" ] && [ "$head" != - ] || return 0
-  pre="$(jq -c --arg w ".github/workflows/$wf" '[$w] + [.cut_inputs[]?]' <<<"$cfg")" || return 0
-  gh api "repos/$repo/compare/$head...$BRANCH" \
-    --jq "[.files[]?.filename | select(. as \$f | $pre | any(. as \$p | \$f | startswith(\$p)))] | join(\" \")" \
-    && return 0
-  [ "$?" != 75 ] || return 75
+  pre="$(jq -c --arg w "$(fj "$repo" && echo .forgejo || echo .github)/workflows/$wf" '[$w] + [.cut_inputs[]?]' <<<"$cfg")" || return 0
+  sel="[.files[]?.filename | select(. as \$f | $pre | any(. as \$p | \$f | startswith(\$p)))] | join(\" \")"
+  if fj "$repo"; then
+    out="$(so_forgejo_get "$repo" "compare/$head...$BRANCH")" && jq -r "$sel" <<<"$out" && return 0
+  else
+    gh api "repos/$repo/compare/$head...$BRANCH" --jq "$sel" && return 0
+    [ "$?" != 75 ] || return 75
+  fi
   log "cannot compare $repo $head...$BRANCH, so no re-send of the failed cut" >&2
 }
 
 # cut_runs REPO WF: "<runs in flight> <the first one's id or 0> <newest head> <newest conclusion>" of WF's
 # last 20 runs (the conclusion last: it is empty for a run in flight); gh's exit when it cannot list
-# them (75: deferred), which is also how a workflow not on the branch yet answers.
+# them (75: deferred), which is also how a workflow not on the branch yet answers. On Forgejo the id is
+# the run's number (index_in_repo, what gh-run-wait reads), its commit the head, its ended status the
+# conclusion; a list Forgejo cannot give is 1.
 cut_runs() {
+  local out
+  if fj "$1"; then
+    out="$(so_forgejo_get "$1" "actions/runs?workflow_id=$2&limit=20")" || return 1
+    jq -r --arg w "$2" "$FJ_DONE"' [.workflow_runs[]? | select((.workflow_id // $w) == $w)] | (.[0] // {}) as $n
+      | "\([.[] | select(done | not)] | length) \((first(.[] | select(done | not)) | .index_in_repo) // 0) \($n.commit_sha // "-") \(if ($n | done) then $n.status else "" end)"' <<<"$out" || return 1
+    return 0
+  fi
   gh run list -R "$1" --workflow "$2" -L 20 --json databaseId,status,conclusion,headSha \
     --jq '"\([.[] | select(.status != "completed")] | length) \((first(.[] | select(.status != "completed")) | .databaseId) // 0) \(.[0].headSha // "-") \(.[0].conclusion // "")"'
 }
@@ -201,7 +297,7 @@ cut_release() {
   tag_on_origin "$repo" "$PREFIX$ver"; rc=$?
   case $rc in
     0) say "$name $ver: tag already on origin, nothing to cut ($why)"; return 0 ;;
-    2 | 75) fail_rc "$rc" "$name $ver: cannot ask GitHub whether tag $PREFIX$ver exists"; return 1 ;;
+    2 | 75) fail_rc "$rc" "$name $ver: cannot ask $(fj "$repo" && echo Forgejo || echo GitHub) whether tag $PREFIX$ver exists$(forge_said)"; return 1 ;;
   esac
   sha="$(green_sha "$name" "$repo" "$cfg")" && [ -n "$sha" ] || {
     fail_rc "$?" "$name $ver: no green $tt run on $BRANCH to cut at ($why)" &&
@@ -257,31 +353,56 @@ cut_release() {
     actions+=("would cut $name $ver")
     return 0
   fi
-  if out="$(gh workflow run "$wf" -R "$repo" --ref "$BRANCH" -f version="${ver#v}" -f sha="$sha")"; then
+  id="$(dispatch_cut "$repo" "$wf" "$ver" "$sha")"; rc=$?
+  if [ "$rc" = 0 ]; then
     mkdir -p "$STATE/cuts" && printf '%s\t%s\t%s\n' "$sha" "$NOW" "$resends" > "$mark"
     dispatched=$((dispatched + 1)); actions+=("cut $name $ver")
     log "dispatched $wf for $name $ver at ${sha:0:10} ($why)"
     agent-notify -t "release cut: $name $ver" "$wf dispatched at ${sha:0:10}: $why." >/dev/null 2>&1 || true
-    # gh prints the run it created; with none to follow, the next pass waits on it in flight.
-    id="$(grep -m 1 -oE '/actions/runs/[0-9]+' <<<"$out")"
-    [ -n "$id" ] || { fail "$name $ver: gh printed no run URL for the $wf dispatch, so this pass cannot wait on it ($why)"; return 1; }
-    await_cut "$name" "$ver" "$repo" "$wf" "${id##*/}" "$why"
+    # The forge names the run it created; with none to follow, the next pass waits on it in flight.
+    [ -n "$id" ] || { fail "$name $ver: $(fj "$repo" && echo 'Forgejo returned no run_number' || echo 'gh printed no run URL') for the $wf dispatch, so this pass cannot wait on it ($why)"; return 1; }
+    await_cut "$name" "$ver" "$repo" "$wf" "$id" "$why"
   else
-    fail_rc "$?" "$name $ver: gh workflow run $wf failed ($why)"
+    fail_rc "$rc" "$name $ver: $(fj "$repo" && echo "the Forgejo dispatch of $wf failed: $id" || echo "gh workflow run $wf failed") ($why)"
     return 1
   fi
 }
 
+# dispatch_cut REPO WF VER SHA: send WF on BRANCH with inputs version and sha, and print the id of
+# the run it created (gh's run URL; Forgejo's run_number, from return_run_info), empty when the forge
+# named none. On a failure the forge's exit, and Forgejo's message on stdout.
+dispatch_cut() {
+  local out rc
+  if fj "$1"; then
+    out="$(so_forgejo_get "$1" "actions/workflows/$2/dispatches" -X POST -H 'Content-Type: application/json' \
+      -d "$(jq -nc --arg r "$BRANCH" --arg v "${3#v}" --arg s "$4" '{ref: $r, inputs: {version: $v, sha: $s}, return_run_info: true}')")"; rc=$?
+    # A failed POST names its cause: Forgejo's message, else the body's first line (a proxy page).
+    jq -r "if $rc == 0 then .run_number else .message end // empty" <<<"$out" 2>/dev/null ||
+      { [ "$rc" = 0 ] || head -n 1 <<<"$out"; }
+    return "$rc"
+  fi
+  out="$(gh workflow run "$2" -R "$1" --ref "$BRANCH" -f version="${3#v}" -f sha="$4")" || return
+  out="$(grep -m 1 -oE '/actions/runs/[0-9]+' <<<"$out")"
+  printf '%s\n' "${out##*/}"
+}
+
 # patch_ready NAME VER REPO CFG FIXES: 0 when the newest green full run on BRANCH contains every
 # FIXES `id=commit` (closed #urgent interrupt rows and their merge commits), so a patch cut ships
-# them all; 1 while one is not in a green run yet, or GitHub cannot say.
+# them all; 1 while one is not in a green run yet, or the forge cannot say.
 patch_ready() {
   local name="$1" ver="$2" repo="$3" cfg="$4" fix sha st
   sha="$(green_sha "$name" "$repo" "$cfg")" && [ -n "$sha" ] || return 1
   for fix in $5; do
-    # ahead or identical: the green commit has the fix; behind or diverged: not yet.
-    st="$(gh api "repos/$repo/compare/${fix#*=}...$sha" --jq '.status')" \
-      || { fail_rc "$?" "$name $ver: cannot compare #urgent fix ${fix%%=*} (${fix#*=}) with green ${sha:0:10}"; return 1; }
+    if fj "$repo"; then
+      # Forgejo's compare has no status: the green commit has the fix when the fix adds no commit to it.
+      st="$(so_forgejo_get "$repo" "compare/$sha...${fix#*=}" |
+        jq -er '.total_commits | numbers | if . == 0 then "identical" else "behind" end')" \
+        || { fail "$name $ver: cannot compare #urgent fix ${fix%%=*} (${fix#*=}) with green ${sha:0:10}"; return 1; }
+    else
+      # ahead or identical: the green commit has the fix; behind or diverged: not yet.
+      st="$(gh api "repos/$repo/compare/${fix#*=}...$sha" --jq '.status')" \
+        || { fail_rc "$?" "$name $ver: cannot compare #urgent fix ${fix%%=*} (${fix#*=}) with green ${sha:0:10}"; return 1; }
+    fi
     case "$st" in
       ahead | identical) ;;
       *) say "$name $ver: #urgent fix ${fix%%=*} landed, waiting for a green full run that contains ${fix#*=}"; return 1 ;;
@@ -290,10 +411,13 @@ patch_ready() {
 }
 
 # cut_tags REPO VER: the tags VER's cut put on origin (VER and each VER-<game><n>), one a line,
-# none when it made none; gh's exit when GitHub could not say (75: deferred).
+# none when it made none; gh's exit when GitHub could not say (75: deferred), its stderr in FORGE_ERR.
 cut_tags() {
   local refs
-  refs="$(gh api "repos/$1/git/matching-refs/tags/$2")" || return
+  refs="$(gh api "repos/$1/git/matching-refs/tags/$2" 2>"$FORGE_ERR")"
+  local rc=$?
+  cat "$FORGE_ERR" >&2 # as in tag_on_origin
+  [ "$rc" = 0 ] || return "$rc"
   jq -r --arg v "$2" '.[]?.ref | ltrimstr("refs/tags/") | select(. == $v or startswith($v + "-"))' <<<"$refs"
 }
 
@@ -303,12 +427,14 @@ cut_tags() {
 # no beta proof gets none; each failed beta deployment is logged once as not shipped on this
 # version (release.md, Tags and versions), and a rerun that goes green promotes it. An older
 # version is not promoted: the newer cut replaces it on beta, and newest-wins keeps it there.
+# Forgejo has no deployments API, so a Forgejo project gets no promotion.
 promote() {
   local name="$1" repo="$2" cfg="$3" suffix mark item ver tags="" tag env target id build state rc
   suffix="$(jq -r '.promote.deployment_suffix // empty' <<<"$cfg")"
   [ -n "$suffix" ] || return 0
+  ! fj "$repo" || { say "$name: Forgejo has no deployments API, so promote.deployment_suffix is skipped and no promotion is filed"; return 0; }
   while IFS= read -r ver; do
-    tags="$(cut_tags "$repo" "$PREFIX$ver")" || { fail_rc "$?" "$name $ver: cannot list its tags on $repo, so no promotion is checked"; return 1; }
+    tags="$(cut_tags "$repo" "$PREFIX$ver")" || { fail_rc "$?" "$name $ver: cannot list its tags on $repo, so no promotion is checked$(forge_said)"; return 1; }
     [ -z "$tags" ] || break
   done < <(for mark in "$STATE"/cuts/"$name"@*; do [ -f "$mark" ] && printf '%s\n' "${mark##*@}"; done | sort -rV)
   [ -n "$tags" ] || return 0
@@ -377,7 +503,14 @@ while IFS= read -r name; do
   # tag of version v1.2.0 is <tag_prefix>v1.2.0 (binks: binks-v1.2.0). Globals the functions read.
   BRANCH="$(project_field "$name" branch)"; BRANCH="${BRANCH:-main}"
   PREFIX="$(jq -r '.tag_prefix // empty' <<<"$cfg")"
-  repo="$(repo_of "$name")" || { fail "$name: no GitHub origin for its checkout"; continue; }
+  repo="$(repo_of "$name")" || {
+    case $? in
+      2) fail "$name: its checkout lands on Forgejo, but no remote is on a host in SO_FORGEJO_HOSTS" ;;
+      *) fail "$name: no GitHub origin for its checkout" ;;
+    esac
+    continue
+  }
+  ! fj "$repo" || so_forgejo_auth "$repo" || { fail "$name: $SO_FORGEJO_ERR"; continue; }
   # `.windows`, not `.sprints`: every project's open window, focus or not. `.sprints` lists a
   # #prio/focus project's alone, so a project out of focus went uncut (ar-6978).
   profile="$(jq -r --arg p "$name" 'first(.windows[]? | select(.project == $p) | .profile) // empty' <<<"$BOARD")"

@@ -1,7 +1,7 @@
 //! The stage registry and the ingest record: the registry check, the one pass over the record, the
 //! 24h flow over it, and the intake runner's passes.
 
-use super::{digits_n, epoch, num, obj, tally};
+use super::{digits_n, epoch, num, tally};
 use crate::clock;
 use crate::json::{self, Value};
 use std::collections::HashSet;
@@ -145,7 +145,7 @@ fn ledger_spec(x: &Value) -> Option<Value> {
         && field(l, "stage")?.as_str().is_some()
         && l.at("action").as_str().is_some()
         && lists_ok(l);
-    ok.then(|| obj(vec![("id", id.clone()), ("ledger", l.clone())]))
+    ok.then(|| Value::obj(vec![("id", id.clone()), ("ledger", l.clone())]))
 }
 
 fn unique_ids(xs: &[Value]) -> bool {
@@ -160,14 +160,14 @@ fn arrows_of(raw: &[Value]) -> Option<(Vec<Value>, Vec<Value>)> {
     let mut arrows = Vec::new();
     for a in raw {
         let l = field(a, "ledger")?;
-        stages.push(obj(vec![
+        stages.push(Value::obj(vec![
             ("id", field(a, "id")?.clone()),
             ("from", a.at("from").clone()),
             ("to", a.at("to").clone()),
         ]));
         let fwd = field(l, "forward")?;
         if field(l, "stage")?.as_str().is_some() && matches!(fwd, Value::Arr(f) if !f.is_empty()) {
-            arrows.push(obj(vec![
+            arrows.push(Value::obj(vec![
                 ("id", a.at("id").clone()),
                 ("stage", l.at("stage").clone()),
                 ("forward", fwd.clone()),
@@ -294,7 +294,7 @@ fn keep_steps(line: &str, steps: &mut Option<Vec<Value>>) -> Option<Value> {
                 if v.at("stage").as_str() == Some("intake")
                     || v.at("action").as_str() == Some("land-failed")
                 {
-                    out.push(obj(vec![
+                    out.push(Value::obj(vec![
                         ("ts", v.at("ts").clone()),
                         ("action", v.at("action").clone()),
                         ("text", v.at("text").clone()),
@@ -388,7 +388,7 @@ fn doors(ev: &[Value], runners: &HashSet<String>) -> Value {
             .then_with(|| a.0.as_bytes().cmp(b.0.as_bytes()))
     });
     let row = |(d, rows, lines): (String, usize, usize)| {
-        obj(vec![
+        Value::obj(vec![
             ("door", Value::Str(d)),
             ("rows", num(rows as f64)),
             ("lines", num(lines as f64)),
@@ -460,7 +460,7 @@ fn moves(ev: &[Value], reg: &Reg) -> Value {
 
 /// {doors, out, loops, exits, arrows} over the 24h of events.
 pub(super) fn flow(ev: &[Value], reg: &Reg, runners: &HashSet<String>) -> Value {
-    obj(vec![
+    Value::obj(vec![
         ("doors", doors(ev, runners)),
         ("out", outs(ev)),
         ("loops", counts(ev, &reg.loops)),
@@ -536,7 +536,7 @@ pub(super) fn intake(s: &IntakeState, t: i64) -> Value {
             )),
         ),
     };
-    obj(vec![
+    Value::obj(vec![
         ("why", tally(why)),
         ("stopped_min", num(stopped)),
         ("held", held),
@@ -550,7 +550,12 @@ mod tests {
 
     #[test]
     fn out_kind_reads_the_moved_drops() {
-        let k = |why: &str| out_kind(&obj(vec![("action", st("dropped")), ("why", st(why))]));
+        let k = |why: &str| {
+            out_kind(&Value::obj(vec![
+                ("action", st("dropped")),
+                ("why", st(why)),
+            ]))
+        };
         assert_eq!(k("dup: ar-1"), Some("dup"));
         assert_eq!(k("dropped: moved to ar-2"), Some("moved"));
         assert_eq!(k("dropped: movedx"), Some("dropped"));
