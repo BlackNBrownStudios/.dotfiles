@@ -486,14 +486,12 @@ trainee_floor_start() {
   trainee_floor_why; why=$FLOOR_WHY
   # A shut floor is no dry pool: its hold or gate is what starved and the Stopped line name.
   [ -z "$why" ] || { rm -f "$TRAINEE_DRY"; trainee_floor_log "shut, $why"; return "$FLOOR_SHUT"; }
-  # Before any count of waiting diffs: a row no batch review can get its diff for holds no slot and waits on nothing.
-  trainee_send_back_lost
+  trainee_send_back_lost   # before any count of waiting diffs: a row whose diff no batch review can get waits on nothing
   # The batch review and a trainee PR's owner run on claude, which this machine's load (machine_here_why)
   # and unreadable account usage hold, and the trainee's own gate skips: start_item would settle the
   # whole pass BLOCKED on it. With no account room the owner waits in route and the batch review goes
   # to reviewer_fallback (trainee_reviewer_pin).
-  local cwhy
-  cwhy=$(machine_here_why)
+  local cwhy; cwhy=$(machine_here_why)
   [ -n "$cwhy" ] || cwhy=$(acct_room; [ $? = 2 ] && printf 'account usage unreadable (%s)' "$ACCT_WHY")
   if [ -n "$cwhy" ]; then rc=$FLOOR_SHUT
     [ -z "$(trainee_waiting)$(trainee_land_items)" ] || say "trainee floor: the batch review and a trainee PR's owner (claude) wait: $cwhy; the trainee slots still fill"
