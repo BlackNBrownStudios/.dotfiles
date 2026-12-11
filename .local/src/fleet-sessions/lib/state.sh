@@ -657,9 +657,11 @@ held_item_now() {
   while IFS= read -r slug; do
     [ -n "$slug" ] || continue
     IFS=$'\t' read -r st host last < <("${AGENT_QUEUE:-agent-queue}" show "$slug" --json 2>/dev/null \
-      | jq -r '[.state // "", .host // "", (.sessions // "" | split(" ") | map(select(. != "")) | last // "")] | @tsv' 2>/dev/null) || continue
-    [ -n "$st" ] || continue
-    [ "$st" = running ] && { [ -z "$host" ] || [ "$host" = "${FLEET_HOST:-}" ] || [ "$last" = "${CLOSE_SELF:-}" ]; } \
+      | jq -r '[.state, .host, (.sessions // "" | split(" ") | map(select(. != "")) | last)]
+               | map(. // "" | if . == "" then "-" else . end) | @tsv' 2>/dev/null) || continue
+    # Empty fields read "-": a tab IFS folds an empty field and shifts the later ones left.
+    [ "$st" != - ] || continue
+    [ "$st" = running ] && { [ "$host" = - ] || [ "$host" = "${FLEET_HOST:-}" ] || [ "$last" = "${CLOSE_SELF:-}" ]; } \
       || moved_slugs+=("$slug")
   done < <(jq -r '(.blockers // [])[] | capture("^its item (?<s>[^ ]+) (is running here|is still open with every phase done or queued|waits until watch [^ ]+ reads OK, every phase done or queued|failed: its PR [^ ]+ closed without merging)$").s' <<<"$row" 2>/dev/null)
   [ ${#moved_slugs[@]} -gt 0 ] || { printf '%s\n' "$row"; return 0; }

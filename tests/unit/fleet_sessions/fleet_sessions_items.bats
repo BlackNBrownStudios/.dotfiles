@@ -980,10 +980,11 @@ load 'common'
   run item_of "running${t}lab:s1${t}sid-9${t}a${t}0${t}-${t}-${t}cachyos-x8664-main" sid-9 lab:s1 1 "$start"
   assert_output 'own:a'
   # a recycled tmux name on another machine, joined by the name alone, is no match, running or done
+  # (assert_output - reads its expected text from stdin, so the bare "-" answer is compared by hand)
   run item_of "running${t}lab:s1${t}-${t}a${t}0${t}-${t}-${t}hp-victus" sid-9 lab:s1 1 "$start"
-  assert_output '-'
+  [ "$output" = - ]
   run item_of "done${t}lab:s1${t}-${t}a${t}1500${t}-${t}ok${t}hp-victus" sid-9 lab:s1 1 "$start"
-  assert_output '-'
+  [ "$output" = - ]
   # joined by an older session id while a newer session on the peer holds it: moved on
   run item_of "waiting${t}lab:s1${t}sid-9 sid-8${t}a${t}0${t}-${t}-${t}hp-victus" sid-9 razer-laptop@lab:s1 1 "$start"
   assert_output 'moved:a moved on (waiting in lab:s1)'
