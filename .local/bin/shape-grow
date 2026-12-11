@@ -104,6 +104,10 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'lib'))
 from rust_tests import heads_test_module, is_rust_test_file  # noqa: E402
 
+# Every git call below reads the local object store only: in a blob:none partial clone git would otherwise fetch
+# each missing blob on its own, which hung agent-land for 2h+ (ar-8985). A blob it lacks reads as missing or errors.
+os.environ['GIT_NO_LAZY_FETCH'] = '1'
+
 LIMIT = 150
 COPY_CONF = '.config/shape-grow/copy.conf'
 SIZE_CONF = '.config/shape-grow/size.conf'
@@ -158,6 +162,8 @@ def git(args, cwd, **kw):
 
 def blob(ref, path, cwd):
     r = git(['show', f'{ref}:{path}'], cwd)
+    if r.returncode != 0 and 'bad object' in r.stderr:  # the path is there, its blob is not: a partial clone
+        raise RuntimeError(f'{ref}:{path} is not in this partial clone: fetch it first')
     return r.stdout if r.returncode == 0 and '\0' not in r.stdout else ''
 
 
@@ -416,21 +422,46 @@ def parse_copy_conf(text):
     return conf
 
 
-def code_tree(ref, cwd, skip, stock=False):
+def local_blob_sizes(cwd, shas):
+    """sha -> size for each blob this clone already holds, from one `git cat-file --batch-check`. A blob a
+    blob:none partial clone lacks is absent from the result (the tool never lazy-fetches, see GIT_NO_LAZY_FETCH)."""
+    p = subprocess.run(['git', '-C', cwd, 'cat-file', '--batch-check'], input=''.join(s + '\n' for s in shas).encode(),
+                       capture_output=True)
+    lines = p.stdout.decode().split('\n')[:-1]
+    if p.returncode != 0 or len(lines) != len(shas):
+        raise RuntimeError(f'git cat-file --batch-check: {p.stderr.decode(errors="replace").strip() or "short output"}')
+    out = {}
+    for line in lines:
+        f = line.split()
+        if len(f) == 3 and f[1] == 'blob':
+            out[f[0]] = int(f[2])
+    return out
+
+
+def code_tree(ref, cwd, skip, stock=False, missing=None):
     """path -> (lang, text) for every code file at <ref>, read in one `git cat-file --batch`; a blob
-    over MAX_BLOB is never read. With stock, a TypeScript, JavaScript or C# file is read too, as lang 'x'."""
-    r = git(['ls-tree', '-r', '-z', '-l', '--full-tree', ref], cwd)
+    over MAX_BLOB is never read. With stock, a TypeScript, JavaScript or C# file is read too, as lang 'x'.
+    Blobs come from the local object store only. One a partial clone lacks is appended to `missing` (paths)
+    when the caller passes a list; with none, it raises, so a count never shrinks without an error."""
+    r = git(['ls-tree', '-r', '-z', '--full-tree', ref], cwd)
     if r.returncode != 0:
         raise RuntimeError(f'git ls-tree {ref}: {r.stderr.strip()}')
-    entries = []
+    cands = []
     for rec in r.stdout.split('\0'):
         if not rec:
             continue
         meta, path = rec.split('\t', 1)
-        mode, typ, sha, size = meta.split()
-        if typ == 'blob' and mode != '120000' and int(size) <= MAX_BLOB and not is_rust_test_file(path) \
+        mode, typ, sha = meta.split()
+        if typ == 'blob' and mode != '120000' and not is_rust_test_file(path) \
                 and not any(fnmatch.fnmatchcase(path, g) for g in skip):
-            entries.append((path, sha))
+            cands.append((path, sha))
+    sizes = local_blob_sizes(cwd, sorted({s for _, s in cands}))
+    gone = [path for path, sha in cands if sha not in sizes]
+    if gone and missing is None:
+        raise RuntimeError(f'{len(gone)} blobs at {ref} are not in this clone (a partial clone): fetch them first')
+    if missing is not None:
+        missing += gone
+    entries = [(path, sha) for path, sha in cands if sha in sizes and sizes[sha] <= MAX_BLOB]
     out = {}
     if not entries:
         return out
@@ -666,7 +697,12 @@ def copy_hits(files, base, head, cwd, conf_text=None):
     if not text:
         return []
     conf = parse_copy_conf(text)
-    tree = code_tree(head, cwd, conf['skip'])
+    gone = []
+    tree = code_tree(head, cwd, conf['skip'], missing=gone)
+    unread = sorted({p for _, p in files} & set(gone))
+    if unread:
+        raise RuntimeError(f'{len(unread)} changed files are not in this partial clone, so their copies cannot be checked: '
+                           + ' '.join(unread[:5]))
     moved_c = moved_consts(files, base, head, cwd)
     moved = set(moved_lengths(files, base, head, cwd))  # a function the change took out of a file it touches is moved, not copied
     files = [(w, p) for w, p in files if p in tree]
