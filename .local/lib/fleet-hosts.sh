@@ -260,8 +260,8 @@ _fh_wedge_mark() { [ -z "${FLEET_SSH_WEDGED_DIR:-}" ] || printf '%s/%s' "$FLEET_
 # marker for a caller that places work (fleet-dispatch's host_why). Like _fh_ssh, it reads markers only
 # with a positive FLEET_SSH_DEADLINE; rc 1 for a worker not marked, not in the roster, or a run with no wedged dir.
 fleet_host_wedged() {
-  local dest
-  [[ ${FLEET_SSH_DEADLINE:-0} =~ ^[0-9]+$ ]] && [ "${FLEET_SSH_DEADLINE:-0}" -gt 0 ] || return 1
+  local dest d=${FLEET_SSH_DEADLINE:-0}   # mechanism: 0 is no deadline, as in _fh_ssh
+  [[ $d =~ ^[0-9]+$ ]] && [ "$d" -gt 0 ] || return 1
   [ -d "${FLEET_SSH_WEDGED_DIR:-}" ] && [ -n "$(ls -A "$FLEET_SSH_WEDGED_DIR" 2>/dev/null)" ] || return 1
   dest=$(fleet_host "$1" | jq -r '.dest' 2>/dev/null) && [ -n "$dest" ] && [ -e "$(_fh_wedge_mark "$dest")" ]
 }
