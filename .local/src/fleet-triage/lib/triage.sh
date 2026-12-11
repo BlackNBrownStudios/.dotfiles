@@ -649,7 +649,9 @@ triage_snap() {
 triage_hold_rows() {
   local landed line
   [ "${TRIAGE_ITEMS_READ:-}" = 1 ] && [ -n "${TRIAGE_HOLDS:-}" ] || return 0
-  landed=$(jq -r "$JQ_LIB"'.[] | select(landed) | (.title // "" | ascii_downcase) | select(startswith("fix(hold): ci-"))' <<<"$TRIAGE_ITEMS")
+  # an unreadable read files every hold, as before this skip existed, and says so
+  landed=$(jq -r "$JQ_LIB"'.[] | select(landed) | (.title // "" | tostring | ascii_downcase) | select(startswith("fix(hold): ci-"))' <<<"$TRIAGE_ITEMS") ||
+    { landed=; say "triage: cannot read the landed items, so a ci hold with a landed fix is filed again" >&2; }
   jq -r --arg landed "$landed" "$JQ_LIB"'(.merges | map("\(.slug) (PR \(.n) at \(.sha[0:8]))") | join(", ")) as $m
     | (hold_key | ascii_downcase) as $k
     | if ($k | startswith("fix(hold): ci-")) and ($landed | split("\n") | any(startswith($k))) then "-\t\(hold_key)"
