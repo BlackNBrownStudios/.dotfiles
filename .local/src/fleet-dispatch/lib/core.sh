@@ -227,7 +227,7 @@ item_skips_put() {
 row_tier() { row_tier_set "$1" || return 1; echo "$TIER"; }
 
 load_kinds() {
-  local k r l e on x c doc
+  local k r e on x c doc
   [ "$KINDS_LOADED" = 1 ] && return 0
   KINDS_LOADED=1
   [ -r "$DISPATCH_KINDS" ] || { say "no kind registry at $DISPATCH_KINDS: every kind ranks alike and dispatches"; return 0; }
@@ -236,11 +236,11 @@ load_kinds() {
   doc=$(settings_json_overlay kinds "$DISPATCH_KINDS") || exit "$EX_CONFIG"
   # "-" stands for empty, because read collapses empty tab fields; join, not @tsv, so a cleanup
   # pattern keeps its backslashes.
-  while IFS=$'\t' read -r k r l e on x c; do
-    KIND_RANK[$k]=$r KIND_LABEL[$k]=${l#-} KIND_ENTRY[$k]=${e#-} KIND_ON[$k]=$on KIND_EXIT[$k]=${x#-}
+  while IFS=$'\t' read -r k r e on x c; do
+    KIND_RANK[$k]=$r KIND_ENTRY[$k]=${e#-} KIND_ON[$k]=$on KIND_EXIT[$k]=${x#-}
     KIND_CLEANUP[$k]=${c#-}
   done < <(jq -r 'def d: if . == "" then "-" else . end;
-    to_entries[] | [.key, (.value.rank // 1), (.value.label // "" | d), (.value.entry // "" | d), (.value.enabled // false),
+    to_entries[] | [.key, (.value.rank // 1), (.value.entry // "" | d), (.value.enabled // false),
       (.value.exit // "" | d),
       (.value.cleanup // false | if . == true then "true" elif type == "string" then d else "-" end)]
     | map(tostring | gsub("[\t\n]"; " ")) | join("\t")' <<<"$doc")

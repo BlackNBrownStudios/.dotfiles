@@ -601,7 +601,7 @@ trainee_rows() {
   # Each walk writes its own file: a row line can pass PIPE_BUF, so one pipe could tear it.
   # The board extras too (load_extras, and with them the gates): each walk read the whole board again
   # for them, 36 reads a pass (ar-4512). The forked walks see these locals, and so load none.
-  local -A DET=() PLN=() PAR=() RNK=() GAT=() RLD=()
+  local -A DET=() PLN=() PAR=() RNK=() FLT=() GAT=() RLD=()
   load_extras
   mapfile -t projects < <(for prof in $DISPATCH_PROFILES; do notes --profile "$prof" projects 2>/dev/null | cut -f1; done | awk 'NF && !seen[$0]++')
   order=$(jq -r '[.rows[]? | select(.state == "open") | .project] as $r

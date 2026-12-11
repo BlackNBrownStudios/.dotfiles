@@ -494,6 +494,8 @@ fk() {
 
 # ranked <project> <lane> <id> <rank> -- the feed row of a fixture row, with that rank
 ranked() { board_row "$1" "$2" "$3" '[]' '[]' "$4"; }
+# faulted: as ranked, for a row the feed ranks as a fault (its `fault` bit, notes-cli Rank::fault).
+faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.rows"; }
 
 # A tagged row the fleet worker may take.
 T='#worker/fleet #tier/1'

@@ -604,7 +604,7 @@ fn the_feed_parses_each_row_into_one_row_shape() {
 }
 
 // The serialized names of a feed row: the contract the UIs read.
-const FEED_KEYS: [&str; 33] = [
+const FEED_KEYS: [&str; 34] = [
     "profile",
     "project",
     "lane",
@@ -633,6 +633,7 @@ const FEED_KEYS: [&str; 33] = [
     "unbriefed",
     "section",
     "rank",
+    "fault",
     "due",
     "parent",
     "weight",
@@ -675,6 +676,35 @@ fn a_row_carries_its_target_mode_go_and_ask_gate_as_fields() {
     // `#planet` and `#askew` are other words, not the tags.
     let r = row("- [ ] fix(x): c #planet #askew/1 #gone <!-- id:dm-3 -->");
     assert_eq!((r.mode, r.go, r.ask), (None, false, false));
+}
+
+// `fault` is the rank's own fault bit, so a reader (fleet-dispatch's why) labels a fault of any
+// type the same as the rank orders it (hc-2066): a `fix(...)` row and a fault `#why/` reason
+// are faults, a plain or a non-fault reason is not.
+#[test]
+fn a_row_carries_the_rank_fault_bit() {
+    let sheet = std::path::Path::new("agent/README.md");
+    let fault = |line: &str| {
+        let o = Origin {
+            profile: "p",
+            project: Some("demo"),
+            lane: "agent",
+            version: Some("v0.3.0"),
+            sheet,
+            sheet_row: true,
+            aim: None,
+        };
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 11).unwrap();
+        let r = feed_row(&o, (1, line), Vec::new(), today);
+        assert_eq!(serde_json::to_value(&r).unwrap()["fault"], r.fault);
+        r.fault
+    };
+    assert!(fault("- [ ] fix(x): a #high <!-- id:dm-1 -->"));
+    assert!(fault("- [ ] feat(x): b #high #why/access-hole <!-- id:dm-2 -->"));
+    assert!(fault("- [ ] chore(x): c #high #why/blocks-work <!-- id:dm-3 -->"));
+    // Negative controls: a feat with no reason and one with a non-fault reason.
+    assert!(!fault("- [ ] feat(x): d #high <!-- id:dm-4 -->"));
+    assert!(!fault("- [ ] feat(x): e #high #why/requested <!-- id:dm-5 -->"));
 }
 
 // `unbriefed` is doctor's `no brief` test on one row (`needs_brief`), read by

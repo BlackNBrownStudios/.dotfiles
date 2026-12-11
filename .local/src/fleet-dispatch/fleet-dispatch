@@ -351,11 +351,11 @@ NO_ROUTE=()   # this pass's "<slug> (<why>)" for items no source with room could
 # millions: due bucket, priority, fault, #requested, notes-cli Rank::key) and then such a row (pool_term, a
 # tie-breaker below every human rank and above age; with no pool idle it orders nothing), then the row's
 # feed rank (`frank`, the `rank` of
-# `notes board --json`: due date, priority, a fix row first, #requested, then oldest, notes-cli src/rank.rs, so the
+# `notes board --json`: due date, priority, a fault first (a fix row or a fault #why/ reason), #requested, then oldest, notes-cli src/rank.rs, so the
 # order within a project is the board's own and dispatch derives none of it; a row the feed does not
-# rank goes after every ranked one), then worker order, then its kind (kinds.json `rank`: a bug
+# rank goes after every ranked one), then worker order, then its kind (kinds.json `rank`: a fix
 # first), then stage.
-# rank_fields adds the counted inputs and a `why` naming them, so the order explains itself; `why` only
+# rank_fields adds the counted inputs and a `why` naming them (`fault` from the feed's own fault bit, FLT), so the order explains itself; `why` only
 # explains the feed's rank, it does not decide it. A row aimed at its project's Target: version carries
 # the feed's `release_due`, which the rank read as its due date when sooner, so the why says "release due".
 # Dates are this year's MMDD:
@@ -385,7 +385,7 @@ def rank_fields($today):
                 (if .req == 0 then "requested" else empty end),
                 (if (.worker // "") != "" then .worker else empty end),
                 ({"0": "#urgent", "1": "#high", "2": "#normal", "3": "#low"}[(.prio | tostring)] // empty),
-                (.klabel // "" | select(. != "")),
+                (if .fault then "fault" else empty end),
                 .stage,
                 (if .age > 0 then "\(.age)d old" else empty end)] | join(", "))};
 # area_key: the area picks holds one row to; a gated row has no verdict to name one, so it is its own,
@@ -426,7 +426,7 @@ PROJECT_MAP_FILE=$DISPATCH_PROJECT_MAP
 . "$HERE/../lib/caller.sh"   # caller_start: the human's own Start passes the promote hold (promote_held)
 
 # The kind registry, kinds.json, is keyed by notes-cli's ROW_TYPES (a bats test pins the two): per
-# type its `rank` within a priority, the `label` why names, the `entry` skill a session starts on,
+# type its `rank` within a priority, the `entry` skill a session starts on,
 # its autonomy `rung` (build, propose, human), its `exit` (pr, doc+ask, proof), `enabled`, and
 # `cleanup`: true when a row of that kind in a
 # DISPATCH_CLEANUP_PROJECTS project is cleanup, or an ERE its body must match too (cleanup_row);
@@ -435,7 +435,7 @@ PROJECT_MAP_FILE=$DISPATCH_PROJECT_MAP
 # kind that is off never dispatches a row (release is on: policy.md, ar-7792).
 # A row with no type, or one the registry lacks, ranks 1, is not cleanup, dispatches
 # and starts /one-shot; with no registry every kind does.
-declare -gA KIND_RANK=() KIND_LABEL=() KIND_ENTRY=() KIND_ON=() KIND_EXIT=() KIND_CLEANUP=()
+declare -gA KIND_RANK=() KIND_ENTRY=() KIND_ON=() KIND_EXIT=() KIND_CLEANUP=()
 # CORE_ROW: core_row_ids' verdict line for each board row (core kind, core epic); load_extras fills it, core_off_set reads it.
 CORE_ROW=""
 KINDS_LOADED=0
@@ -445,7 +445,7 @@ KINDS_LOADED=0
 # lookup costs no parse; a row not in it is parsed on the spot, and kept. row_kind_set sets KIND.
 declare -gA ROW_KIND=()
 # The board extras' names (load_extras): a walk takes them as loaded when one is declared (trainee_rows), so none comes in from the environment.
-unset DET PLN PAR RNK GAT RLD
+unset DET PLN PAR RNK FLT GAT RLD
 
 # A board walk's rows as records, a row's fields split by ROW_US and each row ended by ROW_RS (no row
 # text holds either), so one jq a board builds every row's object: rows_recs(f) runs f on each row's
