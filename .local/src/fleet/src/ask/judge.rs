@@ -809,6 +809,26 @@ mod tests {
     }
 
     #[test]
+    fn a_person_hold_adds_knowledge_and_keeps_the_models_reason() {
+        let a = Ask::parse(
+            "options: merge|close\noption_notes: you merge audio PR 21 by hand|close it\n",
+        );
+        let (met, evidence, reason) = person_hold(&a, "merge", "", "safe").unwrap();
+        assert_eq!(met, "knowledge");
+        assert_eq!(evidence, "you merge audio PR 21 by hand");
+        assert!(reason.ends_with("(the model said: safe)"));
+        assert_eq!(
+            person_hold(&a, "merge", "grounded", "x").unwrap().0,
+            "grounded knowledge"
+        );
+        assert!(person_hold(&a, "close", "", "x").is_none());
+        // The agent's own act, "handler" in it, is no person's act.
+        let b =
+            Ask::parse("options: merge\noption_notes: agent-land merges it through the handler\n");
+        assert!(person_hold(&b, "merge", "", "x").is_none());
+    }
+
+    #[test]
     fn the_saved_verdict_file_sits_beside_the_ask() {
         assert_eq!(
             first_of(Path::new("/a/b/x.md")),
