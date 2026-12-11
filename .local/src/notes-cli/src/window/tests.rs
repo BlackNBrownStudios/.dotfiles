@@ -1261,9 +1261,11 @@ fn the_versions_closed_rows_the_window_does_not_hold_are_counted() {
     let ix = Index::of(&dir, Some(v));
     record(&dir, "demo", v, day("2026-11-19"), None, &ix).unwrap();
     let w = open_window(&dir, v).unwrap();
-    let (ts, closed) = (w.tasks, w.closed_uncommitted);
-    assert_eq!(ts.len(), 1, "the snapshot holds the open row alone");
-    assert_eq!(closed, 2, "db-90 on the Done, db-92 in the note");
+    assert_eq!(w.tasks.len(), 1, "the snapshot holds the open row alone");
+    assert_eq!(
+        w.closed_uncommitted, 2,
+        "db-90 on the Done, db-92 in the note"
+    );
     // NEGATIVE CONTROL: the committed row once closed, a closed interrupt and a dropped row are
     // not counted; the first two are the window's, the last is no delivered work.
     fs::write(
@@ -1276,9 +1278,13 @@ fn the_versions_closed_rows_the_window_does_not_hold_are_counted() {
     )
     .unwrap();
     let w = open_window(&dir, v).unwrap();
-    let (ts, closed) = (w.tasks, w.closed_uncommitted);
-    assert_eq!(ts.len(), 2, "db-94 and the interrupt db-95: {ts:?}");
-    assert_eq!(closed, 2, "still db-90 and db-92 alone");
+    assert_eq!(
+        w.tasks.len(),
+        2,
+        "db-94 and the interrupt db-95: {:?}",
+        w.tasks
+    );
+    assert_eq!(w.closed_uncommitted, 2, "still db-90 and db-92 alone");
     let _ = fs::remove_dir_all(&dir);
 }
 

@@ -928,9 +928,8 @@ pub(crate) fn open_window(dir: &Path, cur: V) -> Option<WindowRows> {
 fn closed_uncommitted(snap: &Snapshot, rows: &Rows) -> usize {
     rows.closed
         .iter()
-        .filter(|l| !md::is_dropped(l) && !has_interrupt(l))
+        .filter(|l| !md::is_dropped(l) && !holds(&snap.keys, l))
         .map(|l| key(l))
-        .filter(|k| !snap.keys.contains(k))
         .collect::<HashSet<_>>()
         .len()
 }

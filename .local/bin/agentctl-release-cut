@@ -551,6 +551,7 @@ while IFS= read -r name; do
   # A string compare against NOW, so only the zero-padded local minute is a cut time.
   [ -z "$at" ] || [[ "$at" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$ ]] \
     || { fail "$name $ver: cut time '$at' is not YYYY-MM-DD[THH:MM]"; continue; }
+  due_now=0; [ -z "$at" ] || [[ "$NOW" < "$at" ]] || due_now=1
 
   if [ "$committed" = 0 ] && [ "$closed" = 0 ]; then
     say "$name $ver: the window commits no rows, nothing to cut"
@@ -558,7 +559,7 @@ while IFS= read -r name; do
     # The snapshot is the score, never the gate on what ships: a version whose rows closed before
     # it was recorded cuts at its cut time, never early, so a fresh empty window does not cut on its
     # first closed row. Why: black-dev v1.0.3 recorded an empty window over 69 done rows (ar-8891).
-    if [ -n "$at" ] && [[ ! "$NOW" < "$at" ]]; then
+    if [ "$due_now" = 1 ]; then
       cut_release "$name" "$ver" "$repo" "$cfg" "on time: cut time $at, no row committed, $closed closed in the version"
     else
       say "$name $ver: not ready: the window commits no rows, $closed closed in the version; cuts at ${at:-no cut time}"
@@ -568,7 +569,7 @@ while IFS= read -r name; do
   elif [ -z "$urgent" ] && [ -n "$fixes" ] && patch_ready "$name" "$ver" "$repo" "$cfg" "$fixes"; then
     cut_release "$name" "$ver" "$repo" "$cfg" "patch: #urgent fix(es) $(sed -E "s/=[^ ]+//g" <<<"$fixes") on a green full run, carrying $n_open open row(s)"
     [ "$n_open" = 0 ] || printf 'carried to the next sprint:\n%s\n' "$open_rows"
-  elif [ -n "$at" ] && [[ ! "$NOW" < "$at" ]]; then
+  elif [ "$due_now" = 1 ]; then
     # On time no row holds the cut, an #urgent one included: it carries, and ships in the next
     # cut. Why: an #urgent row stuck in review held v0.5.5 for a day and parked the board (2026-11-22).
     cut_release "$name" "$ver" "$repo" "$cfg" "on time: cut time $at, carrying $n_open open row(s)${urgent:+ (#urgent: $urgent)}"
