@@ -329,7 +329,7 @@ trainee_drop_landed() {
   local it slug pr run why err dir dropped=1
   while IFS= read -r dir; do
     [ -n "$dir" ] && [ "$DRY" != 1 ] || continue
-    GIT_TERMINAL_PROMPT=0 timeout "${FLEET_FETCH_SECS:-20}" git -C "$dir" fetch -q origin main </dev/null 2>/dev/null ||
+    GIT_TERMINAL_PROMPT=0 timeout "$FLEET_FETCH_SECS" git -C "$dir" fetch -q origin main </dev/null 2>/dev/null ||
       logline "trainee floor: could not fetch origin main in $dir; its rows are read against origin/main as last fetched"
   done < <(jq -r '.project // empty' <<<"$1" | sort -u | while IFS= read -r p; do project_repo_path "$p"; echo; done)
   # The rows on fd 3, so a command in the loop that reads stdin cannot eat the next one.
