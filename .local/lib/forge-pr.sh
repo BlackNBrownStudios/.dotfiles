@@ -202,20 +202,26 @@ so_repo_here() { so_repo_remote "$@" >/dev/null; }
 # so_gh_pr_files <owner/repo> <N> [checkout] [remote] -> every path GitHub PR <N> changes, a rename's old path too,
 # one a line. GitHub answers 422 "diff is taking too long to generate" (code not_available) for every page of a
 # diff too big to render, so that one answer reads the same list from git in <checkout>: the base...head diff
-# GitHub shows, both fetched from <remote> (origin by default). Any other failure fails, the API's error body on
-# stdout; a too-big diff with no checkout fails too. Why: a train carrying two rebuilt 1M-line scenes never
-# landed (unity-core-playground #3231, 2026-11-24), and a large workflows PR went unstamped (ar-8572).
+# GitHub shows, both fetched from <remote> (origin by default). Any other failure fails, with the API's error body
+# on stdout; a too-big diff with no checkout, a failed `gh pr view` and a failed git read fail the same way, each
+# with a one-line reason on stdout, so a caller that logs the last line never logs an empty one. Why: a train
+# carrying two rebuilt 1M-line scenes never landed (unity-core-playground #3231, 2026-11-24), a large workflows PR
+# went unstamped (ar-8572), and its log line read "()" (ar-9057).
 # Callers: agent-land (gh_pr_files), fleet-dispatch (stamp_workflow_scope).
 so_gh_pr_files() {
-  local out oids base head
+  local out oids base head diff
   # stdout only: gh's stderr carries a hint even on success, and on a failure the API's error body is on stdout.
   out=$(gh api "repos/$1/pulls/$2/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)') && { [ -z "$out" ] || printf '%s\n' "$out"; return 0; }
-  case $out in *not_available*) ;; *) printf '%s\n' "$out"; return 1 ;; esac
-  [ -n "${3:-}" ] || return 1
-  oids=$(gh pr view "$2" -R "$1" --json baseRefOid,headRefOid -q '.baseRefOid + " " + .headRefOid') || return 1
+  case $out in *not_available*) ;; '') echo "gh api read no files of $1#$2 and printed no error"; return 1 ;; *) printf '%s\n' "$out"; return 1 ;; esac
+  [ -n "${3:-}" ] || { echo "the diff of $1#$2 is too big for GitHub to list and no checkout was given to read it from"; return 1; }
+  oids=$(gh pr view "$2" -R "$1" --json baseRefOid,headRefOid -q '.baseRefOid + " " + .headRefOid' 2>/dev/null) ||
+    { echo "the diff of $1#$2 is too big for GitHub to list, and gh pr view could not read its base and head to read it from $3"; return 1; }
   read -r base head <<<"$oids"
-  (cd "$3" && git fetch -q "${4:-origin}" "$base" "$head" && git diff --name-status -M "$base...$head") | awk -F'\t' '{ print $NF } $1 ~ /^R/ { print $2 }'
-  return "${PIPESTATUS[0]}"
+  out=$(git -C "$3" fetch -q "${4:-origin}" "$base" "$head" 2>&1) ||
+    { echo "the diff of $1#$2 is too big for GitHub to list, and git fetch in $3 failed: ${out##*$'\n'}"; return 1; }
+  diff=$(git -C "$3" diff --name-status -M "$base...$head" 2>/dev/null) ||
+    { echo "the diff of $1#$2 is too big for GitHub to list, and git diff $base...$head in $3 failed"; return 1; }
+  [ -z "$diff" ] || awk -F'\t' '{ print $NF } $1 ~ /^R/ { print $2 }' <<<"$diff"
 }
 
 # so_pr_dir <pr ref> [project] -> the checkout a recorded PR's repo lives in, for so_pr_view: the repo
